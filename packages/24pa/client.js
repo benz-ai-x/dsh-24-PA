@@ -1752,7 +1752,7 @@ window.__ModuleLoader__.load({
                 h('p', null, L('微信账号：', 'WeChat account: ') + auth.delivery.accountId),
                 h('p', null, L('接收主人：', 'Receiving owner: ') + auth.delivery.ownerId),
                 h('p', { className: 'pa24-meta' }, L('绑定版本：', 'Binding version: ') + auth.delivery.generation),
-                h('p', null, L('仅文本。发送前仍须核验账号可用性与平台条件；受限时保存结果，不改投其他身份。平台接纳不表示本人已读。', 'Text only. Account availability and platform conditions are checked again before sending. Limited deliveries retain the result and original identity. Platform acceptance does not mean you have read it.')))),
+                h('p', null, L('仅文本。发送前仍须核验账号可用性与平台条件。微信明确发不出去时，同一份结果改由飞书送达并在正文开头注明，原目标不变；平台接纳不表示本人已读。', 'Text only. Account availability and platform conditions are checked again before sending. When WeChat definitely cannot take it, the same result goes to Feishu with a note at the top and the target stays; platform acceptance does not mean you have read it.')))),
             value.nextTimes?.length > 0 && h('div', null, h('strong', null, L('未来触发时间', 'Upcoming occurrences') + (timeZone ? ' · ' + timeZone : '')), value.nextTimes.map(at => h('p', { key: at, className: 'pa24-meta' }, date(at, timeZone || 'UTC')))));
         }
         function TaskPlanForm({ form, setForm, catalog, binding, config, busy, onPreview, onSave, onDiscard, draft, refreshTick, formError }) {

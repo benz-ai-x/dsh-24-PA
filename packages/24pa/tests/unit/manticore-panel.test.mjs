@@ -104,6 +104,7 @@ describe('M02 管理界面', () => {
     plan.task_config.delivery.channel = 'weixin';
     await open('定时任务'); await click(button('项目晨报')); await click(button('核验并启用'));
     expect(container.textContent).toContain('微信账号：fixed-wx-bot');
+    expect(container.textContent).toContain('微信明确发不出去时，同一份结果改由飞书送达并在正文开头注明');
     expect(container.textContent).toContain('接收主人：fixed-wx-owner');
     expect(container.textContent).toContain('绑定版本：fixed-wx-generation');
     expect(container.textContent).toContain('发送前仍须核验账号可用性与平台条件');
