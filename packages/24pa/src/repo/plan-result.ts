@@ -160,18 +160,21 @@ export class PlanResultRepo {
       join pa24.outbox o on o.id = d.outbox_id join pa24.task_plan_notice n on n.id = d.notice_id
       where d.fallback_for_outbox_id is null and n.status = 'queued' and ${REDIRECTABLE}`, [new Date(now.getTime() + minimumMs), new Date(now.getTime() - horizonMs)])).rows;
     for (const row of notices) {
-      try { await this.db.withTransaction(tx => this.standIn(tx, row.notice_id, request.target, { minimumMs, horizonMs }, now, 'system')); }
-      catch (error) { console.warn(`[pa24] 回退到飞书未记录，下次对账再试：${(error as Error).message}`); }
+      try {
+        // The run's stored status follows at once, so a stand-in held by quiet hours already reads as pending.
+        const runId = await this.db.withTransaction(tx => this.standIn(tx, row.notice_id, request.target, { minimumMs, horizonMs }, now, 'system'));
+        if (runId) await this.refresh(runId);
+      } catch (error) { console.warn(`[pa24] 回退到飞书未记录，下次对账再试：${(error as Error).message}`); }
     }
   }
 
   /** Closes WeChat rows as redirected and records the Feishu rows standing in for them. `only` names the one
    * row the owner asked about; the segments after it follow because WeChat can no longer send them. */
   private async standIn(tx: PaQueryer, noticeId: string, target: string | null, limits: { minimumMs: number; horizonMs: number }, now: Date,
-    actor: 'system' | 'owner', only?: OutboxRow, request?: { id: string; hash: string }): Promise<void> {
+    actor: 'system' | 'owner', only?: OutboxRow, request?: { id: string; hash: string }): Promise<string | null> {
     const notice = (await tx.query<PlanNotice>('select * from pa24.task_plan_notice where id = $1', [noticeId])).rows[0];
     const run = notice ? (await tx.query<SkillRunRow>('select * from pa24.skill_run where id = $1', [notice.run_id])).rows[0] : undefined;
-    if (!notice || !run || !notice.destination || notice.destination.channel !== 'weixin') { if (only) throw new Error('只有微信目标的投递可以改由飞书送达。'); return; }
+    if (!notice || !run || !notice.destination || notice.destination.channel !== 'weixin') { if (only) throw new Error('只有微信目标的投递可以改由飞书送达。'); return null; }
     const rows: PlanDeliveryRow[] = [];
     for (const linked of (await tx.query<PlanDelivery>('select * from pa24.task_plan_delivery where notice_id = $1 order by outbox_id', [noticeId])).rows) {
       // Lock each mutable receipt, as `repair` does, before reading what the dispatcher may have settled.
@@ -193,7 +196,7 @@ export class PlanResultRepo {
       if (!within(row)) throw new Error('此投递已超过有效期或时限，不能改由飞书送达。');
       chosen = [row];
     } else chosen = originals.filter(row => undelivered(row.outbox) && !handled.has(Number(row.outbox_id)) && within(row));
-    if (!chosen.length) return;
+    if (!chosen.length) return null;
     // The dispatcher only claims a segment once every earlier one was sent, so the pending segments after a
     // redirected one can no longer go out over WeChat. They stand in with it and keep their own text.
     const chosenIds = new Set(chosen.map(row => Number(row.outbox_id)));
@@ -223,6 +226,7 @@ export class PlanResultRepo {
           ...(request && Number(only?.id) === id ? { requestId: request.id } : {}),
           reason: !target ? '微信未能送达，且未配置飞书主人，无法回退。' : undelivered(row.outbox) ? '微信未能送达，改由飞书送达。' : '前段已回退到飞书，这一段经微信也无法发出，一并回退。' })]);
     }
+    return notice.run_id;
   }
 
   /** The lowest segment index a notice redirected: only that segment's stand-in carries the note. */

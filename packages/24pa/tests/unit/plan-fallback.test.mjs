@@ -180,6 +180,8 @@ for (const backend of ['sqlite', 'postgres']) describe(`微信结果回退到飞
     const quiet = await finish(); await results.reconcile(); await worker().drain(); await results.reconcile();
     let standIn = (await standIns(quiet))[0];
     expect(standIn.outbox).toMatchObject({ status: 'pending', attempts: 0 }); expect(new Date(standIn.outbox.next_attempt_at).getTime()).toBeLessThan(silentUntil.getTime());
+    // The stored status follows the stand-in at once; it does not keep saying limited while the row waits.
+    expect(await repos.skillRuns.get(quiet.id)).toMatchObject({ delivery_status: 'pending' });
     config.delivery.overrideQuiet = true;
     const override = await finish(); await pass();
     expect((await standIns(override))[0].outbox.status).toBe('sent');
