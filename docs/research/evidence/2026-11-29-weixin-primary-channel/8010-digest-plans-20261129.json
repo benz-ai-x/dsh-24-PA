@@ -1,0 +1,39 @@
+{
+ "at": "2026-11-29T09:25:44.297Z",
+ "channels": {
+  "mode": "feishu",
+  "notifyChannel": "feishu"
+ },
+ "plans": [
+  {
+   "idPrefix": "dig",
+   "kind": "morning",
+   "title": "晨报",
+   "status": "stopped",
+   "managed": true,
+   "skill": "digest-morning",
+   "voice": true,
+   "hasNativeSchedule": false
+  },
+  {
+   "idPrefix": "plan",
+   "kind": "daily",
+   "title": "智能工作晨报",
+   "status": "active",
+   "managed": true,
+   "skill": "daily-planning",
+   "voice": true,
+   "hasNativeSchedule": true
+  },
+  {
+   "idPrefix": "plan",
+   "kind": "once",
+   "title": "微信计划验收-20261109",
+   "status": "paused",
+   "managed": true,
+   "skill": "digest-morning",
+   "voice": false,
+   "hasNativeSchedule": false
+  }
+ ]
+}
