@@ -103,6 +103,19 @@ it.each(['preference', 'expiry'])('最外层异步返回期间 %s 改变，在�
   expect(sent).toEqual([]);
 });
 
+it('入口还在连接时，微信目标的核验失败：这样的结果会记为投递受限，不向平台发送（#315）', async () => {
+  // start() has begun polling but the first read has not answered, which is when a plan may come due.
+  let release; const first = new Promise(resolve => { release = resolve; });
+  const base = weixinDeps({ notificationSupported: () => true });
+  const connecting = new WeixinAccess({ ...base, request: (endpoint, options) => endpoint.endsWith('getupdates') ? first : base.request(endpoint, options) });
+  try {
+    await connecting.start();
+    await vi.waitFor(async () => expect((await connecting.snapshot()).phase).toBe('connecting'));
+    await expect(connecting.notificationTarget()).rejects.toThrow('微信未连接到可用的本人绑定');
+    expect(sent).toEqual([]);
+  } finally { release(); await connecting.close(); }
+});
+
 it('能力没有成立时，服务端拒绝把微信作为通知目标，页面读到的是同一个结论', async () => {
   // The binding, the polling and the reply context are all in place; what is missing is the capability itself (#281).
   const gated = new WeixinAccess(weixinDeps());
