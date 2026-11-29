@@ -236,6 +236,7 @@ for (const storage of ['sqlite', 'postgres']) describe(`工作方法的持久闭
     await db.query("insert into pa24.work_item (id,title,role,instruction,origin,parent_session_id,delivery,status) values ('legacy-work','历史交办','calendar','旧委派','local','parent','local:parent','completed')");
     await db.query('alter table pa24.work_item drop column owner_input');
     await db.query(`drop index if exists ${storage === 'sqlite' ? '' : 'pa24.'}weixin_outbox_binding_idx`);
+    await db.query(`drop index if exists ${storage === 'sqlite' ? '' : 'pa24.'}task_plan_delivery_fallback_idx`);
     for (const migration of MIGRATIONS.filter(row => row.version > 33)) for (const sql of migration.statements) {
       const added = sql.match(/^alter table (pa24\.\w+) add column (?:if not exists )?(\w+)/);
       if (added) await db.query(`alter table ${added[1]} drop column ${added[2]}`);
