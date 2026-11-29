@@ -65,7 +65,7 @@ it('最后核验返回期间停用入口，也不能开始新的平台请求', a
   expect(sent).toEqual([]);
 });
 
-async function planResult() {
+async function planResult(owner = () => access.notificationTarget()) {
   await vi.waitFor(async () => expect((await access.snapshot()).phase).toBe('polling'));
   const identity = () => ({ requestId: randomUUID(), requestHash: randomUUID() });
   const markdown = '---\nname: wx-dispatch-guard\ndescription: guard\nmetadata:\n  track: agent\n  tools: []\n---\nReturn a result.';
@@ -73,7 +73,7 @@ async function planResult() {
   entry = await repos.skills.change({ ...identity(), op: 'publish', id: entry.id, expectedRevision: entry.revision, versionId: entry.draft_version });
   const version = await repos.skills.version(entry.active_version);
   const draft = taskPlanDraft({ title: '发送前核验', skillId: `managed:${entry.id}`, timing: { type: 'daily' }, delivery: { channel: 'weixin' } }, 'Asia/Shanghai');
-  const taskAccess = new TaskPlanAccess({ owner: () => access.notificationTarget() });
+  const taskAccess = new TaskPlanAccess({ owner });
   const authorization = await taskAccess.authorize(draft.configuration, { id: draft.configuration.skillId, name: entry.name, versionId: version.id }, null);
   const plan = await repos.taskPlans.save({ ...identity(), title: draft.title, kind: draft.kind, skill: entry.name, sessionId: 'parent', scheduleSpec: draft.scheduleSpec, configuration: draft.configuration });
   const run = await repos.skillRuns.admit({ request_id: randomUUID(), request_hash: 'new', skill_id: entry.id, version_id: version.id, expectedRevision: entry.revision,
@@ -103,16 +103,21 @@ it.each(['preference', 'expiry'])('最外层异步返回期间 %s 改变，在�
   expect(sent).toEqual([]);
 });
 
-it('入口还在连接时，微信目标的核验失败：这样的结果会记为投递受限，不向平台发送（#315）', async () => {
-  // start() has begun polling but the first read has not answered, which is when a plan may come due.
+it('入口重新连接期间到了投递时点：已授权的微信结果在发送前核验失败，记为投递受限（#315）', async () => {
   let release; const first = new Promise(resolve => { release = resolve; });
   const base = weixinDeps({ notificationSupported: () => true });
+  // A second entry whose first read never answers: start() has begun polling, the phase stays "connecting".
   const connecting = new WeixinAccess({ ...base, request: (endpoint, options) => endpoint.endsWith('getupdates') ? first : base.request(endpoint, options) });
   try {
+    // The plan was authorized while an entry was polling; what differs at the time the result is due is the entry's state.
+    const prepared = await planResult();
     await connecting.start();
     await vi.waitFor(async () => expect((await connecting.snapshot()).phase).toBe('connecting'));
     await expect(connecting.notificationTarget()).rejects.toThrow('微信未连接到可用的本人绑定');
-    expect(sent).toEqual([]);
+    const results = new PlanResults({ repos: () => repos, access: new TaskPlanAccess({ owner: () => connecting.notificationTarget() }), silence: { prepare: async () => () => null } });
+    const hold = await results.prepareSend(prepared.row);
+    expect(hold).toMatchObject({ status: 'limited', error: expect.stringContaining('微信未连接到可用的本人绑定') });
+    // From "limited" the result is redirected to Feishu; that step is covered in plan-fallback tests.
   } finally { release(); await connecting.close(); }
 });
 
