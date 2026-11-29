@@ -1997,29 +1997,37 @@ window.__ModuleLoader__.load({
               ...(op === 'review' ? { outcome, evidence, ...(outcome === 'sent' ? { messageId } : {}) } : {}) };
             const key = JSON.stringify(payload); if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
             setBusy(true); setError(''); setNote('');
-            try { await rpc('action', { ...payload, requestId: request.current.id }); if (alive.current) { setSelected(null); setNote(op === 'fallback' ? L('已改由飞书送达；业务不会重跑。', 'Redirected to Feishu; business execution is not rerun.') : op === 'retry' ? L('已接纳原投递的补投请求；业务不会重跑。', 'Original delivery retry accepted; business execution is not rerun.') : L('核对已保存；未送达的结果须另行明确补投。', 'Verification saved; confirmed unsent results need a separate retry.')); request.current = null; onChanged(); } }
+            try { await rpc('action', { ...payload, requestId: request.current.id }); if (alive.current) { setSelected(null); setNote(op === 'fallback' ? L('已改为由飞书投递；是否送达看投递状态，业务不会重跑。', 'Now delivering via Feishu; the delivery status tells whether it arrived. Business execution is not rerun.') : op === 'retry' ? L('已接纳原投递的补投请求；业务不会重跑。', 'Original delivery retry accepted; business execution is not rerun.') : L('核对已保存；未送达的结果须另行明确补投。', 'Verification saved; confirmed unsent results need a separate retry.')); request.current = null; onChanged(); } }
             catch (failure) { if (alive.current) setError(failure.message); } finally { if (alive.current) setBusy(false); }
           };
           return h('section', { className: 'pa24-note' }, h('h4', null, L('结果投递与补投', 'Delivery and retry')), error && h('p', { role: 'alert', className: 'pa24-error' }, error), note && h('p', { role: 'status' }, note),
             detail.deliveries.map(notice => h('article', { key: notice.id, className: 'pa24-job' }, h('p', null, viaStandIn(notice.deliveryStatus, notice.fallback)), notice.reason && h('p', null, notice.reason),
-              notice.deliveries.map(delivery => h('div', { key: delivery.outbox_id, className: 'pa24-note' },
-                h('p', null, (delivery.component === 'audio' ? L('语音', 'Audio') : delivery.outbox.segment_group ? L('文本段 ', 'Text segment ') + (delivery.outbox.segment_index + 1) : L('完整文本', 'Full text')) + ' · ' + (delivery.outbox.acceptance?.basis === 'owner_visible' ? L('本人确认收到', 'Owner confirmed receipt') : deliveryLabel(delivery.outbox.status, delivery.outbox.channel))),
-                h('p', { className: 'pa24-meta' }, delivery.outbox.channel + ' · ' + L('固定接收者 ', 'Pinned recipient ') + delivery.outbox.target),
-                delivery.fallback_for_outbox_id != null && h('p', { className: 'pa24-meta' }, L('回退到飞书：原微信投递未能送达。', 'Feishu stand-in: the WeChat delivery did not arrive.')),
-                delivery.outbox.status === 'redirected' && h('p', { className: 'pa24-meta' }, L('已回退到飞书，不再经微信发送。', 'Redirected to Feishu; not sent over WeChat again.'), delivery.changes?.length ? ' ' + String(delivery.changes.at(-1).record?.reason ?? '') : ''),
-                delivery.outbox.last_error && h('p', { role: 'alert' }, technicalText(delivery.outbox.last_error)),
-                delivery.expires_at && h('p', { className: 'pa24-meta' }, L('投递有效至：', 'Delivery expires: ') + date(delivery.expires_at, tz)),
-                delivery.outbox.message_id && h('p', { className: 'pa24-meta' }, (delivery.outbox.channel === 'local' ? L('本地投递标识：', 'Local delivery ID: ') : L('原平台回执：', 'Platform receipt: ')) + delivery.outbox.message_id),
-                ['failed', 'limited'].includes(delivery.outbox.status) && !delivery.outbox.message_id && !delivery.outbox.acceptance && h('button', { type: 'button', disabled: busy, onClick: () => mutate(delivery, 'retry') }, L('明确补投此结果', 'Retry this delivery')),
-                delivery.outbox.channel === 'weixin' && delivery.fallback_for_outbox_id == null && ['failed', 'limited', 'pending'].includes(delivery.outbox.status) && !delivery.outbox.message_id && !delivery.outbox.acceptance
-                  && !notice.deliveries.some(other => Number(other.fallback_for_outbox_id) === Number(delivery.outbox_id))
-                  && h('button', { type: 'button', disabled: busy, onClick: () => mutate(delivery, 'fallback') }, L('改由飞书送达', 'Send via Feishu instead')),
-                delivery.outbox.status === 'unknown' && !delivery.outbox.message_id && !delivery.outbox.acceptance && h('button', { type: 'button', disabled: busy, onClick: () => { setSelected(delivery.outbox_id); setEvidence(''); setMessageId(''); setOutcome('not_sent'); } }, L('核对原平台是否收到', 'Verify platform receipt')),
-                selected === delivery.outbox_id && h('fieldset', { disabled: busy }, h('legend', null, L('原投递核对', 'Verify original delivery')),
-                  h('label', { className: 'pa24-field' }, L('核对结果', 'Verified outcome'), h('select', { value: outcome, onChange: event => setOutcome(event.target.value) }, h('option', { value: 'not_sent' }, L('确认未收到', 'Confirmed unsent')), h('option', { value: 'sent' }, L('确认已收到', 'Confirmed received')))),
-                  h('label', { className: 'pa24-field' }, L('核对依据', 'Evidence'), h('textarea', { value: evidence, rows: 3, maxLength: 4000, onChange: event => setEvidence(event.target.value) })),
-                  outcome === 'sent' && h('label', { className: 'pa24-field' }, delivery.outbox.channel === 'weixin' ? L('原平台消息标识（选填）', 'Original message ID (optional)') : L('原平台消息标识', 'Original message ID'), h('input', { value: messageId, maxLength: 500, onChange: event => setMessageId(event.target.value) })),
-                  h('button', { type: 'button', disabled: !evidence.trim() || (outcome === 'sent' && delivery.outbox.channel !== 'weixin' && !messageId.trim()), onClick: () => mutate(delivery, 'review') }, L('确认并保存投递核对', 'Save delivery verification'))))))));
+              notice.deliveries.map(delivery => {
+                // The latest records say why a row was redirected, or why nothing stood in for it.
+                const changes = [...(delivery.changes ?? [])].reverse(), redirected = delivery.outbox.status === 'redirected',
+                  blocked = !redirected && changes[0]?.record?.op === 'fallback_blocked';
+                return h('div', { key: delivery.outbox_id, className: 'pa24-note' },
+                  h('p', null, (delivery.component === 'audio' ? L('语音', 'Audio') : delivery.outbox.segment_group ? L('文本段 ', 'Text segment ') + (delivery.outbox.segment_index + 1) : L('完整文本', 'Full text')) + ' · ' + (delivery.outbox.acceptance?.basis === 'owner_visible' ? L('本人确认收到', 'Owner confirmed receipt') : deliveryLabel(delivery.outbox.status, delivery.outbox.channel))),
+                  h('p', { className: 'pa24-meta' }, delivery.outbox.channel + ' · ' + L('固定接收者 ', 'Pinned recipient ') + delivery.outbox.target),
+                  delivery.fallback_for_outbox_id != null && h('p', { className: 'pa24-meta' }, L('回退到飞书：原微信投递未能送达。', 'Feishu stand-in: the WeChat delivery did not arrive.')),
+                  redirected && h('p', { className: 'pa24-meta' }, L('已回退到飞书，不再经微信发送。', 'Redirected to Feishu; not sent over WeChat again.')
+                    + String(changes.find(change => change.record?.op === 'fallback')?.record.reason ? ' ' + changes.find(change => change.record?.op === 'fallback').record.reason : '')),
+                  // Why nothing stood in: recorded by the reconciliation when the workspace has no Feishu owner.
+                  // It is current only while it is the row's latest record; anything the owner did since replaces it.
+                  blocked && h('p', { className: 'pa24-meta' }, String(changes[0].record.reason)),
+                  delivery.outbox.last_error && h('p', { role: 'alert' }, technicalText(delivery.outbox.last_error)),
+                  delivery.expires_at && h('p', { className: 'pa24-meta' }, L('投递有效至：', 'Delivery expires: ') + date(delivery.expires_at, tz)),
+                  delivery.outbox.message_id && h('p', { className: 'pa24-meta' }, (delivery.outbox.channel === 'local' ? L('本地投递标识：', 'Local delivery ID: ') : L('原平台回执：', 'Platform receipt: ')) + delivery.outbox.message_id),
+                  ['failed', 'limited'].includes(delivery.outbox.status) && !delivery.outbox.message_id && !delivery.outbox.acceptance && h('button', { type: 'button', disabled: busy, onClick: () => mutate(delivery, 'retry') }, L('明确补投此结果', 'Retry this delivery')),
+                  delivery.outbox.channel === 'weixin' && delivery.fallback_for_outbox_id == null && ['failed', 'limited', 'pending'].includes(delivery.outbox.status) && !delivery.outbox.message_id && !delivery.outbox.acceptance
+                    && !notice.deliveries.some(other => Number(other.fallback_for_outbox_id) === Number(delivery.outbox_id)) && !blocked
+                    && h('button', { type: 'button', disabled: busy, onClick: () => mutate(delivery, 'fallback') }, L('改由飞书送达', 'Send via Feishu instead')),
+                  delivery.outbox.status === 'unknown' && !delivery.outbox.message_id && !delivery.outbox.acceptance && h('button', { type: 'button', disabled: busy, onClick: () => { setSelected(delivery.outbox_id); setEvidence(''); setMessageId(''); setOutcome('not_sent'); } }, L('核对原平台是否收到', 'Verify platform receipt')),
+                  selected === delivery.outbox_id && h('fieldset', { disabled: busy }, h('legend', null, L('原投递核对', 'Verify original delivery')),
+                    h('label', { className: 'pa24-field' }, L('核对结果', 'Verified outcome'), h('select', { value: outcome, onChange: event => setOutcome(event.target.value) }, h('option', { value: 'not_sent' }, L('确认未收到', 'Confirmed unsent')), h('option', { value: 'sent' }, L('确认已收到', 'Confirmed received')))),
+                    h('label', { className: 'pa24-field' }, L('核对依据', 'Evidence'), h('textarea', { value: evidence, rows: 3, maxLength: 4000, onChange: event => setEvidence(event.target.value) })),
+                    outcome === 'sent' && h('label', { className: 'pa24-field' }, delivery.outbox.channel === 'weixin' ? L('原平台消息标识（选填）', 'Original message ID (optional)') : L('原平台消息标识', 'Original message ID'), h('input', { value: messageId, maxLength: 500, onChange: event => setMessageId(event.target.value) })),
+                    h('button', { type: 'button', disabled: !evidence.trim() || (outcome === 'sent' && delivery.outbox.channel !== 'weixin' && !messageId.trim()), onClick: () => mutate(delivery, 'review') }, L('确认并保存投递核对', 'Save delivery verification'))))}))));
         }
         function WorkControls({ work, changes, binding, changed }) {
           const [op, setOp] = React.useState('supplement'), [instruction, setInstruction] = React.useState(''), [title, setTitle] = React.useState('');
@@ -2266,7 +2274,7 @@ window.__ModuleLoader__.load({
                 cell('Skill / ' + L('版本', 'version'), row.record_kind === 'worker' ? L('Worker 执行 · 无 Skill 版本', 'Worker execution · no Skill version') : (row.skill_name || row.skill_id || L('历史未记录', 'Not recorded')) + ' · ' + (row.version_id || L('历史未记录', 'Not recorded'))),
                 cell(L('执行状态', 'Execution'), h('span', { className: 'pa24-history-status' }, executionBadge(row.status))),
                 cell(L('投递状态', 'Delivery'), h('span', { className: 'pa24-history-status' }, deliveryBadge(row.delivery_status),
-                  row.delivery_fallback && h('span', { className: 'pa24-meta' }, L('经飞书回退送达', 'via Feishu stand-in')))));
+                  row.delivery_stand_in_sent && h('span', { className: 'pa24-meta' }, L('经飞书回退送达', 'via Feishu stand-in')))));
               if (filters.kind === 'work') {
                 const next = workNext(row);
                 return h('article', { key: row.id, className: 'pa24-history-row pa24-history-work-row' },

@@ -61,7 +61,6 @@ export class RunHistoryRepo {
       fields = `r.id, r.record_kind, coalesce(r.snapshot->'plan'->>'title', w.title, r.snapshot->>'name') as title,
         r.snapshot->>'name' as skill_name, r.skill_id, r.version_id, r.work_item_id, r.plan_id,
         r.status, r.delivery_status, r.progress, substr(r.result, 1, 300) as summary,
-        exists (select 1 from pa24.task_plan_delivery fd where fd.run_id = r.id and fd.fallback_for_outbox_id is not null) as delivery_fallback,
         ${RUN_SOURCE} as source, r.created_at, r.updated_at, r.triggered_at`;
       search = ['r.id', 'w.title', "r.snapshot->'plan'->>'title'", "r.snapshot->>'name'", 'r.progress', 'r.result']; unresolved = RUN_UNRESOLVED;
       clauses.push(EXECUTION_RECORD);
@@ -121,7 +120,18 @@ export class RunHistoryRepo {
           ...(typeof row.progress_detail === 'string' ? { progress_detail: JSON.parse(row.progress_detail) } : {}),
           ...(row.acceptance_required === 1 ? { acceptance_required: true } : row.acceptance_required === 0 ? { acceptance_required: false } : {}) };
       });
-    return { kind: filter.kind, rows, total, empty, offset: filter.offset, limit: filter.limit };
+    return { kind: filter.kind, rows: filter.kind === 'runs' ? await this.withStandIns(rows) : rows, total, empty, offset: filter.offset, limit: filter.limit };
+  }
+  /** #315: the run list says which runs were delivered by a Feishu row standing in for WeChat, and only once
+   * Feishu has sent it: a failed or held stand-in says nothing yet. Read apart from the list query: a subquery
+   * projected before the main table would change the columns SQLite types the mixed projection after, and
+   * the export lists every run, so the page's ids are not passed back in. The set is bounded by the number
+   * of stand-ins ever sent. */
+  private async withStandIns(rows: Record<string, unknown>[]): Promise<Record<string, unknown>[]> {
+    const sent = (await this.db.query<{ run_id: string }>(`select distinct fd.run_id from pa24.task_plan_delivery fd join pa24.outbox fo on fo.id = fd.outbox_id
+      where fd.fallback_for_outbox_id is not null and fo.status = 'sent'`)).rows;
+    const delivered = new Set(sent.map(row => row.run_id));
+    return rows.map(row => ({ ...row, delivery_stand_in_sent: delivered.has(String(row.id)) }));
   }
   async summary(now = new Date()) {
     const since = new Date(now.getTime() - 86400000);

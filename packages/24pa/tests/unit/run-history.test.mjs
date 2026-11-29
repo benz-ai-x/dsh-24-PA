@@ -244,6 +244,28 @@ for (const backend of ['sqlite', 'postgres']) describe(`全局运行档案 (${ba
     const exported = JSON.parse((await history.export({ kind: 'work', workId: 'w0', range: 'all', workspaceBinding: 'binding' })).content);
     expect(exported.total).toBe(1); expect(Number(exported.rows[0].run_count)).toBe(3);
   });
+  it('#315 运行列表只在回退行已送达时标「经飞书回退送达」；标记在两个账本上都是布尔值，其它档案不带', async () => {
+    const original = await repos.outbox.enqueue({ dedupKey: 'plan-result-x:text:segment:0', channel: 'weixin', target: 'wx-owner', kind: 'text', content: { text: '原微信段' },
+      deliveryTarget: { accountId: 'bot-wx', ownerId: 'wx-owner', generation: 'gen-wx', sessionId: 'pa24-weixin-test' },
+      association: { planId: 'plan-fallback', skillRunId: 'r6', noticeId: 'notice-fallback' } });
+    await repos.outbox.mark(original.row.id, { status: 'redirected' });
+    await db.query("insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, override_quiet) values ($1,'notice-fallback','r6','text',false)", [original.row.id]);
+    const standIn = async index => {
+      const row = await repos.outbox.enqueue({ dedupKey: `plan-result-x:text:segment:0:fallback-feishu:${index}`, channel: 'feishu', target: 'feishu-owner', kind: 'text', content: { text: '微信未能送达，改由飞书送达\n原微信段' } });
+      await db.query(`insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, override_quiet, fallback_for_outbox_id, fallback_first_index)
+        values ($1,'notice-fallback','r6','text',false,$2,0)`, [row.row.id, original.row.id]);
+      return row.row.id;
+    };
+    const marker = async () => Object.fromEntries((await list({ query: 'r6' })).rows.map(row => [row.id, row.delivery_stand_in_sent]));
+    let id = await standIn(0);
+    expect(await marker()).toEqual({ r6: false });
+    await repos.outbox.mark(id, { status: 'failed', error: '飞书未确认消息发送' });
+    expect(await marker()).toEqual({ r6: false });
+    id = await standIn(1);
+    await repos.outbox.mark(id, { status: 'sent', messageId: 'feishu-1' });
+    expect(await marker()).toEqual({ r6: true });
+    expect((await list({ kind: 'work' })).rows[0]).not.toHaveProperty('delivery_stand_in_sent');
+  });
 });
 
 it('自定义时间按工作区时区解释，夏令时歧义要求明确偏移', () => {
