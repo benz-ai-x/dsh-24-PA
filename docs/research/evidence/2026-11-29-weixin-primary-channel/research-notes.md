@@ -2,7 +2,7 @@
 >
 > 哪些经过独立重读：A、B、C、D、E.1、E.4 以及 G.2、G.5–G.8、G.10 里引用的源码段落由另一轮逐段重读并确认。E.2 的调用点表、F 节的测试清点、G.11 的规格行号取自本笔记，没有逐一重读。
 >
-> 审查后的补充与更正：「仍未核实」第 11 条（现网晨报走哪条路径）已由 2026-11-29 对 8010 的一次只读快照回答，记在研究文档「实施拆分」与「验证」两节。第 12 条所列的 `docs/agents/product.md`、`docs/agents/domain.md`、`docs/adr/0001-workspace-session-boundaries.md` 在写研究文档时已读，ADR 的 2026-11-08 修订原句已核对。G.4 引用的规格行号原写 :90，实为 :92，已改。E.2 第 1 行的运行期调用原写 `:1854`，实为 `runtime.ts:1853`，已改。
+> 审查后的补充与更正：「仍未核实」第 11 条（现网晨报走哪条路径）已由 2026-11-29 对 8010 的一次只读快照回答，记在研究文档「实施拆分」与「验证」两节；快照原样留在同目录的 `8010-digest-plans-20261129.json`，取法与保留的字段见研究文档「验证」。第 12 条所列的 `docs/agents/product.md`、`docs/agents/domain.md`、`docs/adr/0001-workspace-session-boundaries.md` 在写研究文档时已读，ADR 的 2026-11-08 修订原句已核对。G.4 引用的规格行号原写 :90，实为 :92，已改。E.2 第 1 行的运行期调用原写 `:1854`，实为 `runtime.ts:1853`，已改。
 
 # #315「微信发不出去时回退飞书」进入实施前的代码研究笔记
 
@@ -433,7 +433,7 @@ S/repo/reminder.ts:168-179：把一条 `reminder:` / `remindsrc:` 通知的入�
 - 两个补投入口都只认"明确未发送"的行：计划面板 `repair(op:'retry')`（`failed`/`limited` 且无回执 → `pending`、`attempts:0`，S/repo/plan-result.ts:167,176-178）；微信面板 `review(action:'retry')`（`unknown`/`failed`/`limited`，S/repo/outbox.ts:134,139-142）。注释写明补投"沿用原收件人与原截止时间"（S/repo/plan-result.ts:174-175），端到端也验证恢复后补投走微信（T/e2e/weixin-plan-delivery.e2e.mjs:191-196、:452-455）。
 - 回退送达后若原微信行仍是 `failed`/`limited`，这两个入口会把同一份结果再经微信发一次。需要在回退成功时给原行一个不能再补投的终态，或在入口处判断"已有回退送达"。现有状态里只有 `expired` 是"未送达但不再处理"的终态（`review` 的"放弃"就走它，S/repo/outbox.ts:141）。
 - 回退若改动原行的 `status`/`last_error`/`revision`，面板手里旧指纹会失效并提示「投递回执已变化，请刷新后处理。」（`deliveryFingerprint` S/repo/plan-result.ts:22；校验 :166；微信面板 :132）。这是现成的并发保护，但页面要重新取数。
-- 现有审计只记本人动作：`task_plan_delivery_change`（S/repo/plan-result.ts:172-173，带 `before: row`）与 `delivery_review`（S/repo/outbox.ts:137-138）。没有记录"系统自动改投"的表；出站行上唯一的说明性字段是 `last_error`。电脑端要展示"为何改由飞书"，需要新的记录位置。
+- 现有审计只记本人动作：`task_plan_delivery_change`（S/repo/plan-result.ts:172-173，带 `before: row`）与 `delivery_review`（S/repo/outbox.ts:137-138）。没有记录「系统自动回退」的表；出站行上唯一的说明性字段是 `last_error`。电脑端要展示"为何改由飞书"，需要新的记录位置。
 - 可用的触发点（事实，不是建议）：
   - `OutboxDelivery.deliver` 在每一行处理完后都会调用 `deps.updated(row)`（S/outbox-delivery.ts:62-66），目前接的是 `PlanResults.updated` → 只重算 `delivery_status`（S/plan-results.ts:82-85）。传入的是领取时的行快照，不是落库后的状态，要再读一次。
   - `PlanResultRepo.reconcile()` 接近实时地跑（B.3），里面的批量过期 SQL（S/repo/plan-result.ts:47-50）是"按状态一次性扫表"的现成先例；回退扫描若放在它后面，要注意与过期批处理的先后（先过期再回退，或反之，结果不同）。
