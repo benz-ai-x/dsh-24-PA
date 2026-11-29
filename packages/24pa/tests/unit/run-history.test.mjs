@@ -1,9 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
 import { createRepos } from '../../lib/repo.js';
 import { RunHistory, historyFilter } from '../../lib/run-history.js';
+import { STAND_IN_ROWS_SQL } from '../../lib/repo/run-history.js';
 import { initializeRunControl } from '../../lib/repo/run-control.js';
 import { beginRunAttempt, failRunAttempt } from '../../lib/run-control.js';
 import { startPgCluster } from '../helpers/pg.mjs';
@@ -314,4 +319,19 @@ it('诊断预览只导出允许的状态与计时，不带原输入、调用参�
   expect(JSON.parse(exported.content)).toMatchObject({ runId: 'run', execution: { executionMs: 300, blockKinds: ['input'] }, calls: [{ tool: 'task_create', status: 'returned' }] });
   expect(exported.message).toContain('预览');
   await expect(history.diagnostics({ workspaceBinding: 'stale', runId: 'run' })).rejects.toThrow(/工作区/);
+});
+
+it('#315 运行列表读回退行的查询在 SQLite 上走迁移 36 的部分索引，不读整张计划投递表', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'pa24-stand-in-plan-')), db = new SqliteDb(join(root, 'ledger.db'));
+  try {
+    await db.migrate();
+    // EXPLAIN is not a select, so the ledger wrapper returns no rows for it: the plan is read through node:sqlite
+    // on the migrated file, where the translation layer has given tables their pa24_ prefix.
+    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+    const raw = new DatabaseSync(db.filePath);
+    const plan = raw.prepare(`explain query plan ${STAND_IN_ROWS_SQL.replaceAll('pa24.', 'pa24_')}`).all().map(row => row.detail).join('\n');
+    raw.close();
+    expect(plan).toContain('task_plan_delivery_fallback_idx');
+    expect(plan).not.toContain('task_plan_delivery_run_idx');
+  } finally { await db.close(); await rm(root, { recursive: true, force: true }); }
 });

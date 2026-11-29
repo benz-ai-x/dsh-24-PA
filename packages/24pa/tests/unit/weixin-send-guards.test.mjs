@@ -10,6 +10,7 @@ import { weixinIdentity } from '../../lib/repo/weixin.js';
 import { WeixinCredentialVault } from '../../lib/weixin-credentials.js';
 import { WeixinAccess } from '../../lib/weixin-access.js';
 import { PlanResults } from '../../lib/plan-results.js';
+import { OutboxDelivery } from '../../lib/outbox-delivery.js';
 import { TaskPlanAccess } from '../../lib/task-plan-access.js';
 import { makeSkillPackage, parseSkillMarkdown } from '../../lib/skill-package.js';
 import { taskPlanDraft } from '../../lib/task-plan.js';
@@ -65,7 +66,7 @@ it('最后核验返回期间停用入口，也不能开始新的平台请求', a
   expect(sent).toEqual([]);
 });
 
-async function planResult(owner = () => access.notificationTarget()) {
+async function planResult() {
   await vi.waitFor(async () => expect((await access.snapshot()).phase).toBe('polling'));
   const identity = () => ({ requestId: randomUUID(), requestHash: randomUUID() });
   const markdown = '---\nname: wx-dispatch-guard\ndescription: guard\nmetadata:\n  track: agent\n  tools: []\n---\nReturn a result.';
@@ -73,7 +74,7 @@ async function planResult(owner = () => access.notificationTarget()) {
   entry = await repos.skills.change({ ...identity(), op: 'publish', id: entry.id, expectedRevision: entry.revision, versionId: entry.draft_version });
   const version = await repos.skills.version(entry.active_version);
   const draft = taskPlanDraft({ title: '发送前核验', skillId: `managed:${entry.id}`, timing: { type: 'daily' }, delivery: { channel: 'weixin' } }, 'Asia/Shanghai');
-  const taskAccess = new TaskPlanAccess({ owner });
+  const taskAccess = new TaskPlanAccess({ owner: () => access.notificationTarget() });
   const authorization = await taskAccess.authorize(draft.configuration, { id: draft.configuration.skillId, name: entry.name, versionId: version.id }, null);
   const plan = await repos.taskPlans.save({ ...identity(), title: draft.title, kind: draft.kind, skill: entry.name, sessionId: 'parent', scheduleSpec: draft.scheduleSpec, configuration: draft.configuration });
   const run = await repos.skillRuns.admit({ request_id: randomUUID(), request_hash: 'new', skill_id: entry.id, version_id: version.id, expectedRevision: entry.revision,
@@ -103,20 +104,26 @@ it.each(['preference', 'expiry'])('最外层异步返回期间 %s 改变，在�
   expect(sent).toEqual([]);
 });
 
-it('入口重新连接期间到了投递时点：已授权的微信结果在发送前核验失败，记为投递受限（#315）', async () => {
+it('入口还在连接、收信尚未恢复时到了投递时点：已授权的微信结果不发送，账本记为投递受限（#315）', async () => {
   let release; const first = new Promise(resolve => { release = resolve; });
   const base = weixinDeps({ notificationSupported: () => true });
   // A second entry whose first read never answers: start() has begun polling, the phase stays "connecting".
   const connecting = new WeixinAccess({ ...base, request: (endpoint, options) => endpoint.endsWith('getupdates') ? first : base.request(endpoint, options) });
+  const reached = [];
   try {
     // The plan was authorized while an entry was polling; what differs at the time the result is due is the entry's state.
     const prepared = await planResult();
     await connecting.start();
     await vi.waitFor(async () => expect((await connecting.snapshot()).phase).toBe('connecting'));
     await expect(connecting.notificationTarget()).rejects.toThrow('微信未连接到可用的本人绑定');
+    // The dispatcher asks that entry for the target, marks the row, and never brings this row to the platform.
     const results = new PlanResults({ repos: () => repos, access: new TaskPlanAccess({ owner: () => connecting.notificationTarget() }), silence: { prepare: async () => () => null } });
-    const hold = await results.prepareSend(prepared.row);
-    expect(hold).toMatchObject({ status: 'limited', error: expect.stringContaining('微信未连接到可用的本人绑定') });
+    const dispatch = new OutboxDelivery({ repo: () => repos.outbox, routes: () => repos.messageRoutes, sent() {},
+      adapters: { weixin: { available: () => true, supports: kind => kind === 'text', send: async row => { reached.push(Number(row.id)); return { messageId: `wx-${row.id}` }; } } },
+      beforeSend: row => results.beforeSend(row), updated: row => results.updated(row) });
+    await dispatch.drain();
+    expect(reached).not.toContain(Number(prepared.row.id));
+    expect(await repos.outbox.get(prepared.row.id)).toMatchObject({ status: 'limited', attempts: 0, last_error: expect.stringContaining('微信未连接到可用的本人绑定') });
     // From "limited" the result is redirected to Feishu; that step is covered in plan-fallback tests.
   } finally { release(); await connecting.close(); }
 });

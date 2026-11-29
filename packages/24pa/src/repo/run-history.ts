@@ -48,6 +48,12 @@ const RUN_UNRESOLVED = `(r.status in ('waiting', 'needs_reconciliation', 'stoppi
     where later.work_item_id = r.work_item_id and later.created_at > r.created_at and later.status = 'completed')))`;
 const WORK_WAITING = `(r.status in ('waiting_input', 'needs_reconciliation') or (r.status = 'completed' and r.acceptance_required = true and r.acceptance_status in ('pending','returned')))`;
 
+/** The stand-ins of every run, for the list marker. Stand-in rows only, which is the shape the partial index of
+ * migration 36 serves: with a GROUP BY in the query SQLite reads the run index over every delivery row instead,
+ * so which runs are complete is worked out from these rows rather than in SQL. */
+export const STAND_IN_ROWS_SQL = `select fd.run_id, fo.status from pa24.task_plan_delivery fd
+  join pa24.outbox fo on fo.id = fd.outbox_id where fd.fallback_for_outbox_id is not null`;
+
 /** Read projections keep executions, work goals and non-execution events
  * separate. Counts use the entire matching ledger, never a recent-row cache. */
 export class RunHistoryRepo {
@@ -127,12 +133,9 @@ export class RunHistoryRepo {
    * says so about the stand-ins, not about every notice of the run: a superseded "attention" notice that was
    * never redirected does not count against it. Read apart from the list query: a subquery projected before
    * the main table would change the columns SQLite types the mixed projection after, and the export lists
-   * every run, so the page's ids are not passed back in. The read touches stand-in rows only, which is what
-   * the partial index of migration 36 holds; which runs are complete is decided here, because a GROUP BY
-   * makes the planner read the run index over every delivery row instead. */
+   * every run, so the page's ids are not passed back in. */
   private async withStandIns(rows: Record<string, unknown>[]): Promise<Record<string, unknown>[]> {
-    const standIns = (await this.db.query<{ run_id: string; status: string }>(`select fd.run_id, fo.status from pa24.task_plan_delivery fd
-      join pa24.outbox fo on fo.id = fd.outbox_id where fd.fallback_for_outbox_id is not null`)).rows;
+    const standIns = (await this.db.query<{ run_id: string; status: string }>(STAND_IN_ROWS_SQL)).rows;
     const withStandIn = new Set(standIns.map(row => row.run_id)), incomplete = new Set(standIns.filter(row => row.status !== 'sent').map(row => row.run_id));
     return rows.map(row => ({ ...row, delivery_stand_in_sent: withStandIn.has(String(row.id)) && !incomplete.has(String(row.id)) }));
   }
