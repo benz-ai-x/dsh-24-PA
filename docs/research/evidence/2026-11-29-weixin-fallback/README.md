@@ -19,12 +19,14 @@ PA24_UI_HEAD=$(git rev-parse --short HEAD) node scripts/weixin-fallback-ui-drive
 
 ## 文件
 
+驱动脚本每种视口与主题各写两张截图（`<视口>-<主题>-stoodIn.png`、`<视口>-<主题>-ownerVerified.png`）和键盘前后两张（`keyboard-1440x900-light-before.png`、`keyboard-1440x900-light-after.png`），退出码在有页面报错、横向溢出或键盘走查没有达成时为 1。入库时改用下面的名字，只留三张代表图。
+
 - `walkthrough.json`：驱动脚本的原始输出（每屏的文字、按钮、溢出、背景色，键盘走查的读数，页面报错清单），前面加了 `what`、`how`、`head` 三项说明。
 - `1440x900-light-stood-in.png`：已回退、回退行已送达的投递分区（浅色，1440×900）。
 - `1280x800-dark-owner-verified.png`：待本人选择的投递分区（深色，1280×800）。
 - `1440x900-light-keyboard-after.png`：键盘回车之后的投递分区。
 
-六种视口与主题的组合同样截图，这里只入库三张代表图；其余组合以 `walkthrough.json` 的读数为准。
+其余截图以 `walkthrough.json` 的读数为准。
 
 ## 边界
 

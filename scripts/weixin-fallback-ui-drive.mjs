@@ -3,7 +3,11 @@
 // usage: node scripts/weixin-fallback-ui-drive.mjs <host-output.json> <out-dir> [stoodIn,ownerVerified]
 //   PA24_UI_HEAD   recorded in the report; name the commit under review
 //   PA24_UI_CHROME path of Chrome (default: the macOS application)
-// It reads and clicks the isolated review host only: no real account is contacted.
+// Writes report.json (what every screen showed, the keyboard walk, page errors) and one screenshot per screen
+// (<viewport>-<theme>-stoodIn.png, <viewport>-<theme>-ownerVerified.png, keyboard-1440x900-light-before/after.png).
+// Exits with 1 when a screen shows a page error or horizontal overflow, or when the keyboard walk did not
+// reach the owner's choice and produce the stand-in. It reads and clicks the isolated review host only: no
+// real account is contacted.
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -127,16 +131,21 @@ while (presses < 80 && !choice) {
     return { text: node.textContent.trim().slice(0, 40), tag: node.tagName, outline: style.outlineStyle + ' ' + style.outlineWidth, inside: !!node.closest('section') && node.closest('section').querySelector('h4')?.textContent.trim() === '结果投递与补投' }; })()`);
   if (active?.text === '改由飞书送达') choice = active;
 }
-let afterEnter = null;
+let afterEnter = null, appeared = false;
 if (choice) {
   await shot('keyboard-1440x900-light-before');
   for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : undefined });
-  await waitFor(`(${SECTION})?.textContent.includes('回退到飞书：原微信投递未能送达。')`, 'the stand-in chosen with the keyboard', 20000).catch(() => false);
+  appeared = await waitFor(`(${SECTION})?.textContent.includes('回退到飞书：原微信投递未能送达。')`, 'the stand-in chosen with the keyboard', 20000).catch(() => false);
   afterEnter = await read();
   await shot('keyboard-1440x900-light-after');
 }
-const keyboard = { presses, choice, afterEnter: afterEnter && { noticeLabel: afterEnter.noticeLabel, buttons: afterEnter.buttons, rows: afterEnter.rows } };
-const output = { head: process.env.PA24_UI_HEAD ?? null, chrome: 'Google Chrome 158 headless', lang: 'zh-CN', report, keyboard, errors: [...new Set(errors)] };
+const keyboard = { presses, found: Boolean(choice), appeared, afterEnter: afterEnter && { noticeLabel: afterEnter.noticeLabel, buttons: afterEnter.buttons, rows: afterEnter.rows } };
+// The browser names itself; the evidence does not hard-code its version.
+const version = (await send('Browser.getVersion')).result?.product ?? 'unknown browser';
+const output = { head: process.env.PA24_UI_HEAD ?? null, chrome: `${version} headless`, lang: 'zh-CN', report, keyboard, errors: [...new Set(errors)] };
 await writeFile(join(outDir, 'report.json'), JSON.stringify(output, null, 2));
-console.log(JSON.stringify({ tags: report.map(row => row.tag), errors: output.errors.length, keyboard: { presses, found: Boolean(choice), after: afterEnter?.noticeLabel ?? null } }));
-chrome.kill('SIGKILL'); await rm(profile, { recursive: true, force: true }).catch(() => {}); process.exit(0);
+const overflow = report.some(row => Object.values(row.views).some(view => view.overflow.page > 0 || view.overflow.content > 0 || view.overflow.wide > 0));
+const passed = output.errors.length === 0 && !overflow && keyboard.found && keyboard.appeared;
+console.log(JSON.stringify({ head: output.head, chrome: output.chrome, tags: report.map(row => row.tag), errors: output.errors.length, overflow,
+  keyboard: { presses, found: keyboard.found, appeared, after: afterEnter?.noticeLabel ?? null }, passed }));
+chrome.kill('SIGKILL'); await rm(profile, { recursive: true, force: true }).catch(() => {}); process.exit(passed ? 0 : 1);

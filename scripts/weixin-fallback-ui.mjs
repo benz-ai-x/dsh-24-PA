@@ -94,7 +94,6 @@ const out = unknown.deliveries[0].deliveries[0];
 await action('plan.delivery', { op: 'review', runId: verifiedRun.id, outboxId: Number(out.outbox_id), fingerprint: out.fingerprint, confirm: true,
   outcome: 'not_sent', evidence: '本人在隔离微信会话核对该时段，没有收到这条结果。' });
 await until(() => detail(verifiedRun.id), value => value.run.delivery_status === 'failed' && value.deliveries[0].deliveries[0].outbox.status === 'failed', '本人核对为未收到');
-wx.state.sendMode = 'native';
 
 const [a, b, c] = await Promise.all([stoodInRun, verifiedRun, limitedRun].map(row => detail(row.id)));
 console.log(JSON.stringify({ url: host.url, root, workspace, binding, clockOffsetMs: 56 * 60000,
