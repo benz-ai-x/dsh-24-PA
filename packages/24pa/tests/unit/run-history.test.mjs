@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SqliteDb } from '../../lib/sqlite.js';
+import { SqliteDb, translateQuery } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
 import { createRepos } from '../../lib/repo.js';
 import { RunHistory, historyFilter } from '../../lib/run-history.js';
@@ -325,13 +325,14 @@ it('#315 运行列表读回退行的查询在 SQLite 上走迁移 36 的部分�
   const root = await mkdtemp(join(tmpdir(), 'pa24-stand-in-plan-')), db = new SqliteDb(join(root, 'ledger.db'));
   try {
     await db.migrate();
-    // EXPLAIN is not a select, so the ledger wrapper returns no rows for it: the plan is read through node:sqlite
-    // on the migrated file, where the translation layer has given tables their pa24_ prefix.
+    // EXPLAIN is not a select, so the ledger wrapper returns no rows for it: the query goes through the ledger's
+    // own translation and the plan is read with node:sqlite on the migrated file.
     const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
     const raw = new DatabaseSync(db.filePath);
-    const plan = raw.prepare(`explain query plan ${STAND_IN_ROWS_SQL.replaceAll('pa24.', 'pa24_')}`).all().map(row => row.detail).join('\n');
-    raw.close();
-    expect(plan).toContain('task_plan_delivery_fallback_idx');
-    expect(plan).not.toContain('task_plan_delivery_run_idx');
+    try {
+      const plan = raw.prepare(`explain query plan ${translateQuery(STAND_IN_ROWS_SQL, []).sql}`).all().map(row => row.detail).join('\n');
+      expect(plan).toContain('task_plan_delivery_fallback_idx');
+      expect(plan).not.toContain('task_plan_delivery_run_idx');
+    } finally { raw.close(); }
   } finally { await db.close(); await rm(root, { recursive: true, force: true }); }
 });

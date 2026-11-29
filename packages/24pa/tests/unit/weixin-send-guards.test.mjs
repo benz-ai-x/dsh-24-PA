@@ -119,7 +119,7 @@ it('入口还在连接、收信尚未恢复时到了投递时点：已授权的�
     // The dispatcher asks that entry for the target, marks the row, and never brings this row to the platform.
     const results = new PlanResults({ repos: () => repos, access: new TaskPlanAccess({ owner: () => connecting.notificationTarget() }), silence: { prepare: async () => () => null } });
     const dispatch = new OutboxDelivery({ repo: () => repos.outbox, routes: () => repos.messageRoutes, sent() {},
-      adapters: { weixin: { available: () => true, supports: kind => kind === 'text', send: async row => { reached.push(Number(row.id)); return { messageId: `wx-${row.id}` }; } } },
+      adapters: { weixin: { available: () => true, supports: kind => kind === 'text', send: async target => { reached.push(Number(target.id)); return { messageId: `wx-${target.id}` }; } } },
       beforeSend: row => results.beforeSend(row), updated: row => results.updated(row) });
     await dispatch.drain();
     expect(reached).not.toContain(Number(prepared.row.id));
