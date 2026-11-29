@@ -4,24 +4,27 @@ import { finishDeliveryCheck, type DeliveryHold, type PreparedDeliveryCheck } fr
 import { taskPlanFingerprint } from './task-plan-access.js';
 import type { TaskPlanDestination } from './task-plan.js';
 import { sameWeixinIdentity, type WeixinIdentity } from './weixin-protocol.js';
-import { FALLBACK_HORIZON_MS, FALLBACK_MINIMUM_MS, matchesStandIn } from './plan-fallback.js';
+import { matchesStandIn } from './plan-fallback.js';
 
 /** The destination is an intersection with a union, so the discriminant alone does not narrow it. */
 const isWeixinTarget = (destination: TaskPlanDestination): destination is TaskPlanDestination & WeixinIdentity => destination.channel === 'weixin';
+type SelectedDelivery = NonNullable<Awaited<ReturnType<Repos['planResults']['delivery']>>>;
 
 /** Delivery uses the saved recipient and current identity. Business target
  * revocation may cause an error notice, so it cannot forbid that notice. */
 export class PlanResults {
   constructor(private readonly deps: { repos(): Repos; access: TaskPlanAccess;
     silence: { prepare(): Promise<() => Date | null>; silentUntil(): Promise<Date | null> }; binding?(): string | null;
-    /** #315: the Feishu owner a row standing in for an undelivered WeChat result goes to. Without it, or when it
-     * resolves to null, undelivered WeChat rows stay as they are. Resolved only once a row is waiting for it. */
+    /** #315: where a Feishu row standing in for an undelivered WeChat result goes: the Feishu owner saved in the
+     * workspace configuration, the value owner notifications use. It is a saved recipient, not an identity check:
+     * the stand-in verifies the owner's identity before it is sent. Without this dependency, or when it resolves
+     * to null, undelivered WeChat rows stay as they are and the reason is recorded. */
     fallbackTarget?(): Promise<string | null> }) {}
   async reconcile(): Promise<void> {
     const repo = this.deps.repos().planResults;
     await repo.reconcile();
     if (!this.deps.fallbackTarget || !await repo.hasRedirectable()) return;
-    await repo.redirect({ target: await this.deps.fallbackTarget().catch(() => null), minimumMs: FALLBACK_MINIMUM_MS, horizonMs: FALLBACK_HORIZON_MS });
+    await repo.redirect({ target: await this.deps.fallbackTarget().catch(() => null) });
   }
   async change(input: Record<string, unknown>) {
     if (typeof input.workspaceBinding !== 'string' || input.workspaceBinding !== this.deps.binding?.()) throw new Error('工作区已切换，请刷新运行记录。');
@@ -42,7 +45,7 @@ export class PlanResults {
     const selected = await this.deps.repos().planResults.delivery(Number(row.id));
     if (!selected) return row.association?.planId || row.association?.skillRunId || row.association?.noticeId || row.dedup_key.startsWith('plan-result-')
       ? { status: 'failed', error: '缺少原计划的固定投递关联，未发送。' } : null;
-    const { delivery, notice, run, obsolete } = selected, plan = run.snapshot.plan;
+    const { delivery, notice, run } = selected, plan = run.snapshot.plan;
     if (delivery.fallback_for_outbox_id != null) return this.prepareStandIn(row, selected);
     if (!plan || run.plan_id !== plan.id || notice.plan_id !== plan.id || notice.run_id !== run.id || delivery.run_id !== run.id
       || !notice.destination || taskPlanFingerprint(notice.destination) !== taskPlanFingerprint(plan.authorization.delivery)
@@ -59,8 +62,7 @@ export class PlanResults {
       || row.association.inboxEventId || row.association.workItemId || row.association.workerRunId || row.segment_group !== notice.id)) {
       return { status: 'failed', error: '微信投递与原计划结果及固定身份的关联不符，未发送。' };
     }
-    if (obsolete) return { status: 'expired', error: '原处理要求已经结束或更新，旧通知保留而不再推送。' };
-    if (delivery.expires_at && new Date(delivery.expires_at).getTime() <= Date.now()) return { status: 'expired', error: '普通结果超过本次触发的投递有效期，结果仍保留。' };
+    const ended = this.ended(selected); if (ended) return ended;
     // The channels that came before WeChat ask first whether it is quiet, as they always did: a pause comes before any
     // identity check, and a preference that cannot be read is a warning, not a hold. WeChat may not take that reading as
     // permission (WX-18), so it verifies its identity first and reads the preference failing closed.
@@ -69,18 +71,34 @@ export class PlanResults {
     try { await this.deps.access.verifyDelivery(notice.destination); }
     catch (error) { return { status: toWeixin ? 'limited' : 'failed', error: `固定投递目标核验失败：${(error as Error).message}` }; }
     const quiet = toWeixin && !delivery.override_quiet ? await this.deps.silence.prepare() : null;
-    // The original request may have been resolved while identity or quiet
-    // preferences were being read. Recheck the saved intent after preparation.
-    const latest = await this.deps.repos().planResults.delivery(Number(row.id));
-    if (!latest || taskPlanFingerprint([latest.delivery, latest.notice, latest.run.plan_id, latest.run.snapshot.plan])
-      !== taskPlanFingerprint([delivery, notice, run.plan_id, plan])) {
-      return { status: 'failed', error: '投递准备期间原计划结果关联已变化，未发送。' };
-    }
-    if (latest.obsolete) return { status: 'expired', error: '原处理要求已经结束或更新，旧通知保留而不再推送。' };
+    const changed = await this.changedSince(selected); if (changed) return changed;
     // Keep this check until the transport has finished every async step.
     // A successful preflight must not discard the authority version or clock.
+    return this.finalCheck(delivery, () => quiet ? quiet() : quietUntil);
+  }
+  /** Validity is the same for a row and for the row standing in for it: a notice that is no longer current,
+   * or a deadline that has passed, ends the delivery while the result stays readable. */
+  private ended(selected: SelectedDelivery): DeliveryHold | null {
+    if (selected.obsolete) return { status: 'expired', error: '原处理要求已经结束或更新，旧通知保留而不再推送。' };
+    if (selected.delivery.expires_at && new Date(selected.delivery.expires_at).getTime() <= Date.now()) return { status: 'expired', error: '普通结果超过本次触发的投递有效期，结果仍保留。' };
+    return null;
+  }
+  /** The saved intent may be resolved while identity or quiet preferences are being read. Read it again and
+   * refuse to send when anything the preparation was based on has changed. */
+  private async changedSince(selected: SelectedDelivery): Promise<DeliveryHold | null> {
+    const { delivery, notice, run } = selected;
+    const latest = await this.deps.repos().planResults.delivery(Number(delivery.outbox_id));
+    if (!latest || taskPlanFingerprint([latest.delivery, latest.notice, latest.run.plan_id, latest.run.snapshot.plan])
+      !== taskPlanFingerprint([delivery, notice, run.plan_id, run.snapshot.plan])) {
+      return { status: 'failed', error: '投递准备期间原计划结果关联已变化，未发送。' };
+    }
+    return latest.obsolete ? { status: 'expired', error: '原处理要求已经结束或更新，旧通知保留而不再推送。' } : null;
+  }
+  /** Kept until the transport has finished every async step, so a successful preflight does not discard the
+   * authority version or the clock reading it was based on. */
+  private finalCheck(delivery: { expires_at: Date | null }, quiet: () => Date | null): () => DeliveryHold | null {
     return () => {
-      const until = quiet ? quiet() : quietUntil, now = Date.now();
+      const until = quiet(), now = Date.now();
       if (delivery.expires_at && new Date(delivery.expires_at).getTime() <= now) return { status: 'expired', error: '投递准备完成时已超过有效期，结果仍保留。' };
       if (until && until.getTime() > now) return this.held(until, delivery);
       return null;
@@ -89,40 +107,31 @@ export class PlanResults {
   /** A Feishu row standing in for a WeChat row (#315) is checked against that row rather than against the
    * notice's WeChat destination, then follows the order Feishu always had: quiet hours, then identity. The
    * WeChat row's own checks are untouched. */
-  private async prepareStandIn(row: OutboxRow, selected: NonNullable<Awaited<ReturnType<Repos['planResults']['delivery']>>>): Promise<PreparedDeliveryCheck> {
-    const { delivery, notice, run, obsolete } = selected, plan = run.snapshot.plan, repo = this.deps.repos().planResults;
+  private async prepareStandIn(row: OutboxRow, selected: SelectedDelivery): Promise<PreparedDeliveryCheck> {
+    const { delivery, notice, run } = selected, plan = run.snapshot.plan;
     const originalId = delivery.fallback_for_outbox_id == null ? null : Number(delivery.fallback_for_outbox_id);
-    const original = originalId == null ? null : await repo.delivery(originalId), originalRow = originalId == null ? null : await this.deps.repos().outbox.get(originalId);
+    const original = originalId == null ? null : await this.deps.repos().planResults.delivery(originalId),
+      originalRow = originalId == null ? null : await this.deps.repos().outbox.get(originalId);
     if (!plan || run.plan_id !== plan.id || notice.plan_id !== plan.id || notice.run_id !== run.id || delivery.run_id !== run.id || !original || !originalRow
       || original.delivery.fallback_for_outbox_id != null || original.delivery.notice_id !== notice.id || original.delivery.run_id !== run.id
       || !original.notice.destination || taskPlanFingerprint(original.notice.destination) !== taskPlanFingerprint(notice.destination)
       || originalRow.channel !== 'weixin'
       || row.association?.planId !== plan.id || row.association?.skillRunId !== run.id || row.association?.noticeId !== notice.id
       || row.association.inboxEventId || row.association.workItemId || row.association.workerRunId
-      || !matchesStandIn(row, originalRow, await repo.firstStandInIndex(notice.id))) {
+      || !matchesStandIn(row, originalRow, delivery.fallback_first_index ?? 0)) {
       return { status: 'failed', error: '回退到飞书的投递与原微信投递的关联不符，未发送。' };
     }
-    if (obsolete) return { status: 'expired', error: '原处理要求已经结束或更新，旧通知保留而不再推送。' };
-    if (delivery.expires_at && new Date(delivery.expires_at).getTime() <= Date.now()) return { status: 'expired', error: '普通结果超过本次触发的投递有效期，结果仍保留。' };
+    const ended = this.ended(selected); if (ended) return ended;
     const quietUntil = delivery.override_quiet ? null : await this.deps.silence.silentUntil();
     if (quietUntil && quietUntil.getTime() > Date.now()) return this.held(quietUntil, delivery);
     let target: string;
     try { target = await this.deps.access.fallbackTarget(); }
     catch (error) { return { status: 'failed', error: `固定投递目标核验失败：${(error as Error).message}` }; }
     if (target !== row.target) return { status: 'failed', error: '飞书主人已改变，回退未发送；请在电脑端核对。' };
-    // The original request may have been resolved while the identity was read: recheck both rows.
-    const latest = await repo.delivery(Number(row.id)), latestOriginal = await this.deps.repos().outbox.get(originalId!);
-    if (!latest || !latestOriginal || latestOriginal.status !== 'redirected'
-      || taskPlanFingerprint([latest.delivery, latest.notice, latest.run.plan_id, latest.run.snapshot.plan]) !== taskPlanFingerprint([delivery, notice, run.plan_id, plan])) {
-      return { status: 'failed', error: '投递准备期间原计划结果关联已变化，未发送。' };
-    }
-    if (latest.obsolete) return { status: 'expired', error: '原处理要求已经结束或更新，旧通知保留而不再推送。' };
-    return () => {
-      const now = Date.now();
-      if (delivery.expires_at && new Date(delivery.expires_at).getTime() <= now) return { status: 'expired', error: '投递准备完成时已超过有效期，结果仍保留。' };
-      if (quietUntil && quietUntil.getTime() > now) return this.held(quietUntil, delivery);
-      return null;
-    };
+    // The original request may have been resolved while the identity was read: recheck the original row too.
+    if ((await this.deps.repos().outbox.get(originalId!))?.status !== 'redirected') return { status: 'failed', error: '投递准备期间原计划结果关联已变化，未发送。' };
+    const changed = await this.changedSince(selected); if (changed) return changed;
+    return this.finalCheck(delivery, () => quietUntil);
   }
   private held(silentUntil: Date, delivery: { expires_at: Date | null }): DeliveryHold {
     return { status: 'pending', error: '免打扰期间暂缓投递。',

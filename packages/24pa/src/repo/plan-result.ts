@@ -19,11 +19,14 @@ export interface PlanDelivery {
   expires_at: Date | null; override_quiet: boolean;
   /** Set on the Feishu row standing in for the WeChat row it names (#315). */
   fallback_for_outbox_id?: number | null;
+  /** The lowest segment index redirected when this stand-in was created; only that segment's row carries the note. */
+  fallback_first_index?: number | null;
 }
 /** #315: where a stand-in row goes. Without a Feishu owner the WeChat row is left as it is and the reason is recorded. */
-export interface FallbackRequest { target: string | null; minimumMs?: number; horizonMs?: number }
-/** A WeChat row the platform did not take, with no stand-in yet, not handled by the owner, not already
- * recorded as blocked, and still inside its validity (or the horizon of the notices that have none). */
+export interface FallbackRequest { target: string | null }
+/** A WeChat row the platform did not take (the query form of `undelivered()` in plan-fallback.ts, which
+ * re-checks the same rows under lock), with no stand-in yet, not handled by the owner, not already recorded
+ * as blocked, and still inside its validity (or the horizon of the notices that have none). */
 const REDIRECTABLE = `o.channel = 'weixin' and o.status in ('limited', 'failed') and (o.status = 'limited' or o.attempts >= 3)
   and o.message_id is null and o.acceptance is null
   and not exists (select 1 from pa24.task_plan_delivery_change c where c.outbox_id = o.id
@@ -142,27 +145,32 @@ export class PlanResultRepo {
   }
 
   /** #315: whether any WeChat row is waiting for a Feishu row to stand in for it. Asked before the Feishu
-   * owner is resolved, which reads the platform and must not run on every dispatcher tick. */
-  async hasRedirectable(now = new Date()): Promise<boolean> {
+   * owner is resolved, so a tick with nothing to redirect does not resolve it. */
+  async hasRedirectable(): Promise<boolean> {
     // The cheap test keeps the dispatcher tick from running the full query when nothing is waiting.
     if (!(await this.db.query(`select 1 from pa24.outbox o where o.channel = 'weixin' and o.status in ('limited', 'failed') limit 1`)).rows.length) return false;
-    return (await this.db.query(`select 1 from pa24.task_plan_delivery d join pa24.outbox o on o.id = d.outbox_id join pa24.task_plan_notice n on n.id = d.notice_id
+    return (await this.redirectable()).rows.length > 0;
+  }
+  private redirectable() {
+    const now = Date.now();
+    return this.db.query(`select 1 from pa24.task_plan_delivery d join pa24.outbox o on o.id = d.outbox_id join pa24.task_plan_notice n on n.id = d.notice_id
       where d.fallback_for_outbox_id is null and n.status = 'queued' and ${REDIRECTABLE} limit 1`,
-    [new Date(now.getTime() + FALLBACK_MINIMUM_MS), new Date(now.getTime() - FALLBACK_HORIZON_MS)])).rows.length > 0;
+    [new Date(now + FALLBACK_MINIMUM_MS), new Date(now - FALLBACK_HORIZON_MS)]);
   }
 
   /** #315: a WeChat row the platform did not take gets a Feishu row standing in for it under the same notice.
    * The original keeps its recipient and binding and is closed as `redirected`, so it is never sent twice.
    * One transaction per notice: either every stand-in of the notice is recorded, or none. */
   async redirect(request: FallbackRequest): Promise<void> {
-    const now = new Date(), minimumMs = request.minimumMs ?? FALLBACK_MINIMUM_MS, horizonMs = request.horizonMs ?? FALLBACK_HORIZON_MS;
+    const now = new Date();
     const notices = (await this.db.query<{ notice_id: string }>(`select distinct d.notice_id from pa24.task_plan_delivery d
       join pa24.outbox o on o.id = d.outbox_id join pa24.task_plan_notice n on n.id = d.notice_id
-      where d.fallback_for_outbox_id is null and n.status = 'queued' and ${REDIRECTABLE}`, [new Date(now.getTime() + minimumMs), new Date(now.getTime() - horizonMs)])).rows;
+      where d.fallback_for_outbox_id is null and n.status = 'queued' and ${REDIRECTABLE}`,
+    [new Date(now.getTime() + FALLBACK_MINIMUM_MS), new Date(now.getTime() - FALLBACK_HORIZON_MS)])).rows;
     for (const row of notices) {
       try {
         // The run's stored status follows at once, so a stand-in held by quiet hours already reads as pending.
-        const runId = await this.db.withTransaction(tx => this.standIn(tx, row.notice_id, request.target, { minimumMs, horizonMs }, now, 'system'));
+        const runId = await this.db.withTransaction(tx => this.standIn(tx, { noticeId: row.notice_id, target: request.target, now, actor: 'system' }));
         if (runId) await this.refresh(runId);
       } catch (error) { console.warn(`[pa24] 回退到飞书未记录，下次对账再试：${(error as Error).message}`); }
     }
@@ -170,8 +178,9 @@ export class PlanResultRepo {
 
   /** Closes WeChat rows as redirected and records the Feishu rows standing in for them. `only` names the one
    * row the owner asked about; the segments after it follow because WeChat can no longer send them. */
-  private async standIn(tx: PaQueryer, noticeId: string, target: string | null, limits: { minimumMs: number; horizonMs: number }, now: Date,
-    actor: 'system' | 'owner', only?: OutboxRow, request?: { id: string; hash: string }): Promise<string | null> {
+  private async standIn(tx: PaQueryer, input: { noticeId: string; target: string | null; now: Date; actor: 'system' | 'owner';
+    only?: OutboxRow; request?: { id: string; hash: string } }): Promise<string | null> {
+    const { noticeId, target, now, actor, only, request } = input;
     const notice = (await tx.query<PlanNotice>('select * from pa24.task_plan_notice where id = $1', [noticeId])).rows[0];
     const run = notice ? (await tx.query<SkillRunRow>('select * from pa24.skill_run where id = $1', [notice.run_id])).rows[0] : undefined;
     if (!notice || !run || !notice.destination || notice.destination.channel !== 'weixin') { if (only) throw new Error('只有微信目标的投递可以改由飞书送达。'); return null; }
@@ -191,7 +200,7 @@ export class PlanResultRepo {
       ...(await tx.query<{ outbox_id: number }>(`select r.outbox_id from pa24.delivery_review r
         join pa24.task_plan_delivery d on d.outbox_id = r.outbox_id where d.notice_id = $1`, [noticeId])).rows,
     ].map(row => Number(row.outbox_id)));
-    const within = (row: PlanDeliveryRow): boolean => row.expires_at ? new Date(row.expires_at).getTime() > now.getTime() + limits.minimumMs : startedAt.getTime() > now.getTime() - limits.horizonMs;
+    const within = (row: PlanDeliveryRow): boolean => row.expires_at ? new Date(row.expires_at).getTime() > now.getTime() + FALLBACK_MINIMUM_MS : startedAt.getTime() > now.getTime() - FALLBACK_HORIZON_MS;
     let chosen: PlanDeliveryRow[];
     if (only) {
       const row = originals.find(item => Number(item.outbox_id) === Number(only.id));
@@ -221,8 +230,8 @@ export class PlanResultRepo {
         standInId = Number((await enqueueOutbox(tx, { dedupKey: fallbackKey(noticeId, index), channel: 'feishu', target, kind: 'text',
           content: { text: fallbackText(row.outbox, firstIndex) }, association: row.outbox.association ?? undefined,
           segmentGroup: fallbackGroup(noticeId), segmentIndex: index })).row.id);
-        await tx.query(`insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, expires_at, override_quiet, fallback_for_outbox_id)
-          values ($1,$2,$3,'text',$4,$5,$6) on conflict (outbox_id) do nothing`, [standInId, noticeId, notice.run_id, row.expires_at, row.override_quiet, id]);
+        await tx.query(`insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, expires_at, override_quiet, fallback_for_outbox_id, fallback_first_index)
+          values ($1,$2,$3,'text',$4,$5,$6,$7) on conflict (outbox_id) do nothing`, [standInId, noticeId, notice.run_id, row.expires_at, row.override_quiet, id, firstIndex]);
         await tx.query(`update pa24.outbox set status = 'redirected', revision = revision + 1, next_attempt_at = null where id = $1`, [id]);
       }
       await tx.query('insert into pa24.task_plan_delivery_change (request_id, request_hash, outbox_id, record) values ($1,$2,$3,$4)',
@@ -236,13 +245,6 @@ export class PlanResultRepo {
             : actor === 'owner' ? '本人选择改由飞书送达。' : '微信未能送达，改由飞书送达。' })]);
     }
     return notice.run_id;
-  }
-
-  /** The lowest segment index a notice redirected: only that segment's stand-in carries the note. */
-  async firstStandInIndex(noticeId: string): Promise<number> {
-    const rows = (await this.db.query<{ segment_index: number }>(`select o.segment_index from pa24.task_plan_delivery d join pa24.outbox o on o.id = d.outbox_id
-      where d.notice_id = $1 and d.fallback_for_outbox_id is not null order by o.segment_index`, [noticeId])).rows;
-    return rows.length ? Number(rows[0]!.segment_index) : 0;
   }
 
   async delivery(outboxId: number) {
@@ -291,8 +293,8 @@ export class PlanResultRepo {
         // the owner's request id, so a repeated request changes nothing.
         if (!linked) throw new Error('投递不属于此运行。');
         if (row.channel !== 'weixin' || row.status === 'redirected') throw new Error('只有微信目标的投递可以改由飞书送达，且只能一次。');
-        await this.standIn(tx, linked.notice_id, input.target ?? null, { minimumMs: FALLBACK_MINIMUM_MS, horizonMs: FALLBACK_HORIZON_MS }, new Date(), 'owner', row,
-          { id: input.requestId, hash: input.requestHash });
+        await this.standIn(tx, { noticeId: linked.notice_id, target: input.target ?? null, now: new Date(), actor: 'owner', only: row,
+          request: { id: input.requestId, hash: input.requestHash } });
         return;
       }
       if (input.op === 'review' && (row.status !== 'unknown' || row.message_id || row.acceptance)) throw new Error('此投递无需未知结果核对，请刷新。');

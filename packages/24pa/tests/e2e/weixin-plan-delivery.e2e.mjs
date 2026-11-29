@@ -211,7 +211,7 @@ it('WX-18/19 停用微信不阻断已授权业务，结果经飞书回退送达�
     for (const id of redirected) expect((await state()).impact.deliveries).not.toContain(id);
     // The run list says these were delivered via Feishu, so the owner is not left thinking WeChat took them.
     const listed = await host.api('runs', { workspaceBinding: binding, kind: 'runs', range: 'all', planId: row.id });
-    expect(listed.rows).toHaveLength(3); expect(listed.rows.every(item => item.delivery_fallback === true && item.delivery_status === 'sent')).toBe(true);
+    expect(listed.rows).toHaveLength(3); expect(listed.rows.every(item => item.delivery_stand_in_sent === true && item.delivery_status === 'sent')).toBe(true);
   } finally { await bindingChange('enable'); }
   // WeChat is back, but Feishu already delivered these results: the redirected row is not retried over WeChat.
   const result = await detail(run.id), item = result.deliveries[0].deliveries[0];
@@ -565,6 +565,37 @@ it.each(['rate-limit', 'http-error', 'network-error', 'rejected'])('WX-19 平台
       generation: current.binding_generation, confirm: true, evidence: '结束隔离平台异常测试，放弃该次未发送投递，保留业务结果。' });
     expect(wx.sent).toHaveLength(before + 1);
   } finally { wx.state.sendMode = 'native'; }
+}, 90000);
+
+it('WX-18 前段经微信送达、后段被平台明确拒绝三次后从这一段起回退，注明写「第 2 段起」，前段不重复', async () => {
+  const body = '后段回退的结果。'.repeat(520);
+  await writeFile(scriptPath, JSON.stringify({ onlySkillRuns: true, steps: [{ text: body }] }));
+  let row = (await action('plan.change', { op: 'save', title: '微信分段后半回退', skillId,
+    timing: { type: 'daily', time: '09:00:00' }, delivery: { channel: 'weixin', overrideQuiet: true } })).plan;
+  const preview = await host.api('plans.preview', { id: row.id, workspaceBinding: binding });
+  row = (await action('plan.change', { op: 'enable', id: row.id, expectedRevision: row.revision, confirm: true, fingerprint: preview.fingerprint })).plan;
+  row = (await action('plan.change', { op: 'pause', id: row.id, expectedRevision: row.revision })).plan;
+  // The first segment is taken. The second is refused each of its three attempts; the refusal is definite.
+  wx.state.sendModes = ['native', 'rejected', 'rejected', 'rejected'];
+  const before = wx.sent.length, requests = llm.requests.length;
+  try {
+    const run = (await action('plan.change', { op: 'run', id: row.id, confirm: true, fingerprint: (await host.api('plans.run-preview', { id: row.id, workspaceBinding: binding })).fingerprint })).run;
+    const stoodIn = await until(() => detail(run.id), value => value.run.delivery_status === 'sent');
+    const notice = stoodIn.deliveries[0], originals = notice.deliveries.filter(item => !item.fallback_for_outbox_id), standIns = notice.deliveries.filter(item => item.fallback_for_outbox_id);
+    expect(originals.map(item => [item.outbox.status, item.outbox.segment_index])).toEqual([['sent', 0], ['redirected', 1]]);
+    expect(originals[0].outbox.message_id).toBeTruthy(); expect(originals[1].outbox).toMatchObject({ attempts: 3, message_id: null, acceptance: null });
+    expect(standIns).toHaveLength(1);
+    expect(standIns[0]).toMatchObject({ fallback_first_index: 1 });
+    expect(Number(standIns[0].fallback_for_outbox_id)).toBe(Number(originals[1].outbox_id));
+    expect(standIns[0].outbox).toMatchObject({ channel: 'feishu', status: 'sent', segment_index: 1 });
+    expect(standIns[0].outbox.content.text).toBe(`第 2 段起微信未能送达，改由飞书送达\n${originals[1].outbox.content.text}`);
+    expect(originals[1].changes.at(-1).record).toMatchObject({ actor: 'system', op: 'fallback', reason: '微信未能送达，改由飞书送达。' });
+    // Four WeChat sends in all: the first segment once, the second its three refused attempts.
+    expect(wx.sent).toHaveLength(before + 4); expect(llm.requests).toHaveLength(requests + 1);
+    expect(stoodIn.run.result).toBe(body); expect(notice.destination.channel).toBe('weixin');
+    const listed = await host.api('runs', { workspaceBinding: binding, kind: 'runs', range: 'all', planId: row.id });
+    expect(listed.rows.map(item => item.delivery_stand_in_sent)).toEqual([true]);
+  } finally { wx.state.sendModes = undefined; wx.state.sendMode = 'native'; }
 }, 90000);
 
 it('WX-18 未知结果由本人核对为未收到后不自动回退，本人明确选择才改由飞书送达', async () => {

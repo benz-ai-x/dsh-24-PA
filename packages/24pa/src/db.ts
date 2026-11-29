@@ -960,8 +960,10 @@ export const MIGRATIONS: readonly { version: number; statements: readonly string
     statements: [`alter table pa24.skill_run add column if not exists read_scope jsonb`],
   },
   {
-    // #315: a Feishu row that carries a plan result WeChat could not deliver names the WeChat row it stands in for.
+    // #315: a Feishu row that carries a plan result WeChat could not deliver names the WeChat row it stands in
+    // for and the lowest segment index of the stand-in group it was created in (that is where the note goes).
     version: 36,
-    statements: [`alter table pa24.task_plan_delivery add column if not exists fallback_for_outbox_id bigint`],
+    statements: [`alter table pa24.task_plan_delivery add column if not exists fallback_for_outbox_id bigint`,
+      `alter table pa24.task_plan_delivery add column if not exists fallback_first_index int`],
   },
 ];

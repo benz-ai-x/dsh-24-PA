@@ -12,7 +12,9 @@ export const fallbackKey = (noticeId: string, index: number): string => `${notic
 export const fallbackGroup = (noticeId: string): string => `${noticeId}:fallback`;
 
 /** Whether a WeChat plan row definitely did not reach the platform. The platform was either never asked
- * (the target could not be verified) or refused three times; either way there is no receipt to honour. */
+ * (the target could not be verified) or refused three times; either way there is no receipt to honour.
+ * This is the in-memory form of the SQL predicate `REDIRECTABLE` in repo/plan-result.ts, which selects the
+ * rows and this re-checks under lock: the two must admit the same rows. */
 export function undelivered(row: Pick<OutboxRow, 'channel' | 'status' | 'attempts' | 'message_id' | 'acceptance'>): boolean {
   return row.channel === 'weixin' && !row.message_id && !row.acceptance
     && (row.status === 'limited' || (row.status === 'failed' && row.attempts >= 3));

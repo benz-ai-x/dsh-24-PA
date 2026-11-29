@@ -70,8 +70,8 @@ for (const backend of ['sqlite', 'postgres']) describe(`微信结果回退到飞
     }, beforeSend: row => results.beforeSend(row), updated: row => results.updated(row) });
   // A full pass: settle the run, let the dispatcher try WeChat, then let the next reconciliation stand Feishu in.
   const pass = async () => { await results.reconcile(); await worker().drain(); await results.reconcile(); await worker().drain(); };
-  const changeFor = async (run, op, extra = {}) => {
-    const row = (await notices(run)).at(-1).deliveries[0];
+  const changeFor = async (run, op, extra = {}, index = 0) => {
+    const row = (await notices(run)).at(-1).deliveries[index];
     return { op, runId: run.id, outboxId: Number(row.outbox_id), fingerprint: row.fingerprint, requestId: randomUUID(), workspaceBinding: 'workspace', confirm: true, ...extra };
   };
   const originals = async run => (await rows(run)).filter(row => !row.fallback_for_outbox_id);
@@ -192,7 +192,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`微信结果回退到飞
     expect((await standIns(quiet))[0].outbox.status).toBe('sent');
   });
 
-  it('回退行自己失败时按普通飞书行处理；回退送达后原行不能再经微信补投', async () => {
+  it('回退行自己失败时按普通飞书行处理；原行已回退，微信恢复后也不再经微信补投或发送', async () => {
     const run = await finish(); await results.reconcile(); await worker().drain();
     state.feishuOutcome = 'failed'; await results.reconcile();
     const pump = worker();
@@ -202,6 +202,46 @@ for (const backend of ['sqlite', 'postgres']) describe(`微信结果回退到飞
     await expect(results.change(await changeFor(run, 'retry'))).rejects.toThrow(/失败或受限/);
     await results.reconcile(); await pump.drain();
     expect((await originals(run))[0].outbox.status).toBe('redirected'); expect(sent.weixin).toEqual([]);
+    expect((await standIns(run))[0].outbox.status).toBe('failed');
+  });
+
+  it('前段经微信送达、后段本人核对为未收到后选择回退：注明写「第 2 段起」，回退行按这一段核对', async () => {
+    state.weixinAvailable = true; state.weixinOutcome = 'unknown';
+    const run = await finish('completed', '三'.repeat(4100)); await results.reconcile(); await worker().drain();
+    expect((await originals(run)).map(row => row.outbox.status)).toEqual(['unknown', 'pending']);
+    await results.change(await changeFor(run, 'review', { outcome: 'sent', evidence: '本人在微信里看到了第 1 段。' }, 0));
+    await worker().drain();
+    expect((await originals(run)).map(row => row.outbox.status)).toEqual(['sent', 'unknown']);
+    await results.change(await changeFor(run, 'review', { outcome: 'not_sent', evidence: '本人在微信里没有看到第 2 段。' }, 1));
+    await results.change(await changeFor(run, 'fallback', {}, 1)); await worker().drain();
+    const [standIn] = await standIns(run), [, second] = await originals(run);
+    expect(standIn.outbox).toMatchObject({ status: 'sent', segment_index: 1 });
+    expect(Number(standIn.fallback_first_index)).toBe(1);
+    expect(standIn.outbox.content.text).toBe(`第 2 段起微信未能送达，改由飞书送达\n${second.outbox.content.text}`);
+    expect(sent.weixin).toHaveLength(2); expect(sent.feishu).toHaveLength(1);
+    expect((await notices(run))[0]).toMatchObject({ deliveryStatus: 'sent', fallback: true });
+  });
+
+  it('本人先回退后段、再回退前段：每条回退行按各自建立时的起点核对正文与注明', async () => {
+    state.weixinAvailable = true; state.weixinOutcome = 'unknown';
+    const run = await finish('completed', '四'.repeat(8300)); await results.reconcile(); await worker().drain();
+    expect((await originals(run)).map(row => row.outbox.status)).toEqual(['unknown', 'pending', 'pending']);
+    await results.change(await changeFor(run, 'fallback', {}, 1));
+    expect((await originals(run)).map(row => row.outbox.status)).toEqual(['unknown', 'redirected', 'redirected']);
+    expect((await standIns(run)).map(row => row.outbox.status)).toEqual(['pending', 'pending']);
+    await results.change(await changeFor(run, 'review', { outcome: 'not_sent', evidence: '本人在微信里没有看到第 1 段。' }, 0));
+    await results.change(await changeFor(run, 'fallback', {}, 0));
+    // Nothing went out in between: by now the lowest redirected segment is the first one, so a stand-in
+    // checked against the notice's lowest segment instead of its own would be refused as mismatched.
+    await worker().drain();
+    expect((await originals(run)).map(row => row.outbox.status)).toEqual(['redirected', 'redirected', 'redirected']);
+    expect((await standIns(run)).map(row => [Number(row.fallback_first_index), row.outbox.status])).toEqual([[1, 'sent'], [1, 'sent'], [0, 'sent']]);
+    // Sent in segment order: the first segment's stand-in goes first even though it was chosen last.
+    const firstLines = sent.feishu.map(text => text.split('\n')[0]);
+    expect(firstLines.slice(0, 2)).toEqual(['微信未能送达，改由飞书送达', '第 2 段起微信未能送达，改由飞书送达']);
+    expect(firstLines[2].startsWith('四')).toBe(true);
+    expect(sent.weixin).toHaveLength(1);
+    expect((await notices(run))[0]).toMatchObject({ deliveryStatus: 'sent', fallback: true });
   });
 
   it('回退行在发送途中重启只补本地状态，不重复发送', async () => {
