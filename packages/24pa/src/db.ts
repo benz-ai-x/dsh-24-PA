@@ -964,6 +964,8 @@ export const MIGRATIONS: readonly { version: number; statements: readonly string
     // for and the lowest segment index of the stand-in group it was created in (that is where the note goes).
     version: 36,
     statements: [`alter table pa24.task_plan_delivery add column if not exists fallback_for_outbox_id bigint`,
-      `alter table pa24.task_plan_delivery add column if not exists fallback_first_index int`],
+      `alter table pa24.task_plan_delivery add column if not exists fallback_first_index int`,
+      // The run list reads the stand-ins of every run on each listing; this keeps that read to stand-in rows.
+      `create index if not exists task_plan_delivery_fallback_idx on pa24.task_plan_delivery (fallback_for_outbox_id) where fallback_for_outbox_id is not null`],
   },
 ];

@@ -250,19 +250,32 @@ for (const backend of ['sqlite', 'postgres']) describe(`全局运行档案 (${ba
       association: { planId: 'plan-fallback', skillRunId: 'r6', noticeId: 'notice-fallback' } });
     await repos.outbox.mark(original.row.id, { status: 'redirected' });
     await db.query("insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, override_quiet) values ($1,'notice-fallback','r6','text',false)", [original.row.id]);
-    const standIn = async index => {
-      const row = await repos.outbox.enqueue({ dedupKey: `plan-result-x:text:segment:0:fallback-feishu:${index}`, channel: 'feishu', target: 'feishu-owner', kind: 'text', content: { text: '微信未能送达，改由飞书送达\n原微信段' } });
+    // One stand-in at most per WeChat row, as the product's dedup key guarantees.
+    const standIn = async forId => {
+      const row = await repos.outbox.enqueue({ dedupKey: `plan-result-x:${forId}:fallback-feishu`, channel: 'feishu', target: 'feishu-owner', kind: 'text', content: { text: '微信未能送达，改由飞书送达\n原微信段' } });
       await db.query(`insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, override_quiet, fallback_for_outbox_id, fallback_first_index)
-        values ($1,'notice-fallback','r6','text',false,$2,0)`, [row.row.id, original.row.id]);
+        values ($1,'notice-fallback','r6','text',false,$2,0)`, [row.row.id, forId]);
+      return row.row.id;
+    };
+    const redirected = async dedupKey => {
+      const row = await repos.outbox.enqueue({ dedupKey, channel: 'weixin', target: 'wx-owner', kind: 'text', content: { text: '原微信段' },
+        deliveryTarget: { accountId: 'bot-wx', ownerId: 'wx-owner', generation: 'gen-wx', sessionId: 'pa24-weixin-test' },
+        association: { planId: 'plan-fallback', skillRunId: 'r6', noticeId: 'notice-fallback' } });
+      await repos.outbox.mark(row.row.id, { status: 'redirected' });
+      await db.query("insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, override_quiet) values ($1,'notice-fallback','r6','text',false)", [row.row.id]);
       return row.row.id;
     };
     const marker = async () => Object.fromEntries((await list({ query: 'r6' })).rows.map(row => [row.id, row.delivery_stand_in_sent]));
-    let id = await standIn(0);
+    let id = await standIn(original.row.id);
     expect(await marker()).toEqual({ r6: false });
     await repos.outbox.mark(id, { status: 'failed', error: '飞书未确认消息发送' });
     expect(await marker()).toEqual({ r6: false });
-    id = await standIn(1);
     await repos.outbox.mark(id, { status: 'sent', messageId: 'feishu-1' });
+    expect(await marker()).toEqual({ r6: true });
+    // A second redirected segment whose stand-in has not gone out: the result is not wholly there.
+    id = await standIn(await redirected('plan-result-x:text:segment:1'));
+    expect(await marker()).toEqual({ r6: false });
+    await repos.outbox.mark(id, { status: 'sent', messageId: 'feishu-2' });
     expect(await marker()).toEqual({ r6: true });
     expect((await list({ kind: 'work' })).rows[0]).not.toHaveProperty('delivery_stand_in_sent');
   });

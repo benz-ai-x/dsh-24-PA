@@ -122,14 +122,14 @@ export class RunHistoryRepo {
       });
     return { kind: filter.kind, rows: filter.kind === 'runs' ? await this.withStandIns(rows) : rows, total, empty, offset: filter.offset, limit: filter.limit };
   }
-  /** #315: the run list says which runs were delivered by a Feishu row standing in for WeChat, and only once
-   * Feishu has sent it: a failed or held stand-in says nothing yet. Read apart from the list query: a subquery
-   * projected before the main table would change the columns SQLite types the mixed projection after, and
-   * the export lists every run, so the page's ids are not passed back in. The set is bounded by the number
-   * of stand-ins ever sent. */
+  /** #315: the run list says which runs were delivered by Feishu rows standing in for WeChat, and only once
+   * every stand-in of the run was sent: a failed or held one says the result is not (wholly) there yet. Read
+   * apart from the list query: a subquery projected before the main table would change the columns SQLite
+   * types the mixed projection after, and the export lists every run, so the page's ids are not passed back
+   * in. It reads stand-in rows only, through the partial index of migration 36. */
   private async withStandIns(rows: Record<string, unknown>[]): Promise<Record<string, unknown>[]> {
-    const sent = (await this.db.query<{ run_id: string }>(`select distinct fd.run_id from pa24.task_plan_delivery fd join pa24.outbox fo on fo.id = fd.outbox_id
-      where fd.fallback_for_outbox_id is not null and fo.status = 'sent'`)).rows;
+    const sent = (await this.db.query<{ run_id: string }>(`select fd.run_id from pa24.task_plan_delivery fd join pa24.outbox fo on fo.id = fd.outbox_id
+      where fd.fallback_for_outbox_id is not null group by fd.run_id having sum(case when fo.status = 'sent' then 0 else 1 end) = 0`)).rows;
     const delivered = new Set(sent.map(row => row.run_id));
     return rows.map(row => ({ ...row, delivery_stand_in_sent: delivered.has(String(row.id)) }));
   }
