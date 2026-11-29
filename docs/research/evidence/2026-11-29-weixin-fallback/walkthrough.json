@@ -1,0 +1,237 @@
+{
+  "what": "回退投递的界面走查：三个电脑视口 × 明暗主题，两个状态；键盘只用 Tab 与回车完成「改由飞书送达」",
+  "how": "scripts/weixin-fallback-ui.mjs 起隔离真实宿主（官方 dsh 0.2.3-alpha.2 CLI、SQLite；微信、飞书与模型均为本地桩），无头 Chrome 158（zh-CN）经 DevTools 协议逐屏读取页面文字、按钮与溢出，并截图；三张截图随本记录保存",
+  "head": "495c1b7",
+  "chrome": "Google Chrome 158 headless",
+  "lang": "zh-CN",
+  "report": [
+    {
+      "tag": "1280x800-light",
+      "views": {
+        "stoodIn": {
+          "noticeLabel": "已送达（微信未能送达，改由飞书送达）",
+          "rows": [
+            "文本段 1 · 已回退weixin · 固定接收者 wx-test-owner已回退到飞书，不再经微信发送。 微信未能送达，改由飞书送达。固定投递目标核验失败：微信未连接到可用的本人绑定，请先在电脑端核对接入。投递有效至：2026/11/29 22:14:10",
+            "文本段 1 · 平台已接收feishu · 固定接收者 ou_review_owner回退到飞书：原微信投递未能送达。投递有效至：2026/11/29 22:14:10原平台回执：fake-24pa-2204ac03b2b750775914519ec08696698a560ce5"
+          ],
+          "buttons": [],
+          "overflow": {
+            "page": 0,
+            "content": 0,
+            "wide": 0
+          },
+          "background": "rgb(255, 255, 255)"
+        },
+        "ownerVerified": {
+          "noticeLabel": "投递失败",
+          "rows": [
+            "文本段 1 · 投递失败weixin · 固定接收者 wx-test-owner主人核对：本人在隔离微信会话核对该时段，没有收到这条结果。投递有效至：2026/11/29 22:14:13明确补投此结果改由飞书送达"
+          ],
+          "buttons": [
+            "明确补投此结果",
+            "改由飞书送达"
+          ],
+          "overflow": {
+            "page": 0,
+            "content": 0,
+            "wide": 0
+          },
+          "background": "rgb(255, 255, 255)"
+        }
+      }
+    },
+    {
+      "tag": "1280x800-dark",
+      "views": {
+        "stoodIn": {
+          "noticeLabel": "已送达（微信未能送达，改由飞书送达）",
+          "rows": [
+            "文本段 1 · 已回退weixin · 固定接收者 wx-test-owner已回退到飞书，不再经微信发送。 微信未能送达，改由飞书送达。固定投递目标核验失败：微信未连接到可用的本人绑定，请先在电脑端核对接入。投递有效至：2026/11/29 22:14:10",
+            "文本段 1 · 平台已接收feishu · 固定接收者 ou_review_owner回退到飞书：原微信投递未能送达。投递有效至：2026/11/29 22:14:10原平台回执：fake-24pa-2204ac03b2b750775914519ec08696698a560ce5"
+          ],
+          "buttons": [],
+          "overflow": {
+            "page": 0,
+            "content": 0,
+            "wide": 0
+          },
+          "background": "rgb(21, 21, 23)"
+        },
+        "ownerVerified": {
+          "noticeLabel": "投递失败",
+          "rows": [
+            "文本段 1 · 投递失败weixin · 固定接收者 wx-test-owner主人核对：本人在隔离微信会话核对该时段，没有收到这条结果。投递有效至：2026/11/29 22:14:13明确补投此结果改由飞书送达"
+          ],
+          "buttons": [
+            "明确补投此结果",
+            "改由飞书送达"
+          ],
+          "overflow": {
+            "page": 0,
+            "content": 0,
+            "wide": 0
+          },
+          "background": "rgb(21, 21, 23)"
+        }
+      }
+    },
+    {
+      "tag": "1440x900-light",
+      "views": {
+        "stoodIn": {
+          "noticeLabel": "已送达（微信未能送达，改由飞书送达）",
+          "rows": [
+            "文本段 1 · 已回退weixin · 固定接收者 wx-test-owner已回退到飞书，不再经微信发送。 微信未能送达，改由飞书送达。固定投递目标核验失败：微信未连接到可用的本人绑定，请先在电脑端核对接入。投递有效至：2026/11/29 22:14:10",
+            "文本段 1 · 平台已接收feishu · 固定接收者 ou_review_owner回退到飞书：原微信投递未能送达。投递有效至：2026/11/29 22:14:10原平台回执：fake-24pa-2204ac03b2b750775914519ec08696698a560ce5"
+          ],
+          "buttons": [],
+          "overflow": {
+            "page": 0,
+            "content": 0,
+            "wide": 0
+          },
+          "background": "rgb(255, 255, 255)"
+        },
+        "ownerVerified": {
+          "noticeLabel": "投递失败",
+          "rows": [
+            "文本段 1 · 投递失败weixin · 固定接收者 wx-test-owner主人核对：本人在隔离微信会话核对该时段，没有收到这条结果。投递有效至：2026/11/29 22:14:13明确补投此结果改由飞书送达"
+          ],
+          "buttons": [
+            "明确补投此结果",
+            "改由飞书送达"
+          ],
+          "overflow": {
+            "page": 0,
+            "content": 0,
+            "wide": 0
+          },
+          "background": "rgb(255, 255, 255)"
+        }
+      }
+    },
+    {
+      "tag": "1440x900-dark",
+      "views": {
+        "stoodIn": {
+          "noticeLabel": "已送达（微信未能送达，改由飞书送达）",
+          "rows": [
+            "文本段 1 · 已回退weixin · 固定接收者 wx-test-owner已回退到飞书，不再经微信发送。 微信未能送达，改由飞书送达。固定投递目标核验失败：微信未连接到可用的本人绑定，请先在电脑端核对接入。投递有效至：2026/11/29 22:14:10",
+            "文本段 1 · 平台已接收feishu · 固定接收者 ou_review_owner回退到飞书：原微信投递未能送达。投递有效至：2026/11/29 22:14:10原平台回执：fake-24pa-2204ac03b2b750775914519ec08696698a560ce5"
+          ],
+          "buttons": [],
+          "overflow": {
+            "page": 0,
+            "content": 0,
+            "wide": 0
+          },
+          "background": "rgb(21, 21, 23)"
+        },
+        "ownerVerified": {
+          "noticeLabel": "投递失败",
+          "rows": [
+            "文本段 1 · 投递失败weixin · 固定接收者 wx-test-owner主人核对：本人在隔离微信会话核对该时段，没有收到这条结果。投递有效至：2026/11/29 22:14:13明确补投此结果改由飞书送达"
+          ],
+          "buttons": [
+            "明确补投此结果",
+            "改由飞书送达"
+          ],
+          "overflow": {
+            "page": 0,
+            "content": 0,
+            "wide": 0
+          },
+          "background": "rgb(21, 21, 23)"
+        }
+      }
+    },
+    {
+      "tag": "1920x1080-light",
+      "views": {
+        "stoodIn": {
+          "noticeLabel": "已送达（微信未能送达，改由飞书送达）",
+          "rows": [
+            "文本段 1 · 已回退weixin · 固定接收者 wx-test-owner已回退到飞书，不再经微信发送。 微信未能送达，改由飞书送达。固定投递目标核验失败：微信未连接到可用的本人绑定，请先在电脑端核对接入。投递有效至：2026/11/29 22:14:10",
+            "文本段 1 · 平台已接收feishu · 固定接收者 ou_review_owner回退到飞书：原微信投递未能送达。投递有效至：2026/11/29 22:14:10原平台回执：fake-24pa-2204ac03b2b750775914519ec08696698a560ce5"
+          ],
+          "buttons": [],
+          "overflow": {
+            "page": 0,
+            "content": 0,
+            "wide": 0
+          },
+          "background": "rgb(255, 255, 255)"
+        },
+        "ownerVerified": {
+          "noticeLabel": "投递失败",
+          "rows": [
+            "文本段 1 · 投递失败weixin · 固定接收者 wx-test-owner主人核对：本人在隔离微信会话核对该时段，没有收到这条结果。投递有效至：2026/11/29 22:14:13明确补投此结果改由飞书送达"
+          ],
+          "buttons": [
+            "明确补投此结果",
+            "改由飞书送达"
+          ],
+          "overflow": {
+            "page": 0,
+            "content": 0,
+            "wide": 0
+          },
+          "background": "rgb(255, 255, 255)"
+        }
+      }
+    },
+    {
+      "tag": "1920x1080-dark",
+      "views": {
+        "stoodIn": {
+          "noticeLabel": "已送达（微信未能送达，改由飞书送达）",
+          "rows": [
+            "文本段 1 · 已回退weixin · 固定接收者 wx-test-owner已回退到飞书，不再经微信发送。 微信未能送达，改由飞书送达。固定投递目标核验失败：微信未连接到可用的本人绑定，请先在电脑端核对接入。投递有效至：2026/11/29 22:14:10",
+            "文本段 1 · 平台已接收feishu · 固定接收者 ou_review_owner回退到飞书：原微信投递未能送达。投递有效至：2026/11/29 22:14:10原平台回执：fake-24pa-2204ac03b2b750775914519ec08696698a560ce5"
+          ],
+          "buttons": [],
+          "overflow": {
+            "page": 0,
+            "content": 0,
+            "wide": 0
+          },
+          "background": "rgb(21, 21, 23)"
+        },
+        "ownerVerified": {
+          "noticeLabel": "投递失败",
+          "rows": [
+            "文本段 1 · 投递失败weixin · 固定接收者 wx-test-owner主人核对：本人在隔离微信会话核对该时段，没有收到这条结果。投递有效至：2026/11/29 22:14:13明确补投此结果改由飞书送达"
+          ],
+          "buttons": [
+            "明确补投此结果",
+            "改由飞书送达"
+          ],
+          "overflow": {
+            "page": 0,
+            "content": 0,
+            "wide": 0
+          },
+          "background": "rgb(21, 21, 23)"
+        }
+      }
+    }
+  ],
+  "keyboard": {
+    "presses": 2,
+    "choice": {
+      "text": "改由飞书送达",
+      "tag": "BUTTON",
+      "outline": "solid 3px",
+      "inside": true
+    },
+    "afterEnter": {
+      "noticeLabel": "待投递",
+      "buttons": [],
+      "rows": [
+        "文本段 1 · 已回退weixin · 固定接收者 wx-test-owner已回退到飞书，不再经微信发送。 本人选择改由飞书送达。主人核对：本人在隔离微信会话核对该时段，没有收到这条结果。投递有效至：2026/11/29 22:14:13",
+        "文本段 1 · 待投递feishu · 固定接收者 ou_review_owner回退到飞书：原微信投递未能送达。投递有效至：2026/11/29 22:14:13"
+      ]
+    }
+  },
+  "errors": []
+}
