@@ -175,10 +175,11 @@ function closure(records: Record<string, Record<string, any>[]>) {
     const originalOutbox = rows('outbox').find(item => Number(item.id) === Number(row.fallback_for_outbox_id));
     const standIn = rows('outbox').find(item => Number(item.id) === Number(row.outbox_id));
     // The starting segment says where the note goes: a whole number no higher than the stand-in's own segment.
-    const first = Number(row.fallback_first_index);
+    // Missing is not 0: only this package writes stand-ins, and it always writes the number.
+    const first = row.fallback_first_index;
     if (!original || original.fallback_for_outbox_id != null || original.notice_id !== row.notice_id || original.run_id !== row.run_id
       || !originalOutbox || originalOutbox.channel !== 'weixin' || originalOutbox.status !== 'redirected' || !standIn || standIn.channel !== 'feishu'
-      || row.fallback_first_index == null || !Number.isInteger(first) || first < 0 || first > Number(standIn?.segment_index ?? -1)) {
+      || typeof first !== 'number' || !Number.isInteger(first) || first < 0 || first > Number(standIn?.segment_index ?? -1)) {
       errors.push(`微信结果回退关联不符：${row.outbox_id}`);
     }
   }

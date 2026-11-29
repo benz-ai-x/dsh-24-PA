@@ -165,10 +165,10 @@ export class PlanResultRepo {
    * One transaction per notice: either every stand-in of the notice is recorded, or none. */
   async redirect(request: FallbackRequest): Promise<void> {
     const now = new Date();
-    for (const notice of await this.waiting()) {
+    for (const waitingNotice of await this.waiting()) {
       try {
         // The run's stored status follows at once, so a stand-in held by quiet hours already reads as pending.
-        const runId = await this.db.withTransaction(tx => this.standIn(tx, { noticeId: notice, target: request.target, now, actor: 'system' }));
+        const runId = await this.db.withTransaction(tx => this.standIn(tx, { noticeId: waitingNotice, target: request.target, now, actor: 'system' }));
         if (runId) await this.refresh(runId);
       } catch (error) { console.warn(`[pa24] 回退到飞书未记录，下次对账再试：${(error as Error).message}`); }
     }
