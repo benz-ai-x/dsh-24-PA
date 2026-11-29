@@ -50,8 +50,8 @@ await action('weixin.change', { action: 'login' }); await until(state, row => !!
 const seed = wx.input('/24pa');
 await until(state, row => row.inbox.some(item => item.payload.nativeId === seed.message_id && item.status === 'delivered') && row.deliveries.some(item => item.status === 'sent'), '首条回复');
 
-const plan = async (title, text) => {
-  await writeFile(scriptPath, JSON.stringify({ onlySkillRuns: true, steps: [{ text }] }));
+// `run` writes what the model answers before each run, so preparing a plan needs no model script.
+const plan = async title => {
   let row = (await action('plan.change', { op: 'save', title, skillId, timing: { type: 'daily', time: '09:00:00' }, delivery: { channel: 'weixin', overrideQuiet: true } })).plan;
   const preview = await host.api('plans.preview', { id: row.id, workspaceBinding: binding });
   row = (await action('plan.change', { op: 'enable', id: row.id, expectedRevision: row.revision, confirm: true, fingerprint: preview.fingerprint })).plan;
@@ -70,7 +70,7 @@ const withoutContext = async () => {
 const restore = async original => { await writeFile(secrets + '.fixture', original); await rename(secrets + '.fixture', secrets); };
 
 // C: WeChat is limited and too little validity is left to stand in: the owner still decides.
-const limitedText = '微信受限时保存的业务结果。', limited = await plan('回退走查：受限且临近到期', limitedText);
+const limitedText = '微信受限时保存的业务结果。', limited = await plan('回退走查：受限且临近到期');
 const originalSecrets = await withoutContext();
 let release; modelReply = new Promise(resolve => { release = resolve; });
 const limitedRun = await run(limited, limitedText);
@@ -79,14 +79,14 @@ await until(() => detail(limitedRun.id), value => value.run.delivery_status === 
 await restore(originalSecrets);
 
 // A: WeChat is disabled: Feishu stands in and delivers.
-const stoodInText = '微信停用期间保存的业务结果。', stoodIn = await plan('回退走查：微信停用期间的结果', stoodInText);
+const stoodInText = '微信停用期间保存的业务结果。', stoodIn = await plan('回退走查：微信停用期间的结果');
 await bindingChange('disable');
 const stoodInRun = await run(stoodIn, stoodInText);
 await until(() => detail(stoodInRun.id), value => value.run.delivery_status === 'sent', '微信停用期间的结果经飞书送达');
 await bindingChange('enable');
 
 // B: an unknown result the owner verified as not received: nothing stands in until the owner chooses.
-const verifiedText = '本人核对为未收到的结果。', verified = await plan('回退走查：结果未知由本人核对', verifiedText);
+const verifiedText = '本人核对为未收到的结果。', verified = await plan('回退走查：结果未知由本人核对');
 wx.state.sendMode = 'unknown';
 const verifiedRun = await run(verified, verifiedText);
 const unknown = await until(() => detail(verifiedRun.id), value => value.run.delivery_status === 'unknown', '未知结果');

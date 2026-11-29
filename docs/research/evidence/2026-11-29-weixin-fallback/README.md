@@ -1,0 +1,32 @@
+# 回退投递的电脑端走查证据
+
+对应 [#315](https://github.com/benz-ai-x/dsh-24-PA/issues/315) 第一步：规格 2.22、故事 169、测试组 S35 里的电脑端 T20。走查对象是 `walkthrough.json` 的 `head` 所记的提交；本目录的文件在其后的提交入库，代码没有差异。
+
+## 怎么来的
+
+1. `scripts/weixin-fallback-ui.mjs` 起一个隔离的真实宿主（官方 `@deepseek-ai/dsh@0.2.3-alpha.2` CLI、Node 24.22.3、SQLite），微信、飞书与模型都是本地替身，不联系任何真实账号。它备好三份微信目标的计划运行：
+   - **微信停用期间的结果**：原行已回退，飞书回退行已送达。
+   - **结果未知由本人核对**：本人核对为未收到，投递失败，等待本人选择补投或改由飞书送达。
+   - **受限且临近到期**：剩余有效期不足五分钟，不回退，留给本人处理（没有进这次走查，见「边界」）。
+2. `scripts/weixin-fallback-ui-drive.mjs` 用无头 Chrome（中文界面）经 DevTools 协议打开面板 →「24私助工作区」→ 运行记录 → 运行抽屉的「投递」分区，在 1280×800、1440×900、1920×1080 × 明暗主题下逐屏读取页面文字、按钮、横向溢出与背景色，并截图；最后只用 Tab 与回车完成一次「改由飞书送达」。
+
+复现（仓库根目录；`DSH_HOME`、`DSH_BIN` 指向隔离环境）：
+
+```sh
+node scripts/weixin-fallback-ui.mjs > /tmp/host.json &      # 等它输出带 "boundary" 的一行
+PA24_UI_HEAD=$(git rev-parse --short HEAD) node scripts/weixin-fallback-ui-drive.mjs /tmp/host.json /tmp/walkthrough
+```
+
+## 文件
+
+- `walkthrough.json`：驱动脚本的原始输出（每屏的文字、按钮、溢出、背景色，键盘走查的读数，页面报错清单），前面加了 `what`、`how`、`head` 三项说明。
+- `1440x900-light-stood-in.png`：已回退、回退行已送达的投递分区（浅色，1440×900）。
+- `1280x800-dark-owner-verified.png`：待本人选择的投递分区（深色，1280×800）。
+- `1440x900-light-keyboard-after.png`：键盘回车之后的投递分区。
+
+六种视口与主题的组合同样截图，这里只入库三张代表图；其余组合以 `walkthrough.json` 的读数为准。
+
+## 边界
+
+- 真实 dsh 宿主与真实面板代码只证明面板这一层。平台是替身，不证明真实微信或真实飞书上的发送与展示。
+- 「未配置飞书主人而没有回退」的受阻状态没有进走查，由面板单测覆盖（`tests/unit/manticore-panel.test.mjs`）。「受限且临近到期」在走查脚本里备好，但走查时已过有效期，没有截图；该情形由单测与端到端覆盖。
