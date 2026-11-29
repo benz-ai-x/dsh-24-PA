@@ -1,6 +1,8 @@
 > 只读笔记，由子代理分两轮写于 2026-11-29，阅读对象是 `main` 提交 `25e76c9` 的导出，没有运行任何测试。`S/` 指 `packages/24pa/src/`，`T/` 指 `packages/24pa/tests/`。
 >
 > 哪些经过独立重读：A、B、C、D、E.1、E.4 以及 G.2、G.5–G.8、G.10 里引用的源码段落由另一轮逐段重读并确认。E.2 的调用点表、F 节的测试清点、G.11 的规格行号取自本笔记，没有逐一重读。
+>
+> 审查后的补充与更正：「仍未核实」第 11 条（现网晨报走哪条路径）已由 2026-11-29 对 8010 的一次只读快照回答，记在研究文档「实施拆分」与「验证」两节。第 12 条所列的 `docs/agents/product.md`、`docs/agents/domain.md`、`docs/adr/0001-workspace-session-boundaries.md` 在写研究文档时已读，ADR 的 2026-11-08 修订原句已核对。G.4 引用的规格行号原写 :90，实为 :92，已改。E.2 第 1 行的运行期调用在 `runtime.ts:1853`，不是 :1854。
 
 # #315「微信发不出去时回退飞书」进入实施前的代码研究笔记
 
@@ -442,7 +444,7 @@ S/repo/reminder.ts:168-179：把一条 `reminder:` / `remindsrc:` 通知的入�
 - 绑定工作区后先 `outboxDelivery.recover()`（S/runtime.ts:1344-1346）→ `recoverInterrupted`（S/repo/outbox.ts:76-79）：`sending` 且无回执 → `unknown`（需本人核对，不可回退）；有回执 → `pending`（只补本地路由，不再调平台）。切换工作区期间出站抽运暂停（S/runtime.ts:1326、:1365）。
 - `limited`/`failed`/`pending` 原样保留，有效期到下一次 `reconcile()` 才结算。
 - 回退行自己也可能在发送中途被打断而成为 `unknown`；计划面板核对 `sent` 时，非微信行必须填平台消息 ID（S/repo/plan-result.ts:171），微信面板的 `review` 只接受微信行（S/repo/outbox.ts:126），回退的飞书行只能在计划面板核对。
-- 恢复备份后的风险：恢复出来的未决微信行，只要微信入口没在 `polling`（S/weixin-access.ts:68）或绑定不是 active，就会在下一次抽运时判 `limited`。若回退规则对 `limited` 即时生效，恢复动作本身会触发一串飞书补发；四类非结果通知没有有效期（S/repo/plan-result.ts:120），多久以前的都会被推。规格写有"恢复目标实例在明确核对身份与切换前不启动微信消费/发送…恢复不得盲目重发"（docs/planning/24PA-微信ClawBot接入-SPEC.md:90）。恢复流程具体怎样拦，未核实（见最后一节）。
+- 恢复备份后的风险：恢复出来的未决微信行，只要微信入口没在 `polling`（S/weixin-access.ts:68）或绑定不是 active，就会在下一次抽运时判 `limited`。若回退规则对 `limited` 即时生效，恢复动作本身会触发一串飞书补发；四类非结果通知没有有效期（S/repo/plan-result.ts:120），多久以前的都会被推。规格写有"恢复目标实例在明确核对身份与切换前不启动微信消费/发送…恢复不得盲目重发"（docs/planning/24PA-微信ClawBot接入-SPEC.md:92）。恢复流程具体怎样拦，未核实（见最后一节）。
 
 ### G.5 免打扰与回退的先后
 
