@@ -184,19 +184,24 @@ export class PlanResultRepo {
     const originals = rows.filter(row => row.fallback_for_outbox_id == null)
       .sort((a, b) => (a.outbox.segment_index ?? 0) - (b.outbox.segment_index ?? 0) || Number(a.outbox_id) - Number(b.outbox_id));
     const startedAt = new Date(run.triggered_at ?? run.created_at);
-    const handled = new Set((await tx.query<{ outbox_id: number }>(`select c.outbox_id from pa24.task_plan_delivery_change c
-      join pa24.task_plan_delivery d on d.outbox_id = c.outbox_id where d.notice_id = $1 and c.record->>'actor' = 'owner'`, [noticeId])).rows.map(row => Number(row.outbox_id)));
+    // Whatever the owner already did to a row (plan panel or WeChat card) keeps the system out of it.
+    const handled = new Set([
+      ...(await tx.query<{ outbox_id: number }>(`select c.outbox_id from pa24.task_plan_delivery_change c
+        join pa24.task_plan_delivery d on d.outbox_id = c.outbox_id where d.notice_id = $1 and c.record->>'actor' = 'owner'`, [noticeId])).rows,
+      ...(await tx.query<{ outbox_id: number }>(`select r.outbox_id from pa24.delivery_review r
+        join pa24.task_plan_delivery d on d.outbox_id = r.outbox_id where d.notice_id = $1`, [noticeId])).rows,
+    ].map(row => Number(row.outbox_id)));
     const within = (row: PlanDeliveryRow): boolean => row.expires_at ? new Date(row.expires_at).getTime() > now.getTime() + limits.minimumMs : startedAt.getTime() > now.getTime() - limits.horizonMs;
     let chosen: PlanDeliveryRow[];
     if (only) {
       const row = originals.find(item => Number(item.outbox_id) === Number(only.id));
       if (!row || row.outbox.status === 'redirected') throw new Error('此投递已经回退到飞书，不能重复改投。');
-      if (handled.has(Number(row.outbox_id)) && actor === 'system') throw new Error('本人已处理过此投递。');
       if (!['failed', 'limited', 'pending'].includes(row.outbox.status) || row.outbox.message_id || row.outbox.acceptance) throw new Error('只有明确未发送的投递可以改由飞书送达；未知结果须先核对。');
       if (!within(row)) throw new Error('此投递已超过有效期或时限，不能改由飞书送达。');
       chosen = [row];
     } else chosen = originals.filter(row => undelivered(row.outbox) && !handled.has(Number(row.outbox_id)) && within(row));
     if (!chosen.length) return null;
+    if (!target && actor === 'owner') throw new Error('未配置飞书主人，无法改由飞书送达。');
     // The dispatcher only claims a segment once every earlier one was sent, so the pending segments after a
     // redirected one can no longer go out over WeChat. They stand in with it and keep their own text.
     const chosenIds = new Set(chosen.map(row => Number(row.outbox_id)));
@@ -217,7 +222,6 @@ export class PlanResultRepo {
           values ($1,$2,$3,'text',$4,$5,$6) on conflict (outbox_id) do nothing`, [standInId, noticeId, notice.run_id, row.expires_at, row.override_quiet, id]);
         await tx.query(`update pa24.outbox set status = 'redirected', revision = revision + 1, next_attempt_at = null where id = $1`, [id]);
       }
-      if (!target && actor === 'owner') throw new Error('未配置飞书主人，无法改由飞书送达。');
       await tx.query('insert into pa24.task_plan_delivery_change (request_id, request_hash, outbox_id, record) values ($1,$2,$3,$4)',
         // The owner's own request id covers the row they asked about; the segments after it keep their own ids.
         [request && Number(only?.id) === id ? request.id : `${target ? 'fallback' : 'fallback-blocked'}:${id}:${revision}`,

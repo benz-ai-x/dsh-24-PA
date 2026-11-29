@@ -22,7 +22,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`微信结果回退到飞
   afterAll(async () => { await db?.close(); await cluster?.stop(); });
   beforeEach(async () => {
     for (const table of ['task_plan_delivery_change', 'task_plan_delivery', 'task_plan_notice', 'task_plan_run_outcome', 'plan_trigger', 'task_plan_change', 'task_plan_block',
-      'skill_run_call', 'skill_run_native', 'skill_run_review', 'skill_run_session', 'skill_run_control', 'skill_run_resume', 'skill_run', 'work_item', 'digest_plan', 'outbox']) await db.query(`delete from pa24.${table}`);
+      'skill_run_call', 'skill_run_native', 'skill_run_review', 'skill_run_session', 'skill_run_control', 'skill_run_resume', 'skill_run', 'work_item', 'digest_plan', 'delivery_review', 'outbox']) await db.query(`delete from pa24.${table}`);
     const markdown = '---\nname: fallback-test\ndescription: result\nmetadata:\n  track: agent\n  tools: []\n---\nReturn a result.';
     entry = await repos.skills.change({ ...identity(), op: 'save', displayName: '回退核验', version: { package_data: makeSkillPackage([{ path: 'SKILL.md', bytes: Buffer.from(markdown) }]), definition: parseSkillMarkdown(markdown), validation_error: null } });
     entry = await repos.skills.change({ ...identity(), op: 'publish', id: entry.id, expectedRevision: entry.revision, versionId: entry.draft_version });
@@ -220,6 +220,16 @@ for (const backend of ['sqlite', 'postgres']) describe(`微信结果回退到飞
     expect((await notices(run))[0].deliveryStatus).toBe('failed');
   });
 
+  it('本人在微信卡上处理过的行，系统不再自动回退', async () => {
+    const run = await finish(); await results.reconcile(); await worker().drain();
+    const [row] = await originals(run);
+    // The owner retried from the WeChat card; WeChat is limited again afterwards.
+    await db.query("insert into pa24.delivery_review (request_id, outbox_id, actor_session_id, action, evidence) values ($1, $2, 'local', 'retry', $3)",
+      [randomUUID(), row.outbox_id, JSON.stringify({ text: '本人已核对原投递，等待补投。' })]);
+    await results.reconcile(); await worker().drain();
+    expect((await originals(run))[0].outbox.status).toBe('limited'); expect(await standIns(run)).toEqual([]);
+    expect(await repos.planResults.hasRedirectable()).toBe(false);
+  });
   it('没有飞书主人时原行保持受限，原因记在案，之后的对账不再反复处理', async () => {
     const run = await finish(); await results.reconcile(); await worker().drain();
     state.feishuConfigured = false;
