@@ -30,7 +30,7 @@ PA24_UI_HEAD=$(git rev-parse --short HEAD) node scripts/weixin-fallback-ui-drive
 
 ## 查询计划
 
-运行记录列表读回退行的查询（`src/repo/run-history.ts` 的 `STAND_IN_ROWS_SQL`）在 SQLite 上的查询计划，以及第 3 轮审查之前带 `group by` 的写法的查询计划，记在 `query-plan.txt`：现行写法走迁移 36 的部分索引，旧写法走运行索引、要读整张计划投递表。现行写法另有一条回归测试钉住（`tests/unit/run-history.test.mjs`）。PostgreSQL 上空表走顺序扫描，没有在大表上验证；PostgreSQL 不在本 PR 的开发范围。
+运行记录列表读回退行的查询（`src/repo/run-history.ts` 的 `STAND_IN_ROWS_SQL`）在 SQLite 上的查询计划，以及带 `group by` 的旧写法（第 3 轮所审的 `5b30883` 上还是它）的查询计划，连同实测环境与复现办法，记在 `query-plan.txt`：现行写法走迁移 36 的部分索引，旧写法走运行索引、要读整张计划投递表。现行写法另有一条回归测试钉住（`tests/unit/run-history.test.mjs`）。PostgreSQL 16 上空表走顺序扫描（输出也在同一文件里），没有在大表上验证；PostgreSQL 不在本 PR 的开发范围。
 
 ## 边界
 

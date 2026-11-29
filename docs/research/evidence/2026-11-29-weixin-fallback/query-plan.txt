@@ -1,15 +1,30 @@
-SQLite 3.54.1（node:sqlite），迁移到第 36 版的空账本；表名是翻译层加 pa24_ 前缀后的形式。
+实测环境：Node 24.22.3。查询计划经各后端自带的驱动直接读取（仓库的 query 包装只对 select 返回行）；账本是迁移到第 36 版的空账本。
 
-现行写法（src/repo/run-history.ts 的 STAND_IN_ROWS_SQL）：
+SQLite 3.54.1（node:sqlite），表名是翻译层加 pa24_ 前缀后的形式（现行写法在测试里经 translateQuery 得到同样的形式）。
+
+现行写法（src/repo/run-history.ts 的 STAND_IN_ROWS_SQL；fe19cb0 起）：
 select fd.run_id, fo.status from pa24_task_plan_delivery fd
   join pa24_outbox fo on fo.id = fd.outbox_id where fd.fallback_for_outbox_id is not null
   →
     SEARCH fd USING INDEX task_plan_delivery_fallback_idx (fallback_for_outbox_id>?)
     SEARCH fo USING INTEGER PRIMARY KEY (rowid=?)
 
-第 3 轮之前的写法（带 group by … having）：
+旧写法（带 group by … having；第 3 轮所审的 5b30883 上还是它，第 4 轮所审的 3cf5286 起换成现行写法）：
 select fd.run_id from pa24_task_plan_delivery fd join pa24_outbox fo on fo.id = fd.outbox_id
   where fd.fallback_for_outbox_id is not null group by fd.run_id having sum(case when fo.status = 'sent' then 0 else 1 end) = 0
   →
     SCAN fd USING INDEX task_plan_delivery_run_idx
     SEARCH fo USING INTEGER PRIMARY KEY (rowid=?)
+
+PostgreSQL 16.13 (Homebrew)，迁移到第 36 版的空账本。
+
+现行写法（同上，说明符保持 pa24. 前缀）：
+  →
+    Hash Join  (cost=13.38..30.07 rows=149 width=64)
+      Hash Cond: (fd.outbox_id = fo.id)
+      ->  Seq Scan on task_plan_delivery fd  (cost=0.00..15.30 rows=527 width=40)
+            Filter: (fallback_for_outbox_id IS NOT NULL)
+      ->  Hash  (cost=11.50..11.50 rows=150 width=40)
+            ->  Seq Scan on outbox fo  (cost=0.00..11.50 rows=150 width=40)
+
+复现：对迁移后的账本执行 `explain query plan <SQL>`（SQLite，经 node:sqlite 的 DatabaseSync）或 `explain <SQL>`（PostgreSQL，经 pg 驱动）。
