@@ -28,6 +28,10 @@ PA24_UI_HEAD=$(git rev-parse --short HEAD) node scripts/weixin-fallback-ui-drive
 
 其余截图以 `walkthrough.json` 的读数为准。
 
+## 查询计划
+
+运行记录列表读回退行的查询（`src/repo/run-history.ts` 的 `STAND_IN_ROWS_SQL`）在 SQLite 上的查询计划，以及第 3 轮审查之前带 `group by` 的写法的查询计划，记在 `query-plan.txt`：现行写法走迁移 36 的部分索引，旧写法走运行索引、要读整张计划投递表。现行写法另有一条回归测试钉住（`tests/unit/run-history.test.mjs`）。PostgreSQL 上空表走顺序扫描，没有在大表上验证；PostgreSQL 不在本 PR 的开发范围。
+
 ## 边界
 
 - 真实 dsh 宿主与真实面板代码只证明面板这一层。平台是替身，不证明真实微信或真实飞书上的发送与展示。

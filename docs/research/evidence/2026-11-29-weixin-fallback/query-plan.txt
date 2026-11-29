@@ -1,0 +1,15 @@
+SQLite 3.54.1（node:sqlite），迁移到第 36 版的空账本；表名是翻译层加 pa24_ 前缀后的形式。
+
+现行写法（src/repo/run-history.ts 的 STAND_IN_ROWS_SQL）：
+select fd.run_id, fo.status from pa24_task_plan_delivery fd
+  join pa24_outbox fo on fo.id = fd.outbox_id where fd.fallback_for_outbox_id is not null
+  →
+    SEARCH fd USING INDEX task_plan_delivery_fallback_idx (fallback_for_outbox_id>?)
+    SEARCH fo USING INTEGER PRIMARY KEY (rowid=?)
+
+第 3 轮之前的写法（带 group by … having）：
+select fd.run_id from pa24_task_plan_delivery fd join pa24_outbox fo on fo.id = fd.outbox_id
+  where fd.fallback_for_outbox_id is not null group by fd.run_id having sum(case when fo.status = 'sent' then 0 else 1 end) = 0
+  →
+    SCAN fd USING INDEX task_plan_delivery_run_idx
+    SEARCH fo USING INTEGER PRIMARY KEY (rowid=?)
