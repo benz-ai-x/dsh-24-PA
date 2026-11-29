@@ -339,8 +339,11 @@ describe('M02 管理界面', () => {
         outbox: { status: 'redirected', channel: 'weixin', target: 'wx-owner', last_error: '微信缺少本人会话的回复上下文', segment_group: 'notice', segment_index: 0 } },
       { outbox_id: 14, fingerprint: 'stand-in-receipt', component: 'text', fallback_for_outbox_id: 12, outbox: { status: 'sent', channel: 'feishu', target: 'ou_owner', segment_group: 'notice:fallback', segment_index: 0 } },
     ] });
-    await open('运行记录'); await click(button('查看执行与投递')); await click(button('投递'));
+    await open('运行记录'); await click(button('查看执行与投递'));
+    await click(button('投递'));
     const text = container.textContent;
+    // The delivery tab sums the run up the same way as the notice it lists.
+    expect(text).toContain('当前投递状态：已送达（微信未能送达，改由飞书送达）');
     expect(text).toContain('已送达（微信未能送达，改由飞书送达）');
     expect(text).toContain('已回退到飞书，不再经微信发送。 微信未能送达，改由飞书送达。');
     expect(text).toContain('回退到飞书：原微信投递未能送达。');

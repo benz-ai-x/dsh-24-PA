@@ -204,7 +204,10 @@ export class PlanResultRepo {
     if (!target && actor === 'owner') throw new Error('未配置飞书主人，无法改由飞书送达。');
     // The dispatcher only claims a segment once every earlier one was sent, so the pending segments after a
     // redirected one can no longer go out over WeChat. They stand in with it and keep their own text.
-    const chosenIds = new Set(chosen.map(row => Number(row.outbox_id)));
+    // The rows the step is about: the undelivered one, or the one the owner named. Anything joined below is a
+    // segment that follows one of them.
+    const primary = new Set(chosen.map(row => Number(row.outbox_id)));
+    const chosenIds = new Set(primary);
     for (const row of originals) {
       if (chosenIds.has(Number(row.outbox_id)) || handled.has(Number(row.outbox_id)) || row.outbox.status !== 'pending' || row.outbox.message_id || row.outbox.acceptance) continue;
       if (chosen.some(item => (item.outbox.segment_index ?? 0) < (row.outbox.segment_index ?? 0) && (row.outbox.segment_group ?? null) === (item.outbox.segment_group ?? null))) { chosen.push(row); chosenIds.add(Number(row.outbox_id)); }
@@ -228,7 +231,9 @@ export class PlanResultRepo {
           request && Number(only?.id) === id ? request.hash : deliveryFingerprint(row.outbox), id, JSON.stringify({ actor, op: target ? 'fallback' : 'fallback_blocked',
           outboxId: id, fallbackOutboxId: standInId, fallbackTarget: target, before: row.outbox,
           ...(request && Number(only?.id) === id ? { requestId: request.id } : {}),
-          reason: !target ? '微信未能送达，且未配置飞书主人，无法回退。' : undelivered(row.outbox) ? '微信未能送达，改由飞书送达。' : '前段已回退到飞书，这一段经微信也无法发出，一并回退。' })]);
+          reason: !target ? '微信未能送达，且未配置飞书主人，无法回退。'
+            : !primary.has(id) ? '前段已回退到飞书，这一段经微信也无法发出，一并回退。'
+            : actor === 'owner' ? '本人选择改由飞书送达。' : '微信未能送达，改由飞书送达。' })]);
     }
     return notice.run_id;
   }

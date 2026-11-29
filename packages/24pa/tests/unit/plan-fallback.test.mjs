@@ -115,6 +115,8 @@ for (const backend of ['sqlite', 'postgres']) describe(`微信结果回退到飞
     await worker().drain();
     expect(sent.feishu).toHaveLength(1); expect(sent.feishu[0].startsWith('微信未能送达，改由飞书送达\n')).toBe(true);
     expect((await notices(run))[0].deliveryStatus).toBe('sent');
+    // The record names the owner's choice, not a segment following another one.
+    expect((await originals(run))[0].changes.at(-1).record).toMatchObject({ actor: 'owner', op: 'fallback', reason: '本人选择改由飞书送达。' });
     // Asking again changes nothing.
     await expect(results.change(await changeFor(run, 'fallback'))).rejects.toThrow(/只能一次/);
   });
@@ -172,6 +174,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`微信结果回退到飞
     expect(standIn[0].outbox.content.text.startsWith('微信未能送达，改由飞书送达\n')).toBe(true);
     expect(standIn[1].outbox.content.text.startsWith('二')).toBe(true);
     expect(standIn[1].outbox.segment_index).toBe(1);
+    expect((await originals(limited)).map(row => row.changes.at(-1).record.reason)).toEqual(['微信未能送达，改由飞书送达。', '前段已回退到飞书，这一段经微信也无法发出，一并回退。']);
     expect((await notices(limited))[0].deliveryStatus).toBe('sent');
   });
 
