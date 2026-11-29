@@ -149,13 +149,15 @@ export class PlanResultRepo {
   async hasRedirectable(): Promise<boolean> {
     // The cheap test keeps the dispatcher tick from running the full query when nothing is waiting.
     if (!(await this.db.query(`select 1 from pa24.outbox o where o.channel = 'weixin' and o.status in ('limited', 'failed') limit 1`)).rows.length) return false;
-    return (await this.redirectable()).rows.length > 0;
+    return (await this.waiting()).length > 0;
   }
-  private redirectable() {
+  /** The notices with a WeChat row that may be redirected now. */
+  private async waiting(): Promise<string[]> {
     const now = Date.now();
-    return this.db.query(`select 1 from pa24.task_plan_delivery d join pa24.outbox o on o.id = d.outbox_id join pa24.task_plan_notice n on n.id = d.notice_id
-      where d.fallback_for_outbox_id is null and n.status = 'queued' and ${REDIRECTABLE} limit 1`,
-    [new Date(now + FALLBACK_MINIMUM_MS), new Date(now - FALLBACK_HORIZON_MS)]);
+    return (await this.db.query<{ notice_id: string }>(`select distinct d.notice_id from pa24.task_plan_delivery d
+      join pa24.outbox o on o.id = d.outbox_id join pa24.task_plan_notice n on n.id = d.notice_id
+      where d.fallback_for_outbox_id is null and n.status = 'queued' and ${REDIRECTABLE}`,
+    [new Date(now + FALLBACK_MINIMUM_MS), new Date(now - FALLBACK_HORIZON_MS)])).rows.map(row => row.notice_id);
   }
 
   /** #315: a WeChat row the platform did not take gets a Feishu row standing in for it under the same notice.
@@ -163,14 +165,10 @@ export class PlanResultRepo {
    * One transaction per notice: either every stand-in of the notice is recorded, or none. */
   async redirect(request: FallbackRequest): Promise<void> {
     const now = new Date();
-    const notices = (await this.db.query<{ notice_id: string }>(`select distinct d.notice_id from pa24.task_plan_delivery d
-      join pa24.outbox o on o.id = d.outbox_id join pa24.task_plan_notice n on n.id = d.notice_id
-      where d.fallback_for_outbox_id is null and n.status = 'queued' and ${REDIRECTABLE}`,
-    [new Date(now.getTime() + FALLBACK_MINIMUM_MS), new Date(now.getTime() - FALLBACK_HORIZON_MS)])).rows;
-    for (const row of notices) {
+    for (const noticeId of await this.waiting()) {
       try {
         // The run's stored status follows at once, so a stand-in held by quiet hours already reads as pending.
-        const runId = await this.db.withTransaction(tx => this.standIn(tx, { noticeId: row.notice_id, target: request.target, now, actor: 'system' }));
+        const runId = await this.db.withTransaction(tx => this.standIn(tx, { noticeId, target: request.target, now, actor: 'system' }));
         if (runId) await this.refresh(runId);
       } catch (error) { console.warn(`[pa24] 回退到飞书未记录，下次对账再试：${(error as Error).message}`); }
     }

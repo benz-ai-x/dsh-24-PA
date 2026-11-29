@@ -72,6 +72,11 @@ for (const kind of ['sqlite', 'postgres']) describe(`M09 ${kind} durable records
     expect(rejected.steps.find(step => step.id === 'ledger')).toMatchObject({ status: 'failed' });
     expect(rejected.steps.find(step => step.id === 'ledger').message).toMatch(/微信结果回退关联不符/);
     await f.db.query('update pa24.task_plan_delivery set fallback_for_outbox_id = $2 where outbox_id = $1', [standIn.id, out.id]);
+    // A starting segment above the stand-in's own segment would put the note where no row carries it.
+    await f.db.query('update pa24.task_plan_delivery set fallback_first_index = 5 where outbox_id = $1', [standIn.id]);
+    broken = await f.create(); rejected = await inspectRecovery(f.context, broken.backupDir, join(f.root, 'bad-stand-in-first-index'), false);
+    expect(rejected.steps.find(step => step.id === 'ledger').message).toMatch(/微信结果回退关联不符/);
+    await f.db.query('update pa24.task_plan_delivery set fallback_first_index = 0 where outbox_id = $1', [standIn.id]);
     // A redirected WeChat row whose stand-in record is gone would count as delivered without a delivery.
     await f.db.query('delete from pa24.task_plan_delivery where outbox_id = $1', [standIn.id]);
     broken = await f.create(); rejected = await inspectRecovery(f.context, broken.backupDir, join(f.root, 'bad-stand-in-missing'), false);
