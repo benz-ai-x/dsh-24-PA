@@ -2,7 +2,7 @@
 >
 > 哪些经过独立重读：A、B、C、D、E.1、E.4 以及 G.2、G.5–G.8、G.10 里引用的源码段落由另一轮逐段重读并确认。E.2 的调用点表、F 节的测试清点、G.11 的规格行号取自本笔记，没有逐一重读。
 >
-> 审查后的补充与更正：「仍未核实」第 11 条（现网晨报走哪条路径）已由 2026-11-29 对 8010 的一次只读快照回答，记在研究文档「实施拆分」与「验证」两节。第 12 条所列的 `docs/agents/product.md`、`docs/agents/domain.md`、`docs/adr/0001-workspace-session-boundaries.md` 在写研究文档时已读，ADR 的 2026-11-08 修订原句已核对。G.4 引用的规格行号原写 :90，实为 :92，已改。E.2 第 1 行的运行期调用在 `runtime.ts:1853`，不是 :1854。
+> 审查后的补充与更正：「仍未核实」第 11 条（现网晨报走哪条路径）已由 2026-11-29 对 8010 的一次只读快照回答，记在研究文档「实施拆分」与「验证」两节。第 12 条所列的 `docs/agents/product.md`、`docs/agents/domain.md`、`docs/adr/0001-workspace-session-boundaries.md` 在写研究文档时已读，ADR 的 2026-11-08 修订原句已核对。G.4 引用的规格行号原写 :90，实为 :92，已改。E.2 第 1 行的运行期调用原写 `:1854`，实为 `runtime.ts:1853`，已改。
 
 # #315「微信发不出去时回退飞书」进入实施前的代码研究笔记
 
@@ -273,7 +273,7 @@ deps.updated(row) = PlanResults.updated → refresh(runId) 重算 delivery_statu
 
 | # | dedupKey 前缀 / 形态 | 位置 | 触发条件 | 这条提醒是关于什么的 | 备注 |
 |---|---|---|---|---|---|
-| 1 | `notice:session-rebound:<sessionId>` | S/runtime.ts:1828（准备期暂存）、:1854（运行期）、:1502（工作区激活后统一发出） | 接入会话 / 本地会话所选预设冲突，不得不新建会话 | 会话被重建，旧会话历史保留 | 运行期那次在 `catch` 里 |
+| 1 | `notice:session-rebound:<sessionId>` | S/runtime.ts:1828（准备期暂存）、:1853（运行期）、:1502（工作区激活后统一发出） | 接入会话 / 本地会话所选预设冲突，不得不新建会话 | 会话被重建，旧会话历史保留 | 运行期那次在 `catch` 里 |
 | 2 | `reminder:<occurrenceId>` | S/reminders.ts:374 → S/runtime.ts:1481 | 旧提醒引擎到期 | 提醒正文「提醒：…」 | **引擎已退役**：S/runtime.ts:1501 注释 "F45: keep history/control only, never start the retired engine."，构造后立即 `stop()` |
 | 3 | `remindsrc:<occurrenceId>` | S/reminders.ts:367 | 旧提醒关联的任务/日程已变 | 「提醒未发送：关联的…已变更」 | 同上，退役 |
 | 4 | `remindsrc:<ruleId>:<hash>` / `srccorr:<ruleId>:<hash>` | S/runtime.ts:3552、:3558（直接调 `ownerNotification`） | 来源指纹变化时有未发实例 / 已发实例 | 取消提醒 / 更正此前提醒 | 历史路径 |
