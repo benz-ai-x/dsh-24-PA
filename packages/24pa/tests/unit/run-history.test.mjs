@@ -250,9 +250,9 @@ for (const backend of ['sqlite', 'postgres']) describe(`全局运行档案 (${ba
       association: { planId: 'plan-fallback', skillRunId: 'r6', noticeId: 'notice-fallback' } });
     await repos.outbox.mark(original.row.id, { status: 'redirected' });
     await db.query("insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, override_quiet) values ($1,'notice-fallback','r6','text',false)", [original.row.id]);
-    // One stand-in at most per WeChat row, as the product's dedup key guarantees.
-    const standIn = async forId => {
-      const row = await repos.outbox.enqueue({ dedupKey: `plan-result-x:${forId}:fallback-feishu`, channel: 'feishu', target: 'feishu-owner', kind: 'text', content: { text: '微信未能送达，改由飞书送达\n原微信段' } });
+    // One stand-in at most per WeChat row: the product's dedup key is named by notice, component and segment.
+    const standIn = async (forId, segment) => {
+      const row = await repos.outbox.enqueue({ dedupKey: `notice-fallback:text:segment:${segment}:fallback-feishu`, channel: 'feishu', target: 'feishu-owner', kind: 'text', content: { text: '微信未能送达，改由飞书送达\n原微信段' } });
       await db.query(`insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, override_quiet, fallback_for_outbox_id, fallback_first_index)
         values ($1,'notice-fallback','r6','text',false,$2,0)`, [row.row.id, forId]);
       return row.row.id;
@@ -266,14 +266,14 @@ for (const backend of ['sqlite', 'postgres']) describe(`全局运行档案 (${ba
       return row.row.id;
     };
     const marker = async () => Object.fromEntries((await list({ query: 'r6' })).rows.map(row => [row.id, row.delivery_stand_in_sent]));
-    let id = await standIn(original.row.id);
+    let id = await standIn(original.row.id, 0);
     expect(await marker()).toEqual({ r6: false });
     await repos.outbox.mark(id, { status: 'failed', error: '飞书未确认消息发送' });
     expect(await marker()).toEqual({ r6: false });
     await repos.outbox.mark(id, { status: 'sent', messageId: 'feishu-1' });
     expect(await marker()).toEqual({ r6: true });
     // A second redirected segment whose stand-in has not gone out: the result is not wholly there.
-    id = await standIn(await redirected('plan-result-x:text:segment:1'));
+    id = await standIn(await redirected('notice-fallback:text:segment:1'), 1);
     expect(await marker()).toEqual({ r6: false });
     await repos.outbox.mark(id, { status: 'sent', messageId: 'feishu-2' });
     expect(await marker()).toEqual({ r6: true });

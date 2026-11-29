@@ -123,15 +123,18 @@ export class RunHistoryRepo {
     return { kind: filter.kind, rows: filter.kind === 'runs' ? await this.withStandIns(rows) : rows, total, empty, offset: filter.offset, limit: filter.limit };
   }
   /** #315: the run list says which runs were delivered by Feishu rows standing in for WeChat, and only once
-   * every stand-in of the run was sent: a failed or held one says the result is not (wholly) there yet. Read
-   * apart from the list query: a subquery projected before the main table would change the columns SQLite
-   * types the mixed projection after, and the export lists every run, so the page's ids are not passed back
-   * in. It reads stand-in rows only, through the partial index of migration 36. */
+   * every stand-in of the run was sent: a failed or held one says the result is not (wholly) there yet. It
+   * says so about the stand-ins, not about every notice of the run: a superseded "attention" notice that was
+   * never redirected does not count against it. Read apart from the list query: a subquery projected before
+   * the main table would change the columns SQLite types the mixed projection after, and the export lists
+   * every run, so the page's ids are not passed back in. The read touches stand-in rows only, which is what
+   * the partial index of migration 36 holds; which runs are complete is decided here, because a GROUP BY
+   * makes the planner read the run index over every delivery row instead. */
   private async withStandIns(rows: Record<string, unknown>[]): Promise<Record<string, unknown>[]> {
-    const sent = (await this.db.query<{ run_id: string }>(`select fd.run_id from pa24.task_plan_delivery fd join pa24.outbox fo on fo.id = fd.outbox_id
-      where fd.fallback_for_outbox_id is not null group by fd.run_id having sum(case when fo.status = 'sent' then 0 else 1 end) = 0`)).rows;
-    const delivered = new Set(sent.map(row => row.run_id));
-    return rows.map(row => ({ ...row, delivery_stand_in_sent: delivered.has(String(row.id)) }));
+    const standIns = (await this.db.query<{ run_id: string; status: string }>(`select fd.run_id, fo.status from pa24.task_plan_delivery fd
+      join pa24.outbox fo on fo.id = fd.outbox_id where fd.fallback_for_outbox_id is not null`)).rows;
+    const withStandIn = new Set(standIns.map(row => row.run_id)), incomplete = new Set(standIns.filter(row => row.status !== 'sent').map(row => row.run_id));
+    return rows.map(row => ({ ...row, delivery_stand_in_sent: withStandIn.has(String(row.id)) && !incomplete.has(String(row.id)) }));
   }
   async summary(now = new Date()) {
     const since = new Date(now.getTime() - 86400000);
