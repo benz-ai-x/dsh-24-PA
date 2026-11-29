@@ -168,6 +168,20 @@ function closure(records: Record<string, Record<string, any>[]>) {
       errors.push(`微信计划投递关联缺失：${row.id}`);
     }
   }
+  // #315: a Feishu row standing in for a WeChat result names the redirected WeChat row of its own notice and
+  // run, and every redirected WeChat row has exactly that stand-in. Either way round, a gap is a broken backup.
+  for (const row of rows('task_plan_delivery').filter(row => row.fallback_for_outbox_id != null)) {
+    const original = rows('task_plan_delivery').find(item => Number(item.outbox_id) === Number(row.fallback_for_outbox_id));
+    const originalOutbox = rows('outbox').find(item => Number(item.id) === Number(row.fallback_for_outbox_id));
+    const standIn = rows('outbox').find(item => Number(item.id) === Number(row.outbox_id));
+    if (!original || original.fallback_for_outbox_id != null || original.notice_id !== row.notice_id || original.run_id !== row.run_id
+      || !originalOutbox || originalOutbox.channel !== 'weixin' || originalOutbox.status !== 'redirected' || !standIn || standIn.channel !== 'feishu') {
+      errors.push(`微信结果回退关联不符：${row.outbox_id}`);
+    }
+  }
+  for (const row of rows('outbox').filter(row => row.channel === 'weixin' && row.status === 'redirected')) {
+    if (!rows('task_plan_delivery').some(item => Number(item.fallback_for_outbox_id) === Number(row.id))) errors.push(`微信结果回退记录缺失：${row.id}`);
+  }
   for (const row of rows('remote_message_route')) {
     const binding = rows('weixin_binding').find(binding => binding.generation === row.generation);
     if (row.channel !== 'weixin' || binding?.account_id !== row.account_id) errors.push(`微信消息路由归属不符：${row.message_id}`);

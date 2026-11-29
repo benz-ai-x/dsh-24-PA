@@ -102,7 +102,7 @@ it('WX-17/18/21 显式确认固定微信目标，原生触发保存结果后发�
   expect(llm.requests).toHaveLength(1); expect((await inspect(row.id)).triggers.total).toBe(1);
 }, 90000);
 
-it('WX-18 受限首段不妨碍整份普通结果到期留存，后段也不永久挂在待投递', async () => {
+it('WX-18 受限首段连同后段一并回退到飞书，只有第一段带注明；剩余有效期不足时不回退，到期整份留存', async () => {
   const body = '到期保留而不推送。'.repeat(1300);
   await writeFile(scriptPath, JSON.stringify({ onlySkillRuns: true, steps: [{ text: body }] }));
   let row = (await action('plan.change', { op: 'save', title: '微信过期结果', skillId,
@@ -110,17 +110,38 @@ it('WX-18 受限首段不妨碍整份普通结果到期留存，后段也不永�
   const preview = await host.api('plans.preview', { id: row.id, workspaceBinding: binding });
   row = (await action('plan.change', { op: 'enable', id: row.id, expectedRevision: row.revision, confirm: true, fingerprint: preview.fingerprint })).plan;
   row = (await action('plan.change', { op: 'pause', id: row.id, expectedRevision: row.revision })).plan;
-  await bindingChange('disable'); const before = wx.sent.length;
+  await bindingChange('disable'); const before = wx.sent.length, requests = llm.requests.length;
   try {
-    const check = await host.api('plans.run-preview', { id: row.id, workspaceBinding: binding });
+    // An hour of validity ahead: all three segments stand in on Feishu, the blocked ones with the first.
+    let check = await host.api('plans.run-preview', { id: row.id, workspaceBinding: binding });
     const run = (await action('plan.change', { op: 'run', id: row.id, confirm: true, fingerprint: check.fingerprint })).run;
-    const limited = await until(() => detail(run.id), value => value.run.delivery_status === 'limited');
+    const stoodIn = await until(() => detail(run.id), value => value.run.delivery_status === 'sent');
+    const notice = stoodIn.deliveries[0], originals = notice.deliveries.filter(item => !item.fallback_for_outbox_id), standIns = notice.deliveries.filter(item => item.fallback_for_outbox_id);
+    expect(notice).toMatchObject({ deliveryStatus: 'sent', fallback: true }); expect(notice.destination.channel).toBe('weixin');
+    expect(originals.map(item => item.outbox.status)).toEqual(['redirected', 'redirected', 'redirected']);
+    expect(originals.every(item => item.outbox.channel === 'weixin' && item.outbox.target === 'wx-test-owner')).toBe(true);
+    expect(standIns.map(item => [item.outbox.channel, item.outbox.status, item.outbox.target, item.outbox.segment_index])).toEqual([['feishu', 'sent', 'ou_test_owner', 0], ['feishu', 'sent', 'ou_test_owner', 1], ['feishu', 'sent', 'ou_test_owner', 2]]);
+    expect(standIns[0].outbox.content.text.startsWith('微信未能送达，改由飞书送达\n')).toBe(true);
+    expect(standIns.slice(1).every(item => !item.outbox.content.text.includes('改由飞书送达'))).toBe(true);
+    expect(standIns.every(item => item.outbox.content.text.length > 3000)).toBe(true);
+    expect(stoodIn.run.result).toBe(body); expect(wx.sent).toHaveLength(before);
+    expect(llm.requests).toHaveLength(requests + 1); expect((await inspect(row.id)).plan.failure_count).toBe(0);
+    // Less than five minutes of validity left: nothing stands in, the whole result expires and stays readable.
+    await writeFile(scriptPath, JSON.stringify({ onlySkillRuns: true, steps: [{ text: body }] }));
+    let release; modelReply = new Promise(resolve => { release = resolve; });
+    check = await host.api('plans.run-preview', { id: row.id, workspaceBinding: binding });
+    const late = (await action('plan.change', { op: 'run', id: row.id, confirm: true, fingerprint: check.fingerprint })).run;
+    await advanceClock(56 * 60000); release(); modelReply = null;
+    const limited = await until(() => detail(late.id), value => value.run.delivery_status === 'limited');
     expect(limited.deliveries[0].deliveries.map(item => item.outbox.status)).toEqual(['limited', 'pending', 'pending']);
+    expect(limited.deliveries[0].fallback).toBe(false);
     await advanceClock(61 * 60000);
-    const expired = await until(() => detail(run.id), value => value.run.delivery_status === 'expired');
+    const expired = await until(() => detail(late.id), value => value.run.delivery_status === 'expired');
     expect(expired.run).toMatchObject({ status: 'completed', result: body });
     expect(expired.deliveries[0].deliveries.map(item => item.outbox.status)).toEqual(['expired', 'expired', 'expired']);
-    expect(wx.sent).toHaveLength(before); expect((await inspect(row.id)).plan.failure_count).toBe(0);
+    expect(expired.deliveries[0].fallback).toBe(false);
+    expect(wx.sent).toHaveLength(before); expect(llm.requests).toHaveLength(requests + 2); expect((await inspect(row.id)).plan.failure_count).toBe(0);
+    expect((await inspect(row.id)).triggers.total).toBe(2);
   } finally { await advanceClock(0); await bindingChange('enable'); }
 }, 90000);
 
@@ -159,40 +180,41 @@ it('WX-18 微信分段遇未知时停止后段，重启后本人无原生号核�
   wx.state.sendMode = 'native';
 }, 90000);
 
-it('WX-18/19 停用微信不阻断已授权业务，恢复后明确补投不重跑或改投', async () => {
+it('WX-18/19 停用微信不阻断已授权业务，结果经飞书回退送达，原目标不变、不再占未结投递，也不重跑', async () => {
   await writeFile(scriptPath, JSON.stringify({ onlySkillRuns: true, steps: Array.from({ length: 3 }, () => ({ text: '微信停用期间业务结果仍然保存。' })) }));
   let row = (await action('plan.change', { op: 'save', title: '离线微信结果', skillId,
     timing: { type: 'daily', time: '09:00:00' }, delivery: { channel: 'weixin', overrideQuiet: true } })).plan;
   const preview = await host.api('plans.preview', { id: row.id, workspaceBinding: binding });
   row = (await action('plan.change', { op: 'enable', id: row.id, expectedRevision: row.revision, confirm: true, fingerprint: preview.fingerprint })).plan;
   row = (await action('plan.change', { op: 'pause', id: row.id, expectedRevision: row.revision })).plan;
-  await bindingChange('disable'); const sends = wx.sent.length; let lastRun;
+  await bindingChange('disable'); const sends = wx.sent.length, requests = llm.requests.length; const redirected = []; let run;
   try {
     for (let index = 0; index < 3; index++) {
       const check = await host.api('plans.run-preview', { id: row.id, workspaceBinding: binding });
-      const run = (await action('plan.change', { op: 'run', id: row.id, confirm: true, fingerprint: check.fingerprint })).run;
-      lastRun = run;
-      const result = await until(() => detail(run.id), value => value.run.status === 'completed' && value.deliveries.length > 0
-        && !['not_requested', 'pending'].includes(value.run.delivery_status));
+      run = (await action('plan.change', { op: 'run', id: row.id, confirm: true, fingerprint: check.fingerprint })).run;
+      const result = await until(() => detail(run.id), value => value.run.status === 'completed' && value.run.delivery_status === 'sent');
       expect(result.run.result).toContain('停用期间业务结果');
-      expect(result.run.delivery_status).toBe('limited');
+      expect(result.deliveries[0]).toMatchObject({ deliveryStatus: 'sent', fallback: true });
       expect(result.deliveries[0].destination).toEqual(preview.authorization.delivery);
-      expect(result.deliveries[0].deliveries.every(item => item.outbox.channel === 'weixin')).toBe(true);
+      const originals = result.deliveries[0].deliveries.filter(item => !item.fallback_for_outbox_id);
+      expect(originals.every(item => item.outbox.channel === 'weixin' && item.outbox.status === 'redirected' && item.outbox.target === 'wx-test-owner')).toBe(true);
+      expect(result.deliveries[0].deliveries.find(item => item.fallback_for_outbox_id).outbox).toMatchObject({ channel: 'feishu', status: 'sent', target: 'ou_test_owner' });
+      redirected.push(...originals.map(item => Number(item.outbox_id)));
     }
     const final = await inspect(row.id);
     expect(final.plan).toMatchObject({ failure_count: 0, owner_enabled: false, status: 'paused' });
     expect(final.blocks).toEqual([]); expect(final.triggers.total).toBe(3); expect(wx.sent).toHaveLength(sends);
-    const limited = await host.api('runs', { workspaceBinding: binding, kind: 'runs', range: 'all', planId: row.id, deliveryStatus: 'limited', includeUnresolved: false });
-    expect(limited.total).toBe(3); expect(limited.rows.every(item => item.delivery_status === 'limited')).toBe(true);
-    const unresolved = await host.api('runs', { workspaceBinding: binding, kind: 'runs', range: 'all', planId: row.id, attention: 'unresolved' });
-    expect(unresolved.total).toBe(3);
+    expect(llm.requests).toHaveLength(requests + 3);
+    // A redirected row is settled: it is neither an unresolved run nor a pending delivery of the binding.
+    expect((await host.api('runs', { workspaceBinding: binding, kind: 'runs', range: 'all', planId: row.id, deliveryStatus: 'limited', includeUnresolved: false })).total).toBe(0);
+    expect((await host.api('runs', { workspaceBinding: binding, kind: 'runs', range: 'all', planId: row.id, attention: 'unresolved' })).total).toBe(0);
+    for (const id of redirected) expect((await state()).impact.deliveries).not.toContain(id);
   } finally { await bindingChange('enable'); }
-  const requests = llm.requests.length, result = await detail(lastRun.id), item = result.deliveries[0].deliveries[0];
-  const retry = { op: 'retry', requestId: randomUUID(), runId: lastRun.id, outboxId: Number(item.outbox_id), fingerprint: item.fingerprint, confirm: true };
-  await action('plan.delivery', retry); await action('plan.delivery', retry);
-  await until(() => detail(lastRun.id), value => value.run.delivery_status === 'sent');
-  expect(llm.requests).toHaveLength(requests); expect((await inspect(row.id)).triggers.total).toBe(3);
-  expect(wx.sent).toHaveLength(sends + 1);
+  // WeChat is back, but Feishu already delivered these results: the redirected row is not retried over WeChat.
+  const result = await detail(run.id), item = result.deliveries[0].deliveries[0];
+  await expect(action('plan.delivery', { op: 'retry', requestId: randomUUID(), runId: run.id, outboxId: Number(item.outbox_id), fingerprint: item.fingerprint, confirm: true })).rejects.toThrow(/失败或受限/);
+  expect(llm.requests).toHaveLength(requests + 3); expect((await inspect(row.id)).triggers.total).toBe(3);
+  expect(wx.sent).toHaveLength(sends);
 }, 90000);
 
 it('WX-17 同身份续期及平台地址变化保留原计划授权与接收目标', async () => {
@@ -225,9 +247,13 @@ it('WX-18 接入页可明确放弃受限且未发送的计划结果，保留业�
   row = (await action('plan.change', { op: 'pause', id: row.id, expectedRevision: row.revision })).plan;
   await bindingChange('disable'); const before = wx.sent.length;
   try {
+    let release; modelReply = new Promise(resolve => { release = resolve; });
     const check = await host.api('plans.run-preview', { id: row.id, workspaceBinding: binding });
     const run = (await action('plan.change', { op: 'run', id: row.id, confirm: true, fingerprint: check.fingerprint })).run;
-    await until(() => detail(run.id), value => value.run.delivery_status === 'limited');
+    await advanceClock(56 * 60000); release(); modelReply = null;
+    const limited = await until(() => detail(run.id), value => value.run.delivery_status === 'limited');
+    // Less than five minutes of validity left, so nothing stands in on Feishu and the owner still decides.
+    expect(limited.deliveries[0].fallback).toBe(false);
     const records = (await state()).deliveries.filter(item => item.association?.skillRunId === run.id);
     expect(records).toHaveLength(3);
     for (const record of records) {
@@ -243,12 +269,12 @@ it('WX-18 接入页可明确放弃受限且未发送的计划结果，保留业�
     for (const record of records) expect(latest.deliveries.find(item => Number(item.id) === Number(record.id)))
       .toMatchObject({ status: 'expired', revision: record.revision + 1, last_error: '主人放弃该次未发送投递，业务结果保留。' });
     expect(wx.sent).toHaveLength(before); expect((await inspect(row.id)).triggers.total).toBe(1);
-  } finally { await bindingChange('enable'); }
+  } finally { await advanceClock(0); await bindingChange('enable'); }
 }, 90000);
 
-it('WX-17 运行中更改默认通知及换绑微信，原计划和在途结果均不改投', async () => {
+it('WX-17 运行中更改默认通知及换绑微信，原计划与在途结果保留原目标，发不出去时经飞书回退', async () => {
   await advanceClock(61 * 60000);
-  try { await until(state, value => value.deliveries.every(item => ['sent', 'expired'].includes(item.status))); }
+  try { await until(state, value => value.deliveries.every(item => ['sent', 'expired', 'redirected'].includes(item.status))); }
   finally { await advanceClock(0); }
   await writeFile(scriptPath, JSON.stringify({ onlySkillRuns: true, steps: [{ text: '换绑前已开始的原计划结果。' }] }));
   let row = (await action('plan.change', { op: 'save', title: '在途结果保留原目标', skillId,
@@ -271,13 +297,15 @@ it('WX-17 运行中更改默认通知及换绑微信，原计划和在途结果�
     await until(state, value => value.inbox.some(item => item.payload.nativeId === seed.message_id && item.status === 'delivered'
       && value.deliveries.some(out => out.association?.inboxEventId === item.event_id && out.status === 'sent')));
     const before = wx.sent.length; release(); modelReply = null;
-    const result = await until(() => detail(run.id), value => value.run.delivery_status === 'limited');
+    const result = await until(() => detail(run.id), value => value.run.delivery_status === 'sent');
     expect(result.run).toMatchObject({ status: 'completed', result: '换绑前已开始的原计划结果。', source_session_id: row.session_id });
     expect(result.run.plan.authorization.delivery).toEqual(preview.authorization.delivery);
+    expect(result.deliveries[0]).toMatchObject({ deliveryStatus: 'sent', fallback: true });
     expect(result.deliveries[0].destination).toEqual(preview.authorization.delivery);
-    expect(result.deliveries[0].deliveries[0].outbox).toMatchObject({ target: original.owner_id, binding_generation: original.generation });
+    expect(result.deliveries[0].deliveries[0].outbox).toMatchObject({ channel: 'weixin', status: 'redirected', target: original.owner_id, binding_generation: original.generation });
+    expect(result.deliveries[0].deliveries.find(item => item.fallback_for_outbox_id).outbox).toMatchObject({ channel: 'feishu', status: 'sent', target: 'ou_test_owner' });
     expect((await inspect(row.id)).plan.task_authorization).toEqual(row.task_authorization);
-    expect(wx.sent).toHaveLength(before);
+    expect(wx.sent).toHaveLength(before); expect(llm.requests).toHaveLength(requests + 1);
   } finally { release(); modelReply = null; await action('workspace.config-update', { config: { notifyChannel: 'feishu' } }); }
 }, 90000);
 
@@ -380,9 +408,9 @@ it('WX-18 免打扰权威暂不可读时保留未发送结果，不把读取失�
   }
 }, 90000);
 
-it('WX-19 回复上下文缺失时业务照常完成，恢复同一上下文后只补投原结果', async () => {
+it('WX-18/19 回复上下文缺失时业务照常完成，结果经飞书回退送达并注明；上下文恢复后也不重发', async () => {
   await writeFile(scriptPath, JSON.stringify({ onlySkillRuns: true, steps: [{ text: '上下文缺失期间保存的业务结果。' }] }));
-  let row = (await action('plan.change', { op: 'save', title: '微信上下文验收', skillId,
+  let row = (await action('plan.change', { op: 'save', title: '微信上下文缺失', skillId,
     timing: { type: 'daily', time: '09:00:00' }, delivery: { channel: 'weixin', overrideQuiet: true } })).plan;
   const preview = await host.api('plans.preview', { id: row.id, workspaceBinding: binding });
   row = (await action('plan.change', { op: 'enable', id: row.id, expectedRevision: row.revision, confirm: true, fingerprint: preview.fingerprint })).plan;
@@ -394,18 +422,53 @@ it('WX-19 回复上下文缺失时业务照常完成，恢复同一上下文后�
     await writeFile(path + '.fixture', JSON.stringify(credentials)); await rename(path + '.fixture', path);
     const check = await host.api('plans.run-preview', { id: row.id, workspaceBinding: binding });
     const run = (await action('plan.change', { op: 'run', id: row.id, confirm: true, fingerprint: check.fingerprint })).run;
+    const stoodIn = await until(() => detail(run.id), value => value.run.delivery_status === 'sent');
+    const notice = stoodIn.deliveries[0], originalRow = notice.deliveries.find(item => !item.fallback_for_outbox_id), standIn = notice.deliveries.find(item => item.fallback_for_outbox_id);
+    expect(stoodIn.run).toMatchObject({ status: 'completed', result: '上下文缺失期间保存的业务结果。' });
+    expect(notice).toMatchObject({ deliveryStatus: 'sent', fallback: true });
+    expect(originalRow.outbox).toMatchObject({ channel: 'weixin', status: 'redirected', attempts: 0, message_id: null });
+    expect(originalRow.outbox.last_error).toContain('上下文');
+    expect(standIn).toMatchObject({ fallback_for_outbox_id: Number(originalRow.outbox_id) });
+    expect(standIn.outbox).toMatchObject({ channel: 'feishu', status: 'sent', target: 'ou_test_owner' });
+    expect(String(standIn.outbox.message_id).startsWith('fake-')).toBe(true);
+    expect(standIn.outbox.content.text.startsWith('微信未能送达，改由飞书送达\n')).toBe(true);
+    expect(originalRow.changes.at(-1).record).toMatchObject({ actor: 'system', op: 'fallback', fallbackOutboxId: Number(standIn.outbox_id) });
+    expect(wx.sent).toHaveLength(before); expect(llm.requests).toHaveLength(requests + 1); expect((await inspect(row.id)).plan.failure_count).toBe(0);
+    await writeFile(path + '.fixture', original); await rename(path + '.fixture', path);
+    await expect(action('plan.delivery', { op: 'retry', requestId: randomUUID(), runId: run.id, outboxId: Number(originalRow.outbox_id), fingerprint: originalRow.fingerprint, confirm: true })).rejects.toThrow(/失败或受限/);
+    expect(wx.sent).toHaveLength(before); expect(llm.requests).toHaveLength(requests + 1); expect((await inspect(row.id)).triggers.total).toBe(1);
+  } finally { await writeFile(path + '.fixture', original); await rename(path + '.fixture', path); }
+}, 90000);
+
+it('WX-19 剩余有效期不足时不回退，回复上下文恢复后由本人补投原结果', async () => {
+  await writeFile(scriptPath, JSON.stringify({ onlySkillRuns: true, steps: [{ text: '临近到期的业务结果。' }] }));
+  let row = (await action('plan.change', { op: 'save', title: '微信临近到期', skillId,
+    timing: { type: 'daily', time: '09:00:00' }, delivery: { channel: 'weixin', overrideQuiet: true } })).plan;
+  const preview = await host.api('plans.preview', { id: row.id, workspaceBinding: binding });
+  row = (await action('plan.change', { op: 'enable', id: row.id, expectedRevision: row.revision, confirm: true, fingerprint: preview.fingerprint })).plan;
+  row = (await action('plan.change', { op: 'pause', id: row.id, expectedRevision: row.revision })).plan;
+  const path = join(env.PA24_WORKSPACE, '.24pa/weixin/secrets.json'), original = await readFile(path), credentials = JSON.parse(original);
+  for (const value of Object.values(credentials.bindings)) delete value.context;
+  const owner = (await state()).binding.owner_id, before = wx.sent.length, requests = llm.requests.length;
+  try {
+    await writeFile(path + '.fixture', JSON.stringify(credentials)); await rename(path + '.fixture', path);
+    let release; modelReply = new Promise(resolve => { release = resolve; });
+    const check = await host.api('plans.run-preview', { id: row.id, workspaceBinding: binding });
+    const run = (await action('plan.change', { op: 'run', id: row.id, confirm: true, fingerprint: check.fingerprint })).run;
+    await advanceClock(56 * 60000); release(); modelReply = null;
     const limited = await until(() => detail(run.id), value => value.run.delivery_status === 'limited');
-    expect(limited.run).toMatchObject({ status: 'completed', result: '上下文缺失期间保存的业务结果。' });
+    expect(limited.run).toMatchObject({ status: 'completed', result: '临近到期的业务结果。' });
     const delivery = limited.deliveries[0].deliveries[0];
     expect(delivery.outbox).toMatchObject({ status: 'limited', attempts: 0, message_id: null });
-    expect(delivery.outbox.last_error).toContain('上下文'); expect(wx.sent).toHaveLength(before);
-    expect((await inspect(row.id)).plan.failure_count).toBe(0);
+    expect(delivery.outbox.last_error).toContain('上下文'); expect(limited.deliveries[0].fallback).toBe(false);
+    expect(wx.sent).toHaveLength(before); expect((await inspect(row.id)).plan.failure_count).toBe(0);
     await writeFile(path + '.fixture', original); await rename(path + '.fixture', path);
     await action('plan.delivery', { op: 'retry', runId: run.id, outboxId: Number(delivery.outbox_id), fingerprint: delivery.fingerprint, confirm: true });
     const sent = await until(() => detail(run.id), value => value.run.delivery_status === 'sent');
-    expect(sent.run.result).toBe(limited.run.result); expect(wx.sent).toHaveLength(before + 1);
+    expect(sent.run.result).toBe(limited.run.result); expect(sent.deliveries[0].fallback).toBe(false);
+    expect(wx.sent).toHaveLength(before + 1); expect(wx.sent.at(-1).to_user_id).toBe(owner);
     expect(llm.requests).toHaveLength(requests + 1); expect((await inspect(row.id)).triggers.total).toBe(1);
-  } finally { await writeFile(path + '.fixture', original); await rename(path + '.fixture', path); }
+  } finally { await advanceClock(0); await writeFile(path + '.fixture', original); await rename(path + '.fixture', path); }
 }, 90000);
 
 it('WX-18 核对操作必须是明确名称，数组不能把未知投递改回待发送', async () => {
@@ -431,7 +494,7 @@ it('WX-18 核对操作必须是明确名称，数组不能把未知投递改回�
   }
 }, 90000);
 
-it('WX-19 平台明确凭据失效时停止重复发送，保留受限结果并要求重新登录', async () => {
+it('WX-19 平台明确凭据失效时停止重复发送并要求重新登录，这一份结果经飞书回退送达', async () => {
   await writeFile(scriptPath, JSON.stringify({ onlySkillRuns: true, steps: [{ text: '凭据失效后仍保留的业务结果。' }] }));
   let row = (await action('plan.change', { op: 'save', title: '微信凭据失效验收', skillId,
     timing: { type: 'daily', time: '09:00:00' }, delivery: { channel: 'weixin', overrideQuiet: true } })).plan;
@@ -442,21 +505,23 @@ it('WX-19 平台明确凭据失效时停止重复发送，保留受限结果并�
   try {
     const check = await host.api('plans.run-preview', { id: row.id, workspaceBinding: binding });
     const run = (await action('plan.change', { op: 'run', id: row.id, confirm: true, fingerprint: check.fingerprint })).run;
-    const result = await until(() => detail(run.id), value => ['failed', 'limited'].includes(value.run.delivery_status));
-    expect(result.run).toMatchObject({ status: 'completed', result: '凭据失效后仍保留的业务结果。', delivery_status: 'limited' });
-    expect(result.deliveries[0].deliveries[0].outbox).toMatchObject({ status: 'limited', attempts: 1, message_id: null });
+    const stoodIn = await until(() => detail(run.id), value => value.run.delivery_status === 'sent');
+    const notice = stoodIn.deliveries[0], originalRow = notice.deliveries.find(item => !item.fallback_for_outbox_id);
+    expect(stoodIn.run).toMatchObject({ status: 'completed', result: '凭据失效后仍保留的业务结果。' });
+    expect(notice).toMatchObject({ deliveryStatus: 'sent', fallback: true });
+    expect(originalRow.outbox).toMatchObject({ channel: 'weixin', status: 'redirected', attempts: 1, message_id: null });
+    expect(notice.deliveries.find(item => item.fallback_for_outbox_id).outbox).toMatchObject({ channel: 'feishu', status: 'sent' });
     expect((await state()).phase).toBe('needs_login'); expect(wx.sent).toHaveLength(before + 1);
     expect((await inspect(row.id)).plan.failure_count).toBe(0);
     wx.state.sendMode = 'native';
     await action('weixin.change', { action: 'login' }); await until(state, value => !!value.candidate); await bindingChange('activate');
-    const out = (await detail(run.id)).deliveries[0].deliveries[0];
-    await action('plan.delivery', { op: 'retry', runId: run.id, outboxId: Number(out.outbox_id), fingerprint: out.fingerprint, confirm: true });
-    await until(() => detail(run.id), value => value.run.delivery_status === 'sent');
-    expect(wx.sent).toHaveLength(before + 2); expect(llm.requests).toHaveLength(requests + 1);
+    await expect(action('plan.delivery', { op: 'retry', requestId: randomUUID(), runId: run.id, outboxId: Number(originalRow.outbox_id), fingerprint: originalRow.fingerprint, confirm: true })).rejects.toThrow(/失败或受限/);
+    expect((await detail(run.id)).run.delivery_status).toBe('sent');
+    expect(wx.sent).toHaveLength(before + 1); expect(llm.requests).toHaveLength(requests + 1);
   } finally { wx.state.sendMode = 'native'; }
 }, 90000);
 
-it.each(['rate-limit', 'http-error', 'network-error', 'rejected'])('WX-19 平台异常 %s 保留业务结果，未知不自动重发、明确拒绝有界停止', async mode => {
+it.each(['rate-limit', 'http-error', 'network-error', 'rejected'])('WX-19 平台异常 %s 保留业务结果；未知不自动重发也不回退，明确拒绝有界停止后经飞书回退', async mode => {
   await writeFile(scriptPath, JSON.stringify({ onlySkillRuns: true, steps: [{ text: '平台异常时保留的完整业务结果。' }] }));
   let row = (await action('plan.change', { op: 'save', title: '微信平台异常验收', skillId,
     timing: { type: 'daily', time: '09:00:00' }, delivery: { channel: 'weixin', overrideQuiet: true } })).plan;
@@ -467,24 +532,73 @@ it.each(['rate-limit', 'http-error', 'network-error', 'rejected'])('WX-19 平台
   try {
     const check = await host.api('plans.run-preview', { id: row.id, workspaceBinding: binding });
     const run = (await action('plan.change', { op: 'run', id: row.id, confirm: true, fingerprint: check.fingerprint })).run;
-    const expected = mode === 'rejected' ? 'failed' : 'unknown', attempts = mode === 'rejected' ? 3 : 1;
-    const result = await until(() => detail(run.id), value => value.run.delivery_status === expected), out = result.deliveries[0].deliveries[0];
-    expect(result.run).toMatchObject({ status: 'completed', result: '平台异常时保留的完整业务结果。' });
-    expect(out.outbox).toMatchObject({ status: expected, attempts, acceptance: null, message_id: null });
-    expect(wx.sent).toHaveLength(before + attempts); expect(llm.requests).toHaveLength(requests + 1);
-    expect((await inspect(row.id)).plan.failure_count).toBe(0);
-    if (expected === 'unknown') {
-      await action('plan.delivery', { op: 'review', runId: run.id, outboxId: Number(out.outbox_id), fingerprint: out.fingerprint, confirm: true,
-        outcome: 'not_sent', evidence: '隔离平台仅记录请求并返回错误，没有向真实微信发送；明确不补投。' });
+    if (mode === 'rejected') {
+      // Three explicit refusals close the WeChat row; Feishu stands in, so nothing is left for the owner to retry or abandon.
+      const stoodIn = await until(() => detail(run.id), value => value.run.delivery_status === 'sent');
+      const notice = stoodIn.deliveries[0], originalRow = notice.deliveries.find(item => !item.fallback_for_outbox_id);
+      expect(stoodIn.run).toMatchObject({ status: 'completed', result: '平台异常时保留的完整业务结果。' });
+      expect(originalRow.outbox).toMatchObject({ status: 'redirected', attempts: 3, acceptance: null, message_id: null });
+      expect(notice.deliveries.find(item => item.fallback_for_outbox_id).outbox).toMatchObject({ channel: 'feishu', status: 'sent' });
+      expect(wx.sent).toHaveLength(before + 3); expect(llm.requests).toHaveLength(requests + 1);
+      expect((await inspect(row.id)).plan.failure_count).toBe(0);
+      await expect(action('plan.delivery', { op: 'retry', requestId: randomUUID(), runId: run.id, outboxId: Number(originalRow.outbox_id), fingerprint: originalRow.fingerprint, confirm: true })).rejects.toThrow(/失败或受限/);
+      return;
     }
-    const current = (await detail(run.id)).deliveries[0].deliveries[0].outbox;
+    const result = await until(() => detail(run.id), value => value.run.delivery_status === 'unknown'), out = result.deliveries[0].deliveries[0];
+    expect(result.run).toMatchObject({ status: 'completed', result: '平台异常时保留的完整业务结果。' });
+    expect(out.outbox).toMatchObject({ status: 'unknown', attempts: 1, acceptance: null, message_id: null });
+    // Unknown may have reached the owner: nothing stands in on Feishu until the owner has looked.
+    expect(result.deliveries[0].fallback).toBe(false);
+    expect((await host.api('runs', { workspaceBinding: binding, kind: 'runs', range: 'all', planId: row.id, attention: 'unresolved' })).total).toBe(1);
+    expect(wx.sent).toHaveLength(before + 1); expect(llm.requests).toHaveLength(requests + 1);
+    expect((await inspect(row.id)).plan.failure_count).toBe(0);
+    await action('plan.delivery', { op: 'review', runId: run.id, outboxId: Number(out.outbox_id), fingerprint: out.fingerprint, confirm: true,
+      outcome: 'not_sent', evidence: '隔离平台仅记录请求并返回错误，没有向真实微信发送；明确不补投。' });
+    const reviewed = await until(() => detail(run.id), value => value.deliveries[0].deliveries[0].outbox.status === 'failed');
+    // The owner's own conclusion is not second-guessed: no automatic stand-in follows it.
+    expect(reviewed.deliveries[0].fallback).toBe(false); expect(reviewed.run.delivery_status).toBe('failed');
+    const current = reviewed.deliveries[0].deliveries[0].outbox;
     await action('weixin.change', { action: 'delivery', op: 'abandon', id: Number(current.id), revision: current.revision,
       generation: current.binding_generation, confirm: true, evidence: '结束隔离平台异常测试，放弃该次未发送投递，保留业务结果。' });
-    expect(wx.sent).toHaveLength(before + attempts);
+    expect(wx.sent).toHaveLength(before + 1);
   } finally { wx.state.sendMode = 'native'; }
 }, 90000);
 
-it.each(['出站关联', '投递运行'])('WX-18/21 计划通知指向其他运行时，补投拒绝发送并保留原结果（%s）', async fault => {
+it('WX-18 未知结果由本人核对为未收到后不自动回退，本人明确选择才改由飞书送达', async () => {
+  await writeFile(scriptPath, JSON.stringify({ onlySkillRuns: true, steps: [{ text: '本人核对后才改由飞书送达的结果。' }] }));
+  let row = (await action('plan.change', { op: 'save', title: '本人选择回退', skillId,
+    timing: { type: 'daily', time: '09:00:00' }, delivery: { channel: 'weixin', overrideQuiet: true } })).plan;
+  const preview = await host.api('plans.preview', { id: row.id, workspaceBinding: binding });
+  row = (await action('plan.change', { op: 'enable', id: row.id, expectedRevision: row.revision, confirm: true, fingerprint: preview.fingerprint })).plan;
+  row = (await action('plan.change', { op: 'pause', id: row.id, expectedRevision: row.revision })).plan;
+  wx.state.sendMode = 'unknown'; const before = wx.sent.length, requests = llm.requests.length;
+  try {
+    const check = await host.api('plans.run-preview', { id: row.id, workspaceBinding: binding });
+    const run = (await action('plan.change', { op: 'run', id: row.id, confirm: true, fingerprint: check.fingerprint })).run;
+    const unknown = await until(() => detail(run.id), value => value.run.delivery_status === 'unknown'), out = unknown.deliveries[0].deliveries[0];
+    await action('plan.delivery', { op: 'review', runId: run.id, outboxId: Number(out.outbox_id), fingerprint: out.fingerprint, confirm: true,
+      outcome: 'not_sent', evidence: '本人在隔离微信会话核对该时段，没有收到这条结果。' });
+    const reviewed = await until(() => detail(run.id), value => value.deliveries[0].deliveries[0].outbox.status === 'failed');
+    expect(reviewed.deliveries[0].fallback).toBe(false); expect(reviewed.deliveries[0].deliveries).toHaveLength(1);
+    await delay(1200);
+    expect((await detail(run.id)).deliveries[0].deliveries).toHaveLength(1);
+    const row0 = reviewed.deliveries[0].deliveries[0];
+    const choose = { op: 'fallback', requestId: randomUUID(), runId: run.id, outboxId: Number(row0.outbox_id), fingerprint: row0.fingerprint, confirm: true };
+    await action('plan.delivery', choose); await action('plan.delivery', choose);
+    const stoodIn = await until(() => detail(run.id), value => value.run.delivery_status === 'sent');
+    const notice = stoodIn.deliveries[0], originalRow = notice.deliveries.find(item => !item.fallback_for_outbox_id), standIn = notice.deliveries.find(item => item.fallback_for_outbox_id);
+    expect(notice).toMatchObject({ deliveryStatus: 'sent', fallback: true });
+    expect(originalRow.outbox).toMatchObject({ channel: 'weixin', status: 'redirected' });
+    expect(originalRow.changes.map(change => change.record.op)).toEqual(['review', 'fallback']);
+    expect(originalRow.changes.at(-1).record).toMatchObject({ actor: 'owner', op: 'fallback', requestId: choose.requestId });
+    expect(standIn.outbox).toMatchObject({ channel: 'feishu', status: 'sent', target: 'ou_test_owner' });
+    expect(standIn.outbox.content.text.startsWith('微信未能送达，改由飞书送达\n')).toBe(true);
+    expect(notice.deliveries).toHaveLength(2);
+    expect(wx.sent).toHaveLength(before + 1); expect(llm.requests).toHaveLength(requests + 1); expect((await inspect(row.id)).triggers.total).toBe(1);
+  } finally { wx.state.sendMode = 'native'; }
+}, 90000);
+
+it.each(['出站关联', '投递运行'])('WX-18/21 计划通知指向其他运行时，本人补投拒绝发送、不回退，并保留原结果（%s）', async fault => {
   const body = '原计划的保存结果，不得借其他运行关联发送。';
   await writeFile(scriptPath, JSON.stringify({ onlySkillRuns: true, steps: [{ text: body }] }));
   let row = (await action('plan.change', { op: 'save', title: '关联完整性验收', skillId,
@@ -492,40 +606,47 @@ it.each(['出站关联', '投递运行'])('WX-18/21 计划通知指向其他运�
   const preview = await host.api('plans.preview', { id: row.id, workspaceBinding: binding });
   row = (await action('plan.change', { op: 'enable', id: row.id, expectedRevision: row.revision, confirm: true, fingerprint: preview.fingerprint })).plan;
   row = (await action('plan.change', { op: 'pause', id: row.id, expectedRevision: row.revision })).plan;
-  await bindingChange('disable');
+  // An unknown result is neither retried nor redirected until the owner has verified it, which keeps the row
+  // available for the owner's retry below.
+  wx.state.sendMode = 'unknown';
   const before = wx.sent.length, requests = llm.requests.length;
   const db = cluster ? new PaDatabase(cluster.dsn) : new SqliteDb(join(env.PA24_WORKSPACE, 'data', 'pa24.db'));
-  let original;
+  let original, other;
   try {
     const check = await host.api('plans.run-preview', { id: row.id, workspaceBinding: binding });
     const run = (await action('plan.change', { op: 'run', id: row.id, confirm: true, fingerprint: check.fingerprint })).run;
-    const limited = await until(() => detail(run.id), value => value.run.delivery_status === 'limited');
-    original = limited.deliveries[0].deliveries[0].outbox;
+    const unknown = await until(() => detail(run.id), value => value.run.delivery_status === 'unknown');
+    const delivery = unknown.deliveries[0].deliveries[0]; original = delivery.outbox;
+    await action('plan.delivery', { op: 'review', runId: run.id, outboxId: Number(original.id), fingerprint: delivery.fingerprint, confirm: true,
+      outcome: 'not_sent', evidence: '隔离平台没有向真实微信发送，本人核对未收到。' });
     // Storage corruption is the injected fault; all admission, retry and
     // outcome assertions still use the real authenticated host interfaces.
     if (fault === '投递运行') {
       const otherCheck = await host.api('plans.run-preview', { id: row.id, workspaceBinding: binding });
-      const other = (await action('plan.change', { op: 'run', id: row.id, confirm: true, fingerprint: otherCheck.fingerprint })).run;
-      await until(() => detail(other.id), value => value.run.delivery_status === 'limited');
+      other = (await action('plan.change', { op: 'run', id: row.id, confirm: true, fingerprint: otherCheck.fingerprint })).run;
+      await until(() => detail(other.id), value => value.run.delivery_status === 'unknown');
       await db.query('update pa24.task_plan_delivery set run_id = $2 where outbox_id = $1', [original.id, other.id]);
     } else await db.query('update pa24.outbox set association = $2 where id = $1', [original.id,
       JSON.stringify({ ...original.association, skillRunId: randomUUID() })]);
-    await bindingChange('enable');
-    const item = (await state()).deliveries.find(item => Number(item.id) === Number(original.id));
-    await action('weixin.change', { action: 'delivery', op: 'retry', id: Number(item.id), revision: item.revision,
-      generation: item.binding_generation, evidence: '本人确认未发送，验证原结果补投', confirm: true });
-    const final = (await until(state, value => value.deliveries.some(item => Number(item.id) === Number(original.id)
-      && ['failed', 'sent', 'unknown'].includes(item.status)))).deliveries.find(item => Number(item.id) === Number(original.id));
+    const listed = (await state()).deliveries.find(item => Number(item.id) === Number(original.id));
+    await action('weixin.change', { action: 'delivery', op: 'retry', id: Number(listed.id), revision: listed.revision,
+      generation: listed.binding_generation, evidence: '本人确认未发送，验证原结果补投', confirm: true });
+    const item = (await until(state, value => ['failed', 'sent', 'unknown'].includes(value.deliveries.find(row => Number(row.id) === Number(original.id))?.status)))
+      .deliveries.find(row => Number(row.id) === Number(original.id));
     expect((await detail(run.id)).run).toMatchObject({ status: 'completed', result: body });
-    expect(final).toMatchObject({ status: 'failed', attempts: 0, message_id: null, acceptance: null });
-    expect(final.last_error).toContain('关联');
-    expect(wx.sent).toHaveLength(before); expect(llm.requests).toHaveLength(requests + (fault === '投递运行' ? 2 : 1));
+    expect(item).toMatchObject({ status: 'failed', attempts: 0, message_id: null, acceptance: null });
+    expect(item.last_error).toContain('关联');
+    // A row whose association cannot be verified is not sent over Feishu either.
+    const holder = fault === '投递运行' ? (await detail(other.id)) : (await detail(run.id));
+    expect(holder.deliveries.every(notice => !notice.fallback)).toBe(true);
+    expect(holder.deliveries.flatMap(notice => notice.deliveries).every(row => row.outbox.channel === 'weixin')).toBe(true);
+    expect(wx.sent).toHaveLength(before + (fault === '投递运行' ? 2 : 1)); expect(llm.requests).toHaveLength(requests + (fault === '投递运行' ? 2 : 1));
   } finally {
     if (original) {
       await db.query('update pa24.outbox set association = $2 where id = $1', [original.id, JSON.stringify(original.association)]);
       await db.query('update pa24.task_plan_delivery set run_id = $2 where outbox_id = $1', [original.id, original.association.skillRunId]);
     }
-    await db.close(); if ((await state()).phase !== 'polling') await bindingChange('enable');
+    wx.state.sendMode = 'native'; await db.close();
   }
 }, 90000);
 

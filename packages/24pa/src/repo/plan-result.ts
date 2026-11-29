@@ -168,7 +168,7 @@ export class PlanResultRepo {
   /** Closes WeChat rows as redirected and records the Feishu rows standing in for them. `only` names the one
    * row the owner asked about; the segments after it follow because WeChat can no longer send them. */
   private async standIn(tx: PaQueryer, noticeId: string, target: string | null, limits: { minimumMs: number; horizonMs: number }, now: Date,
-    actor: 'system' | 'owner', only?: OutboxRow, requestId?: string): Promise<void> {
+    actor: 'system' | 'owner', only?: OutboxRow, request?: { id: string; hash: string }): Promise<void> {
     const notice = (await tx.query<PlanNotice>('select * from pa24.task_plan_notice where id = $1', [noticeId])).rows[0];
     const run = notice ? (await tx.query<SkillRunRow>('select * from pa24.skill_run where id = $1', [notice.run_id])).rows[0] : undefined;
     if (!notice || !run || !notice.destination || notice.destination.channel !== 'weixin') { if (only) throw new Error('只有微信目标的投递可以改由飞书送达。'); return; }
@@ -216,8 +216,11 @@ export class PlanResultRepo {
       }
       if (!target && actor === 'owner') throw new Error('未配置飞书主人，无法改由飞书送达。');
       await tx.query('insert into pa24.task_plan_delivery_change (request_id, request_hash, outbox_id, record) values ($1,$2,$3,$4)',
-        [requestId ?? `${target ? 'fallback' : 'fallback-blocked'}:${id}:${revision}`, deliveryFingerprint(row.outbox), id, JSON.stringify({ actor, op: target ? 'fallback' : 'fallback_blocked',
+        // The owner's own request id covers the row they asked about; the segments after it keep their own ids.
+        [request && Number(only?.id) === id ? request.id : `${target ? 'fallback' : 'fallback-blocked'}:${id}:${revision}`,
+          request && Number(only?.id) === id ? request.hash : deliveryFingerprint(row.outbox), id, JSON.stringify({ actor, op: target ? 'fallback' : 'fallback_blocked',
           outboxId: id, fallbackOutboxId: standInId, fallbackTarget: target, before: row.outbox,
+          ...(request && Number(only?.id) === id ? { requestId: request.id } : {}),
           reason: !target ? '微信未能送达，且未配置飞书主人，无法回退。' : undelivered(row.outbox) ? '微信未能送达，改由飞书送达。' : '前段已回退到飞书，这一段经微信也无法发出，一并回退。' })]);
     }
   }
@@ -275,7 +278,8 @@ export class PlanResultRepo {
         // the owner's request id, so a repeated request changes nothing.
         if (!linked) throw new Error('投递不属于此运行。');
         if (row.channel !== 'weixin' || row.status === 'redirected') throw new Error('只有微信目标的投递可以改由飞书送达，且只能一次。');
-        await this.standIn(tx, linked.notice_id, input.target ?? null, { minimumMs: FALLBACK_MINIMUM_MS, horizonMs: FALLBACK_HORIZON_MS }, new Date(), 'owner', row, input.requestId);
+        await this.standIn(tx, linked.notice_id, input.target ?? null, { minimumMs: FALLBACK_MINIMUM_MS, horizonMs: FALLBACK_HORIZON_MS }, new Date(), 'owner', row,
+          { id: input.requestId, hash: input.requestHash });
         return;
       }
       if (input.op === 'review' && (row.status !== 'unknown' || row.message_id || row.acceptance)) throw new Error('此投递无需未知结果核对，请刷新。');
