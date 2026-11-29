@@ -50,7 +50,8 @@ const WORK_WAITING = `(r.status in ('waiting_input', 'needs_reconciliation') or 
 
 /** The stand-ins of every run, for the list marker. Stand-in rows only, which is the shape the partial index of
  * migration 36 serves: with a GROUP BY in the query SQLite reads the run index over every delivery row instead,
- * so which runs are complete is worked out from these rows rather than in SQL. */
+ * so which runs are complete is worked out from these rows rather than in SQL. Exported for the one test that
+ * reads SQLite's plan for this very query. */
 export const STAND_IN_ROWS_SQL = `select fd.run_id, fo.status from pa24.task_plan_delivery fd
   join pa24.outbox fo on fo.id = fd.outbox_id where fd.fallback_for_outbox_id is not null`;
 
