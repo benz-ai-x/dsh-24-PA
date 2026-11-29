@@ -284,4 +284,21 @@ for (const backend of ['sqlite', 'postgres']) describe(`微信结果回退到飞
     expect(await repos.planResults.hasRedirectable()).toBe(false);
     await expect(results.change(await changeFor(run, 'fallback'))).rejects.toThrow(/未配置飞书主人/);
   });
+  it('多段结果在没有飞书主人时每段各记一条受阻原因；配好主人后本人选择即整份回退', async () => {
+    const run = await finish('completed', '五'.repeat(4100)); await results.reconcile(); await worker().drain();
+    state.feishuConfigured = false;
+    await results.reconcile(); await results.reconcile();
+    expect((await originals(run)).map(row => row.outbox.status)).toEqual(['limited', 'pending']); expect(await standIns(run)).toEqual([]);
+    const blocked = (await db.query("select record from pa24.task_plan_delivery_change where record->>'op' = 'fallback_blocked'")).rows.map(row => row.record);
+    expect(blocked.map(row => row.outboxId)).toEqual((await originals(run)).map(row => Number(row.outbox_id)));
+    expect(blocked.every(row => row.actor === 'system' && row.reason.includes('未配置飞书主人'))).toBe(true);
+    // A Feishu owner is configured later: nothing happens by itself, and the owner's choice takes both segments.
+    state.feishuConfigured = true; await results.reconcile();
+    expect((await originals(run)).map(row => row.outbox.status)).toEqual(['limited', 'pending']);
+    await results.change(await changeFor(run, 'fallback', {}, 0)); await worker().drain();
+    expect((await originals(run)).map(row => row.outbox.status)).toEqual(['redirected', 'redirected']);
+    expect((await standIns(run)).map(row => row.outbox.status)).toEqual(['sent', 'sent']);
+    expect(sent.feishu[0].startsWith('微信未能送达，改由飞书送达\n')).toBe(true);
+    expect((await originals(run))[0].changes.at(-1).record).toMatchObject({ actor: 'owner', op: 'fallback' });
+  });
 });

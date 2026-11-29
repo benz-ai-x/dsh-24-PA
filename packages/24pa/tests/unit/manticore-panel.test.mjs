@@ -366,20 +366,31 @@ describe('M02 管理界面', () => {
     await open('运行记录'); await click(button('查看执行与投递')); await click(button('投递'));
     expect(button('改由飞书送达')).toBeUndefined();
   });
-  it('未配置飞书主人而没有回退时，原行写明原因，也不给「改由飞书送达」；本人再处理过之后原因不再当作现状', async () => {
+  it('未配置飞书主人而没有自动回退时，原行写明「未自动回退」的原因，仍保留「改由飞书送达」', async () => {
     Object.assign(run.run, { delivery_status: 'limited' });
     Object.assign(run.deliveries[0], { deliveryStatus: 'limited', fallback: false, deliveries: [
       { outbox_id: 12, fingerprint: 'blocked-receipt', component: 'text', changes: [{ record: { actor: 'system', op: 'fallback_blocked', reason: '微信未能送达，且未配置飞书主人，无法回退。' } }],
         outbox: { status: 'limited', channel: 'weixin', target: 'wx-owner', message_id: null, acceptance: null } },
     ] });
     await open('运行记录'); await click(button('查看执行与投递')); await click(button('投递'));
-    expect(container.textContent).toContain('微信未能送达，且未配置飞书主人，无法回退。');
-    expect(button('改由飞书送达')).toBeUndefined(); expect(button('明确补投此结果')).toBeDefined();
-    // The owner retried the row afterwards; the recorded reason is history, not the current state.
+    expect(container.textContent).toContain('未自动回退：微信未能送达，且未配置飞书主人，无法回退。');
+    // The owner's choice stays available: once a Feishu owner is configured, it goes through from here.
+    expect(button('改由飞书送达')).toBeDefined(); expect(button('明确补投此结果')).toBeDefined();
+    // The owner handled the row since; the record is history, not the current state.
     run.deliveries[0].deliveries[0].changes.push({ record: { actor: 'owner', op: 'retry' } });
     await open('运行记录'); await click(button('查看执行与投递')); await click(button('投递'));
-    expect(container.textContent).not.toContain('未配置飞书主人，无法回退');
-    expect(button('改由飞书送达')).toBeDefined();
+    expect(container.textContent).not.toContain('未自动回退'); expect(button('改由飞书送达')).toBeDefined();
+  });
+  it('受阻记录之后这一段经微信送出，页面不再把旧原因当作现状', async () => {
+    Object.assign(run.run, { delivery_status: 'sent' });
+    Object.assign(run.deliveries[0], { deliveryStatus: 'sent', fallback: false, deliveries: [
+      { outbox_id: 13, fingerprint: 'sent-after-blocked', component: 'text', changes: [{ record: { actor: 'system', op: 'fallback_blocked', reason: '微信未能送达，且未配置飞书主人，无法回退。' } }],
+        outbox: { status: 'sent', channel: 'weixin', target: 'wx-owner', message_id: 'wx-1', acceptance: null, segment_group: 'notice', segment_index: 1 } },
+    ] });
+    await open('运行记录'); await click(button('查看执行与投递')); await click(button('投递'));
+    expect(container.textContent).toContain('wx-1');
+    expect(container.textContent).not.toContain('未自动回退'); expect(container.textContent).not.toContain('未配置飞书主人');
+    expect(button('改由飞书送达')).toBeUndefined(); expect(button('明确补投此结果')).toBeUndefined();
   });
   it('同一筛选手动刷新失败保留旧结果；筛选改变后不冒充新匹配', async () => {
     await open('运行记录'); expect(container.textContent).toContain('匹配记录 31');

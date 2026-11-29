@@ -2003,24 +2003,29 @@ window.__ModuleLoader__.load({
           return h('section', { className: 'pa24-note' }, h('h4', null, L('结果投递与补投', 'Delivery and retry')), error && h('p', { role: 'alert', className: 'pa24-error' }, error), note && h('p', { role: 'status' }, note),
             detail.deliveries.map(notice => h('article', { key: notice.id, className: 'pa24-job' }, h('p', null, viaStandIn(notice.deliveryStatus, notice.fallback)), notice.reason && h('p', null, notice.reason),
               notice.deliveries.map(delivery => {
-                // The latest records say why a row was redirected, or why nothing stood in for it.
+                // The latest records say why a row was redirected, or why nothing stood in for it. A row the owner can
+                // still act on is one that definitely did not go out.
                 const changes = [...(delivery.changes ?? [])].reverse(), redirected = delivery.outbox.status === 'redirected',
-                  blocked = !redirected && changes[0]?.record?.op === 'fallback_blocked';
+                  unsent = ['failed', 'limited', 'pending'].includes(delivery.outbox.status) && !delivery.outbox.message_id && !delivery.outbox.acceptance,
+                  fallback = changes.find(change => change.record?.op === 'fallback'),
+                  // Why nothing stood in: the reconciliation found no Feishu owner. That is current only while the row is
+                  // still unsent and the record is its latest; once the row went out, or the owner handled it, it is history.
+                  blocked = unsent && changes[0]?.record?.op === 'fallback_blocked';
                 return h('div', { key: delivery.outbox_id, className: 'pa24-note' },
                   h('p', null, (delivery.component === 'audio' ? L('语音', 'Audio') : delivery.outbox.segment_group ? L('文本段 ', 'Text segment ') + (delivery.outbox.segment_index + 1) : L('完整文本', 'Full text')) + ' · ' + (delivery.outbox.acceptance?.basis === 'owner_visible' ? L('本人确认收到', 'Owner confirmed receipt') : deliveryLabel(delivery.outbox.status, delivery.outbox.channel))),
                   h('p', { className: 'pa24-meta' }, delivery.outbox.channel + ' · ' + L('固定接收者 ', 'Pinned recipient ') + delivery.outbox.target),
                   delivery.fallback_for_outbox_id != null && h('p', { className: 'pa24-meta' }, L('回退到飞书：原微信投递未能送达。', 'Feishu stand-in: the WeChat delivery did not arrive.')),
                   redirected && h('p', { className: 'pa24-meta' }, L('已回退到飞书，不再经微信发送。', 'Redirected to Feishu; not sent over WeChat again.')
-                    + String(changes.find(change => change.record?.op === 'fallback')?.record.reason ? ' ' + changes.find(change => change.record?.op === 'fallback').record.reason : '')),
-                  // Why nothing stood in: recorded by the reconciliation when the workspace has no Feishu owner.
-                  // It is current only while it is the row's latest record; anything the owner did since replaces it.
-                  blocked && h('p', { className: 'pa24-meta' }, String(changes[0].record.reason)),
+                    + String(fallback?.record.reason ? ' ' + fallback.record.reason : '')),
+                  // The owner's choice stays available on such a row: once a Feishu owner is configured it goes through,
+                  // and until then the server refuses it with the reason.
+                  blocked && h('p', { className: 'pa24-meta' }, L('未自动回退：', 'Not redirected automatically: ') + String(changes[0].record.reason)),
                   delivery.outbox.last_error && h('p', { role: 'alert' }, technicalText(delivery.outbox.last_error)),
                   delivery.expires_at && h('p', { className: 'pa24-meta' }, L('投递有效至：', 'Delivery expires: ') + date(delivery.expires_at, tz)),
                   delivery.outbox.message_id && h('p', { className: 'pa24-meta' }, (delivery.outbox.channel === 'local' ? L('本地投递标识：', 'Local delivery ID: ') : L('原平台回执：', 'Platform receipt: ')) + delivery.outbox.message_id),
                   ['failed', 'limited'].includes(delivery.outbox.status) && !delivery.outbox.message_id && !delivery.outbox.acceptance && h('button', { type: 'button', disabled: busy, onClick: () => mutate(delivery, 'retry') }, L('明确补投此结果', 'Retry this delivery')),
-                  delivery.outbox.channel === 'weixin' && delivery.fallback_for_outbox_id == null && ['failed', 'limited', 'pending'].includes(delivery.outbox.status) && !delivery.outbox.message_id && !delivery.outbox.acceptance
-                    && !notice.deliveries.some(other => Number(other.fallback_for_outbox_id) === Number(delivery.outbox_id)) && !blocked
+                  delivery.outbox.channel === 'weixin' && delivery.fallback_for_outbox_id == null && unsent
+                    && !notice.deliveries.some(other => Number(other.fallback_for_outbox_id) === Number(delivery.outbox_id))
                     && h('button', { type: 'button', disabled: busy, onClick: () => mutate(delivery, 'fallback') }, L('改由飞书送达', 'Send via Feishu instead')),
                   delivery.outbox.status === 'unknown' && !delivery.outbox.message_id && !delivery.outbox.acceptance && h('button', { type: 'button', disabled: busy, onClick: () => { setSelected(delivery.outbox_id); setEvidence(''); setMessageId(''); setOutcome('not_sent'); } }, L('核对原平台是否收到', 'Verify platform receipt')),
                   selected === delivery.outbox_id && h('fieldset', { disabled: busy }, h('legend', null, L('原投递核对', 'Verify original delivery')),
