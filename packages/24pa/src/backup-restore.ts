@@ -178,7 +178,7 @@ function closure(records: Record<string, Record<string, any>[]>) {
     const first = Number(row.fallback_first_index);
     if (!original || original.fallback_for_outbox_id != null || original.notice_id !== row.notice_id || original.run_id !== row.run_id
       || !originalOutbox || originalOutbox.channel !== 'weixin' || originalOutbox.status !== 'redirected' || !standIn || standIn.channel !== 'feishu'
-      || !Number.isInteger(first) || first < 0 || first > Number(standIn?.segment_index ?? -1)) {
+      || row.fallback_first_index == null || !Number.isInteger(first) || first < 0 || first > Number(standIn?.segment_index ?? -1)) {
       errors.push(`微信结果回退关联不符：${row.outbox_id}`);
     }
   }

@@ -41,7 +41,7 @@ const record = id => ({ id, category: 'fact', topic: id, content: `deleted-secre
 const opts = revision => ({ expectedRevision: revision, actor: 'owner', reason: 'owner requested' });
 
 for (const kind of ['sqlite', 'postgres']) describe(`M09 ${kind} durable records and isolated restore`, () => {
-  it('微信结果回退到飞书的记录完整才通过恢复校验；回退指向不对或原行已回退却没有回退行时拒绝', async () => {
+  it('微信结果回退到飞书的记录完整才通过恢复校验；回退指向不对、起点段号不对或原行已回退却没有回退行时拒绝', async () => {
     const f = await fixture(kind), request = () => ({ requestId: randomUUID(), requestHash: randomUUID() });
     const wx = await f.repo.weixin.register(f.context.workspaceId, 'wx-stand-in-bot', 'wx-stand-in-owner');
     const markdown = '---\nname: wx-stand-in-result\ndescription: isolated backup test\nmetadata:\n  track: agent\n  tools: []\n---\nReturn a result.';

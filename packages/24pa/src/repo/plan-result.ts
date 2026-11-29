@@ -165,10 +165,10 @@ export class PlanResultRepo {
    * One transaction per notice: either every stand-in of the notice is recorded, or none. */
   async redirect(request: FallbackRequest): Promise<void> {
     const now = new Date();
-    for (const noticeId of await this.waiting()) {
+    for (const notice of await this.waiting()) {
       try {
         // The run's stored status follows at once, so a stand-in held by quiet hours already reads as pending.
-        const runId = await this.db.withTransaction(tx => this.standIn(tx, { noticeId, target: request.target, now, actor: 'system' }));
+        const runId = await this.db.withTransaction(tx => this.standIn(tx, { noticeId: notice, target: request.target, now, actor: 'system' }));
         if (runId) await this.refresh(runId);
       } catch (error) { console.warn(`[pa24] 回退到飞书未记录，下次对账再试：${(error as Error).message}`); }
     }
@@ -238,8 +238,10 @@ export class PlanResultRepo {
           request && Number(only?.id) === id ? request.hash : deliveryFingerprint(row.outbox), id, JSON.stringify({ actor, op: target ? 'fallback' : 'fallback_blocked',
           outboxId: id, fallbackOutboxId: standInId, fallbackTarget: target, before: row.outbox,
           ...(request && Number(only?.id) === id ? { requestId: request.id } : {}),
-          reason: !target ? '微信未能送达，且未配置飞书主人，无法回退。'
-            : !primary.has(id) ? '前段已回退到飞书，这一段经微信也无法发出，一并回退。'
+          // A segment after the one the step is about was never tried over WeChat: once an earlier segment was
+          // held it could not go out, whether or not a Feishu owner was there to stand in for it.
+          reason: !primary.has(id) ? (target ? '前段已回退到飞书，这一段经微信也无法发出，一并回退。' : '前段未能送达，这一段经微信也无法发出；未配置飞书主人，无法回退。')
+            : !target ? '微信未能送达，且未配置飞书主人，无法回退。'
             : actor === 'owner' ? '本人选择改由飞书送达。' : '微信未能送达，改由飞书送达。' })]);
     }
     return notice.run_id;

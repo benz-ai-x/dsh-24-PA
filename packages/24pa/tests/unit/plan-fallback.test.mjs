@@ -292,6 +292,9 @@ for (const backend of ['sqlite', 'postgres']) describe(`微信结果回退到飞
     const blocked = (await db.query("select record from pa24.task_plan_delivery_change where record->>'op' = 'fallback_blocked'")).rows.map(row => row.record);
     expect(blocked.map(row => row.outboxId)).toEqual((await originals(run)).map(row => Number(row.outbox_id)));
     expect(blocked.every(row => row.actor === 'system' && row.reason.includes('未配置飞书主人'))).toBe(true);
+    // The second segment was never tried over WeChat: its reason says so instead of calling it undelivered.
+    expect(blocked[0].reason).toBe('微信未能送达，且未配置飞书主人，无法回退。');
+    expect(blocked[1].reason).toBe('前段未能送达，这一段经微信也无法发出；未配置飞书主人，无法回退。');
     // A Feishu owner is configured later: nothing happens by itself, and the owner's choice takes both segments.
     state.feishuConfigured = true; await results.reconcile();
     expect((await originals(run)).map(row => row.outbox.status)).toEqual(['limited', 'pending']);
