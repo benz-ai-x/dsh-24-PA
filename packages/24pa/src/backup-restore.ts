@@ -127,6 +127,7 @@ function closure(records: Record<string, Record<string, any>[]>) {
   for (const table of ['plan_trigger', 'task_plan_block', 'task_plan_run_outcome', 'task_plan_notice', 'task_plan_migration', 'skill_run', 'skill_plan_block']) relation(table, 'plan_id', 'digest_plan');
   relation('task_plan_delivery', 'notice_id', 'task_plan_notice');
   for (const table of ['task_plan_delivery', 'task_plan_delivery_change']) relation(table, 'outbox_id', 'outbox');
+  relation('task_plan_delivery', 'fallback_for_outbox_id', 'outbox');
   const runs = new Map([...rows('skill_run'), ...rows('worker_run')].map(row => [row.id, row]));
   relation('weixin_batch', 'generation', 'weixin_binding', 'generation');
   relation('inbox', 'binding_generation', 'weixin_binding', 'generation');
@@ -232,7 +233,7 @@ function sessionReferences(records: Record<string, Record<string, any>[]>, sourc
 function reconciliation(records: Record<string, Record<string, any>[]>) {
   const choose = (row: Record<string, any>, fields: string[]) => Object.fromEntries(fields.filter(key => row[key] !== undefined).map(key => [key, row[key]]));
   return {
-    outbox: (records.outbox ?? []).filter(row => !['sent', 'cancelled', 'expired'].includes(row.status)).map(row => choose(row, ['id', 'dedup_key', 'channel', 'target', 'kind', 'status', 'message_id'])),
+    outbox: (records.outbox ?? []).filter(row => !['sent', 'cancelled', 'expired', 'redirected'].includes(row.status)).map(row => choose(row, ['id', 'dedup_key', 'channel', 'target', 'kind', 'status', 'message_id'])),
     operations: (records.action_operation ?? []).map(row => ({ ...choose(row, ['id', 'work_item_id', 'action', 'status']), target: row.params?._sourceTarget ?? row.params?._channel ?? null, receiptRecorded: Boolean(row.receipt) })),
     runs: [...records.skill_run ?? [], ...records.worker_run ?? []].filter(row => !['completed', 'failed', 'stopped', 'timed_out', 'rejected'].includes(row.status)).map(row => choose(row, ['id', 'work_item_id', 'session_id', 'status'])),
     controls: (records.skill_run_control ?? []).map(row => choose(row, ['run_id', 'revision', 'state'])),

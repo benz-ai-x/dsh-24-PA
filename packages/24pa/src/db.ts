@@ -959,4 +959,9 @@ export const MIGRATIONS: readonly { version: number; statements: readonly string
     version: 35,
     statements: [`alter table pa24.skill_run add column if not exists read_scope jsonb`],
   },
+  {
+    // #315: a Feishu row that carries a plan result WeChat could not deliver names the WeChat row it stands in for.
+    version: 36,
+    statements: [`alter table pa24.task_plan_delivery add column if not exists fallback_for_outbox_id bigint`],
+  },
 ];

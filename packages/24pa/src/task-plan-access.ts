@@ -64,6 +64,8 @@ export class TaskPlanAccess {
     return { checkedAt: new Date().toISOString(), selectors: structuredClone(config.selectors), skill, targets,
       delivery: config.delivery.channel === 'none' ? null : await this.deps.owner(config.delivery.channel) };
   }
+  /** The Feishu owner a row standing in for an undelivered WeChat result may go to (#315); throws when this Host has none. */
+  async fallbackTarget(): Promise<string> { return (await this.deps.owner('feishu')).target; }
   async verify(authorization: TaskPlanAuthorization): Promise<void> {
     await this.verifyBusiness(authorization);
     await this.verifyDelivery(authorization.delivery);
