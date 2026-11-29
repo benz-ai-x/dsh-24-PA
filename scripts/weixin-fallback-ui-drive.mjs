@@ -140,7 +140,7 @@ if (choice) {
   afterEnter = await read();
   await shot('keyboard-1440x900-light-after');
 }
-const keyboard = { presses, found: Boolean(choice), appeared, afterEnter: afterEnter && { noticeLabel: afterEnter.noticeLabel, status: afterEnter.status, buttons: afterEnter.buttons, rows: afterEnter.rows, overflow: afterEnter.overflow } };
+const keyboard = { presses, found: Boolean(choice), focus: choice, appeared, afterEnter: afterEnter && { noticeLabel: afterEnter.noticeLabel, status: afterEnter.status, buttons: afterEnter.buttons, rows: afterEnter.rows, overflow: afterEnter.overflow } };
 // The browser names itself; the evidence does not hard-code its version.
 const version = (await send('Browser.getVersion')).result?.product ?? 'unknown browser';
 const output = { head: process.env.PA24_UI_HEAD ?? null, chrome: `${version} headless`, lang: 'zh-CN', report, keyboard, errors: [...new Set(errors)] };
