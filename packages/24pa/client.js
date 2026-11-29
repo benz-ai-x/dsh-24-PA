@@ -2263,7 +2263,8 @@ window.__ModuleLoader__.load({
                 cell(L('开始时间', 'Started'), date(row.created_at, tz)),
                 cell('Skill / ' + L('版本', 'version'), row.record_kind === 'worker' ? L('Worker 执行 · 无 Skill 版本', 'Worker execution · no Skill version') : (row.skill_name || row.skill_id || L('历史未记录', 'Not recorded')) + ' · ' + (row.version_id || L('历史未记录', 'Not recorded'))),
                 cell(L('执行状态', 'Execution'), h('span', { className: 'pa24-history-status' }, executionBadge(row.status))),
-                cell(L('投递状态', 'Delivery'), h('span', { className: 'pa24-history-status' }, deliveryBadge(row.delivery_status))));
+                cell(L('投递状态', 'Delivery'), h('span', { className: 'pa24-history-status' }, deliveryBadge(row.delivery_status),
+                  row.delivery_fallback && h('span', { className: 'pa24-meta' }, L('经飞书回退送达', 'via Feishu stand-in')))));
               if (filters.kind === 'work') {
                 const next = workNext(row);
                 return h('article', { key: row.id, className: 'pa24-history-row pa24-history-work-row' },

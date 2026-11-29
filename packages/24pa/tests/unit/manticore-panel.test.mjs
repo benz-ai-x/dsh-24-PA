@@ -56,7 +56,7 @@ beforeEach(async () => {
       else if (['plans.preview', 'plans.run-preview', 'plans.migration-preview', 'plans.settings-preview'].includes(endpoint)) value = { planId: plan.id, revision: plan.revision, timeZone: plan.task_config?.timeZone || 'Asia/Shanghai', fingerprint: 'plan-fingerprint-' + plan.revision, authorization: auth(), nextTimes: plan.nextTimes, message: '已核验当前目标', messageEn: 'Current targets verified'  };
       else if (endpoint === 'runs') {
         const matched = !emptyHistory && (!p.query || '项目晨报'.includes(p.query));
-        const runRows = matched ? Array.from({ length: p.offset ? 11 : 20 }, (_, index) => ({ id: !index && !p.offset ? 'run-a' : 'run-' + (index + p.offset), title: '项目晨报', record_kind: run.run.record_kind || 'skill', skill_id: 'builtin:digest-morning', skill_name: '项目晨报', version_id: index === 1 ? null : 'v1', status: 'completed', delivery_status: index === 1 ? 'failed' : 'partial', summary: '结果摘要', source: 'schedule', created_at: new Date().toISOString() })) : [];
+        const runRows = matched ? Array.from({ length: p.offset ? 11 : 20 }, (_, index) => ({ id: !index && !p.offset ? 'run-a' : 'run-' + (index + p.offset), title: '项目晨报', record_kind: run.run.record_kind || 'skill', skill_id: 'builtin:digest-morning', skill_name: '项目晨报', version_id: index === 1 ? null : 'v1', status: 'completed', delivery_status: index === 1 ? 'failed' : 'partial', delivery_fallback: index === 2, summary: '结果摘要', source: 'schedule', created_at: new Date().toISOString() })) : [];
         const workRows = matched ? [{ id: work.id, title: work.title, status: work.status, source: work.origin, progress_detail: work.progress_detail, acceptance_required: work.acceptance_required, acceptance_status: work.acceptance_status, summary: work.result, run_count: 2, created_at: new Date().toISOString() }] : [];
         const eventRows = matched ? [{ id: 'event-a', title: '项目晨报', run_id: 'run-a', plan_id: 'plan-a', work_item_id: 'work-a', record_kind: 'skill', skill_id: 'builtin:digest-morning', status: 'skipped', summary: '同一计划已有运行在执行', source: 'schedule', created_at: new Date().toISOString() }] : [];
         value = { kind: p.kind, rows: p.kind === 'runs' ? runRows : p.kind === 'work' ? workRows : p.kind === 'events' ? eventRows : [], total: matched && p.kind !== 'legacy' ? p.kind === 'runs' ? 31 : 1 : 0, empty: emptyHistory, timeZone: 'Asia/Shanghai' };
@@ -326,6 +326,11 @@ describe('M02 管理界面', () => {
     expect(container.textContent).toContain('本人确认收到');
     await click(button('明确补投此结果'));
     expect(requests.filter(row => row.endpoint === 'action').at(-1).payload).toMatchObject({ type: 'plan.delivery', op: 'retry', outboxId: 12 });
+  });
+  it('运行记录列表标出经飞书回退送达的运行', async () => {
+    await open('运行记录');
+    expect(container.textContent.match(/经飞书回退送达/g)).toHaveLength(1);
+    expect(container.querySelector('.pa24-history-status .pa24-meta')?.textContent).toBe('经飞书回退送达');
   });
   it('微信未能送达而飞书顶上时，通知与两行分别说明，已回退的原行不能再补投', async () => {
     Object.assign(run.run, { delivery_status: 'sent' });

@@ -61,6 +61,7 @@ export class RunHistoryRepo {
       fields = `r.id, r.record_kind, coalesce(r.snapshot->'plan'->>'title', w.title, r.snapshot->>'name') as title,
         r.snapshot->>'name' as skill_name, r.skill_id, r.version_id, r.work_item_id, r.plan_id,
         r.status, r.delivery_status, r.progress, substr(r.result, 1, 300) as summary,
+        exists (select 1 from pa24.task_plan_delivery fd where fd.run_id = r.id and fd.fallback_for_outbox_id is not null) as delivery_fallback,
         ${RUN_SOURCE} as source, r.created_at, r.updated_at, r.triggered_at`;
       search = ['r.id', 'w.title', "r.snapshot->'plan'->>'title'", "r.snapshot->>'name'", 'r.progress', 'r.result']; unresolved = RUN_UNRESOLVED;
       clauses.push(EXECUTION_RECORD);

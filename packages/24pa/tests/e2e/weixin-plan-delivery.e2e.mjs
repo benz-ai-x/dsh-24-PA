@@ -209,6 +209,9 @@ it('WX-18/19 停用微信不阻断已授权业务，结果经飞书回退送达�
     expect((await host.api('runs', { workspaceBinding: binding, kind: 'runs', range: 'all', planId: row.id, deliveryStatus: 'limited', includeUnresolved: false })).total).toBe(0);
     expect((await host.api('runs', { workspaceBinding: binding, kind: 'runs', range: 'all', planId: row.id, attention: 'unresolved' })).total).toBe(0);
     for (const id of redirected) expect((await state()).impact.deliveries).not.toContain(id);
+    // The run list says these were delivered via Feishu, so the owner is not left thinking WeChat took them.
+    const listed = await host.api('runs', { workspaceBinding: binding, kind: 'runs', range: 'all', planId: row.id });
+    expect(listed.rows).toHaveLength(3); expect(listed.rows.every(item => item.delivery_fallback === true && item.delivery_status === 'sent')).toBe(true);
   } finally { await bindingChange('enable'); }
   // WeChat is back, but Feishu already delivered these results: the redirected row is not retried over WeChat.
   const result = await detail(run.id), item = result.deliveries[0].deliveries[0];
