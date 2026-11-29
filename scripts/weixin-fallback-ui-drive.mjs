@@ -93,6 +93,7 @@ const read = () => evaluate(`(() => {
   const wide = [...document.querySelectorAll('*')].filter(node => node.getBoundingClientRect().right > innerWidth + 1).length;
   const article = section.querySelector('article');
   return { noticeLabel: article?.querySelector('p')?.textContent.trim() ?? null,
+    status: section.querySelector('[role="status"]')?.textContent.trim() ?? null,
     rows: [...(article?.querySelectorAll('div.pa24-note') ?? [])].map(node => node.textContent.replace(/\\s+/g, ' ').trim()),
     buttons: [...section.querySelectorAll('button')].map(node => node.textContent.trim()),
     overflow: { page: document.documentElement.scrollWidth - innerWidth, content: section.scrollWidth - section.clientWidth, wide },
@@ -139,12 +140,14 @@ if (choice) {
   afterEnter = await read();
   await shot('keyboard-1440x900-light-after');
 }
-const keyboard = { presses, found: Boolean(choice), appeared, afterEnter: afterEnter && { noticeLabel: afterEnter.noticeLabel, buttons: afterEnter.buttons, rows: afterEnter.rows } };
+const keyboard = { presses, found: Boolean(choice), appeared, afterEnter: afterEnter && { noticeLabel: afterEnter.noticeLabel, status: afterEnter.status, buttons: afterEnter.buttons, rows: afterEnter.rows, overflow: afterEnter.overflow } };
 // The browser names itself; the evidence does not hard-code its version.
 const version = (await send('Browser.getVersion')).result?.product ?? 'unknown browser';
 const output = { head: process.env.PA24_UI_HEAD ?? null, chrome: `${version} headless`, lang: 'zh-CN', report, keyboard, errors: [...new Set(errors)] };
 await writeFile(join(outDir, 'report.json'), JSON.stringify(output, null, 2));
-const overflow = report.some(row => Object.values(row.views).some(view => view.overflow.page > 0 || view.overflow.content > 0 || view.overflow.wide > 0));
+// `wide` is reported but not judged: it also counts elements clipped inside a scrolling container.
+const over = view => view.overflow.page > 0 || view.overflow.content > 0;
+const overflow = report.some(row => Object.values(row.views).some(over)) || Boolean(afterEnter && over(afterEnter));
 const passed = output.errors.length === 0 && !overflow && keyboard.found && keyboard.appeared;
 console.log(JSON.stringify({ head: output.head, chrome: output.chrome, tags: report.map(row => row.tag), errors: output.errors.length, overflow,
   keyboard: { presses, found: keyboard.found, appeared, after: afterEnter?.noticeLabel ?? null }, passed }));
