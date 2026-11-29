@@ -327,6 +327,36 @@ describe('M02 管理界面', () => {
     await click(button('明确补投此结果'));
     expect(requests.filter(row => row.endpoint === 'action').at(-1).payload).toMatchObject({ type: 'plan.delivery', op: 'retry', outboxId: 12 });
   });
+  it('微信未能送达而飞书顶上时，通知与两行分别说明，已回退的原行不能再补投', async () => {
+    Object.assign(run.run, { delivery_status: 'sent' });
+    Object.assign(run.deliveries[0], { deliveryStatus: 'sent', fallback: true, deliveries: [
+      { outbox_id: 12, fingerprint: 'redirected-receipt', component: 'text', changes: [{ record: { actor: 'system', op: 'fallback', reason: '微信未能送达，改由飞书送达。' } }],
+        outbox: { status: 'redirected', channel: 'weixin', target: 'wx-owner', last_error: '微信缺少本人会话的回复上下文', segment_group: 'notice', segment_index: 0 } },
+      { outbox_id: 14, fingerprint: 'stand-in-receipt', component: 'text', fallback_for_outbox_id: 12, outbox: { status: 'sent', channel: 'feishu', target: 'ou_owner', segment_group: 'notice:fallback', segment_index: 0 } },
+    ] });
+    await open('运行记录'); await click(button('查看执行与投递')); await click(button('投递'));
+    const text = container.textContent;
+    expect(text).toContain('已送达（微信未能送达，改由飞书送达）');
+    expect(text).toContain('已回退到飞书，不再经微信发送。 微信未能送达，改由飞书送达。');
+    expect(text).toContain('回退到飞书：原微信投递未能送达。');
+    expect(button('明确补投此结果')).toBeUndefined(); expect(button('改由飞书送达')).toBeUndefined();
+    expect(requests.filter(row => row.endpoint === 'action')).toHaveLength(0);
+  });
+  it('微信投递受限时本人可以改由飞书送达，请求只带确认不带核对结论', async () => {
+    Object.assign(run.run, { delivery_status: 'limited' });
+    Object.assign(run.deliveries[0], { deliveryStatus: 'limited', fallback: false, deliveries: [
+      { outbox_id: 12, fingerprint: 'limited-receipt', component: 'text', outbox: { status: 'limited', channel: 'weixin', target: 'wx-owner', message_id: null, acceptance: null } },
+    ] });
+    await open('运行记录'); await click(button('查看执行与投递')); await click(button('投递'));
+    await click(button('改由飞书送达'));
+    expect(requests.filter(row => row.endpoint === 'action').at(-1).payload).toMatchObject({ type: 'plan.delivery', op: 'fallback', outboxId: 12, confirm: true });
+    expect(requests.filter(row => row.endpoint === 'action').at(-1).payload).not.toHaveProperty('outcome');
+    expect(container.textContent).toContain('已改由飞书送达；业务不会重跑。');
+    // A Feishu row of the same notice never offers the action.
+    run.deliveries[0].deliveries[0].outbox = { status: 'failed', channel: 'feishu', target: 'ou_owner', message_id: null, acceptance: null };
+    await open('运行记录'); await click(button('查看执行与投递')); await click(button('投递'));
+    expect(button('改由飞书送达')).toBeUndefined();
+  });
   it('同一筛选手动刷新失败保留旧结果；筛选改变后不冒充新匹配', async () => {
     await open('运行记录'); expect(container.textContent).toContain('匹配记录 31');
     fault = 'runs'; await click(managerButton('刷新')); expect(container.textContent).toContain('离线读取失败'); expect(container.textContent).toContain('匹配记录 31');
