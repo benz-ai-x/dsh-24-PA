@@ -856,7 +856,10 @@ export class PaRuntime {
     this.planEngine = new TaskPlanEngine({ context: planContext, skills: this.skillRuns, access: this.taskPlanAccess,
       permissionHash: authorization => this.skillPermissionHash(authorization) });
     this.planResults = new PlanResults({ repos: () => this.repos!, access: this.taskPlanAccess,
-      silence: { prepare: () => this.prepareSilence(), silentUntil: () => this.silencePolicy.silentUntil() }, binding: () => this.workspaceBinding });
+      silence: { prepare: () => this.prepareSilence(), silentUntil: () => this.silencePolicy.silentUntil() }, binding: () => this.workspaceBinding,
+      // #315: a stand-in row goes to the configured Feishu owner, the recipient `ownerNotification` uses;
+      // the row's own pre-send check resolves the live identity.
+      fallbackTarget: async () => this.config?.ownerOpenId ?? null });
     this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns,
       secretValues: () => [
         ...SECRET_KEYS.map(key => resolveSecret(secretRefs(this.config)[key], this.env, this.secretStore, key)),
