@@ -79,14 +79,15 @@ describe('宿主版本三串一致性（#114/#118 守卫）', () => {
     const engines = pkg.engines.dsh;
     expect(pkg.peerDependencies['@deepseek-ai/dsh']).toBe(engines);
     expect(pkg.peerDependencies['@deepseek-ai/dsh-schedule']).toBe(engines);
-    // The scoped execution guard requires the 0.2.2 native executor API.
+    // The scoped execution guard requires the 0.2.3-alpha.3 root tool registry API
+    // (getAll()/setRoot(); schemas()/setExecutor() were removed there).
     // Older hosts retain their separately published plugin versions.
-    expect(engines).toBe('0.2.3-alpha.2');
+    expect(engines).toBe('0.2.3-alpha.3');
     expect(pkg.engines.node).toBe('^24.22.3 || >=26.13.1');
     // The SQLite requirement message quotes the same range.
     expect(NODE_REQUIREMENT).toBe(pkg.engines.node);
-    expect(pkg.peerDependencies['@deepseek-ai/cordis']).toBe('~4.2.0-alpha.1');
-    expect(pkg.peerDependencies['@deepseek-ai/schemastery']).toBe('~3.20.0-alpha.1');
+    expect(pkg.peerDependencies['@deepseek-ai/cordis']).toBe('~4.2.0-alpha.2');
+    expect(pkg.peerDependencies['@deepseek-ai/schemastery']).toBe('~3.20.0-alpha.2');
     // The generated preset must come from the same baseline the package targets.
     expect(pkg.devDependencies['@deepseek-ai/dsh-web-app']).toBe(engines);
   });
