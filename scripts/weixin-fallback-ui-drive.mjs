@@ -17,7 +17,9 @@ const ui = await openPanelChrome(process.argv.slice(2), 'weixin-fallback-ui-driv
 const { info, outDir, send, evaluate, waitFor, sleep, shot, viewport, errors, openPanel, openWorkView, version } = ui;
 
 const SECTION = `[...document.querySelectorAll('section')].find(node => node.querySelector('h4')?.textContent.trim() === '结果投递与补投')`;
+// The enable preview's own block, told apart from the form's note by a sentence only the preview has.
 const PREVIEW_NOTE = '相隔一天以上没有来信时的主动发送';
+const PREVIEW_BLOCK = `[...document.querySelectorAll('div.pa24-note')].find(node => node.textContent.includes('发送前仍须核验账号可用性与平台条件'))`;
 const openHistory = async () => {
   await openWorkView('运行记录');
   await waitFor(`[...document.querySelectorAll('button[aria-label]')].some(node => (node.getAttribute('aria-label') ?? '').startsWith('查看执行与投递：'))`, 'the run list');
@@ -59,14 +61,15 @@ const openEnablePreview = async title => {
   const clicked = await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find(node => node.textContent.trim() === '校验并预览时间');
     if (!button || button.disabled) return false; button.click(); return true; })()`);
   if (!clicked) throw new Error('no enabled preview button');
-  await waitFor(`[...document.querySelectorAll('.pa24-note')].some(node => node.textContent.includes('${PREVIEW_NOTE}'))`, 'the enable preview', 20000);
+  await waitFor(`(${PREVIEW_BLOCK})?.textContent.includes('${PREVIEW_NOTE}')`, 'the enable preview', 20000);
   await sleep(500);
 };
 const readPreview = () => evaluate(`(() => {
-  const note = [...document.querySelectorAll('.pa24-note')].find(node => node.textContent.includes('${PREVIEW_NOTE}')); if (!note) return null;
-  note.scrollIntoView({ block: 'center' });
-  return { text: note.textContent.replace(/\\s+/g, ' ').trim(), delivery: ${DELIVERY_FIELD}?.value ?? null,
-    overflow: { page: document.documentElement.scrollWidth - innerWidth, content: note.scrollWidth - note.clientWidth, wide: ${WIDE_COUNT} },
+  const block = ${PREVIEW_BLOCK}; if (!block) return null;
+  block.scrollIntoView({ block: 'center' });
+  return { text: block.textContent.replace(/\\s+/g, ' ').trim(), stated: block.textContent.includes('${PREVIEW_NOTE}'),
+    delivery: ${DELIVERY_FIELD}?.value ?? null,
+    overflow: { page: document.documentElement.scrollWidth - innerWidth, content: block.scrollWidth - block.clientWidth, wide: ${WIDE_COUNT} },
     background: getComputedStyle(document.body).backgroundColor };
 })()`);
 const report = [];
@@ -111,7 +114,7 @@ await drive(ui, async () => {
   await writeFile(join(outDir, 'report.json'), JSON.stringify(output, null, 2));
   const overflow = report.some(row => Object.values(row.views).some(overflows)) || Boolean(afterEnter && overflows(afterEnter));
   const previews = report.flatMap(row => Object.values(row.views).filter(view => 'text' in view));
-  const previewStated = previews.length > 0 && previews.every(view => view.text.includes(PREVIEW_NOTE) && !overflows(view));
+  const previewStated = previews.length > 0 && previews.every(view => view.stated === true && view.text.includes(PREVIEW_NOTE) && !overflows(view));
   const passed = output.errors.length === 0 && !overflow && keyboard.found && keyboard.appeared && previewStated;
   return { head: output.head, chrome: output.chrome, screens: report.flatMap(row => Object.keys(row.views).map(name => `${row.tag}-${name}`)), errors: output.errors.length, overflow, previewStated,
     keyboard: { presses, found: keyboard.found, appeared, after: afterEnter?.noticeLabel ?? null }, passed };
