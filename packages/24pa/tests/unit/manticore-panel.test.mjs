@@ -90,11 +90,12 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => root?.unmount()); container?.remove(); vi.restoreAllMocks(); });
 
 describe('M02 管理界面', () => {
-  it('WX-17 微信目标始终列为选项，读取微信状态失败也不收走；选中后说明还没有在真实微信上验证的范围', async () => {
+  it('WX-17 微信目标始终列为选项，不依赖微信状态的读取；选中后说明还没有在真实微信上验证的范围', async () => {
+    const asked = requests.length;
     await open('定时任务'); await click(button('复盘预设'));
     expect(field('结果投递').querySelector('option[value="weixin"]')).toBeTruthy();
-    fault = 'weixin'; await click(managerButton('刷新'));
-    expect(field('结果投递').querySelector('option[value="weixin"]')).toBeTruthy();
+    // Listing the option asked nothing about WeChat's state: the form does not read the WeChat snapshot.
+    expect(requests.slice(asked).filter(row => row.endpoint === 'weixin')).toHaveLength(0);
     await change(field('结果投递'), 'weixin');
     expect(field('结果投递').value).toBe('weixin');
     expect(container.textContent).toContain('相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过');
@@ -109,6 +110,8 @@ describe('M02 管理界面', () => {
     expect(container.textContent).toContain('接收主人：fixed-wx-owner');
     expect(container.textContent).toContain('绑定版本：fixed-wx-generation');
     expect(container.textContent).toContain('发送前仍须核验账号可用性与平台条件');
+    // The preview says what has not been verified on the real platform (spec 2.23).
+    expect(container.textContent).toContain('主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过');
     expect(button('确认执行此操作').disabled).toBe(true);
     expect(requests.filter(row => row.endpoint === 'action')).toHaveLength(0);
     await click(field('确认本计划的工具、资源、目标和此项操作')); await click(button('确认执行此操作'));

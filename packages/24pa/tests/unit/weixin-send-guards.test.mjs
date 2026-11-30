@@ -15,7 +15,7 @@ import { TaskPlanAccess } from '../../lib/task-plan-access.js';
 import { makeSkillPackage, parseSkillMarkdown } from '../../lib/skill-package.js';
 import { taskPlanDraft } from '../../lib/task-plan.js';
 import { MemoryStore } from '../../lib/memory.js';
-import { fixture, unstartableCli } from '../helpers/runtime.mjs';
+import { fixture } from '../helpers/runtime.mjs';
 
 // Supplemental transport contract checks. Persistence and credentials are real;
 // only the Host Session service and the external iLink endpoint are replaced.
@@ -137,7 +137,7 @@ it('微信作为计划的通知目标已经开放：入口在收信且有回复�
   await expect(access.notificationTarget()).rejects.toThrow('微信未连接到可用的本人绑定');
 });
 
-it('真实 runtime 在不带测试标记的宿主上也把微信当作可选的通知目标（#281 开放）', async () => {
+it('不带测试标记的宿主上，微信目标只因入口的状态被拒，不再因能力被拒（#281 开放）', async () => {
   // Until 2026-11-30 only a Host started with PA24_TRANSPORT=fake admitted WeChat as a plan's target.
   const runtimes = [];
   try {

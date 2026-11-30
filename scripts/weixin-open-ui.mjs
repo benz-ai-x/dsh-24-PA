@@ -18,7 +18,7 @@ await writeFile(join(workspace, 'AGENTS.md'), '# 微信目标开放评审隔离�
 const host = await bootHost({ env: { PA24_WORKSPACE: workspace, DEEPSEEK_API_KEY: 'test-key', DEEPSEEK_BASE_URL: llm.url } });
 const snapshot = await host.waitUntil(row => !!row.workspaceBinding, { label: '微信目标开放评审工作区' });
 const weixin = await host.api('weixin', { workspaceBinding: snapshot.workspaceBinding });
-console.log(JSON.stringify({ url: host.url, root, workspaceBinding: snapshot.workspaceBinding, mode: DEFAULT_CONFIG.mode,
+console.log(JSON.stringify({ url: host.url, root, workspaceBinding: snapshot.workspaceBinding, mode: DEFAULT_CONFIG.mode, PA24_TRANSPORT: process.env.PA24_TRANSPORT ?? null,
   transport: snapshot.transport, weixin: { phase: weixin.phase, binding: weixin.binding, hasSwitch: Object.keys(weixin).includes('notificationSupported') },
   boundary: '真实 dsh + SQLite；演示模式、没有任何渠道；模型为本地桩，无真实账号调用；没有设置 PA24_TRANSPORT=fake' }, null, 2));
 let stopping = false;

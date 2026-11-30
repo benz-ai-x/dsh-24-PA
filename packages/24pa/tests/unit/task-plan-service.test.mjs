@@ -94,7 +94,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`定时任务配置服务
     const preview = await service.settingsPreview(input);
     return { input: { ...input, fingerprint: preview.fingerprint, confirm: true }, preview };
   };
-  it('微信目标没有准入开关：带微信目标的计划照常保存与复制，能不能发出留到启用与发送时核验（#281 开放）', async () => {
+  it('微信目标没有准入开关：带微信目标的计划照常保存与复制（#281 开放）', async () => {
     const saved = await create({ delivery: { channel: 'weixin' } });
     expect(saved.task_config.delivery).toMatchObject({ channel: 'weixin' });
     await expect(service.change(command('copy', saved, { form: { delivery: { channel: 'weixin' } } }))).resolves.toMatchObject({ plan: { task_config: { delivery: { channel: 'weixin' } } } });
