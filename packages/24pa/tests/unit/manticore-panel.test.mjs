@@ -24,7 +24,7 @@ const change = async (node, value) => { expect(node).toBeTruthy(); await act(asy
 const open = async title => { await click(container.querySelector('#pa24-tab-work')); await click([...container.querySelectorAll('button')].find(node => node.getAttribute('aria-label')?.endsWith('：' + title))); };
 beforeEach(async () => {
   language = 'zh'; binding = 'binding-a'; requests = []; fault = null; delayed = null; savedBlob = null; intervals = []; emptyHistory = false; win.localStorage.clear();
-  weixin = { notificationSupported: false, phase: 'unbound', binding: null };
+  weixin = { phase: 'unbound', binding: null };
   authorizationDelivery = null;
   const draft = taskPlanDraft(form(), 'Asia/Shanghai');
   plan = { id: 'plan-a', kind: 'daily', title: '项目晨报', revision: 1, skill: 'digest-morning', status: 'paused', owner_enabled: false, task_config: draft.configuration, task_authorization: auth(), schedule_spec: draft.scheduleSpec, schedule_id: null, recycled_at: null, blocks: [], nextTimes: draft.nextTimes };
@@ -90,13 +90,15 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => root?.unmount()); container?.remove(); vi.restoreAllMocks(); });
 
 describe('M02 管理界面', () => {
-  it('WX-17 通知能力未验证或状态读取失败时不提供新增微信目标', async () => {
+  it('WX-17 微信目标始终列为选项，不依赖微信状态的读取；选中后说明还没有在真实微信上验证的范围', async () => {
+    const asked = requests.length;
     await open('定时任务'); await click(button('复盘预设'));
-    expect(field('结果投递').querySelector('option[value="weixin"]')).toBeNull();
-    weixin.notificationSupported = true; await click(managerButton('刷新'));
     expect(field('结果投递').querySelector('option[value="weixin"]')).toBeTruthy();
-    fault = 'weixin'; await click(managerButton('刷新'));
-    expect(field('结果投递').querySelector('option[value="weixin"]')).toBeNull();
+    // Listing the option asked nothing about WeChat's state: the form does not read the WeChat snapshot.
+    expect(requests.slice(asked).filter(row => row.endpoint === 'weixin')).toHaveLength(0);
+    await change(field('结果投递'), 'weixin');
+    expect(field('结果投递').value).toBe('weixin');
+    expect(container.textContent).toContain('相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过');
     expect(requests.filter(row => row.endpoint === 'action')).toHaveLength(0);
   });
   it('WX-17 微信启用预览显示固定账号、主人和绑定版本，由本人确认后启用', async () => {
@@ -108,13 +110,15 @@ describe('M02 管理界面', () => {
     expect(container.textContent).toContain('接收主人：fixed-wx-owner');
     expect(container.textContent).toContain('绑定版本：fixed-wx-generation');
     expect(container.textContent).toContain('发送前仍须核验账号可用性与平台条件');
+    // The preview says what has not been verified on the real platform (spec 2.23).
+    expect(container.textContent).toContain('主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过');
     expect(button('确认执行此操作').disabled).toBe(true);
     expect(requests.filter(row => row.endpoint === 'action')).toHaveLength(0);
     await click(field('确认本计划的工具、资源、目标和此项操作')); await click(button('确认执行此操作'));
     expect(requests.filter(row => row.endpoint === 'action').at(-1).payload).toMatchObject({ op: 'enable', fingerprint: 'plan-fingerprint-1', confirm: true });
   });
   it('WX-17 已有语音选择改用微信时须明确选文本，保留原渠道不会关闭语音', async () => {
-    weixin = { notificationSupported: true, phase: 'polling', binding: { enabled: true, account_id: 'wx-account', owner_id: 'wx-owner', generation: 'wx-generation' } };
+    weixin = { phase: 'polling', binding: { enabled: true, account_id: 'wx-account', owner_id: 'wx-owner', generation: 'wx-generation' } };
     await open('定时任务'); await click(button('复盘预设'));
     await change(field('结果投递'), 'feishu'); await click(field('语音并附完整文本'));
     await change(field('结果投递'), 'weixin');

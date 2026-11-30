@@ -122,7 +122,7 @@ export class PlanConversation {
   async enable(input: Record<string, unknown>, item: WorkItemRow) {
     const { context, source } = await this.owner(item), kind = String(input.kind ?? 'morning');
     if (!['morning', 'evening', 'weekly', 'once'].includes(kind)) throw this.refusal(item, '计划类型无效。');
-    if (source.kind === 'weixin' && (input.skill && !COMMON_SKILLS.includes(String(input.skill).replace(/^builtin:/, '')) || input.channel === 'weixin')) throw this.refusal(item, '微信首版仅能选择常用内置业务计划；微信周期通知尚未开放。');
+    if (source.kind === 'weixin' && (input.skill && !COMMON_SKILLS.includes(String(input.skill).replace(/^builtin:/, '')) || input.channel === 'weixin')) throw this.refusal(item, '微信里只能管理常用内置业务计划，也不能在这里把通知目标改成微信；结果发到微信须在电脑端为选定计划设置。');
     const matches = await this.candidates(kind, undefined, source.kind === 'weixin');
     if (matches.length && input.op !== 'new') return { selectionRequired: true, candidates: matches.map(row => ({ planId: row.id, title: row.title, status: row.status, skill: row.skill })),
       message: '已有同类计划，请明确原计划编号后调整或恢复。主人确实要另建一份时，用 digest_enable {op:new} 展示新增预览，再由主人确认。' };

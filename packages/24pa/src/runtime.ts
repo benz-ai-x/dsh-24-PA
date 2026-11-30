@@ -234,13 +234,6 @@ export class PaRuntime {
   private accessSessionId: string | null = null;
   private localSessionId: string | null = null;
   readonly weixin: WeixinAccess;
-  /**
-   * Whether WeChat may be a plan's notification target on this Host. Until the sending conditions are established on the
-   * real platform (#281), only a Host already marked as a test Host answers yes: the one that runs the Feishu channel on its
-   * fake transport (`PA24_TRANSPORT=fake`), the same mark that lets tests inject events. Opening it for working instances
-   * is a change for after that, with the conditions it establishes; the page reads this answer through the WeChat snapshot.
-   */
-  private get weixinNotificationAdmitted(): boolean { return this.fakeTransport; }
   private preparingWorkspace: { workspace: WorkspaceInfo & { statePath: string }; config: PaConfig; accessSessionId: string; localSessionId: string; sessionNotices: { dedupKey: string; text: string }[]; extraToolResolution?: { requested: string[]; active: string[]; filtered: string[] } } | null = null;
   workspaceChanging = false;
 
@@ -433,12 +426,12 @@ export class PaRuntime {
       : [this.config!.mode, this.cliPath('wecom')]));
   }
   private readonly taskPlanAccess = new TaskPlanAccess({ sources: this.sourceRegistry,
-    admit: channel => { if (channel === 'weixin') this.weixin.assertNotificationAdmitted(); }, owner: async channel => {
-    if (this.config?.mode !== 'feishu') throw new Error('体验模式不能把飞书、企微或微信的主人设为投递身份。');
-    if (channel === 'weixin') return this.weixin.notificationTarget();
-    const identity = await this.sourceAccess.identity(channel);
-    return { channel, target: identity.ownerId, identityKey: hash(JSON.stringify(identity)), connectionHash: this.sourceConnectionHash(channel) };
-  } });
+    owner: async channel => {
+      if (this.config?.mode !== 'feishu') throw new Error('体验模式不能把飞书、企微或微信的主人设为投递身份。');
+      if (channel === 'weixin') return this.weixin.notificationTarget();
+      const identity = await this.sourceAccess.identity(channel);
+      return { channel, target: identity.ownerId, identityKey: hash(JSON.stringify(identity)), connectionHash: this.sourceConnectionHash(channel) };
+    } });
   private readonly sourceCalendarReader = new SourceCalendarReader({
     timeZone: () => this.config!.timeZone,
     lark: args => runLarkCli(this.larkOptions, args),
@@ -724,7 +717,7 @@ export class PaRuntime {
       // Packages installed into the profile resolve from the profile, wherever this plugin's own files live.
       anchor: profile?.dir ? join(profile.dir, 'package.json') : undefined,
     });
-    this.weixin = new WeixinAccess({ host: ctx, request: options.weixinRequest, notificationSupported: () => this.weixinNotificationAdmitted,
+    this.weixin = new WeixinAccess({ host: ctx, request: options.weixinRequest,
       context: () => this.workspace && this.workspaceBinding && this.backupWorkspaceId && this.repos
         ? { workspaceId: this.backupWorkspaceId, hostWorkspaceId: this.workspace.id, workspacePath: this.workspace.statePath,
           binding: this.workspaceBinding, repo: this.repos.weixin, outbox: this.repos.outbox } : null,
@@ -2303,7 +2296,7 @@ export class PaRuntime {
     }
     if (['/24pa', '/帮助'].includes(payload.text.trim())) {
       await this.weixin.enqueue(`weixin-help:${row.event_id}`, weixinIdentity(binding), { inboxEventId: row.event_id },
-        '24私助已收到你的消息。你可以用文字交办日程、待办、备忘，查看进度，按事项编号补充、停止或继续，也可以管理晨报、复盘等常用计划。配置、资料审核和投递核对请到电脑端。周期结果的微信通知尚未开放。');
+        '24私助已收到你的消息。你可以用文字交办日程、待办、备忘，查看进度，按事项编号补充、停止或继续，也可以管理晨报、复盘等常用计划。配置、资料审核和投递核对请到电脑端。计划结果可以发到微信：在电脑端为选定计划选择「微信本人（文本）」，只发文本。');
       await this.repos!.inbox.mark(row.event_id, { status: 'delivered' }); return;
     }
     await this.weixin.sessions.ensure(binding, { id: this.workspace!.id, path: this.workspace!.statePath }, false);

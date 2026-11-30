@@ -1,5 +1,6 @@
-// Isolated real-dsh review of a Feishu row standing in for a WeChat plan result (#315). All platform and
-// model processes are local stubs; no real WeChat or Feishu account is contacted.
+// Isolated real-dsh review of a Feishu row standing in for a WeChat plan result, of the owner's choice on an
+// undelivered row (#315), and of the enable preview of a plan with a WeChat target (#281). All platform and model
+// processes are local stubs; no real WeChat or Feishu account is contacted.
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -102,6 +103,8 @@ console.log(JSON.stringify({ url: host.url, root, workspace, binding, clockOffse
     ownerVerified: { id: verifiedRun.id, deliveryStatus: b.run.delivery_status, notice: b.deliveries[0].deliveryStatus, fallback: b.deliveries[0].fallback },
     limitedShortValidity: { id: limitedRun.id, deliveryStatus: c.run.delivery_status, notice: c.deliveries[0].deliveryStatus, fallback: c.deliveries[0].fallback },
   },
+  // The plan whose enable preview is walked: a WeChat target, paused, its entry enabled and polling again.
+  plans: { enablePreview: { id: stoodIn.id, title: '回退走查：微信停用期间的结果' } },
   boundary: '真实 dsh + SQLite；微信、飞书与模型均为本地桩，无真实账号调用' }, null, 2));
 let stopping = false;
 const stop = async () => { if (stopping) return; stopping = true; await host.stop(); await llm.close(); await wx.close(); await rm(root, { recursive: true, force: true }); process.exit(0); };
