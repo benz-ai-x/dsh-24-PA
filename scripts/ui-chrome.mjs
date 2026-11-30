@@ -62,7 +62,8 @@ export async function openPanelChrome([hostOutput, outDir], usage) {
     }
     throw new Error('the panel did not open');
   };
-  /** Opens one view of the workspace tab by the label of its entry (for example 定时任务 or 运行记录). */
+  /** Opens one view of the workspace tab by the label of its entry (for example 定时任务 or 运行记录). The view
+   * itself may still be loading when this returns: the walk waits for what it means to read. */
   const openWorkView = async label => {
     await evaluate(`document.querySelector('#pa24-tab-work').click()`); await sleep(600);
     const clicked = await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find(node => (node.getAttribute('aria-label') ?? '').endsWith('：${label}'));
@@ -92,9 +93,6 @@ export const overflows = view => view.overflow.page > 0 || view.overflow.content
 
 /** Counts elements reaching past the right edge of the viewport, clipped ones included. */
 export const WIDE_COUNT = `[...document.querySelectorAll('*')].filter(node => node.getBoundingClientRect().right > innerWidth + 1).length`;
-
-/** The delivery field of a plan form: the label whose own text is "结果投递", and the select inside it. */
-export const DELIVERY_FIELD = `[...document.querySelectorAll('label')].find(node => [...node.childNodes].some(child => child.nodeType === 3 && child.textContent.trim() === '结果投递'))?.querySelector('select')`;
 
 /** Runs a driver: prints what it recorded and exits through the browser's finish, also when the walk throws. */
 export async function drive(ui, walk) {

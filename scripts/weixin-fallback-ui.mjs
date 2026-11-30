@@ -104,7 +104,7 @@ console.log(JSON.stringify({ url: host.url, root, workspace, binding, clockOffse
     limitedShortValidity: { id: limitedRun.id, deliveryStatus: c.run.delivery_status, notice: c.deliveries[0].deliveryStatus, fallback: c.deliveries[0].fallback },
   },
   // The plan whose enable preview is walked: a WeChat target, paused, its entry enabled and polling again.
-  plans: { stoodIn: { id: stoodIn.id, title: '回退走查：微信停用期间的结果' } },
+  plans: { enablePreview: { id: stoodIn.id, title: '回退走查：微信停用期间的结果' } },
   boundary: '真实 dsh + SQLite；微信、飞书与模型均为本地桩，无真实账号调用' }, null, 2));
 let stopping = false;
 const stop = async () => { if (stopping) return; stopping = true; await host.stop(); await llm.close(); await wx.close(); await rm(root, { recursive: true, force: true }); process.exit(0); };

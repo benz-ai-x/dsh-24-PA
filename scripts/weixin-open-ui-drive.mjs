@@ -9,12 +9,15 @@
 // or when the keyboard walk does not reach the field and pick WeChat. No real account is contacted.
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DELIVERY_FIELD, WIDE_COUNT, drive, openPanelChrome, overflows } from './ui-chrome.mjs';
+import { WIDE_COUNT, drive, openPanelChrome, overflows } from './ui-chrome.mjs';
 
 const ui = await openPanelChrome(process.argv.slice(2), 'weixin-open-ui-drive.mjs <host-output.json> <out-dir>');
 const { outDir, send, evaluate, waitFor, sleep, shot, viewport, errors, openPanel, openWorkView, version } = ui;
 
-const NOTE = '相隔一天以上没有来信时的主动发送';
+// Judged by the whole clause: a note that only mentions the range ("…已验证" would too) does not count.
+const NOTE = '相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过';
+// The delivery field of the plan form: the label whose own text is "结果投递", and the select inside it.
+const DELIVERY_FIELD = `[...document.querySelectorAll('label')].find(node => [...node.childNodes].some(child => child.nodeType === 3 && child.textContent.trim() === '结果投递'))?.querySelector('select')`;
 const openForm = async () => {
   await openWorkView('定时任务');
   await waitFor(`[...document.querySelectorAll('button')].some(node => node.textContent.trim() === '复盘预设')`, 'the evening preset');
@@ -35,6 +38,8 @@ const read = () => evaluate(`(() => {
 const chooseWeixin = () => evaluate(`(() => { const select = ${DELIVERY_FIELD};
   Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'weixin');
   select.dispatchEvent(new Event('change', { bubbles: true })); return select.value; })()`);
+// The walk runs inside drive(), so the browser is closed when any step throws.
+await drive(ui, async () => {
 const report = [];
 for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080]]) for (const theme of ['light', 'dark']) {
   const tag = `${width}x${height}-${theme}`;
@@ -69,12 +74,12 @@ const keyboardAfter = await read();
 const keyboard = { from: previous, presses, reached, ring, typed: reached ? '微' : null, value: keyboardAfter?.value ?? null, after: keyboardAfter,
   disclosed: Boolean(keyboardAfter?.notes.some(text => text.includes(NOTE))) };
 await shot('form-1440x900-light-keyboard');
-await drive(ui, async () => {
   const output = { head: process.env.PA24_UI_HEAD ?? null, chrome: `${await version()} headless`, lang: 'zh-CN', report, keyboard, errors: [...new Set(errors)] };
   await writeFile(join(outDir, 'report.json'), JSON.stringify(output, null, 2));
   const focused = keyboard.reached && keyboard.ring !== 'none 0px';
   const passed = output.errors.length === 0 && report.every(row => row.listed && row.disclosed && row.chosen === 'weixin' && !overflows(row.before) && !overflows(row.after))
-    && focused && keyboard.value === 'weixin' && keyboard.disclosed && !overflows(keyboardAfter ?? { overflow: { page: 1, content: 0 } });
+    // No reading from the keyboard screen counts as a failure, not as a pass.
+    && focused && keyboard.value === 'weixin' && keyboard.disclosed && (keyboardAfter ? !overflows(keyboardAfter) : false);
   return { head: output.head, chrome: output.chrome, screens: report.map(row => `${row.tag}:${row.listed && row.disclosed ? 'ok' : 'MISSING'}`), errors: output.errors.length,
     keyboard: { presses, reached, ring, typed: keyboard.typed, value: keyboard.value, disclosed: keyboard.disclosed }, passed };
 });

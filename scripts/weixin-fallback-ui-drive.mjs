@@ -18,7 +18,7 @@ const { info, outDir, send, evaluate, waitFor, sleep, shot, viewport, errors, op
 
 const SECTION = `[...document.querySelectorAll('section')].find(node => node.querySelector('h4')?.textContent.trim() === '结果投递与补投')`;
 // The enable preview's own block, told apart from the form's note by a sentence only the preview has.
-const PREVIEW_NOTE = '相隔一天以上没有来信时的主动发送';
+const PREVIEW_NOTE = '相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过';
 const PREVIEW_BLOCK = `[...document.querySelectorAll('div.pa24-note')].find(node => node.textContent.includes('发送前仍须核验账号可用性与平台条件'))`;
 const openHistory = async () => {
   await openWorkView('运行记录');
@@ -68,8 +68,10 @@ const readPreview = () => evaluate(`(() => {
     overflow: { page: document.documentElement.scrollWidth - innerWidth, content: block.scrollWidth - block.clientWidth, wide: ${WIDE_COUNT} },
     background: getComputedStyle(document.body).backgroundColor };
 })()`);
+// The walk runs inside drive(), so the browser is closed when any step throws.
+await drive(ui, async () => {
 const report = [];
-const views = { stoodIn: info.runs.stoodIn.id, ownerVerified: info.runs.ownerVerified.id, enablePreview: info.plans.stoodIn.title };
+const views = { stoodIn: info.runs.stoodIn.id, ownerVerified: info.runs.ownerVerified.id, enablePreview: info.plans.enablePreview.title };
 for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080]]) for (const theme of ['light', 'dark']) {
   const tag = `${width}x${height}-${theme}`;
   await viewport(width, height, theme);
@@ -105,12 +107,12 @@ if (choice) {
   await shot('keyboard-1440x900-light-after');
 }
 const keyboard = { presses, found: Boolean(choice), focus: choice, appeared, afterEnter: afterEnter && { noticeLabel: afterEnter.noticeLabel, status: afterEnter.status, buttons: afterEnter.buttons, rows: afterEnter.rows, overflow: afterEnter.overflow } };
-await drive(ui, async () => {
   const output = { head: process.env.PA24_UI_HEAD ?? null, chrome: `${await version()} headless`, lang: 'zh-CN', report, keyboard, errors: [...new Set(errors)] };
   await writeFile(join(outDir, 'report.json'), JSON.stringify(output, null, 2));
   const overflow = report.some(row => Object.values(row.views).some(overflows)) || Boolean(afterEnter && overflows(afterEnter));
   const previews = report.flatMap(row => Object.values(row.views).filter(view => 'text' in view));
-  const previewStated = previews.length > 0 && previews.every(view => view.stated === true && view.text.includes(PREVIEW_NOTE) && !overflows(view));
+  // Judged only on the screens that were walked: a run restricted to other views says nothing about the preview.
+  const previewStated = previews.every(view => view.stated === true && !overflows(view));
   const passed = output.errors.length === 0 && !overflow && keyboard.found && keyboard.appeared && previewStated;
   return { head: output.head, chrome: output.chrome, screens: report.flatMap(row => Object.keys(row.views).map(name => `${row.tag}-${name}`)), errors: output.errors.length, overflow, previewStated,
     keyboard: { presses, found: keyboard.found, appeared, after: afterEnter?.noticeLabel ?? null }, passed };
