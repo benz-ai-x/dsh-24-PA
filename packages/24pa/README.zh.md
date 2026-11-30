@@ -18,7 +18,7 @@ kind: "package-bundle"
 
 ![24私助电脑端首页，展示关键数据、今日日程、优先待办与助理状态](https://raw.githubusercontent.com/benz-ai-x/dsh-24-PA/main/docs/assets/24pa-desktop-overview.png)
 
-`0.2.3-alpha.2.1` 将宿主基线升级为 dsh `0.2.3-alpha.2`。dsh 0.2.3 把受管 Worker 的首条任务记为父会话中继的 Agent 消息；输入归属、完成判定和 Skill 运行归属现在同时接受这一形态与旧宿主写入的 user 消息。宿主不再为这类子会话生成兜底标题，Worker 子会话改由24私助以「角色 · 事项标题」命名，在会话列表里可直接辨认。标准预设按宿主重新生成，新增的 `cordis_inspect` 行不加入24私助白名单。工作区规则里写下的 `{{name}}` 现在按字面送达模型，不再让系统提示装配失败。既有交办、会话身份、账本和微信行为保持；微信在 [#279](https://github.com/benz-ai-x/dsh-24-PA/issues/279) 的验收状态不变。
+`0.2.3-alpha.2.2` 让微信成为定时任务可选的结果投递目标，并把飞书接入与企微渠道改由宿主的官方插件提供。在电脑端为选定的计划选择「微信本人（文本）」后，结果先保存，再按文本分段送达，每段有自己的回执；微信明确没有送达时，同一条结果改由飞书送达并在开头注明（工作区没有配置飞书主人时无法回退，会写明原因），业务不会重跑；结果未知的先由本人核对。相隔一天以上没有来信时的主动发送还没有在真实微信上验证过，页面在选中与启用时写明这一点。装上官方腾讯文档插件并连接账号后，它的工具可以由工作区放行使用，24私助的接入状态也显示在宿主插件页；24私助启动的 CLI 子进程改经宿主的子进程服务，不再继承凭据形环境变量。从 `0.2.3-alpha.2.1` 或更早版本升级的实例先装官方飞书插件，升级前后的其余核对见[初始化指南](../../docs/24PA-初始化指南.md#升级与健康检查)。前一个版本 `0.2.3-alpha.2.1` 把宿主基线升到 dsh `0.2.3-alpha.2`，内容见[基线核验](../../docs/research/dsh-0.2.3-alpha.2-适配核验.md)。
 
 本版要求 Node.js `^24.22.3 || >=26.13.1` 和 dsh `0.2.3-alpha.2`；旧宿主使用下方版本表对应的既有插件版本。
 
@@ -90,7 +90,7 @@ kind: "package-bundle"
 npm install -g @deepseek-ai/dsh@0.2.3-alpha.2
 
 # 全新自定义名字的 <name>：先按初始化指南阶段 3 的三步（从 web 模板建 profile、批准 protobufjs 构建、再 add）
-dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.2.1 --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.2.2 --registry=https://registry.npmjs.org
 
 # 接通飞书前安装官方飞书插件；它也有一次 pnpm 构建审批，处置见初始化指南阶段 3
 dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://registry.npmjs.org
@@ -107,7 +107,7 @@ dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://regis
 
 | dsh 宿主 | 24私助包版本 |
 | --- | --- |
-| `0.2.3-alpha.2` | `0.2.3-alpha.2.1`（当前发布） |
+| `0.2.3-alpha.2` | `0.2.3-alpha.2.2`（当前发布） |
 | `0.2.2-rc.3` | `0.2.2-rc.3.1`（该线停更于此） |
 | `0.2.2-rc.1` | `0.2.2-rc.1.8`（该线停更于此） |
 | `0.2.1-rc.5` | `0.2.1-rc.5.8`（该线停更于此） |

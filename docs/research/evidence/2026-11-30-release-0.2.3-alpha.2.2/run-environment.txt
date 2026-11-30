@@ -1,0 +1,12 @@
+Both wrappers (full-run.sh, one-e2e.sh) source env.sh first, so every run below had:
+  node <home>/DSH-Space/pa24-alpha2-env/node-dist (Node 24.22.3)
+  DSH_BIN=bin.js — a checkout of @deepseek-ai/dsh@0.2.3-alpha.2
+  PA24_E2E_STORAGE=sqlite
+  PA24_E2E_OFFICIAL_CONNECTORS=0.2.3-alpha.2
+  PA24_E2E_UPGRADE_FROM=release-0.2.3-alpha.2.1.tgz (the published 0.2.3-alpha.2.1 tarball)
+  PA24_E2E_LEGACY_DSH_BIN=bin.js — under a checkout of @deepseek-ai/dsh@0.2.2-rc.3
+  PA24_E2E_LEGACY_PACKAGE=benz-ai-x-dsh-24pa-0.2.2-rc.3.1.tgz
+
+Full regression: export of main e5b66e0; package under test = the export itself (PA24_E2E_PACKAGE not set).
+Tarball end-to-end run: tests from the 5060442 export; PA24_E2E_PACKAGE=benz-ai-x-dsh-24pa-0.2.3-alpha.2.2.tgz (sha256 in tarball.txt); one file at a time.
+Smoke: the smoke.mjs wrapper with the same DSH_BIN; versions of node, npm and pnpm are in smoke.json.

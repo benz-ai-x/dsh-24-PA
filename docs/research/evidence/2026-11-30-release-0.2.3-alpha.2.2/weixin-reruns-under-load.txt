@@ -1,0 +1,5 @@
+15:49  up  6:29, 2 users, load averages: 7.75 6.46 5.08
+weixin run 2: start 15:49:19 vitest exit=1 end 15:52:44  Test Files 1 failed (1)  Tests 8 failed | 6 passed (14) 
+weixin run 3: start 15:52:44 vitest exit=1 end 15:56:20  Test Files 1 failed (1)  Tests 8 failed | 6 passed (14) 
+weixin run 4: start 15:56:20 vitest exit=1 end 15:59:57  Test Files 1 failed (1)  Tests 8 failed | 6 passed (14) 
+

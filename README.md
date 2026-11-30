@@ -20,7 +20,7 @@ kind: "package-bundle"
 
 *English desktop interface with sample data.*
 
-`0.2.3-alpha.2.1` upgrades the host baseline to dsh `0.2.3-alpha.2`. dsh 0.2.3 records a managed worker's first task as an agent message relayed from the parent session, so input ownership, completion proof, and Skill run ownership now accept that form beside the user message written by earlier hosts. The host no longer derives a fallback title for such a session, so 24PA now names each worker session `<role> · <work title>` to keep it recognizable in the session list. The standard preset is regenerated with the host's `cordis_inspect` row, which is not added to 24PA allowlists. A `{{name}}` written in the workspace rules now reaches the model literally instead of failing prompt assembly. Existing work, session identity, ledgers, and WeChat behavior remain in place. The WeChat acceptance status in [#279](https://github.com/benz-ai-x/dsh-24-PA/issues/279) is unchanged.
+`0.2.3-alpha.2.2` makes WeChat an optional delivery target for scheduled plans and moves Feishu access and the WeCom channel onto the host's official plugins. On the computer panel, a selected plan can deliver its result to the owner over WeChat as text: the result is saved first, sent in text segments that each carry their own receipt, and when WeChat clearly does not deliver, the same result goes out through Feishu with a note at the top saying so (a workspace without a Feishu owner cannot fall back and says so); nothing is re-run. A result whose outcome is unknown waits for the owner's check. Proactive sending after a day or more without an incoming message has not been verified on the real WeChat platform, and the panel says so when the target is chosen and enabled. Once the official Tencent Docs plugin is installed and its account connected, the workspace can allow its tools, and 24PA's access status shows on the host's Plugins page; CLI subprocesses started by 24PA now run through the host's subprocess service and no longer inherit credential-shaped environment variables. Instances upgrading from `0.2.3-alpha.2.1` or earlier install the official Feishu plugin first; the remaining upgrade checks are in the [initialization guide](docs/24PA-初始化指南.md#升级与健康检查). The previous release, `0.2.3-alpha.2.1`, moved the host baseline to dsh `0.2.3-alpha.2`; see the [baseline verification](docs/research/dsh-0.2.3-alpha.2-适配核验.md).
 
 This version requires Node.js `^24.22.3 || >=26.13.1` and dsh `0.2.3-alpha.2`. Older hosts must use their matching plugin version in the table below.
 
@@ -103,7 +103,7 @@ See the [Manticore delivery and acceptance record](docs/planning/24PA-Manticore-
 npm install -g @deepseek-ai/dsh@0.2.3-alpha.2
 
 # A new profile with a custom <name>: do the three steps of stage 3 in the initialization guide first (create the profile from the web template, approve the protobufjs build, then add)
-dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.2.1 --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.2.2 --registry=https://registry.npmjs.org
 
 # The official Feishu plugin, needed before Feishu is connected; it also has a pnpm build approval (stage 3 of the initialization guide)
 dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://registry.npmjs.org
@@ -120,7 +120,7 @@ Restart the same Profile, open the 24PA workspace, and choose the「24私助」p
 
 | dsh host | 24PA package |
 | --- | --- |
-| `0.2.3-alpha.2` | `0.2.3-alpha.2.1` (current release) |
+| `0.2.3-alpha.2` | `0.2.3-alpha.2.2` (current release) |
 | `0.2.2-rc.3` | `0.2.2-rc.3.1` (line frozen here) |
 | `0.2.2-rc.1` | `0.2.2-rc.1.8` (line frozen here) |
 | `0.2.1-rc.5` | `0.2.1-rc.5.8` (line frozen here) |
@@ -181,7 +181,7 @@ They are written to the native calendar with an alert, so the model is not the r
 
 ---
 
-Package: [`@benz-ai-x/dsh-24pa`](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa) · Current release: [`v0.2.3-alpha.2.1`](docs/research/dsh-0.2.3-alpha.2-适配核验.md)
+Package: [`@benz-ai-x/dsh-24pa`](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa) · Current release: [`v0.2.3-alpha.2.2`](docs/research/2026-11-30-release-0.2.3-alpha.2.2.md)
 
 ## Everyday work methods
 

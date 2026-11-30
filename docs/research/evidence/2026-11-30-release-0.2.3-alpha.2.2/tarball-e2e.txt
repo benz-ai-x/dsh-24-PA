@@ -1,0 +1,194 @@
+== tests/e2e/host-upgrade.e2e.mjs ==
+ ✓ tests/e2e/host-upgrade.e2e.mjs (1 test) 42534ms
+   ✓ rc.3 正式数据在 alpha.2 恢复原交办、原运行和投递目标 42251ms
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  15:43:15
+   Duration  42.71s (transform 43ms, setup 15ms, collect 51ms, tests 42.53s, environment 0ms, prepare 31ms)
+
+== tests/e2e/weixin-source-upgrade.e2e.mjs ==
+ ✓ tests/e2e/weixin-source-upgrade.e2e.mjs (1 test) 44474ms
+   ✓ WX-13/21 真实旧版本升级保留计划、绑定和结果，不为缺少来源依据的旧正文补造授权 44474ms
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  15:43:58
+   Duration  44.63s (transform 35ms, setup 10ms, collect 58ms, tests 44.47s, environment 0ms, prepare 21ms)
+
+== tests/e2e/weixin-plan-delivery.e2e.mjs ==
+ ✓ tests/e2e/weixin-plan-delivery.e2e.mjs (23 tests) 120141ms
+   ✓ WX-17/18/21 显式确认固定微信目标，原生触发保存结果后发到该绑定 5993ms
+   ✓ WX-18 受限首段连同后段一并回退到飞书，只有第一段带注明；剩余有效期不足时不回退，到期整份留存 4409ms
+   ✓ WX-18 微信分段遇未知时停止后段，重启后本人无原生号核对只补未发段 34107ms
+   ✓ WX-18/19 停用微信不阻断已授权业务，结果经飞书回退送达，原目标不变、不再占未结投递，也不重跑 6146ms
+   ✓ WX-17 同身份续期及平台地址变化保留原计划授权与接收目标 892ms
+   ✓ WX-18 接入页可明确放弃受限且未发送的计划结果，保留业务结果与处理状态 1245ms
+   ✓ WX-17 运行中更改默认通知及换绑微信，原计划与在途结果保留原目标，发不出去时经飞书回退 3683ms
+   ✓ WX-21 新微信计划分段与未知记录可联合备份、校验和隔离恢复，且不重新发送 1817ms
+   ✓ WX-18 本人免打扰期间普通结果到期留存，明确预约的投递才可覆盖 2357ms
+   ✓ WX-18 免打扰权威暂不可读时保留未发送结果，不把读取失败当作允许推送 2006ms
+   ✓ WX-18/19 回复上下文缺失时业务照常完成，结果经飞书回退送达并注明；上下文恢复后也不重发 2914ms
+   ✓ WX-19 剩余有效期不足时不回退，回复上下文恢复后由本人补投原结果 1978ms
+   ✓ WX-18 核对操作必须是明确名称，数组不能把未知投递改回待发送 1037ms
+   ✓ WX-19 平台明确凭据失效时停止重复发送并要求重新登录，这一份结果经飞书回退送达 2156ms
+   ✓ WX-19 平台异常 rate-limit 保留业务结果；未知不自动重发也不回退，明确拒绝有界停止后经飞书回退 719ms
+   ✓ WX-19 平台异常 http-error 保留业务结果；未知不自动重发也不回退，明确拒绝有界停止后经飞书回退 1046ms
+   ✓ WX-19 平台异常 network-error 保留业务结果；未知不自动重发也不回退，明确拒绝有界停止后经飞书回退 1042ms
+   ✓ WX-19 平台异常 rejected 保留业务结果；未知不自动重发也不回退，明确拒绝有界停止后经飞书回退 9980ms
+   ✓ WX-18 前段经微信送达、后段被平台明确拒绝三次后从这一段起回退，注明写「第 2 段起」，前段不重复 10030ms
+   ✓ WX-18 未知结果由本人核对为未收到后不自动回退，本人明确选择才改由飞书送达 3025ms
+   ✓ WX-18/21 计划通知指向其他运行时，本人补投拒绝发送、不回退，并保留原结果（出站关联） 1992ms
+   ✓ WX-18/21 计划通知指向其他运行时，本人补投拒绝发送、不回退，并保留原结果（投递运行） 2943ms
+   ✓ WX-18 原生运行在免打扰期间解除等待并完成，恢复通知时只发最终结果 10218ms
+ Test Files  1 passed (1)
+      Tests  23 passed (23)
+   Start at  15:44:42
+   Duration  120.33s (transform 46ms, setup 10ms, collect 87ms, tests 120.14s, environment 0ms, prepare 21ms)
+
+== tests/e2e/weixin.e2e.mjs: seven runs ==
+== run 1 (first pass, 15:46) ==
+   ✓ WX-01/02/04/05/07 首次真实会话挂载远程白名单；文字与拒绝都经持久 Outbox 4071ms
+   ✓ WX-08/13/14/15 微信原文确认常用计划与面板共用对象，任意本地 Skill 被拒绝 4127ms
+   ✓ WX-07/08 待办查询参数明确拒绝后沿同一运行纠正，结果回原微信且无平台写入 1033ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 none，经编号原文确认仍不启用或通知 1953ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 feishu，经编号原文确认仍不启用或通知 1956ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 wecom，经编号原文确认仍不启用或通知 2456ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（template） 36178ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（business） 7433ms
+   ✓ WX-13 模板计划读过一条没有来源回执的待办时，结果不在微信披露，电脑端正文不变 1623ms
+   ✓ WX-08/09 日程和待办沿原平台回执办理；明确编号续办关联本次微信输入且不重复创建 2582ms
+   ✓ WX-03/08 跨入口热续办业务 Worker 保持工具范围及原结果目标 1044ms
+   ✓ WX-05 已消费但失败的输入经真实宿主状态核验关闭，不重提或补发 437ms
+   ✓ WX-06/09/10 无原生号接纳、unknown 核对、同身份续期和重启不重发 13063ms
+   × WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔离恢复 42014ms
+Error: 联合备份工具回执超时：{"action":"backup_verify","backups":[{"operation":"create","status":"succeeded","startedAt":"2026-11-30T07:48:11.786Z","finishedAt":"2026-11-30T07:48:11.844Z","error":null}],"model":[{"tools":["ask_user_question","bash","create_goal","edit","get_goal","glob","grep","job_kill","job_list","job_output","list_agents","pa24_connection","pa24_delegate","pa24_jobs","pa24_maintenance","p …(cut)
+ Test Files  1 failed (1)
+      Tests  1 failed | 13 passed (14)
+   Start at  15:46:43
+   Duration  129.22s (transform 49ms, setup 10ms, collect 84ms, tests 129.02s, environment 0ms, prepare 29ms)
+
+== run 2 (re-run while Spotlight was indexing the new export trees; load 7.75 at start) ==
+   ✓ WX-01/02/04/05/07 首次真实会话挂载远程白名单；文字与拒绝都经持久 Outbox 4112ms
+   ✓ WX-08/13/14/15 微信原文确认常用计划与面板共用对象，任意本地 Skill 被拒绝 4130ms
+   ✓ WX-07/08 待办查询参数明确拒绝后沿同一运行纠正，结果回原微信且无平台写入 1032ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 none，经编号原文确认仍不启用或通知 1956ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 feishu，经编号原文确认仍不启用或通知 1969ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 wecom，经编号原文确认仍不启用或通知 2458ms
+   × WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（template） 181233ms
+   × WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（business） 2ms
+   × WX-13 模板计划读过一条没有来源回执的待办时，结果不在微信披露，电脑端正文不变 1ms
+   × WX-08/09 日程和待办沿原平台回执办理；明确编号续办关联本次微信输入且不重复创建 3ms
+   × WX-03/08 跨入口热续办业务 Worker 保持工具范围及原结果目标 1ms
+   × WX-05 已消费但失败的输入经真实宿主状态核验关闭，不重提或补发 1ms
+   × WX-06/09/10 无原生号接纳、unknown 核对、同身份续期和重启不重发 1ms
+   × WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔离恢复 1ms
+Error: Test timed out in 180000ms.
+TypeError: fetch failed
+ Test Files  1 failed (1)
+      Tests  8 failed | 6 passed (14)
+   Start at  15:49:19
+   Duration  204.94s (transform 50ms, setup 11ms, collect 83ms, tests 204.74s, environment 0ms, prepare 26ms)
+
+== run 3 (same conditions) ==
+   ✓ WX-01/02/04/05/07 首次真实会话挂载远程白名单；文字与拒绝都经持久 Outbox 4107ms
+   ✓ WX-08/13/14/15 微信原文确认常用计划与面板共用对象，任意本地 Skill 被拒绝 4145ms
+   ✓ WX-07/08 待办查询参数明确拒绝后沿同一运行纠正，结果回原微信且无平台写入 1033ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 none，经编号原文确认仍不启用或通知 1961ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 feishu，经编号原文确认仍不启用或通知 2473ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 wecom，经编号原文确认仍不启用或通知 1946ms
+   × WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（template） 181247ms
+   × WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（business） 2ms
+   × WX-13 模板计划读过一条没有来源回执的待办时，结果不在微信披露，电脑端正文不变 1ms
+   × WX-08/09 日程和待办沿原平台回执办理；明确编号续办关联本次微信输入且不重复创建 2ms
+   × WX-03/08 跨入口热续办业务 Worker 保持工具范围及原结果目标 1ms
+   × WX-05 已消费但失败的输入经真实宿主状态核验关闭，不重提或补发 1ms
+   × WX-06/09/10 无原生号接纳、unknown 核对、同身份续期和重启不重发 1ms
+   × WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔离恢复 1ms
+Error: Test timed out in 180000ms.
+TypeError: fetch failed
+ Test Files  1 failed (1)
+      Tests  8 failed | 6 passed (14)
+   Start at  15:52:44
+   Duration  216.00s (transform 46ms, setup 10ms, collect 78ms, tests 215.82s, environment 0ms, prepare 22ms)
+
+== run 4 (same conditions) ==
+   ✓ WX-01/02/04/05/07 首次真实会话挂载远程白名单；文字与拒绝都经持久 Outbox 4088ms
+   ✓ WX-08/13/14/15 微信原文确认常用计划与面板共用对象，任意本地 Skill 被拒绝 4111ms
+   ✓ WX-07/08 待办查询参数明确拒绝后沿同一运行纠正，结果回原微信且无平台写入 1034ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 none，经编号原文确认仍不启用或通知 1947ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 feishu，经编号原文确认仍不启用或通知 1966ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 wecom，经编号原文确认仍不启用或通知 2476ms
+   × WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（template） 181249ms
+   × WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（business） 2ms
+   × WX-13 模板计划读过一条没有来源回执的待办时，结果不在微信披露，电脑端正文不变 1ms
+   × WX-08/09 日程和待办沿原平台回执办理；明确编号续办关联本次微信输入且不重复创建 3ms
+   × WX-03/08 跨入口热续办业务 Worker 保持工具范围及原结果目标 1ms
+   × WX-05 已消费但失败的输入经真实宿主状态核验关闭，不重提或补发 1ms
+   × WX-06/09/10 无原生号接纳、unknown 核对、同身份续期和重启不重发 1ms
+   × WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔离恢复 1ms
+Error: Test timed out in 180000ms.
+TypeError: fetch failed
+ Test Files  1 failed (1)
+      Tests  8 failed | 6 passed (14)
+   Start at  15:56:21
+   Duration  215.96s (transform 46ms, setup 10ms, collect 81ms, tests 215.77s, environment 0ms, prepare 21ms)
+
+== run 5 (after the load fell; see weixin-reruns-quiet.txt. Its per-case list names 13 cases; the summary counts 14 passed, 0 skipped — the line of "WX-05" is missing from the reporter output of this run and of run 6, and present in run 7) ==
+ ✓ tests/e2e/weixin.e2e.mjs (14 tests) 85298ms
+   ✓ WX-01/02/04/05/07 首次真实会话挂载远程白名单；文字与拒绝都经持久 Outbox 4064ms
+   ✓ WX-08/13/14/15 微信原文确认常用计划与面板共用对象，任意本地 Skill 被拒绝 4100ms
+   ✓ WX-07/08 待办查询参数明确拒绝后沿同一运行纠正，结果回原微信且无平台写入 1022ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 none，经编号原文确认仍不启用或通知 1939ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 feishu，经编号原文确认仍不启用或通知 1943ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 wecom，经编号原文确认仍不启用或通知 2466ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（template） 37006ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（business） 6311ms
+   ✓ WX-13 模板计划读过一条没有来源回执的待办时，结果不在微信披露，电脑端正文不变 1115ms
+   ✓ WX-08/09 日程和待办沿原平台回执办理；明确编号续办关联本次微信输入且不重复创建 2590ms
+   ✓ WX-03/08 跨入口热续办业务 Worker 保持工具范围及原结果目标 1051ms
+   ✓ WX-06/09/10 无原生号接纳、unknown 核对、同身份续期和重启不重发 11015ms
+   ✓ WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔离恢复 1660ms
+ Test Files  1 passed (1)
+      Tests  14 passed (14)
+   Start at  16:11:37
+   Duration  85.49s (transform 46ms, setup 10ms, collect 81ms, tests 85.30s, environment 0ms, prepare 22ms)
+
+== run 6 (same conditions) ==
+ ✓ tests/e2e/weixin.e2e.mjs (14 tests) 83423ms
+   ✓ WX-01/02/04/05/07 首次真实会话挂载远程白名单；文字与拒绝都经持久 Outbox 3708ms
+   ✓ WX-08/13/14/15 微信原文确认常用计划与面板共用对象，任意本地 Skill 被拒绝 3616ms
+   ✓ WX-07/08 待办查询参数明确拒绝后沿同一运行纠正，结果回原微信且无平台写入 1031ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 none，经编号原文确认仍不启用或通知 1952ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 feishu，经编号原文确认仍不启用或通知 1971ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 wecom，经编号原文确认仍不启用或通知 2461ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（template） 36252ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（business） 6302ms
+   ✓ WX-13 模板计划读过一条没有来源回执的待办时，结果不在微信披露，电脑端正文不变 1098ms
+   ✓ WX-08/09 日程和待办沿原平台回执办理；明确编号续办关联本次微信输入且不重复创建 3096ms
+   ✓ WX-03/08 跨入口热续办业务 Worker 保持工具范围及原结果目标 1045ms
+   ✓ WX-06/09/10 无原生号接纳、unknown 核对、同身份续期和重启不重发 11545ms
+   ✓ WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔离恢复 1640ms
+ Test Files  1 passed (1)
+      Tests  14 passed (14)
+   Start at  16:13:02
+   Duration  83.61s (transform 45ms, setup 9ms, collect 85ms, tests 83.42s, environment 0ms, prepare 22ms)
+
+== run 7 (same conditions) ==
+ ✓ tests/e2e/weixin.e2e.mjs (14 tests) 84612ms
+   ✓ WX-01/02/04/05/07 首次真实会话挂载远程白名单；文字与拒绝都经持久 Outbox 4049ms
+   ✓ WX-08/13/14/15 微信原文确认常用计划与面板共用对象，任意本地 Skill 被拒绝 4091ms
+   ✓ WX-07/08 待办查询参数明确拒绝后沿同一运行纠正，结果回原微信且无平台写入 1026ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 none，经编号原文确认仍不启用或通知 1939ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 feishu，经编号原文确认仍不启用或通知 1938ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 wecom，经编号原文确认仍不启用或通知 2449ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（template） 35777ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（business） 6832ms
+   ✓ WX-13 模板计划读过一条没有来源回执的待办时，结果不在微信披露，电脑端正文不变 1614ms
+   ✓ WX-08/09 日程和待办沿原平台回执办理；明确编号续办关联本次微信输入且不重复创建 2565ms
+   ✓ WX-03/08 跨入口热续办业务 Worker 保持工具范围及原结果目标 1554ms
+   ✓ WX-05 已消费但失败的输入经真实宿主状态核验关闭，不重提或补发 433ms
+   ✓ WX-06/09/10 无原生号接纳、unknown 核对、同身份续期和重启不重发 10984ms
+   ✓ WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔离恢复 1651ms
+ Test Files  1 passed (1)
+      Tests  14 passed (14)
+   Start at  16:14:26
+   Duration  84.80s (transform 48ms, setup 11ms, collect 82ms, tests 84.61s, environment 0ms, prepare 22ms)
