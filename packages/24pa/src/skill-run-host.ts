@@ -7,7 +7,7 @@ import type { SkillRunRow } from './repo/skill-run.js';
 import { readSkillFile, skillHash, validateSkillPackage } from './skill-package.js';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { agentRelayBody, canceledInputIds, isDelegatedInputSource } from './host-turn.js';
+import { agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource } from './host-turn.js';
 import { assertActiveSubagentTree, assertDirectChild, assertSubagentAccess, directChild } from './subagent-access.js';
 
 export interface RunInput { id: string; content: ContentBlock[]; source?: { kind?: string; rpcId?: string; name?: string; senderSessionId?: string }; [key: string]: unknown }
@@ -103,18 +103,37 @@ export class SkillRunHost {
       for (const message of messages) {
         const recovered = this.recoveryInputId(run, message);
         if (recovered) owned.add(recovered);
-        if (this.ownsInput(run, message)) owned.add(message.id);
-        for (const [requestId, content] of this.resumeInputs.get(run.id) ?? []) {
-          const candidate = run.mode === 'local'
-            ? message.source?.kind === 'user' && message.source.rpcId === requestId ? message.content : null
-            : agentRelayBody(message, run.source_session_id);
-          if (candidate && isDeepStrictEqual(candidate, content)) owned.add(message.id);
-        }
+        if (this.ownsQueuedInput(run, message)) owned.add(message.id);
       }
     }
     // Native context refresh also uses inbox.remove/canceled. It has no
     // authority to cancel an owner's task, even if accepted into its history.
     return new Set([...canceled].filter(id => owned.has(id)));
+  }
+  /** A recovery wake, the run's own request, or a resume it submitted. */
+  private ownsQueuedInput(run: SkillRunRow, message: RunInput): boolean {
+    if (this.recoveryInputId(run, message) || this.ownsInput(run, message)) return true;
+    for (const [requestId, content] of this.resumeInputs.get(run.id) ?? []) {
+      const candidate = run.mode === 'local'
+        ? message.source?.kind === 'user' && message.source.rpcId === requestId ? message.content : null
+        : agentRelayBody(message, run.source_session_id);
+      if (candidate && isDeepStrictEqual(candidate, content)) return true;
+    }
+    return false;
+  }
+  /**
+   * dsh 0.2.3-alpha.3 hands a cancelled turn's claimed batch back to the queue
+   * instead of dropping it. A stopped run owns its input: what the session never
+   * adopted must not wait there to run again at the next wake — the run's own
+   * request, a recovery wake, a resume it submitted, and the host context the
+   * cancelled turn had taken with them. Anything else queued stays.
+   */
+  withdrawInputs(run: SkillRunRow, agent: RunAgent): void {
+    const last = agent.session.ownEvents().findLast(event => event.type === 'turn/end');
+    const handedBack = last?.data.reason?.kind === 'aborted' ? consumedTurn(agent.session, last.data.turn).messageIds : new Set<string>();
+    for (const message of [...agent.inbox.nextTurn, ...agent.inbox.nextStep]) {
+      if (this.ownsQueuedInput(run, message) || (handedBack.has(message.id) && hostContext(message))) agent.inbox.remove(message.id);
+    }
   }
 
   async mount(agent: DshAgent, run: SkillRunRow, hooks: RunHooks, descendant = false, tools = run.snapshot.tools): Promise<void> {
@@ -385,6 +404,8 @@ export class SkillRunHost {
     const results = await Promise.allSettled([drain, ...stopping, ...idle]);
     const failure = results.find(result => result.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
+    // The cancelled turn has settled by now, so its returned claim is back in the queue, not held by a step.
+    if (root) this.withdrawInputs(run, root);
     if (root && !await this.history(run)) throw new Error('停止后的原生历史尚不可读取，请继续核对。');
     if (owners.some(owner => this.ownedJobs(owner).some(job => ['running', 'stopping'].includes(job.status)))) throw new Error('原生作业尚未确认结束，请继续核对。');
   }

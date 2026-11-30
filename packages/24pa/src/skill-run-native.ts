@@ -1,13 +1,12 @@
 import type { DshSession } from './host.js';
 import type { SkillRunRepo, SkillRunRow } from './repo/skill-run.js';
 import { SkillRunHost, type RunActivation, type RunInput, type RunToolCall, type RunToolResult } from './skill-run-host.js';
-import { consumedTurn, turnHasModelInput } from './host-turn.js';
+import { consumedTurn, hostContext, turnHasModelInput } from './host-turn.js';
 import { directChild } from './subagent-access.js';
 
 export const uncertainTool = (result: RunToolResult, aborted = false) =>
   ['ABORTED', 'TOOL_OUTCOME_UNKNOWN'].includes(result.error?.info?.code ?? '')
   || (aborted && result.error?.info?.code !== 'ABORTED_BEFORE_DISPATCH');
-const hostContext = (message: RunInput) => ['agent-instructions', 'runtime-context'].includes(message.source?.kind ?? '');
 
 /** Native notices, child activations and jobs belong to the initiating Run.
  * Observing never consumes job output, wakes a cold session or grants tools. */

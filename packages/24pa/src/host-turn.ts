@@ -18,6 +18,11 @@ export function isDelegatedInputSource(source: { kind?: string; senderSessionId?
   return input === 'start' && source?.kind === 'user';
 }
 
+/** A message the host's context renderers emit into the queue (workspace instructions, runtime context). */
+export function hostContext(message: { source?: { kind?: string } }): boolean {
+  return ['agent-instructions', 'runtime-context'].includes(message.source?.kind ?? '');
+}
+
 /** Explicit cancellation is different from a crash or an authorization gate.
  * Keep queue cancellation by identity, allowing an atomic replacement or an
  * internal recovery move to retain the same original input. */
