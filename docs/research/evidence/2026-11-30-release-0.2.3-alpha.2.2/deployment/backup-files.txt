@@ -1,0 +1,49 @@
+captured on the 8010 server at 2026-11-30 23:46:59 CST, after the deployment of 2026-11-30 17:19; nothing below is changed by this capture
+
+== the two copies of the file-level backup (sizes, digests recomputed now) ==
+79832395 /DSH/24-PA/backups/pre-0.2.3-alpha.2.2-20261130/instance.tar.gz
+79832395 /root/pa24-archive/pre-0.2.3-alpha.2.2-20261130-instance.tar.gz
+886379e80eeef146916f2e2113fb254fb323a3675ed26450bd6a1c0bd3e60a55  instance.tar.gz
+886379e80eeef146916f2e2113fb254fb323a3675ed26450bd6a1c0bd3e60a55  pre-0.2.3-alpha.2.2-20261130-instance.tar.gz
+recorded at backup time: 886379e80eeef146916f2e2113fb254fb323a3675ed26450bd6a1c0bd3e60a55  instance.tar.gz
+entries in the tarball: 1047
+the two access sessions inside the tarball (first six hex digits kept): pa24-998c36…-feishu/ pa24-998c36…-local/ 
+ledger file inside the tarball: 1
+
+== backup directory ==
+4096 .
+4096 ..
+79832395 instance.tar.gz
+82 instance.tar.gz.sha256
+3085 ledger-before.json
+4096 product-backup
+4096 upgrade-logs
+upgrade-logs entries: 28
+product-backup entries: 3
+
+== rollback anchors ==
+-rwxr-xr-x 849 /DSH/24-PA/start.sh
+-rwxr-xr-x 846 /DSH/24-PA/start.sh.bak-rc3-20261130
+cordis.patch.yml.bak-pre-alpha2-20261130
+package.json.bak-pre-alpha2-20261130
+pnpm-lock.yaml.bak-pre-alpha2-20261130
+pnpm-workspace.yaml.bak-pre-alpha2-20261130
+old host deployment present: yes
+new host deployment present: yes
+exec line of the old start script: exec /DSH/24-PA/deployments/dsh-0.2.2-rc.3/node_modules/.bin/dsh --profile web --host 127.0.0.1 --port 8010 --no-open
+exec line of the start script in use: exec /DSH/24-PA/deployments/dsh-0.2.3-alpha.2/node_modules/.bin/dsh --profile web --host 127.0.0.1 --port 8010 --no-open
+start scripts differ only in the exec line: yes
+
+== versions before and after ==
+host before (old deployment package): 0.2.2-rc.3
+host after (new deployment package): 0.2.3-alpha.2
+profile dependencies before (package.json.bak-pre-alpha2-20261130): {"@benz-ai-x/dsh-24pa":"0.2.2-rc.3.1","@benz-ai-x/dsh-research-graph":"0.2.2-rc.3.1","@deepseek-ai/dsh-mcp-client":"0.2.2-rc.3","@deepseek-ai/dsh-subagent-claude-code":"0.2.2-rc.3","@deepseek-ai/dsh-subagent-codex":"0.2.2-rc.3"}
+profile dependencies now: {"@benz-ai-x/dsh-24pa":"0.2.3-alpha.2.2","@benz-ai-x/dsh-research-graph":"0.2.3-alpha.2","@deepseek-ai/dsh-feishu":"0.2.3-alpha.2","@deepseek-ai/dsh-mcp-client":"0.2.3-alpha.2","@deepseek-ai/dsh-subagent-claude-code":"0.2.3-alpha.2","@deepseek-ai/dsh-subagent-codex":"0.2.3-alpha.2","@deepseek-ai/dsh-wecom":"0.2.3-alpha.2"}
+
+== disk now ==
+/DSH 18G used 48% avail 20G
+/ 29G used 61% avail 19G
+
+== the working directory of the upgrade on the system disk (the isolated pre-flight trees are gone; logs remain) ==
+entries: 37; isolated profile present: no; size: 984K
+service: active, NRestarts=0, since Mon 2026-11-30 17:19:31 CST

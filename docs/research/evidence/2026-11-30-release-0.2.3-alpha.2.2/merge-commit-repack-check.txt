@@ -1,0 +1,4 @@
+two independent exports of 9818032, each: git archive -> npm ci -> npm run build -> npm pack
+first:  18c20a725223ed69287bae4e771faedf94e4f2c58c206771839e1986c938b14e  755969 bytes
+second: 18c20a725223ed69287bae4e771faedf94e4f2c58c206771839e1986c938b14e  755969 bytes
+cmp exit=0 (0 = byte-identical)

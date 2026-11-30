@@ -1,0 +1,8 @@
+2026-11-30 17:16:24 stopping pa24
+pa24: inactive; host procs: 3; mcp-remote procs: 0
+2026-11-30 17:19:31 start.sh exec line now:
+14:exec /DSH/24-PA/deployments/dsh-0.2.3-alpha.2/node_modules/.bin/dsh --profile web --host 127.0.0.1 --port 8010 --no-open
+mode=755 owner=root
+only the exec line differs from the rc.3 script
+2026-11-30 17:19:31 starting pa24
+2026-11-30 17:19:51 pa24: active NRestarts=0

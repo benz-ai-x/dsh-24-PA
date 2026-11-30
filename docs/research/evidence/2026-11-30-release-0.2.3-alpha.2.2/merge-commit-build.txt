@@ -1,0 +1,17 @@
+release commit: 98180328436acff7737e6ca4089fa9a20b0d2afa
+export files: 1167
+exported version: 0.2.3-alpha.2.2
+start 2026-11-30 16:47:11  node v24.22.3
+npm ci exit=0  (npm 11.19.1, pnpm 11.25.0)
+npm run build exit=0
+tsc exit=0
+preset:check exit=0
+client.js syntax exit=0
+lib files: main 154, release 154; manifest digest main=d0bee4ea7350b4a51879d22815fcd3075039ffed8c0ca35e9f8f311a2940fe4b release=d0bee4ea7350b4a51879d22815fcd3075039ffed8c0ca35e9f8f311a2940fe4b; identical=yes
+cordis.patch.yml same as main export exit=0
+client.js same as main export exit=0
+feishu-setup.md same as main export exit=0
+wecom-setup.md same as main export exit=0
+weixin-setup.md same as main export exit=0
+melo same as main export exit=0
+end 2026-11-30 16:47:45

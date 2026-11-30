@@ -1,0 +1,23 @@
+16:49:47 local tgz: sha256 18c20a725223ed69287bae4e771faedf94e4f2c58c206771839e1986c938b14e sha1 9e62073cdba18a7dbf21564a8342e7001d839200
+16:53:01 npm metadata for 0.2.3-alpha.2.2 visible after about 180s
+  dist.shasum=9e62073cdba18a7dbf21564a8342e7001d839200  tarball=https://registry.npmjs.org/@benz-ai-x/dsh-24pa/-/dsh-24pa-0.2.3-alpha.2.2.tgz
+16:53:01   sha1 equals local: yes
+  dsh-0.2.0-rc.2=0.2.0-rc.2.3 (unchanged)
+  dsh-0.2.1-alpha.1=0.2.1-alpha.1.6 (unchanged)
+  dsh-0.2.1-alpha.2=0.2.1-alpha.2.7 (unchanged)
+  dsh-0.2.1-alpha.5=0.2.1-alpha.5.1 (unchanged)
+  dsh-0.2.1-rc.1=0.2.1-rc.1.2 (unchanged)
+  dsh-0.2.1-rc.2=0.2.1-rc.2.9 (unchanged)
+  dsh-0.2.1-rc.3=0.2.1-rc.3.2 (unchanged)
+  dsh-0.2.1-rc.4=0.2.1-rc.4.2 (unchanged)
+  dsh-0.2.1-rc.5=0.2.1-rc.5.8 (unchanged)
+  dsh-0.2.2-rc.1=0.2.2-rc.1.8 (unchanged)
+  dsh-0.2.2-rc.3=0.2.2-rc.3.1 (unchanged)
+  dsh-0.2.3-alpha.2=0.2.3-alpha.2.2 (was 0.2.3-alpha.2.1)
+  latest=0.2.3-alpha.2.2 (was 0.2.3-alpha.2.1)
+17:15:21 npm tarball: sha256 e3b0c44298fc1c14… equal to local: NO (after about 1200s)
+17:15:36 github asset: sha256 18c20a725223ed69… equal to local: yes
+17:15:36 done
+17:15:56 correction: the first download attempt used a wrong URL (file name prefixed with the package name) and polled a 404; downloaded again from the metadata's dist.tarball=https://registry.npmjs.org/@benz-ai-x/dsh-24pa/-/dsh-24pa-0.2.3-alpha.2.2.tgz http=200
+17:15:56 npm tarball: 755969 bytes, sha256 18c20a725223ed69287bae4e771faedf94e4f2c58c206771839e1986c938b14e, byte-identical to local: yes
+17:15:56 done

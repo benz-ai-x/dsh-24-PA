@@ -1,0 +1,5 @@
+git diff --stat 5060442 98180328436acff7737e6ca4089fa9a20b0d2afa -- packages/24pa
+(no output above this line means the merge commit's package content equals the release commit's)
+exit=0
+release commit: 5060442c4b3daeb27f17e94e88a90f45dc4c832c
+merge commit: 98180328436acff7737e6ca4089fa9a20b0d2afa parents=e5b66e0 f649f6c

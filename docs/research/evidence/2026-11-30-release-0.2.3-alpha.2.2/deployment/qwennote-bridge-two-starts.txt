@@ -1,0 +1,21 @@
+the previous start of the service (2026-11-26 13:39 to 14:10), for comparison with the lines after the 2026-11-30 17:19 start; journal lines of the QwenNote bridge (mcp-remote) and the counts of the same words
+lines: 38; Fatal error: 1; UnauthorizedError: 1; sign-in messages: 7
+[12418] Another instance is running the sign-in for this server on port 8905
+[12418] Gave up waiting for another instance on port 8905; continuing without owning the sign-in
+[12418] A sign-in for this server is already under way; not starting another
+[12418] Another instance is running the sign-in for this server on port 8905
+[12418] Gave up waiting for another instance on port 8905; continuing without owning the sign-in
+[12418] Another instance owns the sign-in, and the tokens it wrote were refused; giving up
+[12418] Fatal error: Error: Another instance completed the sign-in, but the remote server refused the tokens it wrote
+  [cause]: UnauthorizedError: Unauthorized
+
+the 2026-11-30 17:19 start, same selection:
+lines: 38; Fatal error: 1; UnauthorizedError: 1; sign-in messages: 7
+[2584004] Another instance is running the sign-in for this server on port 8905
+[2584004] Gave up waiting for another instance on port 8905; continuing without owning the sign-in
+[2584004] A sign-in for this server is already under way; not starting another
+[2584004] Another instance is running the sign-in for this server on port 8905
+[2584004] Gave up waiting for another instance on port 8905; continuing without owning the sign-in
+[2584004] Another instance owns the sign-in, and the tokens it wrote were refused; giving up
+[2584004] Fatal error: Error: Another instance completed the sign-in, but the remote server refused the tokens it wrote
+  [cause]: UnauthorizedError: Unauthorized
