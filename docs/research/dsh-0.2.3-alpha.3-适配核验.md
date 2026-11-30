@@ -48,7 +48,7 @@
 
 **环境**（`run-environment.txt`）。被测宿主是官方 `@deepseek-ai/dsh@0.2.3-alpha.3` CLI（npm 包，Node 24.22.3）；后两轮全量用的 tarball（`b73331c` 构建）是那两轮每一次端到端启动的被测包，最终候选包与之只差随包的两份 README；账本 SQLite；官方连接器 `0.2.3-alpha.3`。本机默认的 npm 镜像在 2026-12-01 凌晨很慢，对 sharp 的可选平台包返回错误，端到端夹具的 `dsh plugin add` 在冷存储上下载超时（`exit null`，被夹具的 180 秒上限杀掉）。夹具为此加了 `PA24_E2E_REGISTRY` 与 `PA24_E2E_STORE_DIR`，把 registry 与共享的 pnpm 存储传给宿主的插件安装；没有它们时五个端到端文件在启动处失败，存储预热后同样的文件通过（`single-file-reruns.txt`）。
 
-**构建**（`build.txt`、`build-b73331c.txt`）。`git archive f783b44` 的导出（1240 个文件）与 `git archive b73331c` 的导出（1238 个文件）上 `npm ci`、`npm run build`、`tsc -p tsconfig.json`、`preset:check`、`client.js` 语法检查的退出码都是 0。
+**构建**（`build.txt`、`build-b73331c.txt`）。`git archive f783b44` 的导出（1244 个文件）与 `git archive b73331c` 的导出（1238 个文件）上 `npm ci`、`npm run build`、`tsc -p tsconfig.json`、`preset:check`、`client.js` 语法检查的退出码都是 0。
 
 **单测首轮**（`unit-first-run.txt`）。`5fe70c5` 上 120 个文件，2018 例通过、8 例失败、1 例既有跳过。失败里 6 例是 `local-tool-access.test.mjs` 的假宿主工具面还在用 `schemas`，改成 `getAll` 后通过；1 例是 `weixin-tool-scope.test.mjs` 的嵌套调用断言（`post-result` 改 `final-result`）；1 例是 #298 的偶发用例。四个文件重跑 72/72。
 

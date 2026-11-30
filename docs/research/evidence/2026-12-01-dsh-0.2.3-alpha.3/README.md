@@ -5,7 +5,7 @@
 | 文件 | 内容 |
 |---|---|
 | `run-environment.txt` | 被测宿主、Node、各环境变量与它们为什么这样设（含镜像与共享 pnpm 存储的说明） |
-| `build.txt`、`build-b73331c.txt` | `1c0abcc` 与 `b73331c` 各自的干净导出上 `npm ci`、`npm run build`、`tsc`、`preset:check`、`client.js` 语法检查的退出码，与 tarball 的哈希 |
+| `build.txt`、`build-b73331c.txt` | `f783b44`（候选）与 `b73331c` 各自的干净导出上 `npm ci`、`npm run build`、`tsc`、`preset:check`、`client.js` 语法检查的退出码，与 tarball 的哈希 |
 | `tarball.txt`、`tarball-files.txt`、`tarball-b73331c.txt`、`tarball-diff-against-b73331c.txt` | 候选包的大小、SHA-256、SHA-1 与 163 个文件的清单；全量所用包的同样信息；两个包只差随包的两份 README |
 | `tarball-diff-against-prev.txt` | 候选包与 `0.2.3-alpha.2.2` 包逐文件比较：只有 12 个文件不同，其余逐字节相同 |
 | `lib-manifest.txt` | 通过全量的那次构建的 `lib/`（154 个文件）与候选包 `lib/` 逐文件 SHA-256：相同 |

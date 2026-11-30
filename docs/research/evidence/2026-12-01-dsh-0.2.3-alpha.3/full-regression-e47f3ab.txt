@@ -1,4 +1,4 @@
-== full regression on e47f3ab (2026-12-01 03:04-03:30). That commit was regrouped into the six commits of the PR; its packages/24pa tree is identical to the PR head's (git diff e47f3ab b73331c -- packages/24pa is empty), and the tarball built from it has the same sha256. ==
+== full regression on e47f3ab (2026-12-01 03:04-03:30). That commit was regrouped into the PR's commits; its packages/24pa tree is identical to b73331c's (git diff e47f3ab b73331c -- packages/24pa is empty), and the tarball built from it has the same sha256. The PR head differs from b73331c in the two packaged READMEs and one unit test name only. ==
 load settled at 03:04:14: 3.20 9.49 8.53; spotlight workers: 0
 HEAD at export: e47f3ab  start 2026-12-01 03:04:14
 dsh: 0.2.3-alpha.3  node: v24.22.3  package under test: <home>/DSH-Space/pa24-scratch/alpha3/fix3-out/benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz
