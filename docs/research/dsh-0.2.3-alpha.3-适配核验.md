@@ -44,18 +44,19 @@
 
 ## 复现与验证
 
-证据在 [evidence/2026-12-01-dsh-0.2.3-alpha.3/](evidence/2026-12-01-dsh-0.2.3-alpha.3/README.md)，被审查提交 `e47f3ab`。
+证据在 [evidence/2026-12-01-dsh-0.2.3-alpha.3/](evidence/2026-12-01-dsh-0.2.3-alpha.3/README.md)。跑过最终一轮全量的提交是 `b73331c`；PR 在它之后只有一个提交，只改 `docs/research/`（这份记录与证据），`git diff b73331c <PR 头> -- . ':!docs/research'` 没有输出。
 
 **环境**（`run-environment.txt`）。被测宿主是官方 `@deepseek-ai/dsh@0.2.3-alpha.3` CLI（npm 包，Node 24.22.3）；候选 tarball 是每一次端到端启动的被测包；账本 SQLite；官方连接器 `0.2.3-alpha.3`。本机默认的 npm 镜像在 2026-12-01 凌晨很慢，对 sharp 的可选平台包返回错误，端到端夹具的 `dsh plugin add` 在冷存储上下载超时（`exit null`，被夹具的 180 秒上限杀掉）。夹具为此加了 `PA24_E2E_REGISTRY` 与 `PA24_E2E_STORE_DIR`，把 registry 与共享的 pnpm 存储传给宿主的插件安装；没有它们时五个端到端文件在启动处失败，存储预热后同样的文件通过（`single-file-reruns.txt`）。
 
-**构建**（`build.txt`）。`git archive e47f3ab` 的导出（1210 个文件）上 `npm ci`、`npm run build`、`tsc -p tsconfig.json`、`preset:check`、`client.js` 语法检查的退出码都是 0。
+**构建**（`build.txt`）。`git archive b73331c` 的导出（1238 个文件）上 `npm ci`、`npm run build`、`tsc -p tsconfig.json`、`preset:check`、`client.js` 语法检查的退出码都是 0。
 
 **单测首轮**（`unit-first-run.txt`）。`5fe70c5` 上 120 个文件，2018 例通过、8 例失败、1 例既有跳过。失败里 6 例是 `local-tool-access.test.mjs` 的假宿主工具面还在用 `schemas`，改成 `getAll` 后通过；1 例是 `weixin-tool-scope.test.mjs` 的嵌套调用断言（`post-result` 改 `final-result`）；1 例是 #298 的偶发用例。四个文件重跑 72/72。
 
-**全量回归**。两轮，都是干净导出、官方 alpha.3 CLI、候选包为被测包。
+**全量回归**。三轮，都是干净导出、官方 alpha.3 CLI、候选包为被测包；第二、三轮的包内容相同。
 
 - 首轮 `228eee6`（`full-first-run-summary.txt`）：166 个文件 163 过；2283 例里 2275 过、7 失败、1 既有跳过；02:02:14 开始，用时 1617.77 秒。7 例失败里，`manticore-run-control.e2e.mjs` 3 例是上文「Skill 运行的停止」的真问题（`run-control-before-after.txt`）；`weixin.e2e.mjs` 3 例与 `weixin-source-upgrade.e2e.mjs` 1 例是夹具问题——微信夹具用 `toISOString()` 取「今天」，本地 00:00 到 08:00 之间 UTC 的日期已是明天（改成按 `Asia/Shanghai` 取）；跨版本夹具把旧包配成 `0.2.3-alpha.2.2`，而它已经带读取范围（迁移 35），改回 `0.2.3-alpha.2.1`。
-- 最终 `e47f3ab`（`full-regression-summary.txt`）：166 个文件（单元 120、端到端 46）165 过；2285 例里 2283 过、1 失败、1 既有跳过；03:04:24 开始，用时 1540.09 秒；起跑前 1 分钟负载 3.20、Spotlight 工作进程 0 个。唯一失败是 `worker-run.test.mjs` 里 #298 的偶发用例（`worker-run-reruns.txt`），随后单独重跑三次各 38/38。46 个端到端文件全部通过。通过全量的那次构建的 `lib/` 与候选包的 `lib/` 逐文件相同（`lib-manifest.txt`）。
+- 第二轮 `e47f3ab`（`full-regression-e47f3ab.txt`）：166 个文件 165 过；2285 例里 2283 过、1 失败、1 既有跳过；03:04:24 开始，用时 1540.09 秒。唯一失败是 `worker-run.test.mjs` 里 #298 的偶发用例（`worker-run-reruns.txt`），随后单独重跑三次各 38/38。
+- 最终 `b73331c`（`full-regression-summary.txt`）：166 个文件（单元 120、端到端 46）165 过；2285 例里 2283 过、1 失败、1 既有跳过；03:43:35 开始，用时 1764.02 秒；起跑前 1 分钟负载 3.53、Spotlight 工作进程 0 个。唯一失败是 `weixin.e2e.mjs` 的「WX-02/09/11」——联合备份已成功，等恢复演回执超出了用例 40 秒的等待（`weixin-reruns.txt`），随后单独重跑两次各 14/14。第二轮的 46 个端到端文件全部通过，第三轮里其余 45 个通过；`manticore-run-control` 两轮都是 19/19。通过全量的那次构建的 `lib/` 与候选包的 `lib/` 逐文件相同（`lib-manifest.txt`）。
 
 **工具清单对照**（`tool-list.txt`）。演示工作区、SQLite、本地模型桩，取本地会话首个模型请求的工具名：alpha.2＋`0.2.3-alpha.2.2` 与 alpha.3＋候选各 34 个，逐项相同。清单里没有 `apply_patch`、`document_*`／`office_*`、`cordis_inspect`。
 
@@ -63,12 +64,12 @@
 
 **跨版本恢复**。`host-upgrade.e2e.mjs` 在全量里是 rc.3 宿主＋`0.2.2-rc.3.1` 产生数据、alpha.3 恢复；另单跑一次 alpha.2 宿主＋`0.2.3-alpha.2.2` 产生数据（8010 这次的实际组合），通过。`weixin-source-upgrade.e2e.mjs` 用 alpha.2 宿主＋`0.2.3-alpha.2.1` 产生数据、alpha.3 在同一目录恢复，通过。
 
-**全新实例冒烟与面板走查**（`smoke.json`、`smoke-walkthrough/`）。全新 `DSH_HOME` 按初始化指南阶段 3 的三步（建 profile、放行 protobufjs 构建、装插件）用官方 alpha.3 CLI 装候选 tarball，一次装成；宿主以演示模式在 SQLite 上启动（03:31:57 到 03:32:38），就绪七项里五项 ok，另两项是演示模式未连飞书的 warn 与未装官方连接器的 info，标准错误 0 字节。没有设置 `PA24_TRANSPORT=fake` 的宿主上，计划表单六个视口主题组合都列出微信，键盘 1 次 Tab 到位、键入「微」选中，页面报错 0。
+**全新实例冒烟与面板走查**（`smoke.json`、`smoke-walkthrough/`）。全新 `DSH_HOME` 按初始化指南阶段 3 的三步（建 profile、放行 protobufjs 构建、装插件）用官方 alpha.3 CLI 装候选 tarball，一次装成；宿主以演示模式在 SQLite 上启动（04:18:57 到 04:19:39），就绪七项里五项 ok，另两项是演示模式未连飞书的 warn 与未装官方连接器的 info，标准错误 0 字节。没有设置 `PA24_TRANSPORT=fake` 的宿主上，计划表单六个视口主题组合都列出微信，键盘 1 次 Tab 到位、键入「微」选中，页面报错 0。
 
 **没有验证的**。真实飞书的收发往返；官方连接器的真实平台走查（#303）；本包在 Linux 上的表现（要等 8010 部署）；升级后生产数据的恢复只在端到端夹具的隔离实例上做过，8010 实际升级前另有备份与恢复演练。
 
 ## 发布制品
 
-候选 `benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz`：163 个文件、756540 字节，SHA-256 `51ca0a98d450263488dba24c1b32e8920c9eaf0fcf358dfe9ceab20c942d7234`（`tarball.txt`）。与 `0.2.3-alpha.2.2` 的包逐文件比较只有 12 个文件不同（`tarball-diff-against-prev.txt`）：`package.json`、`cordis.patch.yml`、两份 README、`weixin-setup.md`，以及 `lib/` 下 `business-tool-scope`、`host-turn`、`host`、`local-tool-access`、`runtime`、`skill-run-host`、`skill-run-native` 七个文件。`795e533` 与 `e47f3ab` 两个提交只差一个测试文件的期望次序，两次独立导出、各自 `npm ci`、构建、`npm pack` 得到的 tarball 逐字节相同。
+候选 `benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz`：163 个文件、756540 字节，SHA-256 `51ca0a98d450263488dba24c1b32e8920c9eaf0fcf358dfe9ceab20c942d7234`（`tarball.txt`）。与 `0.2.3-alpha.2.2` 的包逐文件比较只有 12 个文件不同（`tarball-diff-against-prev.txt`）：`package.json`、`cordis.patch.yml`、两份 README、`weixin-setup.md`，以及 `lib/` 下 `business-tool-scope`、`host-turn`、`host`、`local-tool-access`、`runtime`、`skill-run-host`、`skill-run-native` 七个文件。`e47f3ab`（`b73331c` 之前的提交，包内容相同）与 `b73331c` 各自从干净导出 `npm ci`、构建、`npm pack`，两个 tarball 逐字节相同。
 
 合并后从合并提交重新构建、打包并核对哈希，再打标签、发布；npm 与 GitHub Release 用同一个制品。发布与 8010 部署的回读记在发版记录里。
