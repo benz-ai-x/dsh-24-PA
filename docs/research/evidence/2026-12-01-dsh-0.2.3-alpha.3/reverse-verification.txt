@@ -1,0 +1,25 @@
+Reverse verification: the schemas() -> getAll() adaptation (2026-12-01)
+host under test: official @deepseek-ai/dsh@0.2.3-alpha.3 CLI; package under test is given by PA24_E2E_PACKAGE
+
+Package A (reverse): commit e47f3ab with both probes in packages/24pa/src/local-tool-access.ts put back to the
+  0.2.3-alpha.2 code (ctx.tools.schemas?.() and agent.ctx?.tools.schemas?.(agent)); everything else identical.
+  sha256 f4bd4afa489f533bb30a39de124d482809526f39213f6c34625eb6036f5f27f7
+  npm run build exit=2 (tsc: "Property 'schemas' does not exist on type ..." at both sites; tsc still emitted lib/)
+Package B (candidate): commit e47f3ab as is.
+  sha256 51ca0a98d450263488dba24c1b32e8920c9eaf0fcf358dfe9ceab20c942d7234
+
+Test file: tests/e2e/tencent-docs-tools.e2e.mjs (the only end-to-end file that configures extraLocalTools)
+Package A: Tests  2 failed | 2 passed (4)
+  x 宿主挂着腾讯文档服务器时 > 本地会话先只拿到加载器；加载后的工具可见并可执行
+      AssertionError: expected [ 'ask_user_question', 'bash', …(32) ] to include 'mcp__tencent-docs__load_tools'
+  x 宿主挂着腾讯文档服务器时 > 全应用健康记录最近一次解析：加载器已放行，没有被过滤的条目
+      AssertionError: expected 'warn' to be 'ok'
+  The host booted and the plugin loaded without an error: the old probe returns undefined on the new host, the
+  host tool surface reads as empty, and every extraLocalTools entry is filtered as "not mounted".
+Package B: Tests  4 passed (4)
+
+== vitest summary lines ==
+A:  Test Files  1 failed (1)
+A:       Tests  2 failed | 2 passed (4)
+B:  Test Files  1 passed (1)
+B:       Tests  4 passed (4)

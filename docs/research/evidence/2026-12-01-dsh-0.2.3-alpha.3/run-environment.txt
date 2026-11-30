@@ -1,0 +1,9 @@
+candidate commit e47f3ab; tarball benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz is the package under test of every end-to-end boot
+node <home>/DSH-Space/pa24-alpha2-env/node-dist (24.22.3), official CLI …/bin.js
+PA24_E2E_STORAGE=sqlite
+PA24_E2E_OFFICIAL_CONNECTORS=0.2.3-alpha.3
+PA24_E2E_UPGRADE_FROM=…/release-0.2.3-alpha.2.1.tgz (the published 0.2.3-alpha.2.1 tarball: weixin-source-upgrade needs a package from before read scope, which 0.2.3-alpha.2.2 already keeps)
+PA24_E2E_UPGRADE_DSH_BIN=…/bin.js — a checkout of @deepseek-ai/dsh@0.2.3-alpha.2
+PA24_E2E_LEGACY_DSH_BIN=…/bin.js — a checkout of @deepseek-ai/dsh@0.2.2-rc.3
+PA24_E2E_LEGACY_PACKAGE=…/benz-ai-x-dsh-24pa-0.2.2-rc.3.1.tgz
+PA24_E2E_REGISTRY=https://registry.npmjs.org and PA24_E2E_STORE_DIR=<scratch>/pnpm-store: the network was slow on 2026-12-01 and the machine's default registry is a mirror; the test helper passes the registry and the shared store to the host's plugin install. Without them five end-to-end files failed at boot with "dsh plugin add 失败（exit null）" (installs retried sharp's platform packages past the helper's 180 s limit); with warm stores the same files pass

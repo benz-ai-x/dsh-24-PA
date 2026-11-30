@@ -1,0 +1,16 @@
+exit 0
+stdout:
+Progress: resolved 0, reused 0, downloaded 1, added 0
+
+dependencies:
++ @benz-ai-x/dsh-24pa file:<home>/DSH-Space/pa24-scratch/alpha3/fix3-out/benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz
+
+Packages: +111
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Packages are cloned from the content-addressable store to the virtual store.
+  Content-addressable store is at: <home>/Library/pnpm/store/v11
+  Virtual store is at:             node_modules/.pnpm
+Progress: resolved 137, reused 110, downloaded 1, added 111, done
+node_modules/protobufjs postinstall$ node scripts/postinstall
+node_modules/protobufjs postinstall: Done
+Done in 924ms using pnpm v11.25.0

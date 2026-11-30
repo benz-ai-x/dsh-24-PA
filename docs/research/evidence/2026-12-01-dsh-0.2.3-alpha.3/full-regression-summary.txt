@@ -1,0 +1,184 @@
+load settled at 03:04:14: 3.20 9.49 8.53; spotlight workers: 0
+HEAD at export: e47f3ab  start 2026-12-01 03:04:14
+dsh: 0.2.3-alpha.3  node: v24.22.3  package under test: <home>/DSH-Space/pa24-scratch/alpha3/fix3-out/benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz
+npm ci exit=0
+npm run build exit=0
+preset:check exit=0
+client syntax exit=0
+walkthrough scripts syntax exit=0
+vitest exit=1  end 2026-12-01 03:30:04
+
+== vitest: per-file results ==
+ ✓ tests/e2e/weixin-plan-delivery.e2e.mjs (23 tests) 88762ms
+ ✓ tests/unit/manticore-panel.test.mjs (48 tests) 1558ms
+ ✓ tests/unit/run-control.test.mjs (104 tests) 3784ms
+ ✓ tests/unit/task-plan-service.test.mjs (68 tests) 2134ms
+ ✓ tests/unit/manticore-source-state.test.mjs (78 tests) 1550ms
+ ✓ tests/unit/channel-reliability.test.mjs (43 tests) 13701ms
+ ✓ tests/e2e/weixin.e2e.mjs (14 tests) 52662ms
+ ✓ tests/unit/followup-lifecycle.test.mjs (64 tests) 59761ms
+ ✓ tests/unit/manticore-todo.test.mjs (60 tests) 1434ms
+ ✓ tests/e2e/f09.e2e.mjs (9 tests) 58378ms
+ ✓ tests/unit/digest-reliability.test.mjs (56 tests) 1307ms
+ ✓ tests/unit/knowledge-actions.test.mjs (56 tests) 128562ms
+ ✓ tests/unit/run-history.test.mjs (34 tests) 1378ms
+ ✓ tests/unit/manticore-skill-state.test.mjs (38 tests) 1520ms
+ ✓ tests/unit/config-editor.test.mjs (26 tests) 1176ms
+ ✓ tests/e2e/manticore-skill-run.e2e.mjs (19 tests) 18769ms
+ ✓ tests/unit/todo-panel.test.mjs (14 tests) 564ms
+ ✓ tests/e2e/f06.e2e.mjs (8 tests) 30479ms
+ ✓ tests/unit/connector-account.test.mjs (26 tests) 1732ms
+ ✓ tests/unit/backup-recovery.test.mjs (23 tests) 31004ms
+ ❯ tests/unit/worker-run.test.mjs (38 tests | 1 failed) 4463ms
+ ✓ tests/unit/manticore-materials.test.mjs (25 tests) 49840ms
+ ✓ tests/unit/calendar-panel.test.mjs (14 tests) 566ms
+ ✓ tests/unit/plan-fallback.test.mjs (32 tests) 1568ms
+ ✓ tests/unit/home-panel.test.mjs (12 tests) 463ms
+ ✓ tests/unit/memory-lifecycle.test.mjs (19 tests) 239ms
+ ✓ tests/e2e/manticore-run-control.e2e.mjs (19 tests) 38884ms
+ ✓ tests/unit/client.test.mjs (15 tests) 32ms
+ ✓ tests/unit/work-planning.test.mjs (40 tests) 2305ms
+ ✓ tests/unit/vendor-cli-runtime.test.mjs (15 tests) 2152ms
+ ✓ tests/unit/runtime-ownership.test.mjs (18 tests) 1391ms
+ ✓ tests/e2e/f07.e2e.mjs (6 tests) 69252ms
+ ✓ tests/e2e/f02.e2e.mjs (5 tests) 16084ms
+ ✓ tests/e2e/f08.e2e.mjs (6 tests) 89226ms
+ ✓ tests/e2e/manticore-calendar.e2e.mjs (8 tests) 14807ms
+ ✓ tests/unit/transport-activation.test.mjs (14 tests) 1380ms
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 25396ms
+ ✓ tests/unit/memory.test.mjs (27 tests) 94ms
+ ✓ tests/unit/connection-health.test.mjs (28 tests) 1161ms
+ ✓ tests/e2e/f10.e2e.mjs (3 tests) 83896ms
+ ✓ tests/unit/model-budget.test.mjs (21 tests | 1 skipped) 2771ms
+ ✓ tests/e2e/manticore-task-plan.e2e.mjs (8 tests) 28645ms
+ ✓ tests/e2e/f11.e2e.mjs (4 tests) 18426ms
+ ✓ tests/unit/note-publication-recovery.test.mjs (24 tests) 22931ms
+ ✓ tests/unit/skill-panel.test.mjs (12 tests) 294ms
+ ✓ tests/e2e/manticore-todo.e2e.mjs (8 tests) 15034ms
+ ✓ tests/unit/ledger-ownership.test.mjs (25 tests) 5628ms
+ ✓ tests/unit/workspace-activation.test.mjs (14 tests) 2298ms
+ ✓ tests/e2e/manticore-backup.e2e.mjs (1 test) 9989ms
+ ✓ tests/unit/cli-source.test.mjs (19 tests) 51ms
+ ✓ tests/unit/work-completion.test.mjs (48 tests) 20334ms
+ ✓ tests/e2e/f16.e2e.mjs (4 tests) 11710ms
+ ✓ tests/unit/plan-lifecycle.test.mjs (40 tests) 1248ms
+ ✓ tests/e2e/official-connectors.e2e.mjs (6 tests) 13737ms
+ ✓ tests/e2e/manticore-work-run.e2e.mjs (6 tests) 14125ms
+ ✓ tests/e2e/f04.e2e.mjs (4 tests) 14325ms
+ ✓ tests/e2e/f12.e2e.mjs (3 tests) 8402ms
+ ✓ tests/e2e/manticore-memory.e2e.mjs (4 tests) 20229ms
+ ✓ tests/unit/plan-results.test.mjs (20 tests) 1370ms
+ ✓ tests/e2e/f01.e2e.mjs (8 tests) 13681ms
+ ✓ tests/unit/config.test.mjs (21 tests) 9ms
+ ✓ tests/unit/backup.test.mjs (13 tests) 754ms
+ ✓ tests/unit/skill-management.test.mjs (9 tests) 38ms
+ ✓ tests/e2e/f05.e2e.mjs (7 tests) 16385ms
+ ✓ tests/unit/health-panel.test.mjs (7 tests) 248ms
+ ✓ tests/unit/sqlite.test.mjs (29 tests) 164ms
+ ✓ tests/e2e/work-methodology.e2e.mjs (1 test) 19933ms
+ ✓ tests/e2e/manticore-skill-catalog.e2e.mjs (2 tests) 3110ms
+ ✓ tests/unit/weixin-send-guards.test.mjs (9 tests) 533ms
+ ✓ tests/unit/material-panel.test.mjs (10 tests) 273ms
+ ✓ tests/unit/plan-conversation.test.mjs (6 tests) 3592ms
+ ✓ tests/unit/weixin-ledger.test.mjs (17 tests) 1107ms
+ ✓ tests/e2e/f03.e2e.mjs (3 tests) 10273ms
+ ✓ tests/unit/manticore-skill-package.test.mjs (20 tests) 42ms
+ ✓ tests/unit/cli-gateway.test.mjs (14 tests) 11798ms
+ ✓ tests/unit/prompts.test.mjs (21 tests) 5ms
+ ✓ tests/unit/plan-delivery-guards.test.mjs (16 tests) 1193ms
+ ✓ tests/e2e/f13.e2e.mjs (5 tests) 5002ms
+ ✓ tests/unit/memory-panel.test.mjs (4 tests) 314ms
+ ✓ tests/unit/budget-panel.test.mjs (6 tests) 372ms
+ ✓ tests/unit/subagent-access.test.mjs (16 tests) 6ms
+ ✓ tests/unit/todo-public-tool.test.mjs (7 tests) 5882ms
+ ✓ tests/unit/handwriting.test.mjs (12 tests) 6ms
+ ✓ tests/unit/digest-service.test.mjs (12 tests) 14ms
+ ✓ tests/unit/plan-panel.test.mjs (9 tests) 433ms
+ ✓ tests/unit/skills.test.mjs (12 tests) 5ms
+ ✓ tests/unit/local-tool-access.test.mjs (23 tests) 10ms
+ ✓ tests/e2e/f50-plan-consistency.e2e.mjs (2 tests) 11921ms
+ ✓ tests/unit/runtime-channels.test.mjs (6 tests) 2166ms
+ ✓ tests/unit/meeting-source.test.mjs (9 tests) 268ms
+ ✓ tests/unit/task-plan.test.mjs (21 tests) 1141ms
+ ✓ tests/unit/execution-capacity.test.mjs (14 tests) 1198ms
+ ✓ tests/unit/candidate-recovery.test.mjs (30 tests) 29843ms
+ ✓ tests/unit/work-tool-schema.test.mjs (40 tests) 19ms
+ ✓ tests/unit/planning-adoption.test.mjs (24 tests) 37441ms
+ ✓ tests/unit/backup-panel.test.mjs (6 tests) 219ms
+ ✓ tests/unit/weixin-panel.test.mjs (5 tests) 159ms
+ ✓ tests/e2e/manticore-materials.e2e.mjs (3 tests) 9184ms
+ ✓ tests/e2e/manticore-health.e2e.mjs (5 tests) 11866ms
+ ✓ tests/e2e/access-account.e2e.mjs (3 tests) 11782ms
+ ✓ tests/unit/weixin-tool-scope.test.mjs (6 tests) 30ms
+ ✓ tests/unit/work-planning-consent.test.mjs (6 tests) 358ms
+ ✓ tests/unit/access-cards.test.mjs (22 tests) 398ms
+ ✓ tests/e2e/cli-subprocess.e2e.mjs (3 tests) 15117ms
+ ✓ tests/e2e/f33.e2e.mjs (5 tests) 2568ms
+ ✓ tests/e2e/tencent-docs-tools.e2e.mjs (4 tests) 7188ms
+ ✓ tests/e2e/work-settlement.e2e.mjs (2 tests) 11367ms
+ ✓ tests/e2e/weixin-source-upgrade.e2e.mjs (1 test) 10841ms
+ ✓ tests/e2e/manticore-plan-todo.e2e.mjs (4 tests) 42140ms
+ ✓ tests/unit/feishu-setup.test.mjs (11 tests) 3ms
+ ✓ tests/e2e/cli-source.e2e.mjs (4 tests) 10515ms
+ ✓ tests/e2e/manticore-plan-delivery.e2e.mjs (2 tests) 27184ms
+ ✓ tests/unit/note-trust.test.mjs (12 tests) 47ms
+ ✓ tests/e2e/f22.e2e.mjs (4 tests) 5240ms
+ ✓ tests/unit/manticore-source-access.test.mjs (7 tests) 7ms
+ ✓ tests/unit/config-impact.test.mjs (7 tests) 241ms
+ ✓ tests/e2e/manticore-home.e2e.mjs (2 tests) 3313ms
+ ✓ tests/unit/skill-selection.test.mjs (8 tests) 1139ms
+ ✓ tests/unit/manticore-calendar-reader.test.mjs (7 tests) 15ms
+ ✓ tests/unit/extra-tools.test.mjs (13 tests) 3ms
+ ✓ tests/unit/wecom.test.mjs (9 tests) 1266ms
+ ✓ tests/unit/business-read-scope.test.mjs (6 tests) 5ms
+ ✓ tests/unit/index.test.mjs (7 tests) 5ms
+ ✓ tests/unit/wecom-todo-contract.test.mjs (6 tests) 2751ms
+ ✓ tests/unit/weixin-plan-boundaries.test.mjs (7 tests) 5ms
+ ✓ tests/e2e/f52.e2e.mjs (5 tests) 2582ms
+ ✓ tests/unit/daily-planning.test.mjs (9 tests) 14ms
+ ✓ tests/unit/work-item-lifecycle.test.mjs (12 tests) 1084ms
+ ✓ tests/unit/secret-tools.test.mjs (11 tests) 4ms
+ ✓ tests/unit/panel-rpc.test.mjs (7 tests) 6ms
+ ✓ tests/unit/preset-sync.test.mjs (5 tests) 8ms
+ ✓ tests/unit/lock.test.mjs (9 tests) 117ms
+ ✓ tests/e2e/f15.e2e.mjs (2 tests) 3933ms
+ ✓ tests/unit/weixin-input-close.test.mjs (5 tests) 153ms
+ ✓ tests/unit/weixin-recovery.test.mjs (7 tests) 5ms
+ ✓ tests/unit/repo.test.mjs (15 tests) 2003ms
+ ✓ tests/unit/skill-delegation.test.mjs (3 tests) 109ms
+ ✓ tests/unit/tts.test.mjs (7 tests) 7ms
+ ✓ tests/unit/wecom-channels.test.mjs (4 tests) 321ms
+ ✓ tests/e2e/host-upgrade.e2e.mjs (1 test) 7644ms
+ ✓ tests/unit/reminder-panel.test.mjs (2 tests) 116ms
+ ✓ tests/unit/jobs-tool.test.mjs (8 tests) 1777ms
+ ✓ tests/unit/note-document.test.mjs (8 tests) 2685ms
+ ✓ tests/unit/task-plan-todo-access.test.mjs (6 tests) 1051ms
+ ✓ tests/unit/lark.test.mjs (6 tests) 1278ms
+ ✓ tests/unit/plan-time.test.mjs (6 tests) 22ms
+ ✓ tests/unit/diagnostic-redaction.test.mjs (4 tests) 3ms
+ ✓ tests/unit/secrets.test.mjs (4 tests) 5ms
+ ✓ tests/unit/mock-llm.test.mjs (5 tests) 39ms
+ ✓ tests/e2e/worker-session-title.e2e.mjs (1 test) 3629ms
+ ✓ tests/unit/runtime-identity.test.mjs (2 tests) 1485ms
+ ✓ tests/unit/digest-trigger.test.mjs (5 tests) 3ms
+ ✓ tests/unit/note-collection.test.mjs (7 tests) 172ms
+ ✓ tests/unit/pg-backup.test.mjs (1 test) 1401ms
+ ✓ tests/unit/lark-profile.test.mjs (4 tests) 490ms
+ ✓ tests/unit/schedule-bridge.test.mjs (4 tests) 2ms
+ ✓ tests/unit/client-i18n.test.mjs (3 tests) 2ms
+ ✓ tests/unit/workspace-rules-section.test.mjs (2 tests) 12ms
+ ✓ tests/unit/workspace-control.test.mjs (3 tests) 27ms
+ ✓ tests/unit/cli-version.test.mjs (4 tests) 670ms
+ ✓ tests/unit/handwriting-pipeline.test.mjs (3 tests) 2ms
+ ✓ tests/unit/maintenance-health.test.mjs (2 tests) 1060ms
+ ✓ tests/unit/worker-session-title.test.mjs (2 tests) 70ms
+ ✓ tests/unit/wecom-setup.test.mjs (1 test) 2ms
+ ✓ tests/unit/delegated-input-source.test.mjs (2 tests) 1ms
+ ✓ tests/unit/reminder-readback.test.mjs (1 test) 2ms
+ ❯ tests/unit/worker-run.test.mjs:242:74
+
+== vitest: summary ==
+Test Files  1 failed | 165 passed (166)
+      Tests  1 failed | 2283 passed | 1 skipped (2285)
+   Start at  03:04:24
+   Duration  1540.09s (transform 1.20s, setup 466ms, collect 17.55s, tests 1503.09s, environment 14ms, prepare 4.18s)

@@ -1,0 +1,275 @@
+{
+  "head": "e47f3ab",
+  "chrome": "Chrome/158.0.8127.37 headless",
+  "lang": "zh-CN",
+  "report": [
+    {
+      "tag": "1280x800-light",
+      "before": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "none",
+        "notes": [],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(255, 255, 255)"
+      },
+      "chosen": "weixin",
+      "after": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "weixin",
+        "notes": [
+          "仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；微信明确没有送达时改由飞书送达并注明，结果未知的先由本人核对。"
+        ],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(255, 255, 255)"
+      },
+      "listed": true,
+      "disclosed": true
+    },
+    {
+      "tag": "1280x800-dark",
+      "before": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "none",
+        "notes": [],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(21, 21, 23)"
+      },
+      "chosen": "weixin",
+      "after": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "weixin",
+        "notes": [
+          "仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；微信明确没有送达时改由飞书送达并注明，结果未知的先由本人核对。"
+        ],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(21, 21, 23)"
+      },
+      "listed": true,
+      "disclosed": true
+    },
+    {
+      "tag": "1440x900-light",
+      "before": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "none",
+        "notes": [],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(255, 255, 255)"
+      },
+      "chosen": "weixin",
+      "after": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "weixin",
+        "notes": [
+          "仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；微信明确没有送达时改由飞书送达并注明，结果未知的先由本人核对。"
+        ],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(255, 255, 255)"
+      },
+      "listed": true,
+      "disclosed": true
+    },
+    {
+      "tag": "1440x900-dark",
+      "before": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "none",
+        "notes": [],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(21, 21, 23)"
+      },
+      "chosen": "weixin",
+      "after": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "weixin",
+        "notes": [
+          "仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；微信明确没有送达时改由飞书送达并注明，结果未知的先由本人核对。"
+        ],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(21, 21, 23)"
+      },
+      "listed": true,
+      "disclosed": true
+    },
+    {
+      "tag": "1920x1080-light",
+      "before": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "none",
+        "notes": [],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(255, 255, 255)"
+      },
+      "chosen": "weixin",
+      "after": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "weixin",
+        "notes": [
+          "仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；微信明确没有送达时改由飞书送达并注明，结果未知的先由本人核对。"
+        ],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(255, 255, 255)"
+      },
+      "listed": true,
+      "disclosed": true
+    },
+    {
+      "tag": "1920x1080-dark",
+      "before": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "none",
+        "notes": [],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(21, 21, 23)"
+      },
+      "chosen": "weixin",
+      "after": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "weixin",
+        "notes": [
+          "仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；微信明确没有送达时改由飞书送达并注明，结果未知的先由本人核对。"
+        ],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(21, 21, 23)"
+      },
+      "listed": true,
+      "disclosed": true
+    }
+  ],
+  "keyboard": {
+    "from": "INPUT",
+    "presses": 1,
+    "reached": true,
+    "ring": "solid 3px",
+    "typed": "微",
+    "value": "weixin",
+    "after": {
+      "options": [
+        "none",
+        "feishu",
+        "wecom",
+        "weixin"
+      ],
+      "value": "weixin",
+      "notes": [
+        "仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；微信明确没有送达时改由飞书送达并注明，结果未知的先由本人核对。"
+      ],
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(255, 255, 255)"
+    },
+    "disclosed": true
+  },
+  "errors": []
+}

@@ -1,0 +1,131 @@
+{
+  "tgz": "benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz",
+  "head": "e47f3ab",
+  "startedAt": "2026-12-01 03:31:57",
+  "endedAt": "2026-12-01 03:32:38",
+  "dsh": "0.2.3-alpha.3",
+  "node": "v24.22.3",
+  "npm": "11.19.1",
+  "pnpm": "11.25.0",
+  "exitCode": 0,
+  "steps": [
+    {
+      "name": "install",
+      "step1Ms": 104,
+      "step3Ms": 1082,
+      "dependencyIsLocalFile": true,
+      "installedVersion": "0.2.3-alpha.3.1",
+      "engines": {
+        "node": "^24.22.3 || >=26.13.1",
+        "dsh": "0.2.3-alpha.3"
+      },
+      "bundlesHasWebApp": true,
+      "bundlesHasPlugin": true,
+      "ok": true
+    },
+    {
+      "name": "host",
+      "mode": "demo",
+      "storage": "sqlite",
+      "transport": {
+        "connected": false,
+        "name": null,
+        "message": "demo：未连接飞书；业务账本按工作区配置运行。",
+        "lastReceivedAt": null,
+        "lastSentAt": null
+      },
+      "PA24_TRANSPORT": null,
+      "snapshotKeys": [
+        "workspaceBinding",
+        "readiness",
+        "workspace",
+        "availableWorkspaces",
+        "transport",
+        "diagnostics",
+        "wecom",
+        "secrets",
+        "tts",
+        "work",
+        "outbox",
+        "weixin",
+        "configMeta"
+      ],
+      "readiness": {
+        "startedAt": null,
+        "items": [
+          {
+            "id": "host",
+            "state": "ok",
+            "message": "24私助 Host 运行中（Node v24.22.3，dsh 0.2.3-alpha.3，24私助插件 0.2.3-alpha.3.1，飞书 SDK 1.74.0，官方连接器 未安装）"
+          },
+          {
+            "id": "config",
+            "state": "ok",
+            "message": "配置有效：模式=体验，profile=default，加载于 2026/12/1 03:31:59",
+            "detail": {
+              "source": "<home>/DSH-Space/pa24-scratch/alpha3/smoke-instance-final/workspace/AGENTS.md",
+              "hash": "fff2f7c957a84d8d"
+            }
+          },
+          {
+            "id": "postgres",
+            "state": "ok",
+            "message": "SQLite 业务账本已连接（pa24.db）"
+          },
+          {
+            "id": "workspace",
+            "state": "ok",
+            "message": "工作区：<home>/DSH-Space/pa24-scratch/alpha3/smoke-instance-final/workspace"
+          },
+          {
+            "id": "feishu",
+            "state": "warn",
+            "message": "demo：未连接飞书；业务账本按工作区配置运行。"
+          },
+          {
+            "id": "vendor-cli",
+            "state": "info",
+            "message": "lark-cli：体验模式未启用飞书接入；登记飞书来源或切换到飞书模式前，需处理：当前实例未安装官方飞书插件（@deepseek-ai/dsh-feishu）。请安装官方飞书插件后重启宿主：在宿主「插件」页安装，或执行 dsh plugin --profile pa24-smoke add @deepseek-ai/dsh-feishu；也可在24私助插件行显式设置 larkCliBin。；wecom-cli：当前配置不会调用它；当前实例未安装官方企业微信插件（@deepseek-ai/dsh-wecom）"
+          },
+          {
+            "id": "sessions",
+            "state": "ok",
+            "message": "飞书接入会话 pa24-755752b92040-feishu；本地助理会话 pa24-755752b92040-local"
+          }
+        ]
+      },
+      "snapshotMentionsInstalledVersion": true,
+      "weixin": {
+        "phase": "unbound",
+        "binding": null,
+        "hasRemovedSwitch": false
+      },
+      "stderrBytes": 0,
+      "stdoutBytes": 83
+    },
+    {
+      "name": "walkthrough",
+      "exit": 0,
+      "passed": true,
+      "screens": [
+        "1280x800-light:ok",
+        "1280x800-dark:ok",
+        "1440x900-light:ok",
+        "1440x900-dark:ok",
+        "1920x1080-light:ok",
+        "1920x1080-dark:ok"
+      ],
+      "errors": 0,
+      "keyboard": {
+        "presses": 1,
+        "reached": true,
+        "ring": "solid 3px",
+        "typed": "微",
+        "value": "weixin",
+        "disclosed": true
+      },
+      "head": "e47f3ab",
+      "chrome": "Chrome/158.0.8127.37 headless"
+    }
+  ]
+}

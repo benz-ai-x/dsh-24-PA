@@ -1,0 +1,47 @@
+tests/e2e/manticore-run-control.e2e.mjs on the official dsh 0.2.3-alpha.3 CLI, one file alone, candidate tarball as the package under test (2026-12-01)
+
+== before the fix: commit 228eee6 (candidate d2e8df0f…) ==
+❯ tests/e2e/manticore-run-control.e2e.mjs (19 tests | 3 failed) 89814ms
+❯ tests/e2e/manticore-run-control.e2e.mjs:121:19
+❯ tests/e2e/manticore-run-control.e2e.mjs:143:5
+❯ tests/e2e/manticore-run-control.e2e.mjs:143:5
+Test Files  1 failed (1)
+Tests  3 failed | 16 passed (19)
+Start at  02:34:13
+Duration  90.04s (transform 50ms, setup 13ms, collect 82ms, tests 89.81s, environment 0ms, prepare 31ms)
+
+× 在原生会话取消已接纳但未采用的本地输入，重启也不自动复活 20211ms
+× local SQL 恢复已认领、原生采用前取消，不执行也不清除取消证据 20293ms
+× business SQL 恢复已认领、原生采用前取消，不执行也不清除取消证据 20220ms
+
+== first fix f4a93ed (withdraw the run's own input; candidate bbf59a5b…) ==
+❯ tests/e2e/manticore-run-control.e2e.mjs (19 tests | 2 failed) 73760ms
+❯ tests/e2e/manticore-run-control.e2e.mjs:143:5
+❯ tests/e2e/manticore-run-control.e2e.mjs:143:5
+Test Files  1 failed (1)
+Tests  2 failed | 17 passed (19)
+Start at  02:48:04
+Duration  73.99s (transform 55ms, setup 13ms, collect 91ms, tests 73.76s, environment 0ms, prepare 30ms)
+
+× local SQL 恢复已认领、原生采用前取消，不执行也不清除取消证据 20309ms
+× business SQL 恢复已认领、原生采用前取消，不执行也不清除取消证据 20316ms
+
+   Both remaining cases park a recovery wake at the barrier; its claimed batch also holds the host's workspace-instructions message (source.kind agent-instructions), which dsh 0.2.3-alpha.3 hands back with it.
+
+== second fix 795e533 (also take back the host context the cancelled turn handed back; candidate 51ca0a98…) ==
+✓ tests/e2e/manticore-run-control.e2e.mjs (19 tests) 39994ms
+Test Files  1 passed (1)
+Tests  19 passed (19)
+Start at  02:53:51
+Duration  40.22s (transform 51ms, setup 14ms, collect 83ms, tests 39.99s, environment 0ms, prepare 30ms)
+
+== unit tests after the fix: tests/unit/run-control.test.mjs + tests/unit/subagent-access.test.mjs (candidate 51ca0a98…) ==
+❯ tests/unit/run-control.test.mjs (104 tests | 2 failed) 3832ms
+✓ tests/unit/subagent-access.test.mjs (16 tests) 6ms
+❯ tests/unit/run-control.test.mjs:659:35
+❯ tests/unit/run-control.test.mjs:659:35
+Test Files  1 failed | 1 passed (2)
+Tests  2 failed | 118 passed (120)
+Start at  02:53:46
+Duration  4.43s (transform 139ms, setup 16ms, collect 326ms, tests 3.84s, environment 0ms, prepare 57ms)
+   (the one failing unit case was the new test's own expected order, corrected in e47f3ab; the full run below has it passing)
