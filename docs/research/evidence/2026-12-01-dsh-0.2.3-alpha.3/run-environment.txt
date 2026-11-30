@@ -1,4 +1,4 @@
-candidate commit 1c0abcc; its tarball benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz is the package under test of the smoke run and of the host-upgrade run with the alpha.2 pair (host-upgrade-alpha2-pair.txt). The last full run used the tarball built from b73331c (tarball-b73331c.txt), which differs from this one in the two packaged README files only (tarball-diff-against-b73331c.txt); the single-file runs taken while the work was in progress (single-file-reruns.txt) used the candidate of their time
+candidate commit f783b44; its tarball benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz is the package under test of the smoke run and of the host-upgrade run with the alpha.2 pair (host-upgrade-alpha2-pair.txt). The last full run used the tarball built from b73331c (tarball-b73331c.txt), which differs from this one in the two packaged README files only (tarball-diff-against-b73331c.txt); the single-file runs taken while the work was in progress (single-file-reruns.txt) used the candidate of their time
 node <home>/DSH-Space/pa24-alpha2-env/node-dist (24.22.3), official CLI …/bin.js
 PA24_E2E_STORAGE=sqlite
 PA24_E2E_OFFICIAL_CONNECTORS=0.2.3-alpha.3

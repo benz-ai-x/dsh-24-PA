@@ -1,4 +1,4 @@
-tests/e2e/weixin.e2e.mjs, the one failing file of the full regression of the PR head b73331c (2026-12-01), re-run alone twice right after it
+tests/e2e/weixin.e2e.mjs, the one failing file of the full regression of b73331c (2026-12-01), re-run alone twice right after it
 package under test: the candidate tarball; host: official dsh 0.2.3-alpha.3 CLI
 
 == in the full run (the restore drill's receipt did not come back within the case's 40 s wait; the backup itself had succeeded) ==

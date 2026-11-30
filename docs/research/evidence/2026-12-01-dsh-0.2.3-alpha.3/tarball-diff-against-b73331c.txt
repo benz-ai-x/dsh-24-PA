@@ -1,4 +1,4 @@
-files that differ between the tarball built from b73331c (the one the two full runs used) and the tarball built from 1c0abcc (the candidate) (2); every other file is byte-identical
+files that differ between the tarball built from b73331c (the one the two full runs used) and the tarball built from f783b44 (the candidate) (2); every other file is byte-identical
 changed: package/README.md
 changed: package/README.zh.md
 
