@@ -10,7 +10,7 @@
 // stand-in, or when the enable preview does not state the unverified range. No real account is contacted.
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DELIVERY_FIELD, WIDE_COUNT, drive, openPanelChrome, overflows } from './ui-chrome.mjs';
+import { WIDE_COUNT, drive, openPanelChrome, overflows } from './ui-chrome.mjs';
 
 const only = process.argv[4] ? process.argv[4].split(',') : null;
 const ui = await openPanelChrome(process.argv.slice(2), 'weixin-fallback-ui-drive.mjs <host-output.json> <out-dir> [stoodIn,ownerVerified,enablePreview]');
@@ -49,18 +49,15 @@ const readDelivery = () => evaluate(`(() => {
     overflow: { page: document.documentElement.scrollWidth - innerWidth, content: section.scrollWidth - section.clientWidth, wide: ${WIDE_COUNT} },
     background: getComputedStyle(document.body).backgroundColor };
 })()`);
-// The enable preview: the plan's row in the scheduled tasks, its form, then "校验并预览时间".
+// The enable preview: the plan's row in the scheduled tasks, then its own "核验并启用"; the edit form's
+// "校验并预览时间" only previews the timing and carries no authorization.
 const openEnablePreview = async title => {
   await closeDrawer(); await openWorkView('定时任务');
   const ROW = `[...document.querySelectorAll('.pa24-plan-main button')].find(node => node.textContent.includes('${title}'))`;
   await waitFor(`!!${ROW}`, 'the plan row', 20000);
   await evaluate(`${ROW}.click()`);
-  await waitFor(`[...document.querySelectorAll('button')].some(node => node.textContent.trim() === '编辑配置' && !node.disabled)`, 'the edit button');
-  await evaluate(`[...document.querySelectorAll('button')].find(node => node.textContent.trim() === '编辑配置').click()`);
-  await waitFor(`!!${DELIVERY_FIELD}`, 'the delivery field of the plan form');
-  const clicked = await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find(node => node.textContent.trim() === '校验并预览时间');
-    if (!button || button.disabled) return false; button.click(); return true; })()`);
-  if (!clicked) throw new Error('no enabled preview button');
+  await waitFor(`[...document.querySelectorAll('button')].some(node => node.textContent.trim() === '核验并启用' && !node.disabled)`, 'the enable check');
+  await evaluate(`[...document.querySelectorAll('button')].find(node => node.textContent.trim() === '核验并启用').click()`);
   await waitFor(`(${PREVIEW_BLOCK})?.textContent.includes('${PREVIEW_NOTE}')`, 'the enable preview', 20000);
   await sleep(500);
 };
@@ -68,7 +65,6 @@ const readPreview = () => evaluate(`(() => {
   const block = ${PREVIEW_BLOCK}; if (!block) return null;
   block.scrollIntoView({ block: 'center' });
   return { text: block.textContent.replace(/\\s+/g, ' ').trim(), stated: block.textContent.includes('${PREVIEW_NOTE}'),
-    delivery: ${DELIVERY_FIELD}?.value ?? null,
     overflow: { page: document.documentElement.scrollWidth - innerWidth, content: block.scrollWidth - block.clientWidth, wide: ${WIDE_COUNT} },
     background: getComputedStyle(document.body).backgroundColor };
 })()`);
