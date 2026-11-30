@@ -1,0 +1,292 @@
+{
+  "what": "微信作为计划投递目标的开放（规格 2.23，#281）：在不带测试标记的宿主上，计划表单的「结果投递」列出微信；选中后出现说明；键盘可达。读数来自 scripts/weixin-open-ui-drive.mjs，说明见同目录 README.md。",
+  "how": "scripts/weixin-open-ui.mjs 起一个隔离的真实宿主（官方 dsh 0.2.3-alpha.2 CLI、Node 24.22.3、SQLite），工作区是演示模式、没有设置 PA24_TRANSPORT=fake、没有绑定任何渠道；模型是本地桩，无真实账号调用。无头 Chrome（zh-CN，版本取自浏览器自报）经 DevTools 协议打开面板 → 24私助工作区 → 定时任务 → 复盘预设的表单，读取「结果投递」的选项、选中值与说明，1280×800、1440×900、1920×1080 × 明暗各一遍并截图。键盘一段：从前一个控件按 Tab 进入该字段，再键入微信选项的首字。",
+  "host": {
+    "mode": "demo",
+    "transport": {
+      "connected": false,
+      "name": null,
+      "message": "demo：未连接飞书；业务账本按工作区配置运行。",
+      "lastReceivedAt": null,
+      "lastSentAt": null
+    },
+    "weixin": {
+      "phase": "unbound",
+      "binding": null,
+      "hasSwitch": false
+    },
+    "boundary": "真实 dsh + SQLite；演示模式、没有任何渠道；模型为本地桩，无真实账号调用；没有设置 PA24_TRANSPORT=fake"
+  },
+  "head": "490d751",
+  "chrome": "Chrome/158.0.8127.37 headless",
+  "lang": "zh-CN",
+  "report": [
+    {
+      "tag": "1280x800-light",
+      "before": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "none",
+        "notes": [],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(255, 255, 255)"
+      },
+      "chosen": "weixin",
+      "after": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "weixin",
+        "notes": [
+          "仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；发不出去时改由飞书送达并注明。"
+        ],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(255, 255, 255)"
+      },
+      "listed": true,
+      "disclosed": true
+    },
+    {
+      "tag": "1280x800-dark",
+      "before": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "none",
+        "notes": [],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(21, 21, 23)"
+      },
+      "chosen": "weixin",
+      "after": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "weixin",
+        "notes": [
+          "仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；发不出去时改由飞书送达并注明。"
+        ],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(21, 21, 23)"
+      },
+      "listed": true,
+      "disclosed": true
+    },
+    {
+      "tag": "1440x900-light",
+      "before": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "none",
+        "notes": [],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(255, 255, 255)"
+      },
+      "chosen": "weixin",
+      "after": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "weixin",
+        "notes": [
+          "仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；发不出去时改由飞书送达并注明。"
+        ],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(255, 255, 255)"
+      },
+      "listed": true,
+      "disclosed": true
+    },
+    {
+      "tag": "1440x900-dark",
+      "before": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "none",
+        "notes": [],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(21, 21, 23)"
+      },
+      "chosen": "weixin",
+      "after": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "weixin",
+        "notes": [
+          "仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；发不出去时改由飞书送达并注明。"
+        ],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(21, 21, 23)"
+      },
+      "listed": true,
+      "disclosed": true
+    },
+    {
+      "tag": "1920x1080-light",
+      "before": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "none",
+        "notes": [],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(255, 255, 255)"
+      },
+      "chosen": "weixin",
+      "after": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "weixin",
+        "notes": [
+          "仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；发不出去时改由飞书送达并注明。"
+        ],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(255, 255, 255)"
+      },
+      "listed": true,
+      "disclosed": true
+    },
+    {
+      "tag": "1920x1080-dark",
+      "before": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "none",
+        "notes": [],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(21, 21, 23)"
+      },
+      "chosen": "weixin",
+      "after": {
+        "options": [
+          "none",
+          "feishu",
+          "wecom",
+          "weixin"
+        ],
+        "value": "weixin",
+        "notes": [
+          "仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；发不出去时改由飞书送达并注明。"
+        ],
+        "overflow": {
+          "page": 0,
+          "content": 0,
+          "wide": 0
+        },
+        "background": "rgb(21, 21, 23)"
+      },
+      "listed": true,
+      "disclosed": true
+    }
+  ],
+  "keyboard": {
+    "from": "INPUT",
+    "presses": 1,
+    "reached": true,
+    "ring": "solid 3px",
+    "value": "weixin",
+    "after": {
+      "options": [
+        "none",
+        "feishu",
+        "wecom",
+        "weixin"
+      ],
+      "value": "weixin",
+      "notes": [
+        "仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；发不出去时改由飞书送达并注明。"
+      ],
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(255, 255, 255)"
+    },
+    "disclosed": true
+  },
+  "errors": []
+}
