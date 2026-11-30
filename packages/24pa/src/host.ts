@@ -1,5 +1,5 @@
 // Minimal structural types for the dsh host services this plugin consumes.
-// Signatures follow dsh 0.2.3-alpha.2; the e2e suite boots the real Host through
+// Signatures follow dsh 0.2.3-alpha.3; the e2e suite boots the real Host through
 // the official CLI, so drift fails loudly in tests instead of being papered
 // over here.
 
@@ -229,6 +229,14 @@ export interface ToolRunContext {
   [key: string]: unknown;
 }
 
+/** A dsh 0.2.3-alpha.3 root tool registry: it receives registrations and inclusions, and answers the entries a viewing scope (an Agent, or omitted for the unscoped view) sees. */
+export interface ToolRegistry {
+  register(tool: ToolDefinition): () => void;
+  include(registry: Pick<ToolRegistry, 'get' | 'getAll'>): () => void;
+  get(name: string, scope?: unknown): ToolDefinition | undefined;
+  getAll(scope?: unknown): readonly ToolDefinition[];
+}
+
 export interface WorkspaceInfo {
   id: string;
   title: string;
@@ -314,11 +322,12 @@ export interface DshContext {
   tools: {
     register(definition: ToolDefinition): () => void;
     restrict(filter: { allow?: string[]; deny?: string[] }): void;
-    /** Public scoped guard and executor; required by WeChat and business Worker admission. */
+    /** Public scoped guard and root registry; required by WeChat and business Worker admission. */
     guard?(check: (exec: { agent?: DshAgent; name: string }) => string | undefined): () => void;
-    setExecutor?(executor: { describe(tools: readonly ToolDefinition[]): unknown; execute(input: unknown): Promise<unknown> }): () => void;
-    /** Host-plane (global) view of mounted tools, name-projected (present since 0.2.0-rc.2); profile-level MCP tools mount there (F18). */
-    schemas?(scope?: unknown): Array<{ name: string; [key: string]: unknown }>;
+    /** Root tool registry (dsh 0.2.3-alpha.3, replaces setExecutor): the host hands it each scope's registrations and reads the entries a scope sees; dispatch and logging stay with the host. */
+    setRoot?(registry: ToolRegistry): () => void;
+    /** Entries of the selected root as the viewing scope sees them, after restrictions (dsh 0.2.3-alpha.3, replaces schemas()); the unscoped view is the host plane where profile-level MCP tools mount (F18). Throws when no root is selected. */
+    getAll?(scope?: unknown): ToolDefinition[];
   };
   systemPrompt: {
     section(section: SystemPromptSection): () => void;
