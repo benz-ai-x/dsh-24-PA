@@ -1,0 +1,22 @@
+2026-12-01 04:56:03 start; node v24.22.3, npm 11.19.1, pnpm 12.10.1; pa24 service: active
+2026-12-01 04:58:01 host npm install exit=0
+2026-12-01 04:58:01 new dsh --version: 0.2.3-alpha.3
+2026-12-01 04:58:01 host deployment: 368 @deepseek-ai packages, 811M
+2026-12-01 04:58:01   present: dsh-base
+2026-12-01 04:58:01   present: dsh-web-app
+2026-12-01 04:58:01   present: dsh-sdk-minimal
+2026-12-01 04:58:01   present: dsh-subprocess
+2026-12-01 04:58:01   present: dsh-cli-account
+2026-12-01 04:58:01   present: dsh-experimental-badge-skill-bundle
+2026-12-01 04:58:01   present: dsh-experimental-ralph-bundle
+2026-12-01 04:58:01   present: dsh-experimental-session-search
+2026-12-01 04:58:01   present: dsh-experimental-auto-review
+2026-12-01 04:58:01 profile init exit=0
+2026-12-01 04:58:04 add @deepseek-ai/dsh-feishu@0.2.3-alpha.3 exit=0
+2026-12-01 04:58:07 add @deepseek-ai/dsh-wecom@0.2.3-alpha.3 exit=0
+2026-12-01 04:58:07 add 24pa tgz exit=0
+2026-12-01 04:58:07 profile dependencies: {"@benz-ai-x/dsh-24pa":"file:/root/pa24-upgrade-20261201/benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz","@deepseek-ai/dsh-feishu":"0.2.3-alpha.3","@deepseek-ai/dsh-wecom":"0.2.3-alpha.3"}
+2026-12-01 04:58:07 profile bundles: @deepseek-ai/dsh-base @deepseek-ai/dsh-web-app @deepseek-ai/dsh-feishu @deepseek-ai/dsh-wecom @benz-ai-x/dsh-24pa
+2026-12-01 04:58:07 installed 24pa: 0.2.3-alpha.3.1
+2026-12-01 04:58:11 boot check exit=0
+2026-12-01 04:58:12 end; pa24 service: active

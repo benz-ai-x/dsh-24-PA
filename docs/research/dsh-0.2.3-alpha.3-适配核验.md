@@ -72,4 +72,4 @@
 
 候选 `benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz`（`f783b44` 构建）：163 个文件、756877 字节，SHA-256 `2d6315405b72d56734892eb7f5909c0eed5817fb3b405d425f3b0206ff3b8287`（`tarball.txt`）。两轮全量用的是 `b73331c` 构建的包：756540 字节，SHA-256 `51ca0a98d450263488dba24c1b32e8920c9eaf0fcf358dfe9ceab20c942d7234`（`tarball-b73331c.txt`），与候选只差随包的两份 README（`tarball-diff-against-b73331c.txt`），`lib/` 逐文件相同。与 `0.2.3-alpha.2.2` 的包逐文件比较只有 12 个文件不同（`tarball-diff-against-prev.txt`）：`package.json`、`cordis.patch.yml`、两份 README、`weixin-setup.md`，以及 `lib/` 下 `business-tool-scope`、`host-turn`、`host`、`local-tool-access`、`runtime`、`skill-run-host`、`skill-run-native` 七个文件。`e47f3ab`（`b73331c` 之前的提交，包内容相同）与 `b73331c` 各自从干净导出 `npm ci`、构建、`npm pack`，两个 tarball 逐字节相同。
 
-合并后从合并提交重新构建、打包并核对哈希，再打标签、发布；npm 与 GitHub Release 用同一个制品。发布与 8010 部署的回读记在发版记录里。
+合并后从合并提交重新构建、打包并核对哈希，再打标签、发布；npm 与 GitHub Release 用同一个制品。发布与 8010 部署的回读记在 [0.2.3-alpha.3.1 发版与部署记录](2026-12-01-release-0.2.3-alpha.3.1.md)里。

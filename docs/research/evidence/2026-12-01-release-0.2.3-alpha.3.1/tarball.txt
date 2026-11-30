@@ -1,0 +1,5 @@
+tarball: benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz
+files in tarball: 163
+bytes: 756877
+sha256: 2d6315405b72d56734892eb7f5909c0eed5817fb3b405d425f3b0206ff3b8287
+sha1: 70cfb1b5a94cf4496ba84cd9ad5e2419d2a20698
