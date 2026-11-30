@@ -1,7 +1,7 @@
-commit: b73331cee433fc0139c5d1940a7f7185f6b0425d
-export: 1238 files, git archive of the commit above
+commit: 1c0abcc3cb6893343877fbff8490a1b7123f7e58
+export: 1240 files, git archive of the commit above
 exported version: 0.2.3-alpha.3.1
-start 2026-12-01 03:39:30  node v24.22.3  npm 11.19.1
+start 2026-12-01 04:31:03  node v24.22.3  npm 11.19.1
 host under test: 0.2.3-alpha.3
 npm ci exit=0
 npm run build exit=0
@@ -10,7 +10,7 @@ preset:check exit=0
 client.js syntax exit=0
 tarball: benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz
 files in tarball: 163
-bytes: 756540
-sha256: 51ca0a98d450263488dba24c1b32e8920c9eaf0fcf358dfe9ceab20c942d7234
-sha1: e3eb3aae518e3156b3021ec114cc9870e0b3e9e9
-end 2026-12-01 03:39:43
+bytes: 756824
+sha256: 234f391f815ce41d48abc3f2e7d54a2c47cfb3a6460febda121ff3ebacae9ef9
+sha1: 072f848393dc6b158c6f0ca83c3b973290b0a207
+end 2026-12-01 04:31:16

@@ -55,7 +55,7 @@ Tests  1 passed (1)
 Start at  02:33:40
 Duration  10.58s (transform 48ms, setup 13ms, collect 80ms, tests 10.36s, environment 0ms, prepare 30ms)
 
-== 5. host-upgrade.e2e.mjs with the pair 8010 is on today: alpha.2 host + 0.2.3-alpha.2.2 produce the data, alpha.3 recovers ==
+== 5. host-upgrade.e2e.mjs with the pair 8010 is on today (alpha.2 host + 0.2.3-alpha.2.2 produce the data, alpha.3 recovers), run at 02:34:06 on the candidate before the run-stop fix (d2e8df0f…); the run on the final candidate is in host-upgrade-alpha2-pair.txt ==
 ✓ tests/e2e/host-upgrade.e2e.mjs (1 test) 6569ms
 Test Files  1 passed (1)
 Tests  1 passed (1)

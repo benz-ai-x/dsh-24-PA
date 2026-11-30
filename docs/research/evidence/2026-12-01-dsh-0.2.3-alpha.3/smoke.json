@@ -1,8 +1,8 @@
 {
   "tgz": "benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz",
-  "head": "b73331c",
-  "startedAt": "2026-12-01 04:18:57",
-  "endedAt": "2026-12-01 04:19:38",
+  "head": "1c0abcc",
+  "startedAt": "2026-12-01 04:31:45",
+  "endedAt": "2026-12-01 04:32:27",
   "dsh": "0.2.3-alpha.3",
   "node": "v24.22.3",
   "npm": "11.19.1",
@@ -11,8 +11,8 @@
   "steps": [
     {
       "name": "install",
-      "step1Ms": 106,
-      "step3Ms": 1018,
+      "step1Ms": 107,
+      "step3Ms": 1024,
       "dependencyIsLocalFile": true,
       "installedVersion": "0.2.3-alpha.3.1",
       "engines": {
@@ -61,7 +61,7 @@
           {
             "id": "config",
             "state": "ok",
-            "message": "配置有效：模式=体验，profile=default，加载于 2026/12/1 04:18:59",
+            "message": "配置有效：模式=体验，profile=default，加载于 2026/12/1 04:31:47",
             "detail": {
               "source": "<home>/DSH-Space/pa24-scratch/alpha3/smoke-instance-final/workspace/AGENTS.md",
               "hash": "fff2f7c957a84d8d"
@@ -124,7 +124,7 @@
         "value": "weixin",
         "disclosed": true
       },
-      "head": "b73331c",
+      "head": "1c0abcc",
       "chrome": "Chrome/158.0.8127.37 headless"
     }
   ]

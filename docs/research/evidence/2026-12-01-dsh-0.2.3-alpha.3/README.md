@@ -1,15 +1,16 @@
 # 证据：dsh 0.2.3-alpha.3 适配（插件 0.2.3-alpha.3.1）
 
-2026-12-01，对应 [适配核验记录](../../dsh-0.2.3-alpha.3-适配核验.md)。跑过最终一轮全量的提交 `b73331c`（PR 头在它之后只有一个提交，只改 `docs/research/`）；候选包 `benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz`（SHA-256 `51ca0a98d450263488dba24c1b32e8920c9eaf0fcf358dfe9ceab20c942d7234`）是每一次端到端启动的被测包。本机路径写成 `<home>`、`<tmp>`、`…`。
+2026-12-01，对应 [适配核验记录](../../dsh-0.2.3-alpha.3-适配核验.md)。跑过最终一轮全量的提交是 `b73331c`，两轮全量用的是它构建的包（SHA-256 `51ca0a98…`，`tarball-b73331c.txt`）；之后的提交只补了随包 README 与指南里的一句说明（`1c0abcc`）和 `docs/research/`。候选包 `benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz`（`1c0abcc` 构建，SHA-256 `234f391f815ce41d48abc3f2e7d54a2c47cfb3a6460febda121ff3ebacae9ef9`）与它只差随包的两份 README（`tarball-diff-against-b73331c.txt`），`lib/` 逐文件相同；冒烟与 8010 实际组合的 `host-upgrade` 用的是候选包。本机路径写成 `<home>`、`<tmp>`、`…`。
 
 | 文件 | 内容 |
 |---|---|
 | `run-environment.txt` | 被测宿主、Node、各环境变量与它们为什么这样设（含镜像与共享 pnpm 存储的说明） |
-| `build.txt` | 干净导出上的 `npm ci`、`npm run build`、`tsc`、`preset:check`、`client.js` 语法检查的退出码，与 tarball 的哈希 |
-| `tarball.txt`、`tarball-files.txt` | 候选包的大小、SHA-256、SHA-1 与 163 个文件的清单 |
+| `build.txt`、`build-b73331c.txt` | `1c0abcc` 与 `b73331c` 各自的干净导出上 `npm ci`、`npm run build`、`tsc`、`preset:check`、`client.js` 语法检查的退出码，与 tarball 的哈希 |
+| `tarball.txt`、`tarball-files.txt`、`tarball-b73331c.txt`、`tarball-diff-against-b73331c.txt` | 候选包的大小、SHA-256、SHA-1 与 163 个文件的清单；全量所用包的同样信息；两个包只差随包的两份 README |
 | `tarball-diff-against-prev.txt` | 候选包与 `0.2.3-alpha.2.2` 包逐文件比较：只有 12 个文件不同，其余逐字节相同 |
 | `lib-manifest.txt` | 通过全量的那次构建的 `lib/`（154 个文件）与候选包 `lib/` 逐文件 SHA-256：相同 |
-| `full-regression-summary.txt` | PR 头 `b73331c` 的全量回归：包装脚本的输出、逐文件结果、vitest 汇总 |
+| `host-upgrade-alpha2-pair.txt` | 最终候选包上的跨版本恢复：alpha.2 宿主＋`0.2.3-alpha.2.2` 产生数据，alpha.3 恢复（8010 这次的实际组合） |
+| `full-regression-summary.txt` | `b73331c`（跑过最终一轮全量的提交）的全量回归：包装脚本的输出、逐文件结果、vitest 汇总 |
 | `full-regression-e47f3ab.txt` | 同一份包内容在前一个提交 `e47f3ab` 上的全量（`e47f3ab` 之后被整理成 PR 的六个提交，`packages/24pa` 逐文件相同） |
 | `weixin-reruns.txt` | PR 头全量里唯一失败的那一例在全量里的断言输出，与之后单独重跑两次的结果 |
 | `worker-run-reruns.txt` | `e47f3ab` 全量里唯一失败的那一例（#298 的偶发用例）在全量里的断言输出，与之后单独重跑三次的结果 |
@@ -32,4 +33,4 @@
 
 ## 负载
 
-两轮全量起跑前都记了负载与 Spotlight 工作进程数，见各自汇总文件的首行；起跑后没有再记。
+两轮全量起跑时各记了一次负载与 Spotlight 工作进程数，见各自汇总文件的首行；起跑前与起跑后都没有再记。

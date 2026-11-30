@@ -5,7 +5,7 @@ Package A (reverse): commit e47f3ab with both probes in packages/24pa/src/local-
   0.2.3-alpha.2 code (ctx.tools.schemas?.() and agent.ctx?.tools.schemas?.(agent)); everything else identical.
   sha256 f4bd4afa489f533bb30a39de124d482809526f39213f6c34625eb6036f5f27f7
   npm run build exit=2 (tsc: "Property 'schemas' does not exist on type ..." at both sites; tsc still emitted lib/)
-Package B (candidate): commit e47f3ab as is (the commit the work was done on before it was regrouped into the PR's six commits; its packages/24pa is identical to the PR head's).
+Package B (candidate): commit e47f3ab as is (the commit the work was done on before the branch was regrouped; its packages/24pa is identical to b73331c's, the commit the full runs used; the final candidate differs from it in the two packaged README files only).
   sha256 51ca0a98d450263488dba24c1b32e8920c9eaf0fcf358dfe9ceab20c942d7234
 
 Test file: tests/e2e/tencent-docs-tools.e2e.mjs (the only end-to-end file that configures extraLocalTools)
