@@ -28,5 +28,6 @@
 | `backup.log`、`product-backup.json`、`product-backup.err`（空：标准错误没有输出）、`backup-preflight.json`、`backup-files.txt` | 文件级备份两份与摘要、账本升级前读数、产品联合备份与隔离恢复演练的报告（会话一步失败）、备份文件与回滚锚点的清单 |
 | `install.log` | 七个包逐个安装的退出码、profile 依赖与 bundle 列表、两个托管 CLI 的版本 |
 | `switch.log` | `start.sh` 只改了第 14 行；启动时间 |
-| `verify.log`、`out-verify.log`、`after-readiness.json`、`after-connection-check.json`、`after-wecom-check.json`、`ledger-after.json`、`journal-since-start.log` | 升级后的两次核验：第一次没等到启动行，第二次读到全部 |
+| `verify.log`、`out-verify.log`、`after-readiness.json`、`after-connection-check.json`、`after-wecom-check.json`、`ledger-after.json`、`journal-since-start.log` | 升级后的两次核验：第一次没等到启动行，第二次读到全部；`journal-since-start.log` 是第二次核验（05:03:47）取的，止于 05:03:19 |
+| `journal-first-22-minutes.log` | 05:00:45 起的服务日志（05:22 查询，共 42 行，最后一条是 05:05:46）：含听记桥（mcp-remote）未授权退出的几行 |
 | `registry-tarball-check.txt` | 服务器从 registry 下载发布包，与上传的 tarball 逐字节相同 |
