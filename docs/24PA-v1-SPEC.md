@@ -304,7 +304,7 @@
 
 169. 作为主人，我希望选了微信为结果目标的计划在微信明确发不出去时，同一份结果经飞书送达并注明，原目标不变；结果未知的先由我核对，不自动改发，我核对后可以选择改由飞书送达。
 
-规则见[微信接入规格](planning/24PA-微信ClawBot接入-SPEC.md)「投递和回执」，进入实施前的研究见[回退规则研究](research/2026-11-29-微信主通知渠道-回退规则研究.md)，实施与验收见 [#315](https://github.com/benz-ai-x/dsh-24-PA/issues/315)（第一步），电脑端走查记录见[证据目录](research/evidence/2026-11-29-weixin-fallback/README.md)。实现落在 F55 的能力开关之内，开放仍以真实平台证据为条件；第二步（系统提醒走微信）另行修订。
+规则见[微信接入规格](planning/24PA-微信ClawBot接入-SPEC.md)「投递和回执」，进入实施前的研究见[回退规则研究](research/2026-11-29-微信主通知渠道-回退规则研究.md)，实施与验收见 [#315](https://github.com/benz-ai-x/dsh-24-PA/issues/315)（第一步），电脑端走查记录见[证据目录](research/evidence/2026-11-29-weixin-fallback/README.md)。实现起初落在 F55 的能力开关之内；2026-11-30 随 F55 的开放一并生效（规格 2.23）。第二步（系统提醒走微信）另行修订。
 
 ## Implementation Decisions
 
