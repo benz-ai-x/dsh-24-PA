@@ -1,0 +1,7 @@
+run 5 before: load averages: 2.05 2.83 3.91; mds_stores cpu 0.0%
+run 5: start 16:11:36 vitest exit=0 end 16:13:02  Test Files 1 passed (1)  Tests 14 passed (14) 
+run 6 before: load averages: 1.81 2.58 3.72; mds_stores cpu 12.6%
+run 6: start 16:13:02 vitest exit=0 end 16:14:26  Test Files 1 passed (1)  Tests 14 passed (14) 
+run 7 before: load averages: 3.47 2.76 3.67; mds_stores cpu 8.5%
+run 7: start 16:14:26 vitest exit=0 end 16:15:51  Test Files 1 passed (1)  Tests 14 passed (14) 
+

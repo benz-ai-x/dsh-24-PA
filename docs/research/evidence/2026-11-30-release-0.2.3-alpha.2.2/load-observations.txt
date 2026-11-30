@@ -1,0 +1,6 @@
+Operator's notes taken between runs with `uptime` and `ps` (the machine has 18 cores and was in desktop use):
+
+- Around 16:00: load averages 5.58 5.42 5.21; `mds_stores` (Spotlight indexing) at 83.0% CPU. It was indexing the export trees created for this release at 15:41.
+- Around 16:03: load averages 4.77 5.28 5.17; `mds_stores` at 28.7% CPU. No test host or vitest process was left over from the earlier runs (0 and 0).
+
+The load measured immediately before run 2 is in weixin-reruns-under-load.txt; before runs 5–7, in weixin-reruns-quiet.txt. Run 1 started at 15:46:43; its load was not recorded.
