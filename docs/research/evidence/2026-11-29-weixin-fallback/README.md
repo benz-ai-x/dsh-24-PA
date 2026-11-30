@@ -19,9 +19,9 @@ PA24_UI_HEAD=$(git rev-parse --short HEAD) node scripts/weixin-fallback-ui-drive
 
 ## 文件
 
-驱动脚本每种视口与主题各写三张截图（`<视口>-<主题>-stoodIn.png`、`<视口>-<主题>-ownerVerified.png`、`<视口>-<主题>-enablePreview.png`）和键盘前后两张（`keyboard-1440x900-light-before.png`、`keyboard-1440x900-light-after.png`）。退出码为 1 的情形：页面报错；横向溢出（页面或所读分区，含键盘回车后的那一屏）；键盘走查没有达成；启用预览没有写明没有在真实微信上验证的范围。入库时改用下面的名字，只留四张代表图。
+驱动脚本每种视口与主题各写三张截图（`<视口>-<主题>-stoodIn.png`、`<视口>-<主题>-ownerVerified.png`、`<视口>-<主题>-enablePreview.png`）和键盘前后两张（`keyboard-1440x900-light-before.png`、`keyboard-1440x900-light-after.png`）。走查任何一步抛错都会关掉浏览器并以 1 退出。判定为 1 的情形：页面报错；横向溢出（页面或所读分区，含键盘回车后的那一屏）；键盘走查没有到达「改由飞书送达」或回车后没有出现回退行；走过的启用预览没有写明「相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过」。入库时改用下面的名字，只留四张代表图。
 
-- `walkthrough.json`：驱动脚本的原始输出（每屏的文字、按钮、状态提示、溢出、背景色；键盘走查的读数——含到达「改由飞书送达」时那个控件的文字、标签与焦点环，以及回车后的状态提示；启用预览的全文与 `stated`；页面报错清单），前面加了 `what`、`how`、`head` 与宿主实际状态（`host`）四项说明。`overflow.wide` 会把被滚动容器裁掉的元素也数进去，只作参考，不参与判定。
+- `walkthrough.json`：驱动脚本的原始输出（每屏的文字、按钮、状态提示、溢出、背景色；键盘走查的读数——含到达「改由飞书送达」时那个控件的文字、标签与焦点环，以及回车后的状态提示；启用预览的全文与 `stated`；页面报错清单），`head` 由驱动脚本从 `PA24_UI_HEAD` 写入；人工在前面加了 `what`、`how` 与宿主输出里的 `boundary` 一句（`host`）三项说明。`overflow.wide` 会把被滚动容器裁掉的元素也数进去，只作参考，不参与判定。
 - `1440x900-light-stood-in.png`：已回退、回退行已送达的投递分区（浅色，1440×900）。
 - `1280x800-dark-owner-verified.png`：待本人选择的投递分区（深色，1280×800）。
 - `1440x900-light-keyboard-after.png`：键盘回车之后的投递分区。
