@@ -634,7 +634,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`运行控制持久账本
     expect(await listeners.get('agent/pre-step')({ agent, messages: [original] }, async () => ({ kind: 'enter' }))).toMatchObject({ kind: 'reject' });
     expect(guard({ agent, name: 'example' })).toContain('停止');
   });
-  it('停止只撤出运行自己仍排队的输入与被取消回合交回的宿主上下文；外来输入和之后注入的上下文保留', () => {
+  it('停止只撤出运行自己仍排队的输入与被取消回合放回的宿主上下文；外来输入和之后注入的上下文保留', () => {
     const original = { id: 'original', content: [{ type: 'text', text: '原任务' }], source: { kind: 'user', rpcId: run.request_id } };
     const wake = { id: 'wake', role: 'user', content: [{ type: 'text', text: '[24PA recover input: original]' }], source: { kind: 'user', rpcId: `pa24-recovery:${run.id}:original` } };
     const supplement = { id: 'supplement', content: [{ type: 'text', text: '主人补充' }], source: { kind: 'user', rpcId: 'resume-request' } };
