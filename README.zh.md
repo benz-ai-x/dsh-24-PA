@@ -10,7 +10,7 @@ kind: "package-bundle"
 [![npm 版本](https://img.shields.io/npm/v/%40benz-ai-x%2Fdsh-24pa?label=npm)](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa)
 [![GitHub 最新发布](https://img.shields.io/github/v/release/benz-ai-x/dsh-24-PA?label=release)](https://github.com/benz-ai-x/dsh-24-PA/releases/latest)
 [![Node.js](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-43853d)](packages/24pa/package.json)
-[![dsh 基线](https://img.shields.io/badge/dsh-0.2.3--alpha.2-3451b2)](docs/research/dsh-0.2.3-alpha.2-适配核验.md)
+[![dsh 基线](https://img.shields.io/badge/dsh-0.2.3--alpha.3-3451b2)](docs/research/dsh-0.2.3-alpha.3-适配核验.md)
 
 **从“提醒我”到“帮我准备这一周”——把对话变成有条理、可审核、能跟进的行动，同时把控制权留在自己手里。**
 
@@ -18,9 +18,9 @@ kind: "package-bundle"
 
 ![24私助电脑端工作区，展示 Skill 管理、定时任务、日程、待办与运行记录](docs/assets/24pa-desktop-overview.png)
 
-`0.2.3-alpha.2.2` 让微信成为定时任务可选的结果投递目标，并把飞书接入与企微渠道改由宿主的官方插件提供。在电脑端为选定的计划选择「微信本人（文本）」后，结果先保存，再按文本分段送达，每段有自己的回执；微信明确没有送达时，同一条结果改由飞书送达并在开头注明（工作区没有配置飞书主人时无法回退，会写明原因），业务不会重跑；结果未知的先由本人核对。相隔一天以上没有来信时的主动发送还没有在真实微信上验证过，页面在选中与启用时写明这一点。装上官方腾讯文档插件并连接账号后，它的工具可以由工作区放行使用，24私助的接入状态也显示在宿主插件页；24私助启动的 CLI 子进程改经宿主的子进程服务，不再继承凭据形环境变量。从 `0.2.3-alpha.2.1` 或更早版本升级的实例先装官方飞书插件，升级前后的其余核对见[初始化指南](docs/24PA-初始化指南.md#升级与健康检查)。前一个版本 `0.2.3-alpha.2.1` 把宿主基线升到 dsh `0.2.3-alpha.2`，内容见[基线核验](docs/research/dsh-0.2.3-alpha.2-适配核验.md)。
+`0.2.3-alpha.3.1` 把宿主基线升到 dsh `0.2.3-alpha.3`，24私助自己的功能与上一个版本相同。跟着宿主变的有三处：标准预设里的文档工具改名为 `document_*`；新宿主默认开启的 `apply_patch` 工具随预设注册，但没有加进24私助本地会话的工具清单，本地会话的工具与升级前逐项相同；飞书接入、微信接入与 Worker 这些业务会话的工具门禁，改用新宿主的根工具注册表实现，模型看到的工具目录与执行前的拦截仍按同一份业务授权。升级前先把 dsh 升到 `0.2.3-alpha.3`，旧宿主装不上本版。上一个版本 `0.2.3-alpha.2.2` 让微信成为定时任务可选的结果投递目标，并把飞书接入与企微渠道改由宿主的官方插件提供；从 `0.2.3-alpha.2.1` 或更早版本一路升上来的实例先装官方飞书插件，升级前后的其余核对见[初始化指南](docs/24PA-初始化指南.md#升级与健康检查)。基线核验见[适配核验](docs/research/dsh-0.2.3-alpha.3-适配核验.md)。
 
-本版要求 Node.js `^24.22.3 || >=26.13.1` 和 dsh `0.2.3-alpha.2`；旧宿主使用下方版本表对应的既有插件版本。
+本版要求 Node.js `^24.22.3 || >=26.13.1` 和 dsh `0.2.3-alpha.3`；旧宿主使用下方版本表对应的既有插件版本。
 
 ## 为什么是24私助？
 
@@ -90,7 +90,7 @@ kind: "package-bundle"
 ### 前置要求
 
 - Node.js `^24.22.3 || >=26.13.1`（默认 SQLite 账本使用内建 `node:sqlite`）。
-- 当前发布线使用 dsh `0.2.3-alpha.2`。
+- 当前发布线使用 dsh `0.2.3-alpha.3`。
 - PATH 上有 pnpm：`dsh plugin` 调用它，官方 CLI 不内嵌。
 - 飞书接入与企微渠道的 CLI 由宿主的官方插件提供：接通飞书前在宿主「插件」页安装「飞书插件」（`@deepseek-ai/dsh-feishu`），用到企微时再装「企业微信插件」（`@deepseek-ai/dsh-wecom`）；24私助不再要求服务器上另行安装 `lark-cli`／`wecom-cli`。从 `0.2.3-alpha.2.1` 及更早版本升级的实例请先装官方插件；24私助插件行若还留着 `larkCliBin: lark-cli` 这样的裸名，删除该项即可改用官方插件提供的 CLI。
 - 初次 demo 不需要飞书凭据，也不需要单独安装 PostgreSQL。
@@ -98,10 +98,10 @@ kind: "package-bundle"
 ### 安装当前版本
 
 ```sh
-npm install -g @deepseek-ai/dsh@0.2.3-alpha.2
+npm install -g @deepseek-ai/dsh@0.2.3-alpha.3
 
 # 全新自定义名字的 <name>：先按初始化指南阶段 3 的三步（从 web 模板建 profile、批准 protobufjs 构建、再 add）
-dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.2.2 --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.1 --registry=https://registry.npmjs.org
 
 # 接通飞书前安装官方飞书插件；它也有一次 pnpm 构建审批，处置见初始化指南阶段 3
 dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://registry.npmjs.org
@@ -118,7 +118,8 @@ dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://regis
 
 | dsh 宿主 | 24私助包版本 |
 | --- | --- |
-| `0.2.3-alpha.2` | `0.2.3-alpha.2.2`（当前发布） |
+| `0.2.3-alpha.3` | `0.2.3-alpha.3.1`（当前发布） |
+| `0.2.3-alpha.2` | `0.2.3-alpha.2.2`（该线停更于此） |
 | `0.2.2-rc.3` | `0.2.2-rc.3.1`（该线停更于此） |
 | `0.2.2-rc.1` | `0.2.2-rc.1.8`（该线停更于此） |
 | `0.2.1-rc.5` | `0.2.1-rc.5.8`（该线停更于此） |
@@ -179,7 +180,7 @@ dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://regis
 
 ---
 
-包：[`@benz-ai-x/dsh-24pa`](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa) · 当前发布版本：[`v0.2.3-alpha.2.2`](docs/research/2026-11-30-release-0.2.3-alpha.2.2.md)
+包：[`@benz-ai-x/dsh-24pa`](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa) · 当前发布版本：[`v0.2.3-alpha.3.1`](docs/research/dsh-0.2.3-alpha.3-适配核验.md)
 
 ## 日常工作方法
 

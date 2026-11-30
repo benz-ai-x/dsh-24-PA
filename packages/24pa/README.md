@@ -10,7 +10,7 @@ kind: "package-bundle"
 [![npm version](https://img.shields.io/npm/v/%40benz-ai-x%2Fdsh-24pa?label=npm)](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa)
 [![GitHub release](https://img.shields.io/github/v/release/benz-ai-x/dsh-24-PA?label=release)](https://github.com/benz-ai-x/dsh-24-PA/releases/latest)
 [![Node.js](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-43853d)](package.json)
-[![dsh baseline](https://img.shields.io/badge/dsh-0.2.3--alpha.2-3451b2)](../../docs/research/dsh-0.2.3-alpha.2-适配核验.md)
+[![dsh baseline](https://img.shields.io/badge/dsh-0.2.3--alpha.3-3451b2)](../../docs/research/dsh-0.2.3-alpha.3-适配核验.md)
 
 **From “remind me” to “prepare my week” — turn conversations into organized, reviewable action without giving up control.**
 
@@ -20,9 +20,9 @@ kind: "package-bundle"
 
 *English desktop interface with sample data.*
 
-`0.2.3-alpha.2.2` makes WeChat an optional delivery target for scheduled plans and moves Feishu access and the WeCom channel onto the host's official plugins. On the computer panel, a selected plan can deliver its result to the owner over WeChat as text: the result is saved first, sent in text segments that each carry their own receipt, and when WeChat clearly does not deliver, the same result goes out through Feishu with a note at the top saying so (a workspace without a Feishu owner cannot fall back and says so); nothing is re-run. A result whose outcome is unknown waits for the owner's check. Proactive sending after a day or more without an incoming message has not been verified on the real WeChat platform, and the panel says so when the target is chosen and enabled. Once the official Tencent Docs plugin is installed and its account connected, the workspace can allow its tools, and 24PA's access status shows on the host's Plugins page; CLI subprocesses started by 24PA now run through the host's subprocess service and no longer inherit credential-shaped environment variables. Instances upgrading from `0.2.3-alpha.2.1` or earlier install the official Feishu plugin first; the remaining upgrade checks are in the [initialization guide](../../docs/24PA-初始化指南.md#升级与健康检查). The previous release, `0.2.3-alpha.2.1`, moved the host baseline to dsh `0.2.3-alpha.2`; see the [baseline verification](../../docs/research/dsh-0.2.3-alpha.2-适配核验.md).
+`0.2.3-alpha.3.1` moves the host baseline to dsh `0.2.3-alpha.3`; 24PA's own features are the same as in the previous release. Three things follow the host: the standard preset's document tools are renamed to `document_*`; the `apply_patch` tool the new host turns on by default is registered with the preset but is not added to the tool list of 24PA local sessions, so that list is item for item what it was before the upgrade; and the tool gate of business sessions — Feishu access, WeChat access and Workers — is now implemented with the host's root tool registry, while the catalog the model sees and the check before each call still follow the same business authorization. Upgrade dsh to `0.2.3-alpha.3` first: older hosts cannot load this release. The previous release, `0.2.3-alpha.2.2`, made WeChat an optional delivery target for scheduled plans and moved Feishu access and the WeCom channel onto the host's official plugins; instances upgrading all the way from `0.2.3-alpha.2.1` or earlier install the official Feishu plugin first, and the remaining upgrade checks are in the [initialization guide](../../docs/24PA-初始化指南.md#升级与健康检查). See the [baseline verification](../../docs/research/dsh-0.2.3-alpha.3-适配核验.md).
 
-This version requires Node.js `^24.22.3 || >=26.13.1` and dsh `0.2.3-alpha.2`. Older hosts must use their matching plugin version in the table below.
+This version requires Node.js `^24.22.3 || >=26.13.1` and dsh `0.2.3-alpha.3`. Older hosts must use their matching plugin version in the table below.
 
 ## Why 24PA?
 
@@ -83,16 +83,16 @@ See the [Manticore delivery and acceptance record](https://github.com/benz-ai-x/
 
 ## Quick start
 
-Requirements: Node.js `^24.22.3 || >=26.13.1`, dsh `0.2.3-alpha.2`, pnpm on PATH (`dsh plugin` runs it; the CLI embeds none), and no database service for the default SQLite demo. The CLIs behind Feishu access and the WeCom channel come from the host's official plugins (`@deepseek-ai/dsh-feishu`, plus `@deepseek-ai/dsh-wecom` when WeCom is used), so neither `lark-cli` nor `wecom-cli` is installed on the server; instances upgrading from `0.2.3-alpha.2.1` or earlier install the official plugin first; a bare name still in the 24PA plugin row, such as `larkCliBin: lark-cli`, is refused — remove it to use the CLI the official plugin provides.
+Requirements: Node.js `^24.22.3 || >=26.13.1`, dsh `0.2.3-alpha.3`, pnpm on PATH (`dsh plugin` runs it; the CLI embeds none), and no database service for the default SQLite demo. The CLIs behind Feishu access and the WeCom channel come from the host's official plugins (`@deepseek-ai/dsh-feishu`, plus `@deepseek-ai/dsh-wecom` when WeCom is used), so neither `lark-cli` nor `wecom-cli` is installed on the server; instances upgrading from `0.2.3-alpha.2.1` or earlier install the official plugin first; a bare name still in the 24PA plugin row, such as `larkCliBin: lark-cli`, is refused — remove it to use the CLI the official plugin provides.
 
 <a id="installing-the-bundle"></a>
 ### Install the current release
 
 ```sh
-npm install -g @deepseek-ai/dsh@0.2.3-alpha.2
+npm install -g @deepseek-ai/dsh@0.2.3-alpha.3
 
 # A new profile with a custom <name>: do the three steps of stage 3 in the initialization guide first (create the profile from the web template, approve the protobufjs build, then add)
-dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.2.2 --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.1 --registry=https://registry.npmjs.org
 
 # The official Feishu plugin, needed before Feishu is connected; it also has a pnpm build approval (stage 3 of the initialization guide)
 dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://registry.npmjs.org
@@ -109,7 +109,8 @@ To remove the bundle, run `dsh plugin --profile <name> remove @benz-ai-x/dsh-24p
 
 | dsh host | 24PA package |
 | --- | --- |
-| `0.2.3-alpha.2` | `0.2.3-alpha.2.2` (current release) |
+| `0.2.3-alpha.3` | `0.2.3-alpha.3.1` (current release) |
+| `0.2.3-alpha.2` | `0.2.3-alpha.2.2` (line frozen here) |
 | `0.2.2-rc.3` | `0.2.2-rc.3.1` (line frozen here) |
 | `0.2.2-rc.1` | `0.2.2-rc.1.8` (line frozen here) |
 | `0.2.1-rc.5` | `0.2.1-rc.5.8` (line frozen here) |
@@ -375,7 +376,7 @@ These limits define when this assistant needs special operational care. They are
 
 This Dev Note is working context for maintainers. Shipped behavior and limits live in the sections above and in the package code; historical verification counts belong to their dated evidence records rather than this living document.
 
-- **Host verification** — this release supports 0.2.3-alpha.2 only. Regression runs select that runtime with `DSH_BIN`; scoped-tool tests cover the built-in Agent Teams composition and use `PA24_E2E_EXTRA_PLUGINS` only for additional fixtures. Older hosts retain their separately published plugin versions.
+- **Host verification** — this release supports 0.2.3-alpha.3 only. Regression runs select that runtime with `DSH_BIN`; scoped-tool tests cover the built-in Agent Teams composition and use `PA24_E2E_EXTRA_PLUGINS` only for additional fixtures. Older hosts retain their separately published plugin versions.
 - **Preset patch is generated** — `cordis.patch.yml` is produced by `scripts/sync-preset.mjs` from the `@deepseek-ai/dsh-web-app` standard preset pinned as a devDependency; never edit it by hand. On a new dsh baseline, bump the pin and run `npm run preset:sync`; `npm run preset:check` and unit tests fail when the checked-in copy drifts.
 - **Local harness adjacency** — dev type-checking links vendored peers from an adjacent `deepseek-harness` checkout through `scripts/link-peer.mjs`; registry installs never depend on that checkout.
 - **Lockfile** — `package-lock.json` is generated by `npm --prefix packages/24pa install`. That command records the peers a clean clone needs to build and run unit tests without the adjacent checkout; keep the lock generated the same way, because an install that skips peers leaves a different file behind.
