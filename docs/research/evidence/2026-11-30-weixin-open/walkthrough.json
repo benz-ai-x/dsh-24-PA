@@ -18,7 +18,7 @@
     },
     "boundary": "真实 dsh + SQLite；演示模式、没有任何渠道；模型为本地桩，无真实账号调用；没有设置 PA24_TRANSPORT=fake"
   },
-  "head": "0f228df",
+  "head": "2c494c5",
   "chrome": "Chrome/158.0.8127.37 headless",
   "lang": "zh-CN",
   "report": [
