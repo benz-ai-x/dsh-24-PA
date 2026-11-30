@@ -52,9 +52,10 @@ export class WeixinAccess {
     return row;
   }
   /** Captures only the fixed identity, never credentials or a reply token. WeChat has been a plan's target since the
-   * owner ruled the real-platform experiment established (#281, 2026-11-29); what is still required, here and again
-   * before every send, is a connected entry with a reply context. A result WeChat then does not take is redirected
-   * to Feishu (#315), so no plan cycle is refused. */
+   * owner ruled the real-platform experiment established (#281, 2026-11-29). What this asks for is an entry that is
+   * polling and a reply context from the owner's session; that the identity is still the one the plan saved is
+   * compared where the plan is enabled and before every send. No plan cycle is refused here: a result WeChat
+   * definitely did not take is redirected to Feishu (#315), and an unknown one is left for the owner to verify. */
   async notificationTarget(): Promise<TaskPlanDestination> {
     const ctx = this.context(), row = await ctx.repo.active(ctx.workspaceId);
     if (!row || !row.enabled || !row.session_ready || this.quiescing || !this.current(ctx) || this.phase !== 'polling') throw new Error('微信未连接到可用的本人绑定，请先在电脑端核对接入。');

@@ -427,11 +427,11 @@ export class PaRuntime {
   }
   private readonly taskPlanAccess = new TaskPlanAccess({ sources: this.sourceRegistry,
     owner: async channel => {
-    if (this.config?.mode !== 'feishu') throw new Error('体验模式不能把飞书、企微或微信的主人设为投递身份。');
-    if (channel === 'weixin') return this.weixin.notificationTarget();
-    const identity = await this.sourceAccess.identity(channel);
-    return { channel, target: identity.ownerId, identityKey: hash(JSON.stringify(identity)), connectionHash: this.sourceConnectionHash(channel) };
-  } });
+      if (this.config?.mode !== 'feishu') throw new Error('体验模式不能把飞书、企微或微信的主人设为投递身份。');
+      if (channel === 'weixin') return this.weixin.notificationTarget();
+      const identity = await this.sourceAccess.identity(channel);
+      return { channel, target: identity.ownerId, identityKey: hash(JSON.stringify(identity)), connectionHash: this.sourceConnectionHash(channel) };
+    } });
   private readonly sourceCalendarReader = new SourceCalendarReader({
     timeZone: () => this.config!.timeZone,
     lark: args => runLarkCli(this.larkOptions, args),
@@ -2296,7 +2296,7 @@ export class PaRuntime {
     }
     if (['/24pa', '/帮助'].includes(payload.text.trim())) {
       await this.weixin.enqueue(`weixin-help:${row.event_id}`, weixinIdentity(binding), { inboxEventId: row.event_id },
-        '24私助已收到你的消息。你可以用文字交办日程、待办、备忘，查看进度，按事项编号补充、停止或继续，也可以管理晨报、复盘等常用计划。配置、资料审核和投递核对请到电脑端。周期结果的微信通知尚未开放。');
+        '24私助已收到你的消息。你可以用文字交办日程、待办、备忘，查看进度，按事项编号补充、停止或继续，也可以管理晨报、复盘等常用计划。配置、资料审核和投递核对请到电脑端。计划结果可以发到微信：在电脑端为选定计划选择「微信本人（文本）」，只发文本。');
       await this.repos!.inbox.mark(row.event_id, { status: 'delivered' }); return;
     }
     await this.weixin.sessions.ensure(binding, { id: this.workspace!.id, path: this.workspace!.statePath }, false);
