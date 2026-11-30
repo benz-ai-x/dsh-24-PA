@@ -18,7 +18,7 @@ afterAll(async () => {
   if (root) await rm(root, { recursive: true, force: true });
 });
 
-upgradeIt('rc.3 正式数据在 alpha.2 恢复原交办、原运行和投递目标', async () => {
+upgradeIt('rc.3 正式数据在 alpha.3 恢复原交办、原运行和投递目标', async () => {
   root = await mkdtemp(join(tmpdir(), 'pa24-host-upgrade-'));
   const workspace = join(root, 'workspace');
   await mkdir(workspace);
@@ -52,7 +52,7 @@ upgradeIt('rc.3 正式数据在 alpha.2 恢复原交办、原运行和投递目�
   expect(restored.parent_session_id).toBe(parent);
   await host.api('action', { type: 'work.change', workspaceBinding: binding, workId: work.id,
     expectedRevision: restored.revision, requestId: randomUUID(), op: 'supplement', instruction: '主题确认：跨版本恢复', confirm: true });
-  const completed = await host.waitUntil(value => value.work.some(item => item.id === work.id && item.status === 'completed'), { label: 'alpha.2 跨版本完成' });
+  const completed = await host.waitUntil(value => value.work.some(item => item.id === work.id && item.status === 'completed'), { label: 'alpha.3 跨版本完成' });
   expect(completed.work.find(item => item.id === work.id).active_worker_run_id).toBe(firstRun);
   const detail = await host.api('worker.run', { runId: firstRun, workspaceBinding: binding });
   expect(detail.run.result).toContain('UPGRADE_RESULT');

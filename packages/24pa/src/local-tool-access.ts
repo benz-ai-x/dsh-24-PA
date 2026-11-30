@@ -1,5 +1,5 @@
 import { DELEGATION_TOOL_PROVIDER, EXTRA_MCP_SERVERS, MCP_LOADER_TOOL, mcpToolPrefixOf, mcpToolWildcardOf, type ExtraMcpServer } from './config.js';
-import type { DshContext, McpServerState } from './host.js';
+import type { DshAgent, DshContext, McpServerState } from './host.js';
 
 // The local session carries the full standard-mode tool base beside the pa24
 // tools (user-confirmed 2026-10-07). Terminal, generic delegation (subagent/
@@ -84,10 +84,19 @@ export function qwennoteChannelState(signals: QwennoteChannelSignals): { state: 
   };
 }
 
-/** Host-plane tool names; any probe failure degrades to an empty view. */
+/** Host-plane tool names; any probe failure degrades to an empty view. dsh 0.2.3-alpha.3 lists them through the selected root registry (getAll()); schemas() is gone. */
 export function hostGlobalToolNames(ctx: DshContext): string[] {
   try {
-    return (ctx.tools.schemas?.() ?? []).map(schema => schema.name);
+    return (ctx.tools.getAll?.() ?? []).map(tool => tool.name);
+  } catch {
+    return [];
+  }
+}
+
+/** The tool names one Agent's session sees, after its restrictions; an Agent without a context, a selected root, or on a probe failure sees none. */
+export function agentToolNames(agent: DshAgent): string[] {
+  try {
+    return agent.ctx?.tools.getAll?.(agent).map(tool => tool.name) ?? [];
   } catch {
     return [];
   }

@@ -1,0 +1,29 @@
+tests/e2e/weixin.e2e.mjs, the one failing file of the full regression of b73331c (2026-12-01), re-run alone twice right after it
+package under test: the candidate tarball; host: official dsh 0.2.3-alpha.3 CLI
+
+== in the full run (the restore drill's receipt did not come back within the case's 40 s wait; the backup itself had succeeded) ==
+ FAIL  tests/e2e/weixin.e2e.mjs > WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔离恢复
+Error: 联合备份工具回执超时：{"action":"backup_verify","backups":[{"operation":"create","status":"succeeded","startedAt":"2026-11-30T19:46:17.801Z","finishedAt":"2026-11-30T19:46:17.865Z","error":null}],"model":
+ ❯ maintenance tests/e2e/weixin.e2e.mjs:397:11
+    395|       delay(2000).then(() => '备份记录读取超时'),
+    396|     ]).catch(error => ({ error: error.message }));
+    397|     throw new Error('联合备份工具回执超时：' + redactString(JSON.strin…
+       |           ^
+    398|       model: llm.log.slice(start).map(row => ({ tools: row.tools, tool…
+    399|   };
+ ❯ tests/e2e/weixin.e2e.mjs:403:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+❯ tests/e2e/weixin.e2e.mjs (14 tests | 1 failed) 94145ms
+× WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔离恢复 42963ms
+
+== re-run 1 ==
+Test Files  1 passed (1)
+Tests  14 passed (14)
+Start at  04:16:47
+Duration  53.66s (transform 71ms, setup 14ms, collect 108ms, tests 53.40s, environment 0ms, prepare 34ms)
+== re-run 2 ==
+Test Files  1 passed (1)
+Tests  14 passed (14)
+Start at  04:17:41
+Duration  53.05s (transform 62ms, setup 13ms, collect 103ms, tests 52.81s, environment 0ms, prepare 30ms)

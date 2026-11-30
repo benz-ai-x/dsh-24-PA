@@ -2,7 +2,7 @@ import { canFinishDispatchedStep } from './run-control.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
 import { consumedTurn } from './host-turn.js';
-import { ROLE_TOOLS } from './local-tool-access.js';
+import { ROLE_TOOLS, agentToolNames } from './local-tool-access.js';
 import { directChild } from './subagent-access.js';
 import type { BusinessToolPolicy } from './business-tool-scope.js';
 import { TaskPlanAccess, taskPlanFingerprint, planAuthorizationScope } from './task-plan-access.js';
@@ -749,7 +749,7 @@ export class PaRuntime {
             const sessionId = await this.openLocalSession();
             const resolved = await this.ctx.sessionController.resolveAgent(sessionId);
             if ('error' in resolved) throw resolved.error;
-            const tools = resolved.agent.ctx?.tools.schemas?.(resolved.agent).map(tool => tool.name) ?? [];
+            const tools = agentToolNames(resolved.agent);
             assertToolDeclaration(def.metadata, tools, def.name);
           }
         } catch (error) { problems.push((error as Error).message); }
@@ -788,7 +788,7 @@ export class PaRuntime {
         if (mode === 'business') return ['pa24_work', 'pa24_memory', 'pa24_run'];
         const resolved = await ctx.sessionController.resolveAgent(await this.openLocalSession());
         if ('error' in resolved) throw resolved.error;
-        return resolved.agent.ctx?.tools.schemas?.(resolved.agent).map(tool => tool.name) ?? [];
+        return agentToolNames(resolved.agent);
       },
       permissionHash: authorization => this.skillPermissionHash(authorization),
       authorizePlan: (configuration, skill, previous) => this.taskPlanAccess.authorize(configuration, skill, previous),

@@ -1,0 +1,6 @@
+tests/unit/run-control.test.mjs after its test title was renamed in f783b44 (the term 交回 became 放回; no code change), run alone on the candidate tarball
+✓ tests/unit/run-control.test.mjs (104 tests) 3794ms
+Test Files  1 passed (1)
+Tests  104 passed (104)
+Start at  04:43:18
+Duration  4.22s (transform 136ms, setup 13ms, collect 269ms, tests 3.79s, environment 0ms, prepare 31ms)

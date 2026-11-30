@@ -1,0 +1,14 @@
+Local session tool list, first model request of one 24私助 local session (demo workspace, SQLite, local model stub)
+A: dsh 0.2.3-alpha.2 + 0.2.3-alpha.2.2 (published tarball)   B: dsh 0.2.3-alpha.3 + 0.2.3-alpha.3.1 (candidate)
+{
+ "before": 34,
+ "after": 34,
+ "same": true,
+ "onlyBefore": [],
+ "onlyAfter": [],
+ "hosts": [
+  "24私助 Host 运行中（Node v24.22.3，dsh 0.2.3-alpha.2，24私助插件 0.2.3-alpha.2.2，飞书 SDK 1.74.0，官方连接器 未安装）",
+  "24私助 Host 运行中（Node v24.22.3，dsh 0.2.3-alpha.3，24私助插件 0.2.3-alpha.3.1，飞书 SDK 1.74.0，官方连接器 未安装）"
+ ]
+}
+Same 34 names in both; the list has no apply_patch, no document_*/office_* and no cordis_inspect.

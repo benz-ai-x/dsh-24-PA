@@ -56,7 +56,9 @@ describe('微信会话的实际宿主 scoped tools 边界', () => {
     f.ctx.on('tools/pre-execute', async () => ({ kind: 'allow' }));
     const nested = await new ToolExecutionPipeline(f.ctx).prepare({ agent: f.root, callId: 'nested', name: 'unexpected_scoped_tool',
       arguments: {}, parent: Symbol('program-subcall'), signal: new AbortController().signal });
-    expect(nested.kind).toBe('post-result'); expect(nested.result.isError).toBe(true);
+    // dsh 0.2.3-alpha.3: a call to a tool the root does not offer settles as a final error result before
+    // pre-execute, approval and guards run (earlier hosts returned it as a pre-dispatch interception).
+    expect(nested.kind).toBe('final-result'); expect(nested.result.isError).toBe(true);
     expect(f.writes).toBe(0);
     expect((await f.execute(f.root, 'pa24_jobs', { action: 'list' })).isError).not.toBe(true);
   });

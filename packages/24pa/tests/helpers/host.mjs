@@ -51,16 +51,23 @@ export async function bootHost({ env: extraEnv = {}, root: reuseRoot, bin: reque
     ...extraEnv,
   };
   const profileInitialized = existsSync(join(root, 'home/profiles/pa24-test/package.json'));
+  // The install uses whatever registry the machine's npm configuration names. PA24_E2E_REGISTRY points it at
+  // another one, the way the README's install command does; a mirror that fails to serve an optional binary
+  // otherwise stalls every boot on pnpm's retries (seen with sharp's platform packages on 2026-12-01).
+  // PA24_E2E_STORE_DIR lets boots share one pnpm store instead of a fresh one per root, so a slow registry is
+  // paid once; the store is content-addressed, so sharing it changes what gets installed nowhere.
+  const registry = process.env.PA24_E2E_REGISTRY ? [`--registry=${process.env.PA24_E2E_REGISTRY}`] : [];
+  const storeArgs = ['--store-dir', process.env.PA24_E2E_STORE_DIR ?? join(root, 'store')];
   if (!profileInitialized) {
     runSync(bin, ['--profile', 'pa24-test', '--from-default-profile', 'web', '--dump-config'], env, 'profile init');
   }
-  runSync(bin, ['plugin', '--profile', 'pa24-test', 'add', packageSpec, '--ignore-scripts', '--store-dir', join(root, 'store')], env, 'plugin add');
+  runSync(bin, ['plugin', '--profile', 'pa24-test', 'add', packageSpec, '--ignore-scripts', ...storeArgs, ...registry], env, 'plugin add');
   // Optional companion plugins for runtime-variant runs: on dsh 0.2.0-rc.2 the
   // web host ships no schedule service, so digest e2e needs the experimental
   // schedule bundle (0.2.1-alpha.1 carries the service in the web patch). An
   // entry may carry its own pnpm flags after the package spec.
   for (const extra of extraPlugins ?? (process.env.PA24_E2E_EXTRA_PLUGINS ?? '').split(',').filter(Boolean)) {
-    runSync(bin, ['plugin', '--profile', 'pa24-test', 'add', ...extra.split(' ').filter(Boolean), '--ignore-scripts', '--store-dir', join(root, 'store')], env, `extra plugin add (${extra})`);
+    runSync(bin, ['plugin', '--profile', 'pa24-test', 'add', ...extra.split(' ').filter(Boolean), '--ignore-scripts', ...storeArgs, ...registry], env, `extra plugin add (${extra})`);
   }
   // Entries of the profile's own patch layer, written once below so that no
   // entry overwrites another.

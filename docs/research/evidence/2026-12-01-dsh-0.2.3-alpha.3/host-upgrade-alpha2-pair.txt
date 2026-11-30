@@ -1,0 +1,9 @@
+tests/e2e/host-upgrade.e2e.mjs on the official dsh 0.2.3-alpha.3 CLI with the pair 8010 is on before this upgrade: the data are produced by the alpha.2 host (dsh 0.2.3-alpha.2) with the published 0.2.3-alpha.2.2, then recovered in the same directory by alpha.3 with the candidate tarball (f783b44).
+package under test: 2d6315405b72d56734892eb7f5909c0eed5817fb3b405d425f3b0206ff3b8287
+✓ tests/e2e/host-upgrade.e2e.mjs (1 test) 8849ms
+Test Files  1 passed (1)
+Tests  1 passed (1)
+Start at  04:43:23
+Duration  9.06s (transform 48ms, setup 13ms, collect 61ms, tests 8.85s, environment 0ms, prepare 31ms)
+
+(the same file also passed on the candidates 1c0abcc at 04:31:37 and d2e8df0f… at 02:34:06, before the run-stop fix; the latter is kept in single-file-reruns.txt section 5)

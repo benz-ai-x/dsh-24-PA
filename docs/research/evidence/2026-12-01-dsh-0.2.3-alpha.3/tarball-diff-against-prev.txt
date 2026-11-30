@@ -1,0 +1,13 @@
+files that differ between the 0.2.3-alpha.2.2 and the 0.2.3-alpha.3.1 packages (12); every other file is byte-identical
+changed: package/README.md
+changed: package/README.zh.md
+changed: package/cordis.patch.yml
+changed: package/lib/business-tool-scope.js
+changed: package/lib/host-turn.js
+changed: package/lib/host.js
+changed: package/lib/local-tool-access.js
+changed: package/lib/runtime.js
+changed: package/lib/skill-run-host.js
+changed: package/lib/skill-run-native.js
+changed: package/package.json
+changed: package/weixin-setup.md

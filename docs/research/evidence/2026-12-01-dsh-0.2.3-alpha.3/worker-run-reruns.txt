@@ -1,0 +1,25 @@
+tests/unit/worker-run.test.mjs, the one failing file of the full regression of e47f3ab (2026-12-01), re-run alone three times right after it
+package under test: the candidate tarball; host: official dsh 0.2.3-alpha.3 CLI
+
+== in the full run ==
+❯ tests/unit/worker-run.test.mjs (38 tests | 1 failed) 4463ms
+× ordinary worker run journal / sqlite > 最终通知更新原调用；明确未执行的取消不冒充未知 23ms
+❯ tests/unit/worker-run.test.mjs:242:74
+    240|     await hook.result({ ...call, callId: 'before-dispatch' }, { isErro…
+    241|     detail = await repos.workerRuns.detail(item.active_worker_run_id);
+    242|     expect(detail.calls).toHaveLength(2); expect(detail.calls[1].statu…
+       |                                                                          ^
+    243|   });
+    244|   it('续办后的迟到成功只修复原运行，不在新运行伪造 unknown', async () …
+ Test Files  1 failed | 165 passed (166)
+      Tests  1 failed | 2283 passed | 1 skipped (2285)
+
+== re-run 1 (Start at  03:31:20) ==
+Test Files  1 passed (1)
+Tests  38 passed (38)
+== re-run 2 (Start at  03:31:25) ==
+Test Files  1 passed (1)
+Tests  38 passed (38)
+== re-run 3 (Start at  03:31:30) ==
+Test Files  1 passed (1)
+Tests  38 passed (38)

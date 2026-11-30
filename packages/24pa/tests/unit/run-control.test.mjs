@@ -634,6 +634,30 @@ for (const backend of ['sqlite', 'postgres']) describe(`运行控制持久账本
     expect(await listeners.get('agent/pre-step')({ agent, messages: [original] }, async () => ({ kind: 'enter' }))).toMatchObject({ kind: 'reject' });
     expect(guard({ agent, name: 'example' })).toContain('停止');
   });
+  it('停止只撤出运行自己仍排队的输入与被取消回合放回的宿主上下文；外来输入和之后注入的上下文保留', () => {
+    const original = { id: 'original', content: [{ type: 'text', text: '原任务' }], source: { kind: 'user', rpcId: run.request_id } };
+    const wake = { id: 'wake', role: 'user', content: [{ type: 'text', text: '[24PA recover input: original]' }], source: { kind: 'user', rpcId: `pa24-recovery:${run.id}:original` } };
+    const supplement = { id: 'supplement', content: [{ type: 'text', text: '主人补充' }], source: { kind: 'user', rpcId: 'resume-request' } };
+    const foreign = { id: 'foreign', content: [{ type: 'text', text: '无关输入' }], source: { kind: 'user', rpcId: 'not-owned' } };
+    const instructions = { id: 'instructions', content: [{ type: 'text', text: '<system-reminder>' }], source: { kind: 'agent-instructions', form: 'instructions' } };
+    const later = { id: 'later', content: [{ type: 'text', text: '<system-reminder>' }], source: { kind: 'runtime-context' } };
+    // dsh 0.2.3-alpha.3: the cancelled turn's claimed batch (the wake with the host's instructions) is back in the queue.
+    const end = (turn, kind) => [{ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [wake, instructions] } },
+      { type: 'turn/start', data: { turn } },
+      { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, removedCount: 2, inserted: [] } },
+      { type: 'turn/end', data: { turn, reason: kind === 'aborted' ? { kind, reason: { kind: 'user' } } : { kind } } }];
+    const host = new SkillRunHost({});
+    host.rememberResume(run.id, 'resume-request', supplement.content);
+    const withdraw = reason => {
+      const inbox = { nextTurn: [original, instructions, foreign], nextStep: [wake, supplement, later],
+        remove: id => [inbox.nextTurn, inbox.nextStep].some(queue => { const index = queue.findIndex(message => message.id === id); if (index < 0) return false; queue.splice(index, 1); return true; }) };
+      host.withdrawInputs(run, { session: { ownEvents: () => end(2, reason) }, inbox });
+      return [inbox.nextTurn, inbox.nextStep];
+    };
+    expect(withdraw('aborted')).toEqual([[foreign], [later]]);
+    // A turn that ended on its own handed nothing back: its context stays for the next turn.
+    expect(withdraw('completed')).toEqual([[instructions, foreign], [later]]);
+  });
   it('真实停止校验和人工证据同批成功后结清停止；核对失败不能解锁', async () => {
     await repos.skillRuns.nativeReceipt(run.id, 'job', run.session_id, 'unconfirmed-job', 'start', { id: 'unconfirmed-job' });
     await repos.skillRuns.nativeReceipt(run.id, 'job', run.session_id, 'unconfirmed-job', 'end', { producerReported: false });

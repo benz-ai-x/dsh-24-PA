@@ -11,7 +11,7 @@ function plugin({ role = 'local-robot', businessRole = role, extras = ['mcp__qwe
     get: () => runtime,
     effect: fn => { const cleanup = fn(); if (typeof cleanup === 'function') disposals.push(cleanup); },
     on: (name, fn) => { if (name === 'agent/created') created = fn; },
-    tools: { schemas: () => mounted.map(name => ({ name })), register: () => () => {} },
+    tools: { getAll: () => mounted.map(name => ({ name })), register: () => () => {} },
     // The host's MCP manager, as far as these tests read it: each server's state; absent where `manager` is false.
     ...(manager ? { mcpManager: { list: () => Object.entries(states).map(([name, state]) => ({ name, status: { state } })) } } : {}),
     systemPrompt: { section: () => () => {} },
