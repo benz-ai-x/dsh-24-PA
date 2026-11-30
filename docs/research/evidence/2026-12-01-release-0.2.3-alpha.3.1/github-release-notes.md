@@ -9,7 +9,7 @@
 
 安装：`dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.1 --registry=https://registry.npmjs.org`
 
-**从 `0.2.3-alpha.2.x` 升级**：先把宿主升到 `0.2.3-alpha.3`，官方飞书、企业微信连接器与 mcp-client、两个 subagent、研图等配套插件一并升到 `0.2.3-alpha.3`，再装本版。会话不迁移（新宿主的会话持久化默认仍是 JSONL）。验证记录与未验证事项见[适配核验记录](https://github.com/benz-ai-x/dsh-24-PA/blob/v0.2.3-alpha.3.1/docs/research/dsh-0.2.3-alpha.3-适配核验.md)。
+**从 `0.2.3-alpha.2.x` 升级**：先把宿主升到 `0.2.3-alpha.3`，官方飞书、企业微信连接器与 mcp-client、两个 subagent、研图等配套插件一并升到 `0.2.3-alpha.3`，再装本版。会话不迁移（新宿主的会话持久化默认仍是 JSONL；`session-persistence-sqlite` 要显式选择，选了之后不可逆）。宿主升到 `0.2.3-alpha.3` 后装不回 `0.2.3-alpha.2.2`，要退就得连同宿主一起退到旧的宿主目录与旧的启动脚本，回退没有做过用例。验证记录与未验证事项见[适配核验记录](https://github.com/benz-ai-x/dsh-24-PA/blob/v0.2.3-alpha.3.1/docs/research/dsh-0.2.3-alpha.3-适配核验.md)。
 
 制品：`benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz`（163 个文件）
 
