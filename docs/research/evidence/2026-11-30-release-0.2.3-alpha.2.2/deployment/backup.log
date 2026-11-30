@@ -1,0 +1,13 @@
+2026-11-30 17:16:28 ledger before: integrity=ok schema=34 tables=83 outbox=[{"state":"sent","n":134}]
+2026-11-30 17:16:30 tar exit=0; entries=1047; size=77M
+2026-11-30 17:16:30 sha256 on /DSH: 886379e80eeef146916f2e2113fb254fb323a3675ed26450bd6a1c0bd3e60a55
+2026-11-30 17:16:30 copy on the system disk has the same digest: yes
+2026-11-30 17:16:31 contents: home/(1) home/24pa(28) home/.anonymous-user-id(1) home/attachments(244) home/.config(9) home/.credentials.yaml(1) home/.lark-cli(18) home/llm-deepseek(2) home/.mcp-auth(7) home/profiles(295) home/sessions(76) home/skills(240) home/storages(34) start.sh/(1) workspace/(1) workspace/.24pa(10) workspace/AGENTS.md(1) workspace/AGENTS.md.bak-f18(1) workspace/AGENTS.md.bak-pg(1) workspace/car-report(67) workspace/data(5) workspace/.dsh(3) workspace/feishu-auth-qr.png(1) 
+2026-11-30 17:16:31 ledger file inside the backup: 1
+8:const cliRequire = createRequire(`${base}/deployments/dsh-0.2.2-rc.3/node_modules/@deepseek-ai/dsh/package.json`);
+34:const root = `/DSH/24-PA/backups/pre-0.2.3-alpha.2.2-20261130/product-backup`;
+46:const target = `/root/pa24-upgrade-20261130/restore-drill-${Date.now()}`;
+2026-11-30 17:16:31 product backup: native readers preflight exit=0 {"preflight":"passed","nativeReaders":true}
+2026-11-30 17:16:33 product joint backup + restore drill exit=2
+{"backupDir":"/DSH/24-PA/backups/pre-0.2.3-alpha.2.2-20261130/product-backup/pa24-backup-2026-11-30T09-16-32-118Z-b7537f90","restoreDir":"/root/pa24-upgrade-20261130/restore-drill-1796030192415","complete":false,"productionReady":false,"steps":[{"id":"files","status":"passed"},{"id":"isolation","status":"passed"},{"id":"ledger","status":"passed"},{"id":"materials","status":"passed"},{"id":"skills","status":"passed"},{"id":"sessions","status":"failed","evidence":{"checked":24,"required":62,"formats":[4],"attachments":0,"failures":["会话 pa24-weixin-b7ae45f7…：必要会话缺失","会话 pa24-work-digest-3be7d6e2…：必要会话缺失","会话 pa24-work-reminders-fd19c8d9…：必要会话缺失","会话 pa24-work-digest-0e1ba6fc…：必要会话缺失","会话 pa24-work-reminders-4b330ec7…：必要会话缺失","会话 pa24-work-digest-deb6a39b…：必要会话缺失","会话 pa24-work-digest-ab08e787…：必要会话缺失","会话 pa24-work-digest-a21bbee4…：必要会话缺失","会话 pa24-work-digest-bf6f5012…：必要会话缺失","会话 pa24-work-digest-6e89c148…：必要会话缺失","会话 pa24-work-digest-d2541e6b…：必要会话缺失","会话 session-6264a134…：必要会话缺失","会话 pa24-skill-04dbc51c…：必要会话缺失","会话 pa24-skill-4b7f9403…：必要会话缺失","会话 pa24-skill-2f9c5093…：必要会话缺失","会话 pa24-skill-098498cf-fa
+2026-11-30 17:16:33 end; pa24: inactive

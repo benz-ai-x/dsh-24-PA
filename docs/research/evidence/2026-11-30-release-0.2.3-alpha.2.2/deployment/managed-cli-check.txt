@@ -1,0 +1,12 @@
+run on the 8010 server at 2026-11-30 17:28:10 CST; the two CLIs the official connectors put into the production profile
+== /DSH/24-PA/home/profiles/web/node_modules/@larksuite/cli/bin/lark-cli ==
+ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go BuildID=t3pE7abNvUisv4osyZUp/E
+lark-cli version 1.0.97
+exit=0
+== /DSH/24-PA/home/profiles/web/node_modules/@wecom/cli-linux-arm64/bin/wecom-cli ==
+ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, stripped
+wecom-cli 1.3.4 (wecom 2026-09-23T11:47:37Z f9b2815)
+exit=0
+== the self-managed copies that were in use before the upgrade ==
+lark-cli version 1.0.97
+wecom-cli 1.3.4 (wecom 2026-09-23T11:47:37Z f9b2815)

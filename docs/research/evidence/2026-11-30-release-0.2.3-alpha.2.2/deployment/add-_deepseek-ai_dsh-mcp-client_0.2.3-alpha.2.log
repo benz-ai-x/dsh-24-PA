@@ -1,0 +1,23 @@
+✓ Lockfile passes supply-chain policies (verified 1s ago)
+Packages: +10 -47
+++++++++++-----------------------------------------------
+Progress: resolved 233, reused 234, downloaded 1, added 10, done
+[WARN] Issues with peer dependencies found. Run "pnpm peers check" to list them.
+
+dependencies:
+- @deepseek-ai/dsh-mcp-client 0.2.2-rc.3
++ @deepseek-ai/dsh-mcp-client 0.2.3-alpha.2
+
+Done in 1.8s using pnpm v12.10.1
+
+dsh: warning: Plugin @benz-ai-x/dsh-24pa@0.2.2-rc.3.1 is incompatible with dsh 0.2.3-alpha.2: requirements {"engines.dsh":"0.2.2-rc.3"}. Running it may cause crashes or data loss. Update the plugin or install a plugin version compatible with this dsh runtime. To accept this risk explicitly, grant the exact-version exemption for @benz-ai-x/dsh-24pa@0.2.2-rc.3.1 on dsh 0.2.3-alpha.2 with `dsh plugin allow-version` or the plugin manager, then retry the installation or restart dsh. Exact-version exemption: not active.
+Plugin @benz-ai-x/dsh-24pa@0.2.2-rc.3.1 is incompatible with dsh 0.2.3-alpha.2: requirements {"engines.dsh":"0.2.2-rc.3"}. Running it may cause crashes or data loss. Update the plugin or install a plugin version compatible with this dsh runtime. To accept this risk explicitly, grant the exact-version exemption for @benz-ai-x/dsh-24pa@0.2.2-rc.3.1 on dsh 0.2.3-alpha.2 with `dsh plugin allow-version` or the plugin manager, then retry the installation or restart dsh. Exact-version exemption: not active.
+dsh: it stays installed but profile startup denies it until you grant an exemption for those exact versions.
+
+dsh: warning: Plugin @deepseek-ai/dsh-subagent-claude-code@0.2.2-rc.3 is incompatible with dsh 0.2.3-alpha.2: requirements {"@deepseek-ai/dsh-llm":"0.2.2-rc.3","@deepseek-ai/dsh-session":"0.2.2-rc.3","@deepseek-ai/dsh-subagent":"0.2.2-rc.3","@deepseek-ai/dsh-subprocess":"0.2.2-rc.3","@deepseek-ai/dsh-timeout":"0.2.2-rc.3"}. Running it may cause crashes or data loss. Update the plugin or install a plugin version compatible with this dsh runtime. To accept this risk explicitly, grant the exact-version exemption for @deepseek-ai/dsh-subagent-claude-code@0.2.2-rc.3 on dsh 0.2.3-alpha.2 with `dsh plugin allow-version` or the plugin manager, then retry the installation or restart dsh. Exact-version exemption: not active.
+Plugin @deepseek-ai/dsh-subagent-claude-code@0.2.2-rc.3 is incompatible with dsh 0.2.3-alpha.2: requirements {"@deepseek-ai/dsh-llm":"0.2.2-rc.3","@deepseek-ai/dsh-session":"0.2.2-rc.3","@deepseek-ai/dsh-subagent":"0.2.2-rc.3","@deepseek-ai/dsh-subprocess":"0.2.2-rc.3","@deepseek-ai/dsh-timeout":"0.2.2-rc.3"}. Running it may cause crashes or data loss. Update the plugin or install a plugin version compatible with this dsh runtime. To accept this risk explicitly, grant the exact-version exemption for @deepseek-ai/dsh-subagent-claude-code@0.2.2-rc.3 on dsh 0.2.3-alpha.2 with `dsh plugin allow-version` or the plugin manager, then retry the installation or restart dsh. Exact-version exemption: not active.
+dsh: it stays installed but profile startup denies it until you grant an exemption for those exact versions.
+
+dsh: warning: Plugin @deepseek-ai/dsh-subagent-codex@0.2.2-rc.3 is incompatible with dsh 0.2.3-alpha.2: requirements {"@deepseek-ai/dsh-llm":"0.2.2-rc.3","@deepseek-ai/dsh-session":"0.2.2-rc.3","@deepseek-ai/dsh-subagent":"0.2.2-rc.3","@deepseek-ai/dsh-subprocess":"0.2.2-rc.3","@deepseek-ai/dsh-timeout":"0.2.2-rc.3"}. Running it may cause crashes or data loss. Update the plugin or install a plugin version compatible with this dsh runtime. To accept this risk explicitly, grant the exact-version exemption for @deepseek-ai/dsh-subagent-codex@0.2.2-rc.3 on dsh 0.2.3-alpha.2 with `dsh plugin allow-version` or the plugin manager, then retry the installation or restart dsh. Exact-version exemption: not active.
+Plugin @deepseek-ai/dsh-subagent-codex@0.2.2-rc.3 is incompatible with dsh 0.2.3-alpha.2: requirements {"@deepseek-ai/dsh-llm":"0.2.2-rc.3","@deepseek-ai/dsh-session":"0.2.2-rc.3","@deepseek-ai/dsh-subagent":"0.2.2-rc.3","@deepseek-ai/dsh-subprocess":"0.2.2-rc.3","@deepseek-ai/dsh-timeout":"0.2.2-rc.3"}. Running it may cause crashes or data loss. Update the plugin or install a plugin version compatible with this dsh runtime. To accept this risk explicitly, grant the exact-version exemption for @deepseek-ai/dsh-subagent-codex@0.2.2-rc.3 on dsh 0.2.3-alpha.2 with `dsh plugin allow-version` or the plugin manager, then retry the installation or restart dsh. Exact-version exemption: not active.
+dsh: it stays installed but profile startup denies it until you grant an exemption for those exact versions.
