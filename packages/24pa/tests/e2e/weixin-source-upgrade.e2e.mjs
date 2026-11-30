@@ -27,7 +27,7 @@ it.skipIf(!process.env.PA24_E2E_UPGRADE_FROM)('WX-13/21 真实旧版本升级保
   const statePath = join(root, 'lark.json'), bin = join(root, 'lark-cli'), scriptPath = join(root, 'model.json');
   await writeFile(statePath, JSON.stringify({ ownerOpenId: owner, appId: 'cli_test_app' }));
   await writeFile(bin, '#!/usr/bin/env node\nawait import(' + JSON.stringify(resolve('tests/helpers/stub-lark-cli.mjs')) + ');\n'); await chmod(bin, 0o755);
-  const day = new Date().toISOString().slice(0, 10);
+  const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
   await writeFile(statePath + '.events.jsonl', JSON.stringify({ event_id: 'old-event', calendar_id: 'calendar', summary: originalText,
     start: day + 'T09:00:00+08:00', end: day + 'T09:30:00+08:00' }) + '\n');
   await writeFile(scriptPath, JSON.stringify({ text: '已收到。' }));
@@ -36,7 +36,9 @@ it.skipIf(!process.env.PA24_E2E_UPGRADE_FROM)('WX-13/21 真实旧版本升级保
     PA24_LARK_STUB_STATE: statePath, PATH: `${root}:${process.env.PATH}`, DEEPSEEK_API_KEY: 'test-key', DEEPSEEK_BASE_URL: llm.url,
     PA24_TEST_WEIXIN_URL: wx.url, NODE_OPTIONS: `--import=${resolve('tests/helpers/weixin-fetch-boundary.mjs')}`,
     ...(cluster ? { PA24_PG_DSN: cluster.dsn } : {}) };
-  host = await bootHost({ env, packageSpec: process.env.PA24_E2E_UPGRADE_FROM });
+  // A previous package pinned to an older host baseline does not load on the current host (its engines.dsh is
+  // exact), so PA24_E2E_UPGRADE_DSH_BIN may name the host the old package ran on; the second boot is always the current host.
+  host = await bootHost({ env, bin: process.env.PA24_E2E_UPGRADE_DSH_BIN || undefined, packageSpec: process.env.PA24_E2E_UPGRADE_FROM });
   let binding = (await host.waitUntil(s => !!s.workspaceBinding && s.transport?.connected)).workspaceBinding;
   const action = (type, input) => host.api('action', { type, requestId: randomUUID(), workspaceBinding: binding, ...input });
   const state = () => host.api('weixin', { workspaceBinding: binding });

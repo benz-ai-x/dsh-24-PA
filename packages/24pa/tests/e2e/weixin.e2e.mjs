@@ -187,7 +187,7 @@ it.each(['template', 'business'])('WX-13 历史计划结果按原读取来源授
   const larkStatePath = join(root, 'lark.json'), originalLarkState = JSON.parse(await readFile(larkStatePath, 'utf8'));
   const setRole = async role => writeFile(larkStatePath, JSON.stringify({ ...JSON.parse(await readFile(larkStatePath, 'utf8')), calendarRole: role }));
   const originalEvents = await readFile(eventsPath, 'utf8').catch(() => '');
-  const day = new Date().toISOString().slice(0, 10);
+  const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
   await writeFile(eventsPath, originalEvents + JSON.stringify({ event_id: 'wx-proof-event', calendar_id: 'wx-proof-a', summary: sensitive,
     start: day + 'T09:00:00+08:00', end: day + 'T09:30:00+08:00' }) + '\n');
   try {
@@ -239,7 +239,7 @@ it.each(['template', 'business'])('WX-13 历史计划结果按原读取来源授
 it.skipIf(process.env.PA24_E2E_STORAGE === 'postgres')('WX-13 模板计划读过一条没有来源回执的待办时，结果不在微信披露，电脑端正文不变', async () => {
   const prior = (await host.api('snapshot')).workspace.config.sources;
   const calendar = 'wx-legacy-a', sensitive = '无回执待办同批-' + randomUUID(), eventsPath = join(root, 'lark.json.events.jsonl');
-  const originalEvents = await readFile(eventsPath, 'utf8').catch(() => ''), day = new Date().toISOString().slice(0, 10);
+  const originalEvents = await readFile(eventsPath, 'utf8').catch(() => ''), day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
   const legacy = 'legacy-task-' + randomUUID();
   let db;
   await writeFile(eventsPath, originalEvents + JSON.stringify({ event_id: 'wx-legacy-event', calendar_id: calendar, summary: sensitive,

@@ -1,5 +1,5 @@
 // How the vendor CLIs are supplied, end to end (#306): a host of the
-// 0.2.3-alpha.2 line, whose base bundle mounts the CLI account service, in an
+// 0.2.3-alpha.3 line, whose base bundle mounts the CLI account service, in an
 // instance that installs no official connector. Real Loader and Host, SQLite,
 // scripted model. Nothing here comes from the registry, so the file runs with
 // the rest of the suite; the plugin's engines pin it to that host line.
