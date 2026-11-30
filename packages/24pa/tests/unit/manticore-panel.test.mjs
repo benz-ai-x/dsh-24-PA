@@ -56,7 +56,7 @@ beforeEach(async () => {
       else if (['plans.preview', 'plans.run-preview', 'plans.migration-preview', 'plans.settings-preview'].includes(endpoint)) value = { planId: plan.id, revision: plan.revision, timeZone: plan.task_config?.timeZone || 'Asia/Shanghai', fingerprint: 'plan-fingerprint-' + plan.revision, authorization: auth(), nextTimes: plan.nextTimes, message: '已核验当前目标', messageEn: 'Current targets verified'  };
       else if (endpoint === 'runs') {
         const matched = !emptyHistory && (!p.query || '项目晨报'.includes(p.query));
-        const runRows = matched ? Array.from({ length: p.offset ? 11 : 20 }, (_, index) => ({ id: !index && !p.offset ? 'run-a' : 'run-' + (index + p.offset), title: '项目晨报', record_kind: run.run.record_kind || 'skill', skill_id: 'builtin:digest-morning', skill_name: '项目晨报', version_id: index === 1 ? null : 'v1', status: 'completed', delivery_status: index === 1 ? 'failed' : 'partial', summary: '结果摘要', source: 'schedule', created_at: new Date().toISOString() })) : [];
+        const runRows = matched ? Array.from({ length: p.offset ? 11 : 20 }, (_, index) => ({ id: !index && !p.offset ? 'run-a' : 'run-' + (index + p.offset), title: '项目晨报', record_kind: run.run.record_kind || 'skill', skill_id: 'builtin:digest-morning', skill_name: '项目晨报', version_id: index === 1 ? null : 'v1', status: 'completed', delivery_status: index === 1 ? 'failed' : index === 2 ? 'sent' : 'partial', delivery_stand_in_sent: index === 2, summary: '结果摘要', source: 'schedule', created_at: new Date().toISOString() })) : [];
         const workRows = matched ? [{ id: work.id, title: work.title, status: work.status, source: work.origin, progress_detail: work.progress_detail, acceptance_required: work.acceptance_required, acceptance_status: work.acceptance_status, summary: work.result, run_count: 2, created_at: new Date().toISOString() }] : [];
         const eventRows = matched ? [{ id: 'event-a', title: '项目晨报', run_id: 'run-a', plan_id: 'plan-a', work_item_id: 'work-a', record_kind: 'skill', skill_id: 'builtin:digest-morning', status: 'skipped', summary: '同一计划已有运行在执行', source: 'schedule', created_at: new Date().toISOString() }] : [];
         value = { kind: p.kind, rows: p.kind === 'runs' ? runRows : p.kind === 'work' ? workRows : p.kind === 'events' ? eventRows : [], total: matched && p.kind !== 'legacy' ? p.kind === 'runs' ? 31 : 1 : 0, empty: emptyHistory, timeZone: 'Asia/Shanghai' };
@@ -104,6 +104,7 @@ describe('M02 管理界面', () => {
     plan.task_config.delivery.channel = 'weixin';
     await open('定时任务'); await click(button('项目晨报')); await click(button('核验并启用'));
     expect(container.textContent).toContain('微信账号：fixed-wx-bot');
+    expect(container.textContent).toContain('微信明确发不出去时，同一份结果改由飞书送达并在正文开头注明');
     expect(container.textContent).toContain('接收主人：fixed-wx-owner');
     expect(container.textContent).toContain('绑定版本：fixed-wx-generation');
     expect(container.textContent).toContain('发送前仍须核验账号可用性与平台条件');
@@ -326,6 +327,70 @@ describe('M02 管理界面', () => {
     expect(container.textContent).toContain('本人确认收到');
     await click(button('明确补投此结果'));
     expect(requests.filter(row => row.endpoint === 'action').at(-1).payload).toMatchObject({ type: 'plan.delivery', op: 'retry', outboxId: 12 });
+  });
+  it('运行记录列表标出经飞书回退送达的运行', async () => {
+    await open('运行记录');
+    expect(container.textContent.match(/经飞书回退送达/g)).toHaveLength(1);
+    expect(container.querySelector('.pa24-history-status .pa24-meta')?.textContent).toBe('经飞书回退送达');
+  });
+  it('微信未能送达而飞书顶上时，通知与两行分别说明，已回退的原行不能再补投', async () => {
+    Object.assign(run.run, { delivery_status: 'sent' });
+    Object.assign(run.deliveries[0], { deliveryStatus: 'sent', fallback: true, deliveries: [
+      { outbox_id: 12, fingerprint: 'redirected-receipt', component: 'text', changes: [{ record: { actor: 'system', op: 'fallback', reason: '微信未能送达，改由飞书送达。' } }],
+        outbox: { status: 'redirected', channel: 'weixin', target: 'wx-owner', last_error: '微信缺少本人会话的回复上下文', segment_group: 'notice', segment_index: 0 } },
+      { outbox_id: 14, fingerprint: 'stand-in-receipt', component: 'text', fallback_for_outbox_id: 12, outbox: { status: 'sent', channel: 'feishu', target: 'ou_owner', segment_group: 'notice:fallback', segment_index: 0 } },
+    ] });
+    await open('运行记录'); await click(button('查看执行与投递'));
+    await click(button('投递'));
+    const text = container.textContent;
+    // The delivery tab sums the run up the same way as the notice it lists.
+    expect(text).toContain('当前投递状态：已送达（微信未能送达，改由飞书送达）');
+    expect(text).toContain('已送达（微信未能送达，改由飞书送达）');
+    expect(text).toContain('已回退到飞书，不再经微信发送。 微信未能送达，改由飞书送达。');
+    expect(text).toContain('回退到飞书：原微信投递未能送达。');
+    expect(button('明确补投此结果')).toBeUndefined(); expect(button('改由飞书送达')).toBeUndefined();
+    expect(requests.filter(row => row.endpoint === 'action')).toHaveLength(0);
+  });
+  it('微信投递受限时本人可以改由飞书送达，请求只带确认不带核对结论', async () => {
+    Object.assign(run.run, { delivery_status: 'limited' });
+    Object.assign(run.deliveries[0], { deliveryStatus: 'limited', fallback: false, deliveries: [
+      { outbox_id: 12, fingerprint: 'limited-receipt', component: 'text', outbox: { status: 'limited', channel: 'weixin', target: 'wx-owner', message_id: null, acceptance: null } },
+    ] });
+    await open('运行记录'); await click(button('查看执行与投递')); await click(button('投递'));
+    await click(button('改由飞书送达'));
+    expect(requests.filter(row => row.endpoint === 'action').at(-1).payload).toMatchObject({ type: 'plan.delivery', op: 'fallback', outboxId: 12, confirm: true });
+    expect(requests.filter(row => row.endpoint === 'action').at(-1).payload).not.toHaveProperty('outcome');
+    expect(container.textContent).toContain('已改为由飞书投递；是否送达看投递状态，业务不会重跑。');
+    // A Feishu row of the same notice never offers the action.
+    run.deliveries[0].deliveries[0].outbox = { status: 'failed', channel: 'feishu', target: 'ou_owner', message_id: null, acceptance: null };
+    await open('运行记录'); await click(button('查看执行与投递')); await click(button('投递'));
+    expect(button('改由飞书送达')).toBeUndefined();
+  });
+  it('未配置飞书主人而没有自动回退时，原行写明「未自动回退」的原因，仍保留「改由飞书送达」', async () => {
+    Object.assign(run.run, { delivery_status: 'limited' });
+    Object.assign(run.deliveries[0], { deliveryStatus: 'limited', fallback: false, deliveries: [
+      { outbox_id: 12, fingerprint: 'blocked-receipt', component: 'text', changes: [{ record: { actor: 'system', op: 'fallback_blocked', reason: '微信未能送达，且未配置飞书主人，无法回退。' } }],
+        outbox: { status: 'limited', channel: 'weixin', target: 'wx-owner', message_id: null, acceptance: null } },
+    ] });
+    await open('运行记录'); await click(button('查看执行与投递')); await click(button('投递'));
+    expect(container.textContent).toContain('未自动回退：微信未能送达，且未配置飞书主人，无法回退。');
+    // The owner's choice stays available: once a Feishu owner is configured, it goes through from here.
+    expect(button('改由飞书送达')).toBeDefined(); expect(button('明确补投此结果')).toBeDefined();
+    // The owner handled the row since; the record is history, not the current state.
+    run.deliveries[0].deliveries[0].changes.push({ record: { actor: 'owner', op: 'retry' } });
+    await open('运行记录'); await click(button('查看执行与投递')); await click(button('投递'));
+    expect(container.textContent).not.toContain('未自动回退'); expect(button('改由飞书送达')).toBeDefined();
+  });
+  it('受阻记录之后这一段经微信送出，页面不再把旧原因当作现状', async () => {
+    Object.assign(run.run, { delivery_status: 'sent' });
+    Object.assign(run.deliveries[0], { deliveryStatus: 'sent', fallback: false, deliveries: [
+      { outbox_id: 13, fingerprint: 'sent-after-blocked', component: 'text', changes: [{ record: { actor: 'system', op: 'fallback_blocked', reason: '微信未能送达，且未配置飞书主人，无法回退。' } }],
+        outbox: { status: 'sent', channel: 'weixin', target: 'wx-owner', message_id: 'wx-1', acceptance: null, segment_group: 'notice', segment_index: 1 } },
+    ] });
+    await open('运行记录'); await click(button('查看执行与投递')); await click(button('投递'));
+    expect(container.textContent).toContain('wx-1');
+    expect(container.textContent).not.toContain('未自动回退'); expect(container.textContent).not.toContain('未配置飞书主人');
+    expect(button('改由飞书送达')).toBeUndefined(); expect(button('明确补投此结果')).toBeUndefined();
   });
   it('同一筛选手动刷新失败保留旧结果；筛选改变后不冒充新匹配', async () => {
     await open('运行记录'); expect(container.textContent).toContain('匹配记录 31');

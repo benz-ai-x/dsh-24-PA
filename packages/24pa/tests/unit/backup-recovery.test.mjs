@@ -41,6 +41,53 @@ const record = id => ({ id, category: 'fact', topic: id, content: `deleted-secre
 const opts = revision => ({ expectedRevision: revision, actor: 'owner', reason: 'owner requested' });
 
 for (const kind of ['sqlite', 'postgres']) describe(`M09 ${kind} durable records and isolated restore`, () => {
+  it('微信结果回退到飞书的记录完整才通过恢复校验；回退指向不对、起点段号不对或原行已回退却没有回退行时拒绝', async () => {
+    const f = await fixture(kind), request = () => ({ requestId: randomUUID(), requestHash: randomUUID() });
+    const wx = await f.repo.weixin.register(f.context.workspaceId, 'wx-stand-in-bot', 'wx-stand-in-owner');
+    const markdown = '---\nname: wx-stand-in-result\ndescription: isolated backup test\nmetadata:\n  track: agent\n  tools: []\n---\nReturn a result.';
+    let skill = await f.repo.skills.change({ ...request(), op: 'save', displayName: '微信回退恢复校验', version: {
+      package_data: makeSkillPackage([{ path: 'SKILL.md', bytes: Buffer.from(markdown) }]), definition: parseSkillMarkdown(markdown), validation_error: null } });
+    skill = await f.repo.skills.change({ ...request(), op: 'publish', id: skill.id, expectedRevision: skill.revision, versionId: skill.draft_version });
+    const version = await f.repo.skills.version(skill.active_version), draft = taskPlanDraft({ title: '微信回退恢复校验', skillId: `managed:${skill.id}`,
+      timing: { type: 'daily' }, delivery: { channel: 'weixin' } }, 'Asia/Shanghai');
+    const authorization = { checkedAt: new Date().toISOString(), targets: [], skill: { id: draft.configuration.skillId, name: skill.name, versionId: version.id,
+      packageHash: version.package_data.hash, tools: [], contract: null, resources: [] },
+    delivery: { channel: 'weixin', target: wx.owner_id, ...weixinIdentity(wx), identityKey: 'fixture-identity', connectionHash: 'fixture-connection' } };
+    const plan = await f.repo.taskPlans.save({ ...request(), title: draft.title, kind: draft.kind, skill: skill.name, sessionId: 'parent',
+      scheduleSpec: draft.scheduleSpec, configuration: draft.configuration });
+    const run = await f.repo.skillRuns.admit({ request_id: randomUUID(), request_hash: 'new', skill_id: skill.id, version_id: version.id,
+      expectedRevision: skill.revision, source_session_id: 'parent', workspace_path: f.sources.workspace, mode: 'template', trial: false, plan_id: plan.id, triggered_at: new Date(),
+      snapshot: { name: skill.name, definition: version.definition, package: version.package_data, contract: null, parameters: {}, tools: [], permissionHash: 'fixture',
+        plan: { id: plan.id, title: plan.title, generation: 'manual', source: 'manual', triggeredAt: new Date().toISOString(), configuration: draft.configuration, authorization } } });
+    await f.repo.skillRuns.transition(run.id, 'completed', '已保存', '微信未送达而由飞书顶上的结果'); await f.repo.planResults.reconcile();
+    const [notice] = await f.repo.planResults.inspect(run.id), out = notice.deliveries[0].outbox;
+    await f.db.query("update pa24.outbox set status = 'limited' where id = $1", [out.id]);
+    await f.repo.planResults.redirect({ target: 'feishu-owner' });
+    const [stoodIn] = await f.repo.planResults.inspect(run.id), standIn = stoodIn.deliveries.find(row => row.fallback_for_outbox_id).outbox;
+    const good = await f.create(), accepted = await inspectRecovery(f.context, good.backupDir, join(f.root, 'valid-stand-in'), false);
+    expect(accepted.steps.find(step => step.id === 'ledger'), JSON.stringify(accepted)).toMatchObject({ status: 'passed' });
+    // The stand-in names a row that is not its redirected WeChat row.
+    await f.db.query('update pa24.task_plan_delivery set fallback_for_outbox_id = $2 where outbox_id = $1', [standIn.id, standIn.id]);
+    let broken = await f.create(), rejected = await inspectRecovery(f.context, broken.backupDir, join(f.root, 'bad-stand-in-target'), false);
+    expect(rejected.steps.find(step => step.id === 'ledger')).toMatchObject({ status: 'failed' });
+    expect(rejected.steps.find(step => step.id === 'ledger').message).toMatch(/微信结果回退关联不符/);
+    await f.db.query('update pa24.task_plan_delivery set fallback_for_outbox_id = $2 where outbox_id = $1', [standIn.id, out.id]);
+    // A starting segment above the stand-in's own segment would put the note where no row carries it.
+    await f.db.query('update pa24.task_plan_delivery set fallback_first_index = 5 where outbox_id = $1', [standIn.id]);
+    broken = await f.create(); rejected = await inspectRecovery(f.context, broken.backupDir, join(f.root, 'bad-stand-in-first-index'), false);
+    expect(rejected.steps.find(step => step.id === 'ledger').message).toMatch(/微信结果回退关联不符/);
+    // A missing starting segment is not the first segment either.
+    await f.db.query('update pa24.task_plan_delivery set fallback_first_index = null where outbox_id = $1', [standIn.id]);
+    broken = await f.create(); rejected = await inspectRecovery(f.context, broken.backupDir, join(f.root, 'bad-stand-in-no-first-index'), false);
+    expect(rejected.steps.find(step => step.id === 'ledger').message).toMatch(/微信结果回退关联不符/);
+    await f.db.query('update pa24.task_plan_delivery set fallback_first_index = 0 where outbox_id = $1', [standIn.id]);
+    // A redirected WeChat row whose stand-in record is gone would count as delivered without a delivery.
+    await f.db.query('delete from pa24.task_plan_delivery where outbox_id = $1', [standIn.id]);
+    broken = await f.create(); rejected = await inspectRecovery(f.context, broken.backupDir, join(f.root, 'bad-stand-in-missing'), false);
+    expect(rejected.steps.find(step => step.id === 'ledger')).toMatchObject({ status: 'failed' });
+    expect(rejected.steps.find(step => step.id === 'ledger').message).toMatch(/微信结果回退记录缺失/);
+    expect(rejected.complete).toBe(false); expect(rejected.productionReady).toBe(false);
+  });
   it('微信计划关联损坏即使文件哈希正确也拒绝恢复，不把其他运行或格式当作原通知', async () => {
     const f = await fixture(kind), request = () => ({ requestId: randomUUID(), requestHash: randomUUID() });
     const wx = await f.repo.weixin.register(f.context.workspaceId, 'wx-backup-bot', 'wx-backup-owner');

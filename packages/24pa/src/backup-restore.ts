@@ -127,6 +127,7 @@ function closure(records: Record<string, Record<string, any>[]>) {
   for (const table of ['plan_trigger', 'task_plan_block', 'task_plan_run_outcome', 'task_plan_notice', 'task_plan_migration', 'skill_run', 'skill_plan_block']) relation(table, 'plan_id', 'digest_plan');
   relation('task_plan_delivery', 'notice_id', 'task_plan_notice');
   for (const table of ['task_plan_delivery', 'task_plan_delivery_change']) relation(table, 'outbox_id', 'outbox');
+  relation('task_plan_delivery', 'fallback_for_outbox_id', 'outbox');
   const runs = new Map([...rows('skill_run'), ...rows('worker_run')].map(row => [row.id, row]));
   relation('weixin_batch', 'generation', 'weixin_binding', 'generation');
   relation('inbox', 'binding_generation', 'weixin_binding', 'generation');
@@ -166,6 +167,25 @@ function closure(records: Record<string, Record<string, any>[]>) {
       && delivery.notice_id === row.association.noticeId && delivery.run_id === row.association.skillRunId && delivery.component === row.kind)) {
       errors.push(`微信计划投递关联缺失：${row.id}`);
     }
+  }
+  // #315: a Feishu row standing in for a WeChat result names the redirected WeChat row of its own notice and
+  // run, and every redirected WeChat row has exactly that stand-in. Either way round, a gap is a broken backup.
+  for (const row of rows('task_plan_delivery').filter(row => row.fallback_for_outbox_id != null)) {
+    const original = rows('task_plan_delivery').find(item => Number(item.outbox_id) === Number(row.fallback_for_outbox_id));
+    const originalOutbox = rows('outbox').find(item => Number(item.id) === Number(row.fallback_for_outbox_id));
+    const standIn = rows('outbox').find(item => Number(item.id) === Number(row.outbox_id));
+    // The starting segment says where the note goes: a whole number no higher than the stand-in's own segment.
+    // Anything else, a missing value included, reads as none: only this package writes stand-ins, and it always
+    // writes the number.
+    const first = Number.isInteger(row.fallback_first_index) ? row.fallback_first_index : -1;
+    if (!original || original.fallback_for_outbox_id != null || original.notice_id !== row.notice_id || original.run_id !== row.run_id
+      || !originalOutbox || originalOutbox.channel !== 'weixin' || originalOutbox.status !== 'redirected' || !standIn || standIn.channel !== 'feishu'
+      || first < 0 || first > Number(standIn?.segment_index ?? -1)) {
+      errors.push(`微信结果回退关联不符：${row.outbox_id}`);
+    }
+  }
+  for (const row of rows('outbox').filter(row => row.channel === 'weixin' && row.status === 'redirected')) {
+    if (!rows('task_plan_delivery').some(item => Number(item.fallback_for_outbox_id) === Number(row.id))) errors.push(`微信结果回退记录缺失：${row.id}`);
   }
   for (const row of rows('remote_message_route')) {
     const binding = rows('weixin_binding').find(binding => binding.generation === row.generation);
@@ -232,7 +252,7 @@ function sessionReferences(records: Record<string, Record<string, any>[]>, sourc
 function reconciliation(records: Record<string, Record<string, any>[]>) {
   const choose = (row: Record<string, any>, fields: string[]) => Object.fromEntries(fields.filter(key => row[key] !== undefined).map(key => [key, row[key]]));
   return {
-    outbox: (records.outbox ?? []).filter(row => !['sent', 'cancelled', 'expired'].includes(row.status)).map(row => choose(row, ['id', 'dedup_key', 'channel', 'target', 'kind', 'status', 'message_id'])),
+    outbox: (records.outbox ?? []).filter(row => !['sent', 'cancelled', 'expired', 'redirected'].includes(row.status)).map(row => choose(row, ['id', 'dedup_key', 'channel', 'target', 'kind', 'status', 'message_id'])),
     operations: (records.action_operation ?? []).map(row => ({ ...choose(row, ['id', 'work_item_id', 'action', 'status']), target: row.params?._sourceTarget ?? row.params?._channel ?? null, receiptRecorded: Boolean(row.receipt) })),
     runs: [...records.skill_run ?? [], ...records.worker_run ?? []].filter(row => !['completed', 'failed', 'stopped', 'timed_out', 'rejected'].includes(row.status)).map(row => choose(row, ['id', 'work_item_id', 'session_id', 'status'])),
     controls: (records.skill_run_control ?? []).map(row => choose(row, ['run_id', 'revision', 'state'])),

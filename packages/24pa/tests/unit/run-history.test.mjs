@@ -1,9 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { SqliteDb } from '../../lib/sqlite.js';
+import { createRequire } from 'node:module';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SqliteDb, translateQuery } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
 import { createRepos } from '../../lib/repo.js';
 import { RunHistory, historyFilter } from '../../lib/run-history.js';
+import { STAND_IN_ROWS_SQL } from '../../lib/repo/run-history.js';
 import { initializeRunControl } from '../../lib/repo/run-control.js';
 import { beginRunAttempt, failRunAttempt } from '../../lib/run-control.js';
 import { startPgCluster } from '../helpers/pg.mjs';
@@ -244,6 +249,41 @@ for (const backend of ['sqlite', 'postgres']) describe(`全局运行档案 (${ba
     const exported = JSON.parse((await history.export({ kind: 'work', workId: 'w0', range: 'all', workspaceBinding: 'binding' })).content);
     expect(exported.total).toBe(1); expect(Number(exported.rows[0].run_count)).toBe(3);
   });
+  it('#315 运行列表只在回退行已送达时标「经飞书回退送达」；标记在两个账本上都是布尔值，其它档案不带', async () => {
+    const original = await repos.outbox.enqueue({ dedupKey: 'plan-result-x:text:segment:0', channel: 'weixin', target: 'wx-owner', kind: 'text', content: { text: '原微信段' },
+      deliveryTarget: { accountId: 'bot-wx', ownerId: 'wx-owner', generation: 'gen-wx', sessionId: 'pa24-weixin-test' },
+      association: { planId: 'plan-fallback', skillRunId: 'r6', noticeId: 'notice-fallback' } });
+    await repos.outbox.mark(original.row.id, { status: 'redirected' });
+    await db.query("insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, override_quiet) values ($1,'notice-fallback','r6','text',false)", [original.row.id]);
+    // One stand-in at most per WeChat row: the product's dedup key is named by notice, component and segment.
+    const standIn = async (forId, segment) => {
+      const row = await repos.outbox.enqueue({ dedupKey: `notice-fallback:text:segment:${segment}:fallback-feishu`, channel: 'feishu', target: 'feishu-owner', kind: 'text', content: { text: '微信未能送达，改由飞书送达\n原微信段' } });
+      await db.query(`insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, override_quiet, fallback_for_outbox_id, fallback_first_index)
+        values ($1,'notice-fallback','r6','text',false,$2,0)`, [row.row.id, forId]);
+      return row.row.id;
+    };
+    const redirected = async dedupKey => {
+      const row = await repos.outbox.enqueue({ dedupKey, channel: 'weixin', target: 'wx-owner', kind: 'text', content: { text: '原微信段' },
+        deliveryTarget: { accountId: 'bot-wx', ownerId: 'wx-owner', generation: 'gen-wx', sessionId: 'pa24-weixin-test' },
+        association: { planId: 'plan-fallback', skillRunId: 'r6', noticeId: 'notice-fallback' } });
+      await repos.outbox.mark(row.row.id, { status: 'redirected' });
+      await db.query("insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, override_quiet) values ($1,'notice-fallback','r6','text',false)", [row.row.id]);
+      return row.row.id;
+    };
+    const marker = async () => Object.fromEntries((await list({ query: 'r6' })).rows.map(row => [row.id, row.delivery_stand_in_sent]));
+    let id = await standIn(original.row.id, 0);
+    expect(await marker()).toEqual({ r6: false });
+    await repos.outbox.mark(id, { status: 'failed', error: '飞书未确认消息发送' });
+    expect(await marker()).toEqual({ r6: false });
+    await repos.outbox.mark(id, { status: 'sent', messageId: 'feishu-1' });
+    expect(await marker()).toEqual({ r6: true });
+    // A second redirected segment whose stand-in has not gone out: the result is not wholly there.
+    id = await standIn(await redirected('notice-fallback:text:segment:1'), 1);
+    expect(await marker()).toEqual({ r6: false });
+    await repos.outbox.mark(id, { status: 'sent', messageId: 'feishu-2' });
+    expect(await marker()).toEqual({ r6: true });
+    expect((await list({ kind: 'work' })).rows[0]).not.toHaveProperty('delivery_stand_in_sent');
+  });
 });
 
 it('自定义时间按工作区时区解释，夏令时歧义要求明确偏移', () => {
@@ -279,4 +319,20 @@ it('诊断预览只导出允许的状态与计时，不带原输入、调用参�
   expect(JSON.parse(exported.content)).toMatchObject({ runId: 'run', execution: { executionMs: 300, blockKinds: ['input'] }, calls: [{ tool: 'task_create', status: 'returned' }] });
   expect(exported.message).toContain('预览');
   await expect(history.diagnostics({ workspaceBinding: 'stale', runId: 'run' })).rejects.toThrow(/工作区/);
+});
+
+it('#315 运行列表读回退行的查询在 SQLite 上走迁移 36 的部分索引，不读整张计划投递表', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'pa24-stand-in-plan-')), db = new SqliteDb(join(root, 'ledger.db'));
+  try {
+    await db.migrate();
+    // EXPLAIN is not a select, so the ledger wrapper returns no rows for it: the query goes through the ledger's
+    // own translation and the plan is read with node:sqlite on the migrated file.
+    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+    const raw = new DatabaseSync(db.filePath);
+    try {
+      const plan = raw.prepare(`explain query plan ${translateQuery(STAND_IN_ROWS_SQL, []).sql}`).all().map(row => row.detail).join('\n');
+      expect(plan).toContain('task_plan_delivery_fallback_idx');
+      expect(plan).not.toContain('task_plan_delivery_run_idx');
+    } finally { raw.close(); }
+  } finally { await db.close(); await rm(root, { recursive: true, force: true }); }
 });

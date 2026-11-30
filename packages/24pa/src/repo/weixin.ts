@@ -23,7 +23,7 @@ async function binding(tx: PaQueryer, generation: string, lock = false): Promise
 async function impact(tx: PaQueryer, row: WeixinBindingRow): Promise<WeixinImpact> {
   const inbox = (await tx.query<{ event_id: string; status: string }>(`select event_id, status from pa24.inbox where binding_generation = $1 and status in ('received', 'processing', 'admitted') order by event_id`, [row.generation])).rows;
   const work = (await tx.query<{ id: string; status: string; revision: number }>(`select id, status, revision from pa24.work_item where parent_session_id = $1 and status = any($2) order by id`, [row.session_id, UNSETTLED_WORK_STATUSES])).rows;
-  const deliveries = (await tx.query<{ id: number; status: string; revision: number }>(`select id, status, revision from pa24.outbox where binding_generation = $1 and status not in ('sent', 'expired') order by id`, [row.generation])).rows;
+  const deliveries = (await tx.query<{ id: number; status: string; revision: number }>(`select id, status, revision from pa24.outbox where binding_generation = $1 and status not in ('sent', 'expired', 'redirected') order by id`, [row.generation])).rows;
   return { fingerprint: digest([row.generation, row.version, inbox, work, deliveries]), inbox: inbox.map(x => x.event_id), work: work.map(x => x.id),
     deliveries: deliveries.map(x => x.id), unknown: deliveries.filter(x => ['sending', 'unknown'].includes(x.status)).map(x => x.id) };
 }

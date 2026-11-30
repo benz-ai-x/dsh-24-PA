@@ -4,7 +4,8 @@ import type { PaDb, PaQueryer } from '../db.js';
 import type { WeixinIdentity, WeixinAcceptance } from '../weixin-protocol.js';
 import { randomUUID } from 'node:crypto';
 
-export type OutboxStatus = 'pending' | 'sending' | 'sent' | 'unknown' | 'limited' | 'failed' | 'expired';
+/** `redirected`: WeChat did not deliver this row and a Feishu row now stands in for it (#315); it is never sent again. */
+export type OutboxStatus = 'pending' | 'sending' | 'sent' | 'unknown' | 'limited' | 'failed' | 'expired' | 'redirected';
 export interface DeliveryAssociation { inboxEventId?: string; workItemId?: string; workerRunId?: string; planId?: string; skillRunId?: string; noticeId?: string }
 
 export interface OutboxRow {
