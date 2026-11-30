@@ -32,14 +32,8 @@ export class TaskPlanAccess {
   constructor(private readonly deps: {
     sources: SourceRegistry;
     owner(channel: 'feishu' | 'wecom' | 'weixin'): Promise<NonNullable<TaskPlanAuthorization['delivery']>>;
-    /** Refuses a channel that may not be a plan's target at all on this Host, before any identity is resolved (#281). */
-    admit?(channel: 'feishu' | 'wecom' | 'weixin'): void;
     checkAction?(action: string): void;
   }) {}
-  /** Whether a plan may name this delivery target; asked as soon as a plan is saved or copied. */
-  async admitDelivery(delivery: TaskPlanConfiguration['delivery']): Promise<void> {
-    if (delivery.channel !== 'none') await this.deps.admit?.(delivery.channel);
-  }
   async authorize(config: TaskPlanConfiguration, skill: TaskPlanAuthorization['skill'], previous: TaskPlanAuthorization | null): Promise<TaskPlanAuthorization> {
     for (const action of skill.contract?.actions ?? []) this.checkAction(action);
     if (previous) {

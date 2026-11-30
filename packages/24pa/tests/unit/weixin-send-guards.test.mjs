@@ -30,7 +30,7 @@ beforeEach(async () => {
   await new WeixinCredentialVault(root).save({ ...identity, base: 'https://ilinkai.weixin.qq.com', token: 'test-private-token', context: 'test-private-context' });
   const agent = { session: { id: binding.session_id, header: { cwd: root, agentPreset: 'pa24' }, ownEvents: () => [] } };
   const agents = { get: () => agent, create: async () => { throw new Error('Unexpected new Session'); }, resume: async () => { throw new Error('Unexpected resume'); } };
-  // WeChat as a notification target is a stand-in here too, as the endpoint is: the capability itself is the subject of the last case.
+  // WeChat's endpoint is a stand-in; the notification target is the real one.
   weixinDeps = extra => ({ host: { get: name => name === 'agents' ? agents : null },
     context: () => ({ workspaceId: 'workspace', hostWorkspaceId: 'host-workspace', workspacePath: root, binding: 'workspace-binding', repo: repos.weixin, outbox: repos.outbox }),
     available: () => true, execute: work => work(), received: () => {},
@@ -39,7 +39,7 @@ beforeEach(async () => {
       if (endpoint.endsWith('sendmessage')) { sent.push(options.body.msg); return { http: 200, data: { ret: 0 } }; }
       throw new Error('Unexpected external endpoint');
     }, ...extra });
-  access = new WeixinAccess(weixinDeps({ notificationSupported: () => true }));
+  access = new WeixinAccess(weixinDeps());
   await access.start();
   row = (await repos.outbox.enqueue({ dedupKey: 'test-result', channel: 'weixin', target: 'owner', kind: 'text', content: { text: '原结果' },
     deliveryTarget: identity, association: { inboxEventId: 'original-input' } })).row;
@@ -106,7 +106,7 @@ it.each(['preference', 'expiry'])('最外层异步返回期间 %s 改变，在�
 
 it('入口还在连接、收信尚未恢复时到了投递时点：已授权的微信结果不发送，账本记为投递受限（#315）', async () => {
   let release; const first = new Promise(resolve => { release = resolve; });
-  const base = weixinDeps({ notificationSupported: () => true });
+  const base = weixinDeps();
   // A second entry whose first read never answers: start() has begun polling, the phase stays "connecting".
   const connecting = new WeixinAccess({ ...base, request: (endpoint, options) => endpoint.endsWith('getupdates') ? first : base.request(endpoint, options) });
   const reached = [];
@@ -128,36 +128,24 @@ it('入口还在连接、收信尚未恢复时到了投递时点：已授权的�
   } finally { release(); await connecting.close(); }
 });
 
-it('能力没有成立时，服务端拒绝把微信作为通知目标，页面读到的是同一个结论', async () => {
-  // The binding, the polling and the reply context are all in place; what is missing is the capability itself (#281).
-  const gated = new WeixinAccess(weixinDeps());
-  try {
-    await gated.start();
-    await vi.waitFor(async () => expect((await gated.snapshot()).phase).toBe('polling'));
-    await expect(gated.notificationTarget()).rejects.toThrow('还没有通过真实平台验证');
-    // The same refusal is what saving or copying a plan asks for.
-    expect(() => gated.assertNotificationAdmitted()).toThrow('还没有通过真实平台验证');
-    expect(() => access.assertNotificationAdmitted()).not.toThrow();
-    expect((await gated.snapshot()).notificationSupported).toBe(false);
-    expect((await access.snapshot()).notificationSupported).toBe(true);
-  } finally { await gated.close(); }
+it('微信作为计划的通知目标已经开放：入口在收信且有回复上下文时核验通过，快照不再带能力开关（#281）', async () => {
+  await vi.waitFor(async () => expect((await access.snapshot()).phase).toBe('polling'));
+  await expect(access.notificationTarget()).resolves.toMatchObject({ channel: 'weixin', target: 'owner' });
+  expect(await access.snapshot()).not.toHaveProperty('notificationSupported');
+  // What refuses now is the state of the entry, for the reason the page shows, not a capability switch.
+  access.pause();
+  await expect(access.notificationTarget()).rejects.toThrow('微信未连接到可用的本人绑定');
 });
 
-it('真实 runtime 只在 fake 通道的宿主上把这项能力读成成立', async () => {
-  // The wiring in runtime.ts: the page reads the answer off the transport this Host was started with (#281).
+it('真实 runtime 在不带测试标记的宿主上也把微信当作可选的通知目标（#281 开放）', async () => {
+  // Until 2026-11-30 only a Host started with PA24_TRANSPORT=fake admitted WeChat as a plan's target.
   const runtimes = [];
   try {
-    const fake = await fixture({ env: { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: 'app', PA24_FEISHU_APP_SECRET: 'secret' } }); runtimes.push(fake);
-    fake.options.larkCliBin = await unstartableCli(fake);
-    await fake.rt.bind(await fake.workspace('a', { mode: 'feishu', ownerOpenId: 'owner', folderToken: 'folder', tasklistId: 'list' }));
-    expect((await fake.rt.weixin.snapshot()).notificationSupported).toBe(true);
     const real = await fixture({ env: {} }); runtimes.push(real);
     await real.rt.bind(await real.workspace('a'));
-    expect((await real.rt.weixin.snapshot()).notificationSupported).toBe(false);
-    // The same wiring behind saving or copying a plan: refused there, admitted on the fake transport.
-    await expect(real.rt.taskPlanAccess.admitDelivery({ channel: 'weixin' })).rejects.toThrow('还没有通过真实平台验证');
-    await expect(real.rt.taskPlanAccess.admitDelivery({ channel: 'feishu' })).resolves.toBeUndefined();
-    await expect(fake.rt.taskPlanAccess.admitDelivery({ channel: 'weixin' })).resolves.toBeUndefined();
+    // No entry is bound on this Host: the refusal is about the entry, and the snapshot carries no switch.
+    await expect(real.rt.weixin.notificationTarget()).rejects.toThrow('微信未连接到可用的本人绑定');
+    expect(await real.rt.weixin.snapshot()).not.toHaveProperty('notificationSupported');
   } finally { for (const runtime of runtimes) await runtime.cleanup(); }
 });
 
