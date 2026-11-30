@@ -1,0 +1,41 @@
+2026-12-01 05:00:52 profile files backed up: 4
+2026-12-01 05:00:52 pnpm-workspace.yaml tail:
+  - '@deepseek-ai/dsh-typert-protocol@0.2.1-rc.1'
+allowBuilds:
+  protobufjs: true
+  '@larksuite/cli': true
+2026-12-01 05:00:56 add @deepseek-ai/dsh-feishu@0.2.3-alpha.3 exit=0
+2026-12-01 05:00:58 add @deepseek-ai/dsh-wecom@0.2.3-alpha.3 exit=0
+2026-12-01 05:01:01 add @benz-ai-x/dsh-research-graph@0.2.3-alpha.3 exit=0
+2026-12-01 05:01:03 add @deepseek-ai/dsh-mcp-client@0.2.3-alpha.3 exit=0
+2026-12-01 05:01:06 add @deepseek-ai/dsh-subagent-codex@0.2.3-alpha.3 exit=0
+2026-12-01 05:01:08 add @deepseek-ai/dsh-subagent-claude-code@0.2.3-alpha.3 exit=0
+2026-12-01 05:01:11 add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.1 exit=0
+{
+ "dependencies": {
+  "@benz-ai-x/dsh-24pa": "0.2.3-alpha.3.1",
+  "@benz-ai-x/dsh-research-graph": "0.2.3-alpha.3",
+  "@deepseek-ai/dsh-feishu": "0.2.3-alpha.3",
+  "@deepseek-ai/dsh-mcp-client": "0.2.3-alpha.3",
+  "@deepseek-ai/dsh-subagent-claude-code": "0.2.3-alpha.3",
+  "@deepseek-ai/dsh-subagent-codex": "0.2.3-alpha.3",
+  "@deepseek-ai/dsh-wecom": "0.2.3-alpha.3"
+ },
+ "bundles": [
+  "@deepseek-ai/dsh-base",
+  "@deepseek-ai/dsh-web-app",
+  "@deepseek-ai/dsh-experimental-badge-skill-bundle",
+  "@deepseek-ai/dsh-experimental-ralph-bundle",
+  "@deepseek-ai/dsh-experimental-session-search",
+  "@deepseek-ai/dsh-subagent-claude-code",
+  "@deepseek-ai/dsh-experimental-auto-review",
+  "@deepseek-ai/dsh-subagent-codex",
+  "@benz-ai-x/dsh-research-graph",
+  "@benz-ai-x/dsh-24pa",
+  "@deepseek-ai/dsh-feishu",
+  "@deepseek-ai/dsh-wecom"
+ ]
+}
+2026-12-01 05:01:11 installed 24pa: 0.2.3-alpha.3.1
+2026-12-01 05:01:11 managed lark-cli: lark-cli version 1.0.97; managed wecom-cli: wecom-cli 1.3.4 (wecom 2026-09-23T11:47:37Z f9b2815)
+2026-12-01 05:01:11 end; pa24: inactive

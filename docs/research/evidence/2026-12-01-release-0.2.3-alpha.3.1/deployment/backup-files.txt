@@ -1,0 +1,39 @@
+collected 2026-12-01 05:04:33 on aarch64, node v24.22.3, npm 11.19.1, pnpm 12.10.1
+pa24: active since Tue 2026-12-01 05:01:11 CST; NRestarts=0
+== backups ==
+531a2444f9d676944d04f992de2e2be49c6bcb004b01f0ded2bad25bf4d8deb5  79863702 bytes  /DSH/24-PA/backups/pre-0.2.3-alpha.3.1-20261201/instance.tar.gz
+531a2444f9d676944d04f992de2e2be49c6bcb004b01f0ded2bad25bf4d8deb5  79863702 bytes  /root/pa24-archive/pre-0.2.3-alpha.3.1-20261201-instance.tar.gz
+product backup dir: 1 run(s), 44M
+ledger file inside the instance backup: 1
+backup dir listing:
+  total  
+  drwx------ 4096 .
+  drwxr-xr-x 4096 ..
+  -rw-r--r-- 79863702 instance.tar.gz
+  -rw-r--r-- 82 instance.tar.gz.sha256
+  -rw-r--r-- 3085 ledger-before.json
+  drwx------ 4096 product-backup
+archive dir: pre-0.2.3-alpha.2.2-20261130-instance.tar.gz pre-0.2.3-alpha.3.1-20261201-instance.tar.gz 
+== rollback anchors ==
+  -rwxr-xr-x 849 Dec 1 05:01 /DSH/24-PA/start.sh
+  -rwxr-xr-x 849 Nov 30 17:19 /DSH/24-PA/start.sh.bak-alpha2-20261201
+  -rwxr-xr-x 846 Nov 6 14:25 /DSH/24-PA/start.sh.bak-dsh022
+  -rwxr-xr-x 846 Nov 14 11:02 /DSH/24-PA/start.sh.bak-rc3-20261130
+  -rw------- 516 Oct 11 17:52 cordis.patch.yml.bak-f18
+  -rw------- 2123 Nov 5 16:47 cordis.patch.yml.bak-pre-alpha2-20261130
+  -rw------- 2123 Nov 5 16:47 cordis.patch.yml.bak-pre-alpha3-20261201
+  -rw------- 853 Nov 15 14:51 package.json.bak-pre-alpha2-20261130
+  -rw------- 1030 Nov 30 17:19 package.json.bak-pre-alpha3-20261201
+  -rw------- 962 Oct 30 09:54 package.json.bak-rc41-npm
+  -rw------- 70289 Nov 15 14:51 pnpm-lock.yaml.bak-pre-alpha2-20261130
+  -rw------- 83311 Nov 30 17:19 pnpm-lock.yaml.bak-pre-alpha3-20261201
+  -rw------- 1315 Nov 15 14:51 pnpm-workspace.yaml.bak-pre-alpha2-20261130
+  -rw------- 1359 Nov 30 17:19 pnpm-workspace.yaml.bak-pre-alpha3-20261201
+host deployments: /DSH/24-PA/deployments/dsh-0.2.2-rc.3 /DSH/24-PA/deployments/dsh-0.2.3-alpha.2 /DSH/24-PA/deployments/dsh-0.2.3-alpha.3 
+start.sh differs from start.sh.bak-alpha2-20261201 in 2 lines: 14c14 
+== disk ==
+/dev/nvme1n1p1   40G   19G   19G  50% /DSH
+new host deployment: 811M
+== upgrade dir ==
+files: 63; logs kept: 38
+size: 181M

@@ -1,0 +1,3 @@
+2026-12-01 05:01:11 start.sh before: 1 line names the alpha.2 host, 0 the alpha.3 host
+2026-12-01 05:01:11 start.sh after: 1 line names the alpha.3 host; lines that differ from the saved copy: 2 (diff line numbers: 14c14 ); mode 755
+2026-12-01 05:01:11 systemctl start rc=0 at 2026-12-01 05:01:11; status now: active; NRestarts=0; stopped since 2026-12-01 05:00:45

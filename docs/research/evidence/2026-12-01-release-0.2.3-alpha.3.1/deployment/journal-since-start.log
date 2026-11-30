@@ -1,0 +1,12 @@
+Dec 01 05:00:45 [host] systemd[1]: Stopping pa24.service - 24PA (24私助) dsh web host — /DSH/24-PA...
+Dec 01 05:00:46 [host] systemd[1]: pa24.service: Deactivated successfully.
+Dec 01 05:00:46 [host] systemd[1]: Stopped pa24.service - 24PA (24私助) dsh web host — /DSH/24-PA.
+Dec 01 05:00:46 [host] systemd[1]: pa24.service: Consumed 6min 25.845s CPU time over 11h 41min 14.842s wall clock time, 839.6M memory peak.
+Dec 01 05:01:11 [host] systemd[1]: Started pa24.service - 24PA (24私助) dsh web host — /DSH/24-PA.
+Dec 01 05:02:14 [host] start.sh[2876676]: [info]: [ 'event-dispatch is ready' ]
+Dec 01 05:02:15 [host] start.sh[2877493]: [2877493] Using callback port derived from the server URL: 8905
+Dec 01 05:02:15 [host] start.sh[2877493]: [2877493] Discovering OAuth server configuration...
+Dec 01 05:02:16 [host] start.sh[2877493]: [2877493] Discovered authorization server: https://minutes.qwennote.cn
+Dec 01 05:02:16 [host] start.sh[2877493]: [2877493] Initializing auth coordination on-demand
+Dec 01 05:02:16 [host] start.sh[2877493]: [2877493] Another instance is running the sign-in for this server on port 8905
+Dec 01 05:03:19 [host] start.sh[2876676]: dsh web: http://127.0.0.1:8010/?token=[cut]

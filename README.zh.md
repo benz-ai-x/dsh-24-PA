@@ -180,7 +180,7 @@ dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://regis
 
 ---
 
-包：[`@benz-ai-x/dsh-24pa`](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa) · 当前发布版本：[`v0.2.3-alpha.3.1`](docs/research/dsh-0.2.3-alpha.3-适配核验.md)
+包：[`@benz-ai-x/dsh-24pa`](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa) · 当前发布版本：[`v0.2.3-alpha.3.1`](docs/research/2026-12-01-release-0.2.3-alpha.3.1.md)
 
 ## 日常工作方法
 

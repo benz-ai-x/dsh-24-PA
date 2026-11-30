@@ -182,7 +182,7 @@ They are written to the native calendar with an alert, so the model is not the r
 
 ---
 
-Package: [`@benz-ai-x/dsh-24pa`](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa) · Current release: [`v0.2.3-alpha.3.1`](docs/research/dsh-0.2.3-alpha.3-适配核验.md)
+Package: [`@benz-ai-x/dsh-24pa`](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa) · Current release: [`v0.2.3-alpha.3.1`](docs/research/2026-12-01-release-0.2.3-alpha.3.1.md)
 
 ## Everyday work methods
 

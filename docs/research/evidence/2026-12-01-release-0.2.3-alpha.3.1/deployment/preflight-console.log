@@ -1,0 +1,25 @@
+2026-12-01 04:56:03 start; node v24.22.3, npm 11.19.1, pnpm 12.10.1; pa24 service: active
+2026-12-01 04:58:01 host npm install exit=0
+2026-12-01 04:58:01 new dsh --version: 0.2.3-alpha.3
+2026-12-01 04:58:01 host deployment: 368 @deepseek-ai packages, 811M
+2026-12-01 04:58:01   present: dsh-base
+2026-12-01 04:58:01   present: dsh-web-app
+2026-12-01 04:58:01   present: dsh-sdk-minimal
+2026-12-01 04:58:01   present: dsh-subprocess
+2026-12-01 04:58:01   present: dsh-cli-account
+2026-12-01 04:58:01   present: dsh-experimental-badge-skill-bundle
+2026-12-01 04:58:01   present: dsh-experimental-ralph-bundle
+2026-12-01 04:58:01   present: dsh-experimental-session-search
+2026-12-01 04:58:01   present: dsh-experimental-auto-review
+2026-12-01 04:58:01 profile init exit=0
+2026-12-01 04:58:04 add @deepseek-ai/dsh-feishu@0.2.3-alpha.3 exit=0
+2026-12-01 04:58:07 add @deepseek-ai/dsh-wecom@0.2.3-alpha.3 exit=0
+2026-12-01 04:58:07 add 24pa tgz exit=0
+2026-12-01 04:58:07 profile dependencies: {"@benz-ai-x/dsh-24pa":"file:/root/pa24-upgrade-20261201/benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz","@deepseek-ai/dsh-feishu":"0.2.3-alpha.3","@deepseek-ai/dsh-wecom":"0.2.3-alpha.3"}
+2026-12-01 04:58:07 profile bundles: @deepseek-ai/dsh-base @deepseek-ai/dsh-web-app @deepseek-ai/dsh-feishu @deepseek-ai/dsh-wecom @benz-ai-x/dsh-24pa
+2026-12-01 04:58:07 installed 24pa: 0.2.3-alpha.3.1
+2026-12-01 04:58:11 boot check exit=0
+{"mode":"demo","transport":null,"readiness":[{"id":"host","state":"ok","message":"24私助 Host 运行中（Node v24.22.3，dsh 0.2.3-alpha.3，24私助插件 0.2.3-alpha.3.1，飞书 SDK 1.74.0，官方连接器 @deepseek-ai/dsh-feishu@0.2.3-alpha.3、@deepseek-ai/dsh-wecom@0.2.3-alpha.3）"},{"id":"config","state":"ok","message":"配置有效：模式=体验，profile=default，加载于 2026/12/1 04:58:11"},{"id":"postgres","state":"ok","message":"SQLite 业务账本已连接（pa24.db）"},{"id":"workspace","state":"ok","message":"工作区：/root/pa24-upgrade-20261201/preflight-workspace"},{"id":"feishu","state":"warn","message":"demo：未连接飞书；业务账本按工作区配置运行。"},{"id":"vendor-cli","state":"ok","message":"lark-cli：官方连接器提供（@deepseek-ai/dsh-feishu@0.2.3-alpha.3，/root/pa24-upgrade-20261201/preflight-home/profiles/pf/node_modules/@larksuite/cli/bin/lark-cli）；wecom-cli：官方连接器提供（@deepseek-ai/dsh-wecom@0.2.3-alpha.3，/root/pa24-upgrade-20261201/preflight-home/profiles/pf/node_modules/@wecom/cli-linux-arm64/bin/wecom-cli）"},{"id":"sessions","state":"ok","message":"飞书接入会话 pa24-df52c3…-feishu；本地助理会话 pa24-df52c3…-local"}]}
+{"weixin":{"phase":"unbound","binding":null,"hasRemovedSwitch":false},"stderrBytes":0}
+{"managedClis":{"lark-cli":{"package":"1.0.97","candidates":["bin/lark-cli: FAILED /root/pa24-upgrade-20261201/preflight-home/profiles/pf/node_modules/@larksuite/cli/bin/lark-cli:1\nELF\u0002\u0001\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0002\u0000�\u0000\u0001\u0000"]},"wecom-cli":{"package":"1.3.4","candidates":[]}}}
+2026-12-01 04:58:12 end; pa24 service: active
