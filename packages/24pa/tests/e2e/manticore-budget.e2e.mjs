@@ -94,7 +94,8 @@ it('普通交办预算等待冷恢复保留原执行身份，两次放行分别�
   const parent = (await host.api('snapshot')).workspace.localSessionId;
   await host.remote('session/prompt', { request: { sessionId: parent, requestId: randomUUID(), mode: 'queue', content: [{ type: 'text', text: '建立预算下普通交办' }] } });
   // A delegation from the local session twice produced no item within the default 60 s (#298), before any ledger
-  // write of its own. The case allows ten minutes, so the wait uses most of that and reports the Host's output.
+  // write of its own; it did not reproduce here. The case allows ten minutes, so this wait takes 180 of them and
+  // reports the Host's output when it runs out.
   const state = await host.waitUntil(value => value.work.some(work => work.title === '预算下普通交办' && work.status === 'waiting_input'), { timeoutMs: 180000, label: '预算下普通交办的事项' });
   const work = state.work.find(work => work.title === '预算下普通交办');
   const read = () => host.api('worker.run', { runId: work.active_worker_run_id, workspaceBinding: binding });
@@ -150,7 +151,9 @@ it.each([false, true])('原生子任务的模型也受预算控制，主子同�
   }
   const completed = await detail(run.id);
   expect(completed.run.status).toBe('completed');expect(released.some(id=>id!==run.session_id)).toBe(true);
-  expect(completed.calls.find(row => row.tool === 'bash')).toMatchObject({ status: 'returned' });
+  // Seen a few times alone and under load: this call comes back "failed" (#298). Show the receipt when it does.
+  const bashCall = completed.calls.find(row => row.tool === 'bash');
+  expect(bashCall, JSON.stringify(bashCall)).toMatchObject({ status: 'returned' });
   if (cold) {
     await restart(); expect((await detail(run.id)).run.status).toBe('completed');
     const preview = await host.api('skills.preview', { rerunId: run.id, configuration: 'original', workspaceBinding: binding });
