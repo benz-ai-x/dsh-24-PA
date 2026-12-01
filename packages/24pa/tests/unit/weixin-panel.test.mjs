@@ -119,6 +119,9 @@ it('英文界面按错误类别说明入口缺的是什么（会话缺失按凭�
   await click(button('Refresh')); expect(container.textContent).toContain('The credentials are gone too');
   state.errorKind = 'credentials_unreadable'; state.error = '微信凭据库无法读取，请在电脑端核对或重新登录。绑定与接入会话已保存，入口未启动；请在电脑端核对 .24pa/weixin/secrets.json，或预览解绑后重新扫码。';
   await click(button('Refresh')); expect(container.textContent).toContain('The WeChat credential store cannot be read'); expect(button('Preview session rebuild')).toBeUndefined();
+  // The kind stays while a later sign-in error is shown; that error is not re-told as a credential problem.
+  state.errorKind = 'session_missing'; state.error = '微信二维码获取失败，请重试。';
+  await click(button('Refresh')); expect(container.textContent).not.toContain('do not belong to this binding'); expect(container.textContent).not.toContain('is missing and the entry is not running');
 });
 it('会话缺失且凭据不可用时，重建预览不再许诺重建后照常收信，而是写明还要重新扫码登录', async () => {
   state.binding = { generation: 'generation-a', account_id: 'test-bot', owner_id: 'test-owner', state: 'active', enabled: true, session_id: 'pa24-weixin-missing', last_received_at: null, last_sent_at: null };

@@ -785,11 +785,21 @@ window.__ModuleLoader__.load({
 
         const weixinPhase = value => ({ unbound: L('尚未绑定', 'Not bound'), stopped: L('已停止', 'Stopped'), connecting: L('正在连接', 'Connecting'), polling: L('正在收信', 'Receiving'), needs_login: L('需要重新登录', 'Sign in again'), error: L('连接待恢复', 'Connection needs attention'), idle: L('等待扫码登录', 'Ready to sign in'), requesting: L('正在获取二维码', 'Getting QR code'), wait: L('请用本人微信扫码', 'Scan with your own WeChat'), scaned: L('请在微信确认授权', 'Confirm in WeChat'), need_verifycode: L('请输入微信验证码', 'Enter WeChat verification code'), candidate: L('候选身份待确认', 'Review candidate identity'), expired: L('二维码已过期', 'QR code expired') }[value] || value);
         // The entry's own reasons, in English by kind: the Chinese messages carry a session id and a credential
-        // state that no pattern rule can translate. Other locales and other errors go through technicalText.
+        // state that no pattern rule can translate. A kept errorKind can sit under a later sign-in or apply
+        // error, so a message that is not the kind's own is not translated here. Other locales go through
+        // technicalText as before.
         const entryErrorText = data => {
           if (displayLocale() !== 'en-US' || !data?.errorKind || !/[\u3400-\u9fff]/.test(String(data.error ?? ''))) return technicalText(data?.error);
           const id = data.binding?.session_id ?? '';
           const missing = `The persisted file of access session ${id} is missing and the entry is not running; the binding is saved.`;
+          const own = {
+            session_missing: /^微信接入会话 /,
+            session_mismatch: /绑定与凭据已保存，入口未启动/,
+            credentials_unreadable: /^微信凭据库无法读取/,
+            credentials_mismatch: /^微信凭据与原绑定身份不一致/,
+            unavailable: /^微信会话未能恢复（/,
+          };
+          if (!own[data.errorKind]?.test(data.error)) return technicalText(data.error);
           const texts = {
             session_missing: /凭据完好：/.test(data.error)
               ? `${missing} The credentials are intact: preview and confirm "Session rebuild" on the computer (a blank session under the same binding and credentials; the old session's history cannot be recovered), or preview unbinding and sign in again.`
@@ -801,7 +811,7 @@ window.__ModuleLoader__.load({
             credentials_mismatch: 'The credentials do not belong to the original binding. The binding and access session are saved and the entry is not running; check which binding they belong to, or preview unbinding and sign in again.',
             unavailable: 'The access session could not be restored; the reason is in the host log. The binding is saved but not active; check the host log on the computer.',
           };
-          return texts[data.errorKind] ?? technicalText(data.error);
+          return texts[data.errorKind];
         };
         function WeixinDetail({ state, tz }) {
           const binding = state.workspaceBinding;
