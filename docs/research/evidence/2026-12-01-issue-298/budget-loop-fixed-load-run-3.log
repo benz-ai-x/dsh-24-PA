@@ -1,0 +1,45 @@
+
+ RUN  v2.1.9 <tree>/packages/24pa
+
+ ❯ tests/e2e/manticore-budget.e2e.mjs (9 tests | 1 failed) 45114ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 7473ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 8739ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 2058ms
+   ✓ 预算和主人等待同时存在时，放行保留主人等待；补充后同运行完成 430ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 7392ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 1316ms
+   × 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 2346ms
+     → expected { …(11) } to match object { status: 'returned' }
+(16 matching properties omitted from actual)
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 9860ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1891ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/e2e/manticore-budget.e2e.mjs > 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行
+AssertionError: expected { …(11) } to match object { status: 'returned' }
+(16 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  Object {
+-   "status": "returned",
++   "status": "failed",
+  }
+
+ ❯ tests/e2e/manticore-budget.e2e.mjs:153:60
+    151|   const completed = await detail(run.id);
+    152|   expect(completed.run.status).toBe('completed');expect(released.some(…
+    153|   expect(completed.calls.find(row => row.tool === 'bash')).toMatchObje…
+       |                                                            ^
+    154|   if (cold) {
+    155|     await restart(); expect((await detail(run.id)).run.status).toBe('c…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 8 passed (9)
+   Start at  21:05:40
+   Duration  45.51s (transform 96ms, setup 35ms, collect 159ms, tests 45.11s, environment 0ms, prepare 52ms)
+

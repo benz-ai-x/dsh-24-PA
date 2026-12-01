@@ -1,0 +1,88 @@
+run 1 start 20:33:52 load 2.67 5.25 6.43
+[maintenance-timing] action=backup_create ms=679 at=2026-12-01T12:34:49.033Z
+[maintenance-timing] action=backup_verify ms=213 at=2026-12-01T12:34:49.247Z
+[maintenance-timing] action=backup_preview ms=63 at=2026-12-01T12:34:49.310Z
+[maintenance-timing] action=backup_restore_check ms=320 at=2026-12-01T12:34:49.630Z
+ ✓ tests/e2e/weixin.e2e.mjs (14 tests) 56568ms
+   ✓ WX-01/02/04/05/07 首次真实会话挂载远程白名单；文字与拒绝都经持久 Outbox 4772ms
+   ✓ WX-08/13/14/15 微信原文确认常用计划与面板共用对象，任意本地 Skill 被拒绝 4615ms
+   ✓ WX-07/08 待办查询参数明确拒绝后沿同一运行纠正，结果回原微信且无平台写入 1028ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 none，经编号原文确认仍不启用或通知 2532ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 feishu，经编号原文确认仍不启用或通知 2453ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 wecom，经编号原文确认仍不启用或通知 1949ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（template） 8003ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（business） 8065ms
+   ✓ WX-13 模板计划读过一条没有来源回执的待办时，结果不在微信披露，电脑端正文不变 1170ms
+   ✓ WX-08/09 日程和待办沿原平台回执办理；明确编号续办关联本次微信输入且不重复创建 3604ms
+   ✓ WX-03/08 跨入口热续办业务 Worker 保持工具范围及原结果目标 1050ms
+   ✓ WX-06/09/10 无原生号接纳、unknown 核对、同身份续期和重启不重发 11579ms
+   ✓ WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔离恢复 2290ms
+      Tests  14 passed (14)
+   Duration  56.87s (transform 79ms, setup 16ms, collect 134ms, tests 56.57s, environment 0ms, prepare 35ms)
+run 1 exit=0 end 20:34:50 load 7.45 6.17 6.69
+run 2 start 20:34:50 load 7.45 6.17 6.69
+[maintenance-timing] action=backup_create ms=628 at=2026-12-01T12:35:46.093Z
+[maintenance-timing] action=backup_verify ms=267 at=2026-12-01T12:35:46.361Z
+[maintenance-timing] action=backup_preview ms=58 at=2026-12-01T12:35:46.419Z
+[maintenance-timing] action=backup_restore_check ms=212 at=2026-12-01T12:35:46.631Z
+ ✓ tests/e2e/weixin.e2e.mjs (14 tests) 55984ms
+   ✓ WX-01/02/04/05/07 首次真实会话挂载远程白名单；文字与拒绝都经持久 Outbox 4751ms
+   ✓ WX-08/13/14/15 微信原文确认常用计划与面板共用对象，任意本地 Skill 被拒绝 4604ms
+   ✓ WX-07/08 待办查询参数明确拒绝后沿同一运行纠正，结果回原微信且无平台写入 1026ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 none，经编号原文确认仍不启用或通知 1944ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 feishu，经编号原文确认仍不启用或通知 2451ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 wecom，经编号原文确认仍不启用或通知 2448ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（template） 7719ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（business） 7872ms
+   ✓ WX-13 模板计划读过一条没有来源回执的待办时，结果不在微信披露，电脑端正文不变 1133ms
+   ✓ WX-08/09 日程和待办沿原平台回执办理；明确编号续办关联本次微信输入且不重复创建 3597ms
+   ✓ WX-03/08 跨入口热续办业务 Worker 保持工具范围及原结果目标 1054ms
+   ✓ WX-06/09/10 无原生号接纳、unknown 核对、同身份续期和重启不重发 11592ms
+   ✓ WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔离恢复 2187ms
+      Tests  14 passed (14)
+   Duration  56.31s (transform 85ms, setup 17ms, collect 142ms, tests 55.98s, environment 0ms, prepare 44ms)
+run 2 exit=0 end 20:35:47 load 8.73 6.74 6.86
+run 3 start 20:35:47 load 8.73 6.74 6.86
+[maintenance-timing] action=backup_create ms=685 at=2026-12-01T12:36:44.026Z
+[maintenance-timing] action=backup_verify ms=214 at=2026-12-01T12:36:44.240Z
+[maintenance-timing] action=backup_preview ms=109 at=2026-12-01T12:36:44.349Z
+[maintenance-timing] action=backup_restore_check ms=267 at=2026-12-01T12:36:44.616Z
+ ✓ tests/e2e/weixin.e2e.mjs (14 tests) 57103ms
+   ✓ WX-01/02/04/05/07 首次真实会话挂载远程白名单；文字与拒绝都经持久 Outbox 4749ms
+   ✓ WX-08/13/14/15 微信原文确认常用计划与面板共用对象，任意本地 Skill 被拒绝 4619ms
+   ✓ WX-07/08 待办查询参数明确拒绝后沿同一运行纠正，结果回原微信且无平台写入 1027ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 none，经编号原文确认仍不启用或通知 1954ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 feishu，经编号原文确认仍不启用或通知 2458ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 wecom，经编号原文确认仍不启用或通知 2475ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（template） 8546ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（business） 8130ms
+   ✓ WX-13 模板计划读过一条没有来源回执的待办时，结果不在微信披露，电脑端正文不变 1130ms
+   ✓ WX-08/09 日程和待办沿原平台回执办理；明确编号续办关联本次微信输入且不重复创建 3582ms
+   ✓ WX-03/08 跨入口热续办业务 Worker 保持工具范围及原结果目标 1052ms
+   ✓ WX-06/09/10 无原生号接纳、unknown 核对、同身份续期和重启不重发 11556ms
+   ✓ WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔离恢复 2300ms
+      Tests  14 passed (14)
+   Duration  57.42s (transform 83ms, setup 17ms, collect 135ms, tests 57.10s, environment 0ms, prepare 43ms)
+run 3 exit=0 end 20:36:45 load 10.43 7.55 7.15
+run 4 start 20:36:45 load 10.43 7.55 7.15
+[maintenance-timing] action=backup_create ms=679 at=2026-12-01T12:37:42.765Z
+[maintenance-timing] action=backup_verify ms=211 at=2026-12-01T12:37:42.977Z
+[maintenance-timing] action=backup_preview ms=56 at=2026-12-01T12:37:43.033Z
+[maintenance-timing] action=backup_restore_check ms=263 at=2026-12-01T12:37:43.296Z
+ ✓ tests/e2e/weixin.e2e.mjs (14 tests) 57675ms
+   ✓ WX-01/02/04/05/07 首次真实会话挂载远程白名单；文字与拒绝都经持久 Outbox 5107ms
+   ✓ WX-08/13/14/15 微信原文确认常用计划与面板共用对象，任意本地 Skill 被拒绝 4613ms
+   ✓ WX-07/08 待办查询参数明确拒绝后沿同一运行纠正，结果回原微信且无平台写入 1027ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 none，经编号原文确认仍不启用或通知 1951ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 feishu，经编号原文确认仍不启用或通知 2453ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 wecom，经编号原文确认仍不启用或通知 2457ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（template） 8296ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（business） 8431ms
+   ✓ WX-13 模板计划读过一条没有来源回执的待办时，结果不在微信披露，电脑端正文不变 1125ms
+   ✓ WX-08/09 日程和待办沿原平台回执办理；明确编号续办关联本次微信输入且不重复创建 3587ms
+   ✓ WX-03/08 跨入口热续办业务 Worker 保持工具范围及原结果目标 1047ms
+   ✓ WX-06/09/10 无原生号接纳、unknown 核对、同身份续期和重启不重发 11560ms
+   ✓ WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔离恢复 2236ms
+      Tests  14 passed (14)
+   Duration  58.02s (transform 91ms, setup 20ms, collect 150ms, tests 57.68s, environment 0ms, prepare 42ms)
+run 4 exit=0 end 20:37:43 load 9.71 7.85 7.29
