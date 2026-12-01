@@ -1,0 +1,899 @@
+{
+  "head": "904cf60",
+  "chrome": "Chrome/158.0.8127.37 headless",
+  "lang": "zh-CN",
+  "missing": [
+    {
+      "tag": "1280x800-light",
+      "status": "连接待恢复",
+      "notice": null,
+      "notes": [
+        "微信接入会话 pa24-weixin-ac18a11a-2791-4b8f-8676-0b34cd22ebe1 的持久文件缺失，入口未启动；绑定已保存。凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "预览重建会话",
+          "disabled": false
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": null,
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(255, 255, 255)"
+    },
+    {
+      "tag": "1280x800-dark",
+      "status": "连接待恢复",
+      "notice": null,
+      "notes": [
+        "微信接入会话 pa24-weixin-ac18a11a-2791-4b8f-8676-0b34cd22ebe1 的持久文件缺失，入口未启动；绑定已保存。凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "预览重建会话",
+          "disabled": false
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": null,
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(21, 21, 23)"
+    },
+    {
+      "tag": "1440x900-light",
+      "status": "连接待恢复",
+      "notice": null,
+      "notes": [
+        "微信接入会话 pa24-weixin-ac18a11a-2791-4b8f-8676-0b34cd22ebe1 的持久文件缺失，入口未启动；绑定已保存。凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "预览重建会话",
+          "disabled": false
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": null,
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(255, 255, 255)"
+    },
+    {
+      "tag": "1440x900-dark",
+      "status": "连接待恢复",
+      "notice": null,
+      "notes": [
+        "微信接入会话 pa24-weixin-ac18a11a-2791-4b8f-8676-0b34cd22ebe1 的持久文件缺失，入口未启动；绑定已保存。凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "预览重建会话",
+          "disabled": false
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": null,
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(21, 21, 23)"
+    },
+    {
+      "tag": "1920x1080-light",
+      "status": "连接待恢复",
+      "notice": null,
+      "notes": [
+        "微信接入会话 pa24-weixin-ac18a11a-2791-4b8f-8676-0b34cd22ebe1 的持久文件缺失，入口未启动；绑定已保存。凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "预览重建会话",
+          "disabled": false
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": null,
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(255, 255, 255)"
+    },
+    {
+      "tag": "1920x1080-dark",
+      "status": "连接待恢复",
+      "notice": null,
+      "notes": [
+        "微信接入会话 pa24-weixin-ac18a11a-2791-4b8f-8676-0b34cd22ebe1 的持久文件缺失，入口未启动；绑定已保存。凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "预览重建会话",
+          "disabled": false
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": null,
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(21, 21, 23)"
+    }
+  ],
+  "previews": [
+    {
+      "tag": "1280x800-light",
+      "status": "连接待恢复",
+      "notice": null,
+      "notes": [
+        "微信接入会话 pa24-weixin-ac18a11a-2791-4b8f-8676-0b34cd22ebe1 的持久文件缺失，入口未启动；绑定已保存。凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "预览重建会话",
+          "disabled": false
+        },
+        {
+          "text": "确认应用",
+          "disabled": true
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": [
+        "受影响：0 条输入、0 个交办、0 条未结投递，其中 0 条发送待核对。",
+        "将沿用原绑定与凭据新建空白的接入会话，之后照常收信。原接入会话的历史已缺失，无法找回；此前的收件与投递记录仍在账本里。"
+      ],
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(255, 255, 255)"
+    },
+    {
+      "tag": "1280x800-dark",
+      "status": "连接待恢复",
+      "notice": null,
+      "notes": [
+        "微信接入会话 pa24-weixin-ac18a11a-2791-4b8f-8676-0b34cd22ebe1 的持久文件缺失，入口未启动；绑定已保存。凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "预览重建会话",
+          "disabled": false
+        },
+        {
+          "text": "确认应用",
+          "disabled": true
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": [
+        "受影响：0 条输入、0 个交办、0 条未结投递，其中 0 条发送待核对。",
+        "将沿用原绑定与凭据新建空白的接入会话，之后照常收信。原接入会话的历史已缺失，无法找回；此前的收件与投递记录仍在账本里。"
+      ],
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(21, 21, 23)"
+    },
+    {
+      "tag": "1440x900-light",
+      "status": "连接待恢复",
+      "notice": null,
+      "notes": [
+        "微信接入会话 pa24-weixin-ac18a11a-2791-4b8f-8676-0b34cd22ebe1 的持久文件缺失，入口未启动；绑定已保存。凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "预览重建会话",
+          "disabled": false
+        },
+        {
+          "text": "确认应用",
+          "disabled": true
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": [
+        "受影响：0 条输入、0 个交办、0 条未结投递，其中 0 条发送待核对。",
+        "将沿用原绑定与凭据新建空白的接入会话，之后照常收信。原接入会话的历史已缺失，无法找回；此前的收件与投递记录仍在账本里。"
+      ],
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(255, 255, 255)"
+    },
+    {
+      "tag": "1440x900-dark",
+      "status": "连接待恢复",
+      "notice": null,
+      "notes": [
+        "微信接入会话 pa24-weixin-ac18a11a-2791-4b8f-8676-0b34cd22ebe1 的持久文件缺失，入口未启动；绑定已保存。凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "预览重建会话",
+          "disabled": false
+        },
+        {
+          "text": "确认应用",
+          "disabled": true
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": [
+        "受影响：0 条输入、0 个交办、0 条未结投递，其中 0 条发送待核对。",
+        "将沿用原绑定与凭据新建空白的接入会话，之后照常收信。原接入会话的历史已缺失，无法找回；此前的收件与投递记录仍在账本里。"
+      ],
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(21, 21, 23)"
+    },
+    {
+      "tag": "1920x1080-light",
+      "status": "连接待恢复",
+      "notice": null,
+      "notes": [
+        "微信接入会话 pa24-weixin-ac18a11a-2791-4b8f-8676-0b34cd22ebe1 的持久文件缺失，入口未启动；绑定已保存。凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "预览重建会话",
+          "disabled": false
+        },
+        {
+          "text": "确认应用",
+          "disabled": true
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": [
+        "受影响：0 条输入、0 个交办、0 条未结投递，其中 0 条发送待核对。",
+        "将沿用原绑定与凭据新建空白的接入会话，之后照常收信。原接入会话的历史已缺失，无法找回；此前的收件与投递记录仍在账本里。"
+      ],
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(255, 255, 255)"
+    },
+    {
+      "tag": "1920x1080-dark",
+      "status": "连接待恢复",
+      "notice": null,
+      "notes": [
+        "微信接入会话 pa24-weixin-ac18a11a-2791-4b8f-8676-0b34cd22ebe1 的持久文件缺失，入口未启动；绑定已保存。凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "预览重建会话",
+          "disabled": false
+        },
+        {
+          "text": "确认应用",
+          "disabled": true
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": [
+        "受影响：0 条输入、0 个交办、0 条未结投递，其中 0 条发送待核对。",
+        "将沿用原绑定与凭据新建空白的接入会话，之后照常收信。原接入会话的历史已缺失，无法找回；此前的收件与投递记录仍在账本里。"
+      ],
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(21, 21, 23)"
+    }
+  ],
+  "keyboard": {
+    "toButton": {
+      "presses": 1,
+      "reached": true,
+      "ring": "solid 3px"
+    },
+    "toCheckbox": {
+      "presses": 1,
+      "reached": true,
+      "ring": "solid 3px"
+    },
+    "checked": true,
+    "toApply": {
+      "presses": 1,
+      "reached": true,
+      "ring": "solid 3px"
+    },
+    "after": {
+      "status": "正在收信",
+      "notice": "已保存，请核对当前状态。",
+      "notes": [
+        "接入会话已于 2026/12/1 21:28:33 重建；此前的会话历史缺失，无法找回。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": null,
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(255, 255, 255)"
+    },
+    "notice": "已保存，请核对当前状态。"
+  },
+  "rebuilt": [
+    {
+      "tag": "1280x800-light",
+      "status": "正在收信",
+      "notice": null,
+      "notes": [
+        "接入会话已于 2026/12/1 21:28:33 重建；此前的会话历史缺失，无法找回。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": null,
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(255, 255, 255)"
+    },
+    {
+      "tag": "1280x800-dark",
+      "status": "正在收信",
+      "notice": null,
+      "notes": [
+        "接入会话已于 2026/12/1 21:28:33 重建；此前的会话历史缺失，无法找回。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": null,
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(21, 21, 23)"
+    },
+    {
+      "tag": "1440x900-light",
+      "status": "正在收信",
+      "notice": null,
+      "notes": [
+        "接入会话已于 2026/12/1 21:28:33 重建；此前的会话历史缺失，无法找回。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": null,
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(255, 255, 255)"
+    },
+    {
+      "tag": "1440x900-dark",
+      "status": "正在收信",
+      "notice": null,
+      "notes": [
+        "接入会话已于 2026/12/1 21:28:33 重建；此前的会话历史缺失，无法找回。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": null,
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(21, 21, 23)"
+    },
+    {
+      "tag": "1920x1080-light",
+      "status": "正在收信",
+      "notice": null,
+      "notes": [
+        "接入会话已于 2026/12/1 21:28:33 重建；此前的会话历史缺失，无法找回。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": null,
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(255, 255, 255)"
+    },
+    {
+      "tag": "1920x1080-dark",
+      "status": "正在收信",
+      "notice": null,
+      "notes": [
+        "接入会话已于 2026/12/1 21:28:33 重建；此前的会话历史缺失，无法找回。"
+      ],
+      "buttons": [
+        {
+          "text": "刷新状态",
+          "disabled": false
+        },
+        {
+          "text": "重新扫码登录",
+          "disabled": false
+        },
+        {
+          "text": "停止微信入口",
+          "disabled": false
+        },
+        {
+          "text": "预览解绑",
+          "disabled": false
+        },
+        {
+          "text": "上一页",
+          "disabled": true
+        },
+        {
+          "text": "下一页",
+          "disabled": true
+        }
+      ],
+      "preview": null,
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(21, 21, 23)"
+    }
+  ],
+  "errors": []
+}

@@ -1,0 +1,21 @@
+# unit tests on 904cf60 (zcode/issue-314-weixin-session-missing), 2026-12-01 21:29:54 CST, official dsh 0.2.3-alpha.3 CLI / Node v24.22.3
+ ✓ tests/unit/backup-recovery.test.mjs (23 tests) 34419ms
+   ✓ M09 postgres durable records and isolated restore > 微信结果回退到飞书的记录完整才通过恢复校验；回退指向不对、起点段号不对或原行已回退却没有回退行时拒绝 7201ms
+   ✓ M09 postgres durable records and isolated restore > 微信计划关联损坏即使文件哈希正确也拒绝恢复，不把其他运行或格式当作原通知 5899ms
+   ✓ M09 postgres durable records and isolated restore > separate durable create/verify facts, repeat request has one artifact; interrupt stays unresolved 2263ms
+   ✓ M09 postgres durable records and isolated restore > actual native ledger import is readable under restricted role; source bytes unchanged 2263ms
+   ✓ M09 postgres durable records and isolated restore > worker controls and budget ownership survive import; foreign owners fail even with valid file hashes 3457ms
+   ✓ M09 postgres durable records and isolated restore > schema stamps do not certify a ledger with a missing required table or column 3520ms
+   ✓ M09 postgres durable records and isolated restore > missing note numbering object or counter row fails restore before claiming compatibility 2231ms
+   ✓ M09 postgres durable records and isolated restore > actual owner and linked original/Skill content, not rewritten manifest hashes, determine integrity 3399ms
+   ✓ PG dump meta-command and server-program escape attempts fail in isolated restricted import 3118ms
+ ✓ tests/unit/backup.test.mjs (13 tests) 844ms
+ ✓ tests/unit/weixin-send-guards.test.mjs (9 tests) 564ms
+ ✓ tests/unit/weixin-ledger.test.mjs (17 tests) 1194ms
+ ✓ tests/unit/weixin-panel.test.mjs (6 tests) 215ms
+ ✓ tests/unit/weixin-entry-recovery.test.mjs (9 tests) 279ms
+ ✓ tests/unit/weixin-recovery.test.mjs (7 tests) 5ms
+ ✓ tests/unit/backup-session-references.test.mjs (2 tests) 1ms
+ Test Files  8 passed (8)
+      Tests  86 passed (86)
+   Duration  40.28s (transform 379ms, setup 47ms, collect 1.66s, tests 37.52s, environment 1ms, prepare 244ms)

@@ -1,0 +1,49 @@
+# read 2026-12-01 12:28:16 UTC by old-sessions.mjs (read-only)
+== root global dsh home /root/.dsh/sessions {"birth":"2026-08-26T12:07","mtime":"2026-10-17T13:37"}
+  key --DSH-24-PA--  sessions=1  {"birth":"2026-10-17T13:37","mtime":"2026-10-17T13:37"}
+  key --DSH-WorkSpace-DSH~63D2~4EF6~5F00~53D1--  sessions=11  {"birth":"2026-09-18T06:03","mtime":"2026-09-18T09:19"}
+  key --DSH-WorkSpace-~6570~5B57~5458~5DE5~529F~80…  sessions=9  {"birth":"2026-09-20T02:03","mtime":"2026-10-17T08:30"}
+  key --DSH-deepseek-harness--  sessions=1  {"birth":"2026-09-29T03:52","mtime":"2026-09-29T03:52"}
+  key --DSH-dsh-plugins-dsh-research-graph--  sessions=1  {"birth":"2026-09-18T08:45","mtime":"2026-09-18T08:45"}
+  key --DSH-dsh-plugins-dsh-super-team--  sessions=13  {"birth":"2026-09-18T08:45","mtime":"2026-10-06T18:17"}
+  key --tmp-codex-probe-ws--  sessions=3  {"birth":"2026-09-18T15:06","mtime":"2026-09-18T15:11"}
+  key _no-cwd  sessions=33  {"birth":"2026-08-26T12:07","mtime":"2026-08-26T12:07"}
+  total session dirs=72 prefixes={"session":29,"14f655f8":1,"1c0fcb07":1,"621124b3":1,"b59d94f6":1,"41cb423e":1,"71a2d07b":1,"76bcdb1f":1,"95c28e2b":1,"f69db681":1,"754d8ea1":1,"preset-authored":1,"preset-both-full":1,"preset-both-minimal":1,"preset-child":1,"preset-child-parent":1,"preset-child-switch":1,"preset-child-switch-parent":1,"preset-code":1,"preset-code-native":1,"preset-cordis":1,"preset-fork-child":1,"preset-fork-parent":1,"preset-locked":1,"preset-minimal":1,"preset-minimal-meter":1,"preset-no-cordis":1,"preset-product-generation-existing":1,"preset-product-generation-later":1,"preset-products-both-claude-code":1,"preset-products-both-codex":1,"preset-products-both-codex-claude-code":1,"preset-products-both-none":1,"preset-products-claude-codex-claude-code":1,"preset-products-codex-codex-claude-code":1,"preset-products-none-codex-claude-code":1,"preset-readonly":1,"preset-skills-minimal":1,"preset-skills-standard":3,"preset-standard":1,"preset-switch-logged":1,"preset-user":1}
+== 10-26 product backup /DSH/24-PA-backups/pa24-backup-2026-10-26T01-42-07-393Z-1bfd3e30/sessions {"birth":"2026-10-26T01:42","mtime":"2026-10-26T01:42"}
+  key --DSH-24-PA-workspace--  sessions=91  {"birth":"2026-10-26T01:42","mtime":"2026-10-26T01:42"}
+  key --DSH-WorkSpace-~5C71~897F~653B~7565--  sessions=30  {"birth":"2026-10-26T01:42","mtime":"2026-10-26T01:42"}
+  key --DSH-WorkSpace-~91CD~5E86~653B~7565--  sessions=3  {"birth":"2026-10-26T01:42","mtime":"2026-10-26T01:42"}
+  key --root--  sessions=1  {"birth":"2026-10-26T01:42","mtime":"2026-10-26T01:42"}
+  key --root-pa24-ali-workspace--  sessions=2  {"birth":"2026-10-26T01:42","mtime":"2026-10-26T01:42"}
+  total session dirs=127 prefixes={"5491a936":1,"9bf962b5":1,"a8af0bd3":1,"pa24":4,"pa24-work-calendar":2,"pa24-work-digest":8,"pa24-work-handwriting":2,"pa24-work-memo":1,"pa24-work-reminders":2,"session":92,"091b7adb":1,"0ef20f7a":1,"220f0c7b":1,"34f4ffa0":1,"5da8aac5":1,"6133025c":1,"7b3c3a6d":1,"bac6d2e5":1,"c5290335":1,"d09999b1":1,"f0b9911e":1,"f885ac6f":1,"b0976785":1}
+== entries directly under /DSH/24-PA/home (names, type, dates)
+  - {"birth":"2026-10-08T03:54","mtime":"2026-10-08T03:54"} .anonymous-user-id
+  d {"birth":"2026-10-11T13:51","mtime":"2026-11-14T13:06"} .cache
+  d {"birth":"2026-10-08T05:39","mtime":"2026-10-08T05:39"} .config
+  - {"birth":"2026-11-30T09:19","mtime":"2026-11-30T09:19"} .credentials.yaml
+  d {"birth":"2026-10-08T04:14","mtime":"2026-12-01T04:21"} .lark-cli
+  d {"birth":"2026-10-08T04:14","mtime":"2026-10-11T13:51"} .local
+  d {"birth":"2026-10-11T09:55","mtime":"2026-10-11T09:55"} .mcp-auth
+  d {"birth":"2026-10-11T10:26","mtime":"2026-11-26T02:01"} .npm
+  d {"birth":"2026-10-08T03:43","mtime":"2026-12-01T08:14"} 24pa
+  d {"birth":"2026-10-08T07:12","mtime":"2026-10-08T07:12"} attachments
+  d {"birth":"2026-10-12T00:59","mtime":"2026-11-30T09:19"} cache
+  d {"birth":"2026-10-08T07:12","mtime":"2026-11-02T03:54"} llm-deepseek
+  d {"birth":"2026-10-08T03:43","mtime":"2026-10-17T13:37"} profiles
+  d {"birth":"2026-11-14T13:57","mtime":"2026-11-15T06:51"} sessions
+  d {"birth":"2026-11-14T14:56","mtime":"2026-11-14T14:56"} skills
+  d {"birth":"2026-10-08T03:43","mtime":"2026-12-01T08:17"} storages
+== same for /root/.dsh
+  - {"birth":"2026-09-02T22:22","mtime":"2026-09-02T22:22"} .anonymous-user-id
+  - {"birth":"2026-10-06T18:47","mtime":"2026-10-06T18:47"} .credentials.yaml
+  d {"birth":"2026-09-18T09:19","mtime":"2026-09-18T09:19"} attachments
+  d {"birth":"2026-09-18T09:19","mtime":"2026-09-18T09:26"} llm-deepseek
+  d {"birth":"2026-09-25T03:12","mtime":"2026-10-16T15:07"} logs
+  d {"birth":"2026-08-25T02:12","mtime":"2026-09-18T15:06"} profiles
+  - {"birth":"2026-08-31T16:21","mtime":"2026-08-31T16:22"} project-workbench.sqlite
+  - {"birth":"2026-09-20T14:48","mtime":"2026-10-06T18:45"} project-workbench.sqlite-shm
+  - {"birth":"2026-09-20T14:48","mtime":"2026-09-20T14:48"} project-workbench.sqlite-wal
+  d {"birth":"2026-08-26T12:07","mtime":"2026-10-17T13:37"} sessions
+  - {"birth":"2026-09-18T09:28","mtime":"2026-09-18T09:28"} settings.yaml.imported
+  d {"birth":"2026-09-18T02:03","mtime":"2026-10-17T08:30"} storages
+  d {"birth":"2026-09-18T09:25","mtime":"2026-10-06T14:49"} super-team

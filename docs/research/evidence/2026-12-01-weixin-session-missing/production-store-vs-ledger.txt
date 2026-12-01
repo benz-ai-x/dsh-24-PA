@@ -1,0 +1,53 @@
+# read 2026-12-01 12:14:05 UTC by store-vs-ledger.mjs (read-only)
+stores under home/sessions: [{"name":"--DSH-24-PA-workspace--","mtime":"2026-12-01T00:02:40.944Z","dirs":24},{"name":"--DSH-WorkSpace-~65C5~884C~653B~7565--","mtime":"2026-11-15T06:23:16.936Z","dirs":4},{"name":"--DSH-WorkSpace-~65C5~884C~653B~7565-~5C…","mtime":"2026-11-14T13:57:31.011Z","dirs":1}]
+24PA store session dirs: 24
+on-disk session name prefixes: {"pa24":2,"pa24-skill":14,"pa24-weixin":2,"pa24-work-reminders":1,"session":5}
+distinct ledger session refs: 65
+by kind and presence:
+  skill_run/business | MISSING             n= 14  created 2026-11-04T05:49:36 .. 2026-11-14T00:00:00  {"completed":13,"stopped":1}
+  skill_run/business | on-disk             n= 14  created 2026-11-18T00:00:01 .. 2026-12-01T00:00:00  {"completed":14}
+  weixin | MISSING                         n=  1  created 2026-11-08T17:32:20 .. 2026-11-08T17:32:20  {"retired":1}
+  weixin | on-disk                         n=  2  created 2026-11-29T04:22:14 .. 2026-11-30T22:10:42  {"retired":1,"active":1}
+  work_item/digest | MISSING               n=  8  created 2026-10-17T13:58:40 .. 2026-10-24T00:00:01  {"completed":8}
+  work_item/reminders | MISSING            n=  2  created 2026-10-17T14:03:16 .. 2026-10-18T14:14:43  {"completed":2}
+  worker_run | MISSING                     n= 21  created 2026-11-02T03:39:10 .. 2026-11-09T01:19:38  {"stopped":12,"completed":9}
+  worker_run | on-disk                     n=  1  created 2026-12-01T00:02:40 .. 2026-12-01T00:02:40  {"completed":1}
+  workspace | on-disk                      n=  2  created  ..   {}
+per created day (UTC) on-disk/missing:
+  2026-10-17  on-disk   0  missing   2
+  2026-10-18  on-disk   0  missing   2
+  2026-10-19  on-disk   0  missing   1
+  2026-10-20  on-disk   0  missing   1
+  2026-10-21  on-disk   0  missing   1
+  2026-10-22  on-disk   0  missing   1
+  2026-10-23  on-disk   0  missing   1
+  2026-10-24  on-disk   0  missing   1
+  2026-11-02  on-disk   0  missing   8
+  2026-11-03  on-disk   0  missing   7
+  2026-11-04  on-disk   0  missing   6
+  2026-11-05  on-disk   0  missing   3
+  2026-11-06  on-disk   0  missing   2
+  2026-11-07  on-disk   0  missing   1
+  2026-11-08  on-disk   0  missing   2
+  2026-11-09  on-disk   0  missing   2
+  2026-11-10  on-disk   0  missing   1
+  2026-11-11  on-disk   0  missing   1
+  2026-11-12  on-disk   0  missing   1
+  2026-11-13  on-disk   0  missing   1
+  2026-11-14  on-disk   0  missing   1
+  2026-11-18  on-disk   1  missing   0
+  2026-11-19  on-disk   1  missing   0
+  2026-11-20  on-disk   1  missing   0
+  2026-11-21  on-disk   1  missing   0
+  2026-11-22  on-disk   1  missing   0
+  2026-11-23  on-disk   1  missing   0
+  2026-11-24  on-disk   1  missing   0
+  2026-11-25  on-disk   1  missing   0
+  2026-11-26  on-disk   1  missing   0
+  2026-11-27  on-disk   1  missing   0
+  2026-11-28  on-disk   1  missing   0
+  2026-11-29  on-disk   2  missing   0
+  2026-11-30  on-disk   2  missing   0
+  2026-12-01  on-disk   2  missing   0
+store dir mtimes by day: 2026-11-15:2 2026-11-17:1 2026-11-18:1 2026-11-19:1 2026-11-20:1 2026-11-21:1 2026-11-22:1 2026-11-23:1 2026-11-24:1 2026-11-25:1 2026-11-26:3 2026-11-27:1 2026-11-28:1 2026-11-29:2 2026-11-30:4 2026-12-01:2
+archived sessions: 6 | of which on disk: 6

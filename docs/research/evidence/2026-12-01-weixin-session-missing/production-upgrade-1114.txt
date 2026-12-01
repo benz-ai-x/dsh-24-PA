@@ -1,0 +1,81 @@
+# read 2026-12-01 12:27:52 UTC by upgrade-1114.mjs (read-only)
+{"path":"/DSH/24-PA/home","birth":"2026-10-08T03:43:53.672Z","mtime":"2026-12-01T08:13:42.383Z"}
+{"path":"/DSH/24-PA/home/sessions","birth":"2026-11-14T13:57:31.009Z","mtime":"2026-11-15T06:51:48.492Z"}
+{"path":"/DSH/24-PA/home/sessions/--DSH-24-PA-workspace--","birth":"2026-11-15T06:51:48.492Z","mtime":"2026-12-01T00:02:40.944Z"}
+{"path":"/DSH/24-PA/home/storages","birth":"2026-10-08T03:43:53.731Z","mtime":"2026-12-01T08:17:13.836Z"}
+{"path":"/DSH/24-PA/workspace","birth":"2026-10-08T03:43:53.732Z","mtime":"2026-12-01T01:04:47.276Z"}
+--- boots that cover 2026-11-14 (first 12) ---
+(no boots listed for those dates)
+--- pa24 service lines 2026-11-14 00:00 .. 2026-11-15 12:00 that mention session/migrat/store/error (first 40, truncated) ---
+2026-11-14T10:52:41+08:00 <host> start.sh[933230]: dsh: skipping profile bundle "@deepseek-ai/dsh-subagent-claude-code": Error: Plugin @deepseek-ai/dsh-subagent-claude-code@0.2.2-rc.1 is incompatible wit
+2026-11-14T10:52:41+08:00 <host> start.sh[933230]: dsh: skipping profile bundle "@deepseek-ai/dsh-subagent-codex": Error: Plugin @deepseek-ai/dsh-subagent-codex@0.2.2-rc.1 is incompatible with dsh 0.2.2-
+2026-11-14T10:52:41+08:00 <host> start.sh[933230]: dsh: skipping profile bundle "@benz-ai-x/dsh-24pa": Error: Plugin @benz-ai-x/dsh-24pa@0.2.2-rc.1.8 is incompatible with dsh 0.2.2-rc.3: requirements {"e
+2026-11-14T10:52:41+08:00 <host> start.sh[933230]: dsh: skipping profile bundle "@benz-ai-x/dsh-research-graph": Error: Plugin @benz-ai-x/dsh-research-graph@0.2.2-rc.1 is incompatible with dsh 0.2.2-rc.3
+2026-11-14T10:52:42+08:00 <host> start.sh[933230]: dsh: disabling profile plugin row "subagent-model-selection-settings": Plugin @deepseek-ai/dsh-tool-subagent@0.2.2-rc.1 is incompatible with dsh 0.2.2-r
+2026-11-14T10:52:46+08:00 <host> start.sh[933230]: dsh: disabling profile plugin row "tool-subagent": Plugin @deepseek-ai/dsh-tool-subagent@0.2.2-rc.1 is incompatible with dsh 0.2.2-rc.3: requirements {"
+2026-11-14T10:52:46+08:00 <host> start.sh[933230]: dsh: disabling profile plugin row "tool-subagent-fork": Plugin @deepseek-ai/dsh-tool-subagent@0.2.2-rc.1 is incompatible with dsh 0.2.2-rc.3: requiremen
+2026-11-14T10:52:46+08:00 <host> start.sh[933230]: dsh: disabling profile plugin row "tool-subagent": Plugin @deepseek-ai/dsh-tool-subagent@0.2.2-rc.1 is incompatible with dsh 0.2.2-rc.3: requirements {"
+2026-11-14T10:52:46+08:00 <host> start.sh[933230]: dsh: disabling profile plugin row "tool-subagent-fork": Plugin @deepseek-ai/dsh-tool-subagent@0.2.2-rc.1 is incompatible with dsh 0.2.2-rc.3: requiremen
+2026-11-14T10:52:46+08:00 <host> start.sh[933230]: dsh: disabling profile plugin row "tool-subagent": Plugin @deepseek-ai/dsh-tool-subagent@0.2.2-rc.1 is incompatible with dsh 0.2.2-rc.3: requirements {"
+2026-11-14T10:52:46+08:00 <host> start.sh[933230]: dsh: disabling profile plugin row "tool-subagent-fork": Plugin @deepseek-ai/dsh-tool-subagent@0.2.2-rc.1 is incompatible with dsh 0.2.2-rc.3: requiremen
+2026-11-14T10:52:47+08:00 <host> start.sh[933230]: dsh: disabling profile plugin row "subagent-model-selection-settings": Plugin @deepseek-ai/dsh-tool-subagent@0.2.2-rc.1 is incompatible with dsh 0.2.2-r
+2026-11-14T11:02:26+08:00 <host> start.sh[941133]: dsh: skipping profile bundle "@benz-ai-x/dsh-24pa": Error: Plugin @benz-ai-x/dsh-24pa@0.2.2-rc.1.8 is incompatible with dsh 0.2.2-rc.3: requirements {"e
+2026-11-14T11:02:26+08:00 <host> start.sh[941133]: dsh: skipping profile bundle "@benz-ai-x/dsh-research-graph": Error: Plugin @benz-ai-x/dsh-research-graph@0.2.2-rc.1 is incompatible with dsh 0.2.2-rc.3
+2026-11-14T21:20:12+08:00 <host> start.sh[1353633]: dsh: skipping profile bundle "@benz-ai-x/dsh-24pa": Error: Plugin @benz-ai-x/dsh-24pa@0.2.2-rc.1.8 is incompatible with dsh 0.2.2-rc.3: requirements {"
+2026-11-14T21:56:26+08:00 <host> start.sh[1379157]: dsh: skipping profile bundle "@benz-ai-x/dsh-24pa": Error: Plugin @benz-ai-x/dsh-24pa@0.2.2-rc.1.8 is incompatible with dsh 0.2.2-rc.3: requirements {"
+--- other session stores on disk (depth<=7, named sessions, with a jsonl inside) ---
+/home/claude/.claude/sessions
+/home/claude/.kimi-code/sessions
+/home/claude/.kimi-code/locks/sessions
+/DSH/24-PA/home/sessions
+/DSH/24-PA/home/storages/session_projcache/sessions
+/DSH/24-PA/backups/pre-0.2.3-alpha.2.2-20261130/product-backup/pa24-backup-2026-11-30T09-16-32-118Z-b7537f90/sessions
+/DSH/24-PA/backups/pre-0.2.3-alpha.3.1-20261201/product-backup/pa24-backup-2026-11-30T21-00-51-639Z-9994deea/sessions
+/DSH/24-PA/backups/pre-0.2.3-alpha.3.2-20261201/product-backup/pa24-backup-2026-12-01T08-13-34-290Z-6a60b18d/sessions
+/DSH/super-team/home/dsh/sessions
+/DSH/super-team/home/dsh/storages/session_projcache/sessions
+/DSH/24-PA-backups/pa24-backup-2026-10-26T01-42-07-393Z-1bfd3e30/sessions
+/DSH/24-PA-backups/pa24-backup-2026-10-26T01-42-07-393Z-1bfd3e30/storages/session_projcache/sessions
+/root/.dsh/storages/session_projcache/sessions
+/root/.dsh/sessions
+--- deployments dir (names + mtimes) ---
+2026-10-26T02:55 audit-budget.json
+2026-10-26T02:55 audit-calendar.json
+2026-10-26T02:58 audit-health.json
+2026-10-26T02:58 audit-maintenance.json
+2026-10-26T02:55 audit-minutes.json
+2026-10-26T02:55 audit-todos.json
+2026-10-26T02:55 audit-tts-probe.json
+2026-10-26T02:58 audit-voice.json
+2026-10-26T02:58 audit-wecom.json
+2026-10-26T02:58 audit-workspace.json
+2026-11-03T07:35 backup-check.mjs
+2026-10-26T01:46 benz-ai-x-dsh-24pa-0.2.1-rc.3.1-e99c501.tgz
+2026-10-28T08:45 benz-ai-x-dsh-24pa-0.2.1-rc.4.1.tgz
+2026-11-01T12:51 benz-ai-x-dsh-24pa-0.2.1-rc.5.3.tgz
+2026-11-02T06:22 benz-ai-x-dsh-24pa-0.2.1-rc.5.4.tgz
+2026-11-02T06:39 benz-ai-x-dsh-24pa-0.2.1-rc.5.5.tgz
+2026-11-03T07:35 benz-ai-x-dsh-24pa-0.2.1-rc.5.6-36742bd.tgz
+2026-11-02T07:56 benz-ai-x-dsh-24pa-0.2.1-rc.5.6.tgz
+2026-11-05T05:39 benz-ai-x-dsh-24pa-0.2.1-rc.5.7.tgz
+2026-11-06T03:03 benz-ai-x-dsh-24pa-0.2.1-rc.5.8.tgz
+2026-11-06T06:20 benz-ai-x-dsh-24pa-0.2.2-rc.1.1.tgz
+2026-11-14T02:34 dsh-0.2.2-rc.3
+2026-11-30T08:55 dsh-0.2.3-alpha.2
+2026-11-30T20:58 dsh-0.2.3-alpha.3
+2026-10-26T03:11 panel-rpc.mjs
+2026-10-26T01:52 pre-e99c501-profile
+2026-10-26T01:52 pre-e99c501-workspace.sha256
+2026-10-26T01:53 unpacked-e99c501
+2026-11-08T16:13 weixin-279-f26d833
+2026-11-08T18:19 weixin-279-guard-9ddd89a
+2026-11-09T06:52 weixin-audit-8b399f2
+2026-11-09T02:15 weixin-input-close-e63d822
+2026-11-08T14:27 weixin-probe-279-0997b49
+2026-11-08T14:34 weixin-probe-279-579708e
+2026-11-09T01:39 weixin-query-1e95a46
+--- archive / backup dirs that could still hold a pre-upgrade home ---
+/root/pa24-archive drwx------  2 root root     4096 2026-12-01 16:13 . | drwx------ 45 root root     4096 2026-12-01 16:09 .. | -rw-r--r--  1 root root 79832395 2026-11-30 17:16 pre-0.2.3-alpha.2.2-20261130-instance.tar.gz | -rw-r--r--  1 root root 79863702 2026-12-01 05:00 pre-0.2.3-alpha.3.1-20261201-instance.tar.gz | -rw-r--r--  1 root root 80812683 2026-12-01 16:13 pre-0.2.3-alpha.3.2-20261201-instance.tar.gz | 
+/root/24pa-backups (absent)
+/DSH/24-PA/backups drwxr-xr-x 7 root root 4096 2026-12-01 16:13 . | drwxr-xr-x 8 root root 4096 2026-12-01 05:01 .. | drwx------ 2 root root 4096 2026-11-07 23:40 attention-cleanup-20261107-233252 | drwxr-xr-x 2 root root 4096 2026-11-06 17:58 dsh-20261106T175827 | drwx------ 4 root root 4096 2026-11-30 17:23 pre-0.2.3-alpha.2.2-20261130 | drwx------ 3 root root 4096 2026-12-01 05:00 pre-0.2.3-alpha.3.1-20261201 | drwx------ 3 root root 4096 2026-12-01 16:13 pre-0.2.3-alpha.3.2-20261201
+/DSH/24-PA-backups drwx------  3 root root 4096 2026-10-26 09:42 . | drwxr-xr-x 19 root root 4096 2026-11-29 10:45 .. | drwxr-xr-x  7 root root 4096 2026-10-26 09:42 pa24-backup-2026-10-26T01-42-07-393Z-1bfd3e30 | 
