@@ -41,4 +41,4 @@
 | `journal-after-start.log` | 23:50 再读的日志（启动后约 6 分钟） |
 | `after-weixin-live.txt` | 微信入口的读数（23:47:59） |
 | `post-upgrade.log`、`registry-tarball-check.txt`、`calendar-reader-check.json`、`product-backup-after.err` | 升级后的补充核对：服务器从 registry 下载的包、#326 的读取器在真实账号上的读回、被运行中的服务拒绝的演练脚本 |
-| `backup-check-adapted.mjs`、`panel-check.mjs`、`ledger-precheck.mjs`、`mask-deployment-evidence.mjs` | 产生这些输出的脚本（服务器上的路径）。`backup-check-adapted.mjs` 的头注写的还是 rc.5 时代的宿主路径，实际用的路径由部署脚本改写在第 33 行附近；它在服务运行时会拒绝执行（`Stop Host before backup`） |
+| `backup-check-adapted.mjs`、`panel-check.mjs`、`ledger-precheck.mjs`、`mask-deployment-evidence.mjs` | 产生这些输出的脚本（服务器上的路径）。`backup-check-adapted.mjs` 在服务运行时拒绝执行（第 33 行 `Stop Host before backup`）；它第 42 行传给 `WorkspaceBackup.create` 的版本元数据还是 rc.5 时期的值（`dsh` `0.2.1-rc.5`、`package` `0.2.1-rc.5.6`），与当时装着的 alpha.3 宿主、`0.2.3-alpha.3.2` 插件不符——按备份代码（两版 `lib/backup.js` 这一段相同）这组值原样写进备份的 `backup-manifest.json`，清单文件不在留存输出里；脚本本身只打印备份目录与演练结果。它与上一版发版证据里的同一脚本只差备份目录与工作目录两行 |
