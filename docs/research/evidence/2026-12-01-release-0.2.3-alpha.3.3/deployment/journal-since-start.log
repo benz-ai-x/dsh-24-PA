@@ -1,0 +1,16 @@
+Dec 01 23:32:28 [host] start.sh[3171180]: [llm-deepseek-api-key] model listing from https://api.deepseek.com/models loaded 2 model(s), skipped 0 row(s)
+Dec 01 23:32:28 [host] start.sh[3171180]: [llm-deepseek-account] model listing from https://api.deepseek.com/models loaded 2 model(s), skipped 0 row(s)
+Dec 01 23:42:28 [host] start.sh[3171180]: [llm-deepseek-api-key] model listing from https://api.deepseek.com/models loaded 2 model(s), skipped 0 row(s)
+Dec 01 23:42:28 [host] start.sh[3171180]: [llm-deepseek-account] model listing from https://api.deepseek.com/models loaded 2 model(s), skipped 0 row(s)
+Dec 01 23:43:49 [host] systemd[1]: Stopping pa24.service - 24PA (24私助) dsh web host — /DSH/24-PA...
+Dec 01 23:43:50 [host] systemd[1]: pa24.service: Deactivated successfully.
+Dec 01 23:43:50 [host] systemd[1]: Stopped pa24.service - 24PA (24私助) dsh web host — /DSH/24-PA.
+Dec 01 23:43:50 [host] systemd[1]: pa24.service: Consumed 5min 49.680s CPU time over 7h 30min 10.696s wall clock time, 614.2M memory peak.
+Dec 01 23:44:01 [host] systemd[1]: Started pa24.service - 24PA (24私助) dsh web host — /DSH/24-PA.
+Dec 01 23:45:05 [host] start.sh[3362234]: [info]: [ 'event-dispatch is ready' ]
+Dec 01 23:45:05 [host] start.sh[3363080]: [3363080] Using callback port derived from the server URL: 8905
+Dec 01 23:45:05 [host] start.sh[3363080]: [3363080] Discovering OAuth server configuration...
+Dec 01 23:45:06 [host] start.sh[3363080]: [3363080] Discovered authorization server: https://minutes.qwennote.cn
+Dec 01 23:45:06 [host] start.sh[3363080]: [3363080] Initializing auth coordination on-demand
+Dec 01 23:45:06 [host] start.sh[3363080]: [3363080] Another instance is running the sign-in for this server on port 8905
+Dec 01 23:46:09 [host] start.sh[3362234]: dsh web: http://127.0.0.1:8010/?token=[cut]

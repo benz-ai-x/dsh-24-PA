@@ -1,0 +1,10 @@
+✓ Lockfile passes supply-chain policies (verified 1s ago)
+Packages: +3
++++
+Progress: resolved 18, reused 18, downloaded 0, added 3, done
+[WARN] Issues with peer dependencies found. Run "pnpm peers check" to list them.
+
+dependencies:
++ @deepseek-ai/dsh-wecom 0.2.3-alpha.3
+
+Done in 33ms using pnpm v12.10.1

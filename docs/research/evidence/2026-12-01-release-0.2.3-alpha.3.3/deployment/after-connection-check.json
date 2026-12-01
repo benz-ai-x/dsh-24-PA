@@ -1,0 +1,61 @@
+{
+ "checkedAt": "2026-12-01T15:46:10.101Z",
+ "source": {
+  "state": "ok",
+  "message": "文件与当前生效版本一致"
+ },
+ "cli": {
+  "state": "ok",
+  "message": "CLI 可执行",
+  "path": "/DSH/24-PA/home/profiles/web/node_modules/@larksuite/cli/bin/lark-cli",
+  "version": "lark-cli version 1.0.97",
+  "source": "official",
+  "connector": "@deepseek-ai/dsh-feishu@0.2.3-alpha.3"
+ },
+ "auth": {
+  "state": "ok",
+  "message": "登录用户令牌有效，身份与主人一致",
+  "profile": "default",
+  "userName": "[cut]",
+  "openId": "[cut]",
+  "appId": "[id]",
+  "tenantKey": "[cut]",
+  "applicationMatched": true,
+  "verified": true,
+  "matched": true,
+  "tokenStatus": "[cut]"
+ },
+ "resources": [
+  {
+   "id": "folder",
+   "label": "文档目录",
+   "value": "[token]",
+   "state": "ok",
+   "message": "读取接口成功；写入权限由实际任务回执验证"
+  },
+  {
+   "id": "wiki",
+   "label": "知识库",
+   "value": "",
+   "state": "missing",
+   "message": "未配置（可选；备忘与待审文档回退文档目录）"
+  },
+  {
+   "id": "tasklist",
+   "label": "任务清单",
+   "value": "[id]",
+   "state": "ok",
+   "message": "读取接口成功；写入权限由实际任务回执验证"
+  },
+  {
+   "id": "calendar",
+   "label": "本人日历",
+   "value": "primary",
+   "state": "ok",
+   "message": "读取接口成功；写入权限由实际任务回执验证"
+  }
+ ],
+ "nextSteps": [
+  "接入检查全部通过：若面板 readiness 的 feishu 项未显示长连接已启动，按指南·收尾重启宿主；随后在飞书发送 /24pa 做端到端验证（指南·自动验收）。"
+ ]
+}

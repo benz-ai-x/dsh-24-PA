@@ -1,0 +1,61 @@
+{
+ "checkedAt": "2026-12-01T15:43:45.339Z",
+ "source": {
+  "state": "ok",
+  "message": "文件与当前生效版本一致"
+ },
+ "cli": {
+  "state": "ok",
+  "message": "CLI 可执行",
+  "path": "/DSH/24-PA/home/profiles/web/node_modules/@larksuite/cli/bin/lark-cli",
+  "version": "lark-cli version 1.0.97",
+  "source": "official",
+  "connector": "@deepseek-ai/dsh-feishu@0.2.3-alpha.3"
+ },
+ "auth": {
+  "state": "unverified",
+  "message": "身份匹配，但令牌有效性未确认",
+  "profile": "default",
+  "userName": "[cut]",
+  "openId": "[cut]",
+  "appId": "[id]",
+  "tenantKey": "[cut]",
+  "applicationMatched": true,
+  "verified": false,
+  "matched": true,
+  "tokenStatus": "[cut]"
+ },
+ "resources": [
+  {
+   "id": "folder",
+   "label": "文档目录",
+   "value": "[token]",
+   "state": "unchecked",
+   "message": "未检查可读性"
+  },
+  {
+   "id": "wiki",
+   "label": "知识库",
+   "value": "",
+   "state": "missing",
+   "message": "未配置（可选；备忘与待审文档回退文档目录）"
+  },
+  {
+   "id": "tasklist",
+   "label": "任务清单",
+   "value": "[id]",
+   "state": "unchecked",
+   "message": "未检查可读性"
+  },
+  {
+   "id": "calendar",
+   "label": "本人日历",
+   "value": "primary",
+   "state": "unchecked",
+   "message": "未检查可读性"
+  }
+ ],
+ "nextSteps": [
+  "用户令牌有效性未确认：请本人在「飞书插件」页重新登录后复查（指南·故障对照表）。"
+ ]
+}

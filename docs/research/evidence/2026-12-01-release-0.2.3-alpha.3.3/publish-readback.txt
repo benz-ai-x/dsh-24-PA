@@ -1,0 +1,23 @@
+23:37:40 local tgz: benz-ai-x-dsh-24pa-0.2.3-alpha.3.3.tgz 762618 bytes, sha256 e047d2625cdee6f733a268bea13f67cfbe91b1b5eb1629ce8bd8e712f7bbd536 sha1 3f4d64f3d4e114c3c934b67c201f17f867932e00
+23:41:26 npm metadata for 0.2.3-alpha.3.3 visible after about 180s
+  dist.shasum=3f4d64f3d4e114c3c934b67c201f17f867932e00  tarball=https://registry.npmjs.org/@benz-ai-x/dsh-24pa/-/dsh-24pa-0.2.3-alpha.3.3.tgz
+23:41:27   sha1 equals local: yes
+23:41:29 npm tarball from https://registry.npmjs.org/@benz-ai-x/dsh-24pa/-/dsh-24pa-0.2.3-alpha.3.3.tgz 762618 bytes, sha256 e047d2625cdee6f7… equal to local: yes (after about 0s)
+  dsh-0.2.0-rc.2=0.2.0-rc.2.3 (unchanged)
+  dsh-0.2.1-alpha.1=0.2.1-alpha.1.6 (unchanged)
+  dsh-0.2.1-alpha.2=0.2.1-alpha.2.7 (unchanged)
+  dsh-0.2.1-alpha.5=0.2.1-alpha.5.1 (unchanged)
+  dsh-0.2.1-rc.1=0.2.1-rc.1.2 (unchanged)
+  dsh-0.2.1-rc.2=0.2.1-rc.2.9 (unchanged)
+  dsh-0.2.1-rc.3=0.2.1-rc.3.2 (unchanged)
+  dsh-0.2.1-rc.4=0.2.1-rc.4.2 (unchanged)
+  dsh-0.2.1-rc.5=0.2.1-rc.5.8 (unchanged)
+  dsh-0.2.2-rc.1=0.2.2-rc.1.8 (unchanged)
+  dsh-0.2.2-rc.3=0.2.2-rc.3.1 (unchanged)
+  dsh-0.2.3-alpha.2=0.2.3-alpha.2.2 (unchanged)
+  dsh-0.2.3-alpha.3=0.2.3-alpha.3.3 (was 0.2.3-alpha.3.2)
+  latest=0.2.3-alpha.3.3 (was 0.2.3-alpha.3.2)
+23:42:20 github asset: benz-ai-x-dsh-24pa-0.2.3-alpha.3.3.tgz sha256 e047d2625cdee6f7… equal to local: yes
+{"sha":"8e66c2a84ce7832a39b73ac8ce9014e58a2b2adb","type":"commit"}
+23:42:22 done
+github latest release: v0.2.3-alpha.3.3 prerelease=false draft=false published_at=2026-12-01T15:37:25Z assets=benz-ai-x-dsh-24pa-0.2.3-alpha.3.3.tgz 762618

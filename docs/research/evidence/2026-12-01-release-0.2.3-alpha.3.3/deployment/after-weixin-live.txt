@@ -1,0 +1,47 @@
+# read 2026-12-01 15:47:59 UTC by wx-live-check.mjs (read-only; identifiers masked)
+{
+ "at": "2026-12-01T15:47:59.991Z",
+ "service": "active\nTue 2026-12-01 23:44:01 CST",
+ "weixinKeys": [
+  "binding",
+  "phase",
+  "error",
+  "errorKind",
+  "loginPhase",
+  "candidate",
+  "verified",
+  "impact"
+ ],
+ "bindingKeys": [
+  "generation",
+  "workspace_id",
+  "account_id",
+  "owner_id",
+  "session_id",
+  "state",
+  "enabled",
+  "session_ready",
+  "version",
+  "last_received_at",
+  "last_sent_at",
+  "created_at",
+  "updated_at",
+  "session_rebuilt_at"
+ ],
+ "weixin": {
+  "phase": "polling",
+  "error": null
+ },
+ "binding": {
+  "state": "active",
+  "enabled": true,
+  "last_received_at": "2026-12-01T01:06:28.831Z",
+  "last_sent_at": "2026-12-01T00:03:41.427Z",
+  "created_at": "2026-11-30T22:10:42.840Z",
+  "version": 2
+ },
+ "transport": {
+  "lastReceivedAt": null,
+  "lastSentAt": null
+ }
+}
