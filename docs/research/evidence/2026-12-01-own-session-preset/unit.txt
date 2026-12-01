@@ -1,0 +1,30 @@
+== unit tests touched by the fix ==
+-- tests/unit/owned-session-preset.test.mjs (new) + runtime-activation + runtime-ownership, after the refactor --
+ ✓ tests/unit/runtime-ownership.test.mjs (18 tests) 1410ms
+ ✓ tests/unit/transport-activation.test.mjs (14 tests) 1380ms
+ ✓ tests/unit/owned-session-preset.test.mjs (4 tests) 440ms
+ ✓ tests/unit/skill-delegation.test.mjs (3 tests) 110ms
+TypeError: Cannot read properties of undefined (reading 'sessionId')
+ Test Files  1 failed | 4 passed (5)
+      Tests  9 failed | 39 passed (48)
+   Start at  10:03:10
+   Duration  5.86s (transform 331ms, setup 30ms, collect 1.65s, tests 3.59s, environment 0ms, prepare 136ms)
+
+-- tests/unit/workspace-activation.test.mjs: first run after the fix (two cases timed out: the test's create mock returned nothing for the sessions it did not hold, and the fix now reads the returned identity) --
+ ❯ tests/unit/workspace-activation.test.mjs (14 tests | 1 failed) 2477ms
+   × 工作区激活：公开 bind/update/reload，真实文件与账本 > 候选工作区准备中不能读取或修改旧记忆（activate） 86ms
+     → expected TypeError: Cannot read properties of unde… to be null
+AssertionError: expected TypeError: Cannot read properties of unde… to be null
+[TypeError: Cannot read properties of undefined (reading 'sessionId')]
+ ❯ tests/unit/workspace-activation.test.mjs:123:21
+ Test Files  1 failed (1)
+      Tests  1 failed | 13 passed (14)
+   Start at  12:35:57
+   Duration  3.32s (transform 342ms, setup 13ms, collect 685ms, tests 2.48s, environment 0ms, prepare 39ms)
+
+-- after the mock returns the created identity --
+ ✓ tests/unit/workspace-activation.test.mjs (14 tests) 2314ms
+ Test Files  1 passed (1)
+      Tests  14 passed (14)
+   Start at  12:36:13
+   Duration  3.06s (transform 313ms, setup 13ms, collect 602ms, tests 2.31s, environment 0ms, prepare 30ms)

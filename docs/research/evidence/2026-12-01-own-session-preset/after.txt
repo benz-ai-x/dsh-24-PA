@@ -1,0 +1,6 @@
+== the same file after the fix (worktree build of the fix, then the candidate tarball in the full regression) ==
+ ✓ tests/e2e/owned-session-preset.e2e.mjs (3 tests) 10084ms
+ Test Files  1 passed (1)
+      Tests  3 passed (3)
+   Start at  10:06:47
+   Duration  10.30s (transform 52ms, setup 15ms, collect 66ms, tests 10.08s, environment 0ms, prepare 32ms)
