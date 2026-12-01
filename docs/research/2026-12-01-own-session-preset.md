@@ -58,9 +58,11 @@ ADR-0001 原有的一句「若原会话被用户改成其他 preset，保留历�
 
 ## 验证
 
-被审查提交 `bb8288e`（一个提交：`src/runtime.ts`、ADR、三个新旧单测文件、一个新端到端文件）。证据在 [evidence/2026-12-01-own-session-preset/](evidence/2026-12-01-own-session-preset/README.md)。
+被审查提交 `aa2a908`（`bb8288e`：`src/runtime.ts`、ADR、四个新旧单测文件、一个新端到端文件；`8340213`：记录与证据；`aa2a908`：审查第 1 轮的清偿）。证据在 [evidence/2026-12-01-own-session-preset/](evidence/2026-12-01-own-session-preset/README.md)。
 
-- **构建**（`build.txt`）：`git archive bb8288e` 的干净导出上 `npm ci`、`npm run build`、`tsc`、`preset:check` 退出码都是 0。候选包 163 个文件、757615 字节，SHA-256 `93f20ff9d6a6e0d70f2bdcd86a9feacdab223b7738b5d11dbea0fdc66c5862ce`，与已发布的 `0.2.3-alpha.3.1` 只差 `lib/runtime.js`（`tarball.txt`）。
-- **全量回归**（`full-regression.txt`）：官方 `0.2.3-alpha.3` CLI，候选包为每个端到端启动的被测包；168 个文件（单元 121、端到端 47）全部通过，2292 例里 2291 过、1 既有跳过、0 失败；12:43:50 开始，用时 1570.13 秒；起跑时负载 3.61、Spotlight 工作进程 0 个。新端到端 3 例、新单测 4 例都在其中。
-- **第一轮全量**（`first-full-run.txt`，提交 `f2d2f0c`，包内容与 `bb8288e` 相同）：163 过、5 失败，用时 2 小时 23 分。四个端到端文件（`f01`、`f12`、`f05`、`manticore-memory`）是启动时插件安装超出夹具 180 秒上限（`dsh plugin add 失败（exit null）`），机器安静后单独重跑各 8/8、3/3、7/7、4/4 通过（`reruns-after-first-run.txt`）；两个单测用例是 `workspace-activation` 里替身 `create` 对没按住的请求不返回编号（`unit.txt`），已改替身，随后整轮重跑。
+- **构建**（`build.txt`）：`git archive aa2a908` 的干净导出上 `npm ci`、`npm run build`、`tsc`、`preset:check` 退出码都是 0。候选包 163 个文件、757620 字节，SHA-256 `94421bcc0265612e63a02db181e0eeb4319520c9297758ed2dc4a081f041a42c`，与已发布的 `0.2.3-alpha.3.1` 只差 `lib/runtime.js`（`tarball.txt`）。
+- **全量回归**（`full-regression.txt`）：官方 `0.2.3-alpha.3` CLI，候选包为每个端到端启动的被测包；168 个文件（单元 121、端到端 47）全部通过，2295 例里 2294 过、1 既有跳过、0 失败；13:45:47 开始，用时 1574.88 秒；起跑时负载 4.78、Spotlight 工作进程 0 个。新端到端 3 例、新单测 7 例都在其中。
+- **上一轮**（`full-regression-bb8288e.txt`）：`bb8288e` 上同样 168 个文件全部通过（2291 过、1 跳过，1570.13 秒）。
+- **第一轮全量**（`first-full-run.txt`，提交 `f2d2f0c`，包内容与 `bb8288e` 相同）：163 过、5 失败，用时 2 小时 23 分。四个端到端文件（`f01`、`f12`、`f05`、`manticore-memory`）是启动时插件安装超出夹具 180 秒上限（`dsh plugin add 失败（exit null）`），机器安静后单独重跑各 8/8、3/3、7/7、4/4 通过（`reruns-after-first-run.txt`）；两个单测用例是 `workspace-activation` 里替身 `create` 对没按住的请求不返回编号（`unit.txt`），已改替身。
 - **修前修后**（`before.txt`、`after.txt`）：新端到端在已发布包上一例通过、两例失败；修后三例通过。
+- **8010 的会话存储**（`sessions-on-8010.txt`）：只读核对，见「没有做的与边界」。
