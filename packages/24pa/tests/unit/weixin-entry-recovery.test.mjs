@@ -34,6 +34,7 @@ beforeEach(async () => {
     available: () => true, execute: work => work(), received: () => {},
     request: async endpoint => {
       if (endpoint.endsWith('getupdates')) return { http: 200, data: { ret: 0, msgs: [], get_updates_buf: '' } };
+      if (endpoint.includes('get_bot_qrcode')) return { http: 500, data: {} };
       if (endpoint.endsWith('sendmessage')) { sent.push(endpoint); return { http: 200, data: { ret: 0 } }; }
       throw new Error('Unexpected external endpoint');
     } });
@@ -56,6 +57,8 @@ it('会话缺失时凭据也不在、或凭据库读不出来：下一步分别�
   await access.start(); expect(await access.snapshot()).toMatchObject({ errorKind: 'session_missing' }); expect((await access.snapshot()).error).toContain('凭据也不在');
   await corrupt();
   await access.start(); expect(await access.snapshot()).toMatchObject({ errorKind: 'session_missing' }); expect((await access.snapshot()).error).toContain('凭据库也无法读取');
+  await mkdir(join(root, '.24pa/weixin'), { recursive: true }); await writeFile(join(root, '.24pa/weixin/secrets.json'), JSON.stringify({ version: 1, bindings: { [identity.generation]: { ...identity, accountId: 'another-bot', token: 'test-private-token', base: 'https://ilinkai.weixin.qq.com' } } }));
+  await access.start(); expect((await access.snapshot()).error).toContain('凭据与原绑定不一致');
 });
 it('会话在但不是本绑定的24私助会话：报归属不符，不报缺失，也不提供重建', async () => {
   stored = { header: { id: binding.session_id, cwd: root, agentPreset: 'standard' }, events: [] }; await credentials(); await access.start();
@@ -93,7 +96,7 @@ it('重建会话：有未结投递或会话仍在时预览被拒；无未结时�
   await expect(access.preview('rebuild')).rejects.toThrow('未结');
   await db.query('delete from pa24.outbox where id = $1', [pending.row.id]);
   const preview = await access.preview('rebuild');
-  expect(preview).toMatchObject({ action: 'rebuild', sessionMissing: true, impact: { inbox: [], work: [], deliveries: [], unknown: [] }, current: { accountId: 'bot', ownerId: 'owner' } });
+  expect(preview).toMatchObject({ action: 'rebuild', sessionMissing: true, credentials: 'present', impact: { inbox: [], work: [], deliveries: [], unknown: [] }, current: { accountId: 'bot', ownerId: 'owner' } });
   expect(created).toEqual([]);
   await access.apply(preview.previewId);
   const state = await settled(value => value.phase === 'polling');
@@ -103,6 +106,12 @@ it('重建会话：有未结投递或会话仍在时预览被拒；无未结时�
   expect(resumed).toEqual([]);
   // The session is there now: a second rebuild must not touch it.
   await expect(access.preview('rebuild')).rejects.toThrow('仍在');
+});
+it('会话缺失且凭据不在时预览照常给出，但写明凭据不可用；登录失败等无关错误不清掉入口问题的类别，重建入口仍在', async () => {
+  await access.start(); expect(await access.snapshot()).toMatchObject({ errorKind: 'session_missing' });
+  expect(await access.preview('rebuild')).toMatchObject({ sessionMissing: true, credentials: 'absent' });
+  await access.startLogin(); expect(await access.snapshot()).toMatchObject({ errorKind: 'session_missing' });
+  expect((await access.snapshot()).error).toContain('微信二维码获取失败');
 });
 it('预览之后、确认之前出现未结记录：应用被拒，不新建会话', async () => {
   await credentials(); await access.start();

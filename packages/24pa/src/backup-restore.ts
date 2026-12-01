@@ -216,15 +216,16 @@ function closure(records: Record<string, Record<string, any>[]>) {
 /** The sessions a restore still refers to, each marked whether only history refers to it (#314). */
 export function sessionReferences(records: Record<string, Record<string, any>[]>, sourceRoot: string) {
   const refs = new Map<string, BackupSessionReference>();
-  // A finished run or a retired binding refers to history only: losing that session loses what can be looked back
-  // on, not a way to continue (#314). One reference that still needs the session keeps it out of history.
+  // A session is history only when every reference to it is history: a finished run, a retired binding or read
+  // evidence (#314). Losing it loses what can be looked back on, not a way to continue. One reference that still
+  // needs the session keeps it in use.
   const FINISHED = ['completed', 'failed', 'stopped', 'timed_out', 'rejected'];
-  const retired = new Set((records.weixin_binding ?? []).filter(row => row.state !== 'active').map(row => row.session_id));
+  const settled = (status: unknown) => !UNSETTLED_WORK_STATUSES.includes(status as any);
   const add = (id: unknown, parent?: string | null, history = false) => {
     if (typeof id !== 'string' || !id) return;
     const prior = refs.get(id);
     if (prior?.parent !== undefined && parent !== undefined && prior.parent !== parent) throw new Error(`会话父子记录冲突：${id}`);
-    refs.set(id, { ...prior, id, ...(parent !== undefined ? { parent } : {}), cwd: sourceRoot, history: (prior?.history ?? true) && (history || retired.has(id)) });
+    refs.set(id, { ...prior, id, ...(parent !== undefined ? { parent } : {}), cwd: sourceRoot, history: (prior?.history ?? true) && history });
   };
   const nativeSkill = (run: Record<string, any>) => run.mode !== 'template' && (
     ['running', 'waiting', 'needs_reconciliation'].includes(run.status)
@@ -232,13 +233,14 @@ export function sessionReferences(records: Record<string, Record<string, any>[]>
     || (records.skill_run_call ?? []).some(row => row.run_id === run.id)
     || (records.skill_run_native ?? []).some(row => row.run_id === run.id));
   for (const row of records.workspace_state ?? []) { add(row.local_session_id, null); add(row.feishu_session_id, null); }
-  for (const row of records.weixin_binding ?? []) if (row.session_ready || row.state === 'active') add(row.session_id, null, row.state !== 'active');
+  for (const row of records.weixin_binding ?? []) if (row.session_ready || row.state === 'active') add(row.session_id, null, row.state === 'retired');
   for (const row of records.work_item ?? []) {
-    add(row.parent_session_id);
-    if (row.child_session_id && row.status !== 'queued' && !row.active_skill_run_id && !row.active_worker_run_id) add(row.child_session_id, row.parent_session_id, !UNSETTLED_WORK_STATUSES.includes(row.status));
+    // A settled item refers to its parent as history only; an unsettled one still needs it.
+    add(row.parent_session_id, undefined, settled(row.status));
+    if (row.child_session_id && row.status !== 'queued' && !row.active_skill_run_id && !row.active_worker_run_id) add(row.child_session_id, row.parent_session_id, settled(row.status));
   }
   for (const run of records.skill_run ?? []) {
-    add(run.source_session_id);
+    add(run.source_session_id, undefined, FINISHED.includes(run.status));
     if (nativeSkill(run)) add(run.session_id, run.mode === 'business' ? run.source_session_id : null, FINISHED.includes(run.status));
   }
   for (const row of records.skill_run_session ?? []) {

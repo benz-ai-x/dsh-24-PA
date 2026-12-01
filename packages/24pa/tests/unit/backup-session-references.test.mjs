@@ -28,3 +28,15 @@ it('同一会话只要仍有一个在途引用就算在用；退休绑定的会�
     worker_run: [{ work_item_id: 'old', session_id: 'child', status: 'completed', snapshot: {} }, { work_item_id: 'old', session_id: 'child', status: 'waiting', snapshot: {} }],
   })).toEqual({ 'wx-retired': true, child: false });
 });
+it('已退休的绑定仍被在途交办当作父会话时算在用；不属于任何绑定、只被已结束运行引用的会话算历史；待激活的绑定算在用', () => {
+  expect(historyOf({
+    weixin_binding: [{ session_id: 'wx-retired', state: 'retired' }, { session_id: 'wx-pending', state: 'pending', session_ready: true }],
+    work_item: [
+      { id: 'running', parent_session_id: 'wx-retired', child_session_id: 'child-running', status: 'running' },
+      { id: 'done', parent_session_id: 'old-root', child_session_id: 'child-done', status: 'completed' },
+    ],
+    worker_run: [{ work_item_id: 'running', session_id: 'child-running', status: 'running', snapshot: {} }],
+    skill_run: [{ id: 'skill-done', source_session_id: 'old-root', session_id: 'skill-session', mode: 'local', status: 'stopped' }],
+    skill_run_call: [{ run_id: 'skill-done', call_id: 'c1' }],
+  })).toEqual({ 'wx-retired': false, 'wx-pending': false, 'child-running': false, 'old-root': true, 'child-done': true, 'skill-session': true });
+});
