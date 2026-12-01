@@ -259,7 +259,7 @@ if (error instanceof JsonlGenerationUnsupportedMigrationError) {
 
 ## 对 46 个缺失会话的解释力
 
-总体结论：宿主 `dsh-v0.2.3-alpha.3` 的 JSONL 存储层是**纯追加、永不主动删除、永不搬移目录**的设计，且默认进程内子代理（`spawn`/`fork`）同样强制持久化并与父会话落在同一 `<key>` 目录。因此，**宿主正常机制不能解释「已经跑过事件的会话文件从整个 `DSH_HOME/sessions/` 消失」**；宿主源码能给出的实质解释集中在「跨 `<key>` 目录落盘」「惰性落盘未物化」「外部 subagent / SQLite 后端分流」几条边界，其余需指向宿主外因素（24PA 插件/演练逻辑或运维环境）。
+总体结论：宿主 `dsh-v0.2.3-alpha.3` 的 JSONL 存储层是**纯追加、永不主动删除、永不搬移目录**的设计，且默认进程内子代理（`spawn`/`fork`）同样强制持久化并与父会话落在同一 `<key>` 目录。因此，**宿主正常机制不能解释「已经跑过事件的会话文件从整个 `DSH_HOME/sessions/` 消失」**；宿主源码能给出的实质解释集中在「跨 `<key>` 目录落盘」「惰性落盘未物化」「外部 subagent / SQLite 后端分流」几条边界，其余需指向宿主外因素（24私助 插件/演练逻辑或运维环境）。
 
 ### 45 个已完成子会话缺失
 
@@ -269,8 +269,8 @@ if (error instanceof JsonlGenerationUnsupportedMigrationError) {
   - 排除「本地子会话因自身运行 cwd 不同而落到其他 `<key>` 目录」：本地子会话的 `header.cwd` 继承的是**父会话的 `header.cwd`**（`child-agent.ts:137`），不是子会话运行目录。
 - **宿主源码可部分解释的边界情形（仍属推断，待生产核实）**：
   1. **推断 1（若父会话 `header.cwd` 并非 `/DSH/24-PA/workspace`）**：如果产生这些子会话的父会话创建时 `cwd` 是 `undefined`（→ `_no-cwd/`）或是旁边的其他工作区目录，则子会话会随父会话落在同层的另一个 `<key>` 目录里，不在 `--DSH-24-PA-workspace--/` 下。该推断**只能解释**「按目录检查 `--DSH-24-PA-workspace--/` 缺失」或「演练只拷贝了该单个 `<key>` 目录」；若对完整 `home/sessions/` 调用 `open(id, 'read')` 仍抛 `SessionPersistenceNotFoundError`，则此条不成立（因为 `findLog` 会扫全部 `<key>` 目录）。
-  2. **推断 2（若使用了外部 subagent provider）**：若晨报/提醒/Skill/任务/日历子会话实际走的是 `subagent-dsh-sdk`（独立 `dshHome`）或 `subagent-claude-code`/`acp`/`codex`，则根本不会在宿主 `<DSH_HOME>/sessions/` 产生文件。需核对 24PA 调用的是哪类 provider（若走默认 `spawn`/`fork` 则排除）。
-  3. **推断 3（宿主之外的删除、目录切换或备份范围遗漏）**：鉴于 45 个子会话绝大多数「早已完成」（已过惰性落盘期），若确认它们走默认 `spawn`/`fork` 且完整 `home/sessions/`（含所有同层目录及 `_no-cwd/`）下均无文件、也未启用 `session-persistence-sqlite`（即无 `.segments/sessions.sqlite`），则宿主源码**无法解释**文件为何消失，高度指向宿主之外的原因（例如历史 `DSH_HOME` 迁移/重建未带全旧 `sessions/`、外部脚本或人工清理、或 24PA 账本/演练打包逻辑本身的问题；以上均属推断，本次未读 24PA 源码）。
+  2. **推断 2（若使用了外部 subagent provider）**：若晨报/提醒/Skill/任务/日历子会话实际走的是 `subagent-dsh-sdk`（独立 `dshHome`）或 `subagent-claude-code`/`acp`/`codex`，则根本不会在宿主 `<DSH_HOME>/sessions/` 产生文件。需核对 24私助 调用的是哪类 provider（若走默认 `spawn`/`fork` 则排除）。
+  3. **推断 3（宿主之外的删除、目录切换或备份范围遗漏）**：鉴于 45 个子会话绝大多数「早已完成」（已过惰性落盘期），若确认它们走默认 `spawn`/`fork` 且完整 `home/sessions/`（含所有同层目录及 `_no-cwd/`）下均无文件、也未启用 `session-persistence-sqlite`（即无 `.segments/sessions.sqlite`），则宿主源码**无法解释**文件为何消失，高度指向宿主之外的原因（例如历史 `DSH_HOME` 迁移/重建未带全旧 `sessions/`、外部脚本或人工清理、或 24私助 账本/演练打包逻辑本身的问题；以上均属推断，本次未读 24私助 源码）。
 
 ### 1 个在用微信根会话缺失
 

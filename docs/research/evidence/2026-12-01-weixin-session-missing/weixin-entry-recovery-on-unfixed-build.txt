@@ -1,0 +1,24 @@
+# tests/unit/weixin-entry-recovery.test.mjs on the UNFIXED build of d9034af (clean lib/ of d9034af; only this test file, the final version of the fix branch, was copied in), 2026-12-01 21:58:19 CST
+   × 接入会话的持久文件缺失：说清缺的是会话、凭据完好，并给出重建与解绑两条下一步 40ms
+     → expected { binding: { …(14) }, …(6) } to match object { phase: 'error', …(1) }
+   × 会话缺失时凭据也不在、或凭据库读不出来：下一步分别写明，不混成一句话 20ms
+     → expected { binding: { …(14) }, …(6) } to match object { errorKind: 'session_missing' }
+   × 会话在但不是本绑定的24私助会话：报归属不符，不报缺失，也不提供重建 30ms
+     → expected { binding: { …(14) }, …(6) } to match object { phase: 'error', …(1) }
+   × 凭据库读不出来、凭据属于别的绑定：与会话问题分开报，各给下一步 21ms
+     → expected { binding: { …(14) }, …(6) } to match object { phase: 'error', …(1) }
+   × 宿主读会话的能力不可用时按原话报告原因，不归到缺失 28ms
+     → expected { binding: { …(14) }, …(6) } to match object { phase: 'error', …(1) }
+   × 绑定退休后入口回到未绑定，不再带着上一条绑定的错误 19ms
+     → expected { binding: null, …(6) } to match object { phase: 'unbound', …(3) }
+   × 重建会话：有未结投递或会话仍在时预览被拒；无未结时预览、确认后按原编号新建空白会话并沿用绑定 27ms
+     → expected { binding: { …(14) }, …(6) } to match object { errorKind: 'session_missing' }
+   × 会话缺失且凭据不在时预览照常给出，但写明凭据不可用；登录失败等无关错误不清掉入口问题的类别，重建入口仍在 19ms
+     → expected { binding: { …(14) }, …(6) } to match object { errorKind: 'session_missing' }
+   × 预览之后、确认之前出现未结记录：应用被拒，不新建会话 29ms
+     → expected undefined to be null
+   × 同一身份续期遇到会话文件缺失：预览即说明无法保留原会话并指向重建，不在应用时才失败 19ms
+     → promise resolved "{ …(7) }" instead of rejecting
+⎯⎯⎯⎯⎯⎯ Failed Tests 10 ⎯⎯⎯⎯⎯⎯⎯
+ Test Files  1 failed (1)
+      Tests  10 failed (10)
