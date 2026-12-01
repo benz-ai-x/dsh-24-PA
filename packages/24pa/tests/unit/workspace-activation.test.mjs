@@ -26,7 +26,7 @@ function runtime(env = {}) {
   const ctx = {
     skills: null, get: () => null,
     workspaceRegistry: { list: () => [], create: async path => ({ id: path, path, title: '24私助' }) },
-    sessionController: { create: vi.fn(async request => { sessions.set(request.sessionId, { id: request.sessionId, ctx: {}, session: { header: { cwd: request.workspaceId, agentPreset: request.agentPreset } } }); return { sessionId: request.sessionId }; }), rename: async () => {}, resolveAgent: async id => ({ agent: sessions.get(id) }) },
+    sessionController: { create: vi.fn(async request => { sessions.set(request.sessionId, { id: request.sessionId, ctx: {}, session: { header: { cwd: request.workspaceId, agentPreset: request.agentPreset } } }); return { sessionId: request.sessionId }; }), rename: async () => {}, resolveAgent: async id => sessions.has(id) ? { agent: sessions.get(id) } : { error: new Error('missing agent') } },
   };
   const rt = new PaRuntime(ctx, { stateDirectory: root, workspacePath: '', env, reminderTickMs: 60000, larkCliBin: 'lark-cli', wecomCliBin: 'wecom-cli', cliTimeoutMs: 1000 });
   runtimes.push(rt); return { rt, ctx };

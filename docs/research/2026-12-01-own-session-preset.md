@@ -35,17 +35,19 @@ dsh 网页加载时，前端会对工作区里一个空白会话发不带预设�
 
 `src/runtime.ts`：
 
-- `ownedSessionPlan(kind, id)`：先 `resolveAgent` 读预设，返回三种处置。预设仍是24私助→`reuse`；会话不存在→`restore`；预设是别的：本地助理会话，或已有对话（`turn/start`）的接入会话→`replace`；空白的接入会话→`restore`。
-- `settleOwnedSession(current, plan, create, fresh, adopt)`：`reuse` 时不发 `create`；`restore` 时按原名点名一次；`replace` 时用新编号另建并 `adopt`。宿主返回的编号与点名不同时（检查与复用之间开始对话了、预设被锁）按返回的编号收编，不留下空会话。没有预设名册的宿主抛 `agent-preset/conflict` 时仍走 `replace`。
-- `createOwnedSession`（运行中，每条入站前）与 `prepareOwnedSession`（激活工作区时）都走这两步；运行中替换时写入工作区状态并 `notifyOwner`，激活时替换则进 `sessionNotices`。`openLocalSession` 的既有规则不变（预设不对就另建），只共用编号与预设读取。
-- 假宿主：`tests/unit/transport-activation.test.mjs` 里替身 `resolveAgent` 返回的 Agent 现在带 `header.agentPreset`，两条「入站半路按住」的用例改为按住对接入会话的第一次读取（原来按住 `create`——修后入站路径不再调它）；`tests/unit/meeting-source.test.mjs` 的 `create` 替身返回创建的编号。新单测 `tests/unit/owned-session-preset.test.mjs` 的假宿主按上面的宿主契约建模（已开始的会话被点名就另铸），4 例覆盖：在用时不再 `create`、不铸会话；已开始且被改预设→另建、记录、通知、下一条入站走新会话；空白被改预设→点名一次改回、不另建不通知；本地会话被改预设→不动它、另建并通知。
+- `ownedSessionPlan(kind, id)`：先 `resolveAgent` 读预设，返回三种处置。预设仍是24私助→`reuse`；会话不存在→`claim`；预设是别的：已有对话（`turn/start`）→`replace`，空白→`claim`。只有宿主自己的「不存在」（`{ error }`）算不存在，读取本身出错就让它出错。
+- `settleOwnedSession(kind, current, plan, workspace, adopt)`：`reuse` 时不发 `create`；`claim` 时按原名点名一次；`replace` 时用新编号另建并 `adopt`。宿主返回的编号与点名不同时（检查与复用之间开始对话了、预设被锁）按返回的编号收编，不留下空会话。没有预设名册的宿主抛 `agent-preset/conflict` 时仍走 `replace`。
+- `createOwnedSession`（运行中，每条入站前）与 `prepareOwnedSession`（激活工作区时）都走这两步；运行中替换时写入工作区状态并 `notifyOwner`，激活时替换则进 `sessionNotices`。`openLocalSession` 的既有规则不变（预设不对就另建、不通知），只共用编号与预设读取。
+- 假宿主：`tests/unit/transport-activation.test.mjs` 里替身 `resolveAgent` 返回的 Agent 现在带 `header.agentPreset`、不存在的会话返回 `{ error }`（宿主契约），两条「入站半路按住」的用例改为按住对接入会话的第一次读取（原来按住 `create`——修后入站路径不再调它）；`tests/unit/workspace-activation.test.mjs`、`tests/unit/meeting-source.test.mjs` 的替身同样补齐，后者与 `workspace-activation` 的 `create` 替身返回创建的编号。新单测 `tests/unit/owned-session-preset.test.mjs` 的假宿主按上面的宿主契约建模（已开始的会话被点名就另铸），7 例覆盖：在用时不再 `create`、不铸会话；接入会话已开始且被改预设→另建、记录、通知、下一条入站走新会话；空白的接入会话、空白的本地会话被改预设→点名一次改回、不另建不通知；本地会话已开始且被改预设→不动它、另建并通知；宿主交回另一个编号→按交回的收编；没有预设名册的宿主报 `agent-preset/conflict`→仍另建并通知。
 
 ## 口径
 
 ADR-0001 原有的一句「若原会话被用户改成其他 preset，保留历史并建立正确的新入口，不重写旧会话身份」按下面的口径执行，已记为该 ADR 的 2026-12-01 修订：
 
-- 空白的飞书接入会话原地改回：其中没有主人的任何对话，而飞书入站只认这一个会话。这是修前就有的自愈行为，保留。
-- 已有对话的接入会话、任何被改成其他预设的本地助理会话：原样保留，另建并通知。本地会话的这一条与面板「打开」的既有规则一致（修前 `establishSessions` 对空白的本地会话是原地改回，现在也另建——这是本次唯一的行为变化，为的是两种路径一个口径）。
+- 空白的会话（接入或本地）原地改回：其中没有主人的任何对话，不管预设是谁改的。这是修前就有的行为，保留。
+- 已有对话而被改成其他预设的：原样保留，另建新会话，入站与激活路径上另建时通知主人。面板「打开」触发的另建不通知，与修前相同。
+
+除两个缺陷本身，没有别的行为变化。
 
 ## 没有做的与边界
 

@@ -1,0 +1,9 @@
+read 2026-12-01 13:39:10 on 8010, read-only: the workspace session store of /DSH/24-PA (dsh 0.2.3-alpha.3, 24PA 0.2.3-alpha.3.1)
+session directories: 24
+session-<uuid> directories (what the host mints): 5
+  session-316e480…  modified 2026-11-17 14:09  8.0K
+  session-4eaacd5…  modified 2026-11-30 17:19  484K
+  session-532883a…  modified 2026-11-26 12:13  8.0K
+  session-7d34d56…  modified 2026-12-01 05:01  20K
+  session-e983267…  modified 2026-11-26 13:39  20K
+24PA own sessions: 19 (pa24-<hash>-feishu, pa24-<hash>-local, pa24-weixin-…, pa24-skill-…, pa24-work-…)

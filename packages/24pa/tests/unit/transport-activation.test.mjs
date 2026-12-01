@@ -19,7 +19,7 @@ async function fixture() {
   const sessions = new Map(), catalogs = new Map();
   const ctx = { skills: null, get: name => name === 'sessionQuery' ? { observeSession: async id => ({ projections: { values: { subagentCatalog: catalogs.get(id) ?? [] } }, [Symbol.dispose]: () => {} }) } : name === 'agents' ? sessions : null,
     workspaceRegistry: { create: async path => ({ id: path, path, title: '24私助' }) },
-    sessionController: { create: async request => { sessions.set(request.sessionId, { id: request.sessionId, ctx: {}, session: { header: { cwd: request.workspaceId, agentPreset: request.agentPreset } } }); return { sessionId: request.sessionId }; }, rename: async () => {}, resolveAgent: async id => ({ agent: sessions.get(id) }) },
+    sessionController: { create: async request => { sessions.set(request.sessionId, { id: request.sessionId, ctx: {}, session: { header: { cwd: request.workspaceId, agentPreset: request.agentPreset } } }); return { sessionId: request.sessionId }; }, rename: async () => {}, resolveAgent: async id => sessions.has(id) ? { agent: sessions.get(id) } : { error: new Error('missing agent') } },
     subagents: { drainDescendants: async () => {} },
   };
   const rt = new PaRuntime(ctx, { stateDirectory: root, workspacePath: '', reminderTickMs: 60000,
@@ -114,7 +114,7 @@ describe('已持久接收的飞书委托归属', () => {
     ctx.sessions = { flush: async () => {} };
     const agent = id => ({ agent: { session: { id, header: { agentPreset: 'pa24' }, ownEvents: () => [] } } });
     // The inbound is held where the runtime first reads the access session, before anything reaches the host.
-    ctx.sessionController.resolveAgent = vi.fn(async id => agent(id)).mockImplementationOnce(async id => { ready(); await proceed(); return agent(id); });
+    ctx.sessionController.resolveAgent = vi.fn(async id => agent(id)).mockImplementationOnce(async id => { ready(); await proceed; return agent(id); });
     ctx.sessionController.prompt = vi.fn(async () => ({accepted:true}));
     try {
       await rt.getTransport().inject({ ...event('owned-input'), senderOpenId: 'owner', text: 'A private input' });

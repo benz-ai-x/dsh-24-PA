@@ -1,5 +1,5 @@
 // #297 end-to-end: the dsh web page names a blank workspace session in session/create without a preset, and
-// the host reorganizes that session under the default preset — including 24私助's own access session. Real dsh
+// the host reorganizes that session under the default preset — including 24PA's own access session. Real dsh
 // Loader and Host, real native sessions, SQLite, fake Feishu transport, scripted model. The page's request is
 // replayed with `cwd` instead of `workspaceId`: the host accepts either and reuses a named blank session the
 // same way. Each describe boots its own host so the access session starts blank.
