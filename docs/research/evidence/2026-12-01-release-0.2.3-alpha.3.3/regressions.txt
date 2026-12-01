@@ -1,0 +1,38 @@
+# full regressions of the three fix branches, each on a clean export with the official dsh 0.2.3-alpha.3 CLI and the branch's own candidate tarball as the package under test; summary lines copied from the vitest logs
+
+## #330 (#326)
+regressed commit: d400836  (PR head at merge: e52a5fd)
+candidate tarball: sha256 28f7f2085ae779da5df9f1d3a9b3851b6e04dedd02536c43dbea541881a69b91  757829 bytes
+start: load settled at 21:37:19: 4.28 7.49 7.43; spotlight workers: 0
+ Test Files  168 passed (168)
+      Tests  2296 passed | 1 skipped (2297)
+   Duration  1555.05s (transform 1.28s, setup 472ms, collect 18.41s, tests 1516.83s, environment 15ms, prepare 4.27s)
+    ✓ tests/e2e/weixin.e2e.mjs (14 tests) 53818ms
+    ✓ tests/unit/worker-run.test.mjs (38 tests) 4619ms
+    ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 25391ms
+    ✓ tests/unit/manticore-calendar-reader.test.mjs (9 tests) 15ms
+
+## #331 (#298)
+regressed commit: b1ff9e3  (PR head at merge: b1ff9e3)
+candidate tarball: sha256 b979743a444467c410b7bc64a1a15ef929b59d27dcd1214fd7fe90b36cadba0f  758168 bytes
+start: load settled at 22:12:58: 3.88 6.29 5.01; spotlight workers: 0
+ Test Files  168 passed (168)
+      Tests  2299 passed | 1 skipped (2300)
+   Duration  1586.73s (transform 1.30s, setup 496ms, collect 18.78s, tests 1547.74s, environment 15ms, prepare 4.36s)
+    ✓ tests/e2e/weixin.e2e.mjs (14 tests) 54344ms
+    ✓ tests/unit/worker-run.test.mjs (39 tests) 4812ms
+    ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 28026ms
+    ✓ tests/unit/manticore-calendar-reader.test.mjs (7 tests) 14ms
+
+## #332 (#314)
+regressed commit: 7a3ef3e  (PR head at merge: 7a3ef3e)
+candidate tarball: sha256 d9ddd19720136af8f1da5151d59792ebed25ce22022f840aa9f799ac1351e357  762390 bytes
+start: load settled at 22:51:15: 4.38 6.81 5.57; spotlight workers: 0
+ Test Files  170 passed (170)
+      Tests  2318 passed | 1 skipped (2319)
+   Duration  1685.43s (transform 1.25s, setup 498ms, collect 18.88s, tests 1646.28s, environment 15ms, prepare 4.38s)
+    ✓ tests/e2e/weixin.e2e.mjs (15 tests) 58708ms
+    ✓ tests/unit/worker-run.test.mjs (39 tests) 4584ms
+    ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 25240ms
+    ✓ tests/unit/manticore-calendar-reader.test.mjs (9 tests) 15ms
+
