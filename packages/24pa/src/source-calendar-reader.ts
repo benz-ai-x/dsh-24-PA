@@ -148,9 +148,14 @@ export class SourceCalendarReader {
     if (from !== requestedFrom || to !== requestedTo) reasons.push('企微仅核验当前时间前后 30 天，未覆盖完整请求时段');
     const zone = this.deps.timeZone();
     const { data } = await this.deps.wecom(['calendar', 'schedules', 'list', '--begin-time', wecomWallTime(new Date(from), zone), '--end-time', wecomWallTime(new Date(to), zone)]);
-    if (!Array.isArray(data?.schedule_list)) throw new Error('企微日程列表无法解析。');
-    if (data.schedule_list_count !== data.schedule_list.length || data.has_more === true) reasons.push('企微日程返回数量或范围不完整');
-    for (const raw of data.schedule_list) {
+    // CLI 1.3.4 omits schedule_list when the window holds no schedule and
+    // reports the zero count alone. Only that shape is an empty window; any
+    // other missing array is a list that could not be read.
+    const scheduleList = Array.isArray(data?.schedule_list) ? data.schedule_list
+      : data?.schedule_list === undefined && data?.schedule_list_count === 0 ? [] : null;
+    if (!scheduleList) throw new Error('企微日程列表无法解析。');
+    if (data.schedule_list_count !== scheduleList.length || data.has_more === true) reasons.push('企微日程返回数量或范围不完整');
+    for (const raw of scheduleList) {
       const item = this.wecomItem(target, raw);
       if (!item) { reasons.push('企微日程存在无法解析的标识或时间'); continue; }
       if (item.startTime! >= new Date(query.to!) || item.endTime! <= new Date(query.from!)) continue;

@@ -59,8 +59,19 @@ describe('Manticore 原生日程读取', () => {
     const result = await reader(async args => args.includes('instance_view') ? { data: { items: [raw(), { event_id: 'bad' }] } } : { data: { items: [] } }).read(target, query);
     expect(result.state).toBe('partial'); expect(result.items[0].roles.reason).toContain('结束标记'); expect(result.reason).toContain('无法解析');
   });
+  const wecom = { ...target, platform: 'wecom', identity: { platform: 'wecom', ownerId: 'u-me', authority: 'bot:b' }, resource: { kind: 'authorized_scope', id: 'authorized' } };
   it('企微授权范围按真实 userid 判断参与，姓名不能补造组织者；超出 30 天明确部分范围', async () => {
-    const result = await reader(async () => { throw Error('不应调用'); }, async () => ({ data: { schedule_list: [{ schedule_id: 'w1', subject: '外部日程', begin_time: '2026-10-23 09:00:00', end_time: '2026-10-23 10:00:00', creator_name: '主人', attendees: [{ userid: 'u-me', name: '别名' }], timezone: { timezone_id: 'Asia/Shanghai' } }], schedule_list_count: 1 } })).read({ ...target, platform: 'wecom', identity: { platform: 'wecom', ownerId: 'u-me', authority: 'bot:b' }, resource: { kind: 'authorized_scope', id: 'authorized' } }, { ...query, to: '2026-12-01T00:00:00Z' });
+    const result = await reader(async () => { throw Error('不应调用'); }, async () => ({ data: { schedule_list: [{ schedule_id: 'w1', subject: '外部日程', begin_time: '2026-10-23 09:00:00', end_time: '2026-10-23 10:00:00', creator_name: '主人', attendees: [{ userid: 'u-me', name: '别名' }], timezone: { timezone_id: 'Asia/Shanghai' } }], schedule_list_count: 1 } })).read(wecom, { ...query, to: '2026-12-01T00:00:00Z' });
     expect(result.state).toBe('partial'); expect(result.items[0].roles.values).toEqual(['participant']); expect(result.reason).toContain('30 天'); expect(result.items[0].roles.reason).toContain('组织者');
+  });
+  it('企微空窗口：CLI 1.3.4 省略 schedule_list 只给零计数，按完整的空列表读取，不判为无法解析', async () => {
+    const result = await reader(async () => { throw Error('不应调用'); }, async () => ({ data: { security_notice: 'notice', extra_identity_context: 'context', schedule_list_count: 0 } })).read(wecom, query);
+    expect(result.state).toBe('complete'); expect(result.items).toHaveLength(0); expect(result.reason).toBeUndefined();
+  });
+  it('企微日程列表缺少数组但没有零计数，仍判为无法解析；不把读不到的列表当成没有日程', async () => {
+    for (const data of [{ security_notice: 'notice' }, { schedule_list_count: 2 }, { schedule_list: null, schedule_list_count: 0 }]) {
+      const result = await reader(async () => { throw Error('不应调用'); }, async () => ({ data })).read(wecom, query);
+      expect(result.state).toBe('failed'); expect(result.items).toHaveLength(0); expect(result.reason).toContain('企微日程列表无法解析');
+    }
   });
 });

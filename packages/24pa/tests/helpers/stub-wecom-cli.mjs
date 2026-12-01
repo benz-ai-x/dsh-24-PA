@@ -195,7 +195,8 @@ if (plain[0] === 'calendar' && plain[1] === 'schedules' && plain[2] === 'list') 
   const list = [...schedules.values()]
     .filter(s => !s.canceled)
     .filter(s => !begin || !end || (s.begin_time < end && s.end_time > begin));
-  ok({ schedule_list: list, schedule_list_count: list.length });
+  // As CLI 1.3.4 does: a window without schedules reports the zero count and omits the list.
+  ok({ ...(list.length ? { schedule_list: list } : {}), schedule_list_count: list.length });
 }
 
 if (plain[0] === 'calendar' && plain[1] === 'schedules' && plain[2] === 'create') {
