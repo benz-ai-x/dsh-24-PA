@@ -59,11 +59,12 @@ ADR-0001 原有的一句「若原会话被用户改成其他 preset，保留历�
 
 ## 验证
 
-被审查提交 `aa2a908`（`bb8288e`：`src/runtime.ts`、ADR、四个新旧单测文件、一个新端到端文件；`8340213`：记录与证据；`aa2a908`：审查第 1 轮的清偿）。证据在 [evidence/2026-12-01-own-session-preset/](evidence/2026-12-01-own-session-preset/README.md)。
+被审查提交 `f7901f7`（`bb8288e`：`src/runtime.ts`、ADR、四个新旧单测文件、一个新端到端文件；`8340213`：记录与证据；`aa2a908`、`f7901f7`：审查第 1、2 轮的清偿；随包内容只在 `bb8288e`、`aa2a908`、`f7901f7` 三个提交里变过）。证据在 [evidence/2026-12-01-own-session-preset/](evidence/2026-12-01-own-session-preset/README.md)。
 
-- **构建**（`build.txt`）：`git archive aa2a908` 的干净导出上 `npm ci`、`npm run build`、`tsc`、`preset:check` 退出码都是 0。候选包 163 个文件、757620 字节，SHA-256 `94421bcc0265612e63a02db181e0eeb4319520c9297758ed2dc4a081f041a42c`，与已发布的 `0.2.3-alpha.3.1` 只差 `lib/runtime.js`（`tarball.txt`）。
-- **全量回归**（`full-regression.txt`）：官方 `0.2.3-alpha.3` CLI，候选包为每个端到端启动的被测包；168 个文件（单元 121、端到端 47）全部通过，2295 例里 2294 过、1 既有跳过、0 失败；13:45:47 开始，用时 1574.88 秒；起跑时负载 4.78、Spotlight 工作进程 0 个。新端到端 3 例、新单测 7 例都在其中。
-- **上一轮**（`full-regression-bb8288e.txt`）：`bb8288e` 上同样 168 个文件全部通过（2291 过、1 跳过，1570.13 秒）。
+- **构建**（`build.txt`）：`git archive f7901f7` 的干净导出上 `npm ci`、`npm run build`、`tsc`、`preset:check` 退出码都是 0。候选包 163 个文件、757622 字节，SHA-256 `146b8c4fed1971f998cab3ffef680f9a91928969174a899d790441d9c6d79dd5`，与已发布的 `0.2.3-alpha.3.1` 只差 `lib/runtime.js`（`tarball.txt`）。
+- **最终提交的全量回归**（`full-regression.txt`）：官方 `0.2.3-alpha.3` CLI，候选包为每个端到端启动的被测包；168 个文件（单元 121、端到端 47）166 过、2 失败；2295 例里 2292 过、1 既有跳过、2 失败；14:33:16 开始，用时 1808.56 秒；起跑时负载 4.92、Spotlight 工作进程 0 个。两个失败文件各自单独重跑两次都通过：`manticore-budget`（9/9、9/9）是 #298 记录的预算等待偶发；`manticore-materials`（3/3、3/3）是那一例里一次宿主启动没在 90 秒内打出地址（环境停顿，单跑 9 秒）。两者都与本修复无关，但这一轮不是全绿，如实记录。
+- **上一提交 `aa2a908` 的全量回归**（`full-regression-aa2a908.txt`）：168 个文件全部通过（2294 过、1 跳过，1574.88 秒）。`aa2a908` 与 `f7901f7` 的随包差别只是 `ownedSessionPlan` 少一个不再读的参数；该提交上六个相关单测文件 65/65、新端到端 3/3（`unit.txt`、`after.txt`）。
+- **`bb8288e` 的全量回归**（`full-regression-bb8288e.txt`）：168 个文件全部通过（2291 过、1 跳过，1570.13 秒）。
 - **第一轮全量**（`first-full-run.txt`，提交 `f2d2f0c`，包内容与 `bb8288e` 相同）：163 过、5 失败，用时 2 小时 23 分。四个端到端文件（`f01`、`f12`、`f05`、`manticore-memory`）是启动时插件安装超出夹具 180 秒上限（`dsh plugin add 失败（exit null）`），机器安静后单独重跑各 8/8、3/3、7/7、4/4 通过（`reruns-after-first-run.txt`）；两个单测用例是 `workspace-activation` 里替身 `create` 对没按住的请求不返回编号（`unit.txt`），已改替身。
 - **修前修后**（`before.txt`、`after.txt`）：新端到端在已发布包上一例通过、两例失败；修后三例通过。
 - **8010 的会话存储**（`sessions-on-8010.txt`）：只读核对，见「没有做的与边界」。
