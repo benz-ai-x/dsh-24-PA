@@ -1,0 +1,11 @@
+=== registry tarball check (on the server, 2026-12-01 16:26) ===
+url: https://registry.npmjs.org/@benz-ai-x/dsh-24pa/-/dsh-24pa-0.2.3-alpha.3.2.tgz
+http 200, 757675 bytes
+sha256 a1868723bcb7c6a7fbf2fd0441de3a785785105f3fe1bf2afe47a7dec04245ba
+sha256 of the uploaded tarball a1868723bcb7c6a7fbf2fd0441de3a785785105f3fe1bf2afe47a7dec04245ba
+byte-identical to the uploaded tarball: yes
+
+=== packages of the fresh preflight profile (24pa 0.2.3-alpha.3.2 + alpha.3 connectors) present in production? ===
+preflight packages: 128; production packages: 226
+=== present in the preflight profile but not in production ===
+(end)

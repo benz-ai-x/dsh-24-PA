@@ -1,0 +1,7 @@
+2026-12-01 16:13:29 upgrade start; pa24: active
+2026-12-01 16:13:29 systemctl stop pa24
+2026-12-01 16:13:30 stopped at 2026-12-01 16:13:29
+2026-12-01 16:13:35 backup.sh exit=0
+2026-12-01 16:13:39 install.sh exit=0
+2026-12-01 16:13:39 systemctl start rc=0 at 2026-12-01 16:13:39; status now: active; NRestarts=0; stopped since 2026-12-01 16:13:29
+2026-12-01 16:13:39 upgrade done; pa24: active

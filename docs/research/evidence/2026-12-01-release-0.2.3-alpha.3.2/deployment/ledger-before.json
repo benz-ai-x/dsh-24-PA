@@ -1,0 +1,150 @@
+{
+ "db": "pa24.db",
+ "integrity": "ok",
+ "tableCount": 83,
+ "schema": {
+  "version": 36,
+  "applied": 36
+ },
+ "pa24_outbox": [
+  {
+   "state": "sent",
+   "n": 140
+  }
+ ],
+ "pa24_inbox": [
+  {
+   "state": "delivered",
+   "n": 20
+  },
+  {
+   "state": "rejected",
+   "n": 2
+  },
+  {
+   "state": "admitted",
+   "n": 1
+  }
+ ],
+ "pa24_digest_plan": [
+  {
+   "state": "stopped",
+   "n": 1
+  },
+  {
+   "state": "paused",
+   "n": 1
+  },
+  {
+   "state": "active",
+   "n": 1
+  }
+ ],
+ "pa24_task_plan_delivery": null,
+ "pa24_skill_run": [
+  {
+   "state": "completed",
+   "n": 27
+  },
+  {
+   "state": "stopped",
+   "n": 1
+  }
+ ],
+ "pa24_worker_run": [
+  {
+   "state": "stopped",
+   "n": 12
+  },
+  {
+   "state": "completed",
+   "n": 11
+  }
+ ],
+ "outboxUnsent": [],
+ "outboxFailed": [],
+ "rowCounts": {
+  "pa24_action_operation": 3,
+  "pa24_backup_record": 2,
+  "pa24_binding": 2,
+  "pa24_budget_release": 0,
+  "pa24_budget_request": 187,
+  "pa24_budget_wait": 0,
+  "pa24_calendar_event": 1,
+  "pa24_calendar_sync_state": 1,
+  "pa24_delivery_review": 0,
+  "pa24_digest_occurrence": 7,
+  "pa24_digest_plan": 3,
+  "pa24_digest_work_binding": 3,
+  "pa24_health_evidence": 236,
+  "pa24_health_identity": 2,
+  "pa24_health_monitor": 1,
+  "pa24_health_test": 0,
+  "pa24_inbox": 23,
+  "pa24_ledger_owner": 1,
+  "pa24_material_read_evidence": 0,
+  "pa24_memo": 0,
+  "pa24_message_route": 27,
+  "pa24_minutes": 0,
+  "pa24_note": 0,
+  "pa24_note_action_link": 0,
+  "pa24_note_material": 0,
+  "pa24_note_page": 0,
+  "pa24_note_seq": 1,
+  "pa24_note_version": 0,
+  "pa24_outbox": 140,
+  "pa24_outreach": 0,
+  "pa24_plan_trigger": 38,
+  "pa24_project": 0,
+  "pa24_project_task": 0,
+  "pa24_reminder_occurrence": 0,
+  "pa24_reminder_rule": 1,
+  "pa24_remote_message_route": 16,
+  "pa24_review_decision": 0,
+  "pa24_review_reminder": 0,
+  "pa24_review_token": 0,
+  "pa24_run_diagnostic": 1,
+  "pa24_schema_migrations": 36,
+  "pa24_skill_change": 0,
+  "pa24_skill_entry": 0,
+  "pa24_skill_plan_block": 0,
+  "pa24_skill_run": 28,
+  "pa24_skill_run_admission_guard": 4,
+  "pa24_skill_run_call": 105,
+  "pa24_skill_run_control": 51,
+  "pa24_skill_run_input": 27,
+  "pa24_skill_run_native": 0,
+  "pa24_skill_run_resume": 0,
+  "pa24_skill_run_review": 0,
+  "pa24_skill_run_session": 28,
+  "pa24_skill_version": 0,
+  "pa24_source_evidence": 2,
+  "pa24_source_membership": 32,
+  "pa24_source_object": 32,
+  "pa24_source_observation": 17,
+  "pa24_source_registration": 2,
+  "pa24_source_registry_state": 1,
+  "pa24_task": 1,
+  "pa24_task_plan_block": 1,
+  "pa24_task_plan_change": 29,
+  "pa24_task_plan_delivery": 48,
+  "pa24_task_plan_delivery_change": 0,
+  "pa24_task_plan_migration": 1,
+  "pa24_task_plan_notice": 29,
+  "pa24_task_plan_run_outcome": 28,
+  "pa24_task_template": 0,
+  "pa24_task_template_instance": 0,
+  "pa24_waiting_item": 0,
+  "pa24_weixin_batch": 36,
+  "pa24_weixin_binding": 3,
+  "pa24_weixin_input_review": 1,
+  "pa24_work_change": 25,
+  "pa24_work_item": 60,
+  "pa24_work_planning": 25,
+  "pa24_work_planning_revision": 31,
+  "pa24_worker_run": 23,
+  "pa24_worker_run_call": 80,
+  "pa24_worker_run_input": 23,
+  "pa24_workspace_state": 1
+ }
+}
