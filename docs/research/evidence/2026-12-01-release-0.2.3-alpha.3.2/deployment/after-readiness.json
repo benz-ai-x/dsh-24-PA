@@ -1,0 +1,52 @@
+{
+ "readiness": [
+  {
+   "id": "host",
+   "state": "ok",
+   "message": "24私助 Host 运行中（Node v24.22.3，dsh 0.2.3-alpha.3，24私助插件 0.2.3-alpha.3.2，飞书 SDK 1.74.0，官方连接器 @deepseek-ai/dsh-feishu@0.2.3-alpha.3、@deepseek-ai/dsh-wecom@0.2.3-alpha.3）"
+  },
+  {
+   "id": "config",
+   "state": "ok",
+   "message": "配置有效：模式=飞书，profile=default，加载于 2026/12/1 16:14:42"
+  },
+  {
+   "id": "postgres",
+   "state": "ok",
+   "message": "SQLite 业务账本已连接（pa24.db）"
+  },
+  {
+   "id": "[id]",
+   "state": "ok",
+   "message": "工作区：/DSH/24-PA/[id]"
+  },
+  {
+   "id": "feishu",
+   "state": "ok",
+   "message": "飞书长连接已启动（sdk-ws）；收 无 / 发 无"
+  },
+  {
+   "id": "vendor-cli",
+   "state": "ok",
+   "message": "lark-cli：官方连接器提供（@deepseek-ai/dsh-feishu@0.2.3-alpha.3，/DSH/24-PA/home/profiles/web/node_modules/@larksuite/cli/bin/lark-cli）；wecom-cli：官方连接器提供（@deepseek-ai/dsh-wecom@0.2.3-alpha.3，/DSH/24-PA/home/profiles/web/node_modules/@wecom/cli-linux-arm64/bin/wecom-cli）"
+  },
+  {
+   "id": "sessions",
+   "state": "ok",
+   "message": "飞书接入会话 pa24-998c36…-feishu；本地助理会话 pa24-998c36…-local"
+  }
+ ],
+ "transport": {
+  "connected": true,
+  "name": "sdk-ws",
+  "lastReceivedAt": null,
+  "lastSentAt": null
+ },
+ "workspaceMode": null,
+ "weixin": {
+  "phase": "polling",
+  "bindingState": "active",
+  "enabled": true
+ },
+ "wecom": null
+}

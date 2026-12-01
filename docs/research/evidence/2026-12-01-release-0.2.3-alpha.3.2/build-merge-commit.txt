@@ -1,0 +1,19 @@
+release commit: 9b5b144e8ca0162074edc95e455126d5de357c32
+export files: 1311
+start 2026-12-01 16:08:15  node v24.22.3  npm 11.19.1  host under test: 0.2.3-alpha.3
+exported version (first): 0.2.3-alpha.3.2
+npm ci (first) exit=0
+npm run build exit=0
+tsc exit=0
+preset:check exit=0
+client.js syntax exit=0
+exported version (again): 0.2.3-alpha.3.2
+npm ci (again) exit=0
+tarball: benz-ai-x-dsh-24pa-0.2.3-alpha.3.2.tgz
+files in tarball: 163
+bytes: 757675
+sha256: a1868723bcb7c6a7fbf2fd0441de3a785785105f3fe1bf2afe47a7dec04245ba
+sha1: 6ff46db442de48e62cc270b7b54fd294d6397613
+second export: sha256 a1868723bcb7c6a7fbf2fd0441de3a785785105f3fe1bf2afe47a7dec04245ba  757675 bytes
+cmp exit=0 (0 = byte-identical)
+end 2026-12-01 16:08:42

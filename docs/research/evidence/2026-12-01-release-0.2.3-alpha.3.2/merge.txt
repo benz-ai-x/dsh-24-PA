@@ -1,0 +1,2 @@
+PR #328 MERGED mergedAt=2026-12-01T08:07:56Z (16:07:56 local) mergeCommit=9b5b144e8ca0162074edc95e455126d5de357c32 head=ffa0bd700a14d15a072fe7f6b1073e5927dec276 base=main
+release commit inside the PR: 76b34d598cd5e2279368b72b21554afc7a25c221 (the candidate tarball was built from it; the commits after it only add the record and the evidence)

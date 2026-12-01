@@ -1,0 +1,6 @@
+merge commit 9b5b144 (two independent exports, build-merge-commit.txt) against the release candidate built from 76b34d5 (build.txt):
+a1868723bcb7c6a7fbf2fd0441de3a785785105f3fe1bf2afe47a7dec04245ba  candidate/benz-ai-x-dsh-24pa-0.2.3-alpha.3.2.tgz
+a1868723bcb7c6a7fbf2fd0441de3a785785105f3fe1bf2afe47a7dec04245ba  final/benz-ai-x-dsh-24pa-0.2.3-alpha.3.2.tgz
+cmp: byte-identical
+lib/ manifest of the merge-commit tarball against lib-manifest.txt (which is identical to the #327 fix candidate's): identical
+git diff --stat ffa0bd7 9b5b144 -- packages/24pa: 0 lines (0 = no difference between the PR head and the merge commit under packages/24pa)

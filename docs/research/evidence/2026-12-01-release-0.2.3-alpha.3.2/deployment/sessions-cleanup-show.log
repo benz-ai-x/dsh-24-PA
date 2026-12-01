@@ -1,0 +1,4 @@
+{"step":"show","found":5,"before":[{"id":"session-316e480…","listed":true,"running":false,"blank":true},{"id":"session-4eaacd5…","listed":true,"running":false,"blank":false},{"id":"session-532883a…","listed":true,"running":false,"blank":true},{"id":"session-7d34d56…","listed":true,"running":false,"blank":false},{"id":"session-e983267…","listed":true,"running":false,"blank":false}]}
+--- registry: which workspace accounts these sessions ---
+workspaces: []
+archived total: 0 minted archived: 0
