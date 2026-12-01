@@ -1,0 +1,12 @@
+# wecom-cli 1.3.4 calendar schedules list, real CLI with the owner's authorized account on this Mac, 2026-12-01 21:12:13 CST
+# only key names and counts are printed; schedule contents are not
+wecom-cli wecom-cli 1.3.4 (wecom 2026-09-23T11:50:48Z f9b2815)
+--- window 2026-11-29 00:00:00 .. 23:59:59 ---
+keys: ["extra_identity_context","schedule_list_count","security_notice"]
+schedule_list: undefined | schedule_list_count: 0 | has_more: undefined
+--- window 2026-12-01 00:00:00 .. 23:59:59 ---
+keys: ["extra_identity_context","schedule_list_count","security_notice"]
+schedule_list: undefined | schedule_list_count: 0 | has_more: undefined
+--- window 2026-11-25 00:00:00 .. 23:59:59 ---
+keys: ["extra_identity_context","schedule_list","schedule_list_count","security_notice"]
+schedule_list: object (array) 3 | has_more: undefined
