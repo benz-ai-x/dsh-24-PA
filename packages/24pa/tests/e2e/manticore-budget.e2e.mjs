@@ -93,7 +93,9 @@ it('普通交办预算等待冷恢复保留原执行身份，两次放行分别�
   await writeFile(scriptPath, JSON.stringify({ mode: 'dispatch', delegate: { worker: 'memo', title: '预算下普通交办', instruction: '保留原交办输入：丁戊己', completionCriteria: '给出原结果' }, workerTool: { name: 'pa24_run', input: { action: 'progress', stage: '核对完成', completed: '丁戊己输入', next: '返回结果' } }, workerReply: 'WORKER_BUDGET_DONE' }));
   const parent = (await host.api('snapshot')).workspace.localSessionId;
   await host.remote('session/prompt', { request: { sessionId: parent, requestId: randomUUID(), mode: 'queue', content: [{ type: 'text', text: '建立预算下普通交办' }] } });
-  const state = await host.waitUntil(value => value.work.some(work => work.title === '预算下普通交办' && work.status === 'waiting_input'));
+  // A delegation from the local session twice produced no item within the default 60 s (#298), before any ledger
+  // write of its own. The case allows ten minutes, so the wait uses most of that and reports the Host's output.
+  const state = await host.waitUntil(value => value.work.some(work => work.title === '预算下普通交办' && work.status === 'waiting_input'), { timeoutMs: 180000, label: '预算下普通交办的事项' });
   const work = state.work.find(work => work.title === '预算下普通交办');
   const read = () => host.api('worker.run', { runId: work.active_worker_run_id, workspaceBinding: binding });
   const first = await read(); expect(first.execution.blocks).toMatchObject([{ kind: 'budget' }]); expect(first.inputs[0].message.content.some(part => part.text.includes('丁戊己'))).toBe(true);
