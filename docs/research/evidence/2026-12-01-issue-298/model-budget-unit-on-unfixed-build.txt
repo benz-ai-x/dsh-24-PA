@@ -1,0 +1,9 @@
+# tests/unit/model-budget.test.mjs on the UNFIXED build of d9034af (clean lib/ of d9034af; only this test file, the final version of the fix branch, was copied in), 2026-12-01 22:03:58 CST
+# command: PA24_E2E_STORAGE=sqlite npx vitest run tests/unit/model-budget.test.mjs -t '写句柄已关|迟迟不离开'
+   × durable model budget / sqlite > 原会话的写句柄已关、还没离开活表：唤醒等它离开后改读持久历史，这次放行照常发出（#298） 34ms
+     → expected +0 to be 1 // Object.is equality
+   × durable model budget / postgres > 原会话的写句柄已关、还没离开活表：唤醒等它离开后改读持久历史，这次放行照常发出（#298） 138ms
+     → expected +0 to be 1 // Object.is equality
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+ Test Files  1 failed (1)
+      Tests  2 failed | 2 passed | 21 skipped (25)

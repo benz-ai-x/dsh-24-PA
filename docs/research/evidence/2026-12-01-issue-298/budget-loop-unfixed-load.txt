@@ -1,0 +1,264 @@
+# manticore-budget.e2e.mjs on the unfixed baseline export, 8 CPU burners, 2026-12-01 20:44:21
+run 1 start 20:44:23 load 4.11 4.61 5.77
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 31318ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 5712ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6409ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1776ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 4528ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 753ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 703ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 6699ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1327ms
+      Tests  9 passed (9)
+   Duration  31.59s (transform 61ms, setup 15ms, collect 105ms, tests 31.32s, environment 0ms, prepare 33ms)
+run 1 exit=0 end 20:44:55 load 6.42 5.11 5.91
+run 2 start 20:44:55 load 6.42 5.11 5.91
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 31362ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 5795ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6404ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1795ms
+   ✓ 预算和主人等待同时存在时，放行保留主人等待；补充后同运行完成 409ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 4043ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 856ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 597ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 7104ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1244ms
+      Tests  9 passed (9)
+   Duration  31.65s (transform 66ms, setup 18ms, collect 111ms, tests 31.36s, environment 0ms, prepare 37ms)
+run 2 exit=0 end 20:45:27 load 8.39 5.75 6.11
+run 3 start 20:45:27 load 8.39 5.75 6.11
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 31173ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 5819ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6100ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1775ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 4009ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 849ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 786ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 7208ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1261ms
+      Tests  9 passed (9)
+   Duration  31.44s (transform 59ms, setup 15ms, collect 100ms, tests 31.17s, environment 0ms, prepare 35ms)
+run 3 exit=0 end 20:45:59 load 10.79 6.58 6.40
+run 4 start 20:45:59 load 10.79 6.58 6.40
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 30842ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 6057ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6127ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1803ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 3978ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 852ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 793ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 6537ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1264ms
+      Tests  9 passed (9)
+   Duration  31.10s (transform 59ms, setup 15ms, collect 99ms, tests 30.84s, environment 0ms, prepare 36ms)
+run 4 exit=0 end 20:46:30 load 10.46 6.92 6.53
+run 5 start 20:46:30 load 10.46 6.92 6.53
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 5937ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6101ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1774ms
+   × 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 28843ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 539ms
+   × 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 831ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 7248ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1274ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  2 failed | 7 passed (9)
+   Duration  56.28s (transform 59ms, setup 16ms, collect 99ms, tests 56.02s, environment 0ms, prepare 34ms)
+run 5 exit=1 end 20:47:27 load 11.34 7.89 6.93
+run 6 start 20:47:27 load 11.34 7.89 6.93
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 31651ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 5991ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6374ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1839ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 4400ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 854ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 778ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 6747ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1260ms
+      Tests  9 passed (9)
+   Duration  31.92s (transform 59ms, setup 15ms, collect 99ms, tests 31.65s, environment 0ms, prepare 36ms)
+run 6 exit=0 end 20:47:59 load 11.10 8.16 7.05
+run 7 start 20:47:59 load 11.10 8.16 7.05
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 31496ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 5951ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6235ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1776ms
+   ✓ 预算和主人等待同时存在时，放行保留主人等待；补充后同运行完成 313ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 4329ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 541ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 586ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 7276ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1248ms
+      Tests  9 passed (9)
+   Duration  31.76s (transform 59ms, setup 15ms, collect 100ms, tests 31.50s, environment 0ms, prepare 35ms)
+run 7 exit=0 end 20:48:32 load 10.51 8.34 7.17
+run 8 start 20:48:32 load 10.51 8.34 7.17
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 31248ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 5706ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6743ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1775ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 4337ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 860ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 574ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 6636ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1265ms
+      Tests  9 passed (9)
+   Duration  31.51s (transform 58ms, setup 15ms, collect 100ms, tests 31.25s, environment 0ms, prepare 34ms)
+run 8 exit=0 end 20:49:04 load 10.35 8.51 7.27
+run 9 start 20:49:04 load 10.35 8.51 7.27
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 31683ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 5776ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6694ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1764ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 4318ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 558ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 593ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 7359ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1252ms
+      Tests  9 passed (9)
+   Duration  31.95s (transform 60ms, setup 16ms, collect 99ms, tests 31.68s, environment 0ms, prepare 35ms)
+run 9 exit=0 end 20:49:36 load 11.04 8.87 7.45
+run 10 start 20:49:36 load 11.04 8.87 7.45
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 32202ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 5740ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6626ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1775ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 4357ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 847ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 787ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 7444ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1255ms
+      Tests  9 passed (9)
+   Duration  32.46s (transform 58ms, setup 14ms, collect 99ms, tests 32.20s, environment 0ms, prepare 35ms)
+run 10 exit=0 end 20:50:09 load 10.51 8.95 7.52
+run 11 start 20:50:09 load 10.51 8.95 7.52
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 31658ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 5763ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6605ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1767ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 4322ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 540ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 590ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 7401ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1241ms
+      Tests  9 passed (9)
+   Duration  31.92s (transform 61ms, setup 16ms, collect 101ms, tests 31.66s, environment 0ms, prepare 34ms)
+run 11 exit=0 end 20:50:41 load 10.38 9.08 7.63
+run 12 start 20:50:41 load 10.38 9.08 7.63
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 31391ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 5793ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6645ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1764ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 3952ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 554ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 681ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 7274ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1289ms
+      Tests  9 passed (9)
+   Duration  31.65s (transform 60ms, setup 16ms, collect 100ms, tests 31.39s, environment 0ms, prepare 34ms)
+run 12 exit=0 end 20:51:14 load 10.73 9.28 7.75
+run 13 start 20:51:14 load 10.73 9.28 7.75
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 31752ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 5703ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6631ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1772ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 4313ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 525ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 798ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 7392ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1251ms
+      Tests  9 passed (9)
+   Duration  32.02s (transform 60ms, setup 18ms, collect 105ms, tests 31.75s, environment 0ms, prepare 33ms)
+run 13 exit=0 end 20:51:46 load 11.17 9.55 7.90
+run 14 start 20:51:46 load 11.17 9.55 7.90
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 31830ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 5700ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6629ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1766ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 4321ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 859ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 788ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 7130ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1243ms
+      Tests  9 passed (9)
+   Duration  32.09s (transform 60ms, setup 15ms, collect 99ms, tests 31.83s, environment 0ms, prepare 35ms)
+run 14 exit=0 end 20:52:19 load 11.94 9.93 8.10
+run 15 start 20:52:19 load 11.94 9.93 8.10
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 6274ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 7126ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1819ms
+   × 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 29331ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 558ms
+   × 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 869ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 7640ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1284ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  2 failed | 7 passed (9)
+   Duration  58.54s (transform 59ms, setup 15ms, collect 99ms, tests 58.28s, environment 0ms, prepare 34ms)
+run 15 exit=1 end 20:53:18 load 11.40 10.11 8.29
+run 16 start 20:53:18 load 11.40 10.11 8.29
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 31819ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 6090ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6145ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1796ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 4569ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 546ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 590ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 7228ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1297ms
+      Tests  9 passed (9)
+   Duration  32.11s (transform 67ms, setup 16ms, collect 119ms, tests 31.82s, environment 0ms, prepare 34ms)
+run 16 exit=0 end 20:53:50 load 11.10 10.16 8.37
+run 17 start 20:53:50 load 11.10 10.16 8.37
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 33625ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 6658ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6677ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1815ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 4582ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 855ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 597ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 7546ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1291ms
+      Tests  9 passed (9)
+   Duration  33.90s (transform 63ms, setup 16ms, collect 105ms, tests 33.62s, environment 0ms, prepare 35ms)
+run 17 exit=0 end 20:54:25 load 11.53 10.35 8.51
+run 18 start 20:54:25 load 11.53 10.35 8.51
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 33159ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 6525ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6702ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1818ms
+   ✓ 预算和主人等待同时存在时，放行保留主人等待；补充后同运行完成 306ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 4258ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 761ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 697ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 7560ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1281ms
+      Tests  9 passed (9)
+   Duration  33.44s (transform 65ms, setup 15ms, collect 112ms, tests 33.16s, environment 0ms, prepare 34ms)
+run 18 exit=0 end 20:54:59 load 12.30 10.72 8.72
+run 19 start 20:54:59 load 12.30 10.72 8.72
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 31562ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 6091ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6770ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1797ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 4050ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 545ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 584ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 6846ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1304ms
+      Tests  9 passed (9)
+   Duration  31.83s (transform 66ms, setup 16ms, collect 110ms, tests 31.56s, environment 0ms, prepare 33ms)
+run 19 exit=0 end 20:55:31 load 11.39 10.65 8.77
+run 20 start 20:55:31 load 11.39 10.65 8.77
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 32386ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 5871ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 6751ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1769ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 4366ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 539ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 725ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 7443ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1246ms
+      Tests  9 passed (9)
+   Duration  32.68s (transform 69ms, setup 18ms, collect 114ms, tests 32.39s, environment 0ms, prepare 38ms)
+run 20 exit=0 end 20:56:04 load 10.86 10.61 8.83

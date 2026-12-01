@@ -1,0 +1,30 @@
+
+ RUN  v2.1.9 [home]/dsh-24-PA-326/packages/24pa
+
+ ❯ tests/unit/worker-run.test.mjs (38 tests | 1 failed) 4984ms
+   × ordinary worker run journal / sqlite > 最终通知更新原调用；明确未执行的取消不冒充未知 26ms
+     → expected 'unknown' to be 'failed' // Object.is equality
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/unit/worker-run.test.mjs > ordinary worker run journal / sqlite > 最终通知更新原调用；明确未执行的取消不冒充未知
+AssertionError: expected 'unknown' to be 'failed' // Object.is equality
+
+Expected: "failed"
+Received: "unknown"
+
+ ❯ tests/unit/worker-run.test.mjs:242:74
+    240|     await hook.result({ ...call, callId: 'before-dispatch' }, { isErro…
+    241|     detail = await repos.workerRuns.detail(item.active_worker_run_id);
+    242|     expect(detail.calls).toHaveLength(2); expect(detail.calls[1].statu…
+       |                                                                          ^
+    243|   });
+    244|   it('续办后的迟到成功只修复原运行，不在新运行伪造 unknown', async () …
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 37 passed (38)
+   Start at  20:25:29
+   Duration  5.45s (transform 127ms, setup 17ms, collect 299ms, tests 4.98s, environment 0ms, prepare 34ms)
+

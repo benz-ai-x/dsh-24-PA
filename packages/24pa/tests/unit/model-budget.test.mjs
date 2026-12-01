@@ -147,17 +147,47 @@ for (const backend of ['sqlite','postgres']) describe('durable model budget / ' 
     expect((await repos.workItems.get(owner.workId)).status).toBe('stopped');
     expect((await repos.modelBudget.release(permit.id)).record.error).toBe('definite rejection');
   });
-  const wakeFixture = () => {
+  const wakeFixture = (deps = {}) => {
     session.header.parentSession = undefined;
     let attempts = 0, response = 'rejected', binding = 'binding';
     const host = { get: () => null, sessions: { get: id => id === session.id ? session : undefined, flush: async () => true }, sessionController: { prompt: async () => {
       attempts++; if (response === 'unknown') throw new Error('connection lost after sending');
       return response === 'rejected' ? { error: new Error('native prompt explicitly rejected') } : { accepted: true };
     } } };
-    const service = new ModelBudgets({ host: () => host, context: () => ({ repos, path: '/workspace', binding, config: config({ maxRequests: 0 }), timeZone: 'Asia/Shanghai', maxWorkers: 1 }), activate() {}, detached: fn => fn() });
+    const service = new ModelBudgets({ host: () => host, context: () => ({ repos, path: '/workspace', binding, config: config({ maxRequests: 0 }), timeZone: 'Asia/Shanghai', maxWorkers: 1 }), activate() {}, detached: fn => fn(), ...deps });
     const input = { workspaceBinding: 'binding', requestId: randomUUID(), runId: owner.runId, workId: owner.workId, sessionId: owner.sessionId, scope: 'next-model-request', confirm: true };
-    return { service, input, attempts: () => attempts, rebind: () => { binding = 'binding-after-restart'; input.workspaceBinding = binding; }, respond: value => { response = value; } };
+    return { service, host, input, attempts: () => attempts, rebind: () => { binding = 'binding-after-restart'; input.workspaceBinding = binding; }, respond: value => { response = value; } };
   };
+  const closingSession = fixture => {
+    // What the Host reports for a native Worker it is disposing: the handle is closed, the entry not yet gone.
+    let closing = 3, cold = 0;
+    const closed = Object.assign(new Error(`session "${session.id}": flush on a closed handle`), { name: 'SessionHandleClosedError' });
+    fixture.host.sessions.get = id => id === session.id && closing > 0 ? session : undefined;
+    fixture.host.sessions.flush = async () => { if (closing > 0) closing--; throw closed; };
+    fixture.host.get = name => name === 'sessionPersistence' ? { open: async () => ({ header: { ...session.header, id: session.id }, inheritedEventCount: 0,
+      read: async () => { cold++; return { events: [...session.ownEvents()] }; }, close: async () => {} }) } : null;
+    return { leave: () => { closing = 0; }, counts: () => ({ closing, cold }) };
+  };
+  it('原会话的写句柄已关、还没离开活表：唤醒等它离开后改读持久历史，这次放行照常发出（#298）', async () => {
+    await repos.modelBudget.gate(owner, config({ maxRequests: 0 }), 'Asia/Shanghai');
+    const fixture = wakeFixture({ closingSessionWaitMs: 1000 }); fixture.respond('accepted');
+    const race = closingSession(fixture);
+    await fixture.service.grant(fixture.input);
+    for (let i = 0; i < 4; i++) await fixture.service.poll();
+    expect(fixture.attempts()).toBe(1); expect(race.counts()).toEqual({ closing: 0, cold: 1 });
+    expect((await repos.modelBudget.release(fixture.input.requestId)).record.error).toBeUndefined();
+  });
+  it('原会话迟迟不离开活表：等待有界，仍按「未接纳、可重试」记录，不无界等待', async () => {
+    await repos.modelBudget.gate(owner, config({ maxRequests: 0 }), 'Asia/Shanghai');
+    const fixture = wakeFixture({ closingSessionWaitMs: 120 }); fixture.respond('accepted');
+    const race = closingSession(fixture); race.leave(); fixture.host.sessions.get = id => id === session.id ? session : undefined;
+    await fixture.service.grant(fixture.input);
+    for (let i = 0; i < 4; i++) await fixture.service.poll();
+    expect(fixture.attempts()).toBe(0); expect(race.counts().cold).toBe(0);
+    const saved = await repos.modelBudget.release(fixture.input.requestId);
+    expect(saved).toMatchObject({ status: 'ready', record: { error: expect.stringContaining('flush on a closed handle') } }); expect(saved.record.wake).toBeUndefined();
+    expect((await repos.workerRuns.get(owner.runId)).status).toBe('waiting');
+  });
   it('宿主明确拒绝续办归还名额且不无界重试；显式重试原许可重新竞争容量', async () => {
     await repos.modelBudget.gate(owner, config({ maxRequests: 0 }), 'Asia/Shanghai');
     const fixture = wakeFixture(); await fixture.service.grant(fixture.input);

@@ -1,0 +1,79 @@
+# manticore-budget.e2e.mjs on the unfixed baseline export, no artificial load, 2026-12-01 20:40:55
+run 1 start 20:40:57 load 2.53 5.17 6.26
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 25404ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 4890ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 4870ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1702ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 3334ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 642ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 564ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 5322ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1164ms
+      Tests  9 passed (9)
+   Duration  25.63s (transform 51ms, setup 13ms, collect 85ms, tests 25.40s, environment 0ms, prepare 30ms)
+run 1 exit=0 end 20:41:23 load 3.01 5.08 6.19
+run 2 start 20:41:23 load 3.01 5.08 6.19
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 25580ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 4911ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 4897ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1791ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 3383ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 637ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 564ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 5353ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1164ms
+      Tests  9 passed (9)
+   Duration  25.81s (transform 52ms, setup 13ms, collect 85ms, tests 25.58s, environment 0ms, prepare 30ms)
+run 2 exit=0 end 20:41:49 load 3.03 4.92 6.10
+run 3 start 20:41:49 load 3.03 4.92 6.10
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 25402ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 4832ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 4943ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1793ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 3328ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 636ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 571ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 5246ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1165ms
+      Tests  9 passed (9)
+   Duration  25.63s (transform 51ms, setup 13ms, collect 83ms, tests 25.40s, environment 0ms, prepare 30ms)
+run 3 exit=0 end 20:42:15 load 4.22 5.04 6.11
+run 4 start 20:42:15 load 4.22 5.04 6.11
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 25194ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 4819ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 4888ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1688ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 3334ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 643ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 574ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 5237ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1158ms
+      Tests  9 passed (9)
+   Duration  25.42s (transform 51ms, setup 13ms, collect 84ms, tests 25.19s, environment 0ms, prepare 31ms)
+run 4 exit=0 end 20:42:41 load 3.92 4.88 6.01
+run 5 start 20:42:41 load 3.92 4.88 6.01
+ ✓ tests/e2e/manticore-budget.e2e.mjs (9 tests) 25852ms
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 4852ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 4918ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1699ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 3407ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 643ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 685ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 5625ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1166ms
+      Tests  9 passed (9)
+   Duration  26.08s (transform 49ms, setup 13ms, collect 84ms, tests 25.85s, environment 0ms, prepare 30ms)
+run 5 exit=0 end 20:43:08 load 3.83 4.77 5.94
+run 6 start 20:43:08 load 3.83 4.77 5.94
+   ✓ 真实 Loader local：首输入预算拦截、重启同 Run 放行、计量重启去重 4819ms
+   ✓ 真实 Loader business：首输入预算拦截、重启同 Run 放行、计量重启去重 4902ms
+   ✓ 一次放行仅派发一次，后续步骤再次等待；停止后迟到放行不复活 1807ms
+   ✓ 普通交办预算等待冷恢复保留原执行身份，两次放行分别覆盖两次请求 3435ms
+   ✓ 计划主人暂停保持；预算放行只继续在途原运行，确定性模板不经过模型预算 518ms
+   × 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 787ms
+   ✓ 原生子任务的模型也受预算控制，主子同时等待后冷恢复=true仍回原运行 5283ms
+   ✓ 子会话等待时主会话补充和预算放行不互锁，保持原输入与范围 1168ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  1 failed | 8 passed (9)
+   Duration  25.88s (transform 50ms, setup 13ms, collect 85ms, tests 25.65s, environment 0ms, prepare 30ms)
+run 6 exit=1 end 20:43:34 load 4.36 4.80 5.91

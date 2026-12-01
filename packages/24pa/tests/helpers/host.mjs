@@ -195,7 +195,7 @@ export async function bootHost({ env: extraEnv = {}, root: reuseRoot, bin: reque
     for (;;) {
       const snapshot = await api('snapshot');
       if (predicate(snapshot)) return snapshot;
-      if (Date.now() - started > timeoutMs) throw new Error(`等待${label}超时；最后状态：${JSON.stringify(snapshot).slice(0, 3000)}`);
+      if (Date.now() - started > timeoutMs) throw new Error(`等待${label}超时（已等待 ${Math.round((Date.now() - started) / 1000)} 秒）；最后状态：${JSON.stringify(snapshot).slice(0, 3000)}\n宿主输出末尾：${JSON.stringify({ stderr: redactString(stderr).slice(-4000), stdout: redactString(stdout).slice(-1000) })}`);
       await new Promise(r => setTimeout(r, intervalMs));
     }
   };

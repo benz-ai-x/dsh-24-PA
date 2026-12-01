@@ -1,0 +1,9 @@
+# parsed from the saved full-run log alpha3/full-b73331c-1.log (the full regression of b73331c, 2026-12-01 03:43), failure block at line 955
+# the JSON inside the timeout error: backups rows, model requests after the prompt began, host output
+action: backup_verify
+backups rows at timeout: [{"operation":"create","status":"succeeded","startedAt":"2026-11-30T19:46:17.801Z","finishedAt":"2026-11-30T19:46:17.865Z","error":null}]
+model requests after the prompt began: 1
+request[0] tools: 34 | has pa24_maintenance: true
+request[0] lastUserText tail: "/folders/8x/zbvzzwh525lfw_ldp529f4lm0000gn/T/pa24-wx-host-8G92dS/backups/pa24-backup-2026-11-30T19-46-17-803Z-137cdc59\"}"
+host stdout: "dsh web: http://127.0.0.1:63198/?token=[REDACTED:len=43]\n"
+host stderr: ""
