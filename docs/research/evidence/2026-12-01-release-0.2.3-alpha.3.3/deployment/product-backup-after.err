@@ -1,0 +1,8 @@
+file:///root/pa24-upgrade-20261201-a/backup-check-after.mjs:33
+if (spawnSync('systemctl',['is-active','pa24.service'],{encoding:'utf8'}).stdout.trim() === 'active') throw new Error('Stop Host before backup');
+                                                                                                            ^
+
+Error: Stop Host before backup
+    at file:///root/pa24-upgrade-20261201-a/backup-check-after.mjs:33:109
+
+Node.js v24.22.3

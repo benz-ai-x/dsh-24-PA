@@ -1,0 +1,10 @@
+2026-12-01 23:44:15 pa24: active, NRestarts=0, since Tue 2026-12-01 23:44:01 CST
+2026-12-01 23:46:09 launch-token lines in the journal of this boot: 1
+2026-12-01 23:46:09 journal lines since start: 16; lines with 'error' or 'Fatal': 0; skipped-extension lines: 0
+2026-12-01 23:46:10 snapshot exit=0
+2026-12-01 23:46:11 connection.check exit=0
+2026-12-01 23:46:14 connection.wecom-check exit=0
+2026-12-01 23:46:14 ledger after: integrity=ok schema=37 tables=83
+2026-12-01 23:46:14 installed: 24pa 0.2.3-alpha.3.3; @benz-ai-x/dsh-24pa@0.2.3-alpha.3.3 @benz-ai-x/dsh-research-graph@0.2.3-alpha.3 dsh-feishu@0.2.3-alpha.3 dsh-mcp-client@0.2.3-alpha.3 dsh-subagent-claude-code@0.2.3-alpha.3 dsh-subagent-codex@0.2.3-alpha.3 dsh-wecom@0.2.3-alpha.3
+2026-12-01 23:46:14 host: 0.2.3-alpha.3; exec target in start.sh: 1 line
+2026-12-01 23:46:14 end; pa24: active, NRestarts=0

@@ -1,0 +1,18 @@
+? Verifying lockfile against supply-chain policies (270 entries)...
+Update available! 12.10.1 → 12.25.1.
+Changelog: https://pnpm.io/v/12.25.1
+To update, run: curl -fsSL https://get.pnpm.io/install.sh | sh -
+Progress: resolved 0, reused 123, downloaded 1, added 0
+Added 1 entry to minimumReleaseAgeExclude in pnpm-workspace.yaml (set minimumReleaseAgeStrict to true to gate these updates with a prompt):
+  @benz-ai-x/dsh-24pa@0.2.3-alpha.3.3
+✓ Lockfile passes supply-chain policies (270 entries in 3.3s)
+Packages: +1 -41
++-----------------------------------------
+Progress: resolved 229, reused 230, downloaded 1, added 1, done
+[WARN] Issues with peer dependencies found. Run "pnpm peers check" to list them.
+
+dependencies:
+- @benz-ai-x/dsh-24pa 0.2.3-alpha.3.2
++ @benz-ai-x/dsh-24pa 0.2.3-alpha.3.3
+
+Done in 4.5s using pnpm v12.10.1

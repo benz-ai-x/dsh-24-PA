@@ -1,0 +1,4 @@
+# the registry's own tarball for 0.2.3-alpha.3.3 downloaded on the server and compared with the uploaded copy
+2026-12-01 23:42:51 CST  a one-off check before the downtime window; its output was not kept in a file of its own. What the terminal showed: the version metadata was visible from the server, the download from the metadata's dist.tarball address returned 762618 bytes with sha256 e047d262…, and cmp with the uploaded tarball reported them identical.
+2026-12-01 23:46:37 registry tarball (after about 15s): 762618 bytes, sha256 e047d2625cdee6f7… equal to the uploaded one: yes
+(the 23:46:37 line is copied from post-upgrade.log, where it was written by the script)

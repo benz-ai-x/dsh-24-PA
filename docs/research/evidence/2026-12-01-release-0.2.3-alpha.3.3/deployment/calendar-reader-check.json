@@ -1,0 +1,12 @@
+{
+ "empty day 2026-12-01": {
+  "state": "complete",
+  "items": 0,
+  "reason": null
+ },
+ "day with schedules 2026-11-25": {
+  "state": "complete",
+  "items": 3,
+  "reason": null
+ }
+}

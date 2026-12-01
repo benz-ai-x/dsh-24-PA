@@ -1,0 +1,18 @@
+2026-12-01 23:46:37 registry tarball (after about 15s): 762618 bytes, sha256 e047d2625cdee6f7… equal to the uploaded one: yes
+2026-12-01 23:46:37 installed plugin: 0.2.3-alpha.3.3; schema: 37
+2026-12-01 23:46:37 product joint backup + restore drill with the new plugin: exit=1, 0s
+2026-12-01 23:46:37 official wecom-cli: /DSH/24-PA/home/profiles/web/node_modules/@wecom/cli-linux-arm64/bin/wecom-cli
+2026-12-01 23:46:39 calendar reader check exit=0
+{
+ "empty day 2026-12-01": {
+  "state": "complete",
+  "items": 0,
+  "reason": null
+ },
+ "day with schedules 2026-11-25": {
+  "state": "complete",
+  "items": 3,
+  "reason": null
+ }
+}
+2026-12-01 23:46:39 end; pa24: active, NRestarts=0

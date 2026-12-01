@@ -1,0 +1,6 @@
+# merge of PR #333, read 2026-12-01 23:36:14 CST
+state=MERGED mergedAt=2026-12-01T15:35:40Z mergeCommit=8e66c2a84ce7832a39b73ac8ce9014e58a2b2adb prHead=3e876c06856220df2f6310e3626ac6f1309706e3
+merge commit is on origin/main: yes
+main head now: 8e66c2a
+diff 35e81a4..8e66c2a under packages/24pa (empty = the packaged content is the release commit's):
+(end of diff)

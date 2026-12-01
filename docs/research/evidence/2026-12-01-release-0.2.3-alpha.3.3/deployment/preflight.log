@@ -1,0 +1,9 @@
+2026-12-01 23:33:17 start; node v24.22.3, npm 11.19.1, pnpm 12.10.1; pa24 service: active; host: 0.2.3-alpha.3
+2026-12-01 23:33:17 candidate: e047d2625cdee6f733a268bea13f67cfbe91b1b5eb1629ce8bd8e712f7bbd536  762618 bytes
+2026-12-01 23:33:18 profile init exit=0
+2026-12-01 23:33:21 add @deepseek-ai/dsh-feishu@0.2.3-alpha.3 exit=0
+2026-12-01 23:33:22 add @deepseek-ai/dsh-wecom@0.2.3-alpha.3 exit=0
+2026-12-01 23:33:24 add 24pa tgz exit=0
+2026-12-01 23:33:24 installed 24pa: 0.2.3-alpha.3.3
+2026-12-01 23:33:28 boot check exit=0
+2026-12-01 23:33:28 end; pa24 service: active

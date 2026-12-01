@@ -1,0 +1,7 @@
+2026-12-01 23:43:56 profile files backed up: 4
+2026-12-01 23:43:56 before: @benz-ai-x/dsh-24pa@0.2.3-alpha.3.2
+2026-12-01 23:44:01 add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.3 exit=0
+2026-12-01 23:44:01 dependencies: @benz-ai-x/dsh-24pa@0.2.3-alpha.3.3 @benz-ai-x/dsh-research-graph@0.2.3-alpha.3 dsh-feishu@0.2.3-alpha.3 dsh-mcp-client@0.2.3-alpha.3 dsh-subagent-claude-code@0.2.3-alpha.3 dsh-subagent-codex@0.2.3-alpha.3 dsh-wecom@0.2.3-alpha.3
+2026-12-01 23:44:01 installed 24pa: 0.2.3-alpha.3.3; lib/runtime.js sha256: 5ebd0d8efed94882…
+2026-12-01 23:44:01 start.sh untouched: exec target lines 1
+2026-12-01 23:44:01 end; pa24: inactive

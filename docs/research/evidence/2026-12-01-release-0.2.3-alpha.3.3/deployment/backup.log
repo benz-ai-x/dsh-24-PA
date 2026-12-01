@@ -1,0 +1,9 @@
+2026-12-01 23:43:51 ledger before: integrity=ok schema=36 tables=83 outbox=[{"state":"sent","n":140}]
+2026-12-01 23:43:54 tar exit=0; entries=1117; size=78M
+2026-12-01 23:43:54 sha256 on /DSH: ad232771eb722c5c40b45cb0b603845f41cd574bd5015debcb9700a712fb5538
+2026-12-01 23:43:54 copy on the system disk has the same digest: yes
+2026-12-01 23:43:54 ledger file inside the backup: 1
+2026-12-01 23:43:54 product backup: native readers preflight exit=0
+2026-12-01 23:43:56 product joint backup + restore drill exit=2
+  restore drill: complete=false steps=files:passed isolation:passed ledger:passed materials:passed skills:passed sessions:failed memory:passed remote-reconciliation:required credentials:required cutover:required failures=46
+2026-12-01 23:43:56 end; pa24: inactive
