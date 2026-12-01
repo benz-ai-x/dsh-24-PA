@@ -23,7 +23,7 @@
 | `tag.txt` | 推送标签 `v0.2.3-alpha.3.3` 的输出与远端标签指向的提交 |
 | `npm-publish.log`、`npm-dist-tag.log` | 发布（`--tag dsh-0.2.3-alpha.3`）与把 `latest` 改指本版的输出 |
 | `npm-dist-tags-before.txt`、`dist-tags-after.json` | 发布前后的全部 dist-tag |
-| `publish-readback.txt` | 发布后从 npm 与 GitHub 的回读：元数据、下载的包、dist-tag、附件、标签；其中 `gh release view` 的 `isLatest` 报错是本机 gh 不支持该字段，GitHub latest 另用 `gh api` 读到 `v0.2.3-alpha.3.3`（发版记录「发布与回读」） |
+| `publish-readback.txt` | 发布后从 npm 与 GitHub 的回读：元数据、下载的包、dist-tag、附件、标签。脚本末尾读 GitHub latest Release 的那一步没有产出（本机 gh 不支持 `isLatest` 字段，报错只打在终端）；末行是随后用 `gh api` 读到的 `v0.2.3-alpha.3.3`，追加进来的，没有记读取时刻 |
 | `github-release.log`、`github-release-notes.md` | 建 Release 的输出与说明正文 |
 
 ## 部署（`deployment/`，2026-12-01）
@@ -41,4 +41,4 @@
 | `journal-after-start.log` | 23:50 再读的日志（启动后约 6 分钟） |
 | `after-weixin-live.txt` | 微信入口的读数（23:47:59） |
 | `post-upgrade.log`、`registry-tarball-check.txt`、`calendar-reader-check.json`、`product-backup-after.err` | 升级后的补充核对：服务器从 registry 下载的包、#326 的读取器在真实账号上的读回、被运行中的服务拒绝的演练脚本 |
-| `backup-check-adapted.mjs`、`panel-check.mjs`、`ledger-precheck.mjs`、`mask-deployment-evidence.mjs` | 产生这些输出的脚本（服务器上的路径） |
+| `backup-check-adapted.mjs`、`panel-check.mjs`、`ledger-precheck.mjs`、`mask-deployment-evidence.mjs` | 产生这些输出的脚本（服务器上的路径）。`backup-check-adapted.mjs` 的头注写的还是 rc.5 时代的宿主路径，实际用的路径由部署脚本改写在第 33 行附近；它在服务运行时会拒绝执行（`Stop Host before backup`） |
