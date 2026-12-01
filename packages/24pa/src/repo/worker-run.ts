@@ -192,8 +192,11 @@ export class WorkerRunRepo {
     if (blocked.rowCount) await tx.query("update pa24.work_item set status = 'needs_reconciliation', progress = $2, revision = revision + 1, updated_at = now() where id = $1", [item.id, reason]);
   }
   async evidence(id: string, tx: PaQueryer = this.db) {
-    const calls = (await tx.query<{ id: string; tool: string; status: string; args: unknown; result: unknown }>('select * from pa24.worker_run_call where run_id = $1 order by created_at, id', [id])).rows;
-    const inputs = (await tx.query<WorkerInputRow>('select * from pa24.worker_run_input where run_id = $1 order by created_at, execution_id', [id])).rows;
+    // SQLite's now() has millisecond precision, so results of one cancellation can share created_at;
+    // their random ids would then order them differently on each read and move the fingerprint.
+    const recorded = this.db.kind === 'sqlite' ? 'rowid' : null;
+    const calls = (await tx.query<{ id: string; tool: string; status: string; args: unknown; result: unknown }>(`select * from pa24.worker_run_call where run_id = $1 order by created_at, ${recorded ?? 'id'}`, [id])).rows;
+    const inputs = (await tx.query<WorkerInputRow>(`select * from pa24.worker_run_input where run_id = $1 order by created_at, ${recorded ?? 'execution_id'}`, [id])).rows;
     const reviews = (await tx.query<WorkChange>("select * from pa24.work_change where record->>'op' = 'review' and record->>'phase' = 'completed' and record->'input'->>'runId' = $1 order by created_at desc", [id])).rows;
     const fingerprint = taskPlanFingerprint({ calls: calls.map(({ id, tool, status, args, result }) => ({ id, tool, status, args, result })),
       inputs: inputs.map(({ execution_id, native_message_id, status, adopted_turn, instruction }) => ({ execution_id, native_message_id, status, adopted_turn, instruction })) });
