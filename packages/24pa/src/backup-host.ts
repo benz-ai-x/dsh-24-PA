@@ -3,7 +3,11 @@ import { mkdir, cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DshContext } from './host.js';
 
-export interface BackupSessionReference { id: string; parent?: string | null; cwd?: string }
+export interface BackupSessionReference {
+  id: string; parent?: string | null; cwd?: string;
+  /** #314: only finished runs or a retired binding refer to it. Missing such a session loses what can be looked back on, not a way to continue. */
+  history?: boolean;
+}
 
 /** Uses the installed native providers in an independent scope with no Agent,
  * controller, model, scheduler, transport or outbox consumer. */
@@ -17,6 +21,8 @@ export async function inspectBackupSessions(host: DshContext, directory: string,
   const isolated = new Context();
   const failures: string[] = [], formats = new Set<number>(), attachmentRefs = new Map<string, any>();
   let checked = 0, attachments = 0;
+  // Missing sessions counted by what they cost (#314). The step still fails for any of them.
+  const missing = { inFlight: 0, history: 0 };
   const collect = (value: unknown, depth = 0): void => {
     if (depth > 100 || !value || typeof value !== 'object') return;
     if (Array.isArray(value)) { value.forEach(item => collect(item, depth + 1)); return; }
@@ -42,7 +48,11 @@ export async function inspectBackupSessions(host: DshContext, directory: string,
         formats.add(Number(handle.header.version));
         collect((await handle.read(0)).events);
         checked += 1;
-      } catch (error) { failures.push(`会话 ${ref.id}：${(error as Error).name === 'SessionPersistenceNotFoundError' ? '必要会话缺失' : (error as Error).message}`); }
+      } catch (error) {
+        const notFound = (error as Error).name === 'SessionPersistenceNotFoundError';
+        if (notFound) { if (ref.history) missing.history++; else missing.inFlight++; }
+        failures.push(`会话 ${ref.id}：${notFound ? '必要会话缺失' : (error as Error).message}`);
+      }
       finally { await handle?.close(); }
     }
     if (attachmentRefs.size) {
@@ -59,6 +69,6 @@ export async function inspectBackupSessions(host: DshContext, directory: string,
         attachments += 1;
       } catch { failures.push(`必要附件 ${id} 缺失或损坏`); }
     }
-    return { checked, required: references.length, formats: [...formats], attachments, failures, consumersStarted: 0 };
+    return { checked, required: references.length, formats: [...formats], attachments, failures, missing, consumersStarted: 0 };
   } finally { await isolated.fiber.dispose(); }
 }

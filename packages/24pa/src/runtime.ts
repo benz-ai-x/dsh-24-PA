@@ -2362,8 +2362,8 @@ export class PaRuntime {
         else if (action === 'cancel') this.weixin.cancelLogin();
         else if (action === 'code') this.weixin.submitCode(String(input.code ?? ''));
         else if (action === 'preview') {
-          if (typeof input.op !== 'string' || !['activate', 'enable', 'disable', 'retire'].includes(input.op)) throw new Error('微信绑定操作无效。');
-          return { ...await this.weixin.preview(input.op as 'activate' | 'enable' | 'disable' | 'retire'), workspaceBinding: this.workspaceBinding };
+          if (typeof input.op !== 'string' || !['activate', 'enable', 'disable', 'retire', 'rebuild'].includes(input.op)) throw new Error('微信绑定操作无效。');
+          return { ...await this.weixin.preview(input.op as 'activate' | 'enable' | 'disable' | 'retire' | 'rebuild'), workspaceBinding: this.workspaceBinding };
         } else if (action === 'apply') {
           if (input.confirm !== true) throw new Error('请确认预览中的微信身份与影响。');
           await this.weixin.apply(String(input.previewId ?? '')); this.inboxLifecycle.dispatch(); void this.kickDispatcher();

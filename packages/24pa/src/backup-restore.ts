@@ -12,6 +12,7 @@ import { openBackupLedger } from './backup-ledger.js';
 import { BackupInspectionRepo } from './repo/backup-inspection.js';
 import { inspectBackupSessions } from './backup-host.js';
 import type { BackupSessionReference } from './backup-host.js';
+import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 
 export interface RecoveryStep { id: string; status: 'passed' | 'failed' | 'not_checked' | 'required'; message: string; evidence?: unknown }
 export interface RestoreContext { workspace: string; workspaceId: string; ownerOpenId: string; binding: string; host: DshContext; sourceRoots: string[] }
@@ -212,13 +213,18 @@ function closure(records: Record<string, Record<string, any>[]>) {
   return errors;
 }
 
-function sessionReferences(records: Record<string, Record<string, any>[]>, sourceRoot: string) {
+/** The sessions a restore still refers to, each marked whether only history refers to it (#314). */
+export function sessionReferences(records: Record<string, Record<string, any>[]>, sourceRoot: string) {
   const refs = new Map<string, BackupSessionReference>();
-  const add = (id: unknown, parent?: string | null) => {
+  // A finished run or a retired binding refers to history only: losing that session loses what can be looked back
+  // on, not a way to continue (#314). One reference that still needs the session keeps it out of history.
+  const FINISHED = ['completed', 'failed', 'stopped', 'timed_out', 'rejected'];
+  const retired = new Set((records.weixin_binding ?? []).filter(row => row.state !== 'active').map(row => row.session_id));
+  const add = (id: unknown, parent?: string | null, history = false) => {
     if (typeof id !== 'string' || !id) return;
     const prior = refs.get(id);
     if (prior?.parent !== undefined && parent !== undefined && prior.parent !== parent) throw new Error(`会话父子记录冲突：${id}`);
-    refs.set(id, { ...prior, id, ...(parent !== undefined ? { parent } : {}), cwd: sourceRoot });
+    refs.set(id, { ...prior, id, ...(parent !== undefined ? { parent } : {}), cwd: sourceRoot, history: (prior?.history ?? true) && (history || retired.has(id)) });
   };
   const nativeSkill = (run: Record<string, any>) => run.mode !== 'template' && (
     ['running', 'waiting', 'needs_reconciliation'].includes(run.status)
@@ -226,26 +232,26 @@ function sessionReferences(records: Record<string, Record<string, any>[]>, sourc
     || (records.skill_run_call ?? []).some(row => row.run_id === run.id)
     || (records.skill_run_native ?? []).some(row => row.run_id === run.id));
   for (const row of records.workspace_state ?? []) { add(row.local_session_id, null); add(row.feishu_session_id, null); }
-  for (const row of records.weixin_binding ?? []) if (row.session_ready || row.state === 'active') add(row.session_id, null);
+  for (const row of records.weixin_binding ?? []) if (row.session_ready || row.state === 'active') add(row.session_id, null, row.state !== 'active');
   for (const row of records.work_item ?? []) {
     add(row.parent_session_id);
-    if (row.child_session_id && row.status !== 'queued' && !row.active_skill_run_id && !row.active_worker_run_id) add(row.child_session_id, row.parent_session_id);
+    if (row.child_session_id && row.status !== 'queued' && !row.active_skill_run_id && !row.active_worker_run_id) add(row.child_session_id, row.parent_session_id, !UNSETTLED_WORK_STATUSES.includes(row.status));
   }
   for (const run of records.skill_run ?? []) {
     add(run.source_session_id);
-    if (nativeSkill(run)) add(run.session_id, run.mode === 'business' ? run.source_session_id : null);
+    if (nativeSkill(run)) add(run.session_id, run.mode === 'business' ? run.source_session_id : null, FINISHED.includes(run.status));
   }
   for (const row of records.skill_run_session ?? []) {
     const run = records.skill_run?.find(run => run.id === row.run_id);
-    if (run && run.mode !== 'template' && (row.session_id !== run.session_id || nativeSkill(run))) add(row.session_id, row.parent_session_id);
+    if (run && run.mode !== 'template' && (row.session_id !== run.session_id || nativeSkill(run))) add(row.session_id, row.parent_session_id, FINISHED.includes(run.status));
   }
   for (const row of records.worker_run ?? []) if (row.status !== 'rejected') {
     const work = records.work_item?.find(item => item.id === row.work_item_id);
-    if (row.snapshot?.executor === 'material-action') add(row.session_id);
-    else add(row.session_id, work?.parent_session_id);
+    if (row.snapshot?.executor === 'material-action') add(row.session_id, undefined, FINISHED.includes(row.status));
+    else add(row.session_id, work?.parent_session_id, FINISHED.includes(row.status));
   }
-  for (const row of records.material_read_evidence ?? []) add(row.session_id);
-  for (const row of records.note_material ?? []) add(row.source?.sessionId);
+  for (const row of records.material_read_evidence ?? []) add(row.session_id, undefined, true);
+  for (const row of records.note_material ?? []) add(row.source?.sessionId, undefined, true);
   return [...refs.values()];
 }
 
@@ -334,7 +340,10 @@ export async function inspectRecovery(context: RestoreContext, backupDir: string
     try {
       const sessionsListing = JSON.parse((await safeRead(backupDir, 'sessions-manifest.json')).toString());
       const checked = await inspectBackupSessions(context.host, target, sessionReferences(snapshot.records, sourceRoot), sessionsListing.files.map((row: any) => row.path));
-      steps.push({ id: 'sessions', status: checked.failures.length ? 'failed' : 'passed', message: checked.failures.length ? checked.failures.join('；') : '原生 Session 冷读、父子归属及必要附件检查通过。', evidence: checked });
+      // What a missing session costs is counted apart: one still in use blocks continuing, one of history only what can be looked back on.
+      const missing = checked.missing.inFlight + checked.missing.history;
+      const summary = missing ? `必要会话缺失 ${missing} 个：在用 ${checked.missing.inFlight}、历史 ${checked.missing.history}` : '';
+      steps.push({ id: 'sessions', status: checked.failures.length ? 'failed' : 'passed', message: checked.failures.length ? [summary, ...checked.failures].filter(Boolean).join('；') : '原生 Session 冷读、父子归属及必要附件检查通过。', evidence: checked });
     } catch (error) { steps.push({ id: 'sessions', status: 'not_checked', message: (error as Error).message }); }
   }
   try {

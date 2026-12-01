@@ -8,6 +8,7 @@ export interface WeixinBindingRow {
   generation: string; workspace_id: string; account_id: string; owner_id: string; session_id: string;
   state: 'pending' | 'active' | 'retired'; enabled: boolean; session_ready: boolean; version: number; cursor: string;
   last_received_at: Date | null; last_sent_at: Date | null; created_at: Date; updated_at: Date;
+  session_rebuilt_at?: Date | null;
 }
 export interface WeixinImpact {
   fingerprint: string; inbox: string[]; work: string[]; deliveries: number[]; unknown: number[];
@@ -43,6 +44,10 @@ export class WeixinRepo {
   }
   async impact(generation: string): Promise<WeixinImpact> { return impact(this.db, await this.get(generation)); }
   async sessionReady(generation: string): Promise<void> { await this.db.query('update pa24.weixin_binding set session_ready = true where generation = $1', [generation]); }
+  /** #314: the access session was created again under the same id; what the old one held is gone. */
+  async sessionRebuilt(generation: string): Promise<void> {
+    await this.db.query('update pa24.weixin_binding set session_rebuilt_at = now(), updated_at = now() where generation = $1', [generation]);
+  }
   async reviewInput(input: { eventId: string; generation: string; requestId: string; actorSessionId: string; evidence: string }): Promise<void> {
     await this.db.withTransaction(async tx => {
       const owner = await binding(tx, input.generation, true);

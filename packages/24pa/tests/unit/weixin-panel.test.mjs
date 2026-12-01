@@ -25,8 +25,8 @@ beforeEach(async () => {
     }
     if (req.endpoint === 'action' && req.payload.type === 'weixin.change') {
       if (req.payload.action === 'login') Object.assign(state, { loginPhase: 'candidate', candidate: { id: 'candidate', accountId: 'test-bot', ownerId: 'test-owner' } });
-      value = req.payload.action === 'preview' ? { workspaceBinding: 'binding-a', previewId: 'preview-a', action: 'activate', candidate: state.candidate,
-        impact: { inbox: ['original-input'], work: [], deliveries: [3], unknown: [3] } } : structuredClone(state);
+      value = req.payload.action === 'preview' ? { workspaceBinding: 'binding-a', previewId: 'preview-a', action: req.payload.op ?? 'activate', candidate: state.candidate, sessionMissing: req.payload.op === 'rebuild',
+        impact: req.payload.op === 'rebuild' ? { inbox: [], work: [], deliveries: [], unknown: [] } : { inbox: ['original-input'], work: [], deliveries: [3], unknown: [3] } } : structuredClone(state);
     }
     return { ok: true, json: async () => ({ ok: true, value }) };
   }));
@@ -87,4 +87,21 @@ it('英文入口和状态有对应文案，按钮保留原生键盘语义', asyn
   language = 'en'; await click(button('刷新状态'));
   expect(container.textContent).toContain('WeChat ClawBot'); expect(container.textContent).toContain('Not bound'); expect(button('Bind WeChat').tagName).toBe('BUTTON');
   expect(container.querySelector('[data-testid="weixin-detail"] svg').getAttribute('aria-hidden')).toBe('true');
+});
+it('接入会话文件缺失：说明缺的是什么，预览重建写明历史无法找回，应用后显示重建时间（#314）', async () => {
+  state.binding = { generation: 'generation-a', account_id: 'test-bot', owner_id: 'test-owner', state: 'active', enabled: true, session_id: 'pa24-weixin-missing', last_received_at: null, last_sent_at: null };
+  state.phase = 'error'; state.errorKind = 'session_missing';
+  state.error = '微信接入会话 pa24-weixin-missing 的持久文件缺失，入口未启动；绑定已保存。凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。';
+  await click(button('刷新状态'));
+  expect(container.textContent).toContain('pa24-weixin-missing 的持久文件缺失'); expect(container.textContent).not.toContain('此前的会话历史缺失');
+  await click(button('预览重建会话'));
+  expect(requests.at(-1).payload).toMatchObject({ action: 'preview', op: 'rebuild', workspaceBinding: 'binding-a' });
+  expect(container.textContent).toContain('0 条未结投递'); expect(container.textContent).toContain('原接入会话的历史已缺失，无法找回');
+  expect(container.textContent).not.toContain('同一身份续期会保留原会话');
+  expect(button('确认应用').disabled).toBe(true); await click(field('我已核对身份与上述影响')); await click(button('确认应用'));
+  expect(requests.at(-1).payload).toMatchObject({ action: 'apply', previewId: 'preview-a', confirm: true });
+  // After the rebuild the binding is the same and says when its session was rebuilt; the way back is no longer offered.
+  Object.assign(state, { phase: 'polling', error: null, errorKind: null }); state.binding.session_rebuilt_at = '2026-12-01T10:00:00.000Z';
+  await click(button('刷新状态'));
+  expect(container.textContent).toContain('重建；此前的会话历史缺失'); expect(button('预览重建会话')).toBeUndefined();
 });

@@ -7,6 +7,10 @@ export interface WeixinCredentials extends WeixinIdentity { base: string; token:
 interface Vault { version: 1; bindings: Record<string, WeixinCredentials> }
 const matches = (a: WeixinIdentity, b: WeixinIdentity) => a.generation === b.generation && a.accountId === b.accountId && a.ownerId === b.ownerId && a.sessionId === b.sessionId;
 const writes = new Map<string, Promise<unknown>>();
+/** `unreadable` is the file itself; `mismatch` is an entry that does not belong to the binding asking for it. */
+export class WeixinCredentialError extends Error {
+  constructor(readonly code: 'unreadable' | 'mismatch', message: string) { super(message); this.name = 'WeixinCredentialError'; }
+}
 
 /** Never part of the business ledger, model input or backup. File policy also
  * excludes atomic temporary files because they retain the secrets.json prefix. */
@@ -20,14 +24,14 @@ export class WeixinCredentialVault {
       return value;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, bindings: {} };
-      throw new Error('微信凭据库无法读取，请在电脑端核对或重新登录。');
+      throw new WeixinCredentialError('unreadable', '微信凭据库无法读取，请在电脑端核对或重新登录。');
     }
   }
   async get(identity: WeixinIdentity): Promise<WeixinCredentials | null> {
     await writes.get(this.path);
     const entry = (await this.read()).bindings[identity.generation];
     if (!entry) return null;
-    if (!matches(identity, entry) || typeof entry.token !== 'string' || !entry.token) throw new Error('微信凭据与原绑定身份不一致。');
+    if (!matches(identity, entry) || typeof entry.token !== 'string' || !entry.token) throw new WeixinCredentialError('mismatch', '微信凭据与原绑定身份不一致。');
     weixinApiBase(entry.base);
     return entry;
   }
