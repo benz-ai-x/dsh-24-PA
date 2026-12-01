@@ -1,0 +1,2 @@
+fix candidate of PR #327 (commit f7901f7, the one whose full regression is recorded in ../2026-12-01-own-session-preset/): tarball sha256 146b8c4fed1971f998cab3ffef680f9a91928969174a899d790441d9c6d79dd5, 757622 bytes, built by build-alpha3.sh from a clean export (its build.txt: npm ci, build, tsc, preset:check all 0)
+lib/ manifest of that tarball: fix-candidate-lib-manifest.txt (154 files); lib/ manifest of the release tarball: lib-manifest.txt (154 files); cmp of the two manifests: identical

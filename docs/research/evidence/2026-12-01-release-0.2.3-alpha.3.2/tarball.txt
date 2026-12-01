@@ -1,4 +1,4 @@
-release candidate built from the release commit 76b34d5: two independent exports, each git archive -> npm ci -> build -> tsc -> preset:check -> npm pack; byte-identical (build.txt)
+release candidate built from the release commit 76b34d5: two independent exports (the fix candidate it is compared against is described in fix-candidate-tarball.txt), each git archive -> npm ci -> build -> tsc -> preset:check -> npm pack; byte-identical (build.txt)
 against the fix candidate of PR #327 (commit f7901f7, the one whose full regression is recorded in ../2026-12-01-own-session-preset/): the only files that differ are package/README.md, package/README.zh.md (release paragraph, install command, version table) and package/package.json (version); lib/ identical file by file (lib-manifest.txt = this package's lib/, 154 files).
 
 == differing lines ==
