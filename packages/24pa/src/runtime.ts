@@ -1828,7 +1828,7 @@ export class PaRuntime {
    * session to re-organize it under the named preset; named for a session that has started a turn, it quietly
    * mints another session and leaves that one alone (#297). So the preset is read first and `create` is only
    * sent where the host reuses the named session. */
-  private async ownedSessionPlan(kind: 'feishu' | 'local', id: string): Promise<OwnedSessionPlan> {
+  private async ownedSessionPlan(id: string): Promise<OwnedSessionPlan> {
     const resolved = await this.ctx.sessionController.resolveAgent(id);
     // Only the host's own "not there" counts as absent; a read that fails is left to fail loudly.
     if ('error' in resolved) return 'claim';
@@ -1865,7 +1865,7 @@ export class PaRuntime {
   /** Settles one own session before the workspace is active. Notices go out with the activation. */
   private async prepareOwnedSession(kind: 'feishu' | 'local', target: NonNullable<PaRuntime['preparingWorkspace']>): Promise<string> {
     const key = kind === 'feishu' ? 'accessSessionId' : 'localSessionId', previous = target[key];
-    target[key] = await this.settleOwnedSession(kind, previous, await this.ownedSessionPlan(kind, previous), target.workspace,
+    target[key] = await this.settleOwnedSession(kind, previous, await this.ownedSessionPlan(previous), target.workspace,
       async id => { target.sessionNotices.push({ dedupKey: `notice:session-rebound:${id}`, text: this.sessionReboundNotice(kind, previous) }); });
     await this.ctx.sessionController.rename({ sessionId: target[key], title: kind === 'feishu' ? '24私助 · 飞书接入会话' : '24私助' }).catch(() => { });
     return target[key];
@@ -1880,7 +1880,7 @@ export class PaRuntime {
   /** Re-settles one own session of the active workspace; a replaced session is recorded and the owner is told. */
   private async createOwnedSession(kind: 'feishu' | 'local'): Promise<string> {
     const key = kind === 'feishu' ? 'accessSessionId' : 'localSessionId', previous = this[key]!;
-    const settled = await this.settleOwnedSession(kind, previous, await this.ownedSessionPlan(kind, previous), this.workspace!,
+    const settled = await this.settleOwnedSession(kind, previous, await this.ownedSessionPlan(previous), this.workspace!,
       async id => {
         this[key] = id;
         await this.repos!.workspaceState.save(this.workspace!.statePath, kind === 'feishu' ? { feishuSessionId: id } : { localSessionId: id });
