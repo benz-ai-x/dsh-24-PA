@@ -377,11 +377,16 @@ it('WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔�
     if (value?.type === 'text') return decode(value.text); return value;
   };
   const maintenance = async input => {
-    const start = llm.log.length, seenResults = new Set(llm.log.flatMap(row => row.toolResults));
+    // Backup operations run one after another inside the plugin. In one full regression a drill that followed a
+    // create right after a Host restart had not even recorded its admission within 40 s (#298), while the same
+    // drill takes about 0.2 s alone. A drill therefore gets most of this case's own budget, and a timeout says
+    // how long it waited.
+    const polls = ['backup_verify', 'backup_restore_check'].includes(input.action) ? 2000 : 800;
+    const began = Date.now(), start = llm.log.length, seenResults = new Set(llm.log.flatMap(row => row.toolResults));
     const leadRequestText = '隔离测试：本人明确执行 ' + JSON.stringify(input);
     await writeFile(scriptPath, JSON.stringify({ mode: 'dispatch', leadRequestText, leadTool: { name: 'pa24_maintenance', input }, leadReply: '维护结果已返回。' }));
     await host.remote('session/prompt', { request: { requestId: randomUUID(), sessionId: snapshot.workspace.localSessionId, mode: 'queue', content: [{ type: 'text', text: leadRequestText }] } });
-    for (let n = 0; n < 800; n++) {
+    for (let n = 0; n < polls; n++) {
       const result = llm.log.slice(start).at(-1)?.toolResults.at(-1);
       if (!result || seenResults.has(result)) { await delay(50); continue; }
       // A large receipt is spilled by the Host: the text keeps its head and names the file with the whole of it.
@@ -394,7 +399,7 @@ it('WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔�
       }))),
       delay(2000).then(() => '备份记录读取超时'),
     ]).catch(error => ({ error: error.message }));
-    throw new Error('联合备份工具回执超时：' + redactString(JSON.stringify({ action: input.action, backups,
+    throw new Error(`联合备份工具回执超时（已等待 ${Math.round((Date.now() - began) / 1000)} 秒）：` + redactString(JSON.stringify({ action: input.action, backups,
       model: llm.log.slice(start).map(row => ({ tools: row.tools, toolResults: row.toolResults, lastUserText: row.lastUserText })), logs: host.logs() })));
   };
   const saved = await maintenance({ action: 'backup_create', requestId: randomUUID(), targetDir: join(root, 'backups') });
@@ -411,7 +416,7 @@ it('WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔�
   expect(restored.steps.find(row => row.id === 'remote-reconciliation').evidence.weixin.bindings).toHaveLength(2);
   await expect(assertLiveWorkspace(join(restored.targetDir, 'workspace'))).rejects.toThrow('恢复隔离');
   expect(wx.sent).toHaveLength(before);
-}, 180000);
+}, 300000);
 
 it('WX-22 接入会话文件缺失：入口报错指明会话并保留绑定；预览、确认重建后沿用原绑定与凭据恢复收发，不再要求重新扫码', async () => {
   await waitFor(s => s.deliveries.every(row => row.status === 'sent') && s.inbox.every(row => ['delivered', 'rejected'].includes(row.status)));

@@ -1,0 +1,31 @@
+# new tests run against the UNFIXED build of d9034af (2026-12-01 20:37:09); lib/ there is the clean build of d9034af, only these three test files were copied in
+== tests/unit/manticore-calendar-reader.test.mjs
+   × Manticore 原生日程读取 > 企微空窗口：CLI 1.3.4 省略 schedule_list 只给零计数，按完整的空列表读取，不判为无法解析 4ms
+     → expected 'failed' to be 'complete' // Object.is equality
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: expected 'failed' to be 'complete' // Object.is equality
+      Tests  1 failed | 8 passed (9)
+== tests/unit/worker-run.test.mjs
+   × ordinary worker run journal / sqlite > 同一毫秒记录的两次调用结果按记录次序返回，证据指纹不随读取变化 31ms
+     → expected [ 'aa-second', 'zz-first' ] to deeply equal [ 'zz-first', 'aa-second' ]
+   ✓ ordinary worker run journal / postgres > 起始输入认 dsh 0.2.3 的父会话中继，其他会话的中继不认领 320ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: expected [ 'aa-second', 'zz-first' ] to deeply equal [ 'zz-first', 'aa-second' ]
+      Tests  1 failed | 38 passed (39)
+== tests/unit/weixin-entry-recovery.test.mjs
+   × 接入会话的持久文件缺失：说清缺的是会话、凭据完好，并给出重建与解绑两条下一步 51ms
+     → expected { binding: { …(14) }, …(6) } to match object { phase: 'error', …(1) }
+   × 会话缺失时凭据也不在、或凭据库读不出来：下一步分别写明，不混成一句话 26ms
+     → expected { binding: { …(14) }, …(6) } to match object { errorKind: 'session_missing' }
+   × 会话在但不是本绑定的24私助会话：报归属不符，不报缺失，也不提供重建 40ms
+     → expected { binding: { …(14) }, …(6) } to match object { phase: 'error', …(1) }
+   × 凭据库读不出来、凭据属于别的绑定：与会话问题分开报，各给下一步 26ms
+     → expected { binding: { …(14) }, …(6) } to match object { phase: 'error', …(1) }
+   × 宿主读会话的能力不可用时按原话报告原因，不归到缺失 35ms
+     → expected { binding: { …(14) }, …(6) } to match object { phase: 'error', …(1) }
+   × 绑定退休后入口回到未绑定，不再带着上一条绑定的错误 24ms
+     → expected { binding: null, …(6) } to match object { phase: 'unbound', …(3) }
+   × 重建会话：有未结投递或会话仍在时预览被拒；无未结时预览、确认后按原编号新建空白会话并沿用绑定 33ms
+     → expected { binding: { …(14) }, …(6) } to match object { errorKind: 'session_missing' }
+   × 预览之后、确认之前出现未结记录：应用被拒，不新建会话 36ms
+     → expected undefined to be null

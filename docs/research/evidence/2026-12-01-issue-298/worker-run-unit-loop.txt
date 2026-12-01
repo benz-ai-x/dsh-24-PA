@@ -1,0 +1,3 @@
+load at start: 6.64 10.66 7.64
+before-fix-unordered: file=tests/unit/worker-run.test.mjs n=30 pass=29 fail=1 seconds=177 commit=d9034af at 2026-12-01 20:27:21
+after-fix-rowid: file=tests/unit/worker-run.test.mjs n=40 pass=40 fail=0 seconds=239 commit=d9034af at 2026-12-01 20:31:20

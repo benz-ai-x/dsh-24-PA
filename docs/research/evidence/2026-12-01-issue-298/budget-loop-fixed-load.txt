@@ -1,0 +1,46 @@
+# manticore-budget.e2e.mjs on the FIXED working tree of zcode/issue-298-flaky-cases (d9034af + uncommitted fix), 8 CPU burners, 2026-12-01 21:04:12
+run 1 start 21:04:14 load 5.90 5.91 6.90
+      Tests  9 passed (9)
+   Duration  41.46s (transform 84ms, setup 22ms, collect 139ms, tests 41.13s, environment 0ms, prepare 43ms)
+run 1 exit=0 end 21:04:56 load 10.18 7.02 7.26
+run 2 start 21:04:57 load 10.18 7.02 7.26
+      Tests  9 passed (9)
+   Duration  40.58s (transform 94ms, setup 30ms, collect 160ms, tests 40.15s, environment 0ms, prepare 55ms)
+run 2 exit=0 end 21:05:38 load 11.64 7.86 7.55
+run 3 start 21:05:39 load 11.64 7.86 7.55
+   × 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 2346ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  1 failed | 8 passed (9)
+   Duration  45.51s (transform 96ms, setup 35ms, collect 159ms, tests 45.11s, environment 0ms, prepare 52ms)
+run 3 exit=1 end 21:06:26 load 13.15 8.80 7.91
+run 4 start 21:06:27 load 13.15 8.80 7.91
+      Tests  9 passed (9)
+   Duration  42.35s (transform 114ms, setup 40ms, collect 192ms, tests 41.90s, environment 0ms, prepare 59ms)
+run 4 exit=0 end 21:07:10 load 13.15 9.41 8.19
+run 5 start 21:07:11 load 13.15 9.41 8.19
+      Tests  9 passed (9)
+   Duration  47.84s (transform 94ms, setup 28ms, collect 160ms, tests 47.41s, environment 0ms, prepare 58ms)
+run 5 exit=0 end 21:07:59 load 13.46 10.10 8.51
+run 6 start 21:08:00 load 13.46 10.10 8.51
+      Tests  9 passed (9)
+   Duration  45.28s (transform 110ms, setup 30ms, collect 223ms, tests 44.79s, environment 0ms, prepare 60ms)
+run 6 exit=0 end 21:08:46 load 14.74 10.96 8.91
+run 7 start 21:08:47 load 14.74 10.96 8.91
+      Tests  9 passed (9)
+   Duration  47.91s (transform 92ms, setup 23ms, collect 164ms, tests 47.51s, environment 0ms, prepare 49ms)
+run 7 exit=0 end 21:09:36 load 14.93 11.65 9.29
+run 8 start 21:09:37 load 14.93 11.65 9.29
+      Tests  9 passed (9)
+   Duration  41.50s (transform 96ms, setup 27ms, collect 156ms, tests 41.07s, environment 0ms, prepare 67ms)
+run 8 exit=0 end 21:10:20 load 14.13 11.93 9.51
+run 9 start 21:10:21 load 14.13 11.93 9.51
+   × 原生子任务的模型也受预算控制，主子同时等待后冷恢复=false仍回原运行 1021ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  1 failed | 8 passed (9)
+   Duration  44.89s (transform 86ms, setup 25ms, collect 154ms, tests 44.48s, environment 0ms, prepare 52ms)
+run 9 exit=1 end 21:11:06 load 14.23 12.22 9.74
+run 10 start 21:11:07 load 14.23 12.22 9.74
+      Tests  9 passed (9)
+   Duration  44.88s (transform 97ms, setup 26ms, collect 174ms, tests 44.46s, environment 0ms, prepare 49ms)
+run 10 exit=0 end 21:11:53 load 17.89 13.56 10.37
+run 11 start 21:11:54 load 17.89 13.56 10.37

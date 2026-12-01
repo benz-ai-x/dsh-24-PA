@@ -241,6 +241,19 @@ for (const backend of ['sqlite', 'postgres']) describe(`ordinary worker run jour
     detail = await repos.workerRuns.detail(item.active_worker_run_id);
     expect(detail.calls).toHaveLength(2); expect(detail.calls[1].status).toBe('failed');
   });
+  // SQLite only: its now() has millisecond precision, so the two results of one cancellation can share created_at.
+  if (backend === 'sqlite') it('同一毫秒记录的两次调用结果按记录次序返回，证据指纹不随读取变化', async () => {
+    let item = await make(); await life.pump(); item = await repos.workItems.get(item.id);
+    const hook = await journal(item), call = { agent: hook.agent, callId: 'late-cancel', name: 'save_file', arguments: {}, signal: new AbortController().signal };
+    await hook.execute(async () => ({ isError: false, value: { saved: true } }), call.signal, call.callId, call);
+    await hook.result(call, { isError: true, error: { message: 'late cancellation', info: { code: 'ABORTED' } } });
+    await hook.result({ ...call, callId: 'before-dispatch' }, { isError: true, error: { message: 'not dispatched', info: { code: 'ABORTED_BEFORE_DISPATCH' } } });
+    // The same millisecond whatever the clock did, with ids in the order that used to decide it.
+    await db.query("update pa24.worker_run_call set created_at = '2026-12-01T00:00:00.000Z', id = case when status = 'unknown' then 'zz-first' else 'aa-second' end where run_id = $1", [item.active_worker_run_id]);
+    const detail = await repos.workerRuns.detail(item.active_worker_run_id);
+    expect(detail.calls.map(row => row.id)).toEqual(['zz-first', 'aa-second']);
+    expect(detail.fingerprint).toBe((await repos.workerRuns.evidence(item.active_worker_run_id)).fingerprint);
+  });
   it('续办后的迟到成功只修复原运行，不在新运行伪造 unknown', async () => {
     let item = await make(); await life.pump(); item = await repos.workItems.get(item.id);
     const hook = await journal(item), first = item.active_worker_run_id;

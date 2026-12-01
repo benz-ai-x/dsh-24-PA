@@ -1,0 +1,7 @@
+# same two cases on the fix branch (head 1e51561, built lib/ of this worktree), 2026-12-01 22:04:13 CST
+# command: npx vitest run tests/unit/model-budget.test.mjs
+ ✓ tests/unit/model-budget.test.mjs (25 tests | 1 skipped) 3859ms
+   ✓ durable model budget / postgres > 原会话的写句柄已关、还没离开活表：唤醒等它离开后改读持久历史，这次放行照常发出（#298） 319ms
+   ✓ durable model budget / postgres > 原会话迟迟不离开活表：等待有界，仍按「未接纳、可重试」记录，不无界等待 322ms
+ Test Files  1 passed (1)
+      Tests  24 passed | 1 skipped (25)
