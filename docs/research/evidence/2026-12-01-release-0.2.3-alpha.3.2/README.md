@@ -27,11 +27,11 @@
 | 文件 | 内容 |
 |---|---|
 | `preflight.log`、`pf-boot.jsonl`、`pf-boot.stderr`、`pf-add-*.log` | 预检：隔离 profile 里装 alpha.3 的官方连接器与本制品（上传的 tarball）、试启动的就绪状态。`pf-boot.stderr` 去掉了原第 2 行（node 试图解析 `lark-cli` 时打出的二进制内容），其余照原样 |
-| `before-checks.log`、`before-snapshot.json`、`before-connection-check.json`、`before-wecom-check.json`、`ledger-before.json` | 升级前（16:10:41–16:10:46）生产面板与账本的读数；`before-checks.log` 里有 16:10:30 那次三项退出码 1 的记录 |
+| `before-checks.log`、`before-snapshot.json`、`before-connection-check.json`、`before-wecom-check.json` | 升级前（16:10:41–16:10:42）生产面板的读数；`before-checks.log` 里有 16:10:30 那次三项退出码 1 的记录 |
 | `upgrade.log` | 停机窗口：停、备份、安装、启动各步的退出码与时间 |
-| `backup.log`、`product-backup.json`、`product-backup.err`（空：标准错误没有输出）、`backup-preflight.json`、`backup-check-adapted.mjs`、`backup-files.txt` | 文件级备份两份与摘要、账本升级前读数、产品联合备份与隔离恢复演练的报告（会话一步失败，46 个）及它的检查脚本、备份文件与回滚锚点的清单 |
+| `backup.log`、`ledger-before.json`、`product-backup.json`、`product-backup.err`（空：标准错误没有输出）、`backup-preflight.json`、`backup-check-adapted.mjs`、`backup-files.txt` | 文件级备份两份与摘要、停机后 16:13:30 备份时取的账本读数、产品联合备份与隔离恢复演练的报告（会话一步失败，46 个）及它的检查脚本、备份文件与回滚锚点的清单 |
 | `install.log`、`add-24pa.log` | 从 registry 安装的退出码、profile 依赖列表、装上的 `lib/runtime.js` 的哈希；pnpm 的原始输出 |
 | `verify.log`、`after-readiness.json`、`after-connection-check.json`、`after-wecom-check.json`、`ledger-after.json`、`journal-since-start.log` | 升级后的核验（16:14:22–16:15:53）：等到启动行之后取的读数；`journal-since-start.log` 是核验时取的服务日志，共 14 行，止于 16:15:47 的启动行 |
 | `journal-after-start.log` | 16:13:39 起的服务日志（之后取的，共 38 行）：含听记桥（mcp-remote）16:18:14 未授权退出的几行 |
 | `registry-tarball-check.txt` | 服务器从 registry 下载发布包，与上传的 tarball 逐字节相同；预检那份全新安装的包在生产 profile 里都在 |
-| `sessions-cleanup-show.log`、`sessions-cleanup-apply.log`、`sessions-cleanup.json`、`sessions-archive-set.txt`、`sessions-cleanup.mjs` | 修前留下的 5 个 `session-<uuid>` 的归档：先看、再做、读回归档集；脚本只扫24私助工作区自己的会话库 |
+| `sessions-cleanup-show.log`、`sessions-cleanup-apply.log`、`sessions-cleanup.json`、`sessions-archive-set.txt`、`sessions-cleanup.mjs` | 修前留下的 5 个 `session-<uuid>` 的归档：先看、再做、读回归档集；脚本只扫24私助工作区自己的会话库。归档集以 `sessions-archive-set.txt`（直接读 `storages/workspace.json`，6 项）为准，两份日志末尾的 `archived total: 0` 是另一条读回路径的输出，不反映归档集 |
