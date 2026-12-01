@@ -1,0 +1,18 @@
+release candidate built from the release commit 76b34d5: two independent exports, each git archive -> npm ci -> build -> tsc -> preset:check -> npm pack; byte-identical (build.txt)
+against the fix candidate of PR #327 (commit f7901f7, the one whose full regression is recorded in ../2026-12-01-own-session-preset/): the only files that differ are package/README.md, package/README.zh.md (release paragraph, install command, version table) and package/package.json (version); lib/ identical file by file (lib-manifest.txt = this package's lib/, 154 files).
+
+== differing lines ==
+<   "version": "0.2.3-alpha.3.1",
+>   "version": "0.2.3-alpha.3.2",
+< `0.2.3-alpha.3.1` moves the host baseline to dsh `0.2.3-alpha.3`; 24PA's own features are the same as in the previous release, except for the one behaviour change among the four below. Four things f
+> `0.2.3-alpha.3.2` fixes how 24PA settles its own sessions after the dsh web page names a blank one (#297). The page's `session/create` re-organizes a blank workspace session under the default preset
+< dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.1 --registry=https://registry.npmjs.org
+> dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.2 --registry=https://registry.npmjs.org
+< | `0.2.3-alpha.3` | `0.2.3-alpha.3.1` (current release) |
+> | `0.2.3-alpha.3` | `0.2.3-alpha.3.2` (current release) |
+< `0.2.3-alpha.3.1` 把宿主基线升到 dsh `0.2.3-alpha.3`，24私助自己的功能与上一个版本相同，只有下文第四处是一处行为变化。跟着宿主变的有四处：标准预设里的文档工具改名为 `document_*`；新宿主默认开启的 `apply_patch` 工具随预设注册，但没有加进24私助本地会话的工具清单，本地会话的工具与升级前逐项相同；飞书接入、微信接入与 Worke
+> `0.2.3-alpha.3.2` 修的是24私助自有会话被 dsh 网页点名之后的处置（#297）。网页用不带预设的 `session/create` 把一个空白的工作区会话改成默认预设，被点到的可能是24私助自己的飞书接入会话或本地助理会话；此后24私助每次用之前仍对自己的会话点名 `create`，而宿主对已经开始对话的会话不复用、悄悄另铸一个空白会话并把原会话留在原地——于是每条飞书入
+< dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.1 --registry=https://registry.npmjs.org
+> dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.2 --registry=https://registry.npmjs.org
+< | `0.2.3-alpha.3` | `0.2.3-alpha.3.1`（当前发布） |
+> | `0.2.3-alpha.3` | `0.2.3-alpha.3.2`（当前发布） |
