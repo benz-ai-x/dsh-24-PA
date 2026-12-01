@@ -1,0 +1,47 @@
+== first full run, on f2d2f0c (the same package content as bb8288e; the later commit only changes a unit-test mock) ==
+load settled at 10:11:06: 4.86 3.86 3.69; spotlight workers: 0
+head at export: f2d2f0c  start 2026-12-01 10:11:06
+dsh: 0.2.3-alpha.3  node: v24.22.3  package under test: <home>/DSH-Space/pa24-scratch/alpha3/297/out/benz-ai-x-dsh-24pa-0.2.3-alpha.3.1.tgz
+npm ci: already run in this export by build-alpha3.sh (see build.txt); not repeated so Spotlight does not re-index node_modules
+npm run build exit=0
+preset:check exit=0
+client syntax exit=0
+walkthrough scripts syntax exit=0
+vitest exit=1  end 2026-12-01 12:34:37
+
+ Test Files  5 failed | 163 passed (168)
+      Tests  13 failed | 2270 passed | 9 skipped (2292)
+   Start at  10:11:11
+   Duration  8606.07s (transform 1.20s, setup 482ms, collect 18.55s, tests 8567.39s, environment 14ms, prepare 4.34s)
+
+
+== failed files ==
+ ❯ tests/unit/workspace-activation.test.mjs (14 tests | 2 failed) 602232ms
+ ❯ tests/e2e/f12.e2e.mjs (3 tests | 3 failed) 1339308ms
+ ❯ tests/e2e/manticore-memory.e2e.mjs (4 tests | 2 failed) 1985193ms
+ ❯ tests/e2e/f01.e2e.mjs (8 tests | 8 skipped) 979939ms
+ ❯ tests/e2e/f05.e2e.mjs (7 tests | 6 failed) 1931805ms
+
+== failed cases ==
+   × 工作区激活：公开 bind/update/reload，真实文件与账本 > 候选工作区准备中不能读取或修改旧记忆（activate） 300031ms
+   × 工作区激活：公开 bind/update/reload，真实文件与账本 > 候选工作区准备中不能读取或修改旧记忆（rollback） 300039ms
+   × F12 运行维护与数据恢复（真实 Loader + 隔离 PG） > P37：归档检查列出原生计划与外部提醒；执行需确认、外部提醒默认保留；取消零副作用 315628ms
+   × F12 运行维护与数据恢复（真实 Loader + 隔离 PG） > P38：联合备份创建→校验→恢复到全新 cluster→迁移→代表性数据可读、旧 Outbox 不重放 1018129ms
+   × F12 运行维护与数据恢复（真实 Loader + 隔离 PG） > P39：健康报告含能力状态/投入统计/数据流披露；PG 异常时如实报错不假成功 669ms
+   × Manticore M06 真实 Loader / Session / 条件文件写入 > 完整维护旅程：确认、批次撤销、外部手改、回收永久删除与重启 914320ms
+   × Manticore M06 真实 Loader / Session / 条件文件写入 > 同措辞新引用经真实工具确认当前正文，重复原引用仍保留旧凭证 1062393ms
+   × F05 个人提醒与免打扰（真实 Loader + 隔离 PG） > F45：一次性时钟提醒写入日历渠道（App 原生提醒），账本只留 delegated 备份 947179ms
+   × F05 个人提醒与免打扰（真实 Loader + 隔离 PG） > P20/F45：重启保留原生事件和备份，不重建日历或启动 ledger 发送 977899ms
+   × F05 个人提醒与免打扰（真实 Loader + 隔离 PG） > P20/F45：旧 every 新入口明确拒绝，不能静默回退计时 209ms
+   × F05 个人提醒与免打扰（真实 Loader + 隔离 PG） > P15/P21/F45：本人休假偏好可记录；时钟免打扰归 App，不重新启动旧发送器 8ms
+   × F45 补充：delegated 取消与周期 rrule > 取消时钟型提醒＝同步删除日历事件＋备份行置 stopped 3ms
+   × F45 补充：delegated 取消与周期 rrule > daily 时钟提醒＝rrule 重复日程（FREQ=DAILY） 2ms
+
+== what the end-to-end failures were ==
+678:     → Hook timed out in 600000ms.
+692:     → dsh plugin add 失败（exit null）：
+980:Error: Hook timed out in 600000ms.
+997:Error: dsh plugin add 失败（exit null）：
+1043:Error: Hook timed out in 600000ms.
+
+The run took 2 h 23 min (8606 s) against the usual ~26 min: the end-to-end boots stalled on the plugin install (dsh plugin add exit null = killed at the helper's 180 s limit; see reruns-after-first-run.txt for the same four files passing alone at 12:36). The two unit cases are the test's own create mock returning nothing (unit.txt).

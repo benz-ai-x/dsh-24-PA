@@ -1,0 +1,25 @@
+== the four end-to-end files that failed in the first full run (f2d2f0c), re-run alone at 12:36–12:37 once the machine was quiet ==
+-- f01 --
+ ✓ tests/e2e/f01.e2e.mjs (8 tests) 13481ms
+ Test Files  1 passed (1)
+      Tests  8 passed (8)
+   Start at  12:36:27
+   Duration  13.67s (transform 40ms, setup 14ms, collect 44ms, tests 13.48s, environment 0ms, prepare 32ms)
+-- f12 --
+ ✓ tests/e2e/f12.e2e.mjs (3 tests) 8387ms
+ Test Files  1 passed (1)
+      Tests  3 passed (3)
+   Start at  12:36:49
+   Duration  8.79s (transform 130ms, setup 13ms, collect 263ms, tests 8.39s, environment 0ms, prepare 30ms)
+-- manticore-memory --
+ ✓ tests/e2e/manticore-memory.e2e.mjs (4 tests) 20173ms
+ Test Files  1 passed (1)
+      Tests  4 passed (4)
+   Start at  12:36:58
+   Duration  20.41s (transform 57ms, setup 13ms, collect 95ms, tests 20.17s, environment 0ms, prepare 30ms)
+-- f05 --
+ ✓ tests/e2e/f05.e2e.mjs (7 tests) 16271ms
+ Test Files  1 passed (1)
+      Tests  7 passed (7)
+   Start at  12:37:19
+   Duration  16.46s (transform 37ms, setup 13ms, collect 45ms, tests 16.27s, environment 0ms, prepare 30ms)

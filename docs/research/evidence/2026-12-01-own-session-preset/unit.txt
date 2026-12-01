@@ -1,0 +1,33 @@
+== tests/unit/owned-session-preset.test.mjs (new, 7 cases) and the five existing unit files whose host fakes changed; final fix commit aa2a908 (worktree build, 13:38) ==
+ ✓ tests/unit/runtime-ownership.test.mjs (18 tests) 1434ms
+ ✓ tests/unit/transport-activation.test.mjs (14 tests) 1436ms
+ ✓ tests/unit/workspace-activation.test.mjs (14 tests) 2478ms
+ ✓ tests/unit/owned-session-preset.test.mjs (7 tests) 683ms
+ ✓ tests/unit/meeting-source.test.mjs (9 tests) 290ms
+ ✓ tests/unit/skill-delegation.test.mjs (3 tests) 118ms
+ Test Files  6 passed (6)
+      Tests  65 passed (65)
+   Start at  13:37:39
+   Duration  9.29s (transform 388ms, setup 39ms, collect 2.04s, tests 6.44s, environment 1ms, prepare 175ms)
+
+-- the first run of workspace-activation after the fix (two cases timed out: the test's create mock returned nothing for the sessions it did not hold, and the fix now reads the returned identity) --
+ ❯ tests/unit/workspace-activation.test.mjs (14 tests | 1 failed) 2477ms
+   × 工作区激活：公开 bind/update/reload，真实文件与账本 > 候选工作区准备中不能读取或修改旧记忆（activate） 86ms
+     → expected TypeError: Cannot read properties of unde… to be null
+AssertionError: expected TypeError: Cannot read properties of unde… to be null
+[TypeError: Cannot read properties of undefined (reading 'sessionId')]
+ ❯ tests/unit/workspace-activation.test.mjs:123:21
+ Test Files  1 failed (1)
+      Tests  1 failed | 13 passed (14)
+   Start at  12:35:57
+   Duration  3.32s (transform 342ms, setup 13ms, collect 685ms, tests 2.48s, environment 0ms, prepare 39ms)
+
+-- after the mock returns the created identity --
+ ✓ tests/unit/workspace-activation.test.mjs (14 tests) 2314ms
+ Test Files  1 passed (1)
+      Tests  14 passed (14)
+   Start at  12:36:13
+   Duration  3.06s (transform 313ms, setup 13ms, collect 602ms, tests 2.31s, environment 0ms, prepare 30ms)
+
+-- the transport case that holds an inbound mid-flight, run against the committed fix bb8288e and against the working tree before its hold was corrected (the hold awaited a promise it called as a function; the case then passed on a race) --
+bb8288e: 1 passed (13 skipped, filtered); working tree at that moment: 1 failed — "promise resolved undefined instead of rejecting"; corrected hold: see the 14/14 above.

@@ -19,7 +19,7 @@ async function fixture() {
   const sessions = new Map(), catalogs = new Map();
   const ctx = { skills: null, get: name => name === 'sessionQuery' ? { observeSession: async id => ({ projections: { values: { subagentCatalog: catalogs.get(id) ?? [] } }, [Symbol.dispose]: () => {} }) } : name === 'agents' ? sessions : null,
     workspaceRegistry: { create: async path => ({ id: path, path, title: '24私助' }) },
-    sessionController: { create: async request => { sessions.set(request.sessionId, { id: request.sessionId, ctx: {}, session: { header: { cwd: request.workspaceId, agentPreset: request.agentPreset } } }); return { sessionId: request.sessionId }; }, rename: async () => {}, resolveAgent: async id => ({ agent: sessions.get(id) }) },
+    sessionController: { create: async request => { sessions.set(request.sessionId, { id: request.sessionId, ctx: {}, session: { header: { cwd: request.workspaceId, agentPreset: request.agentPreset } } }); return { sessionId: request.sessionId }; }, rename: async () => {}, resolveAgent: async id => sessions.has(id) ? { agent: sessions.get(id) } : { error: new Error('missing agent') } },
     subagents: { drainDescendants: async () => {} },
   };
   const rt = new PaRuntime(ctx, { stateDirectory: root, workspacePath: '', reminderTickMs: 60000,
@@ -112,8 +112,9 @@ describe('已持久接收的飞书委托归属', () => {
     const entered = new Promise(resolve => { ready = resolve; });
     const proceed = new Promise(resolve => { release = resolve; });
     ctx.sessions = { flush: async () => {} };
-    ctx.sessionController.create = vi.fn(async () => {}).mockImplementationOnce(async () => { ready(); await proceed; });
-    ctx.sessionController.resolveAgent = async id => ({ agent: { session: { id } } });
+    const agent = id => ({ agent: { session: { id, header: { agentPreset: 'pa24' }, ownEvents: () => [] } } });
+    // The inbound is held where the runtime first reads the access session, before anything reaches the host.
+    ctx.sessionController.resolveAgent = vi.fn(async id => agent(id)).mockImplementationOnce(async id => { ready(); await proceed; return agent(id); });
     ctx.sessionController.prompt = vi.fn(async () => ({accepted:true}));
     try {
       await rt.getTransport().inject({ ...event('owned-input'), senderOpenId: 'owner', text: 'A private input' });
@@ -141,7 +142,7 @@ it('快速 turn/end 等待接纳落账，回传始终返回飞书发起入口', 
   await rt.bind(await workspace('fast-reply', 'feishu'));
   rt.config.notifyChannel = 'wecom';
   const id = (await rt.openLocalSession()).replace(/-local$/, '-feishu');
-  const session = { id, ownEvents: () => [{type:'turn/start',data:{turn:1}}, {type:'user/message',data:{id:'msg-fast',source:{rpcId:'feishu:fast'}}}, { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: 'fast result' }] } } }] };
+  const session = { id, header: { agentPreset: 'pa24' }, ownEvents: () => [{type:'turn/start',data:{turn:1}}, {type:'user/message',data:{id:'msg-fast',source:{rpcId:'feishu:fast'}}}, { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: 'fast result' }] } } }] };
   ctx.sessions = { flush: async () => {} };
   ctx.sessionController.resolveAgent = async () => ({ agent: { session } });
   ctx.sessionController.prompt = async () => {
@@ -160,8 +161,9 @@ it('停止等待已认领消息退出，终止后不会再提交模型请求或�
   let enter, release;
   const entered = new Promise(resolve => { enter = resolve; });
   const held = new Promise(resolve => { release = resolve; });
-  ctx.sessionController.create = async () => { enter(); await held; };
-  ctx.sessionController.resolveAgent = async id => ({ agent: { session: { id } } });
+  let first = true;
+  // Held at the first read of the access session, before anything reaches the host.
+  ctx.sessionController.resolveAgent = async id => { if (first) { first = false; enter(); await held; } return { agent: { session: { id, header: { agentPreset: 'pa24' }, ownEvents: () => [] } } }; };
   ctx.sessionController.prompt = vi.fn(async () => ({accepted:true}));
   ctx.sessions = { flush: async () => {} };
   await rt.getTransport().inject({ ...event('stop-claimed'), senderOpenId: 'owner' });
@@ -180,7 +182,7 @@ it('第一回合回传落账失败后，下一回合仍绑定自己的输入并�
   const { rt, workspace, ctx } = await fixture(); await rt.bind(await workspace('retry-replies', 'feishu'));
   const id = (await rt.openLocalSession()).replace(/-local$/, '-feishu');
   ctx.sessions = { flush: async () => {} };
-  ctx.sessionController.resolveAgent = async () => ({ agent: { session: { id } } });
+  ctx.sessionController.resolveAgent = async () => ({ agent: { session: { id, header: { agentPreset: 'pa24' }, ownEvents: () => [] } } });
   ctx.sessionController.prompt = async () => ({accepted:true});
   for (const name of ['first', 'second']) await rt.getTransport().inject({ ...event(name), senderOpenId: 'owner' });
   await vi.waitFor(async () => expect((await rt.repos.inbox.get('second')).status).toBe('admitted'));
@@ -226,7 +228,7 @@ it.each(['finish', 'stop'])('引用 Worker 的补充输入在 %s 后释放原工
   await rt.repos.messageRoutes.record('original-message', { kind: 'workitem', workItemId: 'work' });
   let child;
   ctx.sessions = { get: id => id === 'child' ? child : undefined, flush: async () => true };
-  ctx.sessionController.resolveAgent = async id => ({ agent: { id, session: { id } } });
+  ctx.sessionController.resolveAgent = async id => ({ agent: { id, session: { id, header: { agentPreset: 'pa24' }, ownEvents: () => [] } } });
   ctx.subagents = { interrupt: () => {}, drainDescendants: async () => {}, sendMessage: async (parent, _id, content) => {
     const events = [{ type: 'turn/start', data: { turn: 2 } },
       { type: 'user/message', data: { id: 'accepted-supplement', source: { kind: 'agent-message', senderSessionId: parent.id }, content } },

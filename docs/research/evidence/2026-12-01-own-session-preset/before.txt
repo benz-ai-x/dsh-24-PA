@@ -1,0 +1,16 @@
+== tests/e2e/owned-session-preset.e2e.mjs on the official dsh 0.2.3-alpha.3 CLI; package under test = the published 0.2.3-alpha.3.1 (sha256 2d631540…), i.e. before the fix ==
+ ❯ tests/e2e/owned-session-preset.e2e.mjs (3 tests | 2 failed) 9378ms
+   × 接入会话：被网页点名之后 > 有过对话之后，每条飞书入站都不再多铸会话 1771ms
+     → expected [ 'pa24-c144d46e8446-feishu', …(2) ] to deeply equal [ 'pa24-c144d46e8446-feishu', …(1) ]
+   × 接入会话：被网页收编并有人在网页里说话之后 > 飞书入站改由新的接入会话承接，旧会话原样保留，主人收到通知 775ms
+     → expected false to be true // Object.is equality
+AssertionError: expected [ 'pa24-c144d46e8446-feishu', …(2) ] to deeply equal [ 'pa24-c144d46e8446-feishu', …(1) ]
+ ❯ tests/e2e/owned-session-preset.e2e.mjs:74:71
+AssertionError: expected false to be true // Object.is equality
+ ❯ tests/e2e/owned-session-preset.e2e.mjs:92:45
+ Test Files  1 failed (1)
+      Tests  2 failed | 1 passed (3)
+   Start at  08:58:26
+   Duration  9.61s (transform 56ms, setup 16ms, collect 71ms, tests 9.38s, environment 0ms, prepare 38ms)
+
+Case 1 (blank access session named by the page, then inbound) passed before the fix: that one self-healed. Cases 2 and 3 are the two defects.
