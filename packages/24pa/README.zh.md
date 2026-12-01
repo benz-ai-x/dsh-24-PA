@@ -18,7 +18,7 @@ kind: "package-bundle"
 
 ![24私助电脑端首页，展示关键数据、今日日程、优先待办与助理状态](https://raw.githubusercontent.com/benz-ai-x/dsh-24-PA/main/docs/assets/24pa-desktop-overview.png)
 
-`0.2.3-alpha.3.1` 把宿主基线升到 dsh `0.2.3-alpha.3`，24私助自己的功能与上一个版本相同，只有下文第四处是一处行为变化。跟着宿主变的有四处：标准预设里的文档工具改名为 `document_*`；新宿主默认开启的 `apply_patch` 工具随预设注册，但没有加进24私助本地会话的工具清单，本地会话的工具与升级前逐项相同；飞书接入、微信接入与 Worker 这些业务会话的工具门禁，改用新宿主的根工具注册表实现，模型看到的工具目录与执行前的拦截仍按同一份业务授权；停止一个 Skill 运行时，24私助会把自己提交、尚未被采用的输入从原生会话的队列里撤出，因为新宿主把被取消回合的输入放回队列而不是丢弃——不撤的话运行会停在「待核对」，被取消的输入也会留在队列里等会话下次唤醒。升级前先把 dsh 升到 `0.2.3-alpha.3`，旧宿主装不上本版。上一个版本 `0.2.3-alpha.2.2` 让微信成为定时任务可选的结果投递目标，并把飞书接入与企微渠道改由宿主的官方插件提供；从 `0.2.3-alpha.2.1` 或更早版本一路升上来的实例先装官方飞书插件，升级前后的其余核对见[初始化指南](../../docs/24PA-初始化指南.md#升级与健康检查)。基线核验见[适配核验](../../docs/research/dsh-0.2.3-alpha.3-适配核验.md)。
+`0.2.3-alpha.3.2` 修的是24私助自有会话被 dsh 网页点名之后的处置（#297）。网页用不带预设的 `session/create` 把一个空白的工作区会话改成默认预设，被点到的可能是24私助自己的飞书接入会话或本地助理会话；此后24私助每次用之前仍对自己的会话点名 `create`，而宿主对已经开始对话的会话不复用、悄悄另铸一个空白会话并把原会话留在原地——于是每条飞书入站多留一个空会话，被网页收编的接入会话还继续接收入站，到达模型时却没有24私助的工具与身份。现在先读会话当前的预设：仍是24私助预设在用就直接复用、不再发 `create`；空白的会话点名一次改回；已有对话而被改成其他预设的会原样保留，另建新会话并通知主人。其余不变。上一个版本 `0.2.3-alpha.3.1` 把宿主基线升到 dsh `0.2.3-alpha.3`，带着下文四处随宿主的变化（[基线核验](../../docs/research/dsh-0.2.3-alpha.3-适配核验.md)）；升级前先把 dsh 升到 `0.2.3-alpha.3`，旧宿主装不上本版。上一个版本 `0.2.3-alpha.2.2` 让微信成为定时任务可选的结果投递目标，并把飞书接入与企微渠道改由宿主的官方插件提供；从 `0.2.3-alpha.2.1` 或更早版本一路升上来的实例先装官方飞书插件，升级前后的其余核对见[初始化指南](../../docs/24PA-初始化指南.md#升级与健康检查)。基线核验见[适配核验](../../docs/research/dsh-0.2.3-alpha.3-适配核验.md)。
 
 本版要求 Node.js `^24.22.3 || >=26.13.1` 和 dsh `0.2.3-alpha.3`；旧宿主使用下方版本表对应的既有插件版本。
 
@@ -90,7 +90,7 @@ kind: "package-bundle"
 npm install -g @deepseek-ai/dsh@0.2.3-alpha.3
 
 # 全新自定义名字的 <name>：先按初始化指南阶段 3 的三步（从 web 模板建 profile、批准 protobufjs 构建、再 add）
-dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.1 --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.2 --registry=https://registry.npmjs.org
 
 # 接通飞书前安装官方飞书插件；它也有一次 pnpm 构建审批，处置见初始化指南阶段 3
 dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://registry.npmjs.org
@@ -107,7 +107,7 @@ dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://regis
 
 | dsh 宿主 | 24私助包版本 |
 | --- | --- |
-| `0.2.3-alpha.3` | `0.2.3-alpha.3.1`（当前发布） |
+| `0.2.3-alpha.3` | `0.2.3-alpha.3.2`（当前发布） |
 | `0.2.3-alpha.2` | `0.2.3-alpha.2.2`（该线停更于此） |
 | `0.2.2-rc.3` | `0.2.2-rc.3.1`（该线停更于此） |
 | `0.2.2-rc.1` | `0.2.2-rc.1.8`（该线停更于此） |
