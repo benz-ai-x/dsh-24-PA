@@ -16,7 +16,9 @@ interface BudgetContext { repos: Repos; path: string; binding: string; config: B
 export class ModelBudgets {
   private readonly waking = new Set<string>();
   private readonly sent = new Set<string>();
-  constructor(private readonly deps: { host: () => DshContext; context(): BudgetContext | null; activate(runId: string): void; resumeInput?(runId: string, sessionId: string): Promise<boolean>; detached<T>(work: () => T): T }) {}
+  constructor(private readonly deps: { host: () => DshContext; context(): BudgetContext | null; activate(runId: string): void; resumeInput?(runId: string, sessionId: string): Promise<boolean>; detached<T>(work: () => T): T;
+    /** How long a wake waits for a closing session to leave the live store before it fails as it used to (#298). */
+    closingSessionWaitMs?: number }) {}
   private context(binding?: unknown) { const ctx = this.deps.context(); if (!ctx || (binding !== undefined && ctx.binding !== binding)) throw new Error('预算所属工作区已切换，请刷新。'); return ctx; }
   async owner(session: DshSession): Promise<BudgetOwner | null> {
     const ctx = this.context(); if (session.header.cwd !== ctx.path) return null;
@@ -108,9 +110,22 @@ export class ModelBudgets {
     return { release: saved, message: saved?.record.error ? `一次放行已保存，续办失败：${saved.record.error}。${saved.record.wake ? '接纳状态未知，请先核对原运行。' : '可重试原许可，不会新增放行。'}` : '一次放行已保存，只解除预算阻断；其他阻断、授权与时限继续生效。' };
   }
   private async history(id: string): Promise<DshSession | null> {
-    const live = this.deps.host().sessions.get?.(id);
-    if (live) { if (!await this.deps.host().sessions.flush(live)) throw new Error('宿主尚未持久化原运行。'); return live; }
-    const store = this.deps.host().get('sessionPersistence') as { open(id: string, mode: 'read'): Promise<{ header: SessionHeader & { id: string }; inheritedEventCount: number; read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> }> } | null;
+    const host = this.deps.host(), deadline = Date.now() + (this.deps.closingSessionWaitMs ?? 3000);
+    for (;;) {
+      const live = host.sessions.get?.(id);
+      if (!live) break;
+      try { if (!await host.sessions.flush(live)) throw new Error('宿主尚未持久化原运行。'); return live; }
+      catch (error) {
+        // The Host disposes a native Worker's agent when its activation ends: its handle closes first and it
+        // leaves the live store a moment later. A wake that looks in between finds a session it cannot flush;
+        // under load that moment is long enough to lose the wake, which then stays "not accepted" until someone
+        // retries it (#298). The log is complete once the session is gone, as every wake of an already finished
+        // turn already relies on.
+        if ((error as Error)?.name !== 'SessionHandleClosedError' || Date.now() >= deadline) throw error;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+    }
+    const store = host.get('sessionPersistence') as { open(id: string, mode: 'read'): Promise<{ header: SessionHeader & { id: string }; inheritedEventCount: number; read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> }> } | null;
     if (!store) throw new Error('宿主缺少持久历史读取接口。');
     let handle: Awaited<ReturnType<typeof store.open>> | undefined;
     try { handle = await store.open(id, 'read'); const { events } = await handle.read(0); return { id: handle.header.id, header: handle.header, ownEvents: () => events.slice(handle!.inheritedEventCount) }; }
