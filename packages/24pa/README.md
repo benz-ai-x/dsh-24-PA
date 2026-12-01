@@ -20,7 +20,7 @@ kind: "package-bundle"
 
 *English desktop interface with sample data.*
 
-`0.2.3-alpha.3.1` moves the host baseline to dsh `0.2.3-alpha.3`; 24PA's own features are the same as in the previous release, except for the one behaviour change among the four below. Four things follow the host: the standard preset's document tools are renamed to `document_*`; the `apply_patch` tool the new host turns on by default is registered with the preset but is not added to the tool list of 24PA local sessions, so that list is item for item what it was before the upgrade; the tool gate of business sessions — Feishu access, WeChat access and Workers — is now implemented with the host's root tool registry, while the catalog the model sees and the check before each call still follow the same business authorization; and when a Skill run is stopped, 24PA now takes its own not-yet-adopted input back out of the native session's queue, because the new host returns a cancelled turn's input to the queue instead of dropping it — without this the run ended up as needing reconciliation, and the cancelled input stayed queued for the session's next wake. Upgrade dsh to `0.2.3-alpha.3` first: older hosts cannot load this release. The previous release, `0.2.3-alpha.2.2`, made WeChat an optional delivery target for scheduled plans and moved Feishu access and the WeCom channel onto the host's official plugins; instances upgrading all the way from `0.2.3-alpha.2.1` or earlier install the official Feishu plugin first, and the remaining upgrade checks are in the [initialization guide](../../docs/24PA-初始化指南.md#升级与健康检查). See the [baseline verification](../../docs/research/dsh-0.2.3-alpha.3-适配核验.md).
+`0.2.3-alpha.3.2` fixes how 24PA settles its own sessions after the dsh web page names a blank one (#297). The page's `session/create` re-organizes a blank workspace session under the default preset, and 24PA's own Feishu access session or local assistant session can be the one it picks. 24PA then named its own sessions in `create` again before every use; for a session that had already started a turn the host does not reuse it but quietly mints another blank session and leaves the named one alone — so every Feishu inbound left an empty session behind, and an access session the page had taken over kept receiving inbound with no 24PA tools and identity. The preset is now read first: a session still under the 24PA preset is reused and `create` is not sent; a blank session is named once and comes back; a session with a conversation under another preset is left as it is, a new session is opened and the owner is told. Nothing else changes. The previous release, `0.2.3-alpha.3.1`, moved the host baseline to dsh `0.2.3-alpha.3` and made the four changes that follow the host ([baseline verification](../../docs/research/dsh-0.2.3-alpha.3-适配核验.md)); upgrade dsh to `0.2.3-alpha.3` first: older hosts cannot load this release. The previous release, `0.2.3-alpha.2.2`, made WeChat an optional delivery target for scheduled plans and moved Feishu access and the WeCom channel onto the host's official plugins; instances upgrading all the way from `0.2.3-alpha.2.1` or earlier install the official Feishu plugin first, and the remaining upgrade checks are in the [initialization guide](../../docs/24PA-初始化指南.md#升级与健康检查). See the [baseline verification](../../docs/research/dsh-0.2.3-alpha.3-适配核验.md).
 
 This version requires Node.js `^24.22.3 || >=26.13.1` and dsh `0.2.3-alpha.3`. Older hosts must use their matching plugin version in the table below.
 
@@ -92,7 +92,7 @@ Requirements: Node.js `^24.22.3 || >=26.13.1`, dsh `0.2.3-alpha.3`, pnpm on PATH
 npm install -g @deepseek-ai/dsh@0.2.3-alpha.3
 
 # A new profile with a custom <name>: do the three steps of stage 3 in the initialization guide first (create the profile from the web template, approve the protobufjs build, then add)
-dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.1 --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.2 --registry=https://registry.npmjs.org
 
 # The official Feishu plugin, needed before Feishu is connected; it also has a pnpm build approval (stage 3 of the initialization guide)
 dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://registry.npmjs.org
@@ -109,7 +109,7 @@ To remove the bundle, run `dsh plugin --profile <name> remove @benz-ai-x/dsh-24p
 
 | dsh host | 24PA package |
 | --- | --- |
-| `0.2.3-alpha.3` | `0.2.3-alpha.3.1` (current release) |
+| `0.2.3-alpha.3` | `0.2.3-alpha.3.2` (current release) |
 | `0.2.3-alpha.2` | `0.2.3-alpha.2.2` (line frozen here) |
 | `0.2.2-rc.3` | `0.2.2-rc.3.1` (line frozen here) |
 | `0.2.2-rc.1` | `0.2.2-rc.1.8` (line frozen here) |
