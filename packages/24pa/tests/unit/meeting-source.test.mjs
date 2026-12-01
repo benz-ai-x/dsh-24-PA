@@ -14,7 +14,7 @@ beforeEach(async () => {
   deletes = []; const schedule = { create: async () => ({}), delete: async ({ id }) => { deletes.push(id); throw new Error('native offline'); } };
   const ctx = { get: name => name === 'schedule' ? schedule : null, skills: null,
     workspaceRegistry: { create: async p => ({ id: p, path: p, title: '24私助' }) },
-    sessionController: { create: async () => {}, rename: async () => {}, resolveAgent: async () => null } };
+    sessionController: { create: async request => ({ sessionId: request.sessionId }), rename: async () => {}, resolveAgent: async () => null } };
   rt = new PaRuntime(ctx, { stateDirectory: root, workspacePath: '', reminderTickMs: 60000, larkCliBin: 'missing', wecomCliBin: 'missing', cliTimeoutMs: 1000, env: {} });
   await rt.bind(path);
   rt.syncCalendarWindow = async (calendarId, from, to, channel) => {

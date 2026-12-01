@@ -95,11 +95,14 @@ describe('工作区激活：公开 bind/update/reload，真实文件与账本', 
     let candidate, release, ready;
     const entered = new Promise(resolve => { ready = resolve; });
     const held = new Promise(resolve => { release = resolve; });
+    // Other sessions are created as the fixture does; the candidate's local session is what gets held.
+    const create = ctx.sessionController.create.getMockImplementation();
     ctx.sessionController.create.mockImplementation(async request => {
-      if (request.workspaceId !== b || !request.sessionId.endsWith('-local')) return;
+      if (request.workspaceId !== b || !request.sessionId.endsWith('-local')) return create(request);
       candidate = { id: request.sessionId, session: { header: { cwd: b, agentPreset: 'pa24' } }, ctx: {} };
       ready(); await held;
       if (outcome === 'rollback') throw new Error('candidate session failed');
+      return { sessionId: request.sessionId };
     });
     const binding = rt.bind(b).then(() => null, error => error);
     await entered;

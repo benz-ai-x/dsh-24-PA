@@ -1812,17 +1812,57 @@ export class PaRuntime {
 
   // ---- sessions ------------------------------------------------------------
 
-  private async prepareOwnedSession(kind: 'feishu' | 'local', target: NonNullable<PaRuntime['preparingWorkspace']>): Promise<string> {
-    const key = kind === 'feishu' ? 'accessSessionId' : 'localSessionId';
-    const create = () => this.ctx.sessionController.create({ sessionId: target[key], workspaceId: target.workspace.id, agentPreset: 'pa24' });
-    try { await create(); }
-    catch (error) {
+  private ownedSessionId(kind: 'feishu' | 'local', statePath: string): string {
+    return `pa24-${hash(statePath).slice(0, 12)}-${kind}-${randomUUID().slice(0, 8)}`;
+  }
+
+  private ownedSessionPreset(agent: DshAgent): string | undefined {
+    return this.ctx.agentPresets?.composedPreset(agent.ctx as DshContext) ?? agent.session.header.agentPreset;
+  }
+
+  /** What to do with one of 24私助's own top-level sessions before using it. `session/create` names a blank
+   * session to re-organize it under the named preset; named for a session that has started a turn, it quietly
+   * mints another session and leaves that one alone (#297). So the preset is read first and `create` is only
+   * sent where the host reuses the named session. */
+  private async ownedSessionPlan(kind: 'feishu' | 'local', id: string): Promise<'reuse' | 'restore' | 'replace'> {
+    const resolved = await this.ctx.sessionController.resolveAgent(id).catch(() => null);
+    if (!resolved || 'error' in resolved || !resolved.agent) return 'restore'; // not there yet: create it under its own name
+    if (this.ownedSessionPreset(resolved.agent) === 'pa24') return 'reuse';
+    // A conversation the owner started under another preset stays as it is (ADR-0001), and so does the local
+    // session, which the panel opens as a new entry. Only a blank access session is taken back: Feishu inbound
+    // depends on that one session, and nothing of the owner's is in it yet.
+    return kind === 'local' || resolved.agent.session.ownEvents().some(event => event.type === 'turn/start') ? 'replace' : 'restore';
+  }
+
+  /** Carries one plan out. `create` names a session under the `pa24` preset and returns the identity the host
+   * settled on; `adopt` records a session that replaces `current`. A session the host hands back under another
+   * identity is adopted rather than left behind as an empty one. */
+  private async settleOwnedSession(current: string, plan: Awaited<ReturnType<PaRuntime['ownedSessionPlan']>>,
+    create: (sessionId: string) => Promise<{ sessionId: string }>, fresh: () => string, adopt: (id: string) => Promise<void>): Promise<string> {
+    if (plan === 'reuse') return current;
+    const replace = async () => { const created = await create(fresh()); await adopt(created.sessionId); return created.sessionId; };
+    if (plan === 'replace') return replace();
+    try {
+      const created = await create(current);
+      if (created.sessionId !== current) await adopt(created.sessionId);
+      return created.sessionId;
+    } catch (error) {
       if ((error as { code?: string }).code !== 'agent-preset/conflict') throw error;
-      const previous = target[key];
-      target[key] = `pa24-${hash(target.workspace.statePath).slice(0, 12)}-${kind}-${randomUUID().slice(0, 8)}`;
-      await create();
-      target.sessionNotices.push({ dedupKey: `notice:session-rebound:${target[key]}`, text: `旧会话 ${previous} 已选择其他预设，历史保留；24私助已建立新的${kind === 'feishu' ? '飞书接入' : '本地助理'}会话。` });
+      return replace();
     }
+  }
+
+  private sessionReboundNotice(kind: 'feishu' | 'local', previous: string): string {
+    return `旧会话 ${previous} 已选择其他预设，历史保留；24私助已建立新的${kind === 'feishu' ? '飞书接入' : '本地助理'}会话。`;
+  }
+
+  /** Settles one own session before the workspace is active. Notices go out with the activation. */
+  private async prepareOwnedSession(kind: 'feishu' | 'local', target: NonNullable<PaRuntime['preparingWorkspace']>): Promise<string> {
+    const key = kind === 'feishu' ? 'accessSessionId' : 'localSessionId', previous = target[key];
+    target[key] = await this.settleOwnedSession(previous, await this.ownedSessionPlan(kind, previous),
+      sessionId => this.ctx.sessionController.create({ sessionId, workspaceId: target.workspace.id, agentPreset: 'pa24' }),
+      () => this.ownedSessionId(kind, target.workspace.statePath),
+      async id => { target.sessionNotices.push({ dedupKey: `notice:session-rebound:${id}`, text: this.sessionReboundNotice(kind, previous) }); });
     await this.ctx.sessionController.rename({ sessionId: target[key], title: kind === 'feishu' ? '24私助 · 飞书接入会话' : '24私助' }).catch(() => { });
     return target[key];
   }
@@ -1833,25 +1873,19 @@ export class PaRuntime {
     return pending && agent.session.header.cwd === pending.workspace.statePath && [pending.accessSessionId, pending.localSessionId].includes(agent.id) ? pending.config : this.config;
   }
 
+  /** Re-settles one own session of the active workspace; a replaced session is recorded and the owner is told. */
   private async createOwnedSession(kind: 'feishu' | 'local'): Promise<string> {
-    const key = kind === 'feishu' ? 'accessSessionId' : 'localSessionId';
-    const preset = 'pa24';
-    const create = async (id: string) =>
-      this.ctx.sessionController.create({ sessionId: id, workspaceId: this.workspace!.id, agentPreset: preset });
-    try {
-      await create(this[key]!);
-    } catch (error) {
-      if ((error as any)?.code !== 'agent-preset/conflict') throw error;
-      const previous = this[key]!;
-      this[key] = `pa24-${hash(this.workspace!.statePath).slice(0, 12)}-${kind}-${randomUUID().slice(0, 8)}`;
-      await create(this[key]!);
-      await this.repos!.workspaceState.save(this.workspace!.statePath, kind === 'feishu' ? { feishuSessionId: this[key]! } : { localSessionId: this[key]! });
-      await this.notifyOwner(
-        `notice:session-rebound:${this[key]}`,
-        `旧会话 ${previous} 已选择其他预设，历史保留；24私助已建立新的${kind === 'feishu' ? '飞书接入' : '本地助理'}会话。`,
-      );
-    }
-    return this[key]!;
+    const key = kind === 'feishu' ? 'accessSessionId' : 'localSessionId', previous = this[key]!;
+    const settled = await this.settleOwnedSession(previous, await this.ownedSessionPlan(kind, previous),
+      sessionId => this.ctx.sessionController.create({ sessionId, workspaceId: this.workspace!.id, agentPreset: 'pa24' }),
+      () => this.ownedSessionId(kind, this.workspace!.statePath),
+      async id => {
+        this[key] = id;
+        await this.repos!.workspaceState.save(this.workspace!.statePath, kind === 'feishu' ? { feishuSessionId: id } : { localSessionId: id });
+        await this.notifyOwner(`notice:session-rebound:${id}`, this.sessionReboundNotice(kind, previous));
+      });
+    this[key] = settled;
+    return settled;
   }
 
   private async establishSessions(): Promise<void> {
@@ -1869,9 +1903,8 @@ export class PaRuntime {
       // other conversation and create a correctly scoped entry when needed.
       const resolved = await this.ctx.sessionController.resolveAgent(this.localSessionId!);
       if ('error' in resolved) throw resolved.error;
-      const preset = this.ctx.agentPresets?.composedPreset(resolved.agent.ctx as DshContext) ?? resolved.agent.session.header.agentPreset;
-      if (preset !== 'pa24') {
-        const created = await this.ctx.sessionController.create({ sessionId: `pa24-${hash(this.workspace!.statePath).slice(0, 12)}-local-${randomUUID().slice(0, 8)}`,
+      if (this.ownedSessionPreset(resolved.agent) !== 'pa24') {
+        const created = await this.ctx.sessionController.create({ sessionId: this.ownedSessionId('local', this.workspace!.statePath),
           workspaceId: this.workspace!.id, agentPreset: 'pa24' });
         await this.repos!.workspaceState.save(this.workspace!.statePath, { localSessionId: created.sessionId });
         this.localSessionId = created.sessionId;
