@@ -12,6 +12,7 @@ import { openBackupLedger } from './backup-ledger.js';
 import { BackupInspectionRepo } from './repo/backup-inspection.js';
 import { inspectBackupSessions } from './backup-host.js';
 import type { BackupSessionReference } from './backup-host.js';
+import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 
 export interface RecoveryStep { id: string; status: 'passed' | 'failed' | 'not_checked' | 'required'; message: string; evidence?: unknown }
 export interface RestoreContext { workspace: string; workspaceId: string; ownerOpenId: string; binding: string; host: DshContext; sourceRoots: string[] }
@@ -212,13 +213,22 @@ function closure(records: Record<string, Record<string, any>[]>) {
   return errors;
 }
 
-function sessionReferences(records: Record<string, Record<string, any>[]>, sourceRoot: string) {
+/** A run in one of these states no longer needs its session to continue (#314). */
+const FINISHED_RUNS = ['completed', 'failed', 'stopped', 'timed_out', 'rejected'];
+const finished = (row: Record<string, any>) => FINISHED_RUNS.includes(row.status);
+/** The sessions a restore still refers to, each marked whether only history refers to it (#314). */
+export function sessionReferences(records: Record<string, Record<string, any>[]>, sourceRoot: string) {
   const refs = new Map<string, BackupSessionReference>();
-  const add = (id: unknown, parent?: string | null) => {
+  // A session is history only when every reference to it is history: a finished run, a retired binding or read
+  // evidence (#314). Losing it loses what can be looked back on, not a way to continue. One reference that still
+  // needs the session keeps it in use.
+  const FINISHED = FINISHED_RUNS;
+  const settled = (status: unknown) => !UNSETTLED_WORK_STATUSES.includes(status as any);
+  const add = (id: unknown, parent?: string | null, history = false) => {
     if (typeof id !== 'string' || !id) return;
     const prior = refs.get(id);
     if (prior?.parent !== undefined && parent !== undefined && prior.parent !== parent) throw new Error(`会话父子记录冲突：${id}`);
-    refs.set(id, { ...prior, id, ...(parent !== undefined ? { parent } : {}), cwd: sourceRoot });
+    refs.set(id, { ...prior, id, ...(parent !== undefined ? { parent } : {}), cwd: sourceRoot, history: (prior?.history ?? true) && history });
   };
   const nativeSkill = (run: Record<string, any>) => run.mode !== 'template' && (
     ['running', 'waiting', 'needs_reconciliation'].includes(run.status)
@@ -226,26 +236,27 @@ function sessionReferences(records: Record<string, Record<string, any>[]>, sourc
     || (records.skill_run_call ?? []).some(row => row.run_id === run.id)
     || (records.skill_run_native ?? []).some(row => row.run_id === run.id));
   for (const row of records.workspace_state ?? []) { add(row.local_session_id, null); add(row.feishu_session_id, null); }
-  for (const row of records.weixin_binding ?? []) if (row.session_ready || row.state === 'active') add(row.session_id, null);
+  for (const row of records.weixin_binding ?? []) if (row.session_ready || row.state === 'active') add(row.session_id, null, row.state === 'retired');
   for (const row of records.work_item ?? []) {
-    add(row.parent_session_id);
-    if (row.child_session_id && row.status !== 'queued' && !row.active_skill_run_id && !row.active_worker_run_id) add(row.child_session_id, row.parent_session_id);
+    // A settled item refers to its parent as history only; an unsettled one still needs it.
+    add(row.parent_session_id, undefined, settled(row.status));
+    if (row.child_session_id && row.status !== 'queued' && !row.active_skill_run_id && !row.active_worker_run_id) add(row.child_session_id, row.parent_session_id, settled(row.status));
   }
   for (const run of records.skill_run ?? []) {
-    add(run.source_session_id);
-    if (nativeSkill(run)) add(run.session_id, run.mode === 'business' ? run.source_session_id : null);
+    add(run.source_session_id, undefined, FINISHED.includes(run.status));
+    if (nativeSkill(run)) add(run.session_id, run.mode === 'business' ? run.source_session_id : null, FINISHED.includes(run.status));
   }
   for (const row of records.skill_run_session ?? []) {
     const run = records.skill_run?.find(run => run.id === row.run_id);
-    if (run && run.mode !== 'template' && (row.session_id !== run.session_id || nativeSkill(run))) add(row.session_id, row.parent_session_id);
+    if (run && run.mode !== 'template' && (row.session_id !== run.session_id || nativeSkill(run))) add(row.session_id, row.parent_session_id, FINISHED.includes(run.status));
   }
   for (const row of records.worker_run ?? []) if (row.status !== 'rejected') {
     const work = records.work_item?.find(item => item.id === row.work_item_id);
-    if (row.snapshot?.executor === 'material-action') add(row.session_id);
-    else add(row.session_id, work?.parent_session_id);
+    if (row.snapshot?.executor === 'material-action') add(row.session_id, undefined, FINISHED.includes(row.status));
+    else add(row.session_id, work?.parent_session_id, FINISHED.includes(row.status));
   }
-  for (const row of records.material_read_evidence ?? []) add(row.session_id);
-  for (const row of records.note_material ?? []) add(row.source?.sessionId);
+  for (const row of records.material_read_evidence ?? []) add(row.session_id, undefined, true);
+  for (const row of records.note_material ?? []) add(row.source?.sessionId, undefined, true);
   return [...refs.values()];
 }
 
@@ -254,7 +265,7 @@ function reconciliation(records: Record<string, Record<string, any>[]>) {
   return {
     outbox: (records.outbox ?? []).filter(row => !['sent', 'cancelled', 'expired', 'redirected'].includes(row.status)).map(row => choose(row, ['id', 'dedup_key', 'channel', 'target', 'kind', 'status', 'message_id'])),
     operations: (records.action_operation ?? []).map(row => ({ ...choose(row, ['id', 'work_item_id', 'action', 'status']), target: row.params?._sourceTarget ?? row.params?._channel ?? null, receiptRecorded: Boolean(row.receipt) })),
-    runs: [...records.skill_run ?? [], ...records.worker_run ?? []].filter(row => !['completed', 'failed', 'stopped', 'timed_out', 'rejected'].includes(row.status)).map(row => choose(row, ['id', 'work_item_id', 'session_id', 'status'])),
+    runs: [...records.skill_run ?? [], ...records.worker_run ?? []].filter(row => !finished(row)).map(row => choose(row, ['id', 'work_item_id', 'session_id', 'status'])),
     controls: (records.skill_run_control ?? []).map(row => choose(row, ['run_id', 'revision', 'state'])),
     pendingCalls: [...records.skill_run_call ?? [], ...records.worker_run_call ?? []].filter(row => ['running', 'unknown'].includes(row.status)).map(row => choose(row, ['run_id', 'call_id', 'id', 'session_id', 'tool', 'status'])),
     native: (records.skill_run_native ?? []).map(row => choose(row, ['run_id', 'kind', 'owner_id', 'native_id', 'end_data', 'recovery_data'])),
@@ -334,7 +345,10 @@ export async function inspectRecovery(context: RestoreContext, backupDir: string
     try {
       const sessionsListing = JSON.parse((await safeRead(backupDir, 'sessions-manifest.json')).toString());
       const checked = await inspectBackupSessions(context.host, target, sessionReferences(snapshot.records, sourceRoot), sessionsListing.files.map((row: any) => row.path));
-      steps.push({ id: 'sessions', status: checked.failures.length ? 'failed' : 'passed', message: checked.failures.length ? checked.failures.join('；') : '原生 Session 冷读、父子归属及必要附件检查通过。', evidence: checked });
+      // What a missing session costs is counted apart: one still in use blocks continuing, one of history only what can be looked back on.
+      const missing = checked.missing.inFlight + checked.missing.history;
+      const summary = missing ? `必要会话缺失 ${missing} 个：在用 ${checked.missing.inFlight}、历史 ${checked.missing.history}` : '';
+      steps.push({ id: 'sessions', status: checked.failures.length ? 'failed' : 'passed', message: checked.failures.length ? [summary, ...checked.failures].filter(Boolean).join('；') : '原生 Session 冷读、父子归属及必要附件检查通过。', evidence: checked });
     } catch (error) { steps.push({ id: 'sessions', status: 'not_checked', message: (error as Error).message }); }
   }
   try {

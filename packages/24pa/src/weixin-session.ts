@@ -19,11 +19,15 @@ export async function readWeixinSession(host: DshContext, id: string): Promise<D
     return { id: handle.header.id, header: handle.header, ownEvents: () => own };
   } finally { await handle.close(); }
 }
+/** A session is there, but it is not this binding's own 24PA session. Kept apart from a missing one (#314). */
+export class WeixinSessionMismatchError extends Error {
+  constructor(message: string) { super(message); this.name = 'WeixinSessionMismatchError'; }
+}
 function assertSession(session: DshSession, binding: WeixinBindingRow, cwd: string): void {
   let preset = session.header.agentPreset;
   for (const event of session.ownEvents()) if (event.type === 'agent-preset/selected') preset = event.data.agentPreset;
   if (session.id !== binding.session_id || session.header.cwd !== cwd || session.header.parentSession ||
-      session.header.origin === 'subagent' || preset !== 'pa24') throw new Error('微信会话的工作区、预设或父子归属不符，未启用。');
+      session.header.origin === 'subagent' || preset !== 'pa24') throw new WeixinSessionMismatchError('微信会话的工作区、预设或父子归属不符，未启用。');
 }
 interface AgentHandle { agent: DshAgent; dispose(): Promise<void> }
 interface ExactAgentFactory {
@@ -58,6 +62,12 @@ export class WeixinSessions {
     }
     assertSession(await readWeixinSession(this.host, binding.session_id), binding, workspace.path);
     return this.build(agents, binding, workspace, false);
+  }
+  /** True only when nothing is stored under the binding's session id. A live or persisted session, even one
+   * that fails assertSession, is not missing; any other read failure is reported rather than guessed. */
+  async missing(binding: WeixinBindingRow): Promise<boolean> {
+    try { await readWeixinSession(this.host, binding.session_id); return false; }
+    catch (error) { if ((error as Error).name === 'SessionPersistenceNotFoundError') return true; throw error; }
   }
   private async build(agents: ExactAgentFactory, binding: WeixinBindingRow, workspace: { id: string; path: string }, create: boolean): Promise<DshAgent> {
     const loader = this.host.get('loader') as { import(name: string, base: string, options: object): Promise<{ installModelSelection(ctx: DshContext): void }> } | null;

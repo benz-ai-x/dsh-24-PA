@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { mkdir, mkdtemp, writeFile, rm, chmod, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, rm, chmod, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -417,3 +417,38 @@ it('WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔�
   await expect(assertLiveWorkspace(join(restored.targetDir, 'workspace'))).rejects.toThrow('恢复隔离');
   expect(wx.sent).toHaveLength(before);
 }, 300000);
+
+it('WX-22 接入会话文件缺失：入口报错指明会话并保留绑定；预览、确认重建后沿用原绑定与凭据恢复收发，不再要求重新扫码', async () => {
+  await waitFor(s => s.deliveries.every(row => row.status === 'sent') && s.inbox.every(row => ['delivered', 'rejected'].includes(row.status)));
+  const before = (await state()).binding;
+  // The Host is stopped first; the file is removed on disk the way a lost store leaves it.
+  const home = join(host.root, 'home'), reuse = host.root;
+  await host.stop({ keepRoot: true });
+  let removed = 0;
+  for (const key of await readdir(join(home, 'sessions'))) {
+    try { await rm(join(home, 'sessions', key, before.session_id), { recursive: true }); removed++; } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  expect(removed).toBe(1);
+  host = await bootHost({ env, root: reuse }); binding = (await host.waitUntil(s => !!s.workspaceBinding && s.transport?.connected)).workspaceBinding;
+  const broken = await waitFor(s => s.phase === 'error', '会话缺失的入口报错');
+  expect(broken).toMatchObject({ phase: 'error', errorKind: 'session_missing', binding: { generation: before.generation, session_id: before.session_id, state: 'active', enabled: true } });
+  expect(broken.error).toContain(before.session_id); expect(broken.error).toContain('「重建会话」');
+  // Nothing is rebuilt on its own, and nothing is received while the entry is down.
+  const polls = wx.calls.filter(row => row.endpoint.endsWith('getupdates')).length, logins = wx.calls.filter(row => row.endpoint.endsWith('get_bot_qrcode')).length;
+  await delay(1000); expect(wx.calls.filter(row => row.endpoint.endsWith('getupdates'))).toHaveLength(polls);
+  const preview = await action('preview', { op: 'rebuild' });
+  expect(preview).toMatchObject({ action: 'rebuild', sessionMissing: true, current: { accountId: before.account_id, ownerId: before.owner_id }, impact: { inbox: [], work: [], deliveries: [], unknown: [] } });
+  await action('apply', { previewId: preview.previewId, confirm: true });
+  const rebuilt = await waitFor(s => s.phase === 'polling', '重建后的入口');
+  expect(rebuilt).toMatchObject({ error: null, errorKind: null, binding: { generation: before.generation, session_id: before.session_id, session_ready: true } });
+  expect(new Date(rebuilt.binding.session_rebuilt_at).getTime()).toBeGreaterThan(Date.now() - 120000);
+  // The credentials were kept: no new sign-in, and a message is received and answered again.
+  expect(wx.calls.filter(row => row.endpoint.endsWith('get_bot_qrcode'))).toHaveLength(logins);
+  await writeFile(scriptPath, JSON.stringify({ steps: [{ text: '重建后已收到。' }] }));
+  wx.input('重建后请确认收到这段文字。');
+  const again = await waitFor(s => s.inbox.some(row => row.payload.text.startsWith('重建后') && row.status === 'delivered') && s.deliveries.some(row => row.status === 'sent' && row.content.text.includes('重建后已收到')));
+  expect(again.binding.generation).toBe(before.generation);
+  // The session exists now: another rebuild is refused and leaves it alone.
+  await expect(action('preview', { op: 'rebuild' })).rejects.toThrow('仍在');
+  expect((await state()).phase).toBe('polling');
+}, 180000);

@@ -3,10 +3,10 @@ import { setTimeout as wait } from 'node:timers/promises';
 import type { DshContext } from './host.js';
 import type { OutboxRepo, OutboxRow, DeliveryAssociation } from './repo/outbox.js';
 import { weixinIdentity, type WeixinBindingRow, type WeixinRepo } from './repo/weixin.js';
-import { WeixinCredentialVault } from './weixin-credentials.js';
+import { WeixinCredentialVault, WeixinCredentialError } from './weixin-credentials.js';
 import { createWeixinRequest, splitWeixinText, sameWeixinIdentity, weixinApiBase, weixinEnvelope, weixinSendReceipt, weixinUpdates,
   WEIXIN_API_BASE, WeixinProtocolError, type WeixinIdentity, type WeixinRequest, type WeixinRequestFn } from './weixin-protocol.js';
-import { WeixinSessions } from './weixin-session.js';
+import { WeixinSessionMismatchError, WeixinSessions } from './weixin-session.js';
 import { DeliveryHeld, checkDeliveryHold, finishDeliveryCheck, type DeliveryHold, type PreparedDeliveryCheck } from './outbox-delivery.js';
 import QRCode from 'qrcode';
 import type { TaskPlanDestination } from './task-plan.js';
@@ -14,9 +14,41 @@ import { taskPlanFingerprint } from './task-plan-access.js';
 
 interface AccessContext { workspaceId: string; hostWorkspaceId: string; workspacePath: string; binding: string; repo: WeixinRepo; outbox: OutboxRepo }
 interface Candidate { id: string; accountId: string; ownerId: string; base: string; token: string; workspaceBinding: string }
-interface ChangePreview { id: string; expires: number; workspaceBinding: string; action: 'activate' | 'enable' | 'disable' | 'retire';
+interface ChangePreview { id: string; expires: number; workspaceBinding: string; action: 'activate' | 'enable' | 'disable' | 'retire' | 'rebuild';
   generation: string | null; version: number | null; fingerprint: string | null; candidateId?: string }
 type LoginPhase = 'idle' | 'requesting' | 'wait' | 'scaned' | 'need_verifycode' | 'candidate' | 'expired' | 'error';
+/** Why the entry did not come up. `session_missing` is the one with a way back that keeps the binding (#314). */
+type WeixinEntryProblem =
+  | { kind: 'session_missing'; message: string }
+  | { kind: 'session_mismatch'; message: string }
+  | { kind: 'credentials_unreadable'; message: string }
+  | { kind: 'credentials_mismatch'; message: string }
+  | { kind: 'unavailable'; message: string };
+const notFound = (error: unknown) => (error as Error)?.name === 'SessionPersistenceNotFoundError';
+
+/** What the vault holds for the binding; read-only, and a reason in itself when it is not `present`. */
+type WeixinCredentialState = 'present' | 'absent' | 'unreadable' | 'mismatch';
+async function credentialState(ctx: AccessContext, row: WeixinBindingRow): Promise<WeixinCredentialState> {
+  try { return await new WeixinCredentialVault(ctx.workspacePath).get(weixinIdentity(row)) ? 'present' : 'absent'; }
+  catch (error) { return (error as WeixinCredentialError).code === 'mismatch' ? 'mismatch' : 'unreadable'; }
+}
+/** Names what could not be restored and the way back. The binding and its records stay saved either way. */
+/** Only the session side; the credential side is classified where it is read, in start(). */
+async function describeSessionFailure(error: unknown, row: WeixinBindingRow, ctx: AccessContext): Promise<WeixinEntryProblem> {
+  const cause = (error as Error)?.message ?? String(error), id = row.session_id;
+  if (notFound(error)) {
+    // Which way back applies depends on the credentials; reading them here changes nothing.
+    const credentials = await credentialState(ctx, row);
+    const saved = `微信接入会话 ${id} 的持久文件缺失，入口未启动；绑定已保存。`;
+    return { kind: 'session_missing', message: credentials === 'present'
+      ? `${saved}凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。`
+      : credentials === 'absent' ? `${saved}凭据也不在：可在电脑端先预览并确认「重建会话」（原会话的历史无法找回），再重新扫码登录；或预览解绑后重新绑定。`
+      : credentials === 'unreadable' ? `${saved}凭据库也无法读取：请先在电脑端核对 .24pa/weixin/secrets.json，再重建会话或重新扫码。`
+      : `${saved}凭据与原绑定不一致：请先在电脑端核对凭据归属，或预览解绑后重新绑定；凭据理顺之前，重建的会话也收不了信。` };
+  }
+  if (error instanceof WeixinSessionMismatchError) return { kind: 'session_mismatch', message: `${cause}绑定与凭据已保存，入口未启动；请在电脑端核对工作区路径，或预览解绑后重新扫码。` };
+  return { kind: 'unavailable', message: `微信会话未能恢复（${cause}）；绑定已保存但未生效，请在电脑端核对宿主日志。` };
+}
 
 /** Transport, credentials and binding lifecycle behind the desktop/Runtime seam.
  * Business execution remains in the existing Inbox, Lead/Worker and Outbox. */
@@ -33,8 +65,12 @@ export class WeixinAccess {
   private readonly previews = new Map<string, ChangePreview>();
   private phase: 'unbound' | 'stopped' | 'connecting' | 'polling' | 'needs_login' | 'error' = 'unbound';
   private error: string | null = null;
+  private errorKind: WeixinEntryProblem['kind'] | null = null;
   private quiescing = true;
   private sendEpoch = 0;
+  /** `undefined` keeps the entry problem: a failed sign-in attempt does not make a missing session come back. */
+  private fail(message: string, kind: WeixinEntryProblem['kind'] | null | undefined = undefined): void { this.error = message; if (kind !== undefined) this.errorKind = kind; }
+  private clearError(): void { this.error = null; this.errorKind = null; }
   constructor(private readonly deps: { host: DshContext; context(): AccessContext | null; available(): boolean;
     execute<T>(work: () => Promise<T>): Promise<T>; received(): void; request?: WeixinRequestFn }) {
     this.request = deps.request ?? createWeixinRequest();
@@ -66,7 +102,7 @@ export class WeixinAccess {
   }
   async snapshot() {
     const ctx = this.context(), active = await ctx.repo.active(ctx.workspaceId);
-    return { binding: active ? { ...active, cursor: undefined } : null, phase: this.phase, error: this.error,
+    return { binding: active ? { ...active, cursor: undefined } : null, phase: this.phase, error: this.error, errorKind: this.errorKind,
       loginPhase: this.loginPhase, candidate: this.candidate?.workspaceBinding === ctx.binding ? { id: this.candidate.id, accountId: this.candidate.accountId, ownerId: this.candidate.ownerId } : null,
       verified: Boolean(active?.last_received_at && active?.last_sent_at),
       impact: active ? await ctx.repo.impact(active.generation) : null };
@@ -87,7 +123,7 @@ export class WeixinAccess {
     const data = result.data;
     if (result.http !== 200 || !data || data.ret !== undefined && data.ret !== 0 || typeof data.qrcode !== 'string' || !data.qrcode ||
         typeof data.qrcode_img_content !== 'string' || !data.qrcode_img_content || data.qrcode_img_content.length > 4096) {
-      this.loginPhase = 'error'; this.error = '微信二维码获取失败，请重试。'; return;
+      this.loginPhase = 'error'; this.fail('微信二维码获取失败，请重试。'); return;
     }
     this.qr = { code: data.qrcode, content: data.qrcode_img_content, base: WEIXIN_API_BASE, expires: Date.now() + 300_000 };
     this.loginPhase = 'wait'; void this.pollLogin(ctx, abort.signal);
@@ -119,12 +155,21 @@ export class WeixinAccess {
         await wait(1000, undefined, { signal });
       }
       if (!signal.aborted && this.current(ctx)) { this.qr = null; this.loginPhase = 'expired'; }
-    } catch { if (!signal.aborted && this.current(ctx)) { this.qr = null; this.loginPhase = 'error'; this.error = '微信授权未完成，请刷新二维码或重新登录；原平台授权可能已变化。'; } }
+    } catch { if (!signal.aborted && this.current(ctx)) { this.qr = null; this.loginPhase = 'error'; this.fail('微信授权未完成，请刷新二维码或重新登录；原平台授权可能已变化。'); } }
   }
   async preview(action: ChangePreview['action']) {
     const ctx = this.context(), active = await ctx.repo.active(ctx.workspaceId), impact = active ? await ctx.repo.impact(active.generation) : null;
     if (action === 'activate' && (!this.candidate || this.candidate.workspaceBinding !== ctx.binding)) throw new Error('请先扫码并确认候选微信身份。');
     if (action !== 'activate' && !active) throw new Error('尚未绑定微信。');
+    if (action === 'activate' && active && active.account_id === this.candidate!.accountId && active.owner_id === this.candidate!.ownerId && await this.sessions.missing(active)) {
+      // Renewal promises to keep the session; with its file gone that promise cannot be kept.
+      throw new Error(`原接入会话 ${active.session_id} 的持久文件缺失，续期无法保留原会话。请先预览并确认「重建会话」，或预览解绑后重新绑定。`);
+    }
+    const unsettled = impact && (impact.inbox.length || impact.work.length || impact.deliveries.length);
+    if (action === 'rebuild') {
+      if (!(await this.sessions.missing(active!))) throw new Error('微信接入会话仍在，无须重建；未改动现有会话。');
+      if (unsettled) throw new Error('原微信绑定有未结消息、工作或投递，请先核对处理，再重建会话。');
+    }
     const preview: ChangePreview = { id: randomUUID(), expires: Date.now() + 15 * 60_000, workspaceBinding: ctx.binding, action,
       generation: active?.generation ?? null, version: active?.version ?? null, fingerprint: impact?.fingerprint ?? null,
       ...(action === 'activate' ? { candidateId: this.candidate!.id } : {}) };
@@ -134,7 +179,8 @@ export class WeixinAccess {
     return { previewId: preview.id, action, expiresAt: new Date(preview.expires).toISOString(), impact,
       current: active ? { accountId: active.account_id, ownerId: active.owner_id } : null,
       candidate: action === 'activate' ? { accountId: this.candidate!.accountId, ownerId: this.candidate!.ownerId } : null,
-      sameIdentity: active && this.candidate ? active.account_id === this.candidate.accountId && active.owner_id === this.candidate.ownerId : false };
+      sameIdentity: active && this.candidate ? active.account_id === this.candidate.accountId && active.owner_id === this.candidate.ownerId : false,
+      sessionMissing: action === 'rebuild', ...(action === 'rebuild' ? { credentials: await credentialState(ctx, active!) } : {}) };
   }
   async apply(previewId: string): Promise<void> {
     const ctx = this.context(), preview = this.previews.get(previewId);
@@ -142,7 +188,15 @@ export class WeixinAccess {
     this.pause(); // synchronous cancellation; never await a consumer holding a workspace lease
     await this.deps.execute(async () => {
       if (!this.current(ctx)) throw new Error('工作区已改变。');
-      if (preview.action !== 'activate') {
+      if (preview.action === 'rebuild') {
+        // Built on what the preview read. A session that came back, or a record that turned unsettled, cancels it.
+        const row = await ctx.repo.get(preview.generation!);
+        if (row.state !== 'active' || row.version !== preview.version || (await ctx.repo.impact(row.generation)).fingerprint !== preview.fingerprint) throw new Error('微信绑定或关联记录已改变，请重新预览。');
+        if (!(await this.sessions.missing(row))) throw new Error('微信接入会话仍在，未覆盖现有会话。');
+        this.register([row]);
+        await this.sessions.ensure(row, { id: ctx.hostWorkspaceId, path: ctx.workspacePath }, true);
+        await ctx.repo.sessionReady(row.generation); await ctx.repo.sessionRebuilt(row.generation);
+      } else if (preview.action !== 'activate') {
         const row = await ctx.repo.change(preview.generation!, preview.version!, preview.action, preview.fingerprint!); this.register([row]);
         if (preview.action === 'retire') await new WeixinCredentialVault(ctx.workspacePath).forget(weixinIdentity(row));
       } else {
@@ -164,7 +218,7 @@ export class WeixinAccess {
         } catch (error) { if (!same) { await ctx.repo.retirePending(row.generation); this.register(await ctx.repo.list()); } throw error; }
       }
       this.previews.delete(previewId);
-    }).catch(error => { this.phase = 'error'; this.error = '微信设置未完全生效，请核对当前保存状态。'; throw error; });
+    }).catch(error => { this.phase = 'error'; this.fail('微信设置未完全生效，请核对当前保存状态。'); throw error; });
     await this.start();
   }
   pause(): void { this.quiescing = true; this.sendEpoch++; this.consumer?.abort.abort(); this.phase = 'stopped'; }
@@ -174,14 +228,26 @@ export class WeixinAccess {
     const old = this.consumer; old?.abort.abort(); await old?.done;
     const ctx = this.context(), row = await ctx.repo.active(ctx.workspaceId);
     this.register(await ctx.repo.list()); this.consumer = null;
+    // A fresh evaluation: the previous binding's reason does not describe this one (#314).
+    this.clearError();
     if (!row) { this.phase = 'unbound'; return; }
     if (!row.enabled) { this.phase = 'stopped'; return; }
-    try {
-      await this.sessions.ensure(row, { id: ctx.hostWorkspaceId, path: ctx.workspacePath }, false);
-      if (!await new WeixinCredentialVault(ctx.workspacePath).get(weixinIdentity(row))) { this.phase = 'needs_login'; return; }
-    } catch { this.phase = 'error'; this.error = '微信会话或凭据未恢复，已保存但未生效；请在电脑端核对。'; return; }
+    try { await this.sessions.ensure(row, { id: ctx.hostWorkspaceId, path: ctx.workspacePath }, false); }
+    catch (error) {
+      this.phase = 'error'; const problem = await describeSessionFailure(error, row, ctx); this.fail(problem.message, problem.kind); return;
+    }
+    let credentials: Awaited<ReturnType<WeixinCredentialVault['get']>>;
+    try { credentials = await new WeixinCredentialVault(ctx.workspacePath).get(weixinIdentity(row)); }
+    catch (error) {
+      // `unreadable` is the file, `mismatch` an entry of another binding; neither is about the session.
+      const unreadable = (error as WeixinCredentialError).code === 'unreadable';
+      this.phase = 'error'; this.fail(`${(error as Error).message}绑定与接入会话已保存，入口未启动；${unreadable ? '请在电脑端核对 .24pa/weixin/secrets.json，或预览解绑后重新扫码。' : '请在电脑端核对凭据归属，或预览解绑后重新扫码。'}`,
+        unreadable ? 'credentials_unreadable' : 'credentials_mismatch');
+      return;
+    }
+    if (!credentials) { this.phase = 'needs_login'; return; }
     if (!this.current(ctx)) return;
-    const abort = new AbortController(); this.quiescing = false; this.phase = 'connecting'; this.error = null;
+    const abort = new AbortController(); this.quiescing = false; this.phase = 'connecting';
     const consumer = { abort, context: ctx, generation: row.generation, done: Promise.resolve() };
     this.consumer = consumer; consumer.done = this.poll(ctx, row.generation, abort.signal);
   }
@@ -205,12 +271,12 @@ export class WeixinAccess {
           const latest = envelopes.filter(x => x.context).at(-1)?.context;
           if (latest) await vault.context(weixinIdentity(binding), latest);
           await ctx.repo.receive(binding, batch.cursor, envelopes.map(x => x.envelope));
-          this.phase = 'polling'; this.error = null; failures = 0; this.deps.received();
+          this.phase = 'polling'; this.clearError(); failures = 0; this.deps.received();
         });
       } catch (error) {
         if (signal.aborted || !this.current(ctx)) return;
-        if (error instanceof WeixinProtocolError && error.needsLogin) { this.phase = 'needs_login'; this.error = error.message; return; }
-        this.phase = 'error'; this.error = '微信收信暂未恢复，正在有界退避重连；原消息和游标保留。'; failures++;
+        if (error instanceof WeixinProtocolError && error.needsLogin) { this.phase = 'needs_login'; this.fail(error.message, null); return; }
+        this.phase = 'error'; this.fail('微信收信暂未恢复，正在有界退避重连；原消息和游标保留。', null); failures++;
       }
       try { await wait(failures ? Math.min(60_000, 1000 * 2 ** Math.min(failures, 6)) : 300, undefined, { signal }); } catch { return; }
     }
@@ -260,7 +326,7 @@ export class WeixinAccess {
     try { return weixinSendReceipt(await this.request('ilink/bot/sendmessage', request)); }
     catch (error) {
       if (error instanceof WeixinProtocolError && error.needsLogin && epoch === this.sendEpoch && this.consumer?.generation === row.binding_generation) {
-        this.pause(); this.phase = 'needs_login'; this.error = error.message;
+        this.pause(); this.phase = 'needs_login'; this.fail(error.message, null);
       }
       throw error;
     }

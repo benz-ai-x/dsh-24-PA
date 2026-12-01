@@ -1,0 +1,14 @@
+# unit tests on commit 4abf70b (branch zcode/issue-314-weixin-session-missing; built lib/ of the worktree), 2026-12-01 22:44:19 CST
+# environment: official dsh 0.2.3-alpha.3 CLI, Node v24.22.3
+# command (run in packages/24pa): npx vitest run <the 8 files below>
+ ✓ tests/unit/backup-recovery.test.mjs (23 tests) 33700ms
+ ✓ tests/unit/weixin-panel.test.mjs (8 tests) 235ms
+ ✓ tests/unit/backup.test.mjs (13 tests) 840ms
+ ✓ tests/unit/weixin-send-guards.test.mjs (9 tests) 556ms
+ ✓ tests/unit/weixin-ledger.test.mjs (17 tests) 1183ms
+ ✓ tests/unit/weixin-entry-recovery.test.mjs (10 tests) 286ms
+ ✓ tests/unit/weixin-recovery.test.mjs (7 tests) 5ms
+ ✓ tests/unit/backup-session-references.test.mjs (3 tests) 2ms
+ Test Files  8 passed (8)
+      Tests  90 passed (90)
+   Duration  39.57s (transform 400ms, setup 48ms, collect 1.70s, tests 36.81s, environment 1ms, prepare 235ms)

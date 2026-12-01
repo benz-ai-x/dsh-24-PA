@@ -968,4 +968,10 @@ export const MIGRATIONS: readonly { version: number; statements: readonly string
       // The run list reads the stand-ins of every run on each listing; this keeps that read to stand-in rows.
       `create index if not exists task_plan_delivery_fallback_idx on pa24.task_plan_delivery (fallback_for_outbox_id) where fallback_for_outbox_id is not null`],
   },
+  {
+    // #314: a rebuilt access session keeps its binding but not the history before it. The time stays on the
+    // binding so the panel can say so long after the rebuild.
+    version: 37,
+    statements: [`alter table pa24.weixin_binding add column if not exists session_rebuilt_at timestamptz`],
+  },
 ];

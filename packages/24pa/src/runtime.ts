@@ -132,6 +132,8 @@ const textOf = (content: readonly ContentBlock[] | undefined): string =>
 
 
 const SOURCE_LABELS: Record<'task' | 'calendar', string> = { task: '任务', calendar: '日程' };
+/** The binding changes the desktop may preview and confirm (#314 added rebuild). */
+const WEIXIN_BINDING_OPS = ['activate', 'enable', 'disable', 'retire', 'rebuild'] as const;
 
 /** Bounded grace before an unattributable delivery pauses its digest plan (P24). */
 export { DIGEST_UNCONFIRMED_GRACE_MS } from './digest-service.js';
@@ -2362,8 +2364,8 @@ export class PaRuntime {
         else if (action === 'cancel') this.weixin.cancelLogin();
         else if (action === 'code') this.weixin.submitCode(String(input.code ?? ''));
         else if (action === 'preview') {
-          if (typeof input.op !== 'string' || !['activate', 'enable', 'disable', 'retire'].includes(input.op)) throw new Error('微信绑定操作无效。');
-          return { ...await this.weixin.preview(input.op as 'activate' | 'enable' | 'disable' | 'retire'), workspaceBinding: this.workspaceBinding };
+          if (typeof input.op !== 'string' || !WEIXIN_BINDING_OPS.includes(input.op as typeof WEIXIN_BINDING_OPS[number])) throw new Error('微信绑定操作无效。');
+          return { ...await this.weixin.preview(input.op as typeof WEIXIN_BINDING_OPS[number]), workspaceBinding: this.workspaceBinding };
         } else if (action === 'apply') {
           if (input.confirm !== true) throw new Error('请确认预览中的微信身份与影响。');
           await this.weixin.apply(String(input.previewId ?? '')); this.inboxLifecycle.dispatch(); void this.kickDispatcher();

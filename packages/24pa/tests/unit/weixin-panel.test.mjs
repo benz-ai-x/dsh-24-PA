@@ -25,8 +25,9 @@ beforeEach(async () => {
     }
     if (req.endpoint === 'action' && req.payload.type === 'weixin.change') {
       if (req.payload.action === 'login') Object.assign(state, { loginPhase: 'candidate', candidate: { id: 'candidate', accountId: 'test-bot', ownerId: 'test-owner' } });
-      value = req.payload.action === 'preview' ? { workspaceBinding: 'binding-a', previewId: 'preview-a', action: 'activate', candidate: state.candidate,
-        impact: { inbox: ['original-input'], work: [], deliveries: [3], unknown: [3] } } : structuredClone(state);
+      value = req.payload.action === 'preview' ? { workspaceBinding: 'binding-a', previewId: 'preview-a', action: req.payload.op ?? 'activate', candidate: state.candidate, sessionMissing: req.payload.op === 'rebuild',
+        ...(req.payload.op === 'rebuild' ? { credentials: state.rebuildCredentials ?? 'present' } : {}),
+        impact: req.payload.op === 'rebuild' ? { inbox: [], work: [], deliveries: [], unknown: [] } : { inbox: ['original-input'], work: [], deliveries: [3], unknown: [3] } } : structuredClone(state);
     }
     return { ok: true, json: async () => ({ ok: true, value }) };
   }));
@@ -87,4 +88,45 @@ it('英文入口和状态有对应文案，按钮保留原生键盘语义', asyn
   language = 'en'; await click(button('刷新状态'));
   expect(container.textContent).toContain('WeChat ClawBot'); expect(container.textContent).toContain('Not bound'); expect(button('Bind WeChat').tagName).toBe('BUTTON');
   expect(container.querySelector('[data-testid="weixin-detail"] svg').getAttribute('aria-hidden')).toBe('true');
+});
+it('接入会话文件缺失：说明缺的是什么，预览重建写明历史无法找回，应用后显示重建时间（#314）', async () => {
+  state.binding = { generation: 'generation-a', account_id: 'test-bot', owner_id: 'test-owner', state: 'active', enabled: true, session_id: 'pa24-weixin-missing', last_received_at: null, last_sent_at: null };
+  state.phase = 'error'; state.errorKind = 'session_missing';
+  state.error = '微信接入会话 pa24-weixin-missing 的持久文件缺失，入口未启动；绑定已保存。凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。';
+  await click(button('刷新状态'));
+  expect(container.textContent).toContain('pa24-weixin-missing 的持久文件缺失'); expect(container.textContent).not.toContain('此前的会话历史缺失');
+  await click(button('预览重建会话'));
+  expect(requests.at(-1).payload).toMatchObject({ action: 'preview', op: 'rebuild', workspaceBinding: 'binding-a' });
+  expect(container.textContent).toContain('0 条未结投递'); expect(container.textContent).toContain('原接入会话的历史已缺失，无法找回');
+  expect(container.textContent).not.toContain('同一身份续期会保留原会话');
+  expect(button('确认应用').disabled).toBe(true); await click(field('我已核对身份与上述影响')); await click(button('确认应用'));
+  expect(requests.at(-1).payload).toMatchObject({ action: 'apply', previewId: 'preview-a', confirm: true });
+  // After the rebuild the binding is the same and says when its session was rebuilt; the way back is no longer offered.
+  Object.assign(state, { phase: 'polling', error: null, errorKind: null }); state.binding.session_rebuilt_at = '2026-12-01T10:00:00.000Z';
+  await click(button('刷新状态'));
+  expect(container.textContent).toContain('重建；此前的会话历史缺失'); expect(button('预览重建会话')).toBeUndefined();
+});
+it('英文界面按错误类别说明入口缺的是什么（会话缺失按凭据状态分句），不落成通用句', async () => {
+  language = 'en';
+  state.binding = { generation: 'generation-a', account_id: 'test-bot', owner_id: 'test-owner', state: 'active', enabled: true, session_id: 'pa24-weixin-missing', last_received_at: null, last_sent_at: null };
+  state.phase = 'error'; state.errorKind = 'session_missing';
+  state.error = '微信接入会话 pa24-weixin-missing 的持久文件缺失，入口未启动；绑定已保存。凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。';
+  // The card was opened in Chinese; its first refresh re-renders it in English.
+  await click(button('刷新状态'));
+  expect(container.textContent).toContain('The persisted file of access session pa24-weixin-missing is missing'); expect(container.textContent).toContain('The credentials are intact');
+  expect(container.textContent).not.toContain('could not be completed');
+  state.error = '微信接入会话 pa24-weixin-missing 的持久文件缺失，入口未启动；绑定已保存。凭据也不在：可在电脑端先预览并确认「重建会话」（原会话的历史无法找回），再重新扫码登录；或预览解绑后重新绑定。';
+  await click(button('Refresh')); expect(container.textContent).toContain('The credentials are gone too');
+  state.errorKind = 'credentials_unreadable'; state.error = '微信凭据库无法读取，请在电脑端核对或重新登录。绑定与接入会话已保存，入口未启动；请在电脑端核对 .24pa/weixin/secrets.json，或预览解绑后重新扫码。';
+  await click(button('Refresh')); expect(container.textContent).toContain('The WeChat credential store cannot be read'); expect(button('Preview session rebuild')).toBeUndefined();
+  // The kind stays while a later sign-in error is shown; that error is not re-told as a credential problem.
+  state.errorKind = 'session_missing'; state.error = '微信二维码获取失败，请重试。';
+  await click(button('Refresh')); expect(container.textContent).not.toContain('do not belong to this binding'); expect(container.textContent).not.toContain('is missing and the entry is not running');
+});
+it('会话缺失且凭据不可用时，重建预览不再许诺重建后照常收信，而是写明还要重新扫码登录', async () => {
+  state.binding = { generation: 'generation-a', account_id: 'test-bot', owner_id: 'test-owner', state: 'active', enabled: true, session_id: 'pa24-weixin-missing', last_received_at: null, last_sent_at: null };
+  state.phase = 'error'; state.errorKind = 'session_missing'; state.error = '微信接入会话 pa24-weixin-missing 的持久文件缺失，入口未启动；绑定已保存。凭据也不在：可在电脑端先预览并确认「重建会话」，再重新扫码登录；或预览解绑后重新绑定。';
+  state.rebuildCredentials = 'absent';
+  await click(button('刷新状态')); await click(button('预览重建会话'));
+  expect(container.textContent).toContain('凭据当前不可用，重建后还需要重新扫码登录才能收信'); expect(container.textContent).not.toContain('之后照常收信');
 });
