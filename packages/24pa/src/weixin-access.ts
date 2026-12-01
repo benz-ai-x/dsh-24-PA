@@ -18,7 +18,7 @@ interface ChangePreview { id: string; expires: number; workspaceBinding: string;
   generation: string | null; version: number | null; fingerprint: string | null; candidateId?: string }
 type LoginPhase = 'idle' | 'requesting' | 'wait' | 'scaned' | 'need_verifycode' | 'candidate' | 'expired' | 'error';
 /** Why the entry did not come up. `session_missing` is the one with a way back that keeps the binding (#314). */
-export type WeixinEntryProblem =
+type WeixinEntryProblem =
   | { kind: 'session_missing'; message: string }
   | { kind: 'session_mismatch'; message: string }
   | { kind: 'credentials_unreadable'; message: string }
@@ -27,13 +27,14 @@ export type WeixinEntryProblem =
 const notFound = (error: unknown) => (error as Error)?.name === 'SessionPersistenceNotFoundError';
 
 /** What the vault holds for the binding; read-only, and a reason in itself when it is not `present`. */
-export type WeixinCredentialState = 'present' | 'absent' | 'unreadable' | 'mismatch';
+type WeixinCredentialState = 'present' | 'absent' | 'unreadable' | 'mismatch';
 async function credentialState(ctx: AccessContext, row: WeixinBindingRow): Promise<WeixinCredentialState> {
   try { return await new WeixinCredentialVault(ctx.workspacePath).get(weixinIdentity(row)) ? 'present' : 'absent'; }
   catch (error) { return (error as WeixinCredentialError).code === 'mismatch' ? 'mismatch' : 'unreadable'; }
 }
 /** Names what could not be restored and the way back. The binding and its records stay saved either way. */
-async function describeEntryFailure(error: unknown, row: WeixinBindingRow, ctx: AccessContext): Promise<WeixinEntryProblem> {
+/** Only the session side; the credential side is classified where it is read, in start(). */
+async function describeSessionFailure(error: unknown, row: WeixinBindingRow, ctx: AccessContext): Promise<WeixinEntryProblem> {
   const cause = (error as Error)?.message ?? String(error), id = row.session_id;
   if (notFound(error)) {
     // Which way back applies depends on the credentials; reading them here changes nothing.
@@ -179,7 +180,7 @@ export class WeixinAccess {
       current: active ? { accountId: active.account_id, ownerId: active.owner_id } : null,
       candidate: action === 'activate' ? { accountId: this.candidate!.accountId, ownerId: this.candidate!.ownerId } : null,
       sameIdentity: active && this.candidate ? active.account_id === this.candidate.accountId && active.owner_id === this.candidate.ownerId : false,
-      sessionMissing: action === 'rebuild', credentials: action === 'rebuild' ? await credentialState(ctx, active!) : undefined, rebuiltAt: active?.session_rebuilt_at ?? null };
+      sessionMissing: action === 'rebuild', ...(action === 'rebuild' ? { credentials: await credentialState(ctx, active!) } : {}) };
   }
   async apply(previewId: string): Promise<void> {
     const ctx = this.context(), preview = this.previews.get(previewId);
@@ -233,7 +234,7 @@ export class WeixinAccess {
     if (!row.enabled) { this.phase = 'stopped'; return; }
     try { await this.sessions.ensure(row, { id: ctx.hostWorkspaceId, path: ctx.workspacePath }, false); }
     catch (error) {
-      this.phase = 'error'; const problem = await describeEntryFailure(error, row, ctx); this.fail(problem.message, problem.kind); return;
+      this.phase = 'error'; const problem = await describeSessionFailure(error, row, ctx); this.fail(problem.message, problem.kind); return;
     }
     let credentials: Awaited<ReturnType<WeixinCredentialVault['get']>>;
     try { credentials = await new WeixinCredentialVault(ctx.workspacePath).get(weixinIdentity(row)); }

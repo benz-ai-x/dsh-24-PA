@@ -106,6 +106,20 @@ it('接入会话文件缺失：说明缺的是什么，预览重建写明历史�
   await click(button('刷新状态'));
   expect(container.textContent).toContain('重建；此前的会话历史缺失'); expect(button('预览重建会话')).toBeUndefined();
 });
+it('英文界面按错误类别说明入口缺的是什么（会话缺失按凭据状态分句），不落成通用句', async () => {
+  language = 'en';
+  state.binding = { generation: 'generation-a', account_id: 'test-bot', owner_id: 'test-owner', state: 'active', enabled: true, session_id: 'pa24-weixin-missing', last_received_at: null, last_sent_at: null };
+  state.phase = 'error'; state.errorKind = 'session_missing';
+  state.error = '微信接入会话 pa24-weixin-missing 的持久文件缺失，入口未启动；绑定已保存。凭据完好：可在电脑端预览并确认「重建会话」，沿用原绑定与凭据新建空白会话（原会话的历史无法找回）；或预览解绑后重新扫码。';
+  // The card was opened in Chinese; its first refresh re-renders it in English.
+  await click(button('刷新状态'));
+  expect(container.textContent).toContain('The persisted file of access session pa24-weixin-missing is missing'); expect(container.textContent).toContain('The credentials are intact');
+  expect(container.textContent).not.toContain('could not be completed');
+  state.error = '微信接入会话 pa24-weixin-missing 的持久文件缺失，入口未启动；绑定已保存。凭据也不在：可在电脑端先预览并确认「重建会话」（原会话的历史无法找回），再重新扫码登录；或预览解绑后重新绑定。';
+  await click(button('Refresh')); expect(container.textContent).toContain('The credentials are gone too');
+  state.errorKind = 'credentials_unreadable'; state.error = '微信凭据库无法读取，请在电脑端核对或重新登录。绑定与接入会话已保存，入口未启动；请在电脑端核对 .24pa/weixin/secrets.json，或预览解绑后重新扫码。';
+  await click(button('Refresh')); expect(container.textContent).toContain('The WeChat credential store cannot be read'); expect(button('Preview session rebuild')).toBeUndefined();
+});
 it('会话缺失且凭据不可用时，重建预览不再许诺重建后照常收信，而是写明还要重新扫码登录', async () => {
   state.binding = { generation: 'generation-a', account_id: 'test-bot', owner_id: 'test-owner', state: 'active', enabled: true, session_id: 'pa24-weixin-missing', last_received_at: null, last_sent_at: null };
   state.phase = 'error'; state.errorKind = 'session_missing'; state.error = '微信接入会话 pa24-weixin-missing 的持久文件缺失，入口未启动；绑定已保存。凭据也不在：可在电脑端先预览并确认「重建会话」，再重新扫码登录；或预览解绑后重新绑定。';

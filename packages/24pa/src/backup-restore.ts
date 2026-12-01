@@ -213,13 +213,16 @@ function closure(records: Record<string, Record<string, any>[]>) {
   return errors;
 }
 
+/** A run in one of these states no longer needs its session to continue (#314). */
+const FINISHED_RUNS = ['completed', 'failed', 'stopped', 'timed_out', 'rejected'];
+const finished = (row: Record<string, any>) => FINISHED_RUNS.includes(row.status);
 /** The sessions a restore still refers to, each marked whether only history refers to it (#314). */
 export function sessionReferences(records: Record<string, Record<string, any>[]>, sourceRoot: string) {
   const refs = new Map<string, BackupSessionReference>();
   // A session is history only when every reference to it is history: a finished run, a retired binding or read
   // evidence (#314). Losing it loses what can be looked back on, not a way to continue. One reference that still
   // needs the session keeps it in use.
-  const FINISHED = ['completed', 'failed', 'stopped', 'timed_out', 'rejected'];
+  const FINISHED = FINISHED_RUNS;
   const settled = (status: unknown) => !UNSETTLED_WORK_STATUSES.includes(status as any);
   const add = (id: unknown, parent?: string | null, history = false) => {
     if (typeof id !== 'string' || !id) return;
@@ -262,7 +265,7 @@ function reconciliation(records: Record<string, Record<string, any>[]>) {
   return {
     outbox: (records.outbox ?? []).filter(row => !['sent', 'cancelled', 'expired', 'redirected'].includes(row.status)).map(row => choose(row, ['id', 'dedup_key', 'channel', 'target', 'kind', 'status', 'message_id'])),
     operations: (records.action_operation ?? []).map(row => ({ ...choose(row, ['id', 'work_item_id', 'action', 'status']), target: row.params?._sourceTarget ?? row.params?._channel ?? null, receiptRecorded: Boolean(row.receipt) })),
-    runs: [...records.skill_run ?? [], ...records.worker_run ?? []].filter(row => !['completed', 'failed', 'stopped', 'timed_out', 'rejected'].includes(row.status)).map(row => choose(row, ['id', 'work_item_id', 'session_id', 'status'])),
+    runs: [...records.skill_run ?? [], ...records.worker_run ?? []].filter(row => !finished(row)).map(row => choose(row, ['id', 'work_item_id', 'session_id', 'status'])),
     controls: (records.skill_run_control ?? []).map(row => choose(row, ['run_id', 'revision', 'state'])),
     pendingCalls: [...records.skill_run_call ?? [], ...records.worker_run_call ?? []].filter(row => ['running', 'unknown'].includes(row.status)).map(row => choose(row, ['run_id', 'call_id', 'id', 'session_id', 'tool', 'status'])),
     native: (records.skill_run_native ?? []).map(row => choose(row, ['run_id', 'kind', 'owner_id', 'native_id', 'end_data', 'recovery_data'])),

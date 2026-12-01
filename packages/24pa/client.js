@@ -784,6 +784,25 @@ window.__ModuleLoader__.load({
         const ATTENTION_TIERS = ['warn', 'error', 'missing'];
 
         const weixinPhase = value => ({ unbound: L('尚未绑定', 'Not bound'), stopped: L('已停止', 'Stopped'), connecting: L('正在连接', 'Connecting'), polling: L('正在收信', 'Receiving'), needs_login: L('需要重新登录', 'Sign in again'), error: L('连接待恢复', 'Connection needs attention'), idle: L('等待扫码登录', 'Ready to sign in'), requesting: L('正在获取二维码', 'Getting QR code'), wait: L('请用本人微信扫码', 'Scan with your own WeChat'), scaned: L('请在微信确认授权', 'Confirm in WeChat'), need_verifycode: L('请输入微信验证码', 'Enter WeChat verification code'), candidate: L('候选身份待确认', 'Review candidate identity'), expired: L('二维码已过期', 'QR code expired') }[value] || value);
+        // The entry's own reasons, in English by kind: the Chinese messages carry a session id and a credential
+        // state that no pattern rule can translate. Other locales and other errors go through technicalText.
+        const entryErrorText = data => {
+          if (displayLocale() !== 'en-US' || !data?.errorKind || !/[\u3400-\u9fff]/.test(String(data.error ?? ''))) return technicalText(data?.error);
+          const id = data.binding?.session_id ?? '';
+          const missing = `The persisted file of access session ${id} is missing and the entry is not running; the binding is saved.`;
+          const texts = {
+            session_missing: /凭据完好：/.test(data.error)
+              ? `${missing} The credentials are intact: preview and confirm "Session rebuild" on the computer (a blank session under the same binding and credentials; the old session's history cannot be recovered), or preview unbinding and sign in again.`
+              : /凭据也不在：/.test(data.error) ? `${missing} The credentials are gone too: preview and confirm "Session rebuild" first (the old session's history cannot be recovered), then sign in again; or preview unbinding and bind again.`
+              : /凭据库也无法读取/.test(data.error) ? `${missing} The credential store cannot be read either: check .24pa/weixin/secrets.json on the computer, then rebuild the session or sign in again.`
+              : `${missing} The credentials do not belong to this binding: check which binding they belong to, or preview unbinding and bind again; a rebuilt session cannot receive until the credentials are sorted out.`,
+            session_mismatch: 'The access session is not this binding\'s own 24PA session (workspace, preset or parent). The binding and credentials are saved and the entry is not running; check the workspace path on the computer, or preview unbinding and sign in again.',
+            credentials_unreadable: 'The WeChat credential store cannot be read. The binding and access session are saved and the entry is not running; check .24pa/weixin/secrets.json on the computer, or preview unbinding and sign in again.',
+            credentials_mismatch: 'The credentials do not belong to the original binding. The binding and access session are saved and the entry is not running; check which binding they belong to, or preview unbinding and sign in again.',
+            unavailable: 'The access session could not be restored; the reason is in the host log. The binding is saved but not active; check the host log on the computer.',
+          };
+          return texts[data.errorKind] ?? technicalText(data.error);
+        };
         function WeixinDetail({ state, tz }) {
           const binding = state.workspaceBinding;
           const [data, setData] = React.useState(null), [error, setError] = React.useState(''), [busy, setBusy] = React.useState(false);
@@ -821,7 +840,7 @@ window.__ModuleLoader__.load({
               error && h('p', { role: 'alert', className: 'pa24-note' }, error), note && h('p', { role: 'status' }, note),
               data && h(React.Fragment, null,
                 h('p', { role: 'status' }, badge(error ? L('状态读取失败', 'State unavailable') : weixinPhase(data.phase), !error && data.phase === 'polling' ? 'blue' : 'amber', !error && data.phase === 'polling' ? 'check' : 'info')),
-                data.error && h('p', { className: 'pa24-note' }, technicalText(data.error)),
+                data.error && h('p', { className: 'pa24-note' }, entryErrorText(data)),
                 current?.session_rebuilt_at && h('p', { className: 'pa24-note' }, L('接入会话已于 ', 'The access session was rebuilt on ') + date(current.session_rebuilt_at, tz) + L(' 重建；此前的会话历史缺失，无法找回。', '. Its earlier history is missing and cannot be recovered.')),
                 current && fields([[L('绑定账号', 'Bot account'), current.account_id], [L('本人微信', 'Owner identity'), current.owner_id], [L('最近收信', 'Last received'), date(current.last_received_at, tz)], [L('最近接纳回执', 'Last send acceptance'), date(current.last_sent_at, tz)]]),
                 h('p', { className: 'pa24-meta' }, data.verified ? L('此绑定已有收信和发送接纳记录；接纳回执不等于本人已读。', 'This binding has received input and send acceptance records. Acceptance does not prove the owner read the message.') : L('此绑定尚未完成收发验证。绑定后从微信发送 /24pa 查看帮助。', 'Receive/send verification is pending. Send /24pa from WeChat after binding.')),
