@@ -1,6 +1,6 @@
 # 会话文件缺失时未结输入可以在电脑端核对关闭：证据（#338）
 
-对应 [#338](https://github.com/benz-ai-x/dsh-24-PA/issues/338)。测试对象是修复分支的 `d6da82f`（`fb0ff65` 修复，`d6da82f` 只改用例）；全量回归见 PR 正文。
+对应 [#338](https://github.com/benz-ai-x/dsh-24-PA/issues/338)。单测与 e2e 的测试对象是修复分支的 `d6da82f`（`fb0ff65` 修复，`d6da82f` 只改用例）；之后的提交只改文档与随包指南，`packages/24pa` 的代码与测试没有差异。完整回归与定向复验分列记在 `full-regression.txt`。
 
 ## 怎么来的
 
