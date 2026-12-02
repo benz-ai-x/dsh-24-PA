@@ -475,6 +475,9 @@ it('WX-23 会话文件缺失且绑定上有一条未结输入：关闭该输入�
   const preview = await action('preview', { op: 'rebuild' });
   expect(preview).toMatchObject({ action: 'rebuild', sessionMissing: true, impact: { inbox: [], work: [], deliveries: [], unknown: [] } });
   await action('apply', { previewId: preview.previewId, confirm: true });
-  const rebuilt = await waitFor(s => s.phase === 'polling', '重建后的入口');
+  // The entry was stopped to close the input; the owner enables it again, as on 8010 on 2026-12-02.
+  expect(await state()).toMatchObject({ phase: 'stopped', error: null });
+  await apply('enable');
+  const rebuilt = await waitFor(s => s.phase === 'polling', '重建并启用后的入口');
   expect(rebuilt.binding.generation).toBe(before.generation);
 }, 180000);
