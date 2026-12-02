@@ -34,7 +34,7 @@
 |---|---|
 | `facts-pre.txt` | 升级前（18:44:46）只读采集的事实：已装的版本、宿主版本、部署级备份检查里适配脚本要改写的几行、账本读数、盘上的会话数、磁盘 |
 | `upload.txt`、`upload-r2.txt` | 两次上传到服务器：19:10 的候选（763645 字节）与候选重建后 19:24 的新包；第二次删掉了旧的隔离预检目录 |
-| `preflight.log`、`pf-boot.jsonl`、`pf-boot.stderr`、`pf-add-*.log` | 预检（19:24:07–19:24:14）：隔离 profile 里装 alpha.3 的官方连接器与本制品、试启动的就绪状态。`pf-boot.stderr` 去掉了 node 试图解析 `lark-cli` 时打出的二进制行（1 行），其余照原样 |
+| `preflight.log`、`pf-boot.jsonl`、`pf-boot.stderr`、`pf-add-*.log`、`preflight-first-candidate.txt` | 预检（19:24:07–19:24:14）：隔离 profile 里装 alpha.3 的官方连接器与本制品、试启动的就绪状态。`pf-boot.stderr` 去掉了 node 试图解析 `lark-cli` 时打出的二进制行（1 行），其余照原样。`preflight-first-candidate.txt` 是第一次预检（19:10:42–19:12:21，重建前的候选）留在服务器上的日志，事后（22:52）读回，文件头有一行说明；那次的试启动明细没有留存 |
 | `before-checks.log`、`before-snapshot.json`、`before-connection-check.json`、`before-wecom-check.json` | 升级前（19:38:20–19:38:22）生产面板的读数 |
 | `dry-adapt.txt` | 进窗口前（19:38:03）对着服务器上的真实文件空跑一次备份检查的适配脚本：四处替换各命中一次、产物语法检查通过 |
 | `upgrade.log`、`out-upgrade.log` | 停机窗口：停、备份、安装、新插件演练、起各步的退出码与时刻。`drill-after.sh` 打印演练读数的那一行报了 `SyntaxError`，窗口日志里因此没有装后演练的读数 |
