@@ -38,12 +38,12 @@
 | `before-checks.log`、`before-snapshot.json`、`before-connection-check.json`、`before-wecom-check.json` | 升级前（19:38:20–19:38:22）生产面板的读数 |
 | `dry-adapt.txt` | 进窗口前（19:38:03）对着服务器上的真实文件空跑一次备份检查的适配脚本：四处替换各命中一次、产物语法检查通过 |
 | `upgrade.log`、`out-upgrade.log` | 停机窗口：停、备份、安装、新插件演练、起各步的退出码与时刻。`drill-after.sh` 打印演练读数的那一行报了 `SyntaxError`，窗口日志里因此没有装后演练的读数 |
-| `backup.log`、`out-backup.log`、`backup-preflight.json`、`backup-files.txt`、`ledger-before.json`、`profile-diff.txt` | 停机后的备份：文件级备份两份的摘要、回退锚点、账本读数；安装改了生产 profile 的哪两处 |
-| `adapt-backup-check.mjs`、`backup-check-adapted.mjs`、`backup-check-after.mjs`、`adapt.log`、`adapt-after.log`、`backup-manifest-versions.txt` | 适配部署级备份检查的脚本与它这次的两份产物：除备份目录、工作目录外，还把脚本里写死的 rc.5 版本元数据改成运行时从 profile 读的；两份联合备份清单里实际写下的版本 |
+| `backup.log`、`out-backup.log`、`backup-preflight.json`、`backup-files.txt`、`ledger-before.json`、`profile-diff.txt` | 停机后的备份：文件级备份两份的摘要、回退锚点、账本读数；`profile-diff.txt` 是事后（22:21）把备份的四个 profile 文件逐个与当前文件比对的结果，以及 profile 目录里哪些文件在升级后更新过 |
+| `adapt-backup-check.mjs`、`backup-check-adapted.mjs`、`backup-check-after.mjs`、`adapt.log`、`adapt-after.log`、`backup-manifest-versions.txt` | 适配部署级备份检查的脚本与它这次的两份产物：除备份目录、工作目录外，还把脚本里写死的 rc.5 版本元数据改成运行时从 profile 读的；两份联合备份清单里实际写下的版本（事后在服务器上读，带读取时刻） |
 | `product-backup.json` | 升级前、旧插件（`0.2.3-alpha.3.3`）的联合备份与隔离恢复演练：`complete=false`，会话一步失败，在用 0、历史 62 |
-| `install.log`、`out-install.log`、`add-24pa.log` | 从 registry 安装本版的输出 |
+| `install.log`、`add-24pa.log`、`installed-vs-tarball.txt` | 从 registry 安装本版的输出；`installed-vs-tarball.txt` 是事后（22:21）在服务器上把装上的包目录与上传的 tarball 逐文件比对的结果 |
 | `drill-after.log`、`out-drill-after.log`、`drill-after.sh`、`product-backup-after.json`、`drill-after-reading.txt`、`drill-reports.txt` | 停机窗口里、启动前用刚装的新插件跑的联合备份与隔离恢复演练：`complete=true`，会话一步通过、62 条警告，在用 0、历史 62。`out-drill-after.log` 是这一步的完整输出，末尾是那行打印语句的报错；读数是事后从结果文件里读出来的（`drill-after-reading.txt` 取脚本打印到标准输出的精简结果，`drill-reports.txt` 取备份目录下的完整报告，含会话一步的信息）。`drill-after.sh` 是实际运行的那份，带那个多出来的花括号 |
-| `verify.log`、`after-readiness.json`、`after-connection-check.json`、`after-wecom-check.json`、`ledger-after.json`、`journal-since-start.log` | 升级后（19:41:20–19:41:25）的读数与到启动行为止的日志 |
+| `verify.log`、`after-readiness.json`、`after-connection-check.json`、`after-wecom-check.json`、`ledger-after.json`、`journal-since-start.log` | 升级后（19:41:20–19:41:25）的读数；`journal-since-start.log` 是当时取的近 15 分钟日志（16 行：停服前 2 行、停服 4 行、从启动到带令牌的启动行 8 行、之后 2 行） |
 | `journal-after-start.log`、`journal-after-start.txt` | 19:44:59 再读的日志（启动后 6 分钟）与行数统计 |
 | `post-upgrade.log`、`installed-digests.txt` | 服务器从 registry 下载的包与上传的包比对、已装的版本与 `lib/` 两个文件的摘要、账本 schema |
 | `panel-check.mjs`、`ledger-precheck.mjs`、`mask-deployment-evidence.mjs` | 产生这些输出的脚本（服务器上的路径） |
