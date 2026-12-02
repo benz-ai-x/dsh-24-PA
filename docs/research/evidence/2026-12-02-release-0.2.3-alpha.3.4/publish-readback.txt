@@ -26,6 +26,3 @@ github latest tag: v0.2.3-alpha.3.4
 {"sha":"0efbca20778aa3dc4e638853912a00007e358265","type":"commit"}
 19:35:57 done
 2026-12-02 19:43:54 appended after the read-back: the script's comparison above read every tag as changed because it did not parse the before file (it is written "tag: version", the script expected "tag=version"); a direct comparison of npm-dist-tags-before.txt with dist-tags-after.json: 14 tags before and after, 12 unchanged, 2 changed: dsh-0.2.3-alpha.3: 0.2.3-alpha.3.3 -> 0.2.3-alpha.3.4, latest: 0.2.3-alpha.3.3 -> 0.2.3-alpha.3.4. The script is fixed for the next release (its parser accepts both forms).
-local tgz sha256: a216ba6cf85c7d63bd169006b5204f12148df5f21c36ceb1c265f7d1e169c0ef
-github release v0.2.3-alpha.3.4 asset sha256: a216ba6cf85c7d63bd169006b5204f12148df5f21c36ceb1c265f7d1e169c0ef
-github latest tag: v0.2.3-alpha.3.4
