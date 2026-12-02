@@ -1,0 +1,19 @@
+# vitest run tests/unit/backup-session-references.test.mjs tests/unit/backup-panel.test.mjs
+# head 376251d (branch zcode/issue-336-drill-history-warning, base main@9915dd5); node v24.22.3; run 2026-12-02 15:30:10
+
+
+ RUN  v2.1.9 [tree]/packages/24pa
+
+stderr | tests/unit/backup-panel.test.mjs > 三类持久事实按全量计数分页，查阅步骤不触发维护动作
+Each child in a list should have a unique "key" prop.
+
+Check the render method of `CardShell`. It was passed a child from CardGrid. See https://react.dev/link/warning-keys for more information.
+
+ ✓ tests/unit/backup-panel.test.mjs (7 tests) 260ms
+ ✓ tests/unit/backup-session-references.test.mjs (6 tests) 2ms
+
+ Test Files  2 passed (2)
+      Tests  13 passed (13)
+   Start at  15:30:11
+   Duration  871ms (transform 94ms, setup 18ms, collect 335ms, tests 263ms, environment 0ms, prepare 56ms)
+
