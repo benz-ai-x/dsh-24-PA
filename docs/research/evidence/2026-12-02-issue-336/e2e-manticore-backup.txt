@@ -1,0 +1,15 @@
+# vitest run tests/e2e/manticore-backup.e2e.mjs on the official @deepseek-ai/dsh@0.2.3-alpha.3 CLI, SQLite, package under test = the tree
+# head 376251d; node v24.22.3; start 15:29:24 end 15:29:36; load before: 5.83 5.96 5.66
+# the two steps at the end of the case are the new ones: a session only read evidence refers to is missing (passes with a warning), then the local session id points at nothing (fails).
+
+
+ RUN  v2.1.9 [tree]/packages/24pa
+
+ ✓ tests/e2e/manticore-backup.e2e.mjs (1 test) 11150ms
+   ✓ 真实 Loader / Session：联合备份、校验、隔离恢复保护及重启档案 9053ms
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  15:29:25
+   Duration  11.42s (transform 70ms, setup 17ms, collect 116ms, tests 11.15s, environment 0ms, prepare 33ms)
+

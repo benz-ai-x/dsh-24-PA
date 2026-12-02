@@ -10,6 +10,7 @@ import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 import { assertLiveWorkspace } from '../../lib/backup.js';
 import { parseMemoryFile } from '../../lib/memory.js';
+import { SqliteDb } from '../../lib/sqlite.js';
 let root, workspace, cluster, llm, host, scriptPath, bootEnv, localId, accessId, binding, created;
 const pause = () => new Promise(resolve => setTimeout(resolve, 50));
 const decode = value => {
@@ -160,4 +161,22 @@ it('真实 Loader / Session：联合备份、校验、隔离恢复保护及重�
   const list = await host.api('backups', { workspaceBinding: binding });
   expect(list.total).toBe(3); expect(list.rows.map(row => row.operation).sort()).toEqual(['create', 'restore_check', 'verify']);
   expect(llm.log.length).toBe(calls);
+
+  // #336 (the owner's ruling of 2026-12-02): a session only history refers to may be gone and the sessions step still
+  // passes with a warning; one still in use may not. Kept after the counts above so they stay what they were.
+  const ledger = new SqliteDb(join(workspace, 'data', 'pa24.db'));
+  await ledger.query("insert into pa24.material_read_evidence (session_id, call_id, tool_name, configuration, state) values ('pa24-history-gone', 'call-ghost', 'materials.read', '{}', 'recorded')");
+  let ghost = await maintenance({ action: 'backup_create', requestId: 'loader-backup-history-gone', targetDir: join(root, 'backups') });
+  expect(ghost.record.status, JSON.stringify(ghost)).toBe('succeeded');
+  let sessions = (await maintenance({ action: 'backup_verify', requestId: 'loader-verify-history-gone', backupDir: ghost.backupDir })).steps.find(step => step.id === 'sessions');
+  expect(sessions, JSON.stringify(sessions)).toMatchObject({ status: 'passed', warning: true, evidence: { failures: [], missing: { inFlight: 0, history: 1 } } });
+  expect(sessions.message).toContain('在用 0、历史 1');
+  await ledger.query("update pa24.workspace_state set local_session_id = 'pa24-in-use-gone'");
+  await ledger.close();
+  ghost = await maintenance({ action: 'backup_create', requestId: 'loader-backup-in-use-gone', targetDir: join(root, 'backups') });
+  expect(ghost.record.status, JSON.stringify(ghost)).toBe('succeeded');
+  sessions = (await maintenance({ action: 'backup_verify', requestId: 'loader-verify-in-use-gone', backupDir: ghost.backupDir })).steps.find(step => step.id === 'sessions');
+  expect(sessions, JSON.stringify(sessions)).toMatchObject({ status: 'failed', evidence: { missing: { inFlight: 1, history: 1 } } });
+  expect(sessions.warning).toBeUndefined();
+  expect(sessions.message).toContain('在用 1、历史 1'); expect(sessions.message).toContain('pa24-in-use-gone');
 }, 600_000);
