@@ -9,9 +9,15 @@ export interface BackupSessionReference {
   history?: boolean;
 }
 
+/** What the cold read of a backup's sessions found. `failures` are what blocks a restore; a session only history refers to that is gone is counted under `missing.history` and listed in `warnings` (#336). */
+export interface BackupSessionsCheck {
+  checked: number; required: number; formats: number[]; attachments: number;
+  failures: string[]; warnings: string[]; missing: { inFlight: number; history: number }; consumersStarted: number;
+}
+
 /** Uses the installed native providers in an independent scope with no Agent,
  * controller, model, scheduler, transport or outbox consumer. */
-export async function inspectBackupSessions(host: DshContext, directory: string, references: BackupSessionReference[], files: string[]) {
+export async function inspectBackupSessions(host: DshContext, directory: string, references: BackupSessionReference[], files: string[]): Promise<BackupSessionsCheck> {
   const loader = host.get('loader') as { import(name: string, base: string, options: object): Promise<any> } | undefined;
   if (!loader?.import) throw new Error('宿主未提供可加载隔离原生会话读取器的 Loader；会话兼容性未检查。');
   const compressed = files.some(path => path.endsWith('.zstd'));
@@ -21,8 +27,8 @@ export async function inspectBackupSessions(host: DshContext, directory: string,
   const isolated = new Context();
   const failures: string[] = [], formats = new Set<number>(), attachmentRefs = new Map<string, any>();
   let checked = 0, attachments = 0;
-  // Missing sessions counted by what they cost (#314). The step still fails for any of them.
-  const missing = { inFlight: 0, history: 0 };
+  // Missing sessions are counted by what they cost (#314). Only one still in use fails the step; one of history only warns (#336).
+  const missing = { inFlight: 0, history: 0 }, warnings: string[] = [];
   const collect = (value: unknown, depth = 0): void => {
     if (depth > 100 || !value || typeof value !== 'object') return;
     if (Array.isArray(value)) { value.forEach(item => collect(item, depth + 1)); return; }
@@ -50,8 +56,8 @@ export async function inspectBackupSessions(host: DshContext, directory: string,
         checked += 1;
       } catch (error) {
         const notFound = (error as Error).name === 'SessionPersistenceNotFoundError';
-        if (notFound) { if (ref.history) missing.history++; else missing.inFlight++; }
-        failures.push(`会话 ${ref.id}：${notFound ? '必要会话缺失' : (error as Error).message}`);
+        if (notFound && ref.history) { missing.history++; warnings.push(`历史会话 ${ref.id} 缺失：无法找回，只影响回看`); }
+        else { if (notFound) missing.inFlight++; failures.push(`会话 ${ref.id}：${notFound ? '必要会话缺失' : (error as Error).message}`); }
       }
       finally { await handle?.close(); }
     }
@@ -69,6 +75,6 @@ export async function inspectBackupSessions(host: DshContext, directory: string,
         attachments += 1;
       } catch { failures.push(`必要附件 ${id} 缺失或损坏`); }
     }
-    return { checked, required: references.length, formats: [...formats], attachments, failures, missing, consumersStarted: 0 };
+    return { checked, required: references.length, formats: [...formats], attachments, failures, warnings, missing, consumersStarted: 0 };
   } finally { await isolated.fiber.dispose(); }
 }
