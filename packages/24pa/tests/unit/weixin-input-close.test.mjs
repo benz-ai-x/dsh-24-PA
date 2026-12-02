@@ -75,3 +75,26 @@ it.each([false, true])('WX-05 旧恢复快照不能复活已人工结清的输�
     expect(await f.rt.repos.outbox.byInbox(eventId)).toHaveLength(0); expect(f.prompts).toHaveLength(0);
   } finally { release(); await recovering; spy.mockRestore(); await f.cleanup(); }
 });
+
+it.each(['missing', 'unreadable'])('会话文件缺失时仍能核对关闭未结输入，不被读取挡住；读取因其它原因失败时仍拒绝：%s', async kind => {
+  const { f, binding, eventId } = await failedInput();
+  try {
+    if (kind === 'missing') f.storedSessions.delete(binding.session_id);
+    else f.ctx.get('sessionPersistence').open = async () => { throw new Error('disk unreadable'); };
+    let stateCalls = 0;
+    f.ctx.sessionController.state = async (_request, signal) => { signal.throwIfAborted(); stateCalls++; return { running: false, queue: [] }; };
+    const closing = closeInput(f, binding, eventId);
+    if (kind === 'unreadable') {
+      await expect(closing).rejects.toThrow('disk unreadable');
+      expect((await f.rt.repos.inbox.get(eventId)).status).toBe('admitted');
+      expect((await f.rt.db.query('select * from pa24.weixin_input_review')).rows).toHaveLength(0);
+    } else {
+      // #338: nothing of a vanished session can be running or queued, so the host is not asked and the row closes.
+      const result = await closing;
+      expect(result.inbox.find(row => row.event_id === eventId)).toMatchObject({ status: 'rejected', error: '主人已核对关闭原输入；未证明原业务成功，未重新执行。' });
+      expect((await f.rt.db.query('select * from pa24.weixin_input_review')).rows).toHaveLength(1);
+      expect(stateCalls).toBe(0);
+    }
+    expect(await f.rt.repos.outbox.byInbox(eventId)).toHaveLength(0); expect(f.prompts).toHaveLength(0);
+  } finally { await f.cleanup(); }
+});

@@ -452,3 +452,29 @@ it('WX-22 接入会话文件缺失：入口报错指明会话并保留绑定；�
   await expect(action('preview', { op: 'rebuild' })).rejects.toThrow('仍在');
   expect((await state()).phase).toBe('polling');
 }, 180000);
+
+it('WX-23 会话文件缺失且绑定上有一条未结输入：关闭该输入不再被读取挡住，随后可以重建', async () => {
+  await waitFor(s => s.deliveries.every(row => row.status === 'sent') && s.inbox.every(row => ['delivered', 'rejected'].includes(row.status)));
+  // A consumed input whose turn failed stays admitted until the owner closes it (WX-05).
+  await writeFile(scriptPath, JSON.stringify({ steps: [{ httpError: { status: 400, type: 'invalid_request_error', message: 'isolated dead-end verification' } }] }));
+  const input = wx.input('隔离验证：此输入只用于核对会话缺失时的关闭，不执行业务。');
+  const failed = await waitFor(s => s.inbox.some(row => row.payload.nativeId === input.message_id && row.status === 'admitted' && row.error));
+  const row = failed.inbox.find(row => row.payload.nativeId === input.message_id), before = failed.binding;
+  // The Host is stopped first; the file is removed on disk the way a lost store leaves it.
+  const home = join(host.root, 'home'), reuse = host.root;
+  await host.stop({ keepRoot: true });
+  for (const key of await readdir(join(home, 'sessions'))) { try { await rm(join(home, 'sessions', key, before.session_id), { recursive: true }); } catch (error) { if (error.code !== 'ENOENT') throw error; } }
+  host = await bootHost({ env, root: reuse }); binding = (await host.waitUntil(s => !!s.workspaceBinding && s.transport?.connected)).workspaceBinding;
+  await waitFor(s => s.phase === 'error' && s.errorKind === 'session_missing', '会话缺失的入口报错');
+  // The rebuild is still blocked by the admitted input; closing that input used to need the very file that is gone (#338).
+  await expect(action('preview', { op: 'rebuild' })).rejects.toThrow('未结消息');
+  await apply('disable');
+  await action('input-close', { eventId: row.event_id, generation: before.generation, requestId: randomUUID(), confirm: true,
+    evidence: '隔离模型明确失败且会话文件已缺失；已核对本次未执行业务，只关闭原输入。' });
+  expect((await state()).inbox.find(item => item.event_id === row.event_id)).toMatchObject({ status: 'rejected' });
+  const preview = await action('preview', { op: 'rebuild' });
+  expect(preview).toMatchObject({ action: 'rebuild', sessionMissing: true, impact: { inbox: [], work: [], deliveries: [], unknown: [] } });
+  await action('apply', { previewId: preview.previewId, confirm: true });
+  const rebuilt = await waitFor(s => s.phase === 'polling', '重建后的入口');
+  expect(rebuilt.binding.generation).toBe(before.generation);
+}, 180000);

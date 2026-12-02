@@ -2383,9 +2383,15 @@ export class PaRuntime {
               const row = await this.repos!.inbox.get(String(input.eventId ?? ''));
               if (!row || row.binding_generation !== generation) throw new Error('原输入身份不符。');
               if (row.status === 'admitted' && row.request_id) {
-                const history = await readWeixinSession(this.ctx, binding.session_id);
-                const host = await this.ctx.sessionController.state?.({ sessionId: binding.session_id }, this.lifetime.signal);
-                if (!host || host.running || host.queue?.some(item => item.rpcId === row.request_id) || inspectWeixinInput(history, row.request_id).state === 'queued') throw new Error('原会话仍在运行或排队，请先在原会话取消或完成；不会重复提交。');
+                // #338: with the session's file gone nothing of it can be running or queued, so the running check has
+                // nothing left to protect. Refusing here left no way on at all: the rebuild needs this row settled first.
+                let history: Awaited<ReturnType<typeof readWeixinSession>> | null = null;
+                try { history = await readWeixinSession(this.ctx, binding.session_id); }
+                catch (error) { if ((error as Error).name !== 'SessionPersistenceNotFoundError') throw error; }
+                if (history) {
+                  const host = await this.ctx.sessionController.state?.({ sessionId: binding.session_id }, this.lifetime.signal);
+                  if (!host || host.running || host.queue?.some(item => item.rpcId === row.request_id) || inspectWeixinInput(history, row.request_id).state === 'queued') throw new Error('原会话仍在运行或排队，请先在原会话取消或完成；不会重复提交。');
+                }
                 this.inboxLifecycle.restore(row);
                 await this.inboxLifecycle.complete(binding.session_id, new Set([row.request_id]), async () => {
                   await this.repos!.weixin.reviewInput({ eventId: row.event_id, generation, requestId, actorSessionId: this.localSessionId!, evidence });
