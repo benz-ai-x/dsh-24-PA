@@ -1,0 +1,12 @@
+# full regression of a clean export of f14eec2 on the official @deepseek-ai/dsh@0.2.3-alpha.3 CLI; package under test = the candidate tarball benz-ai-x-dsh-24pa-0.2.3-alpha.3.3.tgz (163 files, 762841 bytes, sha256 371057dcaa7ec17b3ce4da39e00b13f04f15bf9604f7b7677a1d73f96c6b45eb)
+# head f14eec2 (branch zcode/issue-338-input-close-missing-session, base main@9915dd5); node v24.22.3; the unit and e2e outputs in this directory were taken on d6da82f — f14eec2 adds documents and one sentence to the shipped guide on top of it, with no diff to the code or the tests under packages/24pa
+# before the run, in the export: npm ci, npm run build, tsc, preset:check, client.js syntax — all exit 0
+# the run waited for the load to settle (17:41:56, load 4.91, 6.99, 5.19), started at 17:42:00 and ended at 18:08:00 with vitest exit 0; load 1.7 at the end. The same 170 files took 1685 s on 7a3ef3e the evening before.
+
+== full regression: npx vitest run
+ Test Files  170 passed (170)
+      Tests  2321 passed | 1 skipped (2322)
+   Start at  17:42:00
+   Duration  1559.62s (transform 1.19s, setup 475ms, collect 18.16s, tests 1521.74s, environment 14ms, prepare 4.27s)
+
+No case failed, so there was no targeted rerun. For contrast, the same 170 files took 6495 s with six timeouts earlier the same afternoon on another branch's export while the machine stayed busy (recorded under the evidence of #336); the five files involved all pass here.
