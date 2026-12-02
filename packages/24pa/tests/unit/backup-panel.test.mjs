@@ -54,6 +54,15 @@ it('三类持久事实按全量计数分页，查阅步骤不触发维护动作'
   expect(container.textContent).toContain('必要会话读取尚未检查'); expect(container.textContent).toContain('后续必做');
   expect(requests.filter(req => req.endpoint === 'action')).toEqual([]);
 });
+it('通过但带警告的步骤默认展开，摘要有「有警告」并能看到警告原文（#336）', async () => {
+  rows[1] = { ...record('r1', 'verify'), result: { complete: true, message: '校验通过', steps: [{ id: 'ledger', status: 'passed', message: '账本 owner/schema 通过' }, { id: 'sessions', status: 'passed', warning: true, message: '原生 Session 冷读、父子归属及必要附件检查通过；必要会话缺失 46 个：在用 0、历史 46：历史会话无法找回，不影响恢复，只影响回看。', evidence: { missing: { inFlight: 0, history: 46 } } }] } };
+  await act(async () => button('刷新记录').click());
+  await act(async () => button('完整性校验 · 本项通过').click());
+  const steps = [...container.querySelectorAll('details.pa24-note')];
+  expect(steps.map(node => node.querySelector('summary').textContent)).toEqual(['通过 · 实际账本', '通过 · 会话与附件 · 有警告']);
+  expect(steps[0].open).toBe(false); expect(steps[1].open).toBe(true);
+  expect(steps[1].textContent).toContain('必要会话缺失 46 个：在用 0、历史 46');
+});
 it('读取失败保留同筛选缓存和重试，切换筛选不能显示旧结果', async () => {
   failed = true; await act(async () => button('刷新记录').click());
   expect(container.textContent).toContain('上次读取缓存'); expect(container.textContent).toContain('/r0');

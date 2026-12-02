@@ -82,7 +82,7 @@
 
 ### 恢复演练的输出
 
-`sessionReferences()` 给每个必要会话标 `history`：只有已结束的运行（`completed`、`failed`、`stopped`、`timed_out`、`rejected`）、已退休的绑定、读取证据引用的会话算历史；只要仍有一个在途引用就算在用。演练的会话步骤在失败信息开头加一句「必要会话缺失 N 个：在用 X、历史 Y」，证据里多 `missing: { inFlight, history }`。判过标准没变：缺任何一个必要会话，这一步仍然失败。
+`sessionReferences()` 给每个必要会话标 `history`：只有已结束的运行（`completed`、`failed`、`stopped`、`timed_out`、`rejected`）、已退休的绑定、读取证据引用的会话算历史；只要仍有一个在途引用就算在用。演练的会话步骤在失败信息开头加一句「必要会话缺失 N 个：在用 X、历史 Y」，证据里多 `missing: { inFlight, history }`。判过标准没变：缺任何一个必要会话，这一步仍然失败。（2026-12-02 主人裁决放宽：只有历史引用的缺失会话不再判失败，见 [#336](https://github.com/benz-ai-x/dsh-24-PA/issues/336)。）
 
 按这套分类，8010 的 46 个全是历史（在用 0）：那个微信会话属于已退休的绑定，45 个子会话所属的运行都已结束。
 

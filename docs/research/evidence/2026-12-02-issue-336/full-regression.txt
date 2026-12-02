@@ -1,0 +1,33 @@
+# full regression of a clean export of dadeb75 on the official @deepseek-ai/dsh@0.2.3-alpha.3 CLI; package under test = the candidate tarball benz-ai-x-dsh-24pa-0.2.3-alpha.3.3.tgz (163 files, 762944 bytes, sha256 9e314f9352af6b8af69a3ead8ae8c957ae26c00a1f4cbe2a8bddb561d31104f0)
+# head dadeb75 (branch zcode/issue-336-drill-history-warning, base main@9915dd5); c22341b adds five docs on top and has no diff under packages/24pa; node v24.22.3
+# before the run, in the export: npm ci, npm run build, tsc, preset:check, client.js syntax — all exit 0
+# the full run started at 15:38:58 (load 4.77, 5.84, 5.85; 6.05 twenty minutes earlier) and took 6495 s. The same 170 files took 1685 s on 7a3ef3e the evening before (collect 18.88 s there, 1054.68 s here).
+
+== full regression: npx vitest run (vitest exit 1)
+ Test Files  5 failed | 165 passed (170)
+      Tests  6 failed | 2316 passed | 1 skipped (2323)
+   Start at  15:39:03
+   Duration  6495.44s (transform 1.24s, setup 509ms, collect 1054.68s, tests 5419.47s, environment 15ms, prepare 4.56s)
+the six failing cases, all timeouts:
+   × F05 个人提醒与免打扰（真实 Loader + 隔离 PG） > P18/F45：稍后交给 App，取消整条日历规则且不生成 ledger 实例 571236ms
+       tests/e2e/f05.e2e.mjs — Test timed out in 300000ms
+   × 近期重点→建议→采纳→复盘→原生定时建议→重启：首页与对话共享记录 954063ms
+       tests/e2e/work-methodology.e2e.mjs — Test timed out in 180000ms
+   × PC-06/07 未采用、过期、换身份及换工作区的确认不能写入 918670ms
+       tests/unit/plan-conversation.test.mjs
+   × R3 CLI 有界终止 > 主进程响应 TERM 先退出后，忽略 TERM 的独立 stdio 后代仍被 KILL 回收：调用等范围清空才返回 1065536ms
+       tests/unit/cli-gateway.test.mjs
+   × #310：经宿主子进程服务起进程 > 执行中止：进程被结束，调用以 fail(timeout, 中止原因) 带回原因；执行已中止时不再启动任何进程 266308ms
+       tests/unit/cli-gateway.test.mjs — the "less than 5000 ms" assertion saw 266270
+   × 腾讯文档官方工具在24私助里的放行（真实 Loader） > 宿主挂着腾讯文档服务器时 > 飞书接入会话与 Worker 的工具面都没有加载器 30404ms
+       tests/e2e/tencent-docs-tools.e2e.mjs — the 30 s wait for the gate ran out
+(the failure section of the log prints a reason for four of the six; for the two unit cases it lists only the name and the duration)
+
+== targeted rerun: the five files one at a time, same export, same candidate tarball (load 2.1–2.6; 17:29:19 – 17:30:22)
+tests/unit/cli-gateway.test.mjs          Test Files  1 passed (1)     Tests  14 passed (14)     Duration  11.95s
+tests/unit/plan-conversation.test.mjs    Test Files  1 passed (1)     Tests  6 passed (6)      Duration  4.53s
+tests/e2e/f05.e2e.mjs                    Test Files  1 passed (1)     Tests  7 passed (7)      Duration  16.51s
+tests/e2e/tencent-docs-tools.e2e.mjs     Test Files  1 passed (1)     Tests  4 passed (4)      Duration  7.37s
+tests/e2e/work-methodology.e2e.mjs       Test Files  1 passed (1)     Tests  1 passed (1)      Duration  19.60s
+
+None of the five files is touched by this branch (it changes backup-host.ts, backup-restore.ts, client.js and the backup tests). The full regression was not repeated on a quiet machine after the rerun.

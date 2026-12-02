@@ -11,10 +11,11 @@ import { validateSkillPackage } from './skill-package.js';
 import { openBackupLedger } from './backup-ledger.js';
 import { BackupInspectionRepo } from './repo/backup-inspection.js';
 import { inspectBackupSessions } from './backup-host.js';
-import type { BackupSessionReference } from './backup-host.js';
+import type { BackupSessionReference, BackupSessionsCheck } from './backup-host.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 
-export interface RecoveryStep { id: string; status: 'passed' | 'failed' | 'not_checked' | 'required'; message: string; evidence?: unknown }
+/** `warning` marks a step that passed with something the owner should know (#336). */
+export interface RecoveryStep { id: string; status: 'passed' | 'failed' | 'not_checked' | 'required'; message: string; evidence?: unknown; warning?: boolean }
 export interface RestoreContext { workspace: string; workspaceId: string; ownerOpenId: string; binding: string; host: DshContext; sourceRoots: string[] }
 const digest = (value: unknown) => sha256Hex(Buffer.from(canonical(value)));
 
@@ -260,6 +261,15 @@ export function sessionReferences(records: Record<string, Record<string, any>[]>
   return [...refs.values()];
 }
 
+/** The sessions step from what the cold read found. A session still in use that is gone fails the step; one only history refers to passes with a warning (#336, the owner's ruling of 2026-12-02): losing it loses what can be looked back on, not a way to continue. */
+export function sessionsStep(checked: BackupSessionsCheck): RecoveryStep {
+  const missing = checked.missing.inFlight + checked.missing.history;
+  const summary = `必要会话缺失 ${missing} 个：在用 ${checked.missing.inFlight}、历史 ${checked.missing.history}`;
+  if (checked.failures.length) return { id: 'sessions', status: 'failed', message: [missing ? summary : '', ...checked.failures].filter(Boolean).join('；'), evidence: checked };
+  if (!missing) return { id: 'sessions', status: 'passed', message: '原生 Session 冷读、父子归属及必要附件检查通过。', evidence: checked };
+  return { id: 'sessions', status: 'passed', warning: true, message: `原生 Session 冷读、父子归属及必要附件检查通过；${summary}：历史会话无法找回，不影响恢复，只影响回看。`, evidence: checked };
+}
+
 function reconciliation(records: Record<string, Record<string, any>[]>) {
   const choose = (row: Record<string, any>, fields: string[]) => Object.fromEntries(fields.filter(key => row[key] !== undefined).map(key => [key, row[key]]));
   return {
@@ -345,10 +355,7 @@ export async function inspectRecovery(context: RestoreContext, backupDir: string
     try {
       const sessionsListing = JSON.parse((await safeRead(backupDir, 'sessions-manifest.json')).toString());
       const checked = await inspectBackupSessions(context.host, target, sessionReferences(snapshot.records, sourceRoot), sessionsListing.files.map((row: any) => row.path));
-      // What a missing session costs is counted apart: one still in use blocks continuing, one of history only what can be looked back on.
-      const missing = checked.missing.inFlight + checked.missing.history;
-      const summary = missing ? `必要会话缺失 ${missing} 个：在用 ${checked.missing.inFlight}、历史 ${checked.missing.history}` : '';
-      steps.push({ id: 'sessions', status: checked.failures.length ? 'failed' : 'passed', message: checked.failures.length ? [summary, ...checked.failures].filter(Boolean).join('；') : '原生 Session 冷读、父子归属及必要附件检查通过。', evidence: checked });
+      steps.push(sessionsStep(checked));
     } catch (error) { steps.push({ id: 'sessions', status: 'not_checked', message: (error as Error).message }); }
   }
   try {
