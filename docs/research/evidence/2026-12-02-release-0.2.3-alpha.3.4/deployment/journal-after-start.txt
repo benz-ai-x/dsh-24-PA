@@ -1,0 +1,6 @@
+2026-12-02 19:44:59 journal since the start at 19:38:57, read after the first five minutes
+lines: 40; lines with error or Fatal: 2; token lines: 1, all cut: 1
+pa24: active, NRestarts=0
+lines with error or Fatal (first 300 chars each):
+Dec 02 19:43:32 [host] start.sh[3970491]: [3970491] Fatal error: Error: Another instance completed the sign-in, but the remote server refused the tokens it wrote
+Dec 02 19:43:32 [host] start.sh[3970491]:   [cause]: UnauthorizedError: Unauthorized

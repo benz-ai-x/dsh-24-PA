@@ -1,0 +1,5 @@
+# repack check, 2026-12-02 19:31:45 CST
+release candidate (commit 418268b): sha256 a216ba6cf85c7d63bd169006b5204f12148df5f21c36ceb1c265f7d1e169c0ef  763773 bytes
+repacked from the merge commit 0efbca2: sha256 a216ba6cf85c7d63bd169006b5204f12148df5f21c36ceb1c265f7d1e169c0ef  763773 bytes
+cmp exit=0 (0 = byte-identical)
+lib/ manifests cmp exit=0 (0 = identical)

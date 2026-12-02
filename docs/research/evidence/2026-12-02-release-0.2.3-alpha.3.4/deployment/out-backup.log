@@ -1,0 +1,10 @@
+2026-12-02 19:38:49 ledger before: integrity=ok schema=37 tables=83 outbox=[{"state":"sent","n":142}]
+2026-12-02 19:38:51 tar exit=0; entries=785; size=44M
+2026-12-02 19:38:51 sha256 on /DSH: b8fc03dfee3e2624ff0c7f530fbfb190c4d44058d46d629df869b0b2efba0123
+2026-12-02 19:38:51 copy on the system disk has the same digest: yes
+2026-12-02 19:38:51 ledger file inside the backup: 1
+adapted backup-check-adapted.mjs: backup root /DSH/24-PA/backups/pre-0.2.3-alpha.3.4-20261202/product-backup, drill target /root/pa24-upgrade-20261202-a/restore-drill-${…}, versions read from the installed package
+2026-12-02 19:38:51 product backup: native readers preflight exit=0
+2026-12-02 19:38:52 product joint backup + restore drill exit=2
+  restore drill: complete=false steps=files:passed isolation:passed ledger:passed materials:passed skills:passed sessions:failed memory:passed remote-reconciliation:required credentials:required cutover:required failures=62 missing={"inFlight":0,"history":62}
+2026-12-02 19:38:52 end; pa24: inactive

@@ -1,0 +1,13 @@
+Progress: resolved 0, reused 1, downloaded 0, added 0
+Packages are copied from the content-addressable store to the virtual store.
+  Content-addressable store is at: /DSH/pnpm-store/v11
+  Virtual store is at:             node_modules/.pnpm
+Packages: +15
++++++++++++++++
+Progress: resolved 15, reused 15, downloaded 0, added 15, done
+[WARN] Issues with peer dependencies found. Run "pnpm peers check" to list them.
+
+dependencies:
++ @deepseek-ai/dsh-feishu 0.2.3-alpha.3
+
+Done in 57ms using pnpm v12.10.1

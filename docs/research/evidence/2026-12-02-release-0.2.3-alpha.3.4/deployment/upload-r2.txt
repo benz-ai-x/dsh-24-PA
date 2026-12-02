@@ -1,0 +1,6 @@
+== re-upload of the rebuilt candidate 2026-12-02 19:24:03
+scp done
+a216ba6cf85c7d63bd169006b5204f12148df5f21c36ceb1c265f7d1e169c0ef  benz-ai-x-dsh-24pa-0.2.3-alpha.3.4.tgz
+763773
+old isolated preflight dirs removed
+local sha256: a216ba6cf85c7d63bd169006b5204f12148df5f21c36ceb1c265f7d1e169c0ef

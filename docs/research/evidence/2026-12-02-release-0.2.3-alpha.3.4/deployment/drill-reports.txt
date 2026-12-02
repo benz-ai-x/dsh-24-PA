@@ -1,0 +1,10 @@
+-- /root/pa24-upgrade-20261202-a/product-backup-after/restore-report.json
+complete=true sessions.status=passed message=原生 Session 冷读、父子归属及必要附件检查通过；必要会话缺失 62 个：在用 0、历史 62：历史会话无法找回，不影响恢复，只影响回看。 failures=0 warnings=62 missing={"inFlight":0,"history":62}
+-- /DSH/24-PA/backups/pre-0.2.3-alpha.3.4-20261202/product-backup/restore-report.json
+complete=false sessions.status=failed message=必要会话缺失 62 个：在用 0、历史 62；会话 pa24-weixin-b7ae45f7…：必要会话缺失；会话 pa24-weixin-d8bb2daa…：必要会话缺失；会话 pa24-work-digest-3be7d6e2…：必要 failures=62 warnings=0 missing={"inFlight":0,"history":62}
+total 144
+drwx------ 3 root root   4096 Dec  2 19:38 .
+drwx------ 7 root root   4096 Dec  2 19:40 ..
+-rw------- 1 root root   2944 Dec  2 19:38 backup-summary.json
+drwxr-xr-x 7 root root   4096 Dec  2 19:38 pa24-backup-2026-12-02T11-38-56-822Z-010c91d0
+-rw------- 1 root root 127747 Dec  2 19:38 restore-report.json

@@ -1,0 +1,7 @@
+== upload 2026-12-02 19:10:20
+server dir ready
+scp done
+f650b675ca4d7af442a3d07c9521b152614f410b26e4cc5cb833d6a23b1604b7  benz-ai-x-dsh-24pa-0.2.3-alpha.3.4.tgz
+763645
+adapt-backup-check.mjs backup-files.sh backup.sh before.sh benz-ai-x-dsh-24pa-0.2.3-alpha.3.4.tgz drill-after.sh install.sh ledger-precheck.mjs mask-deployment-evidence.mjs panel-check.mjs post-upgrade-checks.sh preflight-boot.mjs preflight.sh upgrade.sh verify.sh 
+local sha256: f650b675ca4d7af442a3d07c9521b152614f410b26e4cc5cb833d6a23b1604b7

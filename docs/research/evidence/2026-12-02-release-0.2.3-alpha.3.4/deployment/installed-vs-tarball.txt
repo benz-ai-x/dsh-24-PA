@@ -1,0 +1,9 @@
+== installed package against the uploaded tarball, 2026-12-02 22:21:43 CST
+files in the tarball (package/): 163; files installed: 163
+diff -rq exit=1 (0 = the two trees have the same files with the same bytes); diff lines: 1
+Only in /DSH/24-PA/home/profiles/web/node_modules/@benz-ai-x/dsh-24pa: node_modules
+sha256 of the sorted per-file sha256 list — tarball: 51517309112870fe5cf38a1dbdbcdf92f88fb3b3264cc351ecdf8591d7ace842
+sha256 of the sorted per-file sha256 list — installed: 51517309112870fe5cf38a1dbdbcdf92f88fb3b3264cc351ecdf8591d7ace842
+installed package.json version: 0.2.3-alpha.3.4
+cordis.yml: modified 2026-12-02 19:38:57 (install ran 19:38:52-56, service started 19:38:57, config loaded 19:40:00); size 223 bytes; has a .bak from this upgrade: 0
+other files in the profile dir newer than the backup copies: 4 (package.json, pnpm-lock.yaml, pnpm-workspace.yaml, cordis.yml)

@@ -1,0 +1,35 @@
+== what the install changed in the production profile: each of the four backed-up files against the current file (diff), read 2026-12-02 22:21:03 CST
+-- package.json: changed; diff exit=1; lines only in the old file: 1; lines only in the new file: 1
+5c5
+<     "@benz-ai-x/dsh-24pa": "0.2.3-alpha.3.3",
+---
+>     "@benz-ai-x/dsh-24pa": "0.2.3-alpha.3.4",
+-- pnpm-workspace.yaml: changed; diff exit=1; lines only in the old file: 1; lines only in the new file: 1
+7c7
+<   - '@benz-ai-x/dsh-24pa@0.2.1-alpha.1.4 || 0.2.1-alpha.1.5 || 0.2.1-alpha.2.5 || 0.2.1-alpha.2.6 || 0.2.1-rc.1.2 || 0.2.1-rc.2.1 || 0.2.1-rc.2.9 || 0.2.1-rc.4.1 || 0.2.1-rc.5.2 || 0.2.2-rc.1.1 || 0.2.2-rc.1.2 || 0.2.2-rc.1.3 || 0.2.2-rc.3.1 || 0.2.3-alpha.2.2 || 0.2.3-alpha.3.1 || 0.2.3-alpha.3.2 || 0.2.3-alpha.3.3'
+---
+>   - '@benz-ai-x/dsh-24pa@0.2.1-alpha.1.4 || 0.2.1-alpha.1.5 || 0.2.1-alpha.2.5 || 0.2.1-alpha.2.6 || 0.2.1-rc.1.2 || 0.2.1-rc.2.1 || 0.2.1-rc.2.9 || 0.2.1-rc.4.1 || 0.2.1-rc.5.2 || 0.2.2-rc.1.1 || 0.2.2-rc.1.2 || 0.2.2-rc.1.3 || 0.2.2-rc.3.1 || 0.2.3-alpha.2.2 || 0.2.3-alpha.3.1 || 0.2.3-alpha.3.2 || 0.2.3-alpha.3.3 || 0.2.3-alpha.3.4'
+-- pnpm-lock.yaml: changed; diff exit=1; lines only in the old file: 5; lines only in the new file: 5
+12,13c12,13
+<         specifier: 0.2.3-alpha.3.3
+<         version: 0.2.3-alpha.3.3(@deepseek-ai/schemastery@3.20.0-alpha.2)(@types/node@26.6.6)(debug@4.4.3)
+---
+>         specifier: 0.2.3-alpha.3.4
+>         version: 0.2.3-alpha.3.4(@deepseek-ai/schemastery@3.20.0-alpha.2)(@types/node@26.6.6)(debug@4.4.3)
+100,101c100,101
+<   '@benz-ai-x/dsh-24pa@0.2.3-alpha.3.3':
+<     resolution: {integrity: sha512-ABAzLkAMfWsJoHwpx/fzB2igl8rvHyKvlf/zuIF3bsy5tpWG/z5On88UvpZYUJl1OkmDPxgFIiJlWspg+1JBMg==}
+---
+>   '@benz-ai-x/dsh-24pa@0.2.3-alpha.3.4':
+>     resolution: {integrity: sha512-CLBvz4vOku+GfvG2YiUwh6ai5M0ktxsPDhY7Dak2CasEEmiZu1fTOY6gFhdOHGMA2uO0n28pX0ANTWlyuSrU3g==}
+1344c1344
+<   '@benz-ai-x/dsh-24pa@0.2.3-alpha.3.3(@deepseek-ai/schemastery@3.20.0-alpha.2)(@types/node@26.6.6)(debug@4.4.3)':
+---
+>   '@benz-ai-x/dsh-24pa@0.2.3-alpha.3.4(@deepseek-ai/schemastery@3.20.0-alpha.2)(@types/node@26.6.6)(debug@4.4.3)':
+   ... (hunks of the lock diff beyond the first 40 lines omitted here; counts above are complete)
+-- cordis.patch.yml: unchanged
+== files in the profile directory changed since the upgrade started (newer than the backup copies), names only
+cordis.yml
+package.json
+pnpm-lock.yaml
+pnpm-workspace.yaml

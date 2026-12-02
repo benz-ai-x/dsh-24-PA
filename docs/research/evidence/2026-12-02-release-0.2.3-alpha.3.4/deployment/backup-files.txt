@@ -1,0 +1,50 @@
+collected 2026-12-02 19:41:54 on aarch64, node v24.22.3, npm 11.19.1, pnpm 12.10.1
+pa24: active since Wed 2026-12-02 19:38:57 CST; NRestarts=0
+== backups ==
+b8fc03dfee3e2624ff0c7f530fbfb190c4d44058d46d629df869b0b2efba0123  45786769 bytes  /DSH/24-PA/backups/pre-0.2.3-alpha.3.4-20261202/instance.tar.gz
+b8fc03dfee3e2624ff0c7f530fbfb190c4d44058d46d629df869b0b2efba0123  45786769 bytes  /root/pa24-archive/pre-0.2.3-alpha.3.4-20261202-instance.tar.gz
+product backup dir: 1 run(s), 9.6M
+ledger file inside the instance backup: 1
+backup dir listing:
+  total 44736
+  drwx------  3 root root     4096 Dec  2 19:38 .
+  drwxr-xr-x 10 root root     4096 Dec  2 19:38 ..
+  -rw-r--r--  1 root root 45786769 Dec  2 19:38 instance.tar.gz
+  -rw-r--r--  1 root root       82 Dec  2 19:38 instance.tar.gz.sha256
+  -rw-r--r--  1 root root     3086 Dec  2 19:38 ledger-before.json
+  drwx------  3 root root     4096 Dec  2 19:38 product-backup
+archive dir: pre-0.2.3-alpha.2.2-20261130-instance.tar.gz pre-0.2.3-alpha.3.1-20261201-instance.tar.gz pre-0.2.3-alpha.3.2-20261201-instance.tar.gz pre-0.2.3-alpha.3.3-20261201-instance.tar.gz pre-0.2.3-alpha.3.4-20261202-instance.tar.gz sessions-wipe-20261202 
+== rollback anchors ==
+  -rwxr-xr-x 1 root root 849 Dec-01 05:01 /DSH/24-PA/start.sh
+  -rwxr-xr-x 1 root root 849 Nov-30 17:19 /DSH/24-PA/start.sh.bak-alpha2-20261201
+  -rwxr-xr-x 1 root root 846 Nov-06 14:25 /DSH/24-PA/start.sh.bak-dsh022
+  -rwxr-xr-x 1 root root 846 Nov-14 11:02 /DSH/24-PA/start.sh.bak-rc3-20261130
+  -rw------- 1 root root   516 Oct-11 17:52 cordis.patch.yml.bak-f18
+  -rw------- 1 root root  2123 Nov-05 16:47 cordis.patch.yml.bak-pre-alpha2-20261130
+  -rw------- 1 root root  2123 Nov-05 16:47 cordis.patch.yml.bak-pre-alpha3-20261201
+  -rw------- 1 root root  2123 Nov-05 16:47 cordis.patch.yml.bak-pre-alpha32-20261201
+  -rw------- 1 root root  2123 Nov-05 16:47 cordis.patch.yml.bak-pre-alpha33-20261201
+  -rw------- 1 root root  2123 Nov-05 16:47 cordis.patch.yml.bak-pre-alpha34-20261202
+  -rw------- 1 root root   853 Nov-15 14:51 package.json.bak-pre-alpha2-20261130
+  -rw------- 1 root root  1030 Nov-30 17:19 package.json.bak-pre-alpha3-20261201
+  -rw------- 1 root root  1079 Dec-01 06:09 package.json.bak-pre-alpha32-20261201
+  -rw------- 1 root root  1079 Dec-01 16:13 package.json.bak-pre-alpha33-20261201
+  -rw------- 1 root root  1079 Dec-01 23:44 package.json.bak-pre-alpha34-20261202
+  -rw------- 1 root root   962 Oct-30 09:54 package.json.bak-rc41-npm
+  -rw------- 1 root root 70289 Nov-15 14:51 pnpm-lock.yaml.bak-pre-alpha2-20261130
+  -rw------- 1 root root 83311 Nov-30 17:19 pnpm-lock.yaml.bak-pre-alpha3-20261201
+  -rw------- 1 root root 83414 Dec-01 05:01 pnpm-lock.yaml.bak-pre-alpha32-20261201
+  -rw------- 1 root root 83414 Dec-01 16:13 pnpm-lock.yaml.bak-pre-alpha33-20261201
+  -rw------- 1 root root 83414 Dec-01 23:44 pnpm-lock.yaml.bak-pre-alpha34-20261202
+  -rw------- 1 root root  1315 Nov-15 14:51 pnpm-workspace.yaml.bak-pre-alpha2-20261130
+  -rw------- 1 root root  1359 Nov-30 17:19 pnpm-workspace.yaml.bak-pre-alpha3-20261201
+  -rw------- 1 root root  1395 Dec-01 05:01 pnpm-workspace.yaml.bak-pre-alpha32-20261201
+  -rw------- 1 root root  1414 Dec-01 16:13 pnpm-workspace.yaml.bak-pre-alpha33-20261201
+  -rw------- 1 root root  1433 Dec-01 23:44 pnpm-workspace.yaml.bak-pre-alpha34-20261202
+host deployments: dsh-0.2.2-rc.3 dsh-0.2.3-alpha.2 dsh-0.2.3-alpha.3 
+profile files this upgrade backed up (.bak-pre-alpha34-20261202): 4
+start.sh: modified 2026-12-01 05:01:11.9270; exec target lines: 1
+== disk ==
+/dev/nvme1n1p1   40G   19G   19G  51% /DSH
+== upgrade dir ==
+files: 63; size without the preflight home and the restore drill: 13M

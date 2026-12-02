@@ -1,0 +1,27 @@
+== read-only facts 2026-12-02 18:44:46 CST on aarch64, node v24.22.3, npm 11.19.1
+pa24: active since Wed 2026-12-02 07:42:59 CST; NRestarts=0
+installed 24pa: 0.2.3-alpha.3.3
+profile dependencies:
+  @benz-ai-x/dsh-24pa@0.2.3-alpha.3.3
+  @benz-ai-x/dsh-research-graph@0.2.3-alpha.3
+  @deepseek-ai/dsh-feishu@0.2.3-alpha.3
+  @deepseek-ai/dsh-mcp-client@0.2.3-alpha.3
+  @deepseek-ai/dsh-subagent-claude-code@0.2.3-alpha.3
+  @deepseek-ai/dsh-subagent-codex@0.2.3-alpha.3
+  @deepseek-ai/dsh-wecom@0.2.3-alpha.3
+host: 0.2.3-alpha.3
+deployment-level backup check, the lines the adapter rewrites:
+3:import { readFile, writeFile, mkdir, chmod } from 'node:fs/promises';
+8:const cliRequire = createRequire(`${base}/deployments/dsh-0.2.1-rc.5/node_modules/@deepseek-ai/dsh/package.json`);
+34:const root = `${base}/backups/deploy-8010-20261103-36742bd`;
+46:const target = `/tmp/pa24-restore-8010-20261103-${Date.now()}`;
+versions line matches the adapter anchor: 1
+== disk
+/dev/nvme1n1p1   40G   19G   19G  51% /DSH
+/dev/nvme0n1p2   49G   30G   18G  63% /
+== /root upgrade dirs
+/root/pa24-upgrade-20261130 /root/pa24-upgrade-20261201 /root/pa24-upgrade-20261201-a /root/pa24-upgrade-20261201b 
+== ledger (read-only)
+{"integrity":"ok","schema":{"version":37,"applied":37},"tableCount":83,"pa24_inbox":[{"state":"delivered","n":21},{"state":"rejected","n":3}],"outboxUnsent":[],"outboxFailed":[]}
+== sessions on disk
+6

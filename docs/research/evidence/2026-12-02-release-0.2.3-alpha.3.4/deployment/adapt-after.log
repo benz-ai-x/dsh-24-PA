@@ -1,0 +1,1 @@
+adapted backup-check-after.mjs: backup root /root/pa24-upgrade-20261202-a/product-backup-after, drill target /root/pa24-upgrade-20261202-a/restore-drill-after-${…}, versions read from the installed package
