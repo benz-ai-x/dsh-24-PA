@@ -1,0 +1,29 @@
+# full regressions of this release chain, 2026-12-02 (Asia/Shanghai). Each ran on a clean export with the official @deepseek-ai/dsh@0.2.3-alpha.3 CLI and the branch's own candidate tarball as the package under test.
+# command of every full run: build.sh (git archive of the commit, npm ci, npm run build, tsc, preset:check, client.js syntax check, npm pack), then wait-and-full.sh (waits for two load readings below 5, 30 s apart), then full-run-alpha3-prebuilt.sh with PA24_E2E_PACKAGE set to that tarball: npm run build, preset:check, syntax checks, `npx vitest run`
+# the same 170 files took 1685 s on 7a3ef3e the evening before. The load at the start of each run is the reading wait-and-full.sh recorded; no reading taken during a run was kept
+
+== PR #339 (#336) on dadeb75 (its head c22341b and the evidence commit add documents only)
+   start 15:38:58, load 4.77 5.84 5.85; vitest start 15:39:03, 6495 s
+ Test Files  5 failed | 165 passed (170)
+      Tests  6 failed | 2316 passed | 1 skipped (2323)
+   the six failing cases are timeouts in five files the branch does not touch: tests/unit/cli-gateway.test.mjs (R3 and #310), tests/unit/plan-conversation.test.mjs (PC-06/07), tests/e2e/f05.e2e.mjs (P18/F45), tests/e2e/tencent-docs-tools.e2e.mjs, tests/e2e/work-methodology.e2e.mjs
+   targeted rerun, same export and candidate, `npx vitest run <file>` one file at a time (17:29:19–17:30:22, load 2.1–2.6): 14/14, 6/6, 7/7, 4/4, 1/1 — all pass
+   record: docs/research/evidence/2026-12-02-issue-336/full-regression.txt
+
+== PR #340 (#338) on f14eec2 (its head c38af42 adds evidence only)
+   start 17:41:56, load 4.91 6.99 5.19; vitest start 17:42:00, 1560 s
+ Test Files  170 passed (170)
+      Tests  2321 passed | 1 skipped (2322)
+   record: docs/research/evidence/2026-12-02-issue-338/full-regression.txt
+
+== both merged: 5e67477 (main 8a49d54 merged into the #338 branch; main's merge commit 775852b has the same package content)
+   start 18:36:13, load 4.56 7.11 5.20; vitest start 18:36:17, 1410 s
+ Test Files  1 failed | 169 passed (170)
+      Tests  1 failed | 2324 passed | 1 skipped (2326)
+   the failing case: tests/e2e/weixin.e2e.mjs > WX-06/09/10 — its first precondition wait (every earlier delivery sent) ran out after 40 s. A reply delivery created in the previous case's stop window (WX-05) sat at pending with 0 attempts, last error "原微信绑定已停止或改变，保留原投递目标". The file took 107 s in the full run.
+   targeted rerun, same export and candidate, `npx vitest run tests/e2e/weixin.e2e.mjs` three times (19:01:01–19:03:47, load 2.9–5.3): 16/16, 16/16, 16/16 — the file 54–56 s each, WX-06/09/10 about 10 s each
+   git diff --stat 5e67477 775852b -- packages/24pa is empty
+   the build of this commit (its tarball sha256 and the lib/ manifest) is kept beside this file as regressed-build-5e67477.txt and regressed-lib-manifest-5e67477.txt
+
+== release candidate 418268b against the regressed build 5e67477
+   see tarball-compare.txt: only package.json and the two shipped READMEs differ; the lib/ manifests (154 files each) are identical. The full regression was not repeated on the release commit.
