@@ -1,0 +1,10 @@
+# log of the first pre-flight run on the server (the candidate uploaded at 19:10, before the shipped READMEs were revised); kept on the server beside preflight.log and read back 2026-12-02 22:52:25 CST; the boot details of that run were not kept
+2026-12-02 19:10:42 start; node v24.22.3, npm 11.19.1, pnpm 12.10.1; pa24 service: active; host: 0.2.3-alpha.3
+2026-12-02 19:10:42 candidate: f650b675ca4d7af442a3d07c9521b152614f410b26e4cc5cb833d6a23b1604b7  763645 bytes
+2026-12-02 19:10:42 profile init exit=0
+2026-12-02 19:12:16 add @deepseek-ai/dsh-feishu@0.2.3-alpha.3 exit=0
+2026-12-02 19:12:17 add @deepseek-ai/dsh-wecom@0.2.3-alpha.3 exit=0
+2026-12-02 19:12:18 add 24pa tgz exit=0
+2026-12-02 19:12:18 installed 24pa: 0.2.3-alpha.3.4
+2026-12-02 19:12:21 boot check exit=0
+2026-12-02 19:12:21 end; pa24 service: active
