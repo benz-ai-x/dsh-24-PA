@@ -1,0 +1,14 @@
+# vitest run tests/unit/weixin-input-close.test.mjs
+# head d6da82f (branch zcode/issue-338-input-close-missing-session, base main@9915dd5); node v24.22.3; run 2026-12-02 15:29:51
+# load before: 4.76 5.91 5.62
+
+
+ RUN  v2.1.9 [tree]/packages/24pa
+
+ ✓ tests/unit/weixin-input-close.test.mjs (7 tests) 226ms
+
+ Test Files  1 passed (1)
+      Tests  7 passed (7)
+   Start at  15:29:51
+   Duration  1.03s (transform 336ms, setup 15ms, collect 656ms, tests 226ms, environment 0ms, prepare 32ms)
+

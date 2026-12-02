@@ -1,0 +1,23 @@
+# first run of WX-23 (before the enable step was added): the fix itself held — the input closed and the rebuild applied — but the case timed out waiting for polling, because the entry had been disabled to close the input and nothing enabled it again.
+# head fb0ff65 tree; start 15:25:53 end 15:27:37; load before: 5.25 6.48 5.73
+
+   ✓ WX-01/02/04/05/07 首次真实会话挂载远程白名单；文字与拒绝都经持久 Outbox 4960ms
+   ✓ WX-08/13/14/15 微信原文确认常用计划与面板共用对象，任意本地 Skill 被拒绝 4619ms
+   ✓ WX-07/08 待办查询参数明确拒绝后沿同一运行纠正，结果回原微信且无平台写入 1024ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 none，经编号原文确认仍不启用或通知 1945ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 feishu，经编号原文确认仍不启用或通知 2964ms
+   ✓ WX-14/15 已有暂停计划改时，显示原渠道 wecom，经编号原文确认仍不启用或通知 1948ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（template） 6761ms
+   ✓ WX-13 历史计划结果按原读取来源授权，移除原来源后不能借新默认披露（business） 7310ms
+   ✓ WX-13 模板计划读过一条没有来源回执的待办时，结果不在微信披露，电脑端正文不变 1125ms
+   ✓ WX-08/09 日程和待办沿原平台回执办理；明确编号续办关联本次微信输入且不重复创建 3592ms
+   ✓ WX-03/08 跨入口热续办业务 Worker 保持工具范围及原结果目标 1047ms
+   ✓ WX-06/09/10 无原生号接纳、unknown 核对、同身份续期和重启不重发 11125ms
+   ✓ WX-02/09/11 换绑退休隔离，空微信会话也纳入联合备份与隔离恢复 2115ms
+   ✓ WX-22 接入会话文件缺失：入口报错指明会话并保留绑定；预览、确认重建后沿用原绑定与凭据恢复收发，不再要求重新扫码 5095ms
+   × WX-23 会话文件缺失且绑定上有一条未结输入：关闭该输入不再被读取挡住，随后可以重建 43128ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  tests/e2e/weixin.e2e.mjs > WX-23 会话文件缺失且绑定上有一条未结输入：关闭该输入不再被读取挡住，随后可以重建
+Error: 重建后的入口超时: {"binding":{"generation":"9199275b-1670-4639-88ae-4d98166a2abc","workspace_id":"9c66c9b3-4488-423b-83ee-574c1856793c","account_id":"wx-next-bot","owner_id":"wx-test-owner","session_id
+ Test Files  1 failed (1)
+      Tests  1 failed | 15 passed (16)
