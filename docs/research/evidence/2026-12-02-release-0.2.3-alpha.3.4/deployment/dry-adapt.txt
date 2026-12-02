@@ -1,0 +1,21 @@
+2026-12-02 19:38:03 dry run of the backup-check adapter against the deployment file (read-only on production)
+-- source anchors
+3:import { readFile, writeFile, mkdir, chmod } from 'node:fs/promises';
+7:const pkg = `${profile}/node_modules/@benz-ai-x/dsh-24pa`;
+8:const cliRequire = createRequire(`${base}/deployments/dsh-0.2.1-rc.5/node_modules/@deepseek-ai/dsh/package.json`);
+33:if (spawnSync('systemctl',['is-active','pa24.service'],{encoding:'utf8'}).stdout.trim() === 'active') throw new Error('Stop Host before backup');
+34:const root = `${base}/backups/deploy-8010-20261103-36742bd`;
+42:  backup = await new WorkspaceBackup(sources,db).create(root,{credentialReferences:['PA24_FEISHU_APP_ID','PA24_FEISHU_APP_SECRET','PA24_VOLC_TTS_KEY'],watermarks:{hostStopped:true},versions:{dsh:'0.2.1-rc.5',package:'
+46:const target = `/tmp/pa24-restore-8010-20261103-${Date.now()}`;
+-- adapt (dry output, dry backup root, dry drill target)
+adapted backup-check-dry.mjs: backup root /root/pa24-upgrade-20261202-a/dry-product-backup, drill target /root/pa24-upgrade-20261202-a/dry-drill-${…}, versions read from the installed package
+adapt exit=0
+-- rewritten lines in the dry output
+8:const cliRequire = createRequire(`${base}/deployments/dsh-0.2.3-alpha.3/node_modules/@deepseek-ai/dsh/package.json`);
+34:const root = `/root/pa24-upgrade-20261202-a/dry-product-backup`;
+42:  backup = await new WorkspaceBackup(sources,db).create(root,{credentialReferences:['PA24_FEISHU_APP_ID','PA24_FEISHU_APP_SECRET','PA24_VOLC_TTS_KEY'],watermarks:{hostStopped:true},versions:{dsh:'0.2.3-alpha.3',package:JSON.parse(await readFile(`${pkg}/pack
+46:const target = `/root/pa24-upgrade-20261202-a/dry-drill-${Date.now()}`;
+-- syntax check of the dry output
+node --check exit=0
+-- rc.5 leftovers: 0
+pa24: active

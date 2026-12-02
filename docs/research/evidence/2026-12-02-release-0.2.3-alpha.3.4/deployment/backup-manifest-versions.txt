@@ -1,0 +1,4 @@
+-- /root/pa24-upgrade-20261202-a/product-backup-after/pa24-backup-2026-12-02T11-38-56-822Z-010c91d0/backup-manifest.json
+{"versions":{"dsh":"0.2.3-alpha.3","package":"0.2.3-alpha.3.4","node":"v24.22.3"},"watermarks":{"hostStopped":true},"createdAt":"2026-12-02T11:38:56.892Z"}
+-- /DSH/24-PA/backups/pre-0.2.3-alpha.3.4-20261202/product-backup/pa24-backup-2026-12-02T11-38-51-963Z-472c4956/backup-manifest.json
+{"versions":{"dsh":"0.2.3-alpha.3","package":"0.2.3-alpha.3.3","node":"v24.22.3"},"watermarks":{"hostStopped":true},"createdAt":"2026-12-02T11:38:52.035Z"}

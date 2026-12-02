@@ -1,0 +1,6 @@
+2026-12-02 19:40:21 reading of the post-install drill from product-backup-after.json (the printer inside drill-after.sh failed with a SyntaxError — one brace too many — so the window log has no readings; the drill itself ran: exit=0)
+  restore drill: complete=true productionReady=false steps=files:passed isolation:passed ledger:passed materials:passed skills:passed sessions:passed memory:passed remote-reconciliation:required credentials:required cutover:required
+  sessions step message: 
+  sessions evidence: checked=4 required=66 failures=0 missing={"inFlight":0,"history":62} warnings=62 consumersStarted=0
+  warnings by kind: {"历史会话 pa24-weixin":2,"历史会话 pa24-work-digest":11,"历史会话 pa24-work-reminders":11,"历史会话 session":1,"历史会话 pa24-skill":27,"历史会话 pa24-work-calendar":2,"历史会话 pa24-work-tasks":8}
+printer exit=0

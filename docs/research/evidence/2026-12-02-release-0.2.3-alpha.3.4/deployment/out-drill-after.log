@@ -1,0 +1,16 @@
+2026-12-02 19:38:56 plugin installed in the profile: 0.2.3-alpha.3.4; lib/backup-restore.js sha256: 6b4b99b8d18935d6…
+adapted backup-check-after.mjs: backup root /root/pa24-upgrade-20261202-a/product-backup-after, drill target /root/pa24-upgrade-20261202-a/restore-drill-after-${…}, versions read from the installed package
+2026-12-02 19:38:57 product joint backup + restore drill with the installed plugin: exit=0, 1s
+[eval]:1
+const j=require(process.argv[1]);const s=(j.steps||[]).find(x=>x.id==="sessions");console.log("  restore drill: complete="+j.complete+" productionReady="+j.productionReady+" steps="+(j.steps||[]).map(x=>x.id+":"+x.status+(x.warning?"+warning":"")).join(" "));if(s&&s.evidence){console.log("  sessions step message: "+String(s.message).slice(0,300));console.log("  sessions evidence: checked="+s.evidence.checked+" required="+s.evidence.required+" failures="+s.evidence.failures.length+" missing="+JSON.stringify(s.evidence.missing)+" warnings="+(s.evidence.warnings||[]).length);}}
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ^
+Expression expected
+
+SyntaxError: Unexpected token '}'
+    at makeContextifyScript (node:internal/vm:194:14)
+    at compileScript (node:internal/process/execution:388:10)
+    at evalTypeScript (node:internal/process/execution:260:22)
+    at node:internal/main/eval_string:71:3
+
+Node.js v24.22.3
+2026-12-02 19:38:57 end; pa24: inactive

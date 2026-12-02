@@ -1,0 +1,40 @@
+Dec 02 19:38:57 [host] systemd[1]: Started pa24.service - 24PA (24私助) dsh web host — /DSH/24-PA.
+Dec 02 19:40:00 [host] start.sh[3969713]: [info]: [ 'event-dispatch is ready' ]
+Dec 02 19:40:01 [host] start.sh[3970491]: [3970491] Using callback port derived from the server URL: 8905
+Dec 02 19:40:01 [host] start.sh[3970491]: [3970491] Discovering OAuth server configuration...
+Dec 02 19:40:01 [host] start.sh[3970491]: [3970491] Discovered authorization server: https://minutes.qwennote.cn
+Dec 02 19:40:01 [host] start.sh[3970491]: [3970491] Initializing auth coordination on-demand
+Dec 02 19:40:01 [host] start.sh[3970491]: [3970491] Another instance is running the sign-in for this server on port 8905
+Dec 02 19:41:04 [host] start.sh[3969713]: dsh web: http://127.0.0.1:8010/?token=[cut]
+Dec 02 19:41:07 [host] start.sh[3969713]: [llm-deepseek-api-key] model listing from https://api.deepseek.com/models loaded 2 model(s), skipped 0 row(s)
+Dec 02 19:41:07 [host] start.sh[3969713]: [llm-deepseek-account] model listing from https://api.deepseek.com/models loaded 2 model(s), skipped 0 row(s)
+Dec 02 19:43:01 [host] start.sh[3970491]: [3970491] Gave up waiting for another instance on port 8905; continuing without owning the sign-in
+Dec 02 19:43:01 [host] start.sh[3970491]: [3970491] [3970491] Connecting to remote server: https://minutes.qwennote.cn/mcp
+Dec 02 19:43:01 [host] start.sh[3970491]: [3970491] Using transport strategy: http-first
+Dec 02 19:43:01 [host] start.sh[3970491]: [mcp-sdk] SEP-2352: stored OAuth credential has no 'issuer' stamp (pre-upgrade storage or provider not round-tripping the value). SEP-2352 isolation is inactive for this read; ensure your provider round-trips the issuer field.
+Dec 02 19:43:01 [host] start.sh[3970491]: [3970491]
+Dec 02 19:43:01 [host] start.sh[3970491]: Please authorize this client by visiting:
+Dec 02 19:43:01 [host] start.sh[3970491]: https://minutes.qwennote.cn/authorize?response_type=code&client_id=[cut]&code_challenge=[cut]&code_challenge_method=S256&redirect_uri=http%3A%2F%2Flocalhost%3A8905%2Foauth%2Fcallback&state=[cut]&scope=qwennote%3Aread+qwennote%3Awrite+qwennote%3Adevice_control&resource=https%3A%2F%2Fminutes.qwennote.cn%2Fmcp
+Dec 02 19:43:02 [host] start.sh[3970491]: [3970491] Trying /usr/bin/xdg-open to open the browser...
+Dec 02 19:43:02 [host] start.sh[3970491]: [3970491] Trying gio to open the browser...
+Dec 02 19:43:02 [host] start.sh[3970491]: [3970491] Trying x-www-browser to open the browser...
+Dec 02 19:43:02 [host] start.sh[3970491]: [3970491] Trying sensible-browser to open the browser...
+Dec 02 19:43:02 [host] start.sh[3970491]: [3970491] Could not open a browser automatically. Please copy and paste the URL above into your browser.
+Dec 02 19:43:02 [host] start.sh[3970491]: [3970491] Authentication required. Initializing auth...
+Dec 02 19:43:02 [host] start.sh[3970491]: [3970491] Authentication was completed by another instance - reconnecting with the tokens it wrote
+Dec 02 19:43:02 [host] start.sh[3970491]: [3970491] [3970491] Connecting to remote server: https://minutes.qwennote.cn/mcp
+Dec 02 19:43:02 [host] start.sh[3970491]: [3970491] Using transport strategy: http-first
+Dec 02 19:43:02 [host] start.sh[3970491]: [mcp-sdk] SEP-2352: stored OAuth credential has no 'issuer' stamp (pre-upgrade storage or provider not round-tripping the value). SEP-2352 isolation is inactive for this read; ensure your provider round-trips the issuer field.
+Dec 02 19:43:02 [host] start.sh[3970491]: [3970491] A sign-in for this server is already under way; not starting another
+Dec 02 19:43:02 [host] start.sh[3970491]: [3970491] Authentication required. Initializing auth...
+Dec 02 19:43:02 [host] start.sh[3970491]: [3970491] Initializing auth coordination on-demand
+Dec 02 19:43:02 [host] start.sh[3970491]: [3970491] Another instance is running the sign-in for this server on port 8905
+Dec 02 19:43:32 [host] start.sh[3970491]: [3970491] Gave up waiting for another instance on port 8905; continuing without owning the sign-in
+Dec 02 19:43:32 [host] start.sh[3970491]: [3970491] Another instance owns the sign-in, and the tokens it wrote were refused; giving up
+Dec 02 19:43:32 [host] start.sh[3970491]: [3970491] Fatal error: Error: Another instance completed the sign-in, but the remote server refused the tokens it wrote
+Dec 02 19:43:32 [host] start.sh[3970491]:     at connectToRemoteServer (file:///DSH/24-PA/npm-cache/_npx/fd7a6a1aff285f1d/node_modules/mcp-remote/dist/chunk-CGVEK4Z7.js:33359:17)
+Dec 02 19:43:32 [host] start.sh[3970491]:     at async runProxy (file:///DSH/24-PA/npm-cache/_npx/fd7a6a1aff285f1d/node_modules/mcp-remote/dist/proxy.js:12607:29) {
+Dec 02 19:43:32 [host] start.sh[3970491]:   [cause]: UnauthorizedError: Unauthorized
+Dec 02 19:43:32 [host] start.sh[3970491]:       at handleOAuthUnauthorized (file:///DSH/24-PA/npm-cache/_npx/fd7a6a1aff285f1d/node_modules/mcp-remote/dist/chunk-CGVEK4Z7.js:27764:30)
+Dec 02 19:43:32 [host] start.sh[3970491]:       at async StreamableHTTPClientTransport._send (file:///DSH/24-PA/npm-cache/_npx/fd7a6a1aff285f1d/node_modules/mcp-remote/dist/chunk-CGVEK4Z7.js:31421:15)
+Dec 02 19:43:32 [host] start.sh[3970491]: }

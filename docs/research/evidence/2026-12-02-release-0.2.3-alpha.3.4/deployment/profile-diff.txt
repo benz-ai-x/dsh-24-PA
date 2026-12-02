@@ -1,0 +1,13 @@
+== what the install changed in the production profile (diff of each .bak-pre-alpha34-20261202 file against the current file), read 2026-12-02 19:47 CST
+7c7
+<   - '@benz-ai-x/dsh-24pa@0.2.1-alpha.1.4 || 0.2.1-alpha.1.5 || 0.2.1-alpha.2.5 || 0.2.1-alpha.2.6 || 0.2.1-rc.1.2 || 0.2.1-rc.2.1 || 0.2.1-rc.2.9 || 0.2.1-rc.4.1 || 0.2.1-rc.5.2 || 0.2.2-rc.1.1 || 0.2.2-rc.1.2 || 0.2.2-rc.1.3 || 0.2.2-rc.3.1 || 0.2.3-alpha.2.2 || 0.2.3-alpha.3.1 || 0.2.3-alpha.3.2 || 0.2.3-alpha.3.3'
+---
+>   - '@benz-ai-x/dsh-24pa@0.2.1-alpha.1.4 || 0.2.1-alpha.1.5 || 0.2.1-alpha.2.5 || 0.2.1-alpha.2.6 || 0.2.1-rc.1.2 || 0.2.1-rc.2.1 || 0.2.1-rc.2.9 || 0.2.1-rc.4.1 || 0.2.1-rc.5.2 || 0.2.2-rc.1.1 || 0.2.2-rc.1.2 || 0.2.2-rc.1.3 || 0.2.2-rc.3.1 || 0.2.3-alpha.2.2 || 0.2.3-alpha.3.1 || 0.2.3-alpha.3.2 || 0.2.3-alpha.3.3 || 0.2.3-alpha.3.4'
+diff exit=1
+== diff package.json (.bak vs current)
+5c5
+<     "@benz-ai-x/dsh-24pa": "0.2.3-alpha.3.3",
+---
+>     "@benz-ai-x/dsh-24pa": "0.2.3-alpha.3.4",
+diff exit=1
+== minimumReleaseAgeExclude entries: 1

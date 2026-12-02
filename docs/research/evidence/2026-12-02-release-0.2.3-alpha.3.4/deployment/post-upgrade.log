@@ -1,0 +1,6 @@
+2026-12-02 19:41:53 registry tarball (after about 15s): 763773 bytes, sha256 a216ba6cf85c7d63bd169006b5204f12148df5f21c36ceb1c265f7d1e169c0ef  equal to the uploaded one: yes
+2026-12-02 19:41:53 installed plugin: 0.2.3-alpha.3.4; installed lib/runtime.js sha256: 21734fd02b518c17f8c7e833fc685184072385dd48a9a7fc92b95065bd55561f; schema: 37
+uploaded tarball: sha256 a216ba6cf85c7d63bd169006b5204f12148df5f21c36ceb1c265f7d1e169c0ef  763773 bytes
+installed lib/runtime.js: 21734fd02b518c17f8c7e833fc685184072385dd48a9a7fc92b95065bd55561f
+installed lib/backup-restore.js: 6b4b99b8d18935d6dfac69ac8caf83fe05b7ea3a1e1e9c6f5aeee460af9a7009
+2026-12-02 19:41:53 end; pa24: active, NRestarts=0

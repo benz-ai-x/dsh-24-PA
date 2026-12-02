@@ -1,0 +1,11 @@
+2026-12-02 19:38:48 upgrade start; pa24: active
+2026-12-02 19:38:48 systemctl stop pa24
+2026-12-02 19:38:49 stopped at 2026-12-02 19:38:48
+2026-12-02 19:38:52 backup.sh exit=0
+2026-12-02 19:38:56 install.sh exit=0
+2026-12-02 19:38:57 drill-after.sh exit=0 (0 = drill complete; 2 = the drill ran and reports complete=false; 1 = the check itself failed)
+2026-12-02 19:38:57 product joint backup + restore drill with the installed plugin: exit=0, 1s
+const j=require(process.argv[1]);const s=(j.steps||[]).find(x=>x.id==="sessions");console.log("  restore drill: complete="+j.complete+" productionReady="+j.productionReady+" steps="+(j.steps||[]).map(x=>x.id+":"+x.status+(x.warning?"+warning":"")).join(" "));if(s&&s.evidence){console.log("  sessions step message: "+String(s.message).slice(0,300));console.log("  sessions evidence: checked="+s.evidence.checked+" required="+s.evidence.required+" failures="+s.evidence.failures.length+" missing="+JSON.stringify(s.evidence.missing)+" warnings="+(s.evidence.warnings||[]).length);}}
+SyntaxError: Unexpected token '}'
+2026-12-02 19:38:57 systemctl start rc=0 at 2026-12-02 19:38:57; status now: active; NRestarts=0; stopped since 2026-12-02 19:38:48
+2026-12-02 19:38:57 upgrade done; pa24: active

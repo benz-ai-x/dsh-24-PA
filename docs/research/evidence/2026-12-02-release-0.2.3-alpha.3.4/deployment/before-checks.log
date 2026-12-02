@@ -1,0 +1,4 @@
+2026-12-02 19:38:20 before-upgrade checks (pa24: active)
+snapshot exit=0
+connection.check exit=0
+connection.wecom-check exit=0

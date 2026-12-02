@@ -1,0 +1,1 @@
+adapted backup-check-adapted.mjs: backup root /DSH/24-PA/backups/pre-0.2.3-alpha.3.4-20261202/product-backup, drill target /root/pa24-upgrade-20261202-a/restore-drill-${…}, versions read from the installed package
