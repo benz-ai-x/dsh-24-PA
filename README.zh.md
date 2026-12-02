@@ -18,7 +18,7 @@ kind: "package-bundle"
 
 ![24私助电脑端工作区，展示 Skill 管理、定时任务、日程、待办与运行记录](docs/assets/24pa-desktop-overview.png)
 
-`0.2.3-alpha.3.3` 修了三处。企微日程同步不再把没有日程的一天记成「无法解析」（#326）：`wecom-cli 1.3.4` 在窗口为空时省略 `schedule_list`，读取器现在把这个形状读成空窗口，其他缺少数组的情况仍然失败。微信接入会话的持久文件缺失时，入口说清缺的是哪个会话、下一步怎么办，并给出不丢绑定的恢复路径（#314）：微信卡按原因说明，「预览重建会话」由本人确认后沿用原绑定与凭据新建空白会话，不用重新扫码；原会话的历史找不回来，卡片如实写明。预算放行遇到宿主正在销毁的 Worker 会话时，先等它离开，不再停成「未接纳」直到有人重试（#298）。账本升到 schema 37，只加一列可空字段，升级前照例先备份。上一个版本 `0.2.3-alpha.3.2` 修的是24私助自有会话被 dsh 网页点名之后的处置（#297）。`0.2.3-alpha.3.1` 把宿主基线升到 dsh `0.2.3-alpha.3`，带着下文四处随宿主的变化（[基线核验](docs/research/dsh-0.2.3-alpha.3-适配核验.md)）；升级前先把 dsh 升到 `0.2.3-alpha.3`，旧宿主装不上本版。上一个版本 `0.2.3-alpha.2.2` 让微信成为定时任务可选的结果投递目标，并把飞书接入与企微渠道改由宿主的官方插件提供；从 `0.2.3-alpha.2.1` 或更早版本一路升上来的实例先装官方飞书插件，升级前后的其余核对见[初始化指南](docs/24PA-初始化指南.md#升级与健康检查)。基线核验见[适配核验](docs/research/dsh-0.2.3-alpha.3-适配核验.md)。
+`0.2.3-alpha.3.4` 改了两处。恢复演练（备份校验与恢复检查）不再因为只有历史引用的会话缺失而失败（#336）：只有历史引用——已结束的运行、已退休的绑定或读取证据——的会话缺失时，会话步骤通过并带警告、写明数量；在用会话缺失仍不通过。微信接入会话的持久文件缺失时，绑定上尚未结清的已接纳输入可以在电脑端由本人核对关闭，之后就能重建会话（#338）：此前关闭要先读会话文件、重建又要求没有未结输入，两边互相挡住。只放行会话文件缺失这一种情形，读取因其它原因失败仍拒绝关闭。账本没有变化。上一个版本 `0.2.3-alpha.3.3` 修了三处。企微日程同步不再把没有日程的一天记成「无法解析」（#326）：`wecom-cli 1.3.4` 在窗口为空时省略 `schedule_list`，读取器现在把这个形状读成空窗口，其他缺少数组的情况仍然失败。微信接入会话的持久文件缺失时，入口说清缺的是哪个会话、下一步怎么办，并给出不丢绑定的恢复路径（#314）：微信卡按原因说明，「预览重建会话」由本人确认后沿用原绑定与凭据新建空白会话，不用重新扫码；原会话的历史找不回来，卡片如实写明。预算放行遇到宿主正在销毁的 Worker 会话时，先等它离开，不再停成「未接纳」直到有人重试（#298）。账本升到 schema 37，只加一列可空字段，升级前照例先备份。alpha.3 线上更早的 `0.2.3-alpha.3.2` 修的是24私助自有会话被 dsh 网页点名之后的处置（#297）；`0.2.3-alpha.3.1` 把宿主基线升到 dsh `0.2.3-alpha.3`，带着下文四处随宿主的变化（[基线核验](docs/research/dsh-0.2.3-alpha.3-适配核验.md)）；升级前先把 dsh 升到 `0.2.3-alpha.3`，旧宿主装不上本版。更早的 `0.2.3-alpha.2.2` 让微信成为定时任务可选的结果投递目标，并把飞书接入与企微渠道改由宿主的官方插件提供；从 `0.2.3-alpha.2.1` 或更早版本一路升上来的实例先装官方飞书插件，升级前后的其余核对见[初始化指南](docs/24PA-初始化指南.md#升级与健康检查)。基线核验见[适配核验](docs/research/dsh-0.2.3-alpha.3-适配核验.md)。
 
 本版要求 Node.js `^24.22.3 || >=26.13.1` 和 dsh `0.2.3-alpha.3`；旧宿主使用下方版本表对应的既有插件版本。
 
@@ -101,7 +101,7 @@ kind: "package-bundle"
 npm install -g @deepseek-ai/dsh@0.2.3-alpha.3
 
 # 全新自定义名字的 <name>：先按初始化指南阶段 3 的三步（从 web 模板建 profile、批准 protobufjs 构建、再 add）
-dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.3 --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.4 --registry=https://registry.npmjs.org
 
 # 接通飞书前安装官方飞书插件；它也有一次 pnpm 构建审批，处置见初始化指南阶段 3
 dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://registry.npmjs.org
@@ -118,7 +118,7 @@ dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://regis
 
 | dsh 宿主 | 24私助包版本 |
 | --- | --- |
-| `0.2.3-alpha.3` | `0.2.3-alpha.3.3`（当前发布） |
+| `0.2.3-alpha.3` | `0.2.3-alpha.3.4`（当前发布） |
 | `0.2.3-alpha.2` | `0.2.3-alpha.2.2`（该线停更于此） |
 | `0.2.2-rc.3` | `0.2.2-rc.3.1`（该线停更于此） |
 | `0.2.2-rc.1` | `0.2.2-rc.1.8`（该线停更于此） |
@@ -180,7 +180,7 @@ dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://regis
 
 ---
 
-包：[`@benz-ai-x/dsh-24pa`](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa) · 当前发布版本：[`v0.2.3-alpha.3.3`](docs/research/2026-12-01-release-0.2.3-alpha.3.3.md)
+包：[`@benz-ai-x/dsh-24pa`](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa) · 当前发布版本：[`v0.2.3-alpha.3.4`](docs/research/2026-12-02-release-0.2.3-alpha.3.4.md)
 
 ## 日常工作方法
 
