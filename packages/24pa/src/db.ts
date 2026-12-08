@@ -974,4 +974,98 @@ export const MIGRATIONS: readonly { version: number; statements: readonly string
     version: 37,
     statements: [`alter table pa24.weixin_binding add column if not exists session_rebuilt_at timestamptz`],
   },
+  {
+    // #348: a source event is registered once under the ledger's workspace identity before anything is
+    // decided about it. A binding generation is part of that identity only where the source has one.
+    version: 38,
+    statements: [
+      `create table if not exists pa24.trigger_event (
+        id text primary key,
+        kind text not null,
+        source text not null,
+        workspace_id text not null,
+        source_identity text not null,
+        origin_event_id text not null,
+        binding_generation text,
+        session_id text not null,
+        text text,
+        reply_target jsonb,
+        occurred_at timestamptz not null,
+        received_at timestamptz not null default now()
+      )`,
+      // The first evaluation of one event fixes its item list; later evaluations work from that list.
+      `create table if not exists pa24.routing_eval (
+        id text primary key,
+        trigger_id text not null unique,
+        lead_session_id text not null,
+        policy_version text not null,
+        items jsonb not null,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
+      )`,
+      // A decision is never rewritten; a later check, re-evaluation or new decision adds a row.
+      `create table if not exists pa24.routing_decision (
+        id text primary key,
+        trigger_id text not null,
+        decision_item_id text not null,
+        eval_id text,
+        policy_version text not null,
+        kind text not null,
+        reason_code text not null,
+        work_item_id text,
+        mandate_id text,
+        route_note text,
+        created_at timestamptz not null default now()
+      )`,
+      // One item of one trigger is accepted, and so given one work item, at most once.
+      `create unique index if not exists routing_decision_accept_idx on pa24.routing_decision (trigger_id, decision_item_id) where kind = 'accept'`,
+      // The immutable authorization snapshot of one accepted work item. Its current state is the work item's.
+      `create table if not exists pa24.work_mandate (
+        id text primary key,
+        work_item_id text not null unique,
+        decision_id text not null unique,
+        policy_version text not null,
+        snapshot jsonb not null,
+        created_at timestamptz not null default now()
+      )`,
+      // Where a trigger actually went, as distinct from what was decided about it.
+      `create table if not exists pa24.trigger_disposition (
+        id text primary key,
+        trigger_id text not null,
+        decision_item_id text not null,
+        kind text not null,
+        decision_id text,
+        work_item_id text,
+        created_at timestamptz not null default now()
+      )`,
+      // A worker's first input, kept at the work item until a run is claimed for it. Its identifier is the
+      // execution identifier of that run, so one first input never gets a second identity.
+      `create table if not exists pa24.work_input (
+        id text primary key,
+        work_item_id text not null,
+        kind text not null,
+        decision_id text not null,
+        mandate_id text not null,
+        run_id text,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
+      )`,
+      // The durable claim to submit one run's first input, written before the host is called. The host's
+      // receipt is added afterwards; a claim without one is what recovery has to work from.
+      `create table if not exists pa24.run_launch (
+        id text primary key,
+        executor text not null,
+        run_id text not null unique,
+        work_item_id text not null,
+        status text not null,
+        native_message_id text,
+        reason text,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
+      )`,
+      `alter table pa24.work_item add column if not exists decision_id text`,
+      `alter table pa24.work_item add column if not exists mandate_id text`,
+      `alter table pa24.work_item add column if not exists mandate_state text`,
+    ],
+  },
 ];

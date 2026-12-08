@@ -1,0 +1,69 @@
+import type { PaDb, PaQueryer } from '../db.js';
+import { readLedgerOwner } from './ledger.js';
+
+/** Who sent one event, as the source adapter verified it. WeChat carries its binding generation. */
+export type TriggerSource =
+  | { kind: 'feishu'; app: string; tenant: string; owner: string; originEventId: string }
+  | { kind: 'weixin'; account: string; owner: string; generation: string; originEventId: string };
+
+export interface TriggerEventRow {
+  id: string;
+  kind: 'message.received' | 'schedule.occurred' | 'manual.requested' | 'domain.changed';
+  source: TriggerSource['kind'];
+  /** The ledger's registered workspace identity, never a per-activation binding token. */
+  workspace_id: string;
+  source_identity: string;
+  origin_event_id: string;
+  binding_generation: string | null;
+  /** The entry session that received the event. */
+  session_id: string;
+  text: string | null;
+  /** Where results of work from this event go back to, fixed by the source adapter. */
+  reply_target: unknown;
+  occurred_at: Date;
+  received_at: Date;
+}
+
+export interface TriggerRegistration {
+  source: TriggerSource;
+  sessionId: string;
+  kind?: TriggerEventRow['kind'];
+  text?: string;
+  replyTarget?: unknown;
+  occurredAt?: Date;
+}
+
+export const triggerIdentity = (source: TriggerSource): string =>
+  source.kind === 'feishu' ? `${source.app}/${source.tenant}/${source.owner}` : `${source.account}/${source.owner}`;
+
+export function triggerEventId(workspaceId: string, source: TriggerSource): string {
+  return source.kind === 'feishu'
+    ? `feishu:${workspaceId}:${source.app}:${source.tenant}:${source.originEventId}`
+    : `weixin:${workspaceId}:${source.generation}:${source.originEventId}`;
+}
+
+export class TriggerEventRepo {
+  constructor(private readonly db: PaDb) {}
+  async get(id: string, tx: PaQueryer = this.db): Promise<TriggerEventRow | null> {
+    return (await tx.query<TriggerEventRow>('select * from pa24.trigger_event where id = $1', [id])).rows[0] ?? null;
+  }
+  /** Registers the event once under the ledger's own workspace identity. The same event under another
+   * identity is refused: it is not the caller's event and its result is not theirs to read. */
+  async register(input: TriggerRegistration, tx: PaQueryer): Promise<{ trigger: TriggerEventRow; repeated: boolean }> {
+    const owner = await readLedgerOwner(tx);
+    if (!owner) throw new Error('账本尚未登记工作区，不能登记触发事件。');
+    const identity = triggerIdentity(input.source), generation = input.source.kind === 'weixin' ? input.source.generation : null;
+    const id = triggerEventId(owner.workspace_id, input.source);
+    const inserted = await tx.query<TriggerEventRow>(`insert into pa24.trigger_event
+      (id, kind, source, workspace_id, source_identity, origin_event_id, binding_generation, session_id, text, reply_target, occurred_at)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) on conflict (id) do nothing returning *`,
+    [id, input.kind ?? 'message.received', input.source.kind, owner.workspace_id, identity, input.source.originEventId, generation,
+      input.sessionId, input.text ?? null, input.replyTarget === undefined ? null : JSON.stringify(input.replyTarget), input.occurredAt ?? new Date()]);
+    if (inserted.rows[0]) return { trigger: inserted.rows[0], repeated: false };
+    const prior = (await tx.query<TriggerEventRow>('select * from pa24.trigger_event where id = $1', [id])).rows[0]!;
+    if (prior.source_identity !== identity || prior.binding_generation !== generation) {
+      throw new Error('该事件已由其他来源身份或绑定代次登记，不能取得它的结果。');
+    }
+    return { trigger: prior, repeated: true };
+  }
+}

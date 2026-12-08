@@ -1,0 +1,55 @@
+import type { PaDb, PaQueryer } from '../db.js';
+import type { OwnerIntentRef } from './routing-eval.js';
+import type { TriggerEventRow } from './trigger-event.js';
+
+/** A Skill pinned to one version. */
+export interface SkillRef { id: string; versionId: string; packageHash: string }
+
+/** What the dispatch code fixed as granted. The check before a business request reads it; nothing widens it later. */
+export interface CapabilityGrant { kind: 'pa24' | 'mcp' | 'native'; name: string; effect: 'read' | 'write'; [key: string]: unknown }
+
+/** Where results go: the entry and receiving identity fixed when the event arrived. */
+export interface DeliveryGrant { target: unknown; identityKey: string; generation?: string }
+
+/** The immutable authorization snapshot of one accepted work item: whose words it rests on, who executes
+ * under which version, what may be touched, what counts as done and where results go. */
+export interface WorkMandate {
+  id: string;
+  workItemId: string;
+  decisionId: string;
+  policyVersion: string;
+  strength: 'explicit';
+  source: { kind: TriggerEventRow['source']; identityKey: string; generation?: string; sessionId: string };
+  ownerEvidence: { triggerIds: string[]; ownerIntentRef: OwnerIntentRef; instructionDigest: string; confirmedAt: string };
+  execution:
+    | { kind: 'skill'; skill: SkillRef & { parameters: Record<string, unknown> }; completionCriteria: string }
+    | { kind: 'role'; role: string; personaHash: string; tools: string[]; skill: SkillRef | null; completionCriteria: string };
+  capabilities: CapabilityGrant[];
+  delivery: DeliveryGrant;
+  createdAt: string;
+}
+
+export interface WorkMandateRow {
+  id: string;
+  work_item_id: string;
+  decision_id: string;
+  policy_version: string;
+  snapshot: WorkMandate;
+  created_at: Date;
+}
+
+export class WorkMandateRepo {
+  constructor(private readonly db: PaDb) {}
+  async get(id: string, tx: PaQueryer = this.db): Promise<WorkMandateRow | null> {
+    return (await tx.query<WorkMandateRow>('select * from pa24.work_mandate where id = $1', [id])).rows[0] ?? null;
+  }
+  async forWork(workItemId: string, tx: PaQueryer = this.db): Promise<WorkMandateRow | null> {
+    return (await tx.query<WorkMandateRow>('select * from pa24.work_mandate where work_item_id = $1', [workItemId])).rows[0] ?? null;
+  }
+  /** The only write: a mandate is recorded once with the acceptance and never updated. */
+  async record(mandate: WorkMandate, tx: PaQueryer): Promise<WorkMandateRow> {
+    return (await tx.query<WorkMandateRow>(`insert into pa24.work_mandate (id, work_item_id, decision_id, policy_version, snapshot)
+      values ($1,$2,$3,$4,$5) returning *`,
+    [mandate.id, mandate.workItemId, mandate.decisionId, mandate.policyVersion, JSON.stringify(mandate)])).rows[0]!;
+  }
+}

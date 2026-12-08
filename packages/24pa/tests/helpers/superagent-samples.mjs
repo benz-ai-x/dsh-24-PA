@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRepos } from '../../lib/repo.js';
 import { classifyLaunchRecovery } from '../../lib/launch-recovery.js';
+import { rewindLedger } from './ledger-rewind.mjs';
 
 // The host-side measurement of the two launch breakpoints (2026-12-08, dsh 0.2.3-alpha.3), pinned by #347.
 export const LAUNCH_EVIDENCE = Object.freeze({
@@ -58,13 +59,20 @@ export async function loadSuperagentSamples(directory = SUPERAGENT_SAMPLES) {
   return samples;
 }
 
-/** Installs the legacy comparison into a real ledger through the product's own repositories, then reads it back.
- * The ledger must still be at the sample's migration: a newer one has to build the old copy at that version instead. */
+/** Installs the legacy comparison into a real ledger through the product's own repositories, as that ledger
+ * stood at the sample's migration, and leaves it there: the copy is what an upgrade starts from. */
 export async function loadLegacyWorkItems(samples, { db }) {
   const sample = samples.legacyWorkItems;
-  if (await db.migrate(sample.ledger) !== sample.schemaVersion) throw new Error(`账本迁移已超过样本的迁移 ${sample.schemaVersion}；旧库样本须按该版本生成。`);
+  await db.migrate(sample.ledger);
+  await rewindLedger(db, sample.schemaVersion);
   const repos = createRepos(db);
   for (const item of sample.items) await installLegacyItem(repos, sample, item);
+  return { sample, readback: await readLegacyWorkItems(sample, { db }) };
+}
+
+/** What the product's repositories read back for the legacy comparison — before or after an upgrade. */
+export async function readLegacyWorkItems(sample, { db }) {
+  const repos = createRepos(db);
   const outbox = await repos.outbox.recent(100);
   const readback = [];
   for (const { id, resultDelivery } of sample.items) {
@@ -77,7 +85,7 @@ export async function loadLegacyWorkItems(samples, { db }) {
       ownerInput: row.owner_input ?? null, nativeMessageId: input.native_message_id, adoptedTurn: input.adopted_turn,
       result: outbox.find(entry => entry.dedup_key === resultDelivery.dedupKey) ?? null, operations });
   }
-  return { sample, readback };
+  return readback;
 }
 
 /** One old work item walks the same repository calls a finished run left behind at migration 37. */
