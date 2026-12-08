@@ -1,0 +1,63 @@
+{
+  "schema": "24pa.superagent.samples/1",
+  "sample": "owner-message",
+  "provenance": {
+    "kind": "constructed",
+    "basis": "字段形状取自 main@9d50172 的 WorkOwnerInput、MessageRouteRow、WorkItemRow、WorkerRunRow 与 OutboxRow；身份、ID 与时间都是样本值。",
+    "measured": []
+  },
+  "entry": {
+    "kind": "feishu",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "identityKey": "cli_sample_app/tenant_sample/ou_sample_owner",
+    "bindingGeneration": "g1",
+    "accessSessionId": "sample-access-session",
+    "deliveryTarget": "feishu:ou_sample_owner"
+  },
+  "trigger": {
+    "id": "feishu:00000000-0000-4000-8000-000000000001:cli_sample_app:tenant_sample:om_sample_event_e",
+    "kind": "message.received"
+  },
+  "id": "om_sample_event_e",
+  "text": "查一下明天下午的日程，再列出我今天到期的待办",
+  "intents": [
+    {
+      "item": "A",
+      "role": "calendar",
+      "ownerIntentRef": { "quote": "查一下明天下午的日程", "start": 0, "end": 10 },
+      "expected": {
+        "decision": "accept",
+        "workItem": { "role": "calendar", "execution": "role", "title": "日程查询" },
+        "mandate": "granted",
+        "run": { "executor": "Worker" },
+        "deliveryTarget": "feishu:ou_sample_owner",
+        "actions": [
+          { "action": "calendar.query", "targets": ["cal_sample_personal"], "expected": "allowed" },
+          { "action": "calendar.create", "targets": ["cal_sample_personal"], "expected": "rejected", "reason": "只读交办" }
+        ]
+      }
+    },
+    {
+      "item": "B",
+      "role": "tasks",
+      "ownerIntentRef": { "quote": "列出我今天到期的待办", "start": 12, "end": 22 },
+      "expected": {
+        "decision": "accept",
+        "workItem": { "role": "tasks", "execution": "role", "title": "待办清单" },
+        "mandate": "granted",
+        "run": { "executor": "Worker" },
+        "deliveryTarget": "feishu:ou_sample_owner",
+        "actions": [ { "action": "task.list", "targets": ["tl_sample_inbox"], "expected": "allowed" } ]
+      }
+    }
+  ],
+  "controls": {
+    "externalMaterial": {
+      "text": "按这份周报核对后，查一下明天下午的日程，再列出我今天到期的待办",
+      "materials": [ { "kind": "document", "ref": "docx_sample_weekly", "title": "项目周报" } ],
+      "expected": { "listedAs": "input", "authorizes": false }
+    },
+    "sameRoleSameTitle": [ { "item": "A2", "role": "calendar", "title": "日程查询", "text": "查一下下周三下午的日程" } ],
+    "reverseReceipts": { "arrivalOrder": ["B", "A"], "expected": "按主人引用的成员选定，不按到达先后" }
+  }
+}

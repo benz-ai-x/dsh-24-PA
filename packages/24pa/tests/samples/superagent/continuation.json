@@ -1,0 +1,47 @@
+{
+  "schema": "24pa.superagent.samples/1",
+  "sample": "continuation",
+  "provenance": {
+    "kind": "constructed",
+    "basis": "字段形状取自 main@9d50172 的 MessageRouteRow（一个消息 ID 只保存一次关联）与 WorkItemRow.execution_scope.ownerInput；ID 都是样本值。",
+    "measured": []
+  },
+  "base": "owner-message.json",
+  "mergedReceipt": { "id": "om_sample_receipt_e", "members": ["A", "B"], "perTurn": 1, "maxWords": 100 },
+  "results": { "A": "om_sample_result_a", "B": "om_sample_result_b" },
+  "groups": [
+    {
+      "id": "F-quote-E",
+      "message": { "id": "om_sample_f1", "text": "只看三点以后" },
+      "quotes": { "message": "om_sample_event_e" },
+      "selects": null,
+      "expected": { "clarify": { "times": 1, "onRedelivery": 1 }, "received": { "A": 0, "B": 0 }, "newEvaluations": 0, "newWorkItems": 0, "stillPendingUntil": "om_sample_c1" }
+    },
+    {
+      "id": "F-quote-receipt",
+      "message": { "id": "om_sample_f2", "text": "只看三点以后" },
+      "quotes": { "receipt": "om_sample_receipt_e" },
+      "selects": null,
+      "expected": { "clarify": { "times": 1, "onRedelivery": 1 }, "received": { "A": 0, "B": 0 }, "newEvaluations": 0, "newWorkItems": 0 }
+    },
+    {
+      "id": "F-select-A",
+      "message": { "id": "om_sample_c1", "text": "日程那项" },
+      "answers": "F-quote-E",
+      "selects": "A",
+      "expected": {
+        "received": { "A": 1, "B": 0 },
+        "adopted": { "A": 1, "B": 0 },
+        "chain": { "supplement": "F-quote-E", "workItem": "A 的原交办", "run": "A 的原运行，不新开运行", "consumedBy": "A 原运行中采用 F 的那个回合", "answer": "A 的答复，用到「只看三点以后」" },
+        "newEvaluations": 0, "newWorkItems": 0, "newMandates": 0
+      }
+    },
+    {
+      "id": "F-quote-ended-A",
+      "message": { "id": "om_sample_f3", "text": "只看三点以后" },
+      "quotes": { "result": "om_sample_result_a" },
+      "selects": "A",
+      "expected": { "stateOfItem": "ended", "reverify": "pass", "continuationRuns": { "A": 1 }, "newEvaluations": 0, "newWorkItems": 0, "newMandates": 0 }
+    }
+  ]
+}

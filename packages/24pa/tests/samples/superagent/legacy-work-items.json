@@ -1,0 +1,55 @@
+{
+  "schema": "24pa.superagent.samples/1",
+  "sample": "legacy-work-items",
+  "provenance": {
+    "kind": "constructed",
+    "basis": "行由产品自己的仓库接口（main@9d50172）写入迁移 37 的真实 SQLite 账本；身份与 ID 都是样本值。",
+    "measured": []
+  },
+  "schemaVersion": 37,
+  "ledger": { "workspaceId": "00000000-0000-4000-8000-000000000001", "workspacePath": "/sample/workspace", "ownerOpenId": "ou_sample_owner" },
+  "currentBinding": { "weixinGeneration": "g2" },
+  "historical": { "decision": null, "mandate": null, "newAuthorizationOnlyBy": ["主人明确重新分派", "迁移"] },
+  "items": [
+    {
+      "id": "pa24-work-calendar-legacy-complete",
+      "basis": "complete",
+      "workItem": {
+        "id": "pa24-work-calendar-legacy-complete",
+        "title": "日程查询",
+        "role": "calendar",
+        "instruction": "查一下 12 月 10 日下午的日程",
+        "origin": "feishu",
+        "parentSessionId": "sample-access-session",
+        "delivery": "feishu:ou_sample_owner",
+        "ownerInput": { "kind": "session", "sourceId": "sample-access-session", "turn": 7, "messages": [{ "id": "om_sample_legacy_1", "text": "查一下 12 月 10 日下午的日程" }] }
+      },
+      "execution": { "nativeMessageId": "start-sample-legacy-1", "adoptedTurn": 3, "output": "12 月 10 日下午有两项日程。" },
+      "operation": { "id": "calendar.create:pa24-work-calendar-legacy-complete:sample", "action": "calendar.create", "params": { "calendarId": "cal_sample_personal", "summary": "样本日程" }, "receipt": { "eventId": "evt_sample_calendar_1" } },
+      "resultDelivery": { "dedupKey": "workitem:pa24-work-calendar-legacy-complete:result:t3", "channel": "feishu", "target": "ou_sample_owner", "messageId": "om_sample_legacy_result_1" },
+      "usable": ["work_item.owner_input", "work_item.origin", "work_item.delivery", "worker_run", "worker_run_input.native_message_id", "action_operation", "outbox"],
+      "gaps": [],
+      "expected": { "historyReadable": true, "continueUnder": "旧规则", "replyTo": "feishu:ou_sample_owner" }
+    },
+    {
+      "id": "pa24-work-memo-legacy-missing",
+      "basis": "missing",
+      "workItem": {
+        "id": "pa24-work-memo-legacy-missing",
+        "title": "备忘整理",
+        "role": "memo",
+        "instruction": "整理本周合作进展备忘",
+        "origin": "weixin",
+        "parentSessionId": "sample-weixin-session",
+        "delivery": "weixin",
+        "deliveryTarget": { "accountId": "wx_sample_bot", "ownerId": "wx_sample_owner", "generation": "g1", "sessionId": "sample-weixin-session" },
+        "ownerInput": null
+      },
+      "execution": { "nativeMessageId": "start-sample-legacy-2", "adoptedTurn": 2, "output": "备忘已保存。" },
+      "resultDelivery": { "dedupKey": "workitem:pa24-work-memo-legacy-missing:result:t2", "channel": "weixin", "target": "wx_sample_owner", "messageId": "wx_sample_msg_result_2" },
+      "usable": [],
+      "gaps": ["owner_input 缺失，没有可回查的主人原话", "delivery_target 的绑定代次 g1 与当前绑定 g2 不符"],
+      "expected": { "historyReadable": true, "newRuns": 0, "externalActions": 0 }
+    }
+  ]
+}
