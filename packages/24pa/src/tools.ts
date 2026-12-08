@@ -2,7 +2,7 @@ import { workToolProperties } from './work-tool-schema.js';
 import z from '@deepseek-ai/schemastery';
 import type { DshContext, ToolRunContext } from './host.js';
 import type { PaRuntime } from './runtime.js';
-import { LEAD_SECTIONS } from './prompts.js';
+import { LEAD_SECTIONS, ROUTER_ENTRY_SECTION } from './prompts.js';
 import { LocalToolAccess, admittedMcpToolOutside, hostGlobalToolNames, mcpServerState } from './local-tool-access.js';
 import { mountBusinessToolScope } from './business-tool-scope.js';
 
@@ -53,9 +53,21 @@ export function apply(ctx: DshContext) {
           if (!signal.aborted) restrictWithGate(child, agent.id, listed, '该 MCP 工具不在当前会话的放行范围内。');
         },
       } as any).await();
-    });
+    },
+      // The isolated message entry's tool joins the entry session's list only where that entry is on.
+      runtime.routerEntryTools(role));
     if (policy) await mountBusinessToolScope(ctx, agent, current => runtime.businessToolPolicy(current));
   });
+
+  // How the Lead dispatches at the isolated message entry (#349): rendered only where that entry is on.
+  ctx.effect(() =>
+    ctx.systemPrompt.section({
+      name: ROUTER_ENTRY_SECTION.name,
+      order: ROUTER_ENTRY_SECTION.order,
+      interpolate: false,
+      text: () => runtime.routerEntrySection(),
+    }),
+  );
 
   // Lead guidance is registered as ordered sections from the single prompt
   // source (src/prompts.ts): identity/capability → coordination → business
@@ -97,6 +109,23 @@ export function apply(ctx: DshContext) {
     );
 
   const string = { type: 'string' };
+
+  register(
+    'pa24_route',
+    '隔离消息入口的新交办：按主人这条消息的原话分派。第一步 items 提交分派项清单——每项逐字引用主人的一句原话（quote；同一句在原话里出现多次时用 occurrence 指明第几处）、执行角色 role、标题 title（只概括这项请求，不加要求）；清单只在第一次提交时固定。第二步 decisions 逐项决定：quote 选中清单里的项，line 是给主人的一行接纳回执（一句话说明将为这件事做什么），note 是至多 30 词的路由事实或主人点名的约束，不写实施要求、不改写需求。一次可提交多项决定，各项独立：一项被拒不影响其他项。同一回合的接纳合成一条至多 100 词的回执，只列新接纳的项。普通提问和交谈直接答复，不调用本工具；分不清主人要办什么时先问主人。',
+    {
+      items: { type: 'array', items: { type: 'object', required: ['quote', 'role', 'title'], additionalProperties: false, properties: {
+        quote: { type: 'string', description: '主人原话里的一句，逐字引用。' }, occurrence: { type: 'integer', minimum: 1, description: '同一句在原话里出现多次时，指明是第几处。' },
+        role: { type: 'string', description: '执行这项的专业 Worker：memo、tasks、calendar、reminders 等。' }, title: { type: 'string', description: '至多 200 字，只概括这项请求。' },
+      } } },
+      decisions: { type: 'array', items: { type: 'object', required: ['quote', 'line'], additionalProperties: false, properties: {
+        quote: { type: 'string', description: '清单里那一项的原话。' }, occurrence: { type: 'integer', minimum: 1 },
+        note: { type: 'string', description: '至多 30 词的路由事实或主人点名的约束。' }, line: { type: 'string', description: '给主人的一行接纳回执：一句话说明将为这件事做什么。' },
+      } } },
+    },
+    [],
+    (args, exec) => runtime.route(args, exec.agent!),
+  );
 
   register(
     'pa24_delegate',

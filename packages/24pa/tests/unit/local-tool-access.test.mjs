@@ -6,7 +6,7 @@ afterEach(() => vi.useRealTimers());
 function plugin({ role = 'local-robot', businessRole = role, extras = ['mcp__qwennote__*'], codingTools = null, states = {}, manager = true } = {}) {
   let mounted = [], created;
   const disposals = [], allowed = [], records = [], guards = [];
-  const runtime = { skillRuns: { codingTools: async () => codingTools }, businessToolPolicy: () => null, roleFor: () => businessRole, roleForToolMount: () => role, configFor: () => ({ extraLocalTools: extras }), providerAvailable: () => false, noteExtraToolResolution: r => records.push(r), workspaceRulesSection: () => '' };
+  const runtime = { skillRuns: { codingTools: async () => codingTools }, businessToolPolicy: () => null, roleFor: () => businessRole, roleForToolMount: () => role, configFor: () => ({ extraLocalTools: extras }), providerAvailable: () => false, noteExtraToolResolution: r => records.push(r), workspaceRulesSection: () => '', routerEntryTools: () => [] };
   const ctx = {
     get: () => runtime,
     effect: fn => { const cleanup = fn(); if (typeof cleanup === 'function') disposals.push(cleanup); },

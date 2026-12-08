@@ -84,66 +84,102 @@ describe('登记触发事件', () => {
 });
 
 // Acceptance 1 of #348: each item has a stable identity of its own, fixed by the trigger and the owner's words.
+/** Message E registered and its evaluation opened; the Lead's items for it, as first read. */
+async function openedEval(ownerMessage, policyVersion = 'policy-sample-1') {
+  await router.receive(messageE(ownerMessage));
+  const { eval: opened } = await router.openEvaluation({ triggerId: ownerMessage.trigger.id, leadSessionId: ownerMessage.entry.accessSessionId, policyVersion });
+  return { opened, items: evaluation(ownerMessage).items };
+}
+const openAgain = (ownerMessage, policyVersion = 'policy-sample-1') =>
+  router.openEvaluation({ triggerId: ownerMessage.trigger.id, leadSessionId: ownerMessage.entry.accessSessionId, policyVersion });
+const pinnedRows = () => rows('select decision_item_id, seq, role, title, owner_intent_ref, eval_id from pa24.routing_item order by seq');
+
 describe('首次评估与分派项', () => {
-  it('首次评估保存分派项清单：A、B 各有由事件和主人原话确定的稳定身份，指向原话的准确片段', async () => {
+  it('首次评估钉住分派项清单：A、B 各有由事件和主人原话确定的稳定身份，指向原话的准确片段', async () => {
     const { ownerMessage } = await loadSuperagentSamples();
-    await router.receive(messageE(ownerMessage));
-    const { repeated } = await router.evaluate(evaluation(ownerMessage));
+    const { opened, items } = await openedEval(ownerMessage);
+    const pinned = await router.pinItems({ evalId: opened.id, items });
     const [saved] = await rows('select * from pa24.routing_eval');
-    expect(repeated).toBe(false);
-    expect(saved).toMatchObject({ trigger_id: ownerMessage.trigger.id, lead_session_id: 'sample-access-session', policy_version: 'policy-sample-1' });
-    expect(saved.items.map(item => [item.role, item.title, item.ownerIntentRef, ownerMessage.text.slice(item.ownerIntentRef.start, item.ownerIntentRef.end)])).toEqual([
+    expect(opened).toMatchObject({ trigger_id: ownerMessage.trigger.id, seq: 1, status: 'active', lead_session_id: 'sample-access-session', policy_version: 'policy-sample-1' });
+    expect(saved).toMatchObject({ id: opened.id, trigger_id: ownerMessage.trigger.id, seq: 1, status: 'active', lead_session_id: 'sample-access-session', policy_version: 'policy-sample-1' });
+    expect(pinned.map(item => [item.role, item.title, item.ownerIntentRef, ownerMessage.text.slice(item.ownerIntentRef.start, item.ownerIntentRef.end)])).toEqual([
       ['calendar', '日程查询', { quote: '查一下明天下午的日程', start: 0, end: 10 }, '查一下明天下午的日程'],
       ['tasks', '待办清单', { quote: '列出我今天到期的待办', start: 12, end: 22 }, '列出我今天到期的待办'],
     ]);
-    expect(saved.items.map(item => item.id)).toHaveLength(2);
-    expect(new Set(saved.items.map(item => item.id)).size).toBe(2);
-    expect(saved.items.every(item => typeof item.id === 'string' && item.id.length > 0)).toBe(true);
+    expect(pinned.map(item => typeof item.id)).toEqual(['string', 'string']);
+    expect(new Set(pinned.map(item => item.id)).size).toBe(2);
+    expect(await pinnedRows()).toEqual(pinned.map((item, seq) => ({ decision_item_id: item.id, seq, role: item.role, title: item.title, owner_intent_ref: item.ownerIntentRef, eval_id: opened.id })));
   });
 
   it('重评时重排、改标题或重开库，都沿用首次评估的清单和分派项身份', async () => {
     const { ownerMessage } = await loadSuperagentSamples();
-    await router.receive(messageE(ownerMessage));
-    const first = await router.evaluate(evaluation(ownerMessage));
-    const reordered = evaluation(ownerMessage, [ownerMessage.intents[1], ownerMessage.intents[0]]);
-    reordered.items[1].title = '重评时改过的标题';
-    expect(await router.evaluate(reordered)).toMatchObject({ repeated: true, eval: first.eval });
+    const { opened, items } = await openedEval(ownerMessage);
+    const first = await router.pinItems({ evalId: opened.id, items });
+    await router.closeEvaluation(opened.id, 'expired');
+    const { eval: second } = await openAgain(ownerMessage);
+
+    const reordered = evaluation(ownerMessage, [ownerMessage.intents[1], ownerMessage.intents[0]]).items;
+    reordered[1].title = '重评时改过的标题';
+    expect(await router.pinItems({ evalId: second.id, items: reordered })).toEqual(first);
 
     await reopen();
-    expect(await router.evaluate(evaluation(ownerMessage))).toMatchObject({ repeated: true, eval: first.eval });
-    expect(await rows('select id from pa24.routing_eval')).toHaveLength(1);
+    expect(await router.pinItems({ evalId: second.id, items: evaluation(ownerMessage).items })).toEqual(first);
+    expect(await pinnedRows()).toEqual(first.map((item, seq) => ({ decision_item_id: item.id, seq, role: item.role, title: item.title, owner_intent_ref: item.ownerIntentRef, eval_id: opened.id })));
+    expect(await rows('select id, seq, status from pa24.routing_eval order by seq')).toEqual([
+      { id: opened.id, seq: 1, status: 'closed' }, { id: second.id, seq: 2, status: 'active' },
+    ]);
   });
 
   it('重评给出的是另一份清单时拒绝，首次评估的清单不被改写', async () => {
     const { ownerMessage } = await loadSuperagentSamples();
-    await router.receive(messageE(ownerMessage));
-    const first = await router.evaluate(evaluation(ownerMessage));
+    const { opened, items } = await openedEval(ownerMessage);
+    await router.pinItems({ evalId: opened.id, items });
+    await router.closeEvaluation(opened.id, 'expired');
+    const { eval: second } = await openAgain(ownerMessage);
+    const before = await pinnedRows();
     const { intents: [a, b] } = ownerMessage;
     const extra = { ...b, ownerIntentRef: { quote: '再列出我今天到期的待办', start: 11, end: 22 } };
-    await expect(router.evaluate(evaluation(ownerMessage, [a, b, extra]))).rejects.toThrow(/首次评估的分派项清单/);
-    expect((await rows('select items from pa24.routing_eval'))[0].items).toEqual(first.eval.items);
+    await expect(router.pinItems({ evalId: second.id, items: evaluation(ownerMessage, [a, b, extra]).items })).rejects.toThrow(/重评与首次评估的分派项清单不一致/);
+    expect(await pinnedRows()).toEqual(before);
   });
 
-  it('分派项引用的原话与事件原文不符时拒绝保存评估，账本里没有评估', async () => {
+  it('分派项引用的原话与事件原文不符时拒绝钉住清单，账本里没有分派项', async () => {
     const { ownerMessage } = await loadSuperagentSamples();
-    await router.receive(messageE(ownerMessage));
-    const wrong = evaluation(ownerMessage);
-    wrong.items[0].ownerIntentRef = { quote: '查一下明天下午的日程', start: 0, end: 9 };
-    await expect(router.evaluate(wrong)).rejects.toThrow(/原话/);
-    expect(await rows('select id from pa24.routing_eval')).toEqual([]);
+    const { opened, items } = await openedEval(ownerMessage);
+    items[0].ownerIntentRef = { quote: '查一下明天下午的日程', start: 0, end: 9 };
+    await expect(router.pinItems({ evalId: opened.id, items })).rejects.toThrow(/原话/);
+    expect(await rows('select decision_item_id from pa24.routing_item')).toEqual([]);
   });
 
   it('同一事件里两项指向同一段原话时拒绝：一项至多一份稳定身份', async () => {
     const { ownerMessage } = await loadSuperagentSamples();
-    await router.receive(messageE(ownerMessage));
+    const { opened, items } = await openedEval(ownerMessage);
     const [a, b] = ownerMessage.intents;
-    await expect(router.evaluate(evaluation(ownerMessage, [a, { ...b, ownerIntentRef: a.ownerIntentRef }]))).rejects.toThrow(/同一段原话|重复/);
-    expect(await rows('select id from pa24.routing_eval')).toEqual([]);
+    await expect(router.pinItems({ evalId: opened.id, items: evaluation(ownerMessage, [a, { ...b, ownerIntentRef: a.ownerIntentRef }]).items })).rejects.toThrow(/同一段原话/);
+    expect(await rows('select decision_item_id from pa24.routing_item')).toEqual([]);
+  });
+
+  it('评估已经结束：不能再往它提交分派项', async () => {
+    const { ownerMessage } = await loadSuperagentSamples();
+    const { opened, items } = await openedEval(ownerMessage);
+    await router.closeEvaluation(opened.id, 'answered');
+    await expect(router.pinItems({ evalId: opened.id, items })).rejects.toThrow(/已经结束/);
+    expect(await rows('select decision_item_id from pa24.routing_item')).toEqual([]);
   });
 
   it('事件尚未登记时不能评估', async () => {
     const { ownerMessage } = await loadSuperagentSamples();
-    await expect(router.evaluate(evaluation(ownerMessage))).rejects.toThrow(/尚未登记/);
+    await expect(openAgain(ownerMessage)).rejects.toThrow(/尚未登记/);
+  });
+
+  it('评估已结束：还没接纳的项不能再接纳，账本里没有记录', async () => {
+    const { ownerMessage } = await loadSuperagentSamples();
+    const { opened, items } = await openedEval(ownerMessage);
+    const pinned = await router.pinItems({ evalId: opened.id, items });
+    await router.closeEvaluation(opened.id, 'answered');
+    await expect(router.accept(roleAcceptance(ownerMessage, { A: pinned[0].id }, 'A'))).rejects.toThrow(/没有进行中的评估/);
+    expect(await rows('select id from pa24.routing_decision')).toEqual([]);
+    expect(await rows('select id from pa24.work_item')).toEqual([]);
   });
 });
 
@@ -235,12 +271,28 @@ describe('逐项接纳：专业 Worker', () => {
     expect(await rows('select id from pa24.work_item')).toEqual([]);
   });
 
+  it('经分派接纳的交办不被旧派发循环领走；运行准入的定向领取照常能领到，旧式交办仍由旧循环领', async () => {
+    const { ownerMessage } = await loadSuperagentSamples();
+    const ids = await dispatched(router, ownerMessage);
+    const a = await router.accept(roleAcceptance(ownerMessage, ids, 'A'));
+    const workItems = createRepos(db).workItems;
+    expect(await workItems.claimNext()).toBeNull();
+    expect((await workItems.get(a.workItemId)).status).toBe('queued');
+
+    await workItems.insert({ id: 'pa24-work-memo-legacy', title: '旧式交办', role: 'memo', instruction: '直接委派', origin: 'local', parent_session_id: 'local-session',
+      child_session_id: 'pa24-work-memo-legacy', delivery: 'local:local-session', status: 'queued' });
+    expect((await workItems.claimNext())?.id).toBe('pa24-work-memo-legacy');
+    expect((await workItems.claim(a.workItemId))?.id).toBe(a.workItemId);
+    expect((await workItems.get(a.workItemId)).status).toBe('running');
+  });
+
   it('事件没有固定的结果投递目标时拒绝接纳，不建单', async () => {
     const { ownerMessage } = await loadSuperagentSamples();
     const event = messageE(ownerMessage);
     await router.receive({ ...event, replyTarget: undefined });
-    const { eval: saved } = await router.evaluate(evaluation(ownerMessage));
-    await expect(router.accept(roleAcceptance(ownerMessage, { A: saved.items[0].id }, 'A'))).rejects.toThrow(/结果投递目标/);
+    const { opened, items } = await openedEval(ownerMessage);
+    const pinned = await router.pinItems({ evalId: opened.id, items });
+    await expect(router.accept(roleAcceptance(ownerMessage, { A: pinned[0].id }, 'A'))).rejects.toThrow(/结果投递目标/);
     expect(await rows('select id from pa24.work_item')).toEqual([]);
     expect(await rows('select id from pa24.routing_decision')).toEqual([]);
   });

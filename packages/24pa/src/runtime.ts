@@ -51,7 +51,11 @@ import { ModelBudgets } from './model-budgets.js';
 import { WorkerRuns } from './worker-runs.js';
 import { WorkItemLifecycle } from './work-item-lifecycle.js';
 import { WorkCompletionHistory, workExecutionContent } from './work-completion.js';
-import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, type TaskRow, type CalendarEventRow, type NewOutbox, type SkillRunRow } from './repo.js';
+import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, type TaskRow, type CalendarEventRow, type NewOutbox, type SkillRunRow, type TriggerEventRow } from './repo.js';
+import { RoutingEntry } from './routing-entry.js';
+import { RoutingTools, type DelegationArgs, type RouteDecisionInput, type RouteItemInput } from './routing-tools.js';
+import { ROUTER_ENTRY_SECTION } from './prompts.js';
+import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict } from './work-router.js';
 import { captureBusinessReads, IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
 import { template, ConfigError, validateConfig, QWENNOTE_TOOL_PREFIX, QWENNOTE_TOOL_WILDCARD, VOLC_TTS_VOICES, noteParentToken, type PaConfig } from './config.js';
@@ -165,6 +169,8 @@ export interface RuntimeOptions {
   reminderTickMs: number;
   noteVerifyTickMs: number;
   reviewReminderTickMs: number;
+  /** How long the Lead has, once its turn has taken an event, to decide what its items are (#349). */
+  evaluationTimeoutMs?: number;
   env?: Record<string, string | undefined>;
   weixinRequest?: WeixinRequestFn;
 }
@@ -194,6 +200,16 @@ export class PaRuntime {
   private builtInRoles: WorkerRoleDefinition[] = [];
   private readonly workerParents = new Set<string>();
   private readonly sessionGates = new Map<string, Promise<unknown>>();
+  /** The isolated message entry (#349), built for the ledger in use; see routingFor(). */
+  private routingInstance: { repos: Repos; entry: RoutingEntry } | null = null;
+  /** The two tools the Lead has for new work (#349), over the entry's acceptance interface. */
+  private readonly routingTools = new RoutingTools({
+    entry: () => this.routingFor(), config: () => this.config, roleDefinition: id => this.roles.get(id),
+    verdict: trigger => this.routingVerdict(trigger),
+    checkDelegation: (args, agent, role) => this.prepareDelegation(args, agent, role),
+    delegationAdmitted: (item, worker, noteId, session) => this.afterDelegation(item, worker, noteId, session),
+    now: () => new Date(),
+  });
   private readonly inboxLifecycle = new InboxLifecycle({
     repo: () => this.repos?.inbox ?? null,
     available: () => !this.closed && !this.workspaceChanging,
@@ -263,6 +279,7 @@ export class PaRuntime {
   private readonly outboxDelivery = new OutboxDelivery({
     repo: () => this.repos!.outbox,
     routes: () => this.repos!.messageRoutes,
+    receiptDelivered: async (key, messageId) => { await this.repos!.routingReceipts.deliver(key, messageId); },
     sanitizeError: error => this.sanitizeDiagnostic(String((error as Error)?.message ?? error)),
     sent: async (row, messageId) => {
       if (row.channel === 'local') return;
@@ -1432,6 +1449,7 @@ export class PaRuntime {
           content: { text: '服务重启前有一条消息正在处理但未完成；如仍需要请重新发送。' }
         });
       });
+      await RoutingEntry.recover(repos);
       connection = await this.prepareTransport(candidate.config, candidate.secrets);
       await this.outboxDelivery.pause();
       await this.workLifecycle.idle();
@@ -2315,6 +2333,8 @@ export class PaRuntime {
         await this.planResults.reconcile();
         await this.taskPlans.reconcile();
         await this.runHistory.pruneDiagnostics();
+        const routing = this.routingFor();
+        if (routing) await routing.sweep();
         await this.reconcileWeixinInputs();
       }
     }).catch(() => { /* Shutdown/transition refuses new leases; native evidence remains recoverable. */ }).finally(() => { this.pollingRuns = false; });
@@ -2480,6 +2500,67 @@ export class PaRuntime {
     return { ...meta, result: run.result, message: run.result ? '业务结果已保存；投递状态单独列出，不代表已读。' : '本次还没有可披露的结果正文。' };
   }
 
+  /** Whether this host runs the isolated message entry: owner messages go through the router (spec 2.26,
+   * first phase). Off is the product default; the formal entry is switched per workspace only after joint
+   * acceptance. The mark belongs to the isolated acceptance host, as PA24_TRANSPORT does. */
+  private get routerEntry(): boolean { return (this.env.PA24_ROUTER_ENTRY ?? '').trim() === '1'; }
+
+  /** The isolated message entry for the ledger in use, or null where it is off. It follows the ledger: a
+   * workspace switch brings another one. */
+  private routingFor(): RoutingEntry | null {
+    if (!this.routerEntry || !this.repos || !this.db) return null;
+    if (this.routingInstance?.repos !== this.repos) {
+      const db = this.db, repos = this.repos;
+      this.routingInstance = { repos, entry: new RoutingEntry({
+        db, repos, router: new WorkRouter({ db, repos, verify: trigger => this.routingVerdict(trigger), evaluationTimeoutMs: this.options.evaluationTimeoutMs ?? DEFAULT_EVALUATION_TIMEOUT_MS }),
+        leadSessionId: () => this.accessSessionId!, policyVersion: () => this.skillPermissionHash(),
+        submit: row => this.submitOwnerMessage(row), notify: (key, text, trigger) => this.notifyEntry(key, text, trigger),
+      }) };
+    }
+    return this.routingInstance.entry;
+  }
+
+  /** Whether the entry still admits work from one event: the owner it came from is still the bound owner, it
+   * arrived at the entry in use, and the policy it is judged under is the one now in force. */
+  private routingVerdict(trigger: TriggerEventRow): Promise<AdmissionVerdict> {
+    const config = this.config, policyVersion = this.skillPermissionHash();
+    const refused = (reason: string): AdmissionVerdict => ({ admitted: false, reason, policyVersion });
+    if (!config || !this.repos) return Promise.resolve(refused('工作区尚未就绪'));
+    if (trigger.session_id !== this.accessSessionId) return Promise.resolve(refused('发起入口已更换'));
+    const owner = trigger.source_identity.slice(trigger.source_identity.lastIndexOf('/') + 1);
+    if (trigger.source === 'feishu') return Promise.resolve(owner === config.ownerOpenId ? { admitted: true, policyVersion } : refused('来源身份已不是当前绑定的主人'));
+    // WeChat: the binding generation the event arrived under must still be the one in force.
+    const remote = this.weixin.remote(trigger.session_id);
+    if (!remote || remote.workspace_id !== this.backupWorkspaceId || !remote.enabled || remote.state !== 'active' || remote.generation !== trigger.binding_generation) {
+      return Promise.resolve(refused('微信绑定已更换或停止，原事件不再接纳'));
+    }
+    try { return this.weixin.assertActive(trigger.session_id).then(() => ({ admitted: true, policyVersion }), (error: Error) => refused(error.message)); }
+    catch (error) { return Promise.resolve(refused((error as Error).message)); }
+  }
+
+  /** Hands an owner message to the Lead: the durable admission every inbound owner message gets. */
+  private async submitOwnerMessage(row: InboxRow): Promise<void> {
+    const event = row.payload as InboundEvent;
+    const content: ContentBlock[] = [{ type: 'text', text: `${String(event.text ?? '').trim()}\n\n[接入信息：当前时间 ${nowIso()}，用户时区 ${this.config!.timeZone}。]` }];
+    await this.submitToSession(this.accessSessionId!, `feishu:${event.eventId}`, content, this.config!.timeZone, row.event_id);
+  }
+
+  /** Tells the owner, where they sent the event from, something the event left for them. */
+  private async notifyEntry(dedupKey: string, text: string, trigger: TriggerEventRow): Promise<void> {
+    const target = String(trigger.reply_target ?? '');
+    if (trigger.source === 'feishu' && target.startsWith('feishu:')) {
+      await this.repos!.outbox.enqueue({ dedupKey, channel: 'feishu', target: target.slice('feishu:'.length), kind: 'text', content: { text } });
+      return;
+    }
+    await this.notifyOwner(dedupKey, text);
+  }
+
+  /** The tools the isolated message entry adds to a role's list: none while the entry is off. */
+  routerEntryTools(role: string | null): string[] { return this.routerEntry && role === 'feishu-access' ? ['pa24_route'] : []; }
+
+  /** The Lead's instructions for the isolated entry; empty where the entry is off, and an empty section is dropped at render. */
+  routerEntrySection(): string { return this.routerEntry ? ROUTER_ENTRY_SECTION.text : ''; }
+
   private async processInbox(row: InboxRow): Promise<void> {
     return this.executions.run(async () => {
       if (!this.config || !this.repos) return;
@@ -2565,6 +2646,19 @@ export class PaRuntime {
       }
       // Regular delegation: durable admission into the fixed access session.
       await this.establishSessions();
+      const routing = this.routingFor();
+      if (routing) {
+        // The isolated entry: one event, evaluated in its turn; the message waits here while another
+        // evaluation of the conversation is in progress.
+        const config = this.config, owner = config.ownerOpenId || event.senderOpenId;
+        const app = event.appId || this.secretEnv()[config.appIdEnv] || '';
+        await this.gate(this.accessSessionId!, () => routing.receive({
+          row,
+          source: { kind: 'feishu', app, tenant: event.tenantKey ?? '', owner, originEventId: event.eventId },
+          text: input, replyTarget: `feishu:${owner}`,
+        }));
+        return;
+      }
       const requestId = `feishu:${event.eventId}`;
       const content: ContentBlock[] = [
         {
@@ -2647,6 +2741,16 @@ export class PaRuntime {
         await this.repos.notes.recordReadEvidence({ sessionId: session.id, callId: String(callId), toolName: String(call.data.name), configuration: this.minutesConfiguration(), state: readable ? 'succeeded' : 'failed' });
       }).catch(error => { if (!this.closed) console.warn(`[pa24] 听记读取证据保存失败：${(error as Error).message}`); });
     }
+    if (!this.closed && event.type === 'user/message' && session.id === this.accessSessionId && this.routingFor()) {
+      const rpcId = event.data.source?.rpcId, binding = this.workspaceBinding;
+      if (typeof rpcId === 'string' && rpcId.startsWith('feishu:')) {
+        const inboxEventId = rpcId.slice('feishu:'.length);
+        void this.executions.afterTransition(async () => {
+          if (binding !== this.workspaceBinding) return;
+          await this.routingFor()?.delivered(inboxEventId);
+        }).catch(error => { if (!this.closed) console.warn(`[pa24] 评估送达时间待核对：${(error as Error).message}`); });
+      }
+    }
     if (this.closed || event.type !== 'turn/end') return;
     const binding = this.workspaceBinding;
     void this.executions.afterTransition(async () => {
@@ -2674,13 +2778,24 @@ export class PaRuntime {
       const reply = failure
         ? `本轮未完成：${failure.code === 'MISSING_CREDENTIAL' ? 'dsh 尚未配置模型，请先在模型设置中配置。' : failure.message ?? '模型执行失败'}`
         : output || '（本轮没有产生回复）';
-      await this.inboxLifecycle.complete(session.id, consumed.requestIds, async inboxId => {
-        const row = await this.repos!.inbox.get(inboxId);
-        await this.repos!.outbox.enqueue({
-          dedupKey: `reply:${inboxId}:${turn}`, channel: 'feishu',
-          target: row!.payload.senderOpenId, kind: 'text', content: { text: reply }
-        });
-      }, failure ? String(failure.message ?? '模型执行失败') : undefined);
+      // The isolated entry ends the evaluations this turn consumed and hands the next waiting event to the
+      // Lead. Where the turn accepted work, the owner gets its acceptance receipt instead of its output.
+      const routing = this.routingFor();
+      const inboxIds = [...consumed.requestIds].filter(id => id.startsWith('feishu:')).map(id => id.slice('feishu:'.length));
+      const settle = async (replies: Record<string, string | null>) => {
+        await this.inboxLifecycle.complete(session.id, consumed.requestIds, async inboxId => {
+          // No entry: the turn's own reply. Null: a late turn's output, which is not sent.
+          const text = replies[inboxId] === undefined ? reply : replies[inboxId];
+          if (text == null) return;
+          const row = await this.repos!.inbox.get(inboxId);
+          await this.repos!.outbox.enqueue({
+            dedupKey: `reply:${inboxId}:${turn}`, channel: 'feishu',
+            target: row!.payload.senderOpenId, kind: 'text', content: { text }
+          });
+        }, failure ? String(failure.message ?? '模型执行失败') : undefined);
+      };
+      if (!routing) { await settle({}); return; }
+      await this.gate(session.id, () => routing.turnEnd(turn, inboxIds, reply, { failed: !!failure, settle }));
       return;
     }
 
@@ -2722,56 +2837,79 @@ export class PaRuntime {
     return { ...input, authority: this.planConversationAuthority() };
   }
 
-  async delegate(args: { worker: string; title: string; instruction: string; noteId?: string; skill?: string; completionCriteria?: string; acceptanceRequired?: boolean; parentWorkId?: string }, agent: DshAgent, panelInput?: WorkOwnerInput): Promise<unknown> {
+  /** What a delegation checks before any work item exists, in the order the compatibility tool always ran
+   * these checks. The direct path and the isolated entry's routed path (#349) both start here. */
+  private async prepareDelegation(args: DelegationArgs, agent: DshAgent, role: RuntimeRole, panelInput?: WorkOwnerInput): Promise<{
+    config: PaConfig; workspace: PaRuntime['workspace']; roleDef: WorkerRoleDefinition; skillDefinition: ResolvedTaskSkill | null;
+    title: string; instruction: string; ownerInput: WorkOwnerInput | null; note: NoteRow | null;
+  }> {
+    const config = this.config!;
+    const workspace = this.workspace;
+    const roleDef = this.roles.get(String(args.worker));
+    if (!roleDef) {
+      throw new Error(`未注册的 Worker 类型：${args.worker}。已注册：${this.roles.list().map(r => r.id).join(', ')}。`);
+    }
+    if (!roleDef.available) throw new Error(`「${roleDef.name}」已注册但业务能力尚未交付（${roleDef.brief}）`);
+    if (!config.enabledWorkers.includes(String(args.worker))) throw new Error('此 Worker 未在配置中启用（enabledWorkers）。');
+    let skillDefinition: ResolvedTaskSkill | null = null;
+    if (String(args.worker) === 'skill') {
+      // F44：通用 skill 执行 Worker 的双门——enabledWorkers 启用角色（上方既有
+      // 校验）＋ per-skill 放行面；未放行在建事项前拒绝，不留半途事项。
+      const skillName = String((args as { skill?: unknown }).skill ?? '');
+      if (!skillName) throw new Error('委派任务 skill 需要携带 skill 名（worker=skill, skill=<name>）。');
+      if (!config.extraBusinessSkills.includes(skillName)) throw new Error(`任务 skill ${skillName} 未在 extraBusinessSkills 放行面内；请先在工作区配置放行。`);
+      skillDefinition = await this.skillCatalog.resolveForAgentRun(skillName, ['pa24_work', 'pa24_memory']);
+    }
+    if (args.parentWorkId && !await this.repos!.workItems.get(args.parentWorkId)) throw new Error('关联的原交办不存在。');
+    const title = text(args.title, 200);
+    const instruction = text(args.instruction);
+    const ownerInput = role === 'weixin-access' || ['calendar', 'reminders'].includes(args.worker)
+      ? panelInput ? { ...panelInput, authority: this.planConversationAuthority() } : await this.captureOwnerInput(agent) : null;
+    let note: NoteRow | null = null;
+    if (String(args.worker) === 'handwriting') {
+      if (!args.noteId || !String(args.noteId).trim()) throw new Error('手写整理需要携带 noteId（先由飞书拍照收集原稿，编号形如 N-1）。');
+      note = await this.repos!.notes.getNote(String(args.noteId).trim());
+      if (!note) throw new Error(`笔记 ${args.noteId} 不存在；请先用飞书拍照发送手写页。`);
+      if (note.work_item_id) {
+        const existing = await this.repos!.workItems.get(note.work_item_id);
+        if (existing && UNSETTLED_WORK_STATUSES.some(status => status === existing.status)) {
+          throw new Error(`这页笔记已有进行中的事项（${note.work_item_id}）；请查看或继续原事项，不要重复委派。`);
+        }
+      }
+      const saved = (await this.repos!.notes.pagesOf(note.id)).filter(p => p.status === 'saved');
+      if (saved.length === 0) throw new Error(`笔记 ${note.id} 没有已保存的原稿页；请重新拍照收集。`);
+      if (saved.length > RECOGNITION_PAGE_LIMIT) {
+        throw new Error(`笔记 ${note.id} 有 ${saved.length} 页，超过单次识别预算（${RECOGNITION_PAGE_LIMIT} 页）；请把批次拆成多份笔记分别整理（已完成页与原稿都会保留）。`);
+      }
+      // Recognition needs a real vision route; the host default model cannot be
+      // assumed to accept images (capability gap must fail loudly, P29).
+      if (!config.workerModels.handwriting) throw new Error('手写识别需要单独配置视觉模型路由（AGENTS.md workerModels.handwriting：provider/model）；主助理模型与识别模型分开配置。');
+      this.assertFeishuLive('手写整理');
+    }
+    if (role === 'weixin-access' && !ownerInput) throw new Error('缺少当前微信主人实际消费的原文，不能委派。');
+    return { config, workspace, roleDef, skillDefinition, title, instruction, ownerInput, note };
+  }
+
+  /** What follows a work item's creation for a delegation: the two roles that keep a plan source, and the
+   * note a handwriting item was asked about. */
+  private async afterDelegation(item: WorkItemRow, worker: string, noteId: string | null, session: DshSession): Promise<void> {
+    if (worker === 'digest') await this.digest.admit(item, session);
+    if (worker === 'calendar') await this.digest.admit(item, session, true);
+    if (noteId) await this.repos!.notes.updateNote(noteId, { work_item_id: item.id });
+  }
+
+  async delegate(args: DelegationArgs, agent: DshAgent, panelInput?: WorkOwnerInput): Promise<unknown> {
     return this.executions.run(async () => {
       await this.assertCall(agent);
       const role = this.roleFor(agent);
       if (!['feishu-access', 'weixin-access', 'local-robot'].includes(role ?? '')) throw new Error('只有24私助会话可以委派 Worker。');
       if (role === 'weixin-access' && ['handwriting', 'digest', 'minutes'].includes(args.worker)) throw new Error('微信首版仅支持文字业务交办，媒体和资料审核请到原入口办理。');
-      const config = this.config!;
-      const workspace = this.workspace;
-      const roleDef = this.roles.get(String(args.worker));
-      if (!roleDef) {
-        throw new Error(`未注册的 Worker 类型：${args.worker}。已注册：${this.roles.list().map(r => r.id).join(', ')}。`);
-      }
-      if (!roleDef.available) throw new Error(`「${roleDef.name}」已注册但业务能力尚未交付（${roleDef.brief}）`);
-      if (!config.enabledWorkers.includes(String(args.worker))) throw new Error('此 Worker 未在配置中启用（enabledWorkers）。');
-      let skillDefinition: ResolvedTaskSkill | null = null;
-      if (String(args.worker) === 'skill') {
-        // F44：通用 skill 执行 Worker 的双门——enabledWorkers 启用角色（上方既有
-        // 校验）＋ per-skill 放行面；未放行在建事项前拒绝，不留半途事项。
-        const skillName = String((args as { skill?: unknown }).skill ?? '');
-        if (!skillName) throw new Error('委派任务 skill 需要携带 skill 名（worker=skill, skill=<name>）。');
-        if (!config.extraBusinessSkills.includes(skillName)) throw new Error(`任务 skill ${skillName} 未在 extraBusinessSkills 放行面内；请先在工作区配置放行。`);
-        skillDefinition = await this.skillCatalog.resolveForAgentRun(skillName, ['pa24_work', 'pa24_memory']);
-      }
-      if (args.parentWorkId && !await this.repos!.workItems.get(args.parentWorkId)) throw new Error('关联的原交办不存在。');
-      const title = text(args.title, 200);
-      const instruction = text(args.instruction);
-      const ownerInput = role === 'weixin-access' || ['calendar', 'reminders'].includes(args.worker)
-        ? panelInput ? { ...panelInput, authority: this.planConversationAuthority() } : await this.captureOwnerInput(agent) : null;
-      let note: NoteRow | null = null;
-      if (String(args.worker) === 'handwriting') {
-        if (!args.noteId || !String(args.noteId).trim()) throw new Error('手写整理需要携带 noteId（先由飞书拍照收集原稿，编号形如 N-1）。');
-        note = await this.repos!.notes.getNote(String(args.noteId).trim());
-        if (!note) throw new Error(`笔记 ${args.noteId} 不存在；请先用飞书拍照发送手写页。`);
-        if (note.work_item_id) {
-          const existing = await this.repos!.workItems.get(note.work_item_id);
-          if (existing && UNSETTLED_WORK_STATUSES.some(status => status === existing.status)) {
-            throw new Error(`这页笔记已有进行中的事项（${note.work_item_id}）；请查看或继续原事项，不要重复委派。`);
-          }
-        }
-        const saved = (await this.repos!.notes.pagesOf(note.id)).filter(p => p.status === 'saved');
-        if (saved.length === 0) throw new Error(`笔记 ${note.id} 没有已保存的原稿页；请重新拍照收集。`);
-        if (saved.length > RECOGNITION_PAGE_LIMIT) {
-          throw new Error(`笔记 ${note.id} 有 ${saved.length} 页，超过单次识别预算（${RECOGNITION_PAGE_LIMIT} 页）；请把批次拆成多份笔记分别整理（已完成页与原稿都会保留）。`);
-        }
-        // Recognition needs a real vision route; the host default model cannot be
-        // assumed to accept images (capability gap must fail loudly, P29).
-        if (!config.workerModels.handwriting) throw new Error('手写识别需要单独配置视觉模型路由（AGENTS.md workerModels.handwriting：provider/model）；主助理模型与识别模型分开配置。');
-        this.assertFeishuLive('手写整理');
-      }
-      if (role === 'weixin-access' && !ownerInput) throw new Error('缺少当前微信主人实际消费的原文，不能委派。');
+      // The isolated message entry (#349): in a turn that consumed a routed owner message the delegation is
+      // the acceptance of one of that message's items, through the same interface pa24_route uses.
+      const routed = !panelInput && role === 'feishu-access' && this.routingFor() ? await this.routingTools.routedTurn(agent) : null;
+      if (routed) return this.routingTools.delegateCompat(args, agent, role, routed);
+      const prepared = await this.prepareDelegation(args, agent, role, panelInput);
+      const { config, workspace, roleDef, skillDefinition, title, instruction, ownerInput, note } = prepared;
       const origin = role === 'weixin-access' ? 'weixin' as const : agent.id === this.accessSessionId ? 'feishu' as const : 'local' as const;
       const id = `pa24-work-${args.worker}-${randomUUID()}`;
       const fresh = await this.workLifecycle.admit(async () => {
@@ -2801,9 +2939,7 @@ export class PaRuntime {
           status: 'accepted',
         });
         try {
-          if (String(args.worker) === 'digest') await this.digest.admit(item, agent.session);
-          if (String(args.worker) === 'calendar') await this.digest.admit(item, agent.session, true);
-          if (note) await this.repos!.notes.updateNote(note.id, { work_item_id: id });
+          await this.afterDelegation(item, String(args.worker), note?.id ?? null, agent.session);
           return (await this.repos!.workItems.update(id, { status: 'queued', progress: '排队等待 Worker' }))!;
         } catch (error) {
           await this.repos!.workItems.update(item.id, { status: 'failed', progress: `事项准入未完成：${(error as Error).message}` });
@@ -2811,6 +2947,18 @@ export class PaRuntime {
         }
       });
       return { workId: id, worker: args.worker, status: fresh?.status, message: '事项已接纳；接纳不代表完成。' };
+    });
+  }
+
+  /** `pa24_route` (#349): decides the items of the owner message the calling turn consumed, one by one. */
+  async route(args: { items?: RouteItemInput[]; decisions?: RouteDecisionInput[] }, agent: DshAgent): Promise<unknown> {
+    return this.executions.run(async () => {
+      await this.assertCall(agent);
+      if (!this.routingFor()) throw new Error('本宿主未启用隔离消息入口，pa24_route 不可用；交办请用 pa24_delegate。');
+      if (this.roleFor(agent) !== 'feishu-access') throw new Error('pa24_route 只在隔离消息入口的会话里可用。');
+      const turn = await this.routingTools.routedTurn(agent);
+      if (!turn) throw new Error('这一回合没有取用经隔离入口送来的主人消息，pa24_route 无从分派。');
+      return this.routingTools.route(args, turn);
     });
   }
 

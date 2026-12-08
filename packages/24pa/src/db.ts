@@ -988,26 +988,79 @@ export const MIGRATIONS: readonly { version: number; statements: readonly string
         origin_event_id text not null,
         binding_generation text,
         session_id text not null,
+        route_key text not null,
         text text,
         reply_target jsonb,
         occurred_at timestamptz not null,
         received_at timestamptz not null default now()
       )`,
-      // The first evaluation of one event fixes its item list; later evaluations work from that list.
+      // Events are looked up by the entry conversation they belong to, oldest first.
+      `create index if not exists trigger_event_route_idx on pa24.trigger_event (route_key, received_at)`,
+      // The evaluations of one event, one after another. A closed evaluation keeps the policy version it
+      // ran under; a re-evaluation under another policy is another row with its own id. Its time limit
+      // starts when the Lead's turn takes the event (delivered_at), never while it waits in the queue.
       `create table if not exists pa24.routing_eval (
         id text primary key,
-        trigger_id text not null unique,
+        trigger_id text not null,
+        seq int not null,
+        route_key text not null,
         lead_session_id text not null,
         policy_version text not null,
-        items jsonb not null,
+        status text not null default 'active',
+        reason text,
+        delivered_at timestamptz,
+        due_at timestamptz,
         created_at timestamptz not null default now(),
-        updated_at timestamptz not null default now()
+        updated_at timestamptz not null default now(),
+        closed_at timestamptz,
+        unique (trigger_id, seq)
       )`,
-      // A decision is never rewritten; a later check, re-evaluation or new decision adds a row.
+      // One entry conversation evaluates one batch at a time.
+      `create unique index if not exists routing_eval_active_idx on pa24.routing_eval (route_key) where status = 'active'`,
+      // What an event was first read as. It is pinned once; every later evaluation of the event works from it.
+      `create table if not exists pa24.routing_item (
+        trigger_id text not null,
+        decision_item_id text primary key,
+        seq int not null,
+        role text not null,
+        title text not null,
+        owner_intent_ref jsonb not null,
+        eval_id text not null,
+        created_at timestamptz not null default now()
+      )`,
+      // What one Lead turn had accepted when it ended: the owner's acceptance receipt. Sent once, to the
+      // identity fixed when the event arrived; the channel's message id is kept once it is sent.
+      `create table if not exists pa24.routing_receipt (
+        id text primary key,
+        inbox_event_id text not null,
+        trigger_id text not null,
+        eval_id text not null,
+        turn int not null,
+        lead_session_id text not null,
+        channel text not null,
+        delivery_identity text not null,
+        binding_generation text,
+        text text,
+        outbox_key text not null unique,
+        message_id text,
+        created_at timestamptz not null default now()
+      )`,
+      // A merged receipt names every work item the turn accepted, so a reply to it can be told apart item by
+      // item. A work item is accepted once, so it is in one receipt.
+      `create table if not exists pa24.routing_receipt_member (
+        receipt_id text not null,
+        work_item_id text not null unique,
+        decision_item_id text not null,
+        line text,
+        seq int not null,
+        primary key (receipt_id, work_item_id)
+      )`,
+      // A decision is never rewritten; a later check, re-evaluation or new decision adds a row. It is about
+      // one item, or about the whole evaluation when no valid decision could be formed (unavailable).
       `create table if not exists pa24.routing_decision (
         id text primary key,
         trigger_id text not null,
-        decision_item_id text not null,
+        decision_item_id text,
         eval_id text,
         policy_version text not null,
         kind text not null,
@@ -1015,7 +1068,8 @@ export const MIGRATIONS: readonly { version: number; statements: readonly string
         work_item_id text,
         mandate_id text,
         route_note text,
-        created_at timestamptz not null default now()
+        created_at timestamptz not null default now(),
+        check ((decision_item_id is null) = (kind = 'unavailable'))
       )`,
       // One item of one trigger is accepted, and so given one work item, at most once.
       `create unique index if not exists routing_decision_accept_idx on pa24.routing_decision (trigger_id, decision_item_id) where kind = 'accept'`,

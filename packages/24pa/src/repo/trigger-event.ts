@@ -17,6 +17,8 @@ export interface TriggerEventRow {
   binding_generation: string | null;
   /** The entry session that received the event. */
   session_id: string;
+  /** The entry conversation this event belongs to; its evaluations run one batch at a time. */
+  route_key: string;
   text: string | null;
   /** Where results of work from this event go back to, fixed by the source adapter. */
   reply_target: unknown;
@@ -36,6 +38,13 @@ export interface TriggerRegistration {
 export const triggerIdentity = (source: TriggerSource): string =>
   source.kind === 'feishu' ? `${source.app}/${source.tenant}/${source.owner}` : `${source.account}/${source.owner}`;
 
+/** Feishu has no binding generation; WeChat's is part of the conversation's identity. */
+export function triggerRouteKey(workspaceId: string, source: TriggerSource): string {
+  return source.kind === 'feishu'
+    ? `feishu:${workspaceId}:${source.app}/${source.tenant}/${source.owner}`
+    : `weixin:${workspaceId}:${source.generation}:${source.account}/${source.owner}`;
+}
+
 export function triggerEventId(workspaceId: string, source: TriggerSource): string {
   return source.kind === 'feishu'
     ? `feishu:${workspaceId}:${source.app}:${source.tenant}:${source.originEventId}`
@@ -47,6 +56,24 @@ export class TriggerEventRepo {
   async get(id: string, tx: PaQueryer = this.db): Promise<TriggerEventRow | null> {
     return (await tx.query<TriggerEventRow>('select * from pa24.trigger_event where id = $1', [id])).rows[0] ?? null;
   }
+  /** The entry conversations a Lead session has events from. */
+  async routeKeys(sessionId: string, tx: PaQueryer = this.db): Promise<string[]> {
+    return (await tx.query<{ route_key: string }>('select distinct route_key from pa24.trigger_event where session_id = $1', [sessionId])).rows.map(row => row.route_key);
+  }
+  /** The event a source message was registered as, by the source's own id of that message. */
+  async byOrigin(source: TriggerSource['kind'], originEventId: string, tx: PaQueryer = this.db): Promise<TriggerEventRow | null> {
+    return (await tx.query<TriggerEventRow>('select * from pa24.trigger_event where source = $1 and origin_event_id = $2', [source, originEventId])).rows[0] ?? null;
+  }
+  /** Events of one entry conversation waiting to be handed to the Lead, oldest first: never evaluated, or
+   * sent back by an evaluation that ended without a decision. An evaluation in progress, or one that left
+   * the event waiting for the owner, keeps the event out of this list. */
+  async waiting(routeKey: string, tx: PaQueryer = this.db): Promise<string[]> {
+    return (await tx.query<{ id: string }>(`select t.id from pa24.trigger_event t
+      where t.route_key = $1
+        and not exists (select 1 from pa24.routing_eval e where e.trigger_id = t.id and e.status = 'active')
+        and coalesce((select e.reason from pa24.routing_eval e where e.trigger_id = t.id order by e.seq desc limit 1), '') in ('', 'expired', 'policy_changed')
+      order by t.received_at, t.id`, [routeKey])).rows.map(row => row.id);
+  }
   /** Registers the event once under the ledger's own workspace identity. The same event under another
    * identity is refused: it is not the caller's event and its result is not theirs to read. */
   async register(input: TriggerRegistration, tx: PaQueryer): Promise<{ trigger: TriggerEventRow; repeated: boolean }> {
@@ -55,10 +82,10 @@ export class TriggerEventRepo {
     const identity = triggerIdentity(input.source), generation = input.source.kind === 'weixin' ? input.source.generation : null;
     const id = triggerEventId(owner.workspace_id, input.source);
     const inserted = await tx.query<TriggerEventRow>(`insert into pa24.trigger_event
-      (id, kind, source, workspace_id, source_identity, origin_event_id, binding_generation, session_id, text, reply_target, occurred_at)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) on conflict (id) do nothing returning *`,
+      (id, kind, source, workspace_id, source_identity, origin_event_id, binding_generation, session_id, route_key, text, reply_target, occurred_at)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) on conflict (id) do nothing returning *`,
     [id, input.kind ?? 'message.received', input.source.kind, owner.workspace_id, identity, input.source.originEventId, generation,
-      input.sessionId, input.text ?? null, input.replyTarget === undefined ? null : JSON.stringify(input.replyTarget), input.occurredAt ?? new Date()]);
+      input.sessionId, triggerRouteKey(owner.workspace_id, input.source), input.text ?? null, input.replyTarget === undefined ? null : JSON.stringify(input.replyTarget), input.occurredAt ?? new Date()]);
     if (inserted.rows[0]) return { trigger: inserted.rows[0], repeated: false };
     const prior = (await tx.query<TriggerEventRow>('select * from pa24.trigger_event where id = $1', [id])).rows[0]!;
     if (prior.source_identity !== identity || prior.binding_generation !== generation) {

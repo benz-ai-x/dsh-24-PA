@@ -12,7 +12,7 @@ import { WORK_METHOD_PRINCIPLES } from './work-methods.js';
 import type { WorkerModelRoute } from './config.js';
 
 /** Semantic version of the whole prompt set; bump on any copy change. */
-export const PROMPTS_VERSION = '1.16.0';
+export const PROMPTS_VERSION = '1.17.0';
 
 // ---- Lead system sections (A1) -----------------------------------------------
 // The former single flat list is split into ordered sections so the global
@@ -98,6 +98,22 @@ export const LEAD_SECTIONS: readonly LeadSection[] = [
     ].join('\n'),
   },
 ];
+
+// ---- The isolated message entry (#349, spec 2.26 first phase) ------------------
+// Not one of LEAD_SECTIONS: only the host that runs the isolated entry renders it, where pa24_route is
+// mounted. Every other entry keeps the coordination section above as it is.
+export const ROUTER_ENTRY_SECTION: LeadSection = {
+  name: '24pa-router-entry',
+  order: 901.5,
+  version: 1,
+  text: [
+    '## 24私助：分派主人消息（pa24_route）',
+    '这个入口的主人消息逐条评估。先分清是提问、交谈，还是要办的事：提问、交谈和无需办理的消息直接答复，不建交办，也不调用分派工具。',
+    '要办的事用 pa24_route。先在 items 里按主人原话提交分派项清单：每项逐字引用主人的一句话（quote；同一句在原话里出现多次时用 occurrence 指明第几处），写明执行角色，标题只概括这项请求。清单只在第一次提交时固定，之后不改。再用 decisions 逐项决定：quote 选中清单里的项，line 是给主人的一行接纳回执，note 至多 30 词，只写路由事实或主人点名的约束——不扩写范围，不添加验收标准或实施计划。一次可以提交多项决定，各项独立，一项被拒不影响其他项。',
+    '一条消息里有几件事而分不清主人要办哪件时先问主人，不替主人选项。标题、列表次序和你的注记都不是主人的分派依据。pa24_delegate 在这里只接下唯一还没决定的那一项；有多项未决定时它返回待选项，改用 pa24_route 按主人原话明确选择。',
+    '同一回合接纳的项合成一条至多 100 词的接纳回执发给主人，只列这一回合新接纳的交办；重复提交不增发。接纳不等于完成，结果由各执行者分别回报。只有工具回执里的 workId 才是交办编号。',
+  ].join('\n'),
+};
 
 // ---- Worker personas (A2；F42 起正文迁 skills.ts 的 WORKER_PERSONA_SKILLS，此处仅存结构） ----
 // Four-part template: 职责 / 完成标准（Done Criteria）/ 边界（Non-Goals）/ 输出要求.

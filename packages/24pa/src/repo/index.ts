@@ -32,8 +32,9 @@ import { SourceProjectionRepo } from './source-projection.js';
 import { DataChannel, ProjectRepo, ProjectRow, TaskRepo, TaskRow } from './task.js';
 import { ActionOperationRepo, ActionOperationRow, OperationStatus, WorkItemRepo, WorkItemRow, WorkItemStatus } from './work.js';
 import { TriggerEventRepo } from './trigger-event.js';
-import { RoutingEvalRepo } from './routing-eval.js';
+import { RoutingEvalRepo, RoutingItemRepo } from './routing-eval.js';
 import { RoutingDecisionRepo } from './routing-decision.js';
+import { RoutingReceiptRepo } from './routing-receipt.js';
 import { WorkMandateRepo } from './work-mandate.js';
 import { TriggerDispositionRepo } from './trigger-disposition.js';
 import { WorkInputRepo } from './work-input.js';
@@ -79,7 +80,9 @@ export interface Repos {
   sourceProjection: SourceProjectionRepo;
   triggerEvents: TriggerEventRepo;
   routingEvals: RoutingEvalRepo;
+  routingItems: RoutingItemRepo;
   routingDecisions: RoutingDecisionRepo;
+  routingReceipts: RoutingReceiptRepo;
   workMandates: WorkMandateRepo;
   triggerDispositions: TriggerDispositionRepo;
   workInputs: WorkInputRepo;
@@ -127,7 +130,9 @@ export function createRepos(db: PaDb): Repos {
     sourceProjection: new SourceProjectionRepo(db),
     triggerEvents: new TriggerEventRepo(db),
     routingEvals: new RoutingEvalRepo(db),
+    routingItems: new RoutingItemRepo(db),
     routingDecisions: new RoutingDecisionRepo(db),
+    routingReceipts: new RoutingReceiptRepo(db),
     workMandates: new WorkMandateRepo(db),
     triggerDispositions: new TriggerDispositionRepo(db),
     workInputs: new WorkInputRepo(db),
@@ -156,6 +161,7 @@ export * from './source-projection.js';
 export * from './trigger-event.js';
 export * from './routing-eval.js';
 export * from './routing-decision.js';
+export * from './routing-receipt.js';
 export * from './work-mandate.js';
 export * from './trigger-disposition.js';
 export * from './work-input.js';

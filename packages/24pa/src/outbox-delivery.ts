@@ -31,6 +31,8 @@ export class OutboxDelivery {
   constructor(private readonly deps: {
     repo(): OutboxRepo;
     routes(): MessageRouteRepo;
+    /** Keeps the channel's message id on the acceptance receipt a reply carries (#349). */
+    receiptDelivered?(key: string, messageId: string): Promise<void>;
     adapters: Partial<Record<OutboxRow['channel'], DeliveryAdapter>>;
     sent(row: OutboxRow, messageId: string | undefined): void | Promise<void>;
     sanitizeError?(error: unknown): string;
@@ -120,6 +122,10 @@ export class OutboxDelivery {
     if (!id) return;
     if (prefix === 'workitem') await this.deps.routes().record(messageId, { kind: 'workitem', workItemId: id });
     else if (prefix === 'noteack' || prefix === 'notereview') await this.deps.routes().record(messageId, { kind: 'note', noteId: id });
-    else if (prefix === 'reply') await this.deps.routes().record(messageId, { kind: 'reply', inboxEventId: id });
+    else if (prefix === 'reply') {
+      await this.deps.routes().record(messageId, { kind: 'reply', inboxEventId: id });
+      // The acceptance receipt of that Lead's turn names its members by this message's id from now on.
+      await this.deps.receiptDelivered?.(key, messageId);
+    }
   }
 }

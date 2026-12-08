@@ -16,6 +16,8 @@ const writes: Record<string, { domain: SourceDomain; capability: SourceCapabilit
 const scopeCapability = (domain: SourceDomain, capability: SourceCapability): SourceCapability =>
   domain === 'todo' && ['update', 'cancel'].includes(capability) ? 'read' : capability;
 const reads = new Set(['calendar_sources', 'calendar_query', 'calendar_busy', 'task_get', 'task_list', 'memo_find']);
+/** The `pa24_work` actions that only read, shared wherever a grant says what an action may change. */
+export const readOnlyWorkActions: ReadonlySet<string> = reads;
 // Planning drafts are workspace-local business records. They cannot adopt a
 // proposal, confirm goals, write memory, or modify an external object.
 const planningDrafts = new Set(['planning_context', 'daily_plan_save', 'daily_review_save']);

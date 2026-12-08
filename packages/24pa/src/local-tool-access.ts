@@ -186,7 +186,7 @@ export class LocalToolAccess {
 
   dispose(): void { this.lifetime.abort(); }
 
-  async attach(role: string | null, configured: readonly string[], restrict: (allow: string[], signal: AbortSignal) => Promise<void>): Promise<void> {
+  async attach(role: string | null, configured: readonly string[], restrict: (allow: string[], signal: AbortSignal) => Promise<void>, extra: readonly string[] = []): Promise<void> {
     const signal = this.lifetime.signal;
     const extras = role === 'local-robot' ? [...configured] : [];
     // Each server the configuration asks for is waited for while its tools are still to come, within one bound (F18). A server
@@ -211,7 +211,7 @@ export class LocalToolAccess {
       globalToolNames: new Set(this.deps.globalToolNames()),
       providerAvailable: name => this.deps.providerAvailable(name),
     });
-    await restrict([...(role ? ROLE_TOOLS[role] ?? [] : []), ...resolved.allow], signal);
+    await restrict([...(role ? ROLE_TOOLS[role] ?? [] : []), ...extra, ...resolved.allow], signal);
     if (!signal.aborted && extras.length) this.deps.record({ requested: extras, active: resolved.allow, filtered: resolved.filtered });
   }
 

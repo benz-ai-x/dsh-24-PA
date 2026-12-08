@@ -81,8 +81,10 @@ export class WorkItemRepo {
   async claimNext(limit = 2): Promise<WorkItemRow | null> {
     return this.db.withTransaction(async tx => {
       const available = await executionCapacity(tx, limit);
+      // Work accepted through a dispatch decision is started by RunAdmission from its own launch intent,
+      // not from here; the targeted claim(id) below is how it is taken.
       const candidates = (await tx.query<WorkItemRow>(`select * from pa24.work_item where execution_mode = 'worker' and status in ('queued', 'accepted')
-        and ${STARTABLE_WORKER} order by created_at, id`)).rows;
+        and decision_id is null and ${STARTABLE_WORKER} order by created_at, id`)).rows;
       // A queued standalone worker must not hide a child that can use its
       // active parent's existing slot: that parent may be awaiting the child.
       for (const candidate of candidates) {

@@ -30,11 +30,13 @@ export function evaluation(ownerMessage, items = ownerMessage.intents) {
   };
 }
 
-/** Message E registered and evaluated once through `router`; the stable identity of each of its items. */
+/** Message E registered, its evaluation opened and the Lead's items pinned once through `router`; the stable
+ * identity of each of its items. */
 export async function dispatched(router, ownerMessage) {
   await router.receive(messageE(ownerMessage));
-  const { eval: saved } = await router.evaluate(evaluation(ownerMessage));
-  return Object.fromEntries(saved.items.map((item, index) => [ownerMessage.intents[index].item, item.id]));
+  const { eval: opened } = await router.openEvaluation({ triggerId: ownerMessage.trigger.id, leadSessionId: ownerMessage.entry.accessSessionId, policyVersion: 'policy-sample-1' });
+  const items = await router.pinItems({ evalId: opened.id, items: evaluation(ownerMessage).items });
+  return Object.fromEntries(items.map((item, index) => [ownerMessage.intents[index].item, item.id]));
 }
 
 /** What the routing code has fixed for one item when it accepts it: a professional role, what it may
