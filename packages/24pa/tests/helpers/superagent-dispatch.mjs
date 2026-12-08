@@ -54,17 +54,32 @@ export function roleAcceptance(ownerMessage, ids, letter, patch = {}) {
   };
 }
 
+/** The markdown of a managed business Skill. `options` change its name, its contract's parameters, its track
+ * and mode, and the content of its instruction. */
+export function managedSkillMarkdown({ name = 'todo-digest', parameters = {}, content = '列出今天到期的待办。', actions = ['task_list'], track = 'agent', mode = 'business' } = {}) {
+  return '---\n' + JSON.stringify({ name, description: '列出到期待办', metadata: { track, tools: ['pa24_run'], pa24: {
+    schemaVersion: 1, mode, parameters, expectedResult: '到期待办清单', completionCriteria: '标注清单来源', actions } } }) + '\n---\n\n' + content;
+}
+
 /** A managed business Skill, installed and published through the product's own Skill repository. */
-export async function managedSkill(db) {
-  const markdown = '---\n' + JSON.stringify({ name: 'todo-digest', description: '列出到期待办', metadata: { track: 'agent', tools: ['pa24_run'], pa24: {
-    schemaVersion: 1, mode: 'business', parameters: {}, expectedResult: '到期待办清单', completionCriteria: '标注清单来源', actions: ['task_list'] } } }) + '\n---\n\n列出今天到期的待办。';
+export async function managedSkill(db, { displayName = '到期待办', ...options } = {}) {
   const repos = createRepos(db);
   const change = input => repos.skills.change({ requestId: randomUUID(), requestHash: randomUUID(), ...input });
-  let entry = await change({ op: 'save', displayName: '到期待办', version: {
-    package_data: makeSkillPackage([{ path: 'SKILL.md', bytes: Buffer.from(markdown) }]), definition: parseSkillMarkdown(markdown), validation_error: null } });
+  let entry = await change({ op: 'save', displayName, version: {
+    package_data: makeSkillPackage([{ path: 'SKILL.md', bytes: Buffer.from(managedSkillMarkdown(options)) }]), definition: parseSkillMarkdown(managedSkillMarkdown(options)), validation_error: null } });
   entry = await change({ op: 'publish', id: entry.id, expectedRevision: entry.revision, versionId: entry.draft_version });
   const version = await repos.skills.version(entry.active_version);
   return { entry, version };
+}
+
+/** The same, as an owner installs one from the Skill page: through the plugin's own command, so that what
+ * the plugin keeps of the catalog follows. */
+export async function installBusinessSkill(rt, { displayName = '到期待办', ...options } = {}) {
+  const command = payload => rt.changeSkill({ requestId: randomUUID(), workspaceBinding: rt.workspaceBinding, ...payload });
+  const markdown = managedSkillMarkdown(options);
+  const created = (await command({ op: 'save', displayName, markdown })).entry;
+  const entry = (await command({ op: 'publish', id: `managed:${created.id}`, expectedRevision: created.revision, confirm: true })).entry;
+  return { entry, version: await rt.repos.skills.version(entry.active_version) };
 }
 
 /** The same item accepted for a managed business Skill: the Skill is pinned, and the admission is what

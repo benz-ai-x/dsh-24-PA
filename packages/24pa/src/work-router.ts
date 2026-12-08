@@ -9,7 +9,7 @@ import type { TriggerEventRow, TriggerRegistration } from './repo/trigger-event.
 import type { WorkItemRow } from './repo/work.js';
 import type { ResolvedTaskSkill } from './skills.js';
 import type { WeixinIdentity } from './weixin-protocol.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { readOnlyWorkActions, taskPlanFingerprint } from './task-plan-access.js';
 import { skillHash } from './skill-package.js';
 
 /** The entry's answer when an acceptance re-checks admission: whether it still admits, and the policy it runs under. */
@@ -20,6 +20,14 @@ export interface AdmissionVerdict { admitted: boolean; reason?: string; policyVe
 export type AcceptedExecution =
   | { kind: 'role'; personaHash: string; tools: string[]; skill: SkillRef | null }
   | { kind: 'skill'; skill: SkillRef & { parameters: Record<string, unknown> }; admission: Omit<SkillRunAdmission, 'request_id' | 'request_hash' | 'workItemId'> };
+
+/** A managed business Skill a routing decision sends an item to, as the Skill run module prepared it: the
+ * execution the acceptance fixes, and what the Skill's declaration grants. */
+export interface SkillDispatch {
+  execution: Extract<AcceptedExecution, { kind: 'skill' }>;
+  capabilities: CapabilityGrant[];
+  completionCriteria: string;
+}
 
 /** What the routing code has fixed for one item when it accepts it as new work. */
 export interface Acceptance {
@@ -32,6 +40,9 @@ export interface Acceptance {
   completionCriteria: string;
   /** A bounded routing fact for the executor, never a restatement of the owner's words. */
   routeNote?: string;
+  /** That `capabilities` were fixed to this item by what the owner's words asked (#350), not taken from the
+   * role or Skill definition whole. Recorded on the mandate; the check before each business action reads it. */
+  access?: 'item';
   /** The work item's id, where the caller fixed one before accepting (the receipt names it). */
   workItemId?: string;
   /** The work item's own instruction, kept whole beside the owner's words. The compatibility tool passes
@@ -67,6 +78,11 @@ export const DEFAULT_EVALUATION_TIMEOUT_MS = 120_000;
 const short = (value: string) => value.slice(0, 24);
 const toItem = (row: RoutingItemRow): RoutingItem => ({ id: row.decision_item_id, role: row.role, title: row.title, ownerIntentRef: row.owner_intent_ref });
 const sameList = (left: string[], right: string[]) => JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
+
+/** What a set of declared business actions grants: each action once, with its effect as the product knows it. */
+export function actionGrants(actions: readonly string[]): CapabilityGrant[] {
+  return [...new Set(actions)].sort().map(name => ({ kind: 'pa24', name, effect: readOnlyWorkActions.has(name) ? 'read' : 'write', recovery: 'ledger' }));
+}
 
 /** Why one piece of work is allowed: Trigger dedup, the pinned item list, Decisions and Mandates.
  * How a Run is safely formed and started is RunAdmission's. */
@@ -224,7 +240,8 @@ export class WorkRouter {
         source: { kind: trigger.source, identityKey: trigger.source_identity, ...generation, sessionId: trigger.session_id },
         ownerEvidence: { triggerIds: [trigger.id], ownerIntentRef: item.owner_intent_ref, instructionDigest: skillHash(trigger.text ?? ''), confirmedAt: now },
         execution: this.executionOf(input, item.role),
-        capabilities: input.capabilities, delivery: { target: trigger.reply_target, identityKey: trigger.source_identity, ...generation },
+        capabilities: input.capabilities, ...(input.access ? { access: input.access } : {}),
+        delivery: { target: trigger.reply_target, identityKey: trigger.source_identity, ...generation },
         createdAt: now,
       }, tx);
       await triggerDispositions.record({

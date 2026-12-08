@@ -1,12 +1,27 @@
 import type { PaDb, PaQueryer } from '../db.js';
 import type { OwnerIntentRef } from './routing-eval.js';
 import type { TriggerEventRow } from './trigger-event.js';
+import type { SourceDomain } from '../source-config.js';
+import type { SourceCapability } from '../source-registry.js';
 
 /** A Skill pinned to one version. */
 export interface SkillRef { id: string; versionId: string; packageHash: string }
 
+/** A registered source a grant is limited to, with what the action does there. The evidence-bound target is
+ * fixed when the action runs, as every business action's is; this is what the acceptance fixed it to. */
+export interface GrantTarget { domain: SourceDomain; sourceId: string; capability: SourceCapability }
+
 /** What the dispatch code fixed as granted. The check before a business request reads it; nothing widens it later. */
-export interface CapabilityGrant { kind: 'pa24' | 'mcp' | 'native'; name: string; effect: 'read' | 'write'; [key: string]: unknown }
+export interface CapabilityGrant {
+  kind: 'pa24' | 'mcp' | 'native';
+  name: string;
+  effect: 'read' | 'write';
+  /** Where the grant may act. Absent: wherever the action's own checks allow. */
+  targets?: GrantTarget[];
+  /** The owner's own words, in her message, that a write rests on. */
+  basis?: OwnerIntentRef;
+  [key: string]: unknown;
+}
 
 /** Where results go: the entry and receiving identity fixed when the event arrived. */
 export interface DeliveryGrant { target: unknown; identityKey: string; generation?: string }
@@ -25,6 +40,9 @@ export interface WorkMandate {
     | { kind: 'skill'; skill: SkillRef & { parameters: Record<string, unknown> }; completionCriteria: string }
     | { kind: 'role'; role: string; personaHash: string; tools: string[]; skill: SkillRef | null; completionCriteria: string };
   capabilities: CapabilityGrant[];
+  /** How the capabilities were fixed: `item` — to this one item, by what the owner's words asked (#350).
+   * Absent for capabilities as the role definition or the Skill declares them. */
+  access?: 'item';
   delivery: DeliveryGrant;
   createdAt: string;
 }

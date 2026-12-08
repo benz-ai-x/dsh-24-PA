@@ -14,6 +14,8 @@ export interface TriggerEventRow {
   workspace_id: string;
   source_identity: string;
   origin_event_id: string;
+  /** The message's own id on the platform, where it has one: what a reply to it quotes. */
+  origin_message_id: string | null;
   binding_generation: string | null;
   /** The entry session that received the event. */
   session_id: string;
@@ -33,6 +35,8 @@ export interface TriggerRegistration {
   text?: string;
   replyTarget?: unknown;
   occurredAt?: Date;
+  /** The message's own id on the platform. */
+  originMessageId?: string;
 }
 
 export const triggerIdentity = (source: TriggerSource): string =>
@@ -64,13 +68,24 @@ export class TriggerEventRepo {
   async byOrigin(source: TriggerSource['kind'], originEventId: string, tx: PaQueryer = this.db): Promise<TriggerEventRow | null> {
     return (await tx.query<TriggerEventRow>('select * from pa24.trigger_event where source = $1 and origin_event_id = $2', [source, originEventId])).rows[0] ?? null;
   }
+  /** The event a source message was registered as, by that message's own id on the platform. */
+  async byOriginMessage(source: TriggerSource['kind'], originMessageId: string, tx: PaQueryer = this.db): Promise<TriggerEventRow | null> {
+    return (await tx.query<TriggerEventRow>('select * from pa24.trigger_event where source = $1 and origin_message_id = $2 order by received_at desc limit 1', [source, originMessageId])).rows[0] ?? null;
+  }
   /** Events of one entry conversation waiting to be handed to the Lead, oldest first: never evaluated, or
    * sent back by an evaluation that ended without a decision. An evaluation in progress, or one that left
-   * the event waiting for the owner, keeps the event out of this list. */
+   * the event waiting for the owner, keeps the event out of this list. So does a reply the entry settled
+   * without the Lead (#350) — offered to work while the owner was asked which, attached to work, or reached
+   * it: where it went is on record, and it is not the Lead's to evaluate — unless the work handed it back:
+   * then it is the Lead's again. What an evaluation accepted is no reason to keep an event from the Lead: its
+   * other items may still be waiting for a decision. */
   async waiting(routeKey: string, tx: PaQueryer = this.db): Promise<string[]> {
     return (await tx.query<{ id: string }>(`select t.id from pa24.trigger_event t
       where t.route_key = $1
         and not exists (select 1 from pa24.routing_eval e where e.trigger_id = t.id and e.status = 'active')
+        and (exists (select 1 from pa24.trigger_disposition h where h.trigger_id = t.id and h.kind = 'handback')
+          or not exists (select 1 from pa24.trigger_disposition d where d.trigger_id = t.id and (d.kind in ('offered', 'reached')
+            or d.kind = 'decision' and exists (select 1 from pa24.routing_decision r where r.id = d.decision_id and r.kind = 'attach'))))
         and coalesce((select e.reason from pa24.routing_eval e where e.trigger_id = t.id order by e.seq desc limit 1), '') in ('', 'expired', 'policy_changed')
       order by t.received_at, t.id`, [routeKey])).rows.map(row => row.id);
   }
@@ -82,9 +97,9 @@ export class TriggerEventRepo {
     const identity = triggerIdentity(input.source), generation = input.source.kind === 'weixin' ? input.source.generation : null;
     const id = triggerEventId(owner.workspace_id, input.source);
     const inserted = await tx.query<TriggerEventRow>(`insert into pa24.trigger_event
-      (id, kind, source, workspace_id, source_identity, origin_event_id, binding_generation, session_id, route_key, text, reply_target, occurred_at)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) on conflict (id) do nothing returning *`,
-    [id, input.kind ?? 'message.received', input.source.kind, owner.workspace_id, identity, input.source.originEventId, generation,
+      (id, kind, source, workspace_id, source_identity, origin_event_id, origin_message_id, binding_generation, session_id, route_key, text, reply_target, occurred_at)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) on conflict (id) do nothing returning *`,
+    [id, input.kind ?? 'message.received', input.source.kind, owner.workspace_id, identity, input.source.originEventId, input.originMessageId ?? null, generation,
       input.sessionId, triggerRouteKey(owner.workspace_id, input.source), input.text ?? null, input.replyTarget === undefined ? null : JSON.stringify(input.replyTarget), input.occurredAt ?? new Date()]);
     if (inserted.rows[0]) return { trigger: inserted.rows[0], repeated: false };
     const prior = (await tx.query<TriggerEventRow>('select * from pa24.trigger_event where id = $1', [id])).rows[0]!;

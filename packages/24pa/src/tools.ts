@@ -112,15 +112,24 @@ export function apply(ctx: DshContext) {
 
   register(
     'pa24_route',
-    '隔离消息入口的新交办：按主人这条消息的原话分派。第一步 items 提交分派项清单——每项逐字引用主人的一句原话（quote；同一句在原话里出现多次时用 occurrence 指明第几处）、执行角色 role、标题 title（只概括这项请求，不加要求）；清单只在第一次提交时固定。第二步 decisions 逐项决定：quote 选中清单里的项，line 是给主人的一行接纳回执（一句话说明将为这件事做什么），note 是至多 30 词的路由事实或主人点名的约束，不写实施要求、不改写需求。一次可提交多项决定，各项独立：一项被拒不影响其他项。同一回合的接纳合成一条至多 100 词的回执，只列新接纳的项。普通提问和交谈直接答复，不调用本工具；分不清主人要办什么时先问主人。',
+    '隔离消息入口的新交办：按主人这条消息的原话分派。第一步 items 提交分派项清单——每项逐字引用主人的一句原话（quote；同一句在原话里出现多次时用 occurrence 指明第几处）、执行角色 role、标题 title（只概括这项请求，不加要求）；清单只在第一次提交时固定。第二步 decisions 逐项决定：quote 选中清单里的项，line 是给主人的一行接纳回执（一句话说明将为这件事做什么），note 是至多 30 词的路由事实或主人点名的约束，不写实施要求、不改写需求。role 为 skill 的项还要写 skill（可分派的业务 Skill 名）和按该 Skill 契约填写的 parameters。专业 Worker 的项按项授权：主人原话要求改动日程或待办时用 writes 写明业务域并逐字引用那句原话（不写就没有平台写授权）；主人在原话里点名了来源时用 targets 写那个来源。一次可提交多项决定，各项独立：一项被拒不影响其他项。同一回合的接纳合成一条至多 100 词的回执，只列新接纳的项。普通提问和交谈直接答复，不调用本工具；分不清主人要办什么时先问主人。',
     {
       items: { type: 'array', items: { type: 'object', required: ['quote', 'role', 'title'], additionalProperties: false, properties: {
         quote: { type: 'string', description: '主人原话里的一句，逐字引用。' }, occurrence: { type: 'integer', minimum: 1, description: '同一句在原话里出现多次时，指明是第几处。' },
-        role: { type: 'string', description: '执行这项的专业 Worker：memo、tasks、calendar、reminders 等。' }, title: { type: 'string', description: '至多 200 字，只概括这项请求。' },
+        role: { type: 'string', description: '执行这项的专业 Worker：memo、tasks、calendar、reminders 等；交给受管业务 Skill 的项写 skill。' }, title: { type: 'string', description: '至多 200 字，只概括这项请求。' },
       } } },
       decisions: { type: 'array', items: { type: 'object', required: ['quote', 'line'], additionalProperties: false, properties: {
         quote: { type: 'string', description: '清单里那一项的原话。' }, occurrence: { type: 'integer', minimum: 1 },
         note: { type: 'string', description: '至多 30 词的路由事实或主人点名的约束。' }, line: { type: 'string', description: '给主人的一行接纳回执：一句话说明将为这件事做什么。' },
+        skill: { type: 'string', description: 'role 为 skill 的项必填：交给哪个业务 Skill，写可分派的业务 Skill 名。' },
+        parameters: { type: 'object', description: '业务 Skill 的参数，按该 Skill 契约填写；没有参数时省略。', additionalProperties: true },
+        writes: { type: 'array', description: '专业 Worker 的项：主人原话要求改动的业务域，每项逐字引用那句原话；不写则这一项没有平台写授权。', items: { type: 'object', required: ['domain', 'quote'], additionalProperties: false, properties: {
+          domain: { type: 'string', description: 'calendar（日程）或 todo（待办）。' }, quote: { type: 'string', description: '主人原话里要求改动的一句，逐字引用。' },
+          occurrence: { type: 'integer', minimum: 1, description: '同一句在原话里出现多次时，指明是第几处。' },
+        } } },
+        targets: { type: 'object', description: '专业 Worker 的项：本项涉及的登记来源，按业务域写来源 ID 或名称，如 {"calendar":"team-calendar"}。', additionalProperties: false, properties: {
+          calendar: { type: 'string' }, todo: { type: 'string' },
+        } },
       } } },
     },
     [],
@@ -169,8 +178,8 @@ export function apply(ctx: DshContext) {
 
   register(
     'pa24_run',
-    '普通交办使用 progress 记录真实 stage、completed、next；缺少主人信息/外部结果时，使用 wait 保存需要补充的 reason，暂停原运行的新动作。主人补充后沿同一运行继续；不能用于增加业务授权。',
-    { action: { type: 'string', enum: ['wait', 'progress'] }, reason: string, kind: { type: 'string', enum: ['input', 'external'] }, stage: string, completed: string, next: string },
+    '普通交办使用 progress 记录真实 stage、completed、next；缺少主人信息/外部结果时，使用 wait 保存需要补充的 reason，暂停原运行的新动作。主人补充后沿同一运行继续；不能用于增加业务授权。本人补充超出本项授权、办不了时，使用 handback 写明 reason 交回（持有几条补充时用 text 写明是哪一条）；交回后不要再为这条补充执行动作。',
+    { action: { type: 'string', enum: ['wait', 'progress', 'handback'] }, reason: string, kind: { type: 'string', enum: ['input', 'external'] }, stage: string, completed: string, next: string, text: string },
     ['action'],
     (args, exec) => runtime.runControl(args, exec.agent!),
   );

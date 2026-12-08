@@ -63,6 +63,10 @@ export class RoutingReceiptRepo {
   async deliver(outboxKey: string, messageId: string, tx: PaQueryer = this.db): Promise<AcceptanceReceiptRow | null> {
     return (await tx.query<AcceptanceReceiptRow>('update pa24.routing_receipt set message_id = $2 where outbox_key = $1 and message_id is null returning *', [outboxKey, messageId])).rows[0] ?? null;
   }
+  /** The receipt a channel message carried, whoever asks: what names its members, before the asker is checked. */
+  async byMessage(channel: AcceptanceReceiptRow['channel'], messageId: string, tx: PaQueryer = this.db): Promise<AcceptanceReceiptRow | null> {
+    return (await tx.query<AcceptanceReceiptRow>('select * from pa24.routing_receipt where channel = $1 and message_id = $2', [channel, messageId])).rows[0] ?? null;
+  }
   /** The members a reply to that channel message names, when it is read back under the identity the receipt
    * went to (and, for WeChat, under the binding generation it was valid under). */
   async membersOf(channel: AcceptanceReceiptRow['channel'], messageId: string, deliveryIdentity: string, generation?: string | null, tx: PaQueryer = this.db): Promise<ReceiptMemberRow[]> {

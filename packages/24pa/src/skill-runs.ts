@@ -1,6 +1,7 @@
 import type { ModelBudgets } from './model-budgets.js';
 import type { DshAgent, DshContext, DshSession, ContentBlock } from './host.js';
-import type { Repos, SkillRunRow, SkillRunSnapshot, SkillRunReview } from './repo.js';
+import type { PaQueryer } from './db.js';
+import type { Repos, SkillRunRow, SkillRunSnapshot, SkillRunReview, SkillEntryRow } from './repo.js';
 import type { SkillPackages } from './skill-packages.js';
 import type { SkillManagement } from './skill-management.js';
 import type { SkillDefinitionLike } from './skills.js';
@@ -17,6 +18,9 @@ import { SkillRunTemplates } from './skill-run-template.js';
 import { initialRunControl, canFinishDispatchedStep, beginRunAttempt, blockRun, clearRunBlock, runControlSummary, type RunBlockKind } from './run-control.js';
 import { isDeepStrictEqual } from 'node:util';
 import { planTriggerId } from './repo/plan-trigger.js';
+import { actionGrants, type SkillDispatch } from './work-router.js';
+import type { LaunchOutcome } from './run-admission.js';
+import { dispatchBasis, type DispatchBasis } from './dispatch-basis.js';
 
 interface RunContext { binding: string; cwd: string; repos: Repos }
 interface SkillRunsDeps {
@@ -33,7 +37,9 @@ interface SkillRunsDeps {
   authorizePlan?(configuration: TaskPlanConfiguration, skill: TaskPlanAuthorization['skill'], previous: TaskPlanAuthorization): Promise<TaskPlanAuthorization>;
   maxWorkers?(): number;
   checkBusiness(name: string, actions: string[]): void;
-  startBusiness(run: SkillRunRow, content: ContentBlock[]): Promise<void>;
+  startBusiness(run: SkillRunRow, content: ContentBlock[]): Promise<string | void>;
+  /** Queues, in the transaction that ends the run, what the owner is told of it (#350). */
+  resultDelivery?(run: SkillRunRow, status: 'completed' | 'failed' | 'stopped', text: string, tx: PaQueryer): Promise<void>;
   template(def: SkillDefinitionLike, parameters: Record<string, unknown>, run?: SkillRunRow): Promise<string>;
   checkTemplate(def: SkillDefinitionLike): void;
   lease<T>(work: () => Promise<T>): Promise<T>;
@@ -46,6 +52,13 @@ const requestId = (id: unknown): string => {
   return id;
 };
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+/** The managed Skill a routing decision names, by the name the workspace's allowlist knows it by. */
+export async function businessSkillByName(repos: Repos, name: string): Promise<SkillEntryRow> {
+  const entry = await repos.skills.byName(name);
+  if (!entry) throw new Error(`业务 Skill「${name}」不在24私助的 Skill 目录里：消息入口只分派已登记的业务 Skill。`);
+  return entry;
+}
 
 /** Manual run admission, native evidence, and WorkItem settlement share one
  * durable identity. UI callers never turn host acceptance into completion. */
@@ -229,7 +242,7 @@ export class SkillRuns {
     return { run: this.view((await context.repos.skillRuns.get(admission.run.id))!), repeated: admission.repeated, workspaceBinding: context.binding };
   }
   private async launch(run: SkillRunRow, background = false): Promise<boolean> {
-    const context = this.context(), repo = context.repos.skillRuns;
+    const repo = this.context().repos.skillRuns;
     if (run.snapshot.plan) {
       try { await this.verifyPlan(run); }
       catch (error) {
@@ -238,33 +251,93 @@ export class SkillRuns {
       }
     }
     if (!await repo.claimLaunch(run.id, run.mode === 'template' ? '正在生成确定性结果' : '正在提交原生运行', this.deps.maxWorkers?.() ?? 2)) return false;
-    try {
-      if (run.mode === 'template') {
-        if (background) {
-          // Keep the old workspace leased until reads/receipts settle without
-          // holding the dispatcher. Other runs still claim the shared limit.
-          const execution = this.deps.detached(() => this.deps.lease(async () => {
-            try { await this.templates.start(run, context.repos); }
-            catch (error) { await this.block(run, `模板运行待核对：${errorText(error)}`); }
-          }));
-          void execution.catch(error => this.deps.control(() => repo.transition(run.id, 'failed', `模板尚未接纳：${errorText(error)}`))).catch(() => {});
-        } else await this.templates.start(run, context.repos);
-      } else if (run.mode === 'local') await this.deps.detached(() => this.host.createLocal(run));
-      else await this.deps.detached(() => this.deps.startBusiness(run, this.host.content(run)));
-    } catch (error) {
-      await this.diagnostic(run.id, 'launch', error);
-      const native = await this.host.history(run).catch(() => undefined);
-      if (native === null) {
-        // 持久层查无此会话＝没有任何已受理的原生动作，没有未知结果可核
-        // 对：按已知失败结算，不进待核对互锁（进互锁会让同 Skill 的新运
-        // 行全部被挡，且核对路径查无会话自身会失败）。history 查询失败
-        // （undefined）不能当查无——会话可能在，宿主可能已受理输入。
-        await repo.transition(run.id, 'failed', `启动未完成：${errorText(error)}`);
-        return false;
-      }
-      await this.block(run, `启动未完成：${errorText(error)}；请核对原会话，不重复提交。`);
-    }
+    try { await this.startOnHost(run, background); }
+    catch (error) { return await this.failedStart(run, error) === 'unknown'; }
     return true;
+  }
+
+  /** The host start of a run the run admission admitted (#350). Capacity and the submit claim were the
+   * admission's business; what became of the run and of its work item is settled here, as for any other
+   * start, so that only the claim is the caller's to settle. */
+  async startAdmitted(run: SkillRunRow): Promise<LaunchOutcome> {
+    try {
+      const nativeMessageId = await this.startOnHost(run);
+      if (typeof nativeMessageId === 'string') return { outcome: 'accepted', nativeMessageId };
+      await this.block(run, '宿主没有交回首条输入的消息标识；请核对原会话，不重复提交。');
+      return { outcome: 'unknown', reason: '宿主没有返回首条输入的消息标识。', settled: true };
+    } catch (error) {
+      return { outcome: await this.failedStart(run, error), reason: `启动未完成：${errorText(error)}`, settled: true };
+    }
+  }
+
+  /** Asks the host to start the run, and gives the native message id of its first input where the host returns one. */
+  private async startOnHost(run: SkillRunRow, background = false): Promise<string | void> {
+    if (run.mode === 'template') {
+      if (background) {
+        // Keep the old workspace leased until reads/receipts settle without
+        // holding the dispatcher. Other runs still claim the shared limit.
+        const execution = this.deps.detached(() => this.deps.lease(async () => {
+          try { await this.templates.start(run, this.context().repos); }
+          catch (error) { await this.block(run, `模板运行待核对：${errorText(error)}`); }
+        }));
+        void execution.catch(error => this.deps.control(() => this.context().repos.skillRuns.transition(run.id, 'failed', `模板尚未接纳：${errorText(error)}`))).catch(() => {});
+      } else await this.templates.start(run, this.context().repos);
+    } else if (run.mode === 'local') await this.deps.detached(() => this.host.createLocal(run));
+    else return this.deps.startBusiness(run, await this.contentOf(run));
+  }
+
+  /** A start the host did not confirm. Where the host never made the run's session, nothing could have taken
+   * the input: a known failure. Otherwise the run waits to be checked. */
+  private async failedStart(run: SkillRunRow, error: unknown): Promise<'rejected' | 'unknown'> {
+    await this.diagnostic(run.id, 'launch', error);
+    const native = await this.host.history(run).catch(() => undefined);
+    if (native === null) {
+      // 持久层查无此会话＝没有任何已受理的原生动作，没有未知结果可核
+      // 对：按已知失败结算，不进待核对互锁（进互锁会让同 Skill 的新运
+      // 行全部被挡，且核对路径查无会话自身会失败）。history 查询失败
+      // （undefined）不能当查无——会话可能在，宿主可能已受理输入。
+      await this.context().repos.skillRuns.transition(run.id, 'failed', `启动未完成：${errorText(error)}`);
+      return 'rejected';
+    }
+    await this.block(run, `启动未完成：${errorText(error)}；请核对原会话，不重复提交。`);
+    return 'unknown';
+  }
+
+  /** The managed business Skill the Lead routed an owner's request to (#350): checked as any run is — the
+   * package, the contract, the declared tools and the workspace's business allowlist — and pinned to its
+   * enabled version with the given parameters. The acceptance transaction admits it. */
+  async prepareDispatch(input: { name: string; parameters: unknown }, sourceSessionId: string): Promise<SkillDispatch> {
+    const repos = this.context().repos, entry = await businessSkillByName(repos, input.name);
+    // Said before the run module's own checks, in the routing terms the Lead acts on: the entry dispatches
+    // business work only.
+    const active = entry.active_version ? await repos.skills.version(entry.active_version) : null;
+    const declared = active?.definition?.metadata as { track?: unknown; pa24?: { mode?: unknown } } | undefined;
+    if (declared?.track === 'template') throw new Error(`「${entry.display_name}」是确定性模板，不经消息入口分派。`);
+    if (declared?.pa24?.mode === 'local') throw new Error(`「${entry.display_name}」是本地编程 Skill，不经消息入口分派。`);
+    const prepared = await this.prepare({ id: `managed:${entry.id}`, parameters: input.parameters as Record<string, unknown> }, { sourceSessionId });
+    const { selection, snapshot, context } = prepared, contract = snapshot.contract!;
+    return {
+      execution: {
+        kind: 'skill',
+        skill: { id: selection.runSkillId, versionId: selection.versionId, packageHash: snapshot.package.hash, parameters: snapshot.parameters },
+        admission: { skill_id: selection.runSkillId, version_id: selection.versionId, expectedRevision: selection.revision, source_session_id: sourceSessionId,
+          workspace_path: context.cwd, mode: 'business', trial: false, snapshot },
+      },
+      capabilities: actionGrants(contract.actions ?? []),
+      completionCriteria: contract.completionCriteria,
+    };
+  }
+
+  /** Whether the isolated entry accepted the work item this run belongs to. */
+  private async dispatched(run: SkillRunRow): Promise<boolean> {
+    return !!(await this.context().repos.workItems.get(run.work_item_id))?.decision_id;
+  }
+
+  /** The run's first input. For work the isolated entry accepted it opens with the owner's words, read from
+   * the records the acceptance wrote. */
+  private async contentOf(run: SkillRunRow): Promise<ContentBlock[]> {
+    const repos = this.context().repos, item = await repos.workItems.get(run.work_item_id);
+    return this.host.content(run, item ? await dispatchBasis(repos, item) : null);
   }
   async attach(agent: DshAgent): Promise<void> {
     const context = this.deps.context();
@@ -618,7 +691,12 @@ export class SkillRuns {
     const fresh = await repo.get(run.id);
     if (fresh?.status === 'timed_out') { await this.expire(run.id); return; }
     if (!fresh || !['pending', 'running', 'waiting', 'stopping'].includes(fresh.status)) return;
-    if (fresh.status === 'pending') { await this.launch(fresh, true); return; }
+    if (fresh.status === 'pending') {
+      // A run the isolated entry accepted waits for the run admission, which claims the submit before the host
+      // is asked (#350); this poll does not start it.
+      if (!(await this.dispatched(fresh))) await this.launch(fresh, true);
+      return;
+    }
     // A live template owns its completion and cumulative clock. It has no
     // native Session to reconcile while the independent read is in flight.
     if (fresh.mode === 'template' && !recovering) return;
@@ -686,7 +764,10 @@ export class SkillRuns {
     const status = fresh.status === 'stopping' || kind === 'aborted' ? 'stopped' : kind === 'completed' && output ? 'completed' : 'failed';
     const reason = status === 'completed' ? '执行回合已完成，结果已保存；业务完成以结果和动作回执为准，未请求投递'
       : status === 'stopped' ? '已停止；已发生的动作及未知结果保留' : `执行未完成：${terminal.data.reason?.error?.message ?? kind}`;
-    const settled = await repo.transition(run.id, status, reason, output, observedRequests);
+    // What the owner is told is the entry's business (#350): the run hands over how it ended — its reply and,
+    // where it did not complete, why — in the transaction that ends it.
+    const text = status === 'completed' ? output : [output, reason].filter(Boolean).join('\n');
+    const settled = await repo.transition(run.id, status, reason, output, observedRequests, async tx => { await this.deps.resultDelivery?.(run, status, text, tx); });
     if (settled?.status !== status) return;
     const state = this.active.get(run.id); if (state) state.allowed = false;
     this.clock.disarm(run.id);

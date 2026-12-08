@@ -10,6 +10,12 @@
 //      delegate tools + tool_result            -> leadReply text
 //      pa24_work tools + no tool_result        -> workerAction tool_use
 //      pa24_work tools + tool_result           -> workerReply text
+//      a managed Skill run's request           -> skillReply text
+//      a Worker whose inputs hold `workerScripts[i].includes` -> that script's
+//        `steps`, one call per turn, each after the last result (a step is a
+//        pa24_work input, or `{ tool, input }`); then its `reply`
+//      the Lead, asked about a message holding `leadReplyWhen.includes` ->
+//        `leadReplyWhen.text` (a message handed back to it, not a new request)
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
@@ -67,9 +73,11 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
       .slice(-2000);
     // The system prompt reaches the model as a string or as content blocks; recorded verbatim either way.
     const system = typeof body.system === 'string' ? body.system : JSON.stringify(body.system ?? null);
-    requests.push({ at: new Date().toISOString(), model: body.model, tools, toolResults, images, lastUserText,
+    // What the scripted model answered is added to this entry once it is chosen.
+    const entry = { at: new Date().toISOString(), model: body.model, tools, toolResults, images, lastUserText,
       ...(recordSystem ? { system } : {}),
-      ...(recordInputs ? { inputs: (body.messages ?? []).filter(message => message.role === 'user') } : {}) });
+      ...(recordInputs ? { inputs: (body.messages ?? []).filter(message => message.role === 'user') } : {}) };
+    requests.push(entry);
     logQueue = logQueue.then(() => writeJson(logPath, requests)).catch(() => {});
     await logQueue;
 
@@ -106,7 +114,12 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
         if (script.leadRequestText && tools.includes('pa24_delegate')) {
           // Native input batching can combine a new owner request with an
           // older receipt or settlement notice. Act only on this exact input.
-          step = lastText.includes(script.leadRequestText) ? { tool: script.leadTool }
+          // A message a run handed back comes as its own text block of the last input. It is not a new request,
+          // whatever the conversation's earlier tool results repeat of the original message.
+          const handedBack = last?.role === 'user' && !!script.leadReplyWhen
+            && (last.content ?? []).some(block => block.type === 'text' && block.text.includes(script.leadReplyWhen.includes));
+          step = handedBack ? { text: script.leadReplyWhen.text }
+            : lastText.includes(script.leadRequestText) ? { tool: script.leadTool }
             : { text: script.leadReply ?? '已收到既有回执。' };
         } else if (isNotice) {
           step = { text: script.leadReport ?? '事项已有结果，已记录并汇报。' };
@@ -116,14 +129,31 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
             : script.leadTool
               ? { tool: { name: script.leadTool.name, input: script.leadTool.input } }
               : { tools: [].concat(script.delegate ?? []).map(d => ({ name: 'pa24_delegate', input: d })) };
+        } else if (script.skillReply && (body.messages ?? []).some(message => (message.content ?? []).some(block => block.type === 'text' && /^\[24PA skill run: [^\]]+\]$/.test(block.text)))) {
+          // A managed Skill run's own request, known by the marker that opens its first input.
+          step = { text: script.skillReply };
         } else if (tools.includes('pa24_work')) {
+          const inputs = (body.messages ?? []).filter(message => message.role === 'user');
+          const seen = text => inputs.some(message => (message.content ?? []).some(part => part.type === 'text' && part.text.includes(text)));
+          // One Worker's own script, chosen by words its inputs hold. Two Workers of one role run at once in one
+          // host and share this script file; what each was dispatched for is in its first input.
+          const own = [].concat(script.workerScripts ?? []).find(entry => seen(entry.includes));
+          // A Worker that was handed an owner's supplement (`workerReplyWhen.includes` seen in its inputs)
+          // answers with `workerReplyWhen.text`: the scripted way to show the reply came after the supplement.
+          const answered = script.workerReplyWhen && seen(script.workerReplyWhen.includes);
           const handoff = isContinuation && script.workerFollowupAction &&
             (last.content ?? []).some(block => block.type === 'tool_result' && JSON.stringify(block.content).includes('agentTrack'));
           // A waiting tool result reaches the model only after owner input.
           // Script the deliberate retry after that input, not an automatic retry.
           const sourceReady = isContinuation && script.workerAfterPreparation &&
             (last.content ?? []).some(block => block.type === 'tool_result' && JSON.stringify(block.content).includes('businessExecuted'));
-          step = sourceReady
+          step = own
+            ? (toolResults.length < own.steps.length
+              ? { tool: own.steps[toolResults.length].tool ? { name: own.steps[toolResults.length].tool, input: own.steps[toolResults.length].input } : { name: 'pa24_work', input: own.steps[toolResults.length] } }
+              : { text: own.reply })
+            : answered
+            ? { text: script.workerReplyWhen.text }
+            : sourceReady
             ? { tool: { name: 'pa24_work', input: script.workerAfterPreparation } }
             : handoff
             ? { tool: { name: 'pa24_work', input: script.workerFollowupAction } }
@@ -146,6 +176,7 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
       }
       return { value: step, changed };
     });
+    entry.step = step;
     const turn = requests.length;
     await beforeReply?.(body);
     if (step.httpError) {

@@ -37,6 +37,7 @@ import { RoutingDecisionRepo } from './routing-decision.js';
 import { RoutingReceiptRepo } from './routing-receipt.js';
 import { WorkMandateRepo } from './work-mandate.js';
 import { TriggerDispositionRepo } from './trigger-disposition.js';
+import { ActionRefusalRepo } from './action-refusal.js';
 import { WorkInputRepo } from './work-input.js';
 import { RunLaunchRepo } from './run-launch.js';
 
@@ -85,6 +86,8 @@ export interface Repos {
   routingReceipts: RoutingReceiptRepo;
   workMandates: WorkMandateRepo;
   triggerDispositions: TriggerDispositionRepo;
+  /** The business actions work items were refused, each with its reason (#350). */
+  actionRefusals: ActionRefusalRepo;
   workInputs: WorkInputRepo;
   runLaunches: RunLaunchRepo;
 }
@@ -135,6 +138,7 @@ export function createRepos(db: PaDb): Repos {
     routingReceipts: new RoutingReceiptRepo(db),
     workMandates: new WorkMandateRepo(db),
     triggerDispositions: new TriggerDispositionRepo(db),
+    actionRefusals: new ActionRefusalRepo(db),
     workInputs: new WorkInputRepo(db),
     runLaunches: new RunLaunchRepo(db),
   };

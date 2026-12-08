@@ -84,7 +84,8 @@ export class RunHistory {
     const context = this.context(input.workspaceBinding), work = await context.repos.workItems.get(String(input.workId));
     if (!work) throw new Error('助理交办不存在。');
     const runs = await context.repos.runHistory.list(historyFilter({ kind: 'runs', range: 'all', workId: work.id, offset: input.offset }, context.timeZone));
-    return { work, runs, changes: await context.repos.workControls.history(work.id), workspaceBinding: context.binding };
+    // With the business actions the item was refused and why (#350): nothing ran, so there is no operation row of them.
+    return { work, runs, changes: await context.repos.workControls.history(work.id), refusals: await context.repos.actionRefusals.forWork(work.id), workspaceBinding: context.binding };
   }
   private redact(value: unknown): string {
     const secrets = (this.deps.secretValues?.() ?? []).filter(Boolean).sort((a, b) => b.length - a.length);

@@ -122,6 +122,8 @@ export class OutboxDelivery {
     if (!id) return;
     if (prefix === 'workitem') await this.deps.routes().record(messageId, { kind: 'workitem', workItemId: id });
     else if (prefix === 'noteack' || prefix === 'notereview') await this.deps.routes().record(messageId, { kind: 'note', noteId: id });
+    // The entry's question about a reply (#350): answering it quotes this message, which names the reply asked about.
+    else if (prefix === 'clarify') await this.deps.routes().record(messageId, { kind: 'clarify', inboxEventId: id });
     else if (prefix === 'reply') {
       await this.deps.routes().record(messageId, { kind: 'reply', inboxEventId: id });
       // The acceptance receipt of that Lead's turn names its members by this message's id from now on.

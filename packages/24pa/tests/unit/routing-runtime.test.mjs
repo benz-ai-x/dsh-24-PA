@@ -60,6 +60,51 @@ describe('隔离消息入口打开之后', () => {
     for (const table of ['routing_item', 'routing_decision', 'work_item']) expect(await f.rows(`select 1 as row from pa24.${table}`), table).toEqual([]);
   });
 
+  it('答复之后同一回合又并入 Worker 的结算通知：主人收到的仍是对它那条消息的答复，不是对通知的应答', async () => {
+    const f = await fixture({ router: true });
+    const Q = 'om_sample_question', ANSWER = '明天下午有两项日程：产品评审和客户通话。';
+    await f.inject(Q, '明天下午我有什么安排');
+    await vi.waitFor(() => expect(submitted(f.prompts)).toEqual([`feishu:${Q}`]));
+    f.taken(1, Q);
+    // The host keeps a turn open for an input queued before it ends, and the model answers that input in the
+    // same turn: the turn's last words are about the notice.
+    f.endTurn(1, [Q], ANSWER, ['settled', '事项已有结果，已记录并汇报。']);
+    await vi.waitFor(async () => expect(await f.outbox()).toEqual([{ key: `reply:${Q}:1`, text: ANSWER, target: 'owner', channel: 'feishu' }]));
+    await settle();
+    expect(await f.outbox()).toHaveLength(1);
+    expect(await f.rows('select status, reason from pa24.routing_eval')).toEqual([{ status: 'closed', reason: 'answered' }]);
+  });
+
+  it('结算通知在答复之前并入（工具调用之后、答复之前）：随后的答复一并作答，主人收到它', async () => {
+    const f = await fixture({ router: true });
+    const Q = 'om_sample_question', ANSWER = '明天下午有两项日程：产品评审和客户通话。';
+    await f.inject(Q, '明天下午我有什么安排');
+    await vi.waitFor(() => expect(submitted(f.prompts)).toEqual([`feishu:${Q}`]));
+    f.taken(1, Q);
+    f.endTurn(1, [Q], { tool: 'pa24_route' }, ['settled', ANSWER]);
+    await vi.waitFor(async () => expect(await f.outbox()).toEqual([{ key: `reply:${Q}:1`, text: ANSWER, target: 'owner', channel: 'feishu' }]));
+  });
+
+  it('带着工具调用的那几句话不是答复：通知在调用之后并入，主人收到调用之后的那句', async () => {
+    const f = await fixture({ router: true });
+    const Q = 'om_sample_question', ANSWER = '明天下午有两项日程：产品评审和客户通话。';
+    await f.inject(Q, '明天下午我有什么安排');
+    await vi.waitFor(() => expect(submitted(f.prompts)).toEqual([`feishu:${Q}`]));
+    f.taken(1, Q);
+    f.endTurn(1, [Q], { text: '我先看一下日程。', tool: 'pa24_route' }, ['settled', ANSWER]);
+    await vi.waitFor(async () => expect(await f.outbox()).toEqual([{ key: `reply:${Q}:1`, text: ANSWER, target: 'owner', channel: 'feishu' }]));
+  });
+
+  it('模型既没说话也没调用工具的那一步不算答复：通知并入之后的答复才是答复，主人收到它', async () => {
+    const f = await fixture({ router: true });
+    const Q = 'om_sample_question', ANSWER = '明天下午有两项日程：产品评审和客户通话。';
+    await f.inject(Q, '明天下午我有什么安排');
+    await vi.waitFor(() => expect(submitted(f.prompts)).toEqual([`feishu:${Q}`]));
+    f.taken(1, Q);
+    f.endTurn(1, [Q], { silent: true }, ['settled', ANSWER]);
+    await vi.waitFor(async () => expect(await f.outbox()).toEqual([{ key: `reply:${Q}:1`, text: ANSWER, target: 'owner', channel: 'feishu' }]));
+  });
+
   it('时限从 Lead 取走消息时开始计：到期后重排，等这一回合结束才把消息重新交给 Lead', async () => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-09T10:00:00Z'));
     const f = await fixture({ router: true, dispatchTickMs: 20 });
@@ -170,7 +215,8 @@ describe('隔离消息入口的工具面与提示', () => {
     expect(on.rt.routerEntrySection()).toContain('pa24_route');
     expect(off.rt.routerEntrySection()).toBe('');
     // The routing instructions are a section of their own, never part of the prompt every entry gets.
-    expect(ROUTER_ENTRY_SECTION).toMatchObject({ name: '24pa-router-entry', version: 1 });
+    // Version 3: the section also says how work goes to a managed business Skill and how an item is authorized (#350).
+    expect(ROUTER_ENTRY_SECTION).toMatchObject({ name: '24pa-router-entry', version: 3 });
     expect(ROUTER_ENTRY_SECTION.order).toBeGreaterThan(901);
     expect(ROUTER_ENTRY_SECTION.order).toBeLessThan(902);
     expect(ROUTER_ENTRY_SECTION.text.startsWith('## ')).toBe(true);

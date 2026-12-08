@@ -1,6 +1,38 @@
 import type { ContentBlock, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
 import { consumedTurn, isDelegatedInputSource } from './host-turn.js';
 import type { WorkExecutionScope, WorkItemRow } from './repo/work.js';
+import type { NewOutbox } from './repo/outbox.js';
+import { sameWeixinIdentity, splitWeixinText } from './weixin-protocol.js';
+
+/** How the owner, or the session that asked, hears how one work item ended: the result goes back the way the
+ * item came, in the same words whichever executor did the work. `source` is what the result cites. */
+export function workResultDelivery(row: WorkItemRow, result: { failed: boolean; output: string; dedupKey: string; source?: string }): NewOutbox | NewOutbox[] {
+  const { failed, output, dedupKey } = result, source = result.source ?? '';
+  if (row.origin === 'weixin') {
+    if (!row.delivery_target) throw new Error('微信事项缺少原结果目标，保留结果待核对。');
+    const input = row.execution_scope?.ownerInput ?? row.owner_input;
+    const inboxEventId = input?.kind === 'weixin' && input.remoteIdentity && sameWeixinIdentity(input.remoteIdentity, row.delivery_target) ? input.sourceId : undefined;
+    return splitWeixinText(`「${row.title}」${failed ? '未完成' : '已完成'}：\n${output}${source}`).map((part, index) => ({
+      dedupKey: `${dedupKey}:segment:${index}`, channel: 'weixin' as const, target: row.delivery_target!.ownerId,
+      kind: 'text' as const, content: { text: part }, deliveryTarget: row.delivery_target!,
+      association: { workItemId: row.id, workerRunId: row.active_worker_run_id ?? undefined,
+        inboxEventId }, segmentGroup: dedupKey, segmentIndex: index,
+    }));
+  }
+  return row.origin === 'local'
+    ? { dedupKey, channel: 'local', target: row.parent_session_id, kind: 'text', content: { text: `[事项回传]「${row.title}」${failed ? '未完成' : '已完成'}；请向本人汇报要点与出处。\n\n${output}${source}` } }
+    : { dedupKey, channel: 'feishu', target: row.delivery.replace(/^feishu:/, ''), kind: 'text', content: { text: `「${row.title}」${failed ? '未完成' : '已完成'}：\n${output}${source}` } };
+}
+
+/** What tells the owner that a managed business Skill run ended for work the isolated message entry accepted
+ * (#350). A Skill run keeps its own result; only work that came in through the entry has an owner waiting
+ * for it, at the target fixed when its message arrived. Null when there is nothing to send: another run's
+ * item, or a success that said nothing. */
+export function dispatchedResult(item: WorkItemRow, result: { failed: boolean; output: string; key: string }): NewOutbox | NewOutbox[] | null {
+  if (!item.decision_id) return null;
+  if (!result.failed && !result.output.trim()) return null;
+  return workResultDelivery(item, { failed: result.failed, output: result.output, dedupKey: result.key });
+}
 
 /** The text of an execution input's marker block; ownership is decided by
  *  comparing against exactly this. */

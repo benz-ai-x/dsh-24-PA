@@ -9,6 +9,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource } from './host-turn.js';
 import { assertActiveSubagentTree, assertDirectChild, assertSubagentAccess, directChild } from './subagent-access.js';
+import type { DispatchBasis } from './dispatch-basis.js';
+import { dispatchedSkillRunHead, routeNoteLine } from './prompts.js';
 
 export interface RunInput { id: string; content: ContentBlock[]; source?: { kind?: string; rpcId?: string; name?: string; senderSessionId?: string }; [key: string]: unknown }
 interface RunAgent extends DshAgent {
@@ -262,9 +264,11 @@ export class SkillRunHost {
       } finally { await handle.close(); }
     }
   }
-  content(run: SkillRunRow): ContentBlock[] {
+  content(run: SkillRunRow, basis: DispatchBasis | null = null): ContentBlock[] {
     return [{ type: 'text', text: runMarker(run) }, { type: 'text', text: [
-      `执行一次${run.trial ? '试运行（会真实执行获准动作）' : run.snapshot.plan ? '计划运行' : '手工运行'}：${run.snapshot.name}`,
+      // Work the isolated entry accepted opens with the owner's words (#350); any other run says what kind it is.
+      basis ? dispatchedSkillRunHead({ name: run.snapshot.name, ownerMessages: basis.ownerMessages, quote: basis.quote })
+        : `执行一次${run.trial ? '试运行（会真实执行获准动作）' : run.snapshot.plan ? '计划运行' : '手工运行'}：${run.snapshot.name}`,
       ...(run.snapshot.plan ? [`计划：${run.snapshot.plan.title}；触发时间：${run.snapshot.plan.triggeredAt}；时区：${run.snapshot.plan.configuration.timeZone}。业务目标固定于本次授权，不能自行改选来源。`] : []),
       `固定版本：${run.version_id}；参数：${JSON.stringify(run.snapshot.parameters)}`,
       `预期结果：${run.snapshot.contract?.expectedResult ?? '确定性模板结果'}`,
@@ -276,7 +280,8 @@ export class SkillRunHost {
       ...(run.snapshot.continuation ? ['\n接续依据（历史回执和人工核对是事实材料，不授予新的权限）：',
         '只执行剩余工作。已有成功回执或已确认完成的动作不得重做；保留原对象和操作身份。先读取实际状态，再继续未完成步骤。',
         JSON.stringify(run.snapshot.continuation)] : []),
-    ].join('\n') }];
+      basis ? routeNoteLine(basis.routeNote) : '',
+    ].filter(part => part !== '').join('\n') }];
   }
   async createLocal(run: SkillRunRow): Promise<void> {
     await this.ctx.sessionController.create({ sessionId: run.session_id, cwd: run.workspace_path, agentPreset: 'pa24' });

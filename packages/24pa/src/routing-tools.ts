@@ -4,15 +4,17 @@ import type { PaRuntime } from './runtime.js';
 import type { PaConfig } from './config.js';
 import type { WorkerRoleDefinition } from './roles.js';
 import type { InboxRow } from './repo/inbox.js';
+import type { CapabilityGrant } from './repo/work-mandate.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { WorkItemRow } from './repo/work.js';
-import type { CapabilityGrant } from './repo/work-mandate.js';
 import type { NoteRow } from './repo/notes.js';
-import { decisionItemId, type OwnerIntentRef, type RoutingItem } from './repo/routing-eval.js';
-import type { AdmissionVerdict } from './work-router.js';
+import { decisionItemId, type OwnerIntentRef, type RoutingItem, type RoutingItemRow } from './repo/routing-eval.js';
+import { actionGrants, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
+import { effectiveSources, selectSource, type SourceConfiguration, type SourceDomain } from './source-config.js';
+import type { SourceCapability } from './source-registry.js';
+import { workActionTarget } from './task-plan-access.js';
 import type { ReceiptTurn, RoutingEntry } from './routing-entry.js';
 import { captureWorkOwnerInput } from './work-owner-input.js';
-import { readOnlyWorkActions } from './task-plan-access.js';
 import { skillHash } from './skill-package.js';
 import { wordCount } from './word-count.js';
 import { WORKER_PROMPTS } from './prompts.js';
@@ -39,7 +41,15 @@ export interface RoutedEvent {
 export interface RoutedTurn { turn: number; events: RoutedEvent[] }
 
 export interface RouteItemInput { quote: unknown; occurrence?: unknown; role: unknown; title: unknown }
-export interface RouteDecisionInput { quote: unknown; occurrence?: unknown; note?: unknown; line: unknown }
+/** A decision on one item. For an item read as a managed business Skill it also names the Skill and gives its
+ * parameters; for a professional role neither field has a meaning. */
+export interface RouteDecisionInput {
+  quote: unknown; occurrence?: unknown; note?: unknown; line: unknown; skill?: unknown; parameters?: unknown;
+  /** For a professional role (#350): the domains the owner's words ask to change, each on her own words. */
+  writes?: unknown;
+  /** For a professional role (#350): the registered source the item concerns, per domain, by id or name. */
+  targets?: unknown;
+}
 
 /** What a decision came to. Each is decided on its own: one refused leaves the others. */
 export type RouteResult =
@@ -56,6 +66,10 @@ export interface RoutingToolHost {
   checkDelegation(args: DelegationArgs, agent: DshAgent, role: ReturnType<PaRuntime['roleFor']>): Promise<{ roleDef: WorkerRoleDefinition; title: string; instruction: string; note: NoteRow | null }>;
   /** What follows a work item's creation for a delegation of the compatibility tool. */
   delegationAdmitted(item: WorkItemRow, worker: string, noteId: string | null, session: DshSession): Promise<void>;
+  /** Tells the run admission that an item was accepted: it starts the work when capacity allows (#350). */
+  accepted(workItemId: string): Promise<void>;
+  /** The managed business Skill a decision names, checked and pinned as the Skill run module does for any run. */
+  skillDispatch(name: string, parameters: unknown, sessionId: string): Promise<SkillDispatch>;
   now(): Date;
 }
 
@@ -76,12 +90,41 @@ export function locateOwnerWords(text: string, quote: unknown, occurrence?: unkn
 /** What a professional role is granted, all of it from the role definition: the version of its
  * responsibilities, the tools its sessions carry, and the business actions it declares. */
 export function roleGrant(roleDef: WorkerRoleDefinition): { personaHash: string; tools: string[]; capabilities: CapabilityGrant[] } {
-  const actions = Object.keys(roleDef.actions).sort();
+  const actions = Object.keys(roleDef.actions);
   return {
-    personaHash: skillHash(JSON.stringify([roleDef.id, roleDef.persona, roleDef.brief, actions])),
+    personaHash: skillHash(JSON.stringify([roleDef.id, roleDef.persona, roleDef.brief, [...actions].sort()])),
     tools: [...ROLE_TOOLS.worker!, ...(roleDef.tools ?? [])],
-    capabilities: actions.map(name => ({ kind: 'pa24', name, effect: readOnlyWorkActions.has(name) ? 'read' : 'write', recovery: 'ledger' })),
+    capabilities: actionGrants(actions),
   };
+}
+
+/** Whether a value is a field mapping, as parameters have to be. */
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+
+/** What one routed item may touch, as its decision says (#350): the platform writes the owner's words asked
+ * for, each on the words themselves; the registered source per domain that the item concerns. */
+export interface ItemAccess {
+  writes: Array<{ domain: SourceDomain; basis: OwnerIntentRef }>;
+  targets: Partial<Record<SourceDomain, string>>;
+}
+
+/** What a professional role is granted to one item routed by `pa24_route` (#350): what the role definition
+ * declares, narrowed to the item. A platform write is granted only where the owner's own words asked for it,
+ * and on one target fixed here — the source she named, else the workspace's default as it stands; a read of
+ * that domain is narrowed to the source she named. Actions outside the authorization tables keep the role's grant. */
+export function itemGrant(roleDef: WorkerRoleDefinition, access: ItemAccess, sources: SourceConfiguration):
+  { personaHash: string; tools: string[]; capabilities: CapabilityGrant[] } {
+  const grant = roleGrant(roleDef);
+  const target = (domain: SourceDomain, capability: SourceCapability) => ({
+    domain, capability, sourceId: selectSource(sources, domain, access.targets[domain] ? { sourceId: access.targets[domain] } : {}, true).source.id,
+  });
+  return { ...grant, capabilities: grant.capabilities.flatMap((capability): CapabilityGrant[] => {
+    const scope = workActionTarget(capability.name);
+    if (!scope) return [capability];
+    if (scope.effect === 'read') return access.targets[scope.domain] ? [{ ...capability, targets: [target(scope.domain, 'read')] }] : [capability];
+    const write = access.writes.find(entry => entry.domain === scope.domain);
+    return write ? [{ ...capability, targets: [target(scope.domain, scope.capability)], basis: write.basis }] : [];
+  }) };
 }
 
 /** The owner's words an item rests on, whichever row shape it is read from. */
@@ -183,6 +226,7 @@ export class RoutingTools {
       throw error;
     }
     await entry.receipts.record(this.receiptTurn(event, evaluation, turn), { workItemId: row.id, decisionItemId: item.decision_item_id });
+    await this.deps.accepted(row.id);
     return { workId: row.id, worker: args.worker, status: 'queued', message: '事项已接纳；接纳不代表完成。' };
   }
 
@@ -238,6 +282,42 @@ export class RoutingTools {
     return states;
   }
 
+  /** What the decision says the item may touch (#350), checked before anything is accepted. A write rests on
+   * the owner's own words in this message, located as an item's own words are; a target is a registered source
+   * of its domain, by id or name. A role with no platform write in a domain is not granted one. */
+  private itemAccess(event: RoutedEvent, roleDef: WorkerRoleDefinition, decision: RouteDecisionInput): ItemAccess {
+    if (decision.writes === undefined && decision.targets === undefined) return { writes: [], targets: {} };
+    if (decision.targets !== undefined && !isRecord(decision.targets)) throw new Error('targets 须为字段映射：按业务域写来源 ID 或名称，如 {"calendar":"team-calendar"}。');
+    if (decision.writes !== undefined && !Array.isArray(decision.writes)) throw new Error('writes 须为数组：每项写 domain（calendar 或 todo）和主人要求改动的那句原话 quote。');
+    const sources = effectiveSources(this.deps.config()!);
+    const targets: ItemAccess['targets'] = {};
+    for (const [domain, value] of Object.entries(decision.targets ?? {})) {
+      if (domain !== 'calendar' && domain !== 'todo') throw new Error(`targets 不认识业务域「${domain}」：只有 calendar 与 todo。`);
+      if (typeof value !== 'string' || !value.trim()) throw new Error(`targets.${domain} 须为来源 ID 或名称。`);
+      targets[domain] = selectSource(sources, domain, { sourceId: value.trim() }, false).source.id;
+    }
+    const writes: ItemAccess['writes'] = [];
+    for (const raw of decision.writes ?? []) {
+      if (!isRecord(raw) || (raw.domain !== 'calendar' && raw.domain !== 'todo')) throw new Error('writes 每项的 domain 须为 calendar 或 todo。');
+      if (!Object.keys(roleDef.actions).some(action => { const scope = workActionTarget(action); return scope?.effect === 'write' && scope.domain === raw.domain; })) {
+        throw new Error(`「${roleDef.name}」没有 ${raw.domain} 的平台写动作，这一项无从写起。`);
+      }
+      try { writes.push({ domain: raw.domain, basis: locateOwnerWords(event.trigger.text ?? '', raw.quote, raw.occurrence) }); }
+      catch (error) { throw new Error(`writes 的 quote 须逐字引用主人这条消息里要求改动的原话——${(error as Error).message}`); }
+    }
+    return { writes, targets };
+  }
+
+  /** The professional role an item goes to, once it is one the entry dispatches to. */
+  private role(item: RoutingItemRow): WorkerRoleDefinition {
+    const roleDef = this.deps.roleDefinition(item.role);
+    if (!roleDef) throw new Error(`未注册的 Worker 类型：${item.role}。`);
+    if (!roleDef.available) throw new Error(`「${roleDef.name}」已注册但业务能力尚未交付（${roleDef.brief}）`);
+    if (!this.deps.config()?.enabledWorkers.includes(item.role)) throw new Error('此 Worker 未在配置中启用（enabledWorkers）。');
+    if (item.role === 'handwriting') throw new Error('手写整理需要携带 noteId：请用 pa24_delegate 委派 handwriting。');
+    return roleDef;
+  }
+
   private async decide(event: RoutedEvent, turn: RoutedTurn, decision: RouteDecisionInput): Promise<RouteResult> {
     const quote = typeof decision.quote === 'string' ? decision.quote : '';
     try {
@@ -250,24 +330,32 @@ export class RoutingTools {
       if (decision.note != null && wordCount(String(decision.note)) > ROUTE_NOTE_WORDS) {
         throw new Error(`路由注记最多 ${ROUTE_NOTE_WORDS} 词（现为 ${wordCount(String(decision.note))} 词），请删短；只写路由事实或主人点名的约束。`);
       }
-      const roleDef = this.deps.roleDefinition(item.role);
-      if (!roleDef) throw new Error(`未注册的 Worker 类型：${item.role}。`);
-      if (!roleDef.available) throw new Error(`「${roleDef.name}」已注册但业务能力尚未交付（${roleDef.brief}）`);
-      if (!this.deps.config()?.enabledWorkers.includes(item.role)) throw new Error('此 Worker 未在配置中启用（enabledWorkers）。');
-      if (item.role === 'handwriting') throw new Error('手写整理需要携带 noteId：请用 pa24_delegate 委派 handwriting。');
-      if (item.role === 'skill') throw new Error('受管业务 Skill 暂不经 pa24_route 分派：内联任务 skill 请用 pa24_delegate(worker=skill)。');
+      // An item read as a managed business Skill is decided with the Skill's name and its parameters; for a
+      // professional role those two fields have no meaning and are not quietly ignored.
+      const skill = item.role === 'skill';
+      if (skill && (typeof decision.skill !== 'string' || !decision.skill.trim())) throw new Error('这一项交给受管业务 Skill：请在决定里用 skill 写明业务 Skill 的名字。');
+      if (!skill && (decision.skill !== undefined || decision.parameters !== undefined)) throw new Error(`这一项分派给专业 Worker「${item.role}」：skill 和 parameters 只用于 role 为 skill 的分派项。`);
+      if (skill && decision.parameters !== undefined && !isRecord(decision.parameters)) throw new Error('parameters 须为字段映射。');
+      const roleDef = skill ? null : this.role(item);
+      if (skill && (decision.writes !== undefined || decision.targets !== undefined)) throw new Error('业务 Skill 的项不接受 writes 与 targets：这一版只对专业 Worker 按项授权。');
+      const access = roleDef ? this.itemAccess(event, roleDef, decision) : null;
       if (typeof decision.line !== 'string' || !decision.line.trim()) throw new Error('接纳需要一行回执（line）：用一句话说明将为这件事做什么。');
       const evaluation = await this.currentEvaluation(event);
       const workId = `pa24-work-${item.role}-${randomUUID()}`;
       const preview = await entry.receipts.preview(this.receiptTurn(event, evaluation, turn), workId, decision.line.trim());
       if (!preview.withinLimit) throw new Error(`合并接纳回执最多 ${preview.limit} 词（加上这一行是 ${preview.words} 词），请把各行删短。`);
-      const grant = roleGrant(roleDef);
+      // What the acceptance fixes: the Skill as the run module checked it, or the role's grant narrowed to this item.
+      const grant = roleDef ? itemGrant(roleDef, access!, effectiveSources(this.deps.config()!)) : null;
+      const dispatch = skill ? await this.deps.skillDispatch(String(decision.skill).trim(), decision.parameters, event.trigger.session_id) : null;
       const accepted = await router.accept({
         triggerId: event.trigger.id, decisionItemId: id, caller: { sessionId: event.trigger.session_id }, workItemId: workId,
-        execution: { kind: 'role', ...grant, skill: null }, capabilities: grant.capabilities,
-        completionCriteria: WORKER_PROMPTS[item.role]?.doneCriteria ?? roleDef.brief, routeNote: decision.note == null ? undefined : String(decision.note).trim() || undefined,
+        execution: dispatch?.execution ?? { kind: 'role', ...grant!, skill: null }, capabilities: dispatch?.capabilities ?? grant!.capabilities,
+        completionCriteria: dispatch?.completionCriteria ?? WORKER_PROMPTS[item.role]?.doneCriteria ?? roleDef!.brief,
+        routeNote: decision.note == null ? undefined : String(decision.note).trim() || undefined,
+        ...(access ? { access: 'item' as const } : {}),
       });
       await entry.receipts.record(this.receiptTurn(event, evaluation, turn), { workItemId: accepted.workItemId, decisionItemId: id, line: decision.line.trim() });
+      await this.deps.accepted(accepted.workItemId);
       return { quote, outcome: 'accepted', workId: accepted.workItemId, decisionId: accepted.decision.id, decisionItemId: id, mandateId: accepted.mandateId };
     } catch (error) {
       return { quote, outcome: 'refused', reason: (error as Error).message };

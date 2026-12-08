@@ -60,6 +60,33 @@ export function canceledInputIds(session: DshSession, recoveryInputId: (message:
   return canceled;
 }
 
+/** What a turn said in answer to each input it took, by the input's request id. The host keeps a turn open for
+ *  an input queued before the turn ends: after the model has answered the owner, a subagent's settlement notice
+ *  may follow in the same turn, and the model answers that too. A message is answered by what was said last
+ *  before another input followed a finished answer — words without a tool call. An input that came before any
+ *  answer is answered with what came before it. What was left unanswered gets the turn's last words. */
+export function turnAnswers(session: DshSession, turn: number, lastWords: string): Map<string, string> {
+  const answers = new Map<string, string>();
+  let open = false, waiting: string[] = [], said: string | null = null;
+  for (const event of session.ownEvents()) {
+    if (event.type === 'turn/start') { open = event.data.turn === turn; waiting = []; said = null; continue; }
+    if (!open) continue;
+    if (event.type === 'turn/end') break;
+    if (event.type === 'user/message') {
+      if (said !== null) { for (const id of waiting) answers.set(id, said); waiting = []; said = null; }
+      const requestId = event.data?.source?.rpcId;
+      if (typeof requestId === 'string') waiting.push(requestId);
+    }
+    if (event.type === 'assistant/message' && event.data.turn === turn && !event.data.interrupted) {
+      const content: readonly { type?: string; text?: unknown }[] = event.data.message?.content ?? [];
+      const text = content.filter(block => block.type === 'text').map(block => String(block.text ?? '')).join('\n').trim();
+      if (text && !content.some(block => block.type === 'tool-call')) said = text;
+    }
+  }
+  for (const id of waiting) answers.set(id, lastWords);
+  return answers;
+}
+
 /** A claimed inbox item can be rejected before it reaches the model history. */
 export function turnHasModelInput(session: DshSession, turn: number): boolean {
   let open: number | undefined;

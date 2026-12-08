@@ -302,7 +302,9 @@ export class SkillRunRepo {
   async modelRequests(id: string, tx: PaQueryer = this.db): Promise<string[]> {
     return (await tx.query<{ id: string }>('select id from pa24.budget_request where run_id = $1 order by id', [id])).rows.map(row => row.id);
   }
-  async transition(id: string, status: SkillRunStatus, progress: string, result?: string, observedRequests?: readonly string[]): Promise<SkillRunRow | null> {
+  /** `deliver` runs in the same transaction, once the run and its work item have taken the status: what the
+   * owner is told of an ended run is committed with the end itself, or not at all. */
+  async transition(id: string, status: SkillRunStatus, progress: string, result?: string, observedRequests?: readonly string[], deliver?: (tx: PaQueryer) => Promise<void>): Promise<SkillRunRow | null> {
     return this.db.withTransaction(async tx => {
       const row = (await tx.query<SkillRunRow>('select * from pa24.skill_run where id = $1 for update', [id])).rows[0];
       if (!row || ['completed', 'failed', 'stopped', 'timed_out', 'needs_reconciliation'].includes(row.status)) return row ?? null;
@@ -329,6 +331,7 @@ export class SkillRunRepo {
           await tx.query('update pa24.skill_run_control set state = $2, revision = revision + 1, updated_at = now() where run_id = $1', [id, JSON.stringify(control.state)]);
         }
       }
+      if (deliver) await deliver(tx);
       return next;
     });
   }

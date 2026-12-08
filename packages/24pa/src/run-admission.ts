@@ -1,6 +1,7 @@
 import type { PaDb, PaQueryer } from './db.js';
 import type { Repos } from './repo/index.js';
 import type { LaunchStatus, RunLaunchRow } from './repo/run-launch.js';
+import type { WorkItemRow } from './repo/work.js';
 
 /** What the host is asked to do once: start one run with its first input. */
 export interface LaunchIntent {
@@ -18,11 +19,19 @@ export interface LaunchIntent {
  * cannot vouch for is `unknown`. */
 export type LaunchOutcome =
   | { outcome: 'accepted'; nativeMessageId: string }
-  | { outcome: 'rejected' | 'unknown'; reason?: string };
+  | { outcome: 'rejected' | 'unknown'; reason?: string; /** The executor's own module already ended the run and the work item (a Skill run); only the claim is left to settle. */ settled?: boolean };
 
 export type LaunchResult = LaunchOutcome | { outcome: 'already-claimed'; status: LaunchStatus };
 
 export type AdmittedRun = { kind: 'worker'; runId: string; inputId: string } | { kind: 'skill'; runId: string };
+
+/** What came of trying to start one work item the entry accepted. */
+export type StartResult =
+  | { started: true; nativeMessageId: string }
+  /** Capacity is taken right now, or the submit was already claimed and recovery owns it (#351). */
+  | { started: false; reason: 'no-capacity' | 'claimed-before' }
+  /** The start did not happen, or nobody can vouch that it did not: the item says which. */
+  | { started: false; reason: 'failed'; uncertain: boolean; error: string };
 
 /** How a Run is safely formed and started, for every kind of executor: execution capacity, the durable
  * submit claim and the host's receipt. Why the work is allowed is WorkRouter's. */
@@ -56,6 +65,45 @@ export class RunAdmission {
       await workInputs.bind(tx, first.id, executing.active_worker_run_id!);
       return { admitted: true, run: { kind: 'worker', runId: executing.active_worker_run_id!, inputId: first.id } };
     });
+  }
+
+  /** Starts one work item the entry accepted, now: its capacity first and — once that is claimed — its submit. */
+  async start(workItemId: string): Promise<StartResult> {
+    const item = await this.deps.repos.workItems.get(workItemId);
+    return item ? this.startItem(item) : { started: false, reason: 'failed', uncertain: false, error: '交办不存在，不能启动。' };
+  }
+
+  /** Starts what the entry accepted and is still waiting, oldest first, each as far as capacity allows. */
+  async pump(): Promise<void> {
+    for (const item of await this.deps.repos.workItems.dispatchWaiting()) await this.startItem(item);
+  }
+
+  private async startItem(item: WorkItemRow): Promise<StartResult> {
+    let claimed = false;
+    try {
+      const { admitted, run } = await this.admit(item.id);
+      if (!admitted || !run) return { started: false, reason: 'no-capacity' };
+      claimed = true;
+      const result = await this.launch(run.kind === 'worker' ? run.inputId : run.runId);
+      if (result.outcome === 'already-claimed') return { started: false, reason: 'claimed-before' };
+      if (result.outcome === 'accepted') return { started: true, nativeMessageId: result.nativeMessageId };
+      // The host declined for sure, or nobody can vouch either way: the item ends or waits to be checked, as
+      // the direct path's does.
+      await this.notStarted(item, result.outcome === 'unknown', result.reason ?? '宿主未说明原因', result.settled === true);
+      return { started: false, reason: 'failed', uncertain: result.outcome === 'unknown', error: result.reason ?? '' };
+    } catch (error) {
+      // Before the submit was claimed nothing reached the host; after it, only a check can tell.
+      const uncertain = claimed;
+      await this.notStarted(item, uncertain, (error as Error).message);
+      return { started: false, reason: 'failed', uncertain, error: (error as Error).message };
+    }
+  }
+
+  private async notStarted(item: WorkItemRow, uncertain: boolean, reason: string, settled = false): Promise<void> {
+    if (settled) return;
+    const words = item.execution_mode === 'skill' ? ['Skill 运行未启动', 'Skill 运行接纳待核对'] : ['Worker 未启动', 'Worker 接纳待核对'];
+    await this.deps.repos.workItems.update(item.id, { status: uncertain ? 'needs_reconciliation' : 'failed', progress: `${words[uncertain ? 1 : 0]}：${reason}` });
+    if (!uncertain) await this.deps.repos.workItems.rejectedExecution(item.id, reason);
   }
 
   /** Claims the right to submit one run's first input, durably, and only then calls the host. The claim

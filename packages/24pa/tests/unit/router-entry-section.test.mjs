@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { Context } from '@deepseek-ai/cordis';
 import { renderPrompt } from '@deepseek-ai/dsh-system-prompt';
 import { apply } from '../../lib/tools.js';
 import { LEAD_SECTIONS, ROUTER_ENTRY_SECTION } from '../../lib/prompts.js';
 import { installToolRuntime, mountAgentScope } from '../helpers/tool-runtime.mjs';
+import { routingFixture } from '../helpers/routing-runtime.mjs';
+import { installBusinessSkill } from '../helpers/superagent-dispatch.mjs';
 
 const contexts = [];
 afterEach(async () => { for (const ctx of contexts.splice(0)) await ctx.fiber.dispose(); });
@@ -36,3 +39,41 @@ describe('隔离消息入口的路由说明分节', () => {
     for (const section of LEAD_SECTIONS) expect(rendered).toContain(heading(section));
   });
 });
+
+// The Lead can only name what it is shown: the list of what may be dispatched to is read from the
+// configuration at every request (#350).
+describe('路由提示段里的可分派执行方', () => {
+  it('按当前配置列出启用中的专业 Worker 和放行的受管业务 Skill（Skill 名、说明、参数）；配置一改就跟着改，Skill 被禁用也不再列出', async () => {
+    const f = await routingFixture({ router: true, config: { enabledWorkers: ['memo', 'tasks', 'skill'] } });
+    try {
+      const allowed = await installBusinessSkill(f.rt, { parameters: { sourceId: { type: 'string', required: true }, limit: { type: 'integer' } } });
+      const other = await installBusinessSkill(f.rt, { name: 'weekly-rollup', displayName: '本周汇总' });
+      const listed = () => f.rt.routerEntrySection().slice(ROUTER_ENTRY_SECTION.text.length);
+      // The instructions come first and do not change; what follows is read from the configuration at each request.
+      expect(listed()).toBe('\n可分派的执行方（按当前配置）：\n- 专业 Worker：memo（备忘整理）、tasks（待办管理）');
+      await f.rt.updateWorkspaceConfig({ extraBusinessSkills: [allowed.entry.name] });
+      expect(listed()).toBe([
+        '', '可分派的执行方（按当前配置）：',
+        '- 专业 Worker：memo（备忘整理）、tasks（待办管理）',
+        `- 受管业务 Skill：${allowed.entry.name}（到期待办）——列出到期待办；参数：sourceId（string，必填）、limit（integer）`,
+      ].join('\n'));
+      // A role switched off, a Skill allowed: the next request shows both.
+      await f.rt.updateWorkspaceConfig({ enabledWorkers: ['tasks', 'skill'], extraBusinessSkills: [allowed.entry.name, other.entry.name] });
+      expect(listed()).toContain('- 专业 Worker：tasks（待办管理）\n');
+      expect(listed()).toContain(`\n  ${other.entry.name}（本周汇总）——列出到期待办；参数：无`);
+      // With the Skill worker switched off no Skill may be dispatched, so none is offered.
+      await f.rt.updateWorkspaceConfig({ enabledWorkers: ['tasks'], extraBusinessSkills: [allowed.entry.name] });
+      expect(listed()).toBe('\n可分派的执行方（按当前配置）：\n- 专业 Worker：tasks（待办管理）');
+      // A Skill the owner disables leaves what the Lead is shown.
+      await f.rt.updateWorkspaceConfig({ enabledWorkers: ['tasks', 'skill'], extraBusinessSkills: [allowed.entry.name] });
+      await f.rt.changeSkill({ requestId: randomUUID(), workspaceBinding: f.rt.workspaceBinding, op: 'disable', id: `managed:${allowed.entry.id}`, expectedRevision: allowed.entry.revision });
+      expect(f.rt.routerEntrySection()).not.toContain(allowed.entry.name);
+    } finally { await f.cleanup(); }
+  });
+
+  it('入口关着（产品默认）：没有路由说明，也没有可分派清单', async () => {
+    const f = await routingFixture({ router: false, config: { enabledWorkers: ['memo', 'skill'], extraBusinessSkills: ['pa24-x'] } });
+    try { expect(f.rt.routerEntrySection()).toBe(''); } finally { await f.cleanup(); }
+  });
+});
+

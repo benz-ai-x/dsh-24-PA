@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Context } from '@deepseek-ai/cordis';
-import { installToolRuntime, executeTool } from '../helpers/tool-runtime.mjs';
-import { apply } from '../../lib/tools.js';
+import { randomUUID } from 'node:crypto';
 import { wordCount } from '../../lib/word-count.js';
 import { WORKER_PROMPTS } from '../../lib/prompts.js';
-import { EVENT_E as E, QUOTE_A as A, QUOTE_B as B, routingFixture, ownerMessage, until, submitted } from '../helpers/routing-runtime.mjs';
+import { EVENT_E as E, QUOTE_A as A, QUOTE_B as B, routingFixture, ownerMessage, until, submitted, leadTurn } from '../helpers/routing-runtime.mjs';
+import { managedSkill } from '../helpers/superagent-dispatch.mjs';
 
 // #349: the two tools share one acceptance interface. `pa24_route` names the items of an owner message by her
 // own words and decides them one by one; `pa24_delegate` keeps its arguments and accepts the one item left
@@ -13,18 +12,6 @@ import { EVENT_E as E, QUOTE_A as A, QUOTE_B as B, routingFixture, ownerMessage,
 const cleanup = [];
 afterEach(async () => { vi.useRealTimers(); for (const fn of cleanup.splice(0).reverse()) await fn(); });
 
-/** The plugin's tools, mounted for real, for the Lead's turn that is open on the owner's message. */
-async function leadTurn(f, turn = 1) {
-  const lead = f.agents.get(f.access());
-  const events = f.turnEvents(turn, [E], '');
-  lead.session.ownEvents = () => events;
-  const ctx = new Context(); await installToolRuntime(ctx);
-  lead.ctx = ctx;
-  apply({ get: () => f.rt, on: () => {}, effect: fn => fn(), tools: ctx.tools, systemPrompt: { section: () => () => {} } });
-  let sequence = 0;
-  const call = (name, args) => executeTool(ctx, { callId: `call-${sequence++}`, name, arguments: args, agent: lead, signal: new AbortController().signal });
-  return { lead, call };
-}
 async function opened(options = {}) {
   const f = await routingFixture({ router: true, ...options }); cleanup.push(() => f.cleanup());
   return f;
@@ -51,7 +38,7 @@ const counts = async f => Object.fromEntries(await Promise.all([
 const mandateOf = async (f, workItemId) => (await f.rt.repos.workMandates.forWork(workItemId)).snapshot;
 
 describe('pa24_route：按主人原话显式选择', () => {
-  it('先提交这条消息的分派项清单，再逐项接纳：每项一份决定、交办、授权和待启动意图；此时不启动', async () => {
+  it('先提交这条消息的分派项清单，再逐项接纳：每项一份决定、交办、授权和一条运行，并随即各启动一次', async () => {
     const { f, call } = await setup();
     const pinned = ok(await call('pa24_route', { items: ITEMS }));
     expect(pinned.items).toEqual([{ quote: A, role: 'calendar', title: '日程查询', state: 'undecided' }, { quote: B, role: 'tasks', title: '待办清单', state: 'undecided' }]);
@@ -60,23 +47,26 @@ describe('pa24_route：按主人原话显式选择', () => {
       [A, 'accepted', expect.stringMatching(/^pa24-work-calendar-[0-9a-f-]{36}$/)], [B, 'accepted', expect.stringMatching(/^pa24-work-tasks-[0-9a-f-]{36}$/)],
     ]);
     expect(decided.results.every(result => result.decisionId && result.mandateId)).toBe(true);
-    expect(await counts(f)).toEqual({ ...NOTHING, routing_decision: 2, work_item: 2, work_mandate: 2, work_input: 2, routing_receipt: 1 });
+    expect(await counts(f)).toEqual({ ...NOTHING, routing_decision: 2, work_item: 2, work_mandate: 2, work_input: 2, run_launch: 2, routing_receipt: 1 });
     expect((await f.rows('select role, status, execution_mode, decision_id from pa24.work_item order by role')).map(row => [row.role, row.status, row.execution_mode, !!row.decision_id]))
-      .toEqual([['calendar', 'queued', 'worker', true], ['tasks', 'queued', 'worker', true]]);
+      .toEqual([['calendar', 'running', 'worker', true], ['tasks', 'running', 'worker', true]]);
 
-    // The mandate pins what the role definition grants: nobody declared tools or actions in the call.
+    // The mandate pins what the role definition grants: nobody declared tools or actions in the call. A
+    // platform write is granted only where the owner's own words asked for it (#350), and nothing here did.
     const calendar = await mandateOf(f, decided.results[0].workId);
-    // Nothing was started: the runs wait for the launch admission (#350).
-    expect(f.launches()).toBe(0);
+    // Each item started once, for its own child session (#350).
+    expect(f.launches()).toBe(2);
+    expect(f.launched.map(({ spec }) => spec.childId).sort()).toEqual(decided.results.map(result => result.workId).sort());
     expect(calendar.execution).toEqual({ kind: 'role', role: 'calendar', personaHash: expect.stringMatching(/^[0-9a-f]{64}$/), tools: ['pa24_work', 'pa24_memory', 'pa24_run'],
       skill: null, completionCriteria: WORKER_PROMPTS.calendar.doneCriteria });
+    expect(calendar.access).toBe('item');
     expect(calendar.capabilities).toEqual(expect.arrayContaining([
-      { kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger' }, { kind: 'pa24', name: 'calendar_create', effect: 'write', recovery: 'ledger' },
+      { kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger' }, { kind: 'pa24', name: 'plan_today', effect: 'write', recovery: 'ledger' },
     ]));
+    expect(calendar.capabilities.filter(capability => capability.effect === 'write' && capability.targets).map(capability => capability.name)).toEqual([]);
     const tasks = await mandateOf(f, decided.results[1].workId);
-    expect(tasks.capabilities).toEqual(expect.arrayContaining([
-      { kind: 'pa24', name: 'task_list', effect: 'read', recovery: 'ledger' }, { kind: 'pa24', name: 'task_create', effect: 'write', recovery: 'ledger' },
-    ]));
+    expect(tasks.capabilities).toEqual(expect.arrayContaining([{ kind: 'pa24', name: 'task_list', effect: 'read', recovery: 'ledger' }]));
+    expect(tasks.capabilities.some(capability => capability.name === 'task_create')).toBe(false);
     expect(tasks.execution.completionCriteria).toBe(WORKER_PROMPTS.tasks.doneCriteria);
   });
 
@@ -132,7 +122,7 @@ describe('pa24_route：按主人原话显式选择', () => {
     const again = ok(await call('pa24_route', { decisions: [{ quote: A, note: '重投时换了一条注记', line: '重报时多出的一行' }] }));
     expect(again.results[0]).toMatchObject({ quote: A, outcome: 'repeated', workId: workA, decisionId: first.results[0].decisionId });
     expect(again.receipt).toBe(text);
-    expect(await counts(f)).toEqual({ ...NOTHING, routing_decision: 2, work_item: 2, work_mandate: 2, work_input: 2, routing_receipt: 1 });
+    expect(await counts(f)).toEqual({ ...NOTHING, routing_decision: 2, work_item: 2, work_mandate: 2, work_input: 2, run_launch: 2, routing_receipt: 1 });
 
     f.endTurn(1, [E], '好的，我已经为你安排了日程查询和待办清单，两项办完后分别告诉你结果，请稍等。');
     await until(async () => (await f.outbox()).some(row => row.key === `reply:${E}:1`), 'the reply');
@@ -198,12 +188,16 @@ describe('pa24_delegate：兼容工具从受信回合定位分派项', () => {
     const accepted = ok(await call('pa24_delegate', { worker: 'tasks', title: '待办清单', instruction, completionCriteria: '列出今天到期的待办并注明清单' }));
     expect(accepted).toMatchObject({ worker: 'tasks', status: 'queued', message: '事项已接纳；接纳不代表完成。' });
     const item = (await f.rows("select * from pa24.work_item where role = 'tasks'"))[0];
-    expect(item).toMatchObject({ id: accepted.workId, instruction, completion_criteria: '列出今天到期的待办并注明清单', status: 'queued', decision_id: expect.any(String), mandate_id: expect.any(String) });
+    // The tool says the work was accepted; by the time it answers, the run admission has started it.
+    expect(item).toMatchObject({ id: accepted.workId, instruction, completion_criteria: '列出今天到期的待办并注明清单', status: 'running', decision_id: expect.any(String), mandate_id: expect.any(String) });
+    // Both started once: A when pa24_route accepted it, this one through the compatibility tool.
+    expect(f.launches()).toBe(2);
+    expect(f.launched.map(({ spec }) => spec.childId)).toContain(accepted.workId);
 
     const again = ok(await call('pa24_delegate', { worker: 'tasks', title: '待办清单', instruction }));
     expect(again.status).toBe('already-accepted');
     expect(again.accepted.map(entry => [entry.quote, entry.workId])).toEqual(expect.arrayContaining([[B, accepted.workId]]));
-    expect(await counts(f)).toEqual({ ...NOTHING, routing_decision: 2, work_item: 2, work_mandate: 2, work_input: 2, routing_receipt: 1 });
+    expect(await counts(f)).toEqual({ ...NOTHING, routing_decision: 2, work_item: 2, work_mandate: 2, work_input: 2, run_launch: 2, routing_receipt: 1 });
     // The compatibility tool leaves the reply to the Lead: the receipt keeps the members and no text of its own.
     expect(await f.rows('select text from pa24.routing_receipt')).toEqual([{ text: null }]);
   });
@@ -294,14 +288,14 @@ describe('未决项重评：到期重排与策略变化', () => {
     expect(await f.rows("select eval_id, work_item_id from pa24.routing_decision where kind = 'accept' order by created_at")).toEqual(expect.arrayContaining([
       { eval_id: evaluation.id, work_item_id: workA }, { eval_id: next.id, work_item_id: viaOld.workId },
     ]));
-    expect(await counts(f)).toEqual({ ...NOTHING, routing_decision: 2, work_item: 2, work_mandate: 2, work_input: 2, routing_receipt: 2 });
+    expect(await counts(f)).toEqual({ ...NOTHING, routing_decision: 2, work_item: 2, work_mandate: 2, work_input: 2, run_launch: 2, routing_receipt: 2 });
   });
 
   it('到期之后这一回合才来提交或接纳：一律拒绝，不开新评估、不建单；到期前已接纳的照常回到原决定', async () => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-09T10:00:00Z'));
     const { f, call } = await setup({ dispatchTickMs: 20 });
     const first = ok(await call('pa24_route', { items: ITEMS, decisions: [{ quote: A, line: LINE_A }] }));
-    const accepted = { ...NOTHING, routing_decision: 1, work_item: 1, work_mandate: 1, work_input: 1, routing_receipt: 1 };
+    const accepted = { ...NOTHING, routing_decision: 1, work_item: 1, work_mandate: 1, work_input: 1, run_launch: 1, routing_receipt: 1 };
     f.taken(1, E);
     await until(async () => (await f.rows('select delivered_at from pa24.routing_eval'))[0].delivered_at instanceof Date, 'the deadline to start');
     vi.setSystemTime(new Date((await f.rows('select due_at from pa24.routing_eval'))[0].due_at.getTime() + 1));
@@ -341,7 +335,7 @@ describe('未决项重评：到期重排与策略变化', () => {
       { work_item_id: workA, eval_id: before.id, policy_version: before.policy_version },
       { work_item_id: after.results[0].workId, eval_id: evaluations[1].id, policy_version: evaluations[1].policy_version },
     ]));
-    expect(await counts(f)).toEqual({ ...NOTHING, routing_decision: 2, work_item: 2, work_mandate: 2, work_input: 2, routing_receipt: 1 });
+    expect(await counts(f)).toEqual({ ...NOTHING, routing_decision: 2, work_item: 2, work_mandate: 2, work_input: 2, run_launch: 2, routing_receipt: 1 });
   });
 });
 
@@ -349,7 +343,7 @@ describe('这一回合握着的消息已不再是它的', () => {
   it('收件记录已被拒：不能再提交或接纳新项，已接纳的回到原决定，没有任何新增', async () => {
     const { f, call } = await setup();
     const first = ok(await call('pa24_route', { items: ITEMS, decisions: [{ quote: A, line: LINE_A }] }));
-    const accepted = { ...NOTHING, routing_decision: 1, work_item: 1, work_mandate: 1, work_input: 1, routing_receipt: 1 };
+    const accepted = { ...NOTHING, routing_decision: 1, work_item: 1, work_mandate: 1, work_input: 1, run_launch: 1, routing_receipt: 1 };
     // As a cancelled turn's row is left: refused, with the reason.
     await f.rt.repos.inbox.mark(E, { status: 'rejected', error: '目标会话已取消' });
     const refused = ok(await call('pa24_route', { items: ITEMS, decisions: [{ quote: B, line: LINE_B }, { quote: A, line: '再说一次' }] }));
@@ -395,7 +389,7 @@ describe('这一版 pa24_route 不分派的角色', () => {
     const decided = ok(await call('pa24_route', { decisions: quotes.map(quote => ({ quote, line: '受理' })) }));
     expect(decided.results.map(result => result.outcome)).toEqual(['refused', 'refused', 'refused', 'refused']);
     expect(decided.results[0].reason).toMatch(/请用 pa24_delegate 委派 handwriting/);
-    expect(decided.results[1].reason).toMatch(/受管业务 Skill 暂不经 pa24_route 分派/);
+    expect(decided.results[1].reason).toMatch(/这一项交给受管业务 Skill：请在决定里用 skill 写明业务 Skill 的名字/);
     expect(decided.results[2].reason).toMatch(/未注册的 Worker 类型：nobody/);
     expect(decided.results[3].reason).toMatch(/「归档」已注册但业务能力尚未交付/);
     expect(await counts(f)).toEqual(NOTHING);
@@ -415,19 +409,202 @@ describe('这一版 pa24_route 不分派的角色', () => {
   });
 });
 
-describe('隔离消息入口关着', () => {
-  it('pa24_route 明确不可用；pa24_delegate 照旧直接建单，不带决定与授权', async () => {
-    const f = await opened({ router: false });
+describe('受管业务 Skill 经 pa24_route 分派（#350）', () => {
+  const SKILL_TEXT = '列出我今天到期的待办', LINE = '到期待办：列出今天到期的待办';
+  /** A managed business Skill installed and enabled in the workspace, which then allows it — as an owner does,
+   * by the Skill's name in extraBusinessSkills — and the Lead's turn open on one request. */
+  async function skillFixture(options) {
+    const f = await opened();
+    const skill = await managedSkill(f.rt.db, options);
+    await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
+    await ownerMessage(f, E, SKILL_TEXT);
+    return { f, skill, ...await leadTurn(f) };
+  }
+  /** One request, read as an item for a managed business Skill, and what the Lead decides for it. */
+  const route = (call, decision = {}) => call('pa24_route', {
+    items: [{ quote: SKILL_TEXT, role: 'skill', title: '到期待办' }], decisions: [{ quote: SKILL_TEXT, line: LINE, ...decision }],
+  });
+
+  it('分派项标为 skill、决定写明业务 Skill 名：接纳为同一交办上一条关联本决定与授权的 SkillRun，钉住启用版本与参数；完成标准取自 Skill 契约，授权是 Skill 声明的业务动作', async () => {
+    const { f, call, skill } = await skillFixture();
+    const decided = ok(await route(call, { skill: skill.entry.name, note: '只读待办，不改待办' }));
+    const [result] = decided.results;
+    expect(result).toMatchObject({ quote: SKILL_TEXT, outcome: 'accepted', workId: expect.stringMatching(/^pa24-work-skill-[0-9a-f-]{36}$/), decisionId: expect.any(String), mandateId: expect.any(String) });
+    const [item] = await f.rows('select id, role, title, execution_mode, status, decision_id, mandate_id, child_session_id from pa24.work_item');
+    expect(item).toMatchObject({ id: result.workId, role: 'skill', title: '到期待办', execution_mode: 'skill', decision_id: result.decisionId, mandate_id: result.mandateId, child_session_id: expect.stringMatching(/^pa24-skill-/) });
+    expect(item.status).not.toBe('queued');
+
+    // One Skill run, waiting at this work item when accepted: the entry session is its source, the request id names the decision.
+    const [run] = await f.rows('select id, work_item_id, skill_id, version_id, source_session_id, session_id, mode, trial, request_id from pa24.skill_run');
+    expect(run).toEqual({ id: expect.any(String), work_item_id: result.workId, skill_id: skill.entry.id, version_id: skill.version.id, source_session_id: f.access(),
+      session_id: item.child_session_id, mode: 'business', trial: false, request_id: `dispatch:${result.decisionId}` });
+    // The mandate pins the Skill's identity, parameters and version; nobody declared tools or actions in the call.
+    const mandate = await mandateOf(f, result.workId);
+    expect(mandate.execution).toEqual({ kind: 'skill', skill: { id: skill.entry.id, versionId: skill.version.id, packageHash: skill.version.package_data.hash, parameters: {} },
+      completionCriteria: '标注清单来源' });
+    expect(mandate.capabilities).toEqual([{ kind: 'pa24', name: 'task_list', effect: 'read', recovery: 'ledger' }]);
+    expect(mandate.source).toMatchObject({ kind: 'feishu', sessionId: f.access() });
+    expect((await f.rt.repos.routingDecisions.get(result.decisionId)).route_note).toBe('只读待办，不改待办');
+    expect(await counts(f)).toEqual({ ...NOTHING, routing_decision: 1, work_item: 1, work_mandate: 1, run_launch: 1, routing_receipt: 1 });
+    // One receipt to the owner, in the form a professional Worker's takes.
+    expect(decided.receipt).toBe(`已安排交办：${LINE}（编号 ${result.workId}）`);
+  });
+
+  it('参数按 Skill 契约校验：缺必填参数、带未声明的参数、不是字段映射，都不接纳并说明，什么也不留下；补齐后参数钉在授权和运行里', async () => {
+    const { f, call, skill } = await skillFixture({ parameters: { sourceId: { type: 'string', required: true }, limit: { type: 'integer', default: 20 } } });
+    const refused = ok(await route(call, { skill: skill.entry.name, parameters: {} }));
+    expect(refused.results[0]).toMatchObject({ quote: SKILL_TEXT, outcome: 'refused', reason: expect.stringMatching(/缺少必填参数：sourceId/) });
+    expect(ok(await route(call, { skill: skill.entry.name, parameters: { sourceId: '清单甲', extra: 1 } })).results[0].reason).toMatch(/未知参数：extra/);
+    expect(ok(await route(call, { skill: skill.entry.name, parameters: '清单甲' })).results[0].reason).toBe('parameters 须为字段映射。');
+    expect(await counts(f)).toEqual({ ...NOTHING, routing_decision: 0, work_item: 0, work_mandate: 0, run_launch: 0, routing_receipt: 0 });
+    expect(await f.rows('select 1 as row from pa24.skill_run')).toEqual([]);
+
+    const accepted = ok(await route(call, { skill: skill.entry.name, parameters: { sourceId: '清单甲', limit: 5 } }));
+    expect(accepted.results[0].outcome).toBe('accepted');
+    const pinned = { id: skill.entry.id, versionId: skill.version.id, packageHash: skill.version.package_data.hash, parameters: { sourceId: '清单甲', limit: 5 } };
+    expect((await mandateOf(f, accepted.results[0].workId)).execution).toEqual({ kind: 'skill', skill: pinned, completionCriteria: '标注清单来源' });
+    const [run] = await f.rows('select snapshot from pa24.skill_run');
+    expect(run.snapshot.parameters).toEqual({ sourceId: '清单甲', limit: 5 });
+  });
+
+  it('Lead 不能把工作交给的 Skill，各自说明原因：目录里没有、没放行、业务 Skill 没启用；每次被拒后账本里什么也没有', async () => {
+    const { f, call, skill } = await skillFixture();
+    expect(ok(await route(call, { skill: 'pa24-not-there' })).results[0].reason).toMatch(/「pa24-not-there」不在24私助的 Skill 目录里/);
+    const allowed = f.rt.config.extraBusinessSkills;
+    await f.rt.updateWorkspaceConfig({ extraBusinessSkills: [] });
+    expect(ok(await route(call, { skill: skill.entry.name })).results[0].reason).toMatch(/未在 extraBusinessSkills 放行/);
+    await f.rt.updateWorkspaceConfig({ extraBusinessSkills: allowed, enabledWorkers: ['memo', 'calendar', 'tasks'] });
+    expect(ok(await route(call, { skill: skill.entry.name })).results[0].reason).toBe('业务 Skill（skill）未在配置中启用（enabledWorkers）。');
+    expect(await counts(f)).toEqual(NOTHING);
+    expect(await f.rows('select 1 as row from pa24.skill_run')).toEqual([]);
+
+    // Allowed again, the same decision is accepted: the refusals left nothing behind.
+    await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'] });
+    expect(ok(await route(call, { skill: skill.entry.name })).results[0].outcome).toBe('accepted');
+  });
+
+  it('分派给专业角色的项带上 skill 或 parameters：被拒并说明，这两个字段不会被悄悄忽略', async () => {
+    const { f, call } = await setup();
+    ok(await call('pa24_route', { items: ITEMS }));
+    const decided = ok(await call('pa24_route', { decisions: [{ quote: A, line: LINE_A, skill: 'pa24-whatever' }, { quote: B, line: LINE_B, parameters: { a: 1 } }] }));
+    for (const result of decided.results) expect(result.reason).toMatch(/这一项分派给专业 Worker「(calendar|tasks)」：skill 和 parameters 只用于 role 为 skill 的分派项/);
+    expect(await counts(f)).toEqual(NOTHING);
+    expect(f.launches()).toBe(0);
+  });
+
+  it('已禁用的受管业务 Skill、确定性模板和本地编程 Skill：都不经消息入口分派，说明是哪一种', async () => {
+    const { f, call, skill: managed } = await skillFixture();
+    const template = await managedSkill(f.rt.db, { name: 'weekly-rollup', displayName: '本周汇总', track: 'template', content: '汇总本周。' });
+    const local = await managedSkill(f.rt.db, { name: 'code-refactor', displayName: '代码重构', mode: 'local', content: '重构这段代码。' });
+    await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [managed.entry.name, template.entry.name, local.entry.name] });
+    await f.rt.repos.skills.change({ requestId: randomUUID(), requestHash: randomUUID(), op: 'disable', id: managed.entry.id, expectedRevision: managed.entry.revision });
+
+    const reasons = [];
+    for (const skill of [managed, template, local]) reasons.push(ok(await route(call, { skill: skill.entry.name })).results[0].reason);
+    expect(reasons[0]).toMatch(/Skill 已禁用、删除或不存在/);
+    expect(reasons[1]).toBe('「本周汇总」是确定性模板，不经消息入口分派。');
+    expect(reasons[2]).toBe('「代码重构」是本地编程 Skill，不经消息入口分派。');
+    expect(await counts(f)).toEqual(NOTHING);
+    expect(await f.rows('select 1 as row from pa24.skill_run')).toEqual([]);
+    expect(f.launches()).toBe(0);
+  });
+});
+
+// #350: what a routed item may touch is fixed when it is accepted, item by item. A platform write rests on the
+// owner's own words in her message; a read is narrowed to the source she named, where she named one.
+describe('pa24_route 按项授权（#350）：写授权落在主人原话上，读授权可按登记来源收窄', () => {
+  /** Two calendar sources and one to-do list, as the owner registered them; the personal calendar is the default. */
+  const SOURCES = { version: 1, entries: [
+    { id: 'cal-personal', domain: 'calendar', platform: 'feishu', name: '个人日历', purpose: 'personal', ownerId: 'owner', resourceKind: 'calendar', resourceId: 'cal_personal', filter: 'all', access: 'readwrite', enabled: true },
+    { id: 'cal-team', domain: 'calendar', platform: 'feishu', name: '团队日历', purpose: 'company', ownerId: 'owner', resourceKind: 'calendar', resourceId: 'cal_team', filter: 'all', access: 'readwrite', enabled: true },
+    { id: 'list-inbox', domain: 'todo', platform: 'feishu', name: '待办清单', purpose: 'personal', ownerId: 'owner', resourceKind: 'tasklist', resourceId: 'list_inbox', filter: 'all', access: 'readwrite', enabled: true },
+  ], defaults: { calendar: 'cal-personal', todo: 'list-inbox' }, mappings: [], meetingDurationMinutes: null };
+  const ASKED = '在团队日历上建一个复盘会';
+  const MESSAGE = `查一下明天下午的日程，${ASKED}`;
+  const ITEM = { quote: ASKED, role: 'calendar', title: '建复盘会' }, LINE = '建复盘会：在团队日历上建一个复盘会';
+  const CALENDAR_WRITES = ['calendar_cancel', 'calendar_create', 'calendar_reminders', 'calendar_update'];
+  const refused = result => { expect(result.outcome, JSON.stringify(result)).toBe('refused'); return result.reason; };
+  async function routed(options = {}) {
+    const f = await opened({ config: { sources: SOURCES }, ...options }); cleanup.push(() => f.cleanup());
+    await ownerMessage(f, E, MESSAGE);
+    return { f, ...await leadTurn(f) };
+  }
+  async function decide(call, decision, items = [ITEM]) {
+    ok(await call('pa24_route', { items }));
+    return ok(await call('pa24_route', { decisions: [{ quote: ASKED, line: LINE, ...decision }] })).results[0];
+  }
+  const grantsOf = async (f, workId) => (await mandateOf(f, workId)).capabilities;
+
+  it('主人原话要求改动的那一项：决定里用 writes 逐字引用那句原话，这一项才拿到该域的平台写授权——各带固定的目标与原话依据；没引用到的域仍然没有', async () => {
+    const { f, call } = await routed();
+    const decided = await decide(call, { writes: [{ domain: 'calendar', quote: ASKED }], targets: { calendar: '团队日历' } });
+    expect(decided.outcome).toBe('accepted');
+    const grants = await grantsOf(f, decided.workId);
+    const basis = { quote: ASKED, start: MESSAGE.indexOf(ASKED), end: MESSAGE.length };
+    expect(grants.filter(capability => CALENDAR_WRITES.includes(capability.name))).toEqual(CALENDAR_WRITES.map((name, index) => ({
+      kind: 'pa24', name, effect: 'write', recovery: 'ledger', basis, targets: [{ domain: 'calendar', sourceId: 'cal-team', capability: ['cancel', 'create', 'reminders', 'update'][index] }],
+    })));
+    // The same source, named by the owner, narrows the reads of that domain; the to-do writes are not this item's to make.
+    expect(grants.find(capability => capability.name === 'calendar_query')).toEqual({ kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger', targets: [{ domain: 'calendar', sourceId: 'cal-team', capability: 'read' }] });
+    expect(grants.some(capability => capability.name === 'task_create')).toBe(false);
+    // Actions outside the fixed-target tables keep what the role definition grants.
+    expect(grants.find(capability => capability.name === 'plan_today')).toEqual({ kind: 'pa24', name: 'plan_today', effect: 'write', recovery: 'ledger' });
+  });
+
+  it('没写 targets：写目标取接纳时工作区的缺省来源，读不收窄', async () => {
+    const { f, call } = await routed();
+    const decided = await decide(call, { writes: [{ domain: 'calendar', quote: ASKED }] });
+    const grants = await grantsOf(f, decided.workId);
+    expect(grants.find(capability => capability.name === 'calendar_create').targets).toEqual([{ domain: 'calendar', sourceId: 'cal-personal', capability: 'create' }]);
+    expect(grants.find(capability => capability.name === 'calendar_query')).toEqual({ kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger' });
+  });
+
+  it('只写 targets、没写 writes：读收窄到那个来源，仍然没有平台写授权', async () => {
+    const { f, call } = await routed();
+    const decided = await decide(call, { targets: { calendar: 'cal-team' } });
+    const grants = await grantsOf(f, decided.workId);
+    expect(grants.find(capability => capability.name === 'calendar_query').targets).toEqual([{ domain: 'calendar', sourceId: 'cal-team', capability: 'read' }]);
+    expect(grants.filter(capability => CALENDAR_WRITES.includes(capability.name))).toEqual([]);
+  });
+
+  it('writes 引的原话不在主人这条消息里：这一项被拒并指回原话；域不是这个角色有平台写动作的域，同样被拒', async () => {
+    const { f, call } = await routed();
+    expect(refused(await decide(call, { writes: [{ domain: 'calendar', quote: '把周报发给客户' }] }))).toMatch(/原话里找不到「把周报发给客户」/);
+    expect(refused(await decide(call, { writes: [{ domain: 'todo', quote: ASKED }] }))).toMatch(/没有 todo 的平台写动作/);
+    expect(refused(await decide(call, { writes: 'calendar' }))).toMatch(/writes 须为数组/);
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
+  it('targets 指到没登记的来源、或不是来源 ID／名称：这一项被拒并说明，不改用缺省来源', async () => {
+    const { f, call } = await routed();
+    expect(refused(await decide(call, { targets: { calendar: 'nope' } }))).toMatch(/明确指定的来源未登记/);
+    // A source of a domain this item's role never writes is still checked when it is named: the Lead's decision is wrong as it stands.
+    expect(refused(await decide(call, { targets: { todo: 'nope' } }))).toMatch(/明确指定的来源未登记/);
+    expect(refused(await decide(call, { targets: { calendar: 7 } }))).toMatch(/targets\.calendar 须为来源 ID 或名称/);
+    expect(refused(await decide(call, { targets: { mail: 'cal-team' } }))).toMatch(/targets 不认识业务域「mail」/);
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
+  it('受管业务 Skill 的项不接受 writes 与 targets：这一版只对专业 Worker 按项授权', async () => {
+    const f = await opened(); cleanup.push(() => f.cleanup());
+    const skill = await managedSkill(f.rt.db);
+    await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
     await ownerMessage(f);
     const { call } = await leadTurn(f);
-    const refused = await call('pa24_route', { items: ITEMS });
-    expect(refused.isError, JSON.stringify(refused)).toBe(true);
-    expect(JSON.stringify(refused)).toMatch(/本宿主未启用隔离消息入口，pa24_route 不可用；交办请用 pa24_delegate/);
-    const legacy = ok(await call('pa24_delegate', { worker: 'tasks', title: '待办清单', instruction: '列出我今天到期的待办' }));
-    expect(legacy).toMatchObject({ worker: 'tasks', status: expect.stringMatching(/^(queued|running)$/) });
-    // The direct path starts the Worker itself; nothing of the router is involved.
-    expect(f.launches()).toBe(1);
-    expect(await f.rows('select decision_id, mandate_id from pa24.work_item')).toEqual([{ decision_id: null, mandate_id: null }]);
-    expect(await f.rows('select 1 as row from pa24.trigger_event')).toEqual([]);
+    ok(await call('pa24_route', { items: [{ quote: B, role: 'skill', title: '到期待办' }] }));
+    const answer = ok(await call('pa24_route', { decisions: [{ quote: B, line: '到期待办：列出今天到期的待办', skill: skill.entry.name, writes: [{ domain: 'todo', quote: B }] }] }));
+    expect(refused(answer.results[0])).toMatch(/业务 Skill 的项不接受 writes 与 targets/);
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
+  it('兼容工具 pa24_delegate 接下的项：授权照旧按角色，没有按项收窄，也没有 access 标记', async () => {
+    const { f, call } = await setup();
+    await call('pa24_route', { items: ITEMS, decisions: [{ quote: A, line: LINE_A }] });
+    const accepted = ok(await call('pa24_delegate', { worker: 'tasks', title: '待办清单', instruction: '列出今天到期的待办' }));
+    const mandate = await mandateOf(f, accepted.workId);
+    expect(mandate.access).toBeUndefined();
+    expect(mandate.capabilities).toEqual(expect.arrayContaining([
+      { kind: 'pa24', name: 'task_list', effect: 'read', recovery: 'ledger' }, { kind: 'pa24', name: 'task_create', effect: 'write', recovery: 'ledger' },
+    ]));
   });
 });

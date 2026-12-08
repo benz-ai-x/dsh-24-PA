@@ -95,6 +95,12 @@ export class WorkItemRepo {
     });
   }
 
+  /** Work accepted through a dispatch decision that has not started. The run admission starts these, each by
+   * its own capacity claim; claimNext leaves them alone. */
+  async dispatchWaiting(): Promise<WorkItemRow[]> {
+    return (await this.db.query<WorkItemRow>("select * from pa24.work_item where decision_id is not null and status = 'queued' order by created_at, id")).rows;
+  }
+
   /** Capacity for one known queued Worker, on the same terms as claimNext. Null when it cannot start now. */
   async claim(id: string, limit = 2): Promise<WorkItemRow | null> {
     return this.db.withTransaction(async tx => {

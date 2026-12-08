@@ -986,6 +986,7 @@ export const MIGRATIONS: readonly { version: number; statements: readonly string
         workspace_id text not null,
         source_identity text not null,
         origin_event_id text not null,
+        origin_message_id text,
         binding_generation text,
         session_id text not null,
         route_key text not null,
@@ -996,6 +997,8 @@ export const MIGRATIONS: readonly { version: number; statements: readonly string
       )`,
       // Events are looked up by the entry conversation they belong to, oldest first.
       `create index if not exists trigger_event_route_idx on pa24.trigger_event (route_key, received_at)`,
+      // A reply that quotes the owner's own message names that message by its id on the platform (#350).
+      `create index if not exists trigger_event_origin_message_idx on pa24.trigger_event (source, origin_message_id)`,
       // The evaluations of one event, one after another. A closed evaluation keeps the policy version it
       // ran under; a re-evaluation under another policy is another row with its own id. Its time limit
       // starts when the Lead's turn takes the event (delivered_at), never while it waits in the queue.
@@ -1117,6 +1120,23 @@ export const MIGRATIONS: readonly { version: number; statements: readonly string
         created_at timestamptz not null default now(),
         updated_at timestamptz not null default now()
       )`,
+      // A business action a work item's own authorization did not allow (#350). Nothing ran: the row is what was
+      // asked — of which item, under which authorization, on which source — and why it was refused. Every refused
+      // request is a row of its own: asking again is asking again.
+      `create table if not exists pa24.action_refusal (
+        id text primary key,
+        work_item_id text not null,
+        mandate_id text,
+        action text not null,
+        requested_domain text,
+        requested_source_id text,
+        granted jsonb,
+        code text not null,
+        reason text not null,
+        created_at timestamptz not null default now()
+      )`,
+      // A work item's refusals are read together, oldest first.
+      `create index if not exists action_refusal_work_idx on pa24.action_refusal (work_item_id, created_at)`,
       `alter table pa24.work_item add column if not exists decision_id text`,
       `alter table pa24.work_item add column if not exists mandate_id text`,
       `alter table pa24.work_item add column if not exists mandate_state text`,

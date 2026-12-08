@@ -4,6 +4,9 @@ import type { InboxRow } from './repo/inbox.js';
 import type { AcceptanceReceiptRow, ReceiptMemberRow } from './repo/routing-receipt.js';
 import type { TriggerEventRow, TriggerSource } from './repo/trigger-event.js';
 import type { WorkRouter } from './work-router.js';
+import { WorkAttach } from './work-attach.js';
+import { WorkHandback } from './work-handback.js';
+import { handbackNote } from './prompts.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
 import { wordCount } from './word-count.js';
 
@@ -81,6 +84,10 @@ function unavailableText(trigger: TriggerEventRow, accepted: number): string {
  * What may be accepted is WorkRouter's; this only moves events between the inbox, the Lead and the owner. */
 export class RoutingEntry {
   readonly receipts: ReceiptBook;
+  /** Where a reply to one of our messages belongs (#350): read from the records, and decided on them. */
+  readonly attach: WorkAttach;
+  /** A run hands a message it holds back to the entry (#350): on record here, and the entry's again. */
+  readonly handback: WorkHandback;
 
   constructor(private readonly deps: {
     db: PaDb;
@@ -88,13 +95,16 @@ export class RoutingEntry {
     router: WorkRouter;
     leadSessionId: () => string;
     policyVersion: () => string;
-    /** Hands an inbox row to the Lead session. The only host boundary. */
-    submit(row: InboxRow): Promise<void>;
+    /** Hands an inbox row to the Lead session. The only host boundary. `note` is said after the owner's words:
+     * what a run said in handing the message back (#350). */
+    submit(row: InboxRow, note?: string): Promise<void>;
     /** Tells the owner, where the event came from, something the event left for them. */
     notify(key: string, text: string, trigger: TriggerEventRow): Promise<void>;
     now?: () => Date;
   }) {
     this.receipts = new ReceiptBook({ db: deps.db, repos: deps.repos });
+    this.attach = new WorkAttach({ db: deps.db, repos: deps.repos });
+    this.handback = new WorkHandback({ db: deps.db, repos: deps.repos });
   }
 
   private now(): Date { return this.deps.now?.() ?? new Date(); }
@@ -112,8 +122,10 @@ export class RoutingEntry {
 
   /** A verified owner message reached the entry. It is registered once and handed to the Lead now, unless an
    * evaluation of the same conversation is in progress: then it waits, and the row stays with the entry. */
-  async receive(input: { row: InboxRow; source: TriggerSource; text: string; replyTarget: unknown }): Promise<{ waiting: boolean; trigger: TriggerEventRow }> {
-    const { trigger } = await this.deps.router.receive({ source: input.source, sessionId: this.deps.leadSessionId(), text: input.text, replyTarget: input.replyTarget });
+  async receive(input: { row: InboxRow; source: TriggerSource; text: string; replyTarget: unknown; originMessageId?: string }): Promise<{ waiting: boolean; trigger: TriggerEventRow }> {
+    const { trigger } = await this.deps.router.receive({
+      source: input.source, sessionId: this.deps.leadSessionId(), text: input.text, replyTarget: input.replyTarget, originMessageId: input.originMessageId,
+    });
     const opening = await this.deps.router.openEvaluation({ triggerId: trigger.id, leadSessionId: trigger.session_id, policyVersion: this.deps.policyVersion() });
     if (!opening.opened) return { waiting: true, trigger };
     await this.handOver(input.row, trigger);
@@ -138,7 +150,9 @@ export class RoutingEntry {
    * where the compatibility tool left the receipt to the Lead. A late turn that accepted nothing has nothing
    * to send: its other output is not the owner's answer, and the event is about to be read again; its reply is
    * null. A turn that failed is still reported, late or not. */
-  async turnEnd(turn: number, inboxEventIds: readonly string[], reply: string, options: { failed?: boolean; settle?: (replies: Record<string, string | null>) => Promise<void> } = {}): Promise<Record<string, string | null>> {
+  /** `answer` is what the turn said to one message, where the turn said different things to different ones;
+   *  `reply` stands where it says nothing. */
+  async turnEnd(turn: number, inboxEventIds: readonly string[], reply: string, options: { failed?: boolean; settle?: (replies: Record<string, string | null>) => Promise<void>; answer?: (inboxEventId: string) => string } = {}): Promise<Record<string, string | null>> {
     const replies: Record<string, string | null> = {};
     const routeKeys = new Set(await this.deps.repos.triggerEvents.routeKeys(this.deps.leadSessionId()));
     for (const inboxEventId of inboxEventIds) {
@@ -148,11 +162,37 @@ export class RoutingEntry {
       const evaluation = await this.deps.repos.routingEvals.activeForTrigger(trigger.id);
       if (evaluation) await this.deps.router.closeEvaluation(evaluation.id, options.failed ? 'failed' : 'answered');
       const receipt = await this.receipts.ofTurn(inboxEventId, turn);
-      replies[inboxEventId] = !evaluation && !receipt && !options.failed ? null : receipt?.text ?? reply;
+      replies[inboxEventId] = !evaluation && !receipt && !options.failed ? null : receipt?.text ?? options.answer?.(inboxEventId) ?? reply;
     }
     await options.settle?.(replies);
     await this.arrangeNext(routeKeys);
     return replies;
+  }
+
+  /** A run handed a message back (#350). The message is the Lead's again, as it was on arrival: evaluated once
+   * more where it arrived, and handed over with what the executor said. Where another evaluation of that
+   * conversation is in progress it waits for that turn's end, as a message held back on arrival does. */
+  async returned(trigger: TriggerEventRow): Promise<void> {
+    const row = await this.deps.repos.inbox.get(trigger.origin_event_id);
+    if (!row) return;
+    const opening = await this.deps.router.openEvaluation({ triggerId: trigger.id, leadSessionId: trigger.session_id, policyVersion: this.deps.policyVersion() });
+    if (opening.opened) await this.takeUpAgain(trigger, row);
+  }
+
+  /** The message a run handed back goes back to the Lead: on record that the entry took it up again, and handed
+   * over with what the run said. Called once the evaluation of it is open. */
+  private async takeUpAgain(trigger: TriggerEventRow, row: InboxRow): Promise<void> {
+    const { triggerDispositions, workItems } = this.deps.repos;
+    const latest = (await this.handback.ofTrigger(trigger.id)).at(-1);
+    if (!latest?.decision_item_id || !latest.work_item_id) return;
+    // On record once per handback it follows.
+    const id = `disposition-${short(taskPlanFingerprint([latest.id, 'reevaluated']))}`;
+    if (!(await triggerDispositions.ofTrigger(trigger.id)).some(disposition => disposition.id === id)) {
+      await triggerDispositions.record({ id, trigger_id: trigger.id, decision_item_id: latest.decision_item_id, kind: 'reevaluated',
+        decision_id: latest.id, work_item_id: latest.work_item_id }, this.deps.db);
+    }
+    const work = await workItems.get(latest.work_item_id);
+    await this.handOver(row, trigger, work ? handbackNote({ title: work.title, workItemId: work.id, reason: latest.route_note ?? '' }) : undefined);
   }
 
   /** Ends the evaluations whose time ran out, and tells the owner when one is left waiting for them. An
@@ -179,15 +219,17 @@ export class RoutingEntry {
         if (!trigger || !row || !['processing', 'delivered'].includes(row.status)) continue;
         const opening = await this.deps.router.openEvaluation({ triggerId, leadSessionId: trigger.session_id, policyVersion: this.deps.policyVersion() });
         if (!opening.opened) return;
-        await this.handOver(row, trigger);
+        // One a run handed back is not handed over as if new: the entry says what it knows about it.
+        if ((await this.handback.ofTrigger(trigger.id)).length) await this.takeUpAgain(trigger, row);
+        else await this.handOver(row, trigger);
       }
     }
   }
 
   /** Hands one row to the Lead. An evaluation whose event the host did not take is over: it holds nothing
    * up, and the event is not handed over again by itself. The row ends as the dispatcher would end it. */
-  private async handOver(row: InboxRow, trigger: TriggerEventRow): Promise<void> {
-    try { await this.deps.submit(row); }
+  private async handOver(row: InboxRow, trigger: TriggerEventRow, note?: string): Promise<void> {
+    try { await this.deps.submit(row, note); }
     catch (error) {
       const evaluation = await this.deps.repos.routingEvals.activeForTrigger(trigger.id);
       if (evaluation) await this.deps.router.closeEvaluation(evaluation.id, 'failed');
