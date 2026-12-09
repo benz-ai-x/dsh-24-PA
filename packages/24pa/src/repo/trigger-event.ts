@@ -78,7 +78,9 @@ export class TriggerEventRepo {
    * without the Lead (#350) — offered to work while the owner was asked which, attached to work, or reached
    * it: where it went is on record, and it is not the Lead's to evaluate — unless the work handed it back:
    * then it is the Lead's again. What an evaluation accepted is no reason to keep an event from the Lead: its
-   * other items may still be waiting for a decision. */
+   * other items may still be waiting for a decision. A message a run handed back, or that went back because the
+   * run ended without reading it (#352), is waiting until the entry has taken it up again — whatever became of
+   * the evaluation it had on arrival: the return is an evaluation of its own. */
   async waiting(routeKey: string, tx: PaQueryer = this.db): Promise<string[]> {
     return (await tx.query<{ id: string }>(`select t.id from pa24.trigger_event t
       where t.route_key = $1
@@ -86,7 +88,9 @@ export class TriggerEventRepo {
         and (exists (select 1 from pa24.trigger_disposition h where h.trigger_id = t.id and h.kind = 'handback')
           or not exists (select 1 from pa24.trigger_disposition d where d.trigger_id = t.id and (d.kind in ('offered', 'reached')
             or d.kind = 'decision' and exists (select 1 from pa24.routing_decision r where r.id = d.decision_id and r.kind = 'attach'))))
-        and coalesce((select e.reason from pa24.routing_eval e where e.trigger_id = t.id order by e.seq desc limit 1), '') in ('', 'expired', 'policy_changed')
+        and (coalesce((select e.reason from pa24.routing_eval e where e.trigger_id = t.id order by e.seq desc limit 1), '') in ('', 'expired', 'policy_changed')
+          or (exists (select 1 from pa24.trigger_disposition h where h.trigger_id = t.id and h.kind = 'handback')
+            and not exists (select 1 from pa24.trigger_disposition r where r.trigger_id = t.id and r.kind = 'reevaluated')))
       order by t.received_at, t.id`, [routeKey])).rows.map(row => row.id);
   }
   /** Registers the event once under the ledger's own workspace identity. The same event under another

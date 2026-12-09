@@ -6,6 +6,7 @@
 // The plugin still spawns a real process and parses real stdout, so only the
 // Feishu network side is replaced.
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
 const statePath = process.env.PA24_LARK_STUB_STATE;
@@ -311,9 +312,21 @@ if (plain[0] === 'calendar' && plain[1] === 'events' && plain[2] === 'create') {
     await writeState({ ...state, failNext: null }); console.log('receipt unavailable'); process.exit(0);
   }
   const body = JSON.parse(argOf('--data'));
+  // As the platform keeps an idempotency key: the same key is answered with the event it already made.
+  const key = argOf('--idempotency-key');
+  const earlier = key ? events.find(event => event.idempotencyKey === key) : undefined;
+  if (earlier) ok({ event: { event_id: earlier.event_id, url: earlier.url, summary: earlier.summary }, idempotent: true });
   const event_id = `evtstub-${events.length + 1}_0`;
-  const record = { event_id, calendar_id: argOf('--calendar-id'), summary: body.summary, start: new Date(Number(body.start_time.timestamp) * 1000).toISOString(), end: new Date(Number(body.end_time.timestamp) * 1000).toISOString(), status: 'active', all_day: false, rrule: body.recurrence ?? null, timezone: body.start_time.timezone, reminders: body.reminders, url: `https://example.feishu.cn/calendar/event/${event_id}`, attendees: [] };
+  const record = { event_id, calendar_id: argOf('--calendar-id'), summary: body.summary, start: new Date(Number(body.start_time.timestamp) * 1000).toISOString(), end: new Date(Number(body.end_time.timestamp) * 1000).toISOString(), status: 'active', all_day: false, rrule: body.recurrence ?? null, timezone: body.start_time.timezone, reminders: body.reminders, url: `https://example.feishu.cn/calendar/event/${event_id}`, attendees: [], idempotencyKey: key ?? null };
   await appendFile(eventsPath, JSON.stringify(record) + '\n');
+  // The platform has written. A held answer waits until the test releases it (`<state>.release`); a lost one
+  // never comes back: the process ends the way a crashed or killed CLI does, with nothing to parse.
+  const held = state.holdNext?.command === 'calendar.events.create', lost = state.loseNext?.command === 'calendar.events.create';
+  if (held || lost) await writeState({ ...state, holdNext: null, loseNext: null });
+  if (lost) process.exit(137);
+  if (held) {
+    for (let waited = 0; waited < 120000 && !existsSync(`${statePath}.release`); waited += 40) await new Promise(resolve => setTimeout(resolve, 40));
+  }
   ok({ event: { event_id, url: record.url, summary: record.summary } });
 }
 if (plain[0] === 'calendar' && plain[1] === '+create') {

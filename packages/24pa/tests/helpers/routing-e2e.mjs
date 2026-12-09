@@ -100,7 +100,14 @@ export function routingBoot(cleanup) {
       for (const line of (await readFile(`${larkState}.events.jsonl`, 'utf8')).split('\n').filter(Boolean)) { const row = JSON.parse(line); latest.set(row.event_id, row); }
       return [...latest.values()];
     };
-    return { get host() { return host; }, llm, ledger: sqlite, rows, count, inject, scriptPath, binding, larkCalls, calendarOf, platformEvents, hostRoot,
+    /** The owner says `text` — a message of her own, or a reply quoting `parentMessageId` — whatever text the
+     *  file booted with. */
+    const say = (eventId, text, extra = {}) => host.api('action', { type: 'test.inject', event: { eventId, senderOpenId: 'ou_test_owner', appId: 'cli_test_app', text, ...extra } });
+    /** How the stub platform answers its next create (#352): held — it writes, then waits for the release file
+     *  before answering; lost — it writes, then ends the way a crashed CLI does. */
+    const larkNext = async behaviour => writeFile(larkState, JSON.stringify({ ownerOpenId: 'ou_test_owner', ...behaviour }));
+    const releaseLark = () => writeFile(`${larkState}.release`, 'released');
+    return { get host() { return host; }, llm, ledger: sqlite, rows, count, inject, say, larkNext, releaseLark, scriptPath, binding, larkCalls, calendarOf, platformEvents, hostRoot, larkState,
       relaunch: async patch => {
         host = await bootHost({ env: { ...baseEnv, ...patch }, root: hostRoot, extraPlugins }); hosts.push(host);
         await ready(host);

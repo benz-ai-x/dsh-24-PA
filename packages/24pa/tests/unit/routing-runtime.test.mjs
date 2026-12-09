@@ -216,10 +216,11 @@ describe('隔离消息入口的工具面与提示', () => {
     expect(off.rt.routerEntrySection()).toBe('');
     // The routing instructions are a section of their own, never part of the prompt every entry gets.
     // Version 3: the section also says how work goes to a managed business Skill and how an item is authorized (#350).
-    expect(ROUTER_ENTRY_SECTION).toMatchObject({ name: '24pa-router-entry', version: 3 });
+    // Version 4: and how the owner's withdrawal of an authorization is put on record (#352).
+    expect(ROUTER_ENTRY_SECTION).toMatchObject({ name: '24pa-router-entry', version: 4 });
     expect(ROUTER_ENTRY_SECTION.order).toBeGreaterThan(901);
     expect(ROUTER_ENTRY_SECTION.order).toBeLessThan(902);
     expect(ROUTER_ENTRY_SECTION.text.startsWith('## ')).toBe(true);
-    for (const anchor of ['pa24_route', 'pa24_delegate', '30 词', '100 词', '主人原话', '直接答复']) expect(ROUTER_ENTRY_SECTION.text).toContain(anchor);
+    for (const anchor of ['pa24_route', 'pa24_delegate', '30 词', '100 词', '主人原话', '直接答复', '撤回', 'revokes']) expect(ROUTER_ENTRY_SECTION.text).toContain(anchor);
   });
 });

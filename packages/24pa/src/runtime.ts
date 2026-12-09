@@ -44,7 +44,7 @@ import { workspaceLedgerIdentity } from './ledger-identity.js';
 import { InboxLifecycle } from './inbox-lifecycle.js';
 import { WeixinAccess } from './weixin-access.js';
 import { weixinIdentity } from './repo/weixin.js';
-import { sameWeixinIdentity, type WeixinEnvelope, type WeixinRequestFn } from './weixin-protocol.js';
+import { sameWeixinIdentity, type WeixinEnvelope, type WeixinIdentity, type WeixinRequestFn } from './weixin-protocol.js';
 import { inspectWeixinInput, readWeixinSession } from './weixin-session.js';
 import type { InboxRow } from './repo/inbox.js';
 import { ModelBudgets } from './model-budgets.js';
@@ -54,7 +54,7 @@ import { WorkCompletionHistory, workExecutionContent, dispatchedResult, isWorkEx
 import { enqueueOutbox } from './repo/outbox.js';
 import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, type TaskRow, type CalendarEventRow, type NewOutbox, type SkillRunRow, type TriggerEventRow } from './repo.js';
 import { RoutingEntry } from './routing-entry.js';
-import { RoutingTools, roleGrant, type DelegationArgs, type RouteDecisionInput, type RouteItemInput } from './routing-tools.js';
+import { RoutingTools, roleGrant, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
 import { RunAdmission, type LaunchIntent, type LaunchOutcome, type LaunchRead, LAUNCH_GAPS, isWaitingForLaunch, launchWaitingWords } from './run-admission.js';
 import { ROUTER_ENTRY_SECTION, dispatchableExecutors, type DispatchableSkill } from './prompts.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
@@ -98,7 +98,9 @@ import { SourceTodo, TodoQueryValidationError } from './source-todo.js';
 import { SourceTodoWrites } from './source-todo-writes.js';
 import { SourceCalendar } from './source-calendar.js';
 import { SourceCalendarWrites } from './source-calendar-writes.js';
-import { effectiveSources, sourceConfigurationFingerprint, SourcePreparationError, type SourcePlatform } from './source-config.js';
+import { OperationReceipts } from './operation-receipts.js';
+import { effectiveSources, sourceConfigurationFingerprint, sourceScopeFingerprint, SourcePreparationError, type SourcePlatform } from './source-config.js';
+import { legacyContinuationEvidence, type LegacyEvidence } from './legacy-work-evidence.js';
 import { skillContract, skillHash, readSkillFile } from './skill-package.js';
 import { skillRequirements } from './skill-requirements.js';
 import { FeishuChannels, mapRemoteEvent, taskExternal, taskFingerprint } from './feishu-channels.js';
@@ -211,6 +213,8 @@ export class PaRuntime {
   private routingInstance: { repos: Repos; entry: RoutingEntry } | null = null;
   /** The run admission for the ledger in use: how work the entry accepted is started (#350). */
   private admissionInstance: { repos: Repos; admission: RunAdmission } | null = null;
+  /** Items found to have lost their authorization (#352): said in the log once for each. */
+  private readonly mandateMissing = new Set<string>();
   /** The two tools the Lead has for new work (#349), over the entry's acceptance interface. */
   private readonly routingTools = new RoutingTools({
     entry: () => this.routingFor(), config: () => this.config, roleDefinition: id => this.roles.get(id),
@@ -498,6 +502,9 @@ export class PaRuntime {
     wecom: args => this.wecomChannels.wecomRun(args),
     sanitize: value => this.sanitizeDiagnostic(value),
   });
+  /** What came of platform writes the ledger has no answer for (#352). */
+  readonly operationReceipts = new OperationReceipts({ repos: () => this.repos!, calendar: () => this.sourceCalendarWrites, reader: () => this.sourceCalendarReader,
+    inFlight: id => this.externalOperations.inFlight(id) });
   readonly sourceCalendarWrites = new SourceCalendarWrites({
     config: () => this.config!, registry: this.sourceRegistry, reader: this.sourceCalendarReader, repos: () => this.repos!, external: this.externalOperations,
     lark: args => runLarkCli(this.larkOptions, args),
@@ -1388,6 +1395,13 @@ export class PaRuntime {
     // Before the work is recovered: a start whose answer is found again puts its item back among the running.
     const admission = this.admissionFor();
     await admission?.recover();
+    // Before the work is recovered: a write the platform holds whose answer was lost is settled on its own record (#352).
+    await this.operationReceipts.recover();
+    // And a supplement that a run took but ended without reading is still the owner's to have evaluated again (#352).
+    for (const workItemId of await this.repos!.workerRuns.unreadWork()) {
+      const item = await this.repos!.workItems.get(workItemId);
+      if (item) await this.releaseUnread(item).catch(error => console.warn(`[pa24] 未读补充退回重评未完成（${workItemId}）：${(error as Error).message}`));
+    }
     // Work whose submit was never claimed (#351) was not asked of the host: the recoveries below have nothing
     // to look at for it. It is started last, once, on the run its acceptance had made.
     const unsubmitted = await admission?.pendingStarts() ?? [];
@@ -2074,6 +2088,7 @@ export class PaRuntime {
     maxWorkers: () => this.config!.maxWorkers,
     available: () => !!this.repos && !!this.config && !this.closed && !this.workspaceChanging,
     start: async item => { await this.startWorker(item); },
+    release: item => this.releaseUnread(item),
     resume: async (item, input) => {
       if (!this.config?.enabledWorkers.includes(item.role)) throw new Error('原职责已撤销启用，不能继续执行。');
       const selected = await this.selectedWorkSkill(item);
@@ -2546,7 +2561,8 @@ export class PaRuntime {
     if (this.routingInstance?.repos !== this.repos) {
       const db = this.db, repos = this.repos;
       this.routingInstance = { repos, entry: new RoutingEntry({
-        db, repos, router: new WorkRouter({ db, repos, verify: trigger => this.routingVerdict(trigger), evaluationTimeoutMs: this.options.evaluationTimeoutMs ?? DEFAULT_EVALUATION_TIMEOUT_MS }),
+        db, repos, router: new WorkRouter({ db, repos, verify: trigger => this.routingVerdict(trigger), policyVersion: () => this.skillPermissionHash(),
+          evaluationTimeoutMs: this.options.evaluationTimeoutMs ?? DEFAULT_EVALUATION_TIMEOUT_MS }),
         leadSessionId: () => this.accessSessionId!, policyVersion: () => this.skillPermissionHash(),
         submit: (row, note) => this.submitOwnerMessage(row, note), notify: (key, text, trigger) => this.notifyEntry(key, text, trigger),
       }) };
@@ -2988,6 +3004,48 @@ export class PaRuntime {
     return null;
   }
 
+  /** What still holds for work the entry did not accept (#352), read from the ledger: the sources its old writes
+   * went to are as they were registered, results still go to the identity they went to, and a Skill it runs
+   * under is still allowed. */
+  private async legacyEvidence(item: WorkItemRow): Promise<LegacyEvidence> {
+    return legacyContinuationEvidence(item, {
+      writes: await this.repos!.operations.forWork(item.id),
+      sourceBound: async target => {
+        const source = effectiveSources(this.config!).entries.find(row => row.id === target.sourceId);
+        const registration = source ? await this.repos!.sources.get(source.id) : null;
+        return !!source && source.enabled && sourceScopeFingerprint(source) === target.scopeHash && !!registration && !registration.removed
+          && registration.revision === target.registrationRevision && registration.identity_key === target.identityKey && source.resourceId === target.resource.id;
+      },
+      deliveryBound: async work => {
+        if (work.delivery === 'weixin') {
+          const binding = this.weixin.remote(work.parent_session_id), target = work.delivery_target as WeixinIdentity | null;
+          return !!binding && !!target && sameWeixinIdentity(target, weixinIdentity(binding));
+        }
+        return !!this.config?.ownerOpenId && /^(feishu|owner)/.test(work.delivery);
+      },
+      skillUsable: async work => (this.config?.extraBusinessSkills ?? []).includes(String(work.skill)),
+    });
+  }
+
+  /** A run of work the entry accepted ended on its own with supplements it never read (#352). The owner's words
+   * reached nobody and were answered by nobody, and nothing handed them back: they go back to the entry, as a
+   * handback the run itself did not make, saying so. What she stopped herself stays where it is. */
+  private async releaseUnread(item: WorkItemRow): Promise<void> {
+    const routing = this.routingFor();
+    if (!routing || !item.decision_id || !['completed', 'failed', 'timed_out'].includes(item.status)) return;
+    for (const input of await this.repos!.workerRuns.unreadSupplements(item.id)) {
+      const eventId = input.scope.ownerInput?.messages[0]?.id ?? '';
+      const trigger = eventId ? await this.repos!.triggerEvents.byOrigin('feishu', eventId) : null;
+      if (!trigger) continue;
+      const { repeated } = await routing.handback.record({ trigger, workItem: item, code: 'ended_unread', policyVersion: this.skillPermissionHash(),
+        reason: `「${item.title}」已${item.status === 'completed' ? '办完' : item.status === 'failed' ? '结束（未完成）' : '超时结束'}，这条补充没有被读到，也没有答复过。` });
+      if (repeated) continue;
+      // The run is over: the message is not its session's to consume any more. The entry takes it up now, or from the waiting list when it can.
+      await this.repos!.inbox.mark(trigger.origin_event_id, { status: 'delivered', requestId: `handback:${trigger.origin_event_id}` });
+      await routing.returned(trigger);
+    }
+  }
+
   /** Pin a follow-up to its original work item: resume the same native child. */
   private async followUpWorkItem(workItemId: string, input: string, inboxEventId: string): Promise<void> {
     const item = await this.repos!.workItems.get(workItemId);
@@ -3006,6 +3064,18 @@ export class PaRuntime {
       await this.notifyOwner(`route-stopped:${inboxEventId}`, `「${item.title}」已按你的要求停止；如需继续请明确说明“继续 ${item.title}”。`);
       await this.repos!.inbox.mark(inboxEventId, { status: 'rejected', error: '事项已停止，不因引用复活' });
       return;
+    }
+    // Work the entry did not accept keeps the rule it always had. With the entry on it goes on only on evidence
+    // that still holds (#352): what is missing is said to the owner, nothing is made up for it, and no run starts.
+    if (!item.decision_id && (UNSETTLED_WORK_STATUSES as readonly string[]).includes(item.status) && this.routingFor()) {
+      const evidence = await this.legacyEvidence(item);
+      if (!evidence.complete) {
+        const gaps = evidence.gaps.map(gap => gap.detail).join('；');
+        await this.notifyOwner(`route-legacy:${inboxEventId}`,
+          `「${item.title}」是不经分派接纳的旧交办。续办前核对的证据不全，没有接续；它的历史仍可查。缺口：${gaps}。如仍需要，请直接说明要办的事，由入口重新分派。`);
+        await this.repos!.inbox.mark(inboxEventId, { status: 'rejected', error: `旧交办证据不全，未接续：${gaps}` });
+        return;
+      }
     }
     try {
       await this.inboxLifecycle.admit(item.child_session_id, inboxEventId, `followup:${inboxEventId}`, async () => {
@@ -3271,8 +3341,9 @@ export class PaRuntime {
     });
   }
 
-  /** `pa24_route` (#349): decides the items of the owner message the calling turn consumed, one by one. */
-  async route(args: { items?: RouteItemInput[]; decisions?: RouteDecisionInput[] }, agent: DshAgent): Promise<unknown> {
+  /** `pa24_route` (#349): decides the items of the owner message the calling turn consumed, one by one, and
+   * puts the owner's withdrawal of an authorization on record (#352). */
+  async route(args: { items?: RouteItemInput[]; decisions?: RouteDecisionInput[]; revokes?: RouteRevokeInput[] }, agent: DshAgent): Promise<unknown> {
     return this.executions.run(async () => {
       await this.assertCall(agent);
       if (!this.routingFor()) throw new Error('本宿主未启用隔离消息入口，pa24_route 不可用；交办请用 pa24_delegate。');
@@ -3572,6 +3643,11 @@ export class PaRuntime {
           }
           if (action === 'skill_run') return { skill: run.snapshot.definition.name, content: run.snapshot.definition.content, parameters: run.snapshot.parameters };
           if (!run.snapshot.contract?.actions?.includes(action)) throw new Error('此业务动作不在本次 Skill 的明确操作范围内。');
+          // The contract is the run's; the authorization underneath it is the owner's, read again as it stands now
+          // (#352): withdrawn allows nothing, and one gone missing is damaged data. The request itself is not
+          // rewritten here — the run's own plan authorization follows.
+          const standing = await this.authorizedWorkAction(item, action, args);
+          if (!standing.allowed) return await this.refusedWorkAction(item, action, standing);
           return await this.capturePlanReads(run, async () => {
             let authorized = run.snapshot.plan ? await this.taskPlanAccess.action(run.snapshot.plan.authorization, action, args) : args;
             if (run.snapshot.plan && Object.hasOwn(this.planningActions, action)) {
@@ -3594,12 +3670,7 @@ export class PaRuntime {
         // on the source it fixed. Decided here, before any handler: what is refused reaches no platform, and is on
         // record. What may run goes to the handler as the item is allowed to ask for it.
         const verdict = await this.authorizedWorkAction(item, action, args);
-        if (!verdict.allowed) {
-          await this.repos.actionRefusals.record({ work_item_id: item.id, mandate_id: item.mandate_id ?? null, action,
-            requested_domain: verdict.target?.domain ?? null, requested_source_id: verdict.target?.sourceId ?? null,
-            granted: verdict.grant, code: verdict.code, reason: verdict.reason });
-          return { status: 'rejected', businessExecuted: false, action, reason: verdict.reason, allowedActions: verdict.allowedActions };
-        }
+        if (!verdict.allowed) return await this.refusedWorkAction(item, action, verdict);
         const allowed = verdict.args;
         if (['focus_update', 'daily_plan_confirm', 'daily_plan_save', 'daily_review_save', 'digest_enable', 'digest_control'].includes(action)) await this.workerRuns.observe(agent.session, true);
         const bounded = Object.hasOwn(this.planningActions, action) ? await this.digest.planningArgs(item, allowed) : allowed;
@@ -3613,12 +3684,28 @@ export class PaRuntime {
     });
   }
 
-  /** Whether a work item's business action may run, as the item's own authorization allows (#350). Only an
-   * authorization fixed to the item is read; an item without one — delegated directly, or by the compatible tool —
-   * is left to the action's own checks, as before. */
+  /** A business action the item's authorization did not allow (#350, #352): put on record and answered as
+   * something the run can act on. No handler ran and nothing reached a platform. Authorization gone missing is
+   * also said in the log, once for an item: that is damaged data, not a decision anyone made. */
+  private async refusedWorkAction(item: WorkItemRow, action: string, verdict: Extract<ActionVerdict, { allowed: false }>): Promise<Record<string, unknown>> {
+    await this.repos!.actionRefusals.record({ work_item_id: item.id, mandate_id: item.mandate_id ?? null, action,
+      requested_domain: verdict.target?.domain ?? null, requested_source_id: verdict.target?.sourceId ?? null,
+      granted: verdict.grant, code: verdict.code, reason: verdict.reason });
+    if (verdict.code === 'no_mandate' && !this.mandateMissing.has(item.id)) {
+      this.mandateMissing.add(item.id);
+      console.warn(`[pa24] 数据异常：交办「${item.title}」（${item.id}）经分派接纳，却找不到授权快照；它的业务动作一律拒绝。`);
+    }
+    return { status: 'rejected', businessExecuted: false, action, reason: verdict.reason, allowedActions: verdict.allowedActions };
+  }
+
+  /** Whether a work item's business action may run, as the item's own authorization allows (#350), as that
+   * authorization stands now (#350 fixed it, #352 reads its state): withdrawn allows nothing, and missing is
+   * damaged data. Only an authorization fixed to the item is read otherwise; an item without one — delegated
+   * directly, or by the compatible tool — is left to the action's own checks, as before. */
   private async authorizedWorkAction(item: WorkItemRow, action: string, args: Record<string, unknown>): Promise<ActionVerdict> {
     const mandate = item.mandate_id ? await this.repos!.workMandates.forWork(item.id) : null;
     return authorizeWorkAction({ action, args, owner: item.owner_input ?? null, sources: effectiveSources(this.config!), recipient: this.config?.ownerOpenId ?? null,
+      decisionId: item.decision_id, mandateState: item.mandate_state,
       mandate: mandate ? { id: mandate.id, decisionId: mandate.decision_id, capabilities: mandate.snapshot.capabilities,
         ...(mandate.snapshot.access ? { access: mandate.snapshot.access } : {}) } : null });
   }

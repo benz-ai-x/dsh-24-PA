@@ -134,3 +134,50 @@ describe('不是按项授权的交办', () => {
     expect(refused(unknown('outreach_send', { content: 'x', instruction: '发给客户' })).code).toBe('third_party');
   });
 });
+
+// #352: the authorization is read again at every action. One the owner withdrew refuses everything from then
+// on; work the entry accepted that has lost its authorization is damaged data, not old work, and runs nothing.
+describe('#352 授权已撤回，或快照缺失', () => {
+  const askAbout = (extra, action = 'calendar_create', args = { summary: '复盘会' }) =>
+    authorizeWorkAction({ action, args, owner: OWNER, sources: SOURCES, recipient: RECIPIENT, ...extra });
+  it('主人在运行中撤回了这一项的授权：新的写动作一律拒绝，写明是撤回；没有获准的动作', () => {
+    const verdict = refused(askAbout({ mandate: ITEM, mandateState: 'revoked' }));
+    expect(verdict).toMatchObject({ code: 'revoked', allowedActions: [] });
+    expect(verdict.reason).toContain('撤回');
+  });
+  it('拒绝记录里仍有这次动作指向哪里、依据的是哪条授予：没指明来源就是获准的那个，指明了就记指明的', () => {
+    // Nothing ran, but what was asked stays on record: the request was going to the team calendar, as it was granted.
+    expect(refused(askAbout({ mandate: ITEM, mandateState: 'revoked' }))).toMatchObject({
+      code: 'revoked', target: { domain: 'calendar', sourceId: 'cal-team' }, grant: expect.objectContaining({ name: 'calendar_create' }) });
+    // A request that names where it is going is recorded as that, wherever it points.
+    expect(refused(askAbout({ mandate: ITEM, mandateState: 'revoked' }, 'calendar_create', { summary: '复盘会', sourceId: 'cal-personal' })))
+      .toMatchObject({ code: 'revoked', target: { domain: 'calendar', sourceId: 'cal-personal' } });
+    expect(refused(askAbout({ mandate: ITEM, mandateState: 'revoked' }, 'calendar_create', { summary: '复盘会', sourceId: 'no-such-calendar' })))
+      .toMatchObject({ code: 'revoked', target: null });
+    // An action the item was never granted has no target and no grant to show.
+    expect(refused(askAbout({ mandate: ITEM, mandateState: 'revoked' }, 'task_create', { summary: '待办' }))).toMatchObject({ code: 'revoked', target: null, grant: null });
+    // An authorization not narrowed to a source (a managed business Skill's) names the action only.
+    expect(refused(askAbout({ mandate: { ...ITEM, access: undefined, capabilities: [grant('calendar_create', { effect: 'write' })] }, mandateState: 'revoked' })))
+      .toMatchObject({ code: 'revoked', target: null, grant: expect.objectContaining({ name: 'calendar_create' }) });
+  });
+  it('读也一样：撤回的是整项授权', () => {
+    expect(refused(askAbout({ mandate: ITEM, mandateState: 'revoked' }, 'calendar_query', { ...WINDOW })).code).toBe('revoked');
+  });
+  it('授权还在：照常按本项授权裁决', () => {
+    expect(askAbout({ mandate: ITEM, mandateState: 'active' }).allowed).toBe(true);
+  });
+  it('经分派接纳的交办却找不到授权快照：报告数据异常并拒绝，不按旧授权放行', () => {
+    const verdict = refused(askAbout({ mandate: null, decisionId: 'decision-a', mandateState: 'active' }));
+    expect(verdict).toMatchObject({ code: 'no_mandate', target: null, grant: null, allowedActions: [] });
+    expect(verdict.reason).toContain('数据异常');
+    // Where the request said it was going stays on record: the source it named, where that is one registered. What
+    // it was granted cannot be read from a snapshot that is not there, so no grant is shown.
+    expect(refused(askAbout({ mandate: null, decisionId: 'decision-a', mandateState: 'active' }, 'calendar_create', { summary: '复盘会', sourceId: 'cal-team' })))
+      .toMatchObject({ code: 'no_mandate', target: { domain: 'calendar', sourceId: 'cal-team' }, grant: null });
+    expect(refused(askAbout({ mandate: null, decisionId: 'decision-a', mandateState: 'active' }, 'calendar_create', { summary: '复盘会', sourceId: 'no-such-calendar' })))
+      .toMatchObject({ code: 'no_mandate', target: null });
+  });
+  it('旧交办与直接路径的交办（没有分派决定、没有快照）：照旧按原请求放行', () => {
+    expect(askAbout({ mandate: null, decisionId: null, mandateState: null })).toEqual({ allowed: true, args: { summary: '复盘会' } });
+  });
+});

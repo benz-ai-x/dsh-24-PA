@@ -4,7 +4,7 @@ import type { WorkOwnerInput } from './work-owner-input.js';
 import { workActionTarget } from './task-plan-access.js';
 
 /** Why the business action of a work item was refused. */
-export type RefusalCode = 'not_granted' | 'target_outside' | 'target_unknown' | 'third_party';
+export type RefusalCode = 'not_granted' | 'target_outside' | 'target_unknown' | 'third_party' | 'revoked' | 'no_mandate';
 
 /** A registered source a request named. */
 export interface NamedSource { domain: SourceDomain; sourceId: string }
@@ -22,6 +22,22 @@ export type ActionVerdict =
       /** What the item was granted, for the executor to correct itself with — never everything its role has. */
       allowedActions: string[];
     };
+
+/** What an item whose authorization the owner withdrew gets for every business action from then on (#352). Nothing
+ *  is allowed: not a read, and not an action its contract or role declares. The refusal still says where the
+ *  request was going — the source it named, else the one it was granted — and the grant it rested on: nothing
+ *  ran, but what was asked stays on record. */
+function revokedWork(input: { action: string; args: Record<string, unknown>; mandate: AuthorizeInput['mandate']; sources: SourceConfiguration }): Extract<ActionVerdict, { allowed: false }> {
+  const scope = workActionTarget(input.action);
+  const grant = input.mandate?.capabilities.find(capability => capability.kind === 'pa24' && capability.name === input.action) ?? null;
+  const granted = grant?.targets?.length === 1 ? grant.targets[0]! : null;
+  let target: NamedSource | null = null;
+  if (scope && grant?.targets?.length) {
+    const named = requestedTarget(input.args, scope.domain, input.sources);
+    target = 'error' in named ? null : named.sourceId ? { domain: scope.domain, sourceId: named.sourceId } : granted;
+  }
+  return { allowed: false, code: 'revoked', reason: '这一项的授权已被主人撤回：不再执行新的业务动作，只核对已经发生的结果。请向主人说明。', target, grant, allowedActions: [] };
+}
 
 /** The source a request names, by the fields business actions take for it; none where the request names none. */
 function requestedTarget(args: Record<string, unknown>, domain: SourceDomain, sources: SourceConfiguration): { sourceId: string | null } | { error: string } {
@@ -55,18 +71,38 @@ function requestedTarget(args: Record<string, unknown>, domain: SourceDomain, so
  * - nothing is sent to anyone else, whatever the role may do: no invitations, no messages, no to-do made
  *   someone else's — results go to the owner, and nowhere else;
  * - a platform write that may run carries the owner's words it rests on, to be kept with the operation. */
-export function authorizeWorkAction(input: {
+/** What the decision is made from. */
+type AuthorizeInput = {
   action: string; args: Record<string, unknown>;
   /** The item's authorization; null where the item has none. */
   mandate: Pick<WorkMandate, 'id' | 'decisionId' | 'capabilities' | 'access'> | null;
   /** The owner's words the item rests on. */
   owner: WorkOwnerInput | null;
   /** The owner as the platform knows her — the only one a to-do may be made the responsibility of. Null where
-   * that is not known: then no one may be named. */
+   *  that is not known: then no one may be named. */
   recipient?: string | null;
+  /** The dispatch decision that accepted the item; null for work the entry did not accept. */
+  decisionId?: string | null;
+  /** What the item's authorization has come to: `revoked` once the owner withdrew it (#352). */
+  mandateState?: string | null;
   sources: SourceConfiguration;
-}): ActionVerdict {
+};
+
+export function authorizeWorkAction(input: AuthorizeInput): ActionVerdict {
   const { action, args, mandate } = input;
+  // The authorization is read again at every action (#352). One the owner withdrew allows nothing from then on,
+  // not a read either; what was already sent for is settled by its own receipt.
+  if (input.mandateState === 'revoked') return revokedWork(input);
+  // Work the entry accepted has its authorization fixed to the item. One without it is damaged data, not old work,
+  // and runs nothing until it is understood.
+  if (!mandate && input.decisionId) {
+    // Where the request said it was going is still on record: the source it named, where that is one registered.
+    // What it was granted cannot be read from a snapshot that is not there, so no grant is shown.
+    const scope = workActionTarget(action);
+    const named = scope ? requestedTarget(args, scope.domain, input.sources) : { sourceId: null };
+    return { allowed: false, code: 'no_mandate', reason: '数据异常：这项交办经分派接纳，却找不到它的授权快照；查清之前不执行任何业务动作。请向主人说明。',
+      target: 'error' in named ? null : named.sourceId && scope ? { domain: scope.domain, sourceId: named.sourceId } : null, grant: null, allowedActions: [] };
+  }
   if (!mandate || mandate.access !== 'item') return { allowed: true, args };
   const granted = mandate.capabilities.filter(capability => capability.kind === 'pa24').map(capability => capability.name).sort();
   const refuse = (code: RefusalCode, reason: string, target: NamedSource | null = null, grant: CapabilityGrant | null = null): ActionVerdict =>

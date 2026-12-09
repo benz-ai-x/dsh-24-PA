@@ -3,6 +3,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import type { Repos } from './repo.js';
 import type { SkillRuns } from './skill-runs.js';
 import type { HistoryFilter, HistoryKind } from './repo/run-history.js';
+import { isUnsettled, operationTarget } from './operation-receipts.js';
 
 interface HistoryContext { binding: string; timeZone: string; repos: Repos; diagnosticRetentionDays?: number }
 const kinds: HistoryKind[] = ['runs', 'work', 'events', 'legacy'];
@@ -84,8 +85,15 @@ export class RunHistory {
     const context = this.context(input.workspaceBinding), work = await context.repos.workItems.get(String(input.workId));
     if (!work) throw new Error('助理交办不存在。');
     const runs = await context.repos.runHistory.list(historyFilter({ kind: 'runs', range: 'all', workId: work.id, offset: input.offset }, context.timeZone));
-    // With the business actions the item was refused and why (#350): nothing ran, so there is no operation row of them.
-    return { work, runs, changes: await context.repos.workControls.history(work.id), refusals: await context.repos.actionRefusals.forWork(work.id), workspaceBinding: context.binding };
+    // With the business actions the item was refused and why (#350): nothing ran, so there is no operation row of
+    // them. And every decision made about the item (#352): whether the owner withdrew its authorization is read
+    // from here, with the acceptance it withdrew.
+    // Platform writes of an item the entry accepted that the ledger has no answer for, with where each was going
+    // and what the last look at it found (#352). Work the entry did not accept is told about as before.
+    const unsettled = work.decision_id ? (await context.repos.operations.forWork(work.id)).filter(isUnsettled)
+      .map(row => ({ operationId: row.id, action: row.action, status: row.status, target: operationTarget(row), checked: row.receipt?._check ?? null })) : undefined;
+    return { work, runs, decisions: await context.repos.routingDecisions.aboutWork(work.id), mandate: await context.repos.workMandates.forWork(work.id), unsettled,
+      changes: await context.repos.workControls.history(work.id), refusals: await context.repos.actionRefusals.forWork(work.id), workspaceBinding: context.binding };
   }
   private redact(value: unknown): string {
     const secrets = (this.deps.secretValues?.() ?? []).filter(Boolean).sort((a, b) => b.length - a.length);

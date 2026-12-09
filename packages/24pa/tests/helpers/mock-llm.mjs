@@ -33,6 +33,21 @@ const writeJson = async (path, value) => {
   await rename(temporary, path);
 };
 
+/** The work id a routing call of the conversation answered with (#352). Its answer comes as text blocks, each a
+ *  JSON text; the id is in their `results`, however deep the quotes are escaped. */
+function workIdOf(results) {
+  const parse = text => { try { return JSON.parse(text); } catch { return null; } };
+  for (const result of results) {
+    const blocks = parse(result);
+    if (!Array.isArray(blocks)) continue;
+    for (const block of blocks) {
+      const found = [].concat(parse(block?.text ?? '')?.results ?? []).map(row => row?.workId).find(id => typeof id === 'string' && id);
+      if (found) return found;
+    }
+  }
+  return '';
+}
+
 export async function startMockLlm({ scriptPath, logPath, recordInputs = false, recordSystem = false, sequenceKey, beforeReply }) {
   const requests = [];
   let scriptQueue = Promise.resolve(), logQueue = Promise.resolve();
@@ -104,7 +119,9 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
         // settlement notices ("Background subagent ... finished") and the
         // host's item-return messages must be answered with a report, never
         // re-delegated. Earlier history must not leak into these decisions.
-        const last = (body.messages ?? []).at(-1);
+        // A system message the host appends after it (a note that tools were
+        // added or removed) is not an input: the last user message is the one.
+        const last = (body.messages ?? []).findLast(message => message.role === 'user');
         const isContinuation =
           last?.role === 'user' && (last.content ?? []).some(b => b.type === 'tool_result');
         const lastText = last?.role === 'user'
@@ -118,7 +135,12 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
           // whatever the conversation's earlier tool results repeat of the original message.
           const handedBack = last?.role === 'user' && !!script.leadReplyWhen
             && (last.content ?? []).some(block => block.type === 'text' && block.text.includes(script.leadReplyWhen.includes));
+          // A later message of the owner's, named by words it holds, gets its own tool call (`leadTools`, first
+          // match). `{{workId}}` in that call stands for the work id the conversation's tool results carry (#352).
+          const scripted = [].concat(script.leadTools ?? []).find(entry => lastText.includes(entry.includes));
+          const filled = JSON.parse(JSON.stringify(scripted?.tool ?? null).replaceAll('{{workId}}', workIdOf(toolResults)));
           step = handedBack ? { text: script.leadReplyWhen.text }
+            : scripted ? { tool: filled }
             : lastText.includes(script.leadRequestText) ? { tool: script.leadTool }
             : { text: script.leadReply ?? '已收到既有回执。' };
         } else if (isNotice) {

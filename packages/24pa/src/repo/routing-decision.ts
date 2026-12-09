@@ -1,9 +1,9 @@
 import type { PaDb, PaQueryer } from '../db.js';
 
 /** What was decided about one item: accepted as new work, attached to existing work, handed back by the work
- * that held it, stopped, left alone, or left without a decision this time. `unavailable` is about the whole
- * evaluation: it formed no valid decision, and names no item. */
-export type DecisionKind = 'accept' | 'attach' | 'handback' | 'stop' | 'ignore' | 'unavailable';
+ * that held it, stopped, its authorization withdrawn by the owner, left alone, or left without a decision this
+ * time. `unavailable` is about the whole evaluation: it formed no valid decision, and names no item. */
+export type DecisionKind = 'accept' | 'attach' | 'handback' | 'stop' | 'revoke' | 'ignore' | 'unavailable';
 
 export interface RoutingDecisionRow {
   id: string;
@@ -36,6 +36,11 @@ export class RoutingDecisionRepo {
   }
   async get(id: string, tx: PaQueryer = this.db): Promise<RoutingDecisionRow | null> {
     return (await tx.query<RoutingDecisionRow>('select * from pa24.routing_decision where id = $1', [id])).rows[0] ?? null;
+  }
+  /** Every decision made about one piece of work, on whichever of the owner's messages — its acceptance, what
+ * was attached to it, what it handed back, whether its authorization was withdrawn — oldest first. */
+  async aboutWork(workItemId: string, tx: PaQueryer = this.db): Promise<RoutingDecisionRow[]> {
+    return (await tx.query<RoutingDecisionRow>('select * from pa24.routing_decision where work_item_id = $1 order by created_at, id', [workItemId])).rows;
   }
   /** How many of one trigger's items were accepted. */
   async acceptedCount(triggerId: string, tx: PaQueryer = this.db): Promise<number> {

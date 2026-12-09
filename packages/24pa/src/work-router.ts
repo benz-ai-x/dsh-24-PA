@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PaDb, PaQueryer } from './db.js';
 import type { Repos } from './repo/index.js';
-import { decisionItemId, type RoutingEvalRow, type RoutingEvaluation, type RoutingItem, type RoutingItemRow } from './repo/routing-eval.js';
+import { decisionItemId, type OwnerIntentRef, type RoutingEvalRow, type RoutingEvaluation, type RoutingItem, type RoutingItemRow } from './repo/routing-eval.js';
 import type { RoutingDecisionRow } from './repo/routing-decision.js';
 import type { CapabilityGrant, SkillRef, WorkMandate } from './repo/work-mandate.js';
 import type { SkillRunAdmission } from './repo/skill-run.js';
@@ -63,6 +63,11 @@ export interface AcceptedWork {
 
 export type EvaluationOpening = { opened: true; eval: RoutingEvalRow } | { opened: false; waiting: true; active: string };
 
+/** What the owner's withdrawal of one item's authorization came to. */
+export type Revocation =
+  | { outcome: 'revoked' | 'repeated'; decision: RoutingDecisionRow; workItemId: string; mandateId: string }
+  | { outcome: 'refused'; reason: string };
+
 /** How an evaluation that ran out of time ended. */
 export type EvaluationExpiry =
   | { outcome: 'requeued'; eval: RoutingEvalRow; /** Where in the row of consecutive expiries this one is. */ expiries: number }
@@ -89,6 +94,8 @@ export function actionGrants(actions: readonly string[]): CapabilityGrant[] {
 export class WorkRouter {
   constructor(private readonly deps: {
     db: PaDb; repos: Repos; verify: (trigger: TriggerEventRow) => Promise<AdmissionVerdict>; evaluationTimeoutMs?: number;
+    /** The policy now in force, for a decision that is not made under an evaluation. */
+    policyVersion: () => string;
   }) {}
 
   /** Registers one source event once, before anything is decided about it. */
@@ -259,6 +266,52 @@ export class WorkRouter {
         request_hash: taskPlanFingerprint([input.execution.skill, input.execution.admission]),
       }, tx);
       return { repeated: false, decision, workItemId, mandateId, run: { kind: 'skill', runId: run.id } };
+    });
+  }
+
+  /** Withdraws the authorization of one accepted item on the owner's words, in a transaction of its own. The
+   * decision and the item's state commit together; the authorization snapshot itself is never touched. The run
+   * is not stopped: from now on the item's business actions are refused, and what it already sent for is settled
+   * by its own receipt. Refused, and nothing written, for work the entry did not accept — it has no authorization
+   * to withdraw — and when the one withdrawing is not the one who granted. */
+  revoke(input: { triggerId: string; caller: { sessionId: string }; workItemId: string; words: OwnerIntentRef }): Promise<Revocation> {
+    return this.deps.db.withTransaction(async tx => {
+      const { triggerEvents, routingEvals, routingDecisions, workItems, workMandates } = this.deps.repos;
+      const trigger = await triggerEvents.get(input.triggerId, tx);
+      if (!trigger) throw new Error('事件尚未登记，不能撤回授权。');
+      if (trigger.session_id !== input.caller.sessionId) throw new Error('本次调用不属于该事件的发起入口，不能撤回授权。');
+      const { quote, start, end } = input.words;
+      if (!Number.isInteger(start) || !Number.isInteger(end) || (trigger.text ?? '').slice(start, end) !== quote) {
+        throw new Error(`撤回授权须逐字引用主人这条消息里的原话：「${quote}」不在其中。`);
+      }
+      const work = await workItems.get(input.workItemId, tx);
+      if (!work) return { outcome: 'refused', reason: `没有这项交办：${input.workItemId}。` };
+      if (!work.decision_id || !work.mandate_id) {
+        return { outcome: 'refused', reason: `「${work.title}」不是经分派接纳的交办，没有可撤回的授权快照；要停下它请用 pa24_jobs 停止。` };
+      }
+      const mandate = await workMandates.forWork(work.id, tx);
+      if (!mandate) {
+        return { outcome: 'refused', reason: `数据异常：「${work.title}」经分派接纳，却找不到授权快照；它的业务动作本就一律拒绝，没有可撤回的授权。请向主人说明。` };
+      }
+      const source = mandate.snapshot.source;
+      if (source.identityKey !== trigger.source_identity || source.generation !== (trigger.binding_generation ?? undefined)) {
+        return { outcome: 'refused', reason: `「${work.title}」的授权来自另一个身份或绑定，这条消息不能撤回它。` };
+      }
+      const repeated = (decision: RoutingDecisionRow): Revocation => ({ outcome: 'repeated', decision, workItemId: work.id, mandateId: work.mandate_id! });
+      const decisionItemIdOf = decisionItemId(trigger.id, input.words);
+      const decisionId = `decision-${short(taskPlanFingerprint([trigger.id, decisionItemIdOf, 'revoke']))}`;
+      const prior = await routingDecisions.get(decisionId, tx);
+      if (prior) return repeated(prior);
+      // Withdrawn on another of the owner's messages: that first decision is the one to return.
+      const first = work.mandate_state === 'revoked' ? (await routingDecisions.aboutWork(work.id, tx)).find(row => row.kind === 'revoke') : null;
+      if (first) return repeated(first);
+      const evaluation = await routingEvals.activeForTrigger(trigger.id, tx);
+      const decision = await routingDecisions.record({
+        id: decisionId, trigger_id: trigger.id, decision_item_id: decisionItemIdOf, eval_id: evaluation?.id ?? null,
+        policy_version: this.deps.policyVersion(), kind: 'revoke', reason_code: 'owner_revoked', work_item_id: work.id, mandate_id: work.mandate_id, route_note: quote,
+      }, tx);
+      await workItems.setMandateState(tx, work.id, 'revoked');
+      return { outcome: 'revoked', decision, workItemId: work.id, mandateId: work.mandate_id };
     });
   }
 

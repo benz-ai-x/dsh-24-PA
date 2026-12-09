@@ -114,6 +114,18 @@ export class WorkerRunRepo {
   async inputs(id: string): Promise<WorkerInputRow[]> {
     return (await this.db.query<WorkerInputRow>('select * from pa24.worker_run_input where run_id = $1 order by created_at, execution_id', [id])).rows;
   }
+  /** The supplements handed to a work item's runs that no turn of theirs ever took (#352): with the run over,
+   * they reached nobody. */
+  async unreadSupplements(workItemId: string): Promise<WorkerInputRow[]> {
+    return (await this.db.query<WorkerInputRow>(`select i.* from pa24.worker_run_input i join pa24.worker_run r on r.id = i.run_id
+      where r.work_item_id = $1 and i.scope->>'input' = 'followup' and i.status = 'received' and i.adopted_turn is null
+      order by i.created_at, i.execution_id`, [workItemId])).rows;
+  }
+  /** The work items whose runs hold a supplement no turn ever took (#352). */
+  async unreadWork(): Promise<string[]> {
+    return (await this.db.query<{ work_item_id: string }>(`select distinct r.work_item_id from pa24.worker_run_input i join pa24.worker_run r on r.id = i.run_id
+      where i.scope->>'input' = 'followup' and i.status = 'received' and i.adopted_turn is null`)).rows.map(row => row.work_item_id);
+  }
   async ownerInputResults(sourceId: string): Promise<{ scope: WorkExecutionScope; adopted: string; status: string; outbox_key: string | null }[]> {
     return (await this.db.query<{ scope: WorkExecutionScope; adopted: string; status: string; outbox_key: string | null }>(`
       select i.scope, i.status as adopted, r.status, o.dedup_key as outbox_key

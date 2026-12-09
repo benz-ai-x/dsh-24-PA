@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OWNER_TEXT as TEXT, QUOTE_A as A, QUOTE_B as B, EVENT_E, routingFixture, ownerMessage, until, leadTurn } from '../helpers/routing-runtime.mjs';
+import { managedSkill } from '../helpers/superagent-dispatch.mjs';
 
 // #350: a work item the isolated entry accepted runs a business action only as its own authorization allows —
 // what the owner's words asked of it, on the source they named. The check is made before any handler: what is
@@ -212,5 +213,89 @@ describe('不经入口接纳的交办', () => {
     const answer = await f.rt.work({ action: 'calendar_query', ...WINDOW }, f.agents.get(delegated.workId));
     expect(answer.sources.map(source => source.sourceId)).toEqual(['cal-personal', 'cal-team']);
     expect(await f.rows('select count(*) as n from pa24.action_refusal')).toEqual([{ n: 0 }]);
+  });
+});
+
+// #352: the authorization is read again at every action, as it stands now. One the owner withdrew allows nothing
+// from then on, for either executor; one gone missing from work the entry accepted is damaged data and runs nothing.
+describe('#352 授权撤回之后，或快照缺失', () => {
+  const GRANT = { writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: 'cal-team' } };
+  const revoke = (f, workId) => f.rt.db.withTransaction(tx => f.rt.repos.workItems.setMandateState(tx, workId, 'revoked'));
+  /** A managed business Skill's item, accepted read-only as the sample asks, its run started. */
+  async function skillItem() {
+    const f = await routingFixture({ router: true, stubLark: true, config: { sources: SOURCES } }); cleanup.push(() => f.cleanup());
+    const skill = await managedSkill(f.rt.db);
+    await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
+    await ownerMessage(f, EVENT_E, '下班前把到期待办列出来，标上来源');
+    const { call } = await leadTurn(f, 1, EVENT_E);
+    const decided = ok(await call('pa24_route', { items: [{ quote: '把到期待办列出来', role: 'skill', title: '到期待办' }],
+      decisions: [{ quote: '把到期待办列出来', line: '到期待办：列出今天到期的待办', skill: skill.entry.name, note: '只读待办，不改待办' }] })).results[0];
+    expect(decided.outcome, JSON.stringify(decided)).toBe('accepted');
+    await until(() => f.launches() === 1, 'the Skill run to be started');
+    const [run] = await f.rows('select session_id from pa24.skill_run');
+    return { f, workId: decided.workId, runner: f.agents.get(run.session_id) };
+  }
+  it('主人撤回了这一项的授权、运行还在：同一运行向原获准目标再发起原本允许的写入——拒绝并记录，平台新增写入 0；交办和运行不动', async () => {
+    const { f, workId, worker } = await writeItem(GRANT);
+    // Before the withdrawal: one real write to the approved target.
+    expect((await f.rt.work({ action: 'calendar_create', ...CREATE }, worker)).status).not.toBe('rejected');
+    expect(await createdOn(f)).toEqual(['cal_team']);
+
+    await revoke(f, workId);
+
+    const again = await f.rt.work({ action: 'calendar_create', ...CREATE, summary: '第二次复盘会' }, worker);
+    expect(again).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'calendar_create', allowedActions: [] });
+    expect(again.reason).toContain('撤回');
+    // The request named no source: what it was going to is the one it was granted.
+    expect((await refusals(f, workId)).at(-1)).toMatchObject({ work_item_id: workId, mandate_id: await mandateOf(f, workId), action: 'calendar_create',
+      requested_domain: 'calendar', requested_source_id: 'cal-team', granted: expect.objectContaining({ name: 'calendar_create' }), code: 'revoked', reason: again.reason });
+    expect(await createdOn(f)).toEqual(['cal_team']);
+    expect(await f.rows('select status, mandate_state from pa24.work_item where id = $1', [workId])).toEqual([{ status: 'running', mandate_state: 'revoked' }]);
+  });
+
+  it('读也一样：撤回的是整项授权', async () => {
+    const { f, workId, worker } = await queryItem({ targets: { calendar: 'cal-team' } });
+    await revoke(f, workId);
+    expect(await f.rt.work({ action: 'calendar_query', ...WINDOW }, worker)).toMatchObject({ status: 'rejected', allowedActions: [] });
+    expect((await refusals(f, workId)).at(-1)).toMatchObject({ action: 'calendar_query', code: 'revoked' });
+    expect(await reads(f)).toEqual([]);
+  });
+
+  it('受管业务 Skill 的运行：主人撤回授权后，业务动作同样拒绝并记录', async () => {
+    const { f, workId, runner } = await skillItem();
+    expect((await f.rt.work({ action: 'task_list' }, runner)).status).not.toBe('rejected');
+
+    await revoke(f, workId);
+
+    const after = await f.rt.work({ action: 'task_list' }, runner);
+    expect(after).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'task_list', allowedActions: [] });
+    expect(after.reason).toContain('撤回');
+    expect((await refusals(f, workId)).at(-1)).toMatchObject({ action: 'task_list', code: 'revoked', reason: after.reason });
+  });
+
+  it('受管业务 Skill 的运行丢了授权快照：同样按数据异常拒绝', async () => {
+    const { f, workId, runner } = await skillItem();
+    await f.rows('delete from pa24.work_mandate where work_item_id = $1', [workId]);
+
+    const after = await f.rt.work({ action: 'task_list' }, runner);
+
+    expect(after).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'task_list', allowedActions: [] });
+    expect(after.reason).toContain('数据异常');
+    expect((await refusals(f, workId)).at(-1)).toMatchObject({ action: 'task_list', code: 'no_mandate' });
+  });
+
+  it('经分派接纳的交办丢了授权快照：动作一律拒绝、记为数据异常并告警一次，平台 0', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { f, workId, worker } = await writeItem(GRANT);
+      await f.rows('delete from pa24.work_mandate where work_item_id = $1', [workId]);
+      const first = await f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+      expect(first).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: [] });
+      expect(first.reason).toContain('数据异常');
+      await f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+      expect((await refusals(f, workId)).map(row => row.code)).toEqual(['no_mandate', 'no_mandate']);
+      expect(warned.mock.calls.filter(call => String(call[0]).includes('数据异常'))).toHaveLength(1);
+      expect(await writes(f)).toEqual([]);
+    } finally { warned.mockRestore(); }
   });
 });

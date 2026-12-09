@@ -56,6 +56,16 @@ export type RouteResult =
   | { quote: string; outcome: 'accepted' | 'repeated'; workId: string; decisionId: string; decisionItemId: string; mandateId: string }
   | { quote: string; outcome: 'refused'; reason: string };
 
+/** The owner's withdrawal of one authorization she granted before (#352). `quote` is her own words withdrawing
+ * it, in the message the calling turn consumed; `workId` is the item accepted before whose authorization is
+ * withdrawn. */
+export interface RouteRevokeInput { quote: unknown; occurrence?: unknown; workId: unknown }
+
+/** What a withdrawal came to. */
+export type RevokeResult =
+  | { quote: string; outcome: 'revoked' | 'repeated'; workId: string; decisionId: string; decisionItemId: string }
+  | { quote: string; outcome: 'refused'; workId: string; reason: string };
+
 export interface RoutingToolHost {
   entry(): RoutingEntry | null;
   config(): PaConfig | null;
@@ -157,10 +167,11 @@ export class RoutingTools {
     return events.length ? { turn: input.turn, events } : null;
   }
 
-  /** `pa24_route`: the message's items as first read (once), then decisions on them, each on its own. */
-  async route(args: { items?: RouteItemInput[]; decisions?: RouteDecisionInput[] }, turn: RoutedTurn): Promise<{ items?: unknown[]; results?: RouteResult[]; receipt?: string | null; error?: string }> {
+  /** `pa24_route`: the message's items as first read (once), then decisions on them, each on its own; and what
+   * came of the authorizations the owner withdraws in it, each on its own too. */
+  async route(args: { items?: RouteItemInput[]; decisions?: RouteDecisionInput[]; revokes?: RouteRevokeInput[] }, turn: RoutedTurn): Promise<{ items?: unknown[]; results?: RouteResult[]; revokes?: RevokeResult[]; receipt?: string | null; error?: string }> {
     const event = this.oneEvent(turn), entry = this.entry()!;
-    const answer: { items?: unknown[]; results?: RouteResult[]; receipt?: string | null; error?: string } = {};
+    const answer: { items?: unknown[]; results?: RouteResult[]; revokes?: RevokeResult[]; receipt?: string | null; error?: string } = {};
     if (args.items?.length) {
       try {
         // Refused as a whole when there is no evaluation to pin a list for: the decisions below still answer for themselves.
@@ -176,6 +187,10 @@ export class RoutingTools {
       answer.results = [];
       for (const decision of args.decisions) answer.results.push(await this.decide(event, turn, decision));
       answer.receipt = (await entry.receipts.ofTurn(event.inbox.event_id, turn.turn))?.text ?? null;
+    }
+    if (args.revokes?.length) {
+      answer.revokes = [];
+      for (const revoke of args.revokes) answer.revokes.push(await this.revoke(event, revoke));
     }
     return answer;
   }
@@ -228,6 +243,21 @@ export class RoutingTools {
     await entry.receipts.record(this.receiptTurn(event, evaluation, turn), { workItemId: row.id, decisionItemId: item.decision_item_id });
     await this.deps.accepted(row.id);
     return { workId: row.id, worker: args.worker, status: 'queued', message: '事项已接纳；接纳不代表完成。' };
+  }
+
+  /** The owner withdraws the authorization of one item, on her words in this message. It is no work to route:
+   * nothing is pinned for it and the evaluation's time does not matter — what she withdrew stands whether or not
+   * this message also asks for something. */
+  private async revoke(event: RoutedEvent, raw: RouteRevokeInput): Promise<RevokeResult> {
+    const quote = typeof raw.quote === 'string' ? raw.quote : '', workId = typeof raw.workId === 'string' ? raw.workId : '';
+    try {
+      if (!workId.trim()) throw new Error('revokes 每项要写 workId：被撤回授权的那项交办的编号，接纳时 pa24_route 返回的 workId。');
+      const { router } = this.entry()!;
+      const words = locateOwnerWords(event.trigger.text ?? '', raw.quote, raw.occurrence);
+      const done = await router.revoke({ triggerId: event.trigger.id, caller: { sessionId: event.trigger.session_id }, workItemId: workId.trim(), words });
+      return done.outcome === 'refused' ? { quote, outcome: 'refused', workId, reason: done.reason }
+        : { quote, outcome: done.outcome, workId: done.workItemId, decisionId: done.decision.id, decisionItemId: done.decision.decision_item_id! };
+    } catch (error) { return { quote, outcome: 'refused', workId, reason: (error as Error).message }; }
   }
 
   private oneEvent(turn: RoutedTurn): RoutedEvent {

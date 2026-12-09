@@ -24,7 +24,7 @@ export const QUOTE_A = '查一下明天下午的日程', QUOTE_B = '列出我今
 export const submitted = prompts => prompts.map(prompt => prompt.requestId);
 export const settle = () => new Promise(resolve => setImmediate(resolve));
 
-export async function routingFixture({ router = false, evaluationTimeoutMs, dispatchTickMs, config = {}, stubLark = false } = {}) {
+export async function routingFixture({ router = false, evaluationTimeoutMs, dispatchTickMs, config = {}, stubLark = false, cliTimeoutMs = 1000 } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'pa24-routing-runtime-')));
   const cleanups = [() => rm(root, { recursive: true, force: true })];
   const agents = new Map(), prompts = [], catalogs = new Map();
@@ -97,7 +97,7 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
     await chmod(bin, 0o755);
     lark = { state, bin };
   }
-  const options = { stateDirectory: root, workspacePath: '', larkCliBin: lark?.bin ?? 'lark-cli', wecomCliBin: 'wecom-cli', cliTimeoutMs: 1000,
+  const options = { stateDirectory: root, workspacePath: '', larkCliBin: lark?.bin ?? 'lark-cli', wecomCliBin: 'wecom-cli', cliTimeoutMs,
     reminderTickMs: 600000, dispatchTickMs: dispatchTickMs ?? 600000, outboxTickMs: 600000, noteVerifyTickMs: 600000, reviewReminderTickMs: 600000,
     env: { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: 'app', PA24_FEISHU_APP_SECRET: 'key', ...(router ? { PA24_ROUTER_ENTRY: '1' } : {}) }, ...(evaluationTimeoutMs ? { evaluationTimeoutMs } : {}) };
   const make = () => { const rt = new PaRuntime(ctx, options); cleanups.push(() => rt.stop()); return rt; };
@@ -172,6 +172,10 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
     /** Puts events on the stub platform's calendars; `calendar_id` is the registered resource of a source. */
     f.seedEvents = events => appendFile(`${lark.state}.events.jsonl`, events.map(event => JSON.stringify(event) + '\n').join(''));
     /** The stub platform's events as they stand now, the latest record of each. */
+    /** How the stub platform answers its next call of a command: `holdNext` writes, then waits for
+     * `releaseLark()` before answering; `loseNext` writes, then ends without an answer. */
+    f.larkNext = behaviour => writeFile(lark.state, JSON.stringify({ ownerOpenId: 'owner', ...behaviour }));
+    f.releaseLark = () => writeFile(`${lark.state}.release`, 'released');
     f.platformEvents = async () => {
       const latest = new Map();
       for (const line of (await readFile(`${lark.state}.events.jsonl`, 'utf8')).split('\n').filter(Boolean)) { const record = JSON.parse(line); latest.set(record.event_id, record); }

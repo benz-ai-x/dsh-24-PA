@@ -11,6 +11,10 @@ export const isCandidateOperation = (id: string): boolean => id.startsWith('note
  * projection; an unacknowledged running write must be reconciled, never replayed. */
 export class ExternalOperations {
   constructor(private readonly repo: () => ActionOperationRepo) {}
+  /** The operations this process is waiting for the platform to answer right now. */
+  private readonly sent = new Set<string>();
+  /** Whether the platform's answer to an operation is still on its way to this process (#352). */
+  inFlight(id: string): boolean { return this.sent.has(id); }
 
   /** A candidate owns its original platform intent across new work sessions
    * and preferences. Only these known creation contracts can be recovered. */
@@ -72,19 +76,22 @@ export class ExternalOperations {
     if (hasResult(row)) return row.receipt![RESULT_KEY] as T;
     if (row.status !== 'running') throw unknownError('操作未持有执行资格；请先核对远端实际对象。');
     let result: T;
+    this.sent.add(id);
     try {
-      result = await invoke();
-    } catch (error) {
-      // Only a failure that proves nothing ran is safe to retry: a platform's explicit rejection, or a CLI that could not be
-      // started. Broken envelopes, timeouts and arbitrary transport errors carry no proof of non-execution.
-      if ((error as { outcome?: string })?.outcome === 'failed') throw error;
-      throw unknownError((error as Error).message);
-    }
-    try {
-      await this.repo().update(id, { status: 'running', receipt: { ...row.receipt, [RESULT_KEY]: result ?? null, _externalAcceptedAt: new Date().toISOString() } });
-    } catch (error) {
-      throw unknownError(`远端已返回，但回执保存失败；请先核对远端，不要重试：${(error as Error).message}`);
-    }
+      try {
+        result = await invoke();
+      } catch (error) {
+        // Only a failure that proves nothing ran is safe to retry: a platform's explicit rejection, or a CLI that could not be
+        // started. Broken envelopes, timeouts and arbitrary transport errors carry no proof of non-execution.
+        if ((error as { outcome?: string })?.outcome === 'failed') throw error;
+        throw unknownError((error as Error).message);
+      }
+      try {
+        await this.repo().update(id, { status: 'running', receipt: { ...row.receipt, [RESULT_KEY]: result ?? null, _externalAcceptedAt: new Date().toISOString() } });
+      } catch (error) {
+        throw unknownError(`远端已返回，但回执保存失败；请先核对远端，不要重试：${(error as Error).message}`);
+      }
+    } finally { this.sent.delete(id); }
     return result;
   }
 

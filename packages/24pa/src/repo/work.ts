@@ -253,8 +253,8 @@ export class WorkItemRepo {
     });
   }
 
-  async get(id: string): Promise<WorkItemRow | null> {
-    const result = await this.db.query<WorkItemRow>('select * from pa24.work_item where id = $1', [id]);
+  async get(id: string, tx: PaQueryer = this.db): Promise<WorkItemRow | null> {
+    const result = await tx.query<WorkItemRow>('select * from pa24.work_item where id = $1', [id]);
     return result.rows[0] ?? null;
   }
 
@@ -394,5 +394,18 @@ export class ActionOperationRepo {
   async get(id: string): Promise<ActionOperationRow | null> {
     const result = await this.db.query<ActionOperationRow>('select * from pa24.action_operation where id = $1', [id]);
     return result.rows[0] ?? null;
+  }
+
+  /** Every operation of one work item, oldest first. */
+  async forWork(workItemId: string): Promise<ActionOperationRow[]> {
+    return (await this.db.query<ActionOperationRow>('select * from pa24.action_operation where work_item_id = $1 order by created_at, id', [workItemId])).rows;
+  }
+
+  /** The items the isolated entry accepted that hold an operation the ledger has no answer for (#352): claimed
+   * or unknown, or failed after the platform had answered. */
+  async unsettledWork(): Promise<string[]> {
+    return (await this.db.query<{ work_item_id: string }>(`select distinct o.work_item_id from pa24.action_operation o
+      join pa24.work_item w on w.id = o.work_item_id and w.decision_id is not null
+      where o.status in ('running', 'unknown') or (o.status = 'failed' and o.receipt->>'_externalResult' is not null)`)).rows.map(row => row.work_item_id);
   }
 }

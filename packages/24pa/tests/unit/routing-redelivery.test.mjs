@@ -1,0 +1,156 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { routingFixture, ownerMessage, leadTurn, EVENT_E, until } from '../helpers/routing-runtime.mjs';
+import { managedSkill } from '../helpers/superagent-dispatch.mjs';
+import { deliveryFingerprint } from '../../lib/repo/plan-result.js';
+
+// #352: a result the owner should have got and did not. Three cases, one rule each. Confirmed not sent and
+// retryable: the owner has exactly that notice sent again, and the channel takes it once. Already taken by the
+// channel — a message id or an acceptance is on record: only the local record is completed; nothing is sent.
+// Unknown, with nothing to go on: nothing is sent again by itself. In all three no business write happens.
+//
+// Each case starts from a result the work really produced; only the delivery's own outcome is changed.
+
+const cleanup = [];
+afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
+
+const CALENDAR = { domain: 'calendar', platform: 'feishu', purpose: 'personal', ownerId: 'owner', resourceKind: 'calendar', filter: 'all', access: 'readwrite', enabled: true };
+const SOURCES = { version: 1, entries: [
+  { ...CALENDAR, id: 'cal-personal', name: '个人日历', resourceId: 'cal_personal' },
+  { ...CALENDAR, id: 'cal-team', name: '团队日历', purpose: 'company', resourceId: 'cal_team' },
+], defaults: { calendar: 'cal-personal', todo: null }, mappings: [], meetingDurationMinutes: null };
+const ok = result => {
+  expect(result.isError, JSON.stringify(result)).not.toBe(true);
+  expect(result.value?.error, JSON.stringify(result)).toBeUndefined();
+  return result.value;
+};
+/** What the fake channel was asked to carry, and took. */
+const carried = f => f.rt.getTransport().sent.length;
+const rowOf = (f, id) => f.rows('select * from pa24.outbox where id = $1', [id]).then(rows => rows[0]);
+const fingerprintOf = async (f, id) => deliveryFingerprint(await rowOf(f, id));
+/** Puts a result row in the state a case starts from: the business result stands, only its delivery's outcome changes. */
+const deliveredAs = (f, id, outcome) => f.rows('update pa24.outbox set status = $2, message_id = $3, acceptance = $4, attempts = $5, revision = revision + 1 where id = $1',
+  [id, outcome.status, outcome.messageId ?? null, outcome.acceptance ? JSON.stringify(outcome.acceptance) : null, outcome.attempts ?? 0]);
+const change = (f, input) => f.rt.changePlanDelivery({ requestId: randomUUID(), confirm: true, workspaceBinding: f.rt.workspaceBinding, ...input });
+const retry = async (f, runId, id) => change(f, { op: 'retry', runId, outboxId: id, fingerprint: await fingerprintOf(f, id) });
+/** A review carries the row as it stands when it is asked for. */
+const reviewOf = async (f, runId, id, outcome, evidence, messageId) =>
+  change(f, { op: 'review', runId, outboxId: id, fingerprint: await fingerprintOf(f, id), outcome, evidence, messageId });
+
+async function opened() {
+  const f = await routingFixture({ router: true, stubLark: true, config: { sources: SOURCES } }); cleanup.push(() => f.cleanup());
+  await ownerMessage(f, EVENT_E);
+  return { f, ...(await leadTurn(f, 1, EVENT_E)) };
+}
+
+describe('专业 Worker 的结果通知', () => {
+  /** One read-only calendar item, done: its result row is the one under test. */
+  async function finished() {
+    const { f, call } = await opened();
+    const decided = ok(await call('pa24_route', { items: [{ quote: '查一下明天下午的日程', role: 'calendar', title: '日程查询' }], decisions: [{ quote: '查一下明天下午的日程', line: '日程查询' }] })).results[0];
+    expect(decided.outcome, JSON.stringify(decided)).toBe('accepted');
+    f.endTurn(1, [EVENT_E], '已经安排好了。');
+    await f.finishWork(decided.workId);
+    const [row] = await f.rows('select id from pa24.outbox where dedup_key = $1', [`workitem:${decided.workId}:result:t1`]);
+    const [{ id: runId }] = await f.rows('select id from pa24.worker_run where work_item_id = $1', [decided.workId]);
+    return { f, row, runId };
+  }
+
+  it('确认未送达且可重试：只补这一条，渠道接纳 1 次；再跑一遍不重发', async () => {
+    const { f, row, runId } = await finished();
+    await deliveredAs(f, row.id, { status: 'failed', attempts: 3 });
+    const before = carried(f);
+
+    await retry(f, runId, row.id);
+    await f.rt.sendOutbox();
+    await f.rt.sendOutbox();
+
+    expect(carried(f) - before).toBe(1);
+    expect(await rowOf(f, row.id)).toMatchObject({ status: 'sent', message_id: expect.any(String) });
+    expect(await f.larkCalls()).toEqual([]);
+  });
+
+  it('渠道已给出消息 ID：拒绝补投，新增发送 0', async () => {
+    const { f, row, runId } = await finished();
+    await deliveredAs(f, row.id, { status: 'failed', messageId: 'om_already' });
+    const before = carried(f);
+
+    await expect(retry(f, runId, row.id)).rejects.toThrow('只有明确未发送');
+    await f.rt.sendOutbox();
+
+    expect(carried(f) - before).toBe(0);
+    expect((await rowOf(f, row.id)).message_id).toBe('om_already');
+  });
+
+  it('渠道已接纳（acceptance 在账）：同样拒绝补投，新增发送 0', async () => {
+    const { f, row, runId } = await finished();
+    await deliveredAs(f, row.id, { status: 'failed', acceptance: { basis: 'owner_visible' } });
+    const before = carried(f);
+
+    await expect(retry(f, runId, row.id)).rejects.toThrow('只有明确未发送');
+    await f.rt.sendOutbox();
+
+    expect(carried(f) - before).toBe(0);
+  });
+
+  it('结果未知、没有接纳依据：不自动重发，补投被拒；主人核对「已收到」并给出消息 ID 后只补本地记录', async () => {
+    const { f, row, runId } = await finished();
+    await deliveredAs(f, row.id, { status: 'unknown', attempts: 3 });
+    const before = carried(f);
+
+    await f.rt.sendOutbox();
+    await f.rt.sendOutbox();
+    expect(carried(f) - before).toBe(0);
+    await expect(retry(f, runId, row.id)).rejects.toThrow('须先核对');
+
+    await reviewOf(f, runId, row.id, 'sent', '主人在飞书里看到了这条结果', 'om_seen');
+    await f.rt.sendOutbox();
+
+    expect(await rowOf(f, row.id)).toMatchObject({ status: 'sent', message_id: 'om_seen' });
+    expect(carried(f) - before).toBe(0);
+    expect(await f.larkCalls()).toEqual([]);
+  });
+
+  it('主人核对「没收到」：只把未知改成明确未送达；补投仍要另外明确发起，发起后接纳 1 次', async () => {
+    const { f, row, runId } = await finished();
+    await deliveredAs(f, row.id, { status: 'unknown', attempts: 3 });
+    const before = carried(f);
+
+    await reviewOf(f, runId, row.id, 'not_sent', '主人在飞书里没有看到这条结果');
+    await f.rt.sendOutbox();
+    expect((await rowOf(f, row.id)).status).toBe('failed');
+    expect(carried(f) - before).toBe(0);
+
+    await retry(f, runId, row.id);
+    await f.rt.sendOutbox();
+
+    expect(carried(f) - before).toBe(1);
+    expect(await f.larkCalls()).toEqual([]);
+  });
+});
+
+describe('受管业务 Skill 的结果通知', () => {
+  it('结果行归属该次运行：同样可以补投，渠道接纳 1 次', async () => {
+    const f = await routingFixture({ router: true, stubLark: true, config: { sources: SOURCES } }); cleanup.push(() => f.cleanup());
+    const skill = await managedSkill(f.rt.db);
+    await ownerMessage(f, EVENT_E, '下班前把到期待办列出来，标上来源');
+    const { call } = await leadTurn(f, 1, EVENT_E);
+    await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
+    const decided = ok(await call('pa24_route', { items: [{ quote: '把到期待办列出来', role: 'skill', title: '到期待办' }],
+      decisions: [{ quote: '把到期待办列出来', line: '到期待办：列出今天到期的待办', skill: skill.entry.name }] })).results[0];
+    expect(decided.outcome, JSON.stringify(decided)).toBe('accepted');
+    await until(() => f.rows('select id from pa24.skill_run').then(rows => rows.length === 1), 'the Skill run to be on record');
+    const [{ id: runId }] = await f.rows('select id from pa24.skill_run');
+    // The run's result, queued as the run module queues it, and left undelivered.
+    await f.rt.repos.outbox.enqueue({ dedupKey: `workitem:${decided.workId}:result:run:${runId}`, channel: 'feishu', target: 'owner', kind: 'text', content: { text: '到期待办：没有。' } });
+    const [row] = await f.rows('select id from pa24.outbox where dedup_key = $1', [`workitem:${decided.workId}:result:run:${runId}`]);
+    await deliveredAs(f, row.id, { status: 'failed', attempts: 3 });
+    const before = carried(f);
+
+    await retry(f, runId, row.id);
+    await f.rt.sendOutbox();
+
+    expect(carried(f) - before).toBe(1);
+    expect(await f.larkCalls()).toEqual([]);
+  });
+});

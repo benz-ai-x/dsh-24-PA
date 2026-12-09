@@ -39,7 +39,9 @@ export class WorkHandback {
 
   /** The run that holds a message hands it back from one piece of work. On record once per message and work
    * item; asking again is the first handback, repeated. */
-  async record(input: { trigger: TriggerEventRow; workItem: Pick<WorkItemRow, 'id' | 'mandate_id'>; reason: string; policyVersion: string }):
+  async record(input: { trigger: TriggerEventRow; workItem: Pick<WorkItemRow, 'id' | 'mandate_id'>; reason: string; policyVersion: string;
+    /** Who hands it back: the run that holds it, or the fact that the run ended without ever reading it (#352). */
+    code?: 'executor' | 'ended_unread' }):
     Promise<{ decision: RoutingDecisionRow; repeated: boolean }> {
     const { trigger, workItem } = input, decisionId = `decision-${short(taskPlanFingerprint([trigger.id, workItem.id, 'handback']))}`;
     return this.deps.db.withTransaction(async tx => {
@@ -52,7 +54,7 @@ export class WorkHandback {
       if (!attach?.decision_item_id) throw new Error('这条消息不是作为补充交给这项交办的，无从交回。');
       const decision = await routingDecisions.record({
         id: decisionId, trigger_id: trigger.id, decision_item_id: attach.decision_item_id, eval_id: null, policy_version: input.policyVersion,
-        kind: 'handback', reason_code: 'executor', work_item_id: workItem.id, mandate_id: workItem.mandate_id ?? null, route_note: input.reason,
+        kind: 'handback', reason_code: input.code ?? 'executor', work_item_id: workItem.id, mandate_id: workItem.mandate_id ?? null, route_note: input.reason,
       }, tx);
       await triggerDispositions.record({
         id: `disposition-${short(taskPlanFingerprint([decisionId, 'handback', trigger.id]))}`, trigger_id: trigger.id,
