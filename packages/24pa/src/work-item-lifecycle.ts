@@ -4,6 +4,9 @@ import type { NewOutbox } from './repo/outbox.js';
 import { workResultDelivery, type WorkCompletion } from './work-completion.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
 
+/** How a run ended without the owner stopping it: it finished, or it ran out of time. */
+export type WorkEnd = 'ended' | 'timed_out';
+
 /** The single-host admission gate owns capacity for new work AND continuations.
  * Native child operations stay behind the host adapter; durable state stays in
  * the same repository on SQLite and PostgreSQL. */
@@ -21,8 +24,9 @@ export class WorkItemLifecycle {
     completion?: { workspacePath: () => string; read: (item: WorkItemRow) => Promise<WorkCompletion>;
       delivered: () => void; warn: (message: string) => void };
     /** A run ended on its own — finished, failed or out of time, not stopped by the owner: what it never read
-     * goes back to where it came from (#352). Not awaited here: the lifecycle's own order goes on. */
-    release?: (item: WorkItemRow) => Promise<void>;
+     * goes back to where it came from (#352), said which of the two it was. Not awaited here: the lifecycle's own
+     * order goes on. */
+    release?: (item: WorkItemRow, end: WorkEnd) => Promise<void>;
   }) {}
 
   private gate<T>(run: () => Promise<T>): Promise<T> {
@@ -129,7 +133,7 @@ export class WorkItemLifecycle {
     const stopped = await repo.update(id, { status: 'stopped', progress: '本人要求停止；已完成及待核对的外部效果保留' });
     this.deps.track(stopped!);
     // Out of time is not the owner's stop: what the run never read is still hers to have evaluated again.
-    if (status === 'timed_out' && stopped) this.releaseUnread(stopped);
+    if (status === 'timed_out' && stopped) this.releaseUnread(stopped, 'timed_out');
     await repo.stopReceipt(id, false, status);
     if (item.status === 'running' || item.status === 'needs_reconciliation') await this.deps.interrupt(item);
     if (item.active_worker_run_id) {
@@ -163,15 +167,15 @@ export class WorkItemLifecycle {
         { generation: item.recovery_gen ?? 0, executionId: result.executionId });
       if (finished) {
         this.deps.track(finished);
-        this.releaseUnread(finished);
+        this.releaseUnread(finished, 'ended');
       }
       await this.fillSlots();
     });
   }
 
-  private releaseUnread(item: WorkItemRow): void {
+  private releaseUnread(item: WorkItemRow, end: WorkEnd): void {
     if (!this.deps.release) return;
-    void this.deps.release(item).catch(error => this.deps.completion?.warn(`未读补充退回重评未完成：${(error as Error).message}`));
+    void this.deps.release(item, end).catch(error => this.deps.completion?.warn(`未读补充退回重评未完成：${(error as Error).message}`));
   }
 
   private deferRetry(attempt: { failures: number; nextAt: number }): void {

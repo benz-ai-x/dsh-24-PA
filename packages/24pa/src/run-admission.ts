@@ -3,6 +3,7 @@ import type { Repos } from './repo/index.js';
 import type { LaunchStatus, RunLaunchRow } from './repo/run-launch.js';
 import type { WorkItemRow } from './repo/work.js';
 import { classifyLaunchRecovery, type HostSessionRead } from './launch-recovery.js';
+import type { Pa24Start } from './host-events.js';
 
 /** What the host is asked to do once: start one run with its first input. */
 export interface LaunchIntent {
@@ -79,6 +80,8 @@ export class RunAdmission {
     checked?: (intent: LaunchIntent) => Promise<void>;
     /** `reason` is what the host said when it did not confirm the start, where it said anything. */
     unverified: (intent: LaunchIntent, gaps: string[], reason: string | null) => Promise<void>;
+    /** Told as a step of a start begins, before anything of it is done. */
+    step?(event: Pa24Start): void;
   }) {}
 
   /** The starts this process is asking the host right now. Their answer is on its way; a check would only
@@ -95,6 +98,7 @@ export class RunAdmission {
   /** Claims execution capacity for one accepted work item, after its acceptance has committed. A
    * professional Worker's first input is bound to a new run here; a Skill run keeps the id it was given. */
   async admit(workItemId: string): Promise<{ admitted: boolean; run: AdmittedRun | null }> {
+    this.deps.step?.({ step: 'capacity', workItemId });
     return this.deps.db.withTransaction(async tx => {
       const { workItems, workInputs, skillRuns } = this.deps.repos;
       const item = await workItems.get(workItemId);
@@ -242,6 +246,7 @@ export class RunAdmission {
   /** Claims the right to submit one run's first input, durably, and only then calls the host. The claim
    * is on record before the call, so a process lost in between is never read as "never submitted". */
   async launch(id: string): Promise<LaunchResult> {
+    this.deps.step?.({ step: 'submit', launchId: id });
     const claim: { existing: RunLaunchRow } | { intent: LaunchIntent } = await this.deps.db.withTransaction(async tx => {
       const { runLaunches } = this.deps.repos;
       const prior = await runLaunches.get(id, tx);

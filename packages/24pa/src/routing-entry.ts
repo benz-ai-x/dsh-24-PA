@@ -149,9 +149,10 @@ export class RoutingEntry {
    * accepted in time stands and is the owner's reply for that turn — its receipt, or the turn's own output
    * where the compatibility tool left the receipt to the Lead. A late turn that accepted nothing has nothing
    * to send: its other output is not the owner's answer, and the event is about to be read again; its reply is
-   * null. A turn that failed is still reported, late or not. */
-  /** `answer` is what the turn said to one message, where the turn said different things to different ones;
-   *  `reply` stands where it says nothing. */
+   * null. A turn that failed is still reported, late or not.
+   *
+   * `answer` is what the turn said to one message, where the turn said different things to different ones;
+   * `reply` stands where it says nothing. */
   async turnEnd(turn: number, inboxEventIds: readonly string[], reply: string, options: { failed?: boolean; settle?: (replies: Record<string, string | null>) => Promise<void>; answer?: (inboxEventId: string) => string } = {}): Promise<Record<string, string | null>> {
     const replies: Record<string, string | null> = {};
     const routeKeys = new Set(await this.deps.repos.triggerEvents.routeKeys(this.deps.leadSessionId()));

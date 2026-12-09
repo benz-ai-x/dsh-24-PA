@@ -59,18 +59,6 @@ function requestedTarget(args: Record<string, unknown>, domain: SourceDomain, so
   } catch (error) { return { error: (error as Error).message }; }
 }
 
-/** Whether a work item's business action may run, and on what (#350, spec 2.26: "当前角色 ∩ Skill 声明 ∩ Mandate
- * 授权 ∩ 宿主挂载 ∩ 运行状态" — this is the mandate's share). Decided before any handler runs, from the
- * authorization fixed when the item was accepted and from the request itself.
- *
- * Only an authorization fixed to the item is read here (`access: 'item'`, what `pa24_route` accepts). A grant
- * as the role or the Skill declares it, or an item without an authorization record, is left to the action's own
- * checks, as before. For an item:
- * - an action it was not granted is refused;
- * - a request naming a source outside the grant is refused, and one naming none takes the source the grant fixed;
- * - nothing is sent to anyone else, whatever the role may do: no invitations, no messages, no to-do made
- *   someone else's — results go to the owner, and nowhere else;
- * - a platform write that may run carries the owner's words it rests on, to be kept with the operation. */
 /** What the decision is made from. */
 type AuthorizeInput = {
   action: string; args: Record<string, unknown>;
@@ -88,6 +76,18 @@ type AuthorizeInput = {
   sources: SourceConfiguration;
 };
 
+/** Whether a work item's business action may run, and on what (#350, spec 2.26: "当前角色 ∩ Skill 声明 ∩ Mandate
+ * 授权 ∩ 宿主挂载 ∩ 运行状态" — this is the mandate's share). Decided before any handler runs, from the
+ * authorization fixed when the item was accepted and from the request itself.
+ *
+ * Only an authorization fixed to the item is read here (`access: 'item'`, what `pa24_route` accepts). A grant
+ * as the role or the Skill declares it, or an item without an authorization record, is left to the action's own
+ * checks, as before. For an item:
+ * - an action it was not granted is refused;
+ * - a request naming a source outside the grant is refused, and one naming none takes the source the grant fixed;
+ * - nothing is sent to anyone else, whatever the role may do: no invitations, no messages, no to-do made
+ *   someone else's — results go to the owner, and nowhere else;
+ * - a platform write that may run carries the owner's words it rests on, to be kept with the operation. */
 export function authorizeWorkAction(input: AuthorizeInput): ActionVerdict {
   const { action, args, mandate } = input;
   // The authorization is read again at every action (#352). One the owner withdrew allows nothing from then on,

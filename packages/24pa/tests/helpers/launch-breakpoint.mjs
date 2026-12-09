@@ -1,9 +1,12 @@
 // Installed only in the isolated Loader profile of the launch-recovery e2e (#351). It has two jobs, and the
 // plugin's own recovery reads neither: it is the test's own record of every start the plugin asked the host
-// for — those the host refused included — of what the host took, of what was sent on to a run's session and of
-// what the channel was asked to deliver; and it is where the process is lost, at a named point, the way a
-// crash loses it. A record is appended synchronously before the line that follows it runs, so it outlives the
-// exit that comes next. The external writes are the stub platform's own record, made by other processes.
+// for — those the host refused included — of what the host took, of what was sent on to a run's session, of
+// the plugin's two steps of a start and of what the channel was asked to deliver; and it is where the process
+// is lost, at a named point, the way a crash loses it. A record is appended synchronously before the line that
+// follows it runs, so it outlives the exit that comes next. The external writes are the stub platform's own
+// record, made by other processes.
+// What it wraps is the host's own public services, and what it hears of the plugin is what the plugin tells the
+// host's event bus as it goes: nothing of the plugin's inside is reached for.
 import { appendFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 
@@ -52,45 +55,26 @@ export function apply(ctx) {
   };
 
   // ---- the plugin's own two steps of a start: capacity, then the submit -----------------------------------
-  // The plugin's run admission is reached through the runtime; its two entry points are wrapped where they are
-  // first handed out, so that the record is made before either step begins.
-  const runtime = ctx.get('pa24'), admissionFor = runtime.admissionFor.bind(runtime), wrapped = new Set();
-  runtime.admissionFor = () => {
-    const admission = admissionFor();
-    if (admission && !wrapped.has(admission)) {
-      wrapped.add(admission);
-      const capacity = admission.start.bind(admission), submit = admission.launch.bind(admission);
-      admission.start = async workItemId => {
-        record({ type: 'capacity-call', work: workItemId });
-        if (breakpoint === 'A1') lose('A1', { work: workItemId });
-        return capacity(workItemId);
-      };
-      admission.launch = async id => {
-        record({ type: 'submit-call', id });
-        if (breakpoint === 'A2') lose('A2', { id });
-        return submit(id);
-      };
+  // The plugin tells the host as each step begins, before anything of it is done: there the process is lost
+  // for the points A1 and A2. Whoever claims the capacity — the acceptance's own start or the dispatcher's
+  // poll — is heard the same.
+  ctx.on('pa24/start', event => {
+    if (event.step === 'capacity') {
+      record({ type: 'capacity-call', work: event.workItemId });
+      if (breakpoint === 'A1') lose('A1', { work: event.workItemId });
+    } else {
+      record({ type: 'submit-call', id: event.launchId });
+      if (breakpoint === 'A2') lose('A2', { id: event.launchId });
     }
-    return admission;
-  };
+  });
 
   // ---- what the channel is asked to deliver ---------------------------------------------------------------
-  const prepare = runtime.prepareTransport.bind(runtime), channels = new Set();
-  runtime.prepareTransport = async (...args) => {
-    const prepared = await prepare(...args);
-    const transport = prepared?.transport;
-    if (transport && !channels.has(transport)) {
-      channels.add(transport);
-      for (const method of ['sendText', 'sendCard']) {
-        const deliver = transport[method].bind(transport);
-        transport[method] = async (...call) => {
-          record({ type: 'channel-call', method, key: call[2], ...(method === 'sendText' ? { opens: String(call[1]).slice(0, 60) } : {}) });
-          const answer = await deliver(...call);
-          record({ type: 'channel-accepted', method, key: call[2], messageId: answer?.messageId ?? null });
-          return answer;
-        };
-      }
-    }
-    return prepared;
-  };
+  // Told by the plugin as it asks the channel for an outbox row, and again as the channel takes it. A row is
+  // named by its delivery key.
+  const method = row => (row.kind === 'card' ? 'sendCard' : 'sendText');
+  ctx.on('pa24/delivery', ({ phase, row, messageId }) => {
+    if (row.kind === 'audio') return;
+    if (phase === 'asked') record({ type: 'channel-call', method: method(row), key: row.dedup_key, ...(row.kind === 'card' ? {} : { opens: String(row.content?.text ?? '').slice(0, 60) }) });
+    else record({ type: 'channel-accepted', method: method(row), key: row.dedup_key, messageId: messageId ?? null });
+  });
 }

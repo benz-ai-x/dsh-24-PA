@@ -126,6 +126,11 @@ export class WorkerRunRepo {
     return (await this.db.query<{ work_item_id: string }>(`select distinct r.work_item_id from pa24.worker_run_input i join pa24.worker_run r on r.id = i.run_id
       where i.scope->>'input' = 'followup' and i.status = 'received' and i.adopted_turn is null`)).rows.map(row => row.work_item_id);
   }
+  /** Whether a run of the work stopped because it ran out of time (#352): the item is stopped then, as it is when
+   *  the owner stops it herself, and only the run's own reason tells the two apart. */
+  async timedOut(workItemId: string): Promise<boolean> {
+    return (await this.db.query("select 1 as row from pa24.worker_run where work_item_id = $1 and stop_reason = 'timed_out' limit 1", [workItemId])).rows.length > 0;
+  }
   async ownerInputResults(sourceId: string): Promise<{ scope: WorkExecutionScope; adopted: string; status: string; outbox_key: string | null }[]> {
     return (await this.db.query<{ scope: WorkExecutionScope; adopted: string; status: string; outbox_key: string | null }>(`
       select i.scope, i.status as adopted, r.status, o.dedup_key as outbox_key

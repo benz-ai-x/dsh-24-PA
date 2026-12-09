@@ -95,6 +95,22 @@ describe('运行结束了，补充还没被读到', () => {
     expect(await runsOf(f, workA)).toBe(1);
   });
 
+  it('交办是超时结束的、进程随后丢了：未读的补充照样退回重评，写明是超时结束——超时不是主人亲手停下的', async () => {
+    const { f, workA } = await supplemented();
+    // The ledger as a run out of time leaves it: the item stopped, its run's reason timed out; the process is
+    // lost before the supplement could go back.
+    await f.rows("update pa24_work_item set status = 'stopped' where id = $1", [workA]);
+    await f.rows("update pa24_worker_run set status = 'timed_out', stop_reason = 'timed_out' where work_item_id = $1", [workA]);
+
+    await f.restart();
+    await eventually(() => leadHeard(f).length === 2, 'the unread supplement of the timed-out work to go back to the entry');
+
+    expect((await decisions(f, 'om_unread')).map(row => [row.kind, row.reason_code])).toEqual([['attach', expect.any(String)], ['handback', 'ended_unread']]);
+    expect((await decisions(f, 'om_unread'))[1].route_note).toContain('超时结束');
+    expect(JSON.stringify(leadHeard(f)[1])).toContain('超时结束');
+    expect(await runsOf(f, workA)).toBe(1);
+  });
+
   it('主人亲手停下的交办：未读的补充不释放，原处不动', async () => {
     const { f, workA } = await supplemented();
     const runs = await runsOf(f, workA);

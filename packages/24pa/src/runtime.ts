@@ -49,13 +49,14 @@ import { inspectWeixinInput, readWeixinSession } from './weixin-session.js';
 import type { InboxRow } from './repo/inbox.js';
 import { ModelBudgets } from './model-budgets.js';
 import { WorkerRuns } from './worker-runs.js';
-import { WorkItemLifecycle } from './work-item-lifecycle.js';
+import { WorkItemLifecycle, type WorkEnd } from './work-item-lifecycle.js';
 import { WorkCompletionHistory, workExecutionContent, dispatchedResult, isWorkExecutionInput } from './work-completion.js';
 import { enqueueOutbox } from './repo/outbox.js';
 import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, type TaskRow, type CalendarEventRow, type NewOutbox, type SkillRunRow, type TriggerEventRow } from './repo.js';
 import { RoutingEntry } from './routing-entry.js';
 import { RoutingTools, roleGrant, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
 import { RunAdmission, type LaunchIntent, type LaunchOutcome, type LaunchRead, LAUNCH_GAPS, isWaitingForLaunch, launchWaitingWords } from './run-admission.js';
+import type { Pa24Events } from './host-events.js';
 import { ROUTER_ENTRY_SECTION, dispatchableExecutors, type DispatchableSkill } from './prompts.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
 import { dispatchBasis } from './dispatch-basis.js';
@@ -297,7 +298,9 @@ export class PaRuntime {
     routes: () => this.repos!.messageRoutes,
     receiptDelivered: async (key, messageId) => { await this.repos!.routingReceipts.deliver(key, messageId); },
     sanitizeError: error => this.sanitizeDiagnostic(String((error as Error)?.message ?? error)),
+    asked: row => this.tell('pa24/delivery', { phase: 'asked', row }),
     sent: async (row, messageId) => {
+      this.tell('pa24/delivery', { phase: 'accepted', row, messageId });
       if (row.channel === 'local') return;
       if (row.channel === 'weixin') { if (row.binding_generation) await this.repos!.weixin.sent(row.binding_generation); return; }
       this.lastSentAt = nowIso();
@@ -1400,7 +1403,9 @@ export class PaRuntime {
     // And a supplement that a run took but ended without reading is still the owner's to have evaluated again (#352).
     for (const workItemId of await this.repos!.workerRuns.unreadWork()) {
       const item = await this.repos!.workItems.get(workItemId);
-      if (item) await this.releaseUnread(item).catch(error => console.warn(`[pa24] 未读补充退回重评未完成（${workItemId}）：${(error as Error).message}`));
+      // How the work ended is on its own record: finished, or out of time where only the run says so.
+      if (item) await this.releaseUnread(item, await this.repos!.workerRuns.timedOut(workItemId) ? 'timed_out' : 'ended')
+        .catch(error => console.warn(`[pa24] 未读补充退回重评未完成（${workItemId}）：${(error as Error).message}`));
     }
     // Work whose submit was never claimed (#351) was not asked of the host: the recoveries below have nothing
     // to look at for it. It is started last, once, on the run its acceptance had made.
@@ -2088,7 +2093,7 @@ export class PaRuntime {
     maxWorkers: () => this.config!.maxWorkers,
     available: () => !!this.repos && !!this.config && !this.closed && !this.workspaceChanging,
     start: async item => { await this.startWorker(item); },
-    release: item => this.releaseUnread(item),
+    release: (item, end) => this.releaseUnread(item, end),
     resume: async (item, input) => {
       if (!this.config?.enabledWorkers.includes(item.role)) throw new Error('原职责已撤销启用，不能继续执行。');
       const selected = await this.selectedWorkSkill(item);
@@ -2607,6 +2612,15 @@ export class PaRuntime {
     await this.notifyOwner(dedupKey, text);
   }
 
+  /** Tells the rest of the host something as the plugin goes (`Pa24Events`), only while the isolated entry is on:
+   * the events are the entry's, and with it off nothing of this branch is in the path. What a listener does with
+   * what it hears is its own: one that fails is said in the log, and fails no work of the owner's. */
+  private tell<K extends keyof Pa24Events>(event: K, ...args: Parameters<Pa24Events[K]>): void {
+    if (!this.routerEntry) return;
+    try { this.ctx.emit(event, ...args); }
+    catch (error) { console.warn(`[pa24] 宿主总线的监听方出错（${event}）：${this.sanitizeDiagnostic(String((error as Error)?.message ?? error))}`); }
+  }
+
   /** The run admission for the ledger in use, or null before one is bound. It follows the ledger, as the entry does. */
   private admissionFor(): RunAdmission | null {
     if (!this.repos || !this.db) return null;
@@ -2619,6 +2633,7 @@ export class PaRuntime {
         backfilled: (intent, _nativeMessageId, message) => this.launchBackfilled(intent, message),
         checked: intent => this.launchChecked(intent),
         unverified: (intent, gaps, reason) => this.launchUnverified(intent, gaps, reason),
+        step: event => this.tell('pa24/start', event),
       }) };
     }
     return this.admissionInstance.admission;
@@ -2687,15 +2702,24 @@ export class PaRuntime {
   }
 
   /** Whether the host took a first input cannot be told from what is on record (#351). The item says what is
-   * missing; it is neither started again nor resent, and nothing is written or sent on its behalf. An item
-   * that waits for some other reason keeps what it says. */
+   * missing; it is neither started again nor resent, and nothing is written or sent on its behalf. An item that
+   * waits for some other reason keeps what it says, and has what is missing said after it. */
   private async launchUnverified(intent: LaunchIntent, gaps: string[], reason: string | null): Promise<void> {
     const item = await this.repos!.workItems.get(intent.workItemId);
     if (!item || !['running', 'needs_reconciliation'].includes(item.status)) return;
     const onThisRun = intent.executor === 'worker' ? item.execution_id === intent.id : item.active_skill_run_id === intent.runId;
-    if (!onThisRun || (item.status === 'needs_reconciliation' && !isWaitingForLaunch(item))) return;
+    if (!onThisRun) return;
     const waiting = launchWaitingWords[item.execution_mode === 'skill' ? 'skill' : 'worker'];
     const missing = gaps.map(gap => LAUNCH_GAPS[gap] ?? gap).join('；');
+    if (item.status === 'needs_reconciliation' && !isWaitingForLaunch(item)) {
+      // Told once, whatever had the item wait first, or though it has said nothing yet: the evidence is shown for
+      // this reason too.
+      const note = `启动核对所缺：${reason ? `${reason}（${missing}）` : missing}。`;
+      if (item.progress?.includes(note)) return;
+      const noted = await this.repos!.workItems.update(item.id, { progress: `${item.progress ?? ''}${note}` });
+      if (noted) this.trackWorkItem(noted);
+      return;
+    }
     const progress = `${waiting}：${reason ? `${reason}（${missing}）` : missing}。没有重新启动，也没有重发；请核对原会话后决定。`;
     if (item.status === 'needs_reconciliation' && item.progress === progress) return;
     const updated = await this.repos!.workItems.update(item.id, { status: 'needs_reconciliation', progress });
@@ -3029,16 +3053,17 @@ export class PaRuntime {
 
   /** A run of work the entry accepted ended on its own with supplements it never read (#352). The owner's words
    * reached nobody and were answered by nobody, and nothing handed them back: they go back to the entry, as a
-   * handback the run itself did not make, saying so. What she stopped herself stays where it is. */
-  private async releaseUnread(item: WorkItemRow): Promise<void> {
+   * handback the run itself did not make, saying so — and saying whether the work finished or ran out of time.
+   * What she stopped herself stays where it is: stopped work is released only when it was stopped by time. */
+  private async releaseUnread(item: WorkItemRow, end: WorkEnd): Promise<void> {
     const routing = this.routingFor();
-    if (!routing || !item.decision_id || !['completed', 'failed', 'timed_out'].includes(item.status)) return;
+    if (!routing || !item.decision_id || !(end === 'timed_out' || ['completed', 'failed'].includes(item.status))) return;
     for (const input of await this.repos!.workerRuns.unreadSupplements(item.id)) {
       const eventId = input.scope.ownerInput?.messages[0]?.id ?? '';
       const trigger = eventId ? await this.repos!.triggerEvents.byOrigin('feishu', eventId) : null;
       if (!trigger) continue;
       const { repeated } = await routing.handback.record({ trigger, workItem: item, code: 'ended_unread', policyVersion: this.skillPermissionHash(),
-        reason: `「${item.title}」已${item.status === 'completed' ? '办完' : item.status === 'failed' ? '结束（未完成）' : '超时结束'}，这条补充没有被读到，也没有答复过。` });
+        reason: `「${item.title}」已${end === 'timed_out' ? '超时结束' : item.status === 'completed' ? '办完' : '结束（未完成）'}，这条补充没有被读到，也没有答复过。` });
       if (repeated) continue;
       // The run is over: the message is not its session's to consume any more. The entry takes it up now, or from the waiting list when it can.
       await this.repos!.inbox.mark(trigger.origin_event_id, { status: 'delivered', requestId: `handback:${trigger.origin_event_id}` });
@@ -3644,12 +3669,12 @@ export class PaRuntime {
           if (action === 'skill_run') return { skill: run.snapshot.definition.name, content: run.snapshot.definition.content, parameters: run.snapshot.parameters };
           if (!run.snapshot.contract?.actions?.includes(action)) throw new Error('此业务动作不在本次 Skill 的明确操作范围内。');
           // The contract is the run's; the authorization underneath it is the owner's, read again as it stands now
-          // (#352): withdrawn allows nothing, and one gone missing is damaged data. The request itself is not
-          // rewritten here — the run's own plan authorization follows.
+          // (#352), and fixed to the item (#350): withdrawn allows nothing, one gone missing is damaged data, and
+          // what may run goes on as the item is allowed to ask for it. The run's own plan authorization follows.
           const standing = await this.authorizedWorkAction(item, action, args);
           if (!standing.allowed) return await this.refusedWorkAction(item, action, standing);
           return await this.capturePlanReads(run, async () => {
-            let authorized = run.snapshot.plan ? await this.taskPlanAccess.action(run.snapshot.plan.authorization, action, args) : args;
+            let authorized = run.snapshot.plan ? await this.taskPlanAccess.action(run.snapshot.plan.authorization, action, standing.args) : standing.args;
             if (run.snapshot.plan && Object.hasOwn(this.planningActions, action)) {
               const timeZone = run.snapshot.plan.configuration.timeZone;
               const date = localDay(run.snapshot.plan.triggeredAt, timeZone).date;

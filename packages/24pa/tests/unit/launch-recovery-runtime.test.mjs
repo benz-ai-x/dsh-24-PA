@@ -288,7 +288,7 @@ describe('断点 B：留下的记录对不上，或者还不足以说明宿主�
     expect(f.sent.length).toBe(sentBefore);
   });
 
-  it('交办是因为别的事情待核对：核对启动不改写它说的话，也不把它放回运行', async () => {
+  it('交办是因为别的事情待核对：核对启动不放下它去运行，它原来留着的话不改，后面补上启动核对所缺的证据', async () => {
     const { f, workA, workB } = await acceptedUnrecorded({ hostFlushed: false });
     // Something else about the work is waiting to be checked meanwhile — a tool result with no receipt, say.
     await f.rows("update pa24.work_item set status = 'needs_reconciliation', progress = $2 where id = $1", [workA, '工具结果待核对：日历写入没有回执。']);
@@ -296,9 +296,31 @@ describe('断点 B：留下的记录对不上，或者还不足以说明宿主�
 
     await f.restart();
 
-    expect(await itemOf(f, workA)).toEqual({ status: 'needs_reconciliation', progress: '工具结果待核对：日历写入没有回执。' });
+    const item = await itemOf(f, workA);
+    // What it waited for is still said first; what the launch check found missing is said after it, once.
+    expect(item.status).toBe('needs_reconciliation');
+    expect(item.progress).toBe('工具结果待核对：日历写入没有回执。启动核对所缺：宿主里找不到这次运行的原会话，尚未写入或从未建立。');
     expect((await itemOf(f, workB)).progress).toContain('待核对');
     await nothingElse(f, launchesBefore, sentBefore);
+
+    // Told once: a process started again finds the evidence already said and writes nothing more.
+    await f.restart();
+    expect(await itemOf(f, workA)).toEqual(item);
+  });
+
+  it('交办是因为别的事情待核对、上面却还没有一句话：启动核对所缺的证据照样写上去', async () => {
+    const { f, workA } = await acceptedUnrecorded({ hostFlushed: false });
+    await f.rows("update pa24.work_item set status = 'needs_reconciliation', progress = null where id = $1", [workA]);
+    expect((await itemOf(f, workA)).progress).toBeNull();
+
+    await f.restart();
+
+    const item = await itemOf(f, workA);
+    expect(item.status).toBe('needs_reconciliation');
+    expect(item.progress).toBe('启动核对所缺：宿主里找不到这次运行的原会话，尚未写入或从未建立。');
+    // Told once.
+    await f.restart();
+    expect(await itemOf(f, workA)).toEqual(item);
   });
 
   it('宿主明确不肯启动、回执又写不进去：不被当成成功；下一轮核对在宿主里找不到输入，交办照常记为失败', async () => {
@@ -462,7 +484,7 @@ describe('受管业务 Skill 的启动断点', () => {
     expect(f.sent.length).toBe(sentBefore);
   });
 
-  it('宿主的存储里没有这个会话：不补记、不重新启动，运行和交办由 Skill 运行模块记为待核对', async () => {
+  it('宿主的存储里没有这个会话：不补记、不重新启动，运行和交办待核对——交办上留着启动核对写明的所缺证据，运行模块自己找到的同一件事只记在运行上', async () => {
     const { f } = await skillStartedUnrecorded({ hostFlushed: false });
     const launchesBefore = f.launches(), sentBefore = f.sent.length;
 
@@ -472,7 +494,10 @@ describe('受管业务 Skill 的启动断点', () => {
     expect(launch).toMatchObject({ id: run.id, status: 'claimed', native_message_id: null });
     expect(run.status).toBe('needs_reconciliation');
     expect(run.progress).toContain('没有可核验的原运行历史');
-    expect((await f.rows('select status from pa24.work_item'))).toEqual([{ status: 'needs_reconciliation' }]);
+    // The launch check said first, on the item, what the host's store is missing; the run module's recovery found
+    // the same lack from its own side, and does not replace that account with its plainer one.
+    expect(await f.rows('select status, progress from pa24.work_item')).toEqual([{ status: 'needs_reconciliation',
+      progress: 'Skill 运行接纳待核对：宿主里找不到这次运行的原会话，尚未写入或从未建立。没有重新启动，也没有重发；请核对原会话后决定。' }]);
     expect(f.launches()).toBe(launchesBefore);
     expect(f.sent.length).toBe(sentBefore);
     expect(await results(f)).toEqual([]);

@@ -55,9 +55,10 @@ export function roleAcceptance(ownerMessage, ids, letter, patch = {}) {
 }
 
 /** The markdown of a managed business Skill. `options` change its name, its contract's parameters, its track
- * and mode, and the content of its instruction. */
-export function managedSkillMarkdown({ name = 'todo-digest', parameters = {}, content = '列出今天到期的待办。', actions = ['task_list'], track = 'agent', mode = 'business' } = {}) {
-  return '---\n' + JSON.stringify({ name, description: '列出到期待办', metadata: { track, tools: ['pa24_run'], pa24: {
+ * and mode, the content of its instruction, the business actions it declares and the tools its run carries
+ * (a Skill that makes business calls of its own carries `pa24_work`). */
+export function managedSkillMarkdown({ name = 'todo-digest', parameters = {}, content = '列出今天到期的待办。', actions = ['task_list'], track = 'agent', mode = 'business', tools = ['pa24_run'] } = {}) {
+  return '---\n' + JSON.stringify({ name, description: '列出到期待办', metadata: { track, tools, pa24: {
     schemaVersion: 1, mode, parameters, expectedResult: '到期待办清单', completionCriteria: '标注清单来源', actions } } }) + '\n---\n\n' + content;
 }
 

@@ -217,7 +217,9 @@ describe('隔离消息入口的工具面与提示', () => {
     // The routing instructions are a section of their own, never part of the prompt every entry gets.
     // Version 3: the section also says how work goes to a managed business Skill and how an item is authorized (#350).
     // Version 4: and how the owner's withdrawal of an authorization is put on record (#352).
-    expect(ROUTER_ENTRY_SECTION).toMatchObject({ name: '24pa-router-entry', version: 4 });
+    // Version 5: and that a managed business Skill's item is authorized per item as a professional Worker's is (the
+    // review of PR #354).
+    expect(ROUTER_ENTRY_SECTION).toMatchObject({ name: '24pa-router-entry', version: 5 });
     expect(ROUTER_ENTRY_SECTION.order).toBeGreaterThan(901);
     expect(ROUTER_ENTRY_SECTION.order).toBeLessThan(902);
     expect(ROUTER_ENTRY_SECTION.text.startsWith('## ')).toBe(true);

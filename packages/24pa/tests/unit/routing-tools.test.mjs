@@ -155,6 +155,22 @@ describe('pa24_route：按主人原话显式选择', () => {
     expect(decided.results[2]).toMatchObject({ quote: B, outcome: 'refused', reason: expect.stringMatching(/接纳需要一行回执/) });
     expect(await counts(f)).toEqual(NOTHING);
   });
+
+  it('接纳写了账、回执那一行却写不进去：两项一起不留——这一项答复为拒绝并说明原因，不建单、不启动；账本能写了再提交，照常接纳并列进回执', async () => {
+    const { f, call } = await setup();
+    ok(await call('pa24_route', { items: ITEMS }));
+    const join = vi.spyOn(f.rt.repos.routingReceipts, 'join').mockRejectedValueOnce(new Error('账本写不进回执'));
+    const first = ok(await call('pa24_route', { decisions: [{ quote: A, line: LINE_A }] })).results[0];
+    expect(first).toMatchObject({ quote: A, outcome: 'refused', reason: '账本写不进回执' });
+    expect(await counts(f)).toEqual(NOTHING);
+    expect(await f.rows('select 1 as row from pa24.routing_receipt')).toEqual([]);
+    expect(f.launches()).toBe(0);
+    join.mockRestore();
+
+    const again = ok(await call('pa24_route', { decisions: [{ quote: A, line: LINE_A }] })).results[0];
+    expect(again.outcome).toBe('accepted');
+    expect(await f.rows('select work_item_id, line from pa24.routing_receipt_member')).toEqual([{ work_item_id: again.workId, line: LINE_A }]);
+  });
 });
 
 describe('pa24_delegate：兼容工具从受信回合定位分派项', () => {
@@ -585,16 +601,40 @@ describe('pa24_route 按项授权（#350）：写授权落在主人原话上，�
     expect(await counts(f)).toEqual(NOTHING);
   });
 
-  it('受管业务 Skill 的项不接受 writes 与 targets：这一版只对专业 Worker 按项授权', async () => {
-    const f = await opened(); cleanup.push(() => f.cleanup());
-    const skill = await managedSkill(f.rt.db);
+  it('受管业务 Skill 的项同样按项授权：没凭主人原话拿到的写动作不授予，快照带 access 标记；域不是这个 Skill 有平台写动作的域，照旧被拒并说明', async () => {
+    const f = await opened({ config: { sources: SOURCES } }); cleanup.push(() => f.cleanup());
+    const skill = await managedSkill(f.rt.db, { actions: ['calendar_query', 'calendar_create'] });
     await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
-    await ownerMessage(f);
+    await ownerMessage(f, E, MESSAGE);
     const { call } = await leadTurn(f);
-    ok(await call('pa24_route', { items: [{ quote: B, role: 'skill', title: '到期待办' }] }));
-    const answer = ok(await call('pa24_route', { decisions: [{ quote: B, line: '到期待办：列出今天到期的待办', skill: skill.entry.name, writes: [{ domain: 'todo', quote: B }] }] }));
-    expect(refused(answer.results[0])).toMatch(/业务 Skill 的项不接受 writes 与 targets/);
+    const skillItem = { quote: ASKED, role: 'skill', title: '建复盘会' };
+    ok(await call('pa24_route', { items: [skillItem] }));
+    const decideSkill = async decision => ok(await call('pa24_route', { decisions: [{ quote: ASKED, line: LINE, skill: skill.entry.name, ...decision }] })).results[0];
+    // The Skill has no platform write of that domain: nothing could be written, whatever the owner asked.
+    expect(refused(await decideSkill({ writes: [{ domain: 'todo', quote: ASKED }] }))).toMatch(/没有 todo 的平台写动作/);
     expect(await counts(f)).toEqual(NOTHING);
+    // The owner's words asked for a write, but the decision did not hand it to this item: what the Skill
+    // declares is narrowed to a read, as a professional role's would be.
+    const decided = await decideSkill({});
+    expect(decided.outcome).toBe('accepted');
+    expect(await grantsOf(f, decided.workId)).toEqual([{ kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger' }]);
+    expect((await mandateOf(f, decided.workId)).access).toBe('item');
+  });
+
+  it('受管业务 Skill 的项拿到写授权：Skill 声明了的该域写动作授予，带固定的目标与主人原话依据；读收窄到那个来源', async () => {
+    const f = await opened({ config: { sources: SOURCES } }); cleanup.push(() => f.cleanup());
+    const skill = await managedSkill(f.rt.db, { actions: ['calendar_query', 'calendar_create'] });
+    await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
+    await ownerMessage(f, E, MESSAGE);
+    const { call } = await leadTurn(f);
+    ok(await call('pa24_route', { items: [{ quote: ASKED, role: 'skill', title: '建复盘会' }] }));
+    const decided = ok(await call('pa24_route', { decisions: [{ quote: ASKED, line: LINE, skill: skill.entry.name, writes: [{ domain: 'calendar', quote: ASKED }], targets: { calendar: '团队日历' } }] })).results[0];
+    expect(decided.outcome).toBe('accepted');
+    const basis = { quote: ASKED, start: MESSAGE.indexOf(ASKED), end: MESSAGE.length };
+    expect(await grantsOf(f, decided.workId)).toEqual([
+      { kind: 'pa24', name: 'calendar_create', effect: 'write', recovery: 'ledger', basis, targets: [{ domain: 'calendar', sourceId: 'cal-team', capability: 'create' }] },
+      { kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger', targets: [{ domain: 'calendar', sourceId: 'cal-team', capability: 'read' }] },
+    ]);
   });
 
   it('兼容工具 pa24_delegate 接下的项：授权照旧按角色，没有按项收窄，也没有 access 标记', async () => {

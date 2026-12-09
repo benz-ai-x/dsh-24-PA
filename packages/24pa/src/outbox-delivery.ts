@@ -35,6 +35,8 @@ export class OutboxDelivery {
     receiptDelivered?(key: string, messageId: string): Promise<void>;
     adapters: Partial<Record<OutboxRow['channel'], DeliveryAdapter>>;
     sent(row: OutboxRow, messageId: string | undefined): void | Promise<void>;
+    /** The channel is asked for a row now, and has not answered. */
+    asked?(row: OutboxRow): void;
     sanitizeError?(error: unknown): string;
     beforeSend?(row: OutboxRow): Promise<DeliveryHold | null>;
     updated?(row: OutboxRow): Promise<void>;
@@ -84,6 +86,7 @@ export class OutboxDelivery {
         return;
       }
       try {
+        this.deps.asked?.(row);
         const receipt = await adapter.send(row);
         messageId = receipt.messageId; acceptance = receipt.acceptance;
         if (!messageId && !acceptance) throw Object.assign(new Error('平台未返回接纳依据；请先核对。'), { outcome: 'unknown' });

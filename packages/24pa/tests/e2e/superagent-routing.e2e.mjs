@@ -344,6 +344,75 @@ it('按项授权：只获准读团队日历的项只读它、答复里有它的�
   expect([count('routing_eval'), count('work_item'), count('work_mandate')]).toEqual([1, 2, 2]);
 }, 600_000);
 
+it('按项授权（受管业务 Skill 的项）：授权快照同样按项收窄——没拿到写授权的项调用 Skill 声明了的 calendar_create 被拒并留记录，平台写 0，运行照常办完；拿到写授权的项只在获准日历写 1 次（验收 4 对两类执行者都成立）', async () => {
+  const READ = '在团队日历上查一下明天的日程', WRITE = '在团队日历上建一个复盘会';
+  const LINE_READ = '日程查询：查团队日历的日程', LINE_WRITE = '建复盘会：在团队日历上建一个复盘会';
+  const query = { action: 'calendar_query', from: `${DAY}T13:00:00+08:00`, to: `${DAY}T18:00:00+08:00` };
+  const create = { action: 'calendar_create', summary: '复盘会', start: `${DAY}T15:00:00+08:00`, end: `${DAY}T16:00:00+08:00` };
+  const opened = await boot({ entry: true, text: `${READ}，${WRITE}`, config: { sources: SOURCES },
+    events: [event('team-1', 'cal_team', '团队周会', '15:00', '16:00'), event('personal-1', 'cal_personal', '体检复查', '15:30', '16:30')], script: { steps: [] } });
+  const { host, llm, rows, count, inject, larkCalls, calendarOf, scriptPath, binding } = opened;
+  // As the owner does it: a managed business Skill that declares a calendar read and a calendar write, installed,
+  // enabled and allowed for dispatch. Both items go to it: one allowed to read one calendar only, one allowed to
+  // write one.
+  const command = payload => host.api('action', { type: 'skill.change', workspaceBinding: binding, requestId: randomUUID(), ...payload });
+  const markdown = managedSkillMarkdown({ name: 'schedule-helper', content: '按主人的话查询日程、建立日程。', actions: ['calendar_query', 'calendar_create'], tools: ['pa24_run', 'pa24_work'] });
+  const created = (await command({ op: 'save', displayName: '日程助手', markdown })).entry;
+  const entry = (await command({ op: 'publish', id: `managed:${created.id}`, expectedRevision: created.revision, confirm: true })).entry;
+  await host.api('action', { type: 'workspace.config-update', workspaceBinding: binding, config: { enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [entry.name] } });
+  await writeFile(scriptPath, JSON.stringify({ mode: 'dispatch', leadRequestText: READ, leadReply: '已经安排好了。',
+    leadTool: { name: 'pa24_route', input: {
+      items: [{ quote: READ, role: 'skill', title: '日程查询' }, { quote: WRITE, role: 'skill', title: '建复盘会' }],
+      decisions: [{ quote: READ, line: LINE_READ, skill: entry.name, targets: { calendar: 'cal-team' } },
+        { quote: WRITE, line: LINE_WRITE, skill: entry.name, writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: 'cal-team' } }] } },
+    // Each Skill run's business actions, one per turn: the read item asks for the write it was not granted.
+    workerScripts: [
+      { includes: `本项原文依据：「${READ}」`, steps: [query, create], reply: '明天下午三点是团队周会。' },
+      { includes: `本项原文依据：「${WRITE}」`, steps: [create], reply: '已在团队日历建好复盘会。' },
+    ] }));
+  await inject('om_auth_skill', { messageId: 'om_msg_auth_skill' });
+  await host.waitUntil(s => (s.outbox ?? []).some(o => o.dedup_key === 'reply:om_auth_skill:1' && o.status === 'sent'), { label: '接纳回执', timeoutMs: 120_000 });
+  const [read, write] = rows('select id, title, decision_id, mandate_id from pa24_work_item order by created_at');
+  expect([read.title, write.title]).toEqual(['日程查询', '建复盘会']);
+  expect([count('skill_run'), count('worker_run')]).toEqual([2, 0]);
+  // Both authorizations are fixed to the item, from what the Skill declares: the read item kept its read, on one
+  // calendar, and no write; the write item has the write, on one calendar.
+  expect(rows('select w.id, m.snapshot from pa24_work_item w join pa24_work_mandate m on m.id = w.mandate_id order by w.created_at').map(row => {
+    const snapshot = JSON.parse(row.snapshot);
+    return [snapshot.access, snapshot.capabilities.map(capability => `${capability.name}@${capability.targets?.map(target => target.sourceId).join(',')}`)];
+  })).toEqual([
+    ['item', ['calendar_query@cal-team']],
+    ['item', ['calendar_create@cal-team', 'calendar_query@cal-team']],
+  ]);
+  await host.waitUntil(() => rows('select status from pa24_work_item').every(row => row.status === 'completed'), { label: '两项完成', timeoutMs: 180_000 });
+  const settled = await host.waitUntil(s => [read.id, write.id].every(id => (s.outbox ?? []).some(row => row.dedup_key.startsWith(`workitem:${id}:result`) && row.status === 'sent')), { label: '结果送达', timeoutMs: 120_000 });
+  expect(textOf(settled.outbox.find(row => row.dedup_key.startsWith(`workitem:${read.id}:result`)))).toBe('「日程查询」已完成：\n明天下午三点是团队周会。');
+  expect(textOf(settled.outbox.find(row => row.dedup_key.startsWith(`workitem:${write.id}:result`)))).toBe('「建复盘会」已完成：\n已在团队日历建好复盘会。');
+
+  // What was asked of the platform: the team calendar read and written once, the personal one never.
+  const calls = await larkCalls();
+  expect([...new Set(calls.filter(call => call.args.includes('instance_view')).map(calendarOf))]).toEqual(['cal_team']);
+  expect(calls.filter(call => call.args[0] === 'calendar' && call.args[1] === 'events' && call.args[2] === 'create').map(calendarOf)).toEqual(['cal_team']);
+  expect(calls.filter(call => call.args.slice(0, 2).some(arg => ['+create', '+update', '+delete'].includes(arg)) || (call.args[1] === 'members' && call.args[2] === 'add') || call.args[0] === 'im')).toEqual([]);
+  // The refusal is on record against the item and its own authorization, and the Skill run was told what it may
+  // do instead; it went on and finished.
+  expect(rows('select r.mandate_id, r.action, r.requested_domain, r.requested_source_id, r.code, r.granted, r.reason from pa24_action_refusal r join pa24_work_item w on w.id = r.work_item_id order by r.created_at, r.id')
+    .map(row => ({ ...row, granted: row.granted === null ? null : JSON.parse(row.granted) }))).toEqual([
+    { mandate_id: read.mandate_id, action: 'calendar_create', requested_domain: null, requested_source_id: null, code: 'not_granted', granted: null, reason: expect.stringContaining('「calendar_create」不在这一项的授权之内') },
+  ]);
+  const rejections = [...new Map(llm.log.flatMap(request => request.toolResults).flatMap(toolAnswers)
+    .filter(value => value?.status === 'rejected').map(value => [JSON.stringify(value), value])).values()];
+  expect(rejections).toHaveLength(1);
+  expect(rejections[0]).toMatchObject({ businessExecuted: false, action: 'calendar_create', allowedActions: ['calendar_query'] });
+  // The one write that ran keeps what it rests on: the item's authorization and the owner's words.
+  const operations = rows('select action, status, work_item_id, params from pa24_action_operation').map(row => ({ ...row, params: JSON.parse(row.params) }));
+  expect(operations.map(operation => [operation.action, operation.status, operation.work_item_id])).toEqual([['calendar.create', 'succeeded', write.id]]);
+  expect(operations[0].params.sourceTarget.sourceId).toBe('cal-team');
+  expect(operations[0].params.request._authorization).toMatchObject({ mandateId: write.mandate_id, decisionId: write.decision_id, basis: { quote: WRITE } });
+  // All along: one message evaluated, two items, two mandates.
+  expect([count('routing_eval'), count('work_item'), count('work_mandate'), count('skill_run')]).toEqual([1, 2, 2, 2]);
+}, 600_000);
+
 it('交回：持有补充的运行经 pa24_run 带理由交回——所需的业务动作被拒之后也照常交回；换工具调用 ID 重放仍只有 1 次有效交回、原入口 1 次新评估；另一运行交回被拒；去向可查（验收 5）', async () => {
   const SUPPLEMENT = '把结果发给客户', REASON = '发给客户不在这一项的授权之内，需要主人自己办理';
   const LEAD_AGAIN = '结果只回给您本人，不能直接发给客户；需要的话我整理成文稿，由您转发。';

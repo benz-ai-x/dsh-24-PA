@@ -176,7 +176,8 @@ it('断点 A1（专业 Worker）：接纳已提交、还没占名额就退出—
   const sent = await opened.delivered(item.id);
 
   const second = tally((await opened.runs())[1]);
-  expect(second).toMatchObject({ ...still, startCalls: 1, hostAccepted: 1, submitCalls: 1, resultsAsked: 1, resultsAccepted: 1 });
+  // On the restart the dispatcher's poll claims the capacity the lost process never did, then submits once.
+  expect(second).toMatchObject({ ...still, capacityCalls: 1, startCalls: 1, hostAccepted: 1, submitCalls: 1, resultsAsked: 1, resultsAccepted: 1 });
   const [run] = opened.runOf(item.id), [after] = opened.work(), native = nativeId(await opened.runs(), 1);
   expect(after).toMatchObject({ id: item.id, status: 'completed', recovery_gen: 0 });
   expect(run.id).toBe(after.active_worker_run_id);
@@ -246,7 +247,8 @@ it('断点 A1（受管业务 Skill）：还没占名额就退出——重启后�
   await opened.delivered(before.item.id);
 
   const second = tally((await opened.runs())[1]);
-  expect(second).toMatchObject({ ...still, startCalls: 1, hostAccepted: 1, submitCalls: 1, resultsAsked: 1, resultsAccepted: 1 });
+  // As for a Worker: the dispatcher's poll claims the capacity on the restart, then submits once.
+  expect(second).toMatchObject({ ...still, capacityCalls: 1, startCalls: 1, hostAccepted: 1, submitCalls: 1, resultsAsked: 1, resultsAccepted: 1 });
   const after = skillOf(opened);
   expect([after.run.id, after.run.session_id, after.item.id]).toEqual([before.run.id, before.run.session_id, before.item.id]);
   expect(opened.count('skill_run')).toBe(1);
@@ -313,7 +315,8 @@ it('断点 B1（专业 Worker）：启动接口返回后进程立刻丢失——
   const settled = opened.work()[0];
   expect(settled.id).toBe(item.id);
   expect(settled.status).toBe('needs_reconciliation');
-  expect(settled.progress).toContain('待核对');
+  // Waiting to be checked, and what is missing is said: the host's store has no session for the run.
+  expect(settled.progress).toBe('Worker 接纳待核对：宿主里找不到这次运行的原会话，尚未写入或从未建立。没有重新启动，也没有重发；请核对原会话后决定。');
   expect(opened.runRows()).toEqual([claim]);
   expect(await platformWrites(opened)).toEqual([]);
   console.log('B1 progress:', settled.progress, '| owner told:', JSON.stringify(second.ownerTold));
@@ -352,7 +355,7 @@ it('断点 B2（专业 Worker）：原生输入已在会话里、持久化确认
   await opened.readings('B2（专业 Worker）', item.child_session_id, cold, { work: item.id, execution: item.execution_id, run: item.active_worker_run_id, takenAs: taken });
 }, 600_000);
 
-it('断点 B1（受管业务 Skill）：启动接口返回后进程立刻丢失——重启后不重新启动、不重发；运行和交办待核对', async () => {
+it('断点 B1（受管业务 Skill）：启动接口返回后进程立刻丢失——重启后不重新启动、不重发；运行和交办待核对，交办上写明所缺证据', async () => {
   const opened = await observed({ point: 'B1', text: SKILL.text, script: { steps: [] } });
   await skillAllowed(opened);
   const first = await opened.lose();
@@ -370,6 +373,9 @@ it('断点 B1（受管业务 Skill）：启动接口返回后进程立刻丢失�
   const after = skillOf(opened), second = tally((await opened.runs())[1]);
   expect(second).toMatchObject({ ...still, resultsAsked: 0, resultsAccepted: 0 });
   expect([after.run.id, after.run.status, after.item.status]).toEqual([before.run.id, 'needs_reconciliation', 'needs_reconciliation']);
+  // The item says what the launch check found missing; the run module's plainer account of the same lack stays on the run.
+  expect(after.item.progress).toMatch(/^Skill 运行接纳待核对：宿主里找不到这次运行的原会话/);
+  expect(after.run.progress).toContain('没有可核验的原运行历史');
   expect(after.launches).toEqual(before.launches);
   console.log('B1 skill progress:', after.run.progress, '| item:', after.item.progress, '| owner told:', JSON.stringify(second.ownerTold));
   await opened.readings('B1（受管业务 Skill）', before.run.session_id, cold, { work: before.item.id, run: before.run.id, session: before.run.session_id, takenAs: nativeId(first, 0) });
@@ -783,8 +789,8 @@ it('同一交办的联合恢复：平台收下 1 次写入、答复未到账时�
   const own = ({ status, attempts, message_id, ...row }) => row;
 
   // Known not delivered, and retryable: sent again under the same key, identity and target — and taken once.
-  // The transport is asked by its own key for the message, which the fake one names a message by.
-  const original = delivery(), transportKey = original.message_id.replace(/^fake-/, ''), channelBefore = await channelOf(opened, transportKey);
+  // What the channel was asked is heard per delivery key; the fake transport names a message by its own key.
+  const original = delivery(), channelBefore = await channelOf(opened, key);
   deliveredAs('failed');
   await opened.host.api('action', { type: 'plan.delivery', workspaceBinding: done.workspaceBinding, requestId: randomUUID(), confirm: true, op: 'retry',
     runId: done.work.active_worker_run_id, outboxId, fingerprint: fingerprint() });
@@ -794,7 +800,7 @@ it('同一交办的联合恢复：平台收下 1 次写入、答复未到账时�
   // is on the row.
   expect(again).toMatchObject({ status: 'sent', attempts: 1, message_id: expect.any(String) });
   expect(own(again)).toEqual(own(original));
-  const redelivered = await channelOf(opened, transportKey);
+  const redelivered = await channelOf(opened, key);
   expect(channelBefore).toEqual({ asked: 1, taken: 1 });
   expect(redelivered).toEqual({ asked: 2, taken: 2 });
 
@@ -805,7 +811,7 @@ it('同一交办的联合恢复：平台收下 1 次写入、答复未到账时�
   await comesTo(opened, () => delivery().status === 'sent', '本地记录补上');
   await pause(3000);
   expect(delivery()).toMatchObject({ status: 'sent', message_id: 'om_taken_before_the_loss' });
-  expect(await channelOf(opened, transportKey)).toEqual(redelivered);
+  expect(await channelOf(opened, key)).toEqual(redelivered);
   expect(tally((await opened.runs()).at(-1))).toMatchObject(still);
   expect(await platformWrites(opened)).toHaveLength(1);
 
@@ -813,5 +819,5 @@ it('同一交办的联合恢复：平台收下 1 次写入、答复未到账时�
   console.log('联合恢复 读数:', JSON.stringify({ ids: { work: before.work, run: before.run, launch: before.launch, takenAs: before.takenAs, operation: before.operation,
     event: event.event_id, continuedRun: done.work.active_worker_run_id, notice: { id: outboxId, key },
     messageIds: { first: original.message_id, redelivered: again.message_id, repaired: delivery().message_id } },
-    lost: countsLost, blind: countsBlind, settled: countsSettled, goneOn: countsGoneOn, channel: await channelOf(opened, transportKey) }, null, 1));
+    lost: countsLost, blind: countsBlind, settled: countsSettled, goneOn: countsGoneOn, channel: await channelOf(opened, key) }, null, 1));
 }, 600_000);
