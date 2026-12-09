@@ -240,9 +240,9 @@ export class RoutingTools {
     try {
       await this.deps.delegationAdmitted(row, String(args.worker), checked.note?.id ?? null, agent.session);
       await repos.workItems.update(row.id, { progress: '排队等待 Worker' });
-      // The item is handed over as accepted only once its line of the merged receipt is on record: an item is never
-      // on record as accepted without its line. Here the acceptance cannot be taken back whole — the decision and
-      // the mandate stay, as below — so an item whose line did not go in ends as one whose admission did not.
+      // The item is not handed over as accepted while its line of the merged receipt failed to go in: it ends
+      // below, as one whose admission did not. Unlike decide's one write, the acceptance and the line are two
+      // here: a process lost between them leaves the item queued without its line.
       await entry.receipts.record(this.receiptTurn(event, evaluation, turn), { workItemId: row.id, decisionItemId: item.decision_item_id });
     } catch (error) {
       // The decision and the mandate are records and stay; the work item ends as the direct path would end it.

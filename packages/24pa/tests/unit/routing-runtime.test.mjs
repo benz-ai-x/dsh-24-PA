@@ -221,9 +221,11 @@ describe('隔离消息入口的工具面与提示', () => {
     // review of PR #354).
     // Version 6: and that it is the items pa24_route accepts that are authorized per item — the one pa24_delegate
     // takes on keeps its role's grant (the second review of PR #354).
-    expect(ROUTER_ENTRY_SECTION).toMatchObject({ name: '24pa-router-entry', version: 6 });
+    // Version 7: and that this last clause stands at the end of the passage, so that what is said of items without
+    // `writes` reads of pa24_route's decisions alone (the fourth review of PR #354).
+    expect(ROUTER_ENTRY_SECTION).toMatchObject({ name: '24pa-router-entry', version: 7 });
     expect(ROUTER_ENTRY_SECTION.text).toContain('经 pa24_route 的 decisions 接纳的项按项授权');
-    expect(ROUTER_ENTRY_SECTION.text).toContain('pa24_delegate 接下的那一项照旧按角色授权');
+    expect(ROUTER_ENTRY_SECTION.text).toContain('不能替原话写进 writes。pa24_delegate 接下的那一项照旧按角色授权，不按项收窄。');
     expect(ROUTER_ENTRY_SECTION.text).not.toContain('经这个入口分派的项按项授权');
     expect(ROUTER_ENTRY_SECTION.order).toBeGreaterThan(901);
     expect(ROUTER_ENTRY_SECTION.order).toBeLessThan(902);
