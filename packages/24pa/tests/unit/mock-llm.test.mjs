@@ -80,6 +80,26 @@ it('宿主附在末尾的「工具有增减」系统消息不算输入：仍按�
   expect(continued).not.toContain('"type":"tool_use"'); expect(continued).toContain('已经安排好了。');
 });
 
+it('Worker 续办会话的脚本只数它自己那几次调用的结果：宿主替上一回合没答完的调用补的结果不算一步', async () => {
+  // #346. A Worker whose run was interrupted goes on in its own session, and the host closes the call the lost
+  // turn left — after the continuation has arrived, in the order it resolves them. What answers a call made
+  // before the continuation is not a result of the continuation's steps.
+  const later = '把建复盘会接着办完', create = { action: 'calendar_create', summary: '复盘会' };
+  await writeFile(scriptPath, JSON.stringify({ mode: 'dispatch', workerTool: { name: 'pa24_work', input: { action: 'calendar_query' } },
+    workerScripts: [{ includes: later, steps: [{ tool: 'pa24_work', input: create }], reply: '复盘会已经在，没有重复建。' }] }));
+  llm = await startMockLlm({ scriptPath, logPath: join(root, 'requests.json') });
+  const tools = [{ name: 'pa24_run' }, { name: 'pa24_work' }];
+  const before = [{ role: 'user', content: [{ type: 'text', text: '在团队日历上建一个复盘会' }] },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'pa24_work', input: create }] }];
+  const closed = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'The tool call was interrupted.' }] };
+  const again = await request({ tools, messages: [...before, { role: 'user', content: [{ type: 'text', text: later }] }, closed] });
+  expect(again).toContain('"name":"pa24_work"'); expect(again).toContain('calendar_create');
+  const done = await request({ tools, messages: [...before, { role: 'user', content: [{ type: 'text', text: later }] }, closed,
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_2', name: 'pa24_work', input: create }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_2', content: '{"eventId":"evt-1"}' }] }] });
+  expect(done).not.toContain('"type":"tool_use"'); expect(done).toContain('复盘会已经在，没有重复建。');
+});
+
 it('顺序脚本仍原子保存游标', async () => {
   await writeFile(scriptPath, JSON.stringify({ steps: [{ text: 'done' }] }));
   await utimes(scriptPath, 0, 0);

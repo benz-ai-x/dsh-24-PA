@@ -14,6 +14,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { deliveryFingerprint } from '../../lib/repo/plan-result.js';
 import { managedSkillMarkdown } from '../helpers/superagent-dispatch.mjs';
 import { sessionEvents } from '../helpers/executor-samples.mjs';
 import { until } from '../helpers/until.mjs';
@@ -90,7 +91,7 @@ async function observed({ point, ...options }) {
       worker_run: 'id, status', worker_run_input: 'run_id, status, native_message_id, adopted_turn', skill_run: 'id, status, progress, session_id, recovery',
       skill_run_input: 'run_id, message_id, accepted, session_id', skill_run_native: 'run_id, kind, owner_id, native_id, start_data, end_data', skill_run_control: 'run_id, state',
       skill_run_session: 'run_id, session_id, parent_session_id', skill_run_call: 'run_id, tool, status', outbox: 'dedup_key, status, attempts', inbox: 'event_id, status, error',
-      action_operation: 'action, status', action_refusal: 'action, code, reason' };
+      action_operation: 'action, status', action_refusal: 'action, code, reason', worker_run_call: 'run_id, tool, status, substr(result, 1, 300) as result' };
     const ledger = Object.fromEntries(Object.entries(pick).map(([table, columns]) => [table, opened.rows(`select ${columns} from pa24_${table}`)]));
     return JSON.stringify({ ledger, observer: (await runs()).map(tally), stderr: opened.host.logs().stderr.slice(-1200) }, null, 1);
   };
@@ -125,9 +126,11 @@ async function observed({ point, ...options }) {
   /** Waits until the item's result has been delivered, and gives the outbox rows that carried one. */
   const delivered = itemId => settled(() => results(itemId).length > 0 && results(itemId).every(row => row.status === 'sent'), '结果送达').then(() => results(itemId));
   // Not a spread of `opened`: its `host` is a getter that follows restarts, and a spread would freeze the first.
-  return { get host() { return opened.host; }, llm: opened.llm, ledger: opened.ledger, rows: opened.rows, count: opened.count, inject: opened.inject,
+  return { get host() { return opened.host; }, llm: opened.llm, ledger: opened.ledger, rows: opened.rows, count: opened.count, inject: opened.inject, say: opened.say,
     scriptPath: opened.scriptPath, binding: opened.binding, larkCalls: opened.larkCalls, calendarOf: opened.calendarOf, platformEvents: opened.platformEvents,
-    hostRoot: opened.hostRoot, runs, lose, restart, coldRead, work, runRows, runOf, inputOf, results, delivered, settled, diagnose, readings };
+    hostRoot: opened.hostRoot, runs, lose, restart, relaunch: opened.relaunch, coldRead, work, runRows, runOf, inputOf, results, delivered, settled, diagnose, readings,
+    /** How the stub platform answers its next write, and the release of an answer it holds (#352's ways). */
+    larkNext: opened.larkNext, releaseLark: opened.releaseLark };
 }
 
 /** A managed business Skill installed and allowed for dispatch, as the owner does it from the Skill page. */
@@ -142,11 +145,17 @@ async function skillAllowed(opened) {
 }
 /** The Skill's run as the ledger has it: the run, its one work item and what is on record of its start. */
 const skillOf = opened => ({
-  run: opened.rows('select id, status, progress, session_id from pa24_skill_run')[0],
+  run: opened.rows('select id, status, progress, session_id, work_item_id, skill_id, version_id from pa24_skill_run')[0],
   item: opened.rows('select id, status, progress, active_skill_run_id, recovery_gen from pa24_work_item')[0],
   launches: opened.rows('select id, executor, status, native_message_id from pa24_run_launch'),
   inputs: opened.rows('select run_id, message_id, accepted from pa24_skill_run_input'),
 });
+/** The version of the business Skill a run was pinned to, as the ledger keeps it: what the run's own record
+ *  names, and the package and policy its authorization fixed. */
+const pinnedSkill = (opened, run) => {
+  const mandate = opened.rows('select policy_version, snapshot from pa24_work_mandate where work_item_id = ?', run.work_item_id)[0];
+  return { skillId: run.skill_id, versionId: run.version_id, packageHash: json(mandate.snapshot).execution?.skill?.packageHash ?? null, policyVersion: mandate.policy_version };
+};
 
 // ---- breakpoint A: accepted and committed, the submit never claimed --------------------------------------
 
@@ -418,7 +427,7 @@ it('断点 B3（受管业务 Skill）：运行会话和发起会话的记录都�
   expect(after.inputs).toEqual([{ run_id: before.run.id, message_id: taken, accepted: 1 }]);
   expect(sent.map(row => [row.dedup_key, row.status, row.attempts])).toEqual([[`workitem:${before.item.id}:result:run:${before.run.id}`, 'sent', 1]]);
   console.log('B3 skill owner told after restart:', JSON.stringify(second.ownerTold));
-  await opened.readings('B3（受管业务 Skill）', before.run.session_id, cold, { work: before.item.id, run: before.run.id, session: before.run.session_id, takenAs: taken });
+  await opened.readings('B3（受管业务 Skill）', before.run.session_id, cold, { work: before.item.id, run: before.run.id, session: before.run.session_id, takenAs: taken, skill: pinnedSkill(opened, after.run) });
 }, 600_000);
 
 it('断点 B3（专业 Worker）：运行会话和发起会话的记录都确认落盘后进程丢失——重启后同样在原运行补回同一个原生消息 ID；没有谁来接续 Worker 的首条输入，交办待核对', async () => {
@@ -583,4 +592,226 @@ it('回执写不进去（受管业务 Skill，进程没有丢）：运行不被�
   expect(after.inputs).toEqual([{ run_id: before.run.id, message_id: taken, accepted: 1 }]);
   expect(sent.map(row => [row.dedup_key, row.status, row.attempts])).toEqual([[`workitem:${before.item.id}:result:run:${before.run.id}`, 'sent', 1]]);
   console.log('receipt fault, skill:', JSON.stringify({ sent, ownerTold: seen.ownerTold }));
+}, 600_000);
+
+// ---- the same piece of work, both recoveries at once (#346) -------------------------------------------------
+//
+// One Worker run crosses both faults. The platform has taken its one write and is holding its answer; the host's
+// own store holds the input the run took and the turn that is consuming it; and the process is lost. The recovery
+// of starts (#351) keeps the run and its input; the recovery of receipts (#352) goes for the answer of the write
+// on the operation's own record. Neither starts, sends, writes or announces anything again. On what the owner
+// then has had verified she finishes the work, and the notice of its result is put right in the two ways an
+// outbox row can need.
+
+/** How the work goes on once the owner has had the write verified. The Worker asks for its write once more — what
+ *  a model may do on being told its call was interrupted — and then reports; the plugin is what keeps the
+ *  platform from being written twice. */
+const JOINT_CONTINUE = '把建复盘会接着办完：先看团队日历上有没有，没有再建', JOINT_REPLY = '复盘会已经在团队日历上，没有重复建。';
+const json = value => typeof value === 'string' ? JSON.parse(value) : value;
+/** The id of every layer the original run is on record by, and where its write stands. */
+const layers = opened => {
+  const [item] = opened.work(), launch = opened.runRows()[0], operation = opened.rows('select id, status from pa24_action_operation')[0];
+  return { work: item.id, run: item.active_worker_run_id, launch: launch.id, takenAs: launch.native_message_id, operation: operation.id, write: operation.status };
+};
+/** What the host's own store says of the run's session, in counts: the input it took, by the id the host gave;
+ *  the turns that began and ended; the call the lost turn was making. */
+function storeOf(opened, sessionId, taken) {
+  const events = sessionEvents(opened.hostRoot, sessionId).map(entry => entry.type === 'user/message' ? (entry.data?.id === taken ? 'the input taken' : entry.type) : entry.type);
+  const of = type => events.filter(type_ => type_ === type).length;
+  return { taken: of('the input taken'), turnStarted: of('turn/start'), turnEnded: of('turn/end'), toolCalled: of('tool/call') };
+}
+/** Waits, in real time and reading from outside the process, until `check` holds; a wait that does not end says
+ *  what the ledger, the observer and the host came to. */
+async function comesTo(opened, check, label, timeoutMs = 180_000) {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    let holds = false;
+    try { holds = await check(); } catch { holds = false; }
+    if (holds) return;
+    if (opened.host.child.exitCode !== null || opened.host.child.signalCode !== null) throw new Error(`等待${label}时宿主进程已退出：${opened.host.logs().stderr.slice(-1500)}`);
+    if (Date.now() > end) throw new Error(`等待${label}超时：${await opened.diagnose()}`);
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
+}
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+/** What the plugin asked the channel for on one outbox row, over every process, and what the channel took. */
+async function channelOf(opened, key) {
+  const rows = (await opened.runs()).flat().filter(row => row.type.startsWith('channel-') && row.key === key);
+  return { asked: rows.filter(row => row.type === 'channel-call').length, taken: rows.filter(row => row.type === 'channel-accepted').length };
+}
+
+it('同一交办的联合恢复：平台收下 1 次写入、答复未到账时进程丢失——重启后原交办、运行、启动、操作 ID 不变，待核对的操作和目标列出；核实前不重新启动、不重发、不再写、不发成功通知；读回原回执后补记原操作，平台累计仍是 1', async () => {
+  const opened = await observed({ point: '', text: WRITE.text, script: { ...WRITE.script, workerTool: WRITE.create, workerReply: WRITE_REPLY,
+    workerScripts: [{ includes: JOINT_CONTINUE, steps: [{ tool: WRITE.create.name, input: WRITE.create.input }], reply: JOINT_REPLY }] } });
+  const operation = () => opened.rows('select id, status, receipt from pa24_action_operation')[0];
+  const item = () => opened.work()[0];
+  /** What the plugin shows of the work and of its current run, on the binding the process running now answers for. */
+  const detail = async () => {
+    const workspaceBinding = (await opened.host.api('snapshot')).workspaceBinding, current = item();
+    const history = await opened.host.api('work.inspect', { workspaceBinding, workId: current.id });
+    return { workspaceBinding, work: history.work, runs: history.runs.total, unsettled: history.unsettled,
+      run: await opened.host.api('worker.run', { workspaceBinding, runId: current.active_worker_run_id }) };
+  };
+  /** The owner's command on the work, from the panel, on the revision the plugin last showed her. */
+  const command = (shown, op, extra = {}) => opened.host.api('action', { type: 'work.change', workspaceBinding: shown.workspaceBinding, workId: shown.work.id,
+    expectedRevision: shown.work.revision, requestId: randomUUID(), op, instruction: '', confirm: true, ...extra });
+  /** The process is lost with the write's answer still held, and starts again on a platform that answers as `platform` says. */
+  const lostThen = async platform => { await crash(opened.host); await opened.larkNext(platform); await opened.relaunch({ PA24_TEST_BREAKPOINT: '' }); };
+  /** Whether the host's own store proves the input the run took and the turn consuming it. */
+  const storeProves = () => { try { return storeOf(opened, item().child_session_id, opened.runRows()[0].native_message_id); } catch { return null; } };
+  /** The counts that stand on their own at one moment: the platform's own record of writes, the write on the
+   *  ledger, and what each process asked of the host and of the channel. */
+  const counts = async () => ({ creates: (await platformWrites(opened)).length, operation: operation().status, process: (await opened.runs()).map(row => { const { ownerTold, ...counts } = tally(row); return counts; }) });
+
+  // The platform writes and holds its answer. The ledger has the write claimed and no receipt of it; the host's
+  // store has the input the run took, the turn that took it, and the call that turn is waiting on. The Lead's
+  // acceptance has reached the owner: nothing of the first process is left waiting to go out.
+  await opened.larkNext({ holdNext: { command: 'calendar.events.create' } });
+  void opened.inject('om_joint').catch(() => {});
+  const acceptedSent = () => { const rows = opened.rows("select status from pa24_outbox where dedup_key like 'reply:%'"); return rows.length > 0 && rows.every(row => row.status === 'sent'); };
+  await comesTo(opened, async () => (await platformWrites(opened)).length === 1 && operation()?.status === 'running'
+    && storeProves()?.taken === 1 && storeProves()?.toolCalled === 1 && acceptedSent(), '平台收下写入、压着答复');
+  const before = layers(opened), store = storeProves();
+  expect(operation()).toEqual({ id: before.operation, status: 'running', receipt: null });
+  expect(store).toEqual({ taken: 1, turnStarted: 1, turnEnded: 0, toolCalled: 1 });
+  expect(opened.runRows()).toEqual([{ id: before.launch, work_item_id: before.work, run_id: before.run, status: 'accepted', native_message_id: before.takenAs }]);
+  expect(opened.inputOf(before.work)).toEqual([{ status: 'adopted', native_message_id: before.takenAs, adopted_turn: 1 }]);
+  expect(opened.rows('select run_id, tool, status from pa24_worker_run_call')).toEqual([{ run_id: before.run, tool: 'pa24_work', status: 'running' }]);
+  expect((await opened.platformEvents()).filter(row => row.summary === '复盘会')).toHaveLength(1);
+  expect(opened.results(before.work)).toEqual([]);
+  const first = tally((await opened.runs())[0]), countsLost = await counts();
+  expect(first).toMatchObject({ ...still, startCalls: 1, hostAccepted: 1, capacityCalls: 1, submitCalls: 1 });
+  // What the owner has been told is the one acceptance of her message.
+  expect(first.ownerTold).toHaveLength(1);
+  expect(first.ownerTold[0]).toMatch(/^已安排交办：建复盘会：/);
+
+  // Lost; the next process finds the calendar of the write unreadable. Nothing is proven, so nothing is done:
+  // the work and its run wait to be checked, and what has to be checked — the operation, and where — is listed.
+  await lostThen({ calendarFailures: ['cal_team'] });
+  await comesTo(opened, async () => { const shown = await detail(); return shown.work.status === 'needs_reconciliation' && shown.unsettled?.length === 1; }, '交办待核对、待核对的操作列出');
+  await pause(5000);
+  const blind = await detail(), second = tally((await opened.runs())[1]);
+  const ids = state => { const { write, ...ids } = state; return ids; };
+  expect(ids(layers(opened))).toEqual(ids(before));
+  expect(blind.work).toMatchObject({ id: before.work, status: 'needs_reconciliation', active_worker_run_id: before.run });
+  expect(blind.unsettled).toMatchObject([{ operationId: before.operation, action: 'calendar.create', status: 'running', target: '团队日历（cal-team）',
+    checked: { at: expect.stringMatching(/^\d{4}-/), reason: expect.stringContaining('没有读全') } }]);
+  expect(json(operation().receipt)).toMatchObject({ _check: { reason: expect.stringContaining('没有读全') } });
+  expect(second).toMatchObject(still);
+  // The owner is not told of a result (there is none), nor that anything has to be checked: she is told that when
+  // she looks at the work.
+  expect(second.ownerTold).toEqual([]);
+  expect(await platformWrites(opened)).toHaveLength(1);
+  expect(opened.results(before.work)).toEqual([]);
+  expect(storeProves()).toEqual(store);
+  const countsBlind = await counts();
+
+  // Lost again; the next process can read the platform, and the write is settled on the one event that answers
+  // to it. The run itself is still the owner's to check: no turn of it came to an end.
+  await lostThen({});
+  await comesTo(opened, () => operation().status === 'succeeded', '原操作补记');
+  await pause(5000);
+  const event = (await opened.platformEvents()).find(row => row.summary === '复盘会'), third = tally((await opened.runs())[2]);
+  expect(operation()).toMatchObject({ id: before.operation, status: 'succeeded' });
+  expect(json(operation().receipt)).toMatchObject({ settledBy: 'found', eventId: event.event_id, _reconciled: { by: 'unique_object', eventId: event.event_id } });
+  expect(await platformWrites(opened)).toHaveLength(1);
+  expect((await opened.platformEvents()).map(row => row.summary).sort()).toEqual(['团队周会', '复盘会']);
+  expect(ids(layers(opened))).toEqual(ids(before));
+  expect(third).toMatchObject(still);
+  expect(third.ownerTold).toEqual([]);
+  expect(opened.results(before.work)).toEqual([]);
+  expect(storeProves()).toEqual(store);
+  const checked = await detail();
+  expect(checked.work).toMatchObject({ id: before.work, status: 'needs_reconciliation', active_worker_run_id: before.run });
+  expect(checked.unsettled ?? []).toEqual([]);
+  const countsSettled = await counts();
+
+  // The owner stops the run she cannot vouch for, records what she verified of it, and has the work go on.
+  await command(checked, 'stop');
+  await comesTo(opened, async () => { const shown = await detail(); return shown.work.status === 'stopped' && shown.run.run.status === 'stopped'; }, '交办与运行停止');
+  const stopped = await detail(), unvouched = stopped.run.calls.filter(call => ['running', 'unknown'].includes(call.status));
+  expect(unvouched.map(call => call.tool)).toEqual(['pa24_work']);
+  await command(stopped, 'review', { runId: before.run, fingerprint: stopped.run.fingerprint, summary: '复盘会已在团队日历上，原操作已按它补记', completed: '建复盘会',
+    remaining: '把结果报告给主人', calls: unvouched.map(call => ({ id: call.id, outcome: 'completed', evidence: '团队日历上有且只有这一条复盘会，平台写入累计 1 次' })) });
+  await command(await detail(), 'continue', { instruction: JOINT_CONTINUE });
+  // The work goes on to its end. A run held on the way is said at once, with what the ledger came to.
+  let held = null;
+  await comesTo(opened, () => { const current = item(); if (current.status === 'completed') return true;
+    if (['needs_reconciliation', 'failed'].includes(current.status)) { held = current.progress; return true; } return false; }, '续办办完');
+  if (held) throw new Error(`续办运行没有办完，被按住：${held}\n${await opened.diagnose()}`);
+  const sent = await opened.delivered(before.work);
+  const done = await detail(), goneOn = tally((await opened.runs())[2]);
+  expect(done.work).toMatchObject({ id: before.work, status: 'completed' });
+  expect(done.runs).toBe(2);
+  expect(opened.runOf(before.work).map(row => [row.id, row.status])).toEqual([[before.run, 'stopped'], [done.work.active_worker_run_id, 'completed']]);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ dedup_key: expect.stringMatching(new RegExp(`^workitem:${before.work}:result:`)), status: 'sent', attempts: 1 });
+  // The work goes on in the Worker's own session — its second turn, a new run on the same work — not by a new
+  // start: the launch on record is still the original one. The one input the session took besides its first is
+  // the continuation the owner asked for, marked as the execution it is; the result is asked for and taken once.
+  expect(opened.runRows()).toEqual([{ id: before.launch, work_item_id: before.work, run_id: before.run, status: 'accepted', native_message_id: before.takenAs }]);
+  expect(opened.inputOf(before.work).map(row => [row.status, row.native_message_id === before.takenAs, row.adopted_turn])).toEqual([['adopted', true, 1], ['adopted', false, 2]]);
+  expect(goneOn).toMatchObject({ ...still, resends: 1, resultsAsked: 1, resultsAccepted: 1 });
+  // The second run asks for the same write once more and reports: the plugin answers with the original
+  // operation, and the platform is not written again. Nothing else was asked for, nothing refused.
+  expect(await platformWrites(opened)).toHaveLength(1);
+  expect(opened.rows('select id, action, status from pa24_action_operation')).toEqual([{ id: before.operation, action: 'calendar.create', status: 'succeeded' }]);
+  expect(opened.rows('select action, code from pa24_action_refusal')).toEqual([]);
+  const asked = opened.llm.requests.filter(request => (request.inputs ?? []).some(message => JSON.stringify(message.content).includes(JOINT_CONTINUE)));
+  expect(asked).toHaveLength(2);
+  // What the Worker is shown to go on from: the host's own word that its earlier call was interrupted with no
+  // result recorded, and — in the continuation — the owner's review of the run.
+  expect(asked[0].toolResults).toHaveLength(1);
+  expect(asked[0].toolResults[0]).toContain('was interrupted');
+  expect(asked[0].step).toEqual({ tool: WRITE.create });
+  const continuation = (asked[0].inputs ?? []).flatMap(message => (message.content ?? []).filter(part => part.type === 'text').map(part => String(part.text))).join('\n');
+  expect(continuation).toContain('原执行和核对依据');
+  expect(continuation).toContain('复盘会已在团队日历上，原操作已按它补记');
+  expect(asked[1].toolResults).toHaveLength(2);
+  expect(asked[1].toolResults[1]).toContain(event.event_id);
+  expect(asked[1].step).toEqual({ text: JOINT_REPLY });
+  const countsGoneOn = await counts();
+
+  // The notice of that result, from the state the owner has had verified. The business result stands; only what
+  // came of its delivery is set, as a delivery group finds a row.
+  const [notice] = sent, key = notice.dedup_key;
+  const outboxId = opened.rows('select id from pa24_outbox where dedup_key = ?', key)[0].id;
+  const deliveredAs = (status, messageId = null) => opened.ledger.prepare('update pa24_outbox set status = ?, message_id = ?, acceptance = NULL, attempts = 3, revision = revision + 1 where id = ?')
+    .run(status, messageId, outboxId);
+  const delivery = () => opened.rows('select status, attempts, message_id, dedup_key, channel, binding_generation, delivery_target from pa24_outbox where id = ?', outboxId)[0];
+  const fingerprint = () => deliveryFingerprint(opened.rows('select * from pa24_outbox where id = ?', outboxId)[0]);
+  const own = ({ status, attempts, message_id, ...row }) => row;
+
+  // Known not delivered, and retryable: sent again under the same key, identity and target — and taken once.
+  // The transport is asked by its own key for the message, which the fake one names a message by.
+  const original = delivery(), transportKey = original.message_id.replace(/^fake-/, ''), channelBefore = await channelOf(opened, transportKey);
+  deliveredAs('failed');
+  await opened.host.api('action', { type: 'plan.delivery', workspaceBinding: done.workspaceBinding, requestId: randomUUID(), confirm: true, op: 'retry',
+    runId: done.work.active_worker_run_id, outboxId, fingerprint: fingerprint() });
+  await comesTo(opened, () => delivery().status === 'sent', '补投送达');
+  const again = delivery();
+  // The fake transport names a message by its key, so the id is the same one again; what came of the delivery
+  // is on the row.
+  expect(again).toMatchObject({ status: 'sent', attempts: 1, message_id: expect.any(String) });
+  expect(own(again)).toEqual(own(original));
+  const redelivered = await channelOf(opened, transportKey);
+  expect(channelBefore).toEqual({ asked: 1, taken: 1 });
+  expect(redelivered).toEqual({ asked: 2, taken: 2 });
+
+  // The channel had taken it, and the process was lost before the ledger said so — its message id is on the row,
+  // nothing else is. The next process completes the record and sends nothing.
+  deliveredAs('sending', 'om_taken_before_the_loss');
+  await opened.restart();
+  await comesTo(opened, () => delivery().status === 'sent', '本地记录补上');
+  await pause(3000);
+  expect(delivery()).toMatchObject({ status: 'sent', message_id: 'om_taken_before_the_loss' });
+  expect(await channelOf(opened, transportKey)).toEqual(redelivered);
+  expect(tally((await opened.runs()).at(-1))).toMatchObject(still);
+  expect(await platformWrites(opened)).toHaveLength(1);
+
+  // Every id of every layer, and what stood on its own count before the recovery and after it.
+  console.log('联合恢复 读数:', JSON.stringify({ ids: { work: before.work, run: before.run, launch: before.launch, takenAs: before.takenAs, operation: before.operation,
+    event: event.event_id, continuedRun: done.work.active_worker_run_id, notice: { id: outboxId, key },
+    messageIds: { first: original.message_id, redelivered: again.message_id, repaired: delivery().message_id } },
+    lost: countsLost, blind: countsBlind, settled: countsSettled, goneOn: countsGoneOn, channel: await channelOf(opened, transportKey) }, null, 1));
 }, 600_000);

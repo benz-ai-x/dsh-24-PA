@@ -12,8 +12,9 @@
 //      pa24_work tools + tool_result           -> workerReply text
 //      a managed Skill run's request           -> skillReply text
 //      a Worker whose inputs hold `workerScripts[i].includes` -> that script's
-//        `steps`, one call per turn, each after the last result (a step is a
-//        pa24_work input, or `{ tool, input }`); then its `reply`
+//        `steps`, one call per turn, each after the result of the last call
+//        made since the input that names it (a step is a pa24_work input, or
+//        `{ tool, input }`); then its `reply`
 //      the Lead, asked about a message holding `leadReplyWhen.includes` ->
 //        `leadReplyWhen.text` (a message handed back to it, not a new request)
 import { createServer } from 'node:http';
@@ -152,7 +153,6 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
               ? { tool: { name: script.leadTool.name, input: script.leadTool.input } }
               : { tools: [].concat(script.delegate ?? []).map(d => ({ name: 'pa24_delegate', input: d })) };
         } else if (script.skillReply && (body.messages ?? []).some(message => (message.content ?? []).some(block => block.type === 'text' && /^\[24PA skill run: [^\]]+\]$/.test(block.text)))) {
-          // A managed Skill run's own request, known by the marker that opens its first input.
           step = { text: script.skillReply };
         } else if (tools.includes('pa24_work')) {
           const inputs = (body.messages ?? []).filter(message => message.role === 'user');
@@ -160,6 +160,14 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
           // One Worker's own script, chosen by words its inputs hold. Two Workers of one role run at once in one
           // host and share this script file; what each was dispatched for is in its first input.
           const own = [].concat(script.workerScripts ?? []).find(entry => seen(entry.includes));
+          // Its steps are counted from the input that names it, by the calls made since: a Worker continued in
+          // its own session is shown, after the continuation, the result the host gave the call a lost turn
+          // left. That answers an earlier call, and is not a result of the continuation's steps (#346).
+          const all = body.messages ?? [];
+          const since = own ? all.slice(all.findIndex(message => message.role === 'user' && (message.content ?? []).some(part => part.type === 'text' && part.text.includes(own.includes)))) : [];
+          const callsSince = new Set(since.filter(message => message.role === 'assistant').flatMap(message => (message.content ?? []).filter(part => part.type === 'tool_use').map(part => part.id)));
+          const ownResults = since.filter(message => message.role === 'user').flatMap(message => (message.content ?? []).filter(part => part.type === 'tool_result'))
+            .filter(part => callsSince.has(part.tool_use_id)).length;
           // A Worker that was handed an owner's supplement (`workerReplyWhen.includes` seen in its inputs)
           // answers with `workerReplyWhen.text`: the scripted way to show the reply came after the supplement.
           const answered = script.workerReplyWhen && seen(script.workerReplyWhen.includes);
@@ -170,8 +178,8 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
           const sourceReady = isContinuation && script.workerAfterPreparation &&
             (last.content ?? []).some(block => block.type === 'tool_result' && JSON.stringify(block.content).includes('businessExecuted'));
           step = own
-            ? (toolResults.length < own.steps.length
-              ? { tool: own.steps[toolResults.length].tool ? { name: own.steps[toolResults.length].tool, input: own.steps[toolResults.length].input } : { name: 'pa24_work', input: own.steps[toolResults.length] } }
+            ? (ownResults < own.steps.length
+              ? { tool: own.steps[ownResults].tool ? { name: own.steps[ownResults].tool, input: own.steps[ownResults].input } : { name: 'pa24_work', input: own.steps[ownResults] } }
               : { text: own.reply })
             : answered
             ? { text: script.workerReplyWhen.text }
