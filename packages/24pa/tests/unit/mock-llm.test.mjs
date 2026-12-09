@@ -44,6 +44,62 @@ it.each(['old-tool-result', 'settlement-notice'])('明确的新维护指令与 %
   expect(stale).not.toContain('"type":"tool_use"'); expect(stale).toContain('已返回结果');
 });
 
+it('主人后续消息的那次调用：`{{workId}}` 取这段对话里路由答复给出的 workId', async () => {
+  // #352. The answer of a routing call reaches the model as text blocks; the id is inside their text.
+  const later = '撤回「建复盘会」的授权';
+  const answer = JSON.stringify([{ type: 'text', text: JSON.stringify({ results: [{ quote: '建复盘会', outcome: 'accepted', workId: 'pa24-work-calendar-7f3a' }] }) }]);
+  await writeFile(scriptPath, JSON.stringify({ mode: 'dispatch', leadRequestText: '建复盘会', leadTool: { name: 'pa24_route', input: { items: [] } },
+    leadTools: [{ includes: later, tool: { name: 'pa24_route', input: { revokes: [{ quote: later, workId: '{{workId}}' }] } } }] }));
+  llm = await startMockLlm({ scriptPath, logPath: join(root, 'requests.json') });
+  const tools = [{ name: 'pa24_delegate' }, { name: 'pa24_route' }];
+  const history = [{ role: 'user', content: [{ type: 'text', text: '建复盘会' }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: [{ type: 'text', text: JSON.stringify({ results: [{ quote: '建复盘会', outcome: 'accepted', workId: 'pa24-work-calendar-7f3a' }] }) }] }] }];
+  expect(answer).toContain('pa24-work-calendar-7f3a');
+  const asked = await request({ tools, messages: [...history, { role: 'user', content: [{ type: 'text', text: later }] }] });
+  const call = JSON.parse(asked.split('\n').find(line => line.startsWith('data:') && line.includes('input_json_delta')).slice(5));
+  expect(call.delta.partial_json).toBe(JSON.stringify({ revokes: [{ quote: later, workId: 'pa24-work-calendar-7f3a' }] }));
+});
+
+it('宿主附在末尾的「工具有增减」系统消息不算输入：仍按它前面主人那条消息回答，不重复委派', async () => {
+  // A tool list that changed between two turns — the isolated entry switched on across a restart — makes the host
+  // add a system message after the owner's message. It is a note, not a new request nor a continuation.
+  const later = '把日程查询再办一遍';
+  await writeFile(scriptPath, JSON.stringify({ mode: 'dispatch', leadRequestText: '查一下明天下午的日程', leadReply: '已经安排好了。',
+    leadTool: { name: 'pa24_route', input: { items: [] } },
+    leadTools: [{ includes: later, tool: { name: 'pa24_jobs', input: { action: 'continue', workId: 'pa24-work-calendar-7f3a' } } }] }));
+  llm = await startMockLlm({ scriptPath, logPath: join(root, 'requests.json') });
+  const tools = [{ name: 'pa24_delegate' }, { name: 'pa24_route' }];
+  const note = { role: 'system', content: [{ type: 'tool_addition', text: 'A tool was added to this conversation.' }] };
+  const requestText = '查一下明天下午的日程';
+  const history = [{ role: 'user', content: [{ type: 'text', text: requestText }] }];
+  const first = await request({ tools, messages: [...history, { role: 'user', content: [{ type: 'text', text: later }] }, note] });
+  expect(first).toContain('"name":"pa24_jobs"');
+  const continued = await request({ tools, messages: [...history,
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'pa24_route', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: '已接纳' }] }, note] });
+  expect(continued).not.toContain('"type":"tool_use"'); expect(continued).toContain('已经安排好了。');
+});
+
+it('Worker 续办会话的脚本只数它自己那几次调用的结果：宿主替上一回合没答完的调用补的结果不算一步', async () => {
+  // #346. A Worker whose run was interrupted goes on in its own session, and the host closes the call the lost
+  // turn left — after the continuation has arrived, in the order it resolves them. What answers a call made
+  // before the continuation is not a result of the continuation's steps.
+  const later = '把建复盘会接着办完', create = { action: 'calendar_create', summary: '复盘会' };
+  await writeFile(scriptPath, JSON.stringify({ mode: 'dispatch', workerTool: { name: 'pa24_work', input: { action: 'calendar_query' } },
+    workerScripts: [{ includes: later, steps: [{ tool: 'pa24_work', input: create }], reply: '复盘会已经在，没有重复建。' }] }));
+  llm = await startMockLlm({ scriptPath, logPath: join(root, 'requests.json') });
+  const tools = [{ name: 'pa24_run' }, { name: 'pa24_work' }];
+  const before = [{ role: 'user', content: [{ type: 'text', text: '在团队日历上建一个复盘会' }] },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'pa24_work', input: create }] }];
+  const closed = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'The tool call was interrupted.' }] };
+  const again = await request({ tools, messages: [...before, { role: 'user', content: [{ type: 'text', text: later }] }, closed] });
+  expect(again).toContain('"name":"pa24_work"'); expect(again).toContain('calendar_create');
+  const done = await request({ tools, messages: [...before, { role: 'user', content: [{ type: 'text', text: later }] }, closed,
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_2', name: 'pa24_work', input: create }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_2', content: '{"eventId":"evt-1"}' }] }] });
+  expect(done).not.toContain('"type":"tool_use"'); expect(done).toContain('复盘会已经在，没有重复建。');
+});
+
 it('顺序脚本仍原子保存游标', async () => {
   await writeFile(scriptPath, JSON.stringify({ steps: [{ text: 'done' }] }));
   await utimes(scriptPath, 0, 0);

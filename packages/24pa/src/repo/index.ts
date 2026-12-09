@@ -31,6 +31,15 @@ import { SourceRepo } from './source.js';
 import { SourceProjectionRepo } from './source-projection.js';
 import { DataChannel, ProjectRepo, ProjectRow, TaskRepo, TaskRow } from './task.js';
 import { ActionOperationRepo, ActionOperationRow, OperationStatus, WorkItemRepo, WorkItemRow, WorkItemStatus } from './work.js';
+import { TriggerEventRepo } from './trigger-event.js';
+import { RoutingEvalRepo, RoutingItemRepo } from './routing-eval.js';
+import { RoutingDecisionRepo } from './routing-decision.js';
+import { RoutingReceiptRepo } from './routing-receipt.js';
+import { WorkMandateRepo } from './work-mandate.js';
+import { TriggerDispositionRepo } from './trigger-disposition.js';
+import { ActionRefusalRepo } from './action-refusal.js';
+import { WorkInputRepo } from './work-input.js';
+import { RunLaunchRepo } from './run-launch.js';
 
 export interface Repos {
   weixin: WeixinRepo;
@@ -70,6 +79,17 @@ export interface Repos {
   runDiagnostics: RunDiagnosticRepo;
   sources: SourceRepo;
   sourceProjection: SourceProjectionRepo;
+  triggerEvents: TriggerEventRepo;
+  routingEvals: RoutingEvalRepo;
+  routingItems: RoutingItemRepo;
+  routingDecisions: RoutingDecisionRepo;
+  routingReceipts: RoutingReceiptRepo;
+  workMandates: WorkMandateRepo;
+  triggerDispositions: TriggerDispositionRepo;
+  /** The business actions work items were refused, each with its reason (#350). */
+  actionRefusals: ActionRefusalRepo;
+  workInputs: WorkInputRepo;
+  runLaunches: RunLaunchRepo;
 }
 
 export function createRepos(db: PaDb): Repos {
@@ -111,6 +131,16 @@ export function createRepos(db: PaDb): Repos {
     runDiagnostics: new RunDiagnosticRepo(db),
     sources: new SourceRepo(db),
     sourceProjection: new SourceProjectionRepo(db),
+    triggerEvents: new TriggerEventRepo(db),
+    routingEvals: new RoutingEvalRepo(db),
+    routingItems: new RoutingItemRepo(db),
+    routingDecisions: new RoutingDecisionRepo(db),
+    routingReceipts: new RoutingReceiptRepo(db),
+    workMandates: new WorkMandateRepo(db),
+    triggerDispositions: new TriggerDispositionRepo(db),
+    actionRefusals: new ActionRefusalRepo(db),
+    workInputs: new WorkInputRepo(db),
+    runLaunches: new RunLaunchRepo(db),
   };
 }
 export * from './calendar.js';
@@ -132,6 +162,15 @@ export * from './skill-run.js';
 export * from './task-plan.js';
 export * from './source.js';
 export * from './source-projection.js';
+export * from './trigger-event.js';
+export * from './routing-eval.js';
+export * from './routing-decision.js';
+export * from './routing-receipt.js';
+export * from './work-mandate.js';
+export * from './trigger-disposition.js';
+export * from './work-input.js';
+export * from './run-launch.js';
+export * from './action-refusal.js';
 
 export * from './backup.js';
 export * from './weixin.js';

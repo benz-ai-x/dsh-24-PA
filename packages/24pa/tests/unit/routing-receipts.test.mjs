@@ -1,0 +1,329 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { QUOTE_A as A, routingFixture, ownerMessage, until, leadTurn, EVENT_E } from '../helpers/routing-runtime.mjs';
+
+// #352: what comes of a platform write the ledger has no answer for. The platform may hold the object while the
+// answer is still on its way, or lost with the process that asked. Nothing is ever asked for twice: the original
+// operation is read back by its own record — what it asked, whose it was, where it was going — and only what that
+// proves is repaired, on the original operation. What it does not prove stays unknown and is said.
+
+const cleanup = [];
+afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
+
+const CALENDAR = { domain: 'calendar', platform: 'feishu', purpose: 'personal', ownerId: 'owner', resourceKind: 'calendar', filter: 'all', access: 'readwrite', enabled: true };
+const TODO = { id: 'todo-main', domain: 'todo', platform: 'feishu', name: '我的待办', purpose: 'personal', ownerId: 'owner', resourceKind: 'tasklist', resourceId: 'list',
+  filter: 'all', access: 'readwrite', enabled: true };
+const SOURCES = { version: 1, entries: [
+  { ...CALENDAR, id: 'cal-personal', name: '个人日历', resourceId: 'cal_personal' },
+  { ...CALENDAR, id: 'cal-team', name: '团队日历', purpose: 'company', resourceId: 'cal_team' },
+  TODO,
+], defaults: { calendar: 'cal-personal', todo: 'todo-main' }, mappings: [], meetingDurationMinutes: null };
+const DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + 86400000));
+const at = time => new Date(`${DAY}T${time}+08:00`).toISOString();
+const CREATE = { summary: '复盘会', start: `${DAY}T15:00:00+08:00`, end: `${DAY}T16:00:00+08:00` };
+const ok = result => {
+  expect(result.isError, JSON.stringify(result)).not.toBe(true);
+  expect(result.value?.error, JSON.stringify(result)).toBeUndefined();
+  return result.value;
+};
+const WRITE = '在团队日历上建一个复盘会', WITHDRAW = '撤回「建复盘会」的授权';
+/** One calendar item of the owner's message, accepted with the calendar write on the team calendar, its Worker running. */
+async function granted(options = {}) {
+  const f = await routingFixture({ router: true, stubLark: true, cliTimeoutMs: 20000, config: { sources: SOURCES }, ...options }); cleanup.push(() => f.cleanup());
+  await ownerMessage(f, EVENT_E, `查一下明天下午的日程，${WRITE}，再列出今天到期的待办`);
+  const { call } = await leadTurn(f, 1, EVENT_E);
+  ok(await call('pa24_route', { items: [{ quote: A, role: 'calendar', title: '日程查询' }, { quote: WRITE, role: 'calendar', title: '建复盘会' }, { quote: '列出今天到期的待办', role: 'tasks', title: '待办清单' }] }));
+  const decided = ok(await call('pa24_route', { decisions: [{ quote: WRITE, line: '建复盘会', writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: 'cal-team' } }] })).results[0];
+  expect(decided.outcome, JSON.stringify(decided)).toBe('accepted');
+  await until(() => f.launches() === 1, 'the Worker to be started');
+  f.endTurn(1, [EVENT_E], '已经安排好了。');
+  return { f, workId: decided.workId, worker: f.agents.get(decided.workId) };
+}
+const operations = (f, workId) => f.rows('select id, action, status, error, receipt from pa24.action_operation where work_item_id = $1 order by created_at, id', [workId]);
+/** The creates the platform was asked for, whoever asked. */
+const createCalls = async f => (await f.larkCalls()).filter(call => call.args[0] === 'calendar' && call.args[1] === 'events' && call.args[2] === 'create');
+const listCalls = async f => (await f.larkCalls()).filter(call => call.args[1] === 'instance_view');
+const runs = async (f, workId) => (await f.rows('select count(*) as n from pa24.worker_run where work_item_id = $1', [workId]))[0].n;
+/** Result notifications queued for the item's owner: a repair is not a completion and sends none. */
+const resultMessages = async (f, workId) => (await f.rows('select count(*) as n from pa24.outbox where dedup_key like $1', [`workitem:${workId}:%`]))[0].n;
+/** The business record that goes with a calendar write: where the team calendar's one event is. */
+const businessRecord = async f => (await f.rows('select locator from pa24.source_membership where source_id = $1', ['cal-team'])).map(row => typeof row.locator === 'string' ? JSON.parse(row.locator) : row.locator);
+const lead = f => f.agents.get(f.access());
+/** Waits in real time: the stub platform is a process of its own. */
+async function soon(check, what) {
+  for (let waited = 0; waited < 10000; waited += 40) {
+    if (await check()) return;
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+const workerOf = (f, workId) => f.agents.get(workId);
+const stop = async (f, workId) => f.rt.control({ action: 'stop', workId }, lead(f));
+
+describe('同一运行内：首笔写入平台已收下，回执迟到', () => {
+  it('撤权前写入 1 次、回执未到；主人撤权；同一运行再向原获准目标写——拒绝。回执到了：只补记原操作，平台累计仍是 1 次', async () => {
+    const { f, workId, worker } = await granted();
+    await f.larkNext({ holdNext: { command: 'calendar.events.create' } });
+    const first = f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+    await soon(async () => { try { return (await createCalls(f)).length === 1 && (await f.platformEvents()).length === 1; } catch { return false; } }, 'the platform to hold the event and the answer');
+    const { call } = await ownerSays(f, `${WITHDRAW}，先别动我的日历`);
+    ok(await call('pa24_route', { revokes: [{ quote: WITHDRAW, workId }] }));
+
+    const second = await f.rt.work({ action: 'calendar_create', ...CREATE, summary: '第二次复盘会', sourceId: 'cal-team' }, worker);
+
+    expect(second).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'calendar_create' });
+    expect(await createCalls(f)).toHaveLength(1);
+    f.releaseLark();
+    const done = await first;
+    expect(done.status).not.toBe('rejected');
+    expect((await operations(f, workId)).map(row => [row.id, row.action, row.status])).toEqual([[expect.stringMatching(/^source-calendar:create:/), 'calendar.create', 'succeeded']]);
+    expect(await createCalls(f)).toHaveLength(1);
+    expect(await f.platformEvents()).toHaveLength(1);
+    // The run and the item are where they were: the answer changed neither.
+    expect(await f.rows('select status, mandate_state from pa24.work_item where id = $1', [workId])).toEqual([{ status: 'running', mandate_state: 'revoked' }]);
+    expect(await runs(f, workId)).toBe(1);
+    expect(await resultMessages(f, workId)).toBe(0);
+  });
+
+  it('主人主动停止之后回执才到：只补记原操作和原运行；交办保持停止，不新开运行、不发通知', async () => {
+    const { f, workId, worker } = await granted();
+    await f.larkNext({ holdNext: { command: 'calendar.events.create' } });
+    const first = f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+    await soon(async () => { try { return (await createCalls(f)).length === 1 && (await f.platformEvents()).length === 1; } catch { return false; } }, 'the platform to hold the event and the answer');
+
+    await stop(f, workId);
+    expect(await f.rows('select status from pa24.work_item where id = $1', [workId])).toEqual([{ status: 'stopped' }]);
+    f.releaseLark();
+    await first.catch(() => {});
+
+    expect((await operations(f, workId)).map(row => [row.action, row.status])).toEqual([['calendar.create', 'succeeded']]);
+    expect(await createCalls(f)).toHaveLength(1);
+    expect(await f.rows('select status from pa24.work_item where id = $1', [workId])).toEqual([{ status: 'stopped' }]);
+    expect(await runs(f, workId)).toBe(1);
+    expect(await resultMessages(f, workId)).toBe(0);
+  });
+
+  it('平台的答复还在路上：这一轮不核对、不下结论，也不在原操作上留痕；等它自己的答复', async () => {
+    const { f, workId, worker } = await granted();
+    await f.larkNext({ holdNext: { command: 'calendar.events.create' } });
+    const first = f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+    await soon(async () => { try { return (await createCalls(f)).length === 1; } catch { return false; } }, 'the platform to be asked');
+    await until(async () => (await operations(f, workId))[0]?.status === 'running', 'the operation to be claimed');
+    const reads = (await listCalls(f)).length;
+
+    // A look now would find the question on the platform, not the answer to it.
+    const checks = await f.rt.operationReceipts.recheck(workId);
+
+    expect(checks).toEqual([{ operationId: expect.any(String), action: 'calendar.create', outcome: 'unresolved', status: 'running', target: '团队日历（cal-team）',
+      reason: expect.stringContaining('还在路上') }]);
+    expect((await listCalls(f)).length).toBe(reads);
+    expect((await operations(f, workId))[0].receipt?._check).toBeUndefined();
+
+    f.releaseLark();
+    await first;
+    expect((await operations(f, workId)).map(row => row.status)).toEqual(['succeeded']);
+    expect(await createCalls(f)).toHaveLength(1);
+  });
+});
+
+async function ownerSays(f, text) {
+  await ownerMessage(f, 'om_withdraw', text);
+  return leadTurn(f, 2, 'om_withdraw');
+}
+
+describe('平台写了 1 次，本地回执丢了', () => {
+  /** The owner's write reaches the platform; the answer is lost with the CLI that asked. */
+  async function lost() {
+    const context = await granted();
+    await context.f.larkNext({ loseNext: { command: 'calendar.events.create' } });
+    await expect(context.f.rt.work({ action: 'calendar_create', ...CREATE }, context.worker)).rejects.toThrow();
+    const [row] = await operations(context.f, context.workId);
+    expect(row.status).toBe('unknown');
+    return { ...context, operationId: row.id };
+  }
+
+  it('重启后沿原操作读回平台上唯一对应的日程：只补记原操作与对应业务记录；不换操作号、不新开运行、新增写入 0、成功通知 0', async () => {
+    const { f, workId, operationId } = await lost();
+
+    await f.restart();
+
+    const [row] = await operations(f, workId);
+    expect(row).toMatchObject({ id: operationId, action: 'calendar.create', status: 'succeeded', error: null,
+      receipt: expect.objectContaining({ eventId: expect.stringMatching(/^evtstub-/), settledBy: 'found', sourceId: 'cal-team' }) });
+    // How it was proven stays with the operation once it is repaired: the object found to be its own, and when.
+    expect(row.receipt._reconciled).toMatchObject({ by: 'unique_object', eventId: row.receipt.eventId });
+    expect(await businessRecord(f)).toEqual([expect.objectContaining({ eventId: row.receipt.eventId, calendarId: 'cal_team' })]);
+    expect(await operations(f, workId)).toHaveLength(1);
+    expect(await createCalls(f)).toHaveLength(1);
+    expect(await f.platformEvents()).toHaveLength(1);
+    expect(await runs(f, workId)).toBe(1);
+    expect(await resultMessages(f, workId)).toBe(0);
+  });
+
+  it('主人已停止的交办：重启后同样补记原操作，交办不复活、不新开运行、不发通知', async () => {
+    const { f, workId, operationId } = await lost();
+    await stop(f, workId);
+
+    await f.restart();
+
+    expect((await operations(f, workId)).map(row => [row.id, row.status])).toEqual([[operationId, 'succeeded']]);
+    expect(await f.rows('select status from pa24.work_item where id = $1', [workId])).toEqual([{ status: 'stopped' }]);
+    expect(await createCalls(f)).toHaveLength(1);
+    expect(await runs(f, workId)).toBe(1);
+    expect(await resultMessages(f, workId)).toBe(0);
+  });
+
+  it('平台上没有对应的日程：保留未知，列出原操作及目标；新增写入 0，成功通知 0', async () => {
+    const { f, workId } = await granted();
+    // The platform did not write: it answered with nothing usable.
+    await f.larkNext({ failNext: { command: 'calendar.create_unknown' } });
+    await expect(f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).rejects.toThrow();
+    const [asked] = await operations(f, workId);
+    expect(asked.status).toBe('unknown');
+
+    await f.restart();
+    const checks = await f.rt.operationReceipts.recheck(workId);
+
+    expect(checks).toEqual([{ operationId: asked.id, action: 'calendar.create', outcome: 'unresolved', status: 'unknown', target: '团队日历（cal-team）', reason: expect.stringContaining('没有找到') }]);
+    expect((await operations(f, workId)).map(row => row.status)).toEqual(['unknown']);
+    expect(await createCalls(f)).toHaveLength(1);
+    expect(await resultMessages(f, workId)).toBe(0);
+  });
+
+  it('平台上有两个一样的日程，无法唯一对应：保留未知并说明', async () => {
+    const { f, workId } = await granted();
+    await f.larkNext({ failNext: { command: 'calendar.create_unknown' } });
+    await expect(f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).rejects.toThrow();
+    await f.seedEvents([{ event_id: 'same-1', calendar_id: 'cal_team', summary: '复盘会', start: at('15:00'), end: at('16:00'), timezone: 'Asia/Shanghai', status: 'active' },
+      { event_id: 'same-2', calendar_id: 'cal_team', summary: '复盘会', start: at('15:00'), end: at('16:00'), timezone: 'Asia/Shanghai', status: 'active' }]);
+
+    const checks = await f.rt.operationReceipts.recheck(workId);
+
+    expect(checks[0]).toMatchObject({ outcome: 'unresolved', reason: expect.stringContaining('2 个') });
+    expect((await operations(f, workId)).map(row => row.status)).toEqual(['unknown']);
+    expect(await createCalls(f)).toHaveLength(1);
+  });
+
+  it('平台上的日程不是主人组织的：不算主人的原操作，保留未知', async () => {
+    const { f, workId } = await granted();
+    await f.larkNext({ failNext: { command: 'calendar.create_unknown' } });
+    await expect(f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).rejects.toThrow();
+    await f.seedEvents([{ event_id: 'theirs', calendar_id: 'cal_team', summary: '复盘会', start: at('15:00'), end: at('16:00'), timezone: 'Asia/Shanghai', status: 'active', organizer: 'ou_someone_else' }]);
+
+    const checks = await f.rt.operationReceipts.recheck(workId);
+
+    expect(checks[0]).toMatchObject({ outcome: 'unresolved', reason: expect.stringContaining('没有找到') });
+    expect((await operations(f, workId)).map(row => row.status)).toEqual(['unknown']);
+  });
+
+  // A lost write is proven by one event that is exactly what it asked for. Each of these looks like it and is not it.
+  it.each([
+    ['开始时间不同', { start: at('15:30') }],
+    ['结束时间不同', { end: at('17:00') }],
+    ['主题不同', { summary: '周会' }],
+    ['已经取消', { status: 'canceled' }],
+  ])('平台上有相像的日程，但%s：不是这次创建的证据，保留未知', async (difference, change) => {
+    const { f, workId } = await granted();
+    await f.larkNext({ failNext: { command: 'calendar.create_unknown' } });
+    await expect(f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).rejects.toThrow();
+    await f.seedEvents([{ event_id: 'alike', calendar_id: 'cal_team', summary: '复盘会', start: at('15:00'), end: at('16:00'), timezone: 'Asia/Shanghai', status: 'active', ...change }]);
+
+    const checks = await f.rt.operationReceipts.recheck(workId);
+
+    expect(checks[0]).toMatchObject({ outcome: 'unresolved', reason: expect.stringContaining('没有找到') });
+    expect((await operations(f, workId)).map(row => row.status)).toEqual(['unknown']);
+    expect(await createCalls(f)).toHaveLength(1);
+  });
+
+  it('平台上的日程没有读全：无法证实，保留未知并说明——哪怕那里正有它要找的那一个', async () => {
+    const { f, workId } = await granted();
+    await f.larkNext({ failNext: { command: 'calendar.create_unknown' } });
+    await expect(f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).rejects.toThrow();
+    await f.seedEvents([{ event_id: 'exactly-it', calendar_id: 'cal_team', summary: '复盘会', start: at('15:00'), end: at('16:00'), timezone: 'Asia/Shanghai', status: 'active' }]);
+    // The calendar's read fails this once, as a platform that answers only part of a request does.
+    await f.larkNext({ failNext: { command: 'calendar.agenda' } });
+
+    const checks = await f.rt.operationReceipts.recheck(workId);
+
+    expect(checks[0]).toMatchObject({ outcome: 'unresolved', reason: expect.stringContaining('没有读全') });
+    expect((await operations(f, workId)).map(row => row.status)).toEqual(['unknown']);
+    expect(await createCalls(f)).toHaveLength(1);
+  });
+
+  it('不经入口接纳的旧交办：它的原操作不在这里核对，保留它一直有的规则', async () => {
+    const { f } = await granted();
+    // A direct item, as the compatibility tool makes one: no decision, no authorization.
+    const id = 'pa24-work-calendar-legacy-0001';
+    await f.rt.repos.workItems.insert({ id, title: '旧交办', role: 'calendar', instruction: '建一个复盘会', origin: 'feishu', parent_session_id: f.access(), child_session_id: id,
+      delivery: 'feishu:owner', status: 'running', completion_criteria: '', acceptance_required: false,
+      owner_input: { kind: 'feishu', sourceId: 'om_old', messages: [{ id: 'om_old', text: '建一个复盘会' }] } });
+    const target = { sourceId: 'cal-team', domain: 'calendar', platform: 'feishu', identityKey: 'as-it-was', resource: { id: 'cal_team', kind: 'calendar' }, registrationRevision: 1, scopeHash: 'as-it-was' };
+    await f.rt.repos.operations.begin({ id: 'source-calendar:create:legacy:1', workItemId: id, action: 'calendar.create', params: { sourceContract: 1, kind: 'create', sourceName: '团队日历', sourceTarget: target, ...CREATE } });
+    await f.rt.repos.operations.update('source-calendar:create:legacy:1', { status: 'unknown', receipt: {} });
+    await f.seedEvents([{ event_id: 'exactly-it', calendar_id: 'cal_team', summary: '复盘会', start: at('15:00'), end: at('16:00'), timezone: 'Asia/Shanghai', status: 'active' }]);
+    const lists = (await listCalls(f)).length;
+
+    expect(await f.rt.operationReceipts.recheck(id)).toEqual([]);
+
+    expect((await operations(f, id)).map(row => row.status)).toEqual(['unknown']);
+    expect(await listCalls(f)).toHaveLength(lists);
+  });
+
+  it('原操作已经办结：补记什么都不做，回执原样', async () => {
+    const { f, workId } = await granted();
+    expect((await f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).status).not.toBe('rejected');
+    const [done] = await operations(f, workId);
+
+    // Its own answer got there first; the look that was going to repair it finds it done.
+    const outcome = await f.rt.sourceCalendarWrites.completeCreate(done.id, { eventId: done.receipt.eventId, by: 'found' });
+
+    expect(outcome).toMatchObject({ operationId: done.id, reused: true });
+    expect(JSON.stringify((await operations(f, workId))[0].receipt)).toBe(JSON.stringify(done.receipt));
+    expect(await createCalls(f)).toHaveLength(1);
+  });
+
+  it('平台已答复、账本没存下最终回执：按存下的答复补记，不再写、也不靠列表去找', async () => {
+    const { f, workId } = await granted();
+    expect((await f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).status).not.toBe('rejected');
+    const [done] = await operations(f, workId);
+    // What the ledger keeps when the answer arrives but the repair after it does not: the platform's answer
+    // alone, exactly as it was heard (a completed operation's receipt does not carry it any more).
+    await f.rt.repos.operations.update(done.id, { status: 'unknown', receipt: { _externalResult: { data: { event: { event_id: done.receipt.eventId, url: done.receipt.url, summary: done.receipt.summary } } },
+      _externalAcceptedAt: done.receipt.acceptedAt ?? new Date().toISOString() } });
+    const lists = (await listCalls(f)).length;
+
+    const checks = await f.rt.operationReceipts.recheck(workId);
+
+    expect(checks).toEqual([{ operationId: done.id, action: 'calendar.create', target: '团队日历（cal-team）', outcome: 'settled', by: 'returned', eventId: done.receipt.eventId }]);
+    expect((await operations(f, workId))[0]).toMatchObject({ id: done.id, status: 'succeeded', receipt: expect.objectContaining({ eventId: done.receipt.eventId, settledBy: 'returned' }) });
+    expect(await createCalls(f)).toHaveLength(1);
+    expect(await listCalls(f)).toHaveLength(lists);
+  });
+
+  it('这一版不自动核对的操作（改期、取消等）：保留原状并说明，由主人人工核对', async () => {
+    const { f, workId } = await granted();
+    await f.rt.repos.operations.begin({ id: 'source-calendar:cancel:fixture:1', workItemId: workId, action: 'calendar.cancel',
+      params: { sourceContract: 1, kind: 'cancel', eventId: 'evtstub-9_0', sourceName: '团队日历', sourceId: 'cal-team', sourceTarget: { platform: 'feishu', sourceId: 'cal-team', resource: { id: 'cal_team' } } } });
+    await f.rt.repos.operations.claim('source-calendar:cancel:fixture:1');
+
+    const checks = await f.rt.operationReceipts.recheck(workId);
+
+    expect(checks[0]).toMatchObject({ operationId: 'source-calendar:cancel:fixture:1', action: 'calendar.cancel', outcome: 'unresolved', status: 'running', target: '团队日历（cal-team）', reason: expect.stringContaining('不自动核对') });
+    expect((await operations(f, workId)).map(row => [row.action, row.status])).toEqual([['calendar.cancel', 'running']]);
+    expect(await createCalls(f)).toHaveLength(0);
+  });
+
+  it('运行详情里列出未结的原操作、它的目标和上一次核对的结论；证实了的不再列', async () => {
+    const { f, workId, operationId } = await lost();
+    await f.restart();
+    const detailOf = () => f.rt.runHistory.work({ workId, workspaceBinding: f.rt.workspaceBinding });
+    expect((await detailOf()).unsettled).toEqual([]);
+
+    const open = await granted();
+    await open.f.larkNext({ failNext: { command: 'calendar.create_unknown' } });
+    await expect(open.f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(open.f, open.workId))).rejects.toThrow();
+    await open.f.restart();
+    expect((await open.f.rt.runHistory.work({ workId: open.workId, workspaceBinding: open.f.rt.workspaceBinding })).unsettled)
+      .toEqual([{ operationId: expect.any(String), action: 'calendar.create', status: 'unknown', target: '团队日历（cal-team）', checked: expect.objectContaining({ reason: expect.stringContaining('没有找到') }) }]);
+    expect(operationId).toEqual(expect.any(String));
+  });
+});

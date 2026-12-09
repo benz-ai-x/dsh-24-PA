@@ -1,4 +1,4 @@
-import type { ContentBlock, DshSession } from './host.js';
+import type { ContentBlock, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
 
 export function agentRelayBody(message: any, parentId: string): ContentBlock[] | null {
   if (message.source?.kind !== 'agent-message' || message.source.senderSessionId !== parentId || message.content.length < 1) return null;
@@ -58,6 +58,62 @@ export function canceledInputIds(session: DshSession, recoveryInputId: (message:
     }
   }
   return canceled;
+}
+
+/** What a turn said in answer to each input it took, by the input's request id. The host keeps a turn open for
+ *  an input queued before the turn ends: after the model has answered the owner, a subagent's settlement notice
+ *  may follow in the same turn, and the model answers that too. A message is answered by what was said last
+ *  before another input followed a finished answer — words without a tool call. An input that came before any
+ *  answer is answered with what came before it. What was left unanswered gets the turn's last words. */
+export function turnAnswers(session: DshSession, turn: number, lastWords: string): Map<string, string> {
+  const answers = new Map<string, string>();
+  let open = false, waiting: string[] = [], said: string | null = null;
+  for (const event of session.ownEvents()) {
+    if (event.type === 'turn/start') { open = event.data.turn === turn; waiting = []; said = null; continue; }
+    if (!open) continue;
+    if (event.type === 'turn/end') break;
+    if (event.type === 'user/message') {
+      if (said !== null) { for (const id of waiting) answers.set(id, said); waiting = []; said = null; }
+      const requestId = event.data?.source?.rpcId;
+      if (typeof requestId === 'string') waiting.push(requestId);
+    }
+    if (event.type === 'assistant/message' && event.data.turn === turn && !event.data.interrupted) {
+      const content: readonly { type?: string; text?: unknown }[] = event.data.message?.content ?? [];
+      const text = content.filter(block => block.type === 'text').map(block => String(block.text ?? '')).join('\n').trim();
+      if (text && !content.some(block => block.type === 'tool-call')) said = text;
+    }
+  }
+  for (const id of waiting) answers.set(id, lastWords);
+  return answers;
+}
+
+/** What the host kept of one session, read as whoever cannot see it live reads it (#351): the live session's
+ *  events once its writer confirmed them in the store, else what the store holds. Null when the store has no
+ *  such session. A store that cannot be read at all is an error, not an absent session. */
+export async function readHostSession(ctx: DshContext, sessionId: string): Promise<DshSession | null> {
+  const live = ctx.sessions.get?.(sessionId);
+  if (live) {
+    try {
+      if (!await ctx.sessions.flush(live)) throw new Error('宿主尚未确认持久化运行证据。');
+      const events = live.ownEvents().slice();
+      return { id: live.id, header: live.header, ownEvents: () => events };
+    } catch (error) {
+      // Closing a write handle drains it, even while the session stays live. Only a retired session falls back to the store.
+      const closed = error instanceof Error && error.name === 'SessionHandleClosedError';
+      const retired = error instanceof Error && ctx.sessions.get?.(sessionId) !== live
+        && error.message === `session "${sessionId}" is not live in this store`;
+      if (!closed && !retired) throw error;
+    }
+  }
+  const store = ctx.get('sessionPersistence') as { open(id: string, mode: 'read'): Promise<{ header: SessionHeader & { id: string }; inheritedEventCount: number; read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> }> } | null;
+  if (!store?.open) throw new Error('宿主未提供可核验的持久会话历史。');
+  let handle: Awaited<ReturnType<typeof store.open>> | undefined;
+  try {
+    handle = await store.open(sessionId, 'read');
+    const { events } = await handle.read(0), own = events.slice(handle.inheritedEventCount);
+    return { id: handle.header.id, header: handle.header, ownEvents: () => own };
+  } catch (error) { if ((error as Error).name === 'SessionPersistenceNotFoundError') return null; throw error; }
+  finally { await handle?.close(); }
 }
 
 /** A claimed inbox item can be rejected before it reaches the model history. */

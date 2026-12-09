@@ -175,6 +175,9 @@ export class WorkerRuns {
       });
     } }).await();
   }
+  /** The run this session is, whoever may do what: the item and the run, where the session is the item's run.
+   * For what a run says about itself — that it hands a message back — which is not a business action. */
+  holding(agent: DshAgent) { return this.owned(agent.session); }
   async wait(agent: DshAgent, reason: unknown, kind: unknown = 'input') {
     const active = await this.authorized(agent);
     if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) throw new Error('等待须说明所需信息或外部结果。');

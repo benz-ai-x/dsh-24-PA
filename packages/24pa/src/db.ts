@@ -974,4 +974,172 @@ export const MIGRATIONS: readonly { version: number; statements: readonly string
     version: 37,
     statements: [`alter table pa24.weixin_binding add column if not exists session_rebuilt_at timestamptz`],
   },
+  {
+    // #348: a source event is registered once under the ledger's workspace identity before anything is
+    // decided about it. A binding generation is part of that identity only where the source has one.
+    version: 38,
+    statements: [
+      `create table if not exists pa24.trigger_event (
+        id text primary key,
+        kind text not null,
+        source text not null,
+        workspace_id text not null,
+        source_identity text not null,
+        origin_event_id text not null,
+        origin_message_id text,
+        binding_generation text,
+        session_id text not null,
+        route_key text not null,
+        text text,
+        reply_target jsonb,
+        occurred_at timestamptz not null,
+        received_at timestamptz not null default now()
+      )`,
+      // Events are looked up by the entry conversation they belong to, oldest first.
+      `create index if not exists trigger_event_route_idx on pa24.trigger_event (route_key, received_at)`,
+      // A reply that quotes the owner's own message names that message by its id on the platform (#350).
+      `create index if not exists trigger_event_origin_message_idx on pa24.trigger_event (source, origin_message_id)`,
+      // The evaluations of one event, one after another. A closed evaluation keeps the policy version it
+      // ran under; a re-evaluation under another policy is another row with its own id. Its time limit
+      // starts when the Lead's turn takes the event (delivered_at), never while it waits in the queue.
+      `create table if not exists pa24.routing_eval (
+        id text primary key,
+        trigger_id text not null,
+        seq int not null,
+        route_key text not null,
+        lead_session_id text not null,
+        policy_version text not null,
+        status text not null default 'active',
+        reason text,
+        delivered_at timestamptz,
+        due_at timestamptz,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now(),
+        closed_at timestamptz,
+        unique (trigger_id, seq)
+      )`,
+      // One entry conversation evaluates one batch at a time.
+      `create unique index if not exists routing_eval_active_idx on pa24.routing_eval (route_key) where status = 'active'`,
+      // What an event was first read as. It is pinned once; every later evaluation of the event works from it.
+      `create table if not exists pa24.routing_item (
+        trigger_id text not null,
+        decision_item_id text primary key,
+        seq int not null,
+        role text not null,
+        title text not null,
+        owner_intent_ref jsonb not null,
+        eval_id text not null,
+        created_at timestamptz not null default now()
+      )`,
+      // What one Lead turn had accepted when it ended: the owner's acceptance receipt. Sent once, to the
+      // identity fixed when the event arrived; the channel's message id is kept once it is sent.
+      `create table if not exists pa24.routing_receipt (
+        id text primary key,
+        inbox_event_id text not null,
+        trigger_id text not null,
+        eval_id text not null,
+        turn int not null,
+        lead_session_id text not null,
+        channel text not null,
+        delivery_identity text not null,
+        binding_generation text,
+        text text,
+        outbox_key text not null unique,
+        message_id text,
+        created_at timestamptz not null default now()
+      )`,
+      // A merged receipt names every work item the turn accepted, so a reply to it can be told apart item by
+      // item. A work item is accepted once, so it is in one receipt.
+      `create table if not exists pa24.routing_receipt_member (
+        receipt_id text not null,
+        work_item_id text not null unique,
+        decision_item_id text not null,
+        line text,
+        seq int not null,
+        primary key (receipt_id, work_item_id)
+      )`,
+      // A decision is never rewritten; a later check, re-evaluation or new decision adds a row. It is about
+      // one item, or about the whole evaluation when no valid decision could be formed (unavailable).
+      `create table if not exists pa24.routing_decision (
+        id text primary key,
+        trigger_id text not null,
+        decision_item_id text,
+        eval_id text,
+        policy_version text not null,
+        kind text not null,
+        reason_code text not null,
+        work_item_id text,
+        mandate_id text,
+        route_note text,
+        created_at timestamptz not null default now(),
+        check ((decision_item_id is null) = (kind = 'unavailable'))
+      )`,
+      // One item of one trigger is accepted, and so given one work item, at most once.
+      `create unique index if not exists routing_decision_accept_idx on pa24.routing_decision (trigger_id, decision_item_id) where kind = 'accept'`,
+      // The immutable authorization snapshot of one accepted work item. Its current state is the work item's.
+      `create table if not exists pa24.work_mandate (
+        id text primary key,
+        work_item_id text not null unique,
+        decision_id text not null unique,
+        policy_version text not null,
+        snapshot jsonb not null,
+        created_at timestamptz not null default now()
+      )`,
+      // Where a trigger actually went, as distinct from what was decided about it.
+      `create table if not exists pa24.trigger_disposition (
+        id text primary key,
+        trigger_id text not null,
+        decision_item_id text not null,
+        kind text not null,
+        decision_id text,
+        work_item_id text,
+        created_at timestamptz not null default now()
+      )`,
+      // A worker's first input, kept at the work item until a run is claimed for it. Its identifier is the
+      // execution identifier of that run, so one first input never gets a second identity.
+      `create table if not exists pa24.work_input (
+        id text primary key,
+        work_item_id text not null,
+        kind text not null,
+        decision_id text not null,
+        mandate_id text not null,
+        run_id text,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
+      )`,
+      // The durable claim to submit one run's first input, written before the host is called. The host's
+      // receipt is added afterwards; a claim without one is what recovery has to work from.
+      `create table if not exists pa24.run_launch (
+        id text primary key,
+        executor text not null,
+        run_id text not null unique,
+        work_item_id text not null,
+        status text not null,
+        native_message_id text,
+        reason text,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
+      )`,
+      // A business action a work item's own authorization did not allow (#350). Nothing ran: the row is what was
+      // asked — of which item, under which authorization, on which source — and why it was refused. Every refused
+      // request is a row of its own: asking again is asking again.
+      `create table if not exists pa24.action_refusal (
+        id text primary key,
+        work_item_id text not null,
+        mandate_id text,
+        action text not null,
+        requested_domain text,
+        requested_source_id text,
+        granted jsonb,
+        code text not null,
+        reason text not null,
+        created_at timestamptz not null default now()
+      )`,
+      // A work item's refusals are read together, oldest first.
+      `create index if not exists action_refusal_work_idx on pa24.action_refusal (work_item_id, created_at)`,
+      `alter table pa24.work_item add column if not exists decision_id text`,
+      `alter table pa24.work_item add column if not exists mandate_id text`,
+      `alter table pa24.work_item add column if not exists mandate_state text`,
+    ],
+  },
 ];

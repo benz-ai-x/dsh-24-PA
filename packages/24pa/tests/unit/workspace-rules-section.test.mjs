@@ -10,7 +10,7 @@ afterEach(async () => { for (const ctx of contexts.splice(0)) await ctx.fiber.di
 async function fixture(rules) {
   const ctx = new Context(); contexts.push(ctx); await installToolRuntime(ctx);
   const runtime = { skillRuns: { codingTools: async () => null }, businessToolPolicy: () => null, roleForToolMount: () => null,
-    configFor: () => ({}), noteExtraToolResolution: () => {}, providerAvailable: () => false, workspaceRulesSection: () => rules };
+    configFor: () => ({}), noteExtraToolResolution: () => {}, providerAvailable: () => false, workspaceRulesSection: () => rules, routerEntryTools: () => [], routerEntrySection: () => '' };
   // The production agent plugin beside the real Host prompt registry and scope chain.
   apply({ ...ctx, get: () => runtime, effect: fn => ctx.effect(fn), tools: ctx.tools, systemPrompt: ctx.systemPrompt, on: () => {} });
   const agent = await mountAgentScope(ctx, { id: 'lead', session: { id: 'lead', header: { cwd: '/fixture', agentPreset: 'pa24' }, ownEvents: () => [] } });

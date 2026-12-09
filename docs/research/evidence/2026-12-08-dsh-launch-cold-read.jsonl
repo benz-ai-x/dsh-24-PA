@@ -1,0 +1,56 @@
+{"type":"experiment","date":"2026-12-08","platform":"Darwin arm64","node":"24.22.3","dsh":"@deepseek-ai/dsh@0.2.3-alpha.3","upstreamCommit":"841f76d3c51966375ebed9b25512ebce4ac02079","productSourceBaseline":"9d501721fa","profile":"sdk","persistence":"@deepseek-ai/dsh-session-persistence-jsonl","nativeProvider":"spawn","delivery":"parent","shutdown":"SIGKILL","scope":"锁定宿主的公开启动及持久化接口。SQLite 是独立试验账本，模型适配器挂起首轮响应。未装载24私助及正式渠道。"}
+{"type":"method","setup":"独立 DSH_HOME 和 SQLite。固定父子 Session ID，把 [24PA execution: <label>] 放进首条输入。分别提交 SQLite 的 prepared、名额和 submitting 状态，只有在提交 submitting 后才允许调用原生接口。","observer":"测试父进程收集各子进程同步写到管道的调用、返回值和退出码。每次 observe 都新启一个官方 Loader，对原子会话执行 sessionPersistence.stat/open(id, 'read')，忽略继承事件，按唯一执行标记、来源和父会话过滤首条输入。","positiveControl":"first-start 与 flush-B 先等原生事件里出现接口返回的消息 ID，再要求 ctx.sessions.flush(session) 返回 true。只有 first-start 把回执写进试验 SQLite。","samples":{"a0":"SQLite 已提交，未占名额，尚未调用启动接口","a1":"SQLite 已提交，已占名额，尚未领取提交","gap":"已进入 submitting，确实尚未调用启动接口","b1, b2, b3":"startActivation 返回后立刻硬退出，未保存本地回执","b4":"首条输入已出现在会话，显式 flush 成功后、本地回执写入前硬退出"}}
+{"type":"finding","result":"a0/a1 的试验恢复提交各一次。gap 与 b1–b3 的 SQLite 状态和宿主冷读结果一致，但独立观测的原生接纳次数分别为 0 和 1。b4 冷读到与宿主返回值相同的唯一输入，结束回合数为 0。","application":"只允许有持久依据证明尚未提交的意图首次提交。已进入提交窗口而没有可靠原生输入证据时，保留原运行待核对。","pending":"须在实际24私助 Worker 和受管业务 Skill 上验收准入、恢复、外部写入和投递。"}
+{"label": "a0", "mode": "cut-A", "type": "committed"}
+{"label": "a0", "mode": "cut-A", "exit": -9}
+{"label": "a0", "mode": "observe", "type": "cold", "row": {"phase": "prepared", "receipt": null, "slotReserved": 0}, "childFound": false, "openResult": "SessionPersistenceNotFoundError", "inputs": []}
+{"label": "a0", "mode": "observe", "exit": 0}
+{"label": "a0", "mode": "first-start", "type": "start-call", "parent": "pa24-probe-parent-a0", "child": "pa24-probe-child-a0"}
+{"label": "a0", "mode": "first-start", "type": "start-returned", "child": "pa24-probe-child-a0", "nativeId": "82b010d3-bd89-4a11-9723-911586323969"}
+{"label": "a0", "mode": "first-start", "type": "flush-confirmed"}
+{"label": "a0", "mode": "first-start", "type": "receipt-written"}
+{"label": "a0", "mode": "first-start", "exit": -9}
+{"label": "a0", "mode": "observe", "type": "cold", "row": {"phase": "received", "receipt": "82b010d3-bd89-4a11-9723-911586323969", "slotReserved": 1}, "childFound": true, "child": "pa24-probe-child-a0", "parent": "pa24-probe-parent-a0", "workspaceMatches": true, "inputs": [{"event": "agent/inbox/spliced", "id": "82b010d3-bd89-4a11-9723-911586323969", "kind": "agent-message", "senderSessionId": "pa24-probe-parent-a0"}], "ended": 0}
+{"label": "a0", "mode": "observe", "exit": 0}
+{"label": "a1", "mode": "cut-A-slot", "type": "committed"}
+{"label": "a1", "mode": "cut-A-slot", "type": "slot-reserved"}
+{"label": "a1", "mode": "cut-A-slot", "exit": -9}
+{"label": "a1", "mode": "observe", "type": "cold", "row": {"phase": "prepared", "receipt": null, "slotReserved": 1}, "childFound": false, "openResult": "SessionPersistenceNotFoundError", "inputs": []}
+{"label": "a1", "mode": "observe", "exit": 0}
+{"label": "a1", "mode": "first-start", "type": "start-call", "parent": "pa24-probe-parent-a1", "child": "pa24-probe-child-a1"}
+{"label": "a1", "mode": "first-start", "type": "start-returned", "child": "pa24-probe-child-a1", "nativeId": "a812d1ef-bbd3-4f96-afa9-7d2c1caab03b"}
+{"label": "a1", "mode": "first-start", "type": "flush-confirmed"}
+{"label": "a1", "mode": "first-start", "type": "receipt-written"}
+{"label": "a1", "mode": "first-start", "exit": -9}
+{"label": "a1", "mode": "observe", "type": "cold", "row": {"phase": "received", "receipt": "a812d1ef-bbd3-4f96-afa9-7d2c1caab03b", "slotReserved": 1}, "childFound": true, "child": "pa24-probe-child-a1", "parent": "pa24-probe-parent-a1", "workspaceMatches": true, "inputs": [{"event": "agent/inbox/spliced", "id": "a812d1ef-bbd3-4f96-afa9-7d2c1caab03b", "kind": "agent-message", "senderSessionId": "pa24-probe-parent-a1"}], "ended": 0}
+{"label": "a1", "mode": "observe", "exit": 0}
+{"label": "gap", "mode": "cut-in-between", "type": "committed"}
+{"label": "gap", "mode": "cut-in-between", "type": "submitting-before-call"}
+{"label": "gap", "mode": "cut-in-between", "exit": -9}
+{"label": "gap", "mode": "observe", "type": "cold", "row": {"phase": "submitting", "receipt": null, "slotReserved": 1}, "childFound": false, "openResult": "SessionPersistenceNotFoundError", "inputs": []}
+{"label": "gap", "mode": "observe", "exit": 0}
+{"label": "b1", "mode": "cut-B", "type": "committed"}
+{"label": "b1", "mode": "cut-B", "type": "start-call", "parent": "pa24-probe-parent-b1", "child": "pa24-probe-child-b1"}
+{"label": "b1", "mode": "cut-B", "type": "start-returned", "child": "pa24-probe-child-b1", "nativeId": "1d315b76-3418-44d9-b4ac-d1bd39a36b9e"}
+{"label": "b1", "mode": "cut-B", "exit": -9}
+{"label": "b1", "mode": "observe", "type": "cold", "row": {"phase": "submitting", "receipt": null, "slotReserved": 1}, "childFound": false, "openResult": "SessionPersistenceNotFoundError", "inputs": []}
+{"label": "b1", "mode": "observe", "exit": 0}
+{"label": "b2", "mode": "cut-B", "type": "committed"}
+{"label": "b2", "mode": "cut-B", "type": "start-call", "parent": "pa24-probe-parent-b2", "child": "pa24-probe-child-b2"}
+{"label": "b2", "mode": "cut-B", "type": "start-returned", "child": "pa24-probe-child-b2", "nativeId": "436ddd36-d2b5-4307-9d39-b14b97da235d"}
+{"label": "b2", "mode": "cut-B", "exit": -9}
+{"label": "b2", "mode": "observe", "type": "cold", "row": {"phase": "submitting", "receipt": null, "slotReserved": 1}, "childFound": false, "openResult": "SessionPersistenceNotFoundError", "inputs": []}
+{"label": "b2", "mode": "observe", "exit": 0}
+{"label": "b3", "mode": "cut-B", "type": "committed"}
+{"label": "b3", "mode": "cut-B", "type": "start-call", "parent": "pa24-probe-parent-b3", "child": "pa24-probe-child-b3"}
+{"label": "b3", "mode": "cut-B", "type": "start-returned", "child": "pa24-probe-child-b3", "nativeId": "3e2c4857-03cf-4f23-94f2-20cd2ef7e6b4"}
+{"label": "b3", "mode": "cut-B", "exit": -9}
+{"label": "b3", "mode": "observe", "type": "cold", "row": {"phase": "submitting", "receipt": null, "slotReserved": 1}, "childFound": false, "openResult": "SessionPersistenceNotFoundError", "inputs": []}
+{"label": "b3", "mode": "observe", "exit": 0}
+{"label": "b4", "mode": "flush-B", "type": "committed"}
+{"label": "b4", "mode": "flush-B", "type": "start-call", "parent": "pa24-probe-parent-b4", "child": "pa24-probe-child-b4"}
+{"label": "b4", "mode": "flush-B", "type": "start-returned", "child": "pa24-probe-child-b4", "nativeId": "ae77507b-75a9-4ec0-96e7-0b995869668f"}
+{"label": "b4", "mode": "flush-B", "type": "flush-confirmed"}
+{"label": "b4", "mode": "flush-B", "exit": -9}
+{"label": "b4", "mode": "observe", "type": "cold", "row": {"phase": "submitting", "receipt": null, "slotReserved": 1}, "childFound": true, "child": "pa24-probe-child-b4", "parent": "pa24-probe-parent-b4", "workspaceMatches": true, "inputs": [{"event": "agent/inbox/spliced", "id": "ae77507b-75a9-4ec0-96e7-0b995869668f", "kind": "agent-message", "senderSessionId": "pa24-probe-parent-b4"}], "ended": 0}
+{"label": "b4", "mode": "observe", "exit": 0}

@@ -1,0 +1,231 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SqliteDb } from '../../lib/sqlite.js';
+import { createRepos } from '../../lib/repo.js';
+import { WorkRouter } from '../../lib/work-router.js';
+import { RoutingEntry } from '../../lib/routing-entry.js';
+import { LEDGER, admitting } from '../helpers/superagent-dispatch.mjs';
+
+// The isolated message entry of #349: a verified owner message becomes one event, is handed to the Lead one
+// evaluation at a time, and what the Lead's turn decided comes back to the owner as one reply.
+
+let root, db, repos, router, entry, submitted, notices, clock;
+const TIMEOUT = 1000;
+const T0 = Date.parse('2026-12-09T10:00:00.000Z');
+const LEAD = 'sample-access-session';
+const OWNER = 'feishu:ou_sample_owner';
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'pa24-superagent-entry-')); db = new SqliteDb(join(root, 'pa24.db'));
+  await db.migrate(LEDGER); repos = createRepos(db); submitted = []; notices = []; clock = T0;
+  build();
+});
+afterEach(async () => { await db?.close(); await rm(root, { recursive: true, force: true }); });
+function build(options = {}) {
+  router = new WorkRouter({ db, repos, verify: admitting(), evaluationTimeoutMs: TIMEOUT });
+  entry = new RoutingEntry({
+    db, repos, router, leadSessionId: () => LEAD, policyVersion: () => 'policy-sample-1', now: () => new Date(clock),
+    // As the runtime's admission does: a row handed to the host is 'admitted' from then on.
+    submit: async row => { submitted.push(row.event_id); await repos.inbox.mark(row.event_id, { status: 'admitted' }); },
+    notify: async (key, text) => { notices.push({ key, text }); }, ...options,
+  });
+}
+const rows = (sql, values = []) => db.query(sql, values).then(result => result.rows);
+const TEXT = '查一下明天下午的日程，再列出我今天到期的待办';
+
+/** An owner message as the dispatcher hands the row to the entry: claimed, and not yet submitted. */
+async function arrived(id, text = TEXT) {
+  await repos.inbox.insert({ eventId: id, source: 'feishu', kind: 'message', payload: { eventId: id, appId: 'cli_sample_app', tenantKey: 'tenant_sample', senderOpenId: 'ou_sample_owner', text } });
+  const row = (await repos.inbox.claim(5)).find(candidate => candidate.event_id === id);
+  return { row, source: { kind: 'feishu', app: 'cli_sample_app', tenant: 'tenant_sample', owner: 'ou_sample_owner', originEventId: id }, text, replyTarget: OWNER };
+}
+const receive = input => entry.receive(input);
+const evaluations = () => rows('select seq, status, reason from pa24.routing_eval order by seq');
+const triggers = () => rows('select id from pa24.trigger_event order by id');
+const E = 'om_sample_event_e', F = 'om_sample_event_f';
+/** The Lead's turn ends. As in the runtime, each consumed row is settled first: its reply delivered and the
+ * row closed as delivered, or as rejected when the turn failed. */
+async function endTurn(turn, ids, reply, failed = false) {
+  const result = await entry.turnEnd(turn, ids, reply, { failed, settle: async replies => {
+    for (const id of Object.keys(replies)) await repos.inbox.mark(id, { status: failed ? 'rejected' : 'delivered' });
+  } });
+  return result;
+}
+
+describe('入口：登记与串行评估', () => {
+  it('一条主人消息到达入口：登记一次、打开评估并交给 Lead；原文与回复目标随事件保存', async () => {
+    const message = await arrived(E);
+    expect(await receive(message)).toEqual({ waiting: false, trigger: expect.objectContaining({ id: `feishu:${LEDGER.workspaceId}:cli_sample_app:tenant_sample:${E}`, text: TEXT, reply_target: OWNER, session_id: LEAD }) });
+    expect(submitted).toEqual([E]);
+    expect(await evaluations()).toEqual([{ seq: 1, status: 'active', reason: null }]);
+    expect(await rows('select policy_version, lead_session_id, route_key from pa24.routing_eval')).toEqual([
+      { policy_version: 'policy-sample-1', lead_session_id: LEAD, route_key: `feishu:${LEDGER.workspaceId}:cli_sample_app/tenant_sample/ou_sample_owner` },
+    ]);
+  });
+
+  it('首个评估还在进行时又来一条消息：照常登记，但不交给 Lead；前一回合结束后才交给它，两次评估各有自己的 ID', async () => {
+    const first = await arrived(E), second = await arrived(F, '把本周周报发给团队');
+    await receive(first);
+    expect(await receive(second)).toMatchObject({ waiting: true });
+    expect(submitted).toEqual([E]);
+    expect((await triggers()).map(row => row.id)).toHaveLength(2);
+    expect(await rows("select trigger_id from pa24.routing_eval where status = 'active'")).toEqual([{ trigger_id: `feishu:${LEDGER.workspaceId}:cli_sample_app:tenant_sample:${E}` }]);
+
+    await endTurn(1, [E], '第一回合的答复');
+    expect(submitted).toEqual([E, F]);
+    const ids = (await rows('select id from pa24.routing_eval order by seq')).map(row => row.id);
+    expect(new Set(ids).size).toBe(2);
+    expect(await evaluations()).toEqual([{ seq: 1, status: 'closed', reason: 'answered' }, { seq: 1, status: 'active', reason: null }]);
+  });
+
+  it('交给 Lead 时宿主没收下：评估以失败结束、不占住入口，收件记录记为拒绝', async () => {
+    build({ submit: async () => { throw Object.assign(new Error('宿主未接纳输入。'), { outcome: 'rejected' }); } });
+    const message = await arrived(E);
+    await expect(receive(message)).rejects.toThrow(/宿主未接纳输入/);
+    expect(await evaluations()).toEqual([{ seq: 1, status: 'closed', reason: 'failed' }]);
+    expect((await repos.inbox.get(E)).status).toBe('rejected');
+  });
+});
+
+describe('入口：回合结束与答复', () => {
+  it('普通提问：Lead 直接答复，评估结束，没有分派项也没有交办', async () => {
+    await receive(await arrived('om_sample_question', '明天下午我有什么安排'));
+    expect(await endTurn(1, ['om_sample_question'], '明天下午有两项日程：产品评审和客户通话。')).toEqual({ om_sample_question: '明天下午有两项日程：产品评审和客户通话。' });
+    expect(await evaluations()).toEqual([{ seq: 1, status: 'closed', reason: 'answered' }]);
+    expect(await rows('select decision_item_id from pa24.routing_item')).toEqual([]);
+    expect(await rows('select id from pa24.work_item')).toEqual([]);
+    expect(await rows('select id from pa24.routing_decision')).toEqual([]);
+  });
+
+  it('这一回合接纳了交办：回给主人的那条是合并接纳回执，不是 Lead 的整轮输出', async () => {
+    const { trigger } = await receive(await arrived(E));
+    await entry.delivered(E);
+    const evaluation = (await rows('select id from pa24.routing_eval'))[0].id;
+    await entry.receipts.record({ inboxEventId: E, triggerId: trigger.id, evalId: evaluation, turn: 1 }, { workItemId: 'pa24-work-calendar-sample-a', decisionItemId: 'item-a', line: '日程查询：查明天下午的日程' });
+    await entry.receipts.record({ inboxEventId: E, triggerId: trigger.id, evalId: evaluation, turn: 1 }, { workItemId: 'pa24-work-tasks-sample-b', decisionItemId: 'item-b', line: '待办清单：列出今天到期的待办' });
+    expect(await endTurn(1, [E], '好的，我已经为你安排了日程查询和待办清单，稍后分别告诉你结果，请稍候。')).toEqual({
+      [E]: '已安排 2 项交办：\n1. 日程查询：查明天下午的日程（编号 pa24-work-calendar-sample-a）\n2. 待办清单：列出今天到期的待办（编号 pa24-work-tasks-sample-b）',
+    });
+  });
+
+  it('兼容工具接纳的交办没有回执文本：回给主人的仍是 Lead 的整轮输出，成员照样记下', async () => {
+    const { trigger } = await receive(await arrived(E));
+    await entry.receipts.record({ inboxEventId: E, triggerId: trigger.id, evalId: 'eval-sample', turn: 1 }, { workItemId: 'pa24-work-calendar-sample-a', decisionItemId: 'item-a' });
+    expect(await endTurn(1, [E], '已为你安排日程查询，交办编号 pa24-work-calendar-sample-a。')).toEqual({ [E]: '已为你安排日程查询，交办编号 pa24-work-calendar-sample-a。' });
+    expect(await rows('select work_item_id, decision_item_id from pa24.routing_receipt_member')).toEqual([{ work_item_id: 'pa24-work-calendar-sample-a', decision_item_id: 'item-a' }]);
+  });
+
+  it('到期前兼容工具接纳了交办（没有回执文本）、到期后才结束：回给主人的是 Lead 的整轮输出', async () => {
+    const { trigger } = await receive(await arrived(E));
+    await entry.receipts.record({ inboxEventId: E, triggerId: trigger.id, evalId: 'eval-sample', turn: 1 }, { workItemId: 'pa24-work-calendar-sample-a', decisionItemId: 'item-a' });
+    await entry.delivered(E);
+    clock += TIMEOUT;
+    await entry.sweep();
+    expect(await endTurn(1, [E], '已为你安排日程查询，交办编号 pa24-work-calendar-sample-a。')).toEqual({ [E]: '已为你安排日程查询，交办编号 pa24-work-calendar-sample-a。' });
+    expect(submitted).toEqual([E, E]);
+  });
+
+  it('回合失败：评估以失败结束，不重排；主人收到的是失败说明', async () => {
+    await receive(await arrived(E));
+    expect(await endTurn(1, [E], '本轮未完成：模型执行失败', true)).toEqual({ [E]: '本轮未完成：模型执行失败' });
+    expect(await evaluations()).toEqual([{ seq: 1, status: 'closed', reason: 'failed' }]);
+    expect(submitted).toEqual([E]);
+  });
+});
+
+describe('入口：评估时限', () => {
+  it('时限从 Lead 取走消息时开始计：到期前不动，到期后重排，等这一回合结束才把事件重新交给 Lead', async () => {
+    await receive(await arrived(E));
+    clock = T0 + 5000;
+    await entry.delivered(E);
+    expect(await rows('select delivered_at, due_at from pa24.routing_eval')).toEqual([{ delivered_at: new Date(T0 + 5000), due_at: new Date(T0 + 5000 + TIMEOUT) }]);
+
+    clock = T0 + 5000 + TIMEOUT - 1;
+    await entry.sweep();
+    expect(await evaluations()).toEqual([{ seq: 1, status: 'active', reason: null }]);
+
+    clock = T0 + 5000 + TIMEOUT;
+    await entry.sweep();
+    expect(await evaluations()).toEqual([{ seq: 1, status: 'closed', reason: 'expired' }]);
+    // The Lead's turn is still open: the event is not put in front of the Lead a second time until it ends.
+    expect(submitted).toEqual([E]);
+    expect(notices).toEqual([]);
+
+    // The turn ends after its evaluation did, with a question of its own: that is nobody's answer, and nothing
+    // is sent for it.
+    expect(await endTurn(1, [E], '先确认一下：这两件事都要今天办吗？')).toEqual({ [E]: null });
+    expect(submitted).toEqual([E, E]);
+    // The same event, read again: the re-arranged evaluation is its second.
+    expect(await evaluations()).toEqual([{ seq: 1, status: 'closed', reason: 'expired' }, { seq: 2, status: 'active', reason: null }]);
+  });
+
+  it('到期前这一回合接纳了交办、到期后才结束：接纳回执照发给主人，其余输出不发；消息重新交给 Lead', async () => {
+    const { trigger } = await receive(await arrived(E));
+    await entry.delivered(E);
+    const evaluation = (await rows('select id from pa24.routing_eval'))[0].id;
+    await entry.receipts.record({ inboxEventId: E, triggerId: trigger.id, evalId: evaluation, turn: 1 }, { workItemId: 'pa24-work-calendar-sample-a', decisionItemId: 'item-a', line: '日程查询：查明天下午的日程' });
+    clock += TIMEOUT;
+    await entry.sweep();
+    expect(await endTurn(1, [E], '已经为你安排了日程查询，待办清单也马上处理。')).toEqual({ [E]: '已安排交办：日程查询：查明天下午的日程（编号 pa24-work-calendar-sample-a）' });
+    expect(submitted).toEqual([E, E]);
+  });
+
+  it('到期后这一回合失败了：主人收到的是失败说明；这条不再重新交给 Lead', async () => {
+    await receive(await arrived(E));
+    await entry.delivered(E);
+    clock += TIMEOUT;
+    await entry.sweep();
+    expect(await endTurn(1, [E], '本轮未完成：模型执行失败', true)).toEqual({ [E]: '本轮未完成：模型执行失败' });
+    expect(submitted).toEqual([E]);
+    expect((await repos.inbox.get(E)).status).toBe('rejected');
+  });
+
+  it('连续到期两次后，第三次到期记 unavailable 并把原因告诉主人；之后不再交给 Lead', async () => {
+    await receive(await arrived(E));
+    for (const expiry of [1, 2]) {
+      await entry.delivered(E);
+      clock += TIMEOUT;
+      await entry.sweep();
+      await endTurn(expiry + 1, [E], '（本轮没有产生回复）');
+      expect(submitted, `重排 ${expiry}`).toHaveLength(expiry + 1);
+    }
+    await entry.delivered(E);
+    clock += TIMEOUT;
+    await entry.sweep();
+    expect(await rows('select status, reason from pa24.routing_eval order by seq')).toEqual([
+      { status: 'closed', reason: 'expired' }, { status: 'closed', reason: 'expired' }, { status: 'closed', reason: 'evaluations_expired' },
+    ]);
+    expect(await rows("select kind, reason_code from pa24.routing_decision where kind = 'unavailable'")).toEqual([{ kind: 'unavailable', reason_code: 'evaluations_expired' }]);
+    expect(notices).toHaveLength(1);
+    expect(notices[0].key).toBe(`routing-unavailable:feishu:${LEDGER.workspaceId}:cli_sample_app:tenant_sample:${E}`);
+    expect(notices[0].text).toMatch(/待你处理/);
+    expect(notices[0].text).toContain(TEXT);
+
+    await endTurn(3, [E], '（本轮没有产生回复）');
+    expect(submitted).toHaveLength(3);
+    expect(await router.due(`feishu:${LEDGER.workspaceId}:cli_sample_app/tenant_sample/ou_sample_owner`)).toEqual([]);
+  });
+
+  it('到期的评估后面还排着另一条消息：重排的事件按到达先后排在前面', async () => {
+    await receive(await arrived(E));
+    await receive(await arrived(F, '把本周周报发给团队'));
+    await entry.delivered(E);
+    clock += TIMEOUT;
+    await entry.sweep();
+    await endTurn(1, [E], '（本轮没有产生回复）');
+    expect(submitted).toEqual([E, E]);
+    await endTurn(2, [E], '（本轮没有产生回复）');
+    expect(submitted).toEqual([E, E, F]);
+  });
+});
+
+describe('入口：重启之后', () => {
+  it('不再有进行中的 Lead 回合：活动中的评估记为中断结束，入口不再被它占着', async () => {
+    await receive(await arrived(E));
+    await RoutingEntry.recover(repos);
+    expect(await evaluations()).toEqual([{ seq: 1, status: 'closed', reason: 'interrupted' }]);
+    expect(await receive(await arrived(F, '把本周周报发给团队'))).toMatchObject({ waiting: false });
+    expect(submitted).toEqual([E, F]);
+  });
+});

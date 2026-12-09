@@ -1,9 +1,11 @@
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import type { WorkItemRepo, WorkItemRow } from './repo/work.js';
 import type { NewOutbox } from './repo/outbox.js';
-import type { WorkCompletion } from './work-completion.js';
+import { workResultDelivery, type WorkCompletion } from './work-completion.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
-import { sameWeixinIdentity, splitWeixinText } from './weixin-protocol.js';
+
+/** How a run ended without the owner stopping it: it finished, or it ran out of time. */
+export type WorkEnd = 'ended' | 'timed_out';
 
 /** The single-host admission gate owns capacity for new work AND continuations.
  * Native child operations stay behind the host adapter; durable state stays in
@@ -21,6 +23,10 @@ export class WorkItemLifecycle {
     track: (item: WorkItemRow) => void;
     completion?: { workspacePath: () => string; read: (item: WorkItemRow) => Promise<WorkCompletion>;
       delivered: () => void; warn: (message: string) => void };
+    /** A run ended on its own — finished, failed or out of time, not stopped by the owner: what it never read
+     * goes back to where it came from (#352), said which of the two it was. Not awaited here: the lifecycle's own
+     * order goes on. */
+    release?: (item: WorkItemRow, end: WorkEnd) => Promise<void>;
   }) {}
 
   private gate<T>(run: () => Promise<T>): Promise<T> {
@@ -126,6 +132,8 @@ export class WorkItemLifecycle {
     if (!item || !UNSETTLED_WORK_STATUSES.some(status => status === item.status)) throw new Error('此事项已结束。');
     const stopped = await repo.update(id, { status: 'stopped', progress: '本人要求停止；已完成及待核对的外部效果保留' });
     this.deps.track(stopped!);
+    // Out of time is not the owner's stop: what the run never read is still theirs to have evaluated again.
+    if (status === 'timed_out' && stopped) this.releaseUnread(stopped, 'timed_out');
     await repo.stopReceipt(id, false, status);
     if (item.status === 'running' || item.status === 'needs_reconciliation') await this.deps.interrupt(item);
     if (item.active_worker_run_id) {
@@ -157,9 +165,17 @@ export class WorkItemLifecycle {
         || (result.executionId !== undefined && result.executionId !== item.execution_id)) return;
       const finished = await repo.finishWithDelivery(id, result.output, result.failed === true, result.delivery(item),
         { generation: item.recovery_gen ?? 0, executionId: result.executionId });
-      if (finished) this.deps.track(finished);
+      if (finished) {
+        this.deps.track(finished);
+        this.releaseUnread(finished, 'ended');
+      }
       await this.fillSlots();
     });
+  }
+
+  private releaseUnread(item: WorkItemRow, end: WorkEnd): void {
+    if (!this.deps.release) return;
+    void this.deps.release(item, end).catch(error => this.deps.completion?.warn(`未读补充退回重评未完成：${(error as Error).message}`));
   }
 
   private deferRetry(attempt: { failures: number; nextAt: number }): void {
@@ -181,6 +197,14 @@ export class WorkItemLifecycle {
       this.deps.completion?.warn(`原回合持久化待确认，将自动重试：${(error as Error).message}`);
       return;
     } finally { pending.checkpoints -= 1; }
+    return this.retryCompletions();
+  }
+
+  /** One running Worker's completion is to be checked again (#351): as a restart checks it once its session is
+   * no longer live — once, deciding what the evidence allows — or as a turn's end does while it still is. */
+  reverify(id: string, live: boolean): Promise<void> {
+    if (!this.deps.completion || !this.deps.available()) return Promise.resolve();
+    this.pending.set(id, { failures: 0, nextAt: 0, recovering: !live, revision: 0, checkpoints: 0 });
     return this.retryCompletions();
   }
 
@@ -226,23 +250,9 @@ export class WorkItemLifecycle {
             const result = failed ? `「${item.title}」未完成：${evidence.failure}` : evidence.output;
             await this.finish(id, { output: result, failed, generation: evidence.generation, executionId: evidence.executionId,
               delivery: row => {
-                const dedupKey = `workitem:${row.id}:result:t${evidence.turn}${row.recovery_gen ? `:g${row.recovery_gen}` : ''}`;
                 const ref = row.result_ref as { docUrl?: string; operationId?: string } | null;
-                const source = ref?.docUrl ? `\n出处：${ref.docUrl}\n操作编号：${ref.operationId}` : '';
-                if (row.origin === 'weixin') {
-                  if (!row.delivery_target) throw new Error('微信事项缺少原结果目标，保留结果待核对。');
-                  const input = row.execution_scope?.ownerInput ?? row.owner_input;
-                  const inboxEventId = input?.kind === 'weixin' && input.remoteIdentity && sameWeixinIdentity(input.remoteIdentity, row.delivery_target) ? input.sourceId : undefined;
-                  return splitWeixinText(`「${row.title}」${failed ? '未完成' : '已完成'}：\n${result}${source}`).map((part, index) => ({
-                    dedupKey: `${dedupKey}:segment:${index}`, channel: 'weixin' as const, target: row.delivery_target!.ownerId,
-                    kind: 'text' as const, content: { text: part }, deliveryTarget: row.delivery_target!,
-                    association: { workItemId: row.id, workerRunId: row.active_worker_run_id ?? undefined,
-                      inboxEventId }, segmentGroup: dedupKey, segmentIndex: index,
-                  }));
-                }
-                return row.origin === 'local'
-                  ? { dedupKey, channel: 'local', target: row.parent_session_id, kind: 'text', content: { text: `[事项回传]「${row.title}」${failed ? '未完成' : '已完成'}；请向本人汇报要点与出处。\n\n${result}${source}` } }
-                  : { dedupKey, channel: 'feishu', target: row.delivery.replace(/^feishu:/, ''), kind: 'text', content: { text: `「${row.title}」${failed ? '未完成' : '已完成'}：\n${result}${source}` } };
+                return workResultDelivery(row, { failed, output: result, dedupKey: `workitem:${row.id}:result:t${evidence.turn}${row.recovery_gen ? `:g${row.recovery_gen}` : ''}`,
+                  source: ref?.docUrl ? `\n出处：${ref.docUrl}\n操作编号：${ref.operationId}` : '' });
               } });
             this.deps.completion!.delivered();
           }
@@ -270,11 +280,12 @@ export class WorkItemLifecycle {
   /** Resume persisted children first, then fill slots even when the restart
    * contains only queued/accepted items. Failed recovery is visible and does
    * not consume capacity forever. */
-  async recover(): Promise<void> {
+  async recover(skip?: ReadonlySet<string>): Promise<void> {
     await this.retryStops();
     if (this.deps.completion) {
       for (const item of await this.deps.repo().list(['running'], 10000, true)) {
-        if (item.execution_id) this.pending.set(item.id, { failures: 0, nextAt: 0, recovering: true, revision: 0, checkpoints: 0 });
+        // Work whose submit was never claimed (#351) was not asked of the host; it is started, not checked.
+        if (item.execution_id && !skip?.has(item.id)) this.pending.set(item.id, { failures: 0, nextAt: 0, recovering: true, revision: 0, checkpoints: 0 });
       }
       await this.retryCompletions();
     }

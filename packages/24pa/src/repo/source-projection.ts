@@ -81,11 +81,15 @@ export class SourceProjectionRepo {
     await this.db.withTransaction(async tx => {
       const operation = (await tx.query<ActionOperationRow>('select * from pa24.action_operation where id = $1 for update', [operationId])).rows[0];
       const original = operation?.params.sourceTarget as SourceTarget | undefined;
-      if (!operation?.receipt || (!Object.hasOwn(operation.receipt, '_externalResult') && operation.status !== 'succeeded')
+      // A write whose answer was lost is proven by the object found to be its own and no other's (#352); that
+      // finding, on record with the operation, is an acceptance too.
+      const reconciled = !!operation?.receipt && Object.hasOwn(operation.receipt, '_reconciled');
+      if (!operation?.receipt || (!Object.hasOwn(operation.receipt, '_externalResult') && !reconciled && operation.status !== 'succeeded')
         || !original || !isDeepStrictEqual(original, target)) throw new Error('缺少原目标的持久平台回执，不能补写对象关联。');
       const external = operation.receipt._externalResult as { data?: any; guid?: string } | undefined;
       const eventId = operation.receipt.eventId ?? (operation.params.kind === 'create'
-        ? external?.data?.event?.event_id ?? external?.data?.event_id ?? external?.data?.schedule_id : operation.params.eventId);
+        ? external?.data?.event?.event_id ?? external?.data?.event_id ?? external?.data?.schedule_id
+          ?? (operation.receipt._reconciled as { eventId?: string } | undefined)?.eventId : operation.params.eventId);
       const guid = operation.receipt.guid ?? external?.guid ?? operation.params.guid;
       if (target.domain === 'calendar' ? !eventId || item.locator.eventId !== eventId : !guid || item.nativeId !== guid || item.locator.guid !== guid) throw new Error('补写对象与持久平台回执的标识不符。');
       const source = (await tx.query<SourceRegistrationRow>('select * from pa24.source_registration where id = $1', [target.sourceId])).rows[0];

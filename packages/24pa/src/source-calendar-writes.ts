@@ -153,24 +153,68 @@ export class SourceCalendarWrites {
       if (!staged.created && staged.row.status === 'succeeded') receipt = staged.row.receipt!;
       else {
         const response = await this.deps.external.perform(id, () => this.invoke(id, kind, target, params));
-        const data = response.data, event = data?.event ?? data;
-        const eventId = kind === 'create' ? target.platform === 'feishu' ? event?.event_id : data?.schedule_id : params.eventId;
-        if (typeof eventId !== 'string' || !eventId) throw unknown('平台未返回真实日程标识；请核对原目标，不要重复创建。');
-        receipt = { eventId, sourceId: target.sourceId, sourceName: params.sourceName, sourceTarget: target, calendarId: target.resource.id, channel: target.platform,
-          kind, effect: kind === 'reminders' ? 'personal_reminder' : params.effect ?? 'whole_event', repeatScope: params.repeatScope ?? null,
-          start: params.start ?? null, end: params.end ?? null, timeZone: params.timeZone, defaultsUsed: params.defaultsUsed ?? [],
-          url: event?.app_link ?? event?.url ?? null, platformAccepted: true,
-          acceptedAt: (await this.deps.repos().operations.get(id))?.receipt?._externalAcceptedAt ?? null };
-        // perform() has already saved the raw acceptance. Local repair is
-        // mandatory and uses that receipt under its original target even
-        // when the source is subsequently removed; it never calls create.
-        const observed = this.receiptItem(target, params, eventId, event);
-        await this.deps.repos().sourceProjection.recordReceipt(id, target, observed);
-        await this.deps.mirror?.(target, observed);
-        await this.deps.repos().operations.update(id, { status: 'succeeded', receipt });
+        receipt = await this.accept(kind, id, params, response.data);
       }
     } catch (error) { await this.deps.external.fail(id, error); throw error; }
-    const result = { operationId: id, reused: !!previous, ...receipt };
+    return this.reported(item, kind, id, params, !!previous, receipt);
+  }
+
+  /** Completes, locally and only, a create the platform already holds (#352). `eventId` is the object the platform
+   * answered with when the ledger could not keep the answer (`returned`), or the one found on the platform that is
+   * this operation's and no other's (`found`). Nothing is sent: not the create again, not with the same key, and no
+   * invitation. What a write always does once the platform has taken it is what happens here — the receipt, the
+   * object on record under its original target, the mirror and the read-back. */
+  async completeCreate(id: string, proof: { eventId: string; by: 'returned' | 'found'; url?: string | null }): Promise<unknown> {
+    const row = await this.deps.repos().operations.get(id);
+    const target = row?.params.sourceTarget as SourceTarget | undefined;
+    if (!row || row.params.sourceContract !== 1 || row.params.kind !== 'create' || !target) throw new Error('原操作不是可补记的日程创建，请在平台上人工核对。');
+    const params = row.params;
+    return this.deps.gate(`source-calendar-intent:${id}`, () => this.deps.gate(`source-calendar-resource:${JSON.stringify([target.platform, target.identityKey, target.resource.id])}`, async () => {
+      // Read again under the locks: the write itself may have completed meanwhile.
+      const current = await this.deps.repos().operations.get(id);
+      if (!current) throw new Error('原操作的记录已不存在。');
+      if (current.status === 'succeeded') return { operationId: id, reused: true, ...current.receipt };
+      // What was found stands on the operation as evidence before anything is repaired from it — and stays in the
+      // receipt the repair writes: how this operation came to be proven is part of its record, as a check that
+      // could not prove it is part of an operation left unknown.
+      const reconciled = proof.by === 'found' ? { by: 'unique_object' as const, eventId: proof.eventId, checkedAt: new Date().toISOString() } : null;
+      if (reconciled) await this.deps.repos().operations.update(id, { status: current.status, receipt: { ...current.receipt, _reconciled: reconciled } });
+      const receipt = await this.accept('create', id, params, { event: { event_id: proof.eventId, url: proof.url ?? null, summary: params.summary } }, proof.by,
+        reconciled ? { _reconciled: reconciled } : undefined);
+      return this.reported(null, 'create', id, params, true, receipt);
+    }));
+  }
+
+  /** The platform took the write: the receipt as the ledger keeps it, the object it made or changed put on record
+   * under its original target, and the operation completed. All of it local — the write itself is over. */
+  private async accept(kind: CalendarMutation, id: string, params: Record<string, any>, data: any, settledBy?: 'returned' | 'found',
+    evidence?: { _reconciled: { by: 'unique_object'; eventId: string; checkedAt: string } }): Promise<Record<string, any>> {
+    const target = params.sourceTarget as SourceTarget;
+    const event = data?.event ?? data;
+    const eventId = kind === 'create' ? target.platform === 'feishu' ? event?.event_id : data?.schedule_id : params.eventId;
+    if (typeof eventId !== 'string' || !eventId) throw unknown('平台未返回真实日程标识；请核对原目标，不要重复创建。');
+    const receipt = { eventId, sourceId: target.sourceId, sourceName: params.sourceName, sourceTarget: target, calendarId: target.resource.id, channel: target.platform,
+      kind, effect: kind === 'reminders' ? 'personal_reminder' : params.effect ?? 'whole_event', repeatScope: params.repeatScope ?? null,
+      start: params.start ?? null, end: params.end ?? null, timeZone: params.timeZone, defaultsUsed: params.defaultsUsed ?? [],
+      url: event?.app_link ?? event?.url ?? null, platformAccepted: true,
+      acceptedAt: (await this.deps.repos().operations.get(id))?.receipt?._externalAcceptedAt ?? null,
+      // How an answer that came late was settled (#352): from the platform's own answer, or from the object found to be this operation's.
+      ...(settledBy ? { settledBy } : {}), ...(evidence ?? {}) };
+    // perform() has already saved the raw acceptance. Local repair is
+    // mandatory and uses that receipt under its original target even
+    // when the source is subsequently removed; it never calls create.
+    const observed = this.receiptItem(target, params, eventId, event);
+    await this.deps.repos().sourceProjection.recordReceipt(id, target, observed);
+    await this.deps.mirror?.(target, observed);
+    await this.deps.repos().operations.update(id, { status: 'succeeded', receipt });
+    return receipt;
+  }
+
+  /** What the write came to, as the caller is told: the receipt, the read-back of the object, and — for a create
+   * made in the moment — the invitations. A create whose answer came late (#352) is not invited after the fact. */
+  private async reported(item: WorkItemRow | null, kind: CalendarMutation, id: string, params: Record<string, any>, reused: boolean, receipt: Record<string, any>): Promise<unknown> {
+    const target = params.sourceTarget as SourceTarget;
+    const result = { operationId: id, reused, ...receipt };
     let verification: Record<string, unknown>;
     try {
       // A recovered acknowledged operation may finish locally even after a
@@ -197,7 +241,7 @@ export class SourceCalendarWrites {
         summary: observed.body.summary, start: observed.body.start, end: observed.body.end, active: observed.active, reminders: observed.locator.reminders,
         message: differences.length ? `平台已接收操作，回读差异：${differences.join('；')}` : '已读取原平台对象并核对本次变更' };
     } catch (error) { verification = { state: 'unverified', message: `平台已接收操作，后续读取尚未核验：${(error as Error).message}` }; }
-    const invitation = kind === 'create' && params.attendees?.length ? await this.invite(item, id, target, receipt.eventId, params.attendees) : null;
+    const invitation = item && kind === 'create' && params.attendees?.length ? await this.invite(item, id, target, receipt.eventId, params.attendees) : null;
     return { ...result, verification, invitation,
       message: `${target.platform === 'feishu' ? '飞书' : '企微'}已接收${kind === 'create' ? '创建' : kind === 'cancel' ? '取消' : kind === 'reminders' ? '本人提醒设置' : '修改'}，来源：${params.sourceName ?? target.sourceId}（${target.sourceId}）。${(params.defaultsUsed ?? []).join('；')}${invitation && invitation.state !== 'succeeded' ? ' 日程已创建，邀请尚未全部确认，请沿原操作接续。' : ''}` };
   }

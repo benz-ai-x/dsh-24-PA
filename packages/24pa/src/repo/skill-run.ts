@@ -302,7 +302,9 @@ export class SkillRunRepo {
   async modelRequests(id: string, tx: PaQueryer = this.db): Promise<string[]> {
     return (await tx.query<{ id: string }>('select id from pa24.budget_request where run_id = $1 order by id', [id])).rows.map(row => row.id);
   }
-  async transition(id: string, status: SkillRunStatus, progress: string, result?: string, observedRequests?: readonly string[]): Promise<SkillRunRow | null> {
+  /** `deliver` runs in the same transaction, once the run and its work item have taken the status: what the
+   * owner is told of an ended run is committed with the end itself, or not at all. */
+  async transition(id: string, status: SkillRunStatus, progress: string, result?: string, observedRequests?: readonly string[], deliver?: (tx: PaQueryer) => Promise<void>): Promise<SkillRunRow | null> {
     return this.db.withTransaction(async tx => {
       const row = (await tx.query<SkillRunRow>('select * from pa24.skill_run where id = $1 for update', [id])).rows[0];
       if (!row || ['completed', 'failed', 'stopped', 'timed_out', 'needs_reconciliation'].includes(row.status)) return row ?? null;
@@ -320,7 +322,11 @@ export class SkillRunRepo {
       }
       const next = (await tx.query<SkillRunRow>('update pa24.skill_run set status = $2, progress = $3, result = $4, updated_at = now() where id = $1 returning *',
         [id, status, progress, result ?? row.result])).rows[0]!;
-      await tx.query('update pa24.work_item set status = $2, progress = $3, result = $4, updated_at = now() where id = $1 and active_skill_run_id = $5',
+      // An item already waiting to be checked keeps what it says (#351): the launch check may have said on it what
+      // the host's store is missing, and a run that comes to wait afterwards keeps its own reason on itself.
+      const waitingAlready = status === 'needs_reconciliation'
+        && (await tx.query("select 1 as row from pa24.work_item where id = $1 and status = 'needs_reconciliation'", [row.work_item_id])).rows.length > 0;
+      await tx.query(`update pa24.work_item set status = $2, progress = ${waitingAlready ? 'progress' : '$3'}, result = $4, updated_at = now() where id = $1 and active_skill_run_id = $5`,
         [row.work_item_id, status === 'pending' ? 'queued' : status === 'stopping' ? 'running' : status === 'waiting' ? 'waiting_input' : status === 'timed_out' ? 'failed' : status, progress, next.result, id]);
       if (['completed', 'failed', 'stopped', 'timed_out', 'needs_reconciliation'].includes(status)) {
         const control = (await tx.query<RunControlRow>('select * from pa24.skill_run_control where run_id = $1 for update', [id])).rows[0];
@@ -329,6 +335,7 @@ export class SkillRunRepo {
           await tx.query('update pa24.skill_run_control set state = $2, revision = revision + 1, updated_at = now() where run_id = $1', [id, JSON.stringify(control.state)]);
         }
       }
+      if (deliver) await deliver(tx);
       return next;
     });
   }

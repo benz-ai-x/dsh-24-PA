@@ -1,7 +1,7 @@
 // Split from repo.ts (round-3 review): one aggregate per file; the
 // Repos facade in index.ts is the unchanged seam every caller already uses.
 import type { ResolvedTaskSkill } from '../skills.js';
-import type { PaDb } from '../db.js';
+import type { PaDb, PaQueryer } from '../db.js';
 import { enqueueOutbox, type NewOutbox } from './outbox.js';
 import { WorkerRunRepo } from './worker-run.js';
 import { randomUUID } from 'node:crypto';
@@ -54,6 +54,12 @@ export interface WorkItemRow {
   child_session_id: string | null;
   delivery: string;
   recovery_gen?: number;
+  /** The acceptance decision that created this item and the mandate it granted; absent for work accepted
+   * before dispatch decisions existed. */
+  decision_id?: string | null;
+  mandate_id?: string | null;
+  /** Current state of the mandate (active, revoked) — a projection, never part of the immutable snapshot. */
+  mandate_state?: string | null;
   execution_id?: string | null;
   execution_scope?: WorkExecutionScope | null;
   status: WorkItemStatus;
@@ -65,37 +71,73 @@ export interface WorkItemRow {
   updated_at: Date;
 }
 
+// A queued standalone Worker may start only while its entry still admits it: a WeChat item needs its live binding.
+const STARTABLE_WORKER = `(origin <> 'weixin' or exists (select 1 from pa24.weixin_binding b
+  where b.session_id = pa24.work_item.parent_session_id and b.state = 'active' and b.enabled = true))`;
+
 export class WorkItemRepo {
   constructor(private readonly db: PaDb) {}
 
   async claimNext(limit = 2): Promise<WorkItemRow | null> {
     return this.db.withTransaction(async tx => {
       const available = await executionCapacity(tx, limit);
+      // Work accepted through a dispatch decision is started by RunAdmission from its own launch intent,
+      // not from here; the targeted claim(id) below is how it is taken.
       const candidates = (await tx.query<WorkItemRow>(`select * from pa24.work_item where execution_mode = 'worker' and status in ('queued', 'accepted')
-        and (origin <> 'weixin' or exists (select 1 from pa24.weixin_binding b
-          where b.session_id = pa24.work_item.parent_session_id and b.state = 'active' and b.enabled = true)) order by created_at, id`)).rows;
+        and decision_id is null and ${STARTABLE_WORKER} order by created_at, id`)).rows;
       // A queued standalone worker must not hide a child that can use its
       // active parent's existing slot: that parent may be awaiting the child.
       for (const candidate of candidates) {
-        if (!available({ parentSessionId: candidate.parent_session_id })) continue;
-        if (candidate.origin === 'weixin') {
-          const binding = (await tx.query<{ enabled: boolean; state: string }>('select enabled, state from pa24.weixin_binding where session_id = $1 for update', [candidate.parent_session_id])).rows[0];
-          if (!binding?.enabled || binding.state !== 'active') continue;
-        }
-        const result = await tx.query<WorkItemRow>(
-          `update pa24.work_item set status = 'running', progress = 'Worker 正在处理', updated_at = now()
-           where id = $1 and status in ('queued', 'accepted') returning *`, [candidate.id],
-        );
-        if (result.rows[0]) return result.rows[0];
+        const taken = await this.take(tx, candidate, available);
+        if (taken) return taken;
       }
       return null;
     });
   }
 
+  /** Work accepted through a dispatch decision that has not started. The run admission starts these, each by
+   * its own capacity claim; claimNext leaves them alone. */
+  async dispatchWaiting(): Promise<WorkItemRow[]> {
+    return (await this.db.query<WorkItemRow>("select * from pa24.work_item where decision_id is not null and status = 'queued' order by created_at, id")).rows;
+  }
+
+  /** Work accepted through a dispatch decision that is running and has no submit claim on record, neither for
+   *  its execution nor for its run (#351). What that is — a start the lost process never asked the host for, or a
+   *  later execution that claims nothing — is for the admission to tell. Oldest first. */
+  async takenUnsubmitted(): Promise<WorkItemRow[]> {
+    return (await this.db.query<WorkItemRow>(`select w.* from pa24.work_item w
+      where w.decision_id is not null and w.status = 'running'
+        and (w.execution_mode = 'worker' and w.execution_id is not null or w.execution_mode = 'skill' and w.active_skill_run_id is not null)
+        and not exists (select 1 from pa24.run_launch l where l.id = w.execution_id or l.id = w.active_skill_run_id)
+      order by w.created_at, w.id`)).rows;
+  }
+
+  /** Capacity for one known queued Worker, on the same terms as claimNext. Null when it cannot start now. */
+  async claim(id: string, limit = 2): Promise<WorkItemRow | null> {
+    return this.db.withTransaction(async tx => {
+      const available = await executionCapacity(tx, limit);
+      const candidate = (await tx.query<WorkItemRow>(`select * from pa24.work_item where id = $1 and execution_mode = 'worker'
+        and status in ('queued', 'accepted') and ${STARTABLE_WORKER}`, [id])).rows[0];
+      return candidate ? this.take(tx, candidate, available) : null;
+    });
+  }
+
+  private async take(tx: PaQueryer, candidate: WorkItemRow, available: (candidate: { parentSessionId?: string }) => boolean): Promise<WorkItemRow | null> {
+    if (!available({ parentSessionId: candidate.parent_session_id })) return null;
+    if (candidate.origin === 'weixin') {
+      const binding = (await tx.query<{ enabled: boolean; state: string }>('select enabled, state from pa24.weixin_binding where session_id = $1 for update', [candidate.parent_session_id])).rows[0];
+      if (!binding?.enabled || binding.state !== 'active') return null;
+    }
+    return (await tx.query<WorkItemRow>(
+      `update pa24.work_item set status = 'running', progress = 'Worker 正在处理', updated_at = now()
+       where id = $1 and status in ('queued', 'accepted') returning *`, [candidate.id],
+    )).rows[0] ?? null;
+  }
+
   /** Commit the input identity before native admission, so a later DB outage
    * cannot erase the link to the independently persisted Session history. */
   async beginExecution(item: WorkItemRow, workspacePath: string, input: WorkExecutionScope['input'], instruction = item.instruction,
-    ownerInput: WorkOwnerInput | null = input === 'start' ? item.owner_input ?? null : null): Promise<WorkItemRow> {
+    ownerInput: WorkOwnerInput | null = input === 'start' ? item.owner_input ?? null : null, executionId: string = randomUUID()): Promise<WorkItemRow> {
     return this.db.withTransaction(async tx => {
       const owner = await readLedgerOwner(tx);
       if (!owner) throw new Error('账本尚未登记工作区，不能接纳 Worker 输入。');
@@ -105,7 +147,7 @@ export class WorkItemRepo {
       const result = await tx.query<WorkItemRow>(
         `update pa24.work_item set execution_id = $2, execution_scope = $3, updated_at = now()
          where id = $1 and status = 'running' and recovery_gen = $4 returning *`,
-        [item.id, randomUUID(), JSON.stringify(scope), scope.generation],
+        [item.id, executionId, JSON.stringify(scope), scope.generation],
       );
       if (!result.rows[0]) throw new Error('事项代次或状态已变更，未接纳新输入。');
       const runId = await new WorkerRunRepo(this.db).begin(tx, result.rows[0], instruction);
@@ -169,13 +211,26 @@ export class WorkItemRepo {
     });
   }
 
-  async insert(row: Omit<WorkItemRow, 'created_at' | 'updated_at' | 'progress' | 'result' | 'result_ref' | 'child_session_id'> & { child_session_id?: string }): Promise<WorkItemRow> {
-    const result = await this.db.query<WorkItemRow>(
+  async insert(row: Omit<WorkItemRow, 'created_at' | 'updated_at' | 'progress' | 'result' | 'result_ref' | 'child_session_id'> & { child_session_id?: string }, tx: PaQueryer = this.db): Promise<WorkItemRow> {
+    const result = await tx.query<WorkItemRow>(
       `insert into pa24.work_item (id, title, role, instruction, origin, parent_session_id, child_session_id, delivery, status, skill, skill_definition, completion_criteria, acceptance_required, parent_work_item_id, owner_input, delivery_target)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) returning *`,
       [row.id, row.title, row.role, row.instruction, row.origin, row.parent_session_id, row.child_session_id ?? null, row.delivery, row.status, row.skill ?? null, row.skill_definition ? JSON.stringify(row.skill_definition) : null, row.completion_criteria ?? null, row.acceptance_required === true, row.parent_work_item_id ?? null, row.owner_input ? JSON.stringify(row.owner_input) : null, row.delivery_target ? JSON.stringify(row.delivery_target) : null],
     );
     return result.rows[0]!;
+  }
+
+  /** Inside the router's acceptance transaction: the work item, its dispatch links and the current state of
+   * its mandate commit together with the decision that created them. */
+  async dispatchOn(tx: PaQueryer, row: Parameters<WorkItemRepo['insert']>[0], links: { decisionId: string; mandateId: string; mode: 'worker' | 'skill' }): Promise<WorkItemRow> {
+    const item = await this.insert(row, tx);
+    return (await tx.query<WorkItemRow>(`update pa24.work_item set execution_mode = $2, decision_id = $3, mandate_id = $4, mandate_state = 'active'
+      where id = $1 returning *`, [item.id, links.mode, links.decisionId, links.mandateId])).rows[0]!;
+  }
+
+  /** The mandate's current state is the work item's; the authorization snapshot itself is never touched. */
+  async setMandateState(tx: PaQueryer, workItemId: string, state: 'active' | 'revoked'): Promise<WorkItemRow | null> {
+    return (await tx.query<WorkItemRow>('update pa24.work_item set mandate_state = $2, updated_at = now() where id = $1 returning *', [workItemId, state])).rows[0] ?? null;
   }
 
   async update(id: string, patch: Partial<Pick<WorkItemRow, 'status' | 'progress' | 'progress_detail' | 'result' | 'result_ref' | 'child_session_id'>>, limit?: number): Promise<WorkItemRow | null> {
@@ -198,8 +253,8 @@ export class WorkItemRepo {
     });
   }
 
-  async get(id: string): Promise<WorkItemRow | null> {
-    const result = await this.db.query<WorkItemRow>('select * from pa24.work_item where id = $1', [id]);
+  async get(id: string, tx: PaQueryer = this.db): Promise<WorkItemRow | null> {
+    const result = await tx.query<WorkItemRow>('select * from pa24.work_item where id = $1', [id]);
     return result.rows[0] ?? null;
   }
 
@@ -339,5 +394,18 @@ export class ActionOperationRepo {
   async get(id: string): Promise<ActionOperationRow | null> {
     const result = await this.db.query<ActionOperationRow>('select * from pa24.action_operation where id = $1', [id]);
     return result.rows[0] ?? null;
+  }
+
+  /** Every operation of one work item, oldest first. */
+  async forWork(workItemId: string): Promise<ActionOperationRow[]> {
+    return (await this.db.query<ActionOperationRow>('select * from pa24.action_operation where work_item_id = $1 order by created_at, id', [workItemId])).rows;
+  }
+
+  /** The items the isolated entry accepted that hold an operation the ledger has no answer for (#352): claimed
+   * or unknown, or failed after the platform had answered. */
+  async unsettledWork(): Promise<string[]> {
+    return (await this.db.query<{ work_item_id: string }>(`select distinct o.work_item_id from pa24.action_operation o
+      join pa24.work_item w on w.id = o.work_item_id and w.decision_id is not null
+      where o.status in ('running', 'unknown') or (o.status = 'failed' and o.receipt->>'_externalResult' is not null)`)).rows.map(row => row.work_item_id);
   }
 }

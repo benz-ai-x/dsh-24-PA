@@ -26,7 +26,7 @@ export class MessageRouteRepo {
   }
 
   /** Durable platform-message → work item / inbox / note routing (P05, P28). */
-  async record(messageId: string, route: { kind: 'workitem' | 'reply' | 'status' | 'notice' | 'note'; workItemId?: string; inboxEventId?: string; noteId?: string }): Promise<void> {
+  async record(messageId: string, route: { kind: 'workitem' | 'reply' | 'status' | 'notice' | 'note' | 'clarify'; workItemId?: string; inboxEventId?: string; noteId?: string }): Promise<void> {
     await this.db.query(
       `insert into pa24.message_route (message_id, channel, kind, work_item_id, inbox_event_id, note_id)
        values ($1, 'feishu', $2, $3, $4, $5) on conflict (message_id) do nothing`,

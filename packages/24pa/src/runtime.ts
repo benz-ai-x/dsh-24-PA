@@ -1,7 +1,7 @@
 import { canFinishDispatchedStep } from './run-control.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
-import { consumedTurn } from './host-turn.js';
+import { consumedTurn, readHostSession, turnAnswers } from './host-turn.js';
 import { ROLE_TOOLS, agentToolNames } from './local-tool-access.js';
 import { directChild } from './subagent-access.js';
 import type { BusinessToolPolicy } from './business-tool-scope.js';
@@ -44,14 +44,24 @@ import { workspaceLedgerIdentity } from './ledger-identity.js';
 import { InboxLifecycle } from './inbox-lifecycle.js';
 import { WeixinAccess } from './weixin-access.js';
 import { weixinIdentity } from './repo/weixin.js';
-import { sameWeixinIdentity, type WeixinEnvelope, type WeixinRequestFn } from './weixin-protocol.js';
+import { sameWeixinIdentity, type WeixinEnvelope, type WeixinIdentity, type WeixinRequestFn } from './weixin-protocol.js';
 import { inspectWeixinInput, readWeixinSession } from './weixin-session.js';
 import type { InboxRow } from './repo/inbox.js';
 import { ModelBudgets } from './model-budgets.js';
 import { WorkerRuns } from './worker-runs.js';
-import { WorkItemLifecycle } from './work-item-lifecycle.js';
-import { WorkCompletionHistory, workExecutionContent } from './work-completion.js';
-import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, type TaskRow, type CalendarEventRow, type NewOutbox, type SkillRunRow } from './repo.js';
+import { WorkItemLifecycle, type WorkEnd } from './work-item-lifecycle.js';
+import { WorkCompletionHistory, workExecutionContent, dispatchedResult, isWorkExecutionInput } from './work-completion.js';
+import { enqueueOutbox } from './repo/outbox.js';
+import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, type TaskRow, type CalendarEventRow, type NewOutbox, type SkillRunRow, type TriggerEventRow } from './repo.js';
+import { RoutingEntry } from './routing-entry.js';
+import { RoutingTools, roleGrant, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
+import { RunAdmission, type LaunchIntent, type LaunchOutcome, type LaunchRead, LAUNCH_GAPS, isWaitingForLaunch, launchWaitingWords } from './run-admission.js';
+import type { Pa24Events } from './host-events.js';
+import { ROUTER_ENTRY_SECTION, dispatchableExecutors, type DispatchableSkill } from './prompts.js';
+import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
+import { dispatchBasis } from './dispatch-basis.js';
+import { pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
+import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
 import { captureBusinessReads, IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
 import { template, ConfigError, validateConfig, QWENNOTE_TOOL_PREFIX, QWENNOTE_TOOL_WILDCARD, VOLC_TTS_VOICES, noteParentToken, type PaConfig } from './config.js';
@@ -79,7 +89,7 @@ import { TaskLifecycle } from './task-lifecycle.js';
 import { assertToolDeclaration, type ResolvedTaskSkill, SkillCatalog, DEFAULT_PENDING_REMIND_TEMPLATE } from './skills.js';
 import { SkillManagement } from './skill-management.js';
 import { SkillPackages } from './skill-packages.js';
-import { SkillRuns } from './skill-runs.js';
+import { SkillRuns, businessSkillByName } from './skill-runs.js';
 import { SourceRegistry, type SourceTarget } from './source-registry.js';
 import type { ObservedSourceItem } from './repo/source-projection.js';
 import { SourceAccess } from './source-access.js';
@@ -89,7 +99,9 @@ import { SourceTodo, TodoQueryValidationError } from './source-todo.js';
 import { SourceTodoWrites } from './source-todo-writes.js';
 import { SourceCalendar } from './source-calendar.js';
 import { SourceCalendarWrites } from './source-calendar-writes.js';
-import { effectiveSources, sourceConfigurationFingerprint, SourcePreparationError, type SourcePlatform } from './source-config.js';
+import { OperationReceipts } from './operation-receipts.js';
+import { effectiveSources, sourceConfigurationFingerprint, sourceScopeFingerprint, SourcePreparationError, type SourcePlatform } from './source-config.js';
+import { legacyContinuationEvidence, type LegacyEvidence } from './legacy-work-evidence.js';
 import { skillContract, skillHash, readSkillFile } from './skill-package.js';
 import { skillRequirements } from './skill-requirements.js';
 import { FeishuChannels, mapRemoteEvent, taskExternal, taskFingerprint } from './feishu-channels.js';
@@ -103,6 +115,8 @@ import {
   workerStartPrompt,
   digestWakePrompt,
   workspaceRulesSection,
+  dispatchedWorkerStartPrompt,
+  WORKER_RUN_GUIDANCE,
 } from './prompts.js';
 import { MemoryStore, type MemoryChange } from './memory.js';
 import { ReminderEngine, type SilencePolicy } from './reminders.js';
@@ -165,6 +179,8 @@ export interface RuntimeOptions {
   reminderTickMs: number;
   noteVerifyTickMs: number;
   reviewReminderTickMs: number;
+  /** How long the Lead has, once its turn has taken an event, to decide what its items are (#349). */
+  evaluationTimeoutMs?: number;
   env?: Record<string, string | undefined>;
   weixinRequest?: WeixinRequestFn;
 }
@@ -194,6 +210,23 @@ export class PaRuntime {
   private builtInRoles: WorkerRoleDefinition[] = [];
   private readonly workerParents = new Set<string>();
   private readonly sessionGates = new Map<string, Promise<unknown>>();
+  /** The isolated message entry (#349), built for the ledger in use; see routingFor(). */
+  private routingInstance: { repos: Repos; entry: RoutingEntry } | null = null;
+  /** The run admission for the ledger in use: how work the entry accepted is started (#350). */
+  private admissionInstance: { repos: Repos; admission: RunAdmission } | null = null;
+  /** Items found to have lost their authorization (#352): said in the log once for each. */
+  private readonly mandateMissing = new Set<string>();
+  /** The two tools the Lead has for new work (#349), over the entry's acceptance interface. */
+  private readonly routingTools = new RoutingTools({
+    entry: () => this.routingFor(), config: () => this.config, roleDefinition: id => this.roles.get(id),
+    verdict: trigger => this.routingVerdict(trigger),
+    checkDelegation: (args, agent, role) => this.prepareDelegation(args, agent, role),
+    delegationAdmitted: (item, worker, noteId, session) => this.afterDelegation(item, worker, noteId, session),
+    now: () => new Date(),
+    // An acceptance stands on its own; the start that follows it is the run admission's (#350).
+    accepted: workItemId => this.acceptedWork(workItemId),
+    skillDispatch: (name, parameters, sessionId) => this.prepareSkillDispatch(name, parameters, sessionId),
+  });
   private readonly inboxLifecycle = new InboxLifecycle({
     repo: () => this.repos?.inbox ?? null,
     available: () => !this.closed && !this.workspaceChanging,
@@ -263,8 +296,11 @@ export class PaRuntime {
   private readonly outboxDelivery = new OutboxDelivery({
     repo: () => this.repos!.outbox,
     routes: () => this.repos!.messageRoutes,
+    receiptDelivered: async (key, messageId) => { await this.repos!.routingReceipts.deliver(key, messageId); },
     sanitizeError: error => this.sanitizeDiagnostic(String((error as Error)?.message ?? error)),
+    asked: row => this.tell('pa24/delivery', { phase: 'asked', row }),
     sent: async (row, messageId) => {
+      this.tell('pa24/delivery', { phase: 'accepted', row, messageId });
       if (row.channel === 'local') return;
       if (row.channel === 'weixin') { if (row.binding_generation) await this.repos!.weixin.sent(row.binding_generation); return; }
       this.lastSentAt = nowIso();
@@ -469,6 +505,9 @@ export class PaRuntime {
     wecom: args => this.wecomChannels.wecomRun(args),
     sanitize: value => this.sanitizeDiagnostic(value),
   });
+  /** What came of platform writes the ledger has no answer for (#352). */
+  readonly operationReceipts = new OperationReceipts({ repos: () => this.repos!, calendar: () => this.sourceCalendarWrites, reader: () => this.sourceCalendarReader,
+    inFlight: id => this.externalOperations.inFlight(id) });
   readonly sourceCalendarWrites = new SourceCalendarWrites({
     config: () => this.config!, registry: this.sourceRegistry, reader: this.sourceCalendarReader, repos: () => this.repos!, external: this.externalOperations,
     lark: args => runLarkCli(this.larkOptions, args),
@@ -818,12 +857,18 @@ export class PaRuntime {
         if (!item || item.child_session_id !== run.session_id) throw new Error('运行与助理交办的真实子会话关联不符。');
         const executing = await this.repos!.workItems.beginExecution(item, run.workspace_path, 'start');
         this.trackWorkItem(executing);
-        await this.startWorker(executing, content, run.snapshot.plan ? 'caller' : 'parent');
+        return this.startWorker(executing, content, run.snapshot.plan ? 'caller' : 'parent');
       },
       template: (def, parameters, run) => this.capturePlanReads(run, () => this.digest.manualTemplate(def, parameters, run?.snapshot.plan)),
       checkTemplate: def => this.digest.checkTemplate(def),
       lease: work => this.executions.run(work), control: work => this.executions.control(work), detached: work => this.executions.detached(work),
       diagnostic: (id, phase, error) => this.runHistory.capture(id, phase, error),
+      // Only work the isolated entry accepted has an owner waiting for a Skill run's result (#350).
+      resultDelivery: async (run, status, text, tx) => {
+        const item = await this.repos!.workItems.get(run.work_item_id);
+        const message = item && dispatchedResult(item, { failed: status !== 'completed', output: text, key: `workitem:${item.id}:result:run:${run.id}` });
+        if (message) for (const row of Array.isArray(message) ? message : [message]) await enqueueOutbox(tx, row);
+      },
     });
     const planContext = () => this.workspace && this.workspaceBinding && this.repos && this.config && this.accessSessionId
       ? { cwd: this.workspace.statePath, binding: this.workspaceBinding, sessionId: this.accessSessionId, timeZone: this.config.timeZone, repos: this.repos,
@@ -923,7 +968,9 @@ export class PaRuntime {
       const copied = typeof input.copyFrom === 'string' && input.copyFrom.startsWith('managed:')
         ? () => this.skillPackages.capture(input.copyFrom, String(input.versionId ?? ''), input.workspaceBinding)
         : input.copyFrom ? () => this.skillManagement.capture(input.copyFrom, input.fingerprint, input.workspaceBinding) : undefined;
-      return this.skillPackages.change(input, copied);
+      const changed = await this.skillPackages.change(input, copied);
+      await this.readBusinessSkills();
+      return changed;
     });
   }
 
@@ -1332,6 +1379,7 @@ export class PaRuntime {
     await this.db?.close().catch(() => { });
     this.db = null;
     this.repos = null;
+    this.businessSkills = null;
     await this.lock?.release().catch(() => { });
     this.lock = null;
   }
@@ -1347,9 +1395,25 @@ export class PaRuntime {
     if (!this.repos) return;
     await this.outboxDelivery.recover();
     await this.repos!.workerRuns.recoverMaterials();
-    await this.workLifecycle.recover();
+    // Before the work is recovered: a start whose answer is found again puts its item back among the running.
+    const admission = this.admissionFor();
+    await admission?.recover();
+    // Before the work is recovered: a write the platform holds whose answer was lost is settled on its own record (#352).
+    await this.operationReceipts.recover();
+    // And a supplement that a run took but ended without reading is still the owner's to have evaluated again (#352).
+    for (const workItemId of await this.repos!.workerRuns.unreadWork()) {
+      const item = await this.repos!.workItems.get(workItemId);
+      // How the work ended is on the record of its own active run: finished, or out of time where only the run says so.
+      if (item) await this.releaseUnread(item, await this.repos!.workerRuns.stoppedByTime(workItemId) ? 'timed_out' : 'ended')
+        .catch(error => console.warn(`[pa24] 未读补充退回重评未完成（${workItemId}）：${(error as Error).message}`));
+    }
+    // Work whose submit was never claimed (#351) was not asked of the host: the recoveries below have nothing
+    // to look at for it. It is started last, once, on the run its acceptance had made.
+    const unsubmitted = await admission?.pendingStarts() ?? [];
+    await this.workLifecycle.recover(new Set(unsubmitted.map(item => item.id)));
     await this.modelBudgets.poll();
-    await this.skillRuns.recover();
+    await this.skillRuns.recover(new Set(unsubmitted.map(item => item.id)));
+    await admission?.startClaimed(unsubmitted);
     await this.reconcileWeixinInputs();
   }
 
@@ -1432,6 +1496,7 @@ export class PaRuntime {
           content: { text: '服务重启前有一条消息正在处理但未完成；如仍需要请重新发送。' }
         });
       });
+      await RoutingEntry.recover(repos);
       connection = await this.prepareTransport(candidate.config, candidate.secrets);
       await this.outboxDelivery.pause();
       await this.workLifecycle.idle();
@@ -1472,6 +1537,7 @@ export class PaRuntime {
     this.accessAccountChanged();
     this.extraToolResolution = next.extraToolResolution ?? null;
     this.roles.replace(candidateRoles);
+    await this.readBusinessSkills();
     this.workLifecycle.reset();
     this.workItemByChild.clear();
     for (const item of active) this.trackWorkItem(item);
@@ -2026,7 +2092,8 @@ export class PaRuntime {
     repo: () => this.repos!.workItems,
     maxWorkers: () => this.config!.maxWorkers,
     available: () => !!this.repos && !!this.config && !this.closed && !this.workspaceChanging,
-    start: item => this.startWorker(item),
+    start: async item => { await this.startWorker(item); },
+    release: (item, end) => this.releaseUnread(item, end),
     resume: async (item, input) => {
       if (!this.config?.enabledWorkers.includes(item.role)) throw new Error('原职责已撤销启用，不能继续执行。');
       const selected = await this.selectedWorkSkill(item);
@@ -2306,6 +2373,9 @@ export class PaRuntime {
     const binding = this.workspaceBinding;
     void this.executions.afterTransition(async () => {
       if (binding === this.workspaceBinding && !this.closed) {
+        const admission = this.admissionFor();
+        await admission?.recover();
+        await admission?.startClaimed(await admission?.pendingStarts() ?? []);
         await this.workLifecycle.retryCompletions();
         await this.workLifecycle.retryStops();
         const session = this.accessSessionId ? this.ctx.sessions.get?.(this.accessSessionId) : undefined;
@@ -2315,6 +2385,10 @@ export class PaRuntime {
         await this.planResults.reconcile();
         await this.taskPlans.reconcile();
         await this.runHistory.pruneDiagnostics();
+        const routing = this.routingFor();
+        if (routing) await routing.sweep();
+        // Work the entry accepted starts when capacity frees, not only when it was accepted.
+        await this.admissionFor()?.pump();
         await this.reconcileWeixinInputs();
       }
     }).catch(() => { /* Shutdown/transition refuses new leases; native evidence remains recoverable. */ }).finally(() => { this.pollingRuns = false; });
@@ -2480,6 +2554,243 @@ export class PaRuntime {
     return { ...meta, result: run.result, message: run.result ? '业务结果已保存；投递状态单独列出，不代表已读。' : '本次还没有可披露的结果正文。' };
   }
 
+  /** Whether this host runs the isolated message entry: owner messages go through the router (spec 2.26,
+   * first phase). Off is the product default; the formal entry is switched per workspace only after joint
+   * acceptance. The mark belongs to the isolated acceptance host, as PA24_TRANSPORT does. */
+  private get routerEntry(): boolean { return (this.env.PA24_ROUTER_ENTRY ?? '').trim() === '1'; }
+
+  /** The isolated message entry for the ledger in use, or null where it is off. It follows the ledger: a
+   * workspace switch brings another one. */
+  private routingFor(): RoutingEntry | null {
+    if (!this.routerEntry || !this.repos || !this.db) return null;
+    if (this.routingInstance?.repos !== this.repos) {
+      const db = this.db, repos = this.repos;
+      this.routingInstance = { repos, entry: new RoutingEntry({
+        db, repos, router: new WorkRouter({ db, repos, verify: trigger => this.routingVerdict(trigger), policyVersion: () => this.skillPermissionHash(),
+          evaluationTimeoutMs: this.options.evaluationTimeoutMs ?? DEFAULT_EVALUATION_TIMEOUT_MS }),
+        leadSessionId: () => this.accessSessionId!, policyVersion: () => this.skillPermissionHash(),
+        submit: (row, note) => this.submitOwnerMessage(row, note), notify: (key, text, trigger) => this.notifyEntry(key, text, trigger),
+      }) };
+    }
+    return this.routingInstance.entry;
+  }
+
+  /** Whether the entry still admits work from one event: the owner it came from is still the bound owner, it
+   * arrived at the entry in use, and the policy it is judged under is the one now in force. */
+  private routingVerdict(trigger: TriggerEventRow): Promise<AdmissionVerdict> {
+    const config = this.config, policyVersion = this.skillPermissionHash();
+    const refused = (reason: string): AdmissionVerdict => ({ admitted: false, reason, policyVersion });
+    if (!config || !this.repos) return Promise.resolve(refused('工作区尚未就绪'));
+    if (trigger.session_id !== this.accessSessionId) return Promise.resolve(refused('发起入口已更换'));
+    const owner = trigger.source_identity.slice(trigger.source_identity.lastIndexOf('/') + 1);
+    if (trigger.source === 'feishu') return Promise.resolve(owner === config.ownerOpenId ? { admitted: true, policyVersion } : refused('来源身份已不是当前绑定的主人'));
+    // WeChat: the binding generation the event arrived under must still be the one in force.
+    const remote = this.weixin.remote(trigger.session_id);
+    if (!remote || remote.workspace_id !== this.backupWorkspaceId || !remote.enabled || remote.state !== 'active' || remote.generation !== trigger.binding_generation) {
+      return Promise.resolve(refused('微信绑定已更换或停止，原事件不再接纳'));
+    }
+    try { return this.weixin.assertActive(trigger.session_id).then(() => ({ admitted: true, policyVersion }), (error: Error) => refused(error.message)); }
+    catch (error) { return Promise.resolve(refused((error as Error).message)); }
+  }
+
+  /** Hands an owner message to the Lead: the durable admission every inbound owner message gets. */
+  private async submitOwnerMessage(row: InboxRow, note?: string): Promise<void> {
+    const event = row.payload as InboundEvent;
+    const content: ContentBlock[] = [{ type: 'text', text: `${String(event.text ?? '').trim()}\n\n[接入信息：当前时间 ${nowIso()}，用户时区 ${this.config!.timeZone}。]` }];
+    // What a run said in handing the message back (#350): after the owner's words, as a block of its own.
+    if (note) content.push({ type: 'text', text: note });
+    await this.submitToSession(this.accessSessionId!, `feishu:${event.eventId}`, content, this.config!.timeZone, row.event_id);
+  }
+
+  /** Tells the owner, where they sent the event from, something the event left for them. */
+  private async notifyEntry(dedupKey: string, text: string, trigger: TriggerEventRow): Promise<void> {
+    const target = String(trigger.reply_target ?? '');
+    if (trigger.source === 'feishu' && target.startsWith('feishu:')) {
+      await this.repos!.outbox.enqueue({ dedupKey, channel: 'feishu', target: target.slice('feishu:'.length), kind: 'text', content: { text } });
+      return;
+    }
+    await this.notifyOwner(dedupKey, text);
+  }
+
+  /** Tells the rest of the host something as the plugin goes (`Pa24Events`), only while the isolated entry is on:
+   * with it off nothing of this branch is in the path. The listeners are called one
+   * by one, as the host tells its own: what a listener returns is not waited for, and one that fails — at once, or
+   * in what it returned — is said in the log, and keeps neither the other listeners from hearing nor the owner's
+   * work from going on. */
+  private tell<K extends keyof Pa24Events>(event: K, ...args: Parameters<Pa24Events[K]>): void {
+    if (!this.routerEntry) return;
+    const said = (error: unknown): void => console.warn(`[pa24] 宿主总线的监听方出错（${event}）：${this.sanitizeDiagnostic(String((error as Error)?.message ?? error))}`);
+    // The listeners are handed over with the arguments; what each is called with is kept apart from that list.
+    let listeners: ((...args: unknown[]) => unknown)[];
+    try { listeners = this.ctx.events.dispatch('emit', [event, ...args]); }
+    catch (error) { said(error); return; }
+    for (const listen of listeners) {
+      try {
+        // Whatever a listener hands back is taken as the host takes its own: maybe a promise, and when that fails
+        // it is said here, not left with no one to catch it.
+        void Promise.resolve(listen(...args)).catch(said);
+      } catch (error) { said(error); }
+    }
+  }
+
+  /** The run admission for the ledger in use, or null before one is bound. It follows the ledger, as the entry does. */
+  private admissionFor(): RunAdmission | null {
+    if (!this.repos || !this.db) return null;
+    if (this.admissionInstance?.repos !== this.repos) {
+      const db = this.db, repos = this.repos;
+      this.admissionInstance = { repos, admission: new RunAdmission({
+        db, repos, maxWorkers: () => this.config?.maxWorkers ?? 2, workspacePath: () => this.workspace!.statePath,
+        launch: intent => this.launchAccepted(intent),
+        read: intent => this.readLaunch(intent),
+        backfilled: (intent, _nativeMessageId, message) => this.launchBackfilled(intent, message),
+        checked: intent => this.launchChecked(intent),
+        unverified: (intent, gaps, reason) => this.launchUnverified(intent, gaps, reason),
+        step: event => this.tell('pa24/start', event),
+      }) };
+    }
+    return this.admissionInstance.admission;
+  }
+
+  /** The host start of a run the entry accepted, called once its submit is claimed on record. What fails
+   * before the host is asked did not start; what the host was asked and did not confirm is not known. */
+  private async launchAccepted(intent: LaunchIntent): Promise<LaunchOutcome> {
+    try {
+      const item = await this.repos!.workItems.get(intent.workItemId);
+      if (!item) return { outcome: 'rejected', reason: '交办不存在，不能启动。' };
+      this.trackWorkItem(item);
+      // A Skill run is started by the Skill run module, which settles the run and the item itself.
+      if (intent.executor === 'skill') {
+        const run = await this.repos!.skillRuns.get(intent.runId);
+        if (!run || run.work_item_id !== item.id) return { outcome: 'rejected', reason: '交办没有待启动的 Skill 运行。' };
+        return this.skillRuns.startAdmitted(run);
+      }
+      const nativeMessageId = await this.startWorker(item);
+      if (typeof nativeMessageId !== 'string') return { outcome: 'unknown', reason: '宿主没有返回首条输入的消息标识。' };
+      return { outcome: 'accepted', nativeMessageId };
+    } catch (error) {
+      return { outcome: (error as { outcome?: string }).outcome === 'unknown' ? 'unknown' : 'rejected', reason: (error as Error).message };
+    }
+  }
+
+  /** What the host's own store kept of the session a start was to make (#351): the session by its id, with the
+   * parent and workspace the run was created for, and the inputs in it that carry the run's own marker. */
+  private async readLaunch(intent: LaunchIntent): Promise<LaunchRead> {
+    const session = await readHostSession(this.ctx, intent.childSessionId);
+    if (!session) return { session: { found: false, matchesRun: false, executionInputs: [] }, messages: {} };
+    const run = intent.executor === 'skill' ? await this.repos!.skillRuns.get(intent.runId) : null;
+    const workerScope = { input: 'start' as const, parentSessionId: intent.parentSessionId };
+    const owns = (message: RunInput): boolean => intent.executor === 'worker'
+      ? isWorkExecutionInput(message, intent.id, workerScope)
+      : !!run && this.skillRuns.ownsRunInput(run, message);
+    const messages: Record<string, unknown> = {};
+    for (const event of session.ownEvents()) {
+      const inputs: RunInput[] = event.type === 'user/message' ? [event.data] : event.type === 'agent/inbox/spliced' ? event.data.inserted ?? [] : [];
+      for (const message of inputs) if (typeof message?.id === 'string' && owns(message)) messages[message.id] = message;
+    }
+    const parent = session.header.parentSession, parentId = typeof parent === 'string' ? parent : parent?.id;
+    return { session: { found: true, executionInputs: Object.keys(messages),
+      matchesRun: session.id === intent.childSessionId && parentId === intent.parentSessionId && session.header.cwd === intent.workspacePath }, messages };
+  }
+
+  /** The ledger now holds the host's acceptance of a first input it had not recorded (#351). What follows the
+   * receipt in the ledger is written with it: the Skill run's own input journal, and the item that waited for
+   * this answer, which goes back to the run it still belongs to. */
+  private async launchBackfilled(intent: LaunchIntent, message: unknown): Promise<void> {
+    const repos = this.repos!;
+    if (intent.executor === 'skill') await this.skillRuns.launchProven(intent.runId, message as RunInput);
+    const item = await repos.workItems.get(intent.workItemId);
+    const onThisRun = !!item && (intent.executor === 'worker' ? item.execution_id === intent.id : item.active_skill_run_id === intent.runId);
+    if (!item || !onThisRun || item.status !== 'needs_reconciliation' || !isWaitingForLaunch(item)) return;
+    const updated = await repos.workItems.update(item.id, { status: 'running', progress: '启动回执已补记；沿原运行核对采用与结果。' });
+    if (updated) this.trackWorkItem(updated);
+  }
+
+  /** A Worker's first input is on record as taken (#351): its completion is looked at again — as a restart
+   * looks at a run whose session is gone, or as a turn's end does at one still live. */
+  private async launchChecked(intent: LaunchIntent): Promise<void> {
+    const item = await this.repos!.workItems.get(intent.workItemId);
+    if (!item || item.status !== 'running' || item.execution_mode !== 'worker') return;
+    await this.workLifecycle.reverify(item.id, !!this.ctx.sessions.get?.(intent.childSessionId));
+  }
+
+  /** Whether the host took a first input cannot be told from what is on record (#351). The item says what is
+   * missing; it is neither started again nor resent, and nothing is written or sent on its behalf. An item that
+   * waits for some other reason keeps what it says, and has what is missing said after it. */
+  private async launchUnverified(intent: LaunchIntent, gaps: string[], reason: string | null): Promise<void> {
+    const item = await this.repos!.workItems.get(intent.workItemId);
+    if (!item || !['running', 'needs_reconciliation'].includes(item.status)) return;
+    const onThisRun = intent.executor === 'worker' ? item.execution_id === intent.id : item.active_skill_run_id === intent.runId;
+    if (!onThisRun) return;
+    const waiting = launchWaitingWords[item.execution_mode === 'skill' ? 'skill' : 'worker'];
+    const missing = gaps.map(gap => LAUNCH_GAPS[gap] ?? gap).join('；'), lack = reason ? `${reason}（${missing}）` : missing;
+    if (item.status === 'needs_reconciliation' && !isWaitingForLaunch(item)) {
+      // Told once, whatever had the item wait first, or though it has said nothing yet: the evidence is shown for
+      // this reason too.
+      const note = `启动核对所缺：${lack}。`;
+      if (item.progress?.includes(note)) return;
+      const noted = await this.repos!.workItems.update(item.id, { progress: `${item.progress ?? ''}${note}` });
+      if (noted) this.trackWorkItem(noted);
+      return;
+    }
+    const progress = `${waiting}：${lack}。没有重新启动，也没有重发；请核对原会话后决定。`;
+    if (item.status === 'needs_reconciliation' && item.progress === progress) return;
+    const updated = await this.repos!.workItems.update(item.id, { status: 'needs_reconciliation', progress });
+    if (updated) this.trackWorkItem(updated);
+  }
+
+  /** What follows an acceptance through the entry's tools: the work starts now if capacity allows. A start
+   * that could not be attempted here is left to the dispatcher's poll; what the host answered is on record. */
+  private async acceptedWork(workItemId: string): Promise<void> {
+    try { await this.admissionFor()?.start(workItemId); }
+    catch (error) { console.warn(`[pa24] 交办启动待核对：${(error as Error).message}`); }
+  }
+
+  /** The managed business Skill a routing decision names (#350): only what the workspace's policy allows the
+   * Lead to hand work to, then checked and pinned as the Skill run module does for any run. */
+  private async prepareSkillDispatch(name: string, parameters: unknown, sessionId: string): Promise<SkillDispatch> {
+    // Said in the order the Lead can act on: whether there is such a Skill, then whether the owner allows it.
+    await businessSkillByName(this.repos!, name);
+    if (!this.config?.enabledWorkers.includes('skill')) throw new Error('业务 Skill（skill）未在配置中启用（enabledWorkers）。');
+    if (!this.config.extraBusinessSkills.includes(name)) throw new Error(`业务 Skill「${name}」未在 extraBusinessSkills 放行：请主人在工作区配置放行后再分派。`);
+    return this.skillRuns.prepareDispatch({ name, parameters }, sessionId);
+  }
+
+  /** The tools the isolated message entry adds to a role's list: none while the entry is off. */
+  routerEntryTools(role: string | null): string[] { return this.routerEntry && role === 'feishu-access' ? ['pa24_route'] : []; }
+
+  /** The Lead's instructions for the isolated entry, closed by what may be dispatched to as the configuration
+   * stands at this request; empty where the entry is off, and an empty section is dropped at render. */
+  routerEntrySection(): string {
+    if (!this.routerEntry || !this.config) return '';
+    const listed = dispatchableExecutors({ enabledWorkers: this.config.enabledWorkers, allowedSkills: this.config.extraBusinessSkills,
+      roles: this.roles.list(), skills: this.businessSkills ?? [] });
+    return ROUTER_ENTRY_SECTION.text + listed;
+  }
+
+  /** The managed business Skills the catalog holds, as the last read saw them: read when the workspace is bound
+   * and after every Skill change. Which of them the Lead may dispatch to is read from the configuration at
+   * each request, so a change of configuration needs no read. */
+  private businessSkills: DispatchableSkill[] | null = null;
+
+  private async readBusinessSkills(): Promise<void> {
+    const repos = this.repos;
+    if (!repos) { this.businessSkills = null; return; }
+    const skills: DispatchableSkill[] = [];
+    for (const entry of await repos.skills.list()) {
+      const active = entry.status === 'enabled' ? entry.active_version : null;
+      if (!active) continue;
+      // A version that does not read, or whose contract is not one, is no Skill to dispatch to; the run module
+      // says why when such a Skill is named.
+      const definition = (await repos.skills.version(active).catch(() => null))?.definition;
+      let contract: ReturnType<typeof skillContract> = null;
+      try { contract = definition ? skillContract(definition) : null; } catch { /* unreadable: not offered */ }
+      if (!definition || !contract || contract.mode !== 'business' || definition.metadata?.track === 'template') continue;
+      skills.push({ name: entry.name, displayName: entry.display_name, description: definition.description ?? '',
+        parameters: Object.entries(contract.parameters).map(([field, declared]) => `${field}（${declared.type}${declared.required ? '，必填' : ''}）`) });
+    }
+    if (this.repos === repos) this.businessSkills = skills;
+  }
+
   private async processInbox(row: InboxRow): Promise<void> {
     return this.executions.run(async () => {
       if (!this.config || !this.repos) return;
@@ -2532,6 +2843,9 @@ export class PaRuntime {
       // (work item / note / object); it never falls back to a fresh delegation.
       if (event.parentMessageId) {
         const route = await this.repos.messageRoutes.lookup(event.parentMessageId);
+        // With the isolated entry on, a reply that names work the entry routed goes to that work as a
+        // supplement (#350): no new evaluation, and the Lead is not asked. What names nothing routed goes on as before.
+        if (this.routingFor() && await this.attachReply(row, event, input)) return;
         if (!route) {
           await this.notifyOwner(
             `route-unknown:${event.eventId}`,
@@ -2565,6 +2879,19 @@ export class PaRuntime {
       }
       // Regular delegation: durable admission into the fixed access session.
       await this.establishSessions();
+      const routing = this.routingFor();
+      if (routing) {
+        // The isolated entry: one event, evaluated in its turn; the message waits here while another
+        // evaluation of the conversation is in progress.
+        const config = this.config, owner = config.ownerOpenId || event.senderOpenId;
+        const app = event.appId || this.secretEnv()[config.appIdEnv] || '';
+        await this.gate(this.accessSessionId!, () => routing.receive({
+          row,
+          source: { kind: 'feishu', app, tenant: event.tenantKey ?? '', owner, originEventId: event.eventId },
+          text: input, replyTarget: `feishu:${owner}`, originMessageId: event.messageId,
+        }));
+        return;
+      }
       const requestId = `feishu:${event.eventId}`;
       const content: ContentBlock[] = [
         {
@@ -2576,6 +2903,185 @@ export class PaRuntime {
         this.submitToSession(this.accessSessionId!, requestId, content, this.config!.timeZone, row.event_id),
       );
     });
+  }
+
+  /** A reply to one of our messages, with the isolated entry on (#350): the work it names takes it as a
+   * supplement — no new evaluation, work item or mandate. A reply that may belong to more than one item is
+   * asked about once; the owner's answer, read back by the question's own message id, takes the original
+   * words to the item they name. False when it names nothing the entry routed: it is read as a new message. */
+  private async attachReply(row: InboxRow, event: InboundEvent, input: string): Promise<boolean> {
+    const routing = this.routingFor(), parentMessageId = event.parentMessageId;
+    if (!routing || !parentMessageId) return false;
+    const located = await routing.attach.locate(parentMessageId);
+    if (located.kind === 'none' || !located.candidates.length) return false;
+    const candidates = located.candidates;
+    const config = this.config!, owner = config.ownerOpenId || event.senderOpenId, app = event.appId || this.secretEnv()[config.appIdEnv] || '';
+    // Registered like every owner message the entry settles, under the platform's id of this one: a question
+    // about it is answered by quoting it. A reply that goes another path is not the entry's event.
+    const { trigger } = await routing.router.receive({
+      source: { kind: 'feishu', app, tenant: event.tenantKey ?? '', owner, originEventId: event.eventId },
+      sessionId: this.accessSessionId!, text: input, replyTarget: `feishu:${owner}`, originMessageId: event.messageId,
+    });
+    // A message the work it was given to handed back is the entry's to evaluate again: never that work's again,
+    // and not a question to the owner either — which piece of work it belongs to has been settled.
+    if ((await routing.handback.ofTrigger(trigger.id)).length) {
+      // Where the message stands is settled: with the Lead, waiting for its turn, or waiting for the entry to
+      // take it up again.
+      const withLead = !!(await this.repos!.routingEvals.activeForTrigger(trigger.id));
+      await this.repos!.inbox.mark(row.event_id, withLead
+        ? { status: 'admitted', requestId: `feishu:${row.event_id}`, targetSession: this.accessSessionId! }
+        : { status: 'delivered', requestId: `handback:${row.event_id}`, error: '已由承办的交办交回，不再并回原交办。' });
+      return true;
+    }
+    // Handed to some piece of work already: the same message processed again has nothing more to hand over,
+    // and is not a question to the owner again.
+    if (await routing.attach.settled(trigger)) {
+      await this.repos!.inbox.mark(row.event_id, { status: 'delivered', requestId: `attach:${row.event_id}` });
+      return true;
+    }
+    if (located.kind === 'answer') {
+      const chosen = pickItem(candidates, input);
+      if (chosen) {
+        await this.supplement(chosen, { supplement: located.supplement, answers: [...located.earlier, trigger], reason: 'owner_answer', inboxEventId: row.event_id });
+        return true;
+      }
+    } else if (candidates.length === 1) {
+      await this.supplement(candidates[0]!, { supplement: trigger, answers: [], reason: located.reason, inboxEventId: row.event_id });
+      return true;
+    }
+    // Not settled: the owner is asked. The same message again is the same question.
+    const question = await routing.attach.offer(trigger, candidates, { again: located.kind === 'answer' });
+    await this.notifyEntry(question.key, question.text, trigger);
+    await this.repos!.inbox.mark(row.event_id, { status: 'delivered', requestId: question.key });
+    return true;
+  }
+
+  /** The reply goes to one piece of work as its executor's input (#350). What cannot take it is refused
+   * before anything is decided; what can takes it through the admission every input to a Worker session gets.
+   * The owner's words are handed over as they wrote them, with how the reply came to name this item. */
+  private async supplement(candidate: AttachCandidate, input: { supplement: TriggerEventRow; answers: TriggerEventRow[]; reason: AttachReason; inboxEventId: string }): Promise<void> {
+    const repos = this.repos!, attach = this.routingFor()!.attach, item = candidate.item, messages = [input.supplement, ...input.answers];
+    const refuse = async (key: string, text: string, reason: string): Promise<void> => {
+      await this.notifyEntry(key, text, input.supplement);
+      await repos.inbox.mark(input.inboxEventId, { status: 'rejected', error: reason });
+    };
+    // Handed over before — the same message processed again, or another answer to the same question.
+    if (await attach.settled(input.supplement)) {
+      await repos.inbox.mark(input.inboxEventId, { status: 'delivered', requestId: `attach:${input.supplement.origin_event_id}` });
+      return;
+    }
+    if (item.status === 'stopped') {
+      return refuse(`route-stopped:${input.inboxEventId}`, `「${item.title}」已按你的要求停止，不再接收补充；如仍需要，请重新交办。`, '事项已停止，不因引用复活');
+    }
+    if (item.mandate_state !== 'active') {
+      return refuse(`route-revoked:${input.inboxEventId}`, `「${item.title}」的授权已失效，没有接续：请重新交办。`, '授权已失效，不接续');
+    }
+    // Skill work is continued from its run's own page (see changeWork): never as a Worker.
+    if (item.execution_mode === 'skill') {
+      return refuse(`route-skill:${input.inboxEventId}`, `「${item.title}」由业务 Skill 执行：补充或接续请在电脑端的运行详情里办理。`, 'Skill 交办的补充与接续在运行详情办理');
+    }
+    if (item.status === 'accepted' || item.status === 'queued') {
+      return refuse(`route-queued:${input.inboxEventId}`, `「${item.title}」还在排队、尚未开始，这次补充没有交给它；它开始后请再发一次。`, '事项尚在排队，未接收补充');
+    }
+    // Finished work is continued on its mandate: the mandate is re-verified first, and work whose mandate no
+    // longer holds is not revived.
+    const finished = !UNSETTLED_WORK_STATUSES.some(status => status === item.status);
+    const refused = finished ? await this.continuationRefused(item) : null;
+    if (refused) return refuse(`route-rejected:${input.inboxEventId}`, `「${item.title}」没有接续：${refused}；请重新交办。`, refused);
+
+    const choosing = input.answers.map(message => message.text ?? '').join('\n');
+    const named = input.answers.length ? `主人回复澄清消息，选定事项「${item.title}」` : `引用原事项「${item.title}」`;
+    const text = `[本人补充] ${input.supplement.text ?? ''}${input.answers.length ? `\n[主人在选择时写道] ${choosing}` : ''}\n\n[路由依据：${named}]`;
+    const decision = await attach.attach({ trigger: input.supplement, candidate, reason: input.reason, policyVersion: this.skillPermissionHash(),
+      note: input.reason === 'owner_answer' ? named : { quoted_result: '引用原事项的结果', quoted_receipt: '引用接纳回执，回执只列了这一项', quoted_message: '引用原消息，原消息只建了这一项' }[input.reason],
+      answeredBy: input.answers });
+    let outcome = 'accepted';
+    try {
+      await this.inboxLifecycle.admit(item.child_session_id ?? item.id, input.inboxEventId, `followup:${input.inboxEventId}`, async () => {
+        const ownerInput: WorkOwnerInput = { kind: 'feishu', sourceId: input.supplement.origin_event_id, authority: this.planConversationAuthority(),
+          messages: [{ id: input.supplement.origin_event_id, text: input.supplement.text ?? '' }] };
+        try { return (await this.workLifecycle.resume(item.id, text, !finished, ownerInput)).acceptedMessageId; }
+        catch (error) { outcome = (error as { outcome?: string }).outcome ?? 'rejected'; throw error; }
+      });
+    } catch (error) {
+      if ((error as { outcome?: string }).outcome !== 'rejected') throw error;
+      let message = (error as Error).message;
+      try { await this.notifyEntry(`route-rejected:${input.inboxEventId}`, `${finished ? `「${item.title}」没有接续` : `「${item.title}」未接纳这次补充`}：${message}`, input.supplement); }
+      catch (notificationError) { message += `；拒绝提示未能入队：${(notificationError as Error).message}`; }
+      try { await repos.inbox.mark(input.inboxEventId, { status: 'rejected', error: message }); }
+      catch (recordError) {
+        throw Object.assign(new Error(`${message}；拒绝状态写入失败：${(recordError as Error).message}`), { outcome: 'rejected' });
+      }
+      return;
+    }
+    // Not known to have been taken: the admission says so on the inbox row; whether it reached the work is not claimed.
+    if (outcome === 'accepted') await attach.reached({ decisionId: decision.id, candidate, messages });
+  }
+
+  /** Why finished work may not be continued on its mandate (spec 2.26: re-verify before work is revived). The
+   * mandate itself never changes; what can have changed since is whether the owner still lets this role work,
+   * and what a session of the role now carries. Null when it may be continued. */
+  private async continuationRefused(item: WorkItemRow): Promise<string | null> {
+    const mandate = (await this.repos!.workMandates.forWork(item.id))?.snapshot;
+    if (!mandate) return '这项交办没有授权记录';
+    const execution = mandate.execution;
+    if (execution.kind !== 'role' || execution.role !== item.role) return '原授权记录与这项交办的执行方不符';
+    if (!this.config?.enabledWorkers.includes(item.role)) return `执行角色 ${item.role} 已停用（enabledWorkers）`;
+    const roleDef = this.roles.get(item.role);
+    if (!roleDef) return `执行角色 ${item.role} 已注销`;
+    if (!roleDef.available) return `执行角色「${roleDef.name}」的业务能力尚未交付`;
+    const grant = roleGrant(roleDef), name = (capability: typeof grant.capabilities[number]) => `${capability.kind}:${capability.name}:${capability.effect}`;
+    if (!sameNames(execution.tools, grant.tools)) return '这个职责可用的工具已变化';
+    // What the item was granted is the role's actions as they stood, narrowed to the item (#350). It must still be
+    // the role's to grant: an action of the role that is gone takes the item's with it. An action the role gained
+    // since is not the item's, and changes nothing the item has.
+    const current = grant.capabilities.map(name);
+    if (mandate.capabilities.some(capability => !current.includes(name(capability)))) return '这个职责获准的业务动作已变化';
+    return null;
+  }
+
+  /** What still holds for work the entry did not accept (#352), read from the ledger: the sources its old writes
+   * went to are as they were registered, results still go to the identity they went to, and a Skill it runs
+   * under is still allowed. */
+  private async legacyEvidence(item: WorkItemRow): Promise<LegacyEvidence> {
+    return legacyContinuationEvidence(item, {
+      writes: await this.repos!.operations.forWork(item.id),
+      sourceBound: async target => {
+        const source = effectiveSources(this.config!).entries.find(row => row.id === target.sourceId);
+        const registration = source ? await this.repos!.sources.get(source.id) : null;
+        return !!source && source.enabled && sourceScopeFingerprint(source) === target.scopeHash && !!registration && !registration.removed
+          && registration.revision === target.registrationRevision && registration.identity_key === target.identityKey && source.resourceId === target.resource.id;
+      },
+      deliveryBound: async work => {
+        if (work.delivery === 'weixin') {
+          const binding = this.weixin.remote(work.parent_session_id), target = work.delivery_target as WeixinIdentity | null;
+          return !!binding && !!target && sameWeixinIdentity(target, weixinIdentity(binding));
+        }
+        return !!this.config?.ownerOpenId && /^(feishu|owner)/.test(work.delivery);
+      },
+      skillUsable: async work => (this.config?.extraBusinessSkills ?? []).includes(String(work.skill)),
+    });
+  }
+
+  /** A run of work the entry accepted ended on its own with supplements it never read (#352). The owner's words
+   * reached nobody and were answered by nobody, and nothing handed them back: they go back to the entry, as a
+   * handback the run itself did not make, saying so — and saying whether the work finished or ran out of time.
+   * What the owner stopped stays where it is: stopped work is released only when it was stopped by time, and
+   * `timed_out` is taken as such only for work that is stopped. */
+  private async releaseUnread(item: WorkItemRow, end: WorkEnd): Promise<void> {
+    const routing = this.routingFor();
+    if (!routing || !item.decision_id || !((end === 'timed_out' && item.status === 'stopped') || ['completed', 'failed'].includes(item.status))) return;
+    for (const input of await this.repos!.workerRuns.unreadSupplements(item.id)) {
+      const eventId = input.scope.ownerInput?.messages[0]?.id ?? '';
+      const trigger = eventId ? await this.repos!.triggerEvents.byOrigin('feishu', eventId) : null;
+      if (!trigger) continue;
+      const { repeated } = await routing.handback.record({ trigger, workItem: item, code: 'ended_unread', policyVersion: this.skillPermissionHash(),
+        reason: `「${item.title}」已${end === 'timed_out' ? '超时结束' : item.status === 'completed' ? '办完' : '结束（未完成）'}，这条补充没有被读到，也没有答复过。` });
+      if (repeated) continue;
+      // The run is over: the message is not its session's to consume any more. The entry takes it up now, or from the waiting list when it can.
+      await this.repos!.inbox.mark(trigger.origin_event_id, { status: 'delivered', requestId: `handback:${trigger.origin_event_id}` });
+      await routing.returned(trigger);
+    }
   }
 
   /** Pin a follow-up to its original work item: resume the same native child. */
@@ -2596,6 +3102,18 @@ export class PaRuntime {
       await this.notifyOwner(`route-stopped:${inboxEventId}`, `「${item.title}」已按你的要求停止；如需继续请明确说明“继续 ${item.title}”。`);
       await this.repos!.inbox.mark(inboxEventId, { status: 'rejected', error: '事项已停止，不因引用复活' });
       return;
+    }
+    // Work the entry did not accept keeps the rule it always had. With the entry on it goes on only on evidence
+    // that still holds (#352): what is missing is said to the owner, nothing is made up for it, and no run starts.
+    if (!item.decision_id && (UNSETTLED_WORK_STATUSES as readonly string[]).includes(item.status) && this.routingFor()) {
+      const evidence = await this.legacyEvidence(item);
+      if (!evidence.complete) {
+        const gaps = evidence.gaps.map(gap => gap.detail).join('；');
+        await this.notifyOwner(`route-legacy:${inboxEventId}`,
+          `「${item.title}」是不经分派接纳的旧交办。续办前核对的证据不全，没有接续；它的历史仍可查。缺口：${gaps}。如仍需要，请直接说明要办的事，由入口重新分派。`);
+        await this.repos!.inbox.mark(inboxEventId, { status: 'rejected', error: `旧交办证据不全，未接续：${gaps}` });
+        return;
+      }
     }
     try {
       await this.inboxLifecycle.admit(item.child_session_id, inboxEventId, `followup:${inboxEventId}`, async () => {
@@ -2647,6 +3165,16 @@ export class PaRuntime {
         await this.repos.notes.recordReadEvidence({ sessionId: session.id, callId: String(callId), toolName: String(call.data.name), configuration: this.minutesConfiguration(), state: readable ? 'succeeded' : 'failed' });
       }).catch(error => { if (!this.closed) console.warn(`[pa24] 听记读取证据保存失败：${(error as Error).message}`); });
     }
+    if (!this.closed && event.type === 'user/message' && session.id === this.accessSessionId && this.routingFor()) {
+      const rpcId = event.data.source?.rpcId, binding = this.workspaceBinding;
+      if (typeof rpcId === 'string' && rpcId.startsWith('feishu:')) {
+        const inboxEventId = rpcId.slice('feishu:'.length);
+        void this.executions.afterTransition(async () => {
+          if (binding !== this.workspaceBinding) return;
+          await this.routingFor()?.delivered(inboxEventId);
+        }).catch(error => { if (!this.closed) console.warn(`[pa24] 评估送达时间待核对：${(error as Error).message}`); });
+      }
+    }
     if (this.closed || event.type !== 'turn/end') return;
     const binding = this.workspaceBinding;
     void this.executions.afterTransition(async () => {
@@ -2674,13 +3202,29 @@ export class PaRuntime {
       const reply = failure
         ? `本轮未完成：${failure.code === 'MISSING_CREDENTIAL' ? 'dsh 尚未配置模型，请先在模型设置中配置。' : failure.message ?? '模型执行失败'}`
         : output || '（本轮没有产生回复）';
-      await this.inboxLifecycle.complete(session.id, consumed.requestIds, async inboxId => {
-        const row = await this.repos!.inbox.get(inboxId);
-        await this.repos!.outbox.enqueue({
-          dedupKey: `reply:${inboxId}:${turn}`, channel: 'feishu',
-          target: row!.payload.senderOpenId, kind: 'text', content: { text: reply }
-        });
-      }, failure ? String(failure.message ?? '模型执行失败') : undefined);
+      // The isolated entry ends the evaluations this turn consumed and hands the next waiting event to the
+      // Lead. Where the turn accepted work, the owner gets its acceptance receipt instead of its output.
+      const routing = this.routingFor();
+      const inboxIds = [...consumed.requestIds].filter(id => id.startsWith('feishu:')).map(id => id.slice('feishu:'.length));
+      const settle = async (replies: Record<string, string | null>, answer: (inboxId: string) => string) => {
+        await this.inboxLifecycle.complete(session.id, consumed.requestIds, async inboxId => {
+          // No entry, or nothing said to this message: the turn's own reply. Null: a late turn's output, which is not sent.
+          const text = replies[inboxId] === undefined ? answer(inboxId) : replies[inboxId];
+          if (text == null) return;
+          const row = await this.repos!.inbox.get(inboxId);
+          await this.repos!.outbox.enqueue({
+            dedupKey: `reply:${inboxId}:${turn}`, channel: 'feishu',
+            target: row!.payload.senderOpenId, kind: 'text', content: { text }
+          });
+        }, failure ? String(failure.message ?? '模型执行失败') : undefined);
+      };
+      if (!routing) { await settle({}, () => reply); return; }
+      // With the entry, the owner's answer to a message is what the turn said to it. The turn's last words are
+      // not that: a run that handed a message back ends right after, and the host appends its settlement notice
+      // to the Lead's turn once the Lead has answered, for the model to answer as well.
+      const answers = failure ? null : turnAnswers(session, turn, reply);
+      const answer = (inboxId: string) => answers?.get(`feishu:${inboxId}`) ?? reply;
+      await this.gate(session.id, () => routing.turnEnd(turn, inboxIds, reply, { failed: !!failure, settle: replies => settle(replies, answer), answer }));
       return;
     }
 
@@ -2722,56 +3266,79 @@ export class PaRuntime {
     return { ...input, authority: this.planConversationAuthority() };
   }
 
-  async delegate(args: { worker: string; title: string; instruction: string; noteId?: string; skill?: string; completionCriteria?: string; acceptanceRequired?: boolean; parentWorkId?: string }, agent: DshAgent, panelInput?: WorkOwnerInput): Promise<unknown> {
+  /** What a delegation checks before any work item exists, in the order the compatibility tool always ran
+   * these checks. The direct path and the isolated entry's routed path (#349) both start here. */
+  private async prepareDelegation(args: DelegationArgs, agent: DshAgent, role: RuntimeRole, panelInput?: WorkOwnerInput): Promise<{
+    config: PaConfig; workspace: PaRuntime['workspace']; roleDef: WorkerRoleDefinition; skillDefinition: ResolvedTaskSkill | null;
+    title: string; instruction: string; ownerInput: WorkOwnerInput | null; note: NoteRow | null;
+  }> {
+    const config = this.config!;
+    const workspace = this.workspace;
+    const roleDef = this.roles.get(String(args.worker));
+    if (!roleDef) {
+      throw new Error(`未注册的 Worker 类型：${args.worker}。已注册：${this.roles.list().map(r => r.id).join(', ')}。`);
+    }
+    if (!roleDef.available) throw new Error(`「${roleDef.name}」已注册但业务能力尚未交付（${roleDef.brief}）`);
+    if (!config.enabledWorkers.includes(String(args.worker))) throw new Error('此 Worker 未在配置中启用（enabledWorkers）。');
+    let skillDefinition: ResolvedTaskSkill | null = null;
+    if (String(args.worker) === 'skill') {
+      // F44：通用 skill 执行 Worker 的双门——enabledWorkers 启用角色（上方既有
+      // 校验）＋ per-skill 放行面；未放行在建事项前拒绝，不留半途事项。
+      const skillName = String((args as { skill?: unknown }).skill ?? '');
+      if (!skillName) throw new Error('委派任务 skill 需要携带 skill 名（worker=skill, skill=<name>）。');
+      if (!config.extraBusinessSkills.includes(skillName)) throw new Error(`任务 skill ${skillName} 未在 extraBusinessSkills 放行面内；请先在工作区配置放行。`);
+      skillDefinition = await this.skillCatalog.resolveForAgentRun(skillName, ['pa24_work', 'pa24_memory']);
+    }
+    if (args.parentWorkId && !await this.repos!.workItems.get(args.parentWorkId)) throw new Error('关联的原交办不存在。');
+    const title = text(args.title, 200);
+    const instruction = text(args.instruction);
+    const ownerInput = role === 'weixin-access' || ['calendar', 'reminders'].includes(args.worker)
+      ? panelInput ? { ...panelInput, authority: this.planConversationAuthority() } : await this.captureOwnerInput(agent) : null;
+    let note: NoteRow | null = null;
+    if (String(args.worker) === 'handwriting') {
+      if (!args.noteId || !String(args.noteId).trim()) throw new Error('手写整理需要携带 noteId（先由飞书拍照收集原稿，编号形如 N-1）。');
+      note = await this.repos!.notes.getNote(String(args.noteId).trim());
+      if (!note) throw new Error(`笔记 ${args.noteId} 不存在；请先用飞书拍照发送手写页。`);
+      if (note.work_item_id) {
+        const existing = await this.repos!.workItems.get(note.work_item_id);
+        if (existing && UNSETTLED_WORK_STATUSES.some(status => status === existing.status)) {
+          throw new Error(`这页笔记已有进行中的事项（${note.work_item_id}）；请查看或继续原事项，不要重复委派。`);
+        }
+      }
+      const saved = (await this.repos!.notes.pagesOf(note.id)).filter(p => p.status === 'saved');
+      if (saved.length === 0) throw new Error(`笔记 ${note.id} 没有已保存的原稿页；请重新拍照收集。`);
+      if (saved.length > RECOGNITION_PAGE_LIMIT) {
+        throw new Error(`笔记 ${note.id} 有 ${saved.length} 页，超过单次识别预算（${RECOGNITION_PAGE_LIMIT} 页）；请把批次拆成多份笔记分别整理（已完成页与原稿都会保留）。`);
+      }
+      // Recognition needs a real vision route; the host default model cannot be
+      // assumed to accept images (capability gap must fail loudly, P29).
+      if (!config.workerModels.handwriting) throw new Error('手写识别需要单独配置视觉模型路由（AGENTS.md workerModels.handwriting：provider/model）；主助理模型与识别模型分开配置。');
+      this.assertFeishuLive('手写整理');
+    }
+    if (role === 'weixin-access' && !ownerInput) throw new Error('缺少当前微信主人实际消费的原文，不能委派。');
+    return { config, workspace, roleDef, skillDefinition, title, instruction, ownerInput, note };
+  }
+
+  /** What follows a work item's creation for a delegation: the two roles that keep a plan source, and the
+   * note a handwriting item was asked about. */
+  private async afterDelegation(item: WorkItemRow, worker: string, noteId: string | null, session: DshSession): Promise<void> {
+    if (worker === 'digest') await this.digest.admit(item, session);
+    if (worker === 'calendar') await this.digest.admit(item, session, true);
+    if (noteId) await this.repos!.notes.updateNote(noteId, { work_item_id: item.id });
+  }
+
+  async delegate(args: DelegationArgs, agent: DshAgent, panelInput?: WorkOwnerInput): Promise<unknown> {
     return this.executions.run(async () => {
       await this.assertCall(agent);
       const role = this.roleFor(agent);
       if (!['feishu-access', 'weixin-access', 'local-robot'].includes(role ?? '')) throw new Error('只有24私助会话可以委派 Worker。');
       if (role === 'weixin-access' && ['handwriting', 'digest', 'minutes'].includes(args.worker)) throw new Error('微信首版仅支持文字业务交办，媒体和资料审核请到原入口办理。');
-      const config = this.config!;
-      const workspace = this.workspace;
-      const roleDef = this.roles.get(String(args.worker));
-      if (!roleDef) {
-        throw new Error(`未注册的 Worker 类型：${args.worker}。已注册：${this.roles.list().map(r => r.id).join(', ')}。`);
-      }
-      if (!roleDef.available) throw new Error(`「${roleDef.name}」已注册但业务能力尚未交付（${roleDef.brief}）`);
-      if (!config.enabledWorkers.includes(String(args.worker))) throw new Error('此 Worker 未在配置中启用（enabledWorkers）。');
-      let skillDefinition: ResolvedTaskSkill | null = null;
-      if (String(args.worker) === 'skill') {
-        // F44：通用 skill 执行 Worker 的双门——enabledWorkers 启用角色（上方既有
-        // 校验）＋ per-skill 放行面；未放行在建事项前拒绝，不留半途事项。
-        const skillName = String((args as { skill?: unknown }).skill ?? '');
-        if (!skillName) throw new Error('委派任务 skill 需要携带 skill 名（worker=skill, skill=<name>）。');
-        if (!config.extraBusinessSkills.includes(skillName)) throw new Error(`任务 skill ${skillName} 未在 extraBusinessSkills 放行面内；请先在工作区配置放行。`);
-        skillDefinition = await this.skillCatalog.resolveForAgentRun(skillName, ['pa24_work', 'pa24_memory']);
-      }
-      if (args.parentWorkId && !await this.repos!.workItems.get(args.parentWorkId)) throw new Error('关联的原交办不存在。');
-      const title = text(args.title, 200);
-      const instruction = text(args.instruction);
-      const ownerInput = role === 'weixin-access' || ['calendar', 'reminders'].includes(args.worker)
-        ? panelInput ? { ...panelInput, authority: this.planConversationAuthority() } : await this.captureOwnerInput(agent) : null;
-      let note: NoteRow | null = null;
-      if (String(args.worker) === 'handwriting') {
-        if (!args.noteId || !String(args.noteId).trim()) throw new Error('手写整理需要携带 noteId（先由飞书拍照收集原稿，编号形如 N-1）。');
-        note = await this.repos!.notes.getNote(String(args.noteId).trim());
-        if (!note) throw new Error(`笔记 ${args.noteId} 不存在；请先用飞书拍照发送手写页。`);
-        if (note.work_item_id) {
-          const existing = await this.repos!.workItems.get(note.work_item_id);
-          if (existing && UNSETTLED_WORK_STATUSES.some(status => status === existing.status)) {
-            throw new Error(`这页笔记已有进行中的事项（${note.work_item_id}）；请查看或继续原事项，不要重复委派。`);
-          }
-        }
-        const saved = (await this.repos!.notes.pagesOf(note.id)).filter(p => p.status === 'saved');
-        if (saved.length === 0) throw new Error(`笔记 ${note.id} 没有已保存的原稿页；请重新拍照收集。`);
-        if (saved.length > RECOGNITION_PAGE_LIMIT) {
-          throw new Error(`笔记 ${note.id} 有 ${saved.length} 页，超过单次识别预算（${RECOGNITION_PAGE_LIMIT} 页）；请把批次拆成多份笔记分别整理（已完成页与原稿都会保留）。`);
-        }
-        // Recognition needs a real vision route; the host default model cannot be
-        // assumed to accept images (capability gap must fail loudly, P29).
-        if (!config.workerModels.handwriting) throw new Error('手写识别需要单独配置视觉模型路由（AGENTS.md workerModels.handwriting：provider/model）；主助理模型与识别模型分开配置。');
-        this.assertFeishuLive('手写整理');
-      }
-      if (role === 'weixin-access' && !ownerInput) throw new Error('缺少当前微信主人实际消费的原文，不能委派。');
+      // The isolated message entry (#349): in a turn that consumed a routed owner message the delegation is
+      // the acceptance of one of that message's items, through the same interface pa24_route uses.
+      const routed = !panelInput && role === 'feishu-access' && this.routingFor() ? await this.routingTools.routedTurn(agent) : null;
+      if (routed) return this.routingTools.delegateCompat(args, agent, role, routed);
+      const prepared = await this.prepareDelegation(args, agent, role, panelInput);
+      const { config, workspace, roleDef, skillDefinition, title, instruction, ownerInput, note } = prepared;
       const origin = role === 'weixin-access' ? 'weixin' as const : agent.id === this.accessSessionId ? 'feishu' as const : 'local' as const;
       const id = `pa24-work-${args.worker}-${randomUUID()}`;
       const fresh = await this.workLifecycle.admit(async () => {
@@ -2801,9 +3368,7 @@ export class PaRuntime {
           status: 'accepted',
         });
         try {
-          if (String(args.worker) === 'digest') await this.digest.admit(item, agent.session);
-          if (String(args.worker) === 'calendar') await this.digest.admit(item, agent.session, true);
-          if (note) await this.repos!.notes.updateNote(note.id, { work_item_id: id });
+          await this.afterDelegation(item, String(args.worker), note?.id ?? null, agent.session);
           return (await this.repos!.workItems.update(id, { status: 'queued', progress: '排队等待 Worker' }))!;
         } catch (error) {
           await this.repos!.workItems.update(item.id, { status: 'failed', progress: `事项准入未完成：${(error as Error).message}` });
@@ -2811,6 +3376,19 @@ export class PaRuntime {
         }
       });
       return { workId: id, worker: args.worker, status: fresh?.status, message: '事项已接纳；接纳不代表完成。' };
+    });
+  }
+
+  /** `pa24_route` (#349): decides the items of the owner message the calling turn consumed, one by one, and
+   * puts the owner's withdrawal of an authorization on record (#352). */
+  async route(args: { items?: RouteItemInput[]; decisions?: RouteDecisionInput[]; revokes?: RouteRevokeInput[] }, agent: DshAgent): Promise<unknown> {
+    return this.executions.run(async () => {
+      await this.assertCall(agent);
+      if (!this.routingFor()) throw new Error('本宿主未启用隔离消息入口，pa24_route 不可用；交办请用 pa24_delegate。');
+      if (this.roleFor(agent) !== 'feishu-access') throw new Error('pa24_route 只在隔离消息入口的会话里可用。');
+      const turn = await this.routingTools.routedTurn(agent);
+      if (!turn) throw new Error('这一回合没有取用经隔离入口送来的主人消息，pa24_route 无从分派。');
+      return this.routingTools.route(args, turn);
     });
   }
 
@@ -2830,7 +3408,8 @@ export class PaRuntime {
     return definition;
   }
 
-  private async startWorker(item: WorkItemRow, runPrompt?: ContentBlock[], delivery: 'parent' | 'caller' = 'parent'): Promise<void> {
+  /** Starts a Worker's native child session and answers with the message id of its first input, when the host gave one. */
+  private async startWorker(item: WorkItemRow, runPrompt?: ContentBlock[], delivery: 'parent' | 'caller' = 'parent'): Promise<string | void> {
     if (!this.repos || !this.config) throw new Error('工作区尚未就绪。');
     const selected = await this.selectedWorkSkill(item);
     const parent = await this.ctx.sessionController.resolveAgent(item.parent_session_id);
@@ -2856,19 +3435,18 @@ export class PaRuntime {
     // Legacy in-flight items (delegated before the structured template)
     // carry the old composite instruction with its own time/brief lines;
     // they render one redundant pair of those lines until drained.
-    let prompt: ContentBlock[] = [
-      {
-        type: 'text',
-        text: workerStartPrompt({
-          title: item.title,
-          instruction: selected ? `${item.instruction}\n\n任务 skill ${selected.name}：\n${selected.content}` : item.instruction,
-          nowIso: nowIso(),
-          timeZone: this.config.timeZone,
-          brief: roleDef.brief,
-          doneCriteria: item.completion_criteria ?? WORKER_PROMPTS[item.role]?.doneCriteria,
-        }),
-      },
-    ];
+    const instruction = selected ? `${item.instruction}\n\n任务 skill ${selected.name}：\n${selected.content}` : item.instruction;
+    const doneCriteria = item.completion_criteria ?? WORKER_PROMPTS[item.role]?.doneCriteria;
+    // Work the isolated entry accepted starts from the owner's own words (#350); the direct path starts from
+    // the delegation text.
+    const basis = item.decision_id && !runPrompt ? await dispatchBasis(this.repos!, item) : null;
+    let prompt: ContentBlock[] = [{
+      type: 'text',
+      text: basis
+        ? dispatchedWorkerStartPrompt({ title: item.title, ownerMessages: basis.ownerMessages, quote: basis.quote, instruction, nowIso: nowIso(),
+          timeZone: this.config.timeZone, brief: roleDef.brief, doneCriteria, routeNote: basis.routeNote })
+        : workerStartPrompt({ title: item.title, instruction, nowIso: nowIso(), timeZone: this.config.timeZone, brief: roleDef.brief, doneCriteria }),
+    }];
     const note = await this.repos.notes.noteByWorkItem(item.id);
     if (item.role === 'handwriting' && note) {
       const savedPages = (await this.repos.notes.pagesOf(note.id)).filter(p => p.status === 'saved');
@@ -2892,8 +3470,9 @@ export class PaRuntime {
       }
     }
     if (runPrompt) prompt = runPrompt;
-    if (!runPrompt) prompt.push({ type: 'text', text: '处理过程中使用 pa24_run action=progress 记录真实阶段、已完成内容、下一步。缺少主人信息或外部结果时使用 action=wait 并说明所需内容。最终结果包含摘要、实际动作、产物或出处、未完成问题和接续建议；对照完成标准判断，不以已创建待办代替业务完成。' });
-    if (['calendar', 'reminders'].includes(item.role)) prompt.push({ type: 'text', text: workOwnerInputPrompt(item.execution_scope?.ownerInput) });
+    if (!runPrompt) prompt.push({ type: 'text', text: WORKER_RUN_GUIDANCE });
+    // A dispatched item's words are already at the head of its prompt.
+    if (!basis && ['calendar', 'reminders'].includes(item.role)) prompt.push({ type: 'text', text: workOwnerInputPrompt(item.execution_scope?.ownerInput) });
     prompt.push(workExecutionContent(item));
     if (item.active_worker_run_id) await this.repos.workerRuns.freeze(item.active_worker_run_id, { persona, prompt, modelRoute: modelRoute ?? null,
       tools: ['pa24_work', 'pa24_memory', 'pa24_run', ...(roleDef.tools ?? [])], completionCriteria: item.completion_criteria ?? null });
@@ -2919,6 +3498,7 @@ export class PaRuntime {
     const child = (this.ctx.get('agents') as AgentRegistry | null)?.get?.(startSpec.childId);
     const titles = this.ctx.get('sessionTitle') as SessionTitleService | undefined;
     if (child && titles) { try { titles.rename(child.session, startSpec.label); } catch { } }
+    return activation?.messageId;
   }
 
   async changeWork(input: Record<string, unknown>, requester?: DshAgent): Promise<unknown> {
@@ -3036,9 +3616,45 @@ export class PaRuntime {
       const run = await this.repos?.skillRuns.bySession(agent.id);
       if (!run && args.action === 'progress') return this.workerRuns.progress(agent, args);
       if (!run && args.action === 'wait') return this.workerRuns.wait(agent, args.reason, args.kind);
+      // A run handing a message back is not a business action of the item: it is the run's own, whoever may do what.
+      if (!run && args.action === 'handback') return this.handbackInput(agent, args);
       if (!run || run.session_id !== agent.id || (run.status !== 'running' && !(run.status === 'waiting' && await this.finishingBudgetStep(run.id))) || args.action !== 'wait') throw new Error('此操作只用于当前受管 Skill 运行等待主人补充。');
       return this.skillRuns.waitForInput(run, args.reason);
     });
+  }
+
+  /** A Worker run hands a supplement it holds back to the entry (#350). The run says why and names no other
+   * piece of work; the entry evaluates the message again where it arrived. Nothing here is a business action, so
+   * nothing here turns on what the item's authorization allows: a run whose every business action is refused can
+   * still hand back what it cannot do. What is refused is answered, never thrown: a run tool that fails leaves the
+   * run to be reconciled, and a run that holds nothing to hand back has done nothing wrong. */
+  private async handbackInput(agent: DshAgent, args: Record<string, unknown>): Promise<unknown> {
+    const refused = (reason: string): Record<string, unknown> => ({ status: 'refused', action: 'handback', reason });
+    const held = await this.workerRuns.holding(agent);
+    if (!held) return refused('此会话不是运行中的 Worker，没有可交回的补充。');
+    const reason = String(args.reason ?? '').trim();
+    if (!reason || reason.length > 2000) return refused('交回须写明理由（reason，1–2000 字）：这条补充为什么不在本项授权之内、办不了。');
+    const routing = this.routingFor();
+    if (!routing) return refused('本宿主未启用隔离消息入口，交回的补充没有重新评估的入口。');
+    // Only what the entry handed this work, at the entry in use, can go back to it.
+    const heldMessages = (await routing.handback.held(held.run.id)).filter(entry => entry.trigger.session_id === this.accessSessionId);
+    if (!heldMessages.length) return refused('这个运行没有持有可交回的补充。');
+    const named = args.text === undefined ? heldMessages : heldMessages.filter(entry => (entry.trigger.text ?? '').includes(String(args.text)));
+    if (!named.length) return refused('交回的 text 须是所持补充原话里的一段。');
+    if (named.length > 1) return refused(`这个运行持有 ${named.length} 条补充，请用 text 写明交回的是哪一条（原话里的一段）。`);
+    const handedBack = [];
+    for (const { trigger } of named) {
+      const { decision, repeated } = await routing.handback.record({ trigger, workItem: held.item, reason, policyVersion: this.skillPermissionHash() });
+      if (!repeated) {
+        // The work is done with the message: it is not its session's to consume any more. The entry takes it up
+        // now, where nothing else is being evaluated, or from the waiting list when it can.
+        await this.repos!.inbox.mark(trigger.origin_event_id, { status: 'delivered', requestId: `handback:${trigger.origin_event_id}` });
+        await routing.returned(trigger);
+      }
+      handedBack.push({ eventId: trigger.origin_event_id, text: trigger.text ?? '', decisionId: decision.id, repeated });
+    }
+    return { runId: held.run.id, status: 'handed_back', handedBack,
+      message: '已交回入口重新评估。不要再为这条补充执行动作；照常结束本次运行并答复主人。' };
   }
 
   async work(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
@@ -3065,8 +3681,13 @@ export class PaRuntime {
           }
           if (action === 'skill_run') return { skill: run.snapshot.definition.name, content: run.snapshot.definition.content, parameters: run.snapshot.parameters };
           if (!run.snapshot.contract?.actions?.includes(action)) throw new Error('此业务动作不在本次 Skill 的明确操作范围内。');
+          // The contract is the run's; the authorization underneath it is the owner's, read again as it stands now
+          // (#352), and fixed to the item (#350): withdrawn allows nothing, one gone missing is damaged data, and
+          // what may run goes on as the item is allowed to ask for it. The run's own plan authorization follows.
+          const standing = await this.authorizedWorkAction(item, action, args);
+          if (!standing.allowed) return await this.refusedWorkAction(item, action, standing);
           return await this.capturePlanReads(run, async () => {
-            let authorized = run.snapshot.plan ? await this.taskPlanAccess.action(run.snapshot.plan.authorization, action, args) : args;
+            let authorized = run.snapshot.plan ? await this.taskPlanAccess.action(run.snapshot.plan.authorization, action, standing.args) : standing.args;
             if (run.snapshot.plan && Object.hasOwn(this.planningActions, action)) {
               const timeZone = run.snapshot.plan.configuration.timeZone;
               const date = localDay(run.snapshot.plan.triggeredAt, timeZone).date;
@@ -3083,8 +3704,14 @@ export class PaRuntime {
         if (!handler) return { status: 'rejected', businessExecuted: false, action,
           reason: `此 Worker 不支持这项操作（${item.role}/${action}），未执行业务动作；请使用当前职责允许的动作。`,
           allowedActions: Object.keys(role?.actions ?? {}) };
-        if (['focus_update', 'daily_plan_confirm', 'daily_plan_save', 'daily_review_save', 'digest_enable', 'digest_control'].includes(String(args.action))) await this.workerRuns.observe(agent.session, true);
-        const bounded = Object.hasOwn(this.planningActions, String(args.action ?? '')) ? await this.digest.planningArgs(item, args) : args;
+        // #350: an item the entry accepted may run a business action only as its own authorization allows, and only
+        // on the source it fixed. Decided here, before any handler: what is refused reaches no platform, and is on
+        // record. What may run goes to the handler as the item is allowed to ask for it.
+        const verdict = await this.authorizedWorkAction(item, action, args);
+        if (!verdict.allowed) return await this.refusedWorkAction(item, action, verdict);
+        const allowed = verdict.args;
+        if (['focus_update', 'daily_plan_confirm', 'daily_plan_save', 'daily_review_save', 'digest_enable', 'digest_control'].includes(action)) await this.workerRuns.observe(agent.session, true);
+        const bounded = Object.hasOwn(this.planningActions, action) ? await this.digest.planningArgs(item, allowed) : allowed;
         return await handler(bounded, item, this);
       } catch (error) {
         if (!(error instanceof SourcePreparationError)) throw error;
@@ -3093,6 +3720,32 @@ export class PaRuntime {
         return { ...(waiting as Record<string, unknown>), businessExecuted: false, reason, requested: args };
       }
     });
+  }
+
+  /** A business action the item's authorization did not allow (#350, #352): put on record and answered as
+   * something the run can act on. No handler ran and nothing reached a platform. Authorization gone missing is
+   * also said in the log, once for an item: that is damaged data, not a decision anyone made. */
+  private async refusedWorkAction(item: WorkItemRow, action: string, verdict: Extract<ActionVerdict, { allowed: false }>): Promise<Record<string, unknown>> {
+    await this.repos!.actionRefusals.record({ work_item_id: item.id, mandate_id: item.mandate_id ?? null, action,
+      requested_domain: verdict.target?.domain ?? null, requested_source_id: verdict.target?.sourceId ?? null,
+      granted: verdict.grant, code: verdict.code, reason: verdict.reason });
+    if (verdict.code === 'no_mandate' && !this.mandateMissing.has(item.id)) {
+      this.mandateMissing.add(item.id);
+      console.warn(`[pa24] 数据异常：交办「${item.title}」（${item.id}）经分派接纳，却找不到授权快照；它的业务动作一律拒绝。`);
+    }
+    return { status: 'rejected', businessExecuted: false, action, reason: verdict.reason, allowedActions: verdict.allowedActions };
+  }
+
+  /** Whether a work item's business action may run, as the item's own authorization allows (#350), as that
+   * authorization stands now (#350 fixed it, #352 reads its state): withdrawn allows nothing, and missing is
+   * damaged data. Only an authorization fixed to the item is read otherwise; an item without one — delegated
+   * directly, or by the compatible tool — is left to the action's own checks, as before. */
+  private async authorizedWorkAction(item: WorkItemRow, action: string, args: Record<string, unknown>): Promise<ActionVerdict> {
+    const mandate = item.mandate_id ? await this.repos!.workMandates.forWork(item.id) : null;
+    return authorizeWorkAction({ action, args, owner: item.owner_input ?? null, sources: effectiveSources(this.config!), recipient: this.config?.ownerOpenId ?? null,
+      decisionId: item.decision_id, mandateState: item.mandate_state,
+      mandate: mandate ? { id: mandate.id, decisionId: mandate.decision_id, capabilities: mandate.snapshot.capabilities,
+        ...(mandate.snapshot.access ? { access: mandate.snapshot.access } : {}) } : null });
   }
 
   async memorySnapshot(input: Record<string, unknown> = {}, history = false) {

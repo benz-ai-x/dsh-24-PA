@@ -16,7 +16,7 @@ async function fixture(policyFor) {
   let active = true, writes = 0, created;
   const runtime = {
     skillRuns: { codingTools: async () => null }, configFor: () => ({}), providerAvailable: () => false,
-    noteExtraToolResolution: () => {}, workspaceRulesSection: () => '', assertCall: async () => {},
+    noteExtraToolResolution: () => {}, workspaceRulesSection: () => '', assertCall: async () => {}, routerEntryTools: () => [], routerEntrySection: () => '',
     roleForToolMount: agent => agent.id === 'wx' ? 'weixin-access' : 'worker',
     roleFor: agent => agent.id === 'wx' ? active ? 'weixin-access' : null : 'worker',
     businessToolPolicy: policyFor ?? (agent => agent?.id === 'wx' ? { allow: leadTools, active }

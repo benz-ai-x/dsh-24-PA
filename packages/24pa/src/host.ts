@@ -4,6 +4,7 @@
 // over here.
 
 import type { Readable, Writable } from 'node:stream';
+import type { Pa24Events } from './host-events.js';
 
 export interface ContentBlock {
   type: string;
@@ -295,6 +296,9 @@ export interface DshContext {
     next: () => Promise<{ kind: 'reject' } | { kind: 'enter'; messages: import('./skill-run-host.js').RunInput[] }>) => Promise<{ kind: 'reject' } | { kind: 'enter'; messages: import('./skill-run-host.js').RunInput[] }>): () => void;
   on(event: 'session/event', listener: (session: DshSession, event: SessionEvent) => void): () => void;
   on(event: 'agent/created', listener: (data: { agent: DshAgent }) => void | Promise<void>): () => void;
+  /** The host's event bus as far as the plugin tells it something (`Pa24Events`): `dispatch` gives the listeners of
+   *  one event, each ready to be called with the event's arguments. */
+  events: { dispatch(type: 'emit', args: unknown[]): ((...args: unknown[]) => unknown)[] };
   effect(factory: () => Disposer | void | Promise<void>): void;
   plugin(definition: any): { await(): Promise<void> } & Record<string, any>;
   reflect: { provide(name: string, value: unknown): void };

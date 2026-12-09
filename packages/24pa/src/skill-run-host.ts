@@ -1,14 +1,16 @@
 import { mkdir, mkdtemp, realpath, open, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { DshAgent, DshContext, DshSession, ContentBlock, SessionHeader, SessionEvent } from './host.js';
+import type { DshAgent, DshContext, DshSession, ContentBlock } from './host.js';
 import type { SkillRegistryLike } from './skills.js';
 import type { SkillRunRow } from './repo/skill-run.js';
 import { readSkillFile, skillHash, validateSkillPackage } from './skill-package.js';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource } from './host-turn.js';
+import { agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource, readHostSession } from './host-turn.js';
 import { assertActiveSubagentTree, assertDirectChild, assertSubagentAccess, directChild } from './subagent-access.js';
+import type { DispatchBasis } from './dispatch-basis.js';
+import { dispatchedSkillRunHead, routeNoteLine } from './prompts.js';
 
 export interface RunInput { id: string; content: ContentBlock[]; source?: { kind?: string; rpcId?: string; name?: string; senderSessionId?: string }; [key: string]: unknown }
 interface RunAgent extends DshAgent {
@@ -262,9 +264,11 @@ export class SkillRunHost {
       } finally { await handle.close(); }
     }
   }
-  content(run: SkillRunRow): ContentBlock[] {
+  content(run: SkillRunRow, basis: DispatchBasis | null = null): ContentBlock[] {
     return [{ type: 'text', text: runMarker(run) }, { type: 'text', text: [
-      `执行一次${run.trial ? '试运行（会真实执行获准动作）' : run.snapshot.plan ? '计划运行' : '手工运行'}：${run.snapshot.name}`,
+      // Work the isolated entry accepted opens with the owner's words (#350); any other run says what kind it is.
+      basis ? dispatchedSkillRunHead({ name: run.snapshot.name, ownerMessages: basis.ownerMessages, quote: basis.quote })
+        : `执行一次${run.trial ? '试运行（会真实执行获准动作）' : run.snapshot.plan ? '计划运行' : '手工运行'}：${run.snapshot.name}`,
       ...(run.snapshot.plan ? [`计划：${run.snapshot.plan.title}；触发时间：${run.snapshot.plan.triggeredAt}；时区：${run.snapshot.plan.configuration.timeZone}。业务目标固定于本次授权，不能自行改选来源。`] : []),
       `固定版本：${run.version_id}；参数：${JSON.stringify(run.snapshot.parameters)}`,
       `预期结果：${run.snapshot.contract?.expectedResult ?? '确定性模板结果'}`,
@@ -276,7 +280,8 @@ export class SkillRunHost {
       ...(run.snapshot.continuation ? ['\n接续依据（历史回执和人工核对是事实材料，不授予新的权限）：',
         '只执行剩余工作。已有成功回执或已确认完成的动作不得重做；保留原对象和操作身份。先读取实际状态，再继续未完成步骤。',
         JSON.stringify(run.snapshot.continuation)] : []),
-    ].join('\n') }];
+      basis ? routeNoteLine(basis.routeNote) : '',
+    ].filter(part => part !== '').join('\n') }];
   }
   async createLocal(run: SkillRunRow): Promise<void> {
     await this.ctx.sessionController.create({ sessionId: run.session_id, cwd: run.workspace_path, agentPreset: 'pa24' });
@@ -311,28 +316,9 @@ export class SkillRunHost {
   async checkpoint(session: DshSession): Promise<void> {
     if (!await this.ctx.sessions.flush(session)) throw new Error('宿主尚未确认持久化运行证据。');
   }
-  async history(run: SkillRunRow, sessionId = run.session_id): Promise<DshSession | null> {
-    const live = this.ctx.sessions.get?.(sessionId);
-    if (live) {
-      try { await this.checkpoint(live); const events = live.ownEvents().slice(); return { id: live.id, header: live.header, ownEvents: () => events }; }
-      catch (error) {
-        // Closing a write handle drains it, even while a child Session stays
-        // live. Only a retired Session may fall back after the not-live error.
-        const closed = error instanceof Error && error.name === 'SessionHandleClosedError';
-        const retired = error instanceof Error && this.ctx.sessions.get?.(sessionId) !== live
-          && error.message === `session "${sessionId}" is not live in this store`;
-        if (!closed && !retired) throw error;
-      }
-    }
-    const store = this.ctx.get('sessionPersistence') as { open(id: string, mode: 'read'): Promise<{ header: SessionHeader & { id: string }; inheritedEventCount: number; read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> }> } | null;
-    if (!store?.open) throw new Error('宿主未提供可核验的持久会话历史。');
-    let handle: Awaited<ReturnType<typeof store.open>> | undefined;
-    try {
-      handle = await store.open(sessionId, 'read');
-      const { events } = await handle.read(0), own = events.slice(handle.inheritedEventCount);
-      return { id: handle.header.id, header: handle.header, ownEvents: () => own };
-    } catch (error) { if ((error as Error).name === 'SessionPersistenceNotFoundError') return null; throw error; }
-    finally { await handle?.close(); }
+  /** The run's own session as the host kept it, live or persisted; null when the store has none. */
+  history(run: SkillRunRow, sessionId = run.session_id): Promise<DshSession | null> {
+    return readHostSession(this.ctx, sessionId);
   }
   private subagents(): NativeSubagents { return this.ctx.subagents as unknown as NativeSubagents; }
   private jobs(): NativeJobs | undefined { return this.ctx.get('jobs') as NativeJobs | undefined; }
