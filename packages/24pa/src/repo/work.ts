@@ -101,6 +101,17 @@ export class WorkItemRepo {
     return (await this.db.query<WorkItemRow>("select * from pa24.work_item where decision_id is not null and status = 'queued' order by created_at, id")).rows;
   }
 
+  /** Work accepted through a dispatch decision that is running and has no submit claim on record, neither for
+   *  its execution nor for its run (#351). What that is — a start the lost process never asked the host for, or a
+   *  later execution that claims nothing — is for the admission to tell. Oldest first. */
+  async takenUnsubmitted(): Promise<WorkItemRow[]> {
+    return (await this.db.query<WorkItemRow>(`select w.* from pa24.work_item w
+      where w.decision_id is not null and w.status = 'running'
+        and (w.execution_mode = 'worker' and w.execution_id is not null or w.execution_mode = 'skill' and w.active_skill_run_id is not null)
+        and not exists (select 1 from pa24.run_launch l where l.id = w.execution_id or l.id = w.active_skill_run_id)
+      order by w.created_at, w.id`)).rows;
+  }
+
   /** Capacity for one known queued Worker, on the same terms as claimNext. Null when it cannot start now. */
   async claim(id: string, limit = 2): Promise<WorkItemRow | null> {
     return this.db.withTransaction(async tx => {

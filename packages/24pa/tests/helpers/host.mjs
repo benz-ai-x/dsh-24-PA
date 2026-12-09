@@ -157,10 +157,21 @@ export async function bootHost({ env: extraEnv = {}, root: reuseRoot, bin: reque
   });
 
   // Exchange the one-time launch token for a session cookie (the same flow
-  // the browser and dsh's own web-auth e2e use).
-  const authResponse = await fetch(url, { redirect: 'manual' });
+  // the browser and dsh's own web-auth e2e use). The launch line can reach the
+  // log a moment before the port takes connections — a host started again on
+  // the home it had does — so a connection that is refused is tried again
+  // while the process is still there.
+  let authResponse;
+  for (const deadline = Date.now() + 30_000; authResponse === undefined; await new Promise(resolve => setTimeout(resolve, 250))) {
+    try { authResponse = await fetch(url, { redirect: 'manual' }); }
+    catch (error) {
+      if (child.exitCode !== null || child.signalCode !== null || Date.now() > deadline) {
+        throw new Error(`启动地址连不上（${error.cause?.message ?? error.message}；进程 ${child.exitCode ?? child.signalCode ?? '仍在'}）。stdout:\n${redactString(stdout)}\nstderr:\n${redactString(stderr)}`);
+      }
+    }
+  }
   const setCookie = authResponse.headers.get('set-cookie');
-  if (!setCookie) throw new Error(`启动地址未返回会话 cookie：HTTP ${authResponse.status}\n${stdout}`);
+  if (!setCookie) throw new Error(`启动地址未返回会话 cookie：HTTP ${authResponse.status}\n${redactString(stdout)}`);
   const cookie = setCookie.split(';')[0];
   const origin = new URL(url).origin;
 

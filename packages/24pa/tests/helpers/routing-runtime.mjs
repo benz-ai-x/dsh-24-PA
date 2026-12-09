@@ -41,12 +41,18 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
   // What the host kept of its sessions. The Skill run module reads it to tell a start that never made the
   // run's session from one that may have; a test says which sessions exist.
   const persisted = new Set();
+  /** What the host's own store keeps of a session, as a flush leaves it: its events, and — for a session the
+   * host made for a Worker or a Skill run — which session asked for it. A start puts what it took here unless
+   * the test says the process was lost before the flush; a test adds what the run went on to do. */
+  const histories = new Map(), parents = new Map();
+  const host = { flushed: true, /** The host took the input, and the process was lost before its answer got anywhere. */ hangAfterAccept: false };
   const ctx = {
     skills: null, get: name => name === 'sessionQuery' ? { observeSession: async id => ({ projections: { values: { subagentCatalog: catalogs.get(id) ?? [] } }, [Symbol.dispose]: () => {} }) } : name === 'agents' ? agents
       // `path` is the workspace, defined below: the session's recorded working directory.
       : name === 'sessionPersistence' ? { open: async (id, mode) => {
-        if (!persisted.has(id)) throw Object.assign(new Error(`session "${id}" not found`), { name: 'SessionPersistenceNotFoundError' });
-        return { header: { id, cwd: path }, inheritedEventCount: 0, read: async () => ({ events: [] }), close: async () => {} };
+        if (!persisted.has(id) && !histories.has(id)) throw Object.assign(new Error(`session "${id}" not found`), { name: 'SessionPersistenceNotFoundError' });
+        return { header: { id, cwd: path, ...(parents.has(id) ? { parentSession: { id: parents.get(id) } } : {}) }, inheritedEventCount: 0,
+          read: async () => ({ events: histories.get(id) ?? [] }), close: async () => {} };
       } } : null,
     workspaceRegistry: { create: async path => ({ id: path, path, title: '24私助' }) },
     sessionController: {
@@ -59,11 +65,16 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
       startActivation: async spec => {
         launches++;
         if (startHook) await startHook(spec);
-        const messageId = relayMessage(spec.parent.id, spec.prompt, 'start-' + spec.childId).id;
+        const message = relayMessage(spec.parent.id, spec.prompt, 'start-' + spec.childId), messageId = message.id;
         launched.push({ spec, messageId });
-        const events = [];
+        // The session holds what the host took from the moment it took it; the host's store holds it once a
+        // flush has made it so — which a test may say never happened.
+        const events = [{ type: 'turn/start', data: { turn: 1 } }, { type: 'user/message', data: message }];
         agents.set(spec.childId, { id: spec.childId, status: 'idle', whenIdle: async () => {}, session: { id: spec.childId, header: { cwd: spec.parent.session.header.cwd, parentSession: { id: spec.parent.id }, origin: 'subagent' }, ownEvents: () => events } });
         catalogs.set(spec.parent.id, [...(catalogs.get(spec.parent.id) ?? []), { id: spec.childId }]);
+        parents.set(spec.childId, spec.parent.id);
+        if (host.flushed) histories.set(spec.childId, events.slice());
+        if (host.hangAfterAccept) return new Promise(() => {});
         return silentStart ? {} : { messageId };
       },
       sendMessage: async (parent, childId, content) => {
@@ -72,7 +83,8 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
         return `continue-${sent.length}`;
       },
       interrupt: () => {},
-      rootOf: agent => agent, drainDescendants: async () => {},
+      // The real host lists a session's native children; these sessions have none.
+      listDescendants: async () => [], rootOf: agent => agent, drainDescendants: async () => {},
     },
   };
   // Every periodic job stays idle unless a test asks for the dispatcher's poll, as tests/helpers/runtime.mjs has it.
@@ -126,7 +138,17 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
   /** The id the platform gave the message that carried outbox row `dedupKey`, once it was delivered: what a
    * reply to it quotes. The fake transport derives it from the row, as the real one's idempotency key is. */
   const platformMessage = async dedupKey => (await rows('select message_id from pa24.outbox where dedup_key = $1', [dedupKey]))[0]?.message_id ?? null;
-  const f = { root, rt, ctx, options, path, agents, prompts, sent, access, inject, taken, endTurn, turnEvents, sessionOf, rows, outbox, platformMessage, launches: () => launches, launched, persisted, setStartHook: hook => { startHook = hook; }, startSilently: () => { silentStart = true; },
+  const f = { root, rt, ctx, options, path, agents, prompts, sent, access, inject, taken, endTurn, turnEvents, sessionOf, rows, outbox, platformMessage, launches: () => launches, launched, persisted, histories, parents, host,
+    setStartHook: hook => { startHook = hook; }, startSilently: () => { silentStart = true; },
+    /** The plugin's process starts again on the workspace it had: no Worker or Skill run session is live any
+     * more, and what they left is read from the host's store. */
+    restart: async () => {
+      const lead = rt.accessSessionId;
+      await rt.stop();
+      for (const id of [...agents.keys()]) if (id !== lead) agents.delete(id);
+      const next = make(); await next.start();
+      f.rt = rt = next; return next;
+    },
     /** The Worker's turn that took its first input ends with `output`: the item settles on the host's evidence
      * and its result is queued for the owner. Answers the platform message id of that result. */
     finishWork: async (workItemId, output = '已经办好了。') => {

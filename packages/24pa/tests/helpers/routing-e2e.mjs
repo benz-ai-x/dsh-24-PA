@@ -36,9 +36,13 @@ export const event = (id, calendarId, summary, start, end) => ({ event_id: id, c
 /** `boot` for one test file: a host on a fresh SQLite workspace in Feishu mode, leaving the removing to
  *  `cleanup`, the file's. `entry` is whether the isolated message entry is on; off is the product default.
  *  `config` is added to the workspace's configuration, `text` is the owner's message, `events` are on the stub
- *  platform's calendars from the start. */
+ *  platform's calendars from the start. `env` and `extraPlugins` go to the host as they are.
+ *
+ *  What it gives back follows the host: `host` is the one running now. `relaunch(patch)` starts the host
+ *  process again on everything the last one left — profile, workspace, model and stub platform — with `patch`
+ *  added to its environment, as a restart after a crash does; a test kills the running one first. */
 export function routingBoot(cleanup) {
-  return async function boot({ entry, script, config = {}, text = OWNER_TEXT, beforeReply, events = [] }) {
+  return async function boot({ entry, script, config = {}, text = OWNER_TEXT, beforeReply, events = [], env: extraEnv = {}, extraPlugins = [] }) {
     const root = await mkdtemp(join(tmpdir(), 'pa24-routing-')); cleanup.push(() => rm(root, { recursive: true, force: true }));
     const workspace = join(root, 'workspace'), scriptPath = join(root, 'script.json'), bin = join(root, 'bin'), larkState = join(root, 'lark.json');
     await mkdir(workspace); await mkdir(bin);
@@ -52,24 +56,56 @@ export function routingBoot(cleanup) {
     }) + '\n```\n');
     await writeFile(scriptPath, JSON.stringify(script));
     const llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm.json'), recordSystem: true, recordInputs: true, beforeReply }); cleanup.push(() => llm.close());
-    const host = await bootHost({ env: {
+    const baseEnv = {
       PA24_WORKSPACE: workspace, PA24_FEISHU_APP_ID: 'cli_test_app', PA24_FEISHU_APP_SECRET: 'test_secret', PA24_TRANSPORT: 'fake',
       DEEPSEEK_BASE_URL: llm.url, DEEPSEEK_API_KEY: 'test-key', PA24_LARK_STUB_STATE: larkState, PATH: `${bin}:${process.env.PATH}`,
-      ...(entry ? { PA24_ROUTER_ENTRY: '1' } : {}),
-    } });
-    const hostRoot = host.root; cleanup.push(async () => { await host.stop(); await rm(hostRoot, { recursive: true, force: true }); });
-    const binding = (await host.waitUntil(s => !!s.workspace?.localSessionId && !!s.workspaceBinding && s.transport?.connected === true, { label: '插件就绪', timeoutMs: 180_000 })).workspaceBinding;
-    // A second connection reads the workspace's ledger, as the acceptance counts are ledger facts.
+      ...(entry ? { PA24_ROUTER_ENTRY: '1' } : {}), ...extraEnv,
+    };
+    /** The plugin answers for a bound workspace. A host that is starting, or reloading its plugins after a
+     *  restart, answers nothing for a while; one that has exited answers never. */
+    const ready = async host => {
+      const end = Date.now() + 180_000;
+      for (;;) {
+        let snapshot = null, failure = null;
+        try { snapshot = await host.api('snapshot'); } catch (error) { failure = error; }
+        if (snapshot && !!snapshot.workspace?.localSessionId && !!snapshot.workspaceBinding && snapshot.transport?.connected === true) return snapshot;
+        const logs = JSON.stringify(host.logs()).slice(-3000);
+        if (host.child.exitCode !== null || host.child.signalCode !== null) throw new Error(`宿主进程已退出（${host.child.exitCode ?? host.child.signalCode}）。\n${logs}`);
+        if (Date.now() > end) throw new Error(`等待插件就绪超时${failure ? `：${failure.message}` : ''}\n${logs}`);
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+    };
+    let host = await bootHost({ env: baseEnv, extraPlugins });
+    const hosts = [host], hostRoot = host.root;
+    cleanup.push(async () => { for (const one of hosts) await one.stop(); await rm(hostRoot, { recursive: true, force: true }); });
+    const binding = (await ready(host)).workspaceBinding;
+    // A second connection reads the workspace's ledger, as the acceptance counts are ledger facts. It stays
+    // open across restarts of the host: what each start committed is there to be read.
     const sqlite = new DatabaseSync(join(workspace, 'data', 'pa24.db')); cleanup.push(() => sqlite.close());
     const rows = (sql, ...values) => sqlite.prepare(sql).all(...values);
     const count = (table, where = '') => Object.values(rows(`select count(*) as n from pa24_${table} ${where}`)[0])[0];
     // `extra` carries what a reply has on the platform: its own message id and the id of the message it quotes.
     const inject = (eventId, extra = {}) => host.api('action', { type: 'test.inject', event: { eventId, senderOpenId: 'ou_test_owner', appId: 'cli_test_app', text, ...extra } });
     /** Every call the stub CLI got, in order. */
-    const larkCalls = async () => (await readFile(`${larkState}.calls.jsonl`, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
+    const larkCalls = async () => {
+      let text;
+      try { text = await readFile(`${larkState}.calls.jsonl`, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; return []; }
+      return text.trim().split('\n').filter(Boolean).map(JSON.parse);
+    };
     /** What calendar a call was for, where it names one. */
     const calendarOf = call => call.args[call.args.indexOf('--calendar-id') + 1];
-    return { host, llm, ledger: sqlite, rows, count, inject, scriptPath, binding, larkCalls, calendarOf };
+    /** The stub platform's calendars as they stand now: the latest record of each event. */
+    const platformEvents = async () => {
+      const latest = new Map();
+      for (const line of (await readFile(`${larkState}.events.jsonl`, 'utf8')).split('\n').filter(Boolean)) { const row = JSON.parse(line); latest.set(row.event_id, row); }
+      return [...latest.values()];
+    };
+    return { get host() { return host; }, llm, ledger: sqlite, rows, count, inject, scriptPath, binding, larkCalls, calendarOf, platformEvents, hostRoot,
+      relaunch: async patch => {
+        host = await bootHost({ env: { ...baseEnv, ...patch }, root: hostRoot, extraPlugins }); hosts.push(host);
+        await ready(host);
+        return host;
+      } };
   };
 }
 

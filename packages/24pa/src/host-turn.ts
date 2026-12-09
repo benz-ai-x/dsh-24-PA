@@ -1,4 +1,4 @@
-import type { ContentBlock, DshSession } from './host.js';
+import type { ContentBlock, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
 
 export function agentRelayBody(message: any, parentId: string): ContentBlock[] | null {
   if (message.source?.kind !== 'agent-message' || message.source.senderSessionId !== parentId || message.content.length < 1) return null;
@@ -85,6 +85,35 @@ export function turnAnswers(session: DshSession, turn: number, lastWords: string
   }
   for (const id of waiting) answers.set(id, lastWords);
   return answers;
+}
+
+/** What the host kept of one session, read as whoever cannot see it live reads it (#351): the live session's
+ *  events once its writer confirmed them in the store, else what the store holds. Null when the store has no
+ *  such session. A store that cannot be read at all is an error, not an absent session. */
+export async function readHostSession(ctx: DshContext, sessionId: string): Promise<DshSession | null> {
+  const live = ctx.sessions.get?.(sessionId);
+  if (live) {
+    try {
+      if (!await ctx.sessions.flush(live)) throw new Error('宿主尚未确认持久化运行证据。');
+      const events = live.ownEvents().slice();
+      return { id: live.id, header: live.header, ownEvents: () => events };
+    } catch (error) {
+      // Closing a write handle drains it, even while the session stays live. Only a retired session falls back to the store.
+      const closed = error instanceof Error && error.name === 'SessionHandleClosedError';
+      const retired = error instanceof Error && ctx.sessions.get?.(sessionId) !== live
+        && error.message === `session "${sessionId}" is not live in this store`;
+      if (!closed && !retired) throw error;
+    }
+  }
+  const store = ctx.get('sessionPersistence') as { open(id: string, mode: 'read'): Promise<{ header: SessionHeader & { id: string }; inheritedEventCount: number; read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> }> } | null;
+  if (!store?.open) throw new Error('宿主未提供可核验的持久会话历史。');
+  let handle: Awaited<ReturnType<typeof store.open>> | undefined;
+  try {
+    handle = await store.open(sessionId, 'read');
+    const { events } = await handle.read(0), own = events.slice(handle.inheritedEventCount);
+    return { id: handle.header.id, header: handle.header, ownEvents: () => own };
+  } catch (error) { if ((error as Error).name === 'SessionPersistenceNotFoundError') return null; throw error; }
+  finally { await handle?.close(); }
 }
 
 /** A claimed inbox item can be rejected before it reaches the model history. */

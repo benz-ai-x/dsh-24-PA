@@ -1,13 +1,13 @@
 import { mkdir, mkdtemp, realpath, open, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { DshAgent, DshContext, DshSession, ContentBlock, SessionHeader, SessionEvent } from './host.js';
+import type { DshAgent, DshContext, DshSession, ContentBlock } from './host.js';
 import type { SkillRegistryLike } from './skills.js';
 import type { SkillRunRow } from './repo/skill-run.js';
 import { readSkillFile, skillHash, validateSkillPackage } from './skill-package.js';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource } from './host-turn.js';
+import { agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource, readHostSession } from './host-turn.js';
 import { assertActiveSubagentTree, assertDirectChild, assertSubagentAccess, directChild } from './subagent-access.js';
 import type { DispatchBasis } from './dispatch-basis.js';
 import { dispatchedSkillRunHead, routeNoteLine } from './prompts.js';
@@ -316,28 +316,9 @@ export class SkillRunHost {
   async checkpoint(session: DshSession): Promise<void> {
     if (!await this.ctx.sessions.flush(session)) throw new Error('宿主尚未确认持久化运行证据。');
   }
-  async history(run: SkillRunRow, sessionId = run.session_id): Promise<DshSession | null> {
-    const live = this.ctx.sessions.get?.(sessionId);
-    if (live) {
-      try { await this.checkpoint(live); const events = live.ownEvents().slice(); return { id: live.id, header: live.header, ownEvents: () => events }; }
-      catch (error) {
-        // Closing a write handle drains it, even while a child Session stays
-        // live. Only a retired Session may fall back after the not-live error.
-        const closed = error instanceof Error && error.name === 'SessionHandleClosedError';
-        const retired = error instanceof Error && this.ctx.sessions.get?.(sessionId) !== live
-          && error.message === `session "${sessionId}" is not live in this store`;
-        if (!closed && !retired) throw error;
-      }
-    }
-    const store = this.ctx.get('sessionPersistence') as { open(id: string, mode: 'read'): Promise<{ header: SessionHeader & { id: string }; inheritedEventCount: number; read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> }> } | null;
-    if (!store?.open) throw new Error('宿主未提供可核验的持久会话历史。');
-    let handle: Awaited<ReturnType<typeof store.open>> | undefined;
-    try {
-      handle = await store.open(sessionId, 'read');
-      const { events } = await handle.read(0), own = events.slice(handle.inheritedEventCount);
-      return { id: handle.header.id, header: handle.header, ownEvents: () => own };
-    } catch (error) { if ((error as Error).name === 'SessionPersistenceNotFoundError') return null; throw error; }
-    finally { await handle?.close(); }
+  /** The run's own session as the host kept it, live or persisted; null when the store has none. */
+  history(run: SkillRunRow, sessionId = run.session_id): Promise<DshSession | null> {
+    return readHostSession(this.ctx, sessionId);
   }
   private subagents(): NativeSubagents { return this.ctx.subagents as unknown as NativeSubagents; }
   private jobs(): NativeJobs | undefined { return this.ctx.get('jobs') as NativeJobs | undefined; }

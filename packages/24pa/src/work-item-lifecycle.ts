@@ -183,6 +183,14 @@ export class WorkItemLifecycle {
     return this.retryCompletions();
   }
 
+  /** One running Worker's completion is to be checked again (#351): as a restart checks it once its session is
+   * no longer live — once, deciding what the evidence allows — or as a turn's end does while it still is. */
+  reverify(id: string, live: boolean): Promise<void> {
+    if (!this.deps.completion || !this.deps.available()) return Promise.resolve();
+    this.pending.set(id, { failures: 0, nextAt: 0, recovering: !live, revision: 0, checkpoints: 0 });
+    return this.retryCompletions();
+  }
+
   reset(): void { this.pending.clear(); }
 
   retryCompletions(): Promise<void> {
@@ -255,11 +263,12 @@ export class WorkItemLifecycle {
   /** Resume persisted children first, then fill slots even when the restart
    * contains only queued/accepted items. Failed recovery is visible and does
    * not consume capacity forever. */
-  async recover(): Promise<void> {
+  async recover(skip?: ReadonlySet<string>): Promise<void> {
     await this.retryStops();
     if (this.deps.completion) {
       for (const item of await this.deps.repo().list(['running'], 10000, true)) {
-        if (item.execution_id) this.pending.set(item.id, { failures: 0, nextAt: 0, recovering: true, revision: 0, checkpoints: 0 });
+        // Work whose submit was never claimed (#351) was not asked of the host; it is started, not checked.
+        if (item.execution_id && !skip?.has(item.id)) this.pending.set(item.id, { failures: 0, nextAt: 0, recovering: true, revision: 0, checkpoints: 0 });
       }
       await this.retryCompletions();
     }

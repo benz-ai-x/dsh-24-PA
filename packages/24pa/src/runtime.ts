@@ -1,7 +1,7 @@
 import { canFinishDispatchedStep } from './run-control.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
-import { consumedTurn, turnAnswers } from './host-turn.js';
+import { consumedTurn, readHostSession, turnAnswers } from './host-turn.js';
 import { ROLE_TOOLS, agentToolNames } from './local-tool-access.js';
 import { directChild } from './subagent-access.js';
 import type { BusinessToolPolicy } from './business-tool-scope.js';
@@ -50,12 +50,12 @@ import type { InboxRow } from './repo/inbox.js';
 import { ModelBudgets } from './model-budgets.js';
 import { WorkerRuns } from './worker-runs.js';
 import { WorkItemLifecycle } from './work-item-lifecycle.js';
-import { WorkCompletionHistory, workExecutionContent, dispatchedResult } from './work-completion.js';
+import { WorkCompletionHistory, workExecutionContent, dispatchedResult, isWorkExecutionInput } from './work-completion.js';
 import { enqueueOutbox } from './repo/outbox.js';
 import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, type TaskRow, type CalendarEventRow, type NewOutbox, type SkillRunRow, type TriggerEventRow } from './repo.js';
 import { RoutingEntry } from './routing-entry.js';
 import { RoutingTools, roleGrant, type DelegationArgs, type RouteDecisionInput, type RouteItemInput } from './routing-tools.js';
-import { RunAdmission, type LaunchIntent, type LaunchOutcome } from './run-admission.js';
+import { RunAdmission, type LaunchIntent, type LaunchOutcome, type LaunchRead, LAUNCH_GAPS, isWaitingForLaunch, launchWaitingWords } from './run-admission.js';
 import { ROUTER_ENTRY_SECTION, dispatchableExecutors, type DispatchableSkill } from './prompts.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
 import { dispatchBasis } from './dispatch-basis.js';
@@ -1385,9 +1385,16 @@ export class PaRuntime {
     if (!this.repos) return;
     await this.outboxDelivery.recover();
     await this.repos!.workerRuns.recoverMaterials();
-    await this.workLifecycle.recover();
+    // Before the work is recovered: a start whose answer is found again puts its item back among the running.
+    const admission = this.admissionFor();
+    await admission?.recover();
+    // Work whose submit was never claimed (#351) was not asked of the host: the recoveries below have nothing
+    // to look at for it. It is started last, once, on the run its acceptance had made.
+    const unsubmitted = await admission?.pendingStarts() ?? [];
+    await this.workLifecycle.recover(new Set(unsubmitted.map(item => item.id)));
     await this.modelBudgets.poll();
-    await this.skillRuns.recover();
+    await this.skillRuns.recover(new Set(unsubmitted.map(item => item.id)));
+    await admission?.startClaimed(unsubmitted);
     await this.reconcileWeixinInputs();
   }
 
@@ -2346,6 +2353,9 @@ export class PaRuntime {
     const binding = this.workspaceBinding;
     void this.executions.afterTransition(async () => {
       if (binding === this.workspaceBinding && !this.closed) {
+        const admission = this.admissionFor();
+        await admission?.recover();
+        await admission?.startClaimed(await admission?.pendingStarts() ?? []);
         await this.workLifecycle.retryCompletions();
         await this.workLifecycle.retryStops();
         const session = this.accessSessionId ? this.ctx.sessions.get?.(this.accessSessionId) : undefined;
@@ -2589,6 +2599,10 @@ export class PaRuntime {
       this.admissionInstance = { repos, admission: new RunAdmission({
         db, repos, maxWorkers: () => this.config?.maxWorkers ?? 2, workspacePath: () => this.workspace!.statePath,
         launch: intent => this.launchAccepted(intent),
+        read: intent => this.readLaunch(intent),
+        backfilled: (intent, _nativeMessageId, message) => this.launchBackfilled(intent, message),
+        checked: intent => this.launchChecked(intent),
+        unverified: (intent, gaps, reason) => this.launchUnverified(intent, gaps, reason),
       }) };
     }
     return this.admissionInstance.admission;
@@ -2613,6 +2627,63 @@ export class PaRuntime {
     } catch (error) {
       return { outcome: (error as { outcome?: string }).outcome === 'unknown' ? 'unknown' : 'rejected', reason: (error as Error).message };
     }
+  }
+
+  /** What the host's own store kept of the session a start was to make (#351): the session by its id, with the
+   * parent and workspace the run was created for, and the inputs in it that carry the run's own marker. */
+  private async readLaunch(intent: LaunchIntent): Promise<LaunchRead> {
+    const session = await readHostSession(this.ctx, intent.childSessionId);
+    if (!session) return { session: { found: false, matchesRun: false, executionInputs: [] }, messages: {} };
+    const run = intent.executor === 'skill' ? await this.repos!.skillRuns.get(intent.runId) : null;
+    const workerScope = { input: 'start' as const, parentSessionId: intent.parentSessionId };
+    const owns = (message: RunInput): boolean => intent.executor === 'worker'
+      ? isWorkExecutionInput(message, intent.id, workerScope)
+      : !!run && this.skillRuns.ownsRunInput(run, message);
+    const messages: Record<string, unknown> = {};
+    for (const event of session.ownEvents()) {
+      const inputs: RunInput[] = event.type === 'user/message' ? [event.data] : event.type === 'agent/inbox/spliced' ? event.data.inserted ?? [] : [];
+      for (const message of inputs) if (typeof message?.id === 'string' && owns(message)) messages[message.id] = message;
+    }
+    const parent = session.header.parentSession, parentId = typeof parent === 'string' ? parent : parent?.id;
+    return { session: { found: true, executionInputs: Object.keys(messages),
+      matchesRun: session.id === intent.childSessionId && parentId === intent.parentSessionId && session.header.cwd === intent.workspacePath }, messages };
+  }
+
+  /** The ledger now holds the host's acceptance of a first input it had not recorded (#351). What follows the
+   * receipt in the ledger is written with it: the Skill run's own input journal, and the item that waited for
+   * this answer, which goes back to the run it still belongs to. */
+  private async launchBackfilled(intent: LaunchIntent, message: unknown): Promise<void> {
+    const repos = this.repos!;
+    if (intent.executor === 'skill') await this.skillRuns.launchProven(intent.runId, message as RunInput);
+    const item = await repos.workItems.get(intent.workItemId);
+    const onThisRun = !!item && (intent.executor === 'worker' ? item.execution_id === intent.id : item.active_skill_run_id === intent.runId);
+    if (!item || !onThisRun || item.status !== 'needs_reconciliation' || !isWaitingForLaunch(item)) return;
+    const updated = await repos.workItems.update(item.id, { status: 'running', progress: '启动回执已补记；沿原运行核对采用与结果。' });
+    if (updated) this.trackWorkItem(updated);
+  }
+
+  /** A Worker's first input is on record as taken (#351): its completion is looked at again — as a restart
+   * looks at a run whose session is gone, or as a turn's end does at one still live. */
+  private async launchChecked(intent: LaunchIntent): Promise<void> {
+    const item = await this.repos!.workItems.get(intent.workItemId);
+    if (!item || item.status !== 'running' || item.execution_mode !== 'worker') return;
+    await this.workLifecycle.reverify(item.id, !!this.ctx.sessions.get?.(intent.childSessionId));
+  }
+
+  /** Whether the host took a first input cannot be told from what is on record (#351). The item says what is
+   * missing; it is neither started again nor resent, and nothing is written or sent on its behalf. An item
+   * that waits for some other reason keeps what it says. */
+  private async launchUnverified(intent: LaunchIntent, gaps: string[], reason: string | null): Promise<void> {
+    const item = await this.repos!.workItems.get(intent.workItemId);
+    if (!item || !['running', 'needs_reconciliation'].includes(item.status)) return;
+    const onThisRun = intent.executor === 'worker' ? item.execution_id === intent.id : item.active_skill_run_id === intent.runId;
+    if (!onThisRun || (item.status === 'needs_reconciliation' && !isWaitingForLaunch(item))) return;
+    const waiting = launchWaitingWords[item.execution_mode === 'skill' ? 'skill' : 'worker'];
+    const missing = gaps.map(gap => LAUNCH_GAPS[gap] ?? gap).join('；');
+    const progress = `${waiting}：${reason ? `${reason}（${missing}）` : missing}。没有重新启动，也没有重发；请核对原会话后决定。`;
+    if (item.status === 'needs_reconciliation' && item.progress === progress) return;
+    const updated = await this.repos!.workItems.update(item.id, { status: 'needs_reconciliation', progress });
+    if (updated) this.trackWorkItem(updated);
   }
 
   /** What follows an acceptance through the entry's tools: the work starts now if capacity allows. A start

@@ -256,6 +256,18 @@ export class SkillRuns {
     return true;
   }
 
+  /** Whether a host message is the run's own first input, by its marker and by the session that sent it. */
+  ownsRunInput(run: SkillRunRow, message: RunInput): boolean {
+    return this.host.ownsInput(run, message);
+  }
+
+  /** The host took a run's first input and the ledger had not recorded it (#351): the input joins the run's
+   * journal as accepted, which is what the run is settled by — the same input, on the same run. */
+  async launchProven(runId: string, message: RunInput): Promise<void> {
+    const run = await this.context().repos.skillRuns.get(runId);
+    if (run) await this.context().repos.skillRuns.input(run.id, message, true, run.session_id);
+  }
+
   /** The host start of a run the run admission admitted (#350). Capacity and the submit claim were the
    * admission's business; what became of the run and of its work item is settled here, as for any other
    * start, so that only the claim is the caller's to settle. */
@@ -772,10 +784,11 @@ export class SkillRuns {
     const state = this.active.get(run.id); if (state) state.allowed = false;
     this.clock.disarm(run.id);
   }
-  async recover(): Promise<void> {
+  async recover(skip?: ReadonlySet<string>): Promise<void> {
     if (this.recovering || !this.deps.context()) return;
     this.recovering = true;
-    try { for (const run of await this.context().repos.skillRuns.unfinished()) await this.reconcile(run, true); }
+    // A run whose submit was never claimed (#351) has no session to look at: it is started, not recovered.
+    try { for (const run of await this.context().repos.skillRuns.unfinished()) if (!skip?.has(run.work_item_id)) await this.reconcile(run, true); }
     finally { this.recovering = false; }
   }
   async poll(): Promise<void> {

@@ -2,6 +2,7 @@ import type { PaDb, PaQueryer } from './db.js';
 import type { Repos } from './repo/index.js';
 import type { LaunchStatus, RunLaunchRow } from './repo/run-launch.js';
 import type { WorkItemRow } from './repo/work.js';
+import { classifyLaunchRecovery, type HostSessionRead } from './launch-recovery.js';
 
 /** What the host is asked to do once: start one run with its first input. */
 export interface LaunchIntent {
@@ -25,6 +26,28 @@ export type LaunchResult = LaunchOutcome | { outcome: 'already-claimed'; status:
 
 export type AdmittedRun = { kind: 'worker'; runId: string; inputId: string } | { kind: 'skill'; runId: string };
 
+/** What the host kept of the session a start was to make (#351), and the inputs in it that carry the run's
+ *  own marker, by native message id. */
+export interface LaunchRead {
+  session: HostSessionRead;
+  messages: Record<string, unknown>;
+}
+
+/** What puts an item in wait for a start's answer, in the owner's words. An item that waits for this reason is
+ *  brought back to its run once the answer is found; an item waiting for any other reason is left alone. */
+export const launchWaitingWords = { worker: 'Worker 接纳待核对', skill: 'Skill 运行接纳待核对' } as const;
+export const isWaitingForLaunch = (item: Pick<WorkItemRow, 'execution_mode' | 'progress'>): boolean =>
+  (item.progress ?? '').startsWith(launchWaitingWords[item.execution_mode === 'skill' ? 'skill' : 'worker']);
+
+/** The evidence a start's check found missing, in the owner's words. */
+export const LAUNCH_GAPS: Readonly<Record<string, string>> = {
+  'ledger.submitClaim': '账本里没有领取提交的记录',
+  'host.session': '宿主里找不到这次运行的原会话，尚未写入或从未建立',
+  'host.runIdentity': '原会话的工作区或父子会话与这次运行不符',
+  'host.executionInput': '原会话里没有带这次执行标识的首条输入',
+  'host.executionInput.ambiguous': '原会话里有两条输入带着同一次执行的标识',
+};
+
 /** What came of trying to start one work item the entry accepted. */
 export type StartResult =
   | { started: true; nativeMessageId: string }
@@ -33,13 +56,41 @@ export type StartResult =
   /** The start did not happen, or nobody can vouch that it did not: the item says which. */
   | { started: false; reason: 'failed'; uncertain: boolean; error: string };
 
+/** The host answered a start and the ledger could not keep the answer (#351). The claim is on record, and
+ * the answer is kept by the admission until a later poll writes it. Nothing is decided about the work here:
+ * a run the host took goes on, and is not stopped for the ledger's fault. */
+export class ReceiptUnwrittenError extends Error {
+  constructor(readonly outcome: LaunchOutcome, cause: unknown) {
+    super(`启动回执未入账：${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    this.name = 'ReceiptUnwrittenError';
+  }
+}
+
 /** How a Run is safely formed and started, for every kind of executor: execution capacity, the durable
  * submit claim and the host's receipt. Why the work is allowed is WorkRouter's. */
 export class RunAdmission {
   constructor(private readonly deps: {
     db: PaDb; repos: Repos; maxWorkers: () => number; workspacePath: () => string;
     launch: (intent: LaunchIntent) => Promise<LaunchOutcome>;
+    read: (intent: LaunchIntent) => Promise<LaunchRead>;
+    /** The receipt and what follows from it in the ledger are written together, or not at all. */
+    backfilled: (intent: LaunchIntent, nativeMessageId: string, message: unknown) => Promise<void>;
+    /** The receipt is committed: the run is looked at again, outside that write. */
+    checked?: (intent: LaunchIntent) => Promise<void>;
+    /** `reason` is what the host said when it did not confirm the start, where it said anything. */
+    unverified: (intent: LaunchIntent, gaps: string[], reason: string | null) => Promise<void>;
   }) {}
+
+  /** The starts this process is asking the host right now. Their answer is on its way; a check would only
+   * find the claim and mistake it for a lost answer. */
+  private readonly asking = new Set<string>();
+  /** The work items a start is being made for right now, from the capacity claim on. */
+  private readonly starting = new Set<string>();
+  /** The host's answers the ledger could not keep (#351), by launch id, until a later poll writes them.
+   * An answer kept here is not looked for in the host's store: it is not in doubt. */
+  private readonly unwritten = new Map<string, LaunchOutcome>();
+  /** What the last failed write or check of one start said, so that a fault that stays is not repeated at every poll. */
+  private readonly said = new Map<string, string>();
 
   /** Claims execution capacity for one accepted work item, after its acceptance has committed. A
    * professional Worker's first input is bound to a new run here; a Skill run keeps the id it was given. */
@@ -80,6 +131,7 @@ export class RunAdmission {
 
   private async startItem(item: WorkItemRow): Promise<StartResult> {
     let claimed = false;
+    this.starting.add(item.id);
     try {
       const { admitted, run } = await this.admit(item.id);
       if (!admitted || !run) return { started: false, reason: 'no-capacity' };
@@ -92,16 +144,97 @@ export class RunAdmission {
       await this.notStarted(item, result.outcome === 'unknown', result.reason ?? '宿主未说明原因', result.settled === true);
       return { started: false, reason: 'failed', uncertain: result.outcome === 'unknown', error: result.reason ?? '' };
     } catch (error) {
+      // The host answered and only the ledger refused the answer. A start the host took is a start; one it
+      // did not take is ended when its answer is on record. The run is not stopped for the ledger's fault.
+      if (error instanceof ReceiptUnwrittenError) {
+        if (error.outcome.outcome === 'accepted') return { started: true, nativeMessageId: error.outcome.nativeMessageId };
+        return { started: false, reason: 'failed', uncertain: error.outcome.outcome === 'unknown', error: error.outcome.reason ?? '' };
+      }
       // Before the submit was claimed nothing reached the host; after it, only a check can tell.
       const uncertain = claimed;
       await this.notStarted(item, uncertain, (error as Error).message);
       return { started: false, reason: 'failed', uncertain, error: (error as Error).message };
+    } finally { this.starting.delete(item.id); }
+  }
+
+  /** Work the process that was lost had prepared and never asked the host for (#351): its capacity taken, its
+   * run and first input bound, and no submit claim on record. The other recoveries of a restart leave it
+   * alone — nothing was ever asked for it — until `startClaimed` makes the start. A later execution of the
+   * same work — the owner's supplement to a finished run — goes to the session that exists and claims
+   * nothing: it is not a start, whatever else it has in common with one. */
+  async pendingStarts(): Promise<WorkItemRow[]> {
+    return (await this.deps.repos.workItems.takenUnsubmitted())
+      .filter(item => (item.execution_mode === 'skill' || item.execution_scope?.input === 'start') && !this.starting.has(item.id));
+  }
+
+  /** Starts work found by `pendingStarts`, once each, on the run and the execution its acceptance had made.
+   * What the host answers is recorded as for any start. */
+  async startClaimed(items: readonly WorkItemRow[]): Promise<void> {
+    for (const item of items) {
+      this.starting.add(item.id);
+      try {
+        const result = await this.launch(item.execution_mode === 'skill' ? item.active_skill_run_id! : item.execution_id!);
+        // Claimed since it was found: that start is another's, or its answer is on record already.
+        if (result.outcome === 'accepted' || result.outcome === 'already-claimed') continue;
+        await this.notStarted(item, result.outcome === 'unknown', result.reason ?? '宿主未说明原因', result.settled === true);
+      } catch (error) {
+        // The host answered and only the ledger refused the answer: the item is told once the answer is written.
+        if (!(error instanceof ReceiptUnwrittenError)) await this.notStarted(item, true, (error as Error).message);
+      } finally { this.starting.delete(item.id); }
     }
+  }
+
+  /** Brings the ledger up to date for the starts whose answer is not on record (#351). An answer this
+   * process heard and could not write is written as heard, and nothing is read. Anything else was lost with
+   * a process — between the host's taking a first input and its receipt — and is decided from the ledger and
+   * from what the host's own store kept of the session: nothing else. The host is not asked again and
+   * nothing is sent: one input found is the original's own receipt, written back on the original run;
+   * anything else is left to be checked, with the item saying what is missing. A start whose write or check
+   * fails is not decided, and does not stop the others. */
+  async recover(): Promise<void> {
+    for (const row of await this.deps.repos.runLaunches.unanswered()) {
+      if (this.asking.has(row.id)) continue;
+      const heard = this.unwritten.get(row.id);
+      try {
+        if (heard) {
+          await this.writeHeard(row.id, heard);
+          continue;
+        }
+        const intent = await this.intent(row.id, this.deps.db);
+        const read = await this.deps.read(intent);
+        const decision = classifyLaunchRecovery({ submitClaimed: true }, read.session);
+        if (decision.disposition === 'backfill') {
+          const nativeMessageId = decision.nativeMessageId!;
+          await this.deps.db.withTransaction(async tx => {
+            await this.record(intent, { outcome: 'accepted', nativeMessageId }, tx);
+            await this.deps.backfilled(intent, nativeMessageId, read.messages[nativeMessageId]);
+          });
+          await this.deps.checked?.(intent);
+        } else await this.deps.unverified(intent, decision.gaps ?? [], row.reason);
+        this.said.delete(row.id);
+      } catch (error) {
+        const message = (error as Error).message;
+        if (this.said.get(row.id) !== message) console.warn(`[pa24] 启动回执未核对：${message}`);
+        this.said.set(row.id, message);
+      }
+    }
+  }
+
+  /** A start's answer this process could not write when it came, written now. One the host did not confirm
+   * ends its item as it would have at the time; one the host took leaves the item with its run. */
+  private async writeHeard(id: string, outcome: LaunchOutcome): Promise<void> {
+    const intent = await this.intent(id, this.deps.db);
+    await this.settle(intent, outcome);
+    this.unwritten.delete(id);
+    if (outcome.outcome === 'accepted') return;
+    const item = await this.deps.repos.workItems.get(intent.workItemId);
+    if (item) await this.notStarted(item, outcome.outcome === 'unknown', outcome.reason ?? '宿主未说明原因', outcome.settled === true);
+    this.said.delete(id);
   }
 
   private async notStarted(item: WorkItemRow, uncertain: boolean, reason: string, settled = false): Promise<void> {
     if (settled) return;
-    const words = item.execution_mode === 'skill' ? ['Skill 运行未启动', 'Skill 运行接纳待核对'] : ['Worker 未启动', 'Worker 接纳待核对'];
+    const words = item.execution_mode === 'skill' ? ['Skill 运行未启动', launchWaitingWords.skill] : ['Worker 未启动', launchWaitingWords.worker];
     await this.deps.repos.workItems.update(item.id, { status: uncertain ? 'needs_reconciliation' : 'failed', progress: `${words[uncertain ? 1 : 0]}：${reason}` });
     if (!uncertain) await this.deps.repos.workItems.rejectedExecution(item.id, reason);
   }
@@ -120,10 +253,14 @@ export class RunAdmission {
     if (!('intent' in claim)) return { outcome: 'already-claimed', status: claim.existing.status };
 
     let outcome: LaunchOutcome;
-    try { outcome = await this.deps.launch(claim.intent); }
-    catch (error) { outcome = { outcome: 'unknown', reason: (error as Error).message }; }
-    await this.settle(claim.intent, outcome);
-    return outcome;
+    this.asking.add(claim.intent.id);
+    try {
+      try { outcome = await this.deps.launch(claim.intent); }
+      catch (error) { outcome = { outcome: 'unknown', reason: (error as Error).message }; }
+      try { await this.settle(claim.intent, outcome); }
+      catch (error) { this.unwritten.set(claim.intent.id, outcome); throw new ReceiptUnwrittenError(outcome, error); }
+      return outcome;
+    } finally { this.asking.delete(claim.intent.id); }
   }
 
   /** The run and sessions one first input belongs to, read from the run's own records. */
@@ -143,13 +280,15 @@ export class RunAdmission {
   /** The host's answer goes on the claim. A Worker's first input also gets it in the run's input journal;
    * a Skill run's inputs are recorded from the host's own events. */
   private async settle(intent: LaunchIntent, outcome: LaunchOutcome): Promise<void> {
-    await this.deps.db.withTransaction(async tx => {
-      await this.deps.repos.runLaunches.settle(intent.id, outcome.outcome,
-        { nativeMessageId: outcome.outcome === 'accepted' ? outcome.nativeMessageId : null, reason: outcome.outcome === 'accepted' ? null : outcome.reason ?? null }, tx);
-      if (intent.executor === 'worker') {
-        await this.deps.repos.workerRuns.inputReceipt(intent.id, outcome.outcome === 'accepted' ? 'received' : outcome.outcome,
-          outcome.outcome === 'accepted' ? outcome.nativeMessageId : undefined, undefined, outcome.outcome === 'accepted' ? undefined : outcome.reason, tx);
-      }
-    });
+    await this.deps.db.withTransaction(tx => this.record(intent, outcome, tx));
+  }
+
+  private async record(intent: LaunchIntent, outcome: LaunchOutcome, tx: PaQueryer): Promise<void> {
+    await this.deps.repos.runLaunches.settle(intent.id, outcome.outcome,
+      { nativeMessageId: outcome.outcome === 'accepted' ? outcome.nativeMessageId : null, reason: outcome.outcome === 'accepted' ? null : outcome.reason ?? null }, tx);
+    if (intent.executor === 'worker') {
+      await this.deps.repos.workerRuns.inputReceipt(intent.id, outcome.outcome === 'accepted' ? 'received' : outcome.outcome,
+        outcome.outcome === 'accepted' ? outcome.nativeMessageId : undefined, undefined, outcome.outcome === 'accepted' ? undefined : outcome.reason, tx);
+    }
   }
 }
