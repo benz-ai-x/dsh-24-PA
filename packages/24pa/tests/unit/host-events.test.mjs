@@ -114,6 +114,20 @@ describe('插件在宿主总线上的告知', () => {
     expect(warned.mock.calls.filter(args => String(args[0]).includes('pa24/start'))).toHaveLength(2);
   });
 
+  it('总线上的一个监听方交回的不是承诺、只是带 then 的东西，它也没有兑现：同样只进日志，说的是它给的那个错', async () => {
+    const { f, call } = await setup();
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    f.ctx.on('pa24/start', () => ({ then(resolve, reject) { reject(new Error('a listener broke later, not as a promise')); } }));
+    const workA = ok(await call('pa24_route', { items: ITEMS, decisions: [{ quote: A, note: '只读日程，不改日程', line: LINE_A }] })).results[0].workId;
+    await until(() => f.launches() === 1, 'the Worker to be started');
+    await settle();
+    expect(await f.rows('select status, progress from pa24.work_item where id = $1', [workA])).toEqual([{ status: 'running', progress: expect.not.stringContaining('a listener broke') }]);
+    expect(warned.mock.calls.filter(args => String(args[0]).includes('pa24/start')).map(args => String(args[0]))).toEqual([
+      expect.stringContaining('a listener broke later, not as a promise'),
+      expect.stringContaining('a listener broke later, not as a promise'),
+    ]);
+  });
+
   it('总线上的监听方出了错：出站消息照常问渠道、照常记为送达', async () => {
     const opened = await answered(cleanup);
     const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});

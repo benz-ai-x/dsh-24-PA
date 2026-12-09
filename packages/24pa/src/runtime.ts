@@ -2613,7 +2613,7 @@ export class PaRuntime {
   }
 
   /** Tells the rest of the host something as the plugin goes (`Pa24Events`), only while the isolated entry is on:
-   * the events are the entry's, and with it off nothing of this branch is in the path. The listeners are called one
+   * with it off nothing of this branch is in the path. The listeners are called one
    * by one, as the host tells its own: what a listener returns is not waited for, and one that fails — at once, or
    * in what it returned — is said in the log, and keeps neither the other listeners from hearing nor the owner's
    * work from going on. */
@@ -2626,8 +2626,9 @@ export class PaRuntime {
     catch (error) { said(error); return; }
     for (const listen of listeners) {
       try {
-        const returned = listen(...args) as { then?: unknown } | undefined;
-        if (typeof returned?.then === 'function') void (returned as Promise<unknown>).catch(said);
+        // Whatever a listener hands back is taken as the host takes its own: maybe a promise, and when that fails
+        // it is said here, not left with no one to catch it.
+        void Promise.resolve(listen(...args)).catch(said);
       } catch (error) { said(error); }
     }
   }

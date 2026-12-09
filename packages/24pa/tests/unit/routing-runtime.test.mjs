@@ -219,7 +219,12 @@ describe('隔离消息入口的工具面与提示', () => {
     // Version 4: and how the owner's withdrawal of an authorization is put on record (#352).
     // Version 5: and that a managed business Skill's item is authorized per item as a professional Worker's is (the
     // review of PR #354).
-    expect(ROUTER_ENTRY_SECTION).toMatchObject({ name: '24pa-router-entry', version: 5 });
+    // Version 6: and that it is the items pa24_route accepts that are authorized per item — the one pa24_delegate
+    // takes on keeps its role's grant (the second review of PR #354).
+    expect(ROUTER_ENTRY_SECTION).toMatchObject({ name: '24pa-router-entry', version: 6 });
+    expect(ROUTER_ENTRY_SECTION.text).toContain('经 pa24_route 的 decisions 接纳的项按项授权');
+    expect(ROUTER_ENTRY_SECTION.text).toContain('pa24_delegate 接下的那一项照旧按角色授权');
+    expect(ROUTER_ENTRY_SECTION.text).not.toContain('经这个入口分派的项按项授权');
     expect(ROUTER_ENTRY_SECTION.order).toBeGreaterThan(901);
     expect(ROUTER_ENTRY_SECTION.order).toBeLessThan(902);
     expect(ROUTER_ENTRY_SECTION.text.startsWith('## ')).toBe(true);

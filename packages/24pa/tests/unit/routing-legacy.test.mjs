@@ -125,6 +125,8 @@ describe('运行结束了，补充还没被读到', () => {
 
   // The time a release would need, in real time as the tests of a release wait for one.
   const noReleaseGoesBy = async () => { for (let waited = 0; waited < 1500; waited += 40) await ticks(40); };
+  /** Where the unread supplement stands in the runs of the work: which run holds it, how far it got. */
+  const supplementStands = async (f, workA) => f.rows("select i.run_id, i.status, i.adopted_turn from pa24_worker_run_input i join pa24_worker_run r on r.id = i.run_id where r.work_item_id = $1 and i.scope->>'input' = 'followup'", [workA]);
 
   it('交办先超时、主人续办后又亲手停下，进程随后丢了：这次运行没读到的补充不退回——超时的是上一次运行', async () => {
     const { f, workA } = await supplemented();
@@ -141,12 +143,19 @@ describe('运行结束了，补充还没被读到', () => {
   it('交办先超时、主人续办后运行还在等这条补充，进程随后丢了：补充留在原处，不退回', async () => {
     const { f, workA } = await supplemented();
     await continuedAfterTimeout(f, workA, 'waiting', null, 'waiting_input');
+    const stood = await supplementStands(f, workA);
+    // The supplement is the continued run's, still waiting to be taken.
+    expect(stood).toEqual([{ run_id: 'run-continued', status: 'received', adopted_turn: null }]);
 
     await f.restart();
     await noReleaseGoesBy();
 
     expect((await decisions(f, 'om_unread')).map(row => row.kind)).toEqual(['attach']);
+    expect((await inboxRow(f, 'om_unread'))[0].request_id).not.toBe('handback:om_unread');
     expect(leadHeard(f)).toHaveLength(1);
+    // The inbox row itself does change on a restart: the dispatcher goes over the row a lost process left
+    // unfinished. So that the supplement stays in place is said of the run's input.
+    expect(await supplementStands(f, workA)).toEqual(stood);
   });
 
   it('主人亲手停下的交办：未读的补充不释放，原处不动', async () => {
@@ -154,9 +163,9 @@ describe('运行结束了，补充还没被读到', () => {
     const runs = await runsOf(f, workA);
 
     await f.rt.control({ action: 'stop', workId: workA }, f.agents.get(f.access()));
-    // The time a release would need, in real time as the release tests below wait for one: that it did not
-    // happen is observed, not assumed from asserting at once.
-    for (let waited = 0; waited < 1500; waited += 40) await ticks(40);
+    // The time a release would need, in real time as the release tests wait for one: that it did not happen is
+    // observed, not assumed from asserting at once.
+    await noReleaseGoesBy();
 
     expect((await decisions(f, 'om_unread')).map(row => row.kind)).toEqual(['attach']);
     expect((await inboxRow(f, 'om_unread'))[0].request_id).not.toBe('handback:om_unread');

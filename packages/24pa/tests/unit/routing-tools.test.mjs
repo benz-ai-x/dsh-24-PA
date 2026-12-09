@@ -228,6 +228,19 @@ describe('pa24_delegate：兼容工具从受信回合定位分派项', () => {
     expect(await counts(f)).toEqual({ ...NOTHING, routing_decision: 1, work_item: 1, work_mandate: 1, work_input: 1 });
   });
 
+  it('接单后的跟进步骤都成了、回执那一行却写不进去：交办不留成「接纳了却不在回执里」——同样记为失败、授权撤回，错误答给模型，不启动', async () => {
+    const { f, call } = await setup();
+    await call('pa24_route', { items: [ITEMS[1]] });
+    const join = vi.spyOn(f.rt.repos.routingReceipts, 'join').mockRejectedValueOnce(new Error('账本写不进回执'));
+    const failed = await call('pa24_delegate', { worker: 'tasks', title: '待办清单', instruction: '列出我今天到期的待办' });
+    expect(JSON.stringify(failed)).toMatch(/账本写不进回执/);
+    expect(await f.rows('select status, progress, mandate_state from pa24.work_item')).toEqual([{ status: 'failed', progress: '事项准入未完成：账本写不进回执', mandate_state: 'revoked' }]);
+    expect(await f.rows('select 1 as row from pa24.routing_receipt_member')).toEqual([]);
+    expect(f.launches()).toBe(0);
+    expect(await counts(f)).toEqual({ ...NOTHING, routing_decision: 1, work_item: 1, work_mandate: 1, work_input: 1 });
+    join.mockRestore();
+  });
+
   it('兼容工具的回合输出原样作回复、不截断；回归记下它的实际长度', async () => {
     const { f, call } = await setup();
     await call('pa24_route', { items: [ITEMS[1]] });
