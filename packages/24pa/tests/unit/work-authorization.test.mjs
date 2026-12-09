@@ -22,7 +22,7 @@ const ITEM = { id: 'mandate-a', decisionId: 'decision-a', access: 'item', ownerE
   grant('calendar_create', { effect: 'write', targets: [{ ...TEAM, capability: 'create' }], basis: BASIS }),
   grant('meeting_schedule', { effect: 'write' }), grant('plan_today', { effect: 'write' }),
 ] };
-/** The owner as the platform knows her: who a to-do's assignee or a message's recipient may be. */
+/** The owner as the platform knows them: who a to-do's assignee or a message's recipient may be. */
 const RECIPIENT = 'ou_owner';
 const ask = (action, args, mandate = ITEM) => authorizeWorkAction({ action, args, mandate, owner: OWNER, sources: SOURCES, recipient: RECIPIENT });
 /** A to-do item granted the to-do write on its list, as the role declares the rest. */

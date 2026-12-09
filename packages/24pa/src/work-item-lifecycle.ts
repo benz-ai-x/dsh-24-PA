@@ -132,7 +132,7 @@ export class WorkItemLifecycle {
     if (!item || !UNSETTLED_WORK_STATUSES.some(status => status === item.status)) throw new Error('此事项已结束。');
     const stopped = await repo.update(id, { status: 'stopped', progress: '本人要求停止；已完成及待核对的外部效果保留' });
     this.deps.track(stopped!);
-    // Out of time is not the owner's stop: what the run never read is still hers to have evaluated again.
+    // Out of time is not the owner's stop: what the run never read is still theirs to have evaluated again.
     if (status === 'timed_out' && stopped) this.releaseUnread(stopped, 'timed_out');
     await repo.stopReceipt(id, false, status);
     if (item.status === 'running' || item.status === 'needs_reconciliation') await this.deps.interrupt(item);

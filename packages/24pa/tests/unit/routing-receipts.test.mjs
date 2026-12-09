@@ -203,7 +203,7 @@ describe('平台写了 1 次，本地回执丢了', () => {
     expect(await createCalls(f)).toHaveLength(1);
   });
 
-  it('平台上的日程不是主人组织的：不算她的原操作，保留未知', async () => {
+  it('平台上的日程不是主人组织的：不算主人的原操作，保留未知', async () => {
     const { f, workId } = await granted();
     await f.larkNext({ failNext: { command: 'calendar.create_unknown' } });
     await expect(f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).rejects.toThrow();

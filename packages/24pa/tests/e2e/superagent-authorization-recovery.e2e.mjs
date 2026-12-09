@@ -37,7 +37,7 @@ const withdraw = { includes: WITHDRAW, tool: { name: 'pa24_route', input: { revo
 const halt = { includes: HALT, tool: { name: 'pa24_jobs', input: { action: 'stop', workId: '{{workId}}' } } };
 const SUPPLEMENT = '只看三点以后的', CONTINUE = '把日程查询再办一遍';
 const QUERY = { name: 'pa24_work', input: { action: 'calendar_query', from: `${DAY}T13:00:00+08:00`, to: `${DAY}T18:00:00+08:00` } };
-/** A Worker's call that makes its run wait for the owner; she answers with a reply, as a supplement reaches it. */
+/** A Worker's call that makes its run wait for the owner; they answer with a reply, as a supplement reaches it. */
 const WAIT = { name: 'pa24_run', input: { action: 'wait', kind: 'input', reason: '请说明范围' } };
 const WAITING = { workerTool: WAIT, workerReply: '等待说明。' };
 
@@ -234,7 +234,7 @@ it('新版交办找不到授权快照：报告数据异常，之后的业务动�
 
 /** An item as work was made before the entry, and still is where the entry is off: `pa24_delegate`, no routing
  *  decision, no authorization. Its first run asked for the schedule and ended. Then the instance is started again
- *  with the entry on, the owner has it continued, and the continued run waits for her word. */
+ *  with the entry on, the owner has it continued, and the continued run waits for their word. */
 async function oldWaiting() {
   const opened = await boot({ text: READ_QUOTE, config: { sources: SOURCES }, script: { mode: 'dispatch', leadReply: '已经安排好了。',
     delegate: { worker: 'calendar', title: '日程查询', instruction: READ_QUOTE }, workerTool: QUERY, workerReply: '明天下午三点是团队周会。' } });
@@ -262,13 +262,13 @@ it('旧交办没有新版的授权快照、证据齐全：按原来的规则续�
   void opened.say('om_supplement', SUPPLEMENT, { parentMessageId: first.message_id }).catch(() => {});
   await settled(opened, async () => (await runs(opened)).length === 2 && item(opened).status === 'completed', '续办的运行按补充办完');
 
-  // Her supplement went to the run that was waiting for it: no third run, nothing decided or authorized on her behalf.
+  // Their supplement went to the run that was waiting for it: no third run, nothing decided or authorized on their behalf.
   expect((await runs(opened)).length).toBe(2);
   expect((await supplements(opened, item(opened).id)).at(-1)).toMatchObject({ status: 'adopted' });
   noInvented(opened);
   expect(await opened.rows('select id from pa24_routing_decision where work_item_id = ?', item(opened).id)).toEqual([]);
   expect(opened.rows("select status, error from pa24_inbox where event_id = 'om_supplement'")).toEqual([{ status: 'delivered', error: null }]);
-  // The answer comes back where the item's results always went: to the owner, on the channel she wrote on.
+  // The answer comes back where the item's results always went: to the owner, on the channel they wrote on.
   const answers = opened.rows("select channel, target from pa24_outbox where dedup_key like 'workitem:%' and status = 'sent'");
   expect(answers.length).toBeGreaterThan(1);
   expect(answers.every(row => row.channel === 'feishu' && row.target === 'ou_test_owner')).toBe(true);

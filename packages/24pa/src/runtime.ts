@@ -2896,7 +2896,7 @@ export class PaRuntime {
   /** A reply to one of our messages, with the isolated entry on (#350): the work it names takes it as a
    * supplement — no new evaluation, work item or mandate. A reply that may belong to more than one item is
    * asked about once; the owner's answer, read back by the question's own message id, takes the original
-   * words to the item she names. False when it names nothing the entry routed: it is read as a new message. */
+   * words to the item they name. False when it names nothing the entry routed: it is read as a new message. */
   private async attachReply(row: InboxRow, event: InboundEvent, input: string): Promise<boolean> {
     const routing = this.routingFor(), parentMessageId = event.parentMessageId;
     if (!routing || !parentMessageId) return false;
@@ -2946,7 +2946,7 @@ export class PaRuntime {
 
   /** The reply goes to one piece of work as its executor's input (#350). What cannot take it is refused
    * before anything is decided; what can takes it through the admission every input to a Worker session gets.
-   * The owner's words are handed over as she wrote them, with how the reply came to name this item. */
+   * The owner's words are handed over as they wrote them, with how the reply came to name this item. */
   private async supplement(candidate: AttachCandidate, input: { supplement: TriggerEventRow; answers: TriggerEventRow[]; reason: AttachReason; inboxEventId: string }): Promise<void> {
     const repos = this.repos!, attach = this.routingFor()!.attach, item = candidate.item, messages = [input.supplement, ...input.answers];
     const refuse = async (key: string, text: string, reason: string): Promise<void> => {
@@ -3054,7 +3054,7 @@ export class PaRuntime {
   /** A run of work the entry accepted ended on its own with supplements it never read (#352). The owner's words
    * reached nobody and were answered by nobody, and nothing handed them back: they go back to the entry, as a
    * handback the run itself did not make, saying so — and saying whether the work finished or ran out of time.
-   * What she stopped herself stays where it is: stopped work is released only when it was stopped by time. */
+   * What the owner stopped stays where it is: stopped work is released only when it was stopped by time. */
   private async releaseUnread(item: WorkItemRow, end: WorkEnd): Promise<void> {
     const routing = this.routingFor();
     if (!routing || !item.decision_id || !(end === 'timed_out' || ['completed', 'failed'].includes(item.status))) return;

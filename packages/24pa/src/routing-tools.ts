@@ -45,7 +45,7 @@ export interface RouteItemInput { quote: unknown; occurrence?: unknown; role: un
  * parameters; for a professional role neither field has a meaning. */
 export interface RouteDecisionInput {
   quote: unknown; occurrence?: unknown; note?: unknown; line: unknown; skill?: unknown; parameters?: unknown;
-  /** The domains the owner's words ask to change, each on her own words (#350), for an item of either executor. */
+  /** The domains the owner's words ask to change, each on their own words (#350), for an item of either executor. */
   writes?: unknown;
   /** The registered source the item concerns, per domain, by id or name (#350), for an item of either executor. */
   targets?: unknown;
@@ -56,7 +56,7 @@ export type RouteResult =
   | { quote: string; outcome: 'accepted' | 'repeated'; workId: string; decisionId: string; decisionItemId: string; mandateId: string }
   | { quote: string; outcome: 'refused'; reason: string };
 
-/** The owner's withdrawal of one authorization she granted before (#352). `quote` is her own words withdrawing
+/** The owner's withdrawal of one authorization they granted before (#352). `quote` is their own words withdrawing
  * it, in the message the calling turn consumed; `workId` is the item accepted before whose authorization is
  * withdrawn. */
 export interface RouteRevokeInput { quote: unknown; occurrence?: unknown; workId: unknown }
@@ -83,7 +83,7 @@ export interface RoutingToolHost {
   now(): Date;
 }
 
-/** Where the owner's words are in her message. A quote that is not there is not hers; one that is there
+/** Where the owner's words are in their message. A quote that is not there is not theirs; one that is there
  * more than once has to be said which. */
 export function locateOwnerWords(text: string, quote: unknown, occurrence?: unknown): OwnerIntentRef {
   if (typeof quote !== 'string' || !quote.trim()) throw new Error('分派项的 quote 不能为空：逐字写出主人这条消息里的一句话。');
@@ -120,8 +120,8 @@ export interface ItemAccess {
 
 /** What an executor declares, narrowed to one item routed by `pa24_route` (#350): a professional role's actions,
  * or a managed business Skill's. A platform write is granted only where the owner's own words asked for it, and
- * on one target fixed here — the source she named, else the workspace's default as it stands; a read of that
- * domain is narrowed to the source she named. Actions outside the authorization tables keep what was declared. */
+ * on one target fixed here — the source they named, else the workspace's default as it stands; a read of that
+ * domain is narrowed to the source they named. Actions outside the authorization tables keep what was declared. */
 export function itemCapabilities(declared: CapabilityGrant[], access: ItemAccess, sources: SourceConfiguration): CapabilityGrant[] {
   const target = (domain: SourceDomain, capability: SourceCapability) => ({
     domain, capability, sourceId: selectSource(sources, domain, access.targets[domain] ? { sourceId: access.targets[domain] } : {}, true).source.id,
@@ -147,7 +147,7 @@ export function itemGrant(roleDef: WorkerRoleDefinition, access: ItemAccess, sou
 const quoteOf = (item: { ownerIntentRef?: OwnerIntentRef; owner_intent_ref?: OwnerIntentRef }) => (item.ownerIntentRef ?? item.owner_intent_ref)!.quote;
 
 /** The two tools the Lead has for new work (#349), over one acceptance interface. `pa24_route` names the items
- * of an owner message by her own words and decides them one by one; `pa24_delegate` keeps its arguments and
+ * of an owner message by their own words and decides them one by one; `pa24_delegate` keeps its arguments and
  * accepts the one item left when the turn leaves no doubt which one is meant. A tool call id, a title, the
  * order of a list or a note never identifies an item: only the owner's words do. */
 export class RoutingTools {
@@ -251,8 +251,8 @@ export class RoutingTools {
     return { workId: row.id, worker: args.worker, status: 'queued', message: '事项已接纳；接纳不代表完成。' };
   }
 
-  /** The owner withdraws the authorization of one item, on her words in this message. It is no work to route:
-   * nothing is pinned for it and the evaluation's time does not matter — what she withdrew stands whether or not
+  /** The owner withdraws the authorization of one item, on their words in this message. It is no work to route:
+   * nothing is pinned for it and the evaluation's time does not matter — what they withdrew stands whether or not
    * this message also asks for something. */
   private async revoke(event: RoutedEvent, raw: RouteRevokeInput): Promise<RevokeResult> {
     const quote = typeof raw.quote === 'string' ? raw.quote : '', workId = typeof raw.workId === 'string' ? raw.workId : '';

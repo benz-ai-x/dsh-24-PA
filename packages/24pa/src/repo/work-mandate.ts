@@ -18,7 +18,7 @@ export interface CapabilityGrant {
   effect: 'read' | 'write';
   /** Where the grant may act. Absent: wherever the action's own checks allow. */
   targets?: GrantTarget[];
-  /** The owner's own words, in her message, that a write rests on. */
+  /** The owner's own words, in their message, that a write rests on. */
   basis?: OwnerIntentRef;
   [key: string]: unknown;
 }

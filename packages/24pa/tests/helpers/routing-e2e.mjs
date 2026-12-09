@@ -100,7 +100,7 @@ export function routingBoot(cleanup) {
       for (const line of (await readFile(`${larkState}.events.jsonl`, 'utf8')).split('\n').filter(Boolean)) { const row = JSON.parse(line); latest.set(row.event_id, row); }
       return [...latest.values()];
     };
-    /** The owner says `text` — a message of her own, or a reply quoting `parentMessageId` — whatever text the
+    /** The owner says `text` — a message of their own, or a reply quoting `parentMessageId` — whatever text the
      *  file booted with. */
     const say = (eventId, text, extra = {}) => host.api('action', { type: 'test.inject', event: { eventId, senderOpenId: 'ou_test_owner', appId: 'cli_test_app', text, ...extra } });
     /** How the stub platform answers its next create (#352): held — it writes, then waits for the release file

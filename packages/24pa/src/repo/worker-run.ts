@@ -127,7 +127,7 @@ export class WorkerRunRepo {
       where i.scope->>'input' = 'followup' and i.status = 'received' and i.adopted_turn is null`)).rows.map(row => row.work_item_id);
   }
   /** Whether a run of the work stopped because it ran out of time (#352): the item is stopped then, as it is when
-   *  the owner stops it herself, and only the run's own reason tells the two apart. */
+   *  the owner stops it themself, and only the run's own reason tells the two apart. */
   async timedOut(workItemId: string): Promise<boolean> {
     return (await this.db.query("select 1 as row from pa24.worker_run where work_item_id = $1 and stop_reason = 'timed_out' limit 1", [workItemId])).rows.length > 0;
   }

@@ -606,7 +606,7 @@ it('回执写不进去（受管业务 Skill，进程没有丢）：运行不被�
 // own store holds the input the run took and the turn that is consuming it; and the process is lost. The recovery
 // of starts (#351) keeps the run and its input; the recovery of receipts (#352) goes for the answer of the write
 // on the operation's own record. Neither starts, sends, writes or announces anything again. On what the owner
-// then has had verified she finishes the work, and the notice of its result is put right in the two ways an
+// then has had verified they finish the work, and the notice of its result is put right in the two ways an
 // outbox row can need.
 
 /** How the work goes on once the owner has had the write verified. The Worker asks for its write once more — what
@@ -658,7 +658,7 @@ it('同一交办的联合恢复：平台收下 1 次写入、答复未到账时�
     return { workspaceBinding, work: history.work, runs: history.runs.total, unsettled: history.unsettled,
       run: await opened.host.api('worker.run', { workspaceBinding, runId: current.active_worker_run_id }) };
   };
-  /** The owner's command on the work, from the panel, on the revision the plugin last showed her. */
+  /** The owner's command on the work, from the panel, on the revision the plugin last showed them. */
   const command = (shown, op, extra = {}) => opened.host.api('action', { type: 'work.change', workspaceBinding: shown.workspaceBinding, workId: shown.work.id,
     expectedRevision: shown.work.revision, requestId: randomUUID(), op, instruction: '', confirm: true, ...extra });
   /** The process is lost with the write's answer still held, and starts again on a platform that answers as `platform` says. */
@@ -687,7 +687,7 @@ it('同一交办的联合恢复：平台收下 1 次写入、答复未到账时�
   expect(opened.results(before.work)).toEqual([]);
   const first = tally((await opened.runs())[0]), countsLost = await counts();
   expect(first).toMatchObject({ ...still, startCalls: 1, hostAccepted: 1, capacityCalls: 1, submitCalls: 1 });
-  // What the owner has been told is the one acceptance of her message.
+  // What the owner has been told is the one acceptance of their message.
   expect(first.ownerTold).toHaveLength(1);
   expect(first.ownerTold[0]).toMatch(/^已安排交办：建复盘会：/);
 
@@ -704,8 +704,8 @@ it('同一交办的联合恢复：平台收下 1 次写入、答复未到账时�
     checked: { at: expect.stringMatching(/^\d{4}-/), reason: expect.stringContaining('没有读全') } }]);
   expect(json(operation().receipt)).toMatchObject({ _check: { reason: expect.stringContaining('没有读全') } });
   expect(second).toMatchObject(still);
-  // The owner is not told of a result (there is none), nor that anything has to be checked: she is told that when
-  // she looks at the work.
+  // The owner is not told of a result (there is none), nor that anything has to be checked: they are told that when
+  // they look at the work.
   expect(second.ownerTold).toEqual([]);
   expect(await platformWrites(opened)).toHaveLength(1);
   expect(opened.results(before.work)).toEqual([]);
@@ -732,7 +732,7 @@ it('同一交办的联合恢复：平台收下 1 次写入、答复未到账时�
   expect(checked.unsettled ?? []).toEqual([]);
   const countsSettled = await counts();
 
-  // The owner stops the run she cannot vouch for, records what she verified of it, and has the work go on.
+  // The owner stops the run they cannot vouch for, records what they verified of it, and has the work go on.
   await command(checked, 'stop');
   await comesTo(opened, async () => { const shown = await detail(); return shown.work.status === 'stopped' && shown.run.run.status === 'stopped'; }, '交办与运行停止');
   const stopped = await detail(), unvouched = stopped.run.calls.filter(call => ['running', 'unknown'].includes(call.status));

@@ -24,7 +24,7 @@ export type Located =
   /** The work the quoted message names: one item, or several the owner has to choose from. */
   | { kind: 'work'; candidates: AttachCandidate[]; reason: AttachReason }
   /** An answer to the entry's question: the supplement it answers, what the owner wrote before while choosing,
-   * and what was offered to her. */
+   * and what was offered to them. */
   | { kind: 'answer'; supplement: TriggerEventRow; earlier: TriggerEventRow[]; candidates: AttachCandidate[] };
 
 /** The candidates oldest first: the order the acceptance receipt listed them in, so the question's numbers are
@@ -115,7 +115,7 @@ export class WorkAttach {
 
   /** That a message belongs to one piece of work: an `attach` decision, made without an evaluation and on the
    * item's own mandate. Nothing is created for the work: the same message about the same item is decided once.
-   * `answeredBy` are the owner's later messages the decision rests on — her answers to the entry's question;
+   * `answeredBy` are the owner's later messages the decision rests on — their answers to the entry's question;
    * each of them, and the message itself, leads to the decision. */
   async attach(input: { trigger: TriggerEventRow; candidate: AttachCandidate; reason: AttachReason; note: string; policyVersion: string;
     answeredBy?: readonly TriggerEventRow[] }): Promise<RoutingDecisionRow> {
@@ -179,7 +179,7 @@ export class WorkAttach {
 
   /** The reply answers one of the entry's questions. A question is about a message, which may itself have been
    * an answer to an earlier question: read back through them to the first message of the chain, the owner's
-   * supplement, and keep what she wrote on the way as what she wrote while choosing. */
+   * supplement, and keep what they wrote on the way as what they wrote while choosing. */
   private async answered(eventId: string): Promise<Located> {
     const { inbox, messageRoutes, triggerEvents } = this.deps.repos;
     const earlier: TriggerEventRow[] = [];

@@ -4,7 +4,7 @@ import { routingFixture, until, ticks } from '../helpers/routing-runtime.mjs';
 
 // #352: two rules about work that no run is waiting for any more.
 // - A run of work the entry accepted ends with supplements it never read. The owner's words reached nobody and
-//   were answered by nobody: they go back to the entry to be evaluated again — unless she stopped the work.
+//   were answered by nobody: they go back to the entry to be evaluated again — unless they stopped the work.
 // - Work the entry did not accept (made before the entry, or delegated directly) receives a supplement. With the
 //   entry on it goes on only on the evidence its own record keeps; what is missing is said, nothing is invented.
 

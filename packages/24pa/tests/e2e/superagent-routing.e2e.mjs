@@ -199,7 +199,7 @@ it('入口打开：主人的补充归到已在办的交办——引用原消息�
   expect(rows("select kind, inbox_event_id from pa24_message_route where kind = 'clarify' order by inbox_event_id"))
     .toEqual([{ kind: 'clarify', inbox_event_id: 'om_follow_f' }, { kind: 'clarify', inbox_event_id: 'om_follow_f2' }]);
 
-  // The owner answers the first question by quoting it: the original words, found again by the question's message id, go to the item she named.
+  // The owner answers the first question by quoting it: the original words, found again by the question's message id, go to the item they named.
   await inject('om_follow_answer', { text: '日程查询', messageId: 'om_msg_answer', parentMessageId: platformMessageOf(rows, 'clarify:om_follow_f') });
   await host.waitUntil(() => inputsOf(a.id).length === 2, { label: '补充交给日程', timeoutMs: 120_000 });
   expect(inputsOf(b.id)).toHaveLength(1);
@@ -214,7 +214,7 @@ it('入口打开：主人的补充归到已在办的交办——引用原消息�
   expect(JSON.parse(aInputs[1].scope).ownerInput).toEqual({ kind: 'feishu', sourceId: 'om_follow_f', authority: expect.any(String), messages: [{ id: 'om_follow_f', text: supplement }] });
   expect(inputsOf(b.id).map(row => row.status)).toEqual(['adopted']);
   expect([runsOf(a.id), runsOf(b.id)]).toEqual([1, 1]);
-  // Only the schedule Worker's session was shown it: the owner's words as she wrote them, then what she wrote while choosing.
+  // Only the schedule Worker's session was shown it: the owner's words as they wrote them, then what they wrote while choosing.
   const handed = llm.log.filter(request => (request.inputs ?? []).some(message => textBlocks(message).some(text => text.includes('[本人补充]'))));
   expect(handed.length).toBeGreaterThan(0);
   const words = [...new Set(handed.flatMap(request => request.inputs).flatMap(textBlocks).filter(text => text.includes('[本人补充]')))];

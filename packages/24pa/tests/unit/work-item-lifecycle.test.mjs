@@ -73,7 +73,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`WorkItem lifecycle / ${b
     await finish('a'); await finish('a');
     expect(await repos.outbox.recent()).toHaveLength(1);
   });
-  it('ended work that may hold an unread supplement is handed to the release: finished, failed, or out of time — the last with its own reason; what the owner stopped herself is not', async () => {
+  it('ended work that may hold an unread supplement is handed to the release: finished, failed, or out of time — the last with its own reason; what the owner stopped themself is not', async () => {
     const released = [];
     lifecycle = new WorkItemLifecycle({ repo: () => repos.workItems, maxWorkers: () => 1, available: () => true,
       start: async () => {}, resume: async () => 'native', interrupt() {}, track() {}, release: async (item, end) => { released.push([item.id, end]); } });

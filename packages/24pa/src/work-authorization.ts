@@ -66,7 +66,7 @@ type AuthorizeInput = {
   mandate: Pick<WorkMandate, 'id' | 'decisionId' | 'capabilities' | 'access'> | null;
   /** The owner's words the item rests on. */
   owner: WorkOwnerInput | null;
-  /** The owner as the platform knows her — the only one a to-do may be made the responsibility of. Null where
+  /** The owner as the platform knows them — the only one a to-do may be made the responsibility of. Null where
    *  that is not known: then no one may be named. */
   recipient?: string | null;
   /** The dispatch decision that accepted the item; null for work the entry did not accept. */
@@ -109,7 +109,7 @@ export function authorizeWorkAction(input: AuthorizeInput): ActionVerdict {
     ({ allowed: false, code, reason, target, grant, allowedActions: granted });
   const scope = workActionTarget(action);
   const grant = mandate.capabilities.find(capability => capability.kind === 'pa24' && capability.name === action) ?? null;
-  if (!grant) return refuse('not_granted', `「${action}」不在这一项的授权之内：接纳时按主人的原话只授予了 ${granted.join('、')}。授权之外的事请向主人说明，由她重新交办。`);
+  if (!grant) return refuse('not_granted', `「${action}」不在这一项的授权之内：接纳时按主人的原话只授予了 ${granted.join('、')}。授权之外的事请向主人说明，由主人重新交办。`);
   // What would reach someone other than the owner, whatever else the item was granted.
   const others = action === 'meeting_schedule' ? '向参会人发出邀请'
     : action === 'outreach_send' ? '向他人发信'

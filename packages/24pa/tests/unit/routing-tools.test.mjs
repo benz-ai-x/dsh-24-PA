@@ -5,7 +5,7 @@ import { WORKER_PROMPTS } from '../../lib/prompts.js';
 import { EVENT_E as E, QUOTE_A as A, QUOTE_B as B, routingFixture, ownerMessage, until, submitted, leadTurn } from '../helpers/routing-runtime.mjs';
 import { managedSkill } from '../helpers/superagent-dispatch.mjs';
 
-// #349: the two tools share one acceptance interface. `pa24_route` names the items of an owner message by her
+// #349: the two tools share one acceptance interface. `pa24_route` names the items of an owner message by their
 // own words and decides them one by one; `pa24_delegate` keeps its arguments and accepts the one item left
 // when the turn leaves no doubt which one is meant. Everything goes through WorkRouter.accept.
 
@@ -527,7 +527,7 @@ describe('受管业务 Skill 经 pa24_route 分派（#350）', () => {
 });
 
 // #350: what a routed item may touch is fixed when it is accepted, item by item. A platform write rests on the
-// owner's own words in her message; a read is narrowed to the source she named, where she named one.
+// owner's own words in their message; a read is narrowed to the source they named, where they named one.
 describe('pa24_route 按项授权（#350）：写授权落在主人原话上，读授权可按登记来源收窄', () => {
   /** Two calendar sources and one to-do list, as the owner registered them; the personal calendar is the default. */
   const SOURCES = { version: 1, entries: [
