@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { QUOTE_A as A, routingFixture, ownerMessage, leadTurn, until, submitted } from '../helpers/routing-runtime.mjs';
+import { QUOTE_A as A, routingFixture, ownerMessage, leadTurn, until, submitted, settle } from '../helpers/routing-runtime.mjs';
 
 // What the plugin tells the host's event bus as it goes (#351): the steps of a start, each told as it begins, and
 // an outbox row's asking of the channel and the channel's taking it. Whoever needs to know where a start or a
@@ -18,16 +18,14 @@ const ITEMS = [{ quote: A, role: 'calendar', title: '日程查询' }];
 const LINE_A = '日程查询：查明天下午的日程';
 const ok = result => { expect(result.isError, JSON.stringify(result)).not.toBe(true); return result.value; };
 
-/** Hears the bus as any listener would, and keeps for each thing said what was on record at that moment: how
+/** Listens to the bus as any listener would, and keeps for each thing heard what was on record at that moment: how
  *  many starts the host had been asked for, how many messages the channel had been asked for, and a ledger read
- *  queued as it was said — which runs before the step's own first write, queued after it. */
+ *  queued as it was heard — which runs before the step's own first write, queued after it. */
 function listening(f) {
   const heard = [];
-  const emit = f.ctx.emit;
-  f.ctx.emit = (name, event) => {
-    emit(name, event);
+  for (const name of ['pa24/start', 'pa24/delivery']) f.ctx.on(name, event => {
     heard.push({ name, ...event, startsSoFar: f.launches(), sentSoFar: f.rt.getTransport()?.sent.length ?? 0, claims: f.rows('select count(*) as n from pa24.run_launch') });
-  };
+  });
   return heard;
 }
 
@@ -93,20 +91,33 @@ describe('插件在宿主总线上的告知', () => {
     expect(said.map(entry => entry.sentSoFar)).toEqual([0, 1]);
   });
 
-  it('总线上的监听方出了错：交办照常启动，不因别人听错话而失败；出错在日志里说', async () => {
+  it('总线上的一个监听方当场出错：交办照常启动，不因别人听错话而失败；排在它后面的监听方照样听到；出错在日志里说', async () => {
     const { f, call } = await setup();
-    const emit = f.ctx.emit, warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    f.ctx.emit = (name, event) => { emit(name, event); throw new Error('a listener broke'); };
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    f.ctx.on('pa24/start', () => { throw new Error('a listener broke'); });
+    const heard = listening(f);
     const workA = ok(await call('pa24_route', { items: ITEMS, decisions: [{ quote: A, note: '只读日程，不改日程', line: LINE_A }] })).results[0].workId;
     await until(() => f.launches() === 1, 'the Worker to be started');
+    expect(await f.rows('select status, progress from pa24.work_item where id = $1', [workA])).toEqual([{ status: 'running', progress: expect.not.stringContaining('a listener broke') }]);
+    expect(heard.map(entry => entry.step)).toEqual(['capacity', 'submit']);
+    expect(warned.mock.calls.filter(args => String(args[0]).includes('pa24/start'))).toHaveLength(2);
+  });
+
+  it('总线上的一个监听方没有当场出错、它交回的承诺却没有兑现：也只进日志，进程不倒，交办照常启动', async () => {
+    const { f, call } = await setup();
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    f.ctx.on('pa24/start', () => Promise.reject(new Error('a listener broke later')));
+    const workA = ok(await call('pa24_route', { items: ITEMS, decisions: [{ quote: A, note: '只读日程，不改日程', line: LINE_A }] })).results[0].workId;
+    await until(() => f.launches() === 1, 'the Worker to be started');
+    await settle();
     expect(await f.rows('select status, progress from pa24.work_item where id = $1', [workA])).toEqual([{ status: 'running', progress: expect.not.stringContaining('a listener broke') }]);
     expect(warned.mock.calls.filter(args => String(args[0]).includes('pa24/start'))).toHaveLength(2);
   });
 
   it('总线上的监听方出了错：出站消息照常问渠道、照常记为送达', async () => {
     const opened = await answered(cleanup);
-    const emit = opened.f.ctx.emit, warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    opened.f.ctx.emit = (name, event) => { emit(name, event); throw new Error('a listener broke'); };
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    opened.f.ctx.on('pa24/delivery', () => { throw new Error('a listener broke'); });
     await opened.f.rt.sendOutbox();
     expect(await opened.f.rt.getTransport().sent).toEqual([expect.objectContaining({ text: opened.reply })]);
     expect(await opened.f.rows('select status from pa24.outbox where dedup_key = $1', [opened.key])).toEqual([{ status: 'sent' }]);

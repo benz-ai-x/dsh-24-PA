@@ -46,10 +46,13 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
    * the test says the process was lost before the flush; a test adds what the run went on to do. */
   const histories = new Map(), parents = new Map();
   const host = { flushed: true, /** The host took the input, and the process was lost before its answer got anywhere. */ hangAfterAccept: false };
-  // The host's event bus, as far as the plugin uses it: what the plugin tells the host as it goes, in order.
-  const told = [];
+  // The host's event bus as the host has it, as far as the plugin uses it: who listens to what. `emit` calls every
+  // listener of an event in a row and lets one that fails stop the row; `events.dispatch` hands them over one by one.
+  const listeners = new Map();
   const ctx = {
-    emit: (name, event) => { told.push({ name, ...event }); },
+    on: (name, listen) => { if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name).add(listen); return () => listeners.get(name)?.delete(listen); },
+    emit: (name, ...params) => { for (const listen of listeners.get(name) ?? []) listen(...params); },
+    events: { dispatch: (type, args) => [...(listeners.get(args[0]) ?? [])].map(listen => (...params) => listen(...params)) },
     skills: null, get: name => name === 'sessionQuery' ? { observeSession: async id => ({ projections: { values: { subagentCatalog: catalogs.get(id) ?? [] } }, [Symbol.dispose]: () => {} }) } : name === 'agents' ? agents
       // `path` is the workspace, defined below: the session's recorded working directory.
       : name === 'sessionPersistence' ? { open: async (id, mode) => {
@@ -141,7 +144,7 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
   /** The id the platform gave the message that carried outbox row `dedupKey`, once it was delivered: what a
    * reply to it quotes. The fake transport derives it from the row, as the real one's idempotency key is. */
   const platformMessage = async dedupKey => (await rows('select message_id from pa24.outbox where dedup_key = $1', [dedupKey]))[0]?.message_id ?? null;
-  const f = { root, rt, ctx, options, path, agents, prompts, sent, access, inject, taken, endTurn, turnEvents, sessionOf, rows, outbox, platformMessage, launches: () => launches, launched, persisted, histories, parents, host, told,
+  const f = { root, rt, ctx, options, path, agents, prompts, sent, access, inject, taken, endTurn, turnEvents, sessionOf, rows, outbox, platformMessage, launches: () => launches, launched, persisted, histories, parents, host,
     setStartHook: hook => { startHook = hook; }, startSilently: () => { silentStart = true; },
     /** The plugin's process starts again on the workspace it had: no Worker or Skill run session is live any
      * more, and what they left is read from the host's store. */

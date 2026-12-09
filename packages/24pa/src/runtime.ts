@@ -1403,8 +1403,8 @@ export class PaRuntime {
     // And a supplement that a run took but ended without reading is still the owner's to have evaluated again (#352).
     for (const workItemId of await this.repos!.workerRuns.unreadWork()) {
       const item = await this.repos!.workItems.get(workItemId);
-      // How the work ended is on its own record: finished, or out of time where only the run says so.
-      if (item) await this.releaseUnread(item, await this.repos!.workerRuns.timedOut(workItemId) ? 'timed_out' : 'ended')
+      // How the work ended is on the record of its own active run: finished, or out of time where only the run says so.
+      if (item) await this.releaseUnread(item, await this.repos!.workerRuns.stoppedByTime(workItemId) ? 'timed_out' : 'ended')
         .catch(error => console.warn(`[pa24] 未读补充退回重评未完成（${workItemId}）：${(error as Error).message}`));
     }
     // Work whose submit was never claimed (#351) was not asked of the host: the recoveries below have nothing
@@ -2613,12 +2613,23 @@ export class PaRuntime {
   }
 
   /** Tells the rest of the host something as the plugin goes (`Pa24Events`), only while the isolated entry is on:
-   * the events are the entry's, and with it off nothing of this branch is in the path. What a listener does with
-   * what it hears is its own: one that fails is said in the log, and fails no work of the owner's. */
+   * the events are the entry's, and with it off nothing of this branch is in the path. The listeners are called one
+   * by one, as the host tells its own: what a listener returns is not waited for, and one that fails — at once, or
+   * in what it returned — is said in the log, and keeps neither the other listeners from hearing nor the owner's
+   * work from going on. */
   private tell<K extends keyof Pa24Events>(event: K, ...args: Parameters<Pa24Events[K]>): void {
     if (!this.routerEntry) return;
-    try { this.ctx.emit(event, ...args); }
-    catch (error) { console.warn(`[pa24] 宿主总线的监听方出错（${event}）：${this.sanitizeDiagnostic(String((error as Error)?.message ?? error))}`); }
+    const said = (error: unknown): void => console.warn(`[pa24] 宿主总线的监听方出错（${event}）：${this.sanitizeDiagnostic(String((error as Error)?.message ?? error))}`);
+    // The listeners are handed over with the arguments; what each is called with is kept apart from that list.
+    let listeners: ((...args: unknown[]) => unknown)[];
+    try { listeners = this.ctx.events.dispatch('emit', [event, ...args]); }
+    catch (error) { said(error); return; }
+    for (const listen of listeners) {
+      try {
+        const returned = listen(...args) as { then?: unknown } | undefined;
+        if (typeof returned?.then === 'function') void (returned as Promise<unknown>).catch(said);
+      } catch (error) { said(error); }
+    }
   }
 
   /** The run admission for the ledger in use, or null before one is bound. It follows the ledger, as the entry does. */
@@ -2710,17 +2721,17 @@ export class PaRuntime {
     const onThisRun = intent.executor === 'worker' ? item.execution_id === intent.id : item.active_skill_run_id === intent.runId;
     if (!onThisRun) return;
     const waiting = launchWaitingWords[item.execution_mode === 'skill' ? 'skill' : 'worker'];
-    const missing = gaps.map(gap => LAUNCH_GAPS[gap] ?? gap).join('；');
+    const missing = gaps.map(gap => LAUNCH_GAPS[gap] ?? gap).join('；'), lack = reason ? `${reason}（${missing}）` : missing;
     if (item.status === 'needs_reconciliation' && !isWaitingForLaunch(item)) {
       // Told once, whatever had the item wait first, or though it has said nothing yet: the evidence is shown for
       // this reason too.
-      const note = `启动核对所缺：${reason ? `${reason}（${missing}）` : missing}。`;
+      const note = `启动核对所缺：${lack}。`;
       if (item.progress?.includes(note)) return;
       const noted = await this.repos!.workItems.update(item.id, { progress: `${item.progress ?? ''}${note}` });
       if (noted) this.trackWorkItem(noted);
       return;
     }
-    const progress = `${waiting}：${reason ? `${reason}（${missing}）` : missing}。没有重新启动，也没有重发；请核对原会话后决定。`;
+    const progress = `${waiting}：${lack}。没有重新启动，也没有重发；请核对原会话后决定。`;
     if (item.status === 'needs_reconciliation' && item.progress === progress) return;
     const updated = await this.repos!.workItems.update(item.id, { status: 'needs_reconciliation', progress });
     if (updated) this.trackWorkItem(updated);
@@ -3054,10 +3065,11 @@ export class PaRuntime {
   /** A run of work the entry accepted ended on its own with supplements it never read (#352). The owner's words
    * reached nobody and were answered by nobody, and nothing handed them back: they go back to the entry, as a
    * handback the run itself did not make, saying so — and saying whether the work finished or ran out of time.
-   * What the owner stopped stays where it is: stopped work is released only when it was stopped by time. */
+   * What the owner stopped stays where it is: stopped work is released only when it was stopped by time, and
+   * `timed_out` is taken as such only for work that is stopped. */
   private async releaseUnread(item: WorkItemRow, end: WorkEnd): Promise<void> {
     const routing = this.routingFor();
-    if (!routing || !item.decision_id || !(end === 'timed_out' || ['completed', 'failed'].includes(item.status))) return;
+    if (!routing || !item.decision_id || !((end === 'timed_out' && item.status === 'stopped') || ['completed', 'failed'].includes(item.status))) return;
     for (const input of await this.repos!.workerRuns.unreadSupplements(item.id)) {
       const eventId = input.scope.ownerInput?.messages[0]?.id ?? '';
       const trigger = eventId ? await this.repos!.triggerEvents.byOrigin('feishu', eventId) : null;

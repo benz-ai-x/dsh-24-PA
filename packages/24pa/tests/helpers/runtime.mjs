@@ -30,10 +30,13 @@ export async function fixture(overrides = {}, { startInputSource = 'relay' } = {
     return { header: structuredClone(stored.header), inheritedEventCount: 0,
       read: async () => ({ events: structuredClone(stored.events) }), close: async () => {} };
   } };
-  // The host's event bus, as far as the plugin uses it: what the plugin tells the host as it goes, in order.
-  const told = [];
+  // The host's event bus as the host has it, as far as the plugin uses it: who listens to what. `emit` calls every
+  // listener of an event in a row and lets one that fails stop the row; `events.dispatch` hands them over one by one.
+  const listeners = new Map();
   const ctx = {
-    emit: (name, event) => { told.push({ name, ...event }); },
+    on: (name, listen) => { if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name).add(listen); return () => listeners.get(name)?.delete(listen); },
+    emit: (name, ...params) => { for (const listen of listeners.get(name) ?? []) listen(...params); },
+    events: { dispatch: (type, args) => [...(listeners.get(args[0]) ?? [])].map(listen => (...params) => listen(...params)) },
 skills: null, get: name => name === 'sessionPersistence' ? persistence : name === 'sessionQuery' ? { observeSession: async id => ({ projections: { values: { subagentCatalog: catalogs.get(id) ?? [] } }, [Symbol.dispose]: () => {} }) } : name === 'agents' ? agents : name === 'sessionTitle' ? titles : null, fs: { resolve: async path => path, stat: async path => stat(path).catch(() => null), readText: path => readFile(path, 'utf8'), writeText: async (path, content) => { await mkdir(join(path, '..'), { recursive: true }); await writeFile(path, content) } },
     workspaceRegistry: { list: () => [], create: async path => ({ id: path, path, title: '24私助' }) },
     sessionController: { create: async request => { if (!agents.has(request.sessionId)) agents.set(request.sessionId, { id: request.sessionId, status: 'idle', whenIdle: async () => { }, ctx: {}, session: { id: request.sessionId, header: { cwd: request.workspaceId, agentPreset: request.agentPreset }, ownEvents: () => [] } }); return { sessionId: request.sessionId }; }, rename: async request => {
@@ -71,5 +74,5 @@ skills: null, get: name => name === 'sessionPersistence' ? persistence : name ==
   const runtimes = []; const make = () => { const rt = new PaRuntime(ctx, options); runtimes.push(rt); return rt; }; const rt = make();
   const workspace = async (name, patch = {}) => { const path = join(root, name); await mkdir(path, { recursive: true }); await writeFile(join(path, 'AGENTS.md'), '# 主人规则\n\n```json\n' + JSON.stringify({ ...DEFAULT_CONFIG, ...patch }) + '\n```\n'); return path; };
   const cleanup = async () => { for (const runtime of runtimes) await runtime.stop(); await rm(root, { recursive: true, force: true }); };
-  return { root, ctx, options, rt, make, agents, prompts, nativeInputs, storedSessions, acceptInput, workspace, cleanup, titles, told };
+  return { root, ctx, options, rt, make, agents, prompts, nativeInputs, storedSessions, acceptInput, workspace, cleanup, titles };
 }

@@ -13,7 +13,8 @@ export type Pa24Start =
  *  (`PA24_ROUTER_ENTRY`): the events are the entry's, and with it off nothing of this branch is in the path.
  *  Each is told at the line it names and before the plugin's next one, so that a listener knows where a start
  *  or a delivery stands without reaching into the plugin (#351: the recovery e2e loses the process as a step
- *  begins, the way a crash does). */
+ *  begins, the way a crash does). A listener is called with the event and what it returns is not waited for; one
+ *  that fails — at once, or in what it returned — is said in the log, and keeps no other listener from hearing. */
 export interface Pa24Events {
   'pa24/start'(event: Pa24Start): void;
   /** An outbox row at the channel: `asked` — the channel is asked for the row now, and has not answered;

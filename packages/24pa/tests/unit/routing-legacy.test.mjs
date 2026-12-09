@@ -111,6 +111,44 @@ describe('运行结束了，补充还没被读到', () => {
     expect(await runsOf(f, workA)).toBe(1);
   });
 
+  /** The ledger after a first run ran out of time and the owner had the work go on in a second run: that one is
+   * the item's active run, the unread supplement is its, and it stands as `status` and `reason` say. */
+  async function continuedAfterTimeout(f, workA, status, reason, itemStatus) {
+    const [first] = await f.rows('select * from pa24_worker_run where work_item_id = $1', [workA]);
+    await f.rows("update pa24_worker_run set status = 'timed_out', stop_reason = 'timed_out' where id = $1", [first.id]);
+    await f.rows(`insert into pa24_worker_run (id, work_item_id, session_id, source, status, instruction, snapshot, stop_reason)
+      values ('run-continued', $1, $2, $3, $4, $5, $6, $7)`,
+    [workA, first.session_id, first.source, status, first.instruction, typeof first.snapshot === 'string' ? first.snapshot : JSON.stringify(first.snapshot), reason]);
+    await f.rows('update pa24_work_item set status = $2, active_worker_run_id = $3 where id = $1', [workA, itemStatus, 'run-continued']);
+    await f.rows("update pa24_worker_run_input set run_id = 'run-continued' where run_id = $1 and scope->>'input' = 'followup'", [first.id]);
+  }
+
+  // The time a release would need, in real time as the tests of a release wait for one.
+  const noReleaseGoesBy = async () => { for (let waited = 0; waited < 1500; waited += 40) await ticks(40); };
+
+  it('交办先超时、主人续办后又亲手停下，进程随后丢了：这次运行没读到的补充不退回——超时的是上一次运行', async () => {
+    const { f, workA } = await supplemented();
+    await continuedAfterTimeout(f, workA, 'stopped', 'stopped', 'stopped');
+
+    await f.restart();
+    await noReleaseGoesBy();
+
+    expect((await decisions(f, 'om_unread')).map(row => row.kind)).toEqual(['attach']);
+    expect((await inboxRow(f, 'om_unread'))[0].request_id).not.toBe('handback:om_unread');
+    expect(leadHeard(f)).toHaveLength(1);
+  });
+
+  it('交办先超时、主人续办后运行还在等这条补充，进程随后丢了：补充留在原处，不退回', async () => {
+    const { f, workA } = await supplemented();
+    await continuedAfterTimeout(f, workA, 'waiting', null, 'waiting_input');
+
+    await f.restart();
+    await noReleaseGoesBy();
+
+    expect((await decisions(f, 'om_unread')).map(row => row.kind)).toEqual(['attach']);
+    expect(leadHeard(f)).toHaveLength(1);
+  });
+
   it('主人亲手停下的交办：未读的补充不释放，原处不动', async () => {
     const { f, workA } = await supplemented();
     const runs = await runsOf(f, workA);
