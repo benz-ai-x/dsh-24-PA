@@ -50,7 +50,7 @@ import type { InboxRow } from './repo/inbox.js';
 import { ModelBudgets } from './model-budgets.js';
 import { WorkerRuns } from './worker-runs.js';
 import { WorkItemLifecycle, type WorkEnd } from './work-item-lifecycle.js';
-import { WorkCompletionHistory, workExecutionContent, dispatchedResult, isWorkExecutionInput } from './work-completion.js';
+import { WorkCompletionHistory, workExecutionContent, dispatchedResult, isWorkExecutionInput, recoverInputMarker } from './work-completion.js';
 import { enqueueOutbox } from './repo/outbox.js';
 import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, type TaskRow, type CalendarEventRow, type NewOutbox, type SkillRunRow, type TriggerEventRow } from './repo.js';
 import { RoutingEntry } from './routing-entry.js';
@@ -209,6 +209,9 @@ export class PaRuntime {
   private readonly executions = new WorkspaceExecution();
   private builtInRoles: WorkerRoleDefinition[] = [];
   private readonly workerParents = new Set<string>();
+  /** The Worker runs this process already asked the host to go on with after a restart: asked once, whatever
+   *  brings the lifecycle to look at the run again. */
+  private readonly woken = new Set<string>();
   private readonly sessionGates = new Map<string, Promise<unknown>>();
   /** The isolated message entry (#349), built for the ledger in use; see routingFor(). */
   private routingInstance: { repos: Repos; entry: RoutingEntry } | null = null;
@@ -1362,7 +1365,7 @@ export class PaRuntime {
   /** Release every acquired resource; safe to call again after a late start(). */
   private async cleanup(): Promise<void> {
     await this.executions.close();
-    this.skillRuns.dispose(); this.workerRuns.dispose();
+    this.skillRuns.dispose(); this.workerRuns.dispose(); this.woken.clear();
     await this.inboxLifecycle.stop();
     await this.workLifecycle.idle();
     await this.digest.pause();
@@ -2094,6 +2097,7 @@ export class PaRuntime {
     available: () => !!this.repos && !!this.config && !this.closed && !this.workspaceChanging,
     start: async item => { await this.startWorker(item); },
     release: (item, end) => this.releaseUnread(item, end),
+    revive: item => this.reviveWorker(item),
     resume: async (item, input) => {
       if (!this.config?.enabledWorkers.includes(item.role)) throw new Error('原职责已撤销启用，不能继续执行。');
       const selected = await this.selectedWorkSkill(item);
@@ -2690,6 +2694,46 @@ export class PaRuntime {
     const parent = session.header.parentSession, parentId = typeof parent === 'string' ? parent : parent?.id;
     return { session: { found: true, executionInputs: Object.keys(messages),
       matchesRun: session.id === intent.childSessionId && parentId === intent.parentSessionId && session.header.cwd === intent.workspacePath }, messages };
+  }
+
+  /** Asks the host to go on with a Worker's run a restart found cut short (#346): the session that asked for the
+   * run sends its child one control message, naming the input of the item's execution — which the host already
+   * holds — and carrying no instruction, the way a run waiting for budget is woken. That input is not sent again
+   * and no run is started. Only a run nothing is unknown about and nothing holds back is asked: any other is left
+   * as the lifecycle finds it. */
+  private async reviveWorker(item: WorkItemRow): Promise<boolean> {
+    const repos = this.repos, config = this.config;
+    if (!repos || !config || item.execution_mode !== 'worker' || !item.child_session_id || !item.parent_session_id) return false;
+    const childId = item.child_session_id, parentId = item.parent_session_id;
+    try {
+      const run = await repos.workerRuns.current(item.id);
+      if (!run || run.status !== 'running' || !config.enabledWorkers.includes(item.role)) return false;
+      const control = await repos.runControls.get(run.id);
+      // A run held back — stopped, out of time, or waiting for budget — goes on by its own way, not this one.
+      if (control && (!canFinishDispatchedStep(control.state) || control.state.blocks.some(block => block.kind === 'budget'))) return false;
+      // A call or a write whose result is not on record is checked first: going on could repeat it.
+      await repos.workItems.assertKnownEffects(item.id, true);
+      // The input the run's completion is verified by: the one of the item's execution, on record as taken.
+      const taken = (await repos.workerRuns.inputs(run.id)).find(input => input.execution_id === item.execution_id && input.native_message_id);
+      if (!taken?.native_message_id) return false;
+      const nativeId = taken.native_message_id;
+      if (!this.woken.has(run.id)) {
+        const parent = await this.ctx.sessionController.resolveAgent(parentId);
+        if ('error' in parent) return false;
+        // The host carries a message to a child only along the record its creator kept of it. Without that record —
+        // lost with the process before it was written — the original session cannot be gone on with.
+        if (!await directChild(this.ctx, parentId, childId)) return false;
+        this.woken.add(run.id); this.workerRuns.goneOnWith(run.id);
+        try {
+          await this.executions.detached(() => this.ctx.subagents.sendMessage(parent.agent, childId,
+            [{ type: 'text', text: recoverInputMarker(nativeId) }], { signal: this.lifetime.signal }));
+        } catch (error) { this.woken.delete(run.id); throw error; }
+      }
+      return true;
+    } catch (error) {
+      console.warn(`[pa24] 原运行未能接续，按未接续处理（${item.id}）：${(error as Error).message}`);
+      return false;
+    }
   }
 
   /** The ledger now holds the host's acceptance of a first input it had not recorded (#351). What follows the

@@ -1,5 +1,5 @@
 import type { ContentBlock, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
-import { consumedTurn, isDelegatedInputSource } from './host-turn.js';
+import { agentRelayBody, consumedTurn, isDelegatedInputSource } from './host-turn.js';
 import type { WorkExecutionScope, WorkItemRow } from './repo/work.js';
 import type { NewOutbox } from './repo/outbox.js';
 import { sameWeixinIdentity, splitWeixinText } from './weixin-protocol.js';
@@ -48,6 +48,18 @@ export function workExecutionContent(item: WorkItemRow): ContentBlock {
   return { type: 'text', text: executionMarker(item.execution_id) };
 }
 
+/** The text of the plugin's own recovery wake after a restart: it names, by native id, an input the host already
+ *  holds, and carries no instruction of its own. */
+export const recoverInputMarker = (id: string) => `[24PA recover input: ${id}]`;
+
+/** The input a host message names as a recovery wake, or null when it is none: it came from the session that asked
+ *  for the run, and its whole content is the one marker. */
+export function recoverInputId(message: { content?: ContentBlock[]; source?: { kind?: string; senderSessionId?: string } }, parentSessionId: string): string | null {
+  const body = agentRelayBody(message, parentSessionId);
+  const text = body?.length === 1 && body[0]?.type === 'text' ? body[0].text : undefined;
+  return typeof text === 'string' ? /^\[24PA recover input: ([^\]\r\n]+)\]$/.exec(text)?.[1] ?? null : null;
+}
+
 /** Whether a host message is one of a work item's execution inputs: it carries
  *  the execution marker from an origin the scope accepts. */
 export function isWorkExecutionInput(
@@ -61,8 +73,23 @@ export function isWorkExecutionInput(
 
 export type WorkCompletion =
   | { kind: 'pending' }
-  | { kind: 'unproven'; reason: string }
-  | { kind: 'complete'; executionId: string; generation: number; turn: number; output: string; failure?: string };
+  /** `interrupted`: the one end there is closed a turn that was cut off; `cutOff`: the turn that ended was aborted
+   *  by a stop, the plugin's own going away. A restart that finds either is not finding a result. An abort from
+   *  the host is the user's, and is not marked: the work was stopped. */
+  | { kind: 'unproven'; reason: string; interrupted?: true }
+  | { kind: 'complete'; executionId: string; generation: number; turn: number; output: string; failure?: string; cutOff?: true };
+
+/** What a restart finds when a run was cut short: its input with the host and no turn at an end that decides
+ *  anything, a turn a lost process left open, or a turn a stop aborted. None says how the work stood. */
+export const cutShort = (evidence: WorkCompletion): boolean =>
+  evidence.kind === 'pending' || (evidence.kind === 'unproven' && evidence.interrupted === true) || (evidence.kind === 'complete' && evidence.cutOff === true);
+
+/** The end of a turn cut short before it could finish: the host's closing, as it restores a session, of a turn a
+ *  lost process left open, or the abort of the plugin's own going away. */
+const cutShortEnd = (event: SessionEvent): boolean => {
+  const reason = event.data.reason;
+  return reason?.kind === 'interrupted' || (reason?.kind === 'aborted' && reason.reason?.kind === 'parent');
+};
 
 /** Read-only host adapter. No Agent resolution, model input, or private log
  * writes are permitted here. Live flush and cold reads share one verifier. */
@@ -122,9 +149,12 @@ function verifyWorkCompletion(item: WorkItemRow, session: DshSession, continuati
   }
   const events = session.ownEvents();
   const executionId = item.execution_id;
-  const accepted = new Set<string>();
+  const accepted = new Set<string>(), wakes = new Set<string>();
   const checkInput = (message: any) => {
-    if (typeof message?.id === 'string' && isWorkExecutionInput(message, executionId, scope)) accepted.add(message.id);
+    if (typeof message?.id !== 'string') return;
+    if (isWorkExecutionInput(message, executionId, scope)) accepted.add(message.id);
+    // A recovery wake names an input this execution was given: a turn that takes it goes on with the same work.
+    else if (accepted.has(recoverInputId(message, scope.parentSessionId) ?? '')) wakes.add(message.id);
   };
   for (const event of events) {
     if (event.type === 'user/message') checkInput(event.data);
@@ -132,10 +162,16 @@ function verifyWorkCompletion(item: WorkItemRow, session: DshSession, continuati
   }
   if (accepted.size > 1) return { kind: 'unproven', reason: '同一执行标识对应多个宿主输入，需核对实际执行结果。' };
   if (!accepted.size) return { kind: 'pending' };
-  const continuationIds = new Set(continuations.map(row => row.messageId).filter(Boolean));
-  const completed = events.filter(event => event.type === 'turn/end' && Number.isInteger(event.data.turn)
-    && [...consumedTurn(session, event.data.turn).messageIds].some(id => accepted.has(id) || continuationIds.has(id)))
-    .filter(event => {
+  const continuationIds = new Set([...continuations.map(row => row.messageId).filter(Boolean), ...wakes]);
+  const ends = events.filter(event => event.type === 'turn/end' && Number.isInteger(event.data.turn)
+    && [...consumedTurn(session, event.data.turn).messageIds].some(id => accepted.has(id) || continuationIds.has(id)));
+  // The first turn that took the work to a successful end completed it. A turn a lost process or a stop cut short
+  // is closed as interrupted or aborted, and the input is then taken again or the run goes on by a wake: the
+  // closing of such a turn, before the last end, is history — not a result, and not a second completion.
+  const done = ends.findIndex(event => event.data.reason?.kind === 'completed');
+  let settled = done === -1 ? ends : ends.slice(done, done + 1);
+  if (done === -1) {
+    settled = settled.filter(event => {
       // A durable consumed budget grant proves a later request belongs to this
       // same execution. Earlier rejected/error turns remain history, not a
       // second completion. Never replace an earlier successful completion.
@@ -143,12 +179,20 @@ function verifyWorkCompletion(item: WorkItemRow, session: DshSession, continuati
       return !(['blocked', 'error'].includes(kind) && typeof endedAt === 'number'
         && continuations.some(row => Date.parse(row.consumedAt) > endedAt));
     });
-  if (!completed.length) return { kind: 'pending' };
-  if (completed.length !== 1) return { kind: 'unproven', reason: '同一输入的完成回合不唯一，请核对实际执行结果。' };
-  const terminal = completed[0]!;
+    const last = settled.at(-1);
+    settled = settled.filter((event, index) => index === settled.length - 1 || !cutShortEnd(event));
+    // A turn that started after a cut-short end is still open: as a first turn in flight, it has said nothing yet.
+    const lastStart = events.findLastIndex(event => event.type === 'turn/start');
+    if (last && cutShortEnd(last) && lastStart > Math.max(events.findLastIndex(event => event.type === 'turn/end'), events.indexOf(last))) {
+      return { kind: 'pending' };
+    }
+  }
+  if (!settled.length) return { kind: 'pending' };
+  if (settled.length !== 1) return { kind: 'unproven', reason: '同一输入的完成回合不唯一，请核对实际执行结果。' };
+  const terminal = settled[0]!;
   const kind = terminal.data.reason?.kind;
   if (!['completed', 'error', 'aborted', 'blocked', 'max-tokens'].includes(kind)) {
-    return { kind: 'unproven', reason: '原回合只有中断或无法识别的结束记录，不能证明任务完成。' };
+    return { kind: 'unproven', reason: '原回合只有中断或无法识别的结束记录，不能证明任务完成。', ...(kind === 'interrupted' ? { interrupted: true as const } : {}) };
   }
   const messages = events.filter(event => event.type === 'assistant/message' && event.data.turn === terminal.data.turn && !event.data.interrupted);
   const output = ((messages.at(-1)?.data.message?.content ?? []) as ContentBlock[])
@@ -156,5 +200,5 @@ function verifyWorkCompletion(item: WorkItemRow, session: DshSession, continuati
   const failure = kind !== 'completed' ? String(terminal.data.reason?.error?.message ?? `Worker 回合未正常完成（${kind}）`)
     : !output ? 'Worker 未产生结果' : undefined;
   return { kind: 'complete', executionId: item.execution_id, generation: scope.generation,
-    turn: terminal.data.turn, output, ...(failure ? { failure } : {}) };
+    turn: terminal.data.turn, output, ...(failure ? { failure } : {}), ...(cutShortEnd(terminal) ? { cutOff: true as const } : {}) };
 }

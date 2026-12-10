@@ -9,6 +9,9 @@
 // taken (A1), or after it (A2). No claim on record proves the host was never asked: the start is made once.
 // Breakpoint B: the host took the first input, and the ledger has no receipt — the process is lost as the start
 // returned (B1), or after the input was in the session and its writer confirmed it in the store (B2).
+// After the launch: the Worker's first model request is in flight — the receipt on record, the first input in the
+// conversation — when the process is lost, or when the service is stopped; and the service stopped once more
+// while the turn a wake opened is running.
 import { afterEach, expect, it } from 'vitest';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -38,8 +41,9 @@ const WRITE = { text: WRITE_QUOTE, create: { name: 'pa24_work', input: { action:
 const SKILL = { text: '下班前把到期待办列出来，标上来源', quote: '把到期待办列出来', line: '到期待办：列出今天到期的待办', result: '今天到期的待办有两项，均来自「工作」清单。' };
 
 /** What the observer's record comes to. `resends` counts what would put a run's first input before its session
- *  again; `wakes` counts the Skill run module's control messages, which name an input already taken and carry
- *  no instruction of their own. `ownerTold` is how each message to the owner opens. */
+ *  again; `wakes` counts the recovery wake — the Skill run module's after a restart, and the Worker's — a control
+ *  message that names an input already taken and carries no instruction of its own. `ownerTold` is how each message
+ *  to the owner opens. */
 function tally(list) {
   const of = type => list.filter(row => row.type === type);
   const results = new Set(of('channel-call').filter(row => /^「[^」]+」(?:已完成|未完成)：/.test(row.opens ?? '')).map(row => row.key));
@@ -436,8 +440,9 @@ it('断点 B3（受管业务 Skill）：运行会话和发起会话的记录都�
   await opened.readings('B3（受管业务 Skill）', before.run.session_id, cold, { work: before.item.id, run: before.run.id, session: before.run.session_id, takenAs: taken, skill: pinnedSkill(opened, after.run) });
 }, 600_000);
 
-it('断点 B3（专业 Worker）：运行会话和发起会话的记录都确认落盘后进程丢失——重启后同样在原运行补回同一个原生消息 ID；没有谁来接续 Worker 的首条输入，交办待核对', async () => {
-  const opened = await observed({ point: 'B3', text: READ.text, script: READ.script });
+it('断点 B3（专业 Worker）：运行会话和发起会话的记录都确认落盘后进程丢失——重启后在原运行补回同一个原生消息 ID，不重新启动、不重发；原运行沿原会话接着办完，结果送出一次', async () => {
+  const continued = continuedTurnHold();
+  const opened = await observed({ point: 'B3', text: READ.text, script: READ.script, beforeReply: continued.wrap() });
   const first = await opened.lose();
   expect(first).toHaveLength(1);
   const taken = nativeId(first, 0);
@@ -447,16 +452,177 @@ it('断点 B3（专业 Worker）：运行会话和发起会话的记录都确认
   const cold = opened.coldRead(item.child_session_id);
   expect(cold.inputs.map(row => row.id)).toEqual([taken]);
 
+  const arrived = continued.arm();
   await opened.restart();
-  await opened.settled(() => opened.work()[0].status !== 'running', '交办核对', 120_000);
+  await whileTheContinuedTurnRuns(arrived, opened, item);
+  continued.letGo();
+  await opened.settled(() => opened.work()[0].status === 'completed', '交办完成');
+  const sent = await opened.delivered(item.id);
 
   const second = tally((await opened.runs())[1]);
-  expect(second).toMatchObject({ ...still, resultsAsked: 0, resultsAccepted: 0 });
-  expect(opened.runRows()).toEqual([{ id: item.execution_id, work_item_id: item.id, run_id: item.active_worker_run_id, status: 'accepted', native_message_id: taken }]);
-  expect(opened.inputOf(item.id)).toEqual([{ status: 'received', native_message_id: taken, adopted_turn: null }]);
-  expect(opened.work()[0]).toMatchObject({ id: item.id, status: 'needs_reconciliation' });
-  console.log('B3 worker progress:', opened.work()[0].progress);
+  // One start in all. The restart has the session that asked for the run send its child one control message, which
+  // names the input the host already holds: the host returns that input to the queue and takes it with the wake in
+  // one turn. Not a start, and not the first input again.
+  expect(second).toMatchObject({ ...still, wakes: 1, resultsAsked: 1, resultsAccepted: 1 });
+  expect(second.ownerTold.filter(text => /^「[^」]+」(?:已完成|未完成)：/.test(text))).toEqual(['「日程查询」已完成：\n明天下午三点是团队周会。']);
+  const [after] = opened.work(), [run] = opened.runOf(item.id);
+  expect(after).toMatchObject({ id: item.id, status: 'completed', recovery_gen: 0, execution_id: item.execution_id, active_worker_run_id: item.active_worker_run_id });
+  expect(run.id).toBe(after.active_worker_run_id);
+  expect(opened.runRows()).toEqual([{ id: item.execution_id, work_item_id: item.id, run_id: run.id, status: 'accepted', native_message_id: taken }]);
+  // The same input, taken to the end by the turn the wake opened; which turn number that is belongs to the host.
+  expect(opened.inputOf(item.id)).toMatchObject([{ status: 'adopted', native_message_id: taken }]);
+  expect(sent.map(row => [row.dedup_key, row.status, row.attempts])).toEqual([[`workitem:${item.id}:result:t2`, 'sent', 1]]);
+
+  // Started again once more: the start and the end are on record, so nothing is asked again.
+  await opened.restart();
+  await new Promise(resolve => setTimeout(resolve, 2500));
+  expect(tally((await opened.runs())[2])).toMatchObject(still);
+  console.log('B3 worker owner told after restart:', JSON.stringify(second.ownerTold));
   await opened.readings('B3（专业 Worker）', item.child_session_id, cold, { work: item.id, execution: item.execution_id, run: item.active_worker_run_id, takenAs: taken });
+}, 600_000);
+
+// ---- after the launch: the Worker's first model request is in flight ------------------------------------
+//
+// The receipt is on record and the first input is in the conversation; the host is waiting for the model. The
+// process is lost the way a crash loses it, or stopped the way a service is — which closes the open turn as aborted.
+// Either way the run was cut short with nothing unknown about it: on the restart it goes on in its own session, and
+// the work is completed and delivered once. The owner is not told it failed. A stop that comes again while the
+// woken turn runs is the same case once more.
+
+/** The scripted model's hold on the Worker's first request after `arm` was called: in a process started again that
+ *  is the first request of the turn a recovery wake opened. `wrap` gives the model's reply hook, around the one a
+ *  test has of its own. `reached` says the request came, `letGo` answers it. Held, the turn stays open across the
+ *  plugin's own polls, as a turn doing real work does. */
+function continuedTurnHold() {
+  const hold = { armed: false, seen: false, reached: () => {}, letGo: () => {} };
+  const wrap = inner => async body => {
+    if (hold.armed && !hold.seen && (body.tools ?? []).some(tool => tool.name === 'pa24_work')) {
+      hold.seen = true; hold.reached(); await new Promise(resolve => { hold.letGo = resolve; });
+    }
+    await inner?.(body);
+  };
+  return { wrap, arm: () => { hold.armed = true; hold.seen = false; return { reached: new Promise(resolve => { hold.reached = resolve; }) }; }, letGo: () => hold.letGo() };
+}
+/** The restarted plugin is given the turn the wake opened to wait on, and nothing is decided about the work while
+ *  it runs: it is not failed, not left to be checked, and the owner is told nothing. */
+async function whileTheContinuedTurnRuns(continued, opened, item) {
+  await Promise.race([continued.reached, new Promise((_, reject) => setTimeout(() => reject(new Error('接续的那一回合没有开始')), 120_000))]);
+  await new Promise(resolve => setTimeout(resolve, 3000));
+  expect(opened.work()[0]).toMatchObject({ id: item.id, status: 'running', recovery_gen: 0, execution_id: item.execution_id, active_worker_run_id: item.active_worker_run_id });
+  expect(await opened.results(item.id)).toEqual([]);
+}
+
+/** The owner's message goes in, and the scripted model holds the Worker's first request from then on: the host has
+ *  the first input in the conversation, as its own store keeps it, and is waiting for the model until `release`. */
+async function inFirstRequest(eventId, continued) {
+  let reached, release, seen = false;
+  const inFlight = new Promise(resolve => { reached = resolve; }), held = new Promise(resolve => { release = resolve; });
+  // The Worker's very first request: its tools are on it, its first input with the execution marker is in it, and
+  // it has said nothing yet.
+  const firstRequest = async body => {
+    const texts = (body.messages ?? []).filter(message => message.role === 'user').flatMap(message => (message.content ?? []).filter(part => part.type === 'text').map(part => String(part.text ?? '')));
+    if (!seen && (body.tools ?? []).some(tool => tool.name === 'pa24_work') && texts.some(text => text.includes('[24PA execution:')) && !(body.messages ?? []).some(message => message.role === 'assistant')) {
+      seen = true; reached(); await held;
+    }
+  };
+  const opened = await observed({ point: '', text: READ.text, script: READ.script, beforeReply: continued.wrap(firstRequest) });
+  void opened.inject(eventId).catch(() => {});
+  await Promise.race([inFlight, new Promise((_, reject) => setTimeout(() => reject(new Error('Worker 的首个模型请求没有来')), 120_000))]);
+  const [item] = opened.work();
+  // What a step took is in the conversation only once the host's store has it.
+  for (let waited = 0; waited < 60_000 && !opened.coldRead(item.child_session_id).inputs.some(row => row.where === 'taken'); waited += 200) await new Promise(resolve => setTimeout(resolve, 200));
+  return { opened, item, release };
+}
+/** What the restart came to for a Worker whose run it found cut short in its first model request. */
+async function wentOn(opened, item, taken, label, continued) {
+  const arrived = continued.arm();
+  await opened.restart();
+  await whileTheContinuedTurnRuns(arrived, opened, item);
+  continued.letGo();
+  await opened.settled(() => opened.work()[0].status === 'completed', '交办完成');
+  const sent = await opened.delivered(item.id);
+
+  const second = tally((await opened.runs())[1]);
+  // One start in all. The restart has the session that asked for the run send its child one control message, which
+  // names the input the host already holds; a step had taken it, so the step takes a note in the wake's place that
+  // says the turn was cut off. Not a start, and not the first input again.
+  expect(second).toMatchObject({ ...still, wakes: 1, resultsAsked: 1, resultsAccepted: 1 });
+  expect(second.ownerTold.filter(text => /^「[^」]+」(?:已完成|未完成)：/.test(text))).toEqual(['「日程查询」已完成：\n明天下午三点是团队周会。']);
+  const [after] = opened.work(), [run] = opened.runOf(item.id);
+  expect(after).toMatchObject({ id: item.id, status: 'completed', recovery_gen: 0, execution_id: item.execution_id, active_worker_run_id: item.active_worker_run_id });
+  expect(run.id).toBe(after.active_worker_run_id);
+  expect(opened.runRows()).toEqual([{ id: item.execution_id, work_item_id: item.id, run_id: run.id, status: 'accepted', native_message_id: taken }]);
+  expect(opened.inputOf(item.id)).toEqual([{ status: 'adopted', native_message_id: taken, adopted_turn: 1 }]);
+  expect(sent.map(row => [row.dedup_key, row.status, row.attempts])).toEqual([[`workitem:${item.id}:result:t2`, 'sent', 1]]);
+
+  // Started again once more: the start and the end are on record, so nothing is asked again.
+  await opened.restart();
+  await new Promise(resolve => setTimeout(resolve, 2500));
+  expect(tally((await opened.runs())[2])).toMatchObject(still);
+  console.log(`${label} owner told after restart:`, JSON.stringify(second.ownerTold));
+}
+
+it('首个模型请求进行中进程丢失（专业 Worker）：回执已记账、首条输入已进对话——重启后不重新启动、不重发，原运行沿原会话接着办完，结果送出一次', async () => {
+  const continued = continuedTurnHold();
+  const { opened, item, release } = await inFirstRequest('om_inflight_lost', continued);
+  const taken = opened.inputOf(item.id)[0].native_message_id;
+  expect(opened.runRows()).toEqual([{ id: item.execution_id, work_item_id: item.id, run_id: item.active_worker_run_id, status: 'accepted', native_message_id: taken }]);
+  // The process is lost with no say in the matter, as a crash loses it: the turn is left open.
+  opened.host.child.kill('SIGKILL'); await gone(opened.host); release();
+  const cold = opened.coldRead(item.child_session_id);
+  expect(cold).toMatchObject({ found: true, ended: 0 });
+
+  await wentOn(opened, item, taken, 'in-flight, lost:', continued);
+  await opened.readings('首个模型请求进行中进程丢失', item.child_session_id, cold, { work: item.id, execution: item.execution_id, run: item.active_worker_run_id, takenAs: taken });
+}, 600_000);
+
+it('首个模型请求进行中服务正常停止（专业 Worker）：宿主把开着的回合记为中止——重启后不判失败、不发「未完成」，原运行沿原会话接着办完，结果送出一次', async () => {
+  const continued = continuedTurnHold();
+  const { opened, item, release } = await inFirstRequest('om_inflight_stopped', continued);
+  const taken = opened.inputOf(item.id)[0].native_message_id;
+  // Stopped the way a service is stopped: the host closes the open turn as aborted before it goes.
+  opened.host.child.kill('SIGTERM'); await gone(opened.host); release();
+  const cold = opened.coldRead(item.child_session_id);
+  expect(cold).toMatchObject({ found: true, ended: 1 });
+
+  await wentOn(opened, item, taken, 'in-flight, stopped:', continued);
+  await opened.readings('首个模型请求进行中服务正常停止', item.child_session_id, cold, { work: item.id, execution: item.execution_id, run: item.active_worker_run_id, takenAs: taken });
+}, 600_000);
+
+it('接续出来的那一回合跑到一半服务又正常停止：再次重启后照样接着办，不判失败、不发「未完成」，结果送出一次', async () => {
+  const continued = continuedTurnHold();
+  const { opened, item, release } = await inFirstRequest('om_inflight_stopped_again', continued);
+  const taken = opened.inputOf(item.id)[0].native_message_id;
+  // Stopped the way a service is stopped: the host closes the open turn as aborted before it goes.
+  opened.host.child.kill('SIGTERM'); await gone(opened.host); release();
+
+  // Started again: the run goes on in its own session, and the turn the wake opened is at its first request.
+  const arrived = continued.arm();
+  await opened.restart();
+  await whileTheContinuedTurnRuns(arrived, opened, item);
+  const second = tally((await opened.runs())[1]);
+  expect(second).toMatchObject({ ...still, wakes: 1 });
+  // Stopped once more while that turn ran: the host closes that turn as aborted too, and nothing was decided while
+  // the plugin was stopping.
+  opened.host.child.kill('SIGTERM'); await gone(opened.host); continued.letGo();
+  const cold = opened.coldRead(item.child_session_id);
+  expect(cold).toMatchObject({ found: true, ended: 2 });
+  expect((await opened.work())[0]).toMatchObject({ id: item.id, status: 'running', recovery_gen: 0, execution_id: item.execution_id });
+
+  // Started once more: asked to go on again, in the same session and on the same run; the third turn does the work.
+  await opened.restart();
+  await opened.settled(() => opened.work()[0].status === 'completed', '交办完成');
+  const sent = await opened.delivered(item.id);
+
+  const third = tally((await opened.runs())[2]), [after] = opened.work(), [run] = opened.runOf(item.id);
+  expect(third).toMatchObject({ ...still, wakes: 1, resultsAsked: 1, resultsAccepted: 1 });
+  expect([...second.ownerTold, ...third.ownerTold].filter(text => /^「[^」]+」(?:已完成|未完成)：/.test(text))).toEqual(['「日程查询」已完成：\n明天下午三点是团队周会。']);
+  expect(after).toMatchObject({ id: item.id, status: 'completed', recovery_gen: 0, execution_id: item.execution_id, active_worker_run_id: item.active_worker_run_id });
+  expect(run.id).toBe(after.active_worker_run_id);
+  expect(opened.runRows()).toEqual([{ id: item.execution_id, work_item_id: item.id, run_id: run.id, status: 'accepted', native_message_id: taken }]);
+  expect(sent.map(row => [row.dedup_key, row.status, row.attempts])).toEqual([[`workitem:${item.id}:result:t3`, 'sent', 1]]);
+  console.log('in-flight, stopped twice: owner told after each restart:', JSON.stringify({ second: second.ownerTold, third: third.ownerTold }));
+  await opened.readings('接续出来的那一回合中再次正常停止', item.child_session_id, cold, { work: item.id, execution: item.execution_id, run: item.active_worker_run_id, takenAs: taken });
 }, 600_000);
 
 // ---- the host answered and the ledger could not keep it ------------------------------------------------

@@ -1,7 +1,7 @@
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import type { WorkItemRepo, WorkItemRow } from './repo/work.js';
 import type { NewOutbox } from './repo/outbox.js';
-import { workResultDelivery, type WorkCompletion } from './work-completion.js';
+import { cutShort, workResultDelivery, type WorkCompletion } from './work-completion.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
 
 /** How a run ended without the owner stopping it: it finished, or it ran out of time. */
@@ -13,6 +13,10 @@ export type WorkEnd = 'ended' | 'timed_out';
 export class WorkItemLifecycle {
   private serial: Promise<unknown> = Promise.resolve();
   private readonly pending = new Map<string, { failures: number; nextAt: number; recovering: boolean; revision: number; checkpoints: number }>();
+  /** Runs a restart asked the host to go on with in this process, each by the number of the turn a stop had left
+   *  aborted when that is what the restart found. They are waited for as a live turn is: what the host writes of
+   *  the turn that was cut short is not a result. */
+  private readonly goneOn = new Map<string, number | null>();
   private settling: Promise<void> | null = null;
   constructor(private readonly deps: {
     repo: () => WorkItemRepo; maxWorkers: () => number; available: () => boolean;
@@ -27,6 +31,9 @@ export class WorkItemLifecycle {
      * goes back to where it came from (#352), said which of the two it was. Not awaited here: the lifecycle's own
      * order goes on. */
     release?: (item: WorkItemRow, end: WorkEnd) => Promise<void>;
+    /** Asks the host to go on with a Worker's run a restart found cut short, in its own session and on the input it
+     * already holds; true when it did. What is not gone on with is decided as it was. */
+    revive?: (item: WorkItemRow) => Promise<boolean>;
   }) {}
 
   private gate<T>(run: () => Promise<T>): Promise<T> {
@@ -208,7 +215,7 @@ export class WorkItemLifecycle {
     return this.retryCompletions();
   }
 
-  reset(): void { this.pending.clear(); }
+  reset(): void { this.pending.clear(); this.goneOn.clear(); }
 
   retryCompletions(): Promise<void> {
     if (this.settling) return this.settling;
@@ -220,7 +227,7 @@ export class WorkItemLifecycle {
       for (const [id, attempt] of [...this.pending]) {
         if (!this.deps.available() || attempt.checkpoints || Date.now() < attempt.nextAt) continue;
         const revision = attempt.revision;
-        const consumed = () => { if (attempt.revision === revision) this.pending.delete(id); else attempt.nextAt = 0; };
+        const consumed = () => { if (attempt.revision === revision) { this.pending.delete(id); this.goneOn.delete(id); } else attempt.nextAt = 0; };
         let executionId: string | null | undefined;
         try {
           await this.idle();
@@ -236,6 +243,20 @@ export class WorkItemLifecycle {
           const evidence = await this.deps.repo().ownsExecution(item) ? await this.deps.completion!.read(item)
             : { kind: 'unproven' as const, reason: '执行记录与当前账本归属不符，请核对原事项。' };
           if (evidence.kind === 'pending' && !attempt.recovering) { attempt.nextAt = Date.now() + 1000; continue; }
+          // A restart finds the run cut short — its input with the host and no turn at an end that decides anything,
+          // or a turn cut off by a lost process or a stop — which is not a result. It is first asked to go on where
+          // it is; gone on with, it is waited for as a live turn is.
+          if (attempt.recovering && cutShort(evidence) && await this.deps.revive?.(item) === true) {
+            attempt.recovering = false;
+            this.goneOn.set(id, evidence.kind === 'complete' ? evidence.turn : null);
+            attempt.nextAt = Date.now() + 1000; continue;
+          }
+          // Gone on with, the host's closing of the turn a lost process left open, and the abort a stop left before
+          // the turn the wake opens has run, are not decided against the work. A later turn's abort is, as a live
+          // turn's is.
+          if (this.goneOn.has(id) && cutShort(evidence) && (evidence.kind !== 'complete' || evidence.turn === this.goneOn.get(id))) {
+            attempt.nextAt = Date.now() + 1000; continue;
+          }
           if (evidence.kind !== 'complete') {
             await this.gate(async () => {
               const fresh = await this.deps.repo().get(id);

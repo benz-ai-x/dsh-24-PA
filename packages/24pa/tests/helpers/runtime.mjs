@@ -74,5 +74,5 @@ skills: null, get: name => name === 'sessionPersistence' ? persistence : name ==
   const runtimes = []; const make = () => { const rt = new PaRuntime(ctx, options); runtimes.push(rt); return rt; }; const rt = make();
   const workspace = async (name, patch = {}) => { const path = join(root, name); await mkdir(path, { recursive: true }); await writeFile(join(path, 'AGENTS.md'), '# 主人规则\n\n```json\n' + JSON.stringify({ ...DEFAULT_CONFIG, ...patch }) + '\n```\n'); return path; };
   const cleanup = async () => { for (const runtime of runtimes) await runtime.stop(); await rm(root, { recursive: true, force: true }); };
-  return { root, ctx, options, rt, make, agents, prompts, nativeInputs, storedSessions, acceptInput, workspace, cleanup, titles };
+  return { root, ctx, options, rt, make, agents, prompts, nativeInputs, storedSessions, catalogs, acceptInput, workspace, cleanup, titles };
 }

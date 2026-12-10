@@ -2,11 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { E, A, B, F, ITEMS, LINE_A, LINE_B, ok, opened, reply, handled, runsOf } from '../helpers/routing-followup.mjs';
 import { routingFixture, ownerMessage, leadTurn, ticks, until } from '../helpers/routing-runtime.mjs';
 import { managedSkill } from '../helpers/superagent-dispatch.mjs';
+import { relayMessage } from '../helpers/relay.mjs';
 
 // #351: the plugin's process is lost between the host's taking a run's first input and the ledger's getting the
 // receipt. What is left is read on the next start — the ledger, and what the host's own store kept of the
 // session — and the start is neither made again nor sent again. Capacity taken, a run marked running or a
 // session that exists prove nothing by themselves: only the input the host kept does, and only as acceptance.
+// What the run does with that acceptance on record is the lifecycle's own: left cut short, it is asked to go on
+// in its session (#346, tests/unit/work-completion.test.mjs).
 
 const cleanup = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
@@ -56,7 +59,7 @@ function finishedInTheStore(f, workItemId, output = '已经办好了。') {
 }
 
 describe('启动断点：宿主已收下首条输入，回执没有进账本（断点 B）', () => {
-  it('重启后不重新启动、不重发：在原运行上补回宿主保留的那同一个原生消息 ID；只有接纳证据，不发成功通知', async () => {
+  it('重启后不重新启动、不重发：在原运行上补回宿主保留的那同一个原生消息 ID，并让原运行接着办；只有接纳证据，不发成功通知', async () => {
     const { f, workA, workB } = await acceptedUnrecorded();
     const launchesBefore = f.launches(), sentBefore = f.sent.length, runsBefore = [await runsOf(f, workA), await runsOf(f, workB)];
 
@@ -69,24 +72,35 @@ describe('启动断点：宿主已收下首条输入，回执没有进账本（�
       expect(input).toEqual({ status: 'received', native_message_id: `start-${work}` });
     }
     expect([await runsOf(f, workA), await runsOf(f, workB)]).toEqual(runsBefore);
-    // The host was not asked again, and nothing was sent to the sessions it made.
+    // The host was not asked again, and the first input was not sent again. Each Worker's own session is handed one
+    // control message from the session that asked for it, naming the input the host already holds: the run goes on
+    // there, and the work is neither said to be done nor left to be checked.
     expect(f.launches()).toBe(launchesBefore);
-    expect(f.sent.length).toBe(sentBefore);
-    // Acceptance is on record now; the turn that was to take the input is not: the work waits to be checked,
-    // as any restarted work does whose completed turn cannot be found. Nothing says it finished.
-    for (const work of [workA, workB]) {
-      const item = await itemOf(f, work);
-      expect(item.status).toBe('needs_reconciliation');
-      expect(item.progress).toContain('未找到可核验的原完成回合');
-    }
+    expect(f.sent.slice(sentBefore).map(({ parent, childId, text }) => ({ parent, childId, text })))
+      .toEqual([workA, workB].map(work => ({ parent: f.access(), childId: work, text: `[24PA recover input: start-${work}]` })));
+    for (const work of [workA, workB]) expect(await itemOf(f, work)).toMatchObject({ status: 'running' });
     expect(await results(f)).toEqual([]);
 
-    // Started again once more: the answer is on record, so there is nothing left to look at.
+    // The host's store goes on to show the turn the first wake opened — on a note in the wake's place — ending with
+    // the work done. The next start finds it there: the item settles on that turn, and its result goes out once.
+    f.histories.get(workA).push(
+      { type: 'turn/end', data: { turn: 1, reason: { kind: 'interrupted' } } },
+      { type: 'agent/inbox/spliced', data: { target: 'next-step', start: 0, removedCount: 0, inserted: [relayMessage(f.access(), [{ type: 'text', text: `[24PA recover input: start-${workA}]` }], 'continue-1')] } },
+      { type: 'turn/start', data: { turn: 2 } },
+      { type: 'user/message', data: relayMessage(f.access(), [{ type: 'text', text: '服务重启打断了上一回合，请接着办。' }], 'continue-1') },
+      { type: 'assistant/message', data: { turn: 2, message: { content: [{ type: 'text', text: '日程已经查好。' }] } } },
+      { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } });
+
     await f.restart();
+
+    expect((await itemOf(f, workA)).status).toBe('completed');
+    expect(await results(f)).toEqual([{ key: `workitem:${workA}:result:t2`, text: '「日程查询」已完成：\n日程已经查好。', target: 'owner', channel: 'feishu' }]);
+    // The work that finished is not asked for again. The other is, once more: the host's store still shows its
+    // turn as the process left it, and a wake the host already holds is dropped when the input comes with it.
+    expect(f.sent.slice(sentBefore).map(sent => sent.childId).sort()).toEqual([workA, workB, workB].sort());
     expect([await startOf(f, workA), await startOf(f, workB)]).toEqual([await startOf(f, workA), await startOf(f, workB)]);
     expect(f.launches()).toBe(launchesBefore);
-    expect(f.sent.length).toBe(sentBefore);
-    expect(await results(f)).toEqual([]);
+    expect(await results(f)).toHaveLength(1);
   });
 
   it('进程没有丢，只是回执写不进去：运行不被打断；账本能写了，派发循环的下一次轮询在原运行上补记', async () => {
@@ -248,7 +262,10 @@ describe('断点 B：留下的记录对不上，或者还不足以说明宿主�
     expect(item.status).toBe('needs_reconciliation');
     expect(item.progress).toContain('待核对');
     expect(item.progress).toContain('父子会话与这次运行不符');
-    await nothingElse(f, launchesBefore, sentBefore);
+    // Nothing is sent for it. The other run, whose receipt the check did write, is asked to go on.
+    expect(f.launches()).toBe(launchesBefore);
+    expect(f.sent.slice(sentBefore).map(sent => sent.childId)).toEqual([workB]);
+    expect(await results(f)).toEqual([]);
   });
 
   it('同一执行标识对应两条原生输入：不任选其一补记，待核对并写明', async () => {
@@ -263,7 +280,10 @@ describe('断点 B：留下的记录对不上，或者还不足以说明宿主�
     const item = await itemOf(f, workA);
     expect(item.status).toBe('needs_reconciliation');
     expect(item.progress).toContain('两条输入带着同一次执行的标识');
-    await nothingElse(f, launchesBefore, sentBefore);
+    // Nothing is sent for it. The other run, whose receipt the check did write, is asked to go on.
+    expect(f.launches()).toBe(launchesBefore);
+    expect(f.sent.slice(sentBefore).map(sent => sent.childId)).toEqual([workB]);
+    expect(await results(f)).toEqual([]);
   });
 
   it('第一次核对时会话还不在存储里，后来在了：下一次轮询补记，再沿原运行核对', async () => {
@@ -282,10 +302,13 @@ describe('断点 B：留下的记录对不上，或者还不足以说明宿主�
     await vi.waitFor(async () => expect((await itemOf(f, workA)).status).toBe('completed'));
     expect(await startOf(f, workA)).toEqual({ launch: { status: 'accepted', run_id: expect.any(String), native_message_id: later.id }, input: { status: 'received', native_message_id: later.id } });
     expect(await results(f)).toEqual([{ key: `workitem:${workA}:result:t1`, text: '「日程查询」已完成：\n日程已经查好。', target: 'owner', channel: 'feishu' }]);
-    expect(await itemOf(f, workB)).toMatchObject({ status: 'needs_reconciliation', progress: '重启后未找到可核验的原完成回合，请先核对实际结果，勿盲目重发。' });
+    // The other run's store shows its turn still open as the process left it: the receipt is written and the run
+    // is asked to go on where it is — once, in its own session — not left to be checked.
     await vi.waitFor(async () => expect((await startOf(f, workB)).launch.status).toBe('accepted'));
+    expect(await itemOf(f, workB)).toMatchObject({ status: 'running' });
+    expect((await itemOf(f, workB)).progress).not.toContain('待核对');
+    expect(f.sent.slice(sentBefore)).toEqual([expect.objectContaining({ childId: workB, text: `[24PA recover input: start-${workB}]` })]);
     expect(f.launches()).toBe(launchesBefore);
-    expect(f.sent.length).toBe(sentBefore);
   });
 
   it('交办是因为别的事情待核对：核对启动不放下它去运行，它原来留着的话不改，后面补上启动核对所缺的证据', async () => {

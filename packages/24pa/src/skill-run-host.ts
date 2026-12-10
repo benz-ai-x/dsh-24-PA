@@ -11,6 +11,7 @@ import { agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegate
 import { assertActiveSubagentTree, assertDirectChild, assertSubagentAccess, directChild } from './subagent-access.js';
 import type { DispatchBasis } from './dispatch-basis.js';
 import { dispatchedSkillRunHead, routeNoteLine } from './prompts.js';
+import { recoverInputId, recoverInputMarker } from './work-completion.js';
 
 export interface RunInput { id: string; content: ContentBlock[]; source?: { kind?: string; rpcId?: string; name?: string; senderSessionId?: string }; [key: string]: unknown }
 interface RunAgent extends DshAgent {
@@ -68,7 +69,6 @@ export interface RunHooks {
   activation(phase: 'start' | 'end', info: RunActivation): void;
 }
 export const runMarker = (run: SkillRunRow) => `[24PA skill run: ${run.id}]`;
-const recoverMarker = (id: string) => `[24PA recover input: ${id}]`;
 
 /** Native Session operations only. Ledger decisions remain in SkillRuns. */
 export class SkillRunHost {
@@ -344,11 +344,7 @@ export class SkillRunHost {
   }
   executing(id: string): boolean { return this.live.get(id)?.status === 'running'; }
   recoveryInputId(run: SkillRunRow, message: RunInput): string | null {
-    if (run.mode === 'business') {
-      const body = agentRelayBody(message, run.source_session_id);
-      const text = body?.length === 1 ? body[0]?.text : undefined;
-      return typeof text === 'string' ? /^\[24PA recover input: ([^\]\r\n]+)\]$/.exec(text)?.[1] ?? null : null;
-    }
+    if (run.mode === 'business') return recoverInputId(message, run.source_session_id);
     const text = message.content[0]?.text;
     const id = typeof text === 'string' ? /^\[24PA recover input: ([^\]\r\n]+)\]$/.exec(text)?.[1] : null;
     if (!id) return null;
@@ -403,7 +399,7 @@ export class SkillRunHost {
       // Public sendMessage owns cold activation. This control message carries
       // no new business instruction; pre-step restores the durable original
       // message ID, or rejects an already adopted control wake.
-      await this.subagents().sendMessage(parent.agent, run.session_id, [{ type: 'text', text: recoverMarker(message.id) }], { signal: new AbortController().signal });
+      await this.subagents().sendMessage(parent.agent, run.session_id, [{ type: 'text', text: recoverInputMarker(message.id) }], { signal: new AbortController().signal });
       return;
     }
     const resolved = await this.ctx.sessionController.resolveAgent(run.session_id);
@@ -418,7 +414,7 @@ export class SkillRunHost {
       if (pending.some(item => item.id === message.id && !isDeepStrictEqual(item, message))) throw new Error('原输入身份对应不同内容，需人工核对。');
       // Wake without deleting/reinserting the original: a user's queue
       // cancellation remains durable even when it races SQL recovery claim.
-      const wake: RunInput = { id: randomUUID(), role: 'user', source: { kind: 'user', rpcId: `pa24-recovery:${run.id}:${message.id}` }, content: [{ type: 'text', text: recoverMarker(message.id) }] };
+      const wake: RunInput = { id: randomUUID(), role: 'user', source: { kind: 'user', rpcId: `pa24-recovery:${run.id}:${message.id}` }, content: [{ type: 'text', text: recoverInputMarker(message.id) }] };
       agent.followup(wake);
       await this.checkpoint(agent.session);
       if (signal.aborted) {
