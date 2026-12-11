@@ -132,13 +132,16 @@ export class WorkerRunRepo {
   async stoppedByTime(workItemId: string): Promise<boolean> {
     return (await this.current(workItemId))?.stop_reason === 'timed_out';
   }
+  /** What came of the runs an owner's one input went into — by that input's own id, or by an inbox event it took
+   *  along. A run given up before it began is not among them: the work was started again (#346), and it is the run
+   *  started again that says what came of the input. */
   async ownerInputResults(sourceId: string): Promise<{ scope: WorkExecutionScope; adopted: string; status: string; outbox_key: string | null }[]> {
     return (await this.db.query<{ scope: WorkExecutionScope; adopted: string; status: string; outbox_key: string | null }>(`
       select i.scope, i.status as adopted, r.status, o.dedup_key as outbox_key
       from pa24.worker_run_input i join pa24.worker_run r on r.id = i.run_id
       left join pa24.outbox o on o.dedup_key = r.outbox_key
-      where i.scope->'ownerInput'->>'sourceId' = $1
-         or i.scope->'ownerInput'->'inboxInputs'->>$1 is not null`, [sourceId])).rows;
+      where (i.scope->'ownerInput'->>'sourceId' = $1
+         or i.scope->'ownerInput'->'inboxInputs'->>$1 is not null) and r.status <> 'rejected'`, [sourceId])).rows;
   }
   async freeze(id: string, execution: Record<string, unknown>): Promise<void> {
     await this.db.withTransaction(async tx => {
@@ -155,6 +158,23 @@ export class WorkerRunRepo {
       await tx.query("update pa24.worker_run_input set status = 'rejected', reason = $2 where run_id = $1 and status = 'prepared'", [run.id, reason]);
       await tx.query("update pa24.worker_run set status = 'rejected', progress = $2 where id = $1", [run.id, reason]);
     });
+  }
+  /** The run is given up before it began: the session of its start could not be gone on with, and the work was
+   *  started again (#346). What the host took of it stays on record; its status says that it never ran. An input a
+   *  step had taken is not touched — a run with one is not given up. */
+  async giveUp(runId: string, reason: string, tx?: PaQueryer): Promise<void> {
+    const giveUp = async (q: PaQueryer) => {
+      await q.query("update pa24.worker_run_input set status = 'rejected', reason = $2, updated_at = now() where run_id = $1 and status <> 'adopted'", [runId, reason]);
+      await q.query("update pa24.worker_run set status = 'rejected', progress = $2, updated_at = now() where id = $1 and status in ('running', 'waiting', 'needs_reconciliation')", [runId, reason]);
+    };
+    if (tx) return await giveUp(tx);
+    await this.db.withTransaction(giveUp);
+  }
+  /** Whether anything of a work's runs is on record as done: one tool call made by any of them, or one operation
+   *  of the work begun. What is on record as done could be done a second time by a run started again. */
+  async did(workItemId: string, tx: PaQueryer = this.db): Promise<boolean> {
+    if ((await tx.query('select 1 from pa24.worker_run_call c join pa24.worker_run r on r.id = c.run_id where r.work_item_id = $1 limit 1', [workItemId])).rowCount) return true;
+    return !!(await tx.query('select 1 from pa24.action_operation where work_item_id = $1 limit 1', [workItemId])).rowCount;
   }
   async updateForWork(tx: PaQueryer, item: WorkItemRow): Promise<void> {
     if (item.execution_mode === 'skill') return;

@@ -276,6 +276,23 @@ export class WorkItemRepo {
     await this.db.query(`update pa24.work_item set recovery_gen = $2 where id = $1`, [id, gen]);
   }
 
+  /** The work is started again, as another run on another session (#346): the execution it takes after this is
+   *  begun by its caller. Gives the item as it stands then, among the running again. */
+  async startAgain(id: string, next: { session: string; generation: number; progress: string }, tx: PaQueryer): Promise<WorkItemRow> {
+    const result = await tx.query<WorkItemRow>(`update pa24.work_item set child_session_id = $2, recovery_gen = $3, status = 'running', progress = $4,
+      revision = revision + 1, updated_at = now() where id = $1 and status in ('running', 'needs_reconciliation') returning *`,
+    [id, next.session, next.generation, next.progress]);
+    if (!result.rows[0]) throw new Error('事项已不在等待启动的状态，未重新启动。');
+    return result.rows[0];
+  }
+
+  /** The work item a Worker's session is the run of. The session the work was started on the first time has the
+   *  item's own id; one it was started on again has another (#346) — as everywhere else, the session is the one
+   *  the item names, and its own id where it names none. */
+  async byWorkerSession(sessionId: string): Promise<WorkItemRow | null> {
+    return (await this.db.query<WorkItemRow>('select * from pa24.work_item where id = $1 or child_session_id = $1 limit 1', [sessionId])).rows[0] ?? null;
+  }
+
   async countByStatus(status: WorkItemStatus): Promise<number> {
     const result = await this.db.query<{ count: string }>('select count(*) as count from pa24.work_item where status = $1', [status]);
     return Number(result.rows[0]!.count);

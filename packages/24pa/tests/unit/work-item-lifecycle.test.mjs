@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -82,5 +82,59 @@ for (const backend of ['sqlite', 'postgres']) describe(`WorkItem lifecycle / ${b
     await lifecycle.stop('late', 'timed_out');
     await lifecycle.stop('mine');
     expect(released).toEqual([['done', 'ended'], ['failed', 'ended'], ['late', 'timed_out']]);
+  });
+  /** A lifecycle that checks a running Worker's completion, as the runtime's does: every read finds the run cut
+   *  short, and `revive` answers what the test says. It has a ledger of its own — one with a workspace, as
+   *  beginning an execution takes; these are the file's last tests, so the one they replace is not missed. */
+  const reviving = async revive => {
+    const own = cluster ? new PaDatabase(cluster.dsn) : new SqliteDb(':memory:');
+    if (cluster) await cluster.query('drop schema if exists pa24 cascade');
+    await own.migrate({ workspaceId: 'workspace', workspacePath: '/workspace', ownerOpenId: 'owner' });
+    const ownRepos = createRepos(own), reads = [];
+    const life = new WorkItemLifecycle({ repo: () => ownRepos.workItems, maxWorkers: () => 8, available: () => true,
+      start: async () => {}, resume: async () => 'native', interrupt() {}, track() {},
+      completion: { workspacePath: () => '/workspace', read: async work => { reads.push(work.id); return { kind: 'pending' }; }, delivered() {}, warn() {} }, revive });
+    await ownRepos.workItems.insert({ id: 'a', title: 'a', role: 'memo', instruction: 'save', origin: 'local',
+      parent_session_id: 'original-parent', child_session_id: 'child-a', delivery: 'local:original-parent', status: 'queued' });
+    return { life, reads, work: () => ownRepos.workItems.get('a'), outbox: () => ownRepos.outbox.recent(), close: () => own.close() };
+  };
+  /** The clock moves forward without waiting: only Date is faked, the ledger keeps its own time. */
+  const later = async millis => { vi.setSystemTime(Date.now() + millis); await new Promise(resolve => setImmediate(resolve)); };
+  it('接续的答复是「已另行启动」：这一轮的核对就此放下——交办照常在运行，不按原来那次运行下结论，也不再去看它', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { life, reads, work, close } = await reviving(async () => 'again');
+      await life.pump();
+      await life.recover();
+      expect(await work()).toMatchObject({ status: 'running' });
+      const looked = reads.length;
+      await later(1500); await life.retryCompletions();
+      expect(reads).toHaveLength(looked);
+      await close();
+    } finally { vi.useRealTimers(); }
+  });
+  it('接续的答复是「稍后再看」：这一轮不下结论，交办照常在运行；过一会儿再问，问到下结论为止', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      let answer = 'later';
+      const { life, reads, work, outbox, close } = await reviving(async () => answer);
+      await life.pump();
+      await life.recover();
+      expect(await work()).toMatchObject({ status: 'running' });
+      const asked = reads.length;
+      // Not before the pause is over.
+      await later(500); await life.retryCompletions();
+      expect(reads).toHaveLength(asked);
+      await later(600); await life.retryCompletions();
+      expect(reads).toHaveLength(asked + 1);
+      expect(await work()).toMatchObject({ status: 'running' });
+      // Asked again, it is answered for good: the run is gone on with, and waited for.
+      answer = true;
+      await later(1100); await life.retryCompletions();
+      expect(reads).toHaveLength(asked + 2);
+      expect(await work()).toMatchObject({ status: 'running' });
+      expect(await outbox()).toEqual([]);
+      await close();
+    } finally { vi.useRealTimers(); }
   });
 });

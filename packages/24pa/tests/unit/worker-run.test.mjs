@@ -28,16 +28,37 @@ for (const backend of ['sqlite', 'postgres']) describe(`ordinary worker run jour
   const list = workId => repos.runHistory.list(historyFilter({ kind: 'runs', range: 'all', workId }, 'Asia/Shanghai'));
   const finish = item => life.finish(item.id, { output: '交付物与原对象凭证', executionId: item.execution_id, generation: item.recovery_gen,
     delivery: () => ({ dedupKey: `workitem:${item.id}:result:${item.execution_id}`, channel: 'local', target: 'parent', kind: 'text', content: { text: '回传' } }) });
-  const journal = async (item, extra = {}) => {
-    const listeners = new Map(), agent = { id: item.id, session: { id: item.id, header: { cwd: '/workspace', parentSession: 'parent' }, ownEvents: () => [] },
+  const journal = async (item, extra = {}, sessionId = item.id) => {
+    const listeners = new Map(), agent = { id: sessionId, session: { id: sessionId, header: { cwd: '/workspace', parentSession: 'parent' }, ownEvents: () => [] },
       ctx: { plugin: plugin => ({ await: async () => plugin.apply({ on: (event, listener) => listeners.set(event, listener) }) }) } };
     const service = new WorkerRuns({ context: () => ({ repos, path: '/workspace', binding: 'binding' }), allowed: () => true, expire: async () => {}, ...extra });
     services.push(service); await service.attach(agent);
-    return { agent, service, request: next => listeners.get('agent/request')({ agent }, next),
+    return { agent, service, request: async next => { const listen = listeners.get('agent/request'); if (!listen) throw new Error('运行日志没有守在这个会话上。'); return listen({ agent }, next); },
       pre: (messages, next) => listeners.get('agent/pre-step')({ agent, messages }, next),
       execute: (next, signal = new AbortController().signal, callId = randomUUID(), call) => listeners.get('tools/execute')(call ?? { agent, callId, name: 'save_file', arguments: {}, signal }, next),
       result: (call, result) => listeners.get('tools/result')(call.agent ? call : { agent, ...call }, result) };
   };
+  it('会话既不是交办自己的编号、也不是交办所指的那个会话：运行日志不守在它上面', async () => {
+    const item = await make(); await life.pump();
+    const other = await journal(item, {}, 'some-other-session');
+    await expect(other.request(async () => 'went on')).rejects.toThrow('运行日志没有守在这个会话上');
+  });
+  it('主人一条输入名下各次运行的结果：已放弃的那次不算——事情已另行启动，看的是接下去的那次；放弃之后没有别的运行，结果为空，不算办完', async () => {
+    const owner = { kind: 'weixin', sourceId: 'event-1', messages: [{ id: 'event-1', text: '查日程' }] };
+    let item = await make({ owner_input: owner }); await life.pump(); item = await repos.workItems.get(item.id);
+    // The first start is lost, and the work is started again as another run — as a restart does it (#346).
+    await repos.workerRuns.giveUp(item.active_worker_run_id, '原会话接不上，已另行启动。');
+    await repos.workItems.beginExecution(item, '/workspace', 'start', undefined, owner, randomUUID());
+    item = await repos.workItems.get(item.id);
+    await repos.workerRuns.inputReceipt(item.execution_id, 'adopted', 'start-again', 1);
+    await finish(item);
+    expect((await repos.workerRuns.ownerInputResults('event-1')).map(result => [result.adopted, result.status, !!result.outbox_key]))
+      .toEqual([['adopted', 'completed', true]]);
+
+    const declined = await make({ owner_input: { kind: 'weixin', sourceId: 'event-2', messages: [] } }); await life.pump();
+    await repos.workerRuns.giveUp((await repos.workItems.get(declined.id)).active_worker_run_id, '宿主未接纳输入');
+    expect(await repos.workerRuns.ownerInputResults('event-2')).toEqual([]);
+  });
   it('旧交办不伪造档案；首次执行、运行中补充和结束后接续有稳定且不同的身份', async () => {
     const old = await make({ status: 'completed' }); expect((await list(old.id)).total).toBe(0);
     let item = await make(); await life.pump(); item = await repos.workItems.get(item.id); const first = item.active_worker_run_id;

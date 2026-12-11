@@ -1,3 +1,6 @@
+import type { SessionEvent } from './host.js';
+import { hostContext } from './host-turn.js';
+
 /** What the plugin's own ledger says about one launch intent when a run is recovered. */
 export interface LaunchIntent {
   /** RunAdmission persisted the submit claim before calling the host. */
@@ -41,4 +44,20 @@ export function classifyLaunchRecovery(intent: LaunchIntent, session: HostSessio
   const [only, ...others] = session.executionInputs;
   if (others.length === 0 && only !== undefined) return { disposition: 'backfill', nativeMessageId: only, read };
   return verify([only === undefined ? 'host.executionInput' : 'host.executionInput.ambiguous']);
+}
+
+/** What the host writes into a session as it makes it for a subagent — the session itself, and the preset,
+ *  descriptor, model and policies its creation gave it. They say what the session is, not what was done in it.
+ *  As dsh-subagent 0.2.3-alpha.3 writes them, read in its source and as its store keeps a start lost at B2
+ *  (docs/research/evidence/2026-12-10-dsh-session-resume-and-restart.jsonl). */
+const SESSION_SETUP = new Set(['session', 'agent-preset/selected', 'subagent/descriptor', 'model/selection', 'sandbox/mode', 'approval/policy', 'permission/preset']);
+
+/** Whether a run's session shows nothing of the run begun in it (#346). Only what the host wrote as it made the
+ *  session, the turns opened in it, the queue its inputs sit in, and the inputs themselves are nothing done: the
+ *  run's own — `ownInput` says which those are — and what the host itself puts before a turn. A session with
+ *  anything else in it, a step, a model's words, a tool, or a turn brought to an end, may have done something:
+ *  work is not started again from it. */
+export function sessionUntouched(events: readonly SessionEvent[], ownInput: (message: { source?: { kind?: string } }) => boolean): boolean {
+  return events.every(event => SESSION_SETUP.has(event.type) || event.type === 'turn/start' || event.type === 'agent/inbox/spliced'
+    || (event.type === 'user/message' && (ownInput(event.data) || hostContext(event.data))));
 }

@@ -22,7 +22,7 @@ export class ModelBudgets {
   private context(binding?: unknown) { const ctx = this.deps.context(); if (!ctx || (binding !== undefined && ctx.binding !== binding)) throw new Error('预算所属工作区已切换，请刷新。'); return ctx; }
   async owner(session: DshSession): Promise<BudgetOwner | null> {
     const ctx = this.context(); if (session.header.cwd !== ctx.path) return null;
-    const item = await ctx.repos.workItems.get(session.id);
+    const item = await ctx.repos.workItems.byWorkerSession(session.id);
     if (item?.execution_mode === 'worker' && item.active_worker_run_id) return { runId: item.active_worker_run_id, workId: item.id, sessionId: session.id, kind: 'worker' };
     const run = await ctx.repos.skillRuns.bySession(session.id);
     return run ? { runId: run.id, workId: run.work_item_id, sessionId: session.id, kind: 'skill' } : null;

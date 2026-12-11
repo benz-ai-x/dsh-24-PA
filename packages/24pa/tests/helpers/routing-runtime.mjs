@@ -24,7 +24,7 @@ export const QUOTE_A = '查一下明天下午的日程', QUOTE_B = '列出我今
 export const submitted = prompts => prompts.map(prompt => prompt.requestId);
 export const settle = () => new Promise(resolve => setImmediate(resolve));
 
-export async function routingFixture({ router = false, evaluationTimeoutMs, dispatchTickMs, config = {}, stubLark = false, cliTimeoutMs = 1000 } = {}) {
+export async function routingFixture({ router = false, evaluationTimeoutMs, dispatchTickMs, config = {}, stubLark = false, cliTimeoutMs = 1000, startAgainDelayMs } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'pa24-routing-runtime-')));
   const cleanups = [() => rm(root, { recursive: true, force: true })];
   const agents = new Map(), prompts = [], catalogs = new Map();
@@ -105,7 +105,9 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
   }
   const options = { stateDirectory: root, workspacePath: '', larkCliBin: lark?.bin ?? 'lark-cli', wecomCliBin: 'wecom-cli', cliTimeoutMs,
     reminderTickMs: 600000, dispatchTickMs: dispatchTickMs ?? 600000, outboxTickMs: 600000, noteVerifyTickMs: 600000, reviewReminderTickMs: 600000,
-    env: { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: 'app', PA24_FEISHU_APP_SECRET: 'key', ...(router ? { PA24_ROUTER_ENTRY: '1' } : {}) }, ...(evaluationTimeoutMs ? { evaluationTimeoutMs } : {}) };
+    env: { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: 'app', PA24_FEISHU_APP_SECRET: 'key', ...(router ? { PA24_ROUTER_ENTRY: '1' } : {}) }, ...(evaluationTimeoutMs ? { evaluationTimeoutMs } : {}),
+    // How long a start that left no session must have been claimed before its work is started again (#346).
+    ...(startAgainDelayMs !== undefined ? { startAgainDelayMs } : {}) };
   const make = () => { const rt = new PaRuntime(ctx, options); cleanups.push(() => rt.stop()); return rt; };
   let rt = make();
   const path = join(root, 'ws'); await mkdir(path);
@@ -144,7 +146,7 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
   /** The id the platform gave the message that carried outbox row `dedupKey`, once it was delivered: what a
    * reply to it quotes. The fake transport derives it from the row, as the real one's idempotency key is. */
   const platformMessage = async dedupKey => (await rows('select message_id from pa24.outbox where dedup_key = $1', [dedupKey]))[0]?.message_id ?? null;
-  const f = { root, rt, ctx, options, path, agents, prompts, sent, access, inject, taken, endTurn, turnEvents, sessionOf, rows, outbox, platformMessage, launches: () => launches, launched, persisted, histories, parents, host,
+  const f = { root, rt, ctx, options, path, agents, prompts, sent, access, inject, taken, endTurn, turnEvents, sessionOf, rows, outbox, platformMessage, launches: () => launches, launched, persisted, histories, parents, host, catalogs,
     setStartHook: hook => { startHook = hook; }, startSilently: () => { silentStart = true; },
     /** The plugin's process starts again on the workspace it had: no Worker or Skill run session is live any
      * more, and what they left is read from the host's store. */
@@ -158,7 +160,7 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
     /** The Worker's turn that took its first input ends with `output`: the item settles on the host's evidence
      * and its result is queued for the owner. Answers the platform message id of that result. */
     finishWork: async (workItemId, output = '已经办好了。') => {
-      const [item] = await rows('select execution_id, child_session_id from pa24.work_item where id = $1', [workItemId]);
+      const [item] = await rows('select execution_id, child_session_id, recovery_gen from pa24.work_item where id = $1', [workItemId]);
       const events = [
         { type: 'turn/start', data: { turn: 1 } },
         { type: 'user/message', data: relayMessage(f.access(), [{ type: 'text', text: `[24PA execution: ${item.execution_id}]` }], `start-${item.child_session_id}`) },
@@ -169,7 +171,8 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
       rt.onSessionEvent(agents.get(item.child_session_id).session, { type: 'turn/end', data: { turn: 1 } });
       await until(async () => ['completed', 'failed', 'needs_reconciliation'].includes((await rows('select status from pa24.work_item where id = $1', [workItemId]))[0]?.status), `work ${workItemId} to settle`);
       await rt.sendOutbox();
-      return platformMessage(`workitem:${workItemId}:result:t1`);
+      // A result carries the generation its execution was the work's: the first one's key has none.
+      return platformMessage(`workitem:${workItemId}:result:t1${item.recovery_gen ? `:g${item.recovery_gen}` : ''}`);
     },
     cleanup: async () => { for (const fn of cleanups.splice(0).reverse()) await fn(); } };
   if (lark) {

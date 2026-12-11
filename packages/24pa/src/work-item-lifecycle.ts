@@ -32,8 +32,10 @@ export class WorkItemLifecycle {
      * order goes on. */
     release?: (item: WorkItemRow, end: WorkEnd) => Promise<void>;
     /** Asks the host to go on with a Worker's run a restart found cut short, in its own session and on the input it
-     * already holds; true when it did. What is not gone on with is decided as it was. */
-    revive?: (item: WorkItemRow) => Promise<boolean>;
+     * already holds; true when it did. 'again' when the work was started again as another run, which leaves this
+     * check nothing of that run to read; 'later' when it may yet be gone on with, and is asked again. What is not
+     * gone on with is decided as it was. */
+    revive?: (item: WorkItemRow) => Promise<boolean | 'again' | 'later'>;
   }) {}
 
   private gate<T>(run: () => Promise<T>): Promise<T> {
@@ -246,10 +248,17 @@ export class WorkItemLifecycle {
           // A restart finds the run cut short — its input with the host and no turn at an end that decides anything,
           // or a turn cut off by a lost process or a stop — which is not a result. It is first asked to go on where
           // it is; gone on with, it is waited for as a live turn is.
-          if (attempt.recovering && cutShort(evidence) && await this.deps.revive?.(item) === true) {
-            attempt.recovering = false;
-            this.goneOn.set(id, evidence.kind === 'complete' ? evidence.turn : null);
-            attempt.nextAt = Date.now() + 1000; continue;
+          if (attempt.recovering && cutShort(evidence)) {
+            const revived = await this.deps.revive?.(item);
+            if (revived === true) {
+              attempt.recovering = false;
+              this.goneOn.set(id, evidence.kind === 'complete' ? evidence.turn : null);
+              attempt.nextAt = Date.now() + 1000; continue;
+            }
+            // Started again as another run: the run this check was reading is the one that was given up.
+            if (revived === 'again') { consumed(); continue; }
+            // Not decided yet — the host may still be making what the run needs: asked again after a pause.
+            if (revived === 'later') { attempt.nextAt = Date.now() + 1000; continue; }
           }
           // Gone on with, the host's closing of the turn a lost process left open, and the abort a stop left before
           // the turn the wake opens has run, are not decided against the work. A later turn's abort is, as a live

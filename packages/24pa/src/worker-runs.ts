@@ -57,7 +57,7 @@ export class WorkerRuns {
   }
   private async owned(session: DshSession) {
     const context = this.deps.context(); if (!context) return null;
-    const item = await context.repos.workItems.get(session.id);
+    const item = await context.repos.workItems.byWorkerSession(session.id);
     if (!item || item.execution_mode === 'skill' || !item.active_worker_run_id) return null;
     const run = await context.repos.workerRuns.get(item.active_worker_run_id);
     const parent = session.header.parentSession, parentId = typeof parent === 'string' ? parent : parent?.id;

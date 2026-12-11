@@ -2,6 +2,7 @@ import { canFinishDispatchedStep } from './run-control.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
 import { consumedTurn, readHostSession, turnAnswers } from './host-turn.js';
+import { sessionUntouched } from './launch-recovery.js';
 import { ROLE_TOOLS, agentToolNames } from './local-tool-access.js';
 import { directChild } from './subagent-access.js';
 import type { BusinessToolPolicy } from './business-tool-scope.js';
@@ -55,7 +56,7 @@ import { enqueueOutbox } from './repo/outbox.js';
 import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, type TaskRow, type CalendarEventRow, type NewOutbox, type SkillRunRow, type TriggerEventRow } from './repo.js';
 import { RoutingEntry } from './routing-entry.js';
 import { RoutingTools, roleGrant, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
-import { RunAdmission, type LaunchIntent, type LaunchOutcome, type LaunchRead, LAUNCH_GAPS, isWaitingForLaunch, launchWaitingWords } from './run-admission.js';
+import { RunAdmission, type LaunchIntent, type LaunchOutcome, type LaunchRead, LAUNCH_GAPS, DEFAULT_START_AGAIN_DELAY_MS, isWaitingForLaunch, launchWaitingWords } from './run-admission.js';
 import type { Pa24Events } from './host-events.js';
 import { ROUTER_ENTRY_SECTION, dispatchableExecutors, type DispatchableSkill } from './prompts.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
@@ -181,6 +182,8 @@ export interface RuntimeOptions {
   reviewReminderTickMs: number;
   /** How long the Lead has, once its turn has taken an event, to decide what its items are (#349). */
   evaluationTimeoutMs?: number;
+  /** How long a start that left no session must have been claimed before its work is started again (#346). */
+  startAgainDelayMs?: number;
   env?: Record<string, string | undefined>;
   weixinRequest?: WeixinRequestFn;
 }
@@ -2649,6 +2652,7 @@ export class PaRuntime {
         backfilled: (intent, _nativeMessageId, message) => this.launchBackfilled(intent, message),
         checked: intent => this.launchChecked(intent),
         unverified: (intent, gaps, reason) => this.launchUnverified(intent, gaps, reason),
+        startAgainDelayMs: () => this.options.startAgainDelayMs ?? DEFAULT_START_AGAIN_DELAY_MS,
         step: event => this.tell('pa24/start', event),
       }) };
     }
@@ -2696,12 +2700,29 @@ export class PaRuntime {
       matchesRun: session.id === intent.childSessionId && parentId === intent.parentSessionId && session.header.cwd === intent.workspacePath }, messages };
   }
 
+  /** Starts the work of a Worker's run again because the host will not carry a message to the session of its first
+   *  start (#346; the owner's ruling of 2026-12-10): the record its creator kept of that session is gone. Only
+   *  where that session shows nothing of the run begun in it, and only what the admission says may be repeated. A
+   *  session that began something may have done it, and is left to be checked. */
+  private async startAgainUntouched(item: WorkItemRow): Promise<'again' | 'later' | false> {
+    if (!item.execution_id || !item.parent_session_id) return false;
+    const kept = await readHostSession(this.ctx, item.child_session_id!);
+    const executionId = item.execution_id, parentId = item.parent_session_id;
+    const own = (message: { source?: { kind?: string; senderSessionId?: string }; content?: ContentBlock[] }) =>
+      isWorkExecutionInput(message, executionId, { input: 'start', parentSessionId: parentId });
+    if (!kept || !sessionUntouched(kept.ownEvents(), own)) return false;
+    const again = await this.startAgain(item, executionId, '宿主没有留下发起会话对运行会话的记录，原会话无法接续。');
+    return again === 'waiting' ? 'later' : again;
+  }
+
   /** Asks the host to go on with a Worker's run a restart found cut short (#346): the session that asked for the
    * run sends its child one control message, naming the input of the item's execution — which the host already
-   * holds — and carrying no instruction, the way a run waiting for budget is woken. That input is not sent again
-   * and no run is started. Only a run nothing is unknown about and nothing holds back is asked: any other is left
-   * as the lifecycle finds it. */
-  private async reviveWorker(item: WorkItemRow): Promise<boolean> {
+   * holds — and carrying no instruction, the way a run waiting for budget is woken. That input is not sent again,
+   * and the wake itself starts no run. Only a run nothing is unknown about and nothing holds back is asked: any
+   * other is left as the lifecycle finds it — save where the host will not carry the wake, and the session of the
+   * first start shows nothing of the run begun in it: that work is started again. True when the run was gone on
+   * with; 'again' when the work was started again as another run; 'later' when that is not decided yet. */
+  private async reviveWorker(item: WorkItemRow): Promise<boolean | 'again' | 'later'> {
     const repos = this.repos, config = this.config;
     if (!repos || !config || item.execution_mode !== 'worker' || !item.child_session_id || !item.parent_session_id) return false;
     const childId = item.child_session_id, parentId = item.parent_session_id;
@@ -2721,8 +2742,9 @@ export class PaRuntime {
         const parent = await this.ctx.sessionController.resolveAgent(parentId);
         if ('error' in parent) return false;
         // The host carries a message to a child only along the record its creator kept of it. Without that record —
-        // lost with the process before it was written — the original session cannot be gone on with.
-        if (!await directChild(this.ctx, parentId, childId)) return false;
+        // lost with the process before it was written — the original session cannot be gone on with: the work is
+        // started again, where nothing of the run began in it.
+        if (!await directChild(this.ctx, parentId, childId)) return this.startAgainUntouched(item);
         this.woken.add(run.id); this.workerRuns.goneOnWith(run.id);
         try {
           await this.executions.detached(() => this.ctx.subagents.sendMessage(parent.agent, childId,
@@ -2757,9 +2779,25 @@ export class PaRuntime {
     await this.workLifecycle.reverify(item.id, !!this.ctx.sessions.get?.(intent.childSessionId));
   }
 
+  /** Starts a Worker's work again where the session of its first start can never go on with (#346; the owner's
+   *  ruling of 2026-12-10): the host kept none, or none it will carry a message to. Only what nothing of can be
+   *  repeated is started again — the admission says which; what is not is decided as it was. 'again' when it
+   *  was: the work then waits for its start as work accepted and not yet started does. 'waiting' when the start
+   *  was claimed too recently to be one the host is not still making: it is looked at again later. */
+  private async startAgain(item: WorkItemRow, launchId: string, reason: string): Promise<'again' | 'waiting' | false> {
+    const again = await this.admissionFor()?.startAgain(item.id, launchId, reason);
+    if (again !== 'waiting' && again) {
+      this.workItemByChild.delete(item.child_session_id ?? item.id);
+      this.trackWorkItem(again);
+      return 'again';
+    }
+    return again === 'waiting' ? 'waiting' : false;
+  }
+
   /** Whether the host took a first input cannot be told from what is on record (#351). The item says what is
-   * missing; it is neither started again nor resent, and nothing is written or sent on its behalf. An item that
-   * waits for some other reason keeps what it says, and has what is missing said after it. */
+   * missing; it is not resent, and nothing is sent on its behalf. It is started again in one case: the host kept
+   * no session for the start, so nothing of it can have run (#346). An item that waits for some other reason
+   * keeps what it says, and has what is missing said after it. */
   private async launchUnverified(intent: LaunchIntent, gaps: string[], reason: string | null): Promise<void> {
     const item = await this.repos!.workItems.get(intent.workItemId);
     if (!item || !['running', 'needs_reconciliation'].includes(item.status)) return;
@@ -2775,6 +2813,20 @@ export class PaRuntime {
       const noted = await this.repos!.workItems.update(item.id, { progress: `${item.progress ?? ''}${note}` });
       if (noted) this.trackWorkItem(noted);
       return;
+    }
+    // The host kept no session for this start: nothing of it can have run. The work is started again, as another
+    // run in another session — unless the start was claimed a moment ago, when the host may still be making it
+    // and the item only says so until the next look.
+    if (intent.executor === 'worker' && gaps.length === 1 && gaps[0] === 'host.session') {
+      const again = await this.startAgain(item, intent.id, '宿主里没有留下这次运行的原会话。');
+      if (again === 'again') return;
+      if (again === 'waiting') {
+        const confirming = `${waiting}：${lack}。正在确认原会话确已不在；稍后仍找不到，就重新启动一次，不重发。`;
+        if (item.status === 'needs_reconciliation' && item.progress === confirming) return;
+        const updated = await this.repos!.workItems.update(item.id, { status: 'needs_reconciliation', progress: confirming });
+        if (updated) this.trackWorkItem(updated);
+        return;
+      }
     }
     const progress = `${waiting}：${lack}。没有重新启动，也没有重发；请核对原会话后决定。`;
     if (item.status === 'needs_reconciliation' && item.progress === progress) return;
@@ -3703,13 +3755,15 @@ export class PaRuntime {
 
   async work(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
     return this.executions.run(async () => {
-      // The child session id is the work item id; consult the durable ledger
-      // for the live status instead of a cached snapshot.
+      // A Worker's session is looked up in the durable ledger, for the live
+      // status instead of a cached snapshot: it is the work item's own id, or
+      // — for work started again on another session (#346) — the session the
+      // item names.
       if (!this.repos) throw new Error('业务账本未就绪。');
       const ownedRun = await this.repos.skillRuns.bySession(agent.id);
       const run = ownedRun?.session_id === agent.id ? ownedRun : null;
       if (run && args.action === 'skill_wait' && (run.status === 'running' || (run.status === 'waiting' && await this.finishingBudgetStep(run.id)))) return this.skillRuns.waitForInput(run, args.reason);
-      const item = await this.repos.workItems.get(run?.work_item_id ?? agent.id);
+      const item = run ? await this.repos.workItems.get(run.work_item_id) : await this.repos.workItems.byWorkerSession(agent.id);
       const budgetWaiting = item?.status === 'waiting_input' && await this.finishingBudgetStep(run?.id ?? item.active_worker_run_id);
       if (!item || (item.status !== 'running' && !budgetWaiting) || (run && (run.mode !== 'business' || (run.status !== 'running' && !(run.status === 'waiting' && budgetWaiting)) || item.child_session_id !== agent.id))) {
         throw new Error('此会话不是运行中的 Worker，或事项已停止。');
