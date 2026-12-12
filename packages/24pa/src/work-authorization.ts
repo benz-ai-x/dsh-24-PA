@@ -1,7 +1,9 @@
-import { selectSource, type SourceConfiguration, type SourceDomain } from './source-config.js';
+import { selectSource, sourceScopeFingerprint, type SourceConfiguration, type SourceDomain } from './source-config.js';
 import type { CapabilityGrant, WorkMandate } from './repo/work-mandate.js';
+import type { SourceRegistrationRow } from './repo/source.js';
+import type { OwnerIntentRef } from './repo/routing-eval.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
-import { workActionTarget } from './task-plan-access.js';
+import { itemReadAllowed, workActionTarget } from './task-plan-access.js';
 
 /** Why the business action of a work item was refused. */
 export type RefusalCode = 'not_granted' | 'target_outside' | 'target_unknown' | 'third_party' | 'revoked' | 'no_mandate';
@@ -63,7 +65,7 @@ function requestedTarget(args: Record<string, unknown>, domain: SourceDomain, so
 type AuthorizeInput = {
   action: string; args: Record<string, unknown>;
   /** The item's authorization; null where the item has none. */
-  mandate: Pick<WorkMandate, 'id' | 'decisionId' | 'capabilities' | 'access'> | null;
+  mandate: Pick<WorkMandate, 'id' | 'decisionId' | 'capabilities' | 'access' | 'ownerEvidence'> | null;
   /** The owner's words the item rests on. */
   owner: WorkOwnerInput | null;
   /** The owner as the platform knows them — the only one a to-do may be made the responsibility of. Null where
@@ -74,7 +76,41 @@ type AuthorizeInput = {
   /** What the item's authorization has come to: `revoked` once the owner withdrew it (#352). */
   mandateState?: string | null;
   sources: SourceConfiguration;
+  registrations: SourceRegistrationRow[];
 };
+
+// Both spans refer to the same original message. Equal words at a different occurrence
+// cannot authorize the item, even when they belong to the very same owner.
+export function writeBasisInItem(text: string, item?: OwnerIntentRef, basis?: OwnerIntentRef): boolean {
+  const exact = (ref?: OwnerIntentRef): ref is OwnerIntentRef => typeof ref?.quote === 'string' && !!ref.quote.trim()
+    && Number.isInteger(ref.start) && ref.start >= 0 && ref.end === ref.start + ref.quote.length
+    && text.slice(ref.start, ref.end) === ref.quote;
+  return exact(item) && exact(basis) && basis.start >= item.start && basis.end <= item.end;
+}
+
+/** An older item could inherit an unclassified action from its executor. Recheck the immutable grant
+ * against today's rules without rewriting it, including the evidence and fixed target of each write. */
+function usableGrant(grant: CapabilityGrant, { owner, mandate, sources, registrations }: AuthorizeInput, limited: boolean): boolean {
+  if (grant.kind !== 'pa24') return false;
+  const scope = workActionTarget(grant.name);
+  if (!scope) return grant.effect === 'read' && !grant.targets?.length && itemReadAllowed(grant.name, limited);
+  if (grant.effect !== scope.effect) return false;
+  const target = grant.targets?.[0];
+  if (grant.targets && (grant.targets.length !== 1 || typeof target?.sourceId !== 'string' || !target.sourceId.trim()
+    || target.domain !== scope.domain || target.capability !== scope.capability)) return false;
+  if (target) {
+    // Look up the exact id. A different registration whose display name matches the old id is not the target.
+    const source = sources.entries.find(entry => entry.id === target.sourceId && entry.domain === scope.domain);
+    const row = registrations?.find(entry => entry.id === target.sourceId);
+    if (!row || row.removed || row.revision !== target.registrationRevision || row.scope_hash !== target.scopeHash) return false;
+    if (target.identityKey && row.identity_key !== target.identityKey) return false;
+    if (!source?.enabled || (!source.ownerId.trim() && !target.identityKey) || !source.resourceId.trim() || sourceScopeFingerprint(source) !== target.scopeHash
+      || (scope.effect === 'write' && source.access !== 'readwrite')) return false;
+  }
+  if (scope.effect === 'read') return true;
+  return !!target && !!owner?.messages.some(message => message.id === owner.sourceId
+    && writeBasisInItem(message.text, mandate?.ownerEvidence?.ownerIntentRef, grant.basis));
+}
 
 /** Whether a work item's business action may run, and on what (#350, spec 2.26: "当前角色 ∩ Skill 声明 ∩ Mandate
  * 授权 ∩ 宿主挂载 ∩ 运行状态" — this is the mandate's share). Decided before any handler runs, from the
@@ -104,12 +140,13 @@ export function authorizeWorkAction(input: AuthorizeInput): ActionVerdict {
       target: 'error' in named ? null : named.sourceId && scope ? { domain: scope.domain, sourceId: named.sourceId } : null, grant: null, allowedActions: [] };
   }
   if (!mandate || mandate.access !== 'item') return { allowed: true, args };
-  const granted = mandate.capabilities.filter(capability => capability.kind === 'pa24').map(capability => capability.name).sort();
+  const limited = mandate.capabilities.some(capability => capability.kind === 'pa24' && capability.effect === 'read' && !!capability.targets?.length);
+  const usable = mandate.capabilities.filter(capability => usableGrant(capability, input, limited));
+  const granted = usable.map(capability => capability.name).sort();
   const refuse = (code: RefusalCode, reason: string, target: NamedSource | null = null, grant: CapabilityGrant | null = null): ActionVerdict =>
     ({ allowed: false, code, reason, target, grant, allowedActions: granted });
   const scope = workActionTarget(action);
   const grant = mandate.capabilities.find(capability => capability.kind === 'pa24' && capability.name === action) ?? null;
-  if (!grant) return refuse('not_granted', `「${action}」不在这一项的授权之内：接纳时按主人的原话只授予了 ${granted.join('、')}。授权之外的事请向主人说明，由主人重新交办。`);
   // What would reach someone other than the owner, whatever else the item was granted.
   const others = action === 'meeting_schedule' ? '向参会人发出邀请'
     : action === 'outreach_send' ? '向他人发信'
@@ -118,6 +155,10 @@ export function authorizeWorkAction(input: AuthorizeInput): ActionVerdict {
     : action === 'task_create' && Array.isArray(args.assigneeIds) && args.assigneeIds.some(id => id !== (input.recipient ?? null)) ? '把待办的负责人设为他人，会通知他们'
     : null;
   if (others) return refuse('third_party', `「${action}」${others}：交办只把结果回给主人，不向他人发送；需要时请主人自己办理。`, null, grant);
+  if (!grant || !usable.includes(grant)) {
+    const options = granted.length ? `本项可用的动作有 ${granted.join('、')}。` : '本项没有可用的业务动作。';
+    return refuse('not_granted', `「${action}」不在这一项的授权之内。${options}请向主人说明限制。`, null, grant);
+  }
   let fixed = args;
   if (scope && grant.targets?.length) {
     const named = requestedTarget(args, scope.domain, input.sources);

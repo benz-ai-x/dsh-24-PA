@@ -1,12 +1,12 @@
 import { canFinishDispatchedStep } from './run-control.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
-import { consumedTurn, readHostSession, turnAnswers } from './host-turn.js';
+import { consumedTurn, leadRequests, readHostSession, turnAnswers } from './host-turn.js';
 import { sessionUntouched } from './launch-recovery.js';
 import { ROLE_TOOLS, agentToolNames } from './local-tool-access.js';
 import { directChild } from './subagent-access.js';
 import type { BusinessToolPolicy } from './business-tool-scope.js';
-import { TaskPlanAccess, taskPlanFingerprint, planAuthorizationScope } from './task-plan-access.js';
+import { TaskPlanAccess, taskPlanFingerprint, planAuthorizationScope, itemReadAllowed } from './task-plan-access.js';
 import { bridgeScheduleService } from './schedule-bridge.js';
 import { TaskPlanService } from './task-plan-service.js';
 import { PlanConversation, WeixinPlanRefusal, weixinPlanAllowed } from './plan-conversation.js';
@@ -54,7 +54,7 @@ import { WorkItemLifecycle, type WorkEnd } from './work-item-lifecycle.js';
 import { WorkCompletionHistory, workExecutionContent, dispatchedResult, isWorkExecutionInput, recoverInputMarker, neverRan, type WorkCompletion } from './work-completion.js';
 import { enqueueOutbox } from './repo/outbox.js';
 import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, type TaskRow, type CalendarEventRow, type NewOutbox, type SkillRunRow, type TriggerEventRow } from './repo.js';
-import { RoutingEntry } from './routing-entry.js';
+import { RoutingEntry, leadRequestId } from './routing-entry.js';
 import { RoutingTools, roleGrant, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
 import { RunAdmission, type LaunchIntent, type LaunchOutcome, type LaunchRead, LAUNCH_GAPS, DEFAULT_START_AGAIN_DELAY_MS, isWaitingForLaunch, launchWaitingWords } from './run-admission.js';
 import type { Pa24Events } from './host-events.js';
@@ -1431,9 +1431,10 @@ export class PaRuntime {
   }
 
   async bind(path: string, initialize = false): Promise<void> {
-    return this.transition(async () => {
+    const resume: Array<() => Promise<void>> = [];
+    await this.transition(async () => {
       this.workspaceChanging = true;
-      try { await this.inboxLifecycle.pauseForSwitch(); await this.bindWorkspace(path, initialize); }
+      try { await this.inboxLifecycle.pauseForSwitch(); await this.bindWorkspace(path, initialize, resume); }
       finally { this.workspaceChanging = false; this.outboxDelivery.resume(); this.executions.detached(() => this.inboxLifecycle.resume()); }
       if (!this.closed) {
         await this.restoreActiveWork();
@@ -1443,15 +1444,17 @@ export class PaRuntime {
         await this.executions.detached(() => this.weixin.start());
       }
     });
+    // The host cannot start a new model turn under the exclusive workspace transition.
+    for (const submit of resume) await this.executions.afterTransition(submit);
   }
 
-  private async bindWorkspace(path: string, initialize: boolean): Promise<void> {
+  private async bindWorkspace(path: string, initialize: boolean, resume: Array<() => Promise<void>>): Promise<void> {
     await this.digest.pause();
-    try { await this.activateWorkspace(path, initialize); }
+    try { await this.activateWorkspace(path, initialize, resume); }
     finally { this.digest.resume(); }
   }
 
-  private async activateWorkspace(path: string, initialize: boolean): Promise<void> {
+  private async activateWorkspace(path: string, initialize: boolean, resume: Array<() => Promise<void>>): Promise<void> {
     if (!isAbsolute(path)) throw new Error('工作区必须是服务器上的绝对目录。');
     const real = await realpath(await (initialize ? mkdir(path, { recursive: true }).then(() => path) : path));
     if (!(await stat(real)).isDirectory()) throw new Error('请选择目录。');
@@ -1495,14 +1498,7 @@ export class PaRuntime {
       next.localSessionId = await this.prepareOwnedSession('local', next);
       await repos.workspaceState.save(real, { feishuSessionId: next.accessSessionId, localSessionId: next.localSessionId });
       active = await repos.workItems.list(UNSETTLED_WORK_STATUSES, 100);
-      await InboxLifecycle.recover(repos.inbox, row => this.turnTookWork(row, db, repos), async (row, taken) => {
-        await repos.outbox.enqueue({
-          dedupKey: `reconcile:${row.event_id}`, channel: 'feishu',
-          target: row.payload?.senderOpenId || candidate.config.ownerOpenId, kind: 'text',
-          content: { text: taken ? INTERRUPTED.taken : INTERRUPTED.unanswered }
-        });
-      });
-      await RoutingEntry.recover(repos);
+      if (!this.routerEntry) await RoutingEntry.recover(repos);
       connection = await this.prepareTransport(candidate.config, candidate.secrets);
       await this.outboxDelivery.pause();
       await this.workLifecycle.idle();
@@ -1570,6 +1566,31 @@ export class PaRuntime {
     await previousTransport?.close().catch(() => { });
     await previousDb?.close().catch(() => { });
     this.reminders.stop(); // F45: keep history/control only, never start the retired engine.
+    // Restore evaluations before the ordinary interruption notices, while dispatch is still paused.
+    const routing = this.routingFor();
+    let requests: ReturnType<typeof leadRequests> | undefined;
+    const retained = await routing?.restart({
+      allowed: (trigger, row) => trigger.source === 'feishu' && row.payload.senderOpenId === candidate.config.ownerOpenId
+        && trigger.source_identity === `${this.secretEnv()[candidate.config.appIdEnv]}/${row.payload.tenantKey ?? ''}/${candidate.config.ownerOpenId}`,
+      requestState: async id => {
+        if (!requests) {
+          const session = await readHostSession(this.ctx, next.accessSessionId);
+          requests = session ? leadRequests(session) : new Map();
+        }
+        return requests.get(id);
+      },
+      restore: row => this.inboxLifecycle.restore(row),
+      defer: submit => resume.push(async () => {
+        if (repos === this.repos) await this.gate(next.accessSessionId, submit);
+      }),
+    });
+    await InboxLifecycle.recover(repos.inbox, row => this.turnTookWork(row, db, repos), async (row, taken) => {
+      await repos.outbox.enqueue({
+        dedupKey: `reconcile:${row.event_id}`, channel: 'feishu',
+        target: row.payload?.senderOpenId || candidate.config.ownerOpenId, kind: 'text',
+        content: { text: taken ? INTERRUPTED.taken : INTERRUPTED.unanswered }
+      });
+    }, retained);
     // Resolve owner/channel only after activation, so a rebound notice cannot
     // enter the previous workspace's ledger or use its notification identity.
     for (const notice of next.sessionNotices) {
@@ -2595,7 +2616,7 @@ export class PaRuntime {
         db, repos, router: new WorkRouter({ db, repos, verify: trigger => this.routingVerdict(trigger), policyVersion: () => this.skillPermissionHash(),
           evaluationTimeoutMs: this.options.evaluationTimeoutMs ?? DEFAULT_EVALUATION_TIMEOUT_MS }),
         leadSessionId: () => this.accessSessionId!, policyVersion: () => this.skillPermissionHash(),
-        submit: (row, note) => this.submitOwnerMessage(row, note), notify: (key, text, trigger) => this.notifyEntry(key, text, trigger),
+        submit: (row, requestId, note) => this.submitOwnerMessage(row, requestId, note), notify: (key, text, trigger) => this.notifyEntry(key, text, trigger),
       }) };
     }
     return this.routingInstance.entry;
@@ -2620,12 +2641,12 @@ export class PaRuntime {
   }
 
   /** Hands an owner message to the Lead: the durable admission every inbound owner message gets. */
-  private async submitOwnerMessage(row: InboxRow, note?: string): Promise<void> {
+  private async submitOwnerMessage(row: InboxRow, requestId: string, note?: string): Promise<void> {
     const event = row.payload as InboundEvent;
     const content: ContentBlock[] = [{ type: 'text', text: `${String(event.text ?? '').trim()}\n\n[接入信息：当前时间 ${nowIso()}，用户时区 ${this.config!.timeZone}。]` }];
     // What a run said in handing the message back (#350): after the owner's words, as a block of its own.
     if (note) content.push({ type: 'text', text: note });
-    await this.submitToSession(this.accessSessionId!, `feishu:${event.eventId}`, content, this.config!.timeZone, row.event_id);
+    await this.submitToSession(this.accessSessionId!, requestId, content, this.config!.timeZone, row.event_id);
   }
 
   /** Tells the owner, where they sent the event from, something the event left for them. */
@@ -2977,7 +2998,7 @@ export class PaRuntime {
         const route = await this.repos.messageRoutes.lookup(event.parentMessageId);
         // With the isolated entry on, a reply that names work the entry routed goes to that work as a
         // supplement (#350): no new evaluation, and the Lead is not asked. What names nothing routed goes on as before.
-        if (this.routingFor() && await this.attachReply(row, event, input)) return;
+        if (this.routingFor() && await this.gate(this.accessSessionId!, () => this.attachReply(row, event, input))) return;
         if (!route) {
           await this.notifyOwner(
             `route-unknown:${event.eventId}`,
@@ -3059,9 +3080,9 @@ export class PaRuntime {
     if ((await routing.handback.ofTrigger(trigger.id)).length) {
       // Where the message stands is settled: with the Lead, waiting for its turn, or waiting for the entry to
       // take it up again.
-      const withLead = !!(await this.repos!.routingEvals.activeForTrigger(trigger.id));
+      const withLead = await this.repos!.routingEvals.activeForTrigger(trigger.id);
       await this.repos!.inbox.mark(row.event_id, withLead
-        ? { status: 'admitted', requestId: `feishu:${row.event_id}`, targetSession: this.accessSessionId! }
+        ? { status: 'admitted', requestId: leadRequestId(row.event_id, withLead), targetSession: this.accessSessionId! }
         : { status: 'delivered', requestId: `handback:${row.event_id}`, error: '已由承办的交办交回，不再并回原交办。' });
       return true;
     }
@@ -3167,8 +3188,13 @@ export class PaRuntime {
     // What the item was granted is the role's actions as they stood, narrowed to the item (#350). It must still be
     // the role's to grant: an action of the role that is gone takes the item's with it. An action the role gained
     // since is not the item's, and changes nothing the item has.
-    const current = grant.capabilities.map(name);
-    if (mandate.capabilities.some(capability => !current.includes(name(capability)))) return '这个职责获准的业务动作已变化';
+    const current = new Set(grant.capabilities.map(name));
+    // An item may hold a verified read where the old role-wide declaration conservatively said write.
+    // Keep both spellings for the membership check. Execution still checks the item's actual grant.
+    if (mandate.access === 'item') for (const capability of grant.capabilities) {
+      if (itemReadAllowed(capability.name, false)) current.add(name({ ...capability, effect: 'read' }));
+    }
+    if (mandate.capabilities.some(capability => !current.has(name(capability)))) return '这个职责获准的业务动作已变化';
     return null;
   }
 
@@ -3299,11 +3325,11 @@ export class PaRuntime {
     }
     if (!this.closed && event.type === 'user/message' && session.id === this.accessSessionId && this.routingFor()) {
       const rpcId = event.data.source?.rpcId, binding = this.workspaceBinding;
-      if (typeof rpcId === 'string' && rpcId.startsWith('feishu:')) {
-        const inboxEventId = rpcId.slice('feishu:'.length);
+      if (typeof rpcId === 'string') {
         void this.executions.afterTransition(async () => {
           if (binding !== this.workspaceBinding) return;
-          await this.routingFor()?.delivered(inboxEventId);
+          const row = await this.repos?.inbox.leadInput(rpcId, session.id);
+          if (row) await this.routingFor()?.delivered(row.event_id);
         }).catch(error => { if (!this.closed) console.warn(`[pa24] 评估送达时间待核对：${(error as Error).message}`); });
       }
     }
@@ -3337,8 +3363,17 @@ export class PaRuntime {
       // The isolated entry ends the evaluations this turn consumed and hands the next waiting event to the
       // Lead. Where the turn accepted work, the owner gets its acceptance receipt instead of its output.
       const routing = this.routingFor();
-      const inboxIds = [...consumed.requestIds].filter(id => id.startsWith('feishu:')).map(id => id.slice('feishu:'.length));
-      const settle = async (replies: Record<string, string | null>, answer: (inboxId: string) => string) => {
+      const requests = new Map<string, string>();
+      if (routing) for (const id of consumed.requestIds) {
+        const row = await this.repos.inbox.leadInput(id, session.id);
+        if (row) requests.set(row.event_id, id);
+      }
+      const failed = !!failure || ['error', 'blocked', 'interrupted'].includes(event.data.reason?.kind);
+      const answers = turnAnswers(session, turn, failed ? undefined : reply);
+      const request = (id: string) => requests.get(id) ?? `feishu:${id}`;
+      const answer = (id: string) => answers.get(request(id)) ?? reply;
+      const unanswered = (id: string) => failed && !answers.has(request(id));
+      const settle = async (replies: Record<string, string | null>) => {
         await this.inboxLifecycle.complete(session.id, consumed.requestIds, async inboxId => {
           // No entry, or nothing said to this message: the turn's own reply. Null: a late turn's output, which is not sent.
           const text = replies[inboxId] === undefined ? answer(inboxId) : replies[inboxId];
@@ -3348,15 +3383,10 @@ export class PaRuntime {
             dedupKey: `reply:${inboxId}:${turn}`, channel: 'feishu',
             target: row!.payload.senderOpenId, kind: 'text', content: { text }
           });
-        }, failure ? String(failure.message ?? '模型执行失败') : undefined);
+        }, id => !routing && unanswered(id) ? String(failure?.message ?? '模型执行失败') : undefined);
       };
-      if (!routing) { await settle({}, () => reply); return; }
-      // With the entry, the owner's answer to a message is what the turn said to it. The turn's last words are
-      // not that: a run that handed a message back ends right after, and the host appends its settlement notice
-      // to the Lead's turn once the Lead has answered, for the model to answer as well.
-      const answers = failure ? null : turnAnswers(session, turn, reply);
-      const answer = (inboxId: string) => answers?.get(`feishu:${inboxId}`) ?? reply;
-      await this.gate(session.id, () => routing.turnEnd(turn, inboxIds, reply, { failed: !!failure, settle: replies => settle(replies, answer), answer }));
+      if (!routing) { await settle({}); return; }
+      await this.gate(session.id, () => routing.turnEnd(turn, [...requests.keys()], reply, { failed: unanswered, settle, answer }));
       return;
     }
 
@@ -3389,7 +3419,7 @@ export class PaRuntime {
       for (const message of input.messages) {
         const event = agent.session.ownEvents().find(row => row.type === 'user/message' && row.data.id === message.id);
         const requestId = event?.data.source?.rpcId;
-        const row = typeof requestId === 'string' && requestId.startsWith('feishu:') ? await this.repos!.inbox.get(requestId.slice(7)) : null;
+        const row = typeof requestId === 'string' ? await this.repos!.inbox.leadInput(requestId, agent.id) : null;
         if (!row || row.status === 'rejected' || row.payload.senderOpenId !== this.config!.ownerOpenId || !row.payload.text?.trim()) return null;
         message.text = row.payload.text.trim();
       }
@@ -3876,9 +3906,11 @@ export class PaRuntime {
    * directly, or by the compatible tool — is left to the action's own checks, as before. */
   private async authorizedWorkAction(item: WorkItemRow, action: string, args: Record<string, unknown>): Promise<ActionVerdict> {
     const mandate = item.mandate_id ? await this.repos!.workMandates.forWork(item.id) : null;
-    return authorizeWorkAction({ action, args, owner: item.owner_input ?? null, sources: effectiveSources(this.config!), recipient: this.config?.ownerOpenId ?? null,
+    const registrations = mandate?.snapshot.access === 'item' && mandate.snapshot.capabilities.some(grant => grant.targets?.length)
+      ? await this.repos!.sources.list() : [];
+    return authorizeWorkAction({ action, args, registrations, owner: item.owner_input ?? null, sources: effectiveSources(this.config!), recipient: this.config?.ownerOpenId ?? null,
       decisionId: item.decision_id, mandateState: item.mandate_state,
-      mandate: mandate ? { id: mandate.id, decisionId: mandate.decision_id, capabilities: mandate.snapshot.capabilities,
+      mandate: mandate ? { id: mandate.id, decisionId: mandate.decision_id, capabilities: mandate.snapshot.capabilities, ownerEvidence: mandate.snapshot.ownerEvidence,
         ...(mandate.snapshot.access ? { access: mandate.snapshot.access } : {}) } : null });
   }
 

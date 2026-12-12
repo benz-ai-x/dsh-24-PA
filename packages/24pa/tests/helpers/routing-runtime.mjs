@@ -27,7 +27,7 @@ export const settle = () => new Promise(resolve => setImmediate(resolve));
 export async function routingFixture({ router = false, evaluationTimeoutMs, dispatchTickMs, config = {}, stubLark = false, cliTimeoutMs = 1000, startAgainDelayMs } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'pa24-routing-runtime-')));
   const cleanups = [() => rm(root, { recursive: true, force: true })];
-  const agents = new Map(), prompts = [], catalogs = new Map();
+  const agents = new Map(), prompts = [], catalogs = new Map(), currentRequest = new Map();
   // Every message the host was asked to hand a running child beyond its start: to which child, and what —
   // `text` is all text blocks joined, `texts` the blocks themselves (the input comes first).
   const sent = [];
@@ -64,7 +64,14 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
     sessionController: {
       create: async request => { agents.set(request.sessionId, { id: request.sessionId, status: 'idle', whenIdle: async () => {}, ctx: {}, session: { id: request.sessionId, header: { cwd: request.workspaceId, agentPreset: request.agentPreset }, ownEvents: () => [] } }); return { sessionId: request.sessionId }; },
       rename: async () => {}, resolveAgent: async id => agents.has(id) ? { agent: agents.get(id) } : { error: new Error('missing agent') },
-      prompt: async request => { prompts.push(request); return { accepted: true }; },
+      prompt: async request => {
+        prompts.push(request);
+        if (request.requestId.startsWith('feishu-eval:')) {
+          const [row] = await rows('select event_id from pa24.inbox where request_id = $1', [request.requestId]);
+          currentRequest.set(row.event_id, request.requestId);
+        }
+        return { accepted: true };
+      },
     },
     sessions: { get: id => agents.get(id)?.session, flush: async () => true },
     subagents: {
@@ -130,7 +137,7 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
    * for one queued before the turn ends; a string — the model's next words; `{ text, tool }` — words with a call. */
   const turnEvents = (turn, ids, reply, after = []) => [
     { type: 'turn/start', data: { turn } },
-    ...ids.map((id, index) => ({ type: 'user/message', data: { id: `msg-${turn}-${index}`, source: { kind: 'user', rpcId: `feishu:${id}` }, content: [{ type: 'text', text: 'x' }] } })),
+    ...ids.map((id, index) => ({ type: 'user/message', data: { id: `msg-${turn}-${index}`, source: { kind: 'user', rpcId: currentRequest.get(id) ?? `feishu:${id}` }, content: [{ type: 'text', text: 'x' }] } })),
     said(turn, reply, 0),
     ...after.flatMap((step, index) => step === 'settled'
       ? [{ type: 'user/message', data: { id: `msg-${turn}-settled-${index}`, source: { kind: 'subagent-settled', form: 'notice' }, content: [{ type: 'text', text: 'Background subagent agent-1 finished and will do no further work unless you send it more.' }] } }]

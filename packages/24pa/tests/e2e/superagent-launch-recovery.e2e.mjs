@@ -76,6 +76,7 @@ const TAKEN = '服务重启打断了这条消息的回复，不用重新发送�
 /** How such a message then stands on record. */
 const INTERRUPTED = '重启中断了回复；这条消息交办过事项，不请重发';
 /** Whether the restart's word to the owner of a message whose turn it lost has reached the channel. */
+const skillReceiptSent = opened => opened.rows("select status from pa24_outbox where dedup_key = 'reply:om_breakpoint:1'")[0]?.status === 'sent';
 const restartNoticeSent = opened => { const rows = opened.rows("select status from pa24_outbox where dedup_key like 'reconcile:%'"); return rows.length > 0 && rows.every(row => row.status === 'sent'); };
 /** The id the host gave the start it took the nth time the host process ran. */
 const nativeId = (runs, index) => runs[index]?.find(row => row.type === 'start-returned')?.messageId ?? null;
@@ -458,7 +459,7 @@ it('断点 B1（受管业务 Skill）：启动接口返回后进程立刻丢失�
 
   await opened.restart();
   await opened.settled(() => skillOf(opened).run.status !== 'running', 'Skill 运行核对', 120_000);
-  await opened.settled(() => restartNoticeSent(opened), '重启对主人说的话送达');
+  await opened.settled(() => skillReceiptSent(opened), '重启后原接纳回执送达');
 
   const after = skillOf(opened), second = tally((await opened.runs())[1]);
   expect(second).toMatchObject({ ...still, resultsAsked: 0, resultsAccepted: 0 });
@@ -469,7 +470,7 @@ it('断点 B1（受管业务 Skill）：启动接口返回后进程立刻丢失�
   expect(after.launches).toEqual(before.launches);
   // The Lead's turn had taken work from the owner's message when the process was lost: the restart does not ask for
   // it again — and as this work is left to be checked, not finished, it does not say the work will be finished.
-  expect(await ownerRows(opened)).toEqual([{ dedup_key: 'reconcile:om_breakpoint', kind: expect.any(String), status: 'sent', attempts: expect.any(Number), message_id: expect.any(String), text: TAKEN }]);
+  expect(await ownerRows(opened)).toEqual([{ dedup_key: 'reply:om_breakpoint:1', kind: 'text', status: 'sent', attempts: 1, message_id: expect.any(String), text: `已安排交办：${SKILL.line}（编号 ${before.item.id}）` }]);
   console.log('B1 skill progress:', after.run.progress, '| item:', after.item.progress, '| owner told:', JSON.stringify(second.ownerTold));
   await opened.readings('B1（受管业务 Skill）', before.run.session_id, cold, { work: before.item.id, run: before.run.id, session: before.run.session_id, takenAs: nativeId(first, 0) });
 }, 600_000);
@@ -489,7 +490,7 @@ it('断点 B2（受管业务 Skill）：原生输入已在会话里、持久化�
 
   await opened.restart();
   await opened.settled(() => skillOf(opened).run.status !== 'running', 'Skill 运行核对', 120_000);
-  await opened.settled(() => restartNoticeSent(opened), '重启对主人说的话送达');
+  await opened.settled(() => skillReceiptSent(opened), '重启后原接纳回执送达');
 
   const after = skillOf(opened), second = tally((await opened.runs())[1]);
   // The receipt is back on the original run. Continuing it is the Skill run module's, by the host's own record
@@ -500,7 +501,7 @@ it('断点 B2（受管业务 Skill）：原生输入已在会话里、持久化�
   expect(after.launches).toEqual([{ id: before.run.id, executor: 'skill', status: 'accepted', native_message_id: taken }]);
   expect(after.inputs).toEqual([{ run_id: before.run.id, message_id: taken, accepted: 1 }]);
   // The owner is not asked for the message again, and is not told the work will be finished: it is left to be checked.
-  expect(await ownerRows(opened)).toEqual([{ dedup_key: 'reconcile:om_breakpoint', kind: expect.any(String), status: 'sent', attempts: expect.any(Number), message_id: expect.any(String), text: TAKEN }]);
+  expect(await ownerRows(opened)).toEqual([{ dedup_key: 'reply:om_breakpoint:1', kind: 'text', status: 'sent', attempts: 1, message_id: expect.any(String), text: `已安排交办：${SKILL.line}（编号 ${before.item.id}）` }]);
   console.log('B2 skill progress:', after.run.progress, '| owner told:', JSON.stringify(second.ownerTold));
   await opened.readings('B2（受管业务 Skill）', before.run.session_id, cold, { work: before.item.id, run: before.run.id, session: before.run.session_id, takenAs: taken });
 }, 600_000);

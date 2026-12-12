@@ -16,12 +16,21 @@ const writes: Record<string, { domain: SourceDomain; capability: SourceCapabilit
 const scopeCapability = (domain: SourceDomain, capability: SourceCapability): SourceCapability =>
   domain === 'todo' && ['update', 'cancel'].includes(capability) ? 'read' : capability;
 const reads = new Set(['calendar_sources', 'calendar_query', 'calendar_busy', 'task_get', 'task_list', 'memo_find']);
-/** The `pa24_work` actions that only read, shared wherever a grant says what an action may change. */
+/** Role-wide declarations keep their original effects for pa24_delegate and existing snapshots. */
 export const readOnlyWorkActions: ReadonlySet<string> = reads;
+
+// A routed item can also read these records. A summary drawn from several sources cannot honour a
+// selection of just one. Neither list extends the actions a scheduled plan may execute.
+const recordReads = new Set(['waiting_list', 'reminder_status', 'notes_search']);
+const summaryReads = new Set(['project_progress', 'task_repeat_list', 'reminder_list', 'digest_list',
+  'planning_context', 'plan_today', 'plan_preview', 'overview_today']);
+export function itemReadAllowed(action: string, limited: boolean): boolean {
+  return reads.has(action) || recordReads.has(action) || (!limited && summaryReads.has(action));
+}
 /** The fixed business target a `pa24` action works on: a platform write by its domain and what it does there,
- * a read by its domain. Null for an action the authorization tables say nothing about. */
+ * a read by its domain. A null target does not establish that an action is read-only. */
 export function workActionTarget(action: string): { domain: SourceDomain; effect: 'read' | 'write'; capability: SourceCapability } | null {
-  const write = writes[action];
+  const write = Object.hasOwn(writes, action) ? writes[action] : undefined;
   if (write) return { ...write, effect: 'write' };
   // The registry's own listing reads no source.
   if (action === 'calendar_sources' || !reads.has(action)) return null;

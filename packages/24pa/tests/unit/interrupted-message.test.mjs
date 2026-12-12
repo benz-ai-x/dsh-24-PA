@@ -70,21 +70,34 @@ describe('隔离入口关着（产品缺省）：回合没答完就丢了进程'
 });
 
 describe('隔离入口打开着：回合没答完就丢了进程', () => {
+  it('全部接纳后在回执入队前中断，按原键发一条带编号的回执，重启不再发', async () => {
+    const { f, call } = await opened(cleanup);
+    const accepted = ok(await call('pa24_route', { items: [ITEMS[0]], decisions: [{ quote: A, line: LINE_A }] }));
+    await f.restart();
+    await f.restart();
+    expect(await f.outbox()).toEqual([expect.objectContaining({
+      key: `reply:${EVENT_E}:1`, text: `已安排交办：${LINE_A}（编号 ${accepted.results[0].workId}）`,
+    })]);
+    expect((await toldOf(f)).inbox).toEqual([{ status: 'delivered', error: null }]);
+    expect(f.prompts).toHaveLength(1);
+  });
+
   it('pa24_route 接纳了其中一项、回执还没发出：重启后不请主人重新发送', async () => {
     const { f, call } = await opened(cleanup);
     ok(await call('pa24_route', { items: ITEMS, decisions: [{ quote: A, line: LINE_A }] }));
 
     await f.restart();
 
-    expect(await toldOf(f)).toEqual(taken);
+    expect((await toldOf(f)).inbox).toEqual([{ status: 'admitted', error: null }]);
+    expect(await f.outbox()).toContainEqual(expect.objectContaining({ text: expect.stringContaining(LINE_A) }));
+    expect(await f.rows('select id from pa24.work_item')).toHaveLength(1);
   });
 
-  it('分派项清单提交了、一项也没接纳：照旧请主人重新发送', async () => {
+  it('分派项清单提交了、一项也没接纳：自动重排，不请重发', async () => {
     const { f, call } = await opened(cleanup);
     ok(await call('pa24_route', { items: ITEMS }));
-
     await f.restart();
-
-    expect(await toldOf(f)).toEqual(unanswered);
+    expect(await toldOf(f)).toEqual({ told: [], inbox: [{ status: 'admitted', error: null }] });
+    expect(f.prompts).toHaveLength(2);
   });
 });

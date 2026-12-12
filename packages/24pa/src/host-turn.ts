@@ -60,12 +60,34 @@ export function canceledInputIds(session: DshSession, recoveryInputId: (message:
   return canceled;
 }
 
+/** The host remembers even a request it has already taken. Reusing that id would acknowledge it
+ * without starting a turn. A request still queued, on the other hand, needs only its reply tracking. */
+export function leadRequests(session: DshSession): Map<string, 'queued' | 'taken' | 'canceled'> {
+  const requests = new Map<string, 'queued' | 'taken' | 'canceled'>();
+  const queues = new Map<string, any[]>();
+  const remember = (message: any, state: 'queued' | 'taken' | 'canceled') => {
+    const id = message.source?.rpcId;
+    if (typeof id === 'string') requests.set(id, state);
+  };
+  for (const event of session.ownEvents()) {
+    if (event.type === 'user/message') remember(event.data, 'taken');
+    if (event.type !== 'agent/inbox/spliced') continue;
+    const { target, start, removedCount = 0, inserted = [], outcome } = event.data;
+    const queue = queues.get(target) ?? [];
+    const removed = queue.splice(start, removedCount, ...inserted);
+    for (const message of removed) remember(message, outcome === 'canceled' ? 'canceled' : 'taken');
+    queues.set(target, queue);
+  }
+  for (const queue of queues.values()) for (const message of queue) remember(message, 'queued');
+  return requests;
+}
+
 /** What a turn said in answer to each input it took, by the input's request id. The host keeps a turn open for
  *  an input queued before the turn ends: after the model has answered the owner, a subagent's settlement notice
  *  may follow in the same turn, and the model answers that too. A message is answered by what was said last
  *  before another input followed a finished answer — words without a tool call. An input that came before any
  *  answer is answered with what came before it. What was left unanswered gets the turn's last words. */
-export function turnAnswers(session: DshSession, turn: number, lastWords: string): Map<string, string> {
+export function turnAnswers(session: DshSession, turn: number, lastWords?: string): Map<string, string> {
   const answers = new Map<string, string>();
   let open = false, waiting: string[] = [], said: string | null = null;
   for (const event of session.ownEvents()) {
@@ -83,7 +105,8 @@ export function turnAnswers(session: DshSession, turn: number, lastWords: string
       if (text && !content.some(block => block.type === 'tool-call')) said = text;
     }
   }
-  for (const id of waiting) answers.set(id, lastWords);
+  // A failed final step has no answer. Preserve only replies already separated by a later input.
+  if (lastWords !== undefined) for (const id of waiting) answers.set(id, lastWords);
   return answers;
 }
 

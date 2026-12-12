@@ -129,7 +129,7 @@ describe('隔离消息入口打开之后', () => {
 
     // The turn runs on past its time and ends with output of its own.
     f.endTurn(1, [E], '这是迟到回合的输出');
-    await vi.waitFor(() => expect(submitted(f.prompts)).toEqual([`feishu:${E}`, `feishu:${E}`]));
+    await vi.waitFor(() => expect(submitted(f.prompts)).toEqual([`feishu:${E}`, expect.stringMatching(/^feishu-eval:eval-/)]));
     expect(await f.rows('select seq, status, reason from pa24.routing_eval order by seq')).toEqual([{ seq: 1, status: 'closed', reason: 'expired' }, { seq: 2, status: 'active', reason: null }]);
     // A late turn's output is not the owner's answer: nothing went out for it. The message is read again, and
     // that turn's output is the reply.
@@ -181,12 +181,81 @@ describe('隔离消息入口打开之后', () => {
     expect(submitted(f.prompts)).toHaveLength(3);
   });
 
-  it('重启之后不再有进行中的 Lead 回合：活动中的评估记为中断结束，入口不被它占着', async () => {
+  it('未送达时重启沿原评估投递，送达后中断则共用到期次数，第三次交给主人', async () => {
     const f = await fixture({ router: true });
     await f.inject(E);
-    await vi.waitFor(() => expect(submitted(f.prompts)).toEqual([`feishu:${E}`]));
+    await vi.waitFor(() => expect(f.prompts).toHaveLength(1));
+    const history = () => f.rows('select id, status, reason, delivered_at from pa24.routing_eval order by seq');
+    const first = await history();
     await f.reopen();
-    expect(await f.rows('select status, reason from pa24.routing_eval')).toEqual([{ status: 'closed', reason: 'interrupted' }]);
+    expect(await history()).toEqual(first);
+    expect(f.prompts).toHaveLength(2);
+    for (const round of [1, 2, 3]) {
+      f.taken(round, E);
+      await vi.waitFor(async () => expect((await history()).at(-1).delivered_at).toBeInstanceOf(Date));
+      await f.reopen();
+    }
+    expect((await history()).map(row => row.reason)).toEqual(['expired','expired','evaluations_expired']);
+    expect(f.prompts).toHaveLength(4);
+    expect(await f.outbox()).toEqual([expect.objectContaining({ text: expect.stringContaining('待你处理') })]);
+    await f.reopen();
+    expect(f.prompts).toHaveLength(4);
+  });
+
+  it('重启时宿主队列仍持有原请求，恢复收件跟踪且不重投', async () => {
+    const f = await fixture({ router: true });
+    await f.inject(E);
+    await vi.waitFor(() => expect(f.prompts).toHaveLength(1));
+    f.agents.get(f.access()).session.ownEvents = () => [{ type: 'agent/inbox/spliced', data: { target: 'queue', start: 0,
+      inserted: [{ id: 'original', source: { kind: 'user', rpcId: `feishu:${E}` } }] } }];
+    await f.reopen();
+    expect(f.prompts).toHaveLength(1);
+    f.endTurn(1, [E], '原输入的答复');
+    await vi.waitFor(async () => expect(await f.outbox()).toEqual([expect.objectContaining({ text: '原输入的答复' })]));
+  });
+
+  it('宿主已经取走原请求、送达时间还没写进账本时重启，换用新评估的请求号', async () => {
+    const f = await fixture({ router: true });
+    await f.inject(E);
+    await vi.waitFor(() => expect(f.prompts).toHaveLength(1));
+    f.agents.get(f.access()).session.ownEvents = () => f.turnEvents(1, [E], '').slice(0, 2);
+    await f.reopen();
+    expect(submitted(f.prompts)).toEqual([`feishu:${E}`, expect.stringMatching(/^feishu-eval:eval-/)]);
+    expect(await f.rows('select seq,reason from pa24.routing_eval order by seq')).toEqual([{ seq: 1, reason: 'expired' }, { seq: 2, reason: null }]);
+  });
+
+  it('明确取消的排队请求不会在启动时重新投递', async () => {
+    const f = await fixture({ router: true });
+    await f.inject(E);
+    await vi.waitFor(() => expect(f.prompts).toHaveLength(1));
+    f.agents.get(f.access()).session.ownEvents = () => [
+      { type: 'agent/inbox/spliced', data: { target: 'queue', start: 0, inserted: [{ id: 'm', source: { rpcId: `feishu:${E}` } }] } },
+      { type: 'agent/inbox/spliced', data: { target: 'queue', start: 0, removedCount: 1, outcome: 'canceled' } },
+    ];
+    await f.reopen();
+    expect(f.prompts).toHaveLength(1);
+    expect(await f.rows('select status from pa24.inbox')).toEqual([{ status: 'rejected' }]);
+    expect(await f.outbox()).toEqual([]);
+  });
+
+  it.each([true, false])('入口 %s，主人答复确定后结算通知报错，保留原答复且不重排', async router => {
+    const f = await fixture({ router });
+    await f.inject(E);
+    await vi.waitFor(() => expect(f.prompts).toHaveLength(1));
+    const events = f.turnEvents(1, [E], '明天有会', ['settled']);
+    f.rt.onSessionEvent(f.sessionOf(events), { type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error: { message: '结算失败' } } } });
+    await vi.waitFor(async () => expect(await f.outbox()).toEqual([expect.objectContaining({ text: '明天有会' })]));
+    expect(await f.rows('select status from pa24.inbox')).toEqual([{ status: 'delivered' }]);
+    expect(await f.rows('select reason from pa24.routing_eval')).toEqual(router ? [{ reason: 'answered' }] : []);
+    expect(f.prompts).toHaveLength(1);
+  });
+
+  it('默认入口也按消息配对，忽略同回合后续结算通知的应答', async () => {
+    const f = await fixture();
+    await f.inject(E);
+    await vi.waitFor(() => expect(f.prompts).toHaveLength(1));
+    f.endTurn(1, [E], '明天下午开会', ['settled', '已记录通知']);
+    await vi.waitFor(async () => expect(await f.outbox()).toEqual([expect.objectContaining({ text: '明天下午开会' })]));
   });
 });
 
@@ -223,7 +292,10 @@ describe('隔离消息入口的工具面与提示', () => {
     // takes on keeps its role's grant (the second review of PR #354).
     // Version 7: and that this last clause stands at the end of the passage, so that what is said of items without
     // `writes` reads of pa24_route's decisions alone (the fourth review of PR #354).
-    expect(ROUTER_ENTRY_SECTION).toMatchObject({ name: '24pa-router-entry', version: 7 });
+    // Version 8: only verified reads and fixed-target writes may pass from a role or Skill to an item.
+    expect(ROUTER_ENTRY_SECTION).toMatchObject({ name: '24pa-router-entry', version: 9 });
+    expect(ROUTER_ENTRY_SECTION.text).toContain('writes 的引用须完整落在本项原话内');
+    expect(ROUTER_ENTRY_SECTION.text).toContain('不要改用 pa24_delegate 绕过限制');
     expect(ROUTER_ENTRY_SECTION.text).toContain('经 pa24_route 的 decisions 接纳的项按项授权');
     expect(ROUTER_ENTRY_SECTION.text).toContain('不能替原话写进 writes。pa24_delegate 接下的那一项照旧按角色授权，不按项收窄。');
     expect(ROUTER_ENTRY_SECTION.text).not.toContain('经这个入口分派的项按项授权');

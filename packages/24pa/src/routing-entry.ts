@@ -6,14 +6,12 @@ import type { TriggerEventRow, TriggerSource } from './repo/trigger-event.js';
 import type { WorkRouter } from './work-router.js';
 import { WorkAttach } from './work-attach.js';
 import { WorkHandback } from './work-handback.js';
-import { handbackNote } from './prompts.js';
+import { handbackNote, unavailableText } from './prompts.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
 import { wordCount } from './word-count.js';
 
 /** The most a merged acceptance receipt may run to. */
 export const RECEIPT_WORDS = 100;
-/** How many waiting events one pass hands to the Lead; a conversation takes them one at a time anyway. */
-const HANDOVER_BATCH = 5;
 const short = (value: string) => value.slice(0, 24);
 
 /** The Lead's turn that accepts work for one owner message. */
@@ -77,10 +75,8 @@ export class ReceiptBook {
   }
 }
 
-/** Why an event the Lead could not decide in time is waiting for the owner. */
-function unavailableText(trigger: TriggerEventRow, accepted: number): string {
-  const rest = accepted ? `已接纳的 ${accepted} 项交办照常进行，其余事项` : '没有建立任何交办，余下事项';
-  return `有一条消息连续三次评估到期，仍没有形成决定；${rest}待你处理：「${trigger.text ?? ''}」\n仍需要办理请重新发送，并说明要办哪几件事。`;
+export function leadRequestId(eventId: string, evaluation: { seq: number; id: string }): string {
+  return evaluation.seq === 1 ? `feishu:${eventId}` : `feishu-eval:${evaluation.id}`;
 }
 
 /** The isolated message entry: where verified owner messages are handed to the Lead one evaluation at a
@@ -101,7 +97,7 @@ export class RoutingEntry {
     policyVersion: () => string;
     /** Hands an inbox row to the Lead session. The only host boundary. `note` is said after the owner's words:
      * what a run said in handing the message back (#350). */
-    submit(row: InboxRow, note?: string): Promise<void>;
+    submit(row: InboxRow, requestId: string, note?: string): Promise<void>;
     /** Tells the owner, where the event came from, something the event left for them. */
     notify(key: string, text: string, trigger: TriggerEventRow): Promise<void>;
     now?: () => Date;
@@ -119,9 +115,63 @@ export class RoutingEntry {
   get repos(): Repos { return this.deps.repos; }
   get router(): WorkRouter { return this.deps.router; }
 
-  /** No Lead turn survives a start: an evaluation still in progress is over, and holds nothing up. */
+  /** The isolated entry was disabled. No further evaluation can take place here. */
   static async recover(repos: Repos): Promise<void> {
     await repos.routingEvals.closeActive('interrupted');
+  }
+
+  /** Restore only the same owner's pending Lead evaluations. The ordinary inbox recovery handles
+   * direct messages and compatible delegations without a saved receipt text. */
+  async restart(input: {
+    allowed(trigger: TriggerEventRow, row: InboxRow): boolean;
+    requestState(id: string): Promise<'queued' | 'taken' | 'canceled' | undefined>;
+    restore(row: InboxRow): void;
+    defer(submit: () => Promise<void>): void;
+  }): Promise<Set<string>> {
+    const { repos, router } = this.deps;
+    const handled = new Set<string>();
+    for (const last of await repos.routingEvals.interrupted()) {
+      const trigger = (await repos.triggerEvents.get(last.trigger_id))!;
+      const row = await repos.inbox.get(trigger.origin_event_id);
+      if (!row || trigger.session_id !== this.deps.leadSessionId() || !input.allowed(trigger, row)) {
+        if (last.status === 'active') await router.closeEvaluation(last.id, 'interrupted');
+        if (row && ['processing', 'admitted', 'delivered'].includes(row.status) && last.reason !== 'evaluations_expired') await repos.inbox.mark(row.event_id, { status: 'rejected', error: '原入口或来源身份已变更，不重排。' });
+        continue;
+      }
+      const receipt = await repos.routingReceipts.forEvaluation(last.id);
+      // The receipt survived even if the process stopped between closing the evaluation and enqueueing it.
+      // Use the same key as normal settlement, including on the third expiry or after full acceptance.
+      if (row.status === 'admitted' && receipt?.text) await this.deps.notify(receipt.outbox_key, receipt.text, trigger);
+      if (last.reason === 'evaluations_expired' && row.status === 'admitted') await this.waitForOwner(trigger);
+      if (last.status === 'active') {
+        if (!last.delivered_at && !receipt && !(await repos.routingItems.forTrigger(trigger.id)).some(item => item.eval_id === last.id)) {
+          const requestId = leadRequestId(row.event_id, last);
+          const state = await input.requestState(requestId);
+          if (state === 'canceled') {
+            await router.closeEvaluation(last.id, 'interrupted');
+            await repos.inbox.mark(row.event_id, { status: 'rejected', error: '原输入已取消。' });
+            continue;
+          }
+          if (state !== 'taken') {
+            // A crash before admission must not also give this row back to the ordinary dispatcher.
+            const targetSession = trigger.session_id;
+            await repos.inbox.mark(row.event_id, { status: 'admitted', requestId, targetSession });
+            if (state === 'queued') input.restore({ ...row, status: 'admitted', request_id: requestId, target_session: targetSession });
+            else input.defer(() => this.submitAgain(trigger, row));
+            handled.add(row.event_id);
+            continue;
+          }
+        }
+        const outcome = await router.expireEvaluation(last.id);
+        if (outcome?.outcome === 'decided' && !receipt?.text) continue;
+        if (outcome?.outcome === 'unavailable') await this.waitForOwner(trigger);
+      }
+      if (['decided', 'answered'].includes(last.reason ?? '') && !receipt?.text) continue;
+      if (row.status === 'admitted') await repos.inbox.mark(row.event_id, { status: 'delivered' });
+    }
+    const keys = await repos.triggerEvents.routeKeys(this.deps.leadSessionId());
+    await this.arrangeNext(keys, input);
+    return handled;
   }
 
   /** A verified owner message reached the entry. It is registered once and handed to the Lead now, unless an
@@ -153,11 +203,11 @@ export class RoutingEntry {
    * accepted in time stands and is the owner's reply for that turn — its receipt, or the turn's own output
    * where the compatibility tool left the receipt to the Lead. A late turn that accepted nothing has nothing
    * to send: its other output is not the owner's answer, and the event is about to be read again; its reply is
-   * null. A turn that failed is still reported, late or not.
+   * null. An interrupted turn spends one attempt unless expiry already counted it.
    *
    * `answer` is what the turn said to one message, where the turn said different things to different ones;
    * `reply` stands where it says nothing. */
-  async turnEnd(turn: number, inboxEventIds: readonly string[], reply: string, options: { failed?: boolean; settle?: (replies: Record<string, string | null>) => Promise<void>; answer?: (inboxEventId: string) => string } = {}): Promise<Record<string, string | null>> {
+  async turnEnd(turn: number, inboxEventIds: readonly string[], reply: string, options: { failed?: boolean | ((id: string) => boolean); settle?: (replies: Record<string, string | null>) => Promise<void>; answer?: (inboxEventId: string) => string } = {}): Promise<Record<string, string | null>> {
     const replies: Record<string, string | null> = {};
     const routeKeys = new Set(await this.deps.repos.triggerEvents.routeKeys(this.deps.leadSessionId()));
     for (const inboxEventId of inboxEventIds) {
@@ -165,9 +215,13 @@ export class RoutingEntry {
       if (!trigger) continue;
       routeKeys.add(trigger.route_key);
       const evaluation = await this.deps.repos.routingEvals.activeForTrigger(trigger.id);
-      if (evaluation) await this.deps.router.closeEvaluation(evaluation.id, options.failed ? 'failed' : 'answered');
+      const failed = typeof options.failed === 'function' ? options.failed(inboxEventId) : options.failed;
+      if (evaluation && failed) {
+        const outcome = await this.deps.router.expireEvaluation(evaluation.id);
+        if (outcome?.outcome === 'unavailable') await this.waitForOwner(trigger);
+      } else if (evaluation) await this.deps.router.closeEvaluation(evaluation.id, 'answered');
       const receipt = await this.receipts.ofTurn(inboxEventId, turn);
-      replies[inboxEventId] = !evaluation && !receipt && !options.failed ? null : receipt?.text ?? options.answer?.(inboxEventId) ?? reply;
+      replies[inboxEventId] = !receipt && (!evaluation || failed) ? null : receipt?.text ?? options.answer?.(inboxEventId) ?? reply;
     }
     await options.settle?.(replies);
     await this.arrangeNext(routeKeys);
@@ -207,26 +261,40 @@ export class RoutingEntry {
       const outcome = await this.deps.router.expireEvaluation(evaluation.id);
       if (outcome?.outcome !== 'unavailable') continue;
       const trigger = (await this.deps.repos.triggerEvents.get(evaluation.trigger_id))!;
-      const accepted = await this.deps.repos.routingDecisions.acceptedCount(evaluation.trigger_id);
-      await this.deps.notify(`routing-unavailable:${trigger.id}`, unavailableText(trigger, accepted), trigger);
+      await this.waitForOwner(trigger);
     }
+  }
+
+  private async waitForOwner(trigger: TriggerEventRow): Promise<void> {
+    const accepted = await this.repos.routingDecisions.acceptedCount(trigger.id);
+    await this.deps.notify(`routing-unavailable:${trigger.id}`, unavailableText(trigger.text ?? '', accepted), trigger);
+  }
+
+  private async submitAgain(trigger: TriggerEventRow, row: InboxRow): Promise<void> {
+    if ((await this.handback.ofTrigger(trigger.id)).length) await this.takeUpAgain(trigger, row);
+    else await this.handOver(row, trigger);
   }
 
   /** Hands waiting events to the Lead, oldest first, while no evaluation of their conversation is in
    * progress. A row still queued for the dispatcher is the dispatcher's; one the host did not take is over. */
-  private async arrangeNext(routeKeys: Iterable<string>): Promise<void> {
+  private async arrangeNext(routeKeys: Iterable<string>, restart?: {
+    allowed(trigger: TriggerEventRow, row: InboxRow): boolean;
+    defer(submit: () => Promise<void>): void;
+  }): Promise<void> {
     for (const routeKey of routeKeys) {
-      for (const triggerId of (await this.deps.router.due(routeKey)).slice(0, HANDOVER_BATCH)) {
+      for (const triggerId of await this.deps.router.due(routeKey)) {
         const trigger = await this.deps.repos.triggerEvents.get(triggerId);
         const row = trigger && await this.deps.repos.inbox.get(trigger.origin_event_id);
         // Held back on arrival, or settled after the turn that had it. A row still queued, in flight, or
         // refused is not this pass's.
         if (!trigger || !row || !['processing', 'delivered'].includes(row.status)) continue;
+        if (restart && (row.status === 'processing' || !restart.allowed(trigger, row))) continue;
         const opening = await this.deps.router.openEvaluation({ triggerId, leadSessionId: trigger.session_id, policyVersion: this.deps.policyVersion() });
-        if (!opening.opened) return;
+        if (!opening.opened) break;
         // One a run handed back is not handed over as if new: the entry says what it knows about it.
-        if ((await this.handback.ofTrigger(trigger.id)).length) await this.takeUpAgain(trigger, row);
-        else await this.handOver(row, trigger);
+        if (restart) restart.defer(() => this.submitAgain(trigger, row));
+        else await this.submitAgain(trigger, row);
+        break; // One active evaluation per conversation. Refused rows never consume that place.
       }
     }
   }
@@ -234,7 +302,10 @@ export class RoutingEntry {
   /** Hands one row to the Lead. An evaluation whose event the host did not take is over: it holds nothing
    * up, and the event is not handed over again by itself. The row ends as the dispatcher would end it. */
   private async handOver(row: InboxRow, trigger: TriggerEventRow, note?: string): Promise<void> {
-    try { await this.deps.submit(row, note); }
+    const active = await this.repos.routingEvals.activeForTrigger(trigger.id);
+    if (!active) throw new Error('没有可投递的活动评估。');
+    // DSH deduplicates prompts even across restarts. A new evaluation needs its own request id.
+    try { await this.deps.submit(row, leadRequestId(row.event_id, active), note); }
     catch (error) {
       const evaluation = await this.deps.repos.routingEvals.activeForTrigger(trigger.id);
       if (evaluation) await this.deps.router.closeEvaluation(evaluation.id, 'failed');

@@ -38,7 +38,7 @@ async function supplemented() {
   await reply(context.f, 'om_unread', F, `msg_${E}`);
   await handled(context.f, 'om_unread');
   expect((await supplements(context.f, context.workA)).at(-1)).toMatchObject({ status: 'received', adopted_turn: null });
-  await context.f.endTurn(2, ['om_unread'], '好的，记下了。');
+  expect(leadHeard(context.f)).toHaveLength(0);
   return context;
 }
 const leadHeard = f => f.prompts.filter(prompt => prompt.requestId === 'feishu:om_unread');
@@ -48,10 +48,10 @@ describe('运行结束了，补充还没被读到', () => {
     const { f, workA } = await supplemented();
 
     await f.finishWork(workA);
-    // Every owner message is submitted to the entry's conversation on arrival; this is the second time, taken up again.
-    await eventually(() => leadHeard(f).length === 2, 'the entry to take the supplement up again');
+    // A quoted supplement goes to the Worker alone. The Lead sees it only after handback.
+    await eventually(() => leadHeard(f).length === 1, 'the entry to take the supplement up again');
     expect(await f.rows('select seq, status from pa24.routing_eval e join pa24.trigger_event t on t.id = e.trigger_id where t.origin_event_id = $1 order by seq', ['om_unread']))
-      .toEqual([{ seq: 1, status: 'closed' }, { seq: 2, status: 'active' }]);
+      .toEqual([{ seq: 1, status: 'active' }]);
 
     expect((await decisions(f, 'om_unread')).map(row => [row.kind, row.reason_code, row.work_item_id]))
       .toEqual([['attach', expect.any(String), workA], ['handback', 'ended_unread', workA]]);
@@ -67,17 +67,19 @@ describe('运行结束了，补充还没被读到', () => {
     const { f, workA } = await oneDispatched();
     await reply(f, 'om_unread', F, `msg_${E}`);
     await handled(f, 'om_unread');
-    await f.taken(2, 'om_unread');
+    await f.inject('om_other', '周五开会吗');
+    await eventually(() => f.prompts.some(p => p.requestId === 'feishu:om_other'), 'another turn');
+    await f.taken(2, 'om_other');
 
     await f.finishWork(workA);
 
     // On record and released; not with the Lead while its turn is open.
     await eventually(async () => (await decisions(f, 'om_unread')).some(row => row.kind === 'handback'), 'the handback to be on record');
     expect(await inboxRow(f, 'om_unread')).toEqual([{ status: 'delivered', request_id: 'handback:om_unread', error: null }]);
-    expect(leadHeard(f)).toHaveLength(1);
-    await f.endTurn(2, ['om_unread'], '好的，记下了。');
-    await eventually(() => leadHeard(f).length === 2, 'the entry to take the supplement up once the turn is over');
-    expect(JSON.stringify(leadHeard(f)[1])).toContain('没有被读到');
+    expect(leadHeard(f)).toHaveLength(0);
+    await f.endTurn(2, ['om_other'], '周五没有会议。');
+    await eventually(() => leadHeard(f).length === 1, 'the entry to take the supplement up once the turn is over');
+    expect(JSON.stringify(leadHeard(f)[0])).toContain('没有被读到');
     expect(await runsOf(f, workA)).toBe(1);
   });
 
@@ -87,11 +89,11 @@ describe('运行结束了，补充还没被读到', () => {
     await f.rt.repos.workItems.update(workA, { status: 'completed' });
 
     await f.restart();
-    await eventually(() => leadHeard(f).length === 2, 'the unread supplement to go back to the entry');
+    await eventually(() => leadHeard(f).length === 1, 'the unread supplement to go back to the entry');
 
     expect((await decisions(f, 'om_unread')).map(row => [row.kind, row.reason_code])).toEqual([['attach', expect.any(String)], ['handback', 'ended_unread']]);
     expect((await went(f, 'om_unread')).map(entry => entry.kind)).toEqual(['decision', 'reached', 'handback', 'reevaluated']);
-    expect(JSON.stringify(leadHeard(f)[1])).toContain('没有被读到');
+    expect(JSON.stringify(leadHeard(f)[0])).toContain('没有被读到');
     expect(await runsOf(f, workA)).toBe(1);
   });
 
@@ -103,11 +105,11 @@ describe('运行结束了，补充还没被读到', () => {
     await f.rows("update pa24_worker_run set status = 'timed_out', stop_reason = 'timed_out' where work_item_id = $1", [workA]);
 
     await f.restart();
-    await eventually(() => leadHeard(f).length === 2, 'the unread supplement of the timed-out work to go back to the entry');
+    await eventually(() => leadHeard(f).length === 1, 'the unread supplement of the timed-out work to go back to the entry');
 
     expect((await decisions(f, 'om_unread')).map(row => [row.kind, row.reason_code])).toEqual([['attach', expect.any(String)], ['handback', 'ended_unread']]);
     expect((await decisions(f, 'om_unread'))[1].route_note).toContain('超时结束');
-    expect(JSON.stringify(leadHeard(f)[1])).toContain('超时结束');
+    expect(JSON.stringify(leadHeard(f)[0])).toContain('超时结束');
     expect(await runsOf(f, workA)).toBe(1);
   });
 
@@ -137,7 +139,7 @@ describe('运行结束了，补充还没被读到', () => {
 
     expect((await decisions(f, 'om_unread')).map(row => row.kind)).toEqual(['attach']);
     expect((await inboxRow(f, 'om_unread'))[0].request_id).not.toBe('handback:om_unread');
-    expect(leadHeard(f)).toHaveLength(1);
+    expect(leadHeard(f)).toHaveLength(0);
   });
 
   it('交办先超时、主人续办后运行还在等这条补充，进程随后丢了：补充留在原处，不退回', async () => {
@@ -152,7 +154,7 @@ describe('运行结束了，补充还没被读到', () => {
 
     expect((await decisions(f, 'om_unread')).map(row => row.kind)).toEqual(['attach']);
     expect((await inboxRow(f, 'om_unread'))[0].request_id).not.toBe('handback:om_unread');
-    expect(leadHeard(f)).toHaveLength(1);
+    expect(leadHeard(f)).toHaveLength(0);
     // The inbox row itself does change on a restart: the dispatcher goes over the row a lost process left
     // unfinished. So that the supplement stays in place is said of the run's input.
     expect(await supplementStands(f, workA)).toEqual(stood);
@@ -169,7 +171,7 @@ describe('运行结束了，补充还没被读到', () => {
 
     expect((await decisions(f, 'om_unread')).map(row => row.kind)).toEqual(['attach']);
     expect((await inboxRow(f, 'om_unread'))[0].request_id).not.toBe('handback:om_unread');
-    expect(leadHeard(f)).toHaveLength(1);
+    expect(leadHeard(f)).toHaveLength(0);
     expect(await runsOf(f, workA)).toBe(runs);
   });
 
@@ -180,7 +182,7 @@ describe('运行结束了，补充还没被读到', () => {
     await f.finishWork(workA);
 
     expect((await decisions(f, 'om_unread')).map(row => row.kind)).toEqual(['attach']);
-    expect(f.prompts.filter(prompt => prompt.requestId === 'feishu:om_unread')).toHaveLength(1);
+    expect(leadHeard(f)).toHaveLength(0);
   });
 });
 

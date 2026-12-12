@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { itemCapabilities } from '../../lib/routing-tools.js';
+import { sourceScopeFingerprint } from '../../lib/source-config.js';
 import { authorizeWorkAction } from '../../lib/work-authorization.js';
 
 // #350: every business action of a work item the entry routed is checked against that item's own authorization
@@ -11,11 +13,13 @@ const ASKED = '在团队日历上建一个复盘会';
 const SOURCES = { version: 1, entries: [
   { id: 'cal-personal', domain: 'calendar', platform: 'feishu', name: '个人日历', purpose: 'personal', ownerId: 'owner', resourceKind: 'calendar', resourceId: 'cal_personal', filter: 'all', access: 'readwrite', enabled: true },
   { id: 'cal-team', domain: 'calendar', platform: 'feishu', name: '团队日历', purpose: 'company', ownerId: 'owner', resourceKind: 'calendar', resourceId: 'cal_team', filter: 'all', access: 'readwrite', enabled: true },
+  { id: 'todo-list', domain: 'todo', platform: 'feishu', name: '清单', purpose: 'personal', ownerId: 'owner', resourceKind: 'tasklist', resourceId: 'list', filter: 'all', access: 'readwrite', enabled: true },
 ], defaults: { calendar: 'cal-personal', todo: null }, mappings: [], meetingDurationMinutes: null };
+const registrations = SOURCES.entries.map(source => ({ id: source.id, revision: 1, scope_hash: sourceScopeFingerprint(source), removed: false }));
 const BASIS = { quote: ASKED, start: MESSAGE.indexOf(ASKED), end: MESSAGE.length };
 const OWNER = { kind: 'feishu', sourceId: 'om_e', authority: 'authority-1', messages: [{ id: 'om_e', text: MESSAGE }] };
 const grant = (name, extra = {}) => ({ kind: 'pa24', name, effect: 'read', recovery: 'ledger', ...extra });
-const TEAM = { domain: 'calendar', sourceId: 'cal-team', capability: 'read' };
+const TEAM = { registrationRevision: 1, scopeHash: sourceScopeFingerprint(SOURCES.entries[1]), domain: 'calendar', sourceId: 'cal-team', capability: 'read' };
 /** What accepting "在团队日历上建一个复盘会" as a calendar item fixed: reads and the calendar writes on the team calendar, the write on the owner's words. */
 const ITEM = { id: 'mandate-a', decisionId: 'decision-a', access: 'item', ownerEvidence: { triggerIds: ['om_e'], ownerIntentRef: BASIS }, capabilities: [
   grant('calendar_busy', { targets: [TEAM] }), grant('calendar_query', { targets: [TEAM] }),
@@ -24,9 +28,9 @@ const ITEM = { id: 'mandate-a', decisionId: 'decision-a', access: 'item', ownerE
 ] };
 /** The owner as the platform knows them: who a to-do's assignee or a message's recipient may be. */
 const RECIPIENT = 'ou_owner';
-const ask = (action, args, mandate = ITEM) => authorizeWorkAction({ action, args, mandate, owner: OWNER, sources: SOURCES, recipient: RECIPIENT });
+const ask = (action, args, mandate = ITEM) => authorizeWorkAction({ registrations, action, args, mandate, owner: OWNER, sources: SOURCES, recipient: RECIPIENT });
 /** A to-do item granted the to-do write on its list, as the role declares the rest. */
-const LIST = { domain: 'todo', sourceId: 'todo-list', capability: 'create' };
+const LIST = { registrationRevision: 1, scopeHash: sourceScopeFingerprint(SOURCES.entries[2]), domain: 'todo', sourceId: 'todo-list', capability: 'create' };
 const TODOS = { ...ITEM, id: 'mandate-b', decisionId: 'decision-b', capabilities: [
   grant('task_list', { targets: [{ ...LIST, capability: 'read' }] }), grant('task_get', { targets: [{ ...LIST, capability: 'read' }] }),
   grant('task_create', { effect: 'write', targets: [LIST], basis: BASIS }), grant('task_complete', { effect: 'write', targets: [{ ...LIST, capability: 'update' }], basis: BASIS }),
@@ -81,11 +85,10 @@ describe('写：只凭本项拿到的那份写授权', () => {
     expect(verdict.reason).toContain('calendar_create');
   });
   it('每次拒绝都列出这一项获准的动作：执行者据此改正，而不是去猜角色还有什么', () => {
-    expect(refused(ask('task_create', { summary: 'x' })).allowedActions).toEqual(['calendar_busy', 'calendar_create', 'calendar_query', 'meeting_schedule', 'plan_today']);
+    expect(refused(ask('task_create', { summary: 'x' })).allowedActions).toEqual(['calendar_busy', 'calendar_create', 'calendar_query']);
     // Only the calendar writes were granted out of the plan write table: that is what the list shows.
     expect(refused(ask('calendar_query', { ...WINDOW, sourceId: 'cal-personal' })).allowedActions).toContain('calendar_create');
-    expect(refused(ask('meeting_schedule', { summary: 'x', attendees: ['ou_a'] })).allowedActions).toContain('meeting_schedule');
-    // A Skill's or a legacy item's authorization is not read here: it is never refused.
+    expect(refused(ask('meeting_schedule', { summary: 'x', attendees: ['ou_a'] })).allowedActions).not.toContain('meeting_schedule');
   });
 });
 
@@ -110,9 +113,65 @@ describe('向第三人发送不在交办授权之内', () => {
     expect(ask('task_complete', { guid: 'g1', effect: 'self' }, TODOS).allowed).toBe(true);
     expect(ask('task_cancel', { guid: 'g1', reason: '不买了' }, TODOS).allowed).toBe(true);
   });
-  it('不带参会人的日程不受影响；授权表之外的动作照原请求放行', () => {
+  it('不带参会人的日程不受影响，旧快照里标为写入的汇总查询不能绕过限定来源', () => {
     expect(ask('calendar_create', { summary: '复盘会' }).allowed).toBe(true);
-    expect(ask('plan_today', { date: '2026-12-10' })).toEqual({ allowed: true, args: { date: '2026-12-10' } });
+    expect(refused(ask('plan_today', { date: '2026-12-10' })).code).toBe('not_granted');
+  });
+});
+
+describe('旧版按项授权快照仍按当前动作分类核验', () => {
+  it.each(['memo_save', 'daily_plan_save', 'digest_enable', 'project_create', 'reminder_create', 'new_operation', 'constructor'])('旧快照声明了 %s 也不执行，保留原授予以便核对', action => {
+    for (const effect of ['read', 'write']) {
+      const original = grant(action, { effect });
+      const result = refused(ask(action, {}, { ...ITEM, capabilities: [original] }));
+      expect(result).toMatchObject({ code: 'not_granted', allowedActions: [], grant: original });
+      expect(result.reason).toContain(action);
+    }
+  });
+  it('旧快照只有来源 ID，不能用当前同名登记补足原来缺失的指纹', () => {
+    for (const name of ['calendar_create', 'calendar_query']) {
+      const original = structuredClone(ITEM.capabilities.find(grant => grant.name === name));
+      delete original.targets[0].scopeHash;
+      expect(refused(ask(name, {}, { ...ITEM, capabilities: [original] }))).toMatchObject({ grant: original, allowedActions: [] });
+    }
+  });
+  it('变更显示名不换目标，清单同 ID 换资源或移除后用另一来源冒名都不再允许读写', () => {
+    const attempt = (source, action) => authorizeWorkAction({ registrations: [{ id: source.id, revision: 1, scope_hash: sourceScopeFingerprint(source) }],
+      mandate: TODOS, action, args: {}, owner: OWNER, sources: { ...SOURCES, entries: [source] } });
+    const list = SOURCES.entries[2];
+    for (const action of ['task_create', 'task_list']) {
+      expect(attempt({ ...list, name: '我的待办' }, action).allowed).toBe(true);
+      for (const change of [{ resourceId: 'other' }, { id: 'new-list', name: list.id }, { enabled: false }, { ownerId: 'other' }]) {
+        expect(refused(attempt({ ...list, ...change }, action)).allowedActions).toEqual([]);
+      }
+    }
+  });
+  it('登记未填主人 ID 时沿用已核验的来源身份，换绑或证据缺失后不再放行', () => {
+    const source = { ...SOURCES.entries[1], ownerId: '' };
+    const sources = { ...SOURCES, entries: [source] };
+    const row = { id: source.id, revision: 8, scope_hash: sourceScopeFingerprint(source), identity_key: 'verified-owner' };
+    const capabilities = itemCapabilities([grant('calendar_query')], { writes: [], targets: { calendar: source.id } }, sources, [row]);
+    const query = identity_key => authorizeWorkAction({ registrations: [{ ...row, identity_key }], mandate: { ...ITEM, capabilities },
+      action: 'calendar_query', args: {}, owner: OWNER, sources });
+    expect(query('verified-owner').allowed).toBe(true);
+    expect(query('other').allowed).toBe(false);
+    expect(query(null).allowed).toBe(false);
+  });
+  it('写依据必须落在真实且完整的本项原文区间内，允许本项子串，拒绝越界或本项依据缺失', () => {
+    const check = intent => ask('calendar_create', {}, { ...ITEM, ownerEvidence: { ownerIntentRef: intent } });
+    expect(check({ quote: MESSAGE, start: 0, end: MESSAGE.length }).allowed).toBe(true);
+    for (const intent of [undefined, { ...BASIS, quote: '不是原文' }, { quote: ASKED.slice(1), start: BASIS.start + 1, end: BASIS.end },
+      { quote: ASKED.slice(0, -1), start: BASIS.start, end: BASIS.end - 1 }]) {
+      expect(refused(check(intent)).allowedActions).not.toContain('calendar_create');
+    }
+  });
+  it('已分类的写入要有原话和相符的唯一目标，不能只凭动作名放行', () => {
+    const write = ITEM.capabilities.find(entry => entry.name === 'calendar_create');
+    for (const patch of [{ targets: undefined }, { targets: [] }, { targets: [TEAM] }, { targets: [LIST] }, { targets: [...write.targets, ...write.targets] },
+      { basis: undefined }, { basis: { quote: MESSAGE } }, { basis: { ...BASIS, quote: '替换的依据' } }, { effect: 'read' }]) {
+      const verdict = refused(ask('calendar_create', {}, { ...ITEM, capabilities: [{ ...write, ...patch }] }));
+      expect(verdict).toMatchObject({ code: 'not_granted', allowedActions: [] });
+    }
   });
 });
 
@@ -124,11 +183,11 @@ describe('不是按项授权的交办', () => {
     expect(ask('meeting_schedule', { summary: 'x', attendees: ['ou_a'] }, roleWide).allowed).toBe(true);
   });
   it('交办没有授权记录：同样照原请求放行', () => {
-    expect(authorizeWorkAction({ action: 'calendar_create', args: { summary: 'x' }, mandate: null, owner: null, sources: SOURCES })).toEqual({ allowed: true, args: { summary: 'x' } });
-    expect(authorizeWorkAction({ action: 'outreach_send', args: { content: 'x', instruction: '发给客户' }, mandate: null, owner: null, sources: SOURCES })).toEqual({ allowed: true, args: { content: 'x', instruction: '发给客户' } });
+    expect(authorizeWorkAction({ registrations, action: 'calendar_create', args: { summary: 'x' }, mandate: null, owner: null, sources: SOURCES })).toEqual({ allowed: true, args: { summary: 'x' } });
+    expect(authorizeWorkAction({ registrations, action: 'outreach_send', args: { content: 'x', instruction: '发给客户' }, mandate: null, owner: null, sources: SOURCES })).toEqual({ allowed: true, args: { content: 'x', instruction: '发给客户' } });
   });
   it('不知道主人在平台上的身份：建待办时不许写任何负责人，其余照常', () => {
-    const unknown = (action, args) => authorizeWorkAction({ action, args, mandate: TODOS, owner: OWNER, sources: SOURCES, recipient: null });
+    const unknown = (action, args) => authorizeWorkAction({ registrations, action, args, mandate: TODOS, owner: OWNER, sources: SOURCES, recipient: null });
     expect(refused(unknown('task_create', { summary: 'x', assigneeIds: ['ou_customer'] })).code).toBe('third_party');
     expect(unknown('task_create', { summary: 'x' })).toMatchObject({ allowed: true, args: { summary: 'x', sourceId: 'todo-list' } });
     expect(refused(unknown('outreach_send', { content: 'x', instruction: '发给客户' })).code).toBe('third_party');
@@ -139,7 +198,7 @@ describe('不是按项授权的交办', () => {
 // on; work the entry accepted that has lost its authorization is damaged data, not old work, and runs nothing.
 describe('#352 授权已撤回，或快照缺失', () => {
   const askAbout = (extra, action = 'calendar_create', args = { summary: '复盘会' }) =>
-    authorizeWorkAction({ action, args, owner: OWNER, sources: SOURCES, recipient: RECIPIENT, ...extra });
+    authorizeWorkAction({ registrations, action, args, owner: OWNER, sources: SOURCES, recipient: RECIPIENT, ...extra });
   it('主人在运行中撤回了这一项的授权：新的写动作一律拒绝，写明是撤回；没有获准的动作', () => {
     const verdict = refused(askAbout({ mandate: ITEM, mandateState: 'revoked' }));
     expect(verdict).toMatchObject({ code: 'revoked', allowedActions: [] });

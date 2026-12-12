@@ -48,7 +48,7 @@ const E = 'om_sample_event_e', F = 'om_sample_event_f';
  * row closed as delivered, or as rejected when the turn failed. */
 async function endTurn(turn, ids, reply, failed = false) {
   const result = await entry.turnEnd(turn, ids, reply, { failed, settle: async replies => {
-    for (const id of Object.keys(replies)) await repos.inbox.mark(id, { status: failed ? 'rejected' : 'delivered' });
+    for (const id of Object.keys(replies)) await repos.inbox.mark(id, { status: 'delivered' });
   } });
   return result;
 }
@@ -126,11 +126,16 @@ describe('入口：回合结束与答复', () => {
     expect(submitted).toEqual([E, E]);
   });
 
-  it('回合失败：评估以失败结束，不重排；主人收到的是失败说明', async () => {
+  it('失败与到期合计最多重排两次，不把中间失败当成答复', async () => {
     await receive(await arrived(E));
-    expect(await endTurn(1, [E], '本轮未完成：模型执行失败', true)).toEqual({ [E]: '本轮未完成：模型执行失败' });
-    expect(await evaluations()).toEqual([{ seq: 1, status: 'closed', reason: 'failed' }]);
-    expect(submitted).toEqual([E]);
+    for (const turn of [1, 2, 3]) {
+      await entry.delivered(E);
+      if (turn === 2) { clock += TIMEOUT; await entry.sweep(); }
+      expect(await endTurn(turn, [E], '本轮未完成：模型执行失败', true)).toEqual({ [E]: null });
+    }
+    expect((await evaluations()).map(e => e.reason)).toEqual(['expired', 'expired', 'evaluations_expired']);
+    expect(submitted).toEqual([E, E, E]);
+    expect(notices.map(n => n.text)).toEqual([expect.stringContaining('待你处理')]);
   });
 });
 
@@ -171,14 +176,43 @@ describe('入口：评估时限', () => {
     expect(submitted).toEqual([E, E]);
   });
 
-  it('到期后这一回合失败了：主人收到的是失败说明；这条不再重新交给 Lead', async () => {
+  it('排在前面的五条拒收记录不占用重排位置', async () => {
+    for (let index = 0; index < 5; index++) {
+      const input = await arrived(`om_old_${index}`);
+      await router.receive({ ...input, sessionId: LEAD });
+      await repos.inbox.mark(input.row.event_id, { status: 'rejected' });
+    }
+    await receive(await arrived(E));
+    await entry.delivered(E);
+    await endTurn(1, [E], '', true);
+    expect(submitted).toEqual([E, E]);
+  });
+
+  it('第三次到期后丢进程，已接纳项的回执按原键补齐，未决部分仍待本人处理', async () => {
+    const { trigger } = await receive(await arrived(E));
+    for (const turn of [1, 2]) {
+      await entry.delivered(E);
+      await endTurn(turn, [E], '', true);
+    }
+    await entry.delivered(E);
+    const evaluation = await repos.routingEvals.activeForTrigger(trigger.id);
+    await entry.receipts.record({ inboxEventId: E, triggerId: trigger.id, evalId: evaluation.id, turn: 3 },
+      { workItemId: 'work-a', decisionItemId: 'item-a', line: '查日程' });
+    clock += TIMEOUT;
+    await entry.sweep();
+    await entry.restart({ allowed: () => true, defer: () => { throw new Error('不能再重排'); } });
+    expect(notices).toContainEqual({ key: `reply:${E}:3`, text: '已安排交办：查日程（编号 work-a）' });
+    expect(notices).toContainEqual(expect.objectContaining({ key: `routing-unavailable:${trigger.id}` }));
+  });
+
+  it('到期后这一回合又失败，只计算一次重排', async () => {
     await receive(await arrived(E));
     await entry.delivered(E);
     clock += TIMEOUT;
     await entry.sweep();
-    expect(await endTurn(1, [E], '本轮未完成：模型执行失败', true)).toEqual({ [E]: '本轮未完成：模型执行失败' });
-    expect(submitted).toEqual([E]);
-    expect((await repos.inbox.get(E)).status).toBe('rejected');
+    expect(await endTurn(1, [E], '本轮未完成：模型执行失败', true)).toEqual({ [E]: null });
+    expect(submitted).toEqual([E, E]);
+    expect((await repos.inbox.get(E)).status).toBe('admitted');
   });
 
   it('连续到期两次后，第三次到期记 unavailable 并把原因告诉主人；之后不再交给 Lead', async () => {
@@ -221,7 +255,7 @@ describe('入口：评估时限', () => {
 });
 
 describe('入口：重启之后', () => {
-  it('不再有进行中的 Lead 回合：活动中的评估记为中断结束，入口不再被它占着', async () => {
+  it('隔离入口停用：活动中的评估记为中断结束，入口不再被它占着', async () => {
     await receive(await arrived(E));
     await RoutingEntry.recover(repos);
     expect(await evaluations()).toEqual([{ seq: 1, status: 'closed', reason: 'interrupted' }]);

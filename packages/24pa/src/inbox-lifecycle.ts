@@ -88,13 +88,14 @@ export class InboxLifecycle {
     }
   }
 
-  async complete(sessionId: string, requestIds: ReadonlySet<string>, deliver: (inboxId: string) => Promise<void>, error?: string): Promise<void> {
+  async complete(sessionId: string, requestIds: ReadonlySet<string>, deliver: (inboxId: string) => Promise<void>, failure?: string | ((inboxId: string) => string | undefined)): Promise<void> {
     await this.admissions.get(sessionId);
     const repo = this.deps.repo()!;
     for (const pending of this.replies.get(sessionId) ?? []) {
       if (pending.finish || !requestIds.has(pending.requestId)) continue;
       pending.finish = async () => {
         await deliver(pending.inboxId);
+        const error = typeof failure === 'function' ? failure(pending.inboxId) : failure;
         await repo.mark(pending.inboxId, { status: error ? 'rejected' : 'delivered', requestId: pending.requestId, error });
       };
     }
@@ -136,11 +137,11 @@ export class InboxLifecycle {
    *  where the host took the wake and opened no turn still running, with no timeout — and the start does not yet
    *  know which when it speaks, the work being gone on with after. Anything else the turn did not get to is still
    *  the owner's to say again. */
-  static async recover(repo: InboxRepo, took: (row: InboxRow) => Promise<boolean>, say: (row: InboxRow, taken: boolean) => Promise<void>): Promise<void> {
+  static async recover(repo: InboxRepo, took: (row: InboxRow) => Promise<boolean>, say: (row: InboxRow, taken: boolean) => Promise<void>, retained: ReadonlySet<string> = new Set()): Promise<void> {
     await repo.resetProcessing();
     for (const row of await repo.listAdmitted()) {
       // WeChat reconciles the original persistent input instead of asking for a resend.
-      if (row.source === 'weixin') continue;
+      if (row.source === 'weixin' || retained.has(row.event_id)) continue;
       const taken = await took(row);
       await say(row, taken);
       // Either way the message is over as an input: no turn will answer it.
