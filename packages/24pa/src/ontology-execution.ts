@@ -1,5 +1,8 @@
+import { isDeepStrictEqual } from 'node:util';
 import { assertSourceRead } from './ontology-sources.js';
 import { type LedgerContext, type projection, required } from './ontology-projection.js';
+import type { ActionOperationRow } from './repo.js';
+import type { SourceTarget } from './source-registry.js';
 
 type View = ReturnType<typeof projection>;
 
@@ -100,16 +103,33 @@ async function readRun({ db, repos }: LedgerContext, { ref, view, link, record }
   if (!view.evidence.some(e => e.fact === 'hostInput' && e.value?.nativeMessageId)) view.missing.push('缺少原生输入回执。');
 }
 
+function matchesOperationSource({ action, params, receipt }: ActionOperationRow, target?: SourceTarget): boolean {
+  // Legacy writes predate sourceContract. A native ID or a reply alone cannot identify the authorized source.
+  const calendar = /^(calendar|wecom_calendar)\./.test(action) || action === 'reminder.calendar';
+  const todo = /^(task|wecom_todo|todo)\./.test(action);
+  if (!target) return !(calendar || todo || params?.sourceContract || params?.sourceId
+    || receipt?.sourceId || receipt?.sourceTarget || receipt?.eventId || receipt?.guid);
+  if ((calendar && target.domain !== 'calendar') || (todo && target.domain !== 'todo')) return false;
+  if ((calendar || todo) && action !== 'reminder.calendar' && action.startsWith('wecom_') !== (target.platform === 'wecom')) return false;
+  if (receipt?.sourceTarget !== undefined && !isDeepStrictEqual(receipt.sourceTarget, target)) return false;
+  if (receipt?.sourceId !== undefined && receipt.sourceId !== target.sourceId) return false;
+  if (receipt?.channel !== undefined && receipt.channel !== target.platform) return false;
+  if (receipt?.calendarChannel !== undefined && receipt.calendarChannel !== target.platform) return false;
+  if (receipt?.calendarId !== undefined && receipt.calendarId !== target.resource.id) return false;
+  if (receipt?.eventId && (target.domain !== 'calendar' || (params.eventId && params.eventId !== receipt.eventId))) return false;
+  if (receipt?.guid && (target.domain !== 'todo' || (params.guid && params.guid !== receipt.guid))) return false;
+  return true;
+}
+
 async function readReceipt({ repos, registry }: LedgerContext, { ref, view, record, link }: View) {
   if (ref.kind === 'operation') {
     const op = required(await repos.operations.get(ref.id));
     record({ action: op.action, status: op.status, attempt: op.attempt }, op.updated_at);
     if (await repos.workItems.get(op.work_item_id)) link('requestedBy', 'work', op.work_item_id, op.created_at);
-    const receipt = op.receipt, target = op.params?.sourceTarget;
+    const receipt = op.receipt, target = op.action === 'reminder.calendar' ? op.params?.calendar?._sourceTarget : op.params?.sourceTarget;
     if (target) await assertSourceRead(registry, target);
-    if ((!target && (op.params?.sourceContract || receipt?.sourceId || receipt?.sourceTarget))
-      || (receipt?.sourceId && receipt.sourceId !== target?.sourceId)) {
-      view.missing.push('缺少原操作目标的来源依据，无法核对平台回执。');
+    if (!matchesOperationSource(op, target)) {
+      view.missing.push(target ? '平台回执与原操作的来源或目标不符。' : '缺少原操作目标的来源依据，无法核对平台回执。');
       return;
     }
     if (receipt?.platformAccepted === true || receipt?._externalAcceptedAt) {

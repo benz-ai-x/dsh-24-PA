@@ -6,14 +6,16 @@ import type { SourceTarget } from './source-registry.js';
 import type { WorkPlanning } from './work-planning.js';
 import type { PlanningObservation, PlanningReference, PlatformObservation } from './work-planning-model.js';
 
-// Treat owner words as proof only for an explicit affirmation of this item. Arbitrary prose,
-// including a negative statement or a question about completion, cannot establish delivery.
-export function confirmsDelivery(text: string, item: { id: string; title: string; outcome: string }): boolean {
+// Resolve against the entire original selection, even for a single-item history query.
+// IDs are unique within that selection and take precedence over coincident titles.
+export function confirmsDelivery(text: string, itemId: string, selected: readonly { id: string; title: string; outcome: string }[]): boolean {
   const message = text.trim().replace(/[。！!]$/, '');
-  const outcome = item.outcome.trim();
-  return message === `确认完成「${item.id}」` || message === `确认完成「${item.title}」`
-    || message === `${item.title}已完成` || message === `已完成${item.title}`
-    || (outcome.startsWith('交付') && outcome.length > 2 && [`已${outcome}`, `交付了${outcome.slice(2)}`].includes(message));
+  const explicit = selected.find(item => message === `确认完成「${item.id}」`);
+  if (explicit) return explicit.id === itemId;
+  const matches = selected.filter(({ title, outcome }) =>
+    message === `确认完成「${title}」` || message === `${title}已完成` || message === `已完成${title}`
+    || (outcome.startsWith('交付') && outcome.length > 2 && [`已${outcome}`, `交付了${outcome.slice(2)}`].includes(message)));
+  return matches.length === 1 && matches[0]?.id === itemId;
 }
 
 type Facts = Awaited<ReturnType<WorkPlanning['context']>>;
@@ -52,7 +54,9 @@ async function observePlatform(repo: WorkPlanningRepo, facts: Facts, ref: Planni
       && typeof row.locator.eventId === 'string' && row.locator.eventId
       && (ref.purpose !== 'schedules' || row.body.freeBusy !== 'free')
       && (!ref.operationId || (operation && scheduleReceipt(operation, row)))) {
-      return { ...source, kind: 'calendar', eventId: row.locator.eventId, start: event.start, end: event.end,
+      const calendarId = row.locator.calendarId;
+      if (row.platform === 'feishu' && (typeof calendarId !== 'string' || !calendarId || calendarId === 'primary')) continue;
+      return { ...source, kind: 'calendar', ...(typeof calendarId === 'string' ? { calendarId } : {}), eventId: row.locator.eventId, start: event.start, end: event.end,
         ...(operation ? { operationId: operation.id, acceptedAt: operation.receipt.acceptedAt ?? null } : {}) };
     }
   }
@@ -79,6 +83,8 @@ export async function acceptedReference(repo: WorkPlanningRepo, facts: Facts, re
   if (previous && previous.kind !== 'work' && observation.kind !== 'work' && !sameSource(previous, observation)) {
     throw new Error('计划项的原来源已改变，请重新规划。');
   }
+  if (previous?.kind === 'calendar' && observation.kind === 'calendar' && previous.calendarId !== observation.calendarId)
+    throw new Error('原日历已改变，请重新规划。');
   if (previous?.kind === 'calendar' && observation.kind === 'calendar' && ref.purpose === 'schedules'
     && (previous.start !== observation.start || previous.end !== observation.end)) throw new Error('原日程时段已改变，请重新规划。');
   return { ...ref, observation };

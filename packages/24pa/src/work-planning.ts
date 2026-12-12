@@ -188,7 +188,7 @@ export class WorkPlanning {
         return { ...result, evidence: quote ? 'owner' as const : row.status === 'completed' ? 'platform' as const : 'unknown' as const,
           ...(quote ? { confirmationSource: quote.source } : {}) };
       }
-      if (quote && row.status === 'completed' && !confirmsDelivery(quote.quote, planned))
+      if (quote && row.status === 'completed' && !confirmsDelivery(quote.quote, planned.id, accepted.items))
         throw new Error(`缺少对这一项的明确确认。请主人单独回复“确认完成「${planned.id}」”，或暂记为未知。`);
       if (quote) return { ...result, evidence: 'owner' as const, confirmationSource: quote.source,
         confirmationMessageId: quote.source.messages.find(message => message.text === quote.quote)!.id };

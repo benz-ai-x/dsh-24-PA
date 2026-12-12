@@ -59,6 +59,10 @@ async function platformRecord(ctx: LedgerContext, p: ReturnType<typeof projectio
       || source.identityKey !== row.identity_key || source.revision !== row.registration_revision || source.scopeHash !== row.scope_hash
       || sourceObjectId(source, row.native_id) !== ref.id || (ref.containerId && ref.containerId !== row.source_id)
       || (ref.platform && row.platform !== ref.platform) || (ref.identityKey && row.identity_key !== ref.identityKey)) return false;
+    // A Feishu primary calendar can move without changing its registration. WeCom's
+    // calendarId is a member of the authorized scope, not the scope itself.
+    if (source.resource.kind === 'calendar' && row.locator.calendarId !== source.resource.id) return false;
+    if (row.domain === 'todo' && row.locator.resourceId !== source.resource.id) return false;
     return source.filter === 'all' || (source.filter === 'involved' ? row.roles.values.some(v => v === 'participant' || v === 'organizer')
       : row.roles.values.includes(source.filter));
   });

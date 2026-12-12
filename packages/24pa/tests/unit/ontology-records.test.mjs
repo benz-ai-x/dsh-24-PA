@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { createRepos } from '../../lib/repo.js';
+import { assertPlanningAccess } from '../../lib/ontology-planning.js';
 import { readLedgerObject } from '../../lib/ontology-records.js';
 import { readObject } from '../../lib/ontology.js';
 import { SourceRegistry, unknownCapabilities } from '../../lib/source-registry.js';
@@ -49,7 +50,7 @@ it('相同原生编号的同名日程按身份隔离，读取不探测，修订�
     const target = await registry.bind('calendar', { sourceId }, 'read');
     const startTime = new Date('2026-12-12T01:00Z'), endTime = new Date('2026-12-12T02:00Z');
     await repos.sourceProjection.observe(target, { state: 'complete', query: { from: startTime.toISOString(), to: endTime.toISOString() },
-      observedAt: endTime, items: [{ active: true, startTime, endTime, nativeId: 'same', locator: { eventId: 'same' },
+      observedAt: endTime, items: [{ active: true, startTime, endTime, nativeId: 'same', locator: { eventId: 'same', calendarId: target.resource.id },
         roles: { complete: true, values: [] }, capabilities: {}, body: { summary: '同名' } }] });
     refs.push({ kind: 'calendar', id: sourceObjectId(target, 'same') });
   }
@@ -130,4 +131,80 @@ it('受管任务 Skill 由运行回到固定版本，定时到点按原代次核
   expect((await read(relation(occurrence, 'taskPlan'))).facts.generation).toBe('g1');
   await expect(read({ ...occurrence.ref, version: 'g2' })).rejects.toThrow(/版本/);
   expect(JSON.stringify(run)).not.toContain(LEDGER.workspacePath);
+});
+
+it('旧日程与待办操作没有原来源时只保留本地状态，不以平台编号补造接纳凭证', async () => {
+  registry = { list: async () => ({ entries: [] }) };
+  for (const [action, fields] of [
+    ['calendar.create', { eventId: 'hidden-event' }], ['wecom_calendar.update', {}],
+    ['task.create', { guid: 'hidden-task' }], ['wecom_todo.finish', {}],
+    ['reminder.calendar', { eventId: 'hidden-reminder' }], ['legacy.write', { guid: 'hidden-legacy' }],
+  ]) {
+    const id = 'op-' + action;
+    await repos.operations.begin({ id, workItemId: 'legacy', action, params: {} });
+    await repos.operations.update(id, { status: 'succeeded', receipt: { platformAccepted: true, ...fields } });
+    const result = await read({ kind: 'operation', id });
+    expect(result.facts.status).toBe('succeeded');
+    expect(result.missing.join()).toContain('来源');
+    expect(result.evidence.some(row => row.fact === 'platformAccepted')).toBe(false);
+    expect(JSON.stringify(result)).not.toContain('hidden-');
+  }
+});
+
+it('可见来源须与平台回执中的原目标一致，日历提醒沿原意图内的目标核对', async () => {
+  const config = { ownerOpenId: owner, calendarId: 'calendar-A', tasklistId: 'list', calendarChannel: 'feishu', todoChannel: 'feishu' };
+  registry = new SourceRegistry({ config: () => config, repo: () => repos.sources, gate: (_, run) => run(), connectionHash: () => 'first',
+    probe: async row => ({ state: 'verified', checkedAt: new Date().toISOString(), identity: { platform: 'feishu', ownerId: owner, authority: 'first' },
+      resource: { kind: 'calendar', id: row.resourceId }, capabilities: { ...unknownCapabilities(), read: 'allowed' } }) });
+  const target = await registry.bind('calendar', {}, 'read');
+  const id = 'create', ref = { kind: 'operation', id };
+  const receipt = { sourceId: target.sourceId, sourceTarget: target, platformAccepted: true, eventId: 'event-A', calendarId: config.calendarId };
+  await repos.operations.begin({ id, workItemId: 'work', action: 'calendar.create', params: { sourceTarget: target } });
+  await repos.operations.update(id, { status: 'succeeded', receipt });
+  expect((await read(ref)).evidence.find(row => row.fact === 'platformAccepted').value.eventId).toBe('event-A');
+  for (const change of [{ sourceTarget: { ...target, resource: { ...target.resource, id: 'calendar-B' } } },
+    { sourceId: 'other' }, { calendarId: 'calendar-B' }, { channel: 'wecom' }]) {
+    await repos.operations.update(id, { status: 'succeeded', receipt: { ...receipt, ...change } });
+    const result = await read(ref);
+    expect(result.missing.join()).toContain('不符');
+    expect(JSON.stringify(result)).not.toContain('event-A');
+  }
+  await repos.operations.begin({ id: 'reminder', workItemId: 'work', action: 'reminder.calendar', params: { calendar: { _sourceTarget: target } } });
+  await repos.operations.update('reminder', { status: 'succeeded', receipt: { platformAccepted: true, eventId: 'event-A', calendarChannel: 'feishu' } });
+  const reminder = { kind: 'operation', id: 'reminder' };
+  expect((await read(reminder)).evidence.find(row => row.fact === 'platformAccepted').value.eventId).toBe('event-A');
+  config.calendarId = 'calendar-B';
+  await expect(read(reminder)).rejects.toThrow(/来源/);
+});
+
+it('同一身份的主日历从 A 切到 B，旧操作、缓存位置与冻结计划均不再可读', async () => {
+  const sources = { version: 1, entries: [{ id: 'main', name: '主日历', ownerId: owner, platform: 'feishu', domain: 'calendar',
+    resourceKind: 'calendar', resourceId: 'primary', filter: 'all', enabled: true, access: 'read' }], defaults: { calendar: 'main' }, mappings: [] };
+  let calendarId = 'A';
+  const probe = vi.fn(async () => ({ state: 'verified', checkedAt: new Date().toISOString(),
+    identity: { platform: 'feishu', ownerId: owner, authority: 'app' }, resource: { kind: 'calendar', id: calendarId },
+    capabilities: { ...unknownCapabilities(), read: 'allowed' }, message: '' }));
+  registry = new SourceRegistry({ config: () => ({ sources }), repo: () => repos.sources, gate: (_, run) => run(), connectionHash: () => 'fixed', probe });
+  const target = await registry.bind('calendar', { sourceId: 'main' }, 'read');
+  const eventId = 'event', nativeId = JSON.stringify([calendarId, eventId]);
+  const startTime = new Date('2026-12-12T01:00Z'), endTime = new Date('2026-12-12T02:00Z');
+  await repos.sourceProjection.observe(target, { state: 'complete', query: { from: startTime.toISOString(), to: endTime.toISOString() },
+    observedAt: endTime, items: [{ active: true, startTime, endTime, nativeId, locator: { eventId, calendarId },
+      roles: { complete: true, values: [] }, capabilities: {}, body: {} }] });
+  const op = { kind: 'operation', id: 'schedule' };
+  await repos.operations.begin({ id: op.id, workItemId: 'plan', action: 'calendar.create', params: { sourceTarget: target } });
+  await repos.operations.update(op.id, { status: 'succeeded', receipt: { platformAccepted: true, eventId, calendarId, sourceTarget: target } });
+  const source = (await read({ kind: 'calendar', id: sourceObjectId(target, nativeId) })).ref;
+  const plan = { ref: { workspaceId }, relations: [], evidence: [{ source, value: { ...target, calendarId, eventId } }] };
+  expect((await read(op)).evidence.some(entry => entry.fact === 'platformAccepted')).toBe(true);
+  await assertPlanningAccess(repos, plan);
+  await assertPlanningAccess(repos, plan, registry);
+  calendarId = 'B';
+  const updated = await registry.bind('calendar', { sourceId: 'main' }, 'read');
+  expect(updated).toMatchObject({ registrationRevision: target.registrationRevision, identityKey: target.identityKey, scopeHash: target.scopeHash });
+  await expect(read(op)).rejects.toThrow(/来源/);
+  await expect(read(source)).rejects.toThrow(/位置/);
+  await expect(assertPlanningAccess(repos, plan)).rejects.toThrow(/来源/);
+  await expect(assertPlanningAccess(repos, plan, registry)).rejects.toThrow(/来源/);
+  expect(probe).toHaveBeenCalledTimes(2);
 });

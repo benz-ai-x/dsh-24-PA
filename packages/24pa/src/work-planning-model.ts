@@ -8,7 +8,7 @@ export interface PlatformObservation {
   platform: string; nativeId: string; observedAt: string;
 }
 export type PlanningObservation =
-  | (PlatformObservation & { kind: 'calendar'; eventId: string; start: string; end: string; operationId?: string; acceptedAt?: string | null })
+  | (PlatformObservation & { kind: 'calendar'; calendarId?: string; eventId: string; start: string; end: string; operationId?: string; acceptedAt?: string | null })
   | (PlatformObservation & { kind: 'todo'; status: string })
   | { kind: 'work'; observedAt: string; status: string; acceptanceStatus: string; acceptanceRequired: boolean; revision?: number; completionCriteria?: string | null };
 export interface PlanningReference {

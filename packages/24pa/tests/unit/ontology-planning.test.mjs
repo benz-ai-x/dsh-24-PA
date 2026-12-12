@@ -52,7 +52,8 @@ beforeEach(async () => {
   service = new WorkPlanning({
     repo: () => repos.workPlanning, timeZone: () => timeZone, isBackground: async () => false, waiting: async () => [],
     ownerInput: async () => ({ kind: 'session', sourceId: 'session-A',
-      messages: [instruction, '交付了可以评审的初稿', '确认近期重点', '我还没有交付初稿', '初稿已完成吗？', '确认完成「其他项」'].map((text, i) => ({ id: 'user-' + i, text })) }),
+      messages: [instruction, '交付了可以评审的初稿', '确认近期重点', '我还没有交付初稿', '初稿已完成吗？', '确认完成「其他项」',
+        '确认完成「draft」', '确认完成「初稿」', '初稿已完成', '确认完成「other」'].map((text, i) => ({ id: 'user-' + i, text })) }),
     work: async () => [{ ...work, completion_criteria: state.criteria === undefined ? outcome : state.criteria, acceptance_required: state.required, acceptance_status: state.acceptance }],
     calendar: async () => {
       calls++;
@@ -93,7 +94,7 @@ it('按采纳版本核对选中项、日程回执与成果观测，过时请求�
   expect(scheduled.evidence).toEqual(expect.arrayContaining([
     expect.objectContaining({ fact: 'scheduled', source: expect.objectContaining({ kind: 'operation', id: operationId }) }),
     expect.objectContaining({ fact: 'scheduled', source: expect.objectContaining({ kind: 'calendar', id: calendarId }),
-      value: expect.objectContaining({ sourceId: cal.sourceId, start, end, eventId, registrationRevision: 1, identityKey: cal.identityKey, scopeHash: cal.scopeHash }) }),
+      value: expect.objectContaining({ sourceId: cal.sourceId, start, end, eventId, calendarId: cal.resource.id, registrationRevision: 1, identityKey: cal.identityKey, scopeHash: cal.scopeHash }) }),
     expect.objectContaining({ fact: 'accepted', value: expect.objectContaining({ messageId: 'user-0' }) }),
   ]));
   expect(scheduled.relations.find(row => row.purpose === 'focus').target).toMatchObject({ id: 'focus', version: 1, itemId: 'priority' });
@@ -135,6 +136,36 @@ it('日程、完成的排期交办及背景都不能证明交付，主人说明�
   await review(0, 2, { instruction: '交付了可以评审的初稿' });
   expect((await readItem()).evidence.find(row => row.fact === 'fulfilled')).toMatchObject({ source: { kind: 'review', itemId: item.id, version: 1 },
     value: { messageId: 'user-1', instruction: '交付了可以评审的初稿' } });
+});
+
+it.each([
+  ['draft', '确认完成「draft」', '确认完成「draft」'],
+  ['初稿', '确认完成「初稿」', '确认完成「draft」'],
+  ['初稿', '初稿已完成', '确认完成「draft」'],
+  ['另一个初稿', '交付了可以评审的初稿', '初稿已完成'],
+])('保存和按单项回读均优先编号，拒绝把标题为「%s」的另一项凭「%s」判为已交付', async (title, ambiguous, firstQuote) => {
+  const other = { ...item, id: 'other', title };
+  await service.savePlan({ date, focusRevision: 1, expectedRevision: 0, items: [item, other] }, actor);
+  await confirm(1, [item.id, other.id]);
+  const save = instruction => service.saveReview({ date, expectedRevision: 0, acceptedRevision: 2, results: [
+    { itemId: item.id, status: 'completed', detail: '主人确认', instruction: firstQuote },
+    { itemId: other.id, status: 'completed', detail: '主人确认', instruction },
+  ] }, actor);
+  await expect(save(ambiguous)).rejects.toThrow(/明确确认/);
+  const saved = await save('确认完成「other」');
+  const readOther = () => read('planItem', 2, other.id);
+  const readReview = () => read('review', 1, other.id, saved.id);
+  expect((await readItem()).facts.delivery).toBe('delivered');
+  expect((await readOther()).facts.delivery).toBe('delivered');
+  expect((await readReview()).evidence.some(row => row.fact === 'fulfilled')).toBe(true);
+
+  // Simulate an older review that applied one owner's message to the wrong item.
+  const result = saved.content.results[1];
+  result.confirmationMessageId = result.confirmationSource.messages.find(row => row.text === ambiguous).id;
+  await db.query('update pa24.work_planning_revision set record = $1 where record_id = $2 and revision = 1', [JSON.stringify(saved), saved.id]);
+  expect((await readItem()).facts.delivery).toBe('delivered');
+  expect((await readOther()).facts.delivery).toBe('unknown');
+  expect((await readReview()).evidence.some(row => row.fact === 'fulfilled')).toBe(false);
 });
 
 it('多个成果都要满足，交办待验收、退回和缺验收状态均不构成完成', async () => {

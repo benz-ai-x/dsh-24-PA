@@ -2,6 +2,8 @@ import type { EvidenceRef, ObjectRef, ObjectView } from './ontology-types.js';
 import type { Repos } from './repo.js';
 import type { PlanningRow } from './repo/work-planning.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
+import { visibleSources } from './ontology-sources.js';
+import type { SourceRegistry } from './source-registry.js';
 import { sourceScopeFingerprint } from './source-config.js';
 import { confirmsDelivery, provesOutcome } from './work-planning-evidence.js';
 import type { AcceptedWorkPlan, DailyWorkPlan, DailyWorkReview, FocusSet, PlanningContent, PlanningReference, ReviewResult, WorkPlanItem } from './work-planning-model.js';
@@ -75,11 +77,11 @@ function reference(view: ObjectView, itemId: string, ref: PlanningReference, ful
   } else relate(view, ref.purpose ?? 'unknown', target, evidence);
 }
 
-function reviewOutcome(view: ObjectView, item: WorkPlanItem, review: PlanningRow<DailyWorkReview>, source: ObjectRef, result: ReviewResult) {
+function reviewOutcome(view: ObjectView, item: WorkPlanItem, selected: WorkPlanItem[], review: PlanningRow<DailyWorkReview>, source: ObjectRef, result: ReviewResult) {
   if (result.status !== 'completed') return;
   if (result.evidence === 'owner' && result.confirmationMessageId) {
     const text = result.confirmationSource?.messages.find(row => row.id === result.confirmationMessageId)?.text;
-    if (!text || !confirmsDelivery(text, item)) return;
+    if (!text || !confirmsDelivery(text, item.id, selected)) return;
     ownerProof(view, source, 'fulfilled', review.content.observedAt, result.confirmationSource, undefined, result.confirmationMessageId);
     return;
   }
@@ -113,7 +115,7 @@ async function itemView(repos: Repos, view: ObjectView, day: DailyWorkPlan, acce
       const source: ObjectRef = { workspaceId, kind: 'review', id: review.id, version: review.revision, itemId };
       relate(view, 'reviewedBy', source, [{ source, fact: 'reviewed', observedAt: review.content.observedAt,
         value: { status: result.status, acceptedRevision: accepted.revision } }]);
-      reviewOutcome(view, item, review, source, result);
+      reviewOutcome(view, item, accepted.items, review, source, result);
     } else view.missing.push('原复盘缺少对应计划项。');
   }
   const delivered = view.evidence.some(row => row.fact === 'fulfilled');
@@ -162,15 +164,16 @@ export async function readPlanningObject(repos: Repos, ref: ObjectRef): Promise<
     view.ref.version = row.revision;
     view.facts = { acceptedRevision: review.acceptedRevision, results: results.map(({ itemId, status, detail }) => ({ itemId, status, detail })) };
     const plan = await repos.workPlanning.revision<DailyWorkPlan>(dayId(review), review.acceptedRevision);
+    const selected = plan?.content.accepted?.revision === review.acceptedRevision ? plan.content.accepted.items : [];
     for (const result of results) {
       const target: ObjectRef = { workspaceId, kind: 'planItem', id: dayId(review), version: review.acceptedRevision, itemId: result.itemId };
       relate(view, 'reviews', target);
-      const item = plan?.content.accepted?.revision === review.acceptedRevision && plan.content.accepted.items.find(item => item.id === result.itemId);
+      const item = selected.find(item => item.id === result.itemId);
       if (!item) view.missing.push('缺少复盘对应的原采纳项。');
       else {
         for (const ref of item.references) reference(view, item.id, ref);
         const before = view.evidence.length;
-        reviewOutcome(view, item, row, { ...view.ref, itemId: item.id }, result);
+        reviewOutcome(view, item, selected, row, { ...view.ref, itemId: item.id }, result);
         if (view.evidence.length === before) view.missing.push(`缺少成果证据（${item.id}）。`);
       }
     }
@@ -180,7 +183,7 @@ export async function readPlanningObject(repos: Repos, ref: ObjectRef): Promise<
 
 /** Frozen observations survive changes to business state. Access to those
  * observations does not survive removal of their source or original grant. */
-export async function assertPlanningAccess(repos: Repos, view: ObjectView): Promise<void> {
+export async function assertPlanningAccess(repos: Repos, view: ObjectView, registry?: SourceRegistry): Promise<void> {
   const denied = () => new Error('工作规划原来源、身份或交办授权已变化，无法读取历史依据。');
   // Check relationships directly. Older work references have no observations, but still identify a grant.
   const checked = new Set<string>();
@@ -196,6 +199,7 @@ export async function assertPlanningAccess(repos: Repos, view: ObjectView): Prom
     }
   }
   const sources = await repos.sources.list();
+  const current = registry && await visibleSources(registry);
   for (const { source, value } of view.evidence) {
     if (source.workspaceId !== view.ref.workspaceId) throw denied();
     if (source.kind === 'calendar' || source.kind === 'todo') {
@@ -203,6 +207,22 @@ export async function assertPlanningAccess(repos: Repos, view: ObjectView): Prom
       if (!value || !row || row.removed || !row.registration.enabled || row.registration.domain !== source.kind
         || !row.identity_key || row.identity_key !== value.identityKey || row.registration.platform !== value.platform
         || row.revision !== value.registrationRevision || row.scope_hash !== value.scopeHash || row.scope_hash !== sourceScopeFingerprint(row.registration)) throw denied();
+      const visible = current?.find(entry => entry.id === row.id && entry.identityKey === row.identity_key
+        && entry.revision === row.revision && entry.scopeHash === row.scope_hash);
+      if (current && !visible) throw denied();
+      if (row.registration.resourceKind === 'calendar') {
+        // Pinning runs in the acceptance transaction with the local registry rows.
+        // The actual read also requires the current connection via visibleSources.
+        let calendarId = visible?.resource.id ?? row.registration.resourceId;
+        if (calendarId === 'primary') {
+          const proof = await repos.sources.evidence(row.id);
+          if (proof?.registration_revision !== row.revision || proof.scope_hash !== row.scope_hash
+            || proof.evidence.state !== 'verified' || proof.evidence.capabilities.read !== 'allowed'
+            || proof.evidence.resource?.kind !== 'calendar') throw denied();
+          calendarId = proof.evidence.resource.id;
+        }
+        if (!calendarId || calendarId === 'primary' || calendarId !== value.calendarId) throw denied();
+      }
     }
   }
 }

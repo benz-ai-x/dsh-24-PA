@@ -1,7 +1,6 @@
 import { executeCandidate, readNoteObject } from './ontology-notes.js';
 import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js';
 import { readLedgerObject } from './ontology-records.js';
-import { visibleSources } from './ontology-sources.js';
 import { readMemoryObject } from './ontology-memory.js';
 import type { ObjectRef, ObjectView } from './ontology-types.js';
 import { actOnObject, checkLedger, ontologyCatalog, readObject } from './ontology.js';
@@ -5400,13 +5399,7 @@ export class PaRuntime {
     return readObject(workspaceId, input, async (ref: ObjectRef) => {
       if (['focus', 'plan', 'acceptedPlan', 'planItem', 'review'].includes(ref.kind)) {
         const view = await readPlanningObject(repos, ref);
-        await assertPlanningAccess(repos, view);
-        const current = await visibleSources(this.sourceRegistry);
-        for (const { source, value } of view.evidence) {
-          if ((source.kind === 'calendar' || source.kind === 'todo') && !current.some(row =>
-            row.id === source.containerId && row.identityKey === source.identityKey && row.scopeHash === value?.scopeHash
-            && row.revision === value?.registrationRevision)) throw new Error('原来源的连接或读取权限已改变，请核验后再查。');
-        }
+        await assertPlanningAccess(repos, view, this.sourceRegistry);
         return view;
       }
       if (['noteVersion', 'reviewDecision', 'candidateAction', 'actionAuthorization'].includes(ref.kind)) {
