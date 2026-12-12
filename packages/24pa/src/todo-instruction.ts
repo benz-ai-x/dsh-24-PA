@@ -192,8 +192,15 @@ function hasAssignment(title: string, qualified: TopicLabel) {
   const { compact, label, clause } = actionScope(title, qualified);
   // A duty can be addressed to a person without a visit or a separator.
   // Its subject is the whole prefix, not a later purpose such as 供我审核.
-  for (const duty of clause.matchAll(/务必|必须|应当|应该/gu)) {
-    if (ownerSubject(clause) !== clause.slice(0, duty.index)) return true;
+  const sentence = ownerSubject(compact) ? compact : clause;
+  for (const duty of sentence.matchAll(/务必|必须|应当|应该|须(?!知$)|(?<!所)需(?!求)要?|要求(?!书|的|$)|(?<![主重次纪摘必简概])要(?!求|素|点|件)/gu)) {
+    const before = sentence.slice(0, duty.index);
+    if (ownerSubject(sentence) === before) continue;
+    const after = sentence.slice(duty.index + duty[0].length);
+    // A visiting person's time clause is checked with its subject below.
+    if (visitTime.exec(before)?.[0] === before && clauseVerb(after)) continue;
+    if (before.endsWith('的') && /^(?:本人|我)/u.test(after) && personalReview.test(after)) continue;
+    return true;
   }
   if (/代为|代替|代写|代做/u.test(compact)) return true;
   for (const marker of compact.matchAll(visitMarker)) {
