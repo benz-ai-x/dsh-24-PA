@@ -24,8 +24,11 @@ async function tool(input, sessionId = localId) {
   await host.remote('session/prompt', { request: { requestId: `m06-${++sequence}`, sessionId, mode: 'queue', content: [{ type: 'text', text: '主人明确发起本地记忆维护：' + JSON.stringify(input) }], clientTimeZone: 'Asia/Shanghai' } });
   for (let index = 0; index < 600; index++) {
     const requests = llm.log.slice(start);
-    if (requests.length >= 2) {
-      const result = requests.at(-1).toolResults?.at(-1);
+    const reply = requests.at(-1);
+    // The mock records the request before reading its script. Wait until
+    // it has selected the reply before the next command rewrites that file.
+    if (requests.length >= 2 && reply.step) {
+      const result = reply.toolResults?.at(-1);
       if (result) return decode(result);
     }
     await pause();
