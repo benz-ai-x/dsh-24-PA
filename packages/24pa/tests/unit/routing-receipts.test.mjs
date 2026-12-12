@@ -569,17 +569,17 @@ describe('沿用原操作读回其他写入（#352）', () => {
     expect(await f.rt.repos.operations.get(operationId)).toMatchObject({ status: 'failed', params: { before: { body: { summary: todo.summary } } } });
   });
 
-  it('核对写入时收到较早的改期回执，不能停掉跟随后续安排的有效提醒', async () => {
+  it.each([{ ...patch, summary: '最新安排' }, CREATE])('核对写入时收到较早的改期回执，不能停掉跟随后续安排「$summary」的有效提醒', async latestArgs => {
     const { f, workId } = await granted();
     const item = await f.rt.repos.workItems.get(workId);
     const { eventId } = await f.rt.sourceCalendarWrites.write(item, 'create', { ...CREATE, sourceId: 'cal-team' });
     const { operationId } = await f.rt.sourceCalendarWrites.write(item, 'update', { ...patch, eventId });
-    await f.rt.sourceCalendarWrites.write(item, 'update', { ...patch, eventId, summary: '最新安排' });
+    await f.rt.sourceCalendarWrites.write(item, 'update', { ...latestArgs, eventId, sourceId: 'cal-team' });
     const latest = await f.rt.repos.calendar.findEvent(eventId);
     await oldReminder(f, 'calendar', eventId, eventFingerprint(latest));
     await lose(f, workId, operationId, { _externalResult: { data: { event: { event_id: eventId } } } });
     expect(await f.rt.operationReceipts.recheck(workId)).toMatchObject([{ operationId, outcome: 'settled', by: 'returned' }]);
-    expect(await f.rt.repos.calendar.findEvent(eventId)).toMatchObject({ summary: '最新安排' });
+    expect(await f.rt.repos.calendar.findEvent(eventId)).toMatchObject({ summary: latestArgs.summary, start_time: latest.start_time });
     expect(await f.rt.repos.reminders.getRule('old')).toMatchObject({ status: 'active' });
     expect(await f.rt.repos.reminders.occurrenceCounts('old')).toEqual({ sent: 1, pending: 1, canceled: 0 });
     expect(await notices(f)).toEqual([]);

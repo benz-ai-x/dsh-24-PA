@@ -50,15 +50,23 @@ export const SKILL_RESULT_MATCH = `o.dedup_key = 'workitem:' || r.work_item_id |
 export const SKILL_RESULT_STATUS = `case when o.status = 'sending' then 'pending' when o.status = 'redirected' then 'failed'
   else coalesce(o.status, r.delivery_status) end`;
 
-/** Failed and stopped Skills also leave notices. Keep their history visible, but prove success again
- * in the retry transaction. Read-only runs need a saved result. Every recorded write, including
- * those attributed to a run session instead of the work item, must also have a successful receipt. */
+/** A completed turn can contain just an explanation of a tool failure. Count business actions
+ * only, excluding run control, memory and the Skill's own instructions and resources. A retry
+ * can succeed, but the host also records a refused action as 'returned'. */
+const SKILL_READ_CONFIRMED = `(select count(*) = 0 or count(*) filter (where c.status = 'returned' and c.result is not null
+    and coalesce(c.result->'value'->>'status', '') not in ('rejected', 'failed')
+    and coalesce(c.result->'value'->'businessExecuted', 'true') <> 'false') > 0
+  from pa24.skill_run_call c where c.run_id = r.id and c.tool = 'pa24_work'
+    and coalesce(c.arguments->>'action', '') not in ('skill_run', 'skill_resource', 'skill_wait'))`;
+
+/** Prove success again in the retry transaction. For writes the operation receipts are
+ * authoritative, including receipts recovered after the original tool call failed. */
 const SKILL_RESULT_CONFIRMED = `(r.status = 'completed' and trim(coalesce(r.result, '')) <> ''
   and not exists (select 1 from pa24.skill_run_call c where c.run_id = r.id and c.status in ('running', 'unknown'))
-  and not exists (select 1 from pa24.action_operation a
-    where (a.work_item_id in (r.work_item_id, r.session_id)
-      or a.work_item_id in (select s.session_id from pa24.skill_run_session s where s.run_id = r.id))
-    and (a.status <> 'succeeded' or a.receipt is null)))`;
+  and (select case when count(*) = 0 then ${SKILL_READ_CONFIRMED}
+    else count(*) = count(*) filter (where a.status = 'succeeded' and a.receipt is not null) end
+    from pa24.action_operation a where a.work_item_id in (r.work_item_id, r.session_id)
+      or a.work_item_id in (select s.session_id from pa24.skill_run_session s where s.run_id = r.id)))`;
 
 function aggregate(notice: PlanNotice, rows: PlanDeliveryRow[]): PlanDeliveryStatus {
   const effective = standingRows(rows);

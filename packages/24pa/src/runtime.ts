@@ -519,7 +519,7 @@ export class PaRuntime {
     config: () => this.config!, registry: this.sourceRegistry, reader: this.sourceCalendarReader, repos: () => this.repos!, external: this.externalOperations,
     lark: args => runLarkCli(this.larkOptions, args),
     wecom: args => this.wecomChannels.wecomRun(args), gate: (key, work) => this.gate(key, work),
-    mirror: async (target, observed, mode, receiptBefore) => {
+    mirror: async (target, observed, mode) => {
       const eventId = String(observed.locator.eventId), old = await this.repos!.calendar.findEvent(eventId);
       const calendarId = target.platform === 'wecom' ? 'wecom' : target.resource.id;
       const fingerprint = observed.active ? eventFingerprint({ event_id: eventId, summary: String(observed.body.summary), start_time: observed.startTime! }) : null;
@@ -527,10 +527,6 @@ export class PaRuntime {
       // Legacy links retain their original ownership. A colliding native ID
       // remains available through the new object/location projection instead.
       if (old && (old.channel !== target.platform || old.calendar_id !== calendarId)) return;
-      // A late receipt proves a past change. If the calendar has since moved
-      // on, only a fresh object read may replace it or retire its reminders.
-      if (old && receiptBefore !== undefined && (!receiptBefore?.startTime || old.status !== 'active'
-        || old.summary !== receiptBefore.body.summary || old.start_time.getTime() !== new Date(receiptBefore.startTime).getTime())) return;
       await this.repos!.calendar.upsertEvent({ event_id: eventId, calendar_id: calendarId, channel: target.platform,
         summary: String(observed.body.summary ?? ''), start_time: observed.startTime!, end_time: observed.endTime!,
         is_all_day: observed.body.allDay === true, timezone: String(observed.body.timezone ?? this.config!.timeZone),
