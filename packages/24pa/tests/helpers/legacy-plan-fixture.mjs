@@ -3,12 +3,12 @@
 // New conversational creation is exercised separately by f50-plan-consistency.
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { vi } from 'vitest';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
 import { createRepos } from '../../lib/repo.js';
 import { freezePlanTiming, planTimingRequest } from '../../lib/plan-time.js';
 import { digestWakePrompt } from '../../lib/prompts.js';
-import { until } from './until.mjs';
 
 export async function seedLegacyPlan(host, dsn, input = {}) {
   const { workspace } = await host.api('snapshot');
@@ -29,11 +29,12 @@ export async function seedLegacyPlan(host, dsn, input = {}) {
     const supervise = () => host.api('action', { type: 'digest.supervise' });
     // A later timer can claim this intent between the sweep and our read.
     // Observe its receipt without starting another operation.
-    const readPlan = () => until(async () => {
+    const readPlan = () => vi.waitUntil(async () => {
       const current = await repos.digests.getPlan(id);
-      if (current?.lifecycle?.id === generation && current.lifecycle.phase === 'calling' && !current.lifecycle.error) return undefined;
+      if (!current) throw new Error(`旧计划 ${id} 不存在`);
+      if (current.lifecycle?.id === generation && current.lifecycle.phase === 'calling' && !current.lifecycle.error) return undefined;
       return current;
-    }, `旧计划 ${id} 的原生回执`, host);
+    }, { timeout: 10_000 });
     await supervise();
     let plan = await readPlan();
     // The first call can join a sweep whose inventory predates this fixture.
