@@ -183,6 +183,14 @@ The source checkout keeps the original entry by default. For an isolated pilot, 
 
 In a selected workspace, ask the bound Feishu bot to check tomorrow afternoon’s calendar and list tasks due today. One receipt lists both requests. Reply to the calendar result to narrow the time range. If you reply to the combined receipt, choose the original item number when prompted. Each item has its own authorization. The older role delegation cannot expand it.
 
+**Moving a meeting in the pilot** Choose one writable calendar and set a default meeting duration. Send “明天下午三点安排项目讨论，提前半小时提醒” to create a project discussion at 3 pm tomorrow with a 30-minute alert. Quote the result and say “改到后天下午四点” to move the same event to 4 pm the day after tomorrow. Its calendar, duration and alert stay the same. Quote the latest result for each further change.
+
+- “取消这场会议的提醒” only clears your own alerts. Cancelling the whole event requires explicit confirmation such as “确认取消这场会议”. Recurring events, invitations and ambiguous changes need separate verification.
+- Use a Chinese date and time before the event title. Relative dates are anchored to receipt in the workspace time zone. Specify the duration when no default is available.
+- Check the original calendar if access changed, someone edited the event or the original receipt cannot be verified. Platform acceptance and readback are separate. Confirm delivery on the device itself.
+
+**Compatibility and recovery**
+
 1. Send “Check tomorrow afternoon’s calendar and list my tasks due today” from the bound owner’s private Feishu chat. The Lead can use `pa24_route` to assign individual items to a professional Worker or a managed business Skill. If all acceptances in that turn use `pa24_route`, one receipt lists their IDs. When `pa24_delegate` also accepts an item, the Lead writes the reply and may omit the IDs. Redelivery keeps the same items. A write needs evidence from that item’s own words and a fixed target. Source restrictions exclude cross-source summaries. The compatibility tool `pa24_delegate` retains role-based access.
 2. Reply “Only after 3 pm” to the original message or the combined receipt. Reply to the clarification question to choose the calendar item. Only that Worker receives the follow-up. Quoting a completed result continues the same item after authorization checks. For a managed business Skill, open its desktop run details. Stopping an item keeps unread follow-ups with it.
 3. After the Lead takes a message, interrupted or expired evaluations get up to two retries. Accepted items stand. You get a notice if a decision is still missing. Both entries try to resume a professional Worker in its original session. If the host confirms the session is missing, or the parent lost its reference before any step began, 24PA can start one new run only after ruling out prior tool calls and external operations. The original launch is marked abandoned. Managed business Skills do not get this restart.

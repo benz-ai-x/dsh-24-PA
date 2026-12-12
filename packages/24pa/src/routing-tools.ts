@@ -23,6 +23,8 @@ import { wordCount } from './word-count.js';
 import { PLAN_ITEM_CRITERIA, WORKER_PROMPTS } from './prompts.js';
 import { evidenceTools, pinAcceptedItem } from './ontology-worker.js';
 import { ROLE_TOOLS } from './local-tool-access.js';
+import { calendarInstruction } from './calendar-instruction.js';
+import type { CalendarReference } from './calendar-reference.js';
 import { text } from './util.js';
 
 /** The most a routing note may run to. It states a routing fact or a constraint the owner named; it never
@@ -74,6 +76,7 @@ export type RevokeResult =
 
 export interface RoutingToolHost {
   pilot?(): boolean;
+  reference?(trigger: TriggerEventRow): Promise<CalendarReference>;
   entry(): RoutingEntry | null;
   config(): PaConfig | null;
   roleDefinition(id: string): WorkerRoleDefinition | undefined;
@@ -122,7 +125,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 /** What one routed item may touch, as its decision says (#350): the platform writes the owner's words asked
  * for, each on the words themselves; the registered source per domain that the item concerns. */
 export interface ItemAccess {
-  writes: Array<{ domain: SourceDomain; basis: OwnerIntentRef; action?: string }>;
+  writes: Array<{ domain: SourceDomain; basis: OwnerIntentRef; action?: string } & Pick<CapabilityGrant, 'instruction' | 'reference'>>;
   targets: Partial<Record<SourceDomain, string>>;
 }
 
@@ -148,7 +151,8 @@ export function itemCapabilities(declared: CapabilityGrant[], access: ItemAccess
     if (scope.effect === 'read') return access.targets[scope.domain] ? [{ ...capability, targets: [target(scope.domain, 'read')] }] : [capability];
     const write = access.writes.find(entry => entry.domain === scope.domain && (entry.action === undefined || entry.action === capability.name));
     if (!write || capability.effect !== 'write') return [];
-    return [{ ...capability, targets: [target(scope.domain, scope.capability)], basis: write.basis, ...(write.action ? { exactAction: true } : {}) }];
+    return [{ ...capability, targets: [target(scope.domain, scope.capability)], basis: write.basis, ...(write.action ? { exactAction: true } : {}),
+      ...(write.instruction && { instruction: write.instruction }), ...(write.reference && { reference: write.reference }) }];
   });
 }
 
@@ -170,6 +174,10 @@ function checkWriteWords(message: string, intent: OwnerIntentRef, basis: OwnerIn
   let end = 0;
   for (const span of items.map(row => row.owner_intent_ref).sort((a, b) => a.start - b.start)) {
     const gap = message.slice(end, span.start);
+    // A reminder or duration belongs to its event, even when separated by
+    // a comma. It cannot become a second read item to discard a constraint.
+    if (span.start !== intent.start && !/^(?:请|帮我|再|同时|然后|另外)*(?:查|看|列出|显示|找出|核对|获取|安排|创建|新建|今天|明天|后天|\d{4}[-年])/u.test(span.quote.trim()))
+      throw new Error('请保留同一项的时间、来源、时长和提醒，其他要求请单独说明。');
     if (span.start < end || (end > 0 && !gap) || !/^[\s，,。；;]*(?:再|然后|和|并且?|另外|同时)?\s*$/u.test(gap))
       throw new Error('请分清各项原话，不能重叠或截去上下文。');
     end = span.end;
@@ -194,14 +202,6 @@ function creationSource(quote: string, sources: SourceConfiguration, requested?:
   const { source } = selectSource(sources, 'calendar', { sourceId: candidates[0]?.sourceId });
   if (requested && requested !== source.id) throw new Error('所选日历与主人指定的来源、映射或默认日历不符。');
 
-  const words = candidates[0] ? quote.replace(candidates[0].name, '') : quote;
-  const request = words.normalize('NFKC').replace(/\s+/gu, '')
-    .replace(/[。.!]+$/u, '').replace(/,?提前[零一二两三四五六七八九十百半\d]+(?:小时|分钟|分)提醒我?$/u, '');
-  const create = /^(?:请|麻烦|你|帮我|为我|替我|给我|然后|另外|再|在|上|于|今天|明天|后天|上午|中午|下午|晚上|下周|周|星期|[年月日号零一二两三四五六七八九十点半分\d:/-])*(?:新建|创建|安排|添加|新增|建|约)(.+)$/u.exec(request);
-  const meeting = /日程|会议|开会|个会|例会|讨论|复盘会|点|\d:\d/u;
-  const conflicting = /[,。;]|待办|任务|清单|日历|删除|取消|修改|改期|改到|邀请|通知|提醒|已|查询|查看|查一下|创建|新建|安排|添加|新增/u;
-  if (!create || !meeting.test(request) || conflicting.test(create[1]!))
-    throw new Error('请主人明确要求创建一场日程。查询、修改、取消或其他事项须分开办理。');
   return source.id;
 }
 
@@ -382,8 +382,8 @@ export class RoutingTools {
    * either executor. A write rests on the owner's own words in this message, located as an item's own words
    * are; a target is a registered source of its domain, by id or name. An executor with no platform write in a
    * domain is not granted one. */
-  private itemAccess(event: RoutedEvent, intent: OwnerIntentRef, sources: SourceConfiguration, executor: { name: string; actions: readonly string[] }, decision: RouteDecisionInput,
-    items: RoutingItemRow[]): ItemAccess {
+  private async itemAccess(event: RoutedEvent, intent: OwnerIntentRef, sources: SourceConfiguration, executor: { name: string; actions: readonly string[] }, decision: RouteDecisionInput,
+    items: RoutingItemRow[]): Promise<ItemAccess> {
     if (decision.writes === undefined && decision.targets === undefined) return { writes: [], targets: {} };
     if (decision.targets !== undefined && !isRecord(decision.targets)) throw new Error('targets 须为字段映射：按业务域写来源 ID 或名称，如 {"calendar":"team-calendar"}。');
     if (decision.writes !== undefined && !Array.isArray(decision.writes)) throw new Error('writes 须为数组：每项写 domain（calendar 或 todo）和主人要求改动的那句原话 quote。');
@@ -407,10 +407,19 @@ export class RoutingTools {
         if (!writeBasisInItem(message, intent, basis)) throw new Error('引用须完整落在本项原话内，不能借用另一项的文字。');
         if (pilot) {
           checkWriteWords(message, intent, basis, items);
-          if (raw.domain !== 'calendar' || raw.action !== 'calendar_create' || !executor.actions.includes(raw.action))
-            throw new Error('本项须明确指定可执行的写动作 action。试点目前仅接受 calendar_create。');
-          targets.calendar = creationSource(basis.quote, sources, targets.calendar);
-          writes.push({ domain: raw.domain, basis, action: raw.action });
+          if (raw.domain !== 'calendar' || typeof raw.action !== 'string' || !executor.actions.includes(raw.action)
+            || !['calendar_create', 'calendar_update', 'calendar_cancel', 'calendar_reminders'].includes(raw.action))
+            throw new Error('本项须明确指定可执行的写动作 action。');
+          const reference = raw.action === 'calendar_create' ? undefined : await this.deps.reference?.(event.trigger);
+          if (raw.action !== 'calendar_create' && !reference) throw new Error('请引用要变更的那一场日程的回执。');
+          if (reference && targets.calendar && targets.calendar !== reference.sourceId) throw new Error('目标日历与原日程不符。');
+          const sourceId = reference?.sourceId ?? creationSource(basis.quote, sources, targets.calendar);
+          const { source } = selectSource(sources, 'calendar', { sourceId });
+          const labels = [source.id, source.name, ...sources.mappings.filter(row => row.domain === 'calendar' && row.sourceId === source.id).map(row => row.name)];
+          const instruction = calendarInstruction(raw.action, basis.quote, event.trigger.occurred_at, this.deps.config()!.timeZone,
+            sources.meetingDurationMinutes, labels);
+          targets.calendar = source.id;
+          writes.push({ domain: raw.domain, basis, action: raw.action, instruction, reference });
         } else {
           if (raw.action !== undefined) throw new Error('按动作授权仅适用于已启用的工作区。');
           writes.push({ domain: raw.domain, basis });
@@ -461,7 +470,7 @@ export class RoutingTools {
       const executor = roleDef ? { name: roleDef.name, actions: Object.keys(roleDef.actions) }
         : { name: String(decision.skill).trim(), actions: dispatch!.capabilities.map(capability => capability.name) };
       const sources = effectiveSources(this.deps.config()!);
-      const access = this.itemAccess(event, item.owner_intent_ref, sources, executor, decision, items);
+      const access = await this.itemAccess(event, item.owner_intent_ref, sources, executor, decision, items);
       if (typeof decision.line !== 'string' || !decision.line.trim()) throw new Error('接纳需要一行回执（line）：用一句话说明将为这件事做什么。');
       const line = decision.line.trim();
       const evaluation = await this.currentEvaluation(event);

@@ -1,3 +1,4 @@
+import type { CalendarWriteGuard } from './source-calendar-writes.js';
 import type { PaRuntime } from './runtime.js';
 import type { WorkItemRow } from './repo.js';
 
@@ -9,7 +10,7 @@ export type WorkerActionHandler = (
   args: Record<string, unknown>,
   item: WorkItemRow,
   runtime: PaRuntime,
-  guard?: { check(): Promise<void>; expectedVersion?: string; operationId?: string },
+  guard?: CalendarWriteGuard & { operationId?: string },
 ) => Promise<unknown>;
 
 export interface WorkerRoleDefinition {

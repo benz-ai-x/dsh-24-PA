@@ -1,0 +1,61 @@
+{
+  "dsh": "0.3.0-rc.1 (bb6cdc38)",
+  "storage": "SQLite",
+  "platform": "isolated Feishu CLI and inbound fixtures",
+  "calendar": {
+    "event": "evtstub-1_0",
+    "model": [
+      "deepseek-flash"
+    ],
+    "actions": [
+      {
+        "work": "pa24-work-calendar-ddffa6a9-a90d-44fd-a144-27709fac24f2",
+        "decision": "decision-ff0c36bcad7beb2040ed0110",
+        "mandate": "mandate-1a3da5e11ba90ad0b514844b",
+        "role": "calendar",
+        "personaHash": "c605a6e87d37f69c6167cc8bb6f7a2e903c3f63366e2c04b85bedc0ff7cec04b",
+        "action": "calendar.create",
+        "operation": "granted:mandate-1a3da5e11ba90ad0b514844b:calendar_create",
+        "accepted": true,
+        "readback": {
+          "eventId": "evtstub-1_0",
+          "version": "a39605eb0fea4374a718355a19e398cd20de4f673b5e1f2725c64c7a0e76f9c7",
+          "observedAt": "2026-12-12T17:02:42.015Z",
+          "start": "2026-12-14T07:00:00.000Z",
+          "end": "2026-12-14T07:45:00.000Z",
+          "reminderMinutes": [
+            30
+          ]
+        },
+        "receipt": "fake-24pa-13ce79492851521c15ad4798471863f6a09c2887"
+      },
+      {
+        "work": "pa24-work-calendar-59ce5ffa-098f-4d30-b903-fe2fe72efcbb",
+        "decision": "decision-1f4d53d15f8d994c0e8c4d36",
+        "mandate": "mandate-a72921f604418027702b2846",
+        "role": "calendar",
+        "personaHash": "c605a6e87d37f69c6167cc8bb6f7a2e903c3f63366e2c04b85bedc0ff7cec04b",
+        "action": "calendar.update",
+        "operation": "granted:mandate-a72921f604418027702b2846:calendar_update",
+        "accepted": true,
+        "readback": {
+          "eventId": "evtstub-1_0",
+          "version": "5e99e088783ea016d19c35ebeb1fd247e3af0b1f6e3af06fcca497a4dce038a8",
+          "observedAt": "2026-12-12T17:02:45.130Z",
+          "start": "2026-12-15T08:00:00.000Z",
+          "end": "2026-12-15T08:45:00.000Z",
+          "reminderMinutes": [
+            30
+          ]
+        },
+        "receipt": "fake-24pa-fe951a0fe4cf7a02ff4684c03ec068bbf8b0fb3e"
+      }
+    ],
+    "results": [
+      "fake-24pa-954b5d616c8ffdaa39458142990ca760051c2917",
+      "fake-24pa-b2c65d122c4f4fa364896f5548fb3ec4f5672ebf"
+    ],
+    "writes": 2,
+    "device": "未测"
+  }
+}

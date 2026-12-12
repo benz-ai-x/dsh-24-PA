@@ -4,6 +4,7 @@ import { hash } from './util.js';
 
 /** The first verified read of one operation. A later query must not move this baseline. */
 export interface CalendarObservation {
+  eventId: string;
   version: string;
   observedAt: string;
   start: string;
@@ -37,5 +38,5 @@ export function calendarObservation(target: SourceTarget, item: ObservedSourceIt
     item.active, body.summary, start, end, body.timezone, body.allDay, body.recurring, body.freeBusy,
     locator.selfRsvpStatus, item.capabilities.effect, reminderMinutes,
   ]));
-  return { version, observedAt: observedAt.toISOString(), start, end, reminderMinutes };
+  return { eventId: String(locator.eventId ?? ''), version, observedAt: observedAt.toISOString(), start, end, reminderMinutes };
 }

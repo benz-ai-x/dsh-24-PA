@@ -144,8 +144,8 @@ it('同名两项按接纳回执顺序澄清，待办先返回，日程按补充�
   expect(count('outbox', "where dedup_key like 'reply:two:%'")).toBe(1);
   expect(count('outbox', "where dedup_key like 'clarify:%'")).toBe(2);
   expect(rows("select work_item_id from pa24_routing_decision where kind='attach'")).toEqual([{ work_item_id: a.id }]);
-  console.log('双项交办与回执', JSON.stringify({ trigger: trigger.id, receipt: receipt.message_id,
-    items: members.map(w => ({ work: w.id, decision: w.decision, mandate: JSON.parse(w.snapshot).id })),
+  console.log('双项交办与回执', JSON.stringify({ model: [...new Set(opened.llm.log.map(record => record.model))], trigger: trigger.id, receipt: receipt.message_id,
+    items: members.map(w => ({ role: w.role, personaHash: JSON.parse(w.snapshot).execution.personaHash, work: w.id, decision: w.decision, mandate: JSON.parse(w.snapshot).id })),
     runs: rows('select id, work_item_id from pa24_worker_run'), results: [taskResult.message_id, result.message_id] }));
 });
 

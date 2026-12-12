@@ -96,15 +96,20 @@ export class InboxRepo {
       where target_session = $1 and status = 'admitted'`, [targetSession, error]);
   }
 
-  async mark(eventId: string, patch: { status: InboxStatus; requestId?: string; targetSession?: string; error?: string }): Promise<void> {
+  async mark(eventId: string, patch: { status: InboxStatus; requestId?: string; targetSession?: string; error?: string },
+    admission?: { sessionId: string; requestId: string; provisional?: string }): Promise<void> {
+    // The execution can hand a supplement back before its own native receipt
+    // arrives. Only the still-current admission may update or settle this row.
+    const condition = admission ? " and status = 'admitted' and target_session = $7 and request_id in ($8, $9)" : '';
     await this.db.query(
       `update pa24.inbox set status = $2,
          request_id = coalesce($3, request_id),
          target_session = coalesce($4, target_session),
          error = $5,
          processed_at = case when $6 then now() else processed_at end
-       where event_id = $1`,
-      [eventId, patch.status, patch.requestId ?? null, patch.targetSession ?? null, patch.error ?? null, ['admitted', 'delivered', 'rejected', 'duplicate'].includes(patch.status)],
+       where event_id = $1${condition}`,
+      [eventId, patch.status, patch.requestId ?? null, patch.targetSession ?? null, patch.error ?? null, ['admitted', 'delivered', 'rejected', 'duplicate'].includes(patch.status),
+        ...(admission ? [admission.sessionId, admission.requestId, admission.provisional ?? admission.requestId] : [])],
     );
   }
 

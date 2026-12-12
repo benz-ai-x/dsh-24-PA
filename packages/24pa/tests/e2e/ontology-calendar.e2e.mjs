@@ -88,7 +88,10 @@ it('日程查询后，真实运行同轮重复提交再重放只创建一次，�
   expect((await read('delivery', result.id)).evidence).toContainEqual(expect.objectContaining({ fact: 'channelAccepted', value: expect.objectContaining({ messageId: result.message_id }) }));
   expect(['work_item', 'worker_run', 'action_operation'].map(table => opened.count(table))).toEqual([1, 1, 1]);
   expect(await writes(opened)).toHaveLength(1);
-  console.log('交办与日程回执', JSON.stringify({ work: work.id, run: run.id, operation: id, eventId, delivery: result.message_id, submissions: answers.length, writes: 1 }));
+  const mandate = JSON.parse(rows('select snapshot from pa24_work_mandate where id=?', work.mandate_id)[0].snapshot);
+  console.log('交办与日程回执', JSON.stringify({ model: [...new Set(opened.llm.log.map(record => record.model))],
+    trigger: mandate.ownerEvidence.triggerIds[0], decision: mandate.decisionId, mandate: mandate.id,
+    role: mandate.execution.role, personaHash: mandate.execution.personaHash, work: work.id, run: run.id, operation: id, eventId, delivery: result.message_id, submissions: answers.length, writes: 1 }));
 });
 
 it.each(['撤权', '换绑'])('接单并查询后%s，原日程 Worker 和自报角色的面板都不能创建日程', async change => {

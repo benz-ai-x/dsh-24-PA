@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { createRepos } from '../../lib/repo.js';
 import { WorkRouter } from '../../lib/work-router.js';
+import { InboxLifecycle } from '../../lib/inbox-lifecycle.js';
 import { RoutingEntry } from '../../lib/routing-entry.js';
 import { LEDGER, admitting } from '../helpers/superagent-dispatch.mjs';
 
@@ -262,4 +263,24 @@ describe('入口：重启之后', () => {
     expect(await receive(await arrived(F, '把本周周报发给团队'))).toMatchObject({ waiting: false });
     expect(submitted).toEqual([E, F]);
   });
+});
+
+it.each(['before', 'after'])('执行者交回原消息后，迟到的接纳或消费回执不能覆盖入口重评的请求号（%s）', async timing => {
+  const inbox = new InboxLifecycle({ repo: () => repos.inbox, available: () => true });
+  await arrived('move', '改到后天下午四点');
+  const handback = () => inbox.admit(LEAD, 'move', 'feishu:move', async () => {});
+  await inbox.admit('worker', 'move', 'followup:move', async () => {
+    if (timing === 'before') await handback();
+    return 'native-worker-input';
+  });
+  if (timing === 'after') await handback();
+  const current = () => repos.inbox.leadInput('feishu:move', LEAD);
+  expect(await current()).toMatchObject({ status: 'admitted' });
+  await inbox.complete('worker', new Set(['native-worker-input']), async () => { throw new Error('旧请求不能再生成回执'); });
+  expect(await current()).toMatchObject({ status: 'admitted' });
+  const replies = [];
+  await inbox.complete(LEAD, new Set(['feishu:move']), async id => { replies.push(id); });
+  expect(replies).toEqual(['move']);
+  expect(await current()).toMatchObject({ status: 'delivered' });
+  await inbox.assertIdle();
 });

@@ -172,7 +172,7 @@ export class RoutingEntry {
    * evaluation of the same conversation is in progress: then it waits, and the row stays with the entry. */
   async receive(input: { row: InboxRow; source: TriggerSource; text: string; replyTarget: unknown; originMessageId?: string }): Promise<{ waiting: boolean; trigger: TriggerEventRow }> {
     const { trigger } = await this.deps.router.receive({
-      source: input.source, sessionId: this.deps.leadSessionId(), text: input.text, replyTarget: input.replyTarget, originMessageId: input.originMessageId,
+      source: input.source, sessionId: this.deps.leadSessionId(), text: input.text, replyTarget: input.replyTarget, originMessageId: input.originMessageId, occurredAt: input.row.created_at,
     });
     const opening = await this.deps.router.openEvaluation({ triggerId: trigger.id, leadSessionId: trigger.session_id, policyVersion: this.deps.policyVersion() });
     if (!opening.opened) return { waiting: true, trigger };

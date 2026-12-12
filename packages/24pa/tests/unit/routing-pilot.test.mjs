@@ -45,7 +45,10 @@ it('试点只授予一次创建日程。原话、目标与动作固定，不能�
   for (const action of ['calendar_update', 'calendar_cancel', 'calendar_reminders', 'meeting_schedule'])
     expect(await f.rt.work({ action, eventId: 'foreign' }, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
   expect(await f.larkCalls()).toHaveLength(0);
-  const request = { action: 'calendar_create', summary: '项目讨论', start: '2026-12-14T15:00:00+08:00', reminderMinutes: [30] };
+  const request = { action: 'calendar_create', summary: '项目讨论', start: mandate.capabilities.find(grant => grant.name === 'calendar_create').instruction.start, reminderMinutes: [30] };
+  for (const change of [{ summary: '另一个主题' }, { start: '2000-01-01T00:00:00Z' }, { reminderMinutes: [0] }, { rrule: 'FREQ=DAILY' }])
+    await expect(f.rt.work({ ...request, ...change }, worker)).rejects.toThrow();
+  expect(await f.larkCalls()).toHaveLength(0);
   const first = await f.rt.work(request, worker);
   expect(first).toMatchObject({ operationId: 'granted:' + result.mandateId + ':calendar_create', observation: { reminderMinutes: [30] } });
   await expect(f.rt.work({ ...request, summary: '另一个主题' }, worker)).rejects.toThrow(/原日程操作/);
@@ -54,7 +57,7 @@ it('试点只授予一次创建日程。原话、目标与动作固定，不能�
 });
 
 it('明确指向团队日历，拒绝调换来源、整域授权、混用其他动作或同一项申请两次写入', async () => {
-  const text = '请帮我在团队日历上建一个复盘会';
+  const text = '请帮我在团队日历上明天下午三点安排复盘会';
   const { f, decide } = await pilot(text);
   const writes = [change(text)];
   const all = await decide([item(text)], [
@@ -109,4 +112,13 @@ it('主题中的英文单词和来源编号相同，不自动切换写入日历'
   expect(result.outcome).toBe('accepted');
   const { snapshot } = await f.rt.repos.workMandates.forWork(result.workId);
   expect(snapshot.capabilities.find(g => g.effect === 'write').targets[0].sourceId).toBe('personal');
+});
+
+it.each(['提前半小时提醒', '时长30分钟', '在团队日历上'])('不能把创建的限定语「%s」另列成只读事项而跳过', async constraint => {
+  const start = '明天下午三点安排项目讨论';
+  const { f, decide } = await pilot(start + '，' + constraint);
+  const [result] = await decide([item(start), item(constraint)], [decision(start)]);
+  expect(result.outcome).toBe('refused');
+  expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
+  expect(await f.larkCalls()).toHaveLength(0);
 });

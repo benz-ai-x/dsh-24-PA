@@ -20,6 +20,8 @@ export type CalendarMutation = 'create' | 'update' | 'cancel' | 'reminders';
 export interface CalendarWriteGuard {
   check(): Promise<void>;
   expectedVersion?: string;
+  previousOperationId?: string;
+  defaultDuration?: boolean;
 }
 
 interface SourceCalendarWritesDeps {
@@ -124,6 +126,7 @@ export class SourceCalendarWrites {
         if (isCandidateOperation(id)) await this.deps.external.candidateCreation(id, 'calendar', args);
         if ((guard || previous.params.versionCheck) && (previous.work_item_id !== item.id
           || (previous.params.versionCheck?.expected ?? null) !== (guard?.expectedVersion ?? null)
+          || (previous.params.previousOperationId ?? null) !== (guard?.previousOperationId ?? null)
           || (previous.params.versionCheck && !guard))) throw unknown('原操作的交办或日程版本不符，请先核对原回执。');
         if (previous.params.sourceContract !== 1 || !previous.params.sourceTarget || previous.params.kind !== kind
           || (!isCandidateOperation(id) && previous.params.requestHash !== requestHash && !this.sameIntent(args, previous.params))) throw unknown('原日程操作的参数或来源不一致，需先核对；不会改投当前默认来源。');
@@ -131,7 +134,9 @@ export class SourceCalendarWrites {
       } else {
         try { params = await this.prepare(kind, args); }
         catch (error) { throw new SourcePreparationError(error); }
+        if (guard?.defaultDuration && kind === 'create') params.defaultsUsed.push('使用预设会议时长 ' + args.durationMinutes + ' 分钟');
         params = { ...params, sourceContract: 1, requestHash, request, ...(args._authorization as Record<string, unknown> ?? {}),
+          ...(guard?.previousOperationId && { previousOperationId: guard.previousOperationId }),
           ...(guard ? { versionCheck: { expected: guard.expectedVersion ?? null } } : {}) };
       }
       const target = params.sourceTarget as SourceTarget;

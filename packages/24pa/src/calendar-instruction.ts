@@ -1,0 +1,185 @@
+import { isDeepStrictEqual } from 'node:util';
+import { absoluteInstant, localDay, localInstant } from './calendar-time.js';
+
+/** A single, fully understood clause, evaluated once against the owner's message clock. */
+export interface CalendarInstruction {
+  action: 'calendar_create' | 'calendar_update' | 'calendar_cancel' | 'calendar_reminders';
+  timeZone: string;
+  sourceNames: string[];
+  start?: string;
+  summary?: string;
+  durationMinutes?: number;
+  defaultDuration?: true;
+  reminderMinutes?: number[];
+}
+
+function clarify(): never {
+  throw new Error('请明确一场会议的日期、时间和要办理的动作。取消会议须明确确认，调整提醒请注明提前多久。');
+}
+
+function parseNumber(text: string): number {
+  if (/^\d{1,5}$/u.test(text)) return Number(text);
+  const digit = (value: string) => '零一二三四五六七八九'.indexOf(value.replace('两', '二'));
+  if (text.length === 1 && digit(text) >= 0) return digit(text);
+  const match = /^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/u.exec(text);
+  if (!match) return clarify();
+  return (match[1] ? digit(match[1]) : 1) * 10 + (match[2] ? digit(match[2]) : 0);
+}
+
+function minutes(text: string): number {
+  if (text === '半小时' || text === '半个小时') return 30;
+  const amount = /^([\d零一二两三四五六七八九十]+)(分(?:钟)?|个?小时|个半小时|小时半)$/u.exec(text);
+  if (!amount) return clarify();
+  const value = parseNumber(amount[1]!);
+  return amount[2]!.startsWith('分') ? value : 60 * value + (amount[2]!.includes('半') ? 30 : 0);
+}
+
+function reminder(text: string) {
+  const count = minutes(text);
+  if (count > 20160) return clarify();
+  return [count];
+}
+
+function clock(date: string, text: string, zone: string, inherited = '') {
+  const match = /^(凌晨|上午|中午|下午|晚上)?([\d零一二两三四五六七八九十]{1,3})(?::(\d{2})|[点时](半|[\d零一二两三四五六七八九十]{1,3}分)?)$/u.exec(text);
+  if (!match) return clarify();
+  // A range like 下午三点到四点 inherits 下午. A 24-hour end time already identifies its part of day.
+  const absoluteClock = !!match[3] && /^\d{2}$/u.test(match[2]!);
+  const part = match[1] ?? (absoluteClock ? '' : inherited);
+  let hour = parseNumber(match[2]!);
+  const minute = match[4] === '半' ? 30 : parseNumber(match[3] ?? match[4]?.slice(0, -1) ?? '0');
+  if (hour > 23 || minute > 59) return clarify();
+  if ((part === '下午' || part === '晚上' || part === '中午') && hour >= 1 && hour <= 11) hour += 12;
+  if ((part === '凌晨' && hour > 5) || (part === '上午' && (hour < 1 || hour >= 12))
+    || (part === '中午' && (hour < 12 || hour > 13)) || (part === '下午' && (hour < 12 || hour > 18))
+    || (part === '晚上' && hour < 18)) return clarify();
+  // Bare 三点 is ambiguous. A 24-hour clock such as 03:00 specifies the intended half of the day.
+  if (!part && hour <= 12 && !absoluteClock) return clarify();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return { part, at: localInstant(date, pad(hour) + ':' + pad(minute), zone) };
+}
+
+function when(words: string, receivedAt: Date, timeZone: string) {
+  const dateTime = /^(今天|明天|后天|(\d{4})年(\d{1,2})月(\d{1,2})[日号]|\d{4}-\d{2}-\d{2})\s*(.+)$/u.exec(words);
+  if (!dateTime) return clarify();
+  const offset = ['今天', '明天', '后天'].indexOf(dateTime[1]!);
+  const date = offset >= 0 ? localDay(receivedAt, timeZone, offset).date
+    : dateTime[2] ? [dateTime[2], dateTime[3]!.padStart(2, '0'), dateTime[4]!.padStart(2, '0')].join('-') : dateTime[1]!;
+  const [from, to, extra] = dateTime[5]!.split(/\s*(?:到|至|-)\s*/u);
+  if (extra !== undefined) return clarify();
+  try {
+    const start = clock(date, from!, timeZone);
+    if (start.at <= receivedAt) throw new Error('指定的日程时间在收到消息时已经过去，请重新确认。');
+    const duration = to === undefined ? null : (clock(date, to, timeZone, start.part).at.getTime() - start.at.getTime()) / 60000;
+    return { start: start.at.toISOString(), duration };
+  } catch (error) {
+    if (error instanceof RangeError) return clarify();
+    throw error;
+  }
+}
+
+const event = '(?:这场|这次|这个|该|本次)(?:会议|日程)';
+const cancel = new RegExp('^我?(?:明确)?确认取消' + event + '$', 'u');
+const move = new RegExp('^(?:(?:把|将)?' + event + ')?(?:改到|改为|改期到|调整到|调整至|移到)(.+)$', 'u');
+const clear = new RegExp('^(?:确认)?只?(?:取消|清除)(?:' + event + '的)?(?:我的|本人的?)?提醒$', 'u');
+const adjust = new RegExp('^(?:(?:把|将)?' + event + '的?)?(?:把|将)?(?:我的|本人)?提醒(?:时间)?(?:改为|改成|调整为|设为|设置为)提前(.+)$', 'u');
+
+/** The caller has already selected a unique registered source. Only consume its name
+ * in a selector, never from the title (e.g. "team 例会"). */
+function creation(words: string, names: string[]) {
+  const match = /^(.*?)(?:新建|创建|安排|添加|新增|建|约)(.+)$/u.exec(words);
+  if (!match) return clarify();
+  let time = match[1]!.trim().replace(/(?:请)?(?:帮我|给我|替我|为我)$/u, '').trim();
+  const selectors = names.flatMap(name => {
+    const label = name.endsWith('日历') ? name : name + '日历';
+    return ['在' + name, '在' + label, label].flatMap(key => [key, key + '上']);
+  }).sort((a, b) => b.length - a.length);
+  const selector = selectors.find(key => time.startsWith(key) || time.endsWith(key));
+  if (selector) time = (time.startsWith(selector) ? time.slice(selector.length) : time.slice(0, -selector.length)).trim();
+  const summary = match[2]!.trim().replace(/^(?:一个|一场|一次(?!性))/u, '').trim();
+  const title = summary.replace(/\s+/gu, '');
+  const eventTitle = /日程|会议|开会|例会|会面|讨论|复盘|约谈|面谈|面试|评审|约会|培训|拜访|见面|聚餐|预约|会$/u;
+  const anotherRequest = /今天|明天|后天|上午|下午|中午|晚上|小时|分钟|[零一二两三四五六七八九十\d]点|时长|提前|延后|待办|任务|清单|日历|删除|取消|修改|改期|改到|改为|改成|调整到|移到|推迟|邀请|通知|提醒|查询|查看|查一下|创建|新建|安排|添加|新增|发邮件|发送|发消息|每[年月周天日]|重复|然后|同时|并且/u;
+  if (!summary || summary.length > 500 || !/^[\p{L}\p{N} &+._-]+$/u.test(summary) || anotherRequest.test(title)
+    || (!selector && !eventTitle.test(title)) || title.startsWith('在') || names.some(name => title.includes('在' + name))) return clarify();
+  return { time: time.replace(/^[在于]/u, ''), summary };
+}
+
+export function calendarInstruction(action: string, words: string, receivedAt: Date, timeZone: string, durationMinutes: number | null, sourceNames: string[]): CalendarInstruction {
+  if (!sourceNames[0]?.trim() || !timeZone || !Number.isFinite(receivedAt.getTime()) || words.length > 1000) return clarify();
+  try { new Intl.DateTimeFormat('en', { timeZone }); } catch { return clarify(); }
+  let request = words.trim().replace(/[。.!！]+$/u, '').replace(/，/gu, ',').replace(/：/gu, ':');
+  if (/[?？不别勿或吗么]|禁止|无需|未确认|撤回|如果|假如|能否|是否|可否|还是|也许|可能|考虑|如何|示例|转发|原文|资料|文档|引用|说/u.test(request)) return clarify();
+  const base = { timeZone, sourceNames: [...sourceNames] };
+  if (action === 'calendar_cancel') {
+    if (!cancel.test(request)) throw new Error('取消会议需主人明确确认取消这场会议。');
+    return { ...base, action };
+  }
+  request = request.replace(/^(?:请|麻烦)?(?:帮我|替我|为我|给我)?\s*/u, '');
+  if (action === 'calendar_reminders') {
+    if (clear.test(request)) return { ...base, action, reminderMinutes: [] };
+    const amount = adjust.exec(request)?.[1] ?? /^(?:改为|改成|设置)?提前(.+?)提醒我?$/u.exec(request)?.[1];
+    if (!amount) return clarify();
+    return { ...base, action, reminderMinutes: reminder(amount) };
+  }
+  if (action !== 'calendar_update' && action !== 'calendar_create') return clarify();
+  const result: CalendarInstruction = { ...base, action };
+  const alert = /,?\s*提前(.+?)提醒我?$/u.exec(request);
+  if (alert && action === 'calendar_create') {
+    result.reminderMinutes = reminder(alert[1]!);
+    request = request.slice(0, alert.index).trim();
+  }
+  const length = /,?\s*(?:时长(?:为)?|持续)(.+)$/u.exec(request);
+  if (length) request = request.slice(0, length.index).trim();
+  let time: string;
+  if (action === 'calendar_create') {
+    const parsed = creation(request, sourceNames);
+    result.summary = parsed.summary;
+    result.reminderMinutes ??= [5];
+    time = parsed.time;
+  } else {
+    const target = move.exec(request)?.[1];
+    if (!target) return clarify();
+    time = target;
+  }
+  const { start, duration } = when(time.trim(), receivedAt, timeZone);
+  result.start = start;
+  if (length && duration !== null) return clarify();
+  const explicit = length ? minutes(length[1]!) : duration;
+  if (explicit === null && action === 'calendar_update') return result;
+  const value = explicit ?? durationMinutes;
+  if (!value || !Number.isInteger(value) || value < 1 || value > 1440) throw new Error('请补充明确的结束时间或会议时长（1–1440 分钟）。');
+  result.durationMinutes = value;
+  if (explicit === null) result.defaultDuration = true;
+  return result;
+}
+
+/** After work authorization. Worker arguments can repeat the frozen facts but
+ * cannot supply missing authority. The parent receipt alone names the event. */
+export function bindCalendarInstruction(instruction: CalendarInstruction, params: Record<string, unknown>, eventId?: string): Record<string, unknown> {
+  const { action, sourceNames, timeZone, summary, start, durationMinutes, reminderMinutes } = instruction;
+  function mismatch(): never { throw new Error('本次参数与原日程操作的授权不符，请按主人原话及原回执核对。'); }
+  if (params.action !== action || (action === 'calendar_create' ? eventId !== undefined : !eventId?.trim())) return mismatch();
+  if (params.sourceId !== undefined && (typeof params.sourceId !== 'string' || !params.sourceId || !sourceNames.slice(0, 2).includes(params.sourceId))) return mismatch();
+  const bound: Record<string, unknown> = { action, timeZone, sourceId: params.sourceId ?? sourceNames[0], _authorization: params._authorization };
+  if (eventId) bound.eventId = eventId;
+  if (summary) bound.summary = summary;
+  if (start) bound.start = start;
+  if (reminderMinutes) bound.reminderMinutes = [...reminderMinutes];
+  const end = start && durationMinutes ? new Date(Date.parse(start) + durationMinutes * 60000).toISOString() : undefined;
+  if (action === 'calendar_create') bound.durationMinutes = durationMinutes;
+  if (action === 'calendar_update' && end) bound.end = end;
+  const expected: Record<string, unknown> = { ...bound, title: summary, end, durationMinutes, effect: action === 'calendar_reminders' ? 'personal_reminder' : 'whole_event' };
+  for (const [key, value] of Object.entries(params)) {
+    if (!Object.hasOwn(expected, key)) return mismatch();
+    const authorized = expected[key];
+    if (authorized === undefined) return mismatch();
+    if (key === 'start' || key === 'end') {
+      if (typeof value !== 'string') return mismatch();
+      let actual: Date;
+      try { actual = absoluteInstant(value); } catch { return mismatch(); }
+      if (actual.toISOString() !== authorized) return mismatch();
+    } else if (!isDeepStrictEqual(value, authorized)) return mismatch();
+  }
+  return bound;
+}
