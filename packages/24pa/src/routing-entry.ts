@@ -1,11 +1,9 @@
-import { isDeepStrictEqual } from 'node:util';
 import type { PaDb, PaQueryer } from './db.js';
 import type { Repos } from './repo/index.js';
 import type { InboxRow } from './repo/inbox.js';
 import { composeReceipt, type AcceptanceReceiptRow, type ReceiptMemberRow } from './repo/routing-receipt.js';
 import type { TriggerEventRow, TriggerSource } from './repo/trigger-event.js';
 import { WEIXIN_INCOMPLETE_TURN } from './weixin-session.js';
-import { weixinIdentity } from './repo/weixin.js';
 import type { WorkRouter } from './work-router.js';
 import { WorkAttach } from './work-attach.js';
 import { WorkHandback } from './work-handback.js';
@@ -83,6 +81,40 @@ export function leadRequestId(eventId: string, evaluation: { seq: number; id: st
   return evaluation.seq === 1 ? `${source}:${eventId}` : `${source}-eval:${evaluation.id}`;
 }
 
+/** Both live and recovered turns must settle the same original request.
+ * A policy change may have replaced its active evaluation in the meantime. */
+export async function weixinRequest(repos: Repos, row: InboxRow, trigger: TriggerEventRow) {
+  const requestId = row.request_id, sessionId = row.target_session;
+  if (!requestId || sessionId !== trigger.session_id || row.status !== 'admitted') return null;
+  const evaluations = await repos.routingEvals.forTrigger(trigger.id);
+  const start = evaluations.findIndex(e => leadRequestId(row.event_id, e, 'weixin') === requestId);
+  const last = evaluations.at(-1);
+  if (start < 0 || !last || last.reason === 'receipt_conflict') return null;
+  // A policy change replaces the evaluation inside the same Lead request. Its
+  // receipt stays on the evaluation that accepted the first member of the turn.
+  let receipt = null;
+  for (let i = start; i < evaluations.length; i++) {
+    const evaluation = evaluations[i]!;
+    if (evaluation.seq !== i + 1 || evaluation.lead_session_id !== sessionId || evaluation.route_key !== trigger.route_key ||
+        (evaluation !== last && (evaluation.status !== 'closed' || evaluation.reason !== 'policy_changed'))) return null;
+    const found = await repos.routingReceipts.forEvaluation(evaluation.id);
+    if (found) {
+      if (receipt || !receiptMatches(found, trigger)) return null;
+      receipt = found;
+    }
+  }
+  return {
+    last, receipt,
+    async conflicts(turn: number | undefined) {
+      if (!receipt || turn === undefined || receipt.turn === turn) return false;
+      await repos.routingEvals.holdConflictingReceipt(last.id);
+      await repos.inbox.mark(row.event_id, { status: 'admitted', error: '原微信输入和回执的回合不符，请在电脑端核对。' },
+        { sessionId, requestId });
+      return true;
+    },
+  };
+}
+
 interface IncomingMessage {
   row: InboxRow;
   source: TriggerSource;
@@ -155,19 +187,15 @@ export class RoutingEntry {
         if (last.status === 'active') await router.closeEvaluation(last.id, 'interrupted');
         continue;
       }
+      // Never settle a WeChat receipt directly on restart. The original
+      // request, including its persisted turn, is reconciled under its gate.
+      if (trigger.source === 'weixin' && row?.status === 'admitted' && receipt) {
+        if (last.status === 'active') await router.closeEvaluation(last.id, 'interrupted');
+        handled.add(row.event_id);
+        continue;
+      }
       if (!row || row.source !== trigger.source || trigger.session_id !== this.session(trigger.source)
         || last.lead_session_id !== trigger.session_id || !await input.allowed(trigger, row)) {
-        // A receipt committed before disable still belongs in the original outbox. The sender
-        // holds it until that same binding is enabled. This path never starts a new evaluation.
-        if (receipt?.text && trigger.source === 'weixin' && row?.source === 'weixin' && row.status === 'admitted'
-          && last.lead_session_id === trigger.session_id && row.binding_generation === trigger.binding_generation) {
-          const binding = await repos.weixin.active(trigger.workspace_id);
-          if (binding && !binding.enabled && binding.generation === trigger.binding_generation
-            && binding.session_id === trigger.session_id && isDeepStrictEqual(weixinIdentity(binding), trigger.reply_target)) {
-            await this.deps.notify(receipt.outbox_key, receipt.text, trigger);
-            await repos.inbox.mark(row.event_id, { status: 'delivered' });
-          }
-        }
         if (last.status === 'active') await router.closeEvaluation(last.id, 'interrupted');
         // A disabled WeChat account must keep its unresolved inputs for the owner's review.
         if (row?.source === 'feishu' && trigger.source === 'feishu' && ['processing', 'admitted', 'delivered'].includes(row.status) && last.reason !== 'evaluations_expired') await repos.inbox.mark(row.event_id, { status: 'rejected', error: '原入口或来源身份已变更，不重排。' });
@@ -283,10 +311,14 @@ export class RoutingEntry {
       if (trigger.source === 'weixin') {
         // An input consumed by the host stays consumed on timeout or failure.
         if (evaluation) await this.deps.router.closeEvaluation(evaluation.id, failed ? 'interrupted' : 'answered');
-        const receipt = await this.receipts.ofTurn(inboxEventId, turn);
-        if (receipt && !receiptMatches(receipt, trigger)) throw new Error('微信接单回执与原消息不一致。');
+        const row = await this.repos.inbox.get(inboxEventId);
+        const request = row && await weixinRequest(this.repos, row, trigger);
+        if (!request || await request.conflicts(turn)) {
+          replies[inboxEventId] = null;
+          continue;
+        }
+        const { receipt } = request;
         if (failed && !receipt?.text) {
-          const row = await this.repos.inbox.get(inboxEventId);
           if (row?.status === 'admitted' && row.request_id && row.target_session === trigger.session_id) {
             await this.repos.inbox.mark(inboxEventId, { status: 'admitted', error: WEIXIN_INCOMPLETE_TURN },
               { sessionId: trigger.session_id, requestId: row.request_id });
