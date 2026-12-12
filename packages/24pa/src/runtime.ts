@@ -68,9 +68,12 @@ import type { Pa24Events } from './host-events.js';
 import { PILOT_ROUTER_ENTRY_TEXT, ROUTER_ENTRY_SECTION, dispatchableExecutors, type DispatchableSkill } from './prompts.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
 import { dispatchBasis } from './dispatch-basis.js';
+import { todoCompletion, todoGrant, todoPending, todoReference, todoResult, todoScopeQuestion } from './todo-reference.js';
+import { bindTodoInstruction } from './todo-instruction.js';
+import type { TodoPage } from './todo-page.js';
 import { calendarGrant, calendarReference } from './calendar-reference.js';
 import { bindCalendarInstruction } from './calendar-instruction.js';
-import { ChangedWork, currentWork, panelCalendarActions, workActions } from './ontology-business.js';
+import { ChangedWork, currentWork, panelSourceActions, workActions } from './ontology-business.js';
 import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, isPilotPolicy, knownTenant, pilotPolicy } from './ontology-worker.js';
 import { pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
 import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
@@ -249,6 +252,16 @@ export class PaRuntime {
     entry: () => this.routingFor(), pilot: () => this.routerPilot, config: () => this.config, roleDefinition: id => this.roles.get(id),
     verdict: trigger => this.routingVerdict(trigger),
     reference: trigger => this.quotedCalendar(trigger),
+    todoReference: async (trigger, instruction) => {
+      const ref = await todoReference(this.quotedContext(trigger), trigger, instruction.selector);
+      const question = todoScopeQuestion(instruction, ref);
+      if (question) {
+        await this.notifyEntry(`todo-scope:${trigger.id}`, question, trigger);
+        await this.kickOutbox();
+        throw new Error(question);
+      }
+      return ref;
+    },
     checkDelegation: (args, agent, role) => this.prepareDelegation(args, agent, role),
     delegationAdmitted: (item, worker, noteId, session, tx) => this.afterDelegation(item, worker, noteId, session, tx),
     now: () => new Date(),
@@ -620,14 +633,14 @@ export class PaRuntime {
   async todoSnapshot(input: Record<string, unknown> = {}): Promise<unknown> {
     if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
     if (input.workspaceBinding !== undefined) this.assertWorkspaceBinding(String(input.workspaceBinding));
-    return { ...await this.sourceTodo.query(input, false), workspaceBinding: this.workspaceBinding };
+    return this.panelSource(input, 'todo_history');
   }
 
   async verifyTodos(input: Record<string, unknown>): Promise<unknown> {
     return this.executions.run(async () => {
       this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
       if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-      return { ...await this.sourceTodo.query(input, true), workspaceBinding: this.workspaceBinding };
+      return this.panelSource(input, 'todo_verify');
     });
   }
 
@@ -656,25 +669,30 @@ export class PaRuntime {
       to: (period === 'morning' ? noon : period === 'afternoon' ? evening : day.to).toISOString() };
   }
 
-  private async panelCalendar(input: Record<string, unknown>, refresh: boolean, request?: { ref: unknown }) {
-    const query = async () => ({ ...await this.sourceCalendar.query(this.calendarPanelRange(input), refresh), workspaceBinding: this.workspaceBinding });
+  private async panelSource(input: Record<string, unknown>, action: keyof typeof panelSourceActions, request?: { ref: unknown }) {
+    const query = async () => {
+      const rows = action === 'todo_history' || action === 'todo_verify'
+        ? await this.sourceTodo.query(input, action === 'todo_verify')
+        : await this.sourceCalendar.query(this.calendarPanelRange(input), action === 'calendar_verify');
+      return { ...rows, workspaceBinding: this.workspaceBinding };
+    };
     if (this.dbRef.kind !== 'sqlite') return query();
     const binding = this.workspaceBinding, { workspaceId } = await this.ontologyWorkspace();
     return actOnObject({ workspaceId, role: 'local-panel', check: async () => this.assertWorkspaceBinding(binding), run: query },
-      refresh ? 'calendar_verify' : 'calendar_history', request ? request.ref : { workspaceId, kind: 'workspace', id: workspaceId }, input);
+      action, request ? request.ref : { workspaceId, kind: 'workspace', id: workspaceId }, input);
   }
 
   async calendarSnapshot(input: Record<string, unknown> = {}): Promise<unknown> {
     if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
     if (input.workspaceBinding !== undefined) this.assertWorkspaceBinding(String(input.workspaceBinding));
-    return this.panelCalendar(input, false);
+    return this.panelSource(input, 'calendar_history');
   }
 
   async verifyCalendar(input: Record<string, unknown>): Promise<unknown> {
     return this.executions.run(async () => {
       this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
       if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-      return this.panelCalendar(input, true);
+      return this.panelSource(input, 'calendar_verify');
     });
   }
 
@@ -1110,12 +1128,12 @@ export class PaRuntime {
       brief: WORKER_PROMPTS.tasks.brief,
       available: true,
       actions: {
-        task_create: async (args, item) => this.taskCreate(item, args),
-        task_update: async (args, item) => this.taskUpdate(item, args),
-        task_complete: async (args, item) => this.taskComplete(item, args),
+        task_create: async (args, item, _runtime, guard) => this.taskCreate(item, args, guard),
+        task_update: async (args, item, _runtime, guard) => this.taskUpdate(item, args, guard),
+        task_complete: async (args, item, _runtime, guard) => this.taskComplete(item, args, guard),
         task_get: async args => this.taskGet(args),
         task_cancel: async (args, item) => this.sourceTodoWrites.write(item, 'cancel', args),
-        task_list: async args => this.taskList(args),
+        task_list: async (args, _item, _runtime, guard) => this.taskList(args, guard),
         project_create: async args => this.projectCreate(args),
         project_adopt: async (args, item) => this.projectAdopt(item, args),
         project_progress: async args => this.projectProgress(args),
@@ -2390,6 +2408,7 @@ export class PaRuntime {
     },
     track: item => this.trackWorkItem(item),
     completion: { workspacePath: () => this.workspace!.statePath,
+      resolve: (item, failed) => todoCompletion(this.repos!, item, failed),
       read: item => new WorkCompletionHistory(this.ctx, async work => (await this.repos!.modelBudget.releases(work.active_worker_run_id ?? ''))
         .filter(row => row.run_id === work.active_worker_run_id && row.work_item_id === work.id && row.session_id === (work.child_session_id ?? work.id) && row.status === 'used' && row.record.consumedAt && row.record.executionId === work.execution_id)
         .map(row => ({ messageId: row.native_message_id, consumedAt: row.record.consumedAt! }))).read(item),
@@ -4135,10 +4154,14 @@ export class PaRuntime {
       message: '已交回入口重新评估。不要再为这条补充执行动作；照常结束本次运行并答复主人。' };
   }
 
-  private async quotedCalendar(trigger: TriggerEventRow) {
+  private quotedContext(trigger: TriggerEventRow) {
     const routing = this.routingFor();
     if (!routing || trigger.workspace_id !== this.backupWorkspaceId) throw new ChangedWork();
-    return calendarReference({ ...this.entryContext(trigger.workspace_id), routing }, trigger);
+    return { ...this.entryContext(trigger.workspace_id), routing };
+  }
+
+  private async quotedCalendar(trigger: TriggerEventRow) {
+    return calendarReference(this.quotedContext(trigger), trigger);
   }
 
   /** Roles and Skill contracts select an existing handler. Neither a panel argument nor
@@ -4157,9 +4180,12 @@ export class PaRuntime {
     const exact = mandate && isPilotPolicy(mandate.policyVersion) && grant?.effect === 'write';
     const trigger = exact ? await repos.triggerEvents.get(mandate.ownerEvidence.triggerIds[0]!) : null;
     if (exact && !trigger) throw new ChangedWork();
-    const fixed = exact && trigger ? calendarGrant(mandate, action, trigger) : undefined;
+    const calendar = exact && trigger && role === 'calendar' ? calendarGrant(mandate, action, trigger) : undefined;
+    const todo = exact && trigger && role === 'tasks' ? todoGrant(mandate, action, trigger) : undefined;
+    const fixed = calendar ?? todo;
     const reference = fixed?.reference;
-    const bound = fixed ? bindCalendarInstruction(fixed.instruction, params, reference?.eventId) : params;
+    const bound = calendar ? bindCalendarInstruction(calendar.instruction, params, calendar.reference?.eventId)
+      : todo ? bindTodoInstruction(todo.instruction, todo.sourceId, params, todo.reference) : params;
     if (reference) bound._sourceTarget = reference.sourceTarget;
     const check = async () => {
       const live = await this.ontologyWorkspace(), config = this.config!;
@@ -4173,17 +4199,50 @@ export class PaRuntime {
       if (mandate && !isDeepStrictEqual(now, mandate)) throw new ChangedWork();
       if (fixed && trigger) {
         if (fixed.instruction.timeZone !== config.timeZone || !isDeepStrictEqual(trigger, await repos.triggerEvents.get(trigger.id))
-          || (reference && !isDeepStrictEqual(reference, await this.quotedCalendar(trigger)))) throw new ChangedWork();
+          || (calendar?.reference && !isDeepStrictEqual(calendar.reference, await this.quotedCalendar(trigger)))
+          || (todo?.reference && !isDeepStrictEqual(todo.reference,
+            await todoReference(this.quotedContext(trigger), trigger, todo.instruction.selector)))) throw new ChangedWork();
       }
       const verdict = await this.authorizedWorkAction(current, action, request);
       if (!verdict.allowed || !isDeepStrictEqual(verdict.args._authorization, params._authorization)
         || (current.mandate_id && verdict.args.sourceId !== params.sourceId)) throw new ChangedWork();
     };
-    return actOnObject({ workspaceId, role, check, run: (_, args) => handler(args, item, this, {
-      check, operationId: fixed?.operationId, expectedVersion: reference?.version, previousOperationId: reference?.operationId,
-      defaultDuration: fixed?.instruction.defaultDuration,
-    }) },
-      action, { kind: 'work', id: item.id, version: item.revision, workspaceId }, bound);
+    const report = item.role === 'tasks' && isPilotPolicy(mandate?.policyVersion);
+    return actOnObject({ workspaceId, role, check, run: async (_, args) => {
+      if (todo && !todo.reference) {
+        args._sourceTarget = await this.sourceRegistry.bind('todo', { sourceId: todo.sourceId }, 'create');
+      }
+      const captureTodos = report && action === 'task_list'
+        ? async (page: TodoPage) => {
+          await check();
+          if (mandate?.capabilities.some(g => g.effect === 'write')) return;
+          if (!await repos.workItems.stageTodoResult(item, todoResult(item, { page }))) throw new ChangedWork();
+        } : undefined;
+      const result = await handler(args, item, this, {
+        check, operationId: fixed?.operationId, expectedVersion: reference?.version, previousOperationId: reference?.operationId,
+        defaultDuration: calendar?.instruction.defaultDuration, captureTodos,
+      }).catch(async error => {
+        // An unknown tool outcome blocks the run before there is a final turn to deliver.
+        // Give the original sender a durable notice without marking the work complete.
+        if (todo && trigger) {
+          const op = await repos.operations.get(todo.operationId);
+          const pending = op?.work_item_id === item.id && op.status === 'unknown';
+          if (pending || error instanceof SourcePreparationError) {
+            const message = pending ? todoPending(op) : '未提交待办变更。原件、权限或变更条件无法核实，请重新查询后引用最新结果。';
+            await this.notifyEntry(`todo-check:${todo.operationId}`, message, trigger);
+            void this.kickOutbox();
+          }
+        }
+        throw error;
+      });
+      if (report && todo) {
+        const operation = await repos.operations.get(todo.operationId);
+        const verification = result && typeof result === 'object' && 'verification' in result ? result.verification : null;
+        if (!operation || operation.work_item_id !== item.id
+          || !await repos.workItems.stageTodoResult(item, todoResult(item, { operation, verification }))) throw new ChangedWork();
+      }
+      return result;
+    } }, action, { kind: 'work', id: item.id, version: item.revision, workspaceId }, bound);
   }
 
   private entryContext(workspaceId: string) {
@@ -4513,7 +4572,7 @@ export class PaRuntime {
   /** Staged operation under a caller-chosen stable id (minutes candidates). */
   private async stagedOperationWithId(operationId: string, item: WorkItemRow, action: string, params: Record<string, unknown>): Promise<{ created: boolean; row: ActionOperationRow }> { return this.externalOperations.stageWithId(operationId, item, action, params); }
 
-  private async taskCreate(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> {
+  private async taskCreate(item: WorkItemRow, args: Record<string, unknown>, guard?: Parameters<WorkerActionHandler>[3]): Promise<unknown> {
     const id = String(args._operationId ?? '');
     const previous = id ? await this.repos!.operations.get(id) : null;
     if (previous && previous.params.sourceContract !== 1 && isCandidateOperation(id)) {
@@ -4539,19 +4598,19 @@ export class PaRuntime {
         throw error();
       }
     }
-    return this.sourceTodoWrites.write(item, 'create', args);
+    return this.sourceTodoWrites.write(item, 'create', args, guard);
   }
 
   private async resolveTask(args: Record<string, unknown>) { return this.taskLifecycle.resolve(args); }
 
-  private async taskUpdate(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> { return this.sourceTodoWrites.write(item, 'update', args); }
+  private async taskUpdate(item: WorkItemRow, args: Record<string, unknown>, guard?: Parameters<WorkerActionHandler>[3]): Promise<unknown> { return this.sourceTodoWrites.write(item, 'update', args, guard); }
 
-  private async taskComplete(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> { return this.sourceTodoWrites.write(item, 'complete', args); }
+  private async taskComplete(item: WorkItemRow, args: Record<string, unknown>, guard?: Parameters<WorkerActionHandler>[3]): Promise<unknown> { return this.sourceTodoWrites.write(item, 'complete', args, guard); }
 
   private async taskGet(args: Record<string, unknown>): Promise<unknown> { return this.sourceTodo.get(args); }
 
-  private async taskList(args: Record<string, unknown>): Promise<unknown> {
-    try { return await this.sourceTodo.query(args); }
+  private async taskList(args: Record<string, unknown>, guard?: Parameters<WorkerActionHandler>[3]): Promise<unknown> {
+    try { return await this.sourceTodo.query(args, true, true, guard?.captureTodos); }
     catch (error) {
       if (!(error instanceof TodoQueryValidationError)) throw error;
       return { status: 'rejected', businessExecuted: false, action: 'task_list', reason: error.message };
@@ -5748,9 +5807,9 @@ export class PaRuntime {
       if (input.type === 'ontology.read') return this.ontologyRead(input.ref);
       const { workspaceId, owner, repos } = await this.ontologyWorkspace();
       if (input.type === 'ontology.catalog') return ontologyCatalog(workspaceId);
-      if (input.type === 'ontology.act' && typeof input.action === 'string' && Object.hasOwn(panelCalendarActions, input.action)) {
+      if (input.type === 'ontology.act' && typeof input.action === 'string' && Object.hasOwn(panelSourceActions, input.action)) {
         if (!fields(input.params)) throw new Error('请指定核对范围。');
-        return this.panelCalendar(input.params, input.action === 'calendar_verify', { ref: input.ref });
+        return this.panelSource(input.params, input.action as keyof typeof panelSourceActions, { ref: input.ref });
       }
       if (input.type === 'ontology.act' && owner) {
         return actOnObject({ workspaceId, role: 'local-panel',

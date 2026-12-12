@@ -205,6 +205,17 @@ export class WorkItemRepo {
     return !!item.execution_scope?.workspaceId && (await readLedgerOwner(this.db))?.workspace_id === item.execution_scope.workspaceId;
   }
 
+  /** Freeze only the page or write result produced by this exact execution. On completion
+   * the WorkerRun journal copies it together with the key of the message actually sent. */
+  async stageTodoResult(item: WorkItemRow, value: unknown) {
+    if (!item.active_worker_run_id || !item.mandate_id || item.execution_mode !== 'worker') return false;
+    const result = await this.db.query(`update pa24.work_item set result_ref = $1::jsonb
+      where id = $2 and active_worker_run_id = $3 and mandate_id = $4 and revision = $5
+        and status = 'running' and mandate_state = 'active' returning id`,
+    [JSON.stringify({ ...item.result_ref, todoResult: value }), item.id, item.active_worker_run_id, item.mandate_id, item.revision]);
+    return result.rowCount === 1;
+  }
+
   async finishWithDelivery(id: string, output: string, failed: boolean, delivery: NewOutbox | NewOutbox[], expected?: { executionId?: string; generation: number }): Promise<WorkItemRow | null> {
     return this.db.withTransaction(async tx => {
       const result = await tx.query<WorkItemRow>(
@@ -397,12 +408,13 @@ export class ActionOperationRepo {
   }
 
   /** Recording the original read-back is evidence, never a further attempt. */
-  async recordObservation(id: string, receipt: Record<string, unknown>, observation: unknown): Promise<ActionOperationRow | null> {
-    if (receipt.observation) return null;
+  async recordObservation(id: string, receipt: Record<string, unknown>, observation: unknown,
+    key: 'observation' | 'todoReadback' = 'observation'): Promise<ActionOperationRow | null> {
+    if (receipt[key]) return null;
     const result = await this.db.query<ActionOperationRow>(`update pa24.action_operation
       set receipt = $3::jsonb, updated_at = now()
       where id = $1 and status = 'succeeded' and receipt = $2::jsonb returning *`,
-      [id, JSON.stringify(receipt), JSON.stringify({ ...receipt, observation })]);
+      [id, JSON.stringify(receipt), JSON.stringify({ ...receipt, [key]: observation })]);
     return result.rows[0] ?? null;
   }
 

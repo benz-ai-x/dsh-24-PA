@@ -243,7 +243,12 @@ if (plain[0] === 'task' && plain[1] === 'tasks' && plain[2] === 'create') {
   const guid = `tskstub-${tasks.length + 1}`;
   const record = { ...body, guid, url: `https://example.feishu.cn/task/${guid}`, status: 'open', idempotencyKey: body.client_token ?? null,
     creator: { id: state.ownerOpenId ?? 'ou_test_owner', type: 'user' }, members: state.todoMissingAssignee ? [] : body.members };
-  await appendFile(tasksPath, JSON.stringify(record) + '\n'); ok({ task: nativeTask(record) });
+  await appendFile(tasksPath, JSON.stringify(record) + '\n');
+  if (state.loseNext?.command === 'task.create') {
+    await writeState({ ...state, loseNext: null });
+    process.exit(137);
+  }
+  ok({ task: nativeTask(record) });
 }
 if (plain[0] === 'task' && ((plain[1] === 'tasks' && ['patch', 'delete'].includes(plain[2])) || (plain[1] === 'members' && plain[2] === 'add'))) {
   const guid = argOf('--task-guid'), old = tasks.find(task => task.guid === guid);

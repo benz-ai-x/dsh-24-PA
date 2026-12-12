@@ -33,6 +33,12 @@ export class WorkerRunRepo {
   async get(id: string, tx: PaQueryer = this.db): Promise<WorkerRunRow | null> {
     return (await tx.query<WorkerRunRow>('select * from pa24.worker_run where id = $1', [id])).rows[0] ?? null;
   }
+  async deliveredResult(workId: string, key: string) {
+    const rows = (await this.db.query<WorkerRunRow>(`select r.* from pa24.worker_run r
+      join pa24.outbox o on o.dedup_key = r.outbox_key and o.status = 'sent'
+      where r.work_item_id = $1 and r.status = 'completed' and r.outbox_key = $2 limit 2`, [workId, key])).rows;
+    return rows.length === 1 ? rows[0]! : null;
+  }
   async current(workId: string, tx: PaQueryer = this.db): Promise<WorkerRunRow | null> {
     return (await tx.query<WorkerRunRow>('select r.* from pa24.worker_run r join pa24.work_item w on w.active_worker_run_id = r.id where w.id = $1', [workId])).rows[0] ?? null;
   }
