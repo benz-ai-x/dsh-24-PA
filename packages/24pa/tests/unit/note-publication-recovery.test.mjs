@@ -182,7 +182,11 @@ for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${ba
       if (++count === 1) { captured = result; await writeFile(statePath, JSON.stringify({ docEdits: { 'docstub-1': '<p>随后再次编辑</p>' } })); }
       return result;
     };
-    await pipeline.notesTool({ action: 'republish', noteId: 'N-1' }, { id: 'local' });
+    const publication = pipeline.notesTool({ action: 'republish', noteId: 'N-1' }, { id: 'local' });
+    if (backend === 'sqlite') {
+      await expect(publication).rejects.toThrow('当前内容已变化');
+      expect((await repos.outbox.recent(10)).filter(row => row.dedup_key.startsWith('notereview:N-1:v2:'))).toHaveLength(0);
+    } else await publication;
     const version = await repos.notes.latestVersion('N-1');
     expect(version.doc_snapshot).toBe(captured.content); expect(version.normalized_text).toBe(captured.normalized);
     expect(version.doc_revision).toBe(captured.revision);

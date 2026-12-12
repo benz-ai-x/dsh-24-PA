@@ -426,6 +426,24 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     return row.id;
   }
 
+  if (sqlite) it.each([true, false])('同一识别交办重放早期稿件时只留对照，不替换当前修订或复用旧审核，保留候选 %s', async keep => {
+    await submit();
+    const second = await submit({ transcript: '后来的识别稿', ...(!keep && { candidates: [{ summary: '另一项' }] }) });
+    expect(await submit()).toMatchObject({ protectedDraft: true, published: false });
+    const current = await detail();
+    expect(current.selected).toMatchObject({ id: second.versionId, status: 'pending_review' });
+    expect(current.material).toMatchObject({ revision: 2, draft: { transcript: '后来的识别稿' }, recognition: { transcript: '李工完成报告；另行准备资料' } });
+    expect(current.candidates[0].facts.current).toBe(true);
+    expect((await calls()).filter(row => row.args.includes('+create'))).toHaveLength(2);
+  });
+
+  if (sqlite) it('原件不可读时不另发审核卡', async () => {
+    const first = await submit();
+    await writeFile(join(f.root, 'lark.json.docs.jsonl'), '');
+    await expect(mutation('resend', { versionId: first.versionId })).rejects.toThrow('无法核验');
+    expect((await f.rt.repos.outbox.recent(20)).filter(row => row.dedup_key.includes(':resend:'))).toHaveLength(0);
+  });
+
   if (sqlite) it('已发布的旧稿件恢复相同文字后，新修订单独送审，只发布一次', async () => {
     const first = await submit();
     await omitLegacyDraftRevision('succeeded');

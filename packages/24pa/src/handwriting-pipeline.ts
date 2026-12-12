@@ -29,6 +29,10 @@ import { confirmsQwenImport, parseMaterialDraft, materialDiff, materialFingerpri
 import type { NoteMaterialRow } from './repo/notes.js';
 import { checkMeetingCandidates, collectMeetingMinutes, meetingNoteId, selectMeeting, verifyMinutesDocument, type MeetingContext } from './meeting-material.js';
 
+function publicationContentKey(noteId: string, paramsKey: string, pages: NotePageRow[], crops: CropSpec[]) {
+  return hash(JSON.stringify([noteId, paramsKey, pages.map(p => [p.page_no, p.sha256]), crops.map(c => c.sha256)]));
+}
+
 function publicNoteContent(version: NoteVersionRow) {
   const { title, transcript, summary, candidates, unknowns, suggestions, relativeDates, pages, doubts, diagrams, derivedStatus, pageOrder }
     = noteDerivedContent(version);
@@ -539,6 +543,18 @@ export class HandwritingPipeline {
     const material = existingMaterial ?? await notes.initializeMaterial(note.id, latest ? previous : draft, { kind: 'handwriting', type: 'images', title: note.title }, draft);
     await notes.saveRecognition(note.id, draft);
     const localEdits = existingMaterial && existingMaterial.edited_by !== 'recognition';
+    const draftChanged = materialFingerprint(material.draft) !== materialFingerprint(draft);
+    const legacyParamsKey = sha256Hex(JSON.stringify(recognized));
+    // A late retry of the same Worker is not a request to roll back the draft.
+    // Keep the recognition for comparison. An owner can still save and publish
+    // it explicitly as a new revision, even if the text is identical.
+    if (this.deps.dbRef().kind === 'sqlite' && latest && draftChanged && !localEdits) {
+      const paramsKey = sha256Hex(JSON.stringify({ ...draft, materialSource: materialSourceReference(material.source) }));
+      const contentKey = publicationContentKey(note.id, paramsKey, draft.pageOrder.map(no => savedPages.find(p => p.page_no === no)!), crops);
+      if (await notes.earlierRecognition(note.id, item.id, latest.version, contentKey, legacyParamsKey))
+        return { noteId: note.id, revision: material.revision, recognized: true, protectedDraft: true, published: false,
+          diff: materialDiff(material.draft, draft), message: '这是先前提交过的识别结果，已保留供对照。当前稿件未变。需要采用时请另存并重新送审。' };
+    }
     // A cloud edit may not have been republished locally yet. Check before
     // replacing the draft or superseding its version; unknown is not unchanged.
     const verification = latest && !localEdits ? await this.verifyCurrentNote(note.id, { persist: true }) as { result: string; message: string } : null;
@@ -547,8 +563,8 @@ export class HandwritingPipeline {
         ...(verification ? { verification, docUrl: latest?.doc_url } : {}), diff: materialDiff(material.draft, draft),
         message: '新的识别结果已保存供对照；原草稿和已发布版本未被替换。请核对飞书原文与修订后单独发布。' + (verification?.message ?? '') };
     }
-    if (materialFingerprint(material.draft) !== materialFingerprint(draft)) await notes.saveMaterial(note.id, material.revision, draft, 'recognition');
-    return this.publishNoteVersion(item, note, draft, null, crops, sha256Hex(JSON.stringify(recognized)));
+    if (draftChanged) await notes.saveMaterial(note.id, material.revision, draft, 'recognition');
+    return this.publishNoteVersion(item, note, draft, null, crops, legacyParamsKey);
   }
 
   /**
@@ -627,8 +643,11 @@ export class HandwritingPipeline {
     const operation = await notes.beginPublication({
       noteId: note.id,
       workItemId: item.id,
-      contentKey: hash(JSON.stringify([note.id, paramsKey, pages.map(p => [p.page_no, p.sha256]), crops.map(c => c.sha256)])),
+      contentKey: publicationContentKey(note.id, paramsKey, pages, crops),
       legacyParamsKey: legacyParamsKey ?? paramsKey,
+      // Candidate IDs may be regenerated if an intervening version removed
+      // an action. Preserve the digest before IDs are allocated.
+      recognitionDigest: this.deps.dbRef().kind === 'sqlite' ? legacyParamsKey : undefined,
       republish: !!republishFromDoc,
       // A panel retry has a different work ID from the recognizing Worker.
       materialRevision: recognized && this.deps.dbRef().kind === 'sqlite' ? material?.revision : materialRevision,
