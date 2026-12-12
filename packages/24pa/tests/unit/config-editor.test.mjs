@@ -362,6 +362,101 @@ describe('工作区参数编辑：真实 React DOM 用户操作', () => {
 });
 
 
+describe('接入与设置的日常入口', () => {
+  const setting = id => container.querySelector('#pa24-setting-' + id);
+  const back = () => click(button('返回设置'));
+  beforeEach(async () => { await click(button('返回卡片')); });
+
+  it('个人偏好只展示时区与语音，切换完整参数保留未保存值及原版本', async () => {
+    await click(setting('preferences'));
+    expect(win.document.activeElement).toBe(field('timeZone'));
+    expect(field('tts.engine')).toBeTruthy();
+    expect(field('mode')).toBeNull(); expect(field('notifyChannel')).toBeNull();
+    expect(container.querySelector('input[type=password], .pa24-sources')).toBeNull();
+    await change(field('tts.engine'), 'melo');
+    expect(field('tts.meloDir')).toBeTruthy();
+    await change(field('tts.engine'), 'volcengine');
+    expect(field('tts.voice').value).toBe('');
+    await change(field('tts.engine'), 'none');
+    await change(field('timeZone'), 'Asia/Tokyo');
+    win.confirm = vi.fn(() => false);
+    await back();
+    expect(win.confirm).toHaveBeenCalledTimes(1);
+    await click(button('查看全部参数'));
+    expect(field('timeZone').value).toBe('Asia/Tokyo');
+    expect(field('feishuAppSecret').type).toBe('password');
+    await change(field('feishuAppSecret'), 'local-only-fixture');
+    await click(button('保存并重载'));
+    expect(requests.filter(r => r.endpoint === 'action').map(r => r.payload)).toEqual([{
+      type: 'workspace.config-update', config: { timeZone: 'Asia/Tokyo' }, workspaceBinding: binding,
+      expectedImpactVersion: 'impact-version', expectedConfigHash: 'same-version',
+    }]);
+    expect(requests.some(r => JSON.stringify(r).includes('local-only-fixture'))).toBe(false);
+    await back(); expect(field('feishuAppSecret').value).toBe('local-only-fixture');
+    win.confirm = vi.fn(() => true);
+    await back();
+    expect(win.document.activeElement).toBe(setting('preferences'));
+  });
+
+  it('通知只改推送渠道，保存前解释影响，取消跳转保留草稿', async () => {
+    await click(setting('notifications'));
+    expect(win.document.activeElement).toBe(field('notifyChannel'));
+    expect(field('calendarChannel')).toBeNull(); expect(field('todoChannel')).toBeNull();
+    await change(field('notifyChannel'), 'wecom');
+    expect(container.querySelector('[aria-label="本次修改的影响"]').textContent).toContain('已有对象、计划和待发保留原目标');
+    win.confirm = vi.fn(() => false);
+    await click(button('查看定时任务的发送位置'));
+    await click(container.querySelector('#pa24-tab-home'));
+    expect(win.confirm).toHaveBeenCalledTimes(2);
+    expect(field('notifyChannel').value).toBe('wecom');
+    expect(requests.some(r => r.endpoint === 'action')).toBe(false);
+    await click(button('保存并重载'));
+    expect(requests.find(r => r.endpoint === 'action').payload.config).toEqual({ notifyChannel: 'wecom' });
+    expect(saved.notifyChannel).toBe('wecom');
+  });
+
+  it('隐私分组校验定位并保留修改，展开授权仅打开对应区段', async () => {
+    await click(setting('privacy'));
+    const original = fetch.getMockImplementation();
+    fetch.mockImplementation(async (...args) => {
+      if (JSON.parse(args[1].body).payload.config?.diagnosticRetentionDays === 0) {
+        return { ok: true, json: async () => ({ ok: false, error: { message: 'diagnosticRetentionDays 必须是 1–3650 的整数。' } }) };
+      }
+      return original(...args);
+    });
+    const days = () => field('diagnosticRetentionDays');
+    await change(days(), '0');
+    expect(days().getAttribute('aria-invalid')).toBe('true');
+    expect(button('保存并重载').disabled).toBe(true);
+    await click(button('定位字段'));
+    expect(win.document.activeElement).toBe(days());
+    await change(days(), '25');
+    expect(days().hasAttribute('aria-invalid')).toBe(false);
+    await click(button('管理工具授权'));
+    expect(days().value).toBe('25');
+    expect(container.querySelector('#pa24-extra-tools').open).toBe(true);
+    expect(win.document.activeElement).toBe(container.querySelector('#pa24-extra-tools summary'));
+    expect(requests.some(r => r.endpoint === 'action')).toBe(false);
+  });
+
+  it('隐藏参数卡后仍能通过高级管理定位字段，原卡片偏好与焦点均保留', async () => {
+    await click(button('管理卡片'));
+    await click(container.querySelector('[aria-label="隐藏 参数配置"]'));
+    await click(button('完成（Esc）'));
+    const savedPreference = win.localStorage.getItem('pa24.panelCards.hidden');
+    expect(JSON.parse(savedPreference).setup).toContain('config');
+    for (const [id, selector] of [['models', '[data-config-field=enabledWorkers]'], ['tools', '#pa24-extra-tools summary'], ['sources', '#pa24-sources']]) {
+      await click(setting(id));
+      expect(win.document.activeElement).toBe(container.querySelector(selector));
+      await back();
+      expect(win.document.activeElement).toBe(setting(id));
+      expect(setting(id).closest('details').open).toBe(true);
+    }
+    expect(win.localStorage.getItem('pa24.panelCards.hidden')).toBe(savedPreference);
+    expect(requests.some(r => r.endpoint === 'action')).toBe(false);
+  });
+});
+
 describe('配置草稿的工作区归属', () => {
   it('工作区切换清除旧参数/密钥草稿，提交携带新绑定身份', async () => {
     await change(field('maxWorkers'), '3'); await change(field('feishuAppSecret'), 'A-secret-draft');

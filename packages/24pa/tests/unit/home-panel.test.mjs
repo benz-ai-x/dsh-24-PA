@@ -94,6 +94,66 @@ const home = async () => click(container.querySelector('#pa24-tab-home'));
 const refresh = async () => click([...container.querySelectorAll('button')].find(node => node.textContent === '刷新'));
 const lastRequest = endpoint => requests.filter(request => request.endpoint === endpoint).at(-1);
 
+it('范围不全时限定正数，无依据的零与完整观察为空分开', async () => {
+  scenario = 'partial'; await refresh();
+  expect(metric('home-metric-overdue').textContent).toContain('部分');
+  expect(metric('home-metric-calendar').textContent).toContain('部分');
+  const next = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    if (JSON.parse(args[1].body).endpoint !== 'home') return next(...args);
+    const value = valueFor('home', {});
+    value.calendar = { ...value.calendar, count: 0, events: [], next: null, conflicts: [] };
+    value.todos = { ...value.todos, counts: { open: 0, today: 0, overdue: 0 }, tasks: [] };
+    return { ok: true, json: async () => ({ ok: true, value }) };
+  });
+  await refresh();
+  for (const key of ['calendar', 'overdue', 'today']) expect(metricValue('home-metric-' + key)).toBe('—');
+  expect(metric('home-calendar-board').textContent).toContain('核验来源');
+  expect(metric('home-todo-board').textContent).toContain('核验来源');
+  expect(requests.filter(request => request.endpoint === 'action')).toHaveLength(0);
+});
+
+it('无活动时不宣称异常，投递未知和阻塞计划在收起状态下仍有提示', async () => {
+  const status = () => metric('home-assistant-status').querySelector('summary');
+  expect(metric('home-assistant-status').open).toBe(false);
+  expect(status().textContent).toContain('有定时任务需要检查');
+  let idle = false;
+  const next = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    if (JSON.parse(args[1].body).endpoint !== 'home') return next(...args);
+    const value = valueFor('home', {});
+    value.runs = { ...value.runs, runs24: idle ? 0 : 1, failed24: 0, delivery_failed24: 0, delivery_unknown24: idle ? 0 : 1,
+      waiting_work: 0, active_work: 0, failed_work: 0, unresolved: idle ? 0 : 1, unresolved_events: 0, empty: idle };
+    value.plans = { total: 0, enabled: 0, paused: 0, blocked: 0, next: null };
+    value.review = { count: 0, counts: {}, items: [] };
+    return { ok: true, json: async () => ({ ok: true, value }) };
+  });
+  await refresh();
+  expect(status().textContent).toContain('投递需要核对');
+  idle = true; scenario = 'empty'; await refresh();
+  expect(status().textContent).toContain('暂无定时任务');
+  expect(status().textContent).not.toContain('需要核对');
+  expect(metric('home-discuss')).toBeTruthy();
+  expect(container.querySelector('.pa24-home-kpis .attention')).toBeNull();
+  expect(requests.filter(request => request.endpoint === 'action')).toHaveLength(0);
+});
+
+it('待审资料保留原待审筛选，日常讨论草稿可用 Esc 收起并返回触发点', async () => {
+  scenario = 'planning'; await refresh();
+  const board = metric('home-work-planning');
+  expect(board.querySelector('[role=note]').textContent).toContain('归档和初稿如何取舍');
+  expect(metricValue('home-metric-review')).toBe('5');
+  metric('home-discuss').focus();
+  await click(metric('home-discuss'));
+  expect(win.document.activeElement).toBe(board.querySelector('textarea'));
+  await act(async () => board.querySelector('textarea').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(win.document.activeElement).toBe(metric('home-discuss'));
+  expect(board.querySelector('textarea')).toBeNull();
+  await click(metric('home-metric-review'));
+  expect(lastRequest('materials').payload).toMatchObject({ status: 'pending', offset: 0 });
+  expect(requests.filter(request => request.endpoint === 'action')).toHaveLength(0);
+});
+
 it('默认首页使用真实摘要与双看板，保留五类导航且普通刷新没有业务动作', async () => {
   expect(container.querySelector('[data-testid=home-overview]')).toBeTruthy();
   expect(container.querySelectorAll('[role=tab]')).toHaveLength(5);
