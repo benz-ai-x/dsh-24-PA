@@ -206,10 +206,14 @@ function hasAssignment(title: string, qualified: TopicLabel) {
       // 要点 can straddle the subject and its predicate (王五要点名).
       // Match the noun on both sides. A verb prefix can be a job
       // title (检查员), or belong to an earlier, separate action.
-      const noun = before + duty[0];
-      const suffix = sentence.slice(noun.length);
-      if (/(?:会议|技术|工作|谈话|讨论|汇报|培训|项目)要点$|(?:合同|风险|技术|生产|项目)要素$|(?:申请|审批|备案|办理)要件$/u.test(noun)
-        && materialSuffix(suffix, suffix)) continue;
+      const prefix = before + duty[0];
+      const noun = /(?:会议|技术|工作|谈话|讨论|汇报|培训|项目)要点$|(?:合同|风险|技术|生产|项目)要素$|(?:申请|审批|备案|办理)要件$/u.exec(prefix);
+      if (!noun) return true;
+      const action = prefix.slice(ownerSubject(prefix)?.length ?? 0, noun.index)
+        .replace(/(?:客户|供应商|合作方)(?:来|到|去)公司提交的$/u, '');
+      if (action !== '记录' && clauseVerb(action) !== action) return true;
+      const suffix = sentence.slice(prefix.length);
+      if (materialSuffix(suffix, suffix)) continue;
       return true;
     }
     const after = sentence.slice(duty.index + duty[0].length);
