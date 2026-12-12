@@ -1,3 +1,4 @@
+import { executeCandidate, readNoteObject } from './ontology-notes.js';
 import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js';
 import { readLedgerObject, visibleSources } from './ontology-records.js';
 import { readMemoryObject } from './ontology-memory.js';
@@ -5354,6 +5355,9 @@ export class PaRuntime {
         }
         return view;
       }
+      if (['noteVersion', 'reviewDecision', 'candidateAction', 'actionAuthorization'].includes(ref.kind)) {
+        return readNoteObject(repos, owner, ref);
+      }
       if (ref.kind === 'memory') return readMemoryObject(this.memory!, ref);
       return readLedgerObject({ repos, db: this.dbRef, owner, registry: this.sourceRegistry, legacy: item => this.legacyEvidence(item) }, ref);
     });
@@ -5364,8 +5368,18 @@ export class PaRuntime {
       const binding = typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null;
       this.assertWorkspaceBinding(binding);
       if (input.type === 'ontology.read') return this.ontologyRead(input.ref);
-      const { workspaceId } = await this.ontologyWorkspace();
+      const { workspaceId, owner, repos } = await this.ontologyWorkspace();
       if (input.type === 'ontology.catalog') return ontologyCatalog(workspaceId);
+      if (input.type === 'ontology.act' && owner) {
+        return actOnObject({ workspaceId, role: 'local-panel',
+          run: (ref, params) => executeCandidate(repos, owner, ref, params,
+            change => this.changeMaterial({ ...change, workspaceBinding: binding }),
+            async (noteId, versionId) => {
+              if ((await this.handwriting.inspectTrust(noteId, versionId)).currentValidity !== 'matches')
+                throw new Error('原文版本已变更或无法核验。');
+            }),
+        }, input.action, input.ref, input.params);
+      }
       throw new Error('未知对象操作。');
     });
   }
