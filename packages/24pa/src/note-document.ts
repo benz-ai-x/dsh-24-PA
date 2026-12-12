@@ -70,23 +70,32 @@ export function canonicalDerivationSource(xml: string): string {
   return canonical(xml, undefined, true);
 }
 
-export function snapshotText(xml: string): string | null {
+type FrozenMeeting = Pick<import('./meeting-material.js').MeetingReference, 'sourceId' | 'eventId' | 'observedAt'>;
+
+export function meetingAttribution(meeting: FrozenMeeting) {
+  return `来源 ${meeting.sourceId}，日程编号 ${meeting.eventId}，核验时间 ${meeting.observedAt}。`;
+}
+
+export function snapshotText(xml: string, meeting?: FrozenMeeting): string | null {
   try {
     const doc = parseNoteDocument(xml);
     const status = registeredStatus(doc);
     // XML inter-block whitespace is a separate text node. Only suppress
     // the generated attribution, never an unrelated heading with this name.
     const blocks = doc.children.filter(node => node !== status && (typeof node !== 'string' || node.trim()));
-    const lines: string[] = [];
-    for (const node of blocks) {
-      const text = typeof node === 'string' ? node : documentText(node);
-      if (typeof node !== 'string' && node.name === 'p'
-        && /^来源 .+，日程编号 .+，核验时间 \d{4}-\d{2}-\d{2}T[\d:.]+Z。$/u.test(text)) {
-        if (lines.at(-1) === '会议日程关联') lines.pop();
-        continue;
+    if (meeting) {
+      const attribution = meetingAttribution(meeting).replace(/\s+/gu, ' ').trim();
+      // The template places the association after all user content. Remove
+      // at most one matching pair so a quoted example remains in the body.
+      for (let i = blocks.length - 1; i > 0; i--) {
+        const heading = blocks[i - 1]!, paragraph = blocks[i]!;
+        if (typeof heading !== 'string' && heading.name === 'h1' && documentText(heading) === '会议日程关联'
+          && typeof paragraph !== 'string' && paragraph.name === 'p' && documentText(paragraph) === attribution) {
+          blocks.splice(i - 1, 2);
+          break;
+        }
       }
-      lines.push(text);
     }
-    return lines.join('\n').trim() || null;
+    return blocks.map(node => typeof node === 'string' ? node : documentText(node)).join('\n').trim() || null;
   } catch { return null; }
 }

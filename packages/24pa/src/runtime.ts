@@ -94,7 +94,8 @@ import { readWorkspaceConfiguration, writeWorkspaceConfiguration, mergeWorkspace
 import { configurationImpactKinds } from './config-impact.js';
 import { SdkFeishuTransport, FakeFeishuTransport, inspectAccess, cliOptions, type FeishuTransport, type InboundEvent, type AccessDiagnostics } from './feishu.js';
 import { HandwritingPipeline } from './handwriting-pipeline.js';
-import { candidateParameters, materialFingerprint, materialSourceReference, qwenAccess, qwenReadObservation, type MaterialSource } from './material-draft.js';
+import { matchesMaterialRevision } from './note-trust.js';
+import { candidateParameters, materialFingerprint, qwenAccess, qwenReadObservation, type MaterialSource } from './material-draft.js';
 import { WecomChannels, WECOM_CALENDAR_ID, wecomRepeatRule, type WecomDiagnostics } from './wecom-channels.js';
 import { DigestService } from './digest-service.js';
 import { WorkPlanning } from './work-planning.js';
@@ -6274,58 +6275,66 @@ export class PaRuntime {
   async dispatchReviewReminders(): Promise<number> {
     return this.executions.run(async () => {
       if (!this.repos || !this.config || this.config.mode !== 'feishu' || !this.config.ownerOpenId) return 0;
-      const due = await this.repos.reviewReminders.claimDue(new Date(), 10);
+      const repos = this.repos;
+      const due = await repos.reviewReminders.claimDue(new Date(), 10);
       let sent = 0;
-      for (const reminder of due) {
-        const version = await this.repos.notes.getVersion(reminder.version_id);
-        if (!version || version.note_id !== reminder.note_id || version.status !== 'pending_review') {
-          await this.repos.reviewReminders.update(reminder.id, { status: 'canceled' });
+      for (const row of due) {
+        const version = await repos.notes.getVersion(row.version_id);
+        if (!version || version.note_id !== row.note_id || version.status !== 'pending_review') {
+          await repos.reviewReminders.update(row.id, { status: 'canceled' });
           continue;
-        }
-        if (this.dbRef.kind === 'sqlite') {
-          try {
-            const material = await this.checkMaterialAccess(reminder.note_id, true);
-            const latest = await this.repos.notes.latestVersion(reminder.note_id);
-            const snapshot = version.content?.materialSource;
-            if (latest?.id !== version.id || (snapshot && (!material || material.revision !== version.content.materialRevision
-                || materialFingerprint(snapshot) !== materialFingerprint(materialSourceReference(material.source))))
-              || (!snapshot && material && material.edited_by !== 'recognition')) {
-              await this.repos.reviewReminders.update(reminder.id, { status: 'canceled' });
-              continue;
-            }
-          } catch {
-            await this.repos.reviewReminders.update(reminder.id, { status: 'paused' });
-            continue;
-          }
         }
         const silentUntil = await this.silencePolicy.silentUntil();
-        if (silentUntil && silentUntil.getTime() > Date.now()) {
-          await this.repos.reviewReminders.update(reminder.id, { remind_at: silentUntil });
-          continue;
-        }
-        // F44（spec 2.11）：待审提醒文案＝handwriting-review-flow 的 params
-        // （工作区同名 skill 覆盖可调口径；缺省与既有默认逐字一致）。
-        const flowParams = await this.skillCatalog.params('handwriting-review-flow');
+        const silent = silentUntil && silentUntil.getTime() > Date.now();
+        const flowParams = silent ? {} : await this.skillCatalog.params('handwriting-review-flow');
         const template = typeof flowParams.pendingRemindTemplate === 'string' && flowParams.pendingRemindTemplate.includes('{noteId}')
           ? flowParams.pendingRemindTemplate
           : DEFAULT_PENDING_REMIND_TEMPLATE.pendingRemindTemplate;
-        await this.notifyOwner(
-          `noteremind:${reminder.id}:${reminder.sent_count + 1}`,
-          template
-            .replaceAll('{noteId}', reminder.note_id)
+        // Resolve any external delivery target before opening the ledger transaction.
+        const notification = silent ? null : await this.ownerNotification(
+          `noteremind:${row.id}:${row.sent_count + 1}`,
+          template.replaceAll('{noteId}', row.note_id)
             .replaceAll('{version}', String(version.version))
-            .replaceAll('{docPart}', version.doc_url ? `（${version.doc_url}）` : ''),
-        );
-        const sentCount = reminder.sent_count + 1;
-        const next = advanceReminder(reminder.kind === 'daily' ? 'daily' : 'once', sentCount, Date.now());
-        await this.repos.reviewReminders.update(reminder.id, {
-          status: next.status,
-          // remind_at stays NOT NULL: completed reminders keep their last due time.
-          ...(next.remindAt ? { remind_at: next.remindAt } : {}),
-          sent_count: sentCount,
-          last_sent_at: new Date(),
-        });
-        sent += 1;
+            .replaceAll('{docPart}', version.doc_url ? `（${version.doc_url}）` : ''));
+        const enqueue = async () => {
+          const reminder = await repos.reviewReminders.get(row.id);
+          if (!reminder || reminder.status !== 'pending' || reminder.sent_count !== row.sent_count
+            || reminder.note_id !== row.note_id || reminder.version_id !== row.version_id
+            || reminder.remind_at.getTime() > Date.now()) return false;
+          if (this.dbRef.kind === 'sqlite') {
+            const latest = await repos.notes.latestVersion(row.note_id);
+            const material = await repos.notes.material(row.note_id);
+            if (!latest || latest.id !== version.id || latest.status !== 'pending_review'
+              || latest.doc_url !== version.doc_url || !matchesMaterialRevision(latest, material)) {
+              await repos.reviewReminders.update(row.id, { status: 'canceled' });
+              return false;
+            }
+            try { await this.checkMaterialAccess(row.note_id, true); }
+            catch {
+              await repos.reviewReminders.update(row.id, { status: 'paused' });
+              return false;
+            }
+          }
+          if (silent && silentUntil) {
+            await repos.reviewReminders.update(row.id, { remind_at: silentUntil });
+            return false;
+          }
+          if (!notification) return false;
+          await repos.outbox.enqueue(notification);
+          const sentCount = row.sent_count + 1;
+          const next = advanceReminder(row.kind === 'daily' ? 'daily' : 'once', sentCount, Date.now());
+          await repos.reviewReminders.update(row.id, {
+            status: next.status,
+            ...(next.remindAt ? { remind_at: next.remindAt } : {}),
+            sent_count: sentCount,
+            last_sent_at: new Date(),
+          });
+          return true;
+        };
+        const queued = this.dbRef.kind === 'sqlite'
+          ? await this.handwriting.withCurrentMaterial(row.note_id, () => this.dbRef.withTransaction(enqueue))
+          : await enqueue();
+        if (queued) sent += 1;
       }
       return sent;
     });

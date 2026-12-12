@@ -209,7 +209,13 @@ it('纪要以文字原件独立发布和审核，核对原文档、审核文档�
   const historical = await f.rt.materialSnapshot({ kind: 'detail', noteId, versionId, workspaceBinding: f.rt.snapshot().workspaceBinding });
   expect(historical.meeting.event.source).toBe('B日历');
   expect(historical.frozenMeeting.event.source).toBe('A日历');
-  expect(snapshotText(version.doc_snapshot)).not.toContain('日程编号');
+  expect(snapshotText(version.doc_snapshot, source.meeting)).not.toContain('日程编号');
+  const line = '来源 A，日程编号 event，核验时间 ' + observedAt.toISOString() + '。';
+  const quoted = '<h1>会议日程关联</h1>\n<p>' + line + '</p>';
+  expect(snapshotText(quoted)).toContain(line);
+  expect(snapshotText('<p>' + line + '</p>', source.meeting)).toBe(line);
+  expect(snapshotText(quoted, { ...source.meeting, eventId: 'wrong' })).toContain(line);
+  expect(snapshotText(quoted + '\n' + version.doc_snapshot, source.meeting).split(line)).toHaveLength(2);
   expect(snapshotText('<h1>会议日程关联</h1>\n<p>用户写的内容</p>')).toBe('会议日程关联\n用户写的内容');
   expect(view.decisions[0].scope).toBe('bodyAndCandidates');
   expect((await pipeline.inspectTrust(noteId, versionId)).currentValidity).toBe('changed');
@@ -222,9 +228,17 @@ it('改绑日程后，即使旧版本仍然待审，也不再发送它的文档�
   await link(noteId, a);
   const { versionId } = await pipeline.publishDraft({ id: 'publish' }, noteId, 2);
   await repos.reviewReminders.insert({ id: 'stale', noteId, versionId, kind: 'once', remindAt: new Date(1) });
-  await link(noteId, b, 2);
-  registry[0].enabled = false;
-  expect(await f.rt.dispatchReviewReminders()).toBe(0);
+  // Hold the timer at the quiet-hours check until the owner changes the draft.
+  const ready = Promise.withResolvers(), resume = Promise.withResolvers();
+  f.rt.silencePolicy.silentUntil = async () => { ready.resolve(); await resume.promise; return null; };
+  const dispatched = f.rt.dispatchReviewReminders();
+  await ready.promise;
+  try {
+    await link(noteId, b, 2);
+    registry[0].enabled = false;
+  } finally { resume.resolve(); }
+  expect(await dispatched).toBe(0);
+  expect((await f.rt.db.query("select id from pa24.outbox where dedup_key like 'noteremind:stale:%'")).rows).toEqual([]);
   expect(await repos.reviewReminders.get('stale')).toMatchObject({ status: 'canceled', sent_count: 0 });
 });
 

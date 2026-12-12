@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { canonicalDocument } from './note-document.js';
+import { canonicalDocument, meetingAttribution } from './note-document.js';
 
 // F06/F07 handwriting pure helpers: note document templates, review
 // fingerprints, crop geometry, line diffs and the review card payload. The
@@ -278,7 +278,7 @@ export function noteDocumentXml(
     sections.push(`<h1>听记来源</h1>\n<p>${xml(source.title)}；类型 ${xml(source.type)}；引用 ${xml(source.reference ?? '见本地读取记录')}；来源摘要 ${xml(source.digest ?? '')}。本资料为文字听记，没有手写图像原稿。</p>`);
   } else sections.push(`<h1>原稿索引</h1>\n${pageInfos.map(p => `<p>第 ${p.pageNo} 页：${p.mediaType}，${p.byteSize} 字节，sha256 ${p.sha256.slice(0, 16)}…，${p.sourceType === 'file' ? '文件原图' : '平台图片（可能已压缩）'}（原件已保存，识别内容为派生副本）</p>`).join('\n')}`);
   const meeting = recognized.materialSource?.meeting;
-  if (meeting) sections.push(`<h1>会议日程关联</h1>\n<p>来源 ${xml(meeting.sourceId)}，日程编号 ${xml(meeting.eventId)}，核验时间 ${xml(meeting.observedAt)}。</p>`);
+  if (meeting) sections.push(`<h1>会议日程关联</h1>\n<p>${xml(meetingAttribution(meeting))}</p>`);
   sections.push(`<h1>发布说明</h1>\n<p>本候选版本尚未经人工审核；批准/退回请使用24私助发送的审核卡按钮，按钮仅对本版本内容指纹有效。模型自报的置信度不作为概率使用；无法辨认的内容保持未知。</p>`);
   return `<title>${xml(recognized.title ? `[24PA] ${recognized.title} ${noteId} v${version}` : `[24PA] 手写笔记 ${noteId} v${version}`)}</title>\n${sections.join('\n')}`;
 }

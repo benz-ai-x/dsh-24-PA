@@ -11,6 +11,7 @@ import type { NoteActionLink } from './repo/notes.js';
 import { candidateUnknowns, type NoteCandidate } from './handwriting.js';
 import { candidateParameters, materialFingerprint } from './material-draft.js';
 import { noteDerivedContent, reviewScope } from './note-derivation.js';
+import { matchesMaterialRevision } from './note-trust.js';
 import { snapshotText } from './note-document.js';
 
 type NoteKind = 'noteVersion' | 'reviewDecision' | 'candidateAction' | 'actionAuthorization';
@@ -46,8 +47,7 @@ async function readSnapshot(repos: Repos, owner: string, ref: ObjectRef) {
     id: candidateId(version, candidate, index), index, candidate, parameters: candidateParameters(candidate),
   }));
   const material = await repos.notes.material(noteId);
-  const current = latest?.id === version.id && (!material || (version.content?.materialRevision
-    ? material.revision === version.content.materialRevision : material.edited_by === 'recognition'));
+  const current = latest?.id === version.id && matchesMaterialRevision(version, material);
   const frozen: EvidenceRef = { source: noteRef, fact: 'frozenContent', observedAt: version.created_at.toISOString(), value: { fingerprint: version.fingerprint } };
   const review: EvidenceRef | null = decision ? {
     source: reference('reviewDecision', decision.id), fact: 'contentReview', observedAt: decision.decided_at.toISOString(),
@@ -133,7 +133,7 @@ async function describeNote(repos: Repos, ownerOpenId: string, ref: ObjectRef, s
   if (content.derivedStatus !== 'ready') view.missing.push('缺少正文与候选同源的证明，不能沿用派生内容。');
 
   if (ref.kind === 'noteVersion') {
-    const transcript = snapshot.derived ? content.transcript : snapshotText(version.doc_snapshot);
+    const transcript = snapshot.derived ? content.transcript : snapshotText(version.doc_snapshot, version.content?.materialSource?.meeting);
     if (!present(transcript)) view.missing.push('冻结正文无法读取。');
     Object.assign(view.facts, { status: version.status, transcript, summary: snapshot.derived ? content.summary || null : null, fingerprint: version.fingerprint,
       lastVerification: version.verified_at ? { result: version.verify_result, at: version.verified_at.toISOString() } : null });

@@ -112,7 +112,7 @@ export class HandwritingPipeline {
       versions: versions.map(v => ({ id: v.id, version: v.version, status: v.status, fingerprint: v.fingerprint, docUrl: v.doc_url, createdAt: v.created_at, verifiedAt: v.verified_at, verifyResult: v.verify_result })),
       selected: selected ? {
         id: selected.id, note_id: selected.note_id, version: selected.version, status: selected.status,
-        doc_url: selected.doc_url, fingerprint: selected.fingerprint, normalized_text: noteDerivedContent(selected).transcript ? undefined : snapshotText(selected.doc_snapshot),
+        doc_url: selected.doc_url, fingerprint: selected.fingerprint, normalized_text: noteDerivedContent(selected).transcript ? undefined : snapshotText(selected.doc_snapshot, selected.content?.materialSource?.meeting),
         created_at: selected.created_at, verified_at: selected.verified_at, verify_result: selected.verify_result,
         content: publicNoteContent(selected),
       } : null,
@@ -126,7 +126,7 @@ export class HandwritingPipeline {
   }
 
   private versionDraft(note: NoteRow, version: NoteVersionRow, pages: NotePageRow[]): MaterialDraft {
-    const derived = noteDerivedContent(version), content = derived.derivedStatus === 'ready' ? derived : { transcript: snapshotText(version.doc_snapshot) ?? '', candidates: [] };
+    const derived = noteDerivedContent(version), content = derived.derivedStatus === 'ready' ? derived : { transcript: snapshotText(version.doc_snapshot, version.content?.materialSource?.meeting) ?? '', candidates: [] };
     const candidateIds = (content.candidates ?? []).map((c: any, index: number) => ({ ...c, id: c.id ?? `legacy-${version.version}-${index}` }));
     const seed = { ...content, title: content.title ?? note.title, candidates: candidateIds, pageOrder: content.pageOrder ?? pages.filter(p => p.status === 'saved').map(p => p.page_no) } as MaterialDraft;
     return parseMaterialDraft(seed, seed, pages.filter(p => p.status === 'saved').map(p => p.page_no), note.title);

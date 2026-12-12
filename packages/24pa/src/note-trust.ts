@@ -1,6 +1,6 @@
 import { runLarkCli } from './lark.js';
 import { fingerprintOf, normalizeDocument } from './handwriting.js';
-import type { NoteRepo, NoteVersionRow } from './repo.js';
+import type { NoteRepo, NoteVersionRow, NoteMaterialRow } from './repo.js';
 import { materialFingerprint, materialSourceReference, type MaterialSource } from './material-draft.js';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -65,6 +65,14 @@ export interface NoteTrustResult {
   reason: string | null;
 }
 
+export function matchesMaterialRevision(version: NoteVersionRow, material: NoteMaterialRow | null) {
+  const { materialRevision: revision, materialSource: source } = version.content ?? {};
+  if (!material) return !source && revision == null;
+  if (revision != null ? revision !== material.revision : material.edited_by !== 'recognition') return false;
+  if (!source) return material.source.kind === 'handwriting' && !material.source.meeting;
+  return materialFingerprint(materialSourceReference(material.source)) === materialFingerprint(source);
+}
+
 /** Current version + exact content + approval are one business decision.
  * Content approval does not authorize executing any candidate action. */
 export class TrustedNotes {
@@ -87,13 +95,10 @@ export class TrustedNotes {
       const source = material?.source;
       const textSource = source?.kind === 'qwennote' || source?.kind === 'meeting-minutes';
       if (!pages.length && !textSource) throw new Error('原稿依据缺失，不能核验完整版本。');
-      if (textSource || source?.meeting || version.content?.materialSource?.meeting) {
-        if (!source || materialFingerprint(materialSourceReference(source)) !== materialFingerprint(version.content?.materialSource ?? null))
-          return changed('资料来源或会议关联已变化，请重新发布并审核。');
-        if (textSource && (!source.originalText || sha256Hex(source.originalText) !== source.digest))
-          return changed('保存的文字原件摘要已变化。');
-      }
-      if (material && ((version.content?.materialRevision && material.revision !== version.content.materialRevision) || (!version.content?.materialRevision && material.edited_by !== 'recognition'))) return changed('草稿在发布后已修改；旧审核不覆盖新草稿，请单独发布并审核。');
+      if (!matchesMaterialRevision(version, material))
+        return changed('草稿、资料来源或会议关联已变化，请重新发布并审核。');
+      if (textSource && (!source.originalText || sha256Hex(source.originalText) !== source.digest))
+        return changed('保存的文字原件摘要已变化。');
       const originals = Array.isArray(version.content?.originals) ? version.content.originals : pages.map(page => ({ pageNo: page.page_no, sha256: page.sha256 }));
       if (originals.some((original: { pageNo: number; sha256: string }) => !pages.some(page => page.page_no === original.pageNo && page.sha256 === original.sha256))) return changed('保存的原稿依据已变化。');
       const crops = Array.isArray(version.content?.crops) ? version.content.crops : [];
