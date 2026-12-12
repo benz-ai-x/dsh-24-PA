@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { PaDb } from './db.js';
 import type { Repos } from './repo/index.js';
 import type { RoutingDecisionRow } from './repo/routing-decision.js';
@@ -26,8 +27,11 @@ export class WorkHandback {
     const { triggerEvents, workerRuns } = this.deps.repos, held: HeldSupplement[] = [];
     for (const input of await workerRuns.inputs(runId)) {
       if (input.scope.input !== 'followup' || !['received', 'adopted'].includes(input.status)) continue;
-      const trigger = await triggerEvents.byOrigin('feishu', input.scope.ownerInput?.messages[0]?.id ?? '');
-      if (trigger) held.push({ input, trigger });
+      const owner = input.scope.ownerInput;
+      if (!owner || (owner.kind !== 'feishu' && owner.kind !== 'weixin')) continue;
+      const trigger = await triggerEvents.byOrigin(owner.kind, owner.messages[0]?.id ?? '');
+      if (!trigger || (owner.kind === 'weixin' && (!owner.remoteIdentity || !isDeepStrictEqual(owner.remoteIdentity, trigger.reply_target)))) continue;
+      held.push({ input, trigger });
     }
     return held;
   }

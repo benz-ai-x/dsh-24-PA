@@ -29,7 +29,9 @@ export const weixinNativeId = (value: unknown): string | null => typeof value ==
 export function parseWeixinWire(text: string): WireObject {
   const data: unknown = JSON.parse(text, (key: string, value: unknown, context?: { source: string }) => {
     if (!['message_id', 'msg_id', 'svr_id'].includes(key) || typeof value !== 'number') return value;
-    if (!context?.source || !/^\d+$/.test(context.source)) throw new Error('微信消息标识无法无损读取。');
+    // Preserve the wire lexeme even for an invalid quote. Reject it on that
+    // message, without holding back the rest of the batch or rounding a uint64.
+    if (!context?.source) throw new Error('微信消息标识无法无损读取。');
     return context.source;
   });
   if (!object(data)) throw new Error('微信响应格式无法确认。');
@@ -111,6 +113,23 @@ export const sameWeixinIdentity = (a: WeixinIdentity, b: WeixinIdentity): boolea
 export interface WeixinEnvelope extends WeixinIdentity {
   nativeId: string | null; text: string; replyTo: string | null; rejection: string | null;
 }
+export const INVALID_WEIXIN_QUOTE = '微信引用缺少可靠编号或编号冲突，请单独发送交办编号和本次要求。';
+
+/** A quote is only a pointer. Never use embedded text, titles or this item's own msg_id. */
+function quotedMessage(items: WireObject[], ownId: string): string | null | false {
+  let parent: string | null = null;
+  for (const item of items) {
+    if (!Object.hasOwn(item, 'ref_msg')) continue;
+    const ref = item.ref_msg;
+    if (!object(ref) || (ref.message_item !== undefined && !object(ref.message_item))) return false;
+    const legacy = ref.message_item?.msg_id;
+    const id = weixinNativeId(ref.svr_id === undefined ? legacy : ref.svr_id);
+    if (!id || id === ownId || (legacy !== undefined && legacy !== id) || (parent && parent !== id)) return false;
+    parent = id;
+  }
+  return parent;
+}
+
 /** Allowlist before persistence. Tokens stay in the separate credential vault. */
 export function weixinEnvelope(value: unknown, identity: WeixinIdentity): { envelope: WeixinEnvelope; context?: string } {
   const raw = object(value) ? value : {};
@@ -124,8 +143,11 @@ export function weixinEnvelope(value: unknown, identity: WeixinIdentity): { enve
   const texts = items.filter(object).filter(item => item.type === 1 && object(item.text_item) && typeof item.text_item.text === 'string');
   const text = texts.map(item => (item.text_item as { text: string }).text).join('\n');
   if (items.length !== texts.length || !text.trim() || text.length > 32_000) envelope.rejection = '首版仅支持私聊文字，请发送文字或明确事项编号';
-  else envelope.text = text;
-  // Native quote shapes are not sufficiently verified. Explicit WorkItem IDs remain supported.
+  else {
+    const replyTo = quotedMessage(texts, envelope.nativeId);
+    if (replyTo === false) envelope.rejection = INVALID_WEIXIN_QUOTE;
+    else { envelope.text = text; envelope.replyTo = replyTo; }
+  }
   return { envelope, ...(typeof raw.context_token === 'string' && raw.context_token ? { context: raw.context_token } : {}) };
 }
 

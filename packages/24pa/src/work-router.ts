@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { PaDb, PaQueryer } from './db.js';
+import { isPilotPolicy, weixinGrantAllowed } from './ontology-worker.js';
 import type { Repos } from './repo/index.js';
 import { decisionItemId, type OwnerIntentRef, type RoutingEvalRow, type RoutingEvaluation, type RoutingItem, type RoutingItemRow } from './repo/routing-eval.js';
 import type { RoutingDecisionRow } from './repo/routing-decision.js';
@@ -9,6 +11,7 @@ import type { TriggerEventRow, TriggerRegistration } from './repo/trigger-event.
 import type { WorkItemRow } from './repo/work.js';
 import type { ResolvedTaskSkill } from './skills.js';
 import type { WeixinIdentity } from './weixin-protocol.js';
+import { weixinWorkIds } from './weixin-reference.js';
 import { readOnlyWorkActions, taskPlanFingerprint } from './task-plan-access.js';
 import { skillHash } from './skill-package.js';
 
@@ -175,10 +178,17 @@ export class WorkRouter {
       const { routingEvals, routingDecisions, routingItems } = this.deps.repos;
       const evaluation = await routingEvals.get(evalId, tx);
       if (!evaluation || evaluation.status !== 'active') return null;
+      const trigger = await this.deps.repos.triggerEvents.get(evaluation.trigger_id, tx);
+      if (trigger && await this.deps.repos.triggerEvents.hasDirectWeixinWork(trigger, tx))
+        return { outcome: 'decided', eval: (await routingEvals.close(evalId, 'answered', tx))! };
       const items = await routingItems.forTrigger(evaluation.trigger_id, tx);
       let undecided = 0;
       for (const item of items) if (!(await routingDecisions.acceptedFor(evaluation.trigger_id, item.decision_item_id, tx))) undecided += 1;
       if (items.length && !undecided) return { outcome: 'decided', eval: (await routingEvals.close(evalId, 'decided', tx))! };
+
+      // The WeChat host already took this input. Recover its own durable
+      // turn or receipt, even if no item had been accepted before expiry.
+      if (trigger?.source === 'weixin') return { outcome: 'decided', eval: (await routingEvals.close(evalId, 'interrupted', tx))! };
 
       // Expired evaluations directly before this one, counted back to the nearest one that ended otherwise.
       const earlier = (await routingEvals.forTrigger(evaluation.trigger_id, tx)).filter(row => row.seq < evaluation.seq);
@@ -227,6 +237,9 @@ export class WorkRouter {
     if (!item) throw new Error('分派项不在该事件的首次评估清单里。');
     const verdict = await this.deps.verify(trigger);
     if (!verdict.admitted) throw new Error(`发起入口当前不接纳这项工作：${verdict.reason ?? '未说明原因'}`);
+    const execution = this.executionOf(input, item.role);
+    if (trigger.source === 'weixin' && (this.deps.db.kind !== 'sqlite' || !isPilotPolicy(verdict.policyVersion)
+      || !weixinGrantAllowed(item.role, input.access, execution, input.capabilities))) throw new Error('微信入口只接受已核验的逐项业务授权。');
     if (verdict.policyVersion !== evaluation.policy_version) throw new Error('分派策略已变化，请重新评估后再接纳。');
 
     const { workItems, workMandates, triggerDispositions, workInputs, skillRuns } = this.deps.repos;
@@ -251,7 +264,7 @@ export class WorkRouter {
       id: mandateId, workItemId, decisionId, policyVersion: evaluation.policy_version, strength: 'explicit',
       source: { kind: trigger.source, identityKey: trigger.source_identity, ...generation, sessionId: trigger.session_id },
       ownerEvidence: { triggerIds: [trigger.id], ownerIntentRef: item.owner_intent_ref, instructionDigest: skillHash(trigger.text ?? ''), confirmedAt: now },
-      execution: this.executionOf(input, item.role),
+      execution,
       capabilities: input.capabilities, ...(input.access ? { access: input.access } : {}),
       delivery: { target: trigger.reply_target, identityKey: trigger.source_identity, ...generation },
       createdAt: now,
@@ -288,7 +301,19 @@ export class WorkRouter {
       if (!Number.isInteger(start) || !Number.isInteger(end) || (trigger.text ?? '').slice(start, end) !== quote) {
         throw new Error(`撤回授权须逐字引用主人这条消息里的原话：「${quote}」不在其中。`);
       }
+      if (trigger.source === 'weixin') {
+        const ids = weixinWorkIds(trigger.text ?? '');
+        const command = quote.replace(input.workItemId, '#').replace(/\s+/gu, '');
+        if (ids.length !== 1 || ids[0] !== input.workItemId || quote !== trigger.text
+          || !/^(?:请)?撤回(?:授权#|#(?:的)?授权)[。！!]?$/u.test(command)
+          || !(await this.deps.verify(trigger)).admitted || (await this.deps.repos.inbox.get(trigger.origin_event_id))?.payload?.replyTo !== null)
+          return { outcome: 'refused', reason: '请单独发送“撤回 交办编号 的授权”，写明本次绑定下的一个完整编号。' };
+      }
       const work = await workItems.get(input.workItemId, tx);
+      // Never disclose another channel's or generation's title in a refusal.
+      if ((work?.origin === 'weixin' || trigger.source === 'weixin') && (!work || work.origin !== trigger.source
+        || work.parent_session_id !== trigger.session_id || work.delivery !== 'weixin' || !isDeepStrictEqual(work.delivery_target, trigger.reply_target)))
+        return { outcome: 'refused', reason: '当前入口无法核对该交办的授权，请检查原入口及编号。' };
       if (!work) return { outcome: 'refused', reason: `没有这项交办：${input.workItemId}。` };
       if (!work.decision_id || !work.mandate_id) {
         return { outcome: 'refused', reason: `「${work.title}」不是经分派接纳的交办，没有可撤回的授权快照；要停下它请用 pa24_jobs 停止。` };
@@ -298,8 +323,10 @@ export class WorkRouter {
         return { outcome: 'refused', reason: `数据异常：「${work.title}」经分派接纳，却找不到授权快照；它的业务动作本就一律拒绝，没有可撤回的授权。请向主人说明。` };
       }
       const source = mandate.snapshot.source;
-      if (source.identityKey !== trigger.source_identity || source.generation !== (trigger.binding_generation ?? undefined)) {
-        return { outcome: 'refused', reason: `「${work.title}」的授权来自另一个身份或绑定，这条消息不能撤回它。` };
+      if (source.kind !== trigger.source || source.identityKey !== trigger.source_identity || source.generation !== (trigger.binding_generation ?? undefined)
+        || (trigger.source === 'weixin' && (source.sessionId !== trigger.session_id || mandate.snapshot.delivery.generation !== trigger.binding_generation
+          || !isDeepStrictEqual(mandate.snapshot.delivery.target, trigger.reply_target)))) {
+        return { outcome: 'refused', reason: '该交办的授权来自另一个身份或绑定，这条消息不能撤回它。' };
       }
       const repeated = (decision: RoutingDecisionRow): Revocation => ({ outcome: 'repeated', decision, workItemId: work.id, mandateId: work.mandate_id! });
       const decisionItemIdOf = decisionItemId(trigger.id, input.words);
@@ -354,6 +381,8 @@ export class WorkRouter {
 
   /** The owner's words this work rests on, readable from the work item itself. */
   private ownerInputOf(trigger: TriggerEventRow): NonNullable<WorkItemRow['owner_input']> {
-    return { kind: trigger.source, sourceId: trigger.origin_event_id, messages: trigger.text ? [{ id: trigger.origin_event_id, text: trigger.text }] : [] };
+    return { kind: trigger.source, sourceId: trigger.origin_event_id,
+      ...(trigger.source === 'weixin' && { remoteIdentity: trigger.reply_target as WeixinIdentity }),
+      messages: trigger.text ? [{ id: trigger.origin_event_id, text: trigger.text }] : [] };
   }
 }

@@ -7,7 +7,7 @@ import { todoQueryFilters } from '../source-todo.js';
 import { taskPlanFingerprint } from '../task-plan-access.js';
 import { buildSpokenVariant } from '../spoken-result.js';
 import { splitWeixinText } from '../weixin-protocol.js';
-import { FALLBACK_HORIZON_MS, FALLBACK_MINIMUM_MS, fallbackGroup, fallbackKey, fallbackText, standingRows, undelivered, type PlanDeliveryRow } from '../plan-fallback.js';
+import { FALLBACK_HORIZON_MS, FALLBACK_MINIMUM_MS, fallbackGroup, fallbackKey, fallbackText, standingRows, undelivered, type FallbackCause, type PlanDeliveryRow } from '../plan-fallback.js';
 
 export type PlanDeliveryStatus = 'not_requested' | 'suppressed' | 'pending' | 'sent' | 'partial' | 'limited' | 'failed' | 'unknown' | 'expired';
 export interface PlanNotice {
@@ -282,10 +282,11 @@ export class PlanResultRepo {
     const firstIndex = Math.min(...chosen.map(row => row.outbox.segment_index ?? 0));
     for (const row of chosen) {
       const id = Number(row.outbox_id), index = row.outbox.segment_index ?? 0, revision = row.outbox.revision ?? 0;
+      const cause: FallbackCause = actor === 'owner' ? 'owner' : row.outbox.status === 'limited' ? 'limited' : 'failed';
       let standInId: number | null = null;
       if (target) {
         standInId = Number((await enqueueOutbox(tx, { dedupKey: fallbackKey(noticeId, index), channel: 'feishu', target, kind: 'text',
-          content: { text: fallbackText(row.outbox, firstIndex) }, association: row.outbox.association ?? undefined,
+          content: { text: fallbackText(row.outbox, firstIndex, cause) }, association: row.outbox.association ?? undefined,
           segmentGroup: fallbackGroup(noticeId), segmentIndex: index })).row.id);
         await tx.query(`insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, expires_at, override_quiet, fallback_for_outbox_id, fallback_first_index)
           values ($1,$2,$3,'text',$4,$5,$6,$7) on conflict (outbox_id) do nothing`, [standInId, noticeId, notice.run_id, row.expires_at, row.override_quiet, id, firstIndex]);
@@ -296,6 +297,7 @@ export class PlanResultRepo {
         [request && Number(only?.id) === id ? request.id : `${target ? 'fallback' : 'fallback-blocked'}:${id}:${revision}`,
           request && Number(only?.id) === id ? request.hash : deliveryFingerprint(row.outbox), id, JSON.stringify({ actor, op: target ? 'fallback' : 'fallback_blocked',
           outboxId: id, fallbackOutboxId: standInId, fallbackTarget: target, before: row.outbox,
+          ...(target && index === firstIndex ? { cause } : {}),
           ...(request && Number(only?.id) === id ? { requestId: request.id } : {}),
           // A segment after the one the step is about was never tried over WeChat: once an earlier segment was
           // held it could not go out, whether or not a Feishu owner was there to stand in for it.
@@ -304,6 +306,18 @@ export class PlanResultRepo {
             : actor === 'owner' ? '本人选择改由飞书送达。' : '微信未能送达，改由飞书送达。' })]);
     }
     return notice.run_id;
+  }
+
+  /** Redirects recorded before the explanation was added keep the
+   * original shorter wording. The outgoing text never chooses its own format. */
+  async fallbackCause(originalId: number, replacementId: number): Promise<FallbackCause | undefined> {
+    const { rows } = await this.db.query<{ record: { cause?: string; fallbackOutboxId: number } }>(
+      `select record from pa24.task_plan_delivery_change where outbox_id = $1 and record->>'op' = 'fallback'`, [originalId]);
+    const record = rows[0]?.record;
+    if (rows.length !== 1 || !record || Number(record.fallbackOutboxId) !== replacementId) throw new Error('回退记录与原微信投递不一致。');
+    if (record.cause !== undefined && record.cause !== 'owner' && record.cause !== 'failed' && record.cause !== 'limited')
+      throw new Error('原投递未送达的原因无法核对。');
+    return record.cause;
   }
 
   async delivery(outboxId: number) {
@@ -361,7 +375,10 @@ export class PlanResultRepo {
     const deliveries = (await tx.query<PlanDelivery>('select * from pa24.task_plan_delivery where run_id = $1 order by outbox_id', [runId])).rows;
     const outbox = (await tx.query<OutboxRow>('select o.* from pa24.outbox o join pa24.task_plan_delivery d on d.outbox_id = o.id where d.run_id = $1 order by o.id', [runId])).rows;
     const changes = (await tx.query<{ outbox_id: number; record: Record<string, unknown>; created_at: Date }>(
-      'select c.* from pa24.task_plan_delivery_change c join pa24.task_plan_delivery d on d.outbox_id = c.outbox_id where d.run_id = $1 order by c.created_at, c.request_id', [runId])).rows;
+      // A manual fallback can immediately follow an unknown-delivery
+      // review in the same SQLite millisecond. UUID order is not chronology.
+      `select c.* from pa24.task_plan_delivery_change c join pa24.task_plan_delivery d on d.outbox_id = c.outbox_id
+        where d.run_id = $1 order by c.created_at, ${this.db.kind === 'sqlite' ? 'c.rowid' : 'c.request_id'}`, [runId])).rows;
     return notices.map(notice => {
       const rows = deliveries.filter(row => row.notice_id === notice.id).map(row => {
         const saved = outbox.find(item => Number(item.id) === Number(row.outbox_id));

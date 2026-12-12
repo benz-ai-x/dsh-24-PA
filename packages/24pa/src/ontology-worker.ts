@@ -2,14 +2,19 @@ import { isDeepStrictEqual } from 'node:util';
 import { localDay } from './calendar-time.js';
 import type { PaConfig } from './config.js';
 import { feishuBindingConflict } from './feishu-setup.js';
+import { ROLE_TOOLS } from './local-tool-access.js';
+import { workActions } from './ontology-business.js';
 import { assertPlanningAccess, firstAccepted, readPlanningObject } from './ontology-planning.js';
 import type { ObjectRef, ObjectView } from './ontology-types.js';
 import type { Repos } from './repo/index.js';
 import { decisionItemId } from './repo/routing-eval.js';
 import { triggerEventId, triggerIdentity, triggerRouteKey, type TriggerEventRow } from './repo/trigger-event.js';
 import type { WorkItemRow } from './repo/work.js';
+import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
 import type { CapabilityGrant, GrantTarget, WorkMandate } from './repo/work-mandate.js';
 import { skillHash } from './skill-package.js';
+import { readOnlyWorkActions } from './task-plan-access.js';
+import type { WeixinIdentity } from './weixin-protocol.js';
 import { writeBasisInItem } from './work-authorization.js';
 
 const pilotPrefix = 'workspace-v1:';
@@ -65,6 +70,7 @@ export interface EvidenceContext {
   workspaceId: string;
   appId: string;
   entryId: string;
+  weixinSessionId?: string;
   read(ref: ObjectRef): Promise<ObjectView>;
 }
 
@@ -75,9 +81,42 @@ export function knownTenant(tenant: unknown): tenant is string {
 }
 const entryChanged = () => new Error('这项交办的原话、来源、身份或授权已变化，无法核对原入口。');
 
+/** A WeChat role only gets the existing calendar/todo actions or memo lookup. In particular,
+ * being registered on a role does not make minutes, record summaries or a Skill available. */
+export function weixinCapability(role: string, grant: CapabilityGrant): boolean {
+  if (grant.kind !== 'pa24') return false;
+  if (role === 'memo') return grant.name === 'memo_find' && grant.effect === 'read';
+  if (!Object.hasOwn(workActions, grant.name) || workActions[grant.name as keyof typeof workActions].role !== role) return false;
+  return readOnlyWorkActions.has(grant.name) ? grant.effect === 'read' : grant.effect === 'write' && grant.exactAction === true;
+}
+
+/** Check the same upper bound both when the item is accepted and when its frozen grant is read. */
+export function weixinGrantAllowed(role: string, access: WorkMandate['access'], execution: WorkMandate['execution'], capabilities: CapabilityGrant[]) {
+  return access === 'item' && ['tasks', 'calendar', 'memo'].includes(role) && execution.kind === 'role' && execution.role === role
+    && execution.skill === null && Array.isArray(execution.tools) && execution.tools.every(name => ROLE_TOOLS.worker!.includes(name))
+    && capabilities.length > 0 && capabilities.every(grant => weixinCapability(role, grant))
+    && capabilities.filter(grant => grant.effect === 'write').length <= 1;
+}
+
+/** The cleaned inbox record is the evidence of identity and owner text. The mutable inbox
+ * target can also be a Worker holding this message as a supplement. */
+export async function checkWeixinEntry(repos: Repos, workspaceId: string, sessionId: string, trigger: TriggerEventRow): Promise<WeixinIdentity> {
+  const binding = await repos.weixin.active(workspaceId);
+  if (!sessionId || !binding?.enabled || !binding.session_ready || binding.session_id !== sessionId) throw entryChanged();
+  const identity = weixinIdentity(binding);
+  const origin = await repos.inbox.get(trigger.origin_event_id);
+  if (!origin || ['rejected', 'duplicate'].includes(origin.status)
+    || !matchesWeixinInput(workspaceId, identity, trigger, origin) || await repos.weixin.inputClosed(origin.event_id)) throw entryChanged();
+  return identity;
+}
+
 /** The inbound adapter stores the event as received, but routes its trimmed text. Reconstruct the
  * identity from that record and today's binding, including the pre-tenant placeholder used by Feishu. */
-export async function checkEntry({ config, repos, workspaceId, appId, entryId, requireTenant }: EntryContext, trigger: TriggerEventRow) {
+export async function checkEntry({ config, repos, workspaceId, appId, entryId, weixinSessionId, requireTenant }: EntryContext, trigger: TriggerEventRow) {
+  if (trigger.source === 'weixin') {
+    if (!weixinSessionId || weixinSessionId === entryId || config.storage !== 'sqlite') throw entryChanged();
+    return checkWeixinEntry(repos, workspaceId, weixinSessionId, trigger);
+  }
   const origin = await repos.inbox.get(trigger.origin_event_id), owner = config.ownerOpenId;
   const event = origin?.payload;
   if (!workspaceId || trigger.workspace_id !== workspaceId || config.mode !== 'feishu' || !appId || !owner || !entryId
@@ -117,13 +156,14 @@ async function checkExecutor({ config, repos, entryId }: EntryContext, item: Wor
 /** Validate origin and authority for either a live action or a quoted result. The caller checks
  * run liveness and the specific grant separately. Never treat a missing decision as legacy here. */
 export async function assertRoutedEntry(context: EntryContext, item: WorkItemRow, scope: 'continue' | 'identify' = 'continue') {
-  const { repos, entryId } = context;
+  const { repos } = context;
   const decision = item.decision_id && await repos.routingDecisions.get(item.decision_id);
   if (!decision || decision.kind !== 'accept' || decision.work_item_id !== item.id || !decision.eval_id
     || !decision.decision_item_id || !decision.mandate_id || item.mandate_id !== decision.mandate_id) throw entryChanged();
   const trigger = await repos.triggerEvents.get(decision.trigger_id);
   if (!trigger?.text) throw entryChanged();
-  await checkEntry({ ...context, requireTenant: context.requireTenant || isPilotPolicy(decision.policy_version) }, trigger);
+  const identity = await checkEntry({ ...context, requireTenant: context.requireTenant || isPilotPolicy(decision.policy_version) }, trigger);
+  const entryId = trigger.session_id;
 
   const evaluation = await repos.routingEvals.get(decision.eval_id);
   if (evaluation?.trigger_id !== trigger.id || evaluation.lead_session_id !== entryId
@@ -141,10 +181,15 @@ export async function assertRoutedEntry(context: EntryContext, item: WorkItemRow
     || !isDeepStrictEqual(mandate.ownerEvidence.ownerIntentRef, words) || !writeBasisInItem(trigger.text, words, mandate.ownerEvidence.ownerIntentRef)
     || mandate.ownerEvidence.instructionDigest !== skillHash(trigger.text)
     || mandate.source.kind !== trigger.source || mandate.source.identityKey !== trigger.source_identity || mandate.source.sessionId !== entryId
-    || mandate.delivery.identityKey !== trigger.source_identity || mandate.delivery.target !== trigger.reply_target
-    || item.origin !== trigger.source || item.parent_session_id !== entryId || item.delivery !== trigger.reply_target || item.delivery_target != null
+    || mandate.source.generation !== identity?.generation || mandate.delivery.generation !== identity?.generation
+    || mandate.delivery.identityKey !== trigger.source_identity || !isDeepStrictEqual(mandate.delivery.target, trigger.reply_target)
+    || item.origin !== trigger.source || item.parent_session_id !== entryId || item.delivery !== (identity ? 'weixin' : trigger.reply_target)
+    || !isDeepStrictEqual(item.delivery_target ?? null, identity ?? null)
     || !isDeepStrictEqual(item.owner_input, { kind: trigger.source, sourceId: trigger.origin_event_id,
+      ...(identity && { remoteIdentity: identity }),
       messages: [{ id: trigger.origin_event_id, text: trigger.text }] })) throw entryChanged();
+  if (identity && (!isPilotPolicy(decision.policy_version)
+    || !weixinGrantAllowed(item.role, mandate.access, mandate.execution, mandate.capabilities))) throw entryChanged();
   // Only a genuine compatibility delegation omitted the item scope. Its acceptance recorded
   // a member with no line. A damaged per-item snapshot must not default to the full role.
   if (mandate.access !== 'item') {
@@ -164,7 +209,8 @@ export async function assertRoutedEntry(context: EntryContext, item: WorkItemRow
   if (!current || (scope === 'continue' && (current.mandate_state !== 'active' || item.mandate_state !== 'active'))
     || current.mandate_id !== mandate.id
     || current.decision_id !== decision.id || current.role !== item.role || current.parent_session_id !== entryId
-    || current.delivery !== item.delivery || current.delivery_target != null || current.origin !== item.origin || current.execution_mode !== item.execution_mode
+    || current.delivery !== item.delivery || !isDeepStrictEqual(current.delivery_target, item.delivery_target)
+    || current.origin !== item.origin || current.execution_mode !== item.execution_mode
     || current.skill !== item.skill || current.active_skill_run_id !== item.active_skill_run_id || current.child_session_id !== item.child_session_id
     || !isDeepStrictEqual(current.owner_input, item.owner_input)) throw entryChanged();
   return { mandate, decision, trigger };

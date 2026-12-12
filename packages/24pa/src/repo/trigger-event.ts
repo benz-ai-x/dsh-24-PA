@@ -68,6 +68,22 @@ export class TriggerEventRepo {
   async byOrigin(source: TriggerSource['kind'], originEventId: string, tx: PaQueryer = this.db): Promise<TriggerEventRow | null> {
     return (await tx.query<TriggerEventRow>('select * from pa24.trigger_event where source = $1 and origin_event_id = $2', [source, originEventId])).rows[0] ?? null;
   }
+  /** Look up an admitted message through its own channel. A host request supplies no authority to choose one. */
+  async forInbox(eventId: string): Promise<TriggerEventRow | null> {
+    const { rows } = await this.db.query<TriggerEventRow>(`select t.* from pa24.trigger_event t
+      join pa24.inbox i on i.event_id = t.origin_event_id and i.source = t.source
+      where i.event_id = $1`, [eventId]);
+    return rows.length === 1 ? rows[0]! : null;
+  }
+  /** The existing plan conversation delegates directly. It has no routing receipt, but a
+   * WorkItem already names this message, so an evaluation timeout must not delegate again. */
+  async hasDirectWeixinWork(trigger: TriggerEventRow, tx: PaQueryer = this.db): Promise<boolean> {
+    if (trigger.source !== 'weixin' || this.db.kind !== 'sqlite') return false;
+    const result = await tx.query(`select 1 from pa24.work_item where origin = 'weixin'
+      and parent_session_id = $1 and decision_id is null and owner_input ->> 'sourceId' = $2 limit 1`,
+    [trigger.session_id, trigger.origin_event_id]);
+    return result.rowCount > 0;
+  }
   /** The event a source message was registered as, by that message's own id on the platform. */
   async byOriginMessage(source: TriggerSource['kind'], originMessageId: string, tx: PaQueryer = this.db): Promise<TriggerEventRow | null> {
     return (await tx.query<TriggerEventRow>('select * from pa24.trigger_event where source = $1 and origin_message_id = $2 order by received_at desc limit 1', [source, originMessageId])).rows[0] ?? null;
@@ -84,11 +100,13 @@ export class TriggerEventRepo {
   async waiting(routeKey: string, tx: PaQueryer = this.db): Promise<string[]> {
     return (await tx.query<{ id: string }>(`select t.id from pa24.trigger_event t
       where t.route_key = $1
+        and (t.source <> 'weixin' or not exists (select 1 from pa24.weixin_input_review x where x.event_id = t.origin_event_id))
         and not exists (select 1 from pa24.routing_eval e where e.trigger_id = t.id and e.status = 'active')
         and (exists (select 1 from pa24.trigger_disposition h where h.trigger_id = t.id and h.kind = 'handback')
           or not exists (select 1 from pa24.trigger_disposition d where d.trigger_id = t.id and (d.kind in ('offered', 'reached')
             or d.kind = 'decision' and exists (select 1 from pa24.routing_decision r where r.id = d.decision_id and r.kind = 'attach'))))
         and (coalesce((select e.reason from pa24.routing_eval e where e.trigger_id = t.id order by e.seq desc limit 1), '') in ('', 'expired', 'policy_changed')
+            and (t.source <> 'weixin' or not exists (select 1 from pa24.routing_eval w where w.trigger_id = t.id))
           or (exists (select 1 from pa24.trigger_disposition h where h.trigger_id = t.id and h.kind = 'handback')
             and not exists (select 1 from pa24.trigger_disposition r where r.trigger_id = t.id and r.kind = 'reevaluated')))
       order by t.received_at, t.id`, [routeKey])).rows.map(row => row.id);

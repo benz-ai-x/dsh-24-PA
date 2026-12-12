@@ -1,6 +1,6 @@
-import type { DshAgent, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
+import type { ContentBlock, DshAgent, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
 import type { WeixinBindingRow } from './repo/weixin.js';
-import { canceledInputIds, consumedTurn } from './host-turn.js';
+import { canceledInputIds, requestHistory, turnAnswers } from './host-turn.js';
 
 type ReadHandle = { header: SessionHeader & { id: string }; inheritedEventCount: number;
   read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> };
@@ -99,32 +99,33 @@ export class WeixinSessions {
   async close(): Promise<void> { for (const id of this.handles.keys()) await this.release(id); }
 }
 
-export type WeixinInputEvidence = { state: 'queued' | 'consumed' | 'unknown'; reason: string }
-  | { state: 'complete' | 'canceled'; text: string; turn?: number };
+export const WEIXIN_INCOMPLETE_TURN = '原消息已消费，但回合未完整结束；请核对原事项，不自动重办。';
+
+/** Treat intermediate tool narration identically live and after restart. */
+export function weixinFinalAnswer(reason: { kind?: string; error?: unknown } | undefined, content?: readonly ContentBlock[]) {
+  if (reason?.kind !== 'completed' || reason.error || !content || content.some(block => block.type === 'tool-call')) return '';
+  return content.filter(block => block.type === 'text').map(block => String(block.text ?? '')).join('\n').trim();
+}
+
+export type WeixinInputEvidence = { state: 'queued' | 'consumed' | 'unknown'; reason: string; turn?: number }
+  | { state: 'complete'; text: string; turn: number }
+  | { state: 'canceled'; text: string };
 /** No new prompt or queue mutation. Incomplete/ambiguous evidence stays visible. */
 export function inspectWeixinInput(session: DshSession, requestId: string): WeixinInputEvidence {
-  const ids = new Set<string>(), queues = new Map<string, any[]>();
-  for (const event of session.ownEvents()) {
-    const collect = (message: any) => { if (message?.source?.kind === 'user' && message.source.rpcId === requestId && typeof message.id === 'string') ids.add(message.id); };
-    if (event.type === 'user/message') collect(event.data);
-    if (event.type === 'agent/inbox/spliced') {
-      const data = event.data, queue = queues.get(data.target) ?? [];
-      (data.inserted ?? []).forEach(collect); queue.splice(data.start, data.removedCount ?? 0, ...(data.inserted ?? [])); queues.set(data.target, queue);
-    }
-  }
-  if (ids.size !== 1) return { state: 'unknown', reason: '原输入的持久接纳身份缺失或不唯一，未重新提交。' };
+  const { ids, turns, queued, missingId } = requestHistory(session, requestId);
+  if (ids.size !== 1 || missingId || turns.size > 1) return { state: 'unknown', reason: '原输入的持久接纳身份缺失或不唯一，未重新提交。' };
   const id = [...ids][0]!;
   if (canceledInputIds(session).has(id)) return { state: 'canceled', text: '原消息已取消，已保留记录；未重新执行。' };
-  const ends = session.ownEvents().filter(event => event.type === 'turn/end' && consumedTurn(session, event.data.turn).requestIds.has(requestId));
+  const ends = session.ownEvents().filter(event => event.type === 'turn/end' && turns.has(event.data.turn));
   if (ends.length === 1) {
-    const end = ends[0]!, kind = end.data.reason?.kind;
-    if (kind === 'completed') {
-      const last = session.ownEvents().filter(event => event.type === 'assistant/message' && event.data.turn === end.data.turn && !event.data.interrupted).at(-1);
-      const text = (last?.data.message?.content ?? []).filter((block: any) => block.type === 'text').map((block: any) => String(block.text ?? '')).join('\n').trim();
-      if (text) return { state: 'complete', text, turn: end.data.turn };
-    }
-    return { state: 'consumed', reason: '原消息已消费，但回合未完整结束；请核对原事项，不自动重办。' };
+    const end = ends[0]!;
+    const last = session.ownEvents().filter(event => event.type === 'assistant/message' && event.data.turn === end.data.turn && !event.data.interrupted).at(-1);
+    const final = weixinFinalAnswer(end.data.reason, last?.data.message?.content);
+    // A later settlement notice may fail after the owner's answer was already complete.
+    const text = turnAnswers(session, end.data.turn, final || undefined).get(requestId);
+    if (text && Number.isInteger(end.data.turn)) return { state: 'complete', text, turn: end.data.turn };
+    return { state: 'consumed', turn: end.data.turn, reason: WEIXIN_INCOMPLETE_TURN };
   }
-  if (!ends.length && [...queues.values()].some(queue => queue.some(message => message.id === id))) return { state: 'queued', reason: '原消息仍在宿主持久队列，未重复提交；恢复执行状态待核对。' };
+  if (!ends.length && queued) return { state: 'queued', reason: '原消息仍在宿主持久队列，未重复提交；恢复执行状态待核对。' };
   return { state: 'consumed', reason: '原消息已接纳或消费，当前完成证据不足；未重新提交。' };
 }

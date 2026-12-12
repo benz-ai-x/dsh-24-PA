@@ -39,6 +39,15 @@ export class WorkerRunRepo {
       where r.work_item_id = $1 and r.status = 'completed' and r.outbox_key = $2 limit 2`, [workId, key])).rows;
     return rows.length === 1 ? rows[0]! : null;
   }
+  /** An explicit work number can identify one archived list or operation.
+   * Later progress replies can still carry an earlier run's result_ref. */
+  async numberedTodoResult(workId: string) {
+    const rows = (await this.db.query<OutboxRow>(`select o.* from pa24.outbox o
+      join pa24.worker_run r on o.dedup_key = r.outbox_key
+      where r.work_item_id = $1 and r.status = 'completed'
+        and r.result_ref->'todoResult'->>'runId' = r.id limit 2`, [workId])).rows;
+    return rows.length === 1 ? rows[0]! : null;
+  }
   async current(workId: string, tx: PaQueryer = this.db): Promise<WorkerRunRow | null> {
     return (await tx.query<WorkerRunRow>('select r.* from pa24.worker_run r join pa24.work_item w on w.active_worker_run_id = r.id where w.id = $1', [workId])).rows[0] ?? null;
   }
@@ -149,6 +158,21 @@ export class WorkerRunRepo {
       left join pa24.outbox o on o.dedup_key = r.outbox_key
       where (i.scope->'ownerInput'->>'sourceId' = $1
          or i.scope->'ownerInput'->'inboxInputs'->>$1 is not null) and r.status <> 'rejected'`, [sourceId])).rows;
+  }
+  /** A clarification names its own trigger, but the attached input belongs to the original
+   * supplement. Trace the attachment first, then the exact run and its durable delivery. */
+  async supplementResult(triggerId: string, child: string) {
+    const { rows } = await this.db.query<Pick<WorkerInputRow, 'scope' | 'native_message_id' | 'run_id'> & { work_item_id: string; outbox_id: number }>(`
+      select i.scope, i.native_message_id, i.run_id, r.work_item_id, o.id as outbox_id
+      from pa24.worker_run_input i join pa24.worker_run r on r.id = i.run_id
+      join pa24.outbox o on o.dedup_key = r.outbox_key
+      join pa24.trigger_disposition p on p.work_item_id = r.work_item_id and p.trigger_id = $1 and p.kind = 'decision'
+      join pa24.routing_decision d on d.id = p.decision_id and d.kind = 'attach' and d.work_item_id = r.work_item_id
+      join pa24.trigger_event t on t.id = d.trigger_id and t.source = 'weixin'
+      where r.session_id = $2 and r.status in ('completed', 'failed') and i.status = 'adopted'
+        and i.scope->>'input' = 'followup' and i.scope->'ownerInput'->>'sourceId' = t.origin_event_id
+      limit 2`, [triggerId, child]);
+    return rows.length === 1 ? rows[0]! : null;
   }
   async freeze(id: string, execution: Record<string, unknown>): Promise<void> {
     await this.db.withTransaction(async tx => {

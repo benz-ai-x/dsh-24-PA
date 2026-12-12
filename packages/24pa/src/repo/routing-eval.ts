@@ -79,6 +79,11 @@ export class RoutingEvalRepo {
   async overdue(now: Date, tx: PaQueryer = this.db): Promise<RoutingEvalRow[]> {
     return (await tx.query<RoutingEvalRow>(`select * from pa24.routing_eval where status = 'active' and due_at is not null and due_at <= $1 order by due_at`, [now])).rows;
   }
+  /** Also cover an expiry that won the race with reading the durable turn. */
+  async holdConflictingReceipt(id: string): Promise<void> {
+    await this.db.query(`update pa24.routing_eval set status = 'closed', reason = 'receipt_conflict',
+      closed_at = coalesce(closed_at, now()), updated_at = now() where id = $1`, [id]);
+  }
   async close(id: string, reason: string, tx: PaQueryer = this.db): Promise<RoutingEvalRow | null> {
     return (await tx.query<RoutingEvalRow>(`update pa24.routing_eval set status = 'closed', reason = $2, closed_at = now(), updated_at = now()
       where id = $1 and status = 'active' returning *`, [id, reason])).rows[0] ?? null;

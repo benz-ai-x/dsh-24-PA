@@ -118,7 +118,8 @@ export class PlanResults {
       || originalRow.channel !== 'weixin'
       || row.association?.planId !== plan.id || row.association?.skillRunId !== run.id || row.association?.noticeId !== notice.id
       || row.association.inboxEventId || row.association.workItemId || row.association.workerRunId
-      || !matchesStandIn(row, originalRow, delivery.fallback_first_index ?? 0)) {
+      || !matchesStandIn(row, originalRow, delivery.fallback_first_index ?? 0,
+        await this.deps.repos().planResults.fallbackCause(Number(originalRow.id), Number(row.id)))) {
       return { status: 'failed', error: '回退到飞书的投递与原微信投递的关联不符，未发送。' };
     }
     const ended = this.ended(selected); if (ended) return ended;

@@ -1,0 +1,16 @@
+{
+  "dsh": "0.3.0-rc.1 (bb6cdc38)",
+  "storage": "SQLite",
+  "platform": "isolated inbound, model, Weixin server and Feishu CLI fixtures",
+  "weixin": {
+    "generation": "e349686c-2b20-45fd-85b6-39177c5cda79",
+    "query": "pa24-work-tasks-4ea06a08-4a50-4ce7-8fa6-330764117c70",
+    "list": "9876543210987654323",
+    "update": "pa24-work-tasks-bcd09c94-6dab-4852-9c2e-b00f6e59dbec",
+    "operation": "granted:mandate-756b27539d4a7d846dc17fe1:task_update",
+    "objectId": "object:bf3bef59402f74fb24969b411c58ada69afcb453fed1915c5578902d45b4eb9d",
+    "writes": 1,
+    "result": "9876543210987654329",
+    "follow": "9876543210987654330"
+  }
+}

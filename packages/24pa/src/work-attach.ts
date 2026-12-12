@@ -1,7 +1,9 @@
-import type { PaDb, PaQueryer } from './db.js';
+import type { PaDb } from './db.js';
 import type { Repos } from './repo/index.js';
-import { composeReceipt } from './repo/routing-receipt.js';
-import type { MessageRouteRow } from './repo/route.js';
+import { readLedgerOwner } from './repo/ledger.js';
+import type { AcceptanceReceiptRow } from './repo/routing-receipt.js';
+import type { WeixinIdentity } from './weixin-protocol.js';
+import { WeixinReference, weixinWorkIds } from './weixin-reference.js';
 import type { RoutingDecisionRow } from './repo/routing-decision.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { WorkItemRow } from './repo/work.js';
@@ -17,7 +19,7 @@ const ANSWER_LINKS = 20;
 export interface AttachCandidate { item: WorkItemRow; decisionItemId: string; quote: string }
 
 /** How a reply named the work it belongs to. */
-export type AttachReason = 'quoted_result' | 'quoted_receipt' | 'quoted_message' | 'owner_answer';
+export type AttachReason = 'quoted_result' | 'quoted_receipt' | 'quoted_message' | 'owner_answer' | 'owner_number';
 
 /** What a reply names, by the message it quotes. */
 export type Located =
@@ -30,6 +32,8 @@ export type Located =
   /** An answer to the entry's question: the supplement it answers, what the owner wrote before while choosing,
    * and what was offered to them. */
   | { kind: 'answer'; supplement: TriggerEventRow; earlier: TriggerEventRow[]; candidates: AttachCandidate[] };
+
+type Question = { kind: 'question'; trigger: TriggerEventRow; parent: string; text: string };
 
 const invalid = { kind: 'invalid' } as const;
 const questionText = (candidates: readonly AttachCandidate[], again: boolean) => whichItemQuestion({
@@ -44,10 +48,11 @@ export function pickItem(candidates: readonly AttachCandidate[], answer: string)
   const said = answer.trim().replace(/[。.!！]$/u, '').trim();
   if (!said || /[?？不别勿或否]/u.test(said)) return null;
   const choice = said.replace(/^(?:我选|选择|选|是)\s*/u, '').replace(/\s*(?:那件|那项|这一项)$/u, '');
+  const namedId = /^(?:交办|事项)?编号\s*[:：]?\s*(pa24-work-[a-zA-Z0-9_-]+)$/u.exec(choice)?.[1];
   const number = /^([1-9]\d*)$/.exec(choice)?.[1] ?? /^第\s*([1-9]\d*|[一二三四五六七八九十])\s*[项个条]$/u.exec(choice)?.[1];
   const index = number && /^\d+$/.test(number) ? Number(number) - 1 : '一二三四五六七八九十'.indexOf(number ?? '-');
   const matches = candidates.filter(({ item, quote }, position) =>
-    position === index || [item.id, quote, item.title].some(label => label && (label === said || label === choice)));
+    position === index || item.id === namedId || [item.id, quote, item.title].some(label => label && (label === said || label === choice)));
   return matches.length === 1 ? matches[0]! : null;
 }
 
@@ -62,22 +67,78 @@ export const sameNames = (left: readonly string[], right: readonly string[]): bo
 export class WorkAttach {
   constructor(private readonly deps: { db: PaDb; repos: Repos }) {}
 
-  /** The work a reply names, by the id of the message it quotes: one item's result, the acceptance receipt of
-   * a turn, the owner's own message, or a question of the entry's that the reply answers. */
-  async locate(parentMessageId: string): Promise<Located> {
-    const route = await this.deps.repos.messageRoutes.lookup(parentMessageId);
-    if (route?.kind === 'clarify') return this.answered(route);
-    return this.original(parentMessageId, route);
+  /** The work or question a Feishu reply quotes. */
+  locate(parentMessageId: string): Promise<Located> {
+    return this.resolve(parentMessageId);
   }
 
-  private async original(messageId: string, route: MessageRouteRow | null): Promise<Located> {
-    const { routingReceipts, triggerEvents, workItems, routingDecisions, workMandates } = this.deps.repos;
+  /** A number and a quote must agree. A missing quote does not authorize
+   * choosing a recent message. Unrouted legacy work stays on its own path. */
+  async locateWeixin(replyTo: string | null, text: string, identity: WeixinIdentity): Promise<Located> {
+    const { db, repos } = this.deps;
+    const ids = weixinWorkIds(text), id = ids[0];
+    if (ids.length > 1 || db.kind !== 'sqlite') return invalid;
+    const owner = await readLedgerOwner(db);
+    if (!owner) return invalid;
+    const wx = new WeixinReference(repos, owner.workspace_id, identity);
+    if (replyTo === null) {
+      if (!id) return { kind: 'none' };
+      const item = await repos.workItems.get(id);
+      if (!item) return invalid;
+      if (await this.legacy(item)) return { kind: 'none' };
+      const candidate = await this.candidateOf(id, wx);
+      return candidate ? { kind: 'work', candidates: [candidate], reason: 'owner_number' } : invalid;
+    }
+    const located = await this.resolve(replyTo, wx);
+    if (located.kind === 'none' || located.kind === 'invalid') return invalid;
+    if (!id) return located;
+    const matches = located.candidates.filter(candidate => candidate.item.id === id);
+    if (matches.length !== 1) return invalid;
+    if (located.kind === 'answer' || located.candidates.length === 1) return located;
+    // Require the whole message to select the number. Extra clauses can
+    // reverse an apparent choice, e.g. “交办 [编号] 不选，选第二项”.
+    const choice = text.trim().replace(/^(?:我选|选择|选|是)\s*/u, '')
+      .replace(/^(?:交办(?:编号)?|事项编号|编号)\s*(?:[:：]\s*)?/u, '');
+    const number = /^(pa24-work-[a-zA-Z0-9_-]+)(?:\s*(?:[,，:：]\s*)?(?:请)?(?:继续(?:办理)?|接着办|查[看询]?(?:进度|状态)))?[。.!！]?$/u.exec(choice)?.[1];
+    if (number !== id) return located;
+    return { kind: 'work', candidates: matches, reason: 'owner_number' };
+  }
+
+  private async legacy(item: WorkItemRow) {
+    const { workMandates, routingDecisions } = this.deps.repos;
+    return !item.decision_id && !item.mandate_id && !item.mandate_state && !await workMandates.forWork(item.id)
+      && !(await routingDecisions.aboutWork(item.id)).length;
+  }
+
+  private async original(messageId: string, wx?: WeixinReference): Promise<Located | Question> {
+    if (wx) {
+      const message = await wx.message(messageId);
+      if (!message) return invalid;
+      if (message.kind === 'question') return message;
+      if (message.kind === 'own') return this.acceptedOf(message.trigger.id, wx);
+      if (message.kind === 'receipt') return this.receipt(message.receipt, message.text, 'weixin', wx);
+      const candidate = await this.candidateOf(message.workItemId, wx);
+      return candidate ? { kind: 'work', candidates: [candidate], reason: 'quoted_result' } : invalid;
+    }
+
+    const { routingReceipts, triggerEvents, workItems, inbox, messageRoutes } = this.deps.repos;
+    const route = await messageRoutes.lookup(messageId);
+    if (route?.kind === 'clarify') {
+      const eventId = route.inbox_event_id;
+      if (!eventId) return invalid;
+      const parent = (await inbox.get(eventId))?.payload?.parentMessageId;
+      const trigger = await triggerEvents.byOrigin('feishu', eventId);
+      const delivery = await routingReceipts.delivery(messageId);
+      const text = delivery?.content?.text;
+      if (typeof parent !== 'string' || !parent || !trigger || typeof text !== 'string'
+        || delivery?.dedup_key !== `clarify:${eventId}` || trigger.reply_target !== `feishu:${delivery.target}`) return invalid;
+      return { kind: 'question', trigger, parent, text };
+    }
     if (route?.kind === 'workitem') {
       const item = route.work_item_id && await workItems.get(route.work_item_id);
       if (!item) return invalid;
       // Preserve the old continuation only when no evidence says this was routed.
-      if (!item.decision_id && !item.mandate_id && !item.mandate_state && !await workMandates.forWork(item.id)
-        && !(await routingDecisions.aboutWork(item.id)).length) return { kind: 'none' };
+      if (await this.legacy(item)) return { kind: 'none' };
       const delivery = await routingReceipts.delivery(messageId);
       const candidate = await this.candidateOf(item.id);
       return candidate && delivery?.dedup_key.startsWith(`workitem:${item.id}:`) && item.delivery === `feishu:${delivery.target}`
@@ -96,27 +157,25 @@ export class WorkAttach {
         }
         return { kind: 'none' };
       }
-      const members = await routingReceipts.members(receipt.id);
-      const accepted = await routingReceipts.acceptedWork(receipt.trigger_id);
-      if (!accepted || !members.length) return invalid;
-      const expected = accepted.filter(row => row.receipt_id === receipt.id).map(row => row.work_item_id);
-      if (!sameNames(expected, members.map(member => member.work_item_id))
-        || receipt.inbox_event_id !== route.inbox_event_id || delivery?.dedup_key !== receipt.outbox_key
-        || (receipt.text !== null && (receipt.text !== delivery.content.text ||
-          receipt.text !== composeReceipt(members.map(row => row.line ?? ''), members.map(row => row.work_item_id))))) return invalid;
-      const candidates: AttachCandidate[] = [];
-      for (const member of members) {
-        const candidate = await this.candidateOf(member.work_item_id);
-        if (member.seq !== candidates.length || candidate?.decisionItemId !== member.decision_item_id
-          || candidate.item.delivery !== `feishu:${delivery.target}`) return invalid;
-        candidates.push(candidate);
-      }
-      return { kind: 'work', candidates, reason: 'quoted_receipt' };
+      if (receipt.inbox_event_id !== route.inbox_event_id || delivery?.dedup_key !== receipt.outbox_key) return invalid;
+      return this.receipt(receipt, delivery.content.text, `feishu:${delivery.target}`);
     }
     if (route) return { kind: 'none' };
     const own = await triggerEvents.byOriginMessage('feishu', messageId);
     if (own) return this.acceptedOf(own.id);
     return await routingReceipts.byMessage('feishu', messageId) ? invalid : { kind: 'none' };
+  }
+
+  private async receipt(receipt: AcceptanceReceiptRow, text: string | undefined, target: string, wx?: WeixinReference): Promise<Located> {
+    const members = await this.deps.repos.routingReceipts.verifiedMembers(receipt, text);
+    if (!members) return invalid;
+    const candidates: AttachCandidate[] = [];
+    for (const member of members) {
+      const candidate = await this.candidateOf(member.work_item_id, wx);
+      if (candidate?.decisionItemId !== member.decision_item_id || candidate.item.delivery !== target) return invalid;
+      candidates.push(candidate);
+    }
+    return { kind: 'work', candidates, reason: 'quoted_receipt' };
   }
 
   /** The owner is asked which of several pieces of work the reply belongs to. On record: the reply was offered
@@ -183,7 +242,7 @@ export class WorkAttach {
 
   /** Every member must be backed by the original acceptance and its own mandate. Never
    * drop a missing member and turn an ambiguous reply into a single-item continuation. */
-  private async candidateOf(workItemId: string): Promise<AttachCandidate | null> {
+  private async candidateOf(workItemId: string, wx?: WeixinReference): Promise<AttachCandidate | null> {
     const { workItems, routingDecisions, workMandates } = this.deps.repos;
     const item = await workItems.get(workItemId);
     if (!item?.decision_id || !item.mandate_id) return null;
@@ -193,12 +252,13 @@ export class WorkAttach {
     if (decision?.kind !== 'accept' || !decision.decision_item_id || decision.work_item_id !== item.id
       || decision.mandate_id !== item.mandate_id || mandate?.id !== item.mandate_id || mandate.decision_id !== decision.id
       || typeof quote !== 'string' || !quote.trim()) return null;
+    if (wx && !await wx.owns(item, decision.trigger_id, mandate.snapshot)) return null;
     return { item, decisionItemId: decision.decision_item_id, quote };
   }
 
   /** The owner's original message has a pinned item order of its own. It can have multiple
    * receipts. A quoted follow-up with no new acceptances retains its earlier attachment. */
-  private async acceptedOf(triggerId: string): Promise<Located> {
+  private async acceptedOf(triggerId: string, wx?: WeixinReference): Promise<Located> {
     const { routingReceipts, triggerDispositions, routingDecisions } = this.deps.repos;
     const accepted = await routingReceipts.acceptedWork(triggerId);
     if (!accepted) return invalid;
@@ -206,7 +266,7 @@ export class WorkAttach {
     const candidates: AttachCandidate[] = [];
     if (accepted.length) {
       for (const decision of accepted) {
-        const candidate = decision.work_item_id && await this.candidateOf(decision.work_item_id);
+        const candidate = decision.work_item_id && await this.candidateOf(decision.work_item_id, wx);
         if (!candidate || candidate.decisionItemId !== decision.decision_item_id || candidate.item.decision_id !== decision.id
           || !rows.some(row => row.decision_id === decision.id && row.work_item_id === candidate.item.id)) return invalid;
         candidates.push(candidate);
@@ -214,7 +274,7 @@ export class WorkAttach {
     } else {
       for (const row of rows) {
         const decision = row.decision_id && await routingDecisions.get(row.decision_id);
-        const candidate = row.work_item_id && await this.candidateOf(row.work_item_id);
+        const candidate = row.work_item_id && await this.candidateOf(row.work_item_id, wx);
         if (!decision || decision.kind !== 'attach' || !candidate || decision.work_item_id !== candidate.item.id
           || decision.decision_item_id !== candidate.decisionItemId || candidates.length) return invalid;
         candidates.push(candidate);
@@ -226,36 +286,26 @@ export class WorkAttach {
   /** Trace the quoted questions to the supplement. Re-open its actual parent, then compare
    * each offered set and the numbered question the owner saw. This also handles a pending
    * question sent before the upgrade, when its order could differ from the receipt. */
-  private async answered(question: MessageRouteRow): Promise<Located> {
-    const { inbox, messageRoutes, routingReceipts, triggerEvents, triggerDispositions } = this.deps.repos;
-    const chain: TriggerEventRow[] = [];
-    let route = question;
-    for (let links = 0; links < ANSWER_LINKS; links++) {
-      const eventId = route.inbox_event_id;
-      if (!eventId || chain.some(row => row.origin_event_id === eventId)) return invalid;
-      const parent = (await inbox.get(eventId))?.payload?.parentMessageId;
-      const trigger = await triggerEvents.byOrigin('feishu', eventId);
-      if (typeof parent !== 'string' || !parent || !trigger) return invalid;
-      chain.unshift(trigger);
-      const previous = await messageRoutes.lookup(parent);
-      if (previous?.kind === 'clarify') { route = previous; continue; }
-
-      const original = await this.original(parent, previous);
-      if (original.kind !== 'work' || original.candidates.length < 2) return invalid;
-      const expected = original.candidates.map(candidate => candidate.item.id);
-      for (const message of chain) {
-        const offered = (await triggerDispositions.ofTrigger(message.id)).filter(row => row.kind === 'offered');
-        if (!sameNames(expected, offered.map(row => row.work_item_id ?? ''))) return invalid;
-      }
-      const delivery = await routingReceipts.delivery(question.message_id);
-      const text = delivery?.content?.text;
-      if (delivery?.dedup_key !== `clarify:${question.inbox_event_id}` || typeof text !== 'string'
-        || trigger.reply_target !== `feishu:${delivery.target}`) return invalid;
-      const position = (candidate: AttachCandidate) => text.indexOf(`（编号 ${candidate.item.id}）`);
-      const candidates = original.candidates.sort((a, b) => position(a) - position(b));
-      if (text !== questionText(candidates, chain.length > 1)) return invalid;
-      return { kind: 'answer', supplement: trigger, earlier: chain.slice(1), candidates };
+  private async resolve(messageId: string, wx?: WeixinReference): Promise<Located> {
+    const chain: Question[] = [];
+    let original = await this.original(messageId, wx);
+    while (original.kind === 'question') {
+      const question = original;
+      if (chain.length >= ANSWER_LINKS || chain.some(row => row.trigger.id === question.trigger.id)) return invalid;
+      chain.unshift(question);
+      original = await this.original(question.parent, wx);
     }
-    return invalid;
+    if (!chain.length) return original;
+    if (original.kind !== 'work' || original.candidates.length < 2) return invalid;
+    const candidates = original.candidates;
+    const expected = candidates.map(candidate => candidate.item.id);
+    for (const [index, { trigger, text }] of chain.entries()) {
+      const offered = (await this.deps.repos.triggerDispositions.ofTrigger(trigger.id)).filter(row => row.kind === 'offered');
+      if (!sameNames(expected, offered.map(row => row.work_item_id ?? ''))) return invalid;
+      const position = (candidate: AttachCandidate) => text.indexOf(`（编号 ${candidate.item.id}）`);
+      candidates.sort((a, b) => position(a) - position(b));
+      if (text !== questionText(candidates, index > 0)) return invalid;
+    }
+    return { kind: 'answer', supplement: chain[0]!.trigger, earlier: chain.slice(1).map(row => row.trigger), candidates };
   }
 }

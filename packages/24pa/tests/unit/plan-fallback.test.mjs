@@ -85,7 +85,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`微信结果回退到飞
     expect(standIn).toMatchObject({ notice_id: original.notice_id, run_id: run.id, component: 'text' });
     expect(Number(standIn.fallback_for_outbox_id)).toBe(Number(original.outbox_id));
     expect(standIn.outbox).toMatchObject({ channel: 'feishu', status: 'sent', target: 'owner-feishu' });
-    expect(standIn.outbox.content.text.startsWith('微信未能送达，改由飞书送达\n24私助 · 微信日报\n执行结果\n结果正文')).toBe(true);
+    expect(standIn.outbox.content.text.startsWith('微信未能送达，改由飞书送达\n原微信投递受限，无法发出。\n24私助 · 微信日报\n执行结果\n结果正文')).toBe(true);
     expect(standIn.outbox.segment_group).toBe(`${original.notice_id}:fallback`);
     expect(Number(standIn.fallback_for_outbox_id)).toBe(Number(original.outbox.id));
     expect(sent.weixin).toEqual([]); expect(sent.feishu).toHaveLength(1);
@@ -107,7 +107,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`微信结果回退到飞
     // An unknown result is neither retried nor redirected until the owner has verified it.
     await expect(results.change(await changeFor(run, 'retry'))).rejects.toThrow(/未知/);
     await expect(results.change(await changeFor(run, 'fallback'))).rejects.toThrow(/未知结果须先核对/);
-    const reviewed = await changeFor(run, 'review', { outcome: 'not_sent', evidence: '在微信里核对该时间段，没有这条消息。' });
+    const reviewed = await changeFor(run, 'review', { requestId: 'z-' + randomUUID(), outcome: 'not_sent', evidence: '在微信里核对该时间段，没有这条消息。' });
     await results.change(reviewed); await results.reconcile();
     expect((await originals(run))[0].outbox.status).toBe('failed'); expect(await standIns(run)).toEqual([]);
     await results.change(await changeFor(run, 'fallback'));
@@ -115,6 +115,9 @@ for (const backend of ['sqlite', 'postgres']) describe(`微信结果回退到飞
     await worker().drain();
     expect(sent.feishu).toHaveLength(1); expect(sent.feishu[0].startsWith('微信未能送达，改由飞书送达\n')).toBe(true);
     expect((await notices(run))[0].deliveryStatus).toBe('sent');
+    // Make both writes land in the same millisecond in reverse UUID order.
+    if (backend === 'sqlite') await db.query('update pa24.task_plan_delivery_change set created_at = $1 where outbox_id = $2',
+      [new Date('2026-12-01T00:00:00Z'), reviewed.outboxId]);
     // The record names the owner's choice, not a segment following another one.
     expect((await originals(run))[0].changes.at(-1).record).toMatchObject({ actor: 'owner', op: 'fallback', reason: '本人选择改由飞书送达。' });
     // Asking again changes nothing.
@@ -217,7 +220,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`微信结果回退到飞
     const [standIn] = await standIns(run), [, second] = await originals(run);
     expect(standIn.outbox).toMatchObject({ status: 'sent', segment_index: 1 });
     expect(Number(standIn.fallback_first_index)).toBe(1);
-    expect(standIn.outbox.content.text).toBe(`第 2 段起微信未能送达，改由飞书送达\n${second.outbox.content.text}`);
+    expect(standIn.outbox.content.text).toBe(`第 2 段起微信未能送达，改由飞书送达\n原微信投递尚未送达，已按你的选择改投。\n${second.outbox.content.text}`);
     expect(sent.weixin).toHaveLength(2); expect(sent.feishu).toHaveLength(1);
     expect((await notices(run))[0]).toMatchObject({ deliveryStatus: 'sent', fallback: true });
   });
@@ -241,6 +244,20 @@ for (const backend of ['sqlite', 'postgres']) describe(`微信结果回退到飞
     expect(firstLines.slice(0, 2)).toEqual(['微信未能送达，改由飞书送达', '第 2 段起微信未能送达，改由飞书送达']);
     expect(firstLines[2].startsWith('四')).toBe(true);
     expect(sent.weixin).toHaveLength(1);
+    expect((await notices(run))[0]).toMatchObject({ deliveryStatus: 'sent', fallback: true });
+  });
+
+  if (backend === 'sqlite') it('升级前已排队的旧回退行沿原记录投递，不改写正文或重复投递', async () => {
+    const run = await finish(); await results.reconcile(); await worker().drain(); await results.reconcile();
+    const [original] = await originals(run), [standIn] = await standIns(run);
+    const { cause, ...legacy } = original.changes.at(-1).record;
+    expect(cause).toBe('limited');
+    const text = '微信未能送达，改由飞书送达\n' + original.outbox.content.text;
+    await db.query('update pa24.task_plan_delivery_change set record = $2 where outbox_id = $1',
+      [original.outbox_id, JSON.stringify(legacy)]);
+    await db.query('update pa24.outbox set content = $2 where id = $1', [standIn.outbox_id, JSON.stringify({ text })]);
+    await worker().recover(); await worker().drain(); await results.reconcile(); await worker().drain();
+    expect(sent.feishu).toEqual([text]); expect(sent.weixin).toEqual([]);
     expect((await notices(run))[0]).toMatchObject({ deliveryStatus: 'sent', fallback: true });
   });
 

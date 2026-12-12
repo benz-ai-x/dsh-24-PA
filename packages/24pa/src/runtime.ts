@@ -51,9 +51,10 @@ import type { PaDb, PaQueryer } from './db.js';
 import { workspaceLedgerIdentity } from './ledger-identity.js';
 import { InboxLifecycle, INTERRUPTED } from './inbox-lifecycle.js';
 import { WeixinAccess } from './weixin-access.js';
-import { weixinIdentity } from './repo/weixin.js';
+import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
+import { weixinWorkIds } from './weixin-reference.js';
 import { sameWeixinIdentity, type WeixinEnvelope, type WeixinIdentity, type WeixinRequestFn } from './weixin-protocol.js';
-import { inspectWeixinInput, readWeixinSession } from './weixin-session.js';
+import { inspectWeixinInput, readWeixinSession, weixinFinalAnswer } from './weixin-session.js';
 import type { InboxRow } from './repo/inbox.js';
 import { ModelBudgets } from './model-budgets.js';
 import { WorkerRuns } from './worker-runs.js';
@@ -61,6 +62,7 @@ import { WorkItemLifecycle, type WorkEnd } from './work-item-lifecycle.js';
 import { WorkCompletionHistory, workExecutionContent, dispatchedResult, isWorkExecutionInput, recoverInputMarker, neverRan, type WorkCompletion } from './work-completion.js';
 import { enqueueOutbox } from './repo/outbox.js';
 import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, type TaskRow, type CalendarEventRow, type NewOutbox, type SkillRunRow, type TriggerEventRow } from './repo.js';
+import { recoverWeixinReply } from './weixin-recovery.js';
 import { RoutingEntry, leadRequestId } from './routing-entry.js';
 import { RoutingTools, roleGrant, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
 import { RunAdmission, type LaunchIntent, type LaunchOutcome, type LaunchRead, LAUNCH_GAPS, DEFAULT_START_AGAIN_DELAY_MS, isWaitingForLaunch, launchWaitingWords } from './run-admission.js';
@@ -223,7 +225,48 @@ const WECOM_AUTH_FIRST_CHECK_DELAY_MS = 10 * 60 * 1000;
 
 /** `reuse`: under the 24PA preset already. `claim`: absent, or blank under another preset — name it in
  * `session/create` once. `replace`: a conversation under another preset — leave it, open a new entry. */
+type OwnerMessage = Parameters<RoutingEntry['registerMessage']>[0];
 type OwnedSessionPlan = 'reuse' | 'claim' | 'replace';
+
+// A quoted supplement is admitted to a Worker. A crash can leave it open after the
+// adopted input and the run's delivery were committed. This only settles the inbox.
+async function weixinSupplementFinished(repos: Repos, workspaceId: string | null, trigger: TriggerEventRow, row: InboxRow) {
+  if (!workspaceId || !row.binding_generation || !row.target_session || !row.request_id) return false;
+  const binding = await repos.weixin.get(row.binding_generation);
+  const identity = weixinIdentity(binding);
+  if (binding.workspace_id !== workspaceId || !matchesWeixinInput(workspaceId, identity, trigger, row)) return false;
+  const receipt = await repos.workerRuns.supplementResult(trigger.id, row.target_session);
+  if (!receipt || (row.request_id !== receipt.native_message_id && row.request_id !== `followup:${row.event_id}`)) return false;
+  const { scope } = receipt;
+  if (scope.workspaceId !== workspaceId || scope.parentSessionId !== identity.sessionId
+    || scope.childSessionId !== row.target_session || scope.ownerInput?.kind !== 'weixin'
+    || !isDeepStrictEqual(scope.ownerInput.remoteIdentity, identity)) return false;
+  const delivery = await repos.outbox.get(receipt.outbox_id);
+  return delivery?.channel === 'weixin' && delivery.binding_generation === identity.generation
+    && delivery.target === identity.ownerId && isDeepStrictEqual(delivery.delivery_target, identity)
+    && delivery.association?.workerRunId === receipt.run_id && delivery.association.workItemId === receipt.work_item_id;
+}
+
+// A Worker receives agent messages without a Lead rpcId. A cold host reports queue=null,
+// so replay both inboxes before treating that session as idle.
+function hasQueuedWorkerInput(history: DshSession): boolean {
+  const queues = new Map<string, number>();
+  for (const event of history.ownEvents()) {
+    if (event.type !== 'agent/inbox/spliced') continue;
+    const { target, start, removedCount = 0, inserted = [] } = event.data;
+    const length = queues.get(target) ?? 0;
+    if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(removedCount)
+      || removedCount < 0 || start + removedCount > length || !Array.isArray(inserted)) throw new Error('原会话的持久队列无法核对。');
+    queues.set(target, length - removedCount + inserted.length);
+  }
+  return [...queues.values()].some(length => length > 0);
+}
+
+// The plan-only compatibility path has one durable id per owner message.
+// Ordinary delegations (including those predating the pilot) use random UUIDs.
+const weixinPlanWorkId = (sessionId: string, eventId: string) =>
+  `pa24-work-reminders-${taskPlanFingerprint([sessionId, eventId])}`;
+const ordinaryWeixinReminder = /^pa24-work-reminders-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
 export class PaRuntime {
   private readonly ctx: DshContext;
@@ -1795,21 +1838,27 @@ export class PaRuntime {
     this.reminders.stop(); // F45: keep history/control only, never start the retired engine.
     // Restore evaluations before the ordinary interruption notices, while dispatch is still paused.
     const routing = this.routingFor();
-    let requests: ReturnType<typeof leadRequests> | undefined;
+    const histories = new Map<string, ReturnType<typeof leadRequests>>();
     const retained = await routing?.restart({
-      allowed: async (trigger, row) => trigger.source === 'feishu' && row.payload.senderOpenId === candidate.config.ownerOpenId
-        && trigger.source_identity === `${this.secretEnv()[candidate.config.appIdEnv]}/${row.payload.tenantKey ?? ''}/${candidate.config.ownerOpenId}`
-        && (!this.routerPilot || (await this.routingVerdict(trigger)).admitted),
-      requestState: async id => {
+      allowed: async (trigger, row) => trigger.source === 'weixin'
+        ? row.source === 'weixin' && (await this.routingVerdict(trigger)).admitted
+        : row.source === 'feishu' && row.payload.senderOpenId === candidate.config.ownerOpenId
+          && trigger.source_identity === `${this.secretEnv()[candidate.config.appIdEnv]}/${row.payload.tenantKey ?? ''}/${candidate.config.ownerOpenId}`
+          && (!this.routerPilot || (await this.routingVerdict(trigger)).admitted),
+      requestState: async (id, sessionId) => {
+        const remote = sessionId !== next.accessSessionId;
+        let requests = histories.get(sessionId);
         if (!requests) {
-          const session = await readHostSession(this.ctx, next.accessSessionId);
+          const session = remote ? await readWeixinSession(this.ctx, sessionId).catch(() => null) : await readHostSession(this.ctx, sessionId);
+          if (remote && (!session || session.id !== this.weixinEntryId || session.header.cwd !== next.workspace.statePath || session.header.parentSession)) return 'unknown';
           requests = session ? leadRequests(session) : new Map();
+          histories.set(sessionId, requests);
         }
-        return requests.get(id);
+        return requests.get(id) ?? (remote ? 'unknown' : undefined);
       },
       restore: row => this.inboxLifecycle.restore(row),
-      defer: submit => resume.push(async () => {
-        if (repos === this.repos) await this.gate(next.accessSessionId, submit);
+      defer: (submit, sessionId) => resume.push(async () => {
+        if (repos === this.repos) await this.gate(sessionId, submit);
       }),
     });
     if (this.routerEntry) await recoverInterrupted(retained);
@@ -2274,7 +2323,7 @@ export class PaRuntime {
    * its native Agent, parent or reply target. Enforce its role from creation. */
   businessToolPolicy(agent: DshAgent | undefined): BusinessToolPolicy | null {
     if (!agent) return null;
-    if (this.weixin.remote(agent.id)) return { allow: ROLE_TOOLS['weixin-access']!, active: this.roleFor(agent) === 'weixin-access' };
+    if (this.weixin.remote(agent.id)) return { allow: [...ROLE_TOOLS['weixin-access']!, ...this.routerEntryTools('weixin-access', agent)], active: this.roleFor(agent) === 'weixin-access' };
     const item = this.workItemByChild.get(agent.id);
     if (item && item.execution_mode !== 'skill') return {
       allow: [...ROLE_TOOLS.worker!, ...(this.roles.get(item.role)?.tools ?? [])], active: this.roleFor(agent) === 'worker',
@@ -2678,6 +2727,12 @@ export class PaRuntime {
     }).catch(() => { /* Shutdown/transition refuses new leases; native evidence remains recoverable. */ }).finally(() => { this.pollingRuns = false; });
   }
 
+  private async rejectWeixinReference(row: InboxRow, target: WeixinIdentity) {
+    const error = '无法核对引用、原交办或当前权限。请引用同一微信已收到的结果，或单独写明一个交办编号。';
+    await this.weixin.enqueue(`route-unknown:${row.event_id}`, target, { inboxEventId: row.event_id }, error);
+    await this.repos!.inbox.mark(row.event_id, { status: 'rejected', error });
+  }
+
   private async processWeixinInbox(row: InboxRow): Promise<void> {
     const payload = row.payload as WeixinEnvelope;
     let binding;
@@ -2691,12 +2746,34 @@ export class PaRuntime {
     }
     if (['/24pa', '/帮助'].includes(payload.text.trim())) {
       await this.weixin.enqueue(`weixin-help:${row.event_id}`, weixinIdentity(binding), { inboxEventId: row.event_id },
-        '24私助已收到你的消息。你可以用文字交办日程、待办、备忘，查看进度，按事项编号补充、停止或继续，也可以管理晨报、复盘等常用计划。配置、资料审核和投递核对请到电脑端。计划结果可以发到微信：在电脑端为选定计划选择「微信本人（文本）」，只发文本。');
+        '24私助已收到你的消息。你可以用文字交办日程、待办、备忘，查看进度，按事项编号补充、停止或继续，也可以管理晨报、复盘等常用计划。配置、资料审核和投递核对请到电脑端。计划结果可以发到微信：在电脑端为选定计划选择「微信本人（文本）」，只发文本。'
+        + (this.routerPilot ? '你还可以引用原消息追问，或引用待办列表说“把第1条截止改到明天”。找不到原消息时，请写明交办编号。' : ''));
       await this.repos!.inbox.mark(row.event_id, { status: 'delivered' }); return;
     }
     await this.weixin.sessions.ensure(binding, { id: this.workspace!.id, path: this.workspace!.statePath }, false);
     await this.gate(binding.session_id, async () => {
-      await this.weixin.assertActive(binding.session_id);
+      const identity = weixinIdentity(await this.weixin.assertActive(binding.session_id));
+      const routing = this.routerPilot && this.routingFor();
+      if (routing) {
+        const message: OwnerMessage = {
+          row, text: payload.text.trim(), originMessageId: payload.nativeId!,
+          source: { kind: 'weixin', account: identity.accountId, owner: identity.ownerId, generation: identity.generation, originEventId: row.event_id },
+          replyTarget: identity,
+        };
+        const ids = weixinWorkIds(payload.text);
+        if (ids.length) {
+          const item = ids.length === 1 && await this.repos!.workItems.get(ids[0]!);
+          if (!item || !this.remoteBusinessWork(item, identity.sessionId)) return this.rejectWeixinReference(row, identity);
+        }
+        // An unquoted control request is handled with pa24_jobs. It may
+        // concern an earlier, non-routed work item. No implicit "latest".
+        const control = /(?:查询|查看|进度|状态|停止|暂停|撤回|撤销授权|取消授权)/u.test(payload.text);
+        if (payload.replyTo || (ids.length && !control)) {
+          if (await this.attachReply(message, payload.replyTo, identity)) return;
+        }
+        await routing.receive(message);
+        return;
+      }
       await this.submitToSession(binding.session_id, `weixin:${row.event_id}`, [{ type: 'text', text: payload.text }], this.config!.timeZone, row.event_id);
     });
   }
@@ -2726,7 +2803,12 @@ export class PaRuntime {
           return { ...await this.weixin.preview(input.op as typeof WEIXIN_BINDING_OPS[number]), workspaceBinding: this.workspaceBinding };
         } else if (action === 'apply') {
           if (input.confirm !== true) throw new Error('请确认预览中的微信身份与影响。');
-          await this.weixin.apply(String(input.previewId ?? '')); this.inboxLifecycle.dispatch(); void this.kickDispatcher();
+          await this.weixin.apply(String(input.previewId ?? ''));
+          const sessionId = this.weixinEntryId;
+          if (sessionId) await this.gate(sessionId, async () => {
+            await this.routingFor()?.arrangeNext(await this.repos!.triggerEvents.routeKeys(sessionId));
+          });
+          this.inboxLifecycle.dispatch(); void this.kickDispatcher();
         } else if (action === 'delivery' || action === 'input-close') {
           const generation = String(input.generation ?? ''), binding = await this.repos!.weixin.get(generation);
           const evidence = String(input.evidence ?? '').trim(), requestId = String(input.requestId ?? '');
@@ -2739,28 +2821,62 @@ export class PaRuntime {
             await this.gate(binding.session_id, async () => {
               if (binding.enabled) throw new Error('先停止微信入口，再核对未结输入。');
               const row = await this.repos!.inbox.get(String(input.eventId ?? ''));
-              if (!row || row.binding_generation !== generation) throw new Error('原输入身份不符。');
-              if (row.status === 'admitted' && row.request_id) {
-                // #338: with the session's file gone nothing of it can be running or queued, so the running check has
-                // nothing left to protect. Refusing here left no way on at all: the rebuild needs this row settled first.
-                let history: Awaited<ReturnType<typeof readWeixinSession>> | null = null;
-                try { history = await readWeixinSession(this.ctx, binding.session_id); }
-                catch (error) { if ((error as Error).name !== 'SessionPersistenceNotFoundError') throw error; }
-                if (history) {
-                  const host = await this.ctx.sessionController.state?.({ sessionId: binding.session_id }, this.lifetime.signal);
-                  if (!host || host.running || host.queue?.some(item => item.rpcId === row.request_id) || inspectWeixinInput(history, row.request_id).state === 'queued') throw new Error('原会话仍在运行或排队，请先在原会话取消或完成；不会重复提交。');
-                }
-                this.inboxLifecycle.restore(row);
-                await this.inboxLifecycle.complete(binding.session_id, new Set([row.request_id]), async () => {
-                  await this.repos!.weixin.reviewInput({ eventId: row.event_id, generation, requestId, actorSessionId: this.localSessionId!, evidence });
-                }, '主人已核对关闭原输入；未证明原业务成功，未重新执行。');
-              } else await this.repos!.weixin.reviewInput({ eventId: row.event_id, generation, requestId, actorSessionId: this.localSessionId!, evidence });
+              if (!row || row.source !== 'weixin' || row.binding_generation !== generation) throw new Error('原输入身份不符。');
+              const review = () => this.repos!.weixin.reviewInput({ eventId: row.event_id, generation, requestId, actorSessionId: this.localSessionId!, evidence });
+              if (row.status !== 'admitted') return review();
+              const target = row.target_session, request = row.request_id;
+              if (!target || !request) throw new Error('原输入缺少会话或请求编号。');
+              const close = async () => {
+                const current = await this.repos!.inbox.get(row.event_id);
+                if (current?.status !== 'admitted' || current.target_session !== target || current.request_id !== request
+                  || current.binding_generation !== generation) throw new Error('原输入状态或身份已改变。');
+                await this.checkWeixinInputIdle(target, request, binding.session_id);
+                // Commit the owner's decision even when the in-memory reply was lost on restart.
+                await review();
+                await this.inboxLifecycle.complete(target, new Set([request]), async () => {});
+              };
+              if (target === binding.session_id) return close();
+              await this.verifyWeixinChild(row, target, weixinIdentity(binding));
+              await this.gate(target, close);
             });
           }
         } else throw new Error('未知微信管理操作。');
         return read();
       });
     });
+  }
+
+  private async verifyWeixinChild(row: InboxRow, target: string, identity: WeixinIdentity): Promise<void> {
+    const repos = this.repos!, trigger = await repos.triggerEvents.byOrigin('weixin', row.event_id);
+    const work = await repos.workItems.byWorkerSession(target);
+    if (trigger && matchesWeixinInput(this.backupWorkspaceId, identity, trigger, row)
+      && work?.origin === 'weixin' && work.parent_session_id === identity.sessionId && work.child_session_id === target
+      && work.delivery === 'weixin' && isDeepStrictEqual(work.delivery_target, identity)) {
+      for (const link of await repos.triggerDispositions.ofTrigger(trigger.id)) {
+        if (link.kind !== 'decision' || !link.decision_id || link.work_item_id !== work.id) continue;
+        const decision = await repos.routingDecisions.get(link.decision_id);
+        if (decision?.kind === 'attach' && decision.work_item_id === work.id && decision.decision_item_id === link.decision_item_id) return;
+      }
+    }
+    throw new Error('无法核对微信补充与原交办会话的归属。');
+  }
+
+  private async checkWeixinInputIdle(target: string, request: string, entry: string): Promise<void> {
+    let history: DshSession;
+    try { history = await readWeixinSession(this.ctx, target); }
+    catch (error) {
+      // #338: a genuinely absent session cannot run or queue the input.
+      if ((error as Error).name === 'SessionPersistenceNotFoundError' && !this.ctx.sessions.get?.(target)) return;
+      throw error;
+    }
+    const parent = history.header.parentSession, child = target !== entry;
+    if (history.id !== target || history.header.cwd !== this.workspace?.statePath
+      || (typeof parent === 'string' ? parent : parent?.id) !== (child ? entry : undefined)) throw new Error('原会话工作区或父子归属不符。');
+    const host = await this.ctx.sessionController.state?.({ sessionId: target }, this.lifetime.signal);
+    if (!host || host.running || (child ? host.queue?.length || hasQueuedWorkerInput(history)
+      : host.queue?.some(item => item.rpcId === request) || inspectWeixinInput(history, request).state === 'queued')) {
+      throw new Error('原会话仍在运行或排队，请先在原会话取消或完成；不会重复提交。');
+    }
   }
 
   /** Whether the turn that took `row` had taken work from it before the process was lost (#346). Through the
@@ -2793,6 +2909,23 @@ export class PaRuntime {
         const row = await repos.inbox.get(candidate.event_id);
         if (!row || row.status !== 'admitted' || !row.request_id || !row.target_session ||
             row.request_id !== candidate.request_id || row.target_session !== candidate.target_session) return;
+        const trigger = await repos.triggerEvents.byOrigin('weixin', row.event_id);
+        if (trigger && trigger.session_id !== row.target_session) {
+          if (!await weixinSupplementFinished(repos, this.backupWorkspaceId, trigger, row).catch(() => false)) return;
+          this.inboxLifecycle.restore(row);
+          await this.inboxLifecycle.complete(row.target_session, new Set([row.request_id]), async () => {});
+          return;
+        }
+        if (trigger) {
+          try {
+            await recoverWeixinReply({ repos, host: this.ctx, routing: this.routingFor(), workspaceId: this.backupWorkspaceId,
+              cwd: workspace.statePath, inbox: this.inboxLifecycle, weixin: this.weixin }, row, trigger);
+          } catch {
+            await repos.inbox.mark(row.event_id, { status: 'admitted', error: '原微信输入或回执待核对；未重新提交。' },
+              { sessionId: row.target_session, requestId: row.request_id }).catch(() => {});
+          }
+          return;
+        }
         this.inboxLifecycle.restore(row);
         try {
           const envelope = row.payload as WeixinEnvelope, binding = await repos.weixin.get(row.binding_generation!);
@@ -2825,7 +2958,12 @@ export class PaRuntime {
     }
   }
 
-  private remoteBusinessWork(item: WorkItemRow): boolean {
+  private remoteBusinessWork(item: WorkItemRow, sessionId: string): boolean {
+    if (item.origin === 'weixin' || item.delivery === 'weixin') {
+      const binding = this.weixin.remote(sessionId);
+      if (!binding?.enabled || binding.state !== 'active' || binding.workspace_id !== this.backupWorkspaceId
+        || item.parent_session_id !== sessionId || !item.delivery_target || !sameWeixinIdentity(item.delivery_target, weixinIdentity(binding))) return false;
+    }
     return item.execution_mode !== 'skill' && !item.id.startsWith('pa24-material-') &&
       !!this.config?.enabledWorkers.includes(item.role) && !['handwriting', 'minutes', 'digest'].includes(item.role) &&
       (item.role !== 'skill' || !!item.skill && this.config.extraBusinessSkills.includes(item.skill));
@@ -2867,6 +3005,7 @@ export class PaRuntime {
 
   private get routerEntry(): boolean { return !!this.routingMode(this.backupWorkspaceId, this.db?.kind); }
   private get routerPilot(): boolean { return this.routingMode(this.backupWorkspaceId, this.db?.kind) === 'pilot'; }
+  private get weixinEntryId() { return this.routerPilot ? this.weixin.activeSession(this.backupWorkspaceId) : undefined; }
   private routingPolicy() {
     const version = this.skillPermissionHash();
     return this.routerPilot ? pilotPolicy(version) : version;
@@ -2881,7 +3020,7 @@ export class PaRuntime {
       this.routingInstance = { repos, entry: new RoutingEntry({
         db, repos, router: new WorkRouter({ db, repos, verify: trigger => this.routingVerdict(trigger), policyVersion: () => this.routingPolicy(),
           evaluationTimeoutMs: this.options.evaluationTimeoutMs ?? DEFAULT_EVALUATION_TIMEOUT_MS }),
-        leadSessionId: () => this.accessSessionId!, policyVersion: () => this.routingPolicy(),
+        leadSessionId: () => this.accessSessionId!, weixinSessionId: () => this.weixinEntryId, policyVersion: () => this.routingPolicy(),
         submit: (row, requestId, note) => this.submitOwnerMessage(row, requestId, note), notify: (key, text, trigger) => this.notifyEntry(key, text, trigger),
       }) };
     }
@@ -2894,8 +3033,9 @@ export class PaRuntime {
     const config = this.config, policyVersion = this.routingPolicy();
     const refused = (reason: string): AdmissionVerdict => ({ admitted: false, reason, policyVersion });
     if (!config || !this.repos) return refused('工作区尚未就绪');
-    if (trigger.session_id !== this.accessSessionId) return refused('发起入口已更换');
-    if (this.routerPilot && trigger.source === 'feishu') {
+    const sessionId = trigger.source === 'weixin' ? this.weixinEntryId : this.accessSessionId;
+    if (!sessionId || trigger.session_id !== sessionId) return refused('发起入口已更换');
+    if (this.routerPilot) {
       try {
         const { workspaceId } = await this.ontologyWorkspace();
         await checkEntry(this.entryContext(workspaceId), trigger);
@@ -2904,30 +3044,39 @@ export class PaRuntime {
     }
     const owner = trigger.source_identity.slice(trigger.source_identity.lastIndexOf('/') + 1);
     if (trigger.source === 'feishu') return owner === config.ownerOpenId ? { admitted: true, policyVersion } : refused('来源身份已不是当前绑定的主人');
-    // WeChat: the binding generation the event arrived under must still be the one in force.
-    const remote = this.weixin.remote(trigger.session_id);
-    if (!remote || remote.workspace_id !== this.backupWorkspaceId || !remote.enabled || remote.state !== 'active' || remote.generation !== trigger.binding_generation) {
-      return Promise.resolve(refused('微信绑定已更换或停止，原事件不再接纳'));
-    }
-    try { return this.weixin.assertActive(trigger.session_id).then(() => ({ admitted: true, policyVersion }), (error: Error) => refused(error.message)); }
-    catch (error) { return Promise.resolve(refused((error as Error).message)); }
+    return refused('微信入口未启用逐项分派');
   }
 
   /** Hands an owner message to the Lead: the durable admission every inbound owner message gets. */
   private async submitOwnerMessage(row: InboxRow, requestId: string, note?: string): Promise<void> {
-    const event = row.payload as InboundEvent;
+    const remote = row.source === 'weixin';
     if (this.routerPilot) {
-      const trigger = await this.repos!.triggerEvents.byOrigin('feishu', row.event_id);
+      const trigger = await this.repos!.triggerEvents.byOrigin(remote ? 'weixin' : 'feishu', row.event_id);
       if (!trigger || !(await this.routingVerdict(trigger)).admitted) throw new Error('原入口或来源身份已变化，不再投递。');
     }
-    const content: ContentBlock[] = [{ type: 'text', text: `${String(event.text ?? '').trim()}\n\n[接入信息：当前时间 ${nowIso()}，用户时区 ${this.config!.timeZone}。]` }];
+    let sessionId = this.accessSessionId!;
+    if (remote) {
+      const binding = await this.weixin.assertActive(row.payload.sessionId);
+      if (!this.routerPilot || !sameWeixinIdentity(row.payload, weixinIdentity(binding))) throw new Error('原微信主人或绑定已变化。');
+      await this.weixin.sessions.ensure(binding, { id: this.workspace!.id, path: this.workspace!.statePath }, false);
+      sessionId = binding.session_id;
+    }
+    const content: ContentBlock[] = [{ type: 'text', text: remote ? row.payload.text
+      : `${String(row.payload.text ?? '').trim()}\n\n[接入信息：当前时间 ${nowIso()}，用户时区 ${this.config!.timeZone}。]` }];
     // What a run said in handing the message back (#350): after the owner's words, as a block of its own.
     if (note) content.push({ type: 'text', text: note });
-    await this.submitToSession(this.accessSessionId!, requestId, content, this.config!.timeZone, row.event_id);
+    await this.submitToSession(sessionId, requestId, content, this.config!.timeZone, row.event_id);
   }
 
   /** Tells the owner, where they sent the event from, something the event left for them. */
   private async notifyEntry(dedupKey: string, text: string, trigger: TriggerEventRow): Promise<void> {
+    if (trigger.source === 'weixin') {
+      const target = trigger.reply_target as WeixinIdentity | null;
+      const row = await this.repos!.inbox.get(trigger.origin_event_id);
+      if (!target || !row || !matchesWeixinInput(this.backupWorkspaceId, target, trigger, row))
+        throw new Error('无法核验原微信消息与投递身份。');
+      return this.weixin.enqueue(dedupKey, target, { inboxEventId: row.event_id }, text);
+    }
     const target = String(trigger.reply_target ?? '');
     if (trigger.source === 'feishu' && target.startsWith('feishu:')) {
       await this.repos!.outbox.enqueue({ dedupKey, channel: 'feishu', target: target.slice('feishu:'.length), kind: 'text', content: { text } });
@@ -3187,6 +3336,7 @@ export class PaRuntime {
 
   /** The tools the isolated message entry adds to a role's list: none while the entry is off. */
   routerEntryTools(role: string | null, agent?: DshAgent): string[] {
+    if (role === 'weixin-access') return this.routerPilot ? ['pa24_route'] : [];
     if (role !== 'feishu-access') return [];
     const pending = this.preparingWorkspace;
     const enabled = pending && agent?.id === pending.accessSessionId && agent.session.header.cwd === pending.workspace.statePath
@@ -3281,7 +3431,7 @@ export class PaRuntime {
         const route = await this.repos.messageRoutes.lookup(event.parentMessageId);
         // With the isolated entry on, a reply that names work the entry routed goes to that work as a
         // supplement (#350): no new evaluation, and the Lead is not asked. What names nothing routed goes on as before.
-        if (this.routingFor() && await this.gate(this.accessSessionId!, () => this.attachReply(row, event, input))) return;
+        if (this.routingFor() && await this.gate(this.accessSessionId!, () => this.attachReply(this.feishuOwnerMessage(row, event, input), event.parentMessageId!))) return;
         if (!route) {
           await this.notifyOwner(
             `route-unknown:${event.eventId}`,
@@ -3319,13 +3469,7 @@ export class PaRuntime {
       if (routing) {
         // The isolated entry: one event, evaluated in its turn; the message waits here while another
         // evaluation of the conversation is in progress.
-        const config = this.config, owner = config.ownerOpenId || event.senderOpenId;
-        const app = event.appId || this.secretEnv()[config.appIdEnv] || '';
-        await this.gate(this.accessSessionId!, () => routing.receive({
-          row,
-          source: { kind: 'feishu', app, tenant: event.tenantKey ?? '', owner, originEventId: event.eventId },
-          text: input, replyTarget: `feishu:${owner}`, originMessageId: event.messageId,
-        }));
+        await this.gate(this.accessSessionId!, () => routing.receive(this.feishuOwnerMessage(row, event, input)));
         return;
       }
       const requestId = `feishu:${event.eventId}`;
@@ -3341,42 +3485,44 @@ export class PaRuntime {
     });
   }
 
-  /** A reply to one of our messages, with the isolated entry on (#350): the work it names takes it as a
-   * supplement — no new evaluation, work item or mandate. A reply that may belong to more than one item is
-   * asked about once; the owner's answer, read back by the question's own message id, takes the original
-   * words to the item they name. False when it names nothing the entry routed: it is read as a new message. */
-  private async attachReply(row: InboxRow, event: InboundEvent, input: string): Promise<boolean> {
-    const routing = this.routingFor(), parentMessageId = event.parentMessageId;
-    if (!routing || !parentMessageId) return false;
-    const located = await routing.attach.locate(parentMessageId);
+  private feishuOwnerMessage(row: InboxRow, event: InboundEvent, text: string): OwnerMessage {
+    const config = this.config!, owner = config.ownerOpenId || event.senderOpenId;
+    const app = event.appId || this.secretEnv()[config.appIdEnv] || '';
+    return { row, text, source: { kind: 'feishu', app, tenant: event.tenantKey ?? '', owner, originEventId: event.eventId },
+      replyTarget: `feishu:${owner}`, originMessageId: event.messageId };
+  }
+
+  /** A native quote with insufficient evidence can never become a fresh delegation. */
+  private async attachReply(message: OwnerMessage, parent: string | null, remote?: WeixinIdentity): Promise<boolean> {
+    const routing = this.routingFor();
+    if (!routing) return false;
+    const { row, text: input } = message;
+    const located = remote ? await routing.attach.locateWeixin(parent, input, remote) : await routing.attach.locate(parent!);
     const reject = async () => {
-      await this.repos!.inbox.mark(row.event_id, { status: 'rejected', error: '原引用、身份或授权无法核验，没有接续。' });
+      if (remote) await this.rejectWeixinReference(row, remote);
+      else await this.repos!.inbox.mark(row.event_id, { status: 'rejected', error: '原引用、身份或授权无法核验，没有接续。' });
       return true;
     };
     if (located.kind === 'invalid') return reject();
-    if (located.kind === 'none' || !located.candidates.length) return false;
+    if (located.kind === 'none' || !located.candidates.length) return remote && parent ? reject() : false;
     const candidates = located.candidates;
     const chosen = located.kind === 'answer' ? pickItem(candidates, input) : candidates.length === 1 ? candidates[0] : null;
-    const config = this.config!, owner = config.ownerOpenId || event.senderOpenId, app = event.appId || this.secretEnv()[config.appIdEnv] || '';
-    // Registered like every owner message the entry settles, under the platform's id of this one: a question
-    // about it is answered by quoting it. A reply that goes another path is not the entry's event.
-    const { trigger, duplicate } = await routing.registerMessage({
-      source: { kind: 'feishu', app, tenant: event.tenantKey ?? '', owner, originEventId: event.eventId },
-      row, text: input, replyTarget: `feishu:${owner}`, originMessageId: event.messageId,
-    });
+    const { trigger, duplicate } = await routing.registerMessage(message);
     if (duplicate) return true;
     if (this.routerPilot) {
       const context = this.entryContext(trigger.workspace_id);
       if (!(await this.routingVerdict(trigger)).admitted) return reject();
+      const sameEntry = (other: TriggerEventRow) => other.source === trigger.source && other.session_id === trigger.session_id
+        && other.binding_generation === trigger.binding_generation && other.source_identity === trigger.source_identity;
       try {
         if (located.kind === 'answer') for (const prior of [located.supplement, ...located.earlier]) {
-          if (prior.source_identity !== trigger.source_identity) return reject();
+          if (!sameEntry(prior)) return reject();
           await checkEntry(context, prior);
         }
         // Dropping a missing or revoked member would renumber later choices.
         for (const candidate of candidates) {
           const prior = await assertRoutedEntry(context, candidate.item, candidate === chosen ? 'continue' : 'identify');
-          if (prior.trigger.source_identity !== trigger.source_identity) return reject();
+          if (!sameEntry(prior.trigger)) return reject();
         }
       } catch { return reject(); }
     }
@@ -3387,7 +3533,7 @@ export class PaRuntime {
       // take it up again.
       const withLead = await this.repos!.routingEvals.activeForTrigger(trigger.id);
       await this.repos!.inbox.mark(row.event_id, withLead
-        ? { status: 'admitted', requestId: leadRequestId(row.event_id, withLead), targetSession: this.accessSessionId! }
+        ? { status: 'admitted', requestId: leadRequestId(row.event_id, withLead, trigger.source), targetSession: trigger.session_id }
         : { status: 'delivered', requestId: `handback:${row.event_id}`, error: '已由承办的交办交回，不再并回原交办。' });
       return true;
     }
@@ -3450,12 +3596,15 @@ export class PaRuntime {
     const named = input.answers.length ? `主人回复澄清消息，选定事项「${item.title}」` : `引用原事项「${item.title}」`;
     const text = `[本人补充] ${input.supplement.text ?? ''}${input.answers.length ? `\n[主人在选择时写道] ${choosing}` : ''}\n\n[路由依据：${named}]`;
     const decision = await attach.attach({ trigger: input.supplement, candidate, reason: input.reason, policyVersion: this.routingPolicy(),
-      note: input.reason === 'owner_answer' ? named : { quoted_result: '引用原事项的结果', quoted_receipt: '引用接纳回执，回执只列了这一项', quoted_message: '引用原消息，原消息只建了这一项' }[input.reason],
+      note: input.reason === 'owner_answer' ? named : { owner_number: '本人原话指定唯一交办编号', quoted_result: '引用原事项的结果', quoted_receipt: '引用接纳回执，回执只列了这一项', quoted_message: '引用原消息，原消息只建了这一项' }[input.reason],
       answeredBy: input.answers });
     let outcome = 'accepted';
     try {
       await this.inboxLifecycle.admit(item.child_session_id ?? item.id, input.inboxEventId, `followup:${input.inboxEventId}`, async () => {
-        const ownerInput: WorkOwnerInput = { kind: 'feishu', sourceId: input.supplement.origin_event_id, authority: this.planConversationAuthority(),
+        const { source, session_id, reply_target } = input.supplement;
+        const ownerInput: WorkOwnerInput = { kind: source, sourceId: input.supplement.origin_event_id,
+          ...(source === 'weixin' ? { remoteIdentity: reply_target as WeixinIdentity } : {}),
+          authority: this.planConversationAuthority(source === 'weixin' ? session_id : undefined),
           messages: [{ id: input.supplement.origin_event_id, text: input.supplement.text ?? '' }] };
         try { return (await this.workLifecycle.resume(item.id, text, !finished, ownerInput)).acceptedMessageId; }
         catch (error) { outcome = (error as { outcome?: string }).outcome ?? 'rejected'; throw error; }
@@ -3522,7 +3671,9 @@ export class PaRuntime {
       deliveryBound: async work => {
         if (work.delivery === 'weixin') {
           const binding = this.weixin.remote(work.parent_session_id), target = work.delivery_target as WeixinIdentity | null;
-          return !!binding && !!target && sameWeixinIdentity(target, weixinIdentity(binding));
+          const active = this.backupWorkspaceId && await this.repos!.weixin.active(this.backupWorkspaceId);
+          return !!binding && !!active && !!active.enabled && !!target && sameWeixinIdentity(target, weixinIdentity(active))
+            && sameWeixinIdentity(target, weixinIdentity(binding));
         }
         return !!this.config?.ownerOpenId && /^(feishu|owner)/.test(work.delivery);
       },
@@ -3540,7 +3691,7 @@ export class PaRuntime {
     if (!routing || !item.decision_id || !((end === 'timed_out' && item.status === 'stopped') || ['completed', 'failed'].includes(item.status))) return;
     for (const input of await this.repos!.workerRuns.unreadSupplements(item.id)) {
       const eventId = input.scope.ownerInput?.messages[0]?.id ?? '';
-      const trigger = eventId ? await this.repos!.triggerEvents.byOrigin('feishu', eventId) : null;
+      const trigger = eventId ? await this.repos!.triggerEvents.byOrigin(item.origin === 'weixin' ? 'weixin' : 'feishu', eventId) : null;
       if (!trigger) continue;
       const { repeated } = await routing.handback.record({ trigger, workItem: item, code: 'ended_unread', policyVersion: this.routingPolicy(),
         reason: `「${item.title}」已${end === 'timed_out' ? '超时结束' : item.status === 'completed' ? '办完' : '结束（未完成）'}，这条补充没有被读到，也没有答复过。` });
@@ -3632,7 +3783,7 @@ export class PaRuntime {
         await this.repos.notes.recordReadEvidence({ sessionId: session.id, callId: String(callId), toolName: String(call.data.name), configuration: this.minutesConfiguration(), state: readable ? 'succeeded' : 'failed' });
       }).catch(error => { if (!this.closed) console.warn(`[pa24] 听记读取证据保存失败：${(error as Error).message}`); });
     }
-    if (!this.closed && event.type === 'user/message' && session.id === this.accessSessionId && this.routingFor()) {
+    if (!this.closed && event.type === 'user/message' && (session.id === this.accessSessionId || session.id === this.weixinEntryId) && this.routingFor()) {
       const rpcId = event.data.source?.rpcId, binding = this.workspaceBinding;
       if (typeof rpcId === 'string') {
         void this.executions.afterTransition(async () => {
@@ -3655,19 +3806,24 @@ export class PaRuntime {
     this.usage.modelRequests += 1;
     await this.modelBudgets.observe(session).catch(error => console.warn(`[pa24] 模型用量等待持久事件补录：${(error as Error).message}`));
     if (await this.skillRuns.onSession(session)) return;
-    if (this.weixin.remote(session.id)) { await this.reconcileWeixinInputs(session.id); return; }
-    if (session.id === this.accessSessionId) await this.ctx.sessions.flush(session).catch(() => { });
+    const remote = this.weixin.remote(session.id);
+    if (remote && !this.routerPilot) { await this.reconcileWeixinInputs(session.id); return; }
+    if (session.id === this.accessSessionId || remote) {
+      const durable = await this.ctx.sessions.flush(session).catch(() => false);
+      if (remote && !durable) return;
+    }
     const turn = event.data.turn;
     const consumed = consumedTurn(session, turn);
     const failure = event.data.reason?.error;
     const messages = session
       .ownEvents()
       .filter(e => e.type === 'assistant/message' && e.data.turn === turn && !e.data.interrupted);
-    const output = textOf(messages.at(-1)?.data?.message?.content);
+    const content = messages.at(-1)?.data?.message?.content;
+    const output = remote ? weixinFinalAnswer(event.data.reason, content) : textOf(content);
 
-    if (session.id === this.accessSessionId) {
+    if (session.id === this.accessSessionId || remote) {
       const reply = failure
-        ? `本轮未完成：${failure.code === 'MISSING_CREDENTIAL' ? 'dsh 尚未配置模型，请先在模型设置中配置。' : failure.message ?? '模型执行失败'}`
+        ? remote ? '本轮未完成，请在电脑端核对原交办。' : `本轮未完成：${failure.code === 'MISSING_CREDENTIAL' ? 'dsh 尚未配置模型，请先在模型设置中配置。' : failure.message ?? '模型执行失败'}`
         : output || '（本轮没有产生回复）';
       // The isolated entry ends the evaluations this turn consumed and hands the next waiting event to the
       // Lead. Where the turn accepted work, the owner gets its acceptance receipt instead of its output.
@@ -3675,18 +3831,27 @@ export class PaRuntime {
       const requests = new Map<string, string>();
       if (routing) for (const id of consumed.requestIds) {
         const row = await this.repos.inbox.leadInput(id, session.id);
-        if (row) requests.set(row.event_id, id);
+        if (row && (!remote || await this.repos.triggerEvents.byOrigin('weixin', row.event_id))) requests.set(row.event_id, id);
       }
-      const failed = !!failure || ['error', 'blocked', 'interrupted'].includes(event.data.reason?.kind);
+      if (remote && !requests.size) { await this.reconcileWeixinInputs(session.id); return; }
+      const failed = remote ? !output : !!failure || ['error', 'blocked', 'interrupted'].includes(event.data.reason?.kind);
       const answers = turnAnswers(session, turn, failed ? undefined : reply);
       const request = (id: string) => requests.get(id) ?? `feishu:${id}`;
       const answer = (id: string) => answers.get(request(id)) ?? reply;
       const unanswered = (id: string) => failed && !answers.has(request(id));
       const settle = async (replies: Record<string, string | null>) => {
-        await this.inboxLifecycle.complete(session.id, consumed.requestIds, async inboxId => {
+        // An interrupted WeChat turn without a receipt remains available
+        // for local review. Its partial output is never a completed answer.
+        const settled = remote ? new Set([...requests].filter(([id]) => replies[id] !== null).map(([, id]) => id)) : consumed.requestIds;
+        await this.inboxLifecycle.complete(session.id, settled, async inboxId => {
           // No entry, or nothing said to this message: the turn's own reply. Null: a late turn's output, which is not sent.
           const text = replies[inboxId] === undefined ? answer(inboxId) : replies[inboxId];
           if (text == null) return;
+          if (remote) {
+            const trigger = await this.repos!.triggerEvents.byOrigin('weixin', inboxId);
+            if (!trigger || trigger.session_id !== session.id) throw new Error('原微信交办入口无法核验。');
+            return this.notifyEntry(`reply:${inboxId}:${turn}`, text, trigger);
+          }
           const row = await this.repos!.inbox.get(inboxId);
           await this.repos!.outbox.enqueue({
             dedupKey: `reply:${inboxId}:${turn}`, channel: 'feishu',
@@ -3695,7 +3860,7 @@ export class PaRuntime {
         }, id => !routing && unanswered(id) ? String(failure?.message ?? '模型执行失败') : undefined);
       };
       if (!routing) { await settle({}); return; }
-      await this.gate(session.id, () => routing.turnEnd(turn, [...requests.keys()], reply, { failed: unanswered, settle, answer }));
+      await this.gate(session.id, () => routing.turnEnd(turn, [...requests.keys()], reply, { session, failed: unanswered, settle, answer }));
       return;
     }
 
@@ -3807,15 +3972,28 @@ export class PaRuntime {
       // The isolated message entry (#349): in a turn that consumed a routed owner message the delegation is
       // the acceptance of one of that message's items, through the same interface pa24_route uses.
       const routed = !panelInput && role === 'feishu-access' && this.routingFor() ? await this.routingTools.routedTurn(agent) : null;
-      if (role === 'feishu-access' && this.routerPilot && (routed || args.worker !== 'handwriting' || !args.noteId)) {
+      if (this.routerPilot && ((role === 'feishu-access' && (routed || args.worker !== 'handwriting' || !args.noteId))
+        || (role === 'weixin-access' && args.worker !== 'reminders'))) {
         return { status: 'needs-routing', businessExecuted: false, reason: '本工作区的本人私聊只通过 pa24_route 按项交办，不能以整项角色权限代办。' };
       }
       if (routed) return this.routingTools.delegateCompat(args, agent, role, routed);
       const prepared = await this.prepareDelegation(args, agent, role, panelInput);
       const { config, workspace, roleDef, skillDefinition, title, instruction, ownerInput, note } = prepared;
       const origin = role === 'weixin-access' ? 'weixin' as const : agent.id === this.accessSessionId ? 'feishu' as const : 'local' as const;
-      const id = `pa24-work-${args.worker}-${randomUUID()}`;
+      // Only the dedicated F54 plan conversation uses the compatibility
+      // tool in a WeChat pilot. One owner input can open at most one.
+      const planInput = origin === 'weixin' && this.routerPilot && args.worker === 'reminders';
+      if (planInput && !ownerInput?.sourceId) throw new Error('缺少微信计划交办的原消息编号。');
+      const id = planInput ? weixinPlanWorkId(agent.id, ownerInput!.sourceId) : `pa24-work-${args.worker}-${randomUUID()}`;
       const fresh = await this.workLifecycle.admit(async () => {
+        if (planInput) {
+          const turn = await this.routingTools.routedTurn(agent);
+          const event = turn?.events.length === 1 && turn.events[0];
+          const active = event && await this.repos!.routingEvals.activeForTrigger(event.trigger.id);
+          if (!event || !event.live || !active || active.lead_session_id !== agent.id
+            || event.trigger.origin_event_id !== ownerInput?.sourceId || event.inbox.payload.replyTo
+            || await this.repos!.workItems.get(id)) throw new Error('这条微信消息未能核对或已有交办。请先查看原计划或交办进度。');
+        }
         if (this.workspace !== workspace) throw new Error('工作区已切换，请在当前工作区重新交办。');
         if (note) {
           const current = await this.repos!.notes.getNote(note.id);
@@ -3859,7 +4037,9 @@ export class PaRuntime {
     return this.executions.run(async () => {
       await this.assertCall(agent);
       if (!this.routingFor()) throw new Error('本宿主未启用隔离消息入口，pa24_route 不可用；交办请用 pa24_delegate。');
-      if (this.roleFor(agent) !== 'feishu-access') throw new Error('pa24_route 只在隔离消息入口的会话里可用。');
+      const role = this.roleFor(agent);
+      if (role !== 'feishu-access' && !(role === 'weixin-access' && this.routerPilot)) throw new Error('pa24_route 只在隔离消息入口的会话里可用。');
+      if (role === 'weixin-access' && !await this.ctx.sessions.flush(agent.session)) throw new Error('微信主人输入尚未确认持久化。');
       const turn = await this.routingTools.routedTurn(agent);
       if (!turn) throw new Error('这一回合没有取用经隔离入口送来的主人消息，pa24_route 无从分派。');
       if (this.routerPilot) for (const { trigger } of turn.events) {
@@ -4009,7 +4189,7 @@ export class PaRuntime {
       return this.gate(`work-control:${id}`, async () => {
         const controls = this.repos!.workControls, item = await this.repos!.workItems.get(id);
         if (!item) throw new Error('原交办不存在。');
-        if (requester && this.weixin.remote(requester.id) && (!this.remoteBusinessWork(item) || input.op === 'review')) throw new Error('此交办或核对操作仅可在电脑端办理。');
+        if (requester && this.weixin.remote(requester.id) && (!this.remoteBusinessWork(item, requester.id) || input.op === 'review')) throw new Error('此交办或核对操作仅可在电脑端办理。');
         if (item.id.startsWith('pa24-material-') && !['review', 'new-goal'].includes(String(input.op))) throw new Error('资料直接操作请在原资料详情核对回执并明确重试；不能启动或接续模型 Worker。');
         const { workspaceBinding: _binding, ...stable } = input;
         const hash = createHash('sha256').update(JSON.stringify(stable)).digest('hex');
@@ -4065,18 +4245,26 @@ export class PaRuntime {
       const repos = this.repos!;
       if (args.action === 'list') {
         const items = await repos.workItems.list(undefined, 50);
-        if (remote) return { items: items.filter(item => this.remoteBusinessWork(item)).map(item => this.remoteWorkView(item)) };
+        if (remote) return { items: items.filter(item => this.remoteBusinessWork(item, agent.id)).map(item => this.remoteWorkView(item)) };
         return { items: items.map(({ instruction, result_ref, ...view }) => view) };
       }
       const id = String(args.workId ?? '');
       const item = await repos.workItems.get(id);
       if (!item) throw new Error('事项不存在。');
-      if (remote && !this.remoteBusinessWork(item)) throw new Error('此交办仅可在电脑端核对和操作。');
+      if (remote && !this.remoteBusinessWork(item, agent.id)) throw new Error('事项不存在。');
+      if (remote) {
+        const owner = await this.captureOwnerInput(agent);
+        const ids = owner?.messages.length === 1 ? weixinWorkIds(owner.messages[0]!.text) : [];
+        if (ids.length !== 1 || ids[0] !== id) throw new Error('请在本次微信消息里明确写出一个交办编号。');
+        if (args.action === 'stop' && !/^(?:请)?(?:停止|停下|终止)(?:交办|事项)?\s*[:：]?\s*pa24-work-[a-zA-Z0-9_-]+[。!！]?$/u.test(owner!.messages[0]!.text.trim()))
+          throw new Error('如需停止，请明确说“停止 交办编号”。');
+        if (this.routerPilot && item.decision_id && !['inspect', 'stop'].includes(args.action))
+          throw new Error('请引用原交办的微信结果，按本次原话继续办理。');
+      }
       if (args.action === 'inspect') {
         if (remote) return this.remoteWorkView(item);
         return this.runHistory.work({ workId: id, workspaceBinding: this.workspaceBinding });
       }
-      if (remote && !await this.captureOwnerInput(agent)) throw new Error('需要当前微信主人实际消费的原始指令才能调整交办。');
       if (['supplement', 'accept', 'return', 'new-goal'].includes(args.action)) {
         const result = await this.changeWork({ ...args, op: args.action, confirm: true, requestId: args.requestId ?? randomUUID(), expectedRevision: args.expectedRevision ?? item.revision, workspaceBinding: this.workspaceBinding }, agent);
         if (!remote) return result;
@@ -4134,7 +4322,8 @@ export class PaRuntime {
     const routing = this.routingFor();
     if (!routing) return refused('本宿主未启用隔离消息入口，交回的补充没有重新评估的入口。');
     // Only what the entry handed this work, at the entry in use, can go back to it.
-    const heldMessages = (await routing.handback.held(held.run.id)).filter(entry => entry.trigger.session_id === this.accessSessionId);
+    const heldMessages = (await routing.handback.held(held.run.id)).filter(({ trigger }) =>
+      trigger.session_id === held.item.parent_session_id && trigger.session_id === (trigger.source === 'weixin' ? this.weixinEntryId : this.accessSessionId));
     if (!heldMessages.length) return refused('这个运行没有持有可交回的补充。');
     const named = args.text === undefined ? heldMessages : heldMessages.filter(entry => (entry.trigger.text ?? '').includes(String(args.text)));
     if (!named.length) return refused('交回的 text 须是所持补充原话里的一段。');
@@ -4247,7 +4436,7 @@ export class PaRuntime {
 
   private entryContext(workspaceId: string) {
     const config = this.config!;
-    return { repos: this.repos!, config, workspaceId, requireTenant: this.routerPilot, entryId: this.accessSessionId ?? '', appId: this.secretEnv()[config.appIdEnv] ?? '' };
+    return { repos: this.repos!, config, workspaceId, weixinSessionId: this.weixinEntryId, requireTenant: this.routerPilot, entryId: this.accessSessionId ?? '', appId: this.secretEnv()[config.appIdEnv] ?? '' };
   }
 
   private async checkWorkOrigin(item: WorkItemRow, workspaceId: string) {
@@ -4371,6 +4560,14 @@ export class PaRuntime {
    * damaged data. Only an authorization fixed to the item is read otherwise; an item without one — delegated
    * directly, or by the compatible tool — is left to the action's own checks, as before. */
   private async authorizedWorkAction(item: WorkItemRow, action: string, args: Record<string, unknown>): Promise<ActionVerdict> {
+    if (item.origin === 'weixin' && item.role === 'reminders' && !ordinaryWeixinReminder.test(item.id)) {
+      const source = item.owner_input;
+      if (source?.kind !== 'weixin' || !source.sourceId || item.id !== weixinPlanWorkId(item.parent_session_id, source.sourceId))
+        return { allowed: false, code: 'not_granted', reason: '微信计划交办的原消息与编号不符，请核对原交办。', target: null, grant: null, allowedActions: [] };
+      const allowedActions = ['digest_list', 'digest_control', 'digest_enable'];
+      if (!allowedActions.includes(action)) return { allowed: false, code: 'not_granted',
+        reason: '微信常用计划只开放查询、预览和本人确认。', target: null, grant: null, allowedActions };
+    }
     const mandate = item.mandate_id ? await this.repos!.workMandates.forWork(item.id) : null;
     if (mandate && isPilotPolicy(mandate.policy_version) && !Object.hasOwn(workActions, action) && item.mandate_state !== 'revoked') {
       const { workspaceId } = await this.ontologyWorkspace();

@@ -21,7 +21,7 @@ import { captureWorkOwnerInput } from './work-owner-input.js';
 import { skillHash } from './skill-package.js';
 import { wordCount } from './word-count.js';
 import { PLAN_ITEM_CRITERIA, WORKER_PROMPTS } from './prompts.js';
-import { evidenceTools, pinAcceptedItem } from './ontology-worker.js';
+import { evidenceTools, pinAcceptedItem, weixinCapability } from './ontology-worker.js';
 import { ROLE_TOOLS } from './local-tool-access.js';
 import { assertDirectCalendarWords, calendarInstruction, namedCalendarSource } from './calendar-instruction.js';
 import { todoInstruction, todoSource, type TodoInstruction } from './todo-instruction.js';
@@ -231,11 +231,18 @@ export class RoutingTools {
     if (!input || input.turn === undefined) return null;
     const events: RoutedEvent[] = [];
     for (const message of input.messages) {
-      const rpcId = agent.session.ownEvents().find(row => row.type === 'user/message' && row.data.id === message.id)?.data.source?.rpcId;
+      const consumed = agent.session.ownEvents().find(row => row.type === 'user/message' && row.data.id === message.id)?.data;
+      const rpcId = consumed?.source?.rpcId;
       if (typeof rpcId !== 'string') continue;
       const inbox = await entry.repos.inbox.leadInput(rpcId, agent.id);
-      const trigger = inbox ? await entry.repos.triggerEvents.byOrigin('feishu', inbox.event_id) : null;
-      if (inbox && trigger) events.push({ inbox, trigger, live: inbox.status === 'admitted' });
+      if (!inbox) continue;
+      const trigger = await entry.repos.triggerEvents.forInbox(inbox.event_id);
+      if (!trigger || trigger.session_id !== agent.id) continue;
+      // The first block is the exact owner text. A handback note in a later block cannot authorize anything.
+      if (trigger.source === 'weixin' && (!this.deps.pilot?.() || entry.db.kind !== 'sqlite' || input.messages.length !== 1
+        || consumed?.content?.[0]?.type !== 'text' || consumed.content[0].text !== inbox.payload.text
+        || !(await this.deps.verdict(trigger)).admitted)) throw new Error('微信原输入或绑定未核实，不能分派。');
+      events.push({ inbox, trigger, live: inbox.status === 'admitted' });
     }
     return events.length ? { turn: input.turn, events } : null;
   }
@@ -273,6 +280,7 @@ export class RoutingTools {
    * otherwise hands back what has to be chosen. */
   async delegateCompat(args: DelegationArgs, agent: DshAgent, role: ReturnType<PaRuntime['roleFor']>, turn: RoutedTurn): Promise<unknown> {
     const event = this.oneEvent(turn), entry = this.entry()!, { router, repos } = entry;
+    if (event.trigger.source === 'weixin') throw new Error('微信交办请用 pa24_route 按本次原话逐项分派。');
     const items = await repos.routingItems.forTrigger(event.trigger.id);
     const decided: Array<{ item: (typeof items)[number]; workId: string; decisionId: string }> = [];
     for (const item of items) {
@@ -419,7 +427,7 @@ export class RoutingTools {
             event.trigger.occurred_at, timeZone, sources.meetingDurationMinutes, calendarSource(quote, sources)));
           if (typeof raw.action !== 'string' || !executor.actions.includes(raw.action)) throw new Error('本项须明确指定可执行的写动作 action。');
           if (raw.domain === 'todo') {
-            const instruction = todoInstruction(raw.action, basis.quote, event.trigger.occurred_at, timeZone);
+            const instruction = todoInstruction(raw.action, basis.quote, event.trigger.occurred_at, timeZone, event.trigger.source);
             const reference = instruction.action === 'task_create' ? undefined : await this.deps.todoReference?.(event.trigger, instruction);
             const sourceId = todoSource(sources, instruction, reference);
             if (targets.todo && targets.todo !== sourceId) throw new Error('所选清单与本人指定的原待办或创建目标不符。');
@@ -464,6 +472,9 @@ export class RoutingTools {
       const items = await repos.routingItems.forTrigger(event.trigger.id);
       const item = items.find(row => row.decision_item_id === id);
       if (!item) throw new Error(`「${quote}」不在这次消息的分派项清单里：先在 items 里提交，再决定。`);
+      const weixin = event.trigger.source === 'weixin';
+      if (weixin && (!this.deps.pilot?.() || entry.db.kind !== 'sqlite' || !['calendar', 'tasks', 'memo'].includes(item.role) || decision.read !== undefined))
+        throw new Error('微信逐项分派仅支持日程、待办和备忘检索，其他操作请到电脑端办理。');
       const prior = await repos.routingDecisions.acceptedFor(event.trigger.id, id);
       if (prior) return { quote, outcome: 'repeated', workId: prior.work_item_id!, decisionId: prior.id, decisionItemId: id, mandateId: prior.mandate_id! };
       if (decision.note != null && wordCount(String(decision.note)) > ROUTE_NOTE_WORDS) {
@@ -497,6 +508,12 @@ export class RoutingTools {
       // What the acceptance fixes: the role's grant narrowed to this item, or the Skill's declared actions narrowed to it.
       const registrations = access.writes.length || Object.keys(access.targets).length ? await repos.sources.list() : [];
       const grant = roleDef ? itemGrant(roleDef, access, sources, registrations) : null;
+      if (weixin && grant) {
+        grant.tools = grant.tools.filter(tool => ROLE_TOOLS.worker!.includes(tool));
+        grant.capabilities = grant.capabilities.filter(capability => weixinCapability(item.role, capability));
+        if (!grant.capabilities.length || access.writes.some(write => !grant.capabilities.some(row => row.name === write.action)))
+          throw new Error('微信交办不支持这项操作，请在电脑端核对。');
+      }
       // The acceptance and its line of the merged receipt are one write: an item is never on record as accepted
       // without its line, nor answered as refused with the work already made.
       const accepted = await entry.db.withTransaction(async tx => {

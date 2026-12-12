@@ -398,3 +398,13 @@ it('清单名称同名、与另一来源 ID 或项目映射冲突时，不能按
   expect(() => source('在个人清单记个待办：企微研发清单整理周报')).toThrow();
   expect(() => source('在  记个待办：整理周报')).toThrow();
 });
+
+it('仅微信变更可在动作前给出交办编号，选择器保留正文选项', () => {
+  const now = new Date('2026-12-10T15:59:59Z'), zone = 'Asia/Shanghai';
+  const prefix = '交办编号：pa24-work-tasks-a1，';
+  const update = prefix + '把第2条截止改到明天';
+  expect(todoInstruction('task_update', update, now, zone, 'weixin')).toMatchObject({ selector: '2', due: '2026-12-11' });
+  expect(todoInstruction('task_complete', prefix + '标记完成', now, zone, 'weixin')).toMatchObject({ selector: '' });
+  expect(() => todoInstruction('task_create', prefix + '记个待办：看报告', now, zone, 'weixin')).toThrow();
+  expect(() => todoInstruction('task_update', update, now, zone, 'feishu')).toThrow();
+});

@@ -112,6 +112,10 @@ export class OutboxDelivery {
       if (messageId && row.channel === 'feishu') await this.route(row.dedup_key, messageId);
       if (messageId && row.channel === 'weixin' && row.delivery_target && row.association) {
         await this.deps.routes().recordRemote('weixin', row.delivery_target.accountId, row.delivery_target.generation, messageId, row.association);
+        // The receipt owns the whole group. Keep its first numbered segment
+        // and retain every segment's actual message ID on the Outbox.
+        if (row.segment_group && row.association.inboxEventId && !row.association.workItemId)
+          await this.deps.receiptDelivered?.(row.segment_group, messageId);
       }
       await repo.mark(row.id, { status: 'sent', messageId, acceptance });
     } catch (error) {

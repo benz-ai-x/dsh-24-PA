@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { PaDb, PaQueryer } from '../db.js';
-import type { WeixinEnvelope, WeixinIdentity } from '../weixin-protocol.js';
+import { isDeepStrictEqual } from 'node:util';
+import type { InboxRow } from './inbox.js';
+import { triggerEventId, triggerIdentity, triggerRouteKey, type TriggerEventRow } from './trigger-event.js';
+import { INVALID_WEIXIN_QUOTE, sameWeixinIdentity, weixinNativeId, type WeixinEnvelope, type WeixinIdentity } from '../weixin-protocol.js';
 import { UNSETTLED_WORK_STATUSES } from './work.js';
 import { enqueueOutbox } from './outbox.js';
 
@@ -16,6 +19,25 @@ export interface WeixinImpact {
 export const weixinIdentity = (row: WeixinBindingRow): WeixinIdentity => ({ generation: row.generation,
   accountId: row.account_id, ownerId: row.owner_id, sessionId: row.session_id });
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export const weixinEventId = (identity: WeixinIdentity, nativeId: string) =>
+  `weixin-${digest([identity.accountId, identity.generation, 'message', nativeId, null])}`;
+
+/** A disabled binding can still own a receipt. Admission separately checks that
+ * the binding is current, enabled and has not been closed by the owner. */
+export function matchesWeixinInput(workspaceId: string | null, identity: WeixinIdentity, trigger: TriggerEventRow, row: InboxRow | null) {
+  const event = row?.payload, nativeId = weixinNativeId(event?.nativeId);
+  if (!workspaceId || !identity || !nativeId || trigger.workspace_id !== workspaceId || trigger.source !== 'weixin'
+    || trigger.kind !== 'message.received' || trigger.session_id !== identity.sessionId || trigger.binding_generation !== identity.generation
+    || row?.source !== 'weixin' || row.kind !== 'message' || row.binding_generation !== identity.generation
+    || row.event_id !== trigger.origin_event_id || weixinEventId(identity, nativeId) !== row.event_id
+    || nativeId !== trigger.origin_message_id || !sameWeixinIdentity(event, identity) || event.rejection !== null
+    || (event.replyTo !== null && !weixinNativeId(event.replyTo)) || !isDeepStrictEqual(trigger.reply_target, identity)
+    || typeof event.text !== 'string' || !event.text.trim() || event.text.trim() !== trigger.text) return false;
+  const source = { kind: 'weixin' as const, account: identity.accountId, owner: identity.ownerId,
+    generation: identity.generation, originEventId: row.event_id };
+  return trigger.source_identity === triggerIdentity(source) && trigger.id === triggerEventId(workspaceId, source)
+    && trigger.route_key === triggerRouteKey(workspaceId, source);
+}
 
 async function binding(tx: PaQueryer, generation: string, lock = false): Promise<WeixinBindingRow> {
   const row = (await tx.query<WeixinBindingRow>(`select * from pa24.weixin_binding where generation = $1${lock ? ' for update' : ''}`, [generation])).rows[0];
@@ -48,6 +70,10 @@ export class WeixinRepo {
   async sessionRebuilt(generation: string): Promise<void> {
     await this.db.query('update pa24.weixin_binding set session_rebuilt_at = now(), updated_at = now() where generation = $1', [generation]);
   }
+  async inputClosed(eventId: string): Promise<boolean> {
+    const review = await this.db.query('select 1 from pa24.weixin_input_review where event_id = $1', [eventId]);
+    return review.rowCount > 0;
+  }
   async reviewInput(input: { eventId: string; generation: string; requestId: string; actorSessionId: string; evidence: string }): Promise<void> {
     await this.db.withTransaction(async tx => {
       const owner = await binding(tx, input.generation, true);
@@ -57,6 +83,12 @@ export class WeixinRepo {
       if (old) { if (old.request_id !== input.requestId || old.evidence !== input.evidence) throw new Error('该输入已有核对记录，请刷新。'); return; }
       if (!row || row.binding_generation !== input.generation || !['received', 'admitted'].includes(row.status) || !input.evidence.trim()) throw new Error('原输入状态或身份已改变。');
       await tx.query('insert into pa24.weixin_input_review (event_id, request_id, actor_session_id, evidence) values ($1, $2, $3, $4)', [input.eventId, input.requestId, input.actorSessionId, input.evidence]);
+      // A prompt whose acceptance timed out may never get a deadline.
+      // Release this input's place in the original conversation atomically.
+      if (this.db.kind === 'sqlite') await tx.query(`update pa24.routing_eval set status = 'closed', reason = 'owner_closed',
+        closed_at = now(), updated_at = now() where status = 'active' and lead_session_id = $1 and trigger_id in (
+          select id from pa24.trigger_event where source = 'weixin' and session_id = $1 and binding_generation = $2
+            and origin_event_id = $3 and workspace_id = $4)`, [owner.session_id, owner.generation, input.eventId, owner.workspace_id]);
       // Settle an admitted failed request in the review transaction. Its
       // session no longer owns it after this commit, even on restart.
       await tx.query(`update pa24.inbox
@@ -102,7 +134,11 @@ export class WeixinRepo {
       const inserted: string[] = [], rejected: { eventId: string; nativeId: string | null; reason: string }[] = [], receipts: { eventId: string; outcome: string }[] = [];
       for (const [index, envelope] of envelopes.entries()) {
         if (digest(weixinIdentity(row)) !== digest({ generation: envelope.generation, accountId: envelope.accountId, ownerId: envelope.ownerId, sessionId: envelope.sessionId })) throw new Error('微信收件身份与绑定不符。');
-        const eventId = `weixin-${digest([row.account_id, row.generation, envelope.rejection ? 'rejected' : 'message', envelope.nativeId ?? [batchId, index], envelope.rejection])}`;
+        const badQuote = envelope.rejection === INVALID_WEIXIN_QUOTE;
+        // A complete owner message refused for its quote has used its original
+        // number. A replay missing that quote must not become a new instruction.
+        const eventId = envelope.nativeId && (!envelope.rejection || badQuote) ? weixinEventId(envelope, envelope.nativeId)
+          : `weixin-${digest([row.account_id, row.generation, 'rejected', envelope.nativeId ?? [batchId, index], envelope.rejection])}`;
         // Encode only the typed allowlist, even if a caller supplied additional raw fields.
         const clean: WeixinEnvelope = { ...weixinIdentity(row), nativeId: envelope.nativeId, text: envelope.text,
           replyTo: envelope.replyTo, rejection: envelope.rejection };
@@ -115,9 +151,9 @@ export class WeixinRepo {
             rejected.push({ eventId, nativeId: envelope.nativeId, reason: envelope.rejection });
             // These reasons are produced only after sender/bot/type checks.
             // Refusal and cursor must commit together, including crash recovery.
-            if (envelope.nativeId && envelope.rejection.startsWith('首版')) await enqueueOutbox(tx, {
+            if (envelope.nativeId && (badQuote || envelope.rejection.startsWith('首版'))) await enqueueOutbox(tx, {
               dedupKey: `weixin-refusal:${eventId}`, channel: 'weixin', target: row.owner_id, kind: 'text',
-              content: { text: '微信首版只支持文字交办；图片、文件和语音请改用文字或电脑端。' },
+              content: { text: badQuote ? INVALID_WEIXIN_QUOTE : '微信首版只支持文字交办；图片、文件和语音请改用文字或电脑端。' },
               deliveryTarget: weixinIdentity(row), association: { inboxEventId: eventId },
             });
           }

@@ -20,18 +20,29 @@ export function undelivered(row: Pick<OutboxRow, 'channel' | 'status' | 'attempt
     && (row.status === 'limited' || (row.status === 'failed' && row.attempts >= 3));
 }
 
+// Only fixed explanations leave the ledger. Never copy a transport error,
+// credential or the owner's private review notes to the alternative channel.
+const explanations = {
+  limited: '原微信投递受限，无法发出。',
+  failed: '微信连续三次发送失败，均未送达。',
+  owner: '原微信投递尚未送达，已按你的选择改投。',
+} as const;
+export type FallbackCause = keyof typeof explanations;
+
 /** The text of the Feishu row standing in for `original`. Only the lowest redirected segment of a notice
  * carries the note, and the note says whether that segment was the whole result. */
-export function fallbackText(original: Pick<OutboxRow, 'content' | 'segment_index'>, firstIndex: number): string {
+export function fallbackText(original: Pick<OutboxRow, 'content' | 'segment_index'>, firstIndex: number, cause?: FallbackCause): string {
   const text = String(original.content?.text ?? '');
-  return original.segment_index === firstIndex ? `${firstIndex === 0 ? FALLBACK_NOTE : FALLBACK_NOTE_FROM(firstIndex)}\n${text}` : text;
+  if (original.segment_index !== firstIndex) return text;
+  const note = firstIndex === 0 ? FALLBACK_NOTE : FALLBACK_NOTE_FROM(firstIndex);
+  return `${note}\n${cause ? explanations[cause] + '\n' : ''}${text}`;
 }
 
 /** A Feishu row is a valid stand-in only while its WeChat row says so and nothing was edited in between. */
 export function matchesStandIn(fallback: { content: { text?: unknown } | null | undefined; segment_index?: number; channel: string; kind: string },
-  original: Pick<OutboxRow, 'content' | 'segment_index' | 'status' | 'channel'>, firstIndex: number): boolean {
+  original: Pick<OutboxRow, 'content' | 'segment_index' | 'status' | 'channel'>, firstIndex: number, cause?: FallbackCause): boolean {
   return fallback.channel === 'feishu' && fallback.kind === 'text' && original.channel === 'weixin' && original.status === 'redirected'
-    && fallback.segment_index === original.segment_index && String(fallback.content?.text ?? '') === fallbackText(original, firstIndex);
+    && fallback.segment_index === original.segment_index && String(fallback.content?.text ?? '') === fallbackText(original, firstIndex, cause);
 }
 
 export type PlanDeliveryRow = PlanDelivery & { outbox: OutboxRow };
