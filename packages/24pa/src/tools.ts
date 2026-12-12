@@ -259,12 +259,21 @@ export function apply(ctx: DshContext) {
 
   register(
     'pa24_workspace',
-    '读取工作区配置，或在编辑 AGENTS.md 后重载（进行中的事项未完成时拒绝身份变更）。',
-    { action: { type: 'string', enum: ['read', 'reload'] } },
+    '本地读取或重载工作区。接入企微或设置每日晨报用 setup_preview。缺授权时等本人操作后用 setup_resume 和原 setupIntentId。设置改动展示后，仅本人另发完整确认文字才用 setup_confirm 和对应编号。晨报 ready 后交 reminders 预览，计划另行确认。',
+    {
+      action: { type: 'string', enum: ['read', 'reload', 'setup_preview', 'setup_resume', 'setup_confirm'] },
+      goal: { type: 'string', enum: ['wecom', 'morning'] },
+      service: { type: 'string', enum: ['identity', 'calendar', 'todo', 'notify'], description: '企微默认只核对身份，请按本人明确要求选择一项服务。' },
+      access: { type: 'string', enum: ['read', 'readwrite'], description: '登记来源默认只读。' },
+      makeDefault: { type: 'boolean', description: '只在本人明确要求切换日程或待办默认目标时提供。' },
+      channel: { type: 'string', enum: ['feishu', 'wecom'], description: '晨报投递给本人，默认使用当前通知渠道。' },
+      time: { type: 'string', description: '按本人要求的每日晨报时间，如 08:00。' }, timeZone: string, setupIntentId: string,
+    },
     ['action'],
     async (args, exec) => {
       const role = runtime.roleFor(exec.agent!);
       if (role !== 'local-robot') throw new Error('请在 dsh 的24私助会话中操作。');
+      if (args.action.startsWith('setup_')) return runtime.setupWorkspace(args, exec.agent!);
       if (args.action === 'reload') await runtime.reloadWorkspace();
       const snapshot = runtime.snapshot() as any;
       return {

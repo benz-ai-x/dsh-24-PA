@@ -15,6 +15,7 @@ import type { BusinessToolPolicy } from './business-tool-scope.js';
 import { TaskPlanAccess, taskPlanFingerprint, planAuthorizationScope, itemReadAllowed } from './task-plan-access.js';
 import { bridgeScheduleService } from './schedule-bridge.js';
 import { TaskPlanService } from './task-plan-service.js';
+import { SetupConversation } from './setup-conversation.js';
 import { PlanConversation, WeixinPlanRefusal, serviceKind, weixinPlanAllowed } from './plan-conversation.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
 import { TaskPlanEngine } from './task-plan-engine.js';
@@ -668,6 +669,18 @@ export class PaRuntime {
   readonly skillRuns: SkillRuns;
   readonly taskPlans: TaskPlanService;
   private readonly planConversation: PlanConversation;
+  private readonly setupConversation = new SetupConversation(this, {
+    context: () => {
+      if (!this.workspaceBinding || !this.config || !this.repos) throw new Error('尚未绑定工作区。');
+      return { binding: this.workspaceBinding, sourceHash: this.sourceHash, configVersion: this.connectionVersion(), authority: this.planConversationAuthority() };
+    },
+    owner: agent => this.captureOwnerInput(agent),
+    identity: channel => this.sourceAccess.identity(channel),
+  });
+
+  setupWorkspace(input: Record<string, unknown>, agent: DshAgent) {
+    return this.gate('setup:' + agent.id, () => this.setupConversation.run(input, agent));
+  }
   readonly runHistory: RunHistory;
   readonly planEngine: TaskPlanEngine;
   private readonly planResults: PlanResults;
@@ -919,6 +932,7 @@ export class PaRuntime {
     this.taskPlans = new TaskPlanService({ context: planContext, skills: this.skillRuns, management: this.skillManagement,
       lifecycle: this.digest.plans, access: this.taskPlanAccess, gate: (key, work) => this.gate(key, work) });
     this.planConversation = new PlanConversation({ plans: this.taskPlans,
+      guidedMorning: (id, sessionId) => this.setupConversation.guidedMorning(id, sessionId),
       context: () => { const context = planContext(); return context ? { ...context, authority: this.planConversationAuthority() } : null; },
       sourceAuthority: async source => {
         if (source.kind !== 'weixin') return this.planConversationAuthority();
