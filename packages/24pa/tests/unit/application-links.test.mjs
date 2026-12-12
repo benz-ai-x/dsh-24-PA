@@ -75,6 +75,10 @@ it('旧证据、错误身份及未挂载工具均不提供可用结论', () => {
   const links = appEvidence(snapshot, { config: { defaults: {} }, entries: [source] });
   expect(links.sources[0].state).toBe('stale');
   for (const name of ['wecom.calendar', 'wecom.todo', 'feishu.resource:folder']) expect(links.proofs[name].state).toBe('stale');
+  snapshot.evidence[0].checkedAt = new Date(Date.now() - 172_800_000).toISOString();
+  const catalog = { config: { defaults: {} }, entries: [source] };
+  expect(appEvidence(snapshot, catalog).sources[0].state).toBe('verified');
+  expect(appEvidence({ ...snapshot, feishuChanged: true }, catalog).sources[0].state).toBe('stale');
   const config = { extraLocalTools: ['mcp__qwennote__*'] };
   expect(appTools(f.ctx, config, [], null).minutes).toMatchObject({ configured: true, mounted: 0, state: 'unchecked' });
   expect(appTools(f.ctx, config, ['mcp__qwennote__read'], null).minutes.mounted).toBe(1);

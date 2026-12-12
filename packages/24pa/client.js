@@ -1246,7 +1246,7 @@ window.__ModuleLoader__.load({
             exists: L('已有同名对象，请在列表中核对标识并选择。', 'An item with this name exists. Compare the IDs in the list and select it.'),
             disabled: L('该来源已停用。请先在参数配置中核对。', 'This source is disabled. Review it in Settings first.'),
             ambiguous: L('此资源已登记多次，请在参数配置中明确选择来源。', 'This resource has several registrations. Select the intended source in Settings.'),
-            reconcile: L('已有创建记录，先在飞书核对并刷新列表。不会重复创建，仍需单独选择保存位置。', 'A creation attempt is on record. Check Feishu and refresh the list. No duplicate will be created. Choose the destination separately.'),
+            reconcile: L('已有创建记录，请先在飞书核对，再刷新列表选择已有资源。若确认不存在，可在飞书手动创建后再选，或使用其他名称。', 'Check Feishu for the previous attempt, then refresh and select the resource. If you confirm it does not exist, create it in Feishu or choose another name.'),
             partial: L('请先选择日历、清单和文档目录。', 'Choose a calendar, task list and docs folder first.'),
             credentials: L('还缺机器人应用凭据，请到参数配置核对。', 'Review the missing bot credentials in Settings.'),
             timeout: L('核验超时。请核对账号和实际目标后再继续。', 'Check timed out. Review your account and actual target before continuing.'),
@@ -4382,7 +4382,10 @@ window.__ModuleLoader__.load({
                 app === 'feishu' && h(React.Fragment, null,
                   proofLine(L('本人身份', 'Account'), 'feishu.identity', '', button('feishu', L('连接与核验', 'Connect and verify'), () => openCard('feishu'), true)),
                   proofLine(L('应用匹配', 'App match'), 'feishu.application'),
-                  proofLine(L('笔记文件夹', 'Notes folder'), 'feishu.resource:folder', '', button('folder', L('选择文件夹', 'Choose folder'), () => openCard('feishu'))),
+                  workspace.config.wikiNodeToken && proofLine(L('笔记知识库', 'Notes wiki'), 'feishu.resource:wiki',
+                    L('优先保存到这里。修改备用文件夹不会切换知识库。', 'This is the primary destination. Changing the fallback folder does not change it.'),
+                    button('wiki', L('核对知识库', 'Check wiki'), () => openCard('wiki'))),
+                  proofLine(workspace.config.wikiNodeToken ? L('备用文件夹', 'Fallback folder') : L('笔记文件夹', 'Notes folder'), 'feishu.resource:folder', '', button('folder', L('选择文件夹', 'Choose folder'), () => openCard('feishu'))),
                   line(L('消息连接', 'Message connection'), mode && state.transport?.connected && state.transport?.name !== 'fake' ? 'connected' : mode ? 'unverified' : 'disabled'),
                   proofLine(L('收到本人消息', 'Message from you'), 'feishu.receive'), delivered(L('发送回执', 'Send receipt'), 'feishu.send')),
                 app === 'wecom' && h(React.Fragment, null,
@@ -4470,16 +4473,17 @@ window.__ModuleLoader__.load({
                 (!calendar || !todo || calendar.state !== 'verified' || todo.state !== 'verified') && h('p', null,
                   L('未连接的来源可能让结果不完整。', 'Missing sources can leave gaps. '), button('sources', L('核对来源', 'Check sources'), () => openApps((calendar || todo)?.platform))));
             }
-            const notes = goal === 'note', folder = data.proofs['feishu.resource:folder'];
+            const notes = goal === 'note', wiki = !!workspace.config.wikiNodeToken;
+            const folder = data.proofs[wiki ? 'feishu.resource:wiki' : 'feishu.resource:folder'];
             const ready = notes ? real && folder.state === 'verified' : data.minutes.configured && data.minutes.mounted > 0;
-            return h(React.Fragment, null, requirement(notes ? L('飞书笔记文件夹', 'Feishu notes folder') : L('听记工具', 'Recording tools'),
+            return h(React.Fragment, null, requirement(notes ? wiki ? L('飞书知识库', 'Feishu wiki') : L('飞书笔记文件夹', 'Feishu notes folder') : L('听记工具', 'Recording tools'),
               notes ? folder : { state: ready ? 'mounted' : 'notMounted' }, ''),
-              h('p', null, notes ? L('先在对话中看草稿。选好文件夹、确认内容后再保存到飞书。', 'Review a draft in chat. Choose a folder and confirm the content before saving to Feishu.')
+              h('p', null, notes ? wiki ? L('当前优先保存到知识库。请先核对节点和权限，再确认草稿。', 'Your wiki takes priority. Check the node and access before confirming a draft.') : L('先在对话中看草稿。选好文件夹、确认内容后再保存到飞书。', 'Review a draft in chat. Choose a folder and confirm the content before saving to Feishu.')
                 : L('选择一份听记试读，核对是否有权限。挂载工具不会读取录音。', 'Pick a recording to check read access. Mounting tools does not read recordings.')),
               ready ? button('open', notes ? L('打开对话写草稿', 'Draft in chat') : L('查看听记', 'View recordings'),
                 notes ? openRobot : () => openCard('qwennote'), true)
-                : button('connect', notes ? L('选择笔记位置', 'Choose notes folder') : L('检查听记连接', 'Check recording access'),
-                  () => notes ? openCard('feishu') : openApps('qwennote'), true));
+                : button('connect', notes ? wiki ? L('检查知识库', 'Review wiki') : L('选择笔记位置', 'Choose notes folder') : L('检查听记连接', 'Check recording access'),
+                  () => notes ? openCard(wiki ? 'wiki' : 'feishu') : openApps('qwennote'), true));
           };
           return h('section', { 'data-testid': 'goal-setup' },
             h('p', { className: 'pa24-meta' }, L('选择只用于记住进度，不会自动授权、写入或发送。', 'Your choice only saves your place. It grants no access and sends or changes nothing.')),

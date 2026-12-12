@@ -43,7 +43,7 @@ export class ConnectionHealth {
     for (const scope of HEALTH_SCOPES) if (!records.some(row => row.scope === scope)) records.push({ scope, state: 'unchecked', configVersion: version, checkedAt: '',
       coverage: '尚未主动检查此范围', message: '未检查，不代表可用或故障。', impact: '尚无本范围的检查证据。', nextSteps: ['选择此范围执行只读检查。'] });
     const monitor = await this.deps.repo().monitor('wecom');
-    return this.safe({ configVersion: version, readAt: this.now().toISOString(), scopes: HEALTH_SCOPES,
+    return this.safe({ configVersion: version, readAt: this.now().toISOString(), scopes: HEALTH_SCOPES, feishuChanged: !!identities.feishu?.changed,
       evidence: records.map(row => current(row) ? row : { ...row, previousState: row.state, state: 'stale',
         message: `旧配置或身份的证据已过期：${row.message}`, nextSteps: ['对当前生效配置重新核验。'] }),
       traffic: { ...(await this.deps.repo().traffic()), coverage: '当前工作区完整持久账本，按渠道与状态分组；历史集合不证明当前配置可用，拒绝入站另列。' },

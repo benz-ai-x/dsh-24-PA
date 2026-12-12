@@ -30,7 +30,7 @@ export function appEvidence(snapshot: Awaited<ReturnType<ConnectionHealth['snaps
     'feishu.receive', 'feishu.send', 'wecom.identity', 'wecom.calendar', 'wecom.todo', 'wecom.push'];
   const proofs = Object.fromEntries(signals.map(scope => [scope, proof(scope)]));
   for (const platform of ['wecom', 'feishu']) {
-    const blocked = platform === 'wecom' ? snapshot.identity?.changed : proofs['feishu.application']?.state === 'fault';
+    const blocked = platform === 'wecom' ? snapshot.identity?.changed : snapshot.feishuChanged || proofs['feishu.application']?.state === 'fault';
     if (blocked || ['fault', 'unverified', 'stale'].includes(proofs[platform + '.identity']!.state)) {
       for (const [name, value] of Object.entries(proofs)) {
         if (name.startsWith(platform + '.') && value.state === 'verified') value.state = 'stale';
@@ -42,9 +42,12 @@ export function appEvidence(snapshot: Awaited<ReturnType<ConnectionHealth['snaps
     const checkedAt = evidence?.checkedAt || (source.previousCheckAt ? new Date(source.previousCheckAt).toISOString() : '');
     const identity = proofs[platform + '.identity']!;
     const grant = proof(platform + '.' + domain);
-    const stale = ['fault', 'unverified', 'stale'].includes(identity.state)
-      || platform === 'feishu' && proofs['feishu.application']?.state === 'fault'
-      || platform === 'wecom' && (snapshot.identity?.changed || grant.state === 'fault');
+    // A registered source probe verifies its own identity and read scope. A later
+    // contradictory failure supersedes it, an older failed general check does not.
+    const conflict = platform === 'wecom' ? snapshot.identity?.changed : snapshot.feishuChanged;
+    const barriers = [identity, platform === 'wecom' ? grant : proofs['feishu.application']!];
+    const stale = conflict || barriers.some(row => ['fault', 'unverified', 'stale'].includes(row.state)
+      && !(Date.parse(checkedAt) > Date.parse(row.checkedAt)));
     const state = stale ? 'stale' : !evidence ? checkedAt ? 'stale' : 'unchecked'
       : evidence.state === 'failed' ? 'fault'
       : status(evidence.state === 'verified' && evidence.capabilities.read === 'allowed' ? 'verified' : 'unverified', checkedAt, now);
