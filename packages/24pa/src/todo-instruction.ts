@@ -126,16 +126,15 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     if (qualified?.kind === 'company' && marker.index + marker[0].length === label.length) continue;
     const before = compact.slice(0, marker.index);
     const rest = compact.slice(marker.index + marker[0].length);
-    const inner = marker[0] === '来' ? rest : rest.replace(duringVisit, '');
+    // Time and modality qualify the predicate. Neither supplies an actor
+    // or rules out a description like 客户来公司时要签字的合同.
+    const predicate = marker[0] === '来' ? rest : rest.replace(duringVisit, '');
+    const inner = predicate.replace(/^(?:需要|将会|还要|务必|必须|要|应当|应该|须|需|得|会|将)/u, '');
     if (marker[0] === '来' && before.endsWith('往') && inner.startsWith('交易')) continue;
     const subject = visitSubject(before, label);
     if (subject.kind === 'owner' || (subject.kind === 'omitted' && marker[0] !== '来')) continue;
     const verb = clauseVerb(inner);
-    if (!verb) {
-      // Time and modality do not identify the actor.
-      if (inner !== rest && clauseVerb(inner.replace(/^(?:需要|将会|还要|务必|要|应当|应该|须|需|得|会|将)/u, ''))) return true;
-      continue;
-    }
+    if (!verb) continue;
     // The whole predicate before 的 modifies the material. Do not split
     // 交付、交接 or result complements such as 打印好 after their first verb.
     const tail = inner.slice(verb.length);
