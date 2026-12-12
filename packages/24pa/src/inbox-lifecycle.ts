@@ -132,9 +132,10 @@ export class InboxLifecycle {
    *  instead. Each is asked of `took` whether its turn had taken work from it, said of through `say`, and closed as
    *  an input: no turn will answer it. Where work was taken the message is not to be sent again: sent again, the
    *  same work would be delegated twice. What becomes of that work is then the start's own — gone on with where
-   *  its session is, started again where it cannot be, and where neither is possible left for the owner to check —
-   *  and the start does not yet know which when it speaks, the work being gone on with after. Anything else the
-   *  turn did not get to is still the owner's to say again. */
+   *  its session is, started again where it cannot be, where neither is possible left for the owner to check, and
+   *  where the host took the wake and opened no turn still running, with no timeout — and the start does not yet
+   *  know which when it speaks, the work being gone on with after. Anything else the turn did not get to is still
+   *  the owner's to say again. */
   static async recover(repo: InboxRepo, took: (row: InboxRow) => Promise<boolean>, say: (row: InboxRow, taken: boolean) => Promise<void>): Promise<void> {
     await repo.resetProcessing();
     for (const row of await repo.listAdmitted()) {
@@ -149,10 +150,13 @@ export class InboxLifecycle {
 }
 
 /** How a start answers for a message whose turn was lost before it answered. Of a message the turn had taken work
- *  from it says what becomes of that work, which is not one thing: gone on with, it is finished and its result sent;
- *  where it cannot be — a managed business Skill's run whose session the host kept none of, a run with a call or a
- *  write unknown — it is left as needs reconciliation, and nothing further is sent to the owner about it. */
+ *  from it promises only what it knows: what can be finished is finished and its result sent, and for the rest the
+ *  owner is sent to the panel, where the work is found as it stands. What does not finish is more than one thing,
+ *  and not all of it comes to a settled state: where the run cannot be gone on with — a managed business Skill's
+ *  whose session the host kept none of, a Worker's with a call or a write unknown — it is left as needs
+ *  reconciliation, and where the host took the wake and opened no turn it stays running, with no timeout. Nothing
+ *  further is sent to the owner about either. */
 export const INTERRUPTED = {
-  taken: '服务重启打断了这条消息的回复，不用重新发送：交办过的事项，能自动接着办的会办完并通知你；没法自动接着办的会标为「需核对」，请在面板里处理。如还有没交办的事项，请重新说明。',
+  taken: '服务重启打断了这条消息的回复，不用重新发送：交办过的事项，能自动接着办的会办完并通知你；没收到通知的，请到面板里查看交办状态。如还有没交办的事项，请重新说明。',
   unanswered: '服务重启前有一条消息正在处理但未完成；如仍需要请重新发送。',
 } as const;

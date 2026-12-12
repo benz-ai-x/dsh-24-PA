@@ -70,8 +70,9 @@ function tally(list) {
 /** Nothing was asked, taken, sent or delivered. */
 const still = { startCalls: 0, refused: 0, hostAccepted: 0, flushConfirmed: 0, capacityCalls: 0, submitCalls: 0, resends: 0, wakes: 0, resultsAsked: 0, resultsAccepted: 0 };
 /** What the restart tells the owner of a message whose turn was lost after it took work from it. It cannot yet know
- *  what becomes of that work — gone on with, started again, or left to be checked — so it says all three. */
-const TAKEN = '服务重启打断了这条消息的回复，不用重新发送：交办过的事项，能自动接着办的会办完并通知你；没法自动接着办的会标为「需核对」，请在面板里处理。如还有没交办的事项，请重新说明。';
+ *  what becomes of that work — gone on with, started again, left to be checked, or left running where the host
+ *  opens no turn — so it promises only what is finished, and sends the owner to the panel for the rest. */
+const TAKEN = '服务重启打断了这条消息的回复，不用重新发送：交办过的事项，能自动接着办的会办完并通知你；没收到通知的，请到面板里查看交办状态。如还有没交办的事项，请重新说明。';
 /** How such a message then stands on record. */
 const INTERRUPTED = '重启中断了回复；这条消息交办过事项，不请重发';
 /** Whether the restart's word to the owner of a message whose turn it lost has reached the channel. */

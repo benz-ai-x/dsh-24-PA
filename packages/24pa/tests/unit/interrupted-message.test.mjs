@@ -6,13 +6,15 @@ import { A, ITEMS, LINE_A, ok, opened } from '../helpers/routing-followup.mjs';
 // next start asks the owner to send it again — unless the turn had already taken work from it. A message sent
 // again would have the same work delegated twice. What becomes of that work is then the restart's own: gone on
 // with where its session is, started again where it cannot be — and where neither is possible, left for the owner
-// to check, as a managed business Skill's is where the host kept no session it can go on in. The start cannot yet
-// know which when it speaks, so it promises no more than that.
+// to check, as a managed business Skill's is where the host kept no session it can go on in; where the host took
+// the wake and opened no turn, it stays running, with no timeout. The start cannot yet know which when it speaks,
+// so it promises no more than that: what can be finished is finished and its result sent, and the rest is looked
+// for on the panel.
 
 /** How the restart asks for a message nothing says the turn took anything from. */
 const UNANSWERED = '服务重启前有一条消息正在处理但未完成；如仍需要请重新发送。';
 /** What it says of a message the turn had taken work from. */
-const TAKEN = '服务重启打断了这条消息的回复，不用重新发送：交办过的事项，能自动接着办的会办完并通知你；没法自动接着办的会标为「需核对」，请在面板里处理。如还有没交办的事项，请重新说明。';
+const TAKEN = '服务重启打断了这条消息的回复，不用重新发送：交办过的事项，能自动接着办的会办完并通知你；没收到通知的，请到面板里查看交办状态。如还有没交办的事项，请重新说明。';
 /** How the message then stands on record: no turn will answer it, and it is not to be sent again. */
 const TAKEN_ON_RECORD = '重启中断了回复；这条消息交办过事项，不请重发';
 const taken = { told: [['reconcile:om_sample_event_e', TAKEN]], inbox: [{ status: 'rejected', error: TAKEN_ON_RECORD }] };
