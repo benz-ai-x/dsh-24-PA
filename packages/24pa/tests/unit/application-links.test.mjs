@@ -141,3 +141,21 @@ it.each(['service', 'final', 'unconfirmed'])('续期失败回执与原身份不�
   expect(links.proofs['wecom.todo'].state).toBe('fault');
   expect((await f.rt.repos.health.identity('wecom')).accepted.authority).toBe('bot:bot-a');
 });
+
+it.each([
+  ['type=5&aibotid=bot-a&str_aibotid=bot-a', true],
+  ['type=5&str_aibotid=bot-a', true],
+  ['type=5&aibotid=bot-b&str_aibotid=bot-b', false],
+  ['type=5&aibotid=bot-a&str_aibotid=bot-b', false],
+  ['type=5&aibotid=bot-a&%61ibotid=bot-b', false],
+  ['type=2', false], ['type=5&type=2', false], ['type=5&service=calendar', false],
+  ['type=5&redirect=PRIVATE', false], ['from=chat', false],
+])('单项续期只转交本机器人和待办的唯一授权目标 %s', async (query, allowed) => {
+  const url = 'https://work.weixin.qq.com/ai/aiHelper/authorizationList?' + query;
+  run.mockResolvedValueOnce(await run.getMockImplementation()()).mockRejectedValueOnce(
+    new WecomCliError('expired', 'failed', 850003, url));
+  const result = await request('wecom.todo');
+  expect(result.state).toBe('expired');
+  if (allowed) expect(result.renewal).toBe(url);
+  else expect(result).not.toHaveProperty('renewal');
+});

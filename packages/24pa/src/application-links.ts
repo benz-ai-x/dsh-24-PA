@@ -1,6 +1,6 @@
 import type { HealthEvidence, HealthRepo } from './repo/health.js';
 import type { WecomChannels } from './wecom-channels.js';
-import { wecomFailure, wecomRenewal, wecomTodoListArgs } from './wecom.js';
+import { wecomFailure } from './wecom.js';
 import type { SourceRegistry } from './source-registry.js';
 import type { ConnectionHealth } from './connection-health.js';
 import { mcpServerState } from './local-tool-access.js';
@@ -88,10 +88,10 @@ export async function checkWecomService(scope: string, channel: Pick<WecomChanne
   if (scope !== 'wecom.identity') {
     if (state === 'verified') {
       try {
-        const probe = await channel.probeService(scope === 'wecom.calendar' ? ['calendar', 'schedules', 'list'] : wecomTodoListArgs(1));
+        const probe = await channel.probeService(scope === 'wecom.calendar' ? 'calendar' : 'todo');
         if (!probe.ok) {
           state = wecomFailure(probe.error);
-          link = wecomRenewal(probe.error);
+          link = probe.renewal;
         }
       } catch (error) {
         state = (await repo.identity('wecom'))?.changed ? 'changed' : wecomFailure(error);

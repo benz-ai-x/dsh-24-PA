@@ -6,7 +6,7 @@ import { observeCalendar } from './calendar-observation.js';
 // runtime; wecom-cli is not idempotent so every write goes through staged
 // operations first (spec 1.6).
 
-import { wecomActor, runWecomCli, WecomCliError, wecomFailure, wecomRenewal, WECOM_SERVICE_NAMES, wecomWallTime, wecomParseWallTime, wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
+import { type WecomService, wecomActor, runWecomCli, WecomCliError, wecomFailure, wecomRenewal, WECOM_SERVICE_NAMES, wecomWallTime, wecomParseWallTime, wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
 import { text, nowIso, isoDate, parseZonedRange, parseDue, eventFingerprint } from './util.js';
 import { taskPlanKey, saveTaskObservation } from './task-lifecycle.js';
 import { isCandidateOperation } from './external-operations.js';
@@ -37,9 +37,10 @@ export interface WecomServiceCheck {
   helpMessage?: string;
 }
 
-type ServiceProbe = { ok: true } | { ok: false; error: unknown };
+interface WecomOwner { userid: string; name: string; authority: string; }
+type ServiceProbe = { ok: true } | { ok: false; error: unknown; renewal: string | undefined };
 
-function serviceFailure(id: WecomServiceCheck['id'], error: unknown): WecomServiceCheck {
+function serviceFailure(id: WecomService, { error, renewal }: Extract<ServiceProbe, { ok: false }>): WecomServiceCheck {
   const name = WECOM_SERVICE_NAMES[id]!.zh;
   const failure = wecomFailure(error);
   const state = failure === 'timeout' || failure === 'fault' ? 'error' : failure;
@@ -49,8 +50,9 @@ function serviceFailure(id: WecomServiceCheck['id'], error: unknown): WecomServi
     : state === 'unavailable' ? `该企业未开放「${name}」机器人能力${code}，无法由助理侧修复。`
     : error instanceof CliUnavailableError ? error.message
     : `「${name}」检查${failure === 'timeout' ? '超时' : '未通过'}${code}，请核对连接和授权。`;
-  const link = wecomRenewal(error);
-  return { id, state, message, ...(link ? { helpMessage: `请在企业微信内[点击这里](${link})授权「${name}」。` } : {}) };
+  const helpMessage = renewal ? `请在企业微信内[点击这里](${renewal})授权「${name}」。`
+    : state === 'expired' || state === 'unauthorized' ? `请本人在企业微信内核对机器人，授权「${name}」后重新检查。` : '';
+  return { id, state, message, ...(helpMessage ? { helpMessage } : {}) };
 }
 
 export interface WecomDiagnostics {
@@ -75,7 +77,7 @@ export class WecomChannels {
   constructor(private readonly deps: WecomDeps) {}
   private safe<T>(value: T): T { return this.deps.sanitize?.(value) ?? redactDiagnostic(value); }
 
-  private wecomIdentityCache: { userid: string; name: string } | null = null;
+  private wecomIdentityCache: WecomOwner | null = null;
   private wecomIdentityFailedAt = 0;
   private wecomDiagnostics: WecomDiagnostics | null = null;
 
@@ -99,9 +101,9 @@ export class WecomChannels {
   }
 
   /** Cache the authorized person; explicit inspection refreshes and coalesces. */
-  private identityChecking: Promise<{ userid: string; name: string }> | null = null;
+  private identityChecking: Promise<WecomOwner> | null = null;
   private identityEpoch = 0;
-  async wecomOwnerUserid(refresh = false): Promise<{ userid: string; name: string }> {
+  async wecomOwnerUserid(refresh = false): Promise<WecomOwner> {
     // Asked on every call: when the wecom-cli is missing or cannot run as given (#306), what the runtime says of it is the answer.
     this.deps.cli();
     if (!refresh && this.checking) {
@@ -121,22 +123,26 @@ export class WecomChannels {
   // Even an expired grant can belong to a different bot. Expose a service
   // failure only after checking its envelope and refreshing the CLI identity.
   // Identity failures throw instead, invalidating the whole inspection.
-  async probeService(args: readonly string[]): Promise<ServiceProbe> {
-    let raw: unknown, result: ServiceProbe;
+  async probeService(service: WecomService): Promise<ServiceProbe> {
+    const args = service === 'calendar' ? ['calendar', 'schedules', 'list'] : wecomTodoListArgs(1);
+    let raw: unknown;
     try {
       ({ raw } = await this.wecomRun(args));
-      result = { ok: true };
     } catch (error) {
-      if (error instanceof WecomCliError) raw = error.detail;
-      result = { ok: false, error };
+      const owner = await this.verifyServiceActor(error instanceof WecomCliError ? error.detail : undefined);
+      return { ok: false, error, renewal: wecomRenewal(error, service, owner.authority) };
     }
-    const actor = wecomActor(raw);
-    if (actor) await this.deps.checkIdentity?.({ ownerId: actor.ownerId, authority: actor.authority });
-    await this.wecomOwnerUserid(true);
-    return result;
+    await this.verifyServiceActor(raw);
+    return { ok: true };
   }
 
-  private async readOwnerIdentity(epoch: number): Promise<{ userid: string; name: string }> {
+  private async verifyServiceActor(raw: unknown): Promise<WecomOwner> {
+    const actor = wecomActor(raw);
+    if (actor) await this.deps.checkIdentity?.({ ownerId: actor.ownerId, authority: actor.authority });
+    return this.wecomOwnerUserid(true);
+  }
+
+  private async readOwnerIdentity(epoch: number): Promise<WecomOwner> {
     if (this.wecomIdentityCache) return this.wecomIdentityCache;
     if (Date.now() - this.wecomIdentityFailedAt < 60_000) {
       throw new Error('企微推送目标最近解析失败（60 秒内不重复解析）；用 pa24_connection action=wecom_check 诊断。');
@@ -147,7 +153,7 @@ export class WecomChannels {
       const actor = wecomActor(raw);
       if (!actor) throw new Error('whoami 未包含授权真人或机器人身份；请先在宿主「插件」页的「企业微信插件」里完成连接。');
       await this.deps.checkIdentity?.({ ownerId: actor.ownerId, authority: actor.authority });
-      this.wecomIdentityCache = { name: actor.name, userid: actor.ownerId };
+      this.wecomIdentityCache = { name: actor.name, userid: actor.ownerId, authority: actor.authority };
       return this.wecomIdentityCache;
     } catch (error) {
       if (epoch === this.identityEpoch) {
@@ -528,10 +534,10 @@ export class WecomChannels {
       nextSteps.push('请本人在宿主「插件」页打开「企业微信插件」，点「连接企业微信」并用企业微信 App 扫码（wecom-setup.md 块 A）。');
     }
     // 3. Per-service authorization probes (read-only) for enabled domains.
-    const probes: Array<{ id: WecomServiceCheck['id']; enabled: boolean; args: readonly string[] }> = [
-      { id: 'calendar', enabled: effectiveSources(this.deps.config()).entries.some(row => row.enabled && row.platform === 'wecom' && row.domain === 'calendar'), args: ['calendar', 'schedules', 'list'] },
-      { id: 'todo', enabled: effectiveSources(this.deps.config()).entries.some(row => row.enabled && row.platform === 'wecom' && row.domain === 'todo'), args: wecomTodoListArgs(1) },
-      { id: 'push', enabled: this.deps.config().notifyChannel === 'wecom', args: [] },
+    const probes: Array<{ id: WecomServiceCheck['id']; enabled: boolean }> = [
+      { id: 'calendar', enabled: effectiveSources(this.deps.config()).entries.some(row => row.enabled && row.platform === 'wecom' && row.domain === 'calendar') },
+      { id: 'todo', enabled: effectiveSources(this.deps.config()).entries.some(row => row.enabled && row.platform === 'wecom' && row.domain === 'todo') },
+      { id: 'push', enabled: this.deps.config().notifyChannel === 'wecom' },
     ];
     for (const probe of probes) {
       if (!probe.enabled) { services.push({ id: probe.id, state: 'skipped', message: '该能力未启用。' }); continue; }
@@ -547,11 +553,11 @@ export class WecomChannels {
       }
       if (!userid) { services.push({ id: probe.id, state: 'error', message: '当前真人与机器人未核验，未以新身份读取该服务。' }); continue; }
       try {
-        const result = await this.probeService(probe.args);
+        const result = await this.probeService(probe.id);
         if (result.ok) {
           services.push({ id: probe.id, state: 'ok', message: '只读探测通过。' });
         } else {
-          const issue = serviceFailure(probe.id, result.error);
+          const issue = serviceFailure(probe.id, result);
           services.push(issue);
           if (issue.helpMessage || issue.state === 'unavailable') nextSteps.push(issue.helpMessage || issue.message);
         }

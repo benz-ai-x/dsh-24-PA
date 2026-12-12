@@ -62,16 +62,24 @@ export function wecomFailure(error: unknown) {
 // output, OAuth callbacks, nested redirects or arbitrary query fields.
 const renewalFields = new Set(['service', 'from', 'forceInnerBrowser', 'aibotid', 'str_aibotid', 'type',
   'ww_vw', 'ww_vh', 'for_native', 'bar_style_type', 'pc_bar_bg', 'hide_more_btn']);
-export function wecomRenewal(error: unknown): string | undefined {
+export type WecomService = 'calendar' | 'todo';
+const renewalTargets = { calendar: { type: '2', service: 'calendar' }, todo: { type: '5', service: 'tasks' } };
+export function wecomRenewal(error: unknown, service: WecomService, authority: string): string | undefined {
   if (!(error instanceof WecomCliError) || !['unauthorized', 'expired'].includes(wecomFailure(error))) return;
   const link = error.helpMessage?.match(/https:\/\/[^\s<>"'，。；（）()]+/i)?.[0];
   if (!link) return;
   try {
     const url = new URL(link);
     if (url.origin !== 'https://work.weixin.qq.com' || url.username || url.password || url.hash) return;
-    if (!['/ai/aiHelper/authorizationList', '/auth'].includes(decodeURIComponent(url.pathname))) return;
-    for (const [key, value] of url.searchParams) {
-      if (!renewalFields.has(key) || !/^[\w,.-]{1,128}$/.test(value)) return;
+    const expected = renewalTargets[service], params = url.searchParams;
+    if (url.pathname === '/ai/aiHelper/authorizationList') {
+      if (params.get('type') !== expected.type) return;
+    } else if (url.pathname !== '/auth' || params.get('service') !== expected.service) return;
+    for (const [key, value] of params) {
+      if (!renewalFields.has(key) || params.getAll(key).length !== 1 || !/^[\w,.-]{1,128}$/.test(value)) return;
+      if (key === 'type' && value !== expected.type || key === 'service' && value !== expected.service) return;
+      // Never guess an equivalence between a numeric ID and a string alias.
+      if ((key === 'aibotid' || key === 'str_aibotid') && 'bot:' + value !== authority) return;
     }
     return url.href;
   } catch { return; }

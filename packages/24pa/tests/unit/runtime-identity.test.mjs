@@ -93,3 +93,17 @@ it('全量巡检遇到换绑不能把新机器人的续期链接写入健康记�
   expect(result.services.every(service => service.state === 'error')).toBe(true);
   expect(JSON.stringify([result, await rt.repos.health.latest()])).not.toContain('authorizationList');
 });
+
+it.each(['type=2&aibotid=other', 'type=2&type=5', 'type=5'])('巡检发现日程续期链接归属不明，只提示本人手动处理 %s', async query => {
+  const { rt } = await setup();
+  const original = rt.wecomChannels.wecomRun.bind(rt.wecomChannels);
+  rt.wecomChannels.wecomRun = async args => {
+    if (args[0] === 'calendar') throw new WecomCliError('expired', 'failed', 850003,
+      'https://work.weixin.qq.com/ai/aiHelper/authorizationList?' + query);
+    return original(args);
+  };
+  const result = await rt.wecomCheck();
+  expect(result.services.find(service => service.id === 'calendar')).toMatchObject({ state: 'expired' });
+  expect(result.nextSteps.join(' ')).toMatch(/本人.*企业微信.*日程/);
+  expect(JSON.stringify([result, await rt.repos.health.latest()])).not.toContain('authorizationList');
+});
