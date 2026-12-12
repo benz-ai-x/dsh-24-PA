@@ -1,5 +1,23 @@
 # 24私助（24PA）v1 PR 交付计划
 
+## 快速配置与日常使用（2026-12-12）
+
+[规格 2.28](../24PA-v1-SPEC.md) · [总票 #378](https://github.com/benz-ai-x/dsh-24-PA/issues/378) · [TODO 与逐票依赖](24PA-快速配置与日常使用-TODO.md)。UX01–UX11 各自交付独立可演示的功能或验收结果，沿用既有功能分组，不复用历史编号。
+
+- UX01 / [#379](https://github.com/benz-ai-x/dsh-24-PA/issues/379)　第一次打开即可选目标、创建专用空间并开始本地对话（S40）
+- UX02 / [#380](https://github.com/benz-ai-x/dsh-24-PA/issues/380)　集中查看应用能做什么、还缺什么和下一步（S41）
+- UX03 / [#381](https://github.com/benz-ai-x/dsh-24-PA/issues/381)　从体验模式完成飞书登录核验与本人确认（S41）
+- UX04 / [#382](https://github.com/benz-ai-x/dsh-24-PA/issues/382)　保存参数时保持工作区配置文件的隐私权限（S41）
+- UX05 / [#383](https://github.com/benz-ai-x/dsh-24-PA/issues/383)　用名称选择日历、任务清单及文档位置（S41）
+- UX06 / [#384](https://github.com/benz-ai-x/dsh-24-PA/issues/384)　将授权到期和连接失败变成可直接处理的下一步（S41）
+- UX07 / [#385](https://github.com/benz-ai-x/dsh-24-PA/issues/385)　按需推荐配置并给出第一件可完成的事（S41）
+- UX08 / [#386](https://github.com/benz-ai-x/dsh-24-PA/issues/386)　首页只突出今天的事、待决定事项和对话（S42）
+- UX09 / [#387](https://github.com/benz-ai-x/dsh-24-PA/issues/387)　分开常用偏好、应用连接和高级管理（S42）
+- UX10 / [#388](https://github.com/benz-ai-x/dsh-24-PA/issues/388)　用一句话完成应用接入和晨报配置（S42）
+- UX11 / [#389](https://github.com/benz-ai-x/dsh-24-PA/issues/389)　验证普通用户能否独立完成配置并恢复异常（S42）
+
+## 既有记录
+
 分组记录：2026-10-19；协作流程整理：2026-10-24；桌面五卡 UI/UX 同步：2026-10-25；首页与全站中英文同步：2026-11-01。用户已确定“一个 PR 交付一个可以实际使用的功能，可以包含多个 Issue”，已发布的工单按本轮命名与原型反馈同步到 [规格](../24PA-v1-SPEC.md)（当时为 2.15 / Manticore）和 [父规格 #1](https://github.com/benz-ai-x/dsh-24-PA/issues/1) 重新校准；v1 的 44 张工单已全部发布。
 
 本文保存 v1 功能分组、依赖与后续修订记录。领取或推进实施票、规划分支、创建或合并 PR 时，按 [交付流程](../agents/delivery.md) 执行；目标基线与授权范围按 [产品基线](../agents/product.md) 确定。表中旧功能描述保留版本背景，实施时核对已确认的新修订。可丢弃原型及其证据见 [原型验收记录](../prototypes/24PA-原型验收记录.md)，不计入下面 12 个生产功能 PR。
