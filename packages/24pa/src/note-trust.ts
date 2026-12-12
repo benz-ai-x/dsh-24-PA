@@ -69,8 +69,11 @@ export function matchesMaterialRevision(version: NoteVersionRow, material: NoteM
   const { materialRevision: revision, materialSource: source } = version.content ?? {};
   // Older handwriting was reviewed against the original pages, before a
   // draft revision existed. A linked event or imported body needs its own row.
-  if (!material) return revision == null && (!source || (source.kind === 'handwriting' && !source.meeting));
-  if (revision != null ? revision !== material.revision : material.edited_by !== 'recognition') return false;
+  if (revision == null) {
+    if (source && (source.kind !== 'handwriting' || source.meeting)) return false;
+    if (!material) return true;
+    if (material.revision !== 1 || material.edited_by !== 'recognition') return false;
+  } else if (!material || revision !== material.revision) return false;
   if (!source) return material.source.kind === 'handwriting' && !material.source.meeting;
   return materialFingerprint(materialSourceReference(material.source)) === materialFingerprint(source);
 }
