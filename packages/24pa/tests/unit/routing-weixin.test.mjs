@@ -298,12 +298,11 @@ function replyFixture(trigger, input, scenario) {
   if (scenario === '已取消') history.at(-1).data.reason = { kind: 'aborted', reason: { kind: 'user' } };
   if (scenario === '未结束') history.pop();
   if (scenario === '多回合') history.push({ type: 'turn/start', data: { turn: 2 } }, { type: 'user/message', data: input });
-  if (scenario === '另一个接纳编号') history.push({ type: 'agent/inbox/spliced', data: {
-    target: 'primary', start: 0, inserted: [{ ...input, id: 'another-id' }],
+  const queued = message => ({ type: 'agent/inbox/spliced', data: {
+    target: 'next-turn', start: 0, removedCount: 0, inserted: [message],
   } });
-  if (scenario === '仅队列') history.splice(0, history.length, {
-    type: 'agent/inbox/spliced', data: { target: 'primary', start: 0, inserted: [input] },
-  });
+  if (scenario === '另一个接纳编号') history.push(queued({ ...input, id: 'another-id' }));
+  if (scenario === '仅队列') history.splice(0, history.length, queued(input));
   const session = { id: identity.sessionId, header: { cwd: root }, ownEvents: () => history };
   let flushed = false;
   const host = scenario === '缺少原会话'
