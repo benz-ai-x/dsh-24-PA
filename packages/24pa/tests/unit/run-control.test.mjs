@@ -455,6 +455,64 @@ for (const backend of ['sqlite', 'postgres']) describe(`运行控制持久账本
     } finally { runs.dispose(); }
   });
 
+  it('子会话已派发的工具跨过主会话放行与唤醒的间隔，只执行一次', async () => {
+    const root = { runId: run.id, workId: run.work_item_id, sessionId: run.session_id, kind: 'skill' };
+    const child = { ...root, sessionId: randomUUID() }, config = { ...DEFAULT_BUDGET, maxRequests: 0 };
+    const grant = owner => repos.modelBudget.grant({ id: randomUUID(), hash: randomUUID(), ...owner });
+    const request = { turn: 2, step: 1, route: { provider: 'test', model: 'test' } };
+    await repos.skillRuns.child(run.id, child.sessionId, root.sessionId, '/workspace');
+    for (const owner of [root, child]) await repos.modelBudget.gate(owner, config, 'Asia/Shanghai');
+    expect(await repos.modelBudget.claimWake(await grant(child), [], 8)).toBe(true);
+    await repos.runControls.change(run.id, state => recordRunStep(state, child.sessionId + ':2:1', 'start', 1000));
+    expect(await repos.modelBudget.gate(child, config, 'Asia/Shanghai', request)).toMatchObject({ allowed: true });
+    const release = await grant(root);
+    expect((await repos.skillRuns.get(run.id)).status).toBe('waiting');
+    expect((await repos.runControls.get(run.id)).state.blocks).toEqual([]);
+
+    const runs = new SkillRuns({ host: {}, context: () => ({ binding: 'binding', cwd: '/workspace', repos }), packages: {},
+      permissionHash: () => 'allowed', detached: fn => fn() });
+    const call = { agent: { id: child.sessionId }, name: 'bash', arguments: {}, callId: 'once', signal: new AbortController().signal };
+    let count = 0, wakes = 0;
+    const host = {
+      sessions: { get: id => ({ id, header: { cwd: '/workspace' }, ownEvents: () => [] }), flush: async () => true },
+      get: name => name === 'agents' ? { get: id => id === child.sessionId ? { status: 'running' } : null } : null,
+      sessionController: { prompt: async () => { wakes++; return { accepted: true }; } },
+    };
+    const budget = new ModelBudgets({ host: () => host, activate: id => runs.activateBudget(id), detached: fn => fn(),
+      context: () => ({ repos, path: '/workspace', binding: 'binding', config, timeZone: 'Asia/Shanghai', maxWorkers: 8 }) });
+    const execute = () => runs.execute(run, 'binding', call, async () => {
+      count++;
+      await budget.poll();
+      expect(wakes).toBe(0);
+      return { content: [] };
+    });
+    try {
+      await expect(runs.authorize(run, 'binding')).rejects.toThrow(/等待/);
+      await expect(repos.skillRuns.beginCall(run.id, 'root', 'bash', {}, root.sessionId)).rejects.toThrow(/等待/);
+      await expect(repos.skillRuns.beginCall(run.id, 'other', 'bash', {}, randomUUID())).rejects.toThrow(/等待/);
+      await execute();
+      const pending = await repos.modelBudget.release(release.id);
+      expect(pending.status).toBe('ready');
+      expect(pending.record.error).toBeUndefined();
+      await expect(execute()).rejects.toThrow(/不能重复/);
+      expect(count).toBe(1);
+      expect(await repos.skillRuns.calls(run.id)).toMatchObject([{ session_id: child.sessionId, status: 'returned' }]);
+      await repos.runControls.change(run.id, state => blockRun(state, { key: 'auth', kind: 'authorization', reason: '等待授权' }));
+      await expect(repos.skillRuns.beginCall(run.id, 'blocked', 'bash', {}, child.sessionId)).rejects.toThrow(/等待/);
+      await repos.runControls.change(run.id, state => {
+        clearRunBlock(state, 'auth');
+        recordRunStep(state, child.sessionId + ':2:1', 'end', 1100);
+      });
+      await expect(repos.skillRuns.beginCall(run.id, 'late', 'bash', {}, child.sessionId)).rejects.toThrow(/等待/);
+      await budget.poll();
+      await budget.poll();
+      expect(wakes).toBe(1);
+      expect((await repos.skillRuns.get(run.id)).status).toBe('running');
+      expect(await repos.modelBudget.gate(root, config, 'Asia/Shanghai', request)).toMatchObject({ allowed: true });
+      expect(await repos.modelBudget.gate(root, config, 'Asia/Shanghai', request)).toMatchObject({ allowed: false });
+    } finally { runs.dispose(); }
+  });
+
   it('另一会话预算等待不拒绝已派发工具，独立人工阻断仍拒绝', async () => {
     await repos.runControls.change(run.id, state => blockRun(state, { key: 'budget:sibling', kind: 'budget', reason: '另一会话到限' }));
     await repos.skillRuns.transition(run.id, 'waiting', '另一会话等待');

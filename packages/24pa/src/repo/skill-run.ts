@@ -384,14 +384,35 @@ export class SkillRunRepo {
   async calls(id: string): Promise<SkillRunCall[]> {
     return (await this.db.query<SkillRunCall>('select * from pa24.skill_run_call where run_id = $1 order by created_at, call_id', [id])).rows;
   }
+  // Read the run, independent blocks and dispatch evidence together. Recheck
+  // under the same locks as the intent insert, even after host authorization.
+  async stepAccess(id: string, toolSession?: string, tx?: PaQueryer): Promise<{ sessionId: string; allowed: boolean; reason?: string }> {
+    if (!tx) return this.db.withTransaction(client => this.stepAccess(id, toolSession, client));
+    const run = (await tx.query<SkillRunRow>('select * from pa24.skill_run where id = $1 for update', [id])).rows[0];
+    if (!run) throw new Error('原运行不存在。');
+    const sessionId = toolSession ?? run.session_id;
+    const state = (await tx.query<RunControlRow>('select * from pa24.skill_run_control where run_id = $1 for update', [id])).rows[0]?.state;
+    if (state && !canFinishDispatchedStep(state)) return { sessionId, allowed: false, reason: state.blocks.map(block => block.reason).join('；') || '原运行不可继续。' };
+    if (run.status !== 'waiting' || !state) return { sessionId, allowed: run.status === 'running' };
+    if (state.blocks.length) return { sessionId, allowed: true };
+
+    // grant cleared the last budget block but claimWake has not yet reserved
+    // capacity. Only an already dispatched tool in another session can finish.
+    if (!toolSession) return { sessionId, allowed: false };
+    const requests = await tx.query<{ turn: number; step: number }>(`select q.turn, q.step from pa24.budget_request q
+      join pa24.skill_run_session s on s.run_id = q.run_id and s.session_id = q.session_id
+      join pa24.budget_release r on r.run_id = q.run_id and r.work_item_id = q.work_item_id
+      where q.run_id = $1 and q.session_id = $2 and r.session_id <> $2 and r.status = 'ready'
+        and r.record->>'error' is null and r.record->>'wake' is null`, [id, sessionId]);
+    const open = new Set(state.steps.filter(step => step.end === null).map(step => step.key));
+    return { sessionId, allowed: requests.rows.some(row => open.has(`${sessionId}:${row.turn}:${row.step}`)) };
+  }
   async beginCall(id: string, callId: string, tool: string, args: Record<string, unknown>, sessionId?: string, rootCallId?: string): Promise<void> {
     await this.db.withTransaction(async tx => {
-      const run = (await tx.query<SkillRunRow>('select * from pa24.skill_run where id = $1 for update', [id])).rows[0];
-      const control = (await tx.query<RunControlRow>('select * from pa24.skill_run_control where run_id = $1 for update', [id])).rows[0];
-      const budgetWaiting = run?.status === 'waiting' && control?.state.blocks.some(block => block.kind === 'budget');
-      if (!run || (run.status !== 'running' && !budgetWaiting) || (control && !canFinishDispatchedStep(control.state))) throw new Error('运行已停止或等待核对，未执行此工具。');
+      const access = await this.stepAccess(id, sessionId, tx);
+      if (!access.allowed) throw new Error('运行已停止或等待核对，未执行此工具。');
       const inserted = await tx.query(`insert into pa24.skill_run_call (run_id, call_id, tool, arguments, status, session_id, root_call_id) values ($1, $2, $3, $4, 'running', $5, $6)
-        on conflict (run_id, session_id, call_id) do nothing returning call_id`, [id, callId, tool, JSON.stringify(args), sessionId ?? run.session_id, rootCallId ?? callId]);
+        on conflict (run_id, session_id, call_id) do nothing returning call_id`, [id, callId, tool, JSON.stringify(args), access.sessionId, rootCallId ?? callId]);
       if (!inserted.rowCount) throw new Error('此工具调用已有执行意图，不能重复执行。');
     });
   }

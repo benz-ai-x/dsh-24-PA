@@ -55,7 +55,7 @@ interface RunScope {
 }
 export interface RunHooks {
   allowed(): boolean;
-  authorize(): Promise<void>;
+  authorize(toolSession?: string): Promise<void>;
   prepareInput?(session: DshSession, messages: RunInput[]): Promise<RunInput[]>;
   checkBudget?(session: DshSession): Promise<boolean>;
   dispatchModel?(session: DshSession, turn: number, step: number, route: unknown): Promise<void>;
@@ -146,9 +146,9 @@ export class SkillRunHost {
     if (!agent.ctx) throw new Error('宿主未提供运行作用域。');
     const managed = descendant || run.mode === 'business';
     const rootId = run.mode === 'business' ? run.source_session_id : run.session_id;
-    const authorize = async () => {
+    const authorize = async (toolSession?: string) => {
       if (managed) await assertSubagentAccess(this.ctx, agent, parentId!, rootId);
-      await hooks.authorize();
+      await hooks.authorize(toolSession);
     };
     const resourceBase = run.mode === 'local' ? { kind: 'directory', path: this.resources.get(run.id) ?? await this.materialize(run) }
       : { kind: 'opaque', description: '通过 pa24_work skill_resource 读取本次版本的静态资源。' };
@@ -213,7 +213,7 @@ export class SkillRunHost {
       });
       scope.on('tools/execute', async (call, next) => {
         if (call.agent?.id !== agent.id) return next();
-        await authorize();
+        await authorize(agent.id);
         await this.verifyResources(run);
         if (canceled()) throw new Error('原输入已取消，未执行新的工具动作。');
         return hooks.execute(call, next);

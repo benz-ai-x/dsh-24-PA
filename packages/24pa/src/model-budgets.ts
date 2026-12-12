@@ -155,7 +155,16 @@ export class ModelBudgets {
         if (!history || history.header.cwd !== ctx.path) throw new Error('原会话历史或工作区归属无法核验。');
         await this.observe(history);
         await ctx.repos.workItems.assertKnownEffects(owner.workId, true);
-        if (owner.kind === 'skill' && (await ctx.repos.skillRuns.calls(owner.runId)).some(call => ['running','unknown'].includes(call.status))) throw new Error('原运行工具动作待核对。');
+        if (owner.kind === 'skill') {
+          const calls = await ctx.repos.skillRuns.calls(owner.runId);
+          // A live sibling can be finishing its tool between grant and claim.
+          // Leave the permit untouched until a later poll sees the receipt.
+          const inFlight = calls.filter(call => call.status === 'running');
+          if (calls.some(call => call.status === 'unknown') || inFlight.some(call =>
+            !call.session_id || call.session_id === release.session_id || agents?.get?.(call.session_id)?.status !== 'running'
+          )) throw new Error('原运行工具动作待核对。');
+          if (inFlight.length) continue;
+        }
         const candidates = owner.kind === 'worker' ? (await ctx.repos.workerRuns.inputs(owner.runId)).flatMap(row => row.message ? [row.message] : [])
           : (await ctx.repos.skillRuns.inputs(owner.runId)).filter(row => row.accepted && row.session_id === release.session_id).map(row => row.message as RunInput);
         const canceled = canceledInputIds(history), adoptedIds = adopted(history);

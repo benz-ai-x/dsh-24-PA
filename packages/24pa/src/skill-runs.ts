@@ -15,7 +15,7 @@ import { skillDelegationTools } from './local-tool-access.js';
 import { skillRequirements } from './skill-requirements.js';
 import { SkillRunClock } from './skill-run-clock.js';
 import { SkillRunTemplates } from './skill-run-template.js';
-import { initialRunControl, canFinishDispatchedStep, beginRunAttempt, blockRun, clearRunBlock, runControlSummary, type RunBlockKind } from './run-control.js';
+import { initialRunControl, beginRunAttempt, blockRun, clearRunBlock, runControlSummary, type RunBlockKind } from './run-control.js';
 import { isDeepStrictEqual } from 'node:util';
 import { planTriggerId } from './repo/plan-trigger.js';
 import { actionGrants, type SkillDispatch } from './work-router.js';
@@ -378,9 +378,8 @@ export class SkillRuns {
     }
     let state = this.active.get(run.id);
     if (!state) {
-      const control = await context.repos.runControls.get(run.id);
-      const budgetOnly = control && control.state.blocks.some(block => block.kind === 'budget') && canFinishDispatchedStep(control.state);
-      state = { run, binding: context.binding, allowed: run.status === 'running' || (run.status === 'waiting' && !!budgetOnly) };
+      const { allowed } = await repo.stepAccess(run.id, agent.id);
+      state = { run, binding: context.binding, allowed };
       this.active.set(run.id, state);
       const unknown = (await repo.calls(run.id)).some(call => ['running', 'unknown'].includes(call.status));
       if (unknown) { state.allowed = false; await this.block(run, '上次工具执行缺少确定回执，须先核对实际结果。'); }
@@ -392,7 +391,7 @@ export class SkillRuns {
     const delegatedWork = descendant ? await context.repos.workItems.get(agent.id) : null;
     await this.host.mount(agent, run, {
       allowed: () => owner.allowed && this.deps.context()?.binding === owner.binding && this.deps.permissionHash(run.snapshot.plan?.authorization) === run.snapshot.permissionHash,
-      authorize: () => this.authorize(run, owner.binding),
+      authorize: toolSession => this.authorize(run, owner.binding, toolSession),
       prepareInput: (session, messages) => this.deps.budget?.inputs(run.id, session, messages) ?? Promise.resolve(messages),
       // A delegated business WorkItem has its own WorkerRuns budget gate.
       checkBudget: delegatedWork ? undefined : session => this.deps.budget?.check(run.id, session) ?? Promise.resolve(true),
@@ -624,12 +623,10 @@ export class SkillRuns {
     });
     if (control.state.blocks.length && !control.state.terminal) await context.repos.skillRuns.transition(run.id, 'waiting', control.state.blocks.map(block => block.reason).join('；'));
   }
-  private async authorize(run: SkillRunRow, binding: string): Promise<void> {
-    const context = this.context(binding), current = await context.repos.skillRuns.get(run.id);
-    const control = await context.repos.runControls.get(run.id);
-    if (control && !canFinishDispatchedStep(control.state)) throw new Error(control.state.blocks.map(block => block.reason).join('；') || '原运行不可继续。');
-    const budgetWaiting = current?.status === 'waiting' && control?.state.blocks.some(block => block.kind === 'budget');
-    if (this.active.get(run.id)?.allowed === false || (current?.status !== 'running' && !budgetWaiting)) throw new Error('运行已停止或等待处理，不能继续执行。');
+  private async authorize(run: SkillRunRow, binding: string, toolSession?: string): Promise<void> {
+    const context = this.context(binding);
+    const access = await context.repos.skillRuns.stepAccess(run.id, toolSession);
+    if (this.active.get(run.id)?.allowed === false || !access.allowed) throw new Error(access.reason ?? '运行已停止或等待处理，不能继续执行。');
     if (this.deps.permissionHash(run.snapshot.plan?.authorization) !== run.snapshot.permissionHash) {
       await this.waitForBlock(run, 'current-authorization', 'authorization', '身份或授权配置与原运行不同；恢复原范围后可重新检查。');
       throw new Error('当前身份或授权发生变化，等待处理。');
@@ -658,7 +655,7 @@ export class SkillRuns {
   }
   private async execute(run: SkillRunRow, binding: string, call: RunToolCall, next: () => Promise<RunToolResult>) {
     const context = this.context(binding), repo = context.repos.skillRuns;
-    await this.authorize(run, binding);
+    await this.authorize(run, binding, call.agent?.id);
     await repo.beginCall(run.id, call.callId, call.name, call.arguments, call.agent?.id, call.rootCallId);
     try {
       // A native subagent/job outlives this tool call. Its callbacks acquire
