@@ -126,15 +126,23 @@ const reviewEnding = new RegExp(ownReview.source + '$', 'u');
 // become part of the name just because a later word ends in 表 or 单.
 function documentNameLength(clause: string) {
   let pos = 0;
+  let confirmed = 0;
   while (pos < clause.length) {
     const rest = clause.slice(pos);
-    const head = /^(?:报告|规范|文档|记录表|文件|表|单|书)/u.exec(rest);
-    if (head) return pos + head[0].length;
-    const word = /^(?:综合|分类|逐项|变更|调研|调查|记录)/u.exec(rest)?.[0] ?? clauseVerb(rest);
+    const head = /^(?:报告|规范|文档|记录表|文件|表|单|书)(?:原件|复印件|正本|副本)?/u.exec(rest);
+    if (head) {
+      pos += head[0].length;
+      confirmed = pos;
+      // 文档 can be the object (需求文档) or qualify a second noun
+      // (需求文档编写规范). Only advance to a confirmed noun.
+      if (!/^(?:文档|文件)$/u.test(head[0])) break;
+      continue;
+    }
+    const word = /^(?:综合|分类|逐项|变更|调研|调查|记录|差异|影响|优先级|规格|登记)/u.exec(rest)?.[0] ?? taskVerb(rest);
     if (!word || word === '交') break;
     pos += word.length;
   }
-  return pos;
+  return confirmed;
 }
 
 // Inspect the whole required action, including any 的 inside its object.
@@ -150,7 +158,10 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
       || (/^要[素点]$/u.test(boundary[0]) && !raw.slice(0, boundary.index).endsWith('还'));
     const nameLength = document ? documentNameLength(clause) : 0;
     if (nameLength && reviewPurpose.test(clause.slice(nameLength))) continue;
-    const start = initialReview.exec(clause)?.[0].length ?? (nameLength || 1);
+    // Even without a complete name, avoid splitting an initial compound
+    // verb into two verbs (提交 into 提 + 交). This grants no exemption.
+    const firstVerb = document ? clauseVerb(clause) : undefined;
+    const start = initialReview.exec(clause)?.[0].length ?? (nameLength || firstVerb?.length || 1);
     for (let pos = start; pos < clause.length; pos++) {
       if (clauseVerb(clause.slice(pos)) || clause.startsWith('批准', pos)
         || (document && /^(?:还要|还得|务必)/u.test(clause.slice(pos)))) return false;
