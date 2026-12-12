@@ -142,9 +142,9 @@ describe('受管业务 Skill 的结果通知', () => {
     expect(decided.outcome, JSON.stringify(decided)).toBe('accepted');
     await until(() => f.launches() === 1, 'the Skill run to be started');
     const [{ id: runId }] = await f.rows('select id from pa24.skill_run');
-    for (const { tool = 'pa24_work', action, result, stage, args } of calls) {
+    for (const { tool = 'pa24_work', action, result, stage, args, input } of calls) {
       const id = randomUUID();
-      await f.rt.repos.skillRuns.beginCall(runId, id, tool, { action, ...args });
+      await f.rt.repos.skillRuns.beginCall(runId, id, tool, input ?? { action, ...args });
       await stage?.(f, decided.workId, runId);
       await f.rt.repos.skillRuns.finishCall(runId, id, result, result.isError ? 'failed' : 'returned');
     }
@@ -207,6 +207,30 @@ describe('受管业务 Skill 的结果通知', () => {
     expect.soft((await inspect()).deliveries[0].businessConfirmed).toBe(false);
     await expect(retry(f, runId, row.id)).rejects.toThrow('业务成功');
     expect(await rowOf(f, row.id)).toMatchObject({ status: 'failed', attempts: 3 });
+  });
+
+  const emptyList = { value: { tasks: [], sources: [{ state: 'complete', fresh: true }], complete: true, fresh: true, total: 0 } };
+  const rejectedList = { value: { action: 'task_list', status: 'rejected', businessExecuted: false, reason: '待办状态筛选无效' } };
+  const query = { action: 'task_list', sourceId: 'team', status: 'open' };
+  it.each([
+    ['重试的参数键序改变', { input: { status: 'open', sourceId: 'team', action: 'task_list' }, result: failedQuery.result }],
+    ['纠正未执行业务的参数拒绝', { input: { ...query, status: 'incomplete' }, result: rejectedList }],
+  ])('%s，同一毫秒内成功的原查询可补投', async (_, first) => {
+    const { f, row, runId, inspect } = await resultOf('completed', [first, { input: query, result: emptyList }]);
+    await f.rows('update pa24.skill_run_call set created_at = $1 where run_id = $2', [new Date(0), runId]);
+    expect.soft((await inspect()).deliveries[0].businessConfirmed).toBe(true);
+    await retry(f, runId, row.id);
+    expect(await rowOf(f, row.id)).toMatchObject({ status: 'pending' });
+  });
+
+  it.each([
+    ['同毫秒内最后一次查询失败', { input: query, result: emptyList }, { input: query, result: failedQuery.result }],
+    ['参数纠正后换了来源', { input: { ...query, status: 'incomplete' }, result: rejectedList }, { input: { ...query, sourceId: 'other' }, result: emptyList }],
+  ])('%s，不能补投', async (_, first, last) => {
+    const { f, row, runId, inspect } = await resultOf('completed', [first, last]);
+    await f.rows('update pa24.skill_run_call set created_at = $1 where run_id = $2', [new Date(0), runId]);
+    expect.soft((await inspect()).deliveries[0].businessConfirmed).toBe(false);
+    await expect(retry(f, runId, row.id)).rejects.toThrow('业务成功');
   });
 
   it('业务查询失败后重试成功，原结果可补投一次', async () => {
