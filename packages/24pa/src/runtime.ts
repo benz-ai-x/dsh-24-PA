@@ -65,11 +65,11 @@ import { RoutingEntry, leadRequestId } from './routing-entry.js';
 import { RoutingTools, roleGrant, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
 import { RunAdmission, type LaunchIntent, type LaunchOutcome, type LaunchRead, LAUNCH_GAPS, DEFAULT_START_AGAIN_DELAY_MS, isWaitingForLaunch, launchWaitingWords } from './run-admission.js';
 import type { Pa24Events } from './host-events.js';
-import { ROUTER_ENTRY_SECTION, dispatchableExecutors, type DispatchableSkill } from './prompts.js';
+import { PILOT_ROUTER_ENTRY_TEXT, ROUTER_ENTRY_SECTION, dispatchableExecutors, type DispatchableSkill } from './prompts.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
 import { dispatchBasis } from './dispatch-basis.js';
 import { ChangedWork, currentWork, panelCalendarActions, workActions } from './ontology-business.js';
-import { acceptedEvidence, assertRoutedEntry, evidenceTools } from './ontology-worker.js';
+import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools } from './ontology-worker.js';
 import { pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
 import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
 import { captureBusinessReads, IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
@@ -244,7 +244,7 @@ export class PaRuntime {
   private readonly mandateMissing = new Set<string>();
   /** The two tools the Lead has for new work (#349), over the entry's acceptance interface. */
   private readonly routingTools = new RoutingTools({
-    entry: () => this.routingFor(), config: () => this.config, roleDefinition: id => this.roles.get(id),
+    entry: () => this.routingFor(), pilot: () => this.routerPilot, config: () => this.config, roleDefinition: id => this.roles.get(id),
     verdict: trigger => this.routingVerdict(trigger),
     checkDelegation: (args, agent, role) => this.prepareDelegation(args, agent, role),
     delegationAdmitted: (item, worker, noteId, session, tx) => this.afterDelegation(item, worker, noteId, session, tx),
@@ -300,7 +300,7 @@ export class PaRuntime {
   private accessSessionId: string | null = null;
   private localSessionId: string | null = null;
   readonly weixin: WeixinAccess;
-  private preparingWorkspace: { workspace: WorkspaceInfo & { statePath: string }; config: PaConfig; accessSessionId: string; localSessionId: string; sessionNotices: { dedupKey: string; text: string }[]; extraToolResolution?: { requested: string[]; active: string[]; filtered: string[] } } | null = null;
+  private preparingWorkspace: { routing: boolean; workspace: WorkspaceInfo & { statePath: string }; config: PaConfig; accessSessionId: string; localSessionId: string; sessionNotices: { dedupKey: string; text: string }[]; extraToolResolution?: { requested: string[]; active: string[]; filtered: string[] } } | null = null;
   workspaceChanging = false;
 
   private transport: FeishuTransport | null = null;
@@ -1676,6 +1676,7 @@ export class PaRuntime {
     }, retained);
     let next: NonNullable<PaRuntime['preparingWorkspace']>;
     let active: WorkItemRow[];
+    let backupWorkspaceId: string;
     let connection: Awaited<ReturnType<PaRuntime['prepareTransport']>> | undefined;
     try {
       this.weixin.register(await repos.weixin.list());
@@ -1684,7 +1685,9 @@ export class PaRuntime {
       await repos.waiting.retireLegacyNotifications();
       await repos.sources.synchronize(effectiveSources(candidate.config));
       const saved = await repos.workspaceState.get(real);
+      backupWorkspaceId = parseWorkspaceIdentity(await readFile(join(real, '.24pa/ledger-identity.json'), 'utf8'));
       next = {
+        routing: !!this.routingMode(backupWorkspaceId, db.kind),
         workspace: { ...await this.ctx.workspaceRegistry.create(real, '24私助'), statePath: real },
         config: candidate.config,
         accessSessionId: saved?.feishu_session_id ?? `pa24-${hash(real).slice(0, 12)}-feishu`,
@@ -1696,7 +1699,7 @@ export class PaRuntime {
       next.localSessionId = await this.prepareOwnedSession('local', next);
       await repos.workspaceState.save(real, { feishuSessionId: next.accessSessionId, localSessionId: next.localSessionId });
       active = await repos.workItems.list(UNSETTLED_WORK_STATUSES, 100);
-      if (!this.routerEntry) {
+      if (!next.routing) {
         await RoutingEntry.recover(repos);
         await recoverInterrupted();
       }
@@ -1721,7 +1724,6 @@ export class PaRuntime {
     const previousDb = this.db;
     const previousReminders = this.reminders;
     const previousTransport = this.transport;
-    const backupWorkspaceId = parseWorkspaceIdentity(await readFile(join(real, '.24pa/ledger-identity.json'), 'utf8'));
     // Activate synchronously, so callbacks cannot observe half a workspace.
     this.db = db;
     this.activePostgresDsn = postgresDsn;
@@ -1774,8 +1776,9 @@ export class PaRuntime {
     const routing = this.routingFor();
     let requests: ReturnType<typeof leadRequests> | undefined;
     const retained = await routing?.restart({
-      allowed: (trigger, row) => trigger.source === 'feishu' && row.payload.senderOpenId === candidate.config.ownerOpenId
-        && trigger.source_identity === `${this.secretEnv()[candidate.config.appIdEnv]}/${row.payload.tenantKey ?? ''}/${candidate.config.ownerOpenId}`,
+      allowed: async (trigger, row) => trigger.source === 'feishu' && row.payload.senderOpenId === candidate.config.ownerOpenId
+        && trigger.source_identity === `${this.secretEnv()[candidate.config.appIdEnv]}/${row.payload.tenantKey ?? ''}/${candidate.config.ownerOpenId}`
+        && (!this.routerPilot || (await this.routingVerdict(trigger)).admitted),
       requestState: async id => {
         if (!requests) {
           const session = await readHostSession(this.ctx, next.accessSessionId);
@@ -2583,6 +2586,14 @@ export class PaRuntime {
         await reject('事件来自另一个应用，不属于本24私助。');
         return;
       }
+      if (this.routerPilot && event.kind === 'message' && event.messageType !== 'image' && event.messageType !== 'file') {
+        const previous = await this.repos.bindings.get(appId, event.tenantKey || 'unknown', config.ownerOpenId);
+        if (config.mode !== 'feishu' || !expectedApp || !event.appId || (previous && (previous.status !== 'active' || previous.lark_profile !== config.larkProfile))
+          || (!event.tenantKey && (await this.repos.bindings.tenantsFor(appId, config.ownerOpenId)).length)) {
+          await reject('私聊的应用、租户或绑定无法核对。');
+          return;
+        }
+      }
       const conflict = await feishuBindingConflict(this.repos, config.ownerOpenId, appId, event.tenantKey);
       if (conflict) {
         await reject(conflict === 'app' ? '事件应用与已确认的主人归属不一致。' : '事件租户缺失或与已绑定的主人身份不一致。');
@@ -2824,10 +2835,20 @@ export class PaRuntime {
     return { ...meta, result: run.result, message: run.result ? '业务结果已保存；投递状态单独列出，不代表已读。' : '本次还没有可披露的结果正文。' };
   }
 
-  /** Whether this host runs the isolated message entry: owner messages go through the router (spec 2.26,
-   * first phase). Off is the product default; the formal entry is switched per workspace only after joint
-   * acceptance. The mark belongs to the isolated acceptance host, as PA24_TRANSPORT does. */
-  private get routerEntry(): boolean { return (this.env.PA24_ROUTER_ENTRY ?? '').trim() === '1'; }
+  /** When a workspace list is supplied, even an empty one, the process-wide test
+   * switch cannot opt in another ledger. Resolve the target before restart recovery. */
+  private routingMode(workspaceId: string | null, storage?: PaDb['kind']) {
+    const selected = this.env.PA24_ROUTER_WORKSPACES;
+    if (selected === undefined) return this.env.PA24_ROUTER_ENTRY?.trim() === '1' ? 'isolated' : null;
+    return storage === 'sqlite' && workspaceId && selected.split(',').some(id => id.trim() === workspaceId) ? 'pilot' : null;
+  }
+
+  private get routerEntry(): boolean { return !!this.routingMode(this.backupWorkspaceId, this.db?.kind); }
+  private get routerPilot(): boolean { return this.routingMode(this.backupWorkspaceId, this.db?.kind) === 'pilot'; }
+  private routingPolicy() {
+    const version = this.skillPermissionHash();
+    return this.routerPilot ? `workspace-v1:${version}` : version;
+  }
 
   /** The isolated message entry for the ledger in use, or null where it is off. It follows the ledger: a
    * workspace switch brings another one. */
@@ -2836,9 +2857,9 @@ export class PaRuntime {
     if (this.routingInstance?.repos !== this.repos) {
       const db = this.db, repos = this.repos;
       this.routingInstance = { repos, entry: new RoutingEntry({
-        db, repos, router: new WorkRouter({ db, repos, verify: trigger => this.routingVerdict(trigger), policyVersion: () => this.skillPermissionHash(),
+        db, repos, router: new WorkRouter({ db, repos, verify: trigger => this.routingVerdict(trigger), policyVersion: () => this.routingPolicy(),
           evaluationTimeoutMs: this.options.evaluationTimeoutMs ?? DEFAULT_EVALUATION_TIMEOUT_MS }),
-        leadSessionId: () => this.accessSessionId!, policyVersion: () => this.skillPermissionHash(),
+        leadSessionId: () => this.accessSessionId!, policyVersion: () => this.routingPolicy(),
         submit: (row, requestId, note) => this.submitOwnerMessage(row, requestId, note), notify: (key, text, trigger) => this.notifyEntry(key, text, trigger),
       }) };
     }
@@ -2847,13 +2868,20 @@ export class PaRuntime {
 
   /** Whether the entry still admits work from one event: the owner it came from is still the bound owner, it
    * arrived at the entry in use, and the policy it is judged under is the one now in force. */
-  private routingVerdict(trigger: TriggerEventRow): Promise<AdmissionVerdict> {
-    const config = this.config, policyVersion = this.skillPermissionHash();
+  private async routingVerdict(trigger: TriggerEventRow): Promise<AdmissionVerdict> {
+    const config = this.config, policyVersion = this.routingPolicy();
     const refused = (reason: string): AdmissionVerdict => ({ admitted: false, reason, policyVersion });
-    if (!config || !this.repos) return Promise.resolve(refused('工作区尚未就绪'));
-    if (trigger.session_id !== this.accessSessionId) return Promise.resolve(refused('发起入口已更换'));
+    if (!config || !this.repos) return refused('工作区尚未就绪');
+    if (trigger.session_id !== this.accessSessionId) return refused('发起入口已更换');
+    if (this.routerPilot && trigger.source === 'feishu') {
+      try {
+        const { workspaceId } = await this.ontologyWorkspace();
+        await checkEntry(this.entryContext(workspaceId), trigger);
+        return { admitted: true, policyVersion };
+      } catch { return refused('原入口、工作区或主人身份已变化'); }
+    }
     const owner = trigger.source_identity.slice(trigger.source_identity.lastIndexOf('/') + 1);
-    if (trigger.source === 'feishu') return Promise.resolve(owner === config.ownerOpenId ? { admitted: true, policyVersion } : refused('来源身份已不是当前绑定的主人'));
+    if (trigger.source === 'feishu') return owner === config.ownerOpenId ? { admitted: true, policyVersion } : refused('来源身份已不是当前绑定的主人');
     // WeChat: the binding generation the event arrived under must still be the one in force.
     const remote = this.weixin.remote(trigger.session_id);
     if (!remote || remote.workspace_id !== this.backupWorkspaceId || !remote.enabled || remote.state !== 'active' || remote.generation !== trigger.binding_generation) {
@@ -2866,6 +2894,10 @@ export class PaRuntime {
   /** Hands an owner message to the Lead: the durable admission every inbound owner message gets. */
   private async submitOwnerMessage(row: InboxRow, requestId: string, note?: string): Promise<void> {
     const event = row.payload as InboundEvent;
+    if (this.routerPilot) {
+      const trigger = await this.repos!.triggerEvents.byOrigin('feishu', row.event_id);
+      if (!trigger || !(await this.routingVerdict(trigger)).admitted) throw new Error('原入口或来源身份已变化，不再投递。');
+    }
     const content: ContentBlock[] = [{ type: 'text', text: `${String(event.text ?? '').trim()}\n\n[接入信息：当前时间 ${nowIso()}，用户时区 ${this.config!.timeZone}。]` }];
     // What a run said in handing the message back (#350): after the owner's words, as a block of its own.
     if (note) content.push({ type: 'text', text: note });
@@ -3132,7 +3164,13 @@ export class PaRuntime {
   }
 
   /** The tools the isolated message entry adds to a role's list: none while the entry is off. */
-  routerEntryTools(role: string | null): string[] { return this.routerEntry && role === 'feishu-access' ? ['pa24_route'] : []; }
+  routerEntryTools(role: string | null, agent?: DshAgent): string[] {
+    if (role !== 'feishu-access') return [];
+    const pending = this.preparingWorkspace;
+    const enabled = pending && agent?.id === pending.accessSessionId && agent.session.header.cwd === pending.workspace.statePath
+      ? pending.routing : this.routerEntry;
+    return enabled ? ['pa24_route'] : [];
+  }
 
   /** The Lead's instructions for the isolated entry, closed by what may be dispatched to as the configuration
    * stands at this request; empty where the entry is off, and an empty section is dropped at render. */
@@ -3140,7 +3178,7 @@ export class PaRuntime {
     if (!this.routerEntry || !this.config) return '';
     const listed = dispatchableExecutors({ enabledWorkers: this.config.enabledWorkers, allowedSkills: this.config.extraBusinessSkills,
       roles: this.roles.list(), skills: this.businessSkills ?? [] });
-    return ROUTER_ENTRY_SECTION.text + listed;
+    return (this.routerPilot ? PILOT_ROUTER_ENTRY_TEXT : ROUTER_ENTRY_SECTION.text) + listed;
   }
 
   /** The managed business Skills the catalog holds, as the last read saw them: read when the workspace is bound
@@ -3289,6 +3327,11 @@ export class PaRuntime {
     const routing = this.routingFor(), parentMessageId = event.parentMessageId;
     if (!routing || !parentMessageId) return false;
     const located = await routing.attach.locate(parentMessageId);
+    const reject = async () => {
+      await this.repos!.inbox.mark(row.event_id, { status: 'rejected', error: '原引用、身份或授权无法核验，没有接续。' });
+      return true;
+    };
+    if (located.kind === 'invalid') return reject();
     if (located.kind === 'none' || !located.candidates.length) return false;
     const candidates = located.candidates;
     const config = this.config!, owner = config.ownerOpenId || event.senderOpenId, app = event.appId || this.secretEnv()[config.appIdEnv] || '';
@@ -3298,6 +3341,21 @@ export class PaRuntime {
       source: { kind: 'feishu', app, tenant: event.tenantKey ?? '', owner, originEventId: event.eventId },
       sessionId: this.accessSessionId!, text: input, replyTarget: `feishu:${owner}`, originMessageId: event.messageId,
     });
+    if (this.routerPilot) {
+      const context = this.entryContext(trigger.workspace_id);
+      if (!(await this.routingVerdict(trigger)).admitted) return reject();
+      try {
+        if (located.kind === 'answer') for (const prior of [located.supplement, ...located.earlier]) {
+          if (prior.source_identity !== trigger.source_identity) return reject();
+          await checkEntry(context, prior);
+        }
+        // Dropping a missing or revoked member would renumber later choices.
+        for (const candidate of candidates) {
+          const prior = await assertRoutedEntry(context, candidate.item);
+          if (prior.trigger.source_identity !== trigger.source_identity) return reject();
+        }
+      } catch { return reject(); }
+    }
     // A message the work it was given to handed back is the entry's to evaluate again: never that work's again,
     // and not a question to the owner either — which piece of work it belongs to has been settled.
     if ((await routing.handback.ofTrigger(trigger.id)).length) {
@@ -3368,7 +3426,7 @@ export class PaRuntime {
     const choosing = input.answers.map(message => message.text ?? '').join('\n');
     const named = input.answers.length ? `主人回复澄清消息，选定事项「${item.title}」` : `引用原事项「${item.title}」`;
     const text = `[本人补充] ${input.supplement.text ?? ''}${input.answers.length ? `\n[主人在选择时写道] ${choosing}` : ''}\n\n[路由依据：${named}]`;
-    const decision = await attach.attach({ trigger: input.supplement, candidate, reason: input.reason, policyVersion: this.skillPermissionHash(),
+    const decision = await attach.attach({ trigger: input.supplement, candidate, reason: input.reason, policyVersion: this.routingPolicy(),
       note: input.reason === 'owner_answer' ? named : { quoted_result: '引用原事项的结果', quoted_receipt: '引用接纳回执，回执只列了这一项', quoted_message: '引用原消息，原消息只建了这一项' }[input.reason],
       answeredBy: input.answers });
     let outcome = 'accepted';
@@ -3461,7 +3519,7 @@ export class PaRuntime {
       const eventId = input.scope.ownerInput?.messages[0]?.id ?? '';
       const trigger = eventId ? await this.repos!.triggerEvents.byOrigin('feishu', eventId) : null;
       if (!trigger) continue;
-      const { repeated } = await routing.handback.record({ trigger, workItem: item, code: 'ended_unread', policyVersion: this.skillPermissionHash(),
+      const { repeated } = await routing.handback.record({ trigger, workItem: item, code: 'ended_unread', policyVersion: this.routingPolicy(),
         reason: `「${item.title}」已${end === 'timed_out' ? '超时结束' : item.status === 'completed' ? '办完' : '结束（未完成）'}，这条补充没有被读到，也没有答复过。` });
       if (repeated) continue;
       // The run is over: the message is not its session's to consume any more. The entry takes it up now, or from the waiting list when it can.
@@ -3726,6 +3784,9 @@ export class PaRuntime {
       // The isolated message entry (#349): in a turn that consumed a routed owner message the delegation is
       // the acceptance of one of that message's items, through the same interface pa24_route uses.
       const routed = !panelInput && role === 'feishu-access' && this.routingFor() ? await this.routingTools.routedTurn(agent) : null;
+      if (role === 'feishu-access' && this.routerPilot && (routed || args.worker !== 'handwriting' || !args.noteId)) {
+        return { status: 'needs-routing', businessExecuted: false, reason: '本工作区的本人私聊只通过 pa24_route 按项交办，不能以整项角色权限代办。' };
+      }
       if (routed) return this.routingTools.delegateCompat(args, agent, role, routed);
       const prepared = await this.prepareDelegation(args, agent, role, panelInput);
       const { config, workspace, roleDef, skillDefinition, title, instruction, ownerInput, note } = prepared;
@@ -3778,6 +3839,9 @@ export class PaRuntime {
       if (this.roleFor(agent) !== 'feishu-access') throw new Error('pa24_route 只在隔离消息入口的会话里可用。');
       const turn = await this.routingTools.routedTurn(agent);
       if (!turn) throw new Error('这一回合没有取用经隔离入口送来的主人消息，pa24_route 无从分派。');
+      if (this.routerPilot) for (const { trigger } of turn.events) {
+        if (!(await this.routingVerdict(trigger)).admitted) throw new Error('当前入口或本人身份无法核验，已拒绝分派。');
+      }
       return this.routingTools.route(args, turn);
     });
   }
@@ -4054,7 +4118,7 @@ export class PaRuntime {
     if (named.length > 1) return refused(`这个运行持有 ${named.length} 条补充，请用 text 写明交回的是哪一条（原话里的一段）。`);
     const handedBack = [];
     for (const { trigger } of named) {
-      const { decision, repeated } = await routing.handback.record({ trigger, workItem: held.item, reason, policyVersion: this.skillPermissionHash() });
+      const { decision, repeated } = await routing.handback.record({ trigger, workItem: held.item, reason, policyVersion: this.routingPolicy() });
       if (!repeated) {
         // The work is done with the message: it is not its session's to consume any more. The entry takes it up
         // now, where nothing else is being evaluated, or from the waiting list when it can.
@@ -4076,6 +4140,13 @@ export class PaRuntime {
     if (Object.keys(request).some(key => key.startsWith('_'))) throw new ChangedWork();
     const { workspaceId, repos } = await this.ontologyWorkspace();
     const role = workActions[action as keyof typeof workActions].role;
+    const mandate = item.mandate_id ? (await repos.workMandates.forWork(item.id))?.snapshot : null;
+    const grant = mandate?.capabilities.find(row => row.kind === 'pa24' && row.name === action);
+    // A pilot grant authorizes one effect. A retry with different parameters
+    // must meet the existing operation, including after a missing reply.
+    const exact = mandate && mandate.policyVersion.startsWith('workspace-v1:') && grant?.effect === 'write';
+    if (exact && (grant.exactAction !== true || mandate.access !== 'item')) throw new ChangedWork();
+    const operationId = exact ? `granted:${mandate.id}:${action}` : undefined;
     const check = async () => {
       const live = await this.ontologyWorkspace(), config = this.config!;
       if (live.workspaceId !== workspaceId || live.repos !== repos || !config.enabledWorkers.includes(role)
@@ -4084,12 +4155,13 @@ export class PaRuntime {
       if (current.execution_mode === 'skill') {
         if (!config.enabledWorkers.includes('skill') || this.skillBusinessAction(action) !== handler) throw new ChangedWork();
       } else if (current.role !== role) throw new ChangedWork();
-      await this.checkWorkOrigin(current, workspaceId);
+      const now = await this.checkWorkOrigin(current, workspaceId);
+      if (mandate && !isDeepStrictEqual(now, mandate)) throw new ChangedWork();
       const verdict = await this.authorizedWorkAction(current, action, request);
       if (!verdict.allowed || !isDeepStrictEqual(verdict.args._authorization, params._authorization)
         || (current.mandate_id && verdict.args.sourceId !== params.sourceId)) throw new ChangedWork();
     };
-    return actOnObject({ workspaceId, role, check, run: (_, args) => handler(args, item, this, { check }) },
+    return actOnObject({ workspaceId, role, check, run: (_, args) => handler(args, item, this, { check, operationId }) },
       action, { kind: 'work', id: item.id, version: item.revision, workspaceId }, params);
   }
 
@@ -4100,7 +4172,7 @@ export class PaRuntime {
 
   private async checkWorkOrigin(item: WorkItemRow, workspaceId: string) {
     if (item.decision_id || item.mandate_id) {
-      try { await assertRoutedEntry(this.entryContext(workspaceId), item); }
+      try { return (await assertRoutedEntry(this.entryContext(workspaceId), item)).mandate; }
       catch { throw new ChangedWork(); }
     } else if (item.origin === 'weixin') {
       const binding = await this.weixin.assertActive(item.parent_session_id);
@@ -4220,6 +4292,10 @@ export class PaRuntime {
    * directly, or by the compatible tool — is left to the action's own checks, as before. */
   private async authorizedWorkAction(item: WorkItemRow, action: string, args: Record<string, unknown>): Promise<ActionVerdict> {
     const mandate = item.mandate_id ? await this.repos!.workMandates.forWork(item.id) : null;
+    if (mandate?.policy_version.startsWith('workspace-v1:') && !Object.hasOwn(workActions, action) && item.mandate_state !== 'revoked') {
+      const { workspaceId } = await this.ontologyWorkspace();
+      await this.checkWorkOrigin(item, workspaceId);
+    }
     const registrations = mandate?.snapshot.access === 'item' && mandate.snapshot.capabilities.some(grant => grant.targets?.length)
       ? await this.repos!.sources.list() : [];
     return authorizeWorkAction({ action, args, registrations, owner: item.owner_input ?? null, sources: effectiveSources(this.config!), recipient: this.config?.ownerOpenId ?? null,

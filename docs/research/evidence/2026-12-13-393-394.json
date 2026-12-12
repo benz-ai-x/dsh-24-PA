@@ -1,0 +1,45 @@
+{
+  "dsh": "0.3.0-rc.1 (bb6cdc38)",
+  "storage": "SQLite",
+  "model": "deepseek-flash (fixture)",
+  "platform": "isolated Feishu CLI and inbound fixtures",
+  "calendar": {
+    "work": "pa24-work-calendar-72aa22b5-416d-46d9-bcc3-df650803e4bb",
+    "run": "worker-run-1a6121c1-b787-4ea4-91e0-2c37ec770657",
+    "operation": "source-calendar:create:pa24-work-calendar-72aa22b5-416d-46d9-bcc3-df650803e4bb:051f6d8c5242d1747c35dbcfe8510152293cb82857302206ca999b167fe0edd2",
+    "eventId": "evtstub-2_0",
+    "delivery": "fake-24pa-9dda022495b5d30e3ee8eb4aa31c5be53e62ce4c",
+    "submissions": 3,
+    "writes": 1
+  },
+  "dispatch": {
+    "trigger": "feishu:34543036-fe7c-4580-b905-724da5c7a2ca:cli_test_app:test-tenant:two",
+    "receipt": "fake-24pa-8618ce8da868c90414db8afa2dcb37f0cba3bebc",
+    "items": [
+      {
+        "work": "pa24-work-tasks-d9ddfc6a-d68e-4036-86cc-19dec355a7fb",
+        "decision": "decision-cd3f7c0256fdc2061bb903d8",
+        "mandate": "mandate-c950bb9bb320dd47853c9264"
+      },
+      {
+        "work": "pa24-work-calendar-647a683d-081d-4f94-aba1-94a4ec131d01",
+        "decision": "decision-05f43919f5389b79fce70049",
+        "mandate": "mandate-5e66173958d6398509962208"
+      }
+    ],
+    "runs": [
+      {
+        "id": "worker-run-d649c30c-81a7-4dbf-9962-34047a517def",
+        "work_item_id": "pa24-work-tasks-d9ddfc6a-d68e-4036-86cc-19dec355a7fb"
+      },
+      {
+        "id": "worker-run-170054a2-1322-424f-8875-51d5a5a283c0",
+        "work_item_id": "pa24-work-calendar-647a683d-081d-4f94-aba1-94a4ec131d01"
+      }
+    ],
+    "results": [
+      "fake-24pa-1bb06e0b0dfaff2c679370aefa9ae0ca77305b94",
+      "fake-24pa-7074f4b8c9cb9983bb085f30303b022fdceecba5"
+    ]
+  }
+}

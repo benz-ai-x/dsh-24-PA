@@ -149,7 +149,7 @@ DSH `0.2.2-rc.4`, `0.2.2-rc.5` and `0.2.3-alpha.4` have no matching 24PA release
 
 ## Handling several requests in one message
 
-The new entry is available for isolated testing in this checkout. Start the host with `PA24_ROUTER_ENTRY=1` to route verified Feishu text messages from the owner through it. The existing entry remains the default.
+The original entry remains the default. In an authorized SQLite pilot, set `PA24_ROUTER_WORKSPACES` to the workspace IDs to enable follow-ups by receipt number. Without a list, `PA24_ROUTER_ENTRY=1` retains its previous host-wide behavior for isolated tests. Production routing remains unchanged.
 
 Try “Check tomorrow afternoon’s calendar and list my tasks due today.” When `pa24_route` accepts both items in the same turn, 24PA sends one receipt with two IDs, followed by separate results. If the compatibility tool also accepts an item, the Lead writes the reply. Reply to the combined receipt with “Only after 3 pm”. 24PA asks which item you mean before forwarding the original follow-up to the selected Worker.
 

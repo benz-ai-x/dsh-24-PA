@@ -1,0 +1,112 @@
+import { afterEach, expect, it } from 'vitest';
+import { PILOT_ROUTER_ENTRY_TEXT } from '../../lib/prompts.js';
+import { EVENT_E, leadTurn, ownerMessage, routingFixture } from '../helpers/routing-runtime.mjs';
+
+const cleanup = [];
+afterEach(async () => { for (const f of cleanup.splice(0)) await f.cleanup(); });
+
+const calendar = { domain: 'calendar', platform: 'feishu', purpose: 'personal', ownerId: 'owner', resourceKind: 'calendar', filter: 'all', access: 'readwrite', enabled: true };
+const sources = { version: 1, entries: [
+  { ...calendar, id: 'personal', name: '个人日历', resourceId: 'cal_private' },
+  { ...calendar, id: 'team', name: '团队日历', resourceId: 'cal_team' },
+], defaults: { calendar: 'personal', todo: null }, mappings: [], meetingDurationMinutes: 45 };
+const create = '明天下午三点安排项目讨论，提前半小时提醒';
+const item = (quote, role = 'calendar') => ({ quote, title: '交办', role });
+const change = (quote, action = 'calendar_create') => ({ domain: 'calendar', action, quote });
+const decision = (quote, writes = [change(quote)]) => ({ quote, line: '办理本项', writes });
+
+async function pilot(message) {
+  const f = await routingFixture({ stubLark: true, cliTimeoutMs: 20000, config: { sources } });
+  cleanup.push(f);
+  const { workspaceId } = await f.rt.ontologyDesktop({ type: 'ontology.catalog', workspaceBinding: f.rt.workspaceBinding });
+  f.options.env.PA24_ROUTER_WORKSPACES = workspaceId;
+  await f.restart();
+  expect(f.rt.routerEntrySection()).toContain(PILOT_ROUTER_ENTRY_TEXT);
+  await ownerMessage(f, EVENT_E, message);
+  const { call } = await leadTurn(f);
+  const decide = async (items, decisions) => {
+    const result = await call('pa24_route', { items, decisions });
+    expect(result.isError, JSON.stringify(result)).not.toBe(true);
+    return result.value.results;
+  };
+  return { f, decide };
+}
+
+it('试点只授予一次创建日程。原话、目标与动作固定，不能改期、取消、邀请或借重投多建一项', async () => {
+  const { f, decide } = await pilot(create);
+  const [result, repeated] = await decide([item(create)], [decision(create), decision(create)]);
+  expect(result.outcome).toBe('accepted');
+  expect(repeated).toMatchObject({ outcome: 'repeated', mandateId: result.mandateId, workId: result.workId });
+  const mandate = (await f.rt.repos.workMandates.forWork(result.workId)).snapshot;
+  expect(mandate.capabilities.filter(grant => grant.effect === 'write')).toMatchObject([
+    { name: 'calendar_create', exactAction: true, basis: { quote: create, start: 0, end: create.length }, targets: [{ sourceId: 'personal', capability: 'create' }] },
+  ]);
+  const worker = f.agents.get(result.workId);
+  for (const action of ['calendar_update', 'calendar_cancel', 'calendar_reminders', 'meeting_schedule'])
+    expect(await f.rt.work({ action, eventId: 'foreign' }, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
+  expect(await f.larkCalls()).toHaveLength(0);
+  const request = { action: 'calendar_create', summary: '项目讨论', start: '2026-12-14T15:00:00+08:00', reminderMinutes: [30] };
+  const first = await f.rt.work(request, worker);
+  expect(first).toMatchObject({ operationId: 'granted:' + result.mandateId + ':calendar_create', observation: { reminderMinutes: [30] } });
+  await expect(f.rt.work({ ...request, summary: '另一个主题' }, worker)).rejects.toThrow(/原日程操作/);
+  expect(await f.platformEvents()).toHaveLength(1);
+  expect((await f.larkCalls()).filter(({ args }) => args[1] === 'events' && args[2] === 'create')).toHaveLength(1);
+});
+
+it('明确指向团队日历，拒绝调换来源、整域授权、混用其他动作或同一项申请两次写入', async () => {
+  const text = '请帮我在团队日历上建一个复盘会';
+  const { f, decide } = await pilot(text);
+  const writes = [change(text)];
+  const all = await decide([item(text)], [
+    { ...decision(text), targets: { calendar: 'personal' } },
+    decision(text, [{ domain: 'calendar', quote: text }]),
+    decision(text, [change(text, 'calendar_cancel')]), decision(text, [change(text, 'calendar_update')]),
+    decision(text, [change(text, 'calendar_query')]), decision(text, [change(text, 'task_create')]),
+    decision(text, [change(text, 'outreach_send')]), decision(text, [...writes, ...writes]), decision(text),
+  ]);
+  expect(all.slice(0, -1).map(row => row.outcome)).toEqual(Array(8).fill('refused'));
+  const result = all.at(-1);
+  expect(result.outcome, JSON.stringify(result)).toBe('accepted');
+  const { snapshot } = await f.rt.repos.workMandates.forWork(result.workId);
+  expect(snapshot.capabilities.filter(g => g.effect === 'write')).toMatchObject([{ name: 'calendar_create', targets: [{ sourceId: 'team' }] }]);
+});
+
+it.each([
+  ['不要' + create, create], ['文档写着“' + create + '”', create], ['如果有空，' + create, create],
+  [create + '可以吗？', create], ['查明天下午的安排', '查明天下午的安排'], ['取消明天下午三点的日程', '取消明天下午三点的日程'],
+  ['明天下午安排资料中说的会议', '明天下午安排资料中说的会议'],
+  ['安排三点或四点的讨论', '安排三点或四点的讨论'], ['请在未登记日历安排会议', '请在未登记日历安排会议'],
+])('主人原话 %s 不能授权创建', async (message, quote) => {
+  const { f, decide } = await pilot(message);
+  const [result] = await decide([item(quote)], [decision(quote)]);
+  expect(result.outcome).toBe('refused');
+  expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
+  expect(await f.larkCalls()).toHaveLength(0);
+});
+
+it('禁止借用其他项的文字。被拒绝的写入不影响同一消息内的查询', async () => {
+  const read = '列出今天到期的待办';
+  const { f, decide } = await pilot(create + '，再' + read);
+  const [bad, query, good] = await decide([item(create), item(read, 'tasks')], [
+    decision(create, [change(read)]), { quote: read, line: read }, decision(create),
+  ]);
+  expect([bad.outcome, query.outcome, good.outcome]).toEqual(['refused', 'accepted', 'accepted']);
+  expect((await f.rt.repos.workMandates.forWork(query.workId)).snapshot.capabilities.some(g => g.effect === 'write')).toBe(false);
+});
+
+it('分派项嵌套不能让两份授权指向同一处原话', async () => {
+  const { f, decide } = await pilot(create);
+  const nested = '安排项目讨论';
+  const results = await decide([item(create), item(nested)], [decision(create), decision(nested)]);
+  expect(results.map(row => row.outcome)).toEqual(['refused', 'refused']);
+  expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
+});
+
+it('主题中的英文单词和来源编号相同，不自动切换写入日历', async () => {
+  const quote = '明天下午三点安排 team 例会';
+  const { f, decide } = await pilot(quote);
+  const [result] = await decide([item(quote)], [decision(quote)]);
+  expect(result.outcome).toBe('accepted');
+  const { snapshot } = await f.rt.repos.workMandates.forWork(result.workId);
+  expect(snapshot.capabilities.find(g => g.effect === 'write').targets[0].sourceId).toBe('personal');
+});

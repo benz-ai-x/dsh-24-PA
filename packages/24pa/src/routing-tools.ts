@@ -73,6 +73,7 @@ export type RevokeResult =
   | { quote: string; outcome: 'refused'; workId: string; reason: string };
 
 export interface RoutingToolHost {
+  pilot?(): boolean;
   entry(): RoutingEntry | null;
   config(): PaConfig | null;
   roleDefinition(id: string): WorkerRoleDefinition | undefined;
@@ -121,7 +122,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 /** What one routed item may touch, as its decision says (#350): the platform writes the owner's words asked
  * for, each on the words themselves; the registered source per domain that the item concerns. */
 export interface ItemAccess {
-  writes: Array<{ domain: SourceDomain; basis: OwnerIntentRef }>;
+  writes: Array<{ domain: SourceDomain; basis: OwnerIntentRef; action?: string }>;
   targets: Partial<Record<SourceDomain, string>>;
 }
 
@@ -145,8 +146,9 @@ export function itemCapabilities(declared: CapabilityGrant[], access: ItemAccess
     const scope = workActionTarget(capability.name);
     if (!scope) return itemReadAllowed(capability.name, limited) ? [{ ...capability, effect: 'read' }] : [];
     if (scope.effect === 'read') return access.targets[scope.domain] ? [{ ...capability, targets: [target(scope.domain, 'read')] }] : [capability];
-    const write = access.writes.find(entry => entry.domain === scope.domain);
-    return write ? [{ ...capability, targets: [target(scope.domain, scope.capability)], basis: write.basis }] : [];
+    const write = access.writes.find(entry => entry.domain === scope.domain && (entry.action === undefined || entry.action === capability.name));
+    if (!write || capability.effect !== 'write') return [];
+    return [{ ...capability, targets: [target(scope.domain, scope.capability)], basis: write.basis, ...(write.action ? { exactAction: true } : {}) }];
   });
 }
 
@@ -160,6 +162,48 @@ export function itemGrant(roleDef: WorkerRoleDefinition, access: ItemAccess, sou
 
 /** The owner's words an item rests on, whichever row shape it is read from. */
 const quoteOf = (item: { ownerIntentRef?: OwnerIntentRef; owner_intent_ref?: OwnerIntentRef }) => (item.ownerIntentRef ?? item.owner_intent_ref)!.quote;
+
+/** A decision cannot crop a negative or quoted instruction out of a larger message,
+ * or grant a second item authority over the same words. Unclear requests need clarification. */
+function checkWriteWords(message: string, intent: OwnerIntentRef, basis: OwnerIntentRef, items: RoutingItemRow[]) {
+  if (basis.start !== intent.start || basis.end !== intent.end) throw new Error('请逐字引用本项完整原话。');
+  let end = 0;
+  for (const span of items.map(row => row.owner_intent_ref).sort((a, b) => a.start - b.start)) {
+    const gap = message.slice(end, span.start);
+    if (span.start < end || (end > 0 && !gap) || !/^[\s，,。；;]*(?:再|然后|和|并且?|另外|同时)?\s*$/u.test(gap))
+      throw new Error('请分清各项原话，不能重叠或截去上下文。');
+    end = span.end;
+  }
+  const context = message.normalize('NFKC').replace(/\s+/gu, '');
+  const quoted = /["'\x60“”‘’「」『』《》<>#]|(?<!\d):|:(?!\d)|示例|举例|转发|转述|原文|资料|文档|引述|引用|提到|写着|说/u;
+  const unclear = /[?不别勿或吗么]|禁止|无需|未确认|暂缓|取消授权|撤回|如果|假如|能否|是否|可否|还是|也许|可能|考虑|如何/u;
+  if (!/^[\s。.!！]*$/u.test(message.slice(end)) || quoted.test(context) || unclear.test(context))
+    throw new Error('本次写入的意图不明确，请主人直接确认要办理的动作。');
+}
+
+/** Accept a direct request to create one event. A calendar named in the owner's
+ * words wins over mappings and the default. The Lead cannot silently choose another. */
+function creationSource(quote: string, sources: SourceConfiguration, requested?: string): string {
+  const names = sources.entries.filter(row => row.domain === 'calendar').flatMap(row => {
+    const name = [row.name, row.id].find(label => quote.includes('在' + label) || quote.includes(label + '日历') || (label.endsWith('日历') && quote.includes(label)));
+    return name ? [{ name, sourceId: row.id }] : [];
+  });
+  const mapped = sources.mappings.filter(row => row.domain === 'calendar' && quote.includes(row.name));
+  const candidates = names.length ? names : mapped;
+  if (new Set(candidates.map(row => row.sourceId)).size > 1) throw new Error('原话可能指向多个日历，请先明确一个来源。');
+  const { source } = selectSource(sources, 'calendar', { sourceId: candidates[0]?.sourceId });
+  if (requested && requested !== source.id) throw new Error('所选日历与主人指定的来源、映射或默认日历不符。');
+
+  const words = candidates[0] ? quote.replace(candidates[0].name, '') : quote;
+  const request = words.normalize('NFKC').replace(/\s+/gu, '')
+    .replace(/[。.!]+$/u, '').replace(/,?提前[零一二两三四五六七八九十百半\d]+(?:小时|分钟|分)提醒我?$/u, '');
+  const create = /^(?:请|麻烦|你|帮我|为我|替我|给我|然后|另外|再|在|上|于|今天|明天|后天|上午|中午|下午|晚上|下周|周|星期|[年月日号零一二两三四五六七八九十点半分\d:/-])*(?:新建|创建|安排|添加|新增|建|约)(.+)$/u.exec(request);
+  const meeting = /日程|会议|开会|个会|例会|讨论|复盘会|点|\d:\d/u;
+  const conflicting = /[,。;]|待办|任务|清单|日历|删除|取消|修改|改期|改到|邀请|通知|提醒|已|查询|查看|查一下|创建|新建|安排|添加|新增/u;
+  if (!create || !meeting.test(request) || conflicting.test(create[1]!))
+    throw new Error('请主人明确要求创建一场日程。查询、修改、取消或其他事项须分开办理。');
+  return source.id;
+}
 
 /** The two tools the Lead has for new work (#349), over one acceptance interface. `pa24_route` names the items
  * of an owner message by their own words and decides them one by one; `pa24_delegate` keeps its arguments and
@@ -338,7 +382,8 @@ export class RoutingTools {
    * either executor. A write rests on the owner's own words in this message, located as an item's own words
    * are; a target is a registered source of its domain, by id or name. An executor with no platform write in a
    * domain is not granted one. */
-  private itemAccess(event: RoutedEvent, intent: OwnerIntentRef, sources: SourceConfiguration, executor: { name: string; actions: readonly string[] }, decision: RouteDecisionInput): ItemAccess {
+  private itemAccess(event: RoutedEvent, intent: OwnerIntentRef, sources: SourceConfiguration, executor: { name: string; actions: readonly string[] }, decision: RouteDecisionInput,
+    items: RoutingItemRow[]): ItemAccess {
     if (decision.writes === undefined && decision.targets === undefined) return { writes: [], targets: {} };
     if (decision.targets !== undefined && !isRecord(decision.targets)) throw new Error('targets 须为字段映射：按业务域写来源 ID 或名称，如 {"calendar":"team-calendar"}。');
     if (decision.writes !== undefined && !Array.isArray(decision.writes)) throw new Error('writes 须为数组：每项写 domain（calendar 或 todo）和主人要求改动的那句原话 quote。');
@@ -349,6 +394,8 @@ export class RoutingTools {
       targets[domain] = selectSource(sources, domain, { sourceId: value.trim() }, false).source.id;
     }
     const writes: ItemAccess['writes'] = [];
+    const pilot = this.deps.pilot?.();
+    if (pilot && (decision.writes?.length ?? 0) > 1) throw new Error('每项交办只能授权一个明确动作，请分项提交。');
     for (const raw of decision.writes ?? []) {
       if (!isRecord(raw) || (raw.domain !== 'calendar' && raw.domain !== 'todo')) throw new Error('writes 每项的 domain 须为 calendar 或 todo。');
       if (!executor.actions.some(action => { const scope = workActionTarget(action); return scope?.effect === 'write' && scope.domain === raw.domain; })) {
@@ -358,7 +405,16 @@ export class RoutingTools {
         const message = event.trigger.text ?? '';
         const basis = locateOwnerWords(message, raw.quote, raw.occurrence);
         if (!writeBasisInItem(message, intent, basis)) throw new Error('引用须完整落在本项原话内，不能借用另一项的文字。');
-        writes.push({ domain: raw.domain, basis });
+        if (pilot) {
+          checkWriteWords(message, intent, basis, items);
+          if (raw.domain !== 'calendar' || raw.action !== 'calendar_create' || !executor.actions.includes(raw.action))
+            throw new Error('本项须明确指定可执行的写动作 action。试点目前仅接受 calendar_create。');
+          targets.calendar = creationSource(basis.quote, sources, targets.calendar);
+          writes.push({ domain: raw.domain, basis, action: raw.action });
+        } else {
+          if (raw.action !== undefined) throw new Error('按动作授权仅适用于已启用的工作区。');
+          writes.push({ domain: raw.domain, basis });
+        }
       } catch (error) { throw new Error(`writes 的 quote 须逐字引用主人这条消息里要求改动的原话——${(error as Error).message}`); }
     }
     return { writes, targets };
@@ -379,7 +435,8 @@ export class RoutingTools {
     try {
       const entry = this.entry()!, { router, repos } = entry;
       const id = decisionItemId(event.trigger.id, locateOwnerWords(event.trigger.text ?? '', decision.quote, decision.occurrence));
-      const item = (await repos.routingItems.forTrigger(event.trigger.id)).find(row => row.decision_item_id === id);
+      const items = await repos.routingItems.forTrigger(event.trigger.id);
+      const item = items.find(row => row.decision_item_id === id);
       if (!item) throw new Error(`「${quote}」不在这次消息的分派项清单里：先在 items 里提交，再决定。`);
       const prior = await repos.routingDecisions.acceptedFor(event.trigger.id, id);
       if (prior) return { quote, outcome: 'repeated', workId: prior.work_item_id!, decisionId: prior.id, decisionItemId: id, mandateId: prior.mandate_id! };
@@ -404,7 +461,7 @@ export class RoutingTools {
       const executor = roleDef ? { name: roleDef.name, actions: Object.keys(roleDef.actions) }
         : { name: String(decision.skill).trim(), actions: dispatch!.capabilities.map(capability => capability.name) };
       const sources = effectiveSources(this.deps.config()!);
-      const access = this.itemAccess(event, item.owner_intent_ref, sources, executor, decision);
+      const access = this.itemAccess(event, item.owner_intent_ref, sources, executor, decision, items);
       if (typeof decision.line !== 'string' || !decision.line.trim()) throw new Error('接纳需要一行回执（line）：用一句话说明将为这件事做什么。');
       const line = decision.line.trim();
       const evaluation = await this.currentEvaluation(event);

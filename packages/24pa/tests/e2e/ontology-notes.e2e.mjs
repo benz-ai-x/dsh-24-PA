@@ -20,7 +20,7 @@ async function until(read) {
   throw new Error('手写审核账本未在限定时间内达到预期状态。');
 }
 
-it('手写笔记的人工审核凭证只覆盖冻结版本，只有另行授权的候选行动可以执行', async () => {
+it.each([false, true])('手写笔记的人工审核凭证只覆盖冻结版本，只有另行授权的候选行动可以执行（切换试点 %s）', async pilot => {
   const root = await mkdtemp(join(tmpdir(), 'pa24-ontology-notes-'));
   const workspace = join(root, 'workspace'), bin = join(root, 'bin'), state = join(root, 'lark.json');
   let host, db;
@@ -56,9 +56,17 @@ it('手写笔记的人工审核凭证只覆盖冻结版本，只有另行授权�
     const saved = await change('save_draft', { expectedRevision: 0, draft });
     const { versionId } = await change('publish_draft', { expectedRevision: saved.revision });
     const [{ token }] = await rows("select token from pa24.review_token where version_id=$1 and action='approve'", [versionId]);
+    const { workspaceId } = await rpc('ontology.catalog');
+    if (pilot) {
+      const previous = host.root;
+      await host.stop({ keepRoot: true });
+      env.PA24_ROUTER_WORKSPACES = workspaceId;
+      host = await bootHost({ env, root: previous });
+      workspaceBinding = await ready();
+    }
     await inject({ kind: 'card', cardAction: { value: { pa24: 'review', token } } });
     const decision = await until(async () => (await rows("select id from pa24.review_decision where version_id=$1 and doc_sync_status='synced'", [versionId]))[0]);
-    const { workspaceId } = await rpc('ontology.catalog');
+    expect(await rows('select id from pa24.trigger_event')).toHaveLength(0);
     const ref = { workspaceId, kind: 'noteVersion', id: versionId };
     const beforeRead = (await journal('calls')).length;
     const version = await read(ref);

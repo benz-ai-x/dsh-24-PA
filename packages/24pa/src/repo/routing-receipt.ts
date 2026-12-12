@@ -33,6 +33,12 @@ export interface ReceiptMemberRow {
   seq: number;
 }
 
+/** One owner-facing list of the work a turn accepted: a line per item, each with the id to refer to it by. */
+export function composeReceipt(lines: string[], workItemIds: string[]): string {
+  const items = lines.map((line, index) => `${lines.length > 1 ? `${index + 1}. ` : ''}${line}（编号 ${workItemIds[index]}）`);
+  return lines.length > 1 ? `已安排 ${lines.length} 项交办：\n${items.join('\n')}` : `已安排交办：${items[0]}`;
+}
+
 export class RoutingReceiptRepo {
   constructor(private readonly db: PaDb) {}
   async forEvaluation(evalId: string): Promise<AcceptanceReceiptRow | null> {
@@ -50,6 +56,30 @@ export class RoutingReceiptRepo {
       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning *`,
     [row.id, row.inbox_event_id, row.trigger_id, row.eval_id, row.turn, row.lead_session_id, row.channel, row.delivery_identity, row.binding_generation, row.outbox_key])).rows[0]!;
   }
+  /** The original item list and the receipt of each acceptance can differ in order.
+   * Keep incomplete decisions visible so a missing member cannot shrink the choice. */
+  async acceptedWork(triggerId: string) {
+    const accepted = (await this.db.query<{ id: string; work_item_id: string; decision_item_id: string; receipt_id: string | null }>(
+      `select d.id, d.work_item_id, d.decision_item_id, r.id as receipt_id from pa24.routing_decision d
+       left join pa24.routing_item i on i.trigger_id = d.trigger_id and i.decision_item_id = d.decision_item_id
+       left join pa24.routing_receipt_member m on m.work_item_id = d.work_item_id and m.decision_item_id = i.decision_item_id
+       left join pa24.routing_receipt r on r.id = m.receipt_id and r.trigger_id = d.trigger_id and r.eval_id = d.eval_id
+       where d.kind = 'accept' and d.trigger_id = $1 order by i.seq`, [triggerId])).rows;
+    // Check in both directions. If the decision itself is missing the join above
+    // cannot see it, but the receipt the owner saw still names the work.
+    const members = await this.db.query<{ n: number }>(
+      `select count(*) as n from pa24.routing_receipt_member m join pa24.routing_receipt r
+       on r.id = m.receipt_id where r.trigger_id = $1`, [triggerId]);
+    return accepted.some(row => !row.receipt_id) || accepted.length !== Number(members.rows[0]?.n) ? null : accepted;
+  }
+
+  /** Use the actual channel reply for a numbered choice, including a question sent before an upgrade. */
+  async delivery(messageId: string) {
+    const result = await this.db.query<{ dedup_key: string; target: string; content: { text?: string } }>(
+      "select dedup_key, target, content from pa24.outbox where channel = 'feishu' and message_id = $1 limit 2", [messageId]);
+    return result.rows.length === 1 ? result.rows[0]! : null;
+  }
+
   async members(receiptId: string, tx: PaQueryer = this.db): Promise<ReceiptMemberRow[]> {
     return (await tx.query<ReceiptMemberRow>('select * from pa24.routing_receipt_member where receipt_id = $1 order by seq', [receiptId])).rows;
   }

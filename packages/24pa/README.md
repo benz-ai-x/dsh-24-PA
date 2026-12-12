@@ -147,6 +147,7 @@ Secrets live in the server environment or the workspace's private `.24pa/secrets
 
 | Variable | Meaning |
 |---|---|
+| `PA24_ROUTER_WORKSPACES` | For an isolated pilot, use the SQLite workspaceId from .24pa/ledger-identity.json. Separate IDs with commas. When set, this list overrides the old process switch. An empty list selects no workspace. |
 | `PA24_ROUTER_ENTRY` | Off by default. For isolated testing from source, set to `1` at startup to enable Feishu text routing and related events across the host process. |
 | `PA24_PG_DSN` | PostgreSQL connection string; the ledger uses an isolated `pa24` schema |
 | `PA24_WORKSPACE` | Absolute workspace directory bound on first start (or pick one in the panel / dsh settings) |
@@ -178,7 +179,9 @@ External CLI delegation rows ship enabled but stay dormant: `subagent_codex` and
 
 ### Delegation and receipts
 
-This section describes the source checkout. To try the new entry, start DSH with `PA24_ROUTER_ENTRY=1` in an isolated SQLite workspace. This host-wide switch is off by default. The existing Feishu entry remains available with the switch off.
+The source checkout keeps the original entry by default. For an isolated pilot, set `PA24_ROUTER_WORKSPACES` before starting DSH. Use authorized workspace IDs. The older `PA24_ROUTER_ENTRY=1` applies to an entire isolated test host only when the list is absent.
+
+In a selected workspace, ask the bound Feishu bot to check tomorrow afternoon’s calendar and list tasks due today. One receipt lists both requests. Reply to the calendar result to narrow the time range. If you reply to the combined receipt, choose the original item number when prompted. Each item has its own authorization. The older role delegation cannot expand it.
 
 1. Send “Check tomorrow afternoon’s calendar and list my tasks due today” from the bound owner’s private Feishu chat. The Lead can use `pa24_route` to assign individual items to a professional Worker or a managed business Skill. If all acceptances in that turn use `pa24_route`, one receipt lists their IDs. When `pa24_delegate` also accepts an item, the Lead writes the reply and may omit the IDs. Redelivery keeps the same items. A write needs evidence from that item’s own words and a fixed target. Source restrictions exclude cross-source summaries. The compatibility tool `pa24_delegate` retains role-based access.
 2. Reply “Only after 3 pm” to the original message or the combined receipt. Reply to the clarification question to choose the calendar item. Only that Worker receives the follow-up. Quoting a completed result continues the same item after authorization checks. For a managed business Skill, open its desktop run details. Stopping an item keeps unread follow-ups with it.
