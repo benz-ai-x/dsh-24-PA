@@ -282,15 +282,76 @@ window.__ModuleLoader__.load({
               'aria-label': L(name + '本人授权链接', name + ' personal authorization link'), style: { width: '100%', minWidth: 0 } }),
             h('p', null, owner));
         };
-        const wecomNextStep = (report, step) => {
-          const row = report?.services?.find(s => s.helpMessage === step);
-          return wecomPermission(row) ? wecomRenewalNote(row) : technicalText(step);
+        const wecomInstall = () => L('请先在宿主「插件」页安装或修复官方企业微信插件，重启宿主后再检查。若已指定 wecom-cli，请核对可执行路径。',
+          'Install or repair the official WeCom plugin in Plugins, restart the host and check again. If you configured wecom-cli, check its executable path.');
+        const wecomConnect = () => L('请先在宿主「插件 → 企业微信」核对本人和机器人，尚未连接时请本人扫码连接，再检查原项。',
+          'Review your account and bot in Plugins → WeCom. If disconnected, scan the code yourself to connect. Then check again.');
+        const wecomPermissionMessage = row => row.state === 'expired' ? L('授权已到期（850003）', 'Permission expired (850003)')
+          : L('尚未授权（850002）', 'Permission missing (850002)');
+        const wecomUnavailable = () => L('当前企业未开放这项能力（853006），请联系企业管理员。', 'Ask your administrator to enable this service (853006).');
+        const wecomRecheck = () => L('请核对当前账号和机器人，在企业微信接入页重新执行只读检查。', 'Verify the current account and bot and run the read-only check again in WeCom access.');
+        const wecomNextSteps = report => {
+          if (!report) return [];
+          if (report.cli?.state !== 'ok') return [wecomInstall()];
+          if (report.identity?.state !== 'ok') return [wecomConnect()];
+          const active = (report.services || []).filter(row => row.state !== 'skipped');
+          if (!active.length) return [L('尚未启用企微服务。', 'No WeCom service is enabled.')];
+          const steps = active.filter(row => row.state !== 'ok').map(row => {
+            if (wecomPermission(row)) return wecomRenewalNote(row);
+            if (row.state === 'unavailable') return wecomUnavailable();
+            if (row.state === 'unverified') return L('推送送达仍需真实回执。', 'Push delivery still needs a real receipt.');
+            return wecomRecheck();
+          });
+          return steps.length ? steps : [L('已启用的企微服务只读检查通过。', 'Read-only checks passed for the enabled WeCom services.')];
+        };
+        // Saved evidence can outlive both the plugin process and the original bot.
+        // Derive guidance from the recorded outcome. Only a live report can provide a link.
+        const evidenceText = row => {
+          const id = { wecom: 'all', 'wecom.calendar': 'calendar', 'wecom.todo': 'todo',
+            'wecom.identity': 'identity', 'wecom.push-authorization': 'push' }[row.scope];
+          if (!id) return { message: technicalText(row.message), impact: technicalText(row.impact),
+            coverage: row.coverage, nextSteps: row.nextSteps.map(technicalText) };
+          const service = { id, state: row.detail?.result };
+          const coverage = { all: L('插件、绑定身份与已启用的企微服务', 'Plugin, identity and enabled WeCom services'),
+            identity: L('授权真人与机器人', 'Authorized user and bot'), calendar: L('日程只读授权', 'Calendar read access'),
+            todo: L('待办只读授权', 'Todo read access'), push: L('推送目标绑定', 'Push target binding') }[id];
+          const impact = L('仅覆盖本项，不能证明写入或推送送达。', 'This covers only the indicated scope. It does not verify writes or push delivery.');
+          const show = (message, step) => ({ message, coverage, impact, nextSteps: step ? [step] : [] });
+          if (row.state === 'stale' || row.identityChanged || service.state === 'changed')
+            return show(L('配置或身份已变化，请重新核验。', 'Configuration or identity changed. Check again.'), wecomRecheck());
+          if (row.state === 'verified') return show(L('该项只读核验通过。', 'Read-only check passed.'));
+          if (row.state === 'disabled') return show(L('未启用。', 'Not enabled.'));
+          if (row.state === 'partial') return show(L('部分企微服务待核验，请查看对应服务的记录。', 'Review the individual WeCom services that still need verification.'), wecomRecheck());
+          if (row.state === 'unchecked' || row.state === 'unverified') return show(id === 'push'
+            ? L('推送送达仍需真实回执。', 'Push delivery still needs a real receipt.') : L('尚未核验。', 'Not verified yet.'), id !== 'push' && wecomRecheck());
+          if (service.state === 'connectorUnavailable') return show(L('企微插件不可用。', 'WeCom plugin unavailable.'), wecomInstall());
+          if (service.state === 'unavailable') return show(wecomUnavailable());
+          if (wecomPermission(service)) {
+            if (row.detail?.identityVerified === true) return show(wecomPermissionMessage(service), wecomRenewalNote(service));
+            if (row.detail?.identityVerified == null) return show(L('旧记录未核验身份。', 'The saved record does not confirm identity.'), wecomRecheck());
+          }
+          if (service.state === 'timeout') return show(L('检查超时。', 'The check timed out.'), wecomRecheck());
+          return show(L('本次检查未通过。', 'This check did not pass.'), ['unauthorized', 'expired'].includes(service.state) || id === 'identity' ? wecomConnect() : wecomRecheck());
         };
         const technicalText = value => {
           const text = String(value ?? '');
           if (!/[\u3400-\u9fff]/.test(text) || displayLocale() !== 'en-US') return text;
           if (text.includes(UNREVIEWED_OPERATIONS[0])) return UNREVIEWED_OPERATIONS[1];
           const rules = [
+            [/飞书插件尚未登录账号/, 'In Plugins → Feishu, link the Feishu app first, then sign in to your Feishu account.'],
+            [/接入检查全部通过/, 'Feishu checks passed. If the connection has not started, restart the host. Send /24pa in Feishu to verify messaging.'],
+            [/接入前置全部就绪/, 'Prerequisites passed. Set the Feishu credentials in Parameters, enable Feishu mode and restart the host.'],
+            [/需要官方飞书插件|lark-cli.*不可执行|找不到 lark-cli/, 'Install or repair the official Feishu plugin, check any configured lark-cli path and restart the host.'],
+            [/飞书插件登录的用户或应用|ownerOpenId 未绑定|用户令牌有效性未确认|auth status --verify 失败/, 'Verify your account and app in Plugins → Feishu. Sign in again if needed, then confirm the original owner in Feishu access.'],
+            [/需要官方企业微信插件|wecom-cli.*不可执行|找不到 wecom-cli/, wecomInstall()],
+            [/^未解析。$|CLI 不可用，跳过/, 'Identity not checked.'],
+            [/企微身份未核验|企微身份复核未通过|当前真人与机器人未核验/, wecomRecheck()],
+            [/机器人已绑定/, 'Bot and authorized user verified.'],
+            [/推送目标已解析/, 'Push target resolved. Delivery still needs a real receipt.'],
+            [/推送目标未解析/, 'Check the authorized account and bot to resolve the push target.'],
+            [/wecom-cli 已安装/, 'wecom-cli is installed.'],
+            [/只读探测通过|该项只读核验通过/, 'Read-only check passed.'],
+            [/该能力未启用/, 'Not enabled.'],
             [/找不到原账本或身份记录/, 'Restore the entire workspace from one backup, including its ledger and identity.'],
             [/找不到原工作区的设置文件/, 'Restore the original folder or select the folder containing your existing settings.'],
             [/新建工作区的确认已失效|工作区绑定标识无效|工作区已切换，请刷新后重新选择/, 'The workspace has changed. Refresh and select it again.'],
@@ -1210,9 +1271,14 @@ window.__ModuleLoader__.load({
               h('option', { value: 'all' }, L('全部模块', 'All modules')), Object.entries(scopeNames).map(([value, label]) => h('option', { key: value, value }, label)))),
               h('button', { type: 'button', disabled: busy, onClick: () => void run(async () => { const result = await rpc('action', { type: 'health.check', workspaceBinding: binding, ...(scope === 'all' ? {} : { scopes: [scope] }) }); return L('只读检查已完成，实际覆盖 ', 'Read-only check completed; covered ') + result.evidence.length + L(' 项证据。', ' evidence items.'); }) }, busy ? L('处理中…', 'Working…') : L('执行只读检查', 'Run read-only check'))),
             data && h('p', { className: 'pa24-meta' }, L('当前配置版本：', 'Current config version: ') + data.configVersion?.slice(0, 16) + ' · ' + L('读取时间：', 'Read at: ') + date(data.readAt, tzOf(state))),
-            rows.map(row => h('div', { className: 'pa24-resource', key: row.scope }, h('div', { className: 'pa24-row pa24-between' }, h('strong', null, scopeNames[row.scope] || row.scope), badge(names[row.state] || row.state, row.state === 'verified' ? 'green' : row.state === 'fault' ? 'danger' : 'neutral')),
-              h('p', null, technicalText(row.message)), h('p', { className: 'pa24-meta' }, row.coverage), h('p', { className: 'pa24-meta' }, L('检查时间 ', 'Checked ') + date(row.checkedAt, tzOf(state)) + ' · ' + L('证据配置 ', 'Evidence config ') + row.configVersion?.slice(0, 16)),
-              h('details', null, h('summary', null, L('影响与修复', 'Impact and repair')), h('p', null, technicalText(row.impact)), row.nextSteps.map((step, index) => h('p', { key: index }, technicalText(step))), h('p', { className: 'pa24-meta' }, L('参数修改请到「参数配置」；修复后重新检查本项。', 'Edit Parameters, then recheck this scope.')), openRepair && h('button', { type: 'button', onClick: () => openRepair(row) }, L('定位修复配置', 'Open relevant configuration'))))),
+            rows.map(saved => {
+              const owner = data.identity;
+              const row = { ...saved, identityChanged: owner?.changed || [owner?.accepted_at, owner?.observed_at].some(at => Date.parse(at) > Date.parse(saved.checkedAt)) };
+              const copy = evidenceText(row);
+              return h('div', { className: 'pa24-resource', key: row.scope }, h('div', { className: 'pa24-row pa24-between' }, h('strong', null, scopeNames[row.scope] || row.scope), badge(names[row.state] || row.state, row.state === 'verified' ? 'green' : row.state === 'fault' ? 'danger' : 'neutral')),
+              h('p', null, copy.message), h('p', { className: 'pa24-meta' }, copy.coverage), h('p', { className: 'pa24-meta' }, L('检查时间 ', 'Checked ') + date(row.checkedAt, tzOf(state)) + ' · ' + L('证据配置 ', 'Evidence config ') + row.configVersion?.slice(0, 16)),
+              h('details', null, h('summary', null, L('影响与修复', 'Impact and repair')), h('p', null, copy.impact), copy.nextSteps.map((step, index) => h('div', { key: index }, step)), h('p', { className: 'pa24-meta' }, L('参数修改请到「参数配置」；修复后重新检查本项。', 'Edit Parameters, then recheck this scope.')), openRepair && h('button', { type: 'button', onClick: () => openRepair(row) }, L('定位修复配置', 'Open relevant configuration'))));
+            }),
             data?.monitor && (!platform || platform === 'wecom') && h('details', null, h('summary', null, L('企业微信自动巡检', 'WeCom monitoring')), fields([
               [L('最近巡检', 'Last check'), date(data.monitor.checkedAt, tzOf(state))], [L('巡检频率', 'Cadence'), L('每 6 小时，只读', 'Every 6 hours, read-only')],
               [L('最近通知日', 'Last notification day'), data.monitor.notifiedDay || L('尚未通知', 'None')], [L('静默至', 'Silent until'), data.monitor.silentUntil ? date(data.monitor.silentUntil, tzOf(state)) : '—'],
@@ -3457,7 +3523,7 @@ window.__ModuleLoader__.load({
           const { state } = helpers;
           const a = healthAggregate(helpers);
           const last = lastActiveCheck(state);
-          const nextSteps = [...new Set([...(state.diagnostics?.nextSteps ?? []), ...(state.wecom?.nextSteps ?? [])])];
+          const nextSteps = [...new Set((state.diagnostics?.nextSteps ?? []).map(technicalText)), ...wecomNextSteps(state.wecom)];
           return h('div', null,
             h(ConnectionEvidence, { state, openRepair: helpers.openRepair }),
             sectionHead('shield', null, L('聚合运行就绪、能力健康与消息通道的总体结论；一键全量检查会对飞书（及启用的企微渠道）发起只读平台探测。', 'An aggregated verdict over readiness, capability health, and messaging; the one-click full check runs read-only probes against Feishu (and any enabled WeCom channel).'),
@@ -3472,7 +3538,7 @@ window.__ModuleLoader__.load({
               h('p', { className: 'pa24-meta' }, last ? L('最近主动检查：' + date(last.toISOString(), helpers.tz), 'Last active check: ' + date(last.toISOString(), helpers.tz)) : L('尚未执行主动检查——点击右上方按钮开始（只读，不创建平台对象）。', 'No active check yet — click the button above to start (read-only, creates no platform objects).'))),
             h(ReadinessDetail, { state }),
             h(HealthBlock, { data: helpers.extra.health }),
-            nextSteps.length > 0 && h('details', null, h('summary', null, L('处理建议', 'Next steps')), nextSteps.map((step, i) => h('div', { key: i, className: 'pa24-note' }, wecomNextStep(state.wecom, step)))));
+            nextSteps.length > 0 && h('details', null, h('summary', null, L('处理建议', 'Next steps')), nextSteps.map((step, i) => h('div', { key: i, className: 'pa24-note' }, step))));
         }
 
         // F33/P60: 参数配置表单——七组配置（F36 增密钥组）。保存＝workspace.config-update
@@ -3992,6 +4058,9 @@ window.__ModuleLoader__.load({
           if (!config) return empty('code', 'blue', L('尚未绑定工作区', 'No workspace bound'), L('在接入与设置的「工作区与配置」绑定工作区后可编辑参数。', 'Bind a workspace via Workspace & config under Connections & setup to edit parameters.'));
           // F34: 保存/试听反馈随保存栏展示（sticky 常驻视口底）——原先渲染在
           // 表单顶部，用户在表单中下部点保存时错误在视口外不可见（走查 S6）。
+          const context = helpers.repairContext;
+          const repair = context && evidenceText(context.configVersion && state.workspace?.configVersion && context.configVersion !== state.workspace.configVersion
+            ? { ...context, state: 'stale' } : context);
           return h('fieldset', { disabled: busy, style: { border: 0, padding: 0, margin: 0, minWidth: 0 }, 'data-testid': daily ? 'config-' + section : undefined },
             daily && h('div', { className: 'pa24-row pa24-between pa24-settings-title' },
               h('h2', null, L(...daily.title)),
@@ -3999,9 +4068,8 @@ window.__ModuleLoader__.load({
                 icon('code'), L('查看全部参数', 'Show all settings'))),
             maintenance && sectionHead('code', L('维护配置', 'Maintain configuration'), L('环境变量引用与 PostgreSQL 凭据。', 'Environment references and PostgreSQL credentials.')),
             helpers.repairContext && h('section', { className: 'pa24-card', 'aria-label': L('修复上下文', 'Repair context') },
-              h('h2', null, L('本次修复依据', 'Repair evidence')), h('p', null, helpers.repairContext.message),
-
-              h('p', null, helpers.repairContext.impact), helpers.repairContext.nextSteps.map((step, index) => h('p', { key: index }, step)),
+              h('h2', null, L('本次修复依据', 'Repair evidence')), h('p', null, repair.message),
+              h('p', null, repair.impact), repair.nextSteps.map((step, index) => h('div', { key: index }, step)),
               h('button', { type: 'button', disabled: busy, onClick: () => void helpers.run(async () => {
                 const scope = helpers.repairContext.scope.startsWith('source:') ? 'sources' : helpers.repairContext.scope.split('.')[0];
                 await rpc('action', { type: 'health.check', workspaceBinding: state.workspaceBinding, scopes: [scope] }); await helpers.refresh(); helpers.openCard('healthcheck');
@@ -4326,14 +4394,13 @@ window.__ModuleLoader__.load({
           if (!result) return null;
           const service = { id: { 'wecom.calendar': 'calendar', 'wecom.todo': 'todo' }[result.scope], state: result.state, renewal: result.renewal };
           const needsGrant = result.identityVerified === true && wecomPermission(service);
-          const needsIdentity = result.scope.startsWith('wecom.') && result.identityVerified === false && !['changed', 'timeout'].includes(result.state);
-          const text = needsIdentity ? L('请先在宿主「插件 → 企业微信」扫码连接，核对本人和机器人，再检查原项。',
-            'Open Plugins → WeCom, scan the code and verify your account and bot. Then check again.')
-            : { verified: L('这项只读检查通过了。没有发送消息或改动平台资料。', 'Read-only check passed. No message was sent and no platform data was changed.'),
+          const needsIdentity = result.scope.startsWith('wecom.') && result.identityVerified === false && ['unauthorized', 'expired'].includes(result.state);
+          const text = needsIdentity ? wecomConnect()
+            : { connectorUnavailable: wecomInstall(), verified: L('这项只读检查通过了。没有发送消息或改动平台资料。', 'Read-only check passed. No message was sent and no platform data was changed.'),
             expired: L('此项授权已到期。请在企业微信内续期，然后重新检查。', 'Renew this permission in WeCom and check again.'),
             unauthorized: L('请本人在企业微信内同意这项服务授权，再回来检查。', 'Approve this service in WeCom, then check again.'),
             timeout: L('检查超时，结果还不能确定。请先重新读取记录。', 'The check timed out. Reload the records before trying again.'),
-            unavailable: L('企业尚未开放这项能力，请联系企业管理员。', 'Ask your administrator to enable this service.'),
+            unavailable: service.id ? wecomUnavailable() : L('企业尚未开放这项能力，请联系企业管理员。', 'Ask your administrator to enable this service.'),
             changed: L('当前账号或机器人有变化。请先核对原身份。', 'The account or bot changed. Review the original identity first.'),
           }[result.state] || L('本次检查未通过。请核对账号和授权后重试。', 'Check the account and permissions, then retry.');
           return h('div', { role: 'status', className: 'pa24-hub-info', 'data-testid': 'app-receipt' }, text,
@@ -5029,11 +5096,11 @@ window.__ModuleLoader__.load({
                 : (wecom.services ?? []).map(s => h('div', { key: s.id, className: 'pa24-resource' },
                     h('div', { className: 'pa24-row' },
                       h('div', { style: { flex: 1, minWidth: 0 } }, h('h3', null, serviceMeta[s.id] || s.id),
-                        h('p', null, wecomPermission(s) ? s.state === 'expired' ? L('授权已到期（850003）', 'Permission expired (850003)')
-                          : L('尚未授权（850002）', 'Permission missing (850002)') : technicalText(s.message))),
+                        h('p', null, wecomPermission(s) ? wecomPermissionMessage(s)
+                          : s.state === 'unavailable' ? wecomUnavailable() : technicalText(s.message))),
                       serviceBadge(s)),
                     wecomPermission(s) && wecomRenewalNote(s))),
-              h('details', null, h('summary', null, L('下一步（nextSteps）', 'Next steps')), (wecom.nextSteps ?? []).map((n, i) => h('div', { key: i, className: 'pa24-note' }, wecomNextStep(wecom, n))))),
+              h('details', null, h('summary', null, L('下一步（nextSteps）', 'Next steps')), wecomNextSteps(wecom).map((n, i) => h('div', { key: i, className: 'pa24-note' }, n)))),
             !wecom && h('section', { className: 'pa24-card' }, empty('bot', 'blue', L('尚未检查企微接入', 'WeCom access not checked yet'), L('点击右上方「检查企微接入」发起一次只读检查：CLI 可执行、机器人绑定与授权真人、按启用域的服务级授权探测。', 'Click “Check WeCom access” above for a read-only pass: CLI binary, bot binding and authorized user, and service-level probes per enabled domain.'), button('chat', L('让24私助带我做接入', 'Walk me through it'), openRobot, { className: 'pa24-primary' }))));
         }
 

@@ -166,11 +166,15 @@ export class SetupConversation {
     const domain = service === 'calendar' ? '日程' : '待办';
     if (result.state !== 'verified' || !row || row.changed) {
       const identityVerified = 'identityVerified' in result && result.identityVerified;
-      const next = row?.changed ? '企微真人或机器人已变更，请先在接入卡核对并确认身份。'
-        : identityVerified && (result.state === 'unauthorized' || result.state === 'expired') ? wecomRenewalGuide(domain)
-        : identityVerified && result.state === 'unavailable' ? '当前企业未开放此能力，请联系企业管理员。'
-        : result.state === 'timeout' ? '只读检查超时，结果未知，请先核对企业微信中对应授权。'
-        : '请本人在宿主插件页启用官方企业微信插件，扫码连接并核对机器人和授权真人。';
+      const needsGrant = result.state === 'unauthorized' || result.state === 'expired';
+      const next = row?.changed || result.state === 'changed' ? '企微真人或机器人已变更，请先在接入卡核对并确认身份。'
+        : result.state === 'connectorUnavailable' ? '请先在宿主插件页安装或修复官方企业微信插件。'
+        : result.state === 'unavailable' ? '当前企业未开放此能力，请联系企业管理员。'
+        : result.state === 'timeout' ? '只读检查超时，结果未知，请检查网络后重试。'
+        : needsGrant && identityVerified ? wecomRenewalGuide(domain)
+        : needsGrant ? '请本人在宿主插件页打开官方企业微信插件，扫码连接并核对机器人和授权真人。'
+        : identityVerified ? `企微${domain}检查未通过，请核对服务状态后重试。`
+        : '企微身份检查未通过，请在宿主插件页核对企业微信连接和授权真人后重试。';
       return blocked(next, { service, reason: row?.changed ? 'changed' : result.state });
     }
     const identity = row.accepted, view = { service, identity };

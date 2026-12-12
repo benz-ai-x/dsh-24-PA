@@ -36,11 +36,11 @@ describe('client.js 挂载面', () => {
     expect(new Set(endpoints)).toEqual(new Set(['feishu.setup', 'weixin', 'snapshot', 'home', 'action', 'memory', 'materials', 'minutes', 'health', 'budget', 'backups', 'roles', 'reminders', 'digests', 'skills.catalog', 'skills.inspect', 'skills.package-content', 'skills.runs', 'skills.run', 'skills.preview', 'sources', 'calendar', 'todos', 'plans', 'plans.draft', 'plans.inspect', 'runs', 'runs.export', 'runs.diagnostics', 'work.inspect', 'worker.run', 'health.snapshot', 'health.test.preview', 'workspace.evidence', 'workspace.config-impact']));
   });
 
-  it('企微接入模块（F20→F26 卡片化）：接入卡片、检查动作、诊断四态与 helpMessage 原文', () => {
+  it('企微接入模块（F20→F26 卡片化）：接入卡片、检查动作、诊断四态与本人授权指引', () => {
     expect(client).toContain("id: 'wecom', cat: 'setup', tone: 'amber', icon: 'bot'");
     expect(client).toContain('function WecomView({ state, busy, button, openRobot, openRepair })');
     expect(client).toContain("type: 'health.check', scopes: ['wecom']");
-    for (const anchor of ['正常', '未授权', '已过期', '企业不可用', 's.helpMessage', '下一步（nextSteps）']) {
+    for (const anchor of ['正常', '未授权', '已过期', '企业不可用', 'personal authorization link', '下一步（nextSteps）']) {
       expect(client).toContain(anchor);
     }
   });

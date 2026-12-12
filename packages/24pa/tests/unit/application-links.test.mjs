@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { CliUnavailableError } from '../../lib/cli-source.js';
 import { action } from '../../lib/panel.js';
 import { appEvidence, appTools } from '../../lib/application-links.js';
 import { WecomCliError, wecomTodoListArgs } from '../../lib/wecom.js';
@@ -169,4 +170,21 @@ it.each(['initial', 'final'])('身份检查返回 850002 时不把账号问题�
   expect(result).not.toHaveProperty('renewal');
   expect((await read()).proofs['wecom.identity'].state).toBe('fault');
   if (step === 'initial') expect(run.mock.calls.map(([argv]) => argv[0])).not.toContain('todo');
+});
+
+it.each(['initial', 'service', 'final'])('企微插件不可用按故障阶段保留身份核验结果，不转交续期链接 %s', async step => {
+  if (step !== 'initial') run.mockResolvedValueOnce(await run.getMockImplementation()());
+  if (step === 'final') run.mockRejectedValueOnce(new WecomCliError('expired', 'failed', 850003, 'https://work.weixin.qq.com/auth?service=tasks'));
+  run.mockRejectedValueOnce(new CliUnavailableError('PRIVATE', 'wecom', { headline: 'PRIVATE' }));
+  const result = await request('wecom.todo');
+  const identityVerified = step === 'service';
+  expect(result).toMatchObject({ state: 'connectorUnavailable', identityVerified });
+  expect(result).not.toHaveProperty('renewal');
+  if (step === 'initial') expect(run).toHaveBeenCalledTimes(1);
+  const rows = await f.rt.repos.health.latest();
+  expect(rows.find(row => row.scope === 'wecom.identity').detail).toEqual({
+    result: identityVerified ? 'verified' : 'connectorUnavailable', identityVerified,
+  });
+  expect(rows.find(row => row.scope === 'wecom.todo').detail).toEqual({ result: 'connectorUnavailable', identityVerified });
+  expect(JSON.stringify([rows, result])).not.toMatch(/PRIVATE|work.weixin/);
 });

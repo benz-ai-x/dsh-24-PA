@@ -48,6 +48,8 @@ for (const backend of ['sqlite', 'postgres']) describe(`M07 ${backend}`, () => {
   it('刷新无探测，无活动不是故障，新配置不能沿用旧证据', async () => {
     expect((await health.snapshot()).evidence.find(row => row.scope === 'feishu.receive').state).toBe('no_activity'); expect(calls).toBe(0);
     await health.check(['workspace', 'wecom']); expect(calls).toBe(1); expect((await health.snapshot()).evidence.find(row => row.scope === 'wecom.push-authorization').state).toBe('unverified');
+    const saved = (await new ConnectionHealth(deps).snapshot()).evidence.find(row => row.scope === 'wecom.calendar');
+    expect(saved.detail).toEqual({ result: 'expired', identityVerified: true });
     version = 'config-2'; expect((await health.snapshot()).evidence.find(row => row.scope === 'workspace').state).toBe('stale'); expect(calls).toBe(1);
   });
   it('六小时巡检、静默、重启去重和每日限额；失败不改投', async () => {

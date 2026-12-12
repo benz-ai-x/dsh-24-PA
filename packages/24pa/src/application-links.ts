@@ -1,5 +1,6 @@
 import type { HealthEvidence, HealthRepo } from './repo/health.js';
 import type { WecomChannels } from './wecom-channels.js';
+import { CliUnavailableError } from './cli-source.js';
 import { wecomFailure } from './wecom.js';
 import type { SourceRegistry } from './source-registry.js';
 import type { ConnectionHealth } from './connection-health.js';
@@ -68,39 +69,45 @@ export function appTools(ctx: DshContext, config: PaConfig, active: string[] | u
     state: lastRead ? status(lastRead.state === 'succeeded' ? 'verified' : 'fault', checkedAt, Date.now()) : 'unchecked' } };
 }
 
-type ServiceState = 'verified' | 'unauthorized' | 'expired' | 'unavailable' | 'timeout' | 'fault' | 'changed';
+type ServiceState = 'verified' | 'unauthorized' | 'expired' | 'unavailable' | 'timeout' | 'fault' | 'changed' | 'connectorUnavailable';
 
 export async function checkWecomService(scope: string, channel: Pick<WecomChannels, 'wecomOwnerUserid' | 'probeService'>,
   repo: HealthRepo, configVersion: string) {
   if (!['wecom.identity', 'wecom.calendar', 'wecom.todo'].includes(scope)) throw new Error('未知的企微服务。');
-  const save = async (name: string, state: ServiceState) => {
+  const identityFailure = async (error: unknown): Promise<ServiceState> => {
+    if (error instanceof CliUnavailableError) return 'connectorUnavailable';
+    return (await repo.identity('wecom'))?.changed ? 'changed' : wecomFailure(error);
+  };
+  const save = async (name: string, state: ServiceState, identityVerified: boolean) => {
     const row: HealthEvidence = { scope: name, configVersion, checkedAt: new Date().toISOString(),
       state: state === 'verified' ? 'verified' : 'fault', coverage: '本人选择的一项只读检查',
-      message: state === 'verified' ? '该项只读核验通过。' : '本次未通过，请检查本人授权和应用连接。',
-      impact: '仅表示这一项的检查结果，不证明写入或消息送达。', nextSteps: [], detail: { result: state } };
+      message: state === 'verified' ? '该项只读核验通过。'
+        : state === 'connectorUnavailable' ? '请先安装或修复官方企业微信插件，再重新检查。'
+        : '本次未通过，请检查本人授权和应用连接。',
+      impact: '仅表示这一项的检查结果，不证明写入或消息送达。', nextSteps: [], detail: { result: state, identityVerified } };
     await repo.save(row);
     return row.checkedAt;
   };
   let state: ServiceState = 'verified', link: string | undefined;
   try { await channel.wecomOwnerUserid(true); }
-  catch (error) { state = (await repo.identity('wecom'))?.changed ? 'changed' : wecomFailure(error); }
+  catch (error) { state = await identityFailure(error); }
   let identityVerified = state === 'verified';
-  let checkedAt = await save('wecom.identity', state);
+  let checkedAt = await save('wecom.identity', state, identityVerified);
   if (scope !== 'wecom.identity') {
     if (state === 'verified') {
       try {
         const probe = await channel.probeService(scope === 'wecom.calendar' ? 'calendar' : 'todo');
         if (!probe.ok) {
-          state = wecomFailure(probe.error);
-          link = probe.renewal;
+          state = probe.error instanceof CliUnavailableError ? 'connectorUnavailable' : wecomFailure(probe.error);
+          if (state === 'unauthorized' || state === 'expired') link = probe.renewal;
         }
       } catch (error) {
-        state = (await repo.identity('wecom'))?.changed ? 'changed' : wecomFailure(error);
+        state = await identityFailure(error);
         identityVerified = false;
-        await save('wecom.identity', state);
+        await save('wecom.identity', state, identityVerified);
       }
     }
-    checkedAt = await save(scope, state);
+    checkedAt = await save(scope, state, identityVerified);
   }
   return { scope, state, identityVerified, checkedAt, configVersion, ...(link ? { renewal: link } : {}) };
 }

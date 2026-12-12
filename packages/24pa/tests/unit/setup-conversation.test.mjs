@@ -210,3 +210,29 @@ it('UX10 未固定投递的简报先核对原目标，预览后新增旧计划�
   expect(blocked.nextStep).toContain('语音');
   expect(f.rt.config.notifyChannel).toBe('feishu');
 });
+
+it('UX10 企微插件不可执行先修复，恢复后复核原身份', async () => {
+  const original = await file();
+  await chmod(f.options.wecomCliBin, 0o600);
+  user('连接企业微信');
+  const blocked = await connect();
+  expect(blocked).toMatchObject({ state: 'blocked', reason: 'connectorUnavailable' });
+  expect(blocked.nextStep).toContain('安装或修复官方企业微信插件');
+  expect(blocked.nextStep).not.toMatch(/扫码|授权管理/);
+  await chmod(f.options.wecomCliBin, 0o755);
+  user('已修复插件');
+  expect(await resume(blocked)).toMatchObject({ state: 'verified' });
+  expect(await file()).toBe(original);
+});
+
+it.each([
+  ['unavailable', false, '企业管理员'], ['timeout', false, '超时'], ['fault', false, '身份检查未通过'],
+  ['fault', true, '日程检查未通过'], ['connectorUnavailable', true, '安装或修复'],
+])('UX10 企微故障按具体原因指引，不误导扫码或服务授权 %s %s', async (reason, identityVerified, guidance) => {
+  vi.spyOn(f.rt, 'checkAppAccess').mockResolvedValueOnce({ state: reason, identityVerified });
+  user('接入企微日程');
+  const result = await connect({ service: 'calendar' });
+  expect(result).toMatchObject({ state: 'blocked', reason });
+  expect(result.nextStep).toContain(guidance);
+  expect(result.nextStep).not.toMatch(/扫码|授权管理/);
+});

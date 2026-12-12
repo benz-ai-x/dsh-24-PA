@@ -483,18 +483,22 @@ it('应用卡区分账号未连接和单项授权失败，身份未核验不提�
   const base = { workspaceBinding: binding, configVersion: 'v1' };
   const saved = snapshot();
   saved.workspace.configVersion = base.configVersion;
-  let verified = false;
+  let verified = false, outcome = 'connectorUnavailable';
   const next = fetch.getMockImplementation();
   fetch.mockImplementation(async (...args) => {
     const { endpoint, payload } = JSON.parse(args[1].body);
     const value = endpoint === 'snapshot' ? saved : endpoint === 'applications'
       ? { ...base, proofs: {}, connectors: { wecom: 'official' }, sources: [], docs: {}, minutes: {} }
-      : payload?.type === 'application.check' ? { ...base, scope: payload.scope, state: 'unauthorized', identityVerified: verified } : null;
+      : payload?.type === 'application.check' ? { ...base, scope: payload.scope, state: outcome, identityVerified: verified } : null;
     return value ? { ok: true, json: async () => ({ ok: true, value }) } : next(...args);
   });
   await refresh();
   await click(metric('home-apps'));
   await click(metric('app-pick-wecom'));
+  await click(container.querySelector('[data-testid="app-check-wecom.todo"]'));
+  expect(metric('app-receipt').textContent).toContain('安装或修复官方企业微信插件');
+  expect(metric('app-receipt').textContent).not.toMatch(/扫码|授权管理/);
+  outcome = 'unauthorized';
   await click(container.querySelector('[data-testid="app-check-wecom.todo"]'));
   expect(metric('app-receipt').textContent).toContain('扫码');
   expect(metric('app-receipt').textContent).not.toContain('授权管理');
@@ -504,4 +508,54 @@ it('应用卡区分账号未连接和单项授权失败，身份未核验不提�
   expect(metric('app-receipt').textContent).toContain('授权管理');
   expect(metric('app-receipt').textContent).toContain('联系创建者处理「待办」');
   expect(metric('app-receipt').textContent).not.toContain('扫码');
+});
+
+it('重启后切换语言，证据和修复页保留单项续期步骤，过期记录不再展示历史链接', async () => {
+  setupReads(snapshot, vi.fn());
+  const next = fetch.getMockImplementation();
+  const row = { scope: 'wecom.todo', configVersion: 'v1', checkedAt: new Date().toISOString(), state: 'fault',
+    detail: { result: 'expired', identityVerified: true }, message: '旧诊断', impact: '旧影响', coverage: '旧记录',
+    nextSteps: ['https://work.weixin.qq.com/auth?service=tasks&bot=OLD'] };
+  const evidence = [row, { ...row, scope: 'wecom.calendar', state: 'stale' },
+    { ...row, scope: 'wecom.identity', detail: { result: 'connectorUnavailable', identityVerified: false } }];
+  fetch.mockImplementation(async (...args) => JSON.parse(args[1].body).endpoint === 'health.snapshot'
+    ? { ok: true, json: async () => ({ ok: true, value: { configVersion: 'v1', evidence, tests: [] } }) } : next(...args));
+  await act(async () => poll());
+  await click(container.querySelector('#pa24-tab-setup'));
+  await click(container.querySelector('[aria-label="接入详情：企业微信"]'));
+  const saved = () => [...container.querySelectorAll('.pa24-health .pa24-resource')];
+  expect(saved()[0].textContent).toContain('联系创建者处理「待办」');
+  language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 };
+  await act(async () => localeListener());
+  const [todo, stale, identity] = saved();
+  expect(todo.textContent).toContain('850003');
+  expect(todo.textContent).toContain('Manage permissions');
+  expect(stale.textContent).toContain('Check again');
+  expect(stale.textContent).not.toContain('Manage permissions');
+  expect(identity.textContent).toContain('Install or repair');
+  expect(identity.textContent).not.toContain('scan the code');
+  await click(todo.querySelector('button'));
+  const repair = container.querySelector('[aria-label="Repair context"]');
+  for (const item of [todo, repair]) {
+    expect(item.textContent).toContain('ask the creator to authorize Todo');
+    expect(item.textContent).not.toMatch(/OLD|旧|The operation could not be completed/);
+    expect(item.querySelector('input')).toBeNull();
+  }
+  expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
+});
+
+it.each([true, false])('全量报告英文版独立呈现飞书和企微的连接建议或成功结果 %s', async healthy => {
+  const state = healthy ? 'ok' : 'error';
+  setupReads(() => ({ ...firstStart, setupState: 'unavailable',
+    diagnostics: { cli: { state: 'ok' }, source: { state: 'ok' }, auth: { state }, resources: [],
+      nextSteps: [healthy ? '接入检查全部通过：重启宿主' : '飞书插件尚未登录账号：请本人关联应用'] },
+    wecom: { cli: { state: 'ok' }, identity: { state }, services: [{ id: 'todo', state }], nextSteps: ['人工文案可能改变'] } }), vi.fn());
+  await act(async () => poll());
+  await click(container.querySelector('[data-testid=home-overview] button'));
+  language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 };
+  await act(async () => localeListener());
+  const steps = [...container.querySelectorAll('summary')].find(node => node.textContent === 'Next steps').parentNode.textContent;
+  expect(steps).toContain(healthy ? 'Feishu checks passed' : 'link the Feishu app');
+  expect(steps).toContain(healthy ? 'Read-only checks passed' : 'scan the code');
+  expect(steps).not.toMatch(/人工文案|The operation could not be completed/);
 });
