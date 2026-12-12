@@ -27,27 +27,42 @@ function deadline(words: string, at: Date, zone: string) {
   return Temporal.PlainDateTime.from(day + 'T' + date[2]).toZonedDateTime(zone, { disambiguation: 'reject' }).toInstant().toString();
 }
 
-// A literal task may mention an application, a router or a transfer.
-// Recognize those entire words before looking for an assignment clause.
-function hasAssignment(text: string) {
-  const roles = /负责|分配|分派|指派|指定|经办|处理人|执行人|责任人|承担|转交|安排|委托|派给|交给/u;
-  const addressed = text.replace(/路由|转让|申请|请假|请款|请求/gu, '·');
-  return roles.test(text) || /由|让|请|^(?:给|替|代|帮|叫)/u.test(addressed)
-    || /(?:给|替|帮|叫).+(?:做|写|执行|整理|跟进|提交|完成|处理|办理|审核|签字)|来(?:写|做|办|整理|处理|提交|完成|执行)/u.test(text);
+// Preserve word boundaries for assignment clauses. Removing whitespace first
+// would turn “线路 由李四处理” into a task about a router.
+function hasAssignment(title: string) {
+  const compact = title.replace(/\s+/gu, '');
+  if (/负责|分配|分派|指派|指定|经办|处理人|执行人|责任人|承担|转交|安排|委托|派给|交给/u.test(compact)
+    || /^(?:给|替|代|帮|叫)|(?:给|替|帮|叫).+(?:做|写|执行|整理|跟进|提交|完成|处理|办理|审核|签字)|来(?:写|做|办|整理|处理|提交|完成|执行)/u.test(compact)) return true;
+  for (const marker of title.matchAll(/[由让请]/gu)) {
+    const left = title.slice(0, marker.index + 1);
+    const right = title.slice(marker.index + 1);
+    if (!right && /(?:理由|事由|缘由|原由|自由)$/u.test(left)) continue;
+    if (/(?:路由|转让|申请)$/u.test(left)) continue;
+    if (marker[0] === '请' && /^(?:假(?!期)|款|求)/u.test(right)) continue;
+    return true;
+  }
+  return false;
 }
 
-function hasUnresolvedTime(text: string) {
-  const occasion = /元旦|春节|清明|劳动节|五一|端午|中秋|国庆|圣诞|除夕|当天|当日|当晚/u;
+function hasUnresolvedTime(text: string, hasDeadline: boolean) {
+  // A dated deliverable can have a holiday as its topic. Require both a
+  // supplied deadline and a concrete subject. “国庆当天” is still a time.
+  const occasion = /(?:元旦|春节|清明|劳动节|五一|端午|中秋|国庆|圣诞|除夕)节?/gu;
+  for (const holiday of text.matchAll(occasion)) {
+    const subject = text.slice(holiday.index + holiday[0].length);
+    if (!hasDeadline || !/^(?:活动|预算|方案|海报|宣传|礼品|文案|物料|贺卡|策划|排班|值班表)/u.test(subject)) return true;
+  }
   const relative = /(?:年|月|日|号|周|节|假|午|晚|开会|会议|上班|放假|开工|开学|出发|出差)(?:前|内|底|末)|每[天周月年]|周[一二三四五六日天末内1-7]|星期|礼拜|[今明昨][天日早晚晨]|后天|[上本这下]个?[周月季年]|[年月季][初中末底内]/u;
   const dateOrTime = /[明后]年|[上中下]午|凌晨|傍晚|晚上|下班|最迟|之前|以内|[0-9一二两三四五六七八九十半]个?(?:[年月周日天号点时分晚]|小时)|\d{1,4}[-.]\d{1,2}[-.]\d{1,2}/u;
-  return /截止|到期|提醒|重复|定时/u.test(text) || occasion.test(text) || relative.test(text) || dateOrTime.test(text);
+  return /截止|到期|提醒|重复|定时/u.test(text) || /当天|当日|当晚/u.test(text) || relative.test(text) || dateOrTime.test(text);
 }
 
-function checkTitle(summary: string) {
+function checkTitle(summary: string, hasDeadline: boolean) {
   if (!summary || summary.length > 500 || !/^[\p{L}\p{N} &+._-]+$/u.test(summary)) return clarify();
-  const text = summary.normalize('NFKC').replace(/\s+/gu, '');
-  if (hasAssignment(text)) throw new Error('请确认待办负责人。本次只能为本人记录，指定他人需先核实身份与分派授权。');
-  if (hasUnresolvedTime(text))
+  const title = summary.normalize('NFKC');
+  const text = title.replace(/\s+/gu, '');
+  if (hasAssignment(title)) throw new Error('请确认待办负责人。本次只能为本人记录，指定他人需先核实身份与分派授权。');
+  if (hasUnresolvedTime(text, hasDeadline))
     throw new Error('请单独说明截止日期或时间，例如“提交复盘，明天截止”。提醒和重复安排请另行确认。');
   const placement = /(?:放|写|存|记|加|转|移动|保存|添加|归档|记录|录入)(?:在|到|入|进)/u;
   if (placement.test(text.replace(/写入权限|^加入(?=.+会$)/gu, '·'))) return clarify();
@@ -78,7 +93,7 @@ function creation(body: string, at: Date, timeZone: string) {
     if (!date || extra !== undefined) return clarify();
     due = deadline((date[1] ?? date[2])!.trim(), at, timeZone);
   }
-  checkTitle(summary);
+  checkTitle(summary, due !== undefined);
   return { summary, ...(due && { due }) };
 }
 
