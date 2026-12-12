@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
 import { absoluteInstant, localDay, localInstant } from './calendar-time.js';
+import type { SourceMapping } from './source-config.js';
 
 export interface CalendarInstructionSource {
   id: string;
   name: string;
-  mappings: string[];
+  mappings: Pick<SourceMapping, 'kind' | 'name'>[];
 }
 
 /** A single, fully understood clause, evaluated once against the owner's message clock. */
@@ -94,7 +95,7 @@ const adjust = new RegExp('^(?:(?:把|将)?' + event + '的?)?(?:把|将)?(?:我
 export function assertDirectCalendarWords(words: string) {
   const compact = words.normalize('NFKC').replace(/\s+/gu, '');
   const quoted = /["'\x60“”‘’「」『』《》<>#]|(?<!\d):|:(?!\d)|示例|举例|例句|转发|转述|原文|资料|文档|引述|引用|提到|写着|说|语法|这段话|这句话|翻译|改写|润色/u;
-  const unclear = /[?不没别勿或吗么呢]|禁止|无需|未确认|暂缓|取消授权|撤回|撤销|作废|取消了|失效|搁置|算了|暂停|放弃|如果|假如|假设|的话|视情况|能否|是否|可否|还是|也许|可能|考虑|如何/u;
+  const unclear = /[?不没别勿或吗么呢哪谁几怎啥]|有无|何时|何人|多少|请问|禁止|无需|未确认|暂缓|取消授权|撤回|撤销|作废|取消了|失效|搁置|算了|暂停|放弃|如果|假如|假设|的话|视情况|能否|是否|可否|还是|也许|可能|考虑|如何/u;
   if (quoted.test(compact) || unclear.test(compact)) throw new Error('本次写入的意图不明确，请主人直接确认要办理的动作。');
 }
 
@@ -121,8 +122,8 @@ function namesMapping(title: string, name: string) {
   for (let at = title.indexOf(name); at >= 0; at = title.indexOf(name, at + 1)) {
     if (at && !/\s/u.test(title[at - 1]!)) continue;
     const suffix = title.slice(at + name.length);
-    const subject = suffix.replace(/^(?:项目|公司)/u, '');
-    if (!suffix || /^\s/u.test(suffix) || eventTitle.exec(subject)?.[0] === subject) return true;
+    if (!suffix || /^\s/u.test(suffix) || /^(?:复盘|启动|评审|讨论|总结|沟通|周|月|年)会$/u.test(suffix)
+      || eventTitle.exec(suffix)?.[0] === suffix) return true;
   }
   return false;
 }
@@ -130,23 +131,40 @@ function namesMapping(title: string, name: string) {
 export function namedCalendarSource(words: string, sources: CalendarInstructionSource[]) {
   const { time, summary } = creationParts(words.trim().replace(/^(?:请|麻烦)?(?:帮我|替我|为我|给我)?\s*/u, ''));
   const named = sources.filter(row => calendarSelector(time, [row.name, row.id]));
-  const title = summary.split(/[，,。!！]|提前|时长|持续/u)[0]!;
-  const candidates = named.length ? named : sources.filter(row => calendarSelector(time, row.mappings)
-    || row.mappings.some(name => namesMapping(title, name)));
-  if (candidates.length > 1) throw new Error('原话可能指向多个日历，请先明确一个来源。');
-  return candidates[0]?.id;
+  const title = summary.split(/[，,。!！]|提前|时长|持续/u)[0]!.trim();
+  const unique = (rows: CalendarInstructionSource[]) => {
+    if (rows.length !== 1) throw new Error('请先明确一个已登记的日历，或核对公司、项目对应的日历。');
+    return rows[0]!.id;
+  };
+  if (named.length) return unique(named);
+  const selectors = sources.filter(row => calendarSelector(time, row.mappings.map(m => m.name)));
+  if (selectors.length) return unique(selectors);
+  // A named project/company is an explicit target, even if its mapping is absent.
+  // Do not drop the qualifier, infer the kind from a name, or fall back to a default.
+  const qualified = /^(.+?)(公司|项目)(.*)$/u.exec(title);
+  if (qualified) {
+    const remainder = qualified[3]!;
+    if (/(公司|项目)/u.test(remainder) || sources.some(row =>
+      row.mappings.some(m => namesMapping(remainder.replace(/^(?:和|与|及)/u, ''), m.name)))) return clarify();
+    const name = qualified[1]!.trim();
+    const kind = qualified[2] === '公司' ? 'company' : 'project';
+    return unique(sources.filter(row => row.mappings.some(m => m.kind === kind &&
+      (m.name === name || m.name === name + qualified[2]))));
+  }
+  const candidates = sources.filter(row => row.mappings.some(m => namesMapping(title, m.name)));
+  return candidates.length ? unique(candidates) : undefined;
 }
 
 /** Only consume a registered selector before the verb, never from the title. */
 function creation(words: string, source: CalendarInstructionSource) {
   const { time, summary } = creationParts(words);
-  const names = [source.id, source.name, ...source.mappings];
+  const names = [source.id, source.name, ...source.mappings.map(m => m.name)];
   const selector = calendarSelector(time, names);
   const slot = selector ? (time.startsWith(selector) ? time.slice(selector.length) : time.slice(0, -selector.length)).trim() : time;
   const title = summary.replace(/\s+/gu, '');
-  const anotherRequest = /今天|明天|后天|上午|下午|中午|晚上|小时|分钟|[零一二两三四五六七八九十\d]点|时长|提前|延后|待办|任务|清单|日历|删除|取消|修改|改期|改到|改为|改成|调整到|移到|推迟|邀请|通知|提醒|查询|查看|查一下|创建|新建|安排|添加|新增|发邮件|发送|发消息|每[年月周天日]|重复|然后|同时|并且/u;
+  const anotherRequest = /今天|明天|后天|上午|下午|中午|晚上|小时|分钟|[零一二两三四五六七八九十\d]点|时长|提前|延后|待办|任务|清单|日历|删除|取消|修改|改期|改到|改为|改成|调整到|移到|推迟|邀请|邀约|参加|参会|出席|抄送|通知|提醒|查询|查看|查一下|创建|新建|安排|添加|新增|发邮件|发送|发消息|每|隔(?:天|日|周|月|年|[零一二两三四五六七八九十\d])|双周|循环|定期|周期性|重复|然后|同时|并且/u;
   if (!summary || summary.length > 500 || !/^[\p{L}\p{N} &+._-]+$/u.test(summary) || anotherRequest.test(title)
-    || !eventTitle.test(title) || title.startsWith('在') || names.some(name => title.includes('在' + name))) return clarify();
+    || !eventTitle.test(title) || /^(?:在|了|过|的是|的|好|成了|有|完|着)/u.test(title) || names.some(name => title.includes('在' + name))) return clarify();
   return { time: slot.replace(/^[在于]/u, ''), summary };
 }
 

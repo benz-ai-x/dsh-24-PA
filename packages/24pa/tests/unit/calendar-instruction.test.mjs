@@ -4,7 +4,7 @@ import { bindCalendarInstruction, calendarInstruction } from '../../lib/calendar
 const received = new Date('2026-12-13T15:59:55Z');
 const zone = 'Asia/Shanghai';
 const source = { id: 'personal', name: '个人日历', mappings: [] };
-const teamSource = { id: 'team', name: '团队日历', mappings: ['IT'] };
+const teamSource = { id: 'team', name: '团队日历', mappings: [{ kind: 'project', name: 'IT' }] };
 const create = '明天下午三点安排项目讨论，提前半小时提醒';
 const parse = (action, words, duration = 45) => calendarInstruction(action, words, received, zone, duration, source);
 const original = parse('calendar_create', create);
@@ -92,7 +92,9 @@ it('缺时间、时长无预设、时间冲突、含糊或复合指令均先澄�
   expect(() => parse('calendar_create', create, null)).toThrow(/时长/);
   for (const words of ['请帮我安排复盘会', '明天三点安排项目讨论', '今天下午四点安排项目讨论', '明天25:00安排例会', '明天下午三点或四点安排讨论',
     '明天下午三点安排会议，提前20161分钟提醒', '明天下午三点安排会议，时长0分钟', '明天下午三点到两点安排项目讨论', '明天下午三点到04:00安排项目讨论',
-    '明天下午三点到四点安排会议，时长30分钟', '明天下午三点安排例会再取消', '明天下午三点安排复盘会并邀请小李', '明天下午三点安排团队日历', '明天下午三点安排发邮件', '明天下午三点安排写报告',
+    '明天下午三点到四点安排会议，时长30分钟', '明天下午三点安排例会再取消', '明天下午三点安排复盘会并邀请小李', '明天下午三点安排小李出席的会议', '明天下午三点安排团队日历', '明天下午三点安排发邮件', '明天下午三点安排写报告',
+    '明天下午三点安排每两周一次的例会', '明天下午三点安排每个周五的例会', '明天下午三点安排隔周例会',
+    '明天下午三点安排每季度的例会', '明天下午三点安排双周例会', '明天下午三点安排循环会议',
     '2027年2月29日下午两点安排例会', '明天下午三点安排 发 邮 件 确 认 会 议',
     '明天下午三点安排讨论，提前10分钟提醒，提前半小时提醒', '如果有空' + create, '文档说' + create, '不要' + create, create + '吗？'])
     expect(() => parse('calendar_create', words), words).toThrow();

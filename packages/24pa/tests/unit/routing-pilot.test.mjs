@@ -18,10 +18,10 @@ const item = (quote, role = 'calendar') => ({ quote, title: '交办', role });
 const change = (quote, action = 'calendar_create') => ({ domain: 'calendar', action, quote });
 const decision = (quote, writes = [change(quote)]) => ({ quote, line: '办理本项', writes });
 
-async function pilot(message) {
-  const f = await routingFixture({ tenantKey: 'fixture-tenant', stubLark: true, cliTimeoutMs: 20000, config: { sources } });
+async function pilot(message, config = sources) {
+  const f = await routingFixture({ tenantKey: 'fixture-tenant', stubLark: true, cliTimeoutMs: 20000, config: { sources: config } });
   cleanup.push(f);
-  const { workspaceId } = await f.rt.ontologyDesktop({ type: 'ontology.catalog', workspaceBinding: f.rt.workspaceBinding });
+  const { workspaceId } = await f.catalog();
   f.options.env.PA24_ROUTER_WORKSPACES = workspaceId;
   await f.restart();
   expect(f.rt.routerEntrySection()).toContain(PILOT_ROUTER_ENTRY_TEXT);
@@ -82,6 +82,10 @@ it.each([
   [create + '可以吗？', create], ['查明天下午的安排', '查明天下午的安排'], ['取消明天下午三点的日程', '取消明天下午三点的日程'],
   ['明天下午安排资料中说的会议', '明天下午安排资料中说的会议'],
   ['明天下午三点安排项目讨论的计划作废', '明天下午三点安排项目讨论的计划作废'],
+  ...['了哪些会议', '的是哪场会议', '了谁的会议', '了几场会议', '了项目会议', '的项目讨论', '多少场会议'].map(words =>
+    Array(2).fill('明天下午三点安排' + words)),
+  ...['IT公司例会', 'HR项目周会', '未登记公司例会', 'IT_项目讨论', 'IT项目和HR公司例会', 'IT项目和HR例会', '小李参加的会议'].map(name =>
+    Array(2).fill('明天下午三点安排' + name)),
   ['明天下午三点安排IT HR 例会', '明天下午三点安排IT HR 例会'],
   ['安排三点或四点的讨论', '安排三点或四点的讨论'], ['请在未登记日历安排会议', '请在未登记日历安排会议'],
 ])('主人原话 %s 不能授权创建', async (message, quote) => {
@@ -157,8 +161,11 @@ it.each([
   ['明天下午三点安排IT 例会', 'team'],
   ['明天下午三点安排IT例会', 'team'],
   ['明天下午三点安排IT项目讨论', 'team'],
+  ['明天下午三点安排IT项目复盘会', 'team'],
+  ['明天下午三点安排IT项目启动会', 'team'],
+  ['明天下午三点安排IT复盘会', 'team'],
   ['明天下午三点安排IT2 例会', 'personal'],
-  ['明天下午三点安排IT_项目讨论', 'personal'],
+  ['明天下午三点安排IT项目周会', 'team'],
   ['明天下午三点安排MIT IT 例会', 'team'],
   ['请帮我在个人日历上明天下午三点安排IT例会', 'personal'],
 ])('项目映射只按完整名称匹配，明确日历优先：%s', async (quote, sourceId) => {
@@ -167,4 +174,13 @@ it.each([
   expect(result.outcome).toBe('accepted');
   const { snapshot } = await f.rt.repos.workMandates.forWork(result.workId);
   expect(snapshot.capabilities.find(g => g.effect === 'write').targets[0].sourceId).toBe(sourceId);
+});
+
+it('指定项目的映射目标已停用时，不把会议落到默认日历', async () => {
+  const quote = '明天下午三点安排IT项目复盘会';
+  const { decide, f } = await pilot(quote, { ...sources, entries: sources.entries.map(entry =>
+    entry.id === 'team' ? { ...entry, enabled: false } : entry) });
+  const [result] = await decide([item(quote)], [decision(quote)]);
+  expect(result.outcome).toBe('refused');
+  expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
 });

@@ -71,7 +71,7 @@ import { dispatchBasis } from './dispatch-basis.js';
 import { calendarGrant, calendarReference } from './calendar-reference.js';
 import { bindCalendarInstruction } from './calendar-instruction.js';
 import { ChangedWork, currentWork, panelCalendarActions, workActions } from './ontology-business.js';
-import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, knownTenant } from './ontology-worker.js';
+import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, isPilotPolicy, knownTenant, pilotPolicy } from './ontology-worker.js';
 import { pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
 import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
 import { captureBusinessReads, IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
@@ -2850,7 +2850,7 @@ export class PaRuntime {
   private get routerPilot(): boolean { return this.routingMode(this.backupWorkspaceId, this.db?.kind) === 'pilot'; }
   private routingPolicy() {
     const version = this.skillPermissionHash();
-    return this.routerPilot ? `workspace-v1:${version}` : version;
+    return this.routerPilot ? pilotPolicy(version) : version;
   }
 
   /** The isolated message entry for the ledger in use, or null where it is off. It follows the ledger: a
@@ -3341,10 +3341,11 @@ export class PaRuntime {
     const config = this.config!, owner = config.ownerOpenId || event.senderOpenId, app = event.appId || this.secretEnv()[config.appIdEnv] || '';
     // Registered like every owner message the entry settles, under the platform's id of this one: a question
     // about it is answered by quoting it. A reply that goes another path is not the entry's event.
-    const { trigger } = await routing.router.receive({
+    const { trigger, duplicate } = await routing.registerMessage({
       source: { kind: 'feishu', app, tenant: event.tenantKey ?? '', owner, originEventId: event.eventId },
-      sessionId: this.accessSessionId!, text: input, replyTarget: `feishu:${owner}`, originMessageId: event.messageId, occurredAt: row.created_at,
+      row, text: input, replyTarget: `feishu:${owner}`, originMessageId: event.messageId,
     });
+    if (duplicate) return true;
     if (this.routerPilot) {
       const context = this.entryContext(trigger.workspace_id);
       if (!(await this.routingVerdict(trigger)).admitted) return reject();
@@ -4153,7 +4154,7 @@ export class PaRuntime {
     const grant = mandate?.capabilities.find(row => row.kind === 'pa24' && row.name === action);
     // A pilot grant authorizes one effect. A retry with different parameters
     // must meet the existing operation, including after a missing reply.
-    const exact = mandate && mandate.policyVersion.startsWith('workspace-v1:') && grant?.effect === 'write';
+    const exact = mandate && isPilotPolicy(mandate.policyVersion) && grant?.effect === 'write';
     const trigger = exact ? await repos.triggerEvents.get(mandate.ownerEvidence.triggerIds[0]!) : null;
     if (exact && !trigger) throw new ChangedWork();
     const fixed = exact && trigger ? calendarGrant(mandate, action, trigger) : undefined;
@@ -4312,7 +4313,7 @@ export class PaRuntime {
    * directly, or by the compatible tool — is left to the action's own checks, as before. */
   private async authorizedWorkAction(item: WorkItemRow, action: string, args: Record<string, unknown>): Promise<ActionVerdict> {
     const mandate = item.mandate_id ? await this.repos!.workMandates.forWork(item.id) : null;
-    if (mandate?.policy_version.startsWith('workspace-v1:') && !Object.hasOwn(workActions, action) && item.mandate_state !== 'revoked') {
+    if (mandate && isPilotPolicy(mandate.policy_version) && !Object.hasOwn(workActions, action) && item.mandate_state !== 'revoked') {
       const { workspaceId } = await this.ontologyWorkspace();
       await this.checkWorkOrigin(item, workspaceId);
     }

@@ -192,7 +192,7 @@ function checkWriteWords(message: string, intent: OwnerIntentRef, basis: OwnerIn
 /** Explicit calendar first, then a unique project/company mapping, then the configured default. */
 function calendarSource(quote: string, sources: SourceConfiguration, requested?: string, referenced?: string) {
   const calendars = sources.entries.filter(row => row.domain === 'calendar').map(({ id, name }) => ({
-    id, name, mappings: sources.mappings.filter(m => m.domain === 'calendar' && m.sourceId === id).map(m => m.name),
+    id, name, mappings: sources.mappings.filter(m => m.domain === 'calendar' && m.sourceId === id).map(({ kind, name }) => ({ kind, name })),
   }));
   const sourceId = referenced ?? namedCalendarSource(quote, calendars);
   const { source } = selectSource(sources, 'calendar', { sourceId });

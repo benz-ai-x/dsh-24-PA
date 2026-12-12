@@ -53,7 +53,7 @@ async function received({ finished = false, wecom = false } = {}) {
     await writeFile(f.options.wecomCliBin, '#!/usr/bin/env node\nprocess.env.PA24_WECOM_STUB_STATE='
       + JSON.stringify(join(f.root, 'wecom-stub.json')) + ';\nawait import(' + JSON.stringify(cli) + ');\n', { mode: 0o755 });
   }
-  const { workspaceId } = await f.rt.ontologyDesktop({ type: 'ontology.catalog', workspaceBinding: f.rt.workspaceBinding });
+  const { workspaceId } = await f.catalog();
   f.options.env.PA24_ROUTER_WORKSPACES = workspaceId;
   await f.restart();
   await ownerMessage(f, EVENT_E, create);
@@ -232,7 +232,7 @@ it('企微明确可尝试的创建须有成功回执和首次回读，且当前�
 it('合并回执的取消请求必须重读最后一次澄清的原文，不能只信已记录的选项', async () => {
   const f = await routingFixture({ tenantKey: 'fixture-tenant', stubLark: true, cliTimeoutMs: 20000, config: { sources } });
   cleanup.push(f);
-  const { workspaceId } = await f.rt.ontologyDesktop({ type: 'ontology.catalog', workspaceBinding: f.rt.workspaceBinding });
+  const { workspaceId } = await f.catalog();
   f.options.env.PA24_ROUTER_WORKSPACES = workspaceId;
   await f.restart();
   const other = '列出今天到期的待办';

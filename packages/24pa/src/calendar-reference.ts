@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { pickItem, sameNames } from './work-attach.js';
 import { bindCalendarInstruction, calendarInstruction } from './calendar-instruction.js';
 import { matchesOperationSource } from './ontology-sources.js';
-import { assertRoutedEntry, checkEntry } from './ontology-worker.js';
+import { assertRoutedEntry, checkEntry, isPilotPolicy } from './ontology-worker.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { ActionOperationRow, WorkItemRow } from './repo/work.js';
 import type { WorkMandate } from './repo/work-mandate.js';
@@ -166,7 +166,7 @@ export async function calendarReference(context: Context, trigger: TriggerEventR
   const item = await returnedWork(context, trigger);
   const { mandate, trigger: original } = await assertRoutedEntry(context, item);
   if (original.source_identity !== trigger.source_identity || item.role !== 'calendar' || item.status === 'stopped'
-    || mandate.access !== 'item' || !mandate.policyVersion.startsWith('workspace-v1:')) throw uncertain();
+    || mandate.access !== 'item' || !isPilotPolicy(mandate.policyVersion)) throw uncertain();
 
   const operations = await repos.operations.calendarWritesForWork(item.id);
   const op = operations[0];

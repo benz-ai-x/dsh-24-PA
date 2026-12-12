@@ -7,16 +7,16 @@
     "model": [
       "deepseek-flash"
     ],
-    "trigger": "feishu:05033568-be57-426a-86c0-141f71edf050:cli_test_app:test-tenant:om_calendar",
-    "decision": "decision-dd97ae7be249975456ef85b5",
-    "mandate": "mandate-b0364b7f0b69defb588e8687",
+    "trigger": "feishu:cb89592a-9f71-44d2-8f82-199c68cd6652:cli_test_app:test-tenant:om_calendar",
+    "decision": "decision-54645306e8eaab9a76f6c36e",
+    "mandate": "mandate-bed899125e2d5de0e733526d",
     "role": "calendar",
     "personaHash": "c605a6e87d37f69c6167cc8bb6f7a2e903c3f63366e2c04b85bedc0ff7cec04b",
-    "work": "pa24-work-calendar-c2e9f935-7558-4f58-9361-89fedfdc862e",
-    "run": "worker-run-4b338f08-2fb7-4673-8859-bec1f2be036b",
-    "operation": "source-calendar:create:pa24-work-calendar-c2e9f935-7558-4f58-9361-89fedfdc862e:79958ddaa3c3e7aea9b4b2f384e4681629ecd1ca4e1f59ff493411d634a979a7",
+    "work": "pa24-work-calendar-ce2172f3-fdbc-470e-8b5d-6a963adb6391",
+    "run": "worker-run-af007b73-9562-4ec5-bac1-0599b0030327",
+    "operation": "source-calendar:create:pa24-work-calendar-ce2172f3-fdbc-470e-8b5d-6a963adb6391:5760ea3e64ad42eb60821ef765eee6a6b3b8de6dacb3bb562f62d3c6dad3433b",
     "eventId": "evtstub-2_0",
-    "delivery": "fake-24pa-6fa8992a286731b54f9d298200bb5a9f42ac801b",
+    "delivery": "fake-24pa-0840de25605d7fcafbd39c9413f984077960dedb",
     "submissions": 3,
     "writes": 1
   },
@@ -24,37 +24,43 @@
     "model": [
       "deepseek-flash"
     ],
-    "trigger": "feishu:16a32779-edf0-4e35-b99c-920c0b6f4cc0:cli_test_app:test-tenant:two",
+    "trigger": "feishu:6fe2a7cd-faad-4a48-82b0-dc3c093deb8d:cli_test_app:test-tenant:two",
     "receipt": "fake-24pa-8618ce8da868c90414db8afa2dcb37f0cba3bebc",
+    "calendarIds": [
+      "cal_personal",
+      "cal_team",
+      "cal_personal",
+      "cal_team"
+    ],
     "items": [
       {
         "role": "tasks",
         "personaHash": "0ed1cc9a5b315e95fbf467a4d7bd28232713e81c6d1be24112e8e03c22444053",
-        "work": "pa24-work-tasks-ca7a1a51-57a4-4197-8e58-3ec31344a267",
-        "decision": "decision-6879e6f8630ded59c3a3c10a",
-        "mandate": "mandate-565f297f6c4a664edb026226"
+        "work": "pa24-work-tasks-96e8c8c2-0421-4a9a-a9a0-5b5bdb9d5efb",
+        "decision": "decision-ef12da002938bb0a4f811643",
+        "mandate": "mandate-587d3589e04e409b9d92e256"
       },
       {
         "role": "calendar",
         "personaHash": "c605a6e87d37f69c6167cc8bb6f7a2e903c3f63366e2c04b85bedc0ff7cec04b",
-        "work": "pa24-work-calendar-4607870b-bf97-4b25-80fb-f782108cde61",
-        "decision": "decision-001304602f56707d6dc1bc2f",
-        "mandate": "mandate-1d69a6de072dd2c08e2771bc"
+        "work": "pa24-work-calendar-b06568af-b2c1-4496-9a61-c9cd9b745dec",
+        "decision": "decision-24de27b18161e70f549e24d0",
+        "mandate": "mandate-aede495c121c1c45709f71a9"
       }
     ],
     "runs": [
       {
-        "id": "worker-run-c7ca6047-cfc7-45a1-974f-05b7f1cb867b",
-        "work_item_id": "pa24-work-tasks-ca7a1a51-57a4-4197-8e58-3ec31344a267"
+        "id": "worker-run-10da2456-60ee-4e3c-ae41-2c17fb824b25",
+        "work_item_id": "pa24-work-tasks-96e8c8c2-0421-4a9a-a9a0-5b5bdb9d5efb"
       },
       {
-        "id": "worker-run-aea67946-7870-460b-a508-5c97a3fe80a5",
-        "work_item_id": "pa24-work-calendar-4607870b-bf97-4b25-80fb-f782108cde61"
+        "id": "worker-run-0a9464bd-b8fb-445b-bfb0-c7775c4444ac",
+        "work_item_id": "pa24-work-calendar-b06568af-b2c1-4496-9a61-c9cd9b745dec"
       }
     ],
     "results": [
-      "fake-24pa-43f99c74f4dfef778c17971a296b014a5f1a7ada",
-      "fake-24pa-c22fa38ee8ed1a9e448380021f2e6296e2549099"
+      "fake-24pa-c9096b62ba57ade556d660c6d71c7acfb34b0ff4",
+      "fake-24pa-a8972dbf0255cf42ddfc436c013ba7e4f88b6f3c"
     ]
   }
 }

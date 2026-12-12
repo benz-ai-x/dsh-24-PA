@@ -65,6 +65,49 @@ describe('入口：登记与串行评估', () => {
     ]);
   });
 
+  it('只在同一飞书身份内去重。拒收和审核卡不占用消息号，原消息并发重投只入队一次', async () => {
+    const incoming = (eventId, extra = {}) => ({ eventId, source: 'feishu', kind: 'message', payload: {
+      eventId, messageId: 'msg-1', appId: 'app', tenantKey: 'tenant', senderOpenId: 'owner', chatType: 'p2p', text: TEXT, ...extra,
+    } });
+    await repos.inbox.insertRejected(incoming('group', { chatType: 'group' }), '仅处理主人私聊消息。');
+    await repos.inbox.insert({ ...incoming('card'), kind: 'card' });
+    const concurrent = await Promise.all([E, F].map(id => repos.inbox.insert(incoming(id))));
+    expect(concurrent.filter(result => result.inserted)).toHaveLength(1);
+    expect(concurrent.map(result => result.row.event_id)).toEqual([E, E]);
+    await repos.inbox.mark(E, { status: 'delivered' });
+    expect((await repos.inbox.insert(incoming('retry'))).inserted).toBe(false);
+    for (const field of ['messageId', 'appId', 'tenantKey', 'senderOpenId']) {
+      expect((await repos.inbox.insert(incoming(field, { [field]: 'other' }))).inserted).toBe(true);
+    }
+  });
+
+  it('同一条飞书原消息用两个事件号并发抵达，已经排队的副本和结束后的重投都不再评估', async () => {
+    const first = await arrived(E), second = await arrived(F);
+    const send = input => receive({ ...input, originMessageId: 'msg-1' });
+    const results = await Promise.all([send(first), send(second)]);
+    expect(results[1].trigger.id).toBe(results[0].trigger.id);
+    expect(submitted).toEqual([E]);
+    expect((await repos.inbox.get(F)).status).toBe('duplicate');
+    await endTurn(1, [E], '已安排');
+    await send(await arrived('retry'));
+    expect((await repos.inbox.get('retry')).status).toBe('duplicate');
+    expect(submitted).toEqual([E]);
+    expect(await triggers()).toHaveLength(1);
+    expect(await evaluations()).toHaveLength(1);
+  });
+
+  it('换绑后同号消息按来源身份各自登记，换回原身份还能找到原来的触发', async () => {
+    const { source } = await arrived(E);
+    const send = (originEventId, tenant) => router.receive({ source: { ...source, originEventId, tenant },
+      sessionId: LEAD, text: TEXT, originMessageId: 'msg-1' });
+    const original = await send(E, 'first');
+    const rebound = await send(F, 'second');
+    expect(rebound.repeated).toBe(false);
+    expect(rebound.trigger.id).not.toBe(original.trigger.id);
+    expect(await send('retry', 'first')).toEqual({ repeated: true, trigger: original.trigger });
+    expect(await triggers()).toHaveLength(2);
+  });
+
   it('首个评估还在进行时又来一条消息：照常登记，但不交给 Lead；前一回合结束后才交给它，两次评估各有自己的 ID', async () => {
     const first = await arrived(E), second = await arrived(F, '把本周周报发给团队');
     await receive(first);

@@ -163,7 +163,11 @@ export async function routingFixture({ router = false, tenantKey = '', evaluatio
   const services = { db: ledger, repos: createRepos(ledger) };
   const routing = { attach: new WorkAttach(services), handback: new WorkHandback(services),
     router: new WorkRouter({ ...services, verify: async () => { throw new Error('read fixture'); } }) };
-  const f = { ...services, routing, appId, root, rt, ctx, options, path, agents, prompts, sent, access, inject, taken, endTurn, turnEvents, sessionOf, rows, outbox, platformMessage, launches: () => launches, launched, persisted, histories, parents, host, catalogs,
+  const catalog = async () => {
+    const { workspaceBinding } = await rt.sourcesSnapshot();
+    return rt.ontologyDesktop({ type: 'ontology.catalog', workspaceBinding });
+  };
+  const f = { ...services, routing, appId, catalog, root, rt, ctx, options, path, agents, prompts, sent, access, inject, taken, endTurn, turnEvents, sessionOf, rows, outbox, platformMessage, launches: () => launches, launched, persisted, histories, parents, host, catalogs,
     setStartHook: hook => { startHook = hook; }, startSilently: () => { silentStart = true; },
     /** The plugin's process starts again on the workspace it had: no Worker or Skill run session is live any
      * more, and what they left is read from the host's store. */

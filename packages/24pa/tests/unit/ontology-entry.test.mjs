@@ -20,7 +20,7 @@ async function accepted(mode = 'worker') {
   const result = mode === 'compat' ? (await call('pa24_delegate', { worker: role, title, instruction: '核对明天的安排' })).value
     : route.value?.results?.[0];
   expect(result, JSON.stringify(route)).toHaveProperty('workId');
-  const { workspaceId } = await f.rt.ontologyDesktop({ type: 'ontology.catalog', workspaceBinding: f.rt.workspaceBinding });
+  const { workspaceId } = await f.catalog();
   const context = { repos: f.repos, config: f.rt.config, appId: f.appId, workspaceId, entryId: f.access() };
   const item = await context.repos.workItems.get(result.workId);
   const original = await assertRoutedEntry(context, item);

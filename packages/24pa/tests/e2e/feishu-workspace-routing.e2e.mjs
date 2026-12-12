@@ -12,7 +12,7 @@ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await c
 const schedule = '查明天下午的日程', tasks = '列出今天到期的待办', message = `${schedule}，再${tasks}`;
 const title = '查询安排', supplement = '只看三点以后';
 const calendar = { quote: schedule, role: 'calendar', title };
-const decision = { quote: schedule, line: schedule, targets: { calendar: 'cal-team' } };
+const decision = { quote: schedule, line: schedule };
 const query = from => ({ action: 'calendar_query', from: `${DAY}T${from}:00:00+08:00`, to: `${DAY}T18:00:00+08:00` });
 const catalog = opened => opened.host.api('action', { type: 'ontology.catalog', workspaceBinding: opened.binding });
 const sent = (opened, key) => until(() => opened.rows("select * from pa24_outbox where dedup_key like ? and status='sent' order by id desc", key)[0], key, opened.host);
@@ -72,7 +72,7 @@ it('同名两项按接纳回执顺序澄清，待办先返回，日程按补充�
   let waiting = false, todoWorkId;
   const { opened, workspaceId } = await selected({ text: message, events: [
     event('early', 'cal_team', '午后例会', '13:00', '14:00'), event('late', 'cal_team', '产品评审', '16:00', '17:00'),
-    event('private', 'cal_personal', '其他日历', '16:00', '17:00'),
+    event('private', 'cal_personal', '个人复诊', '17:00', '17:30'),
   ], script: { mode: 'dispatch', leadRequestText: message, leadReply: '已收到。',
     leadTools: [{ includes: withdraw, tool: { name: 'pa24_route', input: { revokes: [{ quote: withdraw, workId: 'from-receipt' }] } } }],
     leadTool: { name: 'pa24_route', input: {
@@ -95,7 +95,10 @@ it('同名两项按接纳回执顺序澄清，待办先返回，日程按补充�
   const items = [{ guid: 'today', summary: '提交评估', due: today }, { guid: 'tomorrow', summary: '明日待办', due: DAY }];
   await appendFile(opened.larkState + '.tasks.jsonl', items.map(row => JSON.stringify(row) + '\n').join(''));
 
-  const send = () => opened.inject('two', { messageId: 'msg-two' });
+  const send = (eventId = 'two') => opened.inject(eventId, { messageId: 'msg-two' });
+  // A refused group delivery must not reserve the owner's private message.
+  await opened.inject('group', { messageId: 'msg-two', chatType: 'group' });
+  expect(count('inbox', "where event_id='group' and status='rejected'")).toBe(1);
   await send();
   const receipt = await sent(opened, 'reply:two:1');
   expect(opened.llm.log[0].tools).toContain('pa24_route');
@@ -108,12 +111,15 @@ it('同名两项按接纳回执顺序澄清，待办先返回，日程按补充�
   expect(textOf(receipt)).toContain(`1. ${tasks}（编号 ${b.id}）\n2. ${schedule}（编号 ${a.id}）`);
   const [trigger] = rows("select * from pa24_trigger_event where origin_event_id='two'");
   expect(trigger).toMatchObject({ workspace_id: workspaceId, text: message, source_identity: 'cli_test_app/test-tenant/ou_test_owner' });
-  for (const [w, quote, name, sourceId] of [[a, schedule, 'calendar_query', 'cal-team'], [b, tasks, 'task_list', 'todo-main']]) {
+  for (const [w, quote, name, sourceId] of [[a, schedule, 'calendar_query', null], [b, tasks, 'task_list', 'todo-main']]) {
     const mandate = JSON.parse(w.snapshot);
     expect(w.parent_session_id).toBe(trigger.session_id);
     expect(mandate).toMatchObject({ workItemId: w.id, decisionId: w.decision, access: 'item', ownerEvidence: { triggerIds: [trigger.id], ownerIntentRef: { quote } },
       delivery: { identityKey: trigger.source_identity, target: 'feishu:ou_test_owner' } });
-    expect(mandate.capabilities.find(g => g.name === name)).toMatchObject({ effect: 'read', targets: [{ sourceId }] });
+    const grant = mandate.capabilities.find(g => g.name === name);
+    expect(grant.effect).toBe('read');
+    if (sourceId) expect(grant.targets).toMatchObject([{ sourceId }]);
+    else expect(grant.targets).toBeUndefined();
     expect(mandate.capabilities.some(g => g.effect === 'write')).toBe(false);
   }
   await until(() => waiting || undefined, '日程 Worker 读取后等待', opened.host);
@@ -139,19 +145,26 @@ it('同名两项按接纳回执顺序澄清，待办先返回，日程按补充�
   await until(() => rows("select id from pa24_trigger_disposition where kind='reached' and work_item_id=?", a.id)[0], '日程收到补充', opened.host);
   gate.resolve();
   const result = await sent(opened, `workitem:${a.id}:result:%`);
-  expect(textOf(result)).toBe(`「${title}」已完成：\n产品评审`);
+  expect(textOf(result)).toBe(`「${title}」已完成：\n产品评审、个人复诊`);
   expect([receipt, result, taskResult].every(r => r.channel === 'feishu' && r.target === 'ou_test_owner' && !!r.message_id)).toBe(true);
   const handed = opened.llm.log.filter(r => r.tools.includes('pa24_work') && r.inputs.flatMap(textBlocks).some(t => t.includes(`[本人补充] ${supplement}`)));
   expect(handed.length).toBeGreaterThan(0);
   expect(handed.every(r => textBlocks(r.inputs[0]).join('').includes(`本项原文依据：「${schedule}」`))).toBe(true);
   const calls = await opened.larkCalls();
   const calendars = calls.filter(c => c.args.includes('instance_view'));
-  expect(calendars.map(opened.calendarOf)).toEqual(['cal_team', 'cal_team']);
+  const calendarIds = calendars.map(opened.calendarOf);
+  expect(calendarIds.slice(0, 2).sort()).toEqual(['cal_personal', 'cal_team']);
+  expect(calendarIds.slice(2).sort()).toEqual(['cal_personal', 'cal_team']);
   expect(calls.filter(c => c.args.includes('--tasklist-guid') && c.args[2] === 'tasks').map(c => c.args[c.args.indexOf('--tasklist-guid') + 1])).toEqual(['tl_test']);
 
   await opened.host.stop({ keepRoot: true });
   await opened.relaunch({ PA24_ROUTER_WORKSPACES: workspaceId });
   await choose(); await ask(); await send();
+  await Promise.all([send('two-again'), send('two-retry')]);
+  await opened.say('follow-again', supplement, { messageId: 'msg-follow', parentMessageId: receipt.message_id });
+  expect(count('inbox', "where event_id in ('two-again','two-retry','follow-again')")).toBe(0);
+  expect(rows("select origin_event_id from pa24_trigger_event where origin_message_id in ('msg-two','msg-follow') order by origin_event_id"))
+    .toEqual([{ origin_event_id: 'follow' }, { origin_event_id: 'two' }]);
   expect(countRuns(opened)).toEqual([2, 2, 2, 0]);
   expect(count('worker_run_input', "where status='adopted'")).toBe(3);
   expect(count('routing_eval')).toBe(2);
@@ -161,7 +174,7 @@ it('同名两项按接纳回执顺序澄清，待办先返回，日程按补充�
   expect(count('outbox', "where dedup_key like 'clarify:%'")).toBe(2);
   expect(rows("select work_item_id from pa24_routing_decision where kind='attach'")).toEqual([{ work_item_id: a.id }]);
   console.log('双项交办与回执', JSON.stringify({ model: [...new Set(opened.llm.log.map(record => record.model))], trigger: trigger.id, receipt: receipt.message_id,
-    items: members.map(w => ({ role: w.role, personaHash: JSON.parse(w.snapshot).execution.personaHash, work: w.id, decision: w.decision, mandate: JSON.parse(w.snapshot).id })),
+    calendarIds, items: members.map(w => ({ role: w.role, personaHash: JSON.parse(w.snapshot).execution.personaHash, work: w.id, decision: w.decision, mandate: JSON.parse(w.snapshot).id })),
     runs: rows('select id, work_item_id from pa24_worker_run'), results: [taskResult.message_id, result.message_id] }));
 });
 

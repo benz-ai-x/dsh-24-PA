@@ -1,6 +1,7 @@
 // Split from repo.ts (round-3 review): one aggregate per file; the
 // Repos facade in index.ts is the unchanged seam every caller already uses.
-import type { PaDb } from '../db.js';
+import type { PaDb, PaQueryer } from '../db.js';
+import type { InboundEvent } from '../feishu.js';
 
 export type InboxStatus = 'received' | 'processing' | 'admitted' | 'delivered' | 'rejected' | 'duplicate';
 
@@ -35,13 +36,31 @@ export class InboxRepo {
 
   /** Insert once; platform redelivery returns the original row untouched. */
   async insert(row: NewInbox): Promise<{ inserted: boolean; row: InboxRow }> {
-    const result = await this.db.query<InboxRow>(
+    const event = row.payload as InboundEvent | null;
+    if (this.db.kind !== 'sqlite' || row.source !== 'feishu' || row.kind !== 'message' || !event?.messageId) {
+      return this.insertEvent(row, this.db);
+    }
+    // One ledger per workspace. Check the verified sender before either entry can claim this
+    // message, even across changes of routing mode. Refused deliveries and card clicks do not own it.
+    return this.db.withTransaction(async tx => {
+      const first = (await tx.query<InboxRow>(`select * from pa24.inbox
+        where source = 'feishu' and kind = 'message' and status in ('received', 'processing', 'admitted', 'delivered')
+          and payload ->> 'messageId' = $1 and payload ->> 'appId' = $2
+          and payload ->> 'tenantKey' = $3 and payload ->> 'senderOpenId' = $4 limit 1`,
+      [event.messageId, event.appId, event.tenantKey, event.senderOpenId])).rows[0];
+      if (first) return { inserted: false, row: first };
+      return this.insertEvent(row, tx);
+    });
+  }
+
+  private async insertEvent(row: NewInbox, tx: PaQueryer): Promise<{ inserted: boolean; row: InboxRow }> {
+    const result = await tx.query<InboxRow>(
       `insert into pa24.inbox (event_id, source, kind, payload, status) values ($1, $2, $3, $4, 'received')
        on conflict (event_id) do nothing returning *`,
       [row.eventId, row.source, row.kind, JSON.stringify(row.payload)],
     );
     if (result.rowCount === 0) {
-      const existing = await this.db.query<InboxRow>('select * from pa24.inbox where event_id = $1', [row.eventId]);
+      const existing = await tx.query<InboxRow>('select * from pa24.inbox where event_id = $1', [row.eventId]);
       return { inserted: false, row: existing.rows[0]! };
     }
     return { inserted: true, row: result.rows[0]! };

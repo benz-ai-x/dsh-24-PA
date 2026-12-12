@@ -73,6 +73,14 @@ export function leadRequestId(eventId: string, evaluation: { seq: number; id: st
   return evaluation.seq === 1 ? `feishu:${eventId}` : `feishu-eval:${evaluation.id}`;
 }
 
+interface IncomingMessage {
+  row: InboxRow;
+  source: TriggerSource;
+  text: string;
+  replyTarget: unknown;
+  originMessageId?: string;
+}
+
 /** The isolated message entry: where verified owner messages are handed to the Lead one evaluation at a
  * time, and what the Lead's turn decided goes back to the owner as one reply.
  * What may be accepted is WorkRouter's; this only moves events between the inbox, the Lead and the owner. */
@@ -168,12 +176,20 @@ export class RoutingEntry {
     return handled;
   }
 
+  /** Settle a second envelope without evaluating or attaching it. Restart may still need to
+   * process the original inbox row after registration, so a repeated trigger alone is insufficient. */
+  async registerMessage({ row, ...message }: IncomingMessage) {
+    const { trigger } = await this.deps.router.receive({ ...message, sessionId: this.deps.leadSessionId(), occurredAt: row.created_at });
+    const duplicate = trigger.origin_event_id !== row.event_id;
+    if (duplicate) await this.repos.inbox.mark(row.event_id, { status: 'duplicate' });
+    return { trigger, duplicate };
+  }
+
   /** A verified owner message reached the entry. It is registered once and handed to the Lead now, unless an
    * evaluation of the same conversation is in progress: then it waits, and the row stays with the entry. */
-  async receive(input: { row: InboxRow; source: TriggerSource; text: string; replyTarget: unknown; originMessageId?: string }): Promise<{ waiting: boolean; trigger: TriggerEventRow }> {
-    const { trigger } = await this.deps.router.receive({
-      source: input.source, sessionId: this.deps.leadSessionId(), text: input.text, replyTarget: input.replyTarget, originMessageId: input.originMessageId, occurredAt: input.row.created_at,
-    });
+  async receive(input: IncomingMessage): Promise<{ waiting: boolean; trigger: TriggerEventRow }> {
+    const { trigger, duplicate } = await this.registerMessage(input);
+    if (duplicate) return { waiting: false, trigger };
     const opening = await this.deps.router.openEvaluation({ triggerId: trigger.id, leadSessionId: trigger.session_id, policyVersion: this.deps.policyVersion() });
     if (!opening.opened) return { waiting: true, trigger };
     await this.handOver(input.row, trigger);

@@ -12,6 +12,10 @@ import type { CapabilityGrant, GrantTarget, WorkMandate } from './repo/work-mand
 import { skillHash } from './skill-package.js';
 import { writeBasisInItem } from './work-authorization.js';
 
+const pilotPrefix = 'workspace-v1:';
+export const pilotPolicy = (version: string) => pilotPrefix + version;
+export const isPilotPolicy = (version?: string) => version?.startsWith(pilotPrefix) === true;
+
 export const evidenceTools = ['pa24_work', 'pa24_run'];
 
 const changed = () => new Error('该采纳项的来源、身份或权限已变化，无法核对原依据。');
@@ -119,7 +123,7 @@ export async function assertRoutedEntry(context: EntryContext, item: WorkItemRow
     || !decision.decision_item_id || !decision.mandate_id || item.mandate_id !== decision.mandate_id) throw entryChanged();
   const trigger = await repos.triggerEvents.get(decision.trigger_id);
   if (!trigger?.text) throw entryChanged();
-  await checkEntry({ ...context, requireTenant: context.requireTenant || decision.policy_version.startsWith('workspace-v1:') }, trigger);
+  await checkEntry({ ...context, requireTenant: context.requireTenant || isPilotPolicy(decision.policy_version) }, trigger);
 
   const evaluation = await repos.routingEvals.get(decision.eval_id);
   if (evaluation?.trigger_id !== trigger.id || evaluation.lead_session_id !== entryId
