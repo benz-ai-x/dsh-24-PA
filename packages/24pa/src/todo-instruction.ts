@@ -189,7 +189,12 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
 }
 
 function hasAssignment(title: string, qualified: TopicLabel) {
-  const { compact, label } = actionScope(title, qualified);
+  const { compact, label, clause } = actionScope(title, qualified);
+  // A duty can be addressed to a person without a visit or a separator.
+  // Its subject is the whole prefix, not a later purpose such as 供我审核.
+  for (const duty of clause.matchAll(/务必|必须|应当|应该/gu)) {
+    if (ownerSubject(clause) !== clause.slice(0, duty.index)) return true;
+  }
   if (/代为|代替|代写|代做/u.test(compact)) return true;
   for (const marker of compact.matchAll(visitMarker)) {
     // For 蔚来公司 the last character of the registered name and 公司
