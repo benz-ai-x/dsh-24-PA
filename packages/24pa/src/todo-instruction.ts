@@ -129,7 +129,7 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     // Time and modality qualify the predicate. Neither supplies an actor
     // or rules out a description like 客户来公司时要签字的合同.
     const predicate = marker[0] === '来' ? rest : rest.replace(duringVisit, '');
-    const inner = predicate.replace(/^(?:需要|将会|还要|务必|必须|要|应当|应该|须|需|得|会|将)/u, '');
+    const inner = predicate.replace(/^(?:需要|将会|还要|务必|必须|要|应当|应该|须|需|得|会|将)+/u, '');
     if (marker[0] === '来' && before.endsWith('往') && inner.startsWith('交易')) continue;
     const subject = visitSubject(before, label);
     if (subject.kind === 'owner' || (subject.kind === 'omitted' && marker[0] !== '来')) continue;
@@ -144,17 +144,21 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     const outer = clauseVerb(subject.action);
     // Test the boundary after the complete predicate, including complements.
     const objectClause = tail.slice(tail.indexOf('的') + 1);
-    if (!outer || !(result || signed || reviewed) || /^(?:则|就|却|也|才|又|还|都|仍)?是/u.test(objectClause)) return true;
+    if (!outer || !(result || signed || reviewed) || /^(?:则|就|却|也|才|又|还|都|仍|只|仅|正|应|必须|需要|将)*(?:是|为)/u.test(objectClause)) return true;
     // Do not merge the end of an object and the next actor across a space.
     const rawBefore = title.slice(0, [...title.matchAll(/\S/g)][marker.index]?.index);
     const words = rawBefore.trim().split(/\s+/u);
     const last = words.at(-1)!;
     const object = subject.action.slice(outer.length);
     const name = object.slice(0, -last.length);
-    // A tag can contain Chinese text and digits (双11), but must occupy
-    // a single span of the original words. “PPT A” cannot turn into “PPTA”.
-    const named = /^(?:[A-Za-z0-9_-]+|\p{Script=Han}+\d+)$/u.test(name)
-      && words.at(-2)?.endsWith(name) && /^(?:项目|公司|客户)/u.test(last);
+    // A word followed by a version number may be a project label.
+    // Do not join two separate subjects such as “PPT A 公司…”.
+    const version = words.at(-2) ?? '';
+    const product = words.at(-3) ?? '';
+    const withVersion = /^[A-Za-z]+[0-9]+$/u.test(name) && /^\d+$/u.test(version)
+      && name.length > version.length && product.endsWith(name.slice(0, -version.length)) && name.endsWith(version);
+    const singleWord = /^(?:[A-Za-z0-9_-]+|\p{Script=Han}+\d+)$/u.test(name) && version.endsWith(name);
+    const named = (singleWord && /^(?:项目|公司|客户)/u.test(last)) || (withVersion && last === '项目客户');
     const describesContent = words.length === 1 || last.length >= object.length || named;
     if (!describesContent) return true;
   }
