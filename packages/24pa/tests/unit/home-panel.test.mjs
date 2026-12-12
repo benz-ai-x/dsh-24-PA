@@ -358,3 +358,31 @@ it('复制示例不发送，剪贴板不可用时提示手动复制', async () =
   expect(quick('result').textContent).toContain('手动复制');
   expect(requests.filter(request => request.endpoint === 'action')).toHaveLength(0);
 });
+
+it('服务暂不可用时打开健康报告，不触发主动平台检查', async () => {
+  setupReads(() => ({ ...firstStart, setupState: 'unavailable' }), vi.fn());
+  await act(async () => poll());
+  await click(container.querySelector('[data-testid=home-overview] button'));
+  expect(container.querySelector('#pa24-tab-ops').getAttribute('aria-selected')).toBe('true');
+  expect(container.querySelector('#pa24-content').textContent).toContain('全应用健康检查');
+  expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
+});
+
+it('在另一个窗口完成绑定后，已有文件夹选择失效，不能用旧选择改绑', async () => {
+  const availableWorkspaces = [{ id: 'old', path: '/old', title: '原工作区' }];
+  let saved = firstStart;
+  setupReads(() => ({ ...saved, availableWorkspaces }), vi.fn());
+  await act(async () => poll());
+  await click(quick('existing'));
+  const select = () => container.querySelector('#pa24-content select');
+  await act(async () => {
+    select().value = '/old';
+    select().dispatchEvent(new win.Event('change', { bubbles: true }));
+  });
+  expect(select().value).toBe('/old');
+  saved = readySnapshot();
+  await act(async () => poll());
+  expect(select().value).toBe('');
+  expect([...container.querySelectorAll('button')].find(node => node.textContent.includes('绑定所选工作区')).disabled).toBe(true);
+  expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
+});

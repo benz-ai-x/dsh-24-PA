@@ -231,6 +231,8 @@ window.__ModuleLoader__.load({
           if (!/[\u3400-\u9fff]/.test(text) || displayLocale() !== 'en-US') return text;
           if (text.includes(UNREVIEWED_OPERATIONS[0])) return UNREVIEWED_OPERATIONS[1];
           const rules = [
+            [/找不到原工作区的设置文件/, 'Restore the original folder or select the folder containing your existing settings.'],
+            [/新建工作区的确认已失效|工作区绑定标识无效|工作区已切换，请刷新后重新选择/, 'The workspace has changed. Refresh and select it again.'],
             [/原平台回执的身份、目标或对象不符/, 'The original receipt does not match the identity, target or object.'],
             [/原对象没有证实这次变更/, 'The original object does not confirm every change. Check the source platform.'],
             [/单个实例不能证实重复日程/, 'Check the original series. One occurrence cannot confirm a change to the series.'],
@@ -570,7 +572,9 @@ window.__ModuleLoader__.load({
           const enabledNames = (config && config.enabledWorkers ? config.enabledWorkers : []).map(roleName).join('、') || L('无', 'None');
           return h(React.Fragment, null,
             h('section', { className: 'pa24-card' },
-              sectionHead('folder', L('当前工作区', 'Current workspace'), L('在 dsh 添加服务器目录，再选择绑定。空目录首次绑定时生成 AGENTS.md。', 'Add the server directory in dsh, then bind. An empty directory gets an AGENTS.md on first bind.')),
+              sectionHead('folder', L('当前工作区', 'Current workspace'), snapshot.setupState === 'recovery'
+                ? L('请选择保存原有设置和记录的文件夹。找不到时，请先恢复原文件夹再重试。', 'Select the folder with your original settings and records. Restore it first if it is missing.')
+                : L('在 dsh 添加服务器目录，再选择绑定。空目录首次绑定时生成 AGENTS.md。', 'Add the server directory in dsh, then bind. An empty directory gets an AGENTS.md on first bind.')),
               h('label', { style: { display: 'block', margin: '18px 0 12px' } },
                 h('span', { className: 'pa24-meta' }, L('选择 dsh 工作区', 'Choose a dsh workspace')),
                 h('select', { value: path, onChange: e => onPathChange(e.target.value), style: { marginTop: 6 } },
@@ -3172,7 +3176,7 @@ window.__ModuleLoader__.load({
                 capLine(L('当前目录', 'Directory'), h('span', { className: 'pa24-ellip', title: state.workspace.path }, state.workspace.path)),
                 capLine(L('模式 / 存储', 'Mode / storage'), modeLabel(config) + ' / ' + (config && config.storage === 'postgres' ? 'PostgreSQL' : 'SQLite')))
               : h('p', { className: 'pa24-meta' }, L('尚未绑定工作区——点开本卡选择并绑定。', 'No workspace bound yet — open this card to pick and bind one.'))),
-            detail: helpers => h(WorkspaceDetail, { key: 'workspace', helpers }),
+            detail: helpers => h(WorkspaceDetail, { key: helpers.state.workspaceBinding || helpers.state.setupToken || helpers.state.setupState, helpers }),
           },
           {
             id: 'healthcheck', cat: 'ops', tone: 'blue', icon: 'shield', title: ['全应用健康检查', 'Full-app health check'], sub: ['一键全量检查与总体结论', 'One-click full check & verdict'], action: ['全量报告', 'Full report'],
@@ -4038,7 +4042,7 @@ window.__ModuleLoader__.load({
               empty('folder', 'amber', unavailable ? L('助理暂不可用', 'Assistant unavailable') : L('恢复你的工作区', 'Recover your workspace'),
                 unavailable ? L('正在准备服务。如果仍未就绪，请刷新或检查服务状态。', 'Preparing the service. Refresh or check its status if this continues.')
                   : L('请选择原来的文件夹，找回之前的设置和记录。', 'Choose your previous folder to recover your settings and records.'),
-                h('button', { type: 'button', className: 'pa24-primary', onClick: () => helpers.openCard(unavailable ? 'health' : 'workspace') },
+                h('button', { type: 'button', className: 'pa24-primary', onClick: () => helpers.openCard(unavailable ? 'healthcheck' : 'workspace') },
                   unavailable ? L('查看服务状态', 'Check service status') : L('选择原文件夹', 'Choose original folder'))));
           }
           const rawCalendar = extra.calendar, rawTodos = extra.todos, rawRuns = extra.runs, rawReview = extra.review;
@@ -4229,6 +4233,7 @@ window.__ModuleLoader__.load({
           const currentGuide = guide && guide.key === guideKey ? guide : null;
           const guiding = tab === 'home' && !detail && (fresh || (workspace && state.setupState === 'ready' && !!currentGuide));
           const choose = goal => setGuide({ key: guideKey, goal });
+          const hasBoundWorkspace = value => value?.setupState === 'ready' && value.workspace && value.workspaceBinding;
           const createSpace = () => {
             if (starting.current || busy || connError || !fresh) return;
             starting.current = true;
@@ -4236,7 +4241,7 @@ window.__ModuleLoader__.load({
             void run(async () => {
               try {
                 const result = await rpc('action', { type: 'workspace.start', setupToken: state.setupToken });
-                if (result?.setupState !== 'ready' || !result.workspaceBinding || !result.workspace) {
+                if (!hasBoundWorkspace(result)) {
                   throw new Error(L('还未确认创建结果，请刷新后查看。', 'Creation is unconfirmed. Refresh to check the result.'));
                 }
                 setState(result);
@@ -4244,7 +4249,7 @@ window.__ModuleLoader__.load({
               } catch (failure) {
                 // A lost response can still mean the space exists. Read, never replay.
                 const current = await refresh().catch(() => null);
-                if (current?.setupState === 'ready' && current.workspace && current.workspaceBinding) {
+                if (hasBoundWorkspace(current)) {
                   // A different tab might have bound a space. Show its home without
                   // attributing this binding to our request or reusing the old goal.
                   setGuide(null);

@@ -43,8 +43,13 @@ it('首次使用在真实宿主只创建一个本地工作区，重启复用，�
     await rename(path, join(root, 'preserved'));
     expect(await boot()).toMatchObject({ setupState: 'recovery', workspace: null });
     await expect(start()).rejects.toThrow(/已失效/);
+    const recover = () => host.api('action', { type: 'workspace.bind', workspaceBinding: null, path });
+    await expect(recover()).rejects.toThrow(/恢复原文件夹/);
     expect(JSON.parse(await readFile(discovery, 'utf8'))).toEqual({ path });
     expect(await created()).toEqual([]);
+    await rename(join(root, 'preserved'), path);
+    expect(await recover()).toMatchObject({ setupState: 'ready', workspace: { path, localSessionId } });
+    expect(await readFile(join(path, '.24pa', 'ledger-identity.json'), 'utf8')).toBe(identity);
     expect(llm.requests).toEqual([]);
   } finally {
     await host?.stop({ keepRoot: true });

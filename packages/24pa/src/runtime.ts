@@ -1247,12 +1247,12 @@ export class PaRuntime {
     return candidate.list();
   }
 
-  private async writeRuntimeJson(path: string, value: unknown, createOnly = false): Promise<void> {
+  private async writeRuntimeJson(path: string, value: unknown, options: { createOnly?: boolean } = {}): Promise<void> {
     const tmp = `${path}.${randomUUID()}.tmp`;
     await mkdir(join(path, '..'), { recursive: true });
     try {
       await writeFile(tmp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
-      if (createOnly) await link(tmp, path);
+      if (options.createOnly) await link(tmp, path);
       else await rename(tmp, path);
     }
     finally { await rm(tmp, { force: true }); }
@@ -1466,9 +1466,19 @@ export class PaRuntime {
 
   bind(path: string, initialize = false, expectedBinding?: string | null): Promise<void> {
     return this.switchWorkspace(async () => {
-      if (expectedBinding !== undefined && expectedBinding !== this.workspaceBinding) throw new Error('工作区已切换，请刷新后重新选择。');
-      return path;
-    }, initialize);
+      if (expectedBinding !== undefined) {
+        if (this.setupState === 'unavailable') throw new Error('服务暂不可用，请稍后重试。');
+        if (expectedBinding !== this.workspaceBinding) throw new Error('工作区已切换，请刷新后重新选择。');
+      }
+      // A stale registry entry must never manufacture a replacement for lost data.
+      if (this.setupState === 'recovery') {
+        if (!isAbsolute(path) || !(await stat(join(path, 'AGENTS.md')).catch(() => null))?.isFile()) {
+          throw new Error('找不到原工作区的设置文件，请先恢复原文件夹或选择正确的文件夹。');
+        }
+        return { path, initialize: false };
+      }
+      return { path, initialize };
+    });
   }
 
   startWorkspace(token: unknown): Promise<void> {
@@ -1479,26 +1489,36 @@ export class PaRuntime {
       this.configError = '工作区记录已变化，请核对原目录后重新绑定。';
       if (await this.readSavedWorkspacePath()) throw new Error(this.configError);
 
-      // Use a sibling of the state directory: the latter is backed up in full.
-      // Never remove files after a failed initialization. A retry must not lose
-      // a partially prepared workspace or leave a succession of empty directories.
-      let path: string | undefined;
-      try {
-        path = await mkdtemp(join(setup.directory, '24pa-workspace-'));
-        await this.createWorkspaceTemplate(path);
-        await this.writeRuntimeJson(join(this.options.stateDirectory, 'workspace.json'), { path }, true);
-      } catch (error) {
-        if (!path || await rmdir(path).then(() => true, () => false)) {
+      const path = await this.prepareFirstWorkspace(setup);
+      return { path, initialize: false };
+    });
+  }
+
+  private async prepareFirstWorkspace(setup: NonNullable<PaRuntime['firstSetup']>): Promise<string> {
+    const record = join(this.options.stateDirectory, 'workspace.json');
+    let path: string | undefined;
+    let reserved = false;
+    try {
+      // The state directory is backed up in full. Reserve its new sibling
+      // before writing any data, so even an incomplete workspace is findable.
+      path = await mkdtemp(join(setup.directory, '24pa-workspace-'));
+      this.configError = `工作区初始化未完成，请核对已创建的目录：${path}`;
+      await this.writeRuntimeJson(record, { path }, { createOnly: true });
+      reserved = true;
+      await this.createWorkspaceTemplate(path);
+      return path;
+    } catch (error) {
+      // rmdir can only remove our empty directory. Keep all partial data and
+      // any other discovery record. Only offer retry after checking the disk.
+      if (!path || await rmdir(path).then(() => true, () => false)) {
+        if (reserved && await this.readSavedWorkspacePath() === path) await rm(record);
+        if (!await this.readSavedWorkspacePath()) {
           this.firstSetup = { ...setup, token: randomUUID() };
           this.configError = '尚未创建工作区，请刷新后重试。';
         }
-        throw error;
       }
-      // Keep the confirmed directory discoverable if opening SQLite or creating
-      // native sessions fails. Restart will recover it without creating another.
-      this.configError = `工作区初始化未完成，请重新绑定已创建的目录：${path}`;
-      return path;
-    }, false);
+      throw error;
+    }
   }
 
   private async createWorkspaceTemplate(path: string): Promise<void> {
@@ -1506,10 +1526,10 @@ export class PaRuntime {
     await this.ctx.fs.writeText(target, template(), { kind: 'createIfAbsent' }, undefined, { mode: 'workspace-write', workspaceRoot: path });
   }
 
-  private async switchWorkspace(select: () => Promise<string>, initialize: boolean): Promise<void> {
+  private async switchWorkspace(select: () => Promise<{ path: string; initialize: boolean }>): Promise<void> {
     const resume: Array<() => Promise<void>> = [];
     await this.transition(async () => {
-      const path = await select();
+      const { path, initialize } = await select();
       this.workspaceChanging = true;
       try { await this.inboxLifecycle.pauseForSwitch(); await this.bindWorkspace(path, initialize, resume); }
       finally { this.workspaceChanging = false; this.outboxDelivery.resume(); this.executions.detached(() => this.inboxLifecycle.resume()); }

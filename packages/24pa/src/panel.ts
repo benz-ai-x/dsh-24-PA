@@ -258,7 +258,7 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   [PANEL_RPC.actions.workspaceBind]: async (runtime, payload) => {
     const path = String(payload.path ?? '');
     const expected = payload.workspaceBinding;
-    if (expected !== undefined && expected !== null && typeof expected !== 'string') throw new Error('工作区绑定标识无效。');
+    if (expected !== null && typeof expected !== 'string') throw new Error('工作区绑定标识无效，请刷新页面后重新选择。');
     return runtime.bind(path, true, expected).then(() => snapshot(runtime));
   },
   [PANEL_RPC.actions.workspaceStart]: async (runtime, payload) => {

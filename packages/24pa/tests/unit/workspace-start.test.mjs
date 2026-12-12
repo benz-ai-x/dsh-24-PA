@@ -54,7 +54,8 @@ it('同一确认并发只创建一次，返回完整快照，不写入并列目�
   await expect(start(token)).rejects.toThrow(/已失效/);
   await expect(bind(other, { workspaceBinding: 'expired' })).rejects.toThrow(/已切换/);
   expect(f.rt.snapshot().workspace.path).toBe(path);
-  expect((await bind(other)).workspace.path).toBe(other);
+  await expect(bind(other)).rejects.toThrow(/绑定标识/);
+  expect((await bind(other, { workspaceBinding: result.workspaceBinding })).workspace.path).toBe(other);
 });
 
 it('先绑定已有目录后，旧确认无法创建目录或切走主人', async () => {
@@ -87,6 +88,11 @@ it.each(['missing', 'corrupt', 'broken-link'])('发现记录指向缺失目录�
   await f.rt.start();
   expect(f.rt.snapshot()).toMatchObject({ setupState: 'recovery', workspace: null });
   await expect(start()).rejects.toThrow(/已失效/);
+  await expect(bind(missing, { workspaceBinding: null })).rejects.toThrow();
+  const empty = join(f.root, 'empty');
+  await mkdir(empty);
+  await expect(bind(empty, { workspaceBinding: null })).rejects.toThrow();
+  expect(await readdir(empty)).toEqual([]);
   await expect(stat(missing)).rejects.toMatchObject({ code: 'ENOENT' });
   expect(await created()).toEqual([]);
 });
@@ -127,4 +133,18 @@ it('模板生成后会话创建失败不重复建目录，重启恢复已确认�
   await restarted.start();
   expect(restarted.snapshot()).toMatchObject({ setupState: 'ready', workspace: { path } });
   expect(await created()).toEqual([basename(path)]);
+});
+
+it('发现记录写入失败不遗留模板，重启仍可安全确认一次', async () => {
+  await f.rt.start();
+  const token = f.rt.snapshot().setupToken;
+  vi.spyOn(f.rt, 'writeRuntimeJson').mockRejectedValueOnce(new Error('disk full'));
+  await expect(start(token)).rejects.toThrow(/disk full/);
+  expect(await created()).toEqual([]);
+  await expect(stat(record)).rejects.toMatchObject({ code: 'ENOENT' });
+  await f.rt.stop();
+  const restarted = f.make();
+  await restarted.start();
+  await start(restarted.snapshot().setupToken, {}, restarted);
+  expect(await created()).toHaveLength(1);
 });

@@ -117,7 +117,7 @@ describe('F33 参数配置表单（真实 Loader + 面板 API）', () => {
 it('缺失或失效绑定身份不能写入；同路径重新绑定也使旧草稿失效', async () => {
   const before = await readAgents();
   await expect(host.api('action', { type: 'workspace.config-update', config: { maxWorkers: 2 } })).rejects.toThrow(/绑定标识/);
-  const rebound = await host.api('action', { type: 'workspace.bind', path: workspace });
+  const rebound = await host.api('action', { type: 'workspace.bind', workspaceBinding, path: workspace });
   expect(rebound.workspaceBinding).not.toBe(workspaceBinding);
   await expect(host.api('action', { type: 'workspace.config-update', workspaceBinding, config: { maxWorkers: 2 } })).rejects.toThrow(/工作区已切换/);
   await expect(host.api('action', { type: 'workspace.secret-update', workspaceBinding, values: { feishuAppSecret: 'stale' } })).rejects.toThrow(/工作区已切换/);

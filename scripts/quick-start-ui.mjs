@@ -3,7 +3,7 @@
 // One real Loader, a fresh DSH_HOME and a local model request recorder. The only injected
 // failures are reads of the panel snapshot. Creation and opening a Session use the actual RPC.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -51,8 +51,9 @@ const clean = value => {
 };
 try {
   model = await startMockLlm({ scriptPath: join(root, 'model.json'), logPath: join(root, 'requests.json') });
-  host = await bootHost({ root, env: { PA24_WORKSPACE: '', PA24_TRANSPORT: 'fake',
+  const boot = () => bootHost({ root, env: { PA24_WORKSPACE: '', PA24_TRANSPORT: 'fake',
     DEEPSEEK_API_KEY: 'test-key', DEEPSEEK_BASE_URL: model.url } });
+  host = await boot();
   const initial = await host.waitUntil(s => s.setupState === 'new', { label: 'uninitialized workspace' });
   privateValues.set(host.url, '<launch-url>');
   privateValues.set(initial.setupToken, '<setup-token>');
@@ -220,6 +221,40 @@ try {
       skills: ledger.prepare('SELECT count(*) AS n FROM pa24_skill_run').get().n };
     assert.deepEqual(report.activity, { model: 0, plans: 0, workers: 0, skills: 0 });
   } finally { ledger.close(); }
+  // Reopen the same profile with its actual saved directory missing. The
+  // registry may still list it. Selecting that path must not initialize it.
+  await send('Page.navigate', { url: 'about:blank' });
+  await waitFor("document.URL === 'about:blank'", 'leaving the old host');
+  await host.stop({ keepRoot: true });
+  host = null;
+  await rename(directory, join(root, 'preserved'));
+  host = await boot();
+  privateValues.set(host.url, '<recovery-url>');
+  ui.info.url = host.url;
+  await host.waitUntil(s => s.setupState === 'recovery', { label: 'missing original directory' });
+  await language('zh');
+  const recover = "document.querySelector('[data-testid=home-overview] button')";
+  await waitFor(recover + "?.textContent.includes('选择原文件夹')", 'recover original folder');
+  assert.ok(!await evaluate(visible('start')));
+  await state('recovery');
+  await evaluate(recover + '.click()');
+  const picker = "document.querySelector('#pa24-content select')";
+  await waitFor('!!' + picker, 'recovery folder picker');
+  const stale = await evaluate(`[...${picker}.options].some(option => option.value === ${JSON.stringify(directory)})`);
+  if (stale) {
+    await evaluate(`(() => { const list = ${picker}; list.value = ${JSON.stringify(directory)};
+      list.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const bind = "[...document.querySelectorAll('#pa24-content button')].find(b => b.textContent.includes('绑定所选工作区'))";
+    await waitFor(bind + '?.disabled === false', 'selecting the original path');
+    await evaluate(bind + '.click()');
+    await waitFor("document.querySelector('.pa24 [role=alert]')?.textContent.includes('恢复原文件夹')", 'rejected missing folder');
+    await state('missing-folder');
+  }
+  assert.deepEqual(await created(), []);
+  assert.equal((await host.api('snapshot')).setupState, 'recovery');
+  assert.deepEqual(await evaluate('quickProbe.actions'), stale ? ['workspace.bind'] : []);
+  assert.equal(model.requests.length, 0);
+  report.recovery = { staleOption: stale, created: 0 };
   assert.deepEqual(ui.errors, []);
   report.passed = true;
 } catch (error) {
