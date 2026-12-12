@@ -1,3 +1,4 @@
+import { hash } from './util.js';
 import type { SourceTarget } from './source-registry.js';
 import type { ObservedSourceItem, SourceObservation } from './repo/source-projection.js';
 import { wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
@@ -50,6 +51,7 @@ export class SourceTodoReader {
             try { item = await this.object(target, guid, identify); }
             catch (error) {
               item = this.feishu(target, raw);
+              item.capabilities.detail = 'unverified';
               item.roles.complete = false;
               item.roles.unknown = [...new Set([...(item.roles.unknown ?? []), 'creator', 'assigned'])];
               item.roles.reason = `详情核验失败：${(error as Error).message}`;
@@ -98,10 +100,12 @@ export class SourceTodoReader {
     const creator = raw.creator?.type === 'user' && string(raw.creator.id) ? { id: raw.creator.id, name: string(raw.creator.name) || raw.creator.id } : null;
     const values = [...(assignees.some(row => row.id === target.identity.ownerId) ? ['responsible'] : []),
       ...(followers.some(row => row.id === target.identity.ownerId) ? ['following'] : []), ...(creator?.id === target.identity.ownerId ? ['creator'] : [])];
-    const unknown = [...(!members ? ['responsible', 'following'] : []), ...(!creator ? ['creator'] : []), 'assigned'];
+    const unknown = [...(!members || members.length !== assignees.length + followers.length ? ['responsible', 'following'] : []), ...(!creator ? ['creator'] : []), 'assigned'];
     const due = this.feishuDue(raw.due);
     const ownCompletion = Array.isArray(raw.assignee_related) ? raw.assignee_related.find((row: any) => row.id === target.identity.ownerId) : null;
-    return { nativeId: raw.guid, locator: { guid: raw.guid, resourceId: target.resource.id, url: string(raw.url) || null }, active: true,
+    return { nativeId: raw.guid, locator: { guid: raw.guid, resourceId: target.resource.id, url: string(raw.url) || null,
+      contentHash: hash(raw.summary), nativeRevision: raw.updated_at ?? null,
+      listsHash: Array.isArray(raw.tasklists) ? hash(JSON.stringify(raw.tasklists.map((list: any) => list?.tasklist_guid).sort())) : null }, active: true,
       body: { summary: clean(raw.summary), description: string(raw.description), status: Number(raw.completed_at) > 0 ? 'completed' : 'open', ...due,
         assignees, followers, creator, mode: raw.mode === 1 ? 'all_assignees' : raw.mode === 2 ? 'any_assignee' : 'unknown',
         ownerStatus: ownCompletion ? Number(ownCompletion.completed_at) > 0 ? 'completed' : 'open' : null,
@@ -139,7 +143,8 @@ export class SourceTodoReader {
         dueAt = date.toISOString();
       } else throw new Error('企微截止时间格式无法识别。');
     }
-    return { nativeId: raw.todo_id, locator: { guid: raw.todo_id, resourceId: target.resource.id, url: null }, active: raw.status !== 'deleted' && raw.user_status !== 'removed',
+    return { nativeId: raw.todo_id, locator: { guid: raw.todo_id, resourceId: target.resource.id, url: null,
+      contentHash: hash(raw.title), nativeRevision: raw.update_time ?? null }, active: raw.status !== 'deleted' && raw.user_status !== 'removed',
       body: { summary: clean(raw.title), description: string(raw.description), status: raw.status === 'finished' ? 'completed' : raw.status === 'deleted' ? 'canceled' : 'open',
         dueAt, dueDate, dueHasTime: dueAt !== null, assignees, followers: [], creator, mode: 'per_person',
         ownerStatus: states.includes(raw.user_status) ? raw.user_status : null, reminder: string(raw.extra_info) || null,

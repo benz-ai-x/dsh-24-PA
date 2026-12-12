@@ -190,6 +190,13 @@ In a selected workspace, ask the bound Feishu bot to check tomorrow afternoon’
 - Use a Chinese date and time before the event title. Relative dates are anchored to receipt in the workspace time zone. Specify the duration when no default is available.
 - Check the original calendar if access changed, someone edited the event or the original receipt cannot be verified. Platform acceptance and readback are separate. Confirm delivery on the device itself.
 
+**Following up on tasks in the pilot**
+
+1. Ask “查一下我的待办”. Each numbered item shows its sources, assignees, creator, followers and due date. WeCom visibility may be partial. Refresh cached or unverified items before acting.
+2. Reply to that list with “把其中飞书那条截止改到明天”. If more than one item matches, use the number on that page, for example “把第2条截止改到明天”.
+3. Reply to the delivered update with “把这条待办标记完成”. Add “只完成我的部分” for your own share of a shared task. Checking the task off leaves acceptance of the work product separate.
+4. To add a task, try “在研发清单记个待办：提交复盘，明天截止”. Use a registered writable list. Without an explicit list, the assistant checks project or company mappings before using the default. Check the original if the target is ambiguous, access changes or someone edits the task.
+
 **Compatibility and recovery**
 
 1. Send “Check tomorrow afternoon’s calendar and list my tasks due today” from the bound owner’s private Feishu chat. The Lead can use `pa24_route` to assign individual items to a professional Worker or a managed business Skill. If all acceptances in that turn use `pa24_route`, one receipt lists their IDs. When `pa24_delegate` also accepts an item, the Lead writes the reply and may omit the IDs. Redelivery keeps the same items. A write needs evidence from that item’s own words and a fixed target. Source restrictions exclude cross-source summaries. The compatibility tool `pa24_delegate` retains role-based access.

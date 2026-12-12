@@ -3,6 +3,7 @@ import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import type { SourceProjectionRepo, SourceMembershipRow, SourceObservation, ObservedSourceItem, SourceRoles } from './repo/source-projection.js';
 import type { TaskRow, ActionOperationRow } from './repo.js';
 import { sourceObjectId } from './repo/source-projection.js';
+import { buildTodoPage, type TodoPage, type TodoRead } from './todo-page.js';
 import { localDay } from './calendar-time.js';
 import { isDeepStrictEqual } from 'node:util';
 import { recordBusinessSource, unverifiedBusinessRead } from './business-read-scope.js';
@@ -95,7 +96,7 @@ export class SourceTodo {
     return entries;
   }
 
-  async query(args: Record<string, unknown> = {}, refresh = true, paginate = true) {
+  async query(args: Record<string, unknown> = {}, refresh = true, paginate = true, capture?: (page: TodoPage) => Promise<void>) {
     const { role, status, deadline, offset, limit, invalid } = todoQueryFilters(args);
     if (invalid.includes('role')) throw new TodoQueryValidationError('待办角色筛选无效；可用 all / responsible / following / assigned / creator。');
     if (invalid.includes('status')) throw new TodoQueryValidationError('待办状态筛选无效；可用 all / open / completed / canceled，未完成用 open。');
@@ -108,6 +109,7 @@ export class SourceTodo {
     const projectTasks = args.projectId === undefined ? null : await this.deps.projectTasks?.(String(args.projectId)) ?? [];
     const objects = new Map<string, { row: SourceMembershipRow; locations: any[]; match: boolean; stale: boolean }>();
     const sources = [];
+    const reads = capture && new Map<string, TodoRead>();
     for (const source of selected) {
       const stored = snapshot.entries.find(row => row.id === source.id);
       const scope = { sourceId: source.id, registrationRevision: stored?.revision ?? 0, scopeHash: sourceScopeFingerprint(source) };
@@ -116,7 +118,10 @@ export class SourceTodo {
         await this.deps.gate(`source-todo:${source.id}`, async () => {
           const target = await this.deps.registry.bind('todo', { sourceId: source.id }, 'read');
           if (target.registrationRevision !== scope.registrationRevision || target.scopeHash !== scope.scopeHash) throw new Error('查询期间来源已改变，请重试。');
-          await this.deps.projection().observe(target, await this.deps.read(target));
+          const read = await this.deps.read(target);
+          await this.deps.projection().observe(target, read);
+          if (read.state !== 'failed') reads?.set(source.id, { target, observedAt: read.observedAt,
+            items: new Map(read.items.map(item => [item.nativeId, item])) });
         }); refreshed = true;
       } catch (error) { failure = (error as Error).message; }
       if (source.enabled && (!refreshed || failure)) unverifiedBusinessRead();
@@ -190,10 +195,12 @@ export class SourceTodo {
     const counts = { open: all.filter(row => row.status === 'open').length, overdue: all.filter(row => row.status === 'open' && row.bucket === 'overdue').length,
       today: all.filter(row => row.status === 'open' && row.bucket === 'today').length,
       undated: all.filter(row => row.status === 'open' && row.bucket === 'undated').length };
-    return { sources, complete, fresh, counts, count: all.length, total: complete ? all.length : null, offset, limit, hasMore: paginate && offset + limit < all.length,
+    const result = { sources, complete, fresh, counts, count: all.length, total: complete ? all.length : null, offset, limit, hasMore: paginate && offset + limit < all.length,
       tasks: paginate ? all.slice(offset, offset + limit) : all,
       message: !selected.length ? '没有已登记的待办来源，请在参数配置登记；不能据此判断没有待办。' : fresh ? `已核验 ${enabled.length} 个来源，匹配 ${all.length} 项待办。`
         : `当前可展示 ${all.length} 项待办；请查看来源范围和核验时间，未完整核验时不能据此判断全部完成。` };
+    if (capture && reads) await capture(buildTodoPage(result, reads, objects, this.deps.config().timeZone, args, paginate));
+    return result;
   }
 
   async resolve(args: Record<string, unknown>): Promise<{ target: SourceTarget; guid: string; item: ObservedSourceItem }> {

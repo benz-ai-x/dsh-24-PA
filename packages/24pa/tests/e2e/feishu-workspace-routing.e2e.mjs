@@ -124,7 +124,9 @@ it('同名两项按接纳回执顺序澄清，待办先返回，日程按补充�
   }
   await until(() => waiting || undefined, '日程 Worker 读取后等待', opened.host);
   const taskResult = await sent(opened, `workitem:${b.id}:result:%`);
-  expect(textOf(taskResult)).toBe(`「${title}」已完成：\n提交评估`);
+  expect(textOf(taskResult)).toContain(`「${title}」已完成：\n`);
+  expect(textOf(taskResult)).toContain('提交评估');
+  expect(textOf(taskResult)).toContain('飞书');
   // Simulate two accepts within the same millisecond. Sorting by work id puts calendar first, unlike the receipt.
   expect(ledger.prepare('update pa24_work_item set created_at=(select min(created_at) from pa24_work_item)').run().changes).toBe(2);
   const ask = () => opened.say('follow', supplement, { messageId: 'msg-follow', parentMessageId: receipt.message_id });
