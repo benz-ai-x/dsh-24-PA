@@ -1,4 +1,4 @@
-import type { CalendarProof } from './source-write-proof.js';
+import { competingCreate, type CalendarProof } from './source-write-proof.js';
 import type { PaConfig } from './config.js';
 import { effectiveSources, selectSource, sourceScopeFingerprint, SourcePreparationError } from './source-config.js';
 import type { SourceRegistry, SourceTarget } from './source-registry.js';
@@ -23,7 +23,7 @@ interface SourceCalendarWritesDeps {
   lark(args: string[]): Promise<{ data: any }>;
   wecom(args: string[]): Promise<{ data: any }>;
   gate<T>(key: string, work: () => Promise<T>): Promise<T>;
-  mirror?(target: SourceTarget, item: ObservedSourceItem): Promise<void>;
+  mirror?(target: SourceTarget, item: ObservedSourceItem, mode: 'write' | 'recheck'): Promise<void>;
 }
 const requestFields = ['sourceId', 'company', 'project', 'calendarId', 'channel', 'objectId', 'eventId', 'summary', 'title', 'start', 'end', 'durationMinutes',
   'timeZone', 'attendees', 'rrule', 'repeatScope', 'instanceStart', 'effect', 'reminderMinutes', 'instruction', '_authorization'];
@@ -174,11 +174,11 @@ export class SourceCalendarWrites {
         await this.deps.repos().operations.update(id, { status: 'succeeded', receipt: { eventId, attendees, sourceTarget: target, settledBy: proof.by } });
         return;
       }
-      if (proof.by === 'found' && params.kind === 'create') {
-        // One native event cannot settle two different creates in the same account and calendar.
-        const others = await this.deps.repos().operations.confirmedCalendarCreates(proof.eventId);
-        if (others.some(other => other.params.sourceTarget?.identityKey === target.identityKey && other.params.sourceTarget?.resource.id === target.resource.id)) {
-          throw new Error('此日程已经对应另一笔创建操作，请人工核对。');
+      if (params.kind === 'create') {
+        const operations = this.deps.repos().operations;
+        const candidates = [...await operations.confirmedCalendarCreates(proof.eventId), ...await operations.unresolvedCalendarCreates()];
+        if (candidates.some(other => competingCreate(row, proof, other))) {
+          throw new Error('此日程还可能对应另一笔创建操作，请人工核对。');
         }
       }
       const reconciled = proof.by === 'found' ? { by: 'unique_object' as const, eventId: proof.eventId, checkedAt: new Date().toISOString() } : null;
@@ -209,7 +209,7 @@ export class SourceCalendarWrites {
     // when the source is subsequently removed; it never calls create.
     const observed = this.receiptItem(target, params, eventId, event);
     await this.deps.repos().sourceProjection.recordReceipt(id, target, observed);
-    await this.deps.mirror?.(target, observed);
+    await this.deps.mirror?.(target, observed, settledBy ? 'recheck' : 'write');
     await this.deps.repos().operations.update(id, { status: 'succeeded', receipt });
     return receipt;
   }
@@ -227,7 +227,7 @@ export class SourceCalendarWrites {
       const observed = await this.deps.reader.object(target, receipt.eventId);
       await this.deps.repos().sourceProjection.observe(target, { state: 'partial', reason: '此记录只核验了单个对象，完整范围需查询日历',
         query: { from: observed.startTime!.toISOString(), to: observed.endTime!.toISOString() }, observedAt: new Date(), items: [observed] });
-      await this.deps.mirror?.(target, observed);
+      await this.deps.mirror?.(target, observed, item ? 'write' : 'recheck');
       const differences: string[] = [];
       if (kind === 'cancel' && observed.active) differences.push('平台读取仍为有效日程');
       if (kind !== 'cancel' && !observed.active) differences.push('平台读取为已取消');

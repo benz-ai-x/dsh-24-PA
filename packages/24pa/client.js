@@ -205,6 +205,21 @@ window.__ModuleLoader__.load({
           const text = String(value ?? '');
           if (!/[\u3400-\u9fff]/.test(text) || displayLocale() !== 'en-US') return text;
           const rules = [
+            [/原运行含未核对动作/, 'Review unresolved operations in run history before continuing.'],
+            [/原平台回执的身份、目标或对象不符/, 'The original receipt does not match the identity, target or object.'],
+            [/原对象没有证实这次变更/, 'The original object does not confirm every change. Check the source platform.'],
+            [/单个实例不能证实重复日程/, 'Check the original series. One occurrence cannot confirm a change to the series.'],
+            [/企微日程列表不能核实组织者/, 'The WeCom calendar list cannot confirm the organizer. Check the original receipt.'],
+            [/原操作记下的请求不完整|原操作没有可核实/, 'The original request or target is incomplete. Verify it on the source platform.'],
+            [/平台上的日程没有读全/, 'Calendar data is incomplete. The operation remains unverified.'],
+            [/无法唯一对应原操作|另一笔创建操作/, 'The calendar event could match multiple operations. Check the original receipt.'],
+            [/没有找到与这次创建一致/, 'No matching event organized by the owner was found. Check the original calendar.'],
+            [/企微清单无法确认完整范围|没有找到可唯一对应原创建请求的待办/, 'The task cannot be uniquely linked to this request. Check the original task list.'],
+            [/邀请没有完整|邀请回执未覆盖/, 'The receipt does not confirm all invitees. No invitation was sent again.'],
+            [/平台的答复还在路上/, 'The original request is still in progress. Wait for its response.'],
+            [/原操作核对未完成/, 'Verification failed. Check the original records before trying again.'],
+            [/原交办已变化|缺少交办编号/, 'Refresh the work item before checking receipts.'],
+            [/原交办缺少可信/, 'The original acceptance or authorization record could not be verified.'],
             [/待办范围未完整核验/, 'Todo source coverage is incomplete; check the sources before drawing conclusions.'],
             [/日历范围未完整核验/, 'Calendar coverage is incomplete; free time cannot be confirmed.'],
             [/助理交办超过单次读取上限/, 'Work history exceeds the read limit; some older records are not included.'],
@@ -2054,7 +2069,9 @@ window.__ModuleLoader__.load({
                   delivery.outbox.last_error && h('p', { role: 'alert' }, technicalText(delivery.outbox.last_error)),
                   delivery.expires_at && h('p', { className: 'pa24-meta' }, L('投递有效至：', 'Delivery expires: ') + date(delivery.expires_at, tz)),
                   delivery.outbox.message_id && h('p', { className: 'pa24-meta' }, (delivery.outbox.channel === 'local' ? L('本地投递标识：', 'Local delivery ID: ') : L('原平台回执：', 'Platform receipt: ')) + delivery.outbox.message_id),
-                  ['failed', 'limited'].includes(delivery.outbox.status) && !delivery.outbox.message_id && !delivery.outbox.acceptance && h('button', { type: 'button', disabled: busy, onClick: () => mutate(delivery, 'retry') }, L('明确补投此结果', 'Retry this delivery')),
+                  unsent && ['failed', 'limited'].includes(delivery.outbox.status) && (notice.kind === 'work_result' && notice.businessConfirmed !== true
+                    ? h('p', { className: 'pa24-meta' }, L('缺少原业务成功证据，不能补投此结果。', 'Retry is unavailable because the original business outcome is unconfirmed.'))
+                    : h('button', { type: 'button', disabled: busy, onClick: () => mutate(delivery, 'retry') }, L('明确补投此结果', 'Retry this delivery'))),
                   delivery.outbox.channel === 'weixin' && delivery.fallback_for_outbox_id == null && unsent
                     && !notice.deliveries.some(other => Number(other.fallback_for_outbox_id) === Number(delivery.outbox_id))
                     && h('button', { type: 'button', disabled: busy, onClick: () => mutate(delivery, 'fallback') }, L('改由飞书送达', 'Send via Feishu instead')),
@@ -2090,10 +2107,11 @@ window.__ModuleLoader__.load({
               const latest = checks?.find(check => check.operationId === row.operationId);
               const reason = latest?.reason || row.checked?.reason;
               return h('article', { key: row.operationId, className: 'pa24-note' },
-                h('div', { className: 'pa24-row' }, badgeOf(row.status), h('strong', null, row.target), row.action),
+                h('div', { className: 'pa24-row' }, badgeOf(row.status), h('strong', null, row.target === '未记录目标' ? L('未记录目标', 'Target not recorded') : row.target), row.action),
                 h('p', { className: 'pa24-meta' }, L('操作编号 ', 'Operation ID ') + row.operationId),
                 row.checked?.at && h('p', { className: 'pa24-meta' }, L('上次核对 ', 'Last checked ') + date(row.checked.at, tz)),
-                reason && h('p', null, reason));
+                reason && h('p', null, technicalText(reason)),
+                reason && technicalText(reason) !== reason && h('details', null, h('summary', null, L('核对原文', 'Original diagnostic')), h('p', null, reason)));
             }),
             error && h('p', { role: 'alert', className: 'pa24-error' }, error),
             checks && h('p', { role: 'status' }, checks.length
@@ -2238,11 +2256,14 @@ window.__ModuleLoader__.load({
           const { state, extra, planStates, refresh, openCard, tz } = helpers, binding = state.workspaceBinding;
           const model = planRowState(planStates, 'run-history:' + binding, {}), view = React.useSyncExternalStore(model.subscribe, model.getSnapshot);
           const filters = view.filters || { kind: 'runs', range: '7', includeUnresolved: true }, offset = view.offset || 0;
-          const [list, setList] = React.useState({ loading: true }), [work, setWork] = React.useState(null), [workError, setWorkError] = React.useState(''), [busy, setBusy] = React.useState(false), [error, setError] = React.useState('');
+          const [loadedList, setList] = React.useState({ loading: true }), [work, setWork] = React.useState(null), [workError, setWorkError] = React.useState(''), [busy, setBusy] = React.useState(false), [error, setError] = React.useState('');
           const alive = React.useRef(true); React.useEffect(() => () => { alive.current = false; }, []);
           const filterKey = JSON.stringify(filters);
+          // On a tab change the previous rows can still be in state for one render. Never use a run id as a work id.
+          const key = JSON.stringify([binding, filterKey, offset]);
+          const list = loadedList.key === key ? loadedList : { loading: true };
           React.useEffect(() => {
-            const abort = new AbortController(), key = JSON.stringify([binding, filterKey, offset]); let pending = false;
+            const abort = new AbortController(); let pending = false;
             setList(previous => previous.key === key ? { ...previous, loading: true, error: null } : { key, loading: true });
             setWork(previous => previous?.workspaceBinding === binding && previous?.work?.id === view.workId && previous?.runs.offset === (view.workOffset || 0) ? previous : null);
             setWorkError('');
@@ -2315,6 +2336,7 @@ window.__ModuleLoader__.load({
             return badge(...view);
           };
           const workStage = row => {
+            if (!row.progress_detail?.stage && row.progress?.startsWith('原运行含未核对动作')) return technicalText(row.progress);
             if (row.status === 'completed' && row.acceptance_required) {
               if (row.acceptance_status === 'pending') return L('交付待主人验收', 'Deliverable awaiting owner acceptance');
               if (row.acceptance_status === 'accepted') return L('主人已验收', 'Accepted by owner');

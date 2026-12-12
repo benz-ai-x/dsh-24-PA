@@ -47,6 +47,19 @@ export const SKILL_RESULT_MATCH = `o.dedup_key = 'workitem:' || r.work_item_id |
       and o.channel = w.origin and ((w.origin = 'feishu' and w.delivery = 'feishu:' || o.target)
         or (w.origin = 'local' and w.parent_session_id = o.target)))`;
 
+export const SKILL_RESULT_STATUS = `case when o.status = 'sending' then 'pending' when o.status = 'redirected' then 'failed'
+  else coalesce(o.status, r.delivery_status) end`;
+
+/** Failed and stopped Skills also leave notices. Keep their history visible, but prove success again
+ * in the retry transaction. Read-only runs need a saved result. Every recorded write, including
+ * those attributed to a run session instead of the work item, must also have a successful receipt. */
+const SKILL_RESULT_CONFIRMED = `(r.status = 'completed' and trim(coalesce(r.result, '')) <> ''
+  and not exists (select 1 from pa24.skill_run_call c where c.run_id = r.id and c.status in ('running', 'unknown'))
+  and not exists (select 1 from pa24.action_operation a
+    where (a.work_item_id in (r.work_item_id, r.session_id)
+      or a.work_item_id in (select s.session_id from pa24.skill_run_session s where s.run_id = r.id))
+    and (a.status <> 'succeeded' or a.receipt is null)))`;
+
 function aggregate(notice: PlanNotice, rows: PlanDeliveryRow[]): PlanDeliveryStatus {
   const effective = standingRows(rows);
   if (notice.status !== 'queued') return notice.status;
@@ -267,10 +280,14 @@ export class PlanResultRepo {
   }
 
   async skillResult(runId: string, tx: PaQueryer = this.db) {
-    const row = (await tx.query<OutboxRow>(`select o.* from pa24.outbox o join pa24.skill_run r on ${SKILL_RESULT_MATCH} where r.id = $1`, [runId])).rows[0];
-    if (!row) return [];
-    const deliveryStatus: PlanDeliveryStatus = row.status === 'sending' ? 'pending' : row.status === 'redirected' ? 'failed' : row.status;
-    return [{ id: row.dedup_key, deliveryStatus, fallback: false, kind: 'work_result' as const,
+    // Keep outbox as the first FROM so SQLite decodes the acceptance used by deliveryFingerprint.
+    const result = (await tx.query<OutboxRow & { delivery_status: PlanDeliveryStatus; confirmed: boolean }>(
+      `select o.*, ${SKILL_RESULT_STATUS} as delivery_status, r.confirmed from pa24.outbox o
+       join (select r.*, ${SKILL_RESULT_CONFIRMED} as confirmed from pa24.skill_run r where r.id = $1) r
+       on ${SKILL_RESULT_MATCH}`, [runId])).rows[0];
+    if (!result) return [];
+    const { delivery_status: deliveryStatus, confirmed, ...row } = result;
+    return [{ id: row.dedup_key, deliveryStatus, businessConfirmed: !!confirmed, fallback: false, kind: 'work_result' as const,
       deliveries: [{ outbox_id: row.id, component: row.kind, outbox: row, fingerprint: deliveryFingerprint(row) }] }];
   }
 
@@ -299,9 +316,13 @@ export class PlanResultRepo {
         const worker = (await tx.query<{ id: string }>(`select r.id from pa24.worker_run r join pa24.outbox o on o.dedup_key = r.outbox_key
           where r.id = $1 and o.id = $2 for update`, [input.runId, input.outboxId])).rows[0];
         // The result of a managed business Skill's run (#352): queued for the work it was accepted for, under the run's own id.
-        const skill = worker ?? (await tx.query<{ id: string }>(`select r.id from pa24.skill_run r join pa24.outbox o
-          on ${SKILL_RESULT_MATCH} where r.id = $1 and o.id = $2 for update`, [input.runId, input.outboxId])).rows[0];
-        if (!skill) throw new Error('投递不属于此运行。');
+        if (!worker) {
+          const skill = (await tx.query<{ confirmed: boolean }>(`select ${SKILL_RESULT_CONFIRMED} as confirmed
+            from pa24.skill_run r join pa24.outbox o on ${SKILL_RESULT_MATCH}
+            where r.id = $1 and o.id = $2 for update`, [input.runId, input.outboxId])).rows[0];
+          if (!skill) throw new Error('投递不属于此运行。');
+          if (input.op === 'retry' && !skill.confirmed) throw new Error('缺少原业务成功证据，不能补投此结果。');
+        }
       }
       const prior = (await tx.query<{ request_hash: string }>('select request_hash from pa24.task_plan_delivery_change where request_id = $1', [input.requestId])).rows[0];
       if (prior) { if (prior.request_hash !== input.requestHash) throw new Error('投递操作标识已用于其他内容。'); return; }

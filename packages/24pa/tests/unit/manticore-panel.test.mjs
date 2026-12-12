@@ -229,6 +229,15 @@ describe('M02 管理界面', () => {
     await click(button('导出全部筛选结果')); expect(JSON.parse(await savedBlob.text())).toMatchObject({ total: 31, planId: 'plan-a' });
     expect(requests.filter(row => row.endpoint === 'runs.export').at(-1).payload.offset).toBeUndefined(); expect(requests.some(row => row.endpoint === 'action')).toBe(false);
   });
+  it.each(['failed', 'stopped', 'completed'])('业务运行 %s 缺少业务成功证据时展示投递历史且不提供补投', async status => {
+    Object.assign(run.run, { mode: 'business', status, delivery_status: 'failed' });
+    Object.assign(run.deliveries[0], { kind: 'work_result', businessConfirmed: false, deliveryStatus: 'failed' });
+    await open('运行记录'); await click(button('查看执行与投递')); await click(button('投递'));
+    expect(container.textContent).toContain('固定接收者 owner');
+    expect(container.textContent).toContain('业务成功');
+    expect(button('明确补投此结果')).toBeUndefined();
+    expect(requests.filter(row => row.endpoint === 'action')).toHaveLength(0);
+  });
   it('失败只补投，诊断先预览后下载，原交办可打开', async () => {
     await open('运行记录'); await click(button('查看执行与投递')); expect(container.querySelector('[role="dialog"]')).toBeTruthy();
     await click(button('投递')); expect(container.textContent).toContain('部分投递'); expect(container.textContent).not.toContain('结果投递：未请求');

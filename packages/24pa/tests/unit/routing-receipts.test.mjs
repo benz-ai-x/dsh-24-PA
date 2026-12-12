@@ -197,6 +197,26 @@ describe('平台写了 1 次，本地回执丢了', () => {
     expect(await resultMessages(f, workId)).toBe(0);
   });
 
+  it.each(['neither', 'first', 'second'])('两笔未决创建只有一个平台日程，只有留存原答复的操作可以查实（%s）', async evidence => {
+    const { f, workId, operationId } = await lost();
+    const operations = f.rt.repos.operations;
+    const first = await operations.get(operationId);
+    const otherId = 'other-calendar-creation';
+    const [event] = await f.platformEvents();
+    expect(event.event_id).toBeTruthy();
+    await operations.begin({ id: otherId, workItemId: workId, action: first.action, params: first.params });
+    await operations.update(otherId, { status: 'unknown' });
+    if (evidence !== 'neither') await operations.update(evidence === 'first' ? operationId : otherId,
+      { status: 'unknown', receipt: { _externalResult: { data: { event } } } });
+
+    await f.rt.operationReceipts.recheck(workId);
+    await f.rt.operationReceipts.recheck(workId);
+    expect((await operations.get(operationId)).status).toBe(evidence === 'first' ? 'succeeded' : 'unknown');
+    expect((await operations.get(otherId)).status).toBe(evidence === 'second' ? 'succeeded' : 'unknown');
+    expect(await createCalls(f)).toHaveLength(1);
+    expect(await resultMessages(f, workId)).toBe(0);
+  });
+
   it('平台上没有对应的日程：保留未知，列出原操作及目标；新增写入 0，成功通知 0', async () => {
     const { f, workId } = await granted();
     // The platform did not write: it answered with nothing usable.
@@ -455,5 +475,96 @@ describe('沿用原操作读回其他写入（#352）', () => {
     await f.rt.repos.operations.noteCheck(row, '过期核对');
     expect(await f.rt.repos.operations.get(id)).toMatchObject({ status: 'succeeded', receipt: { eventId, attendees: ['ou_a', 'ou_b'] } });
     expect(await writes(f)).toEqual(before);
+  });
+
+  async function oldReminder(f, type, sourceId) {
+    const reminders = f.rt.repos.reminders;
+    const dueAt = new Date(Date.now() + 3600000);
+    await reminders.insertRule({ id: 'old', kind: 'once', text: '旧提醒', record: {}, status: 'active', next_due_at: dueAt, time_zone: 'Asia/Shanghai',
+      origin_expression: '明天', source: 'test', link_source_type: type, link_source_id: sourceId, link_fingerprint: 'old' });
+    await reminders.insertOccurrence({ id: 'sent', ruleId: 'old', dueAt: new Date() });
+    await reminders.updateOccurrence('sent', { status: 'sent' });
+    await reminders.insertOccurrence({ id: 'pending', ruleId: 'old', dueAt });
+  }
+
+  const notices = f => f.rows("select dedup_key from pa24.outbox where dedup_key like 'remindsrc:%' or dedup_key like 'srccorr:%'");
+  async function expectRetired(f) {
+    expect(await notices(f)).toEqual([]);
+    expect(await f.rt.repos.reminders.getRule('old')).toMatchObject({ status: 'stopped', next_due_at: null });
+    expect(await f.rt.repos.reminders.occurrenceCounts('old')).toEqual({ sent: 1, pending: 0, canceled: 1 });
+  }
+
+  it.each(['update', 'cancel'])('核对写入时只修复日程 %s 和失效提醒，不发通知或停止会前准备', async kind => {
+    const { f, workId } = await granted();
+    const item = await f.rt.repos.workItems.get(workId);
+    const { eventId, sourceTarget } = await f.rt.sourceCalendarWrites.write(item, 'create', { ...CREATE, sourceId: 'cal-team' });
+    const old = await f.rt.repos.calendar.findEvent(eventId);
+    const { operationId } = await f.rt.sourceCalendarWrites.write(item, kind, { ...(kind === 'update' ? patch : {}), sourceId: 'cal-team', eventId });
+    await lose(f, workId, operationId);
+    await f.rt.repos.calendar.upsertEvent(old);
+    await oldReminder(f, 'calendar', eventId);
+    for (const id of ['bound', 'legacy']) {
+      await f.rt.repos.digests.insertPlan({ id, kind: 'meeting_prep', title: id, schedule_id: null, session_id: f.access(),
+        schedule_spec: { eventId, eventFingerprint: 'old', ...(id === 'bound' ? { sourceTarget } : {}) },
+        status: 'active', last_window: null, voice: false, skill: 'meeting-prep' });
+    }
+    const before = await writes(f);
+    expect(await f.rt.operationReceipts.recheck(workId)).toMatchObject([{ operationId, outcome: 'settled' }]);
+    expect(await f.rt.repos.calendar.findEvent(eventId)).toMatchObject(kind === 'update' ? { summary: patch.summary } : { status: 'canceled' });
+    expect(await f.rt.repos.digests.activeMeetingPreps(eventId)).toHaveLength(2);
+    await expectRetired(f);
+    expect(await writes(f)).toEqual(before);
+  });
+
+  it.each(['complete', 'cancel'])('核对写入时只修复待办 %s 和失效提醒，不发通知', async kind => {
+    const { f, workId } = await granted();
+    const item = await f.rt.repos.workItems.get(workId);
+    const { guid } = await f.rt.sourceTodoWrites.write(item, 'create', todo);
+    const old = await f.rt.repos.tasks.byGuid(guid);
+    const { operationId } = await f.rt.sourceTodoWrites.write(item, kind, { sourceId: todo.sourceId, guid, reason: '主人取消' });
+    await lose(f, workId, operationId, kind === 'cancel' ? { _externalResult: { guid, raw: {} } } : {});
+    await f.rt.repos.tasks.save(old);
+    await oldReminder(f, 'task', guid);
+    const before = await writes(f);
+    expect(await f.rt.operationReceipts.recheck(workId)).toMatchObject([{ operationId, outcome: 'settled' }]);
+    expect(await f.rt.repos.tasks.byGuid(guid)).toMatchObject({ status: kind === 'complete' ? 'completed' : 'canceled' });
+    await expectRetired(f);
+    expect(await writes(f)).toEqual(before);
+  });
+
+  it('普通写入仍对失效的已发和待发提醒发出更正和取消通知', async () => {
+    const { f, workId } = await granted();
+    const item = await f.rt.repos.workItems.get(workId);
+    const { guid } = await f.rt.sourceTodoWrites.write(item, 'create', todo);
+    await oldReminder(f, 'task', guid);
+    await f.rt.sourceTodoWrites.write(item, 'complete', { sourceId: todo.sourceId, guid });
+    expect(await notices(f)).toHaveLength(2);
+  });
+
+  it('核对写入时用锁内快照，排队期间已达成的待办目标不能证实本次写入', async () => {
+    const { f, workId } = await granted();
+    const item = await f.rt.repos.workItems.get(workId);
+    const { guid } = await f.rt.sourceTodoWrites.write(item, 'create', todo);
+    const args = { sourceId: todo.sourceId, guid, summary: '已改标题' };
+    const stale = await f.rt.sourceTodo.resolve(args);
+    await f.rt.sourceTodoWrites.write(item, 'update', { ...args, opSuffix: 'other' });
+    f.rt.sourceTodo.resolve = async () => stale;
+    const { operationId } = await f.rt.sourceTodoWrites.write(item, 'update', args);
+    const op = await lose(f, workId, operationId);
+    expect(op.params.before.body.summary).toBe(args.summary);
+    expect(await f.rt.operationReceipts.recheck(workId)).toMatchObject([{ operationId, outcome: 'unresolved' }]);
+  });
+
+  it('重试已失败的待办操作时不复用变化前的证据，也不再次写入已达成的目标', async () => {
+    const { f, workId } = await granted();
+    const item = await f.rt.repos.workItems.get(workId);
+    const { guid } = await f.rt.sourceTodoWrites.write(item, 'create', todo);
+    const args = { sourceId: todo.sourceId, guid, summary: '已改标题' };
+    const { operationId } = await f.rt.sourceTodoWrites.write(item, 'update', args);
+    await f.rt.repos.operations.update(operationId, { status: 'failed', receipt: {}, error: '明确失败' });
+    const before = await writes(f);
+    await expect(f.rt.sourceTodoWrites.write(item, 'update', args)).rejects.toThrow(/待办状态已变化/);
+    expect(await writes(f)).toEqual(before);
+    expect(await f.rt.repos.operations.get(operationId)).toMatchObject({ status: 'failed', params: { before: { body: { summary: todo.summary } } } });
   });
 });

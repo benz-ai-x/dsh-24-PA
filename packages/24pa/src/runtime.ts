@@ -519,11 +519,11 @@ export class PaRuntime {
     config: () => this.config!, registry: this.sourceRegistry, reader: this.sourceCalendarReader, repos: () => this.repos!, external: this.externalOperations,
     lark: args => runLarkCli(this.larkOptions, args),
     wecom: args => this.wecomChannels.wecomRun(args), gate: (key, work) => this.gate(key, work),
-    mirror: async (target, observed) => {
+    mirror: async (target, observed, mode) => {
       const eventId = String(observed.locator.eventId), old = await this.repos!.calendar.findEvent(eventId);
       const calendarId = target.platform === 'wecom' ? 'wecom' : target.resource.id;
       const fingerprint = observed.active ? eventFingerprint({ event_id: eventId, summary: String(observed.body.summary), start_time: observed.startTime! }) : null;
-      await this.stopChangedMeetingPreps(eventId, fingerprint, target);
+      if (mode === 'write') await this.stopChangedMeetingPreps(eventId, fingerprint, target);
       // Legacy links retain their original ownership. A colliding native ID
       // remains available through the new object/location projection instead.
       if (old && (old.channel !== target.platform || old.calendar_id !== calendarId)) return;
@@ -532,8 +532,8 @@ export class PaRuntime {
         is_all_day: observed.body.allDay === true, timezone: String(observed.body.timezone ?? this.config!.timeZone),
         status: observed.active ? 'active' : 'canceled', recurring: observed.body.recurring === true, attendees: null,
         url: typeof observed.locator.url === 'string' ? observed.locator.url : null, raw: { sourceTarget: target, ...observed.locator } });
-      if (old && (!observed.active || old.summary !== observed.body.summary || old.start_time.getTime() !== observed.startTime!.getTime())) {
-        await this.notifySourceChanged('calendar', eventId, fingerprint);
+      if (old && (mode === 'recheck' || !observed.active || old.summary !== observed.body.summary || old.start_time.getTime() !== observed.startTime!.getTime())) {
+        await this.notifySourceChanged('calendar', eventId, fingerprint, mode);
       }
     },
   });
@@ -554,7 +554,7 @@ export class PaRuntime {
     repos: () => this.repos!, external: this.externalOperations,
     lark: args => runLarkCli(this.larkOptions, args),
     wecom: args => this.wecomChannels.wecomRun(args), gate: (key, work) => this.gate(key, work),
-    notify: (guid, fingerprint) => this.notifySourceChanged('task', guid, fingerprint),
+    notify: (guid, fingerprint, mode) => this.notifySourceChanged('task', guid, fingerprint, mode),
   });
 
   async homeSnapshot(input: Record<string, unknown> = {}): Promise<unknown> {
@@ -4414,11 +4414,17 @@ export class PaRuntime {
    * its linked rules and send one correction for reminders already delivered
    * under the old fingerprint (P19 竞态更正).
    */
-  private async notifySourceChanged(sourceType: 'task' | 'calendar', sourceId: string, currentFingerprint: string | null): Promise<void> {
+  private async notifySourceChanged(sourceType: 'task' | 'calendar', sourceId: string, currentFingerprint: string | null, mode: 'write' | 'recheck' = 'write'): Promise<void> {
     if (!this.repos) return;
     const rules = await this.repos.reminders.rulesLinkedTo(sourceType, sourceId);
     for (const rule of rules) {
       if (rule.status === 'stopped' || rule.link_fingerprint === currentFingerprint) continue;
+      // A receipt repair may retire obsolete local reminders and their queued
+      // sends. It must never enqueue new notices or change a meeting schedule.
+      if (mode === 'recheck') {
+        await this.repos.reminders.stopForSourceChange(rule.id, []);
+        continue;
+      }
       const counts = await this.repos.reminders.occurrenceCounts(rule.id);
       // A rule with anything still ahead (materialized occurrence or an
       // upcoming next_due_at) owes the owner a drop notice; timing between
@@ -4441,7 +4447,7 @@ export class PaRuntime {
       }
       await this.repos.reminders.stopForSourceChange(rule.id, notifications.filter((row): row is NewOutbox => row !== null));
     }
-    if (sourceType === 'calendar') {
+    if (sourceType === 'calendar' && mode === 'write') {
       await this.stopChangedMeetingPreps(sourceId, currentFingerprint);
     }
   }

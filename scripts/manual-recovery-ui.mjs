@@ -90,6 +90,22 @@ try {
   for (const [kind, label] of [['work', 'Check now'], ['runs', 'Retry this delivery']]) {
     await details(kind); await focus(label); await screen(kind + '-english', label); await close();
   }
+  const reads = async () => (await fixture.larkCalls()).filter(c => c.args[2] === 'instance_view').length;
+  assert.equal(await reads(), 0);
+  await fixture.larkNext({ calendarFailures: ['cal_team'] });
+  await details('work'); await focus('Check now'); await press('Enter', 13);
+  for (const name of ['unresolved', 'unresolvedAfterRefresh']) {
+    await waitFor(`${dialog}?.innerText.includes('Last checked') && ${dialog}?.innerText.includes('Original diagnostic')`, name);
+    const text = report.states[name] = await evaluate(`${dialog}.innerText`);
+    assert.match(text, /Calendar data is incomplete|Verification failed/);
+    assert.doesNotMatch(text, /平台上的日程没有读全|原操作核对未完成|原运行含未核对动作/);
+    assert.equal(fixture.operation().status, 'unknown');
+    await shot(name); await close();
+    if (name === 'unresolved') await details('work');
+  }
+  const afterFailure = await reads();
+  assert.ok(afterFailure > 0);
+  await fixture.larkNext({});
   await send('Emulation.setUserAgentOverride', { userAgent: await evaluate('navigator.userAgent'), acceptLanguage: 'zh-CN,zh;q=0.9' });
   await openPanel(); await openWorkView('运行记录');
   // Model only an interrupted read of this work detail, never an action or a platform response.
@@ -113,8 +129,7 @@ try {
     await close();
   }
   await evaluate('window.restoreRead()');
-  const reads = async () => (await fixture.larkCalls()).filter(c => c.args[2] === 'instance_view').length;
-  assert.equal(await reads(), 0);
+  assert.equal(await reads(), afterFailure);
   assert.equal(fixture.result().status, 'failed');
   // Execute from the keyboard and independently verify the original records.
   await details('work'); await focus('现在核对'); await press('Enter', 13);

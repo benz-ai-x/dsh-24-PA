@@ -9,6 +9,21 @@ describe('按原操作保存的渠道答复或原对象逐项核对', () => {
   const replied = (params, answer) => ({ id, params, receipt: { _externalResult: answer } });
   const read = body => ({ object: async () => ({ ...before, body: { ...before.body, ...body } }) });
 
+  it('单条日程未说明组织者的日历时不能把目标当作归属证据', async () => {
+    const params = { kind: 'create', start: '2026-12-17T02:00Z', end: '2026-12-17T03:00Z', summary: '会', reminderMinutes: [] };
+    const found = { active: true, body: params, roles: { values: ['organizer'] }, locator: { reminders: [], eventId: 'e1' } };
+    const reader = { read: async () => ({ state: 'complete', items: [found] }) };
+    const source = { platform: 'feishu', resource: { id: 'team' } };
+    expect(await calendarProof({ params }, source, reader)).toHaveProperty('reason');
+    found.locator.organizerCalendarId = 'team';
+    expect(await calendarProof({ params }, source, reader)).toMatchObject({ by: 'found', eventId: 'e1' });
+  });
+
+  it.each([['complete', 'finished'], ['cancel', 'removed']])('本人原份额状态未知时不能确认 %s', async (kind, ownerStatus) => {
+    const row = { id, params: { kind, effect: 'self', before: { ...before, body: { ...before.body, ownerStatus: null } }, guid } };
+    expect(await todoProof(row, target, read({ ownerStatus }))).toHaveProperty('reason');
+  });
+
   it('单个企微待办回执要有成功标记和相同的对象，不从清单猜测创建结果', async () => {
     const params = { kind: 'create' };
     for (const raw of [{ success: false, todo_id: guid }, { success: true, todo_id: 'other' }, {}, { localPlanningOnly: true }]) {

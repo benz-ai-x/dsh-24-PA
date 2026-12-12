@@ -44,6 +44,19 @@ function sameReminders(item: ObservedSourceItem, minutes: number[]) {
   return reminders.map(r => r?.minutes).sort().every((value, index) => value === expected[index]);
 }
 
+// Matching one platform object is insufficient if several original requests can account for it.
+// Direct platform receipts take precedence over a match by description, regardless of recovery order.
+export function competingCreate(row: ActionOperationRow, proof: CalendarProof, other: ActionOperationRow): boolean {
+  if (other.id === row.id) return false;
+  const p = row.params, q = other.params, target = p.sourceTarget, candidate = q?.sourceTarget;
+  if (candidate?.identityKey !== target.identityKey || candidate?.resource?.id !== target.resource.id) return false;
+  const raw = other.receipt?._externalResult?.data;
+  const accepted = other.receipt?.eventId ?? raw?.event?.event_id ?? raw?.event_id ?? raw?.schedule_id;
+  if (present(accepted)) return accepted === proof.eventId;
+  if (proof.by === 'returned') return false;
+  return p.summary === q.summary && sameSecond(q.start, p.start) && sameSecond(q.end, p.end);
+}
+
 /** Direct reads must show a change from the snapshot taken before this write. A missing event is not a cancellation. */
 export async function calendarProof(row: ActionOperationRow, target: SourceTarget, reader: SourceCalendarReader): Promise<CalendarProof | NotProven> {
   const p = row.params;
@@ -63,7 +76,7 @@ export async function calendarProof(row: ActionOperationRow, target: SourceTarge
     if (read.state !== 'complete') return { reason: '平台上的日程没有读全，无法证实。' };
     const matches = read.items.filter(found => found.active && !found.body.recurring && !found.body.allDay
       && found.body.summary === p.summary && sameSecond(found.body.start, p.start) && sameSecond(found.body.end, p.end)
-      && found.roles.values.includes('organizer') && (found.locator.organizerCalendarId ?? target.resource.id) === target.resource.id
+      && found.roles.values.includes('organizer') && found.locator.organizerCalendarId === target.resource.id
       && sameReminders(found, p.reminderMinutes));
     if (matches.length === 1 && present(matches[0]?.locator.eventId)) return { by: 'found', eventId: matches[0].locator.eventId, url: String(matches[0].locator.url ?? '') || null };
     return { reason: matches.length ? '平台上有 ' + matches.length + ' 个与这次创建一致的日程，无法唯一对应原操作。'
@@ -108,6 +121,13 @@ export async function todoProof(row: ActionOperationRow, target: SourceTarget, r
     const matches = await reader.createdWithToken(target, hash(row.id));
     if (matches.length !== 1 || !matchesTodo(p, matches[0]!)) return { reason: '没有找到可唯一对应原创建请求的待办，请在原清单核对。' };
     return { by: 'found', guid: matches[0]!.nativeId, url: String(matches[0]!.locator.url ?? '') || null };
+  }
+  if (p.kind === 'complete' || p.kind === 'cancel') {
+    const before = p.before?.body;
+    const status = p.effect === 'self' ? before?.ownerStatus : before?.status;
+    const eligible = p.effect === 'self' ? ['open', 'accept'] : ['open'];
+    if (p.kind === 'cancel') eligible.push('completed', 'finished');
+    if (!eligible.includes(status)) return unchanged;
   }
   const found = await reader.object(target, p.guid);
   if (found.nativeId !== p.guid || !matchesTodo(p, found) || matchesTodo(p, p.before)) return unchanged;
