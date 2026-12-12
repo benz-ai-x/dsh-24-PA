@@ -11,6 +11,7 @@ export interface PlanningRow<T extends PlanningContent = PlanningContent> {
  * its original receipt, never overwrites a more recent owner decision. */
 export class WorkPlanningRepo {
   constructor(private readonly db: PaDb) {}
+  get storage() { return this.db.kind; }
 
   async get<T extends PlanningContent>(id: string): Promise<PlanningRow<T> | null> {
     return (await this.db.query<PlanningRow<T>>('select * from pa24.work_planning where id = $1', [id])).rows[0] ?? null;

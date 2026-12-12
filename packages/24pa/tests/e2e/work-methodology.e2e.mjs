@@ -66,20 +66,27 @@ it('近期重点→建议→采纳→复盘→原生定时建议→重启：首�
     const adopted = (await host.api('home', { workspaceBinding: binding })).workPlanning.plan.content.accepted;
     expect(adopted.confirmationSource.messages.some(message => message.text === '确认采纳方案')).toBe(true);
     const originalTask = adopted.items[0].references[0];
-    expect(originalTask).toMatchObject({ kind: 'todo', purpose: 'fulfills', id: todos.tasks[0].objectId,
-      observation: { sourceId: 'todos', nativeId: task.guid, status: 'open' } });
+    expect(originalTask).toEqual({ kind: 'todo', purpose: 'fulfills', id: todos.tasks[0].objectId });
+    const { workspaceId } = await host.api('action', { type: 'ontology.catalog', workspaceBinding: binding });
+    const readItem = () => host.api('action', { type: 'ontology.read', workspaceBinding: binding,
+      ref: { workspaceId, kind: 'planItem', id: `day:${zone}:${date}`, version: 2, itemId: 'draft' } });
+    const frozenTask = (await readItem()).evidence.find(row => row.source.id === originalTask.id).value;
+    expect(frozenTask).toMatchObject({ sourceId: 'todos', nativeId: task.guid, status: 'open' });
     await appendFile(state + '.tasks.jsonl', JSON.stringify({ ...task, status: 'completed' }) + '\n');
     await invoke('日终核对成果', { action: 'daily_review_save', date, expectedRevision: 0, acceptedRevision: 2, results: [{ itemId: 'draft', status: 'completed', detail: '原待办已核验完成' }], adjustments: ['明天先确认客户反馈'] }, 'digest');
     const reviewed = await host.api('home', { workspaceBinding: binding });
-    expect(reviewed.workPlanning.review.content.results[0]).toMatchObject({ status: 'completed', evidence: 'platform',
-      outcomeEvidence: [{ kind: 'todo', id: originalTask.id, observation: { sourceId: 'todos', nativeId: task.guid, status: 'completed',
-        identityKey: originalTask.observation.identityKey, registrationRevision: originalTask.observation.registrationRevision } }] });
+    expect(reviewed.workPlanning.review.content.results[0]).toMatchObject({ status: 'completed', evidence: 'platform' });
+    expect(reviewed.workPlanning.review.content.results[0]).not.toHaveProperty('outcomeEvidence');
+    expect((await readItem()).evidence.find(row => row.fact === 'fulfilled')).toMatchObject({ source: { kind: 'todo', id: originalTask.id },
+      value: { sourceId: 'todos', nativeId: task.guid, status: 'completed', identityKey: frozenTask.identityKey,
+        registrationRevision: frozenTask.registrationRevision } });
 
     const contextWork = await invoke('读取次日晨报依据', { action: 'planning_context', date: localDay(date, zone, 1).date });
     const contextRun = await host.api('worker.run', { runId: contextWork.active_worker_run_id, workspaceBinding: binding });
     const contextCall = contextRun.calls.find(call => call.args?.action === 'planning_context');
     expect(contextCall?.status, JSON.stringify(contextRun.calls)).toBe('succeeded');
     const prior = contextCall.result.value.previousDay;
+    expect(JSON.stringify(prior)).not.toMatch(/"observation"|"outcomeEvidence"/);
     expect(prior.date).toBe(date);
     expect(prior.review.content.results[0]).toMatchObject({ itemId: 'draft', status: 'completed' });
     expect(prior.reviewedPlan.content.accepted).toMatchObject({ revision: 2, items: [{ id: 'draft', outcome: '交付初稿' }] });

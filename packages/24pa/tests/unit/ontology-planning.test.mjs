@@ -52,8 +52,8 @@ beforeEach(async () => {
   service = new WorkPlanning({
     repo: () => repos.workPlanning, timeZone: () => timeZone, isBackground: async () => false, waiting: async () => [],
     ownerInput: async () => ({ kind: 'session', sourceId: 'session-A',
-      messages: [instruction, '交付了可以评审的初稿', '确认近期重点'].map((text, i) => ({ id: 'user-' + i, text })) }),
-    work: async () => [{ ...work, acceptance_required: state.required, acceptance_status: state.acceptance }],
+      messages: [instruction, '交付了可以评审的初稿', '确认近期重点', '我还没有交付初稿', '初稿已完成吗？', '确认完成「其他项」'].map((text, i) => ({ id: 'user-' + i, text })) }),
+    work: async () => [{ ...work, completion_criteria: state.criteria === undefined ? outcome : state.criteria, acceptance_required: state.required, acceptance_status: state.acceptance }],
     calendar: async () => {
       calls++;
       return { fresh: true, events: [{ objectId: calendarId, start, end, eventId, checkedAt, stale: false,
@@ -129,6 +129,9 @@ it('日程、完成的排期交办及背景都不能证明交付，主人说明�
   state.status = 'completed'; state.acceptance = 'accepted';
   await expect(review()).rejects.toThrow(/成果关系/);
   await expect(review(0, 2, { instruction: '已完成' })).rejects.toThrow(/完整消息/);
+  for (const instruction of ['我还没有交付初稿', '初稿已完成吗？', '确认完成「其他项」']) {
+    await expect(review(0, 2, { instruction })).rejects.toThrow(/明确确认/);
+  }
   await review(0, 2, { instruction: '交付了可以评审的初稿' });
   expect((await readItem()).evidence.find(row => row.fact === 'fulfilled')).toMatchObject({ source: { kind: 'review', itemId: item.id, version: 1 },
     value: { messageId: 'user-1', instruction: '交付了可以评审的初稿' } });
@@ -147,8 +150,21 @@ it('多个成果都要满足，交办待验收、退回和缺验收状态均不�
   expect((await readItem()).evidence.filter(row => row.fact === 'fulfilled').map(row => row.source.kind)).toEqual(['todo', 'work']);
 });
 
+it.each(['留一小时讨论初稿', null, ''])('把排程交办标成成果也不能代替采纳项的完成标准 %s', async criteria => {
+  Object.assign(state, { criteria, required: false, acceptance: 'none' });
+  await propose([delegated]); await confirm();
+  await expect(review()).rejects.toThrow(/成果证据/);
+  expect((await readItem()).facts.delivery).toBe('unknown');
+});
+
 it('旧计划项缺用途与来源时列明缺口，不从当前已完成待办倒推', async () => {
-  await propose([{ kind: 'todo', id: todoId }]); await confirm(); state.status = 'completed';
+  await expect(propose([{ kind: 'todo', id: todoId }])).rejects.toThrow(/用途/);
+  await propose([fulfills]); await confirm(); state.status = 'completed';
+  // Recreate a legacy, unqualified relation in both the saved receipt and the current record.
+  const row = await repos.workPlanning.revision(id, 2);
+  row.content.accepted.items[0].references = [{ kind: 'todo', id: todoId }];
+  await db.query('update pa24.work_planning_revision set record = $1 where record_id = $2 and revision = 2', [JSON.stringify(row), id]);
+  await db.query('update pa24.work_planning set content = $1 where id = $2', [JSON.stringify(row.content), id]);
   await expect(review()).rejects.toThrow(/成果/);
   const saved = await readItem();
   expect(saved.facts.delivery).toBe('unknown');
@@ -196,6 +212,8 @@ it('首项沿采纳快照顺序，历史重点、复盘和原交办的授权各�
   await assertPlanningAccess(repos, view);
   await db.query("update pa24.work_item set mandate_state = 'revoked' where id = $1", [work.id]);
   await expect(assertPlanningAccess(repos, view)).rejects.toThrow(/授权/);
+  const old = { ...view, evidence: [], relations: [{ purpose: 'unknown', target: { workspaceId, kind: 'work', id: work.id }, evidence: [] }] };
+  await expect(assertPlanningAccess(repos, old)).rejects.toThrow(/授权/);
 });
 
 it('模型提供的观测和结果字段不能成为证据，缺用途不得被新复盘补猜', async () => {

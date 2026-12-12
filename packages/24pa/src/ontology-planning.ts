@@ -3,7 +3,7 @@ import type { Repos } from './repo.js';
 import type { PlanningRow } from './repo/work-planning.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
 import { sourceScopeFingerprint } from './source-config.js';
-import { provesOutcome } from './work-planning-evidence.js';
+import { confirmsDelivery, provesOutcome } from './work-planning-evidence.js';
 import type { AcceptedWorkPlan, DailyWorkPlan, DailyWorkReview, FocusSet, PlanningContent, PlanningReference, ReviewResult, WorkPlanItem } from './work-planning-model.js';
 
 const dayId = (day: DailyWorkPlan | DailyWorkReview) => `day:${day.timeZone}:${day.date}`;
@@ -78,12 +78,14 @@ function reference(view: ObjectView, itemId: string, ref: PlanningReference, ful
 function reviewOutcome(view: ObjectView, item: WorkPlanItem, review: PlanningRow<DailyWorkReview>, source: ObjectRef, result: ReviewResult) {
   if (result.status !== 'completed') return;
   if (result.evidence === 'owner' && result.confirmationMessageId) {
+    const text = result.confirmationSource?.messages.find(row => row.id === result.confirmationMessageId)?.text;
+    if (!text || !confirmsDelivery(text, item)) return;
     ownerProof(view, source, 'fulfilled', review.content.observedAt, result.confirmationSource, undefined, result.confirmationMessageId);
     return;
   }
   const outcomes = item.references.filter(ref => ref.purpose === 'fulfills'), proof = result.outcomeEvidence ?? [];
   if (result.evidence === 'platform' && outcomes.length && proof.length === outcomes.length
-    && outcomes.every((ref, index) => provesOutcome(ref, proof[index]!))) {
+    && outcomes.every((ref, index) => provesOutcome(ref, proof[index]!, item.outcome))) {
     for (const ref of proof) reference(view, item.id, ref, true);
   }
 }
@@ -180,18 +182,23 @@ export async function readPlanningObject(repos: Repos, ref: ObjectRef): Promise<
  * observations does not survive removal of their source or original grant. */
 export async function assertPlanningAccess(repos: Repos, view: ObjectView): Promise<void> {
   const denied = () => new Error('工作规划原来源、身份或交办授权已变化，无法读取历史依据。');
+  // Check relationships directly. Older work references have no observations, but still identify a grant.
+  const checked = new Set<string>();
+  for (const { target } of view.relations) {
+    if (target.kind !== 'work' || checked.has(target.id)) continue;
+    checked.add(target.id);
+    const work = await repos.workItems.get(target.id);
+    if (!work || work.mandate_state === 'revoked') throw denied();
+    if (work.decision_id || work.mandate_id) {
+      const mandate = await repos.workMandates.forWork(work.id);
+      if (work.mandate_state !== 'active' || !mandate || mandate.id !== work.mandate_id || mandate.decision_id !== work.decision_id
+        || mandate.snapshot.workItemId !== work.id || mandate.snapshot.decisionId !== work.decision_id) throw denied();
+    }
+  }
   const sources = await repos.sources.list();
   for (const { source, value } of view.evidence) {
     if (source.workspaceId !== view.ref.workspaceId) throw denied();
-    if (source.kind === 'work') {
-      const work = await repos.workItems.get(source.id);
-      if (!work || work.mandate_state === 'revoked') throw denied();
-      if (work.decision_id || work.mandate_id) {
-        const mandate = await repos.workMandates.forWork(work.id);
-        if (work.mandate_state !== 'active' || !mandate || mandate.id !== work.mandate_id || mandate.decision_id !== work.decision_id
-          || mandate.snapshot.workItemId !== work.id || mandate.snapshot.decisionId !== work.decision_id) throw denied();
-      }
-    } else if (source.kind === 'calendar' || source.kind === 'todo') {
+    if (source.kind === 'calendar' || source.kind === 'todo') {
       const row = sources.find(entry => entry.id === value?.sourceId);
       if (!value || !row || row.removed || !row.registration.enabled || row.registration.domain !== source.kind
         || !row.identity_key || row.identity_key !== value.identityKey || row.registration.platform !== value.platform

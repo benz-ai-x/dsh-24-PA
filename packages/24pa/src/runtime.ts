@@ -1,6 +1,7 @@
 import { executeCandidate, readNoteObject } from './ontology-notes.js';
 import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js';
-import { readLedgerObject, visibleSources } from './ontology-records.js';
+import { readLedgerObject } from './ontology-records.js';
+import { visibleSources } from './ontology-sources.js';
 import { readMemoryObject } from './ontology-memory.js';
 import type { ObjectRef, ObjectView } from './ontology-types.js';
 import { actOnObject, checkLedger, ontologyCatalog, readObject } from './ontology.js';
@@ -574,7 +575,7 @@ export class PaRuntime {
       this.reviewQueue(),
       this.taskPlans.summary({ workspaceBinding }),
       this.runHistory.summary({ workspaceBinding }),
-      this.workPlanning.snapshot(),
+      this.planningResult(this.workPlanning.snapshot()),
     ]);
     return { calendar, todos, review, plans, runs, workPlanning, observedAt: new Date().toISOString(), workspaceBinding };
   }
@@ -679,7 +680,15 @@ export class PaRuntime {
   }
   // Native tools require lossless JSON; ledger rows and source facts contain Dates.
   private async planningResult(operation: Promise<unknown>): Promise<unknown> {
-    try { return JSON.parse(JSON.stringify(await operation)); }
+    try {
+      // Evidence in a saved revision requires the caller and source checks of ontologyRead.
+      // This also covers previous-day snapshots and receipts returned by an idempotent replay.
+      return JSON.parse(JSON.stringify(await operation, function (key, value) {
+        if (key === 'observation' || key === 'outcomeEvidence') return undefined;
+        if (key === 'operationId' && this.kind === 'calendar' && this.purpose === 'schedules') return undefined;
+        return value;
+      }));
+    }
     catch (error) {
       if (error instanceof WeixinPlanRefusal) return { status: 'rejected', businessExecuted: false, message: error.message };
       throw error;

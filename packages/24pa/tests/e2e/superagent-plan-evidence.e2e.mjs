@@ -214,7 +214,16 @@ it('真实交办按原采纳版本查询排期和交付，重启重投不重复�
   const catalog = await host.api('sources', { workspaceBinding: binding });
   catalog.config.entries.find(source => source.id === 'todo-main').enabled = false;
   catalog.config.defaults.todo = null;
+  for (const entry of catalog.config.entries) if (entry.domain === 'calendar') entry.enabled = false;
+  catalog.config.defaults.calendar = null;
+  catalog.config.mappings = [];
   await host.api('action', { type: 'workspace.config-update', workspaceBinding: binding, expectedSourcesHash: catalog.configHash, config: { sources: catalog.config } });
+  const afterChange = (await host.api('snapshot')).workspaceBinding;
+  const inspect = ref => host.api('action', { type: 'ontology.read', workspaceBinding: afterChange, ref });
+  await expect(inspect({ workspaceId: ref.workspaceId, kind: 'operation', id: calendar.operationId })).rejects.toThrow(/来源/);
+  await expect(inspect(ref)).rejects.toThrow(/来源/);
+  const home = await host.api('home', { workspaceBinding: afterChange });
+  expect(JSON.stringify(home.workPlanning)).not.toMatch(/"observation"|"outcomeEvidence"/);
   await opened.say('om_disabled', follow, { parentMessageId: explanation.message_id });
   const denied = await until(() => rows("select * from pa24_outbox where dedup_key='route-rejected:om_disabled' and status='sent'")[0], '来源停用后的接续拒绝', host);
   expect(textOf(denied)).toContain('来源');

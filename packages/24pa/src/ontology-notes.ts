@@ -1,5 +1,5 @@
 import type { EvidenceRef, ObjectRef, ObjectView } from './ontology-types.js';
-import type { Repos, NoteVersionRow, ReviewDecisionRow } from './repo.js';
+import type { ActionOperationRow, Repos, NoteVersionRow, ReviewDecisionRow } from './repo.js';
 import type { NoteActionLink } from './repo/notes.js';
 import { candidateUnknowns, type NoteCandidate } from './handwriting.js';
 import { candidateParameters, materialFingerprint } from './material-draft.js';
@@ -66,6 +66,11 @@ async function readSnapshot(repos: Repos, owner: string, ref: ObjectRef) {
 
 type Snapshot = Awaited<ReturnType<typeof readSnapshot>>;
 type Item = Snapshot['items'][number];
+
+function matchesCandidate(operation: ActionOperationRow | null, version: NoteVersionRow, item: Item): operation is ActionOperationRow {
+  const params = operation?.params;
+  return !!operation && params?.noteId === version.note_id && params.versionId === version.id && params.index === item.index;
+}
 
 function grantMatches(link: NoteActionLink, item: Item, owner: string): boolean {
   const grant = link.authorization_record;
@@ -141,7 +146,7 @@ export async function readNoteObject(repos: Repos, ownerOpenId: string, ref: Obj
   if (!complete) view.missing.push('原行动授权的主人、版本、候选或最终参数依据不完整。');
   if (item) view.relations.push({ purpose: 'selectedCandidate', target: reference('candidateAction', item.id), evidence: [grant] });
   const operation = await repos.operations.get(link.operation_id);
-  if (!item || !operation || operation.params?.noteId !== version.note_id || operation.params.versionId !== version.id || operation.params.index !== item.index) {
+  if (!item || !matchesCandidate(operation, version, item)) {
     view.missing.push('缺少与该候选一致的外部操作记录。');
   } else {
     const target: ObjectRef = { workspaceId: ref.workspaceId, kind: 'operation', id: operation.id };
@@ -200,8 +205,7 @@ export async function executeCandidate(repos: Repos, ownerOpenId: string, ref: O
   if (!result?.ok || !result.operationId) throw new Error('候选行动没有成功回执。请核对目标权限和原操作，结果未知时不要重试。');
   const operation = await repos.operations.get(result.operationId);
   const nativeId = item.candidate.start ? operation?.receipt?.eventId : operation?.receipt?.guid;
-  if (operation?.status !== 'succeeded' || !present(nativeId) || operation.params?.noteId !== version.note_id
-    || operation.params.versionId !== version.id || operation.params.index !== item.index) {
+  if (!matchesCandidate(operation, version, item) || operation.status !== 'succeeded' || !present(nativeId)) {
     throw new Error('缺少与本次行动一致的成功回执，请先核对原操作。');
   }
   return { operationId: operation.id, status: operation.status, workId: outcome.workId, runId: outcome.runId, reused: !!result.reused };

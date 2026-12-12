@@ -11,7 +11,7 @@ import { sourceObjectId } from '../../lib/repo/source-projection.js';
 import { legacyContinuationEvidence } from '../../lib/legacy-work-evidence.js';
 import { WorkRouter } from '../../lib/work-router.js';
 import { loadLegacyWorkItems, loadSuperagentSamples } from '../helpers/superagent-samples.mjs';
-import { LEDGER, admitting, dispatched, roleAcceptance } from '../helpers/superagent-dispatch.mjs';
+import { LEDGER, admitting, dispatched, roleAcceptance, managedSkill, skillAcceptance } from '../helpers/superagent-dispatch.mjs';
 
 let db, repos, dir, registry;
 const { workspaceId, ownerOpenId: owner } = LEDGER;
@@ -97,7 +97,37 @@ it('37 版历史对照升级，按原 ID 追到原生输入、操作和渠道接
     expect(run.evidence.find(e => e.fact === 'hostInput').value.nativeMessageId).toBe(original.nativeMessageId);
     const delivery = await read(relation(run, 'delivery'));
     expect(delivery.evidence.find(e => e.fact === 'channelAccepted').value.messageId).toBe(original.result.message_id);
-    if (original.operations.length) expect((await read(relation(work, 'operation'))).facts.status).toBe('succeeded');
+    if (original.operations.length) {
+      const op = relation(work, 'operation');
+      expect(op.id).toBe(original.operations[0].id);
+      registry = { list: async () => ({ entries: [] }) };
+      const stored = await repos.operations.get(op.id);
+      if (stored.params?.sourceTarget) await expect(read(op)).rejects.toThrow(/来源/);
+      else expect((await read(op)).facts.status).toBe('succeeded');
+    }
     expect(JSON.stringify([run, work, delivery])).not.toContain(sample.ledger.workspacePath);
   }
+});
+
+it('受管任务 Skill 由运行回到固定版本，定时到点按原代次核对，跳过的到点不补造运行', async () => {
+  const { ownerMessage } = await loadSuperagentSamples();
+  const router = new WorkRouter({ db, repos, verify: admitting() });
+  const skill = await managedSkill(db);
+  const ids = await dispatched(router, ownerMessage);
+  const accepted = await router.accept(skillAcceptance(ownerMessage, ids, 'B', skill));
+  const view = await read({ kind: 'work', id: accepted.workItemId });
+  const run = await read(relation(view, 'skillRun'));
+  const pinned = await read(relation(run, 'skillVersion'));
+  expect(pinned.ref.id).toBe(skill.version.id);
+  const entry = await read(relation(pinned, 'skill'));
+  expect(entry.ref.version).toBe(skill.entry.revision);
+  expect(relation(entry, 'skillVersion').id).toBe(pinned.ref.id);
+  await expect(read({ ...entry.ref, version: entry.ref.version + 1 })).rejects.toThrow(/版本/);
+  await db.query("insert into pa24.digest_plan (id, kind, title, session_id, schedule_spec, schedule_generation) values ('plan-a','daily','复盘','session','{}','g1')");
+  await db.query("insert into pa24.plan_trigger (id, plan_id, generation, occurrence, source, status, snapshot) values ('occ-a','plan-a','g1','slot','schedule','skipped','{}')");
+  const occurrence = await read({ kind: 'occurrence', id: 'occ-a', version: 'g1' });
+  expect(relation(occurrence, 'skillRun')).toBeUndefined();
+  expect((await read(relation(occurrence, 'taskPlan'))).facts.generation).toBe('g1');
+  await expect(read({ ...occurrence.ref, version: 'g2' })).rejects.toThrow(/版本/);
+  expect(JSON.stringify(run)).not.toContain(LEDGER.workspacePath);
 });

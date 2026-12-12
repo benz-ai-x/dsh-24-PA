@@ -6,6 +6,16 @@ import type { SourceTarget } from './source-registry.js';
 import type { WorkPlanning } from './work-planning.js';
 import type { PlanningObservation, PlanningReference, PlatformObservation } from './work-planning-model.js';
 
+// Treat owner words as proof only for an explicit affirmation of this item. Arbitrary prose,
+// including a negative statement or a question about completion, cannot establish delivery.
+export function confirmsDelivery(text: string, item: { id: string; title: string; outcome: string }): boolean {
+  const message = text.trim().replace(/[。！!]$/, '');
+  const outcome = item.outcome.trim();
+  return message === `确认完成「${item.id}」` || message === `确认完成「${item.title}」`
+    || message === `${item.title}已完成` || message === `已完成${item.title}`
+    || (outcome.startsWith('交付') && outcome.length > 2 && [`已${outcome}`, `交付了${outcome.slice(2)}`].includes(message));
+}
+
 type Facts = Awaited<ReturnType<WorkPlanning['context']>>;
 
 function scheduleReceipt(operation: ActionOperationRow, row: SourceMembershipRow): boolean {
@@ -74,23 +84,24 @@ export async function acceptedReference(repo: WorkPlanningRepo, facts: Facts, re
   return { ...ref, observation };
 }
 
-export function provesOutcome(accepted: PlanningReference, proof: PlanningReference): boolean {
+export function provesOutcome(accepted: PlanningReference, proof: PlanningReference, outcome: string): boolean {
   const before = accepted.observation, after = proof.observation;
   if (accepted.purpose !== 'fulfills' || proof.purpose !== 'fulfills' || accepted.kind !== proof.kind || accepted.id !== proof.id
     || !before || !after || before.kind !== accepted.kind || after.kind !== accepted.kind || !after.observedAt) return false;
   if (before.kind === 'work' && after.kind === 'work') return after.status === 'completed'
     && (after.acceptanceStatus === 'accepted' || (!after.acceptanceRequired && after.acceptanceStatus === 'none'))
-    && before.completionCriteria === after.completionCriteria;
+    && !!outcome.trim() && before.completionCriteria?.trim() === outcome.trim()
+    && after.completionCriteria?.trim() === outcome.trim();
   return before.kind === 'todo' && after.kind === 'todo' && after.status === 'completed'
     && sameSource(before, after);
 }
 
-export async function outcomeEvidence(repo: WorkPlanningRepo, facts: Facts, references: PlanningReference[]): Promise<PlanningReference[]> {
+export async function outcomeEvidence(repo: WorkPlanningRepo, facts: Facts, references: PlanningReference[], outcome: string): Promise<PlanningReference[]> {
   const outcomes = references.filter(ref => ref.purpose === 'fulfills');
   const evidence: PlanningReference[] = [];
   for (const ref of outcomes) {
     const observation = await observe(repo, facts, ref);
-    if (!observation || !provesOutcome(ref, { ...ref, observation })) throw new Error('完成结论缺少对应的当前成果证据。');
+    if (!observation || !provesOutcome(ref, { ...ref, observation }, outcome)) throw new Error('完成结论缺少对应的当前成果证据。');
     evidence.push({ ...ref, observation });
   }
   if (!evidence.length) throw new Error('完成结论缺少成果关系或本人说明，排期和背景不能证明交付。');

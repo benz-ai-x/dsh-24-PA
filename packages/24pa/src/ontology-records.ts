@@ -1,8 +1,6 @@
 import type { ObjectRef } from './ontology-types.js';
-import type { SourceRegistry } from './source-registry.js';
 import { type LedgerContext, projection, required } from './ontology-projection.js';
-import { sourceIdentityKey } from './source-registry.js';
-import { sourceScopeFingerprint } from './source-config.js';
+import { visibleSources } from './ontology-sources.js';
 import { sourceObjectId } from './repo/source-projection.js';
 import { readExecution } from './ontology-execution.js';
 
@@ -36,17 +34,6 @@ async function identityRecords(ctx: LedgerContext, p: ReturnType<typeof projecti
   }
   if (kind === 'entry') { required(view.evidence.length === 1); link('boundTo', 'owner', owner, null); }
   else if (!view.relations.some(row => row.purpose === 'entry')) view.missing.push('未记录已绑定的渠道入口。');
-}
-
-// Reuse the registry's local check of connection and credential identity. Calling check()/bind()
-// here would turn a historical read into an implicit platform request.
-export async function visibleSources(registry: SourceRegistry) {
-  const { entries } = await registry.list();
-  return entries.flatMap(row => {
-    const proof = row.evidence;
-    if (!row.enabled || !row.revision || proof?.state !== 'verified' || proof.capabilities.read !== 'allowed' || !proof.identity) return [];
-    return [{ ...row, revision: row.revision, identityKey: sourceIdentityKey(proof.identity), checkedAt: proof.checkedAt, scopeHash: sourceScopeFingerprint(row) }];
-  });
 }
 
 async function platformRecord(ctx: LedgerContext, p: ReturnType<typeof projection>) {

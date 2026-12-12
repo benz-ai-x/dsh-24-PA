@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile, readdir, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { MIGRATIONS } from './db.js';
+import { migrationsFor } from './db.js';
 import type { DshContext } from './host.js';
 import { WorkspaceBackup, safePath, safeRead, within, RESTORE_ISOLATION_FILE } from './backup.js';
 import { sha256Hex } from './handwriting.js';
@@ -327,8 +327,9 @@ export async function inspectRecovery(context: RestoreContext, backupDir: string
     snapshot = await inspection.read();
     const versions = snapshot.records.schema_migrations?.map(row => Number(row.version)) ?? [];
     const schema = Math.max(0, ...versions);
-    const supported = Math.max(...MIGRATIONS.map(row => row.version));
-    if (!schema || schema > supported || schema !== manifest.schemaVersion || MIGRATIONS.some(row => row.version <= schema && !versions.includes(row.version))) errors.push('账本实际 schema 与清单或当前插件不兼容');
+    const migrations = migrationsFor(ledger.kind);
+    const supported = Math.max(...migrations.map(row => row.version));
+    if (!schema || schema > supported || schema !== manifest.schemaVersion || migrations.some(row => row.version <= schema && !versions.includes(row.version))) errors.push('账本实际 schema 与清单或当前插件不兼容');
     errors.push(...await inspection.schemaErrors(schema));
     const owners = snapshot.records.ledger_owner ?? [];
     if (owners.length !== 1 || Number(owners[0]?.id) !== 1 || owners[0]?.workspace_id !== context.workspaceId || owners[0]?.workspace_id !== manifest.ledgerWorkspaceId || owners[0]?.owner_open_id !== context.ownerOpenId) errors.push('账本实际归属与当前工作区/主人不符');

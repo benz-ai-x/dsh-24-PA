@@ -1,4 +1,4 @@
-import { acceptedReference, outcomeEvidence } from './work-planning-evidence.js';
+import { acceptedReference, confirmsDelivery, outcomeEvidence } from './work-planning-evidence.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
 import { localDay } from './calendar-time.js';
 import type { SourceTodo } from './source-todo.js';
@@ -111,6 +111,7 @@ export class WorkPlanning {
   }
 
   private captureReferences(items: WorkPlanItem[], facts: Awaited<ReturnType<WorkPlanning['context']>>) {
+    if (this.deps.repo().storage !== 'sqlite') return items;
     return Promise.all(items.map(async row => ({ ...row,
       references: await Promise.all(row.references.map(ref => acceptedReference(this.deps.repo(), facts, ref))),
     })));
@@ -118,7 +119,7 @@ export class WorkPlanning {
 
   async savePlan(args: Record<string, unknown>, item: WorkItemRow) {
     const replay = await this.replay<DailyWorkPlan>('daily_plan_save', args, item); if (replay) return replay;
-    const facts = await this.context(args), items = planningItems(args.items), expected = planningRevision(args.expectedRevision);
+    const facts = await this.context(args), items = planningItems(args.items, this.deps.repo().storage), expected = planningRevision(args.expectedRevision);
     if (planningRevision(args.focusRevision) !== (facts.focus?.revision ?? 0)) throw new Error('近期重点版本已改变，请重新读取并生成建议。');
     if ((facts.plan?.revision ?? 0) !== expected) {
       const completed = await this.replay<DailyWorkPlan>('daily_plan_save', args, item); if (completed) return completed;
@@ -178,10 +179,21 @@ export class WorkPlanning {
       const quote = typeof row.instruction === 'string' && row.instruction.trim() ? await this.confirmation({ instruction: row.instruction }, item) : null;
       if (['progress', 'blocked', 'changed'].includes(String(row.status)) && !quote) throw new Error('进展和受阻原因缺少本人说明，请标记未知并提出关键问题。');
       const result = { itemId: planned.id, status: row.status as ReviewResult['status'], detail: planningText(row.detail, '复盘说明') };
+      if (this.deps.repo().storage !== 'sqlite') {
+        // Preserve the original review contract for untyped PostgreSQL references.
+        const completed = planned.references.length > 0 && planned.references.every(ref => ref.kind === 'todo'
+          ? facts.todos?.tasks.some(task => task.objectId === ref.id && task.status === 'completed' && !task.stale)
+          : facts.work.some(work => work.id === ref.id && work.status === 'completed' && !['pending', 'returned'].includes(work.acceptanceStatus ?? 'none')));
+        if (row.status === 'completed' && !completed && !quote) throw new Error('完成结论缺少当前业务状态或本人说明，不能推断为完成。');
+        return { ...result, evidence: quote ? 'owner' as const : row.status === 'completed' ? 'platform' as const : 'unknown' as const,
+          ...(quote ? { confirmationSource: quote.source } : {}) };
+      }
+      if (quote && row.status === 'completed' && !confirmsDelivery(quote.quote, planned))
+        throw new Error(`缺少对这一项的明确确认。请主人单独回复“确认完成「${planned.id}」”，或暂记为未知。`);
       if (quote) return { ...result, evidence: 'owner' as const, confirmationSource: quote.source,
         confirmationMessageId: quote.source.messages.find(message => message.text === quote.quote)!.id };
       if (row.status === 'completed') return { ...result, evidence: 'platform' as const,
-        outcomeEvidence: await outcomeEvidence(this.deps.repo(), facts, planned.references) };
+        outcomeEvidence: await outcomeEvidence(this.deps.repo(), facts, planned.references, planned.outcome) };
       return { ...result, evidence: 'unknown' as const };
     }));
     if (results.length !== accepted.items.length || new Set(results.map(row => row.itemId)).size !== results.length) throw new Error('复盘须覆盖每一项已采纳重点且不能重复。');

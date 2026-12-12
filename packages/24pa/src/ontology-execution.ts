@@ -1,3 +1,4 @@
+import { assertSourceRead } from './ontology-sources.js';
 import { type LedgerContext, type projection, required } from './ontology-projection.js';
 
 type View = ReturnType<typeof projection>;
@@ -83,7 +84,11 @@ async function readRun({ db, repos }: LedgerContext, { ref, view, link, record }
     const run = required(await repos.skillRuns.get(ref.id));
     record({ status: run.status, sessionId: run.session_id, trial: run.trial, mode: run.mode }, run.updated_at);
     link('executes', 'work', run.work_item_id, run.created_at);
-    link('pinned', 'skillVersion', run.version_id, run.created_at);
+    if (run.snapshot.provider) {
+      // File providers have no managed version row. The package used by this run is the original evidence.
+      view.evidence.push({ source: ref, fact: 'skillVersion', observedAt: run.created_at.toISOString(),
+        value: { skillId: run.skill_id, versionId: run.version_id, packageHash: run.snapshot.package.hash } });
+    } else link('pinned', 'skillVersion', run.version_id, run.created_at);
     for (const input of await repos.skillRuns.inputs(run.id)) {
       view.evidence.push({ source: ref, fact: 'hostInput', observedAt: null,
         value: { nativeMessageId: input.message_id, accepted: input.accepted } });
@@ -95,12 +100,18 @@ async function readRun({ db, repos }: LedgerContext, { ref, view, link, record }
   if (!view.evidence.some(e => e.fact === 'hostInput' && e.value?.nativeMessageId)) view.missing.push('缺少原生输入回执。');
 }
 
-async function readReceipt({ repos }: LedgerContext, { ref, view, record, link }: View) {
+async function readReceipt({ repos, registry }: LedgerContext, { ref, view, record, link }: View) {
   if (ref.kind === 'operation') {
     const op = required(await repos.operations.get(ref.id));
     record({ action: op.action, status: op.status, attempt: op.attempt }, op.updated_at);
     if (await repos.workItems.get(op.work_item_id)) link('requestedBy', 'work', op.work_item_id, op.created_at);
-    const receipt = op.receipt;
+    const receipt = op.receipt, target = op.params?.sourceTarget;
+    if (target) await assertSourceRead(registry, target);
+    if ((!target && (op.params?.sourceContract || receipt?.sourceId || receipt?.sourceTarget))
+      || (receipt?.sourceId && receipt.sourceId !== target?.sourceId)) {
+      view.missing.push('缺少原操作目标的来源依据，无法核对平台回执。');
+      return;
+    }
     if (receipt?.platformAccepted === true || receipt?._externalAcceptedAt) {
       view.evidence.push({ source: ref, fact: 'platformAccepted', observedAt: receipt._externalAcceptedAt ?? receipt.acceptedAt ?? null,
         value: { eventId: receipt.eventId, guid: receipt.guid, sourceId: receipt.sourceId } });
@@ -132,6 +143,10 @@ export async function readExecution(ctx: LedgerContext, p: View) {
       const row = required(await repos.taskPlans.get(ref.id));
       record({ title: row.title, status: row.status, enabled: row.owner_enabled, scheduleId: row.schedule_id,
         generation: row.schedule_generation }, row.updated_at, row.revision);
+      const skill = row.task_authorization?.skill;
+      if (skill?.id.startsWith('managed:')) link('pinned', 'skillVersion', skill.versionId, row.updated_at);
+      else if (skill) p.view.evidence.push({ source: ref, fact: 'skillVersion', observedAt: row.task_authorization!.checkedAt,
+        value: { skillId: skill.id, versionId: skill.versionId, packageHash: skill.packageHash } });
       return;
     }
     case 'occurrence': {

@@ -1155,3 +1155,8 @@ export const MIGRATIONS: readonly { version: number; sqliteOnly?: boolean; state
     ],
   },
 ];
+
+/** Only migrations available to this backend can be applied or expected on restore. */
+export function migrationsFor(kind: PaDb['kind']): typeof MIGRATIONS {
+  return kind === 'sqlite' ? MIGRATIONS : MIGRATIONS.filter(row => !row.sqliteOnly);
+}
