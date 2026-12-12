@@ -430,30 +430,46 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
   const identicalAction = { summary: '准备报告', sourceQuote: '李工完成报告' };
   const repeatIdenticalActions = () => submit({ candidates: [identicalAction, identicalAction] });
 
-  if (sqlite) it.each(['正常', '缺少链接', '缺少派生证明', '文档不符', '交办不符'])('早期无草稿的手写版本遇到%s，原识别重放不再发布', async scenario => {
+  if (sqlite) it.each([
+    { label: '正常' },
+    { label: '缺少链接', noUrl: true },
+    { label: '缺少派生证明', noProof: true, compare: true },
+    { label: '文档不符', wrongDocument: true, reject: true },
+    { label: '交办不符', wrongWork: true, reject: true },
+  ])('早期无草稿的手写版本遇到$label，原识别重放不再发布', async scenario => {
     const first = await repeatIdenticalActions();
     const original = await f.rt.repos.notes.getVersion(first.versionId);
     const { materialRevision, materialSource, originals, title, pageOrder, derivation, derivedStatus, ...legacy } = original.content;
     const content = { ...legacy, candidates: [identicalAction, identicalAction] };
-    if (scenario !== '缺少派生证明')
+    if (!scenario.noProof)
       Object.assign(content, freezeNoteDerivation(content, original.doc_snapshot, original.doc_snapshot, original.fingerprint));
     await f.rt.repos.notes.updateVersion(first.versionId, { content });
     const operationId = await simulateLegacyPublicationParams('succeeded');
     await f.rt.db.query('delete from pa24.note_material where note_id=$1', ['N-1']);
-    if (scenario === '文档不符') await f.rt.repos.operations.update(operationId, { status: 'succeeded', receipt: { docId: 'other' } });
-    if (scenario === '交办不符') await f.rt.db.query("update pa24.action_operation set work_item_id='other' where id=$1", [operationId]);
-    if (scenario === '缺少链接') await f.rt.db.query('update pa24.note_version set doc_url=null where id=$1', [first.versionId]);
-    if (scenario !== '缺少派生证明') await approve(first.versionId);
+    if (scenario.wrongDocument) await f.rt.repos.operations.update(operationId, { status: 'succeeded', receipt: { docId: 'other' } });
+    if (scenario.wrongWork) await f.rt.db.query("update pa24.action_operation set work_item_id='other' where id=$1", [operationId]);
+    if (scenario.noUrl) await f.rt.db.query('update pa24.note_version set doc_url=null where id=$1', [first.versionId]);
+    if (!scenario.noProof) await approve(first.versionId);
     for (let attempt = 0; attempt < 2; attempt++) {
       const replay = repeatIdenticalActions();
-      if (scenario === '缺少派生证明') expect(await replay).toMatchObject({ protectedDraft: true, published: false });
-      else if (scenario.endsWith('不符')) await expect(replay).rejects.toThrow('文档回执');
+      if (scenario.compare) expect(await replay).toMatchObject({ protectedDraft: true, published: false });
+      else if (scenario.reject) await expect(replay).rejects.toThrow('文档回执');
       else expect(await replay).toMatchObject({ versionId: first.versionId, reused: true, docUrl: original.doc_url });
     }
     const view = await detail();
     expect(view.material.revision).toBe(1);
     expect(view.versions).toHaveLength(1);
-    expect(view.material.draft.candidates.map(row => row.id)).toEqual(scenario === '缺少派生证明' ? [] : ['legacy-1-0', 'legacy-1-1']);
+    expect(view.material.draft.candidates.map(row => row.id)).toEqual(scenario.compare ? [] : ['legacy-1-0', 'legacy-1-1']);
+    expect((await calls()).filter(row => row.args.includes('+create'))).toHaveLength(1);
+  });
+
+  if (sqlite) it('当前发布重放遇到另一文档回执时拒绝回填链接', async () => {
+    const first = await submit();
+    await f.rt.db.query('update pa24.note_version set doc_url=null where id=$1', [first.versionId]);
+    const [operation] = (await f.rt.repos.operations.forWork(child.id)).filter(row => row.action === 'note.publish');
+    expect(await submit()).toMatchObject({ reused: true, docUrl: first.docUrl });
+    await f.rt.repos.operations.update(operation.id, { status: 'succeeded', receipt: { ...operation.receipt, docId: 'different', docUrl: 'https://example.invalid/other' } });
+    await expect(submit()).rejects.toThrow('文档回执');
     expect((await calls()).filter(row => row.args.includes('+create'))).toHaveLength(1);
   });
 

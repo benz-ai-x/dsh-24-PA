@@ -573,21 +573,23 @@ export class HandwritingPipeline {
     // The fallback transcript alone cannot establish that a proposed
     // derivation differs from the old publication. Never publish it on replay.
     const missingDerivation = sqlite && latest && noteDerivedContent(latest).derivedStatus !== 'ready';
-    if (localEdits || missingDerivation || latest?.content?.republishedFromDoc || (verification && verification.result !== 'matches')) {
+    const savedBody = missingDerivation && !draftChanged && latest.content?.materialRevision === material.revision;
+    if (localEdits || (missingDerivation && !savedBody) || latest?.content?.republishedFromDoc || (verification && verification.result !== 'matches')) {
       return { noteId: note.id, revision: material.revision, recognized: true, protectedDraft: true, published: false,
         ...(verification ? { verification, docUrl: latest?.doc_url } : {}), diff: materialDiff(material.draft, draft),
         message: '新的识别结果已保存供对照；原草稿和已发布版本未被替换。请核对飞书原文与修订后单独发布。' + (verification?.message ?? '') };
     }
-    if (sqlite && latest && latest.content?.materialRevision == null && !draftChanged) {
+    if (sqlite && latest && !draftChanged && (latest.content?.materialRevision == null || savedBody)) {
       // Before drafts existed the operation key used the raw recognition.
       // Match the verified frozen version and document instead of generating
       // a new operation from the newly assigned compatibility IDs.
       const original = (await this.deps.repos().operations.forWork(item.id)).filter(row =>
         row.action === 'note.publish' && row.params.noteId === note.id && row.params.version === latest.version);
       const operation = original[0];
-      if (original.length !== 1 || !operation || !latest.doc_id || operation.receipt?.docId !== latest.doc_id)
-        throw new Error('早期手写版本缺少一致的文档回执，请先核对原发布。');
+      if (original.length !== 1 || !operation || (operation.params.materialRevision != null && operation.params.materialRevision !== material.revision))
+        throw new Error('缺少与原交办及修订一致的文档回执，请先核对原发布。');
       if (operation.status === 'succeeded') return this.publishedReceipt(latest, operation);
+      this.checkDocumentReceipt(latest, operation);
       return this.finishPublication(item, operation, latest);
     }
     if (draftChanged) await notes.saveMaterial(note.id, material.revision, draft, 'recognition');
@@ -637,7 +639,14 @@ export class HandwritingPipeline {
     return crops;
   }
 
-  private publishedReceipt(version: Pick<NoteVersionRow, 'note_id' | 'version' | 'id' | 'doc_url'>, operation: ActionOperationRow) {
+  private checkDocumentReceipt(version: Pick<NoteVersionRow, 'id' | 'doc_id'>, operation: ActionOperationRow) {
+    const receipt = operation.receipt;
+    if (!version.doc_id || receipt?.docId !== version.doc_id || (receipt.versionId != null && receipt.versionId !== version.id))
+      throw new Error('发布版本与文档回执不符，请先核对。');
+  }
+
+  private publishedReceipt(version: Pick<NoteVersionRow, 'note_id' | 'version' | 'id' | 'doc_id' | 'doc_url'>, operation: ActionOperationRow) {
+    if (this.deps.dbRef().kind === 'sqlite') this.checkDocumentReceipt(version, operation);
     return { noteId: version.note_id, version: version.version, versionId: version.id, reused: true,
       docUrl: version.doc_url ?? operation.receipt?.docUrl ?? null, message: '该版本此前已发布，未重复创建文档。' };
   }
@@ -689,7 +698,7 @@ export class HandwritingPipeline {
     const existing = await notes.getVersion(versionId);
     if (operation.status === 'succeeded') {
       if (!existing && this.deps.dbRef().kind === 'sqlite') throw new Error('原发布缺少冻结版本，请核对文档回执。');
-      return this.publishedReceipt(existing ?? { note_id: note.id, version, id: versionId, doc_url: null }, operation);
+      return this.publishedReceipt(existing ?? { note_id: note.id, version, id: versionId, doc_id: null, doc_url: null }, operation);
     }
     try {
       // A stored version is the read-back receipt. Finish only its local
