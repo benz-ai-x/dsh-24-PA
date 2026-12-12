@@ -3,7 +3,7 @@
 import type { PaDb, PaQueryer } from '../db.js';
 import type { ActionOperationRow } from './work.js';
 import { hash } from '../util.js';
-import type { MaterialDraft, MaterialSource } from '../material-draft.js';
+import { qwenMaterialType, type MaterialDraft, type MaterialSource, type QwenAccess, type QwenReadObservation } from '../material-draft.js';
 
 export interface NoteMaterialRow {
   note_id: string; revision: number; draft: MaterialDraft; recognition: MaterialDraft | null;
@@ -103,17 +103,23 @@ export class NoteRepo {
     return (await this.db.query<NoteMaterialRow>('select * from pa24.note_material where note_id = $1', [noteId])).rows[0] ?? null;
   }
 
+  async meetingMaterials(objectId: string): Promise<NoteMaterialRow[]> {
+    return (await this.db.query<NoteMaterialRow>(`select * from pa24.note_material
+      where source->'meeting'->>'objectId' = $1 order by note_id`, [objectId])).rows;
+  }
+
   async initializeMaterial(noteId: string, draft: MaterialDraft, source: MaterialSource, recognition: MaterialDraft | null = null): Promise<NoteMaterialRow> {
     await this.db.query(`insert into pa24.note_material (note_id, revision, draft, recognition, source, edited_by)
       values ($1, 1, $2, $3, $4, 'recognition') on conflict (note_id) do nothing`, [noteId, JSON.stringify(draft), recognition ? JSON.stringify(recognition) : null, JSON.stringify(source)]);
     return (await this.material(noteId))!;
   }
 
-  async saveMaterial(noteId: string, expectedRevision: number, draft: MaterialDraft, editor: string): Promise<NoteMaterialRow> {
+  async saveMaterial(noteId: string, expectedRevision: number, draft: MaterialDraft, editor: string, source?: MaterialSource): Promise<NoteMaterialRow> {
     return this.db.withTransaction(async client => {
       await client.query('select id from pa24.note where id = $1 for update', [noteId]);
-      const row = (await client.query<NoteMaterialRow>(`update pa24.note_material set draft = $3, revision = revision + 1, edited_by = $4, updated_at = now()
-        where note_id = $1 and revision = $2 returning *`, [noteId, expectedRevision, JSON.stringify(draft), editor])).rows[0];
+      const row = (await client.query<NoteMaterialRow>(`update pa24.note_material set draft = $3, revision = revision + 1, edited_by = $4,
+        source = coalesce($5, source), updated_at = now()
+        where note_id = $1 and revision = $2 returning *`, [noteId, expectedRevision, JSON.stringify(draft), editor, source ? JSON.stringify(source) : null])).rows[0];
       if (!row) throw new Error('草稿已由其他操作更新；请重新读取并保留你的修改后再保存。');
       await client.query("update pa24.note set title = $2, status = case when status = 'collecting' or status = 'collected' then status else 'needs_rereview' end, updated_at = now() where id = $1", [noteId, draft.title]);
       return row;
@@ -134,23 +140,90 @@ export class NoteRepo {
       values ($1,$2,$3,$4,$5,$6) on conflict (note_id, candidate_id) do nothing`, [row.note_id, row.candidate_id, row.operation_id, row.version_id, JSON.stringify(row.parameters), JSON.stringify(row.authorization_record)]);
     return (await this.actionLinks(row.note_id)).find(link => link.candidate_id === row.candidate_id)!;
   }
-  async recordReadEvidence(input: { sessionId: string; callId: string; toolName: string; configuration: string; state: string }): Promise<void> {
-    await this.db.query(`insert into pa24.material_read_evidence (session_id, call_id, tool_name, configuration, state)
-      values ($1,$2,$3,$4,$5) on conflict (session_id, call_id) do nothing`, [input.sessionId, input.callId, input.toolName, input.configuration, input.state]);
-  }
-  async latestReadEvidence(configuration: string): Promise<Record<string, any> | null> {
-    return (await this.db.query('select * from pa24.material_read_evidence where configuration = $1 order by read_at desc limit 1', [configuration])).rows[0] ?? null;
+  async recordReadEvidence(input: QwenReadObservation): Promise<void> {
+    const values = [input.sessionId, input.callId, input.toolName, input.configuration, input.state, input.readAt];
+    if (this.db.kind !== 'sqlite') {
+      await this.db.query(`insert into pa24.material_read_evidence (session_id, call_id, tool_name, configuration, state, read_at)
+        values ($1,$2,$3,$4,$5,$6) on conflict (session_id, call_id) do nothing`, values);
+      return;
+    }
+    // A duplicate callId with contradictory evidence must not leave a positive receipt.
+    await this.db.query(`insert into pa24.material_read_evidence (session_id, call_id, tool_name, configuration, state, read_at,
+        recording_id, account_fingerprint, body_digest)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      on conflict (session_id, call_id) do update set state = 'unverified'
+        where excluded.state <> state or excluded.read_at <> read_at or excluded.configuration <> configuration
+          or excluded.tool_name <> tool_name or excluded.recording_id is not recording_id
+          or excluded.account_fingerprint is not account_fingerprint or excluded.body_digest is not body_digest`,
+      [...values, input.recordingId ?? null, input.accountFingerprint ?? null, input.bodyDigest ?? null]);
   }
 
-  async materialCounts(): Promise<Record<string, number>> {
-    const all = (await this.db.query<{ status: string; count: number }>('select status, count(*) as count from pa24.note group by status')).rows;
+  async latestReadEvidence(access: QwenAccess) {
+    if (!access.tools.length) return null;
+    const sqlite = this.db.kind === 'sqlite';
+    const row = (await this.db.query<{ tool_name: string; read_at: Date; state: string; recording_id: string | null }>(
+      `select tool_name, read_at, state, ${sqlite ? 'recording_id' : 'null as recording_id'} from pa24.material_read_evidence
+       where configuration = $1 order by read_at desc${sqlite ? ', rowid desc' : ''} limit 1`, [access.configuration])).rows[0];
+    if (!row || !access.tools.some(tool => tool.name === row.tool_name)) return null;
+    return row;
+  }
+
+  /** The source must have its own observed receipt. Newer observations may
+   * invalidate its account or its specific content, never fill missing proof. */
+  async qwenSourceAllowed(source: MaterialSource, access: QwenAccess): Promise<boolean> {
+    if (source.kind !== 'qwennote' || source.sourceFingerprint !== access.configuration
+      || !source.toolName || source.type !== qwenMaterialType(source.toolName) || !access.tools.some(tool => tool.name === source.toolName)
+      || !source.recordingId || source.reference !== source.recordingId || !source.accountFingerprint
+      || !source.bodyDigest || !source.sessionId || !source.callId || !source.readAt
+      || !source.originalText || hash(source.originalText) !== source.digest) return false;
+    const values = [source.sourceFingerprint, source.toolName, source.sessionId, source.callId, source.readAt];
+    if (this.db.kind !== 'sqlite') {
+      return (await this.db.query(`select 1 from pa24.material_read_evidence where configuration = $1 and tool_name = $2
+        and session_id = $3 and call_id = $4 and read_at = $5 and state = 'succeeded'`, values)).rowCount === 1;
+    }
+    return (await this.db.query(`select 1 from pa24.material_read_evidence
+      where configuration = $1 and tool_name = $2 and session_id = $3 and call_id = $4 and read_at = $5
+        and state = 'succeeded' and recording_id = $6 and account_fingerprint = $7 and body_digest = $8
+        and $7 = (select account_fingerprint from pa24.material_read_evidence
+          where configuration = $1 and account_fingerprint is not null order by read_at desc, rowid desc limit 1)
+        and $8 = (select case when state = 'succeeded' and account_fingerprint = $7 then body_digest end
+          from pa24.material_read_evidence where configuration = $1 and tool_name = $2 and recording_id = $6
+          order by read_at desc, rowid desc limit 1)`,
+      [...values, source.recordingId, source.accountFingerprint, source.bodyDigest])).rowCount === 1;
+  }
+
+  async materialCounts(hidden: string[] = []): Promise<Record<string, number>> {
+    const filter = hidden.length ? 'n.id <> all($1)' : '1=1';
+    const values = hidden.length ? [hidden] : [];
+    const all = (await this.db.query<{ status: string; count: number }>(`select status, count(*) as count from pa24.note n where ${filter} group by status`, values)).rows;
     const verification = Number((await this.db.query<{ count: number }>(`select count(*) as count from pa24.note n join pa24.note_version v on v.note_id = n.id
-      where v.version = (select max(v2.version) from pa24.note_version v2 where v2.note_id = n.id) and v.verify_result = 'unknown'`)).rows[0]!.count);
+      where ${filter} and v.version = (select max(v2.version) from pa24.note_version v2 where v2.note_id = n.id) and v.verify_result = 'unknown'`, values)).rows[0]!.count);
     return { ...Object.fromEntries(all.map(row => [row.status, Number(row.count)])), verificationUnknown: verification };
   }
 
-  async materialList(input: { query?: string; status?: string; offset: number; limit: number }) {
+  async hiddenMaterials(canRead?: (source: MaterialSource) => Promise<boolean>) {
+    // Authorize before counting, searching or paging so a title search cannot
+    // disclose a revoked source, even indirectly via matched or total.
+    const hidden: string[] = [];
+    if (canRead) {
+      const external = await this.db.query<Pick<NoteMaterialRow, 'note_id' | 'source'>>(
+        "select note_id, source from pa24.note_material where source->>'kind' <> 'handwriting'");
+      for (const row of external.rows) if (!await canRead(row.source)) hidden.push(row.note_id);
+      // An interrupted import can leave a title without a source. Absence of
+      // metadata cannot downgrade a local recording into an ordinary note.
+      const missing = await this.db.query<{ id: string }>(`select n.id from pa24.note n
+        left join pa24.note_material m on m.note_id = n.id where n.origin in ('qwennote', 'meeting-minutes')
+          and coalesce(m.source->>'kind', '') <> n.origin`);
+      for (const row of missing.rows) hidden.push(row.id);
+    }
+    return hidden;
+  }
+
+  async materialList(input: { query?: string; status?: string; offset: number; limit: number },
+    canRead?: (source: MaterialSource) => Promise<boolean>) {
     const values: unknown[] = [], clauses: string[] = [];
+    const hidden = await this.hiddenMaterials(canRead);
+    if (hidden.length) { values.push(hidden); clauses.push('n.id <> all($1)'); }
     if (input.query) { values.push(`%${input.query.replace(/[\\%_]/g, '\\$&')}%`); clauses.push(`(n.title like $${values.length} escape '\\' or n.id like $${values.length} escape '\\')`); }
     if (input.status) {
       if (input.status === 'pending') clauses.push("n.status in ('awaiting_review', 'needs_rereview', 'returned')");
@@ -158,7 +231,7 @@ export class NoteRepo {
     }
     const where = clauses.length ? ` where ${clauses.join(' and ')}` : '';
     const count = Number((await this.db.query<{ count: number }>(`select count(*) as count from pa24.note n${where}`, values)).rows[0]!.count);
-    const counts = await this.materialCounts();
+    const counts = await this.materialCounts(hidden);
     const rows = (await this.db.query<NoteRow>(`select n.* from pa24.note n${where} order by n.updated_at desc, n.id limit $${values.length + 1} offset $${values.length + 2}`, [...values, input.limit, input.offset])).rows;
     const items = await Promise.all(rows.map(async note => ({ ...note, latest: await this.latestVersion(note.id), material: await this.material(note.id), pages: (await this.pagesOf(note.id)).filter(p => p.status === 'saved').length })));
     return { items, matched: count, total: Object.entries(counts).reduce((sum, [key, value]) => sum + (key === 'verificationUnknown' ? 0 : value), 0), offset: input.offset, limit: input.limit,

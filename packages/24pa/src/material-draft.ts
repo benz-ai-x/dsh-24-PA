@@ -3,10 +3,22 @@ import { sha256Hex, type RecognizedNote, type NoteCandidate } from './handwritin
 import type { DshSession } from './host.js';
 
 export interface MaterialSource {
-  kind: 'handwriting' | 'qwennote';
+  kind: 'handwriting' | 'qwennote' | 'meeting-minutes';
   type: 'images' | 'transcript' | 'minutes' | 'quick-note';
   title: string;
   reference?: string;
+  recordingId?: string;
+  accountFingerprint?: string;
+  sourceFingerprint?: string;
+  bodyDigest?: string;
+  meeting?: import('./meeting-material.js').MeetingReference;
+  minutesId?: string;
+  minutesFingerprint?: string;
+  memoId?: string;
+  memoDocId?: string;
+  memoRevision?: string;
+  candidateIds?: string[];
+  ownerOpenId?: string;
   sessionId?: string;
   callId?: string;
   toolName?: string;
@@ -103,13 +115,108 @@ export function materialDiff(before: MaterialDraft | null, after: MaterialDraft)
   };
 }
 
-/** Evidence is taken from the actual local Session, never model-supplied text. */
-export function qwenReadEvidence(session: DshSession, callId: string) {
+type QwenType = 'transcript' | 'minutes';
+const bodyTools = new Map<string, QwenType>([
+  ['mcp__qwennote__get_minutes_transcription', 'transcript'],
+  ['mcp__qwennote__get_minutes_ai_summary', 'minutes'],
+]);
+export const qwenMaterialType = (toolName: string) => bodyTools.get(toolName);
+type MountedTool = { name: string; parameters: Record<string, unknown> };
+export interface QwenAccess {
+  tools: MountedTool[];
+  configuration: string;
+}
+
+/** Host registration, the local role's resolved scope and today's configuration
+ * must all agree. A schema change cannot reinterpret an older call. */
+export function qwenAccess(tools: readonly MountedTool[], active: readonly string[] | undefined,
+  allowed: readonly string[], configuration: string): QwenAccess {
+  const mounted = tools.filter(({ name }) => name.startsWith('mcp__qwennote__') && active?.includes(name)
+    && (allowed.includes(name) || allowed.includes('mcp__qwennote__*')));
+  const schemas = mounted.map(({ name, parameters }) => ({ name, parameters })).sort((a, b) => a.name.localeCompare(b.name));
+  return { tools: mounted, configuration: materialFingerprint({ configuration, schemas }) };
+}
+
+export interface QwenReadObservation {
+  sessionId: string;
+  callId: string;
+  toolName: string;
+  configuration: string;
+  readAt: string;
+  state: 'succeeded' | 'failed' | 'unverified';
+  recordingId?: string;
+  accountFingerprint?: string;
+  bodyDigest?: string;
+}
+
+function objectValue(value: unknown): Record<string, any> | null {
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { return null; }
+  }
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : null;
+}
+
+const nativeId = (id: unknown): id is string => typeof id === 'string' && /^[A-Za-z0-9_.:@-]{1,256}$/.test(id);
+
+/** Only the two single-record body readers have a known purpose. For the
+ * projected MCP text accept a single self-identifying JSON record. Unknown
+ * envelopes, metadata, bare strings and host placeholders stay unverified. */
+function inspectQwenRead(session: DshSession, callId: unknown, access: QwenAccess) {
+  if (typeof callId !== 'string' || !callId.trim()) return null;
   const events = session.ownEvents();
-  const calls = events.filter(e => e.type === 'tool/call' && e.data.callId === callId && String(e.data.name).startsWith('mcp__qwennote__'));
+  const calls = events.filter(e => e.type === 'tool/call' && e.data.callId === callId);
   const results = events.filter(e => e.type === 'tool/result' && e.data.message?.toolCallId === callId);
-  if (calls.length !== 1 || results.length !== 1 || results[0]!.data.message?.isError || results[0]!.data.error) throw new Error('需要本地会话中唯一且成功的 QwenNote 读取回执 callId；失败或未完成的读取不能导入。');
-  const content = (results[0]!.data.message.content ?? []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n');
-  if (!content.trim() || content.length > 200000) throw new Error('听记回执没有可导入的文字，或超过单份资料 20 万字上限。');
-  return { callId, sessionId: session.id, toolName: String(calls[0]!.data.name), arguments: typeof calls[0]!.data.arguments === 'string' ? calls[0]!.data.arguments : JSON.stringify(calls[0]!.data.arguments ?? {}), content, digest: sha256Hex(content) };
+  const call = calls[0], result = results.at(-1);
+  if (!call || !result || typeof result.time !== 'number' || !Number.isFinite(new Date(result.time).getTime())) return null;
+  const toolName = call.data.name, type = qwenMaterialType(toolName);
+  const tools = access.tools.filter(tool => tool.name === toolName);
+  if (!type || tools.length !== 1) return null;
+  const observation: QwenReadObservation = { sessionId: session.id, callId, toolName, configuration: access.configuration,
+    readAt: new Date(result.time).toISOString(), state: 'unverified' };
+  const seq = (call as { seq?: number }).seq, sources = (result as { sourceEventSeqs?: number[] }).sourceEventSeqs;
+  if (calls.length !== 1 || results.length !== 1 || events.indexOf(call) >= events.indexOf(result)
+    || call.data.turn !== result.data.turn || call.data.step !== result.data.step
+    || !Number.isInteger(call.data.turn) || !Number.isInteger(call.data.step)
+    || !Number.isInteger(seq) || sources?.length !== 1 || sources[0] !== seq
+    || result.data.message.role !== 'tool' || result.data.message.source?.kind !== 'tool'
+    || result.data.message.source.callId !== callId) return { observation };
+
+  const parameters = tools[0]!.parameters, args = objectValue(call.data.arguments);
+  const keys = ['minutesId', 'minutes_id'].filter(key => parameters?.type === 'object'
+    && objectValue(parameters.properties)?.[key]?.type === 'string' && Array.isArray(parameters.required) && parameters.required.includes(key));
+  const key = keys[0];
+  if (key && keys.length === 1 && args && Object.keys(args).length === 1 && nativeId(args[key])) observation.recordingId = args[key];
+  if (result.data.message.isError || result.data.error) {
+    observation.state = 'failed';
+    return { observation };
+  }
+  const blocks = result.data.message.content;
+  if (!key || !observation.recordingId || result.data.message.isError !== false || !Array.isArray(blocks) || blocks.length !== 1 || blocks[0]?.type !== 'text'
+    || typeof blocks[0].text !== 'string' || blocks[0].text.length > 200000) return { observation };
+  const payload = objectValue(blocks[0].text);
+  const accountKey = key === 'minutesId' ? 'accountId' : 'account_id';
+  const field = type === 'transcript' ? 'transcription' : 'summary';
+  if (!payload || payload[key] !== observation.recordingId || !nativeId(payload[accountKey])
+    || Object.keys(payload).some(k => ![key, accountKey, field, 'title'].includes(k))) return { observation };
+  const content: unknown = payload[field];
+  if (typeof content !== 'string' || !content.trim()
+    || /^(?:null|\[\s*\]|\{\s*\}|\(.*returned no model-visible content\)|\[unsupported MCP content.*\])$/i.test(content.trim())) {
+    return { observation };
+  }
+  observation.state = 'succeeded';
+  observation.accountFingerprint = materialFingerprint(['qwennote', payload[accountKey]]);
+  observation.bodyDigest = sha256Hex(content);
+  return { observation, content, type, turn: call.data.turn };
+}
+
+export function qwenReadObservation(session: DshSession, callId: unknown, access: QwenAccess): QwenReadObservation | null {
+  return inspectQwenRead(session, callId, access)?.observation ?? null;
+}
+
+export function qwenReadEvidence(session: DshSession, callId: unknown, access: QwenAccess) {
+  const read = inspectQwenRead(session, callId, access);
+  if (!read || read.observation.state !== 'succeeded' || !read.content || !read.type) {
+    throw new Error('需要本次本地会话中唯一且成功的 QwenNote 转写或纪要读取回执，须能核实来源账号、原始编号和正文。');
+  }
+  return { ...read.observation, content: read.content, type: read.type, turn: read.turn as number };
 }

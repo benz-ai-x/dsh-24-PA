@@ -7,11 +7,13 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startPgCluster } from '../helpers/pg.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
+import { SqliteDb } from '../../lib/sqlite.js';
 import { bootHost } from '../helpers/host.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-let cluster, llm, host, root, workspace, stubStatePath, scriptPath, bootEnv, hostRoot, localSessionId;
+const sqlite = process.env.PA24_E2E_STORAGE === 'sqlite';
+let db, workspaceBinding, cluster, llm, host, root, workspace, stubStatePath, scriptPath, bootEnv, hostRoot, localSessionId;
 
 const writeScript = async script => writeFile(scriptPath, JSON.stringify(script, null, 2));
 const inject = (event) => host.api('action', { type: 'test.inject', event });
@@ -37,7 +39,43 @@ const waitOutbox = async (prefix, label, timeoutMs = 60_000) => {
   }
   throw new Error(`等待发送（${label}）超时`);
 };
-const rows = async (sql) => JSON.parse(await cluster.query(`select coalesce(json_agg(t), '[]'::json) as v from (${sql}) t`));
+const rows = async sql => sqlite ? (await db.query(sql.replace('jsonb_array_length(', 'json_array_length('))).rows
+  : JSON.parse(await cluster.query(`select coalesce(json_agg(t), '[]'::json) as v from (${sql}) t`));
+const rpc = (type, input) => host.api('action', { type, workspaceBinding, ...input });
+const detail = noteId => host.api('materials', { workspaceBinding, noteId, kind: 'detail' });
+const execute = ({ ref, facts }) => rpc('ontology.act', { action: 'executeCandidate', ref, params: {
+  requestId: crypto.randomUUID(), authorization: { confirmed: true, noteId: ref.noteId, versionId: ref.versionId,
+    candidateId: ref.id, parametersFingerprint: facts.parametersFingerprint, instruction: '确认仅按所示参数和位置办理这一项' },
+} });
+
+async function reviewMinutes(built, minutesId) {
+  const noteId = built.match(/"noteId":"(N-M[a-f0-9]{20})"/)?.[1];
+  expect(noteId).toBeTruthy();
+  const original = await detail(noteId);
+  expect(original.material.source).toMatchObject({ kind: 'meeting-minutes', minutesId });
+  expect(original.meeting.minutesId).toBe(minutesId);
+  expect(original.meeting.event).toBeUndefined();
+  expect(original.versions).toEqual([]);
+  const { versionId } = await rpc('material.change', { noteId, action: 'publish_draft', expectedRevision: original.material.revision,
+    instruction: '这份纪要请发给我审核', requestId: crypto.randomUUID() });
+  const [{ token }] = (await db.query("select token from pa24.review_token where version_id=$1 and action='approve'", [versionId])).rows;
+  await waitOutbox(`notereview:${noteId}:v1:`, '纪要审核卡发送');
+  await inject(ownerEvent('review-' + minutesId, { kind: 'card', cardAction: { value: { pa24: 'review', token } } }));
+  await expect.poll(async () => (await db.query('select doc_sync_status from pa24.review_decision where version_id=$1',
+    [versionId])).rows[0]?.doc_sync_status, { timeout: 30_000 }).toBe('synced');
+  const approved = await detail(noteId);
+  expect(approved.selected.status).toBe('approved');
+  expect(approved.actions).toEqual([]);
+  const first = approved.candidates[0];
+  if (first.facts.needsTargetCheck) {
+    await rpc('material.change', { action: 'check_target', noteId, versionId, candidateId: first.ref.id });
+  }
+  const current = await detail(noteId);
+  expect(current.candidates[0].facts).toMatchObject({ current: true, approved: true, authorized: false, executable: true,
+    target: { platform: 'feishu' } });
+  return current.candidates;
+}
+
 const baseConfig = {
   version: 1, mode: 'feishu', larkProfile: 'default', ownerOpenId: 'ou_test_owner',
   folderToken: 'fld_test', tasklistId: 'tl_test', calendarId: 'primary', timeZone: 'Asia/Shanghai',
@@ -61,7 +99,7 @@ const memoScript = (title, workerAction) => ({
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pa24-f10-'));
-  cluster = await startPgCluster();
+  if (!sqlite) cluster = await startPgCluster();
   scriptPath = join(root, 'llm-script.json');
   llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
   workspace = join(root, 'workspace');
@@ -76,7 +114,7 @@ beforeAll(async () => {
   await writeFile(join(workspace, 'AGENTS.md'), `# 24私助工作区\n\n\`\`\`json\n${JSON.stringify(baseConfig, null, 2)}\n\`\`\`\n`);
   bootEnv = {
     PA24_WORKSPACE: workspace,
-    PA24_PG_DSN: cluster.dsn,
+    ...(!sqlite && { PA24_PG_DSN: cluster.dsn }),
     PA24_FEISHU_APP_ID: 'cli_test_app',
     PA24_FEISHU_APP_SECRET: 'test_secret',
     PA24_TRANSPORT: 'fake',
@@ -91,16 +129,19 @@ beforeAll(async () => {
     s => (s.readiness?.items ?? []).find(i => i.id === 'postgres')?.state === 'ok' && !!s.workspace && s.transport?.connected === true,
     { label: '插件就绪' },
   );
+  if (sqlite) db = new SqliteDb(join(workspace, 'data', 'pa24.db'));
+  workspaceBinding = snap.workspaceBinding;
   localSessionId = snap.workspace.localSessionId;
 }, 600_000);
 
 afterAll(async () => {
+  await db?.close();
   await host?.stop();
   await cluster?.stop();
   await rm(root, { recursive: true, force: true }).catch(() => {});
 });
 
-describe('F10 会议资料与纪要行动（真实 Loader + 隔离 PG）', () => {
+describe('F10 会议资料与纪要行动（真实 Loader + 隔离账本）', () => {
   it('P26：会前准备包绑定会议，发送前复查状态；资料缺失如实说明；会议取消联动停止', async () => {
     // 建会议（3 分钟后开始，提前 1 分钟准备 → 2 分钟后触发，太久；改为直接把计划 at 设近：会议开始 = now+40s，lead 30s → 10s 后触发）
     const start = new Date(Date.now() + 95_000).toISOString();
@@ -162,7 +203,7 @@ describe('F10 会议资料与纪要行动（真实 Loader + 隔离 PG）', () =>
     await waitToolResult('pa24_work', '计划已停止', '停止说明', 60_000, before);
   });
 
-  it('P26：准备包含上次纪要与相关任务（带出处），范围可绑定', async () => {
+  it('P26：准备包含纪要线索与相关任务（带出处），同名不证明关联', async () => {
     // 先造一份纪要和相关任务
     await writeScript(memoScript('生成旧纪要', {
       action: 'minutes_build',
@@ -174,7 +215,7 @@ describe('F10 会议资料与纪要行动（真实 Loader + 隔离 PG）', () =>
     let before = llm.log.length;
     await inject(ownerEvent('evt-mp5', { text: '整理上次季度评审的纪要' }));
     await waitWorkItem('生成旧纪要', '旧纪要完成');
-    await waitToolResult('pa24_work', 'minutesId', '旧纪要回执', 60_000, before);
+    const generated = await waitToolResult('pa24_work', 'minutesId', '旧纪要回执', 60_000, before);
 
     await writeScript({ mode: 'dispatch', delegate: { worker: 'tasks', title: '建相关任务', instruction: 'x' }, leadReply: 'ok', workerAction: { action: 'task_create', summary: '季度评审材料打包' }, workerReply: 'ok' });
     before = llm.log.length;
@@ -202,8 +243,20 @@ describe('F10 会议资料与纪要行动（真实 Loader + 隔离 PG）', () =>
     await waitToolResult('pa24_work', '准备包已生成', '二轮准备回执', 60_000, llm.log.length - 5);
     const out2 = await waitOutbox(`digest:${planId2}:${eventId2}`, '二轮准备发送', 60_000);
     const text2 = out2.content?.text ?? '';
-    expect(text2).toContain('上次纪要');
+    expect(text2).toContain('纪要线索（尚未确认关联）');
+    expect(text2).not.toContain('上次纪要');
     expect(text2).toContain('上次行动：确认供应商');
+    if (sqlite) {
+      const [{ object_id: objectId, source_id: sourceId }] = (await db.query(
+        "select object_id, source_id from pa24.source_membership where locator->>'eventId'=$1 and active=true", [eventId2])).rows;
+      const noteId = generated.match(/"noteId":"(N-M[a-f0-9]{20})"/)?.[1];
+      const original = await detail(noteId);
+      expect(original.meeting.event).toBeUndefined();
+      const selection = { action: 'link_meeting', noteId, expectedRevision: original.material.revision, objectId, sourceId };
+      await expect(rpc('material.change', selection)).rejects.toThrow('明确选择');
+      await rpc('material.change', { ...selection, confirmed: true });
+      expect((await detail(noteId)).meeting.event).toMatchObject({ id: eventId2, title: expect.stringContaining('季度评审会第二轮') });
+    }
     expect(text2).toContain('相关未完成任务');
     expect(text2).toContain('季度评审材料打包');
   });
@@ -236,6 +289,47 @@ describe('F10 会议资料与纪要行动（真实 Loader + 隔离 PG）', () =>
     await writeScript(memoScript('执行选定行动', { action: 'minutes_adopt_actions', minutesId, indexes: [0], instruction: '本人确认执行第 0 项' }));
     before = llm.log.length;
     await inject(ownerEvent('evt-mn2', { text: '纪要里第一条行动去执行' }));
+    const calCandidates = [
+      { index: 0, summary: '复盘会时间块', sourceQuote: '周五下午复盘', start: new Date(Date.now() + 48 * 3600_000).toISOString(), end: new Date(Date.now() + 49 * 3600_000).toISOString() },
+    ];
+    if (sqlite) {
+      const rejected = await waitToolResult('pa24_work', '单独确认', '原入口拒绝', 60_000, before);
+      expect(rejected).toContain('"businessExecuted":false');
+      expect(rejected).toContain('"status":"rejected"');
+      expect(await rows("select id from pa24.action_operation where id like 'minutes.action:%'")).toEqual([]);
+      expect(await rows("select id from pa24.task where summary like '%预算数字%'")).toEqual([]);
+      const [task, unknown] = await reviewMinutes(built, minutesId);
+      expect(await rows("select id from pa24.task where summary like '%预算数字%'")).toEqual([]);
+      expect(unknown.facts.unknowns).toContain('时间未定');
+      expect(unknown.facts.executable).toBe(false);
+      await expect(execute(unknown)).rejects.toThrow('疑点');
+      expect(await rows("select id from pa24.task where summary like '%客户拜访%'")).toEqual([]);
+      const adopted = await execute(task);
+      expect(adopted).toMatchObject({ status: 'succeeded', nativeId: expect.stringContaining('tskstub') });
+      expect(await execute(task)).toMatchObject({ reused: true, operationId: adopted.operationId, nativeId: adopted.nativeId });
+      expect(await rows("select task_guid from pa24.task where summary like '%预算数字%'")).toEqual([{ task_guid: adopted.nativeId }]);
+      const recorded = await detail(task.ref.noteId);
+      expect(recorded.candidates[0].facts).toMatchObject({ authorized: true, receipt: { nativeId: adopted.nativeId, operationId: adopted.operationId } });
+      expect(recorded.candidates[1].facts.authorized).toBe(false);
+
+      await writeScript(memoScript('生成日历候选纪要', { action: 'minutes_build', topic: '排期会', content: '定周五下午复盘。', candidates: calCandidates }));
+      before = llm.log.length;
+      await inject(ownerEvent('evt-mn5', { text: '这是排期会的记录，请存成纪要' }));
+      await waitWorkItem('生成日历候选纪要', '日历纪要完成');
+      const calBuilt = await waitToolResult('pa24_work', 'minutesId', '日历纪要回执', 60_000, before);
+      const calMinutesId = [...calBuilt.matchAll(/"minutesId":"(min-[^"]+)"/g)].at(-1)?.[1];
+      const [calendar] = await reviewMinutes(calBuilt, calMinutesId);
+      expect(await rows("select event_id from pa24.calendar_event where summary like '%复盘会时间块%'")).toEqual([]);
+      const created = await execute(calendar);
+      expect(created).toMatchObject({ status: 'succeeded', nativeId: expect.stringContaining('evtstub') });
+      const beforeRepeat = await readFile(stubStatePath + '.events.jsonl', 'utf8');
+      expect(await execute(calendar)).toMatchObject({ reused: true, operationId: created.operationId, nativeId: created.nativeId });
+      expect(await readFile(stubStatePath + '.events.jsonl', 'utf8')).toBe(beforeRepeat);
+      expect(await rows("select event_id from pa24.calendar_event where summary like '%复盘会时间块%'")).toEqual([{ event_id: created.nativeId }]);
+      return;
+    }
+
+    // 保留历史 PostgreSQL 执行路径。
     await waitWorkItem('执行选定行动', '行动执行完成');
     const adopted = await waitToolResult('pa24_work', '已按你的选择执行 1 项', '采纳回执', 60_000, before);
     expect(adopted).toContain('tskstub');
@@ -252,9 +346,6 @@ describe('F10 会议资料与纪要行动（真实 Loader + 隔离 PG）', () =>
     expect((await rows(`select count(*)::int as n from pa24.task where summary like '%预算数字%'`))[0].n).toBe(1);
 
     // 日历候选（新纪要）：start/end → 时间块；跨会话重复返回已有日程
-    const calCandidates = [
-      { index: 0, summary: '复盘会时间块', sourceQuote: '周五下午复盘', start: new Date(Date.now() + 48 * 3600_000).toISOString(), end: new Date(Date.now() + 49 * 3600_000).toISOString() },
-    ];
     await writeScript(memoScript('生成日历候选纪要', { action: 'minutes_build', topic: '排期会', content: '定周五复盘。', candidates: calCandidates }));
     before = llm.log.length;
     await inject(ownerEvent('evt-mn5', { text: '这是排期会的记录' }));

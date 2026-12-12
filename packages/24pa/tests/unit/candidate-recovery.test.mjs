@@ -1,3 +1,4 @@
+import { historicalAction } from '../helpers/historical-actions.mjs';
 import { beforeAll, afterAll, afterEach, describe, it, expect } from 'vitest';
 import { chmod } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -49,11 +50,11 @@ for (const storage of ['sqlite', 'postgres']) describe(`candidate recovery / ${s
     const built = await f.rt.work({ action: 'minutes_build', topic: '采纳恢复', content: '本人记录', candidates: [{ summary: '联系王工' }, { summary: '新的行动' }].map(row => ({ ...row, ...(kind === 'calendar' ? { start: '2026-11-01T02:00:00Z', end: '2026-11-01T03:00:00Z' } : { due: container === 'localtime' ? '2026-11-02T09:00' : '2026-11-02' }) })) }, child);
     const action = { action: 'minutes_adopt_actions', minutesId: built.minutesId, indexes: [0], instruction: '本人批准第一项' };
     const remove = await blockProjection(kind);
-    const failed = await f.rt.work(action, child); expect(failed.failed, JSON.stringify(failed)).toBe(1); expect(failed.results[0].error).toContain('CANDIDATE_SQL_DOWN');
+    const failed = await historicalAction(f.rt, action, child); expect(failed.failed, JSON.stringify(failed)).toBe(1); expect(failed.results[0].error).toContain('CANDIDATE_SQL_DOWN');
     await remove(); const id = `minutes.action:${built.minutesId}:0`, original = await f.rt.repos.operations.get(id);
     if (container === 'localtime') expect(original.params.values.due.dueAt).toBe('2026-11-02T01:00:00.000Z');
     expect(original.receipt._externalResult).toBeTruthy(); expect(await journal(channel, kind)).toHaveLength(1);
-    await restart(other, container === 'unchanged'); const next = await worker(), repaired = await f.rt.work({ ...action, instruction: '恢复第一项' }, next);
+    await restart(other, container === 'unchanged'); const next = await worker(), repaired = await historicalAction(f.rt, { ...action, instruction: '恢复第一项' }, next);
     expect(repaired).toMatchObject({ executed: 1, failed: 0 });
     const remote = (await journal(channel, kind))[0], externalId = remote.guid ?? remote.todo_id ?? remote.event_id ?? remote.schedule_id;
     if (kind === 'task') {
@@ -74,14 +75,14 @@ for (const storage of ['sqlite', 'postgres']) describe(`candidate recovery / ${s
     expect(repaired.results[0][kind === 'task' ? 'guid' : 'eventId']).toBe(externalId); expect(repaired.results[0].message).toContain(channel === 'feishu' ? '飞书' : '企微');
     if (!container) expect(await journal(other, kind)).toHaveLength(0); expect(await journal(channel, kind)).toHaveLength(1);
     expect((await f.rt.repos.operations.get(id)).params).toEqual(original.params);
-    expect(await f.rt.work({ ...action, indexes: [1] }, next)).toMatchObject({ executed: 1, failed: 0 });
+    expect(await historicalAction(f.rt, { ...action, indexes: [1] }, next)).toMatchObject({ executed: 1, failed: 0 });
     expect(await journal(other, kind)).toHaveLength(container ? 2 : 1);
   });
   it.each(['missing-target', 'unknown-format', 'foreign-source', 'wrong-action', 'unknown-result', 'bad-receipt', 'legacy'])('%s does not guess a candidate identity or replay an unknown write', async fault => {
     await setup('feishu'); const child = await worker();
     const built = await f.rt.work({ action: 'minutes_build', topic: '核对', content: '本人记录', candidates: [{ summary: '联系王工' }] }, child);
     const action = { action: 'minutes_adopt_actions', minutesId: built.minutesId, indexes: [0], instruction: '本人采纳' };
-    const remove = await blockProjection('task'); expect((await f.rt.work(action, child)).failed).toBe(1); await remove();
+    const remove = await blockProjection('task'); expect((await historicalAction(f.rt, action, child)).failed).toBe(1); await remove();
     const id = `minutes.action:${built.minutesId}:0`, row = await f.rt.repos.operations.get(id);
     if (fault === 'missing-target') delete row.params.tasklistId;
     if (fault === 'unknown-format') row.params.receiptFormat = 'future-v99';
@@ -97,7 +98,7 @@ for (const storage of ['sqlite', 'postgres']) describe(`candidate recovery / ${s
     if (fault === 'bad-receipt') row.receipt._externalResult = { guid: { nested: 'not-an-id' }, raw: { task: {} } };
     await f.rt.db.query('update pa24.action_operation set params = $2, action = $3, status = $4, receipt = $5 where id = $1',
       [id, JSON.stringify(row.params), fault === 'wrong-action' ? 'outreach.send' : row.action, row.status, JSON.stringify(row.receipt)]);
-    await restart('wecom'); const result = await f.rt.work(action, await worker());
+    await restart('wecom'); const result = await historicalAction(f.rt, action, await worker());
     expect(result).toMatchObject(fault === 'legacy' ? { executed: 1, failed: 0 } : { executed: 0, failed: 1 });
     if (fault !== 'legacy') expect(await f.rt.repos.tasks.get(id)).toBeNull();
     expect(await journal('feishu', 'task')).toHaveLength(1); expect(await journal('wecom', 'task')).toHaveLength(0);

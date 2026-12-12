@@ -180,6 +180,11 @@ window.__ModuleLoader__.load({
       .pa24-detail-bar{display:flex;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap}
       :is(.pa24-skills,.pa24-manager) label.pa24-field{display:flex;flex-direction:column;gap:6px;margin:12px 0;min-width:0;max-width:100%;font-size:13px}:is(.pa24-skills,.pa24-manager) label.pa24-field:has(input[type=checkbox]){flex-direction:row;align-items:flex-start}:is(.pa24-skills,.pa24-manager) label.pa24-field input:not([type=checkbox]),:is(.pa24-skills,.pa24-manager) label.pa24-field textarea,:is(.pa24-skills,.pa24-manager) label.pa24-field select{width:100%;min-width:0;max-width:100%;padding:8px;border:1px solid var(--pa-line);border-radius:8px;background:var(--pa-soft);color:var(--pa-ink);font:inherit}:is(.pa24-skills,.pa24-manager) label.pa24-field textarea{resize:vertical}:is(.pa24-skills,.pa24-manager) label.pa24-field input[type=checkbox]{flex:0 0 18px;width:18px;height:18px;min-height:18px;margin:2px 0;padding:0}:is(.pa24-skills,.pa24-manager) fieldset{min-width:0;border:1px solid var(--pa-line);border-radius:10px;padding:12px}:is(.pa24-skills,.pa24-manager) legend{font-size:12px;overflow-wrap:anywhere}
       .pa24-skill-layout{display:grid;grid-template-columns:minmax(350px,380px) minmax(0,1fr);gap:16px;align-items:start}.pa24-skill-layout>.pa24-card{margin:0}.pa24-skill-catalog{min-width:0;padding:12px}.pa24-skill-detail{min-width:0;padding:18px}.pa24-skill-filters{display:grid;grid-template-columns:minmax(0,1fr) 124px;gap:8px;margin:12px 0}.pa24-skill-filters label{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:11px;color:var(--pa-muted)}.pa24-skill-filters input,.pa24-skill-filters select{min-height:36px;padding:6px 8px;font-size:12px}.pa24-skill-list{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;max-height:calc(100vh - 280px);overflow:auto;padding:2px;margin-top:8px}.pa24 button.pa24-skill-row{display:block;width:100%;min-height:58px;padding:7px 9px;text-align:left;border-color:transparent;background:transparent;border-radius:9px}.pa24-skill-row[aria-pressed=true]{background:var(--pa-blue-bg);border-color:color-mix(in srgb,var(--pa-blue) 35%,var(--pa-line));box-shadow:inset 3px 0 0 var(--pa-blue)}.pa24-skill-row-head{display:flex;align-items:center;justify-content:space-between;gap:7px;min-width:0;max-width:100%;flex-wrap:wrap}.pa24-skill-row-title{display:flex;align-items:baseline;gap:6px;min-width:0;max-width:100%;flex:1 1 130px}.pa24-skill-row-title strong{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.pa24-skill-row-id{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--pa-muted);font:10px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace}.pa24-skill-row-tags{display:flex;gap:4px;flex-shrink:0}.pa24-skill-tag{display:inline-block;padding:1px 5px;border-radius:5px;background:var(--pa-soft);color:var(--pa-muted);font-size:10px;line-height:1.6;white-space:nowrap}.pa24-skill-row-desc{display:block;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--pa-muted);font-size:11px}.pa24-skill-row-error{display:block;margin-top:3px;color:var(--pa-danger);font-size:11px;overflow-wrap:anywhere}.pa24-skill-pagination{justify-content:center;margin-top:10px}.pa24-skill-actions{margin:14px 0}.pa24-skill-tabs{margin-top:14px}.pa24-skill-detail .pa24-empty{padding:28px 12px}.pa24-package-browser{min-width:0}.pa24-package-summary{margin:10px 0 0;color:var(--pa-muted);font-size:12px}.pa24-package-layout{display:grid;grid-template-columns:minmax(160px,220px) minmax(0,1fr);margin-top:12px;overflow:hidden;border:1px solid var(--pa-line);border-radius:10px}.pa24-package-tree{min-width:0;max-height:460px;overflow:auto;padding:6px;border-right:1px solid var(--pa-line);background:var(--pa-soft)}.pa24-package-tree ul{margin:0;padding:0;list-style:none}.pa24-package-tree li{margin:1px 0}.pa24-package-tree li ul{margin-left:10px;padding-left:5px;border-left:1px solid var(--pa-line)}.pa24-package-tree button{justify-content:flex-start;width:100%;min-height:30px;padding:4px 6px;border-color:transparent;border-radius:6px;background:transparent;font-size:11px;white-space:nowrap}.pa24-package-tree button[aria-current=true]{background:var(--pa-blue-bg);color:var(--pa-blue)}.pa24-package-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pa24-package-chevron{transition:transform .14s}.pa24-package-folder[aria-expanded=true] .pa24-package-chevron{transform:rotate(90deg)}.pa24-package-preview{min-width:0;padding:12px}.pa24-package-file-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}.pa24-package-file-head>div{min-width:0}.pa24-package-file-head>button{flex-shrink:0;min-height:30px;padding:4px 7px}.pa24-package-path{font:600 11px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;word-break:break-all}.pa24-package-preview pre{max-height:360px;white-space:pre;overflow:auto}.pa24-package-browser>.pa24-meta{margin-top:10px}
+      .pa24-material-source,.pa24-candidate{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);align-content:start}
+      .pa24-material-source{margin:0!important}.pa24-material-source>button,.pa24-candidate>button{justify-self:start;max-width:100%}
+      .pa24-materials .pa24-row>*{min-width:0;overflow-wrap:anywhere}.pa24-materials .pa24-row input[type=radio]{flex-shrink:0}
+      .pa24-material-gaps{margin:0;padding-left:18px;color:var(--pa-amber);font-size:13px}
+      .pa24-materials .pa24-drawer-section>.pa24-card{display:grid;gap:16px}.pa24-materials .pa24-material-compare:has(>div:only-child){display:block}
       .pa24-materials{min-width:0;overflow-wrap:anywhere}.pa24-material-field{display:flex;flex-direction:column;gap:6px;margin:12px 0;min-width:0;font-size:13px}.pa24-material-field:has(input[type=checkbox]){flex-direction:row;align-items:center}.pa24-material-field input:not([type=checkbox]),.pa24-material-field textarea,.pa24-material-field select{width:100%;min-width:0;max-width:100%;box-sizing:border-box;background:var(--pa-soft);color:var(--pa-ink);border:1px solid var(--pa-line);border-radius:8px;padding:8px;font:inherit}.pa24-material-field input[type=checkbox]{flex:0 0 18px;width:18px;height:18px;min-height:18px}.pa24-material-text{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px;max-width:100%}.pa24-original{max-width:100%;height:auto;display:block;margin:12px auto}.pa24-material-compare{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:16px;margin-top:16px}.pa24-material-main{min-width:0}.pa24-materials fieldset{min-width:0;padding:12px;border:1px solid var(--pa-line);border-radius:8px;margin:12px 0}.pa24-materials button{white-space:normal}.pa24-materials>.pa24-section-head{flex-wrap:wrap}.pa24-materials>.pa24-section-head>button{flex-shrink:0;white-space:nowrap}.pa24-materials .pa24-note{white-space:pre-wrap}.pa24-materials .pa24-row{flex-wrap:wrap}@container(max-width:760px){.pa24-material-compare{display:block}.pa24-original-side{display:none}}
       .pa24-form-row{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--pa-line)}.pa24-form-row:last-child{border-bottom:0}.pa24-form-row>label{font-size:12px;color:var(--pa-muted)}.pa24-form-row input[type=text],.pa24-form-row input[type=number],.pa24-form-row select{min-height:36px}
       .pa24-backups>.pa24-section-head{flex-wrap:wrap}.pa24-backups>.pa24-section-head>button{flex-shrink:0;white-space:nowrap}
@@ -382,6 +387,35 @@ window.__ModuleLoader__.load({
           if (/^实际应用：/.test(text)) return text.replace(/^实际应用：/, 'Reported app: ');
           if (/^实际企业：/.test(text)) return text.replace(/^实际企业：/, 'Reported organization: ');
           const rules = [
+            [/旧操作没有完整单项授权|已有旧操作|已有行动授权缺少操作|已有行动授权属于其他版本/, 'Check the previous authorization and receipt. Do not create a duplicate.'],
+            [/原资料的来源、账号或读取凭证已失效/, 'Source or account access expired. Verify access locally before reading again.'],
+            [/所选日程与纪要记录的原始编号不符/, 'The event ID does not match the minutes. Choose the original event.'],
+            [/草稿版本已变化/, 'The draft has changed. Read it again before linking.'],
+            [/请先审核当前版本并补齐候选资料/, 'Review the current version and complete the candidate details first.'],
+            [/原文版本已变更或无法核验/, 'The original version changed or cannot be verified. Check it again.'],
+            [/尚未关联已核实的日程/, 'No verified event linked yet.'],
+            [/日程来源或权限已变化/, 'Calendar source or permissions changed. Check the event again.'],
+            [/缺少会议纪要/, 'Meeting minutes are missing.'],
+            [/缺少已核实的听记/, 'No verified recording.'],
+            [/缺少手写原稿/, 'No handwritten original.'],
+            [/会议纪要原件已变化或无法核验/, 'The original minutes have changed or cannot be verified.'],
+            [/缺少当前主人对该内容指纹的审核凭证/, 'The current owner has not reviewed this exact content.'],
+            [/旧凭证未记录审核范围/, 'The old receipt has no review scope.'],
+            [/该版本没有人工审核凭证/, 'This version has no review decision.'],
+            [/缺少正文与候选同源的证明/, 'The candidates cannot be traced to this version.'],
+            [/候选行动缺少原文引文/, 'No source quote is available.'],
+            [/引文未在本版转写中找到/, 'This quote is missing from the transcript. Check the original.'],
+            [/候选行动编号不唯一/, 'Candidate IDs are not unique.'],
+            [/候选行动仍有疑点/, 'Resolve uncertainties and fill in missing times in the draft.'],
+            [/仅当前稿件的最新审核版本/, 'Only the latest reviewed revision can be used.'],
+            [/其他版本已有关联行动/, 'An earlier version already has an action. Changes are suggestions only.'],
+            [/请先核对办理位置和当前权限/, 'Check the destination and current permissions first.'],
+            [/请核对原操作回执和当前来源权限/, 'Check the original receipt and current permissions. Do not create a duplicate.'],
+            [/缺少与行动一致的操作记录/, 'The operation is missing. Check the original authorization.'],
+            [/缺少当前主人对该版本、该候选/, 'Separate confirmation for this action is missing.'],
+            [/缺少当前主人对本版正文和候选/, 'Review this version and its candidates before acting.'],
+            [/行动授权与本次参数|办理位置或账号已变化|行动授权与所选候选/, 'The details, account or destination changed. Review the updated action before confirming.'],
+            [/未取得执行回执|候选行动没有成功回执|缺少与本次行动一致的成功回执/, 'No verified receipt. Check the original action, permissions and source version before retrying.'],
             [/飞书只读检查完成/, 'Feishu read-only checks finished. They exclude messages, review callbacks and resource writes.'],
             [/逐项状态决定对应能力/, 'Each check covers a separate capability. A running connection does not prove end-to-end delivery.'],
             [/登录用户令牌有效，身份与主人一致/, 'The sign-in token is valid and the account matches the owner.'],
@@ -621,13 +655,131 @@ window.__ModuleLoader__.load({
         const materialEditors = new Map();
         const materialStatus = value => ({ collecting: ['收集中', 'Collecting'], collected: ['草稿待发布', 'Draft'], awaiting_review: ['待审核', 'Pending review'], pending_review: ['待审核', 'Pending review'], approved: ['已审核', 'Approved'], returned: ['已退回', 'Returned'], needs_rereview: ['需重新审核', 'Needs review'], stale: ['已失效', 'Stale'], superseded: ['历史版本', 'Historical'] }[value] || [value, value]);
         const MATERIAL_TABS = [['original','原稿与来源','Originals & source'],['recognition','识别结果','Recognition'],['draft','编辑草稿','Edit draft'],['version','冻结版本','Frozen version'],['actions','候选行动','Candidate actions']];
+        const materialTime = (value, zone) => {
+          if (!zone || !/(?:Z|[+-]\d\d:\d\d)$/.test(value || '') || !Number.isFinite(Date.parse(value))) return value;
+          return h('time', { dateTime: value }, date(value, zone), h('small', { className: 'pa24-meta' }, ' · ' + value));
+        };
         const materialParameters = c => fields([
           [L('行动', 'Action'), c.summary], [L('来源原话', 'Source quote'), c.sourceQuote],
-          [L('截止日期', 'Due date'), c.due], [L('日程开始', 'Event start'), c.start], [L('日程结束', 'Event end'), c.end],
+          [L('截止日期', 'Due date'), materialTime(c.due, c.timeZone)], [L('日程开始', 'Event start'), materialTime(c.start, c.timeZone)], [L('日程结束', 'Event end'), materialTime(c.end, c.timeZone)],
           [L('目标来源', 'Target source'), c.sourceId], [L('公司', 'Company'), c.company], [L('项目', 'Project'), c.project],
-          [L('负责人', 'Assignees'), c.assigneeIds?.length ? c.assigneeIds.join('、') : L('本人', 'Owner')],
-          [L('待确认项', 'Uncertainties'), c.unknowns?.length ? c.unknowns.join('；') : undefined],
+          [L('负责人', 'Assignees'), c.assigneeIds?.length ? c.assigneeIds.join(L('、', ', ')) : L('本人', 'Owner')],
+          [L('待确认项', 'Uncertainties'), c.unknowns?.length ? c.unknowns.join(L('；', ', ')) : undefined],
         ].filter(([, value]) => value !== undefined && value !== null && value !== ''));
+        const materialType = (kind, type) => kind === 'meeting-minutes' ? L('会议纪要', 'Meeting minutes')
+          : ({ images: L('手写原稿', 'Handwriting'), transcript: L('听记转写', 'QwenNote transcript'), minutes: L('听记纪要', 'QwenNote summary'), 'quick-note': L('速记', 'Quick note') })[type] || type;
+        const materialPlatform = name => ({ feishu: L('飞书', 'Feishu'), wecom: L('企业微信', 'WeCom') })[name] || name;
+        const materialMissing = items => items?.length > 0 && h('ul', { className: 'pa24-material-gaps' },
+          items.map((text, i) => h('li', { key: i }, /^缺少当前主人对该版本、该候选/.test(text) ? L('这项行动需要你单独确认。', 'This action needs your confirmation.') : knownText(text) || L('请核对该项依据。', 'Check the evidence for this item.'))));
+        const materialReview = (version, detail) => {
+          const decision = detail.decisions.find(d => d.version_id === version.id);
+          return h('div', { className: 'pa24-row' }, badge('v' + version.version + ' · ' + L(...materialStatus(version.status)), version.status === 'approved' ? 'blue' : 'amber', version.status === 'approved' ? 'check' : 'clock'),
+            decision && h('span', { className: 'pa24-meta' }, (decision.decision === 'approve' ? L('批准于 ', 'Approved on ') : L('退回于 ', 'Returned on ')) + date(decision.decided_at, detail.candidates?.[0]?.facts.timeZone)));
+        };
+        const proposalView = proposal => proposal && h('section', { className: 'pa24-note' },
+          h('p', null, L('原对象未修改。请先核对已有回执。', 'The original object is unchanged. Check its existing receipt first.')),
+          proposal.previous && h('section', null, h('h5', null, L('原参数', 'Previous parameters')), materialParameters(proposal.previous)),
+          h('section', null, h('h5', null, L('建议参数（需另行授权）', 'Proposed parameters (separate authorization required)')), materialParameters(proposal.proposed)));
+        const operationStatus = status => ({ succeeded: L('已成功', 'Succeeded'), failed: L('执行失败', 'Failed'), unknown: L('结果待核对', 'Result needs verification'), running: L('处理中', 'Running'), staged: L('已登记', 'Recorded') })[status] || L('尚无可核对的结果', 'No verified result yet');
+        function MaterialActions({ detail, busy, dirty, perform }) {
+          const [pending, setPending] = React.useState(null);
+          const { selected: version, candidates = [], note } = detail;
+          const current = version && version.id === detail.versions.at(-1)?.id;
+          const values = facts => h(React.Fragment, null,
+            materialParameters({ ...facts.parameters, timeZone: facts.timeZone, sourceQuote: facts.sourceQuote, unknowns: facts.unknowns }),
+            fields([[L('时区', 'Time zone'), facts.timeZone], [L('办理位置', 'Destination'), facts.target
+              ? [materialPlatform(facts.target.platform), facts.target.source, facts.target.resource].join(' · ') : L('尚未核实', 'Unverified')]]));
+          const preview = ({ ref, facts, missing }, index) => {
+            const event = !!facts.parameters.start, receipt = facts.receipt;
+            const eligible = current && version.status === 'approved' && facts.current && facts.approved && facts.scope === 'bodyAndCandidates'
+              && !dirty && !facts.authorized && !receipt && !facts.changeProposal && ref.kind === 'candidateAction' && ref.noteId === note.id && ref.versionId === version.id;
+            const canConfirm = eligible && facts.executable && facts.timeZone && !facts.needsTargetCheck && facts.target?.platform && facts.target.source && facts.target.resource && facts.parametersFingerprint;
+            const title = L('候选 ', 'Candidate ') + (index + 1) + ' · ' + (event ? L('创建日程', 'Create event') : L('创建待办', 'Create task'));
+            const close = () => setPending(null);
+            return h('article', { key: ref.id + '-' + index, className: 'pa24-job pa24-candidate' },
+              h('div', { className: 'pa24-row pa24-between' }, h('h3', null, title),
+                facts.authorized ? badge(L('已单独授权', 'Authorized separately'), 'blue', 'shield') : badge(L('未授权', 'Not authorized'), 'amber', 'clock')),
+              values(facts), proposalView(facts.changeProposal),
+              receipt && h('p', { className: 'pa24-note' }, L('原操作回执 ', 'Original receipt '), badge(operationStatus(receipt.status), receipt.status === 'succeeded' ? 'blue' : 'amber', receipt.status === 'succeeded' ? 'check' : 'info'),
+                receipt.nativeId && ' · ' + (event ? L('日程编号 ', 'Event ID ') : L('待办编号 ', 'Task ID ')) + receipt.nativeId),
+              materialMissing(missing),
+              h('details', null, h('summary', null, L('候选编号与依据', 'Candidate ID and evidence')),
+                fields([[L('候选编号', 'Candidate ID'), ref.id], [L('版本编号', 'Version ID'), ref.versionId], [L('操作编号', 'Operation ID'), receipt?.operationId]].filter(([, value]) => value))),
+              eligible && facts.needsTargetCheck && h('button', { type: 'button', disabled: busy, onClick: () => perform('check_target', { versionId: version.id, candidateId: ref.id }) },
+                icon('search'), L('核对办理位置', 'Check destination')),
+              canConfirm && h('button', { type: 'button', 'aria-haspopup': 'dialog', disabled: busy, onClick: () => setPending(ref.id) },
+                icon('shield'), L('核对这一项', 'Review this action')),
+              canConfirm && pending === ref.id && h(HistoryDrawer, { title, subtitle: note.title + ' · v' + version.version, onClose: close }, () =>
+                h('section', { className: 'pa24-card' }, materialReview(version, detail), values(facts),
+                  h('p', { className: 'pa24-note' }, L('仅按以上内容和位置办理这一项。其他候选和记忆不受影响。', 'Only this action will be performed with these details and destination. Other candidates and memory stay unchanged.')),
+                  h('div', { className: 'pa24-row' },
+                    h('button', { type: 'button', onClick: close }, L('取消', 'Cancel')),
+                    h('button', { type: 'button', disabled: busy, onClick: () => {
+                      close();
+                      perform('executeCandidate', { ref, params: { requestId: crypto.randomUUID(), authorization: {
+                        confirmed: true, noteId: note.id, versionId: version.id, candidateId: ref.id, parametersFingerprint: facts.parametersFingerprint,
+                        instruction: L('本人确认仅执行所选候选及显示的最终参数与目标', 'I authorize only this candidate with the displayed final parameters and destination'),
+                      } } });
+                    } }, icon('check'), event ? L('确认创建这项日程', 'Confirm event creation') : L('确认创建这项待办', 'Confirm task creation'))))));
+          };
+          return h(React.Fragment, null, version && materialReview(version, detail),
+            h('p', { className: 'pa24-meta' }, L('批准内容后，仍需单独确认每项行动。记忆另行确认。', 'Review approval covers content. Each action and any memory change require separate confirmation.')),
+            dirty && h('p', { className: 'pa24-note' }, L('草稿有未保存修改。保存并重新发布审核后再办理。', 'The draft has unsaved changes. Save and publish it for review first.')),
+            candidates.length ? candidates.map(preview) : h('p', null, L('没有可核实的候选行动。请核对草稿和审核范围。', 'No verified candidates. Check the draft and review scope.')),
+            detail.actions.length > 0 && h('section', null, h('h3', null, L('已有对象与执行回执', 'Linked objects and receipts')),
+              detail.actions.map(link => h('details', { key: link.operation_id },
+                h('summary', null, link.parameters.summary + ' · ' + operationStatus(link.operation?.status)),
+                fields([[L('授权版本', 'Authorized version'), link.version_id], [L('候选编号', 'Candidate ID'), link.candidate_id], [L('操作编号', 'Operation ID'), link.operation_id]]),
+                materialParameters(link.parameters), materialObjectLink(link.operation?.receipt)))));
+        }
+        function MeetingPicker({ binding, timeZone, onClose, onBind }) {
+          const [day, setDay] = React.useState(() => calendarDay(new Date(), timeZone)), [offset, setOffset] = React.useState(0);
+          const [choice, select] = React.useState(null), limit = 20;
+          const [view, retry] = useRpc('calendar', { workspaceBinding: binding, date: day, period: 'day', offset, limit, refresh: false }, [binding, day, offset]);
+          const data = view.data?.workspaceBinding === binding ? view.data : null;
+          const page = next => { select(null); setOffset(next); };
+          return h(HistoryDrawer, { title: L('关联到一场会议', 'Link a meeting'), subtitle: L('从已保存的日程中选择一个来源。需要新记录时，请先到日程页核验。', 'Choose one source from saved events. Verify calendars first if an event is missing.'), onClose }, () =>
+            h(React.Fragment, null,
+              h('label', { className: 'pa24-material-field' }, L('会议日期', 'Meeting date') + ' · ' + timeZone,
+                h('input', { type: 'date', value: day, onChange: e => { if (e.target.value) { setDay(e.target.value); page(0); } } })),
+              view.status === 'loading' ? h('p', { role: 'status' }, L('正在读取已保存日程…', 'Reading saved events…'))
+                : !Array.isArray(data?.events) ? h('div', { role: 'alert' }, view.error || L('日程归属已变化。', 'Calendar ownership changed.'),
+                  h('button', { type: 'button', onClick: retry }, L('重试读取', 'Retry read')))
+                : h(React.Fragment, null,
+                  !data.complete && h('p', { className: 'pa24-meta' }, L('日历来源核验不完整，可能缺少部分会议。', 'Calendar coverage is incomplete. Some events may be missing.')),
+                  !data.events.length && h('p', null, L('当天没有可选的已保存日程。', 'No saved events available for this date.')),
+                  data.events.map(event => event.locations.map(location => h('label', { className: 'pa24-note pa24-row', key: location.sourceId },
+                    h('input', { type: 'radio', name: 'pa24-meeting', checked: choice?.location === location, onChange: () => select({ event, location }) }),
+                    h('span', null, event.summary, h('br'), date(event.start, timeZone) + ' · ' + materialPlatform(location.platform) + ' · ' + location.sourceName + ' · ' + location.locator.eventId)))),
+                  h('div', { className: 'pa24-row' },
+                    offset > 0 && h('button', { type: 'button', onClick: () => page(offset - limit) }, L('上一页', 'Previous')),
+                    data.hasMore && h('button', { type: 'button', onClick: () => page(offset + limit) }, L('下一页', 'Next'))),
+                  h('p', { className: 'pa24-note' }, L('关联会更新草稿修订，需重新发布和审核。', 'Linking revises this draft. Publish it again for review.')),
+                  h('button', { type: 'button', disabled: !choice, onClick: () => onBind(choice.event.objectId, choice.location.sourceId) }, icon('check'), L('确认关联', 'Confirm link')))));
+        }
+        function MaterialSource({ detail, timeZone, busy, choose, bindMeeting, children }) {
+          const [picking, setPicking] = React.useState(false);
+          const { material, meeting, note, sourceText } = detail, { source } = material;
+          const event = meeting?.event;
+          const image = source.kind === 'handwriting';
+          return h('section', { className: 'pa24-card pa24-material-source' },
+            h('h3', null, materialType(source.kind, source.type)),
+            fields([[L('来源标题', 'Source title'), source.title],
+              [L('会议日程', 'Meeting'), event && event.title + ' · ' + event.source],
+              [L('核实时间', 'Checked on'), event?.observedAt && date(event.observedAt, timeZone)],
+              [L('读取时间', 'Read on'), source.readAt && date(source.readAt, timeZone)]].filter(([, value]) => value)),
+            h('details', null, h('summary', null, L('资料与原始编号', 'Material and original IDs')),
+              fields([[L('资料编号', 'Material ID'), note.id], [L('日程编号', 'Event ID'), event?.id],
+                [L('纪要编号', 'Minutes ID'), meeting?.minutesId || source.minutesId], [L('听记编号', 'Recording ID'), meeting?.recordingId || source.recordingId],
+                [L('备忘编号', 'Memo ID'), source.memoId], [L('原文档修订', 'Document revision'), source.memoRevision]].filter(([, value]) => value))),
+            materialMissing(meeting?.missing),
+            meeting?.related?.length > 0 && h('section', null, h('h3', null, L('同场会议的资料', 'Related materials')),
+              meeting.related.map(row => h('button', { key: row.noteId, type: 'button', disabled: busy, onClick: () => choose(row.noteId) }, icon('note'), row.title + ' · ' + row.noteId))),
+            bindMeeting && h('button', { type: 'button', disabled: busy, onClick: () => setPicking(true), 'aria-haspopup': 'dialog' }, icon('calendarRange'), event ? L('更改关联日程', 'Change linked event') : L('关联会议日程', 'Link meeting event')),
+            picking && bindMeeting && h(MeetingPicker, { binding: detail.workspaceBinding, timeZone, onClose: () => setPicking(false), onBind: (objectId, sourceId) => { setPicking(false); bindMeeting(objectId, sourceId); } }),
+            h('h3', null, image ? L('保存的原稿', 'Saved originals') : L('来源原文', 'Source text')),
+            image ? children : h('pre', { className: 'pa24-material-text' }, sourceText || L('没有可核实的来源原文。', 'No verified source text.')));
+        }
         const materialObjectLink = value => {
           const url = value?.url || value?.docUrl || value?.receipt?.url || value?.receipt?.docUrl;
           return /^https?:\/\//.test(url || '') && h('a', { className: 'pa24-link-button', href: url, target: '_blank', rel: 'noreferrer' }, icon('external'), L('打开原对象', 'Open original object'));
@@ -642,63 +794,90 @@ window.__ModuleLoader__.load({
           return h('pre', { className: 'pa24-material-text' }, String(value));
         }
         const materialReceipt = value => { if (typeof value !== 'string') return value; try { return JSON.parse(value); } catch { return value; } };
+        function materialInput(raw) {
+          const input = materialReceipt(raw);
+          if (!input || typeof input !== 'object') return null;
+          return h('details', null, h('summary', null, L('当次资料操作输入', 'Material action input')),
+            fields([[L('资料编号', 'Material ID'), input.noteId], [L('草稿修订', 'Draft revision'), input.expectedRevision],
+              [L('版本编号', 'Version ID'), input.versionId], [L('候选编号', 'Candidate ID'), input.candidateIds?.join(', ')]].filter(([, v]) => v != null)));
+        }
+        // Older run records can contain the original authorization, session
+        // and source identity. Limit the expandable receipt to business fields.
+        const receiptFields = ({ noteId, versionId, version, candidateId, operationId, workId, runId, kind, index, status, ok, message, error, executed, failed, reused, guid, eventId, nativeId, url, docUrl }) =>
+          ({ noteId, versionId, version, candidateId, operationId, workId, runId, kind, index, status, ok, message, error, executed, failed, reused, guid, eventId, nativeId, url, docUrl });
         function MaterialFeedback({ value }) {
           if (typeof value === 'string') return h('p', { role: 'status', className: 'pa24-note' }, technicalText(value));
           if (!value) return null;
           return h('section', { className: 'pa24-note', 'aria-label': L('资料操作结果', 'Material action result') },
-            h('p', { role: 'status' }, technicalText(value.message || value.error) || L('操作已返回，详见结果。', 'Action returned; see the result.')), materialObjectLink(value),
+            h('p', { role: value.error ? 'alert' : 'status' }, technicalText(value.message || value.error) || L('操作已返回，详见结果。', 'Action returned; see the result.')), materialObjectLink(value),
             (value.results || []).map((row, index) => h('article', { key: index }, h('h4', null, L('候选 ', 'Candidate ') + ((row.index ?? index) + 1)),
               h('p', null, technicalText(row.error || row.message) || (row.changeProposal ? L('仅提出变更建议，尚未修改原对象。', 'Change proposed; original object unchanged.') : row.reused ? L('返回已有对象。', 'Existing object returned.') : row.ok ? L('已完成。', 'Completed.') : L('请核对回执。', 'Check the receipt.'))),
-              materialObjectLink(row), row.changeProposal && h(React.Fragment, null,
-                row.changeProposal.previous && h('section', null, h('h5', null, L('原参数', 'Previous parameters')), materialParameters(row.changeProposal.previous)),
-                h('section', null, h('h5', null, L('建议参数（需另行授权）', 'Proposed parameters (separate authorization required)')), materialParameters(row.changeProposal.proposed))))),
-            h('details', null, h('summary', null, L('完整操作回执', 'Full action receipt')), h('pre', { className: 'pa24-material-text' }, JSON.stringify(value, null, 2))));
+              materialObjectLink(row), proposalView(row.changeProposal))),
+            h('details', null, h('summary', null, L('操作回执详情', 'Receipt details')), h('pre', { className: 'pa24-material-text' }, JSON.stringify({ ...receiptFields(value), results: value.results?.map(receiptFields) }, null, 2))));
         }
-        function ReviewView({ workspace, binding, openRobot }) {
+        function ReviewView({ workspace, binding, openRobot, offline }) {
           const [query, setQuery] = React.useState(''), [status, setStatus] = React.useState('pending'), [offset, setOffset] = React.useState(0);
           const [list, setList] = React.useState({ data: null, key: '', error: '', busy: false }), [selected, setSelected] = React.useState(''), [versionId, setVersionId] = React.useState('');
           const [detail, setDetail] = React.useState(null), [detailError, setDetailError] = React.useState(''), [tick, setTick] = React.useState(0), [busy, setBusy] = React.useState(false), [feedback, setFeedback] = React.useState('');
           const [mode, setMode] = React.useState('draft'), [image, setImage] = React.useState(null), [imageError, setImageError] = React.useState(''), [preview, setPreview] = React.useState(false), [confirmed, setConfirmed] = React.useState(false);
-          const [selection, setSelection] = React.useState([]), [instruction, setInstruction] = React.useState(''), [editTick, redraw] = React.useState(0);
+          const [editTick, redraw] = React.useState(0);
           const epoch = React.useRef(0), detailEpoch = React.useRef(0), mounted = React.useRef(true);
           React.useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
           const limit = 20, key = JSON.stringify([binding, query, status, offset]);
           const editorKey = binding + ':' + selected, editor = materialEditors.get(editorKey);
-          const button = (name, label, action, props = {}) => h('button', { type: 'button', disabled: busy, onClick: action, ...props }, icon(name), label);
+          const button = (name, label, action, props = {}) => h('button', { type: 'button', onClick: action, ...props, disabled: busy || offline || props.disabled }, icon(name), label);
+          const refresh = () => { setTick(v => v + 1); setFeedback(''); };
           React.useEffect(() => {
             const abort = new AbortController(), seq = ++epoch.current;
+            if (offline) return;
             setList(old => ({ data: old.key === key ? old.data : null, key, error: '', busy: true }));
             rpc('materials', { workspaceBinding: binding, query, status, offset, limit }, abort.signal).then(data => {
               if (abort.signal.aborted || seq !== epoch.current) return;
               if (data.workspaceBinding !== binding || !Array.isArray(data.items)) throw new Error(L('资料响应与工作区不符。', 'Material response does not match this workspace.'));
               setList({ data, key, error: '', busy: false });
-            }).catch(e => { if (!abort.signal.aborted && seq === epoch.current) setList(old => ({ ...old, error: e.message, busy: false })); });
+            }).catch(e => { if (!abort.signal.aborted && seq === epoch.current) {
+              setList(old => ({ ...old, data: /权限|撤销|归属|工作区.*变化|身份|已失效|无权|拒绝|HTTP 40[13]/.test(e.originalMessage || e.message) ? null : old.data, error: e.originalMessage || e.message, busy: false }));
+            } });
             return () => abort.abort();
-          }, [key, tick]);
+          }, [key, tick, offline]);
           React.useEffect(() => {
             const abort = new AbortController(), seq = ++detailEpoch.current;
-            if (!selected) { setDetail(null); return () => abort.abort(); }
-            setDetailError('');
-            setDetail(old => old?.note.id === selected && old.workspaceBinding === binding ? old : null);
+            setDetail(null); setImage(null); setImageError(''); setDetailError(''); setPreview(false); setConfirmed(false);
+            if (offline || !selected) return;
             rpc('materials', { workspaceBinding: binding, kind: 'detail', noteId: selected, ...(versionId ? { versionId } : {}) }, abort.signal).then(data => {
               if (abort.signal.aborted || seq !== detailEpoch.current) return;
-              if (data.workspaceBinding !== binding || data.note?.id !== selected) throw new Error(L('资料归属已变化，请重新选择。', 'Material ownership changed. Select it again.'));
+              if (data.workspaceBinding !== binding || data.note?.id !== selected || (versionId && data.selected?.id !== versionId)) throw new Error(L('资料归属已变化，请重新选择。', 'Material ownership changed. Select it again.'));
               const old = materialEditors.get(editorKey);
               if (!old?.dirty) materialEditors.set(editorKey, { draft: data.material.draft, revision: data.material.revision, dirty: false });
               setDetail(data);
-            }).catch(e => { if (!abort.signal.aborted && seq === detailEpoch.current) setDetailError(e.message); });
+            }).catch(e => { if (!abort.signal.aborted && seq === detailEpoch.current) setDetailError(e.originalMessage || e.message); });
             return () => abort.abort();
-          }, [binding, selected, versionId, tick]);
-          const choose = id => { setSelected(id); setVersionId(''); setImage(null); setImageError(''); setPreview(false); setConfirmed(false); setSelection([]); setFeedback(''); };
+          }, [binding, selected, versionId, tick, offline]);
+          const choose = id => { setSelected(id); setVersionId(''); setFeedback(''); };
+          const filter = (setter, value) => { choose(''); setter(value); setOffset(0); };
           const updateDraft = patch => { if (!editor) return; materialEditors.set(editorKey, { ...editor, draft: { ...editor.draft, ...patch }, dirty: true }); setPreview(false); setConfirmed(false); redraw(editTick + 1); };
           const perform = async (action, payload = {}) => {
+            if (busy || offline) return;
             const seq = detailEpoch.current, id = selected; setBusy(true); setFeedback('');
             try {
-              const value = await rpc('action', { type: 'material.change', action, workspaceBinding: binding, noteId: id, requestId: crypto.randomUUID(), ...payload });
+              const value = await rpc('action', action === 'executeCandidate'
+                ? { type: 'ontology.act', action, workspaceBinding: binding, ...payload }
+                : { type: 'material.change', action, workspaceBinding: binding, noteId: id, requestId: crypto.randomUUID(), ...payload });
               if (!mounted.current || seq !== detailEpoch.current || selected !== id) return;
               if (action === 'save_draft') { const old = materialEditors.get(editorKey); materialEditors.set(editorKey, { ...old, dirty: false, revision: value.revision }); }
-              setFeedback(value); setPreview(false); setConfirmed(false); setTick(v => v + 1);
-            } catch (e) { if (mounted.current && seq === detailEpoch.current) setFeedback(e.message); }
+              if (action === 'link_meeting') setFeedback(L('已更新草稿关联，请重新发布审核。', 'Draft link saved. Publish it again for review.'));
+              else if (action === 'check_target') setFeedback(L('已核对办理位置，请检查详情后再确认。', 'Destination checked. Review the details before confirming.'));
+              else if (action === 'executeCandidate') setFeedback(value.status === 'succeeded' && value.nativeId
+                ? L('已取得平台回执，编号 ', 'Platform receipt received. ID ') + value.nativeId : L('结果待核对，请勿重复创建。', 'Check the receipt before retrying.'));
+              else setFeedback(value);
+              if (action === 'publish_draft') setVersionId('');
+              setTick(v => v + 1);
+            } catch (e) {
+              if (mounted.current && seq === detailEpoch.current) {
+                setFeedback({ error: e.originalMessage || e.message });
+                if (['check_target', 'executeCandidate', 'link_meeting'].includes(action)) setTick(v => v + 1);
+              }
+            }
             finally { if (mounted.current) setBusy(false); }
           };
           const field = (label, control) => h('label', { key: label, className: 'pa24-material-field' }, h('span', null, label), control);
@@ -711,30 +890,34 @@ window.__ModuleLoader__.load({
               c.before && h(React.Fragment, null, h('h5', null, L('发布前参数', 'Previous parameters')), materialParameters(c.before)), c.after && h(React.Fragment, null, h('h5', null, L('发布后参数', 'New parameters')), materialParameters(c.after)))),
             data.reordered && h('p', null, L('候选行动顺序已调整，关联标识保留。', 'Candidate order changed; identities are preserved.')),
             data.removed.map(c => h('section', { key: c.id }, h('h4', null, L('移除候选（不会删除外部对象）：', 'Removed candidate (external object remains): ') + c.summary), c.before && materialParameters(c.before))));
-          const detailReady = detail?.note.id === selected && editor;
+          const detailReady = !offline && detail?.note.id === selected && (!versionId || detail.selected?.id === versionId) && editor;
           const version = detailReady ? detail.selected : null;
-          const frozenCandidates = version?.content?.derivedStatus === 'ready' ? version.content.candidates || [] : [];
-          const source = detail?.material.source;
-          const originalView = detailReady && h('section', { className: 'pa24-card' }, h('h3', null, source?.kind === 'qwennote' ? L('听记来源原文', 'Original minutes') : L('保存的原稿', 'Saved originals')),
-            source?.kind === 'qwennote' ? h(React.Fragment, null, fields([[L('类型', 'Type'), source.type], [L('来源', 'Source'), source.title], [L('引用', 'Reference'), source.reference || '—'], [L('读取工具', 'Read tool'), source.toolName || '—']]), h('pre', { className: 'pa24-material-text' }, detail.sourceText))
-              : h(React.Fragment, null, h('div', { className: 'pa24-row' }, detail.pages.map(page => button('image', L('第 ' + page.pageNo + ' 页', 'Page ' + page.pageNo), async () => {
+          const originalView = detailReady && h(MaterialSource, { detail, timeZone: workspace.config?.timeZone || 'Asia/Shanghai', busy, choose,
+            bindMeeting: !editor.dirty && !versionId && detail.meeting && (editor.revision > 0 || detail.pages.some(page => page.status === 'saved')) && ((objectId, sourceId) => perform('link_meeting', {
+              objectId, sourceId, confirmed: true, expectedRevision: editor.revision,
+            })) },
+            h(React.Fragment, null, h('div', { className: 'pa24-row' }, detail.pages.map(page => button('image', L('第 ' + page.pageNo + ' 页', 'Page ' + page.pageNo), async () => {
                 const seq = detailEpoch.current; setImageError('');
-                try { const data = await rpc('materials', { kind: 'original', noteId: selected, pageNo: page.pageNo, workspaceBinding: binding }); if (seq === detailEpoch.current && mounted.current) { if (data.workspaceBinding !== binding) throw new Error(L('工作区已变化', 'Workspace changed')); setImage(data); } }
+                try { const data = await rpc('materials', { kind: 'original', noteId: selected, pageNo: page.pageNo, workspaceBinding: binding }); if (seq === detailEpoch.current && mounted.current) { if (data.workspaceBinding !== binding || data.pageNo !== page.pageNo) throw new Error(L('原稿归属已变化。', 'Original changed.')); setImage(data); } }
                 catch (e) { if (seq === detailEpoch.current && mounted.current) setImageError(e.message); }
               }, { key: page.pageNo, disabled: page.status !== 'saved' || busy }))), imageError && h('p', { role: 'alert', className: 'pa24-error' }, imageError), image && h('img', { src: image.data, alt: L('已核验原稿第 ' + image.pageNo + ' 页', 'Verified original page ' + image.pageNo), className: 'pa24-original' }), !image && h('p', { className: 'pa24-meta' }, L('选择页码读取已保存原稿；显示前核对原件摘要。', 'Choose a page to read the saved original; its digest is checked first.'))));
           return h('section', { className: 'pa24-materials' },
-            sectionHead('pen', null, L('对照原稿、识别结果、草稿和冻结版本。保存与发布分开，批准或退回仍在飞书。', 'Compare originals, recognition, drafts, and frozen versions. Save and publish separately; approve or return in Feishu.'), button('refresh', L('刷新资料', 'Refresh materials'), () => setTick(v => v + 1), { disabled: busy || list.busy }), 'danger'),
+            sectionHead('pen', null, L('对照原稿、识别结果、草稿和冻结版本。保存与发布分开，批准或退回仍在飞书。', 'Compare originals, recognition, drafts, and frozen versions. Save and publish separately; approve or return in Feishu.'), button('refresh', L('刷新资料', 'Refresh materials'), refresh, { disabled: busy || list.busy }), 'danger'),
             list.data && capKpi([[list.data.counts.awaiting_review || 0, L('待审笔记', 'Pending notes')], [list.data.counts.returned || 0, L('退回笔记', 'Returned notes')], [list.data.counts.needs_rereview || 0, L('需重审笔记', 'Notes needing review')], [list.data.counts.verificationUnknown || 0, L('核验异常', 'Verification errors')]]),
-            h('div', { className: 'pa24-source-fields' }, field(L('标题或资料编号', 'Title or material ID'), h('input', { value: query, onChange: e => { setQuery(e.target.value); setOffset(0); } })), field(L('资料状态', 'Material status'), h('select', { value: status, onChange: e => { setStatus(e.target.value); setOffset(0); } }, [['pending','待处理','Pending'],['','全部资料','All materials'],['collected','草稿待发布','Draft'],['approved','已审核','Approved'],['returned','已退回','Returned'],['needs_rereview','需重审','Needs review']].map(([value, zh, en]) => h('option', { key: value, value }, L(zh, en)))))),
-            list.busy && h('p', { role: 'status' }, L('正在读取资料…', 'Reading materials…')),
-            list.error && h('div', { role: 'alert', className: 'pa24-error' }, list.error, list.data && h('p', null, L('当前显示上次读取的内容。', 'Showing the last successful read.')), button('refresh', L('重试读取', 'Retry read'), () => setTick(v => v + 1))),
+            h('div', { className: 'pa24-source-fields' }, field(L('标题或资料编号', 'Title or material ID'), h('input', { value: query, disabled: busy || offline, onChange: e => filter(setQuery, e.target.value) })), field(L('资料状态', 'Material status'), h('select', { value: status, disabled: busy || offline, onChange: e => filter(setStatus, e.target.value) }, [['pending','待处理','Pending'],['','全部资料','All materials'],['collected','草稿待发布','Draft'],['approved','已审核','Approved'],['returned','已退回','Returned'],['needs_rereview','需重审','Needs review']].map(([value, zh, en]) => h('option', { key: value, value }, L(zh, en)))))),
+            list.busy && !offline && h('p', { role: 'status' }, L('正在读取资料…', 'Reading materials…')),
+            list.error && h('div', { role: 'alert', className: 'pa24-error' }, technicalText(list.error), list.data && h('p', null, L('当前显示上次读取的内容。', 'Showing the last successful read.')), button('refresh', L('重试读取', 'Retry read'), refresh)),
             list.data && h(React.Fragment, null, h('p', { className: 'pa24-meta' }, list.data.matched + L(' 条匹配 / ', ' matching / ') + list.data.total + L(' 份资料', ' total materials')),
               list.data.items.length ? list.data.items.map(row => h('article', { key: row.id, className: 'pa24-job' }, h('div', { className: 'pa24-row pa24-between' }, button('note', row.title || row.id, () => choose(row.id), { 'aria-pressed': selected === row.id }), badge(L(...materialStatus(row.status)), row.status === 'approved' ? 'blue' : 'amber')),
-                h('p', { className: 'pa24-meta' }, (({ images: L('手写原稿', 'Handwriting'), transcript: L('听记转写', 'Transcript'), minutes: L('听记纪要', 'Minutes'), 'quick-note': L('速记', 'Quick note') })[row.materialType] || row.materialType) + ' · ' + (row.latest ? 'v' + row.latest.version + ' · ' : '') + date(row.updatedAt, workspace.config?.timeZone))))
-                : !list.busy && empty('note', 'neutral', list.data.total ? L('没有匹配资料', 'No matching materials') : L('尚无资料记录', 'No materials yet'), L('在飞书提交手写原稿，或在本地对话选择听记资料。', 'Submit originals in Feishu or select minutes in local chat.'), button('chat', L('打开本地对话', 'Open local chat'), openRobot)),
-              list.data.matched > limit && h('nav', { className: 'pa24-row', 'aria-label': L('资料分页', 'Material pages') }, button('chevron', L('上一页', 'Previous'), () => setOffset(Math.max(0, offset - limit)), { disabled: offset === 0 }), h('span', null, Math.floor(offset / limit) + 1), button('chevron', L('下一页', 'Next'), () => setOffset(offset + limit), { disabled: offset + limit >= list.data.matched }))),
-            selected && !detailReady && !detailError && h('p', { role: 'status' }, L('正在读取资料详情…', 'Reading material details…')), detailError && h('p', { role: 'alert', className: 'pa24-error' }, detailError),
+                h('p', { className: 'pa24-meta' }, materialType(row.sourceKind, row.materialType) + ' · ' + (row.latest ? 'v' + row.latest.version + ' · ' : '') + date(row.updatedAt, workspace.config?.timeZone))))
+                : !list.busy && !list.error && empty('note', 'neutral', list.data.total ? L('没有匹配资料', 'No matching materials') : L('尚无资料记录', 'No materials yet'), list.data.total ? L('试试其他标题，或查看已审核资料中的候选行动。', 'Try another title or view actions in approved materials.') : L('在飞书提交手写原稿，或在本地对话选择听记资料。', 'Submit originals in Feishu or select minutes in local chat.'),
+                    list.data.total ? button('search', L('查看全部资料', 'Show all materials'), () => { setQuery(''); filter(setStatus, ''); }) : button('chat', L('打开本地对话', 'Open local chat'), openRobot)),
+              list.data.matched > limit && h('nav', { className: 'pa24-row', 'aria-label': L('资料分页', 'Material pages') }, button('chevron', L('上一页', 'Previous'), () => { choose(''); setOffset(Math.max(0, offset - limit)); }, { disabled: offset === 0 }), h('span', null, Math.floor(offset / limit) + 1), button('chevron', L('下一页', 'Next'), () => { choose(''); setOffset(offset + limit); }, { disabled: offset + limit >= list.data.matched }))),
+            offline && h('p', { role: 'status' }, L('连接已断开，列表为上次读取结果。恢复连接后重新核对详情。', 'Offline. The list shows the last read. Check details again after reconnecting.')),
+            !offline && selected && !detailReady && !detailError && h('p', { role: 'status' }, L('正在读取资料详情…', 'Reading material details…')),
+            detailError && h('div', { role: 'alert', className: 'pa24-error' }, technicalText(detailError), button('refresh', L('重试读取详情', 'Retry details'), refresh)),
             detailReady && h('section', { className: 'pa24-card' }, h('h2', null, detail.note.title),
+              h('p', { className: 'pa24-meta' }, L('草稿修订 ', 'Draft revision ') + detail.material.revision + (version ? ' · v' + version.version + ' · ' + L(...materialStatus(version.status)) : L(' · 尚未发布', ' · Unpublished'))),
               h('div', { className: 'pa24-row', role: 'tablist', 'aria-label': L('资料对照视图', 'Material comparison views') }, MATERIAL_TABS.map(([value, zh, en], index) => button('note', L(zh, en), () => setMode(value), {
                 key: value, id: 'pa24-material-tab-' + value, role: 'tab', 'aria-selected': mode === value, 'aria-controls': 'pa24-material-content', tabIndex: mode === value ? 0 : -1, className: mode === value ? 'pa24-filter-active' : 'pa24-quiet',
                 onKeyDown: e => { const next = e.key === 'ArrowRight' ? (index + 1) % MATERIAL_TABS.length : e.key === 'ArrowLeft' ? (index + MATERIAL_TABS.length - 1) % MATERIAL_TABS.length : e.key === 'Home' ? 0 : e.key === 'End' ? MATERIAL_TABS.length - 1 : null;
@@ -749,22 +932,24 @@ window.__ModuleLoader__.load({
                   editor.draft.candidates.map((candidate, index) => h('fieldset', { key: candidate.id || 'new-' + index }, h('legend', null, L('候选 ', 'Candidate ') + (index + 1)),
                     [['summary','行动摘要','Action'],['sourceQuote','来源原话','Source quote'],['due','截止日期（可空）','Due date (optional)'],['start','日程开始（可空）','Event start (optional)'],['end','日程结束（可空）','Event end (optional)'],['sourceId','目标来源 ID（可空）','Source ID (optional)'],['company','公司（可空）','Company (optional)'],['project','项目（可空）','Project (optional)']].map(([key, zh, en]) => field(L(zh, en), h('input', { value: candidate[key] || '', disabled: busy, onChange: e => updateDraft({ candidates: editor.draft.candidates.map((c, i) => i === index ? { ...c, [key]: e.target.value } : c) }) }))),
                     field(L('负责人 ID（逗号分隔；空为本人）', 'Assignee IDs (comma separated; default owner)'), h('input', { value: (candidate.assigneeIds || []).join(','), disabled: busy, onChange: e => updateDraft({ candidates: editor.draft.candidates.map((c, i) => i === index ? { ...c, assigneeIds: e.target.value ? e.target.value.split(',').map(x => x.trim()).filter(Boolean) : undefined } : c) }) })),
+                    field(L('本项疑点（每行一项）', 'Open questions for this action (one per line)'), h('textarea', { value: (candidate.unknowns || []).join('\n'), rows: 2, disabled: busy, onChange: e => updateDraft({ candidates: editor.draft.candidates.map((c, i) => i === index ? { ...c, unknowns: e.target.value.split('\n').filter(Boolean) } : c) }) })),
                     h('div', { className: 'pa24-row' }, button('chevron', L('上移', 'Move up'), () => { const rows = [...editor.draft.candidates]; [rows[index-1], rows[index]] = [rows[index], rows[index-1]]; updateDraft({ candidates: rows }); }, { disabled: index === 0 || busy }), button('close', L('移除候选', 'Remove candidate'), () => updateDraft({ candidates: editor.draft.candidates.filter((_, i) => i !== index) }))))),
                   button('plus', L('添加候选', 'Add candidate'), () => updateDraft({ candidates: [...editor.draft.candidates, { summary: '' }] })),
                   h('details', null, h('summary', null, L('逐页转写、疑点定位与 AI 建议', 'Page transcripts, doubt locations, and AI suggestions')), field(L('高级草稿字段 JSON', 'Advanced draft JSON'), h('textarea', { rows: 12, defaultValue: JSON.stringify({ pages: editor.draft.pages || [], doubts: editor.draft.doubts || [], diagrams: editor.draft.diagrams || [], suggestions: editor.draft.suggestions, relativeDates: editor.draft.relativeDates }, null, 2), onBlur: e => { try { const value = JSON.parse(e.target.value); updateDraft(Object.fromEntries(['pages','doubts','diagrams','suggestions','relativeDates'].filter(key => key in value).map(key => [key, value[key]]))); } catch { setFeedback(L('高级字段 JSON 无效，未应用。', 'Invalid advanced JSON; not applied.')); } } }))),
                   h('div', { className: 'pa24-row pa24-material-actions' }, button('check', L('保存草稿', 'Save draft'), () => perform('save_draft', { expectedRevision: editor.revision, draft: editor.draft }), { disabled: busy || !editor.dirty }), button('external', L('预览发布', 'Preview publication'), () => { setPreview(true); setConfirmed(false); }, { disabled: busy || editor.dirty || editor.revision === 0 })),
                   preview && h('section', { className: 'pa24-card' }, h('h3', null, L('发布这份草稿为新的待审版本', 'Publish this draft for review')), diffView(detail.diff), h('p', null, L('将创建飞书文档并发审核卡；内容审核不执行候选行动。', 'Creates a Feishu document and review card; review does not execute actions.')), field(L('已核对正文、原稿顺序与候选参数', 'I checked the body, original order, and candidate parameters'), h('input', { type: 'checkbox', checked: confirmed, onChange: e => setConfirmed(e.target.checked) })), button('external', L('确认发布', 'Confirm publication'), () => perform('publish_draft', { expectedRevision: editor.revision, instruction: L('主人在资料面板核对差异后明确发布此修订为待审版本', 'The owner reviewed the differences in the materials panel and explicitly publishes this revision for review') }), { disabled: busy || !confirmed || editor.dirty }))),
-                mode === 'version' && h(React.Fragment, null, field(L('冻结版本', 'Frozen version'), h('select', { value: version?.id || '', onChange: e => { setVersionId(e.target.value); setSelection([]); } }, detail.versions.map(v => h('option', { key: v.id, value: v.id }, 'v' + v.version + ' · ' + L(...materialStatus(v.status)))))),
-                  version ? h(React.Fragment, null, badge(L(...materialStatus(version.status)), version.status === 'approved' ? 'blue' : 'amber'), h('pre', { className: 'pa24-material-text' }, version.content.transcript || version.doc_snapshot),
-                    h('details', null, h('summary', null, L('查看冻结文档及完整派生字段', 'Frozen document and derived fields')), h('p', { className: 'pa24-meta' }, L('指纹：', 'Fingerprint: ') + version.fingerprint), h('pre', { className: 'pa24-material-text' }, version.doc_snapshot), h('pre', { className: 'pa24-material-text' }, JSON.stringify(version.content, null, 2))),
-                    version.doc_url && h('a', { className: 'pa24-link-button', href: version.doc_url, target: '_blank', rel: 'noreferrer' }, icon('external'), L('前往飞书版本文档', 'Open Feishu version document')),
-                    h('div', { className: 'pa24-row' }, button('shield', L('核验当前内容', 'Verify current content'), () => perform('verify')), button('chat', L('重发审核入口', 'Resend review entry'), () => perform('resend', { versionId: version.id }), { disabled: busy || version.id !== detail.versions.at(-1)?.id || version.status !== 'pending_review' })),
-                    h('h3', null, L('审核凭证与状态同步', 'Review decisions and status sync')), detail.decisions.map(d => h('p', { key: d.id, className: 'pa24-note' }, `${d.version_id} · ${d.decision} · ${d.reviewer_open_id} · ${date(d.decided_at, workspace.config?.timeZone)} · ${d.doc_sync_status}${d.doc_sync_error ? ' · ' + d.doc_sync_error : ''}`))) : h('p', null, L('尚未发布待审版本。', 'No published review version.'))),
-                mode === 'actions' && h(React.Fragment, null, h('h3', null, L('冻结版本的候选行动', 'Candidate actions from the frozen version')), h('p', null, L('仅当前已审且内容仍一致的版本可执行。旧对象保留关联；变化先形成建议。', 'Only the current approved, unchanged version can execute. Existing objects remain linked; changes become proposals.')),
-                  frozenCandidates.length ? frozenCandidates.map((c, index) => { const id = c.id || `legacy-${version.version}-${index}`; return h('article', { key: id, className: 'pa24-job' }, field(c.summary, h('input', { type: 'checkbox', checked: selection.includes(id), disabled: busy || version.status !== 'approved' || version.id !== detail.versions.at(-1)?.id, onChange: e => setSelection(e.target.checked ? [...selection, id] : selection.filter(x => x !== id)) })), h('p', { className: 'pa24-note' }, c.sourceQuote || L('来源原话未单列，请核对正文。', 'Source quote is not separate; check the body.')), materialParameters(c), h('details', null, h('summary', null, L('完整候选字段', 'Full candidate fields')), h('pre', { className: 'pa24-material-text' }, JSON.stringify(c, null, 2)))); }) : h('p', null, L('没有可执行的同源候选；请整理草稿并发布审核。', 'No proven candidate actions; edit and publish a draft.')),
-                  field(L('本次明确授权', 'Authorization for this action'), h('textarea', { value: instruction, rows: 3, onChange: e => setInstruction(e.target.value), placeholder: L('例如：按以上最终参数执行选中的行动', 'Execute the selected actions with the shown parameters') })),
-                  button('check', L('授权执行所选行动', 'Authorize selected actions'), () => perform('adopt_actions', { versionId: version.id, candidateIds: selection, instruction }), { disabled: busy || !selection.length || !instruction.trim() || version?.status !== 'approved' || editor.dirty }),
-                  h('h3', null, L('已有对象与执行回执', 'Linked objects and receipts')), detail.actions.map(link => h('article', { key: link.candidate_id, className: 'pa24-job' }, h('p', null, link.parameters.summary + ' · ' + ({ succeeded: L('已成功', 'Succeeded'), failed: L('执行失败', 'Failed'), unknown: L('结果待核对', 'Result needs verification'), running: L('处理中', 'Running'), staged: L('已登记', 'Recorded') }[link.operation?.status] || L('尚未执行', 'Not executed'))), materialObjectLink(link.operation?.receipt), h('details', null, h('summary', null, L('授权版本、最终参数与回执', 'Authorized version, parameters, and receipt')), h('pre', { className: 'pa24-material-text' }, JSON.stringify(link, null, 2))))))))),
+                mode === 'version' && h(React.Fragment, null, field(L('冻结版本', 'Frozen version'), h('select', { value: version?.id || '', disabled: busy, onChange: e => { setVersionId(e.target.value === detail.versions.at(-1)?.id ? '' : e.target.value); setFeedback(''); } }, detail.versions.map(v => h('option', { key: v.id, value: v.id }, 'v' + v.version + ' · ' + L(...materialStatus(v.status)))))),
+                  version ? h(React.Fragment, null, badge(L(...materialStatus(version.status)), version.status === 'approved' ? 'blue' : 'amber'), h('pre', { className: 'pa24-material-text' }, version.content.transcript || version.normalized_text || L('无法读取冻结正文。', 'Frozen text unavailable.')),
+                    h('details', null, h('summary', null, L('查看版本编号与派生字段', 'Version ID and derived fields')), h('p', { className: 'pa24-meta' }, L('指纹：', 'Fingerprint: ') + version.fingerprint), h('p', { className: 'pa24-meta' }, version.id), h('pre', { className: 'pa24-material-text' }, JSON.stringify(version.content, null, 2))),
+                    (/^https?:\/\//.test(version.doc_url || '')) && h('a', { className: 'pa24-link-button', href: version.doc_url, target: '_blank', rel: 'noreferrer' }, icon('external'), L('前往飞书版本文档', 'Open Feishu version document')),
+                    h('div', { className: 'pa24-row' }, button('shield', L('核验当前内容', 'Verify current content'), () => perform('verify'), { disabled: version.id !== detail.versions.at(-1)?.id }), button('chat', L('重发审核入口', 'Resend review entry'), () => perform('resend', { versionId: version.id }), { disabled: busy || version.id !== detail.versions.at(-1)?.id || version.status !== 'pending_review' })),
+                    h('h3', null, L('审核凭证与状态同步', 'Review decisions and status sync')),
+                    !detail.decisions.some(d => d.version_id === version.id) && h('p', { className: 'pa24-meta' }, L('该版本没有人工审核凭证。', 'This version has no review decision.')),
+                    detail.decisions.filter(d => d.version_id === version.id).map(d => h('details', { key: d.id },
+                      h('summary', null, (d.decision === 'approve' ? L('已批准', 'Approved') : L('已退回', 'Returned')) + ' · ' + date(d.decided_at, workspace.config?.timeZone)),
+                      fields([[L('审核人', 'Reviewer'), d.reviewer_open_id], [L('审核凭证', 'Review receipt'), d.id],
+                        [L('文档同步', 'Document sync'), d.doc_sync_status === 'synced' ? L('已同步', 'Synced') : d.doc_sync_status === 'failed' ? L('同步失败', 'Sync failed') : L('待同步', 'Pending sync')]])))) : h('p', null, L('尚未发布待审版本。', 'No published review version.'))),
+                mode === 'actions' && h(MaterialActions, { detail, busy, dirty: editor.dirty, perform })))),
               feedback && h(MaterialFeedback, { value: feedback }), busy && h('p', { role: 'status' }, L('正在处理，请等待回执…', 'Working; waiting for the receipt…')));
         }
 
@@ -1641,15 +1826,18 @@ window.__ModuleLoader__.load({
               h('div', { className: 'pa24-helper' }, L('待审文档直接建在知识库里，审核卡片即「写完了请审核」通知；批准或退回走版本状态机，文档位置不变。', 'Pending review docs are created inside the wiki; the review card is the “done, please review” notice. Approve/reject work through the version state machine and never move the doc.'))));
         }
 
+        const minutesReadLabel = read => read?.state === 'failed' ? L('本次读取失败', 'Read failed')
+          : read?.state === 'succeeded' && read.recording_id ? L('本次已读取指定听记正文', 'Recording text read successfully')
+          : L('正文或原始编号未核实', 'Text or recording ID unverified');
         // 二级详情：QwenNote 听记（F18 WP3 的面板落点，状态来自维护健康）。
         function MinutesDetail({ state, extra, button, openRobot, openCard }) {
           const config = state.workspace ? state.workspace.config : null;
           const cap = extra.health?.capabilities?.find(row => row.id === 'qwennote-channel');
           const configured = qwennoteConfigured(config);
           const [view, refresh] = useRpc('minutes', {}, [state.workspaceBinding]);
-          const minutes = view.data;
+          const minutes = view.data?.workspaceBinding === state.workspaceBinding ? view.data : null;
           return h('div', null,
-            sectionHead('note', L('QwenNote 听记', 'QwenNote minutes'), L('录音卡转写/纪要/速记经 mcp__qwennote__* 工具进入本地24私助会话（仅本地会话；飞书入口与 Worker 不放行）。', 'Recorder transcripts, minutes, and quick notes reach the local 24PA session via mcp__qwennote__* tools (local session only; the Feishu entry and workers stay excluded).'),
+            sectionHead('note', L('QwenNote 听记', 'QwenNote minutes'), L('仅在本地对话中按需读取听记。一次成功只证明当时读到了该份正文。', 'Read recordings on request in local chat. A successful read applies only to that recording at that time.'),
               h('div', { className: 'pa24-row' },
                 button('code', L('打开本地工具配置', 'Open local tool config'), () => openCard('config', 'pa24-extra-tools'), { className: 'pa24-quiet' }),
                 button('chat', L('在本地查询或读取听记', 'Query or read minutes in local chat'), openRobot, { className: 'pa24-quiet' }),
@@ -1657,12 +1845,12 @@ window.__ModuleLoader__.load({
             view.status === 'error' && h('p', { role: 'alert', className: 'pa24-error' }, view.error),
             h('section', { className: 'pa24-card' },
               fields([
-                [L('工作区放行', 'Workspace allowance'), configured ? (config.extraLocalTools || []).join(L('、', ', ')) : L('尚未放行（可在参数表单的高级工具区配置）', 'Not allowed yet (configure in the advanced tools section)')],
-                [L('通道健康', 'Channel health'), cap ? cap.message : L('尚无健康结论；在运行与维护读取健康状态后显示', 'No health verdict yet — shows after reading health under Operations & maintenance')],
-                [L('工具挂载', 'Tool mount'), minutes ? minutes.mounted == null ? L('尚未核验本地会话挂载', 'Local session mount not checked') : minutes.mounted ? L('已挂载（不等于可读）', 'Mounted (readability unproven)') : L('未挂载', 'Not mounted') : L('正在读取…', 'Loading…')],
-                [L('实际调用证据', 'Actual call evidence'), minutes?.lastRead ? (minutes.lastRead.state === 'succeeded' ? L('最近一次调用成功', 'Last call succeeded') : L('最近一次调用失败', 'Last call failed')) + ' · ' + date(minutes.lastRead.read_at, config?.timeZone) + ' · ' + minutes.lastRead.tool_name : L('尚无本工作区当前配置的实际读取回执', 'No actual read receipt for the current workspace configuration')],
+                [L('工作区放行', 'Workspace allowance'), configured ? (config.extraLocalTools || []).filter(name => name.startsWith('mcp__qwennote__')).join(L('、', ', ')) : L('尚未放行（可在参数表单的高级工具区配置）', 'Not allowed yet (configure in the advanced tools section)')],
+                [L('通道健康', 'Channel health'), cap ? knownText(cap.message) || L('请核对通道状态', 'Check channel status') : L('尚无健康结论；在运行与维护读取健康状态后显示', 'No health verdict yet — shows after reading health under Operations & maintenance')],
+                [L('工具挂载', 'Tool mount'), minutes ? minutes.mounted == null ? L('尚未核验本地会话挂载', 'Local session mount not checked') : minutes.mounted ? L('已挂载（不等于可读）', 'Mounted (readability unproven)') : L('未挂载', 'Not mounted') : view.status === 'loading' ? L('正在读取…', 'Loading…') : L('尚未核实', 'Unverified')],
+                [L('最近一次读取', 'Last read'), !minutes ? L('尚未核实', 'Unverified') : minutes.lastRead ? [minutesReadLabel(minutes.lastRead), minutes.lastRead.recording_id, date(minutes.lastRead.read_at, config?.timeZone), minutes.lastRead.tool_name].filter(Boolean).join(' · ') : L('尚无本工作区当前配置的实际读取回执', 'No actual read receipt for the current workspace configuration')],
               ]),
-              nextStrip(L('首次接入：profile 配置 dsh-mcp-client 条目（serverName qwennote）→ 本人浏览器完成一次授权 → 参数表单的高级工具区放行 mcp__qwennote__*。', 'First-time setup: add the dsh-mcp-client entry (serverName qwennote) to the profile → authorize once from your browser → allow mcp__qwennote__* in the advanced tools section of the config form.')),
+              nextStrip(L('首次接入请在宿主中连接听记，由本人完成浏览器授权，再在本地工具配置中放行所需读取工具。', 'Connect QwenNote in the host, authorize in your browser, then allow the required read tools in local tool settings.')),
               h('div', { className: 'pa24-helper' }, L('普通刷新不读取听记。请在本地对话先查询、读取，再明确选择保存哪份资料；所选文字可整理成草稿并进入审核，候选行动另行授权。不自动改源、同步全库或写记忆。', 'Refresh does not read minutes. Query and read in local chat, then explicitly choose material to save as a draft for review. Actions need separate authorization; no automatic source edits, library sync, or memory writes.')),
               button('pen', L('查看资料审核与候选行动', 'Open material review and actions'), () => openCard('review')),
               minutes?.tools?.length > 0 && h('details', null, h('summary', null, L('本地已挂载工具', 'Mounted local tools')), h('ul', null, minutes.tools.map(tool => h('li', { key: tool.name }, tool.name + (tool.description ? ' · ' + tool.description : '')))))));
@@ -2613,13 +2801,13 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', onClick: () => setRefresh(value => value + 1) }, L('刷新运行状态', 'Refresh run status')),
             error && h('p', { role: 'alert', className: 'pa24-error' }, error), !detail && h('p', { role: 'status' }, L('正在读取运行…', 'Reading run…')),
             run && h('div', null,
-              overview && h(React.Fragment, null, run.snapshot?.executor === 'material-action' && h('p', { className: 'pa24-note' }, L('资料直接操作，未启动模型；结果返回原发起入口。重试请回原资料核对回执后明确操作。', 'Direct material action; no model started. Results return to the original entry. Check receipts in the material before retrying.')), h('p', null, runStatusLabel(run.status)), h('p', null, directMaterial ? run.snapshot.title : run.instruction), run.progress && h('p', null, run.progress), run.result && (directMaterial ? h(MaterialFeedback, { value: materialResult }) : h('pre', { className: 'pa24-json' }, run.result)), directMaterial && h('details', null, h('summary', null, L('当次资料操作输入', 'Material action input')), h('pre', { className: 'pa24-json' }, run.instruction)),
+              overview && h(React.Fragment, null, run.snapshot?.executor === 'material-action' && h('p', { className: 'pa24-note' }, L('资料直接操作，未启动模型；结果返回原发起入口。重试请回原资料核对回执后明确操作。', 'Direct material action; no model started. Results return to the original entry. Check receipts in the material before retrying.')), h('p', null, runStatusLabel(run.status)), h('p', null, directMaterial ? run.snapshot.title : run.instruction), run.progress && h('p', null, run.progress), run.result && (directMaterial ? h(MaterialFeedback, { value: materialResult }) : h('pre', { className: 'pa24-json' }, run.result)), directMaterial && materialInput(run.instruction),
                 run.progress_detail && h('div', null, h('p', null, L('已完成：', 'Completed: ') + run.progress_detail.completed), h('p', null, L('下一步：', 'Next: ') + run.progress_detail.next)),
                 detail.execution && h('p', null, L('累计执行 ', 'Execution ') + Math.round(detail.execution.executionMs / 1000) + L(' 秒；剩余 ', ' s; remaining ') + Math.round(detail.execution.remainingMs / 1000) + L(' 秒', ' s')),
                 detail.execution?.blocks.map(block => h('p', { key: block.key }, block.reason)),
                 detail.execution?.stop && h('p', null, detail.execution.stop.settledAt ? L('宿主已确认停止', 'Host confirmed stop') : L('已请求停止，仍等待确认', 'Stop requested; awaiting confirmation')),
                 h('button', { type: 'button', onClick: () => openWork(run.work_item_id) }, L('查看原助理交办', 'Open original work')),
-                h('h4', null, L('补充收到与采用', 'Input receipt and adoption')), (detail.inputs || []).map(row => h('div', { key: row.execution_id }, h('p', null, ({ prepared: L('待接纳', 'Awaiting admission'), received: L('已收到，尚未采用', 'Received, not adopted'), adopted: L('已在原回合采用', 'Adopted in original turn'), rejected: L('未接纳', 'Not admitted'), unknown: L('接纳待核对', 'Admission uncertain') })[row.status]), h('p', null, row.instruction))),
+                h('h4', null, L('补充收到与采用', 'Input receipt and adoption')), (detail.inputs || []).map(row => h('div', { key: row.execution_id }, h('p', null, ({ prepared: L('待接纳', 'Awaiting admission'), received: L('已收到，尚未采用', 'Received, not adopted'), adopted: L('已在原回合采用', 'Adopted in original turn'), rejected: L('未接纳', 'Not admitted'), unknown: L('接纳待核对', 'Admission uncertain') })[row.status]), directMaterial ? materialInput(row.instruction) : h('p', null, row.instruction))),
                 h('h4', null, L('工具动作与原回执', 'Tool actions and original receipts')), (detail.calls || []).map(call => h('details', { key: call.id }, h('summary', null, call.tool + ' · ' + t(call.status)), h('pre', { className: 'pa24-json' }, JSON.stringify({ arguments: call.args, result: call.result }, null, 2)))),
                 !!detail.reviews?.length && h('details', null, h('summary', null, detail.reviewed ? L('当前证据已核对', 'Current evidence reviewed') : L('已有核对，待核验新证据', 'Previous findings; new evidence needs review')), detail.reviews.map(row => h('pre', { key: row.request_id, className: 'pa24-json' }, JSON.stringify(row.record.result, null, 2)))),
                 detail.work && ['stopped','failed','timed_out','completed'].includes(run.status) && h(WorkerRunReview, { detail, binding, changed: () => setRefresh(value => value + 1) }),
@@ -2807,7 +2995,7 @@ window.__ModuleLoader__.load({
           const workChanged = () => { model.update({ tick: (model.getSnapshot().tick || 0) + 1 }); void refresh().catch(() => {}); };
           const workDrawer = work ? h(React.Fragment, null, workErrorNotice,
             h('section', { className: 'pa24-form-section' }, h('h3', null, L('交办概览', 'Work overview')), h('p', null, badgeOf(work.work.status)),
-              work.work.id.startsWith('pa24-material-') ? h('details', null, h('summary', null, L('当次资料操作输入', 'Material action input')), h('pre', { className: 'pa24-json' }, work.work.instruction)) : h('p', null, work.work.instruction),
+              work.work.id.startsWith('pa24-material-') ? materialInput(work.work.instruction) : h('p', null, work.work.instruction),
               work.work.progress_detail && fields([[L('真实阶段', 'Current stage'), workStage(work.work)], [L('已完成', 'Completed'), work.work.progress_detail.completed], ...(workNext(work.work) ? [[L('下一步', 'Next'), workNext(work.work)]] : [])]),
               !work.work.progress_detail && work.work.progress && h('p', null, workStage(work.work)),
               work.work.result && (work.work.id.startsWith('pa24-material-') ? h(MaterialFeedback, { value: materialReceipt(work.work.result) }) : h('pre', { className: 'pa24-json' }, work.work.result)),
@@ -3442,13 +3630,13 @@ window.__ModuleLoader__.load({
             detail: helpers => h(CalendarDetail, { key: helpers.state.workspaceBinding, ...helpers }),
           },
           {
-            id: 'review', cat: 'knowledge', tone: 'danger', icon: 'pen', title: ['手写审核', 'Handwriting review'], sub: ['待审文档与版本核验', 'Pending versions & verification'], action: ['打开审核', 'Open review'],
+            id: 'review', cat: 'knowledge', tone: 'danger', icon: 'pen', title: ['手写审核', 'Handwriting review'], sub: ['会议资料、手写原稿与候选行动', 'Meetings, handwritten notes and actions'], action: ['打开审核', 'Open review'],
             tier: ({ extra }) => (extra.review ? (extra.review.count > 0 ? 'warn' : 'ok') : 'unchecked'),
             label: ({ extra }) => (extra.review && extra.review.count > 0 ? L('待审 ' + extra.review.count, extra.review.count + ' to review') : null),
             body: ({ extra }) => (extra.review && extra.review.count > 0
               ? h('div', null, capKpi([[String(extra.review.count), L('待处理', 'To review')], [String(extra.review.counts?.returned ?? 0), L('已退回', 'Returned')], [String(extra.review.counts?.needs_rereview ?? 0), L('需重审', 'Needs review')], [String(extra.review.counts?.verificationUnknown ?? 0), L('核验未知', 'Unverified')]]), h('p', { className: 'pa24-meta' }, L('批准/退回在飞书审核卡上完成', 'Approve/return happens on the Feishu review card')))
-              : h('p', { className: 'pa24-meta' }, L('拍照整理后的待审版本会出现在这里', 'Pending versions from photographed notes appear here'))),
-            detail: helpers => (helpers.workspace ? h(ReviewView, { key: helpers.state.workspaceBinding, workspace: helpers.workspace, binding: helpers.state.workspaceBinding, openRobot: helpers.openRobot }) : empty('pen', 'blue', L('尚未绑定工作区', 'No workspace bound'), L('在接入与设置的「工作区与配置」绑定工作区后，手写审核队列会显示在这里。', 'Bind a workspace via Workspace & config under Connections & setup and the review queue will show up here.'))),
+              : h('p', { className: 'pa24-meta' }, L('在这里核对资料或查看已审核的候选行动。', 'Review materials and check actions from approved notes.'))),
+            detail: helpers => (helpers.workspace ? h(ReviewView, { key: helpers.state.workspaceBinding, workspace: helpers.workspace, binding: helpers.state.workspaceBinding, offline: helpers.offline, openRobot: helpers.openRobot }) : empty('pen', 'blue', L('尚未绑定工作区', 'No workspace bound'), L('在接入与设置的「工作区与配置」绑定工作区后，手写审核队列会显示在这里。', 'Bind a workspace via Workspace & config under Connections & setup and the review queue will show up here.'))),
           },
           {
             id: 'memory', cat: 'knowledge', tone: 'violet', icon: 'memory', title: ['结构化记忆', 'Structured memory'], sub: ['偏好 · 事实 · 项目背景', 'Preferences · facts · project background'], action: ['检索记忆', 'Search memories'],
@@ -3521,16 +3709,16 @@ window.__ModuleLoader__.load({
             id: 'qwennote', cat: 'setup', tone: 'amber', icon: 'note', title: ['QwenNote 听记', 'QwenNote minutes'], sub: ['录音卡转写 · 纪要 · 速记', 'Recorder transcripts · minutes · quick notes'], action: ['接入详情', 'Access details'],
             tier: ({ state, extra }) => {
               if (!qwennoteConfigured(state.workspace ? state.workspace.config : null)) return 'missing';
-              if (extra.minutes?.lastRead) return extra.minutes.lastRead.state === 'succeeded' ? 'ok' : 'warn';
+              if (extra.minutes?.lastRead) return extra.minutes.mounted && extra.minutes.lastRead.state === 'succeeded' && extra.minutes.lastRead.recording_id ? 'ok' : 'warn';
               const cap = extra.health?.capabilities?.find(row => row.id === 'qwennote-channel');
               if (!cap) return 'unchecked';
               return ['warn', 'error'].includes(cap.state) ? cap.state : 'unchecked';
             },
-            label: ({ state, extra }) => !qwennoteConfigured(state.workspace ? state.workspace.config : null) ? L('待配置', 'Not configured') : extra.minutes?.lastRead ? extra.minutes.lastRead.state === 'succeeded' ? L('最近调用成功', 'Last call succeeded') : L('最近调用失败', 'Last call failed') : L('读取未验证', 'Read unverified'),
+            label: ({ state, extra }) => !qwennoteConfigured(state.workspace ? state.workspace.config : null) ? L('待配置', 'Not configured') : extra.minutes?.lastRead ? minutesReadLabel(extra.minutes.lastRead) : L('读取未验证', 'Read unverified'),
             body: ({ extra }) => {
               const cap = extra.health?.capabilities?.find(row => row.id === 'qwennote-channel');
               return h('div', null,
-                capLine(L('放行结论', 'Allowance'), cap ? cap.message : L('尚未检查', 'Not checked')),
+                capLine(L('放行结论', 'Allowance'), cap ? knownText(cap.message) || L('请核对通道状态', 'Check channel status') : L('尚未检查', 'Not checked')),
                 capLine(L('最近实际调用', 'Latest actual call'), extra.minutes?.lastRead ? date(extra.minutes.lastRead.read_at) : L('尚无回执', 'No receipt yet')),
                 nextStrip(L('本人完成授权后，仍需在本地对话实际读取资料；工具挂载不代表可读。', 'After browser authorization, verify a real read in local chat. Mounted tools do not prove readability.')));
             },

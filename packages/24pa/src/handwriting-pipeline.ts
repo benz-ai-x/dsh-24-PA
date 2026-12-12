@@ -5,10 +5,11 @@
 
 import { randomUUID } from 'node:crypto';
 import { freezeNoteDerivation, noteDerivedContent } from './note-derivation.js';
-import { parseNoteDocument, registeredStatus, documentText } from './note-document.js';
+import { parseNoteDocument, registeredStatus, documentText, snapshotText } from './note-document.js';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
 import type { DshAgent } from './host.js';
+import { captureWorkOwnerInput } from './work-owner-input.js';
 import { noteParentToken, type PaConfig } from './config.js';
 import type { ChannelContextDeps } from './channel-deps.js';
 import { runLarkCli } from './lark.js';
@@ -24,8 +25,15 @@ import type { Repos, NoteRow, NotePageRow, NoteVersionRow, WorkItemRow, ActionOp
 import { text, nowIso, isoDate, hash } from './util.js';
 import type { RuntimeRole } from './runtime.js';
 import { LarkNoteDocumentReader, TrustedNotes, type NoteDocumentReader, type NoteTrustResult, type NoteDocumentSnapshot } from './note-trust.js';
-import { parseMaterialDraft, materialDiff, materialFingerprint, materialSourceReference, qwenReadEvidence, type MaterialDraft, type MaterialSource } from './material-draft.js';
+import { parseMaterialDraft, materialDiff, materialFingerprint, materialSourceReference, qwenReadEvidence, type QwenAccess, type MaterialDraft, type MaterialSource } from './material-draft.js';
 import type { NoteMaterialRow } from './repo/notes.js';
+import { checkMeetingCandidates, collectMeetingMinutes, meetingNoteId, selectMeeting, verifyMinutesDocument, type MeetingContext } from './meeting-material.js';
+
+function publicNoteContent(version: NoteVersionRow) {
+  const { title, transcript, summary, candidates, unknowns, suggestions, relativeDates, pages, doubts, diagrams, derivedStatus, pageOrder }
+    = noteDerivedContent(version);
+  return { title, transcript, summary, candidates, unknowns, suggestions, relativeDates, pages, doubts, diagrams, derivedStatus, pageOrder };
+}
 
 export interface HandwritingDeps extends ChannelContextDeps {
   /** F44：工作流口径参数（handwriting-review-flow 的 frontmatter params）。 */
@@ -45,7 +53,8 @@ export class HandwritingPipeline {
 
   constructor(private readonly deps: HandwritingDeps, reader?: NoteDocumentReader) {
     this.reader = reader ?? new LarkNoteDocumentReader(() => this.cli());
-    this.trust = new TrustedNotes(() => this.deps.repos().notes, this.reader);
+    this.trust = new TrustedNotes(() => this.deps.repos().notes, this.reader,
+      source => verifyMinutesDocument(this.deps.repos(), this.deps.config().ownerOpenId, source, this.reader));
   }
 
   private readonly pending = new Map<string, Promise<unknown>>();
@@ -66,7 +75,7 @@ export class HandwritingPipeline {
 
   /** Read-only detail preserves historical snapshots and never fetches a remote
    * document. Draft initialization is deferred until an explicit write. */
-  async materialDetail(noteId: string, versionId?: string): Promise<unknown> {
+  async materialDetail(noteId: string, versionId?: string) {
     const notes = this.deps.repos().notes, note = await notes.getNote(noteId);
     if (!note) throw new Error('资料不存在。');
     const [material, pages, versions, decisions, links] = await Promise.all([notes.material(noteId), notes.pagesOf(noteId), notes.versionsOf(noteId), notes.decisionsOf(noteId), notes.actionLinks(noteId)]);
@@ -75,13 +84,28 @@ export class HandwritingPipeline {
     if (versionId && !selected) throw new Error('版本不属于这份资料。');
     const draft = material?.draft ?? this.legacyDraft(note, latest, pages);
     const prior = latest ? this.versionDraft(note, latest, pages) : null;
-    return { note, material: material ? { ...material, source: { ...material.source, originalText: undefined } } : { note_id: noteId, revision: 0, draft, recognition: null, source: { kind: 'handwriting', type: 'images', title: note.title }, edited_by: 'legacy', published_revision: null },
+    const { kind, type, title, reference, readAt, recordingId, minutesId, memoId, memoRevision } = material?.source
+      ?? { kind: 'handwriting', type: 'images', title: note.title } as MaterialSource;
+    const source = { kind, type, title, reference, readAt, recordingId, minutesId, memoId, memoRevision };
+    return { note, material: { note_id: noteId, revision: material?.revision ?? 0, draft, recognition: material?.recognition ?? null,
+        source, published_revision: material?.published_revision ?? null },
       sourceText: material?.source.originalText ?? null,
       pages: pages.map(p => ({ pageNo: p.page_no, mediaType: p.media_type, byteSize: p.byte_size, sha256: p.sha256, sourceType: p.source_type, status: p.status, quality: p.quality })),
       versions: versions.map(v => ({ id: v.id, version: v.version, status: v.status, fingerprint: v.fingerprint, docUrl: v.doc_url, createdAt: v.created_at, verifiedAt: v.verified_at, verifyResult: v.verify_result })),
-      selected: selected ? { ...selected, content: { ...selected.content, crops: (selected.content?.crops ?? []).map(({ path: _path, ...crop }: CropSpec) => crop) } } : null,
-      decisions, diff: materialDiff(prior, draft),
-      actions: await Promise.all(links.map(async link => ({ ...link, operation: await this.deps.repos().operations.get(link.operation_id) }))) };
+      selected: selected ? {
+        id: selected.id, note_id: selected.note_id, version: selected.version, status: selected.status,
+        doc_url: selected.doc_url, fingerprint: selected.fingerprint, normalized_text: selected.content?.materialSource?.meeting || selected.content?.transcript
+          ? undefined : snapshotText(selected.doc_snapshot),
+        created_at: selected.created_at, verified_at: selected.verified_at, verify_result: selected.verify_result,
+        content: publicNoteContent(selected),
+      } : null,
+      decisions: decisions.map(({ id, version_id, decision, decided_at, doc_sync_status, reviewer_open_id }) =>
+        ({ id, version_id, decision, decided_at, doc_sync_status, reviewer_open_id })), diff: materialDiff(prior, draft),
+      actions: await Promise.all(links.map(async ({ candidate_id, operation_id, version_id, parameters }) => {
+        const operation = await this.deps.repos().operations.get(operation_id);
+        return { candidate_id, operation_id, version_id, parameters,
+          operation: operation && { id: operation.id, status: operation.status, action: operation.action } };
+      })) };
   }
 
   private versionDraft(note: NoteRow, version: NoteVersionRow, pages: NotePageRow[]): MaterialDraft {
@@ -100,6 +124,23 @@ export class HandwritingPipeline {
     return notes.initializeMaterial(note.id, draft, { kind: 'handwriting', type: 'images', title: note.title });
   }
 
+  collectMeetingMinutes(minutesId: string) {
+    return this.withCurrentMaterial(meetingNoteId(minutesId), () =>
+      collectMeetingMinutes(this.deps.repos(), this.deps.config().ownerOpenId, minutesId));
+  }
+
+  async linkMeeting(noteId: string, expectedRevision: number, ctx: MeetingContext, input: Record<string, unknown>) {
+    return this.withCurrentMaterial(noteId, async () => {
+      const { notes } = ctx.repos, note = await notes.getNote(noteId), saved = await notes.material(noteId);
+      if (!note || (saved?.revision ?? 0) !== expectedRevision) throw new Error('草稿版本已变化，请重新读取后确认关联。');
+      if (!saved && !(await notes.pagesOf(noteId)).some(page => page.status === 'saved')) throw new Error('资料原稿缺失，无法关联。');
+      const meeting = await selectMeeting(ctx, saved?.source ?? { kind: 'handwriting', type: 'images', title: note.title }, input);
+      const current = saved ?? await this.ensureMaterial(note);
+      const linked = await notes.saveMaterial(noteId, current.revision, current.draft, 'local-panel', { ...current.source, meeting });
+      return { noteId, revision: linked.revision, saved: true, published: false };
+    });
+  }
+
   async saveDraft(noteId: string, expectedRevision: number, value: unknown, editor: string): Promise<unknown> {
     return this.serial(`note:${noteId}`, async () => {
       const notes = this.deps.repos().notes, note = await notes.getNote(noteId);
@@ -109,6 +150,7 @@ export class HandwritingPipeline {
       const current = await this.ensureMaterial(note);
       const pages = (await notes.pagesOf(noteId)).filter(p => p.status === 'saved');
       const draft = parseMaterialDraft(value, current.draft, pages.map(p => p.page_no), note.title);
+      if (current.source.kind === 'meeting-minutes') checkMeetingCandidates(draft.candidates, current.source.originalText ?? '');
       const result = await notes.saveMaterial(noteId, current.revision, draft, editor);
       return { noteId, revision: result.revision, saved: true, published: false, message: '草稿已保存；尚未发布新待审版本，也未执行候选行动。' };
     });
@@ -150,31 +192,51 @@ export class HandwritingPipeline {
     return { noteId, pageNo, mediaType: page.media_type, sha256: page.sha256, data: `data:${page.media_type};base64,${bytes.toString('base64')}` };
   }
 
-  async importMinutes(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
+  async importMinutes(args: Record<string, unknown>, agent: DshAgent, access: QwenAccess): Promise<unknown> {
     if (this.deps.roleFor(agent) !== 'local-robot') throw new Error('听记资料只能由本地24私助会话按需保存。');
-    const callId = String(args.callId ?? ''), evidence = qwenReadEvidence(agent.session, callId);
-    if (!this.deps.config().extraLocalTools.some(name => name === 'mcp__qwennote__*' || name === evidence.toolName)) throw new Error('本次来源工具未在当前工作区放行，不能沿用旧配置导入。');
-    const sourceType = String(args.materialType ?? '');
-    if (!['transcript', 'minutes', 'quick-note'].includes(sourceType)) throw new Error('听记需明确真实类型：transcript/minutes/quick-note。');
-    const title = text(args.title, 300), instruction = text(args.instruction, 2000);
-    if (!title.trim() || !instruction.trim()) throw new Error('保存听记草稿需要资料标题和主人的明确指令。');
-    // The exact selected excerpt must exist in the actual response. An agent
-    // may organize the draft later, but cannot fabricate its source text.
-    const originalText = typeof args.sourceText === 'string' ? args.sourceText : evidence.content;
-    if (!originalText.trim() || originalText.length > 100000 || !evidence.content.includes(originalText)) throw new Error('所选资料文字不在实际读取回执中。');
-    const reference = args.reference ? text(args.reference, 2000) : undefined;
-    if (reference && !evidence.content.includes(reference) && !evidence.arguments.includes(reference)) throw new Error('资料引用不在实际读取参数或回执中。');
-    const id = `N-Q${hash(`${agent.id}:${callId}:${materialFingerprint(originalText)}`).slice(0, 20)}`;
+    const evidence = qwenReadEvidence(agent.session, args.callId, access);
+    const owner = captureWorkOwnerInput(agent.session);
+    const title = text(args.title, 300);
+    const instruction = owner?.messages.at(-1)?.text;
+    if (!owner || owner.turn !== evidence.turn || !instruction || instruction !== args.instruction) {
+      throw new Error('请在同一回合读取指定听记，提供标题和主人保存草稿的完整原话。');
+    }
+    // A read request or a quoted command in the transcript is not consent to
+    // retain a copy. Ask for a separate, explicit save when in doubt.
+    const save = /保存|存为|存成|留存|存档|导入|另存|\b(?:save|import)\b/iu;
+    if (!save.test(instruction) || /[?？]/u.test(instruction) || instruction.split(/[，,。！!]/u).some(part =>
+      save.test(part) && /别|不|勿|无需|禁止|暂缓|取消|只读|仅(?:查看|查询)|\b(?:never|not|don't|cancel)\b/iu.test(part))) {
+      throw new Error('请主人明确要求把所选听记保存为本地草稿。');
+    }
+    if (args.materialType !== evidence.type) throw new Error('听记类型与实际读取的转写或纪要不符。');
+    if (args.reference !== evidence.recordingId) throw new Error('请提供与实际读取一致的完整听记原始编号。');
+    const originalText = args.sourceText === undefined ? evidence.content : args.sourceText;
+    if (typeof originalText !== 'string' || !originalText.trim() || originalText.length > 100000 || !evidence.content.includes(originalText)) {
+      throw new Error('所选文字不在实际读取的听记正文中，或超过 10 万字。');
+    }
+    const source: MaterialSource = { kind: 'qwennote', type: evidence.type, title, reference: evidence.recordingId,
+      recordingId: evidence.recordingId, accountFingerprint: evidence.accountFingerprint, sourceFingerprint: evidence.configuration,
+      sessionId: evidence.sessionId, callId: evidence.callId, toolName: evidence.toolName, readAt: evidence.readAt,
+      bodyDigest: evidence.bodyDigest, digest: sha256Hex(originalText), originalText };
+    // Another read has a different call ID, but must not create a second
+    // review and action chain for the same source revision and excerpt.
+    const identity = [source.sourceFingerprint, source.accountFingerprint, source.recordingId, source.type, source.bodyDigest, source.digest];
+    const id = `N-Q${materialFingerprint(identity).slice(0, 20)}`;
     return this.serial(`note:${id}`, async () => {
       const notes = this.deps.repos().notes;
-      if (await notes.material(id)) return { noteId: id, reused: true, message: '这份已选听记已有草稿，未重复导入。' };
+      if (!await notes.qwenSourceAllowed(source, access)) throw new Error('听记来源或正文读取证据已变化，请重新核对。');
+      const saved = await notes.material(id);
+      if (saved) {
+        if (!await notes.qwenSourceAllowed(saved.source, access)) throw new Error('旧草稿的听记凭证已失效，请先核对原资料。');
+        return { noteId: id, reused: true, message: '这份已选听记已有草稿，未重复导入。' };
+      }
       if (!await notes.getNote(id)) await notes.insertNote({ id, title, origin: 'qwennote' });
-      const source: MaterialSource = { kind: 'qwennote', type: sourceType as MaterialSource['type'], title, reference,
-        sessionId: agent.id, callId, toolName: evidence.toolName, readAt: new Date().toISOString(), digest: sha256Hex(originalText), originalText };
       const draft = parseMaterialDraft({ title, transcript: originalText, candidates: [] }, null, [], title);
       const material = await notes.initializeMaterial(id, draft, source);
       await notes.updateNote(id, { status: 'collected' });
-      return { noteId: id, revision: material.revision, source: { ...source, originalText: undefined }, published: false, message: '所选听记已保存为本地草稿；尚未发布审核或执行行动，没有同步资料库或写入记忆。' };
+      return { noteId: id, revision: material.revision, source: { kind: source.kind, type: source.type, title, reference: source.reference,
+        recordingId: source.recordingId, toolName: source.toolName, readAt: source.readAt, digest: source.digest },
+        published: false, message: '所选听记已保存为本地草稿，尚未发布审核或执行行动，没有同步资料库或写入记忆。' };
     });
   }
 
@@ -516,8 +578,10 @@ export class HandwritingPipeline {
     const savedPages = (await notes.pagesOf(note.id)).filter(p => p.status === 'saved');
     const order = recognized?.pageOrder ?? material?.draft.pageOrder ?? savedPages.map(p => p.page_no);
     const pages = order.map(no => savedPages.find(p => p.page_no === no)!).filter(Boolean);
-    if (pages.length === 0 && material?.source.kind !== 'qwennote') throw new Error('这份笔记还没有已保存的原稿页。');
-    this.deps.assertLive('手写笔记发布需要 feishu 模式与飞书连接');
+    const source = material?.source;
+    if (!pages.length && source?.kind !== 'qwennote' && source?.kind !== 'meeting-minutes') throw new Error('这份笔记还没有已保存的原稿页。');
+    this.deps.assertLive('资料发布需要 feishu 模式与飞书连接');
+    if (source?.kind === 'meeting-minutes') await verifyMinutesDocument(this.deps.repos(), this.deps.config().ownerOpenId, source, this.reader);
     const visionRoute = this.deps.config().workerModels.handwriting;
     const paramsKey = republishFromDoc ? `republish:${republishFromDoc.docId}:${sha256Hex(republishFromDoc.normalized)}` : sha256Hex(JSON.stringify(recognized));
     // The aggregate only coordinates local stages; each remote write owns a
@@ -690,7 +754,7 @@ export class HandwritingPipeline {
     const summary = String(derived.summary ?? '（见文档）');
     const flowParams = await this.deps.skillParams('handwriting-review-flow');
     const card = reviewCard(noteId, version.version, version.doc_url, summary, version.fingerprint.slice(0, 12), approveToken, returnToken,
-      typeof flowParams.cardHeader === 'string' ? flowParams.cardHeader : undefined, bodyOnly);
+      typeof flowParams.cardHeader === 'string' ? flowParams.cardHeader : undefined, bodyOnly, version.content?.materialSource?.kind);
     await this.deps.repos().outbox.enqueue({
       dedupKey: `notereview:${noteId}:v${version.version}:${hash(approveToken)}${resendId ? `:resend:${hash(resendId)}` : ''}`,
       channel: 'feishu',
@@ -1005,6 +1069,7 @@ export class HandwritingPipeline {
       const rows = await notes.listNotes(args.status ? String(args.status) : undefined, 20);
       const view = [];
       for (const row of rows) {
+        if (role !== 'local-robot' && (row.origin === 'qwennote' || row.origin === 'meeting-minutes')) continue;
         const pages = await notes.pagesOf(row.id);
         const latest = await notes.latestVersion(row.id);
         view.push({

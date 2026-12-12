@@ -44,7 +44,7 @@ const actions = {
     requires: '当前建议版本、重点、来源、选中项与取舍', handler: 'WorkPlanning.confirmPlan', proof: '采纳修订和选中项' },
   executeCandidate: { kind: 'candidateAction', role: 'local-panel', input: 'requestId, authorization',
     authorization: '主人单项授权，绑定笔记、版本、候选与最终参数', requires: '当前获批版本、远端核验、目标权限',
-    handler: 'material.change/adopt_actions', proof: '行动授权、操作编号与实际结果' },
+    handler: 'ontology.act/executeCandidate', proof: '行动授权、操作编号与实际结果' },
 } as const;
 
 export async function checkLedger(db: PaDb, workspaceId: string, owner: string) {
