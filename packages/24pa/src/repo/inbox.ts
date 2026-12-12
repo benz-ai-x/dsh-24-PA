@@ -115,6 +115,13 @@ export class InboxRepo {
   async weixinRows(generation: string, offset = 0): Promise<InboxRow[]> {
     return (await this.db.query<InboxRow>('select * from pa24.inbox where binding_generation = $1 order by created_at desc, event_id limit 50 offset $2', [generation, offset])).rows;
   }
+  /** A retry is a new host request for the same owner message. Only the current request may settle it. */
+  async leadInput(requestId: string, sessionId: string): Promise<InboxRow | null> {
+    if (requestId.startsWith('feishu-eval:')) return this.forRequest(requestId, sessionId);
+    if (!requestId.startsWith('feishu:')) return null;
+    const row = await this.get(requestId.slice(7));
+    return row?.request_id === requestId && row.target_session === sessionId ? row : null;
+  }
   async forRequest(requestId: string, sessionId: string): Promise<InboxRow | null> {
     const rows = (await this.db.query<InboxRow>('select * from pa24.inbox where request_id = $1 and target_session = $2', [requestId, sessionId])).rows;
     return rows.length === 1 ? rows[0]! : null;

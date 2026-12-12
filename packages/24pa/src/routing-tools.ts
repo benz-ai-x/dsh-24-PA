@@ -13,7 +13,7 @@ import { decisionItemId, type OwnerIntentRef, type RoutingItem, type RoutingItem
 import { actionGrants, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
 import { effectiveSources, selectSource, type SourceConfiguration, type SourceDomain } from './source-config.js';
 import type { SourceCapability } from './source-registry.js';
-import { workActionTarget } from './task-plan-access.js';
+import { itemReadAllowed, workActionTarget } from './task-plan-access.js';
 import type { ReceiptTurn, RoutingEntry } from './routing-entry.js';
 import { captureWorkOwnerInput } from './work-owner-input.js';
 import { skillHash } from './skill-package.js';
@@ -123,14 +123,16 @@ export interface ItemAccess {
 /** What an executor declares, narrowed to one item routed by `pa24_route` (#350): a professional role's actions,
  * or a managed business Skill's. A platform write is granted only where the owner's own words asked for it, and
  * on one target fixed here — the source they named, else the workspace's default as it stands; a read of that
- * domain is narrowed to the source they named. Actions outside the authorization tables keep what was declared. */
+ * domain is narrowed to the source they named. Unclassified actions and writes without a fixed target stay out. */
 export function itemCapabilities(declared: CapabilityGrant[], access: ItemAccess, sources: SourceConfiguration): CapabilityGrant[] {
   const target = (domain: SourceDomain, capability: SourceCapability) => ({
     domain, capability, sourceId: selectSource(sources, domain, access.targets[domain] ? { sourceId: access.targets[domain] } : {}, true).source.id,
   });
+  const limited = !!(access.targets.calendar || access.targets.todo);
   return declared.flatMap((capability): CapabilityGrant[] => {
+    if (capability.kind !== 'pa24') return [];
     const scope = workActionTarget(capability.name);
-    if (!scope) return [capability];
+    if (!scope) return itemReadAllowed(capability.name, limited) ? [{ ...capability, effect: 'read' }] : [];
     if (scope.effect === 'read') return access.targets[scope.domain] ? [{ ...capability, targets: [target(scope.domain, 'read')] }] : [capability];
     const write = access.writes.find(entry => entry.domain === scope.domain);
     return write ? [{ ...capability, targets: [target(scope.domain, scope.capability)], basis: write.basis }] : [];
@@ -167,8 +169,8 @@ export class RoutingTools {
     const events: RoutedEvent[] = [];
     for (const message of input.messages) {
       const rpcId = agent.session.ownEvents().find(row => row.type === 'user/message' && row.data.id === message.id)?.data.source?.rpcId;
-      if (typeof rpcId !== 'string' || !rpcId.startsWith('feishu:')) continue;
-      const inbox = await entry.repos.inbox.get(rpcId.slice('feishu:'.length));
+      if (typeof rpcId !== 'string') continue;
+      const inbox = await entry.repos.inbox.leadInput(rpcId, agent.id);
       const trigger = inbox ? await entry.repos.triggerEvents.byOrigin('feishu', inbox.event_id) : null;
       if (inbox && trigger) events.push({ inbox, trigger, live: inbox.status === 'admitted' });
     }

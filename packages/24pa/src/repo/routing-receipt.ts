@@ -35,6 +35,9 @@ export interface ReceiptMemberRow {
 
 export class RoutingReceiptRepo {
   constructor(private readonly db: PaDb) {}
+  async forEvaluation(evalId: string): Promise<AcceptanceReceiptRow | null> {
+    return (await this.db.query<AcceptanceReceiptRow>('select * from pa24.routing_receipt where eval_id = $1', [evalId])).rows[0] ?? null;
+  }
   async byOutboxKey(outboxKey: string, tx: PaQueryer = this.db): Promise<AcceptanceReceiptRow | null> {
     return (await tx.query<AcceptanceReceiptRow>('select * from pa24.routing_receipt where outbox_key = $1', [outboxKey])).rows[0] ?? null;
   }

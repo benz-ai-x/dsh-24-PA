@@ -110,6 +110,33 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
 });
 
 describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
+  it('专业 Worker 的旧授权快照含创建项目和跨来源查询，也不能执行或当作可用动作返回', async () => {
+    const { f, worker, workId } = await accepted({ quote: B, line: '待办查询', decision: { targets: { todo: 'todo-main' } } });
+    const { snapshot } = await f.rt.repos.workMandates.forWork(workId);
+    const inherited = ['project_create', 'project_progress'].map(name => ({ kind: 'pa24', name, effect: 'write', recovery: 'ledger' }));
+    snapshot.capabilities.push(...inherited);
+    await f.rows('update pa24.work_mandate set snapshot = $1 where work_item_id = $2', [JSON.stringify(snapshot), workId]);
+    for (const { name: action } of inherited) {
+      const result = await f.rt.work({ action, name: '越权项目' }, worker);
+      expect(result).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: ['task_get', 'task_list', 'waiting_list'] });
+    }
+    expect((await refusals(f, workId)).map(row => row.granted)).toEqual(inherited);
+    expect(await f.rows('select 1 from pa24.project')).toEqual([]);
+  });
+
+  it('指定日历后，不能用规划汇总绕开读取范围，也不能凭日历写授权采纳计划', async () => {
+    const { f, worker, workId } = await writeItem({ writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: 'cal-team' } });
+    const actions = ['plan_today', 'overview_today', 'planning_context', 'plan_preview', 'plan_adopt'];
+    for (const action of actions) {
+      const result = await f.rt.work({ action }, worker);
+      expect(result).toMatchObject({ status: 'rejected', businessExecuted: false, action });
+      expect(result.allowedActions).not.toContain(action);
+    }
+    expect((await refusals(f, workId)).map(row => row.action)).toEqual(actions);
+    expect(await reads(f)).toEqual([]);
+    expect(await writes(f)).toEqual([]);
+  });
+
   it('没拿到写授权的项调 calendar_create：拒绝并记录，平台写 0；答复列出本项获准的动作', async () => {
     const { f, workId, worker } = await queryItem({ targets: { calendar: 'cal-team' } });
     const answer = await f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
@@ -319,6 +346,23 @@ describe('受管业务 Skill 的项：同样只凭本项拿到的那份授权', 
     const [run] = await f.rows('select session_id from pa24.skill_run');
     return { f, workId: decided.workId, runner: f.agents.get(run.session_id) };
   }
+
+  it('受管业务 Skill 的备忘查询可执行，声明的保存动作在接纳与旧快照调用时都被挡住', async () => {
+    const { f, workId, runner } = await skillItem(['memo_find', 'memo_save'], {}, '查找纪要');
+    const { snapshot } = await f.rt.repos.workMandates.forWork(workId);
+    expect(snapshot.capabilities.map(grant => grant.name)).toEqual(['memo_find']);
+    expect(await f.rt.work({ action: 'memo_find', query: '纪要' }, runner)).toMatchObject({ count: 0 });
+    const args = { action: 'memo_save', topic: '纪要', content: '不能保存' };
+    const denied = { status: 'rejected', businessExecuted: false, allowedActions: ['memo_find'] };
+    expect(await f.rt.work(args, runner)).toMatchObject(denied);
+    const old = { kind: 'pa24', name: 'memo_save', effect: 'write', recovery: 'ledger' };
+    snapshot.capabilities.push(old);
+    await f.rows('update pa24.work_mandate set snapshot = $1 where work_item_id = $2', [JSON.stringify(snapshot), workId]);
+    expect(await f.rt.work(args, runner)).toMatchObject(denied);
+    expect((await refusals(f, workId)).map(row => [row.code, row.granted])).toEqual([['not_granted', null], ['not_granted', old]]);
+    expect(await f.rows('select 1 from pa24.action_operation where work_item_id = $1', [workId])).toEqual([]);
+    expect(await f.larkCalls()).toEqual([]);
+  });
 
   it('没拿到写授权：Skill 声明了的 calendar_create 也拒绝并记录，平台写 0；答复列出本项获准的动作', async () => {
     const { f, workId, runner } = await skillItem(ACTIONS);

@@ -60,6 +60,13 @@ export class RoutingEvalRepo {
     return (await tx.query<RoutingEvalRow>(`update pa24.routing_eval set delivered_at = $2, due_at = $3, updated_at = now()
       where id = $1 and status = 'active' and delivered_at is null returning *`, [id, deliveredAt, dueAt])).rows[0] ?? null;
   }
+  /** The last evaluation before a restart, including the gap between expiry and the next handover. */
+  async interrupted(): Promise<RoutingEvalRow[]> {
+    return (await this.db.query<RoutingEvalRow>(`select e.* from pa24.routing_eval e
+      where e.status = 'active' or (e.reason in ('expired','policy_changed','evaluations_expired')
+        and not exists (select 1 from pa24.routing_eval later where later.trigger_id = e.trigger_id and later.seq > e.seq))
+      order by e.created_at, e.id`)).rows;
+  }
   /** Ends every evaluation in progress. A start finds no Lead turn alive, so nothing is evaluating them. */
   async closeActive(reason: string, tx: PaQueryer = this.db): Promise<number> {
     return (await tx.query(`update pa24.routing_eval set status = 'closed', reason = $1, closed_at = now(), updated_at = now() where status = 'active'`, [reason])).rowCount;

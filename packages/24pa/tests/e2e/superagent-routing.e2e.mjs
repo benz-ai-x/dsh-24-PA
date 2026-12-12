@@ -273,7 +273,7 @@ it('按项授权：只获准读团队日历的项只读它、答复里有它的�
           { quote: WRITE, line: LINE_WRITE, writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: 'cal-team' } }] } },
       // Each Worker's business actions, one per turn: first what it is not allowed to do, then what it is.
       workerScripts: [
-        { includes: `本项原文依据：「${QUOTE_A}」`, steps: [query, { ...create, summary: '越权的日程' }, { ...query, sourceId: 'cal-personal' }], reply: '明天下午三点是团队周会。' },
+        { includes: `本项原文依据：「${QUOTE_A}」`, steps: [query, { ...create, summary: '越权的日程' }, { action: 'plan_today' }, { ...query, sourceId: 'cal-personal' }], reply: '明天下午三点是团队周会。' },
         { includes: `本项原文依据：「${WRITE}」`, steps: [{ ...create, sourceId: 'cal-personal' }, create, toCustomer, withGuests], reply: '已在团队日历建好复盘会。' },
       ] } });
   const done = () => rows('select status from pa24_work_item').length === 2 && rows('select status from pa24_work_item').every(row => row.status === 'completed');
@@ -284,7 +284,7 @@ it('按项授权：只获准读团队日历的项只读它、答复里有它的�
   // Both authorizations are fixed to the item: what each was granted is in its own record.
   expect(rows('select w.id, m.snapshot from pa24_work_item w join pa24_work_mandate m on m.id = w.mandate_id order by w.created_at').map(row => {
     const snapshot = JSON.parse(row.snapshot);
-    return [snapshot.access, snapshot.capabilities.filter(capability => capability.effect === 'write' && capability.targets?.length).map(capability => `${capability.name}@${capability.targets[0].sourceId}`),
+    return [snapshot.access, snapshot.capabilities.filter(capability => capability.effect === 'write').map(capability => `${capability.name}@${capability.targets[0].sourceId}`),
       snapshot.capabilities.find(capability => capability.name === 'calendar_query')?.targets?.map(target => target.sourceId)];
   })).toEqual([
     ['item', [], ['cal-team']],
@@ -314,20 +314,21 @@ it('按项授权：只获准读团队日历的项只读它、答复里有它的�
     .map(row => ({ ...row, granted: row.granted === null ? null : JSON.parse(row.granted) }));
   expect(refusals('日程查询')).toEqual([
     { mandate_id: read.mandate_id, action: 'calendar_create', requested_domain: null, requested_source_id: null, code: 'not_granted', granted: null, reason: expect.stringContaining('「calendar_create」不在这一项的授权之内') },
+    { mandate_id: read.mandate_id, action: 'plan_today', requested_domain: null, requested_source_id: null, code: 'not_granted', granted: null, reason: expect.stringContaining('「plan_today」不在这一项的授权之内') },
     { mandate_id: read.mandate_id, action: 'calendar_query', requested_domain: 'calendar', requested_source_id: 'cal-personal', code: 'target_outside', granted: expect.objectContaining({ name: 'calendar_query' }), reason: expect.stringContaining('个人日历') },
   ]);
   expect(refusals('建复盘会')).toEqual([
     { mandate_id: write.mandate_id, action: 'calendar_create', requested_domain: 'calendar', requested_source_id: 'cal-personal', code: 'target_outside', granted: expect.objectContaining({ name: 'calendar_create' }), reason: expect.stringContaining('团队日历') },
-    { mandate_id: write.mandate_id, action: 'meeting_schedule', requested_domain: null, requested_source_id: null, code: 'third_party', granted: expect.objectContaining({ name: 'meeting_schedule' }), reason: expect.stringContaining('不向他人发送') },
+    { mandate_id: write.mandate_id, action: 'meeting_schedule', requested_domain: null, requested_source_id: null, code: 'third_party', granted: null, reason: expect.stringContaining('不向他人发送') },
     { mandate_id: write.mandate_id, action: 'calendar_create', requested_domain: null, requested_source_id: null, code: 'third_party', granted: expect.objectContaining({ name: 'calendar_create' }), reason: expect.stringContaining('带参会人') },
   ]);
-  expect(count('action_refusal')).toBe(5);
+  expect(count('action_refusal')).toBe(6);
   const refusalReasons = [...refusals('日程查询'), ...refusals('建复盘会')].map(row => row.reason);
   // The executors were told, as a rejection they can act on: nothing ran, and what the item may do instead.
   // A Worker's later requests carry its earlier results again: count each result once.
   const rejections = [...new Map(llm.log.flatMap(request => request.toolResults).flatMap(toolAnswers)
     .filter(value => value?.status === 'rejected').map(value => [JSON.stringify(value), value])).values()];
-  expect(rejections).toHaveLength(5);
+  expect(rejections).toHaveLength(6);
   for (const rejection of rejections) {
     expect(rejection.businessExecuted).toBe(false);
     // What the item may do instead is in the answer, and so is why not this.
@@ -352,11 +353,11 @@ it('按项授权（受管业务 Skill 的项）：授权快照同样按项收窄
   const opened = await boot({ entry: true, text: `${READ}，${WRITE}`, config: { sources: SOURCES },
     events: [event('team-1', 'cal_team', '团队周会', '15:00', '16:00'), event('personal-1', 'cal_personal', '体检复查', '15:30', '16:30')], script: { steps: [] } });
   const { host, llm, rows, count, inject, larkCalls, calendarOf, scriptPath, binding } = opened;
-  // As the owner does it: a managed business Skill that declares a calendar read and a calendar write, installed,
+  // As the owner does it: a managed business Skill that declares a calendar read, a calendar write and a memo write, installed,
   // enabled and allowed for dispatch. Both items go to it: one allowed to read one calendar only, one allowed to
   // write one.
   const command = payload => host.api('action', { type: 'skill.change', workspaceBinding: binding, requestId: randomUUID(), ...payload });
-  const markdown = managedSkillMarkdown({ name: 'schedule-helper', content: '按主人的话查询日程、建立日程。', actions: ['calendar_query', 'calendar_create'], tools: ['pa24_run', 'pa24_work'] });
+  const markdown = managedSkillMarkdown({ name: 'schedule-helper', content: '按主人的话查询日程、建立日程。', actions: ['calendar_query', 'calendar_create', 'memo_save'], tools: ['pa24_run', 'pa24_work'] });
   const created = (await command({ op: 'save', displayName: '日程助手', markdown })).entry;
   const entry = (await command({ op: 'publish', id: `managed:${created.id}`, expectedRevision: created.revision, confirm: true })).entry;
   await host.api('action', { type: 'workspace.config-update', workspaceBinding: binding, config: { enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [entry.name] } });
@@ -365,9 +366,9 @@ it('按项授权（受管业务 Skill 的项）：授权快照同样按项收窄
       items: [{ quote: READ, role: 'skill', title: '日程查询' }, { quote: WRITE, role: 'skill', title: '建复盘会' }],
       decisions: [{ quote: READ, line: LINE_READ, skill: entry.name, targets: { calendar: 'cal-team' } },
         { quote: WRITE, line: LINE_WRITE, skill: entry.name, writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: 'cal-team' } }] } },
-    // Each Skill run's business actions, one per turn: the read item asks for the write it was not granted.
+    // Each Skill run's business actions, one per turn: neither item has a fixed target for a memo.
     workerScripts: [
-      { includes: `本项原文依据：「${READ}」`, steps: [query, create], reply: '明天下午三点是团队周会。' },
+      { includes: `本项原文依据：「${READ}」`, steps: [query, create, { action: 'memo_save', topic: '纪要', content: '越权的备忘' }], reply: '明天下午三点是团队周会。' },
       { includes: `本项原文依据：「${WRITE}」`, steps: [create], reply: '已在团队日历建好复盘会。' },
     ] }));
   await inject('om_auth_skill', { messageId: 'om_msg_auth_skill' });
@@ -399,10 +400,12 @@ it('按项授权（受管业务 Skill 的项）：授权快照同样按项收窄
   expect(rows('select r.mandate_id, r.action, r.requested_domain, r.requested_source_id, r.code, r.granted, r.reason from pa24_action_refusal r join pa24_work_item w on w.id = r.work_item_id order by r.created_at, r.id')
     .map(row => ({ ...row, granted: row.granted === null ? null : JSON.parse(row.granted) }))).toEqual([
     { mandate_id: read.mandate_id, action: 'calendar_create', requested_domain: null, requested_source_id: null, code: 'not_granted', granted: null, reason: expect.stringContaining('「calendar_create」不在这一项的授权之内') },
+    { mandate_id: read.mandate_id, action: 'memo_save', requested_domain: null, requested_source_id: null, code: 'not_granted', granted: null, reason: expect.stringContaining('「memo_save」不在这一项的授权之内') },
   ]);
   const rejections = [...new Map(llm.log.flatMap(request => request.toolResults).flatMap(toolAnswers)
     .filter(value => value?.status === 'rejected').map(value => [JSON.stringify(value), value])).values()];
-  expect(rejections).toHaveLength(1);
+  expect(rejections).toHaveLength(2);
+  expect(rejections[1]).toMatchObject({ businessExecuted: false, action: 'memo_save', allowedActions: ['calendar_query'] });
   expect(rejections[0]).toMatchObject({ businessExecuted: false, action: 'calendar_create', allowedActions: ['calendar_query'] });
   // The one write that ran keeps what it rests on: the item's authorization and the owner's words.
   const operations = rows('select action, status, work_item_id, params from pa24_action_operation').map(row => ({ ...row, params: JSON.parse(row.params) }));

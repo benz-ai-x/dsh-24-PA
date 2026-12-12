@@ -76,15 +76,16 @@ describe('隔离入口打开着：回合没答完就丢了进程', () => {
 
     await f.restart();
 
-    expect(await toldOf(f)).toEqual(taken);
+    expect((await toldOf(f)).inbox).toEqual([{ status: 'admitted', error: null }]);
+    expect(await f.outbox()).toContainEqual(expect.objectContaining({ text: expect.stringContaining(LINE_A) }));
+    expect(await f.rows('select id from pa24.work_item')).toHaveLength(1);
   });
 
-  it('分派项清单提交了、一项也没接纳：照旧请主人重新发送', async () => {
+  it('分派项清单提交了、一项也没接纳：自动重排，不请重发', async () => {
     const { f, call } = await opened(cleanup);
     ok(await call('pa24_route', { items: ITEMS }));
-
     await f.restart();
-
-    expect(await toldOf(f)).toEqual(unanswered);
+    expect(await toldOf(f)).toEqual({ told: [], inbox: [{ status: 'admitted', error: null }] });
+    expect(f.prompts).toHaveLength(2);
   });
 });

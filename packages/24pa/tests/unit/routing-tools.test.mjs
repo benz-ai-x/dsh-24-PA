@@ -61,12 +61,12 @@ describe('pa24_route：按主人原话显式选择', () => {
       skill: null, completionCriteria: WORKER_PROMPTS.calendar.doneCriteria });
     expect(calendar.access).toBe('item');
     expect(calendar.capabilities).toEqual(expect.arrayContaining([
-      { kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger' }, { kind: 'pa24', name: 'plan_today', effect: 'write', recovery: 'ledger' },
+      { kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger' }, { kind: 'pa24', name: 'plan_today', effect: 'read', recovery: 'ledger' },
     ]));
-    expect(calendar.capabilities.filter(capability => capability.effect === 'write' && capability.targets).map(capability => capability.name)).toEqual([]);
+    expect(calendar.capabilities.filter(capability => capability.effect === 'write')).toEqual([]);
     const tasks = await mandateOf(f, decided.results[1].workId);
     expect(tasks.capabilities).toEqual(expect.arrayContaining([{ kind: 'pa24', name: 'task_list', effect: 'read', recovery: 'ledger' }]));
-    expect(tasks.capabilities.some(capability => capability.name === 'task_create')).toBe(false);
+    expect(tasks.capabilities.filter(capability => capability.effect === 'write')).toEqual([]);
     expect(tasks.execution.completionCriteria).toBe(WORKER_PROMPTS.tasks.doneCriteria);
   });
 
@@ -602,8 +602,25 @@ describe('pa24_route 按项授权（#350）：写授权落在主人原话上，�
     // The same source, named by the owner, narrows the reads of that domain; the to-do writes are not this item's to make.
     expect(grants.find(capability => capability.name === 'calendar_query')).toEqual({ kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger', targets: [{ domain: 'calendar', sourceId: 'cal-team', capability: 'read' }] });
     expect(grants.some(capability => capability.name === 'task_create')).toBe(false);
-    // Actions outside the fixed-target tables keep what the role definition grants.
-    expect(grants.find(capability => capability.name === 'plan_today')).toEqual({ kind: 'pa24', name: 'plan_today', effect: 'write', recovery: 'ledger' });
+    // An aggregate that reads every calendar cannot honour the selected source.
+    expect(grants.map(grant => grant.name)).toEqual(['calendar_busy', 'calendar_cancel', 'calendar_create', 'calendar_query', 'calendar_reminders', 'calendar_sources', 'calendar_update']);
+  });
+
+  it.each([
+    ['reminders', '查一下提醒', ['digest_list', 'reminder_list', 'reminder_status']],
+    ['memo', '查一下纪要', ['memo_find']],
+    ['digest', '看一下规划', ['planning_context']],
+    ['tasks', '查一下项目进展', ['project_progress', 'task_get', 'task_list', 'task_repeat_list', 'waiting_list']],
+    ['calendar', '看一下今日概览', ['calendar_busy', 'calendar_query', 'calendar_sources', 'overview_today', 'plan_preview', 'plan_today', 'planning_context']],
+  ])('%s 只授予已核实的读取动作，未分类动作和没有固定目标的写入不随角色进入交办授权', async (role, quote, reads) => {
+    const f = await opened({ config: { enabledWorkers: [role] } });
+    const current = f.rt.roles.get(role);
+    f.rt.roles.register({ ...current, actions: { ...current.actions, new_operation: async () => ({}) } });
+    await ownerMessage(f, E, quote);
+    const { call } = await leadTurn(f);
+    const [result] = ok(await call('pa24_route', { items: [{ quote, title: quote, role }], decisions: [{ quote, line: quote }] })).results;
+    expect(result.outcome, JSON.stringify(result)).toBe('accepted');
+    expect(await grantsOf(f, result.workId)).toEqual(reads.map(name => ({ kind: 'pa24', name, effect: 'read', recovery: 'ledger' })));
   });
 
   it('没写 targets：写目标取接纳时工作区的缺省来源，读不收窄', async () => {
@@ -684,6 +701,7 @@ describe('pa24_route 按项授权（#350）：写授权落在主人原话上，�
     expect(mandate.access).toBeUndefined();
     expect(mandate.capabilities).toEqual(expect.arrayContaining([
       { kind: 'pa24', name: 'task_list', effect: 'read', recovery: 'ledger' }, { kind: 'pa24', name: 'task_create', effect: 'write', recovery: 'ledger' },
+      { kind: 'pa24', name: 'project_create', effect: 'write', recovery: 'ledger' },
     ]));
   });
 });

@@ -81,11 +81,10 @@ describe('写：只凭本项拿到的那份写授权', () => {
     expect(verdict.reason).toContain('calendar_create');
   });
   it('每次拒绝都列出这一项获准的动作：执行者据此改正，而不是去猜角色还有什么', () => {
-    expect(refused(ask('task_create', { summary: 'x' })).allowedActions).toEqual(['calendar_busy', 'calendar_create', 'calendar_query', 'meeting_schedule', 'plan_today']);
+    expect(refused(ask('task_create', { summary: 'x' })).allowedActions).toEqual(['calendar_busy', 'calendar_create', 'calendar_query']);
     // Only the calendar writes were granted out of the plan write table: that is what the list shows.
     expect(refused(ask('calendar_query', { ...WINDOW, sourceId: 'cal-personal' })).allowedActions).toContain('calendar_create');
-    expect(refused(ask('meeting_schedule', { summary: 'x', attendees: ['ou_a'] })).allowedActions).toContain('meeting_schedule');
-    // A Skill's or a legacy item's authorization is not read here: it is never refused.
+    expect(refused(ask('meeting_schedule', { summary: 'x', attendees: ['ou_a'] })).allowedActions).not.toContain('meeting_schedule');
   });
 });
 
@@ -110,9 +109,28 @@ describe('向第三人发送不在交办授权之内', () => {
     expect(ask('task_complete', { guid: 'g1', effect: 'self' }, TODOS).allowed).toBe(true);
     expect(ask('task_cancel', { guid: 'g1', reason: '不买了' }, TODOS).allowed).toBe(true);
   });
-  it('不带参会人的日程不受影响；授权表之外的动作照原请求放行', () => {
+  it('不带参会人的日程不受影响，旧快照里标为写入的汇总查询不能绕过限定来源', () => {
     expect(ask('calendar_create', { summary: '复盘会' }).allowed).toBe(true);
-    expect(ask('plan_today', { date: '2026-12-10' })).toEqual({ allowed: true, args: { date: '2026-12-10' } });
+    expect(refused(ask('plan_today', { date: '2026-12-10' })).code).toBe('not_granted');
+  });
+});
+
+describe('旧版按项授权快照仍按当前动作分类核验', () => {
+  it.each(['memo_save', 'daily_plan_save', 'digest_enable', 'project_create', 'reminder_create', 'new_operation', 'constructor'])('旧快照声明了 %s 也不执行，保留原授予以便核对', action => {
+    for (const effect of ['read', 'write']) {
+      const original = grant(action, { effect });
+      const result = refused(ask(action, {}, { ...ITEM, capabilities: [original] }));
+      expect(result).toMatchObject({ code: 'not_granted', allowedActions: [], grant: original });
+      expect(result.reason).toContain(action);
+    }
+  });
+  it('已分类的写入要有原话和相符的唯一目标，不能只凭动作名放行', () => {
+    const write = ITEM.capabilities.find(entry => entry.name === 'calendar_create');
+    for (const patch of [{ targets: undefined }, { targets: [] }, { targets: [TEAM] }, { targets: [LIST] }, { targets: [...write.targets, ...write.targets] },
+      { basis: undefined }, { basis: { quote: MESSAGE } }, { basis: { ...BASIS, quote: '替换的依据' } }, { effect: 'read' }]) {
+      const verdict = refused(ask('calendar_create', {}, { ...ITEM, capabilities: [{ ...write, ...patch }] }));
+      expect(verdict).toMatchObject({ code: 'not_granted', allowedActions: [] });
+    }
   });
 });
 
