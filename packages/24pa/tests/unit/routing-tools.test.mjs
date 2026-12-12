@@ -255,6 +255,18 @@ describe('pa24_delegate：兼容工具从受信回合定位分派项', () => {
     expect(await f.rows('select work_item_id from pa24.routing_receipt_member')).toEqual([{ work_item_id: again.workId }]);
   });
 
+  it('接下了、还没轮到启动：交办在排队中，进展上写着「排队等待 Worker」——与接单、跟进步骤、回执是同一笔；这一笔失败就什么都不留', async () => {
+    const { f, call } = await setup();
+    await call('pa24_route', { items: [ITEMS[1]] });
+    // The run admission has not started the work by the time the tool answers, as it has not when every slot is taken.
+    const held = vi.spyOn(f.rt, 'acceptedWork').mockResolvedValue(undefined);
+    const taken = ok(await call('pa24_delegate', { worker: 'tasks', title: '待办清单', instruction: '列出我今天到期的待办' }));
+    expect(await f.rows('select id, status, progress from pa24.work_item')).toEqual([{ id: taken.workId, status: 'queued', progress: '排队等待 Worker' }]);
+    expect(await f.rows('select work_item_id from pa24.routing_receipt_member')).toEqual([{ work_item_id: taken.workId }]);
+    expect(f.launches()).toBe(0);
+    held.mockRestore();
+  });
+
   it('兼容工具的回合输出原样作回复、不截断；回归记下它的实际长度', async () => {
     const { f, call } = await setup();
     await call('pa24_route', { items: [ITEMS[1]] });

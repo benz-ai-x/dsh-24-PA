@@ -246,6 +246,8 @@ export class RoutingTools {
       const row = (await repos.workItems.get(accepted.workItemId, tx))!;
       await this.deps.delegationAdmitted(row, String(args.worker), checked.note?.id ?? null, agent.session, tx);
       await entry.receipts.recordOn(this.receiptTurn(event, evaluation, turn), { workItemId: row.id, decisionItemId: item.decision_item_id }, tx);
+      // Said on the item as it waits for a start, as the direct path says of the work it queues.
+      await repos.workItems.update(row.id, { progress: '排队等待 Worker' }, undefined, tx);
       return accepted;
     });
     await this.deps.accepted(accepted.workItemId);
