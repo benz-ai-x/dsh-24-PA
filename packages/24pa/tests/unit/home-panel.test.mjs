@@ -446,3 +446,29 @@ it('在另一个窗口完成绑定后，已有文件夹选择失效，不能用�
   expect([...container.querySelectorAll('button')].find(node => node.textContent.includes('绑定所选工作区')).disabled).toBe(true);
   expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
 });
+
+it('企微服务卡在切换语言后保留待办续期地址，日程给出本人手动授权路径', async () => {
+  const url = 'https://work.weixin.qq.com/ai/aiHelper/authorizationList?from=chat&type=5';
+  const services = [
+    { id: 'calendar', state: 'unauthorized', message: '「日程」尚未授权（850002）',
+      helpMessage: '请本人打开企业微信「工作台 → 智能机器人 → 对应机器人 → 授权管理」，授权「日程」后重新检查。' },
+    { id: 'todo', state: 'expired', message: '当前机器人「待办」使用权限已过期（850003）',
+      helpMessage: `请在企业微信内[点击这里](${url})授权「待办」。` },
+  ];
+  setupReads(() => ({ ...snapshot(), wecom: { checkedAt: '2026-11-01T01:30:00Z',
+    cli: { state: 'ok', message: 'wecom-cli 1.3.4' }, identity: { state: 'ok', message: 'OK' },
+    services, nextSteps: services.map(row => row.helpMessage) } }), vi.fn());
+  await act(async () => poll());
+  await click(container.querySelector('#pa24-tab-setup'));
+  await click(container.querySelector('[aria-label="接入详情：企业微信"]'));
+  const content = () => container.querySelector('#pa24-content').textContent;
+  expect(content()).toContain('授权管理');
+  expect(content()).toContain(url);
+  language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 };
+  await act(async () => localeListener());
+  expect(content()).toContain('Manage permissions');
+  expect(content()).toContain(url);
+  expect(content()).toContain('850003');
+  expect(content()).not.toMatch(/点击这里|授权管理|The operation could not be completed/);
+  expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
+});

@@ -268,9 +268,26 @@ window.__ModuleLoader__.load({
         // The backend sends the Chinese marker regardless of the panel locale.
         const UNRECORDED_TARGET = ['未记录目标', 'Target not recorded'];
         const UNREVIEWED_OPERATIONS = ['原运行含未核对动作', 'Review unresolved operations in run history before continuing.'];
+        const manualWecomPath = () => L('企业微信「工作台 → 智能机器人 → 对应机器人 → 授权管理」',
+          'WeCom → Workbench → Smart Bots → your bot → Manage permissions');
+        // Translate only the local, validated guidance. Keep the address as
+        // plain text for the owner to copy into WeCom, never a browser action.
+        const wecomGuidanceEn = text => {
+          const service = label => label === '日程' ? 'Calendar' : 'Todo';
+          const renewal = /^请在企业微信内\[点击这里\]\((https:\/\/work\.weixin\.qq\.com\/(?:ai\/aiHelper\/authorizationList|auth)\?[\w.,%=&-]+)\)授权「(日程|待办)」。$/.exec(text);
+          if (renewal) return `To authorize ${service(renewal[2])}, copy this address and open it in WeCom. ${renewal[1]}`;
+          const manual = /^请本人打开企业微信「工作台 .+授权管理」，授权「(日程|待办)」后重新检查。$/.exec(text);
+          if (manual) return `Open ${manualWecomPath()}, authorize ${service(manual[1])} and check again.`;
+          const expired = /^当前机器人「(日程|待办)」使用权限已过期（850003）$/.exec(text);
+          if (expired) return `${service(expired[1])} permission expired (850003).`;
+          const missing = /^「(日程|待办)」尚未授权（850002）$/.exec(text);
+          if (missing) return `${service(missing[1])} permission is missing (850002).`;
+        };
         const technicalText = value => {
           const text = String(value ?? '');
           if (!/[\u3400-\u9fff]/.test(text) || displayLocale() !== 'en-US') return text;
+          const guidance = wecomGuidanceEn(text);
+          if (guidance) return guidance;
           if (text.includes(UNREVIEWED_OPERATIONS[0])) return UNREVIEWED_OPERATIONS[1];
           const rules = [
             [/找不到原账本或身份记录/, 'Restore the entire workspace from one backup, including its ledger and identity.'],
@@ -4314,6 +4331,8 @@ window.__ModuleLoader__.load({
             changed: L('当前账号或机器人有变化。请先核对原身份。', 'The account or bot changed. Review the original identity first.'),
           }[result.state] || L('本次检查未通过。请核对账号和授权后重试。', 'Check the account and permissions, then retry.');
           return h('div', { role: 'status', className: 'pa24-hub-info', 'data-testid': 'app-receipt' }, text,
+            !result.renewal && ['expired', 'unauthorized'].includes(result.state)
+              && h('p', null, L('打开', 'Open ') + manualWecomPath() + L('，选择对应服务。', ' and select the service.')),
             result.renewal && h('div', null, h('small', null, L('复制下方链接，在企业微信中打开。', 'Copy this link and open it in WeCom.')),
               h('input', { readOnly: true, value: result.renewal, onFocus: e => e.target.select(), 'aria-label': L('本人授权链接', 'Personal authorization link') })));
         };
@@ -4964,7 +4983,7 @@ window.__ModuleLoader__.load({
         }
 
         // F20: 企微接入面板模块——对标飞书接入：渠道配置、CLI 与身份、
-        // 服务级授权（含平台 helpMessage 原文）与 nextSteps 导航。
+        // 服务级授权、已核验的续期指引与 nextSteps 导航。
         function WecomView({ state, busy, button, openRobot, openRepair }) {
           const wecom = state.wecom;
           const workspace = state.workspace, config = workspace ? workspace.config : null, tz = tzOf(state);

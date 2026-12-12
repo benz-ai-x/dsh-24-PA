@@ -107,3 +107,21 @@ it.each(['type=2&aibotid=other', 'type=2&type=5', 'type=5'])('巡检发现日程
   expect(result.nextSteps.join(' ')).toMatch(/本人.*企业微信.*日程/);
   expect(JSON.stringify([result, await rt.repos.health.latest()])).not.toContain('authorizationList');
 });
+
+it.each(['manual', 'mixed'])('六小时巡检发给本人的提醒只包含各项能使用的指引 %s', async mode => {
+  const { rt } = await setup();
+  const original = rt.wecomChannels.wecomRun.bind(rt.wecomChannels);
+  const todoLink = 'https://work.weixin.qq.com/ai/aiHelper/authorizationList?type=5';
+  rt.wecomChannels.wecomRun = async args => {
+    if (args[0] === 'identity') return original(args);
+    const link = args[0] === 'todo' && mode === 'mixed' ? todoLink :
+      'https://work.weixin.qq.com/ai/aiHelper/authorizationList?type=2&aibotid=123&str_aibotid=bot-stub-1';
+    throw new WecomCliError('expired', 'failed', 850003, link);
+  };
+  await rt.connectionHealth.monitorWecom();
+  const notice = (await rt.repos.outbox.recent()).find(row => row.dedup_key.startsWith('health-wecom:'));
+  expect(notice.content.text).toContain('工作台 → 智能机器人 → 对应机器人 → 授权管理');
+  expect(notice.content.text).not.toContain('aibotid');
+  if (mode === 'mixed') expect(notice.content.text).toContain(todoLink);
+  else expect(notice.content.text).not.toMatch(/https:|打开链接/);
+});
