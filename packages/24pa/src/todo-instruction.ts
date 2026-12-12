@@ -127,11 +127,12 @@ const reviewEnding = new RegExp(ownReview.source + '$', 'u');
 // 编辑 followed by another action may denote a person.
 function documentNameLength(clause: string) {
   const type = /^(?:交付|交接|跟进|变更处理|变更跟进|处理)/u.exec(clause)?.[0] ?? '';
-  const description = /^(?:综合|分类|逐项|变更|调研|调查|记录|差异|影响|优先级|规格|登记)*/u.exec(clause.slice(type.length))![0];
-  const prefix = type.length + description.length;
+  const description = /^(?:综合|分类|逐项|变更|调研|调查|记录|差异|影响|优先级|规格|登记)*/u;
+  const prefix = type.length + description.exec(clause.slice(type.length))![0].length;
   const activity = taskVerb(clause.slice(prefix)) ?? '';
   if (activity === '交') return 0;
-  const pos = prefix + activity.length;
+  const afterActivity = prefix + activity.length;
+  const pos = afterActivity + description.exec(clause.slice(afterActivity))![0].length;
   const head = /^(?:报告|规范|(?:文档|文件)(?:编写规范|审核记录表|交接单|交付确认单)?|表[格单]?|单|书)(?:的?(?:附件|原件|复印件|正本|副本)|[vV]\d+(?:\.\d+)*)?/u.exec(clause.slice(pos));
   return head ? pos + head[0].length : 0;
 }
@@ -147,21 +148,18 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
     const clause = raw.slice(boundary.index + boundary[0].length).replace(/\s+/gu, '');
     const document = boundary[0] === '需求'
       || (/^要[素点]$/u.test(boundary[0]) && !raw.slice(0, boundary.index).endsWith('还'));
-    const nameLength = document ? documentNameLength(clause) : 0;
-    if (nameLength) {
-      // The recognised title must account for the complete object.
-      // Unknown words left over can name another person or a new task.
+    if (document) {
+      // Never fall back to a verb guess when the complete material
+      // cannot be identified. A further actor may use an unknown verb.
+      const nameLength = documentNameLength(clause);
+      if (!nameLength && clause) return false;
       const rest = clause.slice(nameLength);
       if (rest && !reviewPurpose.test(rest)) return false;
       continue;
     }
-    // Even without a complete name, avoid splitting an initial compound
-    // verb into two verbs (提交 into 提 + 交). This grants no exemption.
-    const firstVerb = document ? clauseVerb(clause) : undefined;
-    const start = initialReview.exec(clause)?.[0].length ?? firstVerb?.length ?? 1;
+    const start = initialReview.exec(clause)?.[0].length ?? 1;
     for (let pos = start; pos < clause.length; pos++) {
-      if (clauseVerb(clause.slice(pos)) || clause.startsWith('批准', pos)
-        || (document && /^(?:还要|还得|务必)/u.test(clause.slice(pos)))) return false;
+      if (clauseVerb(clause.slice(pos)) || clause.startsWith('批准', pos)) return false;
     }
   }
   // A bare second subject and predicate may have no modal word.
