@@ -124,13 +124,10 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
   if (!end) return false;
   // A new requirement or a separate clause can name its own actor.
   // Neither a conjunction inside it nor a final 我 cancels that actor.
-  for (const boundary of raw.matchAll(/(?:需要?|须|应当|要求(?!书|的)|(?<=\p{Script=Han})\s+(?=\p{Script=Han}))/gu)) {
+  for (const boundary of raw.matchAll(/(?:需(?!求)要?|须|应当|要求(?!书|的)|(?<![主重次纪摘必简概])要(?!求)|(?<=\p{Script=Han})\s+(?=\p{Script=Han}))/gu)) {
     const clause = raw.slice(boundary.index + boundary[0].length).replace(/\s+/gu, '');
     const self = /^(?:供)?(?:本人|我)(?:复核|审核|签字|确认)(?:的|$)/u.exec(clause);
-    // A verb inside a document name belongs to that noun. Continue
-    // scanning immediately after the name for a separate instruction.
-    const document = boundary[0] === '需' && /^求(?:分析报告|确认书)/u.exec(clause);
-    const start = self?.[0].length ?? (document ? document[0].length : 1);
+    const start = self?.[0].length ?? 1;
     for (let pos = start; pos < clause.length; pos++) {
       if (clauseVerb(clause.slice(pos)) || clause.startsWith('批准', pos)) return false;
     }
