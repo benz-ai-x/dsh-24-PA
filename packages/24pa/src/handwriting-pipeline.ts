@@ -4,7 +4,7 @@
 // domain concept (原稿/待审版本/人工审核凭证) lives here. See GLOSSARY.
 
 import { randomUUID } from 'node:crypto';
-import { freezeNoteDerivation, noteDerivedContent, reviewScope } from './note-derivation.js';
+import { freezeNoteDerivation, noteDerivedContent, reviewScope, versionReview } from './note-derivation.js';
 import { parseNoteDocument, registeredStatus, documentText, frozenBody } from './note-document.js';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
@@ -794,6 +794,26 @@ export class HandwritingPipeline {
     }
   }
 
+  private async publicationMessage(version: NoteVersionRow, current: NoteVersionRow | null) {
+    const label = `v${version.version}`;
+    if (this.deps.dbRef().kind !== 'sqlite' || (current?.id === version.id && current.status === 'pending_review'))
+      return `已生成待审版本 ${label} 并回读确认；等待本人在飞书审核卡上批准或退回。`;
+    if (current?.id !== version.id || current.status === 'superseded') return `${label} 为历史版本，请核对当前版本。`;
+    if (current.status === 'stale') return `${label} 内容已变化，请核对后重新送审。`;
+
+    // A review can predate the receipt recovery. Never infer its scope from version status alone.
+    const decisions = await this.deps.repos().notes.decisionsOf(current.note_id);
+    const { ownerReviewed, decision, scope } = versionReview(current, this.deps.config()?.ownerOpenId, decisions);
+    if (!ownerReviewed || decision?.decision !== (current.status === 'approved' ? 'approve' : 'return'))
+      return `${label} 缺少当前主人对该内容指纹的有效审核凭证，请重新核对。`;
+    if (current.status === 'returned') return `${label} 已退回，修改后可重新送审。`;
+    if (scope === 'unknown') return `${label} 旧凭证的审核范围不明，请重新核对。`;
+    if (scope === 'body') return `${label} 仅正文已批准，摘要与候选需重新整理，旧行动不可执行。`;
+    if (noteDerivedContent(current).derivedStatus !== 'ready')
+      return `${label} 正文和候选已批准，但缺少同源证明，候选需重新整理。`;
+    return `${label} 正文和候选已批准。请分别核对各项行动的授权。`;
+  }
+
   private async finishPublication(item: WorkItemRow, operation: ActionOperationRow, published: NoteVersionRow): Promise<unknown> {
     const notes = this.deps.repos().notes;
     const { note_id: noteId, version, id: versionId, doc_id: docId, doc_url: docUrl, fingerprint, normalized_text: normalized } = published;
@@ -831,19 +851,10 @@ export class HandwritingPipeline {
         );
       }
     }
+    const message = await this.publicationMessage(published, current);
     await this.deps.repos().operations.update(operation.id, {
       status: 'succeeded', receipt: { docId, docUrl, versionId, fingerprint, revision: published.doc_revision },
     });
-    // The owner may have used the original card before this receipt was recovered.
-    const status = this.deps.dbRef().kind === 'sqlite'
-      ? (current?.id === versionId ? current.status : 'superseded') : 'pending_review';
-    const message = {
-      approved: `v${version} 内容已批准。请分别核对各项行动的授权。`,
-      returned: `v${version} 已退回，修改后可重新送审。`,
-      stale: `v${version} 内容已变化，请核对后重新送审。`,
-      superseded: `v${version} 为历史版本，请核对当前版本。`,
-      pending_review: `已生成待审版本 v${version} 并回读确认；等待本人在飞书审核卡上批准或退回。`,
-    }[status];
     return { noteId, version, versionId, docUrl, fingerprint, message };
   }
 
@@ -1162,6 +1173,8 @@ export class HandwritingPipeline {
     if (normalized === latest.normalized_text) {
       if (publication && publication.status !== 'succeeded') return this.resumePublication(item, publication, latest, latest.doc_id!);
       if (latest.status === 'pending_review') await this.sendReviewCard(noteId, latest.id);
+      else if (this.deps.dbRef().kind === 'sqlite')
+        return { noteId, result: 'unchanged', message: await this.publicationMessage(latest, latest) };
       return { noteId, result: 'unchanged', message: `当前文档与 v${latest.version} 一致；仍待审时已确保可用审核卡，不新建内容版本。` };
     }
     const diff = diffNormalized(latest.normalized_text, normalized);

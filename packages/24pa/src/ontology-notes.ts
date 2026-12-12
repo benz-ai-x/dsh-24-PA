@@ -10,7 +10,7 @@ import { sourceObjectId } from './repo/source-projection.js';
 import type { NoteActionLink } from './repo/notes.js';
 import { candidateUnknowns, type NoteCandidate } from './handwriting.js';
 import { candidateParameters, materialFingerprint } from './material-draft.js';
-import { noteDerivedContent, reviewScope } from './note-derivation.js';
+import { noteDerivedContent, versionReview } from './note-derivation.js';
 import { matchesMaterialRevision } from './note-trust.js';
 import { frozenBody } from './note-document.js';
 
@@ -34,12 +34,7 @@ async function readSnapshot(repos: Repos, owner: string, ref: ObjectRef) {
   ]);
   const reference = (kind: NoteKind, id: string): ObjectRef => ({ workspaceId: ref.workspaceId, kind, id, noteId, versionId, version: version.version });
   const noteRef = reference('noteVersion', version.id);
-  const recorded = decisions.filter(row => row.version_id === version.id);
-  if (recorded.length > 1) throw new Error('该版本有多条审核凭证，请先核对决定。');
-  const decision = recorded[0];
-  const ownerReviewed = !!decision && present(owner) && decision.reviewer_open_id === owner && decision.fingerprint === version.fingerprint;
-  const approved = ownerReviewed && decision?.decision === 'approve';
-  const scope = decision ? reviewScope(decision) : null;
+  const { decision, ownerReviewed, approved, scope } = versionReview(version, owner, decisions);
   const content = noteDerivedContent(version);
   const derived = content.derivedStatus === 'ready' && scope !== 'body';
   const candidates: NoteCandidate[] = derived && Array.isArray(content.candidates) ? content.candidates : [];

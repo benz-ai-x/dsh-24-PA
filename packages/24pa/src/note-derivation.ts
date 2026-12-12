@@ -39,3 +39,13 @@ export function reviewScope(decision: ReviewDecisionRow) {
   if (decision.token?.endsWith(':derived')) return 'bodyAndCandidates';
   return 'unknown';
 }
+
+/** Bind the credential to this frozen version, including its owner and exact content. */
+export function versionReview(version: NoteVersionRow, owner: string | undefined, decisions: ReviewDecisionRow[]) {
+  const recorded = decisions.filter(row => row.note_id === version.note_id && row.version_id === version.id);
+  if (recorded.length > 1) throw new Error('该版本有多条审核凭证，请先核对决定。');
+  const decision = recorded[0];
+  const ownerReviewed = !!decision && !!owner?.trim() && decision.reviewer_open_id === owner && decision.fingerprint === version.fingerprint;
+  const approved = ownerReviewed && decision?.decision === 'approve';
+  return { decision, ownerReviewed, approved, scope: decision ? reviewScope(decision) : null };
+}
