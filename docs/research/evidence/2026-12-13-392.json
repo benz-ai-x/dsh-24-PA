@@ -91,7 +91,10 @@
           "messageId": "fake-24pa-2757ccdfae0f83617a3970e250360cbaf952c8cc"
         }
       ]
-    }
+    },
+    "model": "deepseek-flash",
+    "personaHash": "c605a6e87d37f69c6167cc8bb6f7a2e903c3f63366e2c04b85bedc0ff7cec04b",
+    "role": "calendar"
   },
   "notes": {
     "noteId": "N-1",
@@ -109,5 +112,21 @@
     "afterReplay": 1,
     "calendarWritesWithLostReceipt": 1,
     "nextVersionId": "N-1:v2"
+  },
+  "priorReadOnlyChecks": {
+    "source": "2026-12-12 8010 升级与第三方授权核验",
+    "reportSha256": "f6c3c77210ace24892727313f4e95442bee2bd6e917573c765a1ee0472557690",
+    "dsh": "0.3.0-rc.1",
+    "plugin": "0.3.0-rc.1.1",
+    "checked": [
+      "feishu calendar, tasklist, folder",
+      "wecom identity, calendar, todo",
+      "qwennote list_my_minutes"
+    ],
+    "notVerified": [
+      "feishu application tenant, delivery, callbacks",
+      "wecom delivery",
+      "production writes in this audit"
+    ]
   }
 }
