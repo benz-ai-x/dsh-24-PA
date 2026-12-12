@@ -145,6 +145,12 @@ Try “Check tomorrow afternoon’s calendar and list my tasks due today.” Whe
 
 On both paths, 24PA tries to resume a professional Worker in its original session after a restart. It can start the work once more only when the session cannot continue and the evidence rules out prior execution. If the outcome is unclear, open the original item in the desktop run history. See [delegation and receipts](packages/24pa/README.md#delegation-and-receipts) for the verification and delivery controls.
 
+### Checking a commitment or note approval
+
+In the isolated workspace above, adopt today's plan and ask “Was the first item I accepted today just scheduled, or has it been delivered?” Quote the result and ask “Which record supports that?” 24PA checks the original accepted revision. A one-hour calendar event proves the time was reserved. Delivery needs evidence from the review against the expected outcome.
+
+Approving a handwritten note leaves each proposed action pending separate consent. The [desktop plugin interface](packages/24pa/README.md#checking-revisions-and-evidence) shows the approved revision, review scope and individual authorizations. These features apply to the SQLite source checkout.
+
 ## Architecture and safeguards
 
 - **One preset, role-specific permissions.** Local sessions can use the standard coding toolset; Feishu entry sessions and business workers receive business-only allowlists. Managed Skill runs use their saved package and permission snapshots.

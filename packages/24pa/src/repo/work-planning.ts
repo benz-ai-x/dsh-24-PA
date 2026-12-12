@@ -1,3 +1,5 @@
+import { SourceProjectionRepo } from './source-projection.js';
+import { ActionOperationRepo } from './work.js';
 import type { PaDb } from '../db.js';
 import type { DailyWorkReview, PlanningContent } from '../work-planning-model.js';
 
@@ -9,6 +11,7 @@ export interface PlanningRow<T extends PlanningContent = PlanningContent> {
  * its original receipt, never overwrites a more recent owner decision. */
 export class WorkPlanningRepo {
   constructor(private readonly db: PaDb) {}
+  get storage() { return this.db.kind; }
 
   async get<T extends PlanningContent>(id: string): Promise<PlanningRow<T> | null> {
     return (await this.db.query<PlanningRow<T>>('select * from pa24.work_planning where id = $1', [id])).rows[0] ?? null;
@@ -21,6 +24,16 @@ export class WorkPlanningRepo {
 
   async receipt<T extends PlanningContent>(requestKey: string): Promise<PlanningRow<T> | null> {
     const row = (await this.db.query<{ record: PlanningRow<T> }>('select record from pa24.work_planning_revision where request_key = $1', [requestKey])).rows[0];
+    return row ? { ...row.record, updated_at: new Date(row.record.updated_at) } : null;
+  }
+
+  locations(id: string) { return new SourceProjectionRepo(this.db).locations(id); }
+  operation(id: string) { return new ActionOperationRepo(this.db).get(id); }
+
+  /** An older acceptance may have been reviewed before the currently visible one. */
+  async reviewForAcceptance(id: string, acceptedRevision: number): Promise<PlanningRow<DailyWorkReview> | null> {
+    const row = (await this.db.query<{ record: PlanningRow<DailyWorkReview> }>(`select record from pa24.work_planning_revision
+      where record_id = $1 and cast(record->'content'->>'acceptedRevision' as integer) = $2 order by revision desc limit 1`, [id, acceptedRevision])).rows[0];
     return row ? { ...row.record, updated_at: new Date(row.record.updated_at) } : null;
   }
 

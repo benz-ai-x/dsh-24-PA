@@ -1,3 +1,9 @@
+import { executeCandidate, readNoteObject } from './ontology-notes.js';
+import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js';
+import { readLedgerObject } from './ontology-records.js';
+import { readMemoryObject } from './ontology-memory.js';
+import type { ObjectRef, ObjectView } from './ontology-types.js';
+import { actOnObject, checkLedger, ontologyCatalog, readObject } from './ontology.js';
 import { canFinishDispatchedStep } from './run-control.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
@@ -61,6 +67,7 @@ import type { Pa24Events } from './host-events.js';
 import { ROUTER_ENTRY_SECTION, dispatchableExecutors, type DispatchableSkill } from './prompts.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
 import { dispatchBasis } from './dispatch-basis.js';
+import { acceptedEvidence, evidenceTools } from './ontology-worker.js';
 import { pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
 import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
 import { captureBusinessReads, IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
@@ -567,7 +574,7 @@ export class PaRuntime {
       this.reviewQueue(),
       this.taskPlans.summary({ workspaceBinding }),
       this.runHistory.summary({ workspaceBinding }),
-      this.workPlanning.snapshot(),
+      this.planningResult(this.workPlanning.snapshot()),
     ]);
     return { calendar, todos, review, plans, runs, workPlanning, observedAt: new Date().toISOString(), workspaceBinding };
   }
@@ -672,7 +679,15 @@ export class PaRuntime {
   }
   // Native tools require lossless JSON; ledger rows and source facts contain Dates.
   private async planningResult(operation: Promise<unknown>): Promise<unknown> {
-    try { return JSON.parse(JSON.stringify(await operation)); }
+    try {
+      // Evidence in a saved revision requires the caller and source checks of ontologyRead.
+      // This also covers previous-day snapshots and receipts returned by an idempotent replay.
+      return JSON.parse(JSON.stringify(await operation, function (key, value) {
+        if (key === 'observation' || key === 'outcomeEvidence') return undefined;
+        if (key === 'operationId' && this.kind === 'calendar' && this.purpose === 'schedules') return undefined;
+        return value;
+      }));
+    }
     catch (error) {
       if (error instanceof WeixinPlanRefusal) return { status: 'rejected', businessExecuted: false, message: error.message };
       throw error;
@@ -997,6 +1012,7 @@ export class PaRuntime {
   }
 
   private skillBusinessAction(action: string): WorkerActionHandler {
+    if (action === 'accepted_item_evidence') throw new Error('核对采纳首项只对获准的日程编排 Worker 开放。');
     if (['skill_run', 'skill_resource', 'skill_wait'].includes(action)) throw new Error('运行控制与资源读取不作为额外业务动作授权。');
     const matches = this.roles.list().filter(role => role.id !== 'skill' && role.available && this.config?.enabledWorkers.includes(role.id) && Object.hasOwn(role.actions, action));
     const handlers = [...new Set(matches.map(role => role.actions[action]!))];
@@ -1132,9 +1148,10 @@ export class PaRuntime {
       available: true,
       actions: {
         calendar_sources: async () => this.sourceRegistry.list(),
+        accepted_item_evidence: (_args, item) => this.workerPlanEvidence(item),
         ...this.planningActions,
         focus_update: (args, item) => this.planningResult(this.workPlanning.updateFocus(args, item)),
-        daily_plan_confirm: (args, item) => this.planningResult(this.workPlanning.confirmPlan(args, item)),
+        daily_plan_confirm: (args, item) => this.planningResult(this.confirmPlanningObject(args, item)),
         calendar_query: async args => this.calendarQuery(args),
         calendar_busy: async args => this.calendarBusy(args),
         calendar_create: async (args, item) => this.calendarWrite(item, 'create', args),
@@ -1477,6 +1494,14 @@ export class PaRuntime {
     const candidateRoles = await this.prepareRoles(real);
     const { db, postgresDsn } = await this.openDatabaseFor(real, candidate);
     const repos = createRepos(db);
+    // Keep notices and interrupted inputs on the target ledger, even before the target is active.
+    const recoverInterrupted = (retained?: ReadonlySet<string>) => InboxLifecycle.recover(repos.inbox, row => this.turnTookWork(row, db, repos), async (row, taken) => {
+      await repos.outbox.enqueue({
+        dedupKey: `reconcile:${row.event_id}`, channel: 'feishu',
+        target: row.payload?.senderOpenId || candidate.config.ownerOpenId, kind: 'text',
+        content: { text: taken ? INTERRUPTED.taken : INTERRUPTED.unanswered }
+      });
+    }, retained);
     let next: NonNullable<PaRuntime['preparingWorkspace']>;
     let active: WorkItemRow[];
     let connection: Awaited<ReturnType<PaRuntime['prepareTransport']>> | undefined;
@@ -1499,7 +1524,12 @@ export class PaRuntime {
       next.localSessionId = await this.prepareOwnedSession('local', next);
       await repos.workspaceState.save(real, { feishuSessionId: next.accessSessionId, localSessionId: next.localSessionId });
       active = await repos.workItems.list(UNSETTLED_WORK_STATUSES, 100);
-      if (!this.routerEntry) await RoutingEntry.recover(repos);
+      if (!this.routerEntry) {
+        await RoutingEntry.recover(repos);
+        await recoverInterrupted();
+      }
+      // With routing enabled, restart must first examine processing rows for stale identities
+      // and reserve any admitted inputs that still belong to a live evaluation.
       connection = await this.prepareTransport(candidate.config, candidate.secrets);
       await this.outboxDelivery.pause();
       await this.workLifecycle.idle();
@@ -1585,13 +1615,7 @@ export class PaRuntime {
         if (repos === this.repos) await this.gate(next.accessSessionId, submit);
       }),
     });
-    await InboxLifecycle.recover(repos.inbox, row => this.turnTookWork(row, db, repos), async (row, taken) => {
-      await repos.outbox.enqueue({
-        dedupKey: `reconcile:${row.event_id}`, channel: 'feishu',
-        target: row.payload?.senderOpenId || candidate.config.ownerOpenId, kind: 'text',
-        content: { text: taken ? INTERRUPTED.taken : INTERRUPTED.unanswered }
-      });
-    }, retained);
+    if (this.routerEntry) await recoverInterrupted(retained);
     // Resolve owner/channel only after activation, so a rebound notice cannot
     // enter the previous workspace's ledger or use its notification identity.
     for (const notice of next.sessionNotices) {
@@ -2023,6 +2047,15 @@ export class PaRuntime {
     return this.roleFor(agent);
   }
 
+  /** Freeze the same tool set that the host can show the Worker. A missing mandate must never expose memory. */
+  private async workerTools(item: WorkItemRow) {
+    const current = [...ROLE_TOOLS.worker!, ...(this.roles.get(item.role)?.tools ?? [])];
+    if (!item.decision_id) return current;
+    const execution = (await this.repos?.workMandates.forWork(item.id))?.snapshot.execution;
+    const pinned = execution?.kind === 'role' ? execution.tools : evidenceTools;
+    return current.filter(tool => pinned.includes(tool));
+  }
+
   /** A business Worker may later be continued from WeChat without changing
    * its native Agent, parent or reply target. Enforce its role from creation. */
   businessToolPolicy(agent: DshAgent | undefined): BusinessToolPolicy | null {
@@ -2031,6 +2064,7 @@ export class PaRuntime {
     const item = this.workItemByChild.get(agent.id);
     if (item && item.execution_mode !== 'skill') return {
       allow: [...ROLE_TOOLS.worker!, ...(this.roles.get(item.role)?.tools ?? [])], active: this.roleFor(agent) === 'worker',
+      ...(item.decision_id ? { pinnedTools: () => this.workerTools(item) } : {}),
     };
     const parent = agent.session.header.parentSession;
     const parentId = typeof parent === 'string' ? parent : parent?.id;
@@ -3185,7 +3219,8 @@ export class PaRuntime {
     if (!roleDef) return `执行角色 ${item.role} 已注销`;
     if (!roleDef.available) return `执行角色「${roleDef.name}」的业务能力尚未交付`;
     const grant = roleGrant(roleDef), name = (capability: typeof grant.capabilities[number]) => `${capability.kind}:${capability.name}:${capability.effect}`;
-    if (!sameNames(execution.tools, grant.tools)) return '这个职责可用的工具已变化';
+    const planRead = mandate.access === 'item' && mandate.capabilities.some(row => row.name === 'accepted_item_evidence');
+    if (!sameNames(execution.tools, planRead ? evidenceTools : grant.tools) || execution.tools.some(tool => !grant.tools.includes(tool))) return '这个职责可用的工具已变化';
     // What the item was granted is the role's actions as they stood, narrowed to the item (#350). It must still be
     // the role's to grant: an action of the role that is gone takes the item's with it. An action the role gained
     // since is not the item's, and changes nothing the item has.
@@ -3196,6 +3231,10 @@ export class PaRuntime {
       if (itemReadAllowed(capability.name, false)) current.add(name({ ...capability, effect: 'read' }));
     }
     if (mandate.capabilities.some(capability => !current.has(name(capability)))) return '这个职责获准的业务动作已变化';
+    if (planRead) {
+      try { await this.readAcceptedEvidence(item); }
+      catch { return '原授权、入口、来源或采纳项依据已变化，不能读取'; }
+    }
     return null;
   }
 
@@ -3638,7 +3677,7 @@ export class PaRuntime {
     if (!basis && ['calendar', 'reminders'].includes(item.role)) prompt.push({ type: 'text', text: workOwnerInputPrompt(item.execution_scope?.ownerInput) });
     prompt.push(workExecutionContent(item));
     if (item.active_worker_run_id) await this.repos.workerRuns.freeze(item.active_worker_run_id, { persona, prompt, modelRoute: modelRoute ?? null,
-      tools: ['pa24_work', 'pa24_memory', 'pa24_run', ...(roleDef.tools ?? [])], completionCriteria: item.completion_criteria ?? null });
+      tools: await this.workerTools(item), completionCriteria: item.completion_criteria ?? null });
     const startSpec: ContinuableStartSpec = {
       provider: 'spawn',
       label: `${roleDef.name} · ${item.title}`,
@@ -3904,6 +3943,26 @@ export class PaRuntime {
         const waiting = run ? await this.skillRuns.waitForInput(run, reason) : await this.workerRuns.wait(agent, reason);
         return { ...(waiting as Record<string, unknown>), businessExecuted: false, reason, requested: args };
       }
+    });
+  }
+
+  private async readAcceptedEvidence(item: WorkItemRow) {
+    const config = this.config, repos = this.repos, workspaceId = this.backupWorkspaceId, entryId = this.accessSessionId;
+    if (!this.routerEntry || this.db?.kind !== 'sqlite' || !repos || !config || !workspaceId || !entryId) throw new Error('工作区尚未就绪。');
+    return acceptedEvidence({ repos, config, workspaceId, entryId,
+      appId: this.secretEnv()[config.appIdEnv] ?? '', read: ref => this.ontologyRead(ref) }, item);
+  }
+
+  /** No platform calls. Keep revalidation and the historical read on a single SQLite snapshot. */
+  private async workerPlanEvidence(item: WorkItemRow) {
+    return this.dbRef.withTransaction(async () => {
+      const current = await this.repos!.workItems.get(item.id);
+      if (current?.status === 'running' && current.active_worker_run_id === item.active_worker_run_id) {
+        try { return await this.readAcceptedEvidence(current); }
+        catch { /* Missing or stale evidence cannot grant access to a different revision. */ }
+      }
+      return this.refusedWorkAction(item, 'accepted_item_evidence', { allowed: false, code: 'not_granted',
+        reason: '原授权、入口、来源或采纳项依据已变化，不能读取，请重新核对。', target: null, grant: null, allowedActions: [] });
     });
   }
 
@@ -5314,6 +5373,62 @@ export class PaRuntime {
     return { workspaceBinding: this.workspaceBinding, ...result, items: result.items.map(row => ({ id: row.id, title: row.title, status: row.status, origin: row.origin, pages: row.pages,
       updatedAt: row.updated_at, draftRevision: row.material?.revision ?? 0, materialType: row.material?.source.type ?? 'images',
       latest: row.latest ? { id: row.latest.id, version: row.latest.version, status: row.latest.status, docUrl: row.latest.doc_url, verifiedAt: row.latest.verified_at, verifyResult: row.latest.verify_result } : null })) };
+  }
+
+  private async ontologyWorkspace() {
+    const workspaceId = this.backupWorkspaceId, owner = this.config?.ownerOpenId;
+    // Local demo workspaces can have an empty platform owner. Still require an exact match
+    // with their own ledger and let only the authenticated local work handler confirm a plan.
+    if (!workspaceId || owner === undefined || (!owner && this.config?.mode !== 'demo') || !this.repos)
+      throw new Error('请先绑定工作区和主人。');
+    await checkLedger(this.dbRef, workspaceId, owner);
+    return { workspaceId, owner, repos: this.repos };
+  }
+
+  private async confirmPlanningObject(args: Record<string, unknown>, item: WorkItemRow) {
+    if (this.dbRef.kind !== 'sqlite') return this.workPlanning.confirmPlan(args, item);
+    const { workspaceId } = await this.ontologyWorkspace();
+    const { planId } = this.workPlanning.identity(args.date, args.timeZone);
+    if (item.role !== 'calendar' || item.execution_mode === 'skill') throw new Error('只有交互式日程 Worker 可以采纳安排。');
+    return actOnObject({ workspaceId, role: item.role, run: (ref, params) => this.workPlanning.confirmPlan(params, item, ref.id) },
+      'confirmPlan', { workspaceId, kind: 'plan', id: planId, version: args.expectedRevision }, args);
+  }
+
+  private async ontologyRead(input: unknown): Promise<ObjectView> {
+    const { workspaceId, owner, repos } = await this.ontologyWorkspace();
+    return readObject(workspaceId, input, async (ref: ObjectRef) => {
+      if (['focus', 'plan', 'acceptedPlan', 'planItem', 'review'].includes(ref.kind)) {
+        const view = await readPlanningObject(repos, ref);
+        await assertPlanningAccess(repos, view, this.sourceRegistry);
+        return view;
+      }
+      if (['noteVersion', 'reviewDecision', 'candidateAction', 'actionAuthorization'].includes(ref.kind)) {
+        return readNoteObject(repos, owner, ref);
+      }
+      if (ref.kind === 'memory') return readMemoryObject(this.memory!, ref);
+      return readLedgerObject({ repos, db: this.dbRef, owner, registry: this.sourceRegistry, legacy: item => this.legacyEvidence(item) }, ref);
+    });
+  }
+
+  async ontologyDesktop(input: Record<string, unknown>) {
+    return this.executions.run(async () => {
+      const binding = typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null;
+      this.assertWorkspaceBinding(binding);
+      if (input.type === 'ontology.read') return this.ontologyRead(input.ref);
+      const { workspaceId, owner, repos } = await this.ontologyWorkspace();
+      if (input.type === 'ontology.catalog') return ontologyCatalog(workspaceId);
+      if (input.type === 'ontology.act' && owner) {
+        return actOnObject({ workspaceId, role: 'local-panel',
+          run: (ref, params) => executeCandidate(repos, owner, ref, params,
+            change => this.changeMaterial({ ...change, workspaceBinding: binding }),
+            async (noteId, versionId) => {
+              if ((await this.handwriting.inspectTrust(noteId, versionId)).currentValidity !== 'matches')
+                throw new Error('原文版本已变更或无法核验。');
+            }),
+        }, input.action, input.ref, input.params);
+      }
+      throw new Error('未知对象操作。');
+    });
   }
 
   async changeMaterial(input: Record<string, unknown>): Promise<unknown> {

@@ -47,7 +47,7 @@ export interface PaDb extends PaQueryer {
 // Schema authority (moved from pg.ts in the round-3 review): the shared
 // migration list both adapters consume. Living at the db level keeps either
 // adapter from being the other's dependency (sqlite used to import from pg).
-export const MIGRATIONS: readonly { version: number; statements: readonly string[] }[] = [
+export const MIGRATIONS: readonly { version: number; sqliteOnly?: boolean; statements: readonly string[] }[] = [
   {
     version: 1,
     statements: [
@@ -1142,4 +1142,21 @@ export const MIGRATIONS: readonly { version: number; statements: readonly string
       `alter table pa24.work_item add column if not exists mandate_state text`,
     ],
   },
+  {
+    version: 39,
+    sqliteOnly: true,
+    // Index existing evidence in place. Missing purposes or credentials in old records stay missing.
+    statements: [
+      `create index if not exists planning_acceptance_idx on pa24.work_planning_revision
+        (record_id, cast(record->'content'->>'acceptedRevision' as integer), revision desc)`,
+      `create index if not exists disposition_trigger_idx on pa24.trigger_disposition (trigger_id, created_at, id)`,
+      `create index if not exists operation_work_idx on pa24.action_operation (work_item_id, created_at, id)`,
+      `create index if not exists note_action_version_idx on pa24.note_action_link (note_id, version_id)`,
+    ],
+  },
 ];
+
+/** Only migrations available to this backend can be applied or expected on restore. */
+export function migrationsFor(kind: PaDb['kind']): typeof MIGRATIONS {
+  return kind === 'sqlite' ? MIGRATIONS : MIGRATIONS.filter(row => !row.sqliteOnly);
+}

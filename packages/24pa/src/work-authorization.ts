@@ -92,6 +92,7 @@ export function writeBasisInItem(text: string, item?: OwnerIntentRef, basis?: Ow
  * against today's rules without rewriting it, including the evidence and fixed target of each write. */
 function usableGrant(grant: CapabilityGrant, { owner, mandate, sources, registrations }: AuthorizeInput, limited: boolean): boolean {
   if (grant.kind !== 'pa24') return false;
+  if (grant.name === 'accepted_item_evidence') return grant.effect === 'read' && grant.planItem?.kind === 'planItem';
   const scope = workActionTarget(grant.name);
   if (!scope) return grant.effect === 'read' && !grant.targets?.length && itemReadAllowed(grant.name, limited);
   if (grant.effect !== scope.effect) return false;
@@ -138,6 +139,11 @@ export function authorizeWorkAction(input: AuthorizeInput): ActionVerdict {
     const named = scope ? requestedTarget(args, scope.domain, input.sources) : { sourceId: null };
     return { allowed: false, code: 'no_mandate', reason: '数据异常：这项交办经分派接纳，却找不到它的授权快照；查清之前不执行任何业务动作。请向主人说明。',
       target: 'error' in named ? null : named.sourceId && scope ? { domain: scope.domain, sourceId: named.sourceId } : null, grant: null, allowedActions: [] };
+  }
+  if (action === 'accepted_item_evidence' && (mandate?.access !== 'item' || input.mandateState !== 'active'
+    || mandate.capabilities.length !== 1 || Object.keys(args).some(key => key !== 'action'))) {
+    return { allowed: false, code: 'not_granted', reason: '仅能按本项授权读取固定采纳版本的首项依据，不能另选目标。',
+      target: null, grant: null, allowedActions: [] };
   }
   if (!mandate || mandate.access !== 'item') return { allowed: true, args };
   const limited = mandate.capabilities.some(capability => capability.kind === 'pa24' && capability.effect === 'read' && !!capability.targets?.length);

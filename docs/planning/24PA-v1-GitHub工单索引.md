@@ -100,3 +100,16 @@ v1 后续功能（规格 1.3–2.1）：F13＝[#60](https://github.com/benz-ai-x
 | [#347](https://github.com/benz-ai-x/dsh-24-PA/issues/347)、[#348](https://github.com/benz-ai-x/dsh-24-PA/issues/348) | 契约样本、按项接纳、SQLite 事务及运行准入 |
 | [#349](https://github.com/benz-ai-x/dsh-24-PA/issues/349)、[#350](https://github.com/benz-ai-x/dsh-24-PA/issues/350) | 兼容委派与分派工具、原生执行者、按项授权、补充与交回 |
 | [#351](https://github.com/benz-ai-x/dsh-24-PA/issues/351)、[#352](https://github.com/benz-ai-x/dsh-24-PA/issues/352) | 宿主启动和重启恢复、旧交办、撤权、原操作核对和结果补投 |
+
+## 跨业务对象与证据（规格 2.27，2026-12-12）
+
+[总票 #359](https://github.com/benz-ai-x/dsh-24-PA/issues/359) 对应[第 24 节、故事 172、S39](../24PA-v1-SPEC.md#24-跨业务对象与证据227)。交付归入 [PR #365](https://github.com/benz-ai-x/dsh-24-PA/pull/365)，参见[按项验收依据](../research/24PA-第二阶段-对象与证据.md)。
+
+| 工单 | 可核对的范围 |
+|---|---|
+| [#360](https://github.com/benz-ai-x/dsh-24-PA/issues/360) | 工作区对象目录、动作权限和 SQLite 增量索引 |
+| [#361](https://github.com/benz-ai-x/dsh-24-PA/issues/361) | 身份、来源、记忆、交办、运行、操作和渠道接纳 |
+| [#362](https://github.com/benz-ai-x/dsh-24-PA/issues/362) | 采纳修订、排期和复盘成果 |
+| [#363](https://github.com/benz-ai-x/dsh-24-PA/issues/363) | 版本审核和独立的单项行动授权 |
+| [#364](https://github.com/benz-ai-x/dsh-24-PA/issues/364) | 原交办追问、撤权、重启与升级副本联合验收 |
+| [#366](https://github.com/benz-ai-x/dsh-24-PA/issues/366) | 目标工作区恢复失败与原交办依据双语协议回归 |

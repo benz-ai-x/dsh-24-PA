@@ -3,7 +3,7 @@
 const string = { type: 'string' };
 
 export const workToolProperties = {
-  action: { type: 'string', description: '使用当前 Worker 职责允许的动作；取消或删除待办用 task_cancel，并按来源身份明确 effect 影响范围；没有 task_delete 动作。' },
+  action: { type: 'string', description: '使用当前 Worker 职责允许的动作。仅获准核对采纳首项时，用 accepted_item_evidence 且不传其他参数。取消或删除待办用 task_cancel，并按来源身份明确 effect 影响范围；没有 task_delete 动作。' },
   resourcePath: string,
   taskId: string,
   guid: string,
@@ -23,7 +23,9 @@ export const workToolProperties = {
   items: { type: 'array', items: { type: 'object', required: ['id', 'title', 'outcome', 'reason', 'nextAction'], properties: {
     id: string, title: string, outcome: string, reason: string, nextAction: string, focusId: { oneOf: [{ type: 'string' }, { type: 'null' }] },
     estimateMinutes: { oneOf: [{ type: 'integer' }, { type: 'null' }] }, start: { oneOf: [{ type: 'string' }, { type: 'null' }] }, end: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-    references: { type: 'array', items: { type: 'object', required: ['kind', 'id'], properties: { kind: { type: 'string', enum: ['todo', 'work'] }, id: string }, additionalProperties: false } },
+    references: { type: 'array', items: { type: 'object', required: ['kind', 'id'], properties: { kind: { type: 'string', enum: ['todo', 'work', 'calendar'] }, id: string,
+      purpose: { type: 'string', enum: ['schedules', 'fulfills', 'context'], description: '排期、实现成果或提供背景。日程只支持排期和背景。' },
+      operationId: { type: 'string', description: '关联已排期日程时，可附对应平台写入的真实操作编号。' } }, additionalProperties: false } },
   }, additionalProperties: false } },
   workWindows: { type: 'array', items: { type: 'object', required: ['start', 'end'], properties: { start: string, end: string }, additionalProperties: false }, description: '本人明确的当日可工作时段；更改需提供 instruction。缺失不假定八小时。' },
   selectedItemIds: { type: 'array', items: string },

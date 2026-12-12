@@ -9,7 +9,7 @@ import { execFile, fork } from 'node:child_process';
 import { once } from 'node:events';
 import { promisify } from 'node:util';
 import { WorkspaceBackup } from '../../lib/backup.js';
-import { MIGRATIONS } from '../../lib/db.js';
+import { migrationsFor } from '../../lib/db.js';
 
 let pg;
 const cleanups = [];
@@ -49,7 +49,7 @@ async function legacyLedger(storage, path, { paths = [path], owners = ['owner-a'
   // Newer plan columns must also be removed before replaying schema 17+.
   // Keep this fixture aligned with additive migrations without erasing the
   // legacy rows whose ownership admission is being tested.
-  for (const migration of MIGRATIONS.filter(row => row.version >= 22)) for (const sql of migration.statements) {
+  for (const migration of migrationsFor(storage).filter(row => row.version >= 22)) for (const sql of migration.statements) {
     const added = sql.match(/^alter table (pa24\.\w+) add column (?:if not exists )?(\w+)/);
     if (added) await db.query(`alter table ${added[1]} drop column ${added[2]}`);
   }
@@ -119,7 +119,7 @@ describe.each(['sqlite', 'postgres'])('%s 历史账本与身份恢复', storage 
       : { owners: ['owner-b'] };
     const db = await legacyLedger(storage, a, options);
     try {
-      if (scenario === 'empty') { await f.rt.bind(a); expect(await db.schemaVersion()).toBe(MIGRATIONS.at(-1).version); }
+      if (scenario === 'empty') { await f.rt.bind(a); expect(await db.schemaVersion()).toBe(migrationsFor(storage).at(-1).version); }
       else {
         const paths = (await db.query('select * from pa24.workspace_state')).rows;
         await expect(f.rt.bind(a)).rejects.toThrow(/历史账本归属/);

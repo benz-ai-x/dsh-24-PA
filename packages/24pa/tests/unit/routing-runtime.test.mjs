@@ -293,7 +293,8 @@ describe('隔离消息入口的工具面与提示', () => {
     // Version 7: and that this last clause stands at the end of the passage, so that what is said of items without
     // `writes` reads of pa24_route's decisions alone (the fourth review of PR #354).
     // Version 8: only verified reads and fixed-target writes may pass from a role or Skill to an item.
-    expect(ROUTER_ENTRY_SECTION).toMatchObject({ name: '24pa-router-entry', version: 9 });
+    expect(ROUTER_ENTRY_SECTION).toMatchObject({ name: '24pa-router-entry', version: 10 });
+    expect(ROUTER_ENTRY_SECTION.text).toContain('today_first_accepted');
     expect(ROUTER_ENTRY_SECTION.text).toContain('writes 的引用须完整落在本项原话内');
     expect(ROUTER_ENTRY_SECTION.text).toContain('不要改用 pa24_delegate 绕过限制');
     expect(ROUTER_ENTRY_SECTION.text).toContain('经 pa24_route 的 decisions 接纳的项按项授权');

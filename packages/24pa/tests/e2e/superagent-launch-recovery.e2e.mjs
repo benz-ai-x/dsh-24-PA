@@ -20,15 +20,13 @@
 // come on that path. The plugin tells the host's bus nothing with the entry off, so the observer has no record of
 // what the owner was told there: the ledger's outbox rows say it.
 import { afterEach, expect, it } from 'vitest';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFile, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { deliveryFingerprint } from '../../lib/repo/plan-result.js';
 import { managedSkillMarkdown } from '../helpers/superagent-dispatch.mjs';
 import { sessionEvents } from '../helpers/executor-samples.mjs';
 import { until } from '../helpers/until.mjs';
-import { DAY, LINE_A, QUOTE_A, SOURCES, event, routingBoot, textOf } from '../helpers/routing-e2e.mjs';
+import { DAY, LINE_A, QUOTE_A, SOURCES, event, launchObserver, routingBoot, textOf } from '../helpers/routing-e2e.mjs';
 
 const cleanup = [];
 const boot = routingBoot(cleanup);
@@ -89,11 +87,7 @@ const eventTypesOf = (opened, sessionId) => { try { return sessionEvents(opened.
 /** The workspace with the observer installed, the host to be lost where `point` says. `entry` is whether the
  *  isolated message entry is on; off is the product's default. */
 async function observed({ point, entry = true, ...options }) {
-  const fixture = await mkdtemp(join(tmpdir(), 'pa24-launch-observer-')); cleanup.push(() => rm(fixture, { recursive: true, force: true }));
-  await writeFile(join(fixture, 'package.json'), JSON.stringify({ name: 'pa24-test-launch-breakpoint', version: '0.0.0', type: 'module', exports: { '.': './index.mjs' }, dsh: { bundle: { patch: './cordis.patch.yml' } } }));
-  await writeFile(join(fixture, 'cordis.patch.yml'), '- insert:\n    - id: pa24-test-launch-breakpoint\n      name: pa24-test-launch-breakpoint\n');
-  await writeFile(join(fixture, 'index.mjs'), await readFile(new URL('../helpers/launch-breakpoint.mjs', import.meta.url)));
-  const record = join(fixture, 'launch.jsonl'); await writeFile(record, '');
+  const { fixture, record } = await launchObserver(cleanup);
   const opened = await boot({ entry, events: [event('team-1', 'cal_team', '团队周会', '15:00', '16:00')], config: { sources: SOURCES },
     extraPlugins: [fixture], env: { PA24_TEST_LAUNCH_LOG: record, PA24_TEST_BREAKPOINT: point }, ...options });
   /** The observer's record, one list for each time the host process ran, in that order. */

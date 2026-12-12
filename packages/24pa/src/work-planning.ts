@@ -1,3 +1,4 @@
+import { acceptedReference, confirmsDelivery, deliveryConfirmation, outcomeEvidence } from './work-planning-evidence.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
 import { localDay } from './calendar-time.js';
 import type { SourceTodo } from './source-todo.js';
@@ -24,7 +25,7 @@ interface PlanningDeps {
  * interactive calendar work can change confirmed goals or adopt a proposal. */
 export class WorkPlanning {
   constructor(private readonly deps: PlanningDeps) {}
-  private identity(date?: unknown, zone?: unknown) {
+  identity(date?: unknown, zone?: unknown) {
     const timeZone = zone === undefined ? this.deps.timeZone() : planningText(zone, '时区', 100), value = planningDate(date, timeZone);
     return { date: value, timeZone, planId: `day:${timeZone}:${value}`, reviewId: `review:${timeZone}:${value}` };
   }
@@ -66,7 +67,7 @@ export class WorkPlanning {
     if (calendar && !calendar.fresh) missing.push('日历范围未完整核验，不能认定空闲。');
     if (work.length >= 1000) missing.push('助理交办超过单次读取上限，未覆盖全部历史。');
     return { ...snapshot, previousDay, todos, calendar, work: work.map(row => ({ id: row.id, title: row.title, status: row.status,
-      acceptanceStatus: row.acceptance_status, progress: row.progress, completionCriteria: row.completion_criteria })),
+      revision: row.revision, revoked: row.mandate_state === 'revoked', acceptanceRequired: row.acceptance_required ?? false, acceptanceStatus: row.acceptance_status, progress: row.progress, completionCriteria: row.completion_criteria })),
       waiting, missing, bufferMinutes, availability: planningAvailability(snapshot.plan?.content.workWindows ?? [], calendar?.events ?? [], calendar?.fresh ?? false, bufferMinutes),
       message: '来源为当前核验状态；完成时刻和受阻原因不能由同步时间推断。近期重点和采纳结果必须依据本人指令；建议仅保存为提议。' };
   }
@@ -101,14 +102,24 @@ export class WorkPlanning {
     for (const item of items) {
       if (item.focusId && !facts.focus?.content.items.some(focus => focus.id === item.focusId && (!focus.until || focus.until >= facts.date))) throw new Error('近期重点不存在或已过期，请先核对。');
       for (const reference of item.references) {
-        if (reference.kind === 'todo' ? !facts.todos?.tasks.some(task => task.objectId === reference.id) : !facts.work.some(work => work.id === reference.id)) throw new Error('规划引用的业务对象未在当前来源中核验，请重新读取。');
+        const valid = reference.kind === 'todo' ? facts.todos?.tasks.some(task => task.objectId === reference.id)
+          : reference.kind === 'calendar' ? facts.calendar?.events.some(event => event.objectId === reference.id && !event.stale)
+          : facts.work.some(work => work.id === reference.id);
+        if (!valid) throw new Error('规划引用的业务对象未在当前来源中核验，请重新读取。');
       }
     }
   }
 
+  private captureReferences(items: WorkPlanItem[], facts: Awaited<ReturnType<WorkPlanning['context']>>) {
+    if (this.deps.repo().storage !== 'sqlite') return items;
+    return Promise.all(items.map(async row => ({ ...row,
+      references: await Promise.all(row.references.map(ref => acceptedReference(this.deps.repo(), facts, ref))),
+    })));
+  }
+
   async savePlan(args: Record<string, unknown>, item: WorkItemRow) {
     const replay = await this.replay<DailyWorkPlan>('daily_plan_save', args, item); if (replay) return replay;
-    const facts = await this.context(args), items = planningItems(args.items), expected = planningRevision(args.expectedRevision);
+    const facts = await this.context(args), items = planningItems(args.items, this.deps.repo().storage), expected = planningRevision(args.expectedRevision);
     if (planningRevision(args.focusRevision) !== (facts.focus?.revision ?? 0)) throw new Error('近期重点版本已改变，请重新读取并生成建议。');
     if ((facts.plan?.revision ?? 0) !== expected) {
       const completed = await this.replay<DailyWorkPlan>('daily_plan_save', args, item); if (completed) return completed;
@@ -125,15 +136,18 @@ export class WorkPlanning {
     const estimateMinutes = items.reduce((sum, row) => sum + (row.estimateMinutes ?? 0), 0);
     const decisions = planningList(args.decisions ?? [], 3).map(value => planningText(value, '待决策事项'));
     if (capacityMinutes !== null && estimateMinutes > capacityMinutes && !decisions.length) throw new Error('今日重点超过可用时间，请给出取舍选项及影响。');
-    const content: DailyWorkPlan = { date: facts.date, timeZone: facts.timeZone, items, decisions, workWindows: windows,
+    const content: DailyWorkPlan = { date: facts.date, timeZone: facts.timeZone, items: await this.captureReferences(items, facts), decisions, workWindows: windows,
       evidence: { observedAt: facts.observedAt, missing: facts.missing, focusRevision: facts.focus?.revision ?? 0, capacityMinutes, capacityBasis, estimateMinutes, unknownEstimates: items.filter(row => row.estimateMinutes === null).length },
       accepted: facts.plan?.content.accepted ?? null };
     return this.deps.repo().save(facts.planId, expected, content, item.id, this.requestKey('daily_plan_save', item, args), [{ id: 'focus', revision: facts.focus?.revision ?? 0 }]);
   }
 
-  async confirmPlan(args: Record<string, unknown>, item: WorkItemRow) {
-    const confirmation = await this.confirmation(args, item), replay = await this.replay<DailyWorkPlan>('daily_plan_confirm', args, item); if (replay) return replay;
+  async confirmPlan(args: Record<string, unknown>, item: WorkItemRow, planId?: string) {
+    const confirmation = await this.confirmation(args, item), replay = await this.replay<DailyWorkPlan>('daily_plan_confirm', args, item);
+    if (replay && planId && replay.id !== planId) throw new Error('原采纳日期已改变，请明确指定原工作日。');
+    if (replay) return replay;
     const facts = await this.context(args), plan = facts.plan, expected = planningRevision(args.expectedRevision);
+    if (planId && facts.planId !== planId) throw new Error('工作日已改变，请重新读取。');
     if (!plan || plan.revision !== expected) {
       const completed = await this.replay<DailyWorkPlan>('daily_plan_confirm', args, item); if (completed) return completed;
       throw new Error('请先读取当前每日工作计划并确认其版本。');
@@ -149,8 +163,9 @@ export class WorkPlanning {
     const estimateMinutes = items.reduce((sum, row) => sum + (row.estimateMinutes ?? 0), 0), capacityMinutes = facts.availability.capacityMinutes;
     if (capacityMinutes !== null && estimateMinutes > capacityMinutes && (!resolvedDecisions.length || facts.availability.capacityBasis !== plan.content.evidence.capacityBasis)) throw new Error('当前可用时间不足，请重新给出取舍选项并讨论后再采纳。');
     const evidence = { observedAt: facts.observedAt, missing: facts.missing, focusRevision: facts.focus?.revision ?? 0, capacityMinutes, capacityBasis: facts.availability.capacityBasis, estimateMinutes, unknownEstimates: items.filter(row => row.estimateMinutes === null).length };
+    const selected = await this.captureReferences(items, facts);
     const content = { ...plan.content, decisions: plan.content.decisions.filter(value => !resolvedDecisions.includes(value)),
-      accepted: { revision: expected + 1, confirmedAt: new Date().toISOString(), confirmation: confirmation.quote, confirmationSource: confirmation.source, resolvedDecisions, items, evidence } };
+      accepted: { revision: expected + 1, confirmedAt: new Date().toISOString(), confirmation: confirmation.quote, confirmationSource: confirmation.source, resolvedDecisions, items: selected, evidence } };
     return this.deps.repo().save(facts.planId, expected, content, item.id, this.requestKey('daily_plan_confirm', item, args), [{ id: 'focus', revision: facts.focus?.revision ?? 0 }]);
   }
 
@@ -162,12 +177,24 @@ export class WorkPlanning {
       const row = planningObject(raw), planned = accepted.items.find(entry => entry.id === row.itemId);
       if (!planned || !['completed', 'progress', 'blocked', 'changed', 'unknown'].includes(String(row.status))) throw new Error('复盘项必须对应已采纳重点，状态须明确。');
       const quote = typeof row.instruction === 'string' && row.instruction.trim() ? await this.confirmation({ instruction: row.instruction }, item) : null;
-      const completed = planned.references.length > 0 && planned.references.every(ref => ref.kind === 'todo'
-        ? facts.todos?.tasks.some(task => task.objectId === ref.id && task.status === 'completed' && !task.stale)
-        : facts.work.some(work => work.id === ref.id && work.status === 'completed' && !['pending', 'returned'].includes(work.acceptanceStatus ?? 'none')));
-      if (row.status === 'completed' && !completed && !quote) throw new Error('完成结论缺少当前业务状态或本人说明，不能推断为完成。');
       if (['progress', 'blocked', 'changed'].includes(String(row.status)) && !quote) throw new Error('进展和受阻原因缺少本人说明，请标记未知并提出关键问题。');
-      return { itemId: planned.id, status: row.status as ReviewResult['status'], detail: planningText(row.detail, '复盘说明'), evidence: quote ? 'owner' : completed && row.status === 'completed' ? 'platform' : 'unknown', ...(quote ? { confirmationSource: quote.source } : {}) };
+      const result = { itemId: planned.id, status: row.status as ReviewResult['status'], detail: planningText(row.detail, '复盘说明') };
+      if (this.deps.repo().storage !== 'sqlite') {
+        // Preserve the original review contract for untyped PostgreSQL references.
+        const completed = planned.references.length > 0 && planned.references.every(ref => ref.kind === 'todo'
+          ? facts.todos?.tasks.some(task => task.objectId === ref.id && task.status === 'completed' && !task.stale)
+          : facts.work.some(work => work.id === ref.id && work.status === 'completed' && !['pending', 'returned'].includes(work.acceptanceStatus ?? 'none')));
+        if (row.status === 'completed' && !completed && !quote) throw new Error('完成结论缺少当前业务状态或本人说明，不能推断为完成。');
+        return { ...result, evidence: quote ? 'owner' as const : row.status === 'completed' ? 'platform' as const : 'unknown' as const,
+          ...(quote ? { confirmationSource: quote.source } : {}) };
+      }
+      if (quote && row.status === 'completed' && !confirmsDelivery(quote.quote, planned.id, accepted.items))
+        throw new Error(`缺少对这一项的明确确认。请主人单独回复“${deliveryConfirmation(planned.id)}”，或暂记为未知。`);
+      if (quote) return { ...result, evidence: 'owner' as const, confirmationSource: quote.source,
+        confirmationMessageId: quote.source.messages.find(message => message.text === quote.quote)!.id };
+      if (row.status === 'completed') return { ...result, evidence: 'platform' as const,
+        outcomeEvidence: await outcomeEvidence(this.deps.repo(), facts, planned.references, planned.outcome) };
+      return { ...result, evidence: 'unknown' as const };
     }));
     if (results.length !== accepted.items.length || new Set(results.map(row => row.itemId)).size !== results.length) throw new Error('复盘须覆盖每一项已采纳重点且不能重复。');
     const adjustments = planningList(args.adjustments ?? [], 3).map(value => planningText(value, '调整建议'));

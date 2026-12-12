@@ -1,3 +1,4 @@
+import type { ObjectRef } from '../ontology-types.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import type { OwnerIntentRef } from './routing-eval.js';
 import type { TriggerEventRow } from './trigger-event.js';
@@ -27,6 +28,8 @@ export interface CapabilityGrant {
   effect: 'read' | 'write';
   /** Where the grant may act. Absent: wherever the action's own checks allow. */
   targets?: GrantTarget[];
+  /** The precise accepted revision and item, for a scoped read of its evidence only. */
+  planItem?: ObjectRef;
   /** The owner's own words, in their message, that a write rests on. */
   basis?: OwnerIntentRef;
   [key: string]: unknown;

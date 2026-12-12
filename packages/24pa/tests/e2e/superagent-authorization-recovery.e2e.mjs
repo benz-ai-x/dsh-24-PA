@@ -235,6 +235,12 @@ it('新版交办找不到授权快照：报告数据异常，之后的业务动�
 /** An item as work was made before the entry, and still is where the entry is off: `pa24_delegate`, no routing
  *  decision, no authorization. Its first run asked for the schedule and ended. Then the instance is started again
  *  with the entry on, the owner has it continued, and the continued run waits for their word. */
+async function legacyView(opened) {
+  const { workspaceBinding } = await opened.host.api('snapshot');
+  const { workspaceId } = await opened.host.api('action', { type: 'ontology.catalog', workspaceBinding });
+  return opened.host.api('action', { type: 'ontology.read', workspaceBinding, ref: { workspaceId, kind: 'work', id: item(opened).id } });
+}
+
 async function oldWaiting() {
   const opened = await boot({ text: READ_QUOTE, config: { sources: SOURCES }, script: { mode: 'dispatch', leadReply: '已经安排好了。',
     delegate: { worker: 'calendar', title: '日程查询', instruction: READ_QUOTE }, workerTool: QUERY, workerReply: '明天下午三点是团队周会。' } });
@@ -243,7 +249,15 @@ async function oldWaiting() {
   const first = outbound(opened, ':result:t1');
   expect(item(opened)).toMatchObject({ status: 'completed', decision_id: null, mandate_state: null });
 
-  await restart(opened, { PA24_ROUTER_ENTRY: '1' });
+  const workId = item(opened).id;
+  opened.host.child.kill('SIGKILL'); await gone(opened.host);
+  await opened.legacyCopy(38);
+  await opened.relaunch({ PA24_ROUTER_ENTRY: '1' });
+  expect(opened.rows('select max(version) as revision from pa24_schema_migrations')[0].revision).toBeGreaterThanOrEqual(39);
+  expect(item(opened).id).toBe(workId);
+  expect(await legacyView(opened)).toMatchObject({ ref: { id: workId }, facts: { legacy: true, legacyEvidenceComplete: true }, missing: [] });
+  expect(outbound(opened, ':result:t1').message_id).toBe(first.message_id);
+  console.log('旧库升级原交办及回执', JSON.stringify({ workId, receipt: first.message_id, target: first.target }));
   await rescript(opened, { mode: 'dispatch', leadRequestText: READ_QUOTE, leadReply: '已经安排好了。',
     leadTools: [{ includes: CONTINUE, tool: { name: 'pa24_jobs', input: { action: 'continue', workId: item(opened).id, instruction: CONTINUE } } }], ...WAITING });
   void opened.say('om_continue', CONTINUE).catch(() => {});
@@ -300,6 +314,9 @@ it('旧交办的证据不全（主人原话的记录没有了）：不续办，�
   const history = await opened.host.api('work.inspect', { workspaceBinding: binding, workId: item(opened).id });
   expect(history.work).toMatchObject({ id: item(opened).id, status: 'waiting_input' });
   expect(history.runs.total).toBe(2);
+  const view = await legacyView(opened);
+  expect(view).toMatchObject({ ref: { id: item(opened).id }, facts: { legacy: true, legacyEvidenceComplete: false } });
+  expect(view.missing.join(' ')).toContain('主人原话');
   console.log('旧交办证据不全 读数:', JSON.stringify({ runs: (await runs(opened)).length, workItem: item(opened).status, gap: json(outbound(opened, 'route-legacy:om_supplement').content).text }));
 });
 

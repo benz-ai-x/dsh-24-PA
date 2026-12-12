@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
-import { MIGRATIONS } from '../../lib/db.js';
+import { migrationsFor } from '../../lib/db.js';
 import { WorkPlanningRepo } from '../../lib/repo/work-planning.js';
 import { WorkPlanning } from '../../lib/work-planning.js';
 import { startPgCluster } from '../helpers/pg.mjs';
@@ -20,10 +20,9 @@ const at = hour => `${date}T${String(hour).padStart(2, '0')}:00:00+08:00`;
 const owner = { id: 'owner-work', role: 'calendar', instruction: '本周重点是客户方案，工作时段9点至12点；确认采纳方案；方案完成。' };
 const background = { id: 'background-work', role: 'skill', execution_mode: 'skill', instruction: '按既定计划生成建议。' };
 const focusArgs = { expectedRevision: 0, focuses: [{ id: 'client', title: '客户方案', outcome: '交付可评审初稿' }], instruction: '本周重点是客户方案' };
-const item = (patch = {}) => ({ id: 'proposal', title: '客户方案初稿', outcome: '一份可评审的初稿', reason: '直接推进已确认的客户成果', nextAction: '先整理客户的三个关键需求', focusId: 'client',
-  references: [{ kind: 'todo', id: 'todo-without-deadline' }], estimateMinutes: 60, start: null, end: null, ...patch });
-
 for (const storage of ['sqlite', 'postgres']) describe(`工作方法的持久闭环 ${storage}`, () => {
+  const item = (patch = {}) => ({ id: 'proposal', title: '客户方案初稿', outcome: '一份可评审的初稿', reason: '直接推进已确认的客户成果', nextAction: '先整理客户的三个关键需求', focusId: 'client',
+    references: [{ kind: 'todo', id: 'todo-without-deadline', ...(storage === 'sqlite' ? { purpose: 'fulfills' } : {}) }], estimateMinutes: 60, start: null, end: null, ...patch });
   let db, cluster, root, repo, service, todoFacts, calendarFacts, calls, scheduled;
   beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), 'pa24-method-'));
@@ -38,6 +37,13 @@ for (const storage of ['sqlite', 'postgres']) describe(`工作方法的持久闭
       { objectId: 'urgent-low-impact', summary: '归档旧资料', status: 'open', dueDate: previous, stale: false },
       { objectId: 'todo-without-deadline', summary: '客户方案', status: 'open', dueAt: null, dueDate: null, stale: false },
     ] };
+    if (storage === 'sqlite') {
+      // The aggregate task and its visible source observation are one platform fixture.
+      const task = todoFacts.tasks[1], checkedAt = new Date().toISOString();
+      Object.assign(task, { guid: 'client-draft', checkedAt, locations: [{ sourceId: 'tasks', checkedAt, matching: true, stale: false }] });
+      repo.locations = async id => id !== task.objectId ? [] : [{ domain: 'todo', active: true, source_id: 'tasks', registration_revision: 1,
+        scope_hash: 'scope', identity_key: 'owner', native_id: task.guid, platform: 'feishu', observed_at: new Date(checkedAt), body: { status: task.status } }];
+    }
     calendarFacts = { fresh: true, complete: true, events: [] };
     service = new WorkPlanning({ repo: () => repo, timeZone: () => zone, todos: async () => { calls++; return todoFacts; },
       calendar: async () => { calls++; return calendarFacts; }, work: async () => [], waiting: async () => [], isBackground: async () => scheduled,
@@ -64,7 +70,10 @@ for (const storage of ['sqlite', 'postgres']) describe(`工作方法的持久闭
     expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
     await expect(save({ expectedRevision: 1, decisions: ['另一项'] })).rejects.toThrow(/版本/);
     expect((await service.updateFocus(focusArgs, owner)).revision).toBe(1);
-    await expect(save({ expectedRevision: 2, items: [item({ references: [{ kind: 'todo', id: 'invented' }] })] })).rejects.toThrow(/来源/);
+    if (storage === 'sqlite') {
+      await expect(save({ expectedRevision: 2, items: [item({ references: [{ kind: 'todo', id: 'todo-without-deadline' }] })] })).rejects.toThrow(/来源.*用途/);
+    }
+    await expect(save({ expectedRevision: 2, items: [item({ references: [{ kind: 'todo', id: 'invented', ...(storage === 'sqlite' ? { purpose: 'context' } : {}) }] })] })).rejects.toThrow(/来源/);
     await expect(service.updateFocus({ ...focusArgs, expectedRevision: 1, instruction: '模型臆造的确认' }, owner)).rejects.toThrow(/主人完整消息/);
   });
 
@@ -237,14 +246,14 @@ for (const storage of ['sqlite', 'postgres']) describe(`工作方法的持久闭
     await db.query('alter table pa24.work_item drop column owner_input');
     await db.query(`drop index if exists ${storage === 'sqlite' ? '' : 'pa24.'}weixin_outbox_binding_idx`);
     await db.query(`drop index if exists ${storage === 'sqlite' ? '' : 'pa24.'}task_plan_delivery_fallback_idx`);
-    for (const migration of MIGRATIONS.filter(row => row.version > 33)) for (const sql of migration.statements) {
+    for (const migration of migrationsFor(storage).filter(row => row.version > 33)) for (const sql of migration.statements) {
       const added = sql.match(/^alter table (pa24\.\w+) add column (?:if not exists )?(\w+)/);
       if (added) await db.query(`alter table ${added[1]} drop column ${added[2]}`);
     }
     await db.query('delete from pa24.schema_migrations where version >= 33');
     expect(await db.schemaVersion()).toBe(32);
     await db.migrate();
-    expect(await db.schemaVersion()).toBe(MIGRATIONS.at(-1).version);
+    expect(await db.schemaVersion()).toBe(migrationsFor(storage).at(-1).version);
     expect((await service.snapshot(date)).plan.content).toEqual(before.content);
     expect((await db.query("select owner_input from pa24.work_item where id = 'legacy-work'")).rows[0].owner_input).toBeNull();
   });

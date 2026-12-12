@@ -174,6 +174,27 @@ schema 20 为两种账本增加来源登记、访问证据、平台对象、来�
 
 宿主插件开发者可查阅[事件类型](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/host-events.ts)。仅开关打开时，`pa24/start` 在隔离入口的启动步骤开始前发出，分别携带 `capacity` 与交办编号、`submit` 与启动编号。`pa24/delivery` 覆盖工作区全部出站投递。发起请求时为 `asked`，渠道已接纳且本地已保存接纳依据后才发出 `accepted`，有回执编号时附带 `messageId`。已有回执的补账不会重发事件。缺少事件不能据此判定未送达。监听方收到的是实际出站行，应只读处理，不要改写或记录消息原文。宿主不等待监听方异步返回，监听失败记入日志。
 
+### 查阅版本和证据
+
+这组操作适用于源码版 SQLite 工作区。通过当前工作区的本地管理请求调用。下例的 `host.api` 是仓库真实宿主测试使用的请求封装，`workspaceBinding` 取自当前面板状态。切换工作区后重新读取绑定。接口没有增加独立页面。
+
+```js
+const request = (type, data = {}) => host.api('action', { type, workspaceBinding, ...data })
+const { workspaceId, objects, actions } = await request('ontology.catalog')
+const read = ref => request('ontology.read', { ref })
+const plan = await read({ workspaceId, kind: 'acceptedPlan', id: 'day:Asia/Shanghai:2026-12-12' })
+const first = plan.relations.find(row => row.purpose === 'contains')
+if (first) console.log(await read(first.target))
+```
+
+- 把日期、时区替换为工作日的实际值。沿 `relations[].target` 保留原修订与选中项。结果中的 `facts.delivery` 取值为 `scheduled`、`delivered` 或 `unknown`。查看 `evidence` 的出处与时间、`missing` 的证据缺口。平台现况沿用 `calendar.verify`、`todos.verify` 或资料核验。
+- 交互式日程 Worker 通过 `daily_plan_confirm` 采纳主人所选的当前建议。提议时在 `items[].references[]` 给出对象 `kind`、`id` 和用途 `purpose`。排期用 `schedules`，成果用 `fulfills`，背景用 `context`。排期如带 `operationId`，须与原日程回执匹配。日终复盘按采纳修订核对成果。
+- 用交办证明成果时，交办完成标准需与该项预期成果一致。主人也可在交互式日程会话中单独回复“确认完成「draft」”，将 `draft` 换成该计划项的实际编号。引号内优先匹配编号，也可填写当次采纳项中唯一匹配的完整标题或预期成果。编号里有未配对的引号或换行时，照抄提示中的完整确认句。缺少这句明确确认且没有业务凭证时，交付状态保持未确认。首页和规划上下文只返回规划摘要，原始观测经对象接口核对。
+- 在上述隔离入口发「查一下今天采纳的第一项工作，告诉我它只排了时间，还是已经交付」，引用结果追问「你的判断依据是哪一条记录」。分派时 `read: 'today_first_accepted'` 把本项范围固定到原工作日的首个选中项。该 Worker 只能凭原授权用 `accepted_item_evidence` 读取摘要。
+- 按 `kind: 'noteVersion'` 与原版本 ID 查阅正文，沿 `reviewedBy` 核对范围，沿 `hasCandidate` 读候选。只有主人明确同意该候选及最终参数，才可从本地管理端调用 `ontology.act`。传入 `action: 'executeCandidate'`、完整候选引用 `ref` 与 `params: { requestId, authorization: { confirmed: true, noteId, versionId, candidateId, parametersFingerprint, instruction } }`。参数指纹取自已展示给主人的候选 `facts.parametersFingerprint`。同一请求保留原编号。结果未知时先核对原操作，避免重复写入。
+
+[隔离用例与回执](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/research/24PA-第二阶段-对象与证据.md)标明外部替身与验证范围。
+
 ### 失败与恢复
 
 未安装的外部 CLI provider 使工具缺席而非报错。同一 `$DSH_HOME/24pa` 上的第二个 pa24 宿主会因锁拒绝启动。全新 Profile 没有预先批准 `protobufjs`（飞书 SDK 的传递依赖）的构建：不先在 Profile 的 `pnpm-workspace.yaml` 里写上 `allowBuilds` 下的 `protobufjs: true`，首次安装就以非零码结束；包虽已写入依赖，但要先 remove 再重新 add 才会把插件层登记进 `dsh.profile.bundles`。已验证的完整顺序见[初始化指南](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md)。 lark-cli 超时归类为结果未知——先核对飞书实际对象再决定是否重试；绝不盲目重放外部写入。
