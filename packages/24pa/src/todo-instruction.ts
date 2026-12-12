@@ -138,7 +138,7 @@ function documentNameLength(clause: string) {
       if (!/^(?:文档|文件)$/u.test(head[0])) break;
       continue;
     }
-    const word = /^(?:综合|分类|逐项|变更|调研|调查|记录|差异|影响|优先级|规格|登记)/u.exec(rest)?.[0] ?? taskVerb(rest);
+    const word = /^(?:综合|分类|逐项|变更|调研|调查|记录|差异|影响|优先级|规格|登记|交付|交接|跟进|处理)/u.exec(rest)?.[0] ?? taskVerb(rest);
     if (!word || word === '交') break;
     pos += word.length;
   }
@@ -157,11 +157,17 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
     const document = boundary[0] === '需求'
       || (/^要[素点]$/u.test(boundary[0]) && !raw.slice(0, boundary.index).endsWith('还'));
     const nameLength = document ? documentNameLength(clause) : 0;
-    if (nameLength && reviewPurpose.test(clause.slice(nameLength))) continue;
+    if (nameLength) {
+      // The recognised title must account for the complete object.
+      // Unknown words left over can name another person or a new task.
+      const rest = clause.slice(nameLength);
+      if (rest && !reviewPurpose.test(rest)) return false;
+      continue;
+    }
     // Even without a complete name, avoid splitting an initial compound
     // verb into two verbs (提交 into 提 + 交). This grants no exemption.
     const firstVerb = document ? clauseVerb(clause) : undefined;
-    const start = initialReview.exec(clause)?.[0].length ?? (nameLength || firstVerb?.length || 1);
+    const start = initialReview.exec(clause)?.[0].length ?? firstVerb?.length ?? 1;
     for (let pos = start; pos < clause.length; pos++) {
       if (clauseVerb(clause.slice(pos)) || clause.startsWith('批准', pos)
         || (document && /^(?:还要|还得|务必)/u.test(clause.slice(pos)))) return false;
