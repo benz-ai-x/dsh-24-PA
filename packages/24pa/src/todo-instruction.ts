@@ -67,20 +67,28 @@ function taskVerb(text: string) {
 }
 
 function clauseVerb(text: string) {
-  return /^(?:交付|交接|办理|办|处理|执行|递交|规划|跟进|签字)/u.exec(text)?.[0] ?? taskVerb(text);
+  return /^(?:交付|交接|办理|办|处理|执行|递交|规划|跟进|签字|盖章)/u.exec(text)?.[0] ?? taskVerb(text);
 }
 
 const companyVisit = /(?:到|去|来)(?:我|我们|本|咱们|贵)?公司/u;
-const visitTime = new RegExp('^.*' + companyVisit.source + '(?:期间|时|之际)', 'u');
+const visitTime = new RegExp('^(.*)' + companyVisit.source + '(?:期间|时|之际)', 'u');
 const visitMarker = new RegExp(companyVisit.source + '|来', 'gu');
 
 function visitSubject(before: string, label: string) {
   // A prior visit can be the time clause, with its own separate actor.
-  const current = before.replace(visitTime, '');
+  const time = visitTime.exec(before);
+  const current = time ? before.slice(time[0].length) : before;
+  if (!current && time) {
+    // When a time clause names someone, a following omitted subject
+    // cannot silently reset the task to the owner.
+    const previous = time[1]!;
+    return { kind: previous && previous === ownerSubject(previous) ? 'owner' : 'uncertain', action: '' };
+  }
   const actor = label && current.startsWith(label) ? current.slice(label.length) : current;
   const owner = ownerSubject(actor) ?? '';
   const action = actor.slice(owner.length).replace(/^公司/u, word => owner.endsWith('来') ? '' : word);
-  const kind = !actor ? 'omitted' : actor === owner ? 'owner' : 'other';
+  const explicitlySelf = owner && /^(?:会|将|要|将会)?$/u.test(actor.slice(owner.length));
+  const kind = !actor ? 'omitted' : explicitlySelf ? 'owner' : 'other';
   return { kind, action };
 }
 
@@ -123,7 +131,16 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     if (!verb) continue;
     // The whole predicate before 的 modifies the material. Do not split
     // 交付、交接 or result complements such as 打印好 after their first verb.
-    const describesContent = clauseVerb(subject.action) && /^(?:好|好后|完|过|完成|完毕|出来|成功|通过|完后|确认|盖章)?的./u.test(inner.slice(verb.length));
+    const tail = inner.slice(verb.length);
+    const result = /^(?:好|好后|完|过|完成|完毕|出来|成功|通过|完后)?的./u.test(tail);
+    const signed = (verb === '签字' || verb === '盖章') && /^(?:确认|盖章)?(?:过|后)?的./u.test(tail);
+    const outer = clauseVerb(subject.action);
+    if (!outer || !(result || signed)) return true;
+    // Do not merge the end of an object and the next actor across a space.
+    const rawBefore = title.slice(0, [...title.matchAll(/\S/g)][marker.index]?.index);
+    const words = rawBefore.trim().split(/\s+/u);
+    const last = words.at(-1)!;
+    const describesContent = words.length === 1 || last.length >= subject.action.length - outer.length;
     if (!describesContent) return true;
   }
   for (const match of title.matchAll(/代\s*交/gu)) {
