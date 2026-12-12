@@ -419,13 +419,32 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     await writeFile(journal, JSON.stringify({ ...old, content, revision: old.revision + 1 }) + '\n', { flag: 'a' });
   }
 
-  async function omitLegacyDraftRevision(status = 'failed') {
+  async function simulateLegacyPublicationParams(status = 'failed') {
     const row = (await f.rt.db.query("select id,params from pa24.action_operation where action='note.publish' and status=$1", [status])).rows[0];
     delete row.params.materialRevision;
     delete row.params.recognitionDigest;
     await f.rt.db.query('update pa24.action_operation set params=$1 where id=$2', [JSON.stringify(row.params), row.id]);
     return row.id;
   }
+
+  if (sqlite) it('早期无草稿的手写版本保留同文候选，原识别重放不再发布', async () => {
+    const candidate = { summary: '准备报告', sourceQuote: '李工完成报告' };
+    const repeat = () => submit({ candidates: [candidate, candidate] });
+    const first = await repeat();
+    const original = await f.rt.repos.notes.getVersion(first.versionId);
+    const { materialRevision, materialSource, originals, title, pageOrder, ...legacy } = original.content;
+    const content = { ...legacy, candidates: [candidate, candidate] };
+    await f.rt.repos.notes.updateVersion(first.versionId, { content: { ...content, ...freezeNoteDerivation(content, original.doc_snapshot, original.doc_snapshot, original.fingerprint) } });
+    await simulateLegacyPublicationParams('succeeded');
+    await f.rt.db.query('delete from pa24.note_material where note_id=$1', ['N-1']);
+    await approve(first.versionId);
+    for (let attempt = 0; attempt < 2; attempt++) expect(await repeat()).toMatchObject({ versionId: first.versionId, reused: true });
+    const view = await detail();
+    expect(view.material.revision).toBe(1);
+    expect(view.versions).toHaveLength(1);
+    expect(view.material.draft.candidates.map(row => row.id)).toEqual(['legacy-1-0', 'legacy-1-1']);
+    expect((await calls()).filter(row => row.args.includes('+create'))).toHaveLength(1);
+  });
 
   if (sqlite) it.each(['已发布', '结果未知'])('两项相同行动在同一识别稿重放时保留各自编号，原操作%s', async state => {
     const candidate = { summary: '准备报告', sourceQuote: '李工完成报告' };
@@ -446,7 +465,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
 
   if (sqlite) it.each([[true, false], [false, false], [false, true]])('同一识别交办重放早期稿件时只留对照，不替换当前修订或复用旧审核，保留候选 %s，升级前 %s', async (keep, historical) => {
     await submit();
-    if (historical) await omitLegacyDraftRevision('succeeded');
+    if (historical) await simulateLegacyPublicationParams('succeeded');
     const second = await submit({ transcript: '后来的识别稿', ...(!keep && { candidates: [{ summary: '另一项' }] }) });
     expect(await submit()).toMatchObject({ protectedDraft: true, published: false });
     const current = await detail();
@@ -465,7 +484,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
 
   if (sqlite) it('已发布的旧稿件恢复相同文字后，新修订单独送审，只发布一次', async () => {
     const first = await submit();
-    await omitLegacyDraftRevision('succeeded');
+    await simulateLegacyPublicationParams('succeeded');
     await approve(first.versionId);
     const { material } = await detail();
     const edited = await mutation('save_draft', { expectedRevision: material.revision, draft: { ...material.draft, transcript: '中间稿' } });
@@ -483,7 +502,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     await f.rt.db.query("create trigger stop_after_version before update of published_revision on pa24_note_material begin select raise(abort, 'AFTER_VERSION'); end");
     try { await expect(submit()).rejects.toThrow('AFTER_VERSION'); }
     finally { await f.rt.db.query('drop trigger stop_after_version'); }
-    const operationId = await omitLegacyDraftRevision();
+    const operationId = await simulateLegacyPublicationParams();
     const cards = async () => (await f.rt.repos.outbox.recent(10)).filter(row => row.dedup_key.startsWith('notereview:N-1:v1:'));
     expect(await cards()).toHaveLength(0);
     if (scenario === '正文修改') await reviseDocument(await f.rt.repos.notes.getVersion('N-1:v1'));
@@ -515,7 +534,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
       try { await expect(submit(draft)).rejects.toThrow('VERSION_SQL_DOWN'); }
       finally { await f.rt.db.query('drop trigger interrupt_version'); }
       expect(await creates()).toBe(2);
-      if (fault === '升级前入账失败') await omitLegacyDraftRevision();
+      if (fault === '升级前入账失败') await simulateLegacyPublicationParams();
       if (fault === '结果未知') await f.rt.db.query("update pa24.action_operation set status='unknown', receipt=null where action='note.publish' and status='failed'");
       expect(await submit(draft)).toMatchObject({ protectedDraft: true, published: false });
     }

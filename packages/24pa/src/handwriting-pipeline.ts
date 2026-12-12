@@ -546,7 +546,7 @@ export class HandwritingPipeline {
     const previous = existingMaterial?.draft ?? this.legacyDraft(note, latest, savedPages);
     const incoming = parseMaterialDraft(recognized, previous, savedPages.map(p => p.page_no), note.title);
     const sqlite = this.deps.dbRef().kind === 'sqlite';
-    const draft = sqlite && existingMaterial && sameRecognition(previous, incoming, noteCandidates) ? previous : incoming;
+    const draft = sqlite && (existingMaterial || latest) && sameRecognition(previous, incoming, noteCandidates) ? previous : incoming;
     const material = existingMaterial ?? await notes.initializeMaterial(note.id, latest ? previous : draft, { kind: 'handwriting', type: 'images', title: note.title }, draft);
     await notes.saveRecognition(note.id, draft);
     const localEdits = existingMaterial && existingMaterial.edited_by !== 'recognition';
@@ -574,6 +574,18 @@ export class HandwritingPipeline {
       return { noteId: note.id, revision: material.revision, recognized: true, protectedDraft: true, published: false,
         ...(verification ? { verification, docUrl: latest?.doc_url } : {}), diff: materialDiff(material.draft, draft),
         message: '新的识别结果已保存供对照；原草稿和已发布版本未被替换。请核对飞书原文与修订后单独发布。' + (verification?.message ?? '') };
+    }
+    if (sqlite && latest && latest.content?.materialRevision == null && !draftChanged) {
+      // Before drafts existed the operation key used the raw recognition.
+      // Match the verified frozen version and document instead of generating
+      // a new operation from the newly assigned compatibility IDs.
+      const original = (await this.deps.repos().operations.forWork(item.id)).filter(row =>
+        row.action === 'note.publish' && row.params.noteId === note.id && row.params.version === latest.version);
+      const operation = original[0];
+      if (original.length !== 1 || !operation || !latest.doc_id || operation.receipt?.docId !== latest.doc_id)
+        throw new Error('早期手写版本缺少一致的文档回执，请先核对原发布。');
+      if (operation.status === 'succeeded') return this.publishedReceipt(latest);
+      return this.finishPublication(item, operation, latest);
     }
     if (draftChanged) await notes.saveMaterial(note.id, material.revision, draft, 'recognition');
     return this.publishNoteVersion(item, note, draft, null, crops, legacyParamsKey);
@@ -622,6 +634,11 @@ export class HandwritingPipeline {
     return crops;
   }
 
+  private publishedReceipt(version: Pick<NoteVersionRow, 'note_id' | 'version' | 'id' | 'doc_url'>) {
+    return { noteId: version.note_id, version: version.version, versionId: version.id, reused: true,
+      docUrl: version.doc_url, message: '该版本此前已发布，未重复创建文档。' };
+  }
+
   /**
    * Publish a pending review version. Stage-resumable: the created document id
    * is persisted on the staged operation before anything else can fail, so a
@@ -668,7 +685,8 @@ export class HandwritingPipeline {
     const versionId = `${note.id}:v${version}`;
     const existing = await notes.getVersion(versionId);
     if (operation.status === 'succeeded') {
-      return { noteId: note.id, version, versionId, reused: true, docUrl: existing?.doc_url ?? operation.receipt?.docUrl ?? null, message: '该版本此前已发布，未重复创建文档。' };
+      if (!existing && this.deps.dbRef().kind === 'sqlite') throw new Error('原发布缺少冻结版本，请核对文档回执。');
+      return this.publishedReceipt(existing ?? { note_id: note.id, version, id: versionId, doc_url: operation.receipt?.docUrl ?? null });
     }
     try {
       // A stored version is the read-back receipt. Finish only its local
