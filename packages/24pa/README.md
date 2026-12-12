@@ -185,6 +185,7 @@ In a selected workspace, ask the bound Feishu bot to check tomorrow afternoon’
 
 **Moving a meeting in the pilot** Choose one writable calendar and set a default meeting duration. Send “明天下午三点安排项目讨论，提前半小时提醒” to create a project discussion at 3 pm tomorrow with a 30-minute alert. Quote the result and say “改到后天下午四点” to move the same event to 4 pm the day after tomorrow. Its calendar, duration and alert stay the same. Quote the latest result for each further change.
 
+- The pilot accepts a clearly stated one-time event. Use a common topic such as “项目讨论” or “产品评审”, or a registered project or company followed by the meeting type, such as “IT项目启动会”. If several calendars are possible, name the calendar first. The assistant asks for clarification when it cannot identify a single event.
 - “取消这场会议的提醒” only clears your own alerts. Cancelling the whole event requires explicit confirmation such as “确认取消这场会议”. Recurring events, invitations and ambiguous changes need separate verification.
 - Use a Chinese date and time before the event title. Relative dates are anchored to receipt in the workspace time zone. Specify the duration when no default is available.
 - Check the original calendar if access changed, someone edited the event or the original receipt cannot be verified. Platform acceptance and readback are separate. Confirm delivery on the device itself.

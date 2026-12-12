@@ -103,7 +103,7 @@ export class TriggerEventRepo {
     // WorkRouter holds SQLite's immediate transaction across lookup and insert. A new envelope
     // for the same Feishu message must not create a second trigger. Keep exact historical IDs
     // authoritative, including the identity check below on a conflicting event ID.
-    if (input.source.kind === 'feishu' && input.originMessageId && (input.kind ?? 'message.received') === 'message.received') {
+    if (this.db.kind === 'sqlite' && input.source.kind === 'feishu' && input.originMessageId && (input.kind ?? 'message.received') === 'message.received') {
       const prior = (await tx.query<TriggerEventRow>(`select * from pa24.trigger_event
         where source = 'feishu' and kind = 'message.received' and origin_message_id = $1
           and workspace_id = $2 and source_identity = $3 and binding_generation is null

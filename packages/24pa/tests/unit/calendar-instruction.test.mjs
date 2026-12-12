@@ -62,6 +62,11 @@ it.each([
   expect(instruction).not.toHaveProperty('defaultDuration');
 });
 
+it('授权中的映射缺少公司或项目类别时要求重新确认', () => {
+  expect(() => calendarInstruction('calendar_create', create, received, zone, 45,
+    { ...teamSource, mappings: ['IT'] })).toThrow(/明确|核对/);
+});
+
 it('只有主人明确改时长才写结束时间', () => {
   const change = parse('calendar_update', '改到后天下午四点，时长一小时');
   expect(bindCalendarInstruction(change, { action: change.action }, 'event')).toMatchObject({ end: '2026-12-15T09:00:00.000Z' });
