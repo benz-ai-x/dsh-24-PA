@@ -1162,13 +1162,16 @@ it('同一交办的联合恢复：平台收下 1 次写入、答复未到账时�
 
 // ---- the same points where the entry is off: the product's default -----------------------------------------
 //
-// No claim of the start is made on this path: a restart does not look at the start as a claim. At B3 the host's
-// store confirmed the first input before the process was lost, and the run goes on in its own session as any run
-// found cut short does. At B1 and B2 the ledger has not heard the host take the input — no session is left at all,
-// or none that the session which asked for the run will carry a message to — and the work is left to be checked:
-// nothing is started again, nothing is sent to the session of the first start, and the first input is not sent
-// again. The fresh start is made for work the entry accepted only (#346). At all three the Lead's turn was open
-// when the process was lost, so the owner is asked to send their message again — at B3 while the work goes on.
+// No claim of the start is made on this path: a restart does not look at the start as a claim. It has the ledger's
+// run and what the host's own store kept of the session, and decides by the rules made for work the entry accepted
+// (#346). At B1 the store has no session for the start, so nothing of it can have run: the work is started again,
+// once, in another session, and the start that was lost is closed as given up. At B2 the store has the first input,
+// and the session which asked for the run kept no record of the session it made: nothing can be carried there, and
+// the session shows nothing of the run begun in it — the work is started again the same way. At B3 the store
+// confirmed the first input before the process was lost, and the run goes on in its own session as any run found
+// cut short does. Nothing of the first input is sent again, and nothing is sent to the session of the first start.
+// At all three the Lead's turn was open when the process was lost, so the owner is asked to send their message
+// again — while the work is started again or goes on all the same.
 
 /** The input of an execution as the ledger keeps it before it has heard the host take it. */
 const NOT_VOUCHED = [{ status: 'prepared', native_message_id: null, adopted_turn: null }];
@@ -1197,44 +1200,69 @@ async function lostAtStart(point) {
   return { opened, item, cold, first: tally(first[0]), second, taken: first[0].find(row => row.type === 'start-returned').messageId };
 }
 
-/** What each comes to, the point apart: the work is left to be checked, as its run and the run's input are; nothing
- *  is asked of the host again; the session of the first start is as the process left it; the owner is asked for
- *  their message and told nothing else; and a later start changes none of it. Gives the item as it was left. */
-async function leftToCheck({ opened, item, cold, second }) {
-  expect(second).toEqual({ ...still, ownerTold: [] });
-  const [after] = opened.work();
-  expect(after).toMatchObject({ id: item.id, status: 'needs_reconciliation', recovery_gen: 0, execution_id: item.execution_id, active_worker_run_id: item.active_worker_run_id });
-  expect(opened.runOf(item.id)).toEqual([{ id: item.active_worker_run_id, session_id: item.child_session_id, status: 'needs_reconciliation' }]);
-  expect(opened.inputOf(item.id)).toEqual(NOT_VOUCHED);
+/** What each comes to where the work is started again on this path. Another session and another run carry the work,
+ *  and the start that was lost is closed as given up, saying `why`; nothing was sent to the session of the first
+ *  start, and the first input was not sent again; the work is done and its result goes out once, under the
+ *  generation of its second execution. `vouched`: the host's store kept the first input, so its taking stays on the
+ *  record of the run that was given up. The owner is asked for their message and told nothing else, and a later
+ *  start asks nothing of the host again. */
+async function startedAgain({ opened, item, cold, second, taken, vouched, why, label }) {
+  // Decided, but not as it should be: say what everything came to before saying so.
+  if (opened.work()[0].status !== 'completed') console.log('came to:', await opened.diagnose());
+  expect(opened.work()[0].status).toBe('completed');
+  const sent = await opened.delivered(item.id);
+  // One start more, and the second process's is the only one asked of the host: the work is started again in another
+  // session, and that run does the work. No claim is made on this path, and nothing is told to the host's bus: that
+  // the result was asked of the channel once is the outbox row's to say.
+  expect(second).toEqual({ ...still, startCalls: 1, hostAccepted: 1, ownerTold: [] });
+  const [after] = opened.work(), runs = Object.fromEntries(opened.runOf(item.id).map(run => [run.id, run])), native = nativeId(await opened.runs(), 1);
+  expect(after).toMatchObject({ id: item.id, status: 'completed', recovery_gen: 1 });
+  expect(after.child_session_id).toMatch(/^pa24-worker-session-/);
+  expect(after.child_session_id).not.toBe(item.child_session_id);
+  expect(after.execution_id).not.toBe(item.execution_id);
+  // The first run never began and says so; the second is the work's run now, in the other session.
+  expect(runs[item.active_worker_run_id]).toEqual({ id: item.active_worker_run_id, session_id: item.child_session_id, status: 'rejected' });
+  expect(runs[after.active_worker_run_id]).toEqual({ id: after.active_worker_run_id, session_id: after.child_session_id, status: 'completed' });
+  expect(opened.runRows()).toEqual([]);
+  expect(opened.inputOf(item.id)).toEqual([
+    { status: 'rejected', native_message_id: vouched ? taken : null, adopted_turn: null },
+    { status: 'adopted', native_message_id: native, adopted_turn: 1 }]);
+  expect(opened.rows('select status, stop_reason, progress from pa24_worker_run order by created_at')).toEqual([
+    { status: 'rejected', stop_reason: 'abandoned', progress: `${why}这次启动已放弃，未执行任何动作；已另行启动。` },
+    { status: 'completed', stop_reason: null, progress: expect.any(String) }]);
+  expect(sent.map(row => [row.dedup_key, row.status, row.attempts])).toEqual([[`workitem:${item.id}:result:t1:g1`, 'sent', 1]]);
+  // The session of the first start is as the process left it: nothing was sent to it, and nothing ran there.
   expect(opened.coldRead(item.child_session_id)).toEqual(cold);
-  expect(await ownerRows(opened)).toMatchObject([{ dedup_key: 'reconcile:om_breakpoint', status: 'sent', text: RESEND }]);
+  expect(await platformWrites(opened)).toEqual([]);
+  expect(await ownerRows(opened)).toEqual([{ dedup_key: 'reconcile:om_breakpoint', kind: expect.any(String), status: 'sent', attempts: expect.any(Number), message_id: expect.any(String), text: RESEND },
+    { dedup_key: `workitem:${item.id}:result:t1:g1`, kind: 'text', status: 'sent', attempts: 1, message_id: expect.any(String), text: DONE }]);
   expect(await opened.rows('select status, error from pa24_inbox')).toEqual([{ status: 'rejected', error: '重启中断；请重新发送该消息' }]);
-  expect(await opened.results(item.id)).toEqual([]);
-  // Started once more: nothing is asked of the host again, and the work stays as it was left.
+
+  // Started once more: nothing is asked of the host again, and the owner is told nothing more.
   await opened.restart();
   await new Promise(resolve => setTimeout(resolve, 2500));
   expect(tally((await opened.runs())[2])).toEqual({ ...still, ownerTold: [] });
-  expect(opened.work()[0]).toMatchObject({ status: 'needs_reconciliation', progress: after.progress });
-  return after;
+  expect(opened.runOf(item.id)).toHaveLength(2);
+  expect(await ownerRows(opened)).toHaveLength(2);
+  await opened.readings(label, item.child_session_id, cold, { work: item.id, firstExecution: item.execution_id, execution: after.execution_id,
+    run: after.active_worker_run_id, session: after.child_session_id, takenAs: native });
 }
 
-it('断点 B1（隔离入口关、pa24_delegate 交办，产品缺省）：启动接口返回后进程立刻丢失——这条路径没有启动领取；重启后不重新启动、不重发，交办和运行待核对，主人被请重新发送', async () => {
+it('断点 B1（隔离入口关、pa24_delegate 交办，产品缺省）：启动接口返回后进程立刻丢失——这条路径没有启动领取；宿主的存储里没有这次运行的会话，重启后重新启动一次：另开一条运行、另起一个会话，原来那次启动记为放弃；不重发、不往原会话发，办完后结果送出一次；再重启新增 0', async () => {
   const lost = await lostAtStart('B1');
   expect(lost.first).toEqual({ ...still, startCalls: 1, hostAccepted: 1, ownerTold: [] });
-  // The host's own store kept no session for the start.
+  // The host's own store kept no session for the start: nothing of it can have run.
   expect(lost.cold).toEqual({ found: false, ended: 0, inputs: [] });
-  const after = await leftToCheck(lost);
-  expect(after.progress).toBe('原生持久历史缺失、损坏或格式无法核验，请先核对原事项结果。');
+  await startedAgain({ ...lost, vouched: false, why: '宿主里没有留下这次运行的原会话。', label: '断点 B1（隔离入口关）' });
 }, 600_000);
 
-it('断点 B2（隔离入口关、pa24_delegate 交办，产品缺省）：原生输入已在会话里、持久化确认后进程丢失——重启后不重新启动、不重发、不往原会话发；交办和运行待核对，主人被请重新发送', async () => {
+it('断点 B2（隔离入口关、pa24_delegate 交办，产品缺省）：原生输入已在会话里、持久化确认后进程丢失——发起会话对运行会话的记录没有留下，原会话接不上，而会话里一步没有开始：重启后重新启动一次，另起会话；不重发、不往原会话发，办完后结果送出一次；再重启新增 0', async () => {
   const lost = await lostAtStart('B2');
   expect(lost.first).toEqual({ ...still, startCalls: 1, hostAccepted: 1, flushConfirmed: 1, ownerTold: [] });
   // The store keeps the first input, once, in the queue of a turn nothing was begun in.
   expect(lost.cold).toMatchObject({ found: true, ended: 0 });
   expect(lost.cold.inputs.map(row => [row.where, row.id])).toEqual([['queued', lost.taken]]);
-  const after = await leftToCheck(lost);
-  expect(after.progress).toBe('重启后未找到可核验的原完成回合，请先核对实际结果，勿盲目重发。');
+  await startedAgain({ ...lost, vouched: true, why: '宿主没有留下发起会话对运行会话的记录，原会话无法接续。', label: '断点 B2（隔离入口关）' });
 }, 600_000);
 
 it('断点 B3（隔离入口关、pa24_delegate 交办，产品缺省）：运行会话和发起会话的记录都确认落盘后进程丢失——回执已随会话的落盘记下；重启后不重新启动、不重发，原运行沿原会话接着办完，结果送出一次', async () => {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { E, A, B, F, ITEMS, LINE_A, LINE_B, ok, opened, reply, handled, runsOf } from '../helpers/routing-followup.mjs';
+import { E, A, B, F, ITEMS, LINE_A, LINE_B, ok, opened, reply, handled, runsOf, inputs } from '../helpers/routing-followup.mjs';
 import { routingFixture, ownerMessage, leadTurn, ticks, until } from '../helpers/routing-runtime.mjs';
 import { managedSkill } from '../helpers/superagent-dispatch.mjs';
 import { relayMessage } from '../helpers/relay.mjs';
@@ -48,7 +48,7 @@ const executionOf = async (f, id) => (await f.rows('select id, status, recovery_
 /** Every start and every run one item has on record, oldest first. */
 const startsOf = async (f, id) => ({
   launches: await f.rows('select id, status, native_message_id, reason from pa24.run_launch where work_item_id = $1 order by created_at, id', [id]),
-  runs: await f.rows('select id, status, session_id, progress from pa24.worker_run where work_item_id = $1 order by created_at, id', [id]),
+    runs: await f.rows('select id, status, session_id, progress, stop_reason from pa24.worker_run where work_item_id = $1 order by created_at, id', [id]),
 });
 const results = async f => (await f.outbox()).filter(row => row.key.startsWith('workitem:'));
 /** A first input the host's store is found to hold later: the item's own execution marker, sent by the session
@@ -1032,5 +1032,147 @@ describe('断点 A：接纳已经提交，提交还没有领取', () => {
     expect(await f.rt.admissionFor().pendingStarts()).toEqual([]);
     expect(await continuing()).toEqual([{ status: 'running', progress: '继续处理', recovery_gen: 1 }]);
     expect(f.launches()).toBe(launchesBefore);
+  });
+});
+
+// The same breakpoints where the product has them by default: the entry off, a professional Worker's work
+// delegated through pa24_delegate and started by the dispatcher itself. Nothing there claims a submit or keeps the
+// host's answer — a restart has the ledger's run, and what the host's store kept of the session.
+describe('缺省路径：隔离入口关着，交办直接启动', () => {
+  /** The entry off, as the product has it by default: one item the Lead delegates directly, which the host was
+   * asked to start and did — its first input is in the session it made. The direct path keeps no receipt of that.
+   * `flushed` false: the process was lost before the host's store was written, so the store has no session. */
+  async function delegated(cleanup, { flushed = true, ...options } = {}) {
+    const f = await routingFixture({ router: false, ...options });
+    cleanup.push(() => f.cleanup());
+    f.host.flushed = flushed;
+    const accepted = await f.rt.delegate({ worker: 'memo', title: '日程查询', instruction: '查一下明天下午的日程' }, f.agents.get(f.access()));
+    await until(() => f.launches() === 1, 'the host to be asked for the start');
+    return { f, work: accepted.workId };
+  }
+  /** The host's store goes on to show the turn a wake opened ending with `output`, as the host writes a wake it
+   *  already holds: in the step after the input it names. */
+  function wentOnInTheStore(f, workItemId, output = '日程已经查好。') {
+    f.histories.get(workItemId).push(
+      { type: 'turn/end', data: { turn: 1, reason: { kind: 'interrupted' } } },
+      { type: 'agent/inbox/spliced', data: { target: 'next-step', start: 0, removedCount: 0, inserted: [relayMessage(f.access(), [{ type: 'text', text: `[24PA recover input: start-${workItemId}]` }], 'continue-1')] } },
+      { type: 'turn/start', data: { turn: 2 } },
+      { type: 'user/message', data: relayMessage(f.access(), [{ type: 'text', text: '服务重启打断了上一回合，请接着办。' }], 'continue-1') },
+      { type: 'assistant/message', data: { turn: 2, message: { content: [{ type: 'text', text: output }] } } },
+      { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } });
+  }
+
+  it('宿主收下了首条输入、账本里没有回执（断点 B 的等价处）：重启后在原运行上补记宿主保留的那一个消息标识，原运行接着办——不重新启动，不重发', async () => {
+    const { f, work } = await delegated(cleanup, { dispatchTickMs: 20 });
+    expect(await inputs(f, work)).toEqual([{ status: 'prepared', native_message_id: null }]);
+    const launchesBefore = f.launches(), sentBefore = f.sent.length;
+
+    await f.restart();
+    await vi.waitFor(() => expect(f.sent.length).toBe(sentBefore + 1));
+
+    // The receipt is on the run's own input journal, with the id the host gave: no second run, and nothing asked
+    // of the host again. The Worker's session is handed one control message naming the input the host holds.
+    expect(await inputs(f, work)).toEqual([{ status: 'received', native_message_id: `start-${work}` }]);
+    expect(f.sent.slice(sentBefore)).toEqual([{ parent: f.access(), childId: work, text: `[24PA recover input: start-${work}]`,
+      texts: [`[24PA recover input: start-${work}]`] }]);
+    expect(await itemOf(f, work)).toMatchObject({ status: 'running' });
+    expect(await runsOf(f, work)).toBe(1);
+    expect(f.launches()).toBe(launchesBefore);
+    expect(await results(f)).toEqual([]);
+
+    // The turn the wake opened ends with the work done: the item settles on it, and its result goes out once.
+    wentOnInTheStore(f, work);
+    await f.restart();
+
+    expect((await itemOf(f, work)).status).toBe('completed');
+    expect(await results(f)).toEqual([{ key: `workitem:${work}:result:t2`, text: '「日程查询」已完成：\n日程已经查好。', target: 'owner', channel: 'feishu' }]);
+    expect(f.launches()).toBe(launchesBefore);
+  });
+
+  it('宿主的存储里没有这次运行的会话（进程在持久化之前丢了）：重启后重新启动一次——另开一条运行、另起一个会话，原来那次启动记为放弃；不重发，办完后结果送出一次', async () => {
+    const { f, work } = await delegated(cleanup, { flushed: false, dispatchTickMs: 20, startAgainDelayMs: 0 });
+    expect(f.histories.size).toBe(0);
+    const first = await executionOf(f, work), launchesBefore = f.launches(), sentBefore = f.sent.length;
+
+    await f.restart();
+    await vi.waitFor(() => expect(f.launches()).toBe(launchesBefore + 1));
+
+    // Nothing of the first start is with the host, so it cannot have run: the work is started again, once, on
+    // another session — not by sending the first input to the old one again, and on no claim: the direct path
+    // makes none.
+    const item = await executionOf(f, work), { launches, runs } = await startsOf(f, work);
+    expect(f.launches()).toBe(launchesBefore + 1);
+    expect(f.launched.slice(launchesBefore).map(entry => entry.spec.childId)).toEqual([item.child_session_id]);
+    expect(launches).toEqual([]);
+    expect(item).toMatchObject({ id: work, status: 'running', recovery_gen: 1, child_session_id: expect.stringMatching(/^pa24-worker-session-/) });
+    expect(item.child_session_id).not.toBe(work);
+    expect(item.execution_id).not.toBe(first.execution_id);
+    // Two runs: the first never began and says so — abandoned, not refused; the second is the work's run now.
+    expect(await runsOf(f, work)).toBe(2);
+    expect(runs[0]).toMatchObject({ id: first.active_worker_run_id, status: 'rejected', stop_reason: 'abandoned', progress: expect.stringContaining('已另行启动') });
+    expect(runs[1]).toMatchObject({ id: item.active_worker_run_id, status: 'running', session_id: item.child_session_id });
+    expect(await inputs(f, work)).toEqual([{ status: 'rejected', native_message_id: null }, { status: 'prepared', native_message_id: null }]);
+    expect(f.sent.length).toBe(sentBefore);
+    expect(await results(f)).toEqual([]);
+    // The Worker's tools find the work from the session it was started on again, as from the first one.
+    const session = f.agents.get(item.child_session_id).session;
+    expect(await f.rt.work({ action: 'no-such-action' }, f.agents.get(session.id))).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'no-such-action' });
+
+    // The second start's turn ends with the work done: the item settles on it, and its result goes out once.
+    await f.finishWork(work, '日程已经查好。');
+    expect((await itemOf(f, work)).status).toBe('completed');
+    expect(await results(f)).toEqual([{ key: `workitem:${work}:result:t1:g1`, text: '「日程查询」已完成：\n日程已经查好。', target: 'owner', channel: 'feishu' }]);
+
+    // Started once: nothing is asked of the host again.
+    await f.restart();
+    expect(f.launches()).toBe(launchesBefore + 1);
+    expect(await results(f)).toHaveLength(1);
+  });
+
+  it('宿主的存储里没有这个会话，但账上记着这次运行做完的一次调用：它可能改过什么——不重新启动，照旧待核对', async () => {
+    const { f, work } = await delegated(cleanup, { flushed: false, dispatchTickMs: 20, startAgainDelayMs: 0 });
+    await f.rows("insert into pa24.worker_run_call (id, run_id, tool, args, status) values ('call', $1, 'pa24_work', '{}', 'succeeded')",
+      [(await executionOf(f, work)).active_worker_run_id]);
+    const launchesBefore = f.launches(), sentBefore = f.sent.length;
+
+    await f.restart();
+    await ticks(300);
+
+    expect(await executionOf(f, work)).toMatchObject({ status: 'needs_reconciliation', recovery_gen: 0 });
+    expect((await itemOf(f, work)).progress).toBe('原生持久历史缺失、损坏或格式无法核验，请先核对原事项结果。');
+    expect(await runsOf(f, work)).toBe(1);
+    await nothingElse(f, launchesBefore, sentBefore);
+  });
+
+  it('重新启动的那一次也这样丢了：不再启动第二次——交办待核对，写明原因', async () => {
+    const { f, work } = await delegated(cleanup, { flushed: false, dispatchTickMs: 20, startAgainDelayMs: 0 });
+    await f.restart();
+    await vi.waitFor(() => expect(f.launches()).toBe(2));
+    const again = await executionOf(f, work), launchesBefore = f.launches(), sentBefore = f.sent.length;
+
+    // The second start is lost as the first was: the host's store has no session of it either.
+    await f.restart();
+    await ticks(300);
+
+    expect(await executionOf(f, work)).toMatchObject({ status: 'needs_reconciliation', recovery_gen: 1, execution_id: again.execution_id });
+    expect((await itemOf(f, work)).progress).toBe('原生持久历史缺失、损坏或格式无法核验，请先核对原事项结果。');
+    expect((await startsOf(f, work)).runs.map(run => run.status)).toEqual(['rejected', 'needs_reconciliation']);
+    await nothingElse(f, launchesBefore, sentBefore);
+  });
+
+  it('这次启动才一会儿：宿主可能还在替它建会话——这时不重新启动，交办照常在运行；过了这一会儿再看，仍没有会话才重新启动', async () => {
+    const { f, work } = await delegated(cleanup, { flushed: false, dispatchTickMs: 20, startAgainDelayMs: 400 });
+    const first = await executionOf(f, work), launchesBefore = f.launches(), sentBefore = f.sent.length;
+
+    await f.restart();
+    await ticks(150);
+
+    expect(await executionOf(f, work)).toMatchObject({ status: 'running', recovery_gen: 0, execution_id: first.execution_id });
+    await nothingElse(f, launchesBefore, sentBefore);
+
+    // Real time passes, and the dispatcher's poll looks again: still no session, so the work is started again.
+    await vi.waitFor(() => expect(f.launches()).toBe(launchesBefore + 1), { timeout: 4000 });
+    expect((await executionOf(f, work)).recovery_gen).toBe(1);
+    expect(f.sent.length).toBe(sentBefore);
   });
 });

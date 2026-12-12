@@ -72,17 +72,24 @@ export function isWorkExecutionInput(
 }
 
 export type WorkCompletion =
-  | { kind: 'pending' }
+  /** `input`: the session holds exactly one input of the execution, and this is its native id — what a restart
+   *  puts on record as the run's receipt where the ledger has none (#351's rule, for a start that kept no claim). */
+  | { kind: 'pending'; input?: string }
   /** `interrupted`: the one end there is closed a turn that was cut off; `cutOff`: the turn that ended was aborted
    *  by a stop, the plugin's own going away. A restart that finds either is not finding a result. An abort from
-   *  the host is the user's, and is not marked: the work was stopped. */
-  | { kind: 'unproven'; reason: string; interrupted?: true }
+   *  the host is the user's, and is not marked: the work was stopped. `absent`: the host's store has no session of
+   *  the run at all — as a process lost before its flush leaves one — so nothing of it can have run (#346). */
+  | { kind: 'unproven'; reason: string; interrupted?: true; absent?: true }
   | { kind: 'complete'; executionId: string; generation: number; turn: number; output: string; failure?: string; cutOff?: true };
 
 /** What a restart finds when a run was cut short: its input with the host and no turn at an end that decides
  *  anything, a turn a lost process left open, or a turn a stop aborted. None says how the work stood. */
 export const cutShort = (evidence: WorkCompletion): boolean =>
   evidence.kind === 'pending' || (evidence.kind === 'unproven' && evidence.interrupted === true) || (evidence.kind === 'complete' && evidence.cutOff === true);
+
+/** What a restart finds of a run whose session the host kept none of: nothing of it can have run, so where nothing
+ *  else of it is on record its work is started again, not gone on with (#346). */
+export const neverRan = (evidence: WorkCompletion): boolean => evidence.kind === 'unproven' && evidence.absent === true;
 
 /** The end of a turn cut short before it could finish: the host's closing, as it restores a session, of a turn a
  *  lost process left open, or the abort of the plugin's own going away. */
@@ -130,8 +137,10 @@ export class WorkCompletionHistory {
       return verifyWorkCompletion(item, { id: handle.header.id, header: handle.header,
         ownEvents: () => events.slice(inheritedEventCount) }, await this.continuations(item));
     } catch (error) {
-      if (['SessionPersistenceNotFoundError', 'SessionPersistenceCorruptionError', 'SessionFormatUnsupportedError'].includes((error as Error).name)) {
-        return { kind: 'unproven', reason: '原生持久历史缺失、损坏或格式无法核验，请先核对原事项结果。' };
+      const name = (error as Error).name;
+      if (['SessionPersistenceNotFoundError', 'SessionPersistenceCorruptionError', 'SessionFormatUnsupportedError'].includes(name)) {
+        // Only a session the store has none of is one nothing can have run in. One it cannot read back may have.
+        return { kind: 'unproven', reason: '原生持久历史缺失、损坏或格式无法核验，请先核对原事项结果。', ...(name === 'SessionPersistenceNotFoundError' ? { absent: true as const } : {}) };
       }
       throw error;
     } finally { await handle?.close(); }
@@ -162,6 +171,7 @@ function verifyWorkCompletion(item: WorkItemRow, session: DshSession, continuati
   }
   if (accepted.size > 1) return { kind: 'unproven', reason: '同一执行标识对应多个宿主输入，需核对实际执行结果。' };
   if (!accepted.size) return { kind: 'pending' };
+  const input = accepted.values().next().value as string;
   const continuationIds = new Set([...continuations.map(row => row.messageId).filter(Boolean), ...wakes]);
   const ends = events.filter(event => event.type === 'turn/end' && Number.isInteger(event.data.turn)
     && [...consumedTurn(session, event.data.turn).messageIds].some(id => accepted.has(id) || continuationIds.has(id)));
@@ -184,10 +194,10 @@ function verifyWorkCompletion(item: WorkItemRow, session: DshSession, continuati
     // A turn that started after a cut-short end is still open: as a first turn in flight, it has said nothing yet.
     const lastStart = events.findLastIndex(event => event.type === 'turn/start');
     if (last && cutShortEnd(last) && lastStart > Math.max(events.findLastIndex(event => event.type === 'turn/end'), events.indexOf(last))) {
-      return { kind: 'pending' };
+      return { kind: 'pending', input };
     }
   }
-  if (!settled.length) return { kind: 'pending' };
+  if (!settled.length) return { kind: 'pending', input };
   if (settled.length !== 1) return { kind: 'unproven', reason: '同一输入的完成回合不唯一，请核对实际执行结果。' };
   const terminal = settled[0]!;
   const kind = terminal.data.reason?.kind;

@@ -251,36 +251,46 @@ export class RunAdmission {
    *  will not carry a message to, so that run can never go on where it is. Only where nothing of the first start
    *  can be repeated — the run is the work's first, and no call of it and no operation of the work is on record —
    *  and only once: a second start lost as the first was is left to be checked, as any other is. What the first
-   *  start took stays on record, closed as given up. The work takes another execution, in another session, and is
-   *  started as work whose submit was never claimed is — in the recovery's own order, not from here. Gives the
-   *  item as it stands then, null when the work is not started again, and 'waiting' when the start was claimed
-   *  too recently to be one the host is not still making: it is looked at again later. */
+   *  start took stays on record, closed as given up. The work takes another execution, in another session: started
+   *  as work whose submit was never claimed is where the entry made it — in the recovery's own order, not from
+   *  here — and as work taken and not yet started is where the dispatcher starts work itself, the direct path,
+   *  which keeps no decision and no claim of a start. Gives the item as it stands then, null when the work is not
+   *  started again, and 'waiting' when the start was made too recently to be one the host is not still making: it
+   *  is looked at again later. */
   async startAgain(workItemId: string, launchId: string, reason: string): Promise<WorkItemRow | 'waiting' | null> {
     const { workItems, workInputs, runLaunches, workerRuns } = this.deps.repos;
     return this.deps.db.withTransaction(async tx => {
       const item = await workItems.get(workItemId, tx);
-      if (!item || item.execution_mode !== 'worker' || item.execution_id !== launchId || !item.decision_id || !item.mandate_id || !item.active_worker_run_id) return null;
+      if (!item || item.execution_mode !== 'worker' || item.execution_id !== launchId || !item.active_worker_run_id) return null;
+      // Work the direct path took has no decision, and made no claim for its start.
+      const direct = !item.decision_id;
+      if (!direct && !item.mandate_id) return null;
       if (item.status !== 'running' && !(item.status === 'needs_reconciliation' && isWaitingForLaunch(item))) return null;
       // The first execution of the work: a later one, a start already started again, or one whose answer is on
       // its way to the ledger, is left as it is.
       if ((item.recovery_gen ?? 0) !== 0 || item.execution_scope?.input !== 'start' || this.asking.has(launchId) || this.unwritten.has(launchId)) return null;
-      const launch = await runLaunches.get(launchId, tx);
-      if (!launch) return null;
-      if (Date.now() - launch.created_at.getTime() < (this.deps.startAgainDelayMs?.() ?? DEFAULT_START_AGAIN_DELAY_MS)) return 'waiting';
+      const launch = direct ? null : await runLaunches.get(launchId, tx);
+      if (!direct && !launch) return null;
+      // A start taken a moment ago may be one the host is still making, whose session is not there yet because it
+      // is on its way: when its claim was made says so, or — where none was — when its run was.
+      const takenAt = launch ? launch.created_at : (await workerRuns.get(item.active_worker_run_id, tx))?.created_at;
+      if (!takenAt || Date.now() - takenAt.getTime() < (this.deps.startAgainDelayMs?.() ?? DEFAULT_START_AGAIN_DELAY_MS)) return 'waiting';
       if (await workerRuns.did(workItemId, tx)) return null;
       // As any start, it waits for a slot: the one the lost start had was let go while it was being confirmed,
-      // and may have been taken since.
-      if (!await hasExecutionCapacity(tx, this.deps.maxWorkers(), { workId: workItemId })) return 'waiting';
+      // and may have been taken since. On the direct path the queue is where it waits.
+      if (!direct && !await hasExecutionCapacity(tx, this.deps.maxWorkers(), { workId: workItemId })) return 'waiting';
       // What the host itself said of the start, where it said anything, stays with the claim that is given up.
-      const said = launch.reason ? `${reason}宿主当时说：${launch.reason}` : reason;
+      const said = launch?.reason ? `${reason}宿主当时说：${launch.reason}` : reason;
       const givenUp = `${said}这次启动已放弃，未执行任何动作；已另行启动。`;
-      await runLaunches.settle(launchId, 'abandoned', { reason: givenUp }, tx);
+      if (launch) await runLaunches.settle(launchId, 'abandoned', { reason: givenUp }, tx);
       await workerRuns.giveUp(item.active_worker_run_id, givenUp, tx);
+      if (direct) return workItems.startAgain(workItemId, { session: `pa24-worker-session-${randomUUID()}`, generation: 1,
+        progress: '原会话接不上，已重新启动；排队等待 Worker', queued: true }, tx);
       const again = await workItems.startAgain(workItemId, { session: `pa24-worker-session-${randomUUID()}`, generation: 1,
         progress: '原会话接不上，已重新启动；Worker 正在处理' }, tx);
       const executionId = randomUUID();
       // The start is the work's own again, on the decision and the mandate it was accepted by.
-      await workInputs.prepare({ id: executionId, workItemId, decisionId: item.decision_id, mandateId: item.mandate_id }, tx);
+      await workInputs.prepare({ id: executionId, workItemId, decisionId: item.decision_id!, mandateId: item.mandate_id! }, tx);
       const executing = await workItems.beginExecution(again, this.deps.workspacePath(), 'start', undefined, undefined, executionId);
       await workInputs.bind(tx, executionId, executing.active_worker_run_id!);
       return await workItems.get(workItemId, tx);

@@ -1,7 +1,7 @@
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import type { WorkItemRepo, WorkItemRow } from './repo/work.js';
 import type { NewOutbox } from './repo/outbox.js';
-import { cutShort, workResultDelivery, type WorkCompletion } from './work-completion.js';
+import { cutShort, neverRan, workResultDelivery, type WorkCompletion } from './work-completion.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
 
 /** How a run ended without the owner stopping it: it finished, or it ran out of time. */
@@ -32,10 +32,12 @@ export class WorkItemLifecycle {
      * order goes on. */
     release?: (item: WorkItemRow, end: WorkEnd) => Promise<void>;
     /** Asks the host to go on with a Worker's run a restart found cut short, in its own session and on the input it
-     * already holds; true when it did. 'again' when the work was started again as another run, which leaves this
-     * check nothing of that run to read; 'later' when it may yet be gone on with, and is asked again. What is not
-     * gone on with is decided as it was. */
-    revive?: (item: WorkItemRow) => Promise<boolean | 'again' | 'later'>;
+     * already holds — which the evidence names, where the ledger has no receipt of it; true when it did. A run
+     * whose session the host kept none of is not gone on with: its work is started again, where nothing else of it
+     * is on record. 'again' when the work was started again as another run, which leaves this check nothing of that
+     * run to read; 'later' when it may yet be gone on with or started again, and is asked again. What is neither is
+     * decided as it was. */
+    revive?: (item: WorkItemRow, evidence: WorkCompletion) => Promise<boolean | 'again' | 'later'>;
   }) {}
 
   private gate<T>(run: () => Promise<T>): Promise<T> {
@@ -249,9 +251,10 @@ export class WorkItemLifecycle {
           if (evidence.kind === 'pending' && !attempt.recovering) { attempt.nextAt = Date.now() + 1000; continue; }
           // A restart finds the run cut short — its input with the host and no turn at an end that decides anything,
           // or a turn cut off by a lost process or a stop — which is not a result. It is first asked to go on where
-          // it is; gone on with, it is waited for as a live turn is.
-          if (attempt.recovering && cutShort(evidence)) {
-            const revived = await this.deps.revive?.(item);
+          // it is; gone on with, it is waited for as a live turn is. And it finds runs the host kept no session of:
+          // nothing of those can have run, and the work is started again where nothing else of it is on record (#346).
+          if (attempt.recovering && (cutShort(evidence) || neverRan(evidence))) {
+            const revived = await this.deps.revive?.(item, evidence);
             if (revived === true) {
               attempt.recovering = false;
               this.goneOn.set(id, evidence.kind === 'complete' ? evidence.turn : null);

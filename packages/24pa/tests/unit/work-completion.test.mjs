@@ -244,11 +244,40 @@ for (const storage of ['sqlite', 'postgres']) describe(`original work completion
     expect(f.nativeInputs.size).toBe(1);
   });
 
-  it.each(['missing', 'wrong-parent', 'wrong-workspace', 'foreign-ledger'])('cold %s evidence is explicit reconciliation, never a fabricated result or new input', async corruption => {
+  /** The ledger's record of one work's runs after its work was started again (#346): the run whose session could not
+   *  be gone on with never began and says so; the other is the work's run now. */
+  const startedAgain = async (id, before, lost) => {
+    const again = await work(id);
+    expect(again).toMatchObject({ status: 'running', recovery_gen: 1, child_session_id: expect.stringMatching(/^pa24-worker-session-/) });
+    expect(again.child_session_id).not.toBe(id);
+    expect(again.execution_id).not.toBe(before.execution_id);
+    const runs = (await f.rt.db.query('select id, status, stop_reason from pa24.worker_run where work_item_id = $1', [id])).rows;
+    expect(runs.find(row => row.id === before.active_worker_run_id)).toMatchObject({ status: 'rejected', stop_reason: 'abandoned' });
+    expect(runs.find(row => row.id === again.active_worker_run_id)).toMatchObject({ status: 'running', stop_reason: null });
+    // Nothing was asked of the old session. The new one is given the first input of its own execution.
+    expect([...f.nativeInputs.keys()]).toEqual([`start-${id}`, `start-${again.child_session_id}`]);
+    expect(await results(id)).toEqual([]);
+    return again;
+  };
+
+  it('cold missing evidence is no fabricated result: the host kept no session of the run, and nothing of the run is on record — the work is started again on another session, and its result goes out once', async () => {
+    await setup(); const id = await delegate(), before = await work(id);
+    await f.ctx.sessions.flush(end(id, { notify: false }));
+    f.storedSessions.delete(id);
+    f.options.startAgainDelayMs = 0;
+    await restartCold(id);
+
+    const again = await startedAgain(id, before);
+    end(again.child_session_id);
+    await vi.waitFor(async () => expect((await work(id)).status).toBe('completed'), { timeout: 2000 });
+    expect(await results(id)).toHaveLength(1);
+    expect(f.nativeInputs.size).toBe(2);
+  });
+
+  it.each(['wrong-parent', 'wrong-workspace', 'foreign-ledger'])('cold %s evidence is explicit reconciliation, never a fabricated result or new input', async corruption => {
     await setup(); const id = await delegate(); const session = end(id, { notify: false });
     await f.ctx.sessions.flush(session);
     const stored = f.storedSessions.get(id);
-    if (corruption === 'missing') f.storedSessions.delete(id);
     if (corruption === 'wrong-parent') stored.header.parentSession = 'other-parent';
     if (corruption === 'wrong-workspace') stored.header.cwd = '/other-workspace';
     if (corruption === 'foreign-ledger') {
@@ -368,10 +397,29 @@ for (const storage of ['sqlite', 'postgres']) describe(`original work completion
       if (expected === 'waits to be checked') expect(await results(id)).toEqual([]);
     });
 
-  it('a run whose session the session that asked for it no longer has on record is not gone on with — the host would refuse it — and waits to be checked', async () => {
-    await setup(); const id = await delegate();
+  /** The record the Lead's session keeps of a Worker's session — what the host carries a message to it along — is
+   *  gone, as a process lost before it was written leaves it. */
+  const noRecordOf = id => f.catalogs.set(f.parent.id, (f.catalogs.get(f.parent.id) ?? []).filter(entry => entry.id !== id));
+
+  it('a run whose session the session that asked for it no longer has on record cannot be gone on with — the host would refuse it: the session shows nothing of the run begun in it, so the work is started again on another session, and its result goes out once', async () => {
+    await setup(); const id = await delegate(), before = await work(id);
     await f.ctx.sessions.flush(await cutOff(id));
-    f.catalogs.set(f.parent.id, (f.catalogs.get(f.parent.id) ?? []).filter(entry => entry.id !== id));
+    noRecordOf(id);
+    f.options.startAgainDelayMs = 0;
+    await restartCold(id);
+
+    const again = await startedAgain(id, before);
+    end(again.child_session_id);
+    await vi.waitFor(async () => expect((await work(id)).status).toBe('completed'), { timeout: 2000 });
+    expect(await results(id)).toHaveLength(1);
+    expect(f.nativeInputs.size).toBe(2);
+  });
+
+  it('a run whose session the session that asked for it no longer has on record, and whose session shows a step begun: it may have done something — not gone on with and not started again, it waits to be checked', async () => {
+    await setup(); const id = await delegate();
+    await f.ctx.sessions.flush(await cutOff(id, { stepped: true }));
+    noRecordOf(id);
+    f.options.startAgainDelayMs = 0;
     await restartCold(id);
     expect((await work(id)).status).toBe('needs_reconciliation');
     expect(f.nativeInputs.size).toBe(1); expect(await results(id)).toEqual([]);

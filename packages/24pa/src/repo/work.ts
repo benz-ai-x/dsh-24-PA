@@ -290,12 +290,17 @@ export class WorkItemRepo {
     await this.db.query(`update pa24.work_item set recovery_gen = $2 where id = $1`, [id, gen]);
   }
 
-  /** The work is started again, as another run on another session (#346): the execution it takes after this is
-   *  begun by its caller. Gives the item as it stands then, among the running again. */
-  async startAgain(id: string, next: { session: string; generation: number; progress: string }, tx: PaQueryer): Promise<WorkItemRow> {
-    const result = await tx.query<WorkItemRow>(`update pa24.work_item set child_session_id = $2, recovery_gen = $3, status = 'running', progress = $4,
+  /** The work is started again, as another run on another session (#346): among the running again, the execution it
+   *  takes after this begun by its caller — or, `queued`, back among the work taken and not yet started, with no
+   *  execution left of the start that was given up, for the dispatcher to make one and start it as it does any.
+   *  The run it gave up stays the work's on record until then, as the one the next comes after. Gives the item as
+   *  it stands then. */
+  async startAgain(id: string, next: { session: string; generation: number; progress: string; queued?: boolean }, tx: PaQueryer): Promise<WorkItemRow> {
+    const result = await tx.query<WorkItemRow>(`update pa24.work_item set child_session_id = $2, recovery_gen = $3, progress = $4,
+      status = case when $5 = 1 then 'queued' else 'running' end,
+      execution_id = case when $5 = 1 then null else execution_id end, execution_scope = case when $5 = 1 then null else execution_scope end,
       revision = revision + 1, updated_at = now() where id = $1 and status in ('running', 'needs_reconciliation') returning *`,
-    [id, next.session, next.generation, next.progress]);
+    [id, next.session, next.generation, next.progress, next.queued === true ? 1 : 0]);
     if (!result.rows[0]) throw new Error('事项已不在等待启动的状态，未重新启动。');
     return result.rows[0];
   }

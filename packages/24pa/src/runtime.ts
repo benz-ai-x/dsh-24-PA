@@ -51,7 +51,7 @@ import type { InboxRow } from './repo/inbox.js';
 import { ModelBudgets } from './model-budgets.js';
 import { WorkerRuns } from './worker-runs.js';
 import { WorkItemLifecycle, type WorkEnd } from './work-item-lifecycle.js';
-import { WorkCompletionHistory, workExecutionContent, dispatchedResult, isWorkExecutionInput, recoverInputMarker } from './work-completion.js';
+import { WorkCompletionHistory, workExecutionContent, dispatchedResult, isWorkExecutionInput, recoverInputMarker, neverRan, type WorkCompletion } from './work-completion.js';
 import { enqueueOutbox } from './repo/outbox.js';
 import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, type TaskRow, type CalendarEventRow, type NewOutbox, type SkillRunRow, type TriggerEventRow } from './repo.js';
 import { RoutingEntry } from './routing-entry.js';
@@ -2100,7 +2100,7 @@ export class PaRuntime {
     available: () => !!this.repos && !!this.config && !this.closed && !this.workspaceChanging,
     start: async item => { await this.startWorker(item); },
     release: (item, end) => this.releaseUnread(item, end),
-    revive: item => this.reviveWorker(item),
+    revive: (item, evidence) => this.reviveWorker(item, evidence),
     resume: async (item, input) => {
       if (!this.config?.enabledWorkers.includes(item.role)) throw new Error('原职责已撤销启用，不能继续执行。');
       const selected = await this.selectedWorkSkill(item);
@@ -2722,10 +2722,10 @@ export class PaRuntime {
    * other is left as the lifecycle finds it — save where the host will not carry the wake, and the session of the
    * first start shows nothing of the run begun in it: that work is started again. True when the run was gone on
    * with; 'again' when the work was started again as another run; 'later' when that is not decided yet. */
-  private async reviveWorker(item: WorkItemRow): Promise<boolean | 'again' | 'later'> {
+  private async reviveWorker(item: WorkItemRow, evidence: WorkCompletion): Promise<boolean | 'again' | 'later'> {
     const repos = this.repos, config = this.config;
-    if (!repos || !config || item.execution_mode !== 'worker' || !item.child_session_id || !item.parent_session_id) return false;
-    const childId = item.child_session_id, parentId = item.parent_session_id;
+    if (!repos || !config || item.execution_mode !== 'worker' || !item.child_session_id || !item.parent_session_id || !item.execution_id) return false;
+    const childId = item.child_session_id, parentId = item.parent_session_id, executionId = item.execution_id;
     try {
       const run = await repos.workerRuns.current(item.id);
       if (!run || run.status !== 'running' || !config.enabledWorkers.includes(item.role)) return false;
@@ -2734,8 +2734,22 @@ export class PaRuntime {
       if (control && (!canFinishDispatchedStep(control.state) || control.state.blocks.some(block => block.kind === 'budget'))) return false;
       // A call or a write whose result is not on record is checked first: going on could repeat it.
       await repos.workItems.assertKnownEffects(item.id, true);
-      // The input the run's completion is verified by: the one of the item's execution, on record as taken.
-      const taken = (await repos.workerRuns.inputs(run.id)).find(input => input.execution_id === item.execution_id && input.native_message_id);
+      // The host kept no session of the run: nothing of it can have run, and there is nothing to go on with. The
+      // work is started again, where nothing else of it is on record.
+      if (neverRan(evidence)) {
+        const again = await this.startAgain(item, executionId, '宿主里没有留下这次运行的原会话。');
+        return again === 'waiting' ? 'later' : again;
+      }
+      // The input the run's completion is verified by: the one of the item's execution, on record as taken. Where
+      // the ledger has no receipt of it and the host's session holds exactly the one, that is the receipt, put on
+      // record on the original run as a claim's own check puts it (#351): the direct path keeps none of a start
+      // it made, and nothing is read from two inputs or from none.
+      const takenInput = async () => (await repos.workerRuns.inputs(run.id)).find(input => input.execution_id === executionId && input.native_message_id);
+      let taken = await takenInput();
+      if (!taken && evidence.kind === 'pending' && evidence.input) {
+        await repos.workerRuns.inputReceipt(executionId, 'received', evidence.input);
+        taken = await takenInput();
+      }
       if (!taken?.native_message_id) return false;
       const nativeId = taken.native_message_id;
       if (!this.woken.has(run.id)) {
@@ -2789,6 +2803,9 @@ export class PaRuntime {
     if (again !== 'waiting' && again) {
       this.workItemByChild.delete(item.child_session_id ?? item.id);
       this.trackWorkItem(again);
+      // Where the dispatcher starts work itself, the work is back among the queued: it is started as any queued
+      // work is, now.
+      if (again.status === 'queued') await this.workLifecycle.pump();
       return 'again';
     }
     return again === 'waiting' ? 'waiting' : false;
