@@ -637,18 +637,22 @@ export class HandwritingPipeline {
     return crops;
   }
 
-  /** Validate the stored version before finishing any missing projections.
-   * Republish reads an existing document and has no create receipt of its own. */
-  private async resumePublication(item: WorkItemRow, operation: ActionOperationRow, frozen: NoteVersionRow | null, readDocumentId?: string) {
+  /** A refreshed version reads the existing document. Until the final
+   * receipt is saved it has no independent document creation receipt. */
+  private checkPublication(operation: ActionOperationRow, frozen: NoteVersionRow | null, readDocumentId?: string) {
+    if (this.deps.dbRef().kind !== 'sqlite') return;
     const { params, receipt, status } = operation;
-    if (this.deps.dbRef().kind === 'sqlite') {
-      const fromRead = params.republish && status !== 'succeeded' ? readDocumentId : undefined;
-      if (!frozen?.doc_id || (receipt?.docId ?? fromRead) !== frozen.doc_id
-        || (readDocumentId && readDocumentId !== frozen.doc_id)
-        || (receipt?.versionId != null && receipt.versionId !== frozen.id)
-        || params.noteId !== frozen.note_id || params.version !== frozen.version)
-        throw new Error('发布版本与文档回执不符，请先核对。');
-    }
+    const fromRead = params.republish === true && status !== 'succeeded' ? readDocumentId : undefined;
+    if (!frozen?.doc_id || (receipt?.docId ?? fromRead) !== frozen.doc_id
+      || (readDocumentId && readDocumentId !== frozen.doc_id)
+      || (receipt?.versionId != null && receipt.versionId !== frozen.id)
+      || params.noteId !== frozen.note_id || params.version !== frozen.version)
+      throw new Error('发布版本与文档回执不符，请先核对。');
+  }
+
+  private async resumePublication(item: WorkItemRow, operation: ActionOperationRow, frozen: NoteVersionRow | null, readDocumentId?: string) {
+    this.checkPublication(operation, frozen, readDocumentId);
+    const { params, receipt, status } = operation;
     if (status === 'succeeded') {
       return { noteId: params.noteId, version: params.version, versionId: frozen?.id ?? `${params.noteId}:v${params.version}`, reused: true,
         docUrl: frozen?.doc_url ?? receipt?.docUrl ?? null, message: '该版本此前已发布，未重复创建文档。' };
@@ -850,6 +854,10 @@ export class HandwritingPipeline {
     const notes = this.deps.repos().notes;
     const version = await notes.getVersion(versionId);
     if (!version) throw new Error('版本不存在，无法发送审核卡。');
+    if (this.deps.dbRef().kind === 'sqlite') {
+      const operation = await notes.publicationForVersion(noteId, version.version);
+      if (operation) this.checkPublication(operation, version, version.doc_id ?? undefined);
+    }
     const derived = noteDerivedContent(version), bodyOnly = derived.derivedStatus === 'needs_rebuild';
     const tokenScope = bodyOnly ? ':body' : ':derived';
     const existing = await notes.tokensOf(versionId);
@@ -1144,9 +1152,10 @@ export class HandwritingPipeline {
     const readback = await this.fetchNoteDocument(latest.doc_id!);
     const normalized = readback.normalized ?? normalizeDocument(readback.content);
     const carriedCrops = (Array.isArray(latest.content?.crops) ? latest.content.crops : []) as CropSpec[];
+    const publication = await notes.publicationForVersion(noteId, latest.version);
+    if (publication) this.checkPublication(publication, latest, latest.doc_id!);
     if (normalized === latest.normalized_text) {
-      const operation = await notes.unfinishedPublicationForVersion(noteId, latest.version);
-      if (operation) return this.resumePublication(item, operation, latest, latest.doc_id!);
+      if (publication && publication.status !== 'succeeded') return this.resumePublication(item, publication, latest, latest.doc_id!);
       if (latest.status === 'pending_review') await this.sendReviewCard(noteId, latest.id);
       return { noteId, result: 'unchanged', message: `当前文档与 v${latest.version} 一致；仍待审时已确保可用审核卡，不新建内容版本。` };
     }

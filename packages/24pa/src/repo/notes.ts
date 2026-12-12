@@ -432,13 +432,17 @@ export class NoteRepo {
     });
   }
 
-  /** A saved candidate owns its unfinished publication, including when a new
-   * tool invocation has a different WorkItem or the operation uses a legacy key. */
-  async unfinishedPublicationForVersion(noteId: string, version: number): Promise<ActionOperationRow | null> {
+  /** A frozen version keeps the same publication across recognition,
+   * manual refresh and a new desktop request. */
+  async publicationForVersion(noteId: string, version: number): Promise<ActionOperationRow | null> {
     const result = await this.db.query<ActionOperationRow>(
-      "select * from pa24.action_operation where action = 'note.publish' and params->>'noteId' = $1 and status <> 'succeeded'", [noteId],
+      "select * from pa24.action_operation where action = 'note.publish' and params->>'noteId' = $1", [noteId],
     );
-    return result.rows.find(row => row.params?.republish === true && row.params?.version === version) ?? null;
+    if (this.db.kind === 'postgres') return result.rows.find(row => row.status !== 'succeeded'
+      && row.params?.republish === true && row.params?.version === version) ?? null;
+    const matches = result.rows.filter(row => row.params?.version === version);
+    if (matches.length > 1) throw new Error('该版本有多条发布记录，请先核对文档回执。');
+    return matches[0] ?? null;
   }
 
   async insertVersion(row: Omit<NoteVersionRow, 'created_at' | 'decided_at' | 'verified_at' | 'verify_result' | 'verify_fingerprint'>): Promise<NoteVersionRow> {
