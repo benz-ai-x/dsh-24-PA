@@ -16,8 +16,8 @@ interface Preview {
   input: Record<string, unknown>; value: { fingerprint: string; revision?: number; authorization?: TaskPlanAuthorization | null }; create: boolean;
   created?: TaskPlanRow; command?: Record<string, unknown>; result?: unknown;
 }
-function serviceKind(row: TaskPlanRow) {
-  if (row.schedule_spec.at && ['morning', 'evening', 'weekly', 'once'].includes(row.kind)) return 'once';
+export function serviceKind(row: TaskPlanRow) {
+  if (row.schedule_spec?.at && ['morning', 'evening', 'weekly', 'once'].includes(row.kind)) return 'once';
   if (!row.task_config) return row.kind;
   return ({ 'daily-planning': 'morning', 'digest-morning': 'morning', 'daily-review': 'evening', 'digest-evening': 'evening', 'digest-weekly': 'weekly' })[row.skill];
 }

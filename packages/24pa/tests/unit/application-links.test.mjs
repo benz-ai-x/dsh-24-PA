@@ -79,3 +79,27 @@ it('旧证据、错误身份及未挂载工具均不提供可用结论', () => {
   expect(appTools(f.ctx, config, [], null).minutes).toMatchObject({ configured: true, mounted: 0, state: 'unchecked' });
   expect(appTools(f.ctx, config, ['mcp__qwennote__read'], null).minutes.mounted).toBe(1);
 });
+
+it('仅按工作区和主人记住目标，保留暂停晨报和复盘，排除单次安排及回收站', async () => {
+  const first = await read();
+  expect(first.preferenceKey).toBeTruthy();
+  expect(first.schedules).toEqual([]);
+  const plans = f.rt.repos.digests;
+  const list = vi.spyOn(plans, 'listPlans').mockResolvedValue([
+    { id: 'A', title: '早安', status: 'paused', kind: 'morning', schedule_spec: { daily: {} } },
+    { id: 'B', title: '复盘', status: 'active', kind: 'evening', schedule_spec: { daily: {} }, skill: 'daily-review', task_config: {} },
+    { id: 'C', kind: 'morning', schedule_spec: { at: '2026-12-06' } },
+    { id: 'D', kind: 'morning', recycled_at: new Date() },
+  ]);
+  const current = await read();
+  expect(current.preferenceKey).toBe(first.preferenceKey);
+  expect(current.schedules).toEqual([{ id: 'A', title: '早安', active: false, goal: 'brief' }, { id: 'B', title: '复盘', active: true, goal: 'review' }]);
+  expect(list).toHaveBeenCalledTimes(1);
+  expect(run).not.toHaveBeenCalled();
+  const owner = f.rt.config.ownerOpenId;
+  f.rt.config.ownerOpenId = 'different-owner';
+  expect((await read()).preferenceKey).not.toBe(first.preferenceKey);
+  f.rt.config.ownerOpenId = owner;
+  f.rt.backupWorkspaceId = 'different-workspace';
+  expect((await read()).preferenceKey).not.toBe(first.preferenceKey);
+});

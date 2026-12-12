@@ -2141,6 +2141,15 @@ window.__ModuleLoader__.load({
               if (result.workspaceBinding === binding && current.selected === selection.selected && current.form === selection.form) edit(result.form);
             } catch (error) { model.update({ error: error.message }); } finally { model.update({ busy: false }); }
           };
+          // An explicit preview click opens an editable draft. Preserve any unsaved work.
+          const sceneRequest = React.useRef(null);
+          React.useEffect(() => {
+            const preset = helpers.detailPreset?.value?.scenario;
+            if (!preset || sceneRequest.current === helpers.detailPreset) return;
+            sceneRequest.current = helpers.detailPreset;
+            if (!view.form && !view.busy) void fresh(preset);
+            else model.update({ note: L('保留了正在编辑的设置，未覆盖为预设。', 'Your current draft has been preserved.') });
+          }, [helpers.detailPreset]);
           const formPayload = () => {
             const { parametersText, ...form } = view.form, parameters = JSON.parse(parametersText);
             if (form.skillId === 'builtin:daily-planning' && parameters?.date === '') delete parameters.date;
@@ -4177,6 +4186,8 @@ window.__ModuleLoader__.load({
             result.renewal && h('div', null, h('small', null, L('复制下方链接，在企业微信中打开。', 'Copy this link and open it in WeCom.')),
               h('input', { readOnly: true, value: result.renewal, onFocus: e => e.target.select(), 'aria-label': L('本人授权链接', 'Personal authorization link') })));
         };
+        const sourceLabel = row => !row.legacy ? row.name : (row.platform === 'feishu' ? L('飞书', 'Feishu ') : L('企微', 'WeCom ')) +
+          (row.domain === 'todo' ? L('待办', 'tasks') : L('日历', 'calendar'));
         function Applications({ helpers }) {
           const links = useApplicationLinks(helpers);
           const { state, openCard, workspace, offline, detailPreset } = helpers;
@@ -4262,7 +4273,7 @@ window.__ModuleLoader__.load({
                 app === 'docs' && line(L('腾讯文档服务', 'Tencent Docs service'), docsState, '', plugin('tencent-docs', !!docs.server)),
                 active && h('details', { open: registered.some(item => item.state === 'fault') },
                   h('summary', null, L('已启用的来源', 'Enabled sources') + ' · ' + (mode ? registered.length : 0)),
-                  mode && registered.map(item => line(item.name, item, item.domain === 'todo' ? L('待办', 'Tasks') : L('日历', 'Calendar'),
+                  mode && registered.map(item => line(sourceLabel(item), item, item.domain === 'todo' ? L('待办', 'Tasks') : L('日历', 'Calendar'),
                     action('source:' + item.id), item.id)),
                   button('sources', L('管理来源', 'Manage sources'), () => openCard('config', null, { section: 'sources' }))),
                 receipt && (receipt.scope.startsWith(app + '.') || registered.some(item => receipt.scope === 'source:' + item.id)) && accessFeedback(receipt),
@@ -4270,7 +4281,98 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'pa24-row pa24-between' }, L('也可以稍后再连接。', 'You can connect later.'),
                     button('chat', L('打开对话', 'Open chat'), helpers.openRobot, false, offline || !workspace.localSessionId))))));
         }
+        function ScenarioSetup({ helpers }) {
+          const links = useApplicationLinks(helpers);
+          const { detailPreset, openApps, openPlan, openRobot, openCalendar, openTodos, openCard, offline, workspace, tz } = helpers;
+          const [choice, setChoice] = React.useState(detailPreset?.value?.goal);
+          const [copied, setCopied] = React.useState('');
+          if (links.wait) return links.wait;
+          const { data, check, busy, receipt } = links;
+          const key = data.preferenceKey && 'pa24.goal.' + data.preferenceKey;
+          const goals = [
+            ['day', 'calendarRange', 'blue', L('查看日程', 'Calendar'), L('请按我提供的时间，帮我安排今天。先别写进日历。', 'Plan my day using the times I give you. Leave my calendar unchanged.')],
+            ['todo', 'tasks', 'green', L('处理待办', 'Tasks'), L('把我接下来发的事情按轻重缓急排好，先给我一份清单。', 'Sort the tasks I send next and show me a checklist first.')],
+            ['note', 'note', 'violet', L('整理笔记', 'Notes'), L('请把我发来的文字整理成三个要点，先在对话里给我看。', 'Turn my text into three key points and show me here first.')],
+            ['brief', 'sunrise', 'amber', L('接收晨报', 'Morning brief'), L('我想每天八点收到晨报，先核对已有计划、来源和接收位置。', 'I want an 8 am brief. Check my existing plans, sources and destination first.')],
+            ['minutes', 'chat', 'blue', L('查看听记', 'Recordings'), L('请从我粘贴的会议文字中提取结论与行动项。', 'Find decisions and actions in the meeting text I paste.')],
+            ['review', 'sunset', 'amber', L('晚间复盘', 'Evening review'), L('请按我说的内容回顾今天，再列出明天的三件事。', 'Review my day based on what I tell you and list three priorities for tomorrow.')],
+          ];
+          let last = '';
+          try { if (key) last = localStorage.getItem(key); } catch {}
+          const [goal, , , title, prompt] = goals.find(([id]) => id === (choice || last)) || goals[0];
+          const pick = id => {
+            setCopied(''); setChoice(id);
+            try { if (key) localStorage.setItem(key, id); } catch {}
+          };
+          const button = (id, label, click, primary = false, disabled = offline) =>
+            h('button', { type: 'button', 'data-testid': 'goal-' + id, onClick: click, disabled: disabled || !!busy, className: primary ? 'pa24-primary' : '' }, label);
+          const real = workspace.config.mode === 'feishu';
+          const source = domain => {
+            const rows = real ? data.sources.filter(row => row.domain === domain) : [];
+            return rows.find(row => row.primary) || rows.find(row => row.state === 'verified') || rows[0];
+          };
+          const calendar = source('calendar'), todo = source('todo');
+          const requirement = (name, row, missing) => h('div', { className: 'pa24-hub-step' },
+            h('div', null, h('b', null, name), h('small', null, (row?.name && sourceLabel(row)) || missing)), row && appBadge(row.state));
+          const calendarLine = requirement(L('日历', 'Calendar'), calendar, L('还没有连接日历', 'No calendar connected'));
+          const todoLine = requirement(L('待办清单', 'Task list'), todo, L('还没有连接清单', 'No list connected'));
+          const scene = () => {
+            if (goal === 'day' || goal === 'todo') {
+              const day = goal === 'day', row = day ? calendar : todo;
+              const scope = row && 'source:' + row.id;
+              const ready = row?.state === 'verified';
+              return h(React.Fragment, null, day ? calendarLine : todoLine,
+                h('p', null, ready ? L('仅核验了读取权限。打开后如果列表为空，表示这次查询没有匹配项。', 'Read access checked. An empty list means this query found no matching items.')
+                  : !row ? L('要查看真实记录，请先选择来源。', 'Choose a source to see real entries.')
+                    : L('尚未确认能读取这个来源，不能据此判断有没有安排。', 'Read access is unconfirmed. Your schedule may still have entries.')),
+                ready ? button('open', day ? L('查看今天', 'View today') : L('查看未完成', 'View open tasks'),
+                  () => (day ? openCalendar : openTodos)({ source: row.id }), true)
+                  : !row || ['fault', 'changed'].includes(row.state) ? button('connect', row ? L('修复连接', 'Repair connection') : L('选择应用', 'Choose an app'), () => openApps(row?.platform), true)
+                    : button('check', busy ? L('正在检查…', 'Checking…') : L('只检查这个来源', 'Check this source'), () => check(scope), true),
+                scope && receipt?.scope === scope && accessFeedback(receipt));
+            }
+            if (goal === 'brief' || goal === 'review') {
+              const morning = goal === 'brief';
+              const plans = data.schedules.filter(plan => plan.goal === goal);
+              return h(React.Fragment, null, calendarLine, todoLine,
+                h('p', null, plans.length ? L('已找到原计划。打开核对时间、接收位置和运行记录。', 'Open an existing plan to review its time, destination and history.')
+                  : L('还没有这项计划。先核对时间、资料范围和接收位置，保存后再单独启用。', 'No matching plan. Review the time, sources and destination, then save and activate separately.')),
+                plans.length ? plans.map(plan => h('div', { className: 'pa24-hub-step', key: plan.id }, h('div', null, h('b', null, plan.title),
+                  h('small', null, plan.active ? L('已启用', 'Enabled') : L('未启用', 'Inactive'))), button('existing', L('查看计划', 'View plan'), () => openPlan(plan.id))))
+                  : h(React.Fragment, null, h('p', { className: 'pa24-meta' }, L('建议每天 ', 'Suggested daily time ') + (morning ? '09:00' : '21:00') + ' · ' + tz),
+                    button('draft', L('预览设置', 'Preview settings'), () => openCard('digest', null, { scenario: morning ? 'morning' : 'evening' }), true)),
+                (!calendar || !todo || calendar.state !== 'verified' || todo.state !== 'verified') && h('p', null,
+                  L('未连接的来源可能让结果不完整。', 'Missing sources can leave gaps. '), button('sources', L('核对来源', 'Check sources'), () => openApps((calendar || todo)?.platform))));
+            }
+            const notes = goal === 'note', folder = data.proofs['feishu.resource:folder'];
+            const ready = notes ? real && folder.state === 'verified' : data.minutes.configured && data.minutes.mounted > 0;
+            return h(React.Fragment, null, requirement(notes ? L('飞书笔记文件夹', 'Feishu notes folder') : L('听记工具', 'Recording tools'),
+              notes ? folder : { state: ready ? 'mounted' : 'notMounted' }, ''),
+              h('p', null, notes ? L('先在对话中看草稿。选好文件夹、确认内容后再保存到飞书。', 'Review a draft in chat. Choose a folder and confirm the content before saving to Feishu.')
+                : L('选择一份听记试读，核对是否有权限。挂载工具不会读取录音。', 'Pick a recording to check read access. Mounting tools does not read recordings.')),
+              ready ? button('open', notes ? L('打开对话写草稿', 'Draft in chat') : L('查看听记', 'View recordings'),
+                notes ? openRobot : () => openCard('qwennote'), true)
+                : button('connect', notes ? L('选择笔记位置', 'Choose notes folder') : L('检查听记连接', 'Check recording access'),
+                  () => notes ? openCard('feishu') : openApps('qwennote'), true));
+          };
+          return h('section', { 'data-testid': 'goal-setup' },
+            h('p', { className: 'pa24-meta' }, L('选择只用于记住进度，不会自动授权、写入或发送。', 'Your choice only saves your place. It grants no access and sends or changes nothing.')),
+            h('div', { className: 'pa24-hub' },
+              h('div', { className: 'pa24-hub-menu', role: 'group', 'aria-label': L('选择目标', 'Choose a goal') },
+                goals.map(([id, glyph, tone, name]) => h('button', { key: id, type: 'button', 'aria-pressed': goal === id, disabled: !!busy,
+                  'data-testid': 'goal-pick-' + id, onClick: () => pick(id) }, tile(glyph, tone), name))),
+              h('div', { className: 'pa24-hub-body', 'data-testid': 'goal-detail-' + goal }, h('h2', null, title), scene(),
+                h('div', { className: 'pa24-hub-info' }, h('b', null, L('也可以先在本地聊聊', 'Or start in local chat')), h('p', null, prompt),
+                  h('div', { className: 'pa24-row' }, button('copy', L('复制示例', 'Copy example'), async () => {
+                    try { await navigator.clipboard.writeText(prompt); setCopied(goal); } catch { setCopied('manual'); }
+                  }, false, false), button('chat', L('打开对话', 'Open chat'), openRobot, false, offline || !workspace.localSessionId)),
+                  copied && h('small', { role: 'status' }, copied === goal ? L('已复制，粘贴后由你发送。', 'Copied. Paste and send when ready.') : L('请手动复制上面的文字。', 'Copy the text above manually.'))))));
+        }
+
+
         function navigationEntry(id) {
+          if (id === 'scenarios') return { id, cat: 'setup', title: ['按目标配置', 'Set up by goal'], sub: ['只准备需要的功能', 'Choose what you need'],
+            detail: helpers => helpers.workspace ? h(ScenarioSetup, { key: helpers.state.workspaceBinding + helpers.workspace.configVersion, helpers }) : null };
           if (id === 'applications') return { id, cat: 'setup', title: ['应用连接', 'App connections'], sub: ['按需连接和修复', 'Connect or repair'],
             detail: helpers => helpers.workspace ? h(Applications, { key: helpers.state.workspaceBinding + helpers.workspace.configVersion, helpers }) : null };
           return CARDS.find(c => c.id === id);
@@ -4330,9 +4432,9 @@ window.__ModuleLoader__.load({
             try { await navigator.clipboard.writeText(example); setCopy(example); }
             catch { setCopy('manual'); }
           };
-          const next = goal === 'brief' ? action('plans', L('查看定时任务', 'View scheduled tasks'), () => openCard('digest'))
+          const next = goal === 'brief' ? action('plans', L('配置晨报', 'Set up briefing'), () => helpers.openScenarios('brief'))
             : goal === 'day' && !demo ? action('calendar', L('查看日程', 'View calendar'), () => openCalendar({}))
-            : action('connect', demo ? L('连接飞书', 'Connect Feishu') : L('查看飞书连接', 'View Feishu connection'), () => openCard('feishu'));
+            : action('connect', L('按目标配置', 'Set up by goal'), () => helpers.openScenarios(goal));
           return section(
             intro(selected?.label || L('开始对话', 'Start a chat'), blocked ? L('还需要检查一下', 'A check is needed') : L('可以开始对话了', 'Ready to chat'),
               blocked ? L('请检查连接和当前空间，再继续。', 'Check the connection and current workspace before continuing.')
@@ -4591,6 +4693,7 @@ window.__ModuleLoader__.load({
           const openTodos = filters => openCard('work', null, { source: '', role: '', status: 'open', deadline: 'all', query: '', offset: 0, ...filters });
           const openCalendar = filters => openCard('reminders', null, { date: calendarDay(new Date(), tz || 'Asia/Shanghai'), period: 'day', source: '', role: '', query: '', offset: 0, ...filters });
           const helpers = { state, extra, workspace, config, tz, offline: !!connError,
+            openScenarios: goal => openCard('scenarios', null, { goal: typeof goal === 'string' ? goal : undefined }),
             openApps: app => openCard('applications', null, { app: typeof app === 'string' ? app : 'feishu' }),
             openFeishuPlugin: pluginNavigation()?.openBundle ? () => pluginNavigation().openBundle('@deepseek-ai/dsh-feishu') : undefined,
             planStates: planStates.current, busy, button, run, runFullCheck, refresh, refreshing, openCard, openRuns, openPlan, openTodos, openCalendar, openRepair, detailPreset: detailPreset?.binding === state.workspaceBinding ? detailPreset : null, repairContext: repairContext?.binding === state.workspaceBinding ? repairContext : null, setFormDirty: value => { formDirty.current = value; }, openRobot: chatWithRobot };

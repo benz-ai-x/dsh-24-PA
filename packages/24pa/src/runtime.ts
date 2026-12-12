@@ -15,7 +15,7 @@ import type { BusinessToolPolicy } from './business-tool-scope.js';
 import { TaskPlanAccess, taskPlanFingerprint, planAuthorizationScope, itemReadAllowed } from './task-plan-access.js';
 import { bridgeScheduleService } from './schedule-bridge.js';
 import { TaskPlanService } from './task-plan-service.js';
-import { PlanConversation, WeixinPlanRefusal, weixinPlanAllowed } from './plan-conversation.js';
+import { PlanConversation, WeixinPlanRefusal, serviceKind, weixinPlanAllowed } from './plan-conversation.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
 import { TaskPlanEngine } from './task-plan-engine.js';
 import { PlanResults } from './plan-results.js';
@@ -5813,11 +5813,18 @@ export class PaRuntime {
       const health = await this.connectionHealth.snapshot();
       const catalog = await this.sourceRegistry.list();
       const lastRead = await this.repos!.notes.latestReadEvidence(this.minutesConfiguration());
+      const schedules = (await this.repos!.digests.listPlans() as TaskPlanRow[]).flatMap(row => {
+        if (row.recycled_at || row.delete_when_idle) return [];
+        const kind = serviceKind(row);
+        return kind === 'morning' || kind === 'evening'
+          ? [{ id: row.id, title: row.title, goal: kind === 'morning' ? 'brief' : 'review', active: row.status === 'active' }] : [];
+      });
       const supply = (id: VendorCli) => {
         const item = this.findCli(id);
         return item instanceof CliUnavailableError ? 'missing' : item.source;
       };
       return { workspaceBinding: this.workspaceBinding, configVersion: health.configVersion, readAt: health.readAt,
+        schedules, preferenceKey: this.backupWorkspaceId ? hash(JSON.stringify([this.backupWorkspaceId, config.ownerOpenId])) : null,
         connectors: { feishu: supply('lark'), wecom: supply('wecom') },
         ...appEvidence(health, catalog), ...appTools(this.ctx, config, this.extraToolResolution?.active, lastRead) };
     });

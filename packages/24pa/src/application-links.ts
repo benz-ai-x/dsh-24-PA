@@ -31,7 +31,7 @@ export function appEvidence(snapshot: Awaited<ReturnType<ConnectionHealth['snaps
   const proofs = Object.fromEntries(signals.map(scope => [scope, proof(scope)]));
   for (const platform of ['wecom', 'feishu']) {
     const blocked = platform === 'wecom' ? snapshot.identity?.changed : proofs['feishu.application']?.state === 'fault';
-    if (blocked || ['fault', 'stale'].includes(proofs[platform + '.identity']!.state)) {
+    if (blocked || ['fault', 'unverified', 'stale'].includes(proofs[platform + '.identity']!.state)) {
       for (const [name, value] of Object.entries(proofs)) {
         if (name.startsWith(platform + '.') && value.state === 'verified') value.state = 'stale';
       }
@@ -42,13 +42,13 @@ export function appEvidence(snapshot: Awaited<ReturnType<ConnectionHealth['snaps
     const checkedAt = evidence?.checkedAt || (source.previousCheckAt ? new Date(source.previousCheckAt).toISOString() : '');
     const identity = proofs[platform + '.identity']!;
     const grant = proof(platform + '.' + domain);
-    const stale = identity.state === 'stale' || identity.state === 'fault'
+    const stale = ['fault', 'unverified', 'stale'].includes(identity.state)
       || platform === 'feishu' && proofs['feishu.application']?.state === 'fault'
       || platform === 'wecom' && (snapshot.identity?.changed || grant.state === 'fault');
     const state = stale ? 'stale' : !evidence ? checkedAt ? 'stale' : 'unchecked'
       : evidence.state === 'failed' ? 'fault'
       : status(evidence.state === 'verified' && evidence.capabilities.read === 'allowed' ? 'verified' : 'unverified', checkedAt, now);
-    return { id, domain, name, platform, state, checkedAt, primary: catalog.config.defaults[domain] === id };
+    return { id, domain, name, platform, legacy: catalog.legacy, state, checkedAt, primary: catalog.config.defaults[domain] === id };
   });
   return { proofs, sources, changed: !!snapshot.identity?.changed };
 }
