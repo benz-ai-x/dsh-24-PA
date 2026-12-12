@@ -145,7 +145,7 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
   if (!end) return false;
   // A new requirement or a separate clause can name its own actor.
   // Neither a conjunction inside it nor a final 我 cancels that actor.
-  for (const boundary of raw.matchAll(/(?:需[求要]?|须|应当|要求(?!书|的)|(?<![主重次纪摘必简概])要(?!求)[素点]?|(?<=\p{Script=Han})\s+(?=\p{Script=Han}))/gu)) {
+  for (const boundary of raw.matchAll(/(?:需[求要]?|须|应当|务必|要求(?!书|的)|(?<![主重次纪摘必简概])要(?!求)[素点]?|(?<=\p{Script=Han})\s+(?=\p{Script=Han}))/gu)) {
     const tail = raw.slice(boundary.index + boundary[0].length);
     const clause = tail.replace(/\s+/gu, '');
     const document = boundary[0] === '需求'
