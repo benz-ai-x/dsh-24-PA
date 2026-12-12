@@ -69,6 +69,7 @@ export const PANEL_RPC = {
   },
   actions: {
     workspaceBind: 'workspace.bind',
+    workspaceStart: 'workspace.start',
     workspaceReload: 'workspace.reload',
     workspaceConfigUpdate: 'workspace.config-update',
     workspaceSecretUpdate: 'workspace.secret-update',
@@ -256,7 +257,14 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   [PANEL_RPC.actions.todosVerify]: (runtime, payload) => runtime.verifyTodos(payload),
   [PANEL_RPC.actions.workspaceBind]: async (runtime, payload) => {
     const path = String(payload.path ?? '');
-    return runtime.bind(path, true).then(() => snapshot(runtime));
+    const expected = payload.workspaceBinding;
+    if (expected !== undefined && expected !== null && typeof expected !== 'string') throw new Error('工作区绑定标识无效。');
+    return runtime.bind(path, true, expected).then(() => snapshot(runtime));
+  },
+  [PANEL_RPC.actions.workspaceStart]: async (runtime, payload) => {
+    if (Object.hasOwn(payload, 'path')) throw new Error('快速开始的目录由宿主创建，请勿指定路径。');
+    await runtime.startWorkspace(payload.setupToken);
+    return snapshot(runtime);
   },
   [PANEL_RPC.actions.workspaceReload]: runtime => runtime.reloadWorkspace().then(() => snapshot(runtime)),
   [PANEL_RPC.actions.workspaceConfigUpdate]: (runtime, payload) => {

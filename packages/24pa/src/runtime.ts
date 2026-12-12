@@ -38,8 +38,8 @@ const feishuSwitchedOn = (config: PaConfig | null | undefined): boolean => confi
 /** F42：角色注册占位（≥10 字过校验）；真实 persona 在 Worker 启动时自 skill 目录装载。 */
 const SKILL_SOURCED_PERSONA_PLACEHOLDER = '职责、完成标准与边界经任务 skill（worker-persona-*）在会话启动时装载；此处仅注册占位。';
 import { createRequire } from 'node:module';
-import { mkdir, realpath, stat, readFile, writeFile, rename, rm } from 'node:fs/promises';
-import { basename, isAbsolute, join } from 'node:path';
+import { link, lstat, mkdir, mkdtemp, realpath, rmdir, stat, readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, NativeScheduleService, SessionTitleService, AgentRegistry, ProfileContextService } from './host.js';
 import { VendorClis, CliUnavailableError, CLI_SOURCE_LABELS, hasOfficialConnectors, unusableCli, type CliLocation, type PackageResolver, type VendorCli } from './cli-source.js';
 import type { ChannelCli } from './channel-deps.js';
@@ -247,6 +247,7 @@ export class PaRuntime {
     execute: work => this.executions.detached(() => this.executions.run(work)),
   });
   private workspaceBinding: string | null = null;
+  private firstSetup: { directory: string; token: string } | null = null;
   private backupWorkspaceId: string | null = null;
   readonly backups = new BackupService(() => {
     if (!this.workspace || !this.repos || !this.config || !this.workspaceBinding || !this.backupWorkspaceId) throw new Error('尚未绑定工作区。');
@@ -1246,10 +1247,14 @@ export class PaRuntime {
     return candidate.list();
   }
 
-  private async writeRuntimeJson(path: string, value: unknown): Promise<void> {
+  private async writeRuntimeJson(path: string, value: unknown, createOnly = false): Promise<void> {
     const tmp = `${path}.${randomUUID()}.tmp`;
     await mkdir(join(path, '..'), { recursive: true });
-    try { await writeFile(tmp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 }); await rename(tmp, path); }
+    try {
+      await writeFile(tmp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+      if (createOnly) await link(tmp, path);
+      else await rename(tmp, path);
+    }
     finally { await rm(tmp, { force: true }); }
   }
 
@@ -1305,7 +1310,10 @@ export class PaRuntime {
       try {
         const saved = await this.readSavedWorkspacePath();
         if (saved) await this.bind(saved);
-        else this.configError = '尚未选择24私助工作区目录；请在「24私助工作区」面板绑定。';
+        else {
+          this.firstSetup = { directory: dirname(resolve(this.options.stateDirectory)), token: randomUUID() };
+          this.configError = '尚未选择24私助工作区目录；请在「24私助工作区」面板绑定。';
+        }
       } catch (error) {
         // Recovery never creates a replacement for missing owner data. Keep the
         // panel available so the owner can locate/rebind the original directory.
@@ -1340,15 +1348,23 @@ export class PaRuntime {
     this.startedAt = nowIso();
   }
 
+  private get setupState(): 'new' | 'ready' | 'recovery' | 'unavailable' {
+    if (this.closed || this.startupError || !this.startedAt) return 'unavailable';
+    if (this.workspace) return 'ready';
+    return this.firstSetup ? 'new' : 'recovery';
+  }
+
   private async readSavedWorkspacePath(): Promise<string | null> {
-    try {
-      const saved = JSON.parse(await readFile(join(this.options.stateDirectory, 'workspace.json'), 'utf8'));
-      if (typeof saved.path !== 'string' || !isAbsolute(saved.path)) throw new Error('工作区发现记录无效。');
-      return saved.path;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    const file = join(this.options.stateDirectory, 'workspace.json');
+    // A dangling link or an unreadable record is a recovery case, never a fresh start.
+    const entry = await lstat(file).catch(error => {
+      if (error.code === 'ENOENT') return null;
       throw error;
-    }
+    });
+    if (!entry) return null;
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    if (typeof saved?.path !== 'string' || !isAbsolute(saved.path)) throw new Error('工作区发现记录无效。');
+    return saved.path;
   }
 
   async stop(): Promise<void> {
@@ -1448,9 +1464,52 @@ export class PaRuntime {
     for (const item of active) this.trackWorkItem(item);
   }
 
-  async bind(path: string, initialize = false): Promise<void> {
+  bind(path: string, initialize = false, expectedBinding?: string | null): Promise<void> {
+    return this.switchWorkspace(async () => {
+      if (expectedBinding !== undefined && expectedBinding !== this.workspaceBinding) throw new Error('工作区已切换，请刷新后重新选择。');
+      return path;
+    }, initialize);
+  }
+
+  startWorkspace(token: unknown): Promise<void> {
+    return this.switchWorkspace(async () => {
+      const setup = this.firstSetup;
+      if (this.setupState !== 'new' || !setup || setup.token !== token) throw new Error('新建工作区的确认已失效，请刷新后查看当前工作区。');
+      this.firstSetup = null;
+      this.configError = '工作区记录已变化，请核对原目录后重新绑定。';
+      if (await this.readSavedWorkspacePath()) throw new Error(this.configError);
+
+      // Use a sibling of the state directory: the latter is backed up in full.
+      // Never remove files after a failed initialization. A retry must not lose
+      // a partially prepared workspace or leave a succession of empty directories.
+      let path: string | undefined;
+      try {
+        path = await mkdtemp(join(setup.directory, '24pa-workspace-'));
+        await this.createWorkspaceTemplate(path);
+        await this.writeRuntimeJson(join(this.options.stateDirectory, 'workspace.json'), { path }, true);
+      } catch (error) {
+        if (!path || await rmdir(path).then(() => true, () => false)) {
+          this.firstSetup = { ...setup, token: randomUUID() };
+          this.configError = '尚未创建工作区，请刷新后重试。';
+        }
+        throw error;
+      }
+      // Keep the confirmed directory discoverable if opening SQLite or creating
+      // native sessions fails. Restart will recover it without creating another.
+      this.configError = `工作区初始化未完成，请重新绑定已创建的目录：${path}`;
+      return path;
+    }, false);
+  }
+
+  private async createWorkspaceTemplate(path: string): Promise<void> {
+    const target = await this.ctx.fs.resolve(join(path, 'AGENTS.md'));
+    await this.ctx.fs.writeText(target, template(), { kind: 'createIfAbsent' }, undefined, { mode: 'workspace-write', workspaceRoot: path });
+  }
+
+  private async switchWorkspace(select: () => Promise<string>, initialize: boolean): Promise<void> {
     const resume: Array<() => Promise<void>> = [];
     await this.transition(async () => {
+      const path = await select();
       this.workspaceChanging = true;
       try { await this.inboxLifecycle.pauseForSwitch(); await this.bindWorkspace(path, initialize, resume); }
       finally { this.workspaceChanging = false; this.outboxDelivery.resume(); this.executions.detached(() => this.inboxLifecycle.resume()); }
@@ -1485,8 +1544,7 @@ export class PaRuntime {
     await assertLiveWorkspace(real);
     const agentsMd = join(real, 'AGENTS.md');
     if (initialize && !(await stat(agentsMd).catch(() => null))) {
-      const target = await this.ctx.fs.resolve(agentsMd);
-      await this.ctx.fs.writeText(target, template(), { kind: 'createIfAbsent' }, undefined, { mode: 'workspace-write', workspaceRoot: real });
+      await this.createWorkspaceTemplate(real);
     }
     // Prepare with target-owned configuration and credentials. Nothing active
     // is stopped or replaced until all fallible preparation has succeeded.
@@ -1556,6 +1614,7 @@ export class PaRuntime {
     this.repos = repos;
     this.wecomIdentity = await repos.health.identity('wecom');
     this.workspace = next.workspace;
+    this.firstSetup = null;
     this.backupWorkspaceId = backupWorkspaceId;
     this.workspaceBinding = randomUUID();
     this.skillPackages.refresh();
@@ -5885,7 +5944,10 @@ export class PaRuntime {
   }
 
   snapshot(): Record<string, unknown> {
+    const setupState = this.setupState;
     return {
+      setupState,
+      ...(setupState === 'new' && this.firstSetup ? { setupDirectory: this.firstSetup.directory, setupToken: this.firstSetup.token } : {}),
       workspaceBinding: this.workspaceBinding,
       readiness: this.readiness(),
       workspace: this.workspace

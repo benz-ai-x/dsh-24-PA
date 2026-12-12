@@ -122,6 +122,28 @@ window.__ModuleLoader__.load({
       .pa24-ready{display:grid;gap:10px}.pa24-ready-item{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border:1px solid var(--pa-line);border-radius:12px}.pa24-ready-item>svg{margin-top:2px;color:var(--tone)}.pa24-ready-item>div{flex:1;min-width:0}
       .pa24-resource{padding:15px 0;border-bottom:1px solid var(--pa-line)}.pa24-resource:last-child{border:0;padding-bottom:0}.pa24-resource:first-child{padding-top:0}.pa24-resource p{margin-top:5px;font-size:12px;color:var(--pa-muted);overflow-wrap:anywhere}
       .pa24 details{border-top:1px solid var(--pa-line);margin-top:16px;padding-top:10px}.pa24 summary{cursor:pointer;color:var(--pa-muted);font-size:12px;min-height:32px;padding:5px 0}.pa24 pre{padding:14px;border:1px solid var(--pa-line);border-radius:10px;background:var(--pa-soft);white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto;font:11px/1.75 ui-monospace,SFMono-Regular,Consolas,monospace;margin:10px 0 0}
+      .pa24-starting .pa24-wrap{max-width:940px}
+      .pa24-starting :is(.pa24-footer,.pa24-tabs,.pa24-tagline){display:none}
+      .pa24-quick{max-width:860px;margin:clamp(28px,6vh,84px) auto 16px}
+      .pa24-quick-intro{position:relative;isolation:isolate;overflow:hidden;padding:32px 34px 34px;border-radius:24px;background:linear-gradient(110deg,var(--pa-blue-bg),color-mix(in srgb,var(--pa-blue-bg) 50%,var(--pa-surface)))}
+      .pa24-quick-intro svg{position:absolute;right:0;bottom:0;width:36%;height:auto;z-index:-1;color:var(--pa-blue)}
+      .pa24-quick-intro>div{max-width:69%}
+      .pa24-quick-intro small{display:flex;align-items:center;gap:10px;color:var(--pa-blue);font-size:13px;font-weight:650}
+      .pa24-quick-intro small::before{content:"";width:23px;height:3px;border-radius:3px;background:currentColor}
+      .pa24-quick-intro h2{font-size:clamp(23px,3.3cqw,30px);letter-spacing:-.5px;line-height:1.32;margin:12px 0 8px;text-wrap:balance}
+      .pa24-quick-intro h2:focus{outline:none}.pa24-quick-intro p{color:var(--pa-ink);font-size:14px}
+      .pa24-goals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:20px 0}
+      .pa24 .pa24-goal{position:relative;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:6px;text-align:left;min-width:0;padding:21px;border-radius:18px}
+      .pa24-goal b{font-size:17px;font-weight:650;line-height:1.4;margin-top:9px}.pa24-goal small{font-size:13px;color:var(--pa-muted);font-weight:400}
+      .pa24-goal>svg{position:absolute;right:18px;top:30px;color:var(--pa-muted)}
+      .pa24 button.pa24-goal:hover:not(:disabled){border-color:var(--tone);background:color-mix(in srgb,var(--tone-bg) 42%,var(--pa-surface))}
+      .pa24-goal:hover>svg{color:var(--tone)}
+      .pa24-quick-box{border-radius:18px;padding:22px 26px;background:var(--pa-surface);border:1px solid var(--pa-line);margin:18px 0;overflow-wrap:anywhere}
+      .pa24-quick-box p{margin-top:8px}.pa24-quick-box details{margin-top:12px;color:var(--pa-muted);font-size:13px}
+      .pa24-quick-draft{font-size:16px;line-height:1.7}.pa24-quick-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+      .pa24-quick-actions .pa24-primary{padding:11px 22px;font-size:14px}
+      @container(max-width:700px){.pa24-quick{margin-top:18px}.pa24-quick-intro{padding:22px}.pa24-quick-intro>div{max-width:85%}.pa24-quick-intro svg{width:22%}.pa24-goals{grid-template-columns:1fr;gap:10px}.pa24 .pa24-goal{display:grid;grid-template-columns:44px minmax(0,1fr);column-gap:14px;row-gap:2px;padding:14px 48px 14px 16px}.pa24-goal>.pa24-icon-tile{grid-row:span 2}.pa24-goal b{margin:0;font-size:15px}.pa24-goal small{grid-column:2}.pa24-quick-box{padding:18px}}
+
       .pa24-footer{display:flex;gap:8px;align-items:baseline;margin:26px 0 5px;padding-top:16px;border-top:1px solid var(--pa-line);font-size:11px;color:var(--pa-muted)}
       .pa24-cardgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(272px,1fr));gap:14px;align-items:stretch}
       .pa24-cap{position:relative;display:flex;flex-direction:column;gap:10px;min-width:0;background:var(--pa-surface);border:1px solid var(--pa-line);border-radius:16px;padding:15px 16px 13px;box-shadow:var(--pa-shadow);transition:border-color .15s}
@@ -554,7 +576,7 @@ window.__ModuleLoader__.load({
                 h('select', { value: path, onChange: e => onPathChange(e.target.value), style: { marginTop: 6 } },
                   h('option', { value: '' }, L('选择一个工作区…', 'Pick a workspace…')),
                   (snapshot.availableWorkspaces || []).map(w => h('option', { value: w.path, key: w.id }, w.title + ' · ' + w.path)))),
-              button('folder', L('绑定所选工作区', 'Bind selected workspace'), () => rpc('action', { type: 'workspace.bind', path }), { disabled: busy || !path, className: 'pa24-primary' }),
+              button('folder', L('绑定所选工作区', 'Bind selected workspace'), () => rpc('action', { type: 'workspace.bind', path, workspaceBinding: snapshot.workspaceBinding }), { disabled: busy || !path, className: 'pa24-primary' }),
               h('div', { className: 'pa24-helper' }, L('当前目录', 'Current directory'), h('p', { className: 'pa24-meta' }, workspace ? workspace.path : L('未绑定', 'Not bound')))),
             h('section', { className: 'pa24-card' },
               sectionHead('code', L('当前生效配置', 'Effective configuration'), L('配置保存在工作区；密钥另存于工作区密钥库、服务器环境，或宿主「插件」页登录的账号。', 'Configuration lives in the workspace; credentials use its secret store, the server environment, or the account signed in on the host\'s Plugins page.'),
@@ -3918,9 +3940,107 @@ window.__ModuleLoader__.load({
                 helpers.button('close', L('关闭草稿', 'Close draft'), () => setDraftKind(''))),
               notice && h('p', { role: 'status' }, notice === 'copied' ? L('已复制，请核对后发送。', 'Copied. Review and send in chat.') : L('请手动复制草稿并打开对话。', 'Copy the draft manually and open chat.'))));
         }
+        // A goal is a suggestion for this view only. Choosing one never runs it.
+        function StartLandscape() {
+          return h('svg', { viewBox: '0 0 320 180', 'aria-hidden': true, focusable: false, fill: 'none' },
+            h('circle', { cx: 229, cy: 84, r: 59, fill: '#f5bc65', opacity: .78 }),
+            h('path', { d: 'M12 180Q60 100 128 113T236 125Q285 106 320 60V180Z', fill: 'currentColor', opacity: .14 }),
+            h('path', { d: 'M40 180Q116 145 165 155T320 103V180Z', fill: 'currentColor', opacity: .24 }),
+            h('path', { d: 'M8 180Q104 82 179 142T320 140V180Z', fill: 'currentColor', opacity: .12 }),
+            h('path', { d: 'M12 114C82 118 101 45 70 58S85 124 152 57', stroke: 'currentColor', strokeWidth: 1.7, strokeDasharray: '4 6', strokeLinecap: 'round' }),
+            h('path', { d: 'm112 41 78-23-34 59-8-23-36-13Z', fill: 'var(--pa-brand)', stroke: 'var(--pa-brand)', strokeLinejoin: 'round', strokeWidth: 3 }),
+            h('path', { d: 'm113 41 77-23-51 32Z', fill: '#fff', opacity: .92 }),
+            h('path', { d: 'm139 50 51-32-42 36-9 14Z', fill: '#aac8f0' }));
+        }
+
+        function QuickStart({ state, goal, choose, close, create, pending, offline, helpers }) {
+          const { workspace, openCard, openCalendar, openRobot, busy } = helpers;
+          const goals = [
+            { id: 'day', icon: 'calendarRange', tone: 'blue', label: L('安排今天', 'Plan my day'), hint: L('梳理日程和待办，排出先后', 'Put appointments and tasks in order'),
+              prompt: L('我今天有几件事要做，帮我排个顺序。先问我有哪些事。', 'Help me plan today. Start by asking what I need to do.') },
+            { id: 'note', icon: 'note', tone: 'green', label: L('整理想法', 'Organize my notes'), hint: L('把零散的记录整理成要点', 'Turn rough notes into key points'),
+              prompt: L('我会发一段零散的想法，请帮我整理成三个要点。', 'I’ll share some rough notes. Help me turn them into three key points.') },
+            { id: 'brief', icon: 'sunrise', tone: 'amber', label: L('设置晨报', 'Set up a briefing'), hint: L('每天早上看看有哪些安排', 'Get a summary each morning'),
+              prompt: L('我想每天早上八点收到晨报。请先和我确认内容和接收位置。', 'I’d like an 8 am briefing. Check the content and destination with me first.') },
+          ];
+          const selected = goals.find(row => row.id === goal);
+          const step = !goal ? 'goals' : workspace ? 'result' : 'confirm';
+          const [copy, setCopy] = React.useState('');
+          const heading = React.useRef(null);
+          const firstRender = React.useRef(true);
+          React.useEffect(() => {
+            if (workspace || !firstRender.current) heading.current?.focus();
+            firstRender.current = false;
+          }, [step]);
+          const intro = (label, title, text) => h('div', { className: 'pa24-quick-intro' }, h(StartLandscape),
+            h('div', null, h('small', null, label), h('h2', { tabIndex: -1, ref: heading, id: 'quick-title' }, title), h('p', null, text)));
+          const action = (id, label, onClick, primary = false, disabled = false) =>
+            h('button', { type: 'button', 'data-testid': 'quick-' + id, onClick, disabled: disabled || pending,
+              className: primary ? 'pa24-primary' : 'pa24-quiet' }, label, primary && icon('arrow', { width: 17, height: 17 }));
+          const chooseFolder = action('existing', L('使用已有文件夹', 'Use an existing folder'), () => openCard('workspace'));
+          const leave = action('home', L('返回首页', 'Go to home'), close);
+          const back = action('back', L('重新选择', 'Choose again'), () => choose(null));
+          const section = (...body) => h('section', { className: 'pa24-quick', 'aria-labelledby': 'quick-title', 'data-testid': 'quick-start' }, ...body);
+          if (!goal) return section(
+            intro(workspace ? L('快速开始', 'Quick start') : L('欢迎使用24私助', 'Welcome to 24PA'),
+              L('先从哪件事开始？', 'What would you like to do first?'),
+              L('选一件试试。以后随时可以换，其他应用也可以稍后再连。', 'Pick one to try. You can change your mind and connect apps later.')),
+            h('div', { className: 'pa24-goals' }, goals.map(row =>
+              h('button', { type: 'button', key: row.id, className: 'pa24-goal pa24-tone-' + row.tone, 'data-testid': 'quick-goal-' + row.id, onClick: () => choose(row.id) },
+                tile(row.icon, row.tone), h('b', null, row.label), h('small', null, row.hint), icon('arrow', { width: 17, height: 17 })))),
+            h('div', { className: 'pa24-quick-actions' }, workspace ? leave : chooseFolder,
+              action('skip', L('先随便聊聊', 'Start with a chat'), () => choose('chat'))));
+          if (!workspace) return section(
+            intro(selected?.label || L('开始对话', 'Start a chat'), L('为你准备一个专用空间', 'Create a space for your assistant'),
+              L('用一个新文件夹保存你的设置和记录。已有文件夹里的资料不会被改动。', 'Your settings and records will go into a new folder. Existing folders will stay untouched.')),
+            h('div', { className: 'pa24-quick-box' },
+              h('h3', null, icon('folder'), ' ', L('保存在运行24私助的设备上', 'Stored on the device running 24PA')),
+              h('p', null, L('可以先体验对话。连接日历、发送消息或开启定时任务时，会另行向你确认。', 'You can try a chat first. Connecting a calendar, sending messages and scheduling tasks need separate confirmation.')),
+              h('details', null, h('summary', null, L('查看保存位置和格式', 'Location and storage details')),
+                h('p', null, state.setupDirectory, '/24pa-workspace-… · SQLite'), chooseFolder)),
+            h('div', { className: 'pa24-quick-actions' }, back,
+              action('create', pending ? L('正在准备…', 'Preparing…') : L('创建专用空间', 'Create my space'), create, true, busy || offline)));
+          const demo = workspace.config?.mode === 'demo';
+          const blocked = offline || !!workspace.configError || !workspace.localSessionId;
+          const example = selected?.prompt || L('你能帮我做哪些事？', 'What can you help me with?');
+          const copyExample = async () => {
+            try { await navigator.clipboard.writeText(example); setCopy(example); }
+            catch { setCopy('manual'); }
+          };
+          const next = goal === 'brief' ? action('plans', L('查看定时任务', 'View scheduled tasks'), () => openCard('digest'))
+            : goal === 'day' && !demo ? action('calendar', L('查看日程', 'View calendar'), () => openCalendar({}))
+            : action('connect', demo ? L('连接飞书', 'Connect Feishu') : L('查看飞书连接', 'View Feishu connection'), () => openCard('feishu'));
+          return section(
+            intro(selected?.label || L('开始对话', 'Start a chat'), blocked ? L('还需要检查一下', 'A check is needed') : L('可以开始对话了', 'Ready to chat'),
+              blocked ? L('请检查连接和当前空间，再继续。', 'Check the connection and current workspace before continuing.')
+                : demo ? L('当前是体验模式，可以先聊聊。使用真实日历和待办前，还需要确认连接。', 'Try a chat in demo mode. Check your connections before using real calendars and tasks.')
+                : L('继续使用当前空间。打开对话后，由你决定发送什么。', 'Keep using your current space. You choose what to send in chat.')),
+            h('div', { className: 'pa24-quick-box', 'data-testid': 'quick-result' },
+              h('div', { className: 'pa24-row pa24-between' },
+                h('h3', null, L('试着这样说', 'Try saying')),
+                action('copy', L('复制示例', 'Copy example'), copyExample)),
+              h('p', { className: 'pa24-quick-draft' }, example),
+              h('p', { className: 'pa24-meta', role: 'status' }, copy === example
+                ? L('已复制。打开对话，粘贴后由你发送。', 'Copied. Open chat, paste and send when ready.')
+                : copy === 'manual' ? L('请选中上面的文字手动复制。', 'Select the text above to copy it manually.')
+                  : L('这句话只是示例，尚未发送。', 'This is a suggestion. Nothing has been sent.'))),
+            h('div', { className: 'pa24-quick-actions' }, h('div', { className: 'pa24-row' }, leave,
+              blocked ? action('repair', L('检查工作区', 'Check workspace'), () => openCard('workspace')) : next),
+              action('chat', L('打开对话', 'Open chat'), openRobot, true, busy || blocked)));
+        }
+
+
         function HomeOverview(helpers) {
           const { extra, tz } = helpers;
-          if (!helpers.workspace) return h('section', { className: 'pa24-home', 'data-testid': 'home-overview' }, empty('bot', 'blue', L('先绑定你的工作区', 'Bind your workspace first'), L('绑定后，首页会在这里汇总你的日程、待办和需要处理的事项。', 'Once bound, this home will bring together your calendar, todos, and items needing attention.'), h('button', { type: 'button', className: 'pa24-primary', onClick: () => helpers.openCard('workspace') }, L('前往工作区与配置', 'Open workspace & config'))));
+          if (!helpers.workspace) {
+            const unavailable = helpers.state.setupState === 'unavailable';
+            return h('section', { className: 'pa24-home', 'data-testid': 'home-overview' },
+              empty('folder', 'amber', unavailable ? L('助理暂不可用', 'Assistant unavailable') : L('恢复你的工作区', 'Recover your workspace'),
+                unavailable ? L('正在准备服务。如果仍未就绪，请刷新或检查服务状态。', 'Preparing the service. Refresh or check its status if this continues.')
+                  : L('请选择原来的文件夹，找回之前的设置和记录。', 'Choose your previous folder to recover your settings and records.'),
+                h('button', { type: 'button', className: 'pa24-primary', onClick: () => helpers.openCard(unavailable ? 'health' : 'workspace') },
+                  unavailable ? L('查看服务状态', 'Check service status') : L('选择原文件夹', 'Choose original folder'))));
+          }
           const rawCalendar = extra.calendar, rawTodos = extra.todos, rawRuns = extra.runs, rawReview = extra.review;
           const calendar = rawCalendar && Array.isArray(rawCalendar.sources) && Array.isArray(rawCalendar.events) && Array.isArray(rawCalendar.conflicts) && Number.isSafeInteger(rawCalendar.count) ? rawCalendar : null;
           const todos = rawTodos && Array.isArray(rawTodos.sources) && Array.isArray(rawTodos.tasks) && rawTodos.counts && ['open', 'overdue', 'today'].every(key => Number.isSafeInteger(rawTodos.counts[key])) ? rawTodos : null;
@@ -3932,7 +4052,8 @@ window.__ModuleLoader__.load({
           const today = calendarDay(new Date(), tz || 'Asia/Shanghai');
           return h('section', { className: 'pa24-home', 'data-testid': 'home-overview' },
             h('section', { className: 'pa24-home-hero' }, h('div', null, h('h2', null, L('今天，先处理重要的事', 'Focus on what matters today')), h('p', null, L('日程、待办和需要你决定的事项，集中在同一个工作视图。', 'Your calendar, todos, and decisions in one working view.'))),
-              h('div', { className: 'pa24-home-date' }, h('strong', null, dayText(new Date(), tz || 'Asia/Shanghai')), L('工作区时区 · ', 'Workspace time zone · ') + (tz || 'Asia/Shanghai'))),
+              h('div', { className: 'pa24-home-date' }, h('strong', null, dayText(new Date(), tz || 'Asia/Shanghai')), L('工作区时区 · ', 'Workspace time zone · ') + (tz || 'Asia/Shanghai')),
+              helpers.state.setupState === 'ready' && h('button', { type: 'button', 'data-testid': 'quick-open', onClick: helpers.beginGuide }, icon('play'), L('快速开始', 'Quick start'))),
             h('div', { className: 'pa24-home-kpis', 'aria-label': L('今日关键数据', 'Today’s key metrics') },
               h(HomeMetric, { name: 'calendar', label: L('今日日程', 'Today’s events'), value: homeAvailable(calendar, calendar?.count), detail: loading('calendar') || (calendar ? L(`${calendar.conflicts.length} 处冲突 · ${homeCoverage(calendar)}`, `${calendar.conflicts.length} conflict(s) · ${homeCoverage(calendar)}`) : ''), onClick: () => helpers.openCalendar({ date: today, period: 'day', offset: 0 }), testId: 'home-metric-calendar' }),
               h(HomeMetric, { name: 'clock', label: L('逾期待办', 'Overdue todos'), value: homeAvailable(todos, todos?.counts?.overdue), detail: loading('todos') || L('优先核对原平台未完成工作', 'Check open platform work first'), onClick: () => helpers.openTodos({ status: 'open', deadline: 'overdue', offset: 0 }), tone: 'amber', testId: 'home-metric-overdue' }),
@@ -4011,6 +4132,8 @@ window.__ModuleLoader__.load({
           }, [manage]);
           const main = React.useRef(null);
           const snapshotSequence = React.useRef(0);
+          const starting = React.useRef(false);
+          const [guide, setGuide] = React.useState(null);
           const refresh = async () => {
             setRefreshing(true);
             const sequence = ++snapshotSequence.current;
@@ -4026,7 +4149,7 @@ window.__ModuleLoader__.load({
           React.useEffect(() => {
             let live = true, pending = false;
             const load = async () => {
-              if (pending) return;
+              if (pending || starting.current) return;
               pending = true;
               const sequence = ++snapshotSequence.current;
               try { const s = await rpc('snapshot'); if (live && sequence === snapshotSequence.current) { setState(s); setConnError(''); } }
@@ -4047,7 +4170,7 @@ window.__ModuleLoader__.load({
           const selectTab = id => {
             if (!canLeave()) return false;
             formDirty.current = false;
-            setManage(false); setDetailPreset(null); setTab(id); setDetail(null); main.current?.scrollTo({ top: 0 });
+            setGuide(null); setManage(false); setDetailPreset(null); setTab(id); setDetail(null); main.current?.scrollTo({ top: 0 });
             return true;
           };
           const openDetail = id => { setDetailPreset(null); setDetail(id); main.current?.scrollTo({ top: 0 }); };
@@ -4062,7 +4185,7 @@ window.__ModuleLoader__.load({
             if (!card) return;
             formDirty.current = false;
             setDetailPreset(preset ? { card: id, binding: state.workspaceBinding, value: preset } : null);
-            setTab(card.cat); setDetail(id); main.current?.scrollTo({ top: 0 });
+            setGuide(null); setTab(card.cat); setDetail(id); main.current?.scrollTo({ top: 0 });
             if (anchor) setTimeout(() => document.getElementById(anchor)?.scrollIntoView({ block: 'start' }), 0);
           };
           const openRepair = row => {
@@ -4092,8 +4215,45 @@ window.__ModuleLoader__.load({
               hideNoteTimer.current = setTimeout(() => setHideNote(''), 5000);
             }
           };
-          if (!state) return h('main', { className: 'pa24' }, h('style', null, style), h('div', { className: 'pa24-wrap' }, empty(connError ? 'alert' : 'bot', connError ? 'danger' : 'blue', connError ? L('暂时无法连接工作区', 'Cannot reach the workspace right now') : L('正在连接你的工作区', 'Connecting to your workspace'), connError || L('正在读取配置与当前事项…', 'Reading configuration and current items…'))));
+          if (!state) return h('main', { className: 'pa24' }, h('style', null, style),
+            h('div', { className: 'pa24-wrap', role: connError ? 'alert' : 'status' },
+              empty(connError ? 'alert' : 'bot', connError ? 'danger' : 'blue',
+                connError ? L('暂时无法连接工作区', 'Cannot reach the workspace right now') : L('正在连接你的工作区', 'Connecting to your workspace'),
+                connError ? L('正在自动重连，也可以点下方按钮重试。', 'Reconnecting automatically. You can also retry now.') : L('正在读取配置与当前事项…', 'Reading configuration and current items…'),
+                connError && h('div', null,
+                  h('button', { type: 'button', disabled: refreshing, onClick: () => void refresh().catch(() => {}) }, icon('refresh'), L('重试', 'Retry')),
+                  h('details', null, h('summary', null, L('查看详情', 'Details')), technicalText(connError))))));
           const workspace = state.workspace, config = workspace?.config, tz = config?.timeZone;
+          const fresh = !workspace && state.setupState === 'new' && !!state.setupToken && !!state.setupDirectory;
+          const guideKey = fresh ? state.setupToken : state.workspaceBinding;
+          const currentGuide = guide && guide.key === guideKey ? guide : null;
+          const guiding = tab === 'home' && !detail && (fresh || (workspace && state.setupState === 'ready' && !!currentGuide));
+          const choose = goal => setGuide({ key: guideKey, goal });
+          const createSpace = () => {
+            if (starting.current || busy || connError || !fresh) return;
+            starting.current = true;
+            ++snapshotSequence.current;
+            void run(async () => {
+              try {
+                const result = await rpc('action', { type: 'workspace.start', setupToken: state.setupToken });
+                if (result?.setupState !== 'ready' || !result.workspaceBinding || !result.workspace) {
+                  throw new Error(L('还未确认创建结果，请刷新后查看。', 'Creation is unconfirmed. Refresh to check the result.'));
+                }
+                setState(result);
+                setGuide({ key: result.workspaceBinding, goal: currentGuide.goal });
+              } catch (failure) {
+                // A lost response can still mean the space exists. Read, never replay.
+                const current = await refresh().catch(() => null);
+                if (current?.setupState === 'ready' && current.workspace && current.workspaceBinding) {
+                  // A different tab might have bound a space. Show its home without
+                  // attributing this binding to our request or reusing the old goal.
+                  setGuide(null);
+                  return;
+                }
+                throw failure;
+              } finally { starting.current = false; }
+            });
+          };
           // 一键全量检查（用户裁决：含主动平台探测）：飞书 → 启用中的企微 →
           // 刷新快照与补充数据；单步失败不中断（健康报告会呈现失败项）。
           const runFullCheck = async () => {
@@ -4125,18 +4285,21 @@ window.__ModuleLoader__.load({
                 h('h2', { style: { margin: 0 } }, L(...entry.title), h('span', { className: 'pa24-muted', style: { fontSize: 12, fontWeight: 400, marginLeft: 8 } }, L(...entry.sub)))),
               entry.detail(helpers));
           } else {
-            content = tab === 'home' ? h(HomeOverview, helpers) : h(CardGrid, { cat: tab, helpers, manage, hidden, toggleHidden, openDetail });
+            content = guiding ? h(QuickStart, { helpers, state, goal: currentGuide?.goal, choose, close: () => setGuide(null),
+              create: createSpace, pending: starting.current, offline: !!connError })
+              : tab === 'home' ? h(HomeOverview, { ...helpers, beginGuide: () => choose(null) })
+                : h(CardGrid, { cat: tab, helpers, manage, hidden, toggleHidden, openDetail });
           }
-          return h('main', { className: 'pa24' + (manage ? ' pa24-manage' : ''), ref: main }, h('style', null, style), h('div', { className: 'pa24-wrap' },
+          return h('main', { className: 'pa24' + (manage ? ' pa24-manage' : '') + (guiding ? ' pa24-starting' : ''), ref: main }, h('style', null, style), h('div', { className: 'pa24-wrap' },
             h('header', { className: 'pa24-header' },
               h('div', { className: 'pa24-identity' }, h('span', { className: 'pa24-brand' }, icon('bot')), h('div', null, h('div', { className: 'pa24-title-row' }, h('h1', null, t('title')), h('p', { className: 'pa24-tagline' }, L('日常交给我，重要的事由你决定。', 'Leave the routine to me; the important calls stay yours.'))))),
               h('div', { className: 'pa24-row' },
-                button('chat', L('与24私助对话', 'Chat with 24PA'), chatWithRobot, { className: 'pa24-primary', disabled: busy || !workspace }),
-                button('refresh', refreshing ? L('刷新中…', 'Refreshing…') : L('刷新', 'Refresh'), () => refresh(), { className: 'pa24-quiet', disabled: refreshing }),
+                !guiding && button('chat', L('与24私助对话', 'Chat with 24PA'), chatWithRobot, { className: 'pa24-primary', disabled: busy || !workspace }),
+                button('refresh', refreshing ? L('刷新中…', 'Refreshing…') : L('刷新', 'Refresh'), () => refresh(), { className: 'pa24-quiet', disabled: refreshing || starting.current }),
                 tab !== 'home' && button('grid', manage ? L('完成（Esc）', 'Done (Esc)') : L('管理卡片', 'Manage cards'), toggleManage, { className: manage ? 'pa24-manage-done' : 'pa24-quiet', 'aria-pressed': manage ? 'true' : 'false' }),
                 lastRefreshAt && h('span', { className: 'pa24-meta', role: 'status' }, L('已更新 ', 'Updated ') + date(lastRefreshAt, tz)))),
             manage && h('div', { className: 'pa24-notice pa24-tone-blue' }, icon('info', { width: 18, height: 18 }), h('div', null, h('strong', null, L('管理态', 'Manage')), L(' · 点卡片顶部「隐藏」收起（再点「显示」恢复）；偏好保存在本浏览器，按分类分别记忆；Esc 退出。', ' · Use Hide at the top of a card to tuck it away (Show brings it back); preferences persist in this browser, remembered per category; Esc exits.'), hideNote && h('p', { className: 'pa24-meta', style: { marginTop: 4 } }, hideNote))),
-            config?.mode === 'demo' && !noticeClosed && h('div', { className: 'pa24-notice pa24-tone-amber' }, icon('info', { width: 18, height: 18 }), h('div', null, h('strong', null, L('体验模式', 'Demo mode')), L(' · 未连接飞书；数据保存在本机数据库，不会发到飞书。', ' · Not connected to Feishu; data stays in the local database and never reaches Feishu.')), h('button', { type: 'button', className: 'pa24-quiet', 'aria-label': L('关闭体验模式提示', 'Dismiss demo-mode notice'), onClick: () => setNoticeClosed(true) }, icon('close', { width: 15, height: 15 }))),
+            !guiding && config?.mode === 'demo' && !noticeClosed && h('div', { className: 'pa24-notice pa24-tone-amber' }, icon('info', { width: 18, height: 18 }), h('div', null, h('strong', null, L('体验模式', 'Demo mode')), L(' · 未连接飞书；数据保存在本机数据库，不会发到飞书。', ' · Not connected to Feishu; data stays in the local database and never reaches Feishu.')), h('button', { type: 'button', className: 'pa24-quiet', 'aria-label': L('关闭体验模式提示', 'Dismiss demo-mode notice'), onClick: () => setNoticeClosed(true) }, icon('close', { width: 15, height: 15 }))),
             (error || connError) && h('div', { role: 'alert', className: 'pa24-error' }, h('strong', null, connError ? L('连接暂时中断，以下为上次读取的状态', 'Connection lost — showing the last read state') : L('操作未完成', 'Action did not complete')), h('p', null, error || connError)),
             h('nav', { className: 'pa24-tabs', role: 'tablist', 'aria-label': L('24私助工作区导航', '24PA workspace navigation') }, CATEGORY_TABS.map(([id, name, tone], index) => {
               const chip = chipOf(id);
@@ -4145,7 +4308,7 @@ window.__ModuleLoader__.load({
                 if (next === null) return; e.preventDefault(); if (selectTab(CATEGORY_TABS[next][0])) e.currentTarget.parentElement.querySelectorAll('[role=tab]')[next].focus();
               } }, icon(name, { width: 17, height: 17 }), t(id), chip && h('span', { className: 'pa24-chip show' + (chip.tone === 'error' ? ' error' : ''), 'aria-label': L('该分类有 ' + chip.n + ' 张卡片需要关注（角标按卡片计，健康卡内的数字按检查项计）', chip.n + ' card(s) in this category need attention (the chip counts cards; health-card numbers count checks)') }, String(chip.n)));
             })),
-            h('div', { id: 'pa24-content', role: 'tabpanel', 'aria-labelledby': 'pa24-tab-' + tab, tabIndex: 0 }, content),
+            h('div', { id: 'pa24-content', role: guiding ? 'region' : 'tabpanel', 'aria-labelledby': guiding ? 'quick-title' : 'pa24-tab-' + tab, tabIndex: 0 }, content),
             h('footer', { className: 'pa24-footer' }, icon('shield', { width: 13, height: 13 }), L('数据保存在本机（业务账本随工作区配置，默认 SQLite、可选 PostgreSQL）；参数可经表单或对话维护，界面只显示真实结果。', 'Data stays on this machine (ledger per workspace config — SQLite by default, PostgreSQL optional); parameters are maintained via the form or chat, and the UI only shows real results.'))));
         }
 

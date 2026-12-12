@@ -256,3 +256,105 @@ it('已解决取舍保留为历史说明，不继续显示待决定', async () =
   expect(board.textContent).toContain('Confirmed tradeoffs');
   expect(board.textContent).not.toContain('Your decision needed');
 });
+
+const quick = id => metric('quick-' + id);
+const firstStart = { setupState: 'new', setupDirectory: '/private/instance', setupToken: 'first-confirmation', workspace: null, workspaceBinding: null, readiness: { items: [] } };
+const readySnapshot = () => ({ ...snapshot(), setupState: 'ready', workspace: { ...snapshot().workspace, localSessionId: 'local', config: { ...DEFAULT_CONFIG, mode: 'demo' } } });
+function setupReads(current, create) {
+  vi.mocked(fetch).mockImplementation(async (_url, init) => {
+    const { endpoint, payload } = JSON.parse(init.body);
+    requests.push({ endpoint, payload });
+    const value = endpoint === 'snapshot' ? current()
+      : payload?.type === 'workspace.start' ? await create(payload) : valueFor(endpoint, payload);
+    return { ok: true, json: async () => ({ ok: true, value }) };
+  });
+}
+it('新空间需要本人确认，选择目标、返回及轮询均不写入；成功后可回首页再次打开', async () => {
+  let saved = firstStart;
+  const create = vi.fn(() => (saved = readySnapshot()));
+  setupReads(() => saved, create);
+  await act(async () => poll());
+  await click(quick('goal-brief'));
+  expect(quick('create').disabled).toBe(false);
+  expect(quick('start').querySelector('details').textContent).toContain('/private/instance');
+  await click(quick('back'));
+  await click(quick('goal-day'));
+  await act(async () => poll());
+  expect(create).not.toHaveBeenCalled();
+  await click(quick('create'));
+  expect(create).toHaveBeenCalledTimes(1); expect(create).toHaveBeenCalledWith({ type: 'workspace.start', setupToken: 'first-confirmation' });
+  expect(quick('start').textContent).toContain('体验');
+  expect(quick('start').textContent).not.toContain('已连接');
+  await click(quick('home'));
+  expect(quick('start')).toBeNull();
+  await click(quick('open'));
+  await click(quick('goal-note'));
+  expect(quick('chat')).toBeTruthy();
+  expect(quick('create')).toBeNull();
+  expect(requests.filter(r => r.endpoint === 'action').map(r => r.payload.type)).toEqual(['workspace.start']);
+  binding = 'other';
+  saved = readySnapshot();
+  await act(async () => poll());
+  expect(quick('result')).toBeNull();
+});
+it('恢复失败和不可用不能新建，过期确认回到选择目标', async () => {
+  let saved = firstStart;
+  setupReads(() => saved, vi.fn());
+  await act(async () => poll());
+  await click(quick('skip'));
+  expect(quick('create')).toBeTruthy();
+  saved = { ...firstStart, setupToken: 'different' };
+  await act(async () => poll());
+  expect(quick('create')).toBeNull();
+  for (const setupState of ['recovery', 'unavailable']) {
+    saved = { ...firstStart, setupState };
+    await act(async () => poll());
+    expect(quick('start')).toBeNull();
+    expect(quick('create')).toBeNull();
+    expect(container.textContent).toContain(setupState === 'recovery' ? '恢复' : '暂不可用');
+  }
+});
+it('保存失败时保留选择，断线禁止提交，用户可以返回重选', async () => {
+  const create = vi.fn(() => { throw Error('not saved'); });
+  setupReads(() => firstStart, create);
+  await act(async () => poll());
+  await click(quick('goal-note'));
+  await click(quick('create'));
+  expect(container.querySelector('[role="alert"]')).toBeTruthy();
+  expect(quick('create')).toBeTruthy();
+  vi.mocked(fetch).mockRejectedValueOnce(Error('offline'));
+  await act(async () => poll());
+  expect(quick('create').disabled).toBe(true);
+  await act(async () => poll());
+  await click(quick('back'));
+  expect(quick('goal-note')).toBeTruthy();
+  expect(create).toHaveBeenCalledTimes(1);
+});
+
+it('回执丢失后读取实际绑定，回到当前首页，不重放创建也不沿用旧目标', async () => {
+  let saved = firstStart;
+  const create = vi.fn(() => { saved = readySnapshot(); throw Error('lost reply'); });
+  setupReads(() => saved, create);
+  await act(async () => poll());
+  await click(quick('goal-note'));
+  await click(quick('create'));
+  expect(quick('start')).toBeNull();
+  expect(quick('open')).toBeTruthy();
+  expect(container.textContent).not.toContain('lost reply');
+  await act(async () => poll());
+  expect(create).toHaveBeenCalledTimes(1);
+});
+
+it('复制示例不发送，剪贴板不可用时提示手动复制', async () => {
+  setupReads(readySnapshot, vi.fn());
+  await act(async () => poll());
+  await click(quick('open'));
+  await click(quick('goal-day'));
+  const write = vi.spyOn(win.navigator.clipboard, 'writeText').mockResolvedValueOnce(undefined).mockRejectedValueOnce(Error('denied'));
+  await click(quick('copy'));
+  expect(write).toHaveBeenCalledWith(quick('result').querySelector('.pa24-quick-draft').textContent);
+  expect(quick('result').textContent).toContain('已复制');
+  await click(quick('copy'));
+  expect(quick('result').textContent).toContain('手动复制');
+  expect(requests.filter(request => request.endpoint === 'action')).toHaveLength(0);
+});
