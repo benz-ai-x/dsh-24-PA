@@ -26,6 +26,8 @@ it('首次使用在真实宿主只创建一个本地工作区，重启复用，�
     expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
     const bound = results.find(r => r.status === 'fulfilled').value;
     expect(bound).toMatchObject({ setupState: 'ready', workspace: { config: { storage: 'sqlite', mode: 'demo' } }, transport: { connected: false }, outbox: [], work: [] });
+    const links = await host.api('applications', { workspaceBinding: bound.workspaceBinding });
+    expect(links).toMatchObject({ configVersion: bound.workspace.configVersion, connectors: { feishu: 'missing', wecom: 'missing' } });
     const { path, localSessionId } = bound.workspace;
     expect(dirname(path)).toBe(home);
     expect((await stat(join(path, 'AGENTS.md'))).mode & 0o777).toBe(0o600);

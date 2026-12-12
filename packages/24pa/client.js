@@ -125,6 +125,15 @@ window.__ModuleLoader__.load({
       .pa24-starting .pa24-wrap{max-width:940px}
       .pa24-starting :is(.pa24-footer,.pa24-tabs,.pa24-tagline){display:none}
       .pa24-quick{max-width:860px;margin:clamp(28px,6vh,84px) auto 16px}
+      .pa24-hub{display:grid;grid-template-columns:minmax(218px,27%) minmax(0,1fr);align-items:start;gap:20px;margin:18px 0}
+      .pa24-hub-menu{display:grid;gap:8px}.pa24 .pa24-hub-menu button{justify-content:flex-start;padding:14px 16px;gap:14px;text-align:left;border-radius:16px}
+      .pa24 .pa24-hub-menu button[aria-pressed=true]{background:var(--pa-blue-bg);border-color:var(--pa-blue)}
+      .pa24-hub-menu small{display:block;color:var(--pa-muted);font-weight:400;line-height:1.5}
+      .pa24-hub-body{border:1px solid var(--pa-line);border-radius:20px;padding:22px 24px;background:var(--pa-surface);min-width:0;overflow-wrap:anywhere}
+      .pa24-hub-body>p{margin:8px 0 16px;line-height:1.65}.pa24-hub-step{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:13px 0;border-top:1px solid var(--pa-line)}
+      .pa24-hub-step>div:first-child{flex:1 1 150px}.pa24-hub-step b{font-size:14px}.pa24-hub-step small{display:block;font-size:12px;color:var(--pa-muted);margin-top:5px;line-height:1.5}
+      .pa24-hub-info{background:var(--pa-soft);border-radius:12px;padding:14px 16px;margin-top:14px;font-size:13px;line-height:1.6}.pa24-hub-info p{margin-bottom:10px}
+      @container(max-width:730px){.pa24-hub{grid-template-columns:minmax(0,1fr)}.pa24-hub-menu{grid-template-columns:repeat(2,minmax(0,1fr))}.pa24 .pa24-hub-menu button{padding:10px}.pa24-hub-body{padding:16px}}
       .pa24-quick-intro{position:relative;isolation:isolate;overflow:hidden;padding:32px 34px 34px;border-radius:24px;background:linear-gradient(110deg,var(--pa-blue-bg),color-mix(in srgb,var(--pa-blue-bg) 50%,var(--pa-surface)))}
       .pa24-quick-intro svg{position:absolute;right:0;bottom:0;width:36%;height:auto;z-index:-1;color:var(--pa-blue)}
       .pa24-quick-intro>div{max-width:69%}
@@ -3958,6 +3967,161 @@ window.__ModuleLoader__.load({
             h('path', { d: 'm139 50 51-32-42 36-9 14Z', fill: '#aac8f0' }));
         }
 
+        // Only use the host's registered navigation service. Opening a plugin never grants access.
+        const pluginNavigation = () => ctx.get?.('pluginNavigation');
+        function useApplicationLinks(helpers) {
+          const { state, workspace, offline } = helpers;
+          const workspaceBinding = state.workspaceBinding, configVersion = workspace.configVersion;
+          const [view, reload] = useRpc('applications', { workspaceBinding }, [workspaceBinding, configVersion, offline]);
+          const [busy, setBusy] = React.useState(''), [receipt, setReceipt] = React.useState(null);
+          const current = view.data?.workspaceBinding === workspaceBinding && view.data?.configVersion === configVersion;
+          const pending = React.useRef(null);
+          React.useEffect(() => () => pending.current?.abort(), [workspaceBinding, configVersion]);
+          const check = async scope => {
+            if (!current || pending.current || offline) return;
+            const abort = pending.current = new AbortController();
+            const timeout = setTimeout(() => abort.abort(), 45000);
+            setReceipt(null); setBusy(scope);
+            try {
+              const result = await rpc('action', { type: 'application.check', workspaceBinding, configVersion, scope }, abort.signal);
+              if (result.workspaceBinding !== workspaceBinding || result.configVersion !== configVersion || result.scope !== scope) throw Error();
+              setReceipt(result);
+            } catch {
+              setReceipt({ scope, state: abort.signal.aborted ? 'timeout' : 'fault', workspaceBinding, configVersion });
+            } finally {
+              clearTimeout(timeout); pending.current = null; setBusy(''); reload();
+            }
+          };
+          const data = current ? view.data : null;
+          return { data, busy, check, reload, receipt: receipt?.workspaceBinding === workspaceBinding && receipt.configVersion === configVersion ? receipt : null,
+            wait: view.status === 'loading' ? h('p', { role: 'status' }, L('正在读取连接记录…', 'Reading connection records…'))
+              : !current ? h('div', { role: 'alert' }, L('暂时无法读取当前工作区的记录。', 'Could not read the current workspace.'),
+                h('button', { type: 'button', onClick: reload }, L('重新读取', 'Reload'))) : null };
+        }
+        const appStateText = state => ({
+          verified: L('已核验', 'Verified'), missing: L('缺少连接器', 'Connector missing'), installed: L('已安装', 'Installed'),
+          configured: L('已配置', 'Configured'), unverified: L('待核实', 'Unconfirmed'), disabled: L('未启用', 'Off'),
+          partial: L('部分完成', 'Partial'), no_activity: L('暂无记录', 'No record'), changed: L('身份已变化', 'Identity changed'),
+          stale: L('需重新检查', 'Check again'), expired: L('授权已过期', 'Grant expired'), unavailable: L('企业未开放', 'Unavailable in this organization'),
+          unauthorized: L('需本人授权', 'Authorization required'), timeout: L('检查超时', 'Check timed out'), fault: L('需处理', 'Needs attention'),
+          connected: L('已连接', 'Connected'), mounted: L('已挂载', 'Mounted'), paused: L('已暂停', 'Paused'),
+          notMounted: L('未挂载', 'Not mounted'), notBound: L('未绑定', 'Not linked'), accepted: L('平台已接收', 'Accepted by platform'),
+        }[state] || L('尚未检查', 'Not checked'));
+        const appBadge = value => statusBadge(['verified', 'accepted', 'mounted', 'connected', 'installed'].includes(value) ? 'ok'
+          : ['fault', 'changed', 'expired', 'timeout', 'unavailable'].includes(value) ? 'error'
+            : ['stale', 'partial', 'unauthorized', 'missing', 'notMounted'].includes(value) ? 'warn' : 'unchecked', appStateText(value));
+        const accessFeedback = result => {
+          if (!result) return null;
+          const text = { verified: L('这项只读检查通过了。没有发送消息或改动平台资料。', 'Read-only check passed. No message was sent and no platform data was changed.'),
+            expired: L('此项授权已到期。请在企业微信内续期，然后重新检查。', 'Renew this permission in WeCom and check again.'),
+            unauthorized: L('请本人在企业微信内同意这项服务授权，再回来检查。', 'Approve this service in WeCom, then check again.'),
+            timeout: L('检查超时，结果还不能确定。请先重新读取记录。', 'The check timed out. Reload the records before trying again.'),
+            unavailable: L('企业尚未开放这项能力，请联系企业管理员。', 'Ask your administrator to enable this service.'),
+            changed: L('当前账号或机器人有变化。请先核对原身份。', 'The account or bot changed. Review the original identity first.'),
+          }[result.state] || L('本次检查未通过。请核对账号和授权后重试。', 'Check the account and permissions, then retry.');
+          return h('div', { role: 'status', className: 'pa24-hub-info', 'data-testid': 'app-receipt' }, text,
+            result.renewal && h('div', null, h('small', null, L('复制下方链接，在企业微信中打开。', 'Copy this link and open it in WeCom.')),
+              h('input', { readOnly: true, value: result.renewal, onFocus: e => e.target.select(), 'aria-label': L('本人授权链接', 'Personal authorization link') })));
+        };
+        function Applications({ helpers }) {
+          const links = useApplicationLinks(helpers);
+          const { state, openCard, workspace, offline, detailPreset } = helpers;
+          const [app, select] = React.useState(detailPreset?.value?.app || 'feishu');
+          if (links.wait) return links.wait;
+          const { data, check, receipt, busy, reload } = links;
+          const { proofs, connectors, sources, minutes, docs } = data;
+          const wx = state.weixin;
+          const mode = workspace.config.mode === 'feishu';
+          const proof = id => proofs[id] || {};
+          const supply = name => connectors[name] === 'official' ? 'installed' : connectors[name] === 'missing' ? 'missing' : 'configured';
+          const wxState = !wx?.binding ? 'notBound' : !wx.binding.enabled || wx.phase === 'stopped' ? 'paused'
+            : wx.phase === 'polling' && wx.binding.session_ready ? 'connected' : 'fault';
+          const docsState = !docs.server ? 'missing' : ['failed', 'disabled', 'closed'].includes(docs.server) ? 'fault'
+            : docs.server.startsWith('waiting-') ? 'unauthorized' : !docs.configured ? 'disabled'
+              : docs.server === 'connected' && docs.mounted > 0 ? 'mounted' : 'unverified';
+          const minutesState = !minutes.configured ? 'disabled' : minutes.mounted === null ? 'unchecked' : minutes.mounted ? 'mounted' : 'notMounted';
+          const rows = [
+            ['feishu', 'plug', 'blue', L('飞书', 'Feishu'), L('日历、任务和笔记', 'Calendar, tasks and notes')],
+            ['wecom', 'bot', 'green', L('企业微信', 'WeCom'), L('日程、待办和推送', 'Calendar, tasks and push')],
+            ['weixin', 'chat', 'green', L('微信', 'WeChat'), L('私聊和结果回传', 'Chat and replies')],
+            ['qwennote', 'note', 'amber', L('听记', 'QwenNote'), L('转写、纪要和速记', 'Transcripts and notes')],
+            ['docs', 'note', 'blue', L('腾讯文档', 'Tencent Docs'), L('本地对话按需调用', 'On demand in local chat')],
+          ];
+          const button = (id, text, click, primary = false, disabled = false) => h('button', { type: 'button', onClick: click,
+            disabled: disabled || !!busy, className: primary ? 'pa24-primary' : '', 'data-testid': 'app-' + id }, text);
+          const plugin = (name, installed) => pluginNavigation()?.openBundle
+            ? button('plugin-' + app, installed ? L('打开官方插件', 'Open official plugin') : L('前往插件安装', 'Open plugins'),
+              () => installed ? pluginNavigation().openBundle('@deepseek-ai/dsh-' + name) : pluginNavigation().openList(), false, offline)
+            : h('small', null, L('请在左侧「插件」页打开对应官方插件。', 'Open the official plugin from Plugins in the sidebar.'));
+          const action = (scope, label) => button('check-' + scope, busy === scope ? L('检查中…', 'Checking…') : label || L('检查', 'Check'), () => check(scope), false, offline);
+          const line = (title, value, note, right, id = '') => {
+            const item = typeof value === 'string' ? { state: value } : value;
+            return h('div', { className: 'pa24-hub-step', key: id || title }, h('div', null, h('b', null, title),
+              note && h('small', null, note), item.checkedAt && h('small', null, date(item.checkedAt, helpers.tz))),
+              appBadge(item.state), right);
+          };
+          const proofLine = (title, id, note, right) => line(title, proof(id), note, right);
+          const delivered = (title, id) => line(title, { ...proof(id), state: proof(id).state === 'verified' ? 'accepted' : proof(id).state },
+            L('平台接收不代表设备已送达或已读。', 'Platform acceptance does not prove delivery or a read.'));
+          const registered = sources.filter(s => s.platform === app);
+          const details = button('manage', L('详细设置', 'Manage'), () => openCard(app === 'docs' ? 'config' : app, null, app === 'docs' ? { section: 'tools' } : null));
+          const summary = rows.find(row => row[0] === app);
+          const active = app === 'feishu' || app === 'wecom';
+          const hint = {
+            feishu: mode ? L('先核对账号，再选择日历、任务清单和笔记位置。', 'Verify your account, then choose a calendar, task list and notes folder.')
+              : L('体验模式可直接聊天。要用真实日历和文档，请先连接飞书。', 'Chat is available in demo mode. Connect Feishu to use real calendars and documents.'),
+            wecom: data.changed ? L('检测到身份变化，已保留原绑定。请在详细设置中核对。', 'Identity changed. Review the original binding in Manage.')
+              : L('本人先在官方插件扫码，然后分别检查日程和待办。这里只读，不会发送测试消息。', 'Scan the code in the official plugin, then check each service. No test messages are sent.'),
+            weixin: L('打开详细设置扫码并确认本人身份。只在你确认后启用。', 'Scan and confirm your identity in Manage. Only you can activate the link.'),
+            qwennote: L('挂载工具后，在本地对话中选择一份听记试读。最近一次成功仅代表当次读取。', 'Once mounted, try reading a recording in local chat. A receipt only proves that specific read.'),
+            docs: L('先安装并登录腾讯文档官方插件，再在助理能力中允许访问。工具按需加载，连接状态不代表文档可读。', 'Install and sign in to Tencent Docs, then allow it in assistant capabilities. Connection alone does not prove document access.'),
+          }[app];
+          return h('section', { 'data-testid': 'application-links' },
+            h('div', { className: 'pa24-row pa24-between' }, h('p', { className: 'pa24-meta' },
+              L('只连接需要的应用。超过一天的核验记录需复查。', 'Connect only what you need. Recheck records older than one day.')),
+              button('reload', L('重新读取记录', 'Reload records'), reload)),
+            h('div', { className: 'pa24-hub' },
+              h('div', { className: 'pa24-hub-menu', role: 'group', 'aria-label': L('应用', 'Applications') }, rows.map(([id, glyph, tone, title, subtitle]) =>
+                h('button', { type: 'button', key: id, 'aria-pressed': id === app, 'data-testid': 'app-pick-' + id, disabled: !!busy,
+                  onClick: () => select(id) }, tile(glyph, tone), h('span', null, h('b', null, title), h('small', null, subtitle))))),
+              h('div', { className: 'pa24-hub-body', 'data-testid': 'app-detail-' + app },
+                h('div', { className: 'pa24-row pa24-between' }, h('h2', null, summary[3]), details),
+                h('p', null, hint),
+                active && line(L('接入组件', 'Connector'), supply(app), '', plugin(app, connectors[app] === 'official')),
+                app === 'feishu' && h(React.Fragment, null,
+                  proofLine(L('本人身份', 'Account'), 'feishu.identity', '', button('feishu', L('连接与核验', 'Connect and verify'), () => openCard('feishu'), true)),
+                  proofLine(L('应用匹配', 'App match'), 'feishu.application'),
+                  proofLine(L('笔记文件夹', 'Notes folder'), 'feishu.resource:folder', '', button('folder', L('选择文件夹', 'Choose folder'), () => openCard('feishu'))),
+                  line(L('消息连接', 'Message connection'), mode && state.transport?.connected && state.transport?.name !== 'fake' ? 'connected' : mode ? 'unverified' : 'disabled'),
+                  proofLine(L('收到本人消息', 'Message from you'), 'feishu.receive'), delivered(L('发送回执', 'Send receipt'), 'feishu.send')),
+                app === 'wecom' && h(React.Fragment, null,
+                  line(L('真人和机器人', 'Account and bot'), data.changed ? 'changed' : proof('wecom.identity'), '', action('wecom.identity')),
+                  proofLine(L('日程授权', 'Calendar access'), 'wecom.calendar', '', action('wecom.calendar')),
+                  proofLine(L('待办授权', 'Task access'), 'wecom.todo', '', action('wecom.todo')),
+                  delivered(L('推送回执', 'Push receipt'), 'wecom.push')),
+                app === 'weixin' && h(React.Fragment, null, line(L('本人绑定与连接', 'Account and connection'), wxState),
+                  line(L('最近收到消息', 'Last message received'), wx?.binding?.last_received_at ? { state: 'verified', checkedAt: wx.binding.last_received_at } : 'no_activity'),
+                  line(L('最近发送回执', 'Last send receipt'), wx?.binding?.last_sent_at ? { state: 'accepted', checkedAt: wx.binding.last_sent_at } : 'no_activity')),
+                app === 'qwennote' && h(React.Fragment, null, line(L('本地对话工具', 'Local chat tools'), minutesState,
+                  minutes.configured && !minutes.mounted ? L('请核对宿主中的听记连接，由本人完成浏览器授权后重新打开本地会话。', 'Check the QwenNote connection in the host. After authorization, reopen local chat.') : ''),
+                  line(L('最近一次读取', 'Last read'), minutes, '', button('minutes', L('查看听记', 'View minutes'), () => openCard('qwennote')))),
+                app === 'docs' && line(L('腾讯文档服务', 'Tencent Docs service'), docsState, '', plugin('tencent-docs', !!docs.server)),
+                active && h('details', { open: registered.some(item => item.state === 'fault') },
+                  h('summary', null, L('已启用的来源', 'Enabled sources') + ' · ' + (mode ? registered.length : 0)),
+                  mode && registered.map(item => line(item.name, item, item.domain === 'todo' ? L('待办', 'Tasks') : L('日历', 'Calendar'),
+                    action('source:' + item.id), item.id)),
+                  button('sources', L('管理来源', 'Manage sources'), () => openCard('config', null, { section: 'sources' }))),
+                receipt && (receipt.scope.startsWith(app + '.') || registered.some(item => receipt.scope === 'source:' + item.id)) && accessFeedback(receipt),
+                h('div', { className: 'pa24-hub-info' },
+                  h('div', { className: 'pa24-row pa24-between' }, L('也可以稍后再连接。', 'You can connect later.'),
+                    button('chat', L('打开对话', 'Open chat'), helpers.openRobot, false, offline || !workspace.localSessionId))))));
+        }
+        function navigationEntry(id) {
+          if (id === 'applications') return { id, cat: 'setup', title: ['应用连接', 'App connections'], sub: ['按需连接和修复', 'Connect or repair'],
+            detail: helpers => helpers.workspace ? h(Applications, { key: helpers.state.workspaceBinding + helpers.workspace.configVersion, helpers }) : null };
+          return CARDS.find(c => c.id === id);
+        }
+
         function QuickStart({ state, goal, choose, close, create, pending, offline, helpers }) {
           const { workspace, openCard, openCalendar, openRobot, busy } = helpers;
           const goals = [
@@ -4030,7 +4194,7 @@ window.__ModuleLoader__.load({
                 : copy === 'manual' ? L('请选中上面的文字手动复制。', 'Select the text above to copy it manually.')
                   : L('这句话只是示例，尚未发送。', 'This is a suggestion. Nothing has been sent.'))),
             h('div', { className: 'pa24-quick-actions' }, h('div', { className: 'pa24-row' }, leave,
-              blocked ? action('repair', L('检查工作区', 'Check workspace'), () => openCard('workspace')) : next),
+              blocked ? action('repair', L('检查工作区', 'Check workspace'), () => openCard('workspace')) : next, !blocked && action('apps', L('应用连接', 'App connections'), () => helpers.openApps())),
               action('chat', L('打开对话', 'Open chat'), openRobot, true, busy || blocked)));
         }
 
@@ -4186,7 +4350,7 @@ window.__ModuleLoader__.load({
           };
           const openCard = (id, anchor, preset = null) => {
             if (!canLeave()) return;
-            const card = CARDS.find(c => c.id === id);
+            const card = navigationEntry(id);
             if (!card) return;
             formDirty.current = false;
             setDetailPreset(preset ? { card: id, binding: state.workspaceBinding, value: preset } : null);
@@ -4272,7 +4436,10 @@ window.__ModuleLoader__.load({
           const openPlan = id => { planRowState(planStates.current, 'task-manager:' + state.workspaceBinding, {}).update({ selected: id, form: null, preview: null }); openCard('digest'); };
           const openTodos = filters => openCard('work', null, { source: '', role: '', status: 'open', deadline: 'all', query: '', offset: 0, ...filters });
           const openCalendar = filters => openCard('reminders', null, { date: calendarDay(new Date(), tz || 'Asia/Shanghai'), period: 'day', source: '', role: '', query: '', offset: 0, ...filters });
-          const helpers = { state, extra, workspace, config, tz, planStates: planStates.current, busy, button, run, runFullCheck, refresh, refreshing, openCard, openRuns, openPlan, openTodos, openCalendar, openRepair, detailPreset: detailPreset?.binding === state.workspaceBinding ? detailPreset : null, repairContext: repairContext?.binding === state.workspaceBinding ? repairContext : null, setFormDirty: value => { formDirty.current = value; }, openRobot: chatWithRobot };
+          const helpers = { state, extra, workspace, config, tz, offline: !!connError,
+            openApps: app => openCard('applications', null, { app: typeof app === 'string' ? app : 'feishu' }),
+            openFeishuPlugin: pluginNavigation()?.openBundle ? () => pluginNavigation().openBundle('@deepseek-ai/dsh-feishu') : undefined,
+            planStates: planStates.current, busy, button, run, runFullCheck, refresh, refreshing, openCard, openRuns, openPlan, openTodos, openCalendar, openRepair, detailPreset: detailPreset?.binding === state.workspaceBinding ? detailPreset : null, repairContext: repairContext?.binding === state.workspaceBinding ? repairContext : null, setFormDirty: value => { formDirty.current = value; }, openRobot: chatWithRobot };
           // F26: tab 角标＝分类内「需注意/需处理」卡片数；出现 error 时角标转红，
           // 仅 warn 时保持琥珀（口径为实施默认，后续可裁决调整）。
           const chipOf = cat => {
@@ -4282,7 +4449,7 @@ window.__ModuleLoader__.load({
             const warns = tiers.filter(x => x === 'warn').length;
             return errors + warns > 0 ? { n: errors + warns, tone: errors > 0 ? 'error' : 'warn' } : null;
           };
-          const entry = detail ? CARDS.find(c => c.id === detail) : null;
+          const entry = detail ? navigationEntry(detail) : null;
           let content;
           if (entry) {
             content = h('div', null,

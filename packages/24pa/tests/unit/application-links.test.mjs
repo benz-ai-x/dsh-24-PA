@@ -1,0 +1,81 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { action } from '../../lib/panel.js';
+import { appEvidence, appTools } from '../../lib/application-links.js';
+import { WecomCliError, wecomTodoListArgs } from '../../lib/wecom.js';
+import { fixture } from '../helpers/runtime.mjs';
+
+let f, request, run, read;
+beforeEach(async () => {
+  f = await fixture({ wecomCliBin: process.execPath });
+  await f.rt.start();
+  const { workspaceBinding, workspace } = await action(f.rt, { type: 'workspace.start', setupToken: f.rt.snapshot().setupToken });
+  read = () => f.rt.applicationLinks(workspaceBinding);
+  request = (scope, extra) => action(f.rt, { type: 'application.check', scope, workspaceBinding, configVersion: workspace.configVersion, ...extra });
+  run = vi.spyOn(f.rt.wecomChannels, 'wecomRun').mockResolvedValue({
+    raw: { extra_identity_context: '授权真人用户身份： 名字：本人 ID：current-user 机器人身份： 名字：私助 ID：bot-a' }, data: {},
+  });
+});
+afterEach(async () => { await f.cleanup(); });
+
+it('只读汇总与本工作区绑定，失效配置、未启用来源和推送不执行检查', async () => {
+  expect((await read()).proofs['wecom.calendar'].state).toBe('unchecked');
+  await expect(f.rt.applicationLinks('old')).rejects.toThrow();
+  await expect(request('wecom.todo', { configVersion: 'old' })).rejects.toThrow(/配置/);
+  await expect(request('wecom.todo', { workspaceBinding: 'old' })).rejects.toThrow();
+  await expect(request('wecom.push')).rejects.toThrow(/未知/);
+  await expect(request('source:absent')).rejects.toThrow(/未启用/);
+  expect(run).not.toHaveBeenCalled();
+});
+
+it('按项核验，已过期的待办不会拖累日程，恢复仅回读这一项，续期链接不进历史', async () => {
+  const url = 'https://work.weixin.qq.com/auth?service=tasks';
+  run.mockResolvedValueOnce(await run.getMockImplementation()()).mockRejectedValueOnce(new WecomCliError('raw-private', 'failed', 850003, url));
+  expect(await request('wecom.todo')).toMatchObject({ state: 'expired', renewal: url });
+  expect(await request('wecom.calendar')).toMatchObject({ state: 'verified' });
+  const first = await read();
+  expect(first.proofs['wecom.calendar'].state).toBe('verified');
+  expect(first.proofs['wecom.todo'].state).toBe('fault');
+  expect(JSON.stringify(await f.rt.repos.health.latest())).not.toMatch(/raw-private|work.weixin/);
+  expect(await request('wecom.todo')).toMatchObject({ state: 'verified' });
+  expect((await read()).proofs['wecom.todo'].state).toBe('verified');
+  const who = ['identity', 'whoami'];
+  expect(run.mock.calls.map(([argv]) => argv)).toEqual([who, wecomTodoListArgs(1), who, ['calendar', 'schedules', 'list'], who, wecomTodoListArgs(1)]);
+});
+
+it.each([[850002, 'unauthorized'], [853006, 'unavailable'], [undefined, 'timeout']])('授权拒绝、未开放和超时均不泄露原始输出 %s', async (code, state) => {
+  for (const url of ['https://work.weixin.qq.com.example.org/auth', 'https://work.weixin.qq.com/auth?code=PRIVATE']) {
+    run.mockResolvedValueOnce(await run.getMockImplementation()()).mockRejectedValueOnce(new WecomCliError('PRIVATE', code ? 'failed' : 'unknown', code, url));
+    const result = await request('wecom.calendar');
+    expect(result.state).toBe(state);
+    expect(result).not.toHaveProperty('renewal');
+    expect(JSON.stringify(await read())).not.toContain('PRIVATE');
+  }
+});
+
+it('机器人更换立即停止，不调用业务接口，不改原身份', async () => {
+  expect((await request('wecom.calendar')).state).toBe('verified');
+  run.mockResolvedValueOnce({ raw: { extra_identity_context: '授权真人用户身份： 名字：本人 ID：current-user 机器人身份： 名字：新 ID：bot-b' } });
+  expect((await request('wecom.todo')).state).toBe('changed');
+  const links = await read();
+  expect(links.changed).toBe(true);
+  expect(links.proofs['wecom.calendar'].state).toBe('stale');
+  expect((await f.rt.repos.health.identity('wecom')).accepted.authority).toBe('bot:bot-a');
+  expect(run).toHaveBeenCalledTimes(3);
+});
+
+it('旧证据、错误身份及未挂载工具均不提供可用结论', () => {
+  const checkedAt = new Date().toISOString();
+  const source = { id: 'a', platform: 'feishu', domain: 'calendar', enabled: true, evidence: { state: 'verified', capabilities: { read: 'allowed' }, checkedAt } };
+  const snapshot = { configVersion: 'new', evidence: [
+    { scope: 'feishu.identity', state: 'fault', checkedAt, configVersion: 'new' },
+    { scope: 'feishu.resource:folder', state: 'verified', checkedAt, configVersion: 'new' },
+    { scope: 'wecom.calendar', state: 'verified', checkedAt, configVersion: 'old' },
+    { scope: 'wecom.todo', state: 'verified', checkedAt: '2020-01-01', configVersion: 'new' },
+  ] };
+  const links = appEvidence(snapshot, { config: { defaults: {} }, entries: [source] });
+  expect(links.sources[0].state).toBe('stale');
+  for (const name of ['wecom.calendar', 'wecom.todo', 'feishu.resource:folder']) expect(links.proofs[name].state).toBe('stale');
+  const config = { extraLocalTools: ['mcp__qwennote__*'] };
+  expect(appTools(f.ctx, config, [], null).minutes).toMatchObject({ configured: true, mounted: 0, state: 'unchecked' });
+  expect(appTools(f.ctx, config, ['mcp__qwennote__read'], null).minutes.mounted).toBe(1);
+});

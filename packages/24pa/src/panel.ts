@@ -22,6 +22,7 @@ export const PANEL_RPC = {
   endpoints: {
     snapshot: 'snapshot',
     home: 'home',
+    applications: 'applications',
     action: 'action',
     memory: 'memory',
     memoryHistory: 'memory.history',
@@ -75,6 +76,7 @@ export const PANEL_RPC = {
     workspaceSecretUpdate: 'workspace.secret-update',
     connectionCheck: 'connection.check',
     connectionWecomCheck: 'connection.wecom-check',
+    applicationCheck: 'application.check',
     healthCheck: 'health.check',
     healthTest: 'health.test',
     healthTestCleanup: 'health.test.cleanup',
@@ -132,6 +134,7 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
           if (endpoint === E.snapshot && runtime.closed) return respond({ ok: true, value: { ...runtime.snapshot(), work: [], outbox: [], configMeta: { fields: CONFIG_FIELDS } } });
           return await runtime.inspectWorkspace(async () => {
             if (endpoint === E.weixin) return respond({ ok: true, value: await runtime.weixinDesktop(payload) });
+            if (endpoint === E.applications) return respond({ ok: true, value: await runtime.applicationLinks(payload.workspaceBinding) });
             if (endpoint === E.healthSnapshot) return respond({ ok: true, value: await runtime.healthSnapshot(payload.workspaceBinding) });
             if (endpoint === E.healthTestPreview) return respond({ ok: true, value: await runtime.connectionTest(payload, 'preview') });
             if (endpoint === E.configEvidence) return respond({ ok: true, value: await runtime.configurationEvidence(payload.workspaceBinding) });
@@ -246,6 +249,7 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   [PANEL_RPC.actions.ontologyRead]: (runtime, payload) => runtime.ontologyDesktop(payload),
   [PANEL_RPC.actions.ontologyCatalog]: (runtime, payload) => runtime.ontologyDesktop(payload),
   [PANEL_RPC.actions.materialChange]: (runtime, payload) => runtime.changeMaterial(payload),
+  [PANEL_RPC.actions.applicationCheck]: (runtime, payload) => runtime.checkAppAccess(payload),
   [PANEL_RPC.actions.healthCheck]: (runtime, payload) => runtime.checkHealth(payload),
   [PANEL_RPC.actions.healthTest]: (runtime, payload) => runtime.connectionTest(payload, 'execute'),
   [PANEL_RPC.actions.healthTestCleanup]: (runtime, payload) => runtime.connectionTest(payload, 'cleanup'),

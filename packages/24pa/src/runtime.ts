@@ -73,6 +73,7 @@ import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js
 import { captureBusinessReads, IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
 import { template, ConfigError, validateConfig, QWENNOTE_TOOL_PREFIX, QWENNOTE_TOOL_WILDCARD, VOLC_TTS_VOICES, noteParentToken, type PaConfig } from './config.js';
+import { appEvidence, appTools, checkWecomService } from './application-links.js';
 import { qwennoteChannelState } from './local-tool-access.js';
 import { DEFAULT_LARK_PROFILE, runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
@@ -5787,6 +5788,44 @@ export class PaRuntime {
     await this.repos.health.save({ scope, state: 'verified', configVersion: this.connectionVersion(), checkedAt: nowIso(),
       coverage: '当前生效配置的一次实际平台事件；完整历史计数另列', message, impact: '只证明这次事件覆盖的链路，不证明所有能力。',
       nextSteps: [], detail }).catch(error => console.warn(`[pa24] 接入证据未保存：${(error as Error).message}`));
+  }
+
+  applicationLinks(binding: unknown) {
+    return this.executions.run(async () => {
+      this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
+      const config = this.config!;
+      const health = await this.connectionHealth.snapshot();
+      const catalog = await this.sourceRegistry.list();
+      const lastRead = await this.repos!.notes.latestReadEvidence(this.minutesConfiguration());
+      const supply = (id: VendorCli) => {
+        const item = this.findCli(id);
+        return item instanceof CliUnavailableError ? 'missing' : item.source;
+      };
+      return { workspaceBinding: this.workspaceBinding, configVersion: health.configVersion, readAt: health.readAt,
+        connectors: { feishu: supply('lark'), wecom: supply('wecom') },
+        ...appEvidence(health, catalog), ...appTools(this.ctx, config, this.extraToolResolution?.active, lastRead) };
+    });
+  }
+
+  checkAppAccess(input: Record<string, unknown>) {
+    return this.executions.run(() => this.gate('health-check', async () => {
+      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
+      const version = this.connectionVersion();
+      if (input.configVersion !== version) throw new Error('配置已变更，请刷新后重新检查。');
+      const scope = String(input.scope ?? '');
+      if (scope.startsWith('source:')) {
+        const id = scope.slice(7);
+        if (this.config?.mode !== 'feishu' || !effectiveSources(this.config).entries.some(row => row.enabled && row.id === id)) {
+          throw new Error('来源未启用，请先检查配置。');
+        }
+        const evidence = await this.sourceRegistry.check(id);
+        return { workspaceBinding: this.workspaceBinding, configVersion: version, scope, checkedAt: evidence.checkedAt,
+          state: evidence.state === 'verified' && evidence.capabilities.read === 'allowed' ? 'verified' : 'fault' };
+      }
+      const result = await checkWecomService(scope, this.wecomChannels, this.repos!.health, version);
+      this.accessAccountChanged();
+      return { ...result, workspaceBinding: this.workspaceBinding };
+    }));
   }
 
   async healthSnapshot(binding?: unknown): Promise<unknown> {
