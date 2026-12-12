@@ -1,10 +1,12 @@
 import { Temporal } from '@js-temporal/polyfill';
+import type { WorkerActionHandler } from './roles.js';
+import { todoObservation, todoReadbackIssue } from './source-todo-version.js';
 import type { TodoProof } from './source-write-proof.js';
 import type { PaConfig } from './config.js';
 import { effectiveSources, selectSource, sourceScopeFingerprint, SourcePreparationError } from './source-config.js';
 import { sourceIdentityKey, type SourceRegistry, type SourceTarget } from './source-registry.js';
 import type { SourceTodo } from './source-todo.js';
-import type { SourceTodoReader, TodoPerson } from './source-todo-reader.js';
+import { activeTodoPerson, type SourceTodoReader, type TodoPerson } from './source-todo-reader.js';
 import type { Repos, WorkItemRow, ActionOperationRow } from './repo.js';
 import { sourceObjectId, type ObservedSourceItem } from './repo/source-projection.js';
 import { ExternalOperations, isCandidateOperation } from './external-operations.js';
@@ -14,6 +16,7 @@ import { wecomWallTime } from './wecom.js';
 import { taskFingerprint } from './task-lifecycle.js';
 
 export type TodoMutation = 'create' | 'update' | 'complete' | 'cancel' | 'assign';
+type WriteGuard = Parameters<WorkerActionHandler>[3];
 interface TodoWritesDeps {
   config(): PaConfig;
   registry: SourceRegistry;
@@ -87,10 +90,43 @@ export class SourceTodoWrites {
     }
   }
 
-  async write(item: WorkItemRow, kind: TodoMutation, args: Record<string, unknown>): Promise<unknown> {
+  /** Only server-bound arguments can enter the single-action path. The public
+   * task editor also accepts planning fields and assignments, which a grant to
+   * change the deadline or mark a task complete must never inherit. */
+  private checkGrant(item: WorkItemRow, kind: TodoMutation, args: Record<string, unknown>, guard: NonNullable<WriteGuard>) {
+    const auth = args._authorization as Record<string, unknown> | undefined;
+    const action = `task_${kind}`;
+    const allowed = ['action', 'sourceId', '_authorization', '_sourceTarget',
+      ...(kind === 'create' ? ['summary', 'due'] : ['guid', 'objectId', kind === 'update' ? 'due' : 'effect'])];
+    if (!['create', 'update', 'complete'].includes(kind) || !item.mandate_id || auth?.mandateId !== item.mandate_id
+      || item.mandate_state === 'revoked' || (item.decision_id && auth.decisionId !== item.decision_id)
+      || guard.operationId !== `granted:${item.mandate_id}:${action}` || (args.action !== undefined && args.action !== action)
+      || (args.effect !== undefined && args.effect !== 'whole' && args.effect !== 'self')
+      || Object.keys(args).some(key => !allowed.includes(key))
+      || Object.keys(auth).some(key => !['mandateId', 'decisionId', 'ownerInput', 'basis'].includes(key))) {
+      throw new Error('待办动作、操作号或参数超出本次交办授权。');
+    }
+    const target = args._sourceTarget as SourceTarget;
+    if (target?.domain !== 'todo' || target.sourceId !== args.sourceId || target.platform !== target.identity?.platform
+      || sourceIdentityKey(target.identity) !== target.identityKey) throw new Error('缺少获准的待办来源与原账号。');
+    if (kind === 'create') {
+      if (guard.expectedVersion || guard.previousOperationId) throw new Error('待办创建不能覆盖原对象。');
+    } else if (!guard.expectedVersion || typeof args.guid !== 'string' || !args.guid.trim()
+      || sourceObjectId(target, args.guid) !== args.objectId || (kind === 'update' && args.due === undefined)) {
+      throw new Error('原待办标识、版本或本次变更内容未核实。');
+    }
+  }
+
+  async write(item: WorkItemRow, kind: TodoMutation, args: Record<string, unknown>, context?: WriteGuard): Promise<unknown> {
+    const guard = context?.operationId ? context : undefined;
+    if (!guard && String(args._operationId ?? '').startsWith('granted:')) throw new Error('缺少本次待办操作的交办授权。');
+    if (guard) {
+      this.checkGrant(item, kind, args, guard);
+      args = structuredClone(args);
+    }
     const request = Object.fromEntries(fields.filter(key => args[key] !== undefined).map(key => [key, args[key]]));
     const requestHash = hash(JSON.stringify(canonical(request)));
-    const override = args._operationId ? String(args._operationId) : null;
+    const override = guard?.operationId ?? (args._operationId ? String(args._operationId) : null);
     let id = override ?? `source-todo:${kind}:${item.id}:${requestHash}`;
     return this.deps.gate(`source-todo-intent:${override ?? item.id}`, async () => {
       let previous = await this.deps.repos().operations.get(id);
@@ -101,17 +137,33 @@ export class SourceTodoWrites {
       }
       if (previous && (previous.params.sourceContract !== 1 || !previous.params.sourceTarget || previous.params.kind !== kind)) throw unknown('原待办操作使用不同恢复契约，不能按当前默认重建。');
       if (previous) this.validateRecovery(previous, args);
-      if (previous && previous.params.requestHash !== requestHash && !this.sameIntent(args, previous.params)) throw unknown('原待办操作参数或授权已变化，请沿原对象明确修改，不能覆盖原创建。');
+      if (previous && (guard || previous.params.versionCheck)) {
+        const p = previous.params;
+        // Binding the same approved source again can refresh its check time.
+        const pinned = { ...request, _sourceTarget: { ...(request._sourceTarget as SourceTarget), checkedAt: p.sourceTarget.checkedAt } };
+        if (!guard || !p.versionCheck || previous.work_item_id !== item.id
+          || p.versionCheck.expected !== (guard.expectedVersion ?? null)
+          || (p.previousOperationId ?? null) !== (guard.previousOperationId ?? null)
+          || !isDeepStrictEqual(p.request._sourceTarget, p.sourceTarget)
+          || !isDeepStrictEqual(p.values, this.values(kind, args, p.sourceTarget, p.timeZone))
+          || p.projectId != null || (kind === 'complete' && p.effect !== (args.effect ?? (p.channel === 'wecom' ? 'self' : 'whole')))
+          || p.requestHash !== hash(JSON.stringify(canonical(pinned))) || p.requestHash !== hash(JSON.stringify(canonical(p.request)))
+          || (kind !== 'create' && (p.guid !== args.guid || p.before?.nativeId !== p.guid
+            || todoObservation(p.sourceTarget, p.before).version !== guard.expectedVersion))) {
+          throw unknown('原待办操作与本次交办、授权、对象版本或请求不符，请核对原回执。');
+        }
+      } else if (previous && previous.params.requestHash !== requestHash && !this.sameIntent(args, previous.params)) throw unknown('原待办操作参数或授权已变化，请沿原对象明确修改，不能覆盖原创建。');
       let params: Record<string, any>;
       if (previous) params = previous.params;
       else {
-        try { params = await this.prepare(kind, args); }
+        try { params = await this.prepare(kind, args, guard); }
         catch (error) { throw new SourcePreparationError(error); }
-        params = { ...params, sourceContract: 1, requestHash, request, ...(args._authorization as Record<string, unknown> ?? {}) };
+        params = { ...params, sourceContract: 1, requestHash, request, ...(args._authorization as Record<string, unknown> ?? {}),
+          ...(guard ? { versionCheck: { expected: guard.expectedVersion ?? null }, previousOperationId: guard.previousOperationId ?? null } : {}) };
       }
       const target = params.sourceTarget as SourceTarget;
       return this.deps.gate(`source-todo-object:${JSON.stringify([target.platform, target.identityKey, params.guid ?? target.resource.id])}`,
-        () => this.writeFrozen(item, kind, id, params, previous));
+        () => this.writeFrozen(item, kind, id, params, previous, guard));
     });
   }
 
@@ -187,15 +239,18 @@ export class SourceTodoWrites {
     return result;
   }
 
-  private async prepare(kind: TodoMutation, args: Record<string, unknown>): Promise<Record<string, any>> {
-    const resolved = kind === 'create' ? null : await this.deps.todos.resolve(args._sourceTarget ? { ...args, sourceId: (args._sourceTarget as SourceTarget).sourceId } : args);
+  private async prepare(kind: TodoMutation, args: Record<string, unknown>, guard?: WriteGuard): Promise<Record<string, any>> {
+    // A quoted native GUID may also be an unrelated legacy local task ID.
+    // Never run an already bound reference through that alias lookup.
+    const resolved = guard ? { target: args._sourceTarget as SourceTarget, guid: args.guid as string | undefined }
+      : kind === 'create' ? null : await this.deps.todos.resolve(args._sourceTarget ? { ...args, sourceId: (args._sourceTarget as SourceTarget).sourceId } : args);
     const target = resolved?.target ?? await this.target(args);
-    if (args._sourceTarget) {
+    if (!guard && args._sourceTarget) {
       const frozen = await this.target(args, kind === 'create' ? 'create' : 'read');
       if (target.identityKey !== frozen.identityKey || target.resource.id !== frozen.resource.id || target.registrationRevision !== frozen.registrationRevision || target.scopeHash !== frozen.scopeHash) throw new Error('原待办与获准固定来源不符。');
     }
-    const source = effectiveSources(this.deps.config()).entries.find(row => row.id === target.sourceId)!;
-    if (source.access !== 'readwrite') throw new Error('原来源仅登记为读取，不能变更待办。');
+    const source = effectiveSources(this.deps.config()).entries.find(row => row.id === target.sourceId);
+    if (!source?.enabled || source.access !== 'readwrite') throw new Error('原来源仅登记为读取，不能变更待办。');
     const timeZone = this.deps.config().timeZone;
     const values = this.values(kind, args, target, timeZone);
     if (kind === 'update' && !Object.keys(values).length) throw new Error('请明确要修改的内容、截止时间或投入计划。');
@@ -234,22 +289,61 @@ export class SourceTodoWrites {
     if (target.platform === 'wecom' && kind === 'update' && params.values.due && !params.values.due.dueAt && !params.values.due.dueDate) throw new Error('当前企微修改契约未提供可靠清空截止的字段；请在原平台清空，不以重建代替。');
   }
 
-  private async writeFrozen(item: WorkItemRow, kind: TodoMutation, id: string, params: Record<string, any>, previous: ActionOperationRow | null): Promise<unknown> {
+  private async verifyGrantSource(target: SourceTarget, kind: TodoMutation) {
+    const proof = await this.deps.registry.verify(target, kind === 'create' ? 'create' : 'read', true);
+    const stored = await this.deps.repos().sources.evidence(target.sourceId);
+    if (stored?.connection_hash !== target.connectionHash || proof.capabilities.read !== 'allowed'
+      || (kind !== 'create' && ['denied', 'adapter_unavailable'].includes(proof.capabilities.update))
+      || (target.resource.kind === 'tasklist' && proof.capabilities.create !== 'allowed' && proof.capabilities.update !== 'allowed')) {
+      throw new Error('原账号连接或待办来源写权限已变化，请重新核验。');
+    }
+  }
+
+  private verifyChange(target: SourceTarget, params: Record<string, any>, current: ObservedSourceItem) {
+    const observation = todoObservation(target, current);
+    if (observation.version !== params.versionCheck.expected || observation.objectId !== params.request.objectId
+      || !current.active || observation.status !== 'open') throw new Error('原待办版本已变化或已结束，请重新查询后明确操作。');
+    const people = observation.assignees;
+    if (!people.length || !current.roles.values.some(role => role === 'responsible' || role === 'creator')) {
+      throw new Error('无法核实负责人或本人变更权限，请先核对原待办。');
+    }
+    if (params.kind === 'complete') {
+      if (people.length > 1 && !params.effect) throw new Error('该待办有多个负责人，请明确完成本人份额还是整项待办。');
+      if (target.platform === 'wecom' && params.effect !== 'whole' && observation.ownerStatus !== 'accept') {
+        throw new Error('本人份额已完成或参与状态不明，请先核对原待办。');
+      }
+    } else if (params.due.dueAt === observation.dueAt && params.due.dueDate === observation.dueDate
+      && params.due.dueHasTime === observation.dueHasTime) throw new Error('原待办截止已符合要求，无需重复修改。');
+  }
+
+  private async writeFrozen(item: WorkItemRow, kind: TodoMutation, id: string, params: Record<string, any>,
+    previous: ActionOperationRow | null, guard?: WriteGuard): Promise<unknown> {
+    await guard?.check();
     const target = params.sourceTarget as SourceTarget;
     const action = `${target.platform === 'feishu' ? 'task' : 'wecom_todo'}.${kind === 'cancel' ? 'delete' : target.platform === 'wecom' && kind === 'complete' ? 'finish' : kind}`;
     if (previous && previous.action !== action) throw unknown('原待办操作渠道或动作与冻结目标不符。');
     const acknowledged = previous?.receipt && (previous.status === 'succeeded' || Object.hasOwn(previous.receipt, '_externalResult'));
+    if (guard && acknowledged) {
+      await this.verifyGrantSource(target, kind);
+      if (previous?.status === 'succeeded') {
+        const receipt = previous.receipt;
+        if (receipt?.objectId !== sourceObjectId(target, receipt?.guid) || !isDeepStrictEqual(receipt.sourceTarget, target)
+          || (kind !== 'create' && receipt.guid !== params.guid)) throw unknown('原待办操作与回执对象不符。');
+      }
+    }
     if (!acknowledged) {
       if (previous && ['running', 'unknown'].includes(previous.status)) throw unknown('原待办操作结果未知，请先核对原对象；不会重复写入。');
       try {
-        await this.deps.registry.verify(target, kind === 'create' ? 'create' : 'read');
+        if (guard) await this.verifyGrantSource(target, kind);
+        else await this.deps.registry.verify(target, kind === 'create' ? 'create' : 'read');
         const source = effectiveSources(this.deps.config()).entries.find(row => row.id === target.sourceId);
         if (!source || source.access !== 'readwrite' || sourceScopeFingerprint(source) !== target.scopeHash) throw new Error('原待办来源已变更或不可写。');
         if (kind !== 'create') {
           const current = await this.deps.reader.object(target, params.guid);
           // begin() never replaces an existing operation's evidence. Retrying
           // against a changed object could attribute an intervening edit to us.
-          if (previous && (params.before?.active !== current.active || !isDeepStrictEqual(params.before?.body, JSON.parse(JSON.stringify(current.body))))) {
+          if (guard) this.verifyChange(target, params, current);
+          else if (previous && (params.before?.active !== current.active || !isDeepStrictEqual(params.before?.body, JSON.parse(JSON.stringify(current.body))))) {
             throw new Error('待办状态已变化，请核对最新内容后再发起新的操作。');
           }
           // Use the same locked snapshot for the ledger, effect checks and
@@ -263,15 +357,26 @@ export class SourceTodoWrites {
       }
     }
     const staged = await this.deps.external.stageWithId(id, item, action, params);
+    if (guard && (staged.row.work_item_id !== item.id || staged.row.params.requestHash !== params.requestHash
+      || !isDeepStrictEqual(staged.row.params.versionCheck, params.versionCheck))) throw unknown('原待办操作已由其他请求登记，请核对原回执。');
     let receipt: Record<string, any>;
     try {
       if (!staged.created) receipt = staged.row.receipt!;
       else {
-        const response = await this.deps.external.perform(id, () => this.invoke(id, kind, target, params));
+        const response = await this.deps.external.perform(id, async () => {
+          if (guard) try {
+            await this.verifyGrantSource(target, kind);
+            await guard.check();
+          } catch (error) {
+            throw Object.assign(error instanceof Error ? error : new Error(String(error)), { outcome: 'failed' });
+          }
+          return this.invoke(id, kind, target, params);
+        });
         receipt = await this.accept(kind, id, params, response);
       }
     } catch (error) { await this.deps.external.fail(id, error); throw error; }
-    return this.reported(staged.row, receipt, !!previous);
+    await guard?.check();
+    return this.reported(staged.row, receipt, guard ? !staged.created : !!previous);
   }
 
   /** Complete only the original operation. No path from a check reaches invoke(), even after an interrupted repair. */
@@ -281,6 +386,15 @@ export class SourceTodoWrites {
       const current = await this.deps.repos().operations.get(id);
       if (current?.status === 'succeeded') return;
       if (!current || current.attempt !== row.attempt || current.status !== row.status) throw new Error('原操作已经改变，请重新核对。');
+      if (params.versionCheck && proof.by === 'found') {
+        // A matching deadline alone cannot attribute an unrelated edit to this grant.
+        const found = await this.readOriginal(target, proof.guid, true);
+        todoObservation(target, found);
+        if (params.kind !== 'create' && (params.guid !== proof.guid
+          || todoObservation(target, params.before).version !== params.versionCheck.expected)) throw new Error('待办操作前版本无法核实。');
+        const differences = this.readbackDifferences(params, found);
+        if (differences.length) throw new Error(differences.join('；'));
+      }
       const response = current.receipt?._externalResult ?? { guid: proof.guid, raw: { task: { url: proof.url } } };
       const receipt = await this.accept(params.kind, id, params, response, proof);
       await this.reported(current, receipt, true, 'recheck');
@@ -311,6 +425,30 @@ export class SourceTodoWrites {
     return receipt;
   }
 
+  private readbackDifferences(params: Record<string, any>, observed: ObservedSourceItem) {
+    const kind = params.kind;
+    const differences: string[] = [];
+    if (params.summary !== undefined && params.summary !== observed.body.summary) differences.push('标题与请求不符');
+    if (params.description !== undefined && params.description !== observed.body.description) differences.push('描述与请求不符');
+    if (params.due && JSON.stringify(canonical(params.due)) !== JSON.stringify(canonical({ dueAt: observed.body.dueAt, dueDate: observed.body.dueDate, dueHasTime: observed.body.dueHasTime }))) differences.push('截止时间或精度与请求不符');
+    if (params.assigneeIds?.some((expected: string) => !(observed.body.assignees as TodoPerson[] ?? []).some(person => person.id === expected && activeTodoPerson(person)))) differences.push('请求的负责人未在原对象中落实，请沿该对象补齐分派');
+    if (kind === 'complete' && (params.effect === 'whole' ? observed.body.status !== 'completed' : !['finished', 'completed'].includes(String(observed.body.ownerStatus)))) differences.push('所选完成范围尚未在原平台读回确认');
+    if (kind === 'cancel' && (params.effect === 'whole' ? observed.body.status !== 'canceled' : observed.body.ownerStatus !== 'removed')) differences.push('删除或退出影响尚未在原平台读回确认');
+    if (params.versionCheck) {
+      const issue = todoReadbackIssue(params.sourceTarget, params, observed);
+      if (issue) differences.push(issue);
+    }
+    return differences;
+  }
+
+  private async readOriginal(target: SourceTarget, guid: string, checkConnection: boolean) {
+    await this.deps.registry.verify(target, 'read');
+    if (checkConnection && (await this.deps.repos().sources.evidence(target.sourceId))?.connection_hash !== target.connectionHash) {
+      throw new Error('原待办连接已变化，请核对原回执。');
+    }
+    return this.deps.reader.object(target, guid);
+  }
+
   private async reported(row: ActionOperationRow, receipt: Record<string, any>, previous: boolean, mode: 'write' | 'recheck' = 'write'): Promise<unknown> {
     const { id, params } = row, kind = params.kind as TodoMutation, target = params.sourceTarget as SourceTarget;
     let verification: Record<string, unknown>, actual: Record<string, unknown> = {};
@@ -323,18 +461,24 @@ export class SourceTodoWrites {
         await this.deps.repos().tasks.save({ ...local, status: 'canceled', last_synced_at: new Date() });
       }
     } else try {
-      await this.deps.registry.verify(target, 'read');
-      const observed = await this.deps.reader.object(target, receipt.guid);
-      await this.deps.repos().sourceProjection.observe(target, { query, items: [observed], observedAt: new Date(), state: 'partial', reason: '仅核验本次待办变更，完整来源范围待查询' });
-      await this.mirror(row.work_item_id, id, target, observed, params, mode);
+      const observed = await this.readOriginal(target, receipt.guid, !!params.versionCheck);
+      const observedAt = new Date();
+      await this.deps.repos().sourceProjection.observe(target, { query, items: [observed], observedAt, state: 'partial', reason: '仅核验本次待办变更，完整来源范围待查询' });
       actual = observed.body;
-      const differences: string[] = [];
-      if (params.summary !== undefined && params.summary !== observed.body.summary) differences.push('标题与请求不符');
-      if (params.description !== undefined && params.description !== observed.body.description) differences.push('描述与请求不符');
-      if (params.due && JSON.stringify(canonical(params.due)) !== JSON.stringify(canonical({ dueAt: observed.body.dueAt, dueDate: observed.body.dueDate, dueHasTime: observed.body.dueHasTime }))) differences.push('截止时间或精度与请求不符');
-      if (params.assigneeIds?.some((expected: string) => !(observed.body.assignees as TodoPerson[] ?? []).some(person => person.id === expected && !['removed', 'reject', 'notshow'].includes(person.state ?? '')))) differences.push('请求的负责人未在原对象中落实，请沿该对象补齐分派');
-      if (kind === 'complete' && (params.effect === 'whole' ? observed.body.status !== 'completed' : !['finished', 'completed'].includes(String(observed.body.ownerStatus)))) differences.push('所选完成范围尚未在原平台读回确认');
-      if (kind === 'cancel' && (params.effect === 'whole' ? observed.body.status !== 'canceled' : observed.body.ownerStatus !== 'removed')) differences.push('删除或退出影响尚未在原平台读回确认');
+      const differences = this.readbackDifferences(params, observed);
+      if (params.versionCheck) {
+        const observation = todoObservation(target, observed, observedAt);
+        if (receipt.todoReadback) {
+          if (receipt.todoReadback.version !== observation.version) differences.push('原待办与首次核验版本不一致');
+        } else if (previous && mode === 'write') {
+          differences.push('原回执缺少首次核验，不能以本次读回替代');
+        } else if (!differences.length) {
+          const saved = await this.deps.repos().operations.recordObservation(id, receipt, observation, 'todoReadback');
+          if (!saved) throw new Error('待办核验依据未能保存。');
+          receipt = saved.receipt;
+        }
+      }
+      await this.mirror(row.work_item_id, id, target, observed, params, mode);
       verification = { state: differences.length ? 'mismatch' : 'verified', differences, message: differences.length ? differences.join('；') : '已读回原待办并核验负责人、截止和业务状态' };
     } catch (error) { verification = { state: 'pending', message: `平台已接收，原对象核验尚未完成：${(error as Error).message}` }; }
     const platform = target.platform === 'feishu' ? '飞书' : '企微';
@@ -367,6 +511,8 @@ export class SourceTodoWrites {
       }
       const { data } = await this.deps.lark(args);
       const guid = kind === 'create' ? data?.task?.guid : params.guid;
+      if (params.versionCheck && (data?.success === false || data?.task?.guid !== guid
+        || (kind === 'create' && data?.task?.client_token && data.task.client_token !== hash(id)))) throw unknown('飞书回执与本次待办操作不符。');
       if (typeof guid !== 'string' || !guid) throw unknown('飞书回执缺少真实待办 GUID。');
       return { guid, raw: data };
     }

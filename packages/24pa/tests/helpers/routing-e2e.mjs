@@ -1,6 +1,6 @@
 // The real host as the phase's acceptance file needs it: one boot of the pinned host on a fresh SQLite
-// workspace in Feishu mode, with a scripted model, the fake transport and the stub lark-cli. Only the model and
-// the Feishu platform are controlled. Shared by the e2e files of the phase, so that a later ticket makes the
+// workspace in Feishu mode, with a scripted model, the fake transport and stub CLIs. Only the model and
+// the platforms are controlled. Shared by the e2e files of the phase, so that a later ticket makes the
 // same samples the acceptance file does.
 import { chmod, mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -48,11 +48,16 @@ export function routingBoot(cleanup) {
     const root = await mkdtemp(join(tmpdir(), 'pa24-routing-')); cleanup.push(() => rm(root, { recursive: true, force: true }));
     const workspace = join(root, 'workspace'), scriptPath = join(root, 'script.json'), bin = join(root, 'bin'), larkState = join(root, 'lark.json');
     await mkdir(workspace); await mkdir(bin);
-    // The Feishu CLI as a stand-in, so the connection check passes; the channel itself is the fake transport.
+    // Only install the WeCom stand-in for workspaces with registered WeCom sources.
+    const wecomState = config.sources?.entries?.some(source => source.platform === 'wecom') ? join(root, 'wecom.json') : null;
+    if (wecomState) await writeFile(wecomState, '{}');
     await writeFile(larkState, JSON.stringify({ ownerOpenId: 'ou_test_owner' }));
     await writeFile(`${larkState}.events.jsonl`, events.map(row => JSON.stringify(row) + '\n').join(''));
-    await writeFile(join(bin, 'lark-cli'), `#!/bin/sh\nexec "${process.execPath}" "${resolve('tests/helpers/stub-lark-cli.mjs')}" "$@"\n`);
-    await chmod(join(bin, 'lark-cli'), 0o755);
+    for (const name of wecomState ? ['lark', 'wecom'] : ['lark']) {
+      const file = join(bin, name + '-cli');
+      await writeFile(file, `#!/bin/sh\nexec "${process.execPath}" "${resolve('tests/helpers/stub-' + name + '-cli.mjs')}" "$@"\n`);
+      await chmod(file, 0o755);
+    }
     await writeFile(join(workspace, 'AGENTS.md'), '# 隔离交办验证\n\n```json\n' + JSON.stringify({
       ...DEFAULT_CONFIG, storage: 'sqlite', mode: 'feishu', ownerOpenId: 'ou_test_owner', folderToken: 'fld_test', tasklistId: 'tl_test', enabledWorkers: ['memo', 'calendar', 'tasks'], ...config,
     }) + '\n```\n');
@@ -61,6 +66,7 @@ export function routingBoot(cleanup) {
     const baseEnv = {
       PA24_WORKSPACE: workspace, PA24_FEISHU_APP_ID: 'cli_test_app', PA24_FEISHU_APP_SECRET: 'test_secret', PA24_TRANSPORT: 'fake',
       DEEPSEEK_BASE_URL: llm.url, DEEPSEEK_API_KEY: 'test-key', PA24_LARK_STUB_STATE: larkState, PATH: `${bin}:${process.env.PATH}`,
+      ...(wecomState ? { PA24_WECOM_STUB_STATE: wecomState } : {}),
       ...(entry ? { PA24_ROUTER_ENTRY: '1' } : {}), ...extraEnv,
     };
     /** The plugin answers for a bound workspace. A host that is starting, or reloading its plugins after a
@@ -129,7 +135,7 @@ export function routingBoot(cleanup) {
      *  before answering; lost — it writes, then ends the way a crashed CLI does. */
     const larkNext = async behaviour => writeFile(larkState, JSON.stringify({ ownerOpenId: 'ou_test_owner', ...behaviour }));
     const releaseLark = () => writeFile(`${larkState}.release`, 'released');
-    return { get host() { return host; }, llm, get ledger() { return sqlite; }, legacyCopy, rows, count, inject, say, larkNext, releaseLark, scriptPath, binding, larkCalls, calendarOf, platformEvents, hostRoot, larkState,
+    return { get host() { return host; }, llm, get ledger() { return sqlite; }, legacyCopy, rows, count, inject, say, larkNext, releaseLark, scriptPath, binding, larkCalls, calendarOf, platformEvents, hostRoot, larkState, wecomState,
       relaunch: async patch => {
         host = await bootHost({ env: { ...baseEnv, ...patch }, root: hostRoot, extraPlugins }); hosts.push(host);
         await ready(host);

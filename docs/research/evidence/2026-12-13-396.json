@@ -1,0 +1,74 @@
+{
+  "dsh": "0.3.0-rc.1 (bb6cdc38)",
+  "storage": "SQLite",
+  "platform": "isolated inbound, model, Feishu and WeCom CLI fixtures",
+  "feishu": {
+    "model": [
+      "deepseek-flash"
+    ],
+    "guid": "native-monthly",
+    "works": [
+      {
+        "work": "pa24-work-tasks-aa99c43a-03ff-4482-8905-bd9abe595758",
+        "decision": "decision-dc955aa3b31e4ff03ac6167f",
+        "mandate": "mandate-223f59c0d1b49fdd1282d31e",
+        "accepted": "fake-24pa-62850ee948cef74fd5bb51898b8e7674c02e2253",
+        "result": "fake-24pa-d0ed450e161b3f66f7112c1cff630589e74046a7"
+      },
+      {
+        "work": "pa24-work-tasks-cd24fd47-6c65-4af1-952e-a4558ce59ba7",
+        "decision": "decision-fda76b3bc1dfd53c14e45a38",
+        "mandate": "mandate-06da45483159504428c34ea2",
+        "accepted": "fake-24pa-fe951a0fe4cf7a02ff4684c03ec068bbf8b0fb3e",
+        "result": "fake-24pa-e9f3096552a788e83d644ee5143d46b257f9375f"
+      },
+      {
+        "work": "pa24-work-tasks-7d36d85a-74d0-4585-a6df-d5c7427f1d34",
+        "decision": "decision-4149743ba41d943e906369d6",
+        "mandate": "mandate-d4f89526f403b1a3c9851938",
+        "accepted": "fake-24pa-a53d1f71d52ce5457a12f118facd042429db6871",
+        "result": "fake-24pa-ea6e9e1e909b98719a24edbe160cb9cb1f1afd08"
+      }
+    ],
+    "changes": [
+      {
+        "operation": "granted:mandate-06da45483159504428c34ea2:task_update",
+        "source": "todo-main",
+        "date": "2026-12-14",
+        "status": "open",
+        "version": "53302e5583a4021f0045d4168480b442f3a94c0d8110436793e48893a9398288"
+      },
+      {
+        "operation": "granted:mandate-d4f89526f403b1a3c9851938:task_complete",
+        "source": "todo-main",
+        "date": "2026-12-14",
+        "status": "completed",
+        "version": "2a05670e53d315dfe8aad559e3d4fb54e91727727e6281c970b6c1e60569be54"
+      }
+    ],
+    "feishuWrites": 2,
+    "wecomWrites": 0
+  },
+  "wecom": {
+    "guid": "native-monthly",
+    "operations": [
+      "granted:mandate-c8807f215e469b735ef3cb73:task_update",
+      "granted:mandate-5dcf83cddc640761f9083209:task_complete"
+    ],
+    "owner": "finished",
+    "overall": "open",
+    "wecomWrites": 2,
+    "feishuWrites": 0
+  },
+  "create": {
+    "work": "pa24-work-tasks-78ee725b-c3a5-4b8b-b7b1-6f4c2663e138",
+    "operation": "granted:mandate-35ebc338ec545a1989f1bafb:task_create",
+    "guid": "tskstub-2",
+    "result": "fake-24pa-80d7bfc41de93c6b62bd9d0d311a2a6db10e80b1"
+  },
+  "recover": {
+    "operation": "granted:mandate-a48f18ade2766069f5db30be:task_create",
+    "guid": "tskstub-3",
+    "settledBy": "found"
+  }
+}

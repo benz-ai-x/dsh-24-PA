@@ -10,9 +10,19 @@ const write = { ...work, requires: '主人原话、唯一获准目标、写入�
   target: '原日历、平台身份和原生日程', handler: 'SourceCalendarWrites.write',
   proof: '操作编号、原生日程 ID、平台接纳和回读差异，投递另查' };
 
+const todoRead = { ...work, role: 'tasks', requires: '登记来源和本次读取授权', target: '可访问的清单或范围',
+  input: '来源、角色及筛选', proof: '原生对象、角色、平台状态、截止时间和读取范围' } as const;
+const todoWrite = { ...write, role: 'tasks', target: '引用的原生待办、清单与账号', handler: 'SourceTodoWrites.write',
+  proof: '原操作号、对象标识、平台接纳与首次回读，平台完成与成果证据分开' } as const;
+
 /** The input is the live work revision, never a bare platform ID. The handler
  * resolves the destination under that work's authority. */
 export const workActions = {
+  task_list: { ...todoRead, handler: 'SourceTodo.query' },
+  task_get: { ...todoRead, input: '待办原生标识与来源', handler: 'SourceTodo.get' },
+  task_create: { ...todoWrite, target: '唯一获准清单或范围', input: '本人明确的内容和可选截止时间' },
+  task_update: { ...todoWrite, input: '原待办与新的截止时间' },
+  task_complete: { ...todoWrite, input: '原待办与本人确认的完成范围' },
   calendar_sources: { ...read, input: '当前交办', requires: '当前工作区登记', handler: 'SourceRegistry.list', proof: '登记状态与历史核验时间' },
   calendar_query: { ...read, handler: 'SourceCalendar.query' },
   calendar_busy: { ...read, handler: 'SourceCalendar.all' },
@@ -27,7 +37,10 @@ const panel = {
   target: '已登记日历', input: '日期或时段、可选来源与筛选', requires: '工作区与主人匹配',
   proof: read.proof, version: '来源登记版本和观测时间',
 } as const;
-export const panelCalendarActions = {
+const todoPanel = { ...panel, target: todoRead.target, input: todoRead.input, proof: todoRead.proof } as const;
+export const panelSourceActions = {
+  todo_history: { ...todoPanel, handler: 'SourceTodo.query(refresh=false)' },
+  todo_verify: { ...todoPanel, handler: 'SourceTodo.query(refresh=true)' },
   calendar_history: { ...panel, handler: 'SourceCalendar.query(refresh=false)' },
   calendar_verify: { ...panel, handler: 'SourceCalendar.query(refresh=true)' },
 } as const;

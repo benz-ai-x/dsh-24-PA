@@ -1,4 +1,4 @@
-import { panelCalendarActions, workActions } from './ontology-business.js';
+import { panelSourceActions, workActions } from './ontology-business.js';
 import type { PaDb } from './db.js';
 import { readLedgerOwner } from './repo/ledger.js';
 import { objectKinds, type ObjectKind, type ObjectRef, type ObjectView } from './ontology-types.js';
@@ -39,7 +39,7 @@ const contracts: Record<ObjectKind, Contract> = {
 };
 
 const actions = {
-  ...workActions, ...panelCalendarActions,
+  ...workActions, ...panelSourceActions,
   confirmPlan: { kind: 'plan', role: 'calendar', input: 'daily_plan_confirm', authorization: '本次交互采用的主人原话',
     requires: '当前建议版本、重点、来源、选中项与取舍', handler: 'WorkPlanning.confirmPlan', proof: '采纳修订和选中项' },
   executeCandidate: { kind: 'candidateAction', role: 'local-panel', input: 'requestId, authorization',
@@ -91,7 +91,7 @@ export async function readObject(workspaceId: string, input: unknown, resolve: (
 
 // Only trusted adapters supply the role and the bound business handler. A reference, a quoted
 // instruction, or a role provided by an API caller cannot select a more privileged handler.
-type ActionScope = { workspaceId: string; role: 'calendar' | 'local-panel';
+type ActionScope = { workspaceId: string; role: 'calendar' | 'tasks' | 'local-panel';
   check?: () => Promise<void>;
   run: (ref: ObjectRef, params: Record<string, unknown>) => Promise<unknown> };
 
@@ -99,7 +99,7 @@ export async function actOnObject(scope: ActionScope, action: unknown, input: un
   if (typeof action !== 'string' || !Object.hasOwn(actions, action) || !fields(params)) throw new Error('未知动作或参数不完整。');
   const rule = actions[action as keyof typeof actions], ref = objectRef(scope.workspaceId, input);
   if (scope.role !== rule.role || ref.kind !== rule.kind) throw new Error('当前身份或对象不允许此动作。');
-  if (Object.hasOwn(workActions, action) || Object.hasOwn(panelCalendarActions, action)) {
+  if (Object.hasOwn(workActions, action) || Object.hasOwn(panelSourceActions, action)) {
     if (!scope.check || (ref.kind === 'work' && (!Number.isSafeInteger(ref.version) || params.action !== action))
       || (ref.kind === 'workspace' && ref.id !== scope.workspaceId)) throw new Error('缺少有效的工作区、交办版本或调用授权。');
     await scope.check();

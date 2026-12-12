@@ -1,3 +1,5 @@
+import type { TodoInstruction } from '../todo-instruction.js';
+import type { TodoReference } from '../todo-reference.js';
 import type { CalendarInstruction } from '../calendar-instruction.js';
 import type { CalendarReference } from '../calendar-reference.js';
 import type { ObjectRef } from '../ontology-types.js';
@@ -37,6 +39,8 @@ export interface CapabilityGrant {
   exactAction?: boolean;
   instruction?: CalendarInstruction;
   reference?: CalendarReference;
+  todoInstruction?: TodoInstruction;
+  todoReference?: TodoReference;
   [key: string]: unknown;
 }
 
