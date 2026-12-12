@@ -15,7 +15,7 @@ import { skillDelegationTools } from './local-tool-access.js';
 import { skillRequirements } from './skill-requirements.js';
 import { SkillRunClock } from './skill-run-clock.js';
 import { SkillRunTemplates } from './skill-run-template.js';
-import { initialRunControl, beginRunAttempt, blockRun, clearRunBlock, runControlSummary, type RunBlockKind } from './run-control.js';
+import { toolStateForResume, initialRunControl, beginRunAttempt, blockRun, clearRunBlock, runControlSummary, type RunBlockKind } from './run-control.js';
 import { isDeepStrictEqual } from 'node:util';
 import { planTriggerId } from './repo/plan-trigger.js';
 import { actionGrants, type SkillDispatch } from './work-router.js';
@@ -529,7 +529,9 @@ export class SkillRuns {
     const refreshed = await controls.get(run.id);
     if (!refreshed || !await controls.canResume(run, refreshed.state) || this.clockLive(run.session_id)) return true;
     await this.native.flush(run.id);
-    if ((await context.repos.skillRuns.calls(run.id)).some(call => ['running', 'unknown'].includes(call.status)) || (await context.repos.skillRuns.unresolvedOperations(run.work_item_id)).length) {
+    const tools = toolStateForResume(await context.repos.skillRuns.calls(run.id), run.session_id, id => this.host.executing(id));
+    if (tools === 'busy') return true;
+    if (tools === 'unknown' || (await context.repos.skillRuns.unresolvedOperations(run.work_item_id)).length) {
       await this.block(run, '原运行仍有未决动作，不能用补充绕过核对。'); return true;
     }
     if (originals.length) {

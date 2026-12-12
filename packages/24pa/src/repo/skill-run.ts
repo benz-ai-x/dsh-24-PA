@@ -5,7 +5,7 @@ import type { SkillContract, SkillPackage } from '../skill-package.js';
 import type { SkillEntryRow } from './skill.js';
 import type { WorkItemRow } from './work.js';
 import { initializeRunControl, type RunControlRow } from './run-control.js';
-import { finishRunControl, canFinishDispatchedStep } from '../run-control.js';
+import { modelStepKey, finishRunControl, canFinishDispatchedStep } from '../run-control.js';
 import type { TaskPlanAuthorization, TaskPlanConfiguration } from '../task-plan.js';
 import type { TaskPlanRow } from './task-plan.js';
 import { hasExecutionCapacity } from './execution-capacity.js';
@@ -403,9 +403,9 @@ export class SkillRunRepo {
       join pa24.skill_run_session s on s.run_id = q.run_id and s.session_id = q.session_id
       join pa24.budget_release r on r.run_id = q.run_id and r.work_item_id = q.work_item_id
       where q.run_id = $1 and q.session_id = $2 and r.session_id <> $2 and r.status = 'ready'
-        and r.record->>'error' is null and r.record->>'wake' is null`, [id, sessionId]);
+        and (r.record->>'error' is null or r.record->>'wakeFailure' = 'rejected') and r.record->>'wake' is null`, [id, sessionId]);
     const open = new Set(state.steps.filter(step => step.end === null).map(step => step.key));
-    return { sessionId, allowed: requests.rows.some(row => open.has(`${sessionId}:${row.turn}:${row.step}`)) };
+    return { sessionId, allowed: requests.rows.some(row => open.has(modelStepKey(sessionId, row.turn, row.step))) };
   }
   async beginCall(id: string, callId: string, tool: string, args: Record<string, unknown>, sessionId?: string, rootCallId?: string): Promise<void> {
     await this.db.withTransaction(async tx => {

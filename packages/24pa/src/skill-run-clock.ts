@@ -1,6 +1,6 @@
 import type { DshSession } from './host.js';
 import type { RunControlRepo } from './repo/run-control.js';
-import { beginRunAttempt, checkpointRunTime, recordRunStep, recordRunFailure, type RunControl, type RunFailure } from './run-control.js';
+import { modelStepKey, beginRunAttempt, checkpointRunTime, recordRunStep, recordRunFailure, type RunControl, type RunFailure } from './run-control.js';
 
 /** Native step/job evidence supplies the clock. A timer enforces the remaining
  * active budget; persistence/recovery remains authoritative after a restart. */
@@ -28,7 +28,7 @@ export class SkillRunClock {
           if (!['step/start', 'step/end', 'job/registered', 'job/settled'].includes(event.type)) continue;
           if (typeof event.time !== 'number') throw new Error('宿主未提供步骤时间，不能猜测剩余时限。');
           const job = event.type.startsWith('job/');
-          const key = `${session.id}:${job ? 'job:' + event.data.jobId : event.data.turn + ':' + event.data.step}`;
+          const key = job ? `${session.id}:job:${event.data.jobId}` : modelStepKey(session.id, event.data.turn, event.data.step);
           const phase = ['step/start', 'job/registered'].includes(event.type) ? 'start' : 'end';
           if (phase === 'start' && (job || event.data.turn === lastTurn)) open.add(key); else open.delete(key);
           recordRunStep(state, key, phase, event.time);

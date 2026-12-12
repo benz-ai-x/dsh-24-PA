@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { PaDb, PaQueryer } from '../db.js';
 import type { RunInput } from '../skill-run-host.js';
 import { blockRun, clearRunBlock, canFinishDispatchedStep, budgetBlockKey } from '../run-control.js';
-import type { RunControlRow } from './run-control.js';
+import { hasPendingTools, type RunControlRow } from './run-control.js';
 import type { SkillRunRow } from './skill-run.js';
 import type { WorkerRunRow } from './worker-run.js';
 import { hasExecutionCapacity } from './execution-capacity.js';
@@ -10,8 +10,9 @@ import { budgetPeriod, budgetSummary, estimateUsage, type BudgetConfig, type Bud
 
 export interface BudgetOwner { runId: string; workId: string; sessionId: string; kind: 'skill' | 'worker' }
 export interface BudgetRequestRow { id: string; run_id: string; work_item_id: string; session_id: string; turn: number; step: number; event_id: string | null; record: BudgetMeasurement }
+export type WakeFailure = 'not-sent' | 'rejected' | 'unknown';
 export interface BudgetReleaseRow { id: string; request_hash: string; run_id: string; work_item_id: string; session_id: string; status: 'ready' | 'used'; native_message_id: string | null;
-  record: { control?: RunInput; originals?: RunInput[]; error?: string; executionId?: string; wake?: 'sending' | 'sent'; consumedBy?: string; consumedAt?: string }; created_at: Date }
+  record: { control?: RunInput; originals?: RunInput[]; error?: string; wakeFailure?: WakeFailure; executionId?: string; wake?: 'sending' | 'sent'; consumedBy?: string; consumedAt?: string }; created_at: Date }
 export class ModelBudgetRepo {
   constructor(private readonly db: PaDb) {}
   private async lock(tx: PaQueryer) {
@@ -110,6 +111,7 @@ export class ModelBudgetRepo {
           const owner = await this.owner(input.runId, tx); if (!owner) throw new Error('原运行不存在。');
           await this.current(tx, owner);
           delete previous.record.error;
+          delete previous.record.wakeFailure;
           await tx.query('update pa24.budget_release set record = $2 where id = $1', [previous.id, JSON.stringify(previous.record)]);
         }
         return previous;
@@ -132,17 +134,19 @@ export class ModelBudgetRepo {
       const control = await this.current(tx, owner);
       const row = (await tx.query<BudgetReleaseRow>('select * from pa24.budget_release where id = $1 for update', [release.id])).rows[0];
       if (!row || row.status !== 'ready' || row.record.error || !canFinishDispatchedStep(control.state)) return false;
+      if (owner.kind === 'skill' && await hasPendingTools(tx, owner.runId)) return false;
       await tx.query('update pa24.budget_release set record = $2 where id = $1', [row.id, JSON.stringify({ ...row.record, originals: row.record.originals ?? originals, wake: 'sending' })]);
       await this.state(tx, owner, control.state.blocks.length ? 'waiting' : 'running', '预算一次放行已保存，沿原运行继续；其他会话等待保留');
       return true;
     });
   }
-  async wakeError(id: string, error: string, mayHaveDispatched = true): Promise<void> {
+  async wakeError(id: string, error: string, outcome: WakeFailure = 'unknown'): Promise<void> {
+    const mayHaveDispatched = outcome === 'unknown';
     await this.db.withTransaction(async tx => {
       await this.lock(tx);
       const row = (await tx.query<BudgetReleaseRow>('select * from pa24.budget_release where id = $1', [id])).rows[0];
       if (row?.status !== 'ready') return; // The model already consumed it.
-      await tx.query('update pa24.budget_release set record = $2 where id = $1', [id, JSON.stringify({ ...row.record, error, wake: mayHaveDispatched ? row.record.wake : undefined })]);
+      await tx.query('update pa24.budget_release set record = $2 where id = $1', [id, JSON.stringify({ ...row.record, error, wakeFailure: outcome, wake: mayHaveDispatched ? row.record.wake : undefined })]);
       const found = await this.owner(row.run_id, tx);
       const owner = found && (await this.lockOwner(tx, found)).run;
       if (owner && ['running', 'waiting'].includes(owner.status)) await this.state(tx, owner, mayHaveDispatched ? 'needs_reconciliation' : 'waiting',

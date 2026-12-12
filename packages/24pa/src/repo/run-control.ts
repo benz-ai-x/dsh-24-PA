@@ -7,6 +7,12 @@ import { hasExecutionCapacity } from './execution-capacity.js';
 export interface RunControlRow { run_id: string; revision: number; state: RunControl; updated_at: Date }
 export interface RunResumeRow { request_id: string; run_id: string; request_hash: string; message: Record<string, any>; status: 'prepared' | 'calling' | 'submitted' | 'unknown'; native_message_id: string | null; created_at: Date }
 
+/** Check after acquiring the run lock shared with beginCall. A sibling
+ * can insert an intent between a host's last observation and this claim. */
+export async function hasPendingTools(tx: PaQueryer, runId: string): Promise<boolean> {
+  return (await tx.query("select 1 from pa24.skill_run_call where run_id = $1 and status in ('running','unknown') limit 1", [runId])).rowCount > 0;
+}
+
 export async function initializeRunControl(tx: PaQueryer, id: string, limitMs?: number): Promise<void> {
   await tx.query('insert into pa24.skill_run_control (run_id, state) values ($1, $2) on conflict (run_id) do nothing', [id, JSON.stringify(initialRunControl(limitMs))]);
 }
@@ -60,6 +66,7 @@ export class RunControlRepo {
       if (!run || !['running', 'waiting'].includes(run.status)) return false;
       const control = (await tx.query<RunControlRow>('select * from pa24.skill_run_control where run_id = $1 for update', [run.id])).rows[0];
       if (!control || !await this.canResume(run, control.state, tx)) return false;
+      if (await hasPendingTools(tx, run.id)) return false;
       const claimed = await tx.query("update pa24.skill_run_resume set status = 'calling' where request_id = $1 and status = 'prepared' returning request_id", [id]);
       if (!claimed.rowCount) return false;
       await tx.query("update pa24.skill_run set status = 'running', progress = '沿原运行继续', updated_at = now() where id = $1", [run.id]);
@@ -79,6 +86,7 @@ export class RunControlRepo {
       if (!run || !['running', 'waiting'].includes(run.status)) return false;
       const control = (await tx.query<RunControlRow>('select * from pa24.skill_run_control where run_id = $1 for update', [id])).rows[0];
       if (!control || !await this.canResume(run, control.state, tx)) return false;
+      if (await hasPendingTools(tx, id)) return false;
       await tx.query("update pa24.skill_run set status = 'running', recovery = $2, progress = '原输入已保存，等待执行采用', updated_at = now() where id = $1", [id, JSON.stringify({ message })]);
       await tx.query("update pa24.work_item set status = 'running', progress = '原输入已保存，等待执行采用', updated_at = now() where id = $1 and active_skill_run_id = $2", [run.work_item_id, id]);
       return true;

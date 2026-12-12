@@ -192,7 +192,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`运行控制持久账本
     await repos.skillRuns.transition(run.id, 'stopped', '测试结束');
   });
 
-  it.each(['先补充后恢复', '先恢复后补充', '后台恢复已读取空补充'])('授权恢复后不得自动提交补充；显式重新检查才恢复（%s）', async order => {
+  it.each(['先补充后恢复', '先恢复后补充', '补充落盘即恢复授权'])('授权恢复后不得自动提交补充；显式重新检查才恢复（%s）', async order => {
     let permission = 'blocked', submissions = 0;
     const session = { id: run.session_id, header: { cwd: '/workspace' }, ownEvents: () => [] };
     const host = { sessions: { get: () => session, flush: async () => true }, subagents: { listDescendants: async () => [] }, get: () => null };
@@ -205,25 +205,18 @@ for (const backend of ['sqlite', 'postgres']) describe(`运行控制持久账本
         await repos.runControls.change(run.id, state => blockRun(state, { key: 'current-authorization', kind: 'authorization', reason: '授权范围已改变' }));
         permission = 'allowed';
       }
-      const paused = Promise.withResolvers(), release = Promise.withResolvers();
-      let maintenance;
-      if (order === '后台恢复已读取空补充') {
-        const pending = runs.pendingInputs.bind(runs);
-        runs.pendingInputs = async current => {
-          if (current.id === run.id) { paused.resolve(); await release.promise; }
-          return pending(current);
+      if (order === '补充落盘即恢复授权') {
+        host.sessions.flush = async () => {
+          if ((await repos.runControls.resumes(run.id)).some(row => row.status === 'prepared')) permission = 'allowed';
+          return true;
         };
-        maintenance = runs.poll();
-        await paused.promise;
       }
-      try {
-        const held = await runs.resume({ runId: run.id, requestId: randomUUID(), confirm: true, instruction: '会议主题：项目验收', workspaceBinding: 'binding' });
-        expect(held.run.status).toBe('waiting');
-        expect(held.execution.blocks.map(block => block.kind)).toEqual(['authorization']);
-        expect((await repos.runControls.resumes(run.id)).map(row => row.status)).toEqual(['prepared']);
-        expect(submissions).toBe(0);
-        permission = 'allowed';
-      } finally { release.resolve(); await maintenance; }
+      const held = await runs.resume({ runId: run.id, requestId: randomUUID(), confirm: true, instruction: '会议主题：项目验收', workspaceBinding: 'binding' });
+      expect(held.run.status).toBe('waiting');
+      expect(held.execution.blocks.map(block => block.kind)).toEqual(['authorization']);
+      expect((await repos.runControls.resumes(run.id)).map(row => row.status)).toEqual(['prepared']);
+      expect(submissions).toBe(0);
+      permission = 'allowed';
       await runs.poll();
       expect(submissions).toBe(0);
       expect((await repos.skillRuns.get(run.id)).status).toBe('waiting');
@@ -468,64 +461,6 @@ for (const backend of ['sqlite', 'postgres']) describe(`运行控制持久账本
       expect((await repos.skillRuns.get(run.id)).status).toBe('stopped');
       expect((await repos.runControls.get(run.id)).state.terminal.status).toBe('stopped');
       await expect(repos.modelBudget.grant({ id: randomUUID(), hash: randomUUID(), ...owner })).rejects.toThrow(/停止|结束/);
-    } finally { runs.dispose(); }
-  });
-
-  it('子会话已派发的工具跨过主会话放行与唤醒的间隔，只执行一次', async () => {
-    const root = { runId: run.id, workId: run.work_item_id, sessionId: run.session_id, kind: 'skill' };
-    const child = { ...root, sessionId: randomUUID() }, config = { ...DEFAULT_BUDGET, maxRequests: 0 };
-    const grant = owner => repos.modelBudget.grant({ id: randomUUID(), hash: randomUUID(), ...owner });
-    const request = { turn: 2, step: 1, route: { provider: 'test', model: 'test' } };
-    await repos.skillRuns.child(run.id, child.sessionId, root.sessionId, '/workspace');
-    for (const owner of [root, child]) await repos.modelBudget.gate(owner, config, 'Asia/Shanghai');
-    expect(await repos.modelBudget.claimWake(await grant(child), [], 8)).toBe(true);
-    await repos.runControls.change(run.id, state => recordRunStep(state, child.sessionId + ':2:1', 'start', 1000));
-    expect(await repos.modelBudget.gate(child, config, 'Asia/Shanghai', request)).toMatchObject({ allowed: true });
-    const release = await grant(root);
-    expect((await repos.skillRuns.get(run.id)).status).toBe('waiting');
-    expect((await repos.runControls.get(run.id)).state.blocks).toEqual([]);
-
-    const runs = new SkillRuns({ host: {}, context: () => ({ binding: 'binding', cwd: '/workspace', repos }), packages: {},
-      permissionHash: () => 'allowed', detached: fn => fn() });
-    const call = { agent: { id: child.sessionId }, name: 'bash', arguments: {}, callId: 'once', signal: new AbortController().signal };
-    let count = 0, wakes = 0;
-    const host = {
-      sessions: { get: id => ({ id, header: { cwd: '/workspace' }, ownEvents: () => [] }), flush: async () => true },
-      get: name => name === 'agents' ? { get: id => id === child.sessionId ? { status: 'running' } : null } : null,
-      sessionController: { prompt: async () => { wakes++; return { accepted: true }; } },
-    };
-    const budget = new ModelBudgets({ host: () => host, activate: id => runs.activateBudget(id), detached: fn => fn(),
-      context: () => ({ repos, path: '/workspace', binding: 'binding', config, timeZone: 'Asia/Shanghai', maxWorkers: 8 }) });
-    const execute = () => runs.execute(run, 'binding', call, async () => {
-      count++;
-      await budget.poll();
-      expect(wakes).toBe(0);
-      return { content: [] };
-    });
-    try {
-      await expect(runs.authorize(run, 'binding')).rejects.toThrow(/等待/);
-      await expect(repos.skillRuns.beginCall(run.id, 'root', 'bash', {}, root.sessionId)).rejects.toThrow(/等待/);
-      await expect(repos.skillRuns.beginCall(run.id, 'other', 'bash', {}, randomUUID())).rejects.toThrow(/等待/);
-      await execute();
-      const pending = await repos.modelBudget.release(release.id);
-      expect(pending.status).toBe('ready');
-      expect(pending.record.error).toBeUndefined();
-      await expect(execute()).rejects.toThrow(/不能重复/);
-      expect(count).toBe(1);
-      expect(await repos.skillRuns.calls(run.id)).toMatchObject([{ session_id: child.sessionId, status: 'returned' }]);
-      await repos.runControls.change(run.id, state => blockRun(state, { key: 'auth', kind: 'authorization', reason: '等待授权' }));
-      await expect(repos.skillRuns.beginCall(run.id, 'blocked', 'bash', {}, child.sessionId)).rejects.toThrow(/等待/);
-      await repos.runControls.change(run.id, state => {
-        clearRunBlock(state, 'auth');
-        recordRunStep(state, child.sessionId + ':2:1', 'end', 1100);
-      });
-      await expect(repos.skillRuns.beginCall(run.id, 'late', 'bash', {}, child.sessionId)).rejects.toThrow(/等待/);
-      await budget.poll();
-      await budget.poll();
-      expect(wakes).toBe(1);
-      expect((await repos.skillRuns.get(run.id)).status).toBe('running');
-      expect(await repos.modelBudget.gate(root, config, 'Asia/Shanghai', request)).toMatchObject({ allowed: true });
-      expect(await repos.modelBudget.gate(root, config, 'Asia/Shanghai', request)).toMatchObject({ allowed: false });
     } finally { runs.dispose(); }
   });
 

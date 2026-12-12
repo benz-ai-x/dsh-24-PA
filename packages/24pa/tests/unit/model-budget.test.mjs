@@ -75,7 +75,7 @@ for (const backend of ['sqlite','postgres']) describe('durable model budget / ' 
     await life.stop(owner.workId);
     await expect(repos.modelBudget.grant(release())).rejects.toThrow('迟到');
     await expect(repos.modelBudget.gate(owner, config({}), 'Asia/Shanghai', request)).rejects.toThrow('迟到');
-    await repos.modelBudget.wakeError(input.id, 'late rejection', false);
+    await repos.modelBudget.wakeError(input.id, 'late rejection', 'not-sent');
     expect((await repos.workerRuns.get(owner.runId)).status).toBe('stopped');
     expect((await repos.workItems.get(owner.workId)).status).toBe('stopped');
   });
@@ -116,7 +116,7 @@ for (const backend of ['sqlite','postgres']) describe('durable model budget / ' 
     expect(await repos.modelBudget.claimWake(permit, [], 1)).toBe(true);
     await life.stop(owner.workId); const other = await queueOther();
     expect((await repos.workItems.claimNext(1)).id).toBe(other);
-    await repos.modelBudget.wakeError(permit.id, 'late', false);
+    await repos.modelBudget.wakeError(permit.id, 'late', 'not-sent');
     expect((await repos.workerRuns.get(owner.runId)).status).toBe('stopped');
   });
   it.runIf(backend === 'postgres')('预算续办失败与主人停止同时发生不会反序死锁或覆盖停止', async () => {
@@ -138,7 +138,7 @@ for (const backend of ['sqlite','postgres']) describe('durable model budget / ' 
       if (sql.startsWith('update pa24.worker_run set status = $2')) { runFirst = true; releaseStop(); }
     }));
     const stop = stopping.update(owner.workId, { status: 'stopped', progress: '主人停止' });
-    await lockReached; const outcomes = await Promise.allSettled([stop, failing.wakeError(permit.id, 'definite rejection', false)]);
+    await lockReached; const outcomes = await Promise.allSettled([stop, failing.wakeError(permit.id, 'definite rejection', 'not-sent')]);
     expect(outcomes.map(row => row.status)).toEqual(['fulfilled', 'fulfilled']);
     expect(runFirst).toBe(false); // The stop won before failure settlement.
     expect((await repos.workerRuns.get(owner.runId)).status).toBe('stopping');
