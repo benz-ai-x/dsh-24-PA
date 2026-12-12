@@ -3,7 +3,7 @@ import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js
 import { readLedgerObject } from './ontology-records.js';
 import { readMemoryObject } from './ontology-memory.js';
 import type { ObjectRef, ObjectView } from './ontology-types.js';
-import { actOnObject, checkLedger, ontologyCatalog, readObject } from './ontology.js';
+import { actOnObject, checkLedger, fields, ontologyCatalog, readObject } from './ontology.js';
 import { canFinishDispatchedStep } from './run-control.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
@@ -68,7 +68,8 @@ import type { Pa24Events } from './host-events.js';
 import { ROUTER_ENTRY_SECTION, dispatchableExecutors, type DispatchableSkill } from './prompts.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
 import { dispatchBasis } from './dispatch-basis.js';
-import { acceptedEvidence, evidenceTools } from './ontology-worker.js';
+import { ChangedWork, currentWork, panelCalendarActions, workActions } from './ontology-business.js';
+import { acceptedEvidence, assertRoutedEntry, evidenceTools } from './ontology-worker.js';
 import { pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
 import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
 import { captureBusinessReads, IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
@@ -652,17 +653,25 @@ export class PaRuntime {
       to: (period === 'morning' ? noon : period === 'afternoon' ? evening : day.to).toISOString() };
   }
 
+  private async panelCalendar(input: Record<string, unknown>, refresh: boolean, request?: { ref: unknown }) {
+    const query = async () => ({ ...await this.sourceCalendar.query(this.calendarPanelRange(input), refresh), workspaceBinding: this.workspaceBinding });
+    if (this.dbRef.kind !== 'sqlite') return query();
+    const binding = this.workspaceBinding, { workspaceId } = await this.ontologyWorkspace();
+    return actOnObject({ workspaceId, role: 'local-panel', check: async () => this.assertWorkspaceBinding(binding), run: query },
+      refresh ? 'calendar_verify' : 'calendar_history', request ? request.ref : { workspaceId, kind: 'workspace', id: workspaceId }, input);
+  }
+
   async calendarSnapshot(input: Record<string, unknown> = {}): Promise<unknown> {
     if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
     if (input.workspaceBinding !== undefined) this.assertWorkspaceBinding(String(input.workspaceBinding));
-    return { ...await this.sourceCalendar.query(this.calendarPanelRange(input), false), workspaceBinding: this.workspaceBinding };
+    return this.panelCalendar(input, false);
   }
 
   async verifyCalendar(input: Record<string, unknown>): Promise<unknown> {
     return this.executions.run(async () => {
       this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
       if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-      return { ...await this.sourceCalendar.query(this.calendarPanelRange(input), true), workspaceBinding: this.workspaceBinding };
+      return this.panelCalendar(input, true);
     });
   }
 
@@ -1201,10 +1210,10 @@ export class PaRuntime {
         daily_plan_confirm: (args, item) => this.planningResult(this.confirmPlanningObject(args, item)),
         calendar_query: async args => this.calendarQuery(args),
         calendar_busy: async args => this.calendarBusy(args),
-        calendar_create: async (args, item) => this.calendarWrite(item, 'create', args),
-        calendar_update: async (args, item) => this.calendarWrite(item, 'update', args),
-        calendar_cancel: async (args, item) => this.calendarWrite(item, 'cancel', args),
-        calendar_reminders: async (args, item) => this.sourceCalendarWrites.write(item, 'reminders', args),
+        calendar_create: async (args, item, _, guard) => this.calendarWrite(item, 'create', args, guard?.operationId, guard),
+        calendar_update: async (args, item, _, guard) => this.calendarWrite(item, 'update', args, guard?.operationId, guard),
+        calendar_cancel: async (args, item, _, guard) => this.calendarWrite(item, 'cancel', args, guard?.operationId, guard),
+        calendar_reminders: async (args, item, _, guard) => this.sourceCalendarWrites.write(item, 'reminders', args, guard?.operationId, guard),
         meeting_schedule: async (args, item) => this.meetingSchedule(item, args),
         plan_today: async args => this.digest.planToday(args),
         meeting_prep_enable: async args => this.meetingPrepEnable(args),
@@ -4058,6 +4067,49 @@ export class PaRuntime {
       message: '已交回入口重新评估。不要再为这条补充执行动作；照常结束本次运行并答复主人。' };
   }
 
+  /** Roles and Skill contracts select an existing handler. Neither a panel argument nor
+   * a business object can choose the execution identity or its authorization. */
+  private async invokeWork(handler: WorkerActionHandler, item: WorkItemRow, sessionId: string,
+    request: Record<string, unknown>, params: Record<string, unknown>, finishing: boolean) {
+    const action = String(request.action);
+    if (this.dbRef.kind !== 'sqlite' || !Object.hasOwn(workActions, action)) return handler(params, item, this);
+    if (Object.keys(request).some(key => key.startsWith('_'))) throw new ChangedWork();
+    const { workspaceId, repos } = await this.ontologyWorkspace();
+    const role = workActions[action as keyof typeof workActions].role;
+    const check = async () => {
+      const live = await this.ontologyWorkspace(), config = this.config!;
+      if (live.workspaceId !== workspaceId || live.repos !== repos || !config.enabledWorkers.includes(role)
+        || this.roles.get(role)?.actions[action] !== handler) throw new ChangedWork();
+      const current = await currentWork(repos, workspaceId, item, sessionId, action, finishing);
+      if (current.execution_mode === 'skill') {
+        if (!config.enabledWorkers.includes('skill') || this.skillBusinessAction(action) !== handler) throw new ChangedWork();
+      } else if (current.role !== role) throw new ChangedWork();
+      await this.checkWorkOrigin(current, workspaceId);
+      const verdict = await this.authorizedWorkAction(current, action, request);
+      if (!verdict.allowed || !isDeepStrictEqual(verdict.args._authorization, params._authorization)
+        || (current.mandate_id && verdict.args.sourceId !== params.sourceId)) throw new ChangedWork();
+    };
+    return actOnObject({ workspaceId, role, check, run: (_, args) => handler(args, item, this, { check }) },
+      action, { kind: 'work', id: item.id, version: item.revision, workspaceId }, params);
+  }
+
+  private entryContext(workspaceId: string) {
+    const config = this.config!;
+    return { repos: this.repos!, config, workspaceId, entryId: this.accessSessionId ?? '', appId: this.secretEnv()[config.appIdEnv] ?? '' };
+  }
+
+  private async checkWorkOrigin(item: WorkItemRow, workspaceId: string) {
+    if (item.decision_id || item.mandate_id) {
+      try { await assertRoutedEntry(this.entryContext(workspaceId), item); }
+      catch { throw new ChangedWork(); }
+    } else if (item.origin === 'weixin') {
+      const binding = await this.weixin.assertActive(item.parent_session_id);
+      if (!item.delivery_target || binding.workspace_id !== workspaceId || !sameWeixinIdentity(weixinIdentity(binding), item.delivery_target)) throw new ChangedWork();
+    } else if (item.origin === 'feishu') {
+      if (item.parent_session_id !== this.accessSessionId || item.delivery !== `feishu:${this.config?.ownerOpenId}`) throw new ChangedWork();
+    } else if (item.delivery !== `local:${item.parent_session_id}`) throw new ChangedWork();
+  }
+
   async work(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
     return this.executions.run(async () => {
       // A Worker's session is looked up in the durable ledger, for the live
@@ -4096,7 +4148,7 @@ export class PaRuntime {
               const date = localDay(run.snapshot.plan.triggeredAt, timeZone).date;
               authorized = fixedPlanningWindow(authorized, date, timeZone);
             }
-            return this.skillBusinessAction(action)(authorized, item, this);
+            return this.invokeWork(this.skillBusinessAction(action), item, agent.id, args, authorized, !!budgetWaiting);
           });
         }
         const role = this.roles.get(item.role);
@@ -4115,8 +4167,12 @@ export class PaRuntime {
         const allowed = verdict.args;
         if (['focus_update', 'daily_plan_confirm', 'daily_plan_save', 'daily_review_save', 'digest_enable', 'digest_control'].includes(action)) await this.workerRuns.observe(agent.session, true);
         const bounded = Object.hasOwn(this.planningActions, action) ? await this.digest.planningArgs(item, allowed) : allowed;
-        return await handler(bounded, item, this);
+        return await this.invokeWork(handler, item, agent.id, args, bounded, !!budgetWaiting);
       } catch (error) {
+        const refusal = error instanceof SourcePreparationError ? error.cause : error;
+        if (refusal instanceof ChangedWork) return this.refusedWorkAction(item, String(args.action), {
+          allowed: false, code: 'not_granted', reason: refusal.message, target: null, grant: null, allowedActions: [],
+        });
         if (!(error instanceof SourcePreparationError)) throw error;
         const reason = `本次尚未提交平台写入，需补充或修复后继续：${error.message}`.slice(0, 2000);
         const waiting = run ? await this.skillRuns.waitForInput(run, reason) : await this.workerRuns.wait(agent, reason);
@@ -4126,10 +4182,9 @@ export class PaRuntime {
   }
 
   private async readAcceptedEvidence(item: WorkItemRow) {
-    const config = this.config, repos = this.repos, workspaceId = this.backupWorkspaceId, entryId = this.accessSessionId;
-    if (!this.routerEntry || this.db?.kind !== 'sqlite' || !repos || !config || !workspaceId || !entryId) throw new Error('工作区尚未就绪。');
-    return acceptedEvidence({ repos, config, workspaceId, entryId,
-      appId: this.secretEnv()[config.appIdEnv] ?? '', read: ref => this.ontologyRead(ref) }, item);
+    const { workspaceId } = await this.ontologyWorkspace();
+    if (!this.routerEntry || !this.accessSessionId) throw new Error('工作区尚未就绪。');
+    return acceptedEvidence({ ...this.entryContext(workspaceId), read: ref => this.ontologyRead(ref) }, item);
   }
 
   /** No platform calls. Keep revalidation and the historical read on a single SQLite snapshot. */
@@ -4291,7 +4346,7 @@ export class PaRuntime {
     return { ...result, busy: result.events.filter(row => row.freeBusy !== 'free') };
   }
 
-  private async calendarWrite(item: WorkItemRow, kind: 'create' | 'update' | 'cancel', args: Record<string, unknown>, operationIdOverride?: string): Promise<unknown> {
+  private async calendarWrite(item: WorkItemRow, kind: 'create' | 'update' | 'cancel', args: Record<string, unknown>, operationIdOverride?: string, guard?: Parameters<WorkerActionHandler>[3]): Promise<unknown> {
     let existing = operationIdOverride ? await this.repos!.operations.get(operationIdOverride) : null;
     if (!operationIdOverride && kind === 'create' && args.summary && args.start && args.end) {
       const prior = (await this.repos!.operations.calendarCreatesForWork(item.id)).filter(row => !row.params.sourceContract
@@ -4309,7 +4364,7 @@ export class PaRuntime {
         existing = row; operationIdOverride = row.id; args = { ...args, channel, calendarId };
       }
     }
-    if (!existing || existing.params.sourceContract === 1) return this.sourceCalendarWrites.write(item, kind, args, operationIdOverride);
+    if (!existing || existing.params.sourceContract === 1) return this.sourceCalendarWrites.write(item, kind, args, operationIdOverride, guard);
     // Pre-Manticore acknowledged operations retain their stored receipt
     // format. They are never reconstructed from the new global defaults.
     if (kind === 'create' && operationIdOverride && isCandidateOperation(operationIdOverride)) {
@@ -5596,6 +5651,10 @@ export class PaRuntime {
       if (input.type === 'ontology.read') return this.ontologyRead(input.ref);
       const { workspaceId, owner, repos } = await this.ontologyWorkspace();
       if (input.type === 'ontology.catalog') return ontologyCatalog(workspaceId);
+      if (input.type === 'ontology.act' && typeof input.action === 'string' && Object.hasOwn(panelCalendarActions, input.action)) {
+        if (!fields(input.params)) throw new Error('请指定核对范围。');
+        return this.panelCalendar(input.params, input.action === 'calendar_verify', { ref: input.ref });
+      }
       if (input.type === 'ontology.act' && owner) {
         return actOnObject({ workspaceId, role: 'local-panel',
           run: (ref, params) => executeCandidate(repos, owner, ref, params,

@@ -26,6 +26,24 @@ it('四组目录的对象带归属，动作声明权限与证据；伪造角色�
   expect(scope.run).toHaveBeenCalledWith(ref, params);
 });
 
+it('日程动作只接受由当前交办或桌面绑定建立的调用，工作区和版本不能由参数替代', async () => {
+  const run = vi.fn(async () => 'ok'), check = vi.fn(async () => {});
+  const worker = { workspaceId, role: 'calendar', run, check };
+  const work = { workspaceId, kind: 'work', id: 'work-1', version: 1 };
+  const params = { action: 'calendar_create' };
+  await expect(actOnObject({ ...worker, check: undefined }, params.action, work, params)).rejects.toThrow(/授权/);
+  await expect(actOnObject(worker, params.action, { ...work, version: '1' }, params)).rejects.toThrow(/版本/);
+  await expect(actOnObject(worker, 'calendar_cancel', work, params)).rejects.toThrow(/授权/);
+  check.mockRejectedValueOnce(new Error('已撤权'));
+  await expect(actOnObject(worker, params.action, work, params)).rejects.toThrow('撤权');
+  const panel = { ...worker, role: 'local-panel' }, origin = { workspaceId, kind: 'workspace', id: workspaceId };
+  await expect(actOnObject(panel, 'calendar_verify', { ...origin, id: 'other' }, {})).rejects.toThrow(/工作区/);
+  expect(run).not.toHaveBeenCalled();
+  for (const name of ['calendar_history', 'calendar_verify']) await expect(actOnObject(panel, name, origin, {})).resolves.toBe('ok');
+  expect(check).toHaveBeenCalledTimes(3);
+});
+
+
 it('不忽略多余的限定，不以新版本代答，不返回其他工作区的证据', async () => {
   const resolve = vi.fn(async ref => ({ ref, evidence: [], relations: [], facts: {}, missing: [] }));
   for (const change of [{ workspaceId: 'other' }, { itemId: 'a' }, { kind: '__proto__' }, { kind: 'planItem' }, { version: null }, { owner: 'me' }])

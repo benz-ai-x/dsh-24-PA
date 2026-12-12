@@ -12,8 +12,16 @@ import { wecomWallTime } from './wecom.js';
 import { wecomRepeatRule } from './wecom-channels.js';
 import { mapRemoteEvent } from './feishu-channels.js';
 import { sameCalendarTarget } from './source-calendar-intent.js';
+import { calendarObservation, calendarReminderMinutes } from './source-calendar-version.js';
 
 export type CalendarMutation = 'create' | 'update' | 'cancel' | 'reminders';
+
+/** Supplied by the trusted adapter only, never decoded from tool arguments. */
+export interface CalendarWriteGuard {
+  check(): Promise<void>;
+  expectedVersion?: string;
+}
+
 interface SourceCalendarWritesDeps {
   config(): PaConfig;
   registry: SourceRegistry;
@@ -32,6 +40,42 @@ function canonical(value: any): any {
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
   return value;
+}
+
+// The platform has definitely not been called if the last authorization check fails.
+// Mark that failure explicitly so ExternalOperations does not infer a lost reply.
+async function whileAuthorized<T>(guard: CalendarWriteGuard | undefined, invoke: () => Promise<T>): Promise<T> {
+  if (guard) {
+    try { await guard.check(); }
+    catch (error) { throw Object.assign(error instanceof Error ? error : new Error(String(error)), { outcome: 'failed' }); }
+  }
+  return invoke();
+}
+
+function sameMinutes(actual: number[] | null, expected: number[] | null): boolean {
+  return !!actual && !!expected && JSON.stringify(actual) === JSON.stringify([...expected].sort((a, b) => a - b));
+}
+
+function readbackDifferences(kind: CalendarMutation, target: SourceTarget, params: Record<string, any>, observed: ObservedSourceItem) {
+  const differences: string[] = [];
+  if (kind === 'cancel' && observed.active) differences.push('平台读取仍为有效日程');
+  if (kind !== 'cancel' && !observed.active) differences.push('平台读取为已取消');
+  if (params.summary !== undefined && observed.body.summary !== params.summary) differences.push('主题与本次请求不一致');
+  // Both fixed adapters submit second-precision timestamps.
+  if (params.start && Math.floor(Date.parse(String(observed.body.start)) / 1000) !== Math.floor(Date.parse(params.start) / 1000)) differences.push('开始时间与本次请求不一致');
+  if (params.end && Math.floor(Date.parse(String(observed.body.end)) / 1000) !== Math.floor(Date.parse(params.end) / 1000)) differences.push('结束时间与本次请求不一致');
+  if ((kind === 'create' || kind === 'reminders' || (kind === 'update' && params.versionCheck))
+    && !sameMinutes(calendarReminderMinutes(target.platform, observed.locator.reminders), params.reminderMinutes)) {
+    differences.push('本人提醒设置与请求不一致或尚未返回');
+  }
+  if (params.versionCheck && kind !== 'create' && kind !== 'cancel') {
+    const before = params.before;
+    if (observed.nativeId !== before.nativeId || (params.summary === undefined && observed.body.summary !== before.body.summary)
+      || (!params.start && observed.body.start !== before.body.start) || (!params.end && observed.body.end !== before.body.end)) {
+      differences.push('原日程的对象或未授权变更的字段已变化');
+    }
+  }
+  return differences;
 }
 
 /** Freezes the first authorized destination and all defaults in the existing
@@ -62,7 +106,7 @@ export class SourceCalendarWrites {
     return target;
   }
 
-  async write(item: WorkItemRow, kind: CalendarMutation, args: Record<string, unknown>, override?: string): Promise<unknown> {
+  async write(item: WorkItemRow, kind: CalendarMutation, args: Record<string, unknown>, override?: string, guard?: CalendarWriteGuard): Promise<unknown> {
     const request = Object.fromEntries(requestFields.filter(key => args[key] !== undefined).map(key => [key, args[key]]));
     const requestHash = hash(JSON.stringify(canonical(request)));
     let id = override ?? `source-calendar:${kind}:${item.id}:${requestHash}`;
@@ -78,20 +122,24 @@ export class SourceCalendarWrites {
       let params: Record<string, any>;
       if (previous) {
         if (isCandidateOperation(id)) await this.deps.external.candidateCreation(id, 'calendar', args);
+        if ((guard || previous.params.versionCheck) && (previous.work_item_id !== item.id
+          || (previous.params.versionCheck?.expected ?? null) !== (guard?.expectedVersion ?? null)
+          || (previous.params.versionCheck && !guard))) throw unknown('原操作的交办或日程版本不符，请先核对原回执。');
         if (previous.params.sourceContract !== 1 || !previous.params.sourceTarget || previous.params.kind !== kind
           || (!isCandidateOperation(id) && previous.params.requestHash !== requestHash && !this.sameIntent(args, previous.params))) throw unknown('原日程操作的参数或来源不一致，需先核对；不会改投当前默认来源。');
         params = previous.params;
       } else {
         try { params = await this.prepare(kind, args); }
         catch (error) { throw new SourcePreparationError(error); }
-        params = { ...params, sourceContract: 1, requestHash, request, ...(args._authorization as Record<string, unknown> ?? {}) };
+        params = { ...params, sourceContract: 1, requestHash, request, ...(args._authorization as Record<string, unknown> ?? {}),
+          ...(guard ? { versionCheck: { expected: guard.expectedVersion ?? null } } : {}) };
       }
       const target = params.sourceTarget as SourceTarget;
       // Registration aliases and separate WorkItems may refer to the same
       // native calendar. Hold its lock through read-before-write, acceptance,
       // and readback; the calendar scope also covers series/instance overlap.
       return this.deps.gate(`source-calendar-resource:${JSON.stringify([target.platform, target.identityKey, target.resource.id])}`,
-        () => this.writeFrozen(item, kind, id, params, previous));
+        () => this.writeFrozen(item, kind, id, params, previous, guard));
     });
   }
 
@@ -117,21 +165,30 @@ export class SourceCalendarWrites {
         if (!Number.isInteger(duration) || duration < 1 || duration > 1440) return false;
         end = start + duration * 60;
       }
+      if (saved.kind === 'update' && saved.versionCheck?.expected && start !== null && end === null && !old.end) {
+        const from = instant(saved.before?.body?.start), to = instant(saved.before?.body?.end);
+        if (from === null || to === null || from >= to) return false;
+        end = start + (to - from);
+      }
+      const defaults = saved.kind === 'create' ? [5] : saved.kind === 'reminders' ? [] : saved.reminderMinutes ?? [];
       const incoming = { summary: saved.kind === 'create' ? text(args.summary ?? args.title ?? '会议', 500) : args.summary === undefined ? null : text(args.summary, 500),
         start, end, timeZone: String(args.timeZone ?? saved.timeZone),
         attendees: [...new Set(args.attendees as string[] ?? [])].sort(),
-        reminderMinutes: [...(args.reminderMinutes as number[] ?? (saved.kind === 'reminders' ? [] : [5]))].sort((a, b) => a - b),
+        reminderMinutes: [...(args.reminderMinutes as number[] ?? defaults)].sort((a, b) => a - b),
         rrule: args.rrule ? String(args.rrule) : null, repeatScope: args.repeatScope ?? null, instanceStart: instant(args.instanceStart),
         effect: saved.kind === 'reminders' ? 'personal_reminder' : args.effect ?? 'whole_event', authorization: args._authorization ?? null };
       const original = { summary: saved.summary ?? null, start: instant(saved.start), end: instant(saved.end), timeZone: saved.timeZone,
-        attendees: [...saved.attendees].sort(), reminderMinutes: [...saved.reminderMinutes].sort((a, b) => a - b),
+        attendees: [...saved.attendees].sort(), reminderMinutes: [...saved.reminderMinutes ?? []].sort((a, b) => a - b),
         rrule: saved.rrule ?? null, repeatScope: saved.repeatScope ?? null, instanceStart: instant(saved.instanceStart), effect: saved.effect,
         authorization: old._authorization ?? null };
       return JSON.stringify(canonical(incoming)) === JSON.stringify(canonical(original));
     } catch { return false; }
   }
 
-  private async writeFrozen(item: WorkItemRow, kind: CalendarMutation, id: string, params: Record<string, any>, previous: ActionOperationRow | null): Promise<unknown> {
+  private async writeFrozen(item: WorkItemRow, kind: CalendarMutation, id: string, params: Record<string, any>,
+    previous: ActionOperationRow | null, guard?: CalendarWriteGuard): Promise<unknown> {
+    // This includes replays that will only return a receipt. The caller may have lost access while queued.
+    await guard?.check();
     const target = params.sourceTarget as SourceTarget;
     const action = `${target.platform === 'wecom' ? 'wecom_calendar' : 'calendar'}.${kind}`;
     if (previous && previous.action !== action) throw unknown('原操作的渠道或动作与冻结来源不符。');
@@ -153,11 +210,11 @@ export class SourceCalendarWrites {
     try {
       if (!staged.created && staged.row.status === 'succeeded') receipt = staged.row.receipt!;
       else {
-        const response = await this.deps.external.perform(id, () => this.invoke(id, kind, target, params));
+        const response = await this.deps.external.perform(id, () => whileAuthorized(guard, () => this.invoke(id, kind, target, params)));
         receipt = await this.accept(kind, id, params, response.data);
       }
     } catch (error) { await this.deps.external.fail(id, error); throw error; }
-    return this.reported(item, kind, id, params, !!previous, receipt);
+    return this.reported(item, kind, id, params, !!previous, receipt, guard);
   }
 
   /** A check only records what the platform already accepted. Share the writer's lock and its local acceptance
@@ -218,37 +275,32 @@ export class SourceCalendarWrites {
 
   /** What the write came to, as the caller is told: the receipt, the read-back of the object, and — for a create
    * made in the moment — the invitations. A create whose answer came late (#352) is not invited after the fact. */
-  private async reported(item: WorkItemRow | null, kind: CalendarMutation, id: string, params: Record<string, any>, reused: boolean, receipt: Record<string, any>): Promise<unknown> {
+  private async reported(item: WorkItemRow | null, kind: CalendarMutation, id: string, params: Record<string, any>, reused: boolean, receipt: Record<string, any>, guard?: CalendarWriteGuard): Promise<unknown> {
     const target = params.sourceTarget as SourceTarget;
-    const result = { operationId: id, reused, ...receipt };
     let verification: Record<string, unknown>;
     try {
       // A recovered acknowledged operation may finish locally even after a
       // source change, but must not read the old object under a new identity.
       await this.deps.registry.verify(target, 'read');
       const observed = await this.deps.reader.object(target, receipt.eventId);
+      const observedAt = new Date();
       await this.deps.repos().sourceProjection.observe(target, { state: 'partial', reason: '此记录只核验了单个对象，完整范围需查询日历',
-        query: { from: observed.startTime!.toISOString(), to: observed.endTime!.toISOString() }, observedAt: new Date(), items: [observed] });
+        query: { from: observed.startTime!.toISOString(), to: observed.endTime!.toISOString() }, observedAt, items: [observed] });
       await this.deps.mirror?.(target, observed, item ? 'write' : 'recheck');
-      const differences: string[] = [];
-      if (kind === 'cancel' && observed.active) differences.push('平台读取仍为有效日程');
-      if (kind !== 'cancel' && !observed.active) differences.push('平台读取为已取消');
-      if (params.summary !== undefined && observed.body.summary !== params.summary) differences.push('主题与本次请求不一致');
-      // Both fixed adapters submit second-precision timestamps.
-      if (params.start && Math.floor(Date.parse(String(observed.body.start)) / 1000) !== Math.floor(Date.parse(params.start) / 1000)) differences.push('开始时间与本次请求不一致');
-      if (params.end && Math.floor(Date.parse(String(observed.body.end)) / 1000) !== Math.floor(Date.parse(params.end) / 1000)) differences.push('结束时间与本次请求不一致');
-      if (kind === 'reminders' || kind === 'create') {
-        const reminders = target.platform === 'feishu' ? observed.locator.reminders as { minutes: number }[] | null
-          : (observed.locator.reminders as { is_remind?: boolean; reminder_time?: number[] } | null)?.is_remind === false ? []
-            : (observed.locator.reminders as { reminder_time?: number[] } | null)?.reminder_time?.map(seconds => ({ minutes: -seconds / 60 }));
-        if (!Array.isArray(reminders) || JSON.stringify(reminders.map(row => row.minutes).sort((a, b) => a - b)) !== JSON.stringify([...params.reminderMinutes].sort((a, b) => a - b))) differences.push('本人提醒设置与请求不一致或尚未返回');
+      const differences = readbackDifferences(kind, target, params, observed);
+      // Do not backfill old receipts from current state or overwrite the original version on replay.
+      if (params.versionCheck && !differences.length && kind !== 'cancel' && !receipt.observation) {
+        const observation = calendarObservation(target, observed, observedAt);
+        const saved = await this.deps.repos().operations.update(id, { status: 'succeeded', receipt: { ...receipt, observation } });
+        if (!saved) throw new Error('日程核验依据未能保存。');
+        receipt = saved.receipt;
       }
       verification = { state: differences.length ? 'conflict' : 'verified', differences, objectId: sourceObjectId(target, observed.nativeId),
         summary: observed.body.summary, start: observed.body.start, end: observed.body.end, active: observed.active, reminders: observed.locator.reminders,
         message: differences.length ? `平台已接收操作，回读差异：${differences.join('；')}` : '已读取原平台对象并核对本次变更' };
     } catch (error) { verification = { state: 'unverified', message: `平台已接收操作，后续读取尚未核验：${(error as Error).message}` }; }
-    const invitation = item && kind === 'create' && params.attendees?.length ? await this.invite(item, id, target, receipt.eventId, params.attendees) : null;
-    return { ...result, verification, invitation,
+    const invitation = item && kind === 'create' && params.attendees?.length ? await this.invite(item, id, target, receipt.eventId, params.attendees, guard) : null;
+    return { operationId: id, reused, ...receipt, verification, invitation,
       message: `${target.platform === 'feishu' ? '飞书' : '企微'}已接收${kind === 'create' ? '创建' : kind === 'cancel' ? '取消' : kind === 'reminders' ? '本人提醒设置' : '修改'}，来源：${params.sourceName ?? target.sourceId}（${target.sourceId}）。${(params.defaultsUsed ?? []).join('；')}${invitation && invitation.state !== 'succeeded' ? ' 日程已创建，邀请尚未全部确认，请沿原操作接续。' : ''}` };
   }
 
@@ -318,7 +370,7 @@ export class SourceCalendarWrites {
     if (attendees.length && (!String(args.instruction ?? '').trim() || kind !== 'create')) throw new Error('邀请需要本人明确指令；本入口只在创建时添加指定参会人。');
     if (target.platform === 'wecom' && attendees.length) throw new Error('企微邀请适配尚未核验；本次未创建，请先明确仅占位或由本人在原平台邀请。');
     if (target.platform === 'wecom' && kind === 'reminders') throw new Error('当前企微修改接口未提供仅移除本人提醒的字段，请在原日程办理；未删除会议。');
-    const reminderMinutes = args.reminderMinutes === undefined ? kind === 'reminders' ? null : [5] : args.reminderMinutes;
+    const reminderMinutes = args.reminderMinutes === undefined ? kind === 'reminders' ? null : kind === 'create' ? [5] : [] : args.reminderMinutes;
     if (!Array.isArray(reminderMinutes) || reminderMinutes.some(value => !Number.isInteger(value) || value < 0 || value > 20160)) throw new Error('提醒提前量须为分钟数组；清除本人提醒传空数组。');
     if (args.rrule && kind !== 'create') throw new Error('修改重复规则须在原平台核验，不能将普通改期扩展到整个系列。');
     return { sourceTarget: target, sourceName: source.name, registeredResourceId: source.resourceId, channel: target.platform, calendarId: target.resource.id, receiptFormat: `${target.platform}-calendar-v1`, kind,
@@ -328,11 +380,28 @@ export class SourceCalendarWrites {
       effect: kind === 'reminders' ? 'personal_reminder' : 'whole_event', reminderMinutes };
   }
 
-  private async checkObject(kind: CalendarMutation, target: SourceTarget, params: Record<string, any>): Promise<void> {
+  private async checkObject(kind: Exclude<CalendarMutation, 'create'>, target: SourceTarget, params: Record<string, any>): Promise<void> {
     const source = effectiveSources(this.deps.config()).entries.find(source => source.id === target.sourceId);
     if (source?.access !== 'readwrite') throw new Error('原来源已改为只读。');
+    const proof = target.platform === 'feishu' ? await this.deps.registry.verify(target, kind) : null;
     const object = await this.deps.reader.object(target, params.eventId);
     if (!object.active) throw new Error('原日程已取消；未重复写入。');
+    if (params.versionCheck) {
+      const actual = calendarObservation(target, object);
+      // Even an explicitly failed operation has already frozen a before-image.
+      // A retry cannot silently replace it with a later edit of the event.
+      const expected = params.versionCheck.expected ?? (params.before && calendarObservation(target, params.before).version);
+      if (expected != null && actual.version !== expected) throw new Error('原日程版本已变化，请重新核对后再确认。');
+      if (kind === 'update') {
+        if (params.request.reminderMinutes !== undefined && !sameMinutes(actual.reminderMinutes, params.request.reminderMinutes))
+          throw new Error('改期保留原提醒，变更提醒须单独确认。');
+        params.reminderMinutes = actual.reminderMinutes;
+        if (params.versionCheck.expected && params.start && !params.end) {
+          const duration = Date.parse(actual.end) - Date.parse(actual.start);
+          params.end = new Date(Date.parse(params.start) + duration).toISOString();
+        }
+      }
+    }
     if (object.body.recurring) {
       if (!(target.platform === 'wecom' ? ['this', 'future', 'all'] : ['this', 'all']).includes(params.repeatScope)) throw new Error('重复日程需明确本次或全系列；飞书本次及以后尚未接通，请在原平台办理。');
       if (target.platform === 'feishu' && params.repeatScope === 'all' && !String(params.eventId).endsWith('_0')) throw new Error('全系列变更需要查询并明确原系列 eventId；不会把实例自动扩大成全系列。');
@@ -348,12 +417,11 @@ export class SourceCalendarWrites {
       if (!owned) throw new Error('该企微对象缺少同一身份的原创建凭证，组织者与变更影响尚无法核验，请在原平台核对。');
       if (object.body.recurring && params.repeatScope !== 'all' && !params.instanceStart) throw new Error('企微重复日程的本次／以后操作需要明确原实例开始时间 instanceStart。');
     } else {
-      const proof = await this.deps.registry.verify(target, kind === 'reminders' ? 'reminders' : kind as 'update' | 'cancel');
-      if (proof.state !== 'verified' || object.capabilities[kind] !== 'allowed') throw new Error('原日程的对象权限或变更影响尚未核验，不会切换来源绕过权限。');
+      if (proof?.state !== 'verified' || object.capabilities[kind] !== 'allowed') throw new Error('原日程的对象权限或变更影响尚未核验，不会切换来源绕过权限。');
     }
     const start = params.start ? new Date(params.start) : object.startTime!, end = params.end ? new Date(params.end) : object.endTime!;
     if (!(start < end)) throw new Error('变更后的结束时间必须晚于开始时间。');
-    params.before = JSON.parse(JSON.stringify(object));
+    if (!params.versionCheck || !params.before) params.before = JSON.parse(JSON.stringify(object));
   }
 
   private invoke(id: string, kind: CalendarMutation, target: SourceTarget, params: Record<string, any>): Promise<{ data: any }> {
@@ -388,7 +456,7 @@ export class SourceCalendarWrites {
     return attendees.every(id => accepted.includes(id));
   }
 
-  private async invite(item: WorkItemRow, operationId: string, target: SourceTarget, eventId: string, attendees: string[]): Promise<Record<string, unknown>> {
+  private async invite(item: WorkItemRow, operationId: string, target: SourceTarget, eventId: string, attendees: string[], guard?: CalendarWriteGuard): Promise<Record<string, unknown>> {
     const id = `${operationId}:invite`;
     try {
       const completed = await this.deps.repos().operations.get(id);
@@ -396,8 +464,8 @@ export class SourceCalendarWrites {
       await this.deps.registry.verify(target, 'create');
       const staged = await this.deps.external.stageWithId(id, item, 'calendar.invite', { sourceTarget: target, eventId, attendees });
       if (!staged.created) return { state: 'succeeded', operationId: id, reused: true };
-      const response = await this.deps.external.perform(id, () => this.deps.lark(['calendar', 'event.attendees', 'create', '--as', 'user', '--calendar-id', target.resource.id,
-        '--event-id', eventId, '--user-id-type', 'open_id', '--data', JSON.stringify({ attendees: attendees.map(user_id => ({ type: 'user', user_id })), need_notification: true })]));
+      const response = await this.deps.external.perform(id, () => whileAuthorized(guard, () => this.deps.lark(['calendar', 'event.attendees', 'create', '--as', 'user', '--calendar-id', target.resource.id,
+        '--event-id', eventId, '--user-id-type', 'open_id', '--data', JSON.stringify({ attendees: attendees.map(user_id => ({ type: 'user', user_id })), need_notification: true })])));
       if (!this.invited(response.data, attendees)) throw unknown('邀请回执未覆盖全部指定参会人，请核对原会议参与人；不重复创建会议或盲重发邀请。');
       await this.deps.repos().operations.update(id, { status: 'succeeded', receipt: { eventId, attendees, sourceTarget: target } });
       return { state: 'succeeded', operationId: id, count: attendees.length };
