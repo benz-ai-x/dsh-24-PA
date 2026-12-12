@@ -144,10 +144,10 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     const outer = clauseVerb(subject.action);
     // Test the boundary after the complete predicate, including complements.
     const objectClause = tail.slice(tail.indexOf('的') + 1);
-    // A duration or page count ending in 的 qualifies a noun. 期末报表
-    // starts a different object, e.g. 对方提交的为期末报表.
-    const modifier = /^(?:为期[0-9一二三四五六七八九十几数多半两]+个?(?:年|月|周|天)|(?:只有|仅有)[0-9一二三四五六七八九十几多半两]+页|(?:包括|包含).+在内)的./u;
-    const independent = /^(?:则|就|却|也|才|又|还|都|仍|只|仅|正|应当|应该|应|必须|需要|将)*(?:是|为(?!民服务)|改为|改成|变为|只有|仅有|包括|包含|有(?=[0-9一二三四五六七八九十几数多半两]))/u;
+    // An attribution can have its own modifier, e.g. 包含报价单的材料.
+    // Otherwise a copula or count after 的 starts a separate assertion.
+    const modifier = /^(?:为期[0-9一二三四五六七八九十几数多半两]+个?(?:年|月|周|天)|(?:只|仅)?有[0-9一二三四五六七八九十几多半两]+页|(?:有(?![0-9一二三四五六七八九十几数多半两]+(?:份|个|件|张|本|项))|包括|包含).+)的./u;
+    const independent = /^(?:则|就|却|也|才|又|还|都|全|共|仍|只|仅|正|应当|应该|应|必须|需要|将)*(?:是|为(?!民服务)|改为|改成|变为|只有|仅有|包括|包含|有(?=[0-9一二三四五六七八九十几数多半两]))/u;
     if (!outer || !(result || signed || reviewed) || (independent.test(objectClause) && !modifier.test(objectClause))) return true;
     // Do not merge the end of an object and the next actor across a space.
     const rawBefore = title.slice(0, [...title.matchAll(/\S/g)][marker.index]?.index);
@@ -161,14 +161,16 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     const product = words.at(-3) ?? '';
     const withVersion = /^[A-Za-z]+[0-9]+$/u.test(name) && /^\d+$/u.test(previousWord)
       && name.length > previousWord.length && product.endsWith(name.slice(0, -previousWord.length)) && name.endsWith(previousWord);
-    // An object with its own number followed by another person may be
-    // two separate instructions. Resolving a numbered title requires a
-    // clear material relation, not just a match on its last character.
+    // A numbered object plus a second actor can be two instructions.
+    // A visit with a complete relative clause has already been checked
+    // above. For bare 来 require a concrete object of the earlier action.
     const singleWord = previousWord.endsWith(name) && /^[A-Za-z0-9_-]+$/u.test(name);
     const numbered = withVersion || (previousWord.endsWith(name) && /^\p{Script=Han}+\d+$/u.test(name));
     const material = /(?:材料|文件|合同|表格|表单|资料|文档|报表|申请表|记录|发票|单据|报价单|报告|方案|文稿|原件|附件|证明)$/u.test(objectClause);
     const materialTask = /^(?:整理|准备|处理|归档|查看|收集|查阅|汇总|检查|核对|审核|复核)$/u.test(outer);
-    const named = /^(?:项目|公司|客户)/u.test(last) && (singleWord || (numbered && materialTask && material));
+    const projectVisit = marker[0] !== '来' && last.startsWith('项目');
+    const named = /^(?:项目|公司|客户)/u.test(last)
+      && (singleWord || (numbered && (projectVisit || (materialTask && material))));
     const describesContent = words.length === 1 || last.length >= object.length || named;
     if (!describesContent) return true;
   }
