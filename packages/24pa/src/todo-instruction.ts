@@ -71,7 +71,9 @@ function clauseVerb(text: string) {
 }
 
 const companyVisit = /(?:到|去|来)(?:我|我们|本|咱们|贵)?公司/u;
-const visitTime = new RegExp('^(.*)' + companyVisit.source + '(?:期间|时|之际)', 'u');
+const visitAdverb = /(?:期间|时|之际)/u;
+const visitTime = new RegExp('^(.*)' + companyVisit.source + visitAdverb.source, 'u');
+const duringVisit = new RegExp('^' + visitAdverb.source, 'u');
 const visitMarker = new RegExp(companyVisit.source + '|来', 'gu');
 
 function visitSubject(before: string, label: string) {
@@ -124,25 +126,32 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     if (qualified?.kind === 'company' && marker.index + marker[0].length === label.length) continue;
     const before = compact.slice(0, marker.index);
     const rest = compact.slice(marker.index + marker[0].length);
-    const inner = marker[0] === '来' ? rest : rest.replace(/^(?:期间|时|之际)/u, '');
+    const inner = marker[0] === '来' ? rest : rest.replace(duringVisit, '');
     if (marker[0] === '来' && before.endsWith('往') && inner.startsWith('交易')) continue;
     const subject = visitSubject(before, label);
     if (subject.kind === 'owner' || (subject.kind === 'omitted' && marker[0] !== '来')) continue;
     const verb = clauseVerb(inner);
-    if (!verb) continue;
+    if (!verb) {
+      // Time and modality do not identify the actor.
+      if (inner !== rest && clauseVerb(inner.replace(/^(?:需要|将会|还要|务必|要|应当|应该|须|需|得|会|将)/u, ''))) return true;
+      continue;
+    }
     // The whole predicate before 的 modifies the material. Do not split
     // 交付、交接 or result complements such as 打印好 after their first verb.
     const tail = inner.slice(verb.length);
     const result = /^(?:好|好后|完|过|完成|完毕|出来|成功|通过|完后)?的./u.test(tail);
     const signed = (verb === '签字' || verb === '盖章') && /^(?:确认|签字|盖章)?(?:过|后)?的./u.test(tail);
-    const reviewed = verb === '审核' && /^确认的./u.test(tail);
+    const reviewed = verb === '审核' && /^确认过?的./u.test(tail);
     const outer = clauseVerb(subject.action);
-    if (!outer || !(result || signed || reviewed) || tail.startsWith('的是')) return true;
+    // Test the boundary after the complete predicate, including complements.
+    if (!outer || !(result || signed || reviewed) || tail.startsWith('的是', tail.indexOf('的'))) return true;
     // Do not merge the end of an object and the next actor across a space.
     const rawBefore = title.slice(0, [...title.matchAll(/\S/g)][marker.index]?.index);
-    const words = rawBefore.trim().replace(/([A-Za-z0-9_-])\s+(?=项目|公司|客户)/gu, '$1').split(/\s+/u);
+    const words = rawBefore.trim().split(/\s+/u);
     const last = words.at(-1)!;
-    const describesContent = words.length === 1 || last.length >= subject.action.length - outer.length;
+    const object = subject.action.slice(outer.length);
+    const named = /^[A-Za-z0-9_-]+$/u.test(object.slice(0, -last.length)) && /^(?:项目|公司|客户)/u.test(last);
+    const describesContent = words.length === 1 || last.length >= object.length || named;
     if (!describesContent) return true;
   }
   for (const match of title.matchAll(/代\s*交/gu)) {
