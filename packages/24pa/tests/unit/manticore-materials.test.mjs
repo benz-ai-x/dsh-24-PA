@@ -522,22 +522,32 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     expect((await calls()).filter(row => row.args.includes('+create'))).toHaveLength(2);
   });
 
-  if (sqlite) it.each(['原件匹配', '回执错配', '正文修改', '回读失败'])('旧发布已保存版本但未发送审核卡，恢复时核对%s', async scenario => {
-    const matches = scenario === '原件匹配';
+  if (sqlite) it.each([
+    { label: '旧版本原件匹配', matches: true },
+    { label: '旧版本回执错配', conflict: { docId: 'different' } },
+    { label: '正文修改', edited: true },
+    { label: '回读失败', offline: true },
+    { label: '识别重试文档错配', current: true, conflict: { docId: 'different' } },
+    { label: '识别重试版本错配', current: true, conflict: { versionId: 'N-1:v9' } },
+    { label: '面板重试文档错配', current: true, panel: true, conflict: { docId: 'different' } },
+  ])('已保存版本但未发送审核卡，恢复时核对$label', async ({ current, panel, conflict, edited, offline, matches }) => {
     await f.rt.db.query("create trigger stop_after_version before update of published_revision on pa24_note_material begin select raise(abort, 'AFTER_VERSION'); end");
     try { await expect(submit()).rejects.toThrow('AFTER_VERSION'); }
     finally { await f.rt.db.query('drop trigger stop_after_version'); }
-    const operationId = await simulateLegacyPublicationParams();
+    const operationId = current ? (await f.rt.repos.operations.forWork(child.id)).find(row => row.action === 'note.publish').id
+      : await simulateLegacyPublicationParams();
     const cards = async () => (await f.rt.repos.outbox.recent(10)).filter(row => row.dedup_key.startsWith('notereview:N-1:v1:'));
     expect(await cards()).toHaveLength(0);
-    if (scenario === '正文修改') await reviseDocument(await f.rt.repos.notes.getVersion('N-1:v1'));
-    if (scenario === '回读失败') await writeFile(join(f.root, 'lark.json.docs.jsonl'), '');
-    if (scenario === '回执错配') await f.rt.repos.operations.update(operationId, { status: 'failed', receipt: { docId: 'different' } });
-    const publish = () => mutation('publish_draft', { expectedRevision: 1 });
+    if (edited) await reviseDocument(await f.rt.repos.notes.getVersion('N-1:v1'));
+    if (offline) await writeFile(join(f.root, 'lark.json.docs.jsonl'), '');
+    const receipt = { ...(await f.rt.repos.operations.get(operationId)).receipt, ...conflict };
+    if (conflict) await f.rt.repos.operations.update(operationId, { status: 'failed', receipt });
+    const publish = current && !panel ? submit : () => mutation('publish_draft', { expectedRevision: 1 });
     if (matches) {
       expect(await publish()).toMatchObject({ version: 1 });
       expect(await publish()).toMatchObject({ version: 1, reused: true });
     } else await expect(publish()).rejects.toThrow(/核对|核验|不存在/);
+    if (conflict) expect(await f.rt.repos.operations.get(operationId)).toMatchObject({ status: 'failed', receipt });
     expect(await cards()).toHaveLength(matches ? 1 : 0);
     expect((await calls()).filter(row => row.args.includes('+create'))).toHaveLength(1);
   });
