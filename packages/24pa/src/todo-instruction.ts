@@ -27,12 +27,19 @@ function deadline(words: string, at: Date, zone: string) {
   return Temporal.PlainDateTime.from(day + 'T' + date[2]).toZonedDateTime(zone, { disambiguation: 'reject' }).toInstant().toString();
 }
 
-// The parser proposes a whole label, never a suffix of one. todoDestination
-// verifies this exact label even when a separate list was specified.
-function topicLabel(title: string) {
+// Only a leading first-person subject can make 来 refer to the owner.
+function ownerSubject(clause: string) {
+  return /^(?:我|本人|自己)(?:来|到公司|去公司)?/u.exec(clause)?.[0];
+}
+
+// Propose only a whole label, never a suffix. Source resolution verifies it.
+function topicLabel(title: string, forAction = false) {
   const qualifiers = [...title.matchAll(/项目|公司/gu)];
-  if (qualifiers.length !== 1) return;
-  const qualifier = qualifiers[0]!;
+  const qualifier = qualifiers[0];
+  if (!qualifier) return;
+  // A second 公司 inside an explicitly personal action is part of its
+  // object. It still cannot choose a destination without an explicit list.
+  if (qualifiers.length > 1 && !(forAction && ownerSubject(title.slice(qualifier.index + qualifier[0].length).trim()))) return;
   const prefix = title.slice(0, qualifier.index).trim();
   const name = prefix.replace(/^提交\s*/u, '');
   const kind = qualifier[0] === '项目' ? 'project' : 'company';
@@ -46,7 +53,8 @@ function personalAction(prefix: string, qualified: TopicLabel) {
   const compact = prefix.replace(/\s+/gu, '');
   const label = qualified?.text.replace(/\s+/gu, '');
   const clause = label && compact.startsWith(label) ? compact.slice(label.length) : compact;
-  return /^(?:(?:我|本人|自己)来?)?(?:提交|上交|核算|核对|复核|审核|整理|收集|查看|查阅|检查|核实|校验|比对|排查|对比|分析|查证|查询|更新|编制|准备|完善|编辑|修改|制定|打印|完成|制作|撰写|编写|起草|填写|汇总|统计|确认|复查|计算|申报|报送|校对|归档|编排|导出|下载|上传|交|写|做)(?:一下|好|相关的?)?$/u.test(clause);
+  const action = clause.slice(ownerSubject(clause)?.length ?? 0);
+  return /^(?:提交|上交|核算|核对|复核|审核|整理|收集|查看|查阅|检查|核实|校验|比对|排查|对比|分析|查证|查询|更新|编制|准备|完善|编辑|修改|制定|打印|完成|制作|撰写|编写|起草|填写|汇总|统计|确认|复查|计算|申报|报送|校对|归档|编排|导出|下载|上传|交|写|做)(?:一下|好|相关的?)?$/u.test(action);
 }
 
 // A marker inside a noun is content only when the surrounding phrase
@@ -67,8 +75,13 @@ function contentMarker(left: string, right: string, qualified: TopicLabel) {
 
 function hasAssignment(title: string, qualified: TopicLabel) {
   const compact = title.replace(/\s+/gu, '');
+  const labelText = qualified?.text.replace(/\s+/gu, '') ?? '';
+  const clause = compact.slice(labelText.length);
+  const self = ownerSubject(clause);
+  const delegation = self?.endsWith('来') ? labelText + clause.slice(self.length) : compact;
+  if (/^.+?(?:到|去)公司(?:核对|复核|整理|检查|提交)/u.test(clause) && !self) return true;
   // An explicit delegation anywhere in the title overrides noun readings.
-  if (/代为|代替|代写|代做|来(?:写|做|办|整理|处理|提交|完成|执行|更新|核对|填写|修改|检查|递交|上交|规划|汇总|打印|确认|跟进|审核)/u.test(compact)) return true;
+  if (/代为|代替|代写|代做|来(?:写|做|办|整理|处理|提交|完成|执行|更新|核对|复核|填写|修改|检查|递交|上交|规划|汇总|打印|确认|跟进|审核)/u.test(delegation)) return true;
   for (const match of title.matchAll(/代\s*交/gu)) {
     // In 迭代交付、现代交通、一代交换机 the noun starts before 代.
     const before = title.slice(0, match.index);
@@ -157,7 +170,7 @@ function creation(body: string, at: Date, timeZone: string) {
   }
   // A prefix of a multi-label title must never gain a qualification that
   // the source resolver cannot verify for the whole title.
-  checkTitle(summary, due !== undefined, topicLabel(summary));
+  checkTitle(summary, due !== undefined, topicLabel(summary, true));
   return { summary, ...(due && { due }) };
 }
 
@@ -203,8 +216,9 @@ function todoDestination(config: SourceConfiguration, { selector, summary = '', 
   // never reinterpret an embedded destination as the title of a personal task.
   if (/清单/u.test(topic) && !/^(?:整理|编制|核对|提交|合并|归档)(?:客户|交付|验收|物料|采购|费用|发货)?清单$/u.test(topic)) return clarify();
   if (/企业微信|飞书|企微/u.test(topic) || /项 +目|公 +司/u.test(summary)) return clarify();
-  const label = topicLabel(summary);
-  const matches = label ? mappings.filter(m => m.kind === label.kind && (m.name === label.prefix || m.name === label.name)) : [];
+  const matching = (label: TopicLabel) => label
+    ? mappings.filter(m => m.kind === label.kind && (m.name === label.prefix || m.name === label.name))
+    : [];
   const ids = new Set<string>();
   if (selector) {
     // 里 and 中 may be part of a registered name or a postposition. Consider
@@ -227,15 +241,17 @@ function todoDestination(config: SourceConfiguration, { selector, summary = '', 
     if (explicit) {
       // Explicit destination wins, but an unregistered phrase before 公司
       // or 项目 cannot hide an actor or a time qualifier.
-      if (label && !matches.length) {
+      const label = topicLabel(summary, true);
+      if (label && !matching(label).length) {
         const codeWithSelf = /^[A-Za-z0-9_-]+$/u.test(label.prefix)
-          && /^(?:我来|本人|自己)/u.test(summary.slice(label.end).trim());
+          && ownerSubject(summary.slice(label.end).trim());
         if (!codeWithSelf) checkTitle(summary, due !== undefined, undefined);
       }
       return [...ids][0]!;
     }
   }
   if (!/项目|公司/u.test(summary)) return [...ids][0];
+  const matches = matching(topicLabel(summary));
   if (!matches.length) return clarify();
   for (const m of matches) ids.add(m.sourceId);
   if (ids.size !== 1) return clarify();
