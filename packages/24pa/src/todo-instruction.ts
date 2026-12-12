@@ -145,14 +145,17 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
   // A new requirement or a separate clause can name its own actor.
   // Neither a conjunction inside it nor a final 我 cancels that actor.
   for (const boundary of raw.matchAll(/(?:需[求要]?|须|应当|要求(?!书|的)|(?<![主重次纪摘必简概])要(?!求)[素点]?|(?<=\p{Script=Han})\s+(?=\p{Script=Han}))/gu)) {
-    const clause = raw.slice(boundary.index + boundary[0].length).replace(/\s+/gu, '');
+    const tail = raw.slice(boundary.index + boundary[0].length);
+    const clause = tail.replace(/\s+/gu, '');
     const document = boundary[0] === '需求'
       || (/^要[素点]$/u.test(boundary[0]) && !raw.slice(0, boundary.index).endsWith('还'));
     if (document) {
       // Never fall back to a verb guess when the complete material
       // cannot be identified. A further actor may use an unknown verb.
-      const nameLength = documentNameLength(clause);
-      if (!nameLength && clause) return false;
+      // A space may introduce a new subject. The optional purpose is
+      // checked separately and must account for all remaining words.
+      const title = tail.split(/\s+/u, 1)[0]!;
+      const nameLength = /^(?:原件|摘要)$/u.test(title) ? title.length : documentNameLength(title);
       const rest = clause.slice(nameLength);
       if (rest && !reviewPurpose.test(rest)) return false;
       continue;
