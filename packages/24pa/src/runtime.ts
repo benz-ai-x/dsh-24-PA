@@ -1309,7 +1309,12 @@ export class PaRuntime {
       this.configError = `读取工作区记录失败，请核对原目录：${(error as Error).message}`;
       return undefined;
     });
-    if (explicit && saved !== undefined && saved?.path !== resolve(explicit)) {
+    // Discovery stores the canonical path. An alias, or a missing target
+    // underneath one, is not evidence of a new workspace.
+    const requested = explicit && saved ? await realpath(explicit).catch(() => null) : explicit;
+    if (explicit && saved && !requested) {
+      this.configError = '找不到指定的工作区，请先恢复原文件夹或选择正确的文件夹。';
+    } else if (explicit && saved !== undefined && saved?.path !== requested) {
       await this.bind(explicit, true);
     } else if (saved !== undefined) {
       try {

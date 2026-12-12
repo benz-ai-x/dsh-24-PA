@@ -183,3 +183,24 @@ it.each(['data/pa24.db', '.24pa/ledger-identity.json'])('历史工作区缺少 %
   await rename(join(f.root, 'preserved'), missing);
   expect((await recover()).workspace.localSessionId).toBe(workspace.localSessionId);
 });
+
+it.each(['ledger', 'folder'])('显式路径经父目录软链接引用同一工作区，缺失 %s 时不补建', async missing => {
+  const alias = join(f.root, 'alias');
+  await symlink(f.root, alias, 'dir');
+  f.options.workspacePath = join(alias, 'owner');
+  await f.rt.start();
+  const { path, localSessionId } = f.rt.snapshot().workspace;
+  expect(path).toBe(join(f.root, 'owner'));
+  await f.rt.stop();
+  const target = missing === 'folder' ? path : join(path, 'data', 'pa24.db');
+  await rename(target, join(f.root, 'preserved'));
+  const restarted = f.make();
+  await restarted.start();
+  expect(restarted.snapshot().setupState).toBe('recovery');
+  await expect(stat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+  await restarted.stop();
+  await rename(join(f.root, 'preserved'), target);
+  const restored = f.make();
+  await restored.start();
+  expect(restored.snapshot()).toMatchObject({ setupState: 'ready', workspace: { path, localSessionId } });
+});
