@@ -3,6 +3,7 @@ import type { TaskPlanAuthorization } from '../task-plan.js';
 import type { SkillRunRow } from './skill-run.js';
 import type { TaskPlanRow } from './task-plan.js';
 import { enqueueOutbox, type OutboxRow } from './outbox.js';
+import { todoQueryFilters } from '../source-todo.js';
 import { taskPlanFingerprint } from '../task-plan-access.js';
 import { buildSpokenVariant } from '../spoken-result.js';
 import { splitWeixinText } from '../weixin-protocol.js';
@@ -79,8 +80,14 @@ const SKILL_CALL_CONFIRMED = `(${RECOVERED_SKILL_WRITE} or (c.status = 'returned
 
 // A rejected task_list filter has not run. It may be corrected for the same
 // source and query. An authorization refusal is not a validation error.
-function taskQueryScope({ status, role, deadline, limit, offset, ...scope }: Record<string, unknown>) {
-  return taskPlanFingerprint(scope);
+function correctedTaskQuery(request: Record<string, unknown>, later: Record<string, unknown>[]): boolean {
+  const { invalid } = todoQueryFilters(request);
+  if (!invalid.length) return false;
+  return later.some(candidate => {
+    const corrected = { ...request };
+    for (const field of invalid) corrected[field] = candidate[field];
+    return taskPlanFingerprint(corrected) === taskPlanFingerprint(candidate);
+  });
 }
 
 /** The details and the retry transaction both require the original result and settled operations. */
@@ -322,17 +329,17 @@ export class PlanResultRepo {
        where c.run_id = $1 and c.tool = 'pa24_work'
          and coalesce(c.arguments->>'action', '') not in ('skill_run', 'skill_resource', 'skill_wait')
        order by c.created_at desc, ${order} desc`, [runId])).rows;
-    const success = new Set<string>(), corrected = new Set<string>();
+    const success = new Set<string>(), taskQueries: Record<string, unknown>[] = [];
     for (const call of calls) {
       const args = typeof call.request === 'string' ? JSON.parse(call.request) : call.request;
       const key = taskPlanFingerprint(args);
       if (success.has(key)) continue;
       if (!call.confirmed) {
-        if (call.invalid_filter && corrected.has(taskQueryScope(args))) continue;
+        if (call.invalid_filter && correctedTaskQuery(args, taskQueries)) continue;
         return false;
       }
       success.add(key);
-      if (args.action === 'task_list') corrected.add(taskQueryScope(args));
+      if (args.action === 'task_list') taskQueries.push(args);
     }
     return true;
   }

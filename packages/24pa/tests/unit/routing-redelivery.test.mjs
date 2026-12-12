@@ -223,6 +223,27 @@ describe('受管业务 Skill 的结果通知', () => {
     expect(await rowOf(f, row.id)).toMatchObject({ status: 'pending' });
   });
 
+  const filtered = { ...query, channel: 'feishu', role: 'responsible', deadline: 'today', offset: 0, limit: 50 };
+  it.each([
+    { role: 'following' }, { deadline: 'overdue' }, { offset: 50 }, { limit: 20 }, { channel: 'wecom' },
+  ])('纠正无效状态时更换其他有效筛选或分页 %j，不能补投', async changes => {
+    const { f, row, runId, inspect } = await resultOf('completed', [
+      { input: { ...filtered, status: 'incomplete' }, result: rejectedList },
+      { input: { ...filtered, ...changes }, result: emptyList },
+    ]);
+    expect.soft((await inspect()).deliveries[0].businessConfirmed).toBe(false);
+    await expect(retry(f, runId, row.id)).rejects.toThrow('业务成功');
+  });
+
+  it.each([{ role: 'invalid' }, { deadline: 'invalid' }, { offset: -1 }, { limit: 201 }, { channel: 'invalid' }])('只纠正无效筛选或分页 %j，可补投', async changes => {
+    const { f, row, runId, inspect } = await resultOf('completed', [
+      { input: { ...filtered, ...changes }, result: rejectedList }, { input: filtered, result: emptyList },
+    ]);
+    expect((await inspect()).deliveries[0].businessConfirmed).toBe(true);
+    await retry(f, runId, row.id);
+    expect(await rowOf(f, row.id)).toMatchObject({ status: 'pending' });
+  });
+
   it.each([
     ['同毫秒内最后一次查询失败', { input: query, result: emptyList }, { input: query, result: failedQuery.result }],
     ['参数纠正后换了来源', { input: { ...query, status: 'incomplete' }, result: rejectedList }, { input: { ...query, sourceId: 'other' }, result: emptyList }],

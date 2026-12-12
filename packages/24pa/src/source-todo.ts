@@ -14,6 +14,22 @@ export type TodoRole = 'all' | 'responsible' | 'following' | 'assigned' | 'creat
 export class TodoQueryValidationError extends Error {
   constructor(message: string) { super(message); this.name = 'TodoQueryValidationError'; }
 }
+/** The query and its delivery evidence must agree on exactly which filters
+ * were rejected. A bad offset, for example, does not invalidate the limit. */
+export function todoQueryFilters(args: Record<string, unknown>) {
+  const role = args.role === undefined || args.role === '' ? null : String(args.role) as TodoRole;
+  const status = String(args.status ?? 'all'), deadline = String(args.deadline ?? 'all');
+  const offset = Number(args.offset ?? 0), limit = Number(args.limit ?? 50);
+  const invalid: string[] = [];
+  if (role !== null && !['all', 'responsible', 'following', 'assigned', 'creator'].includes(role)) invalid.push('role');
+  if (!['all', 'open', 'completed', 'canceled'].includes(status)) invalid.push('status');
+  if (!['all', 'overdue', 'today', 'undated', 'upcoming'].includes(deadline)) invalid.push('deadline');
+  if (!Number.isInteger(offset) || offset < 0) invalid.push('offset');
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) invalid.push('limit');
+  if (args.channel !== undefined && !['feishu', 'wecom'].includes(String(args.channel))) invalid.push('channel');
+  return { role, status, deadline, offset, limit, invalid };
+}
+
 const query = { from: null, to: null };
 interface SourceTodoDeps {
   config(): LegacySourceConfiguration & { timeZone: string };
@@ -65,7 +81,7 @@ export class SourceTodo {
     }
   }
 
-  private selected(args: Record<string, unknown>): SourceRegistration[] {
+  private selected(args: Record<string, unknown>, invalid: string[]): SourceRegistration[] {
     const config = effectiveSources(this.deps.config());
     let entries = config.entries.filter(row => row.domain === 'todo');
     if (args.sourceId !== undefined || args.company !== undefined || args.project !== undefined) entries = [selectSource(config, 'todo', {
@@ -73,23 +89,20 @@ export class SourceTodo {
       ...(args.company !== undefined ? { company: String(args.company) } : {}), ...(args.project !== undefined ? { project: String(args.project) } : {}),
     }, false).source];
     if (args.channel !== undefined) {
-      if (!['feishu', 'wecom'].includes(String(args.channel))) throw new TodoQueryValidationError('待办平台筛选无效；可用 feishu / wecom。');
+      if (invalid.includes('channel')) throw new TodoQueryValidationError('待办平台筛选无效；可用 feishu / wecom。');
       entries = entries.filter(row => row.platform === args.channel);
     }
     return entries;
   }
 
   async query(args: Record<string, unknown> = {}, refresh = true, paginate = true) {
-    const role = args.role === undefined || args.role === '' ? null : String(args.role) as TodoRole;
-    if (role !== null && !['all', 'responsible', 'following', 'assigned', 'creator'].includes(role)) throw new TodoQueryValidationError('待办角色筛选无效；可用 all / responsible / following / assigned / creator。');
-    const status = String(args.status ?? 'all');
-    if (!['all', 'open', 'completed', 'canceled'].includes(status)) throw new TodoQueryValidationError('待办状态筛选无效；可用 all / open / completed / canceled，未完成用 open。');
-    const deadline = String(args.deadline ?? 'all');
-    if (!['all', 'overdue', 'today', 'undated', 'upcoming'].includes(deadline)) throw new TodoQueryValidationError('待办截止筛选无效；可用 all / overdue / today / undated / upcoming。');
-    const offset = Number(args.offset ?? 0), limit = Number(args.limit ?? 50);
-    if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 200) throw new TodoQueryValidationError('待办分页参数无效；offset 为不小于 0 的整数，limit 为 1–200 的整数。');
+    const { role, status, deadline, offset, limit, invalid } = todoQueryFilters(args);
+    if (invalid.includes('role')) throw new TodoQueryValidationError('待办角色筛选无效；可用 all / responsible / following / assigned / creator。');
+    if (invalid.includes('status')) throw new TodoQueryValidationError('待办状态筛选无效；可用 all / open / completed / canceled，未完成用 open。');
+    if (invalid.includes('deadline')) throw new TodoQueryValidationError('待办截止筛选无效；可用 all / overdue / today / undated / upcoming。');
+    if (invalid.includes('offset') || invalid.includes('limit')) throw new TodoQueryValidationError('待办分页参数无效；offset 为不小于 0 的整数，limit 为 1–200 的整数。');
     const search = String(args.query ?? '').trim().toLowerCase();
-    const selected = this.selected(args), snapshot = await this.deps.registry.list();
+    const selected = this.selected(args, invalid), snapshot = await this.deps.registry.list();
     const [locals, relations] = await Promise.all([this.deps.localTasks(), this.deps.relations()]);
     const localObjects = new Map(await Promise.all(locals.map(async task => [task.id, await this.localObjectId(task)] as const)));
     const projectTasks = args.projectId === undefined ? null : await this.deps.projectTasks?.(String(args.projectId)) ?? [];
