@@ -125,11 +125,13 @@ const reviewEnding = new RegExp(ownReview.source + '$', 'u');
 // Read a compound name left to right. An unrecognised subject cannot
 // become part of the name just because a later word ends in 表 or 单.
 function documentNameLength(clause: string) {
-  let pos = 0;
+  // A workflow type qualifies the title at its start. It cannot join
+  // 文档编辑 (possibly the editor) to a following 交接 or 处理 action.
+  let pos = /^(?:交付|交接|跟进|变更处理|处理)/u.exec(clause)?.[0].length ?? 0;
   let confirmed = 0;
   while (pos < clause.length) {
     const rest = clause.slice(pos);
-    const head = /^(?:报告|规范|文档|记录表|文件|表|单|书)(?:原件|复印件|正本|副本)?/u.exec(rest);
+    const head = /^(?:报告|规范|文档|记录表|文件|表[格单]?|单|书)(?:的?(?:附件|原件|复印件|正本|副本)|[vV]\d+(?:\.\d+)*)?/u.exec(rest);
     if (head) {
       pos += head[0].length;
       confirmed = pos;
@@ -138,7 +140,7 @@ function documentNameLength(clause: string) {
       if (!/^(?:文档|文件)$/u.test(head[0])) break;
       continue;
     }
-    const word = /^(?:综合|分类|逐项|变更|调研|调查|记录|差异|影响|优先级|规格|登记|交付|交接|跟进|处理)/u.exec(rest)?.[0] ?? taskVerb(rest);
+    const word = /^(?:综合|分类|逐项|变更|调研|调查|记录|差异|影响|优先级|规格|登记)/u.exec(rest)?.[0] ?? taskVerb(rest);
     if (!word || word === '交') break;
     pos += word.length;
   }
