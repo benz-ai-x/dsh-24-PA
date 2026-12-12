@@ -9,6 +9,7 @@ import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { SqliteDb } from '../../lib/sqlite.js';
 
 const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=';
+const appId = 'test-app';
 const owner = 'ou_synthetic';
 async function until(read) {
   for (let i = 0; i < 100; i++) {
@@ -29,10 +30,10 @@ it('手写笔记的人工审核凭证只覆盖冻结版本，只有另行授权�
     const config = { ...DEFAULT_CONFIG, storage: 'sqlite', mode: 'feishu', ownerOpenId: owner, folderToken: 'folder',
       tasklistId: 'tasks', calendarId: 'primary', appIdEnv: 'PA24_TEST_APP', appSecretEnv: 'PA24_TEST_SECRET' };
     await writeFile(join(workspace, 'AGENTS.md'), '# 24私助隔离验收\n\n```json\n' + JSON.stringify(config) + '\n```\n');
-    await writeFile(state, JSON.stringify({ ownerOpenId: owner }));
+    await writeFile(state, JSON.stringify({ appId, ownerOpenId: owner }));
     await writeFile(join(bin, 'lark-cli'), `#!${process.execPath}\nawait import(${JSON.stringify(resolve('tests/helpers/stub-lark-cli.mjs'))});\n`);
     await chmod(join(bin, 'lark-cli'), 0o755);
-    const env = { PA24_WORKSPACE: workspace, PA24_TRANSPORT: 'fake', PA24_TEST_APP: 'test-app', PA24_TEST_SECRET: 'test-secret',
+    const env = { PA24_WORKSPACE: workspace, PA24_TRANSPORT: 'fake', PA24_TEST_APP: appId, PA24_TEST_SECRET: 'test-secret',
       PA24_LARK_STUB_STATE: state, PATH: bin + ':' + process.env.PATH };
     host = await bootHost({ env });
     const ready = async () => (await host.waitUntil(s => s.workspace && s.transport?.connected, { label: '隔离资料工作区' })).workspaceBinding;
@@ -40,7 +41,7 @@ it('手写笔记的人工审核凭证只覆盖冻结版本，只有另行授权�
     db = new SqliteDb(join(workspace, 'data', 'pa24.db'));
     const rows = async (query, values = []) => (await db.query(query, values)).rows;
     const rpc = (type, input = {}) => host.api('action', { type, workspaceBinding, ...input });
-    const inject = input => rpc('test.inject', { event: { appId: 'test-app', senderOpenId: owner, chatType: 'p2p', eventId: crypto.randomUUID(), ...input } });
+    const inject = input => rpc('test.inject', { event: { appId, senderOpenId: owner, chatType: 'p2p', eventId: crypto.randomUUID(), ...input } });
     const read = ref => rpc('ontology.read', { ref });
     const execute = (ref, params) => rpc('ontology.act', { action: 'executeCandidate', ref, params });
     const journal = async name => (await readFile(`${state}.${name}.jsonl`, 'utf8')).trim().split('\n').map(JSON.parse);
@@ -96,7 +97,7 @@ it('手写笔记的人工审核凭证只覆盖冻结版本，只有另行授权�
     expect(afterReplay).toBe(1);
     expect((await rows('select id from pa24.task')).length).toBe(1);
 
-    await writeFile(state, JSON.stringify({ ownerOpenId: owner, loseNext: { command: 'calendar.events.create' } }));
+    await writeFile(state, JSON.stringify({ appId, ownerOpenId: owner, loseNext: { command: 'calendar.events.create' } }));
     await expect(execute(calendar.ref, authorize(calendar))).rejects.toThrow('结果未知');
     await expect(execute(calendar.ref, authorize(calendar))).rejects.toThrow('结果未知');
     expect((await rows("select id from pa24.action_operation where id like 'note.action:%' and status='unknown'")).length).toBe(1);

@@ -149,6 +149,8 @@ describe.skipIf(!version)('官方连接器共载（真实 Loader，当前宿主�
     const supplied = snapshot.readiness.items.find(row => row.id === 'vendor-cli').message;
     expect(supplied).toContain(`lark-cli：官方连接器提供（@deepseek-ai/dsh-feishu@${version}，${larkPath}）`);
     expect(supplied).toContain(`wecom-cli：官方连接器提供（@deepseek-ai/dsh-wecom@${version}，${wecomPath}）`);
+    const links = await host.api('applications', { workspaceBinding: snapshot.workspaceBinding });
+    expect(links.connectors).toEqual({ feishu: 'official', wecom: 'official' });
     // The host line names the installed connector versions.
     expect(snapshot.readiness.items.find(row => row.id === 'host').message).toContain(`官方连接器 @deepseek-ai/dsh-feishu@${version}、@deepseek-ai/dsh-wecom@${version}`);
     const access = await host.api('action', { type: 'connection.check' });

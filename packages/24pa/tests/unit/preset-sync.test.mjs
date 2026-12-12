@@ -82,12 +82,12 @@ describe('宿主版本三串一致性（#114/#118 守卫）', () => {
     // The scoped execution guard still uses the root tool registry API from 0.2.3-alpha.3
     // (getAll()/setRoot(); schemas()/setExecutor() were removed there).
     // Older hosts retain their separately published plugin versions.
-    expect(engines).toBe('0.3.0-alpha.1');
+    expect(engines).toBe('0.3.0-rc.1');
     expect(pkg.engines.node).toBe('^24.22.3 || >=26.13.1');
     // The SQLite requirement message quotes the same range.
     expect(NODE_REQUIREMENT).toBe(pkg.engines.node);
-    expect(pkg.peerDependencies['@deepseek-ai/cordis']).toBe('~4.2.0-alpha.4');
-    expect(pkg.peerDependencies['@deepseek-ai/schemastery']).toBe('~3.20.0-alpha.4');
+    expect(pkg.peerDependencies['@deepseek-ai/cordis']).toBe('~4.2.0');
+    expect(pkg.peerDependencies['@deepseek-ai/schemastery']).toBe('~3.20.0');
     // Clean clones run the isolated tool runtime without an adjacent harness.
     expect(pkg.devDependencies['@deepseek-ai/dsh-session-data-persisted']).toBe(engines);
     // The generated preset must come from the same baseline the package targets.

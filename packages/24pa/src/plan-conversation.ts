@@ -5,6 +5,7 @@ import type { DigestService } from './digest-service.js';
 import type { TaskPlanService } from './task-plan-service.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
 import type { TaskPlanAuthorization } from './task-plan.js';
+import type { GuidedMorning } from './setup-conversation.js';
 import { taskPlanFingerprint, planAuthorizationScope } from './task-plan-access.js';
 import { taskPlanTimeZone } from './task-plan.js';
 
@@ -13,11 +14,11 @@ export class WeixinPlanRefusal extends Error {}
 interface ConversationContext { binding: string; authority: string; repos: Repos }
 interface Preview {
   id: string; binding: string; authority: string; parent: string; source: WorkOwnerInput; expires: number;
-  input: Record<string, unknown>; value: { fingerprint: string; revision?: number; authorization?: TaskPlanAuthorization | null }; create: boolean;
-  created?: TaskPlanRow; command?: Record<string, unknown>; result?: unknown;
+  input: Record<string, unknown>; value: { fingerprint: string; firstAt?: string; revision?: number; authorization?: TaskPlanAuthorization | null }; create: boolean;
+  created?: TaskPlanRow; command?: Record<string, unknown>; result?: unknown; guidedSubmitted?: boolean;
 }
-function serviceKind(row: TaskPlanRow) {
-  if (row.schedule_spec.at && ['morning', 'evening', 'weekly', 'once'].includes(row.kind)) return 'once';
+export function serviceKind(row: TaskPlanRow) {
+  if (row.schedule_spec?.at && ['morning', 'evening', 'weekly', 'once'].includes(row.kind)) return 'once';
   if (!row.task_config) return row.kind;
   return ({ 'daily-planning': 'morning', 'digest-morning': 'morning', 'daily-review': 'evening', 'digest-evening': 'evening', 'digest-weekly': 'weekly' })[row.skill];
 }
@@ -49,6 +50,7 @@ export class PlanConversation {
   constructor(private readonly deps: {
     context(): ConversationContext | null; plans: TaskPlanService;
     ownerInput(item: WorkItemRow): Promise<WorkOwnerInput | null>;
+    guidedMorning?(id: string, sessionId: string): Promise<GuidedMorning>;
     sourceAuthority?(source: WorkOwnerInput): Promise<string>;
     businessResult?(row: TaskPlanRow): Promise<unknown>;
     legacyBuiltin(skill: string): Promise<boolean>;
@@ -119,8 +121,17 @@ export class PlanConversation {
       expiresAt: new Date(now + 15 * 60000).toISOString(), pendingConfirmation: true,
       confirmationMessage: '请先向主人展示时间、时区、执行方式、语音、投递目标和权限。主人可回复 confirmationText，或用 continuationConfirmationText 按原交办编号继续确认。采用完整原文后，调用 digest_control {op:"confirm",previewId,instruction:主人完整原文}，不能截取确认子串。预览未执行写入。' };
   }
+  private guided(id: unknown, item: WorkItemRow, source: WorkOwnerInput) {
+    if (!this.deps.guidedMorning || item.origin !== 'local' || source.kind !== 'session' || source.sourceId !== item.parent_session_id) {
+      throw this.refusal(item, '晨报设置编号只可在原本地会话使用。');
+    }
+    return this.deps.guidedMorning(String(id), item.parent_session_id);
+  }
   async enable(input: Record<string, unknown>, item: WorkItemRow) {
-    const { context, source } = await this.owner(item), kind = String(input.kind ?? 'morning');
+    const { context, source } = await this.owner(item), setupIntentId = input.setupIntentId;
+    const guided = setupIntentId === undefined ? null : await this.guided(setupIntentId, item, source);
+    if (guided) input = { kind: 'morning', time: guided.time, timeZone: guided.timeZone, channel: guided.channel };
+    const kind = String(input.kind ?? 'morning');
     if (!['morning', 'evening', 'weekly', 'once'].includes(kind)) throw this.refusal(item, '计划类型无效。');
     if (source.kind === 'weixin' && (input.skill && !COMMON_SKILLS.includes(String(input.skill).replace(/^builtin:/, '')) || input.channel === 'weixin')) throw this.refusal(item, '微信里只能管理常用内置业务计划，也不能在这里把通知目标改成微信；结果发到微信须在电脑端为选定计划设置。');
     const matches = await this.candidates(kind, undefined, source.kind === 'weixin');
@@ -135,10 +146,14 @@ export class PlanConversation {
     const legacyInput = { kind, skill: draft.legacySkillName,
       time: String((form.timing as Record<string, unknown>).time ?? '').replace(/^(\d{2}:\d{2})$/, '$1:00'), weekdays: (form.timing as Record<string, unknown>).weekdays, at: draft.scheduleSpec.at,
       timeZone: draft.configuration.timeZone, voice: form.delivery.voice, intentKey: randomUUID() };
-    const custom = source.kind === 'weixin' ? null : await this.deps.customPreview(legacyInput);
+    const custom = source.kind === 'weixin' || guided ? null : await this.deps.customPreview(legacyInput);
     const value = custom ?? await this.deps.plans.creationPreview(form);
-    return this.offer({ ...form, ...(custom ? { legacyInput, legacyPlanId: custom.planId } : {}), serviceKind: kind, existingPlanIds: matches.map(row => row.id).sort() },
-      { ...value, ...(matches.length ? { existingPlans: matches.map(row => ({ planId: row.id, title: row.title, status: row.status })),
+    if (guided && (!('authorization' in value) || value.authorization?.delivery?.target !== guided.recipient.ownerId || value.nextTimes[0] !== guided.firstAt)) {
+      throw this.refusal(item, '投递身份或首次运行时间已改变，请重新预览。');
+    }
+    return this.offer({ ...form, ...(guided ? { setupIntentId } : {}), ...(custom ? { legacyInput, legacyPlanId: custom.planId } : {}), serviceKind: kind, existingPlanIds: matches.map(row => row.id).sort() },
+      { ...value, ...(guided ? { readSources: guided.sources, recipient: guided.recipient, firstAt: guided.firstAt } : {}),
+        ...(matches.length ? { existingPlans: matches.map(row => ({ planId: row.id, title: row.title, status: row.status })),
         message: `将额外新建一份计划，现有 ${matches.length} 份同类计划保留。${value.message}` } : {}) }, item, source, true);
   }
   async control(input: Record<string, unknown>, item: WorkItemRow): Promise<unknown> {
@@ -170,6 +185,18 @@ export class PlanConversation {
     }
     throw this.refusal(item, '计划操作须为 pause/resume/stop/adjust/voice/skill/confirm。');
   }
+  /** A lost save/enable response can only be resolved from receipts and
+   * the current panel record. Never dispatch a second mutation on replay. */
+  private async guidedReceipt(context: ConversationContext, preview: Preview, repeated: boolean) {
+    const repo = context.repos.taskPlans;
+    const saved = preview.created ?? await repo.ownerChoiceReceipt(preview.id + '-save:done');
+    const enabled = await repo.ownerChoiceReceipt(preview.id + '-enable:done');
+    const plan = saved ? await repo.get(saved.id) : null;
+    const verified = !!plan && enabled?.id === plan.id;
+    return { plan, repeated, verificationRequired: !verified, workspaceBinding: context.binding,
+      message: verified ? '已回读原计划，当前启用状态以计划记录为准。执行与投递另看实际回执。'
+        : '设置结果未完全确认，请到定时任务核对原记录，未重复提交。' };
+  }
   private async confirm(input: Record<string, unknown>, item: WorkItemRow) {
     const { context, source } = await this.owner(item, input.instruction ?? '');
     const preview = this.previews.get(String(input.previewId ?? ''));
@@ -180,6 +207,10 @@ export class PlanConversation {
     if (!Object.values(confirmationTexts(preview.id, item.id)).includes(String(input.instruction))
       || !source.messages.some(message => message.text === input.instruction && !preview.source.messages.some(old => old.id === message.id))) throw this.refusal(item, '需要主人在预览后回复该计划的确认文字；模型 confirm 参数或原请求不算确认。');
     return this.deps.gate(`plan-conversation:${context.binding}`, async () => {
+      if (preview.guidedSubmitted) {
+        if (source.kind !== 'session' || source.sourceId !== item.parent_session_id || item.origin !== 'local') throw this.refusal(item, '请回原本地会话核对。');
+        return this.guidedReceipt(context, preview, true);
+      }
       if (preview.result) return presented(preview.result, source.kind === 'weixin');
       if (!preview.create) {
         if (source.kind === 'weixin') {
@@ -194,13 +225,21 @@ export class PlanConversation {
       } else {
         if (!preview.created) {
           if (taskPlanFingerprint((await this.candidates(preview.input.serviceKind, undefined, source.kind === 'weixin')).map(row => row.id).sort()) !== taskPlanFingerprint(preview.input.existingPlanIds)) throw this.refusal(item, '预览后同类计划已改变，请重新选择或预览，未重复创建。');
+          const guided = preview.input.setupIntentId === undefined ? null : await this.guided(preview.input.setupIntentId, item, source);
           const fresh = await this.deps.plans.creationPreview(preview.input);
+          if (guided && fresh.nextTimes[0] !== guided.firstAt) throw this.refusal(item, '首次运行时间已改变，请重新预览。');
           if (fresh.fingerprint !== preview.value.fingerprint) throw this.refusal(item, '预览后配置、Skill 或授权目标已改变，请重新预览。');
-          preview.created = (await this.deps.plans.change({ ...preview.input, op: 'save', requestId: `${preview.id}-save` })).plan;
+          preview.guidedSubmitted = !!guided;
+          try { preview.created = (await this.deps.plans.change({ ...preview.input, op: 'save', requestId: `${preview.id}-save` })).plan; }
+          catch (error) {
+            if (guided) return this.guidedReceipt(context, preview, false);
+            throw error;
+          }
         }
         if (!preview.command) {
           const check = await this.deps.plans.preview({ id: preview.created.id, workspaceBinding: context.binding });
-          if (check.revision !== preview.created.revision || !('authorization' in check) || !check.authorization || !preview.value.authorization
+          if (check.revision !== preview.created.revision || preview.guidedSubmitted && check.nextTimes[0] !== preview.value.firstAt
+            || !('authorization' in check) || !check.authorization || !preview.value.authorization
             || taskPlanFingerprint(planAuthorizationScope(check.authorization)) !== taskPlanFingerprint(planAuthorizationScope(preview.value.authorization))) {
             throw new Error(`计划 ${preview.created.id} 已保存为暂停；配置或授权目标已改变，请重新预览该计划，未启用。`);
           }
@@ -208,7 +247,11 @@ export class PlanConversation {
             op: 'enable', requestId: `${preview.id}-enable`, fingerprint: check.fingerprint, confirm: true };
         }
         try { preview.result = await this.deps.plans.change(preview.command); }
-        catch (error) { throw new Error(`计划 ${preview.created.id} 已保存；启用尚未确认，请在原计划核对，勿重复创建。${(error as Error).message}`); }
+        catch (error) {
+          if (preview.guidedSubmitted) return this.guidedReceipt(context, preview, false);
+          throw new Error(`计划 ${preview.created.id} 已保存；启用尚未确认，请在原计划核对，勿重复创建。${(error as Error).message}`);
+        }
+        if (preview.guidedSubmitted) return this.guidedReceipt(context, preview, false);
       }
       return presented(preview.result, source.kind === 'weixin');
     });

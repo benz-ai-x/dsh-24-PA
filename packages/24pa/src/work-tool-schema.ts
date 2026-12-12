@@ -73,6 +73,7 @@ export const workToolProperties = {
   linkTaskGuid: string,
   linkEventId: string,
   planId: string,
+  setupIntentId: { type: 'string', description: '本地设置晨报已就绪时，digest_enable 原样传入 setup_preview、setup_resume 或 setup_confirm 返回的编号。' },
   previewId: { type: 'string', description: '周期计划预览返回的标识；确认时原样提供，不自行生成。' },
   afterSeconds: { type: 'integer' },
   timeZone: string,

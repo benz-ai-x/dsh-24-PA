@@ -1,3 +1,4 @@
+import { workspaceFiles } from '../helpers/workspace-files.mjs';
 import { afterEach, beforeEach, it, expect, vi } from 'vitest';
 import { mkdtemp, mkdir, rm, writeFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,6 +18,7 @@ async function runtime() {
   const session = { header: { cwd: path, agentPreset: 'pa24' }, *ownEvents() {} };
   let agent = { session, ctx: {} };
   const ctx = { get: () => null, skills: { register: () => () => {}, get: async name => name === 'chosen' ? structuredClone(definition) : undefined, list: async () => [definition] },
+    fs: workspaceFiles(),
     workspaceRegistry: { create: async p => ({ id: p, path: p, title: '24私助' }) },
     sessionController: { create: async () => {}, rename: async () => {}, resolveAgent: async () => ({ agent }) },
     subagents: { startActivation: async spec => { starts.push(spec); }, interrupt: () => {}, sendMessage: vi.fn(), drainDescendants: async () => {} },

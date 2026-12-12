@@ -23,7 +23,7 @@ beforeEach(async () => {
     nativeRows = nativeRows.map(old => old.id === id ? row : old); return { record: row, updated: true }; } };
   const get = f.ctx.get; f.ctx.get = name => name === 'schedule' ? native : get(name);
   const state = join(f.root, 'lark.json'), bin = join(f.root, 'lark-cli');
-  await writeFile(state, JSON.stringify({ ownerOpenId: 'owner', appId: 'cli_test_app' }));
+  await writeFile(state, JSON.stringify({ ownerOpenId: 'owner', appId: 'app' }));
   await writeFile(bin, '#!/usr/bin/env node\nprocess.env.PA24_LARK_STUB_STATE=' + JSON.stringify(state) + ';\nawait import(' + JSON.stringify(resolve('tests/helpers/stub-lark-cli.mjs')) + ');\n'); await chmod(bin, 0o755); f.options.larkCliBin = bin;
   await f.rt.bind(await f.workspace('plan-consistency', { mode: 'feishu', ownerOpenId: 'owner', folderToken: 'folder', tasklistId: 'list',
     maxWorkers: 8, enabledWorkers: ['reminders', 'skill', 'digest', 'calendar'], extraBusinessSkills: ['daily-planning', 'daily-review'] }));
@@ -145,4 +145,59 @@ it('PC-06/07 未采用、过期、换身份及换工作区的确认不能写入'
   await f.rt.bind(await f.workspace('different-workspace', { enabledWorkers: ['reminders'] }));
   expect((await execute(confirmed.child, confirmed.input)).isError).toBe(true);
   expect(await f.rt.repos.digests.listPlans()).toEqual([]); expect(creates).toBe(0);
+});
+
+it('UX10 本地八点晨报在确认前复核已登记来源和首次时间，重放只留下一个同一编号的计划', async () => {
+  const setup = () => f.rt.setupWorkspace({ action: 'setup_preview', goal: 'morning', time: '08:00' }, parent);
+  ownerSays('每天八点发晨报。');
+  const ready = await setup();
+  expect(ready).toMatchObject({ state: 'ready', time: '08:00:00', timeZone: 'Asia/Shanghai', recipient: { ownerId: 'owner' } });
+  const child = await delegate('每天八点发晨报。');
+  const preview = await run(child, { action: 'digest_enable', kind: 'morning', setupIntentId: ready.setupIntentId, time: '21:00', channel: 'wecom', op: 'new' });
+  expect(preview).toMatchObject({ pendingConfirmation: true, firstAt: ready.firstAt, readSources: ready.sources,
+    configuration: { skillId: 'builtin:daily-planning' }, scheduleSpec: { daily: { time: '08:00:00', time_zone: 'Asia/Shanghai' } },
+    authorization: { delivery: { channel: 'feishu', target: 'owner' } } });
+  expect(await f.rt.repos.digests.listPlans()).toEqual([]);
+  const accepted = await confirm(preview);
+  const [one, two] = await Promise.all([run(accepted.child, accepted.input), run(accepted.child, accepted.input)]);
+  expect(one.plan.id).toBe(two.plan.id);
+  const panel = await f.rt.taskPlans.inspect({ workspaceBinding: f.rt.workspaceBinding, id: one.plan.id });
+  expect(panel.plan).toMatchObject({ status: 'active', owner_enabled: true, skill: 'daily-planning', schedule_spec: { daily: { time: '08:00:00' } } });
+  ownerSays('我已经有每天八点的晨报吗？');
+  expect(await setup()).toMatchObject({ state: 'existing', plans: [{ planId: one.plan.id }] });
+  expect(creates).toBe(1);
+});
+
+it('UX10 原来源指向的真实日历发生变化，旧晨报预览不得启用', async () => {
+  ownerSays('每天八点发晨报。');
+  const ready = await f.rt.setupWorkspace({ action: 'setup_preview', goal: 'morning', time: '08:00' }, parent);
+  const child = await delegate('每天八点发晨报。');
+  const preview = await run(child, { action: 'digest_enable', setupIntentId: ready.setupIntentId });
+  await writeFile(join(f.root, 'lark.json'), JSON.stringify({ ownerOpenId: 'owner', appId: 'cli_test_app', primaryCalendarId: 'other' }));
+  const accepted = await confirm(preview);
+  expect((await execute(accepted.child, accepted.input)).isError).toBe(true);
+  expect(await f.rt.repos.digests.listPlans()).toEqual([]);
+  expect(creates).toBe(0);
+});
+
+it.each(['save', 'enable'])('UX10 晨报 %s 回执丢失只从面板和原操作记录核对，不重放写入', async op => {
+  ownerSays('每天八点发晨报。');
+  const ready = await f.rt.setupWorkspace({ action: 'setup_preview', goal: 'morning', time: '08:00' }, parent);
+  const child = await delegate('每天八点发晨报。');
+  const preview = await run(child, { action: 'digest_enable', setupIntentId: ready.setupIntentId });
+  const accepted = await confirm(preview);
+  const change = f.rt.taskPlans.change.bind(f.rt.taskPlans);
+  const writes = vi.spyOn(f.rt.taskPlans, 'change').mockImplementation(async input => {
+    const response = await change(input);
+    if (input.op === op) throw new Error('lost response');
+    return response;
+  });
+  const first = await run(accepted.child, accepted.input);
+  const replay = await run(accepted.child, accepted.input);
+  expect(first.plan.id).toBe(replay.plan.id);
+  expect(first.verificationRequired).toBe(op === 'save');
+  expect(replay).toMatchObject({ repeated: true, plan: { owner_enabled: op === 'enable' } });
+  expect(writes).toHaveBeenCalledTimes(op === 'save' ? 1 : 2);
+  expect(await f.rt.repos.digests.listPlans()).toHaveLength(1);
+  expect(creates).toBe(op === 'save' ? 0 : 1);
 });

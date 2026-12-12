@@ -1,3 +1,4 @@
+import { CliUnavailableError } from './cli-source.js';
 import { runCliProcess } from './cli-gateway.js';
 import { Temporal } from '@js-temporal/polyfill';
 
@@ -50,11 +51,60 @@ export class WecomCliError extends Error {
   }
 }
 
+export function wecomFailure(error: unknown) {
+  if (error instanceof CliUnavailableError) return 'connectorUnavailable';
+  if (!(error instanceof WecomCliError)) return 'fault';
+  if (error.errcode === 850002) return 'unauthorized';
+  if (error.errcode === 850003) return 'expired';
+  if (error.errcode === 853006) return 'unavailable';
+  return error.outcome === 'unknown' ? 'timeout' : 'fault';
+}
+
+// Only forward a WeCom authorization page. Never copy the surrounding CLI
+// output, OAuth callbacks, nested redirects or arbitrary query fields.
+const renewalFields = new Set(['service', 'from', 'forceInnerBrowser', 'aibotid', 'str_aibotid', 'type',
+  'ww_vw', 'ww_vh', 'for_native', 'bar_style_type', 'pc_bar_bg', 'hide_more_btn']);
+export type WecomService = 'calendar' | 'todo';
+const renewalTargets = { calendar: { type: '2', service: 'calendar' }, todo: { type: '5', service: 'tasks' } };
+export function wecomRenewal(error: unknown, service: WecomService, authority: string): string | undefined {
+  if (!(error instanceof WecomCliError) || !['unauthorized', 'expired'].includes(wecomFailure(error))) return;
+  const link = error.helpMessage?.match(/https:\/\/[^\s<>"'，。；（）()]+/i)?.[0];
+  if (!link) return;
+  try {
+    const url = new URL(link);
+    if (url.origin !== 'https://work.weixin.qq.com' || url.username || url.password || url.hash) return;
+    const expected = renewalTargets[service], params = url.searchParams;
+    if (url.pathname === '/ai/aiHelper/authorizationList') {
+      if (params.get('type') !== expected.type) return;
+    } else if (url.pathname !== '/auth' || params.get('service') !== expected.service) return;
+    for (const [key, value] of params) {
+      if (!renewalFields.has(key) || params.getAll(key).length !== 1 || !/^[\w,.-]{1,128}$/.test(value)) return;
+      if (key === 'type' && value !== expected.type || key === 'service' && value !== expected.service) return;
+      // Never guess an equivalence between a numeric ID and a string alias.
+      if ((key === 'aibotid' || key === 'str_aibotid') && 'bot:' + value !== authority) return;
+    }
+    return url.href;
+  } catch { return; }
+}
+
 export interface WecomCliResult {
   /** Parsed stdout with the identity prefix fields stripped. */
   data: any;
   /** Parsed stdout as returned (prefix fields included). */
   raw: any;
+}
+
+// Some service responses contain both identities. A generic security notice
+// has neither, in which case a fresh whoami supplies the second observation.
+export function wecomActor(raw: unknown) {
+  const context = String((raw as any)?.extra_identity_context ?? '').replace(/\s+/g, ' ');
+  const person = /授权真人用户身份：\s*名字：(.+?)\s*ID：([A-Za-z0-9_-]+)/.exec(context);
+  const bot = /机器人身份：\s*名字：.+?\s*ID：([A-Za-z0-9_-]+)/.exec(context);
+  if (!person || !bot) {
+    if (/授权真人用户身份：|机器人身份：/.test(context)) throw new Error('企微身份回执不完整，请重新核对账号和机器人。');
+    return null;
+  }
+  return { name: person[1]!.trim(), ownerId: person[2]!, authority: 'bot:' + bot[1]! };
 }
 
 const PREFIX_FIELDS = ['security_notice', 'extra_identity_context', 'help_instruction'] as const;
@@ -119,7 +169,7 @@ export function runWecomCli(options: WecomCliOptions, args: readonly string[]): 
       throw new WecomCliError(
         `企微 CLI 失败（${parsed.error.code}）：${parsed.error.message ?? '无错误说明'}`,
         'failed',
-        undefined,
+        Number.isSafeInteger(parsed.error.code) ? parsed.error.code : undefined,
         undefined,
         parsed,
       );
@@ -189,10 +239,16 @@ function tzOffsetMillis(date: Date, timeZone: string): number {
 
 // ---- F23: proactive service-auth renewal alert --------------------------------
 
+export function wecomRenewalGuide(label: string, link?: string) {
+  const action = link ? `请在企业微信内[点击这里](${link})授权「${label}」。`
+    : `请本人打开企业微信「工作台 → 智能机器人 → 对应机器人 → 授权管理」，授权「${label}」。`;
+  return action + `若机器人由他人创建，请联系创建者处理「${label}」，勿转发本人授权链接。完成后重新检查这一项。`;
+}
+
 export interface WecomAuthAlertPlan {
   /** Day-scoped outbox dedup key: repeats within the same day collapse. */
   dedupKey: string;
-  /** Owner-facing notification text (renewal guidance verbatim). */
+  /** Owner-facing notification text (validated renewal guidance). */
   text: string;
 }
 
@@ -212,11 +268,10 @@ export function wecomAuthAlertPlan(
   const lines = renewals.map(s => {
     const label = WECOM_SERVICE_NAMES[s.id]?.zh ?? s.id;
     const stateLabel = s.state === 'expired' ? '已过期' : '未授权';
-    const guidance = s.helpMessage ? `；续期指引（原文）：${s.helpMessage}` : '';
-    return `- ${label}：${stateLabel}${guidance}`;
+    return `- ${label}：${stateLabel}。${s.helpMessage || wecomRenewalGuide(label)}`;
   });
   return {
     dedupKey: `wecom-auth:${ids}:${dayKey}`,
-    text: `企微服务授权需要本人续期（在企微 App 内打开链接重新授权，完成后可让我再检查一次）：\n${lines.join('\n')}`,
+    text: `请在企业微信内按以下指引逐项授权，完成后再检查一次。\n${lines.join('\n')}`,
   };
 }

@@ -1,3 +1,4 @@
+import { workspaceFiles } from '../helpers/workspace-files.mjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -18,6 +19,7 @@ async function fixture() {
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   const sessions = new Map(), catalogs = new Map();
   const ctx = { skills: null, get: name => name === 'sessionQuery' ? { observeSession: async id => ({ projections: { values: { subagentCatalog: catalogs.get(id) ?? [] } }, [Symbol.dispose]: () => {} }) } : name === 'agents' ? sessions : null,
+    fs: workspaceFiles(),
     workspaceRegistry: { create: async path => ({ id: path, path, title: '24私助' }) },
     sessionController: { create: async request => { sessions.set(request.sessionId, { id: request.sessionId, ctx: {}, session: { header: { cwd: request.workspaceId, agentPreset: request.agentPreset } } }); return { sessionId: request.sessionId }; }, rename: async () => {}, resolveAgent: async id => sessions.has(id) ? { agent: sessions.get(id) } : { error: new Error('missing agent') } },
     subagents: { drainDescendants: async () => {} },

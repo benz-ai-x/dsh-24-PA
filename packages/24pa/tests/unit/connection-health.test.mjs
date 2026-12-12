@@ -1,3 +1,4 @@
+import { workspaceFiles } from '../helpers/workspace-files.mjs';
 import { beforeAll, afterAll, beforeEach, describe, it, expect } from 'vitest';
 import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -47,6 +48,8 @@ for (const backend of ['sqlite', 'postgres']) describe(`M07 ${backend}`, () => {
   it('刷新无探测，无活动不是故障，新配置不能沿用旧证据', async () => {
     expect((await health.snapshot()).evidence.find(row => row.scope === 'feishu.receive').state).toBe('no_activity'); expect(calls).toBe(0);
     await health.check(['workspace', 'wecom']); expect(calls).toBe(1); expect((await health.snapshot()).evidence.find(row => row.scope === 'wecom.push-authorization').state).toBe('unverified');
+    const saved = (await new ConnectionHealth(deps).snapshot()).evidence.find(row => row.scope === 'wecom.calendar');
+    expect(saved.detail).toEqual({ result: 'expired', identityVerified: true });
     version = 'config-2'; expect((await health.snapshot()).evidence.find(row => row.scope === 'workspace').state).toBe('stale'); expect(calls).toBe(1);
   });
   it('六小时巡检、静默、重启去重和每日限额；失败不改投', async () => {
@@ -169,6 +172,6 @@ for (const backend of ['sqlite', 'postgres']) describe(`M07 ${backend}`, () => {
     await repos.inbox.insertRejected({ eventId: 'foreign', source: 'feishu', kind: 'message', payload: {} }, '非主人');
     const stats = (await health.snapshot()).traffic; expect(stats.channels.reduce((sum, row) => sum + Number(row.count), 0)).toBe(205); expect(stats.inbox[0].status).toBe('rejected');
     const path = join(root, 'AGENTS.md'), original = '# 个人规则不可覆盖\n\n```json\n' + JSON.stringify(DEFAULT_CONFIG) + '\n```\n'; await writeFile(path, original + '\n新规则');
-    await expect(writeWorkspaceConfiguration(root, { maxWorkers: 4 }, async () => {}, { expectedConfigHash: hash(original) })).rejects.toThrow(/已被修改/); expect(await readFile(path, 'utf8')).toBe(original + '\n新规则');
+    await expect(writeWorkspaceConfiguration(root, { maxWorkers: 4 }, async () => {}, { fs: workspaceFiles(), expectedConfigHash: hash(original) })).rejects.toThrow(/已被修改/); expect(await readFile(path, 'utf8')).toBe(original + '\n新规则');
   });
 });

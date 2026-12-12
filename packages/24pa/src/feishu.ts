@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { PaConfig } from './config.js';
-import { runLarkCli, type LarkCliOptions } from './lark.js';
+import { runLarkCli, verifiedLarkUser, type LarkCliOptions } from './lark.js';
 import { redactDiagnostic } from './diagnostic-redaction.js';
 import { CliUnavailableError, type CliLocation } from './cli-source.js';
 
@@ -224,9 +224,9 @@ export function setupNextSteps(config: PaConfig, result: Omit<AccessDiagnostics,
     // #307: linking the app and signing in are the official Feishu plugin's page operations.
     steps.push('飞书插件尚未登录账号：请本人在宿主「插件」页打开「飞书插件」，先「关联飞书应用」，再「登录飞书账号」（指南·块 B）。');
   } else if (auth === 'unbound') {
-    steps.push(`ownerOpenId 未绑定：把本次检查返回的 auth.openId（当前为 ${String(user.openId ?? '未知')}）填入 AGENTS.md（指南·收尾）。`);
+    steps.push(`ownerOpenId 未绑定：在「飞书接入」核验登录账号（本次为 ${String(user.openId ?? '未知')}），由本人确认后保存。`);
   } else if (auth === 'mismatch') {
-    steps.push('飞书插件登录的用户或应用与配置主人不一致：请本人在「飞书插件」页核对登录账号，必要时退出后重新登录；或确认后把 ownerOpenId 改为实际登录用户（指南·故障对照表）。');
+    steps.push('飞书插件登录的用户或应用与配置主人不一致：请本人在「飞书插件」页核对登录账号，必要时退出后重新登录。已登记的主人不能更换或清空。');
   } else if (auth === 'unverified') {
     steps.push('用户令牌有效性未确认：请本人在「飞书插件」页重新登录后复查（指南·故障对照表）。');
   } else if (auth === 'error') {
@@ -237,8 +237,8 @@ export function setupNextSteps(config: PaConfig, result: Omit<AccessDiagnostics,
     // 打断下方 all-clear（否则存量工作区永远差一步「配置知识库」）。
     if (String(resource.state) === 'missing') {
       if (resource.id === 'wiki') continue;
-      const where = resource.id === 'folder' ? 'folderToken（飞书云文档文件夹链接复制 token）' : resource.id === 'tasklist' ? 'tasklistId（飞书任务清单链接复制 guid）' : 'calendarId';
-      steps.push(`${String(resource.label)}未配置：获取 ${where} 并填入 AGENTS.md（指南·收尾）。`);
+      const where = resource.id === 'folder' ? 'folderToken' : resource.id === 'tasklist' ? 'tasklistId' : 'calendarId';
+      steps.push(`${String(resource.label)}（${where}）未配置：请在「飞书接入」按名称选择并确认保存。`);
     } else if (String(resource.state) === 'error') {
       const extra = resource.id === 'wiki' ? '；核对 wikiNodeToken 是否为有效知识库节点链接 token' : '';
       steps.push(`${String(resource.label)}读取失败：多为权限点未开通或应用未发布新版本；对照指南·块 A 的权限清单并重新发布${extra}。`);
@@ -262,8 +262,9 @@ export async function inspectAccess(
   workspace: { path: string; sourceHash: string },
   extraSecrets: string[] = [],
   expectedAppId = '',
+  bindingMatches?: (appId: string, tenantKey: string) => Promise<boolean>,
 ): Promise<AccessDiagnostics> {
-  const collected = await collectAccess(config, cli, workspace, extraSecrets, expectedAppId);
+  const collected = await collectAccess(config, cli, workspace, extraSecrets, expectedAppId, bindingMatches);
   return { ...collected, nextSteps: setupNextSteps(config, collected) };
 }
 
@@ -273,6 +274,7 @@ async function collectAccess(
   workspace: { path: string; sourceHash: string },
   extraSecrets: string[] = [],
   expectedAppId = '',
+  bindingMatches?: (appId: string, tenantKey: string) => Promise<boolean>,
 ): Promise<Omit<AccessDiagnostics, 'nextSteps'>> {
   const result: Omit<AccessDiagnostics, 'nextSteps'> = {
     checkedAt: new Date().toISOString(),
@@ -318,7 +320,7 @@ async function collectAccess(
     const user = data?.identities?.user;
     const matched = !!config.ownerOpenId && user?.openId === config.ownerOpenId;
     const appMatched = !!expectedAppId && data?.appId === expectedAppId;
-    const verified = data?.verified === true && user?.tokenStatus === 'valid';
+    const verified = verifiedLarkUser(data);
     result.auth = status(
       !user?.openId ? 'missing' : !config.ownerOpenId ? 'unbound' : !matched || (expectedAppId && data?.appId && !appMatched) ? 'mismatch' : verified && (!expectedAppId || appMatched) ? 'ok' : 'unverified',
       !user?.openId
@@ -333,9 +335,14 @@ async function collectAccess(
               : '身份匹配，但令牌有效性未确认',
       { profile: config.larkProfile, userName: user?.userName ?? null, openId: user?.openId ?? null, appId: data?.appId ?? null,
         tenantKey: data?.tenantKey ?? user?.tenantKey ?? null, applicationMatched: expectedAppId ? appMatched : null,
-        verified, matched, tokenStatus: user?.tokenStatus ?? null },
+        verified, matched, tokenStatus: user?.tokenStatus ?? user?.status ?? null },
     );
     if (!matched || !verified || (expectedAppId && !appMatched)) return result;
+    if ((data.tenantKey && user.tenantKey && data.tenantKey !== user.tenantKey) ||
+      bindingMatches && !await bindingMatches(data.appId || '', data.tenantKey || user.tenantKey || '')) {
+      result.auth = { ...result.auth, state: 'mismatch', message: '飞书应用或企业与已确认的主人归属不符，未读取资源。' };
+      return result;
+    }
     result.resources = await Promise.all(
       resources.map(async ([id, label, value, args]) => {
         // 与上方初始 map 同口径：wiki 缺省是合法回退，不是配置缺口。

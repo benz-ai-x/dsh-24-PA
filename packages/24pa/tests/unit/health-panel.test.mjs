@@ -104,9 +104,9 @@ describe('M07 接入与配置：真实 React DOM 操作', () => {
   });
   it('修复入口携带诊断、字段与配置版本，并以当前绑定重验对应范围', async () => {
     await openCard('飞书');
-    const row = [...container.querySelectorAll('.pa24-resource')].find(node => node.textContent.includes('旧配置证据已过期'));
+    const row = [...container.querySelectorAll('.pa24-resource')].find(node => node.textContent.includes('旧配置或身份的证据已过期'));
     await click([...row.querySelectorAll('button')].find(node => node.textContent === '定位修复配置'));
-    const context = container.querySelector('[aria-label="修复上下文"]'); expect(context.textContent).toContain('旧配置证据已过期'); expect(context.textContent).not.toContain('old-config'); expect(container.querySelector('[data-config-field=feishuAppId]')).toBeTruthy();
+    const context = container.querySelector('[aria-label="修复上下文"]'); expect(context.textContent).toContain('旧配置或身份的证据已过期'); expect(context.textContent).not.toContain('old-config'); expect(container.querySelector('[data-config-field=feishuAppId]')).toBeTruthy();
     await click(button('修复后只读重验'));
     expect(requests.find(row => row.payload.type === 'health.check').payload).toMatchObject({ scopes: ['feishu'], workspaceBinding: 'binding-a' });
   });

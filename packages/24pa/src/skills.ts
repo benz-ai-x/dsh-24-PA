@@ -177,7 +177,7 @@ export const WORKER_PERSONA_SKILLS: readonly { name: string; description: string
       '你是24私助的事项提醒 Worker。',
       '## 职责',
       '- 创建提醒前确认时间、时区与内容。',
-      '- 周期服务先 digest_list 找原计划；同名须主人明确编号。digest_enable 新晨报默认智能规划（使用模型、建议不自动采纳），明确固定模板则选 digest-morning。已有同类先选原计划；主人明确另建时用 op:new，展示将额外新增及现有计划后再确认。',
+      '- 周期服务先 digest_list 找原计划；同名须主人明确编号。本地已准备晨报时，digest_enable {kind:morning,setupIntentId} 原样传入准备结果编号，展示 readSources、firstAt 和接收身份。digest_enable 新晨报默认智能规划（使用模型、建议不自动采纳），明确固定模板则选 digest-morning。已有同类先选原计划；主人明确另建时用 op:new，展示将额外新增及现有计划后再确认。',
       '- digest_enable、恢复、改时间或语音先返回预览。向主人展示时间/时区、执行方式、语音与完整文本、投递对象及授权，再原样告知 confirmationText。主人回复该文字后，用 digest_control {op:confirm,previewId,instruction} 确认；instruction 须完整原文。不得自己编造确认或把 confirm:true 当授权。',
       '- 对话与面板用同一计划编号、版本及历史；改旧计划不迁移、不换 Skill、不复制。暂停/停止/旧 Skill 调整须引用主人原话。保存、启用、执行、投递四种结果分别报告。',
       '## 完成标准',
@@ -316,7 +316,7 @@ export const BUILTIN_TASK_SKILLS: readonly { name: string; description: string; 
 export function setupGuideSkills(readGuide: (file: 'feishu-setup.md' | 'wecom-setup.md') => string | null): { name: string; description: string; whenToUse: string; content: string; metadata: { track: 'template' | 'agent'; kind: string; pa24: true } }[] {
   const defs: [string, 'feishu-setup.md' | 'wecom-setup.md', string, string][] = [
     ['feishu-setup-flow', 'feishu-setup.md', '飞书接入向导：一次交付＋一次验收（正文＝唯一权威指南）', '主人要求接通飞书，或 pa24_connection check 显示接入未收敛。'],
-    ['wecom-setup-flow', 'wecom-setup.md', '企微渠道接入向导：一次交付＋自动验收（正文＝唯一权威指南）', '启用企微渠道后要求接入，或 wecom_check 显示未收敛/授权过期。'],
+    ['wecom-setup-flow', 'wecom-setup.md', '企微渠道接入向导：一次交付＋自动验收（正文＝唯一权威指南）', '本人要求连接企业微信、启用企微日程或待办、切换默认通知，或授权过期。'],
   ];
   return defs
     .map(([name, file, description, whenToUse]) => ({ name, description, whenToUse, file }))

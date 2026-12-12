@@ -22,7 +22,9 @@ export const PANEL_RPC = {
   endpoints: {
     snapshot: 'snapshot',
     home: 'home',
+    applications: 'applications',
     action: 'action',
+    feishuSetup: 'feishu.setup',
     memory: 'memory',
     memoryHistory: 'memory.history',
     health: 'health',
@@ -69,11 +71,13 @@ export const PANEL_RPC = {
   },
   actions: {
     workspaceBind: 'workspace.bind',
+    workspaceStart: 'workspace.start',
     workspaceReload: 'workspace.reload',
     workspaceConfigUpdate: 'workspace.config-update',
     workspaceSecretUpdate: 'workspace.secret-update',
     connectionCheck: 'connection.check',
     connectionWecomCheck: 'connection.wecom-check',
+    applicationCheck: 'application.check',
     healthCheck: 'health.check',
     healthTest: 'health.test',
     healthTestCleanup: 'health.test.cleanup',
@@ -127,10 +131,12 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
           const endpoint = body.endpoint ?? '';
           const payload = body.payload ?? {};
           const E = PANEL_RPC.endpoints;
+          if (endpoint === E.feishuSetup) return respond({ ok: true, value: await runtime.feishuSetup.handle(payload, request.signal) });
           if (endpoint === E.action) return respond({ ok: true, value: await action(runtime, payload) });
           if (endpoint === E.snapshot && runtime.closed) return respond({ ok: true, value: { ...runtime.snapshot(), work: [], outbox: [], configMeta: { fields: CONFIG_FIELDS } } });
           return await runtime.inspectWorkspace(async () => {
             if (endpoint === E.weixin) return respond({ ok: true, value: await runtime.weixinDesktop(payload) });
+            if (endpoint === E.applications) return respond({ ok: true, value: await runtime.applicationLinks(payload.workspaceBinding) });
             if (endpoint === E.healthSnapshot) return respond({ ok: true, value: await runtime.healthSnapshot(payload.workspaceBinding) });
             if (endpoint === E.healthTestPreview) return respond({ ok: true, value: await runtime.connectionTest(payload, 'preview') });
             if (endpoint === E.configEvidence) return respond({ ok: true, value: await runtime.configurationEvidence(payload.workspaceBinding) });
@@ -245,6 +251,7 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   [PANEL_RPC.actions.ontologyRead]: (runtime, payload) => runtime.ontologyDesktop(payload),
   [PANEL_RPC.actions.ontologyCatalog]: (runtime, payload) => runtime.ontologyDesktop(payload),
   [PANEL_RPC.actions.materialChange]: (runtime, payload) => runtime.changeMaterial(payload),
+  [PANEL_RPC.actions.applicationCheck]: (runtime, payload) => runtime.checkAppAccess(payload),
   [PANEL_RPC.actions.healthCheck]: (runtime, payload) => runtime.checkHealth(payload),
   [PANEL_RPC.actions.healthTest]: (runtime, payload) => runtime.connectionTest(payload, 'execute'),
   [PANEL_RPC.actions.healthTestCleanup]: (runtime, payload) => runtime.connectionTest(payload, 'cleanup'),
@@ -256,7 +263,14 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   [PANEL_RPC.actions.todosVerify]: (runtime, payload) => runtime.verifyTodos(payload),
   [PANEL_RPC.actions.workspaceBind]: async (runtime, payload) => {
     const path = String(payload.path ?? '');
-    return runtime.bind(path, true).then(() => snapshot(runtime));
+    const expected = payload.workspaceBinding;
+    if (expected !== null && typeof expected !== 'string') throw new Error('工作区绑定标识无效，请刷新页面后重新选择。');
+    return runtime.bind(path, true, expected).then(() => snapshot(runtime));
+  },
+  [PANEL_RPC.actions.workspaceStart]: async (runtime, payload) => {
+    if (Object.hasOwn(payload, 'path')) throw new Error('快速开始的目录由宿主创建，请勿指定路径。');
+    await runtime.startWorkspace(payload.setupToken);
+    return snapshot(runtime);
   },
   [PANEL_RPC.actions.workspaceReload]: runtime => runtime.reloadWorkspace().then(() => snapshot(runtime)),
   [PANEL_RPC.actions.workspaceConfigUpdate]: (runtime, payload) => {
@@ -286,7 +300,7 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   [PANEL_RPC.actions.digestRunNow]: (runtime, payload) => runtime.digestRunNow(String(payload.planId ?? '')),
   [PANEL_RPC.actions.ttsProbe]: runtime => runtime.ttsProbe(),
   [PANEL_RPC.actions.ttsTest]: runtime => runtime.ttsTestSend(),
-  [PANEL_RPC.actions.robotOpen]: async runtime => ({ sessionId: await runtime.openLocalSession() }),
+  [PANEL_RPC.actions.robotOpen]: async (runtime, payload) => ({ sessionId: await runtime.openLocalSession(typeof payload.workspaceBinding === 'string' ? payload.workspaceBinding : null) }),
   [PANEL_RPC.actions.roleRegister]: async (runtime, payload) => {
     const definition = payload.definition as Record<string, unknown> | undefined;
     if (!definition || typeof definition !== 'object') throw new Error('缺少角色定义。');

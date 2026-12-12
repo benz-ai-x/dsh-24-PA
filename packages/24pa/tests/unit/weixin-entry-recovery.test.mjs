@@ -11,6 +11,7 @@ import { WeixinAccess } from '../../lib/weixin-access.js';
 // #314: what the entry says when the access session or the credentials cannot be restored, and the way back
 // that keeps the binding. The ledger and the credential file are real; the Host session services and the
 // iLink endpoint are stand-ins. The real Loader path is covered by weixin.e2e.mjs.
+let available, workspaceBinding, updates;
 let root, db, repos, access, binding, identity, live, stored, created, resumed, sent;
 const notFound = () => Object.assign(new Error('session not found'), { name: 'SessionPersistenceNotFoundError' });
 const agentOf = (id, header, events = []) => ({ session: { id, header: { id, ...header }, ownEvents: () => events } });
@@ -30,10 +31,12 @@ beforeEach(async () => {
     : name === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-flash' }) }
     : name === 'agentPresets' ? { mount: async () => {} } : null,
     sessions: { get: () => live?.session, flush: async () => true }, workspaceRegistry: { get: () => ({ attachSession: async () => {} }) } };
-  access = new WeixinAccess({ host, context: () => ({ workspaceId: 'workspace', hostWorkspaceId: 'host-workspace', workspacePath: root, binding: 'binding', repo: repos.weixin, outbox: repos.outbox }),
-    available: () => true, execute: work => work(), received: () => {},
-    request: async endpoint => {
-      if (endpoint.endsWith('getupdates')) return { http: 200, data: { ret: 0, msgs: [], get_updates_buf: '' } };
+  available = true; workspaceBinding = 'binding';
+  updates = () => ({ http: 200, data: { ret: 0, msgs: [], get_updates_buf: '' } });
+  access = new WeixinAccess({ host, context: () => ({ workspaceId: 'workspace', hostWorkspaceId: 'host-workspace', workspacePath: root, binding: workspaceBinding, repo: repos.weixin, outbox: repos.outbox }),
+    available: () => available, execute: work => work(), received: () => {},
+    request: async (endpoint, options) => {
+      if (endpoint.endsWith('getupdates')) return updates(options.body.get_updates_buf);
       if (endpoint.includes('get_bot_qrcode')) return { http: 500, data: {} };
       if (endpoint.endsWith('sendmessage')) { sent.push(endpoint); return { http: 200, data: { ret: 0 } }; }
       throw new Error('Unexpected external endpoint');
@@ -45,6 +48,44 @@ const own = () => ({ header: { id: binding.session_id, cwd: root, agentPreset: '
 const settled = async check => { for (let n = 0; n < 100; n++) { const state = await access.snapshot(); if (check(state)) return state; await new Promise(resolve => setTimeout(resolve, 20)); } throw new Error('微信入口没有在预期时间内到达目标状态'); };
 const corrupt = async () => { await mkdir(join(root, '.24pa/weixin'), { recursive: true }); await writeFile(join(root, '.24pa/weixin/secrets.json'), '{incomplete'); };
 const credentials = () => new WeixinCredentialVault(root).save({ ...identity, base: 'https://ilinkai.weixin.qq.com', token: 'test-private-token', context: 'test-private-context' });
+
+async function holdFirstPoll() {
+  stored = own(); await credentials();
+  const pending = Promise.withResolvers(), cursors = [];
+  updates = cursor => {
+    cursors.push(cursor);
+    if (cursors.length === 1) return pending.promise;
+    return { http: 200, data: { ret: 0, msgs: [], get_updates_buf: 'resumed' } };
+  };
+  await access.start();
+  await vi.waitFor(() => expect(cursors).toHaveLength(1));
+  return { pending, cursors };
+}
+
+it.each(['response', 'error'])('工作区保存配置时轮询返回 %s：不推进游标，同一绑定恢复后继续收信', async result => {
+  const { pending, cursors } = await holdFirstPoll();
+  available = false;
+  if (result === 'error') pending.reject(new Error('request failed during configuration update'));
+  else pending.resolve({ http: 200, data: { ret: 0, msgs: [], get_updates_buf: 'uncommitted' } });
+  await new Promise(resolve => setImmediate(resolve));
+  expect((await repos.weixin.get(binding.generation)).cursor).toBe(cursors[0]);
+  available = true;
+  await vi.waitFor(async () => expect((await repos.weixin.get(binding.generation)).cursor).toBe('resumed'), { timeout: 2000 });
+  expect(cursors[1]).toBe(cursors[0]);
+});
+
+it.each(['stop', 'switch'])('工作区不可用期间发生 %s：旧轮询丢弃迟到回复，不能继续收信', async operation => {
+  const { pending, cursors } = await holdFirstPoll();
+  available = false;
+  if (operation === 'switch') workspaceBinding = 'new-binding';
+  const stopping = operation === 'stop' ? access.stop() : null;
+  pending.resolve({ http: 200, data: { ret: 0, msgs: [], get_updates_buf: 'stale' } });
+  await stopping;
+  available = true;
+  await new Promise(resolve => setTimeout(resolve, 450));
+  expect(cursors).toHaveLength(1);
+  expect((await repos.weixin.get(binding.generation)).cursor).toBe(cursors[0]);
+});
 
 it('接入会话的持久文件缺失：说清缺的是会话、凭据完好，并给出重建与解绑两条下一步', async () => {
   await credentials(); await access.start();

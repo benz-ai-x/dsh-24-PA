@@ -15,7 +15,8 @@ import type { BusinessToolPolicy } from './business-tool-scope.js';
 import { TaskPlanAccess, taskPlanFingerprint, planAuthorizationScope, itemReadAllowed } from './task-plan-access.js';
 import { bridgeScheduleService } from './schedule-bridge.js';
 import { TaskPlanService } from './task-plan-service.js';
-import { PlanConversation, WeixinPlanRefusal, weixinPlanAllowed } from './plan-conversation.js';
+import { SetupConversation } from './setup-conversation.js';
+import { PlanConversation, WeixinPlanRefusal, serviceKind, weixinPlanAllowed } from './plan-conversation.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
 import { TaskPlanEngine } from './task-plan-engine.js';
 import { PlanResults } from './plan-results.js';
@@ -38,8 +39,8 @@ const feishuSwitchedOn = (config: PaConfig | null | undefined): boolean => confi
 /** F42：角色注册占位（≥10 字过校验）；真实 persona 在 Worker 启动时自 skill 目录装载。 */
 const SKILL_SOURCED_PERSONA_PLACEHOLDER = '职责、完成标准与边界经任务 skill（worker-persona-*）在会话启动时装载；此处仅注册占位。';
 import { createRequire } from 'node:module';
-import { mkdir, realpath, stat, readFile, writeFile, rename, rm } from 'node:fs/promises';
-import { basename, isAbsolute, join } from 'node:path';
+import { link, lstat, mkdir, mkdtemp, readdir, realpath, rmdir, stat, readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, NativeScheduleService, SessionTitleService, AgentRegistry, ProfileContextService } from './host.js';
 import { VendorClis, CliUnavailableError, CLI_SOURCE_LABELS, hasOfficialConnectors, unusableCli, type CliLocation, type PackageResolver, type VendorCli } from './cli-source.js';
 import type { ChannelCli } from './channel-deps.js';
@@ -73,11 +74,13 @@ import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js
 import { captureBusinessReads, IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
 import { template, ConfigError, validateConfig, QWENNOTE_TOOL_PREFIX, QWENNOTE_TOOL_WILDCARD, VOLC_TTS_VOICES, noteParentToken, type PaConfig } from './config.js';
+import { appEvidence, appTools, checkWecomService } from './application-links.js';
 import { qwennoteChannelState } from './local-tool-access.js';
+import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
 import { DEFAULT_LARK_PROFILE, runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
 import { writeSecretStore, secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
-import { readWorkspaceConfiguration, writeWorkspaceConfiguration, mergeWorkspaceConfiguration, type WorkspaceConfiguration } from './workspace-config.js';
+import { readWorkspaceConfiguration, writeWorkspaceConfiguration, mergeWorkspaceConfiguration, type ReserveOwner, type WorkspaceConfiguration } from './workspace-config.js';
 import { configurationImpactKinds } from './config-impact.js';
 import { SdkFeishuTransport, FakeFeishuTransport, inspectAccess, cliOptions, type FeishuTransport, type InboundEvent, type AccessDiagnostics } from './feishu.js';
 import { HandwritingPipeline } from './handwriting-pipeline.js';
@@ -108,7 +111,7 @@ import { SourceTodoWrites } from './source-todo-writes.js';
 import { SourceCalendar } from './source-calendar.js';
 import { SourceCalendarWrites } from './source-calendar-writes.js';
 import { OperationReceipts } from './operation-receipts.js';
-import { effectiveSources, sourceConfigurationFingerprint, sourceScopeFingerprint, SourcePreparationError, type SourcePlatform } from './source-config.js';
+import { effectiveSources, sourceConfigurationFingerprint, sourceScopeFingerprint, SourceError, SourcePreparationError, type SourcePlatform } from './source-config.js';
 import { legacyContinuationEvidence, type LegacyEvidence } from './legacy-work-evidence.js';
 import { skillContract, skillHash, readSkillFile } from './skill-package.js';
 import { skillRequirements } from './skill-requirements.js';
@@ -168,6 +171,15 @@ export class HostStartupError extends Error {
     super(message);
     this.name = 'HostStartupError';
   }
+}
+
+interface SetupWriteGuard {
+  binding: string;
+  sourcesHash: string;
+  sourceHash: string;
+  impactVersion: string;
+  verifyTarget(): Promise<void>;
+  reserveOwner?: ReserveOwner;
 }
 
 export interface RuntimeOptions {
@@ -247,6 +259,7 @@ export class PaRuntime {
     execute: work => this.executions.detached(() => this.executions.run(work)),
   });
   private workspaceBinding: string | null = null;
+  private firstSetup: { directory: string; token: string } | null = null;
   private backupWorkspaceId: string | null = null;
   readonly backups = new BackupService(() => {
     if (!this.workspace || !this.repos || !this.config || !this.workspaceBinding || !this.backupWorkspaceId) throw new Error('尚未绑定工作区。');
@@ -447,7 +460,28 @@ export class PaRuntime {
     createCalendar: (item, args) => this.calendarWrite(item, 'create', args),
   });
 
+  readonly feishuSetup = new FeishuSetup({
+    read: work => this.inspectWorkspace(work),
+    context: binding => {
+      this.assertWorkspaceBinding(binding);
+      if (!this.config || !this.repos || this.closed) throw new Error('工作区不可用。');
+      const appId = this.secretValue('feishuAppId');
+      return { binding, appId, config: this.config, repos: this.repos, sources: this.sourceRegistry, version: this.connectionVersion(), sourceHash: this.sourceHash,
+        credentials: !!appId && !!this.secretValue('feishuAppSecret'), connected: !!this.transport,
+        run: async args => (await runLarkCli({ ...this.larkOptions, timeoutMs: Math.min(this.options.cliTimeoutMs, 10_000) }, args)).data };
+    },
+    impact: (...args) => this.configurationImpact(...args),
+    save: (...args) => this.updateWorkspaceConfig(...args),
+  });
+
+  private async feishuBindingMatches(appId: string, tenantKey: string): Promise<boolean> {
+    const configured = this.secretValue('feishuAppId');
+    return !!this.config?.ownerOpenId && !!this.repos && (!configured || configured === appId)
+      && !await feishuBindingConflict(this.repos, this.config.ownerOpenId, appId, tenantKey);
+  }
+
   private readonly sourceAccess = new SourceAccess({
+    feishuBindingMatches: (appId, tenantKey) => this.feishuBindingMatches(appId, tenantKey),
     config: () => this.config!,
     lark: args => runLarkCli(this.larkOptions, args),
     wecom: args => this.wecomChannels.wecomRun(args),
@@ -472,7 +506,7 @@ export class PaRuntime {
     this.wecomIdentity = row;
     if (row.changed) {
       this.forgetWecomAccess();
-      throw new Error('企微真人或机器人绑定已改变；旧身份成功证据失效。请在接入卡核对原交办、待发与新身份后确认，未自动接受新绑定。');
+      throw new SourceError('企微真人或机器人绑定已改变；旧身份成功证据失效。请在接入卡核对原交办、待发与新身份后确认，未自动接受新绑定。');
     }
   }
   private sourceConnectionHash(platform: 'feishu' | 'wecom'): string {
@@ -651,6 +685,18 @@ export class PaRuntime {
   readonly skillRuns: SkillRuns;
   readonly taskPlans: TaskPlanService;
   private readonly planConversation: PlanConversation;
+  private readonly setupConversation = new SetupConversation(this, {
+    context: () => {
+      if (!this.workspaceBinding || !this.config || !this.repos) throw new Error('尚未绑定工作区。');
+      return { binding: this.workspaceBinding, sourceHash: this.sourceHash, configVersion: this.connectionVersion(), authority: this.planConversationAuthority() };
+    },
+    owner: agent => this.captureOwnerInput(agent),
+    identity: channel => this.sourceAccess.identity(channel),
+  });
+
+  setupWorkspace(input: Record<string, unknown>, agent: DshAgent) {
+    return this.gate('setup:' + agent.id, () => this.setupConversation.run(input, agent));
+  }
   readonly runHistory: RunHistory;
   readonly planEngine: TaskPlanEngine;
   private readonly planResults: PlanResults;
@@ -902,6 +948,7 @@ export class PaRuntime {
     this.taskPlans = new TaskPlanService({ context: planContext, skills: this.skillRuns, management: this.skillManagement,
       lifecycle: this.digest.plans, access: this.taskPlanAccess, gate: (key, work) => this.gate(key, work) });
     this.planConversation = new PlanConversation({ plans: this.taskPlans,
+      guidedMorning: (id, sessionId) => this.setupConversation.guidedMorning(id, sessionId),
       context: () => { const context = planContext(); return context ? { ...context, authority: this.planConversationAuthority() } : null; },
       sourceAuthority: async source => {
         if (source.kind !== 'weixin') return this.planConversationAuthority();
@@ -1246,10 +1293,14 @@ export class PaRuntime {
     return candidate.list();
   }
 
-  private async writeRuntimeJson(path: string, value: unknown): Promise<void> {
+  private async writeRuntimeJson(path: string, value: unknown, options: { createOnly?: boolean } = {}): Promise<void> {
     const tmp = `${path}.${randomUUID()}.tmp`;
     await mkdir(join(path, '..'), { recursive: true });
-    try { await writeFile(tmp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 }); await rename(tmp, path); }
+    try {
+      await writeFile(tmp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+      if (options.createOnly) await link(tmp, path);
+      else await rename(tmp, path);
+    }
     finally { await rm(tmp, { force: true }); }
   }
 
@@ -1299,13 +1350,25 @@ export class PaRuntime {
       await this.cleanup();
       return;
     }
-    if (this.options.workspacePath) {
-      await this.bind(this.options.workspacePath, true);
-    } else {
+    const explicit = this.options.workspacePath;
+    const saved = await this.readSavedWorkspace().catch(error => {
+      this.configError = `读取工作区记录失败，请核对原目录：${(error as Error).message}`;
+      return undefined;
+    });
+    // Discovery stores the canonical path. An alias, or a missing target
+    // underneath one, is not evidence of a new workspace.
+    const requested = explicit && saved ? await realpath(explicit).catch(() => null) : explicit;
+    if (explicit && saved && !requested) {
+      this.configError = '找不到指定的工作区，请先恢复原文件夹或选择正确的文件夹。';
+    } else if (explicit && saved !== undefined && saved?.path !== requested) {
+      await this.bind(explicit, true);
+    } else if (saved !== undefined) {
       try {
-        const saved = await this.readSavedWorkspacePath();
-        if (saved) await this.bind(saved);
-        else this.configError = '尚未选择24私助工作区目录；请在「24私助工作区」面板绑定。';
+        if (saved) await this.switchWorkspace(() => this.recoverWorkspace(saved.path, saved.preparing));
+        else {
+          this.firstSetup = { directory: dirname(resolve(this.options.stateDirectory)), token: randomUUID() };
+          this.configError = '尚未选择24私助工作区目录；请在「24私助工作区」面板绑定。';
+        }
       } catch (error) {
         // Recovery never creates a replacement for missing owner data. Keep the
         // panel available so the owner can locate/rebind the original directory.
@@ -1340,15 +1403,55 @@ export class PaRuntime {
     this.startedAt = nowIso();
   }
 
-  private async readSavedWorkspacePath(): Promise<string | null> {
-    try {
-      const saved = JSON.parse(await readFile(join(this.options.stateDirectory, 'workspace.json'), 'utf8'));
-      if (typeof saved.path !== 'string' || !isAbsolute(saved.path)) throw new Error('工作区发现记录无效。');
-      return saved.path;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+  private get setupState(): 'new' | 'ready' | 'recovery' | 'unavailable' {
+    if (this.closed || this.startupError || !this.startedAt) return 'unavailable';
+    if (this.workspace) return 'ready';
+    return this.firstSetup ? 'new' : 'recovery';
+  }
+
+  private async readSavedWorkspace(): Promise<{ path: string; preparing?: string } | null> {
+    const file = join(this.options.stateDirectory, 'workspace.json');
+    // A dangling link or an unreadable record is a recovery case, never a fresh start.
+    const entry = await lstat(file).catch(error => {
+      if (error.code === 'ENOENT') return null;
       throw error;
+    });
+    if (!entry) return null;
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    if (typeof saved?.path !== 'string' || !isAbsolute(saved.path)) throw new Error('工作区发现记录无效。');
+    if (saved.preparing !== undefined && typeof saved.preparing !== 'string') throw new Error('工作区准备记录无效。');
+    return saved;
+  }
+
+  private async setupDirectoryId(path: string): Promise<string> {
+    const info = await lstat(path, { bigint: true });
+    if (!info.isDirectory() || dirname(path) !== dirname(resolve(this.options.stateDirectory)) || !/^24pa-workspace-[a-zA-Z0-9]{6}$/.test(basename(path))) {
+      throw new Error('无法确认首次创建的文件夹，请核对工作区。');
     }
+    return `${info.dev}:${info.ino}:${info.birthtimeNs}`;
+  }
+
+  private async recoverWorkspace(path: string, preparing?: string): Promise<{ path: string; initialize: false }> {
+    if (preparing !== undefined) {
+      // Only the same, owner-confirmed directory can resume an interrupted setup.
+      // Never recreate a missing directory or put a template over existing data.
+      if (await this.setupDirectoryId(path) !== preparing) throw new Error('首次创建的文件夹已变更，请核对工作区。');
+      if (!(await readdir(path)).length) await this.createWorkspaceTemplate(path);
+    } else {
+      if (!isAbsolute(path) || !(await stat(join(path, 'AGENTS.md')).catch(() => null))?.isFile()) {
+        throw new Error('找不到原工作区的设置文件，请先恢复原文件夹或选择正确的文件夹。');
+      }
+      // Normal SQLite open and identity lookup may create missing files. Do not
+      // invoke them during recovery unless both pieces of the old ledger exist.
+      const { config } = await readWorkspaceConfiguration(path);
+      if (config.storage === 'sqlite') {
+        const db = await stat(join(path, 'data', 'pa24.db')).catch(() => null);
+        const identity = await readFile(join(path, '.24pa', 'ledger-identity.json'), 'utf8').catch(() => '');
+        if (!db?.isFile() || db.size === 0 || !identity) throw new Error('找不到原账本或身份记录，请从同一份备份恢复完整的工作区。');
+        parseWorkspaceIdentity(identity);
+      }
+    }
+    return { path, initialize: false };
   }
 
   async stop(): Promise<void> {
@@ -1448,9 +1551,70 @@ export class PaRuntime {
     for (const item of active) this.trackWorkItem(item);
   }
 
-  async bind(path: string, initialize = false): Promise<void> {
+  bind(path: string, initialize = false, expectedBinding?: string | null): Promise<void> {
+    return this.switchWorkspace(async () => {
+      if (expectedBinding !== undefined) {
+        if (this.setupState === 'unavailable') throw new Error('服务暂不可用，请稍后重试。');
+        if (expectedBinding !== this.workspaceBinding) throw new Error('工作区已切换，请刷新后重新选择。');
+      }
+      // A stale registry entry must never manufacture a replacement for lost data.
+      if (this.setupState === 'recovery') {
+        const saved = await this.readSavedWorkspace().catch(() => null);
+        return this.recoverWorkspace(path, saved?.path === path ? saved.preparing : undefined);
+      }
+      return { path, initialize };
+    });
+  }
+
+  startWorkspace(token: unknown): Promise<void> {
+    return this.switchWorkspace(async () => {
+      const setup = this.firstSetup;
+      if (this.setupState !== 'new' || !setup || setup.token !== token) throw new Error('新建工作区的确认已失效，请刷新后查看当前工作区。');
+      this.firstSetup = null;
+      this.configError = '工作区记录已变化，请核对原目录后重新绑定。';
+      if (await this.readSavedWorkspace()) throw new Error(this.configError);
+
+      const path = await this.prepareFirstWorkspace(setup);
+      return { path, initialize: false };
+    });
+  }
+
+  private async prepareFirstWorkspace(setup: NonNullable<PaRuntime['firstSetup']>): Promise<string> {
+    const record = join(this.options.stateDirectory, 'workspace.json');
+    let path: string | undefined;
+    let reserved = false;
+    try {
+      // The state directory is backed up in full. Reserve its new sibling
+      // before writing any data, so even an incomplete workspace is findable.
+      path = await mkdtemp(join(setup.directory, '24pa-workspace-'));
+      this.configError = `工作区初始化未完成，请核对已创建的目录：${path}`;
+      await this.writeRuntimeJson(record, { path, preparing: await this.setupDirectoryId(path) }, { createOnly: true });
+      reserved = true;
+      await this.createWorkspaceTemplate(path);
+      return path;
+    } catch (error) {
+      // rmdir can only remove our empty directory. Keep all partial data and
+      // any other discovery record. Only offer retry after checking the disk.
+      if (!path || await rmdir(path).then(() => true, () => false)) {
+        if (reserved && (await this.readSavedWorkspace())?.path === path) await rm(record);
+        if (!await this.readSavedWorkspace()) {
+          this.firstSetup = { ...setup, token: randomUUID() };
+          this.configError = '尚未创建工作区，请刷新后重试。';
+        }
+      }
+      throw error;
+    }
+  }
+
+  private async createWorkspaceTemplate(path: string): Promise<void> {
+    const target = await this.ctx.fs.resolve(join(path, 'AGENTS.md'));
+    await this.ctx.fs.writeText(target, template(), { kind: 'createIfAbsent' }, undefined, { mode: 'workspace-write', workspaceRoot: path });
+  }
+
+  private async switchWorkspace(select: () => Promise<{ path: string; initialize: boolean }>): Promise<void> {
     const resume: Array<() => Promise<void>> = [];
     await this.transition(async () => {
+      const { path, initialize } = await select();
       this.workspaceChanging = true;
       try { await this.inboxLifecycle.pauseForSwitch(); await this.bindWorkspace(path, initialize, resume); }
       finally { this.workspaceChanging = false; this.outboxDelivery.resume(); this.executions.detached(() => this.inboxLifecycle.resume()); }
@@ -1485,8 +1649,7 @@ export class PaRuntime {
     await assertLiveWorkspace(real);
     const agentsMd = join(real, 'AGENTS.md');
     if (initialize && !(await stat(agentsMd).catch(() => null))) {
-      const target = await this.ctx.fs.resolve(agentsMd);
-      await this.ctx.fs.writeText(target, template(), { kind: 'createIfAbsent' }, undefined, { mode: 'workspace-write', workspaceRoot: real });
+      await this.createWorkspaceTemplate(real);
     }
     // Prepare with target-owned configuration and credentials. Nothing active
     // is stopped or replaced until all fallible preparation has succeeded.
@@ -1556,6 +1719,7 @@ export class PaRuntime {
     this.repos = repos;
     this.wecomIdentity = await repos.health.identity('wecom');
     this.workspace = next.workspace;
+    this.firstSetup = null;
     this.backupWorkspaceId = backupWorkspaceId;
     this.workspaceBinding = randomUUID();
     this.skillPackages.refresh();
@@ -1738,12 +1902,20 @@ export class PaRuntime {
    * 覆盖），先跑完整校验器再原子写回唯一 ```json 块（工作规则区逐字节不变），
    * 随后走与 reload 相同的装载路径。storage/version 不在表单白名单。
    */
-  async updateWorkspaceConfig(patch: Record<string, unknown>, expectedBinding = this.workspaceBinding, expectedSourcesHash?: string, expectedConfigHash?: string, expectedImpactVersion?: string): Promise<void> {
+  async updateWorkspaceConfig(patch: Record<string, unknown>, expected: string | null | SetupWriteGuard = this.workspaceBinding,
+    sourcesHash?: string, sourceHash?: string, impactVersion?: string): Promise<void> {
     if (!this.workspace) throw new Error('尚未绑定工作区。');
+    // Existing parameter edits keep their public call signature. Both guided
+    // paths require all three checks plus a fresh read under the transition.
+    const guard = typeof expected === 'object' && expected ? expected : { binding: expected, sourcesHash, sourceHash, impactVersion, verifyTarget: undefined, reserveOwner: undefined };
+    const { sourcesHash: expectedSourcesHash, sourceHash: expectedConfigHash } = guard;
     return this.transition(async () => {
-      this.assertWorkspaceBinding(expectedBinding);
-      await this.assertConfigurationImpact(patch, [], expectedImpactVersion);
-      await writeWorkspaceConfiguration(this.workspace!.statePath, patch, (config, secrets) => this.checkWorkspaceConfiguration(config, secrets), { expectedSourcesHash, expectedConfigHash });
+      this.assertWorkspaceBinding(guard.binding);
+      await guard.verifyTarget?.();
+      await this.assertConfigurationImpact(patch, [], guard.impactVersion);
+      await writeWorkspaceConfiguration(this.workspace!.statePath, patch, (config, secrets) => this.checkWorkspaceConfiguration(config, secrets), {
+        fs: this.ctx.fs, expectedSourcesHash, expectedConfigHash, reserveOwner: guard.reserveOwner,
+      });
       try {
         await this.loadWorkspaceConfig();
       } catch (error) {
@@ -1857,6 +2029,12 @@ export class PaRuntime {
   }
 
   /** Read-only and local: no platform checks, model calls or secret values in the response. */
+  async legacyNotificationPlans() {
+    return (await this.repos!.digests.listPlans() as TaskPlanRow[])
+      .filter(plan => !plan.task_config && !plan.recycled_at && !plan.delete_when_idle && plan.status !== 'stopped')
+      .map(plan => ({ id: plan.id, title: plan.title, status: plan.status, voice: plan.voice }));
+  }
+
   async configurationImpact(patch: Record<string, unknown>, secretKeys: string[], binding: string) {
     this.assertWorkspaceBinding(binding);
     if (!this.workspace || !this.config || !this.repos) throw new Error('尚未绑定工作区。');
@@ -1871,11 +2049,13 @@ export class PaRuntime {
     const kinds = configurationImpactKinds(this.config, { ...next, sources: effectiveSources(next) }, [...new Set([...secretKeys, ...pendingSecrets])]);
     const impacts = kinds.identity ? await this.repos.health.impacts() : null;
     const activeWork = kinds.identity ? await this.hasActiveWork() : null;
+    const legacyDelivery = next.notifyChannel !== this.config.notifyChannel
+      ? await this.legacyNotificationPlans() : [];
     // A per-runtime salt keeps the receipt opaque even when a credential has low entropy.
     // It covers the actual editing inputs and both disk and active versions.
     const version = hash(JSON.stringify([this.configurationEditKey, binding, current.sourceHash, this.sourceHash,
-      current.secrets, this.secretStore, SECRET_KEYS.map(key => this.secretValue(key)), patch, [...secretKeys].sort(), kinds, impacts, activeWork]));
-    return { workspaceBinding: binding, version, kinds, impacts, activeWork, pendingSavedChanges, storage: this.config.storage };
+      current.secrets, this.secretStore, SECRET_KEYS.map(key => this.secretValue(key)), patch, [...secretKeys].sort(), kinds, impacts, activeWork, legacyDelivery]));
+    return { workspaceBinding: binding, version, kinds, impacts, activeWork, legacyDelivery, pendingSavedChanges, storage: this.config.storage };
   }
 
   private async assertConfigurationImpact(patch: Record<string, unknown>, keys: string[], expected?: string): Promise<void> {
@@ -2017,8 +2197,9 @@ export class PaRuntime {
     await this.ctx.sessionController.rename({ sessionId: this.localSessionId!, title: '24私助' }).catch(() => { });
   }
 
-  async openLocalSession(): Promise<string> {
+  async openLocalSession(binding?: string | null): Promise<string> {
     return this.executions.run(() => this.gate('local-session-open', async () => {
+      if (binding !== undefined) this.assertWorkspaceBinding(binding);
       if (!this.localSessionId) await this.establishSessions();
       // The host may reuse a blank workspace conversation under another
       // preset. Opening 24PA must recheck that live selection, preserve the
@@ -2385,7 +2566,7 @@ export class PaRuntime {
         await reject('仅处理主人私聊消息。');
         return;
       }
-      if (config.ownerOpenId && event.senderOpenId !== config.ownerOpenId) {
+      if (!config.ownerOpenId || event.senderOpenId !== config.ownerOpenId) {
         await reject('发送者不是已绑定的主人。');
         return;
       }
@@ -2393,12 +2574,10 @@ export class PaRuntime {
         await reject('事件来自另一个应用，不属于本24私助。');
         return;
       }
-      if (appId && event.tenantKey) {
-        const tenants = await this.repos.bindings.tenantsFor(appId, config.ownerOpenId);
-        if (tenants.length > 0 && !tenants.includes(event.tenantKey)) {
-          await reject('事件来自另一个租户，与已绑定的主人身份不一致。');
-          return;
-        }
+      const conflict = await feishuBindingConflict(this.repos, config.ownerOpenId, appId, event.tenantKey);
+      if (conflict) {
+        await reject(conflict === 'app' ? '事件应用与已确认的主人归属不一致。' : '事件租户缺失或与已绑定的主人身份不一致。');
+        return;
       }
       const { inserted } = await this.repos.inbox.insert({
         eventId: event.eventId,
@@ -5671,6 +5850,51 @@ export class PaRuntime {
       nextSteps: [], detail }).catch(error => console.warn(`[pa24] 接入证据未保存：${(error as Error).message}`));
   }
 
+  applicationLinks(binding: unknown) {
+    return this.executions.run(async () => {
+      this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
+      const config = this.config!;
+      const health = await this.connectionHealth.snapshot();
+      const catalog = await this.sourceRegistry.list();
+      const lastRead = await this.repos!.notes.latestReadEvidence(this.minutesConfiguration());
+      const schedules = (await this.repos!.digests.listPlans() as TaskPlanRow[]).flatMap(row => {
+        if (row.recycled_at || row.delete_when_idle) return [];
+        const kind = serviceKind(row);
+        return kind === 'morning' || kind === 'evening'
+          ? [{ id: row.id, title: row.title, goal: kind === 'morning' ? 'brief' : 'review', active: row.status === 'active' }] : [];
+      });
+      const supply = (id: VendorCli) => {
+        const item = this.findCli(id);
+        return item instanceof CliUnavailableError ? 'missing' : item.source;
+      };
+      return { workspaceBinding: this.workspaceBinding, configVersion: health.configVersion, readAt: health.readAt,
+        schedules, preferenceKey: this.backupWorkspaceId ? hash(JSON.stringify([this.backupWorkspaceId, config.ownerOpenId])) : null,
+        connectors: { feishu: supply('lark'), wecom: supply('wecom') },
+        ...appEvidence(health, catalog), ...appTools(this.ctx, config, this.extraToolResolution?.active, lastRead) };
+    });
+  }
+
+  checkAppAccess(input: Record<string, unknown>) {
+    return this.executions.run(() => this.gate('health-check', async () => {
+      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
+      const version = this.connectionVersion();
+      if (input.configVersion !== version) throw new Error('配置已变更，请刷新后重新检查。');
+      const scope = String(input.scope ?? '');
+      if (scope.startsWith('source:')) {
+        const id = scope.slice(7);
+        if (this.config?.mode !== 'feishu' || !effectiveSources(this.config).entries.some(row => row.enabled && row.id === id)) {
+          throw new Error('来源未启用，请先检查配置。');
+        }
+        const evidence = await this.sourceRegistry.check(id);
+        return { workspaceBinding: this.workspaceBinding, configVersion: version, scope, checkedAt: evidence.checkedAt,
+          state: evidence.state === 'verified' && evidence.capabilities.read === 'allowed' ? 'verified' : 'fault' };
+      }
+      const result = await checkWecomService(scope, this.wecomChannels, this.repos!.health, version);
+      this.accessAccountChanged();
+      return { ...result, workspaceBinding: this.workspaceBinding };
+    }));
+  }
+
   async healthSnapshot(binding?: unknown): Promise<unknown> {
     if (binding !== undefined) this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
     if (!this.repos || !this.config) throw new Error('尚未绑定工作区。');
@@ -5764,7 +5988,8 @@ export class PaRuntime {
       const cli: CliLocation | CliUnavailableError = this.findCli('lark');
       // F36: 报错脱敏覆盖密钥库来源的真实值（env 值 safeError 自行读）。
       const extraSecrets = [this.secretValue('feishuAppId'), this.secretValue('feishuAppSecret')].filter(Boolean);
-      const run = (this.checking = inspectAccess(config, cli, { path: workspace.statePath, sourceHash: this.sourceHash }, extraSecrets, this.secretValue('feishuAppId'))
+      const run = (this.checking = inspectAccess(config, cli, { path: workspace.statePath, sourceHash: this.sourceHash }, extraSecrets, this.secretValue('feishuAppId'),
+        (appId, tenantKey) => this.feishuBindingMatches(appId, tenantKey))
         .then(async result => {
           if (this.workspace === workspace) {
             this.diagnostics = result;
@@ -5885,7 +6110,10 @@ export class PaRuntime {
   }
 
   snapshot(): Record<string, unknown> {
+    const setupState = this.setupState;
     return {
+      setupState,
+      ...(setupState === 'new' && this.firstSetup ? { setupDirectory: this.firstSetup.directory, setupToken: this.firstSetup.token } : {}),
       workspaceBinding: this.workspaceBinding,
       readiness: this.readiness(),
       workspace: this.workspace

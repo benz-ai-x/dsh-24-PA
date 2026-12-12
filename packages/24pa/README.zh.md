@@ -10,7 +10,7 @@ kind: "package-bundle"
 [![npm 版本](https://img.shields.io/npm/v/%40benz-ai-x%2Fdsh-24pa?label=npm)](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa)
 [![GitHub 最新发布](https://img.shields.io/github/v/release/benz-ai-x/dsh-24-PA?label=release)](https://github.com/benz-ai-x/dsh-24-PA/releases/latest)
 [![Node.js](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-43853d)](package.json)
-[![dsh 基线](https://img.shields.io/badge/dsh-0.3.0--alpha.1-3451b2)](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/research/dsh-0.3.0-alpha.1-适配核验.md)
+[![dsh 基线](https://img.shields.io/badge/dsh-0.3.0--rc.1-3451b2)](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/research/dsh-0.3.0-rc.1-适配核验.md)
 
 **从“提醒我”到“帮我准备这一周”——把对话变成有条理、可审核、能跟进的行动，同时把控制权留在自己手里。**
 
@@ -18,11 +18,11 @@ kind: "package-bundle"
 
 ![24私助电脑端首页，展示关键数据、今日日程、优先待办与助理状态](https://raw.githubusercontent.com/benz-ai-x/dsh-24-PA/main/docs/assets/24pa-desktop-overview.png)
 
-**0.3.0-alpha.1.1** 支持 DSH `0.3.0-alpha.1`，包含交办恢复、授权核对及跨对象证据查询。新分派入口默认关闭。旧版 `0.2.3-alpha.3.4` 的 SQLite 账本首次绑定时会从 37 升至 39。宿主会话继续使用 JSONL。
+**0.3.0-rc.1.1** 支持 DSH `0.3.0-rc.1`。从「快速开始」选择想做的事，确认创建专用空间，然后打开对话。已有用户保留原有工作区，应用连接和专业设置按需打开。
 
-升级前请停机，完成联合备份与隔离恢复演练，再同步升级宿主和已安装的扩展。保留原 Profile、工作区和运行模式。详见[升级与健康检查](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md#升级与健康检查)和[适配核验](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/research/dsh-0.3.0-alpha.1-适配核验.md)。
+升级前请停机，完成联合备份与隔离恢复演练，再同步升级宿主和已安装的扩展。保留原 Profile、工作区和运行模式。详见[升级与健康检查](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md#升级与健康检查)和[适配核验](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/research/dsh-0.3.0-rc.1-适配核验.md)。
 
-本版要求 Node.js `^24.22.3 || >=26.13.1` 和 dsh `0.3.0-alpha.1`；旧宿主使用下方版本表对应的既有插件版本。
+本版要求 Node.js `^24.22.3 || >=26.13.1` 和 dsh `0.3.0-rc.1`；旧宿主使用下方版本表对应的既有插件版本。
 
 ## 为什么是24私助？
 
@@ -30,6 +30,12 @@ kind: "package-bundle"
 - **继续用你熟悉的工具。** 直接承接飞书的日程、待办、文档与通知，以及企微的日程、待办和单向推送，不为了使用助理再迁出一套数据真相。
 - **自动化也能看得见、管得住。** 查看 Skill 包与版本、预览权限、分开跟踪执行和投递，并把内容审核与行动授权明确分开。
 - **个人助理能力可以持续生长。** 用卡片组织聚焦的能力，共享同一工作区与运行时；新需求可以扩展新场景卡片，而不是再造一个彼此割裂的机器人。
+
+## 先做一件事
+
+- **第一次打开**　选「安排今天」「整理想法」或「设置晨报」。确认专用空间后，可以先打开本地对话。只有点发送，助理才会收到你的话。
+- **接入应用**　从首页进入「应用连接」。飞书先在宿主插件页登录，再回来核对本人，按名称选日历、清单和文件夹。创建资源、切换目标和启用机器人分别确认。已有知识库仍优先保存笔记。企微日程和待办可以分别检查与续期。
+- **每天使用**　先看今天的安排和待决定事项。点「按目标配置」可继续上次的选择，查看原计划或预览新计划。也可以在本地会话说“帮我连接企业微信”或“我想每天早上八点收到晨报”。核对来源、时间和接收位置再确认。原有管理卡片仍可打开。
 
 ## 卡片化个人助理架构
 
@@ -83,19 +89,19 @@ kind: "package-bundle"
 
 ## 快速开始
 
-前置要求：Node.js `^24.22.3 || >=26.13.1`、dsh `0.3.0-alpha.1`、PATH 上有 pnpm（`dsh plugin` 调用它，官方 CLI 不内嵌）；默认 SQLite demo 无需独立数据库服务。飞书接入与企微渠道的 CLI 由宿主的官方插件提供（`@deepseek-ai/dsh-feishu`，用到企微时另装 `@deepseek-ai/dsh-wecom`），不再要求服务器上装有 `lark-cli`／`wecom-cli`；从 `0.2.3-alpha.2.1` 及更早版本升级的实例请先装官方插件，24私助插件行若还留着 `larkCliBin: lark-cli` 这样的裸名，删除该项即可改用官方插件提供的 CLI。
+前置要求：Node.js `^24.22.3 || >=26.13.1`、dsh `0.3.0-rc.1`、PATH 上有 pnpm（`dsh plugin` 调用它，官方 CLI 不内嵌）；默认 SQLite demo 无需独立数据库服务。飞书接入与企微渠道的 CLI 由宿主的官方插件提供（`@deepseek-ai/dsh-feishu`，用到企微时另装 `@deepseek-ai/dsh-wecom`），不再要求服务器上装有 `lark-cli`／`wecom-cli`；从 `0.2.3-alpha.2.1` 及更早版本升级的实例请先装官方插件，24私助插件行若还留着 `larkCliBin: lark-cli` 这样的裸名，删除该项即可改用官方插件提供的 CLI。
 
 <a id="安装-bundle"></a>
 ### 安装当前版本
 
 ```sh
-npm install -g @deepseek-ai/dsh@0.3.0-alpha.1
+npm install -g @deepseek-ai/dsh@0.3.0-rc.1
 
 # 全新自定义名字的 <name>：先按初始化指南阶段 3 的三步（从 web 模板建 profile、批准 protobufjs 构建、再 add）
-dsh plugin --profile <name> add --save-exact @benz-ai-x/dsh-24pa@0.3.0-alpha.1.1 --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add --save-exact @benz-ai-x/dsh-24pa@0.3.0-rc.1.1 --registry=https://registry.npmjs.org
 
 # 接通飞书前安装官方飞书插件；它也有一次 pnpm 构建审批，处置见初始化指南阶段 3
-dsh plugin --profile <name> add --save-exact @deepseek-ai/dsh-feishu@0.3.0-alpha.1 --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add --save-exact @deepseek-ai/dsh-feishu@0.3.0-rc.1 --registry=https://registry.npmjs.org
 ```
 
 重启同一个 Profile 并选择「24私助」预设。安装与启动必须使用相同的 `DSH_HOME`。全新实例请按[初始化指南](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md)完成隔离目录、启动脚本、pnpm 构建审批、带 token 的面板地址与 demo 验收；随后对本地助理说「帮我接通飞书」，或阅读随包[飞书接入指南](feishu-setup.md)。
@@ -109,7 +115,8 @@ dsh plugin --profile <name> add --save-exact @deepseek-ai/dsh-feishu@0.3.0-alpha
 
 | dsh 宿主 | 24私助包版本 |
 | --- | --- |
-| `0.3.0-alpha.1` | `0.3.0-alpha.1.1`（当前发布） |
+| `0.3.0-rc.1` | `0.3.0-rc.1.1`（当前发布） |
+| `0.3.0-alpha.1` | `0.3.0-alpha.1.1` |
 | `0.2.3-alpha.3` | `0.2.3-alpha.3.4`（该线停更于此） |
 | `0.2.3-alpha.2` | `0.2.3-alpha.2.2`（该线停更于此） |
 | `0.2.2-rc.3` | `0.2.2-rc.3.1`（该线停更于此） |
@@ -311,7 +318,7 @@ if (first) console.log(await read(first.target))
 
 本备注面向维护者。已交付行为与限制以正文章节和包代码为准；历史测试数量属于对应的 dated 验收记录，不作为本 living 文档的长期状态。
 
-- **宿主验证**——本版仅支持 0.3.0-alpha.1。回归用 `DSH_BIN` 选择该运行时；作用域工具验证覆盖宿主内置 Agent Teams 组合，额外测试夹具才使用 `PA24_E2E_EXTRA_PLUGINS`。旧宿主继续使用各自已发布的插件版本。
+- **宿主验证**——本版仅支持 0.3.0-rc.1。回归用 `DSH_BIN` 选择该运行时；作用域工具验证覆盖宿主内置 Agent Teams 组合，额外测试夹具才使用 `PA24_E2E_EXTRA_PLUGINS`。旧宿主继续使用各自已发布的插件版本。
 - **预设补丁为生成物**——`cordis.patch.yml` 由 `scripts/sync-preset.mjs` 对 devDependency 钉住的 `@deepseek-ai/dsh-web-app` 标准预设应用 delta 生成，勿手改；换新 dsh 基线时先改 pin 再跑 `npm run preset:sync`，`npm run preset:check` 与单测守护已提交副本不漂移。
 - **本地 harness 相邻性**——dev 类型检查经 `scripts/link-peer.mjs` 从相邻的 `deepseek-harness` checkout 链接 vendored peers；registry 安装不依赖该 checkout。
 - **锁文件**——`package-lock.json` 由 `npm --prefix packages/24pa install` 生成：该命令会记录 peer，干净克隆因此不依赖相邻 checkout 也能构建并运行单测；锁文件保持用同一命令生成，跳过 peer 的安装会留下不同的文件。

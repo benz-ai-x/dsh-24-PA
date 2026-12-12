@@ -94,7 +94,7 @@ if (plain[0] === 'auth' && plain[1] === 'status') {
     await writeState({ ...state, failNext: null });
     fail(state.failNext.error ?? 'auth status injected failure');
   }
-  ok({ appId: state.appId ?? 'cli-test-app', verified: true, identities: { user: { openId: state.ownerOpenId ?? 'ou_test_owner', userName: '测试主人', tokenStatus: 'valid' } } });
+  ok({ appId: state.appId ?? 'cli_test_app', verified: true, identities: { user: { openId: state.ownerOpenId ?? 'ou_test_owner', userName: '测试主人', tokenStatus: 'valid' } } });
 }
 if (plain[0] === 'calendar' && plain[1] === 'calendars') {
   if (plain[2] === 'primary') ok({ calendars: [{ user_id: state.ownerOpenId ?? 'ou_test_owner', calendar: { calendar_id: state.primaryCalendarId ?? 'primary-calendar' } }] });

@@ -30,7 +30,7 @@ describe('保存前影响读取与实际写入边界', () => {
   it('来源名称保存也预告磁盘尚未生效的身份与凭据，不将附带应用伪装成普通改名', async () => {
     const sources = effectiveSources(f.rt.config), sourceHash = sourceConfigurationFingerprint(sources);
     sources.entries[0].name = '只改名称';
-    await writeWorkspaceConfiguration(workspace, { larkProfile: 'pending-profile' }, async () => {});
+    await writeWorkspaceConfiguration(workspace, { larkProfile: 'pending-profile' }, async () => {}, { fs: f.ctx.fs });
     await writeSecretStore(workspace, { feishuAppSecret: 'pending-secret' });
     expect(f.rt.config.larkProfile).toBe('default');
     const shown = await preview({ sources });

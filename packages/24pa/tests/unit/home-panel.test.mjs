@@ -94,6 +94,66 @@ const home = async () => click(container.querySelector('#pa24-tab-home'));
 const refresh = async () => click([...container.querySelectorAll('button')].find(node => node.textContent === '刷新'));
 const lastRequest = endpoint => requests.filter(request => request.endpoint === endpoint).at(-1);
 
+it('范围不全时限定正数，无依据的零与完整观察为空分开', async () => {
+  scenario = 'partial'; await refresh();
+  expect(metric('home-metric-overdue').textContent).toContain('部分');
+  expect(metric('home-metric-calendar').textContent).toContain('部分');
+  const next = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    if (JSON.parse(args[1].body).endpoint !== 'home') return next(...args);
+    const value = valueFor('home', {});
+    value.calendar = { ...value.calendar, count: 0, events: [], next: null, conflicts: [] };
+    value.todos = { ...value.todos, counts: { open: 0, today: 0, overdue: 0 }, tasks: [] };
+    return { ok: true, json: async () => ({ ok: true, value }) };
+  });
+  await refresh();
+  for (const key of ['calendar', 'overdue', 'today']) expect(metricValue('home-metric-' + key)).toBe('—');
+  expect(metric('home-calendar-board').textContent).toContain('核验来源');
+  expect(metric('home-todo-board').textContent).toContain('核验来源');
+  expect(requests.filter(request => request.endpoint === 'action')).toHaveLength(0);
+});
+
+it('无活动时不宣称异常，投递未知和阻塞计划在收起状态下仍有提示', async () => {
+  const status = () => metric('home-assistant-status').querySelector('summary');
+  expect(metric('home-assistant-status').open).toBe(false);
+  expect(status().textContent).toContain('有定时任务需要检查');
+  let idle = false;
+  const next = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    if (JSON.parse(args[1].body).endpoint !== 'home') return next(...args);
+    const value = valueFor('home', {});
+    value.runs = { ...value.runs, runs24: idle ? 0 : 1, failed24: 0, delivery_failed24: 0, delivery_unknown24: idle ? 0 : 1,
+      waiting_work: 0, active_work: 0, failed_work: 0, unresolved: idle ? 0 : 1, unresolved_events: 0, empty: idle };
+    value.plans = { total: 0, enabled: 0, paused: 0, blocked: 0, next: null };
+    value.review = { count: 0, counts: {}, items: [] };
+    return { ok: true, json: async () => ({ ok: true, value }) };
+  });
+  await refresh();
+  expect(status().textContent).toContain('投递需要核对');
+  idle = true; scenario = 'empty'; await refresh();
+  expect(status().textContent).toContain('暂无定时任务');
+  expect(status().textContent).not.toContain('需要核对');
+  expect(metric('home-discuss')).toBeTruthy();
+  expect(container.querySelector('.pa24-home-kpis .attention')).toBeNull();
+  expect(requests.filter(request => request.endpoint === 'action')).toHaveLength(0);
+});
+
+it('待审资料保留原待审筛选，日常讨论草稿可用 Esc 收起并返回触发点', async () => {
+  scenario = 'planning'; await refresh();
+  const board = metric('home-work-planning');
+  expect(board.querySelector('[role=note]').textContent).toContain('归档和初稿如何取舍');
+  expect(metricValue('home-metric-review')).toBe('5');
+  metric('home-discuss').focus();
+  await click(metric('home-discuss'));
+  expect(win.document.activeElement).toBe(board.querySelector('textarea'));
+  await act(async () => board.querySelector('textarea').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(win.document.activeElement).toBe(metric('home-discuss'));
+  expect(board.querySelector('textarea')).toBeNull();
+  await click(metric('home-metric-review'));
+  expect(lastRequest('materials').payload).toMatchObject({ status: 'pending', offset: 0 });
+  expect(requests.filter(request => request.endpoint === 'action')).toHaveLength(0);
+});
+
 it('默认首页使用真实摘要与双看板，保留五类导航且普通刷新没有业务动作', async () => {
   expect(container.querySelector('[data-testid=home-overview]')).toBeTruthy();
   expect(container.querySelectorAll('[role=tab]')).toHaveLength(5);
@@ -255,4 +315,309 @@ it('已解决取舍保留为历史说明，不继续显示待决定', async () =
   language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 }; await act(async () => localeListener());
   expect(board.textContent).toContain('Confirmed tradeoffs');
   expect(board.textContent).not.toContain('Your decision needed');
+});
+
+const quick = id => metric('quick-' + id);
+const firstStart = { setupState: 'new', setupDirectory: '/private/instance', setupToken: 'first-confirmation', workspace: null, workspaceBinding: null, readiness: { items: [] } };
+const readySnapshot = () => ({ ...snapshot(), setupState: 'ready', workspace: { ...snapshot().workspace, localSessionId: 'local', config: { ...DEFAULT_CONFIG, mode: 'demo' } } });
+function setupReads(current, create) {
+  vi.mocked(fetch).mockImplementation(async (_url, init) => {
+    const { endpoint, payload } = JSON.parse(init.body);
+    requests.push({ endpoint, payload });
+    const value = endpoint === 'snapshot' ? current()
+      : payload?.type === 'workspace.start' ? await create(payload) : valueFor(endpoint, payload);
+    return { ok: true, json: async () => ({ ok: true, value }) };
+  });
+}
+it('新空间需要本人确认，选择目标、返回及轮询均不写入；成功后可回首页再次打开', async () => {
+  let saved = firstStart;
+  const create = vi.fn(() => (saved = readySnapshot()));
+  setupReads(() => saved, create);
+  await act(async () => poll());
+  await click(quick('goal-brief'));
+  expect(quick('create').disabled).toBe(false);
+  expect(quick('start').querySelector('details').textContent).toContain('/private/instance');
+  await click(quick('back'));
+  await click(quick('goal-day'));
+  await act(async () => poll());
+  expect(create).not.toHaveBeenCalled();
+  await click(quick('create'));
+  expect(create).toHaveBeenCalledTimes(1); expect(create).toHaveBeenCalledWith({ type: 'workspace.start', setupToken: 'first-confirmation' });
+  expect(quick('start').textContent).toContain('体验');
+  expect(quick('start').textContent).not.toContain('已连接');
+  await click(quick('home'));
+  expect(quick('start')).toBeNull();
+  await click(quick('open'));
+  await click(quick('goal-note'));
+  expect(quick('chat')).toBeTruthy();
+  expect(quick('create')).toBeNull();
+  expect(requests.filter(r => r.endpoint === 'action').map(r => r.payload.type)).toEqual(['workspace.start']);
+  binding = 'other';
+  saved = readySnapshot();
+  await act(async () => poll());
+  expect(quick('result')).toBeNull();
+});
+it('恢复失败和不可用不能新建，过期确认回到选择目标', async () => {
+  let saved = firstStart;
+  setupReads(() => saved, vi.fn());
+  await act(async () => poll());
+  await click(quick('skip'));
+  expect(quick('create')).toBeTruthy();
+  saved = { ...firstStart, setupToken: 'different' };
+  await act(async () => poll());
+  expect(quick('create')).toBeNull();
+  for (const setupState of ['recovery', 'unavailable']) {
+    saved = { ...firstStart, setupState };
+    await act(async () => poll());
+    expect(quick('start')).toBeNull();
+    expect(quick('create')).toBeNull();
+    expect(container.textContent).toContain(setupState === 'recovery' ? '恢复' : '暂不可用');
+  }
+});
+it('保存失败时保留选择，断线禁止提交，用户可以返回重选', async () => {
+  const create = vi.fn(() => { throw Error('not saved'); });
+  setupReads(() => firstStart, create);
+  await act(async () => poll());
+  await click(quick('goal-note'));
+  await click(quick('create'));
+  expect(container.querySelector('[role="alert"]')).toBeTruthy();
+  expect(quick('create')).toBeTruthy();
+  vi.mocked(fetch).mockRejectedValueOnce(Error('offline'));
+  await act(async () => poll());
+  expect(quick('create').disabled).toBe(true);
+  await act(async () => poll());
+  await click(quick('back'));
+  expect(quick('goal-note')).toBeTruthy();
+  expect(create).toHaveBeenCalledTimes(1);
+});
+
+it('回执丢失后读取实际绑定，回到当前首页，不重放创建也不沿用旧目标', async () => {
+  let saved = firstStart;
+  const create = vi.fn(() => { saved = readySnapshot(); throw Error('lost reply'); });
+  setupReads(() => saved, create);
+  await act(async () => poll());
+  await click(quick('goal-note'));
+  await click(quick('create'));
+  expect(quick('start')).toBeNull();
+  expect(quick('open')).toBeTruthy();
+  expect(container.textContent).not.toContain('lost reply');
+  await act(async () => poll());
+  expect(create).toHaveBeenCalledTimes(1);
+});
+
+it('复制示例不发送，剪贴板不可用时提示手动复制', async () => {
+  setupReads(readySnapshot, vi.fn());
+  await act(async () => poll());
+  await click(quick('open'));
+  await click(quick('goal-day'));
+  const write = vi.spyOn(win.navigator.clipboard, 'writeText').mockResolvedValueOnce(undefined).mockRejectedValueOnce(Error('denied'));
+  await click(quick('copy'));
+  expect(write).toHaveBeenCalledWith(quick('result').querySelector('.pa24-quick-draft').textContent);
+  expect(quick('result').textContent).toContain('已复制');
+  await click(quick('copy'));
+  expect(quick('result').textContent).toContain('手动复制');
+  expect(requests.filter(request => request.endpoint === 'action')).toHaveLength(0);
+});
+
+it('服务暂不可用时打开健康报告，不触发主动平台检查', async () => {
+  setupReads(() => ({ ...firstStart, setupState: 'unavailable' }), vi.fn());
+  await act(async () => poll());
+  await click(container.querySelector('[data-testid=home-overview] button'));
+  expect(container.querySelector('#pa24-tab-ops').getAttribute('aria-selected')).toBe('true');
+  expect(container.querySelector('#pa24-content').textContent).toContain('全应用健康检查');
+  expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
+});
+
+it('在另一个窗口完成绑定后，已有文件夹选择失效，不能用旧选择改绑', async () => {
+  const availableWorkspaces = [{ id: 'old', path: '/old', title: '原工作区' }];
+  let saved = firstStart;
+  setupReads(() => ({ ...saved, availableWorkspaces }), vi.fn());
+  await act(async () => poll());
+  await click(quick('existing'));
+  const select = () => container.querySelector('#pa24-content select');
+  await act(async () => {
+    select().value = '/old';
+    select().dispatchEvent(new win.Event('change', { bubbles: true }));
+  });
+  expect(select().value).toBe('/old');
+  saved = readySnapshot();
+  await act(async () => poll());
+  expect(select().value).toBe('');
+  expect([...container.querySelectorAll('button')].find(node => node.textContent.includes('绑定所选工作区')).disabled).toBe(true);
+  expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
+});
+
+it('企微服务卡在切换语言后保留待办续期地址，日程给出本人手动授权路径', async () => {
+  const url = 'https://work.weixin.qq.com/ai/aiHelper/authorizationList?from=chat&type=5';
+  const services = [
+    { id: 'calendar', state: 'unauthorized', message: '「日程」尚未授权（850002）',
+      helpMessage: '请本人打开企业微信「工作台 → 智能机器人 → 对应机器人 → 授权管理」，授权「日程」后重新检查。' },
+    { id: 'todo', state: 'expired', renewal: url, message: '当前机器人「待办」使用权限已过期（850003）',
+      helpMessage: `请在企业微信内[点击这里](${url})授权「待办」。` },
+  ];
+  setupReads(() => ({ ...snapshot(), wecom: { checkedAt: '2026-11-01T01:30:00Z',
+    cli: { state: 'ok', message: 'wecom-cli 1.3.4' }, identity: { state: 'ok', message: 'OK' },
+    services, nextSteps: services.map(row => row.helpMessage) } }), vi.fn());
+  await act(async () => poll());
+  await click(container.querySelector('#pa24-tab-setup'));
+  await click(container.querySelector('[aria-label="接入详情：企业微信"]'));
+  const card = name => [...container.querySelectorAll('.pa24-resource')].find(node => node.querySelector('h3')?.textContent === name);
+  expect(card('日程').textContent).toContain('授权管理');
+  expect(card('日程').querySelector('input')).toBeNull();
+  expect(card('待办').querySelector('input').value).toBe(url);
+  expect(card('待办').textContent).toContain('勿转发');
+  language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 };
+  await act(async () => localeListener());
+  expect(card('Calendar').textContent).toContain('Manage permissions');
+  expect(card('Calendar').querySelector('input')).toBeNull();
+  expect(card('Todo').querySelector('input').value).toBe(url);
+  expect(card('Todo').textContent).toContain('850003');
+  for (const name of ['Calendar', 'Todo']) {
+    expect(card(name).textContent).toContain('ask the creator');
+    expect(card(name).textContent).not.toMatch(/点击这里|授权管理|The operation could not be completed/);
+  }
+  expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
+});
+
+it('应用卡区分账号未连接和单项授权失败，身份未核验不提供服务链接', async () => {
+  const base = { workspaceBinding: binding, configVersion: 'v1' };
+  const saved = snapshot();
+  saved.workspace.configVersion = base.configVersion;
+  let verified = false, outcome = 'connectorUnavailable';
+  const next = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    const { endpoint, payload } = JSON.parse(args[1].body);
+    const value = endpoint === 'snapshot' ? saved : endpoint === 'applications'
+      ? { ...base, proofs: {}, connectors: { wecom: 'official' }, sources: [], docs: {}, minutes: {} }
+      : payload?.type === 'application.check' ? { ...base, scope: payload.scope, state: outcome, identityVerified: verified } : null;
+    return value ? { ok: true, json: async () => ({ ok: true, value }) } : next(...args);
+  });
+  await refresh();
+  await click(metric('home-apps'));
+  await click(metric('app-pick-wecom'));
+  await click(container.querySelector('[data-testid="app-check-wecom.todo"]'));
+  expect(metric('app-receipt').textContent).toContain('安装或修复官方企业微信插件');
+  expect(metric('app-receipt').textContent).not.toMatch(/扫码|授权管理/);
+  outcome = 'unauthorized';
+  await click(container.querySelector('[data-testid="app-check-wecom.todo"]'));
+  expect(metric('app-receipt').textContent).toContain('扫码');
+  expect(metric('app-receipt').textContent).not.toContain('授权管理');
+  expect(metric('app-receipt').querySelector('input')).toBeNull();
+  verified = true;
+  await click(container.querySelector('[data-testid="app-check-wecom.todo"]'));
+  expect(metric('app-receipt').textContent).toContain('授权管理');
+  expect(metric('app-receipt').textContent).toContain('联系创建者处理「待办」');
+  expect(metric('app-receipt').textContent).not.toContain('扫码');
+});
+
+it('重启后切换语言，证据和修复页保留单项续期步骤，过期记录不再展示历史链接', async () => {
+  setupReads(snapshot, vi.fn());
+  const next = fetch.getMockImplementation();
+  const row = { scope: 'wecom.todo', configVersion: 'v1', checkedAt: new Date().toISOString(), state: 'fault',
+    detail: { result: 'expired', identityVerified: true }, message: '旧诊断', impact: '旧影响', coverage: '旧记录',
+    nextSteps: ['https://work.weixin.qq.com/auth?service=tasks&bot=OLD'] };
+  const evidence = [row, { ...row, scope: 'wecom.calendar', state: 'stale' },
+    { ...row, scope: 'wecom.identity', detail: { result: 'connectorUnavailable', identityVerified: false } }];
+  fetch.mockImplementation(async (...args) => JSON.parse(args[1].body).endpoint === 'health.snapshot'
+    ? { ok: true, json: async () => ({ ok: true, value: { configVersion: 'v1', evidence, tests: [] } }) } : next(...args));
+  await act(async () => poll());
+  await click(container.querySelector('#pa24-tab-setup'));
+  await click(container.querySelector('[aria-label="接入详情：企业微信"]'));
+  const saved = () => [...container.querySelectorAll('.pa24-health .pa24-resource')];
+  expect(saved()[0].textContent).toContain('联系创建者处理「待办」');
+  language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 };
+  await act(async () => localeListener());
+  const [todo, stale, identity] = saved();
+  expect(todo.textContent).toContain('850003');
+  expect(todo.textContent).toContain('Manage permissions');
+  expect(stale.textContent).toContain('Check again');
+  expect(stale.textContent).not.toContain('Manage permissions');
+  expect(identity.textContent).toContain('Install or repair');
+  expect(identity.textContent).not.toContain('scan the code');
+  await click(todo.querySelector('button'));
+  const repair = container.querySelector('[aria-label="Repair context"]');
+  for (const item of [todo, repair]) {
+    expect(item.textContent).toContain('ask the creator to authorize Todo');
+    expect(item.textContent).not.toMatch(/OLD|旧|The operation could not be completed/);
+    expect(item.querySelector('input')).toBeNull();
+  }
+  expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
+});
+
+it.each([true, false])('全量报告英文版独立呈现飞书和企微的连接建议或成功结果 %s', async healthy => {
+  const state = healthy ? 'ok' : 'error';
+  setupReads(() => ({ ...firstStart, setupState: 'unavailable',
+    diagnostics: { cli: { state: 'ok' }, source: { state: 'ok' }, auth: { state }, resources: [],
+      nextSteps: [healthy ? '接入检查全部通过：重启宿主' : '飞书插件尚未登录账号：请本人关联应用'] },
+    wecom: { cli: { state: 'ok' }, identity: { state }, services: [{ id: 'todo', state }], nextSteps: ['人工文案可能改变'] } }), vi.fn());
+  await act(async () => poll());
+  await click(container.querySelector('[data-testid=home-overview] button'));
+  language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 };
+  await act(async () => localeListener());
+  const steps = [...container.querySelectorAll('summary')].find(node => node.textContent === 'Next steps').parentNode.textContent;
+  expect(steps).toContain(healthy ? 'Feishu checks passed' : 'link the Feishu app');
+  expect(steps).toContain(healthy ? 'Read-only checks passed' : 'scan the code');
+  expect(steps).not.toMatch(/人工文案|The operation could not be completed/);
+});
+
+it.each([
+  ['wecom.push', 'no_activity', '尚无合格活动证据；无活动不等于故障。', '明确触发发送测试，或查看正常业务投递回执。', 'does not indicate a fault', 'delivery receipt'],
+  ['feishu', 'verified', '飞书只读检查完成；不包含真实消息、审核回调或资源写入。', '接入检查全部通过：重启宿主', 'read-only checks finished', 'Feishu checks passed'],
+  ['feishu.identity', 'verified', '登录用户令牌有效，身份与主人一致', '接入检查全部通过：重启宿主', 'account matches the owner', 'Feishu checks passed'],
+  ['feishu.resource:folder', 'unverified', '未配置', '文档目录（folderToken）未配置：请在「飞书接入」按名称选择并确认保存。', 'Not configured', 'select the document folder by name'],
+  ['wecom.calendar', 'fault', '检查超时', '复查', 'timed out', 'Verify the current account'],
+  ['wecom.identity', 'fault', '原身份核对失败', '复查', 'did not pass', 'Verify the current account'],
+  ['wecom.identity', 'fault', '全量身份未核验', '复查', 'has not been verified', 'If disconnected', 'error'],
+])('证据和修复依据在切换语言后保留真实状态与下一步 %s', async (scope, state, message, step, result, action, reason) => {
+  setupReads(snapshot, vi.fn());
+  const next = fetch.getMockImplementation();
+  const evidence = [{ scope, configVersion: 'v1', checkedAt: new Date().toISOString(), state,
+    detail: { result: reason || (scope === 'wecom.calendar' ? 'timeout' : state) }, message, coverage: '检查范围',
+    impact: '只证明这次事件覆盖的链路，不证明所有能力。', nextSteps: [step] }];
+  fetch.mockImplementation(async (...args) => JSON.parse(args[1].body).endpoint === 'health.snapshot'
+    ? { ok: true, json: async () => ({ ok: true, value: { configVersion: 'v1', evidence, tests: [] } }) } : next(...args));
+  await act(async () => poll());
+  await click(container.querySelector('#pa24-tab-setup'));
+  const app = scope.startsWith('wecom') ? '企业微信' : '飞书';
+  await click(container.querySelector('[aria-label="接入详情：' + app + '"]'));
+  const row = container.querySelector('.pa24-health .pa24-resource');
+  if (scope === 'wecom.calendar') expect(row.textContent).toContain('超时');
+  language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 };
+  await act(async () => localeListener());
+  await click(row.querySelector('button'));
+  for (const node of [row, container.querySelector('[aria-label="Repair context"]')]) {
+    expect(node.textContent).toContain(result);
+    expect(node.textContent).toContain(action);
+    if (reason !== 'error') expect(node.textContent).not.toContain('scan the code');
+    expect(node.textContent).not.toMatch(/The operation could not be completed|[\u3400-\u9fff]/);
+  }
+  expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
+});
+
+it('切换语言和证据过期均保留来源原名，名称中的错误关键词不触发错误翻译', async () => {
+  setupReads(snapshot, vi.fn());
+  const next = fetch.getMockImplementation();
+  const names = ['项目未授权', 'Team A', '杭州团队', '项目未授权 · 归档'];
+  const evidence = names.map((name, i) => ({ scope: 'source:source-' + i, checkedAt: new Date().toISOString(),
+    state: i < 2 ? 'verified' : 'stale', configVersion: 'v1', message: '检查结束', impact: '单一来源', nextSteps: [],
+    coverage: 'calendar · feishu · ' + name + '；读/写授权逐项证据，不创建对象' }));
+  fetch.mockImplementation(async (...args) => {
+    const { endpoint } = JSON.parse(args[1].body);
+    const value = endpoint === 'health.snapshot' ? { configVersion: 'v1', evidence, tests: [] }
+      : endpoint === 'sources' ? { entries: names.map((name, i) => ({ id: 'source-' + i, platform: 'feishu', name: '新名称' })) } : null;
+    return value ? { ok: true, json: async () => ({ ok: true, value }) } : next(...args);
+  });
+  await act(async () => poll());
+  await click(container.querySelector('#pa24-tab-setup'));
+  await click(container.querySelector('[aria-label="接入详情：飞书"]'));
+  const texts = () => [...container.querySelectorAll('.pa24-health .pa24-resource')].map(row => row.textContent);
+  expect(texts()).toHaveLength(names.length);
+  names.forEach((name, i) => expect(texts()[i]).toContain('calendar · feishu · ' + name + '；读/写授权'));
+  language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 };
+  await act(async () => localeListener());
+  names.forEach((name, i) => {
+    expect(texts()[i]).toContain('calendar · feishu · ' + name + ' · Read and write');
+    expect(texts()[i]).not.toMatch(/Permission denied|新名称|读\/写授权/);
+  });
+  expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
 });

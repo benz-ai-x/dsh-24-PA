@@ -104,6 +104,8 @@ window.__ModuleLoader__.load({
       .pa24-icon-tile{width:40px;height:40px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;background:var(--tone-bg);color:var(--tone)}.pa24-tone-blue{--tone:var(--pa-blue);--tone-bg:var(--pa-blue-bg)}.pa24-tone-green{--tone:var(--pa-green);--tone-bg:var(--pa-green-bg)}.pa24-tone-violet{--tone:var(--pa-violet);--tone-bg:var(--pa-violet-bg)}.pa24-tone-amber{--tone:var(--pa-amber);--tone-bg:var(--pa-amber-bg)}.pa24-tone-danger{--tone:var(--pa-danger);--tone-bg:var(--pa-danger-bg)}.pa24-tone-neutral{--tone:var(--pa-muted);--tone-bg:var(--pa-soft)}.pa24-badge{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:6px;background:var(--tone-bg);color:var(--tone);font-size:11px;font-weight:600;line-height:1.7;white-space:nowrap}
       .pa24-header{display:flex;align-items:center;justify-content:space-between;gap:24px;margin-bottom:16px}.pa24-identity{display:flex;align-items:center;gap:12px}.pa24-brand{width:44px;height:44px;border-radius:11px;background:var(--pa-brand);color:#fff;display:inline-flex;align-items:center;justify-content:center}.pa24-brand svg{width:24px;height:24px}.pa24-title-row{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}.pa24-tagline{color:var(--pa-muted);font-size:13px}
 
+      .pa24-fs-setup{overflow-wrap:anywhere}.pa24-fs-setup .pa24-row{flex-wrap:wrap}.pa24-fs-setup .pa24-row>*{min-width:0;max-width:100%}.pa24-fs-setup input{width:min(210px,100%);padding:8px 10px;background:var(--pa-surface);color:var(--pa-ink);border:1px solid var(--pa-line);border-radius:8px}.pa24-fs-setup label{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+      .pa24-fs-identity,.pa24-fs-browser,.pa24-fs-preview{margin:14px 0;padding:14px;border-radius:12px;background:var(--pa-soft)}.pa24-fs-preview,.pa24-fs-browser,.pa24-fs-options{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}.pa24-fs-items{max-height:290px;overflow:auto}.pa24-fs-name{flex:1 1 220px}.pa24-fs-item{padding:10px 2px;border-bottom:1px solid var(--pa-line)}.pa24-fs-feedback{margin:12px 0}.pa24-fs-feedback:empty{display:none}.pa24-fs-preview .pa24-example{display:block;border:1px solid var(--pa-line)}
       .pa24-notice{display:flex;gap:10px;align-items:flex-start;padding:12px 15px;border:1px solid color-mix(in srgb,var(--tone) 16%,transparent);border-radius:12px;color:var(--tone);background:var(--tone-bg);font-size:12px;margin-bottom:20px}.pa24-notice>svg{margin-top:1px}.pa24-notice>div{flex:1;min-width:0}
       .pa24-error{padding:16px;border:1px solid var(--pa-danger);border-radius:12px;background:var(--pa-danger-bg);margin:14px 0;color:var(--pa-danger);overflow-wrap:anywhere}
       .pa24-tabs{display:flex;gap:6px;border-bottom:1px solid var(--pa-line);margin:0 0 18px;overflow-x:auto;scrollbar-width:thin;padding:3px 0 10px}.pa24-tabs button{flex-shrink:0;min-height:40px;padding:8px 12px;background:transparent;border:1px solid transparent;border-radius:9px;color:var(--pa-muted);font-weight:500}.pa24-tabs button[aria-selected=true]{background:var(--tone-bg);color:var(--tone);font-weight:650}
@@ -122,6 +124,37 @@ window.__ModuleLoader__.load({
       .pa24-ready{display:grid;gap:10px}.pa24-ready-item{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border:1px solid var(--pa-line);border-radius:12px}.pa24-ready-item>svg{margin-top:2px;color:var(--tone)}.pa24-ready-item>div{flex:1;min-width:0}
       .pa24-resource{padding:15px 0;border-bottom:1px solid var(--pa-line)}.pa24-resource:last-child{border:0;padding-bottom:0}.pa24-resource:first-child{padding-top:0}.pa24-resource p{margin-top:5px;font-size:12px;color:var(--pa-muted);overflow-wrap:anywhere}
       .pa24 details{border-top:1px solid var(--pa-line);margin-top:16px;padding-top:10px}.pa24 summary{cursor:pointer;color:var(--pa-muted);font-size:12px;min-height:32px;padding:5px 0}.pa24 pre{padding:14px;border:1px solid var(--pa-line);border-radius:10px;background:var(--pa-soft);white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto;font:11px/1.75 ui-monospace,SFMono-Regular,Consolas,monospace;margin:10px 0 0}
+      .pa24-starting .pa24-wrap{max-width:940px}
+      .pa24-starting :is(.pa24-footer,.pa24-tabs,.pa24-tagline){display:none}
+      .pa24-quick{max-width:860px;margin:clamp(28px,6vh,84px) auto 16px}
+      .pa24-hub{display:grid;grid-template-columns:minmax(218px,27%) minmax(0,1fr);align-items:start;gap:20px;margin:18px 0}
+      .pa24-hub-menu{display:grid;gap:8px}.pa24 .pa24-hub-menu button{justify-content:flex-start;padding:14px 16px;gap:14px;text-align:left;border-radius:16px}
+      .pa24 .pa24-hub-menu button[aria-pressed=true]{background:var(--pa-blue-bg);border-color:var(--pa-blue)}
+      .pa24-hub-menu small{display:block;color:var(--pa-muted);font-weight:400;line-height:1.5}
+      .pa24-hub-body{border:1px solid var(--pa-line);border-radius:20px;padding:22px 24px;background:var(--pa-surface);min-width:0;overflow-wrap:anywhere}
+      .pa24-hub-body>p{margin:8px 0 16px;line-height:1.65}.pa24-hub-step{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:13px 0;border-top:1px solid var(--pa-line)}
+      .pa24-hub-step>div:first-child{flex:1 1 150px}.pa24-hub-step b{font-size:14px}.pa24-hub-step small{display:block;font-size:12px;color:var(--pa-muted);margin-top:5px;line-height:1.5}
+      .pa24-hub-info{background:var(--pa-soft);border-radius:12px;padding:14px 16px;margin-top:14px;font-size:13px;line-height:1.6}.pa24-hub-info p{margin-bottom:10px}
+      @container(max-width:730px){.pa24-hub{grid-template-columns:minmax(0,1fr)}.pa24-hub-menu{grid-template-columns:repeat(2,minmax(0,1fr))}.pa24 .pa24-hub-menu button{padding:10px}.pa24-hub-body{padding:16px}}
+      .pa24-quick-intro{position:relative;isolation:isolate;overflow:hidden;padding:32px 34px 34px;border-radius:24px;background:linear-gradient(110deg,var(--pa-blue-bg),color-mix(in srgb,var(--pa-blue-bg) 50%,var(--pa-surface)))}
+      .pa24-quick-intro svg{position:absolute;right:0;bottom:0;width:36%;height:auto;z-index:-1;color:var(--pa-blue)}
+      .pa24-quick-intro>div{max-width:69%}
+      .pa24-quick-intro small{display:flex;align-items:center;gap:10px;color:var(--pa-blue);font-size:13px;font-weight:650}
+      .pa24-quick-intro small::before{content:"";width:23px;height:3px;border-radius:3px;background:currentColor}
+      .pa24-quick-intro h2{font-size:clamp(23px,3.3cqw,30px);letter-spacing:-.5px;line-height:1.32;margin:12px 0 8px;text-wrap:balance}
+      .pa24-quick-intro h2:focus{outline:none}.pa24-quick-intro p{color:var(--pa-ink);font-size:14px}
+      .pa24-goals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:20px 0}
+      .pa24 .pa24-goal{position:relative;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:6px;text-align:left;min-width:0;padding:21px;border-radius:18px}
+      .pa24-goal b{font-size:17px;font-weight:650;line-height:1.4;margin-top:9px}.pa24-goal small{font-size:13px;color:var(--pa-muted);font-weight:400}
+      .pa24-goal>svg{position:absolute;right:18px;top:30px;color:var(--pa-muted)}
+      .pa24 button.pa24-goal:hover:not(:disabled){border-color:var(--tone);background:color-mix(in srgb,var(--tone-bg) 42%,var(--pa-surface))}
+      .pa24-goal:hover>svg{color:var(--tone)}
+      .pa24-quick-box{border-radius:18px;padding:22px 26px;background:var(--pa-surface);border:1px solid var(--pa-line);margin:18px 0;overflow-wrap:anywhere}
+      .pa24-quick-box p{margin-top:8px}.pa24-quick-box details{margin-top:12px;color:var(--pa-muted);font-size:13px}
+      .pa24-quick-draft{font-size:16px;line-height:1.7}.pa24-quick-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+      .pa24-quick-actions .pa24-primary{padding:11px 22px;font-size:14px}
+      @container(max-width:700px){.pa24-quick{margin-top:18px}.pa24-quick-intro{padding:22px}.pa24-quick-intro>div{max-width:85%}.pa24-quick-intro svg{width:22%}.pa24-goals{grid-template-columns:1fr;gap:10px}.pa24 .pa24-goal{display:grid;grid-template-columns:44px minmax(0,1fr);column-gap:14px;row-gap:2px;padding:14px 48px 14px 16px}.pa24-goal>.pa24-icon-tile{grid-row:span 2}.pa24-goal b{margin:0;font-size:15px}.pa24-goal small{grid-column:2}.pa24-quick-box{padding:18px}}
+
       .pa24-footer{display:flex;gap:8px;align-items:baseline;margin:26px 0 5px;padding-top:16px;border-top:1px solid var(--pa-line);font-size:11px;color:var(--pa-muted)}
       .pa24-cardgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(272px,1fr));gap:14px;align-items:stretch}
       .pa24-cap{position:relative;display:flex;flex-direction:column;gap:10px;min-width:0;background:var(--pa-surface);border:1px solid var(--pa-line);border-radius:16px;padding:15px 16px 13px;box-shadow:var(--pa-shadow);transition:border-color .15s}
@@ -166,13 +199,44 @@ window.__ModuleLoader__.load({
       .pa24-drawer-backdrop{position:fixed;inset:0;z-index:1000;display:flex;justify-content:flex-end;background:rgb(15 23 42 / 38%)}.pa24-drawer{display:flex;flex-direction:column;width:min(780px,88vw);height:100vh;background:var(--pa-canvas);border-left:1px solid var(--pa-line);box-shadow:-18px 0 48px rgb(15 23 42 / 18%);color:var(--pa-ink)}.pa24-drawer-header{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;padding:20px 22px 16px;border-bottom:1px solid var(--pa-line);background:var(--pa-surface)}.pa24-drawer-header>div{min-width:0}.pa24-drawer-header h2{font-size:18px;overflow-wrap:anywhere}.pa24-drawer-header p{margin-top:5px}.pa24-drawer-close{flex-shrink:0;width:40px;padding:8px!important}.pa24-drawer-tabs{display:flex;gap:6px;padding:10px 22px 0;border-bottom:1px solid var(--pa-line);background:var(--pa-surface)}.pa24-drawer-tabs button{border-radius:8px 8px 0 0;border-bottom-color:transparent;background:transparent;color:var(--pa-muted)}.pa24-drawer-tabs button[aria-selected=true]{color:var(--pa-blue);background:var(--pa-blue-bg)}.pa24-drawer-body{flex:1;min-height:0;overflow:auto;padding:20px 22px 32px;overscroll-behavior:contain}.pa24-drawer-body>.pa24-card{padding:0;border:0;background:transparent}.pa24-drawer-section{min-width:0}.pa24-drawer-section>h3{margin-bottom:12px}.pa24-drawer-work-runs{display:grid;gap:8px}.pa24-drawer-work-runs>button{justify-content:flex-start;text-align:left;white-space:normal}
       @container(max-width:900px){.pa24-history-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.pa24-history-toolbar{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.pa24-history-advanced-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.pa24-history-header{display:none}.pa24-history-run-row,.pa24-history-work-row,.pa24-history-event-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
       @container(max-width:880px){.pa24-plan-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.pa24-plan-row{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}.pa24-plan-row.pa24-plan-header{display:none}}
-      .pa24-home{min-width:0}.pa24-home-hero{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:16px;padding:22px 24px;border:1px solid color-mix(in srgb,var(--pa-blue) 18%,var(--pa-line));border-radius:18px;background:linear-gradient(120deg,color-mix(in srgb,var(--pa-blue-bg) 72%,var(--pa-surface)),var(--pa-surface))}.pa24-home-hero h2{margin-bottom:6px;font-size:22px;line-height:1.35;letter-spacing:-.3px}.pa24-home-hero p{max-width:620px;color:var(--pa-muted);font-size:13px}.pa24-home-date{flex-shrink:0;text-align:right;color:var(--pa-muted);font-size:12px;line-height:1.8}.pa24-home-date strong{display:block;color:var(--pa-blue);font-size:14px;font-weight:650;font-variant-numeric:tabular-nums}
-      .pa24-home-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-bottom:16px}.pa24 button.pa24-home-metric{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:9px;min-width:0;min-height:134px;padding:14px;text-align:left;border-radius:14px;background:var(--pa-surface);box-shadow:none}.pa24 button.pa24-home-metric:hover:not(:disabled){border-color:color-mix(in srgb,var(--tone) 48%,var(--pa-line));background:color-mix(in srgb,var(--tone-bg) 32%,var(--pa-surface))}.pa24-home-metric-top{display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--pa-muted);font-size:12px}.pa24-home-metric-top>span:first-child{display:flex;align-items:center;gap:7px;min-width:0}.pa24-home-metric-top svg{color:var(--tone);width:17px;height:17px}.pa24-home-metric>strong{display:block;color:var(--pa-ink);font-size:29px;line-height:1.1;font-weight:680;font-variant-numeric:tabular-nums}.pa24-home-metric>small{display:block;margin-top:auto;color:var(--pa-muted);font-size:11px;line-height:1.55;overflow-wrap:anywhere}.pa24-home-metric.attention>strong{color:var(--tone)}
+      .pa24-settings,.pa24-settings-title{margin:0 0 14px;overflow-wrap:anywhere}.pa24-helper .pa24-settings-title{margin:10px 0 0}
+      .pa24-settings-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-top:12px}
+      .pa24 .pa24-setting{position:relative;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:12px;min-width:0;text-align:left;padding:16px;border-radius:16px;border-color:color-mix(in srgb,var(--pa-line) 55%,var(--pa-surface))}
+      .pa24 .pa24-setting:hover:not(:disabled){border-color:var(--tone);background:color-mix(in srgb,var(--tone-bg) 45%,var(--pa-surface))}
+      .pa24-setting b,.pa24-setting small{display:block}.pa24-setting b{font-weight:600;font-size:15px}.pa24-setting small{margin-top:4px;color:var(--pa-muted);font-size:12px;font-weight:400}.pa24-setting>svg{position:absolute;top:28px;right:14px;color:var(--pa-muted)}
+      .pa24 .pa24-settings details{margin:14px 0 24px;padding:0 16px;background:var(--pa-blue-bg);border:0;border-radius:12px}
+      .pa24 .pa24-settings summary{padding:13px 0;color:var(--pa-blue);font-weight:600;font-size:14px}
+      .pa24-settings-admin{display:grid;grid-template-columns:repeat(auto-fit,minmax(198px,1fr));gap:8px;padding-bottom:14px}.pa24 .pa24-settings-admin button{justify-content:flex-start;color:var(--pa-ink);text-align:left}.pa24-settings-admin button svg{color:var(--pa-blue);width:17px;height:17px}
+      .pa24 .pa24-config-invalid{font-size:13px;color:var(--pa-danger);margin:5px 0;overflow-wrap:anywhere}.pa24 .pa24-form-row [aria-invalid=true]{border-color:var(--pa-danger)}
+      .pa24 .pa24-settings-state{padding:8px 14px;border-radius:12px;background:var(--pa-blue-bg);margin-bottom:12px;font-size:13px}
+      .pa24 .pa24-settings-state button{min-height:32px;padding:5px 8px;color:var(--pa-blue)}
+      .pa24 .pa24-form-row [aria-invalid=true]{scroll-margin:85px 0 160px}
+      @container(max-width:890px){.pa24-settings-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.pa24 .pa24-setting{flex-direction:row;align-items:center;padding-right:34px}}
+      .pa24-home{min-width:0;overflow-wrap:anywhere}
+      .pa24-home-hero{position:relative;isolation:isolate;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px;padding:20px 22px;padding-right:clamp(155px,17cqw,195px);border-radius:18px;background:linear-gradient(110deg,var(--pa-blue-bg),color-mix(in srgb,var(--pa-blue-bg) 48%,var(--pa-surface)))}
+      .pa24-home-hero>svg{position:absolute;right:0;bottom:0;width:clamp(155px,17cqw,163px);height:auto;color:var(--pa-blue);z-index:-1}
+      .pa24-home-hero h2{font-size:22px;letter-spacing:-.4px;line-height:1.32}.pa24 .pa24-home-date{color:var(--pa-blue);font-size:13px;margin-bottom:5px;font-weight:600}
+      .pa24-home-hero button,.pa24-planning-actions button{min-height:36px;padding:7px 11px;border-color:transparent}
+      .pa24-home-hero button svg,.pa24-planning-actions button svg{width:16px;height:16px;color:var(--pa-blue)}
+      .pa24-home-priorities{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:16px}
+      .pa24-home :is(.pa24-card,.pa24-home-more){border-color:color-mix(in srgb,var(--pa-line) 44%,var(--pa-surface));box-shadow:none}
+      .pa24-home .pa24-home-board details{margin:8px 0 0;padding:0;border:0}.pa24-home .pa24-home-board summary{font-size:13px;color:var(--pa-blue)}
+      .pa24-home ul{margin:4px 0;padding-left:20px}.pa24-home-choice{color:var(--pa-amber);background:var(--pa-amber-bg);border-radius:10px;padding:10px 14px;margin-bottom:10px}
+      .pa24-planning-actions{gap:8px;margin:14px 0 2px}.pa24-planning-actions button{background:var(--pa-soft)}.pa24-planning-actions button:first-child{background:var(--pa-blue-bg);color:var(--pa-blue)}
+      .pa24-home-planning-draft{margin:14px 0 0}.pa24-home-planning-draft textarea{width:100%;resize:vertical}.pa24-home-planning-draft .pa24-row{margin:8px 0}
+      .pa24-home-kpis h2{display:flex;gap:8px;align-items:center}.pa24-home-kpis h2 svg{width:18px;height:18px;color:var(--pa-blue)}
+      .pa24 .pa24-home-metric{width:100%;border-color:transparent;min-width:0;min-height:40px;text-align:left;gap:8px;padding:7px 10px}
+      .pa24 .pa24-home-metric:hover:not(:disabled){border-color:transparent;background:var(--tone-bg)}
+      .pa24-home-metric>span{flex:1;min-width:0}.pa24-home-metric small{display:block;font-weight:400;font-size:12px;color:var(--pa-muted)}
+      .pa24-home-metric>strong{font-size:15px;font-variant-numeric:tabular-nums}.pa24-home-metric svg{color:var(--pa-muted)}.pa24-home-metric.attention :is(svg:first-child,strong){color:var(--tone)}
+      .pa24-home-filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}.pa24-home-filters button{flex:1 1 160px;background:var(--pa-soft)}
+      .pa24 .pa24-home-more{padding:0 16px;border:1px solid color-mix(in srgb,var(--pa-line) 44%,var(--pa-surface));background:var(--pa-surface);margin:0;border-radius:15px}
+      .pa24 .pa24-home-more summary{padding:14px 0;font-size:14px;color:var(--pa-ink);font-weight:600}.pa24-home-more summary span{display:inline-block;margin-left:15px;font-size:13px;color:var(--pa-muted);font-weight:400}
       .pa24-home-boards{display:grid;grid-template-columns:minmax(0,1.06fr) minmax(0,.94fr);gap:16px;align-items:start}.pa24-home-board{padding:16px 18px}.pa24-home-board-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}.pa24-home-board-head>div{min-width:0}.pa24-home-board-head h2{display:flex;align-items:center;gap:8px}.pa24-home-board-head h2 svg{color:var(--pa-blue);width:19px;height:19px}.pa24-home-board-head p{margin-top:4px;color:var(--pa-muted);font-size:12px}.pa24-home-board-head>button{flex-shrink:0;min-height:32px;padding:4px 8px;font-size:12px}.pa24-home-board .pa24-source-compact{margin:0 0 12px;padding:10px 12px}.pa24-home-board .pa24-source-compact p+p{margin-top:3px}.pa24-home-board .pa24-calendar-next{gap:12px;margin-bottom:8px;padding:13px 14px;background:var(--pa-soft)}.pa24-home-board .pa24-calendar-next-time{min-width:62px;font-size:17px}.pa24-home-board .pa24-calendar-next-body h3{font-size:15px}.pa24-home-board .pa24-calendar-next .pa24-link-button{min-height:30px;padding:4px 7px;font-size:11px}.pa24-home-list{min-width:0}.pa24-home-event{display:grid;grid-template-columns:54px minmax(0,1fr);gap:12px;padding:13px 0;border-bottom:1px solid var(--pa-line)}.pa24-home-event:last-child,.pa24-home-todo-row:last-child{border-bottom:0}.pa24-home-event-time{padding-top:2px;text-align:right;color:var(--pa-ink);font-size:12px;font-weight:650;font-variant-numeric:tabular-nums}.pa24-home-event-time small{display:block;color:var(--pa-muted);font-size:10px;font-weight:400}.pa24-home-event-body,.pa24-home-todo-main{min-width:0;overflow-wrap:anywhere}.pa24-home-event-body h3,.pa24-home-todo-main h3{font-size:14px;line-height:1.5}.pa24-home-event-body p,.pa24-home-todo-main p{margin-top:4px}.pa24-home-event-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:7px}.pa24-home-event-meta .pa24-link-button{min-height:28px;padding:3px 6px;font-size:11px}.pa24-home-todo-row{padding:13px 0;border-bottom:1px solid var(--pa-line)}.pa24-home-todo-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.pa24-home-todo-head>.pa24-badge{flex-shrink:0}.pa24-home-todo-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px}.pa24-home-todo-foot>div{display:flex;align-items:center;gap:5px;flex-wrap:wrap}.pa24-home-todo-foot button,.pa24-home-todo-foot .pa24-link-button{min-height:28px;padding:3px 6px;font-size:11px}.pa24-home-board .pa24-empty{padding:22px 12px}.pa24-home-board .pa24-empty>.pa24-icon-tile{width:46px;height:46px;border-radius:15px;margin-bottom:12px}.pa24-home-board .pa24-empty>.pa24-icon-tile svg{width:22px;height:22px}.pa24-home-board .pa24-empty h3{font-size:15px}
       .pa24-home-assistant{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:0;padding:0;overflow:hidden}.pa24-home-assistant>section{min-width:0;padding:16px 18px}.pa24-home-assistant>section+section{border-left:1px solid var(--pa-line)}.pa24-home-assistant h3{display:flex;align-items:center;gap:8px;margin-bottom:10px}.pa24-home-assistant h3 svg{width:17px;height:17px;color:var(--pa-blue)}.pa24-home-runstats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.pa24-home-runstat{min-width:0;padding:9px 10px;border-radius:10px;background:var(--pa-soft)}.pa24-home-runstat strong{display:block;font-size:19px;line-height:1.3;font-variant-numeric:tabular-nums}.pa24-home-runstat span{display:block;color:var(--pa-muted);font-size:10px;line-height:1.5}.pa24-home-plan-next{padding:10px 12px;border-radius:10px;background:var(--pa-soft)}.pa24-home-plan-next strong{display:block;overflow-wrap:anywhere}.pa24-home-plan-next p{margin-top:4px;color:var(--pa-muted);font-size:12px}.pa24-home-assistant button{min-height:30px;margin-top:10px;padding:4px 7px;font-size:11px}
-      @container(max-width:1040px){.pa24-home-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.pa24-home-hero{padding:20px}.pa24-home-runstats{grid-template-columns:repeat(2,minmax(0,1fr))}}
-      @container(max-width:800px){.pa24-home-boards,.pa24-home-assistant{grid-template-columns:minmax(0,1fr)}.pa24-home-assistant>section+section{border-left:0;border-top:1px solid var(--pa-line)}}
-      @container(max-width:620px){.pa24-home-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.pa24-home-hero{align-items:flex-start;flex-direction:column;gap:10px}.pa24-home-date{text-align:left}.pa24-home-board{padding:15px}.pa24-home-runstats{grid-template-columns:repeat(4,minmax(0,1fr))}}
+      @container(max-width:1040px){.pa24-home-runstats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+      @container(max-width:800px){.pa24-home-boards,.pa24-home-assistant,.pa24-home-priorities{grid-template-columns:minmax(0,1fr)}.pa24-home-assistant>section+section{border-left:0;border-top:1px solid var(--pa-line)}}
+      @container(max-width:620px){.pa24-home-hero{padding-right:20px}.pa24-home-hero>svg{display:none}.pa24-home-board{padding:15px}}
       .pa24-spin{animation:pa24-spin 1s linear infinite}@keyframes pa24-spin{to{transform:rotate(360deg)}}
       @container(max-width:880px){.pa24-header{align-items:flex-start}.pa24-tabs{gap:2px}.pa24-field{grid-template-columns:110px minmax(0,1fr)}}
       @container(max-width:620px){.pa24-header{flex-direction:column;gap:16px}.pa24-form-row{grid-template-columns:1fr;gap:4px;padding:10px 0}.pa24 h1{font-size:19px}.pa24-grid{grid-template-columns:1fr}.pa24-stats{gap:8px}.pa24-stat{padding:12px;gap:8px}.pa24-stat>.pa24-icon-tile{display:none}.pa24-card{padding:18px}.pa24-form-actions{gap:8px;padding:10px 12px}.pa24-form-actions>.pa24-meta{display:none}}
@@ -204,11 +268,183 @@ window.__ModuleLoader__.load({
         // The backend sends the Chinese marker regardless of the panel locale.
         const UNRECORDED_TARGET = ['未记录目标', 'Target not recorded'];
         const UNREVIEWED_OPERATIONS = ['原运行含未核对动作', 'Review unresolved operations in run history before continuing.'];
-        const technicalText = value => {
+        const wecomPermission = row => ['calendar', 'todo'].includes(row?.id) && ['expired', 'unauthorized'].includes(row.state);
+        const wecomRenewalNote = row => {
+          const name = row.id === 'calendar' ? L('日程', 'Calendar') : L('待办', 'Todo');
+          const action = row.renewal
+            ? L(`请复制下方地址，在企业微信内授权「${name}」。`, `Copy the address below and open it in WeCom to authorize ${name}.`)
+            : L(`请本人打开企业微信「工作台 → 智能机器人 → 对应机器人 → 授权管理」，授权「${name}」。`,
+                `Open WeCom → Workbench → Smart Bots → your bot → Manage permissions and authorize ${name}.`);
+          const owner = L(`若机器人由他人创建，请联系创建者处理「${name}」，勿转发本人授权链接。完成后重新检查这一项。`,
+            `If someone else created the bot, ask the creator to authorize ${name}. Keep your link private. Then check this service again.`);
+          return h('div', { className: 'pa24-note pa24-meta' }, h('p', null, action),
+            row.renewal && h('input', { readOnly: true, value: row.renewal, onFocus: e => e.target.select(),
+              'aria-label': L(name + '本人授权链接', name + ' personal authorization link'), style: { width: '100%', minWidth: 0 } }),
+            h('p', null, owner));
+        };
+        const wecomInstall = () => L('请先在宿主「插件」页安装或修复官方企业微信插件，重启宿主后再检查。若已指定 wecom-cli，请核对可执行路径。',
+          'Install or repair the official WeCom plugin in Plugins, restart the host and check again. If you configured wecom-cli, check its executable path.');
+        const wecomConnect = () => L('请先在宿主「插件 → 企业微信」核对本人和机器人，尚未连接时请本人扫码连接，再检查原项。',
+          'Review your account and bot in Plugins → WeCom. If disconnected, scan the code yourself to connect. Then check again.');
+        const wecomPermissionMessage = row => row.state === 'expired' ? L('授权已到期（850003）', 'Permission expired (850003)')
+          : L('尚未授权（850002）', 'Permission missing (850002)');
+        const wecomUnavailable = () => L('当前企业未开放这项能力（853006），请联系企业管理员。', 'Ask your administrator to enable this service (853006).');
+        const wecomRecheck = () => L('请核对当前账号和机器人，在企业微信接入页重新执行只读检查。', 'Verify the current account and bot and run the read-only check again in WeCom access.');
+        const wecomScope = scope => ({ wecom: 'all', 'wecom.calendar': 'calendar', 'wecom.todo': 'todo',
+          'wecom.identity': 'identity', 'wecom.push-authorization': 'push' })[scope];
+        const wecomRecovery = service => {
+          const { state, identityVerified } = service;
+          if (state === 'connectorUnavailable') return { message: L('企微插件不可用。', 'WeCom plugin unavailable.'), step: wecomInstall() };
+          if (state === 'unavailable') return { message: wecomUnavailable() };
+          if (state === 'changed') return { message: L('配置或身份已变化，请重新核验。', 'Configuration or identity changed. Check again.'), step: wecomRecheck() };
+          if (state === 'timeout') return { message: L('检查超时，结果还不能确定。', 'The check timed out. The outcome is unknown.'), step: wecomRecheck() };
+          const identityError = state === 'error' && ['identity', 'all'].includes(service.id);
+          if (identityError || ['unauthorized', 'expired'].includes(state)) {
+            if (identityVerified === true && wecomPermission(service)) return { message: wecomPermissionMessage(service), step: wecomRenewalNote(service) };
+            if (!identityError && identityVerified == null) return { message: L('旧记录未核验身份。', 'The saved record does not confirm identity.'), step: wecomRecheck() };
+            return { message: L('企微身份尚未核验。', 'WeCom identity has not been verified.'), step: wecomConnect() };
+          }
+          return { message: L('本次检查未通过。', 'This check did not pass.'), step: wecomRecheck() };
+        };
+        const wecomNextSteps = report => {
+          if (!report) return [];
+          if (report.cli?.state !== 'ok') return [wecomInstall()];
+          if (report.identity?.state !== 'ok') {
+            const advice = wecomRecovery({ id: 'identity', state: report.identity?.reason || report.identity?.state });
+            return [advice.message, advice.step].filter(Boolean);
+          }
+          const active = (report.services || []).filter(row => row.state !== 'skipped');
+          if (!active.length) return [L('尚未启用企微服务。', 'No WeCom service is enabled.')];
+          const steps = active.filter(row => row.state !== 'ok').map(row => {
+            if (row.state === 'unverified') return L('推送送达仍需真实回执。', 'Push delivery still needs a real receipt.');
+            const advice = wecomRecovery({ ...row, state: row.reason || row.state, identityVerified: true });
+            return h('div', null, advice.message, advice.step && h('div', null, advice.step));
+          });
+          return steps.length ? steps : [L('已启用的企微服务只读检查通过。', 'Read-only checks passed for the enabled WeCom services.')];
+        };
+        // Historical coverage contains the original source name. Translate only
+        // the fixed suffix, even when the name itself looks like an error.
+        const evidenceCoverage = row => {
+          if (!row.scope.startsWith('source:')) return row.state === 'stale' ? row.scope : knownText(row.coverage) ?? row.scope;
+          const suffix = ['；读/写授权逐项证据，不创建对象', ' · Read and write access are checked separately. No object was created.'];
+          const text = row.coverage || row.scope;
+          return text.endsWith(suffix[0]) ? text.slice(0, -suffix[0].length) + L(...suffix) : text;
+        };
+        // Saved notices include neutral and successful observations as well as errors.
+        // An unknown sentence cannot turn a verified result into a failure.
+        const observationText = row => {
+          if (displayLocale() !== 'en-US') return row;
+          if (row.state === 'no_activity') return {
+            message: 'No qualifying activity has been recorded. This does not indicate a fault.',
+            coverage: 'Events recorded since evidence tracking began in this workspace.',
+            impact: 'End-to-end delivery remains unverified.',
+            nextSteps: [row.scope === 'feishu.receive' ? 'Send /24pa in a private Feishu chat.'
+              : row.scope === 'feishu.review-callback' ? 'Approve or return a real pending version on its Feishu review card.'
+              : 'Review a normal delivery receipt or explicitly request a send test.'],
+          };
+          const outcome = { verified: 'Verified for this scope.', unverified: 'This scope remains unverified.',
+            unchecked: 'Not checked yet.', partial: 'Only part of this scope is verified.', disabled: 'Not enabled.' }[row.state];
+          return {
+            message: knownText(row.message) ?? outcome ?? technicalText(row.message),
+            coverage: evidenceCoverage(row),
+            impact: knownText(row.impact) ?? 'This evidence covers only the indicated scope.',
+            nextSteps: row.nextSteps.map(step => knownText(step) ?? 'Review the corresponding settings and repeat the check.'),
+          };
+        };
+        // Saved evidence can outlive both the plugin process and the original bot.
+        // Derive guidance from the recorded outcome. Only a live report can provide a link.
+        const evidenceText = row => {
+          const id = wecomScope(row.scope);
+          if (row.state === 'stale' || id && row.identityChanged) return {
+            message: L('旧配置或身份的证据已过期，请重新核验。', 'This evidence belongs to an earlier configuration or identity.'),
+            coverage: evidenceCoverage(row), impact: L('旧记录不能证明当前设置可用。', 'It does not verify the current setup.'),
+            nextSteps: [L('请对当前生效配置重新核验。', 'Check again with the current configuration.')],
+          };
+          if (!id) return observationText(row);
+          const service = { id, state: row.detail?.result, identityVerified: row.detail?.identityVerified };
+          const coverage = { all: L('插件、绑定身份与已启用的企微服务', 'Plugin, identity and enabled WeCom services'),
+            identity: L('授权真人与机器人', 'Authorized user and bot'), calendar: L('日程只读授权', 'Calendar read access'),
+            todo: L('待办只读授权', 'Todo read access'), push: L('推送目标绑定', 'Push target binding') }[id];
+          const impact = L('仅覆盖本项，不能证明写入或推送送达。', 'This covers only the indicated scope. It does not verify writes or push delivery.');
+          const show = (message, step) => ({ message, coverage, impact, nextSteps: step ? [step] : [] });
+          if (row.state === 'verified') return show(L('该项只读核验通过。', 'Read-only check passed.'));
+          if (row.state === 'disabled') return show(L('未启用。', 'Not enabled.'));
+          if (row.state === 'partial') return show(L('部分企微服务待核验，请查看对应服务的记录。', 'Review the individual WeCom services that still need verification.'), wecomRecheck());
+          if (row.state === 'unchecked' || row.state === 'unverified') return show(id === 'push'
+            ? L('推送送达仍需真实回执。', 'Push delivery still needs a real receipt.') : L('尚未核验。', 'Not verified yet.'), id !== 'push' && wecomRecheck());
+          const advice = wecomRecovery(service);
+          return show(advice.message, advice.step);
+        };
+        const knownText = value => {
           const text = String(value ?? '');
           if (!/[\u3400-\u9fff]/.test(text) || displayLocale() !== 'en-US') return text;
           if (text.includes(UNREVIEWED_OPERATIONS[0])) return UNREVIEWED_OPERATIONS[1];
+          if (/^实际应用：/.test(text)) return text.replace(/^实际应用：/, 'Reported app: ');
+          if (/^实际企业：/.test(text)) return text.replace(/^实际企业：/, 'Reported organization: ');
           const rules = [
+            [/飞书只读检查完成/, 'Feishu read-only checks finished. They exclude messages, review callbacks and resource writes.'],
+            [/逐项状态决定对应能力/, 'Each check covers a separate capability. A running connection does not prove end-to-end delivery.'],
+            [/登录用户令牌有效，身份与主人一致/, 'The sign-in token is valid and the account matches the owner.'],
+            [/不替代消息发送、入站或审核回调证据/, 'Sending, receiving and review callbacks require separate evidence.'],
+            [/仅依赖本项的飞书能力受阻/, 'Only the Feishu features that depend on this check are blocked.'],
+            [/飞书插件已登录；工作区尚未绑定主人/, 'Signed in to Feishu. The workspace owner has not been confirmed.'],
+            [/登录用户或应用与当前配置不一致|飞书应用或企业与已确认的主人归属不符/, 'The Feishu account, app or organization does not match. Resources were not read.'],
+            [/授权返回缺少实际应用身份/, 'The app identity is missing from the authorization result.'],
+            [/身份匹配，但令牌有效性未确认/, 'Identity matches but the token remains unverified.'],
+            [/文件与当前生效版本一致/, 'The workspace file matches the active configuration.'],
+            [/文件已修改，尚未重载|AGENTS.md 已修改未重载/, 'Workspace settings changed on disk. Reload the workspace before checking again.'],
+            [/AGENTS.md 读取失败/, 'Check workspace file permissions and try again.'],
+            [/CLI 可执行/, 'The CLI is executable.'],
+            [/文档目录（folderToken）未配置/, 'In Feishu access, select the document folder by name and confirm the selection.'],
+            [/任务清单（tasklistId）未配置/, 'In Feishu access, select the task list by name and confirm the selection.'],
+            [/本人日历（calendarId）未配置/, 'In Feishu access, select your calendar by name and confirm the selection.'],
+            [/读取失败：多为权限点未开通/, 'Check Feishu resource access and publish the updated app permissions, then check again.'],
+            [/未配置（可选/, 'No optional wiki configured. Memos and drafts use the document folder.'],
+            [/^未配置$/, 'Not configured.'],
+            [/读取接口成功/, 'Read access verified. Writes need a separate receipt.'],
+            [/平台已接纳一条出站消息/, 'The platform accepted a message. This does not confirm it was read.'],
+            [/只证明这次事件覆盖的链路/, 'This event verifies only the path it used.'],
+            [/本项只覆盖列明的本地证据/, 'This local check does not verify real accounts, models or devices.'],
+            [/明确触发发送测试/, 'Review a delivery receipt or explicitly request a send test.'],
+            [/来源检查未通过/, 'Verify the selected source, account and permissions, then check again.'],
+            [/来源已停用/, 'This source is disabled.'],
+            [/检查超时|复核超时/, 'The check timed out. Verify the connection and check again.'],
+            [/权限已过期/, 'Permission expired. Renew authorization for this service.'],
+            [/核对接入应用所属企业/, 'Verify the organization for the app, then send a private message to confirm the inbound organization.'],
+            [/登录账号信息未返回企业标识/, 'The account did not report its organization. Check a real inbound event.'],
+            [/授权返回未包含实际应用标识/, 'The authorization did not report an app ID.'],
+            [/应用不一致时不能/, 'A different app cannot be used as evidence for this connection.'],
+            [/企业归属未验证/, 'The organization still needs independent verification.'],
+            [/体验模式未启用真实飞书接入/, 'Live Feishu access is disabled in demo mode.'],
+            [/尚无本范围的检查证据/, 'No check is recorded for this scope.'],
+            [/选择此范围执行只读检查/, 'Select this scope and run a read-only check.'],
+            [/源文件与生效配置一致/, 'The workspace configuration is current and the ledger is readable.'],
+            [/源文件尚未生效/, 'The source file is inactive or unreadable. The previous settings remain active.'],
+            [/记忆权威文件可读取/, 'The memory file is readable.'],
+            [/材料来源、识别质量/, 'Check source access and recognition quality in Materials.'],
+            [/Skill 管理目录可读取/, 'The skill directory is readable. Review each skill for dependencies and results.'],
+            [/计划账本可读取/, 'The plan ledger is readable. Check each plan for blocks and run history.'],
+            [/路由存在不代表模型可用/, 'Routing is configured. Model availability and budget have not been checked.'],
+            [/语音未启用/, 'Voice is disabled.'],
+            [/语音状态以当前配置/, 'Check the preflight and sample receipts for the current voice settings.'],
+            [/本次只读检查不证明备份完整/, 'Check backup verification and restore drill records separately.'],
+            [/飞书插件尚未登录账号/, 'In Plugins → Feishu, link the Feishu app first, then sign in to your Feishu account.'],
+            [/接入检查全部通过/, 'Feishu checks passed. If the connection has not started, restart the host. Send /24pa in Feishu to verify messaging.'],
+            [/接入前置全部就绪/, 'Prerequisites passed. Set the Feishu credentials in Parameters, enable Feishu mode and restart the host.'],
+            [/需要官方飞书插件|lark-cli.*不可执行|找不到 lark-cli/, 'Install or repair the official Feishu plugin, check any configured lark-cli path and restart the host.'],
+            [/飞书插件登录的用户或应用|ownerOpenId 未绑定|用户令牌有效性未确认|auth status --verify 失败/, 'Verify your account and app in Plugins → Feishu. Sign in again if needed, then confirm the original owner in Feishu access.'],
+            [/需要官方企业微信插件|wecom-cli.*不可执行|找不到 wecom-cli/, wecomInstall()],
+            [/^未解析。$|CLI 不可用，跳过/, 'Identity not checked.'],
+            [/企微身份未核验|企微身份复核未通过|当前真人与机器人未核验/, wecomRecheck()],
+            [/机器人已绑定/, 'Bot and authorized user verified.'],
+            [/推送目标已解析/, 'Push target resolved. Delivery still needs a real receipt.'],
+            [/推送目标未解析/, 'Check the authorized account and bot to resolve the push target.'],
+            [/wecom-cli 已安装/, 'wecom-cli is installed.'],
+            [/只读探测通过|该项只读核验通过/, 'Read-only check passed.'],
+            [/该能力未启用/, 'Not enabled.'],
+            [/找不到原账本或身份记录/, 'Restore the entire workspace from one backup, including its ledger and identity.'],
+            [/找不到原工作区的设置文件/, 'Restore the original folder or select the folder containing your existing settings.'],
+            [/新建工作区的确认已失效|工作区绑定标识无效|工作区已切换，请刷新后重新选择/, 'The workspace has changed. Refresh and select it again.'],
             [/原平台回执的身份、目标或对象不符/, 'The original receipt does not match the identity, target or object.'],
             [/原对象没有证实这次变更/, 'The original object does not confirm every change. Check the source platform.'],
             [/单个实例不能证实重复日程/, 'Check the original series. One occurrence cannot confirm a change to the series.'],
@@ -251,6 +487,10 @@ window.__ModuleLoader__.load({
             [/读取失败|离线/, 'Read failed or the service is offline. Retry reading.'],
           ];
           for (const [pattern, translation] of rules) if (pattern.test(text)) return translation;
+        };
+        const technicalText = value => {
+          const translated = knownText(value);
+          if (translated != null) return translated;
           return 'The operation could not be completed. Retry or review the technical details.';
         };
         const rpc = async (endpoint, payload = {}, signal) => {
@@ -532,7 +772,7 @@ window.__ModuleLoader__.load({
         // （无轮询，动作后立即重读）；F35 设置分区撤销后无调用方，参数移除，
         // 面板自身有 2.5s 轮询。
         // 打开固定本地助理会话——面板各视图共用。
-        const openRobot = async () => { const r = await rpc('action', { type: 'robot.open' }); ctx.uiWorkspace.openSession(r.sessionId); };
+        const openRobot = async workspaceBinding => { const r = await rpc('action', { type: 'robot.open', workspaceBinding }); ctx.uiWorkspace.openSession(r.sessionId); };
         function usePanelActions() {
           const [busy, setBusy] = React.useState(false), [error, setError] = React.useState('');
           const run = async fn => { setBusy(true); setError(''); try { return await fn(); } catch (e) { setError(e.originalMessage || e.message); return null; } finally { setBusy(false); } };
@@ -548,13 +788,15 @@ window.__ModuleLoader__.load({
           const enabledNames = (config && config.enabledWorkers ? config.enabledWorkers : []).map(roleName).join('、') || L('无', 'None');
           return h(React.Fragment, null,
             h('section', { className: 'pa24-card' },
-              sectionHead('folder', L('当前工作区', 'Current workspace'), L('在 dsh 添加服务器目录，再选择绑定。空目录首次绑定时生成 AGENTS.md。', 'Add the server directory in dsh, then bind. An empty directory gets an AGENTS.md on first bind.')),
+              sectionHead('folder', L('当前工作区', 'Current workspace'), snapshot.setupState === 'recovery'
+                ? L('请选择保存原有设置和记录的文件夹。找不到时，请先恢复原文件夹再重试。', 'Select the folder with your original settings and records. Restore it first if it is missing.')
+                : L('在 dsh 添加服务器目录，再选择绑定。空目录首次绑定时生成 AGENTS.md。', 'Add the server directory in dsh, then bind. An empty directory gets an AGENTS.md on first bind.')),
               h('label', { style: { display: 'block', margin: '18px 0 12px' } },
                 h('span', { className: 'pa24-meta' }, L('选择 dsh 工作区', 'Choose a dsh workspace')),
                 h('select', { value: path, onChange: e => onPathChange(e.target.value), style: { marginTop: 6 } },
                   h('option', { value: '' }, L('选择一个工作区…', 'Pick a workspace…')),
                   (snapshot.availableWorkspaces || []).map(w => h('option', { value: w.path, key: w.id }, w.title + ' · ' + w.path)))),
-              button('folder', L('绑定所选工作区', 'Bind selected workspace'), () => rpc('action', { type: 'workspace.bind', path }), { disabled: busy || !path, className: 'pa24-primary' }),
+              button('folder', L('绑定所选工作区', 'Bind selected workspace'), () => rpc('action', { type: 'workspace.bind', path, workspaceBinding: snapshot.workspaceBinding }), { disabled: busy || !path, className: 'pa24-primary' }),
               h('div', { className: 'pa24-helper' }, L('当前目录', 'Current directory'), h('p', { className: 'pa24-meta' }, workspace ? workspace.path : L('未绑定', 'Not bound')))),
             h('section', { className: 'pa24-card' },
               sectionHead('code', L('当前生效配置', 'Effective configuration'), L('配置保存在工作区；密钥另存于工作区密钥库、服务器环境，或宿主「插件」页登录的账号。', 'Configuration lives in the workspace; credentials use its secret store, the server environment, or the account signed in on the host\'s Plugins page.'),
@@ -1123,9 +1365,14 @@ window.__ModuleLoader__.load({
               h('option', { value: 'all' }, L('全部模块', 'All modules')), Object.entries(scopeNames).map(([value, label]) => h('option', { key: value, value }, label)))),
               h('button', { type: 'button', disabled: busy, onClick: () => void run(async () => { const result = await rpc('action', { type: 'health.check', workspaceBinding: binding, ...(scope === 'all' ? {} : { scopes: [scope] }) }); return L('只读检查已完成，实际覆盖 ', 'Read-only check completed; covered ') + result.evidence.length + L(' 项证据。', ' evidence items.'); }) }, busy ? L('处理中…', 'Working…') : L('执行只读检查', 'Run read-only check'))),
             data && h('p', { className: 'pa24-meta' }, L('当前配置版本：', 'Current config version: ') + data.configVersion?.slice(0, 16) + ' · ' + L('读取时间：', 'Read at: ') + date(data.readAt, tzOf(state))),
-            rows.map(row => h('div', { className: 'pa24-resource', key: row.scope }, h('div', { className: 'pa24-row pa24-between' }, h('strong', null, scopeNames[row.scope] || row.scope), badge(names[row.state] || row.state, row.state === 'verified' ? 'green' : row.state === 'fault' ? 'danger' : 'neutral')),
-              h('p', null, technicalText(row.message)), h('p', { className: 'pa24-meta' }, row.coverage), h('p', { className: 'pa24-meta' }, L('检查时间 ', 'Checked ') + date(row.checkedAt, tzOf(state)) + ' · ' + L('证据配置 ', 'Evidence config ') + row.configVersion?.slice(0, 16)),
-              h('details', null, h('summary', null, L('影响与修复', 'Impact and repair')), h('p', null, technicalText(row.impact)), row.nextSteps.map((step, index) => h('p', { key: index }, technicalText(step))), h('p', { className: 'pa24-meta' }, L('参数修改请到「参数配置」；修复后重新检查本项。', 'Edit Parameters, then recheck this scope.')), openRepair && h('button', { type: 'button', onClick: () => openRepair(row) }, L('定位修复配置', 'Open relevant configuration'))))),
+            rows.map(saved => {
+              const owner = data.identity;
+              const row = { ...saved, identityChanged: owner?.changed || [owner?.accepted_at, owner?.observed_at].some(at => Date.parse(at) > Date.parse(saved.checkedAt)) };
+              const copy = evidenceText(row);
+              return h('div', { className: 'pa24-resource', key: row.scope }, h('div', { className: 'pa24-row pa24-between' }, h('strong', null, scopeNames[row.scope] || row.scope), badge(names[row.state] || row.state, row.state === 'verified' ? 'green' : row.state === 'fault' ? 'danger' : 'neutral')),
+              h('p', null, copy.message), h('p', { className: 'pa24-meta' }, copy.coverage), h('p', { className: 'pa24-meta' }, L('检查时间 ', 'Checked ') + date(row.checkedAt, tzOf(state)) + ' · ' + L('证据配置 ', 'Evidence config ') + row.configVersion?.slice(0, 16)),
+              h('details', null, h('summary', null, L('影响与修复', 'Impact and repair')), h('p', null, copy.impact), copy.nextSteps.map((step, index) => h('div', { key: index }, step)), h('p', { className: 'pa24-meta' }, L('参数修改请到「参数配置」；修复后重新检查本项。', 'Edit Parameters, then recheck this scope.')), openRepair && h('button', { type: 'button', onClick: () => openRepair(row) }, L('定位修复配置', 'Open relevant configuration'))));
+            }),
             data?.monitor && (!platform || platform === 'wecom') && h('details', null, h('summary', null, L('企业微信自动巡检', 'WeCom monitoring')), fields([
               [L('最近巡检', 'Last check'), date(data.monitor.checkedAt, tzOf(state))], [L('巡检频率', 'Cadence'), L('每 6 小时，只读', 'Every 6 hours, read-only')],
               [L('最近通知日', 'Last notification day'), data.monitor.notifiedDay || L('尚未通知', 'None')], [L('静默至', 'Silent until'), data.monitor.silentUntil ? date(data.monitor.silentUntil, tzOf(state)) : '—'],
@@ -1155,6 +1402,159 @@ window.__ModuleLoader__.load({
                 h('button', { type: 'button', disabled: busy || cleanId !== test.id, onClick: () => void run(async () => { const result = await rpc('action', { type: 'health.test.cleanup', workspaceBinding: binding, testId: test.id, confirm: true }); setCleanId(''); return result.cleanup?.message; }) }, L('清理测试对象', 'Clean up test object')))))),
             data?.traffic && h('details', null, h('summary', null, L('完整收发集合统计', 'Complete traffic totals')), h('p', { className: 'pa24-meta' }, data.traffic.coverage),
               fields((data.traffic.channels || []).map(row => [`${row.channel} · ${row.status}`, L(`${row.count} 条`, `${row.count} rows`)])), fields((data.traffic.inbox || []).map(row => [`${row.source} · ${row.kind} · ${row.status}`, L(`${row.count} 条`, `${row.count} rows`)]))));
+        }
+
+        function feishuProblem(code) {
+          return ({
+            connector: L('没有可用的飞书连接器。请在宿主插件页安装或修复官方飞书插件。', 'The Feishu connector is unavailable. Install or repair the official connector in Plugins.'),
+            unconfigured: L('请在飞书插件中先关联应用，再登录本人账号。', 'Link an app in the Feishu plugin, then sign in with your own account.'),
+            signedOut: L('尚未登录。请本人在飞书插件登录，再回来核验。', 'Sign in to the Feishu plugin yourself, then return here to check.'),
+            expired: L('登录授权已过期或未核实。请到飞书插件重新授权。', 'Authorization expired or could not be verified. Sign in again in the Feishu plugin.'),
+            app: L('登录应用与原应用不符。请切回原应用，原配置已保留。', 'This is a different app. Return to the original app. The previous settings are intact.'),
+            owner: L('当前账号与原主人或刚才核验的账号不符。请切回本人账号。', 'The account differs from the owner or the account just checked. Switch back to your own account.'),
+            tenant: L('企业身份已变化或无法确认，请核对原账号所属企业。', 'The organization changed or could not be confirmed. Check the original account.'),
+            stale: L('本次核验已失效。请重新核验登录。', 'This check has expired. Check sign-in again.'),
+            changed: L('工作区、配置、权限或目标已变化。请刷新并重新核验。', 'Workspace, settings, permissions or target changed. Refresh and check again.'),
+            storage: L('快速接入仅支持 SQLite 工作区。仍可使用原配置入口。', 'Quick setup is available for SQLite workspaces. The original settings are still available.'),
+            notApplied: L('配置已保存但重载失败。请到工作区核对生效版本，勿重复保存。', 'Saved, but reload failed. Check the active version in Workspace before trying again.'),
+            denied: L('当前账号没有访问权限。请在飞书授权后重新核对。', 'This account lacks access. Grant permission in Feishu, then check again.'),
+            deleted: L('目标已删除、归档或找不到。请重新获取列表并选择。', 'The target is deleted, archived or missing. Reload the list and choose again.'),
+            name: L('请输入单行名称，最多 100 个字符、256 字节。', 'Enter a one-line name of up to 100 characters and 256 bytes.'),
+            incomplete: L('未能完整读取列表。请重新获取，或在飞书核对。', 'The list is incomplete. Reload it or check in Feishu.'),
+            exists: L('已有同名对象，请在列表中核对标识并选择。', 'An item with this name exists. Compare the IDs in the list and select it.'),
+            disabled: L('该来源已停用。请先在参数配置中核对。', 'This source is disabled. Review it in Settings first.'),
+            ambiguous: L('此资源已登记多次，请在参数配置中明确选择来源。', 'This resource has several registrations. Select the intended source in Settings.'),
+            reconcile: L('已有创建记录，请先在飞书核对，再刷新列表选择已有资源。若确认不存在，可在飞书手动创建后再选，或使用其他名称。', 'Check Feishu for the previous attempt, then refresh and select the resource. If you confirm it does not exist, create it in Feishu or choose another name.'),
+            partial: L('请先选择日历、清单和文档目录。', 'Choose a calendar, task list and docs folder first.'),
+            credentials: L('还缺机器人应用凭据，请到参数配置核对。', 'Review the missing bot credentials in Settings.'),
+            timeout: L('核验超时。请核对账号和实际目标后再继续。', 'Check timed out. Review your account and actual target before continuing.'),
+            offline: L('连接中断。恢复后请先核对实际结果，再继续。', 'Connection lost. Verify the result after reconnecting before continuing.'),
+          })[code] || L('无法核实飞书回执，请检查连接与授权后重试。', 'Could not verify the Feishu response. Check connectivity and authorization, then try again.');
+        }
+
+        function FeishuSetup({ helpers }) {
+          const { state, offline, openFeishuPlugin, refresh, openCard } = helpers;
+          const binding = state.workspaceBinding, config = state.workspace?.config;
+          const [view, setView] = React.useState({}), [busy, setBusy] = React.useState(''), [name, setName] = React.useState(''), [query, setQuery] = React.useState('');
+          const current = React.useRef(null), token = React.useRef(''), feedback = React.useRef(null);
+          const invalidate = () => {
+            current.current?.abort();
+            current.current = null;
+            if (token.current) void rpc('feishu.setup', { op: 'cancel', workspaceBinding: binding, token: token.current }).catch(() => {});
+            token.current = '';
+          };
+          const leave = () => { invalidate(); setView({}); setBusy(''); setName(''); setQuery(''); };
+          React.useEffect(() => () => invalidate(), [binding]);
+          React.useEffect(() => {
+            if (!busy && view.configVersion && view.configVersion !== state.workspace?.configVersion) {
+              invalidate(); setView({ problem: 'changed' });
+            }
+          }, [busy, view.configVersion, state.workspace?.configVersion]);
+          React.useEffect(() => {
+            if (!view.expires) return;
+            const timer = setTimeout(() => {
+              if (!current.current) { invalidate(); setView({ problem: 'stale' }); }
+            }, Math.max(0, view.expires - Date.now()));
+            return () => clearTimeout(timer);
+          }, [view.expires, busy]);
+          React.useEffect(() => {
+            if (!busy && (view.preview || view.problem || view.saved || view.created)) feedback.current?.focus();
+          }, [busy, view]);
+          if (!binding || !config) return null;
+          const { account, page, preview } = view;
+          const disabled = !!(busy || helpers.busy || offline);
+          const labels = { calendar: L('日历', 'Calendar'), tasklist: L('任务清单', 'Task list'), folder: L('文档目录', 'Docs folder') };
+          const access = { read: L('只读', 'Read only'), write: L('角色允许编辑', 'Editor role'), unknown: L('写入待验证', 'Writing unverified'), deleted: L('已删除或归档', 'Deleted or archived'), denied: L('权限不足', 'Insufficient permission') };
+          const summary = item => h('div', { className: 'pa24-fs-name' }, h('strong', null, item.name || item.id),
+            h('p', { className: 'pa24-meta' }, item.primary && L('本人主日历 · ', 'My primary calendar · '),
+              item.shared && (item.kind === 'calendar' ? L('共享日历 · 新来源默认只看我参与的 · ', 'Shared calendar · New sources show my events · ')
+                : L('共享清单 · 新来源默认只看我负责的 · ', 'Shared list · New sources show tasks I own · ')), access[item.access], ' · ', item.id));
+          const run = async (op, payload = {}) => {
+            if (disabled || current.current) return;
+            if (op === 'check') invalidate();
+            const abort = new AbortController();
+            current.current = abort;
+            setBusy(op);
+            if (op === 'list') { setQuery(''); setName(''); }
+            try {
+              const next = await rpc('feishu.setup', { workspaceBinding: binding, op, token: token.current, ...payload }, abort.signal);
+              if (current.current !== abort || next.workspaceBinding !== binding) return;
+              if (next.saved || next.problem === 'notApplied') {
+                await refresh().catch(() => {});
+                if (current.current !== abort) return;
+              }
+              const clear = next.saved || next.token || op === 'check' || ['signedOut', 'expired', 'stale', 'app', 'owner', 'tenant', 'changed', 'notApplied', 'connector'].includes(next.problem);
+              if (clear) token.current = next.token || '';
+              setView({ ...(clear ? {} : { account, page: op === 'list' ? undefined : page, bound: view.bound, expires: view.expires,
+                configVersion: view.configVersion, credentials: view.credentials, mode: view.mode, checkedAt: view.checkedAt }), ...next });
+            } catch {
+              if (current.current === abort) { token.current = ''; setView({ problem: 'offline' }); }
+            } finally {
+              if (current.current === abort) { current.current = null; setBusy(''); }
+            }
+          };
+          const action = (image, label, op, payload = {}, primary = false) => h('button', { type: 'button', disabled, onClick: () => void run(op, payload), className: primary ? 'pa24-primary' : '' }, icon(image), label);
+          const confirm = { bind: L('确认这是我的账号', 'Confirm my account'), save: L('确认保存目标', 'Save destination'), enable: L('确认启用飞书模式', 'Enable Feishu mode'), create: L('确认在飞书创建', 'Create in Feishu') };
+          const complete = !!(config.folderToken && config.tasklistId && config.calendarId);
+          const rows = page?.items.filter(item => (item.name + ' ' + item.id).toLowerCase().includes(query.toLowerCase().trim()));
+          const target = preview?.resources?.[0];
+          const folder = parent => parent ? parent.name + ' · ' + parent.id : L('我的云空间', 'My Drive');
+          return h('section', { className: 'pa24-card pa24-fs-setup', 'aria-busy': !!busy },
+            sectionHead('plug', L('连接我的飞书', 'Connect my Feishu'), L('先在宿主「插件 → 飞书」关联应用并登录，再核验本人账号。核验不会创建资源。', 'Link an app and sign in under Plugins → Feishu, then check your account. Checking creates no resources.'), null, 'blue'),
+            h('div', { className: 'pa24-row' },
+              openFeishuPlugin && h('button', { type: 'button', disabled, onClick: openFeishuPlugin }, icon('external'), L('打开飞书插件', 'Open Feishu plugin')),
+              action('refresh', account ? L('重新核验', 'Check again') : L('核验登录账号', 'Check sign-in'), 'check', {}, !account),
+              (account || busy) && h('button', { type: 'button', disabled: busy === 'confirm', onClick: leave }, L('退出设置', 'Exit setup'))),
+            config.larkProfile !== 'default' && h('p', { className: 'pa24-meta' }, L('正在核验具名配置，插件页仅管理当前生效账号。', 'Checking a named profile. The plugin page manages only the current account.'), ' ', config.larkProfile),
+            busy && h('p', { role: 'status' }, busy === 'confirm' ? L('正在执行确认并核对回执…', 'Applying and checking the result…') : L('正在核验，请稍候…', 'Checking…')),
+            account && h('div', { className: 'pa24-fs-identity' },
+              h('div', { className: 'pa24-row' }, h('strong', null, account.name || account.owner), badge(view.bound ? L('已核对主人', 'Owner verified') : L('待本人确认', 'Awaiting your confirmation'), view.bound ? 'green' : 'amber')),
+              h('p', { className: 'pa24-meta' }, account.owner, ' · ', L('应用 ', 'App '), account.appId, ' · ', account.tenant || L('企业待核验', 'Organization unverified'), ' · ', date(view.checkedAt, config.timeZone))),
+            h('div', { tabIndex: -1, ref: feedback, className: 'pa24-fs-feedback', 'aria-live': 'polite' },
+              (offline || view.problem) && h('p', { role: 'alert', className: 'pa24-error' },
+                view.saved && L('已保存，随后复核未通过。', 'Saved, but the follow-up check failed. '), feishuProblem(offline ? 'offline' : view.problem),
+                view.reason && ' ' + feishuProblem(view.reason)),
+              !view.problem && view.saved && h('div', null, h('p', { role: 'status' },
+                view.saved === 'bind' ? L('本人账号已保存。接下来可逐项选择资源。', 'Account saved. You can now choose individual resources.')
+                  : view.saved === 'enable' ? view.connected ? L('飞书模式已生效，机器人已连接。实际收发仍需验证。', 'Feishu mode is active and the bot is connected. Message delivery still needs verification.') : L('飞书模式已保存，机器人尚未连接。', 'Feishu mode saved. Bot offline.')
+                    : L('目标已生效，已复核读取权限。', 'Destination active. Read access checked.')), view.resources?.map(item => h('div', { key: item.kind }, summary(item)))),
+              view.created && h('p', { role: 'status' }, L('已在飞书创建并核对。请在下方单独选择是否使用。', 'Created and checked in Feishu. Choose below whether to use it.')),
+              preview && h('div', { className: 'pa24-fs-preview' },
+                preview.action === 'bind' && h('p', null, L('将此账号设为当前工作区的主人。绑定后不能在此更换或清空，机器人暂不启用。', 'Make this account the owner of this workspace. It cannot be replaced or cleared here. The bot stays off.')),
+                preview.action === 'create' && h('p', null, L('将在飞书新建', 'Create in Feishu '), labels[preview.kind], '「', preview.name, '」', preview.kind === 'folder' && ' · ' + folder(preview.parent), L('。只创建一个对象，不更改当前默认目标。', '. Creates one item without changing the current destination.')),
+                preview.action === 'enable' && h('p', null, L('切换为飞书模式，使用已配置的应用凭据连接机器人。此操作不发送测试消息。', 'Switch to Feishu mode and connect the bot with the configured credentials. No test message will be sent.')),
+                preview.action === 'save' && h('p', null, target.kind === 'folder'
+                  ? config.wikiNodeToken ? L('更改备用目录。笔记仍优先保存到原知识库，不搬移历史文件。', 'Change the fallback folder. The existing wiki keeps priority. No files move.')
+                    : L('以后在此目录保存文档，不搬移历史文件。', 'New documents will use this folder. Existing files stay in place.')
+                  : L('将飞书设为本项默认渠道，使用以下来源。保留原有计划、来源和历史。', 'Use Feishu and the source below by default for this category. Existing plans, sources and history stay in place.')),
+                preview.resources?.map(item => h('div', { key: item.kind }, labels[item.kind], summary(item))),
+                preview.impact && h(ConfigurationImpact, { impact: { data: preview.impact } }),
+                h('div', { className: 'pa24-row' },
+                  action('check', confirm[preview.action], 'confirm', { ticket: preview.ticket, impactVersion: preview.impact?.version, confirm: true }, true),
+                  h('button', { type: 'button', disabled, onClick: () => preview.action === 'bind' ? leave() : setView({ ...view, preview: undefined }) }, L('取消', 'Cancel'))))),
+            view.bound && !preview && h('div', { className: 'pa24-fs-options' },
+              h('div', { className: 'pa24-row' }, action('calendarRange', L('选择日历', 'Choose calendar'), 'list', { kind: 'calendar' }),
+                action('tasks', L('选择任务清单', 'Choose task list'), 'list', { kind: 'tasklist' }),
+                action('folder', L('选择文档目录', 'Choose docs folder'), 'list', { kind: 'folder' })),
+              page && h('div', { className: 'pa24-fs-browser' },
+                h('div', { className: 'pa24-row' }, h('h3', null, labels[page.kind], page.kind === 'folder' && ' · ' + folder(page.parent)),
+                  page.parent && action('folder', L('返回云空间', 'Back to My Drive'), 'list', { kind: 'folder' }),
+                  h('input', { type: 'search', value: query, disabled, onChange: e => setQuery(e.target.value), 'aria-label': L('在本页筛选', 'Filter this page'), placeholder: L('按名称筛选本页', 'Filter this page by name') })),
+                h('div', { className: 'pa24-fs-items' },
+                  rows.length === 0 && h('p', { className: 'pa24-meta' }, page.items.length ? L('本页没有匹配项。', 'No matches on this page.') : L('本页没有可列出的资源。', 'No resources on this page.')),
+                  rows.map(item => h('div', { key: item.id, className: 'pa24-row pa24-fs-item' }, summary(item),
+                    !['deleted', 'denied'].includes(item.access) && h('div', { className: 'pa24-row' },
+                      item.kind === 'folder' && action('folder', L('进入', 'Open'), 'list', { kind: 'folder', into: item.id }),
+                      action('check', L('选择', 'Select'), 'preview', { id: item.id }))))),
+                page.more && action('refresh', L('下一页', 'Next page'), 'list', { kind: page.kind, next: true }),
+                page.kind !== 'calendar' && h('div', { className: 'pa24-row' },
+                  h('label', null, L('新建专用', 'Create a dedicated '), labels[page.kind], h('input', { value: name, disabled, maxLength: 100, onChange: e => setName(e.target.value), placeholder: L('名称', 'Name') })),
+                  action('plus', L('预览创建', 'Preview creation'), 'createPreview', { name }))),
+              view.mode === 'demo' && h('div', { className: 'pa24-helper' },
+                h('p', null, L('仍处于体验模式。账号和资源可以分次保存，尚未启用机器人收发。', 'Still in demo mode. You can save one setting at a time. Bot messaging is off.')),
+                !complete ? h('p', null, L('启用前还需确认日历、任务清单和文档目录。', 'A calendar, task list and docs folder are required before enabling.'))
+                  : view.credentials ? action('plug', L('核对并预览启用', 'Check and preview activation'), 'enablePreview')
+                    : h('button', { type: 'button', disabled, onClick: () => openCard('config') }, L('核对机器人应用凭据', 'Review bot credentials')))));
         }
 
         function FeishuDetail({ state, busy, button, openRobot, openRepair }) {
@@ -1952,6 +2352,15 @@ window.__ModuleLoader__.load({
               if (result.workspaceBinding === binding && current.selected === selection.selected && current.form === selection.form) edit(result.form);
             } catch (error) { model.update({ error: error.message }); } finally { model.update({ busy: false }); }
           };
+          // An explicit preview click opens an editable draft. Preserve any unsaved work.
+          const sceneRequest = React.useRef(null);
+          React.useEffect(() => {
+            const preset = helpers.detailPreset?.value?.scenario;
+            if (!preset || sceneRequest.current === helpers.detailPreset) return;
+            sceneRequest.current = helpers.detailPreset;
+            if (!view.form && !view.busy) void fresh(preset);
+            else model.update({ note: L('保留了正在编辑的设置，未覆盖为预设。', 'Your current draft has been preserved.') });
+          }, [helpers.detailPreset]);
           const formPayload = () => {
             const { parametersText, ...form } = view.form, parameters = JSON.parse(parametersText);
             if (form.skillId === 'builtin:daily-planning' && parameters?.date === '') delete parameters.date;
@@ -3076,7 +3485,8 @@ window.__ModuleLoader__.load({
             body: ({ state }) => h('div', null,
               capLine(L('消息通道', 'Messaging'), state.transport && state.transport.connected ? L('长连接已启动', 'Connected') : L('未启动', 'Not started')),
               capLine(L('账号登录', 'Account sign-in'), state.diagnostics && state.diagnostics.auth ? (state.diagnostics.auth.state === 'ok' ? L('有效', 'Valid') : state.diagnostics.auth.message) : L('尚未检查', 'Not checked'))),
-            detail: helpers => h(FeishuDetail, helpers),
+            detail: helpers => h(React.Fragment, null,
+              h(FeishuSetup, { key: helpers.state.workspaceBinding, helpers }), h(FeishuDetail, helpers)),
           },
           {
             id: 'weixin', cat: 'setup', tone: 'green', icon: 'chat', title: ['微信 ClawBot', 'WeChat ClawBot'],
@@ -3150,7 +3560,7 @@ window.__ModuleLoader__.load({
                 capLine(L('当前目录', 'Directory'), h('span', { className: 'pa24-ellip', title: state.workspace.path }, state.workspace.path)),
                 capLine(L('模式 / 存储', 'Mode / storage'), modeLabel(config) + ' / ' + (config && config.storage === 'postgres' ? 'PostgreSQL' : 'SQLite')))
               : h('p', { className: 'pa24-meta' }, L('尚未绑定工作区——点开本卡选择并绑定。', 'No workspace bound yet — open this card to pick and bind one.'))),
-            detail: helpers => h(WorkspaceDetail, { key: 'workspace', helpers }),
+            detail: helpers => h(WorkspaceDetail, { key: helpers.state.workspaceBinding || helpers.state.setupToken || helpers.state.setupState, helpers }),
           },
           {
             id: 'healthcheck', cat: 'ops', tone: 'blue', icon: 'shield', title: ['全应用健康检查', 'Full-app health check'], sub: ['一键全量检查与总体结论', 'One-click full check & verdict'], action: ['全量报告', 'Full report'],
@@ -3207,7 +3617,7 @@ window.__ModuleLoader__.load({
           const { state } = helpers;
           const a = healthAggregate(helpers);
           const last = lastActiveCheck(state);
-          const nextSteps = [...new Set([...(state.diagnostics?.nextSteps ?? []), ...(state.wecom?.nextSteps ?? [])])];
+          const nextSteps = [...new Set((state.diagnostics?.nextSteps ?? []).map(technicalText)), ...wecomNextSteps(state.wecom)];
           return h('div', null,
             h(ConnectionEvidence, { state, openRepair: helpers.openRepair }),
             sectionHead('shield', null, L('聚合运行就绪、能力健康与消息通道的总体结论；一键全量检查会对飞书（及启用的企微渠道）发起只读平台探测。', 'An aggregated verdict over readiness, capability health, and messaging; the one-click full check runs read-only probes against Feishu (and any enabled WeCom channel).'),
@@ -3222,7 +3632,7 @@ window.__ModuleLoader__.load({
               h('p', { className: 'pa24-meta' }, last ? L('最近主动检查：' + date(last.toISOString(), helpers.tz), 'Last active check: ' + date(last.toISOString(), helpers.tz)) : L('尚未执行主动检查——点击右上方按钮开始（只读，不创建平台对象）。', 'No active check yet — click the button above to start (read-only, creates no platform objects).'))),
             h(ReadinessDetail, { state }),
             h(HealthBlock, { data: helpers.extra.health }),
-            nextSteps.length > 0 && h('details', null, h('summary', null, L('处理建议', 'Next steps')), nextSteps.map((step, i) => h('p', { key: i, className: 'pa24-note' }, step))));
+            nextSteps.length > 0 && h('details', null, h('summary', null, L('处理建议', 'Next steps')), nextSteps.map((step, i) => h('div', { key: i, className: 'pa24-note' }, step))));
         }
 
         // F33/P60: 参数配置表单——七组配置（F36 增密钥组）。保存＝workspace.config-update
@@ -3443,7 +3853,7 @@ window.__ModuleLoader__.load({
               .then(data => {
                 if (data?.workspaceBinding !== binding || !data.version) throw new Error(L('配置影响读取失败，请重试。', 'Unable to read change impacts. Retry.'));
                 if (!abort.signal.aborted) setView({ binding, signature, data });
-              }).catch(error => { if (!abort.signal.aborted) setView({ binding, signature, error: error.message }); });
+              }).catch(error => { if (!abort.signal.aborted) setView({ binding, signature, error: error.originalMessage || error.message }); });
             return () => abort.abort();
           }, [binding, signature, changed, tick]);
           const current = view?.binding === binding && view?.signature === signature ? view : null;
@@ -3452,7 +3862,9 @@ window.__ModuleLoader__.load({
 
         function ConfigurationImpact({ impact }) {
           if (impact.pending) return h('p', { role: 'status', className: 'pa24-meta' }, L('正在核对本次修改…', 'Checking this change…'));
-          if (impact.error) return h('div', { role: 'alert', className: 'pa24-error' }, impact.error, ' ', h('button', { type: 'button', onClick: impact.refresh }, L('重新核对', 'Check again')));
+          if (impact.error) return h('div', { role: 'alert', className: 'pa24-row pa24-error', title: impact.error }, configMessage(impact.error),
+            impact.field && h('button', { type: 'button', onClick: () => focusConfigField(impact.field) }, L('定位字段', 'Go to field')),
+            h('button', { type: 'button', onClick: impact.refresh }, L('重新核对', 'Check again')));
           const data = impact.data, kinds = data?.kinds;
           if (!kinds || !data.pendingSavedChanges && !Object.values(kinds).some(Boolean)) return null;
           const count = key => Number.isFinite(data.impacts?.[key]) ? data.impacts[key] : L('未核验', 'Unverified');
@@ -3460,13 +3872,14 @@ window.__ModuleLoader__.load({
             data.pendingSavedChanges && h('p', null, L('此前已保存但未生效的配置也将一起应用，请核对本次影响。', 'Previously saved changes are not active yet and will also be applied. Review the combined impact.')),
             kinds.identity && h('p', null, L(`身份变更前需核对：进行中交办 ${count('work')} 项、待发或未知投递 ${count('outbox')} 条、待审 ${count('reviews')} 份。已有归属和阻断规则继续适用。`, `Before an identity change, review active work: ${count('work')}; pending/unknown deliveries: ${count('outbox')}; pending reviews: ${count('reviews')}. Existing ownership and blockers still apply.`)),
             kinds.identity && data.activeWork && h('p', null, L('仍有未结束的工作或运行，请先完成或停止。', 'Unfinished work or runs remain. Complete or stop them first.')),
-            kinds.targets && h('p', null, L('新的请求使用修改后的渠道、来源或落点；已有对象、计划和待发保留原目标。变更的来源需重新核验，具体受影响数量尚未核验。', 'New requests use the changed channel, source or destination. Existing objects, plans and deliveries retain their targets. Changed sources need verification; the affected count is unverified.')),
+            kinds.targets && h('p', null, L('新的请求使用修改后的渠道、来源或落点；已有对象、已固定的计划和待发保留原目标。更改默认通知时，未固定位置的旧简报会改投，企微只发文字。变更的来源需重新核验，具体受影响数量尚未核验。', 'New requests use the changed channel, source or destination. Existing objects, fixed plans and pending deliveries retain their targets. Changing the notification channel reroutes older briefs without a fixed destination. WeCom sends text only. Changed sources need verification; the affected count is unverified.')),
+            !!data.legacyDelivery?.length && h('p', null, L('受影响的旧计划：', 'Affected legacy plans: '), data.legacyDelivery.map(row => row.title).join(L('、', ', '))),
             kinds.postgres && h('p', null, data.storage === 'postgres'
               ? L('当前使用 PostgreSQL。活跃连接变化需按原流程重新绑定，本次保存不会热切换或迁移数据。', 'PostgreSQL is active. Connection changes require rebinding through the existing procedure; saving does not hot-swap or migrate data.')
               : L('当前使用 SQLite。保存 PG 凭据仅作后续准备，不切换账本或迁移数据。', 'SQLite is active. PG credentials are saved for later use; the ledger and data stay in place.')));
         }
 
-        function ConfigurationEvidence({ state, concise = false, revision }) {
+        function ConfigurationEvidence({ state, concise = false, revision, compact = false }) {
           const binding = state.workspaceBinding, [view, setView] = React.useState({ data: null, error: '' }), [tick, setTick] = React.useState(0);
           React.useEffect(() => { let live = true; setView({ data: null, error: '' });
             void rpc('workspace.evidence', { workspaceBinding: binding }).then(data => { if (live) setView({ data, error: '' }); }).catch(error => { if (live) setView({ data: null, error: error.message }); });
@@ -3474,8 +3887,12 @@ window.__ModuleLoader__.load({
           }, [binding, state.workspace?.sourceHash, tick, revision]);
           const evidenceState = view.data?.activeHash === state.workspace?.sourceHash ? view.data?.state : 'unknown';
           const status = { applied: L('已保存并生效', 'Saved and active'), saved_not_applied: L('已保存未生效，当前仍使用旧配置', 'Saved but not active; prior configuration is still in use'), source_error: L('读取失败，当前仍使用旧配置', 'Read failed; prior configuration is still in use') }[evidenceState] || L('配置状态待核验', 'Configuration state unverified');
-          return h('section', { className: 'pa24-card' }, sectionHead('folder', concise ? L('配置状态', 'Configuration status') : L('配置来源与生效', 'Saved and active configuration'), null,
-            h('button', { type: 'button', className: 'pa24-quiet', onClick: () => setTick(value => value + 1) }, icon('refresh'), L('读取配置状态', 'Read configuration status'))),
+          const refresh = h('button', { type: 'button', className: 'pa24-quiet', onClick: () => setTick(value => value + 1) }, icon('refresh'), L('读取配置状态', 'Read configuration status'));
+          if (compact) return h('div', { className: 'pa24-row pa24-between pa24-settings-state' },
+            h('div', { role: view.error || view.data?.error ? 'alert' : 'status' },
+              view.error ? technicalText(view.error) : view.data ? status : L('正在读取配置状态…', 'Reading configuration status…'),
+              view.data?.error && h('p', null, technicalText(view.data.error))), refresh);
+          return h('section', { className: 'pa24-card' }, sectionHead('folder', concise ? L('配置状态', 'Configuration status') : L('配置来源与生效', 'Saved and active configuration'), null, refresh),
             view.error && h('p', { className: 'pa24-error', role: 'alert' }, view.error), !view.data && !view.error && h('p', { role: 'status' }, L('正在读取配置来源…', 'Reading configuration source…')),
             view.data && h('div', null, concise ? h('p', { role: 'status' }, status) : fields([
               [L('当前状态', 'State'), status],
@@ -3484,8 +3901,34 @@ window.__ModuleLoader__.load({
             ]), view.data.error && h('p', { role: 'alert', className: 'pa24-error' }, view.data.error), !concise && h('p', { className: 'pa24-meta' }, view.data.message)));
         }
 
+        const dailySettings = {
+          preferences: { title: ['个人偏好', 'Personal preferences'], fields: ['timeZone', 'tts.engine', 'tts.voice', 'tts.meloDir'] },
+          notifications: { title: ['消息通知', 'Notifications'], fields: ['notifyChannel'] },
+          privacy: { title: ['隐私与授权', 'Privacy and permissions'], fields: ['diagnosticRetentionDays'] },
+        };
+        const configMessage = original => {
+          if (/^timeZone 无效/.test(original)) return L('请选择列表中的时区，或输入有效时区名，例如 Asia/Shanghai。', 'Choose a time zone or enter a valid name such as Asia/Shanghai.');
+          if (/^diagnosticRetentionDays 必须/.test(original)) return L('请填写 1–3650 之间的整数天数。', 'Enter a whole number of days between 1 and 3650.');
+          if (/tts\.meloDir/.test(original)) return L('请填写本机上 Melo 的完整部署路径。', 'Enter the full path to the local Melo installation.');
+          if (/tts\.voice/.test(original)) return L('请选择有效的语音音色。', 'Choose a valid voice.');
+          return technicalText(original);
+        };
+        function focusConfigField(field) {
+          if (!field) return;
+          const node = field === 'sources' ? document.getElementById('pa24-sources')
+            : field === 'extraLocalTools' ? document.querySelector('#pa24-extra-tools summary')
+            : field === 'budget' ? document.querySelector('#pa24-config-budget select')
+            : [...document.querySelectorAll('[data-config-field]')].find(node => node.dataset.configField === field);
+          const details = node?.closest('details');
+          if (details) details.open = true;
+          node?.focus?.(); node?.scrollIntoView?.({ block: 'center' });
+        }
         function ConfigFormDetail({ helpers, maintenance = false, onDirtyChange }) {
           const { config, state } = helpers;
+          const section = !maintenance && helpers.detailPreset?.card === 'config' ? helpers.detailPreset.value.section : null;
+          const [expanded, setExpanded] = React.useState('');
+          const daily = !expanded && dailySettings[section];
+          const full = !maintenance && !daily;
           // arch-4: the voice list and the known extra tools ride the snapshot's
           // configMeta (single source in config.ts) — client.js carries no second copy.
           const configFields = state.configMeta && state.configMeta.fields ? state.configMeta.fields : [];
@@ -3525,11 +3968,9 @@ window.__ModuleLoader__.load({
           React.useEffect(() => () => { liveBinding.current = null; }, []);
           const [saveState, setSaveState] = React.useState(null);
           React.useEffect(() => {
-            const field = helpers.repairContext?.field;
-            if (!field) return;
-            const node = field === 'sources' ? document.getElementById('pa24-sources') : [...document.querySelectorAll('[data-config-field]')].find(node => node.dataset.configField === field);
-            node?.scrollIntoView?.({ block: 'center' }); node?.focus?.();
-          }, [helpers.repairContext]);
+            if (!maintenance) focusConfigField(expanded || daily?.fields[0] ||
+              ({ sources: 'sources', models: 'enabledWorkers', tools: 'extraLocalTools' })[section] || helpers.repairContext?.field);
+          }, [expanded, section, helpers.repairContext, maintenance]);
           const [busy, setBusy] = React.useState(false);
           const configDirty = JSON.stringify(form) !== JSON.stringify(baseline);
           const set = (key, value) => { setForm(f => ({ ...f, [key]: value })); setSaveState(null); };
@@ -3537,13 +3978,14 @@ window.__ModuleLoader__.load({
           const authOpenId = state.diagnostics?.auth?.openId;
           // F34: diagnostics 未加载时不再断言「尚未取得授权身份」（走查 P3）。
           const diagChecked = !!(state.diagnostics && state.diagnostics.checkedAt);
-          const withFieldId = (node, id, field) => {
+          const withFieldId = (node, id, field, invalid) => {
             let assigned = false;
             const visit = current => {
               if (!React.isValidElement(current)) return current;
               if (['input', 'select', 'textarea'].includes(current.type) && !assigned) {
                 assigned = true;
-                return React.cloneElement(current, { id, 'data-config-field': field });
+                return React.cloneElement(current, { id, 'data-config-field': field,
+                  'aria-invalid': invalid || undefined, 'aria-describedby': invalid ? id + '-error' : undefined });
               }
               if (current.props?.children) return React.cloneElement(current, undefined, ...React.Children.map(current.props.children, visit));
               return current;
@@ -3551,8 +3993,13 @@ window.__ModuleLoader__.load({
             return visit(node);
           };
           const row = (field, label, control, hint) => {
+            if (daily && !daily.fields.includes(field)) return null;
             const id = 'pa24-field-' + field.replaceAll('.', '-');
-            return h('div', { key: id, className: 'pa24-form-row' }, h('label', { htmlFor: id }, label), h('div', { style: { minWidth: 0 } }, withFieldId(control, id, field), hint && h('p', { className: 'pa24-meta', style: { marginTop: 2, marginBottom: 0 } }, hint)));
+            const invalid = configImpact.field === field || saveState?.field === field;
+            return h('div', { key: id, className: 'pa24-form-row' }, h('label', { htmlFor: id }, label),
+              h('div', { style: { minWidth: 0 } }, withFieldId(control, id, field, invalid),
+                invalid && h('p', { className: 'pa24-config-invalid', id: id + '-error' }, configMessage(configImpact.error || saveState.original)),
+                hint && h('p', { className: 'pa24-meta', style: { marginTop: 2, marginBottom: 0 } }, hint)));
           };
           const txt = (value, onSet, extra = {}) => h('input', { type: 'text', value, onChange: e => onSet(e.target.value), ...extra });
           const sel = (options, value, onSet) => h('select', { value, onChange: e => onSet(e.target.value) }, options.map(([v, l]) => h('option', { key: v, value: v }, l)));
@@ -3610,9 +4057,18 @@ window.__ModuleLoader__.load({
               return patch;
           };
           const patch = configurationPatch();
-          const configImpact = useConfigurationImpact(state.workspaceBinding, patch, [], configDirty);
+          const preview = useConfigurationImpact(state.workspaceBinding, patch, [], configDirty);
+          const fieldFor = message => {
+            if (!message) return undefined;
+            const fields = configFields.filter(({ name }) => Object.hasOwn(patch, name.split('.')[0]) && message.includes(name));
+            const match = fields.find(({ name }) => name.includes('.')) || fields[0];
+            return match?.name === 'tts' ? 'tts.engine' : match?.name;
+          };
+          const configImpact = { ...preview, field: fieldFor(preview.error) };
           const save = async () => {
             const ownerBinding = state.workspaceBinding;
+            if (configImpact.data?.legacyDelivery?.length && !window.confirm(L('未固定接收位置的旧简报也会改投，企微不发送语音。确认切换默认通知渠道吗？',
+              'This also changes delivery for older briefs without fixed destinations. WeCom sends text only. Change the default channel?'))) return;
             setBusy(true);
             try {
               const saved = Object.keys(patch).length ? await rpc('action', { type: 'workspace.config-update', config: patch, workspaceBinding: ownerBinding, expectedConfigHash: configHash.current, expectedImpactVersion: configImpact.data?.version }) : state;
@@ -3621,7 +4077,13 @@ window.__ModuleLoader__.load({
               adoptSaved(saved.workspace.config);
               await helpers.refresh().catch(() => {});
               setSaveState({ ok: true, message: L('已保存并重载生效。', 'Saved and reloaded.') });
-            } catch (e) { if (liveBinding.current === ownerBinding) { setSaveState({ ok: false, message: (e && e.message) || String(e) }); configImpact.refresh(); } }
+            } catch (e) {
+              if (liveBinding.current === ownerBinding) {
+                const original = e.originalMessage || e.message || String(e);
+                const field = fieldFor(original);
+                setSaveState({ ok: false, original, field }); configImpact.refresh();
+              }
+            }
             finally { if (liveBinding.current === ownerBinding) setBusy(false); }
           };
           // F36: 密钥组——只写不回显；非空＝写入密钥库，勾选清除＝清空该位，
@@ -3645,6 +4107,9 @@ window.__ModuleLoader__.load({
           const secretDirty = Object.values(secretDraft).some(value => String(value || '').trim()) || Object.values(secretClears).some(Boolean);
           const [sourceDirty, setSourceDirty] = React.useState(false);
           const dirty = configDirty || secretDirty || sourceDirty;
+          React.useEffect(() => {
+            if (!busy && saveState?.field) focusConfigField(saveState.field);
+          }, [saveState, busy]);
           const secretKeys = SECRET_FIELDS.filter(([key]) => String(secretDraft[key] || '').trim() || secretClears[key]).map(([key]) => key);
           const secretImpact = useConfigurationImpact(state.workspaceBinding, {}, secretKeys, secretDirty);
           React.useEffect(() => {
@@ -3687,20 +4152,26 @@ window.__ModuleLoader__.load({
           if (!config) return empty('code', 'blue', L('尚未绑定工作区', 'No workspace bound'), L('在接入与设置的「工作区与配置」绑定工作区后可编辑参数。', 'Bind a workspace via Workspace & config under Connections & setup to edit parameters.'));
           // F34: 保存/试听反馈随保存栏展示（sticky 常驻视口底）——原先渲染在
           // 表单顶部，用户在表单中下部点保存时错误在视口外不可见（走查 S6）。
-          return h('fieldset', { disabled: busy, style: { border: 0, padding: 0, margin: 0, minWidth: 0 } },
+          const context = helpers.repairContext;
+          const repair = context && evidenceText(context.configVersion && state.workspace?.configVersion && context.configVersion !== state.workspace.configVersion
+            ? { ...context, state: 'stale' } : context);
+          return h('fieldset', { disabled: busy, style: { border: 0, padding: 0, margin: 0, minWidth: 0 }, 'data-testid': daily ? 'config-' + section : undefined },
+            daily && h('div', { className: 'pa24-row pa24-between pa24-settings-title' },
+              h('h2', null, L(...daily.title)),
+              h('button', { type: 'button', onClick: () => setExpanded(daily.fields[0]), 'data-testid': 'config-expand' },
+                icon('code'), L('查看全部参数', 'Show all settings'))),
             maintenance && sectionHead('code', L('维护配置', 'Maintain configuration'), L('环境变量引用与 PostgreSQL 凭据。', 'Environment references and PostgreSQL credentials.')),
             helpers.repairContext && h('section', { className: 'pa24-card', 'aria-label': L('修复上下文', 'Repair context') },
-              h('h2', null, L('本次修复依据', 'Repair evidence')), h('p', null, helpers.repairContext.message),
-
-              h('p', null, helpers.repairContext.impact), helpers.repairContext.nextSteps.map((step, index) => h('p', { key: index }, step)),
+              h('h2', null, L('本次修复依据', 'Repair evidence')), h('p', null, repair.message),
+              h('p', null, repair.impact), repair.nextSteps.map((step, index) => h('div', { key: index }, step)),
               h('button', { type: 'button', disabled: busy, onClick: () => void helpers.run(async () => {
                 const scope = helpers.repairContext.scope.startsWith('source:') ? 'sources' : helpers.repairContext.scope.split('.')[0];
                 await rpc('action', { type: 'health.check', workspaceBinding: state.workspaceBinding, scopes: [scope] }); await helpers.refresh(); helpers.openCard('healthcheck');
               }) }, L('修复后只读重验', 'Recheck after repair'))),
-            h(ConfigurationEvidence, { state, concise: true, revision: saveState }),
-             !maintenance && h(SourceSettings, { key: state.workspaceBinding, helpers, compact: true, onDirtyChange: setSourceDirty }),
-            !maintenance && h('section', { className: 'pa24-card' },
-              h('h2', null, L('模式与身份', 'Mode & identity')),
+            h(ConfigurationEvidence, { state, concise: true, revision: saveState, compact: !!daily }),
+            full && h(SourceSettings, { key: state.workspaceBinding, helpers, compact: true, onDirtyChange: setSourceDirty }),
+            (full || daily && section === 'preferences') && h('section', { className: 'pa24-card' },
+              h('h2', null, daily ? L('日期与时间', 'Date and time') : L('模式与身份', 'Mode & identity')),
               row('mode', L('模式', 'Mode'), sel([['demo', L('体验模式', 'Demo')], ['feishu', L('飞书模式', 'Feishu')]], form.mode, v => set('mode', v)), form.mode === 'feishu' ? L('需要已设置的飞书应用凭据。', 'Feishu app credentials are required.') : null),
               row('larkProfile', L('lark-cli profile', 'lark-cli profile'), txt(form.larkProfile, v => set('larkProfile', v), { placeholder: 'default' }), L('lark-cli 的 profile 名；保持 default 时命令不带 --profile，与官方飞书插件用的是同一份当前配置。', 'The lark-cli profile name; keep default and commands carry no --profile, the same current configuration the official Feishu plugin uses.')),
               row('ownerOpenId', L('主人 OpenID', 'Owner OpenID'), h('div', { className: 'pa24-row', style: { flexWrap: 'nowrap' } },
@@ -3710,19 +4181,21 @@ window.__ModuleLoader__.load({
               row('extraBusinessSkills', L('业务 skill 放行面', 'Business skills'), h('textarea', { rows: 2, value: form.extraSkills, onChange: e => set('extraSkills', e.target.value), placeholder: 'standup-prep, my-routine' }, null), L('逗号或换行分隔的 kebab-case skill 名；点名目录外名会被过滤并在健康里提示。', 'Comma/newline-separated kebab-case skill names; unknown names are filtered with a health note.')),
               row('timeZone', L('时区', 'Time zone'), h('div', null, txt(form.timeZone, v => set('timeZone', v), { placeholder: 'Asia/Shanghai', list: 'pa24-tz-list' }),
                 h('datalist', { id: 'pa24-tz-list' }, ['Asia/Shanghai', 'Asia/Tokyo', 'Asia/Singapore', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'UTC'].map(z => h('option', { key: z, value: z })))), L('IANA 时区名，保存时即时校验。', 'IANA timezone name; validated on save.'))),
-            !maintenance && h('section', { className: 'pa24-card' },
-              h('h2', null, L('渠道选择', 'Channels')),
+            (full || daily && section === 'notifications') && h('section', { className: 'pa24-card' },
+              h('h2', null, daily ? L('默认通知渠道', 'Default notification channel') : L('渠道选择', 'Channels')),
+              daily && h('p', null, L('更改默认渠道会影响新的通知和未固定投递位置的旧简报。企微只发文字。已固定位置的计划不变。', 'The new channel applies to new notifications and older briefs without a fixed destination. WeCom sends text only. Fixed destinations stay unchanged.')),
               row('calendarChannel', L('日程渠道', 'Calendar channel'), sel([['feishu', L('飞书', 'Feishu')], ['wecom', L('企微', 'WeCom')]], form.calendarChannel, v => set('calendarChannel', v)), L('日程事件的写入渠道。', 'Where calendar events are written.')),
               row('todoChannel', L('待办渠道', 'Todo channel'), sel([['feishu', L('飞书', 'Feishu')], ['wecom', L('企微', 'WeCom')]], form.todoChannel, v => set('todoChannel', v)), L('待办的写入渠道。', 'Where todos are written.')),
-              row('notifyChannel', L('推送渠道', 'Push channel'), sel([['feishu', L('飞书', 'Feishu')], ['wecom', L('企微', 'WeCom')]], form.notifyChannel, v => set('notifyChannel', v)), L('智能跟进与汇报的推送出口；时钟提醒使用日历渠道。企微为单向推送，收信仍在飞书。', 'Agent follow-up and digest outlet; clock reminders use the calendar channel. WeCom is outbound only.'))),
-            !maintenance && h('section', { className: 'pa24-card' },
+              row('notifyChannel', L('推送渠道', 'Push channel'), sel([['feishu', L('飞书', 'Feishu')], ['wecom', L('企微', 'WeCom')]], form.notifyChannel, v => set('notifyChannel', v)), L('用于智能跟进与汇报。时钟提醒走日历，企微仅支持单向推送。', 'Used for follow-ups and reports. Timed reminders use the calendar. WeCom is outbound only.')),
+              daily && h('button', { type: 'button', onClick: () => helpers.openCard('digest') }, icon('calendarClock'), L('查看定时任务的发送位置', 'View scheduled task destinations'))),
+            full && h('section', { className: 'pa24-card' },
               h('h2', null, L('飞书资源', 'Feishu resources')),
               row('folderToken', L('飞书文件夹', 'Feishu folder'), txt(form.folderToken, v => set('folderToken', v), { onBlur: e => set('folderToken', extractToken(e.target.value)), placeholder: L('粘贴文件夹链接或 token', 'Paste folder link or token') })),
               row('wikiNodeToken', L('知识库节点（可选）', 'Wiki node'), txt(form.wikiNodeToken, v => set('wikiNodeToken', v), { onBlur: e => set('wikiNodeToken', extractToken(e.target.value)), placeholder: L('粘贴知识库节点链接或 token，留空回退文件夹', 'Paste wiki node link or token; empty falls back to the folder') }), L('备忘与待审文档存入此节点；留空使用上方文件夹。', 'Memos and review documents go here; leave blank to use the folder above.')),
               row('tasklistId', L('任务清单', 'Task list'), txt(form.tasklistId, v => set('tasklistId', v), { onBlur: e => set('tasklistId', extractToken(e.target.value)), placeholder: L('粘贴任务清单链接或 guid', 'Paste task-list link or guid') })),
               row('calendarId', L('日历', 'Calendar'), txt(form.calendarId, v => set('calendarId', v), { placeholder: 'primary' }), L('默认 primary（本人日历）。', 'Defaults to primary (your calendar).'))),
-            !maintenance && h('section', { className: 'pa24-card' },
-              h('h2', null, L('运行参数', 'Runtime')),
+            (full || daily && section === 'privacy') && h('section', { className: 'pa24-card' },
+              h('h2', null, daily ? L('数据保留', 'Data retention') : L('运行参数', 'Runtime')),
               row('maxWorkers', L('并发数', 'Parallelism'), h('input', { type: 'number', min: 1, max: 8, step: 1, value: form.maxWorkers, onChange: e => set('maxWorkers', e.target.value) }), L('1–8 的整数。', 'An integer from 1 to 8.')),
               row('diagnosticRetentionDays', L('详细诊断保留天数', 'Diagnostic retention (days)'), h('input', { type: 'number', min: 1, max: 3650, step: 1, value: form.diagnosticRetentionDays, onChange: e => set('diagnosticRetentionDays', e.target.value) }), L('默认 90 天；仅清理技术诊断，运行快照、结果和动作回执长期保留。', 'Default: 90 days. Snapshots, results and action receipts remain.')),
               row('enabledWorkers', L('启用的 Worker', 'Enabled workers'), h('div', { style: { minWidth: 0 } }, WORKER_IDS.map(r =>
@@ -3736,14 +4209,21 @@ window.__ModuleLoader__.load({
                   : h('p', { className: 'pa24-meta' }, L('先勾选上方 Worker。', 'Check a worker above first.'))),
                 L('按角色覆盖 provider/model，留空即继承默认路由。', 'Per-role provider/model overrides; blank fields inherit the default route.'),
                 form.enabledWorkers.includes('handwriting') && !(form.workerModels.handwriting && (form.workerModels.handwriting.model || form.workerModels.handwriting.provider)) && h('p', { className: 'pa24-meta', style: { color: 'var(--pa-amber)' } }, L('已启用手写整理但未配置视觉模型路由——该能力将不可用。', 'Handwriting is enabled without a vision model route and will be unavailable.'))),
-              h(BudgetConfigFields, { value: form.budget, onChange: value => set('budget', value) }),
-              h('details', { id: 'pa24-extra-tools', style: { marginTop: 4 } }, h('summary', null, L('本地扩展工具', 'Local extra tools')),
+              full && h(BudgetConfigFields, { value: form.budget, onChange: value => set('budget', value) }),
+              daily && h('div', { className: 'pa24-helper' },
+                h('h3', null, L('谁能访问', 'Who has access')),
+                h('p', null, L('只有本地会话能使用你放行的扩展工具。工作区内的长期记忆由你管理。', 'Only local sessions can use extra tools you allow. You control the workspace’s long-term memories.')),
+                h('div', { className: 'pa24-row pa24-settings-title' },
+                  h('button', { type: 'button', onClick: () => setExpanded('extraLocalTools') }, icon('shield'), L('管理工具授权', 'Manage tool permissions')),
+                  h('button', { type: 'button', onClick: () => helpers.openCard('memory') }, icon('memory'), L('查看与管理记忆', 'Manage memories')),
+                  h('button', { type: 'button', onClick: () => helpers.openCard('weixin') }, icon('chat'), L('管理微信绑定', 'Manage WeChat binding')))),
+              full && h('details', { id: 'pa24-extra-tools', style: { marginTop: 4 } }, h('summary', null, L('本地扩展工具', 'Local extra tools')),
                 h('div', { style: { minWidth: 0, paddingTop: 6 } }, KNOWN_EXTRA.map(x =>
                   h('label', { key: x, className: 'pa24-check' }, h('input', { type: 'checkbox', checked: form.extraKnown.includes(x), onChange: e => toggleIn('extraKnown')(x, e.target.checked) }), x)),
                   h('p', { className: 'pa24-meta' }, L('本地会话额外放行的工具；精确 qwennote 工具名经对话维护。腾讯文档经加载器按需载入，用通配放行。', 'Extra tools allowed in the local session; precise qwennote tool names are maintained in chat. Tencent Docs loads its tools on demand, so it goes by the wildcard.'))))),
             // F36: 密钥值只写不回显——进工作区密钥库（.24pa/secrets.json，0600），
             // 永不进 AGENTS.md/系统提示/备份；环境变量（下方引用名）存在时优先。
-            h('section', { className: 'pa24-card' },
+            !daily && h('section', { className: 'pa24-card' },
               h('h2', null, maintenance ? L('PostgreSQL 凭据', 'PostgreSQL credentials') : L('密钥', 'Secrets')),
               SECRET_FIELDS.map(([key, label]) => row(key, label, h('div', { className: 'pa24-row', style: { flexWrap: 'nowrap' } },
                 txt(secretDraft[key] || '', v => { setSecretDraft(d => ({ ...d, [key]: v })); setSecretClears(c => ({ ...c, [key]: false })); setSaveState(null); }, { type: 'password', autoComplete: 'new-password', placeholder: secretPlaceholder(state.secrets, key), style: { flex: 1, minWidth: 0 } }),
@@ -3763,11 +4243,12 @@ window.__ModuleLoader__.load({
               row('appSecretEnv', L('App Secret 引用', 'App Secret ref'), txt(form.appSecretEnv, v => set('appSecretEnv', v), { placeholder: 'PA24_FEISHU_APP_SECRET' }), L('可选：环境变量引用名；同名环境变量存在时优先于密钥库。', 'Optional env-var reference; a set env var overrides the secret store.')),
               row('tts.volcKeyEnv', L('语音密钥引用', 'Voice key reference'), txt(form.tts.volcKeyEnv, v => setTts('volcKeyEnv', v), { placeholder: 'VOLC_TTS_KEY' }), L('可选：环境变量优先；密钥值在参数配置中填写。', 'Optional: environment values take priority; enter the key in Configuration.')),
               row('pgDsnEnv', L('PG DSN 引用', 'PG DSN ref'), txt(form.pgDsnEnv, v => set('pgDsnEnv', v), { placeholder: 'PA24_PG_DSN' }), config.storage === 'sqlite' ? L('SQLite 模式不使用。', 'Unused under SQLite.') : L('可选：环境变量引用名；同名环境变量存在时优先于密钥库。', 'Optional env-var reference; a set env var overrides the secret store.'))),
-            !maintenance && h('section', { className: 'pa24-card', id: 'pa24-tts-config' },
-              h('h2', null, L('语音 TTS（晨报复盘）', 'Voice TTS (digests)')),
+            (full || daily && section === 'preferences') && h('section', { className: 'pa24-card', id: 'pa24-tts-config' },
+              h('h2', null, daily ? L('晨报与复盘语音', 'Voice for briefings and reviews') : L('语音 TTS（晨报复盘）', 'Voice TTS (digests)')),
+              daily && form.tts.engine !== 'none' && h('p', { className: 'pa24-meta' }, L('首次启用前，在全部参数中确认本地部署位置或云服务密钥。每项计划的语音开关单独设置。', 'Before first use, check the local installation or cloud key in all settings. Each plan has its own voice switch.')),
               row('tts.engine', L('语音引擎', 'Voice engine'), sel([['none', L('不启用', 'Off')], ['melo', L('Melo 本地', 'Melo local')], ['volcengine', L('豆包云', 'Volcengine')]], form.tts.engine, v => setTts('engine', v))),
               form.tts.engine === 'volcengine' && row('tts.voice', L('音色', 'Voice'), h('div', { className: 'pa24-row', style: { flexWrap: 'nowrap' } },
-                sel(form.tts.voice && !VOICES.some(o => o.value === form.tts.voice) ? [[form.tts.voice, form.tts.voice], ...VOICES.map(o => [o.value, o.label])] : VOICES.map(o => [o.value, o.label]), form.tts.voice, v => setTts('voice', v)),
+                sel(form.tts.voice && !VOICES.some(o => o.value === form.tts.voice) ? [[form.tts.voice, form.tts.voice], ...VOICES.map(o => [o.value, o.label])] : [['', L('请选择音色', 'Choose a voice')], ...VOICES.map(o => [o.value, o.label])], form.tts.voice, v => setTts('voice', v)),
                 h('button', { type: 'button', className: 'pa24-quiet', disabled: busy, onClick: () => void tryVoice() }, icon('chat', { width: 15, height: 15 }), L('试听', 'Sample'))), L('试听发送到飞书，使用当前已保存的配置。', 'The sample goes to Feishu using the saved config.')),
               form.tts.engine === 'melo' && row('tts.meloDir', L('部署目录', 'Deploy dir'), txt(form.tts.meloDir, v => setTts('meloDir', v), { placeholder: '/opt/melo-tts' }), L('melo 部署目录（绝对路径）。', 'melo deployment directory (absolute path).'))),
             // F34: 保存栏与三个分组同层级（此前被嵌进「运行参数」section，
@@ -3775,7 +4256,8 @@ window.__ModuleLoader__.load({
             // client.test.mjs「表单结构守卫」）；保存/试听反馈随栏展示。
             h('div', { className: 'pa24-form-actions' },
               h(ConfigurationImpact, { impact: configImpact }),
-              saveState && h('div', { role: saveState.ok ? 'status' : 'alert', className: saveState.ok ? 'pa24-example' : 'pa24-error', style: { flex: '1 1 100%', margin: 0 } }, icon(saveState.ok ? 'check' : 'alert', { width: 16, height: 16 }), h('span', { style: { minWidth: 0, overflowWrap: 'anywhere' } }, saveState.message)),
+              saveState && h('div', { role: saveState.ok ? 'status' : 'alert', className: saveState.ok ? 'pa24-example' : 'pa24-error', style: { flex: '1 1 100%', margin: 0 } }, icon(saveState.ok ? 'check' : 'alert', { width: 16, height: 16 }), h('span', { style: { minWidth: 0, overflowWrap: 'anywhere' }, title: saveState.original }, saveState.original ? technicalText(saveState.original) : saveState.message),
+                saveState.field && h('button', { type: 'button', onClick: () => focusConfigField(saveState.field) }, L('定位字段', 'Go to field'))),
               h('button', { type: 'button', className: 'pa24-quiet', disabled: busy || (!configDirty && !secretDirty), onClick: reset }, icon('close', { width: 16, height: 16 }), L('重置修改', 'Reset changes')),
               h('button', { type: 'button', className: 'pa24-primary', disabled: busy || !configDirty || !configImpact.ready, onClick: () => void save() }, icon('check', { width: 16, height: 16 }), busy ? L('保存中…', 'Saving…') : L('保存并重载', 'Save & reload')),
               h('span', { className: 'pa24-meta', role: 'status' }, configDirty ? L('参数有未保存修改', 'Unsaved configuration changes') : secretDirty ? L('密钥有未保存修改，请点「保存密钥」', 'Unsaved secrets — use Save secrets') : L('参数无未保存修改', 'No unsaved parameter changes'))));
@@ -3784,19 +4266,20 @@ window.__ModuleLoader__.load({
         const homeCoverage = data => {
           if (!data?.sources) return L('来源读取中', 'Reading sources');
           const enabled = data.sources.filter(row => row.state !== 'disabled');
-          if (!enabled.length) return L('尚未登记来源', 'No sources registered');
+          if (!enabled.length) return data.sources.length ? L('来源均已停用', 'All sources disabled') : L('尚未登记来源', 'No sources registered');
           const complete = enabled.filter(row => row.state === 'complete').length;
           return L(`${complete} / ${enabled.length} 个完整来源`, `${complete} / ${enabled.length} complete sources`);
         };
         const homeAvailable = (data, value) => {
           if (!data?.sources?.some(row => row.state !== 'disabled')) return null;
-          return value;
+          return data.complete || value > 0 ? value : null;
         };
-        function HomeMetric({ name, label, value, detail, onClick, tone = 'blue', testId }) {
-          const attention = typeof value === 'number' && value > 0 && ['amber', 'danger'].includes(tone);
+        function HomeMetric({ name, label, value, detail, onClick, tone = 'blue', testId, partial }) {
+          const attention = value > 0 && tone !== 'blue';
           return h('button', { type: 'button', className: 'pa24-home-metric pa24-tone-' + tone + (attention ? ' attention' : ''), onClick, 'data-testid': testId },
-            h('span', { className: 'pa24-home-metric-top' }, h('span', null, icon(name), label), icon('arrow', { width: 13, height: 13 })),
-            h('strong', null, value === null || value === undefined ? '—' : String(value)), h('small', null, detail));
+            icon(name, { width: 17, height: 17 }), h('span', null, label, detail && h('small', null, detail)),
+            partial && value > 0 && h('small', null, L('部分', 'Partial')),
+            h('strong', null, value ?? '—'), icon('arrow', { width: 14, height: 14 }));
         }
         function HomeCalendarRow({ event, data, tz }) {
           const range = calendarRange(event, tz), conflict = data.conflicts.some(pair => pair.a === event.objectId || pair.b === event.objectId);
@@ -3813,19 +4296,19 @@ window.__ModuleLoader__.load({
         function HomeCalendarBoard({ data, error, helpers }) {
           const { tz } = helpers, events = data?.events || [], next = data?.next || null;
           const timeline = events.filter(event => event.objectId !== next?.objectId).slice(0, next ? 4 : 5);
-          const emptyState = () => {
-            if (!data.sources.length) return empty('calendar', 'neutral', L('尚未登记日历来源', 'No calendar sources'), L('登记并核验来源后，日程才会出现在这里；这不代表没有日程。', 'Register and verify sources to see events here; this does not mean there are no events.'));
-            if (!data.complete) return empty('calendar', 'amber', L('当前没有可展示日程', 'No displayable events'), L('来源范围未完整核验，不能据此判断今天没有日程。', 'Coverage is incomplete; this does not prove there are no events today.'));
-            return empty('calendar', 'neutral', data.fresh ? L('今天没有日程', 'No events today') : L('保存的完整观察为空', 'Saved complete observations are empty'), L('普通首页读取不会访问原平台；需要最新状态时请到日程详情明确核验。', 'Ordinary home reads do not access the platforms; verify explicitly from Calendar when current state is needed.'));
-          };
+          const open = () => helpers.openCalendar({ date: calendarDay(new Date(), tz || 'Asia/Shanghai'), period: 'day', offset: 0 });
           return h('section', { className: 'pa24-card pa24-home-board', 'aria-label': L('今日日程看板', 'Today calendar board'), 'data-testid': 'home-calendar-board' },
-            h('div', { className: 'pa24-home-board-head' }, h('div', null, h('h2', null, icon('calendar'), L('今日日程', 'Today’s calendar')),
-              h('p', null, data ? L(`${data.count} 项可展示 · ${homeCoverage(data)}`, `${data.count} available · ${homeCoverage(data)}`) : L('汇总全部已登记日历', 'All registered calendars'))),
-              h('button', { type: 'button', className: 'pa24-quiet', onClick: () => helpers.openCalendar({ date: calendarDay(new Date(), tz), period: 'day', offset: 0 }) }, L('查看全部', 'View all'), icon('arrow', { width: 14, height: 14 }))),
-            h(SourceQueryState, { data, error, busy: helpers.refreshing, onRetry: helpers.refresh, tz, compact: true }),
-            data && h(React.Fragment, null,
-              events.length === 0 ? emptyState() : h('div', { className: 'pa24-home-list' },
-                next && h(CalendarNext, { data, tz }), timeline.map(event => h(HomeCalendarRow, { key: event.objectId, event, data, tz })))));
+            h('div', { className: 'pa24-home-board-head' }, h('div', null, h('h2', null, icon('calendarRange'), L('今日日程', 'Today’s calendar')),
+              data && h('p', null, homeCoverage(data), data.conflicts.length > 0 && L(` · ${data.conflicts.length} 处冲突`, ` · ${data.conflicts.length} conflict(s)`))),
+              h('button', { type: 'button', className: 'pa24-quiet', onClick: open }, L('查看全部', 'View all'), icon('arrow', { width: 14, height: 14 }))),
+            h('div', { className: 'pa24-home-filters' },
+              h(HomeMetric, { name: 'calendarRange', label: L('今日安排', 'Today’s events'), value: homeAvailable(data, data?.count), partial: !data?.complete, onClick: open, testId: 'home-metric-calendar' })),
+            h(SourceQueryState, { data, error, busy: helpers.refreshing, onRetry: () => void helpers.refresh().catch(() => {}), tz, compact: true }),
+            data && (events.length || next ? h('div', { className: 'pa24-home-list' },
+              next && h(CalendarNext, { data, tz }), timeline.map(event => h(HomeCalendarRow, { key: event.objectId, event, data, tz })),
+              data.count > 5 && h('p', { className: 'pa24-meta' }, L('这里只预览 5 项，请查看全部日程。', 'Previewing 5 events. Open the calendar to see all.')))
+              : h('p', null, !data.complete ? L('请到日程中核验来源，确认今天的安排。', 'Check sources in Calendar to confirm today’s events.')
+                : data.fresh ? L('今天没有日程', 'No events today') : L('保存的完整观察为空', 'Saved complete observations are empty'))));
         }
         function HomeTodoRow({ task, helpers }) {
           const { tz } = helpers;
@@ -3842,38 +4325,52 @@ window.__ModuleLoader__.load({
         }
         function HomeTodoBoard({ data, error, helpers }) {
           const tasks = (data?.tasks || []).filter(task => task.status === 'open').slice(0, 6);
-          const emptyState = () => {
-            if (!data.sources.length) return empty('tasks', 'neutral', L('尚未登记待办来源', 'No todo sources'), L('登记并核验来源后，待办才会出现在这里；这不代表全部完成。', 'Register and verify sources to see todos here; this does not mean everything is complete.'));
-            if (!data.complete) return empty('tasks', 'amber', L('当前没有可展示待办', 'No displayable todos'), L('来源范围未完整核验，不能据此判断全部完成。', 'Coverage is incomplete; this does not prove everything is complete.'));
-            return empty('tasks', 'neutral', data.fresh ? L('当前没有未完成待办', 'No open todos') : L('保存观察中没有未完成待办', 'No open todos in saved observations'), L('普通首页读取不会访问原平台；需要最新状态时请到待办详情明确核验。', 'Ordinary home reads do not access the platforms; verify explicitly from Todos when current state is needed.'));
-          };
+          const open = deadline => helpers.openTodos({ status: 'open', deadline, offset: 0 });
           return h('section', { className: 'pa24-card pa24-home-board', 'aria-label': L('优先待办看板', 'Priority todo board'), 'data-testid': 'home-todo-board' },
             h('div', { className: 'pa24-home-board-head' }, h('div', null, h('h2', null, icon('tasks'), L('优先待办', 'Priority todos')),
-              h('p', null, data ? L(`${data.counts.open} 项未完成 · ${homeCoverage(data)}`, `${data.counts.open} open · ${homeCoverage(data)}`) : L('逾期与今日到期优先', 'Overdue and due today first'))),
-              h('button', { type: 'button', className: 'pa24-quiet', onClick: () => helpers.openTodos({ status: 'open', deadline: 'all', offset: 0 }) }, L('查看全部', 'View all'), icon('arrow', { width: 14, height: 14 }))),
-            h(SourceQueryState, { data, error, busy: helpers.refreshing, onRetry: helpers.refresh, tz: helpers.tz, domain: 'todo', compact: true }),
-            data && (tasks.length ? h('div', { className: 'pa24-home-list' }, tasks.map(task => h(HomeTodoRow, { key: task.objectId, task, helpers }))) : emptyState()));
+              data && h('p', null, homeCoverage(data), data.complete && L(` · ${data.counts.open} 项未完成`, ` · ${data.counts.open} open`))),
+              h('button', { type: 'button', className: 'pa24-quiet', onClick: () => open('all') }, L('查看全部', 'View all'), icon('arrow', { width: 14, height: 14 }))),
+            h('div', { className: 'pa24-home-filters' },
+              h(HomeMetric, { name: 'clock', label: L('逾期待办', 'Overdue'), value: homeAvailable(data, data?.counts.overdue), partial: !data?.complete, onClick: () => open('overdue'), tone: 'amber', testId: 'home-metric-overdue' }),
+              h(HomeMetric, { name: 'tasks', label: L('今日到期', 'Due today'), value: homeAvailable(data, data?.counts.today), partial: !data?.complete, onClick: () => open('today'), testId: 'home-metric-today' })),
+            h(SourceQueryState, { data, error, busy: helpers.refreshing, onRetry: () => void helpers.refresh().catch(() => {}), tz: helpers.tz, domain: 'todo', compact: true }),
+            data && (tasks.length ? h('div', { className: 'pa24-home-list' }, tasks.map(task => h(HomeTodoRow, { key: task.objectId, task, helpers })),
+              data.counts.open > tasks.length && h('p', { className: 'pa24-meta' }, L(`这里只预览 ${tasks.length} 项，请查看全部待办。`, `Previewing ${tasks.length} todos. Open Todos to see all.`)))
+              : h('p', null, !data.complete ? L('请到待办中核验来源，确认还有哪些事要做。', 'Check sources in Todos to see what still needs doing.')
+                : data.fresh ? L('当前没有未完成待办', 'No open todos') : L('保存观察中没有未完成待办', 'No open todos in saved observations'))));
         }
         function HomeAssistantStatus({ helpers }) {
           const { extra } = helpers, rawRuns = extra.runs, rawPlans = extra.plans;
           const runs = rawRuns && ['runs24', 'failed24', 'delivery_failed24', 'delivery_unknown24'].every(key => Number.isSafeInteger(rawRuns[key])) ? rawRuns : null;
           const plans = rawPlans && ['total', 'enabled', 'paused', 'blocked'].every(key => Number.isSafeInteger(rawPlans[key])) ? rawPlans : null;
           const stats = runs ? [[runs.runs24, L('24 小时运行', '24h runs')], [runs.failed24, L('执行失败', 'Execution failed')], [runs.delivery_failed24, L('投递失败', 'Delivery failed')], [runs.delivery_unknown24, L('投递待核对', 'Delivery unknown')]] : [];
-          return h('section', { className: 'pa24-card pa24-home-assistant', 'aria-label': L('助理状态', 'Assistant status'), 'data-testid': 'home-assistant-status' },
+          const warnings = [];
+          if (!plans || !runs) warnings.push(extra._status === 'loading' ? L('正在读取…', 'Loading…') : L('状态待核对', 'Check status'));
+          if (plans?.blocked || plans?.timingError) warnings.push(L('有定时任务需要检查', 'Check scheduled tasks'));
+          if (runs?.failed24 || runs?.delivery_failed24 || runs?.delivery_unknown24) warnings.push(L('有运行或投递需要核对', 'Check runs and deliveries'));
+          const message = warnings.length ? warnings.join(' · ')
+            : plans.next ? L('下次运行 ', 'Next run ') + date(plans.next.at, plans.next.timeZone || helpers.tz) + ' · ' + (plans.next.timeZone || helpers.tz)
+            : plans.total ? L('暂无已核验触发时间', 'No verified occurrence') : L('暂无定时任务', 'No scheduled tasks');
+          return h('details', { className: 'pa24-home-more', 'data-testid': 'home-assistant-status' },
+            h('summary', null, L('助理状态与定时任务', 'Assistant status and scheduled tasks'), h('span', null, message)),
+            h('div', { className: 'pa24-home-assistant' },
             h('section', null, h('h3', null, icon('pulse'), L('运行与投递', 'Runs & delivery')),
               runs ? h('div', { className: 'pa24-home-runstats' }, stats.map(([value, label]) => h('div', { className: 'pa24-home-runstat', key: label }, h('strong', null, value), h('span', null, label))))
                 : h('p', { className: 'pa24-meta' }, extra._errors?.runs || (rawRuns ? L('运行摘要响应不完整', 'Incomplete run summary') : L('正在读取运行摘要…', 'Reading run summary…'))),
+              Number.isSafeInteger(runs?.active_work) && h('p', { className: 'pa24-meta' }, L(`进行中交办 ${runs.active_work}`, `${runs.active_work} active work item(s)`)),
               h('button', { type: 'button', className: 'pa24-quiet', onClick: () => helpers.openRuns({ kind: 'runs', range: '7', includeUnresolved: true }) }, L('查看运行记录', 'View run history'), icon('arrow', { width: 13, height: 13 }))),
             h('section', null, h('h3', null, icon('calendarClock'), L('下一次定时任务', 'Next scheduled task')),
               plans ? h('div', { className: 'pa24-home-plan-next' }, plans.next ? h(React.Fragment, null, h('strong', null, plans.next.title), h('p', null, date(plans.next.at, plans.next.timeZone || helpers.tz) + ' · ' + (plans.next.timeZone || helpers.tz)))
                 : h('strong', null, plans.total === 0 ? L('暂无定时计划', 'No scheduled tasks') : L('暂无已核验触发时间', 'No verified occurrence')),
                 h('p', null, L(`启用 ${plans.enabled} · 暂停 ${plans.paused} · 需处理 ${plans.blocked}`, `${plans.enabled} enabled · ${plans.paused} paused · ${plans.blocked} blocked`)))
                 : h('p', { className: 'pa24-meta' }, extra._errors?.plans || (rawPlans ? L('计划摘要响应不完整', 'Incomplete plan summary') : L('正在读取计划摘要…', 'Reading plan summary…'))),
-              h('button', { type: 'button', className: 'pa24-quiet', onClick: () => plans?.next ? helpers.openPlan(plans.next.id) : helpers.openCard('digest') }, L('管理定时任务', 'Manage scheduled tasks'), icon('arrow', { width: 13, height: 13 }))));
+              h('button', { type: 'button', className: 'pa24-quiet', onClick: () => plans?.next ? helpers.openPlan(plans.next.id) : helpers.openCard('digest') }, L('管理定时任务', 'Manage scheduled tasks'), icon('arrow', { width: 13, height: 13 })))));
         }
         function HomeWorkPlanning({ helpers }) {
           const [draftKind, setDraftKind] = React.useState(''), [notice, setNotice] = React.useState('');
-          const data = helpers.extra.workPlanning, plan = data?.plan, accepted = plan?.content.accepted;
+          const snapshot = helpers.extra.workPlanning;
+          const data = snapshot?.date && snapshot.timeZone && (!snapshot.plan || Array.isArray(snapshot.plan.content?.items)) ? snapshot : null;
+          const plan = data?.plan, accepted = plan?.content.accepted;
           const review = data?.review || data?.previousReview;
           const focuses = data?.focus?.content.items || [];
           const current = accepted?.items || plan?.content.items || [];
@@ -3888,39 +4385,404 @@ window.__ModuleLoader__.load({
             return `${context}\n${requests[kind]}`.trim();
           };
           const draft = draftKind ? draftText(draftKind) : '';
-          const makeDraft = kind => { setDraftKind(kind); setNotice(''); };
+          const draftRef = React.useRef(null), trigger = React.useRef(null);
+          React.useEffect(() => { if (draftKind) draftRef.current?.focus(); }, [draftKind]);
+          const makeDraft = kind => {
+            trigger.current = document.activeElement;
+            setDraftKind(kind); setNotice('');
+            if (draftKind === kind) draftRef.current?.focus();
+          };
+          const dismiss = () => { setDraftKind(''); trigger.current?.focus(); };
           const renderItems = (items, confirmed) => h('div', { className: 'pa24-home-list' }, items.map(item => h('article', { className: 'pa24-home-todo-row', key: item.id },
             h('div', { className: 'pa24-home-todo-head' }, h('strong', null, item.title), badge(confirmed ? L('已采纳', 'Adopted') : L('建议', 'Proposed'), confirmed ? 'green' : 'blue', confirmed ? 'check' : 'tasks')),
-            h('p', null, item.outcome), h('p', { className: 'pa24-meta' }, L('优先理由：', 'Why: ') + item.reason),
             h('p', null, L('下一步：', 'Next: ') + item.nextAction),
+            h('details', null, h('summary', null, L('成果与安排依据', 'Outcome and rationale')),
+            h('p', null, item.outcome), h('p', { className: 'pa24-meta' }, L('优先理由：', 'Why: ') + item.reason),
             h('p', { className: 'pa24-meta' }, item.estimateMinutes == null ? L('估时待确认', 'Estimate unknown') : L(`预计 ${item.estimateMinutes} 分钟`, `Estimated ${item.estimateMinutes} minutes`),
-              item.start ? ` · ${calendarTime(item.start, helpers.tz)}–${calendarTime(item.end, helpers.tz)}` : L(' · 尚未安排时间块', ' · No time block yet')))));
+              item.start ? ` · ${calendarTime(item.start, helpers.tz)}–${calendarTime(item.end, helpers.tz)}` : L(' · 尚未安排时间块', ' · No time block yet'))))));
           const statusLabels = { completed: L('已完成', 'Completed'), progress: L('推进中', 'In progress'), blocked: L('受阻', 'Blocked'), changed: L('主动调整', 'Adjusted'), unknown: L('待核实', 'Unknown') };
           return h('section', { className: 'pa24-card pa24-home-board', 'data-testid': 'home-work-planning', 'aria-label': L('今日工作', 'Today’s work') },
-            h('div', { className: 'pa24-home-board-head' }, h('div', null, h('h2', null, icon('tasks'), L('今日工作', 'Today’s work')), h('p', null, L('围绕重要成果安排，保留你的取舍。', 'Plan around meaningful outcomes and keep your decisions.'))),
-              h('div', { className: 'pa24-row' }, helpers.button('chat', L('调整重点', 'Edit focus'), () => makeDraft('focus')), helpers.button('chat', L('讨论安排', 'Discuss plan'), () => makeDraft('plan')), helpers.button('note', L('开始复盘', 'Review day'), () => makeDraft('review')))),
-            !data ? h('p', { role: 'status', className: 'pa24-meta' }, helpers.extra._errors?.calendar || L('规划记录暂不可用，请刷新重试。', 'Planning records unavailable. Refresh to retry.')) : h(React.Fragment, null,
-              h('div', { className: 'pa24-home-planning-focus' }, h('h3', null, L('近期重点', 'Near-term focus')), focuses.length ? h('ul', null, focuses.map(focus => h('li', { key: focus.id }, h('strong', null, focus.title), ' — ', focus.outcome,
-                focus.until && h('span', { className: 'pa24-meta' }, L(` · 适用至 ${focus.until}`, ` · Through ${focus.until}`), focus.until < data.date ? L('（待更新）', ' (needs updating)') : '')))) : h('p', { className: 'pa24-meta' }, L('先确认近期最重要的1–3个成果，助理才能据此安排。', 'Confirm 1–3 near-term outcomes to guide your plans.'))),
-              current.length ? renderItems(current, !!accepted) : h('p', { className: 'pa24-meta' }, L('今天还没有工作安排。可以从讨论安排开始。', 'No work plan for today yet. Start by discussing a plan.')),
+            h('div', { className: 'pa24-home-board-head' }, h('h2', null, icon('sunrise'), L('今日工作', 'Today’s work'))),
+            !data ? h('p', { role: 'status', className: 'pa24-meta' }, helpers.extra._errors?.calendar || (helpers.extra._status === 'loading'
+              ? L('正在读取今日工作…', 'Loading today’s work…') : L('规划记录暂不可用，请刷新重试。', 'Planning records unavailable. Refresh to retry.'))) : h(React.Fragment, null,
+              plan?.content.decisions?.length > 0 && h('div', { role: 'note', className: 'pa24-home-choice' }, h('h3', null, L('待你决定', 'Your decision needed')), h('ul', null, plan.content.decisions.map((decision, index) => h('li', { key: index }, decision)))),
+              plan?.content.evidence?.missing?.length > 0 && h('p', { className: 'pa24-meta', role: 'status', title: plan.content.evidence.missing.join('\n') }, L('数据缺失：', 'Missing data: ') + plan.content.evidence.missing.map(technicalText).join(L('；', '; '))),
+              current.length ? renderItems(current, !!accepted) : h('p', null, L('今天还没有工作计划。先告诉我最想完成什么，我来帮你排个顺序。', 'No work plan yet. Tell me what matters most and I’ll help you prioritize.')),
+              h('div', { className: 'pa24-row pa24-planning-actions' },
+                helpers.button('chat', L('讨论安排', 'Discuss plan'), () => makeDraft('plan'), { 'data-testid': 'home-discuss' }),
+                helpers.button('tasks', L('调整重点', 'Edit focus'), () => makeDraft('focus')),
+                helpers.button('note', L('开始复盘', 'Review day'), () => makeDraft('review'))),
+              draft && h('div', { className: 'pa24-home-planning-draft', onKeyDown: e => { if (e.key === 'Escape') dismiss(); } },
+                h('label', { className: 'pa24-material-field' }, L('对话草稿', 'Chat draft'), h('textarea', { ref: draftRef, readOnly: true, rows: 4, value: draft })),
+                h('div', { className: 'pa24-row' }, helpers.button('chat', L('复制并打开对话', 'Copy and open chat'), async () => { try { await navigator.clipboard.writeText(draft); if (draftRef.current) { await helpers.openRobot(); setNotice('copied'); } } catch { setNotice('manual'); } }),
+                  helpers.button('close', L('关闭草稿', 'Close draft'), dismiss)),
+                h('p', { role: 'status', className: 'pa24-meta' }, notice === 'copied' ? L('已复制，请核对后发送。', 'Copied. Review and send in chat.') : notice === 'manual' ? L('请手动复制草稿并打开对话。', 'Copy the draft manually and open chat.') : L('尚未发送，请在对话中粘贴并确认。', 'Nothing sent. Paste and confirm in chat.'))),
+              focuses.length > 0 && h('details', null, h('summary', null, L('近期重点', 'Near-term focus')), h('ul', null, focuses.map(focus => h('li', { key: focus.id }, h('strong', null, focus.title), ' — ', focus.outcome,
+                focus.until && h('span', { className: 'pa24-meta' }, L(` · 适用至 ${focus.until}`, ` · Through ${focus.until}`), focus.until < data.date ? L('（待更新）', ' (needs updating)') : ''))))),
               pending.length > 0 && h('details', null, h('summary', null, plan.revision > accepted.revision ? L('查看尚未采纳的新建议', 'View the new proposal') : L('查看其他未采纳建议', 'View other proposals')), renderItems(pending, false)),
               accepted?.resolvedDecisions?.length > 0 && h('details', null, h('summary', null, L('已确认的取舍', 'Confirmed tradeoffs')), h('ul', null, accepted.resolvedDecisions.map((decision, index) => h('li', { key: index }, decision)))),
-              plan?.content.decisions?.length > 0 && h('div', { role: 'note' }, h('h3', null, L('待你决定', 'Your decision needed')), h('ul', null, plan.content.decisions.map((decision, index) => h('li', { key: index }, decision)))),
-              plan?.content.evidence.missing?.length > 0 && h('p', { className: 'pa24-meta', role: 'status', title: plan.content.evidence.missing.join('\n') }, L('数据缺失：', 'Missing data: ') + plan.content.evidence.missing.map(technicalText).join(L('；', '; '))),
               review && h('details', null, h('summary', null, L(`复盘 · ${review.content.date}`, `Review · ${review.content.date}`)),
                 h('p', { className: 'pa24-meta' }, L(`对照已采纳版本 ${review.content.acceptedRevision}`, `Compared with adopted revision ${review.content.acceptedRevision}`)),
                 h('ul', null, review.content.results.map(result => h('li', { key: result.itemId }, `${statusLabels[result.status] || statusLabels.unknown} · ${result.detail}`))),
                 h('h4', null, L('后续调整建议', 'Suggested adjustments')), h('ul', null, review.content.adjustments.map((value, index) => h('li', { key: index }, value))),
                 review.content.question && h('p', null, L('待澄清：', 'Clarification: ') + review.content.question)),
-              h('p', { className: 'pa24-meta' }, L('建议与采纳分别保留；采纳计划不会自动创建日程。', 'Proposals and adopted plans are kept separately. Adoption does not create calendar events.'))),
-            draft && h('div', { className: 'pa24-home-planning-draft' }, h('label', { className: 'pa24-material-field' }, L('对话草稿', 'Chat draft'), h('textarea', { readOnly: true, rows: 4, value: draft })),
-              h('div', { className: 'pa24-row' }, helpers.button('chat', L('复制并打开对话', 'Copy and open chat'), async () => { try { await navigator.clipboard.writeText(draft); await helpers.openRobot(); setNotice('copied'); } catch { setNotice('manual'); } }),
-                helpers.button('close', L('关闭草稿', 'Close draft'), () => setDraftKind(''))),
-              notice && h('p', { role: 'status' }, notice === 'copied' ? L('已复制，请核对后发送。', 'Copied. Review and send in chat.') : L('请手动复制草稿并打开对话。', 'Copy the draft manually and open chat.'))));
+              plan && h('p', { className: 'pa24-meta' }, L('采纳计划不会自动创建日程。', 'Adoption does not create calendar events.'))));
         }
+        // A goal is a suggestion for this view only. Choosing one never runs it.
+        function StartLandscape() {
+          return h('svg', { viewBox: '0 0 320 180', 'aria-hidden': true, focusable: false, fill: 'none' },
+            h('circle', { cx: 229, cy: 84, r: 59, fill: '#f5bc65', opacity: .78 }),
+            h('path', { d: 'M12 180Q60 100 128 113T236 125Q285 106 320 60V180Z', fill: 'currentColor', opacity: .14 }),
+            h('path', { d: 'M40 180Q116 145 165 155T320 103V180Z', fill: 'currentColor', opacity: .24 }),
+            h('path', { d: 'M8 180Q104 82 179 142T320 140V180Z', fill: 'currentColor', opacity: .12 }),
+            h('path', { d: 'M12 114C82 118 101 45 70 58S85 124 152 57', stroke: 'currentColor', strokeWidth: 1.7, strokeDasharray: '4 6', strokeLinecap: 'round' }),
+            h('path', { d: 'm112 41 78-23-34 59-8-23-36-13Z', fill: 'var(--pa-brand)', stroke: 'var(--pa-brand)', strokeLinejoin: 'round', strokeWidth: 3 }),
+            h('path', { d: 'm113 41 77-23-51 32Z', fill: '#fff', opacity: .92 }),
+            h('path', { d: 'm139 50 51-32-42 36-9 14Z', fill: '#aac8f0' }));
+        }
+
+        // Only use the host's registered navigation service. Opening a plugin never grants access.
+        const pluginNavigation = () => ctx.get?.('pluginNavigation');
+        function useApplicationLinks(helpers) {
+          const { state, workspace, offline } = helpers;
+          const workspaceBinding = state.workspaceBinding, configVersion = workspace.configVersion;
+          const [view, reload] = useRpc('applications', { workspaceBinding }, [workspaceBinding, configVersion, offline]);
+          const [busy, setBusy] = React.useState(''), [receipt, setReceipt] = React.useState(null);
+          const current = view.data?.workspaceBinding === workspaceBinding && view.data?.configVersion === configVersion;
+          const pending = React.useRef(null);
+          React.useEffect(() => () => pending.current?.abort(), [workspaceBinding, configVersion]);
+          const check = async scope => {
+            if (!current || pending.current || offline) return;
+            const abort = pending.current = new AbortController();
+            const timeout = setTimeout(() => abort.abort(), 45000);
+            setReceipt(null); setBusy(scope);
+            try {
+              const result = await rpc('action', { type: 'application.check', workspaceBinding, configVersion, scope }, abort.signal);
+              if (result.workspaceBinding !== workspaceBinding || result.configVersion !== configVersion || result.scope !== scope) throw Error();
+              setReceipt(result);
+            } catch {
+              setReceipt({ scope, state: abort.signal.aborted ? 'timeout' : 'fault', workspaceBinding, configVersion });
+            } finally {
+              clearTimeout(timeout); pending.current = null; setBusy(''); reload();
+            }
+          };
+          const data = current ? view.data : null;
+          return { data, busy, check, reload, receipt: receipt?.workspaceBinding === workspaceBinding && receipt.configVersion === configVersion ? receipt : null,
+            wait: view.status === 'loading' ? h('p', { role: 'status' }, L('正在读取连接记录…', 'Reading connection records…'))
+              : !current ? h('div', { role: 'alert' }, L('暂时无法读取当前工作区的记录。', 'Could not read the current workspace.'),
+                h('button', { type: 'button', onClick: reload }, L('重新读取', 'Reload'))) : null };
+        }
+        const appStateText = state => ({
+          verified: L('已核验', 'Verified'), missing: L('缺少连接器', 'Connector missing'), installed: L('已安装', 'Installed'),
+          configured: L('已配置', 'Configured'), unverified: L('待核实', 'Unconfirmed'), disabled: L('未启用', 'Off'),
+          partial: L('部分完成', 'Partial'), no_activity: L('暂无记录', 'No record'), changed: L('身份已变化', 'Identity changed'),
+          stale: L('需重新检查', 'Check again'), expired: L('授权已过期', 'Grant expired'), unavailable: L('企业未开放', 'Unavailable in this organization'),
+          unauthorized: L('需本人授权', 'Authorization required'), timeout: L('检查超时', 'Check timed out'), fault: L('需处理', 'Needs attention'),
+          connected: L('已连接', 'Connected'), mounted: L('已挂载', 'Mounted'), paused: L('已暂停', 'Paused'),
+          notMounted: L('未挂载', 'Not mounted'), notBound: L('未绑定', 'Not linked'), accepted: L('平台已接收', 'Accepted by platform'),
+        }[state] || L('尚未检查', 'Not checked'));
+        const appBadge = value => statusBadge(['verified', 'accepted', 'mounted', 'connected', 'installed'].includes(value) ? 'ok'
+          : ['fault', 'changed', 'expired', 'timeout', 'unavailable'].includes(value) ? 'error'
+            : ['stale', 'partial', 'unauthorized', 'missing', 'notMounted'].includes(value) ? 'warn' : 'unchecked', appStateText(value));
+        const accessFeedback = result => {
+          if (!result) return null;
+          const id = wecomScope(result.scope);
+          const advice = id && result.state !== 'verified' ? wecomRecovery({ ...result, id }) : null;
+          const text = advice?.message || {
+            verified: L('这项只读检查通过了。没有发送消息或改动平台资料。', 'Read-only check passed. No message was sent and no platform data was changed.'),
+            expired: L('此项授权已到期，请续期后重新检查。', 'Renew this permission and check again.'),
+            unauthorized: L('请本人同意这项服务授权，再回来检查。', 'Approve this service, then check again.'),
+            timeout: L('检查超时，结果还不能确定。请先重新读取记录。', 'The check timed out. Reload the records before trying again.'),
+            unavailable: L('企业尚未开放这项能力，请联系企业管理员。', 'Ask your administrator to enable this service.'),
+            changed: L('当前账号或机器人有变化。请先核对原身份。', 'The account or bot changed. Review the original identity first.'),
+          }[result.state] || L('本次检查未通过。请核对账号和授权后重试。', 'Check the account and permissions, then retry.');
+          return h('div', { role: 'status', className: 'pa24-hub-info', 'data-testid': 'app-receipt' }, text,
+            advice?.step && h('div', null, advice.step));
+        };
+        const sourceLabel = row => !row.legacy ? row.name : (row.platform === 'feishu' ? L('飞书', 'Feishu ') : L('企微', 'WeCom ')) +
+          (row.domain === 'todo' ? L('待办', 'tasks') : L('日历', 'calendar'));
+        function Applications({ helpers }) {
+          const links = useApplicationLinks(helpers);
+          const { state, openCard, workspace, offline, detailPreset } = helpers;
+          const [app, select] = React.useState(detailPreset?.value?.app || 'feishu');
+          if (links.wait) return links.wait;
+          const { data, check, receipt, busy, reload } = links;
+          const { proofs, connectors, sources, minutes, docs } = data;
+          const wx = state.weixin;
+          const mode = workspace.config.mode === 'feishu';
+          const proof = id => proofs[id] || {};
+          const supply = name => connectors[name] === 'official' ? 'installed' : connectors[name] === 'missing' ? 'missing' : 'configured';
+          const wxState = !wx?.binding ? 'notBound' : !wx.binding.enabled || wx.phase === 'stopped' ? 'paused'
+            : wx.phase === 'polling' && wx.binding.session_ready ? 'connected' : 'fault';
+          const docsState = !docs.server ? 'missing' : ['failed', 'disabled', 'closed'].includes(docs.server) ? 'fault'
+            : docs.server.startsWith('waiting-') ? 'unauthorized' : !docs.configured ? 'disabled'
+              : docs.server === 'connected' && docs.mounted > 0 ? 'mounted' : 'unverified';
+          const minutesState = !minutes.configured ? 'disabled' : minutes.mounted === null ? 'unchecked' : minutes.mounted ? 'mounted' : 'notMounted';
+          const rows = [
+            ['feishu', 'plug', 'blue', L('飞书', 'Feishu'), L('日历、任务和笔记', 'Calendar, tasks and notes')],
+            ['wecom', 'bot', 'green', L('企业微信', 'WeCom'), L('日程、待办和推送', 'Calendar, tasks and push')],
+            ['weixin', 'chat', 'green', L('微信', 'WeChat'), L('私聊和结果回传', 'Chat and replies')],
+            ['qwennote', 'note', 'amber', L('听记', 'QwenNote'), L('转写、纪要和速记', 'Transcripts and notes')],
+            ['docs', 'note', 'blue', L('腾讯文档', 'Tencent Docs'), L('本地对话按需调用', 'On demand in local chat')],
+          ];
+          const button = (id, text, click, primary = false, disabled = false) => h('button', { type: 'button', onClick: click,
+            disabled: disabled || !!busy, className: primary ? 'pa24-primary' : '', 'data-testid': 'app-' + id }, text);
+          const plugin = (name, installed) => pluginNavigation()?.openBundle
+            ? button('plugin-' + app, installed ? L('打开官方插件', 'Open official plugin') : L('前往插件安装', 'Open plugins'),
+              () => installed ? pluginNavigation().openBundle('@deepseek-ai/dsh-' + name) : pluginNavigation().openList(), false, offline)
+            : h('small', null, L('请在左侧「插件」页打开对应官方插件。', 'Open the official plugin from Plugins in the sidebar.'));
+          const action = (scope, label) => button('check-' + scope, busy === scope ? L('检查中…', 'Checking…') : label || L('检查', 'Check'), () => check(scope), false, offline);
+          const line = (title, value, note, right, id = '') => {
+            const item = typeof value === 'string' ? { state: value } : value;
+            return h('div', { className: 'pa24-hub-step', key: id || title }, h('div', null, h('b', null, title),
+              note && h('small', null, note), item.checkedAt && h('small', null, date(item.checkedAt, helpers.tz))),
+              appBadge(item.state), right);
+          };
+          const proofLine = (title, id, note, right) => line(title, proof(id), note, right);
+          const delivered = (title, id) => line(title, { ...proof(id), state: proof(id).state === 'verified' ? 'accepted' : proof(id).state },
+            L('平台接收不代表设备已送达或已读。', 'Platform acceptance does not prove delivery or a read.'));
+          const registered = sources.filter(s => s.platform === app);
+          const details = button('manage', L('详细设置', 'Manage'), () => openCard(app === 'docs' ? 'config' : app, null, app === 'docs' ? { section: 'tools' } : null));
+          const summary = rows.find(row => row[0] === app);
+          const active = app === 'feishu' || app === 'wecom';
+          const hint = {
+            feishu: mode ? L('先核对账号，再选择日历、任务清单和笔记位置。', 'Verify your account, then choose a calendar, task list and notes folder.')
+              : L('体验模式可直接聊天。要用真实日历和文档，请先连接飞书。', 'Chat is available in demo mode. Connect Feishu to use real calendars and documents.'),
+            wecom: data.changed ? L('检测到身份变化，已保留原绑定。请在详细设置中核对。', 'Identity changed. Review the original binding in Manage.')
+              : L('本人先在官方插件扫码，然后分别检查日程和待办。这里只读，不会发送测试消息。', 'Scan the code in the official plugin, then check each service. No test messages are sent.'),
+            weixin: L('打开详细设置扫码并确认本人身份。只在你确认后启用。', 'Scan and confirm your identity in Manage. Only you can activate the link.'),
+            qwennote: L('挂载工具后，在本地对话中选择一份听记试读。最近一次成功仅代表当次读取。', 'Once mounted, try reading a recording in local chat. A receipt only proves that specific read.'),
+            docs: L('先安装并登录腾讯文档官方插件，再在助理能力中允许访问。工具按需加载，连接状态不代表文档可读。', 'Install and sign in to Tencent Docs, then allow it in assistant capabilities. Connection alone does not prove document access.'),
+          }[app];
+          return h('section', { 'data-testid': 'application-links' },
+            h('div', { className: 'pa24-row pa24-between' }, h('p', { className: 'pa24-meta' },
+              L('只连接需要的应用。超过一天的核验记录需复查。', 'Connect only what you need. Recheck records older than one day.')),
+              button('reload', L('重新读取记录', 'Reload records'), reload)),
+            h('div', { className: 'pa24-hub' },
+              h('div', { className: 'pa24-hub-menu', role: 'group', 'aria-label': L('应用', 'Applications') }, rows.map(([id, glyph, tone, title, subtitle]) =>
+                h('button', { type: 'button', key: id, 'aria-pressed': id === app, 'data-testid': 'app-pick-' + id, disabled: !!busy,
+                  onClick: () => { helpers.rememberSelection({ app: id }); select(id); } }, tile(glyph, tone), h('span', null, h('b', null, title), h('small', null, subtitle))))),
+              h('div', { className: 'pa24-hub-body', 'data-testid': 'app-detail-' + app },
+                h('div', { className: 'pa24-row pa24-between' }, h('h2', null, summary[3]), details),
+                h('p', null, hint),
+                active && line(L('接入组件', 'Connector'), supply(app), '', plugin(app, connectors[app] === 'official')),
+                app === 'feishu' && h(React.Fragment, null,
+                  proofLine(L('本人身份', 'Account'), 'feishu.identity', '', button('feishu', L('连接与核验', 'Connect and verify'), () => openCard('feishu'), true)),
+                  proofLine(L('应用匹配', 'App match'), 'feishu.application'),
+                  workspace.config.wikiNodeToken && proofLine(L('笔记知识库', 'Notes wiki'), 'feishu.resource:wiki',
+                    L('优先保存到这里。修改备用文件夹不会切换知识库。', 'This is the primary destination. Changing the fallback folder does not change it.'),
+                    button('wiki', L('核对知识库', 'Check wiki'), () => openCard('wiki'))),
+                  proofLine(workspace.config.wikiNodeToken ? L('备用文件夹', 'Fallback folder') : L('笔记文件夹', 'Notes folder'), 'feishu.resource:folder', '', button('folder', L('选择文件夹', 'Choose folder'), () => openCard('feishu'))),
+                  line(L('消息连接', 'Message connection'), mode && state.transport?.connected && state.transport?.name !== 'fake' ? 'connected' : mode ? 'unverified' : 'disabled'),
+                  proofLine(L('收到本人消息', 'Message from you'), 'feishu.receive'), delivered(L('发送回执', 'Send receipt'), 'feishu.send')),
+                app === 'wecom' && h(React.Fragment, null,
+                  line(L('真人和机器人', 'Account and bot'), data.changed ? 'changed' : proof('wecom.identity'), '', action('wecom.identity')),
+                  proofLine(L('日程授权', 'Calendar access'), 'wecom.calendar', '', action('wecom.calendar')),
+                  proofLine(L('待办授权', 'Task access'), 'wecom.todo', '', action('wecom.todo')),
+                  delivered(L('推送回执', 'Push receipt'), 'wecom.push')),
+                app === 'weixin' && h(React.Fragment, null, line(L('本人绑定与连接', 'Account and connection'), wxState),
+                  line(L('最近收到消息', 'Last message received'), wx?.binding?.last_received_at ? { state: 'verified', checkedAt: wx.binding.last_received_at } : 'no_activity'),
+                  line(L('最近发送回执', 'Last send receipt'), wx?.binding?.last_sent_at ? { state: 'accepted', checkedAt: wx.binding.last_sent_at } : 'no_activity')),
+                app === 'qwennote' && h(React.Fragment, null, line(L('本地对话工具', 'Local chat tools'), minutesState,
+                  minutes.configured && !minutes.mounted ? L('请核对宿主中的听记连接，由本人完成浏览器授权后重新打开本地会话。', 'Check the QwenNote connection in the host. After authorization, reopen local chat.') : ''),
+                  line(L('最近一次读取', 'Last read'), minutes, '', button('minutes', L('查看听记', 'View minutes'), () => openCard('qwennote')))),
+                app === 'docs' && line(L('腾讯文档服务', 'Tencent Docs service'), docsState, '', plugin('tencent-docs', !!docs.server)),
+                active && h('details', { open: registered.some(item => item.state === 'fault') },
+                  h('summary', null, L('已启用的来源', 'Enabled sources') + ' · ' + (mode ? registered.length : 0)),
+                  mode && registered.map(item => line(sourceLabel(item), item, item.domain === 'todo' ? L('待办', 'Tasks') : L('日历', 'Calendar'),
+                    action('source:' + item.id), item.id)),
+                  button('sources', L('管理来源', 'Manage sources'), () => openCard('config', null, { section: 'sources' }))),
+                receipt && (receipt.scope.startsWith(app + '.') || registered.some(item => receipt.scope === 'source:' + item.id)) && accessFeedback(receipt),
+                h('div', { className: 'pa24-hub-info' },
+                  h('div', { className: 'pa24-row pa24-between' }, L('也可以稍后再连接。', 'You can connect later.'),
+                    button('chat', L('打开对话', 'Open chat'), helpers.openRobot, false, offline || !workspace.localSessionId))))));
+        }
+        function ScenarioSetup({ helpers }) {
+          const links = useApplicationLinks(helpers);
+          const { detailPreset, openApps, openPlan, openRobot, openCalendar, openTodos, openCard, offline, workspace, tz } = helpers;
+          const [choice, setChoice] = React.useState(detailPreset?.value?.goal);
+          const [copied, setCopied] = React.useState('');
+          if (links.wait) return links.wait;
+          const { data, check, busy, receipt } = links;
+          const key = data.preferenceKey && 'pa24.goal.' + data.preferenceKey;
+          const goals = [
+            ['day', 'calendarRange', 'blue', L('查看日程', 'Calendar'), L('请按我提供的时间，帮我安排今天。先别写进日历。', 'Plan my day using the times I give you. Leave my calendar unchanged.')],
+            ['todo', 'tasks', 'green', L('处理待办', 'Tasks'), L('把我接下来发的事情按轻重缓急排好，先给我一份清单。', 'Sort the tasks I send next and show me a checklist first.')],
+            ['note', 'note', 'violet', L('整理笔记', 'Notes'), L('请把我发来的文字整理成三个要点，先在对话里给我看。', 'Turn my text into three key points and show me here first.')],
+            ['brief', 'sunrise', 'amber', L('接收晨报', 'Morning brief'), L('我想每天八点收到晨报，先核对已有计划、来源和接收位置。', 'I want an 8 am brief. Check my existing plans, sources and destination first.')],
+            ['minutes', 'chat', 'blue', L('查看听记', 'Recordings'), L('请从我粘贴的会议文字中提取结论与行动项。', 'Find decisions and actions in the meeting text I paste.')],
+            ['review', 'sunset', 'amber', L('晚间复盘', 'Evening review'), L('请按我说的内容回顾今天，再列出明天的三件事。', 'Review my day based on what I tell you and list three priorities for tomorrow.')],
+          ];
+          let last = '';
+          try { if (key) last = localStorage.getItem(key); } catch {}
+          const [goal, , , title, prompt] = goals.find(([id]) => id === (choice || last)) || goals[0];
+          const pick = id => {
+            setCopied(''); setChoice(id); helpers.rememberSelection({ goal: id });
+            try { if (key) localStorage.setItem(key, id); } catch {}
+          };
+          const button = (id, label, click, primary = false, disabled = offline) =>
+            h('button', { type: 'button', 'data-testid': 'goal-' + id, onClick: click, disabled: disabled || !!busy, className: primary ? 'pa24-primary' : '' }, label);
+          const real = workspace.config.mode === 'feishu';
+          const source = domain => {
+            const rows = real ? data.sources.filter(row => row.domain === domain) : [];
+            return rows.find(row => row.primary) || rows.find(row => row.state === 'verified') || rows[0];
+          };
+          const calendar = source('calendar'), todo = source('todo');
+          const requirement = (name, row, missing) => h('div', { className: 'pa24-hub-step' },
+            h('div', null, h('b', null, name), h('small', null, (row?.name && sourceLabel(row)) || missing)), row && appBadge(row.state));
+          const calendarLine = requirement(L('日历', 'Calendar'), calendar, L('还没有连接日历', 'No calendar connected'));
+          const todoLine = requirement(L('待办清单', 'Task list'), todo, L('还没有连接清单', 'No list connected'));
+          const scene = () => {
+            if (goal === 'day' || goal === 'todo') {
+              const day = goal === 'day', row = day ? calendar : todo;
+              const scope = row && 'source:' + row.id;
+              const ready = row?.state === 'verified';
+              return h(React.Fragment, null, day ? calendarLine : todoLine,
+                h('p', null, ready ? L('已核验读取权限。列表先显示本地记录，空白时请先同步，再核对时间范围和筛选条件。', 'Read access checked. The list opens from local records. If empty, sync and check the date range and filters.')
+                  : !row ? L('要查看真实记录，请先选择来源。', 'Choose a source to see real entries.')
+                    : L('尚未确认能读取这个来源，不能据此判断有没有安排。', 'Read access is unconfirmed. Your schedule may still have entries.')),
+                ready ? button('open', day ? L('查看今天', 'View today') : L('查看未完成', 'View open tasks'),
+                  () => (day ? openCalendar : openTodos)({ source: row.id }), true)
+                  : !row || ['fault', 'changed'].includes(row.state) ? button('connect', row ? L('修复连接', 'Repair connection') : L('选择应用', 'Choose an app'), () => openApps(row?.platform), true)
+                    : button('check', busy ? L('正在检查…', 'Checking…') : L('只检查这个来源', 'Check this source'), () => check(scope), true),
+                scope && receipt?.scope === scope && accessFeedback(receipt));
+            }
+            if (goal === 'brief' || goal === 'review') {
+              const morning = goal === 'brief';
+              const plans = data.schedules.filter(plan => plan.goal === goal);
+              return h(React.Fragment, null, calendarLine, todoLine,
+                h('p', null, plans.length ? L('已找到原计划。打开核对时间、接收位置和运行记录。', 'Open an existing plan to review its time, destination and history.')
+                  : L('还没有这项计划。先核对时间、资料范围和接收位置，保存后再单独启用。', 'No matching plan. Review the time, sources and destination, then save and activate separately.')),
+                plans.length ? plans.map(plan => h('div', { className: 'pa24-hub-step', key: plan.id }, h('div', null, h('b', null, plan.title),
+                  h('small', null, plan.active ? L('已启用', 'Enabled') : L('未启用', 'Inactive'))), button('existing', L('查看计划', 'View plan'), () => openPlan(plan.id))))
+                  : h(React.Fragment, null, h('p', { className: 'pa24-meta' }, L('建议每天 ', 'Suggested daily time ') + (morning ? '09:00' : '21:00') + ' · ' + tz),
+                    button('draft', L('预览设置', 'Preview settings'), () => openCard('digest', null, { scenario: morning ? 'morning' : 'evening' }), true)),
+                (!calendar || !todo || calendar.state !== 'verified' || todo.state !== 'verified') && h('p', null,
+                  L('未连接的来源可能让结果不完整。', 'Missing sources can leave gaps. '), button('sources', L('核对来源', 'Check sources'), () => openApps((calendar || todo)?.platform))));
+            }
+            const notes = goal === 'note', wiki = !!workspace.config.wikiNodeToken;
+            const folder = data.proofs[wiki ? 'feishu.resource:wiki' : 'feishu.resource:folder'];
+            const ready = notes ? real && folder.state === 'verified' : data.minutes.configured && data.minutes.mounted > 0;
+            return h(React.Fragment, null, requirement(notes ? wiki ? L('飞书知识库', 'Feishu wiki') : L('飞书笔记文件夹', 'Feishu notes folder') : L('听记工具', 'Recording tools'),
+              notes ? folder : { state: ready ? 'mounted' : 'notMounted' }, ''),
+              h('p', null, notes ? wiki ? L('当前优先保存到知识库。请先核对节点和权限，再确认草稿。', 'Your wiki takes priority. Check the node and access before confirming a draft.') : L('先在对话中看草稿。选好文件夹、确认内容后再保存到飞书。', 'Review a draft in chat. Choose a folder and confirm the content before saving to Feishu.')
+                : L('选择一份听记试读，核对是否有权限。挂载工具不会读取录音。', 'Pick a recording to check read access. Mounting tools does not read recordings.')),
+              ready ? button('open', notes ? L('打开对话写草稿', 'Draft in chat') : L('查看听记', 'View recordings'),
+                notes ? openRobot : () => openCard('qwennote'), true)
+                : button('connect', notes ? wiki ? L('检查知识库', 'Review wiki') : L('选择笔记位置', 'Choose notes folder') : L('检查听记连接', 'Check recording access'),
+                  () => notes ? openCard(wiki ? 'wiki' : 'feishu') : openApps('qwennote'), true));
+          };
+          return h('section', { 'data-testid': 'goal-setup' },
+            h('p', { className: 'pa24-meta' }, L('选择只用于记住进度，不会自动授权、写入或发送。', 'Your choice only saves your place. It grants no access and sends or changes nothing.')),
+            h('div', { className: 'pa24-hub' },
+              h('div', { className: 'pa24-hub-menu', role: 'group', 'aria-label': L('选择目标', 'Choose a goal') },
+                goals.map(([id, glyph, tone, name]) => h('button', { key: id, type: 'button', 'aria-pressed': goal === id, disabled: !!busy,
+                  'data-testid': 'goal-pick-' + id, onClick: () => pick(id) }, tile(glyph, tone), name))),
+              h('div', { className: 'pa24-hub-body', 'data-testid': 'goal-detail-' + goal }, h('h2', null, title), scene(),
+                h('div', { className: 'pa24-hub-info' }, h('b', null, L('也可以先在本地聊聊', 'Or start in local chat')), h('p', null, prompt),
+                  h('div', { className: 'pa24-row' }, button('copy', L('复制示例', 'Copy example'), async () => {
+                    try { await navigator.clipboard.writeText(prompt); setCopied(goal); } catch { setCopied('manual'); }
+                  }, false, false), button('chat', L('打开对话', 'Open chat'), openRobot, false, offline || !workspace.localSessionId)),
+                  copied && h('small', { role: 'status' }, copied === goal ? L('已复制，粘贴后由你发送。', 'Copied. Paste and send when ready.') : L('请手动复制上面的文字。', 'Copy the text above manually.'))))));
+        }
+
+
+        function navigationEntry(id) {
+          if (id === 'scenarios') return { id, cat: 'setup', title: ['按目标配置', 'Set up by goal'], sub: ['只准备需要的功能', 'Choose what you need'],
+            detail: helpers => helpers.workspace ? h(ScenarioSetup, { key: helpers.state.workspaceBinding + helpers.workspace.configVersion, helpers }) : null };
+          if (id === 'applications') return { id, cat: 'setup', title: ['应用连接', 'App connections'], sub: ['按需连接和修复', 'Connect or repair'],
+            detail: helpers => helpers.workspace ? h(Applications, { key: helpers.state.workspaceBinding + helpers.workspace.configVersion, helpers }) : null };
+          return CARDS.find(c => c.id === id);
+        }
+
+        function QuickStart({ state, goal, choose, close, create, pending, offline, helpers }) {
+          const { workspace, openCard, openCalendar, openRobot, busy } = helpers;
+          const goals = [
+            { id: 'day', icon: 'calendarRange', tone: 'blue', label: L('安排今天', 'Plan my day'), hint: L('梳理日程和待办，排出先后', 'Put appointments and tasks in order'),
+              prompt: L('我今天有几件事要做，帮我排个顺序。先问我有哪些事。', 'Help me plan today. Start by asking what I need to do.') },
+            { id: 'note', icon: 'note', tone: 'green', label: L('整理想法', 'Organize my notes'), hint: L('把零散的记录整理成要点', 'Turn rough notes into key points'),
+              prompt: L('我会发一段零散的想法，请帮我整理成三个要点。', 'I’ll share some rough notes. Help me turn them into three key points.') },
+            { id: 'brief', icon: 'sunrise', tone: 'amber', label: L('设置晨报', 'Set up a briefing'), hint: L('每天早上看看有哪些安排', 'Get a summary each morning'),
+              prompt: L('我想每天早上八点收到晨报。请先和我确认内容和接收位置。', 'I’d like an 8 am briefing. Check the content and destination with me first.') },
+          ];
+          const selected = goals.find(row => row.id === goal);
+          const step = !goal ? 'goals' : workspace ? 'result' : 'confirm';
+          const [copy, setCopy] = React.useState('');
+          const heading = React.useRef(null);
+          const firstRender = React.useRef(true);
+          React.useEffect(() => {
+            if (workspace || !firstRender.current) heading.current?.focus();
+            firstRender.current = false;
+          }, [step]);
+          const intro = (label, title, text) => h('div', { className: 'pa24-quick-intro' }, h(StartLandscape),
+            h('div', null, h('small', null, label), h('h2', { tabIndex: -1, ref: heading, id: 'quick-title' }, title), h('p', null, text)));
+          const action = (id, label, onClick, primary = false, disabled = false) =>
+            h('button', { type: 'button', 'data-testid': 'quick-' + id, onClick, disabled: disabled || pending,
+              className: primary ? 'pa24-primary' : 'pa24-quiet' }, label, primary && icon('arrow', { width: 17, height: 17 }));
+          const chooseFolder = action('existing', L('使用已有文件夹', 'Use an existing folder'), () => openCard('workspace'));
+          const leave = action('home', L('返回首页', 'Go to home'), close);
+          const back = action('back', L('重新选择', 'Choose again'), () => choose(null));
+          const section = (...body) => h('section', { className: 'pa24-quick', 'aria-labelledby': 'quick-title', 'data-testid': 'quick-start' }, ...body);
+          if (!goal) return section(
+            intro(workspace ? L('快速开始', 'Quick start') : L('欢迎使用24私助', 'Welcome to 24PA'),
+              L('先从哪件事开始？', 'What would you like to do first?'),
+              L('选一件试试。以后随时可以换，其他应用也可以稍后再连。', 'Pick one to try. You can change your mind and connect apps later.')),
+            h('div', { className: 'pa24-goals' }, goals.map(row =>
+              h('button', { type: 'button', key: row.id, className: 'pa24-goal pa24-tone-' + row.tone, 'data-testid': 'quick-goal-' + row.id, onClick: () => choose(row.id) },
+                tile(row.icon, row.tone), h('b', null, row.label), h('small', null, row.hint), icon('arrow', { width: 17, height: 17 })))),
+            h('div', { className: 'pa24-quick-actions' }, workspace ? leave : chooseFolder,
+              action('skip', L('先随便聊聊', 'Start with a chat'), () => choose('chat'))));
+          if (!workspace) return section(
+            intro(selected?.label || L('开始对话', 'Start a chat'), L('为你准备一个专用空间', 'Create a space for your assistant'),
+              L('用一个新文件夹保存你的设置和记录。已有文件夹里的资料不会被改动。', 'Your settings and records will go into a new folder. Existing folders will stay untouched.')),
+            h('div', { className: 'pa24-quick-box' },
+              h('h3', null, icon('folder'), ' ', L('保存在运行24私助的设备上', 'Stored on the device running 24PA')),
+              h('p', null, L('可以先体验对话。连接日历、发送消息或开启定时任务时，会另行向你确认。', 'You can try a chat first. Connecting a calendar, sending messages and scheduling tasks need separate confirmation.')),
+              h('details', null, h('summary', null, L('查看保存位置和格式', 'Location and storage details')),
+                h('p', null, state.setupDirectory, '/24pa-workspace-… · SQLite'), chooseFolder)),
+            h('div', { className: 'pa24-quick-actions' }, back,
+              action('create', pending ? L('正在准备…', 'Preparing…') : L('创建专用空间', 'Create my space'), create, true, busy || offline)));
+          const demo = workspace.config?.mode === 'demo';
+          const blocked = offline || !!workspace.configError || !workspace.localSessionId;
+          const example = selected?.prompt || L('你能帮我做哪些事？', 'What can you help me with?');
+          const copyExample = async () => {
+            try { await navigator.clipboard.writeText(example); setCopy(example); }
+            catch { setCopy('manual'); }
+          };
+          const next = goal === 'brief' ? action('plans', L('配置晨报', 'Set up briefing'), () => helpers.openScenarios('brief'))
+            : goal === 'day' && !demo ? action('calendar', L('查看日程', 'View calendar'), () => openCalendar({}))
+            : action('connect', L('按目标配置', 'Set up by goal'), () => helpers.openScenarios(goal));
+          return section(
+            intro(selected?.label || L('开始对话', 'Start a chat'), blocked ? L('还需要检查一下', 'A check is needed') : L('可以开始对话了', 'Ready to chat'),
+              blocked ? L('请检查连接和当前空间，再继续。', 'Check the connection and current workspace before continuing.')
+                : demo ? L('当前是体验模式，可以先聊聊。使用真实日历和待办前，还需要确认连接。', 'Try a chat in demo mode. Check your connections before using real calendars and tasks.')
+                : L('继续使用当前空间。打开对话后，由你决定发送什么。', 'Keep using your current space. You choose what to send in chat.')),
+            h('div', { className: 'pa24-quick-box', 'data-testid': 'quick-result' },
+              h('div', { className: 'pa24-row pa24-between' },
+                h('h3', null, L('试着这样说', 'Try saying')),
+                action('copy', L('复制示例', 'Copy example'), copyExample)),
+              h('p', { className: 'pa24-quick-draft' }, example),
+              h('p', { className: 'pa24-meta', role: 'status' }, copy === example
+                ? L('已复制。打开对话，粘贴后由你发送。', 'Copied. Open chat, paste and send when ready.')
+                : copy === 'manual' ? L('请选中上面的文字手动复制。', 'Select the text above to copy it manually.')
+                  : L('这句话只是示例，尚未发送。', 'This is a suggestion. Nothing has been sent.'))),
+            h('div', { className: 'pa24-quick-actions' }, h('div', { className: 'pa24-row' }, leave,
+              blocked ? action('repair', L('检查工作区', 'Check workspace'), () => openCard('workspace')) : next, !blocked && action('apps', L('应用连接', 'App connections'), () => helpers.openApps())),
+              action('chat', L('打开对话', 'Open chat'), openRobot, true, busy || blocked)));
+        }
+
+
         function HomeOverview(helpers) {
           const { extra, tz } = helpers;
-          if (!helpers.workspace) return h('section', { className: 'pa24-home', 'data-testid': 'home-overview' }, empty('bot', 'blue', L('先绑定你的工作区', 'Bind your workspace first'), L('绑定后，首页会在这里汇总你的日程、待办和需要处理的事项。', 'Once bound, this home will bring together your calendar, todos, and items needing attention.'), h('button', { type: 'button', className: 'pa24-primary', onClick: () => helpers.openCard('workspace') }, L('前往工作区与配置', 'Open workspace & config'))));
+          if (!helpers.workspace) {
+            const unavailable = helpers.state.setupState === 'unavailable';
+            return h('section', { className: 'pa24-home', 'data-testid': 'home-overview' },
+              empty('folder', 'amber', unavailable ? L('助理暂不可用', 'Assistant unavailable') : L('恢复你的工作区', 'Recover your workspace'),
+                unavailable ? L('正在准备服务。如果仍未就绪，请刷新或检查服务状态。', 'Preparing the service. Refresh or check its status if this continues.')
+                  : L('请选择原来的文件夹，找回之前的设置和记录。', 'Choose your previous folder to recover your settings and records.'),
+                h('button', { type: 'button', className: 'pa24-primary', onClick: () => helpers.openCard(unavailable ? 'healthcheck' : 'workspace') },
+                  unavailable ? L('查看服务状态', 'Check service status') : L('选择原文件夹', 'Choose original folder'))));
+          }
           const rawCalendar = extra.calendar, rawTodos = extra.todos, rawRuns = extra.runs, rawReview = extra.review;
           const calendar = rawCalendar && Array.isArray(rawCalendar.sources) && Array.isArray(rawCalendar.events) && Array.isArray(rawCalendar.conflicts) && Number.isSafeInteger(rawCalendar.count) ? rawCalendar : null;
           const todos = rawTodos && Array.isArray(rawTodos.sources) && Array.isArray(rawTodos.tasks) && rawTodos.counts && ['open', 'overdue', 'today'].every(key => Number.isSafeInteger(rawTodos.counts[key])) ? rawTodos : null;
@@ -3929,20 +4791,32 @@ window.__ModuleLoader__.load({
           const valid = { calendar, todos, runs, review };
           const problem = key => extra._errors?.[key] || (extra[key] !== undefined && !valid[key] ? L('首页响应不完整，请重试读取。', 'The home response is incomplete. Retry reading.') : '');
           const loading = key => problem(key) || (extra[key] === undefined ? L('正在读取…', 'Loading…') : '');
-          const today = calendarDay(new Date(), tz || 'Asia/Shanghai');
+          const reviewDetail = review?.counts;
           return h('section', { className: 'pa24-home', 'data-testid': 'home-overview' },
-            h('section', { className: 'pa24-home-hero' }, h('div', null, h('h2', null, L('今天，先处理重要的事', 'Focus on what matters today')), h('p', null, L('日程、待办和需要你决定的事项，集中在同一个工作视图。', 'Your calendar, todos, and decisions in one working view.'))),
-              h('div', { className: 'pa24-home-date' }, h('strong', null, dayText(new Date(), tz || 'Asia/Shanghai')), L('工作区时区 · ', 'Workspace time zone · ') + (tz || 'Asia/Shanghai'))),
-            h('div', { className: 'pa24-home-kpis', 'aria-label': L('今日关键数据', 'Today’s key metrics') },
-              h(HomeMetric, { name: 'calendar', label: L('今日日程', 'Today’s events'), value: homeAvailable(calendar, calendar?.count), detail: loading('calendar') || (calendar ? L(`${calendar.conflicts.length} 处冲突 · ${homeCoverage(calendar)}`, `${calendar.conflicts.length} conflict(s) · ${homeCoverage(calendar)}`) : ''), onClick: () => helpers.openCalendar({ date: today, period: 'day', offset: 0 }), testId: 'home-metric-calendar' }),
-              h(HomeMetric, { name: 'clock', label: L('逾期待办', 'Overdue todos'), value: homeAvailable(todos, todos?.counts?.overdue), detail: loading('todos') || L('优先核对原平台未完成工作', 'Check open platform work first'), onClick: () => helpers.openTodos({ status: 'open', deadline: 'overdue', offset: 0 }), tone: 'amber', testId: 'home-metric-overdue' }),
-              h(HomeMetric, { name: 'tasks', label: L('今日到期', 'Due today'), value: homeAvailable(todos, todos?.counts?.today), detail: loading('todos') || L('按工作区时区计算', 'Using the workspace time zone'), onClick: () => helpers.openTodos({ status: 'open', deadline: 'today', offset: 0 }), testId: 'home-metric-today' }),
-              h(HomeMetric, { name: 'chat', label: L('待我处理交办', 'Work awaiting me'), value: runs?.waiting_work, detail: loading('runs') || (runs ? L(`进行中 ${runs.active_work} · 异常交办 ${runs.failed_work}`, `${runs.active_work} active · ${runs.failed_work} failed work`) : ''), onClick: () => helpers.openRuns({ kind: 'work', range: 'all', includeUnresolved: true, attention: 'waiting' }), tone: 'violet', testId: 'home-metric-work' }),
-              h(HomeMetric, { name: 'note', label: L('待审资料', 'Materials to review'), value: review?.count, detail: loading('review') || (review ? L(`退回 ${review.counts?.returned ?? 0} · 需重审 ${review.counts?.needs_rereview ?? 0} · 核验异常 ${review.counts?.verificationUnknown ?? 0}`, `${review.counts?.returned ?? 0} returned · ${review.counts?.needs_rereview ?? 0} re-review · ${review.counts?.verificationUnknown ?? 0} unknown`) : ''), onClick: () => helpers.openCard('review'), tone: 'danger', testId: 'home-metric-review' }),
-              h(HomeMetric, { name: 'alert', label: L('需处理运行', 'Unresolved runs'), value: runs?.unresolved, detail: loading('runs') || (runs ? L(`未执行事件 ${runs.unresolved_events} · 24 小时失败 ${runs.failed24}`, `${runs.unresolved_events} unexecuted events · ${runs.failed24} failed in 24h`) : ''), onClick: () => helpers.openRuns({ kind: 'runs', range: 'all', includeUnresolved: true, attention: 'unresolved' }), tone: 'amber', testId: 'home-metric-runs' })),
-            h(HomeWorkPlanning, { helpers, key: helpers.state.workspaceBinding }),
+            h('section', { className: 'pa24-home-hero' }, h(StartLandscape),
+              h('div', null, h('p', { className: 'pa24-home-date' }, dayText(new Date(), tz || 'Asia/Shanghai'), ' · ', tz || 'Asia/Shanghai'),
+                h('h2', null, L('今天，先处理重要的事', 'Focus on what matters today'))),
+              h('div', { className: 'pa24-row' },
+                helpers.state.setupState === 'ready' && h('button', { type: 'button', 'data-testid': 'quick-open', onClick: helpers.beginGuide }, icon('play'), L('快速开始', 'Quick start')),
+                h('button', { type: 'button', 'data-testid': 'home-apps', onClick: () => helpers.openApps() }, icon('plug'), L('应用连接', 'Connected apps')),
+                h('button', { type: 'button', 'data-testid': 'home-scenarios', onClick: () => helpers.openScenarios() }, icon('blocks'), L('按目标配置', 'Set up by goal')))),
+            h('div', { className: 'pa24-home-priorities' },
+              h(HomeWorkPlanning, { helpers, key: helpers.state.workspaceBinding }),
+              h('section', { className: 'pa24-card pa24-home-kpis', 'aria-label': L('需要你处理', 'Needs your attention') },
+                h('h2', null, icon('check'), L('需要你处理', 'Needs your attention')),
+                h(HomeMetric, { name: 'chat', label: L('待我处理交办', 'Work awaiting me'), value: runs?.waiting_work,
+                  detail: loading('runs') || (runs?.failed_work ? L(`另有 ${runs.failed_work} 项异常交办`, `${runs.failed_work} failed work item(s)`) : ''),
+                  onClick: () => helpers.openRuns({ kind: 'work', range: 'all', includeUnresolved: true, attention: 'waiting' }), tone: 'violet', testId: 'home-metric-work' }),
+                h(HomeMetric, { name: 'note', label: L('待审笔记与资料', 'Notes and materials to review'), value: review?.count,
+                  detail: loading('review') || [reviewDetail?.returned && L(`退回 ${reviewDetail.returned}`, `${reviewDetail.returned} returned`),
+                    reviewDetail?.needs_rereview && L(`需重审 ${reviewDetail.needs_rereview}`, `${reviewDetail.needs_rereview} to review again`),
+                    reviewDetail?.verificationUnknown && L(`核验异常 ${reviewDetail.verificationUnknown}`, `${reviewDetail.verificationUnknown} unknown`)].filter(Boolean).join(' · '),
+                  onClick: () => helpers.openCard('review'), tone: 'amber', testId: 'home-metric-review' }),
+                h(HomeMetric, { name: 'alert', label: L('需核对的运行', 'Unresolved runs'), value: runs?.unresolved,
+                  detail: loading('runs') || (runs?.unresolved_events ? L(`另有 ${runs.unresolved_events} 个未执行事件`, `${runs.unresolved_events} unexecuted event(s)`) : ''),
+                  onClick: () => helpers.openRuns({ kind: 'runs', range: 'all', includeUnresolved: true, attention: 'unresolved' }), tone: 'amber', testId: 'home-metric-runs' }))),
             h('div', { className: 'pa24-home-boards' }, h(HomeCalendarBoard, { data: calendar, error: problem('calendar'), helpers }), h(HomeTodoBoard, { data: todos, error: problem('todos'), helpers })),
-            h(HomeAssistantStatus, { helpers }));
+            h(HomeAssistantStatus, { helpers, key: helpers.state.workspaceBinding }));
         }
 
         function CardShell({ card, tier, label, manage, hidden, onToggleHidden, body, foot }) {
@@ -3957,7 +4831,35 @@ window.__ModuleLoader__.load({
             foot && h('div', { className: 'pa24-cap-foot' }, foot));
         }
 
-        function CardGrid({ cat, helpers, manage, hidden, toggleHidden, openDetail }) {
+        function SettingsHub({ helpers, openSetting }) {
+          const { config, tz } = helpers;
+          const link = (id, name, label, description, tone) => h('button', { type: 'button', id: 'pa24-setting-' + id,
+            'data-testid': 'settings-' + id, className: 'pa24-setting pa24-tone-' + tone,
+            onClick: () => openSetting(id) }, tile(name, tone),
+            h('span', null, h('b', null, label), h('small', null, description)), icon('chevron', { width: 16, height: 16 }));
+          const advanced = (id, name, label) => h('button', { type: 'button', id: 'pa24-setting-' + id, 'data-testid': 'settings-' + id,
+            onClick: () => openSetting(id), className: 'pa24-quiet' }, icon(name), label);
+          return h('section', { className: 'pa24-settings', 'data-testid': 'settings-hub' },
+            h('h2', null, L('常用设置', 'Everyday settings')),
+            h('div', { className: 'pa24-settings-grid' },
+              link('preferences', 'clock', L(...dailySettings.preferences.title), L('时区与语音', 'Time zone and voice') + (tz ? ' · ' + tz : ''), 'blue'),
+              link('apps', 'plug', L('应用连接', 'Connected apps'), L('查看账号和授权范围', 'Check accounts and access'), 'green'),
+              link('notifications', 'chat', L(...dailySettings.notifications.title),
+                config?.notifyChannel ? L('默认推送', 'Default delivery') + ' · ' + (config.notifyChannel === 'wecom' ? L('企业微信', 'WeCom') : L('飞书', 'Feishu')) : L('默认推送渠道', 'Default delivery channel'), 'amber'),
+              link('scenarios', 'blocks', L('助理能力', 'Assistant capabilities'), L('按目标配置日程、笔记或晨报', 'Set up calendars, notes or briefings'), 'violet'),
+              link('privacy', 'shield', L(...dailySettings.privacy.title), L('数据保留、工具和记忆', 'Retention, tools and memories'), 'green')),
+            h('details', { 'data-testid': 'settings-advanced' },
+              h('summary', null, L('高级管理', 'Advanced management')),
+              h('div', { className: 'pa24-settings-admin' },
+                advanced('models', 'bot', L('模型与 Worker', 'Models and workers')), advanced('skills', 'blocks', L('Skill 管理', 'Skill management')),
+                advanced('tools', 'plug', L('MCP 与本地工具', 'MCP and local tools')), advanced('budget', 'pulse', L('用量与预算', 'Usage and budget')),
+                advanced('sources', 'calendarRange', L('日历与待办来源', 'Calendar and todo sources')), advanced('activity', 'history', L('运行记录', 'Run history')),
+                advanced('storage', 'folder', L('账本与备份', 'Ledger and backup')), advanced('healthcheck', 'shield', L('健康检查', 'Health check')),
+                advanced('workspace', 'folder', L('工作区维护', 'Workspace maintenance')), advanced('config', 'code', L('全部参数', 'All settings')))),
+            h('h2', null, L('应用与工作区详情', 'App and workspace details')));
+        }
+
+        function CardGrid({ cat, helpers, manage, hidden, toggleHidden, openDetail, openSetting }) {
           const cards = CARDS.filter(c => c.cat === cat);
           const tierById = new Map(cards.map(c => [c.id, c.tier(helpers)]));
           // 接入进度只覆盖四个接入卡；工作区与参数配置不计入接入就绪率。
@@ -3972,7 +4874,8 @@ window.__ModuleLoader__.load({
               unchecked > 0 ? L(' · 未检查或未启用 ' + unchecked, ' · ' + unchecked + ' unchecked or off') : '',
               pending > 0 ? L('——从需处理的卡片开始。', ' — start with the cards needing attention.') : '');
           })() : null;
-          return h('div', null, progress, h('div', { className: 'pa24-cardgrid' }, cards.map(card => {
+          return h('div', null, cat === 'setup' && !manage && helpers.workspace && h(SettingsHub, { helpers, openSetting }),
+            progress, h('div', { className: 'pa24-cardgrid' }, cards.map(card => {
             const isHidden = (hidden[cat] || []).includes(card.id);
             if (isHidden && !manage) return null;
             const tier = tierById.get(card.id);
@@ -3981,7 +4884,7 @@ window.__ModuleLoader__.load({
               key: card.id, card, tier, label: label || '', manage, hidden: isHidden,
               onToggleHidden: () => toggleHidden(cat, card.id),
               body: card.body(helpers),
-              foot: [...(card.quick ? [card.quick(helpers)] : []), h('button', { key: 'open', type: 'button', 'aria-label': (card.action ? L(...card.action) : L('查看详情', 'Open')) + '：' + L(...card.title), onClick: () => openDetail(card.id) }, icon('arrow'), card.action ? L(...card.action) : L('查看详情', 'Open'))],
+              foot: [card.quick && h(React.Fragment, { key: 'quick' }, card.quick(helpers)), h('button', { key: 'open', type: 'button', 'aria-label': (card.action ? L(...card.action) : L('查看详情', 'Open')) + '：' + L(...card.title), onClick: () => openDetail(card.id) }, icon('arrow'), card.action ? L(...card.action) : L('查看详情', 'Open'))],
             });
           })));
         }
@@ -4001,6 +4904,27 @@ window.__ModuleLoader__.load({
           const [hideNote, setHideNote] = React.useState('');
           const hideNoteTimer = React.useRef(null);
           const formDirty = React.useRef(false);
+          const settingOrigin = React.useRef(null);
+          const hubSelection = React.useRef(null);
+          React.useLayoutEffect(() => {
+            const origin = settingOrigin.current;
+            if (!origin) return;
+            if (origin.binding !== state?.workspaceBinding || manage) { settingOrigin.current = null; return; }
+            if (detail) {
+              document.querySelector('.pa24-detail-bar button')?.focus();
+              return;
+            }
+            settingOrigin.current = null;
+            if (origin.home && tab === 'home') {
+              document.querySelector('[data-testid="home-' + origin.id + '"]')?.focus();
+              return;
+            }
+            if (tab !== 'setup') return;
+            const button = document.getElementById('pa24-setting-' + origin.id);
+            const details = button?.closest('details');
+            if (details) details.open = true;
+            button?.focus();
+          }, [detail, tab, manage, state?.workspaceBinding]);
           const planStates = React.useRef(new Map());
           React.useEffect(() => () => clearTimeout(hideNoteTimer.current), []);
           React.useEffect(() => {
@@ -4011,6 +4935,8 @@ window.__ModuleLoader__.load({
           }, [manage]);
           const main = React.useRef(null);
           const snapshotSequence = React.useRef(0);
+          const starting = React.useRef(false);
+          const [guide, setGuide] = React.useState(null);
           const refresh = async () => {
             setRefreshing(true);
             const sequence = ++snapshotSequence.current;
@@ -4026,7 +4952,7 @@ window.__ModuleLoader__.load({
           React.useEffect(() => {
             let live = true, pending = false;
             const load = async () => {
-              if (pending) return;
+              if (pending || starting.current) return;
               pending = true;
               const sequence = ++snapshotSequence.current;
               try { const s = await rpc('snapshot'); if (live && sequence === snapshotSequence.current) { setState(s); setConnError(''); } }
@@ -4046,29 +4972,45 @@ window.__ModuleLoader__.load({
           const canLeave = () => !formDirty.current || window.confirm(L('有未保存修改，确定放弃吗？', 'Discard unsaved changes?'));
           const selectTab = id => {
             if (!canLeave()) return false;
+            settingOrigin.current = null;
+            setRepairContext(null);
             formDirty.current = false;
-            setManage(false); setDetailPreset(null); setTab(id); setDetail(null); main.current?.scrollTo({ top: 0 });
+            setGuide(null); setManage(false); setDetailPreset(null); setTab(id); setDetail(null); main.current?.scrollTo({ top: 0 });
             return true;
           };
-          const openDetail = id => { setDetailPreset(null); setDetail(id); main.current?.scrollTo({ top: 0 }); };
+          const openDetail = id => { setRepairContext(null); setDetailPreset(null); setDetail(id); main.current?.scrollTo({ top: 0 }); };
           const closeDetail = () => {
             if (!canLeave()) return;
             formDirty.current = false;
+            if (detailPreset?.binding === state.workspaceBinding && detailPreset?.previous) {
+              const previous = detailPreset.previous;
+              setRepairContext(null); setDetailPreset(previous); setTab('setup'); setDetail(previous.card);
+              main.current?.scrollTo({ top: 0 }); return;
+            }
+            if (settingOrigin.current && settingOrigin.current.binding === state.workspaceBinding) setTab(settingOrigin.current.home ? 'home' : 'setup');
+            setRepairContext(null);
             setDetailPreset(null); setDetail(null);
           };
-          const openCard = (id, anchor, preset = null) => {
+          const openCard = (id, anchor, preset = null, repair = null) => {
             if (!canLeave()) return;
-            const card = CARDS.find(c => c.id === id);
+            const card = navigationEntry(id);
             if (!card) return;
+            setRepairContext(repair);
             formDirty.current = false;
-            setDetailPreset(preset ? { card: id, binding: state.workspaceBinding, value: preset } : null);
-            setTab(card.cat); setDetail(id); main.current?.scrollTo({ top: 0 });
+            if (tab === 'home' && !detail && ['applications', 'scenarios'].includes(id)) {
+              settingOrigin.current = { id: id === 'applications' ? 'apps' : 'scenarios', binding: state.workspaceBinding, home: true };
+            }
+            const fromHub = detailPreset?.binding === state.workspaceBinding && ['applications', 'scenarios'].includes(detail);
+            const previous = fromHub ? { ...detailPreset, value: hubSelection.current || detailPreset.value } : detailPreset?.binding === state.workspaceBinding ? detailPreset?.previous : null;
+            hubSelection.current = null;
+            setDetailPreset(preset || previous ? { card: id, binding: state.workspaceBinding, value: preset || {}, previous } : null);
+            setGuide(null); setTab(card.cat); setDetail(id); main.current?.scrollTo({ top: 0 });
             if (anchor) setTimeout(() => document.getElementById(anchor)?.scrollIntoView({ block: 'start' }), 0);
           };
           const openRepair = row => {
             const fields = { 'feishu.application': 'feishuAppId', 'feishu.resource:folder': 'folderToken', 'feishu.resource:wiki': 'wikiNodeToken', 'feishu.resource:tasklist': 'tasklistId', 'feishu.resource:calendar': 'calendarId', 'wecom.push': 'notifyChannel', 'wecom.push-authorization': 'notifyChannel', voice: 'tts.engine', models: 'workerModels', materials: 'extraLocalTools' };
             const field = row.scope.startsWith('source:') || row.scope === 'sources' || row.scope.startsWith('wecom.') && !row.scope.startsWith('wecom.push') ? 'sources' : fields[row.scope] || (row.scope.startsWith('feishu') ? 'larkProfile' : 'mode');
-            setRepairContext({ ...row, field, binding: state.workspaceBinding }); openCard('config');
+            openCard('config', null, null, { ...row, field, binding: state.workspaceBinding });
           };
           const toggleManage = () => {
             if (!canLeave()) return;
@@ -4077,8 +5019,7 @@ window.__ModuleLoader__.load({
           };
           const chatWithRobot = () => {
             if (!canLeave()) return;
-            formDirty.current = false;
-            void run(openRobot);
+            void run(() => openRobot(state.workspaceBinding));
           };
           const toggleHidden = (cat, id) => {
             const list = hidden[cat] || [];
@@ -4092,8 +5033,46 @@ window.__ModuleLoader__.load({
               hideNoteTimer.current = setTimeout(() => setHideNote(''), 5000);
             }
           };
-          if (!state) return h('main', { className: 'pa24' }, h('style', null, style), h('div', { className: 'pa24-wrap' }, empty(connError ? 'alert' : 'bot', connError ? 'danger' : 'blue', connError ? L('暂时无法连接工作区', 'Cannot reach the workspace right now') : L('正在连接你的工作区', 'Connecting to your workspace'), connError || L('正在读取配置与当前事项…', 'Reading configuration and current items…'))));
+          if (!state) return h('main', { className: 'pa24' }, h('style', null, style),
+            h('div', { className: 'pa24-wrap', role: connError ? 'alert' : 'status' },
+              empty(connError ? 'alert' : 'bot', connError ? 'danger' : 'blue',
+                connError ? L('暂时无法连接工作区', 'Cannot reach the workspace right now') : L('正在连接你的工作区', 'Connecting to your workspace'),
+                connError ? L('正在自动重连，也可以点下方按钮重试。', 'Reconnecting automatically. You can also retry now.') : L('正在读取配置与当前事项…', 'Reading configuration and current items…'),
+                connError && h('div', null,
+                  h('button', { type: 'button', disabled: refreshing, onClick: () => void refresh().catch(() => {}) }, icon('refresh'), L('重试', 'Retry')),
+                  h('details', null, h('summary', null, L('查看详情', 'Details')), technicalText(connError))))));
           const workspace = state.workspace, config = workspace?.config, tz = config?.timeZone;
+          const fresh = !workspace && state.setupState === 'new' && !!state.setupToken && !!state.setupDirectory;
+          const guideKey = fresh ? state.setupToken : state.workspaceBinding;
+          const currentGuide = guide && guide.key === guideKey ? guide : null;
+          const guiding = tab === 'home' && !detail && (fresh || (workspace && state.setupState === 'ready' && !!currentGuide));
+          const choose = goal => setGuide({ key: guideKey, goal });
+          const hasBoundWorkspace = value => value?.setupState === 'ready' && value.workspace && value.workspaceBinding;
+          const createSpace = () => {
+            if (starting.current || busy || connError || !fresh) return;
+            starting.current = true;
+            ++snapshotSequence.current;
+            void run(async () => {
+              try {
+                const result = await rpc('action', { type: 'workspace.start', setupToken: state.setupToken });
+                if (!hasBoundWorkspace(result)) {
+                  throw new Error(L('还未确认创建结果，请刷新后查看。', 'Creation is unconfirmed. Refresh to check the result.'));
+                }
+                setState(result);
+                setGuide({ key: result.workspaceBinding, goal: currentGuide.goal });
+              } catch (failure) {
+                // A lost response can still mean the space exists. Read, never replay.
+                const current = await refresh().catch(() => null);
+                if (hasBoundWorkspace(current)) {
+                  // A different tab might have bound a space. Show its home without
+                  // attributing this binding to our request or reusing the old goal.
+                  setGuide(null);
+                  return;
+                }
+                throw failure;
+              } finally { starting.current = false; }
+            });
+          };
           // 一键全量检查（用户裁决：含主动平台探测）：飞书 → 启用中的企微 →
           // 刷新快照与补充数据；单步失败不中断（健康报告会呈现失败项）。
           const runFullCheck = async () => {
@@ -4106,7 +5085,19 @@ window.__ModuleLoader__.load({
           const openPlan = id => { planRowState(planStates.current, 'task-manager:' + state.workspaceBinding, {}).update({ selected: id, form: null, preview: null }); openCard('digest'); };
           const openTodos = filters => openCard('work', null, { source: '', role: '', status: 'open', deadline: 'all', query: '', offset: 0, ...filters });
           const openCalendar = filters => openCard('reminders', null, { date: calendarDay(new Date(), tz || 'Asia/Shanghai'), period: 'day', source: '', role: '', query: '', offset: 0, ...filters });
-          const helpers = { state, extra, workspace, config, tz, planStates: planStates.current, busy, button, run, runFullCheck, refresh, refreshing, openCard, openRuns, openPlan, openTodos, openCalendar, openRepair, detailPreset: detailPreset?.binding === state.workspaceBinding ? detailPreset : null, repairContext: repairContext?.binding === state.workspaceBinding ? repairContext : null, setFormDirty: value => { formDirty.current = value; }, openRobot: chatWithRobot };
+          const helpers = { state, extra, workspace, config, tz, offline: !!connError,
+            rememberSelection: value => { hubSelection.current = value; },
+            openScenarios: goal => openCard('scenarios', null, { goal: typeof goal === 'string' ? goal : undefined }),
+            openApps: app => openCard('applications', null, { app: typeof app === 'string' ? app : 'feishu' }),
+            openFeishuPlugin: pluginNavigation()?.openBundle ? () => pluginNavigation().openBundle('@deepseek-ai/dsh-feishu') : undefined,
+            planStates: planStates.current, busy, button, run, runFullCheck, refresh, refreshing, openCard, openRuns, openPlan, openTodos, openCalendar, openRepair, detailPreset: detailPreset?.binding === state.workspaceBinding ? detailPreset : null, repairContext: repairContext?.binding === state.workspaceBinding ? repairContext : null, setFormDirty: value => { formDirty.current = value; }, openRobot: chatWithRobot };
+          const openSetting = id => {
+            settingOrigin.current = { id, binding: state.workspaceBinding };
+            if (id === 'apps') return helpers.openApps();
+            if (id === 'scenarios') return helpers.openScenarios();
+            if (dailySettings[id] || ['models', 'tools', 'sources'].includes(id)) openCard('config', null, { section: id });
+            else openCard(id);
+          };
           // F26: tab 角标＝分类内「需注意/需处理」卡片数；出现 error 时角标转红，
           // 仅 warn 时保持琥珀（口径为实施默认，后续可裁决调整）。
           const chipOf = cat => {
@@ -4116,27 +5107,30 @@ window.__ModuleLoader__.load({
             const warns = tiers.filter(x => x === 'warn').length;
             return errors + warns > 0 ? { n: errors + warns, tone: errors > 0 ? 'error' : 'warn' } : null;
           };
-          const entry = detail ? CARDS.find(c => c.id === detail) : null;
+          const entry = detail ? navigationEntry(detail) : null;
           let content;
           if (entry) {
             content = h('div', null,
               h('div', { className: 'pa24-detail-bar' },
-                button('chevron', L('返回卡片', 'Back to cards'), closeDetail, { className: 'pa24-quiet' }),
+                button('chevron', helpers.detailPreset?.previous ? L('返回上一步', 'Back one step') : settingOrigin.current?.home ? L('返回首页', 'Back home') : settingOrigin.current ? L('返回设置', 'Back to settings') : L('返回卡片', 'Back to cards'), closeDetail, { className: 'pa24-quiet' }),
                 h('h2', { style: { margin: 0 } }, L(...entry.title), h('span', { className: 'pa24-muted', style: { fontSize: 12, fontWeight: 400, marginLeft: 8 } }, L(...entry.sub)))),
               entry.detail(helpers));
           } else {
-            content = tab === 'home' ? h(HomeOverview, helpers) : h(CardGrid, { cat: tab, helpers, manage, hidden, toggleHidden, openDetail });
+            content = guiding ? h(QuickStart, { helpers, state, goal: currentGuide?.goal, choose, close: () => setGuide(null),
+              create: createSpace, pending: starting.current, offline: !!connError })
+              : tab === 'home' ? h(HomeOverview, { ...helpers, beginGuide: () => choose(null) })
+                : h(CardGrid, { cat: tab, helpers, manage, hidden, toggleHidden, openDetail, openSetting });
           }
-          return h('main', { className: 'pa24' + (manage ? ' pa24-manage' : ''), ref: main }, h('style', null, style), h('div', { className: 'pa24-wrap' },
+          return h('main', { className: 'pa24' + (manage ? ' pa24-manage' : '') + (guiding ? ' pa24-starting' : ''), ref: main }, h('style', null, style), h('div', { className: 'pa24-wrap' },
             h('header', { className: 'pa24-header' },
               h('div', { className: 'pa24-identity' }, h('span', { className: 'pa24-brand' }, icon('bot')), h('div', null, h('div', { className: 'pa24-title-row' }, h('h1', null, t('title')), h('p', { className: 'pa24-tagline' }, L('日常交给我，重要的事由你决定。', 'Leave the routine to me; the important calls stay yours.'))))),
               h('div', { className: 'pa24-row' },
-                button('chat', L('与24私助对话', 'Chat with 24PA'), chatWithRobot, { className: 'pa24-primary', disabled: busy || !workspace }),
-                button('refresh', refreshing ? L('刷新中…', 'Refreshing…') : L('刷新', 'Refresh'), () => refresh(), { className: 'pa24-quiet', disabled: refreshing }),
+                !guiding && button('chat', L('与24私助对话', 'Chat with 24PA'), chatWithRobot, { className: 'pa24-primary', disabled: busy || !workspace }),
+                button('refresh', refreshing ? L('刷新中…', 'Refreshing…') : L('刷新', 'Refresh'), () => refresh(), { className: 'pa24-quiet', disabled: refreshing || starting.current }),
                 tab !== 'home' && button('grid', manage ? L('完成（Esc）', 'Done (Esc)') : L('管理卡片', 'Manage cards'), toggleManage, { className: manage ? 'pa24-manage-done' : 'pa24-quiet', 'aria-pressed': manage ? 'true' : 'false' }),
                 lastRefreshAt && h('span', { className: 'pa24-meta', role: 'status' }, L('已更新 ', 'Updated ') + date(lastRefreshAt, tz)))),
             manage && h('div', { className: 'pa24-notice pa24-tone-blue' }, icon('info', { width: 18, height: 18 }), h('div', null, h('strong', null, L('管理态', 'Manage')), L(' · 点卡片顶部「隐藏」收起（再点「显示」恢复）；偏好保存在本浏览器，按分类分别记忆；Esc 退出。', ' · Use Hide at the top of a card to tuck it away (Show brings it back); preferences persist in this browser, remembered per category; Esc exits.'), hideNote && h('p', { className: 'pa24-meta', style: { marginTop: 4 } }, hideNote))),
-            config?.mode === 'demo' && !noticeClosed && h('div', { className: 'pa24-notice pa24-tone-amber' }, icon('info', { width: 18, height: 18 }), h('div', null, h('strong', null, L('体验模式', 'Demo mode')), L(' · 未连接飞书；数据保存在本机数据库，不会发到飞书。', ' · Not connected to Feishu; data stays in the local database and never reaches Feishu.')), h('button', { type: 'button', className: 'pa24-quiet', 'aria-label': L('关闭体验模式提示', 'Dismiss demo-mode notice'), onClick: () => setNoticeClosed(true) }, icon('close', { width: 15, height: 15 }))),
+            !guiding && config?.mode === 'demo' && !noticeClosed && h('div', { className: 'pa24-notice pa24-tone-amber' }, icon('info', { width: 18, height: 18 }), h('div', null, h('strong', null, L('体验模式', 'Demo mode')), L(' · 日常记录保存在本机。接入应用时可按提示核验，创建资源前会单独确认。', ' · Daily records stay local. Connecting an app can check access. Creating resources requires your confirmation.')), h('button', { type: 'button', className: 'pa24-quiet', 'aria-label': L('关闭体验模式提示', 'Dismiss demo-mode notice'), onClick: () => setNoticeClosed(true) }, icon('close', { width: 15, height: 15 }))),
             (error || connError) && h('div', { role: 'alert', className: 'pa24-error' }, h('strong', null, connError ? L('连接暂时中断，以下为上次读取的状态', 'Connection lost — showing the last read state') : L('操作未完成', 'Action did not complete')), h('p', null, error || connError)),
             h('nav', { className: 'pa24-tabs', role: 'tablist', 'aria-label': L('24私助工作区导航', '24PA workspace navigation') }, CATEGORY_TABS.map(([id, name, tone], index) => {
               const chip = chipOf(id);
@@ -4145,12 +5139,14 @@ window.__ModuleLoader__.load({
                 if (next === null) return; e.preventDefault(); if (selectTab(CATEGORY_TABS[next][0])) e.currentTarget.parentElement.querySelectorAll('[role=tab]')[next].focus();
               } }, icon(name, { width: 17, height: 17 }), t(id), chip && h('span', { className: 'pa24-chip show' + (chip.tone === 'error' ? ' error' : ''), 'aria-label': L('该分类有 ' + chip.n + ' 张卡片需要关注（角标按卡片计，健康卡内的数字按检查项计）', chip.n + ' card(s) in this category need attention (the chip counts cards; health-card numbers count checks)') }, String(chip.n)));
             })),
-            h('div', { id: 'pa24-content', role: 'tabpanel', 'aria-labelledby': 'pa24-tab-' + tab, tabIndex: 0 }, content),
-            h('footer', { className: 'pa24-footer' }, icon('shield', { width: 13, height: 13 }), L('数据保存在本机（业务账本随工作区配置，默认 SQLite、可选 PostgreSQL）；参数可经表单或对话维护，界面只显示真实结果。', 'Data stays on this machine (ledger per workspace config — SQLite by default, PostgreSQL optional); parameters are maintained via the form or chat, and the UI only shows real results.'))));
+            h('div', { id: 'pa24-content', role: guiding ? 'region' : 'tabpanel', 'aria-labelledby': guiding ? 'quick-title' : 'pa24-tab-' + tab, tabIndex: 0 }, content),
+            h('footer', { className: 'pa24-footer' }, icon('shield', { width: 13, height: 13 }),
+              tab === 'home' && extra.homeObservedAt ? L('首页读取于 ', 'Home read at ') + date(extra.homeObservedAt, tz) + L(' · 请在日程或待办中核验最新状态。', ' · Check for updates in Calendar or Todos.')
+                : L('可在工作区与配置中查看保存位置和生效状态。', 'View storage location and active settings in Workspace & config.'))));
         }
 
         // F20: 企微接入面板模块——对标飞书接入：渠道配置、CLI 与身份、
-        // 服务级授权（含平台 helpMessage 原文）与 nextSteps 导航。
+        // 服务级授权、已核验的续期指引与 nextSteps 导航。
         function WecomView({ state, busy, button, openRobot, openRepair }) {
           const wecom = state.wecom;
           const workspace = state.workspace, config = workspace ? workspace.config : null, tz = tzOf(state);
@@ -4177,7 +5173,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'pa24-row pa24-between' }, h('h2', null, L('CLI 与身份', 'CLI & identity')), statusBadge(wecom.cli.state !== 'ok' || wecom.identity.state === 'error' ? 'error' : wecom.identity.state === 'ok' ? 'ok' : 'warn', wecom.cli.state !== 'ok' ? L('CLI 不可用', 'CLI unavailable') : wecom.identity.state === 'ok' ? undefined : L('身份待核验', 'Identity needs verification'))),
               fields([
                 [L('CLI 状态', 'CLI status'), technicalText(cliSourceText(wecom.cli))],
-                [L('机器人绑定与授权真人', 'Bot binding & authorized user'), technicalText(wecom.identity.message)],
+                [L('机器人绑定与授权真人', 'Bot binding & authorized user'), wecom.identity.reason ? wecomRecovery({ state: wecom.identity.reason }).message : technicalText(wecom.identity.message)],
                 [L('推送目标', 'Push target'), wecom.identity.userid ? h('span', { className: 'pa24-ellip', title: wecom.identity.userid }, wecom.identity.userid) : L('未解析', 'Unresolved')],
               ]),
               // Connecting WeCom is the official WeCom plugin's operation, done by the owner on the host's Plugins page.
@@ -4192,10 +5188,12 @@ window.__ModuleLoader__.load({
                   : L('CLI 不可用，未探测服务级授权。', 'The CLI is unavailable; service-level authorization was not probed.'))
                 : (wecom.services ?? []).map(s => h('div', { key: s.id, className: 'pa24-resource' },
                     h('div', { className: 'pa24-row' },
-                      h('div', { style: { flex: 1, minWidth: 0 } }, h('h3', null, serviceMeta[s.id] || s.id), h('p', null, technicalText(s.message))),
+                      h('div', { style: { flex: 1, minWidth: 0 } }, h('h3', null, serviceMeta[s.id] || s.id),
+                        h('p', null, s.reason ? wecomRecovery({ state: s.reason }).message : wecomPermission(s) ? wecomPermissionMessage(s)
+                          : s.state === 'unavailable' ? wecomUnavailable() : technicalText(s.message))),
                       serviceBadge(s)),
-                    s.helpMessage && h('p', { className: 'pa24-note pa24-meta' }, technicalText(s.helpMessage)))),
-              h('details', null, h('summary', null, L('下一步（nextSteps）', 'Next steps')), (wecom.nextSteps ?? []).map((n, i) => h('p', { key: i, className: 'pa24-note' }, technicalText(n))))),
+                    wecomPermission(s) && wecomRenewalNote(s))),
+              h('details', null, h('summary', null, L('下一步（nextSteps）', 'Next steps')), wecomNextSteps(wecom).map((n, i) => h('div', { key: i, className: 'pa24-note' }, n)))),
             !wecom && h('section', { className: 'pa24-card' }, empty('bot', 'blue', L('尚未检查企微接入', 'WeCom access not checked yet'), L('点击右上方「检查企微接入」发起一次只读检查：CLI 可执行、机器人绑定与授权真人、按启用域的服务级授权探测。', 'Click “Check WeCom access” above for a read-only pass: CLI binary, bot binding and authorized user, and service-level probes per enabled domain.'), button('chat', L('让24私助带我做接入', 'Walk me through it'), openRobot, { className: 'pa24-primary' }))));
         }
 

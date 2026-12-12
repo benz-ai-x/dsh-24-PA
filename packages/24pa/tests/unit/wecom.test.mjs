@@ -134,3 +134,9 @@ describe('F23：企微服务授权到期告警判定（wecomAuthAlertPlan）', (
     ], '2026-10-08')).toBeNull();
   });
 });
+
+it('没有已核验的续期地址时，授权提醒只给出手动路径', () => {
+  const plan = wecomAuthAlertPlan([{ id: 'todo', state: 'expired' }], '2026-12-12');
+  expect(plan.text).toContain('授权管理');
+  expect(plan.text).not.toContain('打开链接');
+});

@@ -23,7 +23,7 @@ const runSync = (bin, args, env, label) => {
   return result;
 };
 
-export async function bootHost({ env: extraEnv = {}, root: reuseRoot, bin: requestedBin, packageSpec: requestedPackage, extraPlugins, vendorClis = {}, beforeBoot } = {}) {
+export async function bootHost({ env: extraEnv = {}, root: reuseRoot, bin: requestedBin, packageSpec: requestedPackage, extraPlugins, vendorClis = {}, beforeBoot, port = 0, reuseInstalled = false } = {}) {
   const root = reuseRoot ?? (await mkdtemp(join(tmpdir(), 'pa24-host-')));
   // F25 backend matrix: PA24_E2E_STORAGE=sqlite flips the workspace AGENTS.md
   // to the SQLite ledger before the host boots, so the same suite runs
@@ -59,14 +59,15 @@ export async function bootHost({ env: extraEnv = {}, root: reuseRoot, bin: reque
   const registry = process.env.PA24_E2E_REGISTRY ? [`--registry=${process.env.PA24_E2E_REGISTRY}`] : [];
   const storeArgs = ['--store-dir', process.env.PA24_E2E_STORE_DIR ?? join(root, 'store')];
   if (!profileInitialized) {
+    if (reuseInstalled) throw new Error('重启需要已安装的测试 Profile。');
     runSync(bin, ['--profile', 'pa24-test', '--from-default-profile', 'web', '--dump-config'], env, 'profile init');
   }
-  runSync(bin, ['plugin', '--profile', 'pa24-test', 'add', packageSpec, '--ignore-scripts', ...storeArgs, ...registry], env, 'plugin add');
+  if (!reuseInstalled) runSync(bin, ['plugin', '--profile', 'pa24-test', 'add', packageSpec, '--ignore-scripts', ...storeArgs, ...registry], env, 'plugin add');
   // Optional companion plugins for runtime-variant runs: on dsh 0.2.0-rc.2 the
   // web host ships no schedule service, so digest e2e needs the experimental
   // schedule bundle (0.2.1-alpha.1 carries the service in the web patch). An
   // entry may carry its own pnpm flags after the package spec.
-  for (const extra of extraPlugins ?? (process.env.PA24_E2E_EXTRA_PLUGINS ?? '').split(',').filter(Boolean)) {
+  for (const extra of reuseInstalled ? [] : extraPlugins ?? (process.env.PA24_E2E_EXTRA_PLUGINS ?? '').split(',').filter(Boolean)) {
     runSync(bin, ['plugin', '--profile', 'pa24-test', 'add', ...extra.split(' ').filter(Boolean), '--ignore-scripts', ...storeArgs, ...registry], env, `extra plugin add (${extra})`);
   }
   // Entries of the profile's own patch layer, written once below so that no
@@ -125,7 +126,8 @@ export async function bootHost({ env: extraEnv = {}, root: reuseRoot, bin: reque
   if (beforeBoot) await beforeBoot({ root, profile, addPatch: entry => layers.push(`${entry.trimEnd()}\n`) });
   if (layers.length) await writeFile(join(profile, 'cordis.patch.yml'), layers.join(''));
 
-  const child = spawn(process.execPath, [bin, '--profile', 'pa24-test', '--host', '127.0.0.1', '--port', '0', '--no-open'], {
+  // An upgrade walk reuses the previous loopback origin for browser-local preferences.
+  const child = spawn(process.execPath, [bin, '--profile', 'pa24-test', '--host', '127.0.0.1', '--port', String(port), '--no-open'], {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });

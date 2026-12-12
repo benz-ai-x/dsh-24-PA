@@ -84,7 +84,10 @@ export function routingBoot(cleanup) {
     // A second connection reads the workspace's ledger, as the acceptance counts are ledger facts. It stays
     // open across restarts of the host: what each start committed is there to be read.
     const file = join(workspace, 'data', 'pa24.db');
-    let sqlite = new DatabaseSync(file); cleanup.push(() => { if (sqlite.isOpen) sqlite.close(); });
+    // Fault injection can write while the independent Host holds the ledger.
+    // Use the same bounded lock wait as SqliteDb, including after legacy restore.
+    const openLedger = () => new DatabaseSync(file, { timeout: 5000 });
+    let sqlite = openLedger(); cleanup.push(() => { if (sqlite.isOpen) sqlite.close(); });
     // Build a previous-schema fixture only on a stopped, isolated Host. Its own SQLite snapshot goes to
     // the next Loader boot. Keep the original under a different name so it cannot be upgraded by accident.
     const legacyCopy = async version => {
@@ -98,7 +101,7 @@ export function routingBoot(cleanup) {
       } finally { await original.close(); }
       await rename(file, file + '.legacy');
       await writeFile(file, backup.bytes);
-      sqlite = new DatabaseSync(file);
+      sqlite = openLedger();
       if (sqlite.prepare('select max(version) as version from pa24_schema_migrations').get().version !== version) throw new Error('旧库版次不符。');
     };
     const rows = (sql, ...values) => sqlite.prepare(sql).all(...values);
