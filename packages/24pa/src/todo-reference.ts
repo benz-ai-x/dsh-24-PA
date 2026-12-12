@@ -80,7 +80,8 @@ export function todoResult(item: WorkItemRow, evidence: { page: TodoPage } | { o
 }
 
 export function todoPending(op: ActionOperationRow) {
-  return `${todoHeading(op)}\n操作编号 ${op.id}\n待核对。请到原平台查看这次待办操作，暂时不要重复提交。`;
+  const ref = op.params.guid ? '\n' + todoLocator(op.params.guid, op.params.before?.locator?.url) : '';
+  return `${todoHeading(op)}${ref}\n操作编号 ${op.id}\n待核对。请到原平台查看这次待办操作，暂时不要重复提交。`;
 }
 
 const missingTurn = '\n执行回合未正常结束，以上为平台核验结果，请勿重复提交。';

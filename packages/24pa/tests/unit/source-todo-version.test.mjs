@@ -9,7 +9,7 @@ import { SourceRegistry, unknownCapabilities } from '../../lib/source-registry.j
 import { SourceTodoReader } from '../../lib/source-todo-reader.js';
 import { SourceTodo } from '../../lib/source-todo.js';
 import { SourceTodoWrites } from '../../lib/source-todo-writes.js';
-import { todoResult } from '../../lib/todo-reference.js';
+import { todoPending, todoResult } from '../../lib/todo-reference.js';
 import { todoObservation } from '../../lib/source-todo-version.js';
 import { ExternalOperations } from '../../lib/external-operations.js';
 import { todoProof } from '../../lib/source-write-proof.js';
@@ -188,6 +188,8 @@ it('已发送后断线重启只能核对原操作，不能换参数或重写', a
   await expect(change.run()).rejects.toThrow(/断线/);
   await restart();
   expect((await change.operation()).status).toBe('unknown');
+  const pending = todoPending(await change.operation());
+  for (const value of ['原件 same', '改期', '飞书', '同名', change.guard.operationId]) expect(pending).toContain(value);
   await expect(change.run()).rejects.toThrow(/未知/);
   change.args.due = '2027-01-02';
   await expect(change.run()).rejects.toThrow(/请求不符/);
