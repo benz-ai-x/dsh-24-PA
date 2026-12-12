@@ -1,0 +1,113 @@
+{
+  "commit": "9ece4634466a01df853be3fe42e7d89cdaf8addd",
+  "dsh": "0.3.0-rc.1",
+  "storage": "sqlite",
+  "fixture": "isolated, scripted model and platform",
+  "plan": {
+    "ref": {
+      "kind": "planItem",
+      "id": "day:Asia/Shanghai:2026-12-13",
+      "itemId": "risk",
+      "version": 2,
+      "workspaceId": "85b444f6-8933-4e1f-b3f1-4be9a8f1f0b1"
+    },
+    "operation": "source-calendar:create:pa24-work-calendar-675fd87f-3ad6-4402-9b4c-b4c6d299448a:9b2b92e75901257597a3c2e1468affd2a06515d2696f016d2cc03a46800ac3ea",
+    "event": "evtstub-1_0",
+    "todoId": "object:0a9a46fece60897c71a46db0c2bf2a9dcb313ea3f62de2509378c23f50ae6bef",
+    "first": {
+      "triggerId": "feishu:85b444f6-8933-4e1f-b3f1-4be9a8f1f0b1:cli_test_app:test-tenant:om_scheduled",
+      "itemId": "item-bf9501b0ff6fcf391586fbec",
+      "decisionId": "decision-295b8352ab46bd49259547da",
+      "mandateId": "mandate-1de162aafa4167313f440b81",
+      "workId": "pa24-work-calendar-808bb3e8-52e8-46ee-b3e8-008e8a33b84e"
+    },
+    "second": {
+      "triggerId": "feishu:85b444f6-8933-4e1f-b3f1-4be9a8f1f0b1:cli_test_app:test-tenant:om_outcome",
+      "itemId": "item-b27058b6b9053f48a97de907",
+      "decisionId": "decision-25d872a77493b4e6313d6fdb",
+      "mandateId": "mandate-dcc14e34d118ff21a2d2e23f",
+      "workId": "pa24-work-calendar-c9950213-8bf5-4d5d-a652-7c3758becada"
+    },
+    "continued": {
+      "runs": [
+        "worker-run-0e1052bb-0898-46c3-bda8-bf2a330c678c",
+        "worker-run-116702f2-0341-4296-b8c8-75447383c9cb"
+      ],
+      "inputs": [
+        {
+          "runId": "worker-run-0e1052bb-0898-46c3-bda8-bf2a330c678c",
+          "kind": "start",
+          "nativeMessageId": "5f825b8f-fe14-4323-bea2-b0073b2b2b44",
+          "status": "adopted"
+        },
+        {
+          "runId": "worker-run-116702f2-0341-4296-b8c8-75447383c9cb",
+          "kind": "followup",
+          "nativeMessageId": "372826af-0452-4178-a134-40c21018afc9",
+          "status": "adopted"
+        }
+      ],
+      "receipts": [
+        {
+          "outboxId": 5,
+          "status": "sent",
+          "messageId": "fake-24pa-96de26b97d319b1ff1a14b4384c518de083cc2e6"
+        },
+        {
+          "outboxId": 6,
+          "status": "sent",
+          "messageId": "fake-24pa-c3a674498843175189ad2de50ac72bd45a0b0844"
+        }
+      ]
+    },
+    "final": {
+      "runs": [
+        "worker-run-463aaf29-cec7-4c8c-b7e3-a7b17cbac00b",
+        "worker-run-fc6de3f1-1794-4ec0-be28-d418ebe89345"
+      ],
+      "inputs": [
+        {
+          "runId": "worker-run-463aaf29-cec7-4c8c-b7e3-a7b17cbac00b",
+          "kind": "start",
+          "nativeMessageId": "68ab2b99-3551-4dba-ad5b-73d3bc6be1c8",
+          "status": "adopted"
+        },
+        {
+          "runId": "worker-run-fc6de3f1-1794-4ec0-be28-d418ebe89345",
+          "kind": "followup",
+          "nativeMessageId": "c80d7e1e-5541-4470-b8dd-bfbb662e7d87",
+          "status": "adopted"
+        }
+      ],
+      "receipts": [
+        {
+          "outboxId": 9,
+          "status": "sent",
+          "messageId": "fake-24pa-982221f0850e013efe643fae7f2044a1109d058f"
+        },
+        {
+          "outboxId": 12,
+          "status": "sent",
+          "messageId": "fake-24pa-2757ccdfae0f83617a3970e250360cbaf952c8cc"
+        }
+      ]
+    }
+  },
+  "notes": {
+    "noteId": "N-1",
+    "versionId": "N-1:v1",
+    "decisionId": "rvw-890923b0-9525-41",
+    "candidateId": "a-71799d8f-5b32-4be7-b8cc-8edb85a3f364",
+    "deniedWrites": 0,
+    "success": {
+      "operationId": "note.action:N-1:v1:0",
+      "status": "succeeded",
+      "workId": "pa24-material-95a086feb2fcc510d01363ad41108eac3a9b4efef0290d39152b20f6128733b1",
+      "runId": "material-run-c4f68624-2e4f-4af4-a001-8641f3534fd6",
+      "reused": false
+    },
+    "afterReplay": 1,
+    "calendarWritesWithLostReceipt": 1,
+    "nextVersionId": "N-1:v2"
+  }
+}
