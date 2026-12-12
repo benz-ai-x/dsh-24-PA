@@ -142,9 +142,9 @@ describe('受管业务 Skill 的结果通知', () => {
     expect(decided.outcome, JSON.stringify(decided)).toBe('accepted');
     await until(() => f.launches() === 1, 'the Skill run to be started');
     const [{ id: runId }] = await f.rows('select id from pa24.skill_run');
-    for (const { tool = 'pa24_work', action, result, stage } of calls) {
+    for (const { tool = 'pa24_work', action, result, stage, args } of calls) {
       const id = randomUUID();
-      await f.rt.repos.skillRuns.beginCall(runId, id, tool, { action });
+      await f.rt.repos.skillRuns.beginCall(runId, id, tool, { action, ...args });
       await stage?.(f, decided.workId, runId);
       await f.rt.repos.skillRuns.finishCall(runId, id, result, result.isError ? 'failed' : 'returned');
     }
@@ -171,6 +171,14 @@ describe('受管业务 Skill 的结果通知', () => {
 
   it.each([
     ['仅有的查询失败', [failedQuery]],
+    ...['calendar_query', 'calendar_busy'].map(action => ['登记来源成功但 ' + action + ' 失败', [
+      { action: 'calendar_sources', result: { value: { entries: [{ id: 'cal-team' }] } } },
+      { action, result: { value: { sources: [{ state: 'failed', fresh: false }], complete: false, fresh: false, total: null, events: [] } } },
+    ]]),
+    ['另一来源的成功查询不能替代失败来源', [
+      { ...failedQuery, args: { sourceId: 'other' } },
+      { action: 'task_list', args: { sourceId: 'team' }, result: { value: { tasks: [], complete: true, fresh: true, total: 0 } } },
+    ]],
     ...['task_list', 'calendar_query', 'calendar_busy'].map(action => [action + ' 所有来源失败，工具正常返回', [
       { action, result: { value: { sources: [{ state: 'failed', fresh: false }], complete: false, fresh: false, total: null,
         ...(action === 'task_list' ? { tasks: [] } : { events: [], ...(action === 'calendar_busy' ? { busy: [] } : {}) }) } } },

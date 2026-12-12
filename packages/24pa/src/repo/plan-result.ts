@@ -69,16 +69,19 @@ const RECOVERED_SKILL_WRITE = `(c.status = 'failed' and exists (
       when 'task_complete' then a.action in ('task.complete', 'wecom_todo.finish')
       else false end))`;
 
-/** A completed turn may just explain a tool failure. A source query returns normally
- * even on total failure. Only a fresh, complete read proves success, including zero hits. */
-const SKILL_CALL_CONFIRMED = `(select count(*) = 0 or count(*) filter (where ${RECOVERED_SKILL_WRITE}
+/** A source query can return normally even on total failure. Check each request
+ * separately: listing sources or querying another target cannot stand in for it.
+ * A successful retry of the original arguments supersedes an earlier failure. */
+const SKILL_CALL_CONFIRMED = `not exists (
+  select 1 from pa24.skill_run_call c where c.run_id = r.id and c.tool = 'pa24_work'
+    and coalesce(c.arguments->>'action', '') not in ('skill_run', 'skill_resource', 'skill_wait')
+  group by c.arguments
+  having max(c.created_at) is distinct from max(c.created_at) filter (where ${RECOVERED_SKILL_WRITE}
     or (c.status = 'returned' and c.result is not null
       and coalesce(c.result->'value'->>'status', '') not in ('rejected', 'failed')
       and coalesce(c.result->'value'->'businessExecuted', 'true') <> 'false'
       and (c.arguments->>'action' not in ('task_list', 'calendar_query', 'calendar_busy')
-        or (c.result->'value'->'fresh' = 'true' and c.result->'value'->'complete' = 'true')))) > 0
-  from pa24.skill_run_call c where c.run_id = r.id and c.tool = 'pa24_work'
-    and coalesce(c.arguments->>'action', '') not in ('skill_run', 'skill_resource', 'skill_wait'))`;
+        or (c.result->'value'->'fresh' = 'true' and c.result->'value'->'complete' = 'true')))))`;
 
 /** The details and the retry transaction both require the original result and settled operations. */
 const SKILL_RESULT_CONFIRMED = `(r.status = 'completed' and trim(coalesce(r.result, '')) <> ''
