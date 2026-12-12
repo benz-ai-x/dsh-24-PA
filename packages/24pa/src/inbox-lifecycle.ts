@@ -127,13 +127,14 @@ export class InboxLifecycle {
     return this.finishing;
   }
 
-  /** What a start finds of the messages the Lead's session had taken when the process was lost, none of whose
-   *  turns finished answering (#346). `taken`: the turn had taken work from the message. That work is then the
-   *  start's own — gone on with where its session is, started again where it cannot be, and where neither is
-   *  possible left for the owner to check — and the message is not to be sent again: sent again, the same work
-   *  would be delegated twice. The start does not yet know which of the three it is when it speaks — the work is
-   *  gone on with after this — so the owner is told all three. Anything else the turn did not get to is still the
-   *  owner's to say again, and they are told so. */
+  /** What a start does with the messages the Lead's session had taken when the process was lost, none of whose
+   *  turns finished answering (#346) — WeChat's excepted, which are settled by the record of their own input
+   *  instead. Each is asked of `took` whether its turn had taken work from it, said of through `say`, and closed as
+   *  an input: no turn will answer it. Where work was taken the message is not to be sent again: sent again, the
+   *  same work would be delegated twice. What becomes of that work is then the start's own — gone on with where
+   *  its session is, started again where it cannot be, and where neither is possible left for the owner to check —
+   *  and the start does not yet know which when it speaks, the work being gone on with after. Anything else the
+   *  turn did not get to is still the owner's to say again. */
   static async recover(repo: InboxRepo, took: (row: InboxRow) => Promise<boolean>, say: (row: InboxRow, taken: boolean) => Promise<void>): Promise<void> {
     await repo.resetProcessing();
     for (const row of await repo.listAdmitted()) {

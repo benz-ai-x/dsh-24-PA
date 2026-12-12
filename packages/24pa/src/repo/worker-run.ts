@@ -133,8 +133,9 @@ export class WorkerRunRepo {
     return (await this.current(workItemId))?.stop_reason === 'timed_out';
   }
   /** What came of the runs an owner's one input went into — by that input's own id, or by an inbox event it took
-   *  along. A run given up before it began is not among them: the work was started again (#346), and it is the run
-   *  started again that says what came of the input. */
+   *  along. A run rejected before it began is not among them: one refused at its start, or given up because the
+   *  session of its start could not be gone on with and the work was started again (#346). It never comes to an
+   *  end, and it is the run started again that says what came of the input. */
   async ownerInputResults(sourceId: string): Promise<{ scope: WorkExecutionScope; adopted: string; status: string; outbox_key: string | null }[]> {
     return (await this.db.query<{ scope: WorkExecutionScope; adopted: string; status: string; outbox_key: string | null }>(`
       select i.scope, i.status as adopted, r.status, o.dedup_key as outbox_key
@@ -162,7 +163,8 @@ export class WorkerRunRepo {
   /** The run is given up before it began: the session of its start could not be gone on with, and the work was
    *  started again (#346). What the host took of it stays on record; its status says that it never ran, and its
    *  stop reason how it came to be rejected — the run history shows it as abandoned, not as refused. An input a
-   *  step had taken is not touched — a run with one is not given up. */
+   *  step had taken is not touched — a run with one is not given up. In the transaction it is given where it has
+   *  one, as the work's being started again is written with it. */
   async giveUp(runId: string, reason: string, tx?: PaQueryer): Promise<void> {
     const giveUp = async (q: PaQueryer) => {
       await q.query("update pa24.worker_run_input set status = 'rejected', reason = $2, updated_at = now() where run_id = $1 and status <> 'adopted'", [runId, reason]);

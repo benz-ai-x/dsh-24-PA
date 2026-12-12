@@ -13,9 +13,10 @@ export type WorkEnd = 'ended' | 'timed_out';
 export class WorkItemLifecycle {
   private serial: Promise<unknown> = Promise.resolve();
   private readonly pending = new Map<string, { failures: number; nextAt: number; recovering: boolean; revision: number; checkpoints: number }>();
-  /** Runs a restart asked the host to go on with in this process, each by the number of the turn a stop had left
-   *  aborted when that is what the restart found. They are waited for as a live turn is: what the host writes of
-   *  the turn that was cut short is not a result. */
+  /** The work a restart asked the host to go on with in this process, by its item's id — with the number of the
+   *  turn a stop had left aborted where that is what the restart found, and with nothing where it found no turn at
+   *  an end. It is waited for as a live turn is: what the host writes of the turn that was cut short is not a
+   *  result. */
   private readonly goneOn = new Map<string, number | null>();
   private settling: Promise<void> | null = null;
   constructor(private readonly deps: {
