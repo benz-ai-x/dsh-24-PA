@@ -27,8 +27,16 @@ function deadline(words: string, at: Date, zone: string) {
   return Temporal.PlainDateTime.from(day + 'T' + date[2]).toZonedDateTime(zone, { disambiguation: 'reject' }).toInstant().toString();
 }
 
-// Preserve word boundaries for assignment clauses. Removing whitespace first
-// would turn “线路 由李四处理” into a task about a router.
+// A marker inside a noun is content only when the surrounding phrase
+// supports that reading. In particular 线路+由 and 一事+由 introduce actors.
+function contentMarker(left: string, right: string) {
+  if (/(?:线路|道路|公路|铁路|电路|思路|一事|件事|此事)由$/u.test(left)) return false;
+  if (/(?:理由|事由|缘由|原由|自由)$/u.test(left)) return /^(?:表格?|明细|详情|清单|记录|材料|报告|证明|汇总|分析|书|栏|单|字段)?$/u.test(right);
+  if (/路由$/u.test(left)) return /^(?:器|表|配置|策略|规则|协议|故障|信息|设置|日志|问题|方案|地址|网络|参数|异常|的)*$/u.test(right);
+  if (/请$/u.test(left) && /^假/u.test(right)) return /^假(?:期间|单|条|申请|记录|流程|手续|原因|制度|时间|天数|证明|$)/u.test(right);
+  return /(?:转让|申请)$/u.test(left) || (/请$/u.test(left) && /^(?:款|求)/u.test(right));
+}
+
 function hasAssignment(title: string) {
   const compact = title.replace(/\s+/gu, '');
   if (/负责|分配|分派|指派|指定|经办|处理人|执行人|责任人|承担|转交|安排|委托|派给|交给/u.test(compact)
@@ -36,21 +44,21 @@ function hasAssignment(title: string) {
   for (const marker of title.matchAll(/[由让请]/gu)) {
     const left = title.slice(0, marker.index + 1);
     const right = title.slice(marker.index + 1);
-    if (!right && /(?:理由|事由|缘由|原由|自由)$/u.test(left)) continue;
-    if (/(?:路由|转让|申请)$/u.test(left)) continue;
-    if (marker[0] === '请' && /^(?:假(?!期)|款|求)/u.test(right)) continue;
-    return true;
+    if (!contentMarker(left, right)) return true;
   }
   return false;
 }
 
 function hasUnresolvedTime(text: string, hasDeadline: boolean) {
-  // A dated deliverable can have a holiday as its topic. Require both a
-  // supplied deadline and a concrete subject. “国庆当天” is still a time.
+  // A named holiday inside a dated deliverable describes its subject.
+  // An introductory date or an additional time clause still needs clarification.
   const occasion = /(?:元旦|春节|清明|劳动节|五一|端午|中秋|国庆|圣诞|除夕)节?/gu;
   for (const holiday of text.matchAll(occasion)) {
+    const prefix = text.slice(0, holiday.index);
     const subject = text.slice(holiday.index + holiday[0].length);
-    if (!hasDeadline || !/^(?:活动|预算|方案|海报|宣传|礼品|文案|物料|贺卡|策划|排班|值班表)/u.test(subject)) return true;
+    if (!hasDeadline || !prefix || !subject || /(?:于|在|到|等|赶|从|至|临近|之前|之后)$/u.test(prefix)
+      || /^(?:假期)?(?:前|后|期间|当|这天|那天|时|起|结束|内|过后|开始|提交|交付|完成|处理|去|再|发出|办理)/u.test(subject)
+      || !/(?:活动|预算|方案|海报|宣传|礼品|文案|物料|贺卡|策划|排班|表|计划|报告|材料|合同|总结|稿|文件|资料|订单)$/u.test(subject)) return true;
   }
   const relative = /(?:年|月|日|号|周|节|假|午|晚|开会|会议|上班|放假|开工|开学|出发|出差)(?:前|内|底|末)|每[天周月年]|周[一二三四五六日天末内1-7]|星期|礼拜|[今明昨][天日早晚晨]|后天|[上本这下]个?[周月季年]|[年月季][初中末底内]/u;
   const dateOrTime = /[明后]年|[上中下]午|凌晨|傍晚|晚上|下班|最迟|之前|以内|[0-9一二两三四五六七八九十半]个?(?:[年月周日天号点时分晚]|小时)|\d{1,4}[-.]\d{1,2}[-.]\d{1,2}/u;
