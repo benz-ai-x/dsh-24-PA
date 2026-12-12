@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fixture, join, readFile, writeFile } from '../helpers/runtime.mjs';
 import { confirmation, installSetupCli } from '../helpers/feishu-setup.mjs';
 import { resourcePatch } from '../../lib/feishu-resources.js';
+import { hash } from '../../lib/util.js';
 import { verifiedLarkUser } from '../../lib/lark.js';
 
 let f, cli, path, binding, runtime;
@@ -198,6 +199,58 @@ it('先确认的企业约束首条入站及后续来源核验，冲突或缺失�
   await runtime.handleInbound({ ...event, eventId: 'first-owner', tenantKey: cli.initial.tenantKey });
   expect(await runtime.repos.bindings.tenantsFor(event.appId, event.senderOpenId)).toEqual([cli.initial.tenantKey]);
   expect((await runtime.repos.inbox.get('first-owner')).status).not.toBe('rejected');
+});
+
+it.each(['预览后', '替换前'])('%s 配置冲突不占用首次绑定，补齐企业后可重新确认', async when => {
+  await cli.change({ tenantKey: '' });
+  const first = await api('check');
+  const file = join(path, 'AGENTS.md');
+  const external = '# 保留手写规则\n' + await readFile(file, 'utf8');
+  const reserve = vi.spyOn(runtime.repos.health, 'reserveMonitor');
+  if (when === '预览后') await writeFile(file, external);
+  else {
+    const original = f.ctx.fs.writeText.bind(f.ctx.fs);
+    vi.spyOn(f.ctx.fs, 'writeText').mockImplementationOnce(async (...args) => {
+      await writeFile(file, external);
+      return original(...args);
+    });
+  }
+  expect(await api('confirm', confirmation(first))).toMatchObject({ problem: 'changed' });
+  expect(reserve).toHaveBeenCalledTimes(when === '预览后' ? 0 : 1);
+  expect(await readFile(file, 'utf8')).toBe(external);
+  await restart();
+  await cli.change(cli.initial);
+  await bind();
+  await cli.change({ tenantKey: 'foreign' });
+  expect(await api('check')).toMatchObject({ problem: 'tenant' });
+});
+
+it('重试时写入失败不释放已有的主人约束', async () => {
+  const key = 'feishu-setup:owner:' + hash(cli.initial.user.openId);
+  const previous = { appId: cli.initial.appId, tenant: cli.initial.tenantKey };
+  await runtime.repos.health.saveMonitor(key, previous);
+  const first = await api('check');
+  vi.spyOn(f.ctx.fs, 'writeText').mockRejectedValueOnce(new Error('disk'));
+  expect((await api('confirm', confirmation(first))).problem).toBe('changed');
+  expect(await runtime.repos.health.monitor(key)).toEqual(previous);
+  await cli.change({ tenantKey: 'foreign' });
+  const retry = await api('check');
+  expect((await api('confirm', confirmation(retry))).problem).toBe('changed');
+  expect(runtime.config.ownerOpenId).toBe('');
+});
+
+it('写盘回执丢失保留身份约束，重启后不能换企业', async () => {
+  const first = await api('check');
+  const original = f.ctx.fs.writeText.bind(f.ctx.fs);
+  vi.spyOn(f.ctx.fs, 'writeText').mockImplementationOnce(async (...args) => {
+    await original(...args);
+    throw new Error('lost receipt');
+  });
+  expect((await api('confirm', confirmation(first))).problem).toBe('changed');
+  await restart();
+  expect(runtime.config.ownerOpenId).toBe(cli.initial.user.openId);
+  await cli.change({ tenantKey: 'foreign' });
+  expect(await api('check')).toMatchObject({ problem: 'tenant' });
 });
 
 it('绑定写盘后重载中断，重启保留确认的企业和应用，身份登记失败先阻断保存', async () => {

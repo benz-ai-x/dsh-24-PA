@@ -6,7 +6,7 @@ import { observeCalendar } from './calendar-observation.js';
 // runtime; wecom-cli is not idempotent so every write goes through staged
 // operations first (spec 1.6).
 
-import { wecomActor, runWecomCli, WecomCliError, WECOM_SERVICE_NAMES, wecomWallTime, wecomParseWallTime, wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
+import { wecomActor, runWecomCli, WecomCliError, wecomFailure, wecomRenewal, WECOM_SERVICE_NAMES, wecomWallTime, wecomParseWallTime, wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
 import { text, nowIso, isoDate, parseZonedRange, parseDue, eventFingerprint } from './util.js';
 import { taskPlanKey, saveTaskObservation } from './task-lifecycle.js';
 import { isCandidateOperation } from './external-operations.js';
@@ -33,8 +33,22 @@ export interface WecomServiceCheck {
   id: 'calendar' | 'todo' | 'push';
   state: 'ok' | 'unauthorized' | 'expired' | 'unavailable' | 'error' | 'skipped' | 'unverified';
   message: string;
-  /** Verbatim platform guidance (contains the in-app authorization link). */
+  /** Local guidance with a validated in-app authorization link. */
   helpMessage?: string;
+}
+
+function serviceFailure(id: WecomServiceCheck['id'], error: unknown): WecomServiceCheck {
+  const name = WECOM_SERVICE_NAMES[id]!.zh;
+  const failure = wecomFailure(error);
+  const state = failure === 'timeout' || failure === 'fault' ? 'error' : failure;
+  const code = error instanceof WecomCliError && Number.isSafeInteger(error.errcode) ? `（${error.errcode}）` : '';
+  const message = state === 'expired' ? `当前机器人「${name}」使用权限已过期${code}`
+    : state === 'unauthorized' ? `「${name}」尚未授权${code}`
+    : state === 'unavailable' ? `该企业未开放「${name}」机器人能力${code}，无法由助理侧修复。`
+    : error instanceof CliUnavailableError ? error.message
+    : `「${name}」检查${failure === 'timeout' ? '超时' : '未通过'}${code}，请核对连接和授权。`;
+  const link = wecomRenewal(error);
+  return { id, state, message, ...(link ? { helpMessage: `请在企业微信内[点击这里](${link})授权「${name}」。` } : {}) };
 }
 
 export interface WecomDiagnostics {
@@ -484,7 +498,7 @@ export class WecomChannels {
       return this.wecomDiagnostics;
     };
     let bin: string, source: CliSource, timeoutMs: number;
-    try { ({ bin, source, timeoutMs } = this.deps.cli()); } catch (error) { return failed(error instanceof CliUnavailableError ? error.message : `无法运行 wecom-cli：${(error as Error).message}`); }
+    try { ({ bin, source, timeoutMs } = this.deps.cli()); } catch (error) { return failed(error instanceof CliUnavailableError ? error.message : '无法运行 wecom-cli，请检查企业微信插件。'); }
     const probe = await cliVersion({ path: bin }, { timeoutMs: Math.min(timeoutMs, 10_000) });
     if (!probe.ok) return failed(probe.problem);
     cli = { state: 'ok', message: `wecom-cli ${probe.version || '已安装'}`, source };
@@ -496,7 +510,7 @@ export class WecomChannels {
       userid = owner.userid;
       identity = { state: 'ok', message: `机器人已绑定；授权真人 ${owner.name}（${owner.userid}）`, userid: owner.userid, userName: owner.name };
     } catch (error) {
-      identity = { state: 'error', message: (error as Error).message };
+      identity = { state: 'error', message: error instanceof CliUnavailableError ? error.message : '企微身份未核验，请核对当前授权真人和机器人绑定。' };
       nextSteps.push('请本人在宿主「插件」页打开「企业微信插件」，点「连接企业微信」并用企业微信 App 扫码（wecom-setup.md 块 A）。');
     }
     // 3. Per-service authorization probes (read-only) for enabled domains.
@@ -518,16 +532,30 @@ export class WecomChannels {
         continue;
       }
       if (!userid) { services.push({ id: probe.id, state: 'error', message: '当前真人与机器人未核验，未以新身份读取该服务。' }); continue; }
+      let raw: unknown;
       try {
-        await this.wecomRun(probe.args);
-        services.push({ id: probe.id, state: 'ok', message: '只读探测通过。' });
+        ({ raw } = await this.wecomRun(probe.args));
       } catch (error) {
-        const errcode = (error as WecomCliError)?.errcode;
-        const helpMessage = (error as WecomCliError)?.helpMessage;
-        const state: WecomServiceCheck['state'] = errcode === 850002 ? 'unauthorized' : errcode === 850003 ? 'expired' : errcode === 853006 ? 'unavailable' : 'error';
-        services.push({ id: probe.id, state, message: (error as Error).message, ...(helpMessage ? { helpMessage } : {}) });
-        if (helpMessage) nextSteps.push(helpMessage);
-        else if (state === 'unavailable') nextSteps.push(`该企业未开放「${WECOM_SERVICE_NAMES[probe.id]?.zh ?? probe.id}」机器人能力（853006），无法由助理侧修复。`);
+        const issue = serviceFailure(probe.id, error);
+        services.push(issue);
+        if (issue.helpMessage || issue.state === 'unavailable') nextSteps.push(issue.helpMessage || issue.message);
+        continue;
+      }
+      try {
+        await this.verifyServiceActor(raw);
+        services.push({ id: probe.id, state: 'ok', message: '只读探测通过。' });
+      } catch {
+        // Never keep a partial success, a cached recipient or a renewal
+        // prompt for the previous identity after a conflicting receipt.
+        userid = null;
+        this.wecomIdentityCache = null;
+        const message = '企微身份复核未通过，请核对授权真人和机器人，重新检查。';
+        identity = { state: 'error', message };
+        nextSteps.splice(0, nextSteps.length, message);
+        for (const [i, service] of services.entries()) {
+          if (service.state !== 'skipped') services[i] = { id: service.id, state: 'error', message };
+        }
+        services.push({ id: probe.id, state: 'error', message });
       }
     }
     if (nextSteps.length === 0) {

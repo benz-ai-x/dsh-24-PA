@@ -275,6 +275,19 @@ export class FeishuSetup {
     return { preview: await this.preview(ctx, session, 'save', resourcePatch(ctx.config, item), [item]) };
   }
 
+  // Called under the exclusive configuration transition, after the version
+  // and owner checks. The pin must survive a crash or a failed reload.
+  private async reserveOwner(binding: string, session: Session) {
+    const ctx = this.context(binding);
+    this.session(ctx, session.token);
+    const { appId, tenant, owner } = session.identity;
+    const key = pin(owner), record = { appId, tenant, attempt: randomUUID() };
+    const repo = ctx.repos.health;
+    if (await repo.reserveMonitor(key, record)) return () => repo.releaseMonitor(key, record);
+    const saved = await repo.monitor(key);
+    if (saved?.appId !== appId || saved.tenant !== tenant) throw new SetupError('changed');
+  }
+
   private async confirm(binding: string, input: Input): Promise<Input> {
     const { session, preview, baseline } = await this.deps.read(async () => {
       const ctx = this.context(binding), session = this.session(ctx, input.token);
@@ -294,17 +307,9 @@ export class FeishuSetup {
         if (preview.resources.length) await recheck(ctx, session, preview.resources);
         if (preview.action === 'enable' && ctx.config.wikiNodeToken) await asUser(ctx)(['wiki', '+node-get', '--node-token', ctx.config.wikiNodeToken]);
         this.session(ctx, session.token);
-        // The file can survive both a failed reload and a crash. Reserve the
-        // exact identity first, under the configuration transition, so neither
-        // a retry nor the first incoming event can substitute a different tenant.
-        if (preview.action === 'bind') {
-          const { appId, tenant, owner } = session.identity;
-          if (!await ctx.repos.health.reserveMonitor(pin(owner), { appId, tenant })) {
-            const saved = await ctx.repos.health.monitor(pin(owner));
-            if (saved?.appId !== appId || saved.tenant !== tenant) throw new SetupError('changed');
-          }
-        }
-    } });
+      },
+      reserveOwner: preview.action === 'bind' ? () => this.reserveOwner(binding, session) : undefined,
+    });
     this.sessions.delete(session.token);
     try {
       return await this.deps.read(async () => {

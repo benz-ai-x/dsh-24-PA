@@ -1,3 +1,4 @@
+import { WecomCliError } from '../../lib/wecom.js';
 import { afterEach, expect, it } from 'vitest';
 import { chmod } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -41,4 +42,36 @@ it('来源先核验即建立稳定身份；换机器人后旧缓存和新投递�
   expect((await f.rt.sourceRegistry.check(id)).state).toBe('failed');
   const rt = f.make(); await rt.bind(f.workspace);
   await expect(authorize(rt)).rejects.toThrow(/绑定已改变/);
+});
+
+it.each(['calendar', 'todo'])('全量检查中 %s 的回执换绑，撤回本轮通过结果并停止读取', async domain => {
+  const { rt } = await setup();
+  const calls = [], original = rt.wecomChannels.wecomRun.bind(rt.wecomChannels);
+  rt.wecomChannels.wecomRun = async args => {
+    calls.push(args[0]);
+    if (args[0] !== domain) return original(args);
+    return { raw: { extra_identity_context: '授权真人用户身份： 名字：本人 ID：wou_owner 机器人身份： 名字：新 ID：bot-other' } };
+  };
+  const result = await rt.wecomCheck();
+  expect(calls.at(-1)).toBe(domain);
+  expect(result.identity.state).toBe('error');
+  expect(result.services.every(service => service.state === 'error')).toBe(true);
+  expect((await rt.repos.health.identity('wecom')).changed).toBe(true);
+  const links = await rt.applicationLinks(rt.snapshot().workspaceBinding);
+  for (const scope of ['wecom.identity', 'wecom.calendar', 'wecom.todo']) expect(links.proofs[scope].state).toBe('fault');
+});
+
+it.each(['identity', 'calendar'])('全量检查 %s 的平台原文和 OAuth 回调不进诊断与健康记录', async domain => {
+  const { rt } = await setup();
+  const original = rt.wecomChannels.wecomRun.bind(rt.wecomChannels);
+  rt.wecomChannels.wecomRun = async args => {
+    if (args[0] !== domain) return original(args);
+    throw new WecomCliError('PRIVATE', 'failed', 850003, '使用链接 https://work.weixin.qq.com/auth?%2563ode=SECRET');
+  };
+  const result = await rt.wecomCheck();
+  if (domain === 'calendar') {
+    expect(result.services[0].state).toBe('expired');
+    expect(result.services[1].state).toBe('ok');
+  } else expect(result.identity.state).toBe('error');
+  expect(JSON.stringify([result, await rt.repos.health.latest()])).not.toMatch(/PRIVATE|SECRET|work\.weixin/);
 });

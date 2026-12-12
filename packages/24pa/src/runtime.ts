@@ -80,7 +80,7 @@ import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
 import { DEFAULT_LARK_PROFILE, runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
 import { writeSecretStore, secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
-import { readWorkspaceConfiguration, writeWorkspaceConfiguration, mergeWorkspaceConfiguration, type WorkspaceConfiguration } from './workspace-config.js';
+import { readWorkspaceConfiguration, writeWorkspaceConfiguration, mergeWorkspaceConfiguration, type ReserveOwner, type WorkspaceConfiguration } from './workspace-config.js';
 import { configurationImpactKinds } from './config-impact.js';
 import { SdkFeishuTransport, FakeFeishuTransport, inspectAccess, cliOptions, type FeishuTransport, type InboundEvent, type AccessDiagnostics } from './feishu.js';
 import { HandwritingPipeline } from './handwriting-pipeline.js';
@@ -111,7 +111,7 @@ import { SourceTodoWrites } from './source-todo-writes.js';
 import { SourceCalendar } from './source-calendar.js';
 import { SourceCalendarWrites } from './source-calendar-writes.js';
 import { OperationReceipts } from './operation-receipts.js';
-import { effectiveSources, sourceConfigurationFingerprint, sourceScopeFingerprint, SourcePreparationError, type SourcePlatform } from './source-config.js';
+import { effectiveSources, sourceConfigurationFingerprint, sourceScopeFingerprint, SourceError, SourcePreparationError, type SourcePlatform } from './source-config.js';
 import { legacyContinuationEvidence, type LegacyEvidence } from './legacy-work-evidence.js';
 import { skillContract, skillHash, readSkillFile } from './skill-package.js';
 import { skillRequirements } from './skill-requirements.js';
@@ -179,6 +179,7 @@ interface SetupWriteGuard {
   sourceHash: string;
   impactVersion: string;
   verifyTarget(): Promise<void>;
+  reserveOwner?: ReserveOwner;
 }
 
 export interface RuntimeOptions {
@@ -505,7 +506,7 @@ export class PaRuntime {
     this.wecomIdentity = row;
     if (row.changed) {
       this.forgetWecomAccess();
-      throw new Error('企微真人或机器人绑定已改变；旧身份成功证据失效。请在接入卡核对原交办、待发与新身份后确认，未自动接受新绑定。');
+      throw new SourceError('企微真人或机器人绑定已改变；旧身份成功证据失效。请在接入卡核对原交办、待发与新身份后确认，未自动接受新绑定。');
     }
   }
   private sourceConnectionHash(platform: 'feishu' | 'wecom'): string {
@@ -1906,13 +1907,15 @@ export class PaRuntime {
     if (!this.workspace) throw new Error('尚未绑定工作区。');
     // Existing parameter edits keep their public call signature. Both guided
     // paths require all three checks plus a fresh read under the transition.
-    const guard = typeof expected === 'object' && expected ? expected : { binding: expected, sourcesHash, sourceHash, impactVersion, verifyTarget: undefined };
+    const guard = typeof expected === 'object' && expected ? expected : { binding: expected, sourcesHash, sourceHash, impactVersion, verifyTarget: undefined, reserveOwner: undefined };
     const { sourcesHash: expectedSourcesHash, sourceHash: expectedConfigHash } = guard;
     return this.transition(async () => {
       this.assertWorkspaceBinding(guard.binding);
       await guard.verifyTarget?.();
       await this.assertConfigurationImpact(patch, [], guard.impactVersion);
-      await writeWorkspaceConfiguration(this.workspace!.statePath, patch, (config, secrets) => this.checkWorkspaceConfiguration(config, secrets), { fs: this.ctx.fs, expectedSourcesHash, expectedConfigHash });
+      await writeWorkspaceConfiguration(this.workspace!.statePath, patch, (config, secrets) => this.checkWorkspaceConfiguration(config, secrets), {
+        fs: this.ctx.fs, expectedSourcesHash, expectedConfigHash, reserveOwner: guard.reserveOwner,
+      });
       try {
         await this.loadWorkspaceConfig();
       } catch (error) {

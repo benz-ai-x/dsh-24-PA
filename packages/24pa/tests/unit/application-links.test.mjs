@@ -52,6 +52,14 @@ it.each([[850002, 'unauthorized'], [853006, 'unavailable'], [undefined, 'timeout
   }
 });
 
+it.each(['code=PRIVATE', 'redirect=https%3A%2F%2Fexample.org', '%2563ode=PRIVATE', 'type=1#PRIVATE', 'service=%2570%2577'])('过期续期页拒绝回调和嵌套跳转 %s', async query => {
+  const url = 'https://work.weixin.qq.com/ai/aiHelper/authorizationList?' + query;
+  run.mockResolvedValueOnce(await run.getMockImplementation()()).mockRejectedValueOnce(new WecomCliError('PRIVATE', 'failed', 850003, url));
+  const result = await request('wecom.todo');
+  expect(result.state).toBe('expired');
+  expect(result).not.toHaveProperty('renewal');
+});
+
 it('机器人更换立即停止，不调用业务接口，不改原身份', async () => {
   expect((await request('wecom.calendar')).state).toBe('verified');
   run.mockResolvedValueOnce({ raw: { extra_identity_context: '授权真人用户身份： 名字：本人 ID：current-user 机器人身份： 名字：新 ID：bot-b' } });

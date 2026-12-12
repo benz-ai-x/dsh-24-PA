@@ -34,6 +34,10 @@ export class HealthRepo {
     return (await this.db.query('insert into pa24.health_monitor (id,record) values ($1,$2) on conflict(id) do nothing returning id',
       [id, JSON.stringify(record)])).rows.length === 1;
   }
+  /** Release only the reservation created by this particular attempt. */
+  async releaseMonitor(id: string, record: Record<string, unknown>): Promise<void> {
+    await this.db.query('delete from pa24.health_monitor where id=$1 and record=$2', [id, JSON.stringify(record)]);
+  }
   async saveMonitor(id: string, record: Record<string, unknown>): Promise<void> {
     await this.db.query(`insert into pa24.health_monitor (id,record) values ($1,$2) on conflict(id) do update set record=excluded.record,updated_at=now()`, [id, JSON.stringify(record)]);
   }

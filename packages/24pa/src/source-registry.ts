@@ -1,4 +1,5 @@
-import { WecomCliError } from './wecom.js';
+import { CliUnavailableError } from './cli-source.js';
+import { WecomCliError, wecomFailure } from './wecom.js';
 import { LarkCliError } from './lark.js';
 import { createHash } from 'node:crypto';
 import { effectiveSources, selectSource, sourceScopeFingerprint, SourceError, type LegacySourceConfiguration, type SourceDomain, type SourcePlatform, type SourceRegistration, type SourceSelector } from './source-config.js';
@@ -8,11 +9,12 @@ import { recordBusinessSource } from './business-read-scope.js';
 // Persist only local diagnostics. Platform strings may contain OAuth URLs or
 // private command output and this evidence is also visible to the assistant.
 function probeFailure(error: unknown): string {
-  if (error instanceof SourceError) return error.message;
+  if (error instanceof SourceError || error instanceof CliUnavailableError) return error.message;
   if (error instanceof WecomCliError) {
-    if (error.errcode === 850003) return '权限已过期';
-    if (error.errcode === 850002) return '请在企微授权该服务后重新检查。';
-    if (error.errcode === 853006) return '企业未开放该服务，请联系企业管理员。';
+    const state = wecomFailure(error);
+    if (state === 'expired') return '权限已过期';
+    if (state === 'unauthorized') return '请在企微授权该服务后重新检查。';
+    if (state === 'unavailable') return '企业未开放该服务，请联系企业管理员。';
   }
   if ((error instanceof LarkCliError || error instanceof WecomCliError) && error.outcome === 'unknown') return '检查超时，请核实后重试。';
   if (error instanceof Error && /权限已过期|授权已过期/.test(error.message)) return '权限已过期';

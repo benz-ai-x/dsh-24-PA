@@ -1,6 +1,6 @@
 import type { HealthEvidence, HealthRepo } from './repo/health.js';
 import type { WecomChannels } from './wecom-channels.js';
-import { WecomCliError, wecomTodoListArgs } from './wecom.js';
+import { wecomFailure, wecomRenewal, wecomTodoListArgs } from './wecom.js';
 import type { SourceRegistry } from './source-registry.js';
 import type { ConnectionHealth } from './connection-health.js';
 import { mcpServerState } from './local-tool-access.js';
@@ -69,26 +69,6 @@ export function appTools(ctx: DshContext, config: PaConfig, active: string[] | u
 }
 
 type ServiceState = 'verified' | 'unauthorized' | 'expired' | 'unavailable' | 'timeout' | 'fault' | 'changed';
-function failure(error: unknown): ServiceState {
-  if (!(error instanceof WecomCliError)) return 'fault';
-  if (error.errcode === 850002) return 'unauthorized';
-  if (error.errcode === 850003) return 'expired';
-  if (error.errcode === 853006) return 'unavailable';
-  return error.outcome === 'unknown' ? 'timeout' : 'fault';
-}
-
-// Return only renewal links for the WeCom app, never callback codes, credentials or raw CLI output.
-function renewal(error: unknown): string | undefined {
-  if (!(error instanceof WecomCliError) || ![850002, 850003].includes(error.errcode ?? 0)) return;
-  const link = error.helpMessage?.match(/https:\/\/[^\s<>"'，。；）]+/i)?.[0];
-  if (!link) return;
-  try {
-    const url = new URL(link);
-    if (!/(^|\.)work\.weixin\.qq\.com$/i.test(url.hostname) || url.protocol !== 'https:' || url.username || url.password || url.port || url.hash) return;
-    if (/token|secret|callback|access_key|[?&]code=/i.test(decodeURIComponent(url.href))) return;
-    return url.href;
-  } catch { return; }
-}
 
 export async function checkWecomService(scope: string, channel: Pick<WecomChannels, 'wecomOwnerUserid' | 'wecomRun' | 'verifyServiceActor'>,
   repo: HealthRepo, configVersion: string) {
@@ -103,7 +83,7 @@ export async function checkWecomService(scope: string, channel: Pick<WecomChanne
   };
   let state: ServiceState = 'verified', link: string | undefined;
   try { await channel.wecomOwnerUserid(true); }
-  catch (error) { state = (await repo.identity('wecom'))?.changed ? 'changed' : failure(error); }
+  catch (error) { state = (await repo.identity('wecom'))?.changed ? 'changed' : wecomFailure(error); }
   let checkedAt = await save('wecom.identity', state);
   if (scope !== 'wecom.identity') {
     if (state === 'verified') {
@@ -111,9 +91,9 @@ export async function checkWecomService(scope: string, channel: Pick<WecomChanne
         const { raw } = await channel.wecomRun(scope === 'wecom.calendar' ? ['calendar', 'schedules', 'list'] : wecomTodoListArgs(1));
         await channel.verifyServiceActor(raw);
       } catch (error) {
-        state = (await repo.identity('wecom'))?.changed ? 'changed' : failure(error);
+        state = (await repo.identity('wecom'))?.changed ? 'changed' : wecomFailure(error);
         if (state === 'changed') await save('wecom.identity', state);
-        else link = renewal(error);
+        else link = wecomRenewal(error);
       }
     }
     checkedAt = await save(scope, state);

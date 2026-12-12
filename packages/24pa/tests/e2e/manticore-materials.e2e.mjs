@@ -8,6 +8,7 @@ import { bootHost } from '../helpers/host.mjs';
 import { startPgCluster } from '../helpers/pg.mjs';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 let root, host, hostRoot, cluster, workspace, env, binding, noteId, revision, versionId, candidateId, operationId, firstRunId, firstWorkId;
+const appId = 'test-app';
 const owner = 'ou_material_owner';
 const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=';
 const read = (kind, extra = {}) => host.api('materials', { workspaceBinding: binding, kind, noteId, ...extra });
@@ -16,23 +17,23 @@ const rows = async sql => JSON.parse(await cluster.query(`select coalesce(json_a
 const until = async (fn, label) => { for (let i=0; i<80; i++) { const result = await fn(); if (result) return result; await new Promise(resolve => setTimeout(resolve,250)); } throw Error('等待失败：'+label); };
 const approve = async () => {
   const [token] = await rows(`select token from pa24.review_token where version_id='${versionId}' and action='approve' order by expires_at desc`);
-  await host.api('action', { type: 'test.inject', event: { eventId: crypto.randomUUID(), appId: 'test-app', senderOpenId: owner, chatType: 'p2p', kind: 'card', cardAction: { value: { pa24: 'review', token: token.token } } } });
+  await host.api('action', { type: 'test.inject', event: { eventId: crypto.randomUUID(), appId, senderOpenId: owner, chatType: 'p2p', kind: 'card', cardAction: { value: { pa24: 'review', token: token.token } } } });
   await until(async () => (await read('detail')).selected.status === 'approved', '本人批准精确版本');
 };
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(),'pa24-manticore-materials-')); cluster = await startPgCluster();
   workspace = join(root,'workspace'); const bin = join(root,'bin'); await mkdir(workspace); await mkdir(bin);
   await writeFile(join(workspace,'AGENTS.md'), '# 24私助资料隔离验收\n\n```json\n'+JSON.stringify({ ...DEFAULT_CONFIG, storage: process.env.PA24_E2E_STORAGE === 'sqlite' ? 'sqlite' : 'postgres', mode:'feishu', ownerOpenId:owner, folderToken:'folder', tasklistId:'tasks', calendarId:'primary', pgDsnEnv:'PA24_TEST_DSN', appIdEnv:'PA24_TEST_APP', appSecretEnv:'PA24_TEST_SECRET' },null,2)+'\n```\n');
-  const state = join(root,'lark-state.json'); await writeFile(state,JSON.stringify({ ownerOpenId:owner }));
+  const state = join(root,'lark-state.json'); await writeFile(state,JSON.stringify({ appId, ownerOpenId: owner }));
   await writeFile(join(bin,'lark-cli'), `#!${process.execPath}\nawait import(${JSON.stringify(resolve('tests/helpers/stub-lark-cli.mjs'))});\n`); await chmod(join(bin,'lark-cli'),0o755);
-  env = { PA24_WORKSPACE:workspace, PA24_TRANSPORT:'fake', PA24_TEST_DSN:cluster.dsn, PA24_TEST_APP:'test-app', PA24_TEST_SECRET:'test-secret', PA24_LARK_STUB_STATE:state, PATH:bin+':'+process.env.PATH };
+  env = { PA24_WORKSPACE:workspace, PA24_TRANSPORT:'fake', PA24_TEST_DSN:cluster.dsn, PA24_TEST_APP: appId, PA24_TEST_SECRET:'test-secret', PA24_LARK_STUB_STATE:state, PATH:bin+':'+process.env.PATH };
   host = await bootHost({env}); hostRoot = host.root; const snapshot = await host.waitUntil(s => s.workspace && s.transport?.connected, {label:'资料工作区就绪'}); binding = snapshot.workspaceBinding;
 },600000);
 afterAll(async () => { await host?.stop(); await cluster?.stop(); if(root) await rm(root,{recursive:true,force:true}); });
 
 describe('M05 实际 Loader 的资料公开操作与持久恢复', () => {
   it('从真实原稿保存人工草稿，普通刷新不调模型/发文档，发布冻结版本且重复请求不复制', async () => {
-    await host.api('action',{type:'test.inject',event:{eventId:'m05-photo',messageId:'m05-photo',appId:'test-app',senderOpenId:owner,chatType:'p2p',messageType:'image',imageKey:'m05-image',imageData:image}});
+    await host.api('action',{type:'test.inject',event:{eventId:'m05-photo',messageId:'m05-photo',appId,senderOpenId:owner,chatType:'p2p',messageType:'image',imageKey:'m05-image',imageData:image}});
     const list = await until(async()=> { const view=await read('list');return view.items.some(item=>item.pages>0) ? view:null; },'保存原稿'); noteId=list.items[0].id;
     const original = await read('original',{pageNo:1}); expect(original.data).toContain(image);
     const initial = await read('detail'); expect(initial.material.revision).toBe(0);

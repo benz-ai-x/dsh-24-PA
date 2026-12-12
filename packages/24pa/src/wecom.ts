@@ -50,6 +50,33 @@ export class WecomCliError extends Error {
   }
 }
 
+export function wecomFailure(error: unknown) {
+  if (!(error instanceof WecomCliError)) return 'fault';
+  if (error.errcode === 850002) return 'unauthorized';
+  if (error.errcode === 850003) return 'expired';
+  if (error.errcode === 853006) return 'unavailable';
+  return error.outcome === 'unknown' ? 'timeout' : 'fault';
+}
+
+// Only forward a WeCom authorization page. Never copy the surrounding CLI
+// output, OAuth callbacks, nested redirects or arbitrary query fields.
+const renewalFields = new Set(['service', 'from', 'forceInnerBrowser', 'aibotid', 'str_aibotid', 'type',
+  'ww_vw', 'ww_vh', 'for_native', 'bar_style_type', 'pc_bar_bg', 'hide_more_btn']);
+export function wecomRenewal(error: unknown): string | undefined {
+  if (!(error instanceof WecomCliError) || !['unauthorized', 'expired'].includes(wecomFailure(error))) return;
+  const link = error.helpMessage?.match(/https:\/\/[^\s<>"'，。；（）()]+/i)?.[0];
+  if (!link) return;
+  try {
+    const url = new URL(link);
+    if (url.origin !== 'https://work.weixin.qq.com' || url.username || url.password || url.hash) return;
+    if (!['/ai/aiHelper/authorizationList', '/auth'].includes(decodeURIComponent(url.pathname))) return;
+    for (const [key, value] of url.searchParams) {
+      if (!renewalFields.has(key) || !/^[\w,.-]{1,128}$/.test(value)) return;
+    }
+    return url.href;
+  } catch { return; }
+}
+
 export interface WecomCliResult {
   /** Parsed stdout with the identity prefix fields stripped. */
   data: any;
@@ -132,7 +159,7 @@ export function runWecomCli(options: WecomCliOptions, args: readonly string[]): 
       throw new WecomCliError(
         `企微 CLI 失败（${parsed.error.code}）：${parsed.error.message ?? '无错误说明'}`,
         'failed',
-        undefined,
+        Number.isSafeInteger(parsed.error.code) ? parsed.error.code : undefined,
         undefined,
         parsed,
       );
@@ -205,7 +232,7 @@ function tzOffsetMillis(date: Date, timeZone: string): number {
 export interface WecomAuthAlertPlan {
   /** Day-scoped outbox dedup key: repeats within the same day collapse. */
   dedupKey: string;
-  /** Owner-facing notification text (renewal guidance verbatim). */
+  /** Owner-facing notification text (validated renewal guidance). */
   text: string;
 }
 
@@ -225,7 +252,7 @@ export function wecomAuthAlertPlan(
   const lines = renewals.map(s => {
     const label = WECOM_SERVICE_NAMES[s.id]?.zh ?? s.id;
     const stateLabel = s.state === 'expired' ? '已过期' : '未授权';
-    const guidance = s.helpMessage ? `；续期指引（原文）：${s.helpMessage}` : '';
+    const guidance = s.helpMessage ? `；续期指引：${s.helpMessage}` : '';
     return `- ${label}：${stateLabel}${guidance}`;
   });
   return {

@@ -16,10 +16,14 @@ export async function readWorkspaceConfiguration(path: string): Promise<Workspac
 
 const sourceConflict = () => new ConfigError('配置源文件已被修改，请重新读取并核对差异后保存；当前输入保留，未覆盖其他修改。');
 
+export type ReserveOwner = () => Promise<(() => Promise<void>) | undefined>;
+
 /** The caller owns the serial gate; validation and prose-preserving publication stay together. */
 export async function writeWorkspaceConfiguration(
   path: string, patch: Record<string, unknown>, check: (config: PaConfig, secrets: SecretStore) => Promise<void>,
-  { fs, expectedConfigHash, expectedSourcesHash }: { fs: DshContext['fs']; expectedSourcesHash?: string; expectedConfigHash?: string },
+  { fs, expectedConfigHash, expectedSourcesHash, reserveOwner }: {
+    fs: DshContext['fs']; expectedSourcesHash?: string; expectedConfigHash?: string; reserveOwner?: ReserveOwner;
+  },
 ): Promise<void> {
   const file = join(path, 'AGENTS.md');
   if (!(await lstat(file)).isFile()) throw new ConfigError('AGENTS.md 必须是工作区内的普通文件。');
@@ -36,10 +40,18 @@ export async function writeWorkspaceConfiguration(
   await check(validateConfig(merged), await readSecretStore(path));
   // DSH checks the version under its write lock and publishes a privately
   // staged replacement carrying the original mode, including read-only bits.
+  const replacement = replaceAgentsMdConfig(source, merged);
+  const release = await reserveOwner?.();
   try {
-    await fs.writeText(target, replaceAgentsMdConfig(source, merged), { kind: 'replaceIfVersion', version },
+    await fs.writeText(target, replacement, { kind: 'replaceIfVersion', version },
       undefined, { mode: 'workspace-write', workspaceRoot: path });
   } catch (error) {
+    // A rejected write may have published the file and lost its receipt.
+    // Release this attempt only if the disk still proves there is no owner.
+    if (release) {
+      const saved = await readWorkspaceConfiguration(path).catch(() => null);
+      if (saved && !saved.config.ownerOpenId) await release();
+    }
     if ((error as NodeJS.ErrnoException)?.code === 'FS_STALE_VERSION') throw sourceConflict();
     throw error;
   }

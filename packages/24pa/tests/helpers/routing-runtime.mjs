@@ -103,10 +103,11 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
     },
   };
   // Every periodic job stays idle unless a test asks for the dispatcher's poll, as tests/helpers/runtime.mjs has it.
+  const appId = 'app';
   let lark = null;
   if (stubLark) {
     const state = join(root, 'lark-stub.json'), bin = join(root, 'lark-cli');
-    await writeFile(state, JSON.stringify({ ownerOpenId: 'owner' }));
+    await writeFile(state, JSON.stringify({ appId, ownerOpenId: 'owner' }));
     await writeFile(bin, '#!/usr/bin/env node\nprocess.env.PA24_LARK_STUB_STATE=' + JSON.stringify(state) + ';\nawait import('
       + JSON.stringify(fileURLToPath(new URL('./stub-lark-cli.mjs', import.meta.url))) + ');\n');
     await chmod(bin, 0o755);
@@ -114,7 +115,7 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
   }
   const options = { stateDirectory: root, workspacePath: '', larkCliBin: lark?.bin ?? 'lark-cli', wecomCliBin: 'wecom-cli', cliTimeoutMs,
     reminderTickMs: 600000, dispatchTickMs: dispatchTickMs ?? 600000, outboxTickMs: 600000, noteVerifyTickMs: 600000, reviewReminderTickMs: 600000,
-    env: { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: 'app', PA24_FEISHU_APP_SECRET: 'key', ...(router ? { PA24_ROUTER_ENTRY: '1' } : {}) }, ...(evaluationTimeoutMs ? { evaluationTimeoutMs } : {}),
+    env: { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: appId, PA24_FEISHU_APP_SECRET: 'key', ...(router ? { PA24_ROUTER_ENTRY: '1' } : {}) }, ...(evaluationTimeoutMs ? { evaluationTimeoutMs } : {}),
     // How long a start that left no session must have been claimed before its work is started again (#346).
     ...(startAgainDelayMs !== undefined ? { startAgainDelayMs } : {}) };
   const make = () => { const rt = new PaRuntime(ctx, options); cleanups.push(() => rt.stop()); return rt; };
@@ -128,7 +129,7 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
   const ledger = new SqliteDb(join(path, 'data', 'pa24.db')); cleanups.push(() => ledger.close());
   const access = () => rt.accessSessionId;
   // `extra` carries what a reply has on the platform: its own message id and the id of the message it quotes.
-  const inject = (id, text = OWNER_TEXT, extra = {}) => rt.getTransport().inject({ eventId: id, kind: 'message', appId: 'app', tenantKey: '', senderOpenId: 'owner', chatType: 'p2p', text, messageId: `msg_${id}`, ...extra });
+  const inject = (id, text = OWNER_TEXT, extra = {}) => rt.getTransport().inject({ eventId: id, kind: 'message', appId, tenantKey: '', senderOpenId: 'owner', chatType: 'p2p', text, messageId: `msg_${id}`, ...extra });
   /** The model's step in a turn, as the host records it: a string — words; `{ text, tool }` — words with a tool
    *  call; an object with neither — a step with no words and no call. */
   const said = (turn, step, index) => ({ type: 'assistant/message', data: { turn, message: { content: [
@@ -192,7 +193,7 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
     /** The stub platform's events as they stand now, the latest record of each. */
     /** How the stub platform answers its next call of a command: `holdNext` writes, then waits for
      * `releaseLark()` before answering; `loseNext` writes, then ends without an answer. */
-    f.larkNext = behaviour => writeFile(lark.state, JSON.stringify({ ownerOpenId: 'owner', ...behaviour }));
+    f.larkNext = behaviour => writeFile(lark.state, JSON.stringify({ appId, ownerOpenId: 'owner', ...behaviour }));
     f.releaseLark = () => writeFile(`${lark.state}.release`, 'released');
     f.platformEvents = async () => {
       const latest = new Map();
