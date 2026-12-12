@@ -68,7 +68,7 @@ import type { Pa24Events } from './host-events.js';
 import { PILOT_ROUTER_ENTRY_TEXT, ROUTER_ENTRY_SECTION, dispatchableExecutors, type DispatchableSkill } from './prompts.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
 import { dispatchBasis } from './dispatch-basis.js';
-import { todoGrant, todoReference, todoResult } from './todo-reference.js';
+import { todoCompletion, todoGrant, todoPending, todoReference, todoResult, todoScopeQuestion } from './todo-reference.js';
 import { bindTodoInstruction } from './todo-instruction.js';
 import type { TodoPage } from './todo-page.js';
 import { calendarGrant, calendarReference } from './calendar-reference.js';
@@ -252,7 +252,16 @@ export class PaRuntime {
     entry: () => this.routingFor(), pilot: () => this.routerPilot, config: () => this.config, roleDefinition: id => this.roles.get(id),
     verdict: trigger => this.routingVerdict(trigger),
     reference: trigger => this.quotedCalendar(trigger),
-    todoReference: (trigger, selector) => todoReference(this.quotedContext(trigger), trigger, selector),
+    todoReference: async (trigger, instruction) => {
+      const ref = await todoReference(this.quotedContext(trigger), trigger, instruction.selector);
+      const question = todoScopeQuestion(instruction, ref);
+      if (question) {
+        await this.notifyEntry(`todo-scope:${trigger.id}`, question, trigger);
+        await this.kickOutbox();
+        throw new Error(question);
+      }
+      return ref;
+    },
     checkDelegation: (args, agent, role) => this.prepareDelegation(args, agent, role),
     delegationAdmitted: (item, worker, noteId, session, tx) => this.afterDelegation(item, worker, noteId, session, tx),
     now: () => new Date(),
@@ -2399,6 +2408,7 @@ export class PaRuntime {
     },
     track: item => this.trackWorkItem(item),
     completion: { workspacePath: () => this.workspace!.statePath,
+      resolve: item => todoCompletion(this.repos!, item),
       read: item => new WorkCompletionHistory(this.ctx, async work => (await this.repos!.modelBudget.releases(work.active_worker_run_id ?? ''))
         .filter(row => row.run_id === work.active_worker_run_id && row.work_item_id === work.id && row.session_id === (work.child_session_id ?? work.id) && row.status === 'used' && row.record.consumedAt && row.record.executionId === work.execution_id)
         .map(row => ({ messageId: row.native_message_id, consumedAt: row.record.consumedAt! }))).read(item),
@@ -4202,19 +4212,34 @@ export class PaRuntime {
       if (todo && !todo.reference) {
         args._sourceTarget = await this.sourceRegistry.bind('todo', { sourceId: todo.sourceId }, 'create');
       }
-      const captureTodos = report && action === 'task_list' && !mandate?.capabilities.some(g => g.effect === 'write')
+      const captureTodos = report && action === 'task_list'
         ? async (page: TodoPage) => {
           await check();
+          if (mandate?.capabilities.some(g => g.effect === 'write')) return;
           if (!await repos.workItems.stageTodoResult(item, todoResult(item, { page }))) throw new ChangedWork();
         } : undefined;
       const result = await handler(args, item, this, {
         check, operationId: fixed?.operationId, expectedVersion: reference?.version, previousOperationId: reference?.operationId,
         defaultDuration: calendar?.instruction.defaultDuration, captureTodos,
+      }).catch(async error => {
+        // An unknown tool outcome blocks the run before there is a final turn to deliver.
+        // Give the original sender a durable notice without marking the work complete.
+        if (todo && trigger) {
+          const op = await repos.operations.get(todo.operationId);
+          const pending = op?.work_item_id === item.id && op.status === 'unknown';
+          if (pending || error instanceof SourcePreparationError) {
+            const message = pending ? todoPending : '未提交待办变更。原件、权限或变更条件无法核实，请重新查询后引用最新结果。';
+            await this.notifyEntry(`todo-check:${todo.operationId}`, message, trigger);
+            void this.kickOutbox();
+          }
+        }
+        throw error;
       });
       if (report && todo) {
         const operation = await repos.operations.get(todo.operationId);
+        const verification = result && typeof result === 'object' && 'verification' in result ? result.verification : null;
         if (!operation || operation.work_item_id !== item.id
-          || !await repos.workItems.stageTodoResult(item, todoResult(item, { operation }))) throw new ChangedWork();
+          || !await repos.workItems.stageTodoResult(item, todoResult(item, { operation, verification }))) throw new ChangedWork();
       }
       return result;
     } }, action, { kind: 'work', id: item.id, version: item.revision, workspaceId }, bound);

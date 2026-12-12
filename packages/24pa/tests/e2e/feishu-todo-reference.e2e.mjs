@@ -10,7 +10,7 @@ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await c
 
 const list = '列出我的待办';
 const create = '在研发清单记个待办：提交复盘，明天截止', withdraw = '撤回查询待办的授权';
-const actions = { list: 'task_list', move: 'task_update', finish: 'task_complete', create: 'task_create' };
+const actions = { list: 'task_list', move: 'task_update', finish: 'task_complete', finishUnscoped: 'task_complete', create: 'task_create' };
 const entries = [
   ...SOURCES.entries.map(row => row.domain === 'todo' ? { ...row, name: '研发清单' } : row),
   { id: 'todo-company', domain: 'todo', name: '公司范围', platform: 'wecom', resourceKind: 'authorized_scope', resourceId: 'authorized',
@@ -33,8 +33,9 @@ async function scenario({ unauthorized = false, wecom = false } = {}) {
   const sourceId = wecom ? 'todo-company' : 'todo-main';
   const sources = { ...SOURCES, entries, defaults: { ...SOURCES.defaults, todo: wecom ? 'todo-main' : 'todo-company' } };
   const move = wecom ? '把其中企微那条截止改到明天' : '把其中飞书那条截止改到明天';
-  const finish = wecom ? '把这条待办标记完成，只完成我的部分' : '把这条待办标记完成';
-  const requests = { list, move, finish, create };
+  const finishUnscoped = '把这条待办标记完成';
+  const finish = wecom ? `${finishUnscoped}，只完成我的部分` : finishUnscoped;
+  const requests = { list, listAgain: list, move, finish, finishUnscoped, create };
   const route = key => {
     const quote = requests[key];
     return { name: 'pa24_route', input: { items: [{ quote, role: 'tasks', title: '办理待办' }],
@@ -46,9 +47,10 @@ async function scenario({ unauthorized = false, wecom = false } = {}) {
   ], reply: '已交回。' });
   const opened = await boot({ entry: false, config: { timeZone: 'Asia/Shanghai', sources }, text: list,
     script: { mode: 'dispatch', leadRequestText: list, leadReply: '已收到。', leadTool: route('list'), leadTools: [
-      ...['move', 'finish', 'create'].map(key => ({ includes: requests[key], tool: route(key) })),
+      ...['move', 'finish', 'finishUnscoped', 'create'].map(key => ({ includes: requests[key], tool: route(key) })),
       { includes: withdraw, tool: { name: 'pa24_route', input: { revokes: [{ quote: withdraw, workId: '{{workId}}' }] } } },
-    ], workerScripts: [worker('finish'), handback(finish), worker('move'), handback(move), worker('list'), worker('create')] } });
+    ], workerScripts: [worker('finish'), handback(finish), handback(finishUnscoped),
+      worker('move'), handback(move), worker('list'), worker('create')] } });
   const { workspaceId } = await opened.host.api('action', { type: 'ontology.catalog', workspaceBinding: opened.binding });
   const restart = async () => {
     await opened.host.stop({ keepRoot: true });
@@ -76,7 +78,7 @@ async function scenario({ unauthorized = false, wecom = false } = {}) {
     const snapshot = JSON.parse(work.snapshot);
     expect(snapshot.ownerEvidence).toMatchObject({ triggerIds: [work.trigger_id], ownerIntentRef: { quote: requests[key] } });
     const grants = snapshot.capabilities.filter(g => g.effect === 'write');
-    expect(grants).toMatchObject(key === 'list' ? [] : [{ name: actions[key], exactAction: true, basis: { quote: requests[key] }, targets: [{ sourceId }] }]);
+    expect(grants).toMatchObject(requests[key] === list ? [] : [{ name: actions[key], exactAction: true, basis: { quote: requests[key] }, targets: [{ sourceId }] }]);
     if (parent) expect(grants[0].todoReference).toMatchObject({ messageId: parent.message_id, guid: original.guid, sourceTarget: { sourceId } });
     return { ...work, ack };
   };
@@ -110,7 +112,7 @@ async function scenario({ unauthorized = false, wecom = false } = {}) {
         dueDate: DAY, dueAt: null, dueHasTime: false, status: action === 'task.complete' ? 'completed' : 'open' } });
     return { id: row.id, params, receipt };
   };
-  return { opened, rows, count, restart, tasks, todos, send, accept, result, writes, operation };
+  return { opened, rows, count, restart, tasks, todos, send, notice, accept, result, writes, operation };
 }
 
 // Reading the original operations after restart must not refresh the platform or
@@ -146,6 +148,10 @@ async function checkHistory(opened, first, second, delivered) {
   expect(await calls()).toEqual(before);
 }
 
+function expectReceipt(message, action, guid) {
+  for (const field of [action, '负责人 我', `原件 ${guid}`]) expect(textOf(message)).toContain(field);
+}
+
 it('引用跨来源列表改期，再引用已送达的改期回执完成，重启重投只变更飞书原件', async () => {
   const { opened, rows, count, restart, tasks, send, accept, result, writes, operation } = await scenario();
   const query = await accept('list'), listed = await result(query);
@@ -164,6 +170,7 @@ it('引用跨来源列表改期，再引用已送达的改期回执完成，重�
 
   const update = await accept('move', listed), moved = await result(update);
   const first = operation(update, 'task.update', original.guid);
+  expectReceipt(moved, '改期', original.guid);
   expect(textOf(moved)).toContain(DAY);
   const changed = { ...original, due };
   expect(await journal(tasks)).toEqual([original, changed]);
@@ -171,6 +178,7 @@ it('引用跨来源列表改期，再引用已送达的改期回执完成，重�
 
   const complete = await accept('finish', moved), finished = await result(complete);
   const second = operation(complete, 'task.complete', original.guid);
+  expectReceipt(finished, '完成整项', original.guid);
   expect(textOf(finished).split('\n').slice(1).join('\n')).toMatch(/已完成|completed/);
   expect(second.id).not.toBe(first.id);
   expect(second.receipt.objectId).toBe(first.receipt.objectId);
@@ -203,8 +211,8 @@ it('引用跨来源列表改期，再引用已送达的改期回执完成，重�
     feishuWrites: mutations.length, wecomWrites: 0 }));
 });
 
-it('企微覆盖不完整仍可引用已核验的条目，只完成本人份额，飞书同名原件不受影响', async () => {
-  const { rows, todos, accept, result, operation, writes } = await scenario({ wecom: true });
+it('企微覆盖不完整仍可引用已核验的条目，问清多人范围后只完成本人份额，飞书同名原件不受影响', async () => {
+  const { rows, todos, count, send, notice, accept, result, operation, writes } = await scenario({ wecom: true });
   const query = await accept('list'), listed = await result(query);
   const [run] = rows('select result_ref from pa24_worker_run where work_item_id=? and outbox_key=?', query.id, listed.dedup_key);
   const { page } = JSON.parse(run.result_ref).todoResult;
@@ -219,6 +227,15 @@ it('企微覆盖不完整仍可引用已核验的条目，只完成本人份额�
   expect(first.receipt.objectId).toBe(selected.objectId);
   for (const field of ['企微', '公司范围', DAY]) expect(textOf(moved)).toContain(field);
   const changed = { ...other, deadline: { type: 'date', value: DAY } };
+  expect(await journal(todos)).toEqual([other, changed]);
+  expect(await writes()).toHaveLength(1);
+
+  await send('finishUnscoped', moved);
+  const question = await notice('todo-scope:%');
+  expect(question).toMatchObject({ channel: 'feishu', target: 'ou_test_owner' });
+  for (const field of ['多个负责人', '引用', '只完成我的部分']) expect(textOf(question)).toContain(field);
+  expect(count('work_item')).toBe(2);
+  expect(count('action_operation')).toBe(1);
   expect(await journal(todos)).toEqual([other, changed]);
   expect(await writes()).toHaveLength(1);
 
@@ -247,6 +264,7 @@ it('明确指定清单记录本人待办，日期保留到天，不改投默认�
   expect(records).toMatchObject([original, { summary: '提交复盘', due, status: 'open', tasklists: [{ tasklist_guid: 'tl_test' }],
     members: [{ id: 'ou_test_owner', type: 'user', role: 'assignee' }] }]);
   expect(records[1].guid).not.toBe(original.guid);
+  expectReceipt(created, '新建', records[1].guid);
   expect(records[1].reminders).toBeUndefined();
   const { id } = operation(work, 'task.create', records[1].guid);
   expect((await writes()).map(row => row.args[2])).toEqual(['create']);
@@ -270,8 +288,32 @@ it('企微未授权仍报告飞书和范围缺口，撤回原查询授权后引�
   expect(await writes()).toEqual([]);
 });
 
+it('企微收回待办授权后，新交办仅报告企微来源缺口并保留飞书待办', async () => {
+  const { opened, rows, tasks, accept, result, writes, count } = await scenario();
+  const first = await accept('list'), before = textOf(await result(first));
+  const wecomFields = [other.deadline.value, other.creator.userid, ...other.followers.map(person => person.userid)];
+  for (const field of wecomFields) expect(before).toContain(field);
+  expect(before.split(original.summary)).toHaveLength(3);
+
+  await writeFile(opened.wecomState, JSON.stringify({ todoUnauthorized: true }));
+  const second = await accept('listAgain'), listed = await result(second);
+  expect(second.id).not.toBe(first.id);
+  const report = textOf(listed);
+  expect(report).toMatch(/企微.*公司范围.*(?:失败|未授权|无权|缺口|不可用)/);
+  for (const field of ['飞书', '研发清单', original.due, 'ou_follower']) expect(report).toContain(field);
+  for (const field of wecomFields) expect(report).not.toContain(field);
+  expect(report.split(original.summary)).toHaveLength(2);
+  const [run] = rows('select result_ref from pa24_worker_run where work_item_id=? and outbox_key=?', second.id, listed.dedup_key);
+  const { page } = JSON.parse(run.result_ref).todoResult;
+  expect(page).toMatchObject({ complete: false, total: null, tasks: [{ locations: [{ sourceId: 'todo-main', state: 'verified' }] }] });
+  expect(page.sources.find(row => row.sourceId === 'todo-company')).toMatchObject({ state: 'failed', sourceTarget: null });
+  expect(count('action_operation')).toBe(0);
+  expect(await writes()).toEqual([]);
+  expect(await journal(tasks)).toEqual([original]);
+});
+
 it('引用期间原平台已改动，不覆盖新版本或改投另一平台', async () => {
-  const { opened, rows, tasks, accept, result, count, writes } = await scenario();
+  const { opened, rows, tasks, accept, result, count, notice, writes } = await scenario();
   const listed = await result(await accept('list'));
   const changed = { ...original, description: '已另行修订' };
   await appendFile(tasks, JSON.stringify(changed) + '\n');
@@ -279,19 +321,28 @@ it('引用期间原平台已改动，不覆盖新版本或改投另一平台', a
   const held = await until(() => rows("select status, progress from pa24_work_item where id=? and status not in ('queued','running')", work.id)[0], '原件变化后等待确认', opened.host);
   expect(held.status).toBe('waiting_input');
   expect(held.progress).toMatch(/版本|变化|变更/);
+  expect(textOf(await notice('todo-check:%'))).toContain('重新查询');
   expect(count('action_operation')).toBe(0);
   expect(await journal(tasks)).toEqual([original, changed]);
   expect(await writes()).toEqual([]);
 });
 
 it('飞书已创建但回执丢失，重启后只沿原操作核验，不把同名待办当作本次结果', async () => {
-  const { opened, rows, count, restart, tasks, send, accept, operation, writes } = await scenario();
+  const { opened, rows, count, restart, tasks, send, accept, notice, operation, writes } = await scenario();
   const existing = { ...original, guid: 'pre-existing', summary: '提交复盘', due };
   await appendFile(tasks, JSON.stringify(existing) + '\n');
   await opened.larkNext({ loseNext: { command: 'task.create' } });
   const work = await accept('create');
   const lost = await until(() => rows("select id from pa24_action_operation where work_item_id=? and status='unknown'", work.id)[0],
     '飞书接收，本地未知', opened.host);
+  const warning = await notice(`todo-check:${lost.id}`);
+  expect(warning).toMatchObject({ channel: 'feishu', target: 'ou_test_owner' });
+  const pending = textOf(warning);
+  expect(pending).not.toContain('模型占位答复');
+  expect(rows("select content from pa24_outbox where dedup_key like ?", `workitem:${work.id}:result:%`)
+    .some(row => textOf(row).includes('已完成'))).toBe(false);
+  expect(pending).toContain('待核对');
+  expect(pending).not.toContain('已完成');
   const before = await journal(tasks);
   expect(before).toMatchObject([original, existing, { summary: existing.summary, client_token: expect.any(String) }]);
   expect(await writes()).toHaveLength(1);

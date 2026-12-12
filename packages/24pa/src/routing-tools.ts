@@ -24,7 +24,7 @@ import { PLAN_ITEM_CRITERIA, WORKER_PROMPTS } from './prompts.js';
 import { evidenceTools, pinAcceptedItem } from './ontology-worker.js';
 import { ROLE_TOOLS } from './local-tool-access.js';
 import { assertDirectCalendarWords, calendarInstruction, namedCalendarSource } from './calendar-instruction.js';
-import { todoInstruction, todoSource } from './todo-instruction.js';
+import { todoInstruction, todoSource, type TodoInstruction } from './todo-instruction.js';
 import type { TodoReference } from './todo-reference.js';
 import type { CalendarReference } from './calendar-reference.js';
 import { text } from './util.js';
@@ -78,7 +78,7 @@ export type RevokeResult =
 
 export interface RoutingToolHost {
   pilot?(): boolean;
-  todoReference?(trigger: TriggerEventRow, selector: string): Promise<TodoReference>;
+  todoReference?(trigger: TriggerEventRow, instruction: TodoInstruction): Promise<TodoReference>;
   reference?(trigger: TriggerEventRow): Promise<CalendarReference>;
   entry(): RoutingEntry | null;
   config(): PaConfig | null;
@@ -175,7 +175,11 @@ const quoteOf = (item: { ownerIntentRef?: OwnerIntentRef; owner_intent_ref?: Own
  * or grant a second item authority over the same words. Unclear requests need clarification. */
 function checkWriteWords(message: string, intent: OwnerIntentRef, basis: OwnerIntentRef, items: RoutingItemRow[],
   checkOtherCreation: (quote: string) => void) {
-  assertDirectCalendarWords(message.replace(/待办(事项)?[：:]/gu, '待办 '));
+  // A complete, literal task title may itself be about organizing documents.
+  // Keep the outer message check unchanged for every other clause.
+  const directTask = items.length === 1 && message.trim() === basis.quote.trim() && /待办(?:事项)?(?:[：:]|\s)/u.test(basis.quote);
+  const words = directTask ? message.replace(/(整理|归档|核对|提交)(?:资料|文档)/gu, '$1文件') : message;
+  assertDirectCalendarWords(words.replace(/待办(事项)?[：:]/gu, '待办 '));
   if (basis.start !== intent.start || basis.end !== intent.end) throw new Error('请逐字引用本项完整原话。');
   let end = 0;
   for (const span of items.map(row => row.owner_intent_ref).sort((a, b) => a.start - b.start)) {
@@ -416,7 +420,7 @@ export class RoutingTools {
           if (typeof raw.action !== 'string' || !executor.actions.includes(raw.action)) throw new Error('本项须明确指定可执行的写动作 action。');
           if (raw.domain === 'todo') {
             const instruction = todoInstruction(raw.action, basis.quote, event.trigger.occurred_at, timeZone);
-            const reference = instruction.action === 'task_create' ? undefined : await this.deps.todoReference?.(event.trigger, instruction.selector);
+            const reference = instruction.action === 'task_create' ? undefined : await this.deps.todoReference?.(event.trigger, instruction);
             const sourceId = todoSource(sources, instruction, reference);
             if (targets.todo && targets.todo !== sourceId) throw new Error('所选清单与本人指定的原待办或创建目标不符。');
             targets.todo = sourceId;

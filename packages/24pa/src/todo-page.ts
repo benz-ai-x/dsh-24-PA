@@ -3,8 +3,9 @@ import { sourceObjectId, type ObservedSourceItem, type SourceMembershipRow, type
 import type { SourcePlatform } from './source-config.js';
 import { sourceIdentityKey, type SourceTarget } from './source-registry.js';
 import type { SourceTodo, TodoRole } from './source-todo.js';
-import type { TodoPerson } from './source-todo-reader.js';
+import { activeTodoPerson, type TodoPerson } from './source-todo-reader.js';
 import { todoObservation } from './source-todo-version.js';
+import { todoPlatform } from './todo-selector.js';
 import { wecomWallTime } from './wecom.js';
 
 // Only this call's reads can lend a version to its page. Partial observations
@@ -36,7 +37,7 @@ export interface TodoPage {
     state: string; checkedAt: string | null; unknownRoles: number; sourceTarget: SourceTarget | null;
   }[];
   tasks: {
-    number: number; guid: string; objectId: string; summary: string;
+    assigneeCount: number; number: number; guid: string; objectId: string; summary: string;
     dueAt: string | null; dueDate: string | null; status: string; ownerStatus: string | null;
     locations: PageLocation[];
   }[];
@@ -49,8 +50,13 @@ const status: Record<string, string> = { all: '全部状态', open: '未完成',
 const deadline: Record<string, string> = { all: '不限截止', overdue: '已逾期', today: '今日到期', upcoming: '后续到期', undated: '无截止' };
 // Keep user-controlled titles and names on their own numbered line.
 export const todoLine = (value: unknown) => String(value).replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, ' ');
-const names = (people: TodoPerson[] = []) => people.filter(person => !['reject', 'removed', 'notshow'].includes(person.state ?? ''))
-  .map(person => todoLine(person.name || person.id)).join('、');
+export const todoPeople = (people: TodoPerson[] = [], ownerId?: string) => people.filter(activeTodoPerson)
+  .map(person => person.id === ownerId ? '我' : todoLine(person.name || person.id)).join('、');
+
+export function todoLocator(guid: string, url: unknown) {
+  const link = typeof url === 'string' && /^https:\/\/(?:[\w-]+\.)*(?:feishu\.cn|larksuite\.com)\/[^\s]+$/u.test(url) ? ' · ' + todoLine(url) : '';
+  return `原件 ${todoLine(guid)}${link}`;
+}
 
 function locationProof(location: { sourceId: string; roles: SourceRoles; checkedAt: string; locator: ObservedSourceItem['locator'] }, row: SourceMembershipRow,
   read?: TodoRead): PageLocation {
@@ -115,16 +121,17 @@ export function buildTodoPage(result: Awaited<ReturnType<SourceTodo['query']>>, 
     const mine = (key: string) => row.roles.values.includes(key);
     const unknown = (key: string) => row.roles.unknown?.includes(key) ? '未知' : '无';
     const creator = body.creator as TodoPerson | null;
-    const roles = [`负责人 ${names(body.assignees as TodoPerson[]) || unknown('responsible')}`,
+    const roles = [`负责人 ${todoPeople(body.assignees as TodoPerson[]) || unknown('responsible')}`,
       `创建人 ${mine('creator') ? '我' : creator ? todoLine(creator.name || creator.id) : '未知'}`,
-      `关注人 ${names(body.followers as TodoPerson[]) || unknown('following')}`];
+      `关注人 ${todoPeople(body.followers as TodoPerson[]) || unknown('following')}`];
     if (mine('responsible')) roles[0] += '（我负责）';
     if (mine('following')) roles[2] += '（我关注）';
     roles.push(mine('assigned') ? '我交办' : '交办关系未核实');
     const due = dueAt ? `截止 ${wall(dueAt)}` : dueDate ? `截止 ${dueDate}` : '未设截止';
     const own = ownerStatus ? `，本人份额${status[ownerStatus] ?? '未知'}` : '';
-    lines.push(`${number}. ${todoLine(summary)} · ${labels.join('、')} · ${due} · 平台${status[overall] ?? '状态未知'}${own}\n   ${roles.join(' · ')}`);
-    return { number, guid, objectId, summary, dueAt, dueDate, status: overall, ownerStatus, locations: positions };
+    lines.push(`${number}. ${todoLine(summary)} · ${labels.join('、')} · ${due} · 平台${status[overall] ?? '状态未知'}${own}\n   ${roles.join(' · ')} · ${todoLocator(guid, row.locator.url)}`);
+    return { assigneeCount: (body.assignees as TodoPerson[] ?? []).filter(activeTodoPerson).length,
+      number, guid, objectId, summary, dueAt, dueDate, status: overall, ownerStatus, locations: positions };
   });
   if (tasks.length) lines.push('平台完成状态仅反映待办勾选情况，工作成果是否获采纳需另行确认。');
   return { text: lines.join('\n'), timeZone: zone, complete, fresh, total, offset, limit, hasMore, sources, tasks };
@@ -135,7 +142,7 @@ export function buildTodoPage(result: Awaited<ReturnType<SourceTodo['query']>>, 
 export function selectTodo(page: TodoPage, selector: string) {
   const unclear = () => new Error('请按原列表编号或唯一的来源全名指明一条待办，无法区分时请重新查询。');
   if (!page?.text || !Array.isArray(page.tasks) || !Array.isArray(page.sources) || typeof selector !== 'string') throw unclear();
-  const channel = selector === '飞书' ? 'feishu' : selector === '企微' || selector === '企业微信' ? 'wecom' : null;
+  const channel = todoPlatform(selector);
   const numbered = /^[1-9]\d*$/.test(selector);
   if (selector.trim() !== selector || (selector !== '' && !numbered && /^\d+$/.test(selector))) throw unclear();
   const named = page.sources.filter(source => source.name === selector);
@@ -162,5 +169,5 @@ export function selectTodo(page: TodoPage, selector: string) {
     || sourceTarget.sourceId !== source.sourceId || sourceTarget.domain !== 'todo' || sourceTarget.platform !== source.platform
     || sourceTarget.identityKey !== sourceIdentityKey(sourceTarget.identity) || sourceObjectId(sourceTarget, task.guid) !== task.objectId)
     throw new Error('原待办只有缓存或缺少本次核验的版本，请重新查询原清单后再办理。');
-  return { sourceTarget, guid: task.guid, objectId: task.objectId, version: location.version };
+  return { sourceTarget, assigneeCount: task.assigneeCount, guid: task.guid, objectId: task.objectId, version: location.version };
 }

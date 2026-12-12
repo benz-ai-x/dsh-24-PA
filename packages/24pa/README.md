@@ -192,10 +192,10 @@ In a selected workspace, ask the bound Feishu bot to check tomorrow afternoon’
 
 **Following up on tasks in the pilot**
 
-1. Ask “查一下我的待办”. Each numbered item shows its sources, assignees, creator, followers and due date. WeCom visibility may be partial. Refresh cached or unverified items before acting.
+1. Ask “查一下我的待办”. Each numbered item shows its sources, assignees, creator, followers and due date. WeCom visibility may be partial. Unavailable sources show a coverage gap. Refresh items with unverified details before acting.
 2. Reply to that list with “把其中飞书那条截止改到明天”. If more than one item matches, use the number on that page, for example “把第2条截止改到明天”.
-3. Reply to the delivered update with “把这条待办标记完成”. Add “只完成我的部分” for your own share of a shared task. Checking the task off leaves acceptance of the work product separate.
-4. To add a task, try “在研发清单记个待办：提交复盘，明天截止”. Use a registered writable list. Without an explicit list, the assistant checks project or company mappings before using the default. Check the original if the target is ambiguous, access changes or someone edits the task.
+3. Reply to the delivered update with “把这条待办标记完成”. For a shared task, add “只完成我的部分” for your own WeCom share, or “确认完成整项” for everyone. Complete your personal share of a shared Feishu task in Feishu. Checking the task off leaves acceptance of the work product separate.
+4. To add a task for yourself, try “在研发清单记个待办：提交复盘，明天截止”. Use a registered writable list. Without an explicit list, the assistant checks project or company mappings before using the default. Check the original if the target is ambiguous, access changes or someone edits the task.
 
 **Compatibility and recovery**
 

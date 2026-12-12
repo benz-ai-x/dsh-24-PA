@@ -1,6 +1,6 @@
 import { sourceObjectId, type ObservedSourceItem } from './repo/source-projection.js';
 import type { SourceTarget } from './source-registry.js';
-import type { TodoPerson } from './source-todo-reader.js';
+import { activeTodoPerson, type TodoPerson } from './source-todo-reader.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
 
 export interface TodoObservation {
@@ -13,6 +13,7 @@ export interface TodoObservation {
   dueHasTime: boolean;
   status: string;
   ownerStatus: string | null;
+  assignees: TodoPerson[];
 }
 
 // Compare native responsibilities, not names, query roles, page order or temporary links.
@@ -49,6 +50,7 @@ export function todoObservation(target: SourceTarget, item: ObservedSourceItem, 
   const version = taskPlanFingerprint([objectId, target.sourceId, target.registrationRevision, target.scopeHash,
     target.connectionHash, target.resource, locator.nativeRevision, facts(item), deadline(body)]);
   return { guid, objectId, version, observedAt: observedAt.toISOString(), ...deadline(body),
+    assignees: (body.assignees as TodoPerson[]).filter(activeTodoPerson),
     status: body.status, ownerStatus: typeof body.ownerStatus === 'string' ? body.ownerStatus : null };
 }
 

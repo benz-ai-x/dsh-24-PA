@@ -9,6 +9,7 @@ import { SourceRegistry, unknownCapabilities } from '../../lib/source-registry.j
 import { SourceTodoReader } from '../../lib/source-todo-reader.js';
 import { SourceTodo } from '../../lib/source-todo.js';
 import { SourceTodoWrites } from '../../lib/source-todo-writes.js';
+import { todoResult } from '../../lib/todo-reference.js';
 import { todoObservation } from '../../lib/source-todo-version.js';
 import { ExternalOperations } from '../../lib/external-operations.js';
 import { todoProof } from '../../lib/source-write-proof.js';
@@ -105,8 +106,19 @@ it('同一授权并发仅创建一次，改期只动截止，完成保留原截�
   complete.guard.previousOperationId = moved.operationId;
   expect((await complete.run()).todoReadback).toMatchObject({ status: 'completed', dueDate: '2027-01-01' });
   await restart();
-  expect(await change.run()).toMatchObject({ reused: true, todoReadback: moved.todoReadback, verification: { state: 'mismatch' } });
-  expect(await change.operation()).toMatchObject({ attempt: 2, receipt: { todoReadback: moved.todoReadback } });
+  const replay = await change.run();
+  expect(replay).toMatchObject({ reused: true, todoReadback: moved.todoReadback, verification: { state: 'mismatch' } });
+  const operation = await change.operation();
+  const delivered = verification => todoResult({ id: 'work', mandate_id: 'update', active_worker_run_id: 'run' }, { operation, verification });
+  const original = delivered(moved.verification);
+  for (const text of ['改期', '原件 same', '负责人 我', '2027-01-01', '平台状态 未完成']) expect(original.text).toContain(text);
+  for (const check of [replay.verification, { state: 'pending' }]) {
+    expect(delivered(check)).toMatchObject({ version: null });
+    expect(delivered(check).text).not.toContain('平台状态');
+    expect(delivered(check).text).toContain('平台已接收');
+  }
+  expect(delivered(replay.verification).text).toContain('差异');
+  expect(operation).toMatchObject({ attempt: 2, receipt: { todoReadback: moved.todoReadback } });
   expect(state.calls.map(call => call.update_fields)).toEqual([undefined, ['due'], ['completed_at']]);
 });
 

@@ -4,6 +4,8 @@ import type { ObservedSourceItem, SourceObservation } from './repo/source-projec
 import { wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
 
 export interface TodoPerson { id: string; name: string; state?: string }
+export const activeTodoPerson = (person: TodoPerson) => !['removed', 'reject', 'notshow'].includes(person.state ?? '');
+
 interface TodoReaderDeps {
   timeZone(): string;
   lark(args: string[]): Promise<{ data: any }>;
@@ -129,7 +131,7 @@ export class SourceTodoReader {
     const nativeFollowers = Array.isArray(raw.followers) ? raw.followers : null;
     const assignees: TodoPerson[] = (nativeFollowers ?? []).filter((row: any) => string(row.userid) && states.includes(row.user_status)).map((row: any) => ({ id: row.userid, name: string(row.user_name) || row.userid, state: row.user_status }));
     const creator = string(raw.creator?.userid) ? { id: raw.creator.userid, name: string(raw.creator.user_name) || raw.creator.userid } : null;
-    const responsible = assignees.some(row => row.id === target.identity.ownerId && !['removed', 'notshow', 'reject'].includes(row.state!));
+    const responsible = assignees.some(row => row.id === target.identity.ownerId && activeTodoPerson(row));
     const unknown = [...(!nativeFollowers || assignees.length !== nativeFollowers.length ? ['responsible'] : []), ...(!creator ? ['creator'] : []), 'following', 'assigned'];
     let dueAt: string | null = null, dueDate: string | null = null;
     if (raw.deadline != null) {

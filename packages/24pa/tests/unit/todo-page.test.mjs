@@ -21,7 +21,7 @@ const wecomTask = todo_id => ({ todo_id, title: '交付报告', status: 'proceed
   deadline: { type: 'date', value: '2030-01-02' } });
 
 describe('跨来源待办的当页引用（SQLite）', () => {
-  let root, db, service, registry, config, feishu, wecom, calls, offline, failedDetail;
+  let access, root, db, service, registry, config, feishu, wecom, calls, offline, failedDetail;
   const show = async (args = {}, refresh = true) => {
     let page;
     const result = await service.query(args, refresh, true, async value => { page = JSON.parse(JSON.stringify(value)); });
@@ -30,6 +30,7 @@ describe('跨来源待办的当页引用（SQLite）', () => {
     return page;
   };
   beforeEach(async () => {
+    access = {};
     root = await mkdtemp(join(tmpdir(), 'pa24-page-'));
     db = new SqliteDb(join(root, 'ledger.db'));
     await db.migrate();
@@ -40,8 +41,8 @@ describe('跨来源待办的当页引用（SQLite）', () => {
     const gate = (_key, action) => action();
     registry = new SourceRegistry({ repo: () => repos.sources, config: () => config, connectionHash: () => 'connection', gate,
       probe: async row => ({ state: 'verified', checkedAt: new Date().toISOString(), message: 'verified',
-        identity: { platform: row.platform, ownerId: 'owner', authority: 'test' },
-        resource: { kind: row.resourceKind, id: row.resourceId }, capabilities: { ...unknownCapabilities(), read: 'allowed' } }) });
+        identity: { platform: row.platform, ownerId: row.id === 'a' ? access.owner ?? 'owner' : 'owner', authority: 'test' },
+        resource: { kind: row.resourceKind, id: row.resourceId }, capabilities: { ...unknownCapabilities(), read: row.id === 'a' ? access.read ?? 'allowed' : 'allowed' } }) });
     await registry.synchronize();
     feishu = [task('same')]; wecom = [wecomTask('same')]; calls = []; offline = false; failedDetail = null;
     const reader = new SourceTodoReader({ timeZone: () => config.timeZone,
@@ -92,11 +93,20 @@ describe('跨来源待办的当页引用（SQLite）', () => {
     const page = await show();
     expect(page.text).toContain('读取失败');
     expect(() => selectTodo(page, '飞书')).toThrow();
-    expect(() => selectTodo(page, '企微')).toThrow();
-    for (const row of page.tasks) {
-      const choose = () => selectTodo(page, String(row.number));
-      if (row.guid === 'new') expect(choose().guid).toBe('new');
-      else expect(choose).toThrow();
+    expect(selectTodo(page, '企微').guid).toBe('new');
+    expect(page.tasks.map(row => row.guid)).toEqual(['new']);
+    expect(selectTodo(page, '1').guid).toBe('new');
+  });
+
+  it('授权收紧或登录身份改变后，已缓存的标题和人员不得发给执行者或主人', async () => {
+    feishu[0].summary = '旧标题';
+    expect((await show()).text).toContain('旧标题');
+    for (const change of [{ read: 'denied' }, { owner: 'someone_else' }]) {
+      access = change;
+      const page = await show();
+      expect(page.text).toContain('读取失败');
+      expect(page.text).not.toMatch(/旧标题|创建人 同事/);
+      expect(page.tasks.map(t => t.locations[0].sourceId)).toEqual(['w']);
     }
   });
 

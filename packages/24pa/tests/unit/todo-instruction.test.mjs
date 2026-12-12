@@ -1,0 +1,89 @@
+import { expect, it } from 'vitest';
+import { todoInstruction, todoSource } from '../../lib/todo-instruction.js';
+
+const personal = { domain: 'todo', id: 'personal', name: '个人清单', platform: 'feishu', resourceId: 'home', access: 'readwrite', enabled: true };
+const team = { ...personal, id: 'team', name: '研发清单', resourceId: 'work', platform: 'wecom' };
+const project = { domain: 'todo', kind: 'project', name: '星河', sourceId: team.id };
+const sources = { entries: [personal, team], defaults: { todo: personal.id }, mappings: [project] };
+
+const parse = (quote, date = '2026-12-10T15:59:59Z', zone = 'Asia/Shanghai') =>
+  todoInstruction('task_create', quote, new Date(date), zone);
+const source = (quote, config = sources) => todoSource(config, parse(quote));
+
+it.each([
+  ['2026-12-10T15:59:59Z', 'Asia/Shanghai', '2026-12-11'],
+  ['2026-12-10T16:00:00Z', 'America/Los_Angeles', '2026-12-11'],
+  ['2026-12-11T16:00:00Z', 'Asia/Shanghai', '2026-12-18'],
+  ['2026-12-27T16:00:00Z', 'Asia/Shanghai', '2027-01-01'],
+])('按工作区收到消息时的日期解释周五前，只设置日期 %s %s', (date, zone, due) => {
+  expect(parse('记个待办：周五前交年报', date, zone)).toEqual({
+    action: 'task_create', timeZone: zone, selector: '', summary: '交年报', due,
+  });
+});
+
+it('工作区已是周五时先问明确日期，不猜今天或下周', () => {
+  expect(() => parse('记个待办：周五前交年报', '2026-12-10T16:00:00Z')).toThrow(/周五/);
+});
+
+it('解析截止后再核对完整的项目名称，明确清单优先于标题主题', () => {
+  const config = { ...sources, mappings: [{ ...project, name: 'A' }] };
+  const quote = '记个待办：周五前提交 A 项目方案';
+  expect(parse(quote)).toMatchObject({ summary: '提交 A 项目方案', due: '2026-12-11' });
+  expect(source(quote, config)).toBe(team.id);
+  expect(source('在个人清单' + quote, config)).toBe(personal.id);
+});
+
+it('标题内的资料与文档不等于转述，不隐含截止时间', () => {
+  expect(parse('记个待办：整理文档')).toMatchObject({ summary: '整理文档' });
+  expect(parse('记个待办：整理资料')).not.toHaveProperty('due');
+  expect(parse('记个待办：整理周报，截止到明天 10:30')).toMatchObject({ due: '2026-12-11T02:30:00Z' });
+});
+
+it.each([
+  '李四负责整理周报', '李四 负 责 整理周报', '由李四整理周报', '让李四整理周报', '整理周报交给李四',
+  '周五前', '周五前后交年报', '周五前交年报，明天截止', '周五前李四负责交年报', '周五下午交年报', '下周五前交年报',
+  '下个月交年报', '三天内交年报', '2026-12-17交年报', '明早整理周报', '下午三点整理周报', '交年报，截止月底',
+  '整理周报并提交年报', '整理周报再提醒我', '确认通过后整理周报', '若通过就整理周报', '等李四确认整理周报',
+  '资料中写着整理周报', '文档要求整理周报', '李四说整理周报', '整理周报可以吗', '不要整理周报',
+])('负责人、时间或单一动作不能落实时，不能当作无截止的本人标题 %s', title => {
+  expect(() => parse('记个待办：' + title)).toThrow();
+});
+
+it('公司与项目映射按全名核对，不能用已知名称的子串代替', () => {
+  const config = { ...sources, mappings: [project, { ...project, kind: 'company', sourceId: personal.id }] };
+  expect(source('记个待办：星河项目整理周报', config)).toBe(team.id);
+  expect(source('记个待办：星河公司整理周报', config)).toBe(personal.id);
+  for (const summary of ['新星河项目整理周报', '新星河项 目整理周报', '新星河公司整理周报', '星河项目和新星河项目整理周报']) {
+    expect(() => source('记个待办：' + summary, config)).toThrow();
+  }
+  expect(() => source('在星河记个待办：整理周报', config)).toThrow();
+  expect(() => source('在星河项目记个待办：星河公司整理周报', config)).toThrow();
+  expect(() => source('在星河项目记个待办：新星河项目整理周报', config)).toThrow();
+});
+
+it.each(['里', '中'])('末字“%s”可能属于名称，按完整登记与省略方位词两种解释核对', suffix => {
+  const name = '研发' + suffix;
+  const quote = '在' + name + '记个待办：整理周报';
+  expect(parse(quote).selector).toBe(name);
+  expect(source(quote, { ...sources, entries: [personal, { ...team, name }] })).toBe(team.id);
+  expect(source(quote, { ...sources, entries: [personal, { ...team, name: '研发' }] })).toBe(team.id);
+  expect(() => source(quote, { ...sources, entries: [{ ...personal, name: '研发' }, { ...team, name }] })).toThrow();
+});
+
+it.each(['飞书', '企微', '企业微信'])('平台词“%s”不可被另一平台的清单名替代', word => {
+  const quote = '在' + word + '记个待办：整理周报';
+  const [right, wrong] = word === '飞书' ? [personal, team] : [team, personal];
+  expect(source(quote)).toBe(right.id);
+  const other = { ...wrong, name: word };
+  expect(() => source(quote, { ...sources, entries: [other] })).toThrow();
+  expect(() => source(quote, { ...sources, entries: [right, other] })).toThrow();
+});
+
+it('清单名称同名、与另一来源 ID 或项目映射冲突时，不能按顺序或可写性选中', () => {
+  for (const name of ['研发清单', 'team', '星河', '星河项目']) {
+    const entries = [{ ...personal, name, enabled: false }, team];
+    expect(() => source('在' + name + '记个待办：整理周报', { ...sources, entries })).toThrow();
+  }
+  expect(() => source('在个人清单记个待办：企微研发清单整理周报')).toThrow();
+  expect(() => source('在  记个待办：整理周报')).toThrow();
+});

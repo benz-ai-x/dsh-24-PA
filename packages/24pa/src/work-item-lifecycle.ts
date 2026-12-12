@@ -27,6 +27,7 @@ export class WorkItemLifecycle {
     quiesce?: (item: WorkItemRow) => Promise<void>;
     track: (item: WorkItemRow) => void;
     completion?: { workspacePath: () => string; read: (item: WorkItemRow) => Promise<WorkCompletion>;
+      resolve?: (item: WorkItemRow) => Promise<{ output: string; failed: boolean } | undefined>;
       delivered: () => void; warn: (message: string) => void };
     /** A run ended on its own — finished, failed or out of time, not stopped by the owner: what it never read
      * goes back to where it came from (#352), said which of the two it was. Not awaited here: the lifecycle's own
@@ -171,18 +172,15 @@ export class WorkItemLifecycle {
     return this.gate(async () => { for (const id of ids) await this.stopItem(id); });
   }
 
-  finish(id: string, result: { output: string; failed?: boolean; generation?: number; executionId?: string; delivery: (item: WorkItemRow, output: string) => NewOutbox | NewOutbox[] }): Promise<void> {
+  finish(id: string, result: { output: string; failed?: boolean; generation?: number; executionId?: string; delivery: (item: WorkItemRow, output: string, failed: boolean) => NewOutbox | NewOutbox[] }): Promise<void> {
     return this.gate(async () => {
       const repo = this.deps.repo();
       const item = await repo.get(id);
       if (!item || item.status !== 'running' || (result.generation !== undefined && result.generation !== (item.recovery_gen ?? 0))
         || (result.executionId !== undefined && result.executionId !== item.execution_id)) return;
-      const todo = item.result_ref?.todoResult;
-      if (!result.failed && item.role === 'tasks' && todo?.workId === item.id && todo.runId === item.active_worker_run_id
-        && todo.mandateId === item.mandate_id && item.mandate_state === 'active' && typeof todo.text === 'string') {
-        result = { ...result, output: todo.text };
-      }
-      const finished = await repo.finishWithDelivery(id, result.output, result.failed === true, result.delivery(item, result.output),
+      const resolved = await this.deps.completion?.resolve?.(item);
+      if (resolved && (resolved.failed || !result.failed)) result = { ...result, ...resolved };
+      const finished = await repo.finishWithDelivery(id, result.output, result.failed === true, result.delivery(item, result.output, result.failed === true),
         { generation: item.recovery_gen ?? 0, executionId: result.executionId });
       if (finished) {
         this.deps.track(finished);
@@ -290,7 +288,7 @@ export class WorkItemLifecycle {
             const failed = !!evidence.failure;
             const result = failed ? `「${item.title}」未完成：${evidence.failure}` : evidence.output;
             await this.finish(id, { output: result, failed, generation: evidence.generation, executionId: evidence.executionId,
-              delivery: (row, output) => {
+              delivery: (row, output, failed) => {
                 const ref = row.result_ref as { docUrl?: string; operationId?: string } | null;
                 return workResultDelivery(row, { failed, output, dedupKey: `workitem:${row.id}:result:t${evidence.turn}${row.recovery_gen ? `:g${row.recovery_gen}` : ''}`,
                   source: ref?.docUrl ? `\n出处：${ref.docUrl}\n操作编号：${ref.operationId}` : '' });

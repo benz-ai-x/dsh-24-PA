@@ -7,10 +7,11 @@ import { sourceObjectId } from './repo/source-projection.js';
 import { effectiveSources } from './source-config.js';
 import type { SourceTarget } from './source-registry.js';
 import { frozenTarget } from './source-write-proof.js';
-import { todoObservation } from './source-todo-version.js';
+import { todoObservation, type TodoObservation } from './source-todo-version.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
-import { bindTodoInstruction, todoInstruction } from './todo-instruction.js';
-import { selectTodo, todoLine, type TodoPage } from './todo-page.js';
+import { bindTodoInstruction, todoInstruction, type TodoInstruction } from './todo-instruction.js';
+import { selectTodo, todoLine, todoLocator, todoPeople, type TodoPage } from './todo-page.js';
+import { todoPlatform } from './todo-selector.js';
 import { wecomWallTime } from './wecom.js';
 import { authorizeWorkAction } from './work-authorization.js';
 import { quotedWork, singleWrite, verifiedRegistration, type ReferenceContext } from './work-reference.js';
@@ -20,6 +21,7 @@ export interface TodoReference {
   runId: string;
   messageId: string;
   operationId?: string;
+  assigneeCount: number;
   guid: string;
   objectId: string;
   version: string;
@@ -39,25 +41,73 @@ export function todoGrant(mandate: WorkMandate, action: string, trigger: Trigger
 
 // The journal copies this reference to the specific run that produced the message.
 // Later runs can have different results without changing an earlier numbered list.
-export function todoResult(item: WorkItemRow, evidence: { page: TodoPage } | { operation: ActionOperationRow }) {
+export function todoResult(item: WorkItemRow, evidence: { page: TodoPage } | { operation: ActionOperationRow; verification: unknown }) {
   const binding = { workId: item.id, runId: item.active_worker_run_id, mandateId: item.mandate_id };
   if ('page' in evidence) {
     const record = { ...binding, text: evidence.page.text, page: evidence.page };
     return { ...record, digest: taskPlanFingerprint(record) };
   }
   const { id, params, receipt, status } = evidence.operation;
-  const read = receipt?.todoReadback;
+  const read = receipt?.todoReadback as TodoObservation | undefined;
+  const verification = evidence.verification;
+  const checked = verification && typeof verification === 'object' && 'state' in verification ? verification.state : null;
+  const verified = status === 'succeeded' && !!read && checked === 'verified';
   const platform = params.sourceTarget?.platform === 'wecom' ? '企微' : '飞书';
-  const heading = todoLine(`${platform} · ${params.sourceName} · ${params.summary ?? params.before?.body?.summary ?? '待办'}`);
+  const effect = params.kind === 'create' ? '新建' : params.kind === 'update' ? '改期'
+    : params.effect === 'self' ? '完成本人份额' : '完成整项';
+  const heading = todoLine(`${effect} · ${platform} · ${params.sourceName} · ${params.summary ?? params.before?.body?.summary ?? '待办'}`);
   const deadline = read?.dueHasTime && read.dueAt
     ? `${wecomWallTime(new Date(read.dueAt), params.timeZone)} ${params.timeZone}` : read?.dueDate ?? '未设置';
   const state = read?.status === 'completed' ? '已完成' :
-    ['completed', 'finished'].includes(read?.ownerStatus) ? '本人份额已完成，整项仍未完成' : '未完成';
-  const text = status === 'succeeded' && read
-    ? [heading, `截止时间 ${deadline}`, `平台状态 ${state}。工作成果需另行核对。`].join('\n')
-    : `${heading}\n待核对，请先查看原操作结果，不要重复提交。`;
-  const record = { ...binding, text, operationId: id, version: read?.version ?? null };
+    ['completed', 'finished'].includes(read?.ownerStatus ?? '') ? '本人份额已完成，整项仍未完成' : '未完成';
+  const lines = [heading];
+  if (receipt?.guid) lines.push(todoLocator(receipt.guid, receipt.url));
+  if (verified && read) {
+    lines.push(`负责人 ${todoPeople(read.assignees, params.sourceTarget.identity.ownerId) || '未核实'} · 截止时间 ${deadline}`,
+      `平台状态 ${state}。工作成果需另行核对。`);
+    if (params.channel === 'wecom' && (params.due?.dueAt || params.due?.dueDate)) lines.push('企微可能按截止时间提醒，24私助未另建提醒。');
+  } else {
+    const reason = checked === 'mismatch' ? '当前读回与原请求或首次核验有差异' : '尚未核实当前结果';
+    if (checked === 'mismatch' && verification && typeof verification === 'object' && 'differences' in verification
+      && Array.isArray(verification.differences)) lines.push(...verification.differences.map(todoLine));
+    lines.push(`${receipt?.platformAccepted ? '平台已接收，' : ''}${reason}。请到原平台核对，不要重复提交。`);
+  }
+  const record = { ...binding, text: lines.join('\n'), operationId: id, version: verified ? read!.version : null };
   return { ...record, digest: taskPlanFingerprint(record) };
+}
+
+export const todoPending = '待核对。请到原平台查看这次待办操作，暂时不要重复提交。';
+
+// A model turn can end normally even if a platform call was interrupted. A task
+// write needs its own confirmed outcome before the owner sees a success.
+export async function todoCompletion(repos: ReferenceContext['repos'], item: WorkItemRow) {
+  if (item.role !== 'tasks' || !item.mandate_id) return;
+  const todo = item.result_ref?.todoResult as ReturnType<typeof todoResult> | undefined;
+  if (todo && todo.workId === item.id && todo.runId === item.active_worker_run_id && todo.mandateId === item.mandate_id) {
+    const { digest, ...record } = todo;
+    if (item.mandate_state !== 'active' || digest !== taskPlanFingerprint(record)) {
+      return { output: '授权或原记录已变化，请核对后重新查询。', failed: true };
+    }
+    return { output: todo.text, failed: 'operationId' in todo && !todo.version };
+  }
+  const mandate = (await repos.workMandates.forWork(item.id))?.snapshot;
+  if (!mandate?.capabilities.some(grant => grant.todoInstruction)) return;
+  const [op] = await repos.operations.todoWritesForWork(item.id);
+  if (item.execution_scope?.input === 'followup' && op?.receipt?.todoReadback) return;
+  const output = op && op.status !== 'failed'
+    ? todoPending
+    : '尚未确认这次待办操作成功，请核对原指令和授权。';
+  return { output, failed: true };
+}
+
+export function todoScopeQuestion(instruction: TodoInstruction, reference: TodoReference) {
+  if (instruction.action !== 'task_complete' || reference.assigneeCount <= 1) return;
+  if (instruction.effect === 'whole' || (instruction.effect === 'self' && reference.sourceTarget.platform === 'wecom')) return;
+  if (instruction.effect === 'self') return '这条待办有多个负责人，尚未操作。请在飞书原件上完成本人的份额。';
+  const self = reference.sourceTarget.platform === 'wecom'
+    ? '只完成自己的份额请在原话后加“只完成我的部分”。'
+    : '只完成自己的份额请在飞书原件上办理。';
+  return `这条待办有多个负责人，尚未操作。${self}完成全部请加“确认完成整项”。请重新引用原列表或改期结果，保留原来的选项和完成指令。`;
 }
 
 function fromOperation(op: ActionOperationRow, item: WorkItemRow, mandate: WorkMandate, original: TriggerEventRow, selector: string) {
@@ -83,9 +133,9 @@ function fromOperation(op: ActionOperationRow, item: WorkItemRow, mandate: WorkM
   const expected = bindTodoInstruction(instruction, sourceId, { _authorization: auth }, reference);
   delete expected.action;
   if (!isDeepStrictEqual(params.request, { ...expected, _sourceTarget: target })) throw uncertain();
-  const channel = target.platform === 'feishu' ? ['飞书'] : ['企微', '企业微信'];
-  if (selector && ![params.sourceName, ...channel].includes(selector)) throw uncertain();
-  return { operationId, guid: read.guid, objectId: read.objectId, sourceTarget: target, version: read.version as string };
+  const channel = todoPlatform(selector);
+  if (selector && (channel ? channel !== target.platform : selector !== params.sourceName || /^\d+$/u.test(selector))) throw uncertain();
+  return { operationId, assigneeCount: read.assignees.length, guid: read.guid, objectId: read.objectId, sourceTarget: target, version: read.version as string };
 }
 
 export async function todoReference(context: ReferenceContext, trigger: TriggerEventRow, selector: string): Promise<TodoReference> {
@@ -106,7 +156,8 @@ export async function todoReference(context: ReferenceContext, trigger: TriggerE
   const op = ops[0];
   const page = 'page' in result ? result.page : null;
   if (page ? ops.length || page.text !== result.text || mandate.capabilities.some(g => g.effect === 'write')
-    : !op || ops.length !== 1 || !isDeepStrictEqual(todoResult({ ...item, active_worker_run_id: run.id }, { operation: op }), result)) throw uncertain();
+    : !op || ops.length !== 1 || !('version' in result) || !result.version
+      || !isDeepStrictEqual(todoResult({ ...item, active_worker_run_id: run.id }, { operation: op, verification: { state: 'verified' } }), result)) throw uncertain();
   const chosen = page ? selectTodo(page, selector) : fromOperation(op!, item, mandate, original, selector);
   const target = chosen.sourceTarget;
   if (!/^[a-f0-9]{64}$/.test(chosen.version)) throw uncertain();

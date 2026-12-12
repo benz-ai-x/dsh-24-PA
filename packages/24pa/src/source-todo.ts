@@ -3,6 +3,7 @@ import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import type { SourceProjectionRepo, SourceMembershipRow, SourceObservation, ObservedSourceItem, SourceRoles } from './repo/source-projection.js';
 import type { TaskRow, ActionOperationRow } from './repo.js';
 import { sourceObjectId } from './repo/source-projection.js';
+import { activeTodoPerson } from './source-todo-reader.js';
 import { buildTodoPage, type TodoPage, type TodoRead } from './todo-page.js';
 import { localDay } from './calendar-time.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -130,11 +131,20 @@ export class SourceTodo {
       if (!current || sourceScopeFingerprint(current) !== scope.scopeHash) throw new Error('查询期间来源配置已改变，请重新查询。');
       const filter = role ?? source.filter as TodoRole;
       let unknownRoles = 0, matching = 0;
-      const rows = cache.items.map(row => {
+      // An interactive reply can only include objects read under this call's identity.
+      // A failed or partial scan leaves historical memberships for the local history panel.
+      const live = reads?.get(source.id);
+      const visible = reads && refresh ? cache.items.filter(row => {
+        const item = live?.items.get(row.native_id);
+        return live && item?.active && row.identity_key === live.target.identityKey
+          && row.observed_at.getTime() === live.observedAt.getTime() && isDeepStrictEqual(item.body, row.body)
+          && isDeepStrictEqual(item.locator, row.locator);
+      }) : cache.items;
+      const rows = visible.map(row => {
         const assigned = relations.some(operation => {
           const target = operation.params.sourceTarget as SourceTarget | undefined;
           return target?.identityKey === row.identity_key && target.platform === row.platform && operation.receipt?.guid === row.native_id
-            && Array.isArray(operation.params.assigneeIds) && operation.params.assigneeIds.some((id: string) => id !== target.identity.ownerId && Array.isArray(row.body.assignees) && row.body.assignees.some((person: any) => person.id === id && !['removed', 'reject', 'notshow'].includes(person.state)))
+            && Array.isArray(operation.params.assigneeIds) && operation.params.assigneeIds.some((id: string) => id !== target.identity.ownerId && Array.isArray(row.body.assignees) && row.body.assignees.some((person: any) => person.id === id && activeTodoPerson(person)))
             && typeof operation.params.instruction === 'string' && operation.params.instruction.trim();
         });
         const roles = assigned ? { ...row.roles, values: [...new Set([...row.roles.values, 'assigned'])], unknown: row.roles.unknown?.filter(value => value !== 'assigned') } : row.roles;
@@ -143,6 +153,7 @@ export class SourceTodo {
       });
       let state = !source.enabled ? 'disabled' : failure ? 'failed' : !refreshed && stored?.evidence?.state === 'failed' ? 'failed'
         : !refreshed && stored?.evidence?.state !== 'verified' ? 'unverified' : observation?.state ?? 'unverified';
+      if (live && visible.length !== cache.items.length && state === 'complete') state = 'partial';
       if (state === 'complete' && unknownRoles) state = 'partial';
       if (state === 'complete' && status === 'canceled') state = 'partial';
       const fresh = refreshed && state === 'complete';

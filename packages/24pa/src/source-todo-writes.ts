@@ -6,7 +6,7 @@ import type { PaConfig } from './config.js';
 import { effectiveSources, selectSource, sourceScopeFingerprint, SourcePreparationError } from './source-config.js';
 import { sourceIdentityKey, type SourceRegistry, type SourceTarget } from './source-registry.js';
 import type { SourceTodo } from './source-todo.js';
-import type { SourceTodoReader, TodoPerson } from './source-todo-reader.js';
+import { activeTodoPerson, type SourceTodoReader, type TodoPerson } from './source-todo-reader.js';
 import type { Repos, WorkItemRow, ActionOperationRow } from './repo.js';
 import { sourceObjectId, type ObservedSourceItem } from './repo/source-projection.js';
 import { ExternalOperations, isCandidateOperation } from './external-operations.js';
@@ -303,7 +303,7 @@ export class SourceTodoWrites {
     const observation = todoObservation(target, current);
     if (observation.version !== params.versionCheck.expected || observation.objectId !== params.request.objectId
       || !current.active || observation.status !== 'open') throw new Error('原待办版本已变化或已结束，请重新查询后明确操作。');
-    const people = (current.body.assignees as TodoPerson[]).filter(person => !['removed', 'reject', 'notshow'].includes(person.state ?? ''));
+    const people = (current.body.assignees as TodoPerson[]).filter(activeTodoPerson);
     if (!people.length || !current.roles.values.some(role => role === 'responsible' || role === 'creator')) {
       throw new Error('无法核实负责人或本人变更权限，请先核对原待办。');
     }
@@ -431,7 +431,7 @@ export class SourceTodoWrites {
     if (params.summary !== undefined && params.summary !== observed.body.summary) differences.push('标题与请求不符');
     if (params.description !== undefined && params.description !== observed.body.description) differences.push('描述与请求不符');
     if (params.due && JSON.stringify(canonical(params.due)) !== JSON.stringify(canonical({ dueAt: observed.body.dueAt, dueDate: observed.body.dueDate, dueHasTime: observed.body.dueHasTime }))) differences.push('截止时间或精度与请求不符');
-    if (params.assigneeIds?.some((expected: string) => !(observed.body.assignees as TodoPerson[] ?? []).some(person => person.id === expected && !['removed', 'reject', 'notshow'].includes(person.state ?? '')))) differences.push('请求的负责人未在原对象中落实，请沿该对象补齐分派');
+    if (params.assigneeIds?.some((expected: string) => !(observed.body.assignees as TodoPerson[] ?? []).some(person => person.id === expected && activeTodoPerson(person)))) differences.push('请求的负责人未在原对象中落实，请沿该对象补齐分派');
     if (kind === 'complete' && (params.effect === 'whole' ? observed.body.status !== 'completed' : !['finished', 'completed'].includes(String(observed.body.ownerStatus)))) differences.push('所选完成范围尚未在原平台读回确认');
     if (kind === 'cancel' && (params.effect === 'whole' ? observed.body.status !== 'canceled' : observed.body.ownerStatus !== 'removed')) differences.push('删除或退出影响尚未在原平台读回确认');
     if (params.versionCheck) {
