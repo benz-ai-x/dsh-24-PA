@@ -145,6 +145,14 @@ const submitAction = (noteId, extra = {}) => ({
   ...extra,
 });
 const clickCard = (eventId, token) => inject(ownerEvent(eventId, { kind: 'card', cardAction: { value: { pa24: 'review', token } } }));
+// A decision and its notification commit before the document refresh. Let
+// that refresh finish before checking sync status or changing the shared stub.
+const decideAndWaitForSync = async (eventId, token, label) => {
+  await clickCard(eventId, token);
+  const key = `${token.slice(0, 12)}:${eventId}`;
+  await waitOutbox(`review:${key}`, `${label}通知`);
+  await waitOutbox(`reviewsync:${key}`, `${label}的文档状态同步通知`);
+};
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pa24-f06-'));
@@ -290,8 +298,7 @@ describe('F06 手写笔记整理与人工审核（真实 Loader + 隔离 PG）',
     }
     expect(foreign?.status).toBe('rejected');
     expect((await rows(`select count(*)::int as n from pa24.review_decision`))[0].n).toBe(0);
-    await clickCard('evt-card-1', approveToken);
-    await waitOutbox(`review:${approveToken.slice(0, 12)}:`, '批准通知', 30_000);
+    await decideAndWaitForSync('evt-card-1', approveToken, '批准');
     expect((await rows(`select decision from pa24.review_decision where version_id='N-2:v1'`))).toEqual([{ decision: 'approve' }]);
     expect((await rows(`select status from pa24.note_version where id='N-2:v1'`))[0].status).toBe('approved');
     expect((await rows(`select status from pa24.note where id='N-2'`))[0].status).toBe('approved');
@@ -316,8 +323,7 @@ describe('F06 手写笔记整理与人工审核（真实 Loader + 隔离 PG）',
     await inject(ownerEvent('evt-org-3', { text: '整理这份笔记', parentMessageId: ack.message_id }));
     await waitWorkItem('整理 N-3', 'N-3 识别完成');
     const [returnToken] = (await rows(`select token from pa24.review_token where version_id='N-3:v1' and action='return'`)).map(r => r.token);
-    await clickCard('evt-card-3', returnToken);
-    await waitOutbox(`review:${returnToken.slice(0, 12)}:`, '退回通知', 30_000);
+    await decideAndWaitForSync('evt-card-3', returnToken, '退回');
     expect((await rows(`select status from pa24.note_version where id='N-3:v1'`))[0].status).toBe('returned');
     expect((await rows(`select status from pa24.note where id='N-3'`))[0].status).toBe('returned');
   });
@@ -353,8 +359,7 @@ describe('F06 手写笔记整理与人工审核（真实 Loader + 隔离 PG）',
     const v1fp = (await rows(`select fingerprint from pa24.note_version where id='N-2:v1'`))[0].fingerprint;
     expect(v2.fingerprint).not.toBe(v1fp);
     const [v2Approve] = (await rows(`select token from pa24.review_token where version_id='N-2:v2' and action='approve'`)).map(r => r.token);
-    await clickCard('evt-card-v2', v2Approve);
-    await waitOutbox(`review:${v2Approve.slice(0, 12)}:`, 'v2 批准通知', 30_000);
+    await decideAndWaitForSync('evt-card-v2', v2Approve, 'v2 批准');
     const decisions = await rows(`select version_id, decision from pa24.review_decision where note_id='N-2' order by decided_at`);
     expect(decisions).toEqual([{ version_id: 'N-2:v1', decision: 'approve' }, { version_id: 'N-2:v2', decision: 'approve' }]);
   });
