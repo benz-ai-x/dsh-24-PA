@@ -146,7 +146,7 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     const objectClause = tail.slice(tail.indexOf('的') + 1);
     // An attribution can have its own modifier, e.g. 包含报价单的材料.
     // Otherwise a copula or count after 的 starts a separate assertion.
-    const modifier = /^(?:为期[0-9一二三四五六七八九十几数多半两]+个?(?:年|月|周|天)|(?:只|仅)?有[0-9一二三四五六七八九十几多半两]+页|(?:有(?![0-9一二三四五六七八九十几数多半两]+(?:份|个|件|张|本|项))|包括|包含).+)的./u;
+    const modifier = /^共?(?:为期[0-9一二三四五六七八九十几数多半两]+个?(?:年|月|周|天)|(?:只|仅)?有[0-9一二三四五六七八九十几多半两]+页|(?:有(?![0-9一二三四五六七八九十几数多半两]+(?:份|个|件|张|本|项))|包括|包含).+)的./u;
     const independent = /^(?:则|就|却|也|才|又|还|都|全|共|仍|只|仅|正|应当|应该|应|必须|需要|将)*(?:是|为(?!民服务)|改为|改成|变为|只有|仅有|包括|包含|有(?=[0-9一二三四五六七八九十几数多半两]))/u;
     if (!outer || !(result || signed || reviewed) || (independent.test(objectClause) && !modifier.test(objectClause))) return true;
     // Do not merge the end of an object and the next actor across a space.
@@ -155,22 +155,18 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     const last = words.at(-1)!;
     const object = subject.action.slice(outer.length);
     const name = object.slice(0, -last.length);
-    // A word followed by a version number may be a project label.
-    // Do not join two separate subjects such as “PPT A 公司…”.
-    const previousWord = words.at(-2) ?? '';
-    const product = words.at(-3) ?? '';
-    const withVersion = /^[A-Za-z]+[0-9]+$/u.test(name) && /^\d+$/u.test(previousWord)
-      && name.length > previousWord.length && product.endsWith(name.slice(0, -previousWord.length)) && name.endsWith(previousWord);
-    // A numbered object plus a second actor can be two instructions.
-    // A visit with a complete relative clause has already been checked
-    // above. For bare 来 require a concrete object of the earlier action.
-    const singleWord = previousWord.endsWith(name) && /^[A-Za-z0-9_-]+$/u.test(name);
-    const numbered = withVersion || (previousWord.endsWith(name) && /^\p{Script=Han}+\d+$/u.test(name));
-    const material = /(?:材料|文件|合同|表格|表单|资料|文档|报表|申请表|记录|发票|单据|报价单|报告|方案|文稿|原件|附件|证明)$/u.test(objectClause);
-    const materialTask = /^(?:整理|准备|处理|归档|查看|收集|查阅|汇总|检查|核对|审核|复核)$/u.test(outer);
-    const projectVisit = marker[0] !== '来' && last.startsWith('项目');
-    const named = /^(?:项目|公司|客户)/u.test(last)
-      && (singleWord || (numbered && (projectVisit || (materialTask && material))));
+    // Keep the word boundary. In 附件1 公司财务, the first noun can
+    // stand alone as the owner's object. Nothing in 财务's clause can
+    // turn that noun into a company name. The same applies to PDF 1.
+    // Retain a single code, a product name + version (Office 365), or
+    // a promotional date (双11) immediately qualifying the next noun.
+    const previous = words.at(-2) ?? '';
+    const singleCode = previous.endsWith(name) && /^[A-Za-z0-9_-]+$/u.test(name);
+    const date = previous.endsWith(name) && /^双\d{1,2}$/u.test(name);
+    const product = name.slice(0, -previous.length);
+    const version = /^\d+$/u.test(previous) && name.endsWith(previous)
+      && /^[A-Za-z]*[a-z][A-Za-z]*$/u.test(product) && words.at(-3)?.endsWith(product);
+    const named = /^(?:项目|公司|客户)/u.test(last) && (singleCode || date || version);
     const describesContent = words.length === 1 || last.length >= object.length || named;
     if (!describesContent) return true;
   }
