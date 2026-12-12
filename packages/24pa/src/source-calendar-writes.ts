@@ -23,7 +23,7 @@ interface SourceCalendarWritesDeps {
   lark(args: string[]): Promise<{ data: any }>;
   wecom(args: string[]): Promise<{ data: any }>;
   gate<T>(key: string, work: () => Promise<T>): Promise<T>;
-  mirror?(target: SourceTarget, item: ObservedSourceItem, mode: 'write' | 'recheck'): Promise<void>;
+  mirror?(target: SourceTarget, item: ObservedSourceItem, mode: 'write' | 'recheck', receiptBefore?: ObservedSourceItem | null): Promise<void>;
 }
 const requestFields = ['sourceId', 'company', 'project', 'calendarId', 'channel', 'objectId', 'eventId', 'summary', 'title', 'start', 'end', 'durationMinutes',
   'timeZone', 'attendees', 'rrule', 'repeatScope', 'instanceStart', 'effect', 'reminderMinutes', 'instruction', '_authorization'];
@@ -209,7 +209,8 @@ export class SourceCalendarWrites {
     // when the source is subsequently removed; it never calls create.
     const observed = this.receiptItem(target, params, eventId, event);
     await this.deps.repos().sourceProjection.recordReceipt(id, target, observed);
-    await this.deps.mirror?.(target, observed, settledBy ? 'recheck' : 'write');
+    if (settledBy) await this.deps.mirror?.(target, observed, 'recheck', params.before ?? null);
+    else await this.deps.mirror?.(target, observed, 'write');
     await this.deps.repos().operations.update(id, { status: 'succeeded', receipt });
     return receipt;
   }

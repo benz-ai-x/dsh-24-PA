@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { action } from '../../lib/panel.js';
+import { eventFingerprint } from '../../lib/util.js';
 import { QUOTE_A as A, routingFixture, ownerMessage, until, leadTurn, EVENT_E } from '../helpers/routing-runtime.mjs';
 
 // #352: what comes of a platform write the ledger has no answer for. The platform may hold the object while the
@@ -477,11 +478,11 @@ describe('沿用原操作读回其他写入（#352）', () => {
     expect(await writes(f)).toEqual(before);
   });
 
-  async function oldReminder(f, type, sourceId) {
+  async function oldReminder(f, type, sourceId, fingerprint = 'old') {
     const reminders = f.rt.repos.reminders;
     const dueAt = new Date(Date.now() + 3600000);
     await reminders.insertRule({ id: 'old', kind: 'once', text: '旧提醒', record: {}, status: 'active', next_due_at: dueAt, time_zone: 'Asia/Shanghai',
-      origin_expression: '明天', source: 'test', link_source_type: type, link_source_id: sourceId, link_fingerprint: 'old' });
+      origin_expression: '明天', source: 'test', link_source_type: type, link_source_id: sourceId, link_fingerprint: fingerprint });
     await reminders.insertOccurrence({ id: 'sent', ruleId: 'old', dueAt: new Date() });
     await reminders.updateOccurrence('sent', { status: 'sent' });
     await reminders.insertOccurrence({ id: 'pending', ruleId: 'old', dueAt });
@@ -566,5 +567,21 @@ describe('沿用原操作读回其他写入（#352）', () => {
     await expect(f.rt.sourceTodoWrites.write(item, 'update', args)).rejects.toThrow(/待办状态已变化/);
     expect(await writes(f)).toEqual(before);
     expect(await f.rt.repos.operations.get(operationId)).toMatchObject({ status: 'failed', params: { before: { body: { summary: todo.summary } } } });
+  });
+
+  it('核对写入时收到较早的改期回执，不能停掉跟随后续安排的有效提醒', async () => {
+    const { f, workId } = await granted();
+    const item = await f.rt.repos.workItems.get(workId);
+    const { eventId } = await f.rt.sourceCalendarWrites.write(item, 'create', { ...CREATE, sourceId: 'cal-team' });
+    const { operationId } = await f.rt.sourceCalendarWrites.write(item, 'update', { ...patch, eventId });
+    await f.rt.sourceCalendarWrites.write(item, 'update', { ...patch, eventId, summary: '最新安排' });
+    const latest = await f.rt.repos.calendar.findEvent(eventId);
+    await oldReminder(f, 'calendar', eventId, eventFingerprint(latest));
+    await lose(f, workId, operationId, { _externalResult: { data: { event: { event_id: eventId } } } });
+    expect(await f.rt.operationReceipts.recheck(workId)).toMatchObject([{ operationId, outcome: 'settled', by: 'returned' }]);
+    expect(await f.rt.repos.calendar.findEvent(eventId)).toMatchObject({ summary: '最新安排' });
+    expect(await f.rt.repos.reminders.getRule('old')).toMatchObject({ status: 'active' });
+    expect(await f.rt.repos.reminders.occurrenceCounts('old')).toEqual({ sent: 1, pending: 1, canceled: 0 });
+    expect(await notices(f)).toEqual([]);
   });
 });

@@ -1,0 +1,241 @@
+{
+  "head": "5413082c4782b92aa64bae8ecd421e55fe9adbfd",
+  "browser": "Chrome/158.0.8127.108",
+  "screens": {
+    "work-1280x800-light": {
+      "text": "交办概览\n\n需核对\n\n在团队日历上建一个复盘会\n\n原运行含未核对动作，请先在运行记录逐项核对。\n\n来源：feishu · 结果回到：feishu:ou_test_owner\n\n查看原交办会话\n平台操作核对\n\n读取原平台记录，查实后补记本地回执。不会重新执行或发送通知。\n\n结果未知\n团队日历（cal-team）\ncalendar.create\n\n操作编号 source-calendar:create:pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b:baa0517ad3e075037456b76d9110c3304134970dd83332bf15e490faa2e59e40\n\n现在核对\n\n完成标准：读操作带新鲜度说明；写操作取得平台回执（日程标识）后交回；规划建议按事实/建议/来源/缺失四栏给出。\n\n交办操作\n停止当前交办\n建立关联新目标\n\n停止不会撤销已完成动作或关联待办；实际停止结果单独留档。\n\n确认针对这项交办执行所选操作\n提交交办操作\n操作与验收历史\n关联执行记录 1\n2026/12/12 15:54:25 · worker-run-b70a5f5f-4d0a-4f2a-9b96-81e8778facc2\n结果待核对 · 仅保存",
+      "background": "rgb(255, 255, 255)",
+      "focused": true,
+      "visible": true,
+      "overflow": 0,
+      "badges": [
+        {
+          "label": "需核对",
+          "svg": true
+        },
+        {
+          "label": "结果未知",
+          "svg": true
+        }
+      ]
+    },
+    "work-1280x800-dark": {
+      "text": "交办概览\n\n需核对\n\n在团队日历上建一个复盘会\n\n原运行含未核对动作，请先在运行记录逐项核对。\n\n来源：feishu · 结果回到：feishu:ou_test_owner\n\n查看原交办会话\n平台操作核对\n\n读取原平台记录，查实后补记本地回执。不会重新执行或发送通知。\n\n结果未知\n团队日历（cal-team）\ncalendar.create\n\n操作编号 source-calendar:create:pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b:baa0517ad3e075037456b76d9110c3304134970dd83332bf15e490faa2e59e40\n\n现在核对\n\n完成标准：读操作带新鲜度说明；写操作取得平台回执（日程标识）后交回；规划建议按事实/建议/来源/缺失四栏给出。\n\n交办操作\n停止当前交办\n建立关联新目标\n\n停止不会撤销已完成动作或关联待办；实际停止结果单独留档。\n\n确认针对这项交办执行所选操作\n提交交办操作\n操作与验收历史\n关联执行记录 1\n2026/12/12 15:54:25 · worker-run-b70a5f5f-4d0a-4f2a-9b96-81e8778facc2\n结果待核对 · 仅保存",
+      "background": "rgb(21, 21, 23)",
+      "focused": true,
+      "visible": true,
+      "overflow": 0,
+      "badges": [
+        {
+          "label": "需核对",
+          "svg": true
+        },
+        {
+          "label": "结果未知",
+          "svg": true
+        }
+      ]
+    },
+    "work-1440x900-light": {
+      "text": "交办概览\n\n需核对\n\n在团队日历上建一个复盘会\n\n原运行含未核对动作，请先在运行记录逐项核对。\n\n来源：feishu · 结果回到：feishu:ou_test_owner\n\n查看原交办会话\n平台操作核对\n\n读取原平台记录，查实后补记本地回执。不会重新执行或发送通知。\n\n结果未知\n团队日历（cal-team）\ncalendar.create\n\n操作编号 source-calendar:create:pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b:baa0517ad3e075037456b76d9110c3304134970dd83332bf15e490faa2e59e40\n\n现在核对\n\n完成标准：读操作带新鲜度说明；写操作取得平台回执（日程标识）后交回；规划建议按事实/建议/来源/缺失四栏给出。\n\n交办操作\n停止当前交办\n建立关联新目标\n\n停止不会撤销已完成动作或关联待办；实际停止结果单独留档。\n\n确认针对这项交办执行所选操作\n提交交办操作\n操作与验收历史\n关联执行记录 1\n2026/12/12 15:54:25 · worker-run-b70a5f5f-4d0a-4f2a-9b96-81e8778facc2\n结果待核对 · 仅保存",
+      "background": "rgb(255, 255, 255)",
+      "focused": true,
+      "visible": true,
+      "overflow": 0,
+      "badges": [
+        {
+          "label": "需核对",
+          "svg": true
+        },
+        {
+          "label": "结果未知",
+          "svg": true
+        }
+      ]
+    },
+    "work-1440x900-dark": {
+      "text": "交办概览\n\n需核对\n\n在团队日历上建一个复盘会\n\n原运行含未核对动作，请先在运行记录逐项核对。\n\n来源：feishu · 结果回到：feishu:ou_test_owner\n\n查看原交办会话\n平台操作核对\n\n读取原平台记录，查实后补记本地回执。不会重新执行或发送通知。\n\n结果未知\n团队日历（cal-team）\ncalendar.create\n\n操作编号 source-calendar:create:pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b:baa0517ad3e075037456b76d9110c3304134970dd83332bf15e490faa2e59e40\n\n现在核对\n\n完成标准：读操作带新鲜度说明；写操作取得平台回执（日程标识）后交回；规划建议按事实/建议/来源/缺失四栏给出。\n\n交办操作\n停止当前交办\n建立关联新目标\n\n停止不会撤销已完成动作或关联待办；实际停止结果单独留档。\n\n确认针对这项交办执行所选操作\n提交交办操作\n操作与验收历史\n关联执行记录 1\n2026/12/12 15:54:25 · worker-run-b70a5f5f-4d0a-4f2a-9b96-81e8778facc2\n结果待核对 · 仅保存",
+      "background": "rgb(21, 21, 23)",
+      "focused": true,
+      "visible": true,
+      "overflow": 0,
+      "badges": [
+        {
+          "label": "需核对",
+          "svg": true
+        },
+        {
+          "label": "结果未知",
+          "svg": true
+        }
+      ]
+    },
+    "work-1920x1080-light": {
+      "text": "交办概览\n\n需核对\n\n在团队日历上建一个复盘会\n\n原运行含未核对动作，请先在运行记录逐项核对。\n\n来源：feishu · 结果回到：feishu:ou_test_owner\n\n查看原交办会话\n平台操作核对\n\n读取原平台记录，查实后补记本地回执。不会重新执行或发送通知。\n\n结果未知\n团队日历（cal-team）\ncalendar.create\n\n操作编号 source-calendar:create:pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b:baa0517ad3e075037456b76d9110c3304134970dd83332bf15e490faa2e59e40\n\n现在核对\n\n完成标准：读操作带新鲜度说明；写操作取得平台回执（日程标识）后交回；规划建议按事实/建议/来源/缺失四栏给出。\n\n交办操作\n停止当前交办\n建立关联新目标\n\n停止不会撤销已完成动作或关联待办；实际停止结果单独留档。\n\n确认针对这项交办执行所选操作\n提交交办操作\n操作与验收历史\n关联执行记录 1\n2026/12/12 15:54:25 · worker-run-b70a5f5f-4d0a-4f2a-9b96-81e8778facc2\n结果待核对 · 仅保存",
+      "background": "rgb(255, 255, 255)",
+      "focused": true,
+      "visible": true,
+      "overflow": 0,
+      "badges": [
+        {
+          "label": "需核对",
+          "svg": true
+        },
+        {
+          "label": "结果未知",
+          "svg": true
+        }
+      ]
+    },
+    "work-1920x1080-dark": {
+      "text": "交办概览\n\n需核对\n\n在团队日历上建一个复盘会\n\n原运行含未核对动作，请先在运行记录逐项核对。\n\n来源：feishu · 结果回到：feishu:ou_test_owner\n\n查看原交办会话\n平台操作核对\n\n读取原平台记录，查实后补记本地回执。不会重新执行或发送通知。\n\n结果未知\n团队日历（cal-team）\ncalendar.create\n\n操作编号 source-calendar:create:pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b:baa0517ad3e075037456b76d9110c3304134970dd83332bf15e490faa2e59e40\n\n现在核对\n\n完成标准：读操作带新鲜度说明；写操作取得平台回执（日程标识）后交回；规划建议按事实/建议/来源/缺失四栏给出。\n\n交办操作\n停止当前交办\n建立关联新目标\n\n停止不会撤销已完成动作或关联待办；实际停止结果单独留档。\n\n确认针对这项交办执行所选操作\n提交交办操作\n操作与验收历史\n关联执行记录 1\n2026/12/12 15:54:25 · worker-run-b70a5f5f-4d0a-4f2a-9b96-81e8778facc2\n结果待核对 · 仅保存",
+      "background": "rgb(21, 21, 23)",
+      "focused": true,
+      "visible": true,
+      "overflow": 0,
+      "badges": [
+        {
+          "label": "需核对",
+          "svg": true
+        },
+        {
+          "label": "结果未知",
+          "svg": true
+        }
+      ]
+    },
+    "runs-1280x800-light": {
+      "text": "投递\n结果投递与原 Outbox\n投递失败\n补投只重发原结果，接收者不变，业务不会重跑。\n结果投递与补投\n\n完整文本 · 投递失败\n\nfeishu · 固定接收者 ou_test_owner\n\n明确补投此结果",
+      "background": "rgb(255, 255, 255)",
+      "focused": true,
+      "visible": true,
+      "overflow": 0,
+      "badges": [
+        {
+          "label": "投递失败",
+          "svg": true
+        }
+      ]
+    },
+    "runs-1280x800-dark": {
+      "text": "投递\n结果投递与原 Outbox\n投递失败\n补投只重发原结果，接收者不变，业务不会重跑。\n结果投递与补投\n\n完整文本 · 投递失败\n\nfeishu · 固定接收者 ou_test_owner\n\n明确补投此结果",
+      "background": "rgb(21, 21, 23)",
+      "focused": true,
+      "visible": true,
+      "overflow": 0,
+      "badges": [
+        {
+          "label": "投递失败",
+          "svg": true
+        }
+      ]
+    },
+    "runs-1440x900-light": {
+      "text": "投递\n结果投递与原 Outbox\n投递失败\n补投只重发原结果，接收者不变，业务不会重跑。\n结果投递与补投\n\n完整文本 · 投递失败\n\nfeishu · 固定接收者 ou_test_owner\n\n明确补投此结果",
+      "background": "rgb(255, 255, 255)",
+      "focused": true,
+      "visible": true,
+      "overflow": 0,
+      "badges": [
+        {
+          "label": "投递失败",
+          "svg": true
+        }
+      ]
+    },
+    "runs-1440x900-dark": {
+      "text": "投递\n结果投递与原 Outbox\n投递失败\n补投只重发原结果，接收者不变，业务不会重跑。\n结果投递与补投\n\n完整文本 · 投递失败\n\nfeishu · 固定接收者 ou_test_owner\n\n明确补投此结果",
+      "background": "rgb(21, 21, 23)",
+      "focused": true,
+      "visible": true,
+      "overflow": 0,
+      "badges": [
+        {
+          "label": "投递失败",
+          "svg": true
+        }
+      ]
+    },
+    "runs-1920x1080-light": {
+      "text": "投递\n结果投递与原 Outbox\n投递失败\n补投只重发原结果，接收者不变，业务不会重跑。\n结果投递与补投\n\n完整文本 · 投递失败\n\nfeishu · 固定接收者 ou_test_owner\n\n明确补投此结果",
+      "background": "rgb(255, 255, 255)",
+      "focused": true,
+      "visible": true,
+      "overflow": 0,
+      "badges": [
+        {
+          "label": "投递失败",
+          "svg": true
+        }
+      ]
+    },
+    "runs-1920x1080-dark": {
+      "text": "投递\n结果投递与原 Outbox\n投递失败\n补投只重发原结果，接收者不变，业务不会重跑。\n结果投递与补投\n\n完整文本 · 投递失败\n\nfeishu · 固定接收者 ou_test_owner\n\n明确补投此结果",
+      "background": "rgb(21, 21, 23)",
+      "focused": true,
+      "visible": true,
+      "overflow": 0,
+      "badges": [
+        {
+          "label": "投递失败",
+          "svg": true
+        }
+      ]
+    },
+    "work-english": {
+      "text": "Work overview\n\nNeeds reconciliation\n\n在团队日历上建一个复盘会\n\nReview unresolved operations in run history before continuing.\n\nOrigin: feishu · Results return to: feishu:ou_test_owner\n\nOpen original work session\nPlatform receipts\n\nRead the original platform records and save verified receipts locally. No action is repeated and no notification is sent.\n\nUnknown\n团队日历（cal-team）\ncalendar.create\n\nOperation ID source-calendar:create:pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b:baa0517ad3e075037456b76d9110c3304134970dd83332bf15e490faa2e59e40\n\nCheck now\n\nCompletion criteria: 读操作带新鲜度说明；写操作取得平台回执（日程标识）后交回；规划建议按事实/建议/来源/缺失四栏给出。\n\nWork action\nStop current work\nCreate a linked new goal\n\nStopping keeps completed actions and linked tasks. Actual stop confirmation is recorded separately.\n\nConfirm this action on the selected work\nSubmit work action\nControl and acceptance history\nLinked runs 1\n12/12/2026, 15:54:25 · worker-run-b70a5f5f-4d0a-4f2a-9b96-81e8778facc2\nNeeds reconciliation · Saved only",
+      "background": "rgb(255, 255, 255)",
+      "focused": true,
+      "visible": true,
+      "overflow": 0,
+      "badges": [
+        {
+          "label": "Needs reconciliation",
+          "svg": true
+        },
+        {
+          "label": "Unknown",
+          "svg": true
+        }
+      ]
+    },
+    "runs-english": {
+      "text": "Delivery\nDelivery and original Outbox\nDelivery failed\nRetry sends the original result to the same recipient without rerunning the Skill.\nDelivery and retry\n\nFull text · Delivery failed\n\nfeishu · Pinned recipient ou_test_owner\n\nRetry this delivery",
+      "background": "rgb(255, 255, 255)",
+      "focused": true,
+      "visible": true,
+      "overflow": 0,
+      "badges": [
+        {
+          "label": "Delivery failed",
+          "svg": true
+        }
+      ]
+    }
+  },
+  "states": {
+    "unresolved": "建复盘会\n\nWork ID: pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b\n\nWork overview\n\nNeeds reconciliation\n\n在团队日历上建一个复盘会\n\nReview unresolved operations in run history before continuing.\n\nOrigin: feishu · Results return to: feishu:ou_test_owner\n\nOpen original work session\nPlatform receipts\n\nRead the original platform records and save verified receipts locally. No action is repeated and no notification is sent.\n\nUnknown\n团队日历（cal-team）\ncalendar.create\n\nOperation ID source-calendar:create:pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b:baa0517ad3e075037456b76d9110c3304134970dd83332bf15e490faa2e59e40\n\nLast checked 12/12/2026, 15:54:40\n\nCalendar data is incomplete. The operation remains unverified.\n\nOriginal diagnostic\n\nSaved 0 receipts. 1 still need verification. Work status is unchanged.\n\nCheck now\n\nCompletion criteria: 读操作带新鲜度说明；写操作取得平台回执（日程标识）后交回；规划建议按事实/建议/来源/缺失四栏给出。\n\nWork action\nStop current work\nCreate a linked new goal\n\nStopping keeps completed actions and linked tasks. Actual stop confirmation is recorded separately.\n\nConfirm this action on the selected work\nSubmit work action\nControl and acceptance history\nLinked runs 1\n12/12/2026, 15:54:25 · worker-run-b70a5f5f-4d0a-4f2a-9b96-81e8778facc2\nNeeds reconciliation · Saved only",
+    "unresolvedAfterRefresh": "建复盘会\n\nWork ID: pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b\n\nWork overview\n\nNeeds reconciliation\n\n在团队日历上建一个复盘会\n\nReview unresolved operations in run history before continuing.\n\nOrigin: feishu · Results return to: feishu:ou_test_owner\n\nOpen original work session\nPlatform receipts\n\nRead the original platform records and save verified receipts locally. No action is repeated and no notification is sent.\n\nUnknown\n团队日历（cal-team）\ncalendar.create\n\nOperation ID source-calendar:create:pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b:baa0517ad3e075037456b76d9110c3304134970dd83332bf15e490faa2e59e40\n\nLast checked 12/12/2026, 15:54:40\n\nCalendar data is incomplete. The operation remains unverified.\n\nOriginal diagnostic\nCheck now\n\nCompletion criteria: 读操作带新鲜度说明；写操作取得平台回执（日程标识）后交回；规划建议按事实/建议/来源/缺失四栏给出。\n\nWork action\nStop current work\nCreate a linked new goal\n\nStopping keeps completed actions and linked tasks. Actual stop confirmation is recorded separately.\n\nConfirm this action on the selected work\nSubmit work action\nControl and acceptance history\nLinked runs 1\n12/12/2026, 15:54:25 · worker-run-b70a5f5f-4d0a-4f2a-9b96-81e8778facc2\nNeeds reconciliation · Saved only",
+    "loading": "助理交办\n\n交办标识：pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b\n\n正在读取交办…",
+    "error": "助理交办\n\n交办标识：pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b\n\n交办读取失败：dsh HTTP 503\n\n重试交办读取",
+    "offline": "助理交办\n\n交办标识：pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b\n\n交办读取失败：Failed to fetch\n\n重试交办读取",
+    "repaired": "建复盘会\n\n交办标识：pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b\n\n交办概览\n\n需核对\n\n在团队日历上建一个复盘会\n\n原运行含未核对动作，请先在运行记录逐项核对。\n\n来源：feishu · 结果回到：feishu:ou_test_owner\n\n查看原交办会话\n平台操作核对\n\n已补记 1 项，仍需核对 0 项。交办状态未变。\n\n完成标准：读操作带新鲜度说明；写操作取得平台回执（日程标识）后交回；规划建议按事实/建议/来源/缺失四栏给出。\n\n交办操作\n停止当前交办\n建立关联新目标\n\n停止不会撤销已完成动作或关联待办；实际停止结果单独留档。\n\n确认针对这项交办执行所选操作\n提交交办操作\n操作与验收历史\n关联执行记录 1\n2026/12/12 15:54:25 · worker-run-b70a5f5f-4d0a-4f2a-9b96-81e8778facc2\n结果待核对 · 仅保存",
+    "unknown": "到期待办\n\n手工 · 2026/12/12 15:54:25 · c1b1015c-8077-4f0b-bb4d-32cefaa4b206\n\n概览\n投递\n诊断\n投递\n结果投递与原 Outbox\n投递待核对\n补投只重发原结果，接收者不变，业务不会重跑。\n结果投递与补投\n\n完整文本 · 投递待核对\n\nfeishu · 固定接收者 ou_test_owner\n\n核对原平台是否收到",
+    "messageId": "到期待办\n\n手工 · 2026/12/12 15:54:25 · c1b1015c-8077-4f0b-bb4d-32cefaa4b206\n\n概览\n投递\n诊断\n投递\n结果投递与原 Outbox\n投递失败\n补投只重发原结果，接收者不变，业务不会重跑。\n结果投递与补投\n\n完整文本 · 投递失败\n\nfeishu · 固定接收者 ou_test_owner\n\n原平台回执：om_seen",
+    "acceptance": "到期待办\n\n手工 · 2026/12/12 15:54:25 · c1b1015c-8077-4f0b-bb4d-32cefaa4b206\n\n概览\n投递\n诊断\n投递\n结果投递与原 Outbox\n投递受限\n补投只重发原结果，接收者不变，业务不会重跑。\n结果投递与补投\n\n完整文本 · 本人确认收到\n\nfeishu · 固定接收者 ou_test_owner",
+    "sent": "到期待办\n\n手工 · 2026/12/12 15:54:25 · c1b1015c-8077-4f0b-bb4d-32cefaa4b206\n\n概览\n投递\n诊断\n投递\n结果投递与原 Outbox\n结果已投递\n补投只重发原结果，接收者不变，业务不会重跑。\n结果投递与补投\n\n已接纳原投递的补投请求；业务不会重跑。\n\n完整文本 · 平台已接收\n\nfeishu · 固定接收者 ou_test_owner\n\n原平台回执：fake-24pa-5b3976ea42ba69c24500ccdf7348d1e709669fe2"
+  },
+  "pageErrors": [],
+  "ledger": {
+    "work": "pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b",
+    "operation": "source-calendar:create:pa24-work-calendar-5e17433e-e711-4225-8ea9-6866f164fe5b:baa0517ad3e075037456b76d9110c3304134970dd83332bf15e490faa2e59e40",
+    "outbox": 2,
+    "key": "workitem:pa24-work-skill-1f890071-18cd-4848-bc7e-446b475e1239:result:run:c1b1015c-8077-4f0b-bb4d-32cefaa4b206",
+    "target": "ou_test_owner",
+    "reads": 2,
+    "creates": 1,
+    "skillRuns": 1,
+    "workerRuns": 1
+  },
+  "passed": true
+}
