@@ -190,7 +190,8 @@ export class NoteRepo {
     return result.rows[0] ?? null;
   }
 
-  async updateNote(id: string, patch: Partial<Pick<NoteRow, 'status' | 'title' | 'work_item_id'>>): Promise<NoteRow | null> {
+  /** In the transaction it is given where it has one, as the acceptance of the work is written with it. */
+  async updateNote(id: string, patch: Partial<Pick<NoteRow, 'status' | 'title' | 'work_item_id'>>, tx?: PaQueryer): Promise<NoteRow | null> {
     const sets: string[] = ['updated_at = now()'];
     const values: unknown[] = [id];
     let n = 2;
@@ -199,7 +200,7 @@ export class NoteRepo {
       values.push(value ?? null);
       n += 1;
     }
-    const result = await this.db.query<NoteRow>(`update pa24.note set ${sets.join(', ')} where id = $1 returning *`, values);
+    const result = await (tx ?? this.db).query<NoteRow>(`update pa24.note set ${sets.join(', ')} where id = $1 returning *`, values);
     return result.rows[0] ?? null;
   }
 

@@ -9,6 +9,7 @@ import type { DshSession, NativeScheduleService } from './host.js';
 import type { MemoryStore } from './memory.js';
 import type { ChannelContextDeps } from './channel-deps.js';
 import type { WorkItemRow, NewOutbox, DigestPlanRow, DigestOccurrenceRow, TaskRow } from './repo.js';
+import type { PaQueryer } from './db.js';
 import { unverifiedBusinessRead } from './business-read-scope.js';
 import type { NoteTrustResult } from './note-trust.js';
 import { PlanLifecycle } from './plan-lifecycle.js';
@@ -94,11 +95,12 @@ export class DigestService {
   }
   recoverPlans() { return this.plans.recover(); }
 
-  /** Called by delegation before a Worker can start; never accepts model args. */
-  async admit(item: WorkItemRow, session: DshSession, scheduleOnly = false): Promise<void> {
+  /** Called by delegation before a Worker can start; never accepts model args. In the transaction it is given
+   *  where it has one, as the acceptance of the work is written with it. */
+  async admit(item: WorkItemRow, session: DshSession, scheduleOnly = false, tx?: PaQueryer): Promise<void> {
     if (item.parent_session_id !== session.id) throw new Error('事项与触发会话不一致，不能保存计划来源。');
     const source = captureDigestTrigger(session, scheduleOnly);
-    if (source) await this.deps.repos().digests.recordWorkSource(item.id, source);
+    if (source) await this.deps.repos().digests.recordWorkSource(item.id, source, tx);
   }
 
   async planningArgs(item: WorkItemRow, args: Record<string, unknown>) {

@@ -208,65 +208,69 @@ export class WorkRouter {
   /** Accepts one item of one trigger as new work, in a transaction of its own. An item already accepted
    * returns its original decision and work item; the other items of the trigger are not touched either way. */
   accept(input: Acceptance): Promise<AcceptedWork> {
-    return this.deps.db.withTransaction(async tx => {
-      const { triggerEvents, routingEvals, routingDecisions, routingItems } = this.deps.repos;
-      const trigger = await triggerEvents.get(input.triggerId, tx);
-      if (!trigger) throw new Error('事件尚未登记，不能接纳。');
-      if (trigger.session_id !== input.caller.sessionId) throw new Error('本次调用不属于该事件的发起入口，不能取得它的决定和交办。');
-      const prior = await routingDecisions.acceptedFor(input.triggerId, input.decisionItemId, tx);
-      if (prior) return this.accepted(prior, tx);
+    return this.deps.db.withTransaction(tx => this.acceptOn(input, tx));
+  }
 
-      const evaluation = await routingEvals.activeForTrigger(input.triggerId, tx);
-      if (!evaluation) throw new Error('该事件当前没有进行中的评估，不能接纳。');
-      const item = (await routingItems.forTrigger(input.triggerId, tx)).find(candidate => candidate.decision_item_id === input.decisionItemId);
-      if (!item) throw new Error('分派项不在该事件的首次评估清单里。');
-      const verdict = await this.deps.verify(trigger);
-      if (!verdict.admitted) throw new Error(`发起入口当前不接纳这项工作：${verdict.reason ?? '未说明原因'}`);
-      if (verdict.policyVersion !== evaluation.policy_version) throw new Error('分派策略已变化，请重新评估后再接纳。');
+  /** `accept` in a transaction the caller owns: whatever else is to stand or fall with the acceptance is
+   *  written with it, in that transaction. */
+  async acceptOn(input: Acceptance, tx: PaQueryer): Promise<AcceptedWork> {
+    const { triggerEvents, routingEvals, routingDecisions, routingItems } = this.deps.repos;
+    const trigger = await triggerEvents.get(input.triggerId, tx);
+    if (!trigger) throw new Error('事件尚未登记，不能接纳。');
+    if (trigger.session_id !== input.caller.sessionId) throw new Error('本次调用不属于该事件的发起入口，不能取得它的决定和交办。');
+    const prior = await routingDecisions.acceptedFor(input.triggerId, input.decisionItemId, tx);
+    if (prior) return this.accepted(prior, tx);
 
-      const { workItems, workMandates, triggerDispositions, workInputs, skillRuns } = this.deps.repos;
-      const decisionId = `decision-${short(taskPlanFingerprint([input.triggerId, input.decisionItemId, 'accept']))}`;
-      const mandateId = `mandate-${short(taskPlanFingerprint([decisionId]))}`;
-      const skill = input.execution.kind === 'skill';
-      const workItemId = input.workItemId ?? (skill ? `pa24-work-skill-${randomUUID()}` : `pa24-work-${item.role}-${randomUUID()}`);
-      const now = new Date().toISOString(), delivery = this.deliveryOf(trigger);
-      const generation = trigger.binding_generation ? { generation: trigger.binding_generation } : {};
-      const decision = await routingDecisions.record({
-        id: decisionId, trigger_id: input.triggerId, decision_item_id: input.decisionItemId, eval_id: evaluation.id,
-        policy_version: evaluation.policy_version, kind: 'accept', reason_code: 'accepted', work_item_id: workItemId, mandate_id: mandateId, route_note: input.routeNote ?? null,
-      }, tx);
-      await workItems.dispatchOn(tx, {
-        id: workItemId, title: item.title, role: skill ? 'skill' : item.role, instruction: input.instruction ?? item.owner_intent_ref.quote, owner_input: this.ownerInputOf(trigger),
-        completion_criteria: input.completionCriteria, origin: trigger.source, parent_session_id: trigger.session_id, child_session_id: workItemId,
-        delivery: delivery.delivery, delivery_target: delivery.delivery_target, status: 'queued',
-        skill: input.item?.skill ?? null, skill_definition: input.item?.skill_definition ?? null,
-        acceptance_required: input.item?.acceptanceRequired === true, parent_work_item_id: input.item?.parentWorkItemId ?? null,
-      }, { decisionId, mandateId, mode: skill ? 'skill' : 'worker' });
-      await workMandates.record({
-        id: mandateId, workItemId, decisionId, policyVersion: evaluation.policy_version, strength: 'explicit',
-        source: { kind: trigger.source, identityKey: trigger.source_identity, ...generation, sessionId: trigger.session_id },
-        ownerEvidence: { triggerIds: [trigger.id], ownerIntentRef: item.owner_intent_ref, instructionDigest: skillHash(trigger.text ?? ''), confirmedAt: now },
-        execution: this.executionOf(input, item.role),
-        capabilities: input.capabilities, ...(input.access ? { access: input.access } : {}),
-        delivery: { target: trigger.reply_target, identityKey: trigger.source_identity, ...generation },
-        createdAt: now,
-      }, tx);
-      await triggerDispositions.record({
-        id: `disposition-${short(taskPlanFingerprint([decisionId, 'decision']))}`, trigger_id: input.triggerId, decision_item_id: input.decisionItemId,
-        kind: 'decision', decision_id: decisionId, work_item_id: workItemId,
-      }, tx);
+    const evaluation = await routingEvals.activeForTrigger(input.triggerId, tx);
+    if (!evaluation) throw new Error('该事件当前没有进行中的评估，不能接纳。');
+    const item = (await routingItems.forTrigger(input.triggerId, tx)).find(candidate => candidate.decision_item_id === input.decisionItemId);
+    if (!item) throw new Error('分派项不在该事件的首次评估清单里。');
+    const verdict = await this.deps.verify(trigger);
+    if (!verdict.admitted) throw new Error(`发起入口当前不接纳这项工作：${verdict.reason ?? '未说明原因'}`);
+    if (verdict.policyVersion !== evaluation.policy_version) throw new Error('分派策略已变化，请重新评估后再接纳。');
 
-      // The run intent joins the same transaction: a failure here leaves none of the above behind.
-      if (input.execution.kind !== 'skill') {
-        const first = await workInputs.prepare({ id: randomUUID(), workItemId, decisionId, mandateId }, tx);
-        return { repeated: false, decision, workItemId, mandateId, run: { kind: 'worker', inputId: first.id } };
-      }
-      const run = await skillRuns.admitOn({
-        ...input.execution.admission, request_id: `dispatch:${decisionId}`, workItemId, trial: false,
-        request_hash: taskPlanFingerprint([input.execution.skill, input.execution.admission]),
-      }, tx);
-      return { repeated: false, decision, workItemId, mandateId, run: { kind: 'skill', runId: run.id } };
-    });
+    const { workItems, workMandates, triggerDispositions, workInputs, skillRuns } = this.deps.repos;
+    const decisionId = `decision-${short(taskPlanFingerprint([input.triggerId, input.decisionItemId, 'accept']))}`;
+    const mandateId = `mandate-${short(taskPlanFingerprint([decisionId]))}`;
+    const skill = input.execution.kind === 'skill';
+    const workItemId = input.workItemId ?? (skill ? `pa24-work-skill-${randomUUID()}` : `pa24-work-${item.role}-${randomUUID()}`);
+    const now = new Date().toISOString(), delivery = this.deliveryOf(trigger);
+    const generation = trigger.binding_generation ? { generation: trigger.binding_generation } : {};
+    const decision = await routingDecisions.record({
+      id: decisionId, trigger_id: input.triggerId, decision_item_id: input.decisionItemId, eval_id: evaluation.id,
+      policy_version: evaluation.policy_version, kind: 'accept', reason_code: 'accepted', work_item_id: workItemId, mandate_id: mandateId, route_note: input.routeNote ?? null,
+    }, tx);
+    await workItems.dispatchOn(tx, {
+      id: workItemId, title: item.title, role: skill ? 'skill' : item.role, instruction: input.instruction ?? item.owner_intent_ref.quote, owner_input: this.ownerInputOf(trigger),
+      completion_criteria: input.completionCriteria, origin: trigger.source, parent_session_id: trigger.session_id, child_session_id: workItemId,
+      delivery: delivery.delivery, delivery_target: delivery.delivery_target, status: 'queued',
+      skill: input.item?.skill ?? null, skill_definition: input.item?.skill_definition ?? null,
+      acceptance_required: input.item?.acceptanceRequired === true, parent_work_item_id: input.item?.parentWorkItemId ?? null,
+    }, { decisionId, mandateId, mode: skill ? 'skill' : 'worker' });
+    await workMandates.record({
+      id: mandateId, workItemId, decisionId, policyVersion: evaluation.policy_version, strength: 'explicit',
+      source: { kind: trigger.source, identityKey: trigger.source_identity, ...generation, sessionId: trigger.session_id },
+      ownerEvidence: { triggerIds: [trigger.id], ownerIntentRef: item.owner_intent_ref, instructionDigest: skillHash(trigger.text ?? ''), confirmedAt: now },
+      execution: this.executionOf(input, item.role),
+      capabilities: input.capabilities, ...(input.access ? { access: input.access } : {}),
+      delivery: { target: trigger.reply_target, identityKey: trigger.source_identity, ...generation },
+      createdAt: now,
+    }, tx);
+    await triggerDispositions.record({
+      id: `disposition-${short(taskPlanFingerprint([decisionId, 'decision']))}`, trigger_id: input.triggerId, decision_item_id: input.decisionItemId,
+      kind: 'decision', decision_id: decisionId, work_item_id: workItemId,
+    }, tx);
+
+    // The run intent joins the same transaction: a failure here leaves none of the above behind.
+    if (input.execution.kind !== 'skill') {
+      const first = await workInputs.prepare({ id: randomUUID(), workItemId, decisionId, mandateId }, tx);
+      return { repeated: false, decision, workItemId, mandateId, run: { kind: 'worker', inputId: first.id } };
+    }
+    const run = await skillRuns.admitOn({
+      ...input.execution.admission, request_id: `dispatch:${decisionId}`, workItemId, trial: false,
+      request_hash: taskPlanFingerprint([input.execution.skill, input.execution.admission]),
+    }, tx);
+    return { repeated: false, decision, workItemId, mandateId, run: { kind: 'skill', runId: run.id } };
   }
 
   /** Withdraws the authorization of one accepted item on the owner's words, in a transaction of its own. The

@@ -40,7 +40,7 @@ import type { ChannelCli } from './channel-deps.js';
 import { feishuAccessReport, wecomAccessReport, type AccessAccount } from './connector-account.js';
 import { PaDatabase, resolveDsn } from './pg.js';
 import { SqliteDb } from './sqlite.js';
-import type { PaDb } from './db.js';
+import type { PaDb, PaQueryer } from './db.js';
 import { workspaceLedgerIdentity } from './ledger-identity.js';
 import { InboxLifecycle, INTERRUPTED } from './inbox-lifecycle.js';
 import { WeixinAccess } from './weixin-access.js';
@@ -227,7 +227,7 @@ export class PaRuntime {
     entry: () => this.routingFor(), config: () => this.config, roleDefinition: id => this.roles.get(id),
     verdict: trigger => this.routingVerdict(trigger),
     checkDelegation: (args, agent, role) => this.prepareDelegation(args, agent, role),
-    delegationAdmitted: (item, worker, noteId, session) => this.afterDelegation(item, worker, noteId, session),
+    delegationAdmitted: (item, worker, noteId, session, tx) => this.afterDelegation(item, worker, noteId, session, tx),
     now: () => new Date(),
     // An acceptance stands on its own; the start that follows it is the run admission's (#350).
     accepted: workItemId => this.acceptedWork(workItemId),
@@ -3453,10 +3453,10 @@ export class PaRuntime {
 
   /** What follows a work item's creation for a delegation: the two roles that keep a plan source, and the
    * note a handwriting item was asked about. */
-  private async afterDelegation(item: WorkItemRow, worker: string, noteId: string | null, session: DshSession): Promise<void> {
-    if (worker === 'digest') await this.digest.admit(item, session);
-    if (worker === 'calendar') await this.digest.admit(item, session, true);
-    if (noteId) await this.repos!.notes.updateNote(noteId, { work_item_id: item.id });
+  private async afterDelegation(item: WorkItemRow, worker: string, noteId: string | null, session: DshSession, tx?: PaQueryer): Promise<void> {
+    if (worker === 'digest') await this.digest.admit(item, session, false, tx);
+    if (worker === 'calendar') await this.digest.admit(item, session, true, tx);
+    if (noteId) await this.repos!.notes.updateNote(noteId, { work_item_id: item.id }, tx);
   }
 
   async delegate(args: DelegationArgs, agent: DshAgent, panelInput?: WorkOwnerInput): Promise<unknown> {
