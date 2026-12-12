@@ -128,10 +128,12 @@ export class InboxLifecycle {
   }
 
   /** What a start finds of the messages the Lead's session had taken when the process was lost, none of whose
-   *  turns finished answering (#346). `taken`: the turn had taken work from the message. That work is the start's
-   *  own — gone on with where its session is, started again where it cannot be — and its result reaches the owner:
-   *  the message is not to be sent again, or the same work would be delegated twice. Anything else the turn did
-   *  not get to is still the owner's to say again, and they are told so. */
+   *  turns finished answering (#346). `taken`: the turn had taken work from the message. That work is then the
+   *  start's own — gone on with where its session is, started again where it cannot be, and where neither is
+   *  possible left for the owner to check — and the message is not to be sent again: sent again, the same work
+   *  would be delegated twice. The start does not yet know which of the three it is when it speaks — the work is
+   *  gone on with after this — so the owner is told all three. Anything else the turn did not get to is still the
+   *  owner's to say again, and they are told so. */
   static async recover(repo: InboxRepo, took: (row: InboxRow) => Promise<boolean>, say: (row: InboxRow, taken: boolean) => Promise<void>): Promise<void> {
     await repo.resetProcessing();
     for (const row of await repo.listAdmitted()) {
@@ -140,13 +142,16 @@ export class InboxLifecycle {
       const taken = await took(row);
       await say(row, taken);
       // Either way the message is over as an input: no turn will answer it.
-      await repo.mark(row.event_id, taken ? { status: 'rejected', error: '重启中断了回复；已交办的事项照常办理' } : { status: 'rejected', error: '重启中断；请重新发送该消息' });
+      await repo.mark(row.event_id, taken ? { status: 'rejected', error: '重启中断了回复；这条消息交办过事项，不请重发' } : { status: 'rejected', error: '重启中断；请重新发送该消息' });
     }
   }
 }
 
-/** How a start answers for a message whose turn was lost before it answered. */
+/** How a start answers for a message whose turn was lost before it answered. Of a message the turn had taken work
+ *  from it says what becomes of that work, which is not one thing: gone on with, it is finished and its result sent;
+ *  where it cannot be — a managed business Skill's run whose session the host kept none of, a run with a call or a
+ *  write unknown — it is left as needs reconciliation, and nothing further is sent to the owner about it. */
 export const INTERRUPTED = {
-  taken: '服务重启打断了这条消息的回复。已交办的事项会接着办，办完后通知你，不用重新发送；如还有没交办的事项，请重新说明。',
+  taken: '服务重启打断了这条消息的回复，不用重新发送：交办过的事项，能自动接着办的会办完并通知你；没法自动接着办的会标为「需核对」，请在面板里处理。如还有没交办的事项，请重新说明。',
   unanswered: '服务重启前有一条消息正在处理但未完成；如仍需要请重新发送。',
 } as const;

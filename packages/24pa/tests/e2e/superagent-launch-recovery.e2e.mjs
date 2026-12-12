@@ -69,6 +69,13 @@ function tally(list) {
 }
 /** Nothing was asked, taken, sent or delivered. */
 const still = { startCalls: 0, refused: 0, hostAccepted: 0, flushConfirmed: 0, capacityCalls: 0, submitCalls: 0, resends: 0, wakes: 0, resultsAsked: 0, resultsAccepted: 0 };
+/** What the restart tells the owner of a message whose turn was lost after it took work from it. It cannot yet know
+ *  what becomes of that work — gone on with, started again, or left to be checked — so it says all three. */
+const TAKEN = '服务重启打断了这条消息的回复，不用重新发送：交办过的事项，能自动接着办的会办完并通知你；没法自动接着办的会标为「需核对」，请在面板里处理。如还有没交办的事项，请重新说明。';
+/** How such a message then stands on record. */
+const INTERRUPTED = '重启中断了回复；这条消息交办过事项，不请重发';
+/** Whether the restart's word to the owner of a message whose turn it lost has reached the channel. */
+const restartNoticeSent = opened => { const rows = opened.rows("select status from pa24_outbox where dedup_key like 'reconcile:%'"); return rows.length > 0 && rows.every(row => row.status === 'sent'); };
 /** The id the host gave the start it took the nth time the host process ran. */
 const nativeId = (runs, index) => runs[index]?.find(row => row.type === 'start-returned')?.messageId ?? null;
 const gone = async host => { if (host.child.exitCode === null && host.child.signalCode === null) await new Promise(resolve => host.child.once('exit', resolve)); };
@@ -450,6 +457,7 @@ it('断点 B1（受管业务 Skill）：启动接口返回后进程立刻丢失�
 
   await opened.restart();
   await opened.settled(() => skillOf(opened).run.status !== 'running', 'Skill 运行核对', 120_000);
+  await opened.settled(() => restartNoticeSent(opened), '重启对主人说的话送达');
 
   const after = skillOf(opened), second = tally((await opened.runs())[1]);
   expect(second).toMatchObject({ ...still, resultsAsked: 0, resultsAccepted: 0 });
@@ -458,6 +466,9 @@ it('断点 B1（受管业务 Skill）：启动接口返回后进程立刻丢失�
   expect(after.item.progress).toMatch(/^Skill 运行接纳待核对：宿主里找不到这次运行的原会话/);
   expect(after.run.progress).toContain('没有可核验的原运行历史');
   expect(after.launches).toEqual(before.launches);
+  // The Lead's turn had taken work from the owner's message when the process was lost: the restart does not ask for
+  // it again — and as this work is left to be checked, not finished, it does not say the work will be finished.
+  expect(await ownerRows(opened)).toEqual([{ dedup_key: 'reconcile:om_breakpoint', kind: expect.any(String), status: 'sent', attempts: expect.any(Number), message_id: expect.any(String), text: TAKEN }]);
   console.log('B1 skill progress:', after.run.progress, '| item:', after.item.progress, '| owner told:', JSON.stringify(second.ownerTold));
   await opened.readings('B1（受管业务 Skill）', before.run.session_id, cold, { work: before.item.id, run: before.run.id, session: before.run.session_id, takenAs: nativeId(first, 0) });
 }, 600_000);
@@ -477,6 +488,7 @@ it('断点 B2（受管业务 Skill）：原生输入已在会话里、持久化�
 
   await opened.restart();
   await opened.settled(() => skillOf(opened).run.status !== 'running', 'Skill 运行核对', 120_000);
+  await opened.settled(() => restartNoticeSent(opened), '重启对主人说的话送达');
 
   const after = skillOf(opened), second = tally((await opened.runs())[1]);
   // The receipt is back on the original run. Continuing it is the Skill run module's, by the host's own record
@@ -486,6 +498,8 @@ it('断点 B2（受管业务 Skill）：原生输入已在会话里、持久化�
   expect(after.run.progress).toContain('原 Worker 不属于原发起会话');
   expect(after.launches).toEqual([{ id: before.run.id, executor: 'skill', status: 'accepted', native_message_id: taken }]);
   expect(after.inputs).toEqual([{ run_id: before.run.id, message_id: taken, accepted: 1 }]);
+  // The owner is not asked for the message again, and is not told the work will be finished: it is left to be checked.
+  expect(await ownerRows(opened)).toEqual([{ dedup_key: 'reconcile:om_breakpoint', kind: expect.any(String), status: 'sent', attempts: expect.any(Number), message_id: expect.any(String), text: TAKEN }]);
   console.log('B2 skill progress:', after.run.progress, '| owner told:', JSON.stringify(second.ownerTold));
   await opened.readings('B2（受管业务 Skill）', before.run.session_id, cold, { work: before.item.id, run: before.run.id, session: before.run.session_id, takenAs: taken });
 }, 600_000);
@@ -1176,9 +1190,6 @@ it('同一交办的联合恢复：平台收下 1 次写入、答复未到账时�
 
 /** The input of an execution as the ledger keeps it before it has heard the host take it. */
 const NOT_VOUCHED = [{ status: 'prepared', native_message_id: null, adopted_turn: null }];
-/** What the restart tells the owner of a message whose turn was lost after it took work from it. */
-const TAKEN = '服务重启打断了这条消息的回复。已交办的事项会接着办，办完后通知你，不用重新发送；如还有没交办的事项，请重新说明。';
-const INTERRUPTED = '重启中断了回复；已交办的事项照常办理';
 
 /** The default path's work, the process lost where `point` says and the host started again on what it left, read
  *  once the restart's word to the owner has reached the channel. */
@@ -1191,8 +1202,7 @@ async function lostAtStart(point) {
   expect(opened.inputOf(item.id)).toEqual(NOT_VOUCHED);
   await opened.restart();
   await opened.settled(opened.decided, '交办定下来');
-  const notice = () => opened.rows("select status from pa24_outbox where dedup_key like 'reconcile:%'");
-  await opened.settled(() => notice().length > 0 && notice().every(row => row.status === 'sent'), '重启对主人说的话送达');
+  await opened.settled(() => restartNoticeSent(opened), '重启对主人说的话送达');
   const second = tally((await opened.runs())[1]);
   // For the record: what each process asked of the host, and what the work, its run and the owner's message came to.
   console.log(`${point}（隔离入口关）读数:`, JSON.stringify({ counts: [tally(first[0]), second].map(({ ownerTold, ...counts }) => counts), work: opened.work()[0],
@@ -1206,8 +1216,9 @@ async function lostAtStart(point) {
  *  and the start that was lost is closed as given up, saying `why`; nothing was sent to the session of the first
  *  start, and the first input was not sent again; the work is done and its result goes out once, under the
  *  generation of its second execution. `vouched`: the host's store kept the first input, so its taking stays on the
- *  record of the run that was given up. The owner is asked for their message and told nothing else, and a later
- *  start asks nothing of the host again. */
+ *  record of the run that was given up. The owner is told once that the restart cut off their reply and the work
+ *  goes on — and is not asked for the message — and then the result; a later start asks nothing of the host again
+ *  and tells the owner nothing more. */
 async function startedAgain({ opened, item, cold, second, taken, vouched, why, label }) {
   // Decided, but not as it should be: say what everything came to before saying so.
   if (opened.work()[0].status !== 'completed') console.log('came to:', await opened.diagnose());
@@ -1285,8 +1296,7 @@ it('断点 B3（隔离入口关、pa24_delegate 交办，产品缺省）：运�
   // The Lead's turn was still open when the process was lost, and had already delegated the work: the restart tells
   // the owner so instead of asking for the message again — and the work goes on and is done all the same.
   await opened.restart();
-  const notice = () => opened.rows("select status from pa24_outbox where dedup_key like 'reconcile:%'");
-  await opened.settled(() => notice().length > 0 && notice().every(row => row.status === 'sent'), '重启对主人说的话送达');
+  await opened.settled(() => restartNoticeSent(opened), '重启对主人说的话送达');
   await opened.settled(() => opened.work()[0].status === 'completed', '交办完成');
   const sent = await opened.delivered(item.id);
 
