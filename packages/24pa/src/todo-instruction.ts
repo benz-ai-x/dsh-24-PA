@@ -36,18 +36,22 @@ function topicLabel(title: string) {
   const prefix = title.slice(0, qualifier.index).trim();
   const name = prefix.replace(/^提交\s*/u, '');
   const kind = qualifier[0] === '项目' ? 'project' : 'company';
-  return { prefix, name, kind, start: qualifier.index, end: qualifier.index + qualifier[0].length };
+  const end = qualifier.index + qualifier[0].length;
+  return { prefix, name, kind, start: qualifier.index, end, text: title.slice(0, end).normalize('NFKC') };
 }
 
-function personalAction(prefix: string, qualified: boolean) {
-  const label = qualified && topicLabel(prefix);
-  const clause = (label ? prefix.slice(label.end) : prefix).trim();
+type TopicLabel = ReturnType<typeof topicLabel>;
+
+function personalAction(prefix: string, qualified: TopicLabel) {
+  const compact = prefix.replace(/\s+/gu, '');
+  const label = qualified?.text.replace(/\s+/gu, '');
+  const clause = label && compact.startsWith(label) ? compact.slice(label.length) : compact;
   return /^(?:(?:我|本人|自己)来?)?(?:提交|上交|核算|核对|复核|审核|整理|收集|查看|查阅|检查|核实|校验|比对|排查|对比|分析|查证|查询|更新|编制|准备|完善|编辑|修改|制定|打印|完成|制作|撰写|编写|起草|填写|汇总|统计|确认|复查|计算|申报|报送|校对|归档|编排|导出|下载|上传|交|写|做)(?:一下|好|相关的?)?$/u.test(clause);
 }
 
 // A marker inside a noun is content only when the surrounding phrase
 // supports that reading. In particular 线路+由 and 一事+由 introduce actors.
-function contentMarker(left: string, right: string, qualified: boolean) {
+function contentMarker(left: string, right: string, qualified: TopicLabel) {
   if (/路由$/u.test(left) && /^器(?:密码|配置|设置|日志|故障|参数|地址|信息|网络|问题|异常|型号|版本|固件|清单|说明书|管理页面|的)*$/u.test(right)) return true;
   if (/(?:线路|道路|公路|铁路|电路|思路|一事|件事|此事)由$/u.test(left)) return false;
   if (/(?:理由|事由|缘由|原由|自由)$/u.test(left)) return /^(?:表格?|明细|详情|清单|记录|材料|报告|证明|汇总|分析|书|栏|单|字段)?$/u.test(right);
@@ -61,7 +65,7 @@ function contentMarker(left: string, right: string, qualified: boolean) {
   return /(?:转让|申请)$/u.test(left) || (/请$/u.test(left) && /^(?:款|求)/u.test(right));
 }
 
-function hasAssignment(title: string, qualified: boolean) {
+function hasAssignment(title: string, qualified: TopicLabel) {
   const compact = title.replace(/\s+/gu, '');
   // An explicit delegation anywhere in the title overrides noun readings.
   if (/代为|代替|代写|代做|来(?:写|做|办|整理|处理|提交|完成|执行|更新|核对|填写|修改|检查|递交|上交|规划|汇总|打印|确认|跟进|审核)/u.test(compact)) return true;
@@ -74,8 +78,8 @@ function hasAssignment(title: string, qualified: boolean) {
     const stem = compound?.exec(before);
     if (!stem) return true;
     const prefix = before.slice(0, stem.index).trim().replace(/(?:本次|下一次|下次|这次|此次|本轮|下轮|当前|本期|下期|最新)$/u, '').trim();
-    const label = qualified && topicLabel(title);
-    if (label && (match.index < label.start || label.end === stem.index)) continue;
+    const label = qualified;
+    if (label && (match.index < label.start || prefix === label.text)) continue;
     if (prefix && !personalAction(prefix, qualified)) return true;
   }
   if (/代我|替我|帮我|负责|分配|分派|指派|指定|经办|处理人|执行人|责任人|承担|转交|安排|委托|派给|交给/u.test(compact)
@@ -90,11 +94,11 @@ function hasAssignment(title: string, qualified: boolean) {
 
 // Interpret the whole phrase around a holiday. A deadline cue or a second
 // action takes priority over any deliverable at the end of the sentence.
-function holidayUse(prefix: string, subject: string, qualified: boolean): 'time' | 'topic' | 'unclear' {
+function holidayUse(prefix: string, subject: string, qualified: TopicLabel): 'time' | 'topic' | 'unclear' {
   const phrase = subject.replace(/^假期/u, '');
   if (/^(?:送|写|上交)/u.test(phrase)) {
     // 上交所有材料 / 上交所需材料 use 上交 as the verb.
-    const exchange = /^上交所(?:的|发布的?|公布的?|公告的?|官网|交易|休市|开市|放假|开盘|闭市|节假日|日历|通知|日程|时间|规则|市场|证券|股票|上市|披露|数据|监管|业务|交易日)/u;
+    const exchange = /^上交所(?:的|[AB]股|(?:最新)?发布的?|公布的?|公告的?|官网|交易|休市|开市|放假|开盘|闭市|节假日|日历|通知|日程|时间|规则|市场|证券|股票|上市|披露|数据|监管|业务|交易日)/u;
     if (!personalAction(prefix, qualified) || !(/^(?:送礼|写作)/u.test(phrase) || exchange.test(phrase))) return 'unclear';
   }
   if (/(?:于|在|到|等|赶|从|至|临近|之前|之后|最晚|最早|限|限定|须|只能|务必|必须|争取|定在|定为|安排在|不得晚于)$/u.test(prefix)
@@ -105,7 +109,7 @@ function holidayUse(prefix: string, subject: string, qualified: boolean): 'time'
   return 'unclear';
 }
 
-function hasUnresolvedTime(text: string, hasDeadline: boolean, qualified: boolean) {
+function hasUnresolvedTime(text: string, hasDeadline: boolean, qualified: TopicLabel) {
   const occasion = /(?:元旦|春节|清明|劳动节|五一|端午|中秋|国庆|圣诞|除夕)节?/gu;
   for (const holiday of text.matchAll(occasion)) {
     if (!hasDeadline || holidayUse(text.slice(0, holiday.index), text.slice(holiday.index + holiday[0].length), qualified) !== 'topic') return true;
@@ -115,7 +119,7 @@ function hasUnresolvedTime(text: string, hasDeadline: boolean, qualified: boolea
   return /截止|到期|提醒|重复|定时/u.test(text) || /当天|当日|当晚/u.test(text) || relative.test(text) || dateOrTime.test(text);
 }
 
-function checkTitle(summary: string, hasDeadline: boolean, qualified: boolean) {
+function checkTitle(summary: string, hasDeadline: boolean, qualified: TopicLabel) {
   if (!summary || summary.length > 500 || !/^[\p{L}\p{N} &+._-]+$/u.test(summary)) return clarify();
   const title = summary.normalize('NFKC');
   const text = title.replace(/\s+/gu, '');
@@ -151,7 +155,9 @@ function creation(body: string, at: Date, timeZone: string) {
     if (!date || extra !== undefined) return clarify();
     due = deadline((date[1] ?? date[2])!.trim(), at, timeZone);
   }
-  checkTitle(summary, due !== undefined, true);
+  // A prefix of a multi-label title must never gain a qualification that
+  // the source resolver cannot verify for the whole title.
+  checkTitle(summary, due !== undefined, topicLabel(summary));
   return { summary, ...(due && { due }) };
 }
 
@@ -221,7 +227,11 @@ function todoDestination(config: SourceConfiguration, { selector, summary = '', 
     if (explicit) {
       // Explicit destination wins, but an unregistered phrase before 公司
       // or 项目 cannot hide an actor or a time qualifier.
-      if (label && !matches.length) checkTitle(summary, due !== undefined, false);
+      if (label && !matches.length) {
+        const codeWithSelf = /^[A-Za-z0-9_-]+$/u.test(label.prefix)
+          && /^(?:我来|本人|自己)/u.test(summary.slice(label.end).trim());
+        if (!codeWithSelf) checkTitle(summary, due !== undefined, undefined);
+      }
       return [...ids][0]!;
     }
   }
