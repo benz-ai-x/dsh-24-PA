@@ -8,6 +8,7 @@ import { PaDatabase } from '../../lib/pg.js';
 import { createRepos } from '../../lib/repo.js';
 import { freezePlanTiming, planTimingRequest } from '../../lib/plan-time.js';
 import { digestWakePrompt } from '../../lib/prompts.js';
+import { until } from './until.mjs';
 
 export async function seedLegacyPlan(host, dsn, input = {}) {
   const { workspace } = await host.api('snapshot');
@@ -26,12 +27,19 @@ export async function seedLegacyPlan(host, dsn, input = {}) {
       voice: input.voice === true, session_id: workspace.accessSessionId, schedule_spec: timing, last_window: null,
       status: 'paused', schedule_id: null, lifecycle: { id: generation, operation: 'create', phase: 'pending', request, spec: timing, kind, targetStatus: 'active' } });
     const supervise = () => host.api('action', { type: 'digest.supervise' });
+    // A later timer can claim this intent between the sweep and our read.
+    // Observe its receipt without starting another operation.
+    const readPlan = () => until(async () => {
+      const current = await repos.digests.getPlan(id);
+      if (current?.lifecycle?.id === generation && current.lifecycle.phase === 'calling' && !current.lifecycle.error) return undefined;
+      return current;
+    }, `旧计划 ${id} 的原生回执`, host);
     await supervise();
-    let plan = await repos.digests.getPlan(id);
+    let plan = await readPlan();
     // The first call can join a sweep whose inventory predates this fixture.
     if (plan?.lifecycle?.id === generation && plan.lifecycle.phase === 'pending' && plan.revision === inserted.revision && !plan.lifecycle.error) {
       await supervise();
-      plan = await repos.digests.getPlan(id);
+      plan = await readPlan();
     }
     if (!plan?.schedule_id || plan.status !== 'active' || plan.lifecycle || plan.schedule_generation !== generation) {
       throw new Error(`旧计划 ${id} 未取得本次创建的原生回执：${plan?.lifecycle?.error ?? plan?.status}`);
