@@ -117,27 +117,37 @@ function contentMarker(left: string, right: string, qualified: TopicLabel) {
   return /(?:转让|申请)$/u.test(left) || (/请$/u.test(left) && /^(?:款|求)/u.test(right));
 }
 
-// For a possible second subject, only accept a
-// single nominal object. A second predication needs a new instruction.
-// Use the same action vocabulary as at the start of a clause.
-function singleMaterial(phrase: string, qualifier: string) {
-  const last = phrase.slice(phrase.lastIndexOf('的') + 1);
-  if (!last) return false;
-  if (!/(?:供|交)?(?:本人|我)(?:复核|审核|签字|确认)$/u.test(last)) {
-    for (let start = 1; start < last.length; start++) {
-      const end = last.slice(start);
-      if (clauseVerb(end) === end || end === '批准') return false;
+// Inspect the whole required action, including any 的 inside its object.
+// A verb can also be the material itself (年度财务分析, 手写签字).
+function singleMaterial(phrase: string, raw: string, qualifier: string) {
+  const end = phrase.slice(phrase.lastIndexOf('的') + 1);
+  if (!end) return false;
+  // A new requirement or a separate clause can name its own actor.
+  // Neither a conjunction inside it nor a final 我 cancels that actor.
+  for (const boundary of raw.matchAll(/(?:需要?|须|应当|要求(?!书|的)|(?<=\p{Script=Han})\s+(?=\p{Script=Han}))/gu)) {
+    const clause = raw.slice(boundary.index + boundary[0].length).replace(/\s+/gu, '');
+    for (let pos = 1; pos < clause.length; pos++) {
+      if (clauseVerb(clause.slice(pos)) || clause.startsWith('批准', pos)) return false;
     }
   }
-  // Compare the full serial. Repeating ISO 9001 does not name a second
-  // standard. 图纸1 and 图纸2, including after 改为, name two objects.
+  // A bare second subject and predicate may have no modal word.
+  // Preserve unambiguous noun compounds and an explicit purpose for self.
+  if (!/(?:供|交)?(?:本人|我)(?:复核|审核|签字|确认)$|财务分析$|手写签字$/u.test(end)) {
+    for (let start = 1; start < end.length; start++) {
+      const tail = end.slice(start);
+      if (clauseVerb(tail) === tail || tail === '批准') return false;
+    }
+  }
+  // Only a serial identifying the material itself can conflict with the
+  // qualifier. A report about an earlier product version can describe it.
   const serial = /^(.+?)([0-9]+)$/u.exec(qualifier.toLowerCase());
   if (serial) {
-    for (const match of phrase.toLowerCase().matchAll(/\d+/gu)) {
-      if (match[0] !== serial[2] && phrase.slice(0, match.index).toLowerCase().endsWith(serial[1]!)) return false;
+    const identity = /关于.+的/u.test(phrase) ? end : phrase;
+    for (const match of identity.toLowerCase().matchAll(/\d+/gu)) {
+      if (match[0] !== serial[2] && identity.slice(0, match.index).toLowerCase().endsWith(serial[1]!)) return false;
     }
   }
-  return !/(?:是|改为|改成|变为|只剩)[a-zA-Z\p{Script=Han}]*\d+$/u.test(last);
+  return !/(?:是|改为|改成|变为|只剩)[a-zA-Z\p{Script=Han}]*\d+[a-zA-Z0-9_-]*$/u.test(end);
 }
 
 function hasAssignment(title: string, qualified: TopicLabel) {
@@ -173,7 +183,9 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     const independent = /^(?:则|就|却|也|才|又|还|都|全|共|仍|只|仅|正|应当|应该|应|必须|需要|将)*(?:是|为(?!民服务)|改为|改成|变为|只有|仅有|包括|包含|有(?=[0-9一二三四五六七八九十几数多半两]))/u;
     if (!outer || !(result || signed || reviewed) || (independent.test(objectClause) && !modifier.test(objectClause))) return true;
     // Do not merge the end of an object and the next actor across a space.
-    const rawBefore = title.slice(0, [...title.matchAll(/\S/g)][marker.index]?.index);
+    const characters = [...title.matchAll(/\S/g)];
+    const rawBefore = title.slice(0, characters[marker.index]?.index);
+    const rawObject = title.slice(characters[compact.length - objectClause.length]?.index);
     const words = rawBefore.trim().split(/\s+/u);
     const last = words.at(-1)!;
     const object = subject.action.slice(outer.length);
@@ -193,7 +205,7 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     const named = (project || (singleCode && /^(?:项目|公司|客户)/u.test(last)))
       && !separateObject && !/(?:材料|图纸|附件|文件|合同|方案|报告|清单|原件|内容|订单)(?:是|改为|改成|变为|只剩)/u.test(objectClause);
     const describesContent = words.length === 1 || last.length >= object.length || named;
-    if (!describesContent || !singleMaterial(objectClause, name)) return true;
+    if (!describesContent || !singleMaterial(objectClause, rawObject, name)) return true;
   }
   for (const match of title.matchAll(/代\s*交/gu)) {
     // In 迭代交付、现代交通、一代交换机 the noun starts before 代.
