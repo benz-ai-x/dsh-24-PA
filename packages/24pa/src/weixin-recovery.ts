@@ -48,8 +48,8 @@ async function reconcileTurn({ repos, host, workspaceId, cwd, inbox, weixin }: R
   });
   if (history) {
     if (history.id !== sessionId || history.header.cwd !== cwd || history.header.parentSession) return false;
+    if (await request.holdIfTurnConflicts(history)) return true;
     const evidence = inspectWeixinInput(history, requestId);
-    if (await request.conflicts('turn' in evidence ? evidence.turn : undefined)) return true;
     if (evidence.state === 'canceled') {
       if (!reply) failure = evidence.text;
     } else if (evidence.state === 'complete') {

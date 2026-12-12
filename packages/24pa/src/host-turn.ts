@@ -173,13 +173,30 @@ export function turnHasModelInput(session: DshSession, turn: number): boolean {
  * user/message is additional evidence for injected/steered model-visible input. */
 export function consumedTurn(session: DshSession, turn: number): { messageIds: Set<string>; requestIds: Set<string> } {
   const messageIds = new Set<string>(), requestIds = new Set<string>();
-  const queues = new Map<string, any[]>();
-  let open: number | undefined;
-  const consume = (message: any) => {
+  visitConsumed(session, (open, message) => {
     if (open !== turn) return;
     if (typeof message?.id === 'string') messageIds.add(message.id);
     if (typeof message?.source?.rpcId === 'string') requestIds.add(message.source.rpcId);
-  };
+  }, turn);
+  return { messageIds, requestIds };
+}
+
+/** Consumption happens before turn/end. An abort or a crash cannot erase
+ * the turn that took a request. The splice and user/message can be the same input. */
+export function requestConsumption(session: DshSession, requestId: string) {
+  const turns = new Set<number>(), ids = new Set<string>();
+  visitConsumed(session, (turn, message) => {
+    if (message?.source?.kind !== 'user' || message.source.rpcId !== requestId) return;
+    turns.add(turn);
+    if (typeof message.id === 'string') ids.add(message.id);
+  });
+  return { turns, ids };
+}
+
+function visitConsumed(session: DshSession, visit: (turn: number, message: any) => void, through?: number) {
+  const queues = new Map<string, any[]>();
+  let open: number | undefined;
+  const consume = (message: any) => { if (open !== undefined) visit(open, message); };
   for (const event of session.ownEvents()) {
     if (event.type === 'turn/start') open = event.data.turn;
     if (event.type === 'agent/inbox/spliced') {
@@ -191,9 +208,8 @@ export function consumedTurn(session: DshSession, turn: number): { messageIds: S
     }
     if (event.type === 'user/message') consume(event.data);
     if (event.type === 'turn/end') {
-      if (event.data.turn === turn) break;
+      if (through !== undefined && event.data.turn === through) break;
       open = undefined;
     }
   }
-  return { messageIds, requestIds };
 }

@@ -1,3 +1,5 @@
+import type { DshSession } from './host.js';
+import { requestConsumption } from './host-turn.js';
 import type { PaDb, PaQueryer } from './db.js';
 import type { Repos } from './repo/index.js';
 import type { InboxRow } from './repo/inbox.js';
@@ -105,8 +107,18 @@ export async function weixinRequest(repos: Repos, row: InboxRow, trigger: Trigge
   }
   return {
     last, receipt,
-    async conflicts(turn: number | undefined) {
-      if (!receipt || turn === undefined || receipt.turn === turn) return false;
+    async holdIfTurnConflicts(session?: DshSession, liveTurn?: number) {
+      if (!receipt) return false;
+      const evidence = session && requestConsumption(session, requestId);
+      const ambiguous = evidence && (evidence.turns.size > 1 || evidence.ids.size > 1);
+      const mismatched = (liveTurn !== undefined && liveTurn !== receipt.turn)
+        || (evidence?.turns.size && !evidence.turns.has(receipt.turn));
+      if (!ambiguous && !mismatched) {
+        // Without a matching consumption record the owner can still inspect
+        // this input. A later flush may supply the missing evidence.
+        if (evidence && (!evidence.ids.size || !evidence.turns.size)) throw new Error('微信回执缺少原输入的消费记录。');
+        return false;
+      }
       await repos.routingEvals.holdConflictingReceipt(last.id);
       await repos.inbox.mark(row.event_id, { status: 'admitted', error: '原微信输入和回执的回合不符，请在电脑端核对。' },
         { sessionId, requestId });
@@ -299,7 +311,7 @@ export class RoutingEntry {
    *
    * `answer` is what the turn said to one message, where the turn said different things to different ones;
    * `reply` stands where it says nothing. */
-  async turnEnd(turn: number, inboxEventIds: readonly string[], reply: string, options: { failed?: boolean | ((id: string) => boolean); settle?: (replies: Record<string, string | null>) => Promise<void>; answer?: (inboxEventId: string) => string } = {}): Promise<Record<string, string | null>> {
+  async turnEnd(turn: number, inboxEventIds: readonly string[], reply: string, options: { session?: DshSession; failed?: boolean | ((id: string) => boolean); settle?: (replies: Record<string, string | null>) => Promise<void>; answer?: (inboxEventId: string) => string } = {}): Promise<Record<string, string | null>> {
     const replies: Record<string, string | null> = {};
     const routeKeys = new Set<string>();
     for (const inboxEventId of inboxEventIds) {
@@ -313,7 +325,7 @@ export class RoutingEntry {
         if (evaluation) await this.deps.router.closeEvaluation(evaluation.id, failed ? 'interrupted' : 'answered');
         const row = await this.repos.inbox.get(inboxEventId);
         const request = row && await weixinRequest(this.repos, row, trigger);
-        if (!request || await request.conflicts(turn)) {
+        if (!request || await request.holdIfTurnConflicts(options.session, turn)) {
           replies[inboxEventId] = null;
           continue;
         }

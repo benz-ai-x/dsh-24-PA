@@ -295,6 +295,12 @@ function replyFixture(trigger, input, scenario) {
     { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: '正在查询…' }, { type: 'tool-call' }] } } });
   if (scenario.includes('工具')) history[2].data.message.content.push({ type: 'tool-call' });
   if (ended) history.push({ type: 'turn/end', data: { turn: 1, reason: { kind: ['中断含工具调用', '先答复后中断'].includes(scenario) ? 'interrupted' : 'completed' } } });
+  if (scenario.includes('已取消')) history.at(-1).data.reason = { kind: 'aborted', reason: { kind: 'user' } };
+  if (scenario.includes('未结束')) history.pop();
+  if (scenario.includes('多回合')) history.push({ type: 'turn/start', data: { turn: 2 } }, { type: 'user/message', data: input });
+  if (scenario === '仅队列') history.splice(0, history.length, {
+    type: 'agent/inbox/spliced', data: { target: 'primary', start: 0, inserted: [input] },
+  });
   const session = { id: identity.sessionId, header: { cwd: root }, ownEvents: () => history };
   let flushed = false;
   const host = scenario === '缺少原会话'
@@ -304,7 +310,7 @@ function replyFixture(trigger, input, scenario) {
   const inbox = new InboxLifecycle({ repo: () => repos.inbox });
   const recover = async () => recoverWeixinReply({ repos, host, workspaceId, cwd: root, inbox, weixin,
     routing: scenario.includes('停用试点') ? null : entry }, await repos.inbox.get(eventId), trigger);
-  return { recover, confirmFlush: () => { flushed = true; }, ended };
+  return { recover, confirmFlush: () => { flushed = true; }, ended, session };
 }
 
 it('停用后核对关闭的等候消息不可在启用或重启时重新办理', async () => {
@@ -405,18 +411,23 @@ it.each(['在线', '停用试点', '接单后再次变更', '另一次请求', '
 });
 
 
-it.each(['中断含工具调用', '正常答复', '先超时', '先重启', '先回调', '停用后重启'])('已知回合冲突的接单回执，连续轮询和重启都不误投：%s', async scenario => {
+it.each(['中断含工具调用', '正常答复', '先超时', '先重启', '先回调', '停用后重启',
+  '已取消', '先超时已取消', '先超时未结束', '先重启未结束', '先重启已取消', '多回合'])('已知回合冲突的接单回执，连续轮询和重启都不误投：%s', async scenario => {
   const { trigger, input, eventId } = await accept();
   const { recover, confirmFlush } = replyFixture(trigger, input, scenario);
   await db.query('update pa24.routing_receipt set turn = 2, outbox_key = $1 where trigger_id = $2', ['reply:' + eventId + ':2', trigger.id]);
   confirmFlush();
-  if (scenario === '先超时') {
+  if (scenario.startsWith('先超时')) {
     await db.query('update pa24.routing_eval set due_at = $1 where trigger_id = $2', [new Date(0), trigger.id]);
     await entry.sweep();
   }
   if (scenario === '停用后重启') await changeBinding('disable');
-  if (scenario.includes('重启')) await entry.restart({ allowed: () => scenario === '先重启' });
-  if (scenario !== '先回调') await recover();
+  if (scenario.includes('重启')) await entry.restart({ allowed: () => scenario.startsWith('先重启') });
+  if (scenario !== '先回调') {
+    await recover();
+    expect(await repos.inbox.get(eventId)).toMatchObject({ status: 'admitted', error: expect.stringContaining('回合不符') });
+    expect(await repos.outbox.weixinRows(identity.generation)).toHaveLength(0);
+  }
   expect((await entry.turnEnd(1, [eventId], '原答复'))[eventId]).toBeNull();
   await recover(); await recover();
   await entry.restart({ allowed: () => true });
@@ -439,4 +450,21 @@ it('评估已超时，工具回合中断后保存恢复仍可安排等候消息�
   expect(await repos.inbox.get(eventId)).toMatchObject({ status: 'admitted', error: expect.stringContaining('核对') });
   expect(await repos.outbox.weixinRows(identity.generation)).toHaveLength(0);
   expect(submissions).toEqual([['weixin:' + eventId, identity.sessionId], ['weixin:' + next.row.event_id, identity.sessionId]]);
+});
+
+it('仅有排队证据且原会话仍在，重启也不按已关闭的接单回执结算', async () => {
+  const { trigger, input, eventId } = await accept();
+  const { recover, confirmFlush } = replyFixture(trigger, input, '仅队列');
+  confirmFlush();
+  await entry.restart({ allowed: () => true });
+  await expect(recover()).rejects.toThrow('消费记录');
+  expect((await repos.inbox.get(eventId)).status).toBe('admitted');
+  expect(await repos.outbox.weixinRows(identity.generation)).toHaveLength(0);
+});
+
+it('在线结算也核对完整消费记录，不以最后一个回合覆盖先前的冲突', async () => {
+  const { trigger, input, eventId } = await accept();
+  const { session } = replyFixture(trigger, input, '多回合');
+  expect((await entry.turnEnd(1, [eventId], '原答复', { session }))[eventId]).toBeNull();
+  expect(await repos.inbox.get(eventId)).toMatchObject({ status: 'admitted', error: expect.stringContaining('回合不符') });
 });

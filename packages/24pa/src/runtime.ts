@@ -3860,7 +3860,7 @@ export class PaRuntime {
         }, id => !routing && unanswered(id) ? String(failure?.message ?? '模型执行失败') : undefined);
       };
       if (!routing) { await settle({}); return; }
-      await this.gate(session.id, () => routing.turnEnd(turn, [...requests.keys()], reply, { failed: unanswered, settle, answer }));
+      await this.gate(session.id, () => routing.turnEnd(turn, [...requests.keys()], reply, { session, failed: unanswered, settle, answer }));
       return;
     }
 
