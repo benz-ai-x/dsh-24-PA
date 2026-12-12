@@ -119,10 +119,11 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     return (await detail(noteId)).candidates.find(row => row.ref.id === id);
   };
   const submit = extra => f.rt.work({ action: 'note_submit', transcript: '李工完成报告；另行准备资料', summary: '项目纪要', candidates: [{ summary: '准备报告', sourceQuote: '李工完成报告' }, { summary: '准备资料' }], ...extra }, child);
-  const approve = async versionId => {
-    const token = (await f.rt.repos.notes.tokensOf(versionId)).find(row => row.action === 'approve').token;
-    await f.rt.handwriting.processReviewCard('approve-' + crypto.randomUUID(), { senderOpenId: 'owner', cardAction: { value: { pa24: 'review', token } } });
+  const decide = async (versionId, action) => {
+    const token = (await f.rt.repos.notes.tokensOf(versionId)).find(row => row.action === action).token;
+    await f.rt.handwriting.processReviewCard(action + '-' + crypto.randomUUID(), { senderOpenId: 'owner', cardAction: { value: { pa24: 'review', token } } });
   };
+  const approve = versionId => decide(versionId, 'approve');
   const calls = async () => (await readFile(join(f.root, 'lark.json.calls.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
 
   it('保存与发布分开、CAS 冲突、重识别不覆盖人工修订，旧按钮无法批准新草稿', async () => {
@@ -520,6 +521,20 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     expect(await publish()).toMatchObject({ versionId: result.versionId, reused: true });
     expect((await detail()).selected).toMatchObject({ id: result.versionId, status: 'pending_review' });
     expect((await calls()).filter(row => row.args.includes('+create'))).toHaveLength(2);
+  });
+
+  if (sqlite) it.each([['approve', '已批准'], ['return', '已退回']])('审核卡入队后发布回执中断，主人已作出 %s 决定，刷新不再提示待审', async (decision, label) => {
+    await f.rt.db.query(`create trigger stop_after_card before update of status on pa24_action_operation
+      when new.action = 'note.publish' and new.status = 'succeeded' begin select raise(abort, 'AFTER_CARD'); end`);
+    try { await expect(submit()).rejects.toThrow('AFTER_CARD'); }
+    finally { await f.rt.db.query('drop trigger stop_after_card'); }
+    await decide('N-1:v1', decision);
+    const result = await f.rt.notesTool({ action: 'republish', noteId: 'N-1' }, local);
+    expect(result.versionId).toBe('N-1:v1');
+    expect(result.message).toContain(label);
+    expect(result.message).not.toMatch(/待审|等待本人/);
+    expect((await f.rt.repos.outbox.recent(10)).filter(row => row.dedup_key.startsWith('notereview:'))).toHaveLength(1);
+    expect((await calls()).filter(row => row.args.includes('+create'))).toHaveLength(1);
   });
 
   if (sqlite) it.each([

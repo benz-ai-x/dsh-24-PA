@@ -650,6 +650,12 @@ export class HandwritingPipeline {
       throw new Error('发布版本与文档回执不符，请先核对。');
   }
 
+  private async checkedPublication(version: NoteVersionRow) {
+    const publication = await this.deps.repos().notes.publicationForVersion(version.note_id, version.version);
+    if (publication) this.checkPublication(publication, version, version.doc_id ?? undefined);
+    return publication;
+  }
+
   private async resumePublication(item: WorkItemRow, operation: ActionOperationRow, frozen: NoteVersionRow | null, readDocumentId?: string) {
     this.checkPublication(operation, frozen, readDocumentId);
     const { params, receipt, status } = operation;
@@ -828,14 +834,17 @@ export class HandwritingPipeline {
     await this.deps.repos().operations.update(operation.id, {
       status: 'succeeded', receipt: { docId, docUrl, versionId, fingerprint, revision: published.doc_revision },
     });
-    return {
-      noteId,
-      version,
-      versionId,
-      docUrl,
-      fingerprint,
-      message: `已生成待审版本 v${version} 并回读确认；等待本人在飞书审核卡上批准或退回。`,
-    };
+    // The owner may have used the original card before this receipt was recovered.
+    const status = this.deps.dbRef().kind === 'sqlite'
+      ? (current?.id === versionId ? current.status : 'superseded') : 'pending_review';
+    const message = {
+      approved: `v${version} 内容已批准。请分别核对各项行动的授权。`,
+      returned: `v${version} 已退回，修改后可重新送审。`,
+      stale: `v${version} 内容已变化，请核对后重新送审。`,
+      superseded: `v${version} 为历史版本，请核对当前版本。`,
+      pending_review: `已生成待审版本 v${version} 并回读确认；等待本人在飞书审核卡上批准或退回。`,
+    }[status];
+    return { noteId, version, versionId, docUrl, fingerprint, message };
   }
 
   private async fetchNoteDocument(docId: string): Promise<NoteDocumentSnapshot> {
@@ -854,10 +863,7 @@ export class HandwritingPipeline {
     const notes = this.deps.repos().notes;
     const version = await notes.getVersion(versionId);
     if (!version) throw new Error('版本不存在，无法发送审核卡。');
-    if (this.deps.dbRef().kind === 'sqlite') {
-      const operation = await notes.publicationForVersion(noteId, version.version);
-      if (operation) this.checkPublication(operation, version, version.doc_id ?? undefined);
-    }
+    if (this.deps.dbRef().kind === 'sqlite') await this.checkedPublication(version);
     const derived = noteDerivedContent(version), bodyOnly = derived.derivedStatus === 'needs_rebuild';
     const tokenScope = bodyOnly ? ':body' : ':derived';
     const existing = await notes.tokensOf(versionId);
@@ -1152,8 +1158,7 @@ export class HandwritingPipeline {
     const readback = await this.fetchNoteDocument(latest.doc_id!);
     const normalized = readback.normalized ?? normalizeDocument(readback.content);
     const carriedCrops = (Array.isArray(latest.content?.crops) ? latest.content.crops : []) as CropSpec[];
-    const publication = await notes.publicationForVersion(noteId, latest.version);
-    if (publication) this.checkPublication(publication, latest, latest.doc_id!);
+    const publication = await this.checkedPublication(latest);
     if (normalized === latest.normalized_text) {
       if (publication && publication.status !== 'succeeded') return this.resumePublication(item, publication, latest, latest.doc_id!);
       if (latest.status === 'pending_review') await this.sendReviewCard(noteId, latest.id);
