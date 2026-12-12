@@ -1,6 +1,6 @@
 import type { ContentBlock, DshAgent, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
 import type { WeixinBindingRow } from './repo/weixin.js';
-import { canceledInputIds, consumedTurn } from './host-turn.js';
+import { canceledInputIds, consumedTurn, turnAnswers } from './host-turn.js';
 
 type ReadHandle = { header: SessionHeader & { id: string }; inheritedEventCount: number;
   read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> };
@@ -128,7 +128,9 @@ export function inspectWeixinInput(session: DshSession, requestId: string): Weix
   if (ends.length === 1) {
     const end = ends[0]!;
     const last = session.ownEvents().filter(event => event.type === 'assistant/message' && event.data.turn === end.data.turn && !event.data.interrupted).at(-1);
-    const text = weixinFinalAnswer(end.data.reason, last?.data.message?.content);
+    const final = weixinFinalAnswer(end.data.reason, last?.data.message?.content);
+    // A later settlement notice may fail after the owner's answer was already complete.
+    const text = turnAnswers(session, end.data.turn, final || undefined).get(requestId);
     if (text && Number.isInteger(end.data.turn)) return { state: 'complete', text, turn: end.data.turn };
     return { state: 'consumed', turn: end.data.turn, reason: WEIXIN_INCOMPLETE_TURN };
   }

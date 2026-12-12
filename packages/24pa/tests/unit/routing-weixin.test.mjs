@@ -285,14 +285,18 @@ function replyFixture(trigger, input, scenario) {
   const eventId = trigger.origin_event_id, ended = scenario !== '缺少原回合';
   const history = [{ type: 'turn/start', data: { turn: 1 } }, { type: 'user/message', data: input },
     { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: '原答复' }] } } }];
+  if (scenario === '先答复后中断') history.push(
+    { type: 'user/message', data: { id: 'notice', source: { kind: 'subagent-settled', form: 'notice' } } },
+    { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: '正在查询…' }, { type: 'tool-call' }] } } });
   if (scenario.includes('工具')) history[2].data.message.content.push({ type: 'tool-call' });
-  if (ended) history.push({ type: 'turn/end', data: { turn: 1, reason: { kind: scenario === '中断含工具调用' ? 'interrupted' : 'completed' } } });
+  if (ended) history.push({ type: 'turn/end', data: { turn: 1, reason: { kind: ['中断含工具调用', '先答复后中断'].includes(scenario) ? 'interrupted' : 'completed' } } });
   const session = { id: identity.sessionId, header: { cwd: root }, ownEvents: () => history };
   let flushed = false;
   const host = { sessions: { get: () => session, flush: async () => flushed } };
   const weixin = new WeixinAccess({ host, context: () => ({ repo: repos.weixin, outbox: repos.outbox, workspaceId }) });
   const inbox = new InboxLifecycle({ repo: () => repos.inbox });
-  const recover = async () => recoverWeixinReply({ repos, host, workspaceId, cwd: root, inbox, weixin }, await repos.inbox.get(eventId), trigger);
+  const recover = async () => recoverWeixinReply({ repos, host, workspaceId, cwd: root, inbox, weixin,
+    routing: scenario.includes('停用试点') ? null : entry }, await repos.inbox.get(eventId), trigger);
   return { recover, confirmFlush: () => { flushed = true; }, ended };
 }
 
@@ -314,7 +318,7 @@ it('停用后核对关闭的等候消息不可在启用或重启时重新办理'
   expect((await repos.inbox.get(next.row.event_id)).status).toBe('delivered');
 });
 
-it.each(['正常答复', '超时后重启', '中断后重启', '已接单停用试点', '已接单在线恢复', '已接单超时', '错代次回执', '缺少原回合', '中断含工具调用', '仅工具中间文字'])(
+it.each(['正常答复', '超时后重启', '中断后重启', '已接单停用试点', '已接单在线恢复', '已接单超时', '错代次回执', '缺少原回合', '中断含工具调用', '仅工具中间文字', '先答复后中断'])(
   '微信沿原回合恢复，不重复接单或补投：%s', async scenario => {
     const accepted = scenario.includes('接单') || scenario.includes('回执');
     const { eventId, trigger, input } = accepted ? await accept() : await open('原交办进度');
@@ -391,4 +395,33 @@ it.each(['在线', '停用试点', '接单后再次变更', '另一次请求', '
   if (sameRequest) expect(sent[0]).toMatchObject({ segment_group: receipt.outbox_key, delivery_target: identity,
     content: { text: receipt.text } });
   expect(submissions).toEqual([['weixin:' + eventId, identity.sessionId]]);
+});
+
+
+it.each(['中断含工具调用', '正常答复'])('已知回合冲突的接单回执，连续轮询和重启都不误投：%s', async scenario => {
+  const { trigger, input, eventId } = await accept();
+  const { recover, confirmFlush } = replyFixture(trigger, input, scenario);
+  await db.query('update pa24.routing_receipt set turn = 2, outbox_key = $1 where trigger_id = $2', ['reply:' + eventId + ':2', trigger.id]);
+  confirmFlush();
+  await recover(); await recover();
+  await entry.restart({ allowed: () => true });
+  await recover();
+  expect(await repos.inbox.get(eventId)).toMatchObject({ status: 'admitted', error: expect.stringContaining('回合不符') });
+  expect(await repos.outbox.weixinRows(identity.generation)).toHaveLength(0);
+  expect(notices).toEqual([]); expect(submissions).toHaveLength(1);
+});
+
+it('评估已超时，工具回合中断后保存恢复仍可安排等候消息，原输入保留核对', async () => {
+  const { trigger, eventId, input } = await open('查询进度');
+  const next = await arrive('2', '查待办');
+  expect((await entry.receive(next)).waiting).toBe(true);
+  await db.query('update pa24.routing_eval set due_at = $1 where trigger_id = $2', [new Date(0), trigger.id]);
+  await entry.sweep();
+  const { recover, confirmFlush } = replyFixture(trigger, input, '中断含工具调用');
+  await expect(recover()).rejects.toThrow('持久化');
+  confirmFlush();
+  await recover(); await recover();
+  expect(await repos.inbox.get(eventId)).toMatchObject({ status: 'admitted', error: expect.stringContaining('核对') });
+  expect(await repos.outbox.weixinRows(identity.generation)).toHaveLength(0);
+  expect(submissions).toEqual([['weixin:' + eventId, identity.sessionId], ['weixin:' + next.row.event_id, identity.sessionId]]);
 });

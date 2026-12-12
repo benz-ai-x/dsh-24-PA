@@ -2918,9 +2918,8 @@ export class PaRuntime {
         }
         if (trigger) {
           try {
-            const settled = await recoverWeixinReply({ repos, host: this.ctx, workspaceId: this.backupWorkspaceId,
+            await recoverWeixinReply({ repos, host: this.ctx, routing: this.routingFor(), workspaceId: this.backupWorkspaceId,
               cwd: workspace.statePath, inbox: this.inboxLifecycle, weixin: this.weixin }, row, trigger);
-            if (settled) await this.routingFor()?.arrangeNext([trigger.route_key]);
           } catch {
             await repos.inbox.mark(row.event_id, { status: 'admitted', error: '原微信输入或回执待核对；未重新提交。' },
               { sessionId: row.target_session, requestId: row.request_id }).catch(() => {});

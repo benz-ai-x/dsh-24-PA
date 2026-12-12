@@ -1,16 +1,16 @@
 import type { DshContext } from './host.js';
-import { turnAnswers } from './host-turn.js';
 import type { InboxLifecycle } from './inbox-lifecycle.js';
 import type { Repos } from './repo/index.js';
 import type { InboxRow } from './repo/inbox.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
-import { leadRequestId, receiptMatches } from './routing-entry.js';
+import { leadRequestId, receiptMatches, type RoutingEntry } from './routing-entry.js';
 import type { WeixinAccess } from './weixin-access.js';
 import { inspectWeixinInput, readWeixinSession } from './weixin-session.js';
 
 interface Recovery {
   repos: Repos;
+  routing: RoutingEntry | null;
   host: DshContext;
   workspaceId: string | null;
   cwd: string;
@@ -20,8 +20,15 @@ interface Recovery {
 
 /** Reconcile an admitted Lead input under its session gate, including after a
  * workspace has left the pilot. A closed acceptance receipt is already durable.
- * An open one may still be gaining members, so wait for the original turn. */
-export async function recoverWeixinReply({ repos, host, workspaceId, cwd, inbox, weixin }: Recovery,
+ * An open one may still be gaining members, so wait for the original turn.
+ * A finished turn need not have a usable answer to release the next input. */
+export async function recoverWeixinReply(context: Recovery, row: InboxRow, trigger: TriggerEventRow) {
+  const canAdvance = await reconcileTurn(context, row, trigger);
+  if (canAdvance) await context.routing?.arrangeNext([trigger.route_key]);
+  return canAdvance;
+}
+
+async function reconcileTurn({ repos, host, workspaceId, cwd, inbox, weixin }: Recovery,
   row: InboxRow, trigger: TriggerEventRow): Promise<boolean> {
   const requestId = row.request_id, sessionId = row.target_session;
   if (row.status !== 'admitted' || !sessionId || !requestId || !row.binding_generation) return false;
@@ -31,7 +38,7 @@ export async function recoverWeixinReply({ repos, host, workspaceId, cwd, inbox,
   const evaluations = await repos.routingEvals.forTrigger(trigger.id);
   const start = evaluations.findIndex(e => leadRequestId(row.event_id, e, 'weixin') === requestId);
   const last = evaluations.at(-1);
-  if (start < 0 || !last) return false;
+  if (start < 0 || !last || last.reason === 'receipt_conflict') return false;
   // A policy change replaces the evaluation inside the same Lead request. Its
   // receipt stays on the evaluation that accepted the first member of the turn.
   let receipt = null;
@@ -51,15 +58,21 @@ export async function recoverWeixinReply({ repos, host, workspaceId, cwd, inbox,
     const history = await readWeixinSession(host, sessionId);
     if (history.id !== sessionId || history.header.cwd !== cwd || history.header.parentSession) return false;
     const evidence = inspectWeixinInput(history, requestId);
+    if (receipt && 'turn' in evidence && evidence.turn !== undefined && receipt.turn !== evidence.turn) {
+      // Closing a mismatched turn as an ordinary interruption would let the
+      // next poll accept that same receipt without the conflicting evidence.
+      await repos.routingEvals.holdConflictingReceipt(last.id);
+      await repos.inbox.mark(row.event_id, { status: 'admitted', error: '原微信输入和回执的回合不符，请在电脑端核对。' },
+        { sessionId, requestId });
+      return true;
+    }
     if (evidence.state === 'canceled') {
       if (!reply) failure = evidence.text;
     } else if (evidence.state === 'complete') {
-      if (receipt && receipt.turn !== evidence.turn) return false;
-      const answer = turnAnswers(history, evidence.turn, evidence.text).get(requestId) ?? evidence.text;
-      reply ??= { key: `reply:${row.event_id}:${evidence.turn}`, text: answer };
-    } else if (!reply || !receipt || evidence.turn !== receipt.turn) {
-      const finished = last.status === 'active' && evidence.turn !== undefined;
-      if (finished) await repos.routingEvals.close(last.id, 'interrupted');
+      reply ??= { key: `reply:${row.event_id}:${evidence.turn}`, text: evidence.text };
+    } else if (!reply || evidence.turn === undefined) {
+      const finished = evidence.turn !== undefined;
+      if (finished && last.status === 'active') await repos.routingEvals.close(last.id, 'interrupted');
       if ((finished || last.status === 'closed') && row.error !== evidence.reason) {
         await repos.inbox.mark(row.event_id, { status: 'admitted', error: evidence.reason }, { sessionId, requestId });
       }
