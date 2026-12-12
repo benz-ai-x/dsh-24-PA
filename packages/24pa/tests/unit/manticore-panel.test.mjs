@@ -65,9 +65,12 @@ beforeEach(async () => {
       else if (endpoint === 'worker.run') value = { ...structuredClone(run), work: structuredClone(work), operations: [], reviews: [], deliveries: [{ id: 12, status: 'failed', target: 'original-parent', channel: 'local', kind: 'text', fingerprint: 'worker-delivery' }] };
       else if (endpoint === 'runs.diagnostics') value = { filename: 'diagnostic.json', content: '{"runId":"run-a"}', message: '已脱敏，请预览' };
       else if (endpoint === 'runs.export') value = { filename: 'runs.json', content: JSON.stringify({ total: 31, planId: p.planId }) };
-      else if (endpoint === 'work.inspect') value = { work: structuredClone(work), changes: [], runs: { rows: [{ ...run.run }], total: 1 } };
+      else if (endpoint === 'work.inspect') value = { work: structuredClone(work), unsettled: structuredClone(work.unsettled), changes: [], runs: { rows: [{ ...run.run }], total: 1, offset: 0 } };
       else if (endpoint === 'action') {
-        if (p.type === 'plan.change') {
+        if (p.type === 'work.recheck') {
+          value = { checks: work.unsettled.map(item => ({ ...item, outcome: 'settled' })) };
+          work.unsettled = [];
+        } else if (p.type === 'plan.change') {
           if (p.op === 'save') { const draft = taskPlanDraft(p, 'Asia/Shanghai'); plan = { ...plan, title: p.title, task_config: draft.configuration, task_authorization: p.id ? plan.task_authorization : null, schedule_spec: draft.scheduleSpec, revision: plan.revision + 1, status: 'paused', owner_enabled: false }; }
           if (p.op === 'enable') { expect(p.fingerprint).toBe('plan-fingerprint-' + plan.revision); plan.task_authorization = { ...auth(), skill: { ...auth().skill, id: plan.task_config.skillId } }; plan.status = 'active'; plan.owner_enabled = true; plan.schedule_id = 'native'; plan.revision++; }
           if (p.op === 'settings') { expect(p.fingerprint).toBe('plan-fingerprint-' + plan.revision); if (p.settings.time) plan.schedule_spec.daily.time = p.settings.time; if (p.settings.voice !== undefined) plan.voice = p.settings.voice; plan.revision++; }
@@ -233,6 +236,20 @@ describe('M02 管理界面', () => {
     await click(button('诊断')); await click(button('预览脱敏诊断')); expect(savedBlob).toBeNull(); expect(container.textContent).toContain('已脱敏，请预览'); await click(button('确认下载这份诊断')); expect(await savedBlob.text()).toContain('run-a');
     await click(button('概览')); await click(button('查看原助理交办')); expect(container.textContent).toContain('原交办目标'); expect(container.textContent).toContain('原请求');
   });
+  it('原操作与上次核对结论可查，刷新不读平台，明确核对后显示补记结果', async () => {
+    work.unsettled = [{ operationId: 'create-123', action: 'calendar.create', target: '团队日历', status: 'unknown', checked: { reason: '还未读全' } }];
+    await open('运行记录'); await click(button('助理交办')); await click(button('查看交办详情'));
+    await act(async () => intervals.filter(row => row.ms === 5000).at(-1).fn());
+    expect(requests.filter(row => row.endpoint === 'action')).toHaveLength(0);
+    for (const text of ['create-123', '团队日历', '还未读全']) expect(container.textContent).toContain(text);
+    fault = 'action'; await click(button('现在核对'));
+    expect(container.textContent).toContain('离线读取失败'); expect(button('现在核对').disabled).toBe(false);
+    fault = null; await click(button('现在核对'));
+    expect(requests.filter(row => row.endpoint === 'action').at(-1).payload).toEqual({ type: 'work.recheck', workId: work.id, workspaceBinding: binding, expectedRevision: work.revision });
+    expect(container.textContent).toContain('已补记 1 项');
+    expect(button('现在核对')).toBeUndefined();
+  });
+
   it('交办验收绑定已查看的修订，进展刷新后清除旧确认', async () => {
     await open('运行记录'); await click(button('查看执行与投递')); await click(button('查看原助理交办'));
     await change(field('交办操作'), 'accept'); await change(field('补充、剩余工作或验收依据'), '已核对交付文件'); await click(field('确认针对这项交办执行所选操作'));

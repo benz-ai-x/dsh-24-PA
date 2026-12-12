@@ -1766,6 +1766,7 @@ window.__ModuleLoader__.load({
         const runSourceLabel = value => ({ manual: L('手工', 'Manual'), schedule: L('计划', 'Scheduled'), trial: L('试运行', 'Trial'), rerun: L('重跑', 'Rerun'), continuation: L('接续', 'Continuation'), local: L('本地', 'Local'), feishu: L('飞书', 'Feishu') }[value] || L('历史未记录', 'Not recorded'));
         const deliveryLabel = (value, channel) => ({ not_requested: L('仅保存', 'Saved only'), suppressed: L('按规则不推送', 'Suppressed by rule'), pending: L('待投递', 'Pending delivery'), sending: L('正在投递', 'Sending'), sent: channel === 'local' ? L('已送入原会话', 'Delivered to original session') : channel ? L('平台已接收', 'Platform received') : L('结果已投递', 'Result delivered'), partial: L('部分投递', 'Partially delivered'), limited: L('投递受限', 'Delivery limited'), failed: L('投递失败', 'Delivery failed'), unknown: L('投递待核对', 'Delivery unknown'), expired: L('过期未投递', 'Expired'), redirected: L('已回退', 'Redirected') }[value] || L('历史未记录', 'Not recorded'));
         // #315: a notice delivered via a Feishu stand-in says so wherever its status is summed up.
+        const deliveryBadge = status => { const style = { sent: ['blue', 'check'], failed: ['danger', 'alert'], unknown: ['amber', 'info'], partial: ['amber', 'info'], pending: ['amber', 'clock'], sending: ['blue', 'pulse'] }[status] || ['neutral', 'info']; return badge(deliveryLabel(status), ...style); };
         const viaStandIn = (status, fallback) => fallback && status === 'sent' ? L('已送达（微信未能送达，改由飞书送达）', 'Delivered via Feishu (WeChat did not receive it)') : deliveryLabel(status);
         const saveDownload = file => {
           const url = URL.createObjectURL(new Blob([file.content], { type: 'application/json;charset=utf-8' })), link = document.createElement('a');
@@ -2031,7 +2032,7 @@ window.__ModuleLoader__.load({
             catch (failure) { if (alive.current) setError(failure.message); } finally { if (alive.current) setBusy(false); }
           };
           return h('section', { className: 'pa24-note' }, h('h4', null, L('结果投递与补投', 'Delivery and retry')), error && h('p', { role: 'alert', className: 'pa24-error' }, error), note && h('p', { role: 'status' }, note),
-            detail.deliveries.map(notice => h('article', { key: notice.id, className: 'pa24-job' }, h('p', null, viaStandIn(notice.deliveryStatus, notice.fallback)), notice.reason && h('p', null, notice.reason),
+            detail.deliveries.map(notice => h('article', { key: notice.id, className: 'pa24-job' }, notice.kind !== 'work_result' && h('p', null, viaStandIn(notice.deliveryStatus, notice.fallback)), notice.reason && h('p', null, notice.reason),
               notice.deliveries.map(delivery => {
                 // The latest records say why a row was redirected, or why nothing stood in for it. A row the owner can
                 // still act on is one that definitely did not go out.
@@ -2064,6 +2065,44 @@ window.__ModuleLoader__.load({
                     outcome === 'sent' && h('label', { className: 'pa24-field' }, delivery.outbox.channel === 'weixin' ? L('原平台消息标识（选填）', 'Original message ID (optional)') : L('原平台消息标识', 'Original message ID'), h('input', { value: messageId, maxLength: 500, onChange: event => setMessageId(event.target.value) })),
                     h('button', { type: 'button', disabled: !evidence.trim() || (outcome === 'sent' && delivery.outbox.channel !== 'weixin' && !messageId.trim()), onClick: () => mutate(delivery, 'review') }, L('确认并保存投递核对', 'Save delivery verification'))))}))));
         }
+        function WorkReceiptChecks({ detail, binding, changed, stale, tz }) {
+          const [busy, setBusy] = React.useState(false), [error, setError] = React.useState(''), [checks, setChecks] = React.useState(null);
+          const { work, unsettled = [] } = detail;
+          const alive = React.useRef(true);
+          React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+          const recheck = async () => {
+            if (busy || stale) return;
+            setBusy(true); setError(''); setChecks(null);
+            try {
+              const result = await rpc('action', { type: 'work.recheck', workId: work.id, workspaceBinding: binding, expectedRevision: work.revision });
+              if (!alive.current) return;
+              if (result.workspaceBinding !== binding || !Array.isArray(result.checks)) throw new Error(L('核对结果已失效，请刷新交办。', 'Refresh the work item to check the current results.'));
+              setChecks(result.checks); changed();
+            } catch (failure) { if (alive.current) setError(failure.message); }
+            finally { if (alive.current) setBusy(false); }
+          };
+          if (!unsettled.length && !checks && !busy && !error) return null;
+          const repaired = checks?.filter(check => check.outcome === 'settled').length;
+          return h('section', { className: 'pa24-form-section' },
+            h('h3', { className: 'pa24-form-section-title' }, icon('history'), L('平台操作核对', 'Platform receipts')),
+            !!unsettled.length && h('p', null, L('读取原平台记录，查实后补记本地回执。不会重新执行或发送通知。', 'Read the original platform records and save verified receipts locally. No action is repeated and no notification is sent.')),
+            unsettled.map(row => {
+              const latest = checks?.find(check => check.operationId === row.operationId);
+              const reason = latest?.reason || row.checked?.reason;
+              return h('article', { key: row.operationId, className: 'pa24-note' },
+                h('div', { className: 'pa24-row' }, badgeOf(row.status), h('strong', null, row.target), row.action),
+                h('p', { className: 'pa24-meta' }, L('操作编号 ', 'Operation ID ') + row.operationId),
+                row.checked?.at && h('p', { className: 'pa24-meta' }, L('上次核对 ', 'Last checked ') + date(row.checked.at, tz)),
+                reason && h('p', null, reason));
+            }),
+            error && h('p', { role: 'alert', className: 'pa24-error' }, error),
+            checks && h('p', { role: 'status' }, checks.length
+              ? L(`已补记 ${repaired} 项，仍需核对 ${checks.length - repaired} 项。交办状态未变。`, `Saved ${repaired} receipts. ${checks.length - repaired} still need verification. Work status is unchanged.`)
+              : L('没有待核对的平台操作。', 'No platform receipts need verification.')),
+            !!unsettled.length && h('button', { type: 'button', disabled: busy || stale, onClick: recheck },
+              icon('refresh', busy ? { className: 'pa24-spin' } : {}), busy ? L('正在核对…', 'Checking…') : L('现在核对', 'Check now')));
+        }
+
         function WorkControls({ work, changes, binding, changed }) {
           const [op, setOp] = React.useState('supplement'), [instruction, setInstruction] = React.useState(''), [title, setTitle] = React.useState('');
           const [approved, setApproved] = React.useState(false), [busy, setBusy] = React.useState(false), [error, setError] = React.useState(''), [note, setNote] = React.useState('');
@@ -2270,7 +2309,6 @@ window.__ModuleLoader__.load({
             metric(summary.unresolved_events, L('全量待处理事件', 'All unresolved events'), L('跨日保留，修复后移出', 'Across dates until resolved'), summary.unresolved_events ? 'attention' : ''),
           ];
           const executionBadge = status => { const style = { pending: ['neutral', 'clock'], running: ['blue', 'pulse'], waiting: ['amber', 'clock'], stopping: ['amber', 'info'], completed: ['blue', 'check'], failed: ['danger', 'alert'], timed_out: ['danger', 'alert'], stopped: ['neutral', 'close'], needs_reconciliation: ['amber', 'info'] }[status] || ['neutral', 'info']; return badge(runStatusLabel(status), ...style); };
-          const deliveryBadge = status => { const style = { sent: ['blue', 'check'], failed: ['danger', 'alert'], unknown: ['amber', 'info'], partial: ['amber', 'info'], pending: ['amber', 'clock'], sending: ['blue', 'pulse'] }[status] || ['neutral', 'info']; return badge(deliveryLabel(status), ...style); };
           const acceptanceBadge = row => {
             if (!row.acceptance_required) return null;
             const view = { pending: [L('待主人验收', 'Awaiting owner acceptance'), 'amber', 'clock'], accepted: [L('主人已验收', 'Accepted by owner'), 'blue', 'check'], returned: [L('验收退回', 'Acceptance returned'), 'amber', 'alert'], none: [L('尚未交付', 'Not yet delivered'), 'neutral', 'clock'] }[row.acceptance_status] || [L('验收状态未知', 'Unknown acceptance status'), 'neutral', 'info'];
@@ -2332,6 +2370,7 @@ window.__ModuleLoader__.load({
               (list.data.total > 20 || offset > 0) && h('nav', { 'aria-label': L('运行记录分页', 'Run history pages') }, h('button', { type: 'button', disabled: !offset, onClick: () => model.update({ offset: Math.max(0, offset - 20) }) }, L('上一页', 'Previous')), h('button', { type: 'button', disabled: offset + 20 >= list.data.total, onClick: () => model.update({ offset: offset + 20 }) }, L('下一页', 'Next')))));
           const workErrorNotice = workError && h('div', { role: 'alert', className: 'pa24-error' }, h('p', null, (work ? L('交办读取失败；当前详情可能为上次结果：', 'Work refresh failed; details may be stale: ') : L('交办读取失败：', 'Work read failed: ')) + workError),
             h('button', { type: 'button', onClick: () => model.update({ tick: (view.tick || 0) + 1 }) }, L('重试交办读取', 'Retry work read')));
+          const workChanged = () => { model.update({ tick: (model.getSnapshot().tick || 0) + 1 }); void refresh().catch(() => {}); };
           const workDrawer = work ? h(React.Fragment, null, workErrorNotice,
             h('section', { className: 'pa24-form-section' }, h('h3', null, L('交办概览', 'Work overview')), h('p', null, badgeOf(work.work.status)),
               work.work.id.startsWith('pa24-material-') ? h('details', null, h('summary', null, L('当次资料操作输入', 'Material action input')), h('pre', { className: 'pa24-json' }, work.work.instruction)) : h('p', null, work.work.instruction),
@@ -2340,7 +2379,8 @@ window.__ModuleLoader__.load({
               work.work.result && (work.work.id.startsWith('pa24-material-') ? h(MaterialFeedback, { value: materialReceipt(work.work.result) }) : h('pre', { className: 'pa24-json' }, work.work.result)),
               h('p', { className: 'pa24-meta' }, L('来源：', 'Origin: ') + work.work.origin + ' · ' + L('结果回到：', 'Results return to: ') + work.work.delivery),
               work.work.child_session_id && h('button', { type: 'button', onClick: () => ctx.uiWorkspace.openSession({ childSessionId: work.work.child_session_id, parentSessionId: work.work.parent_session_id, mode: 'continuable' }) }, L('查看原交办会话', 'Open original work session'))),
-            h(WorkControls, { key: binding + work.work.id, work: work.work, changes: work.changes, binding, changed: () => { model.update({ tick: (model.getSnapshot().tick || 0) + 1 }); void refresh().catch(() => {}); } }),
+            h(WorkReceiptChecks, { key: 'checks:' + binding + work.work.id, detail: work, binding, changed: workChanged, stale: !!workError, tz }),
+            h(WorkControls, { key: binding + work.work.id, work: work.work, changes: work.changes, binding, changed: workChanged }),
             h('section', { className: 'pa24-form-section' }, h('h3', null, L('关联执行记录 ', 'Linked runs ') + work.runs.total), h('div', { className: 'pa24-drawer-work-runs' }, work.runs.rows.map(row => h('button', { key: row.id, type: 'button', onClick: () => selectRun(row) },
               h('span', null, date(row.created_at, tz) + ' · ' + row.id), h('span', { className: 'pa24-meta' }, runStatusLabel(row.status) + ' · ' + deliveryLabel(row.delivery_status))))),
               !work.runs.rows.length && h('p', { className: 'pa24-meta' }, L('尚无真实执行主记录；未执行事件不计运行数。', 'No execution records yet; unexecuted events do not count as runs.')),
@@ -2585,7 +2625,9 @@ window.__ModuleLoader__.load({
                     h('p', null, item.end_data ? L('结束状态：', 'Terminal status: ') + (item.end_data.status || item.end_data.stopReason) : L('尚无结束回执', 'No terminal receipt yet')),
                     item.end_data?.detail && h('p', null, item.end_data.detail),
                     item.end_data?.producerReported === false && h('p', { role: 'alert' }, L('生产者未确认结束，需要核对实际状态。', 'The producer has not confirmed termination. Reconciliation is required.')))))),
-              deliveryView && h(React.Fragment, null, h('h4', null, L('结果投递与原 Outbox', 'Delivery and original Outbox')), h('p', null, L('当前投递状态：', 'Current delivery status: ') + viaStandIn(detail.run.delivery_status, (detail.deliveries || []).some(row => row.fallback))),
+              deliveryView && h(React.Fragment, null, h('h4', null, L('结果投递与原 Outbox', 'Delivery and original Outbox')), detail.deliveries?.[0]?.kind === 'work_result'
+                ? h('div', { className: 'pa24-row' }, deliveryBadge(detail.run.delivery_status), L('补投只重发原结果，接收者不变，业务不会重跑。', 'Retry sends the original result to the same recipient without rerunning the Skill.'))
+                : h('p', null, L('当前投递状态：', 'Current delivery status: ') + viaStandIn(detail.run.delivery_status, (detail.deliveries || []).some(row => row.fallback))),
                 !(detail.deliveries || []).length && h('p', { className: 'pa24-meta' }, L('尚无投递明细；这不改变执行结果。', 'No delivery records yet; this does not change the execution result.')),
                 (detail.deliveries || []).length > 0 && h(PlanDeliveryControls, { key: detail.run.id, detail, binding, onChanged: () => setRefresh(n => n + 1), tz })),
               diagnosticsView && h(React.Fragment, null, h('p', { className: 'pa24-meta' }, L('诊断只生成脱敏预览；确认预览内容后才下载。', 'Diagnostics require a redacted preview before download.')),

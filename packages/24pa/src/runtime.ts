@@ -513,7 +513,8 @@ export class PaRuntime {
   });
   /** What came of platform writes the ledger has no answer for (#352). */
   readonly operationReceipts = new OperationReceipts({ repos: () => this.repos!, calendar: () => this.sourceCalendarWrites, reader: () => this.sourceCalendarReader,
-    inFlight: id => this.externalOperations.inFlight(id) });
+    todo: () => this.sourceTodoWrites, todoReader: () => this.sourceTodoReader, registry: this.sourceRegistry,
+    sanitize: message => this.sanitizeDiagnostic(message), inFlight: id => this.externalOperations.inFlight(id) });
   readonly sourceCalendarWrites = new SourceCalendarWrites({
     config: () => this.config!, registry: this.sourceRegistry, reader: this.sourceCalendarReader, repos: () => this.repos!, external: this.externalOperations,
     lark: args => runLarkCli(this.larkOptions, args),
@@ -3661,6 +3662,26 @@ export class PaRuntime {
     const titles = this.ctx.get('sessionTitle') as SessionTitleService | undefined;
     if (child && titles) { try { titles.rename(child.session, startSpec.label); } catch { } }
     return activation?.messageId;
+  }
+
+  /** Explicit desktop action. The browser selects a work item, never a platform target or a receipt.
+   * Use the original acceptance even after a stop or withdrawal. No business action is authorized here. */
+  async recheckWork(input: Record<string, unknown>) {
+    return this.executions.run(async () => {
+      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
+      if (typeof input.workId !== 'string' || !input.workId || !Number.isSafeInteger(input.expectedRevision)) throw new Error('缺少交办编号或修订。');
+      const id = input.workId;
+      return this.gate(`work-control:${id}`, async () => {
+        const repos = this.repos!, item = await repos.workItems.get(id);
+        if (!item || item.revision !== input.expectedRevision) throw new Error('原交办已变化或不存在，请刷新后核对。');
+        const decision = item.decision_id && await repos.routingDecisions.get(item.decision_id);
+        const mandate = item.mandate_id && await repos.workMandates.get(item.mandate_id);
+        if (!decision || decision.kind !== 'accept' || decision.work_item_id !== id || !mandate || decision.mandate_id !== mandate.id
+          || mandate.work_item_id !== id || mandate.decision_id !== decision.id || mandate.snapshot?.workItemId !== id
+          || mandate.snapshot.decisionId !== decision.id) throw new Error('原交办缺少可信的接纳决定或授权记录，请核对账本。');
+        return { checks: await this.operationReceipts.recheck(id), workspaceBinding: this.workspaceBinding };
+      });
+    });
   }
 
   async changeWork(input: Record<string, unknown>, requester?: DshAgent): Promise<unknown> {

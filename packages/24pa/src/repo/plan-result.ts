@@ -37,6 +37,16 @@ const REDIRECTABLE = `o.channel = 'weixin' and o.status in ('limited', 'failed')
 const attention = (run: SkillRunRow) => ['waiting', 'needs_reconciliation'].includes(run.status);
 const noticeId = (run: SkillRunRow, kind: PlanNotice['kind']) => `plan-result-${taskPlanFingerprint([run.id, kind, kind === 'attention' ? [run.status, run.progress] : null])}`;
 export const deliveryFingerprint = (row: OutboxRow) => taskPlanFingerprint([row.id, row.status, row.message_id, row.acceptance, row.revision, row.attempts, row.last_error]);
+
+/** A dispatched business Skill has one result keyed by work item and run, without a plan notice.
+ * The run list, details and repair must all read the same original recipient and acceptance. */
+export const SKILL_RESULT_MATCH = `o.dedup_key = 'workitem:' || r.work_item_id || ':result:run:' || r.id
+  and r.plan_id is null and r.mode = 'business' and o.kind = 'text'
+  and exists (select 1 from pa24.work_item w join pa24.routing_decision d on d.id = w.decision_id
+    where w.id = r.work_item_id and w.execution_mode = 'skill' and d.kind = 'accept' and d.work_item_id = w.id
+      and o.channel = w.origin and ((w.origin = 'feishu' and w.delivery = 'feishu:' || o.target)
+        or (w.origin = 'local' and w.parent_session_id = o.target)))`;
+
 function aggregate(notice: PlanNotice, rows: PlanDeliveryRow[]): PlanDeliveryStatus {
   const effective = standingRows(rows);
   if (notice.status !== 'queued') return notice.status;
@@ -256,6 +266,14 @@ export class PlanResultRepo {
     return { delivery, notice, run, obsolete: notice.kind === 'attention' && (!attention(run) || notice.id !== noticeId(run, 'attention')) };
   }
 
+  async skillResult(runId: string, tx: PaQueryer = this.db) {
+    const row = (await tx.query<OutboxRow>(`select o.* from pa24.outbox o join pa24.skill_run r on ${SKILL_RESULT_MATCH} where r.id = $1`, [runId])).rows[0];
+    if (!row) return [];
+    const deliveryStatus: PlanDeliveryStatus = row.status === 'sending' ? 'pending' : row.status === 'redirected' ? 'failed' : row.status;
+    return [{ id: row.dedup_key, deliveryStatus, fallback: false, kind: 'work_result' as const,
+      deliveries: [{ outbox_id: row.id, component: row.kind, outbox: row, fingerprint: deliveryFingerprint(row) }] }];
+  }
+
   async inspect(runId: string, tx: PaQueryer = this.db) {
     const notices = (await tx.query<PlanNotice>('select * from pa24.task_plan_notice where run_id = $1 order by created_at, id', [runId])).rows;
     const deliveries = (await tx.query<PlanDelivery>('select * from pa24.task_plan_delivery where run_id = $1 order by outbox_id', [runId])).rows;
@@ -281,8 +299,8 @@ export class PlanResultRepo {
         const worker = (await tx.query<{ id: string }>(`select r.id from pa24.worker_run r join pa24.outbox o on o.dedup_key = r.outbox_key
           where r.id = $1 and o.id = $2 for update`, [input.runId, input.outboxId])).rows[0];
         // The result of a managed business Skill's run (#352): queued for the work it was accepted for, under the run's own id.
-        const skill = worker ? worker : (await tx.query<{ id: string }>(`select r.id from pa24.skill_run r join pa24.outbox o
-          on o.dedup_key = 'workitem:' || r.work_item_id || ':result:run:' || r.id where r.id = $1 and o.id = $2 for update`, [input.runId, input.outboxId])).rows[0];
+        const skill = worker ?? (await tx.query<{ id: string }>(`select r.id from pa24.skill_run r join pa24.outbox o
+          on ${SKILL_RESULT_MATCH} where r.id = $1 and o.id = $2 for update`, [input.runId, input.outboxId])).rows[0];
         if (!skill) throw new Error('投递不属于此运行。');
       }
       const prior = (await tx.query<{ request_hash: string }>('select request_hash from pa24.task_plan_delivery_change where request_id = $1', [input.requestId])).rows[0];

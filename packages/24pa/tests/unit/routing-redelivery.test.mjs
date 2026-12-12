@@ -144,13 +144,32 @@ describe('受管业务 Skill 的结果通知', () => {
     // The run's result, queued as the run module queues it, and left undelivered.
     await f.rt.repos.outbox.enqueue({ dedupKey: `workitem:${decided.workId}:result:run:${runId}`, channel: 'feishu', target: 'owner', kind: 'text', content: { text: '到期待办：没有。' } });
     const [row] = await f.rows('select id from pa24.outbox where dedup_key = $1', [`workitem:${decided.workId}:result:run:${runId}`]);
-    await deliveredAs(f, row.id, { status: 'failed', attempts: 3 });
+    const workspaceBinding = f.rt.workspaceBinding;
+    const inspect = () => f.rt.skillRuns.inspect({ runId, workspaceBinding });
+    const listed = async status => (await f.rt.runHistory.list({ kind: 'runs', workId: decided.workId, deliveryStatus: status, workspaceBinding })).rows;
     const before = carried(f);
-
-    await retry(f, runId, row.id);
+    for (const outcome of [{ status: 'unknown' }, { status: 'failed', messageId: 'accepted' }, { status: 'limited', acceptance: { basis: 'owner_visible' } }]) {
+      await deliveredAs(f, row.id, outcome);
+      const detail = await inspect();
+      expect(detail.run.delivery_status).toBe(outcome.status);
+      expect(detail.deliveries[0].deliveries[0]).toMatchObject({ outbox_id: row.id, fingerprint: await fingerprintOf(f, row.id) });
+      await expect(retry(f, runId, row.id)).rejects.toThrow('只有明确未发送');
+    }
+    await deliveredAs(f, row.id, { status: 'failed', attempts: 3 });
+    expect(await listed('failed')).toMatchObject([{ id: runId }]);
+    const [target] = (await inspect()).deliveries[0].deliveries;
+    expect(target.outbox).toMatchObject({ target: 'owner', channel: 'feishu', status: 'failed' });
+    await f.rows("update pa24.outbox set target = 'other' where id = $1", [row.id]);
+    expect((await inspect()).deliveries).toEqual([]);
+    await expect(retry(f, runId, row.id)).rejects.toThrow('不属于');
+    await f.rows("update pa24.outbox set target = 'owner' where id = $1", [row.id]);
+    expect(carried(f)).toBe(before);
+    await change(f, { op: 'retry', runId, outboxId: target.outbox_id, fingerprint: target.fingerprint });
     await f.rt.sendOutbox();
 
     expect(carried(f) - before).toBe(1);
+    expect((await inspect()).run.delivery_status).toBe('sent');
+    expect(await listed('sent')).toMatchObject([{ id: runId }]);
     expect(await f.larkCalls()).toEqual([]);
   });
 });

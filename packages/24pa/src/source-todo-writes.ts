@@ -1,4 +1,5 @@
 import { Temporal } from '@js-temporal/polyfill';
+import type { TodoProof } from './source-write-proof.js';
 import type { PaConfig } from './config.js';
 import { effectiveSources, selectSource, sourceScopeFingerprint, SourcePreparationError } from './source-config.js';
 import { sourceIdentityKey, type SourceRegistry, type SourceTarget } from './source-registry.js';
@@ -265,21 +266,51 @@ export class SourceTodoWrites {
       if (!staged.created) receipt = staged.row.receipt!;
       else {
         const response = await this.deps.external.perform(id, () => this.invoke(id, kind, target, executionParams));
-        if (typeof response?.guid !== 'string' || !response.guid.trim()) throw unknown('平台接受后缺少原待办标识，请核对原回执。');
-        receipt = { guid: response.guid, objectId: sourceObjectId(target, response.guid), sourceTarget: target, sourceId: target.sourceId,
-          sourceName: params.sourceName, permissionEvidence: target.permission ?? null, channel: target.platform, kind, effect: params.effect ?? null, platformAccepted: true,
-          url: response.raw?.task?.url ?? params.before?.locator.url ?? null,
-          acceptedAt: (await this.deps.repos().operations.get(id))?.receipt?._externalAcceptedAt ?? null };
-        const before = params.before as ObservedSourceItem | null;
-        const observed: ObservedSourceItem = { nativeId: response.guid, locator: { guid: response.guid, resourceId: target.resource.id, url: receipt.url },
-          body: { ...before?.body, summary: params.summary ?? before?.body.summary ?? '', status: kind === 'cancel' && target.platform === 'feishu' ? 'canceled' : before?.body.status ?? 'unknown',
-            ...(params.due ?? {}), assignees: before?.body.assignees ?? [], verification: 'pending' },
-          roles: before?.roles ?? { complete: false, values: [], unknown: ['responsible', 'following', 'creator', 'assigned'], reason: '创建已接收，负责人需原平台读回核验' },
-          capabilities: before?.capabilities ?? {}, active: !(kind === 'cancel' && target.platform === 'feishu') };
-        await this.deps.repos().sourceProjection.recordReceipt(id, target, observed);
-        await this.deps.repos().operations.update(id, { status: 'succeeded', receipt });
+        receipt = await this.accept(kind, id, params, response);
       }
     } catch (error) { await this.deps.external.fail(id, error); throw error; }
+    return this.reported(staged.row, receipt, !!previous);
+  }
+
+  /** Complete only the original operation. No path from a check reaches invoke(), even after an interrupted repair. */
+  async completeWrite(row: ActionOperationRow, proof: TodoProof): Promise<void> {
+    const { id, params } = row, target = params.sourceTarget as SourceTarget;
+    await this.deps.gate(`source-todo-object:${JSON.stringify([target.platform, target.identityKey, params.guid ?? target.resource.id])}`, async () => {
+      const current = await this.deps.repos().operations.get(id);
+      if (current?.status === 'succeeded') return;
+      if (!current || current.attempt !== row.attempt || current.status !== row.status) throw new Error('原操作已经改变，请重新核对。');
+      const response = current.receipt?._externalResult ?? { guid: proof.guid, raw: { task: { url: proof.url } } };
+      const receipt = await this.accept(params.kind, id, params, response, proof);
+      await this.reported(current, receipt, true);
+    });
+  }
+
+  private async accept(kind: TodoMutation, id: string, params: Record<string, any>, response: { guid: string; raw: any }, proof?: TodoProof) {
+    const target = params.sourceTarget as SourceTarget;
+    const evidence = proof?.by === 'found' ? { _reconciled: { by: 'unique_object', guid: proof.guid, checkedAt: new Date().toISOString() } } : null;
+    if (evidence) {
+      const current = (await this.deps.repos().operations.get(id))!;
+      await this.deps.repos().operations.update(id, { status: current.status, receipt: { ...current.receipt, ...evidence } });
+    }
+    if (typeof response?.guid !== 'string' || !response.guid.trim()) throw unknown('平台接受后缺少原待办标识，请核对原回执。');
+    const receipt = { guid: response.guid, objectId: sourceObjectId(target, response.guid), sourceTarget: target, sourceId: target.sourceId,
+      sourceName: params.sourceName, permissionEvidence: target.permission ?? null, channel: target.platform, kind, effect: params.effect ?? null, platformAccepted: true,
+      ...(proof ? { settledBy: proof.by, ...evidence } : {}),
+      url: response.raw?.task?.url ?? params.before?.locator.url ?? null,
+      acceptedAt: (await this.deps.repos().operations.get(id))?.receipt?._externalAcceptedAt ?? null };
+    const before = params.before as ObservedSourceItem | null;
+    const observed: ObservedSourceItem = { nativeId: response.guid, locator: { guid: response.guid, resourceId: target.resource.id, url: receipt.url },
+      body: { ...before?.body, summary: params.summary ?? before?.body.summary ?? '', status: kind === 'cancel' && target.platform === 'feishu' ? 'canceled' : before?.body.status ?? 'unknown',
+        ...(params.due ?? {}), assignees: before?.body.assignees ?? [], verification: 'pending' },
+      roles: before?.roles ?? { complete: false, values: [], unknown: ['responsible', 'following', 'creator', 'assigned'], reason: '创建已接收，负责人需原平台读回核验' },
+      capabilities: before?.capabilities ?? {}, active: !(kind === 'cancel' && target.platform === 'feishu') };
+    await this.deps.repos().sourceProjection.recordReceipt(id, target, observed);
+    await this.deps.repos().operations.update(id, { status: 'succeeded', receipt });
+    return receipt;
+  }
+
+  private async reported(row: ActionOperationRow, receipt: Record<string, any>, previous: boolean): Promise<unknown> {
+    const { id, params } = row, kind = params.kind as TodoMutation, target = params.sourceTarget as SourceTarget;
     let verification: Record<string, unknown>, actual: Record<string, unknown> = {};
     if (kind === 'cancel' && target.platform === 'feishu') {
       verification = { state: 'verified', message: '飞书删除接口已确认整项删除；不是完成或退出' };
@@ -290,7 +321,7 @@ export class SourceTodoWrites {
       await this.deps.registry.verify(target, 'read');
       const observed = await this.deps.reader.object(target, receipt.guid);
       await this.deps.repos().sourceProjection.observe(target, { query, items: [observed], observedAt: new Date(), state: 'partial', reason: '仅核验本次待办变更，完整来源范围待查询' });
-      await this.mirror(staged.row.work_item_id, id, target, observed, params);
+      await this.mirror(row.work_item_id, id, target, observed, params);
       actual = observed.body;
       const differences: string[] = [];
       if (params.summary !== undefined && params.summary !== observed.body.summary) differences.push('标题与请求不符');

@@ -1,3 +1,4 @@
+import { SKILL_RESULT_MATCH } from './plan-result.js';
 import type { PaDb } from '../db.js';
 import { legacyDeliveryStatus, legacyExecutionStatus } from './legacy-plan-history.js';
 
@@ -8,9 +9,11 @@ export interface HistoryFilter {
   query?: string; status?: string; deliveryStatus?: string; source?: string;
   workId?: string; planId?: string; skillId?: string; versionId?: string; offset: number; limit: number;
 }
-const EXECUTIONS = `(select r.id, r.work_item_id, r.skill_id, r.version_id, r.plan_id, r.status, r.delivery_status,
+const EXECUTIONS = `(select r.id, r.work_item_id, r.skill_id, r.version_id, r.plan_id, r.status,
+  case when o.status = 'sending' then 'pending' when o.status = 'redirected' then 'failed'
+    else coalesce(o.status, r.delivery_status) end as delivery_status,
   r.progress, r.result, r.snapshot, r.trial, r.trigger_kind, r.triggered_at, r.stop_reason, r.created_at, r.updated_at,
-  'skill' as record_kind, cast(null as text) as source from pa24.skill_run r
+  'skill' as record_kind, cast(null as text) as source from pa24.skill_run r left join pa24.outbox o on ${SKILL_RESULT_MATCH}
   union all
   select r.id, r.work_item_id, cast(null as text), cast(null as text), cast(null as text), r.status,
     case when o.status = 'sent' then 'sent' when o.status in ('pending','sending') then 'pending'
