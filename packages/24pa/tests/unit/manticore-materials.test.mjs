@@ -419,26 +419,44 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     await writeFile(journal, JSON.stringify({ ...old, content, revision: old.revision + 1 }) + '\n', { flag: 'a' });
   }
 
-  async function omitLegacyDraftRevision() {
-    const row = (await f.rt.db.query("select id,params from pa24.action_operation where action='note.publish' and status='failed'")).rows[0];
+  async function omitLegacyDraftRevision(status = 'failed') {
+    const row = (await f.rt.db.query("select id,params from pa24.action_operation where action='note.publish' and status=$1", [status])).rows[0];
     delete row.params.materialRevision;
     await f.rt.db.query('update pa24.action_operation set params=$1 where id=$2', [JSON.stringify(row.params), row.id]);
     return row.id;
   }
 
-  if (sqlite) it.each([true, false])('旧发布已保存版本但未发送审核卡，按文档回执核对后恢复，原文档匹配 %s', async matches => {
+  if (sqlite) it('已发布的旧稿件恢复相同文字后，新修订单独送审，只发布一次', async () => {
+    const first = await submit();
+    await omitLegacyDraftRevision('succeeded');
+    await approve(first.versionId);
+    const { material } = await detail();
+    const edited = await mutation('save_draft', { expectedRevision: material.revision, draft: { ...material.draft, transcript: '中间稿' } });
+    const restored = await mutation('save_draft', { expectedRevision: edited.revision, draft: material.draft });
+    const publish = () => mutation('publish_draft', { expectedRevision: restored.revision });
+    const result = await publish();
+    expect(result).toMatchObject({ version: 2 });
+    expect(await publish()).toMatchObject({ versionId: result.versionId, reused: true });
+    expect((await detail()).selected).toMatchObject({ id: result.versionId, status: 'pending_review' });
+    expect((await calls()).filter(row => row.args.includes('+create'))).toHaveLength(2);
+  });
+
+  if (sqlite) it.each(['原件匹配', '回执错配', '正文修改', '回读失败'])('旧发布已保存版本但未发送审核卡，恢复时核对%s', async scenario => {
+    const matches = scenario === '原件匹配';
     await f.rt.db.query("create trigger stop_after_version before update of published_revision on pa24_note_material begin select raise(abort, 'AFTER_VERSION'); end");
     try { await expect(submit()).rejects.toThrow('AFTER_VERSION'); }
     finally { await f.rt.db.query('drop trigger stop_after_version'); }
     const operationId = await omitLegacyDraftRevision();
     const cards = async () => (await f.rt.repos.outbox.recent(10)).filter(row => row.dedup_key.startsWith('notereview:N-1:v1:'));
     expect(await cards()).toHaveLength(0);
-    if (!matches) await f.rt.repos.operations.update(operationId, { status: 'failed', receipt: { docId: 'different' } });
+    if (scenario === '正文修改') await reviseDocument(await f.rt.repos.notes.getVersion('N-1:v1'));
+    if (scenario === '回读失败') await writeFile(join(f.root, 'lark.json.docs.jsonl'), '');
+    if (scenario === '回执错配') await f.rt.repos.operations.update(operationId, { status: 'failed', receipt: { docId: 'different' } });
     const publish = () => mutation('publish_draft', { expectedRevision: 1 });
     if (matches) {
       expect(await publish()).toMatchObject({ version: 1 });
       expect(await publish()).toMatchObject({ version: 1, reused: true });
-    } else await expect(publish()).rejects.toThrow('核对');
+    } else await expect(publish()).rejects.toThrow(/核对|核验|不存在/);
     expect(await cards()).toHaveLength(matches ? 1 : 0);
     expect((await calls()).filter(row => row.args.includes('+create'))).toHaveLength(1);
   });

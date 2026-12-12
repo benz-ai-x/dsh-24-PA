@@ -190,8 +190,6 @@ export class HandwritingPipeline {
     return this.serial(`note:${noteId}`, async () => {
       const version = await this.deps.repos().notes.latestVersion(noteId);
       if (!version || version.id !== versionId || version.status !== 'pending_review') throw new Error('只能重发当前待审版本的审核入口。');
-      const trust = await this.inspectTrust(noteId, versionId);
-      if (trust.contentValidity !== 'matches' || !trust.current) throw new Error('当前内容已变化或无法核验，请先核对资料并发布新版本。');
       await this.sendReviewCard(noteId, versionId, requestId);
       return { noteId, versionId, queued: true, message: '已登记重发审核入口；沿用同一版本，没有重新识别或生成内容。' };
     });
@@ -777,7 +775,13 @@ export class HandwritingPipeline {
 
   /** Enqueue the durable review card with opaque, server-verified tokens (P31). */
   private async sendReviewCard(noteId: string, versionId: string, resendId?: string): Promise<void> {
-    await this.deps.assertMaterialAccess(noteId);
+    // A saved version can predate this attempt by a restart or a manual
+    // edit. The status block alone does not authenticate the document.
+    if (this.deps.dbRef().kind === 'sqlite' || resendId) {
+      const trust = await this.inspectTrust(noteId, versionId);
+      if (trust.contentValidity !== 'matches' || !trust.current || trust.version.status !== 'pending_review')
+        throw new Error('当前内容已变化或无法核验，请先核对资料并发布新版本。');
+    } else await this.deps.assertMaterialAccess(noteId);
     const notes = this.deps.repos().notes;
     const version = await notes.getVersion(versionId);
     if (!version) throw new Error('版本不存在，无法发送审核卡。');

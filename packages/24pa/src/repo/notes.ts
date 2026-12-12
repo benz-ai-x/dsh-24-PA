@@ -401,19 +401,25 @@ export class NoteRepo {
         // including a retry after the review card or the final receipt.
         const prior = attempts.filter(row => row.params.republish === false && row.params.materialRevision == null
           && row.params.contentKey === input.contentKey);
-        if (prior.length) {
-          const operation = prior[0]!, version = operation.params.version;
-          if (prior.length !== 1 || !Number.isSafeInteger(version) || version < 1)
-            throw new Error('旧稿件的发布记录无法唯一核对，请先核对已有的待审文档。');
-          if (version > (latest?.version ?? 0) && operation.status !== 'succeeded') return operation;
-          const recorded = (await client.query<Pick<NoteVersionRow, 'doc_id' | 'content'>>(
-            'select doc_id, content from pa24.note_version where note_id = $1 and version = $2', [input.noteId, version],
-          )).rows[0];
-          if (!recorded || recorded.content?.materialRevision !== input.materialRevision || !recorded.doc_id
-            || recorded.doc_id !== operation.receipt?.docId || (version !== latest?.version && operation.status !== 'succeeded'))
-            throw new Error('旧稿件的发布版本或文档回执与当前修订不符，请先核对。');
-          return operation;
+        let recoverable: ActionOperationRow | undefined;
+        for (const operation of prior) {
+          const version = operation.params.version;
+          if (!Number.isSafeInteger(version) || version < 1) throw new Error('旧稿件缺少发布版本，请先核对。');
+          if (version <= (latest?.version ?? 0) || operation.status === 'succeeded') {
+            const recorded = (await client.query<Pick<NoteVersionRow, 'doc_id' | 'content'>>(
+              'select doc_id, content from pa24.note_version where note_id = $1 and version = $2', [input.noteId, version],
+            )).rows[0];
+            const frozen = recorded?.content?.materialRevision;
+            if (!recorded?.doc_id || recorded.doc_id !== operation.receipt?.docId || !Number.isSafeInteger(frozen) || frozen < 1)
+              throw new Error('旧稿件的发布版本或文档回执无法核对。');
+            if (operation.status === 'succeeded' && frozen < input.materialRevision) continue;
+            if (frozen !== input.materialRevision || (version !== latest?.version && operation.status !== 'succeeded'))
+              throw new Error('旧稿件的发布版本与当前修订不符，请先核对。');
+          }
+          if (recoverable) throw new Error('旧稿件的发布记录无法唯一核对，请先核对已有的待审文档。');
+          recoverable = operation;
         }
+        if (recoverable) return recoverable;
       }
       const version = Math.max(latest?.version ?? 0, ...attempts.map(row => Number(row.params?.version) || 0)) + 1;
       const params = { noteId: input.noteId, version, republish: input.republish, contentKey: input.contentKey, ...(input.materialRevision ? { materialRevision: input.materialRevision } : {}) };
