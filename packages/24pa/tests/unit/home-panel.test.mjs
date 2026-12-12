@@ -452,7 +452,7 @@ it('企微服务卡在切换语言后保留待办续期地址，日程给出本�
   const services = [
     { id: 'calendar', state: 'unauthorized', message: '「日程」尚未授权（850002）',
       helpMessage: '请本人打开企业微信「工作台 → 智能机器人 → 对应机器人 → 授权管理」，授权「日程」后重新检查。' },
-    { id: 'todo', state: 'expired', message: '当前机器人「待办」使用权限已过期（850003）',
+    { id: 'todo', state: 'expired', renewal: url, message: '当前机器人「待办」使用权限已过期（850003）',
       helpMessage: `请在企业微信内[点击这里](${url})授权「待办」。` },
   ];
   setupReads(() => ({ ...snapshot(), wecom: { checkedAt: '2026-11-01T01:30:00Z',
@@ -461,14 +461,47 @@ it('企微服务卡在切换语言后保留待办续期地址，日程给出本�
   await act(async () => poll());
   await click(container.querySelector('#pa24-tab-setup'));
   await click(container.querySelector('[aria-label="接入详情：企业微信"]'));
-  const content = () => container.querySelector('#pa24-content').textContent;
-  expect(content()).toContain('授权管理');
-  expect(content()).toContain(url);
+  const card = name => [...container.querySelectorAll('.pa24-resource')].find(node => node.querySelector('h3')?.textContent === name);
+  expect(card('日程').textContent).toContain('授权管理');
+  expect(card('日程').querySelector('input')).toBeNull();
+  expect(card('待办').querySelector('input').value).toBe(url);
+  expect(card('待办').textContent).toContain('勿转发');
   language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 };
   await act(async () => localeListener());
-  expect(content()).toContain('Manage permissions');
-  expect(content()).toContain(url);
-  expect(content()).toContain('850003');
-  expect(content()).not.toMatch(/点击这里|授权管理|The operation could not be completed/);
+  expect(card('Calendar').textContent).toContain('Manage permissions');
+  expect(card('Calendar').querySelector('input')).toBeNull();
+  expect(card('Todo').querySelector('input').value).toBe(url);
+  expect(card('Todo').textContent).toContain('850003');
+  for (const name of ['Calendar', 'Todo']) {
+    expect(card(name).textContent).toContain('ask the creator');
+    expect(card(name).textContent).not.toMatch(/点击这里|授权管理|The operation could not be completed/);
+  }
   expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
+});
+
+it('应用卡区分账号未连接和单项授权失败，身份未核验不提供服务链接', async () => {
+  const base = { workspaceBinding: binding, configVersion: 'v1' };
+  const saved = snapshot();
+  saved.workspace.configVersion = base.configVersion;
+  let verified = false;
+  const next = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    const { endpoint, payload } = JSON.parse(args[1].body);
+    const value = endpoint === 'snapshot' ? saved : endpoint === 'applications'
+      ? { ...base, proofs: {}, connectors: { wecom: 'official' }, sources: [], docs: {}, minutes: {} }
+      : payload?.type === 'application.check' ? { ...base, scope: payload.scope, state: 'unauthorized', identityVerified: verified } : null;
+    return value ? { ok: true, json: async () => ({ ok: true, value }) } : next(...args);
+  });
+  await refresh();
+  await click(metric('home-apps'));
+  await click(metric('app-pick-wecom'));
+  await click(container.querySelector('[data-testid="app-check-wecom.todo"]'));
+  expect(metric('app-receipt').textContent).toContain('扫码');
+  expect(metric('app-receipt').textContent).not.toContain('授权管理');
+  expect(metric('app-receipt').querySelector('input')).toBeNull();
+  verified = true;
+  await click(container.querySelector('[data-testid="app-check-wecom.todo"]'));
+  expect(metric('app-receipt').textContent).toContain('授权管理');
+  expect(metric('app-receipt').textContent).toContain('联系创建者处理「待办」');
+  expect(metric('app-receipt').textContent).not.toContain('扫码');
 });

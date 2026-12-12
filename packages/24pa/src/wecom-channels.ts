@@ -6,7 +6,7 @@ import { observeCalendar } from './calendar-observation.js';
 // runtime; wecom-cli is not idempotent so every write goes through staged
 // operations first (spec 1.6).
 
-import { type WecomService, wecomActor, runWecomCli, WecomCliError, wecomFailure, wecomManualRenewal, wecomRenewal, WECOM_SERVICE_NAMES, wecomWallTime, wecomParseWallTime, wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
+import { type WecomService, wecomActor, runWecomCli, WecomCliError, wecomFailure, wecomRenewalGuide, wecomRenewal, WECOM_SERVICE_NAMES, wecomWallTime, wecomParseWallTime, wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
 import { text, nowIso, isoDate, parseZonedRange, parseDue, eventFingerprint } from './util.js';
 import { taskPlanKey, saveTaskObservation } from './task-lifecycle.js';
 import { isCandidateOperation } from './external-operations.js';
@@ -35,6 +35,8 @@ export interface WecomServiceCheck {
   message: string;
   /** Local guidance with a validated in-app authorization link. */
   helpMessage?: string;
+  /** Already verified against the service and the current bot. */
+  renewal?: string;
 }
 
 interface WecomOwner { userid: string; name: string; authority: string; }
@@ -50,9 +52,8 @@ function serviceFailure(id: WecomService, { error, renewal }: Extract<ServicePro
     : state === 'unavailable' ? `该企业未开放「${name}」机器人能力${code}，无法由助理侧修复。`
     : error instanceof CliUnavailableError ? error.message
     : `「${name}」检查${failure === 'timeout' ? '超时' : '未通过'}${code}，请核对连接和授权。`;
-  const helpMessage = renewal ? `请在企业微信内[点击这里](${renewal})授权「${name}」。`
-    : state === 'expired' || state === 'unauthorized' ? wecomManualRenewal(name) : '';
-  return { id, state, message, ...(helpMessage ? { helpMessage } : {}) };
+  if (state !== 'expired' && state !== 'unauthorized') return { id, state, message };
+  return { id, state, message, helpMessage: wecomRenewalGuide(name, renewal), ...(renewal ? { renewal } : {}) };
 }
 
 export interface WecomDiagnostics {

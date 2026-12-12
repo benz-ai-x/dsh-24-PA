@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { wecomRenewalGuide } from './wecom.js';
 import type { DshAgent } from './host.js';
 import type { PaRuntime } from './runtime.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
@@ -164,11 +165,10 @@ export class SetupConversation {
     const row = await this.host.repos!.health.identity('wecom');
     const domain = service === 'calendar' ? '日程' : '待办';
     if (result.state !== 'verified' || !row || row.changed) {
-      const identityVerified = scope !== 'wecom.identity' && (await this.host.repos!.health.latest())
-        .some(proof => proof.scope === 'wecom.identity' && proof.configVersion === configVersion && proof.state === 'verified');
+      const identityVerified = 'identityVerified' in result && result.identityVerified;
       const next = row?.changed ? '企微真人或机器人已变更，请先在接入卡核对并确认身份。'
-        : identityVerified && (result.state === 'unauthorized' || result.state === 'expired') ? `请本人在企业微信工作台 → 智能机器人 → 授权管理中授权或续期${domain}。`
-        : result.state === 'unavailable' ? '当前企业未开放此能力，请联系企业管理员。'
+        : identityVerified && (result.state === 'unauthorized' || result.state === 'expired') ? wecomRenewalGuide(domain)
+        : identityVerified && result.state === 'unavailable' ? '当前企业未开放此能力，请联系企业管理员。'
         : result.state === 'timeout' ? '只读检查超时，结果未知，请先核对企业微信中对应授权。'
         : '请本人在宿主插件页启用官方企业微信插件，扫码连接并核对机器人和授权真人。';
       return blocked(next, { service, reason: row?.changed ? 'changed' : result.state });

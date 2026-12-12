@@ -30,7 +30,7 @@ it('只读汇总与本工作区绑定，失效配置、未启用来源和推送�
 it('按项核验，已过期的待办不会拖累日程，恢复仅回读这一项，续期链接不进历史', async () => {
   const url = 'https://work.weixin.qq.com/auth?service=tasks';
   run.mockResolvedValueOnce(await run.getMockImplementation()()).mockRejectedValueOnce(new WecomCliError('raw-private', 'failed', 850003, url));
-  expect(await request('wecom.todo')).toMatchObject({ state: 'expired', renewal: url });
+  expect(await request('wecom.todo')).toMatchObject({ state: 'expired', renewal: url, identityVerified: true });
   expect(await request('wecom.calendar')).toMatchObject({ state: 'verified' });
   const first = await read();
   expect(first.proofs['wecom.calendar'].state).toBe('verified');
@@ -158,4 +158,15 @@ it.each([
   expect(result.state).toBe('expired');
   if (allowed) expect(result.renewal).toBe(url);
   else expect(result).not.toHaveProperty('renewal');
+});
+
+it.each(['initial', 'final'])('身份检查返回 850002 时不把账号问题当成待办服务授权 %s', async step => {
+  const original = await run.getMockImplementation()();
+  if (step === 'final') run.mockResolvedValueOnce(original).mockResolvedValueOnce(original);
+  run.mockRejectedValueOnce(new WecomCliError('unauthorized', 'failed', 850002, 'https://work.weixin.qq.com/auth?service=tasks'));
+  const result = await request('wecom.todo');
+  expect(result).toMatchObject({ state: 'unauthorized', identityVerified: false });
+  expect(result).not.toHaveProperty('renewal');
+  expect((await read()).proofs['wecom.identity'].state).toBe('fault');
+  if (step === 'initial') expect(run.mock.calls.map(([argv]) => argv[0])).not.toContain('todo');
 });

@@ -122,6 +122,8 @@ it.each(['manual', 'mixed'])('六小时巡检发给本人的提醒只包含各�
   const notice = (await rt.repos.outbox.recent()).find(row => row.dedup_key.startsWith('health-wecom:'));
   expect(notice.content.text).toContain('工作台 → 智能机器人 → 对应机器人 → 授权管理');
   expect(notice.content.text).not.toContain('aibotid');
+  expect(notice.content.text).toContain('联系创建者');
+  expect(notice.content.text).toContain('勿转发');
   if (mode === 'mixed') expect(notice.content.text).toContain(todoLink);
   else expect(notice.content.text).not.toMatch(/https:|打开链接/);
 });

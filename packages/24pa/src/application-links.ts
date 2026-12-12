@@ -84,6 +84,7 @@ export async function checkWecomService(scope: string, channel: Pick<WecomChanne
   let state: ServiceState = 'verified', link: string | undefined;
   try { await channel.wecomOwnerUserid(true); }
   catch (error) { state = (await repo.identity('wecom'))?.changed ? 'changed' : wecomFailure(error); }
+  let identityVerified = state === 'verified';
   let checkedAt = await save('wecom.identity', state);
   if (scope !== 'wecom.identity') {
     if (state === 'verified') {
@@ -95,10 +96,11 @@ export async function checkWecomService(scope: string, channel: Pick<WecomChanne
         }
       } catch (error) {
         state = (await repo.identity('wecom'))?.changed ? 'changed' : wecomFailure(error);
+        identityVerified = false;
         await save('wecom.identity', state);
       }
     }
     checkedAt = await save(scope, state);
   }
-  return { scope, state, checkedAt, configVersion, ...(link ? { renewal: link } : {}) };
+  return { scope, state, identityVerified, checkedAt, configVersion, ...(link ? { renewal: link } : {}) };
 }

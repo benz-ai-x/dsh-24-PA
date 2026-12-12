@@ -237,8 +237,10 @@ function tzOffsetMillis(date: Date, timeZone: string): number {
 
 // ---- F23: proactive service-auth renewal alert --------------------------------
 
-export function wecomManualRenewal(label: string) {
-  return `请本人打开企业微信「工作台 → 智能机器人 → 对应机器人 → 授权管理」，授权「${label}」后重新检查。`;
+export function wecomRenewalGuide(label: string, link?: string) {
+  const action = link ? `请在企业微信内[点击这里](${link})授权「${label}」。`
+    : `请本人打开企业微信「工作台 → 智能机器人 → 对应机器人 → 授权管理」，授权「${label}」。`;
+  return action + `若机器人由他人创建，请联系创建者处理「${label}」，勿转发本人授权链接。完成后重新检查这一项。`;
 }
 
 export interface WecomAuthAlertPlan {
@@ -264,7 +266,7 @@ export function wecomAuthAlertPlan(
   const lines = renewals.map(s => {
     const label = WECOM_SERVICE_NAMES[s.id]?.zh ?? s.id;
     const stateLabel = s.state === 'expired' ? '已过期' : '未授权';
-    return `- ${label}：${stateLabel}。${s.helpMessage || wecomManualRenewal(label)}`;
+    return `- ${label}：${stateLabel}。${s.helpMessage || wecomRenewalGuide(label)}`;
   });
   return {
     dedupKey: `wecom-auth:${ids}:${dayKey}`,

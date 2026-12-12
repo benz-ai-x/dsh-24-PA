@@ -268,26 +268,27 @@ window.__ModuleLoader__.load({
         // The backend sends the Chinese marker regardless of the panel locale.
         const UNRECORDED_TARGET = ['未记录目标', 'Target not recorded'];
         const UNREVIEWED_OPERATIONS = ['原运行含未核对动作', 'Review unresolved operations in run history before continuing.'];
-        const manualWecomPath = () => L('企业微信「工作台 → 智能机器人 → 对应机器人 → 授权管理」',
-          'WeCom → Workbench → Smart Bots → your bot → Manage permissions');
-        // Translate only the local, validated guidance. Keep the address as
-        // plain text for the owner to copy into WeCom, never a browser action.
-        const wecomGuidanceEn = text => {
-          const service = label => label === '日程' ? 'Calendar' : 'Todo';
-          const renewal = /^请在企业微信内\[点击这里\]\((https:\/\/work\.weixin\.qq\.com\/(?:ai\/aiHelper\/authorizationList|auth)\?[\w.,%=&-]+)\)授权「(日程|待办)」。$/.exec(text);
-          if (renewal) return `To authorize ${service(renewal[2])}, copy this address and open it in WeCom. ${renewal[1]}`;
-          const manual = /^请本人打开企业微信「工作台 .+授权管理」，授权「(日程|待办)」后重新检查。$/.exec(text);
-          if (manual) return `Open ${manualWecomPath()}, authorize ${service(manual[1])} and check again.`;
-          const expired = /^当前机器人「(日程|待办)」使用权限已过期（850003）$/.exec(text);
-          if (expired) return `${service(expired[1])} permission expired (850003).`;
-          const missing = /^「(日程|待办)」尚未授权（850002）$/.exec(text);
-          if (missing) return `${service(missing[1])} permission is missing (850002).`;
+        const wecomPermission = row => ['calendar', 'todo'].includes(row?.id) && ['expired', 'unauthorized'].includes(row.state);
+        const wecomRenewalNote = row => {
+          const name = row.id === 'calendar' ? L('日程', 'Calendar') : L('待办', 'Todo');
+          const action = row.renewal
+            ? L(`请复制下方地址，在企业微信内授权「${name}」。`, `Copy the address below and open it in WeCom to authorize ${name}.`)
+            : L(`请本人打开企业微信「工作台 → 智能机器人 → 对应机器人 → 授权管理」，授权「${name}」。`,
+                `Open WeCom → Workbench → Smart Bots → your bot → Manage permissions and authorize ${name}.`);
+          const owner = L(`若机器人由他人创建，请联系创建者处理「${name}」，勿转发本人授权链接。完成后重新检查这一项。`,
+            `If someone else created the bot, ask the creator to authorize ${name}. Keep your link private. Then check this service again.`);
+          return h('div', { className: 'pa24-note pa24-meta' }, h('p', null, action),
+            row.renewal && h('input', { readOnly: true, value: row.renewal, onFocus: e => e.target.select(),
+              'aria-label': L(name + '本人授权链接', name + ' personal authorization link'), style: { width: '100%', minWidth: 0 } }),
+            h('p', null, owner));
+        };
+        const wecomNextStep = (report, step) => {
+          const row = report?.services?.find(s => s.helpMessage === step);
+          return wecomPermission(row) ? wecomRenewalNote(row) : technicalText(step);
         };
         const technicalText = value => {
           const text = String(value ?? '');
           if (!/[\u3400-\u9fff]/.test(text) || displayLocale() !== 'en-US') return text;
-          const guidance = wecomGuidanceEn(text);
-          if (guidance) return guidance;
           if (text.includes(UNREVIEWED_OPERATIONS[0])) return UNREVIEWED_OPERATIONS[1];
           const rules = [
             [/找不到原账本或身份记录/, 'Restore the entire workspace from one backup, including its ledger and identity.'],
@@ -3471,7 +3472,7 @@ window.__ModuleLoader__.load({
               h('p', { className: 'pa24-meta' }, last ? L('最近主动检查：' + date(last.toISOString(), helpers.tz), 'Last active check: ' + date(last.toISOString(), helpers.tz)) : L('尚未执行主动检查——点击右上方按钮开始（只读，不创建平台对象）。', 'No active check yet — click the button above to start (read-only, creates no platform objects).'))),
             h(ReadinessDetail, { state }),
             h(HealthBlock, { data: helpers.extra.health }),
-            nextSteps.length > 0 && h('details', null, h('summary', null, L('处理建议', 'Next steps')), nextSteps.map((step, i) => h('p', { key: i, className: 'pa24-note' }, step))));
+            nextSteps.length > 0 && h('details', null, h('summary', null, L('处理建议', 'Next steps')), nextSteps.map((step, i) => h('div', { key: i, className: 'pa24-note' }, wecomNextStep(state.wecom, step)))));
         }
 
         // F33/P60: 参数配置表单——七组配置（F36 增密钥组）。保存＝workspace.config-update
@@ -4323,7 +4324,12 @@ window.__ModuleLoader__.load({
             : ['stale', 'partial', 'unauthorized', 'missing', 'notMounted'].includes(value) ? 'warn' : 'unchecked', appStateText(value));
         const accessFeedback = result => {
           if (!result) return null;
-          const text = { verified: L('这项只读检查通过了。没有发送消息或改动平台资料。', 'Read-only check passed. No message was sent and no platform data was changed.'),
+          const service = { id: { 'wecom.calendar': 'calendar', 'wecom.todo': 'todo' }[result.scope], state: result.state, renewal: result.renewal };
+          const needsGrant = result.identityVerified === true && wecomPermission(service);
+          const needsIdentity = result.scope.startsWith('wecom.') && result.identityVerified === false && !['changed', 'timeout'].includes(result.state);
+          const text = needsIdentity ? L('请先在宿主「插件 → 企业微信」扫码连接，核对本人和机器人，再检查原项。',
+            'Open Plugins → WeCom, scan the code and verify your account and bot. Then check again.')
+            : { verified: L('这项只读检查通过了。没有发送消息或改动平台资料。', 'Read-only check passed. No message was sent and no platform data was changed.'),
             expired: L('此项授权已到期。请在企业微信内续期，然后重新检查。', 'Renew this permission in WeCom and check again.'),
             unauthorized: L('请本人在企业微信内同意这项服务授权，再回来检查。', 'Approve this service in WeCom, then check again.'),
             timeout: L('检查超时，结果还不能确定。请先重新读取记录。', 'The check timed out. Reload the records before trying again.'),
@@ -4331,10 +4337,7 @@ window.__ModuleLoader__.load({
             changed: L('当前账号或机器人有变化。请先核对原身份。', 'The account or bot changed. Review the original identity first.'),
           }[result.state] || L('本次检查未通过。请核对账号和授权后重试。', 'Check the account and permissions, then retry.');
           return h('div', { role: 'status', className: 'pa24-hub-info', 'data-testid': 'app-receipt' }, text,
-            !result.renewal && ['expired', 'unauthorized'].includes(result.state)
-              && h('p', null, L('打开', 'Open ') + manualWecomPath() + L('，选择对应服务。', ' and select the service.')),
-            result.renewal && h('div', null, h('small', null, L('复制下方链接，在企业微信中打开。', 'Copy this link and open it in WeCom.')),
-              h('input', { readOnly: true, value: result.renewal, onFocus: e => e.target.select(), 'aria-label': L('本人授权链接', 'Personal authorization link') })));
+            needsGrant && wecomRenewalNote(service));
         };
         const sourceLabel = row => !row.legacy ? row.name : (row.platform === 'feishu' ? L('飞书', 'Feishu ') : L('企微', 'WeCom ')) +
           (row.domain === 'todo' ? L('待办', 'tasks') : L('日历', 'calendar'));
@@ -5025,10 +5028,12 @@ window.__ModuleLoader__.load({
                   : L('CLI 不可用，未探测服务级授权。', 'The CLI is unavailable; service-level authorization was not probed.'))
                 : (wecom.services ?? []).map(s => h('div', { key: s.id, className: 'pa24-resource' },
                     h('div', { className: 'pa24-row' },
-                      h('div', { style: { flex: 1, minWidth: 0 } }, h('h3', null, serviceMeta[s.id] || s.id), h('p', null, technicalText(s.message))),
+                      h('div', { style: { flex: 1, minWidth: 0 } }, h('h3', null, serviceMeta[s.id] || s.id),
+                        h('p', null, wecomPermission(s) ? s.state === 'expired' ? L('授权已到期（850003）', 'Permission expired (850003)')
+                          : L('尚未授权（850002）', 'Permission missing (850002)') : technicalText(s.message))),
                       serviceBadge(s)),
-                    s.helpMessage && h('p', { className: 'pa24-note pa24-meta' }, technicalText(s.helpMessage)))),
-              h('details', null, h('summary', null, L('下一步（nextSteps）', 'Next steps')), (wecom.nextSteps ?? []).map((n, i) => h('p', { key: i, className: 'pa24-note' }, technicalText(n))))),
+                    wecomPermission(s) && wecomRenewalNote(s))),
+              h('details', null, h('summary', null, L('下一步（nextSteps）', 'Next steps')), (wecom.nextSteps ?? []).map((n, i) => h('div', { key: i, className: 'pa24-note' }, wecomNextStep(wecom, n))))),
             !wecom && h('section', { className: 'pa24-card' }, empty('bot', 'blue', L('尚未检查企微接入', 'WeCom access not checked yet'), L('点击右上方「检查企微接入」发起一次只读检查：CLI 可执行、机器人绑定与授权真人、按启用域的服务级授权探测。', 'Click “Check WeCom access” above for a read-only pass: CLI binary, bot binding and authorized user, and service-level probes per enabled domain.'), button('chat', L('让24私助带我做接入', 'Walk me through it'), openRobot, { className: 'pa24-primary' }))));
         }
 
