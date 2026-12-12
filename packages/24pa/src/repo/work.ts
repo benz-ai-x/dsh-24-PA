@@ -396,6 +396,13 @@ export class ActionOperationRepo {
     return result.rows[0] ?? null;
   }
 
+  /** A check that proves nothing cannot overwrite a late reply, erase the original error or count as a write. */
+  async noteCheck(row: ActionOperationRow, reason: string): Promise<void> {
+    const receipt = { ...row.receipt, _check: { at: new Date().toISOString(), reason } };
+    await this.db.query(`update pa24.action_operation set receipt = $4::jsonb, updated_at = now()
+      where id = $1 and status = $2 and attempt = $3`, [row.id, row.status, row.attempt, JSON.stringify(receipt)]);
+  }
+
   async calendarCreatesForWork(workItemId: string): Promise<ActionOperationRow[]> {
     return (await this.db.query<ActionOperationRow>("select * from pa24.action_operation where work_item_id = $1 and action in ('calendar.create', 'wecom_calendar.create')", [workItemId])).rows;
   }

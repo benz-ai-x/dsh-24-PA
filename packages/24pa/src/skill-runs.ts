@@ -128,10 +128,13 @@ export class SkillRuns {
       const history = await this.host.history(run, row.session_id).catch(() => null);
       return [row.session_id, history ? new Set(history.ownEvents().filter(event => event.type === 'user/message').map(event => event.data.id)) : null] as const;
     })));
-    return { run: this.view(run), ...evidence, inputs: evidence.inputs.map(input => ({ ...input,
+    const deliveries = run.plan_id ? await context.repos.planResults.inspect(run.id)
+      : run.mode === 'business' ? await context.repos.planResults.skillResult(run.id) : [];
+    const deliveryStatus = run.plan_id ? run.delivery_status : deliveries[0]?.deliveryStatus ?? run.delivery_status;
+    return { run: { ...this.view(run), delivery_status: deliveryStatus }, ...evidence, inputs: evidence.inputs.map(input => ({ ...input,
       adopted: input.session_id && adoption.get(input.session_id) ? adoption.get(input.session_id)!.has(input.message_id) : null })),
       execution: control ? runControlSummary(control.state) : null, attempts: control?.state.attempts ?? [],
-      deliveries: run.plan_id ? await context.repos.planResults.inspect(run.id) : [],
+      deliveries,
       unresolvedOperations: await context.repos.skillRuns.unresolvedOperations(run.work_item_id), workspaceBinding: context.binding };
   }
   private async prepare(input: Record<string, unknown>, options: { sourceSessionId?: string; background?: boolean } = {}) {

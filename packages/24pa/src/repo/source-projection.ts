@@ -90,7 +90,7 @@ export class SourceProjectionRepo {
       const eventId = operation.receipt.eventId ?? (operation.params.kind === 'create'
         ? external?.data?.event?.event_id ?? external?.data?.event_id ?? external?.data?.schedule_id
           ?? (operation.receipt._reconciled as { eventId?: string } | undefined)?.eventId : operation.params.eventId);
-      const guid = operation.receipt.guid ?? external?.guid ?? operation.params.guid;
+      const guid = operation.receipt.guid ?? external?.guid ?? operation.params.guid ?? operation.receipt._reconciled?.guid;
       if (target.domain === 'calendar' ? !eventId || item.locator.eventId !== eventId : !guid || item.nativeId !== guid || item.locator.guid !== guid) throw new Error('补写对象与持久平台回执的标识不符。');
       const source = (await tx.query<SourceRegistrationRow>('select * from pa24.source_registration where id = $1', [target.sourceId])).rows[0];
       const current = source && !source.removed && source.revision === target.registrationRevision && source.scope_hash === target.scopeHash && source.identity_key === target.identityKey;

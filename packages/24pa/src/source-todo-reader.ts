@@ -18,7 +18,14 @@ const clean = (value: unknown): string => string(value).replace(/^\[24PA\] /, ''
 export class SourceTodoReader {
   constructor(private readonly deps: TodoReaderDeps) {}
 
-  async read(target: SourceTarget): Promise<SourceObservation> {
+  /** Match the task creation request without exposing the idempotency key in projections or query results. */
+  async createdWithToken(target: SourceTarget, token: string): Promise<ObservedSourceItem[]> {
+    const ids = new Set<string>();
+    const read = await this.read(target, (guid, actual) => { if (actual === token) ids.add(guid); });
+    return read.state === 'complete' ? read.items.filter(item => ids.has(item.nativeId)) : [];
+  }
+
+  async read(target: SourceTarget, identify?: (guid: string, token: unknown) => void): Promise<SourceObservation> {
     const items = new Map<string, ObservedSourceItem>(), reasons: string[] = [];
     const cursors = new Set<string>();
     let cursor = '';
@@ -40,7 +47,7 @@ export class SourceTodoReader {
           if (target.platform === 'feishu') {
             const guid = string(raw?.guid);
             if (!guid) throw new Error('飞书待办缺少 GUID，不能当作完整列表。');
-            try { item = await this.object(target, guid); }
+            try { item = await this.object(target, guid, identify); }
             catch (error) {
               item = this.feishu(target, raw);
               item.roles.complete = false;
@@ -68,12 +75,13 @@ export class SourceTodoReader {
     }
   }
 
-  async object(target: SourceTarget, guid: string): Promise<ObservedSourceItem> {
+  async object(target: SourceTarget, guid: string, identify?: (guid: string, token: unknown) => void): Promise<ObservedSourceItem> {
     if (!guid || guid.length > 512) throw new Error('待办标识无效。');
     if (target.platform === 'feishu') {
       const { data } = await this.deps.lark(['task', 'tasks', 'get', '--as', 'user', '--task-guid', guid, '--user-id-type', 'open_id']);
       if (data?.task?.guid !== guid) throw new Error('飞书单项回执与原待办标识不符。');
       if (target.resource.kind === 'tasklist' && (!Array.isArray(data.task.tasklists) || !data.task.tasklists.some((list: any) => list?.tasklist_guid === target.resource.id))) throw new Error('原待办不在已登记清单中，未跨范围操作。');
+      identify?.(guid, data.task.client_token);
       return this.feishu(target, data.task);
     }
     const { data } = await this.deps.wecom(['todo', 'get', '--items', JSON.stringify([{ todo_id: guid }])]);

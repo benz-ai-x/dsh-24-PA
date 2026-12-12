@@ -130,27 +130,197 @@ describe('专业 Worker 的结果通知', () => {
 });
 
 describe('受管业务 Skill 的结果通知', () => {
-  it('结果行归属该次运行：同样可以补投，渠道接纳 1 次', async () => {
+  const failedQuery = { action: 'task_list', result: { isError: true, error: { message: '查询失败' } } };
+  async function resultOf(status, calls = [], text = '到期待办：没有。') {
     const f = await routingFixture({ router: true, stubLark: true, config: { sources: SOURCES } }); cleanup.push(() => f.cleanup());
-    const skill = await managedSkill(f.rt.db);
+    const skill = await managedSkill(f.rt.db, { tools: ['pa24_work', 'pa24_run', 'pa24_memory'] });
     await ownerMessage(f, EVENT_E, '下班前把到期待办列出来，标上来源');
     const { call } = await leadTurn(f, 1, EVENT_E);
     await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
     const decided = ok(await call('pa24_route', { items: [{ quote: '把到期待办列出来', role: 'skill', title: '到期待办' }],
       decisions: [{ quote: '把到期待办列出来', line: '到期待办：列出今天到期的待办', skill: skill.entry.name }] })).results[0];
     expect(decided.outcome, JSON.stringify(decided)).toBe('accepted');
-    await until(() => f.rows('select id from pa24.skill_run').then(rows => rows.length === 1), 'the Skill run to be on record');
+    await until(() => f.launches() === 1, 'the Skill run to be started');
     const [{ id: runId }] = await f.rows('select id from pa24.skill_run');
+    for (const { tool = 'pa24_work', action, result, stage, args, input } of calls) {
+      const id = randomUUID();
+      await f.rt.repos.skillRuns.beginCall(runId, id, tool, input ?? { action, ...args });
+      await stage?.(f, decided.workId, runId);
+      await f.rt.repos.skillRuns.finishCall(runId, id, result, result.isError ? 'failed' : 'returned');
+    }
+    await f.rt.repos.skillRuns.transition(runId, status, '本次执行结束', text);
     // The run's result, queued as the run module queues it, and left undelivered.
-    await f.rt.repos.outbox.enqueue({ dedupKey: `workitem:${decided.workId}:result:run:${runId}`, channel: 'feishu', target: 'owner', kind: 'text', content: { text: '到期待办：没有。' } });
+    await f.rt.repos.outbox.enqueue({ dedupKey: `workitem:${decided.workId}:result:run:${runId}`, channel: 'feishu', target: 'owner', kind: 'text', content: { text } });
     const [row] = await f.rows('select id from pa24.outbox where dedup_key = $1', [`workitem:${decided.workId}:result:run:${runId}`]);
+    const workspaceBinding = f.rt.workspaceBinding;
+    const inspect = () => f.rt.skillRuns.inspect({ runId, workspaceBinding });
+    const listed = async status => (await f.rt.runHistory.list({ kind: 'runs', workId: decided.workId, deliveryStatus: status, workspaceBinding })).rows;
     await deliveredAs(f, row.id, { status: 'failed', attempts: 3 });
-    const before = carried(f);
+    return { f, row, runId, inspect, listed, workId: decided.workId };
+  }
 
+  it.each(['failed', 'stopped'])('业务运行 %s 保留失败投递历史，禁止补投', async status => {
+    const { f, row, runId, inspect, listed } = await resultOf(status);
+    const before = carried(f);
+    await expect(retry(f, runId, row.id)).rejects.toThrow('业务成功');
+    expect((await inspect()).deliveries).toMatchObject([{ businessConfirmed: false, deliveryStatus: 'failed' }]);
+    expect(await listed('failed')).toMatchObject([{ id: runId, status }]);
+    expect(await rowOf(f, row.id)).toMatchObject({ status: 'failed', attempts: 3 });
+    expect(carried(f)).toBe(before);
+  });
+
+  it.each([
+    ['仅有的查询失败', [failedQuery]],
+    ...['calendar_query', 'calendar_busy'].map(action => ['登记来源成功但 ' + action + ' 失败', [
+      { action: 'calendar_sources', result: { value: { entries: [{ id: 'cal-team' }] } } },
+      { action, result: { value: { sources: [{ state: 'failed', fresh: false }], complete: false, fresh: false, total: null, events: [] } } },
+    ]]),
+    ['另一来源的成功查询不能替代失败来源', [
+      { ...failedQuery, args: { sourceId: 'other' } },
+      { action: 'task_list', args: { sourceId: 'team' }, result: { value: { tasks: [], complete: true, fresh: true, total: 0 } } },
+    ]],
+    ...['task_list', 'calendar_query', 'calendar_busy'].map(action => [action + ' 所有来源失败，工具正常返回', [
+      { action, result: { value: { sources: [{ state: 'failed', fresh: false }], complete: false, fresh: false, total: null,
+        ...(action === 'task_list' ? { tasks: [] } : { events: [], ...(action === 'calendar_busy' ? { busy: [] } : {}) }) } } },
+    ]]),
+    ['查询失败后只有进度、记忆和静态资源读取成功', [failedQuery,
+      { tool: 'pa24_run', action: 'progress', result: { value: { stage: '查询' } } },
+      { tool: 'pa24_memory', action: 'search', result: { value: { facts: [] } } },
+      { action: 'skill_resource', result: { value: { content: '格式' } } }]],
+    ['查询返回拒绝，未执行业务', [{ action: 'task_list', result: { value: { status: 'rejected', businessExecuted: false } } }]],
+  ])('%s：模型正常结束并保存失败说明，详情和补投都不认定业务成功', async (_, calls) => {
+    const { f, row, runId, inspect } = await resultOf('completed', calls, '未能查到到期待办，请稍后再试。');
+    const before = carried(f);
+    expect.soft((await inspect()).deliveries[0].businessConfirmed).toBe(false);
+    await expect(retry(f, runId, row.id)).rejects.toThrow('业务成功');
+    await f.rt.sendOutbox();
+    expect(await rowOf(f, row.id)).toMatchObject({ status: 'failed', attempts: 3 });
+    expect(carried(f)).toBe(before);
+  });
+
+  it.each(['task_list', 'calendar_create'])('同一交办旧的成功写入不能替本轮失败的 %s 作证', async action => {
+    const { f, row, runId, workId, inspect } = await resultOf('completed', [{ ...failedQuery, action }], '本次执行失败。');
+    const id = 'prior:' + workId;
+    await f.rt.repos.operations.begin({ id, workItemId: workId, action: 'calendar.create', params: {} });
+    await f.rt.repos.operations.update(id, { status: 'succeeded', receipt: { eventId: 'prior' } });
+    await f.rows('update pa24.action_operation set created_at = $1 where id = $2', [new Date(0), id]);
+    expect.soft((await inspect()).deliveries[0].businessConfirmed).toBe(false);
+    await expect(retry(f, runId, row.id)).rejects.toThrow('业务成功');
+    expect(await rowOf(f, row.id)).toMatchObject({ status: 'failed', attempts: 3 });
+  });
+
+  const emptyList = { value: { tasks: [], sources: [{ state: 'complete', fresh: true }], complete: true, fresh: true, total: 0 } };
+  const rejectedList = { value: { action: 'task_list', status: 'rejected', businessExecuted: false, reason: '待办状态筛选无效' } };
+  const query = { action: 'task_list', sourceId: 'team', status: 'open' };
+  it.each([
+    ['重试的参数键序改变', { input: { status: 'open', sourceId: 'team', action: 'task_list' }, result: failedQuery.result }],
+    ['纠正未执行业务的参数拒绝', { input: { ...query, status: 'incomplete' }, result: rejectedList }],
+  ])('%s，同一毫秒内成功的原查询可补投', async (_, first) => {
+    const { f, row, runId, inspect } = await resultOf('completed', [first, { input: query, result: emptyList }]);
+    await f.rows('update pa24.skill_run_call set created_at = $1 where run_id = $2', [new Date(0), runId]);
+    expect.soft((await inspect()).deliveries[0].businessConfirmed).toBe(true);
     await retry(f, runId, row.id);
+    expect(await rowOf(f, row.id)).toMatchObject({ status: 'pending' });
+  });
+
+  const filtered = { ...query, channel: 'feishu', role: 'responsible', deadline: 'today', offset: 0, limit: 50 };
+  it.each([
+    { role: 'following' }, { deadline: 'overdue' }, { offset: 50 }, { limit: 20 }, { channel: 'wecom' },
+  ])('纠正无效状态时更换其他有效筛选或分页 %j，不能补投', async changes => {
+    const { f, row, runId, inspect } = await resultOf('completed', [
+      { input: { ...filtered, status: 'incomplete' }, result: rejectedList },
+      { input: { ...filtered, ...changes }, result: emptyList },
+    ]);
+    expect.soft((await inspect()).deliveries[0].businessConfirmed).toBe(false);
+    await expect(retry(f, runId, row.id)).rejects.toThrow('业务成功');
+  });
+
+  it.each([{ role: 'invalid' }, { deadline: 'invalid' }, { offset: -1 }, { limit: 201 }, { channel: 'invalid' }])('只纠正无效筛选或分页 %j，可补投', async changes => {
+    const { f, row, runId, inspect } = await resultOf('completed', [
+      { input: { ...filtered, ...changes }, result: rejectedList }, { input: filtered, result: emptyList },
+    ]);
+    expect((await inspect()).deliveries[0].businessConfirmed).toBe(true);
+    await retry(f, runId, row.id);
+    expect(await rowOf(f, row.id)).toMatchObject({ status: 'pending' });
+  });
+
+  it.each([
+    ['同毫秒内最后一次查询失败', { input: query, result: emptyList }, { input: query, result: failedQuery.result }],
+    ['参数纠正后换了来源', { input: { ...query, status: 'incomplete' }, result: rejectedList }, { input: { ...query, sourceId: 'other' }, result: emptyList }],
+  ])('%s，不能补投', async (_, first, last) => {
+    const { f, row, runId, inspect } = await resultOf('completed', [first, last]);
+    await f.rows('update pa24.skill_run_call set created_at = $1 where run_id = $2', [new Date(0), runId]);
+    expect.soft((await inspect()).deliveries[0].businessConfirmed).toBe(false);
+    await expect(retry(f, runId, row.id)).rejects.toThrow('业务成功');
+  });
+
+  it('业务查询失败后重试成功，原结果可补投一次', async () => {
+    const { f, row, runId, inspect } = await resultOf('completed', [failedQuery, {
+      action: 'task_list', result: { value: { tasks: [], sources: [{ state: 'complete', fresh: true }], complete: true, fresh: true, total: 0 } },
+    }]);
+    const before = carried(f);
+    expect((await inspect()).deliveries[0].businessConfirmed).toBe(true);
+    await retry(f, runId, row.id);
+    await f.rt.sendOutbox();
+    expect(carried(f) - before).toBe(1);
+  });
+
+  it('工具报错后核实原写入成功才可补投，未结写入仍不补投', async () => {
+    const { f, row, runId, workId, inspect } = await resultOf('completed', [
+      { action: 'calendar_create', result: { isError: true, error: { message: '写入回执未能保存' } },
+        stage: async (f, workId, runId) => {
+          const run = await f.rt.repos.skillRuns.get(runId);
+          for (const owner of [workId, run.session_id]) {
+            await f.rt.repos.operations.begin({ id: 'create:' + owner, workItemId: owner, action: 'calendar.create', params: {} });
+          }
+        } },
+    ]);
+    const before = carried(f), fingerprint = await fingerprintOf(f, row.id);
+    expect((await inspect()).deliveries[0].businessConfirmed).toBe(false);
+    const run = await f.rt.repos.skillRuns.get(runId);
+    for (const owner of [workId, run.session_id]) {
+      const id = 'create:' + owner;
+      for (const patch of [{ status: 'unknown' }, { status: 'running' }, { status: 'failed', receipt: { _externalResult: {} } }]) {
+        await f.rt.repos.operations.update(id, patch);
+        expect((await inspect()).deliveries[0].businessConfirmed).toBe(false);
+        await expect(change(f, { op: 'retry', runId, outboxId: row.id, fingerprint, businessConfirmed: true })).rejects.toThrow('业务成功');
+        expect(await rowOf(f, row.id)).toMatchObject({ status: 'failed', attempts: 3 });
+      }
+      await f.rt.repos.operations.update(id, { status: 'succeeded', receipt: { eventId: 'event' } });
+    }
+    expect((await inspect()).deliveries[0].businessConfirmed).toBe(true);
+    expect(carried(f)).toBe(before);
+    await retry(f, runId, row.id);
+    await f.rt.sendOutbox();
+    expect(carried(f) - before).toBe(1);
+    expect(await f.larkCalls()).toEqual([]);
+  });
+
+  it('结果行归属该次运行：同样可以补投，渠道接纳 1 次', async () => {
+    const { f, row, runId, inspect, listed } = await resultOf('completed');
+    const before = carried(f);
+    for (const outcome of [{ status: 'unknown' }, { status: 'failed', messageId: 'accepted' }, { status: 'limited', acceptance: { basis: 'owner_visible' } }]) {
+      await deliveredAs(f, row.id, outcome);
+      const detail = await inspect();
+      expect(detail.run.delivery_status).toBe(outcome.status);
+      expect(detail.deliveries[0].deliveries[0]).toMatchObject({ outbox_id: row.id, fingerprint: await fingerprintOf(f, row.id) });
+      await expect(retry(f, runId, row.id)).rejects.toThrow('只有明确未发送');
+    }
+    await deliveredAs(f, row.id, { status: 'failed', attempts: 3 });
+    expect(await listed('failed')).toMatchObject([{ id: runId }]);
+    const [target] = (await inspect()).deliveries[0].deliveries;
+    expect(target.outbox).toMatchObject({ target: 'owner', channel: 'feishu', status: 'failed' });
+    await f.rows("update pa24.outbox set target = 'other' where id = $1", [row.id]);
+    expect((await inspect()).deliveries).toEqual([]);
+    await expect(retry(f, runId, row.id)).rejects.toThrow('不属于');
+    await f.rows("update pa24.outbox set target = 'owner' where id = $1", [row.id]);
+    expect(carried(f)).toBe(before);
+    await change(f, { op: 'retry', runId, outboxId: target.outbox_id, fingerprint: target.fingerprint });
     await f.rt.sendOutbox();
 
     expect(carried(f) - before).toBe(1);
+    expect((await inspect()).run.delivery_status).toBe('sent');
+    expect(await listed('sent')).toMatchObject([{ id: runId }]);
     expect(await f.larkCalls()).toEqual([]);
   });
 });

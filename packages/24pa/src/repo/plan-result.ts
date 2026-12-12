@@ -3,6 +3,7 @@ import type { TaskPlanAuthorization } from '../task-plan.js';
 import type { SkillRunRow } from './skill-run.js';
 import type { TaskPlanRow } from './task-plan.js';
 import { enqueueOutbox, type OutboxRow } from './outbox.js';
+import { todoQueryFilters } from '../source-todo.js';
 import { taskPlanFingerprint } from '../task-plan-access.js';
 import { buildSpokenVariant } from '../spoken-result.js';
 import { splitWeixinText } from '../weixin-protocol.js';
@@ -37,6 +38,64 @@ const REDIRECTABLE = `o.channel = 'weixin' and o.status in ('limited', 'failed')
 const attention = (run: SkillRunRow) => ['waiting', 'needs_reconciliation'].includes(run.status);
 const noticeId = (run: SkillRunRow, kind: PlanNotice['kind']) => `plan-result-${taskPlanFingerprint([run.id, kind, kind === 'attention' ? [run.status, run.progress] : null])}`;
 export const deliveryFingerprint = (row: OutboxRow) => taskPlanFingerprint([row.id, row.status, row.message_id, row.acceptance, row.revision, row.attempts, row.last_error]);
+
+/** A dispatched business Skill has one result keyed by work item and run, without a plan notice.
+ * The run list, details and repair must all read the same original recipient and acceptance. */
+export const SKILL_RESULT_MATCH = `o.dedup_key = 'workitem:' || r.work_item_id || ':result:run:' || r.id
+  and r.plan_id is null and r.mode = 'business' and o.kind = 'text'
+  and exists (select 1 from pa24.work_item w join pa24.routing_decision d on d.id = w.decision_id
+    where w.id = r.work_item_id and w.execution_mode = 'skill' and d.kind = 'accept' and d.work_item_id = w.id
+      and o.channel = w.origin and ((w.origin = 'feishu' and w.delivery = 'feishu:' || o.target)
+        or (w.origin = 'local' and w.parent_session_id = o.target)))`;
+
+export const SKILL_RESULT_STATUS = `case when o.status = 'sending' then 'pending' when o.status = 'redirected' then 'failed'
+  else coalesce(o.status, r.delivery_status) end`;
+
+const SKILL_OPERATION = `(a.work_item_id in (r.work_item_id, r.session_id)
+  or a.work_item_id in (select s.session_id from pa24.skill_run_session s where s.run_id = r.id))`;
+
+/** The same work item can have several runs. Only a matching write started during this
+ * run can repair a failed tool call. A past write can never vouch for a later read. */
+const RECOVERED_SKILL_WRITE = `(c.status = 'failed' and exists (
+  select 1 from pa24.action_operation a where ${SKILL_OPERATION}
+    and a.created_at between c.created_at and c.updated_at and a.status = 'succeeded' and a.receipt is not null
+    and case c.arguments->>'action'
+      when 'calendar_create' then a.action in ('calendar.create', 'wecom_calendar.create')
+      when 'calendar_update' then a.action in ('calendar.update', 'wecom_calendar.update')
+      when 'calendar_cancel' then a.action in ('calendar.cancel', 'wecom_calendar.cancel')
+      when 'calendar_reminders' then a.action = 'calendar.reminders'
+      when 'task_create' then a.action in ('task.create', 'wecom_todo.create')
+      when 'task_update' then a.action in ('task.update', 'wecom_todo.update')
+      when 'task_cancel' then a.action in ('task.delete', 'wecom_todo.delete')
+      when 'task_complete' then a.action in ('task.complete', 'wecom_todo.finish')
+      else false end))`;
+
+// A source query may return normally even on total failure. A verified empty
+// list still counts. Keep the original operation and the original call together.
+const SKILL_CALL_CONFIRMED = `(${RECOVERED_SKILL_WRITE} or (c.status = 'returned' and c.result is not null
+  and coalesce(c.result->'value'->>'status', '') not in ('rejected', 'failed')
+  and coalesce(c.result->'value'->'businessExecuted', 'true') <> 'false'
+  and (c.arguments->>'action' not in ('task_list', 'calendar_query', 'calendar_busy')
+    or (c.result->'value'->'fresh' = 'true' and c.result->'value'->'complete' = 'true'))))`;
+
+// A rejected task_list filter has not run. It may be corrected for the same
+// source and query. An authorization refusal is not a validation error.
+function correctedTaskQuery(request: Record<string, unknown>, later: Record<string, unknown>[]): boolean {
+  const { invalid } = todoQueryFilters(request);
+  if (!invalid.length) return false;
+  return later.some(candidate => {
+    const corrected = { ...request };
+    for (const field of invalid) corrected[field] = candidate[field];
+    return taskPlanFingerprint(corrected) === taskPlanFingerprint(candidate);
+  });
+}
+
+/** The details and the retry transaction both require the original result and settled operations. */
+const SKILL_RESULT_CONFIRMED = `(r.status = 'completed' and trim(coalesce(r.result, '')) <> ''
+  and not exists (select 1 from pa24.skill_run_call c where c.run_id = r.id and c.status in ('running', 'unknown'))
+  and not exists (select 1 from pa24.action_operation a where ${SKILL_OPERATION}
+    and (a.status <> 'succeeded' or a.receipt is null)))`;
+
 function aggregate(notice: PlanNotice, rows: PlanDeliveryRow[]): PlanDeliveryStatus {
   const effective = standingRows(rows);
   if (notice.status !== 'queued') return notice.status;
@@ -256,6 +315,47 @@ export class PlanResultRepo {
     return { delivery, notice, run, obsolete: notice.kind === 'attention' && (!attention(run) || notice.id !== noticeId(run, 'attention')) };
   }
 
+  /** Check each original business request independently. SQLite stores JSON as text
+   * and timestamps to milliseconds. Use the same stable order as Worker evidence and
+   * a canonical fingerprint so key order never changes the identity of a retry. */
+  private async skillCallsConfirmed(runId: string, tx: PaQueryer): Promise<boolean> {
+    const order = this.db.kind === 'sqlite' ? 'c.rowid' : 'c.call_id';
+    const calls = (await tx.query<{ request: string | Record<string, unknown>; confirmed: boolean; invalid_filter: boolean }>(
+      `select c.arguments as request, ${SKILL_CALL_CONFIRMED} as confirmed,
+        (c.status = 'returned' and c.arguments->>'action' = 'task_list'
+          and c.result->'value'->>'status' = 'rejected' and c.result->'value'->'businessExecuted' = 'false'
+          and c.result->'value'->'allowedActions' is null) as invalid_filter
+       from pa24.skill_run_call c join pa24.skill_run r on r.id = c.run_id
+       where c.run_id = $1 and c.tool = 'pa24_work'
+         and coalesce(c.arguments->>'action', '') not in ('skill_run', 'skill_resource', 'skill_wait')
+       order by c.created_at desc, ${order} desc`, [runId])).rows;
+    const success = new Set<string>(), taskQueries: Record<string, unknown>[] = [];
+    for (const call of calls) {
+      const args = typeof call.request === 'string' ? JSON.parse(call.request) : call.request;
+      const key = taskPlanFingerprint(args);
+      if (success.has(key)) continue;
+      if (!call.confirmed) {
+        if (call.invalid_filter && correctedTaskQuery(args, taskQueries)) continue;
+        return false;
+      }
+      success.add(key);
+      if (args.action === 'task_list') taskQueries.push(args);
+    }
+    return true;
+  }
+
+  async skillResult(runId: string, tx: PaQueryer = this.db) {
+    // Keep outbox as the first FROM so SQLite decodes the acceptance used by deliveryFingerprint.
+    const result = (await tx.query<OutboxRow & { delivery_status: PlanDeliveryStatus; confirmed: boolean }>(
+      `select o.*, ${SKILL_RESULT_STATUS} as delivery_status, r.confirmed from pa24.outbox o
+       join (select r.*, ${SKILL_RESULT_CONFIRMED} as confirmed from pa24.skill_run r where r.id = $1) r
+       on ${SKILL_RESULT_MATCH}`, [runId])).rows[0];
+    if (!result) return [];
+    const { delivery_status: deliveryStatus, confirmed, ...row } = result;
+    return [{ id: row.dedup_key, deliveryStatus, businessConfirmed: !!confirmed && await this.skillCallsConfirmed(runId, tx), fallback: false, kind: 'work_result' as const,
+      deliveries: [{ outbox_id: row.id, component: row.kind, outbox: row, fingerprint: deliveryFingerprint(row) }] }];
+  }
+
   async inspect(runId: string, tx: PaQueryer = this.db) {
     const notices = (await tx.query<PlanNotice>('select * from pa24.task_plan_notice where run_id = $1 order by created_at, id', [runId])).rows;
     const deliveries = (await tx.query<PlanDelivery>('select * from pa24.task_plan_delivery where run_id = $1 order by outbox_id', [runId])).rows;
@@ -281,9 +381,13 @@ export class PlanResultRepo {
         const worker = (await tx.query<{ id: string }>(`select r.id from pa24.worker_run r join pa24.outbox o on o.dedup_key = r.outbox_key
           where r.id = $1 and o.id = $2 for update`, [input.runId, input.outboxId])).rows[0];
         // The result of a managed business Skill's run (#352): queued for the work it was accepted for, under the run's own id.
-        const skill = worker ? worker : (await tx.query<{ id: string }>(`select r.id from pa24.skill_run r join pa24.outbox o
-          on o.dedup_key = 'workitem:' || r.work_item_id || ':result:run:' || r.id where r.id = $1 and o.id = $2 for update`, [input.runId, input.outboxId])).rows[0];
-        if (!skill) throw new Error('投递不属于此运行。');
+        if (!worker) {
+          const skill = (await tx.query<{ confirmed: boolean }>(`select ${SKILL_RESULT_CONFIRMED} as confirmed
+            from pa24.skill_run r join pa24.outbox o on ${SKILL_RESULT_MATCH}
+            where r.id = $1 and o.id = $2 for update`, [input.runId, input.outboxId])).rows[0];
+          if (!skill) throw new Error('投递不属于此运行。');
+          if (input.op === 'retry' && (!skill.confirmed || !await this.skillCallsConfirmed(input.runId, tx))) throw new Error('缺少原业务成功证据，不能补投此结果。');
+        }
       }
       const prior = (await tx.query<{ request_hash: string }>('select request_hash from pa24.task_plan_delivery_change where request_id = $1', [input.requestId])).rows[0];
       if (prior) { if (prior.request_hash !== input.requestHash) throw new Error('投递操作标识已用于其他内容。'); return; }

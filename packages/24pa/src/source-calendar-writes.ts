@@ -1,3 +1,4 @@
+import { competingCreate, type CalendarProof } from './source-write-proof.js';
 import type { PaConfig } from './config.js';
 import { effectiveSources, selectSource, sourceScopeFingerprint, SourcePreparationError } from './source-config.js';
 import type { SourceRegistry, SourceTarget } from './source-registry.js';
@@ -22,7 +23,7 @@ interface SourceCalendarWritesDeps {
   lark(args: string[]): Promise<{ data: any }>;
   wecom(args: string[]): Promise<{ data: any }>;
   gate<T>(key: string, work: () => Promise<T>): Promise<T>;
-  mirror?(target: SourceTarget, item: ObservedSourceItem): Promise<void>;
+  mirror?(target: SourceTarget, item: ObservedSourceItem, mode: 'write' | 'recheck'): Promise<void>;
 }
 const requestFields = ['sourceId', 'company', 'project', 'calendarId', 'channel', 'objectId', 'eventId', 'summary', 'title', 'start', 'end', 'durationMinutes',
   'timeZone', 'attendees', 'rrule', 'repeatScope', 'instanceStart', 'effect', 'reminderMinutes', 'instruction', '_authorization'];
@@ -159,30 +160,33 @@ export class SourceCalendarWrites {
     return this.reported(item, kind, id, params, !!previous, receipt);
   }
 
-  /** Completes, locally and only, a create the platform already holds (#352). `eventId` is the object the platform
-   * answered with when the ledger could not keep the answer (`returned`), or the one found on the platform that is
-   * this operation's and no other's (`found`). Nothing is sent: not the create again, not with the same key, and no
-   * invitation. What a write always does once the platform has taken it is what happens here — the receipt, the
-   * object on record under its original target, the mirror and the read-back. */
-  async completeCreate(id: string, proof: { eventId: string; by: 'returned' | 'found'; url?: string | null }): Promise<unknown> {
-    const row = await this.deps.repos().operations.get(id);
-    const target = row?.params.sourceTarget as SourceTarget | undefined;
-    if (!row || row.params.sourceContract !== 1 || row.params.kind !== 'create' || !target) throw new Error('原操作不是可补记的日程创建，请在平台上人工核对。');
-    const params = row.params;
-    return this.deps.gate(`source-calendar-intent:${id}`, () => this.deps.gate(`source-calendar-resource:${JSON.stringify([target.platform, target.identityKey, target.resource.id])}`, async () => {
-      // Read again under the locks: the write itself may have completed meanwhile.
+  /** A check only records what the platform already accepted. Share the writer's lock and its local acceptance
+   * path, never its invocation or invitations. Reading the operation again prevents a late check overwriting a reply. */
+  async completeWrite(row: ActionOperationRow, proof: CalendarProof): Promise<unknown> {
+    const { id, params } = row, target = params.sourceTarget as SourceTarget;
+    return this.deps.gate(`source-calendar-resource:${JSON.stringify([target.platform, target.identityKey, target.resource.id])}`, async () => {
       const current = await this.deps.repos().operations.get(id);
-      if (!current) throw new Error('原操作的记录已不存在。');
-      if (current.status === 'succeeded') return { operationId: id, reused: true, ...current.receipt };
-      // What was found stands on the operation as evidence before anything is repaired from it — and stays in the
-      // receipt the repair writes: how this operation came to be proven is part of its record, as a check that
-      // could not prove it is part of an operation left unknown.
+      if (current?.status === 'succeeded') return { operationId: id, reused: true, ...current.receipt };
+      if (!current || current.attempt !== row.attempt || current.status !== row.status) throw new Error('原操作已经改变，请重新核对。');
+      if (row.action === 'calendar.invite') {
+        const { eventId, attendees } = params;
+        if (!Array.isArray(attendees) || !attendees.length || !this.invited(current.receipt?._externalResult?.data, attendees)) throw new Error('邀请回执未覆盖全部指定参会人。');
+        await this.deps.repos().operations.update(id, { status: 'succeeded', receipt: { eventId, attendees, sourceTarget: target, settledBy: proof.by } });
+        return;
+      }
+      if (params.kind === 'create') {
+        const operations = this.deps.repos().operations;
+        const candidates = [...await operations.confirmedCalendarCreates(proof.eventId), ...await operations.unresolvedCalendarCreates()];
+        if (candidates.some(other => competingCreate(row, proof, other))) {
+          throw new Error('此日程还可能对应另一笔创建操作，请人工核对。');
+        }
+      }
       const reconciled = proof.by === 'found' ? { by: 'unique_object' as const, eventId: proof.eventId, checkedAt: new Date().toISOString() } : null;
       if (reconciled) await this.deps.repos().operations.update(id, { status: current.status, receipt: { ...current.receipt, _reconciled: reconciled } });
-      const receipt = await this.accept('create', id, params, { event: { event_id: proof.eventId, url: proof.url ?? null, summary: params.summary } }, proof.by,
-        reconciled ? { _reconciled: reconciled } : undefined);
-      return this.reported(null, 'create', id, params, true, receipt);
-    }));
+      const data = current.receipt?._externalResult?.data ?? { event: { event_id: proof.eventId, url: proof.url, summary: params.summary } };
+      const receipt = await this.accept(params.kind, id, params, data, proof.by, reconciled ? { _reconciled: reconciled } : undefined);
+      return this.reported(null, params.kind, id, params, true, receipt);
+    });
   }
 
   /** The platform took the write: the receipt as the ledger keeps it, the object it made or changed put on record
@@ -205,7 +209,9 @@ export class SourceCalendarWrites {
     // when the source is subsequently removed; it never calls create.
     const observed = this.receiptItem(target, params, eventId, event);
     await this.deps.repos().sourceProjection.recordReceipt(id, target, observed);
-    await this.deps.mirror?.(target, observed);
+    // A late receipt proves a past change, even if the event has since moved back to
+    // its original time. Only the fresh read in reported() can retire current reminders.
+    if (!settledBy) await this.deps.mirror?.(target, observed, 'write');
     await this.deps.repos().operations.update(id, { status: 'succeeded', receipt });
     return receipt;
   }
@@ -223,7 +229,7 @@ export class SourceCalendarWrites {
       const observed = await this.deps.reader.object(target, receipt.eventId);
       await this.deps.repos().sourceProjection.observe(target, { state: 'partial', reason: '此记录只核验了单个对象，完整范围需查询日历',
         query: { from: observed.startTime!.toISOString(), to: observed.endTime!.toISOString() }, observedAt: new Date(), items: [observed] });
-      await this.deps.mirror?.(target, observed);
+      await this.deps.mirror?.(target, observed, item ? 'write' : 'recheck');
       const differences: string[] = [];
       if (kind === 'cancel' && observed.active) differences.push('平台读取仍为有效日程');
       if (kind !== 'cancel' && !observed.active) differences.push('平台读取为已取消');
@@ -377,6 +383,11 @@ export class SourceCalendarWrites {
     return this.deps.lark([...base, ...(kind === 'create' ? ['--idempotency-key', idempotency] : ['--event-id', params.eventId]), '--data', JSON.stringify(body)]);
   }
 
+  private invited(data: any, attendees: string[]): boolean {
+    const accepted = Array.isArray(data?.attendees) ? data.attendees.filter((row: any) => row.type === 'user' && row.attendee_id && row.rsvp_status !== 'removed').map((row: any) => row.user_id) : [];
+    return attendees.every(id => accepted.includes(id));
+  }
+
   private async invite(item: WorkItemRow, operationId: string, target: SourceTarget, eventId: string, attendees: string[]): Promise<Record<string, unknown>> {
     const id = `${operationId}:invite`;
     try {
@@ -387,8 +398,7 @@ export class SourceCalendarWrites {
       if (!staged.created) return { state: 'succeeded', operationId: id, reused: true };
       const response = await this.deps.external.perform(id, () => this.deps.lark(['calendar', 'event.attendees', 'create', '--as', 'user', '--calendar-id', target.resource.id,
         '--event-id', eventId, '--user-id-type', 'open_id', '--data', JSON.stringify({ attendees: attendees.map(user_id => ({ type: 'user', user_id })), need_notification: true })]));
-      const accepted = Array.isArray(response.data?.attendees) ? response.data.attendees.filter((row: any) => row.type === 'user' && row.attendee_id && row.rsvp_status !== 'removed').map((row: any) => row.user_id) : [];
-      if (attendees.some(id => !accepted.includes(id))) throw unknown('邀请回执未覆盖全部指定参会人，请核对原会议参与人；不重复创建会议或盲重发邀请。');
+      if (!this.invited(response.data, attendees)) throw unknown('邀请回执未覆盖全部指定参会人，请核对原会议参与人；不重复创建会议或盲重发邀请。');
       await this.deps.repos().operations.update(id, { status: 'succeeded', receipt: { eventId, attendees, sourceTarget: target } });
       return { state: 'succeeded', operationId: id, count: attendees.length };
     } catch (error) {

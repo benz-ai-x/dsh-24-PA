@@ -1,4 +1,5 @@
 import { Temporal } from '@js-temporal/polyfill';
+import type { TodoProof } from './source-write-proof.js';
 import type { PaConfig } from './config.js';
 import { effectiveSources, selectSource, sourceScopeFingerprint, SourcePreparationError } from './source-config.js';
 import { sourceIdentityKey, type SourceRegistry, type SourceTarget } from './source-registry.js';
@@ -23,7 +24,7 @@ interface TodoWritesDeps {
   lark(args: string[]): Promise<{ data: any }>;
   wecom(args: string[]): Promise<{ data: any }>;
   gate<T>(key: string, work: () => Promise<T>): Promise<T>;
-  notify(guid: string, fingerprint: string | null): Promise<void>;
+  notify(guid: string, fingerprint: string | null, mode: 'write' | 'recheck'): Promise<void>;
 }
 const unknown = (message: string): Error => Object.assign(new Error(message), { outcome: 'unknown' });
 const query = { from: null, to: null };
@@ -198,12 +199,10 @@ export class SourceTodoWrites {
     const timeZone = this.deps.config().timeZone;
     const values = this.values(kind, args, target, timeZone);
     if (kind === 'update' && !Object.keys(values).length) throw new Error('请明确要修改的内容、截止时间或投入计划。');
-    const params = { kind, sourceTarget: target, sourceName: source.name, channel: target.platform,
-      tasklistId: target.resource.id, guid: resolved?.guid ?? null, before: resolved?.item ?? null,
+    return { kind, sourceTarget: target, sourceName: source.name, channel: target.platform,
+      tasklistId: target.resource.id, guid: resolved?.guid ?? null, before: null,
       values, ...values, timeZone, instruction: String(args.instruction ?? args._instruction ?? ''),
       projectId: args.projectId ?? null };
-    if (resolved) this.checkEffect(kind, target, params, resolved.item);
-    return params;
   }
 
   private checkEffect(kind: TodoMutation, target: SourceTarget, params: Record<string, any>, before: ObservedSourceItem): void {
@@ -240,7 +239,6 @@ export class SourceTodoWrites {
     const action = `${target.platform === 'feishu' ? 'task' : 'wecom_todo'}.${kind === 'cancel' ? 'delete' : target.platform === 'wecom' && kind === 'complete' ? 'finish' : kind}`;
     if (previous && previous.action !== action) throw unknown('原待办操作渠道或动作与冻结目标不符。');
     const acknowledged = previous?.receipt && (previous.status === 'succeeded' || Object.hasOwn(previous.receipt, '_externalResult'));
-    let executionParams = params;
     if (!acknowledged) {
       if (previous && ['running', 'unknown'].includes(previous.status)) throw unknown('原待办操作结果未知，请先核对原对象；不会重复写入。');
       try {
@@ -249,10 +247,15 @@ export class SourceTodoWrites {
         if (!source || source.access !== 'readwrite' || sourceScopeFingerprint(source) !== target.scopeHash) throw new Error('原待办来源已变更或不可写。');
         if (kind !== 'create') {
           const current = await this.deps.reader.object(target, params.guid);
+          // begin() never replaces an existing operation's evidence. Retrying
+          // against a changed object could attribute an intervening edit to us.
+          if (previous && (params.before?.active !== current.active || !isDeepStrictEqual(params.before?.body, JSON.parse(JSON.stringify(current.body))))) {
+            throw new Error('待办状态已变化，请核对最新内容后再发起新的操作。');
+          }
+          // Use the same locked snapshot for the ledger, effect checks and
+          // invocation, including the participants retained by WeCom.
+          params = { ...params, before: current };
           this.checkEffect(kind, target, params, current);
-          // An assignment adds people to the current set; stale creation-time
-          // participants must never replace later additions in WeCom.
-          executionParams = { ...params, before: current };
         }
       } catch (error) {
         if (previous) throw error;
@@ -264,33 +267,66 @@ export class SourceTodoWrites {
     try {
       if (!staged.created) receipt = staged.row.receipt!;
       else {
-        const response = await this.deps.external.perform(id, () => this.invoke(id, kind, target, executionParams));
-        if (typeof response?.guid !== 'string' || !response.guid.trim()) throw unknown('平台接受后缺少原待办标识，请核对原回执。');
-        receipt = { guid: response.guid, objectId: sourceObjectId(target, response.guid), sourceTarget: target, sourceId: target.sourceId,
-          sourceName: params.sourceName, permissionEvidence: target.permission ?? null, channel: target.platform, kind, effect: params.effect ?? null, platformAccepted: true,
-          url: response.raw?.task?.url ?? params.before?.locator.url ?? null,
-          acceptedAt: (await this.deps.repos().operations.get(id))?.receipt?._externalAcceptedAt ?? null };
-        const before = params.before as ObservedSourceItem | null;
-        const observed: ObservedSourceItem = { nativeId: response.guid, locator: { guid: response.guid, resourceId: target.resource.id, url: receipt.url },
-          body: { ...before?.body, summary: params.summary ?? before?.body.summary ?? '', status: kind === 'cancel' && target.platform === 'feishu' ? 'canceled' : before?.body.status ?? 'unknown',
-            ...(params.due ?? {}), assignees: before?.body.assignees ?? [], verification: 'pending' },
-          roles: before?.roles ?? { complete: false, values: [], unknown: ['responsible', 'following', 'creator', 'assigned'], reason: '创建已接收，负责人需原平台读回核验' },
-          capabilities: before?.capabilities ?? {}, active: !(kind === 'cancel' && target.platform === 'feishu') };
-        await this.deps.repos().sourceProjection.recordReceipt(id, target, observed);
-        await this.deps.repos().operations.update(id, { status: 'succeeded', receipt });
+        const response = await this.deps.external.perform(id, () => this.invoke(id, kind, target, params));
+        receipt = await this.accept(kind, id, params, response);
       }
     } catch (error) { await this.deps.external.fail(id, error); throw error; }
+    return this.reported(staged.row, receipt, !!previous);
+  }
+
+  /** Complete only the original operation. No path from a check reaches invoke(), even after an interrupted repair. */
+  async completeWrite(row: ActionOperationRow, proof: TodoProof): Promise<void> {
+    const { id, params } = row, target = params.sourceTarget as SourceTarget;
+    await this.deps.gate(`source-todo-object:${JSON.stringify([target.platform, target.identityKey, params.guid ?? target.resource.id])}`, async () => {
+      const current = await this.deps.repos().operations.get(id);
+      if (current?.status === 'succeeded') return;
+      if (!current || current.attempt !== row.attempt || current.status !== row.status) throw new Error('原操作已经改变，请重新核对。');
+      const response = current.receipt?._externalResult ?? { guid: proof.guid, raw: { task: { url: proof.url } } };
+      const receipt = await this.accept(params.kind, id, params, response, proof);
+      await this.reported(current, receipt, true, 'recheck');
+    });
+  }
+
+  private async accept(kind: TodoMutation, id: string, params: Record<string, any>, response: { guid: string; raw: any }, proof?: TodoProof) {
+    const target = params.sourceTarget as SourceTarget;
+    const evidence = proof?.by === 'found' ? { _reconciled: { by: 'unique_object', guid: proof.guid, checkedAt: new Date().toISOString() } } : null;
+    if (evidence) {
+      const current = (await this.deps.repos().operations.get(id))!;
+      await this.deps.repos().operations.update(id, { status: current.status, receipt: { ...current.receipt, ...evidence } });
+    }
+    if (typeof response?.guid !== 'string' || !response.guid.trim()) throw unknown('平台接受后缺少原待办标识，请核对原回执。');
+    const receipt = { guid: response.guid, objectId: sourceObjectId(target, response.guid), sourceTarget: target, sourceId: target.sourceId,
+      sourceName: params.sourceName, permissionEvidence: target.permission ?? null, channel: target.platform, kind, effect: params.effect ?? null, platformAccepted: true,
+      ...(proof ? { settledBy: proof.by, ...evidence } : {}),
+      url: response.raw?.task?.url ?? params.before?.locator.url ?? null,
+      acceptedAt: (await this.deps.repos().operations.get(id))?.receipt?._externalAcceptedAt ?? null };
+    const before = params.before as ObservedSourceItem | null;
+    const observed: ObservedSourceItem = { nativeId: response.guid, locator: { guid: response.guid, resourceId: target.resource.id, url: receipt.url },
+      body: { ...before?.body, summary: params.summary ?? before?.body.summary ?? '', status: kind === 'cancel' && target.platform === 'feishu' ? 'canceled' : before?.body.status ?? 'unknown',
+        ...(params.due ?? {}), assignees: before?.body.assignees ?? [], verification: 'pending' },
+      roles: before?.roles ?? { complete: false, values: [], unknown: ['responsible', 'following', 'creator', 'assigned'], reason: '创建已接收，负责人需原平台读回核验' },
+      capabilities: before?.capabilities ?? {}, active: !(kind === 'cancel' && target.platform === 'feishu') };
+    await this.deps.repos().sourceProjection.recordReceipt(id, target, observed);
+    await this.deps.repos().operations.update(id, { status: 'succeeded', receipt });
+    return receipt;
+  }
+
+  private async reported(row: ActionOperationRow, receipt: Record<string, any>, previous: boolean, mode: 'write' | 'recheck' = 'write'): Promise<unknown> {
+    const { id, params } = row, kind = params.kind as TodoMutation, target = params.sourceTarget as SourceTarget;
     let verification: Record<string, unknown>, actual: Record<string, unknown> = {};
     if (kind === 'cancel' && target.platform === 'feishu') {
       verification = { state: 'verified', message: '飞书删除接口已确认整项删除；不是完成或退出' };
       actual.status = 'canceled';
       const local = await this.deps.repos().tasks.byGuid(receipt.guid);
-      if (local && await this.deps.todos.localObjectId(local) === sourceObjectId(target, receipt.guid)) { await this.deps.notify(receipt.guid, null); await this.deps.repos().tasks.save({ ...local, status: 'canceled', last_synced_at: new Date() }); }
+      if (local && await this.deps.todos.localObjectId(local) === sourceObjectId(target, receipt.guid)) {
+        await this.deps.notify(receipt.guid, null, mode);
+        await this.deps.repos().tasks.save({ ...local, status: 'canceled', last_synced_at: new Date() });
+      }
     } else try {
       await this.deps.registry.verify(target, 'read');
       const observed = await this.deps.reader.object(target, receipt.guid);
       await this.deps.repos().sourceProjection.observe(target, { query, items: [observed], observedAt: new Date(), state: 'partial', reason: '仅核验本次待办变更，完整来源范围待查询' });
-      await this.mirror(staged.row.work_item_id, id, target, observed, params);
+      await this.mirror(row.work_item_id, id, target, observed, params, mode);
       actual = observed.body;
       const differences: string[] = [];
       if (params.summary !== undefined && params.summary !== observed.body.summary) differences.push('标题与请求不符');
@@ -350,7 +386,7 @@ export class SourceTodoWrites {
     return { guid: result.todo_id, raw: result };
   }
 
-  private async mirror(workItemId: string | null, id: string, target: SourceTarget, observed: ObservedSourceItem, params: Record<string, any>): Promise<void> {
+  private async mirror(workItemId: string | null, id: string, target: SourceTarget, observed: ObservedSourceItem, params: Record<string, any>, mode: 'write' | 'recheck'): Promise<void> {
     const repo = this.deps.repos(), prior = await repo.tasks.byGuid(observed.nativeId);
     if (prior && await this.deps.todos.localObjectId(prior) !== sourceObjectId(target, observed.nativeId)) throw new Error('本地旧待办 GUID 与当前身份对象冲突，已保留原关联；原平台已接收的变更不会重发。');
     const row = { id: prior?.id ?? id, work_item_id: prior?.work_item_id ?? (params.kind === 'create' ? workItemId : null),
@@ -359,7 +395,9 @@ export class SourceTodoWrites {
       due_has_time: observed.body.dueHasTime === true, planned_at: params.values.plannedAt === undefined ? prior?.planned_at ?? null : params.values.plannedAt === null ? null : new Date(params.values.plannedAt),
       estimate_minutes: params.values.estimateMinutes === undefined ? prior?.estimate_minutes ?? null : params.values.estimateMinutes,
       status: String(observed.body.status), last_synced_at: new Date(), external_updated_at: new Date(), channel: target.platform };
-    if (prior && (taskFingerprint(prior) !== taskFingerprint(row) || prior.status !== row.status)) await this.deps.notify(observed.nativeId, row.status === 'open' ? taskFingerprint(row) : null);
+    if (prior && (mode === 'recheck' || taskFingerprint(prior) !== taskFingerprint(row) || prior.status !== row.status)) {
+      await this.deps.notify(observed.nativeId, row.status === 'open' ? taskFingerprint(row) : null, mode);
+    }
     const saved = await repo.tasks.save(row);
     if (params.projectId) await repo.projects.link(params.projectId, saved.id);
   }

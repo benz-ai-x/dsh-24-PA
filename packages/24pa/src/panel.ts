@@ -92,6 +92,7 @@ export const PANEL_RPC = {
     roleRegister: 'role.register',
     workList: 'work.list',
     workChange: 'work.change',
+    workRecheck: 'work.recheck',
     skillChange: 'skill.change',
     skillRun: 'skill.run',
     budgetRelease: 'budget.release',
@@ -296,6 +297,7 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
     );
     return { roles: runtime.listRoles() };
   },
+  [PANEL_RPC.actions.workRecheck]: (runtime, payload) => runtime.recheckWork(payload),
   [PANEL_RPC.actions.workChange]: (runtime, payload) => runtime.changeWork(payload),
   [PANEL_RPC.actions.workList]: runtime => runtime.inspectWorkspace(async () => ({ items: runtime.repos ? await runtime.repos.workItems.list(undefined, 100) : [] })),
   [PANEL_RPC.actions.testInject]: async (runtime, payload) => {
