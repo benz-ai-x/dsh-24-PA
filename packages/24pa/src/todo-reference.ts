@@ -39,6 +39,13 @@ export function todoGrant(mandate: WorkMandate, action: string, trigger: Trigger
   return { grant, instruction, reference, sourceId, operationId };
 }
 
+function todoHeading({ params }: ActionOperationRow) {
+  const platform = params.sourceTarget?.platform === 'wecom' ? '企微' : '飞书';
+  const effect = params.kind === 'create' ? '新建' : params.kind === 'update' ? '改期'
+    : params.effect === 'self' ? '完成本人份额' : '完成整项';
+  return todoLine(`${effect} · ${platform} · ${params.sourceName} · ${params.summary ?? params.before?.body?.summary ?? '待办'}`);
+}
+
 // The journal copies this reference to the specific run that produced the message.
 // Later runs can have different results without changing an earlier numbered list.
 export function todoResult(item: WorkItemRow, evidence: { page: TodoPage } | { operation: ActionOperationRow; verification: unknown }) {
@@ -52,15 +59,11 @@ export function todoResult(item: WorkItemRow, evidence: { page: TodoPage } | { o
   const verification = evidence.verification;
   const checked = verification && typeof verification === 'object' && 'state' in verification ? verification.state : null;
   const verified = status === 'succeeded' && !!read && checked === 'verified';
-  const platform = params.sourceTarget?.platform === 'wecom' ? '企微' : '飞书';
-  const effect = params.kind === 'create' ? '新建' : params.kind === 'update' ? '改期'
-    : params.effect === 'self' ? '完成本人份额' : '完成整项';
-  const heading = todoLine(`${effect} · ${platform} · ${params.sourceName} · ${params.summary ?? params.before?.body?.summary ?? '待办'}`);
   const deadline = read?.dueHasTime && read.dueAt
     ? `${wecomWallTime(new Date(read.dueAt), params.timeZone)} ${params.timeZone}` : read?.dueDate ?? '未设置';
   const state = read?.status === 'completed' ? '已完成' :
     ['completed', 'finished'].includes(read?.ownerStatus ?? '') ? '本人份额已完成，整项仍未完成' : '未完成';
-  const lines = [heading];
+  const lines = [todoHeading(evidence.operation)];
   if (receipt?.guid) lines.push(todoLocator(receipt.guid, receipt.url));
   if (verified && read) {
     lines.push(`负责人 ${todoPeople(read.assignees, params.sourceTarget.identity.ownerId) || '未核实'} · 截止时间 ${deadline}`,
@@ -76,11 +79,15 @@ export function todoResult(item: WorkItemRow, evidence: { page: TodoPage } | { o
   return { ...record, digest: taskPlanFingerprint(record) };
 }
 
-export const todoPending = '待核对。请到原平台查看这次待办操作，暂时不要重复提交。';
+export function todoPending(op: ActionOperationRow) {
+  return `${todoHeading(op)}\n操作编号 ${op.id}\n待核对。请到原平台查看这次待办操作，暂时不要重复提交。`;
+}
+
+const missingTurn = '\n执行回合未正常结束，以上为平台核验结果，请勿重复提交。';
 
 // A model turn can end normally even if a platform call was interrupted. A task
 // write needs its own confirmed outcome before the owner sees a success.
-export async function todoCompletion(repos: ReferenceContext['repos'], item: WorkItemRow) {
+export async function todoCompletion(repos: ReferenceContext['repos'], item: WorkItemRow, turnFailed: boolean) {
   if (item.role !== 'tasks' || !item.mandate_id) return;
   const todo = item.result_ref?.todoResult as ReturnType<typeof todoResult> | undefined;
   if (todo && todo.workId === item.id && todo.runId === item.active_worker_run_id && todo.mandateId === item.mandate_id) {
@@ -88,14 +95,15 @@ export async function todoCompletion(repos: ReferenceContext['repos'], item: Wor
     if (item.mandate_state !== 'active' || digest !== taskPlanFingerprint(record)) {
       return { output: '授权或原记录已变化，请核对后重新查询。', failed: true };
     }
-    return { output: todo.text, failed: 'operationId' in todo && !todo.version };
+    if (!('operationId' in todo)) return turnFailed ? undefined : { output: todo.text, failed: false };
+    return { output: todo.text + (turnFailed && todo.version ? missingTurn : ''), failed: !todo.version };
   }
   const mandate = (await repos.workMandates.forWork(item.id))?.snapshot;
   if (!mandate?.capabilities.some(grant => grant.todoInstruction)) return;
   const [op] = await repos.operations.todoWritesForWork(item.id);
   if (item.execution_scope?.input === 'followup' && op?.receipt?.todoReadback) return;
   const output = op && op.status !== 'failed'
-    ? todoPending
+    ? todoPending(op)
     : '尚未确认这次待办操作成功，请核对原指令和授权。';
   return { output, failed: true };
 }
@@ -148,7 +156,8 @@ export async function todoReference(context: ReferenceContext, trigger: TriggerE
   const result = (run?.result_ref as { todoResult?: ReturnType<typeof todoResult> } | null)?.todoResult;
   if (!run || !result || result.mandateId !== mandate.id || result.runId !== run.id || result.workId !== item.id
     || run.snapshot.workspaceId !== trigger.workspace_id || run.snapshot.delivery !== item.delivery || run.snapshot.role !== item.role
-    || run.result !== result.text || delivery.content.text !== `「${item.title}」已完成：\n${result.text}`) throw uncertain();
+    || (run.result !== result.text && !('version' in result && result.version && run.result === result.text + missingTurn))
+    || delivery.content.text !== `「${item.title}」已完成：\n${run.result}`) throw uncertain();
   const { digest, ...record } = result;
   if (digest !== taskPlanFingerprint(record)) throw uncertain();
 

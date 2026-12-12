@@ -32,13 +32,13 @@ function checkTitle(summary: string) {
   // Extra instructions cannot be represented by the pilot's single, personal task.
   // Inspect compact words without changing the title sent to the platform.
   const text = summary.normalize('NFKC').replace(/\s+/gu, '');
-  if (/负责|分配|分派|指派|指定|经办|处理人|执行人|交由|交给|转交|派给|安排|委托|^(?:由|让|给|请|替|代|帮|叫)|来(?:写|做|办|整理|处理|提交|完成)/u.test(text))
+  if (/负责|分配|分派|指派|指定|经办|处理人|执行人|由|让|交给|转交|派给|安排|委托|^(?:给|请|替|代|帮|叫)|来(?:写|做|办|整理|处理|提交|完成|执行)/u.test(text))
     throw new Error('请确认待办负责人。本次只能为本人记录，指定他人需先核实身份与分派授权。');
-  const dates = /每[天周月年]|周[一二三四五六日天末内1-7]|星期|礼拜|[今明昨][天日早晚晨]|后天|[上本这下]个?[周月季年]|[年月季][初中末底内]/u;
+  const dates = /[前去今明后]年|元旦|春节|劳动节|五一|端午|中秋|国庆|圣诞|除夕|每[天周月年]|周[一二三四五六日天末内1-7]|星期|礼拜|[今明昨][天日早晚晨]|后天|[上本这下]个?[周月季年]|[年月季][初中末底内]/u;
   const times = /[上中下]午|凌晨|傍晚|晚上|下班|最迟|之前|以内|[0-9一二两三四五六七八九十半](?:个?[年月周日天号点时分]|小时)|\d{1,4}[-.]\d{1,2}[-.]\d{1,2}/u;
   if (/截止|到期|提醒|重复|定时/u.test(text) || dates.test(text) || times.test(text))
     throw new Error('请单独说明截止日期或时间，例如“提交复盘，明天截止”。提醒和重复安排请另行确认。');
-  const extra = /待办|发送|通知|邀请|抄送|发给|标记|勾选|另[记加建外]|再|并|然后|接着|顺便|同时|以及|和|或/u;
+  const extra = /待办|发送|通知|邀请|抄送|发给|标记|勾选|另[记加建外]|再|(?<!合)并|然后|接着|顺便|同时|以及|和|或/u;
   const conditional = /若|如果|假如|一旦|除非|的话|^等|之后|后才|后就|(?:完成|确认|同意|通过|批准|回复|结束)后/u;
   const indirect = /写着|提到|引述|转述|转发|原文|示例|说|(?:文档|资料)(?:中|里)?(?:写|要求|建议)|不|别|勿|取消|撤回|能否|是否|[吗呢]$/u;
   if (extra.test(text) || conditional.test(text) || indirect.test(text)) return clarify();
@@ -48,7 +48,9 @@ function creation(body: string, at: Date, timeZone: string) {
   const [title, dueWords, extra] = body.split(/[,，]/u);
   let summary = title!.trim();
   let due: string | undefined;
-  if (/^周五前(?!\s*后)/u.test(summary)) {
+  // Require a clear boundary. “周五前往北京” contains a weekday followed by
+  // the verb 前往, and “周五前后” does not specify a deadline.
+  if (/^周五前\s*(?:交|提交|整理|完成|准备|更新|确认|核对|归档|检查|合并|汇总|上交|报送|撰写|修改)/u.test(summary)) {
     if (dueWords !== undefined) return clarify();
     const today = Temporal.PlainDate.from(localDay(at, timeZone).date);
     const days = (5 - today.dayOfWeek + 7) % 7;
@@ -101,7 +103,8 @@ export function todoInstruction(action: string, quote: string, at: Date, timeZon
 function todoDestination(config: SourceConfiguration, { selector, summary = '' }: TodoInstruction) {
   const sources = config.entries.filter(s => s.domain === 'todo');
   const mappings = config.mappings.filter(m => m.domain === 'todo');
-  if (/清单|企业微信|飞书|企微/u.test(summary.replace(/ +/gu, '')) || /项 +目|公 +司/u.test(summary)) return clarify();
+  const topic = summary.replace(/ +/gu, '').replace(/^(?:整理|编制|核对|提交|合并|归档)[^单]*清单$/u, word => word.slice(0, -2));
+  if (/清单|企业微信|飞书|企微/u.test(topic) || /项 +目|公 +司/u.test(summary)) return clarify();
   const ids = new Set<string>();
   if (selector) {
     // 里 and 中 may be part of a registered name or a postposition. Consider
@@ -130,7 +133,7 @@ function todoDestination(config: SourceConfiguration, { selector, summary = '' }
   if (qualifiers.length !== 1) return clarify();
   const qualifier = qualifiers[0]!;
   const prefix = summary.slice(0, qualifier.index).trim();
-  const name = prefix.replace(/^提交 +/u, '');
+  const name = prefix.replace(/^提交\s*/u, '');
   const kind = qualifier[0] === '项目' ? 'project' : 'company';
   const matches = mappings.filter(m => m.kind === kind && (m.name === prefix || m.name === name));
   if (!matches.length) return clarify();

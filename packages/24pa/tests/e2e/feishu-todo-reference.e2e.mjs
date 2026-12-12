@@ -341,7 +341,7 @@ it('飞书已创建但回执丢失，重启后只沿原操作核验，不把同�
   expect(pending).not.toContain('模型占位答复');
   expect(rows("select content from pa24_outbox where dedup_key like ?", `workitem:${work.id}:result:%`)
     .some(row => textOf(row).includes('已完成'))).toBe(false);
-  expect(pending).toContain('待核对');
+  for (const part of ['待核对', '新建', '飞书', '研发清单', '提交复盘', lost.id]) expect(pending).toContain(part);
   expect(pending).not.toContain('已完成');
   const before = await journal(tasks);
   expect(before).toMatchObject([original, existing, { summary: existing.summary, client_token: expect.any(String) }]);

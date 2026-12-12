@@ -303,7 +303,7 @@ export class SourceTodoWrites {
     const observation = todoObservation(target, current);
     if (observation.version !== params.versionCheck.expected || observation.objectId !== params.request.objectId
       || !current.active || observation.status !== 'open') throw new Error('原待办版本已变化或已结束，请重新查询后明确操作。');
-    const people = (current.body.assignees as TodoPerson[]).filter(activeTodoPerson);
+    const people = observation.assignees;
     if (!people.length || !current.roles.values.some(role => role === 'responsible' || role === 'creator')) {
       throw new Error('无法核实负责人或本人变更权限，请先核对原待办。');
     }

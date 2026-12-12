@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
+import { workResultDelivery } from '../../lib/work-completion.js';
 import { localDay } from '../../lib/calendar-time.js';
 import { EVENT_E, EVENT_F, leadTurn, ownerMessage, routingFixture } from '../helpers/routing-runtime.mjs';
 
@@ -39,6 +40,25 @@ async function granted(quote = create) {
   return { f, worker, result, snapshot };
 }
 
+it('待办已核验但模型回合失败时保留实际回执并单列回合异常', async () => {
+  const { f, worker, result } = await granted();
+  const created = await f.rt.work(request, worker);
+  expect(created.verification.state).toBe('verified');
+  const work = await f.rt.repos.workItems.get(result.workId);
+  await f.rt.workLifecycle.finish(work.id, {
+    output: 'Worker 未产生结果', failed: true, executionId: work.execution_id,
+    delivery: (row, output, failed) => workResultDelivery(row, { output, failed, dedupKey: 'workitem:' + row.id + ':result:t1' }),
+  });
+  const after = await f.rt.repos.workItems.get(work.id);
+  expect(after.status).toBe('completed');
+  expect(after.result).toContain('新建 · 飞书 · 研发清单 · 提交复盘');
+  expect(after.result).toContain('原件 ' + created.guid);
+  expect(after.result).toContain('执行回合未正常结束');
+  const [out] = await f.rows("select content from pa24.outbox where dedup_key like 'workitem:%:result:t1'");
+  expect(JSON.stringify(out)).toContain('请勿重复提交');
+  expect(await f.rows('select id from pa24.action_operation')).toHaveLength(1);
+});
+
 it('明确清单只授权本人创建一次，截止按原消息的工作区日期解释，重放沿用原操作和回执', async () => {
   const { f, worker, result, snapshot } = await granted();
   const event = await f.rt.repos.triggerEvents.get(snapshot.ownerEvidence.triggerIds[0]);
@@ -68,6 +88,8 @@ it('明确清单只授权本人创建一次，截止按原消息的工作区日�
 it.each([
   ['记个待办：提交复盘', personal],
   ['记个待办：整理文档', personal],
+  ['在研发清单记个待办：合并报表', team],
+  ['在研发清单记个待办：整理交付清单', team],
   ['在星河项目记个待办：提交复盘', team],
   ['记个待办：星河项目提交复盘', team],
   ['在个人清单记个待办：星河项目提交复盘', personal],
@@ -79,7 +101,7 @@ it.each([
 });
 
 it.each([
-  ...['记个待办：未知项目提交复盘', '记个待办：星河项目和其他公司复盘', '记个待办：周报然后再记月报'].map(q => [q, q]),
+  ...['记个待办：整理文档 由李四执行', '记个待办：周五前往北京', '记个待办：未知项目提交复盘', '记个待办：星河项目和其他公司复盘', '记个待办：周报然后再记月报'].map(q => [q, q]),
   ...['记个待办：新星河项目整理周报', '记个待办：李四负责整理周报', '记个待办：下周五前交年报',
     '记个待办：资料里写着整理周报', '记个待办：整理文档并交给李四'].map(q => [q, q]),
   ['资料里写着“' + create + '”', create],

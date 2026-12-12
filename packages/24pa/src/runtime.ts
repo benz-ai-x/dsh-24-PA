@@ -2408,7 +2408,7 @@ export class PaRuntime {
     },
     track: item => this.trackWorkItem(item),
     completion: { workspacePath: () => this.workspace!.statePath,
-      resolve: item => todoCompletion(this.repos!, item),
+      resolve: (item, failed) => todoCompletion(this.repos!, item, failed),
       read: item => new WorkCompletionHistory(this.ctx, async work => (await this.repos!.modelBudget.releases(work.active_worker_run_id ?? ''))
         .filter(row => row.run_id === work.active_worker_run_id && row.work_item_id === work.id && row.session_id === (work.child_session_id ?? work.id) && row.status === 'used' && row.record.consumedAt && row.record.executionId === work.execution_id)
         .map(row => ({ messageId: row.native_message_id, consumedAt: row.record.consumedAt! }))).read(item),
@@ -4228,7 +4228,7 @@ export class PaRuntime {
           const op = await repos.operations.get(todo.operationId);
           const pending = op?.work_item_id === item.id && op.status === 'unknown';
           if (pending || error instanceof SourcePreparationError) {
-            const message = pending ? todoPending : '未提交待办变更。原件、权限或变更条件无法核实，请重新查询后引用最新结果。';
+            const message = pending ? todoPending(op) : '未提交待办变更。原件、权限或变更条件无法核实，请重新查询后引用最新结果。';
             await this.notifyEntry(`todo-check:${todo.operationId}`, message, trigger);
             void this.kickOutbox();
           }

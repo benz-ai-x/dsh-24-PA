@@ -27,7 +27,7 @@ export class WorkItemLifecycle {
     quiesce?: (item: WorkItemRow) => Promise<void>;
     track: (item: WorkItemRow) => void;
     completion?: { workspacePath: () => string; read: (item: WorkItemRow) => Promise<WorkCompletion>;
-      resolve?: (item: WorkItemRow) => Promise<{ output: string; failed: boolean } | undefined>;
+      resolve?: (item: WorkItemRow, turnFailed: boolean) => Promise<{ output: string; failed: boolean } | undefined>;
       delivered: () => void; warn: (message: string) => void };
     /** A run ended on its own — finished, failed or out of time, not stopped by the owner: what it never read
      * goes back to where it came from (#352), said which of the two it was. Not awaited here: the lifecycle's own
@@ -178,8 +178,8 @@ export class WorkItemLifecycle {
       const item = await repo.get(id);
       if (!item || item.status !== 'running' || (result.generation !== undefined && result.generation !== (item.recovery_gen ?? 0))
         || (result.executionId !== undefined && result.executionId !== item.execution_id)) return;
-      const resolved = await this.deps.completion?.resolve?.(item);
-      if (resolved && (resolved.failed || !result.failed)) result = { ...result, ...resolved };
+      const resolved = await this.deps.completion?.resolve?.(item, result.failed === true);
+      if (resolved) result = { ...result, ...resolved };
       const finished = await repo.finishWithDelivery(id, result.output, result.failed === true, result.delivery(item, result.output, result.failed === true),
         { generation: item.recovery_gen ?? 0, executionId: result.executionId });
       if (finished) {
