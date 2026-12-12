@@ -93,7 +93,9 @@ export class InboxLifecycle {
     await this.admissions.get(sessionId);
     const repo = this.deps.repo()!;
     for (const pending of this.replies.get(sessionId) ?? []) {
-      if (pending.finish || !requestIds.has(pending.requestId)) continue;
+      // If saving the host id failed, recovery still identifies this one
+      // admission by its provisional id. Check the current row below too.
+      if (pending.finish || !(requestIds.has(pending.requestId) || pending.provisional && requestIds.has(pending.provisional))) continue;
       pending.finish = async () => {
         const current = await repo.get(pending.inboxId);
         if (current?.status !== 'admitted' || current.target_session !== sessionId

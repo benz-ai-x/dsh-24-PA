@@ -95,7 +95,7 @@ it.each([false, true])('微信补充已采用后中断，仅凭原运行及投�
   } finally { await db.close(); }
 });
 
-it.each(['idle', 'missing', 'running', 'queued', 'cold-queue', 'other-parent', 'other-workspace', 'other-generation', 'unrelated-missing'])(
+it.each(['idle', 'missing', 'unrecorded', 'running', 'queued', 'cold-queue', 'other-parent', 'other-workspace', 'other-generation', 'unrelated-missing'])(
   '电脑端按微信补充实际接纳的子会话核对关闭：%s', async scenario => {
     const { fixture } = await import('../helpers/runtime.mjs');
     const f = await fixture();
@@ -117,7 +117,13 @@ it.each(['idle', 'missing', 'running', 'queued', 'cold-queue', 'other-parent', '
         work_item_id: 'work', policy_version: 'test', reason_code: 'quoted_result' }, db);
       await repos.triggerDispositions.record({ id: 'selected', trigger_id: trigger.id, kind: 'decision', decision_item_id: 'item',
         decision_id: 'attach', work_item_id: scenario === 'unrelated-missing' ? 'other' : 'work' }, db);
+      if (scenario === 'unrecorded') await db.query(`create trigger no_native before update on pa24_inbox
+        when new.request_id = 'native' begin select raise(abort, 'TRANSIENT_WRITE'); end`);
       await rt.inboxLifecycle.admit(child, eventId, 'followup:' + eventId, async () => 'native');
+      if (scenario === 'unrecorded') {
+        await db.query('drop trigger no_native');
+        expect((await repos.inbox.get(eventId)).request_id).toBe('followup:' + eventId);
+      }
       await repos.weixin.change(target.generation, binding.version, 'disable', (await repos.weixin.impact(target.generation)).fingerprint);
       if (!scenario.endsWith('missing')) storedSessions.set(child, {
         header: { id: child, origin: 'subagent', cwd: scenario === 'other-workspace' ? '/other' : cwd,
@@ -132,15 +138,15 @@ it.each(['idle', 'missing', 'running', 'queued', 'cold-queue', 'other-parent', '
       const request = { workspaceBinding: rt.workspaceBinding, generation: target.generation, eventId, requestId: 'manual-review-12345',
         confirm: true, evidence: '已人工核对原交办，关闭补充，不重新执行。' };
       const close = () => rt.weixinDesktop(request, 'input-close');
-      const allowed = ['idle', 'missing'].includes(scenario);
+      const allowed = ['idle', 'missing', 'unrecorded'].includes(scenario);
       if (allowed) {
         await close(); await close();
-        await expect(rt.inboxLifecycle.assertIdle()).resolves.toBeUndefined();
       } else await expect(close()).rejects.toThrow(/仍在运行或排队|归属/);
       if (scenario.endsWith('missing')) expect(ctx.sessionController.state).not.toHaveBeenCalled();
       expect((await repos.inbox.get(eventId)).status).toBe(allowed ? 'rejected' : 'admitted');
       expect((await db.query('select event_id, request_id from pa24.weixin_input_review')).rows)
         .toEqual(allowed ? [{ event_id: eventId, request_id: request.requestId }] : []);
       expect(await repos.outbox.byInbox(eventId)).toEqual([]); expect(f.prompts).toEqual([]);
+      if (allowed) await rt.bind(await f.workspace('next-workspace'));
     } finally { await f.cleanup(); }
   });

@@ -4,6 +4,7 @@ import type { Repos } from './repo/index.js';
 import type { InboxRow } from './repo/inbox.js';
 import { composeReceipt, type AcceptanceReceiptRow, type ReceiptMemberRow } from './repo/routing-receipt.js';
 import type { TriggerEventRow, TriggerSource } from './repo/trigger-event.js';
+import { WEIXIN_INCOMPLETE_TURN } from './weixin-session.js';
 import { weixinIdentity } from './repo/weixin.js';
 import type { WorkRouter } from './work-router.js';
 import { WorkAttach } from './work-attach.js';
@@ -284,7 +285,14 @@ export class RoutingEntry {
         if (evaluation) await this.deps.router.closeEvaluation(evaluation.id, failed ? 'interrupted' : 'answered');
         const receipt = await this.receipts.ofTurn(inboxEventId, turn);
         if (receipt && !receiptMatches(receipt, trigger)) throw new Error('微信接单回执与原消息不一致。');
-        replies[inboxEventId] = receipt?.text ?? options.answer?.(inboxEventId) ?? reply;
+        if (failed && !receipt?.text) {
+          const row = await this.repos.inbox.get(inboxEventId);
+          if (row?.status === 'admitted' && row.request_id && row.target_session === trigger.session_id) {
+            await this.repos.inbox.mark(inboxEventId, { status: 'admitted', error: WEIXIN_INCOMPLETE_TURN },
+              { sessionId: trigger.session_id, requestId: row.request_id });
+          }
+          replies[inboxEventId] = null;
+        } else replies[inboxEventId] = receipt?.text ?? options.answer?.(inboxEventId) ?? reply;
         continue;
       }
       if (evaluation && failed) {

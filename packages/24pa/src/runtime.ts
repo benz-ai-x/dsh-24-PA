@@ -54,7 +54,7 @@ import { WeixinAccess } from './weixin-access.js';
 import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
 import { weixinWorkIds } from './weixin-reference.js';
 import { sameWeixinIdentity, type WeixinEnvelope, type WeixinIdentity, type WeixinRequestFn } from './weixin-protocol.js';
-import { inspectWeixinInput, readWeixinSession } from './weixin-session.js';
+import { inspectWeixinInput, readWeixinSession, weixinFinalAnswer } from './weixin-session.js';
 import type { InboxRow } from './repo/inbox.js';
 import { ModelBudgets } from './model-budgets.js';
 import { WorkerRuns } from './worker-runs.js';
@@ -2803,7 +2803,12 @@ export class PaRuntime {
           return { ...await this.weixin.preview(input.op as typeof WEIXIN_BINDING_OPS[number]), workspaceBinding: this.workspaceBinding };
         } else if (action === 'apply') {
           if (input.confirm !== true) throw new Error('请确认预览中的微信身份与影响。');
-          await this.weixin.apply(String(input.previewId ?? '')); this.inboxLifecycle.dispatch(); void this.kickDispatcher();
+          await this.weixin.apply(String(input.previewId ?? ''));
+          const sessionId = this.weixinEntryId;
+          if (sessionId) await this.gate(sessionId, async () => {
+            await this.routingFor()?.arrangeNext(await this.repos!.triggerEvents.routeKeys(sessionId));
+          });
+          this.inboxLifecycle.dispatch(); void this.kickDispatcher();
         } else if (action === 'delivery' || action === 'input-close') {
           const generation = String(input.generation ?? ''), binding = await this.repos!.weixin.get(generation);
           const evidence = String(input.evidence ?? '').trim(), requestId = String(input.requestId ?? '');
@@ -3814,7 +3819,8 @@ export class PaRuntime {
     const messages = session
       .ownEvents()
       .filter(e => e.type === 'assistant/message' && e.data.turn === turn && !e.data.interrupted);
-    const output = textOf(messages.at(-1)?.data?.message?.content);
+    const content = messages.at(-1)?.data?.message?.content;
+    const output = remote ? weixinFinalAnswer(event.data.reason, content) : textOf(content);
 
     if (session.id === this.accessSessionId || remote) {
       const reply = failure
@@ -3829,13 +3835,16 @@ export class PaRuntime {
         if (row && (!remote || await this.repos.triggerEvents.byOrigin('weixin', row.event_id))) requests.set(row.event_id, id);
       }
       if (remote && !requests.size) { await this.reconcileWeixinInputs(session.id); return; }
-      const failed = !!failure || ['error', 'blocked', 'interrupted'].includes(event.data.reason?.kind);
+      const failed = remote ? !output : !!failure || ['error', 'blocked', 'interrupted'].includes(event.data.reason?.kind);
       const answers = turnAnswers(session, turn, failed ? undefined : reply);
       const request = (id: string) => requests.get(id) ?? `feishu:${id}`;
       const answer = (id: string) => answers.get(request(id)) ?? reply;
       const unanswered = (id: string) => failed && !answers.has(request(id));
       const settle = async (replies: Record<string, string | null>) => {
-        await this.inboxLifecycle.complete(session.id, remote ? new Set(requests.values()) : consumed.requestIds, async inboxId => {
+        // An interrupted WeChat turn without a receipt remains available
+        // for local review. Its partial output is never a completed answer.
+        const settled = remote ? new Set([...requests].filter(([id]) => replies[id] !== null).map(([, id]) => id)) : consumed.requestIds;
+        await this.inboxLifecycle.complete(session.id, settled, async inboxId => {
           // No entry, or nothing said to this message: the turn's own reply. Null: a late turn's output, which is not sent.
           const text = replies[inboxId] === undefined ? answer(inboxId) : replies[inboxId];
           if (text == null) return;

@@ -1,4 +1,4 @@
-import type { DshAgent, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
+import type { ContentBlock, DshAgent, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
 import type { WeixinBindingRow } from './repo/weixin.js';
 import { canceledInputIds, consumedTurn } from './host-turn.js';
 
@@ -99,6 +99,14 @@ export class WeixinSessions {
   async close(): Promise<void> { for (const id of this.handles.keys()) await this.release(id); }
 }
 
+export const WEIXIN_INCOMPLETE_TURN = '原消息已消费，但回合未完整结束；请核对原事项，不自动重办。';
+
+/** Treat intermediate tool narration identically live and after restart. */
+export function weixinFinalAnswer(reason: { kind?: string; error?: unknown } | undefined, content?: readonly ContentBlock[]) {
+  if (reason?.kind !== 'completed' || reason.error || !content || content.some(block => block.type === 'tool-call')) return '';
+  return content.filter(block => block.type === 'text').map(block => String(block.text ?? '')).join('\n').trim();
+}
+
 export type WeixinInputEvidence = { state: 'queued' | 'consumed' | 'unknown'; reason: string; turn?: number }
   | { state: 'complete'; text: string; turn: number }
   | { state: 'canceled'; text: string };
@@ -118,13 +126,11 @@ export function inspectWeixinInput(session: DshSession, requestId: string): Weix
   if (canceledInputIds(session).has(id)) return { state: 'canceled', text: '原消息已取消，已保留记录；未重新执行。' };
   const ends = session.ownEvents().filter(event => event.type === 'turn/end' && consumedTurn(session, event.data.turn).requestIds.has(requestId));
   if (ends.length === 1) {
-    const end = ends[0]!, kind = end.data.reason?.kind;
-    if (kind === 'completed') {
-      const last = session.ownEvents().filter(event => event.type === 'assistant/message' && event.data.turn === end.data.turn && !event.data.interrupted).at(-1);
-      const text = (last?.data.message?.content ?? []).filter((block: any) => block.type === 'text').map((block: any) => String(block.text ?? '')).join('\n').trim();
-      if (text && Number.isInteger(end.data.turn)) return { state: 'complete', text, turn: end.data.turn };
-    }
-    return { state: 'consumed', turn: end.data.turn, reason: '原消息已消费，但回合未完整结束；请核对原事项，不自动重办。' };
+    const end = ends[0]!;
+    const last = session.ownEvents().filter(event => event.type === 'assistant/message' && event.data.turn === end.data.turn && !event.data.interrupted).at(-1);
+    const text = weixinFinalAnswer(end.data.reason, last?.data.message?.content);
+    if (text && Number.isInteger(end.data.turn)) return { state: 'complete', text, turn: end.data.turn };
+    return { state: 'consumed', turn: end.data.turn, reason: WEIXIN_INCOMPLETE_TURN };
   }
   if (!ends.length && [...queues.values()].some(queue => queue.some(message => message.id === id))) return { state: 'queued', reason: '原消息仍在宿主持久队列，未重复提交；恢复执行状态待核对。' };
   return { state: 'consumed', reason: '原消息已接纳或消费，当前完成证据不足；未重新提交。' };

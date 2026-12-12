@@ -83,6 +83,12 @@ export class WeixinRepo {
       if (old) { if (old.request_id !== input.requestId || old.evidence !== input.evidence) throw new Error('该输入已有核对记录，请刷新。'); return; }
       if (!row || row.binding_generation !== input.generation || !['received', 'admitted'].includes(row.status) || !input.evidence.trim()) throw new Error('原输入状态或身份已改变。');
       await tx.query('insert into pa24.weixin_input_review (event_id, request_id, actor_session_id, evidence) values ($1, $2, $3, $4)', [input.eventId, input.requestId, input.actorSessionId, input.evidence]);
+      // A prompt whose acceptance timed out may never get a deadline.
+      // Release this input's place in the original conversation atomically.
+      if (this.db.kind === 'sqlite') await tx.query(`update pa24.routing_eval set status = 'closed', reason = 'owner_closed',
+        closed_at = now(), updated_at = now() where status = 'active' and lead_session_id = $1 and trigger_id in (
+          select id from pa24.trigger_event where source = 'weixin' and session_id = $1 and binding_generation = $2
+            and origin_event_id = $3 and workspace_id = $4)`, [owner.session_id, owner.generation, input.eventId, owner.workspace_id]);
       // Settle an admitted failed request in the review transaction. Its
       // session no longer owns it after this commit, even on restart.
       await tx.query(`update pa24.inbox

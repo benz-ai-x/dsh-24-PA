@@ -28,10 +28,23 @@ export async function recoverWeixinReply({ repos, host, workspaceId, cwd, inbox,
   const binding = await repos.weixin.get(row.binding_generation), identity = weixinIdentity(binding);
   if (binding.workspace_id !== workspaceId || identity.sessionId !== sessionId ||
       !matchesWeixinInput(workspaceId, identity, trigger, row) || await repos.weixin.inputClosed(row.event_id)) return false;
-  const last = (await repos.routingEvals.forTrigger(trigger.id)).at(-1);
-  if (!last || last.lead_session_id !== sessionId || leadRequestId(row.event_id, last, 'weixin') !== requestId) return false;
-  const receipt = await repos.routingReceipts.forEvaluation(last.id);
-  if (receipt && !receiptMatches(receipt, trigger)) return false;
+  const evaluations = await repos.routingEvals.forTrigger(trigger.id);
+  const start = evaluations.findIndex(e => leadRequestId(row.event_id, e, 'weixin') === requestId);
+  const last = evaluations.at(-1);
+  if (start < 0 || !last) return false;
+  // A policy change replaces the evaluation inside the same Lead request. Its
+  // receipt stays on the evaluation that accepted the first member of the turn.
+  let receipt = null;
+  for (let i = start; i < evaluations.length; i++) {
+    const evaluation = evaluations[i]!;
+    if (evaluation.seq !== i + 1 || evaluation.lead_session_id !== sessionId || evaluation.route_key !== trigger.route_key ||
+        (evaluation !== last && (evaluation.status !== 'closed' || evaluation.reason !== 'policy_changed'))) return false;
+    const found = await repos.routingReceipts.forEvaluation(evaluation.id);
+    if (found) {
+      if (receipt || !receiptMatches(found, trigger)) return false;
+      receipt = found;
+    }
+  }
   let reply = receipt?.text ? { key: receipt.outbox_key, text: receipt.text } : null;
   let failure: string | undefined;
   if (!reply || last.status === 'active') {
@@ -45,10 +58,12 @@ export async function recoverWeixinReply({ repos, host, workspaceId, cwd, inbox,
       const answer = turnAnswers(history, evidence.turn, evidence.text).get(requestId) ?? evidence.text;
       reply ??= { key: `reply:${row.event_id}:${evidence.turn}`, text: answer };
     } else if (!reply || !receipt || evidence.turn !== receipt.turn) {
-      if (last.status === 'closed' && row.error !== evidence.reason) {
+      const finished = last.status === 'active' && evidence.turn !== undefined;
+      if (finished) await repos.routingEvals.close(last.id, 'interrupted');
+      if ((finished || last.status === 'closed') && row.error !== evidence.reason) {
         await repos.inbox.mark(row.event_id, { status: 'admitted', error: evidence.reason }, { sessionId, requestId });
       }
-      return false;
+      return finished;
     }
     if (last.status === 'active') await repos.routingEvals.close(last.id, failure ? 'interrupted' : 'answered');
   }
