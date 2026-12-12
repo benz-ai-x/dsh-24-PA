@@ -117,7 +117,7 @@ function contentMarker(left: string, right: string, qualified: TopicLabel) {
   return /(?:转让|申请)$/u.test(left) || (/请$/u.test(left) && /^(?:款|求)/u.test(right));
 }
 
-const ownReview = /(?:本人|我)(?:复核|审核|签字|确认)/u;
+const ownReview = /(?:本人|我)(?:复核|审核|审阅|签字|签名|确认)/u;
 const initialReview = new RegExp('^供?' + ownReview.source + '(?:的|$)', 'u');
 const reviewPurpose = new RegExp('^(?:供|交)' + ownReview.source + '$', 'u');
 const reviewEnding = new RegExp(ownReview.source + '$', 'u');
@@ -163,8 +163,9 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
     // A new clause can require an action outside our verb vocabulary.
     // A later noun or a recognised purpose cannot validate its subject.
     const self = initialReview.exec(clause);
-    if (!self && (/^\s+$/u.test(boundary[0]) || /^(?:须|应当)$/u.test(boundary[0]))) return false;
-    const start = self?.[0].length ?? 1;
+    if (boundary[0] === '须' && tail === '知' && !raw.slice(0, boundary.index).endsWith('必')) continue;
+    if (!self) return false;
+    const start = self[0].length;
     for (let pos = start; pos < clause.length; pos++) {
       if (clauseVerb(clause.slice(pos)) || clause.startsWith('批准', pos)) return false;
     }
