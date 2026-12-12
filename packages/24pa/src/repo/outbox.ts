@@ -3,6 +3,7 @@
 import type { PaDb, PaQueryer } from '../db.js';
 import type { WeixinIdentity, WeixinAcceptance } from '../weixin-protocol.js';
 import { randomUUID } from 'node:crypto';
+import { redactDiagnostic } from '../diagnostic-redaction.js';
 
 /** `redirected`: WeChat did not deliver this row and a Feishu row now stands in for it (#315); it is never sent again. */
 export type OutboxStatus = 'pending' | 'sending' | 'sent' | 'unknown' | 'limited' | 'failed' | 'expired' | 'redirected';
@@ -136,7 +137,7 @@ export class OutboxRepo {
       if (input.action === 'abandon' && !['pending', 'failed', 'limited'].includes(row.status)) throw new Error('仅可放弃明确未发送的消息；未知发送须先核对。');
       if (row.acceptance || row.message_id) throw new Error('已有平台接纳依据，只能补记，不能重发或放弃。');
       await tx.query('insert into pa24.delivery_review (request_id, outbox_id, actor_session_id, action, evidence) values ($1, $2, $3, $4, $5)',
-        [input.requestId, row.id, input.actorSessionId, input.action, JSON.stringify({ text: input.evidence, revision: input.revision, generation: input.generation, priorStatus: row.status })]);
+        [input.requestId, row.id, input.actorSessionId, input.action, JSON.stringify({ text: input.evidence, revision: input.revision, generation: input.generation, priorStatus: row.status, priorError: redactDiagnostic(row.last_error) })]);
       return (await tx.query<OutboxRow>(`update pa24.outbox set status = $2, acceptance = $3, revision = revision + 1,
         attempts = 0, next_attempt_at = null, last_error = $4 where id = $1 returning *`, [row.id,
         input.action === 'abandon' ? 'expired' : 'pending', input.action === 'received' ? JSON.stringify({ basis: 'owner_visible', at: new Date().toISOString() }) : null,

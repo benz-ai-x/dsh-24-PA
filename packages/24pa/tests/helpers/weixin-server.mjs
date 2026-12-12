@@ -6,18 +6,19 @@ export async function startWeixinServer() {
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const part of req) raw += part;
     const body = raw ? JSON.parse(raw) : null, endpoint = new URL(req.url, 'http://localhost').pathname;
-    calls.push({ endpoint, body });
+    const call = { endpoint, body }; calls.push(call);
     res.setHeader('content-type', 'application/json');
     if (endpoint.endsWith('/get_bot_qrcode')) return res.end(JSON.stringify({ qrcode: 'isolated-code', qrcode_img_content: 'https://weixin.qq.com/test-only' }));
     if (endpoint.endsWith('/get_qrcode_status')) return res.end(JSON.stringify({ status: state.loginStatus ?? 'confirmed', bot_token: 'test-private-token', ilink_bot_id: state.bot, ilink_user_id: state.owner, baseurl: state.base ?? 'https://ilinkai.weixin.qq.com' }));
     if (state.invalidToken) return res.end(JSON.stringify({ ret: -14 }));
     if (endpoint.endsWith('/getupdates')) {
       await delay(150);
+      if (state.dropNextPoll) { state.dropNextPoll = false; call.disconnected = true; res.destroy(); return; }
       return res.end(JSON.stringify({ msgs: messages.slice(Number(body.get_updates_buf || 0)), get_updates_buf: String(messages.length) }));
     }
     if (endpoint.endsWith('/sendmessage')) {
       sent.push(structuredClone(body.msg));
-      const mode = state.sendModes?.shift() ?? state.sendMode;
+      const mode = state.modeFor?.(body.msg) ?? state.sendModes?.shift() ?? state.sendMode;
       if (mode === 'invalid-token') return res.end(JSON.stringify({ ret: -14 }));
       if (mode === 'rejected') return res.end(JSON.stringify({ ret: 1 }));
       if (mode === 'rate-limit' || mode === 'http-error') { res.statusCode = mode === 'rate-limit' ? 429 : 503; return res.end('{}'); }

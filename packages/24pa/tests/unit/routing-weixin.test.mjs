@@ -1,0 +1,277 @@
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SqliteDb } from '../../lib/sqlite.js';
+import { createRepos } from '../../lib/repo.js';
+import { weixinIdentity } from '../../lib/repo/weixin.js';
+import { WorkRouter } from '../../lib/work-router.js';
+import { RoutingEntry } from '../../lib/routing-entry.js';
+import { RoutingTools } from '../../lib/routing-tools.js';
+import { assertRoutedEntry, checkEntry, pilotPolicy } from '../../lib/ontology-worker.js';
+import { workResultDelivery } from '../../lib/work-completion.js';
+import { LEDGER } from '../helpers/superagent-dispatch.mjs';
+
+const { workspaceId } = LEDGER;
+const feishu = 'feishu-entry';
+const policyVersion = () => pilotPolicy('test');
+const config = { storage: 'sqlite', enabledWorkers: ['calendar', 'tasks', 'memo'], sources: { entries: [], mappings: [] } };
+const roles = {
+  calendar: ['calendar_sources', 'calendar_query', 'calendar_create', 'plan_today', 'accepted_item_evidence'],
+  tasks: ['task_get', 'task_list', 'task_update', 'project_progress', 'waiting_list'],
+  memo: ['memo_find', 'memo_save', 'minutes_build', 'minutes_adopt_actions', 'notes_search'],
+};
+let root, db, repos, identity, context, entry, tools, submissions, notices;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'pa24-routing-weixin-'));
+  db = new SqliteDb(join(root, 'ledger.db'));
+  await db.migrate(LEDGER);
+  repos = createRepos(db);
+  const binding = await repos.weixin.register(workspaceId, 'bot', 'owner');
+  await repos.weixin.sessionReady(binding.generation);
+  identity = weixinIdentity(await repos.weixin.activate(binding.generation, null));
+  context = { repos, config, workspaceId, entryId: feishu, weixinSessionId: identity.sessionId };
+  const verify = async trigger => {
+    if (trigger.source === 'weixin') await checkEntry(context, trigger);
+    return { admitted: true, policyVersion: policyVersion() };
+  };
+  submissions = [];
+  notices = [];
+  entry = new RoutingEntry({
+    db, repos, router: new WorkRouter({ db, repos, verify, policyVersion }), policyVersion,
+    leadSessionId: () => feishu, weixinSessionId: () => identity.sessionId,
+    submit: async (row, requestId) => {
+      const targetSession = row.source === 'weixin' ? row.payload.sessionId : feishu;
+      submissions.push([requestId, targetSession]);
+      await repos.inbox.mark(row.event_id, { status: 'admitted', requestId, targetSession });
+    },
+    notify: async (key, text, trigger) => { notices.push({ key, text, target: trigger.reply_target }); },
+  });
+  tools = new RoutingTools({ pilot: () => true, entry: () => entry, config: () => config, verdict: verify,
+    roleDefinition: id => ({ id, name: id, available: true, actions: Object.fromEntries(roles[id].map(name => [name, true])) }),
+    accepted: async () => {} });
+});
+afterEach(async () => { await db?.close(); await rm(root, { recursive: true, force: true }); });
+
+async function arrive(nativeId = '18446744073709551615', text = '  查待办  ') {
+  const envelope = { ...identity, nativeId, text, replyTo: null, rejection: null };
+  const batch = await repos.weixin.receive(await repos.weixin.active(workspaceId), nativeId, [envelope, envelope]);
+  expect(batch.inserted).toHaveLength(1);
+  const [row] = await repos.inbox.claim(1);
+  return { row, source: { kind: 'weixin', generation: identity.generation, account: 'bot', owner: 'owner', originEventId: row.event_id },
+    text: text.trim(), originMessageId: nativeId, replyTarget: identity };
+}
+
+async function open(text, nativeId = '1', turn = 1) {
+  const message = await arrive(nativeId, text);
+  const { trigger } = await entry.receive(message);
+  const eventId = trigger.origin_event_id;
+  const input = { id: 'host-' + nativeId, source: { kind: 'user', rpcId: 'weixin:' + eventId }, content: [{ type: 'text', text }] };
+  const agent = { id: identity.sessionId, session: { id: identity.sessionId, ownEvents: () => [
+    { type: 'turn/start', data: { turn } }, { type: 'user/message', data: input },
+  ] } };
+  await entry.delivered(eventId);
+  const current = await tools.routedTurn(agent);
+  expect(current).toMatchObject({ turn, events: [{ live: true, trigger }] });
+  return { trigger, eventId, input, agent, current };
+}
+
+async function accept() {
+  const quote = '查询待办', state = await open('  ' + quote + '  ');
+  const answer = await tools.route({ items: [{ quote, title: quote, role: 'tasks' }], decisions: [{ quote, line: quote }] }, state.current);
+  expect(answer.results[0]).toMatchObject({ outcome: 'accepted' });
+  const item = await repos.workItems.get(answer.results[0].workId);
+  return { ...state, item, ...await assertRoutedEntry(context, item) };
+}
+
+it('同一分派入口按渠道独立排行，微信重评只能由微信原会话结算', async () => {
+  const first = await arrive(), id = first.row.event_id;
+  const { trigger } = await entry.receive(first);
+  const next = await arrive('2');
+  expect((await entry.receive(next)).waiting).toBe(true);
+  await repos.inbox.insert({ eventId: 'F', source: 'feishu', kind: 'message', payload: {} });
+  const [row] = await repos.inbox.claim(1);
+  const { trigger: other, waiting } = await entry.receive({ row, text: '查待办', originMessageId: first.originMessageId,
+    source: { kind: 'feishu', app: 'app', tenant: 'tenant', owner: 'owner', originEventId: 'F' }, replyTarget: 'feishu:owner' });
+  expect(waiting).toBe(false);
+  expect(submissions).toEqual([['weixin:' + id, identity.sessionId], ['feishu:F', feishu]]);
+  await entry.delivered(id);
+  expect((await repos.routingEvals.activeForTrigger(other.id)).delivered_at).toBeNull();
+  const settle = () => repos.inbox.mark(id, { status: 'delivered' });
+  await entry.turnEnd(1, [id], '', { failed: true, settle });
+  const retry = await repos.routingEvals.activeForTrigger(trigger.id);
+  expect(retry.seq).toBe(2);
+  const request = 'weixin-eval:' + retry.id;
+  expect(submissions[2]).toEqual([request, identity.sessionId]);
+  expect(await repos.inbox.leadInput(request, feishu)).toBeNull();
+  expect(await repos.inbox.leadInput('weixin:' + id, identity.sessionId)).toBeNull();
+  expect(await repos.inbox.leadInput(request, identity.sessionId)).toMatchObject({ event_id: id });
+  await entry.turnEnd(2, [id], '收到', { settle });
+  expect(submissions[3]).toEqual(['weixin:' + next.row.event_id, identity.sessionId]);
+  expect((await repos.routingEvals.activeForTrigger(other.id)).seq).toBe(1);
+});
+
+it('微信原文、收件、当前绑定、授权与实际投递目标分别核对，停用阻止新动作', async () => {
+  const { item, trigger, eventId, mandate, agent, input } = await accept();
+  expect(item).toMatchObject({ origin: 'weixin', delivery: 'weixin', delivery_target: identity, parent_session_id: identity.sessionId,
+    owner_input: { kind: 'weixin', sourceId: eventId, remoteIdentity: identity, messages: [{ id: eventId, text: '查询待办' }] } });
+  expect(mandate.capabilities.map(row => row.name)).toEqual(['task_get', 'task_list']);
+  expect(workResultDelivery(item, { failed: false, dedupKey: 'result', output: '结果' })).toMatchObject([
+    { channel: 'weixin', target: 'owner', deliveryTarget: identity, association: { inboxEventId: eventId, workItemId: item.id } },
+  ]);
+  input.content[0].text = '改待办';
+  await expect(tools.routedTurn(agent)).rejects.toThrow('原输入');
+  for (const patch of [{ origin_message_id: '2' }, { session_id: feishu }, { workspace_id: 'foreign' }, { source_identity: 'other' },
+    { binding_generation: 'other' }, { text: '改待办' }, { reply_target: { ...identity, accountId: 'other' } }])
+    await expect(checkEntry(context, { ...trigger, ...patch })).rejects.toThrow('原入口');
+  const other = { ...identity, generation: 'other' };
+  for (const patch of [{ parent_session_id: feishu }, { delivery_target: other }, { owner_input: { ...item.owner_input, remoteIdentity: other } }])
+    await expect(assertRoutedEntry(context, { ...item, ...patch })).rejects.toThrow('原入口');
+  const save = snapshot => db.query('update pa24.work_mandate set snapshot = $2 where id = $1', [mandate.id, JSON.stringify(snapshot)]);
+  for (const patch of [{ source: { ...mandate.source, generation: 'other' } }, { delivery: { ...mandate.delivery, generation: 'other' } },
+    { delivery: { ...mandate.delivery, target: other } }, { capabilities: [{ kind: 'pa24', name: 'minutes_build', effect: 'read' }] }]) {
+    await save({ ...mandate, ...patch });
+    await expect(assertRoutedEntry(context, item)).rejects.toThrow('原入口');
+  }
+  await save(mandate);
+  await assertRoutedEntry(context, item);
+  const binding = await repos.weixin.active(workspaceId);
+  await repos.weixin.change(binding.generation, binding.version, 'disable', (await repos.weixin.impact(binding.generation)).fingerprint);
+  await expect(assertRoutedEntry(context, item)).rejects.toThrow('原入口');
+});
+
+it('微信每项仅授予已开放的业务动作，拒绝角色委派、资料或计划证据', async () => {
+  const items = [['查备忘', 'memo'], ['查日程', 'calendar'], ['执行脚本', 'skill'], ['查资料', 'digest']]
+    .map(([quote, role]) => ({ quote, role, title: quote }));
+  const { current, agent } = await open(items.map(item => item.quote).join('，'));
+  const decisions = items.map(({ quote }) => ({ quote, line: quote }));
+  decisions.unshift({ ...decisions[1], read: 'today_first_accepted' });
+  const { results } = await tools.route({ items, decisions }, current);
+  expect(results.map(row => row.outcome)).toEqual(['refused', 'accepted', 'accepted', 'refused', 'refused']);
+  const names = async row => (await repos.workMandates.forWork(row.workId)).snapshot.capabilities.map(capability => capability.name);
+  expect(await names(results[1])).toEqual(['memo_find']);
+  expect(await names(results[2])).toEqual(['calendar_query', 'calendar_sources']);
+  await expect(tools.delegateCompat({ worker: 'tasks' }, agent, 'weixin-access', current)).rejects.toThrow('逐项');
+});
+
+it('同一绑定只按本次明确编号撤权，截取原话、伪造编号或跨渠道都不能撤权', async () => {
+  const { eventId, item } = await accept();
+  await entry.turnEnd(1, [eventId], '', { settle: () => repos.inbox.mark(eventId, { status: 'delivered' }) });
+  const quote = '撤回 ' + item.id + ' 的授权';
+  const { current, trigger } = await open(quote, '2', 2);
+  const foreign = await entry.router.receive({ source: { kind: 'feishu', app: 'app', tenant: 'tenant', owner: 'owner', originEventId: 'foreign' },
+    sessionId: feishu, text: quote, replyTarget: 'feishu:owner' });
+  const result = await entry.router.revoke({ triggerId: foreign.trigger.id, caller: { sessionId: feishu }, workItemId: item.id,
+    words: { quote, start: 0, end: quote.length } });
+  expect(result.outcome).toBe('refused');
+  expect(result.reason).not.toContain(item.title);
+  const revoke = (quote, workId) => tools.route({ revokes: [{ quote, workId }] }, current).then(answer => answer.revokes[0]);
+  expect((await revoke(quote, 'another')).outcome).toBe('refused');
+  expect((await revoke('撤回', item.id)).outcome).toBe('refused');
+  expect((await repos.workItems.get(item.id)).mandate_state).toBe('active');
+  expect((await revoke(trigger.text, item.id)).outcome).toBe('revoked');
+  await expect(assertRoutedEntry(context, item)).rejects.toThrow('原入口');
+});
+
+it('重启后接纳不明保留微信原输入供核对，不会发到任何会话', async () => {
+  const { trigger } = await entry.receive(await arrive());
+  const eventId = trigger.origin_event_id;
+  const retained = await entry.restart({ allowed: () => true, requestState: async (id, sessionId) => {
+    expect([id, sessionId]).toEqual(['weixin:' + eventId, identity.sessionId]);
+    return 'unknown';
+  } });
+  expect(retained.has(eventId)).toBe(true);
+  expect(await repos.inbox.get(eventId)).toMatchObject({ status: 'admitted', target_session: identity.sessionId, error: expect.stringMatching(/核对/) });
+  expect(await repos.routingEvals.activeForTrigger(trigger.id)).toBeNull();
+  expect(submissions).toHaveLength(1);
+  expect(notices).toHaveLength(0);
+});
+
+it.each([true, false])('接单后重启只恢复原微信回执，不再接单或改投，启用状态 %s', async enabled => {
+  const { item, eventId } = await accept();
+  if (!enabled) {
+    const binding = await repos.weixin.active(workspaceId);
+    await repos.weixin.change(binding.generation, binding.version, 'disable', (await repos.weixin.impact(binding.generation)).fingerprint);
+  }
+  await entry.restart({ allowed: () => enabled });
+  await entry.restart({ allowed: () => enabled });
+  expect(notices).toEqual([{ key: 'reply:' + eventId + ':1', text: expect.stringContaining(item.id), target: identity }]);
+  expect((await repos.inbox.get(eventId)).status).toBe('delivered');
+  expect(submissions).toHaveLength(1);
+});
+
+it('回执记录指定了不同微信代次，停用重启也不会投递或派新单', async () => {
+  const { eventId } = await accept();
+  const binding = await repos.weixin.active(workspaceId);
+  await repos.weixin.change(binding.generation, binding.version, 'disable', (await repos.weixin.impact(binding.generation)).fingerprint);
+  await db.query("update pa24.routing_receipt set binding_generation = 'other'");
+  await entry.restart({ allowed: () => false });
+  expect(notices).toHaveLength(0);
+  expect((await repos.inbox.get(eventId)).status).toBe('admitted');
+  expect(submissions).toHaveLength(1);
+});
+
+it('微信已消费的普通输入交给原回合核对，重启不再评估或重发输入', async () => {
+  const { eventId, trigger } = await open('进度如何？');
+  await entry.restart({ allowed: () => true });
+  await entry.restart({ allowed: () => true });
+  expect(await repos.routingEvals.forTrigger(trigger.id)).toMatchObject([{ status: 'closed', reason: 'interrupted' }]);
+  expect(await repos.inbox.get(eventId)).toMatchObject({ status: 'admitted', target_session: identity.sessionId });
+  expect(submissions).toHaveLength(1);
+  expect(notices).toHaveLength(0);
+});
+
+it('微信周期计划直接交办后，评估到期不再次委派，原回合仍可答复', async () => {
+  const { trigger, eventId } = await open('把晨报改到早上八点');
+  await repos.workItems.insert({
+    id: 'plan', title: '调整晨报', role: 'reminders', instruction: trigger.text, status: 'queued',
+    origin: 'weixin', parent_session_id: identity.sessionId, delivery: 'weixin', delivery_target: identity,
+    owner_input: { kind: 'weixin', sourceId: eventId, remoteIdentity: identity, messages: [{ id: eventId, text: trigger.text }] },
+  });
+  await db.query('update pa24.routing_eval set due_at = $1 where trigger_id = $2', [new Date(0), trigger.id]);
+  await entry.sweep();
+  expect(await repos.routingEvals.forTrigger(trigger.id)).toMatchObject([{ status: 'closed', reason: 'answered' }]);
+  const reply = await entry.turnEnd(1, [eventId], '请核对预览', { settle: () => repos.inbox.mark(eventId, { status: 'delivered' }) });
+  expect(reply[eventId]).toBe('请核对预览');
+  await entry.restart({ allowed: () => true });
+  expect(submissions).toHaveLength(1);
+});
+
+it('原会话已有排队输入只恢复答复跟踪，崩溃在接纳之前才沿原请求号投递', async () => {
+  const { trigger } = await entry.receive(await arrive());
+  const eventId = trigger.origin_event_id, restored = [];
+  await entry.restart({ allowed: () => true, requestState: async () => 'queued', restore: row => restored.push(row) });
+  expect(restored).toMatchObject([{ target_session: identity.sessionId, request_id: 'weixin:' + eventId }]);
+  expect(submissions).toHaveLength(1);
+  await entry.turnEnd(1, [eventId], '收到', { settle: () => repos.inbox.mark(eventId, { status: 'delivered' }) });
+  const before = await arrive('2');
+  const { trigger: second } = await entry.registerMessage(before);
+  await entry.router.openEvaluation({ triggerId: second.id, leadSessionId: identity.sessionId, policyVersion: policyVersion() });
+  const deferred = [];
+  await entry.restart({ allowed: () => true, requestState: async () => 'unknown', defer: (submit, target) => deferred.push({ submit, target }) });
+  expect(deferred).toMatchObject([{ target: identity.sessionId }]);
+  await deferred[0].submit();
+  expect(submissions.at(-1)).toEqual(['weixin:' + second.origin_event_id, identity.sessionId]);
+});
+
+it('同账号同主人重新绑定，同号只认当前代次，不能读取或撤回旧交办', async () => {
+  const { item, trigger, eventId } = await accept();
+  await entry.turnEnd(1, [eventId], '', { settle: () => repos.inbox.mark(eventId, { status: 'delivered' }) });
+  await repos.workItems.update(item.id, { status: 'completed' });
+  const binding = await repos.weixin.active(workspaceId);
+  await repos.weixin.change(binding.generation, binding.version, 'retire', (await repos.weixin.impact(binding.generation)).fingerprint);
+  const next = await repos.weixin.register(workspaceId, 'bot', 'owner');
+  await repos.weixin.sessionReady(next.generation);
+  identity = weixinIdentity(await repos.weixin.activate(next.generation, null));
+  context.weixinSessionId = identity.sessionId;
+  const quote = '撤回 ' + item.id + ' 的授权';
+  const fresh = await open(quote, trigger.origin_message_id);
+  expect(fresh.trigger.binding_generation).not.toBe(trigger.binding_generation);
+  expect(fresh.trigger.id).not.toBe(trigger.id);
+  await expect(assertRoutedEntry(context, item)).rejects.toThrow('原入口');
+  const { revokes } = await tools.route({ revokes: [{ workId: item.id, quote }] }, fresh.current);
+  expect(revokes[0].outcome).toBe('refused');
+  expect(revokes[0].reason).not.toContain(item.title);
+  expect((await repos.workItems.get(item.id)).mandate_state).toBe('active');
+});

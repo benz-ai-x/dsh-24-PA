@@ -78,6 +78,10 @@ export class WeixinAccess {
   }
   register(rows: WeixinBindingRow[]): void { for (const row of rows) this.identities.set(row.session_id, row); }
   remote(sessionId: string): WeixinBindingRow | null { return this.identities.get(sessionId) ?? null; }
+  activeSession(workspaceId: string | null): string | undefined {
+    const matches = [...this.identities.values()].filter(row => row.workspace_id === workspaceId && row.enabled && row.state === 'active');
+    return matches.length === 1 ? matches[0]!.session_id : undefined;
+  }
   private context(): AccessContext { const ctx = this.deps.context(); if (!ctx) throw new Error('请先选择已就绪的24私助工作区。'); return ctx; }
   private current(ctx: AccessContext): boolean { return this.deps.available() && this.deps.context()?.binding === ctx.binding; }
   async assertActive(sessionId: string): Promise<WeixinBindingRow> {

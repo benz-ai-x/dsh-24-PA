@@ -15,11 +15,13 @@ import { todoPlatform } from './todo-selector.js';
 import { wecomWallTime } from './wecom.js';
 import { authorizeWorkAction } from './work-authorization.js';
 import { quotedWork, singleWrite, verifiedRegistration, type ReferenceContext } from './work-reference.js';
+import { WeixinReference } from './weixin-reference.js';
 
 export interface TodoReference {
   workId: string;
   runId: string;
-  messageId: string;
+  /** Null when the owner supplied the work number instead of a native quote. */
+  messageId: string | null;
   operationId?: string;
   assigneeCount: number;
   guid: string;
@@ -34,7 +36,7 @@ export function todoGrant(mandate: WorkMandate, action: string, trigger: Trigger
   const { grant, sourceId, operationId } = singleWrite(mandate, action, 'todo');
   const instruction = grant.todoInstruction, reference = grant.todoReference;
   if (instruction?.action !== action
-    || !isDeepStrictEqual(instruction, todoInstruction(action, mandate.ownerEvidence.ownerIntentRef.quote, trigger.occurred_at, instruction.timeZone))
+    || !isDeepStrictEqual(instruction, todoInstruction(action, mandate.ownerEvidence.ownerIntentRef.quote, trigger.occurred_at, instruction.timeZone, trigger.source))
     || (action === 'task_create' ? !!reference : reference?.sourceTarget.sourceId !== sourceId)) throw uncertain();
   return { grant, instruction, reference, sourceId, operationId };
 }
@@ -147,18 +149,34 @@ function fromOperation(op: ActionOperationRow, item: WorkItemRow, mandate: WorkM
   return { operationId, assigneeCount: read.assignees.length, guid: read.guid, objectId: read.objectId, sourceTarget: target, version: read.version as string };
 }
 
-export async function todoReference(context: ReferenceContext, trigger: TriggerEventRow, selector: string): Promise<TodoReference> {
-  const { repos, config } = context;
-  const { item, mandate, original } = await quotedWork(context, trigger, 'tasks');
-  const messageId = (await repos.inbox.get(trigger.origin_event_id))?.payload?.parentMessageId;
+async function deliveredTodo(context: ReferenceContext, trigger: TriggerEventRow, { item, identity }: Awaited<ReturnType<typeof quotedWork>>) {
+  const { repos } = context;
+  const payload = (await repos.inbox.get(trigger.origin_event_id))?.payload;
+  if (identity) {
+    const wx = new WeixinReference(repos, context.workspaceId, identity);
+    const messageId = payload?.replyTo;
+    const result = messageId === null ? await wx.numberedResult(item.id) : await wx.message(messageId);
+    if (result?.kind !== 'result' || result.workItemId !== item.id)
+      throw new Error('无法核对唯一送达的待办结果，请引用已送达的列表或重新查询后再办理。');
+    return { run: result.run, messageId, text: result.text };
+  }
+  const messageId = payload?.parentMessageId;
   const delivery = await repos.routingReceipts.delivery(messageId);
   if (!delivery || item.delivery !== 'feishu:' + delivery.target || !delivery.dedup_key.startsWith('workitem:' + item.id + ':result:')) throw uncertain();
   const run = await repos.workerRuns.deliveredResult(item.id, delivery.dedup_key);
+  return { run, messageId, text: delivery.content.text };
+}
+
+export async function todoReference(context: ReferenceContext, trigger: TriggerEventRow, selector: string): Promise<TodoReference> {
+  const { repos, config } = context;
+  const quoted = await quotedWork(context, trigger, 'tasks');
+  const { item, mandate, original } = quoted;
+  const { run, messageId, text } = await deliveredTodo(context, trigger, quoted);
   const result = (run?.result_ref as { todoResult?: ReturnType<typeof todoResult> } | null)?.todoResult;
   if (!run || !result || result.mandateId !== mandate.id || result.runId !== run.id || result.workId !== item.id
     || run.snapshot.workspaceId !== trigger.workspace_id || run.snapshot.delivery !== item.delivery || run.snapshot.role !== item.role
     || (run.result !== result.text && !('version' in result && result.version && run.result === result.text + missingTurn))
-    || delivery.content.text !== `「${item.title}」已完成：\n${run.result}`) throw uncertain();
+    || text !== `「${item.title}」已完成：\n${run.result}`) throw uncertain();
   const { digest, ...record } = result;
   if (digest !== taskPlanFingerprint(record)) throw uncertain();
 

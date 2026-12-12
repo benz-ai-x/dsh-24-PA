@@ -197,6 +197,10 @@ In a selected workspace, ask the bound Feishu bot to check tomorrow afternoon’
 3. Reply to the delivered update with “把这条待办标记完成”. For a shared task, add “只完成我的部分” for your own WeCom share, or “确认完成整项” for everyone. Complete your personal share of a shared Feishu task in Feishu. Checking the task off leaves acceptance of the work product separate.
 4. To add a task for yourself, try “在研发清单记个待办：提交复盘，明天截止”. Use one personal task per request. A project name can include a version or standard number. A document name can include its purpose for your own review. Additional instructions after the name may prompt a question about who is responsible. Keep any separate assignment and a second numbered document in their own requests. Use a registered writable list. Without an explicit list, the assistant checks project or company mappings before using the default. Check the original if the target is ambiguous, access changes or someone edits the task.
 
+**Following up in a personal WeChat pilot**
+
+Use the bound private chat to ask “查一下我的待办”. Quote the delivered list and send “把第1条截止改到明天” to change the first task's due date. You can also quote your original request to ask for progress. If WeChat omitted the native message ID, provide the full work ID. Query again if the result is ambiguous or stale. Ordinary replies stay with the original binding. Check uncertain delivery on the desktop. Only eligible, definitively undelivered plan results can fall back to Feishu. See the [WeChat guide](weixin-setup.md).
+
 **Compatibility and recovery**
 
 1. Send “Check tomorrow afternoon’s calendar and list my tasks due today” from the bound owner’s private Feishu chat. The Lead can use `pa24_route` to assign individual items to a professional Worker or a managed business Skill. If all acceptances in that turn use `pa24_route`, one receipt lists their IDs. When `pa24_delegate` also accepts an item, the Lead writes the reply and may omit the IDs. Redelivery keeps the same items. A write needs evidence from that item’s own words and a fixed target. Source restrictions exclude cross-source summaries. The compatibility tool `pa24_delegate` retains role-based access.

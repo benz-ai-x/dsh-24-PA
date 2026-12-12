@@ -388,9 +388,13 @@ function selectWords(words: string) {
 }
 
 /** A separate owner instruction for each effect. No LLM-supplied title, GUID, or date identifies a write. */
-export function todoInstruction(action: string, quote: string, at: Date, timeZone: string): TodoInstruction {
+export function todoInstruction(action: string, quote: string, at: Date, timeZone: string, source?: 'feishu' | 'weixin'): TodoInstruction {
   if (!quote.trim() || quote.length > 800 || !Number.isFinite(at.getTime()) || !timeZone) return clarify();
-  const words = quote.trim().replace(/[。!！]+$/u, '').replace(/^(?:请|麻烦)?(?:帮我|替我|给我|为我)?/u, '').trim();
+  // The reference resolver separately verifies the ID against the full,
+  // unmodified owner message, binding and delivered result before granting.
+  const body = source === 'weixin' && (action === 'task_update' || action === 'task_complete')
+    ? quote.trim().replace(/^(?:交办(?:编号)?\s*[:：]?\s*)?pa24-work-[a-zA-Z0-9_-]+(?:\s+|\s*[,，:：]\s*)/u, '') : quote;
+  const words = body.trim().replace(/[。!！]+$/u, '').replace(/^(?:请|麻烦)?(?:帮我|替我|给我|为我)?/u, '').trim();
   if (action === 'task_create') {
     const create = /^(?:在([^，,。:：]+?))?(?:记(?:一?个|一?条)?|新增|添加|创建|新建)(?:一?个|一?条)?待办(?:事项)?(?:[：:]|\s+)(.+)$/u.exec(words);
     if (!create || (create[1] !== undefined && !create[1].trim())) return clarify();

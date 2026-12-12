@@ -53,10 +53,11 @@ it('WX-14 编号确认拒绝其他交办、附加要求及模型截取的确认�
   expect(f.plans.change).not.toHaveBeenCalled();
 });
 it('微信新目标返回刚创建的关联交办，保留旧交办编号供追溯', async () => {
-  const old = { id: 'old', role: 'memo', title: '旧交办', status: 'completed', result: '旧结果', revision: 1 };
-  const created = { id: 'new', role: 'memo', title: '新目标', status: 'queued', result: null, parent_work_id: 'old' };
+  const old = { id: 'pa24-work-memo-old', role: 'memo', title: '旧交办', status: 'completed', result: '旧结果', revision: 1 };
+  const created = { id: 'new', role: 'memo', title: '新目标', status: 'queued', result: null, parent_work_id: old.id };
   const runtime = { executions: { run: work => work() }, assertCall: async () => {}, roleFor: () => 'weixin-access',
     repos: { workItems: { get: async id => id === 'new' ? created : old } }, remoteBusinessWork: () => true,
-    captureOwnerInput: async () => ({ kind: 'weixin' }), changeWork: async () => ({ workId: 'new' }), remoteWorkView: PaRuntime.prototype.remoteWorkView };
-  expect(await PaRuntime.prototype.control.call(runtime, { action: 'new-goal', workId: 'old' }, { id: 'wx-session' })).toMatchObject({ work: { id: 'new', title: '新目标', status: 'queued', result: null } });
+    captureOwnerInput: async () => ({ kind: 'weixin', messages: [{ text: '以交办 ' + old.id + ' 新建目标' }] }), changeWork: async () => ({ workId: 'new' }), remoteWorkView: PaRuntime.prototype.remoteWorkView };
+  await expect(PaRuntime.prototype.control.call(runtime, { action: 'new-goal', workId: 'pa24-work-memo-other' }, { id: 'wx-session' })).rejects.toThrow('交办编号');
+  expect(await PaRuntime.prototype.control.call(runtime, { action: 'new-goal', workId: old.id }, { id: 'wx-session' })).toMatchObject({ work: { id: 'new', title: '新目标', status: 'queued', result: null } });
 });

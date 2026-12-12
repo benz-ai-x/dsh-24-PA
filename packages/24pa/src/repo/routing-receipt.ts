@@ -83,6 +83,18 @@ export class RoutingReceiptRepo {
   async members(receiptId: string, tx: PaQueryer = this.db): Promise<ReceiptMemberRow[]> {
     return (await tx.query<ReceiptMemberRow>('select * from pa24.routing_receipt_member where receipt_id = $1 order by seq', [receiptId])).rows;
   }
+  /** A quoted receipt must still name exactly the accepted items it carried. */
+  async verifiedMembers(receipt: AcceptanceReceiptRow, text: string | undefined) {
+    const members = await this.members(receipt.id);
+    const accepted = await this.acceptedWork(receipt.trigger_id);
+    if (!accepted || !members.length) return null;
+    const expected = accepted.filter(row => row.receipt_id === receipt.id);
+    if (expected.length !== members.length || members.some((member, index) => member.seq !== index ||
+      !expected.some(row => row.work_item_id === member.work_item_id && row.decision_item_id === member.decision_item_id))) return null;
+    if (receipt.text !== null && (receipt.text !== text ||
+      receipt.text !== composeReceipt(members.map(row => row.line ?? ''), members.map(row => row.work_item_id)))) return null;
+    return members;
+  }
   /** Adds one work item the turn accepted. A work item is in one receipt: it is accepted once. */
   async join(receiptId: string, member: Omit<ReceiptMemberRow, 'receipt_id' | 'seq'>, tx: PaQueryer): Promise<ReceiptMemberRow> {
     return (await tx.query<ReceiptMemberRow>(`insert into pa24.routing_receipt_member (receipt_id, work_item_id, decision_item_id, line, seq)
@@ -100,11 +112,14 @@ export class RoutingReceiptRepo {
   async byMessage(channel: AcceptanceReceiptRow['channel'], messageId: string, tx: PaQueryer = this.db): Promise<AcceptanceReceiptRow | null> {
     return (await tx.query<AcceptanceReceiptRow>('select * from pa24.routing_receipt where channel = $1 and message_id = $2', [channel, messageId])).rows[0] ?? null;
   }
-  /** The members a reply to that channel message names, when it is read back under the identity the receipt
-   * went to (and, for WeChat, under the binding generation it was valid under). */
+  /** The unique receipt sent under this identity and, for WeChat, binding generation. */
+  async deliveredTo(channel: AcceptanceReceiptRow['channel'], messageId: string, deliveryIdentity: string, generation?: string | null, tx: PaQueryer = this.db) {
+    const rows = (await tx.query<AcceptanceReceiptRow>(`select * from pa24.routing_receipt where channel = $1 and message_id = $2
+      and delivery_identity = $3 and coalesce(binding_generation, '') = coalesce($4, '') limit 2`, [channel, messageId, deliveryIdentity, generation ?? null])).rows;
+    return rows.length === 1 ? rows[0]! : null;
+  }
   async membersOf(channel: AcceptanceReceiptRow['channel'], messageId: string, deliveryIdentity: string, generation?: string | null, tx: PaQueryer = this.db): Promise<ReceiptMemberRow[]> {
-    const receipt = (await tx.query<AcceptanceReceiptRow>(`select * from pa24.routing_receipt where channel = $1 and message_id = $2
-      and delivery_identity = $3 and coalesce(binding_generation, '') = coalesce($4, '')`, [channel, messageId, deliveryIdentity, generation ?? null])).rows[0];
+    const receipt = await this.deliveredTo(channel, messageId, deliveryIdentity, generation, tx);
     return receipt ? this.members(receipt.id, tx) : [];
   }
 }

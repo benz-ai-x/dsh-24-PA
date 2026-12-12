@@ -588,7 +588,7 @@ it('WX-18 前段经微信送达、后段被平台明确拒绝三次后从这一�
     expect(standIns[0]).toMatchObject({ fallback_first_index: 1 });
     expect(Number(standIns[0].fallback_for_outbox_id)).toBe(Number(originals[1].outbox_id));
     expect(standIns[0].outbox).toMatchObject({ channel: 'feishu', status: 'sent', segment_index: 1 });
-    expect(standIns[0].outbox.content.text).toBe(`第 2 段起微信未能送达，改由飞书送达\n${originals[1].outbox.content.text}`);
+    expect(standIns[0].outbox.content.text).toBe(`第 2 段起微信未能送达，改由飞书送达\n微信连续三次发送失败，均未送达。\n${originals[1].outbox.content.text}`);
     expect(originals[1].changes.at(-1).record).toMatchObject({ actor: 'system', op: 'fallback', reason: '微信未能送达，改由飞书送达。' });
     // Four WeChat sends in all: the first segment once, the second its three refused attempts.
     expect(wx.sent).toHaveLength(before + 4); expect(llm.requests).toHaveLength(requests + 1);

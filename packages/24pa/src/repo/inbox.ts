@@ -141,10 +141,10 @@ export class InboxRepo {
   }
   /** A retry is a new host request for the same owner message. Only the current request may settle it. */
   async leadInput(requestId: string, sessionId: string): Promise<InboxRow | null> {
-    if (requestId.startsWith('feishu-eval:')) return this.forRequest(requestId, sessionId);
-    if (!requestId.startsWith('feishu:')) return null;
-    const row = await this.get(requestId.slice(7));
-    return row?.request_id === requestId && row.target_session === sessionId ? row : null;
+    const prefix = /^(feishu|weixin)(-eval)?:/.exec(requestId);
+    if (!prefix) return null;
+    const row = prefix[2] ? await this.forRequest(requestId, sessionId) : await this.get(requestId.slice(prefix[0].length));
+    return row && row.source === prefix[1] && row.request_id === requestId && row.target_session === sessionId ? row : null;
   }
   async forRequest(requestId: string, sessionId: string): Promise<InboxRow | null> {
     const rows = (await this.db.query<InboxRow>('select * from pa24.inbox where request_id = $1 and target_session = $2', [requestId, sessionId])).rows;

@@ -100,7 +100,8 @@ export class WeixinSessions {
 }
 
 export type WeixinInputEvidence = { state: 'queued' | 'consumed' | 'unknown'; reason: string }
-  | { state: 'complete' | 'canceled'; text: string; turn?: number };
+  | { state: 'complete'; text: string; turn: number }
+  | { state: 'canceled'; text: string };
 /** No new prompt or queue mutation. Incomplete/ambiguous evidence stays visible. */
 export function inspectWeixinInput(session: DshSession, requestId: string): WeixinInputEvidence {
   const ids = new Set<string>(), queues = new Map<string, any[]>();
@@ -121,7 +122,7 @@ export function inspectWeixinInput(session: DshSession, requestId: string): Weix
     if (kind === 'completed') {
       const last = session.ownEvents().filter(event => event.type === 'assistant/message' && event.data.turn === end.data.turn && !event.data.interrupted).at(-1);
       const text = (last?.data.message?.content ?? []).filter((block: any) => block.type === 'text').map((block: any) => String(block.text ?? '')).join('\n').trim();
-      if (text) return { state: 'complete', text, turn: end.data.turn };
+      if (text && Number.isInteger(end.data.turn)) return { state: 'complete', text, turn: end.data.turn };
     }
     return { state: 'consumed', reason: '原消息已消费，但回合未完整结束；请核对原事项，不自动重办。' };
   }

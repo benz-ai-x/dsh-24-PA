@@ -6,6 +6,7 @@ import type { WorkItemRow } from './repo/work.js';
 import type { WorkMandate } from './repo/work-mandate.js';
 import type { SourceTarget } from './source-registry.js';
 import type { RoutingEntry } from './routing-entry.js';
+import type { WeixinIdentity } from './weixin-protocol.js';
 
 export type ReferenceContext = Parameters<typeof assertRoutedEntry>[0] & { routing: Pick<RoutingEntry, 'attach' | 'handback'> };
 type Context = ReferenceContext;
@@ -44,11 +45,13 @@ async function verifyChoice(context: Context, trigger: TriggerEventRow, decision
   for (const id of ids) {
     if (id === trigger.id) continue;
     const answer = await repos.triggerEvents.get(id);
-    if (!answer?.text || answer.source_identity !== trigger.source_identity) throw uncertain();
-    await checkEntry(context, answer);
-    const question = (await repos.inbox.get(answer.origin_event_id))?.payload?.parentMessageId;
+    if (!answer?.text || answer.source !== trigger.source || answer.source_identity !== trigger.source_identity
+      || answer.binding_generation !== trigger.binding_generation || answer.session_id !== trigger.session_id) throw uncertain();
+    const identity = await checkEntry(context, answer);
+    const payload = (await repos.inbox.get(answer.origin_event_id))?.payload;
+    const question = identity ? payload?.replyTo : payload?.parentMessageId;
     if (typeof question !== 'string' || !question) throw uncertain();
-    const shown = await routing.attach.locate(question);
+    const shown = identity ? await routing.attach.locateWeixin(question, answer.text, identity) : await routing.attach.locate(question);
     if (shown.kind !== 'answer' || shown.supplement.id !== trigger.id) throw uncertain();
     if (!sameNames(ids, [trigger.id, ...shown.earlier.map(row => row.id), id])) continue;
     if (confirmed || pickItem(shown.candidates, answer.text)?.item.id !== workId) throw uncertain();
@@ -59,12 +62,13 @@ async function verifyChoice(context: Context, trigger: TriggerEventRow, decision
 
 /** A running Worker or the end-of-run handler can return the supplement. Neither the
  * executor's explanation nor a suggested work ID identifies the object to change. */
-async function returnedWork(context: Context, trigger: TriggerEventRow): Promise<WorkItemRow> {
+async function returnedWork(context: Context, trigger: TriggerEventRow, identity?: WeixinIdentity): Promise<WorkItemRow> {
   const { repos, routing } = context;
-  const parent = (await repos.inbox.get(trigger.origin_event_id))?.payload?.parentMessageId;
-  if (typeof parent !== 'string' || !parent) throw uncertain();
-  const quoted = await routing.attach.locate(parent);
-  if (quoted.kind === 'work' && quoted.reason === 'quoted_receipt') {
+  const payload = (await repos.inbox.get(trigger.origin_event_id))?.payload;
+  const parent = identity ? payload?.replyTo : payload?.parentMessageId;
+  if (!(identity && parent === null) && (typeof parent !== 'string' || !parent)) throw uncertain();
+  const quoted = identity ? await routing.attach.locateWeixin(parent, trigger.text!, identity) : await routing.attach.locate(parent);
+  if (!identity && quoted.kind === 'work' && quoted.reason === 'quoted_receipt') {
     const receipt = await repos.routingReceipts.byMessage('feishu', parent);
     if (receipt?.delivery_identity !== trigger.source_identity || receipt.lead_session_id !== trigger.session_id
       || receipt.binding_generation != null || !receipt.text) throw uncertain();
@@ -93,10 +97,12 @@ async function returnedWork(context: Context, trigger: TriggerEventRow): Promise
 
 export async function quotedWork(context: ReferenceContext, trigger: TriggerEventRow, role: 'tasks' | 'calendar') {
   if (!isDeepStrictEqual(await context.repos.triggerEvents.get(trigger.id), trigger)) throw uncertain();
-  await checkEntry(context, trigger);
-  const item = await returnedWork(context, trigger);
+  const identity = await checkEntry(context, trigger);
+  const item = await returnedWork(context, trigger, identity);
   const { mandate, trigger: original } = await assertRoutedEntry(context, item);
-  if (original.source_identity !== trigger.source_identity || item.role !== role || item.status === 'stopped'
+  if (original.source !== trigger.source || original.source_identity !== trigger.source_identity
+    || original.binding_generation !== trigger.binding_generation || original.session_id !== trigger.session_id
+    || item.role !== role || item.status === 'stopped'
     || mandate.access !== 'item' || !isPilotPolicy(mandate.policyVersion)) throw uncertain();
-  return { item, mandate, original };
+  return { item, mandate, original, identity };
 }

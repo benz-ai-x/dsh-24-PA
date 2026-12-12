@@ -1,8 +1,10 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { PaDb, PaQueryer } from './db.js';
 import type { Repos } from './repo/index.js';
 import type { InboxRow } from './repo/inbox.js';
 import { composeReceipt, type AcceptanceReceiptRow, type ReceiptMemberRow } from './repo/routing-receipt.js';
 import type { TriggerEventRow, TriggerSource } from './repo/trigger-event.js';
+import { weixinIdentity } from './repo/weixin.js';
 import type { WorkRouter } from './work-router.js';
 import { WorkAttach } from './work-attach.js';
 import { WorkHandback } from './work-handback.js';
@@ -69,8 +71,8 @@ export class ReceiptBook {
   }
 }
 
-export function leadRequestId(eventId: string, evaluation: { seq: number; id: string }): string {
-  return evaluation.seq === 1 ? `feishu:${eventId}` : `feishu-eval:${evaluation.id}`;
+export function leadRequestId(eventId: string, evaluation: { seq: number; id: string }, source: TriggerSource['kind'] = 'feishu'): string {
+  return evaluation.seq === 1 ? `${source}:${eventId}` : `${source}-eval:${evaluation.id}`;
 }
 
 interface IncomingMessage {
@@ -96,6 +98,7 @@ export class RoutingEntry {
     repos: Repos;
     router: WorkRouter;
     leadSessionId: () => string;
+    weixinSessionId?: () => string | undefined;
     policyVersion: () => string;
     /** Hands an inbox row to the Lead session. The only host boundary. `note` is said after the owner's words:
      * what a run said in handing the message back (#350). */
@@ -110,6 +113,10 @@ export class RoutingEntry {
   }
 
   private now(): Date { return this.deps.now?.() ?? new Date(); }
+
+  private session(source: TriggerSource['kind']): string | undefined {
+    return source === 'weixin' ? this.deps.weixinSessionId?.() : this.deps.leadSessionId();
+  }
 
   /** The ledger, its repositories and the router the entry works through: what the tools that accept on
    * the Lead's behalf read and call. */
@@ -126,29 +133,56 @@ export class RoutingEntry {
    * direct messages and compatible delegations without a saved receipt text. */
   async restart(input: {
     allowed(trigger: TriggerEventRow, row: InboxRow): boolean | Promise<boolean>;
-    requestState(id: string): Promise<'queued' | 'taken' | 'canceled' | undefined>;
+    requestState(id: string, sessionId: string): Promise<'queued' | 'taken' | 'canceled' | 'unknown' | undefined>;
     restore(row: InboxRow): void;
-    defer(submit: () => Promise<void>): void;
+    defer(submit: () => Promise<void>, sessionId: string): void;
   }): Promise<Set<string>> {
     const { repos, router } = this.deps;
     const handled = new Set<string>();
     for (const last of await repos.routingEvals.interrupted()) {
       const trigger = (await repos.triggerEvents.get(last.trigger_id))!;
       const row = await repos.inbox.get(trigger.origin_event_id);
-      if (!row || trigger.session_id !== this.deps.leadSessionId() || !await input.allowed(trigger, row)) {
+      const receipt = await repos.routingReceipts.forEvaluation(last.id);
+      if (receipt && (receipt.channel !== trigger.source || receipt.trigger_id !== trigger.id
+        || receipt.inbox_event_id !== trigger.origin_event_id || receipt.lead_session_id !== trigger.session_id
+        || receipt.binding_generation !== trigger.binding_generation || receipt.delivery_identity !== trigger.source_identity)) {
         if (last.status === 'active') await router.closeEvaluation(last.id, 'interrupted');
-        if (row && ['processing', 'admitted', 'delivered'].includes(row.status) && last.reason !== 'evaluations_expired') await repos.inbox.mark(row.event_id, { status: 'rejected', error: '原入口或来源身份已变更，不重排。' });
         continue;
       }
-      const receipt = await repos.routingReceipts.forEvaluation(last.id);
+      if (!row || row.source !== trigger.source || trigger.session_id !== this.session(trigger.source)
+        || last.lead_session_id !== trigger.session_id || !await input.allowed(trigger, row)) {
+        // A receipt committed before disable still belongs in the original outbox. The sender
+        // holds it until that same binding is enabled. This path never starts a new evaluation.
+        if (receipt?.text && trigger.source === 'weixin' && row?.source === 'weixin' && row.status === 'admitted'
+          && last.lead_session_id === trigger.session_id && row.binding_generation === trigger.binding_generation) {
+          const binding = await repos.weixin.active(trigger.workspace_id);
+          if (binding && !binding.enabled && binding.generation === trigger.binding_generation
+            && binding.session_id === trigger.session_id && isDeepStrictEqual(weixinIdentity(binding), trigger.reply_target)) {
+            await this.deps.notify(receipt.outbox_key, receipt.text, trigger);
+            await repos.inbox.mark(row.event_id, { status: 'delivered' });
+          }
+        }
+        if (last.status === 'active') await router.closeEvaluation(last.id, 'interrupted');
+        // A disabled WeChat account must keep its unresolved inputs for the owner's review.
+        if (row?.source === 'feishu' && trigger.source === 'feishu' && ['processing', 'admitted', 'delivered'].includes(row.status) && last.reason !== 'evaluations_expired') await repos.inbox.mark(row.event_id, { status: 'rejected', error: '原入口或来源身份已变更，不重排。' });
+        continue;
+      }
       // The receipt survived even if the process stopped between closing the evaluation and enqueueing it.
       // Use the same key as normal settlement, including on the third expiry or after full acceptance.
       if (row.status === 'admitted' && receipt?.text) await this.deps.notify(receipt.outbox_key, receipt.text, trigger);
       if (last.reason === 'evaluations_expired' && row.status === 'admitted') await this.waitForOwner(trigger);
       if (last.status === 'active') {
         if (!last.delivered_at && !receipt && !(await repos.routingItems.forTrigger(trigger.id)).some(item => item.eval_id === last.id)) {
-          const requestId = leadRequestId(row.event_id, last);
-          const state = await input.requestState(requestId);
+          const requestId = leadRequestId(row.event_id, last, trigger.source);
+          const state = await input.requestState(requestId, trigger.session_id);
+          // InboxLifecycle saves admission before invoking the host. Only an evaluation
+          // interrupted before that boundary can be submitted without a host record.
+          if (state === 'unknown' && row.status === 'admitted') {
+            await router.closeEvaluation(last.id, 'interrupted');
+            await repos.inbox.mark(row.event_id, { status: 'admitted', error: row.error || '宿主接纳待核对，请在电脑端核对原输入。' });
+            handled.add(row.event_id);
+            continue;
+          }
           if (state === 'canceled') {
             await router.closeEvaluation(last.id, 'interrupted');
             await repos.inbox.mark(row.event_id, { status: 'rejected', error: '原输入已取消。' });
@@ -159,10 +193,17 @@ export class RoutingEntry {
             const targetSession = trigger.session_id;
             await repos.inbox.mark(row.event_id, { status: 'admitted', requestId, targetSession });
             if (state === 'queued') input.restore({ ...row, status: 'admitted', request_id: requestId, target_session: targetSession });
-            else input.defer(() => this.submitAgain(trigger, row));
+            else input.defer(() => this.submitAgain(trigger, row), targetSession);
             handled.add(row.event_id);
             continue;
           }
+        }
+        // A consumed WeChat input without a receipt may have produced a normal answer
+        // or a direct plan delegation. Reconcile the original turn instead of prompting again.
+        if (trigger.source === 'weixin' && !receipt) {
+          await router.closeEvaluation(last.id, 'interrupted');
+          handled.add(row.event_id);
+          continue;
         }
         const outcome = await router.expireEvaluation(last.id);
         if (outcome?.outcome === 'decided' && !receipt?.text) continue;
@@ -172,6 +213,8 @@ export class RoutingEntry {
       if (row.status === 'admitted') await repos.inbox.mark(row.event_id, { status: 'delivered' });
     }
     const keys = await repos.triggerEvents.routeKeys(this.deps.leadSessionId());
+    const weixin = this.session('weixin');
+    if (weixin) keys.push(...await repos.triggerEvents.routeKeys(weixin));
     await this.arrangeNext(keys, input);
     return handled;
   }
@@ -179,7 +222,10 @@ export class RoutingEntry {
   /** Settle a second envelope without evaluating or attaching it. Restart may still need to
    * process the original inbox row after registration, so a repeated trigger alone is insufficient. */
   async registerMessage({ row, ...message }: IncomingMessage) {
-    const { trigger } = await this.deps.router.receive({ ...message, sessionId: this.deps.leadSessionId(), occurredAt: row.created_at });
+    const sessionId = this.session(message.source.kind);
+    if (!sessionId || row.source !== message.source.kind || row.event_id !== message.source.originEventId)
+      throw new Error('原入口或消息身份已变化，不能登记交办。');
+    const { trigger } = await this.deps.router.receive({ ...message, sessionId, occurredAt: row.created_at });
     const duplicate = trigger.origin_event_id !== row.event_id;
     if (duplicate) await this.repos.inbox.mark(row.event_id, { status: 'duplicate' });
     return { trigger, duplicate };
@@ -198,7 +244,7 @@ export class RoutingEntry {
 
   /** The Lead's turn took this message: the evaluation's time starts. */
   async delivered(inboxEventId: string): Promise<void> {
-    const trigger = await this.deps.repos.triggerEvents.byOrigin('feishu', inboxEventId);
+    const trigger = await this.deps.repos.triggerEvents.forInbox(inboxEventId);
     const evaluation = trigger && await this.deps.repos.routingEvals.activeForTrigger(trigger.id);
     if (evaluation) await this.deps.router.markDelivered(evaluation.id, this.now());
   }
@@ -219,9 +265,9 @@ export class RoutingEntry {
    * `reply` stands where it says nothing. */
   async turnEnd(turn: number, inboxEventIds: readonly string[], reply: string, options: { failed?: boolean | ((id: string) => boolean); settle?: (replies: Record<string, string | null>) => Promise<void>; answer?: (inboxEventId: string) => string } = {}): Promise<Record<string, string | null>> {
     const replies: Record<string, string | null> = {};
-    const routeKeys = new Set(await this.deps.repos.triggerEvents.routeKeys(this.deps.leadSessionId()));
+    const routeKeys = new Set<string>();
     for (const inboxEventId of inboxEventIds) {
-      const trigger = await this.deps.repos.triggerEvents.byOrigin('feishu', inboxEventId);
+      const trigger = await this.deps.repos.triggerEvents.forInbox(inboxEventId);
       if (!trigger) continue;
       routeKeys.add(trigger.route_key);
       const evaluation = await this.deps.repos.routingEvals.activeForTrigger(trigger.id);
@@ -231,7 +277,8 @@ export class RoutingEntry {
         if (outcome?.outcome === 'unavailable') await this.waitForOwner(trigger);
       } else if (evaluation) await this.deps.router.closeEvaluation(evaluation.id, 'answered');
       const receipt = await this.receipts.ofTurn(inboxEventId, turn);
-      replies[inboxEventId] = !receipt && (!evaluation || failed) ? null : receipt?.text ?? options.answer?.(inboxEventId) ?? reply;
+      const direct = !receipt && !evaluation && await this.repos.triggerEvents.hasDirectWeixinWork(trigger);
+      replies[inboxEventId] = !receipt && ((!evaluation && !direct) || failed) ? null : receipt?.text ?? options.answer?.(inboxEventId) ?? reply;
     }
     await options.settle?.(replies);
     await this.arrangeNext(routeKeys);
@@ -243,7 +290,7 @@ export class RoutingEntry {
    * conversation is in progress it waits for that turn's end, as a message held back on arrival does. */
   async returned(trigger: TriggerEventRow): Promise<void> {
     const row = await this.deps.repos.inbox.get(trigger.origin_event_id);
-    if (!row) return;
+    if (!row || row.source !== trigger.source || trigger.session_id !== this.session(trigger.source)) return;
     const opening = await this.deps.router.openEvaluation({ triggerId: trigger.id, leadSessionId: trigger.session_id, policyVersion: this.deps.policyVersion() });
     if (opening.opened) await this.takeUpAgain(trigger, row);
   }
@@ -289,7 +336,7 @@ export class RoutingEntry {
    * progress. A row still queued for the dispatcher is the dispatcher's; one the host did not take is over. */
   private async arrangeNext(routeKeys: Iterable<string>, restart?: {
     allowed(trigger: TriggerEventRow, row: InboxRow): boolean | Promise<boolean>;
-    defer(submit: () => Promise<void>): void;
+    defer(submit: () => Promise<void>, sessionId: string): void;
   }): Promise<void> {
     for (const routeKey of routeKeys) {
       for (const triggerId of await this.deps.router.due(routeKey)) {
@@ -297,12 +344,14 @@ export class RoutingEntry {
         const row = trigger && await this.deps.repos.inbox.get(trigger.origin_event_id);
         // Held back on arrival, or settled after the turn that had it. A row still queued, in flight, or
         // refused is not this pass's.
-        if (!trigger || !row || !['processing', 'delivered'].includes(row.status)) continue;
+        if (!trigger || !row || row.source !== trigger.source || trigger.session_id !== this.session(trigger.source)
+          || !['processing', 'delivered'].includes(row.status)) continue;
         if (restart && (row.status === 'processing' || !await restart.allowed(trigger, row))) continue;
+        if (await this.deps.repos.triggerEvents.hasDirectWeixinWork(trigger)) continue;
         const opening = await this.deps.router.openEvaluation({ triggerId, leadSessionId: trigger.session_id, policyVersion: this.deps.policyVersion() });
         if (!opening.opened) break;
         // One a run handed back is not handed over as if new: the entry says what it knows about it.
-        if (restart) restart.defer(() => this.submitAgain(trigger, row));
+        if (restart) restart.defer(() => this.submitAgain(trigger, row), trigger.session_id);
         else await this.submitAgain(trigger, row);
         break; // One active evaluation per conversation. Refused rows never consume that place.
       }
@@ -315,7 +364,7 @@ export class RoutingEntry {
     const active = await this.repos.routingEvals.activeForTrigger(trigger.id);
     if (!active) throw new Error('没有可投递的活动评估。');
     // DSH deduplicates prompts even across restarts. A new evaluation needs its own request id.
-    try { await this.deps.submit(row, leadRequestId(row.event_id, active), note); }
+    try { await this.deps.submit(row, leadRequestId(row.event_id, active, trigger.source), note); }
     catch (error) {
       const evaluation = await this.deps.repos.routingEvals.activeForTrigger(trigger.id);
       if (evaluation) await this.deps.router.closeEvaluation(evaluation.id, 'failed');
