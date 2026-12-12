@@ -88,6 +88,8 @@ describe('宿主版本三串一致性（#114/#118 守卫）', () => {
     expect(NODE_REQUIREMENT).toBe(pkg.engines.node);
     expect(pkg.peerDependencies['@deepseek-ai/cordis']).toBe('~4.2.0-alpha.4');
     expect(pkg.peerDependencies['@deepseek-ai/schemastery']).toBe('~3.20.0-alpha.4');
+    // Clean clones run the isolated tool runtime without an adjacent harness.
+    expect(pkg.devDependencies['@deepseek-ai/dsh-session-data-persisted']).toBe(engines);
     // The generated preset must come from the same baseline the package targets.
     expect(pkg.devDependencies['@deepseek-ai/dsh-web-app']).toBe(engines);
   });

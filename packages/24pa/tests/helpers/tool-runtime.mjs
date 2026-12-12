@@ -3,7 +3,7 @@ import SessionProjection from '@deepseek-ai/dsh-session-projection';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
 import ToolRuntime from '@deepseek-ai/dsh-tools';
 
-// Match the real host of dsh 0.3.0-alpha.1: tool registration is separate from
+// Match the host base bundle: tool registration is separate from
 // dispatch, and the base bundle's native root registry receives each scope's
 // registrations; every model-called batch runs through ctx.tools.execute().
 export async function installToolRuntime(ctx) {
