@@ -33,6 +33,12 @@ This version requires Node.js `^24.22.3 || >=26.13.1` and dsh `0.3.0-rc.1`. Olde
 - **Automation you can actually govern.** Inspect Skill packages and versions, preview permissions, separate execution from delivery, and keep human approval distinct from action authorization.
 - **A personal-assistant surface that can grow.** Cards organize focused capabilities on one shared workspace and runtime, so new scenarios can be added without creating another disconnected bot.
 
+## Start with one task
+
+- **First visit** · Choose a goal, confirm the dedicated folder and open local chat. Opening chat leaves the example unsent.
+- **App connections** · Sign in through the host's Feishu plugin, verify the owner and choose a calendar, task list and folder by name. Confirm creation, changes to the destination and activation separately. An existing wiki still takes priority for notes. Check and renew WeCom calendar and task access independently.
+- **Daily use** · Start with today's schedule and pending decisions. Use Set up by goal to resume a choice, review an existing schedule or preview a new one. In local chat, ask to connect WeCom or receive an 8 am brief. Check sources, time and delivery before confirming. The original management cards remain available.
+
 ## Card-based assistant architecture
 
 The bundle combines one assistant preset with a host plugin. Conversational coordination and the desktop card surface share the same owner identity, role boundaries, Skill and schedule runtime, work records, storage, and delivery evidence.

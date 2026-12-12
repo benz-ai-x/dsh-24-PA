@@ -82,16 +82,45 @@ try {
       }
     }
   };
-  const language = async lang => {
+  const timing = report.timing = {
+    kind: 'desktop automation', locale: 'zh', viewport: '1440x900 light',
+    humanTrials: 0, selfServiceRate: null, helpRequests: null, externalApprovalMs: null,
+    platform: 'Pre-authorized CLI fixture. No real login, platform write, bot activation or message.',
+    clock: 'Sum of actions starting on App connections. Home navigation measured separately.',
+    wait: 'After click or Enter through visible UI readiness, polled every 200 ms. Input includes keyboard focus and CDP.',
+    levels: ['App connections', 'Feishu setup with inline lists and previews'], steps: [],
+  };
+  const measure = async (id, level, input, until) => {
+    const start = performance.now();
+    await input();
+    const entered = performance.now();
+    await until();
+    const end = performance.now();
+    return { id, level, inputMs: Math.round(entered - start), waitMs: Math.round(end - entered),
+      elapsedMs: Math.round(end - start) };
+  };
+  const elapsed = () => timing.steps.reduce((sum, step) => sum + step.elapsedMs, 0);
+  const step = async (label, expected) => {
+    const row = await measure(label, 2, () => choose(label), () =>
+      waitFor(`${area}?.getAttribute('aria-busy') === 'false' && ${area}.innerText.includes(${JSON.stringify(expected)})`, label, 15000));
+    timing.steps.push({ ...row, tabs: report.keys.at(-1).tabs });
+  };
+  const language = async (lang, record = false) => {
     await viewport(1440, 900, 'light');
     await send('Emulation.setUserAgentOverride', { userAgent: await evaluate('navigator.userAgent'),
       acceptLanguage: lang === 'zh' ? 'zh-CN,zh;q=0.9' : 'en-US,en;q=0.9' });
     await openPanel();
-    await evaluate("document.querySelector('#pa24-tab-setup').click()");
-    const entry = `[...document.querySelectorAll('#pa24-content button')].find(b => /：(飞书|Feishu)$/.test(b.getAttribute('aria-label') || ''))`;
-    await waitFor('!!' + entry, 'Feishu card');
-    await evaluate(entry + '.click()');
-    await waitFor('!!' + area, 'Feishu setup');
+    const home = "document.querySelector('[data-testid=home-apps]:enabled')";
+    const entry = "document.querySelector('[data-testid=app-feishu]:enabled')";
+    await waitFor(home + '?.getClientRects().length', 'App connections link');
+    const fromHome = await measure('home-apps', 0, () => evaluate(home + '.click()'),
+      () => waitFor(entry + '?.getClientRects().length', 'Feishu entry'));
+    const fromApps = await measure('app-feishu', 1, () => evaluate(entry + '.click()'),
+      () => waitFor(area + '?.getClientRects().length', 'Feishu setup'));
+    if (record) {
+      timing.fromHome = fromHome;
+      timing.steps.push(fromApps);
+    }
   };
   await language('en');
   await cli.change({ error: true });
@@ -106,19 +135,39 @@ try {
   await language('zh');
   await choose('核验登录账号', '确认这是我的账号');
   await matrix('zh', '确认这是我的账号');
-  await choose('确认这是我的账号', '选择文档目录');
+  await choose('退出设置', '核验登录账号');
+
+  // Fresh route without injected errors or viewport changes. Only the measured actions count.
+  await cli.change({ pages: true });
+  await language('zh', true);
+  await step('核验登录账号', '确认这是我的账号');
+  await step('确认这是我的账号', '本人账号已保存');
+  timing.ownerVerifiedMs = elapsed();
+  timing.ownerStepCount = timing.steps.length;
+  for (const [label, resource] of [['选择日历', 'cal1'], ['选择任务清单', 'guid1'], ['选择文档目录', 'folder1']]) {
+    await step(label, resource);
+    if (label === '选择文档目录') await step('下一页', 'folder2');
+    await step('选择', '确认保存目标');
+    if (label === '选择文档目录') await shot('folder-preview');
+    await step('确认保存目标', '目标已生效');
+  }
+  timing.resourcesSavedMs = elapsed();
+  timing.resourceStepCount = timing.steps.length;
+  await step('核对并预览启用', '确认启用飞书模式');
+  timing.readyForActivationMs = elapsed();
+  timing.stepCount = timing.steps.length;
+  const waits = timing.steps.map(step => step.waitMs);
+  timing.actionWaitRangeMs = { min: Math.min(...waits), max: Math.max(...waits) };
+  const saved = await host.api('snapshot');
+  assert.equal(saved.workspace.config.ownerOpenId, cli.initial.user.openId);
+  assert.equal(saved.workspace.config.calendarId, 'primary');
+  assert.equal(saved.workspace.config.tasklistId, 'guid1');
+  assert.equal(saved.workspace.config.folderToken, 'folder2');
+  assert.equal(saved.workspace.config.mode, 'demo');
+  await choose('取消', '选择文档目录');
   await cli.change({ folders: [] });
   await choose('选择文档目录', '本页没有可列出的资源');
   await shot('empty');
-  await cli.change({ folders: cli.initial.folders, pages: true });
-  await choose('选择文档目录', 'folder1');
-  await choose('下一页', 'folder2');
-  await choose('选择', '确认保存目标');
-  await shot('folder-preview');
-  await choose('确认保存目标', '目标已生效');
-  const saved = await host.api('snapshot');
-  assert.equal(saved.workspace.config.folderToken, 'folder2');
-  assert.equal(saved.workspace.config.mode, 'demo');
   assert.deepEqual((await cli.read()).writes, []);
   assert.deepEqual(model.requests, []);
   assert.ok(!/secret-test-only|secret-raw-authorization-link/.test(JSON.stringify(host.logs())));
