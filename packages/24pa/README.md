@@ -178,6 +178,24 @@ This section describes the source checkout. To try the new entry, start DSH with
 
 The [host event types](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/host-events.ts) are active only with the switch on. `pa24/start` reports each routed launch step before it begins, pairing `capacity` with the work item ID and `submit` with the launch ID. `pa24/delivery` covers all workspace outbox deliveries, reporting `asked` before the request and `accepted` with an optional `messageId` after the channel accepts the delivery and the plugin saves the receipt. Local repair using a saved receipt emits no new event. A missing event does not prove non-delivery. Listeners receive the live outbox row. Treat it as read-only and keep message content out of logs. The host logs listener failures and does not await asynchronous listeners.
 
+### Checking revisions and evidence
+
+Use the local desktop management API in a SQLite source checkout. The example uses the repository's real-host test helper. Read `workspaceBinding` from the current panel state again whenever the workspace changes.
+
+```js
+const request = (type, data = {}) => host.api('action', { type, workspaceBinding, ...data })
+const { workspaceId, objects, actions } = await request('ontology.catalog')
+const read = ref => request('ontology.read', { ref })
+const plan = await read({ workspaceId, kind: 'acceptedPlan', id: 'day:Asia/Shanghai:2026-12-12' })
+const first = plan.relations.find(row => row.purpose === 'contains')
+if (first) console.log(await read(first.target))
+```
+
+- Supply the actual day and time zone. Follow `relations[].target` to preserve the original revision and selection. Look for `scheduled`, `delivered` or `unknown` in `facts.delivery`, dated sources in `evidence` and gaps in `missing`. Use `calendar.verify`, `todos.verify` or the material verification action for a fresh check.
+- The interactive calendar Worker uses `daily_plan_confirm` to adopt the owner's selection. Each proposed `items[].references[]` entry takes a `kind`, an `id` and a `purpose` of `schedules`, `fulfills` or `context`. A supplied scheduling `operationId` must match the original event receipt. The end-of-day review checks the accepted revision.
+- Ask the isolated entry whether the first item accepted today was scheduled or delivered. Quote the result to ask for the supporting record. A route with `read: 'today_first_accepted'` pins the first selection for the original day. The scoped Worker reads its summary with `accepted_item_evidence` under that grant.
+- Read `noteVersion` by version ID and follow `reviewedBy` and `hasCandidate` to inspect scope and parameters. Only after the owner separately confirms one action and its final parameters, send `ontology.act` with `action: 'executeCandidate'`, the full candidate `ref` and `params: { requestId, authorization: { confirmed: true, noteId, versionId, candidateId, parametersFingerprint, instruction } }`. Use the displayed candidate's `facts.parametersFingerprint` and preserve the original request ID on replay. Check the original operation before retrying an uncertain result.
+
 ### Failure and recovery
 
 An uninstalled external CLI provider keeps its tool absent rather than erroring. A second active pa24 Host against the same `$DSH_HOME/24pa` refuses startup by lock. A fresh Profile has not approved the build of `protobufjs` (a transitive dependency of the Feishu SDK). Unless the Profile `pnpm-workspace.yaml` approves it first, under `allowBuilds`, the first install exits nonzero; the package is added as a dependency, but only a remove followed by a fresh `add` registers the bundle layer in `dsh.profile.bundles`. The [initialization guide](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md) gives the verified sequence. A lark-cli timeout settles as result-unknown — verify the real Feishu object before retrying; nothing is blindly re-executed.
