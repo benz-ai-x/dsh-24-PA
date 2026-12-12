@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fixture, join, readFile, writeFile } from '../helpers/runtime.mjs';
 import { confirmation, installSetupCli } from '../helpers/feishu-setup.mjs';
+import { resourcePatch } from '../../lib/feishu-resources.js';
 import { verifiedLarkUser } from '../../lib/lark.js';
 
 let f, cli, path, binding, runtime;
@@ -197,4 +198,58 @@ it('先确认的企业约束首条入站及后续来源核验，冲突或缺失�
   await runtime.handleInbound({ ...event, eventId: 'first-owner', tenantKey: cli.initial.tenantKey });
   expect(await runtime.repos.bindings.tenantsFor(event.appId, event.senderOpenId)).toEqual([cli.initial.tenantKey]);
   expect((await runtime.repos.inbox.get('first-owner')).status).not.toBe('rejected');
+});
+
+it('绑定写盘后重载中断，重启保留确认的企业和应用，身份登记失败先阻断保存', async () => {
+  const start = await api('check');
+  vi.spyOn(runtime.repos.health, 'reserveMonitor').mockRejectedValueOnce(new Error('disk'));
+  expect((await api('confirm', confirmation(start))).problem).toBe('changed');
+  expect(runtime.config.ownerOpenId).toBe('');
+  const retry = await api('check');
+  vi.spyOn(runtime, 'loadWorkspaceConfig').mockRejectedValueOnce(new Error('reload'));
+  expect((await api('confirm', confirmation(retry))).problem).toBe('notApplied');
+  await restart();
+  expect(runtime.config.ownerOpenId).toBe(cli.initial.user.openId);
+  await cli.change({ tenantKey: 'other-tenant' });
+  expect(await api('check')).toMatchObject({ problem: 'tenant' });
+  await cli.change(cli.initial);
+  expect(await api('check')).toMatchObject({ bound: true });
+});
+
+it('共享清单默认只看本人负责，保存前共享范围变化要求复核，来源失败原文不落库', async () => {
+  Object.assign(f.options.env, { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: cli.initial.appId, PA24_FEISHU_APP_SECRET: 'test-only' });
+  const token = await bind();
+  const list = { guid: 'project', name: '项目清单', owner: { type: 'user', id: 'other' } };
+  await cli.change({ lists: [list] });
+  await api('list', { token, kind: 'tasklist' });
+  const first = await api('preview', { token, id: 'project' });
+  expect(first.preview.resources[0].shared).toBe(true);
+  await cli.change({ lists: [{ ...list, owner: { type: 'user', id: cli.initial.user.openId } }] });
+  expect((await api('confirm', confirmation(first, token))).problem).toBe('changed');
+  await cli.change({ lists: [list] });
+  const next = await api('preview', { token, id: 'project' });
+  const result = await api('confirm', { ...confirmation(next), token });
+  expect(result.saved).toBe('save');
+  const { entries, defaults } = runtime.config.sources;
+  const id = defaults.todo;
+  expect(entries.find(item => item.id === id)).toMatchObject({ purpose: 'project', filter: 'responsible', access: 'read' });
+  await runtime.updateWorkspaceConfig({ mode: 'feishu', folderToken: 'folder1' });
+  await cli.change({ error: true });
+  const failed = await runtime.checkSource({ workspaceBinding: binding, sourceId: id });
+  expect(failed.entries.find(item => item.id === id).status).toBe('failed');
+  expect(JSON.stringify(await runtime.repos.sources.evidence(id))).not.toContain('secret-raw-authorization-link');
+  await cli.change({ error: false, lists: [{ ...list, archive_msec: '100' }] });
+  const archived = await runtime.checkSource({ workspaceBinding: binding, sourceId: id });
+  expect(archived.entries.find(item => item.id === id).evidence.message).toContain('归档');
+});
+
+it('共享日历默认仅本人参与，重选原来源仍保留主人配置', async () => {
+  const config = { ...runtime.config, ownerOpenId: 'owner' };
+  const item = { kind: 'calendar', id: 'shared', name: '项目日历', shared: true, access: 'read' };
+  const patch = resourcePatch(config, item);
+  const entry = patch.sources.entries.find(row => row.id === patch.sources.defaults.calendar);
+  expect(entry).toMatchObject({ purpose: 'project', filter: 'involved', access: 'read' });
+  entry.filter = 'all';
+  const again = resourcePatch({ ...config, ...patch }, item);
+  expect(again.sources.entries).toEqual(patch.sources.entries);
 });

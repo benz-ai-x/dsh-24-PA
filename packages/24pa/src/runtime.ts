@@ -173,6 +173,14 @@ export class HostStartupError extends Error {
   }
 }
 
+interface SetupWriteGuard {
+  binding: string;
+  sourcesHash: string;
+  sourceHash: string;
+  impactVersion: string;
+  verifyTarget(): Promise<void>;
+}
+
 export interface RuntimeOptions {
   stateDirectory: string;
   backupSessionsRoot?: string;
@@ -1893,12 +1901,17 @@ export class PaRuntime {
    * 覆盖），先跑完整校验器再原子写回唯一 ```json 块（工作规则区逐字节不变），
    * 随后走与 reload 相同的装载路径。storage/version 不在表单白名单。
    */
-  async updateWorkspaceConfig(patch: Record<string, unknown>, expectedBinding = this.workspaceBinding, expectedSourcesHash?: string, expectedConfigHash?: string, expectedImpactVersion?: string, verifyTarget?: () => Promise<void>): Promise<void> {
+  async updateWorkspaceConfig(patch: Record<string, unknown>, expected: string | null | SetupWriteGuard = this.workspaceBinding,
+    sourcesHash?: string, sourceHash?: string, impactVersion?: string): Promise<void> {
     if (!this.workspace) throw new Error('尚未绑定工作区。');
+    // Existing parameter edits keep their public call signature. Both guided
+    // paths require all three checks plus a fresh read under the transition.
+    const guard = typeof expected === 'object' && expected ? expected : { binding: expected, sourcesHash, sourceHash, impactVersion, verifyTarget: undefined };
+    const { sourcesHash: expectedSourcesHash, sourceHash: expectedConfigHash } = guard;
     return this.transition(async () => {
-      this.assertWorkspaceBinding(expectedBinding);
-      await verifyTarget?.();
-      await this.assertConfigurationImpact(patch, [], expectedImpactVersion);
+      this.assertWorkspaceBinding(guard.binding);
+      await guard.verifyTarget?.();
+      await this.assertConfigurationImpact(patch, [], guard.impactVersion);
       await writeWorkspaceConfiguration(this.workspace!.statePath, patch, (config, secrets) => this.checkWorkspaceConfiguration(config, secrets), { fs: this.ctx.fs, expectedSourcesHash, expectedConfigHash });
       try {
         await this.loadWorkspaceConfig();
@@ -2013,6 +2026,12 @@ export class PaRuntime {
   }
 
   /** Read-only and local: no platform checks, model calls or secret values in the response. */
+  async legacyNotificationPlans() {
+    return (await this.repos!.digests.listPlans() as TaskPlanRow[])
+      .filter(plan => !plan.task_config && !plan.recycled_at && !plan.delete_when_idle && plan.status !== 'stopped')
+      .map(plan => ({ id: plan.id, title: plan.title, status: plan.status, voice: plan.voice }));
+  }
+
   async configurationImpact(patch: Record<string, unknown>, secretKeys: string[], binding: string) {
     this.assertWorkspaceBinding(binding);
     if (!this.workspace || !this.config || !this.repos) throw new Error('尚未绑定工作区。');
@@ -2027,11 +2046,13 @@ export class PaRuntime {
     const kinds = configurationImpactKinds(this.config, { ...next, sources: effectiveSources(next) }, [...new Set([...secretKeys, ...pendingSecrets])]);
     const impacts = kinds.identity ? await this.repos.health.impacts() : null;
     const activeWork = kinds.identity ? await this.hasActiveWork() : null;
+    const legacyDelivery = next.notifyChannel !== this.config.notifyChannel
+      ? await this.legacyNotificationPlans() : [];
     // A per-runtime salt keeps the receipt opaque even when a credential has low entropy.
     // It covers the actual editing inputs and both disk and active versions.
     const version = hash(JSON.stringify([this.configurationEditKey, binding, current.sourceHash, this.sourceHash,
-      current.secrets, this.secretStore, SECRET_KEYS.map(key => this.secretValue(key)), patch, [...secretKeys].sort(), kinds, impacts, activeWork]));
-    return { workspaceBinding: binding, version, kinds, impacts, activeWork, pendingSavedChanges, storage: this.config.storage };
+      current.secrets, this.secretStore, SECRET_KEYS.map(key => this.secretValue(key)), patch, [...secretKeys].sort(), kinds, impacts, activeWork, legacyDelivery]));
+    return { workspaceBinding: binding, version, kinds, impacts, activeWork, legacyDelivery, pendingSavedChanges, storage: this.config.storage };
   }
 
   private async assertConfigurationImpact(patch: Record<string, unknown>, keys: string[], expected?: string): Promise<void> {
@@ -2173,8 +2194,9 @@ export class PaRuntime {
     await this.ctx.sessionController.rename({ sessionId: this.localSessionId!, title: '24私助' }).catch(() => { });
   }
 
-  async openLocalSession(): Promise<string> {
+  async openLocalSession(binding?: string | null): Promise<string> {
     return this.executions.run(() => this.gate('local-session-open', async () => {
+      if (binding !== undefined) this.assertWorkspaceBinding(binding);
       if (!this.localSessionId) await this.establishSessions();
       // The host may reuse a blank workspace conversation under another
       // preset. Opening 24PA must recheck that live selection, preserve the

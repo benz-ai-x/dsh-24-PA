@@ -32,7 +32,7 @@ it('首次使用在真实宿主只创建一个本地工作区，重启复用，�
     expect(dirname(path)).toBe(home);
     expect((await stat(join(path, 'AGENTS.md'))).mode & 0o777).toBe(0o600);
     expect(await created()).toEqual([basename(path)]);
-    expect(await host.api('action', { type: 'robot.open' })).toEqual({ sessionId: localSessionId });
+    expect(await host.api('action', { type: 'robot.open', workspaceBinding: bound.workspaceBinding })).toEqual({ sessionId: localSessionId });
     const sessions = (await host.remote('session/list', { _request: {} })).items;
     expect(sessions.find(session => session.sessionId === localSessionId)?.blank).toBe(true);
     expect((await stat(join(path, 'data', 'pa24.db'))).size).toBeGreaterThan(0);
@@ -40,6 +40,9 @@ it('首次使用在真实宿主只创建一个本地工作区，重启复用，�
     const restored = await boot();
     expect(restored).toMatchObject({ setupState: 'ready', workspace: { path, localSessionId } });
     expect(restored.workspaceBinding).not.toBe(bound.workspaceBinding);
+    await expect(host.api('action', { type: 'robot.open', workspaceBinding: bound.workspaceBinding })).rejects.toThrow(/工作区已切换/);
+    await expect(host.api('action', { type: 'robot.open' })).rejects.toThrow(/工作区已切换/);
+    expect(await host.api('action', { type: 'robot.open', workspaceBinding: restored.workspaceBinding })).toEqual({ sessionId: localSessionId });
     expect(await readFile(join(path, '.24pa', 'ledger-identity.json'), 'utf8')).toBe(identity);
     await expect(start()).rejects.toThrow(/已失效/);
     await host.stop({ keepRoot: true });

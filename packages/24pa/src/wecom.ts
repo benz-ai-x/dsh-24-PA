@@ -57,6 +57,19 @@ export interface WecomCliResult {
   raw: any;
 }
 
+// Some service responses contain both identities. A generic security notice
+// has neither, in which case a fresh whoami supplies the second observation.
+export function wecomActor(raw: unknown) {
+  const context = String((raw as any)?.extra_identity_context ?? '').replace(/\s+/g, ' ');
+  const person = /授权真人用户身份：\s*名字：(.+?)\s*ID：([A-Za-z0-9_-]+)/.exec(context);
+  const bot = /机器人身份：\s*名字：.+?\s*ID：([A-Za-z0-9_-]+)/.exec(context);
+  if (!person || !bot) {
+    if (/授权真人用户身份：|机器人身份：/.test(context)) throw new Error('企微身份回执不完整，请重新核对账号和机器人。');
+    return null;
+  }
+  return { name: person[1]!.trim(), ownerId: person[2]!, authority: 'bot:' + bot[1]! };
+}
+
 const PREFIX_FIELDS = ['security_notice', 'extra_identity_context', 'help_instruction'] as const;
 
 /** Scalar list flags take separate argv tokens in CLI 1.3.4, unlike JSON --items. */

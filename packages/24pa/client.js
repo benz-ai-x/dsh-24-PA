@@ -599,7 +599,7 @@ window.__ModuleLoader__.load({
         // （无轮询，动作后立即重读）；F35 设置分区撤销后无调用方，参数移除，
         // 面板自身有 2.5s 轮询。
         // 打开固定本地助理会话——面板各视图共用。
-        const openRobot = async () => { const r = await rpc('action', { type: 'robot.open' }); ctx.uiWorkspace.openSession(r.sessionId); };
+        const openRobot = async workspaceBinding => { const r = await rpc('action', { type: 'robot.open', workspaceBinding }); ctx.uiWorkspace.openSession(r.sessionId); };
         function usePanelActions() {
           const [busy, setBusy] = React.useState(false), [error, setError] = React.useState('');
           const run = async fn => { setBusy(true); setError(''); try { return await fn(); } catch (e) { setError(e.originalMessage || e.message); return null; } finally { setBusy(false); } };
@@ -1288,7 +1288,9 @@ window.__ModuleLoader__.load({
           const labels = { calendar: L('日历', 'Calendar'), tasklist: L('任务清单', 'Task list'), folder: L('文档目录', 'Docs folder') };
           const access = { read: L('只读', 'Read only'), write: L('角色允许编辑', 'Editor role'), unknown: L('写入待验证', 'Writing unverified'), deleted: L('已删除或归档', 'Deleted or archived'), denied: L('权限不足', 'Insufficient permission') };
           const summary = item => h('div', { className: 'pa24-fs-name' }, h('strong', null, item.name || item.id),
-            h('p', { className: 'pa24-meta' }, item.primary && L('本人主日历 · ', 'My primary calendar · '), access[item.access], ' · ', item.id));
+            h('p', { className: 'pa24-meta' }, item.primary && L('本人主日历 · ', 'My primary calendar · '),
+              item.shared && (item.kind === 'calendar' ? L('共享日历 · 新来源默认只看我参与的 · ', 'Shared calendar · New sources show my events · ')
+                : L('共享清单 · 新来源默认只看我负责的 · ', 'Shared list · New sources show tasks I own · ')), access[item.access], ' · ', item.id));
           const run = async (op, payload = {}) => {
             if (disabled || current.current) return;
             if (op === 'check') invalidate();
@@ -3692,7 +3694,8 @@ window.__ModuleLoader__.load({
             data.pendingSavedChanges && h('p', null, L('此前已保存但未生效的配置也将一起应用，请核对本次影响。', 'Previously saved changes are not active yet and will also be applied. Review the combined impact.')),
             kinds.identity && h('p', null, L(`身份变更前需核对：进行中交办 ${count('work')} 项、待发或未知投递 ${count('outbox')} 条、待审 ${count('reviews')} 份。已有归属和阻断规则继续适用。`, `Before an identity change, review active work: ${count('work')}; pending/unknown deliveries: ${count('outbox')}; pending reviews: ${count('reviews')}. Existing ownership and blockers still apply.`)),
             kinds.identity && data.activeWork && h('p', null, L('仍有未结束的工作或运行，请先完成或停止。', 'Unfinished work or runs remain. Complete or stop them first.')),
-            kinds.targets && h('p', null, L('新的请求使用修改后的渠道、来源或落点；已有对象、计划和待发保留原目标。变更的来源需重新核验，具体受影响数量尚未核验。', 'New requests use the changed channel, source or destination. Existing objects, plans and deliveries retain their targets. Changed sources need verification; the affected count is unverified.')),
+            kinds.targets && h('p', null, L('新的请求使用修改后的渠道、来源或落点；已有对象、已固定的计划和待发保留原目标。更改默认通知时，未固定位置的旧简报会改投，企微只发文字。变更的来源需重新核验，具体受影响数量尚未核验。', 'New requests use the changed channel, source or destination. Existing objects, fixed plans and pending deliveries retain their targets. Changing the notification channel reroutes older briefs without a fixed destination. WeCom sends text only. Changed sources need verification; the affected count is unverified.')),
+            !!data.legacyDelivery?.length && h('p', null, L('受影响的旧计划：', 'Affected legacy plans: '), data.legacyDelivery.map(row => row.title).join(L('、', ', '))),
             kinds.postgres && h('p', null, data.storage === 'postgres'
               ? L('当前使用 PostgreSQL。活跃连接变化需按原流程重新绑定，本次保存不会热切换或迁移数据。', 'PostgreSQL is active. Connection changes require rebinding through the existing procedure; saving does not hot-swap or migrate data.')
               : L('当前使用 SQLite。保存 PG 凭据仅作后续准备，不切换账本或迁移数据。', 'SQLite is active. PG credentials are saved for later use; the ledger and data stay in place.')));
@@ -3886,6 +3889,8 @@ window.__ModuleLoader__.load({
           const configImpact = { ...preview, field: fieldFor(preview.error) };
           const save = async () => {
             const ownerBinding = state.workspaceBinding;
+            if (configImpact.data?.legacyDelivery?.length && !window.confirm(L('未固定接收位置的旧简报也会改投，企微不发送语音。确认切换默认通知渠道吗？',
+              'This also changes delivery for older briefs without fixed destinations. WeCom sends text only. Change the default channel?'))) return;
             setBusy(true);
             try {
               const saved = Object.keys(patch).length ? await rpc('action', { type: 'workspace.config-update', config: patch, workspaceBinding: ownerBinding, expectedConfigHash: configHash.current, expectedImpactVersion: configImpact.data?.version }) : state;
@@ -3998,7 +4003,7 @@ window.__ModuleLoader__.load({
                 h('datalist', { id: 'pa24-tz-list' }, ['Asia/Shanghai', 'Asia/Tokyo', 'Asia/Singapore', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'UTC'].map(z => h('option', { key: z, value: z })))), L('IANA 时区名，保存时即时校验。', 'IANA timezone name; validated on save.'))),
             (full || daily && section === 'notifications') && h('section', { className: 'pa24-card' },
               h('h2', null, daily ? L('默认通知渠道', 'Default notification channel') : L('渠道选择', 'Channels')),
-              daily && h('p', null, L('更改后只影响新的请求。已设置的定时任务仍按原选择发送。', 'This affects new requests. Scheduled tasks keep their existing destinations.')),
+              daily && h('p', null, L('更改默认渠道会影响新的通知和未固定投递位置的旧简报。企微只发文字。已固定位置的计划不变。', 'The new channel applies to new notifications and older briefs without a fixed destination. WeCom sends text only. Fixed destinations stay unchanged.')),
               row('calendarChannel', L('日程渠道', 'Calendar channel'), sel([['feishu', L('飞书', 'Feishu')], ['wecom', L('企微', 'WeCom')]], form.calendarChannel, v => set('calendarChannel', v)), L('日程事件的写入渠道。', 'Where calendar events are written.')),
               row('todoChannel', L('待办渠道', 'Todo channel'), sel([['feishu', L('飞书', 'Feishu')], ['wecom', L('企微', 'WeCom')]], form.todoChannel, v => set('todoChannel', v)), L('待办的写入渠道。', 'Where todos are written.')),
               row('notifyChannel', L('推送渠道', 'Push channel'), sel([['feishu', L('飞书', 'Feishu')], ['wecom', L('企微', 'WeCom')]], form.notifyChannel, v => set('notifyChannel', v)), L('用于智能跟进与汇报。时钟提醒走日历，企微仅支持单向推送。', 'Used for follow-ups and reports. Timed reminders use the calendar. WeCom is outbound only.')),
@@ -4451,7 +4456,7 @@ window.__ModuleLoader__.load({
               const scope = row && 'source:' + row.id;
               const ready = row?.state === 'verified';
               return h(React.Fragment, null, day ? calendarLine : todoLine,
-                h('p', null, ready ? L('仅核验了读取权限。打开后如果列表为空，表示这次查询没有匹配项。', 'Read access checked. An empty list means this query found no matching items.')
+                h('p', null, ready ? L('已核验读取权限。列表先显示本地记录，空白时请先同步，再核对时间范围和筛选条件。', 'Read access checked. The list opens from local records. If empty, sync and check the date range and filters.')
                   : !row ? L('要查看真实记录，请先选择来源。', 'Choose a source to see real entries.')
                     : L('尚未确认能读取这个来源，不能据此判断有没有安排。', 'Read access is unconfirmed. Your schedule may still have entries.')),
                 ready ? button('open', day ? L('查看今天', 'View today') : L('查看未完成', 'View open tasks'),
@@ -4832,7 +4837,7 @@ window.__ModuleLoader__.load({
           };
           const chatWithRobot = () => {
             if (!canLeave()) return;
-            void run(openRobot);
+            void run(() => openRobot(state.workspaceBinding));
           };
           const toggleHidden = (cat, id) => {
             const list = hidden[cat] || [];

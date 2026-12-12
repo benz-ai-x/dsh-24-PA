@@ -1,7 +1,23 @@
+import { WecomCliError } from './wecom.js';
+import { LarkCliError } from './lark.js';
 import { createHash } from 'node:crypto';
 import { effectiveSources, selectSource, sourceScopeFingerprint, SourceError, type LegacySourceConfiguration, type SourceDomain, type SourcePlatform, type SourceRegistration, type SourceSelector } from './source-config.js';
 import type { SourceRepo, SourceEvidenceRow, SourceRegistrationRow } from './repo/source.js';
 import { recordBusinessSource } from './business-read-scope.js';
+
+// Persist only local diagnostics. Platform strings may contain OAuth URLs or
+// private command output and this evidence is also visible to the assistant.
+function probeFailure(error: unknown): string {
+  if (error instanceof SourceError) return error.message;
+  if (error instanceof WecomCliError) {
+    if (error.errcode === 850003) return '权限已过期';
+    if (error.errcode === 850002) return '请在企微授权该服务后重新检查。';
+    if (error.errcode === 853006) return '企业未开放该服务，请联系企业管理员。';
+  }
+  if ((error instanceof LarkCliError || error instanceof WecomCliError) && error.outcome === 'unknown') return '检查超时，请核实后重试。';
+  if (error instanceof Error && /权限已过期|授权已过期/.test(error.message)) return '权限已过期';
+  return '来源检查未通过，请核对应用登录、本人授权和目标后重试。';
+}
 
 export type SourceCapability = 'read' | 'create' | 'update' | 'cancel' | 'leave' | 'reminders' | 'series';
 export type CapabilityVerdict = 'allowed' | 'attemptable' | 'denied' | 'unknown' | 'adapter_unavailable';
@@ -90,7 +106,7 @@ export class SourceRegistry {
           || evidence.resource.kind !== source.resourceKind || (source.resourceId !== 'primary' && evidence.resource.id !== source.resourceId))) throw new SourceError('实际身份或资源与登记来源不一致，不能沿用该检查结果。');
         if (evidence.state === 'verified' && row.identity_key && evidence.identity && row.identity_key !== sourceIdentityKey(evidence.identity)) throw new SourceError('来源的实际应用、机器人或真人身份已改变，请重新登记并核验，不会沿用旧来源执行。');
       } catch (error) {
-        evidence = { state: 'failed', checkedAt: new Date().toISOString(), identity: null, resource: null, capabilities: unknownCapabilities(), message: (error as Error).message };
+        evidence = { state: 'failed', checkedAt: new Date().toISOString(), identity: null, resource: null, capabilities: unknownCapabilities(), message: probeFailure(error) };
       }
       const current = effectiveSources(this.deps.config()).entries.find(item => item.id === id);
       if (connection !== this.deps.connectionHash(source.platform) || !current || sourceScopeFingerprint(current) !== row.scope_hash) throw new SourceError('检查期间来源或接入身份已变更，请重试。');

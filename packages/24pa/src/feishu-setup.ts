@@ -125,7 +125,7 @@ async function recheck(ctx: Context, session: Session, targets: Resource[], afte
     const id = afterSave ? configuredId(ctx.config, item.kind) : item.id;
     try {
       const next = await checkTarget(ctx, session.identity, item.kind, id, item);
-      if (item.access !== next.access) throw new SetupError('changed');
+      if (item.shared !== next.shared || item.access !== next.access) throw new SetupError('changed');
       if (afterSave && item.kind !== 'folder') {
         const domain = item.kind === 'calendar' ? 'calendar' : 'todo';
         const { source } = selectSource(effectiveSources(ctx.config), domain, {}, false);
@@ -286,23 +286,30 @@ export class FeishuSetup {
     if (preview.action === 'create') return this.deps.read(() => this.create(this.context(binding), session, preview));
     if (input.impactVersion !== preview.impact.version) throw new SetupError('changed');
     // updateWorkspaceConfig owns the exclusive transition. No workspace lease crosses this boundary.
-    await this.deps.save(preview.patch, binding, baseline.sources, baseline.hash, preview.impact.version, async () => {
-      const ctx = this.context(binding);
-      this.session(ctx, session.token);
-      await login(ctx, session.identity);
-      if (preview.resources.length) await recheck(ctx, session, preview.resources);
-      if (preview.action === 'enable' && ctx.config.wikiNodeToken) await asUser(ctx)(['wiki', '+node-get', '--node-token', ctx.config.wikiNodeToken]);
-      this.session(ctx, session.token);
-    });
+    await this.deps.save(preview.patch, { binding, sourcesHash: baseline.sources, sourceHash: baseline.hash,
+      impactVersion: preview.impact.version, verifyTarget: async () => {
+        const ctx = this.context(binding);
+        this.session(ctx, session.token);
+        await login(ctx, session.identity);
+        if (preview.resources.length) await recheck(ctx, session, preview.resources);
+        if (preview.action === 'enable' && ctx.config.wikiNodeToken) await asUser(ctx)(['wiki', '+node-get', '--node-token', ctx.config.wikiNodeToken]);
+        this.session(ctx, session.token);
+        // The file can survive both a failed reload and a crash. Reserve the
+        // exact identity first, under the configuration transition, so neither
+        // a retry nor the first incoming event can substitute a different tenant.
+        if (preview.action === 'bind') {
+          const { appId, tenant, owner } = session.identity;
+          if (!await ctx.repos.health.reserveMonitor(pin(owner), { appId, tenant })) {
+            const saved = await ctx.repos.health.monitor(pin(owner));
+            if (saved?.appId !== appId || saved.tenant !== tenant) throw new SetupError('changed');
+          }
+        }
+    } });
     this.sessions.delete(session.token);
     try {
       return await this.deps.read(async () => {
         const ctx = this.context(binding);
         if (ctx.config.ownerOpenId !== session.identity.owner || (preview.action === 'enable' && ctx.config.mode !== 'feishu')) throw new SetupError('changed');
-        if (preview.action === 'bind') {
-          const { appId, tenant, owner } = session.identity;
-          await ctx.repos.health.reserveMonitor(pin(owner), { appId, tenant });
-        }
         await recheck(ctx, session, preview.resources, true);
         return { ...await this.start(ctx, session.identity), saved: preview.action, resources: preview.resources };
       });

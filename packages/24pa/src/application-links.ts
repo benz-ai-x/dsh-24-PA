@@ -90,7 +90,7 @@ function renewal(error: unknown): string | undefined {
   } catch { return; }
 }
 
-export async function checkWecomService(scope: string, channel: Pick<WecomChannels, 'wecomOwnerUserid' | 'wecomRun'>,
+export async function checkWecomService(scope: string, channel: Pick<WecomChannels, 'wecomOwnerUserid' | 'wecomRun' | 'verifyServiceActor'>,
   repo: HealthRepo, configVersion: string) {
   if (!['wecom.identity', 'wecom.calendar', 'wecom.todo'].includes(scope)) throw new Error('未知的企微服务。');
   const save = async (name: string, state: ServiceState) => {
@@ -108,8 +108,13 @@ export async function checkWecomService(scope: string, channel: Pick<WecomChanne
   if (scope !== 'wecom.identity') {
     if (state === 'verified') {
       try {
-        await channel.wecomRun(scope === 'wecom.calendar' ? ['calendar', 'schedules', 'list'] : wecomTodoListArgs(1));
-      } catch (error) { state = failure(error); link = renewal(error); }
+        const { raw } = await channel.wecomRun(scope === 'wecom.calendar' ? ['calendar', 'schedules', 'list'] : wecomTodoListArgs(1));
+        await channel.verifyServiceActor(raw);
+      } catch (error) {
+        state = (await repo.identity('wecom'))?.changed ? 'changed' : failure(error);
+        if (state === 'changed') await save('wecom.identity', state);
+        else link = renewal(error);
+      }
     }
     checkedAt = await save(scope, state);
   }

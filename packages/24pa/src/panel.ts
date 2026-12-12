@@ -300,7 +300,7 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   [PANEL_RPC.actions.digestRunNow]: (runtime, payload) => runtime.digestRunNow(String(payload.planId ?? '')),
   [PANEL_RPC.actions.ttsProbe]: runtime => runtime.ttsProbe(),
   [PANEL_RPC.actions.ttsTest]: runtime => runtime.ttsTestSend(),
-  [PANEL_RPC.actions.robotOpen]: async runtime => ({ sessionId: await runtime.openLocalSession() }),
+  [PANEL_RPC.actions.robotOpen]: async (runtime, payload) => ({ sessionId: await runtime.openLocalSession(typeof payload.workspaceBinding === 'string' ? payload.workspaceBinding : null) }),
   [PANEL_RPC.actions.roleRegister]: async (runtime, payload) => {
     const definition = payload.definition as Record<string, unknown> | undefined;
     if (!definition || typeof definition !== 'object') throw new Error('缺少角色定义。');

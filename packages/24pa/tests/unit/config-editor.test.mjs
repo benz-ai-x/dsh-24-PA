@@ -403,7 +403,7 @@ describe('接入与设置的日常入口', () => {
     expect(win.document.activeElement).toBe(field('notifyChannel'));
     expect(field('calendarChannel')).toBeNull(); expect(field('todoChannel')).toBeNull();
     await change(field('notifyChannel'), 'wecom');
-    expect(container.querySelector('[aria-label="本次修改的影响"]').textContent).toContain('已有对象、计划和待发保留原目标');
+    expect(container.querySelector('[aria-label="本次修改的影响"]').textContent).toContain('已有对象、已固定的计划和待发保留原目标。更改默认通知时，未固定位置的旧简报会改投');
     win.confirm = vi.fn(() => false);
     await click(button('查看定时任务的发送位置'));
     await click(container.querySelector('#pa24-tab-home'));

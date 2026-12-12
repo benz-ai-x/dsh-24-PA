@@ -12,7 +12,7 @@ beforeEach(async () => {
   for (const name of ['lark', 'wecom']) {
     const path = join(f.root, name + '-cli');
     state = join(f.root, name + '.json');
-    await writeFile(state, JSON.stringify(name === 'lark' ? { ownerOpenId: 'owner', appId: 'cli_test_app' } : {}));
+    await writeFile(state, JSON.stringify(name === 'lark' ? { ownerOpenId: 'owner', appId: 'app' } : {}));
     await writeFile(path, '#!/usr/bin/env node\nprocess.env.PA24_' + name.toUpperCase() + '_STUB_STATE=' + JSON.stringify(state)
       + ';\nawait import(' + JSON.stringify(resolve('tests/helpers/stub-' + name + '-cli.mjs')) + ');\n');
     await chmod(path, 0o755); f.options[name + 'CliBin'] = path;
@@ -195,5 +195,18 @@ it('UX10 设置保存排队期间切换机器人，独占提交时重新核对�
   user(preview.confirmationText);
   await expect(confirm(preview)).rejects.toThrow('已变化');
   expect(await file()).toBe(original);
+  expect(f.rt.config.notifyChannel).toBe('feishu');
+});
+
+it('UX10 未固定投递的简报先核对原目标，预览后新增旧计划也不能按旧范围确认', async () => {
+  user('切换默认通知到企业微信');
+  const preview = await connect({ service: 'notify' });
+  const legacy = [{ id: 'original', title: '原简报', status: 'paused', voice: true }];
+  vi.spyOn(f.rt.repos.digests, 'listPlans').mockResolvedValue(legacy);
+  user(preview.confirmationText);
+  await expect(confirm(preview)).rejects.toThrow('已变化');
+  const blocked = await connect({ service: 'notify' });
+  expect(blocked).toMatchObject({ state: 'blocked', legacy });
+  expect(blocked.nextStep).toContain('语音');
   expect(f.rt.config.notifyChannel).toBe('feishu');
 });

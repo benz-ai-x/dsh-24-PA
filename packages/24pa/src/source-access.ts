@@ -1,8 +1,9 @@
+import { feishuCalendarAccess, feishuListAccess } from './feishu-resources.js';
 import { verifiedLarkUser } from './lark.js';
 import type { PaConfig } from './config.js';
-import type { SourceRegistration } from './source-config.js';
+import { SourceError, type SourceRegistration } from './source-config.js';
 import { unknownCapabilities, type SourceEvidence, type SourceIdentity } from './source-registry.js';
-import { wecomTodoListArgs, wecomWallTime } from './wecom.js';
+import { wecomActor, wecomTodoListArgs, wecomWallTime } from './wecom.js';
 
 interface SourceAccessDeps {
   config(): PaConfig;
@@ -42,25 +43,22 @@ export class SourceAccess {
         // 绑定已匹配而一致性结论未过（verified/tokenStatus 可能仍是刷新前的
         // 旧态）：隔刷新完成所需的时间重读一次。绑定不符是配置问题，重读只
         // 会掩盖真实不一致。
-        if (!boundToOwner(auth)) throw new Error(FEISHU_IDENTITY_MISMATCH);
+        if (!boundToOwner(auth)) throw new SourceError(FEISHU_IDENTITY_MISMATCH);
         await new Promise(resolve => setTimeout(resolve, this.deps.identityRetryDelayMs ?? FEISHU_IDENTITY_REREAD_DELAY_MS));
         auth = await read();
         user = verifiedUser(auth);
-        if (!user) throw new Error(FEISHU_IDENTITY_MISMATCH);
+        if (!user) throw new SourceError(FEISHU_IDENTITY_MISMATCH);
       }
       if ((auth.tenantKey && user.tenantKey && auth.tenantKey !== user.tenantKey) ||
         this.deps.feishuBindingMatches && !await this.deps.feishuBindingMatches(auth.appId, auth.tenantKey || user.tenantKey || '')) {
-        throw new Error('飞书应用或企业与已确认的主人归属不符，未读取来源。');
+        throw new SourceError('飞书应用或企业与已确认的主人归属不符，未读取来源。');
       }
       return { platform, ownerId: user.openId, authority: `app:${auth.appId}` };
     }
     const response = await this.deps.wecom(['identity', 'whoami']);
-    const raw = response.raw as { extra_identity_context?: unknown };
-    const context = String(raw?.extra_identity_context ?? response.data?.extra_identity_context ?? '').replace(/\s+/g, ' ');
-    const bot = /机器人身份：\s*名字：.+?\s*ID：([A-Za-z0-9_-]+)/.exec(context);
-    const person = /授权真人用户身份：\s*名字：.+?\s*ID：([A-Za-z0-9_-]+)/.exec(context);
-    if (!bot || !person) throw new Error('企微机器人和授权真人身份未核验一致，请重新检查接入。');
-    const identity = { platform, ownerId: person[1]!, authority: `bot:${bot[1]}` };
+    const actor = wecomActor(response.raw) ?? wecomActor(response.data);
+    if (!actor) throw new SourceError('企微机器人和授权真人身份未核验一致，请重新检查接入。');
+    const identity = { platform, ownerId: actor.ownerId, authority: actor.authority };
     await this.deps.observeWecomIdentity?.(identity);
     return identity;
   }
@@ -73,19 +71,18 @@ export class SourceAccess {
 
   private async feishu(source: SourceRegistration, result: SourceEvidence): Promise<SourceEvidence> {
     const identity = await this.identity('feishu');
-    if (source.ownerId && source.ownerId !== identity.ownerId) throw new Error('固定飞书 profile 与来源的主人身份尚未核验一致。');
+    if (source.ownerId && source.ownerId !== identity.ownerId) throw new SourceError('固定飞书 profile 与来源的主人身份尚未核验一致。');
     if (source.resourceKind === 'calendar') {
       let resourceId = source.resourceId;
       if (resourceId === 'primary') {
         const { data } = await this.deps.lark(['calendar', 'calendars', 'primary', '--as', 'user', '--user-id-type', 'open_id']);
         const matches = Array.isArray(data?.calendars) ? data.calendars.filter((row: any) => row.user_id === identity.ownerId && typeof row.calendar?.calendar_id === 'string' && row.calendar.calendar_id) : [];
-        if (matches.length !== 1) throw new Error('主日历未解析为唯一的本人日历，请核对实际日历 ID。');
+        if (matches.length !== 1) throw new SourceError('主日历未解析为唯一的本人日历，请核对实际日历 ID。');
         resourceId = matches[0].calendar.calendar_id;
       }
       const { data } = await this.deps.lark(['calendar', 'calendars', 'get', '--as', 'user', '--calendar-id', resourceId]);
-      if (data?.calendar_id !== resourceId || data?.is_deleted === true) throw new Error('日历标识不符或该身份已删除此日历。');
-      const role = String(data?.role ?? 'unknown');
-      const readable = ['reader', 'writer', 'owner'].includes(role), writable = ['writer', 'owner'].includes(role) && data.is_third_party !== true;
+      if (data?.calendar_id !== resourceId || data?.is_deleted === true) throw new SourceError('日历标识不符或该身份已删除此日历。');
+      const { role, readable, writable } = feishuCalendarAccess(data);
       return { ...result, state: 'verified', identity, resource: { kind: 'calendar', id: resourceId }, role,
         capabilities: { ...result.capabilities, read: readable ? 'allowed' : 'denied', create: writable ? 'allowed' : 'denied',
           update: writable ? 'allowed' : 'denied', cancel: writable ? 'allowed' : 'denied', reminders: writable ? 'allowed' : 'unknown', series: writable ? 'allowed' : 'unknown' },
@@ -94,11 +91,10 @@ export class SourceAccess {
     if (source.resourceKind === 'tasklist') {
       const { data } = await this.deps.lark(['task', 'tasklists', 'get', '--as', 'user', '--tasklist-guid', source.resourceId, '--user-id-type', 'open_id']);
       const list = data?.tasklist;
-      if (list?.guid !== source.resourceId) throw new Error('任务清单回执缺少匹配的真实 GUID。');
-      const owner = list.owner?.type === 'user' && list.owner.id === identity.ownerId;
-      const member = Array.isArray(list.members) ? list.members.find((row: any) => row.type === 'user' && row.id === identity.ownerId) : undefined;
-      const writable = !Number(list.archive_msec ?? 0) && (owner || member?.role === 'editor');
-      return { ...result, state: 'verified', identity, resource: { kind: 'tasklist', id: list.guid }, role: owner ? 'owner' : member?.role ?? 'unknown',
+      if (list?.guid !== source.resourceId) throw new SourceError('任务清单回执缺少匹配的真实 GUID。');
+      const { role, archived, writable } = feishuListAccess(list, identity.ownerId);
+      if (archived) throw new SourceError('任务清单已删除或归档，请重新选择清单。');
+      return { ...result, state: 'verified', identity, resource: { kind: 'tasklist', id: list.guid }, role,
         capabilities: { ...result.capabilities, read: 'allowed', create: writable ? 'allowed' : 'unknown' },
         message: '清单详情可读；清单协作权限与每项待办的负责人、完成和删除权限分别核验。' };
     }
@@ -116,11 +112,18 @@ export class SourceAccess {
       capabilities: Object.fromEntries(Object.keys(result.capabilities).map(key => [key, 'adapter_unavailable'])) as SourceEvidence['capabilities'],
       message: '当前固定版本企微 CLI 未暴露指定日历／清单容器的参数；需核验对应接口和授权，不能将此容器伪装为授权范围。' };
     const identity = await this.identity('wecom');
-    if (source.ownerId && source.ownerId !== identity.ownerId) throw new Error('企微机器人和授权真人身份未核验一致，请重新检查接入。');
+    if (source.ownerId && source.ownerId !== identity.ownerId) throw new SourceError('企微机器人和授权真人身份未核验一致，请重新检查接入。');
     const now = new Date(), end = new Date(now.getTime() + 60_000), zone = this.deps.config().timeZone;
-    await this.deps.wecom(source.domain === 'calendar'
+    const receipt = await this.deps.wecom(source.domain === 'calendar'
       ? ['calendar', 'schedules', 'list', '--begin-time', wecomWallTime(now, zone), '--end-time', wecomWallTime(end, zone)]
       : wecomTodoListArgs(1));
+    const actor = wecomActor(receipt.raw);
+    if (actor && (actor.ownerId !== identity.ownerId || actor.authority !== identity.authority)) {
+      await this.deps.observeWecomIdentity?.({ platform: 'wecom', ownerId: actor.ownerId, authority: actor.authority });
+      throw new SourceError('服务回执的企微身份与原绑定不符。');
+    }
+    const after = await this.identity('wecom');
+    if (after.ownerId !== identity.ownerId || after.authority !== identity.authority) throw new SourceError('企微身份已变化。');
     return { ...result, state: 'verified', identity, resource: { kind: 'authorized_scope', id: 'authorized' }, role: 'authorized_scope',
       capabilities: { ...result.capabilities, read: 'allowed', create: 'attemptable' },
       message: '当前真人授权范围可读；创建权限尚未核验，仅可按明确授权尝试，平台拒绝须如实报告，实际写入以回执为准。此范围不是可指定的公司／项目日历容器，既有对象覆盖和逐项角色须另行核验。' };

@@ -28,7 +28,7 @@ interface Preparation {
   view: Record<string, unknown>; patch?: Record<string, unknown>; morning?: GuidedMorning;
 }
 type Host = Pick<PaRuntime, 'repos' | 'config' | 'taskPlans' | 'sourceRegistry' | 'inspectWorkspace' | 'roleFor'
-  | 'checkAppAccess' | 'configurationImpact' | 'updateWorkspaceConfig'>;
+  | 'checkAppAccess' | 'legacyNotificationPlans' | 'configurationImpact' | 'updateWorkspaceConfig'>;
 
 function parseRequest(input: Record<string, unknown>): Request {
   if (input.goal === 'morning') {
@@ -126,13 +126,14 @@ export class SetupConversation {
     // A transition cannot run inside a workspace execution. Verify the live
     // target and owner inside the same exclusive transition as the editor.
     try {
-      await this.host.updateWorkspaceConfig(submission.patch, intent.binding, submission.sourcesHash, submission.sourceHash, submission.version, async () => {
-        const { patch, view } = await this.prepare(intent.request);
-        const owner = await this.owner(agent);
-        if (intent.expires <= Date.now() || owner.turn !== turn || intent.authority !== owner.authority ||
-          !owner.messages.some(message => Object.values(confirmation(intent.id)).includes(message.text)) || !patch ||
-          submission.fingerprint !== taskPlanFingerprint([this.deps.context().configVersion, patch, view])) throw new SetupChanged();
-      });
+      await this.host.updateWorkspaceConfig(submission.patch, { binding: intent.binding, sourcesHash: submission.sourcesHash,
+        sourceHash: submission.sourceHash, impactVersion: submission.version, verifyTarget: async () => {
+          const { patch, view } = await this.prepare(intent.request);
+          const owner = await this.owner(agent);
+          if (intent.expires <= Date.now() || owner.turn !== turn || intent.authority !== owner.authority ||
+            !owner.messages.some(message => Object.values(confirmation(intent.id)).includes(message.text)) || !patch ||
+            submission.fingerprint !== taskPlanFingerprint([this.deps.context().configVersion, patch, view])) throw new SetupChanged();
+      } });
     } catch (error) {
       if (error instanceof SetupChanged) throw error;
       const saved = (error as { code?: string }).code === 'workspace_config_not_applied';
@@ -170,7 +171,7 @@ export class SetupConversation {
         : result.state === 'unavailable' ? '当前企业未开放此能力，请联系企业管理员。'
         : result.state === 'timeout' ? '只读检查超时，结果未知，请先核对企业微信中对应授权。'
         : '请本人在宿主插件页启用官方企业微信插件，扫码连接并核对机器人和授权真人。';
-      return blocked(next, { service, reason: row?.changed ? 'changed' : result.state, ...('renewal' in result && result.renewal ? { renewal: result.renewal } : {}) });
+      return blocked(next, { service, reason: row?.changed ? 'changed' : result.state });
     }
     const identity = row.accepted, view = { service, identity };
     if (service === 'identity') return { view: { ...view, state: 'verified', message: '已核对企微真人和机器人，未改变来源和通知。日程、待办授权及推送送达需分别核验。' } };
@@ -178,8 +179,10 @@ export class SetupConversation {
     if (config.mode !== 'feishu') return blocked(demo, view);
     if (service === 'notify') {
       const changed = config.notifyChannel !== 'wecom';
+      const legacy = await this.host.legacyNotificationPlans();
+      if (changed && legacy.length) return blocked('以下旧计划仍随默认渠道投递。切换后可能改发企微且不支持语音。请先逐项核对并固定投递位置，再继续。未改动默认通知。', { ...view, legacy });
       return { view: { ...view, state: changed ? 'confirmation' : 'configured', from: config.notifyChannel, to: 'wecom',
-        message: '默认通知将发给上述企微真人，原计划投递目标保留。身份已核验，实际送达待回执。' },
+        message: '默认通知发给上述企微真人，已固定投递位置的计划不变。企微只发文字，实际送达待回执。' },
         ...(changed ? { patch: { notifyChannel: 'wecom' } } : {}) };
     }
 

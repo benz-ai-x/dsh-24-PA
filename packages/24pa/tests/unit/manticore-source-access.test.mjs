@@ -92,7 +92,8 @@ describe('来源只读检查的实际 CLI 契约', () => {
     const result = await access.check(row);
     expect(result.capabilities.create).toBe('attemptable');
     expect(result.identity).toEqual({ platform: 'wecom', ownerId: 'owner', authority: 'bot:bot-1' });
-    expect(calls.at(-1)).toEqual(['todo', 'list', '--status-filter', 'proceed', 'finished', '--limit', '1']);
+    expect(calls.at(-1)).toEqual(['identity', 'whoami']);
+    expect(calls.at(-2)).toEqual(['todo', 'list', '--status-filter', 'proceed', 'finished', '--limit', '1']);
     const before = calls.length;
     expect((await access.check({ ...row, resourceKind: 'tasklist', resourceId: 'project-list' })).capabilities.read).toBe('adapter_unavailable');
     expect(calls).toHaveLength(before);

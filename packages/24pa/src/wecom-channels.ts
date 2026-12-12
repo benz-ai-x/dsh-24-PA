@@ -6,7 +6,7 @@ import { observeCalendar } from './calendar-observation.js';
 // runtime; wecom-cli is not idempotent so every write goes through staged
 // operations first (spec 1.6).
 
-import { runWecomCli, WecomCliError, WECOM_SERVICE_NAMES, wecomWallTime, wecomParseWallTime, wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
+import { wecomActor, runWecomCli, WecomCliError, WECOM_SERVICE_NAMES, wecomWallTime, wecomParseWallTime, wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
 import { text, nowIso, isoDate, parseZonedRange, parseDue, eventFingerprint } from './util.js';
 import { taskPlanKey, saveTaskObservation } from './task-lifecycle.js';
 import { isCandidateOperation } from './external-operations.js';
@@ -102,6 +102,12 @@ export class WecomChannels {
     return this.identityChecking;
   }
 
+  async verifyServiceActor(raw: unknown) {
+    const actor = wecomActor(raw);
+    if (actor) await this.deps.checkIdentity?.({ ownerId: actor.ownerId, authority: actor.authority });
+    await this.wecomOwnerUserid(true);
+  }
+
   private async readOwnerIdentity(epoch: number): Promise<{ userid: string; name: string }> {
     if (this.wecomIdentityCache) return this.wecomIdentityCache;
     if (Date.now() - this.wecomIdentityFailedAt < 60_000) {
@@ -110,12 +116,10 @@ export class WecomChannels {
     try {
       const { raw } = await this.wecomRun(['identity', 'whoami']);
       if (epoch !== this.identityEpoch) throw new Error('该身份读取已被新的企微检查取代，请以新检查为准。');
-      const context = String((raw as any)?.extra_identity_context ?? '');
-      const match = /授权真人用户身份：\s*名字：(.+?)\s*ID：([A-Za-z0-9_\-]+)/.exec(context.replace(/\s+/g, ' '));
-      const bot = /机器人身份：\s*名字：.+?\s*ID：([A-Za-z0-9_\-]+)/.exec(context.replace(/\s+/g, ' '));
-      if (!match || !bot) throw new Error('whoami 未包含授权真人或机器人身份；请先在宿主「插件」页的「企业微信插件」里完成连接。');
-      await this.deps.checkIdentity?.({ ownerId: match[2]!, authority: `bot:${bot[1]}` });
-      this.wecomIdentityCache = { name: match[1]!.trim(), userid: match[2]! };
+      const actor = wecomActor(raw);
+      if (!actor) throw new Error('whoami 未包含授权真人或机器人身份；请先在宿主「插件」页的「企业微信插件」里完成连接。');
+      await this.deps.checkIdentity?.({ ownerId: actor.ownerId, authority: actor.authority });
+      this.wecomIdentityCache = { name: actor.name, userid: actor.ownerId };
       return this.wecomIdentityCache;
     } catch (error) {
       if (epoch === this.identityEpoch) {
@@ -521,7 +525,7 @@ export class WecomChannels {
         const errcode = (error as WecomCliError)?.errcode;
         const helpMessage = (error as WecomCliError)?.helpMessage;
         const state: WecomServiceCheck['state'] = errcode === 850002 ? 'unauthorized' : errcode === 850003 ? 'expired' : errcode === 853006 ? 'unavailable' : 'error';
-        services.push({ id: probe.id, state, message: (error as Error).message, helpMessage });
+        services.push({ id: probe.id, state, message: (error as Error).message, ...(helpMessage ? { helpMessage } : {}) });
         if (helpMessage) nextSteps.push(helpMessage);
         else if (state === 'unavailable') nextSteps.push(`该企业未开放「${WECOM_SERVICE_NAMES[probe.id]?.zh ?? probe.id}」机器人能力（853006），无法由助理侧修复。`);
       }

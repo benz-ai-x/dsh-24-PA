@@ -39,7 +39,7 @@ it('按项核验，已过期的待办不会拖累日程，恢复仅回读这一�
   expect(await request('wecom.todo')).toMatchObject({ state: 'verified' });
   expect((await read()).proofs['wecom.todo'].state).toBe('verified');
   const who = ['identity', 'whoami'];
-  expect(run.mock.calls.map(([argv]) => argv)).toEqual([who, wecomTodoListArgs(1), who, ['calendar', 'schedules', 'list'], who, wecomTodoListArgs(1)]);
+  expect(run.mock.calls.map(([argv]) => argv)).toEqual([who, wecomTodoListArgs(1), who, ['calendar', 'schedules', 'list'], who, who, wecomTodoListArgs(1), who]);
 });
 
 it.each([[850002, 'unauthorized'], [853006, 'unavailable'], [undefined, 'timeout']])('授权拒绝、未开放和超时均不泄露原始输出 %s', async (code, state) => {
@@ -60,7 +60,7 @@ it('机器人更换立即停止，不调用业务接口，不改原身份', asyn
   expect(links.changed).toBe(true);
   expect(links.proofs['wecom.calendar'].state).toBe('stale');
   expect((await f.rt.repos.health.identity('wecom')).accepted.authority).toBe('bot:bot-a');
-  expect(run).toHaveBeenCalledTimes(3);
+  expect(run).toHaveBeenCalledTimes(4);
 });
 
 it('旧证据、错误身份及未挂载工具均不提供可用结论', () => {
@@ -106,4 +106,14 @@ it('仅按工作区和主人记住目标，保留暂停晨报和复盘，排除�
   f.rt.config.ownerOpenId = owner;
   f.rt.backupWorkspaceId = 'different-workspace';
   expect((await read()).preferenceKey).not.toBe(first.preferenceKey);
+});
+
+it.each(['service', 'final'])('服务回执或结束复核换了身份时不能记为可用 %s', async step => {
+  const original = await run.getMockImplementation()();
+  run.mockResolvedValueOnce(original);
+  if (step === 'final') run.mockResolvedValueOnce({ raw: {} });
+  run.mockResolvedValueOnce({ raw: { extra_identity_context: '授权真人用户身份： 名字：本人 ID：current-user 机器人身份： 名字：新 ID：bot-b' } });
+  expect((await request('wecom.todo')).state).toBe('changed');
+  expect((await read()).proofs['wecom.todo'].state).toBe('fault');
+  expect((await f.rt.repos.health.identity('wecom')).accepted.authority).toBe('bot:bot-a');
 });

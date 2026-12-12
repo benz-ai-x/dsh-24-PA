@@ -31,10 +31,14 @@ const prompt = text =>
   });
 const waitWork = async (predicate, label, timeoutMs = 180_000) =>
   host.waitUntil(s => predicate(s.work ?? [], s), { timeoutMs, label });
-const waitToolResult = async (substr, label, timeoutMs = 90_000) => {
+const waitToolResult = async (substr, label, start = 0, timeoutMs = 90_000) => {
   for (let i = 0; i < timeoutMs / 500; i++) {
-    const hit = [...llm.log].reverse().find(r => r.toolResults.join('').includes(substr));
-    if (hit) return hit.toolResults.join('');
+    // Each request repeats the conversation including the setup guide and its error table.
+    const hit = llm.log.slice(start).reverse().map(r => r.toolResults.at(-1)).find(text => text?.includes(substr));
+    if (hit) return hit;
+    if (start && llm.log.slice(start).some(row => row.toolResults.at(-1)?.includes('returned invalid output'))) {
+      throw new Error('宿主拒绝了诊断工具回执，请检查输出是否能无损序列化为 JSON。');
+    }
     await new Promise(r => setTimeout(r, 500));
   }
   throw new Error(`等待工具结果（${label}，含 "${substr}"）超时；已有工具结果数：${llm.log.filter(r => r.toolResults.length > 0).length}`);
@@ -272,9 +276,11 @@ describe('F16 企微日程待办渠道（真实 Loader + 隔离 PG + 桩 wecom-c
 
     // 企业不可用（853006）：如实报告且不由助理侧修复话术。
     await writeStubState({ ownerUserid: 'wou_test_owner', calendarUnauthorized: true });
-    await writeScript({ mode: 'dispatch', leadTool: { name: 'pa24_connection', input: { action: 'wecom_check' } }, leadReply: '已检查。' });
+    await writeScript({ mode: 'dispatch', leadRequestText: '再检查一次日程授权', leadTool: { name: 'pa24_connection', input: { action: 'wecom_check' } }, leadReply: '已检查。' });
+    const start = llm.log.length;
     await prompt('再检查一次日程授权');
-    const check2 = await waitToolResult('853006', '企业不可用诊断');
+    const check2 = await waitToolResult('无法由助理侧修复', '企业不可用诊断', start);
+    expect(check2).toContain('853006');
     expect(check2).toContain('日程');
     expect(check2).toContain('无法由助理侧修复');
     await writeStubState({ ownerUserid: 'wou_test_owner' });
