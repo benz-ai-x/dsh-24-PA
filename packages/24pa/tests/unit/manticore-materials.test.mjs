@@ -427,38 +427,47 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     return row.id;
   }
 
-  if (sqlite) it('早期无草稿的手写版本保留同文候选，原识别重放不再发布', async () => {
-    const candidate = { summary: '准备报告', sourceQuote: '李工完成报告' };
-    const repeat = () => submit({ candidates: [candidate, candidate] });
-    const first = await repeat();
+  const identicalAction = { summary: '准备报告', sourceQuote: '李工完成报告' };
+  const repeatIdenticalActions = () => submit({ candidates: [identicalAction, identicalAction] });
+
+  if (sqlite) it.each(['正常', '缺少链接', '缺少派生证明', '文档不符', '交办不符'])('早期无草稿的手写版本遇到%s，原识别重放不再发布', async scenario => {
+    const first = await repeatIdenticalActions();
     const original = await f.rt.repos.notes.getVersion(first.versionId);
-    const { materialRevision, materialSource, originals, title, pageOrder, ...legacy } = original.content;
-    const content = { ...legacy, candidates: [candidate, candidate] };
-    await f.rt.repos.notes.updateVersion(first.versionId, { content: { ...content, ...freezeNoteDerivation(content, original.doc_snapshot, original.doc_snapshot, original.fingerprint) } });
-    await simulateLegacyPublicationParams('succeeded');
+    const { materialRevision, materialSource, originals, title, pageOrder, derivation, derivedStatus, ...legacy } = original.content;
+    const content = { ...legacy, candidates: [identicalAction, identicalAction] };
+    if (scenario !== '缺少派生证明')
+      Object.assign(content, freezeNoteDerivation(content, original.doc_snapshot, original.doc_snapshot, original.fingerprint));
+    await f.rt.repos.notes.updateVersion(first.versionId, { content });
+    const operationId = await simulateLegacyPublicationParams('succeeded');
     await f.rt.db.query('delete from pa24.note_material where note_id=$1', ['N-1']);
-    await approve(first.versionId);
-    for (let attempt = 0; attempt < 2; attempt++) expect(await repeat()).toMatchObject({ versionId: first.versionId, reused: true });
+    if (scenario === '文档不符') await f.rt.repos.operations.update(operationId, { status: 'succeeded', receipt: { docId: 'other' } });
+    if (scenario === '交办不符') await f.rt.db.query("update pa24.action_operation set work_item_id='other' where id=$1", [operationId]);
+    if (scenario === '缺少链接') await f.rt.db.query('update pa24.note_version set doc_url=null where id=$1', [first.versionId]);
+    if (scenario !== '缺少派生证明') await approve(first.versionId);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const replay = repeatIdenticalActions();
+      if (scenario === '缺少派生证明') expect(await replay).toMatchObject({ protectedDraft: true, published: false });
+      else if (scenario.endsWith('不符')) await expect(replay).rejects.toThrow('文档回执');
+      else expect(await replay).toMatchObject({ versionId: first.versionId, reused: true, docUrl: original.doc_url });
+    }
     const view = await detail();
     expect(view.material.revision).toBe(1);
     expect(view.versions).toHaveLength(1);
-    expect(view.material.draft.candidates.map(row => row.id)).toEqual(['legacy-1-0', 'legacy-1-1']);
+    expect(view.material.draft.candidates.map(row => row.id)).toEqual(scenario === '缺少派生证明' ? [] : ['legacy-1-0', 'legacy-1-1']);
     expect((await calls()).filter(row => row.args.includes('+create'))).toHaveLength(1);
   });
 
   if (sqlite) it.each(['已发布', '结果未知'])('两项相同行动在同一识别稿重放时保留各自编号，原操作%s', async state => {
-    const candidate = { summary: '准备报告', sourceQuote: '李工完成报告' };
-    const repeat = () => submit({ candidates: [candidate, candidate] });
-    if (state === '已发布') await repeat();
+    if (state === '已发布') await repeatIdenticalActions();
     else {
       await writeFile(join(f.root, 'lark.json'), JSON.stringify({ ownerOpenId: 'owner', failNext: { command: 'docs.create' } }));
-      await expect(repeat()).rejects.toThrow();
+      await expect(repeatIdenticalActions()).rejects.toThrow();
       await f.rt.db.query("update pa24.action_operation set status='unknown' where action='note.publish'");
     }
     const before = (await detail()).material;
     expect(new Set(before.draft.candidates.map(row => row.id)).size).toBe(2);
-    if (state === '已发布') expect(await repeat()).toMatchObject({ reused: true, version: 1 });
-    else await expect(repeat()).rejects.toThrow('未知');
+    if (state === '已发布') expect(await repeatIdenticalActions()).toMatchObject({ reused: true, version: 1 });
+    else await expect(repeatIdenticalActions()).rejects.toThrow('未知');
     expect((await detail()).material).toMatchObject({ revision: before.revision, draft: before.draft });
     expect((await calls()).filter(row => row.args.includes('+create'))).toHaveLength(1);
   });

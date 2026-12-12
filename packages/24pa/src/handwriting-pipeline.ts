@@ -570,7 +570,10 @@ export class HandwritingPipeline {
     // A cloud edit may not have been republished locally yet. Check before
     // replacing the draft or superseding its version; unknown is not unchanged.
     const verification = latest && !localEdits ? await this.verifyCurrentNote(note.id, { persist: true }) as { result: string; message: string } : null;
-    if (localEdits || latest?.content?.republishedFromDoc || (verification && verification.result !== 'matches')) {
+    // The fallback transcript alone cannot establish that a proposed
+    // derivation differs from the old publication. Never publish it on replay.
+    const missingDerivation = sqlite && latest && noteDerivedContent(latest).derivedStatus !== 'ready';
+    if (localEdits || missingDerivation || latest?.content?.republishedFromDoc || (verification && verification.result !== 'matches')) {
       return { noteId: note.id, revision: material.revision, recognized: true, protectedDraft: true, published: false,
         ...(verification ? { verification, docUrl: latest?.doc_url } : {}), diff: materialDiff(material.draft, draft),
         message: '新的识别结果已保存供对照；原草稿和已发布版本未被替换。请核对飞书原文与修订后单独发布。' + (verification?.message ?? '') };
@@ -584,7 +587,7 @@ export class HandwritingPipeline {
       const operation = original[0];
       if (original.length !== 1 || !operation || !latest.doc_id || operation.receipt?.docId !== latest.doc_id)
         throw new Error('早期手写版本缺少一致的文档回执，请先核对原发布。');
-      if (operation.status === 'succeeded') return this.publishedReceipt(latest);
+      if (operation.status === 'succeeded') return this.publishedReceipt(latest, operation);
       return this.finishPublication(item, operation, latest);
     }
     if (draftChanged) await notes.saveMaterial(note.id, material.revision, draft, 'recognition');
@@ -634,9 +637,9 @@ export class HandwritingPipeline {
     return crops;
   }
 
-  private publishedReceipt(version: Pick<NoteVersionRow, 'note_id' | 'version' | 'id' | 'doc_url'>) {
+  private publishedReceipt(version: Pick<NoteVersionRow, 'note_id' | 'version' | 'id' | 'doc_url'>, operation: ActionOperationRow) {
     return { noteId: version.note_id, version: version.version, versionId: version.id, reused: true,
-      docUrl: version.doc_url, message: '该版本此前已发布，未重复创建文档。' };
+      docUrl: version.doc_url ?? operation.receipt?.docUrl ?? null, message: '该版本此前已发布，未重复创建文档。' };
   }
 
   /**
@@ -686,7 +689,7 @@ export class HandwritingPipeline {
     const existing = await notes.getVersion(versionId);
     if (operation.status === 'succeeded') {
       if (!existing && this.deps.dbRef().kind === 'sqlite') throw new Error('原发布缺少冻结版本，请核对文档回执。');
-      return this.publishedReceipt(existing ?? { note_id: note.id, version, id: versionId, doc_url: operation.receipt?.docUrl ?? null });
+      return this.publishedReceipt(existing ?? { note_id: note.id, version, id: versionId, doc_url: null }, operation);
     }
     try {
       // A stored version is the read-back receipt. Finish only its local
