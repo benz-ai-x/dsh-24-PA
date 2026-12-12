@@ -6,6 +6,8 @@ export interface CalendarInstructionSource {
   id: string;
   name: string;
   mappings: Pick<SourceMapping, 'kind' | 'name'>[];
+  /** Other registered labels in an explicitly targeted title. These never select a calendar. */
+  topicNames?: string[];
 }
 
 /** A single, fully understood clause, evaluated once against the owner's message clock. */
@@ -101,7 +103,7 @@ export function assertDirectCalendarWords(words: string) {
 
 // A title alone never authorizes a write. After the date, time and verb,
 // accept one meeting noun preceded by a recognizable topic or registered label.
-const meetingNoun = /(?:日程|会议|开会|周例会|月例会|例会|周会|月会|年会|校友会|启动会|总结会|沟通会|会面|讨论会?|复盘会?|约谈|面谈|面试|评审会?|约会|培训会?|拜访|见面|聚餐|预约)$/u;
+const meetingNoun = /(?=(?:日程|会议|开会|周例会|月例会|例会|周会|月会|年会|校友会|启动会|总结会|沟通会|会面|讨论会?|复盘会?|约谈|面谈|面试|评审会?|约会|培训会?|拜访|见面|聚餐|预约)$)/gu;
 const topic = /^(?:项目|团队|个人|产品|技术|方案|需求|设计|业务|客户|开发|研发|销售|工作|小组|部门|进度|财务|项目进度|产品需求|产品设计|项目方案|team|[A-Z][A-Z0-9]{0,15})$/u;
 
 function instructionText(words: string) {
@@ -109,22 +111,31 @@ function instructionText(words: string) {
 }
 
 function meetingTopic(summary: string, sources: CalendarInstructionSource[]) {
-  const noun = meetingNoun.exec(summary);
-  if (!noun) return clarify();
-  const subject = summary.slice(0, noun.index).trim().replace(/的$/u, '').trim();
-  if (!subject) return { matches: [], qualified: false };
-  const qualified = /^(.+?)(公司|项目)$/u.exec(subject);
-  const label = qualified ? qualified[1]!.trim() : subject;
-  const kind = qualified?.[2] === '公司' ? 'company' : 'project';
-  const tokens = label.split(/\s+/u);
-  const matches = sources.filter(source => source.mappings.some(m => qualified
-    ? m.kind === kind && (m.name === label || m.name === subject)
-    : m.name === label || tokens.includes(m.name)));
-  const known = sources.some(source => source.mappings.some(m => m.name === label || m.name === subject));
-  if (!known && !tokens.every(word => topic.test(word) || sources.some(s => s.mappings.some(m => m.name === word)))) {
-    throw new Error('请明确一场单次会议的主题和日历，例如“明天下午三点安排项目讨论”。');
+  // A registered project can end in 周 or 月. Both 设计 + 周例会 and
+  // 设计周 + 例会 must be considered before selecting a single destination.
+  const matches = new Set<CalendarInstructionSource>();
+  const names = new Set(sources.flatMap(s => [...s.mappings.map(m => m.name), ...s.topicNames ?? []]));
+  let recognized = false, qualified = false;
+  for (const noun of summary.matchAll(meetingNoun)) {
+    const prefix = summary.slice(0, noun.index).trim();
+    if (!prefix) { recognized = true; continue; }
+    const subject = prefix.replace(/的$/u, '').trim();
+    if (!subject || subject.startsWith('的')) continue;
+    const qualifier = /^(.+?)(公司|项目)$/u.exec(subject);
+    const label = qualifier ? qualifier[1]!.trim() : subject;
+    const tokens = label.split(/\s+/u);
+    if (!names.has(label) && !names.has(subject) && !tokens.every(word => topic.test(word) || names.has(word))) continue;
+    recognized = true;
+    qualified ||= !!qualifier;
+    const kind = qualifier?.[2] === '公司' ? 'company' : 'project';
+    for (const source of sources) {
+      if (source.mappings.some(m => qualifier
+        ? m.kind === kind && (m.name === label || m.name === subject)
+        : m.name === label || tokens.includes(m.name))) matches.add(source);
+    }
   }
-  return { matches, qualified: !!qualified };
+  if (!recognized) throw new Error('请明确一场单次会议的主题和日历，例如“明天下午三点安排项目讨论”。');
+  return { matches, qualified };
 }
 
 function creationParts(words: string) {
@@ -153,7 +164,7 @@ export function namedCalendarSource(words: string, sources: CalendarInstructionS
   const selectors = sources.filter(row => calendarSelector(time, row.mappings.map(m => m.name)));
   const title = summary.split(/,|提前|时长|持续/u)[0]!.trim();
   const { matches, qualified } = meetingTopic(title, sources);
-  if (qualified && !matches.length) return clarify();
+  if (qualified && !matches.size) return clarify();
   const candidates = Array.from(new Set([...selectors, ...matches]));
   return candidates.length ? unique(candidates) : undefined;
 }
@@ -172,11 +183,14 @@ function creation(words: string, source: CalendarInstructionSource) {
 export function calendarInstruction(action: string, words: string, receivedAt: Date, timeZone: string, durationMinutes: number | null, source: CalendarInstructionSource): CalendarInstruction {
   if (!source?.id?.trim() || !source.name?.trim() || !Array.isArray(source.mappings)
     || source.mappings.some(m => !m || (m.kind !== 'company' && m.kind !== 'project') || typeof m.name !== 'string' || !m.name.trim())
+    || (source.topicNames !== undefined && (!Array.isArray(source.topicNames)
+      || source.topicNames.some(name => typeof name !== 'string' || !name.trim() || !words.includes(name))))
     || !timeZone || !Number.isFinite(receivedAt.getTime()) || words.length > 1000) return clarify();
   try { new Intl.DateTimeFormat('en', { timeZone }); } catch { return clarify(); }
   let request = instructionText(words);
   assertDirectCalendarWords(request);
-  const base = { timeZone, source: { id: source.id, name: source.name, mappings: [...source.mappings] } };
+  const base = { timeZone, source: { id: source.id, name: source.name, mappings: [...source.mappings],
+    ...(source.topicNames?.length && { topicNames: [...source.topicNames] }) } };
   if (action === 'calendar_cancel') {
     if (!cancel.test(request)) throw new Error('取消会议需主人明确确认取消这场会议。');
     return { ...base, action };

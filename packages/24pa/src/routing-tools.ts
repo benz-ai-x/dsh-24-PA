@@ -197,7 +197,12 @@ function calendarSource(quote: string, sources: SourceConfiguration, requested?:
   const sourceId = referenced ?? namedCalendarSource(quote, calendars);
   const { source } = selectSource(sources, 'calendar', { sourceId });
   if (requested && requested !== source.id) throw new Error('所选日历与主人指定的来源、映射或默认日历不符。');
-  return calendars.find(row => row.id === source.id)!;
+  const chosen = calendars.find(row => row.id === source.id)!;
+  // A named calendar takes precedence. Keep the topic vocabulary separate from
+  // its selectors, so a project name can describe the meeting without granting its calendar.
+  const topicNames = referenced ? [] : calendars.filter(row => row !== chosen).flatMap(row =>
+    row.mappings.map(m => m.name).filter(name => quote.includes(name)));
+  return topicNames.length ? { ...chosen, topicNames } : chosen;
 }
 
 /** The two tools the Lead has for new work (#349), over one acceptance interface. `pa24_route` names the items

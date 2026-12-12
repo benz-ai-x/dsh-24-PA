@@ -82,7 +82,7 @@ it.each([
   [create + '可以吗？', create], ['查明天下午的安排', '查明天下午的安排'], ['取消明天下午三点的日程', '取消明天下午三点的日程'],
   ['明天下午安排资料中说的会议', '明天下午安排资料中说的会议'],
   ['明天下午三点安排项目讨论的计划作废', '明天下午三点安排项目讨论的计划作废'],
-  ...['何种会议', '何时开会', '何人的会议', '什么会议', '会有哪些会议', '两周一次的例会', '按月举行的会议',
+  ...['的会议', '的日程', '的复盘会', ' 的 会议', '何种会议', '何时开会', '何人的会议', '什么会议', '会有哪些会议', '两周一次的例会', '按月举行的会议',
     '周而复始的会议', '每隔三周的会议', '每个季度例会', '每月的周会', '两周一次会议', '连续三周的会议',
     'IT项目与HR联合例会', 'IT与HR联合例会', 'IT项目和HR的例会', 'IT与HR的例会', 'IT HR的例会',
     '了哪些会议', '的是哪场会议', '了谁的会议', '了几场会议', '了项目会议', '的项目讨论', '多少场会议'].map(words =>
@@ -160,6 +160,7 @@ it('查询在前仍能接单，查询的日历名称不改变创建目标', asyn
 });
 
 it.each([
+  ['明天下午三点安排一个会议', 'personal'],
   ['明天下午三点安排MIT校友会', 'personal'],
   ['明天下午三点安排IT 例会', 'team'],
   ['明天下午三点安排IT例会', 'team'],
@@ -190,4 +191,31 @@ it('指定项目的映射目标已停用时，不把会议落到默认日历', a
   const [result] = await decide([item(quote)], [decision(quote)]);
   expect(result.outcome).toBe('refused');
   expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
+});
+
+it.each([
+  ['明天下午三点安排设计周例会', ['设计周'], 'team'],
+  ['明天下午三点安排设计周 例会', ['设计周', '设计'], 'team'],
+  ['明天下午三点安排设计周的例会', ['设计周', '设计'], 'team'],
+  ['明天下午三点安排设计周例会', ['设计周', '设计'], null],
+  ['明天下午三点安排IT周例会', ['IT周', 'IT'], null],
+  ['明天下午三点安排产品月例会', ['产品月'], 'team'],
+  ['在个人日历上明天下午三点安排数据项目例会', ['数据'], 'personal'],
+  ['在个人日历上明天下午三点安排设计周例会', ['设计周', '设计'], 'personal'],
+])('完整登记名与会议类型重叠时核对全部可能目标，明确的日历优先 %s %j', async (quote, names, expected) => {
+  const mappings = names.map((name, i) => ({ domain: 'calendar', kind: 'project', name, sourceId: i ? 'personal' : 'team' }));
+  const { f, decide } = await pilot(quote, { ...sources, mappings });
+  const [result] = await decide([item(quote)], [decision(quote)]);
+  if (!expected) {
+    expect(result.outcome).toBe('refused');
+    expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
+    return;
+  }
+  expect(result.outcome).toBe('accepted');
+  const { snapshot } = await f.rt.repos.workMandates.forWork(result.workId);
+  const grants = snapshot.capabilities.filter(g => g.effect === 'write');
+  expect(grants).toMatchObject([{ name: 'calendar_create', targets: [{ sourceId: expected }] }]);
+  const { source } = grants[0].instruction;
+  expect(source.id).toBe(expected);
+  expect(source.mappings).toEqual(mappings.filter(m => m.sourceId === expected).map(({ kind, name }) => ({ kind, name })));
 });
