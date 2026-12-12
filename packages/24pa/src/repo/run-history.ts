@@ -17,13 +17,13 @@ const EXECUTIONS = `(select r.id, r.work_item_id, r.skill_id, r.version_id, r.pl
       when o.status = 'unknown' then 'unknown' when o.status in ('failed','dead') then 'failed' else 'not_requested' end,
     r.progress, r.result, r.snapshot, false, cast(null as text), r.created_at, cast(null as text), r.created_at, r.updated_at,
     'worker', r.source from pa24.worker_run r left join pa24.outbox o on o.dedup_key = r.outbox_key)`;
+/** A Worker's run that never began is kept in the ledger as rejected. One given up because the session of its start
+ *  could not be gone on with (#346) says so by its stop reason, and the run history shows it as that: abandoned. */
 const EVENTS = `(select t.id, p.title, t.plan_id, t.run_id, t.source, t.status, t.reason, t.created_at, t.updated_at, t.occurrence, t.snapshot,
   'skill' as record_kind, s.work_item_id, s.skill_id from pa24.plan_trigger t left join pa24.digest_plan p on p.id = t.plan_id left join pa24.skill_run s on s.id = t.run_id
   union all select r.id, w.title, cast(null as text), r.id, r.source,
     case when r.stop_reason = 'abandoned' then 'abandoned' else r.status end, r.progress, r.created_at, r.updated_at, cast(r.created_at as text), r.snapshot,
   'worker', r.work_item_id, cast(null as text) as skill_id from pa24.worker_run r join pa24.work_item w on w.id = r.work_item_id where r.status = 'rejected')`;
-/** A Worker's run that never began is kept in the ledger as rejected. One given up because the session of its start
- *  could not be gone on with (#346) says so by its stop reason, and the run history shows it as that: abandoned. */
 const RUN_SOURCE = `case when r.record_kind = 'worker' then r.source when r.trial then 'trial'
   when r.snapshot->'continuation'->>'fromRunId' is not null then
     case when coalesce(r.snapshot->'continuation'->>'instruction', '') <> '' then 'continuation' else 'rerun' end
