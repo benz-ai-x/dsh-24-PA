@@ -104,6 +104,8 @@ window.__ModuleLoader__.load({
       .pa24-icon-tile{width:40px;height:40px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;background:var(--tone-bg);color:var(--tone)}.pa24-tone-blue{--tone:var(--pa-blue);--tone-bg:var(--pa-blue-bg)}.pa24-tone-green{--tone:var(--pa-green);--tone-bg:var(--pa-green-bg)}.pa24-tone-violet{--tone:var(--pa-violet);--tone-bg:var(--pa-violet-bg)}.pa24-tone-amber{--tone:var(--pa-amber);--tone-bg:var(--pa-amber-bg)}.pa24-tone-danger{--tone:var(--pa-danger);--tone-bg:var(--pa-danger-bg)}.pa24-tone-neutral{--tone:var(--pa-muted);--tone-bg:var(--pa-soft)}.pa24-badge{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:6px;background:var(--tone-bg);color:var(--tone);font-size:11px;font-weight:600;line-height:1.7;white-space:nowrap}
       .pa24-header{display:flex;align-items:center;justify-content:space-between;gap:24px;margin-bottom:16px}.pa24-identity{display:flex;align-items:center;gap:12px}.pa24-brand{width:44px;height:44px;border-radius:11px;background:var(--pa-brand);color:#fff;display:inline-flex;align-items:center;justify-content:center}.pa24-brand svg{width:24px;height:24px}.pa24-title-row{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}.pa24-tagline{color:var(--pa-muted);font-size:13px}
 
+      .pa24-fs-setup{overflow-wrap:anywhere}.pa24-fs-setup .pa24-row{flex-wrap:wrap}.pa24-fs-setup .pa24-row>*{min-width:0;max-width:100%}.pa24-fs-setup input{width:min(210px,100%);padding:8px 10px;background:var(--pa-surface);color:var(--pa-ink);border:1px solid var(--pa-line);border-radius:8px}.pa24-fs-setup label{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+      .pa24-fs-identity,.pa24-fs-browser,.pa24-fs-preview{margin:14px 0;padding:14px;border-radius:12px;background:var(--pa-soft)}.pa24-fs-preview,.pa24-fs-browser,.pa24-fs-options{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}.pa24-fs-items{max-height:290px;overflow:auto}.pa24-fs-name{flex:1 1 220px}.pa24-fs-item{padding:10px 2px;border-bottom:1px solid var(--pa-line)}.pa24-fs-feedback{margin:12px 0}.pa24-fs-feedback:empty{display:none}.pa24-fs-preview .pa24-example{display:block;border:1px solid var(--pa-line)}
       .pa24-notice{display:flex;gap:10px;align-items:flex-start;padding:12px 15px;border:1px solid color-mix(in srgb,var(--tone) 16%,transparent);border-radius:12px;color:var(--tone);background:var(--tone-bg);font-size:12px;margin-bottom:20px}.pa24-notice>svg{margin-top:1px}.pa24-notice>div{flex:1;min-width:0}
       .pa24-error{padding:16px;border:1px solid var(--pa-danger);border-radius:12px;background:var(--pa-danger-bg);margin:14px 0;color:var(--pa-danger);overflow-wrap:anywhere}
       .pa24-tabs{display:flex;gap:6px;border-bottom:1px solid var(--pa-line);margin:0 0 18px;overflow-x:auto;scrollbar-width:thin;padding:3px 0 10px}.pa24-tabs button{flex-shrink:0;min-height:40px;padding:8px 12px;background:transparent;border:1px solid transparent;border-radius:9px;color:var(--pa-muted);font-weight:500}.pa24-tabs button[aria-selected=true]{background:var(--tone-bg);color:var(--tone);font-weight:650}
@@ -1191,6 +1193,157 @@ window.__ModuleLoader__.load({
                 h('button', { type: 'button', disabled: busy || cleanId !== test.id, onClick: () => void run(async () => { const result = await rpc('action', { type: 'health.test.cleanup', workspaceBinding: binding, testId: test.id, confirm: true }); setCleanId(''); return result.cleanup?.message; }) }, L('清理测试对象', 'Clean up test object')))))),
             data?.traffic && h('details', null, h('summary', null, L('完整收发集合统计', 'Complete traffic totals')), h('p', { className: 'pa24-meta' }, data.traffic.coverage),
               fields((data.traffic.channels || []).map(row => [`${row.channel} · ${row.status}`, L(`${row.count} 条`, `${row.count} rows`)])), fields((data.traffic.inbox || []).map(row => [`${row.source} · ${row.kind} · ${row.status}`, L(`${row.count} 条`, `${row.count} rows`)]))));
+        }
+
+        function feishuProblem(code) {
+          return ({
+            connector: L('没有可用的飞书连接器。请在宿主插件页安装或修复官方飞书插件。', 'The Feishu connector is unavailable. Install or repair the official connector in Plugins.'),
+            unconfigured: L('请在飞书插件中先关联应用，再登录本人账号。', 'Link an app in the Feishu plugin, then sign in with your own account.'),
+            signedOut: L('尚未登录。请本人在飞书插件登录，再回来核验。', 'Sign in to the Feishu plugin yourself, then return here to check.'),
+            expired: L('登录授权已过期或未核实。请到飞书插件重新授权。', 'Authorization expired or could not be verified. Sign in again in the Feishu plugin.'),
+            app: L('登录应用与原应用不符。请切回原应用，原配置已保留。', 'This is a different app. Return to the original app. The previous settings are intact.'),
+            owner: L('当前账号与原主人或刚才核验的账号不符。请切回本人账号。', 'The account differs from the owner or the account just checked. Switch back to your own account.'),
+            tenant: L('企业身份已变化或无法确认，请核对原账号所属企业。', 'The organization changed or could not be confirmed. Check the original account.'),
+            stale: L('本次核验已失效。请重新核验登录。', 'This check has expired. Check sign-in again.'),
+            changed: L('工作区、配置、权限或目标已变化。请刷新并重新核验。', 'Workspace, settings, permissions or target changed. Refresh and check again.'),
+            storage: L('快速接入仅支持 SQLite 工作区。仍可使用原配置入口。', 'Quick setup is available for SQLite workspaces. The original settings are still available.'),
+            notApplied: L('配置已保存但重载失败。请到工作区核对生效版本，勿重复保存。', 'Saved, but reload failed. Check the active version in Workspace before trying again.'),
+            denied: L('当前账号没有访问权限。请在飞书授权后重新核对。', 'This account lacks access. Grant permission in Feishu, then check again.'),
+            deleted: L('目标已删除、归档或找不到。请重新获取列表并选择。', 'The target is deleted, archived or missing. Reload the list and choose again.'),
+            name: L('请输入单行名称，最多 100 个字符、256 字节。', 'Enter a one-line name of up to 100 characters and 256 bytes.'),
+            incomplete: L('未能完整读取列表。请重新获取，或在飞书核对。', 'The list is incomplete. Reload it or check in Feishu.'),
+            exists: L('已有同名对象，请在列表中核对标识并选择。', 'An item with this name exists. Compare the IDs in the list and select it.'),
+            disabled: L('该来源已停用。请先在参数配置中核对。', 'This source is disabled. Review it in Settings first.'),
+            ambiguous: L('此资源已登记多次，请在参数配置中明确选择来源。', 'This resource has several registrations. Select the intended source in Settings.'),
+            reconcile: L('已有创建记录，先在飞书核对并刷新列表。不会重复创建，仍需单独选择保存位置。', 'A creation attempt is on record. Check Feishu and refresh the list. No duplicate will be created. Choose the destination separately.'),
+            partial: L('请先选择日历、清单和文档目录。', 'Choose a calendar, task list and docs folder first.'),
+            credentials: L('还缺机器人应用凭据，请到参数配置核对。', 'Review the missing bot credentials in Settings.'),
+            timeout: L('核验超时。请核对账号和实际目标后再继续。', 'Check timed out. Review your account and actual target before continuing.'),
+            offline: L('连接中断。恢复后请先核对实际结果，再继续。', 'Connection lost. Verify the result after reconnecting before continuing.'),
+          })[code] || L('无法核实飞书回执，请检查连接与授权后重试。', 'Could not verify the Feishu response. Check connectivity and authorization, then try again.');
+        }
+
+        function FeishuSetup({ helpers }) {
+          const { state, offline, openFeishuPlugin, refresh, openCard } = helpers;
+          const binding = state.workspaceBinding, config = state.workspace?.config;
+          const [view, setView] = React.useState({}), [busy, setBusy] = React.useState(''), [name, setName] = React.useState(''), [query, setQuery] = React.useState('');
+          const current = React.useRef(null), token = React.useRef(''), feedback = React.useRef(null);
+          const invalidate = () => {
+            current.current?.abort();
+            current.current = null;
+            if (token.current) void rpc('feishu.setup', { op: 'cancel', workspaceBinding: binding, token: token.current }).catch(() => {});
+            token.current = '';
+          };
+          const leave = () => { invalidate(); setView({}); setBusy(''); setName(''); setQuery(''); };
+          React.useEffect(() => () => invalidate(), [binding]);
+          React.useEffect(() => {
+            if (!busy && view.configVersion && view.configVersion !== state.workspace?.configVersion) {
+              invalidate(); setView({ problem: 'changed' });
+            }
+          }, [busy, view.configVersion, state.workspace?.configVersion]);
+          React.useEffect(() => {
+            if (!view.expires) return;
+            const timer = setTimeout(() => {
+              if (!current.current) { invalidate(); setView({ problem: 'stale' }); }
+            }, Math.max(0, view.expires - Date.now()));
+            return () => clearTimeout(timer);
+          }, [view.expires, busy]);
+          React.useEffect(() => {
+            if (!busy && (view.preview || view.problem || view.saved || view.created)) feedback.current?.focus();
+          }, [busy, view]);
+          if (!binding || !config) return null;
+          const { account, page, preview } = view;
+          const disabled = !!(busy || helpers.busy || offline);
+          const labels = { calendar: L('日历', 'Calendar'), tasklist: L('任务清单', 'Task list'), folder: L('文档目录', 'Docs folder') };
+          const access = { read: L('只读', 'Read only'), write: L('角色允许编辑', 'Editor role'), unknown: L('写入待验证', 'Writing unverified'), deleted: L('已删除或归档', 'Deleted or archived'), denied: L('权限不足', 'Insufficient permission') };
+          const summary = item => h('div', { className: 'pa24-fs-name' }, h('strong', null, item.name || item.id),
+            h('p', { className: 'pa24-meta' }, item.primary && L('本人主日历 · ', 'My primary calendar · '), access[item.access], ' · ', item.id));
+          const run = async (op, payload = {}) => {
+            if (disabled || current.current) return;
+            if (op === 'check') invalidate();
+            const abort = new AbortController();
+            current.current = abort;
+            setBusy(op);
+            if (op === 'list') { setQuery(''); setName(''); }
+            try {
+              const next = await rpc('feishu.setup', { workspaceBinding: binding, op, token: token.current, ...payload }, abort.signal);
+              if (current.current !== abort || next.workspaceBinding !== binding) return;
+              if (next.saved || next.problem === 'notApplied') {
+                await refresh().catch(() => {});
+                if (current.current !== abort) return;
+              }
+              const clear = next.saved || next.token || op === 'check' || ['signedOut', 'expired', 'stale', 'app', 'owner', 'tenant', 'changed', 'notApplied', 'connector'].includes(next.problem);
+              if (clear) token.current = next.token || '';
+              setView({ ...(clear ? {} : { account, page: op === 'list' ? undefined : page, bound: view.bound, expires: view.expires,
+                configVersion: view.configVersion, credentials: view.credentials, mode: view.mode, checkedAt: view.checkedAt }), ...next });
+            } catch {
+              if (current.current === abort) { token.current = ''; setView({ problem: 'offline' }); }
+            } finally {
+              if (current.current === abort) { current.current = null; setBusy(''); }
+            }
+          };
+          const action = (image, label, op, payload = {}, primary = false) => h('button', { type: 'button', disabled, onClick: () => void run(op, payload), className: primary ? 'pa24-primary' : '' }, icon(image), label);
+          const confirm = { bind: L('确认这是我的账号', 'Confirm my account'), save: L('确认保存目标', 'Save destination'), enable: L('确认启用飞书模式', 'Enable Feishu mode'), create: L('确认在飞书创建', 'Create in Feishu') };
+          const complete = !!(config.folderToken && config.tasklistId && config.calendarId);
+          const rows = page?.items.filter(item => (item.name + ' ' + item.id).toLowerCase().includes(query.toLowerCase().trim()));
+          const target = preview?.resources?.[0];
+          const folder = parent => parent ? parent.name + ' · ' + parent.id : L('我的云空间', 'My Drive');
+          return h('section', { className: 'pa24-card pa24-fs-setup', 'aria-busy': !!busy },
+            sectionHead('plug', L('连接我的飞书', 'Connect my Feishu'), L('先在宿主「插件 → 飞书」关联应用并登录，再核验本人账号。核验不会创建资源。', 'Link an app and sign in under Plugins → Feishu, then check your account. Checking creates no resources.'), null, 'blue'),
+            h('div', { className: 'pa24-row' },
+              openFeishuPlugin && h('button', { type: 'button', disabled, onClick: openFeishuPlugin }, icon('external'), L('打开飞书插件', 'Open Feishu plugin')),
+              action('refresh', account ? L('重新核验', 'Check again') : L('核验登录账号', 'Check sign-in'), 'check', {}, !account),
+              (account || busy) && h('button', { type: 'button', disabled: busy === 'confirm', onClick: leave }, L('退出设置', 'Exit setup'))),
+            config.larkProfile !== 'default' && h('p', { className: 'pa24-meta' }, L('正在核验具名配置，插件页仅管理当前生效账号。', 'Checking a named profile. The plugin page manages only the current account.'), ' ', config.larkProfile),
+            busy && h('p', { role: 'status' }, busy === 'confirm' ? L('正在执行确认并核对回执…', 'Applying and checking the result…') : L('正在核验，请稍候…', 'Checking…')),
+            account && h('div', { className: 'pa24-fs-identity' },
+              h('div', { className: 'pa24-row' }, h('strong', null, account.name || account.owner), badge(view.bound ? L('已核对主人', 'Owner verified') : L('待本人确认', 'Awaiting your confirmation'), view.bound ? 'green' : 'amber')),
+              h('p', { className: 'pa24-meta' }, account.owner, ' · ', L('应用 ', 'App '), account.appId, ' · ', account.tenant || L('企业待核验', 'Organization unverified'), ' · ', date(view.checkedAt, config.timeZone))),
+            h('div', { tabIndex: -1, ref: feedback, className: 'pa24-fs-feedback', 'aria-live': 'polite' },
+              (offline || view.problem) && h('p', { role: 'alert', className: 'pa24-error' },
+                view.saved && L('已保存，随后复核未通过。', 'Saved, but the follow-up check failed. '), feishuProblem(offline ? 'offline' : view.problem),
+                view.reason && ' ' + feishuProblem(view.reason)),
+              !view.problem && view.saved && h('div', null, h('p', { role: 'status' },
+                view.saved === 'bind' ? L('本人账号已保存。接下来可逐项选择资源。', 'Account saved. You can now choose individual resources.')
+                  : view.saved === 'enable' ? view.connected ? L('飞书模式已生效，机器人已连接。实际收发仍需验证。', 'Feishu mode is active and the bot is connected. Message delivery still needs verification.') : L('飞书模式已保存，机器人尚未连接。', 'Feishu mode saved. Bot offline.')
+                    : L('目标已生效，已复核读取权限。', 'Destination active. Read access checked.')), view.resources?.map(item => h('div', { key: item.kind }, summary(item)))),
+              view.created && h('p', { role: 'status' }, L('已在飞书创建并核对。请在下方单独选择是否使用。', 'Created and checked in Feishu. Choose below whether to use it.')),
+              preview && h('div', { className: 'pa24-fs-preview' },
+                preview.action === 'bind' && h('p', null, L('将此账号设为当前工作区的主人。绑定后不能在此更换或清空，机器人暂不启用。', 'Make this account the owner of this workspace. It cannot be replaced or cleared here. The bot stays off.')),
+                preview.action === 'create' && h('p', null, L('将在飞书新建', 'Create in Feishu '), labels[preview.kind], '「', preview.name, '」', preview.kind === 'folder' && ' · ' + folder(preview.parent), L('。只创建一个对象，不更改当前默认目标。', '. Creates one item without changing the current destination.')),
+                preview.action === 'enable' && h('p', null, L('切换为飞书模式，使用已配置的应用凭据连接机器人。此操作不发送测试消息。', 'Switch to Feishu mode and connect the bot with the configured credentials. No test message will be sent.')),
+                preview.action === 'save' && h('p', null, target.kind === 'folder'
+                  ? config.wikiNodeToken ? L('更改备用目录。笔记仍优先保存到原知识库，不搬移历史文件。', 'Change the fallback folder. The existing wiki keeps priority. No files move.')
+                    : L('以后在此目录保存文档，不搬移历史文件。', 'New documents will use this folder. Existing files stay in place.')
+                  : L('将飞书设为本项默认渠道，使用以下来源。保留原有计划、来源和历史。', 'Use Feishu and the source below by default for this category. Existing plans, sources and history stay in place.')),
+                preview.resources?.map(item => h('div', { key: item.kind }, labels[item.kind], summary(item))),
+                preview.impact && h(ConfigurationImpact, { impact: { data: preview.impact } }),
+                h('div', { className: 'pa24-row' },
+                  action('check', confirm[preview.action], 'confirm', { ticket: preview.ticket, impactVersion: preview.impact?.version, confirm: true }, true),
+                  h('button', { type: 'button', disabled, onClick: () => preview.action === 'bind' ? leave() : setView({ ...view, preview: undefined }) }, L('取消', 'Cancel'))))),
+            view.bound && !preview && h('div', { className: 'pa24-fs-options' },
+              h('div', { className: 'pa24-row' }, action('calendarRange', L('选择日历', 'Choose calendar'), 'list', { kind: 'calendar' }),
+                action('tasks', L('选择任务清单', 'Choose task list'), 'list', { kind: 'tasklist' }),
+                action('folder', L('选择文档目录', 'Choose docs folder'), 'list', { kind: 'folder' })),
+              page && h('div', { className: 'pa24-fs-browser' },
+                h('div', { className: 'pa24-row' }, h('h3', null, labels[page.kind], page.kind === 'folder' && ' · ' + folder(page.parent)),
+                  page.parent && action('folder', L('返回云空间', 'Back to My Drive'), 'list', { kind: 'folder' }),
+                  h('input', { type: 'search', value: query, disabled, onChange: e => setQuery(e.target.value), 'aria-label': L('在本页筛选', 'Filter this page'), placeholder: L('按名称筛选本页', 'Filter this page by name') })),
+                h('div', { className: 'pa24-fs-items' },
+                  rows.length === 0 && h('p', { className: 'pa24-meta' }, page.items.length ? L('本页没有匹配项。', 'No matches on this page.') : L('本页没有可列出的资源。', 'No resources on this page.')),
+                  rows.map(item => h('div', { key: item.id, className: 'pa24-row pa24-fs-item' }, summary(item),
+                    !['deleted', 'denied'].includes(item.access) && h('div', { className: 'pa24-row' },
+                      item.kind === 'folder' && action('folder', L('进入', 'Open'), 'list', { kind: 'folder', into: item.id }),
+                      action('check', L('选择', 'Select'), 'preview', { id: item.id }))))),
+                page.more && action('refresh', L('下一页', 'Next page'), 'list', { kind: page.kind, next: true }),
+                page.kind !== 'calendar' && h('div', { className: 'pa24-row' },
+                  h('label', null, L('新建专用', 'Create a dedicated '), labels[page.kind], h('input', { value: name, disabled, maxLength: 100, onChange: e => setName(e.target.value), placeholder: L('名称', 'Name') })),
+                  action('plus', L('预览创建', 'Preview creation'), 'createPreview', { name }))),
+              view.mode === 'demo' && h('div', { className: 'pa24-helper' },
+                h('p', null, L('仍处于体验模式。账号和资源可以分次保存，尚未启用机器人收发。', 'Still in demo mode. You can save one setting at a time. Bot messaging is off.')),
+                !complete ? h('p', null, L('启用前还需确认日历、任务清单和文档目录。', 'A calendar, task list and docs folder are required before enabling.'))
+                  : view.credentials ? action('plug', L('核对并预览启用', 'Check and preview activation'), 'enablePreview')
+                    : h('button', { type: 'button', disabled, onClick: () => openCard('config') }, L('核对机器人应用凭据', 'Review bot credentials')))));
         }
 
         function FeishuDetail({ state, busy, button, openRobot, openRepair }) {
@@ -3112,7 +3265,8 @@ window.__ModuleLoader__.load({
             body: ({ state }) => h('div', null,
               capLine(L('消息通道', 'Messaging'), state.transport && state.transport.connected ? L('长连接已启动', 'Connected') : L('未启动', 'Not started')),
               capLine(L('账号登录', 'Account sign-in'), state.diagnostics && state.diagnostics.auth ? (state.diagnostics.auth.state === 'ok' ? L('有效', 'Valid') : state.diagnostics.auth.message) : L('尚未检查', 'Not checked'))),
-            detail: helpers => h(FeishuDetail, helpers),
+            detail: helpers => h(React.Fragment, null,
+              h(FeishuSetup, { key: helpers.state.workspaceBinding, helpers }), h(FeishuDetail, helpers)),
           },
           {
             id: 'weixin', cat: 'setup', tone: 'green', icon: 'chat', title: ['微信 ClawBot', 'WeChat ClawBot'],

@@ -1,0 +1,171 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { fixture, join, readFile, writeFile } from '../helpers/runtime.mjs';
+import { confirmation, installSetupCli } from '../helpers/feishu-setup.mjs';
+import { verifiedLarkUser } from '../../lib/lark.js';
+
+let f, cli, path, binding, runtime;
+const api = (op, args = {}) => runtime.feishuSetup.handle({ workspaceBinding: binding, op, ...args });
+const bind = async () => {
+  const check = await api('check');
+  expect(check).toMatchObject({ bound: false, preview: { action: 'bind' } });
+  const result = await api('confirm', confirmation(check));
+  expect(result).toMatchObject({ bound: true, saved: 'bind' });
+  return result.token;
+};
+const restart = async () => {
+  await runtime.stop();
+  runtime = f.make();
+  await runtime.start();
+  binding = runtime.snapshot().workspaceBinding;
+};
+beforeEach(async () => {
+  f = await fixture();
+  cli = await installSetupCli(f.root);
+  f.options.larkCliBin = cli.path;
+  runtime = f.rt;
+  path = await f.workspace('owner');
+  await runtime.start();
+  await runtime.bind(path, true, null);
+  binding = runtime.snapshot().workspaceBinding;
+});
+afterEach(async () => { vi.restoreAllMocks(); await f.cleanup(); });
+
+it('核验官方与旧版回执，冲突的证据、无连接器、授权失效和超时均不认主', async () => {
+  const data = { verified:true, identities:{ user:{ tokenStatus:'valid' } } };
+  expect(verifiedLarkUser(data)).toBe(true);
+  expect(verifiedLarkUser({ ...data, identities:{user:{ ...data.identities.user, verified:false }} })).toBe(false);
+  await runtime.handleInbound({ eventId:'first', kind:'message', senderOpenId:'ou_friend', chatType:'p2p', text:'你好' });
+  expect((await runtime.repos.inbox.get('first')).status).toBe('rejected');
+  expect(runtime.config.ownerOpenId).toBe('');
+  const check = await api('check');
+  expect(check).toMatchObject({ bound:false, account:{ name:'李明', owner:'ou_friend' } });
+  await cli.change({ user: { status: 'missing' } });
+  expect(await api('confirm', confirmation(check))).toMatchObject({ problem:'signedOut' });
+  await cli.change({ user: { ...cli.initial.user, verified:false } });
+  expect(await api('check')).toMatchObject({ problem:'expired' });
+  await cli.change({ error:true });
+  expect(JSON.stringify(await api('check'))).not.toContain('secret-raw-authorization-link');
+  await cli.change({ error:false, timeout:true });
+  f.options.cliTimeoutMs = 80;
+  expect(await api('check')).toMatchObject({ problem:'timeout' });
+  f.options.larkCliBin = join(f.root, 'absent');
+  expect(await api('check')).toMatchObject({ problem:'connector' });
+  expect(runtime.config.ownerOpenId).toBe('');
+});
+
+it('退出、过期、工作区切换、账号变更和确认版本冲突不会覆盖配置', async () => {
+  const before = await readFile(join(path, 'AGENTS.md'),'utf8');
+  const first = await api('check');
+  await api('cancel', { token:first.token });
+  expect(await api('confirm', confirmation(first))).toMatchObject({ problem:'stale' });
+  const second = await api('check');
+  vi.spyOn(Date, 'now').mockReturnValue(second.expires + 1);
+  expect(await api('confirm', confirmation(second))).toMatchObject({ problem:'stale' });
+  vi.restoreAllMocks();
+  const verify = await api('check');
+  await cli.change({ user: { ...cli.initial.user, openId:'stranger' } });
+  expect(await api('confirm', confirmation(verify))).toMatchObject({ problem:'owner' });
+  await cli.change(cli.initial);
+  const changed = await api('check');
+  expect(await api('confirm', { ...confirmation(changed), impactVersion:'wrong' })).toMatchObject({ problem:'changed' });
+  const older = await api('check');
+  const other = await f.workspace('different');
+  await runtime.bind(other, true, binding);
+  expect(await api('confirm', confirmation(older))).toMatchObject({ problem:'changed' });
+  expect(runtime.config.ownerOpenId).toBe('');
+  expect(await readFile(join(path, 'AGENTS.md'),'utf8')).toBe(before);
+});
+
+it('已确认身份跨重启保护主人、应用、企业，体验模式不启用机器人', async () => {
+  const token = await bind();
+  expect(runtime.snapshot()).toMatchObject({ transport:{connected:false}, workspace:{config:{ mode:'demo',ownerOpenId:'ou_friend' }} });
+  await restart();
+  expect(await api('list',{token,kind:'calendar'})).toMatchObject({ problem:'stale' });
+  await cli.change({ appId:'other' });
+  expect(await api('check')).toMatchObject({problem:'app'});
+  await cli.change({ appId:cli.initial.appId, tenantKey:'wrong' });
+  expect(await api('check')).toMatchObject({problem:'tenant'});
+  await cli.change({ tenantKey:cli.initial.tenantKey, user:{ ...cli.initial.user, openId:'other' } });
+  expect(await api('check')).toMatchObject({problem:'owner'});
+  await cli.change(cli.initial);
+  const next = await api('check');
+  expect(next).toMatchObject({ bound:true });
+  expect(await api('enablePreview', { token:next.token })).toMatchObject({problem:'credentials'});
+  expect(await readFile(join(path,'AGENTS.md'),'utf8')).toContain('# 主人规则');
+});
+
+it('分页重名按对象选择，目录删除阻止保存，失效目录可替换并保留原知识库与来源', async () => {
+  const token = await bind();
+  await cli.change({ pages:true });
+  const first = await api('list',{token,kind:'folder'});
+  expect(first.page).toMatchObject({ items:[{id:'folder1',name:'笔记'}], more:true });
+  expect(await api('preview',{token,id:'folder2'})).toMatchObject({problem:'stale'});
+  const next = await api('list',{token,kind:'folder',next:true});
+  expect(next.page).toMatchObject({ items:[{id:'folder2',name:'笔记'}], more:false });
+  const select = await api('preview',{token,id:'folder2'});
+  await cli.change({ folders:[cli.initial.folders[0]] });
+  expect(await api('confirm',confirmation(select, token))).toMatchObject({problem:'deleted'});
+  expect(runtime.config.folderToken).toBe('');
+  await runtime.updateWorkspaceConfig({ folderToken:'removed',wikiNodeToken:'wiki' });
+  const current = (await api('check')).token;
+  await api('list',{token:current,kind:'folder'});
+  const preview = await api('preview',{token:current,id:'folder1'});
+  const result = await api('confirm',confirmation(preview, current));
+  expect(result).toMatchObject({ saved:'save', mode:'demo' });
+  expect(runtime.config).toMatchObject({folderToken:'folder1',wikiNodeToken:'wiki',calendarId:'primary',tasklistId:''});
+  expect((await runtime.healthSnapshot(binding)).evidence.find(row=>row.scope==='feishu.resource:folder')).toMatchObject({state:'verified'});
+});
+
+it('个人主日历复用原默认来源，删除、未授权、空页与不完整分页有区别', async () => {
+  const token = await bind();
+  const old = runtime.config.sources;
+  const rows = await api('list',{token,kind:'calendar'});
+  expect(rows.page.items[1].access).toBe('deleted');
+  expect(await api('preview',{token,id:'gone'})).toMatchObject({problem:'deleted'});
+  const preview = await api('preview',{token,id:'cal1'});
+  const after = await api('confirm',confirmation(preview, token));
+  expect(after).toMatchObject({saved:'save',resources:[{kind:'calendar',id:'cal1',primary:true}]});
+  expect(runtime.config.calendarId).toBe('primary');
+  expect(runtime.config.sources).toEqual(old);
+  await cli.change({denied:true,folders:[]});
+  expect(await api('list',{token:after.token,kind:'tasklist'})).toMatchObject({problem:'denied'});
+  expect(await api('list',{token:after.token,kind:'folder'})).toMatchObject({page:{items:[],more:false}});
+  await cli.change({broken:true});
+  expect(await api('list',{token:after.token,kind:'folder'})).toMatchObject({problem:'incomplete'});
+});
+
+it('专用清单创建与设为默认分开确认，重复提交只写一次，文件变更后拒绝覆盖', async () => {
+  const token = await bind();
+  await api('list',{token,kind:'tasklist'});
+  expect(await api('createPreview',{token,name:'清单'})).toMatchObject({problem:'exists'});
+  const preview = await api('createPreview',{token,name:'专用'});
+  expect((await cli.read()).writes).toEqual([]);
+  const results = await Promise.all([api('confirm',confirmation(preview, token)),api('confirm',confirmation(preview, token))]);
+  expect(results.filter(row=>row.created)).toHaveLength(1);
+  expect((await cli.read()).writes).toEqual([{name:'专用'}]);
+  expect(runtime.config.tasklistId).toBe('');
+  const select = await api('preview',{token,id:'new-list'});
+  const file = join(path, 'AGENTS.md');
+  const external = '# 手写变更\n'+await readFile(file,'utf8');
+  await writeFile(file,external);
+  expect(await api('confirm',confirmation(select, token))).toMatchObject({problem:'changed'});
+  expect(await readFile(file,'utf8')).toBe(external);
+});
+
+it('目录创建回执丢失，重开后先复查且不重发，出现对象后可明确选择', async () => {
+  const token = await bind();
+  await api('list',{token,kind:'folder'});
+  await cli.change({lost:true,dropObject:true});
+  const preview = await api('createPreview',{token,name:'私人'});
+  expect(await api('confirm',confirmation(preview, token))).toMatchObject({problem:'reconcile'});
+  await restart();
+  const second = (await api('check')).token;
+  await api('list',{token:second,kind:'folder'});
+  expect(await api('createPreview',{token:second,name:'私人'})).toMatchObject({problem:'reconcile'});
+  expect((await cli.read()).writes).toEqual([{folder_token:'',name:'私人'}]);
+  await cli.change({folders:[{type:'folder',token:'recovered',name:'私人'}]});
+  await api('list',{token:second,kind:'folder'});
+  const save = await api('preview',{token:second,id:'recovered'});
+  expect(await api('confirm',confirmation(save,second))).toMatchObject({saved:'save'});
+  expect(runtime.config.folderToken).toBe('recovered');
+});

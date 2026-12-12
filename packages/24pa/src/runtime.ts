@@ -75,6 +75,7 @@ import { acquireHostLock, type HostLock } from './lock.js';
 import { template, ConfigError, validateConfig, QWENNOTE_TOOL_PREFIX, QWENNOTE_TOOL_WILDCARD, VOLC_TTS_VOICES, noteParentToken, type PaConfig } from './config.js';
 import { appEvidence, appTools, checkWecomService } from './application-links.js';
 import { qwennoteChannelState } from './local-tool-access.js';
+import { FeishuSetup } from './feishu-setup.js';
 import { DEFAULT_LARK_PROFILE, runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
 import { writeSecretStore, secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
@@ -447,6 +448,20 @@ export class PaRuntime {
     notifySourceChanged: (sourceType, sourceId, fp) => this.notifySourceChanged(sourceType, sourceId, fp),
     memory: () => this.memory,
     createCalendar: (item, args) => this.calendarWrite(item, 'create', args),
+  });
+
+  readonly feishuSetup = new FeishuSetup({
+    read: work => this.inspectWorkspace(work),
+    context: binding => {
+      this.assertWorkspaceBinding(binding);
+      if (!this.config || !this.repos || this.closed) throw new Error('工作区不可用。');
+      const appId = this.secretValue('feishuAppId');
+      return { binding, appId, config: this.config, repos: this.repos, sources: this.sourceRegistry, version: this.connectionVersion(), sourceHash: this.sourceHash,
+        credentials: !!appId && !!this.secretValue('feishuAppSecret'), connected: !!this.transport,
+        run: async args => (await runLarkCli({ ...this.larkOptions, timeoutMs: Math.min(this.options.cliTimeoutMs, 10_000) }, args)).data };
+    },
+    impact: (...args) => this.configurationImpact(...args),
+    save: (...args) => this.updateWorkspaceConfig(...args),
   });
 
   private readonly sourceAccess = new SourceAccess({
@@ -1857,10 +1872,11 @@ export class PaRuntime {
    * 覆盖），先跑完整校验器再原子写回唯一 ```json 块（工作规则区逐字节不变），
    * 随后走与 reload 相同的装载路径。storage/version 不在表单白名单。
    */
-  async updateWorkspaceConfig(patch: Record<string, unknown>, expectedBinding = this.workspaceBinding, expectedSourcesHash?: string, expectedConfigHash?: string, expectedImpactVersion?: string): Promise<void> {
+  async updateWorkspaceConfig(patch: Record<string, unknown>, expectedBinding = this.workspaceBinding, expectedSourcesHash?: string, expectedConfigHash?: string, expectedImpactVersion?: string, verifyTarget?: () => Promise<void>): Promise<void> {
     if (!this.workspace) throw new Error('尚未绑定工作区。');
     return this.transition(async () => {
       this.assertWorkspaceBinding(expectedBinding);
+      await verifyTarget?.();
       await this.assertConfigurationImpact(patch, [], expectedImpactVersion);
       await writeWorkspaceConfiguration(this.workspace!.statePath, patch, (config, secrets) => this.checkWorkspaceConfiguration(config, secrets), { fs: this.ctx.fs, expectedSourcesHash, expectedConfigHash });
       try {
@@ -2504,7 +2520,7 @@ export class PaRuntime {
         await reject('仅处理主人私聊消息。');
         return;
       }
-      if (config.ownerOpenId && event.senderOpenId !== config.ownerOpenId) {
+      if (!config.ownerOpenId || event.senderOpenId !== config.ownerOpenId) {
         await reject('发送者不是已绑定的主人。');
         return;
       }

@@ -1,3 +1,4 @@
+import { verifiedLarkUser } from './lark.js';
 import type { PaConfig } from './config.js';
 import type { SourceRegistration } from './source-config.js';
 import { unknownCapabilities, type SourceEvidence, type SourceIdentity } from './source-registry.js';
@@ -31,7 +32,7 @@ export class SourceAccess {
         && auth?.identities?.user?.openId === ownerOpenId;
       const verifiedUser = (auth: any) => {
         const user = auth?.identities?.user;
-        return boundToOwner(auth) && auth?.verified === true && user?.tokenStatus === 'valid'
+        return boundToOwner(auth) && verifiedLarkUser(auth)
           && typeof user?.openId === 'string' && !!user.openId ? user : null;
       };
       let auth = await read();

@@ -10,6 +10,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCliProcess } from './cli-gateway.js';
 
+/** DSH's 1.0.100 connector reads the user verification. Older CLI installations
+ * report it at the top level. A contradictory or incomplete proof never passes. */
+export function verifiedLarkUser(data: any): boolean {
+  const user = data?.identities?.user;
+  if (!user || data.verified === false || user.verified === false || user.available === false ||
+    (user.tokenStatus !== undefined && user.tokenStatus !== 'valid') ||
+    ['expired', 'invalid', 'missing', 'not_configured', 'needs_refresh'].includes(user.status)) return false;
+  if (user.verified !== undefined) return user.available === true && user.verified === true;
+  return data.verified === true && user.tokenStatus === 'valid';
+}
+
 export interface LarkCliOptions {
   bin: string;
   profile: string;

@@ -24,6 +24,7 @@ export const PANEL_RPC = {
     home: 'home',
     applications: 'applications',
     action: 'action',
+    feishuSetup: 'feishu.setup',
     memory: 'memory',
     memoryHistory: 'memory.history',
     health: 'health',
@@ -130,6 +131,7 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
           const endpoint = body.endpoint ?? '';
           const payload = body.payload ?? {};
           const E = PANEL_RPC.endpoints;
+          if (endpoint === E.feishuSetup) return respond({ ok: true, value: await runtime.feishuSetup.handle(payload, request.signal) });
           if (endpoint === E.action) return respond({ ok: true, value: await action(runtime, payload) });
           if (endpoint === E.snapshot && runtime.closed) return respond({ ok: true, value: { ...runtime.snapshot(), work: [], outbox: [], configMeta: { fields: CONFIG_FIELDS } } });
           return await runtime.inspectWorkspace(async () => {
