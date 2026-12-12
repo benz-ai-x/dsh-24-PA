@@ -27,32 +27,41 @@ function deadline(words: string, at: Date, zone: string) {
   return Temporal.PlainDateTime.from(day + 'T' + date[2]).toZonedDateTime(zone, { disambiguation: 'reject' }).toInstant().toString();
 }
 
-// For phrases that can themselves be commands, require a complete personal
-// action before the object. A person or a time qualifier is not an action.
-function personalAction(prefix: string) {
-  // Keep the project/company qualifier intact in the title. The source
-  // resolver checks the complete label against the registered mappings.
-  const clause = prefix.trim().replace(/^[\p{L}\p{N} &+._-]+?(?:项目|公司)\s*/u, '');
+// The parser proposes a whole label, never a suffix of one. todoDestination
+// verifies this exact label even when a separate list was specified.
+function topicLabel(title: string) {
+  const qualifiers = [...title.matchAll(/项目|公司/gu)];
+  if (qualifiers.length !== 1) return;
+  const qualifier = qualifiers[0]!;
+  const prefix = title.slice(0, qualifier.index).trim();
+  const name = prefix.replace(/^提交\s*/u, '');
+  const kind = qualifier[0] === '项目' ? 'project' : 'company';
+  return { prefix, name, kind, start: qualifier.index, end: qualifier.index + qualifier[0].length };
+}
+
+function personalAction(prefix: string, qualified: boolean) {
+  const label = qualified && topicLabel(prefix);
+  const clause = (label ? prefix.slice(label.end) : prefix).trim();
   return /^(?:(?:我|本人|自己)来?)?(?:提交|上交|核算|核对|复核|审核|整理|收集|查看|查阅|检查|核实|校验|比对|排查|对比|分析|查证|查询|更新|编制|准备|完善|编辑|修改|制定|打印|完成|制作|撰写|编写|起草|填写|汇总|统计|确认|复查|计算|申报|报送|校对|归档|编排|导出|下载|上传|交|写|做)(?:一下|好|相关的?)?$/u.test(clause);
 }
 
 // A marker inside a noun is content only when the surrounding phrase
 // supports that reading. In particular 线路+由 and 一事+由 introduce actors.
-function contentMarker(left: string, right: string) {
+function contentMarker(left: string, right: string, qualified: boolean) {
   if (/路由$/u.test(left) && /^器(?:密码|配置|设置|日志|故障|参数|地址|信息|网络|问题|异常|型号|版本|固件|清单|说明书|管理页面|的)*$/u.test(right)) return true;
   if (/(?:线路|道路|公路|铁路|电路|思路|一事|件事|此事)由$/u.test(left)) return false;
   if (/(?:理由|事由|缘由|原由|自由)$/u.test(left)) return /^(?:表格?|明细|详情|清单|记录|材料|报告|证明|汇总|分析|书|栏|单|字段)?$/u.test(right);
   if (/路由$/u.test(left)) return /^(?:器|表|配置|策略|规则|协议|故障|信息|设置|日志|问题|方案|地址|网络|参数|异常|的)*$/u.test(right);
   if (/请$/u.test(left) && /^假/u.test(right)) {
     // 期间 can introduce a second clause, so only accept a complete noun phrase.
-    if (right.startsWith('假期间')) return (left === '请' || personalAction(left.slice(0, -1))) && /^假期间的?(?:工资|薪资|薪酬|考勤|补贴|福利|待遇|社保|费用|出勤|工作交接)(?:记录|明细)?(?:表|单|报表)?$/u.test(right);
+    if (right.startsWith('假期间')) return (left === '请' || personalAction(left.slice(0, -1), qualified)) && /^假期间的?(?:工资|薪资|薪酬|考勤|补贴|福利|待遇|社保|费用|出勤|工作交接)(?:记录|明细)?(?:表|单|报表)?$/u.test(right);
     return /^假(?:单|条|申请|记录|流程|手续|原因|制度|时间|天数|证明|$)/u.test(right)
       || /^假(?:审批|登记|统计|申请|备案|汇总|考勤|记录)?表(?:格)?$/u.test(right);
   }
   return /(?:转让|申请)$/u.test(left) || (/请$/u.test(left) && /^(?:款|求)/u.test(right));
 }
 
-function hasAssignment(title: string) {
+function hasAssignment(title: string, qualified: boolean) {
   const compact = title.replace(/\s+/gu, '');
   // An explicit delegation anywhere in the title overrides noun readings.
   if (/代为|代替|代写|代做|来(?:写|做|办|整理|处理|提交|完成|执行|更新|核对|填写|修改|检查|递交|上交|规划|汇总|打印|确认|跟进|审核)/u.test(compact)) return true;
@@ -65,26 +74,28 @@ function hasAssignment(title: string) {
     const stem = compound?.exec(before);
     if (!stem) return true;
     const prefix = before.slice(0, stem.index).trim().replace(/(?:本次|下一次|下次|这次|此次|本轮|下轮|当前|本期|下期|最新)$/u, '').trim();
-    if (prefix && !personalAction(prefix) && !/(?:项目|公司)$/u.test(prefix)) return true;
+    const label = qualified && topicLabel(title);
+    if (label && (match.index < label.start || label.end === stem.index)) continue;
+    if (prefix && !personalAction(prefix, qualified)) return true;
   }
   if (/代我|替我|帮我|负责|分配|分派|指派|指定|经办|处理人|执行人|责任人|承担|转交|安排|委托|派给|交给/u.test(compact)
     || /^(?:给|替|代|帮|叫)|(?:给|替|帮|叫).+(?:做|写|执行|整理|跟进|提交|完成|处理|办理|审核|签字)/u.test(compact)) return true;
   for (const marker of title.matchAll(/[由让请]/gu)) {
     const left = title.slice(0, marker.index + 1);
     const right = title.slice(marker.index + 1);
-    if (!contentMarker(left, right)) return true;
+    if (!contentMarker(left, right, qualified)) return true;
   }
   return false;
 }
 
 // Interpret the whole phrase around a holiday. A deadline cue or a second
 // action takes priority over any deliverable at the end of the sentence.
-function holidayUse(prefix: string, subject: string): 'time' | 'topic' | 'unclear' {
+function holidayUse(prefix: string, subject: string, qualified: boolean): 'time' | 'topic' | 'unclear' {
   const phrase = subject.replace(/^假期/u, '');
   if (/^(?:送|写|上交)/u.test(phrase)) {
     // 上交所有材料 / 上交所需材料 use 上交 as the verb.
-    const nounPhrase = /^(?:送礼|写作|上交所(?!有|需|要求|用|收|剩|得|选|发|购|列|附|载|提|签|做|持|负责))/u.test(phrase);
-    if (!nounPhrase || !personalAction(prefix)) return 'unclear';
+    const exchange = /^上交所(?:的|发布的?|公布的?|公告的?|官网|交易|休市|开市|放假|开盘|闭市|节假日|日历|通知|日程|时间|规则|市场|证券|股票|上市|披露|数据|监管|业务|交易日)/u;
+    if (!personalAction(prefix, qualified) || !(/^(?:送礼|写作)/u.test(phrase) || exchange.test(phrase))) return 'unclear';
   }
   if (/(?:于|在|到|等|赶|从|至|临近|之前|之后|最晚|最早|限|限定|须|只能|务必|必须|争取|定在|定为|安排在|不得晚于)$/u.test(prefix)
     || /^(?:假期)?(?:前|后|期间|当|这天|那天|时|起|结束|内|过后|开始|提交|交付|完成|处理|去|再|发出|办理|交(?!通|易|接|流)|做|发给)/u.test(subject)) return 'time';
@@ -94,22 +105,22 @@ function holidayUse(prefix: string, subject: string): 'time' | 'topic' | 'unclea
   return 'unclear';
 }
 
-function hasUnresolvedTime(text: string, hasDeadline: boolean) {
+function hasUnresolvedTime(text: string, hasDeadline: boolean, qualified: boolean) {
   const occasion = /(?:元旦|春节|清明|劳动节|五一|端午|中秋|国庆|圣诞|除夕)节?/gu;
   for (const holiday of text.matchAll(occasion)) {
-    if (!hasDeadline || holidayUse(text.slice(0, holiday.index), text.slice(holiday.index + holiday[0].length)) !== 'topic') return true;
+    if (!hasDeadline || holidayUse(text.slice(0, holiday.index), text.slice(holiday.index + holiday[0].length), qualified) !== 'topic') return true;
   }
   const relative = /(?:年|月|日|号|周|节|假|午|晚|开会|会议|上班|放假|开工|开学|出发|出差)(?:前|内|底|末)|每[天周月年]|周[一二三四五六日天末内1-7]|星期|礼拜|[今明昨][天日早晚晨]|后天|[上本这下]个?[周月季年]|[年月季][初中末底内]/u;
   const dateOrTime = /[明后]年|[上中下]午|凌晨|傍晚|晚上|下班|最迟|之前|以内|[0-9一二两三四五六七八九十半]个?(?:[年月周日天号点时分晚]|小时)|\d{1,4}[-.]\d{1,2}[-.]\d{1,2}/u;
   return /截止|到期|提醒|重复|定时/u.test(text) || /当天|当日|当晚/u.test(text) || relative.test(text) || dateOrTime.test(text);
 }
 
-function checkTitle(summary: string, hasDeadline: boolean) {
+function checkTitle(summary: string, hasDeadline: boolean, qualified: boolean) {
   if (!summary || summary.length > 500 || !/^[\p{L}\p{N} &+._-]+$/u.test(summary)) return clarify();
   const title = summary.normalize('NFKC');
   const text = title.replace(/\s+/gu, '');
-  if (hasAssignment(title)) throw new Error('请确认待办负责人。本次只能为本人记录，指定他人需先核实身份与分派授权。');
-  if (hasUnresolvedTime(text, hasDeadline))
+  if (hasAssignment(title, qualified)) throw new Error('请确认待办负责人。本次只能为本人记录，指定他人需先核实身份与分派授权。');
+  if (hasUnresolvedTime(text, hasDeadline, qualified))
     throw new Error('请单独说明截止日期或时间，例如“提交复盘，明天截止”。提醒和重复安排请另行确认。');
   const placement = /(?:放|写|存|记|加|转|移动|保存|添加|归档|记录|录入)(?:在|到|入|进)/u;
   if (placement.test(text.replace(/写入权限|^加入(?=.+会$)/gu, '·'))) return clarify();
@@ -140,7 +151,7 @@ function creation(body: string, at: Date, timeZone: string) {
     if (!date || extra !== undefined) return clarify();
     due = deadline((date[1] ?? date[2])!.trim(), at, timeZone);
   }
-  checkTitle(summary, due !== undefined);
+  checkTitle(summary, due !== undefined, true);
   return { summary, ...(due && { due }) };
 }
 
@@ -178,7 +189,7 @@ export function todoInstruction(action: string, quote: string, at: Date, timeZon
   return clarify();
 }
 
-function todoDestination(config: SourceConfiguration, { selector, summary = '' }: TodoInstruction) {
+function todoDestination(config: SourceConfiguration, { selector, summary = '', due }: TodoInstruction) {
   const sources = config.entries.filter(s => s.domain === 'todo');
   const mappings = config.mappings.filter(m => m.domain === 'todo');
   const topic = summary.replace(/ +/gu, '');
@@ -186,6 +197,8 @@ function todoDestination(config: SourceConfiguration, { selector, summary = '' }
   // never reinterpret an embedded destination as the title of a personal task.
   if (/清单/u.test(topic) && !/^(?:整理|编制|核对|提交|合并|归档)(?:客户|交付|验收|物料|采购|费用|发货)?清单$/u.test(topic)) return clarify();
   if (/企业微信|飞书|企微/u.test(topic) || /项 +目|公 +司/u.test(summary)) return clarify();
+  const label = topicLabel(summary);
+  const matches = label ? mappings.filter(m => m.kind === label.kind && (m.name === label.prefix || m.name === label.name)) : [];
   const ids = new Set<string>();
   if (selector) {
     // 里 and 中 may be part of a registered name or a postposition. Consider
@@ -205,18 +218,14 @@ function todoDestination(config: SourceConfiguration, { selector, summary = '' }
       }
     }
     if (ids.size !== 1) return clarify();
-    if (explicit) return [...ids][0]!;
+    if (explicit) {
+      // Explicit destination wins, but an unregistered phrase before 公司
+      // or 项目 cannot hide an actor or a time qualifier.
+      if (label && !matches.length) checkTitle(summary, due !== undefined, false);
+      return [...ids][0]!;
+    }
   }
-  // Only a whole qualified label can select a mapping. In “提交 A 项目方案”
-  // the label is A. In “新星河项目” it is 新星河, never the suffix 星河.
-  const qualifiers = [...summary.matchAll(/项目|公司/gu)];
-  if (!qualifiers.length) return [...ids][0];
-  if (qualifiers.length !== 1) return clarify();
-  const qualifier = qualifiers[0]!;
-  const prefix = summary.slice(0, qualifier.index).trim();
-  const name = prefix.replace(/^提交\s*/u, '');
-  const kind = qualifier[0] === '项目' ? 'project' : 'company';
-  const matches = mappings.filter(m => m.kind === kind && (m.name === prefix || m.name === name));
+  if (!/项目|公司/u.test(summary)) return [...ids][0];
   if (!matches.length) return clarify();
   for (const m of matches) ids.add(m.sourceId);
   if (ids.size !== 1) return clarify();
