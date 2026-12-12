@@ -1,5 +1,7 @@
-import { selectSource, type SourceConfiguration, type SourceDomain } from './source-config.js';
+import { selectSource, sourceScopeFingerprint, type SourceConfiguration, type SourceDomain } from './source-config.js';
 import type { CapabilityGrant, WorkMandate } from './repo/work-mandate.js';
+import type { SourceRegistrationRow } from './repo/source.js';
+import type { OwnerIntentRef } from './repo/routing-eval.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
 import { itemReadAllowed, workActionTarget } from './task-plan-access.js';
 
@@ -63,7 +65,7 @@ function requestedTarget(args: Record<string, unknown>, domain: SourceDomain, so
 type AuthorizeInput = {
   action: string; args: Record<string, unknown>;
   /** The item's authorization; null where the item has none. */
-  mandate: Pick<WorkMandate, 'id' | 'decisionId' | 'capabilities' | 'access'> | null;
+  mandate: Pick<WorkMandate, 'id' | 'decisionId' | 'capabilities' | 'access' | 'ownerEvidence'> | null;
   /** The owner's words the item rests on. */
   owner: WorkOwnerInput | null;
   /** The owner as the platform knows them — the only one a to-do may be made the responsibility of. Null where
@@ -74,11 +76,21 @@ type AuthorizeInput = {
   /** What the item's authorization has come to: `revoked` once the owner withdrew it (#352). */
   mandateState?: string | null;
   sources: SourceConfiguration;
+  registrations: SourceRegistrationRow[];
 };
+
+// Both spans refer to the same original message. Equal words at a different occurrence
+// cannot authorize the item, even when they belong to the very same owner.
+export function writeBasisInItem(text: string, item?: OwnerIntentRef, basis?: OwnerIntentRef): boolean {
+  const exact = (ref?: OwnerIntentRef): ref is OwnerIntentRef => typeof ref?.quote === 'string' && !!ref.quote.trim()
+    && Number.isInteger(ref.start) && ref.start >= 0 && ref.end === ref.start + ref.quote.length
+    && text.slice(ref.start, ref.end) === ref.quote;
+  return exact(item) && exact(basis) && basis.start >= item.start && basis.end <= item.end;
+}
 
 /** An older item could inherit an unclassified action from its executor. Recheck the immutable grant
  * against today's rules without rewriting it, including the evidence and fixed target of each write. */
-function usableGrant(grant: CapabilityGrant, owner: WorkOwnerInput | null, limited: boolean): boolean {
+function usableGrant(grant: CapabilityGrant, { owner, mandate, sources, registrations }: AuthorizeInput, limited: boolean): boolean {
   if (grant.kind !== 'pa24') return false;
   const scope = workActionTarget(grant.name);
   if (!scope) return grant.effect === 'read' && !grant.targets?.length && itemReadAllowed(grant.name, limited);
@@ -86,11 +98,18 @@ function usableGrant(grant: CapabilityGrant, owner: WorkOwnerInput | null, limit
   const target = grant.targets?.[0];
   if (grant.targets && (grant.targets.length !== 1 || typeof target?.sourceId !== 'string' || !target.sourceId.trim()
     || target.domain !== scope.domain || target.capability !== scope.capability)) return false;
+  if (target) {
+    // Look up the exact id. A different registration whose display name matches the old id is not the target.
+    const source = sources.entries.find(entry => entry.id === target.sourceId && entry.domain === scope.domain);
+    const row = registrations?.find(entry => entry.id === target.sourceId);
+    if (!row || row.removed || row.revision !== target.registrationRevision || row.scope_hash !== target.scopeHash) return false;
+    if (target.identityKey && row.identity_key !== target.identityKey) return false;
+    if (!source?.enabled || (!source.ownerId.trim() && !target.identityKey) || !source.resourceId.trim() || sourceScopeFingerprint(source) !== target.scopeHash
+      || (scope.effect === 'write' && source.access !== 'readwrite')) return false;
+  }
   if (scope.effect === 'read') return true;
-  const basis = grant.basis;
-  if (!target || typeof basis?.quote !== 'string' || !basis.quote.trim() || !Number.isInteger(basis.start)
-    || basis.start < 0 || basis.end !== basis.start + basis.quote.length) return false;
-  return !!owner?.messages.some(message => message.id === owner.sourceId && message.text.slice(basis.start, basis.end) === basis.quote);
+  return !!target && !!owner?.messages.some(message => message.id === owner.sourceId
+    && writeBasisInItem(message.text, mandate?.ownerEvidence?.ownerIntentRef, grant.basis));
 }
 
 /** Whether a work item's business action may run, and on what (#350, spec 2.26: "当前角色 ∩ Skill 声明 ∩ Mandate
@@ -122,7 +141,7 @@ export function authorizeWorkAction(input: AuthorizeInput): ActionVerdict {
   }
   if (!mandate || mandate.access !== 'item') return { allowed: true, args };
   const limited = mandate.capabilities.some(capability => capability.kind === 'pa24' && capability.effect === 'read' && !!capability.targets?.length);
-  const usable = mandate.capabilities.filter(capability => usableGrant(capability, input.owner, limited));
+  const usable = mandate.capabilities.filter(capability => usableGrant(capability, input, limited));
   const granted = usable.map(capability => capability.name).sort();
   const refuse = (code: RefusalCode, reason: string, target: NamedSource | null = null, grant: CapabilityGrant | null = null): ActionVerdict =>
     ({ allowed: false, code, reason, target, grant, allowedActions: granted });

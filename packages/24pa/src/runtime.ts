@@ -54,7 +54,7 @@ import { WorkItemLifecycle, type WorkEnd } from './work-item-lifecycle.js';
 import { WorkCompletionHistory, workExecutionContent, dispatchedResult, isWorkExecutionInput, recoverInputMarker, neverRan, type WorkCompletion } from './work-completion.js';
 import { enqueueOutbox } from './repo/outbox.js';
 import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, type TaskRow, type CalendarEventRow, type NewOutbox, type SkillRunRow, type TriggerEventRow } from './repo.js';
-import { RoutingEntry } from './routing-entry.js';
+import { RoutingEntry, leadRequestId } from './routing-entry.js';
 import { RoutingTools, roleGrant, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
 import { RunAdmission, type LaunchIntent, type LaunchOutcome, type LaunchRead, LAUNCH_GAPS, DEFAULT_START_AGAIN_DELAY_MS, isWaitingForLaunch, launchWaitingWords } from './run-admission.js';
 import type { Pa24Events } from './host-events.js';
@@ -2616,7 +2616,7 @@ export class PaRuntime {
         db, repos, router: new WorkRouter({ db, repos, verify: trigger => this.routingVerdict(trigger), policyVersion: () => this.skillPermissionHash(),
           evaluationTimeoutMs: this.options.evaluationTimeoutMs ?? DEFAULT_EVALUATION_TIMEOUT_MS }),
         leadSessionId: () => this.accessSessionId!, policyVersion: () => this.skillPermissionHash(),
-        submit: (row, note, retryId) => this.submitOwnerMessage(row, note, retryId), notify: (key, text, trigger) => this.notifyEntry(key, text, trigger),
+        submit: (row, requestId, note) => this.submitOwnerMessage(row, requestId, note), notify: (key, text, trigger) => this.notifyEntry(key, text, trigger),
       }) };
     }
     return this.routingInstance.entry;
@@ -2641,12 +2641,12 @@ export class PaRuntime {
   }
 
   /** Hands an owner message to the Lead: the durable admission every inbound owner message gets. */
-  private async submitOwnerMessage(row: InboxRow, note?: string, retryId?: string): Promise<void> {
+  private async submitOwnerMessage(row: InboxRow, requestId: string, note?: string): Promise<void> {
     const event = row.payload as InboundEvent;
     const content: ContentBlock[] = [{ type: 'text', text: `${String(event.text ?? '').trim()}\n\n[接入信息：当前时间 ${nowIso()}，用户时区 ${this.config!.timeZone}。]` }];
     // What a run said in handing the message back (#350): after the owner's words, as a block of its own.
     if (note) content.push({ type: 'text', text: note });
-    await this.submitToSession(this.accessSessionId!, retryId ? `feishu-eval:${retryId}` : `feishu:${event.eventId}`, content, this.config!.timeZone, row.event_id);
+    await this.submitToSession(this.accessSessionId!, requestId, content, this.config!.timeZone, row.event_id);
   }
 
   /** Tells the owner, where they sent the event from, something the event left for them. */
@@ -3082,7 +3082,7 @@ export class PaRuntime {
       // take it up again.
       const withLead = await this.repos!.routingEvals.activeForTrigger(trigger.id);
       await this.repos!.inbox.mark(row.event_id, withLead
-        ? { status: 'admitted', requestId: withLead.seq === 1 ? `feishu:${row.event_id}` : `feishu-eval:${withLead.id}`, targetSession: this.accessSessionId! }
+        ? { status: 'admitted', requestId: leadRequestId(row.event_id, withLead), targetSession: this.accessSessionId! }
         : { status: 'delivered', requestId: `handback:${row.event_id}`, error: '已由承办的交办交回，不再并回原交办。' });
       return true;
     }
@@ -3368,7 +3368,12 @@ export class PaRuntime {
         const row = await this.repos.inbox.leadInput(id, session.id);
         if (row) requests.set(row.event_id, id);
       }
-      const settle = async (replies: Record<string, string | null>, answer: (inboxId: string) => string) => {
+      const failed = !!failure || ['error', 'blocked', 'interrupted'].includes(event.data.reason?.kind);
+      const answers = turnAnswers(session, turn, failed ? undefined : reply);
+      const request = (id: string) => requests.get(id) ?? `feishu:${id}`;
+      const answer = (id: string) => answers.get(request(id)) ?? reply;
+      const unanswered = (id: string) => failed && !answers.has(request(id));
+      const settle = async (replies: Record<string, string | null>) => {
         await this.inboxLifecycle.complete(session.id, consumed.requestIds, async inboxId => {
           // No entry, or nothing said to this message: the turn's own reply. Null: a late turn's output, which is not sent.
           const text = replies[inboxId] === undefined ? answer(inboxId) : replies[inboxId];
@@ -3378,15 +3383,10 @@ export class PaRuntime {
             dedupKey: `reply:${inboxId}:${turn}`, channel: 'feishu',
             target: row!.payload.senderOpenId, kind: 'text', content: { text }
           });
-        }, failure && !routing ? String(failure.message ?? '模型执行失败') : undefined);
+        }, id => !routing && unanswered(id) ? String(failure?.message ?? '模型执行失败') : undefined);
       };
-      // On both paths, the owner's answer to a message is what the turn said to it. The turn's last words are
-      // not that: a run that handed a message back ends right after, and the host appends its settlement notice
-      // to the Lead's turn once the Lead has answered, for the model to answer as well.
-      const answers = failure ? null : turnAnswers(session, turn, reply);
-      const answer = (inboxId: string) => answers?.get(requests.get(inboxId) ?? `feishu:${inboxId}`) ?? reply;
-      if (!routing) { await settle({}, answer); return; }
-      await this.gate(session.id, () => routing.turnEnd(turn, [...requests.keys()], reply, { failed: !!failure || ['error', 'blocked', 'interrupted'].includes(event.data.reason?.kind), settle: replies => settle(replies, answer), answer }));
+      if (!routing) { await settle({}); return; }
+      await this.gate(session.id, () => routing.turnEnd(turn, [...requests.keys()], reply, { failed: unanswered, settle, answer }));
       return;
     }
 
@@ -3906,9 +3906,11 @@ export class PaRuntime {
    * directly, or by the compatible tool — is left to the action's own checks, as before. */
   private async authorizedWorkAction(item: WorkItemRow, action: string, args: Record<string, unknown>): Promise<ActionVerdict> {
     const mandate = item.mandate_id ? await this.repos!.workMandates.forWork(item.id) : null;
-    return authorizeWorkAction({ action, args, owner: item.owner_input ?? null, sources: effectiveSources(this.config!), recipient: this.config?.ownerOpenId ?? null,
+    const registrations = mandate?.snapshot.access === 'item' && mandate.snapshot.capabilities.some(grant => grant.targets?.length)
+      ? await this.repos!.sources.list() : [];
+    return authorizeWorkAction({ action, args, registrations, owner: item.owner_input ?? null, sources: effectiveSources(this.config!), recipient: this.config?.ownerOpenId ?? null,
       decisionId: item.decision_id, mandateState: item.mandate_state,
-      mandate: mandate ? { id: mandate.id, decisionId: mandate.decision_id, capabilities: mandate.snapshot.capabilities,
+      mandate: mandate ? { id: mandate.id, decisionId: mandate.decision_id, capabilities: mandate.snapshot.capabilities, ownerEvidence: mandate.snapshot.ownerEvidence,
         ...(mandate.snapshot.access ? { access: mandate.snapshot.access } : {}) } : null });
   }
 

@@ -14,6 +14,7 @@ import {
   dispatchableExecutors,
   WORKER_RUN_GUIDANCE,
   handbackNote,
+  unavailableText,
   digestWakePrompt,
   workspaceRulesSection,
   WORKSPACE_RULES_PREAMBLE,
@@ -212,6 +213,8 @@ describe('委派与唤醒模板（B3/B6）', () => {
   });
 
   it('交回重评的说明只给路由事实：哪项交办交回、执行者说了什么；怎么办仍是 Lead 的（#350）', () => {
+    expect(unavailableText('查日程，再列待办', 1)).toBe('有一条消息连续三次评估中断或到期，仍没有形成决定；已接纳的 1 项交办照常进行，其余事项待你处理：「查日程，再列待办」\n仍需要办理请重新发送，并说明要办哪几件事。');
+    expect(unavailableText('查日程', 0)).toContain('没有建立任何交办');
     expect(handbackNote({ title: '日程查询', workItemId: 'pa24-work-calendar-1', reason: '发给客户不在这一项的授权之内' }))
       .toBe('[交回重评：这条消息曾作为补充交给交办「日程查询」（编号 pa24-work-calendar-1），执行者交回了它，理由：发给客户不在这一项的授权之内。这条消息不再并回该交办。]');
   });

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { sourceScopeFingerprint } from '../../lib/source-config.js';
 import { randomUUID } from 'node:crypto';
 import { wordCount } from '../../lib/word-count.js';
 import { WORKER_PROMPTS } from '../../lib/prompts.js';
@@ -574,6 +575,8 @@ describe('pa24_route 按项授权（#350）：写授权落在主人原话上，�
     { id: 'cal-team', domain: 'calendar', platform: 'feishu', name: '团队日历', purpose: 'company', ownerId: 'owner', resourceKind: 'calendar', resourceId: 'cal_team', filter: 'all', access: 'readwrite', enabled: true },
     { id: 'list-inbox', domain: 'todo', platform: 'feishu', name: '待办清单', purpose: 'personal', ownerId: 'owner', resourceKind: 'tasklist', resourceId: 'list_inbox', filter: 'all', access: 'readwrite', enabled: true },
   ], defaults: { calendar: 'cal-personal', todo: 'list-inbox' }, mappings: [], meetingDurationMinutes: null };
+  const teamHash = sourceScopeFingerprint(SOURCES.entries[1]);
+  const personalHash = sourceScopeFingerprint(SOURCES.entries[0]);
   const ASKED = '在团队日历上建一个复盘会';
   const MESSAGE = `查一下明天下午的日程，${ASKED}`;
   const ITEM = { quote: ASKED, role: 'calendar', title: '建复盘会' }, LINE = '建复盘会：在团队日历上建一个复盘会';
@@ -597,10 +600,10 @@ describe('pa24_route 按项授权（#350）：写授权落在主人原话上，�
     const grants = await grantsOf(f, decided.workId);
     const basis = { quote: ASKED, start: MESSAGE.indexOf(ASKED), end: MESSAGE.length };
     expect(grants.filter(capability => CALENDAR_WRITES.includes(capability.name))).toEqual(CALENDAR_WRITES.map((name, index) => ({
-      kind: 'pa24', name, effect: 'write', recovery: 'ledger', basis, targets: [{ domain: 'calendar', sourceId: 'cal-team', capability: ['cancel', 'create', 'reminders', 'update'][index] }],
+      kind: 'pa24', name, effect: 'write', recovery: 'ledger', basis, targets: [{ domain: 'calendar', sourceId: 'cal-team', scopeHash: teamHash, registrationRevision: 1, capability: ['cancel', 'create', 'reminders', 'update'][index] }],
     })));
     // The same source, named by the owner, narrows the reads of that domain; the to-do writes are not this item's to make.
-    expect(grants.find(capability => capability.name === 'calendar_query')).toEqual({ kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger', targets: [{ domain: 'calendar', sourceId: 'cal-team', capability: 'read' }] });
+    expect(grants.find(capability => capability.name === 'calendar_query')).toEqual({ kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger', targets: [{ domain: 'calendar', sourceId: 'cal-team', scopeHash: teamHash, registrationRevision: 1, capability: 'read' }] });
     expect(grants.some(capability => capability.name === 'task_create')).toBe(false);
     // An aggregate that reads every calendar cannot honour the selected source.
     expect(grants.map(grant => grant.name)).toEqual(['calendar_busy', 'calendar_cancel', 'calendar_create', 'calendar_query', 'calendar_reminders', 'calendar_sources', 'calendar_update']);
@@ -627,7 +630,7 @@ describe('pa24_route 按项授权（#350）：写授权落在主人原话上，�
     const { f, call } = await routed();
     const decided = await decide(call, { writes: [{ domain: 'calendar', quote: ASKED }] });
     const grants = await grantsOf(f, decided.workId);
-    expect(grants.find(capability => capability.name === 'calendar_create').targets).toEqual([{ domain: 'calendar', sourceId: 'cal-personal', capability: 'create' }]);
+    expect(grants.find(capability => capability.name === 'calendar_create').targets).toEqual([{ domain: 'calendar', sourceId: 'cal-personal', scopeHash: personalHash, registrationRevision: 1, capability: 'create' }]);
     expect(grants.find(capability => capability.name === 'calendar_query')).toEqual({ kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger' });
   });
 
@@ -635,8 +638,47 @@ describe('pa24_route 按项授权（#350）：写授权落在主人原话上，�
     const { f, call } = await routed();
     const decided = await decide(call, { targets: { calendar: 'cal-team' } });
     const grants = await grantsOf(f, decided.workId);
-    expect(grants.find(capability => capability.name === 'calendar_query').targets).toEqual([{ domain: 'calendar', sourceId: 'cal-team', capability: 'read' }]);
+    expect(grants.find(capability => capability.name === 'calendar_query').targets).toEqual([{ domain: 'calendar', sourceId: 'cal-team', scopeHash: teamHash, registrationRevision: 1, capability: 'read' }]);
     expect(grants.filter(capability => CALENDAR_WRITES.includes(capability.name))).toEqual([]);
+  });
+
+  it('同一条消息里，查询项不能借另一项的写依据，写入项能引用本项中的短句', async () => {
+    const { f, call } = await routed();
+    const query = { ...ITEM, quote: '查一下明天下午的日程', title: '查日程' };
+    const [read, write] = ok(await call('pa24_route', { items: [query, ITEM], decisions: [
+      { quote: query.quote, line: query.title, writes: [{ domain: 'calendar', quote: ASKED }] },
+      { quote: ASKED, line: LINE, writes: [{ domain: 'calendar', quote: '建一个复盘会' }] },
+    ] })).results;
+    expect(refused(read)).toContain('本项');
+    expect(write.outcome).toBe('accepted');
+    expect((await grantsOf(f, write.workId)).find(grant => grant.name === 'calendar_create').basis)
+      .toEqual({ quote: '建一个复盘会', start: MESSAGE.indexOf('建一个复盘会'), end: MESSAGE.length });
+    expect(await f.rows('select 1 from pa24.work_mandate')).toHaveLength(1);
+  });
+
+  it('两处相同文字以原消息中的区间判定，只有落在本项内的那一处能授予写入', async () => {
+    const f = await opened({ config: { sources: SOURCES } });
+    await ownerMessage(f, E, '上午建一个复盘会，下午建一个复盘会');
+    const { call } = await leadTurn(f);
+    const decision = occurrence => ({ quote: '下午建一个复盘会', writes: [{ domain: 'calendar', quote: '建一个复盘会', occurrence }] });
+    const items = [{ ...ITEM, quote: '下午建一个复盘会' }];
+    expect(refused(await decide(call, decision(1), items))).toContain('本项');
+    expect(await counts(f)).toEqual(NOTHING);
+    expect((await decide(call, decision(2), items)).outcome).toBe('accepted');
+  });
+
+  it('只读来源可以固定为读目标，缺少登记身份或没有写权限时不能授予写入', async () => {
+    const read = { ...SOURCES.entries[1], access: 'read' };
+    const unbound = { ...SOURCES.entries[0], ownerId: '' };
+    const { f, call } = await routed({ config: { sources: { ...SOURCES, entries: [unbound, read, SOURCES.entries[2]] } } });
+    const writes = [{ domain: 'calendar', quote: ASKED }];
+    expect(refused(await decide(call, { writes }))).toContain('缺少登记身份');
+    expect(refused(await decide(call, { writes, targets: { calendar: read.id } }))).toContain('仅登记为读取');
+    expect(await counts(f)).toEqual(NOTHING);
+    const accepted = await decide(call, { targets: { calendar: read.id } });
+    expect(accepted.outcome).toBe('accepted');
+    expect((await grantsOf(f, accepted.workId)).find(grant => grant.name === 'calendar_query').targets)
+      .toEqual([{ domain: 'calendar', sourceId: read.id, scopeHash: sourceScopeFingerprint(read), registrationRevision: 1, capability: 'read' }]);
   });
 
   it('writes 引的原话不在主人这条消息里：这一项被拒并指回原话；域不是这个角色有平台写动作的域，同样被拒', async () => {
@@ -667,6 +709,7 @@ describe('pa24_route 按项授权（#350）：写授权落在主人原话上，�
     ok(await call('pa24_route', { items: [skillItem] }));
     const decideSkill = async decision => ok(await call('pa24_route', { decisions: [{ quote: ASKED, line: LINE, skill: skill.entry.name, ...decision }] })).results[0];
     // The Skill has no platform write of that domain: nothing could be written, whatever the owner asked.
+    expect(refused(await decideSkill({ writes: [{ domain: 'calendar', quote: '查一下明天下午的日程' }] }))).toContain('本项');
     expect(refused(await decideSkill({ writes: [{ domain: 'todo', quote: ASKED }] }))).toMatch(/没有 todo 的平台写动作/);
     expect(await counts(f)).toEqual(NOTHING);
     // The owner's words asked for a write, but the decision did not hand it to this item: what the Skill
@@ -688,8 +731,8 @@ describe('pa24_route 按项授权（#350）：写授权落在主人原话上，�
     expect(decided.outcome).toBe('accepted');
     const basis = { quote: ASKED, start: MESSAGE.indexOf(ASKED), end: MESSAGE.length };
     expect(await grantsOf(f, decided.workId)).toEqual([
-      { kind: 'pa24', name: 'calendar_create', effect: 'write', recovery: 'ledger', basis, targets: [{ domain: 'calendar', sourceId: 'cal-team', capability: 'create' }] },
-      { kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger', targets: [{ domain: 'calendar', sourceId: 'cal-team', capability: 'read' }] },
+      { kind: 'pa24', name: 'calendar_create', effect: 'write', recovery: 'ledger', basis, targets: [{ domain: 'calendar', sourceId: 'cal-team', scopeHash: teamHash, registrationRevision: 1, capability: 'create' }] },
+      { kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger', targets: [{ domain: 'calendar', sourceId: 'cal-team', scopeHash: teamHash, registrationRevision: 1, capability: 'read' }] },
     ]);
   });
 

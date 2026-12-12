@@ -176,6 +176,35 @@ describe('入口：评估时限', () => {
     expect(submitted).toEqual([E, E]);
   });
 
+  it('排在前面的五条拒收记录不占用重排位置', async () => {
+    for (let index = 0; index < 5; index++) {
+      const input = await arrived(`om_old_${index}`);
+      await router.receive({ ...input, sessionId: LEAD });
+      await repos.inbox.mark(input.row.event_id, { status: 'rejected' });
+    }
+    await receive(await arrived(E));
+    await entry.delivered(E);
+    await endTurn(1, [E], '', true);
+    expect(submitted).toEqual([E, E]);
+  });
+
+  it('第三次到期后丢进程，已接纳项的回执按原键补齐，未决部分仍待本人处理', async () => {
+    const { trigger } = await receive(await arrived(E));
+    for (const turn of [1, 2]) {
+      await entry.delivered(E);
+      await endTurn(turn, [E], '', true);
+    }
+    await entry.delivered(E);
+    const evaluation = await repos.routingEvals.activeForTrigger(trigger.id);
+    await entry.receipts.record({ inboxEventId: E, triggerId: trigger.id, evalId: evaluation.id, turn: 3 },
+      { workItemId: 'work-a', decisionItemId: 'item-a', line: '查日程' });
+    clock += TIMEOUT;
+    await entry.sweep();
+    await entry.restart({ allowed: () => true, defer: () => { throw new Error('不能再重排'); } });
+    expect(notices).toContainEqual({ key: `reply:${E}:3`, text: '已安排交办：查日程（编号 work-a）' });
+    expect(notices).toContainEqual(expect.objectContaining({ key: `routing-unavailable:${trigger.id}` }));
+  });
+
   it('到期后这一回合又失败，只计算一次重排', async () => {
     await receive(await arrived(E));
     await entry.delivered(E);

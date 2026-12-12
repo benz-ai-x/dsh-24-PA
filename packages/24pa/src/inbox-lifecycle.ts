@@ -88,13 +88,14 @@ export class InboxLifecycle {
     }
   }
 
-  async complete(sessionId: string, requestIds: ReadonlySet<string>, deliver: (inboxId: string) => Promise<void>, error?: string): Promise<void> {
+  async complete(sessionId: string, requestIds: ReadonlySet<string>, deliver: (inboxId: string) => Promise<void>, failure?: string | ((inboxId: string) => string | undefined)): Promise<void> {
     await this.admissions.get(sessionId);
     const repo = this.deps.repo()!;
     for (const pending of this.replies.get(sessionId) ?? []) {
       if (pending.finish || !requestIds.has(pending.requestId)) continue;
       pending.finish = async () => {
         await deliver(pending.inboxId);
+        const error = typeof failure === 'function' ? failure(pending.inboxId) : failure;
         await repo.mark(pending.inboxId, { status: error ? 'rejected' : 'delivered', requestId: pending.requestId, error });
       };
     }

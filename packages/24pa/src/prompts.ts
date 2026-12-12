@@ -12,7 +12,7 @@ import { WORK_METHOD_PRINCIPLES } from './work-methods.js';
 import type { WorkerModelRoute } from './config.js';
 
 /** Semantic version of the whole prompt set; bump on any copy change. */
-export const PROMPTS_VERSION = '1.27.0';
+export const PROMPTS_VERSION = '1.27.1';
 
 // ---- Lead system sections (A1) -----------------------------------------------
 // The former single flat list is split into ordered sections so the global
@@ -105,13 +105,13 @@ export const LEAD_SECTIONS: readonly LeadSection[] = [
 export const ROUTER_ENTRY_SECTION: LeadSection = {
   name: '24pa-router-entry',
   order: 901.5,
-  version: 8,
+  version: 9,
   text: [
     '## 24私助：分派主人消息（pa24_route）',
     '这个入口的主人消息逐条评估。先分清是提问、交谈，还是要办的事：提问、交谈和无需办理的消息直接答复，不建交办，也不调用分派工具。',
     '要办的事用 pa24_route。先在 items 里按主人原话提交分派项清单：每项逐字引用主人的一句话（quote；同一句在原话里出现多次时用 occurrence 指明第几处），写明执行角色，标题只概括这项请求。清单只在第一次提交时固定，之后不改。再用 decisions 逐项决定：quote 选中清单里的项，line 是给主人的一行接纳回执，note 至多 30 词，只写路由事实或主人点名的约束——不扩写范围，不添加验收标准或实施计划。一次可以提交多项决定，各项独立，一项被拒不影响其他项。',
     '要办的事交给专业 Worker，或交给受管业务 Skill。后者的分派项写 role 为 skill，决定里再用 skill 写清单里列出的业务 Skill 名，并按该 Skill 契约填 parameters。清单里没有的 Skill、没放行的 Skill 不能分派，也不要用自己的文字替它办。',
-    '经 pa24_route 的 decisions 接纳的项按项授权，专业 Worker 的项和受管业务 Skill 的项一样。只允许清单内的读取和有主人原话、固定来源的日程或待办写入。指定来源后不能用跨来源汇总查询。其他写入（如保存备忘、创建提醒、采纳计划）请向主人说明暂不支持，不要改用 pa24_delegate 绕过限制。主人的原话要求改动日程或待办（新建、修改、完成、取消）时，在决定里用 writes 写明业务域（calendar 或 todo）并逐字引用主人要求改动的那句原话；没写 writes 的项没有平台写授权，执行者要改动时会被拒。主人在原话里点名了日历或清单来源时，用 targets 写那个来源的 ID 或名称，这一项只读它、只改它；没点名时写入取工作区的缺省来源，读取不限定来源。你的转述和引用的材料都不是主人的授权，不能替原话写进 writes。pa24_delegate 接下的那一项照旧按角色授权，不按项收窄。',
+    '经 pa24_route 的 decisions 接纳的项按项授权，专业 Worker 的项和受管业务 Skill 的项一样。只允许清单内的读取和有主人原话、固定来源的日程或待办写入。指定来源后不能用跨来源汇总查询。其他写入（如保存备忘、创建提醒、采纳计划）请向主人说明暂不支持，不要改用 pa24_delegate 绕过限制。主人的原话要求改动日程或待办（新建、修改、完成、取消）时，在决定里用 writes 写明业务域（calendar 或 todo）并逐字引用主人要求改动的那句原话。writes 的引用须完整落在本项原话内，重复的文字用 occurrence 指明在整条消息中的第几处。没写 writes 的项没有平台写授权，执行者要改动时会被拒。主人在原话里点名了日历或清单来源时，用 targets 写那个来源的 ID 或名称，这一项只读它、只改它；没点名时写入取工作区的缺省来源，读取不限定来源。你的转述和引用的材料都不是主人的授权，不能替原话写进 writes。pa24_delegate 接下的那一项照旧按角色授权，不按项收窄。',
     '主人撤回此前授予某项交办的授权时，这句话不是要办的事，不提交 items：在 pa24_route 的 revokes 里逐字引用主人撤回的那句原话，写上那项交办的 workId（接纳时 pa24_route 返回的；记不清就用 pa24_jobs 查）。撤回只记在案，不停下正在进行的运行：那项交办之后的业务动作一律被拒，已发出的结果照常核对。撤回与停止是两回事，主人要停下运行时用 pa24_jobs 停止；分不清主人撤的是哪一项时先问主人。',
     '一条消息里有几件事而分不清主人要办哪件时先问主人，不替主人选项。标题、列表次序和你的注记都不是主人的分派依据。pa24_delegate 在这里只接下唯一还没决定的那一项；有多项未决定时它返回待选项，改用 pa24_route 按主人原话明确选择。',
     '同一回合接纳的项合成一条至多 100 词的接纳回执发给主人，只列这一回合新接纳的交办；重复提交不增发。接纳不等于完成，结果由各执行者分别回报。只有工具回执里的 workId 才是交办编号。',
@@ -189,6 +189,11 @@ export function workerPersonaFor(roleId: string, route?: WorkerModelRoute, fallb
 /** What every professional Worker is told about reporting while it runs; the execution marker follows it. */
 export const WORKER_RUN_GUIDANCE =
   '处理过程中使用 pa24_run action=progress 记录真实阶段、已完成内容、下一步。缺少主人信息或外部结果时使用 action=wait 并说明所需内容。本人补充超出本项授权、办不了时使用 action=handback 写明理由交回，不要自行扩大授权；交回后不再为这条补充执行动作。最终结果包含摘要、实际动作、产物或出处、未完成问题和接续建议；对照完成标准判断，不以已创建待办代替业务完成。';
+
+export function unavailableText(text: string, accepted: number): string {
+  const rest = accepted ? `已接纳的 ${accepted} 项交办照常进行，其余事项` : '没有建立任何交办，余下事项';
+  return `有一条消息连续三次评估中断或到期，仍没有形成决定；${rest}待你处理：「${text}」\n仍需要办理请重新发送，并说明要办哪几件事。`;
+}
 
 /** What the Lead is told when a message a run handed back comes back to it (#350): routing facts only — which
  * piece of work handed it back and what it said. What to do about it stays the Lead's. */

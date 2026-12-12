@@ -9,7 +9,16 @@ export interface SkillRef { id: string; versionId: string; packageHash: string }
 
 /** A registered source a grant is limited to, with what the action does there. The evidence-bound target is
  * fixed when the action runs, as every business action's is; this is what the acceptance fixed it to. */
-export interface GrantTarget { domain: SourceDomain; sourceId: string; capability: SourceCapability }
+export interface GrantTarget {
+  domain: SourceDomain;
+  sourceId: string;
+  capability: SourceCapability;
+  /** Absent only on historical grants, whose source identity can no longer be established. */
+  scopeHash?: string;
+  registrationRevision?: number;
+  /** Identity proved by the registry when one was already available at acceptance. */
+  identityKey?: string;
+}
 
 /** What the dispatch code fixed as granted. The check before a business request reads it; nothing widens it later. */
 export interface CapabilityGrant {

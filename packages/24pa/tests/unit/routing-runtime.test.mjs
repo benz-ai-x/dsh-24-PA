@@ -238,6 +238,18 @@ describe('隔离消息入口打开之后', () => {
     expect(await f.outbox()).toEqual([]);
   });
 
+  it.each([true, false])('入口 %s，主人答复确定后结算通知报错，保留原答复且不重排', async router => {
+    const f = await fixture({ router });
+    await f.inject(E);
+    await vi.waitFor(() => expect(f.prompts).toHaveLength(1));
+    const events = f.turnEvents(1, [E], '明天有会', ['settled']);
+    f.rt.onSessionEvent(f.sessionOf(events), { type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error: { message: '结算失败' } } } });
+    await vi.waitFor(async () => expect(await f.outbox()).toEqual([expect.objectContaining({ text: '明天有会' })]));
+    expect(await f.rows('select status from pa24.inbox')).toEqual([{ status: 'delivered' }]);
+    expect(await f.rows('select reason from pa24.routing_eval')).toEqual(router ? [{ reason: 'answered' }] : []);
+    expect(f.prompts).toHaveLength(1);
+  });
+
   it('默认入口也按消息配对，忽略同回合后续结算通知的应答', async () => {
     const f = await fixture();
     await f.inject(E);
@@ -281,7 +293,8 @@ describe('隔离消息入口的工具面与提示', () => {
     // Version 7: and that this last clause stands at the end of the passage, so that what is said of items without
     // `writes` reads of pa24_route's decisions alone (the fourth review of PR #354).
     // Version 8: only verified reads and fixed-target writes may pass from a role or Skill to an item.
-    expect(ROUTER_ENTRY_SECTION).toMatchObject({ name: '24pa-router-entry', version: 8 });
+    expect(ROUTER_ENTRY_SECTION).toMatchObject({ name: '24pa-router-entry', version: 9 });
+    expect(ROUTER_ENTRY_SECTION.text).toContain('writes 的引用须完整落在本项原话内');
     expect(ROUTER_ENTRY_SECTION.text).toContain('不要改用 pa24_delegate 绕过限制');
     expect(ROUTER_ENTRY_SECTION.text).toContain('经 pa24_route 的 decisions 接纳的项按项授权');
     expect(ROUTER_ENTRY_SECTION.text).toContain('不能替原话写进 writes。pa24_delegate 接下的那一项照旧按角色授权，不按项收窄。');

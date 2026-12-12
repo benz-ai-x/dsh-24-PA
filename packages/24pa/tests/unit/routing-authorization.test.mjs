@@ -172,6 +172,45 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
     expect(await createdOn(f)).toEqual(['cal_team']);
   });
 
+  it('旧快照用同一消息里另一项的真实文字作为写依据，调用仍被拒且不改快照', async () => {
+    const { f, worker, workId } = await writeItem({ writes: [{ domain: 'calendar', quote: WRITE }] });
+    const { snapshot } = await f.rt.repos.workMandates.forWork(workId);
+    const grant = snapshot.capabilities.find(grant => grant.name === 'calendar_create');
+    grant.basis = { quote: A, start: 0, end: A.length };
+    await f.rows('update pa24.work_mandate set snapshot = $1 where work_item_id = $2', [JSON.stringify(snapshot), workId]);
+    const answer = await f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+    expect(answer).toMatchObject({ status: 'rejected', businessExecuted: false });
+    expect(answer.allowedActions).not.toContain('calendar_create');
+    expect((await refusals(f, workId))[0]).toMatchObject({ granted: grant, code: 'not_granted' });
+    expect((await f.rt.repos.workMandates.forWork(workId)).snapshot).toEqual(snapshot);
+    expect(await writes(f)).toEqual([]);
+  });
+
+  it('同一来源 ID 改登记其他日历，Worker 不可再读写，原授权保留', async () => {
+    const { f, worker, workId } = await writeItem({ writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: 'cal-team' } });
+    const { snapshot } = await f.rt.repos.workMandates.forWork(workId);
+    await f.rt.updateWorkspaceConfig({ sources: { ...SOURCES, entries: [PERSONAL, { ...TEAM, resourceId: 'another' }, TODO] } },
+      f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
+    for (const args of [{ action: 'calendar_query', ...WINDOW }, { action: 'calendar_create', ...CREATE, sourceId: TEAM.id }]) {
+      const result = await f.rt.work(args, worker);
+      expect(result).toMatchObject({ status: 'rejected', businessExecuted: false });
+      expect(result.allowedActions).not.toContain(args.action);
+    }
+    expect(await refusals(f, workId)).toHaveLength(2);
+    expect((await f.rt.repos.workMandates.forWork(workId)).snapshot).toEqual(snapshot);
+    expect(await reads(f)).toEqual([]);
+    expect(await writes(f)).toEqual([]);
+  });
+
+  it('来源移除后以完全相同的登记重建，即使指纹相同也不再沿用上次的写授权', async () => {
+    const { f, worker } = await writeItem({ writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: TEAM.id } });
+    for (const entries of [[PERSONAL, TODO], SOURCES.entries]) {
+      await f.rt.updateWorkspaceConfig({ sources: { ...SOURCES, entries } }, f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
+    }
+    expect(await f.rt.work({ action: 'calendar_create', ...CREATE }, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
+    expect(await writes(f)).toEqual([]);
+  });
+
   it('拿到写授权、没指定来源的项：写到接纳时的工作区缺省日历，之后缺省变了也不跟', async () => {
     const WORDS = '建一个复盘会';
     const { f, worker } = await writeItem({ writes: [{ domain: 'calendar', quote: WORDS }] }, WORDS);
@@ -346,6 +385,18 @@ describe('受管业务 Skill 的项：同样只凭本项拿到的那份授权', 
     const [run] = await f.rows('select session_id from pa24.skill_run');
     return { f, workId: decided.workId, runner: f.agents.get(run.session_id) };
   }
+
+  it('只变更同一来源 ID 的登记身份也不能沿用受管业务 Skill 的读写授权', async () => {
+    const { f, workId, runner } = await skillItem(ACTIONS, { writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: TEAM.id } });
+    await f.rt.updateWorkspaceConfig({ sources: { ...SOURCES, entries: [PERSONAL, { ...TEAM, ownerId: 'new-owner' }, TODO] } },
+      f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
+    for (const args of [{ action: 'calendar_query', ...WINDOW, sourceId: TEAM.id }, { action: 'calendar_create', ...CREATE }]) {
+      expect(await f.rt.work(args, runner)).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: [] });
+    }
+    expect(await refusals(f, workId)).toHaveLength(2);
+    expect(await reads(f)).toEqual([]);
+    expect(await writes(f)).toEqual([]);
+  });
 
   it('受管业务 Skill 的备忘查询可执行，声明的保存动作在接纳与旧快照调用时都被挡住', async () => {
     const { f, workId, runner } = await skillItem(['memo_find', 'memo_save'], {}, '查找纪要');

@@ -87,7 +87,7 @@ export function leadRequests(session: DshSession): Map<string, 'queued' | 'taken
  *  may follow in the same turn, and the model answers that too. A message is answered by what was said last
  *  before another input followed a finished answer — words without a tool call. An input that came before any
  *  answer is answered with what came before it. What was left unanswered gets the turn's last words. */
-export function turnAnswers(session: DshSession, turn: number, lastWords: string): Map<string, string> {
+export function turnAnswers(session: DshSession, turn: number, lastWords?: string): Map<string, string> {
   const answers = new Map<string, string>();
   let open = false, waiting: string[] = [], said: string | null = null;
   for (const event of session.ownEvents()) {
@@ -105,7 +105,8 @@ export function turnAnswers(session: DshSession, turn: number, lastWords: string
       if (text && !content.some(block => block.type === 'tool-call')) said = text;
     }
   }
-  for (const id of waiting) answers.set(id, lastWords);
+  // A failed final step has no answer. Preserve only replies already separated by a later input.
+  if (lastWords !== undefined) for (const id of waiting) answers.set(id, lastWords);
   return answers;
 }
 

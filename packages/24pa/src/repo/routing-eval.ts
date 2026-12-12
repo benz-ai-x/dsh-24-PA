@@ -63,7 +63,11 @@ export class RoutingEvalRepo {
   /** The last evaluation before a restart, including the gap between expiry and the next handover. */
   async interrupted(): Promise<RoutingEvalRow[]> {
     return (await this.db.query<RoutingEvalRow>(`select e.* from pa24.routing_eval e
-      where e.status = 'active' or (e.reason in ('expired','policy_changed','evaluations_expired')
+      where e.status = 'active' or (e.reason in ('decided', 'answered') and exists (
+        select 1 from pa24.routing_receipt r join pa24.inbox i on i.event_id = r.inbox_event_id
+        where r.eval_id = e.id and r.text is not null and i.status = 'admitted'
+          and not exists (select 1 from pa24.routing_eval newer where newer.trigger_id = e.trigger_id and newer.seq > e.seq)))
+        or (e.reason in ('expired','policy_changed','evaluations_expired')
         and not exists (select 1 from pa24.routing_eval later where later.trigger_id = e.trigger_id and later.seq > e.seq))
       order by e.created_at, e.id`)).rows;
   }
