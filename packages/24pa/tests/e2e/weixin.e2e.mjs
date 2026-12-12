@@ -323,6 +323,13 @@ it('WX-03/08 跨入口热续办业务 Worker 保持工具范围及原结果目�
   const events = await host.remote('session/events', { request: { address: { kind: 'subagent', parentSessionId: original.parent_session_id,
     childSessionId: original.child_session_id, mode: 'continuable' }, maxMessages: 30 } });
   expect(events.records.some(row => row.event.type === 'team/task')).toBe(false);
+  // WX-05 disables this binding. Inbox completion can precede delivery of the Lead's reply.
+  await waitFor(s => {
+    const inbox = s.inbox.find(row => row.payload.nativeId === input.message_id);
+    if (!inbox) return false;
+    const replies = s.deliveries.filter(row => row.association?.inboxEventId === inbox.event_id);
+    return replies.length > 0 && replies.every(row => row.status === 'sent');
+  }, '跨入口续办的微信回复');
 }, 120000);
 
 it('WX-05 已消费但失败的输入经真实宿主状态核验关闭，不重提或补发', async () => {
