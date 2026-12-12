@@ -138,6 +138,12 @@ function documentNameLength(clause: string) {
   return head ? pos + head[0].length : 0;
 }
 
+function materialSuffix(title: string, clause: string) {
+  const nameLength = /^(?:原件|摘要)$/u.test(title) ? title.length : documentNameLength(title);
+  const rest = clause.slice(nameLength);
+  return !rest || reviewPurpose.test(rest);
+}
+
 // Inspect the whole required action, including any 的 inside its object.
 // A verb can also be the material itself (年度财务分析, 手写签字).
 function singleMaterial(phrase: string, raw: string, qualifier: string) {
@@ -156,9 +162,7 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
       // A space may introduce a new subject. The optional purpose is
       // checked separately and must account for all remaining words.
       const title = tail.split(/\s+/u, 1)[0]!;
-      const nameLength = /^(?:原件|摘要)$/u.test(title) ? title.length : documentNameLength(title);
-      const rest = clause.slice(nameLength);
-      if (rest && !reviewPurpose.test(rest)) return false;
+      if (!materialSuffix(title, clause)) return false;
       continue;
     }
     // A new clause can require an action outside our verb vocabulary.
@@ -200,9 +204,12 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     if (ownerSubject(sentence) === before) continue;
     if (/^要[素点件]$/u.test(duty[0])) {
       // 要点 can straddle the subject and its predicate (王五要点名).
-      // Only read it as material inside a recognised action.
-      const action = before.slice(ownerSubject(before)?.length ?? 0);
-      if (!before.endsWith('还') && clauseVerb(action)) continue;
+      // Match the noun on both sides. A verb prefix can be a job
+      // title (检查员), or belong to an earlier, separate action.
+      const noun = before + duty[0];
+      const suffix = sentence.slice(noun.length);
+      if (/(?:会议|技术|工作|谈话|讨论|汇报|培训|项目)要点$|(?:合同|风险|技术|生产|项目)要素$|(?:申请|审批|备案|办理)要件$/u.test(noun)
+        && materialSuffix(suffix, suffix)) continue;
       return true;
     }
     const after = sentence.slice(duty.index + duty[0].length);
