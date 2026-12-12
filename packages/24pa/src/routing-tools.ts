@@ -23,7 +23,7 @@ import { wordCount } from './word-count.js';
 import { PLAN_ITEM_CRITERIA, WORKER_PROMPTS } from './prompts.js';
 import { evidenceTools, pinAcceptedItem } from './ontology-worker.js';
 import { ROLE_TOOLS } from './local-tool-access.js';
-import { calendarInstruction } from './calendar-instruction.js';
+import { assertDirectCalendarWords, calendarInstruction, namedCalendarSource } from './calendar-instruction.js';
 import type { CalendarReference } from './calendar-reference.js';
 import { text } from './util.js';
 
@@ -169,40 +169,35 @@ const quoteOf = (item: { ownerIntentRef?: OwnerIntentRef; owner_intent_ref?: Own
 
 /** A decision cannot crop a negative or quoted instruction out of a larger message,
  * or grant a second item authority over the same words. Unclear requests need clarification. */
-function checkWriteWords(message: string, intent: OwnerIntentRef, basis: OwnerIntentRef, items: RoutingItemRow[]) {
+function checkWriteWords(message: string, intent: OwnerIntentRef, basis: OwnerIntentRef, items: RoutingItemRow[],
+  checkOtherCreation: (quote: string) => void) {
+  assertDirectCalendarWords(message);
   if (basis.start !== intent.start || basis.end !== intent.end) throw new Error('请逐字引用本项完整原话。');
   let end = 0;
   for (const span of items.map(row => row.owner_intent_ref).sort((a, b) => a.start - b.start)) {
     const gap = message.slice(end, span.start);
-    // A reminder or duration belongs to its event, even when separated by
-    // a comma. It cannot become a second read item to discard a constraint.
-    if (span.start !== intent.start && !/^(?:请|帮我|再|同时|然后|另外)*(?:查|看|列出|显示|找出|核对|获取|安排|创建|新建|今天|明天|后天|\d{4}[-年])/u.test(span.quote.trim()))
-      throw new Error('请保留同一项的时间、来源、时长和提醒，其他要求请单独说明。');
+    // Each other clause must stand alone. A request to inspect text, a condition
+    // or a stray time/reminder cannot become a separate read to authorize the rest.
+    if (span.start !== intent.start) {
+      const read = /^(?:请|帮我|再|同时|然后|另外)*(?:查(?:询|看|一下)?|看(?:看|一下)?|列出|显示|找出|核对|获取)(?:我|团队|个人|飞书|企微|今天|明天|后天|本周|这周|上午|下午|晚上|到期|未完成|全部|所有|的)*(?:待办|日程|日历|会议|安排)$/u;
+      if (!read.test(span.quote.replace(/\s+/gu, ''))) checkOtherCreation(span.quote);
+    }
     if (span.start < end || (end > 0 && !gap) || !/^[\s，,。；;]*(?:再|然后|和|并且?|另外|同时)?\s*$/u.test(gap))
       throw new Error('请分清各项原话，不能重叠或截去上下文。');
     end = span.end;
   }
-  const context = message.normalize('NFKC').replace(/\s+/gu, '');
-  const quoted = /["'\x60“”‘’「」『』《》<>#]|(?<!\d):|:(?!\d)|示例|举例|转发|转述|原文|资料|文档|引述|引用|提到|写着|说/u;
-  const unclear = /[?不别勿或吗么]|禁止|无需|未确认|暂缓|取消授权|撤回|如果|假如|能否|是否|可否|还是|也许|可能|考虑|如何/u;
-  if (!/^[\s。.!！]*$/u.test(message.slice(end)) || quoted.test(context) || unclear.test(context))
-    throw new Error('本次写入的意图不明确，请主人直接确认要办理的动作。');
+  if (!/^[\s。.!！]*$/u.test(message.slice(end))) throw new Error('请逐字引用完整的主人要求。');
 }
 
-/** Accept a direct request to create one event. A calendar named in the owner's
- * words wins over mappings and the default. The Lead cannot silently choose another. */
-function creationSource(quote: string, sources: SourceConfiguration, requested?: string): string {
-  const names = sources.entries.filter(row => row.domain === 'calendar').flatMap(row => {
-    const name = [row.name, row.id].find(label => quote.includes('在' + label) || quote.includes(label + '日历') || (label.endsWith('日历') && quote.includes(label)));
-    return name ? [{ name, sourceId: row.id }] : [];
-  });
-  const mapped = sources.mappings.filter(row => row.domain === 'calendar' && quote.includes(row.name));
-  const candidates = names.length ? names : mapped;
-  if (new Set(candidates.map(row => row.sourceId)).size > 1) throw new Error('原话可能指向多个日历，请先明确一个来源。');
-  const { source } = selectSource(sources, 'calendar', { sourceId: candidates[0]?.sourceId });
+/** Explicit calendar first, then a unique project/company mapping, then the configured default. */
+function calendarSource(quote: string, sources: SourceConfiguration, requested?: string, referenced?: string) {
+  const calendars = sources.entries.filter(row => row.domain === 'calendar').map(({ id, name }) => ({
+    id, name, mappings: sources.mappings.filter(m => m.domain === 'calendar' && m.sourceId === id).map(m => m.name),
+  }));
+  const sourceId = referenced ?? namedCalendarSource(quote, calendars);
+  const { source } = selectSource(sources, 'calendar', { sourceId });
   if (requested && requested !== source.id) throw new Error('所选日历与主人指定的来源、映射或默认日历不符。');
-
-  return source.id;
+  return calendars.find(row => row.id === source.id)!;
 }
 
 /** The two tools the Lead has for new work (#349), over one acceptance interface. `pa24_route` names the items
@@ -406,18 +401,17 @@ export class RoutingTools {
         const basis = locateOwnerWords(message, raw.quote, raw.occurrence);
         if (!writeBasisInItem(message, intent, basis)) throw new Error('引用须完整落在本项原话内，不能借用另一项的文字。');
         if (pilot) {
-          checkWriteWords(message, intent, basis, items);
+          const timeZone = this.deps.config()!.timeZone;
+          checkWriteWords(message, intent, basis, items, quote => calendarInstruction('calendar_create', quote,
+            event.trigger.occurred_at, timeZone, sources.meetingDurationMinutes, calendarSource(quote, sources)));
           if (raw.domain !== 'calendar' || typeof raw.action !== 'string' || !executor.actions.includes(raw.action)
             || !['calendar_create', 'calendar_update', 'calendar_cancel', 'calendar_reminders'].includes(raw.action))
             throw new Error('本项须明确指定可执行的写动作 action。');
           const reference = raw.action === 'calendar_create' ? undefined : await this.deps.reference?.(event.trigger);
           if (raw.action !== 'calendar_create' && !reference) throw new Error('请引用要变更的那一场日程的回执。');
           if (reference && targets.calendar && targets.calendar !== reference.sourceId) throw new Error('目标日历与原日程不符。');
-          const sourceId = reference?.sourceId ?? creationSource(basis.quote, sources, targets.calendar);
-          const { source } = selectSource(sources, 'calendar', { sourceId });
-          const labels = [source.id, source.name, ...sources.mappings.filter(row => row.domain === 'calendar' && row.sourceId === source.id).map(row => row.name)];
-          const instruction = calendarInstruction(raw.action, basis.quote, event.trigger.occurred_at, this.deps.config()!.timeZone,
-            sources.meetingDurationMinutes, labels);
+          const source = calendarSource(basis.quote, sources, targets.calendar, reference?.sourceId);
+          const instruction = calendarInstruction(raw.action, basis.quote, event.trigger.occurred_at, timeZone, sources.meetingDurationMinutes, source);
           targets.calendar = source.id;
           writes.push({ domain: raw.domain, basis, action: raw.action, instruction, reference });
         } else {

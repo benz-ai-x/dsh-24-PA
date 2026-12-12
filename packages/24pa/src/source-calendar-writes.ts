@@ -70,12 +70,15 @@ function readbackDifferences(kind: CalendarMutation, target: SourceTarget, param
     && !sameMinutes(calendarReminderMinutes(target.platform, observed.locator.reminders), params.reminderMinutes)) {
     differences.push('本人提醒设置与请求不一致或尚未返回');
   }
-  if (params.versionCheck && kind !== 'create' && kind !== 'cancel') {
-    const before = params.before;
-    if (observed.nativeId !== before.nativeId || (params.summary === undefined && observed.body.summary !== before.body.summary)
-      || (!params.start && observed.body.start !== before.body.start) || (!params.end && observed.body.end !== before.body.end)) {
+  if (params.versionCheck && !differences.length && kind !== 'create' && kind !== 'cancel') {
+    // The platform has no conditional write. Compare the readback with the frozen
+    // object, accepting only the fields verified against this request above.
+    const before: ObservedSourceItem = params.before;
+    const body = { ...before.body };
+    for (const field of ['summary', 'start', 'end']) if (params[field] != null) body[field] = observed.body[field];
+    const locator = kind === 'reminders' ? { ...before.locator, reminders: observed.locator.reminders } : before.locator;
+    if (calendarObservation(target, { ...before, body, locator }).version !== calendarObservation(target, observed).version)
       differences.push('原日程的对象或未授权变更的字段已变化');
-    }
   }
   return differences;
 }
@@ -294,11 +297,14 @@ export class SourceCalendarWrites {
       await this.deps.mirror?.(target, observed, item ? 'write' : 'recheck');
       const differences = readbackDifferences(kind, target, params, observed);
       // Do not backfill old receipts from current state or overwrite the original version on replay.
-      if (params.versionCheck && !differences.length && kind !== 'cancel' && !receipt.observation) {
+      if (params.versionCheck && !differences.length && kind !== 'cancel') {
         const observation = calendarObservation(target, observed, observedAt);
-        const saved = await this.deps.repos().operations.recordObservation(id, receipt, observation);
-        if (!saved) throw new Error('日程核验依据未能保存。');
-        receipt = saved.receipt;
+        if (!receipt.observation) {
+          const saved = await this.deps.repos().operations.recordObservation(id, receipt, observation);
+          if (!saved) throw new Error('日程核验依据未能保存。');
+          receipt = saved.receipt;
+        }
+        if (receipt.observation.version !== observation.version) differences.push('原日程与首次核验的版本不一致');
       }
       verification = { state: differences.length ? 'conflict' : 'verified', differences, objectId: sourceObjectId(target, observed.nativeId),
         summary: observed.body.summary, start: observed.body.start, end: observed.body.end, active: observed.active, reminders: observed.locator.reminders,

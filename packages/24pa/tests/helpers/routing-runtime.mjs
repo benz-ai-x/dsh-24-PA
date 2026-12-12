@@ -5,6 +5,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PaRuntime } from '../../lib/runtime.js';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
+import { WorkAttach } from '../../lib/work-attach.js';
+import { WorkHandback } from '../../lib/work-handback.js';
+import { WorkRouter } from '../../lib/work-router.js';
+import { createRepos } from '../../lib/repo.js';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { Context } from '@deepseek-ai/cordis';
 import { apply } from '../../lib/tools.js';
@@ -25,7 +29,7 @@ export const QUOTE_A = '查一下明天下午的日程', QUOTE_B = '列出我今
 export const submitted = prompts => prompts.map(prompt => prompt.requestId);
 export const settle = () => new Promise(resolve => setImmediate(resolve));
 
-export async function routingFixture({ router = false, evaluationTimeoutMs, dispatchTickMs, config = {}, stubLark = false, cliTimeoutMs = 1000, startAgainDelayMs } = {}) {
+export async function routingFixture({ router = false, tenantKey = '', evaluationTimeoutMs, dispatchTickMs, config = {}, stubLark = false, cliTimeoutMs = 1000, startAgainDelayMs } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'pa24-routing-runtime-')));
   const cleanups = [() => rm(root, { recursive: true, force: true })];
   const agents = new Map(), prompts = [], catalogs = new Map(), currentRequest = new Map();
@@ -129,7 +133,7 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
   const ledger = new SqliteDb(join(path, 'data', 'pa24.db')); cleanups.push(() => ledger.close());
   const access = () => rt.accessSessionId;
   // `extra` carries what a reply has on the platform: its own message id and the id of the message it quotes.
-  const inject = (id, text = OWNER_TEXT, extra = {}) => rt.getTransport().inject({ eventId: id, kind: 'message', appId, tenantKey: '', senderOpenId: 'owner', chatType: 'p2p', text, messageId: `msg_${id}`, ...extra });
+  const inject = (id, text = OWNER_TEXT, extra = {}) => rt.getTransport().inject({ eventId: id, kind: 'message', appId, tenantKey, senderOpenId: 'owner', chatType: 'p2p', text, messageId: `msg_${id}`, ...extra });
   /** The model's step in a turn, as the host records it: a string — words; `{ text, tool }` — words with a tool
    *  call; an object with neither — a step with no words and no call. */
   const said = (turn, step, index) => ({ type: 'assistant/message', data: { turn, message: { content: [
@@ -156,7 +160,10 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
   /** The id the platform gave the message that carried outbox row `dedupKey`, once it was delivered: what a
    * reply to it quotes. The fake transport derives it from the row, as the real one's idempotency key is. */
   const platformMessage = async dedupKey => (await rows('select message_id from pa24.outbox where dedup_key = $1', [dedupKey]))[0]?.message_id ?? null;
-  const f = { root, rt, ctx, options, path, agents, prompts, sent, access, inject, taken, endTurn, turnEvents, sessionOf, rows, outbox, platformMessage, launches: () => launches, launched, persisted, histories, parents, host, catalogs,
+  const services = { db: ledger, repos: createRepos(ledger) };
+  const routing = { attach: new WorkAttach(services), handback: new WorkHandback(services),
+    router: new WorkRouter({ ...services, verify: async () => { throw new Error('read fixture'); } }) };
+  const f = { ...services, routing, appId, root, rt, ctx, options, path, agents, prompts, sent, access, inject, taken, endTurn, turnEvents, sessionOf, rows, outbox, platformMessage, launches: () => launches, launched, persisted, histories, parents, host, catalogs,
     setStartHook: hook => { startHook = hook; }, startSilently: () => { silentStart = true; },
     /** The plugin's process starts again on the workspace it had: no Worker or Skill run session is live any
      * more, and what they left is read from the host's store. */

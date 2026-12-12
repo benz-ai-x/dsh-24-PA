@@ -45,6 +45,12 @@ it('选中工作区的评估只有一项未决时，不能用兼容委派绕过�
     { tool: { name: 'pa24_delegate', input: { worker: 'calendar', title, instruction: schedule } } },
     { text: '请核对授权' },
   ] } });
+  for (const tenantKey of ['', ' ', 'unknown']) {
+    const key = randomUUID();
+    await opened.inject(key, { tenantKey });
+    await until(() => opened.rows("select event_id from pa24_inbox where event_id=? and status='rejected'", key)[0], key, opened.host);
+  }
+  expect(opened.count('trigger_event')).toBe(0);
   await opened.inject('compat');
   await sent(opened, 'reply:compat:1');
   expect(opened.llm.log[0].tools).toContain('pa24_route');
@@ -62,11 +68,13 @@ function summarize(body, step) {
 
 it('同名两项按接纳回执顺序澄清，待办先返回，日程按补充重新查询，重启重投不串单', async () => {
   const gate = Promise.withResolvers();
-  let waiting = false;
+  const withdraw = '撤回查询待办的授权';
+  let waiting = false, todoWorkId;
   const { opened, workspaceId } = await selected({ text: message, events: [
     event('early', 'cal_team', '午后例会', '13:00', '14:00'), event('late', 'cal_team', '产品评审', '16:00', '17:00'),
     event('private', 'cal_personal', '其他日历', '16:00', '17:00'),
   ], script: { mode: 'dispatch', leadRequestText: message, leadReply: '已收到。',
+    leadTools: [{ includes: withdraw, tool: { name: 'pa24_route', input: { revokes: [{ quote: withdraw, workId: 'from-receipt' }] } } }],
     leadTool: { name: 'pa24_route', input: {
       items: [calendar, { quote: tasks, role: 'tasks', title }],
       decisions: [{ quote: tasks, line: tasks, targets: { todo: 'todo-main' } }, decision],
@@ -77,6 +85,7 @@ it('同名两项按接纳回执顺序澄清，待办先返回，日程按补充�
       { includes: `本项原文依据：「${schedule}」`, steps: [query(13)], reply: '初次查询' },
     ] },
     beforeReply: async (body, step) => {
+      if (step.tool?.input?.revokes) step.tool.input.revokes[0].workId = todoWorkId;
       if (step.text === '初次查询') { waiting = true; await gate.promise; }
       if (['初次查询', '补充结果', '到期待办'].includes(step.text)) summarize(body, step);
     } });
@@ -94,6 +103,7 @@ it('同名两项按接纳回执顺序澄清，待办先返回，日程按补充�
     join pa24_work_item w on w.id=r.work_item_id join pa24_work_mandate m on m.id=w.mandate_id
     join pa24_routing_decision d on d.id=w.decision_id and d.mandate_id=m.id and d.kind='accept' order by r.seq`);
   const [b, a] = members;
+  todoWorkId = b.id;
   expect(members.map(w => [w.role, w.title])).toEqual([['tasks', title], ['calendar', title]]);
   expect(textOf(receipt)).toContain(`1. ${tasks}（编号 ${b.id}）\n2. ${schedule}（编号 ${a.id}）`);
   const [trigger] = rows("select * from pa24_trigger_event where origin_event_id='two'");
@@ -119,6 +129,11 @@ it('同名两项按接纳回执顺序澄清，待办先返回，日程按补充�
   const again = await sent(opened, 'clarify:same');
   expect(textOf(again).split('\n').slice(1)).toEqual(textOf(question).split('\n').slice(1));
   expect(count('worker_run_input')).toBe(2);
+  // Withdraw only the sibling after the question. The original calendar
+  // number must still work, without disclosing or reviving the withdrawn item.
+  await opened.say('withdraw-one', withdraw);
+  await until(() => rows("select id from pa24_work_item where id=? and mandate_state='revoked'", b.id)[0], '仅撤回待办', opened.host);
+  await sent(opened, 'reply:withdraw-one:%');
   const choose = () => opened.say('choose', '第2项', { messageId: 'msg-choose', parentMessageId: again.message_id });
   await choose();
   await until(() => rows("select id from pa24_trigger_disposition where kind='reached' and work_item_id=?", a.id)[0], '日程收到补充', opened.host);
@@ -139,7 +154,8 @@ it('同名两项按接纳回执顺序澄清，待办先返回，日程按补充�
   await choose(); await ask(); await send();
   expect(countRuns(opened)).toEqual([2, 2, 2, 0]);
   expect(count('worker_run_input', "where status='adopted'")).toBe(3);
-  expect(count('routing_eval')).toBe(1);
+  expect(count('routing_eval')).toBe(2);
+  expect(rows("select work_item_id from pa24_routing_decision where kind='revoke'")).toEqual([{ work_item_id: b.id }]);
   expect(count('routing_receipt')).toBe(1);
   expect(count('outbox', "where dedup_key like 'reply:two:%'")).toBe(1);
   expect(count('outbox', "where dedup_key like 'clarify:%'")).toBe(2);

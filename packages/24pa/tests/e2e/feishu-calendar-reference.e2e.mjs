@@ -42,16 +42,16 @@ async function scenario({ crash = false } = {}) {
         { includes: `本项原文依据：「${initial}」`, steps: [create], reply: '按平台回读回答' },
       ] } });
   const { workspaceId } = await opened.host.api('action', { type: 'ontology.catalog', workspaceBinding: opened.binding });
-  const restart = async (point = '') => {
+  const restart = async ({ point = '', refuseText = '' } = {}) => {
     await opened.host.stop({ keepRoot: true });
-    await opened.relaunch({ PA24_ROUTER_WORKSPACES: workspaceId, PA24_TEST_BREAKPOINT: point });
+    await opened.relaunch({ PA24_ROUTER_WORKSPACES: workspaceId, PA24_TEST_BREAKPOINT: point, PA24_TEST_FEISHU_REFUSE_TEXT: refuseText });
   };
-  await restart(crash ? 'A1' : '');
+  await restart({ point: crash ? 'A1' : '' });
   const { rows } = opened;
   const notice = (pattern, status = 'sent') => until(() => rows(
     'select * from pa24_outbox where dedup_key like ? and status=?', pattern, status)[0], pattern, opened.host);
   const observed = async () => (await readFile(record, 'utf8')).trim().split('\n').map(JSON.parse);
-  const channel = async key => (await observed()).filter(r => r.key === key).map(r => r.type);
+  const channel = async key => (await observed()).filter(r => r.key === key);
   const submit = () => opened.inject('create', { messageId: 'owner-create' });
   let receipt, queued;
   if (crash) {
@@ -81,12 +81,9 @@ async function scenario({ crash = false } = {}) {
 
 it('创建后重启，引用原接单回执改期，只改同一个日程并保留时长和提醒，补投和重投均不重复写', async () => {
   const { opened, restart, notice, channel, submit, quote, event, first, receipt, original } = await scenario();
-  await restart();
-  const { ledger, rows, count } = opened;
-  // Simulate the delivery service returning a definite failure before the outbox can send the update result.
-  ledger.exec(`create trigger fail_update_notice after insert on pa24_outbox
-    when exists (select 1 from pa24_action_operation a where action='calendar.update' and new.dedup_key like 'workitem:' || a.work_item_id || ':result:%')
-    begin update pa24_outbox set status='failed', attempts=3, revision=revision+1 where id=new.id; end`);
+  const movedText = `项目讨论（${event.event_id}）已核对，开始于 ${times(move).start}`;
+  await restart({ refuseText: movedText });
+  const { rows, count } = opened;
   await quote();
   const accepted = await notice('reply:move:%');
   const [second] = rows('select * from pa24_work_item where id<>?', first.id);
@@ -94,20 +91,33 @@ it('创建后重启，引用原接单回执改期，只改同一个日程并保�
   expect(textOf(accepted)).toContain(second.id);
   expect(rows("select status, reason from pa24_routing_eval")).toEqual(Array(2).fill({ status: 'closed', reason: 'answered' }));
   const failed = await notice(`workitem:${second.id}:result:%`, 'failed');
-  expect(await channel(failed.dedup_key)).toEqual([]);
-  ledger.exec('drop trigger fail_update_notice');
+  expect(failed).toMatchObject({ attempts: 3, message_id: null, acceptance: null, last_error: expect.stringContaining('飞书替身明确拒绝发送此通知') });
+  const refused = await channel(failed.dedup_key);
+  expect(refused.map(row => row.type)).toEqual(Array(3).fill(['channel-call', 'channel-rejected']).flat());
+  const rejections = refused.filter(row => row.type === 'channel-rejected');
+  const uuid = rejections[0].uuid;
+  expect(uuid).toEqual(expect.any(String));
+  expect(rejections).toMatchObject(Array(3).fill({ target: 'ou_test_owner', uuid }));
+  const operations = () => rows('select id, action, status, attempt, receipt from pa24_action_operation order by action');
+  const completed = operations(), callsBeforeRetry = await calendarCalls(opened);
+  expect(completed).toMatchObject([{ action: 'calendar.create', status: 'succeeded' }, { action: 'calendar.update', status: 'succeeded' }]);
+  // The channel recovers. Restart alone cannot resubmit a failed notification.
+  await restart();
+  expect(rows('select * from pa24_outbox where id=?', failed.id)).toEqual([failed]);
   const { workspaceBinding } = await opened.host.api('snapshot');
   const [worker] = rows('select id from pa24_worker_run where work_item_id=?', second.id);
   const retry = { type: 'plan.delivery', workspaceBinding, requestId: randomUUID(), confirm: true, op: 'retry',
     runId: worker.id, outboxId: failed.id, fingerprint: deliveryFingerprint(failed) };
   await opened.host.api('action', retry);
   const updated = await notice(failed.dedup_key);
-  expect(updated).toMatchObject({ id: failed.id, attempts: 1, content: failed.content });
+  expect(updated).toMatchObject({ id: failed.id, attempts: 1, content: failed.content, message_id: `fake-${uuid}` });
   expect(textOf(updated)).toContain(`项目讨论（${event.event_id}）已核对，开始于 ${times(move).start}，提前 30 分钟提醒。设备触达未测。`);
   await opened.host.api('action', retry);
   await restart();
   await quote(); await submit();
-  expect(await channel(updated.dedup_key)).toEqual(['channel-call', 'channel-accepted']);
+  expect((await channel(updated.dedup_key)).map(row => row.type)).toEqual([...refused.map(row => row.type), 'channel-call', 'channel-accepted']);
+  expect(operations()).toEqual(completed);
+  expect(await calendarCalls(opened)).toEqual(callsBeforeRetry);
   expect(count('work_item')).toBe(2);
   expect(count('work_mandate')).toBe(2);
   expect(count('trigger_event')).toBe(2);
@@ -183,7 +193,7 @@ it('创建后重启，引用原接单回执改期，只改同一个日程并保�
   console.log('飞书替身创建与改期', JSON.stringify({ event: event.event_id, model: [...new Set(opened.llm.log.map(record => record.model))], actions: actions.map(row => ({
     work: row.work, decision: row.decision_id, mandate: row.mandate_id, role: row.snapshot.execution.role, personaHash: row.snapshot.execution.personaHash,
     action: row.action, operation: row.id, accepted: row.receipt.platformAccepted, readback: row.receipt.observation, receipt: row.message_id,
-  })), results: [original.message_id, updated.message_id], writes: writes.length, device: '未测' }));
+  })), results: [original.message_id, updated.message_id], writes: writes.length, failedAttempts: failed.attempts, retryAttempts: updated.attempts, device: '未测' }));
 });
 
 async function calendarCalls(opened) {

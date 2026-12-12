@@ -103,6 +103,7 @@ if (plain[0] === 'calendar' && plain[1] === 'calendars') {
 const nativeEvent = event => ({ event_id: event.event_id, summary: event.summary, start_time: { timestamp: String(Date.parse(event.start) / 1000), timezone: event.timezone ?? 'Asia/Shanghai' },
   end_time: { timestamp: String(Date.parse(event.end) / 1000), timezone: event.timezone ?? 'Asia/Shanghai' }, status: event.status === 'canceled' ? 'cancelled' : 'confirmed',
   organizer_calendar_id: event.calendar_id ?? argOf('--calendar-id'), event_organizer: { user_id: event.organizer ?? state.ownerOpenId ?? 'ou_test_owner' },
+  location: event.location, description: event.description, vchat: event.vchat, attendee_ability: event.attendee_ability,
   app_link: event.url, reminders: event.reminders ?? [{ minutes: 5 }], recurrence: event.rrule ?? '', attendees: event.attendees ?? [] });
 if (plain[0] === 'calendar' && plain[1] === 'events' && plain[2] === 'instance_view') {
   if (state.calendarFailures?.includes(argOf('--calendar-id'))) fail('该日历读取失败');
@@ -116,10 +117,19 @@ if (plain[0] === 'calendar' && plain[1] === 'events' && plain[2] === 'get') {
   if (!event) fail('日程不存在');
   ok({ event: nativeEvent(event) });
 }
+if (plain[0] === 'api' && plain[1] === 'GET' && plain[2]?.endsWith('/chat_members')) {
+  const [, eventId, attendeeId] = /\/events\/([^/]+)\/attendees\/([^/]+)\/chat_members$/.exec(plain[2]) ?? [];
+  const event = events.find(row => row.event_id === decodeURIComponent(eventId));
+  const group = event?.attendees?.find(row => row.attendee_id === decodeURIComponent(attendeeId));
+  if (!Array.isArray(group?.members)) fail('群成员无法核验');
+  ok({ items: group.members, has_more: false });
+}
 if (plain[0] === 'calendar' && plain[1] === 'event.attendees') {
   const event = events.find(row => row.event_id === argOf('--event-id'));
   if (!event) fail('日程不存在');
-  if (plain[2] === 'list') ok({ items: (event.attendees ?? []).map(row => ({ ...row, type: 'user', user_id: row.user_id ?? row.open_id, attendee_id: row.attendee_id ?? row.user_id ?? row.open_id, rsvp_status: 'accept' })), has_more: false });
+  if (plain[2] === 'list') ok({ items: (event.attendees ?? []).map(row => ({ ...row, type: row.type ?? 'user',
+    user_id: row.user_id ?? row.open_id, attendee_id: row.attendee_id ?? row.user_id ?? row.open_id, rsvp_status: row.rsvp_status ?? 'accept' })),
+    has_more: state.incompleteAttendees === true });
   if (plain[2] === 'create') {
     const attendees = JSON.parse(argOf('--data')).attendees.map(row => ({ ...row, attendee_id: row.user_id, rsvp_status: 'needs_action' }));
     await appendFile(eventsPath, JSON.stringify({ ...event, attendees: [...(event.attendees ?? []), ...attendees] }) + '\n'); ok({ attendees });

@@ -3,9 +3,10 @@ import { bindCalendarInstruction, calendarInstruction } from '../../lib/calendar
 
 const received = new Date('2026-12-13T15:59:55Z');
 const zone = 'Asia/Shanghai';
-const names = ['personal', '个人日历'];
+const source = { id: 'personal', name: '个人日历', mappings: [] };
+const teamSource = { id: 'team', name: '团队日历', mappings: ['IT'] };
 const create = '明天下午三点安排项目讨论，提前半小时提醒';
-const parse = (action, words, duration = 45) => calendarInstruction(action, words, received, zone, duration, names);
+const parse = (action, words, duration = 45) => calendarInstruction(action, words, received, zone, duration, source);
 const original = parse('calendar_create', create);
 const move = parse('calendar_update', '改到后天下午四点');
 const _authorization = { mandateId: 'mandate', basis: { quote: create } };
@@ -25,7 +26,7 @@ it('改期使用新消息的当地日期；不替原日程补造结束时间和�
     .toMatchObject({ action: move.action, timeZone: zone, sourceId: 'personal', start: '2026-12-15T08:00:00.000Z', eventId: 'event' });
   expect(move).not.toHaveProperty('durationMinutes');
   expect(move).not.toHaveProperty('reminderMinutes');
-  const later = calendarInstruction('calendar_update', '把这场会议改到后天下午四点', new Date('2026-12-13T16:00:05Z'), zone, 60, names);
+  const later = calendarInstruction('calendar_update', '把这场会议改到后天下午四点', new Date('2026-12-13T16:00:05Z'), zone, 60, source);
   expect(later.start).toBe('2026-12-16T08:00:00.000Z');
   for (const patch of [{ eventId: 'other' }, { end: '2026-12-15T09:00:00Z' }, { durationMinutes: 10 }, { reminderMinutes: [5] }, { summary: '替换' }])
     expect(() => bindCalendarInstruction(move, { action: move.action, ...patch }, 'event')).toThrow();
@@ -33,19 +34,21 @@ it('改期使用新消息的当地日期；不替原日程补造结束时间和�
 });
 
 it('当地日期使用日历加法。夏令时空缺先澄清，重叠时沿用宿主取较早时刻', () => {
-  const local = (words, time) => calendarInstruction('calendar_update', words, new Date(time), 'America/New_York', null, names);
+  const local = (words, time) => calendarInstruction('calendar_update', words, new Date(time), 'America/New_York', null, source);
   expect(() => local('改到明天02:30', '2026-03-08T04:59:55Z')).toThrow(/不存在/);
   expect(local('改到明天下午四点', '2026-03-08T04:59:55Z').start).toBe('2026-03-08T20:00:00.000Z');
   expect(local('改到明天01:30', '2026-11-01T03:59:55Z').start).toBe('2026-11-01T05:30:00.000Z');
 });
 
 it('来源仅从日历选择语句提取。标题中的 team 不改变来源', () => {
-  expect(parse('calendar_create', '明天下午三点安排 team 例会')).toMatchObject({ summary: 'team 例会', sourceNames: names });
-  const team = calendarInstruction('calendar_create', '请帮我在团队日历上明天下午三点安排复盘会', received, zone, 45, ['team', '团队日历']);
+  expect(parse('calendar_create', '明天下午三点安排 team 例会')).toMatchObject({ summary: 'team 例会', source });
+  const team = calendarInstruction('calendar_create', '请帮我在团队日历上明天下午三点安排复盘会', received, zone, 45, teamSource);
+  expect(team.source).toEqual(teamSource);
   expect(bindCalendarInstruction(team, { action: team.action, sourceId: 'team' })).toMatchObject({ summary: '复盘会', sourceId: 'team' });
+  expect(() => bindCalendarInstruction(team, { action: team.action, sourceId: 'IT' })).toThrow();
   expect(() => parse('calendar_create', '请帮我在团队日历上明天下午三点安排复盘会')).toThrow();
-  expect(() => calendarInstruction('calendar_create', '明天下午三点安排在team开会', received, zone, 45, ['team', '团队日历'])).toThrow();
-  expect(() => calendarInstruction('calendar_create', '明天下午三点安排在 team 开会', received, zone, 45, ['team', '团队日历'])).toThrow();
+  expect(() => calendarInstruction('calendar_create', '明天下午三点安排在team开会', received, zone, 45, teamSource)).toThrow();
+  expect(() => calendarInstruction('calendar_create', '明天下午三点安排在 team 开会', received, zone, 45, teamSource)).toThrow();
 });
 
 it.each([
@@ -98,4 +101,8 @@ it('缺时间、时长无预设、时间冲突、含糊或复合指令均先澄�
   expect(() => parse('calendar_update', '改到后天下午四点，提前十分钟提醒')).toThrow();
   expect(() => parse('calendar_reminders', '提前半小时提醒或清除提醒')).toThrow();
   expect(() => parse('todo_create', create)).toThrow();
+});
+
+it.each(['的计划作废', '这句话怎么写', '这段话的语法', '的事先搁置', '是假设', '只是举例', '已经取消', '视情况而定', '的决定已撤销', '这件事算了'])('含有转述、条件或失效声明「%s」时不把前半句授为创建', suffix => {
+  expect(() => parse('calendar_create', '明天下午三点安排项目讨论' + suffix)).toThrow();
 });

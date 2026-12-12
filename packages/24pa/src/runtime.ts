@@ -68,10 +68,10 @@ import type { Pa24Events } from './host-events.js';
 import { PILOT_ROUTER_ENTRY_TEXT, ROUTER_ENTRY_SECTION, dispatchableExecutors, type DispatchableSkill } from './prompts.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
 import { dispatchBasis } from './dispatch-basis.js';
-import { calendarReference } from './calendar-reference.js';
-import { bindCalendarInstruction, calendarInstruction } from './calendar-instruction.js';
+import { calendarGrant, calendarReference } from './calendar-reference.js';
+import { bindCalendarInstruction } from './calendar-instruction.js';
 import { ChangedWork, currentWork, panelCalendarActions, workActions } from './ontology-business.js';
-import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools } from './ontology-worker.js';
+import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, knownTenant } from './ontology-worker.js';
 import { pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
 import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
 import { captureBusinessReads, IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
@@ -2592,7 +2592,7 @@ export class PaRuntime {
       if (this.routerPilot && event.kind === 'message' && event.messageType !== 'image' && event.messageType !== 'file') {
         const previous = await this.repos.bindings.get(appId, event.tenantKey || 'unknown', config.ownerOpenId);
         if (config.mode !== 'feishu' || !expectedApp || !event.appId || (previous && (previous.status !== 'active' || previous.lark_profile !== config.larkProfile))
-          || (!event.tenantKey && (await this.repos.bindings.tenantsFor(appId, config.ownerOpenId)).length)) {
+          || !knownTenant(event.tenantKey)) {
           await reject('私聊的应用、租户或绑定无法核对。');
           return;
         }
@@ -3337,6 +3337,7 @@ export class PaRuntime {
     if (located.kind === 'invalid') return reject();
     if (located.kind === 'none' || !located.candidates.length) return false;
     const candidates = located.candidates;
+    const chosen = located.kind === 'answer' ? pickItem(candidates, input) : candidates.length === 1 ? candidates[0] : null;
     const config = this.config!, owner = config.ownerOpenId || event.senderOpenId, app = event.appId || this.secretEnv()[config.appIdEnv] || '';
     // Registered like every owner message the entry settles, under the platform's id of this one: a question
     // about it is answered by quoting it. A reply that goes another path is not the entry's event.
@@ -3354,7 +3355,7 @@ export class PaRuntime {
         }
         // Dropping a missing or revoked member would renumber later choices.
         for (const candidate of candidates) {
-          const prior = await assertRoutedEntry(context, candidate.item);
+          const prior = await assertRoutedEntry(context, candidate.item, candidate === chosen ? 'continue' : 'identify');
           if (prior.trigger.source_identity !== trigger.source_identity) return reject();
         }
       } catch { return reject(); }
@@ -3377,7 +3378,6 @@ export class PaRuntime {
       return true;
     }
     if (located.kind === 'answer') {
-      const chosen = pickItem(candidates, input);
       if (chosen) {
         await this.supplement(chosen, { supplement: located.supplement, answers: [...located.earlier, trigger], reason: 'owner_answer', inboxEventId: row.event_id });
         return true;
@@ -4154,15 +4154,12 @@ export class PaRuntime {
     // A pilot grant authorizes one effect. A retry with different parameters
     // must meet the existing operation, including after a missing reply.
     const exact = mandate && mandate.policyVersion.startsWith('workspace-v1:') && grant?.effect === 'write';
-    const reference = exact ? grant.reference : undefined;
-    const instruction = exact ? grant.instruction : undefined;
-    if (exact && (grant.exactAction !== true || mandate.access !== 'item' || instruction?.action !== action
-      || instruction.sourceNames?.[0] !== grant.targets?.[0]?.sourceId
-      || !grant.basis || !isDeepStrictEqual(grant.basis, mandate.ownerEvidence.ownerIntentRef)
-      || (action === 'calendar_create' ? !!reference : !reference || reference.sourceId !== grant.targets?.[0]?.sourceId))) throw new ChangedWork();
-    const bound = instruction ? bindCalendarInstruction(instruction, params, reference?.eventId) : params;
+    const trigger = exact ? await repos.triggerEvents.get(mandate.ownerEvidence.triggerIds[0]!) : null;
+    if (exact && !trigger) throw new ChangedWork();
+    const fixed = exact && trigger ? calendarGrant(mandate, action, trigger) : undefined;
+    const reference = fixed?.reference;
+    const bound = fixed ? bindCalendarInstruction(fixed.instruction, params, reference?.eventId) : params;
     if (reference) bound._sourceTarget = reference.sourceTarget;
-    const operationId = exact ? `granted:${mandate.id}:${action}` : undefined;
     const check = async () => {
       const live = await this.ontologyWorkspace(), config = this.config!;
       if (live.workspaceId !== workspaceId || live.repos !== repos || !config.enabledWorkers.includes(role)
@@ -4173,10 +4170,8 @@ export class PaRuntime {
       } else if (current.role !== role) throw new ChangedWork();
       const now = await this.checkWorkOrigin(current, workspaceId);
       if (mandate && !isDeepStrictEqual(now, mandate)) throw new ChangedWork();
-      if (instruction && now) {
-        const trigger = await repos.triggerEvents.get(now.ownerEvidence.triggerIds[0]!);
-        if (!trigger || !isDeepStrictEqual(instruction, calendarInstruction(action, now.ownerEvidence.ownerIntentRef.quote,
-          trigger.occurred_at, config.timeZone, instruction.defaultDuration ? instruction.durationMinutes! : null, instruction.sourceNames))
+      if (fixed && trigger) {
+        if (fixed.instruction.timeZone !== config.timeZone || !isDeepStrictEqual(trigger, await repos.triggerEvents.get(trigger.id))
           || (reference && !isDeepStrictEqual(reference, await this.quotedCalendar(trigger)))) throw new ChangedWork();
       }
       const verdict = await this.authorizedWorkAction(current, action, request);
@@ -4184,15 +4179,15 @@ export class PaRuntime {
         || (current.mandate_id && verdict.args.sourceId !== params.sourceId)) throw new ChangedWork();
     };
     return actOnObject({ workspaceId, role, check, run: (_, args) => handler(args, item, this, {
-      check, operationId, expectedVersion: reference?.version, previousOperationId: reference?.operationId,
-      defaultDuration: instruction?.defaultDuration,
+      check, operationId: fixed?.operationId, expectedVersion: reference?.version, previousOperationId: reference?.operationId,
+      defaultDuration: fixed?.instruction.defaultDuration,
     }) },
       action, { kind: 'work', id: item.id, version: item.revision, workspaceId }, bound);
   }
 
   private entryContext(workspaceId: string) {
     const config = this.config!;
-    return { repos: this.repos!, config, workspaceId, entryId: this.accessSessionId ?? '', appId: this.secretEnv()[config.appIdEnv] ?? '' };
+    return { repos: this.repos!, config, workspaceId, requireTenant: this.routerPilot, entryId: this.accessSessionId ?? '', appId: this.secretEnv()[config.appIdEnv] ?? '' };
   }
 
   private async checkWorkOrigin(item: WorkItemRow, workspaceId: string) {

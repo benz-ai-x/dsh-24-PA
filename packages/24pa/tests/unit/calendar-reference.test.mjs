@@ -45,7 +45,7 @@ async function handback(f, worker, text) {
 async function received({ finished = false, wecom = false } = {}) {
   const config = wecom ? { sources: { ...sources, entries: [{ ...sources.entries[0], platform: 'wecom', ownerId: 'wou_test_owner',
     resourceKind: 'authorized_scope', resourceId: 'authorized' }] } } : { sources };
-  const f = await routingFixture({ stubLark: true, cliTimeoutMs: 20000, config });
+  const f = await routingFixture({ tenantKey: 'fixture-tenant', stubLark: true, cliTimeoutMs: 20000, config });
   cleanup.push(f);
   if (wecom) {
     const cli = new URL('../helpers/stub-wecom-cli.mjs', import.meta.url).href;
@@ -63,7 +63,7 @@ async function received({ finished = false, wecom = false } = {}) {
   await handled(f, 'om_move');
   const repos = f.rt.repos;
   const trigger = await repos.triggerEvents.byOrigin('feishu', 'om_move');
-  const context = { ...f.rt.entryContext(workspaceId), routing: f.rt.routingFor() };
+  const context = { repos: f.repos, config: f.rt.config, workspaceId, appId: f.appId, entryId: f.access(), routing: f.routing };
   return { f, context, repos, original, trigger };
 }
 
@@ -183,6 +183,7 @@ it('缺少完整交回、唯一成功操作或首版回读时拒绝引用，不�
     [params, { ...receipt, observation: { ...receipt.observation, reminderMinutes: [] } }],
     [params, { ...receipt, observation: { ...receipt.observation, version: 'broken' } }],
     [params, { ...receipt, eventId: 'unrelated' }],
+    [params, { ...receipt, observation: { ...receipt.observation, detailsHash: undefined } }],
   ]) {
     await replace(p, r, s);
     await expect(calendarReference(context, trigger)).rejects.toThrow();
@@ -226,4 +227,48 @@ it('企微明确可尝试的创建须有成功回执和首次回读，且当前�
   proof.evidence.capabilities.read = 'denied';
   await repos.sources.saveEvidence(await repos.sources.get('personal'), proof.connection_hash, proof.evidence);
   await expect(calendarReference(context, trigger)).rejects.toThrow();
+});
+
+it('合并回执的取消请求必须重读最后一次澄清的原文，不能只信已记录的选项', async () => {
+  const f = await routingFixture({ tenantKey: 'fixture-tenant', stubLark: true, cliTimeoutMs: 20000, config: { sources } });
+  cleanup.push(f);
+  const { workspaceId } = await f.rt.ontologyDesktop({ type: 'ontology.catalog', workspaceBinding: f.rt.workspaceBinding });
+  f.options.env.PA24_ROUTER_WORKSPACES = workspaceId;
+  await f.restart();
+  const other = '列出今天到期的待办';
+  await ownerMessage(f, EVENT_E, create + '，再' + other);
+  const { call } = await leadTurn(f);
+  const result = await call('pa24_route', { items: [
+    { quote: other, role: 'tasks', title: '待办' }, { quote: create, role: 'calendar', title: '项目讨论' },
+  ], decisions: [
+    { quote: other, line: other },
+    { quote: create, line: create, writes: [{ domain: 'calendar', quote: create, action: 'calendar_create' }] },
+  ] });
+  expect(result.value.results).toMatchObject([{ outcome: 'accepted' }, { outcome: 'accepted' }]);
+  const workId = result.value.results[1].workId;
+  const worker = f.agents.get(workId);
+  f.endTurn(1, [EVENT_E], '已安排');
+  const sent = async key => {
+    await until(async () => (await f.outbox()).some(row => row.key === key), key);
+    await f.rt.sendOutbox();
+    return f.platformMessage(key);
+  };
+  const receipt = await sent('reply:' + EVENT_E + ':1');
+  const created = await f.rt.work({ action: 'calendar_create' }, worker);
+  expect(created.verification?.state).toBe('verified');
+  await reply(f, 'cancel', '确认取消这场会议', receipt);
+  await handled(f, 'cancel');
+  await reply(f, 'unsure', '不是项目讨论，是第二项', await sent('clarify:cancel'));
+  await handled(f, 'unsure');
+  await reply(f, 'selected', '第2项', await sent('clarify:unsure'));
+  await handled(f, 'selected');
+  await handback(f, worker);
+  const context = { repos: f.repos, config: f.rt.config, workspaceId, appId: f.appId, entryId: f.access(), routing: f.routing };
+  const trigger = await f.repos.triggerEvents.byOrigin('feishu', 'cancel');
+  await expect(calendarReference(context, trigger)).resolves.toMatchObject({ workId, eventId: created.eventId });
+  const row = await f.repos.inbox.get('selected');
+  await f.rows('update pa24.inbox set payload=$1 where event_id=$2', [JSON.stringify({ ...row.payload, text: '第1项' }), 'selected']);
+  await f.rows('update pa24.trigger_event set text=$1 where origin_event_id=$2', ['第1项', 'selected']);
+  await expect(calendarReference(context, trigger)).rejects.toThrow();
+  expect((await f.larkCalls()).some(({ args }) => args[2] === 'delete')).toBe(false);
 });

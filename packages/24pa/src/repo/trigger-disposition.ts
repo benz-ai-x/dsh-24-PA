@@ -23,6 +23,12 @@ export class TriggerDispositionRepo {
   async ofTrigger(triggerId: string, tx: PaQueryer = this.db): Promise<TriggerDispositionRow[]> {
     return (await tx.query<TriggerDispositionRow>('select * from pa24.trigger_disposition where trigger_id = $1 order by created_at, id', [triggerId])).rows;
   }
+  /** Original input and every answer that led to this particular attachment. */
+  async decisionInputs(decisionId: string): Promise<TriggerDispositionRow[]> {
+    return (await this.db.query<TriggerDispositionRow>(`select * from pa24.trigger_disposition
+      where decision_id = $1 and kind = 'decision'`, [decisionId])).rows;
+  }
+
   /** How one message's event went to one work item so far. */
   async kindsFor(triggerId: string, workItemId: string, tx: PaQueryer = this.db): Promise<string[]> {
     return (await tx.query<{ kind: string }>('select kind from pa24.trigger_disposition where trigger_id = $1 and work_item_id = $2', [triggerId, workItemId])).rows.map(row => row.kind);

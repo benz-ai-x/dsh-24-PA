@@ -36,23 +36,19 @@ const questionText = (candidates: readonly AttachCandidate[], again: boolean) =>
   candidates: candidates.map(candidate => ({ title: candidate.item.title, quote: candidate.quote, workItemId: candidate.item.id })), again,
 });
 
-/** Which candidate the owner named. Only what leaves no doubt: the item's number on the list, its own words in
- * the original message, its title or its number as a work item — written exactly, or the only one of them the
- * answer contains. An answer that fits more than one names none. */
+/**
+ * A choice must account for the whole answer. A substring could name
+ * exactly the meeting the owner excluded ("不是项目讨论，是第二项").
+ */
 export function pickItem(candidates: readonly AttachCandidate[], answer: string): AttachCandidate | null {
-  if (!candidates.length) return null;
-  if (candidates.length === 1) return candidates[0]!;
-  const said = answer.trim();
-  const names: Array<(candidate: AttachCandidate) => string> = [candidate => candidate.item.id, candidate => candidate.quote, candidate => candidate.item.title];
-  for (const name of names) {
-    const hits = candidates.filter(candidate => name(candidate) === said);
-    if (hits.length > 1) return null;
-    if (hits.length === 1) return hits[0]!;
-  }
-  const ordinal = /^[1-9]\d*$/.test(said) ? Number(said) : Number(/^第\s*([1-9]\d*)\s*[项个条]$/.exec(said)?.[1] ?? NaN);
-  if (!Number.isNaN(ordinal)) return candidates[ordinal - 1] ?? null;
-  const mentioned = candidates.filter(candidate => names.some(name => name(candidate).length >= 2 && said.includes(name(candidate))));
-  return mentioned.length === 1 ? mentioned[0]! : null;
+  const said = answer.trim().replace(/[。.!！]$/u, '').trim();
+  if (!said || /[?？不别勿或否]/u.test(said)) return null;
+  const choice = said.replace(/^(?:我选|选择|选|是)\s*/u, '').replace(/\s*(?:那件|那项|这一项)$/u, '');
+  const number = /^([1-9]\d*)$/.exec(choice)?.[1] ?? /^第\s*([1-9]\d*|[一二三四五六七八九十])\s*[项个条]$/u.exec(choice)?.[1];
+  const index = number && /^\d+$/.test(number) ? Number(number) - 1 : '一二三四五六七八九十'.indexOf(number ?? '-');
+  const matches = candidates.filter(({ item, quote }, position) =>
+    position === index || [item.id, quote, item.title].some(label => label && (label === said || label === choice)));
+  return matches.length === 1 ? matches[0]! : null;
 }
 
 /** Whether two lists name the same things, whatever their order. */

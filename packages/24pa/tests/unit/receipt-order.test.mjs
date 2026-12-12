@@ -21,7 +21,7 @@ it('同一毫秒接纳的同名事项按回执顺序编号，第二次澄清仍�
   const receipt = await receiptDelivered(f);
   await f.rows('update pa24.work_item set created_at = (select min(created_at) from pa24.work_item)');
   // Original message: calendar first. Receipt: to-do first. Sort by neither clock nor work id.
-  const locate = id => f.rt.routingFor().attach.locate(id);
+  const locate = id => f.routing.attach.locate(id);
   expect((await locate(`msg_${E}`)).candidates.map(row => row.item.id)).toEqual([calendar, todo]);
   const first = await question(f, 'f_first', receipt);
   const again = await question(f, 'f_unsure', first, '查询');
@@ -41,7 +41,7 @@ it('升级前已发送的澄清问题按实际回执文字复原编号，缺失�
   const [head, first, second] = prompt.text.split('\n');
   const text = [head, second.replace(/^2/, '1'), first.replace(/^1/, '2')].join('\n');
   await f.rows('update pa24.outbox set content = $1 where message_id = $2', [JSON.stringify({ text }), message]);
-  const locate = () => f.rt.routingFor().attach.locate(message);
+  const locate = () => f.routing.attach.locate(message);
   expect((await locate()).candidates.map(row => row.item.id)).toEqual([workB, workA]);
   await f.rows("delete from pa24.trigger_disposition where kind = 'offered' and work_item_id = $1", [workA]);
   expect(await locate()).toEqual({ kind: 'invalid' });
@@ -56,7 +56,7 @@ it.each([
 ])('合并接纳缺证时拒绝引用，不发给仅剩的另一项（%s）', async (reason, damage) => {
   const { f, receipt, workA, workB } = await twoDispatched(cleanup);
   await f.rows(damage);
-  if (reason !== '顺序不一致') expect(await f.rt.routingFor().attach.locate(`msg_${E}`)).toEqual({ kind: 'invalid' });
+  if (reason !== '顺序不一致') expect(await f.routing.attach.locate(`msg_${E}`)).toEqual({ kind: 'invalid' });
   await reply(f, 'damaged', F, receipt);
   await handled(f, 'damaged');
   expect(await inboxRow(f, 'damaged')).toEqual([expect.objectContaining({ status: 'rejected' })]);
@@ -89,7 +89,7 @@ it('同一回合的兼容委派由 Lead 自行回复，仍可按收到的提问�
 
 it('一条消息分两次评估接纳，原消息仍列出两项，每份回执只指向该次接单', async () => {
   const { f, call } = await opened(cleanup);
-  const entry = f.rt.routingFor();
+  const entry = f.routing;
   const [todo] = ok(await call('pa24_route', { items: ITEMS, decisions: [{ quote: B, line: '待办' }] })).results;
   const [first] = await f.rows('select id from pa24.routing_eval');
   expect((await entry.router.expireEvaluation(first.id)).outcome).toBe('requeued');
@@ -105,4 +105,17 @@ it('一条消息分两次评估接纳，原消息仍列出两项，每份回执�
   expect(await ids(`msg_${E}`)).toEqual([calendar.workId, todo.workId]);
   expect(await ids(receiptB)).toEqual([todo.workId]);
   expect(await ids(await f.platformMessage(`reply:${E}:2`))).toEqual([calendar.workId]);
+});
+
+it('否定一项并提及另一编号时继续澄清，不能按名称子串接单', async () => {
+  const { f, receipt, workA, workB } = await twoDispatched(cleanup);
+  const first = await question(f, 'ambiguous', receipt, '确认取消这场会议');
+  const again = await question(f, 'excluding', first, '不是日程查询，是第二项');
+  expect(again).toBeTruthy();
+  expect(handed(f, workA)).toEqual([]);
+  expect(handed(f, workB)).toEqual([]);
+  await reply(f, 'choice', '第二项', again);
+  await handled(f, 'choice');
+  expect(handed(f, workB)).toHaveLength(1);
+  expect(handed(f, workA)).toEqual([]);
 });

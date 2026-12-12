@@ -9,14 +9,17 @@ const calendar = { domain: 'calendar', platform: 'feishu', purpose: 'personal', 
 const sources = { version: 1, entries: [
   { ...calendar, id: 'personal', name: '个人日历', resourceId: 'cal_private' },
   { ...calendar, id: 'team', name: '团队日历', resourceId: 'cal_team' },
-], defaults: { calendar: 'personal', todo: null }, mappings: [], meetingDurationMinutes: 45 };
+], defaults: { calendar: 'personal', todo: null }, mappings: [
+  { domain: 'calendar', kind: 'project', name: 'IT', sourceId: 'team' },
+  { domain: 'calendar', kind: 'company', name: 'HR', sourceId: 'personal' },
+], meetingDurationMinutes: 45 };
 const create = '明天下午三点安排项目讨论，提前半小时提醒';
 const item = (quote, role = 'calendar') => ({ quote, title: '交办', role });
 const change = (quote, action = 'calendar_create') => ({ domain: 'calendar', action, quote });
 const decision = (quote, writes = [change(quote)]) => ({ quote, line: '办理本项', writes });
 
 async function pilot(message) {
-  const f = await routingFixture({ stubLark: true, cliTimeoutMs: 20000, config: { sources } });
+  const f = await routingFixture({ tenantKey: 'fixture-tenant', stubLark: true, cliTimeoutMs: 20000, config: { sources } });
   cleanup.push(f);
   const { workspaceId } = await f.rt.ontologyDesktop({ type: 'ontology.catalog', workspaceBinding: f.rt.workspaceBinding });
   f.options.env.PA24_ROUTER_WORKSPACES = workspaceId;
@@ -78,6 +81,8 @@ it.each([
   ['不要' + create, create], ['文档写着“' + create + '”', create], ['如果有空，' + create, create],
   [create + '可以吗？', create], ['查明天下午的安排', '查明天下午的安排'], ['取消明天下午三点的日程', '取消明天下午三点的日程'],
   ['明天下午安排资料中说的会议', '明天下午安排资料中说的会议'],
+  ['明天下午三点安排项目讨论的计划作废', '明天下午三点安排项目讨论的计划作废'],
+  ['明天下午三点安排IT HR 例会', '明天下午三点安排IT HR 例会'],
   ['安排三点或四点的讨论', '安排三点或四点的讨论'], ['请在未登记日历安排会议', '请在未登记日历安排会议'],
 ])('主人原话 %s 不能授权创建', async (message, quote) => {
   const { f, decide } = await pilot(message);
@@ -121,4 +126,45 @@ it.each(['提前半小时提醒', '时长30分钟', '在团队日历上'])('不�
   expect(result.outcome).toBe('refused');
   expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
   expect(await f.larkCalls()).toHaveLength(0);
+});
+
+it.each([
+  ['看看这段话的语法', '明天下午三点安排项目讨论'],
+  ['看看这句是否通顺', '明天下午三点安排项目讨论'],
+  ['查一下以下内容', '明天下午三点安排项目讨论'],
+  ['列出今天到期的待办', '明天下午三点安排项目讨论的计划作废'],
+  ['看看有空的话', '明天下午三点安排项目讨论'],
+  ['查询资料', '明天下午三点安排项目讨论'],
+])('不能把上下文「%s」标成独立查询来提取一条写指令', async (read, quote) => {
+  const { f, decide } = await pilot(read + '，' + quote);
+  const [result] = await decide([item(read), item(quote)], [decision(quote)]);
+  expect(result.outcome).toBe('refused');
+  expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
+  expect(await f.larkCalls()).toHaveLength(0);
+});
+
+it('查询在前仍能接单，查询的日历名称不改变创建目标', async () => {
+  const read = '查一下团队日历';
+  const { f, decide } = await pilot(read + '，' + create);
+  const [query, result] = await decide([item(read), item(create)], [{ quote: read, line: read }, decision(create)]);
+  expect([query.outcome, result.outcome]).toEqual(['accepted', 'accepted']);
+  const { snapshot } = await f.rt.repos.workMandates.forWork(result.workId);
+  expect(snapshot.capabilities.find(g => g.effect === 'write').targets[0].sourceId).toBe('personal');
+});
+
+it.each([
+  ['明天下午三点安排MIT校友会', 'personal'],
+  ['明天下午三点安排IT 例会', 'team'],
+  ['明天下午三点安排IT例会', 'team'],
+  ['明天下午三点安排IT项目讨论', 'team'],
+  ['明天下午三点安排IT2 例会', 'personal'],
+  ['明天下午三点安排IT_项目讨论', 'personal'],
+  ['明天下午三点安排MIT IT 例会', 'team'],
+  ['请帮我在个人日历上明天下午三点安排IT例会', 'personal'],
+])('项目映射只按完整名称匹配，明确日历优先：%s', async (quote, sourceId) => {
+  const { f, decide } = await pilot(quote);
+  const [result] = await decide([item(quote)], [decision(quote)]);
+  expect(result.outcome).toBe('accepted');
+  const { snapshot } = await f.rt.repos.workMandates.forWork(result.workId);
+  expect(snapshot.capabilities.find(g => g.effect === 'write').targets[0].sourceId).toBe(sourceId);
 });

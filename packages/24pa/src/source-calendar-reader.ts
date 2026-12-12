@@ -1,3 +1,4 @@
+import { calendarDetailsHash } from './source-calendar-version.js';
 import { mapRemoteEvent } from './feishu-channels.js';
 import { wecomParseWallTime, wecomWallTime } from './wecom.js';
 import type { SourceTarget } from './source-registry.js';
@@ -85,14 +86,16 @@ export class SourceCalendarReader {
   private async feishuItem(target: SourceTarget, raw: any): Promise<ObservedSourceItem | null> {
     const event = mapRemoteEvent(raw, this.deps.timeZone(), 'exclusive');
     if (!event) return null;
-    const roles = event.canceled ? { complete: true, values: [] } : await this.feishuRoles(target, raw);
+    const participants: string[] = [];
+    const roles = event.canceled ? { complete: true, values: [] } : await this.feishuRoles(target, raw, participants);
+    const detailsHash = calendarDetailsHash(raw, !event.canceled && roles.complete ? participants : null);
     const organizer = roles.values.includes('organizer'), participant = roles.values.includes('participant');
     const recurring = event.recurring || !!raw.recurring_event_id || /_[1-9]\d*$/.test(event.eventId);
     // A shared organizer calendar + the same native instance proves a single
     // event. Personal RSVP, reminders and permissions stay per location.
     const origin = typeof raw.organizer_calendar_id === 'string' && raw.organizer_calendar_id ? raw.organizer_calendar_id : target.resource.id;
     return { nativeId: JSON.stringify([origin, event.eventId]),
-      locator: { calendarId: target.resource.id, eventId: event.eventId, organizerCalendarId: raw.organizer_calendar_id ?? null,
+      locator: { calendarId: target.resource.id, detailsHash, eventId: event.eventId, organizerCalendarId: raw.organizer_calendar_id ?? null,
         url: event.url, selfRsvpStatus: raw.self_rsvp_status ?? null, reminders: raw.reminders ?? null, recurring, seriesEventId: raw.recurring_event_id ?? null },
       body: { summary: event.summary, start: event.start.toISOString(), end: event.end.toISOString(), allDay: event.isAllDay,
         timezone: event.timezone, recurring, freeBusy: raw.free_busy_status ?? 'busy' },
@@ -116,24 +119,32 @@ export class SourceCalendarReader {
     throw new Error('参与关系分页达到保护上限，尚未完整读取');
   }
 
-  private async feishuRoles(target: SourceTarget, raw: any): Promise<SourceRoles> {
+  private async feishuRoles(target: SourceTarget, raw: any, participants: string[]): Promise<SourceRoles> {
     const values = new Set<string>(), owner = target.identity.ownerId;
     let organizerKnown = typeof raw.event_organizer?.user_id === 'string' && !!raw.event_organizer.user_id;
     if (raw.event_organizer?.user_id === owner) values.add('organizer');
     const person = (row: any, id: unknown) => {
-      if (typeof id !== 'string' || !id) throw new Error('参与人缺少可核对的用户标识');
+      if (typeof id !== 'string' || !id.trim()) throw new Error('参与人缺少可核对的用户标识');
       if (row.is_organizer === true) { organizerKnown = true; if (id === owner) values.add('organizer'); }
       if (id === owner && !['removed', 'decline'].includes(row.rsvp_status)) values.add('participant');
     };
     try {
       await this.pages(token => this.deps.lark(['calendar', 'event.attendees', 'list', '--as', 'user', '--calendar-id', target.resource.id,
         '--event-id', raw.event_id, '--user-id-type', 'open_id', '--page-size', '100', ...(token ? ['--page-token', token] : [])]), async row => {
-        if (row.type === 'user') person(row, row.user_id);
+        const id = row.type === 'user' ? row.user_id : row.type === 'chat' ? row.chat_id ?? row.attendee_id
+          : row.type === 'resource' ? row.room_id ?? row.resource_id ?? row.attendee_id
+          : row.type === 'third_party' ? row.third_party_email ?? row.email ?? row.attendee_id : null;
+        if (typeof id !== 'string' || !id.trim()) throw new Error('参与人类型或标识无法核验');
+        participants.push(JSON.stringify([row.type, id, row.attendee_id, row.rsvp_status, row.is_organizer, row.is_optional]));
+        if (row.type === 'user') person(row, id);
         else if (row.type === 'chat' && row.rsvp_status !== 'removed') {
           if (!row.attendee_id) throw new Error('群参与人缺少原生标识');
           const path = `/open-apis/calendar/v4/calendars/${encodeURIComponent(target.resource.id)}/events/${encodeURIComponent(raw.event_id)}/attendees/${encodeURIComponent(row.attendee_id)}/chat_members`;
-          await this.pages(token => this.deps.lark(['api', 'GET', path, '--as', 'user', '--params', JSON.stringify({ user_id_type: 'open_id', page_size: 100, ...(token ? { page_token: token } : {}) })]), async member => person(member, member.open_id));
-        } else if (!['chat', 'resource', 'third_party'].includes(row.type)) throw new Error('无法识别的参与人类型');
+          await this.pages(token => this.deps.lark(['api', 'GET', path, '--as', 'user', '--params', JSON.stringify({ user_id_type: 'open_id', page_size: 100, ...(token ? { page_token: token } : {}) })]), async member => {
+            person(member, member.open_id);
+            participants.push(JSON.stringify(['member', id, member.open_id, member.rsvp_status, member.is_organizer]));
+          });
+        }
       });
       if (!organizerKnown) throw new Error('组织者身份未返回，不能用日历拥有者代替日程组织者');
       return { complete: true, values: [...values] };
@@ -168,10 +179,18 @@ export class SourceCalendarReader {
     const timezone = String(raw?.timezone?.timezone_id ?? this.deps.timeZone());
     const start = wecomParseWallTime(String(raw?.begin_time ?? ''), timezone), end = wecomParseWallTime(String(raw?.end_time ?? ''), timezone);
     if (typeof raw?.schedule_id !== 'string' || !raw.schedule_id || !start || !end || !(start < end)) return null;
-    const participant = Array.isArray(raw.attendees) && raw.attendees.some((row: any) => row.userid === target.identity.ownerId);
+    // The fixed interface can return the full attendee list without proving the organizer.
+    // A successful original create is checked separately before changing a WeCom event.
+    const attendees: any[] | null = Array.isArray(raw.attendees) ? raw.attendees : null;
+    const participant = attendees?.some(row => row?.userid === target.identity.ownerId);
+    const complete = attendees && raw.has_more !== true && (raw.attendee_count == null || raw.attendee_count === attendees.length)
+      && attendees.every(row => typeof row?.userid === 'string' && row.userid.trim());
+    const detailsHash = calendarDetailsHash(raw, complete ? attendees.map(row => JSON.stringify([
+      row.userid, row.status, row.response_status, row.is_optional,
+    ])) : null);
     const roles = { complete: false, values: participant ? ['participant'] : [], reason: '企微固定接口未返回可核对的组织者标识，参与关系覆盖不完整' };
     const recurring = raw.repeat_rule?.is_repeat === true;
-    return { nativeId: JSON.stringify(['schedule', raw.schedule_id]), locator: { eventId: raw.schedule_id, calendarId: raw.cal_id ?? null,
+    return { nativeId: JSON.stringify(['schedule', raw.schedule_id]), locator: { eventId: raw.schedule_id, detailsHash, calendarId: raw.cal_id ?? null,
       calendarName: raw.calendar_name ?? null, reminders: raw.reminders ?? null, recurring, url: null },
       body: { summary: String(raw.subject ?? ''), start: start.toISOString(), end: end.toISOString(), timezone, allDay: raw.is_all_day === true, recurring },
       roles, capabilities: { update: 'adapter_unavailable', cancel: 'unknown', leave: 'adapter_unavailable', reminders: 'adapter_unavailable', effect: 'unknown' },

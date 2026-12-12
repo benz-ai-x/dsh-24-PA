@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { pickItem, sameNames } from './work-attach.js';
 import { bindCalendarInstruction, calendarInstruction } from './calendar-instruction.js';
 import { matchesOperationSource } from './ontology-sources.js';
 import { assertRoutedEntry, checkEntry } from './ontology-worker.js';
@@ -32,9 +33,34 @@ export interface CalendarReference {
 
 const uncertain = () => new Error('无法核对原交办、日程或首次回读版本，请核对原回执和授权后再办理。');
 
+// Re-open the precise question the owner answered, including the order shown
+// to them before an upgrade. The attachment alone cannot authorize a write.
+async function verifyChoice(context: Context, trigger: TriggerEventRow, decisionId: string, workId: string) {
+  const { repos, routing } = context;
+  const inputs = await repos.triggerDispositions.decisionInputs(decisionId);
+  const ids = inputs.map(row => row.trigger_id);
+  if (ids.length < 2 || inputs.some(row => row.work_item_id !== workId)) throw uncertain();
+  let confirmed = false;
+  for (const id of ids) {
+    if (id === trigger.id) continue;
+    const answer = await repos.triggerEvents.get(id);
+    if (!answer?.text || answer.source_identity !== trigger.source_identity) throw uncertain();
+    await checkEntry(context, answer);
+    const question = (await repos.inbox.get(answer.origin_event_id))?.payload?.parentMessageId;
+    if (typeof question !== 'string' || !question) throw uncertain();
+    const shown = await routing.attach.locate(question);
+    if (shown.kind !== 'answer' || shown.supplement.id !== trigger.id) throw uncertain();
+    if (!sameNames(ids, [trigger.id, ...shown.earlier.map(row => row.id), id])) continue;
+    if (confirmed || pickItem(shown.candidates, answer.text)?.item.id !== workId) throw uncertain();
+    confirmed = true;
+  }
+  if (!confirmed) throw uncertain();
+}
+
 /** A running Worker or the end-of-run handler can return the supplement. Neither the
  * executor's explanation nor a suggested work ID identifies the object to change. */
-async function returnedWork({ repos, routing }: Context, trigger: TriggerEventRow): Promise<WorkItemRow> {
+async function returnedWork(context: Context, trigger: TriggerEventRow): Promise<WorkItemRow> {
+  const { repos, routing } = context;
   const parent = (await repos.inbox.get(trigger.origin_event_id))?.payload?.parentMessageId;
   if (typeof parent !== 'string' || !parent) throw uncertain();
   const quoted = await routing.attach.locate(parent);
@@ -61,7 +87,24 @@ async function returnedWork({ repos, routing }: Context, trigger: TriggerEventRo
   const has = (kind: string, id: string) => history.some(row => row.kind === kind && row.decision_id === id);
   if (!has('decision', attach.id) || !has('handback', decision.id) || !has('reevaluated', decision.id)
     || (attach.reason_code === 'owner_answer' && !history.some(row => row.kind === 'offered'))) throw uncertain();
+  if (attach.reason_code === 'owner_answer') await verifyChoice(context, trigger, attach.id, item.id);
   return item;
+}
+
+// Both live dispatch and a later citation must reconstruct the same
+// single effect from the immutable words and the original message clock.
+export function calendarGrant(mandate: WorkMandate, action: string, trigger: TriggerEventRow) {
+  const writes = mandate.capabilities.filter(row => row.effect === 'write');
+  const grant = writes[0];
+  const instruction = grant?.instruction, reference = grant?.reference, sourceId = grant?.targets?.[0]?.sourceId;
+  if (mandate.access !== 'item' || writes.length !== 1 || grant?.kind !== 'pa24' || grant.exactAction !== true
+    || grant.name !== action || !sourceId || grant.targets?.length !== 1 || instruction?.action !== action
+    || instruction.source?.id !== sourceId || !isDeepStrictEqual(grant.basis, mandate.ownerEvidence.ownerIntentRef)
+    || (action === 'calendar_create' ? !!reference : reference?.sourceId !== sourceId)
+    || !isDeepStrictEqual(instruction, calendarInstruction(action, mandate.ownerEvidence.ownerIntentRef.quote,
+      trigger.occurred_at, instruction.timeZone, instruction.defaultDuration ? instruction.durationMinutes! : null,
+      instruction.source))) throw uncertain();
+  return { grant, instruction, reference, sourceId, operationId: `granted:${mandate.id}:${action}` };
 }
 
 async function verifiedTarget({ repos, config, appId }: Context, item: WorkItemRow, mandate: WorkMandate,
@@ -76,11 +119,9 @@ async function verifiedTarget({ repos, config, appId }: Context, item: WorkItemR
     || receipt.sourceId !== target.sourceId || receipt.channel !== target.platform || receipt.calendarId !== target.resource.id
     || (target.platform === 'feishu' && (target.identity.ownerId !== config.ownerOpenId || target.identity.authority !== `app:${appId}`)))
     throw uncertain();
-  const writes = mandate.capabilities.filter(grant => grant.effect === 'write');
-  const grant = writes[0], action = `calendar_${params.kind}`;
-  if (writes.length !== 1 || grant?.kind !== 'pa24' || grant.exactAction !== true || grant.name !== action
-    || !isDeepStrictEqual(grant.basis, mandate.ownerEvidence.ownerIntentRef)
-    || grant.targets?.[0]?.sourceId !== target.sourceId || op.id !== `granted:${mandate.id}:${action}`) throw uncertain();
+  const action = `calendar_${params.kind}`;
+  const { grant, instruction, reference, sourceId, operationId } = calendarGrant(mandate, action, original);
+  if (sourceId !== target.sourceId || operationId !== op.id || instruction.timeZone !== params.timeZone) throw uncertain();
 
   const registration = await repos.sources.get(target.sourceId);
   const proof = await repos.sources.evidence(target.sourceId);
@@ -98,11 +139,6 @@ async function verifiedTarget({ repos, config, appId }: Context, item: WorkItemR
   if (!verdict.allowed || !params.request._authorization || !isDeepStrictEqual(verdict.args._authorization, params.request._authorization)
     || params.requestHash !== taskPlanFingerprint(params.request) || params.mandateId !== mandate.id || params.decisionId !== mandate.decisionId
     || !isDeepStrictEqual(params.ownerInput, item.owner_input) || !isDeepStrictEqual(params.basis, grant.basis)) throw uncertain();
-  const { instruction, reference } = grant;
-  if (!instruction || instruction.action !== action || instruction.sourceNames?.[0] !== target.sourceId
-    || instruction.timeZone !== params.timeZone || !isDeepStrictEqual(instruction, calendarInstruction(action,
-      mandate.ownerEvidence.ownerIntentRef.quote, original.occurred_at, instruction.timeZone,
-      instruction.defaultDuration ? instruction.durationMinutes! : null, instruction.sourceNames))) throw uncertain();
   const request = { action, ...params.request };
   if (!isDeepStrictEqual(request, bindCalendarInstruction(instruction, request, reference?.eventId))
     || !isDeepStrictEqual(params.reminderMinutes, instruction.reminderMinutes ?? reference?.reminderMinutes)) throw uncertain();
@@ -148,7 +184,8 @@ export async function calendarReference(context: Context, trigger: TriggerEventR
   const second = (value: string) => Math.floor(Date.parse(value) / 1000);
   if (receipt.kind !== params.kind || typeof receipt.eventId !== 'string' || !receipt.eventId.trim()
     || !params.timeZone || receipt.timeZone !== params.timeZone || !/^[a-f0-9]{64}$/.test(observed?.version)
-    || observed.eventId !== receipt.eventId || !Number.isFinite(Date.parse(observed.observedAt)) || !(second(observed.start) < second(observed.end))
+    || !/^[a-f0-9]{64}$/.test(observed.detailsHash) || observed.eventId !== receipt.eventId
+    || !Number.isFinite(Date.parse(observed.observedAt)) || !(second(observed.start) < second(observed.end))
     || second(timing.start) !== second(observed.start) || second(timing.end) !== second(observed.end)
     || !Array.isArray(params.reminderMinutes) || !params.reminderMinutes.every(Number.isSafeInteger)
     || !isDeepStrictEqual([...params.reminderMinutes].sort((a, b) => a - b), observed.reminderMinutes)) throw uncertain();

@@ -9,7 +9,7 @@ afterEach(async () => { for (const close of cleanup.splice(0)) await close(); })
 async function accepted(mode = 'worker') {
   const f = await routingFixture({ router: true, stubLark: true });
   cleanup.push(() => f.cleanup());
-  const skill = mode === 'skill' ? (await managedSkill(f.rt.db, { name: 'calendar-helper', actions: ['calendar_query'] })).entry : null;
+  const skill = mode === 'skill' ? (await managedSkill(f.db, { name: 'calendar-helper', actions: ['calendar_query'] })).entry : null;
   if (skill) await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'skill'], extraBusinessSkills: [skill.name] });
   // A second occurrence of the same words must never be substituted for the pinned first one.
   await ownerMessage(f, EVENT_E, `  ${QUOTE_A}，再${QUOTE_A}  `);
@@ -20,10 +20,11 @@ async function accepted(mode = 'worker') {
   const result = mode === 'compat' ? (await call('pa24_delegate', { worker: role, title, instruction: '核对明天的安排' })).value
     : route.value?.results?.[0];
   expect(result, JSON.stringify(route)).toHaveProperty('workId');
-  const context = { repos: f.rt.repos, config: f.rt.config, appId: 'app', workspaceId: f.rt.backupWorkspaceId, entryId: f.access() };
+  const { workspaceId } = await f.rt.ontologyDesktop({ type: 'ontology.catalog', workspaceBinding: f.rt.workspaceBinding });
+  const context = { repos: f.repos, config: f.rt.config, appId: f.appId, workspaceId, entryId: f.access() };
   const item = await context.repos.workItems.get(result.workId);
   const original = await assertRoutedEntry(context, item);
-  return { db: f.rt.db, item, context, ...original };
+  return { db: f.db, item, context, ...original };
 }
 
 it('从 SQLite 复核飞书主人、应用、真实入口、原话与投递，已完成的交办也可按原结果引用', async () => {

@@ -1,11 +1,17 @@
 import { isDeepStrictEqual } from 'node:util';
 import { absoluteInstant, localDay, localInstant } from './calendar-time.js';
 
+export interface CalendarInstructionSource {
+  id: string;
+  name: string;
+  mappings: string[];
+}
+
 /** A single, fully understood clause, evaluated once against the owner's message clock. */
 export interface CalendarInstruction {
   action: 'calendar_create' | 'calendar_update' | 'calendar_cancel' | 'calendar_reminders';
   timeZone: string;
-  sourceNames: string[];
+  source: CalendarInstructionSource;
   start?: string;
   summary?: string;
   durationMinutes?: number;
@@ -84,33 +90,73 @@ const move = new RegExp('^(?:(?:把|将)?' + event + ')?(?:改到|改为|改期�
 const clear = new RegExp('^(?:确认)?只?(?:取消|清除)(?:' + event + '的)?(?:我的|本人的?)?提醒$', 'u');
 const adjust = new RegExp('^(?:(?:把|将)?' + event + '的?)?(?:把|将)?(?:我的|本人)?提醒(?:时间)?(?:改为|改成|调整为|设为|设置为)提前(.+)$', 'u');
 
-/** The caller has already selected a unique registered source. Only consume its name
- * in a selector, never from the title (e.g. "team 例会"). */
-function creation(words: string, names: string[]) {
-  const match = /^(.*?)(?:新建|创建|安排|添加|新增|建|约)(.+)$/u.exec(words);
-  if (!match) return clarify();
-  let time = match[1]!.trim().replace(/(?:请)?(?:帮我|给我|替我|为我)$/u, '').trim();
-  const selectors = names.flatMap(name => {
-    const label = name.endsWith('日历') ? name : name + '日历';
-    return ['在' + name, '在' + label, label].flatMap(key => [key, key + '上']);
-  }).sort((a, b) => b.length - a.length);
-  const selector = selectors.find(key => time.startsWith(key) || time.endsWith(key));
-  if (selector) time = (time.startsWith(selector) ? time.slice(selector.length) : time.slice(0, -selector.length)).trim();
-  const summary = match[2]!.trim().replace(/^(?:一个|一场|一次(?!性))/u, '').trim();
-  const title = summary.replace(/\s+/gu, '');
-  const eventTitle = /日程|会议|开会|例会|会面|讨论|复盘|约谈|面谈|面试|评审|约会|培训|拜访|见面|聚餐|预约|会$/u;
-  const anotherRequest = /今天|明天|后天|上午|下午|中午|晚上|小时|分钟|[零一二两三四五六七八九十\d]点|时长|提前|延后|待办|任务|清单|日历|删除|取消|修改|改期|改到|改为|改成|调整到|移到|推迟|邀请|通知|提醒|查询|查看|查一下|创建|新建|安排|添加|新增|发邮件|发送|发消息|每[年月周天日]|重复|然后|同时|并且/u;
-  if (!summary || summary.length > 500 || !/^[\p{L}\p{N} &+._-]+$/u.test(summary) || anotherRequest.test(title)
-    || (!selector && !eventTitle.test(title)) || title.startsWith('在') || names.some(name => title.includes('在' + name))) return clarify();
-  return { time: time.replace(/^[在于]/u, ''), summary };
+/** Apply the same test to the entire owner message and to any single frozen clause. */
+export function assertDirectCalendarWords(words: string) {
+  const compact = words.normalize('NFKC').replace(/\s+/gu, '');
+  const quoted = /["'\x60“”‘’「」『』《》<>#]|(?<!\d):|:(?!\d)|示例|举例|例句|转发|转述|原文|资料|文档|引述|引用|提到|写着|说|语法|这段话|这句话|翻译|改写|润色/u;
+  const unclear = /[?不没别勿或吗么呢]|禁止|无需|未确认|暂缓|取消授权|撤回|撤销|作废|取消了|失效|搁置|算了|暂停|放弃|如果|假如|假设|的话|视情况|能否|是否|可否|还是|也许|可能|考虑|如何/u;
+  if (quoted.test(compact) || unclear.test(compact)) throw new Error('本次写入的意图不明确，请主人直接确认要办理的动作。');
 }
 
-export function calendarInstruction(action: string, words: string, receivedAt: Date, timeZone: string, durationMinutes: number | null, sourceNames: string[]): CalendarInstruction {
-  if (!sourceNames[0]?.trim() || !timeZone || !Number.isFinite(receivedAt.getTime()) || words.length > 1000) return clarify();
+const eventTitle = /(?:日程|会议|开会|例会|会面|讨论|复盘|约谈|面谈|面试|评审|约会|培训|拜访|见面|聚餐|预约|会)$/u;
+
+function creationParts(words: string) {
+  const match = /^(.*?)(?:新建|创建|安排|添加|新增|建|约)(.+)$/u.exec(words);
+  if (!match) return clarify();
+  const time = match[1]!.trim().replace(/(?:请)?(?:帮我|给我|替我|为我)$/u, '').trim();
+  const summary = match[2]!.trim().replace(/^(?:一个|一场|一次(?!性))/u, '').trim();
+  return { time, summary };
+}
+
+function calendarSelector(time: string, names: string[]) {
+  return names.flatMap(name => {
+    const label = name.endsWith('日历') ? name : name + '日历';
+    return ['在' + name, '在' + label, label].flatMap(key => [key, key + '上']);
+  }).sort((a, b) => b.length - a.length).find(key => time.startsWith(key) || time.endsWith(key));
+}
+
+// A project/company name must be a complete label. IT 例会 and IT例会 name IT, MIT校友会 does not.
+function namesMapping(title: string, name: string) {
+  if (!name) return false;
+  for (let at = title.indexOf(name); at >= 0; at = title.indexOf(name, at + 1)) {
+    if (at && !/\s/u.test(title[at - 1]!)) continue;
+    const suffix = title.slice(at + name.length);
+    const subject = suffix.replace(/^(?:项目|公司)/u, '');
+    if (!suffix || /^\s/u.test(suffix) || eventTitle.exec(subject)?.[0] === subject) return true;
+  }
+  return false;
+}
+
+export function namedCalendarSource(words: string, sources: CalendarInstructionSource[]) {
+  const { time, summary } = creationParts(words.trim().replace(/^(?:请|麻烦)?(?:帮我|替我|为我|给我)?\s*/u, ''));
+  const named = sources.filter(row => calendarSelector(time, [row.name, row.id]));
+  const title = summary.split(/[，,。!！]|提前|时长|持续/u)[0]!;
+  const candidates = named.length ? named : sources.filter(row => calendarSelector(time, row.mappings)
+    || row.mappings.some(name => namesMapping(title, name)));
+  if (candidates.length > 1) throw new Error('原话可能指向多个日历，请先明确一个来源。');
+  return candidates[0]?.id;
+}
+
+/** Only consume a registered selector before the verb, never from the title. */
+function creation(words: string, source: CalendarInstructionSource) {
+  const { time, summary } = creationParts(words);
+  const names = [source.id, source.name, ...source.mappings];
+  const selector = calendarSelector(time, names);
+  const slot = selector ? (time.startsWith(selector) ? time.slice(selector.length) : time.slice(0, -selector.length)).trim() : time;
+  const title = summary.replace(/\s+/gu, '');
+  const anotherRequest = /今天|明天|后天|上午|下午|中午|晚上|小时|分钟|[零一二两三四五六七八九十\d]点|时长|提前|延后|待办|任务|清单|日历|删除|取消|修改|改期|改到|改为|改成|调整到|移到|推迟|邀请|通知|提醒|查询|查看|查一下|创建|新建|安排|添加|新增|发邮件|发送|发消息|每[年月周天日]|重复|然后|同时|并且/u;
+  if (!summary || summary.length > 500 || !/^[\p{L}\p{N} &+._-]+$/u.test(summary) || anotherRequest.test(title)
+    || !eventTitle.test(title) || title.startsWith('在') || names.some(name => title.includes('在' + name))) return clarify();
+  return { time: slot.replace(/^[在于]/u, ''), summary };
+}
+
+export function calendarInstruction(action: string, words: string, receivedAt: Date, timeZone: string, durationMinutes: number | null, source: CalendarInstructionSource): CalendarInstruction {
+  if (!source?.id?.trim() || !source.name?.trim() || !Array.isArray(source.mappings)
+    || !timeZone || !Number.isFinite(receivedAt.getTime()) || words.length > 1000) return clarify();
   try { new Intl.DateTimeFormat('en', { timeZone }); } catch { return clarify(); }
   let request = words.trim().replace(/[。.!！]+$/u, '').replace(/，/gu, ',').replace(/：/gu, ':');
-  if (/[?？不别勿或吗么]|禁止|无需|未确认|撤回|如果|假如|能否|是否|可否|还是|也许|可能|考虑|如何|示例|转发|原文|资料|文档|引用|说/u.test(request)) return clarify();
-  const base = { timeZone, sourceNames: [...sourceNames] };
+  assertDirectCalendarWords(request);
+  const base = { timeZone, source: { id: source.id, name: source.name, mappings: [...source.mappings] } };
   if (action === 'calendar_cancel') {
     if (!cancel.test(request)) throw new Error('取消会议需主人明确确认取消这场会议。');
     return { ...base, action };
@@ -133,7 +179,7 @@ export function calendarInstruction(action: string, words: string, receivedAt: D
   if (length) request = request.slice(0, length.index).trim();
   let time: string;
   if (action === 'calendar_create') {
-    const parsed = creation(request, sourceNames);
+    const parsed = creation(request, source);
     result.summary = parsed.summary;
     result.reminderMinutes ??= [5];
     time = parsed.time;
@@ -157,11 +203,11 @@ export function calendarInstruction(action: string, words: string, receivedAt: D
 /** After work authorization. Worker arguments can repeat the frozen facts but
  * cannot supply missing authority. The parent receipt alone names the event. */
 export function bindCalendarInstruction(instruction: CalendarInstruction, params: Record<string, unknown>, eventId?: string): Record<string, unknown> {
-  const { action, sourceNames, timeZone, summary, start, durationMinutes, reminderMinutes } = instruction;
+  const { action, source, timeZone, summary, start, durationMinutes, reminderMinutes } = instruction;
   function mismatch(): never { throw new Error('本次参数与原日程操作的授权不符，请按主人原话及原回执核对。'); }
   if (params.action !== action || (action === 'calendar_create' ? eventId !== undefined : !eventId?.trim())) return mismatch();
-  if (params.sourceId !== undefined && (typeof params.sourceId !== 'string' || !params.sourceId || !sourceNames.slice(0, 2).includes(params.sourceId))) return mismatch();
-  const bound: Record<string, unknown> = { action, timeZone, sourceId: params.sourceId ?? sourceNames[0], _authorization: params._authorization };
+  if (params.sourceId !== undefined && (typeof params.sourceId !== 'string' || !params.sourceId || ![source.id, source.name].includes(params.sourceId))) return mismatch();
+  const bound: Record<string, unknown> = { action, timeZone, sourceId: params.sourceId ?? source.id, _authorization: params._authorization };
   if (eventId) bound.eventId = eventId;
   if (summary) bound.summary = summary;
   if (start) bound.start = start;

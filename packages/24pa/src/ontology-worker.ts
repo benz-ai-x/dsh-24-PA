@@ -64,12 +64,16 @@ export interface EvidenceContext {
   read(ref: ObjectRef): Promise<ObjectView>;
 }
 
-type EntryContext = Omit<EvidenceContext, 'read'>;
+type EntryContext = Omit<EvidenceContext, 'read'> & { requireTenant?: boolean };
+
+export function knownTenant(tenant: unknown): tenant is string {
+  return typeof tenant === 'string' && !!tenant && tenant.trim() === tenant && tenant !== 'unknown';
+}
 const entryChanged = () => new Error('这项交办的原话、来源、身份或授权已变化，无法核对原入口。');
 
 /** The inbound adapter stores the event as received, but routes its trimmed text. Reconstruct the
  * identity from that record and today's binding, including the pre-tenant placeholder used by Feishu. */
-export async function checkEntry({ config, repos, workspaceId, appId, entryId }: EntryContext, trigger: TriggerEventRow) {
+export async function checkEntry({ config, repos, workspaceId, appId, entryId, requireTenant }: EntryContext, trigger: TriggerEventRow) {
   const origin = await repos.inbox.get(trigger.origin_event_id), owner = config.ownerOpenId;
   const event = origin?.payload;
   if (!workspaceId || trigger.workspace_id !== workspaceId || config.mode !== 'feishu' || !appId || !owner || !entryId
@@ -82,7 +86,7 @@ export async function checkEntry({ config, repos, workspaceId, appId, entryId }:
 
   const tenant = event.tenantKey ?? '';
   const source = { kind: 'feishu' as const, app: appId, tenant, owner, originEventId: trigger.origin_event_id };
-  if (typeof tenant !== 'string' || trigger.source_identity !== triggerIdentity(source)
+  if (typeof tenant !== 'string' || (requireTenant && !knownTenant(tenant)) || trigger.source_identity !== triggerIdentity(source)
     || trigger.id !== triggerEventId(workspaceId, source) || trigger.route_key !== triggerRouteKey(workspaceId, source)
     || await feishuBindingConflict(repos, owner, appId, tenant)) throw entryChanged();
   const binding = await repos.bindings.get(appId, tenant || 'unknown', owner);
@@ -108,14 +112,14 @@ async function checkExecutor({ config, repos, entryId }: EntryContext, item: Wor
 
 /** Validate origin and authority for either a live action or a quoted result. The caller checks
  * run liveness and the specific grant separately. Never treat a missing decision as legacy here. */
-export async function assertRoutedEntry(context: EntryContext, item: WorkItemRow) {
+export async function assertRoutedEntry(context: EntryContext, item: WorkItemRow, scope: 'continue' | 'identify' = 'continue') {
   const { repos, entryId } = context;
   const decision = item.decision_id && await repos.routingDecisions.get(item.decision_id);
   if (!decision || decision.kind !== 'accept' || decision.work_item_id !== item.id || !decision.eval_id
     || !decision.decision_item_id || !decision.mandate_id || item.mandate_id !== decision.mandate_id) throw entryChanged();
   const trigger = await repos.triggerEvents.get(decision.trigger_id);
   if (!trigger?.text) throw entryChanged();
-  await checkEntry(context, trigger);
+  await checkEntry({ ...context, requireTenant: context.requireTenant || decision.policy_version.startsWith('workspace-v1:') }, trigger);
 
   const evaluation = await repos.routingEvals.get(decision.eval_id);
   if (evaluation?.trigger_id !== trigger.id || evaluation.lead_session_id !== entryId
@@ -146,12 +150,15 @@ export async function assertRoutedEntry(context: EntryContext, item: WorkItemRow
       || !(await repos.routingReceipts.members(receipt.id)).some(member => member.work_item_id === item.id
         && member.decision_item_id === decision.decision_item_id && member.line === null)) throw entryChanged();
   }
-  await checkExecutor(context, item, mandate.execution);
+  // A combined receipt keeps its original numbers even after a sibling was
+  // withdrawn. Only the selected item needs a live executor and permission.
+  if (scope === 'continue') await checkExecutor(context, item, mandate.execution);
 
   // Callers can hold an older item while waiting for the source or platform. Re-read revocation
   // and binding to the executor without constraining work status (completed results can be quoted).
   const current = await repos.workItems.get(item.id);
-  if (current?.mandate_state !== 'active' || item.mandate_state !== 'active' || current.mandate_id !== mandate.id
+  if (!current || (scope === 'continue' && (current.mandate_state !== 'active' || item.mandate_state !== 'active'))
+    || current.mandate_id !== mandate.id
     || current.decision_id !== decision.id || current.role !== item.role || current.parent_session_id !== entryId
     || current.delivery !== item.delivery || current.delivery_target != null || current.origin !== item.origin || current.execution_mode !== item.execution_mode
     || current.skill !== item.skill || current.active_skill_run_id !== item.active_skill_run_id || current.child_session_id !== item.child_session_id
