@@ -1,4 +1,4 @@
-// The real host as the phase's acceptance file needs it: one boot of dsh 0.2.3-alpha.3 on a fresh SQLite
+// The real host as the phase's acceptance file needs it: one boot of dsh 0.3.0-alpha.1 on a fresh SQLite
 // workspace in Feishu mode, with a scripted model, the fake transport and the stub lark-cli. Only the model and
 // the Feishu platform are controlled. Shared by the e2e files of the phase, so that a later ticket makes the
 // same samples the acceptance file does.

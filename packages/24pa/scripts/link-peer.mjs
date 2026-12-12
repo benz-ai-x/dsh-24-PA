@@ -19,6 +19,7 @@ const targets = [
   ['dsh-tools', resolve(harness, 'packages/core/tools'), 'lib/index.js'],
   ['dsh-tool-registry-native', resolve(harness, 'packages/core/tool-registry-native'), 'lib/index.js'],
   ['dsh-system-prompt', resolve(harness, 'packages/core/system-prompt'), 'lib/index.js'],
+  ['dsh-session-data-persisted', resolve(harness, 'packages/session/session-data-persisted'), 'lib/index.js'],
   ['dsh-session-projection', resolve(harness, 'packages/session/session-projection'), 'lib/index.js'],
 ];
 
