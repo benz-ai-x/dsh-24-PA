@@ -1,6 +1,6 @@
 import { meetingDetail, assertMeetingSource } from './meeting-material.js';
 import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
-import { noteOperationKey, registerNoteAction, candidateDestination, candidateFingerprint, type CandidateSources } from './candidate-target.js';
+import { noteOperationKey, noteRequest, registerNoteAction, candidateDestination, candidateFingerprint, type CandidateSources } from './candidate-target.js';
 import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js';
 import { readLedgerObject } from './ontology-records.js';
 import { readMemoryObject } from './ontology-memory.js';
@@ -94,7 +94,7 @@ import { readWorkspaceConfiguration, writeWorkspaceConfiguration, mergeWorkspace
 import { configurationImpactKinds } from './config-impact.js';
 import { SdkFeishuTransport, FakeFeishuTransport, inspectAccess, cliOptions, type FeishuTransport, type InboundEvent, type AccessDiagnostics } from './feishu.js';
 import { HandwritingPipeline } from './handwriting-pipeline.js';
-import { candidateParameters, materialFingerprint, qwenAccess, qwenReadObservation, type MaterialSource } from './material-draft.js';
+import { candidateParameters, materialFingerprint, materialSourceReference, qwenAccess, qwenReadObservation, type MaterialSource } from './material-draft.js';
 import { WecomChannels, WECOM_CALENDAR_ID, wecomRepeatRule, type WecomDiagnostics } from './wecom-channels.js';
 import { DigestService } from './digest-service.js';
 import { WorkPlanning } from './work-planning.js';
@@ -383,9 +383,9 @@ export class PaRuntime {
   private readonly externalOperations = new ExternalOperations(() => this.repos!.operations,
     async input => {
       const repos = this.repos!;
-      const noteId = (input.params as { noteId: string }).noteId;
-      await this.checkMaterialAccess(noteId, true);
-      return this.dbRef.withTransaction(() => registerNoteAction(repos, input));
+      const request = noteRequest(input);
+      await this.checkMaterialAccess(request._authorization.noteId, true);
+      return this.dbRef.withTransaction(() => registerNoteAction(repos, input, request));
     });
   private readonly outboxDelivery = new OutboxDelivery({
     repo: () => this.repos!.outbox,
@@ -6071,7 +6071,7 @@ export class PaRuntime {
         const meetingContext = { ...context, registry: this.sourceRegistry, canRead: (source: MaterialSource) => this.mayReadMaterial(source) };
         const pages = detail.pages.some(page => page.status === 'saved');
         const frozenMeeting = version ? await meetingDetail(meetingContext, material, version.content.materialSource ?? null, pages) : null;
-        const meeting = versionId ? frozenMeeting : await meetingDetail(meetingContext, material, undefined, pages);
+        const meeting = await meetingDetail(meetingContext, material, undefined, pages);
         const candidates = version ? await materialCandidates(context.repos, context.owner,
           { workspaceId: context.workspaceId, kind: 'noteVersion', id: version.id, noteId }, this.candidateSources()) : [];
         return { workspaceBinding: this.workspaceBinding, ...detail, meeting, frozenMeeting, candidates };
@@ -6282,14 +6282,25 @@ export class PaRuntime {
           await this.repos.reviewReminders.update(reminder.id, { status: 'canceled' });
           continue;
         }
+        if (this.dbRef.kind === 'sqlite') {
+          try {
+            const material = await this.checkMaterialAccess(reminder.note_id, true);
+            const latest = await this.repos.notes.latestVersion(reminder.note_id);
+            const snapshot = version.content?.materialSource;
+            if (latest?.id !== version.id || (snapshot && (!material || material.revision !== version.content.materialRevision
+                || materialFingerprint(snapshot) !== materialFingerprint(materialSourceReference(material.source))))
+              || (!snapshot && material && material.edited_by !== 'recognition')) {
+              await this.repos.reviewReminders.update(reminder.id, { status: 'canceled' });
+              continue;
+            }
+          } catch {
+            await this.repos.reviewReminders.update(reminder.id, { status: 'paused' });
+            continue;
+          }
+        }
         const silentUntil = await this.silencePolicy.silentUntil();
         if (silentUntil && silentUntil.getTime() > Date.now()) {
           await this.repos.reviewReminders.update(reminder.id, { remind_at: silentUntil });
-          continue;
-        }
-        try { await this.checkMaterialAccess(reminder.note_id, true); }
-        catch {
-          await this.repos.reviewReminders.update(reminder.id, { status: 'paused' });
           continue;
         }
         // F44（spec 2.11）：待审提醒文案＝handwriting-review-flow 的 params

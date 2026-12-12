@@ -126,7 +126,7 @@ export class HandwritingPipeline {
   }
 
   private versionDraft(note: NoteRow, version: NoteVersionRow, pages: NotePageRow[]): MaterialDraft {
-    const derived = noteDerivedContent(version), content = derived.derivedStatus === 'ready' ? derived : { transcript: documentText(parseNoteDocument(version.doc_snapshot)), candidates: [] };
+    const derived = noteDerivedContent(version), content = derived.derivedStatus === 'ready' ? derived : { transcript: snapshotText(version.doc_snapshot) ?? '', candidates: [] };
     const candidateIds = (content.candidates ?? []).map((c: any, index: number) => ({ ...c, id: c.id ?? `legacy-${version.version}-${index}` }));
     const seed = { ...content, title: content.title ?? note.title, candidates: candidateIds, pageOrder: content.pageOrder ?? pages.filter(p => p.status === 'saved').map(p => p.page_no) } as MaterialDraft;
     return parseMaterialDraft(seed, seed, pages.filter(p => p.status === 'saved').map(p => p.page_no), note.title);
@@ -224,17 +224,9 @@ export class HandwritingPipeline {
     const reference = args.reference ? text(args.reference, 2000) : undefined;
     if (reference && !evidence.content.includes(reference) && !evidence.arguments.includes(reference)) throw new Error('资料引用不在实际读取参数或回执中。');
     const id = `N-Q${hash(`${agent.id}:${callId}:${materialFingerprint(originalText)}`).slice(0, 20)}`;
-    return this.serial(`note:${id}`, async () => {
-      const notes = this.deps.repos().notes;
-      if (await notes.material(id)) return { noteId: id, reused: true, message: '这份已选听记已有草稿，未重复导入。' };
-      if (!await notes.getNote(id)) await notes.insertNote({ id, title, origin: 'qwennote' });
-      const source: MaterialSource = { kind: 'qwennote', type: sourceType as 'transcript' | 'minutes' | 'quick-note', title, reference,
-        sessionId: agent.id, callId, toolName: evidence.toolName, readAt: new Date().toISOString(), digest: sha256Hex(originalText), originalText };
-      const draft = parseMaterialDraft({ title, transcript: originalText, candidates: [] }, null, [], title);
-      const material = await notes.initializeMaterial(id, draft, source);
-      await notes.updateNote(id, { status: 'collected' });
-      return { noteId: id, revision: material.revision, source: { ...source, originalText: undefined }, published: false, message: '所选听记已保存为本地草稿；尚未发布审核或执行行动，没有同步资料库或写入记忆。' };
-    });
+    const source: MaterialSource = { kind: 'qwennote', type: sourceType as 'transcript' | 'minutes' | 'quick-note', title, reference,
+      sessionId: agent.id, callId, toolName: evidence.toolName, readAt: new Date().toISOString(), digest: sha256Hex(originalText), originalText };
+    return this.storeRecording(id, source);
   }
 
   async importMinutes(args: Record<string, unknown>, agent: DshAgent, access: QwenAccess): Promise<unknown> {
@@ -264,19 +256,25 @@ export class HandwritingPipeline {
     // review and action chain for the same source revision and excerpt.
     const identity = [source.sourceFingerprint, source.accountFingerprint, source.recordingId, source.type, source.bodyDigest, source.digest];
     const id = `N-Q${materialFingerprint(identity).slice(0, 20)}`;
+    return this.storeRecording(id, source, access);
+  }
+
+  private storeRecording(id: string, source: Extract<MaterialSource, { kind: 'qwennote' }>, access?: QwenAccess) {
+    const { title, originalText } = source;
     return this.serial(`note:${id}`, async () => {
       const notes = this.deps.repos().notes;
-      if (!await notes.qwenSourceAllowed(source, access)) throw new Error('听记来源或正文读取证据已变化，请重新核对。');
+      if (this.deps.dbRef().kind === 'sqlite' && !access) throw new Error('缺少听记来源凭证。');
+      if (access && !await notes.qwenSourceAllowed(source, access)) throw new Error('听记来源或正文读取证据已变化，请重新核对。');
       const saved = await notes.material(id);
       if (saved) {
-        if (!await notes.qwenSourceAllowed(saved.source, access)) throw new Error('旧草稿的听记凭证已失效，请先核对原资料。');
+        if (access && !await notes.qwenSourceAllowed(saved.source, access)) throw new Error('旧草稿的听记凭证已失效，请先核对原资料。');
         return { noteId: id, reused: true, message: '这份已选听记已有草稿，未重复导入。' };
       }
       if (!await notes.getNote(id)) await notes.insertNote({ id, title, origin: 'qwennote' });
       const draft = parseMaterialDraft({ title, transcript: originalText, candidates: [] }, null, [], title);
       const material = await notes.initializeMaterial(id, draft, source);
       await notes.updateNote(id, { status: 'collected' });
-      return { noteId: id, revision: material.revision, source: { kind: source.kind, type: source.type, title, reference: source.reference,
+      return { noteId: id, revision: material.revision, source: !access ? materialSourceReference(source) : { kind: source.kind, type: source.type, title, reference: source.reference,
         recordingId: source.recordingId, toolName: source.toolName, readAt: source.readAt, digest: source.digest },
         published: false, message: '所选听记已保存为本地草稿，尚未发布审核或执行行动，没有同步资料库或写入记忆。' };
     });

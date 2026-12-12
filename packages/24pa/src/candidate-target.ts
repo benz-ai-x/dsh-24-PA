@@ -1,3 +1,4 @@
+import type { NoteCandidate } from './handwriting.js';
 import { materialFingerprint, candidateParameters } from './material-draft.js';
 import { selectSource, sourceScopeFingerprint } from './source-config.js';
 import { sourceIdentityKey, type SourceRegistry, type SourceTarget } from './source-registry.js';
@@ -8,11 +9,40 @@ export function noteOperationKey(noteId: string, version: number, candidateId: s
   return `note.action:${noteId}:v${legacy?.[1] ?? version}:${legacy?.[2] ?? index}`;
 }
 
+type NoteOperation = Parameters<ActionOperationRepo['begin']>[0];
+interface NoteGrant extends Record<string, unknown> {
+  noteId: string;
+  versionId: string;
+  candidateId: string;
+  parametersFingerprint: string;
+  destination: ReturnType<typeof candidateDestination>;
+}
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function validGrant(value: unknown): value is NoteGrant {
+  return record(value) && record(value.destination)
+    && ['noteId', 'versionId', 'candidateId', 'parametersFingerprint', 'owner', 'instruction'].every(key =>
+      typeof value[key] === 'string' && value[key].trim().length > 0);
+}
+
+function isCandidateRequest(value: unknown): value is NoteCandidate & { _authorization: NoteGrant } {
+  return record(value) && typeof value.summary === 'string' && !!value.summary.trim() && validGrant(value._authorization);
+}
+
+export function noteRequest(input: NoteOperation) {
+  const params = input.params;
+  if (!record(params) || !isCandidateRequest(params.request) || params.noteId !== params.request._authorization.noteId
+    || params.versionId !== params.request._authorization.versionId || params.candidateId !== params.request._authorization.candidateId
+    || params.parametersFingerprint !== params.request._authorization.parametersFingerprint) throw new Error('缺少匹配的候选授权。');
+  return params.request;
+}
+
 /** Called inside a single SQLite transaction after preparation, before the
  * external handler can claim or dispatch the write. Conflicts roll back both
  * records. Never let a rejected parameter reserve the candidate. */
-export async function registerNoteAction(repos: Repos, input: Parameters<ActionOperationRepo['begin']>[0]) {
-  const { request } = input.params as Record<string, any>;
+export async function registerNoteAction(repos: Repos, input: NoteOperation, request: ReturnType<typeof noteRequest>) {
   const authorization = request._authorization;
   const { noteId, candidateId, versionId, parametersFingerprint, destination } = authorization;
   const parameters = candidateParameters(request);

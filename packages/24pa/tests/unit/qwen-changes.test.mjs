@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { createRepos } from '../../lib/repo.js';
 import { qwenAccess, qwenReadEvidence, qwenReadObservation } from '../../lib/material-draft.js';
@@ -9,12 +12,18 @@ const update = 'mcp__qwennote__update_minutes_summary', title = 'mcp__qwennote__
 const names = [transcript, summary, replace, speaker, update, title];
 const tools = names.map(name => ({ name, parameters: { type: 'object', properties: { minutesId: { type: 'string' } }, required: ['minutesId'] } }));
 const access = qwenAccess(tools, names, ['mcp__qwennote__*'], 'local');
-let db, notes, clock;
+let db, notes, clock, root;
+async function open() {
+  db = new SqliteDb(join(root, 'ledger.db'));
+  await db.migrate();
+  notes = createRepos(db).notes;
+}
 beforeEach(async () => {
-  db = new SqliteDb(':memory:'); await db.migrate();
-  notes = createRepos(db).notes; clock = Date.parse('2026-12-13T02:00:00Z');
+  root = await mkdtemp(join(tmpdir(), 'pa24-listening-'));
+  clock = Date.parse('2026-12-13T02:00:00Z');
+  await open();
 });
-afterEach(async () => { await db.close(); });
+afterEach(async () => { await db.close(); await rm(root, { recursive: true, force: true }); });
 
 function operation(name, { minutesId = 'm1', accountId = 'a', text = '会后核对进度', error, args, scope = access } = {}) {
   const time = clock += 10, callId = 'call-' + time, step = { turn: 1, step: 1 };
@@ -51,7 +60,8 @@ it.each([replace, speaker])('%s 只使该听记的两类正文失效，写回执
   expect(await allowed(overlapping)).toBe(false);
   edit.result.time = ++clock + 1;
   await edit.record();
-  notes = createRepos(db).notes;
+  await db.close();
+  await open();
   expect(await notes.latestReadEvidence(access)).toMatchObject({ tool_name: transcript, state: 'unverified' });
   expect(await allowed(original)).toBe(false);
   await read(summary);

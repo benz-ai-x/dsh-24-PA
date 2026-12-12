@@ -7,6 +7,7 @@ import { FakeFeishuTransport } from '../../lib/feishu.js';
 import { assertMeetingSource, meetingDetail, meetingNoteId } from '../../lib/meeting-material.js';
 import { parseMaterialDraft } from '../../lib/material-draft.js';
 import { noteDerivedContent } from '../../lib/note-derivation.js';
+import { snapshotText } from '../../lib/note-document.js';
 import { sourceScopeFingerprint } from '../../lib/source-config.js';
 import { sourceIdentityKey } from '../../lib/source-registry.js';
 import { sourceObjectId } from '../../lib/repo/source-projection.js';
@@ -205,8 +206,26 @@ it('纪要以文字原件独立发布和审核，核对原文档、审核文档�
   const view = await f.rt.materialSnapshot({ kind: 'detail', noteId, workspaceBinding: f.rt.snapshot().workspaceBinding });
   expect(view.meeting.event.source).toBe('B日历');
   expect(view.frozenMeeting.event.source).toBe('A日历');
+  const historical = await f.rt.materialSnapshot({ kind: 'detail', noteId, versionId, workspaceBinding: f.rt.snapshot().workspaceBinding });
+  expect(historical.meeting.event.source).toBe('B日历');
+  expect(historical.frozenMeeting.event.source).toBe('A日历');
+  expect(snapshotText(version.doc_snapshot)).not.toContain('日程编号');
+  expect(snapshotText('<h1>会议日程关联</h1>\n<p>用户写的内容</p>')).toBe('会议日程关联\n用户写的内容');
   expect(view.decisions[0].scope).toBe('bodyAndCandidates');
   expect((await pipeline.inspectTrust(noteId, versionId)).currentValidity).toBe('changed');
+});
+
+it('改绑日程后，即使旧版本仍然待审，也不再发送它的文档提醒', async () => {
+  const { noteId } = await pipeline.collectMeetingMinutes(await minutes('reminder', null, true));
+  const a = await calendar('A', 'a'), b = await calendar('B', 'b');
+  f.rt.sourceRegistry.list = ctx.registry.list;
+  await link(noteId, a);
+  const { versionId } = await pipeline.publishDraft({ id: 'publish' }, noteId, 2);
+  await repos.reviewReminders.insert({ id: 'stale', noteId, versionId, kind: 'once', remindAt: new Date(1) });
+  await link(noteId, b, 2);
+  registry[0].enabled = false;
+  expect(await f.rt.dispatchReviewReminders()).toBe(0);
+  expect(await repos.reviewReminders.get('stale')).toMatchObject({ status: 'canceled', sent_count: 0 });
 });
 
 it('草稿已修改时旧审核就地失效，不再发起原文档和审核文档读取', async () => {

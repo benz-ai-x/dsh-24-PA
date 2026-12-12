@@ -74,8 +74,19 @@ export function snapshotText(xml: string): string | null {
   try {
     const doc = parseNoteDocument(xml);
     const status = registeredStatus(doc);
-    const metadata = doc.children.findIndex(node => typeof node !== 'string' && node.name === 'h1' && documentText(node) === '会议日程关联');
-    return doc.children.filter((node, index) => node !== status && (metadata < 0 || (index !== metadata && index !== metadata + 1)))
-      .map(node => typeof node === 'string' ? node : documentText(node)).join('\n').trim() || null;
+    // XML inter-block whitespace is a separate text node. Only suppress
+    // the generated attribution, never an unrelated heading with this name.
+    const blocks = doc.children.filter(node => node !== status && (typeof node !== 'string' || node.trim()));
+    const lines: string[] = [];
+    for (const node of blocks) {
+      const text = typeof node === 'string' ? node : documentText(node);
+      if (typeof node !== 'string' && node.name === 'p'
+        && /^来源 .+，日程编号 .+，核验时间 \d{4}-\d{2}-\d{2}T[\d:.]+Z。$/u.test(text)) {
+        if (lines.at(-1) === '会议日程关联') lines.pop();
+        continue;
+      }
+      lines.push(text);
+    }
+    return lines.join('\n').trim() || null;
   } catch { return null; }
 }
