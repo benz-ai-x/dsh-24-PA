@@ -67,15 +67,17 @@ function taskVerb(text: string) {
 }
 
 function clauseVerb(text: string) {
-  return /^(?:交付|交接|办理|办|处理|执行|递交|规划|跟进)/u.exec(text)?.[0] ?? taskVerb(text);
+  return /^(?:交付|交接|办理|办|处理|执行|递交|规划|跟进|签字)/u.exec(text)?.[0] ?? taskVerb(text);
 }
 
-function visitSubject(before: string) {
+function visitSubject(before: string, label: string) {
   // A prior visit can be the time clause, with its own separate actor.
-  const actor = before.replace(/^.*(?:到|去|来)公司(?:期间|时|之际)/u, '');
+  const current = before.replace(/^.*(?:到|去|来)公司(?:期间|时|之际)/u, '');
+  const actor = label && current.startsWith(label) ? current.slice(label.length) : current;
   const owner = ownerSubject(actor) ?? '';
   const action = actor.slice(owner.length).replace(/^公司/u, word => owner.endsWith('来') ? '' : word);
-  return { self: actor === owner, action };
+  const kind = !actor ? 'omitted' : actor === owner ? 'owner' : 'other';
+  return { kind, action };
 }
 
 function personalAction(prefix: string, qualified: TopicLabel) {
@@ -102,24 +104,20 @@ function contentMarker(left: string, right: string, qualified: TopicLabel) {
 }
 
 function hasAssignment(title: string, qualified: TopicLabel) {
-  const { compact, label: labelText, clause } = actionScope(title, qualified);
-  const self = ownerSubject(clause);
-  const delegation = self?.endsWith('来') ? labelText + clause.slice(self.length) : compact;
-  for (const visit of clause.matchAll(/(?:到|去|来)公司/gu)) {
-    const subject = visitSubject(clause.slice(0, visit.index));
-    if (subject.self) continue;
-    const inner = clause.slice(visit.index + visit[0].length);
+  const { compact, label } = actionScope(title, qualified);
+  if (/代为|代替|代写|代做/u.test(compact)) return true;
+  for (const marker of compact.matchAll(/(?:到|去|来)公司|来/gu)) {
+    const before = compact.slice(0, marker.index);
+    const inner = compact.slice(marker.index + marker[0].length);
+    if (marker[0] === '来' && before.endsWith('往') && inner.startsWith('交易')) continue;
+    const subject = visitSubject(before, label);
+    if (subject.kind === 'owner' || (subject.kind === 'omitted' && marker[0] !== '来')) continue;
     const verb = clauseVerb(inner);
     if (!verb) continue;
     // The whole predicate before 的 modifies the material. Do not split
     // 交付、交接 or result complements such as 打印好 after their first verb.
     const describesContent = clauseVerb(subject.action) && /^(?:好|好后|完|过|完成|完毕|出来|成功|通过|完后)?的./u.test(inner.slice(verb.length));
     if (!describesContent) return true;
-  }
-  if (/代为|代替|代写|代做/u.test(delegation)) return true;
-  for (const marker of delegation.matchAll(/来/gu)) {
-    const action = delegation.slice(marker.index + 1);
-    if (clauseVerb(action)) return true;
   }
   for (const match of title.matchAll(/代\s*交/gu)) {
     // In 迭代交付、现代交通、一代交换机 the noun starts before 代.
@@ -130,8 +128,7 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     const stem = compound?.exec(before);
     if (!stem) return true;
     const prefix = before.slice(0, stem.index).trim().replace(/(?:本次|下一次|下次|这次|此次|本轮|下轮|当前|本期|下期|最新)$/u, '').trim();
-    const label = qualified;
-    if (label && (match.index < label.start || prefix === label.text)) continue;
+    if (qualified && (match.index < qualified.start || prefix === qualified.text)) continue;
     if (prefix && !personalAction(prefix, qualified)) return true;
   }
   if (/代我|替我|帮我|负责|分配|分派|指派|指定|经办|处理人|执行人|责任人|承担|转交|安排|委托|派给|交给/u.test(compact)
