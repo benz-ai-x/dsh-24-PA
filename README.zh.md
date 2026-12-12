@@ -10,7 +10,7 @@ kind: "package-bundle"
 [![npm 版本](https://img.shields.io/npm/v/%40benz-ai-x%2Fdsh-24pa?label=npm)](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa)
 [![GitHub 最新发布](https://img.shields.io/github/v/release/benz-ai-x/dsh-24-PA?label=release)](https://github.com/benz-ai-x/dsh-24-PA/releases/latest)
 [![Node.js](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-43853d)](packages/24pa/package.json)
-[![dsh 基线](https://img.shields.io/badge/dsh-0.3.0--alpha.1-3451b2)](docs/research/dsh-0.3.0-alpha.1-适配核验.md)
+[![dsh 基线](https://img.shields.io/badge/dsh-0.3.0--rc.1-3451b2)](docs/research/dsh-0.3.0-rc.1-适配核验.md)
 
 **从“提醒我”到“帮我准备这一周”——把对话变成有条理、可审核、能跟进的行动，同时把控制权留在自己手里。**
 
@@ -18,11 +18,11 @@ kind: "package-bundle"
 
 ![24私助电脑端工作区，展示 Skill 管理、定时任务、日程、待办与运行记录](docs/assets/24pa-desktop-overview.png)
 
-**0.3.0-alpha.1.1** 支持 DSH `0.3.0-alpha.1`，包含交办恢复、授权核对及跨对象证据查询。新分派入口默认关闭。旧版 `0.2.3-alpha.3.4` 的 SQLite 账本首次绑定时会从 37 升至 39。宿主会话继续使用 JSONL。
+**0.3.0-rc.1.1** 支持 DSH `0.3.0-rc.1`。从「快速开始」选择想做的事，确认创建专用空间，然后打开对话。已有用户保留原有工作区，应用连接和专业设置按需打开。
 
-升级前请停机，完成联合备份与隔离恢复演练，再同步升级宿主和已安装的扩展。保留原 Profile、工作区和运行模式。详见[升级与健康检查](docs/24PA-初始化指南.md#升级与健康检查)和[适配核验](docs/research/dsh-0.3.0-alpha.1-适配核验.md)。
+升级前请停机，完成联合备份与隔离恢复演练，再同步升级宿主和已安装的扩展。保留原 Profile、工作区和运行模式。详见[升级与健康检查](docs/24PA-初始化指南.md#升级与健康检查)和[适配核验](docs/research/dsh-0.3.0-rc.1-适配核验.md)。
 
-本版要求 Node.js `^24.22.3 || >=26.13.1` 和 dsh `0.3.0-alpha.1`；旧宿主使用下方版本表对应的既有插件版本。
+本版要求 Node.js `^24.22.3 || >=26.13.1` 和 dsh `0.3.0-rc.1`；旧宿主使用下方版本表对应的既有插件版本。
 
 ## 为什么是24私助？
 
@@ -92,7 +92,7 @@ kind: "package-bundle"
 ### 前置要求
 
 - Node.js `^24.22.3 || >=26.13.1`（默认 SQLite 账本使用内建 `node:sqlite`）。
-- 当前发布线使用 dsh `0.3.0-alpha.1`。
+- 当前发布线使用 dsh `0.3.0-rc.1`。
 - PATH 上有 pnpm：`dsh plugin` 调用它，官方 CLI 不内嵌。
 - 飞书接入与企微渠道的 CLI 由宿主的官方插件提供：接通飞书前在宿主「插件」页安装「飞书插件」（`@deepseek-ai/dsh-feishu`），用到企微时再装「企业微信插件」（`@deepseek-ai/dsh-wecom`）；24私助不再要求服务器上另行安装 `lark-cli`／`wecom-cli`。从 `0.2.3-alpha.2.1` 及更早版本升级的实例请先装官方插件；24私助插件行若还留着 `larkCliBin: lark-cli` 这样的裸名，删除该项即可改用官方插件提供的 CLI。
 - 初次 demo 不需要飞书凭据，也不需要单独安装 PostgreSQL。
@@ -100,13 +100,13 @@ kind: "package-bundle"
 ### 安装当前版本
 
 ```sh
-npm install -g @deepseek-ai/dsh@0.3.0-alpha.1
+npm install -g @deepseek-ai/dsh@0.3.0-rc.1
 
 # 全新自定义名字的 <name>：先按初始化指南阶段 3 的三步（从 web 模板建 profile、批准 protobufjs 构建、再 add）
-dsh plugin --profile <name> add --save-exact @benz-ai-x/dsh-24pa@0.3.0-alpha.1.1 --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add --save-exact @benz-ai-x/dsh-24pa@0.3.0-rc.1.1 --registry=https://registry.npmjs.org
 
 # 接通飞书前安装官方飞书插件；它也有一次 pnpm 构建审批，处置见初始化指南阶段 3
-dsh plugin --profile <name> add --save-exact @deepseek-ai/dsh-feishu@0.3.0-alpha.1 --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add --save-exact @deepseek-ai/dsh-feishu@0.3.0-rc.1 --registry=https://registry.npmjs.org
 ```
 
 重启同一个 Profile，打开24私助工作区并选择「24私助」预设。安装与启动必须使用相同的 `DSH_HOME`；由于部分镜像同步滞后，建议显式使用 npm 官方 registry。
@@ -120,7 +120,8 @@ dsh plugin --profile <name> add --save-exact @deepseek-ai/dsh-feishu@0.3.0-alpha
 
 | dsh 宿主 | 24私助包版本 |
 | --- | --- |
-| `0.3.0-alpha.1` | `0.3.0-alpha.1.1`（当前发布） |
+| `0.3.0-rc.1` | `0.3.0-rc.1.1`（当前发布） |
+| `0.3.0-alpha.1` | `0.3.0-alpha.1.1` |
 | `0.2.3-alpha.3` | `0.2.3-alpha.3.4`（该线停更于此） |
 | `0.2.3-alpha.2` | `0.2.3-alpha.2.2`（该线停更于此） |
 | `0.2.2-rc.3` | `0.2.2-rc.3.1`（该线停更于此） |
@@ -197,7 +198,7 @@ DSH `0.2.2-rc.4`、`0.2.2-rc.5` 和 `0.2.3-alpha.4` 没有对应的24私助发�
 
 ---
 
-包：[`@benz-ai-x/dsh-24pa`](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa) · 当前发布版本：[`v0.3.0-alpha.1.1`](docs/research/dsh-0.3.0-alpha.1-适配核验.md)
+包：[`@benz-ai-x/dsh-24pa`](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa) · 当前发布版本：[`v0.3.0-rc.1.1`](docs/research/dsh-0.3.0-rc.1-适配核验.md)
 
 ## 日常工作方法
 

@@ -10,7 +10,7 @@ kind: "package-bundle"
 [![npm version](https://img.shields.io/npm/v/%40benz-ai-x%2Fdsh-24pa?label=npm)](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa)
 [![GitHub release](https://img.shields.io/github/v/release/benz-ai-x/dsh-24-PA?label=release)](https://github.com/benz-ai-x/dsh-24-PA/releases/latest)
 [![Node.js](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-43853d)](packages/24pa/package.json)
-[![dsh baseline](https://img.shields.io/badge/dsh-0.3.0--alpha.1-3451b2)](docs/research/dsh-0.3.0-alpha.1-适配核验.md)
+[![dsh baseline](https://img.shields.io/badge/dsh-0.3.0--rc.1-3451b2)](docs/research/dsh-0.3.0-rc.1-适配核验.md)
 
 **From “remind me” to “prepare my week” — turn conversations into organized, reviewable action without giving up control.**
 
@@ -20,11 +20,11 @@ kind: "package-bundle"
 
 *English desktop interface with sample data.*
 
-**0.3.0-alpha.1.1** supports DSH `0.3.0-alpha.1` and includes work recovery, authorization checks and linked evidence queries. The new routing entry stays off by default. When the workspace first binds, the SQLite ledger from `0.2.3-alpha.3.4` moves from schema 37 to 39. Host sessions stay on JSONL.
+**0.3.0-rc.1.1** supports DSH `0.3.0-rc.1`. Pick a goal in Quick start, confirm your dedicated folder, then open a chat. Existing users keep their workspace and can open app connections or advanced settings as needed.
 
-Before upgrading, stop the instance, back up the ledger and workspace together, and verify an isolated restore. Upgrade DSH and the installed extensions together. Keep the original profile, workspace and operating mode. See the [upgrade guide](docs/24PA-初始化指南.md#升级与健康检查) and [compatibility checks](docs/research/dsh-0.3.0-alpha.1-适配核验.md).
+Before upgrading, stop the instance, back up the ledger and workspace together, and verify an isolated restore. Upgrade DSH and the installed extensions together. Keep the original profile, workspace and operating mode. See the [upgrade guide](docs/24PA-初始化指南.md#升级与健康检查) and [compatibility checks](docs/research/dsh-0.3.0-rc.1-适配核验.md).
 
-This version requires Node.js `^24.22.3 || >=26.13.1` and dsh `0.3.0-alpha.1`. Older hosts must use their matching plugin version in the table below.
+This version requires Node.js `^24.22.3 || >=26.13.1` and dsh `0.3.0-rc.1`. Older hosts must use their matching plugin version in the table below.
 
 ## Why 24PA?
 
@@ -94,7 +94,7 @@ See the [Manticore delivery and acceptance record](docs/planning/24PA-Manticore-
 ### Requirements
 
 - Node.js `^24.22.3 || >=26.13.1` (the default SQLite ledger uses built-in `node:sqlite`).
-- dsh `0.3.0-alpha.1` for the current release line.
+- dsh `0.3.0-rc.1` for the current release line.
 - pnpm on PATH: `dsh plugin` runs the pnpm it finds there and does not embed one.
 - The CLIs behind Feishu access and the WeCom channel come from the host's official plugins. Before connecting Feishu, install the Feishu plugin (`@deepseek-ai/dsh-feishu`) on the host's Plugins page, and add the WeCom plugin (`@deepseek-ai/dsh-wecom`) when WeCom is used; 24PA no longer asks for `lark-cli` or `wecom-cli` to be installed on the server. Instances upgrading from `0.2.3-alpha.2.1` or earlier install the official plugin first; a bare name still in the 24PA plugin row, such as `larkCliBin: lark-cli`, is refused — remove it to use the CLI the official plugin provides.
 - No Feishu credentials are needed for the initial demo. PostgreSQL is optional.
@@ -102,13 +102,13 @@ See the [Manticore delivery and acceptance record](docs/planning/24PA-Manticore-
 ### Install the current release
 
 ```sh
-npm install -g @deepseek-ai/dsh@0.3.0-alpha.1
+npm install -g @deepseek-ai/dsh@0.3.0-rc.1
 
 # A new profile with a custom <name>: do the three steps of stage 3 in the initialization guide first (create the profile from the web template, approve the protobufjs build, then add)
-dsh plugin --profile <name> add --save-exact @benz-ai-x/dsh-24pa@0.3.0-alpha.1.1 --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add --save-exact @benz-ai-x/dsh-24pa@0.3.0-rc.1.1 --registry=https://registry.npmjs.org
 
 # The official Feishu plugin, needed before Feishu is connected; it also has a pnpm build approval (stage 3 of the initialization guide)
-dsh plugin --profile <name> add --save-exact @deepseek-ai/dsh-feishu@0.3.0-alpha.1 --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add --save-exact @deepseek-ai/dsh-feishu@0.3.0-rc.1 --registry=https://registry.npmjs.org
 ```
 
 Restart the same Profile, open the 24PA workspace, and choose the「24私助」preset. Installation and startup must use the same `DSH_HOME`; the official npm registry is recommended because some mirrors lag behind.
@@ -122,7 +122,8 @@ Restart the same Profile, open the 24PA workspace, and choose the「24私助」p
 
 | dsh host | 24PA package |
 | --- | --- |
-| `0.3.0-alpha.1` | `0.3.0-alpha.1.1` (current release) |
+| `0.3.0-rc.1` | `0.3.0-rc.1.1` (current release) |
+| `0.3.0-alpha.1` | `0.3.0-alpha.1.1` |
 | `0.2.3-alpha.3` | `0.2.3-alpha.3.4` (line frozen here) |
 | `0.2.3-alpha.2` | `0.2.3-alpha.2.2` (line frozen here) |
 | `0.2.2-rc.3` | `0.2.2-rc.3.1` (line frozen here) |
@@ -199,7 +200,7 @@ They are written to the native calendar with an alert, so the model is not the r
 
 ---
 
-Package: [`@benz-ai-x/dsh-24pa`](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa) · Current release: [`v0.3.0-alpha.1.1`](docs/research/dsh-0.3.0-alpha.1-适配核验.md)
+Package: [`@benz-ai-x/dsh-24pa`](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa) · Current release: [`v0.3.0-rc.1.1`](docs/research/dsh-0.3.0-rc.1-适配核验.md)
 
 ## Everyday work methods
 

@@ -2,6 +2,8 @@
 
 ## 快速配置与日常使用（2026-12-12）
 
+[PR #390](https://github.com/benz-ai-x/dsh-24-PA/pull/390) 统一交付下列 11 张实施票及 DSH 0.3.0-rc.1 适配。依赖按同一 PR 内的提交与验收记录推进。
+
 [规格 2.28](../24PA-v1-SPEC.md) · [总票 #378](https://github.com/benz-ai-x/dsh-24-PA/issues/378) · [TODO 与逐票依赖](24PA-快速配置与日常使用-TODO.md)。UX01–UX11 各自交付独立可演示的功能或验收结果，沿用既有功能分组，不复用历史编号。
 
 - UX01 / [#379](https://github.com/benz-ai-x/dsh-24-PA/issues/379)　第一次打开即可选目标、创建专用空间并开始本地对话（S40）
