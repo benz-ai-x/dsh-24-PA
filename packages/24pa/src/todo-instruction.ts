@@ -146,9 +146,11 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     const objectClause = tail.slice(tail.indexOf('的') + 1);
     // An attribution can have its own modifier, e.g. 包含报价单的材料.
     // Otherwise a copula or count after 的 starts a separate assertion.
-    const modifier = /^(?:共(?:有|包含|包括)[0-9一二三四五六七八九十几多半两]+个?(?:页|章节?|节)|为期[0-9一二三四五六七八九十几数多半两]+个?(?:年|月|周|天)|(?:只|仅)?有[0-9一二三四五六七八九十几多半两]+页|(?:有(?![0-9一二三四五六七八九十几数多半两]+(?:份|个|件|张|本|项))|包括|包含).+)的./u;
+    const modifier = /^(?:共(?:有|包含|包括)[0-9一二三四五六七八九十几多半两]+[^的]+|为期[0-9一二三四五六七八九十几数多半两]+个?(?:年|月|周|天)|(?:只|仅)?有[0-9一二三四五六七八九十几多半两]+页|(?:有(?![0-9一二三四五六七八九十几数多半两]+(?:份|个|件|张|本|项))|包括|包含).+)的./u;
     const independent = /^(?:则|就|却|也|才|又|还|都|全|共|仍|只|仅|正|应当|应该|应|必须|需要|将)*(?:是|为(?!民服务)|改为|改成|变为|只有|仅有|包括|包含|有(?=[0-9一二三四五六七八九十几数多半两]))/u;
     if (!outer || !(result || signed || reviewed) || (independent.test(objectClause) && !modifier.test(objectClause))) return true;
+    // A further required action is not a property of the material.
+    if (/(?:需要|须|应当|要求|要由|交给|应由).+(?:复核|审核|批准|确认|核对|办理|签字|盖章|整理|修改|提交|完成|处理)$/u.test(objectClause)) return true;
     // Do not merge the end of an object and the next actor across a space.
     const rawBefore = title.slice(0, [...title.matchAll(/\S/g)][marker.index]?.index);
     const words = rawBefore.trim().split(/\s+/u);
@@ -166,9 +168,14 @@ function hasAssignment(title: string, qualified: TopicLabel) {
       && /^[A-Za-z]+$/u.test(product) && words.at(-3)?.endsWith(product);
     const numbered = version || (joined && /^\p{Script=Han}+\d+$/u.test(name));
     const separateObject = /^(?:附件|合同|文件|材料|方案|报告|表格|发票|单据|文档|pdf|pptx?|docx?|xlsx?|csv|txt)\d*$/iu.test(name);
-    const project = numbered && last.startsWith('项目') && marker[0] !== '来';
+    // A second numbered copy of the very same object is neither
+    // a version qualifier nor part of a project title.
+    const stem = name.replace(/\d+$/u, '').toLowerCase();
+    const second = objectClause.toLowerCase();
+    const repeated = numbered && second.startsWith(stem) && /^\d/u.test(second.slice(stem.length));
+    const project = numbered && last.startsWith('项目') && !repeated;
     const named = (project || (singleCode && /^(?:项目|公司|客户)/u.test(last)))
-      && !separateObject && !/是|改为|改成|变为|只剩/u.test(objectClause);
+      && !separateObject && !/(?:材料|图纸|附件|文件|合同|方案|报告|清单|原件|内容|订单)(?:是|改为|改成|变为|只剩)/u.test(objectClause);
     const describesContent = words.length === 1 || last.length >= object.length || named;
     if (!describesContent) return true;
   }
