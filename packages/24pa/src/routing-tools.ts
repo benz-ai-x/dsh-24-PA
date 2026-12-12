@@ -3,6 +3,7 @@ import type { DshAgent, DshSession } from './host.js';
 import type { PaRuntime } from './runtime.js';
 import type { PaConfig } from './config.js';
 import type { WorkerRoleDefinition } from './roles.js';
+import type { PaQueryer } from './db.js';
 import type { InboxRow } from './repo/inbox.js';
 import type { CapabilityGrant } from './repo/work-mandate.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
@@ -74,8 +75,9 @@ export interface RoutingToolHost {
   verdict(trigger: TriggerEventRow): Promise<AdmissionVerdict>;
   /** The compatibility tool's own checks before any work item exists, in the order it always ran them. */
   checkDelegation(args: DelegationArgs, agent: DshAgent, role: ReturnType<PaRuntime['roleFor']>): Promise<{ roleDef: WorkerRoleDefinition; title: string; instruction: string; note: NoteRow | null }>;
-  /** What follows a work item's creation for a delegation of the compatibility tool. */
-  delegationAdmitted(item: WorkItemRow, worker: string, noteId: string | null, session: DshSession): Promise<void>;
+  /** What follows a work item's creation for a delegation of the compatibility tool — written, where a
+   *  transaction is given, in the one the acceptance is. */
+  delegationAdmitted(item: WorkItemRow, worker: string, noteId: string | null, session: DshSession, tx?: PaQueryer): Promise<void>;
   /** Tells the run admission that an item was accepted: it starts the work when capacity allows (#350). */
   accepted(workItemId: string): Promise<void>;
   /** The managed business Skill a decision names, checked and pinned as the Skill run module does for any run. */
@@ -229,29 +231,27 @@ export class RoutingTools {
     const evaluation = await this.currentEvaluation(event);
     const workId = `pa24-work-${item.role}-${randomUUID()}`;
     const grant = roleGrant(checked.roleDef);
-    const accepted = await router.accept({
-      triggerId: event.trigger.id, decisionItemId: item.decision_item_id, caller: { sessionId: event.trigger.session_id }, workItemId: workId,
-      execution: { kind: 'role', ...grant, skill: null }, capabilities: grant.capabilities,
-      completionCriteria: args.completionCriteria ? text(args.completionCriteria, 4000) : WORKER_PROMPTS[item.role]?.doneCriteria ?? checked.roleDef.brief,
-      instruction: checked.instruction,
-      item: { acceptanceRequired: args.acceptanceRequired === true, parentWorkItemId: args.parentWorkId ?? null },
+    // The acceptance, what follows it and its line of the merged receipt are one write, as decide's are: an item
+    // is never on record as accepted without them, nor left queued with its line missing and its follow-up steps
+    // not made — a step that fails, or a process lost in between, leaves nothing for a later start to start or a
+    // later poll to answer for. The decision is the model's to make again.
+    const accepted = await entry.db.withTransaction(async tx => {
+      const accepted = await router.acceptOn({
+        triggerId: event.trigger.id, decisionItemId: item.decision_item_id, caller: { sessionId: event.trigger.session_id }, workItemId: workId,
+        execution: { kind: 'role', ...grant, skill: null }, capabilities: grant.capabilities,
+        completionCriteria: args.completionCriteria ? text(args.completionCriteria, 4000) : WORKER_PROMPTS[item.role]?.doneCriteria ?? checked.roleDef.brief,
+        instruction: checked.instruction,
+        item: { acceptanceRequired: args.acceptanceRequired === true, parentWorkItemId: args.parentWorkId ?? null },
+      }, tx);
+      const row = (await repos.workItems.get(accepted.workItemId, tx))!;
+      await this.deps.delegationAdmitted(row, String(args.worker), checked.note?.id ?? null, agent.session, tx);
+      await entry.receipts.recordOn(this.receiptTurn(event, evaluation, turn), { workItemId: row.id, decisionItemId: item.decision_item_id }, tx);
+      // Said on the item as it waits for a start, as the direct path says of the work it queues.
+      await repos.workItems.update(row.id, { progress: '排队等待 Worker' }, undefined, tx);
+      return accepted;
     });
-    const row = (await repos.workItems.get(accepted.workItemId))!;
-    try {
-      await this.deps.delegationAdmitted(row, String(args.worker), checked.note?.id ?? null, agent.session);
-      await repos.workItems.update(row.id, { progress: '排队等待 Worker' });
-      // The item is not handed over as accepted while its line of the merged receipt failed to go in: it ends
-      // below, as one whose admission did not. Unlike decide's one write, the acceptance and the line are two
-      // here: a process lost between them leaves the item queued without its line.
-      await entry.receipts.record(this.receiptTurn(event, evaluation, turn), { workItemId: row.id, decisionItemId: item.decision_item_id });
-    } catch (error) {
-      // The decision and the mandate are records and stay; the work item ends as the direct path would end it.
-      await entry.db.withTransaction(tx => repos.workItems.setMandateState(tx, row.id, 'revoked'));
-      await repos.workItems.update(row.id, { status: 'failed', progress: `事项准入未完成：${(error as Error).message}` });
-      throw error;
-    }
-    await this.deps.accepted(row.id);
-    return { workId: row.id, worker: args.worker, status: 'queued', message: '事项已接纳；接纳不代表完成。' };
+    await this.deps.accepted(accepted.workItemId);
+    return { workId: accepted.workItemId, worker: args.worker, status: 'queued', message: '事项已接纳；接纳不代表完成。' };
   }
 
   /** The owner withdraws the authorization of one item, on their words in this message. It is no work to route:
@@ -394,15 +394,15 @@ export class RoutingTools {
       const grant = roleDef ? itemGrant(roleDef, access, sources) : null;
       // The acceptance and its line of the merged receipt are one write: an item is never on record as accepted
       // without its line, nor answered as refused with the work already made.
-      const accepted = await entry.db.withTransaction(async () => {
-        const accepted = await router.accept({
+      const accepted = await entry.db.withTransaction(async tx => {
+        const accepted = await router.acceptOn({
           triggerId: event.trigger.id, decisionItemId: id, caller: { sessionId: event.trigger.session_id }, workItemId: workId,
           execution: dispatch?.execution ?? { kind: 'role', ...grant!, skill: null }, capabilities: grant?.capabilities ?? itemCapabilities(dispatch!.capabilities, access, sources),
           completionCriteria: dispatch?.completionCriteria ?? WORKER_PROMPTS[item.role]?.doneCriteria ?? roleDef!.brief,
           routeNote: decision.note == null ? undefined : String(decision.note).trim() || undefined,
           access: 'item' as const,
-        });
-        await entry.receipts.record(this.receiptTurn(event, evaluation, turn), { workItemId: accepted.workItemId, decisionItemId: id, line });
+        }, tx);
+        await entry.receipts.recordOn(this.receiptTurn(event, evaluation, turn), { workItemId: accepted.workItemId, decisionItemId: id, line }, tx);
         return accepted;
       });
       await this.deps.accepted(accepted.workItemId);

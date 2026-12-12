@@ -4,8 +4,12 @@ import type { Repos } from './repo.js';
 import type { RunInput, RunToolCall, RunToolResult } from './skill-run-host.js';
 import { SkillRunClock } from './skill-run-clock.js';
 import { beginRunAttempt, canFinishDispatchedStep, blockRun, clearRunBlock, runControlSummary } from './run-control.js';
-import { executionMarker, isWorkExecutionInput } from './work-completion.js';
+import { executionMarker, isWorkExecutionInput, recoverInputId } from './work-completion.js';
 import { canceledInputIds, consumedTurn, turnHasModelInput } from './host-turn.js';
+import type { WorkerInputRow } from './repo/worker-run.js';
+
+/** What the Worker is told when its run goes on after a restart cut its turn off: the work is the one already before it. */
+const RECOVERY_NOTE = '服务重启打断了上一回合，这项交办还没有办完。请沿上面的交办接着办：先核对上一回合已发出的动作及其外部结果，已成功的不要重复执行，结果未知的先查清；办完按原要求交回。';
 
 interface WorkerScope {
   on(event: 'agent/request', listener: (payload: { agent: DshAgent; turn: number; step: number }, next: () => Promise<unknown>) => Promise<unknown>): void;
@@ -27,6 +31,7 @@ export class WorkerRuns {
   private readonly activeCalls = new Set<string>();
   private readonly callKeys = new WeakMap<RunToolCall, { runId: string; key: string }>();
   private readonly blocked = new Set<string>();
+  private readonly revived = new Set<string>();
   constructor(private readonly deps: {
     budget?: ModelBudgets;
     lease?<T>(work: () => Promise<T>): Promise<T>;
@@ -40,7 +45,7 @@ export class WorkerRuns {
       if (run && ['running', 'waiting'].includes(run.status)) await this.deps.expire(run.work_item_id);
     });
   }
-  dispose(): void { this.clock.dispose(); }
+  dispose(): void { this.clock.dispose(); this.revived.clear(); }
   private async recordResult(owned: NonNullable<Awaited<ReturnType<WorkerRuns['owned']>>>, call: RunToolCall, result: RunToolResult, runId: string, key: string, status = resultStatus(call, result)): Promise<void> {
     if (status === 'unknown') { this.blocked.add(runId); this.clock.disarm(runId); }
     await owned.context.repos.workerRuns.callResult(key, status, result);
@@ -52,7 +57,7 @@ export class WorkerRuns {
   }
   private async owned(session: DshSession) {
     const context = this.deps.context(); if (!context) return null;
-    const item = await context.repos.workItems.get(session.id);
+    const item = await context.repos.workItems.byWorkerSession(session.id);
     if (!item || item.execution_mode === 'skill' || !item.active_worker_run_id) return null;
     const run = await context.repos.workerRuns.get(item.active_worker_run_id);
     const parent = session.header.parentSession, parentId = typeof parent === 'string' ? parent : parent?.id;
@@ -79,7 +84,7 @@ export class WorkerRuns {
       await owned.context.repos.workerRuns.block(owned.run.id, (error as Error).message);
       throw error;
     }
-    const canceled = canceledInputIds(agent.session);
+    const canceled = canceledInputIds(agent.session, undefined, this.revived.has(owned.run.id));
     if ((await owned.context.repos.workerRuns.inputs(owned.run.id)).some(input => input.native_message_id && canceled.has(input.native_message_id))) {
       void this.deps.cancel?.(owned.item.id).catch(() => {});
       throw new Error('原交办输入已取消，不能继续执行。');
@@ -111,12 +116,17 @@ export class WorkerRuns {
         const replacements = new Map<string, RunInput[]>();
         for (const message of messages) replacements.set(message.id, this.deps.budget ? (await this.deps.budget.inputs(active.run.id, current.session, [message])) : [message]);
         const replace = (items: RunInput[]) => [...new Map(items.flatMap(message => (replacements.get(message.id) ?? [message]).map(value => [value.id, value] as const))).values()];
+        const inputs = await active.context.repos.workerRuns.inputs(active.run.id), wakes = new Set<string>();
+        for (const message of messages) {
+          const instead = this.recoveryWake(current, inputs, message, messages);
+          if (instead) { replacements.set(message.id, instead); wakes.add(message.id); }
+        }
         const admitted = replace(messages);
         if (messages.length && !admitted.length) return { kind: 'reject' };
-        const inputs = await active.context.repos.workerRuns.inputs(active.run.id);
         for (const message of admitted) {
           const input = inputs.find(input => isWorkExecutionInput(message, input.execution_id, input.scope));
           if (input) await active.context.repos.workerRuns.saveInput(input.execution_id, message);
+          else if (wakes.has(message.id)) continue; // what stands in for a wake keeps its id
           else if (!await this.deps.budget?.ownsWake(active.run.id, current.id, message)) {
             await active.context.repos.workItems.update(active.item.id, { status: 'needs_reconciliation', progress: '原交办会话收到未关联输入，请通过原交办补充并核对。' });
             return { kind: 'reject' };
@@ -174,6 +184,37 @@ export class WorkerRuns {
         await this.recordResult(owned, call, result, existing?.runId ?? owned.run.id, key, status);
       });
     } }).await();
+  }
+  /** The run was gone on with after a restart. The turn a stop cut off was closed as aborted by the plugin's own
+   *  going-away — it drains its Workers' sessions so that none outlives it — which the host records as the parent's
+   *  doing. For these runs that is no cancellation of the input; the owner's own still is. */
+  goneOnWith(runId: string): void { this.revived.add(runId); }
+  /** What a recovery wake stands for at this step, or undefined when the message is not one of this run's. The wake
+   *  is the plugin's own message after a restart (#346): it came from the session that asked for the run, names, by
+   *  native id, an input of this run the host already holds, and carries no instruction. The input it names is what
+   *  goes to the model — the one in this same batch when the host has just taken it back, or the one still parked,
+   *  which the wake then carries in its place — or, when a step had taken it and its turn was cut off, a note under
+   *  the wake's own id that says so. */
+  private recoveryWake(agent: DshAgent, inputs: WorkerInputRow[], message: RunInput, batch: RunInput[]): RunInput[] | undefined {
+    const session = agent.session, parent = session.header.parentSession;
+    const parentId = typeof parent === 'string' ? parent : parent?.id;
+    const nativeId = parentId ? recoverInputId(message, parentId) : null;
+    if (!nativeId) return undefined;
+    if (!inputs.some(row => row.native_message_id === nativeId && ['received', 'adopted'].includes(row.status))) return undefined;
+    // A later wake for the same run — a start asked once more before the host took the first — says nothing more:
+    // the one before it in this batch stands for the run.
+    if (parentId && batch.slice(0, batch.indexOf(message)).some(other => recoverInputId(other, parentId) === nativeId)) return [];
+    const events = session.ownEvents();
+    if (events.some(event => event.type === 'user/message' && event.data?.id === nativeId)) {
+      // A turn that took it to a successful end finished the work: a wake that comes after it says nothing.
+      const done = events.some(event => event.type === 'turn/end' && event.data.reason?.kind === 'completed' && consumedTurn(session, event.data.turn).messageIds.has(nativeId));
+      return done ? [] : [{ ...message, content: [{ type: 'text', text: RECOVERY_NOTE }] }];
+    }
+    if (batch.some(other => other.id === nativeId)) return [];
+    // A copy still parked would be run a second time after this one.
+    (agent as DshAgent & { inbox?: { remove(id: string): boolean } }).inbox?.remove(nativeId);
+    const kept = events.flatMap(event => event.type === 'agent/inbox/spliced' ? event.data.inserted ?? [] : []).find(kept => kept.id === nativeId);
+    return kept ? [kept] : [];
   }
   /** The run this session is, whoever may do what: the item and the run, where the session is the item's run.
    * For what a run says about itself — that it hands a message back — which is not a business action. */

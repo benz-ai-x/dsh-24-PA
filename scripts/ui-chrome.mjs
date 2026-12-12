@@ -47,16 +47,19 @@ export async function openPanelChrome([hostOutput, outDir], usage) {
     throw new Error('timeout waiting for ' + label);
   };
   await send('Page.enable'); await send('Runtime.enable'); await send('Log.enable');
+  // The host shows itself in the browser's language, and a headless page's is named over the protocol: the browser's
+  // --lang switch does not reach navigator.language on every Chrome build. The walkthroughs read the Chinese panel.
+  await send('Emulation.setUserAgentOverride', { userAgent: await evaluate('navigator.userAgent'), acceptLanguage: 'zh-CN,zh;q=0.9' });
 
   /** Loads the host's page and dismisses its own preview notice, then opens the 24私助 workspace. */
   const openPanel = async () => {
     await send('Page.navigate', { url: info.url });
     await sleep(2500);
     // The host's own preview notice comes first on a fresh profile.
-    await evaluate(`[...document.querySelectorAll('button')].find(node => node.textContent.trim() === '继续')?.click()`);
+    await evaluate(`[...document.querySelectorAll('button')].find(node => ['继续', 'Continue'].includes(node.textContent.trim()))?.click()`);
     for (let attempt = 0; attempt < 60; attempt++) {
       if (await evaluate(`!!document.querySelector('#pa24-tab-work')`)) return;
-      await evaluate(`(() => { const entry = [...document.querySelectorAll('span')].find(node => node.textContent.trim() === '24私助工作区');
+      await evaluate(`(() => { const entry = [...document.querySelectorAll('span')].find(node => ['24私助工作区', '24PA Workspace'].includes(node.textContent.trim()));
         if (entry) (entry.closest('[role="treeitem"], button, a, li') ?? entry).click(); })()`);
       await sleep(700);
     }
@@ -66,7 +69,7 @@ export async function openPanelChrome([hostOutput, outDir], usage) {
    * itself may still be loading when this returns: the walk waits for what it means to read. */
   const openWorkView = async label => {
     await evaluate(`document.querySelector('#pa24-tab-work').click()`); await sleep(600);
-    const clicked = await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find(node => (node.getAttribute('aria-label') ?? '').endsWith('：${label}'));
+    const clicked = await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find(node => (node.getAttribute('aria-label') ?? '').endsWith('${label}'));
       if (!button) return false; button.click(); return true; })()`);
     if (!clicked) throw new Error(`no entry for ${label}`);
   };

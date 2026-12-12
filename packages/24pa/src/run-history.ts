@@ -10,7 +10,7 @@ const kinds: HistoryKind[] = ['runs', 'work', 'events', 'legacy'];
 const statuses: Record<HistoryKind, string[]> = {
   runs: ['pending', 'running', 'waiting', 'stopping', 'completed', 'failed', 'stopped', 'timed_out', 'needs_reconciliation'],
   work: ['accepted', 'queued', 'running', 'waiting_input', 'completed', 'failed', 'stopped', 'needs_reconciliation'],
-  events: ['skipped', 'rejected', 'expired'], legacy: ['delivering', 'model_done', 'sent', 'unconfirmed'],
+  events: ['skipped', 'rejected', 'expired', 'abandoned'], legacy: ['delivering', 'model_done', 'sent', 'unconfirmed'],
 };
 function diagnosticFrame(line: string): string | null {
   // Parse the complete location, including spaces and eval frames. An

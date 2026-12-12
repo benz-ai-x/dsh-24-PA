@@ -1,4 +1,4 @@
-import type { PaDb } from './db.js';
+import type { PaDb, PaQueryer } from './db.js';
 import type { Repos } from './repo/index.js';
 import type { InboxRow } from './repo/inbox.js';
 import type { AcceptanceReceiptRow, ReceiptMemberRow } from './repo/routing-receipt.js';
@@ -51,25 +51,29 @@ export class ReceiptBook {
 
   /** Adds a work item the turn just accepted. With a line it is one item of the merged receipt; a turn that
    * accepted anything without a line has no receipt text, and the Lead's own output is the reply. */
-  async record(turn: ReceiptTurn, member: { workItemId: string; decisionItemId: string; line?: string | null }): Promise<AcceptanceReceiptRow> {
-    return this.deps.db.withTransaction(async tx => {
-      const { routingReceipts, triggerEvents } = this.deps.repos;
-      const outboxKey = this.key(turn.turn, turn.inboxEventId);
-      let receipt = await routingReceipts.byOutboxKey(outboxKey, tx);
-      if (!receipt) {
-        const trigger = (await triggerEvents.get(turn.triggerId, tx))!;
-        receipt = await routingReceipts.open({
-          id: `receipt-${short(taskPlanFingerprint([turn.inboxEventId, turn.turn]))}`, inbox_event_id: turn.inboxEventId, trigger_id: trigger.id, eval_id: turn.evalId,
-          turn: turn.turn, lead_session_id: trigger.session_id, channel: trigger.source, delivery_identity: trigger.source_identity,
-          binding_generation: trigger.binding_generation, outbox_key: outboxKey,
-        }, tx);
-      }
-      await routingReceipts.join(receipt.id, { work_item_id: member.workItemId, decision_item_id: member.decisionItemId, line: member.line ?? null }, tx);
-      const members = await routingReceipts.members(receipt.id, tx);
-      const text = members.every(item => item.line != null) ? compose(members.map(item => item.line!), members.map(item => item.work_item_id)) : null;
-      if (text !== receipt.text) await routingReceipts.setText(receipt.id, text, tx);
-      return { ...receipt, text };
-    });
+  record(turn: ReceiptTurn, member: { workItemId: string; decisionItemId: string; line?: string | null }): Promise<AcceptanceReceiptRow> {
+    return this.deps.db.withTransaction(tx => this.recordOn(turn, member, tx));
+  }
+
+  /** `record` in a transaction the caller owns: the acceptance and its line of the receipt are one write there,
+   *  on a ledger whose transactions do not nest into one. */
+  async recordOn(turn: ReceiptTurn, member: { workItemId: string; decisionItemId: string; line?: string | null }, tx: PaQueryer): Promise<AcceptanceReceiptRow> {
+    const { routingReceipts, triggerEvents } = this.deps.repos;
+    const outboxKey = this.key(turn.turn, turn.inboxEventId);
+    let receipt = await routingReceipts.byOutboxKey(outboxKey, tx);
+    if (!receipt) {
+      const trigger = (await triggerEvents.get(turn.triggerId, tx))!;
+      receipt = await routingReceipts.open({
+        id: `receipt-${short(taskPlanFingerprint([turn.inboxEventId, turn.turn]))}`, inbox_event_id: turn.inboxEventId, trigger_id: trigger.id, eval_id: turn.evalId,
+        turn: turn.turn, lead_session_id: trigger.session_id, channel: trigger.source, delivery_identity: trigger.source_identity,
+        binding_generation: trigger.binding_generation, outbox_key: outboxKey,
+      }, tx);
+    }
+    await routingReceipts.join(receipt.id, { work_item_id: member.workItemId, decision_item_id: member.decisionItemId, line: member.line ?? null }, tx);
+    const members = await routingReceipts.members(receipt.id, tx);
+    const text = members.every(item => item.line != null) ? compose(members.map(item => item.line!), members.map(item => item.work_item_id)) : null;
+    if (text !== receipt.text) await routingReceipts.setText(receipt.id, text, tx);
+    return { ...receipt, text };
   }
 }
 

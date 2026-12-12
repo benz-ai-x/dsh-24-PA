@@ -192,15 +192,18 @@ export class DigestRepo {
     return rows.flatMap(row => row.source ? [row.source] : []);
   }
 
-  async recordWorkSource(workItemId: string, source: DigestTriggerSource): Promise<void> {
-    await this.db.withTransaction(async tx => {
+  /** In the transaction it is given where it has one, as the acceptance of the work is written with it. */
+  async recordWorkSource(workItemId: string, source: DigestTriggerSource, tx?: PaQueryer): Promise<void> {
+    const record = async (tx: PaQueryer) => {
       if (source.kind === 'schedule') for (const delivery of [...source.deliveries].sort((a, b) => a.scheduleId.localeCompare(b.scheduleId))) {
         const plan = (await tx.query<DigestPlanRow & { task_config?: unknown }>('select * from pa24.digest_plan where schedule_id = $1 for update', [delivery.scheduleId])).rows[0];
         if (plan?.task_config) throw new Error('计划已升级，原生触发由通用运行入口处理，不重复委派旧简报。');
       }
       await tx.query(`insert into pa24.digest_work_binding (work_item_id, source) values ($1, $2)
         on conflict (work_item_id) do nothing`, [workItemId, JSON.stringify(source)]);
-    });
+    };
+    if (tx) return await record(tx);
+    await this.db.withTransaction(record);
   }
 
   async workSource(workItemId: string): Promise<DigestTriggerSource | null> {

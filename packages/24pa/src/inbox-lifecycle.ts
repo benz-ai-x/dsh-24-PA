@@ -127,13 +127,36 @@ export class InboxLifecycle {
     return this.finishing;
   }
 
-  static async recover(repo: InboxRepo, interrupted: (row: InboxRow) => Promise<void>): Promise<void> {
+  /** What a start does with the messages the Lead's session had taken when the process was lost, none of whose
+   *  turns finished answering (#346) — WeChat's excepted, which are settled by the record of their own input
+   *  instead. Each is asked of `took` whether its turn had taken work from it, said of through `say`, and closed as
+   *  an input: no turn will answer it. Where work was taken the message is not to be sent again: sent again, the
+   *  same work would be delegated twice. What becomes of that work is then the start's own — gone on with where
+   *  its session is, started again where it cannot be, where neither is possible left for the owner to check, and
+   *  where the host took the wake and opened no turn still running, with no timeout — and the start does not yet
+   *  know which when it speaks, the work being gone on with after. Anything else the turn did not get to is still
+   *  the owner's to say again. */
+  static async recover(repo: InboxRepo, took: (row: InboxRow) => Promise<boolean>, say: (row: InboxRow, taken: boolean) => Promise<void>): Promise<void> {
     await repo.resetProcessing();
     for (const row of await repo.listAdmitted()) {
       // WeChat reconciles the original persistent input instead of asking for a resend.
       if (row.source === 'weixin') continue;
-      await interrupted(row);
-      await repo.mark(row.event_id, { status: 'rejected', error: '重启中断；请重新发送该消息' });
+      const taken = await took(row);
+      await say(row, taken);
+      // Either way the message is over as an input: no turn will answer it.
+      await repo.mark(row.event_id, taken ? { status: 'rejected', error: '重启中断了回复；这条消息交办过事项，不请重发' } : { status: 'rejected', error: '重启中断；请重新发送该消息' });
     }
   }
 }
+
+/** How a start answers for a message whose turn was lost before it answered. Of a message the turn had taken work
+ *  from it promises only what it knows: what can be finished is finished and its result sent, and for the rest the
+ *  owner is sent to the panel, where the work is found as it stands. What does not finish is more than one thing,
+ *  and not all of it comes to a settled state: where the run cannot be gone on with — a managed business Skill's
+ *  whose session the host kept none of, a Worker's with a call or a write unknown — it is left as needs
+ *  reconciliation, and where the host took the wake and opened no turn it stays running, with no timeout. Nothing
+ *  further is sent to the owner about either. */
+export const INTERRUPTED = {
+  taken: '服务重启打断了这条消息的回复，不用重新发送：交办过的事项，能自动接着办的会办完并通知你；没收到通知的，请到面板里查看交办状态。如还有没交办的事项，请重新说明。',
+  unanswered: '服务重启前有一条消息正在处理但未完成；如仍需要请重新发送。',
+} as const;

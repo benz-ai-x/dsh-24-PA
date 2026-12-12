@@ -187,6 +187,20 @@ export class WorkItemRepo {
   async stopReceipt(id: string, settled: boolean, status: 'stopped' | 'timed_out' = 'stopped', error?: string): Promise<void> {
     await new WorkerRunRepo(this.db).stop(id, settled, status, error);
   }
+  /** The work stops, and its run is asked to stop for that same reason, in one write (#352's gap): written as two,
+   *  a process lost between them left the work stopped and its run without a reason, and a restart took a run that
+   *  had run out of time for one the owner stopped — so what it never read was not given back. Gives the item as it
+   *  stands then; null where there is no such work. */
+  async stopWithReceipt(id: string, status: 'stopped' | 'timed_out', progress: string): Promise<WorkItemRow | null> {
+    return this.db.withTransaction(async tx => {
+      const result = await tx.query<WorkItemRow>(`update pa24.work_item set status = 'stopped', progress = $2, updated_at = now(), revision = revision + 1
+        where id = $1 returning *`, [id, progress]);
+      if (!result.rows[0]) return null;
+      await new WorkerRunRepo(this.db).updateForWork(tx, result.rows[0]);
+      await new WorkerRunRepo(this.db).stop(id, false, status, undefined, tx);
+      return result.rows[0];
+    });
+  }
   async ownsExecution(item: WorkItemRow): Promise<boolean> {
     return !!item.execution_scope?.workspaceId && (await readLedgerOwner(this.db))?.workspace_id === item.execution_scope.workspaceId;
   }
@@ -233,7 +247,8 @@ export class WorkItemRepo {
     return (await tx.query<WorkItemRow>('update pa24.work_item set mandate_state = $2, updated_at = now() where id = $1 returning *', [workItemId, state])).rows[0] ?? null;
   }
 
-  async update(id: string, patch: Partial<Pick<WorkItemRow, 'status' | 'progress' | 'progress_detail' | 'result' | 'result_ref' | 'child_session_id'>>, limit?: number): Promise<WorkItemRow | null> {
+  /** In the transaction it is given where it has one, as what is written with the work's acceptance is. */
+  async update(id: string, patch: Partial<Pick<WorkItemRow, 'status' | 'progress' | 'progress_detail' | 'result' | 'result_ref' | 'child_session_id'>>, limit?: number, tx?: PaQueryer): Promise<WorkItemRow | null> {
     const sets: string[] = ['updated_at = now()', 'revision = revision + 1'];
     const values: unknown[] = [id];
     let n = 2;
@@ -242,15 +257,16 @@ export class WorkItemRepo {
       values.push(value === undefined ? null : ['result_ref','progress_detail'].includes(key) ? JSON.stringify(value) : value);
       n += 1;
     }
-    return this.db.withTransaction(async tx => {
+    const write = async (q: PaQueryer) => {
       if (limit !== undefined && patch.status === 'running') {
-        const item = (await tx.query<WorkItemRow>('select * from pa24.work_item where id = $1', [id])).rows[0];
-        if (!await hasExecutionCapacity(tx, limit, { workId: id, parentSessionId: item?.parent_session_id })) throw new Error('全局执行并发已满，请稍后继续。');
+        const item = (await q.query<WorkItemRow>('select * from pa24.work_item where id = $1', [id])).rows[0];
+        if (!await hasExecutionCapacity(q, limit, { workId: id, parentSessionId: item?.parent_session_id })) throw new Error('全局执行并发已满，请稍后继续。');
       }
-      const result = await tx.query<WorkItemRow>(`update pa24.work_item set ${sets.join(', ')} where id = $1 returning *`, values);
-      if (result.rows[0]) await new WorkerRunRepo(this.db).updateForWork(tx, result.rows[0]);
+      const result = await q.query<WorkItemRow>(`update pa24.work_item set ${sets.join(', ')} where id = $1 returning *`, values);
+      if (result.rows[0]) await new WorkerRunRepo(this.db).updateForWork(q, result.rows[0]);
       return result.rows[0] ?? null;
-    });
+    };
+    return tx ? write(tx) : this.db.withTransaction(write);
   }
 
   async get(id: string, tx: PaQueryer = this.db): Promise<WorkItemRow | null> {
@@ -274,6 +290,29 @@ export class WorkItemRepo {
    *  update() patch whitelist because it is reconcile-internal state. */
   async setRecoveryGen(id: string, gen: number): Promise<void> {
     await this.db.query(`update pa24.work_item set recovery_gen = $2 where id = $1`, [id, gen]);
+  }
+
+  /** The work is started again, as another run on another session (#346): among the running again, the execution it
+   *  takes after this begun by its caller — or, `queued`, back among the work taken and not yet started, with no
+   *  execution left of the start that was given up, for the dispatcher to make one and start it as it does any.
+   *  The run it gave up stays the work's on record until then, as the one the next comes after. Written only in the
+   *  transaction `tx`, which the caller owns: the run's being given up and the work's being started again are one
+   *  write. Gives the item as it stands then. */
+  async startAgain(id: string, next: { session: string; generation: number; progress: string; queued?: boolean }, tx: PaQueryer): Promise<WorkItemRow> {
+    const result = await tx.query<WorkItemRow>(`update pa24.work_item set child_session_id = $2, recovery_gen = $3, progress = $4,
+      status = case when $5 = 1 then 'queued' else 'running' end,
+      execution_id = case when $5 = 1 then null else execution_id end, execution_scope = case when $5 = 1 then null else execution_scope end,
+      revision = revision + 1, updated_at = now() where id = $1 and status in ('running', 'needs_reconciliation') returning *`,
+    [id, next.session, next.generation, next.progress, next.queued === true ? 1 : 0]);
+    if (!result.rows[0]) throw new Error('事项已不在等待启动的状态，未重新启动。');
+    return result.rows[0];
+  }
+
+  /** The work item a Worker's session is the run of. The session the work was started on the first time has the
+   *  item's own id; one it was started on again has another (#346) — as everywhere else, the session is the one
+   *  the item names, and its own id where it names none. */
+  async byWorkerSession(sessionId: string): Promise<WorkItemRow | null> {
+    return (await this.db.query<WorkItemRow>('select * from pa24.work_item where id = $1 or child_session_id = $1 limit 1', [sessionId])).rows[0] ?? null;
   }
 
   async countByStatus(status: WorkItemStatus): Promise<number> {

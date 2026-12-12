@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import type { PaDb, PaQueryer } from './db.js';
 import type { Repos } from './repo/index.js';
 import type { LaunchStatus, RunLaunchRow } from './repo/run-launch.js';
 import type { WorkItemRow } from './repo/work.js';
 import { classifyLaunchRecovery, type HostSessionRead } from './launch-recovery.js';
+import { hasExecutionCapacity } from './repo/execution-capacity.js';
 import type { Pa24Start } from './host-events.js';
 
 /** What the host is asked to do once: start one run with its first input. */
@@ -39,6 +41,10 @@ export interface LaunchRead {
 export const launchWaitingWords = { worker: 'Worker 接纳待核对', skill: 'Skill 运行接纳待核对' } as const;
 export const isWaitingForLaunch = (item: Pick<WorkItemRow, 'execution_mode' | 'progress'>): boolean =>
   (item.progress ?? '').startsWith(launchWaitingWords[item.execution_mode === 'skill' ? 'skill' : 'worker']);
+/** How long a start must have been claimed before work whose session is gone is started again (#346). A start
+ *  claimed a moment ago may be one the host is still making — a plugin loaded again while the host it asked is
+ *  not done — whose session is not there yet because it is on its way. */
+export const DEFAULT_START_AGAIN_DELAY_MS = 5000;
 
 /** The evidence a start's check found missing, in the owner's words. */
 export const LAUNCH_GAPS: Readonly<Record<string, string>> = {
@@ -80,6 +86,9 @@ export class RunAdmission {
     checked?: (intent: LaunchIntent) => Promise<void>;
     /** `reason` is what the host said when it did not confirm the start, where it said anything. */
     unverified: (intent: LaunchIntent, gaps: string[], reason: string | null) => Promise<void>;
+    /** How long a start must have been claimed before it can be taken for lost (#346): the host may still be
+     *  making one it was asked for a moment ago. */
+    startAgainDelayMs?: () => number;
     /** Told as a step of a start begins, before anything of it is done. */
     step?(event: Pa24Start): void;
   }) {}
@@ -191,10 +200,11 @@ export class RunAdmission {
   /** Brings the ledger up to date for the starts whose answer is not on record (#351). An answer this
    * process heard and could not write is written as heard, and nothing is read. Anything else was lost with
    * a process — between the host's taking a first input and its receipt — and is decided from the ledger and
-   * from what the host's own store kept of the session: nothing else. The host is not asked again and
-   * nothing is sent: one input found is the original's own receipt, written back on the original run;
-   * anything else is left to be checked, with the item saying what is missing. A start whose write or check
-   * fails is not decided, and does not stop the others. */
+   * from what the host's own store kept of the session: nothing else. The host is not asked again from here
+   * and nothing is sent: one input found is the original's own receipt, written back on the original run;
+   * anything else is left to be checked, with the item saying what is missing. In one case the item says
+   * instead that the start is being confirmed, and the work is started again by `startAgain` — elsewhere, in
+   * the recovery's own order. A start whose write or check fails is not decided, and does not stop the others. */
   async recover(): Promise<void> {
     for (const row of await this.deps.repos.runLaunches.unanswered()) {
       if (this.asking.has(row.id)) continue;
@@ -234,6 +244,57 @@ export class RunAdmission {
     const item = await this.deps.repos.workItems.get(intent.workItemId);
     if (item) await this.notStarted(item, outcome.outcome === 'unknown', outcome.reason ?? '宿主未说明原因', outcome.settled === true);
     this.said.delete(id);
+  }
+
+  /** Starts the work of a Worker's first execution again, as another run on another session, and gives up the
+   *  start that was lost (#346; the owner's ruling of 2026-12-10): the host kept no session for it, or one it
+   *  will not carry a message to, so that run can never go on where it is. Only where nothing of the first start
+   *  can be repeated — the run is the work's first, and no call of it and no operation of the work is on record —
+   *  and only once: a second start lost as the first was is left to be checked, as any other is. What the first
+   *  start took stays on record, closed as given up. The work takes another execution, in another session: started
+   *  as work whose submit was never claimed is where the entry made it — in the recovery's own order, not from
+   *  here — and as work taken and not yet started is where the dispatcher starts work itself, the direct path,
+   *  which keeps no decision and no claim of a start. Gives the item as it stands then, null when the work is not
+   *  started again, and 'waiting' when the start was made too recently to be one the host is not still making: it
+   *  is looked at again later. */
+  async startAgain(workItemId: string, launchId: string, reason: string): Promise<WorkItemRow | 'waiting' | null> {
+    const { workItems, workInputs, runLaunches, workerRuns } = this.deps.repos;
+    return this.deps.db.withTransaction(async tx => {
+      const item = await workItems.get(workItemId, tx);
+      if (!item || item.execution_mode !== 'worker' || item.execution_id !== launchId || !item.active_worker_run_id) return null;
+      // Work the direct path took has no decision, and made no claim for its start.
+      const direct = !item.decision_id;
+      if (!direct && !item.mandate_id) return null;
+      if (item.status !== 'running' && !(item.status === 'needs_reconciliation' && isWaitingForLaunch(item))) return null;
+      // The first execution of the work: a later one, a start already started again, or one whose answer is on
+      // its way to the ledger, is left as it is.
+      if ((item.recovery_gen ?? 0) !== 0 || item.execution_scope?.input !== 'start' || this.asking.has(launchId) || this.unwritten.has(launchId)) return null;
+      const launch = direct ? null : await runLaunches.get(launchId, tx);
+      if (!direct && !launch) return null;
+      // A start taken a moment ago may be one the host is still making, whose session is not there yet because it
+      // is on its way: when its claim was made says so, or — where none was — when its run was.
+      const takenAt = launch ? launch.created_at : (await workerRuns.get(item.active_worker_run_id, tx))?.created_at;
+      if (!takenAt || Date.now() - takenAt.getTime() < (this.deps.startAgainDelayMs?.() ?? DEFAULT_START_AGAIN_DELAY_MS)) return 'waiting';
+      if (await workerRuns.did(workItemId, tx)) return null;
+      // As any start, it waits for a slot: the one the lost start had was let go while it was being confirmed,
+      // and may have been taken since. On the direct path the queue is where it waits.
+      if (!direct && !await hasExecutionCapacity(tx, this.deps.maxWorkers(), { workId: workItemId })) return 'waiting';
+      // What the host itself said of the start, where it said anything, stays with the claim that is given up.
+      const said = launch?.reason ? `${reason}宿主当时说：${launch.reason}` : reason;
+      const givenUp = `${said}这次启动已放弃，未执行任何动作；已另行启动。`;
+      if (launch) await runLaunches.settle(launchId, 'abandoned', { reason: givenUp }, tx);
+      await workerRuns.giveUp(item.active_worker_run_id, givenUp, tx);
+      if (direct) return workItems.startAgain(workItemId, { session: `pa24-worker-session-${randomUUID()}`, generation: 1,
+        progress: '原会话接不上，已重新启动；排队等待 Worker', queued: true }, tx);
+      const again = await workItems.startAgain(workItemId, { session: `pa24-worker-session-${randomUUID()}`, generation: 1,
+        progress: '原会话接不上，已重新启动；Worker 正在处理' }, tx);
+      const executionId = randomUUID();
+      // The start is the work's own again, on the decision and the mandate it was accepted by.
+      await workInputs.prepare({ id: executionId, workItemId, decisionId: item.decision_id!, mandateId: item.mandate_id! }, tx);
+      const executing = await workItems.beginExecution(again, this.deps.workspacePath(), 'start', undefined, undefined, executionId);
+      await workInputs.bind(tx, executionId, executing.active_worker_run_id!);
+      return await workItems.get(workItemId, tx);
+    });
   }
 
   private async notStarted(item: WorkItemRow, uncertain: boolean, reason: string, settled = false): Promise<void> {

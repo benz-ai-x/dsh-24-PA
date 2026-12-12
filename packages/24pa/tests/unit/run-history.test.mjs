@@ -130,6 +130,21 @@ for (const backend of ['sqlite', 'postgres']) describe(`全局运行档案 (${ba
       record_kind: 'worker', source: 'continuation', status: 'rejected', summary: '接续准入拒绝' });
     expect((await list({ kind: 'runs', workId: 'continuation-work', range: 'all' })).total).toBe(0);
   });
+  it('放弃的启动在事件里是「已放弃」，不是「已拒绝」：照旧不算执行记录，按这个状态筛得到，摘要里计一件', async () => {
+    await repos.workItems.insert({ id: 'given-up-work', title: '原会话接不上', instruction: '保留原请求', role: 'memo', origin: 'local',
+      parent_session_id: 'parent', child_session_id: 'given-up-session', delivery: 'local', status: 'running', skill: null });
+    await db.query(`insert into pa24.worker_run (id, work_item_id, session_id, source, status, instruction, progress, stop_reason, snapshot)
+      values ('given-up-run','given-up-work','given-up-session','manual','rejected','原请求','这次启动已放弃，未执行任何动作；已另行启动。','abandoned','{}')`);
+    const events = await list({ kind: 'events', workId: 'given-up-work', range: 'all' });
+    expect(events).toMatchObject({ total: 1, empty: false });
+    expect(events.rows[0]).toMatchObject({ id: 'given-up-run', run_id: 'given-up-run', work_item_id: 'given-up-work', record_kind: 'worker',
+      status: 'abandoned', summary: '这次启动已放弃，未执行任何动作；已另行启动。' });
+    expect(historyFilter({ kind: 'events', status: 'abandoned' }, 'Asia/Shanghai').status).toBe('abandoned');
+    expect((await list({ kind: 'events', status: 'abandoned', range: 'all' })).rows.map(row => row.id)).toEqual(['given-up-run']);
+    expect((await list({ kind: 'events', status: 'rejected', range: 'all' })).total).toBe(0);
+    expect((await history.summary({ workspaceBinding: 'binding' })).event_total).toBe(1);
+    expect((await list({ kind: 'runs', workId: 'given-up-work', range: 'all' })).total).toBe(0);
+  });
   it('实际投递失败与待核对分别统计，未知仍保留在运行和事件的全量待处理中', async () => {
     expect(await history.summary({ workspaceBinding: 'binding' })).toMatchObject({ delivery_failed24: 1, delivery_unknown24: 0, unresolved: 3, unresolved_events: 0 });
     await repos.workItems.insert({ id: 'worker-unknown-work', title: 'Worker 待核对', instruction: '保留原请求', role: 'memo', origin: 'local',

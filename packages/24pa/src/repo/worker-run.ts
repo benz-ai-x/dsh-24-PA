@@ -132,13 +132,17 @@ export class WorkerRunRepo {
   async stoppedByTime(workItemId: string): Promise<boolean> {
     return (await this.current(workItemId))?.stop_reason === 'timed_out';
   }
+  /** What came of the runs an owner's one input went into — by that input's own id, or by an inbox event it took
+   *  along. A run rejected before it began is not among them: one refused at its start, or given up because the
+   *  session of its start could not be gone on with and the work was started again (#346). It never comes to an
+   *  end, and it is the run started again that says what came of the input. */
   async ownerInputResults(sourceId: string): Promise<{ scope: WorkExecutionScope; adopted: string; status: string; outbox_key: string | null }[]> {
     return (await this.db.query<{ scope: WorkExecutionScope; adopted: string; status: string; outbox_key: string | null }>(`
       select i.scope, i.status as adopted, r.status, o.dedup_key as outbox_key
       from pa24.worker_run_input i join pa24.worker_run r on r.id = i.run_id
       left join pa24.outbox o on o.dedup_key = r.outbox_key
-      where i.scope->'ownerInput'->>'sourceId' = $1
-         or i.scope->'ownerInput'->'inboxInputs'->>$1 is not null`, [sourceId])).rows;
+      where (i.scope->'ownerInput'->>'sourceId' = $1
+         or i.scope->'ownerInput'->'inboxInputs'->>$1 is not null) and r.status <> 'rejected'`, [sourceId])).rows;
   }
   async freeze(id: string, execution: Record<string, unknown>): Promise<void> {
     await this.db.withTransaction(async tx => {
@@ -155,6 +159,25 @@ export class WorkerRunRepo {
       await tx.query("update pa24.worker_run_input set status = 'rejected', reason = $2 where run_id = $1 and status = 'prepared'", [run.id, reason]);
       await tx.query("update pa24.worker_run set status = 'rejected', progress = $2 where id = $1", [run.id, reason]);
     });
+  }
+  /** The run is given up before it began: the session of its start could not be gone on with, and the work was
+   *  started again (#346). What the host took of it stays on record; its status says that it never ran, and its
+   *  stop reason how it came to be rejected — the run history shows it as abandoned, not as refused. An input a
+   *  step had taken is not touched — a run with one is not given up. In the transaction it is given where it has
+   *  one, as the work's being started again is written with it. */
+  async giveUp(runId: string, reason: string, tx?: PaQueryer): Promise<void> {
+    const giveUp = async (q: PaQueryer) => {
+      await q.query("update pa24.worker_run_input set status = 'rejected', reason = $2, updated_at = now() where run_id = $1 and status <> 'adopted'", [runId, reason]);
+      await q.query("update pa24.worker_run set status = 'rejected', stop_reason = 'abandoned', progress = $2, updated_at = now() where id = $1 and status in ('running', 'waiting', 'needs_reconciliation')", [runId, reason]);
+    };
+    if (tx) return await giveUp(tx);
+    await this.db.withTransaction(giveUp);
+  }
+  /** Whether anything of a work's runs is on record as done: one tool call made by any of them, or one operation
+   *  of the work begun. What is on record as done could be done a second time by a run started again. */
+  async did(workItemId: string, tx: PaQueryer = this.db): Promise<boolean> {
+    if ((await tx.query('select 1 from pa24.worker_run_call c join pa24.worker_run r on r.id = c.run_id where r.work_item_id = $1 limit 1', [workItemId])).rowCount) return true;
+    return !!(await tx.query('select 1 from pa24.action_operation where work_item_id = $1 limit 1', [workItemId])).rowCount;
   }
   async updateForWork(tx: PaQueryer, item: WorkItemRow): Promise<void> {
     if (item.execution_mode === 'skill') return;
@@ -173,19 +196,23 @@ export class WorkerRunRepo {
       await tx.query('update pa24.skill_run_control set state = $2, revision = revision + 1 where run_id = $1', [item.active_worker_run_id, JSON.stringify(row.state)]);
     }
   }
-  async stop(workId: string, settled: boolean, status: 'stopped' | 'timed_out' = 'stopped', error?: string): Promise<void> {
-    await this.db.withTransaction(async tx => {
-      const run = await this.current(workId, tx); if (!run || !['running','waiting','stopping','needs_reconciliation'].includes(run.status)) return;
-      const row = (await tx.query<{ state: import('../run-control.js').RunControl }>('select state from pa24.skill_run_control where run_id = $1 for update', [run.id])).rows[0];
+  /** The work's run is asked to stop — `settled` false while the host has not confirmed it — for the reason
+   *  `status` names. In the transaction it is given where it has one, as the stop of the work is written with it. */
+  async stop(workId: string, settled: boolean, status: 'stopped' | 'timed_out' = 'stopped', error?: string, tx?: PaQueryer): Promise<void> {
+    const stop = async (q: PaQueryer) => {
+      const run = await this.current(workId, q); if (!run || !['running','waiting','stopping','needs_reconciliation'].includes(run.status)) return;
+      const row = (await q.query<{ state: import('../run-control.js').RunControl }>('select state from pa24.skill_run_control where run_id = $1 for update', [run.id])).rows[0];
       if (!row) return;
       row.state.stop ??= { requestedAt: Date.now(), settledAt: null, error: null };
       row.state.stop.error = error ?? null;
       if (settled) { row.state.stop.settledAt = Date.now(); finishRunControl(row.state, status); }
-      await tx.query('update pa24.skill_run_control set state = $2, revision = revision + 1 where run_id = $1', [run.id, JSON.stringify(row.state)]);
-      await tx.query('update pa24.worker_run set status = $2, progress = $3, stop_reason = $4, updated_at = now() where id = $1', [run.id, settled ? status : 'stopping',
+      await q.query('update pa24.skill_run_control set state = $2, revision = revision + 1 where run_id = $1', [run.id, JSON.stringify(row.state)]);
+      await q.query('update pa24.worker_run set status = $2, progress = $3, stop_reason = $4, updated_at = now() where id = $1', [run.id, settled ? status : 'stopping',
         settled ? '宿主已确认停止；已完成动作和未知回执保留' : `已请求停止，等待宿主确认${error ? '：' + error : ''}`, status]);
-      if (settled) await tx.query("update pa24.worker_run_call set status = 'unknown', updated_at = now() where run_id = $1 and status = 'running'", [run.id]);
-    });
+      if (settled) await q.query("update pa24.worker_run_call set status = 'unknown', updated_at = now() where run_id = $1 and status = 'running'", [run.id]);
+    };
+    if (tx) return await stop(tx);
+    await this.db.withTransaction(stop);
   }
   async call(id: string, tool: string, args: unknown): Promise<string> {
     const key = randomUUID();

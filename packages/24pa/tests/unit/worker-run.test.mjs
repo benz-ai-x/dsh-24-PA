@@ -28,15 +28,37 @@ for (const backend of ['sqlite', 'postgres']) describe(`ordinary worker run jour
   const list = workId => repos.runHistory.list(historyFilter({ kind: 'runs', range: 'all', workId }, 'Asia/Shanghai'));
   const finish = item => life.finish(item.id, { output: '交付物与原对象凭证', executionId: item.execution_id, generation: item.recovery_gen,
     delivery: () => ({ dedupKey: `workitem:${item.id}:result:${item.execution_id}`, channel: 'local', target: 'parent', kind: 'text', content: { text: '回传' } }) });
-  const journal = async item => {
-    const listeners = new Map(), agent = { id: item.id, session: { id: item.id, header: { cwd: '/workspace', parentSession: 'parent' }, ownEvents: () => [] },
+  const journal = async (item, extra = {}, sessionId = item.id) => {
+    const listeners = new Map(), agent = { id: sessionId, session: { id: sessionId, header: { cwd: '/workspace', parentSession: 'parent' }, ownEvents: () => [] },
       ctx: { plugin: plugin => ({ await: async () => plugin.apply({ on: (event, listener) => listeners.set(event, listener) }) }) } };
-    const service = new WorkerRuns({ context: () => ({ repos, path: '/workspace', binding: 'binding' }), allowed: () => true, expire: async () => {} });
+    const service = new WorkerRuns({ context: () => ({ repos, path: '/workspace', binding: 'binding' }), allowed: () => true, expire: async () => {}, ...extra });
     services.push(service); await service.attach(agent);
-    return { agent, request: next => listeners.get('agent/request')({ agent }, next),
+    return { agent, service, request: async next => { const listen = listeners.get('agent/request'); if (!listen) throw new Error('运行日志没有守在这个会话上。'); return listen({ agent }, next); },
+      pre: (messages, next) => listeners.get('agent/pre-step')({ agent, messages }, next),
       execute: (next, signal = new AbortController().signal, callId = randomUUID(), call) => listeners.get('tools/execute')(call ?? { agent, callId, name: 'save_file', arguments: {}, signal }, next),
       result: (call, result) => listeners.get('tools/result')(call.agent ? call : { agent, ...call }, result) };
   };
+  it('会话既不是交办自己的编号、也不是交办所指的那个会话：运行日志不守在它上面', async () => {
+    const item = await make(); await life.pump();
+    const other = await journal(item, {}, 'some-other-session');
+    await expect(other.request(async () => 'went on')).rejects.toThrow('运行日志没有守在这个会话上');
+  });
+  it('主人一条输入名下各次运行的结果：已放弃的那次不算——事情已另行启动，看的是接下去的那次；放弃之后没有别的运行，结果为空，不算办完', async () => {
+    const owner = { kind: 'weixin', sourceId: 'event-1', messages: [{ id: 'event-1', text: '查日程' }] };
+    let item = await make({ owner_input: owner }); await life.pump(); item = await repos.workItems.get(item.id);
+    // The first start is lost, and the work is started again as another run — as a restart does it (#346).
+    await repos.workerRuns.giveUp(item.active_worker_run_id, '原会话接不上，已另行启动。');
+    await repos.workItems.beginExecution(item, '/workspace', 'start', undefined, owner, randomUUID());
+    item = await repos.workItems.get(item.id);
+    await repos.workerRuns.inputReceipt(item.execution_id, 'adopted', 'start-again', 1);
+    await finish(item);
+    expect((await repos.workerRuns.ownerInputResults('event-1')).map(result => [result.adopted, result.status, !!result.outbox_key]))
+      .toEqual([['adopted', 'completed', true]]);
+
+    const declined = await make({ owner_input: { kind: 'weixin', sourceId: 'event-2', messages: [] } }); await life.pump();
+    await repos.workerRuns.giveUp((await repos.workItems.get(declined.id)).active_worker_run_id, '宿主未接纳输入');
+    expect(await repos.workerRuns.ownerInputResults('event-2')).toEqual([]);
+  });
   it('旧交办不伪造档案；首次执行、运行中补充和结束后接续有稳定且不同的身份', async () => {
     const old = await make({ status: 'completed' }); expect((await list(old.id)).total).toBe(0);
     let item = await make(); await life.pump(); item = await repos.workItems.get(item.id); const first = item.active_worker_run_id;
@@ -296,5 +318,96 @@ for (const backend of ['sqlite', 'postgres']) describe(`ordinary worker run jour
     expect(await repos.workerRuns.inputs(run.id)).toHaveLength(1);
     expect((await repos.workerRuns.inputs(run.id))[0]).toMatchObject({ status: 'received', native_message_id: 'relayed' });
     await life.stop(item.id);
+  });
+
+  // ---- the pre-step and a recovery wake (#346) ------------------------------------------------------------
+  /** A started Worker whose ledger holds the host's receipt of its first input. `events` and `parked` are given the
+   *  input to build the session's events and what is still parked in its inbox; the pre-step is the one the journal
+   *  mounts on the Worker's agent. `next` answers as the host does: with the messages the step was given. */
+  const wokenSession = async (events = () => [], parked = () => [], extra = {}) => {
+    let item = await make(); await life.pump(); item = await repos.workItems.get(item.id);
+    const input = relayMessage('parent', [{ type: 'text', text: '保存原请求' }, { type: 'text', text: executionMarker(item.execution_id) }], 'taken');
+    await repos.workerRuns.inputReceipt(item.execution_id, 'received', input.id);
+    const made = await journal(item, extra);
+    const inbox = { nextTurn: [...parked(input)], nextStep: [], remove(id) { const before = this.nextTurn.length + this.nextStep.length; this.nextTurn = this.nextTurn.filter(message => message.id !== id); this.nextStep = this.nextStep.filter(message => message.id !== id); return before !== this.nextTurn.length + this.nextStep.length; } };
+    made.agent.inbox = inbox; made.agent.session.ownEvents = () => events(input);
+    return { ...made, item, input, inbox, wake: relayMessage('parent', [{ type: 'text', text: `[24PA recover input: ${input.id}]` }], 'wake') };
+  };
+  const queued = message => ({ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [message] } });
+  const claimed = () => ({ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [] } });
+  const turnStart = turn => ({ type: 'turn/start', data: { turn } });
+  const shown = message => ({ type: 'user/message', data: message });
+  const ended = (turn, kind) => ({ type: 'turn/end', data: { turn, reason: { kind } } });
+  /** The Worker's session as a stop of the service left it: a step had taken the first input, and the turn was cut
+   *  off — by the plugin draining its Workers on its way out, which the host records as the parent's doing — or by
+   *  the owner. */
+  const stoppedBy = who => input => [queued(input), turnStart(1), claimed(), { type: 'step/start', data: { turn: 1, step: 1 } }, shown(input),
+    { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: who } } } }];
+  const text = message => message.content.filter(block => block.type === 'text').map(block => block.text).join('\n');
+  const entering = messages => async () => ({ kind: 'enter', messages });
+
+  it('预检认得重启后的唤醒：宿主把原输入退回队列、与唤醒同批取走——唤醒丢弃，交给模型的是原输入本身', async () => {
+    const s = await wokenSession(input => [queued(input), turnStart(1), claimed(), ended(1, 'interrupted'), queued(input)]);
+    expect(await s.pre([s.wake, s.input], entering([s.wake, s.input]))).toEqual({ kind: 'enter', messages: [s.input] });
+    expect((await repos.workItems.get(s.item.id)).status).toBe('running');
+  });
+  it('预检认得重启后的唤醒：原输入已被某一步取用、回合被打断——唤醒换成一句接续说明，沿用唤醒的编号', async () => {
+    const s = await wokenSession(input => [queued(input), turnStart(1), claimed(), { type: 'step/start', data: { turn: 1, step: 1 } }, shown(input), ended(1, 'interrupted')]);
+    const decision = await s.pre([s.wake], entering([s.wake]));
+    expect(decision.kind).toBe('enter');
+    expect(decision.messages).toHaveLength(1);
+    expect(decision.messages[0]).toMatchObject({ id: s.wake.id, source: s.wake.source });
+    expect(text(decision.messages[0])).not.toContain('recover input');
+    expect(text(decision.messages[0])).toContain('上一回合');
+    expect((await repos.workItems.get(s.item.id)).status).toBe('running');
+  });
+  it('预检认得重启后的唤醒：原输入那一回已经成功结束——唤醒什么都不说，这一步不进模型，交办不受影响', async () => {
+    const s = await wokenSession(input => [queued(input), turnStart(1), claimed(), shown(input), ended(1, 'completed')]);
+    const next = vi.fn(entering([s.wake]));
+    expect(await s.pre([s.wake], next)).toEqual({ kind: 'reject' });
+    expect(next).not.toHaveBeenCalled();
+    expect((await repos.workItems.get(s.item.id)).status).toBe('running');
+  });
+  it('预检认得重启后的唤醒：原输入不在这一批、还有一份排在队列里——唤醒带着原输入，队列里那份移走，不被跑两遍', async () => {
+    const s = await wokenSession(input => [queued(input), turnStart(1), claimed(), ended(1, 'interrupted'), queued(input)], input => [input]);
+    expect(await s.pre([s.wake], entering([s.wake]))).toEqual({ kind: 'enter', messages: [s.input] });
+    expect(s.inbox.nextTurn).toEqual([]);
+  });
+  it('点名不是本运行登记过的输入的唤醒不放行：交办照旧待核对', async () => {
+    const s = await wokenSession();
+    const foreign = relayMessage('parent', [{ type: 'text', text: '[24PA recover input: someone-elses]' }], 'foreign');
+    expect(await s.pre([foreign], entering([foreign]))).toEqual({ kind: 'reject' });
+    expect(await repos.workItems.get(s.item.id)).toMatchObject({ status: 'needs_reconciliation', progress: '原交办会话收到未关联输入，请通过原交办补充并核对。' });
+  });
+  it('同一批里有两条唤醒——重启后又重启了一次，宿主还没取用第一条：只有前一条换成接续说明，后一条不出声', async () => {
+    const s = await wokenSession(input => [queued(input), turnStart(1), claimed(), { type: 'step/start', data: { turn: 1, step: 1 } }, shown(input), ended(1, 'interrupted')]);
+    const again = relayMessage('parent', [{ type: 'text', text: `[24PA recover input: ${s.input.id}]` }], 'wake-again');
+    expect(await s.pre([s.wake, again], entering([s.wake, again]))).toEqual({ kind: 'enter', messages: [expect.objectContaining({ id: s.wake.id })] });
+    expect((await repos.workItems.get(s.item.id)).status).toBe('running');
+  });
+
+  // ---- a run gone on with after a restart, and the turn a stop cut off --------------------------------------
+  it('不是重启后接续出来的运行：上一回合被父会话中止——照旧当成输入已取消，交办停止', async () => {
+    const cancelled = [];
+    const s = await wokenSession(stoppedBy('parent'), () => [], { cancel: async workId => { cancelled.push(workId); } });
+    await expect(s.pre([s.wake], entering([s.wake]))).rejects.toThrow('原交办输入已取消，不能继续执行。');
+    expect(cancelled).toEqual([s.item.id]);
+  });
+  it('重启后接续的运行：上一回合是停服务打断的（宿主记为父会话中止）——不算主人取消，唤醒换成接续说明', async () => {
+    const cancelled = [];
+    const s = await wokenSession(stoppedBy('parent'), () => [], { cancel: async workId => { cancelled.push(workId); } });
+    s.service.goneOnWith(s.item.active_worker_run_id);
+    const decision = await s.pre([s.wake], entering([s.wake]));
+    expect(decision.kind).toBe('enter');
+    expect(text(decision.messages[0])).toContain('上一回合');
+    expect(cancelled).toEqual([]);
+    expect((await repos.workItems.get(s.item.id)).status).toBe('running');
+  });
+  it('重启后接续的运行：上一回合是主人自己取消的——照旧停止', async () => {
+    const cancelled = [];
+    const s = await wokenSession(stoppedBy('user'), () => [], { cancel: async workId => { cancelled.push(workId); } });
+    s.service.goneOnWith(s.item.active_worker_run_id);
+    await expect(s.pre([s.wake], entering([s.wake]))).rejects.toThrow('原交办输入已取消，不能继续执行。');
+    expect(cancelled).toEqual([s.item.id]);
   });
 });

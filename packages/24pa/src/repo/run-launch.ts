@@ -1,8 +1,9 @@
 import type { PaDb, PaQueryer } from '../db.js';
 
 /** How the one submit of a run's first input stands: claimed and waiting on the host, accepted by it,
- * declined by it, or not known. */
-export type LaunchStatus = 'claimed' | 'accepted' | 'rejected' | 'unknown';
+ declined by it, or not known — or given up: the session it made could not be gone on with, and the work
+ was started again as another run (#346). */
+export type LaunchStatus = 'claimed' | 'accepted' | 'rejected' | 'unknown' | 'abandoned';
 
 export interface RunLaunchRow {
   /** The first input's identifier: a Worker's execution id, or the Skill run's id. */

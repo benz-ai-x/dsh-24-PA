@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { fixture, deferred } from '../helpers/runtime.mjs';
 import { startPgCluster } from '../helpers/pg.mjs';
 import { WorkCompletionHistory } from '../../lib/work-completion.js';
+import { relayMessage } from '../helpers/relay.mjs';
 
 for (const storage of ['sqlite', 'postgres']) describe(`original work completion / ${storage}`, () => {
   let cluster, f;
@@ -32,6 +33,66 @@ for (const storage of ['sqlite', 'postgres']) describe(`original work completion
     if (notify) f.rt.onSessionEvent(child.session, events.at(-1));
     return child.session;
   }
+  /** How the host ends a turn each of these cut off: a stop drains the Worker, and the plugin's own going away is
+   *  the parent's doing; an abort from the host is the user's. */
+  const CLOSINGS = { interrupted: { kind: 'interrupted' }, aborted: { kind: 'aborted', reason: { kind: 'parent' } }, user: { kind: 'aborted', reason: { kind: 'user' } } };
+  const ended = (turn, reason) => ({ type: 'turn/end', data: { turn, reason } });
+  /** The Worker's first turn as a lost process or a stop left it: the first input taken from the queue by a turn
+   *  that never reached its end — not yet shown to the model, or (`stepped`) shown by a step that was cut off,
+   *  closed by the host as `interrupted`, by a stop as `aborted`, or aborted from the host as `user`. The ledger
+   *  holds the host's receipt of that input by then, as it does once a start is made. */
+  async function cutOff(id, { stepped = false, reason } = {}) {
+    const input = f.nativeInputs.get('start-' + id), child = f.agents.get(id);
+    await f.rt.repos.workerRuns.inputReceipt((await work(id)).execution_id, 'received', input.id);
+    const events = [...child.session.ownEvents(),
+      { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, removedCount: 0, inserted: [input] } },
+      { type: 'turn/start', data: { turn: 1 } },
+      { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [] } },
+      ...(stepped ? [{ type: 'step/start', data: { turn: 1, step: 1 } }, { type: 'user/message', data: input }] : []),
+      ...(reason ? [ended(1, CLOSINGS[reason])] : [])];
+    child.session.ownEvents = () => events;
+    return child.session;
+  }
+  /** The stored session as the host restores it for a recovery wake, as the real host did on 2026-12-10: a turn
+   *  left open is closed as interrupted. Gives the events from there, for what goes on next. */
+  function restored(id, { stepped = false } = {}) {
+    const events = [...f.storedSessions.get(id).events];
+    if (!events.some(event => event.type === 'turn/end')) {
+      if (stepped) events.push({ type: 'step/end', data: { turn: 1, step: 1 } });
+      events.push(ended(1, CLOSINGS.interrupted));
+    }
+    return events;
+  }
+  /** What the host does with the wake, on the events so far: it is put in the step queue and taken by the next
+   *  turn — together with the first input, put back in the queue when no step had shown it to the model, or with a
+   *  note standing in for the wake under its own id when one had. The turn is left open. */
+  function goneOn(events, id, wake, { stepped = false } = {}) {
+    const input = f.nativeInputs.get('start-' + id), turn = events.filter(event => event.type === 'turn/start').length + 1;
+    const relay = (content, messageId) => relayMessage(f.parent.id, content, messageId);
+    events.push({ type: 'agent/inbox/spliced', data: { target: 'next-step', start: 0, removedCount: 0, inserted: [relay(wake.content, wake.id)] } },
+      { type: 'turn/start', data: { turn } },
+      { type: 'agent/inbox/spliced', data: { target: 'next-step', start: 0, removedCount: 1, inserted: [] } });
+    if (!stepped) events.push({ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [] } });
+    events.push({ type: 'step/start', data: { turn, step: 1 } },
+      { type: 'user/message', data: stepped ? relay([{ type: 'text', text: '服务重启打断了上一回合，请接着办。' }], wake.id) : input });
+    return events;
+  }
+  /** The open turn ends with `reason`, after the model said `output`. */
+  function finished(events, reason, output = 'continued result') {
+    const turn = events.filter(event => event.type === 'turn/start').length;
+    events.push({ type: 'assistant/message', data: { turn, message: { content: [{ type: 'text', text: output }] } } }, ended(turn, reason));
+    return events;
+  }
+  /** The Worker is live again with these events; gives its session, to tell the runtime its turn ended. */
+  function live(id, events) {
+    const stored = f.storedSessions.get(id), session = { id, header: stored.header, ownEvents: () => events };
+    f.agents.set(id, { id, status: 'idle', whenIdle: async () => {}, session });
+    return session;
+  }
+  /** The stored session restored for a wake, the turn the wake opens run to a successful end; the Worker live again. */
+  const woken = (id, wake, shape) => live(id, finished(goneOn(restored(id, shape), id, wake, shape), { kind: 'completed' }));
+  /** Real time for the dispatcher's polls to pass over what was told: they run on their own timer. */
+  const polls = (millis = 300) => new Promise(resolve => setTimeout(resolve, millis));
   const work = id => f.rt.repos.workItems.get(id);
   const results = async id => (await f.rt.repos.outbox.recent(100)).filter(r => r.dedup_key.startsWith(`workitem:${id}:result:`));
   async function fault(phase) {
@@ -183,15 +244,42 @@ for (const storage of ['sqlite', 'postgres']) describe(`original work completion
     expect(f.nativeInputs.size).toBe(1);
   });
 
-  it.each(['missing', 'wrong-parent', 'wrong-workspace', 'unconsumed', 'interrupted', 'foreign-ledger'])('cold %s evidence is explicit reconciliation, never a fabricated result or new input', async corruption => {
+  /** The ledger's record of one work's runs after its work was started again (#346): the run whose session could not
+   *  be gone on with never began and says so; the other is the work's run now. */
+  const startedAgain = async (id, before, lost) => {
+    const again = await work(id);
+    expect(again).toMatchObject({ status: 'running', recovery_gen: 1, child_session_id: expect.stringMatching(/^pa24-worker-session-/) });
+    expect(again.child_session_id).not.toBe(id);
+    expect(again.execution_id).not.toBe(before.execution_id);
+    const runs = (await f.rt.db.query('select id, status, stop_reason from pa24.worker_run where work_item_id = $1', [id])).rows;
+    expect(runs.find(row => row.id === before.active_worker_run_id)).toMatchObject({ status: 'rejected', stop_reason: 'abandoned' });
+    expect(runs.find(row => row.id === again.active_worker_run_id)).toMatchObject({ status: 'running', stop_reason: null });
+    // Nothing was asked of the old session. The new one is given the first input of its own execution.
+    expect([...f.nativeInputs.keys()]).toEqual([`start-${id}`, `start-${again.child_session_id}`]);
+    expect(await results(id)).toEqual([]);
+    return again;
+  };
+
+  it('cold missing evidence is no fabricated result: the host kept no session of the run, and nothing of the run is on record — the work is started again on another session, and its result goes out once', async () => {
+    await setup(); const id = await delegate(), before = await work(id);
+    await f.ctx.sessions.flush(end(id, { notify: false }));
+    f.storedSessions.delete(id);
+    f.options.startAgainDelayMs = 0;
+    await restartCold(id);
+
+    const again = await startedAgain(id, before);
+    end(again.child_session_id);
+    await vi.waitFor(async () => expect((await work(id)).status).toBe('completed'), { timeout: 2000 });
+    expect(await results(id)).toHaveLength(1);
+    expect(f.nativeInputs.size).toBe(2);
+  });
+
+  it.each(['wrong-parent', 'wrong-workspace', 'foreign-ledger'])('cold %s evidence is explicit reconciliation, never a fabricated result or new input', async corruption => {
     await setup(); const id = await delegate(); const session = end(id, { notify: false });
     await f.ctx.sessions.flush(session);
     const stored = f.storedSessions.get(id);
-    if (corruption === 'missing') f.storedSessions.delete(id);
     if (corruption === 'wrong-parent') stored.header.parentSession = 'other-parent';
     if (corruption === 'wrong-workspace') stored.header.cwd = '/other-workspace';
-    if (corruption === 'unconsumed') stored.events = [stored.events[0]];
-    if (corruption === 'interrupted') stored.events.at(-1).data.reason = { kind: 'interrupted' };
     if (corruption === 'foreign-ledger') {
       const item = await work(id);
       await f.rt.db.query('update pa24.work_item set execution_scope = $2 where id = $1', [id, JSON.stringify({ ...item.execution_scope, workspaceId: 'another-ledger' })]);
@@ -199,6 +287,151 @@ for (const storage of ['sqlite', 'postgres']) describe(`original work completion
     await restartCold(id);
     expect((await work(id)).status).toBe('needs_reconciliation');
     expect(await results(id)).toEqual([]); expect(f.nativeInputs.size).toBe(1);
+  });
+
+  it.each([['its first input back in the queue', {}], ['its first step cut off', { stepped: true }],
+    ['a step cut off and already closed as interrupted', { stepped: true, reason: 'interrupted' }], ['a step cut off by a normal stop', { stepped: true, reason: 'aborted' }]])(
+    'after a restart a Worker whose turn never ended goes on in its own session — %s: one control message naming the first input the host already holds, nothing of a first input again, and the work completes once',
+    async (_name, shape) => {
+      await setup(); const id = await delegate(), before = await work(id);
+      await f.ctx.sessions.flush(await cutOff(id, shape));
+      await restartCold(id);
+      // Nothing is decided about the work: it waits as a live turn does, on the same run, and the host is asked to go
+      // on with the first input it already holds.
+      expect(await work(id)).toMatchObject({ status: 'running', recovery_gen: before.recovery_gen, execution_id: before.execution_id, active_worker_run_id: before.active_worker_run_id });
+      const wake = f.nativeInputs.get('continue-0');
+      expect(wake).toMatchObject({ content: [{ type: 'text', text: `[24PA recover input: start-${id}]` }], source: { kind: 'agent-message', senderSessionId: f.parent.id } });
+      expect(await results(id)).toEqual([]);
+      f.rt.onSessionEvent(woken(id, wake, shape), f.agents.get(id).session.ownEvents().at(-1));
+      await vi.waitFor(async () => expect((await work(id)).status).toBe('completed'), { timeout: 5000 });
+      expect(await work(id)).toMatchObject({ recovery_gen: before.recovery_gen, result: 'continued result' });
+      expect(await results(id)).toHaveLength(1);
+      // One first input in all: the wake opened a turn on it or on a note, not a new start.
+      expect([...f.nativeInputs.keys()]).toEqual([`start-${id}`, 'continue-0']);
+    });
+
+  it.each([['its first input back in the queue', {}], ['its first step cut off', { stepped: true }],
+    ['a step cut off and already closed as interrupted', { stepped: true, reason: 'interrupted' }], ['a step cut off by a normal stop', { stepped: true, reason: 'aborted' }]])(
+    'after a restart the run is gone on with, and what the host writes next of the turn that was cut short reaches the plugin on its own: nothing is decided against the work while the turn the wake opens runs, and its end settles the work — %s',
+    async (_name, shape) => {
+      await setup(); const id = await delegate();
+      await f.ctx.sessions.flush(await cutOff(id, shape));
+      await restartCold(id);
+      const wake = f.nativeInputs.get('continue-0');
+      // The host restores the session for the wake, and tells of the turn it closes in doing so.
+      const session = live(id, restored(id, shape));
+      f.rt.onSessionEvent(session, session.ownEvents().at(-1));
+      await polls();
+      expect(await work(id)).toMatchObject({ status: 'running' });
+      // The turn the wake opens runs for a while: the polls that pass in the meantime decide nothing.
+      goneOn(session.ownEvents(), id, wake, shape);
+      await polls();
+      expect(await work(id)).toMatchObject({ status: 'running' });
+      expect(await results(id)).toEqual([]);
+      // Its end with the work done settles the item on it, once.
+      finished(session.ownEvents(), { kind: 'completed' });
+      f.rt.onSessionEvent(session, session.ownEvents().at(-1));
+      await vi.waitFor(async () => expect((await work(id)).status).toBe('completed'), { timeout: 5000 });
+      expect(await work(id)).toMatchObject({ result: 'continued result' });
+      expect(await results(id)).toHaveLength(1);
+      expect([...f.nativeInputs.keys()]).toEqual([`start-${id}`, 'continue-0']);
+    });
+
+  it.each([[CLOSINGS.user, 'Worker 回合未正常完成（aborted）'], [CLOSINGS.aborted, 'Worker 回合未正常完成（aborted）'],
+    [{ kind: 'error', error: { message: 'provider failed' } }, 'provider failed']])(
+    'the turn the wake opens ends %j while the plugin is running: the work is failed on that end, as a live turn\'s is — what the host wrote of the turn before it is history',
+    async (reason, failure) => {
+      await setup(); const id = await delegate(), shape = { stepped: true };
+      await f.ctx.sessions.flush(await cutOff(id, shape));
+      await restartCold(id);
+      const wake = f.nativeInputs.get('continue-0'), session = live(id, goneOn(restored(id, shape), id, wake, shape));
+      finished(session.ownEvents(), reason);
+      f.rt.onSessionEvent(session, session.ownEvents().at(-1));
+      await vi.waitFor(async () => expect((await work(id)).status).toBe('failed'), { timeout: 5000 });
+      expect(await work(id)).toMatchObject({ result: `「work」未完成：${failure}` });
+      // Told once, and asked for nothing more.
+      expect(await results(id)).toHaveLength(1);
+      expect(f.nativeInputs.size).toBe(2);
+    });
+
+  it('a stop again cuts off the turn the first wake opened: the work is not failed on it — the next start goes on with the run once more, and it completes then', async () => {
+    await setup(); const id = await delegate(), stopped = { stepped: true, reason: 'aborted' }, open = { stepped: true };
+    await f.ctx.sessions.flush(await cutOff(id, stopped));
+    await restartCold(id);
+    const first = f.nativeInputs.get('continue-0');
+    // Stopped once more while the turn the wake opened ran. Nothing is decided while the plugin is stopping: what
+    // is left is the abort in the host's store.
+    await f.ctx.sessions.flush(live(id, finished(goneOn(restored(id, open), id, first, open), CLOSINGS.aborted)));
+    await restartCold(id);
+    // The run is asked to go on again, in the same session, and is waited for as before.
+    expect(await work(id)).toMatchObject({ status: 'running' });
+    const second = f.nativeInputs.get('continue-1');
+    expect(second).toMatchObject({ content: [{ type: 'text', text: `[24PA recover input: start-${id}]` }], source: { kind: 'agent-message', senderSessionId: f.parent.id } });
+    expect(await results(id)).toEqual([]);
+    // The third turn does the work, on a note in the wake's place.
+    const session = live(id, finished(goneOn([...f.storedSessions.get(id).events], id, second, open), { kind: 'completed' }));
+    f.rt.onSessionEvent(session, session.ownEvents().at(-1));
+    await vi.waitFor(async () => expect((await work(id)).status).toBe('completed'), { timeout: 5000 });
+    expect(await work(id)).toMatchObject({ result: 'continued result' });
+    expect(await results(id)).toHaveLength(1);
+    expect(f.nativeInputs.size).toBe(3);
+  });
+
+  it('a turn aborted from the host before the restart is not gone on with: the work is failed on it, as before', async () => {
+    await setup(); const id = await delegate();
+    await f.ctx.sessions.flush(await cutOff(id, { stepped: true, reason: 'user' }));
+    await restartCold(id);
+    expect(await work(id)).toMatchObject({ status: 'failed', result: '「work」未完成：Worker 回合未正常完成（aborted）' });
+    expect(f.nativeInputs.size).toBe(1);
+  });
+
+  it.each([['waits to be checked', {}], ['is failed as it was cut off', { stepped: true, reason: 'aborted' }]])(
+    'a run the restart finds with an action whose result is not on record is not gone on with: it %s, as before', async (expected, shape) => {
+      await setup(); const id = await delegate();
+      await f.ctx.sessions.flush(await cutOff(id, shape));
+      const { active_worker_run_id: run } = await work(id);
+      await f.rt.db.query("insert into pa24.worker_run_call (id, run_id, tool, args, status) values ('call', $1, 'pa24_work', '{}', 'unknown')", [run]);
+      await restartCold(id);
+      expect((await work(id)).status).toBe(expected === 'waits to be checked' ? 'needs_reconciliation' : 'failed');
+      expect(f.nativeInputs.size).toBe(1);
+      if (expected === 'waits to be checked') expect(await results(id)).toEqual([]);
+    });
+
+  /** The record the Lead's session keeps of a Worker's session — what the host carries a message to it along — is
+   *  gone, as a process lost before it was written leaves it. */
+  const noRecordOf = id => f.catalogs.set(f.parent.id, (f.catalogs.get(f.parent.id) ?? []).filter(entry => entry.id !== id));
+
+  it('a run whose session the session that asked for it no longer has on record cannot be gone on with — the host would refuse it: the session shows nothing of the run begun in it, so the work is started again on another session, and its result goes out once', async () => {
+    await setup(); const id = await delegate(), before = await work(id);
+    await f.ctx.sessions.flush(await cutOff(id));
+    noRecordOf(id);
+    f.options.startAgainDelayMs = 0;
+    await restartCold(id);
+
+    const again = await startedAgain(id, before);
+    end(again.child_session_id);
+    await vi.waitFor(async () => expect((await work(id)).status).toBe('completed'), { timeout: 2000 });
+    expect(await results(id)).toHaveLength(1);
+    expect(f.nativeInputs.size).toBe(2);
+  });
+
+  it('a run whose session the session that asked for it no longer has on record, and whose session shows a step begun: it may have done something — not gone on with and not started again, it waits to be checked', async () => {
+    await setup(); const id = await delegate();
+    await f.ctx.sessions.flush(await cutOff(id, { stepped: true }));
+    noRecordOf(id);
+    f.options.startAgainDelayMs = 0;
+    await restartCold(id);
+    expect((await work(id)).status).toBe('needs_reconciliation');
+    expect(f.nativeInputs.size).toBe(1); expect(await results(id)).toEqual([]);
+  });
+
+  it('a turn cut off while the plugin is running is not gone on with by itself: the work waits to be checked', async () => {
+    await setup(); const id = await delegate();
+    // Nothing keeps the run from being gone on with but this: the restart is what asks for it.
+    await f.rt.repos.workerRuns.inputReceipt((await work(id)).execution_id, 'received', f.nativeInputs.get('start-' + id).id);
+    end(id, { reason: { kind: 'interrupted' } });
+    await vi.waitFor(async () => expect((await work(id)).status).toBe('needs_reconciliation'), { timeout: 5000 });
+    expect(f.nativeInputs.size).toBe(1); expect(await results(id)).toEqual([]);
   });
 
   it.each([{ kind: 'error', error: { message: 'provider failed' } }, { kind: 'max-tokens' }, { kind: 'completed' }])('failed/no-output turns release capacity once: %j', async reason => {

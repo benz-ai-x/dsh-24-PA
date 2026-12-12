@@ -27,6 +27,7 @@ window.__ModuleLoader__.load({
       queued: '排队中', running: '处理中', completed: '已完成', accepted: '已接纳',
       sent: '已发送', pending: '待发送', sending: '发送中', failed: '未完成', limited: '投递受限', expired: '已过期', unknown: '结果未知', redirected: '已回退',
       waiting: '等待处理', stopping: '正在停止', timed_out: '累计执行超时', skipped: '已跳过', rejected: '已拒绝', delivering: '待投递', model_done: '已生成', unconfirmed: '待核对',
+      abandoned: '已放弃',
       waiting_input: '等待补充', stopped: '已停止', needs_reconciliation: '需核对',
       'status.ok': '正常', 'status.warn': '待核验', 'status.error': '需要处理', 'status.missing': '待配置', 'status.unchecked': '尚未检查',
     };
@@ -42,6 +43,7 @@ window.__ModuleLoader__.load({
       queued: 'Queued', running: 'Running', completed: 'Completed', accepted: 'Accepted',
       sent: 'Sent', pending: 'Pending', sending: 'Sending', failed: 'Failed', limited: 'Delivery limited', expired: 'Expired', unknown: 'Unknown', redirected: 'Redirected',
       waiting: 'Waiting', stopping: 'Stopping', timed_out: 'Timed out', skipped: 'Skipped', rejected: 'Rejected', delivering: 'Awaiting delivery', model_done: 'Generated', unconfirmed: 'Unconfirmed',
+      abandoned: 'Abandoned',
       waiting_input: 'Waiting for input', stopped: 'Stopped', needs_reconciliation: 'Needs reconciliation',
       'status.ok': 'OK', 'status.warn': 'Needs review', 'status.error': 'Needs attention', 'status.missing': 'Not configured', 'status.unchecked': 'Not checked',
     };
@@ -2223,7 +2225,7 @@ window.__ModuleLoader__.load({
           const exportRows = async () => { setBusy(true); setError(''); try { const file = await rpc('runs.export', { ...filters, workspaceBinding: binding }); if (alive.current && file.workspaceBinding === binding) saveDownload(file); } catch (failure) { if (alive.current) setError(failure.message); } finally { if (alive.current) setBusy(false); } };
           const field = (label, node) => h('label', { key: label, className: 'pa24-field' }, label, node);
           const select = (key, entries) => h('select', { value: filters[key] || '', onChange: event => set(key, event.target.value) }, entries.map(([value, label]) => h('option', { key: value, value }, label)));
-          const statuses = { runs: ['pending', 'running', 'waiting', 'stopping', 'completed', 'failed', 'stopped', 'timed_out', 'needs_reconciliation'], work: ['accepted', 'queued', 'running', 'waiting_input', 'completed', 'failed', 'stopped', 'needs_reconciliation'], events: ['skipped', 'rejected', 'expired'], legacy: ['delivering', 'model_done', 'sent', 'unconfirmed'] };
+          const statuses = { runs: ['pending', 'running', 'waiting', 'stopping', 'completed', 'failed', 'stopped', 'timed_out', 'needs_reconciliation'], work: ['accepted', 'queued', 'running', 'waiting_input', 'completed', 'failed', 'stopped', 'needs_reconciliation'], events: ['skipped', 'rejected', 'expired', 'abandoned'], legacy: ['delivering', 'model_done', 'sent', 'unconfirmed'] };
           const sourceValues = { runs: ['manual', 'schedule', 'trial', 'rerun', 'continuation'], work: ['local', 'feishu', 'weixin'], events: ['manual', 'schedule', 'continuation'], legacy: [] };
           const views = [['runs', 'play', L('执行记录', 'Executions')], ['work', 'tasks', L('助理交办', 'Work items')], ['events', 'clock', L('未执行事件', 'Unexecuted events')]];
           const changeKind = kind => {
@@ -2264,7 +2266,7 @@ window.__ModuleLoader__.load({
             metric(summary.waiting_work, L('待我处理', 'Awaiting you'), L('含等待补充、核对与验收', 'Input, reconciliation and acceptance'), summary.waiting_work ? 'attention' : ''),
             metric(summary.failed_work, L('异常交办', 'Failed work'), L('与单次执行失败分开', 'Separate from individual run failures'), summary.failed_work ? 'danger' : ''),
           ] : [
-            metric(summary.unexecuted24, L('24 小时未执行', '24h unexecuted events'), L('跳过、过期和拒绝不计执行', 'Skipped, expired and rejected'), 'primary'),
+            metric(summary.unexecuted24, L('24 小时未执行', '24h unexecuted events'), L('跳过、过期、拒绝和放弃不计执行', 'Skipped, expired, rejected and abandoned'), 'primary'),
             metric(summary.unresolved_events, L('全量待处理事件', 'All unresolved events'), L('跨日保留，修复后移出', 'Across dates until resolved'), summary.unresolved_events ? 'attention' : ''),
           ];
           const executionBadge = status => { const style = { pending: ['neutral', 'clock'], running: ['blue', 'pulse'], waiting: ['amber', 'clock'], stopping: ['amber', 'info'], completed: ['blue', 'check'], failed: ['danger', 'alert'], timed_out: ['danger', 'alert'], stopped: ['neutral', 'close'], needs_reconciliation: ['amber', 'info'] }[status] || ['neutral', 'info']; return badge(runStatusLabel(status), ...style); };

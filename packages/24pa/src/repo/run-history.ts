@@ -17,9 +17,12 @@ const EXECUTIONS = `(select r.id, r.work_item_id, r.skill_id, r.version_id, r.pl
       when o.status = 'unknown' then 'unknown' when o.status in ('failed','dead') then 'failed' else 'not_requested' end,
     r.progress, r.result, r.snapshot, false, cast(null as text), r.created_at, cast(null as text), r.created_at, r.updated_at,
     'worker', r.source from pa24.worker_run r left join pa24.outbox o on o.dedup_key = r.outbox_key)`;
+/** A Worker's run that never began is kept in the ledger as rejected. One given up because the session of its start
+ *  could not be gone on with (#346) says so by its stop reason, and the run history shows it as that: abandoned. */
 const EVENTS = `(select t.id, p.title, t.plan_id, t.run_id, t.source, t.status, t.reason, t.created_at, t.updated_at, t.occurrence, t.snapshot,
   'skill' as record_kind, s.work_item_id, s.skill_id from pa24.plan_trigger t left join pa24.digest_plan p on p.id = t.plan_id left join pa24.skill_run s on s.id = t.run_id
-  union all select r.id, w.title, cast(null as text), r.id, r.source, r.status, r.progress, r.created_at, r.updated_at, cast(r.created_at as text), r.snapshot,
+  union all select r.id, w.title, cast(null as text), r.id, r.source,
+    case when r.stop_reason = 'abandoned' then 'abandoned' else r.status end, r.progress, r.created_at, r.updated_at, cast(r.created_at as text), r.snapshot,
   'worker', r.work_item_id, cast(null as text) as skill_id from pa24.worker_run r join pa24.work_item w on w.id = r.work_item_id where r.status = 'rejected')`;
 const RUN_SOURCE = `case when r.record_kind = 'worker' then r.source when r.trial then 'trial'
   when r.snapshot->'continuation'->>'fromRunId' is not null then
@@ -90,7 +93,7 @@ export class RunHistoryRepo {
       fields = 'r.id, r.title, r.record_kind, r.skill_id, r.plan_id, r.run_id, r.work_item_id, r.source, r.status, r.reason as summary, r.created_at, r.updated_at, r.occurrence';
       search = ['r.id', 'r.title', 'r.reason']; unresolved = EVENT_UNRESOLVED;
       if (filter.workId) clauses.push(`r.work_item_id = ${bind(filter.workId)}`);
-      clauses.push("r.status in ('skipped', 'rejected', 'expired')");
+      clauses.push("r.status in ('skipped', 'rejected', 'expired', 'abandoned')");
       if (filter.planId) clauses.push(`r.plan_id = ${bind(filter.planId)}`);
       if (filter.skillId) clauses.push(`r.snapshot->'configuration'->>'skillId' = ${bind(filter.skillId.startsWith('builtin:') || filter.skillId.startsWith('project-dsh:') ? filter.skillId : `managed:${filter.skillId}`)}`);
       if (filter.source) clauses.push(`r.source = ${bind(filter.source)}`);
@@ -115,7 +118,7 @@ export class RunHistoryRepo {
     // Only an empty match needs a separate inventory check. Filters can hide
     // records, so zero matches alone cannot establish an empty ledger.
     const empty = total ? false : !(await this.db.query(`select r.id from ${table}
-      ${filter.kind === 'runs' ? `where ${EXECUTION_RECORD}` : filter.kind === 'events' ? "where r.status in ('skipped', 'rejected', 'expired')" : ''} limit 1`)).rowCount;
+      ${filter.kind === 'runs' ? `where ${EXECUTION_RECORD}` : filter.kind === 'events' ? "where r.status in ('skipped', 'rejected', 'expired', 'abandoned')" : ''} limit 1`)).rowCount;
     const rows = (await this.db.query<Record<string, unknown>>(`select ${fields} from ${table} ${where}
       order by r.created_at desc, r.id limit ${bind(filter.limit)} offset ${bind(filter.offset)}`, values)).rows
       .map(row => {
@@ -155,7 +158,7 @@ export class RunHistoryRepo {
     const events = await counts(`select (select count(*) from pa24.digest_occurrence) as legacy_total, count(*) as event_total,
       sum(case when r.created_at >= $1 then 1 else 0 end) as unexecuted24,
       sum(case when ${EVENT_UNRESOLVED} then 1 else 0 end) as unresolved_events
-      from ${EVENTS} r where r.status in ('skipped', 'rejected', 'expired')`);
+      from ${EVENTS} r where r.status in ('skipped', 'rejected', 'expired', 'abandoned')`);
     const empty = (runs.run_total ?? 0) + (work.work_total ?? 0) + (events.event_total ?? 0) + (events.legacy_total ?? 0) === 0;
     return { ...runs, ...work, ...events, empty, from: since.toISOString(), observedAt: now.toISOString() };
   }
