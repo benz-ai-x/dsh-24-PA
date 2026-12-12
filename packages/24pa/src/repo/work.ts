@@ -187,6 +187,20 @@ export class WorkItemRepo {
   async stopReceipt(id: string, settled: boolean, status: 'stopped' | 'timed_out' = 'stopped', error?: string): Promise<void> {
     await new WorkerRunRepo(this.db).stop(id, settled, status, error);
   }
+  /** The work stops, and its run is asked to stop for that same reason, in one write (#352's gap): written as two,
+   *  a process lost between them left the work stopped and its run without a reason, and a restart took a run that
+   *  had run out of time for one the owner stopped — so what it never read was not given back. Gives the item as it
+   *  stands then; null where there is no such work. */
+  async stopWithReceipt(id: string, status: 'stopped' | 'timed_out', progress: string): Promise<WorkItemRow | null> {
+    return this.db.withTransaction(async tx => {
+      const result = await tx.query<WorkItemRow>(`update pa24.work_item set status = 'stopped', progress = $2, updated_at = now(), revision = revision + 1
+        where id = $1 returning *`, [id, progress]);
+      if (!result.rows[0]) return null;
+      await new WorkerRunRepo(this.db).updateForWork(tx, result.rows[0]);
+      await new WorkerRunRepo(this.db).stop(id, false, status, undefined, tx);
+      return result.rows[0];
+    });
+  }
   async ownsExecution(item: WorkItemRow): Promise<boolean> {
     return !!item.execution_scope?.workspaceId && (await readLedgerOwner(this.db))?.workspace_id === item.execution_scope.workspaceId;
   }

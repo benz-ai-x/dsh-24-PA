@@ -139,11 +139,13 @@ export class WorkItemLifecycle {
     const repo = this.deps.repo();
     const item = await repo.get(id);
     if (!item || !UNSETTLED_WORK_STATUSES.some(status => status === item.status)) throw new Error('此事项已结束。');
-    const stopped = await repo.update(id, { status: 'stopped', progress: '本人要求停止；已完成及待核对的外部效果保留' });
+    // One write: the work stops, and its run is asked to stop for that same reason. Two left a window — the work
+    // stopped, the run not told why — in which a lost process made a restart take one that had run out of time for
+    // one the owner stopped (#352).
+    const stopped = await repo.stopWithReceipt(id, status, '本人要求停止；已完成及待核对的外部效果保留');
     this.deps.track(stopped!);
     // Out of time is not the owner's stop: what the run never read is still theirs to have evaluated again.
     if (status === 'timed_out' && stopped) this.releaseUnread(stopped, 'timed_out');
-    await repo.stopReceipt(id, false, status);
     if (item.status === 'running' || item.status === 'needs_reconciliation') await this.deps.interrupt(item);
     if (item.active_worker_run_id) {
       try {

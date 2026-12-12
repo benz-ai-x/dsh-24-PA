@@ -73,6 +73,35 @@ for (const backend of ['sqlite', 'postgres']) describe(`WorkItem lifecycle / ${b
     await finish('a'); await finish('a');
     expect(await repos.outbox.recent()).toHaveLength(1);
   });
+  // A stop is one write: the work stopped, and its run told why (#352's gap). A process lost between two left the
+  // work stopped and its run without a reason — a restart then took a run that had run out of time for one the
+  // owner stopped, and what it never read was not given back. SQLite only: the refusal is put on the ledger itself.
+  // The ledger is this test's own, with a workspace, as beginning an execution takes.
+  if (backend === 'sqlite') it('stop and its reason are one write — a ledger that refuses the run\'s leaves the work running; told the reason, the stop goes through', async () => {
+    const own = new SqliteDb(':memory:');
+    try {
+      await own.migrate({ workspaceId: 'workspace', workspacePath: '/workspace', ownerOpenId: 'owner' });
+      const ownRepos = createRepos(own);
+      const life = new WorkItemLifecycle({ repo: () => ownRepos.workItems, maxWorkers: () => 8, available: () => true,
+        start: async () => {}, resume: async () => 'native', interrupt() {}, track() {},
+        completion: { workspacePath: () => '/workspace', read: async () => ({ kind: 'pending' }), delivered() {}, warn() {} } });
+      await ownRepos.workItems.insert({ id: 'a', title: 'a', role: 'memo', instruction: 'save', origin: 'local',
+        parent_session_id: 'original-parent', child_session_id: 'child-a', delivery: 'local:parent', status: 'queued' });
+      await life.pump();
+      expect(await ownRepos.workerRuns.current('a')).toMatchObject({ status: 'running', stop_reason: null });
+
+      // The ledger refuses to record why the run stopped — the write that came second.
+      await own.query("create trigger refuse_run_stop before update on pa24.worker_run when NEW.stop_reason is not null begin select raise(abort, 'RUN_STOP_REFUSED'); end");
+      try { await expect(life.stop('a', 'timed_out')).rejects.toThrow('RUN_STOP_REFUSED'); }
+      finally { await own.query('drop trigger refuse_run_stop'); }
+      expect(await ownRepos.workItems.get('a')).toMatchObject({ status: 'running' });
+      expect(await ownRepos.workerRuns.current('a')).toMatchObject({ status: 'running', stop_reason: null });
+
+      await life.stop('a', 'timed_out');
+      expect(await ownRepos.workItems.get('a')).toMatchObject({ status: 'stopped' });
+      expect(await ownRepos.workerRuns.current('a')).toMatchObject({ status: 'stopping', stop_reason: 'timed_out' });
+    } finally { await own.close(); }
+  });
   it('ended work that may hold an unread supplement is handed to the release: finished, failed, or out of time — the last with its own reason; what the owner stopped themself is not', async () => {
     const released = [];
     lifecycle = new WorkItemLifecycle({ repo: () => repos.workItems, maxWorkers: () => 1, available: () => true,

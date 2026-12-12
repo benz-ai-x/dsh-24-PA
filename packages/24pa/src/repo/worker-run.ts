@@ -193,19 +193,23 @@ export class WorkerRunRepo {
       await tx.query('update pa24.skill_run_control set state = $2, revision = revision + 1 where run_id = $1', [item.active_worker_run_id, JSON.stringify(row.state)]);
     }
   }
-  async stop(workId: string, settled: boolean, status: 'stopped' | 'timed_out' = 'stopped', error?: string): Promise<void> {
-    await this.db.withTransaction(async tx => {
-      const run = await this.current(workId, tx); if (!run || !['running','waiting','stopping','needs_reconciliation'].includes(run.status)) return;
-      const row = (await tx.query<{ state: import('../run-control.js').RunControl }>('select state from pa24.skill_run_control where run_id = $1 for update', [run.id])).rows[0];
+  /** The work's run is asked to stop — `settled` false while the host has not confirmed it — for the reason
+   *  `status` names. In the transaction it is given where it has one, as the stop of the work is written with it. */
+  async stop(workId: string, settled: boolean, status: 'stopped' | 'timed_out' = 'stopped', error?: string, tx?: PaQueryer): Promise<void> {
+    const stop = async (q: PaQueryer) => {
+      const run = await this.current(workId, q); if (!run || !['running','waiting','stopping','needs_reconciliation'].includes(run.status)) return;
+      const row = (await q.query<{ state: import('../run-control.js').RunControl }>('select state from pa24.skill_run_control where run_id = $1 for update', [run.id])).rows[0];
       if (!row) return;
       row.state.stop ??= { requestedAt: Date.now(), settledAt: null, error: null };
       row.state.stop.error = error ?? null;
       if (settled) { row.state.stop.settledAt = Date.now(); finishRunControl(row.state, status); }
-      await tx.query('update pa24.skill_run_control set state = $2, revision = revision + 1 where run_id = $1', [run.id, JSON.stringify(row.state)]);
-      await tx.query('update pa24.worker_run set status = $2, progress = $3, stop_reason = $4, updated_at = now() where id = $1', [run.id, settled ? status : 'stopping',
+      await q.query('update pa24.skill_run_control set state = $2, revision = revision + 1 where run_id = $1', [run.id, JSON.stringify(row.state)]);
+      await q.query('update pa24.worker_run set status = $2, progress = $3, stop_reason = $4, updated_at = now() where id = $1', [run.id, settled ? status : 'stopping',
         settled ? '宿主已确认停止；已完成动作和未知回执保留' : `已请求停止，等待宿主确认${error ? '：' + error : ''}`, status]);
-      if (settled) await tx.query("update pa24.worker_run_call set status = 'unknown', updated_at = now() where run_id = $1 and status = 'running'", [run.id]);
-    });
+      if (settled) await q.query("update pa24.worker_run_call set status = 'unknown', updated_at = now() where run_id = $1 and status = 'running'", [run.id]);
+    };
+    if (tx) return await stop(tx);
+    await this.db.withTransaction(stop);
   }
   async call(id: string, tool: string, args: unknown): Promise<string> {
     const key = randomUUID();
