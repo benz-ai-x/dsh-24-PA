@@ -27,6 +27,12 @@ function deadline(words: string, at: Date, zone: string) {
   return Temporal.PlainDateTime.from(day + 'T' + date[2]).toZonedDateTime(zone, { disambiguation: 'reject' }).toInstant().toString();
 }
 
+// For phrases that can themselves be commands, require a complete personal
+// action before the object. A person or a time qualifier is not an action.
+function personalAction(prefix: string) {
+  return /^(?:我|本人|自己)?(?:提交|上交|核对|复核|审核|整理|收集|查看|查阅|检查|核实|校验|比对|排查|对比|分析|查证|查询|更新|编制|准备|完善|编辑|修改|制定|打印|完成|制作|撰写|编写|起草|填写|汇总|统计|确认|复查|计算|申报|报送|校对|归档|编排|导出|下载|上传|交|写|做)(?:一下|好|相关的?)?$/u.test(prefix.trim());
+}
+
 // A marker inside a noun is content only when the surrounding phrase
 // supports that reading. In particular 线路+由 and 一事+由 introduce actors.
 function contentMarker(left: string, right: string) {
@@ -36,7 +42,7 @@ function contentMarker(left: string, right: string) {
   if (/路由$/u.test(left)) return /^(?:器|表|配置|策略|规则|协议|故障|信息|设置|日志|问题|方案|地址|网络|参数|异常|的)*$/u.test(right);
   if (/请$/u.test(left) && /^假/u.test(right)) {
     // 期间 can introduce a second clause, so only accept a complete noun phrase.
-    if (right.startsWith('假期间')) return /^假期间的?(?:工资|薪资|薪酬|考勤|补贴|福利|待遇|社保|费用|出勤|工作交接)(?:记录|明细)?(?:表|单|报表)?$/u.test(right);
+    if (right.startsWith('假期间')) return (left === '请' || personalAction(left.slice(0, -1))) && /^假期间的?(?:工资|薪资|薪酬|考勤|补贴|福利|待遇|社保|费用|出勤|工作交接)(?:记录|明细)?(?:表|单|报表)?$/u.test(right);
     return /^假(?:单|条|申请|记录|流程|手续|原因|制度|时间|天数|证明|$)/u.test(right)
       || /^假(?:审批|登记|统计|申请|备案|汇总|考勤|记录)?表(?:格)?$/u.test(right);
   }
@@ -46,9 +52,14 @@ function contentMarker(left: string, right: string) {
 function hasAssignment(title: string) {
   const compact = title.replace(/\s+/gu, '');
   // An explicit delegation anywhere in the title overrides noun readings.
-  if (/代为|代替|代交|代写|代做|来(?:更新|核对|填写|修改|检查|递交|上交|规划|汇总|打印|确认|跟进|审核)/u.test(compact)) return true;
+  if (/代为|代替|代写|代做|来(?:写|做|办|整理|处理|提交|完成|执行|更新|核对|填写|修改|检查|递交|上交|规划|汇总|打印|确认|跟进|审核)/u.test(compact)) return true;
+  for (const match of title.matchAll(/代\s*交/gu)) {
+    // In 迭代交付、现代交通、一代交换机 the noun starts before 代.
+    const around = title.slice(Math.max(0, match.index - 1));
+    if (!/^(?:迭代交付|(?:现|古|当|近)代交通|[新一二三四五六七八九十上中下\d]代交换机)/u.test(around)) return true;
+  }
   if (/代我|替我|帮我|负责|分配|分派|指派|指定|经办|处理人|执行人|责任人|承担|转交|安排|委托|派给|交给/u.test(compact)
-    || /^(?:给|替|代|帮|叫)|(?:给|替|帮|叫).+(?:做|写|执行|整理|跟进|提交|完成|处理|办理|审核|签字)|来(?:写|做|办|整理|处理|提交|完成|执行)/u.test(compact)) return true;
+    || /^(?:给|替|代|帮|叫)|(?:给|替|帮|叫).+(?:做|写|执行|整理|跟进|提交|完成|处理|办理|审核|签字)/u.test(compact)) return true;
   for (const marker of title.matchAll(/[由让请]/gu)) {
     const left = title.slice(0, marker.index + 1);
     const right = title.slice(marker.index + 1);
@@ -60,8 +71,9 @@ function hasAssignment(title: string) {
 // Interpret the whole phrase around a holiday. A deadline cue or a second
 // action takes priority over any deliverable at the end of the sentence.
 function holidayUse(prefix: string, subject: string): 'time' | 'topic' | 'unclear' {
+  if (/^(?:假期)?(?:送礼|写作|上交所)/u.test(subject) && !personalAction(prefix)) return 'unclear';
   if (/(?:于|在|到|等|赶|从|至|临近|之前|之后|最晚|最早|限|限定|须|只能|务必|必须|争取|定在|定为|安排在|不得晚于)$/u.test(prefix)
-    || /^(?:假期)?(?:前|后|期间|当|这天|那天|时|起|结束|内|过后|开始|提交|上交|交付|完成|处理|去|再|发出|办理|交(?!通|易|接|流)|写(?!作)|做|送(?!礼)|发给)/u.test(subject)) return 'time';
+    || /^(?:假期)?(?:前|后|期间|当|这天|那天|时|起|结束|内|过后|开始|提交|上交(?!所)|交付|完成|处理|去|再|发出|办理|交(?!通|易|接|流)|写(?!作)|做|送(?!礼)|发给)/u.test(subject)) return 'time';
   const deliverable = /(?:活动|预算|方案|海报|宣传|礼品|文案|物料|贺卡|策划|排班|表|计划|报告|材料|合同|总结|稿|文件|资料|订单|策划书)$/u;
   const noun = deliverable.exec(subject);
   if (noun && (prefix || noun.index === 0 || subject === '值班表')) return 'topic';
