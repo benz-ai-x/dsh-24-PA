@@ -30,16 +30,22 @@ function deadline(words: string, at: Date, zone: string) {
 // A marker inside a noun is content only when the surrounding phrase
 // supports that reading. In particular 线路+由 and 一事+由 introduce actors.
 function contentMarker(left: string, right: string) {
+  if (/路由$/u.test(left) && /^器(?:密码|配置|设置|日志|故障|参数|地址|信息|网络|问题|异常|型号|版本|固件|清单|说明书|管理页面|的)*$/u.test(right)) return true;
   if (/(?:线路|道路|公路|铁路|电路|思路|一事|件事|此事)由$/u.test(left)) return false;
   if (/(?:理由|事由|缘由|原由|自由)$/u.test(left)) return /^(?:表格?|明细|详情|清单|记录|材料|报告|证明|汇总|分析|书|栏|单|字段)?$/u.test(right);
   if (/路由$/u.test(left)) return /^(?:器|表|配置|策略|规则|协议|故障|信息|设置|日志|问题|方案|地址|网络|参数|异常|的)*$/u.test(right);
-  if (/请$/u.test(left) && /^假/u.test(right)) return /^假(?:期间|单|条|申请|记录|流程|手续|原因|制度|时间|天数|证明|$)/u.test(right);
+  if (/请$/u.test(left) && /^假/u.test(right)) {
+    // 期间 can introduce a second clause, so only accept a complete noun phrase.
+    if (right.startsWith('假期间')) return /^假期间的?(?:工资|薪资|薪酬|考勤|补贴|福利|待遇|社保|费用|出勤|工作交接)(?:记录|明细|表|单|报表)?$/u.test(right);
+    return /^假(?:单|条|申请|记录|流程|手续|原因|制度|时间|天数|证明|$)/u.test(right)
+      || /^假(?:审批|登记|统计|申请|备案|汇总|考勤|记录)?表(?:格)?$/u.test(right);
+  }
   return /(?:转让|申请)$/u.test(left) || (/请$/u.test(left) && /^(?:款|求)/u.test(right));
 }
 
 function hasAssignment(title: string) {
   const compact = title.replace(/\s+/gu, '');
-  if (/负责|分配|分派|指派|指定|经办|处理人|执行人|责任人|承担|转交|安排|委托|派给|交给/u.test(compact)
+  if (/代我|替我|帮我|负责|分配|分派|指派|指定|经办|处理人|执行人|责任人|承担|转交|安排|委托|派给|交给/u.test(compact)
     || /^(?:给|替|代|帮|叫)|(?:给|替|帮|叫).+(?:做|写|执行|整理|跟进|提交|完成|处理|办理|审核|签字)|来(?:写|做|办|整理|处理|提交|完成|执行)/u.test(compact)) return true;
   for (const marker of title.matchAll(/[由让请]/gu)) {
     const left = title.slice(0, marker.index + 1);
@@ -49,16 +55,21 @@ function hasAssignment(title: string) {
   return false;
 }
 
+// Interpret the whole phrase around a holiday. A deadline cue or a second
+// action takes priority over any deliverable at the end of the sentence.
+function holidayUse(prefix: string, subject: string): 'time' | 'topic' | 'unclear' {
+  if (/(?:于|在|到|等|赶|从|至|临近|之前|之后|最晚|最早|限|务必|必须|争取|定在|定为|安排在|不得晚于)$/u.test(prefix)
+    || /^(?:假期)?(?:前|后|期间|当|这天|那天|时|起|结束|内|过后|开始|提交|交付|完成|处理|去|再|发出|办理|交(?!通|易|接|流)|写|做|送|发给)/u.test(subject)) return 'time';
+  const deliverable = /(?:活动|预算|方案|海报|宣传|礼品|文案|物料|贺卡|策划|排班|表|计划|报告|材料|合同|总结|稿|文件|资料|订单|策划书)$/u;
+  const noun = deliverable.exec(subject);
+  if (noun && (prefix || noun.index === 0 || subject === '值班表')) return 'topic';
+  return 'unclear';
+}
+
 function hasUnresolvedTime(text: string, hasDeadline: boolean) {
-  // A named holiday inside a dated deliverable describes its subject.
-  // An introductory date or an additional time clause still needs clarification.
   const occasion = /(?:元旦|春节|清明|劳动节|五一|端午|中秋|国庆|圣诞|除夕)节?/gu;
   for (const holiday of text.matchAll(occasion)) {
-    const prefix = text.slice(0, holiday.index);
-    const subject = text.slice(holiday.index + holiday[0].length);
-    if (!hasDeadline || !prefix || !subject || /(?:于|在|到|等|赶|从|至|临近|之前|之后)$/u.test(prefix)
-      || /^(?:假期)?(?:前|后|期间|当|这天|那天|时|起|结束|内|过后|开始|提交|交付|完成|处理|去|再|发出|办理)/u.test(subject)
-      || !/(?:活动|预算|方案|海报|宣传|礼品|文案|物料|贺卡|策划|排班|表|计划|报告|材料|合同|总结|稿|文件|资料|订单)$/u.test(subject)) return true;
+    if (!hasDeadline || holidayUse(text.slice(0, holiday.index), text.slice(holiday.index + holiday[0].length)) !== 'topic') return true;
   }
   const relative = /(?:年|月|日|号|周|节|假|午|晚|开会|会议|上班|放假|开工|开学|出发|出差)(?:前|内|底|末)|每[天周月年]|周[一二三四五六日天末内1-7]|星期|礼拜|[今明昨][天日早晚晨]|后天|[上本这下]个?[周月季年]|[年月季][初中末底内]/u;
   const dateOrTime = /[明后]年|[上中下]午|凌晨|傍晚|晚上|下班|最迟|之前|以内|[0-9一二两三四五六七八九十半]个?(?:[年月周日天号点时分晚]|小时)|\d{1,4}[-.]\d{1,2}[-.]\d{1,2}/u;
