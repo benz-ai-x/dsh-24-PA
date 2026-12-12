@@ -9,7 +9,7 @@ import { skillContract, skillHash, skillParameters } from './skill-package.js';
 import { captureRunSkill, templateRunParameters } from './skill-selection.js';
 import type { TaskPlanConfiguration, TaskPlanAuthorization } from './task-plan.js';
 import { SkillRunHost, type RunInput, type RunToolCall, type RunToolResult } from './skill-run-host.js';
-import { agentRelayBody, consumedTurn } from './host-turn.js';
+import { ResumePromptRejected, agentRelayBody, consumedTurn } from './host-turn.js';
 import { SkillRunNative, uncertainTool } from './skill-run-native.js';
 import { skillDelegationTools } from './local-tool-access.js';
 import { skillRequirements } from './skill-requirements.js';
@@ -559,6 +559,7 @@ export class SkillRuns {
         if (!await controls.submitted(row.request_id, nativeId)) throw new Error('同一补充出现多个原生输入，须核对。');
       } catch (error) {
         await this.diagnostic(run.id, 'resume', error);
+        if (error instanceof ResumePromptRejected && await context.repos.modelBudget.rejectResume(run.id, row.request_id, error.message)) return true;
         await controls.unknown(row.request_id);
         await this.block(run, `补充提交结果待核对：${errorText(error)}`);
         return true;

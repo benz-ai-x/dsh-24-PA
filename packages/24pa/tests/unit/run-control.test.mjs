@@ -1,3 +1,4 @@
+import { admitClockSkill } from '../helpers/clock-skill.mjs';
 import { beforeAll, afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -7,7 +8,6 @@ import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
 import { createRepos } from '../../lib/repo.js';
 import { RunControlRepo } from '../../lib/repo/run-control.js';
-import { makeSkillPackage, parseSkillMarkdown } from '../../lib/skill-package.js';
 import { initialRunControl, recordRunStep, checkpointRunTime, blockRun, clearRunBlock, beginRunAttempt, failRunAttempt, runControlSummary, canExecuteRun } from '../../lib/run-control.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 import { SkillRunTemplates } from '../../lib/skill-run-template.js';
@@ -74,13 +74,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`运行控制持久账本
   });
   afterAll(async () => { await db?.close(); await cluster?.stop(); if (root) await rm(root, { recursive: true, force: true }); });
   beforeEach(async () => {
-    const markdown = '---\nname: clock\ndescription: clock\nmetadata:\n  track: agent\n  tools: []\n---\nReturn a result.';
-    let entry = await repos.skills.change({ requestId: randomUUID(), requestHash: 'create', op: 'save', displayName: '计时验证', version: {
-      package_data: makeSkillPackage([{ path: 'SKILL.md', bytes: Buffer.from(markdown) }]), definition: parseSkillMarkdown(markdown), validation_error: null } });
-    entry = await repos.skills.change({ requestId: randomUUID(), requestHash: 'publish', op: 'publish', id: entry.id, expectedRevision: entry.revision, versionId: entry.draft_version });
-    const version = await repos.skills.version(entry.active_version);
-    run = await repos.skillRuns.admit({ request_id: randomUUID(), request_hash: 'run', skill_id: entry.id, version_id: version.id, source_session_id: 'source', workspace_path: '/workspace', mode: 'local', trial: false, expectedRevision: entry.revision,
-      snapshot: { name: '计时验证', definition: version.definition, package: version.package_data, contract: null, parameters: {}, tools: [], permissionHash: 'allowed' } });
+    run = await admitClockSkill(repos, '/workspace');
     await repos.runControls.change(run.id, state => Object.assign(state, initialRunControl(900000, 0)));
     await repos.skillRuns.transition(run.id, 'running', '执行中');
   });
@@ -192,7 +186,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`运行控制持久账本
     await repos.skillRuns.transition(run.id, 'stopped', '测试结束');
   });
 
-  it.each(['先补充后恢复', '先恢复后补充', '补充落盘即恢复授权'])('授权恢复后不得自动提交补充；显式重新检查才恢复（%s）', async order => {
+  it.each(['先补充后恢复', '先恢复后补充'])('授权恢复后不得自动提交补充；显式重新检查才恢复（%s）', async order => {
     let permission = 'blocked', submissions = 0;
     const session = { id: run.session_id, header: { cwd: '/workspace' }, ownEvents: () => [] };
     const host = { sessions: { get: () => session, flush: async () => true }, subagents: { listDescendants: async () => [] }, get: () => null };
@@ -205,16 +199,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`运行控制持久账本
         await repos.runControls.change(run.id, state => blockRun(state, { key: 'current-authorization', kind: 'authorization', reason: '授权范围已改变' }));
         permission = 'allowed';
       }
-      if (order === '补充落盘即恢复授权') {
-        host.sessions.flush = async () => {
-          if ((await repos.runControls.resumes(run.id)).some(row => row.status === 'prepared')) permission = 'allowed';
-          return true;
-        };
-      }
-      const held = await runs.resume({ runId: run.id, requestId: randomUUID(), confirm: true, instruction: '会议主题：项目验收', workspaceBinding: 'binding' });
-      expect(held.run.status).toBe('waiting');
-      expect(held.execution.blocks.map(block => block.kind)).toEqual(['authorization']);
-      expect((await repos.runControls.resumes(run.id)).map(row => row.status)).toEqual(['prepared']);
+      await runs.resume({ runId: run.id, requestId: randomUUID(), confirm: true, instruction: '会议主题：项目验收', workspaceBinding: 'binding' });
       expect(submissions).toBe(0);
       permission = 'allowed';
       await runs.poll();

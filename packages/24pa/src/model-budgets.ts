@@ -3,7 +3,7 @@ import type { Repos } from './repo.js';
 import type { RunInput } from './skill-run-host.js';
 import type { BudgetOwner, BudgetReleaseRow, WakeFailure } from './repo/model-budget.js';
 import { budgetHash, budgetUsage, type BudgetConfig } from './model-budget.js';
-import { agentRelayBody, consumedTurn, turnHasModelInput, canceledInputIds } from './host-turn.js';
+import { submitResumePrompt, ResumePromptRejected, agentRelayBody, consumedTurn, turnHasModelInput, canceledInputIds } from './host-turn.js';
 import { toolStateForResume, canFinishDispatchedStep, budgetBlockKey } from './run-control.js';
 import { directChild } from './subagent-access.js';
 const wakeMarker = (id: string) => `[24PA budget wake: ${id}]`;
@@ -177,12 +177,14 @@ export class ModelBudgets {
           await this.deps.detached(() => this.deps.host().subagents.sendMessage(parentAgent.agent, release.session_id, [{ type: 'text', text: wakeMarker(release.id) }], { signal: new AbortController().signal }));
         } else {
           failure = 'unknown';
-          const response = await this.deps.detached(() => this.deps.host().sessionController.prompt({ sessionId: release.session_id, requestId: `pa24-budget:${release.id}`, mode: 'queue', content: [{ type: 'text', text: wakeMarker(release.id) }] }, new AbortController().signal));
-          if ('error' in response) { failure = 'not-sent'; throw response.error; }
-          if (!response.accepted) { failure = 'rejected'; throw new Error('宿主未接纳预算恢复信号。'); }
+          await this.deps.detached(() => submitResumePrompt(this.deps.host(), {
+            sessionId: release.session_id, requestId: `pa24-budget:${release.id}`, mode: 'queue', content: [{ type: 'text', text: wakeMarker(release.id) }],
+          }));
         }
         this.sent.add(release.id);
-      } catch (error) { await ctx.repos.modelBudget.wakeError(release.id, (error as Error).message, failure); }
+      } catch (error) {
+        await ctx.repos.modelBudget.wakeError(release.id, error instanceof Error ? error.message : String(error), error instanceof ResumePromptRejected ? 'rejected' : failure);
+      }
       finally { this.waking.delete(release.id); }
     }
   }

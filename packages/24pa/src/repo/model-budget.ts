@@ -53,6 +53,7 @@ export class ModelBudgetRepo {
       await this.lock(tx);
       const control = await this.current(tx, owner);
       const grant = (await tx.query<BudgetReleaseRow>("select * from pa24.budget_release where run_id = $1 and session_id = $2 and status = 'ready' order by created_at, id", [owner.runId, owner.sessionId])).rows[0];
+      if (grant?.record.error) return { allowed: false, reason: grant.record.error };
       const summary = await this.summary(config, timeZone, tx);
       if (summary.reasons.length && !grant) {
         const reason = `${summary.reasons.join('；')}。原输入和进度已保存；已发请求可能继续计费。`;
@@ -137,6 +138,26 @@ export class ModelBudgetRepo {
       if (owner.kind === 'skill' && await hasPendingTools(tx, owner.runId)) return false;
       await tx.query('update pa24.budget_release set record = $2 where id = $1', [row.id, JSON.stringify({ ...row.record, originals: row.record.originals ?? originals, wake: 'sending' })]);
       await this.state(tx, owner, control.state.blocks.length ? 'waiting' : 'running', '预算一次放行已保存，沿原运行继续；其他会话等待保留');
+      return true;
+    });
+  }
+  /** Return only a definitely unaccepted local supplement to its original
+   * permit. Both stay parked until the owner retries that same release. */
+  async rejectResume(runId: string, requestId: string, error: string): Promise<boolean> {
+    return this.db.withTransaction(async tx => {
+      await this.lock(tx);
+      const owner = await this.owner(runId, tx);
+      if (owner?.kind !== 'skill') return false;
+      await this.current(tx, owner);
+      const permit = (await tx.query<BudgetReleaseRow>(`select * from pa24.budget_release
+        where run_id = $1 and session_id = $2 and status = 'ready' for update`, [runId, owner.sessionId])).rows[0];
+      if (!permit || permit.record.wake || permit.record.error) return false;
+      const saved = await tx.query(`update pa24.skill_run_resume set status = 'prepared' where run_id = $1 and request_id = $2
+        and status = 'calling' and native_message_id is null returning request_id`, [runId, requestId]);
+      if (!saved.rowCount) return false;
+      await tx.query('update pa24.budget_release set record = $2 where id = $1',
+        [permit.id, JSON.stringify({ ...permit.record, error, wakeFailure: 'rejected' })]);
+      await this.state(tx, owner, 'waiting', `预算续办未接纳，可重试原许可：${error}`);
       return true;
     });
   }

@@ -7,7 +7,7 @@ import type { SkillRunRow } from './repo/skill-run.js';
 import { readSkillFile, skillHash, validateSkillPackage } from './skill-package.js';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource, readHostSession } from './host-turn.js';
+import { submitResumePrompt, agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource, readHostSession } from './host-turn.js';
 import { assertActiveSubagentTree, assertDirectChild, assertSubagentAccess, directChild } from './subagent-access.js';
 import type { DispatchBasis } from './dispatch-basis.js';
 import { dispatchedSkillRunHead, routeNoteLine } from './prompts.js';
@@ -305,8 +305,7 @@ export class SkillRunHost {
       return this.subagents().sendMessage(resolved.agent, run.session_id, content, { signal: new AbortController().signal });
     }
     if (run.mode !== 'local' || !this.live.has(run.session_id)) throw new Error('原运行权限尚未挂载，不能提交补充。');
-    const receipt = await this.ctx.sessionController.prompt({ sessionId: run.session_id, requestId: id, mode: 'queue', content }, new AbortController().signal);
-    if ('error' in receipt || !receipt.accepted) throw 'error' in receipt ? receipt.error : new Error('宿主未接纳补充输入。');
+    await submitResumePrompt(this.ctx, { sessionId: run.session_id, requestId: id, mode: 'queue', content });
     await this.checkpoint(resolved.agent.session);
     const messages = resolved.agent.session.ownEvents().filter(event => event.type === 'agent/inbox/spliced').flatMap(event => event.data.inserted ?? []);
     const accepted = messages.filter(message => message.source?.kind === 'user' && message.source.rpcId === id);
