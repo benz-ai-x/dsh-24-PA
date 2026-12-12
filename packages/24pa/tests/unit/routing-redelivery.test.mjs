@@ -142,9 +142,10 @@ describe('受管业务 Skill 的结果通知', () => {
     expect(decided.outcome, JSON.stringify(decided)).toBe('accepted');
     await until(() => f.launches() === 1, 'the Skill run to be started');
     const [{ id: runId }] = await f.rows('select id from pa24.skill_run');
-    for (const { tool = 'pa24_work', action, result } of calls) {
+    for (const { tool = 'pa24_work', action, result, stage } of calls) {
       const id = randomUUID();
       await f.rt.repos.skillRuns.beginCall(runId, id, tool, { action });
+      await stage?.(f, decided.workId, runId);
       await f.rt.repos.skillRuns.finishCall(runId, id, result, result.isError ? 'failed' : 'returned');
     }
     await f.rt.repos.skillRuns.transition(runId, status, '本次执行结束', text);
@@ -170,6 +171,10 @@ describe('受管业务 Skill 的结果通知', () => {
 
   it.each([
     ['仅有的查询失败', [failedQuery]],
+    ...['task_list', 'calendar_query', 'calendar_busy'].map(action => [action + ' 所有来源失败，工具正常返回', [
+      { action, result: { value: { sources: [{ state: 'failed', fresh: false }], complete: false, fresh: false, total: null,
+        ...(action === 'task_list' ? { tasks: [] } : { events: [], ...(action === 'calendar_busy' ? { busy: [] } : {}) }) } } },
+    ]]),
     ['查询失败后只有进度、记忆和静态资源读取成功', [failedQuery,
       { tool: 'pa24_run', action: 'progress', result: { value: { stage: '查询' } } },
       { tool: 'pa24_memory', action: 'search', result: { value: { facts: [] } } },
@@ -185,8 +190,21 @@ describe('受管业务 Skill 的结果通知', () => {
     expect(carried(f)).toBe(before);
   });
 
+  it.each(['task_list', 'calendar_create'])('同一交办旧的成功写入不能替本轮失败的 %s 作证', async action => {
+    const { f, row, runId, workId, inspect } = await resultOf('completed', [{ ...failedQuery, action }], '本次执行失败。');
+    const id = 'prior:' + workId;
+    await f.rt.repos.operations.begin({ id, workItemId: workId, action: 'calendar.create', params: {} });
+    await f.rt.repos.operations.update(id, { status: 'succeeded', receipt: { eventId: 'prior' } });
+    await f.rows('update pa24.action_operation set created_at = $1 where id = $2', [new Date(0), id]);
+    expect.soft((await inspect()).deliveries[0].businessConfirmed).toBe(false);
+    await expect(retry(f, runId, row.id)).rejects.toThrow('业务成功');
+    expect(await rowOf(f, row.id)).toMatchObject({ status: 'failed', attempts: 3 });
+  });
+
   it('业务查询失败后重试成功，原结果可补投一次', async () => {
-    const { f, row, runId, inspect } = await resultOf('completed', [failedQuery, { action: 'task_list', result: { value: { tasks: [] } } }]);
+    const { f, row, runId, inspect } = await resultOf('completed', [failedQuery, {
+      action: 'task_list', result: { value: { tasks: [], sources: [{ state: 'complete', fresh: true }], complete: true, fresh: true, total: 0 } },
+    }]);
     const before = carried(f);
     expect((await inspect()).deliveries[0].businessConfirmed).toBe(true);
     await retry(f, runId, row.id);
@@ -196,14 +214,19 @@ describe('受管业务 Skill 的结果通知', () => {
 
   it('工具报错后核实原写入成功才可补投，未结写入仍不补投', async () => {
     const { f, row, runId, workId, inspect } = await resultOf('completed', [
-      { action: 'calendar_create', result: { isError: true, error: { message: '写入回执未能保存' } } },
+      { action: 'calendar_create', result: { isError: true, error: { message: '写入回执未能保存' } },
+        stage: async (f, workId, runId) => {
+          const run = await f.rt.repos.skillRuns.get(runId);
+          for (const owner of [workId, run.session_id]) {
+            await f.rt.repos.operations.begin({ id: 'create:' + owner, workItemId: owner, action: 'calendar.create', params: {} });
+          }
+        } },
     ]);
     const before = carried(f), fingerprint = await fingerprintOf(f, row.id);
     expect((await inspect()).deliveries[0].businessConfirmed).toBe(false);
     const run = await f.rt.repos.skillRuns.get(runId);
     for (const owner of [workId, run.session_id]) {
       const id = 'create:' + owner;
-      await f.rt.repos.operations.begin({ id, workItemId: owner, action: 'calendar.create', params: {} });
       for (const patch of [{ status: 'unknown' }, { status: 'running' }, { status: 'failed', receipt: { _externalResult: {} } }]) {
         await f.rt.repos.operations.update(id, patch);
         expect((await inspect()).deliveries[0].businessConfirmed).toBe(false);
