@@ -143,13 +143,18 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     const reviewed = verb === '审核' && /^确认过?的./u.test(tail);
     const outer = clauseVerb(subject.action);
     // Test the boundary after the complete predicate, including complements.
-    if (!outer || !(result || signed || reviewed) || tail.startsWith('的是', tail.indexOf('的'))) return true;
+    const objectClause = tail.slice(tail.indexOf('的') + 1);
+    if (!outer || !(result || signed || reviewed) || /^(?:则|就|却|也|才|又|还|都|仍)?是/u.test(objectClause)) return true;
     // Do not merge the end of an object and the next actor across a space.
     const rawBefore = title.slice(0, [...title.matchAll(/\S/g)][marker.index]?.index);
     const words = rawBefore.trim().split(/\s+/u);
     const last = words.at(-1)!;
     const object = subject.action.slice(outer.length);
-    const named = /^[A-Za-z0-9_-]+$/u.test(object.slice(0, -last.length)) && /^(?:项目|公司|客户)/u.test(last);
+    const name = object.slice(0, -last.length);
+    // A tag can contain Chinese text and digits (双11), but must occupy
+    // a single span of the original words. “PPT A” cannot turn into “PPTA”.
+    const named = /^(?:[A-Za-z0-9_-]+|\p{Script=Han}+\d+)$/u.test(name)
+      && words.at(-2)?.endsWith(name) && /^(?:项目|公司|客户)/u.test(last);
     const describesContent = words.length === 1 || last.length >= object.length || named;
     if (!describesContent) return true;
   }
