@@ -192,7 +192,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`运行控制持久账本
     await repos.skillRuns.transition(run.id, 'stopped', '测试结束');
   });
 
-  it.each(['先补充后恢复', '先恢复后补充'])('授权恢复后不得自动提交补充；显式重新检查才恢复（%s）', async order => {
+  it.each(['先补充后恢复', '先恢复后补充', '后台恢复已读取空补充'])('授权恢复后不得自动提交补充；显式重新检查才恢复（%s）', async order => {
     let permission = 'blocked', submissions = 0;
     const session = { id: run.session_id, header: { cwd: '/workspace' }, ownEvents: () => [] };
     const host = { sessions: { get: () => session, flush: async () => true }, subagents: { listDescendants: async () => [] }, get: () => null };
@@ -205,9 +205,25 @@ for (const backend of ['sqlite', 'postgres']) describe(`运行控制持久账本
         await repos.runControls.change(run.id, state => blockRun(state, { key: 'current-authorization', kind: 'authorization', reason: '授权范围已改变' }));
         permission = 'allowed';
       }
-      await runs.resume({ runId: run.id, requestId: randomUUID(), confirm: true, instruction: '会议主题：项目验收', workspaceBinding: 'binding' });
-      expect(submissions).toBe(0);
-      permission = 'allowed';
+      const paused = Promise.withResolvers(), release = Promise.withResolvers();
+      let maintenance;
+      if (order === '后台恢复已读取空补充') {
+        const pending = runs.pendingInputs.bind(runs);
+        runs.pendingInputs = async current => {
+          if (current.id === run.id) { paused.resolve(); await release.promise; }
+          return pending(current);
+        };
+        maintenance = runs.poll();
+        await paused.promise;
+      }
+      try {
+        const held = await runs.resume({ runId: run.id, requestId: randomUUID(), confirm: true, instruction: '会议主题：项目验收', workspaceBinding: 'binding' });
+        expect(held.run.status).toBe('waiting');
+        expect(held.execution.blocks.map(block => block.kind)).toEqual(['authorization']);
+        expect((await repos.runControls.resumes(run.id)).map(row => row.status)).toEqual(['prepared']);
+        expect(submissions).toBe(0);
+        permission = 'allowed';
+      } finally { release.resolve(); await maintenance; }
       await runs.poll();
       expect(submissions).toBe(0);
       expect((await repos.skillRuns.get(run.id)).status).toBe('waiting');

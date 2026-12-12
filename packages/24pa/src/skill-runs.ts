@@ -498,9 +498,13 @@ export class SkillRuns {
       if ((await this.pendingInputs(run)).length || (await context.repos.runControls.resumes(run.id)).some(row => row.status !== 'submitted')) { await this.dispatchResumes(run, true); return this.inspect(input); }
     }
     const content = [{ type: 'text', text: `[24PA resume: ${id}]\n${recheck ? '主人已要求重新检查，原阻断已解除。' : `主人补充：${String(input.instruction).trim()}`}\n沿原运行继续剩余工作，不重做已有成功回执的步骤；原有权限和累计执行时限保持。` }];
+    // A maintenance pass may already own dispatch with an older view of the
+    // inbox. Persist new blockers together with the supplement in that case too.
+    const issues = recheck ? [] : await this.currentIssues(run);
     await context.repos.runControls.prepareResume({ runId: run.id, requestId: id, hash, message: { content }, change: state => {
       if (!recheck) {
         if (!state.blocks.some(block => block.key === 'input' && block.kind === 'input')) throw new Error('此运行没有待补充的信息；其他阻断请通过对应入口处理。');
+        for (const issue of issues) blockRun(state, issue);
         clearRunBlock(state, 'input');
       }
     } });
@@ -604,7 +608,7 @@ export class SkillRuns {
     await context.repos.runControls.change(run.id, state => blockRun(state, { key, kind, reason }));
     await context.repos.skillRuns.transition(run.id, 'waiting', reason);
   }
-  private async refreshBlocks(run: SkillRunRow, revalidate = false): Promise<void> {
+  private async currentIssues(run: SkillRunRow) {
     const issues: Array<{ key: string; kind: RunBlockKind; reason: string }> = [];
     if (this.deps.permissionHash(run.snapshot.plan?.authorization) !== run.snapshot.permissionHash) issues.push({ key: 'current-authorization', kind: 'authorization', reason: '身份或授权配置与原运行不同；恢复原范围后可重新检查。' });
     try { await this.verifyPlan(run); } catch (error) { issues.push({ key: 'current-plan', kind: 'authorization', reason: errorText(error) }); }
@@ -612,7 +616,10 @@ export class SkillRuns {
     if (missing.length) issues.push({ key: 'current-dependencies', kind: 'dependency', reason: missing.join('；') });
     if (run.mode === 'business') try { this.deps.checkBusiness(run.snapshot.definition.name, run.snapshot.contract?.actions ?? []); }
     catch (error) { issues.push({ key: 'current-business', kind: 'authorization', reason: errorText(error) }); }
-    const context = this.context();
+    return issues;
+  }
+  private async refreshBlocks(run: SkillRunRow, revalidate = false): Promise<void> {
+    const issues = await this.currentIssues(run), context = this.context();
     const control = await context.repos.runControls.change(run.id, state => {
       if (state.terminal) return;
       for (const key of ['current-authorization', 'current-dependencies', 'current-business', 'current-plan']) {
