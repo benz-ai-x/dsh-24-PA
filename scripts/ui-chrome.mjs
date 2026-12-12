@@ -47,6 +47,9 @@ export async function openPanelChrome([hostOutput, outDir], usage) {
     throw new Error('timeout waiting for ' + label);
   };
   await send('Page.enable'); await send('Runtime.enable'); await send('Log.enable');
+  // The host shows itself in the browser's language, and a headless page's is named over the protocol: the browser's
+  // --lang switch does not reach navigator.language on every Chrome build. The walkthroughs read the Chinese panel.
+  await send('Emulation.setUserAgentOverride', { userAgent: await evaluate('navigator.userAgent'), acceptLanguage: 'zh-CN,zh;q=0.9' });
 
   /** Loads the host's page and dismisses its own preview notice, then opens the 24私助 workspace. */
   const openPanel = async () => {
