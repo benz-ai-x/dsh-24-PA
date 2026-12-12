@@ -1,4 +1,5 @@
-import { readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
+import type { DshContext } from './host.js';
 import { join } from 'node:path';
 import { hash } from './util.js';
 import { ConfigError, CONFIG_UPDATE_ALLOWED, parseAgentsMd, rawAgentsMdConfig, replaceAgentsMdConfig, validateConfig, type ParsedAgentsMd, type PaConfig } from './config.js';
@@ -13,21 +14,33 @@ export async function readWorkspaceConfiguration(path: string): Promise<Workspac
   return { ...parseAgentsMd(source), secrets };
 }
 
+const sourceConflict = () => new ConfigError('配置源文件已被修改，请重新读取并核对差异后保存；当前输入保留，未覆盖其他修改。');
+
 /** The caller owns the serial gate; validation and prose-preserving publication stay together. */
-export async function writeWorkspaceConfiguration(path: string, patch: Record<string, unknown>, check: (config: PaConfig, secrets: SecretStore) => Promise<void>, options: { expectedSourcesHash?: string; expectedConfigHash?: string } = {}): Promise<void> {
-  const target = join(path, 'AGENTS.md');
-  const source = await readFile(target, 'utf8');
-  if (options.expectedConfigHash && options.expectedConfigHash !== hash(source)) throw new ConfigError('配置源文件已被修改，请重新读取并核对差异后保存；当前输入保留，未覆盖其他修改。');
+export async function writeWorkspaceConfiguration(
+  path: string, patch: Record<string, unknown>, check: (config: PaConfig, secrets: SecretStore) => Promise<void>,
+  { fs, expectedConfigHash, expectedSourcesHash }: { fs: DshContext['fs']; expectedSourcesHash?: string; expectedConfigHash?: string },
+): Promise<void> {
+  const file = join(path, 'AGENTS.md');
+  if (!(await lstat(file)).isFile()) throw new ConfigError('AGENTS.md 必须是工作区内的普通文件。');
+  const target = await fs.resolve(file);
+  // Capture the host version before reading. Include a potential UTF-8 BOM in
+  // both the editor hash and the original prose, as readWorkspaceConfiguration does.
+  const version = (await fs.stat(target))?.version;
+  if (version == null) throw sourceConflict();
+  const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await readFile(file));
+  if (expectedConfigHash && expectedConfigHash !== hash(source)) throw sourceConflict();
   const current = rawAgentsMdConfig(source);
   const merged = mergeWorkspaceConfiguration(current, patch);
-  if (Object.hasOwn(patch, 'sources') && (!options.expectedSourcesHash || options.expectedSourcesHash !== sourceConfigurationFingerprint(effectiveSources(validateConfig(current))))) throw new ConfigError('来源配置已变更或缺少编辑基线，请刷新核对后重新保存；草稿未覆盖其他修改。');
+  if (Object.hasOwn(patch, 'sources') && (!expectedSourcesHash || expectedSourcesHash !== sourceConfigurationFingerprint(effectiveSources(validateConfig(current))))) throw new ConfigError('来源配置已变更或缺少编辑基线，请刷新核对后重新保存；草稿未覆盖其他修改。');
   await check(validateConfig(merged), await readSecretStore(path));
-  const tmp = `${target}.pa24-tmp`;
+  // DSH checks the version under its write lock and publishes a privately
+  // staged replacement carrying the original mode, including read-only bits.
   try {
-    await writeFile(tmp, replaceAgentsMdConfig(source, merged), 'utf8');
-    await rename(tmp, target);
+    await fs.writeText(target, replaceAgentsMdConfig(source, merged), { kind: 'replaceIfVersion', version },
+      undefined, { mode: 'workspace-write', workspaceRoot: path });
   } catch (error) {
-    await rm(tmp, { force: true }).catch(() => {});
+    if ((error as NodeJS.ErrnoException)?.code === 'FS_STALE_VERSION') throw sourceConflict();
     throw error;
   }
 }

@@ -2,10 +2,9 @@
 // Loader 与面板 API：合法补丁落盘重载生效且规则区逐字节不变、非法值被
 // 字段级拒绝且文件不动、storage/密钥引用名等白名单外字段拒绝走表单。
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { bootHost } from '../helpers/host.mjs';
 
 let host, root, workspace, agentsMd, workspaceBinding;
@@ -27,7 +26,7 @@ beforeAll(async () => {
     appIdEnv: 'PA24_FEISHU_APP_ID', appSecretEnv: 'PA24_FEISHU_APP_SECRET', pgDsnEnv: 'PA24_PG_DSN',
     maxWorkers: 2, enabledWorkers: ['memo'], workerModels: {},
   }, null, 2)}\n\`\`\`\n\n## 工作规则\n\n- 规则区第二锚点。\n`;
-  await writeFile(join(workspace, 'AGENTS.md'), agentsMd);
+  await writeFile(join(workspace, 'AGENTS.md'), agentsMd, { mode: 0o600 });
   host = await bootHost({
     env: {
       PA24_WORKSPACE: workspace,
@@ -55,6 +54,24 @@ describe('F33 参数配置表单（真实 Loader + 面板 API）', () => {
     expect(rawConfig(after).todoChannel).toBe('wecom');
     expect(rawConfig(after).maxWorkers).toBe(4);
     expect(proseOf(after)).toBe(proseOf(before));
+    expect((await stat(join(workspace, 'AGENTS.md'))).mode & 0o777).toBe(0o600);
+  });
+
+  it('UX04 同一版本并发设置文档目录，只有一个保存成功，保留只读权限、规则和其余参数', async () => {
+    const file = join(workspace, 'AGENTS.md');
+    await chmod(file, 0o400);
+    const before = await readAgents();
+    const expectedConfigHash = (await host.api('snapshot')).workspace.sourceHash;
+    const save = folderToken => host.api('action', { type: 'workspace.config-update', workspaceBinding, expectedConfigHash, config: { folderToken } });
+    const results = await Promise.allSettled([save('folder-a'), save('folder-b')]);
+    expect(results.filter(row => row.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find(row => row.status === 'rejected').reason.message).toMatch(/已被修改/);
+    const folderToken = results.find(row => row.status === 'fulfilled').value.workspace.config.folderToken;
+    expect(['folder-a', 'folder-b']).toContain(folderToken);
+    const after = await readAgents();
+    expect(rawConfig(after)).toEqual({ ...rawConfig(before), folderToken });
+    expect(proseOf(after)).toBe(proseOf(before));
+    expect((await stat(file)).mode & 0o777).toBe(0o400);
   });
 
   it('非法值：字段级拒绝且 AGENTS.md 未被修改', async () => {

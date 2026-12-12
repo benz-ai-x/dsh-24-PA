@@ -1,3 +1,4 @@
+import { workspaceFiles } from '../helpers/workspace-files.mjs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, rm, writeFile, readFile, realpath, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -25,6 +26,7 @@ function runtime(env = {}) {
   const sessions = new Map();
   const ctx = {
     skills: null, get: () => null,
+    fs: workspaceFiles(),
     workspaceRegistry: { list: () => [], create: async path => ({ id: path, path, title: '24私助' }) },
     sessionController: { create: vi.fn(async request => { sessions.set(request.sessionId, { id: request.sessionId, ctx: {}, session: { header: { cwd: request.workspaceId, agentPreset: request.agentPreset } } }); return { sessionId: request.sessionId }; }), rename: async () => {}, resolveAgent: async id => sessions.has(id) ? { agent: sessions.get(id) } : { error: new Error('missing agent') } },
   };

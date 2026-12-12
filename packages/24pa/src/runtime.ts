@@ -1861,7 +1861,7 @@ export class PaRuntime {
     return this.transition(async () => {
       this.assertWorkspaceBinding(expectedBinding);
       await this.assertConfigurationImpact(patch, [], expectedImpactVersion);
-      await writeWorkspaceConfiguration(this.workspace!.statePath, patch, (config, secrets) => this.checkWorkspaceConfiguration(config, secrets), { expectedSourcesHash, expectedConfigHash });
+      await writeWorkspaceConfiguration(this.workspace!.statePath, patch, (config, secrets) => this.checkWorkspaceConfiguration(config, secrets), { fs: this.ctx.fs, expectedSourcesHash, expectedConfigHash });
       try {
         await this.loadWorkspaceConfig();
       } catch (error) {

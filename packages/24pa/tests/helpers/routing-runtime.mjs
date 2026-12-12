@@ -1,3 +1,4 @@
+import { workspaceFiles } from './workspace-files.mjs';
 import { appendFile, chmod, mkdtemp, mkdir, readFile, writeFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -60,6 +61,7 @@ export async function routingFixture({ router = false, evaluationTimeoutMs, disp
         return { header: { id, cwd: path, ...(parents.has(id) ? { parentSession: { id: parents.get(id) } } : {}) }, inheritedEventCount: 0,
           read: async () => ({ events: histories.get(id) ?? [] }), close: async () => {} };
       } } : null,
+    fs: workspaceFiles(),
     workspaceRegistry: { create: async path => ({ id: path, path, title: '24私助' }) },
     sessionController: {
       create: async request => { agents.set(request.sessionId, { id: request.sessionId, status: 'idle', whenIdle: async () => {}, ctx: {}, session: { id: request.sessionId, header: { cwd: request.workspaceId, agentPreset: request.agentPreset }, ownEvents: () => [] } }); return { sessionId: request.sessionId }; },

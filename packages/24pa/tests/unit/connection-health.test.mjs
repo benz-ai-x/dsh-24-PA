@@ -1,3 +1,4 @@
+import { workspaceFiles } from '../helpers/workspace-files.mjs';
 import { beforeAll, afterAll, beforeEach, describe, it, expect } from 'vitest';
 import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -169,6 +170,6 @@ for (const backend of ['sqlite', 'postgres']) describe(`M07 ${backend}`, () => {
     await repos.inbox.insertRejected({ eventId: 'foreign', source: 'feishu', kind: 'message', payload: {} }, '非主人');
     const stats = (await health.snapshot()).traffic; expect(stats.channels.reduce((sum, row) => sum + Number(row.count), 0)).toBe(205); expect(stats.inbox[0].status).toBe('rejected');
     const path = join(root, 'AGENTS.md'), original = '# 个人规则不可覆盖\n\n```json\n' + JSON.stringify(DEFAULT_CONFIG) + '\n```\n'; await writeFile(path, original + '\n新规则');
-    await expect(writeWorkspaceConfiguration(root, { maxWorkers: 4 }, async () => {}, { expectedConfigHash: hash(original) })).rejects.toThrow(/已被修改/); expect(await readFile(path, 'utf8')).toBe(original + '\n新规则');
+    await expect(writeWorkspaceConfiguration(root, { maxWorkers: 4 }, async () => {}, { fs: workspaceFiles(), expectedConfigHash: hash(original) })).rejects.toThrow(/已被修改/); expect(await readFile(path, 'utf8')).toBe(original + '\n新规则');
   });
 });

@@ -28,6 +28,7 @@ it('首次使用在真实宿主只创建一个本地工作区，重启复用，�
     expect(bound).toMatchObject({ setupState: 'ready', workspace: { config: { storage: 'sqlite', mode: 'demo' } }, transport: { connected: false }, outbox: [], work: [] });
     const { path, localSessionId } = bound.workspace;
     expect(dirname(path)).toBe(home);
+    expect((await stat(join(path, 'AGENTS.md'))).mode & 0o777).toBe(0o600);
     expect(await created()).toEqual([basename(path)]);
     expect(await host.api('action', { type: 'robot.open' })).toEqual({ sessionId: localSessionId });
     const sessions = (await host.remote('session/list', { _request: {} })).items;

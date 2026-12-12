@@ -1,3 +1,4 @@
+import { workspaceFiles } from '../helpers/workspace-files.mjs';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -55,7 +56,7 @@ beforeEach(async () => {
       pendingSave = (async () => {
         await writeFile(join(workspacePath, 'AGENTS.md'), '# Rules\n\n```json\n' + JSON.stringify(saved) + '\n```\n');
         previousHash = (await readWorkspaceConfiguration(workspacePath)).sourceHash;
-        await writeWorkspaceConfiguration(workspacePath, req.payload.config, async () => {}, { expectedSourcesHash: req.payload.expectedSourcesHash });
+        await writeWorkspaceConfiguration(workspacePath, req.payload.config, async () => {}, { fs: workspaceFiles(), expectedSourcesHash: req.payload.expectedSourcesHash });
         saved = (await readWorkspaceConfiguration(workspacePath)).config;
       })().catch(error => { saveFailure = error; });
       await pendingSave;
