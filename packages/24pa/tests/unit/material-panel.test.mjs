@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { Window } from 'happy-dom';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 let React, act, createRoot, win, root, container, binding, requests, poll, record, failed, delayed, locale, lastRead, offline, storage;
+let publicationMessage;
 const source = await readFile(new URL('../../client.js', import.meta.url), 'utf8');
 beforeAll(async () => {
   win = new Window({ url: 'http://localhost/' });
@@ -17,6 +18,7 @@ const draft = () => ({ title: '项目纪要', transcript: '<script>window.ran = 
 const counts = { awaiting_review: 53, returned: 3, needs_rereview: 2, verificationUnknown: 1 };
 const success = value => ({ ok: true, json: async () => ({ ok: true, value: structuredClone(value) }) });
 beforeEach(async () => {
+  publicationMessage = '已发布当前修订';
   locale = 'zh'; storage = 'sqlite'; lastRead = null; offline = false;
   binding = 'workspace-a'; requests = []; failed = false; delayed = null; win.localStorage.clear();
   record = { note: { id: 'N-1', title: '项目纪要' }, material: { revision: 1, draft: draft(), recognition: draft(), source: { kind: 'handwriting', type: 'images' } }, pages: [{ pageNo: 1, status: 'saved' }], versions: [{ id: 'N-1:v1', version: 1, status: 'pending_review' }], selected: { id: 'N-1:v1', version: 1, status: 'pending_review', fingerprint: 'aaa', content: { ...draft(), derivedStatus: 'ready' }, normalized_text: '冻结文档', doc_url: 'https://example.test/document' }, meeting: { missing: ['尚未关联已核实的日程。', '缺少已核实的听记。'] }, decisions: [], actions: [], candidates: [], diff: { fields: ['transcript'], candidates: [], removed: [], reordered: false } };
@@ -39,6 +41,7 @@ beforeEach(async () => {
       return success(receipt);
     }
     if (req.endpoint === 'action' && p.type === 'material.change') {
+      if (p.action === 'publish_draft') return success({ message: publicationMessage });
       if (p.action === 'save_draft') { record.material.draft = p.draft; record.material.revision++; return success({ revision: record.material.revision, message: '已保存草稿；尚未发布' }); }
       if (p.action === 'check_target') {
         Object.assign(record.candidates[0].facts, { executable: true, needsTargetCheck: false, parametersFingerprint: 'checked-target' });
@@ -91,6 +94,31 @@ it('保存与发布分开；确认预览后才写外部，未保存编辑跨详�
   await act(async () => input('已核对正文、原稿顺序与候选参数').click()); await click('确认发布');
   expect(requests.filter(r => r.endpoint === 'action').map(r => r.payload.action)).toEqual(['save_draft','publish_draft']);
   expect(requests.at(-1).payload.workspaceBinding).toBe(binding);
+});
+
+it.each([
+  ['已生成待审版本 v12 并回读确认；等待本人在飞书审核卡上批准或退回。', /verified v12.*Feishu review card/],
+  ['v12 为历史版本，请核对当前版本。', /v12.*older version.*current version/],
+  ['v12 内容已变化，请核对后重新送审。', /v12.*content has changed.*resubmit/],
+  ['v12 缺少当前主人对该内容指纹的有效审核凭证，请重新核对。', /v12.*No valid review.*current owner.*exact content/],
+  ['v12 旧凭证的审核范围不明，请重新核对。', /v12.*does not specify the scope/],
+  ['v12 已退回，旧凭证的审核范围不明，请重新核对。', /v12.*Returned.*scope is unknown/],
+  ['v12 仅正文已退回，修改后可重新送审。', /v12.*Only the body was returned.*resubmit/],
+  ['v12 正文和候选已退回，修改后可重新送审。', /v12.*body and candidate actions were returned.*resubmit/],
+  ['v12 仅正文已批准，摘要与候选需重新整理，旧行动不可执行。', /v12.*Only the body was approved.*cannot be executed/],
+  ['v12 正文和候选已批准，但缺少同源证明，候选需重新整理。', /v12.*approved.*source could not be verified.*Rebuild/],
+  ['v12 正文已批准，本版没有候选行动。', /v12.*body was approved.*no candidate actions/],
+  ['v12 正文和候选已批准。请分别核对各项行动的授权。', /v12.*body and candidate actions were approved.*authorization for each action/],
+  ['该版本此前已发布，未重复创建文档。', /already published.*No duplicate document/],
+])('英文面板确认发布后如实显示回执，切回中文保留原文 %s', async (message, expected) => {
+  publicationMessage = message; locale = 'en'; await act(async () => { await poll(); });
+  await click('项目纪要'); await click('Preview publication');
+  await act(async () => input('I checked the body, original order, and candidate parameters').click());
+  await click('Confirm publication');
+  expect(container.querySelector('[aria-label="Material action result"] [role=status]').textContent).toMatch(expected);
+  locale = 'zh'; await act(async () => { await poll(); });
+  expect(container.querySelector('[aria-label="资料操作结果"] [role=status]').textContent).toBe(message);
+  expect(actions()).toMatchObject([{ action: 'publish_draft', noteId: 'N-1', expectedRevision: 1 }]);
 });
 
 it('列表读取失败保留上次结果并标注，重试恢复；不假装空列表', async () => {

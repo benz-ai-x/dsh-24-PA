@@ -380,13 +380,32 @@ window.__ModuleLoader__.load({
           const advice = wecomRecovery(service);
           return show(advice.message, advice.step);
         };
+        const publicationMessages = new Map([
+          ['为历史版本，请核对当前版本。', 'This is an older version. Check the current version.'],
+          ['内容已变化，请核对后重新送审。', 'The content has changed. Check it and resubmit for review.'],
+          ['缺少当前主人对该内容指纹的有效审核凭证，请重新核对。', 'No valid review by the current owner matches this exact content. Check the review record.'],
+          ['旧凭证的审核范围不明，请重新核对。', 'The previous review record does not specify the scope. Check what was reviewed.'],
+          ['已退回，旧凭证的审核范围不明，请重新核对。', 'Returned for revision. The previous review scope is unknown. Check what was reviewed.'],
+          ['已退回，修改后可重新送审。', 'Returned for revision. Edit and resubmit for review.'],
+          ['仅正文已退回，修改后可重新送审。', 'Only the body was returned. Edit and resubmit for review.'],
+          ['正文和候选已退回，修改后可重新送审。', 'The body and candidate actions were returned. Edit and resubmit for review.'],
+          ['仅正文已批准，摘要与候选需重新整理，旧行动不可执行。', 'Only the body was approved. Rebuild the summary and candidate actions. Previous actions cannot be executed.'],
+          ['正文和候选已批准，但缺少同源证明，候选需重新整理。', 'The body and candidate actions were approved. Their common source could not be verified. Rebuild the candidate actions.'],
+          ['正文已批准，本版没有候选行动。', 'The body was approved. This version has no candidate actions.'],
+          ['正文和候选已批准。请分别核对各项行动的授权。', 'The body and candidate actions were approved. Check authorization for each action separately.'],
+        ]);
         const knownText = value => {
           const text = String(value ?? '');
           if (!/[\u3400-\u9fff]/.test(text) || displayLocale() !== 'en-US') return text;
+          const pending = /^已生成待审版本 (v\d+) 并回读确认；等待本人在飞书审核卡上批准或退回。$/.exec(text);
+          if (pending) return `Created and verified ${pending[1]}. Approve or return it using the Feishu review card.`;
+          const reviewed = /^(v\d+) (.+)$/.exec(text);
+          if (reviewed && publicationMessages.has(reviewed[2])) return `${reviewed[1]} · ${publicationMessages.get(reviewed[2])}`;
           if (text.includes(UNREVIEWED_OPERATIONS[0])) return UNREVIEWED_OPERATIONS[1];
           if (/^实际应用：/.test(text)) return text.replace(/^实际应用：/, 'Reported app: ');
           if (/^实际企业：/.test(text)) return text.replace(/^实际企业：/, 'Reported organization: ');
           const rules = [
+            [/^该版本此前已发布，未重复创建文档。$/, 'This version was already published. No duplicate document was created.'],
             [/旧操作没有完整单项授权|已有旧操作|已有行动授权缺少操作|已有行动授权属于其他版本/, 'Check the previous authorization and receipt. Do not create a duplicate.'],
             [/原资料的来源、账号或读取凭证已失效/, 'Source or account access expired. Verify access locally before reading again.'],
             [/所选日程与纪要记录的原始编号不符/, 'The event ID does not match the minutes. Choose the original event.'],

@@ -523,15 +523,24 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     expect((await calls()).filter(row => row.args.includes('+create'))).toHaveLength(2);
   });
 
+  const oldToken = () => f.rt.db.query("update pa24_review_decision set token='legacy'");
+  const previousOwner = async refresh => {
+    f.rt.config.ownerOpenId = 'new-owner';
+    await expect(refresh()).rejects.toThrow('工作区与主人');
+    f.rt.config.ownerOpenId = 'owner';
+    await f.rt.db.query("update pa24_review_decision set reviewer_open_id='previous-owner'");
+  };
   if (sqlite) it.each([
     { scenario: '正文和候选', expected: /正文和候选已批准.+行动.+授权/ },
-    { scenario: '退回', expected: /已退回/ },
-    { scenario: '仅正文', expected: /仅正文已批准.+候选需重新整理/ },
-    { scenario: '换绑', expected: /缺少当前主人/ },
-    { scenario: '指纹不符', expected: /缺少当前主人/ },
-    { scenario: '旧凭证', expected: /审核范围不明/ },
-  ])('审核卡入队后发布回执中断，主人已裁决，刷新核对 $scenario', async ({ scenario, expected }) => {
-    const bodyOnly = scenario === '仅正文';
+    { scenario: '没有候选', input: { candidates: [] }, expected: /正文已批准，本版没有候选行动/ },
+    { scenario: '退回', action: 'return', expected: /正文和候选已退回/ },
+    { scenario: '仅正文', bodyOnly: true, expected: /仅正文已批准.+候选需重新整理/ },
+    { scenario: '仅正文退回', action: 'return', bodyOnly: true, expected: /仅正文已退回/ },
+    { scenario: '换绑', alter: previousOwner, expected: /缺少当前主人/ },
+    { scenario: '指纹不符', alter: () => f.rt.db.query("update pa24_review_decision set fingerprint='other'"), expected: /缺少当前主人/ },
+    { scenario: '旧凭证', alter: oldToken, expected: /审核范围不明/ },
+    { scenario: '旧凭证退回', alter: oldToken, action: 'return', expected: /已退回.+审核范围不明/ },
+  ])('审核卡入队后发布回执中断，主人已裁决，刷新核对 $scenario', async ({ action = 'approve', bodyOnly, input, alter, expected }) => {
     const refresh = () => f.rt.notesTool({ action: 'republish', noteId: 'N-1' }, local);
     if (bodyOnly) {
       const first = await submit();
@@ -539,18 +548,11 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     }
     await f.rt.db.query(`create trigger stop_after_card before update of status on pa24_action_operation
       when new.action = 'note.publish' and new.status = 'succeeded' begin select raise(abort, 'AFTER_CARD'); end`);
-    try { await expect(bodyOnly ? refresh() : submit()).rejects.toThrow('AFTER_CARD'); }
+    try { await expect(bodyOnly ? refresh() : submit(input)).rejects.toThrow('AFTER_CARD'); }
     finally { await f.rt.db.query('drop trigger stop_after_card'); }
     const versionId = bodyOnly ? 'N-1:v2' : 'N-1:v1';
-    await decide(versionId, scenario === '退回' ? 'return' : 'approve');
-    if (scenario === '换绑') {
-      f.rt.config.ownerOpenId = 'new-owner';
-      await expect(refresh()).rejects.toThrow('工作区与主人');
-      f.rt.config.ownerOpenId = 'owner';
-      await f.rt.db.query("update pa24_review_decision set reviewer_open_id='previous-owner'");
-    }
-    if (scenario === '指纹不符') await f.rt.db.query("update pa24_review_decision set fingerprint='other'");
-    if (scenario === '旧凭证') await f.rt.db.query("update pa24_review_decision set token='legacy'");
+    await decide(versionId, action);
+    await alter?.(refresh);
     const result = await refresh();
     expect(result.versionId).toBe(versionId);
     expect(result.message).toMatch(expected);
