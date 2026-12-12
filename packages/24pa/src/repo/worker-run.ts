@@ -160,12 +160,13 @@ export class WorkerRunRepo {
     });
   }
   /** The run is given up before it began: the session of its start could not be gone on with, and the work was
-   *  started again (#346). What the host took of it stays on record; its status says that it never ran. An input a
+   *  started again (#346). What the host took of it stays on record; its status says that it never ran, and its
+   *  stop reason how it came to be rejected — the run history shows it as abandoned, not as refused. An input a
    *  step had taken is not touched — a run with one is not given up. */
   async giveUp(runId: string, reason: string, tx?: PaQueryer): Promise<void> {
     const giveUp = async (q: PaQueryer) => {
       await q.query("update pa24.worker_run_input set status = 'rejected', reason = $2, updated_at = now() where run_id = $1 and status <> 'adopted'", [runId, reason]);
-      await q.query("update pa24.worker_run set status = 'rejected', progress = $2, updated_at = now() where id = $1 and status in ('running', 'waiting', 'needs_reconciliation')", [runId, reason]);
+      await q.query("update pa24.worker_run set status = 'rejected', stop_reason = 'abandoned', progress = $2, updated_at = now() where id = $1 and status in ('running', 'waiting', 'needs_reconciliation')", [runId, reason]);
     };
     if (tx) return await giveUp(tx);
     await this.db.withTransaction(giveUp);
