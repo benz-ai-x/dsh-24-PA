@@ -31,6 +31,7 @@ it('同一授权并发创建仅一次。引用改期保留时长和提醒，旧�
   expect(first.observation).toMatchObject({ version: expect.stringMatching(/^[a-f0-9]{64}$/), observedAt: expect.any(String),
     start: createArgs.start, end: createArgs.end, reminderMinutes: [30] });
   expect(second.observation).toEqual(first.observation);
+  expect((await operations.get(first.operationId)).attempt).toBe(2);
   expect(await writes()).toEqual(['create']);
 
   const { eventId, observation } = first;
@@ -51,7 +52,7 @@ it('同一授权并发创建仅一次。引用改期保留时长和提醒，旧�
   expect(replay.verification).toMatchObject({ state: 'conflict', differences: [expect.stringMatching(/提醒/)] });
   expect(await writes()).toEqual(['create', 'patch']);
   await f.restart();
-  expect((await f.rt.repos.operations.get(first.operationId)).receipt.observation).toEqual(observation);
+  expect(await f.rt.repos.operations.get(first.operationId)).toMatchObject({ attempt: 2, receipt: { observation } });
   expect((await f.rt.repos.operations.get(moved.operationId)).receipt.observation).toEqual(moved.observation);
 });
 

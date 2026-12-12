@@ -396,6 +396,16 @@ export class ActionOperationRepo {
     return result.rows[0] ?? null;
   }
 
+  /** Recording the original read-back is evidence, never a further attempt. */
+  async recordObservation(id: string, receipt: Record<string, unknown>, observation: unknown): Promise<ActionOperationRow | null> {
+    if (receipt.observation) return null;
+    const result = await this.db.query<ActionOperationRow>(`update pa24.action_operation
+      set receipt = $3::jsonb, updated_at = now()
+      where id = $1 and status = 'succeeded' and receipt = $2::jsonb returning *`,
+      [id, JSON.stringify(receipt), JSON.stringify({ ...receipt, observation })]);
+    return result.rows[0] ?? null;
+  }
+
   /** A check that proves nothing cannot overwrite a late reply, erase the original error or count as a write. */
   async noteCheck(row: ActionOperationRow, reason: string): Promise<void> {
     const receipt = { ...row.receipt, _check: { at: new Date().toISOString(), reason } };

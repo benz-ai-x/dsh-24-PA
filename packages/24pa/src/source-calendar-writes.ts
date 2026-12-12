@@ -291,7 +291,7 @@ export class SourceCalendarWrites {
       // Do not backfill old receipts from current state or overwrite the original version on replay.
       if (params.versionCheck && !differences.length && kind !== 'cancel' && !receipt.observation) {
         const observation = calendarObservation(target, observed, observedAt);
-        const saved = await this.deps.repos().operations.update(id, { status: 'succeeded', receipt: { ...receipt, observation } });
+        const saved = await this.deps.repos().operations.recordObservation(id, receipt, observation);
         if (!saved) throw new Error('日程核验依据未能保存。');
         receipt = saved.receipt;
       }
