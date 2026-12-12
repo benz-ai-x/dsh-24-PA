@@ -1,6 +1,6 @@
 // SQLite and the review pipeline use their production implementations. All
 // meeting records, calendar observations, CLI responses and card clicks are synthetic.
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resolve } from 'node:path';
 import { fixture, join, readFile, writeFile } from '../helpers/runtime.mjs';
 import { FakeFeishuTransport } from '../../lib/feishu.js';
@@ -26,7 +26,18 @@ beforeEach(async () => {
   await writeFile(state, JSON.stringify({ ownerOpenId: 'owner' }));
   f.options.larkCliBin = join(f.root, 'lark-cli');
   await writeFile(f.options.larkCliBin, `#!${process.execPath}\nprocess.env.PA24_LARK_STUB_STATE=${JSON.stringify(state)};\nawait import(${JSON.stringify(resolve('tests/helpers/stub-lark-cli.mjs'))});\n`, { mode: 0o755 });
-  await f.rt.bind(await f.workspace('local', { mode: 'feishu', ownerOpenId: 'owner', folderToken: 'folder', tasklistId: 'tasks', calendarId: 'calendar' }));
+  f.options.wecomCliBin = join(f.root, 'wecom-cli');
+  await writeFile(f.options.wecomCliBin, `#!${process.execPath}
+    const { existsSync, writeFileSync } = require('node:fs');
+    const gate = ${JSON.stringify(join(f.root, 'delivery-target'))};
+    if (existsSync(gate)) {
+      writeFileSync(gate + '.started', '');
+      while (!existsSync(gate + '.ready')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+    process.env.PA24_WECOM_STUB_STATE = ${JSON.stringify(join(f.root, 'wecom.json'))};
+    import(${JSON.stringify(resolve('tests/helpers/stub-wecom-cli.mjs'))});
+  `, { mode: 0o755 });
+  await f.rt.bind(await f.workspace('local', { mode: 'feishu', notifyChannel: 'wecom', ownerOpenId: 'owner', folderToken: 'folder', tasklistId: 'tasks', calendarId: 'calendar' }));
   f.rt.transport = new FakeFeishuTransport('test');
   pipeline = f.rt.handwriting;
   repos = f.rt.repos;
@@ -218,6 +229,15 @@ it('纪要以文字原件独立发布和审核，核对原文档、审核文档�
   expect(snapshotText(quoted + '\n' + version.doc_snapshot, source.meeting).split(line)).toHaveLength(2);
   expect(snapshotText('<h1>会议日程关联</h1>\n<p>用户写的内容</p>')).toBe('会议日程关联\n用户写的内容');
   expect(view.decisions[0].scope).toBe('bodyAndCandidates');
+  await writeFile(state, JSON.stringify({ ownerOpenId: 'owner', docEdits: {
+    [version.doc_id]: version.doc_snapshot.replace('我准备预算', '修订的原稿'),
+  } }));
+  registry[0].enabled = false;
+  const calls = await readFile(state + '.calls.jsonl', 'utf8');
+  await expect(pipeline.republishNote({ id: 'old-doc' }, noteId)).rejects.toThrow('当前草稿');
+  expect(await readFile(state + '.calls.jsonl', 'utf8')).toBe(calls);
+  expect(await repos.notes.versionsOf(noteId)).toHaveLength(1);
+  expect((await detail(noteId)).event.source).toBe('B日历');
   expect((await pipeline.inspectTrust(noteId, versionId)).currentValidity).toBe('changed');
 });
 
@@ -228,15 +248,15 @@ it('改绑日程后，即使旧版本仍然待审，也不再发送它的文档�
   await link(noteId, a);
   const { versionId } = await pipeline.publishDraft({ id: 'publish' }, noteId, 2);
   await repos.reviewReminders.insert({ id: 'stale', noteId, versionId, kind: 'once', remindAt: new Date(1) });
-  // Hold the timer at the quiet-hours check until the owner changes the draft.
-  const ready = Promise.withResolvers(), resume = Promise.withResolvers();
-  f.rt.silencePolicy.silentUntil = async () => { ready.resolve(); await resume.promise; return null; };
+  // Delay the external delivery target lookup while the owner changes the draft.
+  const gate = join(f.root, 'delivery-target');
+  await writeFile(gate, '');
   const dispatched = f.rt.dispatchReviewReminders();
-  await ready.promise;
   try {
+    await vi.waitFor(async () => expect(await readFile(gate + '.started', 'utf8')).toBe(''), { timeout: 5000 });
     await link(noteId, b, 2);
     registry[0].enabled = false;
-  } finally { resume.resolve(); }
+  } finally { await writeFile(gate + '.ready', ''); }
   expect(await dispatched).toBe(0);
   expect((await f.rt.db.query("select id from pa24.outbox where dedup_key like 'noteremind:stale:%'")).rows).toEqual([]);
   expect(await repos.reviewReminders.get('stale')).toMatchObject({ status: 'canceled', sent_count: 0 });

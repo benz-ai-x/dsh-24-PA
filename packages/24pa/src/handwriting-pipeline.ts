@@ -5,7 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { freezeNoteDerivation, noteDerivedContent, reviewScope } from './note-derivation.js';
-import { parseNoteDocument, registeredStatus, documentText, snapshotText } from './note-document.js';
+import { parseNoteDocument, registeredStatus, documentText, frozenBody } from './note-document.js';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
 import type { DshAgent, DshSession } from './host.js';
@@ -24,7 +24,7 @@ import type { PaDb } from './db.js';
 import type { Repos, NoteRow, NotePageRow, NoteVersionRow, WorkItemRow, ActionOperationRow, ReviewReminderRow } from './repo.js';
 import { text, nowIso, isoDate, hash } from './util.js';
 import type { RuntimeRole } from './runtime.js';
-import { LarkNoteDocumentReader, TrustedNotes, type NoteDocumentReader, type NoteTrustResult, type NoteDocumentSnapshot } from './note-trust.js';
+import { LarkNoteDocumentReader, TrustedNotes, matchesMaterialRevision, type NoteDocumentReader, type NoteTrustResult, type NoteDocumentSnapshot } from './note-trust.js';
 import { confirmsQwenImport, parseMaterialDraft, materialDiff, materialFingerprint, materialSourceReference, qwenReadEvidence, type QwenAccess, type MaterialDraft, type MaterialSource } from './material-draft.js';
 import type { NoteMaterialRow } from './repo/notes.js';
 import { checkMeetingCandidates, collectMeetingMinutes, meetingNoteId, selectMeeting, verifyMinutesDocument, type MeetingContext } from './meeting-material.js';
@@ -112,7 +112,7 @@ export class HandwritingPipeline {
       versions: versions.map(v => ({ id: v.id, version: v.version, status: v.status, fingerprint: v.fingerprint, docUrl: v.doc_url, createdAt: v.created_at, verifiedAt: v.verified_at, verifyResult: v.verify_result })),
       selected: selected ? {
         id: selected.id, note_id: selected.note_id, version: selected.version, status: selected.status,
-        doc_url: selected.doc_url, fingerprint: selected.fingerprint, normalized_text: noteDerivedContent(selected).transcript ? undefined : snapshotText(selected.doc_snapshot, selected.content?.materialSource?.meeting),
+        doc_url: selected.doc_url, fingerprint: selected.fingerprint, normalized_text: noteDerivedContent(selected).transcript ? undefined : frozenBody(selected),
         created_at: selected.created_at, verified_at: selected.verified_at, verify_result: selected.verify_result,
         content: publicNoteContent(selected),
       } : null,
@@ -126,7 +126,7 @@ export class HandwritingPipeline {
   }
 
   private versionDraft(note: NoteRow, version: NoteVersionRow, pages: NotePageRow[]): MaterialDraft {
-    const derived = noteDerivedContent(version), content = derived.derivedStatus === 'ready' ? derived : { transcript: snapshotText(version.doc_snapshot, version.content?.materialSource?.meeting) ?? '', candidates: [] };
+    const derived = noteDerivedContent(version), content = derived.derivedStatus === 'ready' ? derived : { transcript: frozenBody(version) ?? '', candidates: [] };
     const candidateIds = (content.candidates ?? []).map((c: any, index: number) => ({ ...c, id: c.id ?? `legacy-${version.version}-${index}` }));
     const seed = { ...content, title: content.title ?? note.title, candidates: candidateIds, pageOrder: content.pageOrder ?? pages.filter(p => p.status === 'saved').map(p => p.page_no) } as MaterialDraft;
     return parseMaterialDraft(seed, seed, pages.filter(p => p.status === 'saved').map(p => p.page_no), note.title);
@@ -1066,6 +1066,11 @@ export class HandwritingPipeline {
     if (!note) throw new Error('笔记不存在。');
     const latest = await notes.latestVersion(noteId);
     if (!latest) throw new Error('这份笔记还没有已发布版本，无候选可刷新；请先识别整理。');
+    if (this.deps.dbRef().kind === 'sqlite') {
+      if (!matchesMaterialRevision(latest, await notes.material(noteId)))
+        throw new Error('资料已修改或改绑，不能用旧文档覆盖当前草稿。请核对并发布当前草稿。');
+      await this.deps.assertMaterialAccess(noteId);
+    }
     const readback = await this.fetchNoteDocument(latest.doc_id!);
     const normalized = readback.normalized ?? normalizeDocument(readback.content);
     const carriedCrops = (Array.isArray(latest.content?.crops) ? latest.content.crops : []) as CropSpec[];

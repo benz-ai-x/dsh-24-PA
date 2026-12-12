@@ -76,6 +76,10 @@ export function meetingAttribution(meeting: FrozenMeeting) {
   return `来源 ${meeting.sourceId}，日程编号 ${meeting.eventId}，核验时间 ${meeting.observedAt}。`;
 }
 
+export function frozenBody(version: import('./repo.js').NoteVersionRow) {
+  return snapshotText(version.doc_snapshot, version.content?.materialSource?.meeting);
+}
+
 export function snapshotText(xml: string, meeting?: FrozenMeeting): string | null {
   try {
     const doc = parseNoteDocument(xml);

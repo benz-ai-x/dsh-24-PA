@@ -452,7 +452,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     else await f.rt.taskCreate(item, { ...candidate, _operationId: operationId, _instruction: '旧版明确授权', _authorization: grant });
     const oldOperation = await f.rt.repos.operations.get(operationId), before = await detail();
     if (sqlite) {
-      expect(before.candidates[0].facts).toMatchObject({ authorized: false, executable: false, receipt: { operationId, status: 'succeeded' } });
+      expect(before.candidates[0].facts).toMatchObject({ current: true, approved: true, authorized: false, executable: false, receipt: { operationId, status: 'succeeded' } });
       expect(before.candidates[0].facts.receipt.nativeId).toBeUndefined();
       await expect(execute(before.candidates[0])).rejects.toThrow('旧操作');
       expect(await f.rt.repos.notes.actionLinks('N-1')).toEqual([]);

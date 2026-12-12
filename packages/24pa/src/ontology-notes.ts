@@ -12,7 +12,7 @@ import { candidateUnknowns, type NoteCandidate } from './handwriting.js';
 import { candidateParameters, materialFingerprint } from './material-draft.js';
 import { noteDerivedContent, reviewScope } from './note-derivation.js';
 import { matchesMaterialRevision } from './note-trust.js';
-import { snapshotText } from './note-document.js';
+import { frozenBody } from './note-document.js';
 
 type NoteKind = 'noteVersion' | 'reviewDecision' | 'candidateAction' | 'actionAuthorization';
 
@@ -133,7 +133,7 @@ async function describeNote(repos: Repos, ownerOpenId: string, ref: ObjectRef, s
   if (content.derivedStatus !== 'ready') view.missing.push('缺少正文与候选同源的证明，不能沿用派生内容。');
 
   if (ref.kind === 'noteVersion') {
-    const transcript = snapshot.derived ? content.transcript : snapshotText(version.doc_snapshot, version.content?.materialSource?.meeting);
+    const transcript = snapshot.derived ? content.transcript : frozenBody(version);
     if (!present(transcript)) view.missing.push('冻结正文无法读取。');
     Object.assign(view.facts, { status: version.status, transcript, summary: snapshot.derived ? content.summary || null : null, fingerprint: version.fingerprint,
       lastVerification: version.verified_at ? { result: version.verify_result, at: version.verified_at.toISOString() } : null });

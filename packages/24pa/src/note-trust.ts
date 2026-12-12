@@ -67,7 +67,9 @@ export interface NoteTrustResult {
 
 export function matchesMaterialRevision(version: NoteVersionRow, material: NoteMaterialRow | null) {
   const { materialRevision: revision, materialSource: source } = version.content ?? {};
-  if (!material) return !source && revision == null;
+  // Older handwriting was reviewed against the original pages, before a
+  // draft revision existed. A linked event or imported body needs its own row.
+  if (!material) return revision == null && (!source || (source.kind === 'handwriting' && !source.meeting));
   if (revision != null ? revision !== material.revision : material.edited_by !== 'recognition') return false;
   if (!source) return material.source.kind === 'handwriting' && !material.source.meeting;
   return materialFingerprint(materialSourceReference(material.source)) === materialFingerprint(source);
