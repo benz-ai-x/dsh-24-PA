@@ -192,10 +192,19 @@ function hasAssignment(title: string, qualified: TopicLabel) {
   const { compact, label, clause } = actionScope(title, qualified);
   // A duty can be addressed to a person without a visit or a separator.
   // Its subject is the whole prefix, not a later purpose such as 供我审核.
+  if (/另派|改派|委派/u.test(compact)) return true;
   const sentence = ownerSubject(compact) ? compact : clause;
-  for (const duty of sentence.matchAll(/务必|必须|应当|应该|须(?!知$)|(?<!所)需(?!求)要?|要求(?!书|的|$)|(?<![主重次纪摘必简概])要(?!求|素|点|件)/gu)) {
+  for (const duty of sentence.matchAll(/务必|必须|应当|应该|须(?!知$)|(?<!所)需(?!求)要?|要求(?!书|的|$)|(?<![主重次纪摘必简概])要(?!求)[素点件]?/gu)) {
     const before = sentence.slice(0, duty.index);
+    if (duty[0] === '要求') return true;
     if (ownerSubject(sentence) === before) continue;
+    if (/^要[素点件]$/u.test(duty[0])) {
+      // 要点 can straddle the subject and its predicate (王五要点名).
+      // Only read it as material inside a recognised action.
+      const action = before.slice(ownerSubject(before)?.length ?? 0);
+      if (!before.endsWith('还') && clauseVerb(action)) continue;
+      return true;
+    }
     const after = sentence.slice(duty.index + duty[0].length);
     // A visiting person's time clause is checked with its subject below.
     if (visitTime.exec(before)?.[0] === before && clauseVerb(after)) continue;
