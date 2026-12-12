@@ -18,7 +18,7 @@ import {
   candidateUnknowns, extensionOf, fingerprintOf, normalizeDocument, diffNormalized, sha256Hex,
   cropBox, noteDocumentXml, newReviewToken, reviewCard, systemLine, pendingReviewLine,
   detectImageMediaType, MAX_PAGE_BYTES, MAX_PAGES_PER_NOTE, REVIEW_TOKEN_TTL_MS,
-  type CropSpec, type DoubtSpec, type DiagramSpec, type RecognizedNote, type Region,
+  type CropSpec, type DoubtSpec, type DiagramSpec, type RecognizedNote, type Region, type NoteCandidate,
 } from './handwriting.js';
 import type { PaDb } from './db.js';
 import type { Repos, NoteRow, NotePageRow, NoteVersionRow, WorkItemRow, ActionOperationRow, ReviewReminderRow } from './repo.js';
@@ -29,8 +29,13 @@ import { confirmsQwenImport, parseMaterialDraft, materialDiff, materialFingerpri
 import type { NoteMaterialRow } from './repo/notes.js';
 import { checkMeetingCandidates, collectMeetingMinutes, meetingNoteId, selectMeeting, verifyMinutesDocument, type MeetingContext } from './meeting-material.js';
 
-function publicationContentKey(noteId: string, paramsKey: string, pages: NotePageRow[], crops: CropSpec[]) {
-  return hash(JSON.stringify([noteId, paramsKey, pages.map(p => [p.page_no, p.sha256]), crops.map(c => c.sha256)]));
+// Reuse generated IDs only when the *whole* draft matches position by
+// position. This also covers repeated identical actions within one draft.
+function sameRecognition(original: MaterialDraft, incoming: MaterialDraft, explicit: NoteCandidate[]) {
+  if (original.candidates.length !== incoming.candidates.length) return false;
+  const candidates = incoming.candidates.map((candidate, index) => explicit[index]?.id
+    ? candidate : { ...candidate, id: original.candidates[index]!.id });
+  return materialFingerprint(original) === materialFingerprint({ ...incoming, candidates });
 }
 
 function publicNoteContent(version: NoteVersionRow) {
@@ -539,7 +544,9 @@ export class HandwritingPipeline {
     const existingMaterial = await notes.material(note.id);
     const latest = await notes.latestVersion(note.id);
     const previous = existingMaterial?.draft ?? this.legacyDraft(note, latest, savedPages);
-    const draft = parseMaterialDraft(recognized, previous, savedPages.map(p => p.page_no), note.title);
+    const incoming = parseMaterialDraft(recognized, previous, savedPages.map(p => p.page_no), note.title);
+    const sqlite = this.deps.dbRef().kind === 'sqlite';
+    const draft = sqlite && existingMaterial && sameRecognition(previous, incoming, noteCandidates) ? previous : incoming;
     const material = existingMaterial ?? await notes.initializeMaterial(note.id, latest ? previous : draft, { kind: 'handwriting', type: 'images', title: note.title }, draft);
     await notes.saveRecognition(note.id, draft);
     const localEdits = existingMaterial && existingMaterial.edited_by !== 'recognition';
@@ -548,12 +555,17 @@ export class HandwritingPipeline {
     // A late retry of the same Worker is not a request to roll back the draft.
     // Keep the recognition for comparison. An owner can still save and publish
     // it explicitly as a new revision, even if the text is identical.
-    if (this.deps.dbRef().kind === 'sqlite' && latest && draftChanged && !localEdits) {
-      const paramsKey = sha256Hex(JSON.stringify({ ...draft, materialSource: materialSourceReference(material.source) }));
-      const contentKey = publicationContentKey(note.id, paramsKey, draft.pageOrder.map(no => savedPages.find(p => p.page_no === no)!), crops);
-      if (await notes.earlierRecognition(note.id, item.id, latest.version, contentKey, legacyParamsKey))
+    if (sqlite && draftChanged && !localEdits) {
+      for (const { action, params } of await this.deps.repos().operations.forWork(item.id)) {
+        if (action !== 'note.publish' || params.noteId !== note.id || params.republish || params.version === latest?.version) continue;
+        const prior = await notes.getVersion(`${note.id}:v${params.version}`);
+        // The original content key included generated candidate IDs. Older
+        // publications must instead be compared with their frozen derivation.
+        if (prior && params.recognitionDigest !== legacyParamsKey && noteDerivedContent(prior).derivedStatus === 'ready'
+          && !sameRecognition(this.versionDraft(note, prior, savedPages), draft, noteCandidates)) continue;
         return { noteId: note.id, revision: material.revision, recognized: true, protectedDraft: true, published: false,
-          diff: materialDiff(material.draft, draft), message: '这是先前提交过的识别结果，已保留供对照。当前稿件未变。需要采用时请另存并重新送审。' };
+          diff: materialDiff(material.draft, draft), message: '先前的发布需要核对。新识别只保留供对照。需要采用时请核对后另存并重新送审。' };
+      }
     }
     // A cloud edit may not have been republished locally yet. Check before
     // replacing the draft or superseding its version; unknown is not unchanged.
@@ -643,7 +655,7 @@ export class HandwritingPipeline {
     const operation = await notes.beginPublication({
       noteId: note.id,
       workItemId: item.id,
-      contentKey: publicationContentKey(note.id, paramsKey, pages, crops),
+      contentKey: hash(JSON.stringify([note.id, paramsKey, pages.map(p => [p.page_no, p.sha256]), crops.map(c => c.sha256)])),
       legacyParamsKey: legacyParamsKey ?? paramsKey,
       // Candidate IDs may be regenerated if an intervening version removed
       // an action. Preserve the digest before IDs are allocated.

@@ -422,12 +422,31 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
   async function omitLegacyDraftRevision(status = 'failed') {
     const row = (await f.rt.db.query("select id,params from pa24.action_operation where action='note.publish' and status=$1", [status])).rows[0];
     delete row.params.materialRevision;
+    delete row.params.recognitionDigest;
     await f.rt.db.query('update pa24.action_operation set params=$1 where id=$2', [JSON.stringify(row.params), row.id]);
     return row.id;
   }
 
-  if (sqlite) it.each([true, false])('同一识别交办重放早期稿件时只留对照，不替换当前修订或复用旧审核，保留候选 %s', async keep => {
+  if (sqlite) it.each(['已发布', '结果未知'])('两项相同行动在同一识别稿重放时保留各自编号，原操作%s', async state => {
+    const candidate = { summary: '准备报告', sourceQuote: '李工完成报告' };
+    const repeat = () => submit({ candidates: [candidate, candidate] });
+    if (state === '已发布') await repeat();
+    else {
+      await writeFile(join(f.root, 'lark.json'), JSON.stringify({ ownerOpenId: 'owner', failNext: { command: 'docs.create' } }));
+      await expect(repeat()).rejects.toThrow();
+      await f.rt.db.query("update pa24.action_operation set status='unknown' where action='note.publish'");
+    }
+    const before = (await detail()).material;
+    expect(new Set(before.draft.candidates.map(row => row.id)).size).toBe(2);
+    if (state === '已发布') expect(await repeat()).toMatchObject({ reused: true, version: 1 });
+    else await expect(repeat()).rejects.toThrow('未知');
+    expect((await detail()).material).toMatchObject({ revision: before.revision, draft: before.draft });
+    expect((await calls()).filter(row => row.args.includes('+create'))).toHaveLength(1);
+  });
+
+  if (sqlite) it.each([[true, false], [false, false], [false, true]])('同一识别交办重放早期稿件时只留对照，不替换当前修订或复用旧审核，保留候选 %s，升级前 %s', async (keep, historical) => {
     await submit();
+    if (historical) await omitLegacyDraftRevision('succeeded');
     const second = await submit({ transcript: '后来的识别稿', ...(!keep && { candidates: [{ summary: '另一项' }] }) });
     expect(await submit()).toMatchObject({ protectedDraft: true, published: false });
     const current = await detail();

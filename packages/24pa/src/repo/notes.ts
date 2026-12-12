@@ -96,10 +96,6 @@ export interface ReviewDecisionRow {
   doc_sync_error: string | null;
 }
 
-function legacyPublicationId(workId: string, noteId: string, version: number, paramsKey: string) {
-  return `note.publish:${workId}:${hash(`${noteId}:v${version}\n${paramsKey}`)}`;
-}
-
 export class NoteRepo {
   constructor(private readonly db: PaDb) {}
 
@@ -384,15 +380,6 @@ export class NoteRepo {
     return result.rows;
   }
 
-  async earlierRecognition(noteId: string, workId: string, latestVersion: number, contentKey: string, legacyParamsKey: string) {
-    const { rows } = await this.db.query<Pick<ActionOperationRow, 'id' | 'params'>>(
-      "select id, params from pa24.action_operation where action = 'note.publish' and work_item_id = $1 and params->>'noteId' = $2",
-      [workId, noteId],
-    );
-    return rows.some(({ id, params }) => !params.republish && params.version < latestVersion
-      && (params.recognitionDigest === legacyParamsKey || params.contentKey === contentKey || id === legacyPublicationId(workId, noteId, params.version, legacyParamsKey)));
-  }
-
   /** Reserve the candidate number once, before any document write. The input
    * identity survives version insertion and a restarted publication attempt. */
   async beginPublication(input: { noteId: string; workItemId: string; contentKey: string; legacyParamsKey: string; republish: boolean; materialRevision?: number; recognitionDigest?: string }): Promise<ActionOperationRow> {
@@ -404,7 +391,7 @@ export class NoteRepo {
       const id = `note.publish:${input.workItemId}:content:${input.contentKey}`;
       const existing = attempts.find(row => row.id === id) ?? (input.materialRevision ? attempts.find(row => row.params.materialRevision === input.materialRevision && row.params.contentKey === input.contentKey) : undefined) ?? attempts.find(row =>
         row.work_item_id === input.workItemId && Number.isInteger(row.params?.version) &&
-        row.id === legacyPublicationId(input.workItemId, input.noteId, row.params.version, input.legacyParamsKey),
+        row.id === `note.publish:${input.workItemId}:${hash(`${input.noteId}:v${row.params.version}\n${input.legacyParamsKey}`)}`,
       );
       if (existing) return existing;
       const latest = (await client.query<{ version: number }>('select version from pa24.note_version where note_id = $1 order by version desc limit 1', [input.noteId])).rows[0];
