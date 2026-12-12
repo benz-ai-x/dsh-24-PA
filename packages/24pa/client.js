@@ -298,9 +298,10 @@ window.__ModuleLoader__.load({
           if (state === 'unavailable') return { message: wecomUnavailable() };
           if (state === 'changed') return { message: L('配置或身份已变化，请重新核验。', 'Configuration or identity changed. Check again.'), step: wecomRecheck() };
           if (state === 'timeout') return { message: L('检查超时，结果还不能确定。', 'The check timed out. The outcome is unknown.'), step: wecomRecheck() };
-          if (['unauthorized', 'expired'].includes(state)) {
+          const identityError = state === 'error' && ['identity', 'all'].includes(service.id);
+          if (identityError || ['unauthorized', 'expired'].includes(state)) {
             if (identityVerified === true && wecomPermission(service)) return { message: wecomPermissionMessage(service), step: wecomRenewalNote(service) };
-            if (identityVerified == null) return { message: L('旧记录未核验身份。', 'The saved record does not confirm identity.'), step: wecomRecheck() };
+            if (!identityError && identityVerified == null) return { message: L('旧记录未核验身份。', 'The saved record does not confirm identity.'), step: wecomRecheck() };
             return { message: L('企微身份尚未核验。', 'WeCom identity has not been verified.'), step: wecomConnect() };
           }
           return { message: L('本次检查未通过。', 'This check did not pass.'), step: wecomRecheck() };
@@ -309,8 +310,7 @@ window.__ModuleLoader__.load({
           if (!report) return [];
           if (report.cli?.state !== 'ok') return [wecomInstall()];
           if (report.identity?.state !== 'ok') {
-            if (!report.identity?.reason) return [wecomConnect()];
-            const advice = wecomRecovery({ state: report.identity.reason });
+            const advice = wecomRecovery({ id: 'identity', state: report.identity?.reason || report.identity?.state });
             return [advice.message, advice.step].filter(Boolean);
           }
           const active = (report.services || []).filter(row => row.state !== 'skipped');
@@ -321,6 +321,14 @@ window.__ModuleLoader__.load({
             return h('div', null, advice.message, advice.step && h('div', null, advice.step));
           });
           return steps.length ? steps : [L('已启用的企微服务只读检查通过。', 'Read-only checks passed for the enabled WeCom services.')];
+        };
+        // Historical coverage contains the original source name. Translate only
+        // the fixed suffix, even when the name itself looks like an error.
+        const evidenceCoverage = row => {
+          if (!row.scope.startsWith('source:')) return row.state === 'stale' ? row.scope : knownText(row.coverage) ?? row.scope;
+          const suffix = ['；读/写授权逐项证据，不创建对象', ' · Read and write access are checked separately. No object was created.'];
+          const text = row.coverage || row.scope;
+          return text.endsWith(suffix[0]) ? text.slice(0, -suffix[0].length) + L(...suffix) : text;
         };
         // Saved notices include neutral and successful observations as well as errors.
         // An unknown sentence cannot turn a verified result into a failure.
@@ -338,7 +346,7 @@ window.__ModuleLoader__.load({
             unchecked: 'Not checked yet.', partial: 'Only part of this scope is verified.', disabled: 'Not enabled.' }[row.state];
           return {
             message: knownText(row.message) ?? outcome ?? technicalText(row.message),
-            coverage: knownText(row.coverage) ?? row.scope,
+            coverage: evidenceCoverage(row),
             impact: knownText(row.impact) ?? 'This evidence covers only the indicated scope.',
             nextSteps: row.nextSteps.map(step => knownText(step) ?? 'Review the corresponding settings and repeat the check.'),
           };
@@ -348,8 +356,8 @@ window.__ModuleLoader__.load({
         const evidenceText = row => {
           const id = wecomScope(row.scope);
           if (row.state === 'stale' || id && row.identityChanged) return {
-            message: L('配置或身份已变化，请重新核验。', 'This evidence belongs to an earlier configuration or identity.'),
-            coverage: row.scope, impact: L('旧记录不能证明当前设置可用。', 'It does not verify the current setup.'),
+            message: L('旧配置证据已过期，请重新核验配置和身份。', 'This evidence belongs to an earlier configuration or identity.'),
+            coverage: evidenceCoverage(row), impact: L('旧记录不能证明当前设置可用。', 'It does not verify the current setup.'),
             nextSteps: [L('请对当前生效配置重新核验。', 'Check again with the current configuration.')],
           };
           if (!id) return observationText(row);

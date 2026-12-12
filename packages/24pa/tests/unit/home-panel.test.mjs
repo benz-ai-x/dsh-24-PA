@@ -567,11 +567,12 @@ it.each([
   ['feishu.resource:folder', 'unverified', '未配置', '文档目录（folderToken）未配置：请在「飞书接入」按名称选择并确认保存。', 'Not configured', 'select the document folder by name'],
   ['wecom.calendar', 'fault', '检查超时', '复查', 'timed out', 'Verify the current account'],
   ['wecom.identity', 'fault', '原身份核对失败', '复查', 'did not pass', 'Verify the current account'],
-])('证据和修复依据在切换语言后保留真实状态与下一步 %s', async (scope, state, message, step, result, action) => {
+  ['wecom.identity', 'fault', '全量身份未核验', '复查', 'has not been verified', 'If disconnected', 'error'],
+])('证据和修复依据在切换语言后保留真实状态与下一步 %s', async (scope, state, message, step, result, action, reason) => {
   setupReads(snapshot, vi.fn());
   const next = fetch.getMockImplementation();
   const evidence = [{ scope, configVersion: 'v1', checkedAt: new Date().toISOString(), state,
-    detail: { result: scope === 'wecom.calendar' ? 'timeout' : state }, message, coverage: '检查范围',
+    detail: { result: reason || (scope === 'wecom.calendar' ? 'timeout' : state) }, message, coverage: '检查范围',
     impact: '只证明这次事件覆盖的链路，不证明所有能力。', nextSteps: [step] }];
   fetch.mockImplementation(async (...args) => JSON.parse(args[1].body).endpoint === 'health.snapshot'
     ? { ok: true, json: async () => ({ ok: true, value: { configVersion: 'v1', evidence, tests: [] } }) } : next(...args));
@@ -587,7 +588,36 @@ it.each([
   for (const node of [row, container.querySelector('[aria-label="Repair context"]')]) {
     expect(node.textContent).toContain(result);
     expect(node.textContent).toContain(action);
-    expect(node.textContent).not.toMatch(/The operation could not be completed|scan the code|[\u3400-\u9fff]/);
+    if (reason !== 'error') expect(node.textContent).not.toContain('scan the code');
+    expect(node.textContent).not.toMatch(/The operation could not be completed|[\u3400-\u9fff]/);
   }
+  expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
+});
+
+it('切换语言和证据过期均保留来源原名，名称中的错误关键词不触发错误翻译', async () => {
+  setupReads(snapshot, vi.fn());
+  const next = fetch.getMockImplementation();
+  const names = ['项目未授权', 'Team A', '杭州团队', '项目未授权 · 归档'];
+  const evidence = names.map((name, i) => ({ scope: 'source:source-' + i, checkedAt: new Date().toISOString(),
+    state: i < 2 ? 'verified' : 'stale', configVersion: 'v1', message: '检查结束', impact: '单一来源', nextSteps: [],
+    coverage: 'calendar · feishu · ' + name + '；读/写授权逐项证据，不创建对象' }));
+  fetch.mockImplementation(async (...args) => {
+    const { endpoint } = JSON.parse(args[1].body);
+    const value = endpoint === 'health.snapshot' ? { configVersion: 'v1', evidence, tests: [] }
+      : endpoint === 'sources' ? { entries: names.map((name, i) => ({ id: 'source-' + i, platform: 'feishu', name: '新名称' })) } : null;
+    return value ? { ok: true, json: async () => ({ ok: true, value }) } : next(...args);
+  });
+  await act(async () => poll());
+  await click(container.querySelector('#pa24-tab-setup'));
+  await click(container.querySelector('[aria-label="接入详情：飞书"]'));
+  const texts = () => [...container.querySelectorAll('.pa24-health .pa24-resource')].map(row => row.textContent);
+  expect(texts()).toHaveLength(names.length);
+  names.forEach((name, i) => expect(texts()[i]).toContain('calendar · feishu · ' + name + '；读/写授权'));
+  language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 };
+  await act(async () => localeListener());
+  names.forEach((name, i) => {
+    expect(texts()[i]).toContain('calendar · feishu · ' + name + ' · Read and write');
+    expect(texts()[i]).not.toMatch(/Permission denied|新名称|读\/写授权/);
+  });
   expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
 });
