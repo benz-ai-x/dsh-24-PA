@@ -1,3 +1,4 @@
+import { admitClockSkill } from '../helpers/clock-skill.mjs';
 import { beforeAll, afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -7,7 +8,6 @@ import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
 import { createRepos } from '../../lib/repo.js';
 import { RunControlRepo } from '../../lib/repo/run-control.js';
-import { makeSkillPackage, parseSkillMarkdown } from '../../lib/skill-package.js';
 import { initialRunControl, recordRunStep, checkpointRunTime, blockRun, clearRunBlock, beginRunAttempt, failRunAttempt, runControlSummary, canExecuteRun } from '../../lib/run-control.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 import { SkillRunTemplates } from '../../lib/skill-run-template.js';
@@ -74,13 +74,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`运行控制持久账本
   });
   afterAll(async () => { await db?.close(); await cluster?.stop(); if (root) await rm(root, { recursive: true, force: true }); });
   beforeEach(async () => {
-    const markdown = '---\nname: clock\ndescription: clock\nmetadata:\n  track: agent\n  tools: []\n---\nReturn a result.';
-    let entry = await repos.skills.change({ requestId: randomUUID(), requestHash: 'create', op: 'save', displayName: '计时验证', version: {
-      package_data: makeSkillPackage([{ path: 'SKILL.md', bytes: Buffer.from(markdown) }]), definition: parseSkillMarkdown(markdown), validation_error: null } });
-    entry = await repos.skills.change({ requestId: randomUUID(), requestHash: 'publish', op: 'publish', id: entry.id, expectedRevision: entry.revision, versionId: entry.draft_version });
-    const version = await repos.skills.version(entry.active_version);
-    run = await repos.skillRuns.admit({ request_id: randomUUID(), request_hash: 'run', skill_id: entry.id, version_id: version.id, source_session_id: 'source', workspace_path: '/workspace', mode: 'local', trial: false, expectedRevision: entry.revision,
-      snapshot: { name: '计时验证', definition: version.definition, package: version.package_data, contract: null, parameters: {}, tools: [], permissionHash: 'allowed' } });
+    run = await admitClockSkill(repos, '/workspace');
     await repos.runControls.change(run.id, state => Object.assign(state, initialRunControl(900000, 0)));
     await repos.skillRuns.transition(run.id, 'running', '执行中');
   });

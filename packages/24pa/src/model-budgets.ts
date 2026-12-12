@@ -1,10 +1,10 @@
 import type { DshAgent, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
 import type { Repos } from './repo.js';
 import type { RunInput } from './skill-run-host.js';
-import type { BudgetOwner, BudgetReleaseRow } from './repo/model-budget.js';
+import type { BudgetOwner, BudgetReleaseRow, WakeFailure } from './repo/model-budget.js';
 import { budgetHash, budgetUsage, type BudgetConfig } from './model-budget.js';
-import { agentRelayBody, consumedTurn, turnHasModelInput, canceledInputIds } from './host-turn.js';
-import { canFinishDispatchedStep, budgetBlockKey } from './run-control.js';
+import { submitResumePrompt, ResumePromptRejected, agentRelayBody, consumedTurn, turnHasModelInput, canceledInputIds } from './host-turn.js';
+import { toolStateForResume, canFinishDispatchedStep, budgetBlockKey } from './run-control.js';
 import { directChild } from './subagent-access.js';
 const wakeMarker = (id: string) => `[24PA budget wake: ${id}]`;
 const adopted = (session: DshSession) => new Set(session.ownEvents().filter(event => event.type === 'turn/end' || event.type === 'step/start')
@@ -140,7 +140,7 @@ export class ModelBudgets {
     for (const release of await ctx.repos.modelBudget.releases()) {
       if (release.status !== 'ready' || release.record.error || this.waking.has(release.id) || this.sent.has(release.id)) continue;
       this.waking.add(release.id);
-      let mayHaveDispatched = false;
+      let failure: WakeFailure = 'not-sent';
       try {
         const owner = await ctx.repos.modelBudget.owner(release.run_id), control = await ctx.repos.runControls.get(release.run_id);
         if (!owner || !['running','waiting'].includes(owner.status) || !control || !canFinishDispatchedStep(control.state) || control.state.stop) continue;
@@ -155,7 +155,11 @@ export class ModelBudgets {
         if (!history || history.header.cwd !== ctx.path) throw new Error('原会话历史或工作区归属无法核验。');
         await this.observe(history);
         await ctx.repos.workItems.assertKnownEffects(owner.workId, true);
-        if (owner.kind === 'skill' && (await ctx.repos.skillRuns.calls(owner.runId)).some(call => ['running','unknown'].includes(call.status))) throw new Error('原运行工具动作待核对。');
+        if (owner.kind === 'skill') {
+          const tools = toolStateForResume(await ctx.repos.skillRuns.calls(owner.runId), release.session_id, id => agents?.get?.(id)?.status === 'running');
+          if (tools === 'unknown') throw new Error('原运行工具动作待核对。');
+          if (tools === 'busy') continue;
+        }
         const candidates = owner.kind === 'worker' ? (await ctx.repos.workerRuns.inputs(owner.runId)).flatMap(row => row.message ? [row.message] : [])
           : (await ctx.repos.skillRuns.inputs(owner.runId)).filter(row => row.accepted && row.session_id === release.session_id).map(row => row.message as RunInput);
         const canceled = canceledInputIds(history), adoptedIds = adopted(history);
@@ -169,15 +173,18 @@ export class ModelBudgets {
         if (parentId) {
           const parentAgent = await this.deps.host().sessionController.resolveAgent(parentId); if ('error' in parentAgent) throw parentAgent.error;
           if (!await directChild(this.deps.host(), parentId, release.session_id)) throw new Error('预算恢复不能改变原父子会话。');
-          mayHaveDispatched = true;
+          failure = 'unknown';
           await this.deps.detached(() => this.deps.host().subagents.sendMessage(parentAgent.agent, release.session_id, [{ type: 'text', text: wakeMarker(release.id) }], { signal: new AbortController().signal }));
         } else {
-          mayHaveDispatched = true;
-          const response = await this.deps.detached(() => this.deps.host().sessionController.prompt({ sessionId: release.session_id, requestId: `pa24-budget:${release.id}`, mode: 'queue', content: [{ type: 'text', text: wakeMarker(release.id) }] }, new AbortController().signal));
-          if ('error' in response || !response.accepted) { mayHaveDispatched = false; throw 'error' in response ? response.error : new Error('宿主未接纳预算恢复信号。'); }
+          failure = 'unknown';
+          await this.deps.detached(() => submitResumePrompt(this.deps.host(), {
+            sessionId: release.session_id, requestId: `pa24-budget:${release.id}`, mode: 'queue', content: [{ type: 'text', text: wakeMarker(release.id) }],
+          }));
         }
         this.sent.add(release.id);
-      } catch (error) { await ctx.repos.modelBudget.wakeError(release.id, (error as Error).message, mayHaveDispatched); }
+      } catch (error) {
+        await ctx.repos.modelBudget.wakeError(release.id, error instanceof Error ? error.message : String(error), error instanceof ResumePromptRejected ? 'rejected' : failure);
+      }
       finally { this.waking.delete(release.id); }
     }
   }

@@ -131,7 +131,7 @@ describe('宿主中止与用户取消的证据分界', () => {
   it('冷挂载逐段恢复历史等待，而不是只保留最近一段', async () => {
     const run = { id: 'run', status: 'running', mode: 'local', session_id: 'run', workspace_path: '/workspace', snapshot: {} };
     const repos = {
-      skillRuns: { bySession: async () => run, calls: async () => [] },
+      skillRuns: { bySession: async () => run, calls: async () => [], stepAccess: async () => ({ sessionId: run.session_id, allowed: true }) },
       runControls: { get: async () => ({ state: { blocks: [], waits: [{ start: 1, end: 2 }, { start: 3, end: 4 }] } }), resumes: async () => [] },
     };
     const runs = new SkillRuns({ host: {}, context: () => ({ cwd: '/workspace', binding: 'binding', repos }), packages: {}, template: async () => '' });

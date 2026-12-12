@@ -87,6 +87,20 @@ export function clearRunBlock(state: RunControl, key: string, now = Date.now()):
 export function canFinishDispatchedStep(state: RunControl): boolean {
   return !state.terminal && !state.stop && !state.blocks.some(block => block.kind !== 'budget') && state.executionMs < state.limitMs;
 }
+export const modelStepKey = (sessionId: string, turn: number, step: number): string => `${sessionId}:${turn}:${step}`;
+
+/** A live sibling needs time to report its result. Missing execution
+ * evidence or an unknown result still requires reconciliation. */
+export function toolStateForResume(calls: readonly { status: string; session_id: string | null }[], target: string, executing: (id: string) => boolean) {
+  let busy = false;
+  for (const call of calls) {
+    if (call.status === 'unknown') return 'unknown';
+    if (call.status !== 'running') continue;
+    if (!call.session_id || call.session_id === target || !executing(call.session_id)) return 'unknown';
+    busy = true;
+  }
+  return busy ? 'busy' : 'clear';
+}
 export const budgetBlockKey = (sessionId: string): string => `budget:${sessionId}`;
 /** A resumed input may pass other owned sessions' budget waits. Its own
  * next model request still passes the budget gate and consumes its permit. */

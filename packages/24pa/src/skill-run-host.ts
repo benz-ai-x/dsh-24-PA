@@ -7,7 +7,7 @@ import type { SkillRunRow } from './repo/skill-run.js';
 import { readSkillFile, skillHash, validateSkillPackage } from './skill-package.js';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource, readHostSession } from './host-turn.js';
+import { submitResumePrompt, agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource, readHostSession } from './host-turn.js';
 import { assertActiveSubagentTree, assertDirectChild, assertSubagentAccess, directChild } from './subagent-access.js';
 import type { DispatchBasis } from './dispatch-basis.js';
 import { dispatchedSkillRunHead, routeNoteLine } from './prompts.js';
@@ -55,7 +55,7 @@ interface RunScope {
 }
 export interface RunHooks {
   allowed(): boolean;
-  authorize(): Promise<void>;
+  authorize(toolSession?: string): Promise<void>;
   prepareInput?(session: DshSession, messages: RunInput[]): Promise<RunInput[]>;
   checkBudget?(session: DshSession): Promise<boolean>;
   dispatchModel?(session: DshSession, turn: number, step: number, route: unknown): Promise<void>;
@@ -146,9 +146,9 @@ export class SkillRunHost {
     if (!agent.ctx) throw new Error('宿主未提供运行作用域。');
     const managed = descendant || run.mode === 'business';
     const rootId = run.mode === 'business' ? run.source_session_id : run.session_id;
-    const authorize = async () => {
+    const authorize = async (toolSession?: string) => {
       if (managed) await assertSubagentAccess(this.ctx, agent, parentId!, rootId);
-      await hooks.authorize();
+      await hooks.authorize(toolSession);
     };
     const resourceBase = run.mode === 'local' ? { kind: 'directory', path: this.resources.get(run.id) ?? await this.materialize(run) }
       : { kind: 'opaque', description: '通过 pa24_work skill_resource 读取本次版本的静态资源。' };
@@ -213,7 +213,7 @@ export class SkillRunHost {
       });
       scope.on('tools/execute', async (call, next) => {
         if (call.agent?.id !== agent.id) return next();
-        await authorize();
+        await authorize(agent.id);
         await this.verifyResources(run);
         if (canceled()) throw new Error('原输入已取消，未执行新的工具动作。');
         return hooks.execute(call, next);
@@ -305,8 +305,7 @@ export class SkillRunHost {
       return this.subagents().sendMessage(resolved.agent, run.session_id, content, { signal: new AbortController().signal });
     }
     if (run.mode !== 'local' || !this.live.has(run.session_id)) throw new Error('原运行权限尚未挂载，不能提交补充。');
-    const receipt = await this.ctx.sessionController.prompt({ sessionId: run.session_id, requestId: id, mode: 'queue', content }, new AbortController().signal);
-    if ('error' in receipt || !receipt.accepted) throw 'error' in receipt ? receipt.error : new Error('宿主未接纳补充输入。');
+    await submitResumePrompt(this.ctx, { sessionId: run.session_id, requestId: id, mode: 'queue', content });
     await this.checkpoint(resolved.agent.session);
     const messages = resolved.agent.session.ownEvents().filter(event => event.type === 'agent/inbox/spliced').flatMap(event => event.data.inserted ?? []);
     const accepted = messages.filter(message => message.source?.kind === 'user' && message.source.rpcId === id);

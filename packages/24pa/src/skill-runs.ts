@@ -9,13 +9,13 @@ import { skillContract, skillHash, skillParameters } from './skill-package.js';
 import { captureRunSkill, templateRunParameters } from './skill-selection.js';
 import type { TaskPlanConfiguration, TaskPlanAuthorization } from './task-plan.js';
 import { SkillRunHost, type RunInput, type RunToolCall, type RunToolResult } from './skill-run-host.js';
-import { agentRelayBody, consumedTurn } from './host-turn.js';
+import { ResumePromptRejected, agentRelayBody, consumedTurn } from './host-turn.js';
 import { SkillRunNative, uncertainTool } from './skill-run-native.js';
 import { skillDelegationTools } from './local-tool-access.js';
 import { skillRequirements } from './skill-requirements.js';
 import { SkillRunClock } from './skill-run-clock.js';
 import { SkillRunTemplates } from './skill-run-template.js';
-import { initialRunControl, canFinishDispatchedStep, beginRunAttempt, blockRun, clearRunBlock, runControlSummary, type RunBlockKind } from './run-control.js';
+import { toolStateForResume, initialRunControl, beginRunAttempt, blockRun, clearRunBlock, runControlSummary, type RunBlockKind } from './run-control.js';
 import { isDeepStrictEqual } from 'node:util';
 import { planTriggerId } from './repo/plan-trigger.js';
 import { actionGrants, type SkillDispatch } from './work-router.js';
@@ -378,9 +378,8 @@ export class SkillRuns {
     }
     let state = this.active.get(run.id);
     if (!state) {
-      const control = await context.repos.runControls.get(run.id);
-      const budgetOnly = control && control.state.blocks.some(block => block.kind === 'budget') && canFinishDispatchedStep(control.state);
-      state = { run, binding: context.binding, allowed: run.status === 'running' || (run.status === 'waiting' && !!budgetOnly) };
+      const { allowed } = await repo.stepAccess(run.id, agent.id);
+      state = { run, binding: context.binding, allowed };
       this.active.set(run.id, state);
       const unknown = (await repo.calls(run.id)).some(call => ['running', 'unknown'].includes(call.status));
       if (unknown) { state.allowed = false; await this.block(run, '上次工具执行缺少确定回执，须先核对实际结果。'); }
@@ -392,7 +391,7 @@ export class SkillRuns {
     const delegatedWork = descendant ? await context.repos.workItems.get(agent.id) : null;
     await this.host.mount(agent, run, {
       allowed: () => owner.allowed && this.deps.context()?.binding === owner.binding && this.deps.permissionHash(run.snapshot.plan?.authorization) === run.snapshot.permissionHash,
-      authorize: () => this.authorize(run, owner.binding),
+      authorize: toolSession => this.authorize(run, owner.binding, toolSession),
       prepareInput: (session, messages) => this.deps.budget?.inputs(run.id, session, messages) ?? Promise.resolve(messages),
       // A delegated business WorkItem has its own WorkerRuns budget gate.
       checkBudget: delegatedWork ? undefined : session => this.deps.budget?.check(run.id, session) ?? Promise.resolve(true),
@@ -499,9 +498,13 @@ export class SkillRuns {
       if ((await this.pendingInputs(run)).length || (await context.repos.runControls.resumes(run.id)).some(row => row.status !== 'submitted')) { await this.dispatchResumes(run, true); return this.inspect(input); }
     }
     const content = [{ type: 'text', text: `[24PA resume: ${id}]\n${recheck ? '主人已要求重新检查，原阻断已解除。' : `主人补充：${String(input.instruction).trim()}`}\n沿原运行继续剩余工作，不重做已有成功回执的步骤；原有权限和累计执行时限保持。` }];
+    // A maintenance pass may already own dispatch with an older view of the
+    // inbox. Persist new blockers together with the supplement in that case too.
+    const issues = recheck ? [] : await this.currentIssues(run);
     await context.repos.runControls.prepareResume({ runId: run.id, requestId: id, hash, message: { content }, change: state => {
       if (!recheck) {
         if (!state.blocks.some(block => block.key === 'input' && block.kind === 'input')) throw new Error('此运行没有待补充的信息；其他阻断请通过对应入口处理。');
+        for (const issue of issues) blockRun(state, issue);
         clearRunBlock(state, 'input');
       }
     } });
@@ -526,7 +529,9 @@ export class SkillRuns {
     const refreshed = await controls.get(run.id);
     if (!refreshed || !await controls.canResume(run, refreshed.state) || this.clockLive(run.session_id)) return true;
     await this.native.flush(run.id);
-    if ((await context.repos.skillRuns.calls(run.id)).some(call => ['running', 'unknown'].includes(call.status)) || (await context.repos.skillRuns.unresolvedOperations(run.work_item_id)).length) {
+    const tools = toolStateForResume(await context.repos.skillRuns.calls(run.id), run.session_id, id => this.host.executing(id));
+    if (tools === 'busy') return true;
+    if (tools === 'unknown' || (await context.repos.skillRuns.unresolvedOperations(run.work_item_id)).length) {
       await this.block(run, '原运行仍有未决动作，不能用补充绕过核对。'); return true;
     }
     if (originals.length) {
@@ -554,6 +559,7 @@ export class SkillRuns {
         if (!await controls.submitted(row.request_id, nativeId)) throw new Error('同一补充出现多个原生输入，须核对。');
       } catch (error) {
         await this.diagnostic(run.id, 'resume', error);
+        if (error instanceof ResumePromptRejected && await context.repos.modelBudget.rejectResume(run.id, row.request_id, error.message)) return true;
         await controls.unknown(row.request_id);
         await this.block(run, `补充提交结果待核对：${errorText(error)}`);
         return true;
@@ -605,7 +611,7 @@ export class SkillRuns {
     await context.repos.runControls.change(run.id, state => blockRun(state, { key, kind, reason }));
     await context.repos.skillRuns.transition(run.id, 'waiting', reason);
   }
-  private async refreshBlocks(run: SkillRunRow, revalidate = false): Promise<void> {
+  private async currentIssues(run: SkillRunRow) {
     const issues: Array<{ key: string; kind: RunBlockKind; reason: string }> = [];
     if (this.deps.permissionHash(run.snapshot.plan?.authorization) !== run.snapshot.permissionHash) issues.push({ key: 'current-authorization', kind: 'authorization', reason: '身份或授权配置与原运行不同；恢复原范围后可重新检查。' });
     try { await this.verifyPlan(run); } catch (error) { issues.push({ key: 'current-plan', kind: 'authorization', reason: errorText(error) }); }
@@ -613,7 +619,10 @@ export class SkillRuns {
     if (missing.length) issues.push({ key: 'current-dependencies', kind: 'dependency', reason: missing.join('；') });
     if (run.mode === 'business') try { this.deps.checkBusiness(run.snapshot.definition.name, run.snapshot.contract?.actions ?? []); }
     catch (error) { issues.push({ key: 'current-business', kind: 'authorization', reason: errorText(error) }); }
-    const context = this.context();
+    return issues;
+  }
+  private async refreshBlocks(run: SkillRunRow, revalidate = false): Promise<void> {
+    const issues = await this.currentIssues(run), context = this.context();
     const control = await context.repos.runControls.change(run.id, state => {
       if (state.terminal) return;
       for (const key of ['current-authorization', 'current-dependencies', 'current-business', 'current-plan']) {
@@ -624,12 +633,10 @@ export class SkillRuns {
     });
     if (control.state.blocks.length && !control.state.terminal) await context.repos.skillRuns.transition(run.id, 'waiting', control.state.blocks.map(block => block.reason).join('；'));
   }
-  private async authorize(run: SkillRunRow, binding: string): Promise<void> {
-    const context = this.context(binding), current = await context.repos.skillRuns.get(run.id);
-    const control = await context.repos.runControls.get(run.id);
-    if (control && !canFinishDispatchedStep(control.state)) throw new Error(control.state.blocks.map(block => block.reason).join('；') || '原运行不可继续。');
-    const budgetWaiting = current?.status === 'waiting' && control?.state.blocks.some(block => block.kind === 'budget');
-    if (this.active.get(run.id)?.allowed === false || (current?.status !== 'running' && !budgetWaiting)) throw new Error('运行已停止或等待处理，不能继续执行。');
+  private async authorize(run: SkillRunRow, binding: string, toolSession?: string): Promise<void> {
+    const context = this.context(binding);
+    const access = await context.repos.skillRuns.stepAccess(run.id, toolSession);
+    if (this.active.get(run.id)?.allowed === false || !access.allowed) throw new Error(access.reason ?? '运行已停止或等待处理，不能继续执行。');
     if (this.deps.permissionHash(run.snapshot.plan?.authorization) !== run.snapshot.permissionHash) {
       await this.waitForBlock(run, 'current-authorization', 'authorization', '身份或授权配置与原运行不同；恢复原范围后可重新检查。');
       throw new Error('当前身份或授权发生变化，等待处理。');
@@ -658,7 +665,7 @@ export class SkillRuns {
   }
   private async execute(run: SkillRunRow, binding: string, call: RunToolCall, next: () => Promise<RunToolResult>) {
     const context = this.context(binding), repo = context.repos.skillRuns;
-    await this.authorize(run, binding);
+    await this.authorize(run, binding, call.agent?.id);
     await repo.beginCall(run.id, call.callId, call.name, call.arguments, call.agent?.id, call.rootCallId);
     try {
       // A native subagent/job outlives this tool call. Its callbacks acquire

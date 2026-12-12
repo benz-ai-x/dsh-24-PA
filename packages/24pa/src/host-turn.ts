@@ -1,4 +1,22 @@
-import type { ContentBlock, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
+import type { ContentBlock, PromptRequest, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
+
+export class ResumePromptRejected extends Error {}
+
+/** DSH 0.3.0-alpha.1 rechecks the request receipt before reporting agent-busy.
+ * Only classify a failure of prompt itself, never a later checkpoint error. */
+export async function submitResumePrompt(host: DshContext, input: PromptRequest): Promise<void> {
+  try {
+    const receipt = await host.sessionController.prompt(input, new AbortController().signal);
+    if ('error' in receipt) throw new ResumePromptRejected(receipt.error.message, { cause: receipt.error });
+    if (!receipt.accepted) throw new ResumePromptRejected('宿主未接纳恢复输入。');
+  } catch (error) {
+    if (error && typeof error === 'object' && 'isDSHRemoteError' in error && error.isDSHRemoteError === true
+      && 'code' in error && error.code === 'session/agent-busy') {
+      throw new ResumePromptRejected('宿主忙，未接纳恢复输入。', { cause: error });
+    }
+    throw error;
+  }
+}
 
 export function agentRelayBody(message: any, parentId: string): ContentBlock[] | null {
   if (message.source?.kind !== 'agent-message' || message.source.senderSessionId !== parentId || message.content.length < 1) return null;
