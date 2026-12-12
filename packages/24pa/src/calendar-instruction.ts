@@ -120,7 +120,7 @@ function meetingTopic(summary: string, sources: CalendarInstructionSource[]) {
     const prefix = summary.slice(0, noun.index).trim();
     if (!prefix) { recognized = true; continue; }
     const subject = prefix.replace(/的$/u, '').trim();
-    if (!subject || subject.startsWith('的')) continue;
+    if (!subject) continue;
     const qualifier = /^(.+?)(公司|项目)$/u.exec(subject);
     const label = qualifier ? qualifier[1]!.trim() : subject;
     const tokens = label.split(/\s+/u);
