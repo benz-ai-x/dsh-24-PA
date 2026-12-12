@@ -21,6 +21,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${ba
   const makePipeline = () => {
     const operations = new ExternalOperations(() => repos.operations);
     return new HandwritingPipeline({
+      assertMaterialAccess: async () => {},
       repos: () => repos,
       config: () => ({ mode: 'feishu', larkProfile: 'default', folderToken: 'folder', ownerOpenId: 'owner', workerModels: {} }),
       cli: () => ({ bin, timeoutMs: 5_000, source: 'config' }),

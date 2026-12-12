@@ -320,6 +320,7 @@ describe('M02 管理界面', () => {
     await open('运行记录'); await click(button('查看执行与投递'));
     const verify = () => {
       expect(container.textContent).toContain('已返回原行动对象');
+      expect(container.textContent).toContain('历史操作已记录，原对象待核对');
       expect(container.textContent).toContain('c-123');
       expect(container.textContent).not.toMatch(/private-(authorization|account|session)/);
       expect(container.querySelector('a[href="https://example.test/original-task"]')).not.toBeNull();

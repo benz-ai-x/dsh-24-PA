@@ -3,7 +3,7 @@
 import type { PaDb, PaQueryer } from '../db.js';
 import type { ActionOperationRow } from './work.js';
 import { hash } from '../util.js';
-import { qwenMaterialType, type MaterialDraft, type MaterialSource, type QwenAccess, type QwenReadObservation } from '../material-draft.js';
+import { qwenEditsFor, qwenMaterialType, type MaterialDraft, type MaterialSource, type QwenAccess, type QwenReadObservation } from '../material-draft.js';
 
 export interface NoteMaterialRow {
   note_id: string; revision: number; draft: MaterialDraft; recognition: MaterialDraft | null;
@@ -99,6 +99,14 @@ export interface ReviewDecisionRow {
 export class NoteRepo {
   constructor(private readonly db: PaDb) {}
 
+  /** Check both ends of an import. A missing material row cannot turn a
+   * local recording into a note that background sessions may quote. */
+  async isLocalMaterial(noteId: string) {
+    if (!noteId || this.db.kind !== 'sqlite') return false;
+    const [note, material] = await Promise.all([this.getNote(noteId), this.material(noteId)]);
+    return [note?.origin, material?.source?.kind].some(kind => kind === 'qwennote' || kind === 'meeting-minutes');
+  }
+
   async material(noteId: string): Promise<NoteMaterialRow | null> {
     return (await this.db.query<NoteMaterialRow>('select * from pa24.note_material where note_id = $1', [noteId])).rows[0] ?? null;
   }
@@ -140,6 +148,23 @@ export class NoteRepo {
       values ($1,$2,$3,$4,$5,$6) on conflict (note_id, candidate_id) do nothing`, [row.note_id, row.candidate_id, row.operation_id, row.version_id, JSON.stringify(row.parameters), JSON.stringify(row.authorization_record)]);
     return (await this.actionLinks(row.note_id)).find(link => link.candidate_id === row.candidate_id)!;
   }
+  // The call itself invalidates older receipts durably. While the host is
+  // still executing it, an overlapping read cannot vouch for the final body.
+  private readonly pendingEdits = new Map<string, QwenReadObservation>();
+  private async qwenChangedSince(tool: string, recordingId: string, since: string | Date) {
+    const type = qwenMaterialType(tool);
+    if (!type) return true;
+    const edits = qwenEditsFor(type);
+    for (const edit of this.pendingEdits.values()) {
+      if (edits.includes(edit.toolName) && (!edit.recordingId || edit.recordingId === recordingId)) return true;
+    }
+    // Changing local tool configuration cannot undo a remote edit. Unknown
+    // targets conservatively invalidate the affected body types until reread.
+    return (await this.db.query(`select 1 from pa24.material_read_evidence where tool_name = any($1)
+      and (recording_id is null or recording_id = $2) and state <> 'failed' and read_at >= $3 limit 1`,
+      [edits, recordingId, since])).rowCount > 0;
+  }
+
   async recordReadEvidence(input: QwenReadObservation): Promise<void> {
     const values = [input.sessionId, input.callId, input.toolName, input.configuration, input.state, input.readAt];
     if (this.db.kind !== 'sqlite') {
@@ -147,6 +172,19 @@ export class NoteRepo {
         values ($1,$2,$3,$4,$5,$6) on conflict (session_id, call_id) do nothing`, values);
       return;
     }
+    if (qwenEditsFor('minutes').includes(input.toolName)) {
+      const key = JSON.stringify([input.sessionId, input.callId]);
+      if (input.pendingEdit) this.pendingEdits.set(key, input);
+      await this.db.query(`insert into pa24.material_read_evidence (session_id, call_id, tool_name, configuration, state, read_at, recording_id)
+        values ($1,$2,$3,$4,$5,$6,$7)
+        on conflict (session_id, call_id) do update set state = excluded.state, read_at = excluded.read_at
+          where excluded.tool_name = tool_name and excluded.recording_id is recording_id and excluded.read_at >= read_at`,
+        [...values, input.recordingId ?? null]);
+      if (!input.pendingEdit) this.pendingEdits.delete(key);
+      return;
+    }
+    if (input.state === 'succeeded' && input.recordingId
+      && await this.qwenChangedSince(input.toolName, input.recordingId, input.startedAt ?? input.readAt)) values[4] = 'unverified';
     // A duplicate callId with contradictory evidence must not leave a positive receipt.
     await this.db.query(`insert into pa24.material_read_evidence (session_id, call_id, tool_name, configuration, state, read_at,
         recording_id, account_fingerprint, body_digest)
@@ -159,12 +197,17 @@ export class NoteRepo {
   }
 
   async latestReadEvidence(access: QwenAccess) {
-    if (!access.tools.length) return null;
-    const sqlite = this.db.kind === 'sqlite';
+    if (this.db.kind === 'postgres')
+      return (await this.db.query('select tool_name, read_at, state from pa24.material_read_evidence where configuration = $1 order by read_at desc limit 1', [access.configuration])).rows[0] ?? null;
+    const readers = access.tools.map(tool => tool.name).filter(name => qwenMaterialType(name));
+    if (!readers.length) return null;
     const row = (await this.db.query<{ tool_name: string; read_at: Date; state: string; recording_id: string | null }>(
-      `select tool_name, read_at, state, ${sqlite ? 'recording_id' : 'null as recording_id'} from pa24.material_read_evidence
-       where configuration = $1 order by read_at desc${sqlite ? ', rowid desc' : ''} limit 1`, [access.configuration])).rows[0];
-    if (!row || !access.tools.some(tool => tool.name === row.tool_name)) return null;
+      `select tool_name, read_at, state, recording_id from pa24.material_read_evidence
+       where configuration = $1 and tool_name = any($2) order by read_at desc, rowid desc limit 1`,
+      [access.configuration, readers])).rows[0];
+    if (!row) return null;
+    if (row.state === 'succeeded' && row.recording_id
+      && await this.qwenChangedSince(row.tool_name, row.recording_id, row.read_at)) row.state = 'unverified';
     return row;
   }
 
@@ -181,15 +224,17 @@ export class NoteRepo {
       return (await this.db.query(`select 1 from pa24.material_read_evidence where configuration = $1 and tool_name = $2
         and session_id = $3 and call_id = $4 and read_at = $5 and state = 'succeeded'`, values)).rowCount === 1;
     }
-    return (await this.db.query(`select 1 from pa24.material_read_evidence
-      where configuration = $1 and tool_name = $2 and session_id = $3 and call_id = $4 and read_at = $5
-        and state = 'succeeded' and recording_id = $6 and account_fingerprint = $7 and body_digest = $8
+    const latest = (await this.db.query<{ read_at: Date; state: string; account_fingerprint: string; body_digest: string }>(
+      `select read_at, state, account_fingerprint, body_digest from pa24.material_read_evidence
+        where configuration = $1 and tool_name = $2 and recording_id = $6
+        and exists (select 1 from pa24.material_read_evidence
+          where configuration = $1 and tool_name = $2 and session_id = $3 and call_id = $4 and read_at = $5
+          and state = 'succeeded' and recording_id = $6 and account_fingerprint = $7 and body_digest = $8)
         and $7 = (select account_fingerprint from pa24.material_read_evidence
           where configuration = $1 and account_fingerprint is not null order by read_at desc, rowid desc limit 1)
-        and $8 = (select case when state = 'succeeded' and account_fingerprint = $7 then body_digest end
-          from pa24.material_read_evidence where configuration = $1 and tool_name = $2 and recording_id = $6
-          order by read_at desc, rowid desc limit 1)`,
-      [...values, source.recordingId, source.accountFingerprint, source.bodyDigest])).rowCount === 1;
+        order by read_at desc, rowid desc limit 1`, [...values, source.recordingId, source.accountFingerprint, source.bodyDigest])).rows[0];
+    return latest?.state === 'succeeded' && latest.account_fingerprint === source.accountFingerprint
+      && latest.body_digest === source.bodyDigest && !await this.qwenChangedSince(source.toolName, source.recordingId, latest.read_at);
   }
 
   async materialCounts(hidden: string[] = []): Promise<Record<string, number>> {

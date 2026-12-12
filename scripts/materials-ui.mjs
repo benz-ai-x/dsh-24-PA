@@ -223,6 +223,7 @@ try {
     await key('ArrowRight', 39); await expectTab('recognition'); await matrix(lang, 'recognition', materialTab('recognition'));
     await key('End', 35); await expectTab('actions'); await key('ArrowLeft', 37); await expectTab('version');
     await expectText('#pa24-material-content', zh ? '审核凭证与状态同步' : 'Review decisions and status sync');
+    await expectText('#pa24-material-content', zh ? '审核范围 · 正文和候选行动' : 'Review scope · Body and candidate actions');
     await expectText('#pa24-material-content', '会后请准备报告');
     await matrix(lang, 'version', materialTab('version'));
     if (zh) {
@@ -325,11 +326,16 @@ try {
   const linked = await detail();
   assert.equal(linked.meeting.event.id, 'sample-b_0');
   assert.ok(linked.material.revision > revision && !linked.candidates[1].facts.executable);
+  assert.ok(!linked.frozenMeeting.event);
+  await shot('linked-meeting');
+  await tabTo(materialTab('original')); await key('End', 35); await key('ArrowLeft', 37); await expectTab('version');
+  await expectText('#pa24-material-content', 'No verified event linked to this version.');
+  assert.ok(!await evaluate(sel('#pa24-material-content') + ".textContent.includes('sample-b_0')"));
   assert.deepEqual(await evaluate('materialProbe.actions'), ['link_meeting']);
   assert.equal((await calls()).length, after);
   assert.deepEqual(await totals(), expected);
   assert.deepEqual(ui.errors, []);
-  await shot('linked-meeting');
+  await shot('frozen-meeting');
   report.actions.push('link_meeting');
   report.passed = true;
 } catch (error) {

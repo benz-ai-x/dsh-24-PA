@@ -55,7 +55,7 @@ function minutesFingerprint(minutes: MinutesRow, candidateIds: string[]) {
 }
 
 async function checkOriginal(repos: Repos, owner: string, source: MaterialSource) {
-  if (!source.minutesId || !owner || source.ownerOpenId !== owner) throw new Error(missingMinutes);
+  if (source.kind !== 'meeting-minutes' || !source.minutesId || !owner || source.ownerOpenId !== owner) throw new Error(missingMinutes);
   const { minutes, memo } = await original(repos, source.minutesId);
   const ids = source.candidateIds;
   if (source.type !== 'minutes' || source.reference !== minutes.id || source.memoId !== memo.id
@@ -209,7 +209,7 @@ export async function meetingDetail(ctx: MeetingContext, material: NoteMaterialR
   const recordings = new Set<string>(), minutes = new Set<string>();
   async function include(row: NoteMaterialRow, source: MaterialSource) {
     if (source.kind === 'qwennote') {
-      if (!source.recordingId || source.recordingId !== row.source.recordingId || source.accountFingerprint !== row.source.accountFingerprint
+      if (row.source.kind !== 'qwennote' || !source.recordingId || source.recordingId !== row.source.recordingId || source.accountFingerprint !== row.source.accountFingerprint
         || !await ctx.canRead?.(row.source)) return false;
       recordings.add(source.recordingId);
     } else if (source.kind === 'meeting-minutes') {
@@ -246,9 +246,9 @@ export async function meetingDetail(ctx: MeetingContext, material: NoteMaterialR
   // Several documents can belong to one meeting. Never imply that an
   // arbitrary first match is the source document for another material.
   if (!minutes.size) result.missing.push('缺少会议纪要。');
-  else result.minutesId = selected?.minutesId ?? (minutes.size === 1 ? [...minutes][0] : undefined);
+  else result.minutesId = (selected?.kind === 'meeting-minutes' ? selected.minutesId : undefined) ?? (minutes.size === 1 ? [...minutes][0] : undefined);
   if (!recordings.size) result.missing.push('缺少已核实的听记。');
-  else result.recordingId = selected?.recordingId ?? (recordings.size === 1 ? [...recordings][0] : undefined);
+  else result.recordingId = (selected?.kind === 'qwennote' ? selected.recordingId : undefined) ?? (recordings.size === 1 ? [...recordings][0] : undefined);
   if (!handwritten) result.missing.push('缺少手写原稿。');
   return result;
 }

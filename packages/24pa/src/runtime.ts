@@ -1,6 +1,6 @@
 import { meetingDetail, assertMeetingSource } from './meeting-material.js';
 import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
-import { candidateDestination, candidateFingerprint, type CandidateSources } from './candidate-target.js';
+import { noteOperationKey, registerNoteAction, candidateDestination, candidateFingerprint, type CandidateSources } from './candidate-target.js';
 import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js';
 import { readLedgerObject } from './ontology-records.js';
 import { readMemoryObject } from './ontology-memory.js';
@@ -380,7 +380,13 @@ export class PaRuntime {
   private reviewReminderTimer: NodeJS.Timeout | null = null;
   private reviewReminding = false;
 
-  private readonly externalOperations = new ExternalOperations(() => this.repos!.operations);
+  private readonly externalOperations = new ExternalOperations(() => this.repos!.operations,
+    async input => {
+      const repos = this.repos!;
+      const noteId = (input.params as { noteId: string }).noteId;
+      await this.checkMaterialAccess(noteId, true);
+      return this.dbRef.withTransaction(() => registerNoteAction(repos, input));
+    });
   private readonly outboxDelivery = new OutboxDelivery({
     repo: () => this.repos!.outbox,
     routes: () => this.repos!.messageRoutes,
@@ -494,6 +500,7 @@ export class PaRuntime {
     trackWorkItem: item => this.trackWorkItem(item),
     roleFor: agent => this.roleFor(agent),
     reviewQueue: () => this.reviewQueue(),
+    assertMaterialAccess: async noteId => { await this.checkMaterialAccess(noteId, true); },
     usage: this.usage,
     dbRef: () => this.dbRef,
   });
@@ -3774,12 +3781,22 @@ export class PaRuntime {
   // ---- session events: committed results become deliveries -----------------
 
   onSessionEvent(session: DshSession, event: { type: string; data: Record<string, any> }): void {
-    if (!this.closed && event.type === 'tool/result') {
+    if (!this.closed && (event.type === 'tool/result'
+      || (event.type === 'tool/call' && String(event.data.name).startsWith('mcp__qwennote__')))) {
       const binding = this.workspaceBinding;
       void this.executions.afterTransition(async () => {
         if (binding !== this.workspaceBinding || !this.repos || !this.config || session.header.cwd !== this.workspace?.statePath || session.header.parentSession || session.header.origin === 'subagent' || session.header.agentPreset !== 'pa24' || session.id === this.accessSessionId || this.weixin.remote(session.id)) return;
+        if (this.dbRef.kind === 'postgres') {
+          if (event.type !== 'tool/result') return;
+          const callId = event.data.message?.toolCallId;
+          const call = session.ownEvents().find(e => e.type === 'tool/call' && e.data.callId === callId && String(e.data.name).startsWith('mcp__qwennote__'));
+          if (!call || !this.config.extraLocalTools.some(name => name === call.data.name || name === 'mcp__qwennote__*')) return;
+          const readable = !event.data.message?.isError && !event.data.error && event.data.message?.content?.some((b: any) => b.type === 'text' && b.text?.trim());
+          await this.repos.notes.recordReadEvidence({ sessionId: session.id, callId: String(callId), toolName: String(call.data.name), configuration: this.qwenAccess().configuration, readAt: new Date().toISOString(), state: readable ? 'succeeded' : 'failed' });
+          return;
+        }
         if (!this.extraToolResolution?.active.some(name => name.startsWith('mcp__qwennote__'))) return;
-        const receipt = qwenReadObservation(session, event.data.message?.toolCallId, this.qwenAccess());
+        const receipt = qwenReadObservation(session, event.data.callId ?? event.data.message?.toolCallId, this.qwenAccess());
         if (receipt) await this.repos.notes.recordReadEvidence(receipt);
       }).catch(error => { if (!this.closed) console.warn(`[pa24] 听记读取证据保存失败：${(error as Error).message}`); });
     }
@@ -3932,7 +3949,7 @@ export class PaRuntime {
       ? panelInput ? { ...panelInput, authority: this.planConversationAuthority() } : await this.captureOwnerInput(agent) : null;
     let note: NoteRow | null = null;
     if (String(args.worker) === 'handwriting') {
-      if (await this.isLocalMaterial(String(args.noteId ?? ''))) throw new Error('手写整理仅可读取已收集的图片原稿。');
+      if (await this.repos!.notes.isLocalMaterial(String(args.noteId ?? ''))) throw new Error('手写整理仅可读取已收集的图片原稿。');
       if (!args.noteId || !String(args.noteId).trim()) throw new Error('手写整理需要携带 noteId（先由飞书拍照收集原稿，编号形如 N-1）。');
       note = await this.repos!.notes.getNote(String(args.noteId).trim());
       if (!note) throw new Error(`笔记 ${args.noteId} 不存在；请先用飞书拍照发送手写页。`);
@@ -4237,6 +4254,17 @@ export class PaRuntime {
     });
   }
 
+  private async visibleMaterialWork(item: WorkItemRow, local: boolean) {
+    if (this.dbRef.kind !== 'sqlite' || !item.id.startsWith('pa24-material-')) return true;
+    try {
+      const { noteId } = JSON.parse(item.instruction);
+      if (typeof noteId !== 'string' || !noteId || !await this.repos!.notes.getNote(noteId)) return false;
+      if (!local && await this.repos!.notes.isLocalMaterial(noteId)) return false;
+      await this.checkMaterialAccess(noteId);
+      return true;
+    } catch { return false; }
+  }
+
   async control(args: { action: string; workId?: string; instruction?: string; requestId?: string; expectedRevision?: number; [key: string]: unknown }, agent: DshAgent): Promise<unknown> {
     return this.executions.run(async () => {
       await this.assertCall(agent);
@@ -4247,12 +4275,15 @@ export class PaRuntime {
       if (args.action === 'list') {
         const items = await repos.workItems.list(undefined, 50);
         if (remote) return { items: items.filter(item => this.remoteBusinessWork(item, agent.id)).map(item => this.remoteWorkView(item)) };
-        return { items: items.map(({ instruction, result_ref, ...view }) => view) };
+        const visible = [];
+        for (const item of items) if (await this.visibleMaterialWork(item, role === 'local-robot')) visible.push(item);
+        return { items: visible.map(({ instruction, result_ref, ...view }) => view) };
       }
       const id = String(args.workId ?? '');
       const item = await repos.workItems.get(id);
       if (!item) throw new Error('事项不存在。');
       if (remote && !this.remoteBusinessWork(item, agent.id)) throw new Error('事项不存在。');
+      if (!await this.visibleMaterialWork(item, role === 'local-robot')) throw new Error('事项不存在。');
       if (remote) {
         const owner = await this.captureOwnerInput(agent);
         const ids = owner?.messages.length === 1 ? weixinWorkIds(owner.messages[0]!.text) : [];
@@ -5499,8 +5530,7 @@ export class PaRuntime {
       }
       const candidateId = candidate.id ?? `legacy-${version.version}-${index}`;
       let linked = links.find(link => link.candidate_id === candidateId);
-      const legacy = /^legacy-(\d+)-(\d+)$/.exec(candidateId);
-      const operationId = linked?.operation_id ?? (legacy ? `note.action:${noteId}:v${legacy[1]}:${legacy[2]}` : `note.action:${noteId}:v${version.version}:${index}`);
+      const operationId = linked?.operation_id ?? noteOperationKey(noteId, version.version, candidateId, index);
       const previous = await this.repos!.operations.get(operationId);
       const unknowns = candidateUnknowns(candidate, index, Array.isArray(derived.unknowns) ? derived.unknowns : []);
       const requestedClarification = Array.isArray(args.clarifications) ? args.clarifications.find((entry: any) => entry?.index === index) as Record<string, any> | undefined : undefined;
@@ -5568,7 +5598,7 @@ export class PaRuntime {
       const authorization = previous?.params.request?._authorization ?? { noteId, versionId, candidateId, index, instruction: previous?.params.instruction ?? instruction, owner: this.config!.ownerOpenId,
         sourceSessionId: previous?.params.sourceSessionId ?? item.parent_session_id, sourceQuote: candidate.sourceQuote, parametersFingerprint, ...(destination && { destination }), ...(clarification ? { clarification } : {}) };
       try {
-        if (!linked) await this.repos!.notes.linkAction({ note_id: noteId, candidate_id: candidateId, operation_id: operationId, version_id: versionId, parameters, authorization_record: authorization });
+        if (!target && !linked) await this.repos!.notes.linkAction({ note_id: noteId, candidate_id: candidateId, operation_id: operationId, version_id: versionId, parameters, authorization_record: authorization });
         if (candidate.start && candidate.end) {
           const created = (await this.calendarWrite(item, 'create', { ...parameters, ...fixed, timeZone: previous?.params.timeZone, _authorization: authorization }, operationId)) as { eventId?: string; url?: string | null };
           results.push({ index, candidateId, ok: true, kind: 'calendar', sourceQuote: candidate.sourceQuote ?? null, ...(created as object) });
@@ -5608,7 +5638,7 @@ export class PaRuntime {
     const versions = await this.repos!.notes.versionsWithDecisions(30);
     const items = [];
     for (const row of versions) {
-      if (await this.isLocalMaterial(row.note_id)) continue;
+      if (await this.repos!.notes.isLocalMaterial(row.note_id)) continue;
       const content = noteDerivedContent(row);
       const transcript = String(content.transcript ?? '');
       const summary = String(content.summary ?? '');
@@ -5938,30 +5968,29 @@ export class PaRuntime {
     });
   }
 
-  private async isLocalMaterial(noteId: string) {
-    if (!noteId || this.dbRef.kind !== 'sqlite') return false;
-    const notes = this.repos!.notes;
-    const [note, material] = await Promise.all([notes.getNote(noteId), notes.material(noteId)]);
-    return [note?.origin, material?.source?.kind].some(kind => kind === 'qwennote' || kind === 'meeting-minutes');
-  }
-
   async notesTool(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
     return this.executions.run(async () => {
       const action = String(args.action ?? '');
-      if (this.dbRef.kind === 'sqlite' && this.roleFor(agent) !== 'local-robot') {
+      const role = this.roleFor(agent);
+      if (role !== 'local-robot' && role !== 'feishu-access') throw new Error('资料操作只向绑定工作区的24私助会话开放。');
+      let noteId = String(args.noteId ?? '');
+      if (action === 'remind_control' && args.reminderId && this.dbRef.kind === 'sqlite') {
+        const reminder = await this.repos!.reviewReminders.get(String(args.reminderId));
+        if (!reminder || (noteId && noteId !== reminder.note_id)) throw new Error('提醒不存在。');
+        noteId = reminder.note_id;
+      }
+      if (this.dbRef.kind === 'sqlite' && role !== 'local-robot') {
         if (action === 'queue') {
           const queue = await this.reviewQueue() as { items: { noteId: string }[] };
           const items = [];
-          for (const item of queue.items) if (!await this.isLocalMaterial(item.noteId)) items.push(item);
+          for (const item of queue.items) if (!await this.repos!.notes.isLocalMaterial(item.noteId)) items.push(item);
           return { items, count: items.length };
         }
-        if (action === 'import_minutes' || await this.isLocalMaterial(String(args.noteId ?? '')))
+        if (action === 'import_minutes' || await this.repos!.notes.isLocalMaterial(noteId))
           throw new Error('听记资料只能由本地工作区本人会话核对。');
       }
-      if (args.noteId && action !== 'import_minutes') await this.checkMaterialAccess(String(args.noteId), action === 'publish_draft');
+      if (noteId && action !== 'import_minutes') await this.checkMaterialAccess(noteId, ['publish_draft', 'republish', 'remind'].includes(action));
       if (['detail', 'save_draft', 'publish_draft', 'resend', 'import_minutes', 'adopt_actions'].includes(action)) {
-        const role = this.roleFor(agent);
-        if (role !== 'local-robot' && role !== 'feishu-access') throw new Error('资料操作只向绑定工作区的24私助会话开放。');
         if (action === 'detail') return this.handwriting.materialDetail(String(args.noteId ?? ''), args.versionId ? String(args.versionId) : undefined);
         if (action === 'import_minutes') {
           if (!this.config?.extraLocalTools.some(name => name.startsWith('mcp__qwennote__'))) throw new Error('当前工作区没有放行听记工具，请先在本地配置并实际读取资料。');
@@ -5971,7 +6000,7 @@ export class PaRuntime {
       }
       const result = await this.handwriting.notesTool(args, agent);
       if (this.dbRef.kind === 'sqlite' && (!action || action === 'list')) {
-        const local = this.roleFor(agent) === 'local-robot';
+        const local = role === 'local-robot';
         const hidden = await this.repos!.notes.hiddenMaterials(async source => local && await this.mayReadMaterial(source));
         return { notes: (result as { notes: { noteId: string }[] }).notes.filter(note => !hidden.includes(note.noteId)) };
       }
@@ -5982,6 +6011,11 @@ export class PaRuntime {
   private qwenAccess() {
     const profile = this.ctx.get('profileContext') as ProfileContextService | null;
     const allowed = this.config?.extraLocalTools ?? [], active = this.extraToolResolution?.active;
+    if (this.config?.storage === 'postgres') {
+      const tools = (active ?? []).filter(name => name.startsWith('mcp__qwennote__') && (allowed.includes('mcp__qwennote__*') || allowed.includes(name)));
+      return { tools: tools.map(name => ({ name, parameters: {} })),
+        configuration: hash(JSON.stringify([this.workspace?.id, this.config?.ownerOpenId, allowed, active])) };
+    }
     const configuration = materialFingerprint([this.workspace?.id, this.backupWorkspaceId,
       this.config?.ownerOpenId, profile?.name, profile?.dir, allowed, active]);
     let tools: import('./host.js').ToolDefinition[];
@@ -6031,15 +6065,16 @@ export class PaRuntime {
       return this.handwriting.withCurrentMaterial(noteId, async () => {
         const material = await this.checkMaterialAccess(noteId);
         const detail = await this.handwriting.materialDetail(noteId, versionId);
-        if (this.dbRef.kind !== 'sqlite') return { workspaceBinding: this.workspaceBinding, ...detail };
+        if (this.dbRef.kind !== 'sqlite') return { workspaceBinding: this.workspaceBinding, ...detail, legacyActions: true };
         const context = await this.ontologyWorkspace();
         const version = detail.selected && await context.repos.notes.getVersion(detail.selected.id);
-        const meeting = await meetingDetail({ ...context, registry: this.sourceRegistry, canRead: source => this.mayReadMaterial(source) },
-          material, versionId ? version?.content.materialSource ?? null : undefined,
-          detail.pages.some(page => page.status === 'saved'));
+        const meetingContext = { ...context, registry: this.sourceRegistry, canRead: (source: MaterialSource) => this.mayReadMaterial(source) };
+        const pages = detail.pages.some(page => page.status === 'saved');
+        const frozenMeeting = version ? await meetingDetail(meetingContext, material, version.content.materialSource ?? null, pages) : null;
+        const meeting = versionId ? frozenMeeting : await meetingDetail(meetingContext, material, undefined, pages);
         const candidates = version ? await materialCandidates(context.repos, context.owner,
           { workspaceId: context.workspaceId, kind: 'noteVersion', id: version.id, noteId }, this.candidateSources()) : [];
-        return { workspaceBinding: this.workspaceBinding, ...detail, meeting, candidates };
+        return { workspaceBinding: this.workspaceBinding, ...detail, meeting, frozenMeeting, candidates };
       });
     }
     if (kind === 'original') {
@@ -6243,13 +6278,18 @@ export class PaRuntime {
       let sent = 0;
       for (const reminder of due) {
         const version = await this.repos.notes.getVersion(reminder.version_id);
-        if (!version || version.status !== 'pending_review') {
+        if (!version || version.note_id !== reminder.note_id || version.status !== 'pending_review') {
           await this.repos.reviewReminders.update(reminder.id, { status: 'canceled' });
           continue;
         }
         const silentUntil = await this.silencePolicy.silentUntil();
         if (silentUntil && silentUntil.getTime() > Date.now()) {
           await this.repos.reviewReminders.update(reminder.id, { remind_at: silentUntil });
+          continue;
+        }
+        try { await this.checkMaterialAccess(reminder.note_id, true); }
+        catch {
+          await this.repos.reviewReminders.update(reminder.id, { status: 'paused' });
           continue;
         }
         // F44（spec 2.11）：待审提醒文案＝handwriting-review-flow 的 params

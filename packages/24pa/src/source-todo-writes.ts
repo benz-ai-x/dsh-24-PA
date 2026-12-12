@@ -37,7 +37,7 @@ function canonical(value: any): any {
   return Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
     ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 }
-function due(value: unknown, zone: string) {
+export function todoDue(value: unknown, zone: string) {
   if (value === null || value === '' || value === undefined) return { dueAt: null, dueDate: null, dueHasTime: false };
   const input = String(value);
   if (/^\d{4}-\d{2}-\d{2}$/.test(input)) return { dueAt: null, dueDate: Temporal.PlainDate.from(input, { overflow: 'reject' }).toString(), dueHasTime: false };
@@ -217,7 +217,7 @@ export class SourceTodoWrites {
     const result: Record<string, any> = {};
     if (kind === 'create' || args.summary !== undefined) result.summary = text(args.summary, 500);
     if (args.description !== undefined) result.description = String(args.description).slice(0, 3000);
-    if (kind === 'create' || args.due !== undefined) result.due = due(args.due, timeZone);
+    if (kind === 'create' || args.due !== undefined) result.due = todoDue(args.due, timeZone);
     if (kind === 'create' || kind === 'assign') {
       const ids = args.assigneeIds === undefined && kind === 'create' ? [target.identity.ownerId] : args.assigneeIds;
       if (!Array.isArray(ids) || !ids.length || ids.length > 50 || ids.some(id => typeof id !== 'string' || !id.trim() || !/^[A-Za-z0-9_-]+$/.test(id))) throw new Error('负责人需提供 1–50 个已确定的用户 ID，不以关注人代替。');

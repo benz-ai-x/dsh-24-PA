@@ -1,5 +1,5 @@
 import type { RecognizedNote } from './handwriting.js';
-import type { NoteVersionRow } from './repo.js';
+import type { NoteVersionRow, ReviewDecisionRow } from './repo.js';
 import { canonicalDerivationSource } from './note-document.js';
 import { createHash } from 'node:crypto';
 
@@ -30,4 +30,12 @@ export function noteDerivedContent(version: Pick<NoteVersionRow, 'content' | 'fi
       && proof.contentDigest === contentDigest(content, proof.format)) return content;
   } catch { /* Unsupported historical sources cannot gain new trust. */ }
   return emptyContent();
+}
+
+// The opaque card carries the scope actually presented at review. Do not infer
+// a broader scope from today's ability to reconstruct derived content.
+export function reviewScope(decision: ReviewDecisionRow) {
+  if (decision.token?.endsWith(':body')) return 'body';
+  if (decision.token?.endsWith(':derived')) return 'bodyAndCandidates';
+  return 'unknown';
 }

@@ -14,7 +14,7 @@ import { createRepos } from '../../lib/repo.js';
 const transcription = 'mcp__qwennote__get_minutes_transcription';
 const summary = 'mcp__qwennote__get_minutes_ai_summary';
 const parameters = { type: 'object', properties: { minutesId: { type: 'string' } }, required: ['minutesId'] };
-const tools = [transcription, summary].map(name => ({ name, parameters }));
+const tools = [transcription, summary, 'mcp__qwennote__replace_minutes_text'].map(name => ({ name, parameters }));
 const configured = ['mcp__qwennote__*'];
 const active = tools.map(tool => tool.name);
 const access = qwenAccess(tools, active, configured, 'synthetic-local-profile');
@@ -96,7 +96,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     f.ctx.tools = { getAll: () => tools };
     await f.rt.bind(workspace); f.rt.transport = new FakeFeishuTransport('test');
     local = f.agents.get(await f.rt.openLocalSession()); binding = f.rt.snapshot().workspaceBinding;
-    f.rt.noteExtraToolResolution({ requested: configured, active, filtered: [] });
+    f.rt.noteExtraToolResolution({ requested: configured, active: sqlite ? active : ['mcp__qwennote__read'], filtered: [] });
     events = []; local.session.ownEvents = () => events;
     const path = join(workspace, '.24pa', 'originals', 'N-1', 'page.png'); await mkdir(resolve(path, '..'), { recursive: true }); await writeFile(path, bytes);
     await f.rt.repos.notes.insertNote({ id: 'N-1', title: '项目纪要', origin: 'feishu' });
@@ -196,7 +196,59 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     });
   };
 
-  it('听记依真实本地工具回执导入，无虚构原稿；明确保存后可走同一冻结审核流程', async () => {
+  it.runIf(!sqlite)('听记依真实本地工具回执导入，无虚构原稿；明确保存后可走同一冻结审核流程', async () => {
+    const call = { type: 'tool/call', data: { callId: 'qwen-read-1', name: 'mcp__qwennote__read', arguments: '{"id":"minutes-1"}' } };
+    const result = { type: 'tool/result', data: { message: { toolCallId: 'qwen-read-1', content: [{ type: 'text', text: '会议原话：周一准备材料。' }] } } };
+    events.push(call, result); f.rt.onSessionEvent(local.session, result);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(await f.rt.minutesSnapshot()).toMatchObject({ configured: true, mounted: true, lastRead: { state: 'succeeded' } });
+    f.rt.extraToolResolution = null; expect(await f.rt.minutesSnapshot()).toMatchObject({ configured: true, mounted: null, lastRead: null });
+    f.rt.noteExtraToolResolution({ requested: ['mcp__qwennote__*'], active: ['mcp__qwennote__read'], filtered: [] });
+    const input = { action: 'import_minutes', callId: 'qwen-read-1', title: '项目会议', materialType: 'transcript', sourceText: '会议原话：周一准备材料。', reference: 'minutes-1', instruction: '保存这份会议文字为待整理草稿' };
+    const imported = await f.rt.notesTool(input, local);
+    expect(imported).toMatchObject({ published: false, source: { kind: 'qwennote', type: 'transcript' } });
+    expect(await f.rt.notesTool(input, local)).toMatchObject({ reused: true, noteId: imported.noteId });
+    await expect(f.rt.notesTool({ ...input, sourceText: '伪造来源' }, local)).rejects.toThrow('不在实际');
+    await expect(f.rt.notesTool(input, f.agents.get(f.rt.snapshot().workspace.accessSessionId))).rejects.toThrow('只能由本地');
+    const view = await detail(imported.noteId); expect(view.pages).toEqual([]); expect(view.sourceText).toContain('会议原话');
+    const published = await mutation('publish_draft', { noteId: imported.noteId, expectedRevision: imported.revision });
+    const version = await f.rt.repos.notes.getVersion(published.versionId); expect(version.doc_snapshot).toContain('听记来源'); expect(version.doc_snapshot).not.toContain('原稿索引');
+    expect(noteDerivedContent(version).derivedStatus).toBe('ready');
+    await approve(published.versionId); expect((await f.rt.repos.notes.getVersion(published.versionId)).status).toBe('approved');
+    expect(await f.rt.repos.tasks.list()).toEqual([]); expect((await f.rt.memory.search({})).total).toBe(0);
+  });
+
+  it.runIf(sqlite)('已审批单项遇到听记本地替换正文时不能执行，复核后可恢复', async () => {
+    events.push({ type: 'turn/start', data: { turn: 3 } },
+      { type: 'user/message', data: { id: 'owner-input', source: { kind: 'user' }, content: [{ type: 'text', text: instruction }] } });
+    await observe();
+    const imported = await f.rt.notesTool(input, local);
+    const noteId = imported.noteId;
+    const material = (await detail(noteId)).material;
+    const saved = await mutation('save_draft', { noteId, expectedRevision: material.revision,
+      draft: { ...material.draft, candidates: [{ summary: '准备材料', sourceQuote: '周一准备材料' }] } });
+    const published = await mutation('publish_draft', { noteId, expectedRevision: saved.revision });
+    await approve(published.versionId);
+    const candidate = await ready((await detail(noteId)).candidates[0]);
+    expect(candidate.facts.executable).toBe(true);
+    const [call, result] = readEvents({ name: 'mcp__qwennote__replace_minutes_text', callId: 'replace-m1',
+      args: { minutesId: input.reference, text: '周二准备材料' }, time: observedAt + 10 });
+    events.push(call); f.rt.onSessionEvent(local.session, call);
+    await vi.waitFor(async () => expect((await f.rt.minutesSnapshot()).lastRead.state).toBe('unverified'));
+    await expect(execute(candidate)).rejects.toThrow(/来源|失效/);
+    events.push(result); f.rt.onSessionEvent(local.session, result);
+    await vi.waitFor(async () => expect((await f.rt.db.query("select read_at from pa24.material_read_evidence where call_id='replace-m1'")).rows[0].read_at.getTime()).toBe(observedAt + 10));
+    await expect(execute(candidate)).rejects.toThrow(/来源|失效/);
+    await observe({ callId: 'changed-read', text: JSON.stringify({...payload, transcription:'周二准备材料'}), time: observedAt + 20 });
+    await expect(execute(candidate)).rejects.toThrow(/来源|失效/);
+    expect(await f.rt.repos.tasks.list()).toEqual([]);
+    expect(await f.rt.repos.notes.actionLinks(noteId)).toEqual([]);
+    await observe({ callId: 'reread', time: observedAt + 30 });
+    await execute(candidate);
+    expect(await f.rt.repos.notes.actionLinks(noteId)).toHaveLength(1);
+  });
+
+  it.runIf(sqlite)('听记依真实本地工具回执导入，无虚构原稿；明确保存后可走同一冻结审核流程', async () => {
     expect(await f.rt.minutesSnapshot()).toMatchObject({ configured: true, mounted: true, lastRead: null });
     events.push({ type: 'turn/start', data: { turn: 3 } },
       { type: 'user/message', data: { id: 'owner-input', source: { kind: 'user' }, content: [{ type: 'text', text: instruction }] } });
@@ -234,6 +286,22 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     const published = await mutation('publish_draft', { noteId: imported.noteId, expectedRevision: imported.revision });
     const version = await f.rt.repos.notes.getVersion(published.versionId); expect(version.doc_snapshot).toContain('听记来源'); expect(version.doc_snapshot).not.toContain('原稿索引');
     expect(noteDerivedContent(version).derivedStatus).toBe('ready');
+    if (sqlite) {
+      expect(JSON.stringify(await f.rt.control({ action: 'list' }, remote))).not.toContain(published.workId);
+      await expect(f.rt.control({ action: 'inspect', workId: published.workId }, remote)).rejects.toThrow('事项不存在');
+      const { reminderId } = await f.rt.notesTool({ action: 'remind', noteId: imported.noteId, inSeconds: 30 }, local);
+      const control = { action: 'remind_control', op: 'cancel', reminderId };
+      await expect(f.rt.notesTool(control, remote)).rejects.toThrow('本地');
+      await expect(f.rt.notesTool({ ...control, noteId: 'N-1' }, remote)).rejects.toThrow('提醒不存在');
+      f.rt.config.extraLocalTools = [];
+      await expect(f.rt.notesTool(control, local)).rejects.toThrow('来源');
+      await expect(f.rt.control({ action: 'inspect', workId: published.workId }, local)).rejects.toThrow('事项不存在');
+      expect((await f.rt.repos.reviewReminders.get(reminderId)).status).toBe('pending');
+      await approve(published.versionId);
+      expect((await f.rt.repos.notes.getVersion(published.versionId)).status).toBe('pending_review');
+      expect(await f.rt.repos.notes.decisionsOf(imported.noteId)).toEqual([]);
+      f.rt.config.extraLocalTools = configured;
+    }
     await approve(published.versionId); expect((await f.rt.repos.notes.getVersion(published.versionId)).status).toBe('approved');
     expect(await f.rt.repos.tasks.list()).toEqual([]); expect((await f.rt.memory.search({})).total).toBe(0);
     if (sqlite) {
@@ -253,6 +321,14 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     await observe();
     await expect(f.rt.notesTool({ ...input, instruction: '仅查看，不要保存' }, local)).rejects.toThrow('明确要求');
     await expect(f.rt.notesTool({ ...input, instruction: '保存' }, local)).rejects.toThrow('完整原话');
+    expect((await f.rt.materialSnapshot({ workspaceBinding: binding, query: input.title })).matched).toBe(0);
+    for (const text of ['保存 minutes-2 的转写，minutes-1 只读', '保存 minutes-11 的转写', '保存 minutes-1 的纪要',
+      '他说“保存 minutes-1 的转写”', '别保存 minutes-1 的转写', '请查看他为什么要求保存 minutes-1 的转写',
+      'save transcript of minutes-2', '保存 minutes-1 的转写，不要保存']) {
+      events.push(ownerInput(text));
+      await expect(f.rt.notesTool({ ...input, instruction: text }, local)).rejects.toThrow('明确要求');
+    }
+    await expect(f.rt.notesTool({ action: 'queue' }, { id: 'old-workspace', session: { header: { cwd: 'elsewhere' } } })).rejects.toThrow('工作区');
     expect((await f.rt.materialSnapshot({ workspaceBinding: binding, query: input.title })).matched).toBe(0);
     events.push(ownerInput(instruction));
     const first = await f.rt.notesTool(input, local);
@@ -450,30 +526,65 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     expect(f.prompts).toHaveLength(prompts); expect(run.inputs).toEqual([]);
   });
 
+  it.runIf(sqlite)('不支持的日程参数及无效日期零写入，保留同一候选修正重审后可办理', async () => {
+    const event = { start: '2026-12-20T02:00:00Z', end: '2026-12-20T03:00:00Z' };
+    const first = await submit({ candidates: [{ summary: '准备报告', due: '2026-02-30' },
+      { summary: '评审', ...event, due: '2026-12-20' }, { summary: '邀请', ...event, assigneeIds: ['another'] }] });
+    await approve(first.versionId);
+    const before = await detail();
+    for (const item of before.candidates) {
+      expect(item.facts.executable).toBe(false);
+      expect(item.missing.join('')).toMatch(/日期|负责人/);
+      await expect(execute(item)).rejects.toThrow(/日期|负责人/);
+    }
+    expect(before.candidates).toHaveLength(3);
+    expect(await f.rt.repos.notes.actionLinks('N-1')).toEqual([]);
+    expect((await f.rt.db.query("select id from pa24.action_operation where id like 'note.action:%'")).rows).toEqual([]);
+    const { draft, revision } = before.material;
+    const fixed = await mutation('save_draft', { expectedRevision: revision, draft: { ...draft,
+      candidates: [{ ...draft.candidates[0], due: '2026-02-28' }] } });
+    const next = await mutation('publish_draft', { expectedRevision: fixed.revision });
+    await approve(next.versionId);
+    const current = await ready((await detail()).candidates[0]);
+    expect(current.ref.id).toBe(before.candidates[0].ref.id);
+    expect(await execute(current)).toMatchObject({ status: 'succeeded' });
+    expect((await detail()).actions).toHaveLength(1);
+  });
+
   it('部分失败返回原回执，重启中断保留未知动作且不覆盖历史成功或自动接续', async () => {
     const first = await submit(); await approve(first.versionId); const view = await detail();
-    const original = f.rt.taskCreate.bind(f.rt), summaries = [];
-    f.rt.taskCreate = async (item, args) => { summaries.push(args.summary); if (args.summary === '准备资料') throw new Error('该候选暂时失败'); return original(item, args); };
+    const creations = async () => (await readFile(join(f.root, 'lark.json.tasks.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean);
+    if (sqlite) {
+      await f.rt.db.query(`create trigger block_second_link before insert on pa24_note_action_link
+        when json_extract(new.parameters, '$.summary') = '准备资料'
+        begin select raise(abort, 'LINK_STORAGE_DOWN'); end`);
+    } else {
+      const original = f.rt.taskCreate.bind(f.rt);
+      f.rt.taskCreate = async (item, args) => { if (args.summary === '准备资料') throw new Error('该候选暂时失败'); return original(item, args); };
+    }
     const input = { versionId: first.versionId, candidateIds: view.material.draft.candidates.map(c => c.id), requestId: 'partial-once' };
     let replay;
     if (sqlite) {
       await expect(mutation('adopt_actions', input)).rejects.toThrow('单独确认');
-      expect(summaries).toEqual([]);
+      expect(await creations()).toEqual([]);
       const [one, two] = [await ready(view.candidates[0]), await ready(view.candidates[1])];
       const succeeded = await execute(one, 'one');
       await expect(execute(two, 'two')).rejects.toThrow('成功回执');
+      await f.rt.db.query('drop trigger block_second_link');
+      expect((await detail()).actions).toHaveLength(1);
+      expect((await f.rt.db.query("select id from pa24.action_operation where id like 'note.action:%'")).rows).toHaveLength(1);
       const failed = (await f.rt.repos.workItems.list(undefined, 30)).find(row => row.id.startsWith('pa24-material-') && row.status === 'failed');
       expect((await f.rt.runHistory.list({ workspaceBinding: binding, workId: failed.id, range: 'all' })).rows[0].status).toBe('failed');
       replay = async () => {
         expect(await execute(one, 'one')).toMatchObject({ reused: true, operationId: succeeded.operationId, nativeId: succeeded.nativeId });
-        await expect(execute(two, 'two')).rejects.toThrow('授权缺少操作');
+        await expect(execute(two, 'two')).rejects.toThrow('成功回执');
       };
     } else {
       const result = await mutation('adopt_actions', input); expect(result).toMatchObject({ executed: 1, failed: 1 });
       replay = async () => expect(await mutation('adopt_actions', input)).toEqual(result);
       expect((await f.rt.workerRuns.inspect({ workspaceBinding: binding, runId: result.runId })).run.status).toBe('failed');
     }
-    await replay(); expect(summaries).toHaveLength(2);
+    await replay(); expect(await creations()).toHaveLength(1);
     const item = await f.rt.repos.workItems.insert({ id: 'pa24-material-interrupted', title: '中断资料操作', role: 'handwriting', instruction: '{}', origin: 'local', parent_session_id: local.id, delivery: `local:${local.id}`, status: 'running' });
     const run = await f.rt.repos.workerRuns.beginMaterial(item, { path: workspace, id: f.rt.workspace.id }, 'publish_draft');
     const agents = f.agents.size; await f.rt.repos.workerRuns.recoverMaterials(); await f.rt.repos.workerRuns.recoverMaterials();
@@ -481,7 +592,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     expect(recovered).toMatchObject({ run: { status: 'failed' }, work: { status: 'failed' }, execution: null });
     expect(recovered.calls[0].status).toBe('unknown'); expect(recovered.inputs).toEqual([]); expect(f.agents.size).toBe(agents);
     await expect(f.rt.repos.workerRuns.finishMaterial(item.id, '迟到结果', {})).rejects.toThrow('不能覆盖');
-    await replay(); expect(summaries).toHaveLength(2); expect(await f.rt.repos.tasks.list()).toHaveLength(1);
+    await replay(); expect(await creations()).toHaveLength(1); expect(await f.rt.repos.tasks.list()).toHaveLength(1);
   });
 
   it('完整计数与分页不受最近记录上限影响；原稿按工作区与摘要校验，不接受旧绑定', async () => {

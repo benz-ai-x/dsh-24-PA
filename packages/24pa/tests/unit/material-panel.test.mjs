@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { Window } from 'happy-dom';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
-let React, act, createRoot, win, root, container, binding, requests, poll, record, failed, delayed, locale, lastRead, offline;
+let React, act, createRoot, win, root, container, binding, requests, poll, record, failed, delayed, locale, lastRead, offline, storage;
 const source = await readFile(new URL('../../client.js', import.meta.url), 'utf8');
 beforeAll(async () => {
   win = new Window({ url: 'http://localhost/' });
@@ -17,14 +17,14 @@ const draft = () => ({ title: '项目纪要', transcript: '<script>window.ran = 
 const counts = { awaiting_review: 53, returned: 3, needs_rereview: 2, verificationUnknown: 1 };
 const success = value => ({ ok: true, json: async () => ({ ok: true, value: structuredClone(value) }) });
 beforeEach(async () => {
-  locale = 'zh'; lastRead = null; offline = false;
+  locale = 'zh'; storage = 'sqlite'; lastRead = null; offline = false;
   binding = 'workspace-a'; requests = []; failed = false; delayed = null; win.localStorage.clear();
   record = { note: { id: 'N-1', title: '项目纪要' }, material: { revision: 1, draft: draft(), recognition: draft(), source: { kind: 'handwriting', type: 'images' } }, pages: [{ pageNo: 1, status: 'saved' }], versions: [{ id: 'N-1:v1', version: 1, status: 'pending_review' }], selected: { id: 'N-1:v1', version: 1, status: 'pending_review', fingerprint: 'aaa', content: { ...draft(), derivedStatus: 'ready' }, normalized_text: '冻结文档', doc_url: 'https://example.test/document' }, meeting: { missing: ['尚未关联已核实的日程。', '缺少已核实的听记。'] }, decisions: [], actions: [], candidates: [], diff: { fields: ['transcript'], candidates: [], removed: [], reordered: false } };
   const interval = globalThis.setInterval; vi.spyOn(globalThis, 'setInterval').mockImplementation((fn, delay, ...args) => { if (delay === 2500) poll = fn; return interval(fn, delay, ...args); });
   vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
     const req = JSON.parse(init.body); requests.push(req); const p = req.payload;
     if (req.endpoint === 'snapshot' && offline) throw new TypeError('Failed to fetch');
-    if (req.endpoint === 'snapshot') return success({ workspace: { path: '/same-workspace-path', config: { ...DEFAULT_CONFIG, extraLocalTools: ['mcp__qwennote__*'] } }, workspaceBinding: binding, work: [], outbox: [], readiness: { items: [] } });
+    if (req.endpoint === 'snapshot') return success({ workspace: { path: '/same-workspace-path', config: { ...DEFAULT_CONFIG, storage, extraLocalTools: ['mcp__qwennote__*'] } }, workspaceBinding: binding, work: [], outbox: [], readiness: { items: [] } });
     if (req.endpoint === 'materials') {
       if (failed) return { ok: true, json: async () => ({ ok: false, error: { message: '本地账本暂不可读' } }) };
       if (p.kind === 'detail') return delayed || success({ ...record, workspaceBinding: binding });
@@ -47,6 +47,9 @@ beforeEach(async () => {
       if (p.action === 'link_meeting') {
         record.material.revision++; record.meeting = { event: { id: 'event-b', title: '周会', source: '工作' }, missing: ['缺少已核实的听记。'] };
         return success({ noteId: 'N-1', revision: record.material.revision, saved: true, published: false });
+      }
+      if (p.action === 'adopt_actions' && record.legacyActions === true && storage === 'postgres') {
+        return success({ message: '已返回历史回执', results: [{ ok: true, guid: 'original-task', url: 'https://example.test/original' }] });
       }
       return success({ message: '已发布当前修订' });
     }
@@ -106,6 +109,7 @@ it('工作区绑定变化后忽略旧详情，旧人工草稿不进入新工作�
 
 function approve() {
   record.selected.status = 'approved'; record.versions[0].status = 'approved';
+  record.decisions = [{ id: 'review-1', version_id: 'N-1:v1', scope: 'bodyAndCandidates', decision: 'approve', decided_at: '2026-11-01T00:00:00Z', doc_sync_status: 'synced' }];
   record.candidates = ['a','b'].map(id => ({
     ref: { kind: 'candidateAction', workspaceId: 'test', noteId: 'N-1', versionId: 'N-1:v1', version: 1, id: 'candidate-' + id },
     facts: { approved: true, scope: 'bodyAndCandidates', current: true, executable: true, authorized: false, parametersFingerprint: 'parameters-' + id,
@@ -194,6 +198,7 @@ it('候选与回执默认显示业务信息，完整 JSON 仅在折叠详情内'
   expect(container.querySelector('.pa24-candidate dl').textContent).toContain('2026-11-01');
   expect(button('核对这一项')).toBeUndefined(); expect(actions()).toEqual([]);
   expect(container.textContent).toContain('更新现有对象'); expect(container.textContent).toContain('建议参数');
+  expect(container.textContent).toContain('历史操作已记录，原对象待核对'); expect(container.textContent).not.toContain('已成功');
   expect(container.textContent).toContain('op-old'); expect(container.textContent).not.toContain('secret-instruction');
   for (const pre of container.querySelectorAll('pre')) {
     if (pre.textContent.trim().startsWith('{')) { expect(pre.closest('details')).not.toBeNull(); expect(pre.closest('details').open).toBe(false); }
@@ -247,4 +252,74 @@ it('同一资料切换冻结版本时清除旧详情，迟到的版本响应不�
   await act(async () => finish(success({ ...record, workspaceBinding: binding })));
   expect(container.textContent).toContain('资料归属已变化');
   expect(button('核对这一项')).toBeUndefined(); expect(actions()).toEqual([]);
+});
+
+it.each(['zh', 'en'])('草稿改关联后，冻结版本和候选保留原日程以及实际审核范围 %s', async lang => {
+  approve();
+  record.meeting = { event: { id: 'draft-event', title: '例会', source: '当前日历' }, missing: [] };
+  record.frozenMeeting = { event: { id: 'frozen-event', title: '例会', source: '历史日历' }, missing: [] };
+  record.decisions[0].scope = 'body';
+  locale = lang; const zh = lang === 'zh';
+  await act(async () => { await poll(); }); await click('项目纪要');
+  const text = () => container.querySelector('#pa24-material-content').textContent;
+  expect(text()).toContain('draft-event'); expect(text()).not.toContain('frozen-event');
+  for (const tab of zh ? ['冻结版本', '候选行动'] : ['Frozen version', 'Candidate actions']) {
+    await click(tab);
+    expect(text()).toContain('frozen-event'); expect(text()).not.toContain('draft-event');
+    expect(text()).toContain(zh ? '仅正文，不含候选行动' : 'Body only, excluding candidate actions');
+    expect(button(zh ? '核对这一项' : 'Review this action')).toBeUndefined();
+    expect(button(zh ? '更改关联日程' : 'Change linked event')).toBeUndefined();
+  }
+  record.decisions[0].scope = 'unknown'; record.frozenMeeting = { missing: ['尚未关联已核实的日程。'] };
+  await click(zh ? '刷新资料' : 'Refresh materials');
+  expect(text()).toContain(zh ? '审核范围未记录' : 'Review scope not recorded');
+  expect(text()).not.toContain('draft-event'); expect(button(zh ? '核对这一项' : 'Review this action')).toBeUndefined();
+  expect(actions()).toEqual([]);
+});
+
+it.each(['zh', 'en'])('历史操作和当前候选缺少平台编号均不显示已成功 %s', async lang => {
+  approve(); locale = lang; const zh = lang === 'zh';
+  const receipt = { status: 'succeeded', operationId: 'operation-1', nativeId: '  ' };
+  Object.assign(record.candidates[0].facts, { authorized: true, executable: false, receipt });
+  record.actions = [{ version_id: 'N-1:v1', candidate_id: 'candidate-a', operation_id: receipt.operationId,
+    parameters: { summary: '准备材料' }, operation: { status: 'succeeded' } }];
+  await act(async () => { await poll(); }); await click('项目纪要'); await click(zh ? '候选行动' : 'Candidate actions');
+  const text = () => container.querySelector('#pa24-material-content').textContent;
+  expect(text()).not.toContain(zh ? '已成功' : 'Succeeded');
+  const missing = zh ? '历史操作已记录，原对象待核对' : 'Past operation recorded. Verify the original object.';
+  expect(text().split(missing)).toHaveLength(3);
+  receipt.nativeId = 't-2026'; await click(zh ? '刷新资料' : 'Refresh materials');
+  expect(text()).toContain(zh ? '已成功' : 'Succeeded'); expect(text()).toContain('t-2026');
+  expect(text()).not.toContain(missing); expect(actions()).toEqual([]);
+});
+
+it('保留原执行入口须同时具备旧存储配置和明确的服务端兼容标记', async () => {
+  storage = 'postgres'; approve(); record.legacyActions = true; delete record.candidates;
+  await act(async () => { await poll(); }); await click('项目纪要'); await click('候选行动');
+  expect(button('核对这一项')).toBeUndefined(); expect(button('授权执行所选行动').disabled).toBe(true);
+  await act(async () => input('准备材料').click()); expect(button('授权执行所选行动').disabled).toBe(true);
+  await change(input('本次明确授权'), '执行所选候选'); await click('授权执行所选行动');
+  expect(actions()).toMatchObject([{ action: 'adopt_actions', type: 'material.change', noteId: 'N-1', versionId: 'N-1:v1',
+    workspaceBinding: binding, candidateIds: ['candidate-a'], instruction: '执行所选候选' }]);
+  expect(container.textContent).toContain('已返回历史回执');
+  expect(input('本次明确授权').value).toBe(''); expect(input('准备材料').checked).toBe(false);
+});
+
+it.each([['sqlite', true], ['sqlite', undefined], ['postgres', undefined], ['postgres', 'true']])('缺少完整兼容依据时不回退 %s / %s', async (backend, flag) => {
+  storage = backend; approve(); record.legacyActions = flag; delete record.candidates;
+  await act(async () => { await poll(); }); await click('项目纪要'); await click('候选行动');
+  expect(button('授权执行所选行动')).toBeUndefined(); expect(button('核对这一项')).toBeUndefined();
+  expect(actions()).toEqual([]);
+});
+
+it('无效候选逐项说明问题，英文界面保留原始业务文本', async () => {
+  approve(); locale = 'en';
+  record.candidates[0].facts.executable = false; record.candidates[0].missing = ['候选日期或起止时间无效，请先修改。'];
+  record.candidates[1].facts.parameters.due = '2026-11-02';
+  record.candidates[1].missing = ['日程不能带待办截止日期或负责人，请先修改。'];
+  await act(async () => { await poll(); }); await click('项目纪要'); await click('Candidate actions');
+  expect(container.textContent).toContain('Correct the due date or event times in the draft.');
+  expect(container.textContent).toContain('Remove the task due date and assignees from this event before continuing.');
+  expect(container.textContent).toContain('会后复盘'); expect(button('Review this action')).toBeUndefined();
+  expect(actions()).toEqual([]);
 });

@@ -406,6 +406,8 @@ window.__ModuleLoader__.load({
             [/候选行动缺少原文引文/, 'No source quote is available.'],
             [/引文未在本版转写中找到/, 'This quote is missing from the transcript. Check the original.'],
             [/候选行动编号不唯一/, 'Candidate IDs are not unique.'],
+            [/日程不能带待办截止日期或负责人/, 'Remove the task due date and assignees from this event before continuing.'],
+            [/候选日期或起止时间无效/, 'Correct the due date or event times in the draft.'],
             [/候选行动仍有疑点/, 'Resolve uncertainties and fill in missing times in the draft.'],
             [/仅当前稿件的最新审核版本/, 'Only the latest reviewed revision can be used.'],
             [/其他版本已有关联行动/, 'An earlier version already has an action. Changes are suggestions only.'],
@@ -663,7 +665,7 @@ window.__ModuleLoader__.load({
           [L('行动', 'Action'), c.summary], [L('来源原话', 'Source quote'), c.sourceQuote],
           [L('截止日期', 'Due date'), materialTime(c.due, c.timeZone)], [L('日程开始', 'Event start'), materialTime(c.start, c.timeZone)], [L('日程结束', 'Event end'), materialTime(c.end, c.timeZone)],
           [L('目标来源', 'Target source'), c.sourceId], [L('公司', 'Company'), c.company], [L('项目', 'Project'), c.project],
-          [L('负责人', 'Assignees'), c.assigneeIds?.length ? c.assigneeIds.join(L('、', ', ')) : L('本人', 'Owner')],
+          [L('负责人', 'Assignees'), c.assigneeIds?.length ? c.assigneeIds.join(L('、', ', ')) : c.start || c.end ? undefined : L('本人', 'Owner')],
           [L('待确认项', 'Uncertainties'), c.unknowns?.length ? c.unknowns.join(L('；', ', ')) : undefined],
         ].filter(([, value]) => value !== undefined && value !== null && value !== ''));
         const materialType = (kind, type) => kind === 'meeting-minutes' ? L('会议纪要', 'Meeting minutes')
@@ -671,27 +673,68 @@ window.__ModuleLoader__.load({
         const materialPlatform = name => ({ feishu: L('飞书', 'Feishu'), wecom: L('企业微信', 'WeCom') })[name] || name;
         const materialMissing = items => items?.length > 0 && h('ul', { className: 'pa24-material-gaps' },
           items.map((text, i) => h('li', { key: i }, /^缺少当前主人对该版本、该候选/.test(text) ? L('这项行动需要你单独确认。', 'This action needs your confirmation.') : knownText(text) || L('请核对该项依据。', 'Check the evidence for this item.'))));
+        const reviewScopeLabel = scope => scope === 'body' ? L('仅正文，不含候选行动', 'Body only, excluding candidate actions')
+          : scope === 'bodyAndCandidates' ? L('正文和候选行动', 'Body and candidate actions')
+          : L('审核范围未记录', 'Review scope not recorded');
         const materialReview = (version, detail) => {
           const decision = detail.decisions.find(d => d.version_id === version.id);
           return h('div', { className: 'pa24-row' }, badge('v' + version.version + ' · ' + L(...materialStatus(version.status)), version.status === 'approved' ? 'blue' : 'amber', version.status === 'approved' ? 'check' : 'clock'),
+            decision && h('span', null, L('审核范围 · ', 'Review scope · ') + reviewScopeLabel(decision.scope)),
             decision && h('span', { className: 'pa24-meta' }, (decision.decision === 'approve' ? L('批准于 ', 'Approved on ') : L('退回于 ', 'Returned on ')) + date(decision.decided_at, detail.candidates?.[0]?.facts.timeZone)));
         };
         const proposalView = proposal => proposal && h('section', { className: 'pa24-note' },
           h('p', null, L('原对象未修改。请先核对已有回执。', 'The original object is unchanged. Check its existing receipt first.')),
           proposal.previous && h('section', null, h('h5', null, L('原参数', 'Previous parameters')), materialParameters(proposal.previous)),
           h('section', null, h('h5', null, L('建议参数（需另行授权）', 'Proposed parameters (separate authorization required)')), materialParameters(proposal.proposed)));
-        const operationStatus = status => ({ succeeded: L('已成功', 'Succeeded'), failed: L('执行失败', 'Failed'), unknown: L('结果待核对', 'Result needs verification'), running: L('处理中', 'Running'), staged: L('已登记', 'Recorded') })[status] || L('尚无可核对的结果', 'No verified result yet');
-        function MaterialActions({ detail, busy, dirty, perform }) {
+        const verifiedReceipt = receipt => receipt?.status === 'succeeded' && typeof receipt.nativeId === 'string' && !!receipt.nativeId.trim();
+        const operationStatus = receipt => ({ succeeded: verifiedReceipt(receipt) ? L('已成功', 'Succeeded') : L('历史操作已记录，原对象待核对', 'Past operation recorded. Verify the original object.'), failed: L('执行失败', 'Failed'), unknown: L('结果待核对', 'Result needs verification'), running: L('处理中', 'Running'), staged: L('已登记', 'Recorded') })[receipt?.status] || L('尚无可核对的结果', 'No verified result yet');
+        function LegacyMaterialActions({ detail, busy, dirty, perform }) {
+          const [selection, setSelection] = React.useState([]), [instruction, setInstruction] = React.useState('');
+          const version = detail.selected;
+          const candidates = version?.content?.derivedStatus === 'ready' ? version.content.candidates || [] : [];
+          const disabled = busy || dirty || version?.status !== 'approved' || version.id !== detail.versions.at(-1)?.id;
+          return h(React.Fragment, null, h('h3', null, L('冻结版本的候选行动', 'Candidate actions from the frozen version')),
+            h('p', null, L('仅当前已审且内容仍一致的版本可执行。旧对象保留关联，变化先形成建议。', 'Only the current approved, unchanged version can execute. Existing objects remain linked. Changes become proposals.')),
+            candidates.length ? candidates.map((candidate, index) => {
+              const id = candidate.id || `legacy-${version.version}-${index}`;
+              return h('article', { key: id, className: 'pa24-job' },
+                h('label', { className: 'pa24-material-field' }, h('span', null, candidate.summary),
+                  h('input', { type: 'checkbox', disabled, checked: selection.includes(id),
+                    onChange: e => setSelection(e.target.checked ? [...selection, id] : selection.filter(x => x !== id)) })),
+                !candidate.sourceQuote && h('p', { className: 'pa24-note' }, L('来源原话未单列，请核对正文。', 'Source quote is not separate. Check the body.')),
+                materialParameters(candidate),
+                h('details', null, h('summary', null, L('完整候选字段', 'Full candidate fields')), h('pre', { className: 'pa24-material-text' }, JSON.stringify(candidate, null, 2))));
+            }) : h('p', null, L('没有可执行的同源候选，请整理草稿并发布审核。', 'No proven candidate actions. Edit and publish a draft.')),
+            h('label', { className: 'pa24-material-field' }, h('span', null, L('本次明确授权', 'Authorization for this action')),
+              h('textarea', { value: instruction, rows: 3, disabled, onChange: e => setInstruction(e.target.value),
+                placeholder: L('例如：按以上最终参数执行选中的行动', 'Execute the selected actions with the shown parameters') })),
+            h('button', { type: 'button', disabled: disabled || !selection.length || !instruction.trim(),
+              onClick: () => perform('adopt_actions', { versionId: version.id, candidateIds: selection, instruction }) }, icon('check'), L('授权执行所选行动', 'Authorize selected actions')));
+        }
+        function MaterialActions({ detail, busy, dirty, perform, legacy }) {
           const [pending, setPending] = React.useState(null);
           const { selected: version, candidates = [], note } = detail;
           const current = version && version.id === detail.versions.at(-1)?.id;
+          const decision = version && detail.decisions.find(d => d.version_id === version.id);
+          const history = detail.actions.length > 0 && h('section', null, h('h3', null, L('已有对象与执行回执', 'Linked objects and receipts')),
+            detail.actions.map(link => {
+              const receipt = candidates.find(c => c.ref.versionId === link.version_id && c.ref.id === link.candidate_id
+                && c.facts.receipt?.operationId === link.operation_id)?.facts.receipt;
+              return h('details', { key: link.operation_id },
+                h('summary', null, link.parameters.summary + ' · ' + operationStatus(receipt || link.operation)),
+                fields([[L('授权版本', 'Authorized version'), link.version_id], [L('候选编号', 'Candidate ID'), link.candidate_id], [L('操作编号', 'Operation ID'), link.operation_id],
+                  ...(verifiedReceipt(receipt) ? [[L('平台编号', 'Platform ID'), receipt.nativeId]] : [])]),
+                materialParameters(link.parameters));
+            }));
+          if (legacy) return h(React.Fragment, null, h(LegacyMaterialActions, { detail, busy, dirty, perform }), history);
           const values = facts => h(React.Fragment, null,
             materialParameters({ ...facts.parameters, timeZone: facts.timeZone, sourceQuote: facts.sourceQuote, unknowns: facts.unknowns }),
             fields([[L('时区', 'Time zone'), facts.timeZone], [L('办理位置', 'Destination'), facts.target
               ? [materialPlatform(facts.target.platform), facts.target.source, facts.target.resource].join(' · ') : L('尚未核实', 'Unverified')]]));
           const preview = ({ ref, facts, missing }, index) => {
-            const event = !!facts.parameters.start, receipt = facts.receipt;
-            const eligible = current && version.status === 'approved' && facts.current && facts.approved && facts.scope === 'bodyAndCandidates'
+            const event = !!(facts.parameters.start || facts.parameters.end), receipt = facts.receipt;
+            const valid = !facts.unknowns?.length && (!event || (facts.parameters.start && facts.parameters.end && !facts.parameters.due && !facts.parameters.assigneeIds?.length));
+            const eligible = current && valid && decision?.decision === 'approve' && decision.scope === 'bodyAndCandidates' && version.status === 'approved' && facts.current && facts.approved && facts.scope === 'bodyAndCandidates'
               && !dirty && !facts.authorized && !receipt && !facts.changeProposal && ref.kind === 'candidateAction' && ref.noteId === note.id && ref.versionId === version.id;
             const canConfirm = eligible && facts.executable && facts.timeZone && !facts.needsTargetCheck && facts.target?.platform && facts.target.source && facts.target.resource && facts.parametersFingerprint;
             const title = L('候选 ', 'Candidate ') + (index + 1) + ' · ' + (event ? L('创建日程', 'Create event') : L('创建待办', 'Create task'));
@@ -700,8 +743,8 @@ window.__ModuleLoader__.load({
               h('div', { className: 'pa24-row pa24-between' }, h('h3', null, title),
                 facts.authorized ? badge(L('已单独授权', 'Authorized separately'), 'blue', 'shield') : badge(L('未授权', 'Not authorized'), 'amber', 'clock')),
               values(facts), proposalView(facts.changeProposal),
-              receipt && h('p', { className: 'pa24-note' }, L('原操作回执 ', 'Original receipt '), badge(operationStatus(receipt.status), receipt.status === 'succeeded' ? 'blue' : 'amber', receipt.status === 'succeeded' ? 'check' : 'info'),
-                receipt.nativeId && ' · ' + (event ? L('日程编号 ', 'Event ID ') : L('待办编号 ', 'Task ID ')) + receipt.nativeId),
+              receipt && h('p', { className: 'pa24-note' }, L('原操作回执 ', 'Original receipt '), badge(operationStatus(receipt), verifiedReceipt(receipt) ? 'blue' : 'amber', verifiedReceipt(receipt) ? 'check' : 'info'),
+                verifiedReceipt(receipt) && ' · ' + (event ? L('日程编号 ', 'Event ID ') : L('待办编号 ', 'Task ID ')) + receipt.nativeId),
               materialMissing(missing),
               h('details', null, h('summary', null, L('候选编号与依据', 'Candidate ID and evidence')),
                 fields([[L('候选编号', 'Candidate ID'), ref.id], [L('版本编号', 'Version ID'), ref.versionId], [L('操作编号', 'Operation ID'), receipt?.operationId]].filter(([, value]) => value))),
@@ -726,11 +769,7 @@ window.__ModuleLoader__.load({
             h('p', { className: 'pa24-meta' }, L('批准内容后，仍需单独确认每项行动。记忆另行确认。', 'Review approval covers content. Each action and any memory change require separate confirmation.')),
             dirty && h('p', { className: 'pa24-note' }, L('草稿有未保存修改。保存并重新发布审核后再办理。', 'The draft has unsaved changes. Save and publish it for review first.')),
             candidates.length ? candidates.map(preview) : h('p', null, L('没有可核实的候选行动。请核对草稿和审核范围。', 'No verified candidates. Check the draft and review scope.')),
-            detail.actions.length > 0 && h('section', null, h('h3', null, L('已有对象与执行回执', 'Linked objects and receipts')),
-              detail.actions.map(link => h('details', { key: link.operation_id },
-                h('summary', null, link.parameters.summary + ' · ' + operationStatus(link.operation?.status)),
-                fields([[L('授权版本', 'Authorized version'), link.version_id], [L('候选编号', 'Candidate ID'), link.candidate_id], [L('操作编号', 'Operation ID'), link.operation_id]]),
-                materialParameters(link.parameters), materialObjectLink(link.operation?.receipt)))));
+            history);
         }
         function MeetingPicker({ binding, timeZone, onClose, onBind }) {
           const [day, setDay] = React.useState(() => calendarDay(new Date(), timeZone)), [offset, setOffset] = React.useState(0);
@@ -757,9 +796,9 @@ window.__ModuleLoader__.load({
                   h('p', { className: 'pa24-note' }, L('关联会更新草稿修订，需重新发布和审核。', 'Linking revises this draft. Publish it again for review.')),
                   h('button', { type: 'button', disabled: !choice, onClick: () => onBind(choice.event.objectId, choice.location.sourceId) }, icon('check'), L('确认关联', 'Confirm link')))));
         }
-        function MaterialSource({ detail, timeZone, busy, choose, bindMeeting, children }) {
+        function MaterialSource({ detail, meeting, timeZone, busy, choose, bindMeeting, children }) {
           const [picking, setPicking] = React.useState(false);
-          const { material, meeting, note, sourceText } = detail, { source } = material;
+          const { material, note, sourceText } = detail, { source } = material;
           const event = meeting?.event;
           const image = source.kind === 'handwriting';
           return h('section', { className: 'pa24-card pa24-material-source' },
@@ -811,7 +850,7 @@ window.__ModuleLoader__.load({
           return h('section', { className: 'pa24-note', 'aria-label': L('资料操作结果', 'Material action result') },
             h('p', { role: value.error ? 'alert' : 'status' }, technicalText(value.message || value.error) || L('操作已返回，详见结果。', 'Action returned; see the result.')), materialObjectLink(value),
             (value.results || []).map((row, index) => h('article', { key: index }, h('h4', null, L('候选 ', 'Candidate ') + ((row.index ?? index) + 1)),
-              h('p', null, technicalText(row.error || row.message) || (row.changeProposal ? L('仅提出变更建议，尚未修改原对象。', 'Change proposed; original object unchanged.') : row.reused ? L('返回已有对象。', 'Existing object returned.') : row.ok ? L('已完成。', 'Completed.') : L('请核对回执。', 'Check the receipt.'))),
+              h('p', null, technicalText(row.error || row.message) || (row.changeProposal ? L('仅提出变更建议，尚未修改原对象。', 'Change proposed; original object unchanged.') : row.ok ? operationStatus({ status: 'succeeded', nativeId: row.nativeId || row.eventId || row.guid || row.receipt?.eventId || row.receipt?.guid }) : L('请核对回执。', 'Check the receipt.'))),
               materialObjectLink(row), proposalView(row.changeProposal))),
             h('details', null, h('summary', null, L('操作回执详情', 'Receipt details')), h('pre', { className: 'pa24-material-text' }, JSON.stringify({ ...receiptFields(value), results: value.results?.map(receiptFields) }, null, 2))));
         }
@@ -867,7 +906,7 @@ window.__ModuleLoader__.load({
               if (action === 'save_draft') { const old = materialEditors.get(editorKey); materialEditors.set(editorKey, { ...old, dirty: false, revision: value.revision }); }
               if (action === 'link_meeting') setFeedback(L('已更新草稿关联，请重新发布审核。', 'Draft link saved. Publish it again for review.'));
               else if (action === 'check_target') setFeedback(L('已核对办理位置，请检查详情后再确认。', 'Destination checked. Review the details before confirming.'));
-              else if (action === 'executeCandidate') setFeedback(value.status === 'succeeded' && value.nativeId
+              else if (action === 'executeCandidate') setFeedback(verifiedReceipt(value)
                 ? L('已取得平台回执，编号 ', 'Platform receipt received. ID ') + value.nativeId : L('结果待核对，请勿重复创建。', 'Check the receipt before retrying.'));
               else setFeedback(value);
               if (action === 'publish_draft') setVersionId('');
@@ -892,8 +931,10 @@ window.__ModuleLoader__.load({
             data.removed.map(c => h('section', { key: c.id }, h('h4', null, L('移除候选（不会删除外部对象）：', 'Removed candidate (external object remains): ') + c.summary), c.before && materialParameters(c.before))));
           const detailReady = !offline && detail?.note.id === selected && (!versionId || detail.selected?.id === versionId) && editor;
           const version = detailReady ? detail.selected : null;
-          const originalView = detailReady && h(MaterialSource, { detail, timeZone: workspace.config?.timeZone || 'Asia/Shanghai', busy, choose,
-            bindMeeting: !editor.dirty && !versionId && detail.meeting && (editor.revision > 0 || detail.pages.some(page => page.status === 'saved')) && ((objectId, sourceId) => perform('link_meeting', {
+          const legacy = detailReady && detail.legacyActions === true && workspace.config?.storage === 'postgres';
+          const frozen = version && (mode === 'version' || mode === 'actions');
+          const originalView = detailReady && h(MaterialSource, { detail, meeting: frozen ? detail.frozenMeeting : detail.meeting, timeZone: workspace.config?.timeZone || 'Asia/Shanghai', busy, choose,
+            bindMeeting: !frozen && !legacy && !editor.dirty && !versionId && detail.meeting && (editor.revision > 0 || detail.pages.some(page => page.status === 'saved')) && ((objectId, sourceId) => perform('link_meeting', {
               objectId, sourceId, confirmed: true, expectedRevision: editor.revision,
             })) },
             h(React.Fragment, null, h('div', { className: 'pa24-row' }, detail.pages.map(page => button('image', L('第 ' + page.pageNo + ' 页', 'Page ' + page.pageNo), async () => {
@@ -939,7 +980,11 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'pa24-row pa24-material-actions' }, button('check', L('保存草稿', 'Save draft'), () => perform('save_draft', { expectedRevision: editor.revision, draft: editor.draft }), { disabled: busy || !editor.dirty }), button('external', L('预览发布', 'Preview publication'), () => { setPreview(true); setConfirmed(false); }, { disabled: busy || editor.dirty || editor.revision === 0 })),
                   preview && h('section', { className: 'pa24-card' }, h('h3', null, L('发布这份草稿为新的待审版本', 'Publish this draft for review')), diffView(detail.diff), h('p', null, L('将创建飞书文档并发审核卡；内容审核不执行候选行动。', 'Creates a Feishu document and review card; review does not execute actions.')), field(L('已核对正文、原稿顺序与候选参数', 'I checked the body, original order, and candidate parameters'), h('input', { type: 'checkbox', checked: confirmed, onChange: e => setConfirmed(e.target.checked) })), button('external', L('确认发布', 'Confirm publication'), () => perform('publish_draft', { expectedRevision: editor.revision, instruction: L('主人在资料面板核对差异后明确发布此修订为待审版本', 'The owner reviewed the differences in the materials panel and explicitly publishes this revision for review') }), { disabled: busy || !confirmed || editor.dirty }))),
                 mode === 'version' && h(React.Fragment, null, field(L('冻结版本', 'Frozen version'), h('select', { value: version?.id || '', disabled: busy, onChange: e => { setVersionId(e.target.value === detail.versions.at(-1)?.id ? '' : e.target.value); setFeedback(''); } }, detail.versions.map(v => h('option', { key: v.id, value: v.id }, 'v' + v.version + ' · ' + L(...materialStatus(v.status)))))),
-                  version ? h(React.Fragment, null, badge(L(...materialStatus(version.status)), version.status === 'approved' ? 'blue' : 'amber'), h('pre', { className: 'pa24-material-text' }, version.content.transcript || version.normalized_text || L('无法读取冻结正文。', 'Frozen text unavailable.')),
+                  version ? h(React.Fragment, null, materialReview(version, detail),
+                    !legacy && h('p', { className: 'pa24-meta' }, detail.frozenMeeting?.event
+                      ? L('本版会议 · ', 'Meeting for this version · ') + detail.frozenMeeting.event.title + ' · ' + detail.frozenMeeting.event.source + ' · ' + detail.frozenMeeting.event.id
+                      : L('本版没有可核实的关联日程。', 'No verified event linked to this version.')),
+                    h('pre', { className: 'pa24-material-text' }, version.content.transcript || version.normalized_text || L('无法读取冻结正文。', 'Frozen text unavailable.')),
                     h('details', null, h('summary', null, L('查看版本编号与派生字段', 'Version ID and derived fields')), h('p', { className: 'pa24-meta' }, L('指纹：', 'Fingerprint: ') + version.fingerprint), h('p', { className: 'pa24-meta' }, version.id), h('pre', { className: 'pa24-material-text' }, JSON.stringify(version.content, null, 2))),
                     (/^https?:\/\//.test(version.doc_url || '')) && h('a', { className: 'pa24-link-button', href: version.doc_url, target: '_blank', rel: 'noreferrer' }, icon('external'), L('前往飞书版本文档', 'Open Feishu version document')),
                     h('div', { className: 'pa24-row' }, button('shield', L('核验当前内容', 'Verify current content'), () => perform('verify'), { disabled: version.id !== detail.versions.at(-1)?.id }), button('chat', L('重发审核入口', 'Resend review entry'), () => perform('resend', { versionId: version.id }), { disabled: busy || version.id !== detail.versions.at(-1)?.id || version.status !== 'pending_review' })),
@@ -949,7 +994,7 @@ window.__ModuleLoader__.load({
                       h('summary', null, (d.decision === 'approve' ? L('已批准', 'Approved') : L('已退回', 'Returned')) + ' · ' + date(d.decided_at, workspace.config?.timeZone)),
                       fields([[L('审核人', 'Reviewer'), d.reviewer_open_id], [L('审核凭证', 'Review receipt'), d.id],
                         [L('文档同步', 'Document sync'), d.doc_sync_status === 'synced' ? L('已同步', 'Synced') : d.doc_sync_status === 'failed' ? L('同步失败', 'Sync failed') : L('待同步', 'Pending sync')]])))) : h('p', null, L('尚未发布待审版本。', 'No published review version.'))),
-                mode === 'actions' && h(MaterialActions, { detail, busy, dirty: editor.dirty, perform })))),
+                mode === 'actions' && h(MaterialActions, { detail, busy, dirty: editor.dirty, perform, legacy })))),
               feedback && h(MaterialFeedback, { value: feedback }), busy && h('p', { role: 'status' }, L('正在处理，请等待回执…', 'Working; waiting for the receipt…')));
         }
 

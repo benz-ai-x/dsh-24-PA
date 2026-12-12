@@ -110,7 +110,7 @@ export function candidateUnknowns(candidate: NoteCandidate, index: number, docum
 export interface RecognizedNote {
   title?: string;
   pageOrder?: number[];
-  materialSource?: Omit<import('./material-draft.js').MaterialSource, 'originalText'>;
+  materialSource?: import('./material-draft.js').MaterialSource & { originalText?: never };
   transcript: string;
   summary: string;
   suggestions: string[];

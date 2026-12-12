@@ -30,7 +30,7 @@ beforeEach(async () => {
   pipeline = f.rt.handwriting;
   repos = f.rt.repos;
   registry = [];
-  ctx = { workspaceId: 'workspace', owner: 'owner', repos, registry: { list: async () => ({ entries: registry }) },
+  ctx = { workspaceId: f.rt.backupWorkspaceId, owner: 'owner', repos, registry: { list: async () => ({ entries: registry }) },
     canRead: source => source.accountFingerprint === 'allowed' };
 });
 afterEach(async () => { await f?.cleanup(); });
@@ -173,6 +173,7 @@ it('原纪要与备忘失配时保留历史但拒绝错误的来源证据', asyn
 it('纪要以文字原件独立发布和审核，核对原文档、审核文档及所选修订的关联', async () => {
   const id = await minutes('remote', null, true), { noteId } = await pipeline.collectMeetingMinutes(id);
   const a = await calendar('A', 'a'), b = await calendar('B', 'b');
+  f.rt.sourceRegistry.list = ctx.registry.list;
   await link(noteId, a);
   const { versionId } = await pipeline.publishDraft({ id: 'publish' }, noteId, 2);
   const version = await repos.notes.getVersion(versionId);
@@ -184,7 +185,12 @@ it('纪要以文字原件独立发布和审核，核对原文档、审核文档�
   expect(source.memoDocId).not.toBe(version.doc_id);
   expect(source.memoRevision).toBe('1');
   const approve = (await repos.notes.tokensOf(version.id)).find(row => row.action === 'approve');
-  await pipeline.processReviewCard('card', { senderOpenId: 'owner', cardAction: { value: { pa24: 'review', token: approve.token } } });
+  const review = { senderOpenId: 'owner', cardAction: { value: { pa24: 'review', token: approve.token } } };
+  registry[0].enabled = false;
+  await pipeline.processReviewCard('revoked', review);
+  expect(await repos.notes.decisionsOf(noteId)).toEqual([]);
+  registry[0].enabled = true;
+  await pipeline.processReviewCard('card', review);
   expect(await pipeline.inspectTrust(noteId, versionId)).toMatchObject({ currentValidity: 'matches' });
   expect(await repos.tasks.list()).toEqual([]);
   expect(await repos.notes.actionLinks(noteId)).toEqual([]);
@@ -196,6 +202,10 @@ it('纪要以文字原件独立发布和审核，核对原文档、审核文档�
   await link(noteId, b, 2);
   expect((await detail(noteId)).event.source).toBe('B日历');
   expect((await detail(noteId, source)).event.source).toBe('A日历');
+  const view = await f.rt.materialSnapshot({ kind: 'detail', noteId, workspaceBinding: f.rt.snapshot().workspaceBinding });
+  expect(view.meeting.event.source).toBe('B日历');
+  expect(view.frozenMeeting.event.source).toBe('A日历');
+  expect(view.decisions[0].scope).toBe('bodyAndCandidates');
   expect((await pipeline.inspectTrust(noteId, versionId)).currentValidity).toBe('changed');
 });
 

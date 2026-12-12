@@ -1,6 +1,8 @@
 import type { EvidenceRef, ObjectRef, ObjectView } from './ontology-types.js';
-import type { ActionOperationRow, Repos, NoteVersionRow, ReviewDecisionRow } from './repo.js';
-import { candidateDestination, candidateFingerprint, candidatePreview, type CandidateSources } from './candidate-target.js';
+import type { ActionOperationRow, Repos, NoteVersionRow } from './repo.js';
+import { absoluteInstant } from './calendar-time.js';
+import { todoDue } from './source-todo-writes.js';
+import { noteOperationKey, candidateDestination, candidateFingerprint, candidatePreview, type CandidateSources } from './candidate-target.js';
 import { assertSourceRead, matchesOperationSource } from './ontology-sources.js';
 import type { SourceTarget } from './source-registry.js';
 import { frozenTarget } from './source-write-proof.js';
@@ -8,7 +10,7 @@ import { sourceObjectId } from './repo/source-projection.js';
 import type { NoteActionLink } from './repo/notes.js';
 import { candidateUnknowns, type NoteCandidate } from './handwriting.js';
 import { candidateParameters, materialFingerprint } from './material-draft.js';
-import { noteDerivedContent } from './note-derivation.js';
+import { noteDerivedContent, reviewScope } from './note-derivation.js';
 import { snapshotText } from './note-document.js';
 
 type NoteKind = 'noteVersion' | 'reviewDecision' | 'candidateAction' | 'actionAuthorization';
@@ -16,14 +18,6 @@ type NoteKind = 'noteVersion' | 'reviewDecision' | 'candidateAction' | 'actionAu
 const present = (value: unknown): value is string => typeof value === 'string' && !!value.trim();
 const candidateId = (version: NoteVersionRow, candidate: NoteCandidate, index: number) =>
   candidate.id ?? `legacy-${version.version}-${index}`;
-
-// The opaque card carries the scope actually presented at review. Do not infer
-// a broader scope from today's ability to reconstruct derived content.
-function reviewScope(decision: ReviewDecisionRow) {
-  if (decision.token?.endsWith(':body')) return 'body';
-  if (decision.token?.endsWith(':derived')) return 'bodyAndCandidates';
-  return 'unknown';
-}
 
 async function readSnapshot(repos: Repos, owner: string, ref: ObjectRef) {
   const versionId = ref.kind === 'noteVersion' ? ref.id : ref.versionId;
@@ -74,10 +68,9 @@ function matchesCandidate(operation: ActionOperationRow | null, version: NoteVer
 // their original action. A read must never backfill a grant on their behalf.
 async function historicalAction(repos: Repos, snapshot: Snapshot, item: Item) {
   const { version, material } = snapshot;
-  const legacy = /^legacy-(\d+)-(\d+)$/.exec(item.id);
-  const noteKey = `note.action:${version.note_id}:v${legacy?.[1] ?? version.version}:${legacy?.[2] ?? item.index}`;
+  const noteKey = noteOperationKey(version.note_id, version.version, item.id, item.index);
   const source = material?.source;
-  const index = source?.candidateIds?.indexOf(item.id) ?? -1;
+  const index = source?.kind === 'meeting-minutes' ? source.candidateIds?.indexOf(item.id) ?? -1 : -1;
   const minutesId = source?.kind === 'meeting-minutes' && index >= 0 ? source.minutesId : null;
   const prior = minutesId && await repos.operations.get(`minutes.action:${minutesId}:${index}`);
   const operation = prior || await repos.operations.get(noteKey);
@@ -164,7 +157,7 @@ async function describeNote(repos: Repos, ownerOpenId: string, ref: ObjectRef, s
     Object.assign(view.facts, { parameters: item.parameters, parametersFingerprint: materialFingerprint(item.parameters), authorized,
       sourceQuote: item.candidate.sourceQuote ?? null, unknowns: candidateUnknowns(item.candidate, item.index, content.unknowns ?? []) });
     view.relations.push({ purpose: 'derivedFrom', target: noteRef, evidence: [frozen] });
-    const issue = actionIssue(item, snapshot);
+    const issue = actionIssue(item, snapshot, sources?.timeZone);
     if (!present(item.candidate.sourceQuote)) view.missing.push('候选行动缺少原文引文。');
     else if (!snapshot.content.transcript?.includes(item.candidate.sourceQuote)) view.missing.push('引文未在本版转写中找到，请对照原稿核对。');
     if (issue) view.missing.push(issue);
@@ -235,10 +228,16 @@ export async function materialCandidates(repos: Repos, owner: string, version: O
   return Promise.all(snapshot.items.map(item => describeNote(repos, owner, snapshot.reference('candidateAction', item.id), snapshot, sources)));
 }
 
-function actionIssue(item: Item, snapshot: Snapshot) {
+function actionIssue(item: Item, snapshot: Snapshot, zone?: string) {
   if (snapshot.items.filter(entry => entry.id === item.id).length !== 1) return '候选行动编号不唯一。';
   if (candidateUnknowns(item.candidate, item.index, snapshot.content.unknowns ?? []).length
     || !!item.candidate.start !== !!item.candidate.end) return '候选行动仍有疑点或缺少完整时间，请先补齐并确认最终参数。';
+  const { start, end, due, assigneeIds } = item.candidate;
+  if (start && (due !== undefined || assigneeIds !== undefined)) return '日程不能带待办截止日期或负责人，请先修改。';
+  try {
+    if (start && end && absoluteInstant(start) >= absoluteInstant(end)) throw new Error();
+    if (due && zone) todoDue(due, zone);
+  } catch { return '候选日期或起止时间无效，请先修改。'; }
   return null;
 }
 
@@ -292,7 +291,7 @@ export async function executeCandidate(repos: Repos, ownerOpenId: string, ref: O
     || previous.authorization_record.parametersFingerprint !== auth.parametersFingerprint)) {
     throw new Error('已有行动授权属于其他版本、主体或参数，请先核对原操作。');
   }
-  const issue = actionIssue(item, snapshot);
+  const issue = actionIssue(item, snapshot, sources.timeZone);
   if (issue) throw new Error('行动授权未通过。' + issue);
   const preview = await candidatePreview(repos, sources, item.parameters);
   if (!preview || preview.parametersFingerprint !== auth.parametersFingerprint)

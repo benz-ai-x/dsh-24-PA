@@ -74,7 +74,8 @@ export function snapshotText(xml: string): string | null {
   try {
     const doc = parseNoteDocument(xml);
     const status = registeredStatus(doc);
-    return doc.children.filter(node => node !== status)
+    const metadata = doc.children.findIndex(node => typeof node !== 'string' && node.name === 'h1' && documentText(node) === '会议日程关联');
+    return doc.children.filter((node, index) => node !== status && (metadata < 0 || (index !== metadata && index !== metadata + 1)))
       .map(node => typeof node === 'string' ? node : documentText(node)).join('\n').trim() || null;
   } catch { return null; }
 }
