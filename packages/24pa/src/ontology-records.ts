@@ -11,7 +11,8 @@ async function identityRecords(ctx: LedgerContext, p: ReturnType<typeof projecti
   if (kind === 'workspace') {
     required(id === workspaceId);
     record({ workspaceId }, null);
-    link('ownedBy', 'owner', owner, null);
+    if (owner) link('ownedBy', 'owner', owner, null);
+    else view.missing.push('体验工作区未绑定平台主人。');
     return;
   }
   if (kind === 'owner') {

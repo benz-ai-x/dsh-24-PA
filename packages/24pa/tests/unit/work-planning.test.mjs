@@ -21,7 +21,7 @@ const owner = { id: 'owner-work', role: 'calendar', instruction: '本周重点�
 const background = { id: 'background-work', role: 'skill', execution_mode: 'skill', instruction: '按既定计划生成建议。' };
 const focusArgs = { expectedRevision: 0, focuses: [{ id: 'client', title: '客户方案', outcome: '交付可评审初稿' }], instruction: '本周重点是客户方案' };
 const item = (patch = {}) => ({ id: 'proposal', title: '客户方案初稿', outcome: '一份可评审的初稿', reason: '直接推进已确认的客户成果', nextAction: '先整理客户的三个关键需求', focusId: 'client',
-  references: [{ kind: 'todo', id: 'todo-without-deadline' }], estimateMinutes: 60, start: null, end: null, ...patch });
+  references: [{ kind: 'todo', id: 'todo-without-deadline', purpose: 'fulfills' }], estimateMinutes: 60, start: null, end: null, ...patch });
 
 for (const storage of ['sqlite', 'postgres']) describe(`工作方法的持久闭环 ${storage}`, () => {
   let db, cluster, root, repo, service, todoFacts, calendarFacts, calls, scheduled;
@@ -38,6 +38,11 @@ for (const storage of ['sqlite', 'postgres']) describe(`工作方法的持久闭
       { objectId: 'urgent-low-impact', summary: '归档旧资料', status: 'open', dueDate: previous, stale: false },
       { objectId: 'todo-without-deadline', summary: '客户方案', status: 'open', dueAt: null, dueDate: null, stale: false },
     ] };
+    // The aggregate task and its visible source observation are one platform fixture.
+    const task = todoFacts.tasks[1], checkedAt = new Date().toISOString();
+    Object.assign(task, { guid: 'client-draft', checkedAt, locations: [{ sourceId: 'tasks', checkedAt, matching: true, stale: false }] });
+    repo.locations = async id => id !== task.objectId ? [] : [{ domain: 'todo', active: true, source_id: 'tasks', registration_revision: 1,
+      scope_hash: 'scope', identity_key: 'owner', native_id: task.guid, platform: 'feishu', observed_at: new Date(checkedAt), body: { status: task.status } }];
     calendarFacts = { fresh: true, complete: true, events: [] };
     service = new WorkPlanning({ repo: () => repo, timeZone: () => zone, todos: async () => { calls++; return todoFacts; },
       calendar: async () => { calls++; return calendarFacts; }, work: async () => [], waiting: async () => [], isBackground: async () => scheduled,

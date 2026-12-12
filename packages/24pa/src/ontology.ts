@@ -47,7 +47,7 @@ const actions = {
 
 export async function checkLedger(db: PaDb, workspaceId: string, owner: string) {
   const row = await readLedgerOwner(db);
-  if (db.kind !== 'sqlite' || !workspaceId || !owner || row?.workspace_id !== workspaceId || row.owner_open_id !== owner)
+  if (db.kind !== 'sqlite' || !workspaceId || row?.workspace_id !== workspaceId || row.owner_open_id !== owner)
     throw new Error('无法核对当前 SQLite 工作区与主人。');
 }
 

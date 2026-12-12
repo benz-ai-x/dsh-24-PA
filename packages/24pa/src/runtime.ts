@@ -1,7 +1,8 @@
-import { readLedgerObject } from './ontology-records.js';
+import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js';
+import { readLedgerObject, visibleSources } from './ontology-records.js';
 import { readMemoryObject } from './ontology-memory.js';
 import type { ObjectRef, ObjectView } from './ontology-types.js';
-import { checkLedger, ontologyCatalog, readObject } from './ontology.js';
+import { actOnObject, checkLedger, ontologyCatalog, readObject } from './ontology.js';
 import { canFinishDispatchedStep } from './run-control.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
@@ -1138,7 +1139,7 @@ export class PaRuntime {
         calendar_sources: async () => this.sourceRegistry.list(),
         ...this.planningActions,
         focus_update: (args, item) => this.planningResult(this.workPlanning.updateFocus(args, item)),
-        daily_plan_confirm: (args, item) => this.planningResult(this.workPlanning.confirmPlan(args, item)),
+        daily_plan_confirm: (args, item) => this.planningResult(this.confirmPlanningObject(args, item)),
         calendar_query: async args => this.calendarQuery(args),
         calendar_busy: async args => this.calendarBusy(args),
         calendar_create: async (args, item) => this.calendarWrite(item, 'create', args),
@@ -5322,14 +5323,37 @@ export class PaRuntime {
 
   private async ontologyWorkspace() {
     const workspaceId = this.backupWorkspaceId, owner = this.config?.ownerOpenId;
-    if (!workspaceId || !owner || !this.repos) throw new Error('请先绑定工作区和主人。');
+    // Local demo workspaces can have an empty platform owner. Still require an exact match
+    // with their own ledger and let only the authenticated local work handler confirm a plan.
+    if (!workspaceId || owner === undefined || (!owner && this.config?.mode !== 'demo') || !this.repos)
+      throw new Error('请先绑定工作区和主人。');
     await checkLedger(this.dbRef, workspaceId, owner);
     return { workspaceId, owner, repos: this.repos };
+  }
+
+  private async confirmPlanningObject(args: Record<string, unknown>, item: WorkItemRow) {
+    if (this.dbRef.kind !== 'sqlite') return this.workPlanning.confirmPlan(args, item);
+    const { workspaceId } = await this.ontologyWorkspace();
+    const { planId } = this.workPlanning.identity(args.date, args.timeZone);
+    if (item.role !== 'calendar' || item.execution_mode === 'skill') throw new Error('只有交互式日程 Worker 可以采纳安排。');
+    return actOnObject({ workspaceId, role: item.role, run: (ref, params) => this.workPlanning.confirmPlan(params, item, ref.id) },
+      'confirmPlan', { workspaceId, kind: 'plan', id: planId, version: args.expectedRevision }, args);
   }
 
   private async ontologyRead(input: unknown): Promise<ObjectView> {
     const { workspaceId, owner, repos } = await this.ontologyWorkspace();
     return readObject(workspaceId, input, async (ref: ObjectRef) => {
+      if (['focus', 'plan', 'acceptedPlan', 'planItem', 'review'].includes(ref.kind)) {
+        const view = await readPlanningObject(repos, ref);
+        await assertPlanningAccess(repos, view);
+        const current = await visibleSources(this.sourceRegistry);
+        for (const { source, value } of view.evidence) {
+          if ((source.kind === 'calendar' || source.kind === 'todo') && !current.some(row =>
+            row.id === source.containerId && row.identityKey === source.identityKey && row.scopeHash === value?.scopeHash
+            && row.revision === value?.registrationRevision)) throw new Error('原来源的连接或读取权限已改变，请核验后再查。');
+        }
+        return view;
+      }
       if (ref.kind === 'memory') return readMemoryObject(this.memory!, ref);
       return readLedgerObject({ repos, db: this.dbRef, owner, registry: this.sourceRegistry, legacy: item => this.legacyEvidence(item) }, ref);
     });
