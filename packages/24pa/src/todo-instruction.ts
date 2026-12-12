@@ -124,15 +124,16 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
   if (!end) return false;
   // A new requirement or a separate clause can name its own actor.
   // Neither a conjunction inside it nor a final 我 cancels that actor.
-  for (const boundary of raw.matchAll(/(?:需要?|须|应当|要求(?!书|的)|(?<=\p{Script=Han})\s+(?=\p{Script=Han}))/gu)) {
+  for (const boundary of raw.matchAll(/(?:需(?!求)要?|须|应当|要求(?!书|的)|(?<=\p{Script=Han})\s+(?=\p{Script=Han}))/gu)) {
     const clause = raw.slice(boundary.index + boundary[0].length).replace(/\s+/gu, '');
-    for (let pos = 1; pos < clause.length; pos++) {
+    const self = /^(?:供)?(?:本人|我)(?:复核|审核|签字|确认)(?:的|$)/u.exec(clause);
+    for (let pos = self?.[0].length ?? 1; pos < clause.length; pos++) {
       if (clauseVerb(clause.slice(pos)) || clause.startsWith('批准', pos)) return false;
     }
   }
   // A bare second subject and predicate may have no modal word.
   // Preserve unambiguous noun compounds and an explicit purpose for self.
-  if (!/(?:供|交)?(?:本人|我)(?:复核|审核|签字|确认)$|财务分析$|手写签字$/u.test(end)) {
+  if (!/(?:供|交)?(?:本人|我)(?:复核|审核|签字|确认)$|^(?:年|季|月)度财务分析$|^手写签字$/u.test(end)) {
     for (let start = 1; start < end.length; start++) {
       const tail = end.slice(start);
       if (clauseVerb(tail) === tail || tail === '批准') return false;
@@ -142,9 +143,11 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
   // qualifier. A report about an earlier product version can describe it.
   const serial = /^(.+?)([0-9]+)$/u.exec(qualifier.toLowerCase());
   if (serial) {
-    const identity = /关于.+的/u.test(phrase) ? end : phrase;
-    for (const match of identity.toLowerCase().matchAll(/\d+/gu)) {
-      if (match[0] !== serial[2] && identity.slice(0, match.index).toLowerCase().endsWith(serial[1]!)) return false;
+    const identity = phrase.toLowerCase();
+    for (const match of identity.matchAll(/\d+/gu)) {
+      const prefix = identity.slice(0, match.index);
+      if (prefix.endsWith('关于' + serial[1]) && identity[match.index + match[0].length] === '的') continue;
+      if (match[0] !== serial[2] && prefix.endsWith(serial[1]!)) return false;
     }
   }
   return !/(?:是|改为|改成|变为|只剩)[a-zA-Z\p{Script=Han}]*\d+[a-zA-Z0-9_-]*$/u.test(end);
