@@ -59,12 +59,18 @@ function actionScope(title: string, qualified: TopicLabel) {
 
 // Use the same verbs for personal instructions and the two sides of
 // an actor clause. “整理客户到公司提交的材料” describes the material.
-const taskVerb = /^(?:提交|上交|核算|核对|复核|审核|整理|收集|查看|查阅|检查|核实|校验|比对|排查|对比|分析|查证|查询|更新|编制|准备|完善|编辑|修改|制定|打印|完成|制作|撰写|编写|起草|填写|汇总|统计|确认|复查|计算|申报|报送|校对|归档|编排|导出|下载|上传|交|写|做)/u;
+const sharedVerb = /^(?:写|做|整理|提交|完成|更新|核对|复核|填写|修改|检查|上交|汇总|打印|确认|审核)/u;
+const assignedVerb = /^(?:办|处理|执行|递交|规划|跟进)/u;
+const otherTaskVerb = /^(?:核算|收集|查看|查阅|核实|校验|比对|排查|对比|分析|查证|查询|编制|准备|完善|编辑|制定|制作|撰写|编写|起草|统计|复查|计算|申报|报送|校对|归档|编排|导出|下载|上传|交)/u;
+
+function taskVerb(text: string) {
+  return sharedVerb.exec(text)?.[0] ?? otherTaskVerb.exec(text)?.[0];
+}
 
 function personalAction(prefix: string, qualified: TopicLabel) {
   const { clause } = actionScope(prefix, qualified);
   const action = clause.slice(ownerSubject(clause)?.length ?? 0);
-  const verb = taskVerb.exec(action)?.[0];
+  const verb = taskVerb(action);
   return !!verb && /^(?:一下|好|相关的?)?$/u.test(action.slice(verb.length));
 }
 
@@ -88,18 +94,23 @@ function hasAssignment(title: string, qualified: TopicLabel) {
   const { compact, label: labelText, clause } = actionScope(title, qualified);
   const self = ownerSubject(clause);
   const delegation = self?.endsWith('来') ? labelText + clause.slice(self.length) : compact;
-  const visit = /^(.+?)(?:到|去|来)公司(.+)$/u.exec(clause);
-  if (visit) {
-    const actor = visit[1]!, inner = visit[2]!;
+  for (const visit of clause.matchAll(/(?:到|去|来)公司/gu)) {
+    const actor = clause.slice(0, visit.index);
     const owner = ownerSubject(actor) ?? '';
-    const verb = taskVerb.exec(inner)?.[0];
-    if (verb && actor !== owner) {
-      const describesContent = inner.slice(verb.length).startsWith('的') && taskVerb.test(actor.slice(owner.length));
-      if (!describesContent) return true;
-    }
+    if (actor === owner) continue;
+    const inner = clause.slice(visit.index + visit[0].length);
+    const verb = /^(?:交付|交接)/u.exec(inner)?.[0] ?? taskVerb(inner) ?? assignedVerb.exec(inner)?.[0];
+    if (!verb) continue;
+    // The whole predicate before 的 modifies the material. Do not split
+    // 交付、交接 or result complements such as 打印好 after their first verb.
+    const describesContent = taskVerb(actor.slice(owner.length)) && /^(?:好|好后|完|过|完成|完毕|出来|成功|通过|完后)?的./u.test(inner.slice(verb.length));
+    if (!describesContent) return true;
   }
-  // An explicit delegation anywhere in the title overrides noun readings.
-  if (/代为|代替|代写|代做|来(?:写|做|办|整理|处理|提交|完成|执行|更新|核对|复核|填写|修改|检查|递交|上交|规划|汇总|打印|确认|跟进|审核)/u.test(delegation)) return true;
+  if (/代为|代替|代写|代做/u.test(delegation)) return true;
+  for (const marker of delegation.matchAll(/来/gu)) {
+    const action = delegation.slice(marker.index + 1);
+    if (assignedVerb.test(action) || sharedVerb.test(action)) return true;
+  }
   for (const match of title.matchAll(/代\s*交/gu)) {
     // In 迭代交付、现代交通、一代交换机 the noun starts before 代.
     const before = title.slice(0, match.index);
