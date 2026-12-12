@@ -356,7 +356,7 @@ window.__ModuleLoader__.load({
         const evidenceText = row => {
           const id = wecomScope(row.scope);
           if (row.state === 'stale' || id && row.identityChanged) return {
-            message: L('旧配置证据已过期，请重新核验配置和身份。', 'This evidence belongs to an earlier configuration or identity.'),
+            message: L('旧配置或身份的证据已过期，请重新核验。', 'This evidence belongs to an earlier configuration or identity.'),
             coverage: evidenceCoverage(row), impact: L('旧记录不能证明当前设置可用。', 'It does not verify the current setup.'),
             nextSteps: [L('请对当前生效配置重新核验。', 'Check again with the current configuration.')],
           };
