@@ -1,0 +1,66 @@
+{
+  "dsh": "0.3.0-rc.1 (bb6cdc38)",
+  "storage": "SQLite",
+  "model": "deepseek-flash (fixture)",
+  "platform": "isolated Feishu CLI and inbound fixtures",
+  "calendar": {
+    "model": [
+      "deepseek-flash"
+    ],
+    "trigger": "feishu:cb89592a-9f71-44d2-8f82-199c68cd6652:cli_test_app:test-tenant:om_calendar",
+    "decision": "decision-54645306e8eaab9a76f6c36e",
+    "mandate": "mandate-bed899125e2d5de0e733526d",
+    "role": "calendar",
+    "personaHash": "c605a6e87d37f69c6167cc8bb6f7a2e903c3f63366e2c04b85bedc0ff7cec04b",
+    "work": "pa24-work-calendar-ce2172f3-fdbc-470e-8b5d-6a963adb6391",
+    "run": "worker-run-af007b73-9562-4ec5-bac1-0599b0030327",
+    "operation": "source-calendar:create:pa24-work-calendar-ce2172f3-fdbc-470e-8b5d-6a963adb6391:5760ea3e64ad42eb60821ef765eee6a6b3b8de6dacb3bb562f62d3c6dad3433b",
+    "eventId": "evtstub-2_0",
+    "delivery": "fake-24pa-0840de25605d7fcafbd39c9413f984077960dedb",
+    "submissions": 3,
+    "writes": 1
+  },
+  "dispatch": {
+    "model": [
+      "deepseek-flash"
+    ],
+    "trigger": "feishu:6fe2a7cd-faad-4a48-82b0-dc3c093deb8d:cli_test_app:test-tenant:two",
+    "receipt": "fake-24pa-8618ce8da868c90414db8afa2dcb37f0cba3bebc",
+    "calendarIds": [
+      "cal_personal",
+      "cal_team",
+      "cal_personal",
+      "cal_team"
+    ],
+    "items": [
+      {
+        "role": "tasks",
+        "personaHash": "0ed1cc9a5b315e95fbf467a4d7bd28232713e81c6d1be24112e8e03c22444053",
+        "work": "pa24-work-tasks-96e8c8c2-0421-4a9a-a9a0-5b5bdb9d5efb",
+        "decision": "decision-ef12da002938bb0a4f811643",
+        "mandate": "mandate-587d3589e04e409b9d92e256"
+      },
+      {
+        "role": "calendar",
+        "personaHash": "c605a6e87d37f69c6167cc8bb6f7a2e903c3f63366e2c04b85bedc0ff7cec04b",
+        "work": "pa24-work-calendar-b06568af-b2c1-4496-9a61-c9cd9b745dec",
+        "decision": "decision-24de27b18161e70f549e24d0",
+        "mandate": "mandate-aede495c121c1c45709f71a9"
+      }
+    ],
+    "runs": [
+      {
+        "id": "worker-run-10da2456-60ee-4e3c-ae41-2c17fb824b25",
+        "work_item_id": "pa24-work-tasks-96e8c8c2-0421-4a9a-a9a0-5b5bdb9d5efb"
+      },
+      {
+        "id": "worker-run-0a9464bd-b8fb-445b-bfb0-c7775c4444ac",
+        "work_item_id": "pa24-work-calendar-b06568af-b2c1-4496-9a61-c9cd9b745dec"
+      }
+    ],
+    "results": [
+      "fake-24pa-c9096b62ba57ade556d660c6d71c7acfb34b0ff4",
+      "fake-24pa-a8972dbf0255cf42ddfc436c013ba7e4f88b6f3c"
+    ]
+  }
+}

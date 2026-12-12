@@ -115,6 +115,24 @@ async function readReceipt({ repos, registry }: LedgerContext, { ref, view, reco
       view.evidence.push({ source: ref, fact: 'platformAccepted', observedAt: receipt._externalAcceptedAt ?? receipt.acceptedAt ?? null,
         value: { eventId: receipt.eventId, guid: receipt.guid, sourceId: receipt.sourceId } });
     } else view.missing.push('未记录可独立核对的平台接纳凭证。');
+    if (target?.domain === 'calendar' && op.status === 'succeeded' && receipt?.observation) {
+      const { eventId, observedAt, version, start, end, reminderMinutes } = receipt.observation;
+      if (!eventId || eventId !== receipt.eventId) {
+        view.missing.push('回读日程与原操作的对象不符。');
+        return;
+      }
+      view.evidence.push({ source: ref, fact: 'calendarReadback', observedAt,
+        value: { eventId, version, start, end, reminderMinutes, deviceDelivery: 'unknown' } });
+    }
+    const prior = op.params?.previousOperationId;
+    if (target?.domain === 'calendar' && typeof prior === 'string' && prior !== op.id) {
+      const original = await repos.operations.get(prior);
+      if (original?.status === 'succeeded' && matchesOperationSource(original, target)
+        && original.receipt?.eventId && original.receipt.eventId === op.params.eventId
+        && original.receipt.observation?.version && original.receipt.observation.version === op.params.versionCheck?.expected)
+        link('changes', 'operation', prior, op.created_at);
+      else view.missing.push('原日程的操作回执与本次引用不符。');
+    }
   } else {
     required(Number.isSafeInteger(Number(ref.id)) && String(Number(ref.id)) === ref.id);
     const row = required(await repos.outbox.get(Number(ref.id)));

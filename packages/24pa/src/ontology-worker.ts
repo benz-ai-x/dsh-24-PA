@@ -1,13 +1,20 @@
 import { isDeepStrictEqual } from 'node:util';
 import { localDay } from './calendar-time.js';
 import type { PaConfig } from './config.js';
+import { feishuBindingConflict } from './feishu-setup.js';
 import { assertPlanningAccess, firstAccepted, readPlanningObject } from './ontology-planning.js';
 import type { ObjectRef, ObjectView } from './ontology-types.js';
 import type { Repos } from './repo/index.js';
-import type { TriggerEventRow } from './repo/trigger-event.js';
+import { decisionItemId } from './repo/routing-eval.js';
+import { triggerEventId, triggerIdentity, triggerRouteKey, type TriggerEventRow } from './repo/trigger-event.js';
 import type { WorkItemRow } from './repo/work.js';
-import type { CapabilityGrant, GrantTarget } from './repo/work-mandate.js';
+import type { CapabilityGrant, GrantTarget, WorkMandate } from './repo/work-mandate.js';
 import { skillHash } from './skill-package.js';
+import { writeBasisInItem } from './work-authorization.js';
+
+const pilotPrefix = 'workspace-v1:';
+export const pilotPolicy = (version: string) => pilotPrefix + version;
+export const isPilotPolicy = (version?: string) => version?.startsWith(pilotPrefix) === true;
 
 export const evidenceTools = ['pa24_work', 'pa24_run'];
 
@@ -61,34 +68,113 @@ export interface EvidenceContext {
   read(ref: ObjectRef): Promise<ObjectView>;
 }
 
-async function checkEntry({ config, repos, workspaceId, appId, entryId }: EvidenceContext, trigger: TriggerEventRow) {
+type EntryContext = Omit<EvidenceContext, 'read'> & { requireTenant?: boolean };
+
+export function knownTenant(tenant: unknown): tenant is string {
+  return typeof tenant === 'string' && !!tenant && tenant.trim() === tenant && tenant !== 'unknown';
+}
+const entryChanged = () => new Error('这项交办的原话、来源、身份或授权已变化，无法核对原入口。');
+
+/** The inbound adapter stores the event as received, but routes its trimmed text. Reconstruct the
+ * identity from that record and today's binding, including the pre-tenant placeholder used by Feishu. */
+export async function checkEntry({ config, repos, workspaceId, appId, entryId, requireTenant }: EntryContext, trigger: TriggerEventRow) {
   const origin = await repos.inbox.get(trigger.origin_event_id), owner = config.ownerOpenId;
-  if (trigger.workspace_id !== workspaceId || trigger.source !== 'feishu' || config.mode !== 'feishu' || !appId || !owner
-    || trigger.session_id !== entryId || origin?.source !== trigger.source || origin.payload.appId !== appId
-    || origin.payload.senderOpenId !== owner || trigger.source_identity !== `${appId}/${origin.payload.tenantKey ?? ''}/${owner}`
-    || trigger.reply_target !== `feishu:${owner}`) throw changed();
-  const binding = await repos.bindings.get(appId, origin.payload.tenantKey || 'unknown', owner);
-  if (binding?.status !== 'active' || binding.lark_profile !== config.larkProfile) throw changed();
+  const event = origin?.payload;
+  if (!workspaceId || trigger.workspace_id !== workspaceId || config.mode !== 'feishu' || !appId || !owner || !entryId
+    || trigger.source !== 'feishu' || trigger.kind !== 'message.received' || trigger.binding_generation != null
+    || trigger.session_id !== entryId || trigger.reply_target !== `feishu:${owner}`
+    || origin?.source !== trigger.source || origin.kind !== 'message' || event?.kind !== 'message' || event.chatType !== 'p2p'
+    || event.appId !== appId || event.senderOpenId !== owner || event.eventId !== trigger.origin_event_id
+    || (event.messageId ?? null) !== trigger.origin_message_id || typeof event.text !== 'string'
+    || !trigger.text || event.text.trim() !== trigger.text) throw entryChanged();
+
+  const tenant = event.tenantKey ?? '';
+  const source = { kind: 'feishu' as const, app: appId, tenant, owner, originEventId: trigger.origin_event_id };
+  if (typeof tenant !== 'string' || (requireTenant && !knownTenant(tenant)) || trigger.source_identity !== triggerIdentity(source)
+    || trigger.id !== triggerEventId(workspaceId, source) || trigger.route_key !== triggerRouteKey(workspaceId, source)
+    || await feishuBindingConflict(repos, owner, appId, tenant)) throw entryChanged();
+  const binding = await repos.bindings.get(appId, tenant || 'unknown', owner);
+  if (binding?.status !== 'active' || binding.lark_profile !== config.larkProfile) throw entryChanged();
+}
+
+async function checkExecutor({ config, repos, entryId }: EntryContext, item: WorkItemRow, execution: WorkMandate['execution']) {
+  if (!config.enabledWorkers.includes(item.role)) throw entryChanged();
+  if (execution.kind === 'role') {
+    if (item.execution_mode !== 'worker' || execution.role !== item.role || item.role === 'skill') throw entryChanged();
+    return;
+  }
+  if (execution.kind !== 'skill' || item.execution_mode !== 'skill' || item.role !== 'skill'
+    || !item.skill || !config.extraBusinessSkills.includes(item.skill) || !item.active_skill_run_id) throw entryChanged();
+  const run = await repos.skillRuns.get(item.active_skill_run_id), pinned = execution.skill;
+  if (!run || run.mode !== 'business' || run.work_item_id !== item.id || run.source_session_id !== entryId
+    || run.session_id !== item.child_session_id || run.skill_id !== pinned.id || run.version_id !== pinned.versionId
+    || run.snapshot.definition.name !== item.skill || run.snapshot.package.hash !== pinned.packageHash
+    || !isDeepStrictEqual(run.snapshot.parameters, pinned.parameters)) throw entryChanged();
+  const skill = await repos.skills.get(pinned.id);
+  if (skill?.status !== 'enabled' || skill.name !== item.skill) throw entryChanged();
+}
+
+/** Validate origin and authority for either a live action or a quoted result. The caller checks
+ * run liveness and the specific grant separately. Never treat a missing decision as legacy here. */
+export async function assertRoutedEntry(context: EntryContext, item: WorkItemRow, scope: 'continue' | 'identify' = 'continue') {
+  const { repos, entryId } = context;
+  const decision = item.decision_id && await repos.routingDecisions.get(item.decision_id);
+  if (!decision || decision.kind !== 'accept' || decision.work_item_id !== item.id || !decision.eval_id
+    || !decision.decision_item_id || !decision.mandate_id || item.mandate_id !== decision.mandate_id) throw entryChanged();
+  const trigger = await repos.triggerEvents.get(decision.trigger_id);
+  if (!trigger?.text) throw entryChanged();
+  await checkEntry({ ...context, requireTenant: context.requireTenant || isPilotPolicy(decision.policy_version) }, trigger);
+
+  const evaluation = await repos.routingEvals.get(decision.eval_id);
+  if (evaluation?.trigger_id !== trigger.id || evaluation.lead_session_id !== entryId
+    || evaluation.route_key !== trigger.route_key || evaluation.policy_version !== decision.policy_version) throw entryChanged();
+  const selected = (await repos.routingItems.forTrigger(trigger.id)).find(row => row.decision_item_id === decision.decision_item_id);
+  const words = selected?.owner_intent_ref;
+  if (!words || selected?.role !== item.role || decisionItemId(trigger.id, words) !== decision.decision_item_id) throw entryChanged();
+
+  const row = await repos.workMandates.forWork(item.id), mandate = row?.snapshot;
+  if (!row || !mandate?.ownerEvidence || !mandate.source || !mandate.delivery || !mandate.execution || !Array.isArray(mandate.capabilities)
+    || row.id !== decision.mandate_id || row.decision_id !== decision.id || row.policy_version !== decision.policy_version
+    || mandate.id !== row.id || mandate.decisionId !== decision.id || mandate.workItemId !== item.id
+    || mandate.policyVersion !== decision.policy_version || mandate.strength !== 'explicit'
+    || !isDeepStrictEqual(mandate.ownerEvidence.triggerIds, [trigger.id])
+    || !isDeepStrictEqual(mandate.ownerEvidence.ownerIntentRef, words) || !writeBasisInItem(trigger.text, words, mandate.ownerEvidence.ownerIntentRef)
+    || mandate.ownerEvidence.instructionDigest !== skillHash(trigger.text)
+    || mandate.source.kind !== trigger.source || mandate.source.identityKey !== trigger.source_identity || mandate.source.sessionId !== entryId
+    || mandate.delivery.identityKey !== trigger.source_identity || mandate.delivery.target !== trigger.reply_target
+    || item.origin !== trigger.source || item.parent_session_id !== entryId || item.delivery !== trigger.reply_target || item.delivery_target != null
+    || !isDeepStrictEqual(item.owner_input, { kind: trigger.source, sourceId: trigger.origin_event_id,
+      messages: [{ id: trigger.origin_event_id, text: trigger.text }] })) throw entryChanged();
+  // Only a genuine compatibility delegation omitted the item scope. Its acceptance recorded
+  // a member with no line. A damaged per-item snapshot must not default to the full role.
+  if (mandate.access !== 'item') {
+    const receipt = await repos.routingReceipts.forEvaluation(decision.eval_id);
+    if (mandate.access !== undefined || !receipt || receipt.trigger_id !== trigger.id || receipt.lead_session_id !== entryId
+      || receipt.delivery_identity !== trigger.source_identity || receipt.channel !== trigger.source
+      || !(await repos.routingReceipts.members(receipt.id)).some(member => member.work_item_id === item.id
+        && member.decision_item_id === decision.decision_item_id && member.line === null)) throw entryChanged();
+  }
+  // A combined receipt keeps its original numbers even after a sibling was
+  // withdrawn. Only the selected item needs a live executor and permission.
+  if (scope === 'continue') await checkExecutor(context, item, mandate.execution);
+
+  // Callers can hold an older item while waiting for the source or platform. Re-read revocation
+  // and binding to the executor without constraining work status (completed results can be quoted).
+  const current = await repos.workItems.get(item.id);
+  if (!current || (scope === 'continue' && (current.mandate_state !== 'active' || item.mandate_state !== 'active'))
+    || current.mandate_id !== mandate.id
+    || current.decision_id !== decision.id || current.role !== item.role || current.parent_session_id !== entryId
+    || current.delivery !== item.delivery || current.delivery_target != null || current.origin !== item.origin || current.execution_mode !== item.execution_mode
+    || current.skill !== item.skill || current.active_skill_run_id !== item.active_skill_run_id || current.child_session_id !== item.child_session_id
+    || !isDeepStrictEqual(current.owner_input, item.owner_input)) throw entryChanged();
+  return { mandate, decision, trigger };
 }
 
 /** Re-read the decision, authorization and source bindings on each call, including a continuation in a later turn. */
 export async function acceptedEvidence(context: EvidenceContext, item: WorkItemRow) {
-  const { repos, config, workspaceId, entryId } = context;
-  const decision = item.decision_id && await repos.routingDecisions.get(item.decision_id);
-  const trigger = decision && await repos.triggerEvents.get(decision.trigger_id);
-  if (!decision || decision.kind !== 'accept' || decision.work_item_id !== item.id || !trigger) throw changed();
-  await checkEntry(context, trigger);
-
-  const mandate = (await repos.workMandates.forWork(item.id))?.snapshot;
-  if (!mandate || item.mandate_state !== 'active' || mandate.id !== item.mandate_id || mandate.id !== decision.mandate_id
-    || mandate.workItemId !== item.id || mandate.decisionId !== decision.id || mandate.access !== 'item'
-    || mandate.execution.kind !== 'role' || mandate.execution.role !== 'calendar' || item.role !== 'calendar'
-    || !config.enabledWorkers.includes(item.role) || item.execution_mode !== 'worker'
-    || !mandate.ownerEvidence.triggerIds.includes(trigger.id) || mandate.ownerEvidence.instructionDigest !== skillHash(trigger.text ?? '')
-    || mandate.source.identityKey !== trigger.source_identity || mandate.source.sessionId !== entryId
-    || item.parent_session_id !== entryId || mandate.delivery.identityKey !== trigger.source_identity
-    || item.delivery !== trigger.reply_target || mandate.delivery.target !== item.delivery) throw changed();
-
+  const { repos, config, workspaceId } = context;
+  const { mandate, trigger } = await assertRoutedEntry(context, item);
+  if (mandate.access !== 'item' || mandate.execution.kind !== 'role' || item.role !== 'calendar') throw changed();
   const grant = mandate.capabilities[0], ref = grant?.planItem;
   if (mandate.capabilities.length !== 1 || grant?.kind !== 'pa24' || grant.name !== 'accepted_item_evidence'
     || grant.effect !== 'read' || !ref || !Number.isSafeInteger(ref.version)) throw changed();

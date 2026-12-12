@@ -1,12 +1,6 @@
-// Installed only in the isolated Loader profile of the launch-recovery e2e (#351). It has two jobs, and the
-// plugin's own recovery reads neither: it is the test's own record of every start the plugin asked the host
-// for — those the host refused included — of what the host took, of what was sent on to a run's session, of
-// the plugin's two steps of a start and of what the channel was asked to deliver; and it is where the process
-// is lost, at a named point, the way a crash loses it. A record is appended synchronously before the line that
-// follows it runs, so it outlives the exit that comes next. The external writes are the stub platform's own
-// record, made by other processes.
-// What it wraps is the host's own public services, and what it hears of the plugin is what the plugin tells the
-// host's event bus as it goes: nothing of the plugin's inside is reached for.
+// Isolated Loader profiles only (#351, #395). Record starts and deliveries independently of the
+// product ledger. The observer can kill the process at a start breakpoint or make the fake Feishu
+// transport refuse a specific result. The plugin never reads this log.
 import { appendFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 
@@ -72,8 +66,23 @@ export function apply(ctx) {
   // Told by the plugin as it asks the channel for an outbox row, and again as the channel takes it. A row is
   // named by its delivery key.
   const method = row => (row.kind === 'card' ? 'sendCard' : 'sendText');
+  // #395. The failure lasts for this boot only. Reject at the fake transport, leaving the outbox
+  // in charge of its own retry schedule, failure count and final disposition.
+  const refuseText = process.env.PA24_TEST_FEISHU_REFUSE_TEXT;
   ctx.on('pa24/delivery', ({ phase, row, messageId }) => {
     if (row.kind === 'audio') return;
+    if (refuseText && phase === 'asked' && row.channel === 'feishu' && row.kind === 'text'
+      && row.dedup_key.startsWith('workitem:') && row.content?.text?.includes(refuseText)) {
+      const transport = ctx.pa24.getTransport();
+      if (transport?.name !== 'fake') throw new Error('Expected the isolated fake Feishu transport.');
+      const send = transport.sendText;
+      transport.sendText = async (target, text, uuid) => {
+        transport.sendText = send;
+        if (target !== row.target || text !== row.content.text) return send.call(transport, target, text, uuid);
+        record({ type: 'channel-rejected', key: row.dedup_key, target, uuid });
+        throw Object.assign(new Error('飞书替身明确拒绝发送此通知'), { outcome: 'failed' });
+      };
+    }
     if (phase === 'asked') record({ type: 'channel-call', method: method(row), key: row.dedup_key, ...(row.kind === 'card' ? {} : { opens: String(row.content?.text ?? '').slice(0, 60) }) });
     else record({ type: 'channel-accepted', method: method(row), key: row.dedup_key, messageId: messageId ?? null });
   });

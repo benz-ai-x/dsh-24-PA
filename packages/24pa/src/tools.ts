@@ -55,7 +55,7 @@ export function apply(ctx: DshContext) {
       } as any).await();
     },
       // The isolated message entry's tool joins the entry session's list only where that entry is on.
-      runtime.routerEntryTools(role));
+      runtime.routerEntryTools(role, agent));
     if (policy) await mountBusinessToolScope(ctx, agent, current => runtime.businessToolPolicy(current));
   });
 
@@ -124,6 +124,7 @@ export function apply(ctx: DshContext) {
         skill: { type: 'string', description: 'role 为 skill 的项必填：交给哪个业务 Skill，写可分派的业务 Skill 名。' },
         parameters: { type: 'object', description: '业务 Skill 的参数，按该 Skill 契约填写；没有参数时省略。', additionalProperties: true },
         writes: { type: 'array', description: '专业 Worker 与受管业务 Skill 的项适用：主人原话要求改动的业务域，每项逐字引用那句原话；不写则这一项没有平台写授权。', items: { type: 'object', required: ['domain', 'quote'], additionalProperties: false, properties: {
+          action: { type: 'string', description: '工作区试点须指定具体写动作，例如 calendar_create。旧隔离入口省略此字段。' },
           domain: { type: 'string', description: 'calendar（日程）或 todo（待办）。' }, quote: { type: 'string', description: '主人原话里要求改动的一句，逐字引用。' },
           occurrence: { type: 'integer', description: '同一句在原话里出现多次时，指明是第几处。' },
         } } },

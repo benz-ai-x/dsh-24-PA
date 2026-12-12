@@ -1,0 +1,65 @@
+{
+  "dsh": "0.3.0-rc.1 (bb6cdc38)",
+  "storage": "SQLite",
+  "platform": "isolated Feishu CLI and inbound fixtures",
+  "calendar": {
+    "event": "evtstub-1_0",
+    "model": [
+      "deepseek-flash"
+    ],
+    "actions": [
+      {
+        "work": "pa24-work-calendar-85df0009-a235-4d50-a740-386001f2805c",
+        "decision": "decision-a49cf04134abf379eec9e969",
+        "mandate": "mandate-f6078c9e2a8cbef2f39186df",
+        "role": "calendar",
+        "personaHash": "c605a6e87d37f69c6167cc8bb6f7a2e903c3f63366e2c04b85bedc0ff7cec04b",
+        "action": "calendar.create",
+        "operation": "granted:mandate-f6078c9e2a8cbef2f39186df:calendar_create",
+        "accepted": true,
+        "readback": {
+          "eventId": "evtstub-1_0",
+          "version": "0690a259ecc903e8fc94ae350985c289df1a6363e0d5edf50a2e95b6d39fc0c0",
+          "detailsHash": "f2be698e54d83ca16b6588455eec7f0147b581dfc740cc642e11d1b4d33394fa",
+          "observedAt": "2026-12-12T17:27:44.448Z",
+          "start": "2026-12-14T07:00:00.000Z",
+          "end": "2026-12-14T07:45:00.000Z",
+          "reminderMinutes": [
+            30
+          ]
+        },
+        "receipt": "fake-24pa-13ce79492851521c15ad4798471863f6a09c2887"
+      },
+      {
+        "work": "pa24-work-calendar-85005912-943f-48ea-b57b-ff2921020ed0",
+        "decision": "decision-7af3a163627e1ae8d124fc48",
+        "mandate": "mandate-99c0e112c682a997a3aee958",
+        "role": "calendar",
+        "personaHash": "c605a6e87d37f69c6167cc8bb6f7a2e903c3f63366e2c04b85bedc0ff7cec04b",
+        "action": "calendar.update",
+        "operation": "granted:mandate-99c0e112c682a997a3aee958:calendar_update",
+        "accepted": true,
+        "readback": {
+          "eventId": "evtstub-1_0",
+          "version": "81a632f9cef5da46a1105df30ec056c94fd7cc3c7fcbf6b1f14d7defac7502c1",
+          "detailsHash": "f2be698e54d83ca16b6588455eec7f0147b581dfc740cc642e11d1b4d33394fa",
+          "observedAt": "2026-12-12T17:27:47.669Z",
+          "start": "2026-12-15T08:00:00.000Z",
+          "end": "2026-12-15T08:45:00.000Z",
+          "reminderMinutes": [
+            30
+          ]
+        },
+        "receipt": "fake-24pa-fe951a0fe4cf7a02ff4684c03ec068bbf8b0fb3e"
+      }
+    ],
+    "results": [
+      "fake-24pa-b2ef4795da8e08ceced0871ecaa5751c617f5468",
+      "fake-24pa-47c89f88b4e6e4cbe14e11fd512cdeb77bfe10c2"
+    ],
+    "writes": 2,
+    "failedAttempts": 3,
+    "retryAttempts": 1,
+    "device": "未测"
+  }
+}

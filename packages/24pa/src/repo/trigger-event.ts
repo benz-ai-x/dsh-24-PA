@@ -100,6 +100,17 @@ export class TriggerEventRepo {
     if (!owner) throw new Error('账本尚未登记工作区，不能登记触发事件。');
     const identity = triggerIdentity(input.source), generation = input.source.kind === 'weixin' ? input.source.generation : null;
     const id = triggerEventId(owner.workspace_id, input.source);
+    // WorkRouter holds SQLite's immediate transaction across lookup and insert. A new envelope
+    // for the same Feishu message must not create a second trigger. Keep exact historical IDs
+    // authoritative, including the identity check below on a conflicting event ID.
+    if (this.db.kind === 'sqlite' && input.source.kind === 'feishu' && input.originMessageId && (input.kind ?? 'message.received') === 'message.received') {
+      const prior = (await tx.query<TriggerEventRow>(`select * from pa24.trigger_event
+        where source = 'feishu' and kind = 'message.received' and origin_message_id = $1
+          and workspace_id = $2 and source_identity = $3 and binding_generation is null
+          and not exists (select 1 from pa24.trigger_event where id = $4)
+        order by received_at, id limit 1`, [input.originMessageId, owner.workspace_id, identity, id])).rows[0];
+      if (prior) return { trigger: prior, repeated: true };
+    }
     const inserted = await tx.query<TriggerEventRow>(`insert into pa24.trigger_event
       (id, kind, source, workspace_id, source_identity, origin_event_id, origin_message_id, binding_generation, session_id, route_key, text, reply_target, occurred_at)
       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) on conflict (id) do nothing returning *`,

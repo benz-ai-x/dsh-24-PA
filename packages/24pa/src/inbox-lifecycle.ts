@@ -6,7 +6,7 @@ export class InboxLifecycle {
   private paused = false;
   private draining: Promise<void> | null = null;
   private readonly admissions = new Map<string, Promise<void>>();
-  private readonly replies = new Map<string, { inboxId: string; requestId: string; finish?: () => Promise<void> }[]>();
+  private readonly replies = new Map<string, { inboxId: string; requestId: string; provisional?: string; finish?: () => Promise<void> }[]>();
   private finishing: Promise<void> | null = null;
 
   constructor(private readonly deps: {
@@ -63,7 +63,7 @@ export class InboxLifecycle {
       // acceptance must never turn into an automatically resendable input.
       await repo.mark(inboxId, { status: 'admitted', requestId, targetSession: sessionId });
       const queue = this.replies.get(sessionId) ?? [];
-      const reply = { inboxId, requestId };
+      const reply = { inboxId, requestId, provisional: requestId };
       queue.push(reply);
       this.replies.set(sessionId, queue);
       try {
@@ -72,7 +72,7 @@ export class InboxLifecycle {
           // Keep the host identity before any fallible local write. A later
           // consumed-turn receipt can repair this write without resending.
           reply.requestId = acceptedMessageId;
-          await repo.mark(inboxId, { status: 'admitted', requestId: acceptedMessageId });
+          await repo.mark(inboxId, { status: 'admitted', requestId: acceptedMessageId }, { sessionId, requestId });
         }
       }
       catch (error) {
@@ -80,7 +80,8 @@ export class InboxLifecycle {
           queue.splice(queue.indexOf(reply), 1);
           throw error;
         }
-        await repo.mark(inboxId, { status: 'admitted', requestId: reply.requestId, error: `宿主接纳待核对，不能自动重发：${(error as Error).message}` }).catch(() => {});
+        await repo.mark(inboxId, { status: 'admitted', requestId: reply.requestId, error: `宿主接纳待核对，不能自动重发：${(error as Error).message}` },
+          { sessionId, requestId: reply.requestId, provisional: requestId }).catch(() => {});
       }
     } finally {
       this.admissions.delete(sessionId);
@@ -94,9 +95,13 @@ export class InboxLifecycle {
     for (const pending of this.replies.get(sessionId) ?? []) {
       if (pending.finish || !requestIds.has(pending.requestId)) continue;
       pending.finish = async () => {
+        const current = await repo.get(pending.inboxId);
+        if (current?.status !== 'admitted' || current.target_session !== sessionId
+          || (current.request_id !== pending.requestId && current.request_id !== pending.provisional)) return;
         await deliver(pending.inboxId);
         const error = typeof failure === 'function' ? failure(pending.inboxId) : failure;
-        await repo.mark(pending.inboxId, { status: error ? 'rejected' : 'delivered', requestId: pending.requestId, error });
+        await repo.mark(pending.inboxId, { status: error ? 'rejected' : 'delivered', requestId: pending.requestId, error },
+          { sessionId, requestId: pending.requestId, provisional: pending.provisional });
       };
     }
     await this.flushReplies();

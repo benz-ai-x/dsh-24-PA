@@ -1,3 +1,5 @@
+import type { CalendarInstruction } from '../calendar-instruction.js';
+import type { CalendarReference } from '../calendar-reference.js';
 import type { ObjectRef } from '../ontology-types.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import type { OwnerIntentRef } from './routing-eval.js';
@@ -32,6 +34,9 @@ export interface CapabilityGrant {
   planItem?: ObjectRef;
   /** The owner's own words, in their message, that a write rests on. */
   basis?: OwnerIntentRef;
+  exactAction?: boolean;
+  instruction?: CalendarInstruction;
+  reference?: CalendarReference;
   [key: string]: unknown;
 }
 

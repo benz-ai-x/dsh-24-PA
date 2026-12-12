@@ -1,7 +1,7 @@
 import type { PaDb, PaQueryer } from './db.js';
 import type { Repos } from './repo/index.js';
 import type { InboxRow } from './repo/inbox.js';
-import type { AcceptanceReceiptRow, ReceiptMemberRow } from './repo/routing-receipt.js';
+import { composeReceipt, type AcceptanceReceiptRow, type ReceiptMemberRow } from './repo/routing-receipt.js';
 import type { TriggerEventRow, TriggerSource } from './repo/trigger-event.js';
 import type { WorkRouter } from './work-router.js';
 import { WorkAttach } from './work-attach.js';
@@ -16,12 +16,6 @@ const short = (value: string) => value.slice(0, 24);
 
 /** The Lead's turn that accepts work for one owner message. */
 export interface ReceiptTurn { inboxEventId: string; triggerId: string; evalId: string; turn: number }
-
-/** One owner-facing list of the work a turn accepted: a line per item, each with the id to refer to it by. */
-function compose(lines: string[], workItemIds: string[]): string {
-  const items = lines.map((line, index) => `${lines.length > 1 ? `${index + 1}. ` : ''}${line}（编号 ${workItemIds[index]}）`);
-  return lines.length > 1 ? `已安排 ${lines.length} 项交办：\n${items.join('\n')}` : `已安排交办：${items[0]}`;
-}
 
 /** The acceptance receipts of the Lead's turns. A turn's receipt lists the work items it accepted, and only
  * those: an item accepted before is not listed again. */
@@ -43,7 +37,7 @@ export class ReceiptBook {
       lines.push(member.line ?? ''); workItemIds.push(member.work_item_id);
     }
     lines.push(line); workItemIds.push(workItemId);
-    const text = compose(lines, workItemIds), words = wordCount(text), limit = this.deps.limitWords ?? RECEIPT_WORDS;
+    const text = composeReceipt(lines, workItemIds), words = wordCount(text), limit = this.deps.limitWords ?? RECEIPT_WORDS;
     return { text, words, limit, withinLimit: words <= limit };
   }
 
@@ -69,7 +63,7 @@ export class ReceiptBook {
     }
     await routingReceipts.join(receipt.id, { work_item_id: member.workItemId, decision_item_id: member.decisionItemId, line: member.line ?? null }, tx);
     const members = await routingReceipts.members(receipt.id, tx);
-    const text = members.every(item => item.line != null) ? compose(members.map(item => item.line!), members.map(item => item.work_item_id)) : null;
+    const text = members.every(item => item.line != null) ? composeReceipt(members.map(item => item.line!), members.map(item => item.work_item_id)) : null;
     if (text !== receipt.text) await routingReceipts.setText(receipt.id, text, tx);
     return { ...receipt, text };
   }
@@ -77,6 +71,14 @@ export class ReceiptBook {
 
 export function leadRequestId(eventId: string, evaluation: { seq: number; id: string }): string {
   return evaluation.seq === 1 ? `feishu:${eventId}` : `feishu-eval:${evaluation.id}`;
+}
+
+interface IncomingMessage {
+  row: InboxRow;
+  source: TriggerSource;
+  text: string;
+  replyTarget: unknown;
+  originMessageId?: string;
 }
 
 /** The isolated message entry: where verified owner messages are handed to the Lead one evaluation at a
@@ -123,7 +125,7 @@ export class RoutingEntry {
   /** Restore only the same owner's pending Lead evaluations. The ordinary inbox recovery handles
    * direct messages and compatible delegations without a saved receipt text. */
   async restart(input: {
-    allowed(trigger: TriggerEventRow, row: InboxRow): boolean;
+    allowed(trigger: TriggerEventRow, row: InboxRow): boolean | Promise<boolean>;
     requestState(id: string): Promise<'queued' | 'taken' | 'canceled' | undefined>;
     restore(row: InboxRow): void;
     defer(submit: () => Promise<void>): void;
@@ -133,7 +135,7 @@ export class RoutingEntry {
     for (const last of await repos.routingEvals.interrupted()) {
       const trigger = (await repos.triggerEvents.get(last.trigger_id))!;
       const row = await repos.inbox.get(trigger.origin_event_id);
-      if (!row || trigger.session_id !== this.deps.leadSessionId() || !input.allowed(trigger, row)) {
+      if (!row || trigger.session_id !== this.deps.leadSessionId() || !await input.allowed(trigger, row)) {
         if (last.status === 'active') await router.closeEvaluation(last.id, 'interrupted');
         if (row && ['processing', 'admitted', 'delivered'].includes(row.status) && last.reason !== 'evaluations_expired') await repos.inbox.mark(row.event_id, { status: 'rejected', error: '原入口或来源身份已变更，不重排。' });
         continue;
@@ -174,12 +176,20 @@ export class RoutingEntry {
     return handled;
   }
 
+  /** Settle a second envelope without evaluating or attaching it. Restart may still need to
+   * process the original inbox row after registration, so a repeated trigger alone is insufficient. */
+  async registerMessage({ row, ...message }: IncomingMessage) {
+    const { trigger } = await this.deps.router.receive({ ...message, sessionId: this.deps.leadSessionId(), occurredAt: row.created_at });
+    const duplicate = trigger.origin_event_id !== row.event_id;
+    if (duplicate) await this.repos.inbox.mark(row.event_id, { status: 'duplicate' });
+    return { trigger, duplicate };
+  }
+
   /** A verified owner message reached the entry. It is registered once and handed to the Lead now, unless an
    * evaluation of the same conversation is in progress: then it waits, and the row stays with the entry. */
-  async receive(input: { row: InboxRow; source: TriggerSource; text: string; replyTarget: unknown; originMessageId?: string }): Promise<{ waiting: boolean; trigger: TriggerEventRow }> {
-    const { trigger } = await this.deps.router.receive({
-      source: input.source, sessionId: this.deps.leadSessionId(), text: input.text, replyTarget: input.replyTarget, originMessageId: input.originMessageId,
-    });
+  async receive(input: IncomingMessage): Promise<{ waiting: boolean; trigger: TriggerEventRow }> {
+    const { trigger, duplicate } = await this.registerMessage(input);
+    if (duplicate) return { waiting: false, trigger };
     const opening = await this.deps.router.openEvaluation({ triggerId: trigger.id, leadSessionId: trigger.session_id, policyVersion: this.deps.policyVersion() });
     if (!opening.opened) return { waiting: true, trigger };
     await this.handOver(input.row, trigger);
@@ -278,7 +288,7 @@ export class RoutingEntry {
   /** Hands waiting events to the Lead, oldest first, while no evaluation of their conversation is in
    * progress. A row still queued for the dispatcher is the dispatcher's; one the host did not take is over. */
   private async arrangeNext(routeKeys: Iterable<string>, restart?: {
-    allowed(trigger: TriggerEventRow, row: InboxRow): boolean;
+    allowed(trigger: TriggerEventRow, row: InboxRow): boolean | Promise<boolean>;
     defer(submit: () => Promise<void>): void;
   }): Promise<void> {
     for (const routeKey of routeKeys) {
@@ -288,7 +298,7 @@ export class RoutingEntry {
         // Held back on arrival, or settled after the turn that had it. A row still queued, in flight, or
         // refused is not this pass's.
         if (!trigger || !row || !['processing', 'delivered'].includes(row.status)) continue;
-        if (restart && (row.status === 'processing' || !restart.allowed(trigger, row))) continue;
+        if (restart && (row.status === 'processing' || !await restart.allowed(trigger, row))) continue;
         const opening = await this.deps.router.openEvaluation({ triggerId, leadSessionId: trigger.session_id, policyVersion: this.deps.policyVersion() });
         if (!opening.opened) break;
         // One a run handed back is not handed over as if new: the entry says what it knows about it.

@@ -57,7 +57,12 @@ export class WeixinRepo {
       if (old) { if (old.request_id !== input.requestId || old.evidence !== input.evidence) throw new Error('该输入已有核对记录，请刷新。'); return; }
       if (!row || row.binding_generation !== input.generation || !['received', 'admitted'].includes(row.status) || !input.evidence.trim()) throw new Error('原输入状态或身份已改变。');
       await tx.query('insert into pa24.weixin_input_review (event_id, request_id, actor_session_id, evidence) values ($1, $2, $3, $4)', [input.eventId, input.requestId, input.actorSessionId, input.evidence]);
-      await tx.query("update pa24.inbox set status = 'delivered', error = '主人已核对关闭原输入；未证明原业务成功，未重新执行。', processed_at = now() where event_id = $1", [input.eventId]);
+      // Settle an admitted failed request in the review transaction. Its
+      // session no longer owns it after this commit, even on restart.
+      await tx.query(`update pa24.inbox
+        set status = case when status = 'admitted' and coalesce(request_id, '') <> '' then 'rejected' else 'delivered' end,
+          error = '主人已核对关闭原输入；未证明原业务成功，未重新执行。', processed_at = now()
+        where event_id = $1`, [input.eventId]);
     });
   }
   async activate(generation: string, expected: { generation: string; version: number; fingerprint: string } | null): Promise<WeixinBindingRow> {
