@@ -1,4 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
+import { absoluteInstant } from './calendar-time.js';
+import { sourceObjectId } from './repo/source-projection.js';
+import { frozenTarget } from './source-write-proof.js';
 import type { ActionOperationRow } from './repo/work.js';
 import { sourceScopeFingerprint } from './source-config.js';
 import { sourceIdentityKey, type SourceRegistry, type SourceTarget } from './source-registry.js';
@@ -22,6 +25,30 @@ export async function assertSourceRead(registry: SourceRegistry, target: SourceT
     && row.identityKey === target.identityKey && row.revision === target.registrationRevision && row.scopeHash === target.scopeHash
     && row.resource.kind === target.resource?.kind && row.resource.id === target.resource.id))
     throw new Error('原来源的连接或读取权限已改变，请核验后再查。');
+}
+
+// Check the saved selectors against the *original* resolution. Re-resolving a
+// display name, a default or a project now could select a different calendar.
+function matchesOriginalRequest({ params, receipt }: ActionOperationRow, target: SourceTarget) {
+  const request = params.request;
+  if (request === undefined) return true;
+  if (!request || typeof request !== 'object' || Array.isArray(request)) return false;
+  if (request.eventId !== undefined && (request.eventId !== params.eventId || request.eventId !== receipt?.eventId)) return false;
+  if (request.objectId !== undefined && (!params.before?.nativeId || request.objectId !== sourceObjectId(target, params.before.nativeId))) return false;
+  if (request.channel !== undefined && request.channel !== target.platform) return false;
+  if (request.sourceId !== undefined && (typeof request.sourceId !== 'string'
+    || ![target.sourceId, params.sourceName].includes(request.sourceId.trim()))) return false;
+  if (request.calendarId !== undefined && request.calendarId !== target.resource.id
+    && !(request.calendarId === 'primary' && params.registeredResourceId === 'primary' && target.platform === 'feishu')
+    && !(request.calendarId === 'wecom' && target.platform === 'wecom')) return false;
+  try {
+    for (const key of ['start', 'end']) {
+      if (request[key] !== undefined && absoluteInstant(request[key]).getTime() !== Date.parse(params[key])) return false;
+    }
+    if (params.kind === 'create' && request.end === undefined && request.durationMinutes !== undefined
+      && Date.parse(params.end) - Date.parse(params.start) !== Number(request.durationMinutes) * 60000) return false;
+  } catch { return false; }
+  return true;
 }
 
 function matchesCalendarRequest({ action, params, receipt }: ActionOperationRow, target: SourceTarget): boolean {
@@ -52,7 +79,10 @@ export function matchesOperationSource(operation: ActionOperationRow, target?: S
   if (!target.resource?.id) return false;
   if (params.sourceId !== undefined && params.sourceId !== target.sourceId) return false;
   if (params.channel !== undefined && params.channel !== target.platform) return false;
-  if (calendar && action !== 'reminder.calendar' && !matchesCalendarRequest(operation, target)) return false;
+  if (calendar && action !== 'reminder.calendar') {
+    if (params.sourceContract === 1 && !frozenTarget(operation)) return false;
+    if (!matchesOriginalRequest(operation, target) || !matchesCalendarRequest(operation, target)) return false;
+  }
   if (receipt?.sourceTarget !== undefined && !isDeepStrictEqual(receipt.sourceTarget, target)) return false;
   if (receipt?.sourceId !== undefined && receipt.sourceId !== target.sourceId) return false;
   if (receipt?.channel !== undefined && receipt.channel !== target.platform) return false;

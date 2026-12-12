@@ -223,8 +223,11 @@ it('改期回执须能对应原日程、时段与来源，不能把其他日程�
     await repos.operations.update(id, { status: 'succeeded', receipt });
     return read({ kind: 'operation', id });
   };
-  expect((await inspect('match', {})).evidence.find(row => row.fact === 'platformAccepted').value.eventId).toBe('event-B');
+  const request = { eventId: params.eventId, sourceId: target.sourceId, start: '2026-12-12T09:00+08:00', calendarId: 'A' };
+  expect((await inspect('match', { request })).evidence.find(row => row.fact === 'platformAccepted').value.eventId).toBe('event-B');
   for (const [index, change] of [{ eventId: 'event-A' }, { eventId: undefined }, { end: params.start },
+    { request: { ...request, eventId: 'event-A' } }, { request: { ...request, sourceId: 'other' } },
+    { request: { ...request, calendarId: 'B' } }, { request: { ...request, start: params.end } },
     { calendarId: 'B' }, { channel: 'wecom' }, { kind: 'create' }].entries()) {
     const result = await inspect('mismatch-' + index, change);
     expect(result.missing.join()).toContain('不符');

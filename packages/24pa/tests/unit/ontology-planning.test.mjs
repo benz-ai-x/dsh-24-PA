@@ -54,7 +54,7 @@ beforeEach(async () => {
     ownerInput: async () => ({ kind: 'session', sourceId: 'session-A',
       messages: [instruction, '确认完成「交付可以评审的初稿」', '确认近期重点', '我还没有交付初稿', '初稿已完成吗？', '确认完成「其他项」',
         '确认完成「draft」', '确认完成「初稿」', '初稿已完成', '确认完成「other」', '交付了可以评审的初稿',
-        '已完成初稿？', '我并不认为初稿已完成', '已交付初稿吗', '确认完成「draft」？', '确认完成「draft」但还没交付'].map((text, i) => ({ id: 'user-' + i, text })) }),
+        '已完成初稿？', '我并不认为初稿已完成', '已交付初稿吗', '确认完成「draft」？', '确认完成「draft」但还没交付', ...(state.extraMessages ?? [])].map((text, i) => ({ id: 'user-' + i, text })) }),
     work: async () => [{ ...work, completion_criteria: state.criteria === undefined ? outcome : state.criteria, acceptance_required: state.required, acceptance_status: state.acceptance }],
     calendar: async () => {
       calls++;
@@ -285,14 +285,38 @@ it('改期的原日程、时段与来源均须和回执一致才可用作排期�
     await repos.operations.update(id, { status: 'succeeded', receipt: { ...receipt, kind: 'update' } });
     return propose([{ ...schedules, operationId: id }]);
   };
-  for (const [index, change] of [{ eventId: 'another' }, { eventId: undefined }, { eventId: '' },
+  const request = { eventId, objectId: calendarId, calendarId: cal.resource.id, start, end };
+  const before = { nativeId, locator: { eventId, calendarId: cal.resource.id } };
+  for (const [index, change] of [{ request: { eventId: 'other' } }, { request: { channel: 'wecom' } },
+    { request: { start: end } }, { request: { end: 'missing' } }, { request: { calendarId: 'another' } },
+    { request: { objectId: 'another' }, before }, { before: { ...before, nativeId: 'another' } }, { eventId: 'another' }, { eventId: undefined }, { eventId: '' },
     { before: { locator: { eventId: 'another' } } }, { before: { locator: { eventId, calendarId: 'another' } } }, { start: end }, { end: start },
     { calendarId: 'another' }, { channel: 'wecom' }, { kind: 'create' }].entries()) {
     await expect(reserve('update-' + index, change)).rejects.toThrow(/回执/);
   }
-  await reserve('update-matched', { before: { locator: { eventId } } });
+  await reserve('update-matched', { before, request });
   await confirm();
   const view = await readItem();
   expect(view.facts.delivery).toBe('scheduled');
   expect(view.evidence.find(row => row.source.kind === 'operation').source.id).toBe('update-matched');
+});
+
+it.each([
+  ['draft「甲」', '确认完成「draft「甲」」'],
+  ['draft「甲」', '确认完成「提交「初稿」」'],
+  ['draft「甲」', '确认完成「交付「正式版」」'],
+  ['draft」但还没有交付「甲', '确认完成"draft」但还没有交付「甲"'],
+  ['draft\n甲', '确认完成"draft\\n甲"'],
+])('原编号为 %s 时，完整引用 %s 只确认一个采纳项', async (itemId, message) => {
+  const current = { ...item, id: itemId, title: '提交「初稿」', outcome: '交付「正式版」' };
+  await service.savePlan({ date, focusRevision: 1, expectedRevision: 0, items: [current] }, actor);
+  await confirm(1, [itemId]);
+  const save = instruction => review(0, 2, { itemId, instruction });
+  const unsafe = '确认完成「draft」但还没有交付「甲」';
+  state.extraMessages = [message, unsafe];
+  await expect(save(unsafe)).rejects.toThrow(/明确确认/);
+  await save(message);
+  const result = await read('planItem', 2, itemId);
+  expect(result.facts.delivery).toBe('delivered');
+  expect(result.evidence.find(row => row.fact === 'fulfilled').value.instruction).toBe(message);
 });

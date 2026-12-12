@@ -1,4 +1,4 @@
-import { acceptedReference, confirmsDelivery, outcomeEvidence } from './work-planning-evidence.js';
+import { acceptedReference, confirmsDelivery, deliveryConfirmation, outcomeEvidence } from './work-planning-evidence.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
 import { localDay } from './calendar-time.js';
 import type { SourceTodo } from './source-todo.js';
@@ -189,7 +189,7 @@ export class WorkPlanning {
           ...(quote ? { confirmationSource: quote.source } : {}) };
       }
       if (quote && row.status === 'completed' && !confirmsDelivery(quote.quote, planned.id, accepted.items))
-        throw new Error(`缺少对这一项的明确确认。请主人单独回复“确认完成「${planned.id}」”，或暂记为未知。`);
+        throw new Error(`缺少对这一项的明确确认。请主人单独回复“${deliveryConfirmation(planned.id)}”，或暂记为未知。`);
       if (quote) return { ...result, evidence: 'owner' as const, confirmationSource: quote.source,
         confirmationMessageId: quote.source.messages.find(message => message.text === quote.quote)!.id };
       if (row.status === 'completed') return { ...result, evidence: 'platform' as const,

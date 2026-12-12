@@ -6,16 +6,25 @@ import type { SourceTarget } from './source-registry.js';
 import type { WorkPlanning } from './work-planning.js';
 import type { PlanningObservation, PlanningReference, PlatformObservation } from './work-planning-model.js';
 
-// Resolve against the entire original selection, even for a single-item history query.
-// IDs are unique within that selection and take precedence over coincident titles.
+// Keep a label inside one quoted field, even when it contains quotes itself.
+// For unmatched punctuation or line breaks, show the exact escaped string to copy.
+export function deliveryConfirmation(label: string): string {
+  let depth = 0;
+  for (const char of label) {
+    if (char === '「') depth++;
+    if (char === '」' && --depth < 0) break;
+  }
+  const field = depth === 0 && !/[\r\n]/.test(label) ? `「${label}」` : JSON.stringify(label);
+  return `确认完成${field}`;
+}
+
+// The owner must affirm one item in the whole original selection. A title or
+// outcome may itself contain a question or negation, so it stays inside the quotes.
 export function confirmsDelivery(text: string, itemId: string, selected: readonly { id: string; title: string; outcome: string }[]): boolean {
-  // A title or outcome may itself contain a question or negation. Only the
-  // quoted part names the item; the affirmation must come from the owner.
-  const label = /^确认完成「([^「」\r\n]+)」[。！!]?$/.exec(text.trim())?.[1];
-  if (!label) return false;
-  const explicit = selected.find(item => item.id === label);
+  const message = text.trim().replace(/[。！!]$/, '');
+  const explicit = selected.find(item => deliveryConfirmation(item.id) === message);
   if (explicit) return explicit.id === itemId;
-  const matches = selected.filter(item => item.title === label || item.outcome === label);
+  const matches = selected.filter(item => deliveryConfirmation(item.title) === message || deliveryConfirmation(item.outcome) === message);
   return matches.length === 1 && matches[0]?.id === itemId;
 }
 
@@ -28,6 +37,7 @@ function scheduleReceipt(operation: ActionOperationRow, row: SourceMembershipRow
     && operation.action === (row.platform === 'wecom' ? 'wecom_calendar.' : 'calendar.') + params.kind
     && !!receipt.sourceTarget && matchesOperationSource(operation, target) && target.identityKey === row.identity_key && target.platform === row.platform
     && target.sourceId === row.source_id && target.scopeHash === row.scope_hash && target.registrationRevision === row.registration_revision
+    && (params.before?.nativeId === undefined || params.before.nativeId === row.native_id)
     && receipt.eventId === row.locator.eventId && receipt.sourceId === row.source_id && receipt.channel === row.platform
     && !!target.resource?.id && receipt.calendarId === target.resource.id && (row.platform !== 'feishu' || row.locator.calendarId === receipt.calendarId)
     && Date.parse(receipt.start) === row.start_time?.getTime() && Date.parse(receipt.end) === row.end_time?.getTime();

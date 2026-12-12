@@ -189,7 +189,7 @@ if (first) console.log(await read(first.target))
 
 - 把日期、时区替换为工作日的实际值。沿 `relations[].target` 保留原修订与选中项。结果中的 `facts.delivery` 取值为 `scheduled`、`delivered` 或 `unknown`。查看 `evidence` 的出处与时间、`missing` 的证据缺口。平台现况沿用 `calendar.verify`、`todos.verify` 或资料核验。
 - 交互式日程 Worker 通过 `daily_plan_confirm` 采纳主人所选的当前建议。提议时在 `items[].references[]` 给出对象 `kind`、`id` 和用途 `purpose`。排期用 `schedules`，成果用 `fulfills`，背景用 `context`。排期如带 `operationId`，须与原日程回执匹配。日终复盘按采纳修订核对成果。
-- 用交办证明成果时，交办完成标准需与该项预期成果一致。主人也可在交互式日程会话中单独回复“确认完成「draft」”，将 `draft` 换成该计划项的实际编号。引号内优先匹配编号，也可填写当次采纳项中唯一匹配的完整标题或预期成果。缺少这句明确确认且没有业务凭证时，交付状态保持未确认。首页和规划上下文只返回规划摘要，原始观测经对象接口核对。
+- 用交办证明成果时，交办完成标准需与该项预期成果一致。主人也可在交互式日程会话中单独回复“确认完成「draft」”，将 `draft` 换成该计划项的实际编号。引号内优先匹配编号，也可填写当次采纳项中唯一匹配的完整标题或预期成果。编号里有未配对的引号或换行时，照抄提示中的完整确认句。缺少这句明确确认且没有业务凭证时，交付状态保持未确认。首页和规划上下文只返回规划摘要，原始观测经对象接口核对。
 - 在上述隔离入口发「查一下今天采纳的第一项工作，告诉我它只排了时间，还是已经交付」，引用结果追问「你的判断依据是哪一条记录」。分派时 `read: 'today_first_accepted'` 把本项范围固定到原工作日的首个选中项。该 Worker 只能凭原授权用 `accepted_item_evidence` 读取摘要。
 - 按 `kind: 'noteVersion'` 与原版本 ID 查阅正文，沿 `reviewedBy` 核对范围，沿 `hasCandidate` 读候选。只有主人明确同意该候选及最终参数，才可从本地管理端调用 `ontology.act`。传入 `action: 'executeCandidate'`、完整候选引用 `ref` 与 `params: { requestId, authorization: { confirmed: true, noteId, versionId, candidateId, parametersFingerprint, instruction } }`。参数指纹取自已展示给主人的候选 `facts.parametersFingerprint`。同一请求保留原编号。结果未知时先核对原操作，避免重复写入。
 
