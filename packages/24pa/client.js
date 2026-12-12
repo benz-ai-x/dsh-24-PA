@@ -201,11 +201,14 @@ window.__ModuleLoader__.load({
         // The same as a line of its own above a note: the program, then where it came from.
         const cliSourceLine = (cli, program) => { const entry = cliSourceEntry(cli); return entry ? h('span', { className: 'pa24-source-line' }, `${program} `, L(...entry.line)) : null; };
         const statusBadge = (tier, label) => { const item = STATUS[tier] || STATUS.unchecked; return badge(label || t(item[0]), item[1], item[2]); };
+        // The backend sends the Chinese marker regardless of the panel locale.
+        const UNRECORDED_TARGET = ['未记录目标', 'Target not recorded'];
+        const UNREVIEWED_OPERATIONS = ['原运行含未核对动作', 'Review unresolved operations in run history before continuing.'];
         const technicalText = value => {
           const text = String(value ?? '');
           if (!/[\u3400-\u9fff]/.test(text) || displayLocale() !== 'en-US') return text;
+          if (text.includes(UNREVIEWED_OPERATIONS[0])) return UNREVIEWED_OPERATIONS[1];
           const rules = [
-            [/原运行含未核对动作/, 'Review unresolved operations in run history before continuing.'],
             [/原平台回执的身份、目标或对象不符/, 'The original receipt does not match the identity, target or object.'],
             [/原对象没有证实这次变更/, 'The original object does not confirm every change. Check the source platform.'],
             [/单个实例不能证实重复日程/, 'Check the original series. One occurrence cannot confirm a change to the series.'],
@@ -2107,7 +2110,7 @@ window.__ModuleLoader__.load({
               const latest = checks?.find(check => check.operationId === row.operationId);
               const reason = latest?.reason || row.checked?.reason;
               return h('article', { key: row.operationId, className: 'pa24-note' },
-                h('div', { className: 'pa24-row' }, badgeOf(row.status), h('strong', null, row.target === '未记录目标' ? L('未记录目标', 'Target not recorded') : row.target), row.action),
+                h('div', { className: 'pa24-row' }, badgeOf(row.status), h('strong', null, row.target === UNRECORDED_TARGET[0] ? L(...UNRECORDED_TARGET) : row.target), row.action),
                 h('p', { className: 'pa24-meta' }, L('操作编号 ', 'Operation ID ') + row.operationId),
                 row.checked?.at && h('p', { className: 'pa24-meta' }, L('上次核对 ', 'Last checked ') + date(row.checked.at, tz)),
                 reason && h('p', null, technicalText(reason)),
@@ -2336,7 +2339,7 @@ window.__ModuleLoader__.load({
             return badge(...view);
           };
           const workStage = row => {
-            if (!row.progress_detail?.stage && row.progress?.startsWith('原运行含未核对动作')) return technicalText(row.progress);
+            if (!row.progress_detail?.stage && row.progress?.startsWith(UNREVIEWED_OPERATIONS[0])) return technicalText(row.progress);
             if (row.status === 'completed' && row.acceptance_required) {
               if (row.acceptance_status === 'pending') return L('交付待主人验收', 'Deliverable awaiting owner acceptance');
               if (row.acceptance_status === 'accepted') return L('主人已验收', 'Accepted by owner');

@@ -1486,6 +1486,14 @@ export class PaRuntime {
     const candidateRoles = await this.prepareRoles(real);
     const { db, postgresDsn } = await this.openDatabaseFor(real, candidate);
     const repos = createRepos(db);
+    // Keep notices and interrupted inputs on the target ledger, even before the target is active.
+    const recoverInterrupted = (retained?: ReadonlySet<string>) => InboxLifecycle.recover(repos.inbox, row => this.turnTookWork(row, db, repos), async (row, taken) => {
+      await repos.outbox.enqueue({
+        dedupKey: `reconcile:${row.event_id}`, channel: 'feishu',
+        target: row.payload?.senderOpenId || candidate.config.ownerOpenId, kind: 'text',
+        content: { text: taken ? INTERRUPTED.taken : INTERRUPTED.unanswered }
+      });
+    }, retained);
     let next: NonNullable<PaRuntime['preparingWorkspace']>;
     let active: WorkItemRow[];
     let connection: Awaited<ReturnType<PaRuntime['prepareTransport']>> | undefined;
@@ -1508,7 +1516,12 @@ export class PaRuntime {
       next.localSessionId = await this.prepareOwnedSession('local', next);
       await repos.workspaceState.save(real, { feishuSessionId: next.accessSessionId, localSessionId: next.localSessionId });
       active = await repos.workItems.list(UNSETTLED_WORK_STATUSES, 100);
-      if (!this.routerEntry) await RoutingEntry.recover(repos);
+      if (!this.routerEntry) {
+        await RoutingEntry.recover(repos);
+        await recoverInterrupted();
+      }
+      // With routing enabled, restart must first examine processing rows for stale identities
+      // and reserve any admitted inputs that still belong to a live evaluation.
       connection = await this.prepareTransport(candidate.config, candidate.secrets);
       await this.outboxDelivery.pause();
       await this.workLifecycle.idle();
@@ -1594,13 +1607,7 @@ export class PaRuntime {
         if (repos === this.repos) await this.gate(next.accessSessionId, submit);
       }),
     });
-    await InboxLifecycle.recover(repos.inbox, row => this.turnTookWork(row, db, repos), async (row, taken) => {
-      await repos.outbox.enqueue({
-        dedupKey: `reconcile:${row.event_id}`, channel: 'feishu',
-        target: row.payload?.senderOpenId || candidate.config.ownerOpenId, kind: 'text',
-        content: { text: taken ? INTERRUPTED.taken : INTERRUPTED.unanswered }
-      });
-    }, retained);
+    if (this.routerEntry) await recoverInterrupted(retained);
     // Resolve owner/channel only after activation, so a rebound notice cannot
     // enter the previous workspace's ledger or use its notification identity.
     for (const notice of next.sessionNotices) {
