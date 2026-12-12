@@ -160,7 +160,11 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
       if (rest && !reviewPurpose.test(rest)) return false;
       continue;
     }
-    const start = initialReview.exec(clause)?.[0].length ?? 1;
+    // A new clause can require an action outside our verb vocabulary.
+    // A later noun or a recognised purpose cannot validate its subject.
+    const self = initialReview.exec(clause);
+    if (!self && (/^\s+$/u.test(boundary[0]) || /^(?:须|应当)$/u.test(boundary[0]))) return false;
+    const start = self?.[0].length ?? 1;
     for (let pos = start; pos < clause.length; pos++) {
       if (clauseVerb(clause.slice(pos)) || clause.startsWith('批准', pos)) return false;
     }
