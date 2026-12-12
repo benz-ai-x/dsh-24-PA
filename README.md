@@ -137,6 +137,14 @@ Restart the same Profile, open the 24PA workspace, and choose the「24私助」p
 
 </details>
 
+## Handling several requests in one message
+
+The new entry is available for isolated testing in this checkout. Start the host with `PA24_ROUTER_ENTRY=1` to route verified Feishu text messages from the owner through it. The existing entry remains the default.
+
+Try “Check tomorrow afternoon’s calendar and list my tasks due today.” When `pa24_route` accepts both items in the same turn, 24PA sends one receipt with two IDs, followed by separate results. If the compatibility tool also accepts an item, the Lead writes the reply. Reply to the combined receipt with “Only after 3 pm”. 24PA asks which item you mean before forwarding the original follow-up to the selected Worker.
+
+On both paths, 24PA tries to resume a professional Worker in its original session after a restart. It can start the work once more only when the session cannot continue and the evidence rules out prior execution. If the outcome is unclear, open the original item in the desktop run history. See [delegation and receipts](packages/24pa/README.md#delegation-and-receipts) for the verification and delivery controls.
+
 ## Architecture and safeguards
 
 - **One preset, role-specific permissions.** Local sessions can use the standard coding toolset; Feishu entry sessions and business workers receive business-only allowlists. Managed Skill runs use their saved package and permission snapshots.

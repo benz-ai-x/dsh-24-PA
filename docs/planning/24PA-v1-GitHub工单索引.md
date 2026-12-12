@@ -90,3 +90,13 @@ v1 后续功能（规格 1.3–2.1）：F13＝[#60](https://github.com/benz-ai-x
 | 腾讯会议连接器隔离验证 | [#305](https://github.com/benz-ai-x/dsh-24-PA/issues/305) | 167 | PR #312；共载 e2e 不跑连接器安装脚本（它会退出登录），没有真实的 tmeet 运行 |
 | 接入状态进宿主插件页 | [#309](https://github.com/benz-ai-x/dsh-24-PA/issues/309) | 168 | PR #312；区块显示已存结果，平台调用只由本人点「检查」发起 |
 | CLI 子进程迁宿主子进程服务 | [#310](https://github.com/benz-ai-x/dsh-24-PA/issues/310) | 166 的运行保障 | [PR #313](https://github.com/benz-ai-x/dsh-24-PA/pull/313)（#312 合并后 base 为 main）；真实宿主 e2e（环境清洗、连同后代的终止、语音预检）与 PostgreSQL 变体的备份恢复 e2e |
+
+## 任务分派与交办授权增量（规格 2.26，2026-12-12）
+
+[阶段总票 #346](https://github.com/benz-ai-x/dsh-24-PA/issues/346) 对应故事 171、测试组 S38。第一阶段范围见[规格 2.26 第 23 节](../24PA-v1-SPEC.md#23-交办核心与重启恢复226)。实施票由 [PR #354](https://github.com/benz-ai-x/dsh-24-PA/pull/354) 主交付，依赖与后续 PR 见[功能 PR 归属](24PA-v1-PR交付计划.md#superagent-交办核心隔离工作区规格-226)。
+
+| 工单 | 可核对的范围 |
+|---|---|
+| [#347](https://github.com/benz-ai-x/dsh-24-PA/issues/347)、[#348](https://github.com/benz-ai-x/dsh-24-PA/issues/348) | 契约样本、按项接纳、SQLite 事务及运行准入 |
+| [#349](https://github.com/benz-ai-x/dsh-24-PA/issues/349)、[#350](https://github.com/benz-ai-x/dsh-24-PA/issues/350) | 兼容委派与分派工具、原生执行者、按项授权、补充与交回 |
+| [#351](https://github.com/benz-ai-x/dsh-24-PA/issues/351)、[#352](https://github.com/benz-ai-x/dsh-24-PA/issues/352) | 宿主启动和重启恢复、旧交办、撤权、原操作核对和结果补投 |
