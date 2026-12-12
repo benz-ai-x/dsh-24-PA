@@ -210,11 +210,15 @@ function hasAssignment(title: string, qualified: TopicLabel) {
       const noun = /(?:会议|技术|工作|谈话|讨论|汇报|培训|项目)要点$|(?:合同|风险|技术|生产|项目)要素$|(?:申请|审批|备案|办理)要件$/u.exec(prefix);
       if (!noun) return true;
       const owner = ownerSubject(prefix);
-      const subject = prefix.slice(owner?.length ?? 0, noun.index)
+      const actionWithProject = prefix.slice(owner?.length ?? 0, noun.index)
         .replace(/(?:客户|供应商|合作方)(?:(?:来|到|去)公司)?提交的$/u, '');
       // A versioned project can qualify the object of a personal
       // action. Its code cannot serve as confirmation of the actor.
-      const action = owner ? subject.replace(/[A-Za-z][A-Za-z0-9_-]*\d项目$/u, '') : subject;
+      // Read one name and one serial from the original words so
+      // neither a preceding attachment nor a second code can join it.
+      const project = owner && /[A-Za-z]+\s*\d+\s*项目/u.exec(title)?.[0].replace(/\s+/gu, '');
+      const action = project && actionWithProject.endsWith(project)
+        ? actionWithProject.slice(0, -project.length) : actionWithProject;
       if (action !== '记录' && clauseVerb(action) !== action) return true;
       const suffix = sentence.slice(prefix.length);
       if (materialSuffix(suffix, suffix)) continue;
