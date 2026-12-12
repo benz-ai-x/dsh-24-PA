@@ -60,11 +60,22 @@ function actionScope(title: string, qualified: TopicLabel) {
 // Use the same verbs for personal instructions and the two sides of
 // an actor clause. “整理客户到公司提交的材料” describes the material.
 const sharedVerb = /^(?:写|做|整理|提交|完成|更新|核对|复核|填写|修改|检查|上交|汇总|打印|确认|审核)/u;
-const assignedVerb = /^(?:办|处理|执行|递交|规划|跟进)/u;
 const otherTaskVerb = /^(?:核算|收集|查看|查阅|核实|校验|比对|排查|对比|分析|查证|查询|编制|准备|完善|编辑|制定|制作|撰写|编写|起草|统计|复查|计算|申报|报送|校对|归档|编排|导出|下载|上传|交)/u;
 
 function taskVerb(text: string) {
   return sharedVerb.exec(text)?.[0] ?? otherTaskVerb.exec(text)?.[0];
+}
+
+function clauseVerb(text: string) {
+  return /^(?:交付|交接|办理|办|处理|执行|递交|规划|跟进)/u.exec(text)?.[0] ?? taskVerb(text);
+}
+
+function visitSubject(before: string) {
+  // A prior visit can be the time clause, with its own separate actor.
+  const actor = before.replace(/^.*(?:到|去|来)公司(?:期间|时|之际)/u, '');
+  const owner = ownerSubject(actor) ?? '';
+  const action = actor.slice(owner.length).replace(/^公司/u, word => owner.endsWith('来') ? '' : word);
+  return { self: actor === owner, action };
 }
 
 function personalAction(prefix: string, qualified: TopicLabel) {
@@ -95,21 +106,20 @@ function hasAssignment(title: string, qualified: TopicLabel) {
   const self = ownerSubject(clause);
   const delegation = self?.endsWith('来') ? labelText + clause.slice(self.length) : compact;
   for (const visit of clause.matchAll(/(?:到|去|来)公司/gu)) {
-    const actor = clause.slice(0, visit.index);
-    const owner = ownerSubject(actor) ?? '';
-    if (actor === owner) continue;
+    const subject = visitSubject(clause.slice(0, visit.index));
+    if (subject.self) continue;
     const inner = clause.slice(visit.index + visit[0].length);
-    const verb = /^(?:交付|交接)/u.exec(inner)?.[0] ?? taskVerb(inner) ?? assignedVerb.exec(inner)?.[0];
+    const verb = clauseVerb(inner);
     if (!verb) continue;
     // The whole predicate before 的 modifies the material. Do not split
     // 交付、交接 or result complements such as 打印好 after their first verb.
-    const describesContent = taskVerb(actor.slice(owner.length)) && /^(?:好|好后|完|过|完成|完毕|出来|成功|通过|完后)?的./u.test(inner.slice(verb.length));
+    const describesContent = clauseVerb(subject.action) && /^(?:好|好后|完|过|完成|完毕|出来|成功|通过|完后)?的./u.test(inner.slice(verb.length));
     if (!describesContent) return true;
   }
   if (/代为|代替|代写|代做/u.test(delegation)) return true;
   for (const marker of delegation.matchAll(/来/gu)) {
     const action = delegation.slice(marker.index + 1);
-    if (assignedVerb.test(action) || sharedVerb.test(action)) return true;
+    if (clauseVerb(action)) return true;
   }
   for (const match of title.matchAll(/代\s*交/gu)) {
     // In 迭代交付、现代交通、一代交换机 the noun starts before 代.
