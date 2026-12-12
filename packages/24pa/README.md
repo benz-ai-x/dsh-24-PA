@@ -10,7 +10,7 @@ kind: "package-bundle"
 [![npm version](https://img.shields.io/npm/v/%40benz-ai-x%2Fdsh-24pa?label=npm)](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa)
 [![GitHub release](https://img.shields.io/github/v/release/benz-ai-x/dsh-24-PA?label=release)](https://github.com/benz-ai-x/dsh-24-PA/releases/latest)
 [![Node.js](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-43853d)](package.json)
-[![dsh baseline](https://img.shields.io/badge/dsh-0.2.3--alpha.3-3451b2)](../../docs/research/dsh-0.2.3-alpha.3-适配核验.md)
+[![dsh baseline](https://img.shields.io/badge/dsh-0.3.0--alpha.1-3451b2)](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/research/dsh-0.3.0-alpha.1-适配核验.md)
 
 **From “remind me” to “prepare my week” — turn conversations into organized, reviewable action without giving up control.**
 
@@ -20,9 +20,11 @@ kind: "package-bundle"
 
 *English desktop interface with sample data.*
 
-`0.2.3-alpha.3.4` changes two things. A restore drill (the backup check and the restore check) no longer fails when a session that only history refers to is missing — finished runs, a retired binding or read evidence (#336): the session step passes with a warning that says how many are missing; a session still in use that is missing keeps the step failing. When the persisted file of the WeChat access session is gone, an accepted input that has not been settled can be closed on the desktop after the owner's check, and the session can then be rebuilt (#338): closing needed the session file and rebuilding needed no unsettled input, so neither could go first. Only a missing session file is let through; a read that fails for any other reason still refuses to close. There is no schema change. The previous release, `0.2.3-alpha.3.3`, fixed three issues. The WeCom calendar sync no longer records a day without schedules as unparseable (#326), because `wecom-cli 1.3.4` omits `schedule_list` when the window is empty and the reader now reads that shape as an empty window, while any other missing array still fails. When the persisted file of the WeChat access session is missing, the entry says which session it is and what to do next, and offers a way back that keeps the binding (#314): the WeChat card states the reason by kind, and "Session rebuild" — previewed and confirmed by the owner — creates a blank session under the same binding and credentials, with no new sign-in; the earlier history of that session is gone and the card says so. A budget release that meets a Worker session the host is disposing of now waits for it to leave instead of staying "not accepted" until someone retries (#298). The ledger moved to schema 37 with one added nullable column, so back the instance up as before any upgrade. Earlier on the alpha.3 line, `0.2.3-alpha.3.2` fixed how 24PA settles its own sessions after the dsh web page names a blank one (#297), and `0.2.3-alpha.3.1` moved the host baseline to dsh `0.2.3-alpha.3` and made the four changes that follow the host ([baseline verification](../../docs/research/dsh-0.2.3-alpha.3-适配核验.md)); upgrade dsh to `0.2.3-alpha.3` first: older hosts cannot load this release. `0.2.3-alpha.2.2`, earlier still, made WeChat an optional delivery target for scheduled plans and moved Feishu access and the WeCom channel onto the host's official plugins; instances upgrading all the way from `0.2.3-alpha.2.1` or earlier install the official Feishu plugin first, and the remaining upgrade checks are in the [initialization guide](../../docs/24PA-初始化指南.md#升级与健康检查). See the [baseline verification](../../docs/research/dsh-0.2.3-alpha.3-适配核验.md).
+**0.3.0-alpha.1.1** supports DSH `0.3.0-alpha.1` and includes work recovery, authorization checks and linked evidence queries. The new routing entry stays off by default. When the workspace first binds, the SQLite ledger from `0.2.3-alpha.3.4` moves from schema 37 to 39. Host sessions stay on JSONL.
 
-This version requires Node.js `^24.22.3 || >=26.13.1` and dsh `0.2.3-alpha.3`. Older hosts must use their matching plugin version in the table below.
+Before upgrading, stop the instance, back up the ledger and workspace together, and verify an isolated restore. Upgrade DSH and the installed extensions together. Keep the original profile, workspace and operating mode. See the [upgrade guide](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md#升级与健康检查) and [compatibility checks](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/research/dsh-0.3.0-alpha.1-适配核验.md).
+
+This version requires Node.js `^24.22.3 || >=26.13.1` and dsh `0.3.0-alpha.1`. Older hosts must use their matching plugin version in the table below.
 
 ## Why 24PA?
 
@@ -83,19 +85,19 @@ See the [Manticore delivery and acceptance record](https://github.com/benz-ai-x/
 
 ## Quick start
 
-Requirements: Node.js `^24.22.3 || >=26.13.1`, dsh `0.2.3-alpha.3`, pnpm on PATH (`dsh plugin` runs it; the CLI embeds none), and no database service for the default SQLite demo. The CLIs behind Feishu access and the WeCom channel come from the host's official plugins (`@deepseek-ai/dsh-feishu`, plus `@deepseek-ai/dsh-wecom` when WeCom is used), so neither `lark-cli` nor `wecom-cli` is installed on the server; instances upgrading from `0.2.3-alpha.2.1` or earlier install the official plugin first; a bare name still in the 24PA plugin row, such as `larkCliBin: lark-cli`, is refused — remove it to use the CLI the official plugin provides.
+Requirements: Node.js `^24.22.3 || >=26.13.1`, dsh `0.3.0-alpha.1`, pnpm on PATH (`dsh plugin` runs it; the CLI embeds none), and no database service for the default SQLite demo. The CLIs behind Feishu access and the WeCom channel come from the host's official plugins (`@deepseek-ai/dsh-feishu`, plus `@deepseek-ai/dsh-wecom` when WeCom is used), so neither `lark-cli` nor `wecom-cli` is installed on the server; instances upgrading from `0.2.3-alpha.2.1` or earlier install the official plugin first; a bare name still in the 24PA plugin row, such as `larkCliBin: lark-cli`, is refused — remove it to use the CLI the official plugin provides.
 
 <a id="installing-the-bundle"></a>
 ### Install the current release
 
 ```sh
-npm install -g @deepseek-ai/dsh@0.2.3-alpha.3
+npm install -g @deepseek-ai/dsh@0.3.0-alpha.1
 
 # A new profile with a custom <name>: do the three steps of stage 3 in the initialization guide first (create the profile from the web template, approve the protobufjs build, then add)
-dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.4 --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add --save-exact @benz-ai-x/dsh-24pa@0.3.0-alpha.1.1 --registry=https://registry.npmjs.org
 
 # The official Feishu plugin, needed before Feishu is connected; it also has a pnpm build approval (stage 3 of the initialization guide)
-dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add --save-exact @deepseek-ai/dsh-feishu@0.3.0-alpha.1 --registry=https://registry.npmjs.org
 ```
 
 Restart the same Profile and choose the「24私助」preset. Installation and startup must use the same `DSH_HOME`. For a new instance, follow the [initialization guide](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md) for the isolated directory, launch script, expected pnpm approval, token URL, and demo verification. Then tell the local assistant「帮我接通飞书」or use the bundled [Feishu setup guide](feishu-setup.md).
@@ -109,7 +111,8 @@ To remove the bundle, run `dsh plugin --profile <name> remove @benz-ai-x/dsh-24p
 
 | dsh host | 24PA package |
 | --- | --- |
-| `0.2.3-alpha.3` | `0.2.3-alpha.3.4` (current release) |
+| `0.3.0-alpha.1` | `0.3.0-alpha.1.1` (current release) |
+| `0.2.3-alpha.3` | `0.2.3-alpha.3.4` (line frozen here) |
 | `0.2.3-alpha.2` | `0.2.3-alpha.2.2` (line frozen here) |
 | `0.2.2-rc.3` | `0.2.2-rc.3.1` (line frozen here) |
 | `0.2.2-rc.1` | `0.2.2-rc.1.8` (line frozen here) |
@@ -122,7 +125,7 @@ To remove the bundle, run `dsh plugin --profile <name> remove @benz-ai-x/dsh-24p
 | `0.2.1-alpha.1` | `0.2.1-alpha.1.6` |
 | `0.2.0-rc.2` | `0.2.0-rc.2.3`, plus the two schedule companions described in the [initialization guide](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md) |
 
-`0.2.2-rc.4` and `0.2.2-rc.5` have no matching 24PA version.
+DSH `0.2.2-rc.4`, `0.2.2-rc.5` and `0.2.3-alpha.4` have no matching 24PA release.
 
 </details>
 
@@ -408,7 +411,7 @@ These limits define when this assistant needs special operational care. They are
 
 This Dev Note is working context for maintainers. Shipped behavior and limits live in the sections above and in the package code; historical verification counts belong to their dated evidence records rather than this living document.
 
-- **Host verification** — this release supports 0.2.3-alpha.3 only. Regression runs select that runtime with `DSH_BIN`; scoped-tool tests cover the built-in Agent Teams composition and use `PA24_E2E_EXTRA_PLUGINS` only for additional fixtures. Older hosts retain their separately published plugin versions.
+- **Host verification** — this release supports 0.3.0-alpha.1 only. Regression runs select that runtime with `DSH_BIN`; scoped-tool tests cover the built-in Agent Teams composition and use `PA24_E2E_EXTRA_PLUGINS` only for additional fixtures. Older hosts retain their separately published plugin versions.
 - **Preset patch is generated** — `cordis.patch.yml` is produced by `scripts/sync-preset.mjs` from the `@deepseek-ai/dsh-web-app` standard preset pinned as a devDependency; never edit it by hand. On a new dsh baseline, bump the pin and run `npm run preset:sync`; `npm run preset:check` and unit tests fail when the checked-in copy drifts.
 - **Local harness adjacency** — dev type-checking links vendored peers from an adjacent `deepseek-harness` checkout through `scripts/link-peer.mjs`; registry installs never depend on that checkout.
 - **Lockfile** — `package-lock.json` is generated by `npm --prefix packages/24pa install`. That command records the peers a clean clone needs to build and run unit tests without the adjacent checkout; keep the lock generated the same way, because an install that skips peers leaves a different file behind.

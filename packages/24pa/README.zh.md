@@ -10,7 +10,7 @@ kind: "package-bundle"
 [![npm 版本](https://img.shields.io/npm/v/%40benz-ai-x%2Fdsh-24pa?label=npm)](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa)
 [![GitHub 最新发布](https://img.shields.io/github/v/release/benz-ai-x/dsh-24-PA?label=release)](https://github.com/benz-ai-x/dsh-24-PA/releases/latest)
 [![Node.js](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-43853d)](package.json)
-[![dsh 基线](https://img.shields.io/badge/dsh-0.2.3--alpha.3-3451b2)](../../docs/research/dsh-0.2.3-alpha.3-适配核验.md)
+[![dsh 基线](https://img.shields.io/badge/dsh-0.3.0--alpha.1-3451b2)](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/research/dsh-0.3.0-alpha.1-适配核验.md)
 
 **从“提醒我”到“帮我准备这一周”——把对话变成有条理、可审核、能跟进的行动，同时把控制权留在自己手里。**
 
@@ -18,9 +18,11 @@ kind: "package-bundle"
 
 ![24私助电脑端首页，展示关键数据、今日日程、优先待办与助理状态](https://raw.githubusercontent.com/benz-ai-x/dsh-24-PA/main/docs/assets/24pa-desktop-overview.png)
 
-`0.2.3-alpha.3.4` 改了两处。恢复演练（备份校验与恢复检查）不再因为只有历史引用的会话缺失而失败（#336）：只有历史引用——已结束的运行、已退休的绑定或读取证据——的会话缺失时，会话步骤通过并带警告、写明数量；在用会话缺失仍不通过。微信接入会话的持久文件缺失时，绑定上尚未结清的已接纳输入可以在电脑端由本人核对关闭，之后就能重建会话（#338）：此前关闭要先读会话文件、重建又要求没有未结输入，两边互相挡住。只放行会话文件缺失这一种情形，读取因其它原因失败仍拒绝关闭。账本没有变化。上一个版本 `0.2.3-alpha.3.3` 修了三处。企微日程同步不再把没有日程的一天记成「无法解析」（#326）：`wecom-cli 1.3.4` 在窗口为空时省略 `schedule_list`，读取器现在把这个形状读成空窗口，其他缺少数组的情况仍然失败。微信接入会话的持久文件缺失时，入口说清缺的是哪个会话、下一步怎么办，并给出不丢绑定的恢复路径（#314）：微信卡按原因说明，「预览重建会话」由本人确认后沿用原绑定与凭据新建空白会话，不用重新扫码；原会话的历史找不回来，卡片如实写明。预算放行遇到宿主正在销毁的 Worker 会话时，先等它离开，不再停成「未接纳」直到有人重试（#298）。账本升到 schema 37，只加一列可空字段，升级前照例先备份。alpha.3 线上更早的 `0.2.3-alpha.3.2` 修的是24私助自有会话被 dsh 网页点名之后的处置（#297）；`0.2.3-alpha.3.1` 把宿主基线升到 dsh `0.2.3-alpha.3`，带着下文四处随宿主的变化（[基线核验](../../docs/research/dsh-0.2.3-alpha.3-适配核验.md)）；升级前先把 dsh 升到 `0.2.3-alpha.3`，旧宿主装不上本版。更早的 `0.2.3-alpha.2.2` 让微信成为定时任务可选的结果投递目标，并把飞书接入与企微渠道改由宿主的官方插件提供；从 `0.2.3-alpha.2.1` 或更早版本一路升上来的实例先装官方飞书插件，升级前后的其余核对见[初始化指南](../../docs/24PA-初始化指南.md#升级与健康检查)。基线核验见[适配核验](../../docs/research/dsh-0.2.3-alpha.3-适配核验.md)。
+**0.3.0-alpha.1.1** 支持 DSH `0.3.0-alpha.1`，包含交办恢复、授权核对及跨对象证据查询。新分派入口默认关闭。旧版 `0.2.3-alpha.3.4` 的 SQLite 账本首次绑定时会从 37 升至 39。宿主会话继续使用 JSONL。
 
-本版要求 Node.js `^24.22.3 || >=26.13.1` 和 dsh `0.2.3-alpha.3`；旧宿主使用下方版本表对应的既有插件版本。
+升级前请停机，完成联合备份与隔离恢复演练，再同步升级宿主和已安装的扩展。保留原 Profile、工作区和运行模式。详见[升级与健康检查](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md#升级与健康检查)和[适配核验](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/research/dsh-0.3.0-alpha.1-适配核验.md)。
+
+本版要求 Node.js `^24.22.3 || >=26.13.1` 和 dsh `0.3.0-alpha.1`；旧宿主使用下方版本表对应的既有插件版本。
 
 ## 为什么是24私助？
 
@@ -81,19 +83,19 @@ kind: "package-bundle"
 
 ## 快速开始
 
-前置要求：Node.js `^24.22.3 || >=26.13.1`、dsh `0.2.3-alpha.3`、PATH 上有 pnpm（`dsh plugin` 调用它，官方 CLI 不内嵌）；默认 SQLite demo 无需独立数据库服务。飞书接入与企微渠道的 CLI 由宿主的官方插件提供（`@deepseek-ai/dsh-feishu`，用到企微时另装 `@deepseek-ai/dsh-wecom`），不再要求服务器上装有 `lark-cli`／`wecom-cli`；从 `0.2.3-alpha.2.1` 及更早版本升级的实例请先装官方插件，24私助插件行若还留着 `larkCliBin: lark-cli` 这样的裸名，删除该项即可改用官方插件提供的 CLI。
+前置要求：Node.js `^24.22.3 || >=26.13.1`、dsh `0.3.0-alpha.1`、PATH 上有 pnpm（`dsh plugin` 调用它，官方 CLI 不内嵌）；默认 SQLite demo 无需独立数据库服务。飞书接入与企微渠道的 CLI 由宿主的官方插件提供（`@deepseek-ai/dsh-feishu`，用到企微时另装 `@deepseek-ai/dsh-wecom`），不再要求服务器上装有 `lark-cli`／`wecom-cli`；从 `0.2.3-alpha.2.1` 及更早版本升级的实例请先装官方插件，24私助插件行若还留着 `larkCliBin: lark-cli` 这样的裸名，删除该项即可改用官方插件提供的 CLI。
 
 <a id="安装-bundle"></a>
 ### 安装当前版本
 
 ```sh
-npm install -g @deepseek-ai/dsh@0.2.3-alpha.3
+npm install -g @deepseek-ai/dsh@0.3.0-alpha.1
 
 # 全新自定义名字的 <name>：先按初始化指南阶段 3 的三步（从 web 模板建 profile、批准 protobufjs 构建、再 add）
-dsh plugin --profile <name> add @benz-ai-x/dsh-24pa@0.2.3-alpha.3.4 --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add --save-exact @benz-ai-x/dsh-24pa@0.3.0-alpha.1.1 --registry=https://registry.npmjs.org
 
 # 接通飞书前安装官方飞书插件；它也有一次 pnpm 构建审批，处置见初始化指南阶段 3
-dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add --save-exact @deepseek-ai/dsh-feishu@0.3.0-alpha.1 --registry=https://registry.npmjs.org
 ```
 
 重启同一个 Profile 并选择「24私助」预设。安装与启动必须使用相同的 `DSH_HOME`。全新实例请按[初始化指南](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md)完成隔离目录、启动脚本、pnpm 构建审批、带 token 的面板地址与 demo 验收；随后对本地助理说「帮我接通飞书」，或阅读随包[飞书接入指南](feishu-setup.md)。
@@ -107,7 +109,8 @@ dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://regis
 
 | dsh 宿主 | 24私助包版本 |
 | --- | --- |
-| `0.2.3-alpha.3` | `0.2.3-alpha.3.4`（当前发布） |
+| `0.3.0-alpha.1` | `0.3.0-alpha.1.1`（当前发布） |
+| `0.2.3-alpha.3` | `0.2.3-alpha.3.4`（该线停更于此） |
 | `0.2.3-alpha.2` | `0.2.3-alpha.2.2`（该线停更于此） |
 | `0.2.2-rc.3` | `0.2.2-rc.3.1`（该线停更于此） |
 | `0.2.2-rc.1` | `0.2.2-rc.1.8`（该线停更于此） |
@@ -120,7 +123,7 @@ dsh plugin --profile <name> add @deepseek-ai/dsh-feishu --registry=https://regis
 | `0.2.1-alpha.1` | `0.2.1-alpha.1.6` |
 | `0.2.0-rc.2` | `0.2.0-rc.2.3`，另需[初始化指南](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md)中的两个 schedule 伴随件 |
 
-`0.2.2-rc.4` 与 `0.2.2-rc.5` 没有对应的24私助版本。
+DSH `0.2.2-rc.4`、`0.2.2-rc.5` 和 `0.2.3-alpha.4` 没有对应的24私助发布包。
 
 </details>
 
@@ -308,7 +311,7 @@ if (first) console.log(await read(first.target))
 
 本备注面向维护者。已交付行为与限制以正文章节和包代码为准；历史测试数量属于对应的 dated 验收记录，不作为本 living 文档的长期状态。
 
-- **宿主验证**——本版仅支持 0.2.3-alpha.3。回归用 `DSH_BIN` 选择该运行时；作用域工具验证覆盖宿主内置 Agent Teams 组合，额外测试夹具才使用 `PA24_E2E_EXTRA_PLUGINS`。旧宿主继续使用各自已发布的插件版本。
+- **宿主验证**——本版仅支持 0.3.0-alpha.1。回归用 `DSH_BIN` 选择该运行时；作用域工具验证覆盖宿主内置 Agent Teams 组合，额外测试夹具才使用 `PA24_E2E_EXTRA_PLUGINS`。旧宿主继续使用各自已发布的插件版本。
 - **预设补丁为生成物**——`cordis.patch.yml` 由 `scripts/sync-preset.mjs` 对 devDependency 钉住的 `@deepseek-ai/dsh-web-app` 标准预设应用 delta 生成，勿手改；换新 dsh 基线时先改 pin 再跑 `npm run preset:sync`，`npm run preset:check` 与单测守护已提交副本不漂移。
 - **本地 harness 相邻性**——dev 类型检查经 `scripts/link-peer.mjs` 从相邻的 `deepseek-harness` checkout 链接 vendored peers；registry 安装不依赖该 checkout。
 - **锁文件**——`package-lock.json` 由 `npm --prefix packages/24pa install` 生成：该命令会记录 peer，干净克隆因此不依赖相邻 checkout 也能构建并运行单测；锁文件保持用同一命令生成，跳过 peer 的安装会留下不同的文件。
