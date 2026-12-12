@@ -1,8 +1,5 @@
-import { isDeepStrictEqual } from 'node:util';
-import { assertSourceRead } from './ontology-sources.js';
+import { assertSourceRead, matchesOperationSource } from './ontology-sources.js';
 import { type LedgerContext, type projection, required } from './ontology-projection.js';
-import type { ActionOperationRow } from './repo.js';
-import type { SourceTarget } from './source-registry.js';
 
 type View = ReturnType<typeof projection>;
 
@@ -101,24 +98,6 @@ async function readRun({ db, repos }: LedgerContext, { ref, view, link, record }
     for (const row of messages.rows) link('delivery', 'delivery', String(row.id), row.created_at);
   }
   if (!view.evidence.some(e => e.fact === 'hostInput' && e.value?.nativeMessageId)) view.missing.push('缺少原生输入回执。');
-}
-
-function matchesOperationSource({ action, params, receipt }: ActionOperationRow, target?: SourceTarget): boolean {
-  // Legacy writes predate sourceContract. A native ID or a reply alone cannot identify the authorized source.
-  const calendar = /^(calendar|wecom_calendar)\./.test(action) || action === 'reminder.calendar';
-  const todo = /^(task|wecom_todo|todo)\./.test(action);
-  if (!target) return !(calendar || todo || params?.sourceContract || params?.sourceId
-    || receipt?.sourceId || receipt?.sourceTarget || receipt?.eventId || receipt?.guid);
-  if ((calendar && target.domain !== 'calendar') || (todo && target.domain !== 'todo')) return false;
-  if ((calendar || todo) && action !== 'reminder.calendar' && action.startsWith('wecom_') !== (target.platform === 'wecom')) return false;
-  if (receipt?.sourceTarget !== undefined && !isDeepStrictEqual(receipt.sourceTarget, target)) return false;
-  if (receipt?.sourceId !== undefined && receipt.sourceId !== target.sourceId) return false;
-  if (receipt?.channel !== undefined && receipt.channel !== target.platform) return false;
-  if (receipt?.calendarChannel !== undefined && receipt.calendarChannel !== target.platform) return false;
-  if (receipt?.calendarId !== undefined && receipt.calendarId !== target.resource.id) return false;
-  if (receipt?.eventId && (target.domain !== 'calendar' || (params.eventId && params.eventId !== receipt.eventId))) return false;
-  if (receipt?.guid && (target.domain !== 'todo' || (params.guid && params.guid !== receipt.guid))) return false;
-  return true;
 }
 
 async function readReceipt({ repos, registry }: LedgerContext, { ref, view, record, link }: View) {

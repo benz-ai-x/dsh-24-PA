@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { ActionOperationRow } from './repo/work.js';
 import { sourceScopeFingerprint } from './source-config.js';
 import { sourceIdentityKey, type SourceRegistry, type SourceTarget } from './source-registry.js';
 
@@ -20,4 +22,43 @@ export async function assertSourceRead(registry: SourceRegistry, target: SourceT
     && row.identityKey === target.identityKey && row.revision === target.registrationRevision && row.scopeHash === target.scopeHash
     && row.resource.kind === target.resource?.kind && row.resource.id === target.resource.id))
     throw new Error('原来源的连接或读取权限已改变，请核验后再查。');
+}
+
+function matchesCalendarRequest({ action, params, receipt }: ActionOperationRow, target: SourceTarget): boolean {
+  const kind = action.slice(action.indexOf('.') + 1);
+  if (params.kind !== undefined && params.kind !== kind) return false;
+  if (receipt?.kind !== undefined && receipt.kind !== kind) return false;
+  if (target.resource.kind !== (target.platform === 'feishu' ? 'calendar' : 'authorized_scope')) return false;
+  const originalCalendar = params.before?.locator?.calendarId;
+  if (target.platform === 'feishu' && originalCalendar !== undefined && originalCalendar !== target.resource.id) return false;
+  if (params.calendarId !== undefined && params.calendarId !== target.resource.id) return false;
+  if (kind === 'update' && (typeof params.eventId !== 'string' || !params.eventId.trim() || params.eventId !== receipt?.eventId)) return false;
+  if (params.before?.locator?.eventId !== undefined && params.before.locator.eventId !== params.eventId) return false;
+  for (const field of ['start', 'end']) {
+    if (params[field] != null && Date.parse(params[field]) !== Date.parse(receipt?.[field])) return false;
+  }
+  return true;
+}
+
+export function matchesOperationSource(operation: ActionOperationRow, target?: SourceTarget): boolean {
+  const { action, params, receipt } = operation;
+  // Legacy writes predate sourceContract. A native ID or a reply alone cannot identify the authorized source.
+  const calendar = /^(calendar|wecom_calendar)\./.test(action) || action === 'reminder.calendar';
+  const todo = /^(task|wecom_todo|todo)\./.test(action);
+  if (!target) return !(calendar || todo || params?.sourceContract || params?.sourceId
+    || receipt?.sourceId || receipt?.sourceTarget || receipt?.eventId || receipt?.guid);
+  if ((calendar && target.domain !== 'calendar') || (todo && target.domain !== 'todo')) return false;
+  if ((calendar || todo) && action !== 'reminder.calendar' && action.startsWith('wecom_') !== (target.platform === 'wecom')) return false;
+  if (!target.resource?.id) return false;
+  if (params.sourceId !== undefined && params.sourceId !== target.sourceId) return false;
+  if (params.channel !== undefined && params.channel !== target.platform) return false;
+  if (calendar && action !== 'reminder.calendar' && !matchesCalendarRequest(operation, target)) return false;
+  if (receipt?.sourceTarget !== undefined && !isDeepStrictEqual(receipt.sourceTarget, target)) return false;
+  if (receipt?.sourceId !== undefined && receipt.sourceId !== target.sourceId) return false;
+  if (receipt?.channel !== undefined && receipt.channel !== target.platform) return false;
+  if (receipt?.calendarChannel !== undefined && receipt.calendarChannel !== target.platform) return false;
+  if (receipt?.calendarId !== undefined && receipt.calendarId !== target.resource.id) return false;
+  if (receipt?.eventId && (target.domain !== 'calendar' || (params.eventId && params.eventId !== receipt.eventId))) return false;
+  if (receipt?.guid && (target.domain !== 'todo' || (params.guid && params.guid !== receipt.guid))) return false;
+  return true;
 }

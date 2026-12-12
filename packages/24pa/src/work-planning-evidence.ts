@@ -1,4 +1,4 @@
-import { isDeepStrictEqual } from 'node:util';
+import { matchesOperationSource } from './ontology-sources.js';
 import type { WorkPlanningRepo } from './repo/work-planning.js';
 import type { SourceMembershipRow } from './repo/source-projection.js';
 import type { ActionOperationRow } from './repo/work.js';
@@ -9,23 +9,24 @@ import type { PlanningObservation, PlanningReference, PlatformObservation } from
 // Resolve against the entire original selection, even for a single-item history query.
 // IDs are unique within that selection and take precedence over coincident titles.
 export function confirmsDelivery(text: string, itemId: string, selected: readonly { id: string; title: string; outcome: string }[]): boolean {
-  const message = text.trim().replace(/[。！!]$/, '');
-  const explicit = selected.find(item => message === `确认完成「${item.id}」`);
+  // A title or outcome may itself contain a question or negation. Only the
+  // quoted part names the item; the affirmation must come from the owner.
+  const label = /^确认完成「([^「」\r\n]+)」[。！!]?$/.exec(text.trim())?.[1];
+  if (!label) return false;
+  const explicit = selected.find(item => item.id === label);
   if (explicit) return explicit.id === itemId;
-  const matches = selected.filter(({ title, outcome }) =>
-    message === `确认完成「${title}」` || message === `${title}已完成` || message === `已完成${title}`
-    || (outcome.startsWith('交付') && outcome.length > 2 && [`已${outcome}`, `交付了${outcome.slice(2)}`].includes(message)));
+  const matches = selected.filter(item => item.title === label || item.outcome === label);
   return matches.length === 1 && matches[0]?.id === itemId;
 }
 
 type Facts = Awaited<ReturnType<WorkPlanning['context']>>;
 
 function scheduleReceipt(operation: ActionOperationRow, row: SourceMembershipRow): boolean {
-  const { receipt, params } = operation, target = params.sourceTarget as SourceTarget | undefined;
+  const { receipt, params } = operation, target = params?.sourceTarget as SourceTarget | undefined;
   return operation.status === 'succeeded' && receipt?.platformAccepted === true && target?.domain === 'calendar'
     && (params.kind === 'create' || params.kind === 'update') && receipt.kind === params.kind
     && operation.action === (row.platform === 'wecom' ? 'wecom_calendar.' : 'calendar.') + params.kind
-    && isDeepStrictEqual(target, receipt.sourceTarget) && target.identityKey === row.identity_key && target.platform === row.platform
+    && !!receipt.sourceTarget && matchesOperationSource(operation, target) && target.identityKey === row.identity_key && target.platform === row.platform
     && target.sourceId === row.source_id && target.scopeHash === row.scope_hash && target.registrationRevision === row.registration_revision
     && receipt.eventId === row.locator.eventId && receipt.sourceId === row.source_id && receipt.channel === row.platform
     && !!target.resource?.id && receipt.calendarId === target.resource.id && (row.platform !== 'feishu' || row.locator.calendarId === receipt.calendarId)

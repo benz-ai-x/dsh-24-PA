@@ -208,3 +208,26 @@ it('同一身份的主日历从 A 切到 B，旧操作、缓存位置与冻结�
   await expect(assertPlanningAccess(repos, plan, registry)).rejects.toThrow(/来源/);
   expect(probe).toHaveBeenCalledTimes(2);
 });
+
+it('改期回执须能对应原日程、时段与来源，不能把其他日程的接纳归给本操作', async () => {
+  const config = { ownerOpenId: owner, calendarId: 'A', tasklistId: 'list', calendarChannel: 'feishu', todoChannel: 'feishu' };
+  registry = new SourceRegistry({ config: () => config, repo: () => repos.sources, gate: (_, run) => run(), connectionHash: () => 'first',
+    probe: async row => ({ state: 'verified', checkedAt: new Date().toISOString(), identity: { platform: 'feishu', ownerId: owner, authority: 'first' },
+      resource: { kind: 'calendar', id: row.resourceId }, capabilities: { ...unknownCapabilities(), read: 'allowed' } }) });
+  const target = await registry.bind('calendar', {}, 'read');
+  const params = { sourceTarget: target, kind: 'update', eventId: 'event-B', calendarId: 'A', channel: 'feishu',
+    start: '2026-12-12T01:00:00.000Z', end: '2026-12-12T02:00:00.000Z' };
+  const receipt = { ...params, sourceId: target.sourceId, platformAccepted: true };
+  const inspect = async (id, change) => {
+    await repos.operations.begin({ id, workItemId: 'work', action: 'calendar.update', params: { ...params, ...change } });
+    await repos.operations.update(id, { status: 'succeeded', receipt });
+    return read({ kind: 'operation', id });
+  };
+  expect((await inspect('match', {})).evidence.find(row => row.fact === 'platformAccepted').value.eventId).toBe('event-B');
+  for (const [index, change] of [{ eventId: 'event-A' }, { eventId: undefined }, { end: params.start },
+    { calendarId: 'B' }, { channel: 'wecom' }, { kind: 'create' }].entries()) {
+    const result = await inspect('mismatch-' + index, change);
+    expect(result.missing.join()).toContain('不符');
+    expect(JSON.stringify(result)).not.toContain('event-B');
+  }
+});
