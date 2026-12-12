@@ -73,7 +73,9 @@ describe('腾讯文档官方工具在24私助里的放行（真实 Loader）', (
       const first = await until(() => turn().find(row => requestText(row).includes(marker)), '本地会话的模型请求', current.host);
       expect(first.tools).toContain(LOADER);
       expect(first.tools.filter(name => name.startsWith('mcp__tencent-docs__'))).toEqual([LOADER]);
-      const answered = await until(() => turn().find(row => row.toolResults.join('').includes('来自24私助的调用')), '替身工具的回执', current.host);
+      // The mock logs the request before advancing the local script. Wait
+      // for the final answer before replacing that script for Feishu.
+      const answered = await until(() => turn().find(row => row.step && row.toolResults.join('').includes('来自24私助的调用')), '替身工具的回执', current.host);
       expect(answered.tools).toContain(ECHO);
     });
 
