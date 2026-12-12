@@ -173,30 +173,39 @@ export function turnHasModelInput(session: DshSession, turn: number): boolean {
  * user/message is additional evidence for injected/steered model-visible input. */
 export function consumedTurn(session: DshSession, turn: number): { messageIds: Set<string>; requestIds: Set<string> } {
   const messageIds = new Set<string>(), requestIds = new Set<string>();
-  visitConsumed(session, (open, message) => {
+  visitInputs(session, { consumed(open, message) {
     if (open !== turn) return;
     if (typeof message?.id === 'string') messageIds.add(message.id);
     if (typeof message?.source?.rpcId === 'string') requestIds.add(message.source.rpcId);
-  }, turn);
+  }, through: turn });
   return { messageIds, requestIds };
 }
 
-/** Consumption happens before turn/end. An abort or a crash cannot erase
- * the turn that took a request. The splice and user/message can be the same input. */
-export function requestConsumption(session: DshSession, requestId: string) {
+// All admitted inputs identify the request. Only actual consumption (even
+// before cancellation or a crash) determines which turn took it.
+export function requestHistory(session: DshSession, requestId: string) {
   const turns = new Set<number>(), ids = new Set<string>();
-  visitConsumed(session, (turn, message) => {
-    if (message?.source?.kind !== 'user' || message.source.rpcId !== requestId) return;
-    turns.add(turn);
-    if (typeof message.id === 'string') ids.add(message.id);
+  let missingId = false;
+  const matches = (message: any) => message?.source?.kind === 'user' && message.source.rpcId === requestId;
+  const queues = visitInputs(session, {
+    admitted(message) {
+      if (!matches(message)) return;
+      if (typeof message.id === 'string' && message.id.trim()) ids.add(message.id);
+      else missingId = true;
+    },
+    consumed(turn, message) { if (matches(message)) turns.add(turn); },
   });
-  return { turns, ids };
+  return { turns, ids, missingId, queued: [...queues.values()].some(queue => queue.some(matches)) };
 }
 
-function visitConsumed(session: DshSession, visit: (turn: number, message: any) => void, through?: number) {
+function visitInputs(session: DshSession, visitor: {
+  admitted?(message: any): void;
+  consumed(turn: number, message: any): void;
+  through?: number;
+}) {
   const queues = new Map<string, any[]>();
   let open: number | undefined;
-  const consume = (message: any) => { if (open !== undefined) visit(open, message); };
+  const consume = (message: any) => { if (open !== undefined) visitor.consumed(open, message); };
   for (const event of session.ownEvents()) {
     if (event.type === 'turn/start') open = event.data.turn;
     if (event.type === 'agent/inbox/spliced') {
@@ -204,12 +213,14 @@ function visitConsumed(session: DshSession, visit: (turn: number, message: any) 
       const queue = queues.get(target) ?? [];
       const removed = queue.splice(start, removedCount, ...inserted);
       queues.set(target, queue);
+      if (visitor.admitted) inserted.forEach(visitor.admitted);
       if (outcome !== 'canceled' && !inserted.length) removed.forEach(consume);
     }
-    if (event.type === 'user/message') consume(event.data);
+    if (event.type === 'user/message') { visitor.admitted?.(event.data); consume(event.data); }
     if (event.type === 'turn/end') {
-      if (through !== undefined && event.data.turn === through) break;
+      if (visitor.through !== undefined && event.data.turn === visitor.through) break;
       open = undefined;
     }
   }
+  return queues;
 }

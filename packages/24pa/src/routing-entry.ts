@@ -1,5 +1,5 @@
 import type { DshSession } from './host.js';
-import { requestConsumption } from './host-turn.js';
+import { requestHistory } from './host-turn.js';
 import type { PaDb, PaQueryer } from './db.js';
 import type { Repos } from './repo/index.js';
 import type { InboxRow } from './repo/inbox.js';
@@ -109,8 +109,8 @@ export async function weixinRequest(repos: Repos, row: InboxRow, trigger: Trigge
     last, receipt,
     async holdIfTurnConflicts(session?: DshSession, liveTurn?: number) {
       if (!receipt) return false;
-      const evidence = session && requestConsumption(session, requestId);
-      const ambiguous = evidence && (evidence.turns.size > 1 || evidence.ids.size > 1);
+      const evidence = session && requestHistory(session, requestId);
+      const ambiguous = evidence && (evidence.turns.size > 1 || evidence.ids.size > 1 || evidence.missingId);
       const mismatched = (liveTurn !== undefined && liveTurn !== receipt.turn)
         || (evidence?.turns.size && !evidence.turns.has(receipt.turn));
       if (!ambiguous && !mismatched) {
@@ -120,7 +120,8 @@ export async function weixinRequest(repos: Repos, row: InboxRow, trigger: Trigge
         return false;
       }
       await repos.routingEvals.holdConflictingReceipt(last.id);
-      await repos.inbox.mark(row.event_id, { status: 'admitted', error: '原微信输入和回执的回合不符，请在电脑端核对。' },
+      await repos.inbox.mark(row.event_id, { status: 'admitted', error: evidence && (evidence.missingId || evidence.ids.size > 1)
+        ? '同一微信请求的接纳身份缺失或不唯一，请在电脑端核对。' : '原微信输入和回执的回合不符，请在电脑端核对。' },
         { sessionId, requestId });
       return true;
     },

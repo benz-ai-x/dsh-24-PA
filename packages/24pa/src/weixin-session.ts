@@ -1,6 +1,6 @@
 import type { ContentBlock, DshAgent, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
 import type { WeixinBindingRow } from './repo/weixin.js';
-import { canceledInputIds, consumedTurn, turnAnswers } from './host-turn.js';
+import { canceledInputIds, requestHistory, turnAnswers } from './host-turn.js';
 
 type ReadHandle = { header: SessionHeader & { id: string }; inheritedEventCount: number;
   read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> };
@@ -112,19 +112,11 @@ export type WeixinInputEvidence = { state: 'queued' | 'consumed' | 'unknown'; re
   | { state: 'canceled'; text: string };
 /** No new prompt or queue mutation. Incomplete/ambiguous evidence stays visible. */
 export function inspectWeixinInput(session: DshSession, requestId: string): WeixinInputEvidence {
-  const ids = new Set<string>(), queues = new Map<string, any[]>();
-  for (const event of session.ownEvents()) {
-    const collect = (message: any) => { if (message?.source?.kind === 'user' && message.source.rpcId === requestId && typeof message.id === 'string') ids.add(message.id); };
-    if (event.type === 'user/message') collect(event.data);
-    if (event.type === 'agent/inbox/spliced') {
-      const data = event.data, queue = queues.get(data.target) ?? [];
-      (data.inserted ?? []).forEach(collect); queue.splice(data.start, data.removedCount ?? 0, ...(data.inserted ?? [])); queues.set(data.target, queue);
-    }
-  }
-  if (ids.size !== 1) return { state: 'unknown', reason: '原输入的持久接纳身份缺失或不唯一，未重新提交。' };
+  const { ids, turns, queued, missingId } = requestHistory(session, requestId);
+  if (ids.size !== 1 || missingId || turns.size > 1) return { state: 'unknown', reason: '原输入的持久接纳身份缺失或不唯一，未重新提交。' };
   const id = [...ids][0]!;
   if (canceledInputIds(session).has(id)) return { state: 'canceled', text: '原消息已取消，已保留记录；未重新执行。' };
-  const ends = session.ownEvents().filter(event => event.type === 'turn/end' && consumedTurn(session, event.data.turn).requestIds.has(requestId));
+  const ends = session.ownEvents().filter(event => event.type === 'turn/end' && turns.has(event.data.turn));
   if (ends.length === 1) {
     const end = ends[0]!;
     const last = session.ownEvents().filter(event => event.type === 'assistant/message' && event.data.turn === end.data.turn && !event.data.interrupted).at(-1);
@@ -134,6 +126,6 @@ export function inspectWeixinInput(session: DshSession, requestId: string): Weix
     if (text && Number.isInteger(end.data.turn)) return { state: 'complete', text, turn: end.data.turn };
     return { state: 'consumed', turn: end.data.turn, reason: WEIXIN_INCOMPLETE_TURN };
   }
-  if (!ends.length && [...queues.values()].some(queue => queue.some(message => message.id === id))) return { state: 'queued', reason: '原消息仍在宿主持久队列，未重复提交；恢复执行状态待核对。' };
+  if (!ends.length && queued) return { state: 'queued', reason: '原消息仍在宿主持久队列，未重复提交；恢复执行状态待核对。' };
   return { state: 'consumed', reason: '原消息已接纳或消费，当前完成证据不足；未重新提交。' };
 }
