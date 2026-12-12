@@ -20,7 +20,8 @@ import type { ReceiptTurn, RoutingEntry } from './routing-entry.js';
 import { captureWorkOwnerInput } from './work-owner-input.js';
 import { skillHash } from './skill-package.js';
 import { wordCount } from './word-count.js';
-import { WORKER_PROMPTS } from './prompts.js';
+import { PLAN_ITEM_CRITERIA, WORKER_PROMPTS } from './prompts.js';
+import { evidenceTools, pinAcceptedItem } from './ontology-worker.js';
 import { ROLE_TOOLS } from './local-tool-access.js';
 import { text } from './util.js';
 
@@ -50,6 +51,8 @@ export interface RouteDecisionInput {
   quote: unknown; occurrence?: unknown; note?: unknown; line: unknown; skill?: unknown; parameters?: unknown;
   /** The domains the owner's words ask to change, each on their own words (#350), for an item of either executor. */
   writes?: unknown;
+  /** Select a narrowly scoped read instead of the role's usual business actions. */
+  read?: unknown;
   /** The registered source the item concerns, per domain, by id or name (#350), for an item of either executor. */
   targets?: unknown;
 }
@@ -390,6 +393,11 @@ export class RoutingTools {
       if (!skill && (decision.skill !== undefined || decision.parameters !== undefined)) throw new Error(`这一项分派给专业 Worker「${item.role}」：skill 和 parameters 只用于 role 为 skill 的分派项。`);
       if (skill && decision.parameters !== undefined && !isRecord(decision.parameters)) throw new Error('parameters 须为字段映射。');
       const roleDef = skill ? null : this.role(item);
+      const planRead = decision.read === 'today_first_accepted';
+      if (decision.read !== undefined && (!planRead || entry.db.kind !== 'sqlite' || item.role !== 'calendar'
+        || !Object.hasOwn(roleDef!.actions, 'accepted_item_evidence') || decision.writes !== undefined || decision.targets !== undefined)) {
+        throw new Error('核对采纳首项仅限 SQLite 隔离入口的 calendar，不能同时指定写入或其他来源。');
+      }
       // The managed business Skill as the run module checked it. What it declares stands to its item as a
       // professional role's actions do: narrowed to the item, for either executor (#350).
       const dispatch = skill ? await this.deps.skillDispatch(String(decision.skill).trim(), decision.parameters, event.trigger.session_id) : null;
@@ -409,10 +417,14 @@ export class RoutingTools {
       // The acceptance and its line of the merged receipt are one write: an item is never on record as accepted
       // without its line, nor answered as refused with the work already made.
       const accepted = await entry.db.withTransaction(async tx => {
+        if (planRead) {
+          grant!.tools = [...evidenceTools];
+          grant!.capabilities = [await pinAcceptedItem(repos, event.trigger, this.deps.config()!)];
+        }
         const accepted = await router.acceptOn({
           triggerId: event.trigger.id, decisionItemId: id, caller: { sessionId: event.trigger.session_id }, workItemId: workId,
           execution: dispatch?.execution ?? { kind: 'role', ...grant!, skill: null }, capabilities: grant?.capabilities ?? itemCapabilities(dispatch!.capabilities, access, sources, registrations),
-          completionCriteria: dispatch?.completionCriteria ?? WORKER_PROMPTS[item.role]?.doneCriteria ?? roleDef!.brief,
+          completionCriteria: planRead ? PLAN_ITEM_CRITERIA : dispatch?.completionCriteria ?? WORKER_PROMPTS[item.role]?.doneCriteria ?? roleDef!.brief,
           routeNote: decision.note == null ? undefined : String(decision.note).trim() || undefined,
           access: 'item' as const,
         }, tx);

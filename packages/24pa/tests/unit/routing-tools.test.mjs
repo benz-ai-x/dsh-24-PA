@@ -39,6 +39,18 @@ const counts = async f => Object.fromEntries(await Promise.all([
 const mandateOf = async (f, workItemId) => (await f.rt.repos.workMandates.forWork(workItemId)).snapshot;
 
 describe('pa24_route：按主人原话显式选择', () => {
+  it('采纳首项的读取不能换角色、扩来源、附写入，在无采纳时也不接单', async () => {
+    const { f, call } = await setup();
+    const read = 'today_first_accepted';
+    const options = [{ targets: [] }, { writes: [] }, { read: 'any' }, {}];
+    const result = ok(await call('pa24_route', { items: ITEMS, decisions: [
+      { quote: B, line: LINE_B, read }, ...options.map(extra => ({ quote: A, line: LINE_A, read, ...extra })),
+    ] }));
+    expect(result.results.map(row => row.outcome)).toEqual(Array(5).fill('refused'));
+    expect(result.results.at(-1).reason).toMatch(/采纳|没有|找不到|不存在/);
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
   it('先提交这条消息的分派项清单，再逐项接纳：每项一份决定、交办、授权和一条运行，并随即各启动一次', async () => {
     const { f, call } = await setup();
     const pinned = ok(await call('pa24_route', { items: ITEMS }));
@@ -61,6 +73,7 @@ describe('pa24_route：按主人原话显式选择', () => {
     expect(calendar.execution).toEqual({ kind: 'role', role: 'calendar', personaHash: expect.stringMatching(/^[0-9a-f]{64}$/), tools: ['pa24_work', 'pa24_memory', 'pa24_run'],
       skill: null, completionCriteria: WORKER_PROMPTS.calendar.doneCriteria });
     expect(calendar.access).toBe('item');
+    expect(calendar.capabilities.map(row => row.name)).not.toContain('accepted_item_evidence');
     expect(calendar.capabilities).toEqual(expect.arrayContaining([
       { kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger' }, { kind: 'pa24', name: 'plan_today', effect: 'read', recovery: 'ledger' },
     ]));

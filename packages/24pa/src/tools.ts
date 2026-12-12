@@ -127,6 +127,7 @@ export function apply(ctx: DshContext) {
           domain: { type: 'string', description: 'calendar（日程）或 todo（待办）。' }, quote: { type: 'string', description: '主人原话里要求改动的一句，逐字引用。' },
           occurrence: { type: 'integer', description: '同一句在原话里出现多次时，指明是第几处。' },
         } } },
+        read: { type: 'string', enum: ['today_first_accepted'], description: '仅限 calendar 核对今天采纳的第一项工作及其依据。与 writes、targets 互斥。' },
         targets: { type: 'object', description: '专业 Worker 与受管业务 Skill 的项适用：本项涉及的登记来源，按业务域写来源 ID 或名称，如 {"calendar":"team-calendar"}。', additionalProperties: false, properties: {
           calendar: { type: 'string' }, todo: { type: 'string' },
         } },

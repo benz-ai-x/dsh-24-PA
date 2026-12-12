@@ -208,7 +208,8 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
     });
     entry.step = step;
     const turn = requests.length;
-    await beforeReply?.(body);
+    // A test may derive the outgoing model text from the tool result in this exact request.
+    await beforeReply?.(body, step);
     if (step.httpError) {
       res.writeHead(step.httpError.status, { 'content-type': 'application/json', 'retry-after': '0.01' });
       res.end(JSON.stringify({ error: { type: step.httpError.type, message: step.httpError.message ?? '隔离模型暂时拒绝请求' } }));

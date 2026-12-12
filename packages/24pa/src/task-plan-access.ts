@@ -17,7 +17,7 @@ const scopeCapability = (domain: SourceDomain, capability: SourceCapability): So
   domain === 'todo' && ['update', 'cancel'].includes(capability) ? 'read' : capability;
 const reads = new Set(['calendar_sources', 'calendar_query', 'calendar_busy', 'task_get', 'task_list', 'memo_find']);
 /** Role-wide declarations keep their original effects for pa24_delegate and existing snapshots. */
-export const readOnlyWorkActions: ReadonlySet<string> = reads;
+export const readOnlyWorkActions: ReadonlySet<string> = new Set([...reads, 'accepted_item_evidence']);
 
 // A routed item can also read these records. A summary drawn from several sources cannot honour a
 // selection of just one. Neither list extends the actions a scheduled plan may execute.

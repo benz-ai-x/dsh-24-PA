@@ -2,10 +2,12 @@
 // workspace in Feishu mode, with a scripted model, the fake transport and the stub lark-cli. Only the model and
 // the Feishu platform are controlled. Shared by the e2e files of the phase, so that a later ticket makes the
 // same samples the acceptance file does.
-import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
+import { SqliteDb } from '../../lib/sqlite.js';
+import { rewindLedger } from './ledger-rewind.mjs';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { bootHost } from './host.mjs';
 import { startMockLlm } from './mock-llm.mjs';
@@ -81,7 +83,24 @@ export function routingBoot(cleanup) {
     const binding = (await ready(host)).workspaceBinding;
     // A second connection reads the workspace's ledger, as the acceptance counts are ledger facts. It stays
     // open across restarts of the host: what each start committed is there to be read.
-    const sqlite = new DatabaseSync(join(workspace, 'data', 'pa24.db')); cleanup.push(() => sqlite.close());
+    const file = join(workspace, 'data', 'pa24.db');
+    let sqlite = new DatabaseSync(file); cleanup.push(() => { if (sqlite.isOpen) sqlite.close(); });
+    // Build a previous-schema fixture only on a stopped, isolated Host. Its own SQLite snapshot goes to
+    // the next Loader boot. Keep the original under a different name so it cannot be upgraded by accident.
+    const legacyCopy = async version => {
+      if (host.child.exitCode === null && host.child.signalCode === null) throw new Error('请先停止测试宿主。');
+      sqlite.close();
+      const original = new SqliteDb(file);
+      let backup;
+      try {
+        await rewindLedger(original, version);
+        [backup] = await original.backup();
+      } finally { await original.close(); }
+      await rename(file, file + '.legacy');
+      await writeFile(file, backup.bytes);
+      sqlite = new DatabaseSync(file);
+      if (sqlite.prepare('select max(version) as version from pa24_schema_migrations').get().version !== version) throw new Error('旧库版次不符。');
+    };
     const rows = (sql, ...values) => sqlite.prepare(sql).all(...values);
     const count = (table, where = '') => Object.values(rows(`select count(*) as n from pa24_${table} ${where}`)[0])[0];
     // `extra` carries what a reply has on the platform: its own message id and the id of the message it quotes.
@@ -107,7 +126,7 @@ export function routingBoot(cleanup) {
      *  before answering; lost — it writes, then ends the way a crashed CLI does. */
     const larkNext = async behaviour => writeFile(larkState, JSON.stringify({ ownerOpenId: 'ou_test_owner', ...behaviour }));
     const releaseLark = () => writeFile(`${larkState}.release`, 'released');
-    return { get host() { return host; }, llm, ledger: sqlite, rows, count, inject, say, larkNext, releaseLark, scriptPath, binding, larkCalls, calendarOf, platformEvents, hostRoot, larkState,
+    return { get host() { return host; }, llm, get ledger() { return sqlite; }, legacyCopy, rows, count, inject, say, larkNext, releaseLark, scriptPath, binding, larkCalls, calendarOf, platformEvents, hostRoot, larkState,
       relaunch: async patch => {
         host = await bootHost({ env: { ...baseEnv, ...patch }, root: hostRoot, extraPlugins }); hosts.push(host);
         await ready(host);
@@ -121,3 +140,13 @@ export const platformMessageOf = (rows, dedupKey) => rows('select message_id fro
 export const textBlocks = message => (message?.content ?? []).filter(block => block.type === 'text').map(block => block.text);
 /** The business answer a recorded tool result carries: its blocks' text, parsed where it is JSON. */
 export const toolAnswers = result => { try { return JSON.parse(result).map(block => { try { return JSON.parse(block.text); } catch { return block.text; } }); } catch { return []; } };
+
+/** A test plugin observing starts and deliveries, with an optional hard-stop breakpoint. */
+export async function launchObserver(cleanup) {
+  const fixture = await mkdtemp(join(tmpdir(), 'pa24-launch-observer-')); cleanup.push(() => rm(fixture, { recursive: true, force: true }));
+  await writeFile(join(fixture, 'package.json'), JSON.stringify({ name: 'pa24-test-launch-breakpoint', version: '0.0.0', type: 'module', exports: { '.': './index.mjs' }, dsh: { bundle: { patch: './cordis.patch.yml' } } }));
+  await writeFile(join(fixture, 'cordis.patch.yml'), '- insert:\n    - id: pa24-test-launch-breakpoint\n      name: pa24-test-launch-breakpoint\n');
+  await writeFile(join(fixture, 'index.mjs'), await readFile(new URL('./launch-breakpoint.mjs', import.meta.url)));
+  const record = join(fixture, 'launch.jsonl'); await writeFile(record, '');
+  return { fixture, record };
+}

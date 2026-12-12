@@ -39,6 +39,20 @@ const TODOS = { ...ITEM, id: 'mandate-b', decisionId: 'decision-b', capabilities
 const refused = verdict => { expect(verdict.allowed, JSON.stringify(verdict)).toBe(false); return verdict; };
 const WINDOW = { from: '2026-12-10T13:00:00+08:00', to: '2026-12-10T18:00:00+08:00' };
 
+it('核对采纳项必须持有有效的单项授权，不能从旧入口、角色默认权限、其他读取权限或参数获得', () => {
+  const action = 'accepted_item_evidence';
+  const planItem = { kind: 'planItem', workspaceId: 'one', id: 'day:Asia/Shanghai:2026-12-10', version: 3, itemId: 'A' };
+  const mandate = { ...ITEM, capabilities: [grant(action, { planItem, targets: [TEAM] })] };
+  const check = (extra = {}) => authorizeWorkAction({ registrations, action, args: { action }, mandate, mandateState: 'active',
+    owner: OWNER, sources: SOURCES, recipient: RECIPIENT, ...extra });
+  expect(check()).toMatchObject({ allowed: true, args: { action } });
+  for (const other of [null, ITEM, { ...mandate, access: undefined }, { ...mandate, capabilities: [grant(action)] }])
+    refused(check({ mandate: other }));
+  for (const args of [{ itemId: 'B' }, { sourceId: 'todo-list' }, { version: 4 }]) refused(check({ args: { action, ...args } }));
+  for (const name of ['planning_context', 'calendar_query', 'task_list']) refused(check({ action: name, args: { action: name } }));
+  expect(refused(check({ mandateState: 'revoked' })).code).toBe('revoked');
+});
+
 describe('读：只读授权里登记的那个来源', () => {
   it('请求没指明来源：固定到授权里的来源，处理器拿到的是它', () => {
     expect(ask('calendar_query', { ...WINDOW })).toEqual({ allowed: true, args: { ...WINDOW, sourceId: 'cal-team' } });

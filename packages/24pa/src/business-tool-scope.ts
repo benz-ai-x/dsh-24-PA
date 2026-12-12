@@ -1,6 +1,11 @@
 import type { DshAgent, DshContext, ToolDefinition, ToolRegistry } from './host.js';
 
-export interface BusinessToolPolicy { allow: readonly string[]; active: boolean }
+export interface BusinessToolPolicy {
+  allow: readonly string[];
+  active: boolean;
+  /** An immutable upper bound for a routed Worker, loaded once when the native session mounts. */
+  pinnedTools?(): Promise<readonly string[]>;
+}
 
 /** Host restrict() exempts registrations on the Agent itself. Keep the
  * model catalog and the final execution guard on the same business policy.
@@ -14,16 +19,17 @@ export async function mountBusinessToolScope(host: DshContext, agent: DshAgent,
   if (!agent.ctx || !loader?.import) throw new Error('业务会话缺少宿主工具装配接口。');
   const { NativeToolRegistry } = await loader.import('@deepseek-ai/dsh-tool-registry-native', import.meta.url, {});
   if (typeof NativeToolRegistry !== 'function') throw new Error('业务会话需要宿主的原生工具注册表。');
+  const pinned = await policy(agent)?.pinnedTools?.();
   await agent.ctx.plugin({ name: 'pa24-business-tool-scope', inject: ['tools'], apply(scope: DshContext) {
     if (!scope.tools.guard || !scope.tools.setRoot) throw new Error('业务会话需要宿主的工具执行门禁，未开放业务入口。');
     const native = new NativeToolRegistry('pa24-business-tool-scope');
-    const listed = (tool: ToolDefinition) => {
-      const current = policy(agent);
-      return current?.active === true && current.allow.includes(tool.name);
+    const allowed = (scopeAgent: DshAgent | undefined, name: string) => {
+      const current = policy(scopeAgent);
+      return current?.active === true && current.allow.includes(name) && (!pinned || pinned.includes(name));
     };
+    const listed = (tool: ToolDefinition) => allowed(agent, tool.name);
     scope.tools.guard(exec => {
-      const current = policy(exec.agent);
-      return current?.active && current.allow.includes(exec.name) ? undefined : '该工具不在当前业务会话授权范围内。';
+      return allowed(exec.agent, exec.name) ? undefined : '该工具不在当前业务会话授权范围内。';
     });
     scope.tools.setRoot({
       register: tool => native.register(tool),

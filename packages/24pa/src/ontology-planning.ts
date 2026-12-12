@@ -28,8 +28,8 @@ async function acceptance(repos: Repos, id: string, version?: ObjectRef['version
   return { row, accepted };
 }
 
-export async function firstAccepted(repos: Repos, workspaceId: string, date: string, timeZone: string): Promise<ObjectRef> {
-  const id = `day:${timeZone}:${date}`, { accepted } = await acceptance(repos, id);
+export async function firstAccepted(repos: Repos, workspaceId: string, date: string, timeZone: string, version?: ObjectRef['version']): Promise<ObjectRef> {
+  const id = `day:${timeZone}:${date}`, { accepted } = await acceptance(repos, id, version);
   const first = accepted.items[0];
   if (!first) throw new Error('该采纳版本没有选中项。');
   return { workspaceId, kind: 'planItem', id, version: accepted.revision, itemId: first.id };
