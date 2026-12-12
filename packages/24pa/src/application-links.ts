@@ -1,6 +1,5 @@
 import type { HealthEvidence, HealthRepo } from './repo/health.js';
 import type { WecomChannels } from './wecom-channels.js';
-import { CliUnavailableError } from './cli-source.js';
 import { wecomFailure } from './wecom.js';
 import type { SourceRegistry } from './source-registry.js';
 import type { ConnectionHealth } from './connection-health.js';
@@ -75,8 +74,8 @@ export async function checkWecomService(scope: string, channel: Pick<WecomChanne
   repo: HealthRepo, configVersion: string) {
   if (!['wecom.identity', 'wecom.calendar', 'wecom.todo'].includes(scope)) throw new Error('未知的企微服务。');
   const identityFailure = async (error: unknown): Promise<ServiceState> => {
-    if (error instanceof CliUnavailableError) return 'connectorUnavailable';
-    return (await repo.identity('wecom'))?.changed ? 'changed' : wecomFailure(error);
+    const failure = wecomFailure(error);
+    return failure !== 'connectorUnavailable' && (await repo.identity('wecom'))?.changed ? 'changed' : failure;
   };
   const save = async (name: string, state: ServiceState, identityVerified: boolean) => {
     const row: HealthEvidence = { scope: name, configVersion, checkedAt: new Date().toISOString(),
@@ -98,7 +97,7 @@ export async function checkWecomService(scope: string, channel: Pick<WecomChanne
       try {
         const probe = await channel.probeService(scope === 'wecom.calendar' ? 'calendar' : 'todo');
         if (!probe.ok) {
-          state = probe.error instanceof CliUnavailableError ? 'connectorUnavailable' : wecomFailure(probe.error);
+          state = wecomFailure(probe.error);
           if (state === 'unauthorized' || state === 'expired') link = probe.renewal;
         }
       } catch (error) {

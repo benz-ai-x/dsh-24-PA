@@ -290,54 +290,136 @@ window.__ModuleLoader__.load({
           : L('尚未授权（850002）', 'Permission missing (850002)');
         const wecomUnavailable = () => L('当前企业未开放这项能力（853006），请联系企业管理员。', 'Ask your administrator to enable this service (853006).');
         const wecomRecheck = () => L('请核对当前账号和机器人，在企业微信接入页重新执行只读检查。', 'Verify the current account and bot and run the read-only check again in WeCom access.');
+        const wecomScope = scope => ({ wecom: 'all', 'wecom.calendar': 'calendar', 'wecom.todo': 'todo',
+          'wecom.identity': 'identity', 'wecom.push-authorization': 'push' })[scope];
+        const wecomRecovery = service => {
+          const { state, identityVerified } = service;
+          if (state === 'connectorUnavailable') return { message: L('企微插件不可用。', 'WeCom plugin unavailable.'), step: wecomInstall() };
+          if (state === 'unavailable') return { message: wecomUnavailable() };
+          if (state === 'changed') return { message: L('配置或身份已变化，请重新核验。', 'Configuration or identity changed. Check again.'), step: wecomRecheck() };
+          if (state === 'timeout') return { message: L('检查超时，结果还不能确定。', 'The check timed out. The outcome is unknown.'), step: wecomRecheck() };
+          if (['unauthorized', 'expired'].includes(state)) {
+            if (identityVerified === true && wecomPermission(service)) return { message: wecomPermissionMessage(service), step: wecomRenewalNote(service) };
+            if (identityVerified == null) return { message: L('旧记录未核验身份。', 'The saved record does not confirm identity.'), step: wecomRecheck() };
+            return { message: L('企微身份尚未核验。', 'WeCom identity has not been verified.'), step: wecomConnect() };
+          }
+          return { message: L('本次检查未通过。', 'This check did not pass.'), step: wecomRecheck() };
+        };
         const wecomNextSteps = report => {
           if (!report) return [];
           if (report.cli?.state !== 'ok') return [wecomInstall()];
-          if (report.identity?.state !== 'ok') return [wecomConnect()];
+          if (report.identity?.state !== 'ok') {
+            if (!report.identity?.reason) return [wecomConnect()];
+            const advice = wecomRecovery({ state: report.identity.reason });
+            return [advice.message, advice.step].filter(Boolean);
+          }
           const active = (report.services || []).filter(row => row.state !== 'skipped');
           if (!active.length) return [L('尚未启用企微服务。', 'No WeCom service is enabled.')];
           const steps = active.filter(row => row.state !== 'ok').map(row => {
-            if (wecomPermission(row)) return wecomRenewalNote(row);
-            if (row.state === 'unavailable') return wecomUnavailable();
             if (row.state === 'unverified') return L('推送送达仍需真实回执。', 'Push delivery still needs a real receipt.');
-            return wecomRecheck();
+            const advice = wecomRecovery({ ...row, state: row.reason || row.state, identityVerified: true });
+            return h('div', null, advice.message, advice.step && h('div', null, advice.step));
           });
           return steps.length ? steps : [L('已启用的企微服务只读检查通过。', 'Read-only checks passed for the enabled WeCom services.')];
+        };
+        // Saved notices include neutral and successful observations as well as errors.
+        // An unknown sentence cannot turn a verified result into a failure.
+        const observationText = row => {
+          if (displayLocale() !== 'en-US') return row;
+          if (row.state === 'no_activity') return {
+            message: 'No qualifying activity has been recorded. This does not indicate a fault.',
+            coverage: 'Events recorded since evidence tracking began in this workspace.',
+            impact: 'End-to-end delivery remains unverified.',
+            nextSteps: [row.scope === 'feishu.receive' ? 'Send /24pa in a private Feishu chat.'
+              : row.scope === 'feishu.review-callback' ? 'Approve or return a real pending version on its Feishu review card.'
+              : 'Review a normal delivery receipt or explicitly request a send test.'],
+          };
+          const outcome = { verified: 'Verified for this scope.', unverified: 'This scope remains unverified.',
+            unchecked: 'Not checked yet.', partial: 'Only part of this scope is verified.', disabled: 'Not enabled.' }[row.state];
+          return {
+            message: knownText(row.message) ?? outcome ?? technicalText(row.message),
+            coverage: knownText(row.coverage) ?? row.scope,
+            impact: knownText(row.impact) ?? 'This evidence covers only the indicated scope.',
+            nextSteps: row.nextSteps.map(step => knownText(step) ?? 'Review the corresponding settings and repeat the check.'),
+          };
         };
         // Saved evidence can outlive both the plugin process and the original bot.
         // Derive guidance from the recorded outcome. Only a live report can provide a link.
         const evidenceText = row => {
-          const id = { wecom: 'all', 'wecom.calendar': 'calendar', 'wecom.todo': 'todo',
-            'wecom.identity': 'identity', 'wecom.push-authorization': 'push' }[row.scope];
-          if (!id) return { message: technicalText(row.message), impact: technicalText(row.impact),
-            coverage: row.coverage, nextSteps: row.nextSteps.map(technicalText) };
-          const service = { id, state: row.detail?.result };
+          const id = wecomScope(row.scope);
+          if (row.state === 'stale' || id && row.identityChanged) return {
+            message: L('配置或身份已变化，请重新核验。', 'This evidence belongs to an earlier configuration or identity.'),
+            coverage: row.scope, impact: L('旧记录不能证明当前设置可用。', 'It does not verify the current setup.'),
+            nextSteps: [L('请对当前生效配置重新核验。', 'Check again with the current configuration.')],
+          };
+          if (!id) return observationText(row);
+          const service = { id, state: row.detail?.result, identityVerified: row.detail?.identityVerified };
           const coverage = { all: L('插件、绑定身份与已启用的企微服务', 'Plugin, identity and enabled WeCom services'),
             identity: L('授权真人与机器人', 'Authorized user and bot'), calendar: L('日程只读授权', 'Calendar read access'),
             todo: L('待办只读授权', 'Todo read access'), push: L('推送目标绑定', 'Push target binding') }[id];
           const impact = L('仅覆盖本项，不能证明写入或推送送达。', 'This covers only the indicated scope. It does not verify writes or push delivery.');
           const show = (message, step) => ({ message, coverage, impact, nextSteps: step ? [step] : [] });
-          if (row.state === 'stale' || row.identityChanged || service.state === 'changed')
-            return show(L('配置或身份已变化，请重新核验。', 'Configuration or identity changed. Check again.'), wecomRecheck());
           if (row.state === 'verified') return show(L('该项只读核验通过。', 'Read-only check passed.'));
           if (row.state === 'disabled') return show(L('未启用。', 'Not enabled.'));
           if (row.state === 'partial') return show(L('部分企微服务待核验，请查看对应服务的记录。', 'Review the individual WeCom services that still need verification.'), wecomRecheck());
           if (row.state === 'unchecked' || row.state === 'unverified') return show(id === 'push'
             ? L('推送送达仍需真实回执。', 'Push delivery still needs a real receipt.') : L('尚未核验。', 'Not verified yet.'), id !== 'push' && wecomRecheck());
-          if (service.state === 'connectorUnavailable') return show(L('企微插件不可用。', 'WeCom plugin unavailable.'), wecomInstall());
-          if (service.state === 'unavailable') return show(wecomUnavailable());
-          if (wecomPermission(service)) {
-            if (row.detail?.identityVerified === true) return show(wecomPermissionMessage(service), wecomRenewalNote(service));
-            if (row.detail?.identityVerified == null) return show(L('旧记录未核验身份。', 'The saved record does not confirm identity.'), wecomRecheck());
-          }
-          if (service.state === 'timeout') return show(L('检查超时。', 'The check timed out.'), wecomRecheck());
-          return show(L('本次检查未通过。', 'This check did not pass.'), ['unauthorized', 'expired'].includes(service.state) || id === 'identity' ? wecomConnect() : wecomRecheck());
+          const advice = wecomRecovery(service);
+          return show(advice.message, advice.step);
         };
-        const technicalText = value => {
+        const knownText = value => {
           const text = String(value ?? '');
           if (!/[\u3400-\u9fff]/.test(text) || displayLocale() !== 'en-US') return text;
           if (text.includes(UNREVIEWED_OPERATIONS[0])) return UNREVIEWED_OPERATIONS[1];
+          if (/^实际应用：/.test(text)) return text.replace(/^实际应用：/, 'Reported app: ');
+          if (/^实际企业：/.test(text)) return text.replace(/^实际企业：/, 'Reported organization: ');
           const rules = [
+            [/飞书只读检查完成/, 'Feishu read-only checks finished. They exclude messages, review callbacks and resource writes.'],
+            [/逐项状态决定对应能力/, 'Each check covers a separate capability. A running connection does not prove end-to-end delivery.'],
+            [/登录用户令牌有效，身份与主人一致/, 'The sign-in token is valid and the account matches the owner.'],
+            [/不替代消息发送、入站或审核回调证据/, 'Sending, receiving and review callbacks require separate evidence.'],
+            [/仅依赖本项的飞书能力受阻/, 'Only the Feishu features that depend on this check are blocked.'],
+            [/飞书插件已登录；工作区尚未绑定主人/, 'Signed in to Feishu. The workspace owner has not been confirmed.'],
+            [/登录用户或应用与当前配置不一致|飞书应用或企业与已确认的主人归属不符/, 'The Feishu account, app or organization does not match. Resources were not read.'],
+            [/授权返回缺少实际应用身份/, 'The app identity is missing from the authorization result.'],
+            [/身份匹配，但令牌有效性未确认/, 'Identity matches but the token remains unverified.'],
+            [/文件与当前生效版本一致/, 'The workspace file matches the active configuration.'],
+            [/文件已修改，尚未重载|AGENTS.md 已修改未重载/, 'Workspace settings changed on disk. Reload the workspace before checking again.'],
+            [/AGENTS.md 读取失败/, 'Check workspace file permissions and try again.'],
+            [/CLI 可执行/, 'The CLI is executable.'],
+            [/文档目录（folderToken）未配置/, 'In Feishu access, select the document folder by name and confirm the selection.'],
+            [/任务清单（tasklistId）未配置/, 'In Feishu access, select the task list by name and confirm the selection.'],
+            [/本人日历（calendarId）未配置/, 'In Feishu access, select your calendar by name and confirm the selection.'],
+            [/读取失败：多为权限点未开通/, 'Check Feishu resource access and publish the updated app permissions, then check again.'],
+            [/未配置（可选/, 'No optional wiki configured. Memos and drafts use the document folder.'],
+            [/^未配置$/, 'Not configured.'],
+            [/读取接口成功/, 'Read access verified. Writes need a separate receipt.'],
+            [/平台已接纳一条出站消息/, 'The platform accepted a message. This does not confirm it was read.'],
+            [/只证明这次事件覆盖的链路/, 'This event verifies only the path it used.'],
+            [/本项只覆盖列明的本地证据/, 'This local check does not verify real accounts, models or devices.'],
+            [/明确触发发送测试/, 'Review a delivery receipt or explicitly request a send test.'],
+            [/来源检查未通过/, 'Verify the selected source, account and permissions, then check again.'],
+            [/来源已停用/, 'This source is disabled.'],
+            [/检查超时|复核超时/, 'The check timed out. Verify the connection and check again.'],
+            [/权限已过期/, 'Permission expired. Renew authorization for this service.'],
+            [/核对接入应用所属企业/, 'Verify the organization for the app, then send a private message to confirm the inbound organization.'],
+            [/登录账号信息未返回企业标识/, 'The account did not report its organization. Check a real inbound event.'],
+            [/授权返回未包含实际应用标识/, 'The authorization did not report an app ID.'],
+            [/应用不一致时不能/, 'A different app cannot be used as evidence for this connection.'],
+            [/企业归属未验证/, 'The organization still needs independent verification.'],
+            [/体验模式未启用真实飞书接入/, 'Live Feishu access is disabled in demo mode.'],
+            [/尚无本范围的检查证据/, 'No check is recorded for this scope.'],
+            [/选择此范围执行只读检查/, 'Select this scope and run a read-only check.'],
+            [/源文件与生效配置一致/, 'The workspace configuration is current and the ledger is readable.'],
+            [/源文件尚未生效/, 'The source file is inactive or unreadable. The previous settings remain active.'],
+            [/记忆权威文件可读取/, 'The memory file is readable.'],
+            [/材料来源、识别质量/, 'Check source access and recognition quality in Materials.'],
+            [/Skill 管理目录可读取/, 'The skill directory is readable. Review each skill for dependencies and results.'],
+            [/计划账本可读取/, 'The plan ledger is readable. Check each plan for blocks and run history.'],
+            [/路由存在不代表模型可用/, 'Routing is configured. Model availability and budget have not been checked.'],
+            [/语音未启用/, 'Voice is disabled.'],
+            [/语音状态以当前配置/, 'Check the preflight and sample receipts for the current voice settings.'],
+            [/本次只读检查不证明备份完整/, 'Check backup verification and restore drill records separately.'],
             [/飞书插件尚未登录账号/, 'In Plugins → Feishu, link the Feishu app first, then sign in to your Feishu account.'],
             [/接入检查全部通过/, 'Feishu checks passed. If the connection has not started, restart the host. Send /24pa in Feishu to verify messaging.'],
             [/接入前置全部就绪/, 'Prerequisites passed. Set the Feishu credentials in Parameters, enable Feishu mode and restart the host.'],
@@ -397,6 +479,10 @@ window.__ModuleLoader__.load({
             [/读取失败|离线/, 'Read failed or the service is offline. Retry reading.'],
           ];
           for (const [pattern, translation] of rules) if (pattern.test(text)) return translation;
+        };
+        const technicalText = value => {
+          const translated = knownText(value);
+          if (translated != null) return translated;
           return 'The operation could not be completed. Retry or review the technical details.';
         };
         const rpc = async (endpoint, payload = {}, signal) => {
@@ -4392,19 +4478,18 @@ window.__ModuleLoader__.load({
             : ['stale', 'partial', 'unauthorized', 'missing', 'notMounted'].includes(value) ? 'warn' : 'unchecked', appStateText(value));
         const accessFeedback = result => {
           if (!result) return null;
-          const service = { id: { 'wecom.calendar': 'calendar', 'wecom.todo': 'todo' }[result.scope], state: result.state, renewal: result.renewal };
-          const needsGrant = result.identityVerified === true && wecomPermission(service);
-          const needsIdentity = result.scope.startsWith('wecom.') && result.identityVerified === false && ['unauthorized', 'expired'].includes(result.state);
-          const text = needsIdentity ? wecomConnect()
-            : { connectorUnavailable: wecomInstall(), verified: L('这项只读检查通过了。没有发送消息或改动平台资料。', 'Read-only check passed. No message was sent and no platform data was changed.'),
-            expired: L('此项授权已到期。请在企业微信内续期，然后重新检查。', 'Renew this permission in WeCom and check again.'),
-            unauthorized: L('请本人在企业微信内同意这项服务授权，再回来检查。', 'Approve this service in WeCom, then check again.'),
+          const id = wecomScope(result.scope);
+          const advice = id && result.state !== 'verified' ? wecomRecovery({ ...result, id }) : null;
+          const text = advice?.message || {
+            verified: L('这项只读检查通过了。没有发送消息或改动平台资料。', 'Read-only check passed. No message was sent and no platform data was changed.'),
+            expired: L('此项授权已到期，请续期后重新检查。', 'Renew this permission and check again.'),
+            unauthorized: L('请本人同意这项服务授权，再回来检查。', 'Approve this service, then check again.'),
             timeout: L('检查超时，结果还不能确定。请先重新读取记录。', 'The check timed out. Reload the records before trying again.'),
-            unavailable: service.id ? wecomUnavailable() : L('企业尚未开放这项能力，请联系企业管理员。', 'Ask your administrator to enable this service.'),
+            unavailable: L('企业尚未开放这项能力，请联系企业管理员。', 'Ask your administrator to enable this service.'),
             changed: L('当前账号或机器人有变化。请先核对原身份。', 'The account or bot changed. Review the original identity first.'),
           }[result.state] || L('本次检查未通过。请核对账号和授权后重试。', 'Check the account and permissions, then retry.');
           return h('div', { role: 'status', className: 'pa24-hub-info', 'data-testid': 'app-receipt' }, text,
-            needsGrant && wecomRenewalNote(service));
+            advice?.step && h('div', null, advice.step));
         };
         const sourceLabel = row => !row.legacy ? row.name : (row.platform === 'feishu' ? L('飞书', 'Feishu ') : L('企微', 'WeCom ')) +
           (row.domain === 'todo' ? L('待办', 'tasks') : L('日历', 'calendar'));
@@ -5080,7 +5165,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'pa24-row pa24-between' }, h('h2', null, L('CLI 与身份', 'CLI & identity')), statusBadge(wecom.cli.state !== 'ok' || wecom.identity.state === 'error' ? 'error' : wecom.identity.state === 'ok' ? 'ok' : 'warn', wecom.cli.state !== 'ok' ? L('CLI 不可用', 'CLI unavailable') : wecom.identity.state === 'ok' ? undefined : L('身份待核验', 'Identity needs verification'))),
               fields([
                 [L('CLI 状态', 'CLI status'), technicalText(cliSourceText(wecom.cli))],
-                [L('机器人绑定与授权真人', 'Bot binding & authorized user'), technicalText(wecom.identity.message)],
+                [L('机器人绑定与授权真人', 'Bot binding & authorized user'), wecom.identity.reason ? wecomRecovery({ state: wecom.identity.reason }).message : technicalText(wecom.identity.message)],
                 [L('推送目标', 'Push target'), wecom.identity.userid ? h('span', { className: 'pa24-ellip', title: wecom.identity.userid }, wecom.identity.userid) : L('未解析', 'Unresolved')],
               ]),
               // Connecting WeCom is the official WeCom plugin's operation, done by the owner on the host's Plugins page.
@@ -5096,7 +5181,7 @@ window.__ModuleLoader__.load({
                 : (wecom.services ?? []).map(s => h('div', { key: s.id, className: 'pa24-resource' },
                     h('div', { className: 'pa24-row' },
                       h('div', { style: { flex: 1, minWidth: 0 } }, h('h3', null, serviceMeta[s.id] || s.id),
-                        h('p', null, wecomPermission(s) ? wecomPermissionMessage(s)
+                        h('p', null, s.reason ? wecomRecovery({ state: s.reason }).message : wecomPermission(s) ? wecomPermissionMessage(s)
                           : s.state === 'unavailable' ? wecomUnavailable() : technicalText(s.message))),
                       serviceBadge(s)),
                     wecomPermission(s) && wecomRenewalNote(s))),

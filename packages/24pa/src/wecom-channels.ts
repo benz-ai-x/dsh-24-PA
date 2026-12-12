@@ -29,7 +29,14 @@ function todoMutationReceipt(data: any, guid: string, action: string): Record<st
 
 export const WECOM_CALENDAR_ID = 'wecom';
 
+// Keep the public 'error' status while preserving actionable causes across a restart.
+type CheckReason = 'timeout' | 'connectorUnavailable';
+function checkReason(failure: ReturnType<typeof wecomFailure>): { reason?: CheckReason } {
+  return failure === 'timeout' || failure === 'connectorUnavailable' ? { reason: failure } : {};
+}
+
 export interface WecomServiceCheck {
+  reason?: CheckReason;
   id: 'calendar' | 'todo' | 'push';
   state: 'ok' | 'unauthorized' | 'expired' | 'unavailable' | 'error' | 'skipped' | 'unverified';
   message: string;
@@ -45,14 +52,14 @@ type ServiceProbe = { ok: true } | { ok: false; error: unknown; renewal: string 
 function serviceFailure(id: WecomService, { error, renewal }: Extract<ServiceProbe, { ok: false }>): WecomServiceCheck {
   const name = WECOM_SERVICE_NAMES[id]!.zh;
   const failure = wecomFailure(error);
-  const state = failure === 'timeout' || failure === 'fault' ? 'error' : failure;
+  const state = failure === 'unauthorized' || failure === 'expired' || failure === 'unavailable' ? failure : 'error';
   const code = error instanceof WecomCliError && Number.isSafeInteger(error.errcode) ? `（${error.errcode}）` : '';
   const message = state === 'expired' ? `当前机器人「${name}」使用权限已过期${code}`
     : state === 'unauthorized' ? `「${name}」尚未授权${code}`
     : state === 'unavailable' ? `该企业未开放「${name}」机器人能力${code}，无法由助理侧修复。`
     : error instanceof CliUnavailableError ? error.message
     : `「${name}」检查${failure === 'timeout' ? '超时' : '未通过'}${code}，请核对连接和授权。`;
-  if (state !== 'expired' && state !== 'unauthorized') return { id, state, message };
+  if (state !== 'expired' && state !== 'unauthorized') return { id, state, message, ...checkReason(failure) };
   return { id, state, message, helpMessage: wecomRenewalGuide(name, renewal), ...(renewal ? { renewal } : {}) };
 }
 
@@ -61,7 +68,7 @@ export interface WecomDiagnostics {
   /** `source` says what supplies the CLI (#306): an official connector, the plugin row, or PATH. */
   cli: { state: 'ok' | 'error'; message: string; source?: CliSource };
   auth: { state: 'ok' | 'error'; message: string };
-  identity: { state: 'ok' | 'error' | 'missing'; message: string; userid?: string; userName?: string };
+  identity: { state: 'ok' | 'error' | 'missing'; reason?: CheckReason; message: string; userid?: string; userName?: string };
   services: WecomServiceCheck[];
   nextSteps: string[];
 }
@@ -531,8 +538,11 @@ export class WecomChannels {
       userid = owner.userid;
       identity = { state: 'ok', message: `机器人已绑定；授权真人 ${owner.name}（${owner.userid}）`, userid: owner.userid, userName: owner.name };
     } catch (error) {
-      identity = { state: 'error', message: error instanceof CliUnavailableError ? error.message : '企微身份未核验，请核对当前授权真人和机器人绑定。' };
-      nextSteps.push('请本人在宿主「插件」页打开「企业微信插件」，点「连接企业微信」并用企业微信 App 扫码（wecom-setup.md 块 A）。');
+      if (error instanceof CliUnavailableError) return failed(error.message);
+      const cause = checkReason(wecomFailure(error));
+      identity = { state: 'error', ...cause, message: cause.reason === 'timeout' ? '企微身份检查超时，请核对连接后重试。' : '企微身份未核验，请核对当前授权真人和机器人绑定。' };
+      if (cause.reason) nextSteps.push(identity.message);
+      else nextSteps.push('请本人在宿主「插件」页打开「企业微信插件」，点「连接企业微信」并用企业微信 App 扫码（wecom-setup.md 块 A）。');
     }
     // 3. Per-service authorization probes (read-only) for enabled domains.
     const probes: Array<{ id: WecomServiceCheck['id']; enabled: boolean }> = [
@@ -562,13 +572,15 @@ export class WecomChannels {
           services.push(issue);
           if (issue.helpMessage || issue.state === 'unavailable') nextSteps.push(issue.helpMessage || issue.message);
         }
-      } catch {
+      } catch (error) {
         // Never keep a partial success, a cached recipient or a renewal
         // prompt for the previous identity after a conflicting receipt.
         userid = null;
         this.wecomIdentityCache = null;
-        const message = '企微身份复核未通过，请核对授权真人和机器人，重新检查。';
-        identity = { state: 'error', message };
+        const cause = checkReason(wecomFailure(error));
+        const message = error instanceof CliUnavailableError ? error.message : cause.reason === 'timeout'
+          ? '企微身份复核超时，请核对连接后重试。' : '企微身份复核未通过，请核对授权真人和机器人，重新检查。';
+        identity = { state: 'error', message, ...cause };
         nextSteps.splice(0, nextSteps.length, message);
         for (const [i, service] of services.entries()) {
           if (service.state !== 'skipped') services[i] = { id: service.id, state: 'error', message };

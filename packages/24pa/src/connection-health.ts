@@ -83,9 +83,9 @@ export class ConnectionHealth {
             const enabled = this.deps.config().mode === 'feishu' && (effectiveSources(this.deps.config()).entries.some(row => row.platform === 'wecom' && row.enabled) || this.deps.config().notifyChannel === 'wecom');
             if (!enabled) { await save(scope, { state: 'disabled', coverage: '已启用企微能力', message: '尚未启用企微来源或推送', impact: '企微不接收聊天消息。', nextSteps: [] }); continue; }
             const result = observed.wecom ?? await this.deps.wecom();
-            const identityResult = result.cli.state === 'ok' ? result.identity.state : 'connectorUnavailable';
+            const identityResult = result.cli.state === 'ok' ? result.identity.reason ?? result.identity.state : 'connectorUnavailable';
             for (const service of result.services) await save(`wecom.${service.id === 'push' ? 'push-authorization' : service.id}`, { state: service.state === 'ok' ? 'verified' : service.state === 'skipped' ? 'disabled' : service.state === 'unverified' ? 'unverified' : 'fault', coverage: service.id === 'push' ? '当前真人和机器人绑定；不包含实际发送' : `${service.id === 'calendar' ? '日程' : '待办'}服务授权只读接口`, message: service.message, impact: `仅 ${service.id} 域受此结果影响；不解除其他等待或暂停。`, nextSteps: service.helpMessage ? [service.helpMessage] : result.nextSteps,
-              detail: { result: service.state, identityVerified: result.identity.state === 'ok' } });
+              detail: { result: result.identity.reason ?? service.reason ?? service.state, identityVerified: result.identity.state === 'ok' } });
             await save('wecom.identity', { state: result.identity.state === 'ok' ? 'verified' : 'fault', coverage: '授权真人与机器人实际标识', message: result.identity.message, impact: '身份不一致时阻断按旧身份的操作与投递。', nextSteps: result.nextSteps, detail: { ...result.identity, result: identityResult } });
             const faults = result.services.filter(row => !['ok', 'skipped', 'unverified'].includes(row.state));
             await save(scope, { state: result.cli.state !== 'ok' || result.identity.state !== 'ok' ? 'fault' : faults.length || result.services.some(row => row.state === 'unverified') ? 'partial' : 'verified', coverage: 'CLI、绑定身份、已启用域的只读授权核验', message: '企微只读检查完成；推送与写入尚需各自回执。', impact: '各域独立；通知失败不切换渠道。', nextSteps: result.nextSteps, detail: { result: identityResult } });

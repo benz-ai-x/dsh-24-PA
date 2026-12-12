@@ -559,3 +559,35 @@ it.each([true, false])('全量报告英文版独立呈现飞书和企微的连�
   expect(steps).toContain(healthy ? 'Read-only checks passed' : 'scan the code');
   expect(steps).not.toMatch(/人工文案|The operation could not be completed/);
 });
+
+it.each([
+  ['wecom.push', 'no_activity', '尚无合格活动证据；无活动不等于故障。', '明确触发发送测试，或查看正常业务投递回执。', 'does not indicate a fault', 'delivery receipt'],
+  ['feishu', 'verified', '飞书只读检查完成；不包含真实消息、审核回调或资源写入。', '接入检查全部通过：重启宿主', 'read-only checks finished', 'Feishu checks passed'],
+  ['feishu.identity', 'verified', '登录用户令牌有效，身份与主人一致', '接入检查全部通过：重启宿主', 'account matches the owner', 'Feishu checks passed'],
+  ['feishu.resource:folder', 'unverified', '未配置', '文档目录（folderToken）未配置：请在「飞书接入」按名称选择并确认保存。', 'Not configured', 'select the document folder by name'],
+  ['wecom.calendar', 'fault', '检查超时', '复查', 'timed out', 'Verify the current account'],
+  ['wecom.identity', 'fault', '原身份核对失败', '复查', 'did not pass', 'Verify the current account'],
+])('证据和修复依据在切换语言后保留真实状态与下一步 %s', async (scope, state, message, step, result, action) => {
+  setupReads(snapshot, vi.fn());
+  const next = fetch.getMockImplementation();
+  const evidence = [{ scope, configVersion: 'v1', checkedAt: new Date().toISOString(), state,
+    detail: { result: scope === 'wecom.calendar' ? 'timeout' : state }, message, coverage: '检查范围',
+    impact: '只证明这次事件覆盖的链路，不证明所有能力。', nextSteps: [step] }];
+  fetch.mockImplementation(async (...args) => JSON.parse(args[1].body).endpoint === 'health.snapshot'
+    ? { ok: true, json: async () => ({ ok: true, value: { configVersion: 'v1', evidence, tests: [] } }) } : next(...args));
+  await act(async () => poll());
+  await click(container.querySelector('#pa24-tab-setup'));
+  const app = scope.startsWith('wecom') ? '企业微信' : '飞书';
+  await click(container.querySelector('[aria-label="接入详情：' + app + '"]'));
+  const row = container.querySelector('.pa24-health .pa24-resource');
+  if (scope === 'wecom.calendar') expect(row.textContent).toContain('超时');
+  language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 };
+  await act(async () => localeListener());
+  await click(row.querySelector('button'));
+  for (const node of [row, container.querySelector('[aria-label="Repair context"]')]) {
+    expect(node.textContent).toContain(result);
+    expect(node.textContent).toContain(action);
+    expect(node.textContent).not.toMatch(/The operation could not be completed|scan the code|[\u3400-\u9fff]/);
+  }
+  expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
+});

@@ -1,3 +1,4 @@
+import { CliUnavailableError } from './cli-source.js';
 import { runCliProcess } from './cli-gateway.js';
 import { Temporal } from '@js-temporal/polyfill';
 
@@ -51,6 +52,7 @@ export class WecomCliError extends Error {
 }
 
 export function wecomFailure(error: unknown) {
+  if (error instanceof CliUnavailableError) return 'connectorUnavailable';
   if (!(error instanceof WecomCliError)) return 'fault';
   if (error.errcode === 850002) return 'unauthorized';
   if (error.errcode === 850003) return 'expired';

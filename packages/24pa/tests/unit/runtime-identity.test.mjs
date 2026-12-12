@@ -127,3 +127,19 @@ it.each(['manual', 'mixed'])('六小时巡检发给本人的提醒只包含各�
   if (mode === 'mixed') expect(notice.content.text).toContain(todoLink);
   else expect(notice.content.text).not.toMatch(/https:|打开链接/);
 });
+
+it.each(['calendar', 'identity'])('企微全量检查保留 %s 超时原因，旧版 error 状态与账号边界不变', async domain => {
+  const { rt } = await setup();
+  const original = rt.wecomChannels.wecomRun.bind(rt.wecomChannels);
+  rt.wecomChannels.wecomRun = async args => {
+    if (args[0] === domain) throw new WecomCliError('PRIVATE', 'unknown');
+    return original(args);
+  };
+  const report = await rt.wecomCheck();
+  expect(domain === 'calendar' ? report.services[0] : report.identity).toMatchObject({ state: 'error', reason: 'timeout' });
+  const evidence = (await rt.connectionHealth.snapshot()).evidence;
+  expect(evidence.find(row => row.scope === 'wecom.calendar')).toMatchObject({
+    state: 'fault', detail: { result: 'timeout', identityVerified: domain === 'calendar' },
+  });
+  expect(JSON.stringify([report, evidence])).not.toContain('PRIVATE');
+});
