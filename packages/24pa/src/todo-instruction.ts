@@ -124,12 +124,17 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
   if (!end) return false;
   // A new requirement or a separate clause can name its own actor.
   // Neither a conjunction inside it nor a final 我 cancels that actor.
-  for (const boundary of raw.matchAll(/(?:需(?!求)要?|须|应当|要求(?!书|的)|(?<![主重次纪摘必简概])要(?!求)|(?<=\p{Script=Han})\s+(?=\p{Script=Han}))/gu)) {
+  for (const boundary of raw.matchAll(/(?:需[求要]?|须|应当|要求(?!书|的)|(?<![主重次纪摘必简概])要(?!求|素|点)|(?<=\p{Script=Han})\s+(?=\p{Script=Han}))/gu)) {
     const clause = raw.slice(boundary.index + boundary[0].length).replace(/\s+/gu, '');
     const self = /^(?:供)?(?:本人|我)(?:复核|审核|签字|确认)(?:的|$)/u.exec(clause);
+    // A report name may itself start with an action after 需求, e.g.
+    // 需求确认书. Look for a *subsequent* action with its own subject.
+    const document = boundary[0] === '需求';
     const start = self?.[0].length ?? 1;
     for (let pos = start; pos < clause.length; pos++) {
-      if (clauseVerb(clause.slice(pos)) || clause.startsWith('批准', pos)) return false;
+      if (document && /^供(?:本人|我)(?:复核|审核|签字|确认)$/u.test(clause.slice(pos))) break;
+      if (clauseVerb(clause.slice(pos)) || clause.startsWith('批准', pos)
+        || (document && /^(?:还要|还得|务必)/u.test(clause.slice(pos)))) return false;
     }
   }
   // A bare second subject and predicate may have no modal word.
