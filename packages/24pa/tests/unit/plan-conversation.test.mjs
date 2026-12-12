@@ -23,7 +23,7 @@ beforeEach(async () => {
     nativeRows = nativeRows.map(old => old.id === id ? row : old); return { record: row, updated: true }; } };
   const get = f.ctx.get; f.ctx.get = name => name === 'schedule' ? native : get(name);
   const state = join(f.root, 'lark.json'), bin = join(f.root, 'lark-cli');
-  await writeFile(state, JSON.stringify({ ownerOpenId: 'owner', appId: 'cli_test_app' }));
+  await writeFile(state, JSON.stringify({ ownerOpenId: 'owner', appId: 'app' }));
   await writeFile(bin, '#!/usr/bin/env node\nprocess.env.PA24_LARK_STUB_STATE=' + JSON.stringify(state) + ';\nawait import(' + JSON.stringify(resolve('tests/helpers/stub-lark-cli.mjs')) + ');\n'); await chmod(bin, 0o755); f.options.larkCliBin = bin;
   await f.rt.bind(await f.workspace('plan-consistency', { mode: 'feishu', ownerOpenId: 'owner', folderToken: 'folder', tasklistId: 'list',
     maxWorkers: 8, enabledWorkers: ['reminders', 'skill', 'digest', 'calendar'], extraBusinessSkills: ['daily-planning', 'daily-review'] }));

@@ -169,3 +169,32 @@ it('目录创建回执丢失，重开后先复查且不重发，出现对象后�
   expect(await api('confirm',confirmation(save,second))).toMatchObject({saved:'save'});
   expect(runtime.config.folderToken).toBe('recovered');
 });
+
+it('先确认的企业约束首条入站及后续来源核验，冲突或缺失不能抢占原归属', async () => {
+  Object.assign(f.options.env, { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: cli.initial.appId, PA24_FEISHU_APP_SECRET: 'test-only' });
+  await bind();
+  await runtime.updateWorkspaceConfig({ mode: 'feishu', folderToken: 'folder1', tasklistId: 'guid1' });
+  await restart();
+  const event = { appId: cli.initial.appId, kind: 'message', senderOpenId: cli.initial.user.openId, chatType: 'p2p', text: '/24pa' };
+  for (const tenantKey of ['foreign', '']) {
+    const eventId = 'attempt-' + tenantKey;
+    await runtime.handleInbound({ ...event, eventId, tenantKey });
+    expect((await runtime.repos.inbox.get(eventId)).status).toBe('rejected');
+  }
+  expect(await runtime.repos.bindings.tenantsFor(event.appId, event.senderOpenId)).toEqual([]);
+  const health = await runtime.healthSnapshot(binding);
+  expect(health.evidence.find(row => row.scope === 'feishu.receive').state).toBe('no_activity');
+  const id = runtime.config.sources.defaults.calendar;
+  for (const change of [{ tenantKey: 'foreign' }, { tenantKey: '' }, { appId: 'other' }]) {
+    await cli.change({ ...cli.initial, ...change });
+    const result = await runtime.checkSource({ workspaceBinding: binding, sourceId: id });
+    expect(result.entries.find(row => row.id === id).status).toBe('failed');
+    expect((await runtime.checkAccess()).auth.state).toBe('mismatch');
+  }
+  await cli.change(cli.initial);
+  const recovered = await runtime.checkSource({ workspaceBinding: binding, sourceId: id });
+  expect(recovered.entries.find(row => row.id === id).status).toBe('verified');
+  await runtime.handleInbound({ ...event, eventId: 'first-owner', tenantKey: cli.initial.tenantKey });
+  expect(await runtime.repos.bindings.tenantsFor(event.appId, event.senderOpenId)).toEqual([cli.initial.tenantKey]);
+  expect((await runtime.repos.inbox.get('first-owner')).status).not.toBe('rejected');
+});

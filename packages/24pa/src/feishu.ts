@@ -262,8 +262,9 @@ export async function inspectAccess(
   workspace: { path: string; sourceHash: string },
   extraSecrets: string[] = [],
   expectedAppId = '',
+  bindingMatches?: (appId: string, tenantKey: string) => Promise<boolean>,
 ): Promise<AccessDiagnostics> {
-  const collected = await collectAccess(config, cli, workspace, extraSecrets, expectedAppId);
+  const collected = await collectAccess(config, cli, workspace, extraSecrets, expectedAppId, bindingMatches);
   return { ...collected, nextSteps: setupNextSteps(config, collected) };
 }
 
@@ -273,6 +274,7 @@ async function collectAccess(
   workspace: { path: string; sourceHash: string },
   extraSecrets: string[] = [],
   expectedAppId = '',
+  bindingMatches?: (appId: string, tenantKey: string) => Promise<boolean>,
 ): Promise<Omit<AccessDiagnostics, 'nextSteps'>> {
   const result: Omit<AccessDiagnostics, 'nextSteps'> = {
     checkedAt: new Date().toISOString(),
@@ -336,6 +338,11 @@ async function collectAccess(
         verified, matched, tokenStatus: user?.tokenStatus ?? user?.status ?? null },
     );
     if (!matched || !verified || (expectedAppId && !appMatched)) return result;
+    if ((data.tenantKey && user.tenantKey && data.tenantKey !== user.tenantKey) ||
+      bindingMatches && !await bindingMatches(data.appId || '', data.tenantKey || user.tenantKey || '')) {
+      result.auth = { ...result.auth, state: 'mismatch', message: '飞书应用或企业与已确认的主人归属不符，未读取资源。' };
+      return result;
+    }
     result.resources = await Promise.all(
       resources.map(async ([id, label, value, args]) => {
         // 与上方初始 map 同口径：wiki 缺省是合法回退，不是配置缺口。

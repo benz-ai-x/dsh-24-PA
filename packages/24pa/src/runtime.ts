@@ -76,7 +76,7 @@ import { acquireHostLock, type HostLock } from './lock.js';
 import { template, ConfigError, validateConfig, QWENNOTE_TOOL_PREFIX, QWENNOTE_TOOL_WILDCARD, VOLC_TTS_VOICES, noteParentToken, type PaConfig } from './config.js';
 import { appEvidence, appTools, checkWecomService } from './application-links.js';
 import { qwennoteChannelState } from './local-tool-access.js';
-import { FeishuSetup } from './feishu-setup.js';
+import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
 import { DEFAULT_LARK_PROFILE, runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
 import { writeSecretStore, secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
@@ -465,7 +465,14 @@ export class PaRuntime {
     save: (...args) => this.updateWorkspaceConfig(...args),
   });
 
+  private async feishuBindingMatches(appId: string, tenantKey: string): Promise<boolean> {
+    const configured = this.secretValue('feishuAppId');
+    return !!this.config?.ownerOpenId && !!this.repos && (!configured || configured === appId)
+      && !await feishuBindingConflict(this.repos, this.config.ownerOpenId, appId, tenantKey);
+  }
+
   private readonly sourceAccess = new SourceAccess({
+    feishuBindingMatches: (appId, tenantKey) => this.feishuBindingMatches(appId, tenantKey),
     config: () => this.config!,
     lark: args => runLarkCli(this.larkOptions, args),
     wecom: args => this.wecomChannels.wecomRun(args),
@@ -2542,12 +2549,10 @@ export class PaRuntime {
         await reject('事件来自另一个应用，不属于本24私助。');
         return;
       }
-      if (appId && event.tenantKey) {
-        const tenants = await this.repos.bindings.tenantsFor(appId, config.ownerOpenId);
-        if (tenants.length > 0 && !tenants.includes(event.tenantKey)) {
-          await reject('事件来自另一个租户，与已绑定的主人身份不一致。');
-          return;
-        }
+      const conflict = await feishuBindingConflict(this.repos, config.ownerOpenId, appId, event.tenantKey);
+      if (conflict) {
+        await reject(conflict === 'app' ? '事件应用与已确认的主人归属不一致。' : '事件租户缺失或与已绑定的主人身份不一致。');
+        return;
       }
       const { inserted } = await this.repos.inbox.insert({
         eventId: event.eventId,
@@ -5958,7 +5963,8 @@ export class PaRuntime {
       const cli: CliLocation | CliUnavailableError = this.findCli('lark');
       // F36: 报错脱敏覆盖密钥库来源的真实值（env 值 safeError 自行读）。
       const extraSecrets = [this.secretValue('feishuAppId'), this.secretValue('feishuAppSecret')].filter(Boolean);
-      const run = (this.checking = inspectAccess(config, cli, { path: workspace.statePath, sourceHash: this.sourceHash }, extraSecrets, this.secretValue('feishuAppId'))
+      const run = (this.checking = inspectAccess(config, cli, { path: workspace.statePath, sourceHash: this.sourceHash }, extraSecrets, this.secretValue('feishuAppId'),
+        (appId, tenantKey) => this.feishuBindingMatches(appId, tenantKey))
         .then(async result => {
           if (this.workspace === workspace) {
             this.diagnostics = result;

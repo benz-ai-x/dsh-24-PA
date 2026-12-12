@@ -8,6 +8,7 @@ interface SourceAccessDeps {
   config(): PaConfig;
   lark(args: string[]): Promise<{ data: any }>;
   wecom(args: string[]): Promise<{ data: any; raw: unknown }>;
+  feishuBindingMatches?(appId: string, tenantKey: string): Promise<boolean>;
   observeWecomIdentity?(identity: SourceIdentity): Promise<void>;
   /** 惰性刷新竞态重读前的等待毫秒数；生产默认 1.5s，测试注入 0。 */
   identityRetryDelayMs?: number;
@@ -46,6 +47,10 @@ export class SourceAccess {
         auth = await read();
         user = verifiedUser(auth);
         if (!user) throw new Error(FEISHU_IDENTITY_MISMATCH);
+      }
+      if ((auth.tenantKey && user.tenantKey && auth.tenantKey !== user.tenantKey) ||
+        this.deps.feishuBindingMatches && !await this.deps.feishuBindingMatches(auth.appId, auth.tenantKey || user.tenantKey || '')) {
+        throw new Error('飞书应用或企业与已确认的主人归属不符，未读取来源。');
       }
       return { platform, ownerId: user.openId, authority: `app:${auth.appId}` };
     }

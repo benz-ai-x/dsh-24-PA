@@ -1,11 +1,13 @@
 import { expect, it } from 'vitest';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bootHost } from '../helpers/host.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
 import { confirmation, installSetupCli } from '../helpers/feishu-setup.mjs';
 
+const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
 const version = process.env.PA24_E2E_OFFICIAL_CONNECTORS;
 it.skipIf(!version)('官方飞书连接器和真实宿主从体验模式核验、选择、重开并确认启用，外部平台由替身提供', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'pa24-setup-')));
@@ -58,6 +60,27 @@ it.skipIf(!version)('官方飞书连接器和真实宿主从体验模式核验�
     const sources = await host.api('sources', { workspaceBinding });
     expect(sources.entries.map(row => row.status)).toEqual(['verified', 'verified']);
     expect(await readFile(join(state.workspace.path,'AGENTS.md'),'utf8')).not.toContain('secret-test-only');
+    const id = sources.entries.find(row => row.domain === 'calendar').id;
+    const check = () => host.api('action', { type: 'source.check', sourceId: id, workspaceBinding })
+      .then(result => result.entries.find(row => row.id === id).status);
+    for (const change of [{ appId: 'wrong-app' }, { tenantKey: 'wrong-tenant' }]) {
+      await cli.change({ ...cli.initial, ...change });
+      expect(await check()).toBe('failed');
+    }
+    await cli.change(cli.initial);
+    expect(await check()).toBe('verified');
+    const inject = (eventId, tenantKey) => host.api('action', { type: 'test.inject',
+      event: { eventId, tenantKey, senderOpenId: cli.initial.user.openId, appId: cli.initial.appId, text: '/24pa' } });
+    await inject('foreign', 'wrong-tenant');
+    await inject('owner', cli.initial.tenantKey);
+    const delivered = await host.waitUntil(s => s.outbox.some(row => row.dedup_key === 'status:owner' && row.status === 'sent'),
+      { label: 'original organization receives the status reply' });
+    expect(delivered.outbox.some(row => row.dedup_key === 'status:foreign')).toBe(false);
+    const db = new DatabaseSync(join(state.workspace.path, 'data', 'pa24.db'), { readOnly: true });
+    try {
+      expect(db.prepare("SELECT status FROM pa24_inbox WHERE event_id='foreign'").get().status).toBe('rejected');
+      expect(db.prepare("SELECT tenant_key FROM pa24_binding WHERE tenant_key <> 'unknown'").all().map(row => row.tenant_key)).toEqual([cli.initial.tenantKey]);
+    } finally { db.close(); }
     expect(llm.requests).toEqual([]);
   } finally {
     await host?.stop({ keepRoot: true });

@@ -38,6 +38,20 @@ const sameAccount = (a: Identity, b: Identity) => a.appId === b.appId && a.owner
 const asUser = (ctx: Context) => (args: string[]) => ctx.run([...args, '--as', 'user']);
 const pin = (owner: string) => 'feishu-setup:owner:' + hash(owner);
 
+// A confirmed login can predate the first incoming event. Keep it separate from
+// actual traffic, and keep accepting legacy CLI replies with no tenant when
+// the owner never confirmed one.
+export async function feishuBindingConflict(repos: Repos, owner: string, appId: string, tenant: string) {
+  const saved = await repos.health.monitor(pin(owner));
+  if (saved && saved.appId !== appId) return 'app';
+  if (saved?.tenant && saved.tenant !== tenant) return 'tenant';
+  if (tenant && appId) {
+    const tenants = await repos.bindings.tenantsFor(appId, owner);
+    if (tenants.length && !tenants.includes(tenant)) return 'tenant';
+  }
+  return null;
+}
+
 /** Only a small category crosses the RPC boundary. CLI stderr may contain an OAuth link. */
 function problem(error: unknown): string {
   if (error instanceof SetupError) return error.message;
@@ -77,10 +91,8 @@ async function login(ctx: Context, expected?: Identity): Promise<Identity> {
     if (data.tenantKey && user.tenantKey && data.tenantKey !== user.tenantKey) throw new SetupError('tenant');
     if (expected && !sameAccount(account, expected)) throw new SetupError('tenant');
     if (bound) {
-      const saved = await ctx.repos.health.monitor(pin(bound));
-      if (saved && saved.appId !== account.appId) throw new SetupError('app');
-      const tenants = await ctx.repos.bindings.tenantsFor(account.appId, bound);
-      if ((saved?.tenant && saved.tenant !== account.tenant) || (account.tenant && tenants.length && !tenants.includes(account.tenant))) throw new SetupError('tenant');
+      const conflict = await feishuBindingConflict(ctx.repos, bound, account.appId, account.tenant);
+      if (conflict) throw new SetupError(conflict);
       const actual = { ownerId: account.owner, authority: 'app:' + account.appId + ':tenant:' + (account.tenant || 'unverified') };
       const observed = await ctx.repos.health.observeIdentity('feishu', actual);
       if (observed.changed) await ctx.repos.health.acceptIdentity('feishu', actual);
