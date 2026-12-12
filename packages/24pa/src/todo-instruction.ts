@@ -27,19 +27,31 @@ function deadline(words: string, at: Date, zone: string) {
   return Temporal.PlainDateTime.from(day + 'T' + date[2]).toZonedDateTime(zone, { disambiguation: 'reject' }).toInstant().toString();
 }
 
+// A literal task may mention an application, a router or a transfer.
+// Recognize those entire words before looking for an assignment clause.
+function hasAssignment(text: string) {
+  const roles = /负责|分配|分派|指派|指定|经办|处理人|执行人|责任人|承担|转交|安排|委托|派给|交给/u;
+  const addressed = text.replace(/路由|转让|申请|请假|请款|请求/gu, '·');
+  return roles.test(text) || /由|让|请|^(?:给|替|代|帮|叫)/u.test(addressed)
+    || /(?:给|替|帮|叫).+(?:做|写|执行|整理|跟进|提交|完成|处理|办理|审核|签字)|来(?:写|做|办|整理|处理|提交|完成|执行)/u.test(text);
+}
+
+function hasUnresolvedTime(text: string) {
+  const occasion = /元旦|春节|清明|劳动节|五一|端午|中秋|国庆|圣诞|除夕|当天|当日|当晚/u;
+  const relative = /(?:年|月|日|号|周|节|假|午|晚|开会|会议|上班|放假|开工|开学|出发|出差)(?:前|内|底|末)|每[天周月年]|周[一二三四五六日天末内1-7]|星期|礼拜|[今明昨][天日早晚晨]|后天|[上本这下]个?[周月季年]|[年月季][初中末底内]/u;
+  const dateOrTime = /[明后]年|[上中下]午|凌晨|傍晚|晚上|下班|最迟|之前|以内|[0-9一二两三四五六七八九十半]个?(?:[年月周日天号点时分晚]|小时)|\d{1,4}[-.]\d{1,2}[-.]\d{1,2}/u;
+  return /截止|到期|提醒|重复|定时/u.test(text) || occasion.test(text) || relative.test(text) || dateOrTime.test(text);
+}
+
 function checkTitle(summary: string) {
   if (!summary || summary.length > 500 || !/^[\p{L}\p{N} &+._-]+$/u.test(summary)) return clarify();
-  // Extra instructions cannot be represented by the pilot's single, personal task.
-  // Inspect compact words without changing the title sent to the platform.
   const text = summary.normalize('NFKC').replace(/\s+/gu, '');
-  const assignment = /(?:由|让|请|给|替|帮|叫).{1,12}(?:做|写|执行|整理|跟进|提交|完成|处理|办理)/u;
-  if (assignment.test(text) || /负责|分配|分派|指派|指定|经办|处理人|执行人|责任人|承担|转交|安排|委托|派给|交给|(?<![路自理缘事原])由|(?<!转)让|请(?!求|假|款)|^(?:给|替|代|帮|叫)|来(?:写|做|办|整理|处理|提交|完成|执行)/u.test(text))
-    throw new Error('请确认待办负责人。本次只能为本人记录，指定他人需先核实身份与分派授权。');
-  const dates = /(?:年|月|日|号|周|节|假|午|晚|开会|会议|下班|上班|放假|开工|开学|出发|出差|元旦|清明|五一|端午|中秋|国庆|圣诞|除夕)(?:前|内|底|末)|每[天周月年]|周[一二三四五六日天末内1-7]|星期|礼拜|[今明昨][天日早晚晨]|后天|[上本这下]个?[周月季年]|[年月季][初中末底内]/u;
-  const times = /[明后]年|[上中下]午|凌晨|傍晚|晚上|下班|最迟|之前|以内|[0-9一二两三四五六七八九十半](?:个?[年月周日天号点时分]|小时)|\d{1,4}[-.]\d{1,2}[-.]\d{1,2}/u;
-  if (/截止|到期|提醒|重复|定时/u.test(text) || dates.test(text) || times.test(text))
+  if (hasAssignment(text)) throw new Error('请确认待办负责人。本次只能为本人记录，指定他人需先核实身份与分派授权。');
+  if (hasUnresolvedTime(text))
     throw new Error('请单独说明截止日期或时间，例如“提交复盘，明天截止”。提醒和重复安排请另行确认。');
-  const extra = /(?:放|写|存|记|加|转|移动|保存|添加|归档|记录|录入)(?:在|到|入|进)|待办|发送|通知|邀请|抄送|发给|标记|勾选|另[记加建外]|再|(?<!合)并|然后|接着|顺便|同时|以及|和|或/u;
+  const placement = /(?:放|写|存|记|加|转|移动|保存|添加|归档|记录|录入)(?:在|到|入|进)/u;
+  if (placement.test(text.replace(/写入权限|^加入(?=.+会$)/gu, '·'))) return clarify();
+  const extra = /待办|发送|通知|邀请|抄送|发给|标记|勾选|另[记加建外]|再|(?<!合)并|然后|接着|顺便|同时|以及|和|或/u;
   const conditional = /若|如果|假如|一旦|除非|的话|^等|之后|后才|后就|(?:完成|确认|同意|通过|批准|回复|结束)后/u;
   const indirect = /写着|提到|引述|转述|转发|原文|示例|说|(?:文档|资料)(?:中|里)?(?:写|要求|建议)|不|别|勿|取消|撤回|能否|是否|[吗呢]$/u;
   if (extra.test(text) || conditional.test(text) || indirect.test(text)) return clarify();
@@ -49,15 +61,18 @@ function creation(body: string, at: Date, timeZone: string) {
   const [title, dueWords, extra] = body.split(/[,，]/u);
   let summary = title!.trim();
   let due: string | undefined;
-  // Require a clear boundary. “周五前往北京” contains a weekday followed by
-  // the verb 前往, and “周五前后” does not specify a deadline.
-  if (/^周五前(?!\s*(?:往|后|进|夕|期|端|台|任|面|景|置|线|方|程))/u.test(summary)) {
+  if (summary.startsWith('周五前')) {
+    const rest = summary.slice('周五前'.length).trim();
+    // A relative period is not Friday itself. Keep 前往、前进 and other words
+    // intact, but allow a new word such as 面试 after the deadline.
+    if (!rest || /^(?:往|后|进|夕|期|端|台|任|面(?!试)|景|置|线|方|程)/u.test(rest)
+      || /^(?:[一二两三四五六七八九十几\d]+|半)(?:个)?(?:晚|夜|早|天|日|周|月|小时|分钟)/u.test(rest.normalize('NFKC').replace(/\s+/gu, ''))) return clarify();
     if (dueWords !== undefined) return clarify();
     const today = Temporal.PlainDate.from(localDay(at, timeZone).date);
     const days = (5 - today.dayOfWeek + 7) % 7;
     if (!days) throw new Error('收到消息时已是周五，请明确截止日期。');
     due = today.add({ days }).toString();
-    summary = summary.slice('周五前'.length).trim();
+    summary = rest;
   } else if (dueWords !== undefined) {
     const date = /^(?:截止(?:到|时间)?\s*(.+)|(.+?)\s*(?:截止|到期))$/u.exec(dueWords.trim());
     if (!date || extra !== undefined) return clarify();
@@ -107,7 +122,7 @@ function todoDestination(config: SourceConfiguration, { selector, summary = '' }
   const topic = summary.replace(/ +/gu, '');
   // A checklist can be the deliverable. Only accept a single content phrase,
   // never reinterpret an embedded destination as the title of a personal task.
-  if (/清单/u.test(topic) && !/^(?:整理|编制|核对|提交|合并|归档)(?:交付|验收|物料|采购|费用|发货)?清单$/u.test(topic)) return clarify();
+  if (/清单/u.test(topic) && !/^(?:整理|编制|核对|提交|合并|归档)(?:客户|交付|验收|物料|采购|费用|发货)?清单$/u.test(topic)) return clarify();
   if (/企业微信|飞书|企微/u.test(topic) || /项 +目|公 +司/u.test(summary)) return clarify();
   const ids = new Set<string>();
   if (selector) {
