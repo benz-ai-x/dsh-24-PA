@@ -253,15 +253,19 @@ export class WeixinAccess {
   }
   private async poll(ctx: AccessContext, generation: string, signal: AbortSignal): Promise<void> {
     let failures = 0;
-    while (!signal.aborted && this.current(ctx)) {
+    // Configuration writes temporarily block workspace access. Keep this consumer and its
+    // committed cursor, but never resume it after a workspace switch or an explicit stop.
+    while (!signal.aborted && this.deps.context()?.binding === ctx.binding) {
       try {
+        if (!this.deps.available()) { await wait(300, undefined, { signal }); continue; }
         const binding = await ctx.repo.get(generation);
         if (!binding.enabled || binding.state !== 'active') return;
         const vault = new WeixinCredentialVault(ctx.workspacePath), credentials = await vault.get(weixinIdentity(binding));
         if (!credentials) { this.phase = 'needs_login'; return; }
+        if (signal.aborted || !this.current(ctx)) continue;
         const raw = await this.request('ilink/bot/getupdates', { base: credentials.base, token: credentials.token,
           body: { get_updates_buf: binding.cursor }, timeout: 40_000, signal });
-        if (signal.aborted || !this.current(ctx)) return;
+        if (signal.aborted || !this.current(ctx)) continue;
         const batch = weixinUpdates(raw), envelopes = batch.messages.map(message => weixinEnvelope(message, weixinIdentity(binding)));
         await this.deps.execute(async () => {
           if (signal.aborted || !this.current(ctx)) return;
@@ -274,7 +278,7 @@ export class WeixinAccess {
           this.phase = 'polling'; this.clearError(); failures = 0; this.deps.received();
         });
       } catch (error) {
-        if (signal.aborted || !this.current(ctx)) return;
+        if (signal.aborted || !this.current(ctx)) continue;
         if (error instanceof WeixinProtocolError && error.needsLogin) { this.phase = 'needs_login'; this.fail(error.message, null); return; }
         this.phase = 'error'; this.fail('微信收信暂未恢复，正在有界退避重连；原消息和游标保留。', null); failures++;
       }
