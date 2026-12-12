@@ -395,16 +395,24 @@ export class NoteRepo {
       );
       if (existing) return existing;
       const latest = (await client.query<{ version: number }>('select version from pa24.note_version where note_id = $1 order by version desc limit 1', [input.noteId])).rows[0];
-      // Older recognitions did not record the draft revision. Recover only
-      // an uncommitted publication for the very same content, originals and crops.
       if (this.db.kind === 'sqlite' && input.materialRevision && !input.republish) {
+        // An older recognition has no draft revision in its request. Once the
+        // version exists, its frozen revision and document prove the match,
+        // including a retry after the review card or the final receipt.
         const prior = attempts.filter(row => row.params.republish === false && row.params.materialRevision == null
-          && row.params.contentKey === input.contentKey && row.status !== 'succeeded');
+          && row.params.contentKey === input.contentKey);
         if (prior.length) {
-          const pending = prior[0]!;
-          if (prior.length !== 1 || !Number.isSafeInteger(pending.params.version) || pending.params.version <= (latest?.version ?? 0))
+          const operation = prior[0]!, version = operation.params.version;
+          if (prior.length !== 1 || !Number.isSafeInteger(version) || version < 1)
             throw new Error('旧稿件的发布记录无法唯一核对，请先核对已有的待审文档。');
-          return pending;
+          if (version > (latest?.version ?? 0) && operation.status !== 'succeeded') return operation;
+          const recorded = (await client.query<Pick<NoteVersionRow, 'doc_id' | 'content'>>(
+            'select doc_id, content from pa24.note_version where note_id = $1 and version = $2', [input.noteId, version],
+          )).rows[0];
+          if (!recorded || recorded.content?.materialRevision !== input.materialRevision || !recorded.doc_id
+            || recorded.doc_id !== operation.receipt?.docId || (version !== latest?.version && operation.status !== 'succeeded'))
+            throw new Error('旧稿件的发布版本或文档回执与当前修订不符，请先核对。');
+          return operation;
         }
       }
       const version = Math.max(latest?.version ?? 0, ...attempts.map(row => Number(row.params?.version) || 0)) + 1;
