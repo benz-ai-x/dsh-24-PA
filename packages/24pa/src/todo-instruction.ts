@@ -123,7 +123,8 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     // form the apparent visit. Unregistered labels are rechecked at source selection.
     if (qualified?.kind === 'company' && marker.index + marker[0].length === label.length) continue;
     const before = compact.slice(0, marker.index);
-    const inner = compact.slice(marker.index + marker[0].length);
+    const rest = compact.slice(marker.index + marker[0].length);
+    const inner = marker[0] === '来' ? rest : rest.replace(/^(?:期间|时|之际)/u, '');
     if (marker[0] === '来' && before.endsWith('往') && inner.startsWith('交易')) continue;
     const subject = visitSubject(before, label);
     if (subject.kind === 'owner' || (subject.kind === 'omitted' && marker[0] !== '来')) continue;
@@ -133,12 +134,13 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     // 交付、交接 or result complements such as 打印好 after their first verb.
     const tail = inner.slice(verb.length);
     const result = /^(?:好|好后|完|过|完成|完毕|出来|成功|通过|完后)?的./u.test(tail);
-    const signed = (verb === '签字' || verb === '盖章') && /^(?:确认|盖章)?(?:过|后)?的./u.test(tail);
+    const signed = (verb === '签字' || verb === '盖章') && /^(?:确认|签字|盖章)?(?:过|后)?的./u.test(tail);
+    const reviewed = verb === '审核' && /^确认的./u.test(tail);
     const outer = clauseVerb(subject.action);
-    if (!outer || !(result || signed)) return true;
+    if (!outer || !(result || signed || reviewed) || tail.startsWith('的是')) return true;
     // Do not merge the end of an object and the next actor across a space.
     const rawBefore = title.slice(0, [...title.matchAll(/\S/g)][marker.index]?.index);
-    const words = rawBefore.trim().split(/\s+/u);
+    const words = rawBefore.trim().replace(/([A-Za-z0-9_-])\s+(?=项目|公司|客户)/gu, '$1').split(/\s+/u);
     const last = words.at(-1)!;
     const describesContent = words.length === 1 || last.length >= subject.action.length - outer.length;
     if (!describesContent) return true;
