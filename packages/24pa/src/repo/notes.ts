@@ -191,7 +191,7 @@ export class NoteRepo {
   }
 
   /** In the transaction it is given where it has one — the acceptance of the work the note is linked to is written
-   *  with it there — and in one of its own where it is not. */
+   *  with it there. Otherwise execute the update directly on the database. */
   async updateNote(id: string, patch: Partial<Pick<NoteRow, 'status' | 'title' | 'work_item_id'>>, tx?: PaQueryer): Promise<NoteRow | null> {
     const sets: string[] = ['updated_at = now()'];
     const values: unknown[] = [id];

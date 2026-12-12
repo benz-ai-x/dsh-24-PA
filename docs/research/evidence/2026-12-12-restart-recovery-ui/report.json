@@ -1,5 +1,62 @@
 {
-  "head": "cfb7eb4",
+  "states": {
+    "loading": "正在读取档案…",
+    "error": "读取失败；下方可能为上次结果：dsh HTTP 503",
+    "offline": "读取失败；下方可能为上次结果：Failed to fetch"
+  },
+  "english": {
+    "eventsSelected": "true",
+    "options": [
+      [
+        "",
+        "All statuses"
+      ],
+      [
+        "skipped",
+        "Skipped"
+      ],
+      [
+        "rejected",
+        "Rejected"
+      ],
+      [
+        "expired",
+        "Expired"
+      ],
+      [
+        "abandoned",
+        "Abandoned"
+      ]
+    ],
+    "chosen": "",
+    "rows": [
+      {
+        "title": "汇总本周待办",
+        "reason": "Reason宿主明确未接纳输入",
+        "status": "Rejected",
+        "tone": "pa24-badge pa24-tone-amber"
+      },
+      {
+        "title": "整理晨会纪要",
+        "reason": "Reason宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。",
+        "status": "Abandoned",
+        "tone": "pa24-badge pa24-tone-neutral"
+      }
+    ],
+    "captions": [
+      "Skipped, expired, rejected and abandoned",
+      "Across dates until resolved"
+    ],
+    "footer": "Matching records: 2 · Last 7 days · includes unresolved across dates · Asia/Shanghai",
+    "notice": "Event / sourceRecordedReasonStatus汇总本周待办Manual · worker-run-f09cf265-e772-4d39-9f0b-4a8ed336422fRecorded12/12/2026, 15:20:11Reason宿主明确未接纳输入StatusRejected整理晨会纪要Manual · worker-run-97d7edc8-7c0c-4779-9ee8-04f67e4a6806Recorded12/12/2026, 15:20:11Reason宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。StatusAbandonedMatching records: 2 · Last 7 days · includes unresolved across dates · Asia/Shanghai",
+    "overflow": {
+      "page": 0,
+      "content": 0,
+      "wide": 0
+    },
+    "background": "rgb(255, 255, 255)"
+  },
+  "head": "95d01bf",
   "browser": "Chrome/158.0.8127.108",
   "events": [
     {
@@ -58,7 +115,7 @@
         "跨日保留，修复后移出"
       ],
       "footer": "匹配记录 2 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
-      "notice": "事件 / 来源记录时间原因当前状态汇总本周待办手工 · worker-run-d5ee2f44-b321-40fc-a450-d0d9858b6cf2记录时间2026/12/12 14:39:32原因宿主明确未接纳输入当前状态已拒绝整理晨会纪要手工 · worker-run-6e46657d-6f02-43a3-8af3-333feeee2c37记录时间2026/12/12 14:39:32原因宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。当前状态已放弃匹配记录 2 · 近 7 天 · 含跨日待处理 · A ia/Shanghai",
+      "notice": "事件 / 来源记录时间原因当前状态汇总本周待办手工 · worker-run-f09cf265-e772-4d39-9f0b-4a8ed336422f记录时间2026/12/12 15:20:11原因宿主明确未接纳输入当前状态已拒绝整理晨会纪要手工 · worker-run-97d7edc8-7c0c-4779-9ee8-04f67e4a6806记录时间2026/12/12 15:20:11原因宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。当前状态已放弃匹配记录 2 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
       "overflow": {
         "page": 0,
         "content": 0,
@@ -110,7 +167,7 @@
         "跨日保留，修复后移出"
       ],
       "footer": "匹配记录 2 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
-      "notice": "事件 / 来源记录时间原因当前状态汇总本周待办手工 · worker-run-d5ee2f44-b321-40fc-a450-d0d9858b6cf2记录时间2026/12/12 14:39:32原因宿主明确未接纳输入当前状态已拒绝整理晨会纪要手工 · worker-run-6e46657d-6f02-43a3-8af3-333feeee2c37记录时间2026/12/12 14:39:32原因宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。当前状态已放弃匹配记录 2 · 近 7 天 · 含跨日待处理 · A ia/Shanghai",
+      "notice": "事件 / 来源记录时间原因当前状态汇总本周待办手工 · worker-run-f09cf265-e772-4d39-9f0b-4a8ed336422f记录时间2026/12/12 15:20:11原因宿主明确未接纳输入当前状态已拒绝整理晨会纪要手工 · worker-run-97d7edc8-7c0c-4779-9ee8-04f67e4a6806记录时间2026/12/12 15:20:11原因宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。当前状态已放弃匹配记录 2 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
       "overflow": {
         "page": 0,
         "content": 0,
@@ -162,13 +219,117 @@
         "跨日保留，修复后移出"
       ],
       "footer": "匹配记录 2 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
-      "notice": "事件 / 来源记录时间原因当前状态汇总本周待办手工 · worker-run-d5ee2f44-b321-40fc-a450-d0d9858b6cf2记录时间2026/12/12 14:39:32原因宿主明确未接纳输入当前状态已拒绝整理晨会纪要手工 · worker-run-6e46657d-6f02-43a3-8af3-333feeee2c37记录时间2026/12/12 14:39:32原因宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。当前状态已放弃匹配记录 2 · 近 7 天 · 含跨日待处理 · A ia/Shanghai",
+      "notice": "事件 / 来源记录时间原因当前状态汇总本周待办手工 · worker-run-f09cf265-e772-4d39-9f0b-4a8ed336422f记录时间2026/12/12 15:20:11原因宿主明确未接纳输入当前状态已拒绝整理晨会纪要手工 · worker-run-97d7edc8-7c0c-4779-9ee8-04f67e4a6806记录时间2026/12/12 15:20:11原因宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。当前状态已放弃匹配记录 2 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
       "overflow": {
         "page": 0,
         "content": 0,
         "wide": 0
       },
       "background": "rgb(255, 255, 255)"
+    },
+    "1280x800-dark": {
+      "eventsSelected": "true",
+      "options": [
+        [
+          "",
+          "全部状态"
+        ],
+        [
+          "skipped",
+          "已跳过"
+        ],
+        [
+          "rejected",
+          "已拒绝"
+        ],
+        [
+          "expired",
+          "已过期"
+        ],
+        [
+          "abandoned",
+          "已放弃"
+        ]
+      ],
+      "chosen": "",
+      "rows": [
+        {
+          "title": "汇总本周待办",
+          "reason": "原因宿主明确未接纳输入",
+          "status": "已拒绝",
+          "tone": "pa24-badge pa24-tone-amber"
+        },
+        {
+          "title": "整理晨会纪要",
+          "reason": "原因宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。",
+          "status": "已放弃",
+          "tone": "pa24-badge pa24-tone-neutral"
+        }
+      ],
+      "captions": [
+        "跳过、过期、拒绝和放弃不计执行",
+        "跨日保留，修复后移出"
+      ],
+      "footer": "匹配记录 2 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
+      "notice": "事件 / 来源记录时间原因当前状态汇总本周待办手工 · worker-run-f09cf265-e772-4d39-9f0b-4a8ed336422f记录时间2026/12/12 15:20:11原因宿主明确未接纳输入当前状态已拒绝整理晨会纪要手工 · worker-run-97d7edc8-7c0c-4779-9ee8-04f67e4a6806记录时间2026/12/12 15:20:11原因宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。当前状态已放弃匹配记录 2 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(21, 21, 23)"
+    },
+    "1920x1080-dark": {
+      "eventsSelected": "true",
+      "options": [
+        [
+          "",
+          "全部状态"
+        ],
+        [
+          "skipped",
+          "已跳过"
+        ],
+        [
+          "rejected",
+          "已拒绝"
+        ],
+        [
+          "expired",
+          "已过期"
+        ],
+        [
+          "abandoned",
+          "已放弃"
+        ]
+      ],
+      "chosen": "",
+      "rows": [
+        {
+          "title": "汇总本周待办",
+          "reason": "原因宿主明确未接纳输入",
+          "status": "已拒绝",
+          "tone": "pa24-badge pa24-tone-amber"
+        },
+        {
+          "title": "整理晨会纪要",
+          "reason": "原因宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。",
+          "status": "已放弃",
+          "tone": "pa24-badge pa24-tone-neutral"
+        }
+      ],
+      "captions": [
+        "跳过、过期、拒绝和放弃不计执行",
+        "跨日保留，修复后移出"
+      ],
+      "footer": "匹配记录 2 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
+      "notice": "事件 / 来源记录时间原因当前状态汇总本周待办手工 · worker-run-f09cf265-e772-4d39-9f0b-4a8ed336422f记录时间2026/12/12 15:20:11原因宿主明确未接纳输入当前状态已拒绝整理晨会纪要手工 · worker-run-97d7edc8-7c0c-4779-9ee8-04f67e4a6806记录时间2026/12/12 15:20:11原因宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。当前状态已放弃匹配记录 2 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
+      "overflow": {
+        "page": 0,
+        "content": 0,
+        "wide": 0
+      },
+      "background": "rgb(21, 21, 23)"
     },
     "1920x1080-light": {
       "eventsSelected": "true",
@@ -214,7 +375,7 @@
         "跨日保留，修复后移出"
       ],
       "footer": "匹配记录 2 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
-      "notice": "事件 / 来源记录时间原因当前状态汇总本周待办手工 · worker-run-d5ee2f44-b321-40fc-a450-d0d9858b6cf2记录时间2026/12/12 14:39:32原因宿主明确未接纳输入当前状态已拒绝整理晨会纪要手工 · worker-run-6e46657d-6f02-43a3-8af3-333feeee2c37记录时间2026/12/12 14:39:32原因宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。当前状态已放弃匹配记录 2 · 近 7 天 · 含跨日待处理 · A ia/Shanghai",
+      "notice": "事件 / 来源记录时间原因当前状态汇总本周待办手工 · worker-run-f09cf265-e772-4d39-9f0b-4a8ed336422f记录时间2026/12/12 15:20:11原因宿主明确未接纳输入当前状态已拒绝整理晨会纪要手工 · worker-run-97d7edc8-7c0c-4779-9ee8-04f67e4a6806记录时间2026/12/12 15:20:11原因宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。当前状态已放弃匹配记录 2 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
       "overflow": {
         "page": 0,
         "content": 0,
@@ -253,7 +414,7 @@
         "跨日保留，修复后移出"
       ],
       "footer": "匹配记录 0 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
-      "notice": "当前筛选没有记录可扩大时间范围或清除筛选；读取失败不会显示为空档案。清除筛选匹配记录 0 · 近 7 天 · 含跨日待处理 · A ia/Shanghai",
+      "notice": "当前筛选没有记录可扩大时间范围或清除筛选；读取失败不会显示为空档案。清除筛选匹配记录 0 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
       "overflow": {
         "page": 0,
         "content": 0,
@@ -309,7 +470,7 @@
         "跨日保留，修复后移出"
       ],
       "footer": "匹配记录 1 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
-      "notice": "事件 / 来源记录时间原因当前状态整理晨会纪要手工 · worker-run-6e46657d-6f02-43a3-8af3-333feeee2c37记录时间2026/12/12 14:39:32原因宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。当前状态已放弃匹配记录 1 · 近 7 天 · 含跨日待处理 · A ia/Shanghai",
+      "notice": "事件 / 来源记录时间原因当前状态整理晨会纪要手工 · worker-run-97d7edc8-7c0c-4779-9ee8-04f67e4a6806记录时间2026/12/12 15:20:11原因宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。当前状态已放弃匹配记录 1 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
       "overflow": {
         "page": 0,
         "content": 0,
@@ -349,7 +510,7 @@
         "跨日保留，修复后移出"
       ],
       "footer": "匹配记录 0 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
-      "notice": "当前筛选没有记录可扩大时间范围或清除筛选；读取失败不会显示为空档案。清除筛选匹配记录 0 · 近 7 天 · 含跨日待处理 · A ia/Shanghai",
+      "notice": "当前筛选没有记录可扩大时间范围或清除筛选；读取失败不会显示为空档案。清除筛选匹配记录 0 · 近 7 天 · 含跨日待处理 · Asia/Shanghai",
       "overflow": {
         "page": 0,
         "content": 0,
