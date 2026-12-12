@@ -79,6 +79,7 @@ export const PANEL_RPC = {
     healthTestCleanup: 'health.test.cleanup',
     healthIdentityAccept: 'health.identity-accept',
     notesPoll: 'notes.poll',
+    ontologyCatalog: 'ontology.catalog',
     materialChange: 'material.change',
     notesRemindPoll: 'notes.remind-poll',
     digestSupervise: 'digest.supervise',
@@ -238,6 +239,7 @@ function requiredBinding(payload: PanelAction): string {
 const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   [PANEL_RPC.actions.weixinChange]: (runtime, payload) => runtime.weixinDesktop(payload, String(payload.action ?? '')),
   [PANEL_RPC.actions.budgetRelease]: (runtime, payload) => runtime.releaseBudget(payload),
+  [PANEL_RPC.actions.ontologyCatalog]: (runtime, payload) => runtime.ontologyDesktop(payload),
   [PANEL_RPC.actions.materialChange]: (runtime, payload) => runtime.changeMaterial(payload),
   [PANEL_RPC.actions.healthCheck]: (runtime, payload) => runtime.checkHealth(payload),
   [PANEL_RPC.actions.healthTest]: (runtime, payload) => runtime.connectionTest(payload, 'execute'),

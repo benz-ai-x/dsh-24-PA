@@ -60,7 +60,7 @@ export class PaDatabase implements PaDb {
       const current = await client.query<{ version: number }>(`select coalesce(max(version), 0) as version from ${SCHEMA_NAME}.schema_migrations`);
       let applied = current.rows[0]!.version;
       for (const migration of MIGRATIONS) {
-        if (migration.version <= applied) continue;
+        if (migration.sqliteOnly || migration.version <= applied) continue;
         for (const statement of migration.statements) await client.query(statement);
         await client.query(`insert into ${SCHEMA_NAME}.schema_migrations (version) values ($1)`, [migration.version]);
         applied = migration.version;

@@ -1,3 +1,4 @@
+import { checkLedger, ontologyCatalog } from './ontology.js';
 import { canFinishDispatchedStep } from './run-control.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
@@ -5314,6 +5315,23 @@ export class PaRuntime {
     return { workspaceBinding: this.workspaceBinding, ...result, items: result.items.map(row => ({ id: row.id, title: row.title, status: row.status, origin: row.origin, pages: row.pages,
       updatedAt: row.updated_at, draftRevision: row.material?.revision ?? 0, materialType: row.material?.source.type ?? 'images',
       latest: row.latest ? { id: row.latest.id, version: row.latest.version, status: row.latest.status, docUrl: row.latest.doc_url, verifiedAt: row.latest.verified_at, verifyResult: row.latest.verify_result } : null })) };
+  }
+
+  private async ontologyWorkspace() {
+    const workspaceId = this.backupWorkspaceId, owner = this.config?.ownerOpenId;
+    if (!workspaceId || !owner || !this.repos) throw new Error('请先绑定工作区和主人。');
+    await checkLedger(this.dbRef, workspaceId, owner);
+    return { workspaceId, owner, repos: this.repos };
+  }
+
+  async ontologyDesktop(input: Record<string, unknown>) {
+    return this.executions.run(async () => {
+      const binding = typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null;
+      this.assertWorkspaceBinding(binding);
+      const { workspaceId } = await this.ontologyWorkspace();
+      if (input.type === 'ontology.catalog') return ontologyCatalog(workspaceId);
+      throw new Error('未知对象操作。');
+    });
   }
 
   async changeMaterial(input: Record<string, unknown>): Promise<unknown> {
