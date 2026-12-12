@@ -122,12 +122,19 @@ const initialReview = new RegExp('^供?' + ownReview.source + '(?:的|$)', 'u');
 const reviewPurpose = new RegExp('^(?:供|交)' + ownReview.source + '$', 'u');
 const reviewEnding = new RegExp(ownReview.source + '$', 'u');
 
-// A material name can contain a whole action word (需求提交表) or
-// an earlier modifier (需求变更确认单). Stop at the first noun head;
-// a new requirement is never part of that modifier.
+// Read a compound name left to right. An unrecognised subject cannot
+// become part of the name just because a later word ends in 表 or 单.
 function documentNameLength(clause: string) {
-  const name = /^(?:(?!还要|还得|务必|需要|应当|要|须)\p{Script=Han})*?(?:报告|规范|表|单|书)/u.exec(clause);
-  return name?.[0].length ?? clauseVerb(clause)?.length ?? 1;
+  let pos = 0;
+  while (pos < clause.length) {
+    const rest = clause.slice(pos);
+    const head = /^(?:报告|规范|文档|记录表|文件|表|单|书)/u.exec(rest);
+    if (head) return pos + head[0].length;
+    const word = /^(?:综合|分类|逐项|变更|调研|调查|记录)/u.exec(rest)?.[0] ?? clauseVerb(rest);
+    if (!word || word === '交') break;
+    pos += word.length;
+  }
+  return pos;
 }
 
 // Inspect the whole required action, including any 的 inside its object.
@@ -140,10 +147,11 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
   for (const boundary of raw.matchAll(/(?:需[求要]?|须|应当|要求(?!书|的)|(?<![主重次纪摘必简概])要(?!求)[素点]?|(?<=\p{Script=Han})\s+(?=\p{Script=Han}))/gu)) {
     const clause = raw.slice(boundary.index + boundary[0].length).replace(/\s+/gu, '');
     const document = boundary[0] === '需求'
-      || (/^要[素点]$/u.test(boundary[0]) && !raw.slice(0, boundary.index).endsWith('还') && !!clauseVerb(clause));
-    const start = initialReview.exec(clause)?.[0].length ?? (document ? documentNameLength(clause) : 1);
+      || (/^要[素点]$/u.test(boundary[0]) && !raw.slice(0, boundary.index).endsWith('还'));
+    const nameLength = document ? documentNameLength(clause) : 0;
+    if (nameLength && reviewPurpose.test(clause.slice(nameLength))) continue;
+    const start = initialReview.exec(clause)?.[0].length ?? (nameLength || 1);
     for (let pos = start; pos < clause.length; pos++) {
-      if (document && reviewPurpose.test(clause.slice(pos))) break;
       if (clauseVerb(clause.slice(pos)) || clause.startsWith('批准', pos)
         || (document && /^(?:还要|还得|务必)/u.test(clause.slice(pos)))) return false;
     }
