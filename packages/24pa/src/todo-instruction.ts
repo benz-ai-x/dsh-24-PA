@@ -49,10 +49,16 @@ function topicLabel(title: string, forAction = false) {
 
 type TopicLabel = ReturnType<typeof topicLabel>;
 
+function actionScope(title: string, qualified: TopicLabel) {
+  const compact = title.replace(/\s+/gu, '');
+  const candidate = qualified?.text.replace(/\s+/gu, '');
+  // In 我来复核公司预算 the subject and action precede 公司.
+  const label = candidate && compact.startsWith(candidate) && !ownerSubject(compact)?.endsWith('来') ? candidate : '';
+  return { compact, label, clause: compact.slice(label.length) };
+}
+
 function personalAction(prefix: string, qualified: TopicLabel) {
-  const compact = prefix.replace(/\s+/gu, '');
-  const label = qualified?.text.replace(/\s+/gu, '');
-  const clause = label && compact.startsWith(label) ? compact.slice(label.length) : compact;
+  const { clause } = actionScope(prefix, qualified);
   const action = clause.slice(ownerSubject(clause)?.length ?? 0);
   return /^(?:提交|上交|核算|核对|复核|审核|整理|收集|查看|查阅|检查|核实|校验|比对|排查|对比|分析|查证|查询|更新|编制|准备|完善|编辑|修改|制定|打印|完成|制作|撰写|编写|起草|填写|汇总|统计|确认|复查|计算|申报|报送|校对|归档|编排|导出|下载|上传|交|写|做)(?:一下|好|相关的?)?$/u.test(action);
 }
@@ -74,12 +80,14 @@ function contentMarker(left: string, right: string, qualified: TopicLabel) {
 }
 
 function hasAssignment(title: string, qualified: TopicLabel) {
-  const compact = title.replace(/\s+/gu, '');
-  const labelText = qualified?.text.replace(/\s+/gu, '') ?? '';
-  const clause = compact.slice(labelText.length);
+  const { compact, label: labelText, clause } = actionScope(title, qualified);
   const self = ownerSubject(clause);
   const delegation = self?.endsWith('来') ? labelText + clause.slice(self.length) : compact;
-  if (/^.+?(?:到|去)公司(?:核对|复核|整理|检查|提交)/u.test(clause) && !self) return true;
+  const visit = /^(.+?)(?:到|去|来)公司(?:核对|复核|整理|检查|提交)(的?)/u.exec(clause);
+  if (visit && visit[1] !== ownerSubject(visit[1]!)) {
+    const describesContent = visit[2] && /^(?:整理|收集|复核|核对|审核|查看|检查|归档|提交)/u.test(visit[1]!);
+    if (!describesContent) return true;
+  }
   // An explicit delegation anywhere in the title overrides noun readings.
   if (/代为|代替|代写|代做|来(?:写|做|办|整理|处理|提交|完成|执行|更新|核对|复核|填写|修改|检查|递交|上交|规划|汇总|打印|确认|跟进|审核)/u.test(delegation)) return true;
   for (const match of title.matchAll(/代\s*交/gu)) {
