@@ -127,13 +127,26 @@ export class InboxLifecycle {
     return this.finishing;
   }
 
-  static async recover(repo: InboxRepo, interrupted: (row: InboxRow) => Promise<void>): Promise<void> {
+  /** What a start finds of the messages the Lead's session had taken when the process was lost, none of whose
+   *  turns finished answering (#346). `taken`: the turn had taken work from the message. That work is the start's
+   *  own — gone on with where its session is, started again where it cannot be — and its result reaches the owner:
+   *  the message is not to be sent again, or the same work would be delegated twice. Anything else the turn did
+   *  not get to is still the owner's to say again, and they are told so. */
+  static async recover(repo: InboxRepo, took: (row: InboxRow) => Promise<boolean>, say: (row: InboxRow, taken: boolean) => Promise<void>): Promise<void> {
     await repo.resetProcessing();
     for (const row of await repo.listAdmitted()) {
       // WeChat reconciles the original persistent input instead of asking for a resend.
       if (row.source === 'weixin') continue;
-      await interrupted(row);
-      await repo.mark(row.event_id, { status: 'rejected', error: '重启中断；请重新发送该消息' });
+      const taken = await took(row);
+      await say(row, taken);
+      // Either way the message is over as an input: no turn will answer it.
+      await repo.mark(row.event_id, taken ? { status: 'rejected', error: '重启中断了回复；已交办的事项照常办理' } : { status: 'rejected', error: '重启中断；请重新发送该消息' });
     }
   }
 }
+
+/** How a start answers for a message whose turn was lost before it answered. */
+export const INTERRUPTED = {
+  taken: '服务重启打断了这条消息的回复。已交办的事项会接着办，办完后通知你，不用重新发送；如还有没交办的事项，请重新说明。',
+  unanswered: '服务重启前有一条消息正在处理但未完成；如仍需要请重新发送。',
+} as const;

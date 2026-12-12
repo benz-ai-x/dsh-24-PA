@@ -42,7 +42,7 @@ import { PaDatabase, resolveDsn } from './pg.js';
 import { SqliteDb } from './sqlite.js';
 import type { PaDb } from './db.js';
 import { workspaceLedgerIdentity } from './ledger-identity.js';
-import { InboxLifecycle } from './inbox-lifecycle.js';
+import { InboxLifecycle, INTERRUPTED } from './inbox-lifecycle.js';
 import { WeixinAccess } from './weixin-access.js';
 import { weixinIdentity } from './repo/weixin.js';
 import { sameWeixinIdentity, type WeixinEnvelope, type WeixinIdentity, type WeixinRequestFn } from './weixin-protocol.js';
@@ -1495,11 +1495,11 @@ export class PaRuntime {
       next.localSessionId = await this.prepareOwnedSession('local', next);
       await repos.workspaceState.save(real, { feishuSessionId: next.accessSessionId, localSessionId: next.localSessionId });
       active = await repos.workItems.list(UNSETTLED_WORK_STATUSES, 100);
-      await InboxLifecycle.recover(repos.inbox, async row => {
+      await InboxLifecycle.recover(repos.inbox, row => this.turnTookWork(row, db, repos), async (row, taken) => {
         await repos.outbox.enqueue({
           dedupKey: `reconcile:${row.event_id}`, channel: 'feishu',
           target: row.payload?.senderOpenId || candidate.config.ownerOpenId, kind: 'text',
-          content: { text: '服务重启前有一条消息正在处理但未完成；如仍需要请重新发送。' }
+          content: { text: taken ? INTERRUPTED.taken : INTERRUPTED.unanswered }
         });
       });
       await RoutingEntry.recover(repos);
@@ -2484,6 +2484,25 @@ export class PaRuntime {
         return read();
       });
     });
+  }
+
+  /** Whether the turn that took `row` had taken work from it before the process was lost (#346). Through the
+   *  entry the acceptance is on record against the message itself. The direct path keeps no such record: what the
+   *  session went on to do is on record by time — work it made after the message was handed to it, in the turn
+   *  that had it. Work that ended at its admission and never reached a Worker was not taken: nothing of it comes
+   *  back to the owner. */
+  private async turnTookWork(row: InboxRow, db: PaDb, repos: Repos): Promise<boolean> {
+    const standing = `(w.status <> 'failed' or exists (select 1 from pa24.worker_run r where r.work_item_id = w.id))`;
+    const trigger = await repos.triggerEvents.byOrigin('feishu', row.event_id);
+    if (trigger) {
+      const found = await db.query(`select 1 from pa24.routing_decision d join pa24.work_item w on w.id = d.work_item_id
+        where d.trigger_id = $1 and d.kind = 'accept' and ${standing} limit 1`, [trigger.id]);
+      return found.rowCount > 0;
+    }
+    if (!row.target_session || !row.processed_at) return false;
+    const found = await db.query(`select 1 from pa24.work_item w where w.parent_session_id = $1 and w.decision_id is null and w.created_at >= $2
+      and ${standing} limit 1`, [row.target_session, row.processed_at]);
+    return found.rowCount > 0;
   }
 
   private async reconcileWeixinInputs(sessionId?: string): Promise<void> {

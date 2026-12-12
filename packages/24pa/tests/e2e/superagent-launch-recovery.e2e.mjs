@@ -1170,16 +1170,18 @@ it('同一交办的联合恢复：平台收下 1 次写入、答复未到账时�
 // the session shows nothing of the run begun in it — the work is started again the same way. At B3 the store
 // confirmed the first input before the process was lost, and the run goes on in its own session as any run found
 // cut short does. Nothing of the first input is sent again, and nothing is sent to the session of the first start.
-// At all three the Lead's turn was open when the process was lost, so the owner is asked to send their message
-// again — while the work is started again or goes on all the same.
+// At all three the Lead's turn was open when the process was lost, and had already taken work from the owner's
+// message: the owner is told that the reply was cut off and the work goes on, and is not asked for the message
+// again — sent again, the same work would be delegated twice.
 
 /** The input of an execution as the ledger keeps it before it has heard the host take it. */
 const NOT_VOUCHED = [{ status: 'prepared', native_message_id: null, adopted_turn: null }];
-/** How a restart asks the owner for a message the Lead had not finished answering. */
-const RESEND = '服务重启前有一条消息正在处理但未完成；如仍需要请重新发送。';
+/** What the restart tells the owner of a message whose turn was lost after it took work from it. */
+const TAKEN = '服务重启打断了这条消息的回复。已交办的事项会接着办，办完后通知你，不用重新发送；如还有没交办的事项，请重新说明。';
+const INTERRUPTED = '重启中断了回复；已交办的事项照常办理';
 
 /** The default path's work, the process lost where `point` says and the host started again on what it left, read
- *  once the owner has been asked for their message again. */
+ *  once the restart's word to the owner has reached the channel. */
 async function lostAtStart(point) {
   const opened = await observed({ point, entry: false, text: DIRECT.text, script: DIRECT.script });
   const first = await opened.lose();
@@ -1190,7 +1192,7 @@ async function lostAtStart(point) {
   await opened.restart();
   await opened.settled(opened.decided, '交办定下来');
   const notice = () => opened.rows("select status from pa24_outbox where dedup_key like 'reconcile:%'");
-  await opened.settled(() => notice().length > 0 && notice().every(row => row.status === 'sent'), '请主人重新发送的提示送达');
+  await opened.settled(() => notice().length > 0 && notice().every(row => row.status === 'sent'), '重启对主人说的话送达');
   const second = tally((await opened.runs())[1]);
   // For the record: what each process asked of the host, and what the work, its run and the owner's message came to.
   console.log(`${point}（隔离入口关）读数:`, JSON.stringify({ counts: [tally(first[0]), second].map(({ ownerTold, ...counts }) => counts), work: opened.work()[0],
@@ -1234,9 +1236,9 @@ async function startedAgain({ opened, item, cold, second, taken, vouched, why, l
   // The session of the first start is as the process left it: nothing was sent to it, and nothing ran there.
   expect(opened.coldRead(item.child_session_id)).toEqual(cold);
   expect(await platformWrites(opened)).toEqual([]);
-  expect(await ownerRows(opened)).toEqual([{ dedup_key: 'reconcile:om_breakpoint', kind: expect.any(String), status: 'sent', attempts: expect.any(Number), message_id: expect.any(String), text: RESEND },
+  expect(await ownerRows(opened)).toEqual([{ dedup_key: 'reconcile:om_breakpoint', kind: expect.any(String), status: 'sent', attempts: expect.any(Number), message_id: expect.any(String), text: TAKEN },
     { dedup_key: `workitem:${item.id}:result:t1:g1`, kind: 'text', status: 'sent', attempts: 1, message_id: expect.any(String), text: DONE }]);
-  expect(await opened.rows('select status, error from pa24_inbox')).toEqual([{ status: 'rejected', error: '重启中断；请重新发送该消息' }]);
+  expect(await opened.rows('select status, error from pa24_inbox')).toEqual([{ status: 'rejected', error: INTERRUPTED }]);
 
   // Started once more: nothing is asked of the host again, and the owner is told nothing more.
   await opened.restart();
@@ -1280,11 +1282,11 @@ it('断点 B3（隔离入口关、pa24_delegate 交办，产品缺省）：运�
   expect(cold).toMatchObject({ found: true, ended: 0 });
   expect(cold.inputs.map(row => [row.where, row.id])).toEqual([['queued', taken]]);
 
-  // The Lead's turn was still open when the process was lost: the restart asks the owner to send their message
-  // again — and the work goes on and is done all the same.
+  // The Lead's turn was still open when the process was lost, and had already delegated the work: the restart tells
+  // the owner so instead of asking for the message again — and the work goes on and is done all the same.
   await opened.restart();
   const notice = () => opened.rows("select status from pa24_outbox where dedup_key like 'reconcile:%'");
-  await opened.settled(() => notice().length > 0 && notice().every(row => row.status === 'sent'), '请主人重新发送的提示送达');
+  await opened.settled(() => notice().length > 0 && notice().every(row => row.status === 'sent'), '重启对主人说的话送达');
   await opened.settled(() => opened.work()[0].status === 'completed', '交办完成');
   const sent = await opened.delivered(item.id);
 
@@ -1296,9 +1298,9 @@ it('断点 B3（隔离入口关、pa24_delegate 交办，产品缺省）：运�
   // The same input, taken to its end by the turn the wake opened; which turn number that is belongs to the host.
   expect(opened.inputOf(item.id)).toMatchObject([{ status: 'adopted', native_message_id: taken }]);
   expect(sent.map(row => [row.dedup_key, row.status, row.attempts])).toEqual([[`workitem:${item.id}:result:t2`, 'sent', 1]]);
-  expect(await ownerRows(opened)).toMatchObject([{ dedup_key: 'reconcile:om_breakpoint', status: 'sent', text: RESEND },
+  expect(await ownerRows(opened)).toMatchObject([{ dedup_key: 'reconcile:om_breakpoint', status: 'sent', text: TAKEN },
     { dedup_key: `workitem:${item.id}:result:t2`, status: 'sent', attempts: 1, text: DONE }]);
-  expect(await opened.rows('select status, error from pa24_inbox')).toEqual([{ status: 'rejected', error: '重启中断；请重新发送该消息' }]);
+  expect(await opened.rows('select status, error from pa24_inbox')).toEqual([{ status: 'rejected', error: INTERRUPTED }]);
 
   // Started once more: nothing is asked of the host again, and the owner is told nothing more.
   await opened.restart();
