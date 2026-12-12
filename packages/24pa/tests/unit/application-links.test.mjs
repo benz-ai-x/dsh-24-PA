@@ -38,8 +38,8 @@ it('按项核验，已过期的待办不会拖累日程，恢复仅回读这一�
   expect(JSON.stringify(await f.rt.repos.health.latest())).not.toMatch(/raw-private|work.weixin/);
   expect(await request('wecom.todo')).toMatchObject({ state: 'verified' });
   expect((await read()).proofs['wecom.todo'].state).toBe('verified');
-  const who = ['identity', 'whoami'];
-  expect(run.mock.calls.map(([argv]) => argv)).toEqual([who, wecomTodoListArgs(1), who, ['calendar', 'schedules', 'list'], who, who, wecomTodoListArgs(1), who]);
+  const services = run.mock.calls.map(([argv]) => argv).filter(args => args[0] !== 'identity');
+  expect(services).toEqual([wecomTodoListArgs(1), ['calendar', 'schedules', 'list'], wecomTodoListArgs(1)]);
 });
 
 it.each([[850002, 'unauthorized'], [853006, 'unavailable'], [undefined, 'timeout']])('授权拒绝、未开放和超时均不泄露原始输出 %s', async (code, state) => {
@@ -123,5 +123,21 @@ it.each(['service', 'final'])('服务回执或结束复核换了身份时不能�
   run.mockResolvedValueOnce({ raw: { extra_identity_context: '授权真人用户身份： 名字：本人 ID：current-user 机器人身份： 名字：新 ID：bot-b' } });
   expect((await request('wecom.todo')).state).toBe('changed');
   expect((await read()).proofs['wecom.todo'].state).toBe('fault');
+  expect((await f.rt.repos.health.identity('wecom')).accepted.authority).toBe('bot:bot-a');
+});
+
+it.each(['service', 'final', 'unconfirmed'])('续期失败回执与原身份不一致或无法复核时不转交链接 %s', async step => {
+  const other = { extra_identity_context: '授权真人用户身份： 名字：本人 ID：current-user 机器人身份： 名字：新 ID：bot-b' };
+  const url = 'https://work.weixin.qq.com/ai/aiHelper/authorizationList?type=5';
+  run.mockResolvedValueOnce(await run.getMockImplementation()()).mockRejectedValueOnce(
+    new WecomCliError('expired', 'failed', 850003, url, step === 'service' ? other : {}));
+  if (step === 'final') run.mockResolvedValueOnce({ raw: other });
+  if (step === 'unconfirmed') run.mockRejectedValueOnce(new WecomCliError('timeout', 'unknown'));
+  const result = await request('wecom.todo');
+  expect(result.state).toBe(step === 'unconfirmed' ? 'timeout' : 'changed');
+  expect(result).not.toHaveProperty('renewal');
+  const links = await read();
+  expect(links.proofs['wecom.identity'].state).toBe('fault');
+  expect(links.proofs['wecom.todo'].state).toBe('fault');
   expect((await f.rt.repos.health.identity('wecom')).accepted.authority).toBe('bot:bot-a');
 });

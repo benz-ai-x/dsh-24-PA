@@ -75,3 +75,21 @@ it.each(['identity', 'calendar'])('全量检查 %s 的平台原文和 OAuth 回�
   } else expect(result.identity.state).toBe('error');
   expect(JSON.stringify([result, await rt.repos.health.latest()])).not.toMatch(/PRIVATE|SECRET|work\.weixin/);
 });
+
+it('全量巡检遇到换绑不能把新机器人的续期链接写入健康记录或交给原主人', async () => {
+  const { rt } = await setup();
+  const original = rt.wecomChannels.wecomRun.bind(rt.wecomChannels);
+  let switched = false;
+  rt.wecomChannels.wecomRun = async args => {
+    if (args[0] === 'todo') {
+      switched = true;
+      throw new WecomCliError('expired', 'failed', 850003, 'https://work.weixin.qq.com/ai/aiHelper/authorizationList?type=5');
+    }
+    if (switched) return { raw: { extra_identity_context: '授权真人用户身份： 名字：本人 ID：wou_owner 机器人身份： 名字：新 ID：bot-other' } };
+    return original(args);
+  };
+  const result = await rt.wecomCheck();
+  expect(result.identity.state).toBe('error');
+  expect(result.services.every(service => service.state === 'error')).toBe(true);
+  expect(JSON.stringify([result, await rt.repos.health.latest()])).not.toContain('authorizationList');
+});

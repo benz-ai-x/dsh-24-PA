@@ -70,7 +70,7 @@ export function appTools(ctx: DshContext, config: PaConfig, active: string[] | u
 
 type ServiceState = 'verified' | 'unauthorized' | 'expired' | 'unavailable' | 'timeout' | 'fault' | 'changed';
 
-export async function checkWecomService(scope: string, channel: Pick<WecomChannels, 'wecomOwnerUserid' | 'wecomRun' | 'verifyServiceActor'>,
+export async function checkWecomService(scope: string, channel: Pick<WecomChannels, 'wecomOwnerUserid' | 'probeService'>,
   repo: HealthRepo, configVersion: string) {
   if (!['wecom.identity', 'wecom.calendar', 'wecom.todo'].includes(scope)) throw new Error('未知的企微服务。');
   const save = async (name: string, state: ServiceState) => {
@@ -88,12 +88,14 @@ export async function checkWecomService(scope: string, channel: Pick<WecomChanne
   if (scope !== 'wecom.identity') {
     if (state === 'verified') {
       try {
-        const { raw } = await channel.wecomRun(scope === 'wecom.calendar' ? ['calendar', 'schedules', 'list'] : wecomTodoListArgs(1));
-        await channel.verifyServiceActor(raw);
+        const probe = await channel.probeService(scope === 'wecom.calendar' ? ['calendar', 'schedules', 'list'] : wecomTodoListArgs(1));
+        if (!probe.ok) {
+          state = wecomFailure(probe.error);
+          link = wecomRenewal(probe.error);
+        }
       } catch (error) {
         state = (await repo.identity('wecom'))?.changed ? 'changed' : wecomFailure(error);
-        if (state === 'changed') await save('wecom.identity', state);
-        else link = wecomRenewal(error);
+        await save('wecom.identity', state);
       }
     }
     checkedAt = await save(scope, state);

@@ -206,7 +206,6 @@ it.each(['预览后', '替换前'])('%s 配置冲突不占用首次绑定，补�
   const first = await api('check');
   const file = join(path, 'AGENTS.md');
   const external = '# 保留手写规则\n' + await readFile(file, 'utf8');
-  const reserve = vi.spyOn(runtime.repos.health, 'reserveMonitor');
   if (when === '预览后') await writeFile(file, external);
   else {
     const original = f.ctx.fs.writeText.bind(f.ctx.fs);
@@ -216,7 +215,7 @@ it.each(['预览后', '替换前'])('%s 配置冲突不占用首次绑定，补�
     });
   }
   expect(await api('confirm', confirmation(first))).toMatchObject({ problem: 'changed' });
-  expect(reserve).toHaveBeenCalledTimes(when === '预览后' ? 0 : 1);
+  expect(await runtime.repos.health.monitor('feishu-setup:owner:' + hash(cli.initial.user.openId))).toBeNull();
   expect(await readFile(file, 'utf8')).toBe(external);
   await restart();
   await cli.change(cli.initial);

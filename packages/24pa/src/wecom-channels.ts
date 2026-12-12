@@ -37,6 +37,8 @@ export interface WecomServiceCheck {
   helpMessage?: string;
 }
 
+type ServiceProbe = { ok: true } | { ok: false; error: unknown };
+
 function serviceFailure(id: WecomServiceCheck['id'], error: unknown): WecomServiceCheck {
   const name = WECOM_SERVICE_NAMES[id]!.zh;
   const failure = wecomFailure(error);
@@ -116,10 +118,22 @@ export class WecomChannels {
     return this.identityChecking;
   }
 
-  async verifyServiceActor(raw: unknown) {
+  // Even an expired grant can belong to a different bot. Expose a service
+  // failure only after checking its envelope and refreshing the CLI identity.
+  // Identity failures throw instead, invalidating the whole inspection.
+  async probeService(args: readonly string[]): Promise<ServiceProbe> {
+    let raw: unknown, result: ServiceProbe;
+    try {
+      ({ raw } = await this.wecomRun(args));
+      result = { ok: true };
+    } catch (error) {
+      if (error instanceof WecomCliError) raw = error.detail;
+      result = { ok: false, error };
+    }
     const actor = wecomActor(raw);
     if (actor) await this.deps.checkIdentity?.({ ownerId: actor.ownerId, authority: actor.authority });
     await this.wecomOwnerUserid(true);
+    return result;
   }
 
   private async readOwnerIdentity(epoch: number): Promise<{ userid: string; name: string }> {
@@ -532,18 +546,15 @@ export class WecomChannels {
         continue;
       }
       if (!userid) { services.push({ id: probe.id, state: 'error', message: '当前真人与机器人未核验，未以新身份读取该服务。' }); continue; }
-      let raw: unknown;
       try {
-        ({ raw } = await this.wecomRun(probe.args));
-      } catch (error) {
-        const issue = serviceFailure(probe.id, error);
-        services.push(issue);
-        if (issue.helpMessage || issue.state === 'unavailable') nextSteps.push(issue.helpMessage || issue.message);
-        continue;
-      }
-      try {
-        await this.verifyServiceActor(raw);
-        services.push({ id: probe.id, state: 'ok', message: '只读探测通过。' });
+        const result = await this.probeService(probe.args);
+        if (result.ok) {
+          services.push({ id: probe.id, state: 'ok', message: '只读探测通过。' });
+        } else {
+          const issue = serviceFailure(probe.id, result.error);
+          services.push(issue);
+          if (issue.helpMessage || issue.state === 'unavailable') nextSteps.push(issue.helpMessage || issue.message);
+        }
       } catch {
         // Never keep a partial success, a cached recipient or a renewal
         // prompt for the previous identity after a conflicting receipt.
