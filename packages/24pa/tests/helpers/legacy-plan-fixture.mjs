@@ -6,25 +6,36 @@ import { join } from 'node:path';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
 import { createRepos } from '../../lib/repo.js';
-import { PlanLifecycle } from '../../lib/plan-lifecycle.js';
-import { bridgeScheduleService } from '../../lib/schedule-bridge.js';
+import { freezePlanTiming, planTimingRequest } from '../../lib/plan-time.js';
+import { digestWakePrompt } from '../../lib/prompts.js';
 
 export async function seedLegacyPlan(host, dsn, input = {}) {
   const { workspace } = await host.api('snapshot');
   const db = workspace.config.storage === 'sqlite' ? new SqliteDb(join(workspace.path, 'data', 'pa24.db')) : new PaDatabase(dsn);
   try {
     const repos = createRepos(db), kind = input.kind ?? 'morning', zone = input.timeZone ?? workspace.config.timeZone;
-    const native = bridgeScheduleService({
-      create: request => host.remote('schedule/create', { request }),
-      edit: request => host.remote('schedule/edit', { request }),
-      catalog: () => host.remote('schedule/catalog', {}),
-      history: request => host.remote('schedule/history', { request }),
-    });
-    const lifecycle = new PlanLifecycle({ repo: () => repos.digests, native: () => native });
     const spec = kind === 'once' ? { at: input.at ?? new Date(Date.now() + (input.afterSeconds ?? 600) * 1000).toISOString(), time_zone: zone }
       : kind === 'weekly' ? { weekly: { time: input.time ?? '09:00:00', time_zone: zone, weekdays: input.weekdays ?? [5] } }
       : { daily: { time: input.time ?? '09:00:00', time_zone: zone } };
-    return await lifecycle.enable({ id: `dig-fixture-${randomUUID()}`, title: input.title ?? (kind === 'once' ? '一次性简报' : '旧计划兼容验收'),
-      kind, skill: input.skill ?? `digest-${kind === 'once' ? 'morning' : kind}`, voice: input.voice === true, session_id: workspace.accessSessionId, schedule_spec: spec, last_window: null });
+    // The host also recovers pending intents on a timer. Let its lifecycle
+    // own the actual create and receipt, including when supervision overlaps.
+    const id = `dig-fixture-${randomUUID()}`, generation = randomUUID(), timing = freezePlanTiming(spec);
+    const title = input.title ?? (kind === 'once' ? '一次性简报' : '旧计划兼容验收');
+    const request = { ...planTimingRequest(timing), title: `[24PA] ${title}`.slice(0, 120), prompt: `${digestWakePrompt(id, title)}\n24PA计划操作：${generation}` };
+    const inserted = await repos.digests.insertPlan({ id, title, kind, skill: input.skill ?? `digest-${kind === 'once' ? 'morning' : kind}`,
+      voice: input.voice === true, session_id: workspace.accessSessionId, schedule_spec: timing, last_window: null,
+      status: 'paused', schedule_id: null, lifecycle: { id: generation, operation: 'create', phase: 'pending', request, spec: timing, kind, targetStatus: 'active' } });
+    const supervise = () => host.api('action', { type: 'digest.supervise' });
+    await supervise();
+    let plan = await repos.digests.getPlan(id);
+    // The first call can join a sweep whose inventory predates this fixture.
+    if (plan?.lifecycle?.id === generation && plan.lifecycle.phase === 'pending' && plan.revision === inserted.revision && !plan.lifecycle.error) {
+      await supervise();
+      plan = await repos.digests.getPlan(id);
+    }
+    if (!plan?.schedule_id || plan.status !== 'active' || plan.lifecycle || plan.schedule_generation !== generation) {
+      throw new Error(`旧计划 ${id} 未取得本次创建的原生回执：${plan?.lifecycle?.error ?? plan?.status}`);
+    }
+    return plan;
   } finally { await db.close(); }
 }
