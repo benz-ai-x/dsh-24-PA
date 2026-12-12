@@ -231,6 +231,7 @@ window.__ModuleLoader__.load({
           if (!/[\u3400-\u9fff]/.test(text) || displayLocale() !== 'en-US') return text;
           if (text.includes(UNREVIEWED_OPERATIONS[0])) return UNREVIEWED_OPERATIONS[1];
           const rules = [
+            [/找不到原账本或身份记录/, 'Restore the entire workspace from one backup, including its ledger and identity.'],
             [/找不到原工作区的设置文件/, 'Restore the original folder or select the folder containing your existing settings.'],
             [/新建工作区的确认已失效|工作区绑定标识无效|工作区已切换，请刷新后重新选择/, 'The workspace has changed. Refresh and select it again.'],
             [/原平台回执的身份、目标或对象不符/, 'The original receipt does not match the identity, target or object.'],

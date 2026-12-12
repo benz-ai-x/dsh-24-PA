@@ -50,6 +50,15 @@ it('首次使用在真实宿主只创建一个本地工作区，重启复用，�
     await rename(join(root, 'preserved'), path);
     expect(await recover()).toMatchObject({ setupState: 'ready', workspace: { path, localSessionId } });
     expect(await readFile(join(path, '.24pa', 'ledger-identity.json'), 'utf8')).toBe(identity);
+    await host.stop({ keepRoot: true });
+    const db = join(path, 'data', 'pa24.db');
+    await rename(db, join(root, 'preserved.db'));
+    expect(await boot()).toMatchObject({ setupState: 'recovery', workspace: null });
+    await expect(recover()).rejects.toThrow(/恢复完整的工作区/);
+    await expect(stat(db)).rejects.toMatchObject({ code: 'ENOENT' });
+    await rename(join(root, 'preserved.db'), db);
+    expect(await recover()).toMatchObject({ setupState: 'ready', workspace: { path, localSessionId } });
+    expect(await readFile(join(path, '.24pa', 'ledger-identity.json'), 'utf8')).toBe(identity);
     expect(llm.requests).toEqual([]);
   } finally {
     await host?.stop({ keepRoot: true });

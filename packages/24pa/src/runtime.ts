@@ -38,7 +38,7 @@ const feishuSwitchedOn = (config: PaConfig | null | undefined): boolean => confi
 /** F42：角色注册占位（≥10 字过校验）；真实 persona 在 Worker 启动时自 skill 目录装载。 */
 const SKILL_SOURCED_PERSONA_PLACEHOLDER = '职责、完成标准与边界经任务 skill（worker-persona-*）在会话启动时装载；此处仅注册占位。';
 import { createRequire } from 'node:module';
-import { link, lstat, mkdir, mkdtemp, realpath, rmdir, stat, readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { link, lstat, mkdir, mkdtemp, readdir, realpath, rmdir, stat, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, NativeScheduleService, SessionTitleService, AgentRegistry, ProfileContextService } from './host.js';
 import { VendorClis, CliUnavailableError, CLI_SOURCE_LABELS, hasOfficialConnectors, unusableCli, type CliLocation, type PackageResolver, type VendorCli } from './cli-source.js';
@@ -1304,12 +1304,16 @@ export class PaRuntime {
       await this.cleanup();
       return;
     }
-    if (this.options.workspacePath) {
-      await this.bind(this.options.workspacePath, true);
-    } else {
+    const explicit = this.options.workspacePath;
+    const saved = await this.readSavedWorkspace().catch(error => {
+      this.configError = `读取工作区记录失败，请核对原目录：${(error as Error).message}`;
+      return undefined;
+    });
+    if (explicit && saved !== undefined && saved?.path !== resolve(explicit)) {
+      await this.bind(explicit, true);
+    } else if (saved !== undefined) {
       try {
-        const saved = await this.readSavedWorkspacePath();
-        if (saved) await this.bind(saved);
+        if (saved) await this.switchWorkspace(() => this.recoverWorkspace(saved.path, saved.preparing));
         else {
           this.firstSetup = { directory: dirname(resolve(this.options.stateDirectory)), token: randomUUID() };
           this.configError = '尚未选择24私助工作区目录；请在「24私助工作区」面板绑定。';
@@ -1354,7 +1358,7 @@ export class PaRuntime {
     return this.firstSetup ? 'new' : 'recovery';
   }
 
-  private async readSavedWorkspacePath(): Promise<string | null> {
+  private async readSavedWorkspace(): Promise<{ path: string; preparing?: string } | null> {
     const file = join(this.options.stateDirectory, 'workspace.json');
     // A dangling link or an unreadable record is a recovery case, never a fresh start.
     const entry = await lstat(file).catch(error => {
@@ -1364,7 +1368,39 @@ export class PaRuntime {
     if (!entry) return null;
     const saved = JSON.parse(await readFile(file, 'utf8'));
     if (typeof saved?.path !== 'string' || !isAbsolute(saved.path)) throw new Error('工作区发现记录无效。');
-    return saved.path;
+    if (saved.preparing !== undefined && typeof saved.preparing !== 'string') throw new Error('工作区准备记录无效。');
+    return saved;
+  }
+
+  private async setupDirectoryId(path: string): Promise<string> {
+    const info = await lstat(path, { bigint: true });
+    if (!info.isDirectory() || dirname(path) !== dirname(resolve(this.options.stateDirectory)) || !/^24pa-workspace-[a-zA-Z0-9]{6}$/.test(basename(path))) {
+      throw new Error('无法确认首次创建的文件夹，请核对工作区。');
+    }
+    return `${info.dev}:${info.ino}:${info.birthtimeNs}`;
+  }
+
+  private async recoverWorkspace(path: string, preparing?: string): Promise<{ path: string; initialize: false }> {
+    if (preparing !== undefined) {
+      // Only the same, owner-confirmed directory can resume an interrupted setup.
+      // Never recreate a missing directory or put a template over existing data.
+      if (await this.setupDirectoryId(path) !== preparing) throw new Error('首次创建的文件夹已变更，请核对工作区。');
+      if (!(await readdir(path)).length) await this.createWorkspaceTemplate(path);
+    } else {
+      if (!isAbsolute(path) || !(await stat(join(path, 'AGENTS.md')).catch(() => null))?.isFile()) {
+        throw new Error('找不到原工作区的设置文件，请先恢复原文件夹或选择正确的文件夹。');
+      }
+      // Normal SQLite open and identity lookup may create missing files. Do not
+      // invoke them during recovery unless both pieces of the old ledger exist.
+      const { config } = await readWorkspaceConfiguration(path);
+      if (config.storage === 'sqlite') {
+        const db = await stat(join(path, 'data', 'pa24.db')).catch(() => null);
+        const identity = await readFile(join(path, '.24pa', 'ledger-identity.json'), 'utf8').catch(() => '');
+        if (!db?.isFile() || db.size === 0 || !identity) throw new Error('找不到原账本或身份记录，请从同一份备份恢复完整的工作区。');
+        parseWorkspaceIdentity(identity);
+      }
+    }
+    return { path, initialize: false };
   }
 
   async stop(): Promise<void> {
@@ -1472,10 +1508,8 @@ export class PaRuntime {
       }
       // A stale registry entry must never manufacture a replacement for lost data.
       if (this.setupState === 'recovery') {
-        if (!isAbsolute(path) || !(await stat(join(path, 'AGENTS.md')).catch(() => null))?.isFile()) {
-          throw new Error('找不到原工作区的设置文件，请先恢复原文件夹或选择正确的文件夹。');
-        }
-        return { path, initialize: false };
+        const saved = await this.readSavedWorkspace().catch(() => null);
+        return this.recoverWorkspace(path, saved?.path === path ? saved.preparing : undefined);
       }
       return { path, initialize };
     });
@@ -1487,7 +1521,7 @@ export class PaRuntime {
       if (this.setupState !== 'new' || !setup || setup.token !== token) throw new Error('新建工作区的确认已失效，请刷新后查看当前工作区。');
       this.firstSetup = null;
       this.configError = '工作区记录已变化，请核对原目录后重新绑定。';
-      if (await this.readSavedWorkspacePath()) throw new Error(this.configError);
+      if (await this.readSavedWorkspace()) throw new Error(this.configError);
 
       const path = await this.prepareFirstWorkspace(setup);
       return { path, initialize: false };
@@ -1503,7 +1537,7 @@ export class PaRuntime {
       // before writing any data, so even an incomplete workspace is findable.
       path = await mkdtemp(join(setup.directory, '24pa-workspace-'));
       this.configError = `工作区初始化未完成，请核对已创建的目录：${path}`;
-      await this.writeRuntimeJson(record, { path }, { createOnly: true });
+      await this.writeRuntimeJson(record, { path, preparing: await this.setupDirectoryId(path) }, { createOnly: true });
       reserved = true;
       await this.createWorkspaceTemplate(path);
       return path;
@@ -1511,8 +1545,8 @@ export class PaRuntime {
       // rmdir can only remove our empty directory. Keep all partial data and
       // any other discovery record. Only offer retry after checking the disk.
       if (!path || await rmdir(path).then(() => true, () => false)) {
-        if (reserved && await this.readSavedWorkspacePath() === path) await rm(record);
-        if (!await this.readSavedWorkspacePath()) {
+        if (reserved && (await this.readSavedWorkspace())?.path === path) await rm(record);
+        if (!await this.readSavedWorkspace()) {
           this.firstSetup = { ...setup, token: randomUUID() };
           this.configError = '尚未创建工作区，请刷新后重试。';
         }

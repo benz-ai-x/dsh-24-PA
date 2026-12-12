@@ -1,4 +1,4 @@
-import { readdir, stat, symlink } from 'node:fs/promises';
+import { mkdtemp, readdir, rename, stat, symlink } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { action } from '../../lib/panel.js';
@@ -147,4 +147,39 @@ it('发现记录写入失败不遗留模板，重启仍可安全确认一次', a
   await restarted.start();
   await start(restarted.snapshot().setupToken, {}, restarted);
   expect(await created()).toHaveLength(1);
+});
+
+it.each([false, true])('首次登记后尚未写模板即中断，只能续建确认过的同一目录（目录被替换=%s）', async replaced => {
+  await mkdir(f.options.stateDirectory);
+  const path = await mkdtemp(join(f.root, '24pa-workspace-'));
+  const info = await stat(path, { bigint: true });
+  const preparing = [info.dev, info.ino, info.birthtimeNs].join(':');
+  await writeFile(record, JSON.stringify({ path, preparing }));
+  if (replaced) { await rename(path, join(f.root, 'preserved')); await mkdir(path); }
+  await f.rt.start();
+  if (replaced) {
+    expect(f.rt.snapshot().setupState).toBe('recovery');
+    expect(await readdir(path)).toEqual([]);
+  } else {
+    expect(f.rt.snapshot()).toMatchObject({ setupState: 'ready', workspace: { path } });
+    expect(JSON.parse(await readFile(record, 'utf8'))).toEqual({ path });
+    expect((await stat(join(path, 'data', 'pa24.db'))).size).toBeGreaterThan(0);
+  }
+  expect(await created()).toEqual([basename(path)]);
+});
+
+it.each(['data/pa24.db', '.24pa/ledger-identity.json'])('历史工作区缺少 %s 不补建，恢复后复用同一会话', async file => {
+  await f.rt.start();
+  const { workspace } = await start(f.rt.snapshot().setupToken);
+  await f.rt.stop();
+  const missing = join(workspace.path, file);
+  await rename(missing, join(f.root, 'preserved'));
+  const restarted = f.make();
+  await restarted.start();
+  expect(restarted.snapshot().setupState).toBe('recovery');
+  const recover = () => action(restarted, { type: 'workspace.bind', workspaceBinding: null, path: workspace.path });
+  await expect(recover()).rejects.toThrow(/恢复完整的工作区/);
+  await expect(stat(missing)).rejects.toMatchObject({ code: 'ENOENT' });
+  await rename(join(f.root, 'preserved'), missing);
+  expect((await recover()).workspace.localSessionId).toBe(workspace.localSessionId);
 });
