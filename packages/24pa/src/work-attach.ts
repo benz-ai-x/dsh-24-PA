@@ -67,10 +67,9 @@ export const sameNames = (left: readonly string[], right: readonly string[]): bo
 export class WorkAttach {
   constructor(private readonly deps: { db: PaDb; repos: Repos }) {}
 
-  /** The work a reply names, by the id of the message it quotes: one item's result, the acceptance receipt of
-   * a turn, the owner's own message, or a question of the entry's that the reply answers. */
-  async locate(parentMessageId: string, weixin?: WeixinIdentity): Promise<Located> {
-    return weixin ? this.locateWeixin(parentMessageId, '', weixin) : this.resolve(parentMessageId);
+  /** The work or question a Feishu reply quotes. */
+  locate(parentMessageId: string): Promise<Located> {
+    return this.resolve(parentMessageId);
   }
 
   /** A number and a quote must agree. A missing quote does not authorize
@@ -96,9 +95,12 @@ export class WorkAttach {
     const matches = located.candidates.filter(candidate => candidate.item.id === id);
     if (matches.length !== 1) return invalid;
     if (located.kind === 'answer' || located.candidates.length === 1) return located;
-    // A number inside “不是 [编号]，是另一项” is not an affirmative selection.
-    const leading = text.trim().replace(/^(?:交办(?:编号)?|编号)\s*[:：]?\s*/u, '');
-    if (!leading.startsWith(id) && pickItem(located.candidates, text)?.item.id !== id) return located;
+    // Require the whole message to select the number. Extra clauses can
+    // reverse an apparent choice, e.g. “交办 [编号] 不选，选第二项”.
+    const choice = text.trim().replace(/^(?:我选|选择|选|是)\s*/u, '')
+      .replace(/^(?:交办(?:编号)?|事项编号|编号)\s*(?:[:：]\s*)?/u, '');
+    const number = /^(pa24-work-[a-zA-Z0-9_-]+)(?:\s*(?:[,，:：]\s*)?(?:请)?(?:继续(?:办理)?|接着办|查[看询]?(?:进度|状态)))?[。.!！]?$/u.exec(choice)?.[1];
+    if (number !== id) return located;
     return { kind: 'work', candidates: matches, reason: 'owner_number' };
   }
 

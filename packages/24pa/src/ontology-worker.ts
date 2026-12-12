@@ -10,11 +10,11 @@ import type { Repos } from './repo/index.js';
 import { decisionItemId } from './repo/routing-eval.js';
 import { triggerEventId, triggerIdentity, triggerRouteKey, type TriggerEventRow } from './repo/trigger-event.js';
 import type { WorkItemRow } from './repo/work.js';
-import { weixinEventId, weixinIdentity } from './repo/weixin.js';
+import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
 import type { CapabilityGrant, GrantTarget, WorkMandate } from './repo/work-mandate.js';
 import { skillHash } from './skill-package.js';
 import { readOnlyWorkActions } from './task-plan-access.js';
-import { sameWeixinIdentity, weixinNativeId, type WeixinIdentity } from './weixin-protocol.js';
+import type { WeixinIdentity } from './weixin-protocol.js';
 import { writeBasisInItem } from './work-authorization.js';
 
 const pilotPrefix = 'workspace-v1:';
@@ -102,22 +102,11 @@ export function weixinGrantAllowed(role: string, access: WorkMandate['access'], 
  * target can also be a Worker holding this message as a supplement. */
 export async function checkWeixinEntry(repos: Repos, workspaceId: string, sessionId: string, trigger: TriggerEventRow): Promise<WeixinIdentity> {
   const binding = await repos.weixin.active(workspaceId);
-  if (!workspaceId || !sessionId || !binding?.enabled || !binding.session_ready || binding.session_id !== sessionId
-    || trigger.workspace_id !== workspaceId || trigger.source !== 'weixin' || trigger.kind !== 'message.received'
-    || trigger.session_id !== sessionId || trigger.binding_generation !== binding.generation) throw entryChanged();
+  if (!sessionId || !binding?.enabled || !binding.session_ready || binding.session_id !== sessionId) throw entryChanged();
   const identity = weixinIdentity(binding);
-  const origin = await repos.inbox.get(trigger.origin_event_id), event = origin?.payload;
-  const nativeId = weixinNativeId(event?.nativeId);
-  if (!nativeId || !event || !sameWeixinIdentity(event, identity) || event.rejection !== null
-    || (event.replyTo !== null && !weixinNativeId(event.replyTo)) || origin?.source !== 'weixin' || origin.kind !== 'message'
-    || origin.binding_generation !== identity.generation || ['rejected', 'duplicate'].includes(origin.status)
-    || weixinEventId(identity, nativeId) !== trigger.origin_event_id || nativeId !== trigger.origin_message_id
-    || typeof event.text !== 'string' || !event.text.trim() || event.text.trim() !== trigger.text
-    || !isDeepStrictEqual(trigger.reply_target, identity)) throw entryChanged();
-  const source = { kind: 'weixin' as const, account: identity.accountId, owner: identity.ownerId,
-    generation: identity.generation, originEventId: origin.event_id };
-  if (trigger.source_identity !== triggerIdentity(source) || trigger.id !== triggerEventId(workspaceId, source)
-    || trigger.route_key !== triggerRouteKey(workspaceId, source)) throw entryChanged();
+  const origin = await repos.inbox.get(trigger.origin_event_id);
+  if (!origin || ['rejected', 'duplicate'].includes(origin.status)
+    || !matchesWeixinInput(workspaceId, identity, trigger, origin) || await repos.weixin.inputClosed(origin.event_id)) throw entryChanged();
   return identity;
 }
 

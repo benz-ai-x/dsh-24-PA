@@ -1,5 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { PlanConversation, WeixinPlanRefusal } from '../../lib/plan-conversation.js';
+import { routingFixture } from '../helpers/routing-runtime.mjs';
+import { taskPlanFingerprint } from '../../lib/task-plan-access.js';
 import { PaRuntime } from '../../lib/runtime.js';
 
 function conversation() {
@@ -60,4 +62,32 @@ it('微信新目标返回刚创建的关联交办，保留旧交办编号供追�
     captureOwnerInput: async () => ({ kind: 'weixin', messages: [{ text: '以交办 ' + old.id + ' 新建目标' }] }), changeWork: async () => ({ workId: 'new' }), remoteWorkView: PaRuntime.prototype.remoteWorkView };
   await expect(PaRuntime.prototype.control.call(runtime, { action: 'new-goal', workId: 'pa24-work-memo-other' }, { id: 'wx-session' })).rejects.toThrow('交办编号');
   expect(await PaRuntime.prototype.control.call(runtime, { action: 'new-goal', workId: old.id }, { id: 'wx-session' })).toMatchObject({ work: { id: 'new', title: '新目标', status: 'queued', result: null } });
+});
+
+it.each([false, true])('微信提醒按受理时的权限办理，切换后当前试点=%s', async pilot => {
+  const f = await routingFixture({ config: { enabledWorkers: ['reminders'] } });
+  try {
+    if (pilot) {
+      f.options.env.PA24_ROUTER_WORKSPACES = (await f.catalog()).workspaceId;
+      await f.restart();
+    }
+    const target = { accountId: 'bot', ownerId: 'owner', sessionId: 'wx-session', generation: 'original' };
+    const issue = async (key, sourceId) => {
+      const id = 'pa24-work-reminders-' + key;
+      await f.repos.workItems.insert({ id, title: '原交办', role: 'reminders', instruction: '查询清单', status: 'running',
+        parent_session_id: target.sessionId, child_session_id: id, origin: 'weixin', delivery: 'weixin', delivery_target: target,
+        owner_input: { kind: 'weixin', sourceId, remoteIdentity: target, messages: [{ id: sourceId, text: '查询清单' }] } });
+      return { id };
+    };
+    const old = await issue(crypto.randomUUID(), 'old');
+    const plan = await issue(taskPlanFingerprint([target.sessionId, 'plan']), 'plan');
+    const list = agent => f.rt.work({ action: 'reminder_list' }, agent);
+    expect(await list(old)).toMatchObject({ rules: [], occurrences: [] });
+    expect(await list(plan)).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: ['digest_list', 'digest_control', 'digest_enable'] });
+    expect(await f.rows('select work_item_id, action, code from pa24.action_refusal')).toEqual([
+      { work_item_id: plan.id, action: 'reminder_list', code: 'not_granted' },
+    ]);
+    const changed = await issue(taskPlanFingerprint([target.sessionId, 'original']), 'other');
+    expect(await f.rt.work({ action: 'digest_list' }, changed)).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: [] });
+  } finally { await f.cleanup(); }
 });

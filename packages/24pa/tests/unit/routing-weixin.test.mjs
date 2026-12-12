@@ -7,6 +7,9 @@ import { createRepos } from '../../lib/repo.js';
 import { weixinIdentity } from '../../lib/repo/weixin.js';
 import { WorkRouter } from '../../lib/work-router.js';
 import { RoutingEntry } from '../../lib/routing-entry.js';
+import { WeixinAccess } from '../../lib/weixin-access.js';
+import { recoverWeixinReply } from '../../lib/weixin-recovery.js';
+import { InboxLifecycle } from '../../lib/inbox-lifecycle.js';
 import { RoutingTools } from '../../lib/routing-tools.js';
 import { assertRoutedEntry, checkEntry, pilotPolicy } from '../../lib/ontology-worker.js';
 import { workResultDelivery } from '../../lib/work-completion.js';
@@ -85,7 +88,7 @@ async function accept() {
   return { ...state, item, ...await assertRoutedEntry(context, item) };
 }
 
-it('同一分派入口按渠道独立排行，微信重评只能由微信原会话结算', async () => {
+it('同一分派入口按渠道独立排行，微信已消费后失败只结算原输入并继续下一条', async () => {
   const first = await arrive(), id = first.row.event_id;
   const { trigger } = await entry.receive(first);
   const next = await arrive('2');
@@ -100,15 +103,11 @@ it('同一分派入口按渠道独立排行，微信重评只能由微信原会�
   expect((await repos.routingEvals.activeForTrigger(other.id)).delivered_at).toBeNull();
   const settle = () => repos.inbox.mark(id, { status: 'delivered' });
   await entry.turnEnd(1, [id], '', { failed: true, settle });
-  const retry = await repos.routingEvals.activeForTrigger(trigger.id);
-  expect(retry.seq).toBe(2);
-  const request = 'weixin-eval:' + retry.id;
-  expect(submissions[2]).toEqual([request, identity.sessionId]);
+  expect(await repos.routingEvals.activeForTrigger(trigger.id)).toBeNull();
+  const request = 'weixin:' + next.row.event_id;
+  expect(submissions.slice(2)).toEqual([[request, identity.sessionId]]);
   expect(await repos.inbox.leadInput(request, feishu)).toBeNull();
-  expect(await repos.inbox.leadInput('weixin:' + id, identity.sessionId)).toBeNull();
-  expect(await repos.inbox.leadInput(request, identity.sessionId)).toMatchObject({ event_id: id });
-  await entry.turnEnd(2, [id], '收到', { settle });
-  expect(submissions[3]).toEqual(['weixin:' + next.row.event_id, identity.sessionId]);
+  expect(await repos.inbox.leadInput(request, identity.sessionId)).toMatchObject({ event_id: next.row.event_id });
   expect((await repos.routingEvals.activeForTrigger(other.id)).seq).toBe(1);
 });
 
@@ -275,3 +274,61 @@ it('同账号同主人重新绑定，同号只认当前代次，不能读取或�
   expect(revokes[0].reason).not.toContain(item.title);
   expect((await repos.workItems.get(item.id)).mandate_state).toBe('active');
 });
+
+it('停用后核对关闭的等候消息不可在启用或重启时重新办理', async () => {
+  const first = await open('查日程');
+  const next = await arrive('2', '创建待办缴费');
+  const { trigger, waiting } = await entry.receive(next);
+  expect(waiting).toBe(true);
+  const change = async action => {
+    const b = await repos.weixin.active(workspaceId);
+    await repos.weixin.change(b.generation, b.version, action, (await repos.weixin.impact(b.generation)).fingerprint);
+  };
+  await change('disable');
+  await entry.restart({ allowed: () => false });
+  await repos.inbox.resetProcessing();
+  await repos.weixin.reviewInput({ eventId: next.row.event_id, generation: identity.generation,
+    requestId: 'input-review-1234567', actorSessionId: 'local', evidence: '已确认停止该请求' });
+  await change('enable');
+  await expect(checkEntry(context, trigger)).rejects.toThrow('原话');
+  await entry.restart({ allowed: () => true });
+  expect(await repos.routingEvals.forTrigger(trigger.id)).toEqual([]);
+  expect(submissions).toEqual([['weixin:' + first.eventId, identity.sessionId]]);
+  expect((await repos.inbox.get(next.row.event_id)).status).toBe('delivered');
+});
+
+it.each(['正常答复', '超时后重启', '中断后重启', '已接单停用试点', '已接单在线恢复', '已接单超时', '错代次回执', '缺少原回合'])(
+  '微信沿原回合恢复，不重复接单或补投：%s', async scenario => {
+    const accepted = scenario.includes('接单') || scenario.includes('回执');
+    const { eventId, trigger, input } = accepted ? await accept() : await open('原交办进度');
+    const ended = scenario !== '缺少原回合';
+    const history = [{ type: 'turn/start', data: { turn: 1 } }, { type: 'user/message', data: input },
+      { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: '原答复' }] } } }];
+    if (ended) history.push({ type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
+    const session = { id: identity.sessionId, header: { cwd: root }, ownEvents: () => history };
+    let flushed = false;
+    const host = { sessions: { get: () => session, flush: async () => flushed } };
+    const weixin = new WeixinAccess({ host, context: () => ({ repo: repos.weixin, outbox: repos.outbox, workspaceId }) });
+    const inbox = new InboxLifecycle({ repo: () => repos.inbox });
+    const recover = async () => recoverWeixinReply({ repos, host, workspaceId, cwd: root, inbox, weixin }, await repos.inbox.get(eventId), trigger);
+    const outbox = () => repos.outbox.weixinRows(identity.generation);
+    await expect(recover()).rejects.toThrow('持久化');
+    expect(await outbox()).toHaveLength(0);
+    if (scenario === '错代次回执') await db.query("update pa24.routing_receipt set binding_generation = 'other'");
+    if (scenario.includes('超时')) {
+      await db.query('update pa24.routing_eval set due_at = $1 where trigger_id = $2', [new Date(0), trigger.id]);
+      await entry.sweep();
+    } else if (scenario === '已接单停用试点') await RoutingEntry.recover(repos);
+    else if (scenario === '中断后重启') await entry.restart({ allowed: () => true });
+    flushed = true;
+    await recover(); await recover();
+    if (scenario === '超时后重启') await entry.restart({ allowed: () => true });
+    const held = !ended || scenario === '错代次回执';
+    expect((await repos.inbox.get(eventId)).status).toBe(held ? 'admitted' : 'delivered');
+    const sent = await outbox();
+    expect(sent).toHaveLength(held ? 0 : 1);
+    if (!held) expect(sent[0]).toMatchObject({ segment_group: 'reply:' + eventId + ':1', delivery_target: identity,
+      content: { text: accepted ? expect.stringContaining('pa24-work-tasks-') : '原答复' } });
+    expect(submissions).toHaveLength(1);
+    expect(await repos.routingEvals.forTrigger(trigger.id)).toHaveLength(1);
+  });

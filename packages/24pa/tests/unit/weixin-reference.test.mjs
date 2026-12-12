@@ -142,11 +142,9 @@ describe('微信引用沿原代次核对原消息、合并回执和具体运行'
     await access.enqueue(receipt.outbox_key, identity, input, receipt.text);
     await send('201');
     expect((await repos.routingReceipts.get(receipt.id)).message_id).toBe('201');
-    const listed = await attach.locate('201', identity);
+    const listed = await attach.locateWeixin('201', '查进度', identity);
     expect(listed.candidates.map(row => row.item.id)).toEqual(ids);
-    expect((await attach.locate('101', identity)).candidates.map(row => row.item.id)).toEqual(ids);
-    expect((await attach.locateWeixin('201', `交办 ${ids[1]} 继续`, identity)).candidates.map(row => row.item.id)).toEqual([ids[1]]);
-    expect((await attach.locateWeixin('201', `不是 ${ids[1]}，是另一项`, identity)).candidates).toHaveLength(2);
+    expect((await attach.locateWeixin('101', '查进度', identity)).candidates.map(row => row.item.id)).toEqual(ids);
     expect(await attach.locateWeixin('201', 'pa24-work-tasks-not-in-list', identity)).toEqual({ kind: 'invalid' });
     expect(await attach.locateWeixin('201', ids.join('、'), identity)).toEqual({ kind: 'invalid' });
     expect(weixinWorkIds(`第1条 123 ${ids[0]}，再说一次 ${ids[0]}`)).toEqual([ids[0]]);
@@ -154,15 +152,33 @@ describe('微信引用沿原代次核对原消息、合并回执和具体运行'
     const question = await attach.offer(supplement, listed.candidates);
     await access.enqueue(question.key, identity, { inboxEventId: supplement.origin_event_id }, question.text);
     await send('202');
-    const shown = await attach.locate('202', identity);
+    const shown = await attach.locateWeixin('202', '第二项', identity);
     expect(shown).toMatchObject({ kind: 'answer', supplement, earlier: [] });
     expect(shown.candidates.map(row => row.item.id)).toEqual(ids);
     const answer = await receive('103', `编号 ${ids[1]}`, '202');
     const context = await returned(supplement, shown.candidates[1], 'owner_answer', [answer]);
     expect((await quotedWork(context, supplement, 'tasks')).item.id).toBe(ids[1]);
     await db.query('delete from pa24.routing_receipt_member where work_item_id = $1', [ids[0]]);
-    for (const id of ['101', '201', '202']) expect(await attach.locate(id, identity)).toEqual({ kind: 'invalid' });
+    for (const id of ['101', '201', '202']) expect(await attach.locateWeixin(id, '查进度', identity)).toEqual({ kind: 'invalid' });
     await expect(quotedWork(context, supplement, 'tasks')).rejects.toThrow();
+  });
+
+  it('引用多项回执，编号前后有否定、改选或疑问都要澄清，明确选定才交给一项', async () => {
+    const { origin, ids, receipt } = await accept(['查待办', '查另一份待办']);
+    await access.enqueue(receipt.outbox_key, identity, { inboxEventId: origin.origin_event_id }, receipt.text);
+    await send('201');
+    const [first, second] = ids;
+    for (const words of [`交办 ${first} 不选，选第二项`, `不是 ${first}，是另一项`, `${first}，改选第二项`,
+      `编号 ${first} 继续？`, `交办 ${first} 继续，还是第二项`, `${first} 排除`]) {
+      const located = await attach.locateWeixin('201', words, identity);
+      expect(located.kind).toBe('work');
+      expect(located.candidates.map(row => row.item.id), words).toEqual(ids);
+    }
+    for (const words of [second, `交办 ${second} 继续`, `交办编号 ${second}，请继续办理。`, `我选编号 ${second}`]) {
+      const selected = await attach.locateWeixin('201', words, identity);
+      expect(selected.reason).toBe('owner_number');
+      expect(selected.candidates.map(row => row.item.id), words).toEqual([second]);
+    }
   });
 
   it('微信已接纳，保存回执号时中断只补账；同一代次的另一份回执冒用同号则拒绝', async () => {
@@ -179,17 +195,17 @@ describe('微信引用沿原代次核对原消息、合并回执和具体运行'
         return weixinSendReceipt({ http: 200, data: { message_id: '207' } });
       } } } });
     await worker.drain();
-    expect(await attach.locate('207', identity)).toEqual({ kind: 'invalid' });
+    expect(await attach.locateWeixin('207', '查进度', identity)).toEqual({ kind: 'invalid' });
     expect((await repos.outbox.byInbox(origin.origin_event_id))[0]).toMatchObject({ status: 'pending', message_id: '207' });
     fail = false;
     await db.query('update pa24.outbox set next_attempt_at = null');
     await worker.drain();
     expect(sends).toBe(1);
-    expect(await attach.locate('207', identity)).toMatchObject({ kind: 'work', reason: 'quoted_receipt' });
+    expect(await attach.locateWeixin('207', '查进度', identity)).toMatchObject({ kind: 'work', reason: 'quoted_receipt' });
     await repos.routingReceipts.open({ ...receipt, id: 'conflict', outbox_key: 'another-group' }, db);
     await repos.routingReceipts.deliver('another-group', '207');
     expect(await repos.routingReceipts.membersOf('weixin', '207', receipt.delivery_identity, identity.generation)).toEqual([]);
-    expect(await attach.locate('207', identity)).toEqual({ kind: 'invalid' });
+    expect(await attach.locateWeixin('207', '查进度', identity)).toEqual({ kind: 'invalid' });
   });
 
   it('后段原生号命中同一结果，另一渠道无关，未送达、重号和错运行不会串单', async () => {
@@ -199,23 +215,23 @@ describe('微信引用沿原代次核对原消息、合并回执和具体运行'
     await send('203', '204');
     const lookup = new WeixinReference(repos, LEDGER.workspaceId, identity);
     expect(await lookup.message('204')).toMatchObject({ kind: 'result', workItemId: workId, run: { id: run }, text: `「查待办」已完成：\n${body}` });
-    expect(await attach.locate('204', identity)).toMatchObject({ kind: 'work', reason: 'quoted_result' });
+    expect(await attach.locateWeixin('204', '查进度', identity)).toMatchObject({ kind: 'work', reason: 'quoted_result' });
     expect(await attach.locate('204')).toEqual({ kind: 'none' });
-    expect(await attach.locate('999', identity)).toEqual({ kind: 'invalid' });
+    expect(await attach.locateWeixin('999', '查进度', identity)).toEqual({ kind: 'invalid' });
     const [first] = await repos.messageRoutes.weixinDeliveries(identity.generation, '203');
     await db.query('update pa24.outbox set content = $1 where id = $2', [JSON.stringify({ text: '其他内容' }), first.id]);
-    expect(await attach.locate('204', identity)).toEqual({ kind: 'invalid' });
+    expect(await attach.locateWeixin('204', '查进度', identity)).toEqual({ kind: 'invalid' });
     await db.query('update pa24.outbox set content = $1 where id = $2', [JSON.stringify(first.content), first.id]);
     await db.query("update pa24.outbox set status = 'unknown' where message_id = '204'");
-    expect(await attach.locate('203', identity)).toEqual({ kind: 'invalid' });
+    expect(await attach.locateWeixin('203', '查进度', identity)).toEqual({ kind: 'invalid' });
     await db.query("update pa24.outbox set status = 'sent' where message_id = '204'");
     await receive('204', '同号来信');
-    expect(await attach.locate('204', identity)).toEqual({ kind: 'invalid' });
+    expect(await attach.locateWeixin('204', '查进度', identity)).toEqual({ kind: 'invalid' });
     await db.query("update pa24.outbox set message_id = '203' where message_id = '204'");
-    expect(await attach.locate('203', identity)).toEqual({ kind: 'invalid' });
+    expect(await attach.locateWeixin('203', '查进度', identity)).toEqual({ kind: 'invalid' });
     await db.query("update pa24.outbox set message_id = '204' where segment_index = 1");
     await db.query("update pa24.worker_run set work_item_id = 'other' where id = $1", [run]);
-    expect(await attach.locate('203', identity)).toEqual({ kind: 'invalid' });
+    expect(await attach.locateWeixin('203', '查进度', identity)).toEqual({ kind: 'invalid' });
   });
 
   it('同一交办先后送达两份不同列表时，交办编号无法选定某份，引用原生号分别定位', async () => {
@@ -238,7 +254,7 @@ describe('微信引用沿原代次核对原消息、合并回执和具体运行'
     expect(await wx.numberedResult(workId)).toBeNull();
     await send(null);
     expect(await wx.numberedResult(workId)).toMatchObject({ kind: 'result', run: { id: run } });
-    expect(await attach.locate('1', identity)).toEqual({ kind: 'invalid' });
+    expect(await attach.locateWeixin('1', '查进度', identity)).toEqual({ kind: 'invalid' });
     const trigger = await receive('103', `交办 ${workId} 把这条待办截止改到明天`);
     const located = await attach.locateWeixin(null, trigger.text, identity);
     expect(located).toMatchObject({ kind: 'work', reason: 'owner_number' });
@@ -253,7 +269,7 @@ describe('微信引用沿原代次核对原消息、合并回执和具体运行'
     const binding = await repos.weixin.get(identity.generation);
     const affected = await repos.weixin.impact(binding.generation);
     await repos.weixin.change(binding.generation, binding.version, 'disable', affected.fingerprint);
-    expect(await attach.locate('101', identity)).toEqual({ kind: 'invalid' });
+    expect(await attach.locateWeixin('101', '查进度', identity)).toEqual({ kind: 'invalid' });
     await expect(quotedWork(context, trigger, 'tasks')).rejects.toThrow();
   });
 });

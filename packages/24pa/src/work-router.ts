@@ -186,6 +186,10 @@ export class WorkRouter {
       for (const item of items) if (!(await routingDecisions.acceptedFor(evaluation.trigger_id, item.decision_item_id, tx))) undecided += 1;
       if (items.length && !undecided) return { outcome: 'decided', eval: (await routingEvals.close(evalId, 'decided', tx))! };
 
+      // The WeChat host already took this input. Recover its own durable
+      // turn or receipt, even if no item had been accepted before expiry.
+      if (trigger?.source === 'weixin') return { outcome: 'decided', eval: (await routingEvals.close(evalId, 'interrupted', tx))! };
+
       // Expired evaluations directly before this one, counted back to the nearest one that ended otherwise.
       const earlier = (await routingEvals.forTrigger(evaluation.trigger_id, tx)).filter(row => row.seq < evaluation.seq);
       let expiries = 0;

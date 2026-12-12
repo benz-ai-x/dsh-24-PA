@@ -50,33 +50,6 @@ it('WX-05 同回合采用多条微信原文，逐条保留 Inbox 与宿主消息
   expect(captured.sourceId).toBe('input-b'); // Keep old readers compatible; recovery must use every association.
 });
 
-it.each([
-  ['已答复', 'closed', 'answered', false, identity.sessionId, true],
-  ['消费后中断', 'closed', 'interrupted', false, identity.sessionId, true],
-  ['评估尚未结束', 'active', null, false, identity.sessionId, false],
-  ['已生成单独回执', 'closed', 'answered', true, identity.sessionId, false],
-  ['补充在子会话', 'closed', 'answered', false, 'worker-id', false],
-])('微信试点冷恢复只补原回合普通答复 %s', async (_, status, reason, receipt, target, expected) => {
-  const row = { source: 'weixin', event_id: 'input-b', status: 'admitted', request_id: 'weixin:input-b',
-    target_session: target, binding_generation: identity.generation, payload: identity };
-  const trigger = { id: 'linked', session_id: identity.sessionId };
-  const notifyEntry = vi.fn();
-  const history = [events[0], { type: 'user/message', data: { ...input, source: { kind: 'user', rpcId: row.request_id } } },
-    { type: 'assistant/message', data: { turn: 2, message: { content: [{ type: 'text', text: '原答复' }] } } },
-    { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } }];
-  const runtime = { workspace: { statePath: '/workspace' }, backupWorkspaceId: 'workspace-id', gate: (_key, work) => work(), notifyEntry,
-    ctx: { sessions: { get: () => ({ id: identity.sessionId, header: { cwd: '/workspace' }, ownEvents: () => history }), flush: async () => true } },
-    inboxLifecycle: { restore: () => {}, complete: async (_session, _requests, submit) => submit(row.event_id) },
-    repos: { inbox: { listAdmitted: async () => [row], get: async () => row, mark: vi.fn() },
-      triggerEvents: { byOrigin: async () => trigger }, routingEvals: { forTrigger: async () => [{ id: 'eval', seq: 1, status, reason }] },
-      routingReceipts: { forEvaluation: async () => receipt ? { text: '接纳回执' } : null },
-      weixin: { get: async () => ({ workspace_id: 'workspace-id', account_id: identity.accountId, owner_id: identity.ownerId,
-        session_id: identity.sessionId, generation: identity.generation }) } } };
-  await PaRuntime.prototype.reconcileWeixinInputs.call(runtime);
-  expect(notifyEntry.mock.calls).toEqual(expected ? [['reply:input-b:2', '原答复', trigger]] : []);
-  expect(runtime.repos.inbox.mark).not.toHaveBeenCalled();
-});
-
 it.each([false, true])('微信补充已采用后中断，仅凭原运行及投递补账一次，含澄清选择=%s', async choice => {
   const db = new SqliteDb(':memory:');
   try {
@@ -121,3 +94,53 @@ it.each([false, true])('微信补充已采用后中断，仅凭原运行及投�
     expect((await db.query('select dedup_key, status from pa24.outbox')).rows).toEqual([{ dedup_key: 'result', status: 'pending' }]);
   } finally { await db.close(); }
 });
+
+it.each(['idle', 'missing', 'running', 'queued', 'cold-queue', 'other-parent', 'other-workspace', 'other-generation', 'unrelated-missing'])(
+  '电脑端按微信补充实际接纳的子会话核对关闭：%s', async scenario => {
+    const { fixture } = await import('../helpers/runtime.mjs');
+    const f = await fixture();
+    try {
+      const { rt, ctx, storedSessions } = f;
+      const cwd = await f.workspace('workspace');
+      await rt.bind(cwd); await rt.openLocalSession();
+      const { repos, db, backupWorkspaceId } = rt;
+      const registration = await repos.weixin.register(backupWorkspaceId, 'bot', 'owner');
+      const binding = await repos.weixin.activate(registration.generation, null), target = weixinIdentity(binding);
+      const text = '说下进展', child = 'worker-child', nativeId = '101';
+      const { inserted: [eventId] } = await repos.weixin.receive(binding, 'cursor', [{ ...target, nativeId, text, replyTo: '100', rejection: null }]);
+      const { trigger } = await repos.triggerEvents.register({ sessionId: target.sessionId, text, replyTarget: target, originMessageId: nativeId,
+        source: { kind: 'weixin', account: 'bot', owner: 'owner', generation: target.generation, originEventId: eventId } }, db);
+      await repos.workItems.insert({ id: 'work', title: '原交办', role: 'memo', instruction: '查进展', origin: 'weixin', status: 'failed',
+        child_session_id: child, parent_session_id: target.sessionId, delivery: 'weixin',
+        delivery_target: scenario === 'other-generation' ? { ...target, generation: 'other' } : target });
+      await repos.routingDecisions.record({ id: 'attach', trigger_id: trigger.id, kind: 'attach', decision_item_id: 'item',
+        work_item_id: 'work', policy_version: 'test', reason_code: 'quoted_result' }, db);
+      await repos.triggerDispositions.record({ id: 'selected', trigger_id: trigger.id, kind: 'decision', decision_item_id: 'item',
+        decision_id: 'attach', work_item_id: scenario === 'unrelated-missing' ? 'other' : 'work' }, db);
+      await rt.inboxLifecycle.admit(child, eventId, 'followup:' + eventId, async () => 'native');
+      await repos.weixin.change(target.generation, binding.version, 'disable', (await repos.weixin.impact(target.generation)).fingerprint);
+      if (!scenario.endsWith('missing')) storedSessions.set(child, {
+        header: { id: child, origin: 'subagent', cwd: scenario === 'other-workspace' ? '/other' : cwd,
+          parentSession: { id: scenario === 'other-parent' ? 'other' : target.sessionId } },
+        events: scenario === 'cold-queue' ? [{ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0,
+          inserted: [{ id: 'native', source: { kind: 'agent-message', senderSessionId: target.sessionId } }] } }] : [],
+      });
+      ctx.sessionController.state = vi.fn(async ({ sessionId }, signal) => {
+        expect(sessionId).toBe(child); signal.throwIfAborted();
+        return { running: scenario === 'running', queue: scenario === 'queued' ? [{ id: 'native' }] : null };
+      });
+      const request = { workspaceBinding: rt.workspaceBinding, generation: target.generation, eventId, requestId: 'manual-review-12345',
+        confirm: true, evidence: '已人工核对原交办，关闭补充，不重新执行。' };
+      const close = () => rt.weixinDesktop(request, 'input-close');
+      const allowed = ['idle', 'missing'].includes(scenario);
+      if (allowed) {
+        await close(); await close();
+        await expect(rt.inboxLifecycle.assertIdle()).resolves.toBeUndefined();
+      } else await expect(close()).rejects.toThrow(/仍在运行或排队|归属/);
+      if (scenario.endsWith('missing')) expect(ctx.sessionController.state).not.toHaveBeenCalled();
+      expect((await repos.inbox.get(eventId)).status).toBe(allowed ? 'rejected' : 'admitted');
+      expect((await db.query('select event_id, request_id from pa24.weixin_input_review')).rows)
+        .toEqual(allowed ? [{ event_id: eventId, request_id: request.requestId }] : []);
+      expect(await repos.outbox.byInbox(eventId)).toEqual([]); expect(f.prompts).toEqual([]);
+    } finally { await f.cleanup(); }
+  });

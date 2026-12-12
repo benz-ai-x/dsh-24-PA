@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { PaDb, PaQueryer } from '../db.js';
-import { INVALID_WEIXIN_QUOTE, type WeixinEnvelope, type WeixinIdentity } from '../weixin-protocol.js';
+import { isDeepStrictEqual } from 'node:util';
+import type { InboxRow } from './inbox.js';
+import { triggerEventId, triggerIdentity, triggerRouteKey, type TriggerEventRow } from './trigger-event.js';
+import { INVALID_WEIXIN_QUOTE, sameWeixinIdentity, weixinNativeId, type WeixinEnvelope, type WeixinIdentity } from '../weixin-protocol.js';
 import { UNSETTLED_WORK_STATUSES } from './work.js';
 import { enqueueOutbox } from './outbox.js';
 
@@ -18,6 +21,23 @@ export const weixinIdentity = (row: WeixinBindingRow): WeixinIdentity => ({ gene
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const weixinEventId = (identity: WeixinIdentity, nativeId: string) =>
   `weixin-${digest([identity.accountId, identity.generation, 'message', nativeId, null])}`;
+
+/** A disabled binding can still own a receipt. Admission separately checks that
+ * the binding is current, enabled and has not been closed by the owner. */
+export function matchesWeixinInput(workspaceId: string | null, identity: WeixinIdentity, trigger: TriggerEventRow, row: InboxRow | null) {
+  const event = row?.payload, nativeId = weixinNativeId(event?.nativeId);
+  if (!workspaceId || !identity || !nativeId || trigger.workspace_id !== workspaceId || trigger.source !== 'weixin'
+    || trigger.kind !== 'message.received' || trigger.session_id !== identity.sessionId || trigger.binding_generation !== identity.generation
+    || row?.source !== 'weixin' || row.kind !== 'message' || row.binding_generation !== identity.generation
+    || row.event_id !== trigger.origin_event_id || weixinEventId(identity, nativeId) !== row.event_id
+    || nativeId !== trigger.origin_message_id || !sameWeixinIdentity(event, identity) || event.rejection !== null
+    || (event.replyTo !== null && !weixinNativeId(event.replyTo)) || !isDeepStrictEqual(trigger.reply_target, identity)
+    || typeof event.text !== 'string' || !event.text.trim() || event.text.trim() !== trigger.text) return false;
+  const source = { kind: 'weixin' as const, account: identity.accountId, owner: identity.ownerId,
+    generation: identity.generation, originEventId: row.event_id };
+  return trigger.source_identity === triggerIdentity(source) && trigger.id === triggerEventId(workspaceId, source)
+    && trigger.route_key === triggerRouteKey(workspaceId, source);
+}
 
 async function binding(tx: PaQueryer, generation: string, lock = false): Promise<WeixinBindingRow> {
   const row = (await tx.query<WeixinBindingRow>(`select * from pa24.weixin_binding where generation = $1${lock ? ' for update' : ''}`, [generation])).rows[0];
@@ -49,6 +69,10 @@ export class WeixinRepo {
   /** #314: the access session was created again under the same id; what the old one held is gone. */
   async sessionRebuilt(generation: string): Promise<void> {
     await this.db.query('update pa24.weixin_binding set session_rebuilt_at = now(), updated_at = now() where generation = $1', [generation]);
+  }
+  async inputClosed(eventId: string): Promise<boolean> {
+    const review = await this.db.query('select 1 from pa24.weixin_input_review where event_id = $1', [eventId]);
+    return review.rowCount > 0;
   }
   async reviewInput(input: { eventId: string; generation: string; requestId: string; actorSessionId: string; evidence: string }): Promise<void> {
     await this.db.withTransaction(async tx => {

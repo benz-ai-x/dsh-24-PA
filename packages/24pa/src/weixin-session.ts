@@ -99,7 +99,7 @@ export class WeixinSessions {
   async close(): Promise<void> { for (const id of this.handles.keys()) await this.release(id); }
 }
 
-export type WeixinInputEvidence = { state: 'queued' | 'consumed' | 'unknown'; reason: string }
+export type WeixinInputEvidence = { state: 'queued' | 'consumed' | 'unknown'; reason: string; turn?: number }
   | { state: 'complete'; text: string; turn: number }
   | { state: 'canceled'; text: string };
 /** No new prompt or queue mutation. Incomplete/ambiguous evidence stays visible. */
@@ -124,7 +124,7 @@ export function inspectWeixinInput(session: DshSession, requestId: string): Weix
       const text = (last?.data.message?.content ?? []).filter((block: any) => block.type === 'text').map((block: any) => String(block.text ?? '')).join('\n').trim();
       if (text && Number.isInteger(end.data.turn)) return { state: 'complete', text, turn: end.data.turn };
     }
-    return { state: 'consumed', reason: '原消息已消费，但回合未完整结束；请核对原事项，不自动重办。' };
+    return { state: 'consumed', turn: end.data.turn, reason: '原消息已消费，但回合未完整结束；请核对原事项，不自动重办。' };
   }
   if (!ends.length && [...queues.values()].some(queue => queue.some(message => message.id === id))) return { state: 'queued', reason: '原消息仍在宿主持久队列，未重复提交；恢复执行状态待核对。' };
   return { state: 'consumed', reason: '原消息已接纳或消费，当前完成证据不足；未重新提交。' };

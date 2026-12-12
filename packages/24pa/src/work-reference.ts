@@ -1,12 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
-import { pickItem, sameNames } from './work-attach.js';
+import { pickItem, sameNames, type Located } from './work-attach.js';
 import { assertRoutedEntry, checkEntry, isPilotPolicy } from './ontology-worker.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { WorkItemRow } from './repo/work.js';
 import type { WorkMandate } from './repo/work-mandate.js';
 import type { SourceTarget } from './source-registry.js';
 import type { RoutingEntry } from './routing-entry.js';
-import type { WeixinIdentity } from './weixin-protocol.js';
 
 export type ReferenceContext = Parameters<typeof assertRoutedEntry>[0] & { routing: Pick<RoutingEntry, 'attach' | 'handback'> };
 type Context = ReferenceContext;
@@ -34,10 +33,31 @@ export async function verifiedRegistration({ repos, config, appId }: ReferenceCo
   return registration;
 }
 
+/** Reconstruct the reference from the verified owner message, both for a
+ * supplement and for any answer that selected one of its candidates. */
+async function locateReference(context: Context, trigger: TriggerEventRow) {
+  const { repos, routing } = context;
+  const identity = await checkEntry(context, trigger);
+  const payload = (await repos.inbox.get(trigger.origin_event_id))?.payload;
+  if (identity) {
+    if (!trigger.text) throw uncertain();
+    return { identity, quoted: await routing.attach.locateWeixin(payload?.replyTo, trigger.text, identity) };
+  }
+  const parent = payload?.parentMessageId;
+  if (typeof parent !== 'string' || !parent) throw uncertain();
+  const quoted = await routing.attach.locate(parent);
+  if (quoted.kind === 'work' && quoted.reason === 'quoted_receipt') {
+    const receipt = await repos.routingReceipts.byMessage('feishu', parent);
+    if (receipt?.delivery_identity !== trigger.source_identity || receipt.lead_session_id !== trigger.session_id
+      || receipt.binding_generation != null || !receipt.text) throw uncertain();
+  }
+  return { identity, quoted };
+}
+
 // Re-open the precise question the owner answered, including the order shown
 // to them before an upgrade. The attachment alone cannot authorize a write.
 async function verifyChoice(context: Context, trigger: TriggerEventRow, decisionId: string, workId: string) {
-  const { repos, routing } = context;
+  const { repos } = context;
   const inputs = await repos.triggerDispositions.decisionInputs(decisionId);
   const ids = inputs.map(row => row.trigger_id);
   if (ids.length < 2 || inputs.some(row => row.work_item_id !== workId)) throw uncertain();
@@ -47,11 +67,7 @@ async function verifyChoice(context: Context, trigger: TriggerEventRow, decision
     const answer = await repos.triggerEvents.get(id);
     if (!answer?.text || answer.source !== trigger.source || answer.source_identity !== trigger.source_identity
       || answer.binding_generation !== trigger.binding_generation || answer.session_id !== trigger.session_id) throw uncertain();
-    const identity = await checkEntry(context, answer);
-    const payload = (await repos.inbox.get(answer.origin_event_id))?.payload;
-    const question = identity ? payload?.replyTo : payload?.parentMessageId;
-    if (typeof question !== 'string' || !question) throw uncertain();
-    const shown = identity ? await routing.attach.locateWeixin(question, answer.text, identity) : await routing.attach.locate(question);
+    const { quoted: shown } = await locateReference(context, answer);
     if (shown.kind !== 'answer' || shown.supplement.id !== trigger.id) throw uncertain();
     if (!sameNames(ids, [trigger.id, ...shown.earlier.map(row => row.id), id])) continue;
     if (confirmed || pickItem(shown.candidates, answer.text)?.item.id !== workId) throw uncertain();
@@ -62,17 +78,8 @@ async function verifyChoice(context: Context, trigger: TriggerEventRow, decision
 
 /** A running Worker or the end-of-run handler can return the supplement. Neither the
  * executor's explanation nor a suggested work ID identifies the object to change. */
-async function returnedWork(context: Context, trigger: TriggerEventRow, identity?: WeixinIdentity): Promise<WorkItemRow> {
+async function returnedWork(context: Context, trigger: TriggerEventRow, quoted: Located): Promise<WorkItemRow> {
   const { repos, routing } = context;
-  const payload = (await repos.inbox.get(trigger.origin_event_id))?.payload;
-  const parent = identity ? payload?.replyTo : payload?.parentMessageId;
-  if (!(identity && parent === null) && (typeof parent !== 'string' || !parent)) throw uncertain();
-  const quoted = identity ? await routing.attach.locateWeixin(parent, trigger.text!, identity) : await routing.attach.locate(parent);
-  if (!identity && quoted.kind === 'work' && quoted.reason === 'quoted_receipt') {
-    const receipt = await repos.routingReceipts.byMessage('feishu', parent);
-    if (receipt?.delivery_identity !== trigger.source_identity || receipt.lead_session_id !== trigger.session_id
-      || receipt.binding_generation != null || !receipt.text) throw uncertain();
-  }
   const returned = await routing.handback.ofTrigger(trigger.id);
   const decision = returned[0];
   if (quoted.kind !== 'work' || returned.length !== 1 || !decision?.work_item_id) throw uncertain();
@@ -97,8 +104,8 @@ async function returnedWork(context: Context, trigger: TriggerEventRow, identity
 
 export async function quotedWork(context: ReferenceContext, trigger: TriggerEventRow, role: 'tasks' | 'calendar') {
   if (!isDeepStrictEqual(await context.repos.triggerEvents.get(trigger.id), trigger)) throw uncertain();
-  const identity = await checkEntry(context, trigger);
-  const item = await returnedWork(context, trigger, identity);
+  const { identity, quoted } = await locateReference(context, trigger);
+  const item = await returnedWork(context, trigger, quoted);
   const { mandate, trigger: original } = await assertRoutedEntry(context, item);
   if (original.source !== trigger.source || original.source_identity !== trigger.source_identity
     || original.binding_generation !== trigger.binding_generation || original.session_id !== trigger.session_id

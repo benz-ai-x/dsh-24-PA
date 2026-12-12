@@ -71,6 +71,13 @@ export class ReceiptBook {
   }
 }
 
+export function receiptMatches(receipt: AcceptanceReceiptRow, trigger: TriggerEventRow) {
+  return receipt.channel === trigger.source && receipt.trigger_id === trigger.id
+    && receipt.inbox_event_id === trigger.origin_event_id && receipt.lead_session_id === trigger.session_id
+    && receipt.binding_generation === trigger.binding_generation && receipt.delivery_identity === trigger.source_identity
+    && receipt.outbox_key === `reply:${trigger.origin_event_id}:${receipt.turn}`;
+}
+
 export function leadRequestId(eventId: string, evaluation: { seq: number; id: string }, source: TriggerSource['kind'] = 'feishu'): string {
   return evaluation.seq === 1 ? `${source}:${eventId}` : `${source}-eval:${evaluation.id}`;
 }
@@ -143,9 +150,7 @@ export class RoutingEntry {
       const trigger = (await repos.triggerEvents.get(last.trigger_id))!;
       const row = await repos.inbox.get(trigger.origin_event_id);
       const receipt = await repos.routingReceipts.forEvaluation(last.id);
-      if (receipt && (receipt.channel !== trigger.source || receipt.trigger_id !== trigger.id
-        || receipt.inbox_event_id !== trigger.origin_event_id || receipt.lead_session_id !== trigger.session_id
-        || receipt.binding_generation !== trigger.binding_generation || receipt.delivery_identity !== trigger.source_identity)) {
+      if (receipt && !receiptMatches(receipt, trigger)) {
         if (last.status === 'active') await router.closeEvaluation(last.id, 'interrupted');
         continue;
       }
@@ -209,6 +214,8 @@ export class RoutingEntry {
         if (outcome?.outcome === 'decided' && !receipt?.text) continue;
         if (outcome?.outcome === 'unavailable') await this.waitForOwner(trigger);
       }
+      // A historical expiry is still the original WeChat input, even across an upgrade.
+      if (trigger.source === 'weixin' && !receipt?.text) continue;
       if (['decided', 'answered'].includes(last.reason ?? '') && !receipt?.text) continue;
       if (row.status === 'admitted') await repos.inbox.mark(row.event_id, { status: 'delivered' });
     }
@@ -272,13 +279,20 @@ export class RoutingEntry {
       routeKeys.add(trigger.route_key);
       const evaluation = await this.deps.repos.routingEvals.activeForTrigger(trigger.id);
       const failed = typeof options.failed === 'function' ? options.failed(inboxEventId) : options.failed;
+      if (trigger.source === 'weixin') {
+        // An input consumed by the host stays consumed on timeout or failure.
+        if (evaluation) await this.deps.router.closeEvaluation(evaluation.id, failed ? 'interrupted' : 'answered');
+        const receipt = await this.receipts.ofTurn(inboxEventId, turn);
+        if (receipt && !receiptMatches(receipt, trigger)) throw new Error('微信接单回执与原消息不一致。');
+        replies[inboxEventId] = receipt?.text ?? options.answer?.(inboxEventId) ?? reply;
+        continue;
+      }
       if (evaluation && failed) {
         const outcome = await this.deps.router.expireEvaluation(evaluation.id);
         if (outcome?.outcome === 'unavailable') await this.waitForOwner(trigger);
       } else if (evaluation) await this.deps.router.closeEvaluation(evaluation.id, 'answered');
       const receipt = await this.receipts.ofTurn(inboxEventId, turn);
-      const direct = !receipt && !evaluation && await this.repos.triggerEvents.hasDirectWeixinWork(trigger);
-      replies[inboxEventId] = !receipt && ((!evaluation && !direct) || failed) ? null : receipt?.text ?? options.answer?.(inboxEventId) ?? reply;
+      replies[inboxEventId] = !receipt && (!evaluation || failed) ? null : receipt?.text ?? options.answer?.(inboxEventId) ?? reply;
     }
     await options.settle?.(replies);
     await this.arrangeNext(routeKeys);
@@ -334,7 +348,7 @@ export class RoutingEntry {
 
   /** Hands waiting events to the Lead, oldest first, while no evaluation of their conversation is in
    * progress. A row still queued for the dispatcher is the dispatcher's; one the host did not take is over. */
-  private async arrangeNext(routeKeys: Iterable<string>, restart?: {
+  async arrangeNext(routeKeys: Iterable<string>, restart?: {
     allowed(trigger: TriggerEventRow, row: InboxRow): boolean | Promise<boolean>;
     defer(submit: () => Promise<void>, sessionId: string): void;
   }): Promise<void> {
