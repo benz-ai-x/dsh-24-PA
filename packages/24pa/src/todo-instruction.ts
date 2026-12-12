@@ -70,9 +70,13 @@ function clauseVerb(text: string) {
   return /^(?:交付|交接|办理|办|处理|执行|递交|规划|跟进|签字)/u.exec(text)?.[0] ?? taskVerb(text);
 }
 
+const companyVisit = /(?:到|去|来)(?:我|我们|本|咱们|贵)?公司/u;
+const visitTime = new RegExp('^.*' + companyVisit.source + '(?:期间|时|之际)', 'u');
+const visitMarker = new RegExp(companyVisit.source + '|来', 'gu');
+
 function visitSubject(before: string, label: string) {
   // A prior visit can be the time clause, with its own separate actor.
-  const current = before.replace(/^.*(?:到|去|来)公司(?:期间|时|之际)/u, '');
+  const current = before.replace(visitTime, '');
   const actor = label && current.startsWith(label) ? current.slice(label.length) : current;
   const owner = ownerSubject(actor) ?? '';
   const action = actor.slice(owner.length).replace(/^公司/u, word => owner.endsWith('来') ? '' : word);
@@ -106,7 +110,10 @@ function contentMarker(left: string, right: string, qualified: TopicLabel) {
 function hasAssignment(title: string, qualified: TopicLabel) {
   const { compact, label } = actionScope(title, qualified);
   if (/代为|代替|代写|代做/u.test(compact)) return true;
-  for (const marker of compact.matchAll(/(?:到|去|来)公司|来/gu)) {
+  for (const marker of compact.matchAll(visitMarker)) {
+    // For 蔚来公司 the last character of the registered name and 公司
+    // form the apparent visit. Unregistered labels are rechecked at source selection.
+    if (qualified?.kind === 'company' && marker.index + marker[0].length === label.length) continue;
     const before = compact.slice(0, marker.index);
     const inner = compact.slice(marker.index + marker[0].length);
     if (marker[0] === '来' && before.endsWith('往') && inner.startsWith('交易')) continue;
@@ -116,7 +123,7 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     if (!verb) continue;
     // The whole predicate before 的 modifies the material. Do not split
     // 交付、交接 or result complements such as 打印好 after their first verb.
-    const describesContent = clauseVerb(subject.action) && /^(?:好|好后|完|过|完成|完毕|出来|成功|通过|完后)?的./u.test(inner.slice(verb.length));
+    const describesContent = clauseVerb(subject.action) && /^(?:好|好后|完|过|完成|完毕|出来|成功|通过|完后|确认|盖章)?的./u.test(inner.slice(verb.length));
     if (!describesContent) return true;
   }
   for (const match of title.matchAll(/代\s*交/gu)) {
