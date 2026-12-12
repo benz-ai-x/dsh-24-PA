@@ -1,4 +1,7 @@
-import { checkLedger, ontologyCatalog } from './ontology.js';
+import { readLedgerObject } from './ontology-records.js';
+import { readMemoryObject } from './ontology-memory.js';
+import type { ObjectRef, ObjectView } from './ontology-types.js';
+import { checkLedger, ontologyCatalog, readObject } from './ontology.js';
 import { canFinishDispatchedStep } from './run-control.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
@@ -5324,10 +5327,19 @@ export class PaRuntime {
     return { workspaceId, owner, repos: this.repos };
   }
 
+  private async ontologyRead(input: unknown): Promise<ObjectView> {
+    const { workspaceId, owner, repos } = await this.ontologyWorkspace();
+    return readObject(workspaceId, input, async (ref: ObjectRef) => {
+      if (ref.kind === 'memory') return readMemoryObject(this.memory!, ref);
+      return readLedgerObject({ repos, db: this.dbRef, owner, registry: this.sourceRegistry, legacy: item => this.legacyEvidence(item) }, ref);
+    });
+  }
+
   async ontologyDesktop(input: Record<string, unknown>) {
     return this.executions.run(async () => {
       const binding = typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null;
       this.assertWorkspaceBinding(binding);
+      if (input.type === 'ontology.read') return this.ontologyRead(input.ref);
       const { workspaceId } = await this.ontologyWorkspace();
       if (input.type === 'ontology.catalog') return ontologyCatalog(workspaceId);
       throw new Error('未知对象操作。');

@@ -1,0 +1,103 @@
+import { beforeEach, afterEach, it, expect, vi } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SqliteDb } from '../../lib/sqlite.js';
+import { createRepos } from '../../lib/repo.js';
+import { readLedgerObject } from '../../lib/ontology-records.js';
+import { readObject } from '../../lib/ontology.js';
+import { SourceRegistry, unknownCapabilities } from '../../lib/source-registry.js';
+import { sourceObjectId } from '../../lib/repo/source-projection.js';
+import { legacyContinuationEvidence } from '../../lib/legacy-work-evidence.js';
+import { WorkRouter } from '../../lib/work-router.js';
+import { loadLegacyWorkItems, loadSuperagentSamples } from '../helpers/superagent-samples.mjs';
+import { LEDGER, admitting, dispatched, roleAcceptance } from '../helpers/superagent-dispatch.mjs';
+
+let db, repos, dir, registry;
+const { workspaceId, ownerOpenId: owner } = LEDGER;
+async function open() {
+  db = new SqliteDb(join(dir, 'ledger.db'));
+  await db.migrate(LEDGER);
+  repos = createRepos(db);
+}
+beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'pa24-objects-')); await open(); });
+afterEach(async () => { await db.close(); await rm(dir, { recursive: true, force: true }); });
+const legacy = async work => legacyContinuationEvidence(work, { writes: await repos.operations.forWork(work.id),
+  deliveryBound: async () => true, sourceBound: async () => true, skillUsable: async () => true });
+const read = input => readObject(workspaceId, { workspaceId, ...input }, ref => readLedgerObject({ db, repos, owner, registry, legacy }, ref));
+const relation = (view, kind) => view.relations.find(r => r.target.kind === kind)?.target;
+
+it('身份绑定只显示业务标识，伪造工作区或主人 ID 拒绝', async () => {
+  await repos.bindings.upsert({ appId: 'cli_a', tenantKey: 't', ownerOpenId: owner, larkProfile: '/not/for/read' });
+  const root = await read({ kind: 'workspace', id: workspaceId });
+  const person = await read(relation(root, 'owner')), entry = await read(relation(person, 'entry'));
+  expect(entry.ref.id).toBe('feishu:cli_a:t');
+  expect(JSON.stringify(entry)).not.toContain('/not/for/read');
+  for (const kind of ['owner', 'entry', 'workspace']) await expect(read({ kind, id: 'other' })).rejects.toThrow();
+});
+
+it('相同原生编号的同名日程按身份隔离，读取不探测，修订、位置、连接、禁用与角色不符均拒绝', async () => {
+  const sources = { version: 1, entries: ['a', 'b'].map(id => ({ id, name: id, ownerId: owner, platform: 'feishu', domain: 'calendar',
+    resourceKind: 'calendar', resourceId: id, filter: 'all', enabled: true, access: 'read' })), defaults: { calendar: 'a' }, mappings: [] };
+  let connection = 'first';
+  const probe = vi.fn(async row => ({ state: 'verified', checkedAt: new Date().toISOString(),
+    identity: { platform: 'feishu', ownerId: owner, authority: row.id }, resource: { kind: 'calendar', id: row.id },
+    capabilities: { ...unknownCapabilities(), read: 'allowed' }, message: 'hidden' }));
+  registry = new SourceRegistry({ config: () => ({ sources }), repo: () => repos.sources, gate: (_, run) => run(), connectionHash: () => connection, probe });
+  const refs = [];
+  for (const sourceId of ['a', 'b']) {
+    const target = await registry.bind('calendar', { sourceId }, 'read');
+    const startTime = new Date('2026-12-12T01:00Z'), endTime = new Date('2026-12-12T02:00Z');
+    await repos.sourceProjection.observe(target, { state: 'complete', query: { from: startTime.toISOString(), to: endTime.toISOString() },
+      observedAt: endTime, items: [{ active: true, startTime, endTime, nativeId: 'same', locator: { eventId: 'same' },
+        roles: { complete: true, values: [] }, capabilities: {}, body: { summary: '同名' } }] });
+    refs.push({ kind: 'calendar', id: sourceObjectId(target, 'same') });
+  }
+  const before = probe.mock.calls.length;
+  await db.close(); await open();
+  const a = await read(refs[0]), b = await read(refs[1]);
+  expect(a.ref.identityKey).not.toBe(b.ref.identityKey);
+  expect(a.ref.containerId).toBe('a');
+  const source = await read(relation(a, 'source')), identity = await read(relation(source, 'identity'));
+  expect(identity.ref.id).toBe(a.ref.identityKey);
+  expect(JSON.stringify(source)).not.toContain('hidden');
+  for (const diff of [{ version: '2020' }, { identityKey: b.ref.identityKey }, { containerId: 'b' }, { platform: 'wecom' }])
+    await expect(read({ ...a.ref, ...diff })).rejects.toThrow();
+  sources.entries[0].filter = 'involved';
+  await expect(read(a.ref)).rejects.toThrow();
+  sources.entries[0].enabled = false;
+  await expect(read(source.ref)).rejects.toThrow();
+  connection = 'second';
+  await expect(read(b.ref)).rejects.toThrow();
+  expect(probe).toHaveBeenCalledTimes(before);
+});
+
+it('从原事件核对真实分派、去向和授权，不启动新运行', async () => {
+  const { ownerMessage } = await loadSuperagentSamples();
+  const router = new WorkRouter({ db, repos, verify: admitting() });
+  const ids = await dispatched(router, ownerMessage);
+  const a = await router.accept(roleAcceptance(ownerMessage, ids, 'A'));
+  const trigger = await read({ kind: 'trigger', id: ownerMessage.trigger.id });
+  expect(trigger.evidence.some(e => e.fact === 'disposition' && e.value.work === a.workItemId)).toBe(true);
+  const decision = await read(relation(trigger, 'decision'));
+  const mandate = await read(relation(decision, 'mandate'));
+  expect(mandate.ref.id).toBe(a.mandateId);
+  expect((await read(relation(mandate, 'work'))).ref.id).toBe(a.workItemId);
+  expect((await db.query('select id from pa24.worker_run')).rows).toEqual([]);
+});
+
+it('37 版历史对照升级，按原 ID 追到原生输入、操作和渠道接纳，缺主人原话时准确列出', async () => {
+  const { sample, readback } = await loadLegacyWorkItems(await loadSuperagentSamples(), { db });
+  await db.migrate(sample.ledger);
+  for (const original of readback) {
+    const work = await read({ kind: 'work', id: original.id });
+    expect(work.facts.legacyEvidenceComplete).toBe(!!original.ownerInput);
+    if (!original.ownerInput) expect(work.missing.join()).toMatch(/主人原话/);
+    const run = await read(relation(work, 'workerRun'));
+    expect(run.evidence.find(e => e.fact === 'hostInput').value.nativeMessageId).toBe(original.nativeMessageId);
+    const delivery = await read(relation(run, 'delivery'));
+    expect(delivery.evidence.find(e => e.fact === 'channelAccepted').value.messageId).toBe(original.result.message_id);
+    if (original.operations.length) expect((await read(relation(work, 'operation'))).facts.status).toBe('succeeded');
+    expect(JSON.stringify([run, work, delivery])).not.toContain(sample.ledger.workspacePath);
+  }
+});

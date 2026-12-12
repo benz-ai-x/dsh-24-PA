@@ -98,6 +98,30 @@ export class MemoryStore {
     return result;
   }
 
+  /** A lookup must not create storage, repair audits, or clear deleted history.
+   * Project only business-visible confirmation metadata from one JSON snapshot. */
+  async readBusinessRecord(id: string) {
+    return this.enqueue(async () => {
+      const before = this.authorityStamp();
+      if (!before) return { revision: 0, record: null };
+      const target = await this.ctx.fs.resolve(join(this.dir, 'memory.json'));
+      const file = parseMemoryFile(await this.ctx.fs.readText(target));
+      if (before !== this.authorityStamp()) throw new MemoryError('读取期间记忆文件已变化，请重新查询。');
+      const row = memoryViews(file).find(record => record.id === id);
+      if (!row || row.effective.useAs === 'excluded') return { revision: file.revision, record: null };
+      const { useAs, confirmation, conflict } = row.effective;
+      const proof = confirmation === 'verified' ? row.confirmation : undefined;
+      return { revision: file.revision, record: {
+        category: row.category, updatedAt: new Date(row.updatedAt).toISOString(), useAs, confirmation, conflict,
+        sourceState: row.sourceCheck?.state ?? 'unchecked',
+        proof: proof ? {
+          kind: proof.kind, at: new Date(proof.at).toISOString(), statementHash: proof.statementHash,
+          instructionHash: createHash('sha256').update(canonical([proof.text, proof.reference])).digest('hex'),
+        } : null,
+      } };
+    });
+  }
+
   async search(filter: MemoryFilter) {
     return this.enqueue(async () => {
       const { file } = await this.read();
