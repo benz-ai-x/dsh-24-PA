@@ -419,16 +419,31 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     await writeFile(journal, JSON.stringify({ ...old, content, revision: old.revision + 1 }) + '\n', { flag: 'a' });
   }
 
-  if (sqlite) it('早期手写稿重新识别后发布中断，旧文档不能覆盖新草稿', async () => {
+  if (sqlite) it.each(['建文失败', '入账失败', '结果未知', '升级前入账失败'])('早期手写稿重新识别后%s，旧文档不能覆盖新草稿，发布只能恢复原操作', async fault => {
     const first = await submit();
     const original = await f.rt.repos.notes.getVersion(first.versionId);
     const { materialRevision, ...content } = original.content;
     await f.rt.repos.notes.updateVersion(first.versionId, { content });
     await f.rt.db.query('delete from pa24.note_material where note_id=$1', ['N-1']);
     await approve(first.versionId);
-    const state = join(f.root, 'lark.json');
-    await writeFile(state, JSON.stringify({ ownerOpenId: 'owner', failNext: { command: 'docs.create' } }));
-    await expect(submit({ transcript: '重新识别后的草稿' })).rejects.toThrow();
+    const draft = { transcript: '重新识别后的草稿' };
+    const creates = async () => (await calls()).filter(row => row.args.includes('+create')).length;
+    if (fault === '建文失败') {
+      await writeFile(join(f.root, 'lark.json'), JSON.stringify({ ownerOpenId: 'owner', failNext: { command: 'docs.create' } }));
+      await expect(submit(draft)).rejects.toThrow();
+    } else {
+      await f.rt.db.query("create trigger interrupt_version before insert on pa24_note_version begin select raise(abort, 'VERSION_SQL_DOWN'); end");
+      try { await expect(submit(draft)).rejects.toThrow('VERSION_SQL_DOWN'); }
+      finally { await f.rt.db.query('drop trigger interrupt_version'); }
+      expect(await creates()).toBe(2);
+      if (fault === '升级前入账失败') {
+        const row = (await f.rt.db.query("select id,params from pa24.action_operation where action='note.publish' and status='failed'")).rows[0];
+        delete row.params.materialRevision;
+        await f.rt.db.query('update pa24.action_operation set params=$1 where id=$2', [JSON.stringify(row.params), row.id]);
+      }
+      if (fault === '结果未知') await f.rt.db.query("update pa24.action_operation set status='unknown', receipt=null where action='note.publish' and status='failed'");
+      expect(await submit(draft)).toMatchObject({ protectedDraft: true, published: false });
+    }
     await reviseDocument(original);
     const count = (await calls()).length;
     await expect(f.rt.notesTool({ action: 'republish', noteId: 'N-1' }, local)).rejects.toThrow('不能用旧文档');
@@ -437,6 +452,14 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     expect(current.material).toMatchObject({ revision: 2, draft: { transcript: '重新识别后的草稿' } });
     expect(current.versions).toHaveLength(1);
     expect(current.candidates[0].facts.current).toBe(false);
+    if (fault === '建文失败') return;
+    const recovery = mutation('publish_draft', { expectedRevision: current.material.revision });
+    if (fault === '结果未知') await expect(recovery).rejects.toThrow('未知');
+    else {
+      expect(await recovery).toMatchObject({ version: 2 });
+      expect((await detail()).selected.content.transcript).toBe(draft.transcript);
+    }
+    expect(await creates()).toBe(2);
   });
 
   it('批准凭证绑定当前主人；远端人工修订后的重识别只提供对照', async () => {
@@ -448,11 +471,11 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
       expect(await f.rt.repos.tasks.list()).toHaveLength(0);
     } else await expect(mutation('adopt_actions', { versionId: published.versionId, candidateIds: [initial.material.draft.candidates[0].id] })).rejects.toThrow('当前主人');
     f.rt.config.ownerOpenId = 'owner';
-    const journal = join(f.root, 'lark.json.docs.jsonl'), docs = (await readFile(journal, 'utf8')).trim().split('\n').map(JSON.parse);
+    const journal = join(f.root, 'lark.json.docs.jsonl'), journalText = await readFile(journal, 'utf8');
     await writeFile(journal, '');
     expect(await submit({ transcript: '回读失败时的新识别' })).toMatchObject({ protectedDraft: true, published: false, verification: { result: 'unknown' } });
     expect((await detail()).versions).toHaveLength(1); expect((await detail()).material.draft.transcript).toBe(initial.material.draft.transcript);
-    await writeFile(journal, docs.map(row => JSON.stringify(row)).join('\n') + '\n');
+    await writeFile(journal, journalText);
     await reviseDocument(await f.rt.repos.notes.getVersion(initial.selected.id));
     const protectedResult = await submit({ transcript: '模型重新识别但未重新发布人工修订' });
     expect(protectedResult).toMatchObject({ protectedDraft: true, published: false, verification: { result: 'changed' } });

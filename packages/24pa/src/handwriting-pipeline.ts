@@ -632,7 +632,8 @@ export class HandwritingPipeline {
       contentKey: hash(JSON.stringify([note.id, paramsKey, pages.map(p => [p.page_no, p.sha256]), crops.map(c => c.sha256)])),
       legacyParamsKey: legacyParamsKey ?? paramsKey,
       republish: !!republishFromDoc,
-      materialRevision,
+      // A panel retry has a different work ID from the recognizing Worker.
+      materialRevision: recognized && this.deps.dbRef().kind === 'sqlite' ? material?.revision : materialRevision,
     });
     const version = Number(operation.params.version);
     const versionId = `${note.id}:v${version}`;

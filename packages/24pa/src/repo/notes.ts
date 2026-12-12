@@ -395,6 +395,18 @@ export class NoteRepo {
       );
       if (existing) return existing;
       const latest = (await client.query<{ version: number }>('select version from pa24.note_version where note_id = $1 order by version desc limit 1', [input.noteId])).rows[0];
+      // Older recognitions did not record the draft revision. Recover only
+      // an uncommitted publication for the very same content, originals and crops.
+      if (this.db.kind === 'sqlite' && input.materialRevision && !input.republish) {
+        const prior = attempts.filter(row => row.params.republish === false && row.params.materialRevision == null
+          && row.params.contentKey === input.contentKey && row.status !== 'succeeded');
+        if (prior.length) {
+          const pending = prior[0]!;
+          if (prior.length !== 1 || !Number.isSafeInteger(pending.params.version) || pending.params.version <= (latest?.version ?? 0))
+            throw new Error('旧稿件的发布记录无法唯一核对，请先核对已有的待审文档。');
+          return pending;
+        }
+      }
       const version = Math.max(latest?.version ?? 0, ...attempts.map(row => Number(row.params?.version) || 0)) + 1;
       const params = { noteId: input.noteId, version, republish: input.republish, contentKey: input.contentKey, ...(input.materialRevision ? { materialRevision: input.materialRevision } : {}) };
       return (await client.query<ActionOperationRow>(
