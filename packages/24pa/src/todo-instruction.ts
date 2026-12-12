@@ -118,7 +118,8 @@ function contentMarker(left: string, right: string, qualified: TopicLabel) {
 }
 
 const ownReview = /(?:本人|我)(?:复核|审核|审阅|签字|签名|确认)/u;
-const initialReview = new RegExp('^供?' + ownReview.source + '(?:的|$)', 'u');
+const personalReview = new RegExp('^供?' + ownReview.source
+  + '(?:的(?:合同|文件|协议|材料|资料|文档|报告|表格|原件|复印件)(?:原件|副本|复印件)?)?$', 'u');
 const reviewPurpose = new RegExp('^(?:供|交)' + ownReview.source + '$', 'u');
 const reviewEnding = new RegExp(ownReview.source + '$', 'u');
 
@@ -162,13 +163,8 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
     }
     // A new clause can require an action outside our verb vocabulary.
     // A later noun or a recognised purpose cannot validate its subject.
-    const self = initialReview.exec(clause);
     if (boundary[0] === '须' && tail === '知' && !raw.slice(0, boundary.index).endsWith('必')) continue;
-    if (!self) return false;
-    const start = self[0].length;
-    for (let pos = start; pos < clause.length; pos++) {
-      if (clauseVerb(clause.slice(pos)) || clause.startsWith('批准', pos)) return false;
-    }
+    if (!personalReview.test(clause)) return false;
   }
   // A bare second subject and predicate may have no modal word.
   // Preserve unambiguous noun compounds and an explicit purpose for self.
