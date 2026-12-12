@@ -117,6 +117,19 @@ function contentMarker(left: string, right: string, qualified: TopicLabel) {
   return /(?:转让|申请)$/u.test(left) || (/请$/u.test(left) && /^(?:款|求)/u.test(right));
 }
 
+const ownReview = /(?:本人|我)(?:复核|审核|签字|确认)/u;
+const initialReview = new RegExp('^供?' + ownReview.source + '(?:的|$)', 'u');
+const reviewPurpose = new RegExp('^(?:供|交)' + ownReview.source + '$', 'u');
+const reviewEnding = new RegExp(ownReview.source + '$', 'u');
+
+// A material name can contain a whole action word (需求提交表) or
+// an earlier modifier (需求变更确认单). Stop at the first noun head;
+// a new requirement is never part of that modifier.
+function documentNameLength(clause: string) {
+  const name = /^(?:(?!还要|还得|务必|需要|应当|要|须)\p{Script=Han})*?(?:报告|规范|表|单|书)/u.exec(clause);
+  return name?.[0].length ?? clauseVerb(clause)?.length ?? 1;
+}
+
 // Inspect the whole required action, including any 的 inside its object.
 // A verb can also be the material itself (年度财务分析, 手写签字).
 function singleMaterial(phrase: string, raw: string, qualifier: string) {
@@ -124,22 +137,20 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
   if (!end) return false;
   // A new requirement or a separate clause can name its own actor.
   // Neither a conjunction inside it nor a final 我 cancels that actor.
-  for (const boundary of raw.matchAll(/(?:需[求要]?|须|应当|要求(?!书|的)|(?<![主重次纪摘必简概])要(?!求|素|点)|(?<=\p{Script=Han})\s+(?=\p{Script=Han}))/gu)) {
+  for (const boundary of raw.matchAll(/(?:需[求要]?|须|应当|要求(?!书|的)|(?<![主重次纪摘必简概])要(?!求)[素点]?|(?<=\p{Script=Han})\s+(?=\p{Script=Han}))/gu)) {
     const clause = raw.slice(boundary.index + boundary[0].length).replace(/\s+/gu, '');
-    const self = /^(?:供)?(?:本人|我)(?:复核|审核|签字|确认)(?:的|$)/u.exec(clause);
-    // A report name may itself start with an action after 需求, e.g.
-    // 需求确认书. Look for a *subsequent* action with its own subject.
-    const document = boundary[0] === '需求';
-    const start = self?.[0].length ?? 1;
+    const document = boundary[0] === '需求'
+      || (/^要[素点]$/u.test(boundary[0]) && !raw.slice(0, boundary.index).endsWith('还') && !!clauseVerb(clause));
+    const start = initialReview.exec(clause)?.[0].length ?? (document ? documentNameLength(clause) : 1);
     for (let pos = start; pos < clause.length; pos++) {
-      if (document && /^供(?:本人|我)(?:复核|审核|签字|确认)$/u.test(clause.slice(pos))) break;
+      if (document && reviewPurpose.test(clause.slice(pos))) break;
       if (clauseVerb(clause.slice(pos)) || clause.startsWith('批准', pos)
         || (document && /^(?:还要|还得|务必)/u.test(clause.slice(pos)))) return false;
     }
   }
   // A bare second subject and predicate may have no modal word.
   // Preserve unambiguous noun compounds and an explicit purpose for self.
-  if (!/(?:供|交)?(?:本人|我)(?:复核|审核|签字|确认)$|^(?:(?:年|季|月)度)?财务分析$|^(?:原始)?手写签字$/u.test(end)) {
+  if (!reviewEnding.test(end) && !/^(?:(?:年|季|月)度)?财务分析$|^(?:原始)?手写签字$/u.test(end)) {
     for (let start = 1; start < end.length; start++) {
       const tail = end.slice(start);
       if (clauseVerb(tail) === tail || tail === '批准') return false;
