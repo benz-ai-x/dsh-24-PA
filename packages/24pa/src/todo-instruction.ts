@@ -144,8 +144,11 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     const outer = clauseVerb(subject.action);
     // Test the boundary after the complete predicate, including complements.
     const objectClause = tail.slice(tail.indexOf('的') + 1);
-    const independent = /^(?:则|就|却|也|才|又|还|都|仍|只|仅|正|应|必须|需要|将)*(?:是|为(?!期|民服务)|改为|改成|变为|只有|仅有)/u;
-    if (!outer || !(result || signed || reviewed) || independent.test(objectClause)) return true;
+    // A duration or page count ending in 的 qualifies a noun. 期末报表
+    // starts a different object, e.g. 对方提交的为期末报表.
+    const modifier = /^(?:为期(?:[0-9一二三四五六七八九十几多半两]+个?(?:年|月|周|天)|数年)|(?:只有|仅有)[0-9一二三四五六七八九十几多半两]+页)的./u;
+    const independent = /^(?:则|就|却|也|才|又|还|都|仍|只|仅|正|应|必须|需要|将)*(?:是|为(?!民服务)|改为|改成|变为|只有|仅有|包括)/u;
+    if (!outer || !(result || signed || reviewed) || (independent.test(objectClause) && !modifier.test(objectClause))) return true;
     // Do not merge the end of an object and the next actor across a space.
     const rawBefore = title.slice(0, [...title.matchAll(/\S/g)][marker.index]?.index);
     const words = rawBefore.trim().split(/\s+/u);
@@ -158,10 +161,13 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     const product = words.at(-3) ?? '';
     const withVersion = /^[A-Za-z]+[0-9]+$/u.test(name) && /^\d+$/u.test(previousWord)
       && name.length > previousWord.length && product.endsWith(name.slice(0, -previousWord.length)) && name.endsWith(previousWord);
-    const singleWord = /^(?:[A-Za-z0-9_-]+|\p{Script=Han}+\d+)$/u.test(name) && previousWord.endsWith(name);
-    // With a separated number the prefix could be an earlier object,
-    // e.g. 提交 PPT 1. Accept it only when 的 introduces a material noun.
-    const material = /^(?:材料|文件|合同|表格|表单|资料|文档|报表|申请表|记录|发票|单据|报价单|报告|方案|文稿|原件|附件|证明)$/u.test(objectClause);
+    // A number attached to an earlier object is not authority to merge
+    // that object with a separate role (“附件1 公司财务”). For a mixed
+    // label allow a customer modifier, not an arbitrary second actor.
+    const customer = /^(?:项目|公司)?客户$/u.test(last);
+    const singleWord = previousWord.endsWith(name) && (/^[A-Za-z0-9_-]+$/u.test(name)
+      || (customer && /^\p{Script=Han}+\d+$/u.test(name)));
+    const material = /(?:材料|文件|合同|表格|表单|资料|文档|报表|申请表|记录|发票|单据|报价单|报告|方案|文稿|原件|附件|证明)$/u.test(objectClause);
     const named = (singleWord && /^(?:项目|公司|客户)/u.test(last)) || (withVersion && material && last === '项目客户');
     const describesContent = words.length === 1 || last.length >= object.length || named;
     if (!describesContent) return true;
