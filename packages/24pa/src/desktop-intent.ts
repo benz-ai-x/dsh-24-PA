@@ -178,7 +178,10 @@ export function propose(items: DesktopItem[], text: string, args: Input, today: 
     !/会议|日程|待办|晨报|全部|所有|meeting|todo|brief/i.test(text))) throw noMatch();
   const options = selected.map(before => {
     let after: DesktopItem;
-    if (sync) after = { ...before, target };
+    if (sync) {
+      after = { ...before, target };
+      if (target !== before.target) delete after.destinationId;
+    }
     else if (args.shiftMinutes !== undefined) {
       if (!/推迟|推后|延后|顺延|提前|往[前后]|delay|postpone|earlier|later/i.test(text) || !['event', 'todo'].includes(before.kind)) throw noMatch();
       after = shift(before, Number(args.shiftMinutes));

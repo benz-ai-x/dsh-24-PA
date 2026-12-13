@@ -13,6 +13,7 @@ type Input = Record<string, unknown>;
 export interface DesktopContext extends DesktopScope {
   authority: string;
   timeZone: string;
+  destinations?: { id: string; name: string; domain: string; platform: string }[];
 }
 
 const stale = () => new Error('原选择或草稿已经变化，请重新核对后再操作。');
@@ -28,7 +29,7 @@ export class DesktopConversation {
   private view(scope: DesktopContext, state: DesktopState) {
     const pending = this.pending;
     if (pending && (pending.identity !== idOf(scope) || pending.revision !== state.revision)) this.pending = undefined;
-    return { ...state, gaps: desktopGaps(state.items), ...(this.pending?.choice ? { choice: this.pending.choice } : {}),
+    return { ...state, destinations: scope.destinations ?? [], gaps: desktopGaps(state.items), ...(this.pending?.choice ? { choice: this.pending.choice } : {}),
       ...(this.pending?.reversal ? { reversal: this.pending.reversal } : {}) };
   }
 
@@ -119,6 +120,14 @@ export class DesktopConversation {
       const matches = message ? (notes.length === 1 ? notes : chooseByWords(notes, message.text)) : notes.filter(i => i.id === input.id);
       if (matches.length !== 1 || message && !/待办|todo/i.test(message.text)) throw new Error('请指明要转成待办的原笔记。');
       return commit('笔记转待办 · ' + matches[0]!.title, extractNote(state, matches[0]!));
+    }
+    if (!message && op === 'destination') {
+      const item = state.items.find(x => x.id === input.id);
+      if (!item || item.planId || item.workId || !item.target || !['todo', 'event'].includes(item.kind)) throw stale();
+      const destination = state.destinations.find(d => d.id === input.destinationId && d.platform === item.target
+        && d.domain === (item.kind === 'event' ? 'calendar' : 'todo'));
+      if (!destination) throw stale();
+      return commit('目标 · ' + destination.name, replace([{ ...item, destinationId: destination.id }]));
     }
     if (!message && op === 'edit') {
       const item = state.items.find(x => x.id === input.id);

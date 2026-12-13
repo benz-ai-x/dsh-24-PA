@@ -823,13 +823,24 @@ export class PaRuntime {
           throw new Error('原工作区、身份或授权已变化，请重新核对后再办理。');
       };
       active();
-      const scope = { workspaceId, sessionId, owner, db: this.dbRef, authority, timeZone,
+      const destinations = this.config.mode === 'feishu' ? effectiveSources(this.config).entries
+        .filter(row => row.enabled && row.access === 'readwrite')
+        .map(({ id, name, domain, platform }) => ({ id, name, domain, platform })) : [];
+      const scope = { workspaceId, sessionId, owner, db: this.dbRef, authority, timeZone, destinations,
         planSessionId: this.accessSessionId ?? undefined, active };
       if (agent) {
         const proof = await this.captureOwnerInput(agent);
         if (proof?.kind !== 'session' || proof.messages.length !== 1 || proof.sourceId !== sessionId)
           throw new Error('请在当前电脑端会话单独说出要处理的事。');
-        return this.desktopConversation.run(scope, input, proof.messages[0]!);
+        const result = await this.desktopConversation.run(scope, input, proof.messages[0]!);
+        if (input.action !== 'desktop_list') return result;
+        // Match the panel's passive evidence. Never ask a connector to sign
+        // in or run a probe just to answer a question about current status.
+        const { readAt, proofs, connectors, connectorPackages, sources, changed, feishuChanged, minutes, schedules } =
+          await this.applicationLinks(binding);
+        active();
+        return { ...result, applications: { readAt, proofs, connectors, connectorPackages, sources,
+          changed, feishuChanged, minutes, schedules } };
       }
       if (input.op === 'read') return this.desktopConversation.read(scope);
       if (input.op === 'preview' || input.op === 'confirm' || input.op === 'inspect') {

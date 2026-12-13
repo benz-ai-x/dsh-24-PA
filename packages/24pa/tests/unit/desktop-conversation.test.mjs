@@ -145,3 +145,24 @@ it('笔记有原文和修订，待办关联来源版本，旧版本不重用', a
   await panel(extracted.state, 'edit', { id, patch: { body: '先看客户反馈' } });
   expect((await extract()).state.items[2].quote).toBe('先看客户反馈');
 });
+
+it('多来源只保存明确指定的同平台同类目标，不改变默认日历，不越权替换来源', async () => {
+  scope.destinations = [
+    { id: 'a', domain: 'calendar', platform: 'feishu', name: '项目' },
+    { id: 'b', domain: 'calendar', platform: 'feishu', name: '办公' },
+    { id: 'c', domain: 'todo', platform: 'feishu', name: '清单' },
+    { id: 'd', domain: 'calendar', platform: 'wecom', name: '企微' },
+  ];
+  const prepared = await speak('prepare');
+  const id = meetings(prepared.state)[0].id;
+  const select = (state, destinationId) => panel(state, 'destination', { id, destinationId });
+  await expect(select(prepared.state, 'a')).rejects.toThrow(/变化/);
+  const { state } = await speak('sync');
+  for (const target of ['c', 'd', 'missing']) await expect(select(state, target)).rejects.toThrow(/变化/);
+  const selected = await select(state, 'b');
+  expect(meetings(selected.state)[0]).toMatchObject({ destinationId: 'b', target: 'feishu' });
+  expect(meetings(selected.state)[1]).not.toHaveProperty('destinationId');
+  expect(selected.external).toBe(false);
+  const moved = await say('把产品讨论同步到企微', { action: 'desktop_adjust', target: 'wecom' });
+  expect(meetings(moved.state)[0]).not.toHaveProperty('destinationId');
+});

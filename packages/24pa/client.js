@@ -1097,8 +1097,20 @@ window.__ModuleLoader__.load({
           return null;
         };
 
+        // Preserve an unacknowledged submission across panel navigation. The
+        // same draft may be offered again only after checking the original chat.
+        const deskUnconfirmed = new Map();
+        function deskAccepted(binding, requestId) {
+          const matches = message => message.source?.kind === 'user' && message.source.rpcId === requestId;
+          const inbox = binding.session.projections.faceOf('inbox')?.getSnapshot();
+          return ['next-turn', 'next-step'].some(queue => inbox?.[queue]?.some(matches))
+            || binding.eventSource.getSnapshot().entries.some(row =>
+              row.type === 'event' && row.event.type === 'user/message' && matches(row.event.data));
+        }
+
         function useDeskSession({ workspaceBinding, sessionId, offline, onChange }) {
           const active = React.useRef(null), changed = React.useRef(onChange);
+          const reviewedSession = React.useRef(null);
           changed.current = onChange;
           const [view, setView] = React.useState(null);
           const [generation, reconnect] = React.useReducer(n => n + 1, 0);
@@ -1121,6 +1133,8 @@ window.__ModuleLoader__.load({
             const publish = () => {
               if (!current()) return;
               const ready = owns();
+              if (ready && mode() === 'auto') reviewedSession.current = binding.sessionId;
+              if (ready && mode() && !['auto', 'danger-full-access'].includes(mode())) reviewedSession.current = null;
               const state = binding?.session.getSnapshot();
               const window = ready ? binding.eventSource.getSnapshot() : null;
               if (window !== previousWindow) {
@@ -1168,7 +1182,11 @@ window.__ModuleLoader__.load({
             const openSession = async () => {
               try {
                 const id = await verify();
-                if (current()) ctx.uiWorkspace.openSession(id);
+                if (current()) {
+                  ctx.uiWorkspace.openSession(id);
+                  const pending = deskUnconfirmed.get(workspaceBinding);
+                  if (pending?.sessionId === id) pending.checked = true;
+                }
               } catch { error = mismatch; publish(); }
             };
             const send = async text => {
@@ -1181,8 +1199,21 @@ window.__ModuleLoader__.load({
                 const id = await verify();
                 await ensure(id);
                 if (!current() || !owns()) throw Error(mismatch);
+                const pending = deskUnconfirmed.get(workspaceBinding);
+                if (pending?.sessionId === id && pending.text === text) {
+                  if (deskAccepted(binding, pending.requestId)) {
+                    deskUnconfirmed.delete(workspaceBinding);
+                    return { ok: true, requestId: pending.requestId };
+                  }
+                  if (!pending.checked) {
+                    error = uncertain;
+                    return { ok: false, error, uncertain: true };
+                  }
+                }
+                // Live removal of DSH's Auto plugin can switch a session to
+                // Full access. Never silently continue under that fallback.
                 const permission = mode();
-                if (permission === 'auto' && await deskCatalog() !== true) {
+                if (!permission || ((permission === 'auto' || reviewedSession.current === id) && await deskCatalog() !== true)) {
                   error = L('自动授权审查不可用，请在原会话核对权限后再试。', 'Auto review unavailable. Check permissions in the original session.');
                   return { ok: false, error };
                 }
@@ -1193,11 +1224,13 @@ window.__ModuleLoader__.load({
                 }
                 const { session } = binding;
                 handle = session.beginSubmission({ mode: 'queue', text, attachments: [] });
+                deskUnconfirmed.set(workspaceBinding, { sessionId: id, requestId: handle.requestId, text });
                 const result = await session.prompt([{ type: 'text', text }], 'queue', controller.signal, handle.requestId);
                 if (!current() || !result.ok || !result.value?.accepted) {
                   error = uncertain;
                   return { ok: false, error, uncertain: true };
                 }
+                if (deskUnconfirmed.get(workspaceBinding)?.requestId === handle.requestId) deskUnconfirmed.delete(workspaceBinding);
                 return { ok: true, requestId: handle.requestId };
               } catch {
                 handle?.abandon();
@@ -6107,7 +6140,7 @@ window.__ModuleLoader__.load({
               const next = await rpc('desktop.change', { workspaceBinding: binding, op,
                 requestId: crypto.randomUUID(), expectedRevision: desktop.revision, ...params });
               if (seq === request.current) {
-                setLoaded({ binding, data: next.state });
+                setLoaded({ binding, data: { destinations: desktop.destinations, ...next.state } });
                 setResult({ binding, id: params.id, ...next });
                 if (next.preview || next.receipt) setTimeout(() => document.querySelector('.pa24-desk-response')?.focus(), 0);
                 return true;
@@ -6213,6 +6246,10 @@ window.__ModuleLoader__.load({
             item.kind === 'brief' ? L('草稿 · 尚未启用', 'Draft · Not enabled') :
             item.target ? L('草稿 · 待确认同步', 'Draft · Pending confirmation') : L('本地草稿 · 未同步', 'Local draft · Not synced');
           const source = item.sourceId && desktop.items.find(i => i.id === item.sourceId);
+          const destinations = (desktop.destinations || []).filter(row => item.target === row.platform &&
+            row.domain === (item.kind === 'event' ? 'calendar' : 'todo'));
+          const needsTarget = !locked && !item.done && item.target && ['todo', 'event'].includes(item.kind)
+            && (destinations.length > 1 || item.destinationId && !destinations.some(d => d.id === item.destinationId));
           const select = () => {
             if (item.kind === 'access') helpers.openApps(item.target);
             else if (item.planId) helpers.openPlan(item.planId);
@@ -6230,6 +6267,11 @@ window.__ModuleLoader__.load({
             !compact && item.body && h('p', { className: 'pa24-note' }, item.body),
             !compact && item.quote && h('details', null, h('summary', null, L('查看原文', 'View original')), h('p', { className: 'pa24-note' }, item.quote)),
             source && h('p', { className: 'pa24-meta' }, L('来源 · ', 'Source · '), source.title),
+            needsTarget && h('label', null, L('这次写到哪里？', 'Choose a destination for this item'),
+              h('select', { value: item.destinationId || '', disabled, onChange: e =>
+                change('destination', { id: item.id, destinationId: e.target.value }) },
+                h('option', { value: '', disabled: true }, L('选择后仍需核对预览', 'Select, then review the preview')),
+                destinations.map(row => h('option', { key: row.id, value: row.id }, row.name + ' · ' + row.id)))),
             edit ? h('form', { onSubmit: async e => {
               e.preventDefault();
               if (await adjust(item, edit.patch, edit.revision)) setEdit(null);
@@ -6244,7 +6286,8 @@ window.__ModuleLoader__.load({
               !locked && item.kind === 'todo' && deskButton(item.done ? L('恢复待办', 'Reopen') : L('标为完成', 'Done'), () => adjust(item, { done: !item.done }), { disabled }),
               item.kind === 'note' && deskButton(L('提取为待办草稿', 'Draft a todo'), () => change('extract', { id: item.id }), { disabled }),
               !locked && (item.kind === 'brief' || item.target && ['todo', 'event'].includes(item.kind)) && !item.done &&
-                deskButton(item.kind === 'brief' ? L('预览晨报', 'Preview brief') : L('预览同步', 'Preview sync'), () => change('preview', { id: item.id }), { disabled }),
+                deskButton(item.kind === 'brief' ? L('预览晨报', 'Preview brief') : L('预览同步', 'Preview sync'), () => change('preview', { id: item.id }),
+                  { disabled: disabled || !!needsTarget && !destinations.some(d => d.id === item.destinationId) }),
               locked && deskButton(L('核对回执', 'Check receipt'), () => change('inspect', { id: item.id }), { disabled })));
         }
         function DesktopDrafts({ helpers, kinds, compact }) {

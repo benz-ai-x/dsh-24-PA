@@ -31,7 +31,6 @@ export interface DesktopHandoffResult {
 type Receipt = NonNullable<DesktopHandoffResult['receipt']>;
 const platform = (channel: string) => channel === 'feishu' ? '飞书' : '企业微信';
 const changed = () => new Error('原事项、工作区或权限已变化，请重新预览并确认。');
-const draft = () => { throw new Error('仍是本地草稿。请先到环境与接入核对本人账号、来源和业务权限。'); };
 
 async function receipt(runtime: PaRuntime, scope: DesktopScope, item: DesktopItem): Promise<Receipt> {
   const repos = runtime.repos!;
@@ -53,6 +52,21 @@ async function receipt(runtime: PaRuntime, scope: DesktopScope, item: DesktopIte
   await assertSourceRead(runtime.sourceRegistry, proof.target);
   const op = await repos.operations.get(operationId);
   if (!op) {
+    // Only the host's structured pre-execution verdict can say the tool body
+    // was blocked. An interrupted model turn alone is not that evidence.
+    if (work.active_worker_run_id) {
+      const run = await repos.workerRuns.get(work.active_worker_run_id);
+      if (run?.work_item_id !== workId) throw changed();
+      const call = (await repos.workerRuns.evidence(run.id)).calls.findLast(row => row.tool === 'pa24_work');
+      const result = call?.result as { isError?: boolean; error?: { info?: { code?: string } } } | null;
+      const code = result?.isError && result.error?.info?.code;
+      if (code === 'AUTO_REVIEW_DENIED' || code === 'AUTO_REVIEW_FAILED') {
+        const denied = code === 'AUTO_REVIEW_DENIED';
+        return { status: denied ? 'denied' : 'review_failed', workId,
+          message: (denied ? 'DSH 自动授权审查拒绝了这次请求。' : 'DSH 自动授权审查未能完成。')
+            + '本次工具未执行，请在交办与运行记录核对原请求。' };
+      }
+    }
     if (['failed', 'stopped', 'rejected', 'timed_out'].includes(work.status)) return { status: 'failed', workId,
       message: '原交办已停止或失败，未查到平台操作。请打开原交办核对原因后继续。' };
     if (work.status === 'completed' || work.status === 'needs_reconciliation') return {
@@ -171,6 +185,7 @@ async function morning(runtime: PaRuntime, scope: DesktopScope, state: DesktopSt
 async function business(runtime: PaRuntime, scope: DesktopScope, state: DesktopState, item: DesktopItem, input: DesktopHandoffInput) {
   const config = runtime.config!, calendar = item.kind === 'event', domain = calendar ? 'calendar' : 'todo';
   const timing = desktopTiming(item, config.timeZone);
+  if (!item.target && !item.destinationId) throw new Error('这项只保存在本地。请先明确要同步的事项和平台。');
   if (!config.enabledWorkers.includes(calendar ? 'calendar' : 'tasks')) throw new Error('请先启用对应的日程或待办能力，草稿仍保留。');
   const sources = effectiveSources(config);
   let sourceId = item.destinationId;
@@ -210,7 +225,9 @@ export async function desktopHandoff(runtime: PaRuntime, scope: DesktopScope, in
     scope.active();
     return result;
   }
-  if (item.kind !== 'brief' && (!scope.owner || runtime.config.mode !== 'feishu')) return draft();
+  if (item.kind !== 'brief' && (!scope.owner || runtime.config.mode !== 'feishu')) {
+    throw new Error('仍是本地草稿。请先到环境与接入核对本人账号、来源和业务权限。');
+  }
   if (!input.requestId?.trim() || input.requestId.length > 200 || input.expectedRevision !== state.revision) throw changed();
   let prepared;
   try {

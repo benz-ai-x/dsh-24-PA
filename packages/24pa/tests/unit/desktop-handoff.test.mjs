@@ -101,7 +101,7 @@ it('晨报无账号时也能预览当地时间、当天草稿和费用。缺授�
 it('笔记原文变更使候选失效，先暂缓飞书则不能预览或执行已排队的待办', async () => {
   const note = { id: 'd-note', kind: 'note', title: '确认场地', body: '周五确认场地' };
   const access = { id: 'a', kind: 'access', target: 'feishu', title: '飞书', paused: true };
-  const extracted = extractNote({ items: [note] }, note)[1];
+  const extracted = { ...extractNote({ items: [note] }, note)[1], target: 'feishu' };
   const change = (revision, ...items) => desktopCommit(scope, { expectedRevision: revision,
     origin: 'panel', requestId: randomUUID(), label: '核对原文', items });
   await change(1, note, extracted, access);
@@ -169,5 +169,7 @@ it('撤权、旧修订和未确认的请求不提交，旧预览不能覆盖其�
   active = true;
   await desktopCommit(scope, { items: [{ ...todo, done: true }], origin: 'panel', requestId: randomUUID(), label: '完成', expectedRevision: 1 });
   await expect(submit(input, shown)).rejects.toThrow();
+  await desktopCommit(scope, { items: [{ ...todo, target: undefined }], origin: 'panel', requestId: randomUUID(), label: '恢复', expectedRevision: 2 });
+  await expect(preview(request(todo, 3))).rejects.toThrow(/明确要同步/);
   expect((await calls()).filter(args => args[2] === 'create')).toHaveLength(0);
 });

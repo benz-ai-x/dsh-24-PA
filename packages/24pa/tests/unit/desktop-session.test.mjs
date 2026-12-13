@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { Window } from 'happy-dom';
 
-let React, act, createRoot, root, host, value, Desk, ctx, rpc, sessions, release, events, props;
+let React, act, createRoot, root, host, value, Desk, create, ctx, rpc, sessions, release, events, props;
 
 // Exercise the exact panel hook and its disclosure without depending on other
 // dashboard polls. Production client.js is a single host-loaded factory.
@@ -16,12 +16,7 @@ beforeAll(async () => {
   ({ createRoot } = await import('react-dom/client'));
   const source = await readFile(new URL('../../client.js', import.meta.url), 'utf8');
   const fragment = source.slice(source.indexOf('function deskTranscript('), source.indexOf('const openRobot = async workspaceBinding'));
-  const create = new Function('React', 'h', 'ctx', 'rpc', 'L', 'date', 'icon', fragment + '\nreturn { useDeskSession, DesktopReview };');
-  Desk = () => {
-    const { useDeskSession, DesktopReview } = create(React, React.createElement, ctx, rpc, zh => zh, String, () => null);
-    value = useDeskSession(props);
-    return React.createElement(DesktopReview, { review: value.review, openSession: value.openSession });
-  };
+  create = new Function('React', 'h', 'ctx', 'rpc', 'L', 'date', 'icon', fragment + '\nreturn { useDeskSession, DesktopReview };');
 });
 
 function store(initial) {
@@ -71,6 +66,11 @@ beforeEach(async () => {
     permissionPresets: { catalog: vi.fn(async () => ({ ok: true, value: { options: [{ value: 'auto' }] } })) },
     pluginManager: { listBundles: vi.fn(async () => ({ ok: true, value: [{ name: '@deepseek-ai/dsh-experimental-auto-review', installed: true }] })) },
   } };
+  const { useDeskSession, DesktopReview } = create(React, React.createElement, ctx, rpc, zh => zh, String, () => null);
+  Desk = () => {
+    value = useDeskSession(props);
+    return React.createElement(DesktopReview, { review: value.review, openSession: value.openSession });
+  };
   await render();
 });
 afterEach(async () => {
@@ -137,6 +137,8 @@ it('权限状态由原生投影、目录和安装信息分别驱动，已选 Aut
   await act(async () => events.get('permission-presets/catalog-changed')());
   expect(host.textContent).toContain('当前不可用');
   expect((await send('保留草稿')).ok).toBe(false);
+  await act(async () => sessions.first.permissions.set({ currentValue: 'danger-full-access' }));
+  expect((await send('热移除后保留草稿')).ok).toBe(false);
   expect(sessions.first.session.prompt).not.toHaveBeenCalled();
   ctx.remote.pluginManager.listBundles.mockResolvedValue({ ok: true, value: [] });
   await act(async () => events.get('plugin-manager/changed')());
@@ -163,6 +165,19 @@ it('在原会话审批，关联调用与审批，取消、审查失败和未到�
     event(6, 'tool/result', { message: { toolCallId: 'another', isError: true, content: 'private-output' }, error: { code: 'AUTO_REVIEW_FAILED' } })] }));
   expect(host.textContent).toContain('审查失败，未执行');
   expect(host.textContent).not.toContain('private-');
+});
+
+it('重连后同一草稿先按请求 ID 查证，找回已受理消息后不会再投一次', async () => {
+  const { session, eventSource } = sessions.first;
+  session.prompt.mockRejectedValueOnce(new Error('lost receipt'));
+  expect(await send('只做一次')).toMatchObject({ ok: false, uncertain: true });
+  await act(async () => events.get('connection/reset')());
+  expect(await send('只做一次')).toMatchObject({ ok: false, uncertain: true });
+  const accepted = user('只做一次');
+  accepted.event.data.source.rpcId = 'request-1';
+  await act(async () => eventSource.set({ entries: [accepted] }));
+  expect(await send('只做一次')).toEqual({ ok: true, requestId: 'request-1' });
+  expect(session.prompt).toHaveBeenCalledOnce();
 });
 
 it('回执丢失和异步换工作区均不重投', async () => {

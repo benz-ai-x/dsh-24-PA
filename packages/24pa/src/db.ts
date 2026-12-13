@@ -1255,6 +1255,8 @@ export const MIGRATIONS: readonly { version: number; sqliteOnly?: boolean; state
         check ((revision is null) = (action = 'noop')),
         check ((direction is null) = (delta is null) and (direction is null or action = 'commit'))
       )`,
+      `create index if not exists desktop_reversible_idx on pa24.desktop_journal
+        (owner_open_id, session_id, revision) where direction is not null`,
       `create table if not exists pa24.desktop_item (
         owner_open_id text not null,
         session_id text not null,
