@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { createRepos } from '../../lib/repo.js';
 import { sourceObjectId } from '../../lib/repo/source-projection.js';
+import { sourceIdentityKey } from '../../lib/source-registry.js';
+import { visiblePlanning, hiddenPlanningItems } from '../../lib/planning-projection.js';
 import { sourceScopeFingerprint } from '../../lib/source-config.js';
 import { WorkPlanning } from '../../lib/work-planning.js';
 import { hash } from '../../lib/util.js';
@@ -498,4 +500,27 @@ it('复盘引用逐项核对的交办时，检查原授权每项可读来源和�
   await assertPlanningAccess(repos, view);
   await db.query("update pa24.source_registration set identity_key = 'other' where id = $1", [cal.sourceId]);
   await expect(assertPlanningAccess(repos, view)).rejects.toThrow(/来源/);
+});
+
+it.each([undefined, 'event-calendar'])('企微授权范围不限定事件所属日历（%s），仍须核对原授权', async calendarId => {
+  const source = { ...registration('calendar'), id: 'wecom-scope', platform: 'wecom', resourceKind: 'authorized_scope', resourceId: 'authorized' };
+  const identity = { platform: 'wecom', ownerId: 'owner', authority: 'corp' }, identityKey = sourceIdentityKey(identity);
+  const scopeHash = sourceScopeFingerprint(source), nativeId = 'wecom-event';
+  await db.query('insert into pa24.source_registration (id, registration, scope_hash, identity_key) values ($1,$2,$3,$4)',
+    [source.id, JSON.stringify(source), scopeHash, identityKey]);
+  const registry = { list: async () => ({ entries: [{ ...source, revision: 1, evidence: { state: 'verified', capabilities: { read: 'allowed' },
+    identity, resource: { kind: source.resourceKind, id: source.resourceId } } }] }) };
+  const observation = { kind: 'calendar', platform: source.platform, sourceId: source.id, registrationRevision: 1,
+    identityKey, nativeId, scopeHash, calendarId, eventId: nativeId, start, end, observedAt: start };
+  const reference = { kind: 'calendar', purpose: 'context', id: sourceObjectId({ ...source, identityKey }, nativeId), observation };
+  const items = [{ ...item, references: [reference] }, { ...unrelated, references: [] }];
+  const plan = await repos.workPlanning.save(id, 0, { date, timeZone, items, accepted: { revision: 1, items } }, 'adopt', 'wecom');
+  const view = await readPlanningObject(repos, { workspaceId, kind: 'plan', id, version: 1 });
+  await assertPlanningAccess(repos, view, registry);
+  expect(await hiddenPlanningItems(repos, registry, items)).toEqual(new Set());
+  expect((await visiblePlanning(plan, repos, registry)).content.accepted.items).toEqual(items);
+  await db.query('update pa24.source_registration set removed = true where id = $1', [source.id]);
+  await expect(assertPlanningAccess(repos, view, registry)).rejects.toThrow(/来源/);
+  expect(await hiddenPlanningItems(repos, registry, items)).toEqual(new Set([item.id]));
+  expect((await visiblePlanning(plan, repos, registry)).content.accepted.items).toEqual([items[1]]);
 });

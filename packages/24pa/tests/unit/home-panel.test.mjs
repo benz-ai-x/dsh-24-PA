@@ -306,6 +306,81 @@ it('只采纳部分重点时仍能查看其余建议', async () => {
   expect(board.textContent).toContain('查看其他未采纳建议'); expect(board.textContent).toContain('尚未采纳的整理工作');
 });
 
+const hiddenReason = '因来源或交办授权变化，部分内容已隐藏。请按原编号核对，不能把后面的项当成缺失项。';
+const legacyGaps = ['原记录缺少关联用途。', '原记录缺少来源或观测依据。'];
+async function showPlanning(planning) {
+  const next = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    if (JSON.parse(args[1].body).endpoint !== 'home') return next(...args);
+    const value = { ...valueFor('home', {}), workPlanning: planning };
+    return { ok: true, json: async () => ({ ok: true, value }) };
+  });
+  await refresh();
+  return metric('home-work-planning');
+}
+
+it('采纳项全部隐藏仍列原位置，复盘缺少原采纳项时指向原版本', async () => {
+  const planning = workPlanning();
+  planning.plan.content = { items: [], hiddenPositions: [1, 2], evidence: { missing: [hiddenReason] },
+    accepted: { revision: 2, items: [], hiddenPositions: [1], evidence: { missing: [hiddenReason] } } };
+  planning.previousReview = { content: { date: '2026-10-31', acceptedRevision: 7, results: [], adjustments: [],
+    hiddenPositions: [1], missing: ['缺少复盘对应的原采纳项，已隐藏该项，不能用其他项替代。'] } };
+  planning.review = null;
+  const board = await showPlanning(planning);
+  expect(board.textContent).not.toContain('今天还没有工作计划');
+  expect(board.textContent).toContain('采纳项 1 已隐藏');
+  expect(board.textContent).toContain('核对原来源或交办的查看权限');
+  expect(board.textContent).toContain('建议第 2 项已隐藏');
+  expect(board.textContent).toContain('复盘第 1 项已隐藏');
+  expect(board.textContent).toContain('按复盘日期和版本核对原计划');
+  expect(board.textContent).not.toContain('后续调整建议');
+  language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 }; await act(async () => localeListener());
+  expect(board.textContent).not.toMatch(/No work plan yet|The operation could not be completed|复盘|隐藏/);
+  expect(board.textContent).toContain('Adopted item 1 hidden');
+  expect(board.textContent).toContain('Proposal 2 hidden');
+  expect(board.textContent).toContain('Review item 1 hidden');
+  expect(board.textContent).toContain('Check the original plan');
+  expect(board.textContent).toContain('Compared with adopted revision 7');
+  expect(requests.filter(request => request.endpoint === 'action')).toHaveLength(0);
+});
+
+it('计划和复盘按各自原顺序保留空位，只在对应历史项注明缺失的用途或来源', async () => {
+  const planning = workPlanning(), plan = planning.plan.content, review = planning.review.content;
+  const [item] = plan.accepted.items;
+  const old = { ...item, id: 'legacy', title: '历史方案', legacyGaps };
+  plan.accepted = { revision: 2, items: [old, item], hiddenPositions: [1], evidence: { missing: [hiddenReason] } };
+  plan.items = [old]; plan.hiddenPositions = [2]; plan.evidence.missing = [hiddenReason];
+  review.results.push({ itemId: 'legacy', detail: '核对历史方案', status: 'unknown', legacyGaps });
+  review.hiddenPositions = [2]; review.missing = [hiddenReason];
+  const board = await showPlanning(planning);
+  const adopted = board.querySelector('.pa24-home-list');
+  expect(adopted.textContent).toMatch(/采纳项 1 已隐藏.*第 2 项.*历史方案.*缺少关联用途.*缺少来源或核验记录.*第 3 项.*客户方案/);
+  expect(adopted.lastElementChild.textContent).not.toContain('缺少');
+  const reviewSection = metric('home-work-review');
+  expect(reviewSection.textContent).toMatch(/第 1 项.*待确认进度.*复盘第 2 项已隐藏.*第 3 项.*核对历史方案.*缺少关联用途/);
+  expect(reviewSection.textContent).toContain('核对原来源或交办的查看权限');
+  language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 }; await act(async () => localeListener());
+  for (const block of [adopted, reviewSection, metric('home-work-proposals')]) {
+    expect(block.textContent).toContain('The original record does not say why this was linked.');
+    expect(block.textContent).toContain('source or verification record');
+    expect(block.textContent).not.toMatch(/缺少|隐藏|The operation could not be completed/);
+  }
+  expect(requests.filter(request => request.endpoint === 'action')).toHaveLength(0);
+});
+
+it('只有建议且已隐藏时不显示空计划，未能识别采纳关系时不声称原建议未被采纳', async () => {
+  const planning = workPlanning();
+  const plan = planning.plan.content;
+  plan.items = []; plan.hiddenPositions = [1, 2]; plan.evidence.missing = [hiddenReason]; plan.accepted = null;
+  const board = await showPlanning(planning);
+  expect(board.textContent).toContain('建议第 2 项已隐藏');
+  expect(board.textContent).not.toContain('今天还没有工作计划');
+  plan.accepted = { revision: planning.plan.revision, items: [], hiddenPositions: [1] };
+  await refresh();
+  expect(board.textContent).toContain('查看原建议');
+  expect(board.textContent).not.toContain('未采纳');
+});
+
 it('已解决取舍保留为历史说明，不继续显示待决定', async () => {
   scenario = 'resolved-decision'; await refresh();
   const board = container.querySelector('[data-testid=home-work-planning]');

@@ -68,6 +68,7 @@ describe('按原话逐项核对当日采纳版本', () => {
     [all + '，只看第一项', undefined, all],
     ['今天采纳的第1项工作完成了吗？只看第1项', undefined, '今天采纳的第1项工作完成了吗'],
     ['今天采纳的 第一项工作完成了吗', undefined, '第一项工作'],
+    ['今天采纳的三项都完成了吗？', undefined], ['今天采纳的各项进展如何？', undefined],
     [all, undefined], [first, undefined, '今天采纳的第一项工作'], [all, undefined, '今天最重要的三件事'],
     [first, 'today_all_accepted'], [all, 'today_first_accepted'], ['今天有哪些日程', 'today_all_accepted'],
     ['不要查，' + all, 'today_all_accepted', all], ['转述“' + all + '”', 'today_all_accepted', all],
@@ -92,6 +93,16 @@ describe('按原话逐项核对当日采纳版本', () => {
   it('升级前缺少采纳编号，同毫秒无法还原先后时拒绝猜测', async () => {
     const { result, f } = await route(first, 'today_first_accepted', first, {}, true);
     expect(result).toMatchObject({ outcome: 'refused', reason: expect.stringMatching(/顺序无法核实/) });
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
+  it.each(['今天采纳的三项都完成了吗？', '今天采纳的各项进展如何？'])('省略重点名词也不能用兼容委派取得完整规划 %s', async message => {
+    const f = await opened();
+    await ownerMessage(f, E, message);
+    const { call } = await leadTurn(f);
+    ok(await call('pa24_route', { items: [{ quote: message, role: 'calendar', title: '查重点' }] }));
+    const attempted = await call('pa24_delegate', { worker: 'calendar', title: '查重点', instruction: message });
+    expect(JSON.stringify(attempted)).toContain('pa24_route');
     expect(await counts(f)).toEqual(NOTHING);
   });
 
@@ -148,6 +159,7 @@ describe('按原话逐项核对当日采纳版本', () => {
   });
 
   it.each([[all, 'today_all_accepted'], ['今天采纳的全部工作完成了吗？', 'today_all_accepted'],
+    ['今天采纳的三项都完成了吗？', 'today_all_accepted'], ['今天采纳的各项进展如何？', 'today_all_accepted'],
     ['Have I completed my top three priorities today?', 'today_all_accepted'], [first, 'today_first_accepted'],
     ['Was the first item I accepted today scheduled or delivered?', 'today_first_accepted'],
     ['今天采纳的 第1项工作完成了吗？', 'today_first_accepted']])(

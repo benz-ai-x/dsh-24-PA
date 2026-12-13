@@ -4626,8 +4626,21 @@ window.__ModuleLoader__.load({
           const plan = data?.plan, accepted = plan?.content.accepted;
           const review = data?.review || data?.previousReview;
           const focuses = data?.focus?.content.items || [];
-          const current = accepted?.items || plan?.content.items || [];
-          const pending = accepted ? (plan.revision > accepted.revision ? plan.content.items : plan.content.items.filter(item => !accepted.items.some(saved => saved.id === item.id))) : [];
+          // Each snapshot has its own order. A withheld row has no id to match across versions.
+          const originalOrder = (items = [], hidden = []) => {
+            const rows = items.slice();
+            for (const position of hidden) rows.splice(position - 1, 0, null);
+            return rows;
+          };
+          const proposals = originalOrder(plan?.content.items, plan?.content.hiddenPositions);
+          const current = accepted ? originalOrder(accepted.items, accepted.hiddenPositions) : proposals;
+          const newer = accepted && plan.revision > accepted.revision;
+          const restricted = proposals.includes(null) || current.includes(null);
+          const pending = !accepted ? [] : newer ? proposals : restricted
+            ? (proposals.length > current.length ? proposals : [])
+            : proposals.filter(item => !accepted.items.some(saved => saved.id === item.id));
+          const proposalLabel = newer ? L('查看尚未采纳的新建议', 'View the new proposal')
+            : restricted ? L('查看原建议', 'View the original proposal') : L('查看其他未采纳建议', 'View other proposals');
           const draftText = kind => {
             const context = data ? L(`工作日期 ${data.date}（${data.timeZone}），近期重点版本 ${data.focus?.revision ?? 0}，每日计划版本 ${plan?.revision ?? 0}。`, `Work date ${data.date} (${data.timeZone}), focus revision ${data.focus?.revision ?? 0}, daily plan revision ${plan?.revision ?? 0}.`) : '';
             const requests = {
@@ -4646,20 +4659,43 @@ window.__ModuleLoader__.load({
             if (draftKind === kind) draftRef.current?.focus();
           };
           const dismiss = () => { setDraftKind(''); trigger.current?.focus(); };
-          const renderItems = (items, confirmed) => h('div', { className: 'pa24-home-list' }, items.map(item => h('article', { className: 'pa24-home-todo-row', key: item.id },
-            h('div', { className: 'pa24-home-todo-head' }, h('strong', null, item.title), badge(confirmed ? L('已采纳', 'Adopted') : L('建议', 'Proposed'), confirmed ? 'green' : 'blue', confirmed ? 'check' : 'tasks')),
-            h('p', null, L('下一步：', 'Next: ') + item.nextAction),
-            h('details', null, h('summary', null, L('成果与安排依据', 'Outcome and rationale')),
-            h('p', null, item.outcome), h('p', { className: 'pa24-meta' }, L('优先理由：', 'Why: ') + item.reason),
-            h('p', { className: 'pa24-meta' }, item.estimateMinutes == null ? L('估时待确认', 'Estimate unknown') : L(`预计 ${item.estimateMinutes} 分钟`, `Estimated ${item.estimateMinutes} minutes`),
-              item.start ? ` · ${calendarTime(item.start, helpers.tz)}–${calendarTime(item.end, helpers.tz)}` : L(' · 尚未安排时间块', ' · No time block yet'))))));
+          const accessNotice = L('暂时无法确认授权。请核对原来源或交办的查看权限，再刷新首页。',
+            'Access could not be verified. Check your permissions for the original source or assignment, then refresh the home page.');
+          const missingNotice = (missing = []) => missing.length > 0 && h('p', { className: 'pa24-meta', role: 'status' },
+            missing.map(message => {
+              if (message.startsWith('因来源或交办授权变化')) return accessNotice;
+              if (message.startsWith('缺少复盘对应的原采纳项')) return L('缺少对应的采纳记录。请按复盘日期和版本核对原计划。',
+                'The adopted item is missing. Check the original plan for the date and revision shown in this review.');
+              return L('数据缺失：', 'Missing data: ') + technicalText(message);
+            }).join(' '));
+          const legacyNotice = ({ legacyGaps }) => legacyGaps?.length > 0 && h('p', { className: 'pa24-meta' },
+            badge(L('待核对', 'Check needed'), 'amber', 'alert'), ' ',
+            legacyGaps.map(gap => {
+              if (gap === '原记录缺少关联用途。') return L('原记录缺少关联用途。', 'The original record does not say why this was linked.');
+              if (gap === '原记录缺少来源或观测依据。') return L('原记录缺少来源或核验记录。', 'The source or verification record is missing.');
+              return technicalText(gap);
+            }).join(' '), L('请核对原始记录再判断进展。', ' Check the original records before assessing progress.'));
+          const position = index => L(`第 ${index + 1} 项 · `, `Item ${index + 1} · `);
+          const renderItems = (items, confirmed) => h('div', { className: 'pa24-home-list' }, items.map((item, index) => {
+            const n = index + 1;
+            if (!item) return h('p', { key: 'hidden-' + n, className: 'pa24-home-todo-row' }, badge(confirmed
+              ? L(`采纳项 ${n} 已隐藏`, `Adopted item ${n} hidden`) : L(`建议第 ${n} 项已隐藏`, `Proposal ${n} hidden`), 'amber', 'alert'));
+            return h('article', { className: 'pa24-home-todo-row', key: 'item-' + item.id },
+              h('div', { className: 'pa24-home-todo-head' }, h('strong', null, items.includes(null) && position(index), item.title), badge(confirmed ? L('已采纳', 'Adopted') : L('建议', 'Proposed'), confirmed ? 'green' : 'blue', confirmed ? 'check' : 'tasks')),
+              legacyNotice(item),
+              h('p', null, L('下一步：', 'Next: ') + item.nextAction),
+              h('details', null, h('summary', null, L('成果与安排依据', 'Outcome and rationale')),
+                h('p', null, item.outcome), h('p', { className: 'pa24-meta' }, L('优先理由：', 'Why: ') + item.reason),
+                h('p', { className: 'pa24-meta' }, item.estimateMinutes == null ? L('估时待确认', 'Estimate unknown') : L(`预计 ${item.estimateMinutes} 分钟`, `Estimated ${item.estimateMinutes} minutes`),
+                  item.start ? ` · ${calendarTime(item.start, helpers.tz)}–${calendarTime(item.end, helpers.tz)}` : L(' · 尚未安排时间块', ' · No time block yet'))));
+          }));
           const statusLabels = { completed: L('已完成', 'Completed'), progress: L('推进中', 'In progress'), blocked: L('受阻', 'Blocked'), changed: L('主动调整', 'Adjusted'), unknown: L('待核实', 'Unknown') };
           return h('section', { className: 'pa24-card pa24-home-board', 'data-testid': 'home-work-planning', 'aria-label': L('今日工作', 'Today’s work') },
             h('div', { className: 'pa24-home-board-head' }, h('h2', null, icon('sunrise'), L('今日工作', 'Today’s work'))),
             !data ? h('p', { role: 'status', className: 'pa24-meta' }, helpers.extra._errors?.calendar || (helpers.extra._status === 'loading'
               ? L('正在读取今日工作…', 'Loading today’s work…') : L('规划记录暂不可用，请刷新重试。', 'Planning records unavailable. Refresh to retry.'))) : h(React.Fragment, null,
               plan?.content.decisions?.length > 0 && h('div', { role: 'note', className: 'pa24-home-choice' }, h('h3', null, L('待你决定', 'Your decision needed')), h('ul', null, plan.content.decisions.map((decision, index) => h('li', { key: index }, decision)))),
-              plan?.content.evidence?.missing?.length > 0 && h('p', { className: 'pa24-meta', role: 'status', title: plan.content.evidence.missing.join('\n') }, L('数据缺失：', 'Missing data: ') + plan.content.evidence.missing.map(technicalText).join(L('；', '; '))),
+              missingNotice(plan?.content.evidence?.missing),
               current.length ? renderItems(current, !!accepted) : h('p', null, L('今天还没有工作计划。先告诉我最想完成什么，我来帮你排个顺序。', 'No work plan yet. Tell me what matters most and I’ll help you prioritize.')),
               h('div', { className: 'pa24-row pa24-planning-actions' },
                 helpers.button('chat', L('讨论安排', 'Discuss plan'), () => makeDraft('plan'), { 'data-testid': 'home-discuss' }),
@@ -4672,12 +4708,17 @@ window.__ModuleLoader__.load({
                 h('p', { role: 'status', className: 'pa24-meta' }, notice === 'copied' ? L('已复制，请核对后发送。', 'Copied. Review and send in chat.') : notice === 'manual' ? L('请手动复制草稿并打开对话。', 'Copy the draft manually and open chat.') : L('尚未发送，请在对话中粘贴并确认。', 'Nothing sent. Paste and confirm in chat.'))),
               focuses.length > 0 && h('details', null, h('summary', null, L('近期重点', 'Near-term focus')), h('ul', null, focuses.map(focus => h('li', { key: focus.id }, h('strong', null, focus.title), ' — ', focus.outcome,
                 focus.until && h('span', { className: 'pa24-meta' }, L(` · 适用至 ${focus.until}`, ` · Through ${focus.until}`), focus.until < data.date ? L('（待更新）', ' (needs updating)') : ''))))),
-              pending.length > 0 && h('details', null, h('summary', null, plan.revision > accepted.revision ? L('查看尚未采纳的新建议', 'View the new proposal') : L('查看其他未采纳建议', 'View other proposals')), renderItems(pending, false)),
+              pending.length > 0 && h('details', { 'data-testid': 'home-work-proposals' }, h('summary', null, proposalLabel), renderItems(pending, false)),
               accepted?.resolvedDecisions?.length > 0 && h('details', null, h('summary', null, L('已确认的取舍', 'Confirmed tradeoffs')), h('ul', null, accepted.resolvedDecisions.map((decision, index) => h('li', { key: index }, decision)))),
-              review && h('details', null, h('summary', null, L(`复盘 · ${review.content.date}`, `Review · ${review.content.date}`)),
+              review && h('details', { 'data-testid': 'home-work-review' }, h('summary', null, L(`复盘 · ${review.content.date}`, `Review · ${review.content.date}`)),
                 h('p', { className: 'pa24-meta' }, L(`对照已采纳版本 ${review.content.acceptedRevision}`, `Compared with adopted revision ${review.content.acceptedRevision}`)),
-                h('ul', null, review.content.results.map(result => h('li', { key: result.itemId }, `${statusLabels[result.status] || statusLabels.unknown} · ${result.detail}`))),
-                h('h4', null, L('后续调整建议', 'Suggested adjustments')), h('ul', null, review.content.adjustments.map((value, index) => h('li', { key: index }, value))),
+                missingNotice(review.content.missing),
+                h('ul', null, originalOrder(review.content.results, review.content.hiddenPositions).map((result, index) => result
+                  ? h('li', { key: 'item-' + result.itemId }, !!review.content.hiddenPositions?.length && position(index),
+                    `${statusLabels[result.status] || statusLabels.unknown} · ${result.detail}`, legacyNotice(result))
+                  : h('li', { key: 'hidden-' + index }, badge(L(`复盘第 ${index + 1} 项已隐藏`, `Review item ${index + 1} hidden`), 'amber', 'alert')))),
+                review.content.adjustments.length > 0 && h(React.Fragment, null, h('h4', null, L('后续调整建议', 'Suggested adjustments')),
+                  h('ul', null, review.content.adjustments.map((value, index) => h('li', { key: index }, value)))),
                 review.content.question && h('p', null, L('待澄清：', 'Clarification: ') + review.content.question)),
               plan && h('p', { className: 'pa24-meta' }, L('采纳计划不会自动创建日程。', 'Adoption does not create calendar events.'))));
         }

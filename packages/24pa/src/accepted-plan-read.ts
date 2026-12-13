@@ -19,7 +19,7 @@ function planIntent(value: string | null | undefined): { scope: PlanRead; comple
   const words = question(value).replace(/\s+/gu, ' ');
   const zh = words.replace(/\s/gu, '').replace(/^(?:请)?(?:帮我)?(?:查一下|核对一下|核对|看看|查查)?/u, '');
   const first = /(?:今天|今日)(?:我)?(?:已)?采纳的(?:第[一1]项(?:工作|重点)?|首项)/u.exec(zh);
-  const all = /(?:今天|今日)(?:我)?(?:最重要的[三3]件事|(?:已)?采纳的(?:全部|所有|各项)(?:工作|事项|重点|计划项)|(?:已)?采纳的[三3]项(?:工作|重点))/u.exec(zh);
+  const all = /(?:今天|今日)(?:我)?(?:最重要的[三3]件事|(?:已)?采纳的(?:全部|所有|各项|[三3]项)(?:工作|事项|重点|计划项)?)/u.exec(zh);
   const progress = /^(?:都|分别)?(?:完成了吗|完成了没|交付了吗|做完了吗|进展如何|进度怎么样|完成情况|的进展|的交付依据|是否完成|是否交付)$/u;
   if (first) {
     const detail = zh.slice(first[0].length);

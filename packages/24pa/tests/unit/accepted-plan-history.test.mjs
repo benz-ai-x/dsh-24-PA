@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { localDay } from '../../lib/calendar-time.js';
 import { weixinIdentity } from '../../lib/repo/weixin.js';
 import { executeTool } from '../helpers/tool-runtime.mjs';
-import { EVENT_E, EVENT_F, leadTurn, ownerMessage, routingFixture, until } from '../helpers/routing-runtime.mjs';
+import { EVENT_E, EVENT_F, QUOTE_B, leadTurn, ownerMessage, routingFixture, until } from '../helpers/routing-runtime.mjs';
 
 const quote = '今天最重要的三件事完成了吗';
 const restricted = /保密报价|受限资料|price-doc-08|底价核对/;
@@ -90,7 +90,12 @@ describe('采纳计划核对交办的历史可见范围', () => {
     await f.repos.workPlanning.save(planId, 1, { date, timeZone, accepted,
       items: [...accepted.items, { id: 'legacy', title: '缺少历史观测', references: [{ kind: 'todo', id: 'old' }] }],
       decisions: ['保密报价'] }, 'proposal', 'proposal');
-    expect((await f.rt.homeSnapshot()).workPlanning.plan.content.accepted.items).toEqual(accepted.items);
+    const before = (await f.rt.homeSnapshot()).workPlanning;
+    expect(before.plan.content.accepted.items).toMatchObject(accepted.items);
+    expect(before.plan.content.accepted.items[0]).not.toHaveProperty('legacyGaps');
+    expect(before.plan.content.accepted.items[1].legacyGaps).toEqual(['原记录缺少来源或观测依据。']);
+    expect(before.review.content.results[1].legacyGaps).toEqual(before.plan.content.accepted.items[1].legacyGaps);
+    expect(before.plan.content.accepted).not.toHaveProperty('hiddenPositions');
     await f.rows("update pa24.work_item set mandate_state = 'revoked' where id = 'context-work'");
     const instruction = '查一下今天的日程';
     await ownerMessage(f, EVENT_F, instruction);
@@ -105,6 +110,8 @@ describe('采纳计划核对交办的历史可见范围', () => {
     expect(context.value.work.map(row => row.id)).not.toContain('context-work');
     expect(context.value.plan.content.items.map(row => row.id)).toEqual(['outline', 'legacy']);
     expect(context.value.plan.content.accepted.items).toEqual([accepted.items[0]]);
+    expect(context.value.plan.content.items[1].legacyGaps).toEqual(['原记录缺少关联用途。', '原记录缺少来源或观测依据。']);
+    expect(context.value.plan.content.hiddenPositions).toEqual([2]);
     expect(context.value.plan.content.accepted.hiddenPositions).toEqual([2]);
     expect(context.value.plan.content.evidence.missing.join('')).toContain('已隐藏');
     expect(context.value.review.content.hiddenPositions).toEqual([2]);
@@ -123,6 +130,35 @@ describe('采纳计划核对交办的历史可见范围', () => {
     expect(orphan.results).toEqual([]);
     expect(orphan.missing.join('')).toContain('缺少复盘对应的原采纳项');
     expect(JSON.stringify(orphan)).not.toMatch(restricted);
+  });
+
+  it('跨日读取未引用交办时也重新核对其来源，停用清单后不再返回原进度', async () => {
+    const list = { id: 'todo-main', domain: 'todo', platform: 'feishu', name: '我的待办', purpose: 'personal', ownerId: 'owner',
+      resourceKind: 'tasklist', resourceId: 'list', filter: 'all', access: 'readwrite', enabled: true };
+    const sources = { version: 1, entries: [list], defaults: { calendar: null, todo: list.id }, mappings: [], meetingDurationMinutes: null };
+    f = await routingFixture({ router: true, tenantKey: 'tenant', stubLark: true, config: { sources } });
+    await ownerMessage(f, EVENT_E, QUOTE_B);
+    const { call } = await leadTurn(f);
+    const routed = await call('pa24_route', { items: [{ quote: QUOTE_B, role: 'tasks', title: '清单' }],
+      decisions: [{ quote: QUOTE_B, line: QUOTE_B, targets: { todo: list.id } }] });
+    const task = await f.repos.workItems.get(routed.value.results[0].workId);
+    f.endTurn(1, [EVENT_E], '已接单。');
+    expect((await f.rt.work({ action: 'task_list' }, f.agents.get(task.child_session_id))).fresh).toBe(true);
+    await f.finishWork(task.id, '已核对清单。');
+    await f.repos.workItems.update(task.id, { progress: '保密报价' });
+    const parent = f.agents.get(await f.rt.openLocalSession());
+    const reader = await f.rt.delegate({ worker: 'calendar', title: '周末安排', instruction: '读取周末计划' }, parent);
+    const context = () => f.rt.work({ action: 'planning_context', date: localDay(new Date(), f.rt.config.timeZone, 7).date }, f.agents.get(reader.workId));
+    const before = await context();
+    expect(before.plan).toBeNull();
+    expect(before.work.find(row => row.id === task.id).progress).toBe('保密报价');
+    await f.rt.updateWorkspaceConfig({ sources: { ...sources, entries: [], defaults: { todo: null, calendar: null } } },
+      f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
+    expect((await f.repos.workItems.get(task.id)).mandate_state).toBe('active');
+    const after = await context();
+    expect(after.work.map(row => row.id)).toContain(reader.workId);
+    expect(after.work.map(row => row.id)).not.toContain(task.id);
+    expect(JSON.stringify(after)).not.toMatch(restricted);
   });
 
   it('接续回执重放仅保留元数据，撤销整项授权后不能再按编号启动', async () => {

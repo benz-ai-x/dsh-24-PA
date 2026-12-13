@@ -1,3 +1,6 @@
+import type { PlanningReference } from './work-planning-model.js';
+import type { Repos } from './repo.js';
+import { sourceObjectId } from './repo/source-projection.js';
 import type { visibleSources } from './ontology-sources.js';
 import type { SourceRegistrationRow } from './repo/source.js';
 import type { GrantTarget, WorkMandateRow } from './repo/work-mandate.js';
@@ -25,7 +28,8 @@ export function planningSource(domain: SourceDomain, pin: SourcePin, sources: So
 
 /** A work-only reference still depends on the sources fixed at dispatch.
  * No platform calls and no re-resolution of today's defaults or names. */
-export function canReadPlanningWork(work: WorkItemRow, mandate: WorkMandateRow | null,
+export function canReadPlanningWork(work: Pick<WorkItemRow, 'id' | 'decision_id' | 'mandate_id' | 'mandate_state'>,
+  mandate: Pick<WorkMandateRow, 'id' | 'decision_id' | 'work_item_id' | 'snapshot'> | null,
   sources: SourceRegistrationRow[], current?: VisibleSources): boolean {
   if (!mandate) return work.mandate_id == null && work.decision_id == null && work.mandate_state == null;
   const snapshot = mandate.snapshot;
@@ -41,4 +45,36 @@ export function canReadPlanningWork(work: WorkItemRow, mandate: WorkMandateRow |
     return grant.planItems === undefined || (Array.isArray(grant.planItems)
       && grant.planItems.every(item => item && (item.targets === null || allowed(item.targets))));
   });
+}
+
+type ObservationPin = SourcePin & { platform?: unknown; nativeId?: unknown; calendarId?: unknown };
+
+export async function canReadPlanningObservation(repos: Repos, domain: SourceDomain, id: string, value: ObservationPin,
+  sources: SourceRegistrationRow[], current?: VisibleSources): Promise<boolean> {
+  const access = planningSource(domain, value, sources, current);
+  if (!access || typeof value.identityKey !== 'string' || access.row.registration.platform !== value.platform) return false;
+  const { row, visible } = access;
+  if (typeof value.nativeId === 'string' && id !== sourceObjectId({
+    domain, platform: row.registration.platform, identityKey: value.identityKey,
+  }, value.nativeId)) return false;
+  // A WeCom authorized_scope covers events in different calendars. Only a
+  // registration pinned to a particular calendar requires a calendar ID match.
+  if (row.registration.resourceKind !== 'calendar') return true;
+  let calendarId = visible?.resource.id ?? row.registration.resourceId;
+  if (calendarId === 'primary') {
+    const proof = await repos.sources.evidence(row.id);
+    if (proof?.registration_revision !== row.revision || proof.scope_hash !== row.scope_hash
+      || proof.evidence.state !== 'verified' || proof.evidence.capabilities.read !== 'allowed'
+      || proof.evidence.resource?.kind !== 'calendar') return false;
+    calendarId = proof.evidence.resource.id;
+  }
+  return !!calendarId && calendarId !== 'primary' && calendarId === value.calendarId;
+}
+
+export function completePlanningObservation(ref: PlanningReference) {
+  const pin = ref.observation;
+  if (!pin || pin.kind !== ref.kind || !Number.isFinite(Date.parse(pin.observedAt))) return;
+  if (pin.kind !== 'work' && (!pin.sourceId || !pin.platform || !pin.nativeId
+    || !pin.identityKey || !pin.registrationRevision || !pin.scopeHash)) return;
+  return pin;
 }

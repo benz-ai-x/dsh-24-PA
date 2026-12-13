@@ -3,7 +3,7 @@
 import type { ResolvedTaskSkill } from '../skills.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import { enqueueOutbox, type NewOutbox } from './outbox.js';
-import { planRead } from './work-mandate.js';
+import { planRead, type WorkMandateRow } from './work-mandate.js';
 import { WorkerRunRepo } from './worker-run.js';
 import { randomUUID } from 'node:crypto';
 import { readLedgerOwner } from './ledger.js';
@@ -284,6 +284,19 @@ export class WorkItemRepo {
   async get(id: string, tx: PaQueryer = this.db): Promise<WorkItemRow | null> {
     const result = await tx.query<WorkItemRow>('select * from pa24.work_item where id = $1', [id]);
     return result.rows[0] ?? null;
+  }
+
+  /** Planning spans up to 1,000 work items. Read the grant links and their
+   * snapshots in two batches, without loading work results or input text. */
+  async planningGrants(ids: string[]) {
+    type Work = Pick<WorkItemRow, 'id' | 'decision_id' | 'mandate_id' | 'mandate_state'>;
+    type Mandate = Pick<WorkMandateRow, 'id' | 'decision_id' | 'work_item_id' | 'snapshot'>;
+    return this.db.withTransaction(async tx => {
+      const work = await tx.query<Work>('select id, decision_id, mandate_id, mandate_state from pa24.work_item where id = any($1)', [ids]);
+      const grants = await tx.query<Mandate>('select id, decision_id, work_item_id, snapshot from pa24.work_mandate where work_item_id = any($1)', [ids]);
+      const byWork = new Map(grants.rows.map(row => [row.work_item_id, row]));
+      return work.rows.map(row => ({ work: row, mandate: byWork.get(row.id) ?? null }));
+    });
   }
 
   /** Do not include a plan check or its free-form progress in another Worker's planning inputs. */

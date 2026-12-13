@@ -100,6 +100,22 @@ it('计划项只引用交办时，撤销原授权固定的清单后不再返回�
   expect((await f.repos.sources.get(list.id)).removed).toBe(true);
   await unavailable();
 
+  // The removed source no longer supplies an ID to planning_context. A
+  // review can still cover every visible item, without guessing the missing one.
+  const partial = results => f.rt.work({ action: 'daily_review_save', date, acceptedRevision: 1, expectedRevision: 2, results },
+    f.agents.get(reviewer.workId));
+  await expect(partial([])).rejects.toThrow(/覆盖/);
+  const visible = { itemId: 'public', status: 'unknown', detail: '提纲待核对' };
+  await expect(partial([visible, visible])).rejects.toThrow(/重复/);
+  const result = await partial([visible]);
+  expect(result.content.results).toMatchObject([visible]);
+  expect(result.content.hiddenPositions).toEqual([1]);
+  expect(JSON.stringify(result)).not.toContain('private');
+  const record = (await f.repos.workPlanning.get(result.id)).content;
+  expect(record.results).toMatchObject([{ itemId: 'private', status: 'unknown', evidence: 'unknown' }, visible]);
+  expect(record.results[0].outcomeGaps.join('')).toMatch(/权限|授权/);
+  expect(record.results[0].outcomeEvidence).toEqual([]);
+
   await setSources(sources);
   expect((await verify()).entries[0].status).toBe('verified');
   await unavailable();

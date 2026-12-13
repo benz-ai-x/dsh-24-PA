@@ -2,7 +2,7 @@ import { meetingDetail, assertMeetingSource } from './meeting-material.js';
 import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
 import { noteOperationKey, noteRequest, registerNoteAction, candidateDestination, candidateFingerprint, type CandidateSources } from './candidate-target.js';
 import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js';
-import { visiblePlanning } from './planning-projection.js';
+import { hiddenPlanningItems, visiblePlanning } from './planning-projection.js';
 import { readLedgerObject } from './ontology-records.js';
 import { readMemoryObject } from './ontology-memory.js';
 import type { ObjectRef, ObjectView } from './ontology-types.js';
@@ -797,6 +797,7 @@ export class PaRuntime {
     todos: () => this.sourceTodo.query({ status: 'all', deadline: 'all' }, true, false),
     calendar: args => this.sourceCalendar.all(args),
     work: () => this.repos!.workItems.forPlanning(1000),
+    hiddenItems: items => hiddenPlanningItems(this.repos!, this.sourceRegistry, items),
     waiting: () => this.repos!.waiting.list('waiting'),
     bufferMinutes: () => this.digest.preferenceBufferMinutes(),
     isBackground: async id => (await this.repos!.digests.workSource(id))?.kind === 'schedule',

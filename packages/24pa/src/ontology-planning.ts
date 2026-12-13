@@ -1,10 +1,9 @@
 import type { EvidenceRef, ObjectRef, ObjectView } from './ontology-types.js';
 import type { Repos } from './repo.js';
-import { sourceObjectId } from './repo/source-projection.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
 import { visibleSources } from './ontology-sources.js';
 import type { SourceRegistry } from './source-registry.js';
-import { canReadPlanningWork, planningSource } from './planning-work-access.js';
+import { canReadPlanningWork, canReadPlanningObservation, completePlanningObservation } from './planning-work-access.js';
 import { assessOutcome, confirmsDelivery } from './work-planning-evidence.js';
 import type { AcceptedWorkPlan, DailyWorkPlan, DailyWorkReview, FocusSet, PlanningContent, PlanningObservation, PlanningReference, ReviewResult, WorkPlanItem } from './work-planning-model.js';
 
@@ -86,17 +85,16 @@ function resultFacts(target: ObjectRef, itemId: string, proof: PlanningObservati
 interface Assessment { evidence: PlanningReference[]; reviewed: boolean; fulfilled: boolean; gaps: string[] }
 
 function reference(view: ObjectView, itemId: string, ref: PlanningReference, assessment?: Assessment) {
-  const observed = ref.observation, workspaceId = view.ref.workspaceId;
+  const observed = completePlanningObservation(ref), workspaceId = view.ref.workspaceId;
   const target: ObjectRef = { workspaceId, kind: ref.kind, id: ref.id };
   const evidence: EvidenceRef[] = [];
   if (!ref.purpose) {
     view.missing.push(`缺少关联用途（${ref.id}）。`);
     assessment?.gaps.push('原记录缺少关联用途。');
   }
-  const platform = observed && observed.kind === ref.kind && observed.kind !== 'work' ? observed : undefined;
+  const platform = ref.observation?.kind === ref.kind && ref.observation.kind !== 'work' ? ref.observation : undefined;
   if (platform?.sourceId) Object.assign(target, { platform: platform.platform, identityKey: platform.identityKey, containerId: platform.sourceId });
-  if (!observed || observed.kind !== ref.kind || !Number.isFinite(Date.parse(observed.observedAt)) || (platform
-    && (!platform.sourceId || !platform.platform || !platform.nativeId || !platform.identityKey || !platform.registrationRevision || !platform.scopeHash))) {
+  if (!observed) {
     view.missing.push(`缺少原来源或观测依据（${ref.id}）。`);
     assessment?.gaps.push('原记录缺少来源或观测依据。');
     // A missing observation time does not erase the source's permission check.
@@ -254,25 +252,7 @@ export async function assertPlanningAccess(repos: Repos, view: ObjectView, regis
   for (const { source, value } of view.evidence) {
     if (source.workspaceId !== view.ref.workspaceId) throw denied();
     if (source.kind === 'calendar' || source.kind === 'todo') {
-      const sourceAccess = value && planningSource(source.kind, value, sources, current);
-      if (!sourceAccess || typeof value?.identityKey !== 'string' || sourceAccess.row.registration.platform !== value.platform) throw denied();
-      const { row, visible } = sourceAccess;
-      if (typeof value.nativeId === 'string' && source.id !== sourceObjectId({
-        domain: source.kind, platform: row.registration.platform, identityKey: value.identityKey,
-      }, value.nativeId)) throw denied();
-      if (row.registration.resourceKind === 'calendar') {
-        // Pinning runs in the acceptance transaction with the local registry rows.
-        // The actual read also requires the current connection via visibleSources.
-        let calendarId = visible?.resource.id ?? row.registration.resourceId;
-        if (calendarId === 'primary') {
-          const proof = await repos.sources.evidence(row.id);
-          if (proof?.registration_revision !== row.revision || proof.scope_hash !== row.scope_hash
-            || proof.evidence.state !== 'verified' || proof.evidence.capabilities.read !== 'allowed'
-            || proof.evidence.resource?.kind !== 'calendar') throw denied();
-          calendarId = proof.evidence.resource.id;
-        }
-        if (!calendarId || calendarId === 'primary' || calendarId !== value.calendarId) throw denied();
-      }
+      if (!value || !await canReadPlanningObservation(repos, source.kind, source.id, value, sources, current)) throw denied();
     }
   }
 }
