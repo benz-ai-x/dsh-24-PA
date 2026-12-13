@@ -102,19 +102,33 @@ export class InboxRepo {
     );
   }
 
+  /** Replies to different receipts can still append to the same note. Use the
+   * SQLite insertion order even when two messages share a timestamp. */
+  async pendingNoteAttachments(noteId: string, beforeEventId?: string): Promise<InboundEvent[]> {
+    if (this.db.kind !== 'sqlite') return [];
+    const pending = await this.db.query<{ payload: InboundEvent }>(
+      `select i.payload from pa24.inbox i join pa24.message_route r on r.message_id = (i.payload ->> 'parentMessageId')
+       where r.note_id = $1 and i.source = 'feishu' and i.kind = 'message'
+         and i.status in ('received', 'processing') and i.payload ->> 'messageType' in ('image', 'file')
+         and ($2 is null or i.rowid < (select rowid from pa24.inbox where event_id = $2))`, [noteId, beforeEventId ?? null]);
+    return pending.rows.map(row => row.payload);
+  }
+
   /** Claim queued rows for the single dispatcher; SKIP LOCKED keeps future workers safe. */
   async claim(limit: number): Promise<InboxRow[]> {
-    const result = await this.db.query<InboxRow>(
+    const sqlite = this.db.kind === 'sqlite';
+    const result = await this.db.query<InboxRow & { receipt_order: number }>(
       `update pa24.inbox set status = 'processing'
        where event_id in (
          select event_id from pa24.inbox where status = 'received'
          and (source <> 'weixin' or exists (select 1 from pa24.weixin_binding b
            where b.generation = pa24.inbox.binding_generation and b.state = 'active' and b.enabled = true))
-         order by created_at limit $1 for update skip locked
-       ) returning *`,
+         order by ${sqlite ? 'rowid' : 'created_at'} limit $1 for update skip locked
+       ) returning *${sqlite ? ', rowid as receipt_order' : ''}`,
       [limit],
     );
-    return result.rows;
+    // UPDATE RETURNING does not itself guarantee dispatch order.
+    return sqlite ? result.rows.sort((a, b) => a.receipt_order - b.receipt_order) : result.rows;
   }
 
   /** Restart reconcile (F28): rows stuck mid-dispatch requeue for retry. */

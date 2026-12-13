@@ -377,6 +377,14 @@ export class HandwritingPipeline {
     }, { status: 'delivered', requestId: `note:${page.note_id}:p${page.page_no}` }, write);
   }
 
+  private async requireSettledPages(noteId: string, beforeEventId?: string): Promise<void> {
+    const earlier = await this.deps.repos().inbox.pendingNoteAttachments(noteId, beforeEventId);
+    if (!earlier.some(event => event.messageType === 'image' || this.isImageFileMessage(event))) return;
+    const message = '同一批次还有原稿页待处理，请先完成收件或重启核对。';
+    if (beforeEventId) throw new RetryInboxOnRestart(message);
+    throw new Error(message);
+  }
+
   private async collectPage(inboxEventId: string, event: InboundEvent, noteId: string | null): Promise<void> {
     const config = this.deps.config();
     if (config.mode !== 'feishu' || !this.deps.transport()) {
@@ -393,18 +401,11 @@ export class HandwritingPipeline {
       return;
     }
     const notes = this.deps.repos().notes;
-    const previous = await notes.savedPageForMessage(event.messageId)
+    let committed = await notes.savedPageForMessage(event.messageId)
       ?? await notes.rejectedPageForMessage(event.messageId, resourceKey);
-    if (previous) {
-      try { await this.pageReceipt(inboxEventId, previous); }
-      catch (error) {
-        const outcome = previous.status === 'rejected' ? '缺页已登记为' : '原稿已保存为';
-        const message = `${outcome} ${previous.note_id} 第 ${previous.page_no} 页，但回执登记未完成：${(error as Error).message}；重试只补回执，不会重复保存。`;
-        throw error instanceof RetryInboxOnRestart ? new RetryInboxOnRestart(message) : new Error(message);
-      }
-      return;
-    }
     try {
+      if (committed) return await this.pageReceipt(inboxEventId, committed);
+      if (noteId) await this.requireSettledPages(noteId, inboxEventId);
       if (noteId) {
         const current = await this.deps.repos().notes.getNote(noteId);
         if (current && current.status !== 'collecting') {
@@ -426,7 +427,9 @@ export class HandwritingPipeline {
       const id = noteId ?? await notes.nextNoteId();
       const record = (page: CollectedPage) => this.pageReceipt(inboxEventId, page, async () => {
         if (!noteId) await notes.insertNote({ id, title: `手写笔记 ${id}`, origin: 'feishu' });
-        await notes.insertPage(page);
+        const saved = await notes.insertPage(page);
+        // Only legacy storage commits the page separately from its receipt.
+        if (this.deps.dbRef().kind !== 'sqlite') committed = saved.row;
       });
       const origin = { note_id: id, page_no: nextNo, message_id: event.messageId, image_key: resourceKey, source_type: resourceType };
       const rejectPage = (reason: MissingPageReason) => record({ ...origin, media_type: 'unknown', byte_size: 0, sha256: '',
@@ -449,6 +452,11 @@ export class HandwritingPipeline {
         storage_path: storagePath, quality: null, status: 'saved' });
       this.deps.usage.notePagesInput += 1;
     } catch (error) {
+      if (committed) {
+        const outcome = committed.status === 'rejected' ? '缺页已登记为' : '原稿已保存为';
+        const message = `${outcome} ${committed.note_id} 第 ${committed.page_no} 页，但回执登记未完成：${(error as Error).message}；重试只补回执，不会重复保存。`;
+        throw error instanceof RetryInboxOnRestart ? new RetryInboxOnRestart(message) : new Error(message);
+      }
       if (error instanceof RetryInboxOnRestart) throw error;
       // No page was committed; report the actual collection failure.
       await this.deps.notifyOwner(
@@ -702,6 +710,7 @@ export class HandwritingPipeline {
     legacyParamsKey?: string,
     materialRevision?: number,
   ): Promise<unknown> {
+    await this.requireSettledPages(note.id);
     const notes = this.deps.repos().notes;
     const material = await notes.material(note.id);
     if (recognized && material) recognized = { ...recognized, materialSource: materialSourceReference(material.source) };
@@ -1271,6 +1280,7 @@ export class HandwritingPipeline {
       const note = await notes.getNote(noteId);
       if (!note) throw new Error('笔记不存在。');
       if (note.status !== 'collecting') throw new Error(`该笔记不在收集阶段（${note.status}），无需结束批次。`);
+      await this.requireSettledPages(noteId);
       const pages = (await notes.pagesOf(noteId)).filter(p => p.status === 'saved');
       if (pages.length === 0) throw new Error('该笔记还没有已保存原稿，不能结束为可整理批次。');
       await notes.updateNote(noteId, { status: 'collected' });

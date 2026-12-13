@@ -358,3 +358,49 @@ it('飞书试点收件和绑定一并提交，退回旧入口后，撤销绑定�
     }
   });
 });
+
+it('默认入口切换 profile 后，仅同一主人、应用和企业的新私聊能刷新有效绑定，旧收件不能随之迁移', async () => {
+  const { appId, user, tenantKey } = cli.initial;
+  Object.assign(f.options.env, { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: appId, PA24_FEISHU_APP_SECRET: 'test-only' });
+  await bind();
+  await runtime.updateWorkspaceConfig({ mode: 'feishu', folderToken: 'folder1', tasklistId: 'guid1' });
+  await restart();
+  await runtime.inboxLifecycle.pauseForSwitch();
+  const previous = runtime.config.larkProfile;
+  const receive = (id, patch = {}) => runtime.handleInbound({ appId, tenantKey, senderOpenId: user.openId,
+    kind: 'message', chatType: 'p2p', text: '/24pa', eventId: id, messageId: id, ...patch });
+  const getBinding = () => runtime.repos.bindings.get(appId, tenantKey, user.openId);
+  await receive('first', { receivedProfile: 'second', pilotProfile: 'second' });
+  await runtime.repos.inbox.mark('first', { status: 'delivered' });
+  await runtime.updateWorkspaceConfig({ larkProfile: 'second' });
+  await restart();
+  await runtime.inboxLifecycle.pauseForSwitch();
+  const { inbox } = runtime.repos;
+  await receive('retry', { messageId: 'first' });
+  await receive('card', { kind: 'card' });
+  await receive('foreign', { tenantKey: 'other' });
+  for (const id of ['card', 'foreign']) expect((await inbox.get(id)).status).toBe('rejected');
+  expect(await getBinding()).toMatchObject({ status: 'active', lark_profile: previous });
+  await receive('new', { receivedProfile: 'forged', pilotProfile: 'forged' });
+  expect(await getBinding()).toMatchObject({ status: 'active', lark_profile: 'second' });
+  expect(await inbox.get('retry')).toBeNull();
+  expect(await inbox.get('new')).toMatchObject({ status: 'received', payload: { receivedProfile: 'second' } });
+  expect((await inbox.get('new')).payload.pilotProfile).toBeUndefined();
+  // Simulate an earlier receipt recovered after the active binding has moved.
+  await inbox.mark('first', { status: 'processing' });
+  await runtime.processInbox(await inbox.get('first'));
+  expect(await inbox.get('first')).toMatchObject({ status: 'rejected', error: expect.stringContaining('入账记录') });
+  await runtime.db.query("update pa24.binding set status='revoked', lark_profile=$1", [previous]);
+  await receive('revoked');
+  expect((await inbox.get('revoked')).status).toBe('rejected');
+  expect(await getBinding()).toMatchObject({ status: 'revoked', lark_profile: previous });
+});
+
+it('试点入口的新私聊不能刷新另一 profile 的绑定', async () => {
+  const event = { ...await startInboundPilot(), tenantKey: 'tenant', eventId: 'pilot', messageId: 'pilot' };
+  const { bindings, inbox } = runtime.repos;
+  await bindings.upsert({ appId: event.appId, tenantKey: event.tenantKey, ownerOpenId: event.senderOpenId, larkProfile: 'previous' });
+  await runtime.handleInbound(event);
+  expect(await inbox.get('pilot')).toMatchObject({ status: 'rejected', error: expect.stringContaining('绑定') });
+  expect((await bindings.get(event.appId, event.tenantKey, event.senderOpenId)).lark_profile).toBe('previous');
+});

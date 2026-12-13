@@ -87,13 +87,6 @@ it.each(['saved', 'rejected', 'duplicate'])('真实收件调度中断，%s 页�
   if (outcome === 'rejected') bytes = Buffer.from('bad image');
   const deliver = payload => repos.inbox.insert({ eventId: payload.eventId, source: 'feishu', kind: 'message', payload });
   await deliver(photo);
-  const dispatch = async () => {
-    const lifecycle = new InboxLifecycle({ repo: () => repos.inbox, available: () => true,
-      process: row => pipeline.collectNotePage(row.event_id, row.payload, parent) });
-    lifecycle.dispatch();
-    await lifecycle.draining;
-    await lifecycle.stop();
-  };
   const enqueue = repos.outbox.enqueue.bind(repos.outbox);
   let interrupted = false;
   repos.outbox.enqueue = async input => {
@@ -105,17 +98,59 @@ it.each(['saved', 'rejected', 'duplicate'])('真实收件调度中断，%s 页�
     return receipt;
   };
   failInbox = outcome === 'duplicate';
-  await dispatch();
+  await dispatch(parent);
   failInbox = false;
   expect((await repos.inbox.get(photo.eventId)).status).toBe('processing');
   expect(await repos.notes.listNotes()).toHaveLength(parent ? 1 : 0);
   expect(await repos.outbox.recent(20)).toHaveLength(parent ? 1 : 0);
   await InboxLifecycle.recover(repos.inbox, async () => false, async () => {});
-  await dispatch();
+  await dispatch(parent);
   expect(await deliver({ ...photo, eventId: 'redelivered' })).toMatchObject({ inserted: false });
   expect((await repos.inbox.get(photo.eventId)).status).toBe(outcome === 'saved' ? 'delivered' : outcome);
   const notes = await repos.notes.listNotes();
   expect(notes).toHaveLength(1);
   expect(await repos.notes.pagesOf(notes[0].id)).toHaveLength(1);
   expect(await repos.outbox.recent(20)).toHaveLength(parent ? 2 : 1);
+});
+
+async function dispatch(parent) {
+  const lifecycle = new InboxLifecycle({ repo: () => repos.inbox, available: () => true,
+    process: async row => {
+      const reply = row.payload.parentMessageId;
+      const target = reply ? (await repos.messageRoutes.lookup(reply)).note_id : parent;
+      return pipeline.collectNotePage(row.event_id, row.payload, target);
+    } });
+  lifecycle.dispatch();
+  await lifecycle.draining;
+  await lifecycle.stop();
+}
+
+it('同批前一页未完成时，后页不能抢先入账或结束批次，重启后按收件顺序追加', async () => {
+  await pipeline.collectNotePage('cover', event('cover'), null);
+  const [{ id }] = await repos.notes.listNotes();
+  const finish = () => pipeline.notesTool({ action: 'finish', noteId: id }, {});
+  for (const suffix of ['b', 'a']) {
+    const parentMessageId = 'ack-' + suffix;
+    await repos.messageRoutes.record(parentMessageId, { kind: 'note', noteId: id });
+    const payload = { ...event(suffix), parentMessageId };
+    await repos.inbox.insert({ eventId: payload.eventId, source: 'feishu', kind: 'message', payload });
+  }
+  const separate = event('unrelated');
+  await repos.inbox.insert({ eventId: separate.eventId, source: 'feishu', kind: 'message', payload: separate });
+  const download = pipeline.deps.transport().downloadImage;
+  pipeline.deps.transport = () => ({ downloadImage: async messageId => Buffer.concat([await download(), Buffer.from(messageId)]) });
+  const enqueue = repos.outbox.enqueue.bind(repos.outbox);
+  repos.outbox.enqueue = async input => {
+    repos.outbox.enqueue = enqueue;
+    throw new Error('first receipt failed');
+  };
+  await dispatch(null);
+  expect((await repos.notes.pagesOf(id)).map(p => p.message_id)).toEqual(['cover']);
+  expect((await repos.inbox.get(separate.eventId)).status).toBe('delivered');
+  expect((await repos.inbox.get(event('a').eventId)).status).toBe('processing');
+  await expect(finish()).rejects.toThrow(/待处理|待核对/);
+  await InboxLifecycle.recover(repos.inbox, async () => false, async () => {});
+  await dispatch(null);
+  expect((await repos.notes.pagesOf(id)).map(p => p.message_id)).toEqual(['cover', 'b', 'a']);
+  expect(await finish()).toMatchObject({ status: 'collected', pages: 3 });
 });
