@@ -192,7 +192,8 @@ function reversal(state: DesktopState, input: DesktopReverse): DesktopStep {
   return { id: step.id, label: step.label, before: undo ? step.after : step.before, after: undo ? step.before : step.after };
 }
 
-function workMatches(item: DesktopItem, session: string, work?: Record<string, unknown>) {
+type WorkLink = Pick<WorkItemRow, 'origin' | 'parent_session_id' | 'role'>;
+function workMatches(item: DesktopItem, session: string, work?: WorkLink) {
   const role = item.kind === 'todo' ? 'tasks' : item.kind === 'event' ? 'calendar' : null;
   return !!role && work?.origin === 'local' && work.parent_session_id === session && work.role === role;
 }
@@ -207,7 +208,7 @@ async function binding(tx: PaQueryer, scope: DesktopScope, state: DesktopState, 
   await insert?.(tx);
   let accepted: DesktopItem;
   if (present(input.workId)) {
-    const work = (await tx.query('select origin, role, parent_session_id from pa24.work_item where id = $1', [input.workId])).rows[0];
+    const work = (await tx.query<WorkLink>('select origin, role, parent_session_id from pa24.work_item where id = $1', [input.workId])).rows[0];
     if (!workMatches(item, scope.sessionId, work)) throw new Error('无法核对原交办的角色和本地会话。');
     accepted = { ...item, workId: input.workId };
   } else {
