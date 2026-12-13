@@ -502,6 +502,7 @@ export class PaRuntime {
   /** Handwriting note pipeline (F29): submit→publish→review→verify→republish
    *  behind a deep module; the runtime keeps role bindings and tick loops. */
   private readonly handwriting: HandwritingPipeline = new HandwritingPipeline({
+    ownerNotification: (key, body) => this.ownerNotification(key, body),
     skillParams: name => this.skillCatalog.params(name),
     ...this.baseChannelDeps(),
     cli: this.channelCli('lark'),
@@ -2738,18 +2739,20 @@ export class PaRuntime {
 
   // ---- inbound: durable inbox before ACK -----------------------------------
 
-  private async feishuRejection(event: InboundEvent, config: PaConfig, repos: Repos, expectedApp: string) {
+  private async feishuRejection(event: InboundEvent, config: PaConfig, repos: Repos, expectedApp: string, pilot: boolean) {
     if (event.kind === 'message' && event.chatType !== 'p2p') return '仅处理主人私聊消息。';
     if (!config.ownerOpenId || event.senderOpenId !== config.ownerOpenId) return '发送者不是已绑定的主人。';
     if (expectedApp && event.appId && event.appId !== expectedApp) return '事件来自另一个应用，不属于本24私助。';
-    if (this.routerPilot) {
+    if (pilot) {
       if (config.mode !== 'feishu' || !expectedApp || !event.appId || !knownTenant(event.tenantKey)) return '飞书事件的应用或租户无法核对。';
       if (event.kind === 'card' && !event.eventId?.trim()) return '飞书审核卡缺少可核验的事件号。';
+    }
+    if (pilot || (this.db?.kind === 'sqlite' && event.appId && knownTenant(event.tenantKey))) {
       const previous = await repos.bindings.get(event.appId, event.tenantKey, config.ownerOpenId);
       if (previous && (previous.status !== 'active' || previous.lark_profile !== config.larkProfile)) return '飞书事件的绑定无法核对。';
     }
     const conflict = await feishuBindingConflict(repos, config.ownerOpenId, event.appId || expectedApp, event.tenantKey, {
-      requireEstablishedTenant: this.routerPilot && event.kind === 'card',
+      requireEstablishedTenant: pilot && event.kind === 'card', requireUniqueTenant: pilot,
     });
     if (conflict === 'app') return '事件应用与已确认的主人归属不一致。';
     if (conflict === 'tenant') return '事件租户缺失或与已绑定的主人身份不一致。';
@@ -2758,46 +2761,45 @@ export class PaRuntime {
 
   async handleInbound(event: InboundEvent): Promise<void> {
     return this.executions.run(async () => {
-      const config = this.config;
-      if (!config || !this.repos) throw new Error('24私助尚未就绪。');
+      const { config, repos, db } = this;
+      if (!config || !repos || !db) throw new Error('24私助尚未就绪。');
       const expectedApp = this.secretEnv()[config.appIdEnv] ?? '';
-      const appId = event.appId || expectedApp;
-      const reason = await this.feishuRejection(event, config, this.repos, expectedApp);
-      if (reason) {
-        // The digest identifies only a refusal. It must never authorize a click.
-        const eventId = event.eventId?.trim() ? event.eventId : 'unnumbered:' + hash(JSON.stringify({ ...event, eventId: '' }));
-        await this.repos.inbox.insertRejected({ eventId, source: 'feishu', kind: event.kind, payload: event }, reason);
-        return;
-      }
-      // An unnumbered legacy click needs a local row key. Leave its platform
-      // ID empty so recovery after a switch cannot mistake it for proof.
-      const { inserted } = await this.repos.inbox.insert({
-        eventId: event.kind === 'card' && !event.eventId ? randomUUID() : event.eventId,
-        source: 'feishu',
-        kind: event.kind,
-        payload: event,
-        planTimeZone: event.kind === 'message' && planQuestionScope(event.text) ? config.timeZone : undefined,
-      });
-      if (!inserted) {
-        // Platform redelivery of an event we already own; never process twice.
-        return;
-      }
+      const pilot = this.routerPilot;
+      const accept = async () => {
+        const reason = await this.feishuRejection(event, config, repos, expectedApp, pilot);
+        if (reason) {
+          // The digest identifies only a refusal. It must never authorize a click.
+          const eventId = event.eventId?.trim() ? event.eventId : 'unnumbered:' + hash(JSON.stringify({ ...event, eventId: '' }));
+          await repos.inbox.insertRejected({ eventId, source: 'feishu', kind: event.kind, payload: event }, reason);
+          return false;
+        }
+        // Never promote a local row key to a platform ID. Only this runtime can
+        // declare which profile was in use at pilot receipt, never the sender.
+        const { inserted } = await repos.inbox.insert({
+          eventId: event.kind === 'card' && !event.eventId ? randomUUID() : event.eventId,
+          source: 'feishu',
+          kind: event.kind,
+          payload: { ...event, pilotProfile: pilot ? config.larkProfile : undefined },
+          planTimeZone: event.kind === 'message' && planQuestionScope(event.text) ? config.timeZone : undefined,
+        });
+        // A replay or a review click cannot establish its own tenant.
+        if (inserted && config.mode === 'feishu' && (event.kind === 'message' || db.kind !== 'sqlite')) {
+          await repos.bindings.upsert({
+            appId: event.appId || expectedApp, tenantKey: event.tenantKey || 'unknown',
+            ownerOpenId: config.ownerOpenId, larkProfile: config.larkProfile, chatId: event.chatId,
+          });
+        }
+        return inserted;
+      };
+      // Keep the first tenant claim and inbox receipt indivisible. SQLite
+      // repository calls join this transaction, including nested inbox inserts.
+      const inserted = db.kind === 'sqlite' ? await db.withTransaction(accept) : await accept();
+      if (!inserted) return;
       this.lastReceivedAt = nowIso();
       if (config.ownerOpenId && event.senderOpenId === config.ownerOpenId && expectedApp && event.appId === expectedApp && event.tenantKey) {
         await this.recordConnectionEvidence('feishu.inbound-enterprise', '真实入站携带企业标识，已通过当前主人与应用校验；授权企业另列。', { appId: event.appId, tenantKey: event.tenantKey, ownerOpenId: event.senderOpenId });
         await this.recordConnectionEvidence(event.kind === 'card' ? 'feishu.card-receive' : 'feishu.receive',
           '已接纳通过主人、应用与企业归属校验的入站；消息处理与审核裁决分别记录。', { eventId: event.eventId, kind: event.kind, tenantKey: event.tenantKey, profile: config.larkProfile });
-      }
-      // A click received before the switch must not establish its own tenant
-      // for a later pilot restart. Ordinary owner messages still bind as before.
-      if (config.mode === 'feishu' && (event.kind === 'message' || this.db?.kind !== 'sqlite')) {
-        await this.repos.bindings.upsert({
-          appId,
-          tenantKey: event.tenantKey || 'unknown',
-          ownerOpenId: config.ownerOpenId,
-          larkProfile: config.larkProfile,
-          chatId: event.chatId,
-        });
       }
       void this.kickDispatcher();
     });
@@ -3491,9 +3493,13 @@ export class PaRuntime {
       const event = row.payload as InboundEvent;
       // A crash may leave an older receipt queued across an identity or pilot
       // change. Recheck it before processing, including non-routed cards and photos.
-      if (row.source === 'feishu' && this.routerPilot) {
-        const error = row.kind !== event.kind || row.event_id !== event.eventId ? '飞书事件与入账记录不符。'
-          : await this.feishuRejection(event, this.config, this.repos, this.secretEnv()[this.config.appIdEnv] ?? '');
+      const pilotProfile = row.payload.pilotProfile;
+      const pilot = this.routerPilot || pilotProfile !== undefined;
+      if (row.source === 'feishu' && this.db?.kind === 'sqlite' && (pilot || (event.appId && knownTenant(event.tenantKey)))) {
+        const changed = pilotProfile !== undefined && pilotProfile !== this.config.larkProfile;
+        const error = changed || (pilot && (row.kind !== event.kind || row.event_id !== event.eventId))
+          ? '飞书事件与入账记录不符。'
+          : await this.feishuRejection(event, this.config, this.repos, this.secretEnv()[this.config.appIdEnv] ?? '', pilot);
         if (error) {
           await this.repos.inbox.mark(row.event_id, { status: 'rejected', error });
           return;

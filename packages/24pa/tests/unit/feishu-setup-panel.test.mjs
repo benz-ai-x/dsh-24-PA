@@ -309,3 +309,52 @@ it('共享日历默认仅本人参与，重选原来源仍保留主人配置', a
   const again = resourcePatch({ ...config, ...patch }, item);
   expect(again.sources.entries).toEqual(patch.sources.entries);
 });
+
+async function startInboundPilot() {
+  const { appId, user } = cli.initial;
+  await cli.change({ tenantKey: '' });
+  Object.assign(f.options.env, { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: appId, PA24_FEISHU_APP_SECRET: 'test-only' });
+  await bind();
+  await runtime.updateWorkspaceConfig({ mode: 'feishu', folderToken: 'folder1', tasklistId: 'guid1' });
+  f.options.env.PA24_ROUTER_WORKSPACES = runtime.backupWorkspaceId;
+  await restart();
+  expect(runtime.routerPilot).toBe(true);
+  await runtime.inboxLifecycle.pauseForSwitch();
+  return { appId, senderOpenId: user.openId, kind: 'message', chatType: 'p2p', text: '/24pa' };
+}
+
+it('飞书首条入站并发时只能登记一个企业，已有两个未确认企业时停止试点收件', async () => {
+  const event = await startInboundPilot();
+  const receive = tenantKey => runtime.handleInbound({ ...event, eventId: tenantKey, messageId: tenantKey, tenantKey });
+  await Promise.all([receive('first'), receive('other')]);
+  const { bindings, inbox } = runtime.repos;
+  expect(await bindings.tenantsFor(event.appId, event.senderOpenId)).toEqual(['first']);
+  expect((await inbox.get('other')).status).toBe('rejected');
+  await bindings.upsert({ appId: event.appId, tenantKey: 'other', ownerOpenId: event.senderOpenId, larkProfile: runtime.config.larkProfile });
+  for (const tenantKey of ['first', 'other']) {
+    await runtime.handleInbound({ ...event, kind: 'card', eventId: 'card-' + tenantKey, tenantKey });
+    expect((await inbox.get('card-' + tenantKey)).status).toBe('rejected');
+  }
+});
+
+it('飞书试点收件和绑定一并提交，退回旧入口后，撤销绑定的在途卡片和附件不继续办理', async () => {
+  const event = { ...await startInboundPilot(), tenantKey: 'first' };
+  const upsert = vi.spyOn(runtime.repos.bindings, 'upsert').mockRejectedValueOnce(new Error('binding failure'));
+  await expect(runtime.handleInbound({ ...event, eventId: 'rollback' })).rejects.toThrow('binding failure');
+  expect(await runtime.repos.inbox.get('rollback')).toBeNull();
+  upsert.mockRestore();
+  await runtime.handleInbound({ ...event, eventId: 'photo', messageId: 'photo', messageType: 'image', imageKey: 'key' });
+  await runtime.handleInbound({ ...event, kind: 'card', eventId: 'review', pilotProfile: 'forged' });
+  expect((await runtime.repos.inbox.get('review')).payload.pilotProfile).toBe(runtime.config.larkProfile);
+  expect(await runtime.repos.inbox.claim(2)).toHaveLength(2);
+  await runtime.db.query("update pa24.binding set status='revoked' where tenant_key='first'");
+  f.options.env.PA24_ROUTER_WORKSPACES = '';
+  await restart();
+  expect(runtime.routerPilot).toBe(false);
+  runtime.inboxLifecycle.dispatch();
+  await vi.waitFor(async () => {
+    for (const id of ['photo', 'review']) {
+      expect(await runtime.repos.inbox.get(id)).toMatchObject({ status: 'rejected', error: expect.stringContaining('绑定') });
+    }
+  });
+});

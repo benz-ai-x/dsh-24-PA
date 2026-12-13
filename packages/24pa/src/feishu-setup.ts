@@ -42,12 +42,13 @@ const pin = (owner: string) => 'feishu-setup:owner:' + hash(owner);
 // actual traffic, and keep accepting legacy CLI replies with no tenant when
 // the owner never confirmed one.
 export async function feishuBindingConflict(repos: Repos, owner: string, appId: string, tenant: string,
-  { requireEstablishedTenant = false } = {}) {
+  { requireEstablishedTenant = false, requireUniqueTenant = false } = {}) {
   const saved = await repos.health.monitor(pin(owner));
   if (saved && saved.appId !== appId) return 'app';
   if (saved?.tenant && saved.tenant !== tenant) return 'tenant';
   if (tenant && appId) {
     const tenants = await repos.bindings.tenantsFor(appId, owner);
+    if (requireUniqueTenant && !saved?.tenant && tenants.length > 1) return 'tenant';
     // A review click cannot be the first evidence of the tenant it claims.
     if ((tenants.length || (requireEstablishedTenant && !saved?.tenant)) && !tenants.includes(tenant)) return 'tenant';
   }

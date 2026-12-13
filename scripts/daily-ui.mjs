@@ -86,6 +86,12 @@ try {
   const focused = selector => 'document.activeElement === ' + select(selector);
   const tabTo = async selector => {
     await readyFor(selector);
+    // The host can still be saving its preview acknowledgement. The panel is
+    // visible behind the modal, but Tab cannot enter its inert subtree yet.
+    await waitFor(`(() => {
+      const panel = document.querySelector('#pa24-content');
+      return panel && !panel.closest('[inert]');
+    })()`, 'interactive panel');
     await evaluate(select('#pa24-content') + '.focus()');
     for (let i = 0; i < 50; i++) {
       if (await evaluate(focused(selector))) return;

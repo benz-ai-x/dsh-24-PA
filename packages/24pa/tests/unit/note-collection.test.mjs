@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { createRepos } from '../../lib/repo.js';
+import { InboxLifecycle } from '../../lib/inbox-lifecycle.js';
 import { HandwritingPipeline } from '../../lib/handwriting-pipeline.js';
 
 let root, db, repos, pipeline, downloads, failAck, failInbox, bytes;
@@ -14,10 +15,15 @@ beforeEach(async () => {
   downloads = 0; failAck = false; failInbox = false;
   const mark = repos.inbox.mark.bind(repos.inbox);
   repos.inbox.mark = async (...args) => { if (failInbox) throw new Error('inbox disk failure'); return mark(...args); };
+  const ownerNotification = async (dedupKey, text) => {
+    if (failAck) throw new Error('ack disk failure');
+    return { dedupKey, channel: 'feishu', target: 'owner', kind: 'text', content: { text } };
+  };
   pipeline = new HandwritingPipeline({
+    dbRef: () => db, ownerNotification,
     repos: () => repos, config: () => ({ mode: 'feishu' }), workspace: () => ({ statePath: root }),
     transport: () => ({ downloadImage: async () => { downloads++; return bytes; } }),
-    notifyOwner: async (dedupKey, text) => { if (failAck) throw new Error('ack disk failure'); return repos.outbox.enqueue({ dedupKey, channel: 'feishu', target: 'owner', kind: 'text', content: { text } }); },
+    notifyOwner: async (...args) => repos.outbox.enqueue(await ownerNotification(...args)),
     usage: { notePagesInput: 0 }, roleFor: () => 'local-robot',
   });
 });
@@ -34,6 +40,9 @@ it.each(['collected', 'awaiting_review', 'approved', 'returned', 'needs_rereview
 });
 
 it.each(['ack', 'inbox'])('原稿提交后 %s 失败报告已保存，重试只恢复回执', async fault => {
+  // Model a ledger from before atomic receipt writes. Only the page survived.
+  await pipeline.collectNotePage('first', event('original'), null);
+  await db.query('delete from pa24.outbox');
   failAck = fault === 'ack'; failInbox = fault === 'inbox';
   await expect(pipeline.collectNotePage('first', event('original'), null)).rejects.toThrow(/原稿已保存.*重试只补回执/);
   expect(await repos.notes.listNotes()).toHaveLength(1);
@@ -47,8 +56,11 @@ it.each(['ack', 'inbox'])('缺页已登记后 %s 中断，原消息只补一次�
   const photo = event('original'), png = bytes;
   bytes = Buffer.from('not an image');
   await repos.inbox.insert({ eventId: photo.eventId, source: 'feishu', kind: 'message', payload: photo });
-  failAck = fault === 'ack'; failInbox = fault === 'inbox';
   const collect = () => pipeline.collectNotePage(photo.eventId, photo, null);
+  await collect();
+  await db.query('delete from pa24.outbox');
+  await db.query("update pa24.inbox set status='processing', error=null, processed_at=null where event_id=$1", [photo.eventId]);
+  failAck = fault === 'ack'; failInbox = fault === 'inbox';
   await expect(collect()).rejects.toThrow(/disk failure/);
   const [note] = await repos.notes.listNotes();
   expect(await repos.notes.pagesOf(note.id)).toMatchObject([{ status: 'rejected', message_id: photo.messageId }]);
@@ -63,4 +75,47 @@ it.each(['ack', 'inbox'])('缺页已登记后 %s 中断，原消息只补一次�
   await pipeline.collectNotePage('replacement', { ...event('new'), imageKey: photo.imageKey }, note.id);
   expect(downloads).toBe(2);
   expect(await repos.notes.pagesOf(note.id)).toMatchObject([{ status: 'rejected' }, { status: 'saved', message_id: 'new' }]);
+});
+
+it.each(['saved', 'rejected', 'duplicate'])('真实收件调度中断，%s 页与通知要么同时提交，要么一起恢复', async outcome => {
+  const photo = { ...event('inbound'), senderOpenId: 'owner', appId: 'app', tenantKey: 'tenant' };
+  let parent = null;
+  if (outcome === 'duplicate') {
+    await pipeline.collectNotePage('earlier', event('earlier'), null);
+    parent = (await repos.notes.listNotes())[0].id;
+  }
+  if (outcome === 'rejected') bytes = Buffer.from('bad image');
+  const deliver = payload => repos.inbox.insert({ eventId: payload.eventId, source: 'feishu', kind: 'message', payload });
+  await deliver(photo);
+  const dispatch = async () => {
+    const lifecycle = new InboxLifecycle({ repo: () => repos.inbox, available: () => true,
+      process: row => pipeline.collectNotePage(row.event_id, row.payload, parent) });
+    lifecycle.dispatch();
+    await lifecycle.draining;
+    await lifecycle.stop();
+  };
+  const enqueue = repos.outbox.enqueue.bind(repos.outbox);
+  let interrupted = false;
+  repos.outbox.enqueue = async input => {
+    const receipt = await enqueue(input);
+    if (outcome !== 'duplicate' && !interrupted) {
+      interrupted = true;
+      throw new Error('outbox transaction interrupted');
+    }
+    return receipt;
+  };
+  failInbox = outcome === 'duplicate';
+  await dispatch();
+  failInbox = false;
+  expect((await repos.inbox.get(photo.eventId)).status).toBe('processing');
+  expect(await repos.notes.listNotes()).toHaveLength(parent ? 1 : 0);
+  expect(await repos.outbox.recent(20)).toHaveLength(parent ? 1 : 0);
+  await InboxLifecycle.recover(repos.inbox, async () => false, async () => {});
+  await dispatch();
+  expect(await deliver({ ...photo, eventId: 'redelivered' })).toMatchObject({ inserted: false });
+  expect((await repos.inbox.get(photo.eventId)).status).toBe(outcome === 'saved' ? 'delivered' : outcome);
+  const notes = await repos.notes.listNotes();
+  expect(notes).toHaveLength(1);
+  expect(await repos.notes.pagesOf(notes[0].id)).toHaveLength(1);
+  expect(await repos.outbox.recent(20)).toHaveLength(parent ? 2 : 1);
 });

@@ -21,7 +21,8 @@ import {
   type CropSpec, type DoubtSpec, type DiagramSpec, type RecognizedNote, type Region, type NoteCandidate,
 } from './handwriting.js';
 import type { PaDb } from './db.js';
-import type { Repos, NoteRow, NotePageRow, NoteVersionRow, WorkItemRow, ActionOperationRow, ReviewReminderRow } from './repo.js';
+import { RetryInboxOnRestart } from './inbox-lifecycle.js';
+import type { NewOutbox, Repos, NoteRow, NotePageRow, NoteVersionRow, WorkItemRow, ActionOperationRow, ReviewReminderRow } from './repo.js';
 import { text, nowIso, isoDate, hash } from './util.js';
 import type { RuntimeRole } from './runtime.js';
 import { LarkNoteDocumentReader, TrustedNotes, matchesMaterialRevision, type NoteDocumentReader, type NoteTrustResult, type NoteDocumentSnapshot } from './note-trust.js';
@@ -29,16 +30,22 @@ import { confirmsQwenImport, parseMaterialDraft, materialDiff, materialFingerpri
 import type { NoteMaterialRow } from './repo/notes.js';
 import { checkMeetingCandidates, collectMeetingMinutes, meetingNoteId, selectMeeting, verifyMinutesDocument, type MeetingContext } from './meeting-material.js';
 
-// These reasons are stored in note_page.quality. Keep the first notification
-// and its recovery under the same outbox key, with the same wording.
-const invalidImage = '无法识别的图片格式（需 JPEG/PNG/WebP）';
-const oversizedImage = `图片超过 ${MAX_PAGE_BYTES} 字节上限`;
-const tooManyPages = `笔记页数超过 ${MAX_PAGES_PER_NOTE} 上限`;
-function missingPageNotice({ note_id: id, page_no: page, quality }: NotePageRow): string {
-  if (quality === invalidImage) return `笔记 ${id} 第 ${page} 页不是可识别的图片（需 JPEG/PNG/WebP 原图或图片文件），已记录为缺页；请重发该页。`;
-  if (quality === oversizedImage) return `笔记 ${id} 第 ${page} 页超过 10 MiB 上限；请发送压缩后的图片或改用文件发送。`;
-  if (quality === tooManyPages) return `笔记 ${id} 已达 ${MAX_PAGES_PER_NOTE} 页上限；请先整理当前批次，或另发新笔记。`;
-  return `笔记 ${id} 第 ${page} 页已记录为缺页，请核对原稿。`;
+type CollectedPage = Omit<NotePageRow, 'id' | 'created_at'>;
+// Keep historical note_page.quality values readable without a migration.
+const missingPageReasons = {
+  invalid: '无法识别的图片格式（需 JPEG/PNG/WebP）',
+  oversized: `图片超过 ${MAX_PAGE_BYTES} 字节上限`,
+  limit: `笔记页数超过 ${MAX_PAGES_PER_NOTE} 上限`,
+} as const;
+type MissingPageReason = keyof typeof missingPageReasons;
+function missingPageNotice({ note_id: id, page_no: page, quality }: CollectedPage): string {
+  const reason = (Object.keys(missingPageReasons) as MissingPageReason[]).find(key => missingPageReasons[key] === quality);
+  switch (reason) {
+    case 'invalid': return `笔记 ${id} 第 ${page} 页不是可识别的图片（需 JPEG/PNG/WebP 原图或图片文件），已记录为缺页；请重发该页。`;
+    case 'oversized': return `笔记 ${id} 第 ${page} 页超过 10 MiB 上限；请发送压缩后的图片或改用文件发送。`;
+    case 'limit': return `笔记 ${id} 已达 ${MAX_PAGES_PER_NOTE} 页上限；请先整理当前批次，或另发新笔记。`;
+    default: return `笔记 ${id} 第 ${page} 页已记录为缺页，请核对原稿。`;
+  }
 }
 
 // Reuse generated IDs only when the *whole* draft matches position by
@@ -69,6 +76,7 @@ function legacyRead(session: DshSession, callId: string) {
 }
 
 export interface HandwritingDeps extends ChannelContextDeps {
+  ownerNotification(key: string, body: string): Promise<NewOutbox | null>;
   /** F44：工作流口径参数（handwriting-review-flow 的 frontmatter params）。 */
   skillParams(name: string): Promise<Record<string, unknown>>;
   transport(): FeishuTransport | null;
@@ -334,10 +342,39 @@ export class HandwritingPipeline {
       noteId ? this.serial(`note:${noteId}`, () => this.collectPage(inboxEventId, event, noteId)) : this.collectPage(inboxEventId, event, noteId));
   }
 
-  private async acknowledgePage(inboxEventId: string, page: NotePageRow): Promise<void> {
-    await this.deps.notifyOwner(`noteack:${page.note_id}:p${page.page_no}:${page.message_id}`,
-      `已收到笔记 ${page.note_id} 第 ${page.page_no} 页原稿（${page.media_type}，${page.byte_size} 字节，sha256 ${page.sha256.slice(0, 16)}…，${page.source_type === 'file' ? '文件原图' : '平台图片，可能已压缩'}）。收集中可回复本条消息追加图片；整理识别请回复“整理这份笔记”，或说“结束这批笔记”。`);
-    await this.deps.repos().inbox.mark(inboxEventId, { status: 'delivered', requestId: `note:${page.note_id}:p${page.page_no}` });
+  private async commitCollection(inboxId: string, notice: { key: string; body: string },
+    result: { status: 'rejected' | 'duplicate' | 'delivered'; error?: string; requestId?: string },
+    write?: () => Promise<void>): Promise<void> {
+    const db = this.deps.dbRef(), repos = this.deps.repos();
+    if (db.kind !== 'sqlite') {
+      await write?.();
+      await this.deps.notifyOwner(notice.key, notice.body);
+      await repos.inbox.mark(inboxId, result);
+      return;
+    }
+    try {
+      // Resolve the delivery identity before taking the SQLite writer lock.
+      const notification = await this.deps.ownerNotification(notice.key, notice.body);
+      if (!notification) throw new Error('无法核对笔记回执的接收人。');
+      await db.withTransaction(async () => {
+        await write?.();
+        await repos.outbox.enqueue(notification);
+        await repos.inbox.mark(inboxId, result);
+      });
+    } catch (error) {
+      throw new RetryInboxOnRestart(`笔记收件待重启核对：${(error as Error).message}`);
+    }
+  }
+
+  private async pageReceipt(inboxId: string, page: CollectedPage, write?: () => Promise<void>) {
+    if (page.status === 'rejected') {
+      return this.commitCollection(inboxId, { key: `noteinfo:${inboxId}`, body: missingPageNotice(page) },
+        { status: 'rejected', error: page.quality ?? '缺页' }, write);
+    }
+    return this.commitCollection(inboxId, {
+      key: `noteack:${page.note_id}:p${page.page_no}:${page.message_id}`,
+      body: `已收到笔记 ${page.note_id} 第 ${page.page_no} 页原稿（${page.media_type}，${page.byte_size} 字节，sha256 ${page.sha256.slice(0, 16)}…，${page.source_type === 'file' ? '文件原图' : '平台图片，可能已压缩'}）。收集中可回复本条消息追加图片；整理识别请回复“整理这份笔记”，或说“结束这批笔记”。`,
+    }, { status: 'delivered', requestId: `note:${page.note_id}:p${page.page_no}` }, write);
   }
 
   private async collectPage(inboxEventId: string, event: InboundEvent, noteId: string | null): Promise<void> {
@@ -355,32 +392,19 @@ export class HandwritingPipeline {
       await this.deps.repos().inbox.mark(inboxEventId, { status: 'rejected', error: '缺少图片资源' });
       return;
     }
-    let recordedPage: NotePageRow | null = null;
-    const acknowledgeRejection = async (page: NotePageRow) => {
-      await this.deps.notifyOwner(`noteinfo:${event.eventId}`, missingPageNotice(page));
-      await this.deps.repos().inbox.mark(inboxEventId, { status: 'rejected', error: page.quality ?? '缺页' });
-    };
-    const rejectPage = async (note: NoteRow, pageNo: number, reason: string) => {
-      recordedPage = (await this.deps.repos().notes.insertPage({
-        note_id: note.id,
-        page_no: pageNo,
-        message_id: String(event.messageId),
-        image_key: resourceKey,
-        media_type: 'unknown',
-        byte_size: 0,
-        sha256: '',
-        storage_path: '',
-        source_type: resourceType,
-        quality: reason,
-        status: 'rejected',
-      })).row;
-      await acknowledgeRejection(recordedPage);
-    };
+    const notes = this.deps.repos().notes;
+    const previous = await notes.savedPageForMessage(event.messageId)
+      ?? await notes.rejectedPageForMessage(event.messageId, resourceKey);
+    if (previous) {
+      try { await this.pageReceipt(inboxEventId, previous); }
+      catch (error) {
+        const outcome = previous.status === 'rejected' ? '缺页已登记为' : '原稿已保存为';
+        const message = `${outcome} ${previous.note_id} 第 ${previous.page_no} 页，但回执登记未完成：${(error as Error).message}；重试只补回执，不会重复保存。`;
+        throw error instanceof RetryInboxOnRestart ? new RetryInboxOnRestart(message) : new Error(message);
+      }
+      return;
+    }
     try {
-      recordedPage = await this.deps.repos().notes.savedPageForMessage(event.messageId);
-      if (recordedPage) { await this.acknowledgePage(inboxEventId, recordedPage); return; }
-      recordedPage = await this.deps.repos().notes.rejectedPageForMessage(event.messageId, resourceKey);
-      if (recordedPage) { await acknowledgeRejection(recordedPage); return; }
       if (noteId) {
         const current = await this.deps.repos().notes.getNote(noteId);
         if (current && current.status !== 'collecting') {
@@ -394,65 +418,38 @@ export class HandwritingPipeline {
       const pages = noteId ? await this.deps.repos().notes.pagesOf(noteId) : [];
       const savedCount = pages.filter(p => p.status === 'saved').length;
       const nextNo = pages.length + 1;
-      let note: NoteRow;
-      if (noteId) {
-        const found = await this.deps.repos().notes.getNote(noteId);
-        if (!found) {
-          await this.deps.notifyOwner(`noteinfo:${event.eventId}`, '引用的笔记已不存在；请直接发送照片开始新笔记。');
-          await this.deps.repos().inbox.mark(inboxEventId, { status: 'rejected', error: '引用笔记不存在' });
-          return;
-        }
-        note = found;
-      } else {
-        const id = await this.deps.repos().notes.nextNoteId();
-        note = await this.deps.repos().notes.insertNote({ id, title: `手写笔记 ${id}`, origin: 'feishu' });
-      }
-      if (!mediaType) {
-        await rejectPage(note, nextNo, invalidImage);
+      if (noteId && !await notes.getNote(noteId)) {
+        await this.deps.notifyOwner(`noteinfo:${event.eventId}`, '引用的笔记已不存在；请直接发送照片开始新笔记。');
+        await this.deps.repos().inbox.mark(inboxEventId, { status: 'rejected', error: '引用笔记不存在' });
         return;
       }
-      if (bytes.length > MAX_PAGE_BYTES) {
-        await rejectPage(note, nextNo, oversizedImage);
-        return;
-      }
-      if (savedCount >= MAX_PAGES_PER_NOTE) {
-        await rejectPage(note, nextNo, tooManyPages);
-        return;
-      }
+      const id = noteId ?? await notes.nextNoteId();
+      const record = (page: CollectedPage) => this.pageReceipt(inboxEventId, page, async () => {
+        if (!noteId) await notes.insertNote({ id, title: `手写笔记 ${id}`, origin: 'feishu' });
+        await notes.insertPage(page);
+      });
+      const origin = { note_id: id, page_no: nextNo, message_id: event.messageId, image_key: resourceKey, source_type: resourceType };
+      const rejectPage = (reason: MissingPageReason) => record({ ...origin, media_type: 'unknown', byte_size: 0, sha256: '',
+        storage_path: '', status: 'rejected', quality: missingPageReasons[reason] });
+      if (!mediaType) return await rejectPage('invalid');
+      if (bytes.length > MAX_PAGE_BYTES) return await rejectPage('oversized');
+      if (savedCount >= MAX_PAGES_PER_NOTE) return await rejectPage('limit');
       const sha = sha256Hex(bytes);
       const duplicate = pages.find(p => p.status === 'saved' && p.sha256 === sha);
       if (duplicate) {
-        await this.deps.notifyOwner(
-          `noteinfo:${event.eventId}`,
-          `这与笔记 ${note.id} 第 ${duplicate.page_no} 页是同一张原稿（sha256 ${sha.slice(0, 16)}…），未重复保存；如需替换该页请先说明。`,
-        );
-        await this.deps.repos().inbox.mark(inboxEventId, { status: 'duplicate', error: '重复页' });
-        return;
+        return await this.commitCollection(inboxEventId, { key: `noteinfo:${inboxEventId}`,
+          body: `这与笔记 ${id} 第 ${duplicate.page_no} 页是同一张原稿（sha256 ${sha.slice(0, 16)}…），未重复保存；如需替换该页请先说明。` },
+          { status: 'duplicate', error: '重复页' });
       }
-      const dir = join(this.deps.workspace()!.statePath, '.24pa', 'originals', note.id);
+      const dir = join(this.deps.workspace()!.statePath, '.24pa', 'originals', id);
       await mkdir(dir, { recursive: true });
       const storagePath = join(dir, `p${nextNo}-${sha.slice(0, 12)}.${extensionOf(mediaType)}`);
-      await (await import('node:fs/promises')).writeFile(storagePath, bytes, { mode: 0o600 });
+      await writeFile(storagePath, bytes, { mode: 0o600 });
+      await record({ ...origin, media_type: mediaType, byte_size: bytes.length, sha256: sha,
+        storage_path: storagePath, quality: null, status: 'saved' });
       this.deps.usage.notePagesInput += 1;
-      recordedPage = (await this.deps.repos().notes.insertPage({
-        note_id: note.id,
-        page_no: nextNo,
-        message_id: String(event.messageId),
-        image_key: resourceKey,
-        media_type: mediaType,
-        byte_size: bytes.length,
-        sha256: sha,
-        storage_path: storagePath,
-        source_type: resourceType,
-        quality: null,
-        status: 'saved',
-      })).row;
-      await this.acknowledgePage(inboxEventId, recordedPage);
     } catch (error) {
-      if (recordedPage) {
-        const outcome = recordedPage.status === 'rejected' ? '缺页已登记为' : '原稿已保存为';
-        throw new Error(`${outcome} ${recordedPage.note_id} 第 ${recordedPage.page_no} 页，但回执登记未完成：${(error as Error).message}；重试只补回执，不会重复保存。`);
-      }
+      if (error instanceof RetryInboxOnRestart) throw error;
       // No page was committed; report the actual collection failure.
       await this.deps.notifyOwner(
         `noteinfo:${event.eventId}`,
