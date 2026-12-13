@@ -46,7 +46,8 @@ export class InboxRepo {
     }
     // One ledger per workspace. Check the verified sender before either entry can claim this
     // message, even across changes of routing mode. A rejected reply after admission
-    // retains its original request and session. Refusals at ingress have neither.
+    // retains its original request and session. A rejected photo can already have
+    // a note page instead. Neither proof exists for a refusal at ingress.
     // Before #403 the flattened SDK callback was stored under the message ID with
     // both identity fields empty. Suppress its replay without upgrading its authority.
     return this.db.withTransaction(async tx => {
@@ -54,7 +55,11 @@ export class InboxRepo {
       const first = (await tx.query<InboxRow>(`select * from pa24.inbox
         where source = 'feishu' and kind = 'message'
           and (status in ('received', 'processing', 'admitted', 'delivered')
-            or (status = 'rejected' and request_id is not null and target_session is not null))
+            or (status = 'rejected' and (
+              (request_id is not null and target_session is not null)
+              or (payload ->> 'rejected' is null and payload ->> 'messageType' in ('image', 'file')
+                and exists (select 1 from pa24.note_page where message_id = $1
+                  and image_key = coalesce(payload ->> 'imageKey', payload ->> 'fileKey'))))))
           and payload ->> 'messageId' = $1 and payload ->> 'senderOpenId' = $4
           and ((payload ->> 'appId' = $2 and payload ->> 'tenantKey' = $3)
             or (event_id = $1 and payload ->> 'appId' = '' and payload ->> 'tenantKey' = ''))

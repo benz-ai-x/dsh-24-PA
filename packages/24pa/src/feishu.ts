@@ -1,7 +1,6 @@
 import { cliVersion } from './cli-gateway.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import type { PaConfig } from './config.js';
 import { runLarkCli, verifiedLarkUser, type LarkCliOptions } from './lark.js';
 import { redactDiagnostic } from './diagnostic-redaction.js';
@@ -174,7 +173,8 @@ function mapCardEvent(data: any): InboundEvent | null {
   const { operator, action, context } = event ?? {};
   if (!operator?.open_id) return null;
   return {
-    eventId: eventId ?? randomUUID(),
+    // Only the legacy entry can assign a local ID for an unnumbered click.
+    eventId: eventId?.trim() ? eventId : '',
     appId,
     tenantKey,
     kind: 'card',

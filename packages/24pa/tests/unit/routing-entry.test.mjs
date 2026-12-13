@@ -102,6 +102,17 @@ describe('入口：登记与串行评估', () => {
     expect((await repos.inbox.insert(feishuMessage('retry', 'partial'))).inserted).toBe(true);
   });
 
+  it.each(['image', 'file'])('旧版飞书已登记缺页的 %s 在升级重投后不再新建笔记，补发新页仍可入队', async messageType => {
+    const photo = { messageType, [messageType + 'Key']: 'photo-key' };
+    await repos.inbox.insert(feishuMessage('photo', 'photo', { ...photo, appId: '', tenantKey: '' }));
+    await repos.notes.insertNote({ id: 'note', title: '笔记', origin: 'feishu' });
+    await repos.notes.insertPage({ note_id: 'note', page_no: 1, message_id: 'photo', image_key: 'photo-key',
+      media_type: 'unknown', byte_size: 0, sha256: '', storage_path: '', source_type: messageType, quality: '格式不支持', status: 'rejected' });
+    await repos.inbox.mark('photo', { status: 'rejected', error: '格式不支持' });
+    expect(await repos.inbox.insert(feishuMessage('replay', 'photo', photo))).toMatchObject({ inserted: false, row: { event_id: 'photo' } });
+    expect((await repos.inbox.insert(feishuMessage('replacement', 'new-photo', photo))).inserted).toBe(true);
+  });
+
   it('重启中断已受理消息的答复，退出试点后更换事件号不能再次入队', async () => {
     await repos.inbox.insert(feishuMessage(E, 'msg-taken'));
     await repos.inbox.mark(E, { status: 'admitted', targetSession: LEAD, requestId: 'original-request' });

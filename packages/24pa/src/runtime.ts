@@ -2738,53 +2738,38 @@ export class PaRuntime {
 
   // ---- inbound: durable inbox before ACK -----------------------------------
 
+  private async feishuRejection(event: InboundEvent, config: PaConfig, repos: Repos, expectedApp: string) {
+    if (event.kind === 'message' && event.chatType !== 'p2p') return '仅处理主人私聊消息。';
+    if (!config.ownerOpenId || event.senderOpenId !== config.ownerOpenId) return '发送者不是已绑定的主人。';
+    if (expectedApp && event.appId && event.appId !== expectedApp) return '事件来自另一个应用，不属于本24私助。';
+    if (this.routerPilot) {
+      if (config.mode !== 'feishu' || !expectedApp || !event.appId || !knownTenant(event.tenantKey)) return '飞书事件的应用或租户无法核对。';
+      if (event.kind === 'card' && !event.eventId?.trim()) return '飞书审核卡缺少可核验的事件号。';
+      const previous = await repos.bindings.get(event.appId, event.tenantKey, config.ownerOpenId);
+      if (previous && (previous.status !== 'active' || previous.lark_profile !== config.larkProfile)) return '飞书事件的绑定无法核对。';
+    }
+    const conflict = await feishuBindingConflict(repos, config.ownerOpenId, event.appId || expectedApp, event.tenantKey, {
+      requireEstablishedTenant: this.routerPilot && event.kind === 'card',
+    });
+    if (conflict === 'app') return '事件应用与已确认的主人归属不一致。';
+    if (conflict === 'tenant') return '事件租户缺失或与已绑定的主人身份不一致。';
+    return null;
+  }
+
   async handleInbound(event: InboundEvent): Promise<void> {
     return this.executions.run(async () => {
       const config = this.config;
       if (!config || !this.repos) throw new Error('24私助尚未就绪。');
       const expectedApp = this.secretEnv()[config.appIdEnv] ?? '';
       const appId = event.appId || expectedApp;
-      // Rejections are written atomically: a 'received' row could otherwise be
-      // claimed by the dispatcher between insert and mark.
-      const reject = async (reason: string): Promise<void> => {
-        await this.repos!.inbox.insertRejected(
-          { eventId: event.eventId, source: 'feishu', kind: event.kind === 'card' ? 'card' : 'message', payload: event },
-          reason,
-        );
-      };
-
-      if (event.kind === 'message' && event.chatType !== 'p2p') {
-        await reject('仅处理主人私聊消息。');
+      const reason = await this.feishuRejection(event, config, this.repos, expectedApp);
+      if (reason) {
+        // The digest identifies only a refusal. It must never authorize a click.
+        const eventId = event.eventId?.trim() ? event.eventId : 'unnumbered:' + hash(JSON.stringify({ ...event, eventId: '' }));
+        await this.repos.inbox.insertRejected({ eventId, source: 'feishu', kind: event.kind, payload: event }, reason);
         return;
       }
-      if (!config.ownerOpenId || event.senderOpenId !== config.ownerOpenId) {
-        await reject('发送者不是已绑定的主人。');
-        return;
-      }
-      if (expectedApp && event.appId && event.appId !== expectedApp) {
-        await reject('事件来自另一个应用，不属于本24私助。');
-        return;
-      }
-      // A card issued before the switch still uses its original review token.
-      // Its new callback has to prove the same identity as any other pilot input.
-      if (this.routerPilot) {
-        if (config.mode !== 'feishu' || !expectedApp || !event.appId || !knownTenant(event.tenantKey)) {
-          await reject('飞书事件的应用或租户无法核对。');
-          return;
-        }
-        const previous = await this.repos.bindings.get(event.appId, event.tenantKey, config.ownerOpenId);
-        if (previous && (previous.status !== 'active' || previous.lark_profile !== config.larkProfile)) {
-          await reject('飞书事件的绑定无法核对。');
-          return;
-        }
-      }
-      const conflict = await feishuBindingConflict(this.repos, config.ownerOpenId, appId, event.tenantKey, {
-        requireEstablishedTenant: this.routerPilot && event.kind === 'card',
-      });
-      if (conflict) {
-        await reject(conflict === 'app' ? '事件应用与已确认的主人归属不一致。' : '事件租户缺失或与已绑定的主人身份不一致。');
-        return;
-      }
+      if (event.kind === 'card' && !event.eventId) event = { ...event, eventId: randomUUID() };
       const { inserted } = await this.repos.inbox.insert({
         eventId: event.eventId,
         source: 'feishu',
@@ -3501,6 +3486,16 @@ export class PaRuntime {
       if (!this.config || !this.repos) return;
       if (row.source === 'weixin') { await this.processWeixinInbox(row); return; }
       const event = row.payload as InboundEvent;
+      // A crash may leave an older receipt queued across an identity or pilot
+      // change. Recheck it before processing, including non-routed cards and photos.
+      if (row.source === 'feishu' && this.routerPilot) {
+        const error = row.kind !== event.kind || row.event_id !== event.eventId ? '飞书事件与入账记录不符。'
+          : await this.feishuRejection(event, this.config, this.repos, this.secretEnv()[this.config.appIdEnv] ?? '');
+        if (error) {
+          await this.repos.inbox.mark(row.event_id, { status: 'rejected', error });
+          return;
+        }
+      }
       if (row.kind === 'card') {
         await this.handwriting.processReviewCard(row.event_id, event);
         const receipt = await this.repos.inbox.get(row.event_id);

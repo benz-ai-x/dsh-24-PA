@@ -58,9 +58,26 @@ it.each([[false, false], [true, false], [true, true]])('手写笔记的人工审
     const { versionId } = await change('publish_draft', { expectedRevision: saved.revision });
     const [{ token }] = await rows("select token from pa24.review_token where version_id=$1 and action='approve'", [versionId]);
     const { workspaceId } = await rpc('ontology.catalog');
+    const badPhoto = { messageId: 'old-photo', messageType: 'image', imageKey: 'invalid', imageData: Buffer.from('invalid').toString('base64') };
+    const cardAction = { value: { pa24: 'review', token } };
     if (pilot) {
+      if (legacy) {
+        await inject({ ...badPhoto, appId: '', tenantKey: '', eventId: badPhoto.messageId });
+        await until(async () => (await rows("select status from pa24.inbox where event_id='old-photo'"))[0]?.status === 'rejected');
+        expect(await rows("select id from pa24.note_page where message_id='old-photo' and status='rejected'")).toHaveLength(1);
+      }
       const previous = host.root;
       await host.stop({ keepRoot: true });
+      if (legacy) {
+        // Crash between storing a pre-upgrade callback and processing it.
+        const interrupted = async (eventId, kind, status, fields) => {
+          const payload = { eventId, kind, senderOpenId: owner, appId: '', tenantKey: '', ...fields };
+          await db.query('insert into pa24.inbox (event_id, source, kind, payload, status) values ($1, $2, $3, $4, $5)',
+            [eventId, 'feishu', kind, JSON.stringify(payload), status]);
+        };
+        await interrupted('queued-card', 'card', 'processing', { cardAction, messageId: 'review-card' });
+        await interrupted('queued-photo', 'message', 'received', { chatType: 'p2p', messageId: 'queued-photo', messageType: 'image', imageKey: 'queued' });
+      }
       env.PA24_ROUTER_WORKSPACES = workspaceId;
       host = await bootHost({ env, root: previous });
       workspaceBinding = await ready();
@@ -68,16 +85,26 @@ it.each([[false, false], [true, false], [true, true]])('手写笔记的人工审
     const receive = await sdkReceiver(inject);
     const click = (eventId, identity = {}) => receive({
       event_id: eventId, app_id: appId, tenant_key: 'test-tenant', event_type: 'card.action.trigger', ...identity,
-    }, { operator: { open_id: owner }, context: { open_message_id: 'review-card' }, action: { value: { pa24: 'review', token } } });
+    }, { operator: { open_id: owner }, context: { open_message_id: 'review-card' }, action: cardAction });
     if (legacy) {
+      const queued = await until(async () => {
+        const records = await rows("select status, error from pa24.inbox where event_id in ('queued-card','queued-photo')");
+        return records.length === 2 && records.every(row => !['received', 'processing'].includes(row.status)) && records;
+      });
+      for (const row of queued) expect(row).toMatchObject({ status: 'rejected', error: expect.stringContaining('应用') });
       // The old transport left only an unknown tenant. A click cannot establish its own authority.
       await click('unconfirmed', { tenant_key: 'foreign' });
       expect(await rows("select status from pa24.inbox where event_id='unconfirmed'")).toEqual([{ status: 'rejected' }]);
       expect(await rows('select tenant_key from pa24.binding')).toEqual([{ tenant_key: 'unknown' }]);
       expect(await rows('select id from pa24.review_decision')).toHaveLength(0);
       await inject({ text: '/24pa', tenantKey: 'test-tenant' });
+      await inject({ ...badPhoto, eventId: 'photo-retry', tenantKey: 'test-tenant' });
+      expect(await rows("select event_id from pa24.inbox where event_id='photo-retry'")).toHaveLength(0);
+      expect(await rows("select id from pa24.note_page where message_id='old-photo'")).toHaveLength(1);
     }
     if (pilot) {
+      for (const id of [undefined, undefined, '   ']) await click(id);
+      expect(await rows("select status from pa24.inbox where kind='card' and error like '%事件号%'")).toEqual([{ status: 'rejected' }]);
       for (const messageType of ['image', 'file']) {
         const id = crypto.randomUUID();
         await inject({ eventId: id, messageType, appId: '', tenantKey: 'test-tenant' });
