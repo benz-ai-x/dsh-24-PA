@@ -178,7 +178,7 @@ export class WorkPlanning {
     // record missing evidence locally without disclosing a hidden ID or title.
     const hidden = await this.deps.hiddenItems?.(accepted.items) ?? new Set<string>();
     const unknown = (itemId: string): ReviewResult => ({ itemId, status: 'unknown', evidence: 'unknown',
-      detail: '原来源或交办授权已变化，暂时无法核实。', outcomeEvidence: [], outcomeGaps: ['缺少当前有效的读取授权。'] });
+      unknownReason: 'access', detail: '原来源或交办授权已变化，暂时无法核实。', outcomeEvidence: [], outcomeGaps: ['缺少当前有效的读取授权。'] });
     const submitted: ReviewResult[] = await Promise.all(planningList(args.results, 3).map(async raw => {
       const row = planningObject(raw), planned = accepted.items.find(entry => entry.id === row.itemId);
       if (!planned || !['completed', 'progress', 'blocked', 'changed', 'unknown'].includes(String(row.status))) throw new Error('复盘项必须对应已采纳重点，状态须明确。');
@@ -212,7 +212,8 @@ export class WorkPlanning {
     const byId = new Map(submitted.map(row => [row.itemId, row]));
     if (byId.size !== submitted.length || accepted.items.some(row => !hidden.has(row.id) && !byId.has(row.id)))
       throw new Error('复盘须覆盖每一项可见的已采纳重点且不能重复。');
-    const results = hidden.size ? accepted.items.map(row => byId.get(row.id) ?? unknown(row.id)) : submitted;
+    const results = this.deps.repo().storage === 'sqlite'
+      ? accepted.items.map(row => byId.get(row.id) ?? unknown(row.id)) : submitted;
     const adjustments = planningList(args.adjustments ?? [], 3).map(value => planningText(value, '调整建议'));
     const question = args.question ? planningText(args.question, '关键问题') : null;
     const oldQuestion = facts.review?.content.acceptedRevision === accepted.revision ? facts.review.content.question : null;

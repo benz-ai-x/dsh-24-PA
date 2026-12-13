@@ -52,7 +52,7 @@ export interface DailyWorkPlan {
 }
 export type ReviewStatus = 'completed' | 'progress' | 'blocked' | 'changed' | 'unknown';
 export interface ReviewResult {
-  itemId: string; status: ReviewStatus; detail: string; evidence: 'platform' | 'owner' | 'unknown';
+  itemId: string; status: ReviewStatus; detail: string; unknownReason?: 'access'; evidence: 'platform' | 'owner' | 'unknown';
   confirmationSource?: WorkOwnerInput; confirmationMessageId?: string; outcomeEvidence?: PlanningReference[]; outcomeGaps?: string[];
 }
 export interface DailyWorkReview {

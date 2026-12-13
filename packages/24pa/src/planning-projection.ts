@@ -7,7 +7,7 @@ import type { WorkPlanning } from './work-planning.js';
 import type { DailyWorkPlan, DailyWorkReview, PlanningReference, WorkPlanItem } from './work-planning-model.js';
 
 type Context = Awaited<ReturnType<WorkPlanning['context']>>;
-type Snapshot = Awaited<ReturnType<WorkPlanning['snapshot']>> & Partial<Pick<Context, 'previousDay' | 'work'>>;
+type Snapshot = Awaited<ReturnType<WorkPlanning['snapshot']>> & Partial<Pick<Context, 'previousDay' | 'work' | 'missing'>>;
 const hidden = '因来源或交办授权变化，部分内容已隐藏。请按原编号核对，不能把后面的项当成缺失项。复盘只提交可见项，隐藏项将记为未知。';
 function hiddenPositions<T>(all: T[] = [], visible: T[]) {
   return all.flatMap((row, index) => visible.includes(row) ? [] : [index + 1]);
@@ -94,9 +94,14 @@ export async function visiblePlanning(value: unknown, repos: Repos, registry: So
     const accepted = original && original.id === planId && original.revision === day.acceptedRevision
       && original.content.accepted?.revision === day.acceptedRevision ? original.content.accepted : null;
     const results = [], missing = [], positions = [];
-    for (const [index, result] of day.results.entries()) {
-      const item = accepted?.items.find(entry => entry.id === result.itemId);
-      if (!item) {
+    // Older reviews kept submission order. Positions refer to the original
+    // accepted revision, even when the next proposal or access has changed.
+    const originalItems = accepted?.items ?? [];
+    for (let index = 0; index < Math.max(originalItems.length, day.results.length); index++) {
+      const item = originalItems[index];
+      const matches = item && day.results.filter(result => result.itemId === item.id);
+      const result = matches?.length === 1 ? matches[0] : undefined;
+      if (!item || !result) {
         missing.push('缺少复盘对应的原采纳项，已隐藏该项，不能用其他项替代。');
       } else if (await readable(item.references) && await readable(result.outcomeEvidence)) {
         results.push(withGaps(result, item));
@@ -114,7 +119,10 @@ export async function visiblePlanning(value: unknown, repos: Repos, registry: So
   const day = value as Snapshot, previous = day.previousDay;
   // Context work spans dates and may have no relation to either day's plan.
   if (day.work) await loadWork(day.work.map(row => row.id));
-  return { ...day, plan: await plan(day.plan), review: await review(day.review), previousReview: await review(day.previousReview),
+  const work = day.work?.filter(row => !row.revoked && workAccess.get(row.id));
+  return { ...day, work, plan: await plan(day.plan), review: await review(day.review), previousReview: await review(day.previousReview),
     previousDay: previous && { ...previous, plan: await plan(previous.plan), reviewedPlan: await plan(previous.reviewedPlan), review: await review(previous.review) },
-    work: day.work?.filter(row => !row.revoked && workAccess.get(row.id)) };
+    ...(work && work.length !== day.work?.length && {
+      missing: [...(day.missing ?? []), '部分交办的来源或授权变化，当前无法列出全部交办。'],
+    }) };
 }

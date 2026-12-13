@@ -319,6 +319,41 @@ async function showPlanning(planning) {
   return metric('home-work-planning');
 }
 
+it('复盘仅翻译系统标明的授权变化，保留文字相同的本人说明', async () => {
+  const planning = workPlanning(), detail = '原来源或交办授权已变化，暂时无法核实。';
+  planning.review.content.results = [
+    { itemId: 'unavailable', status: 'unknown', unknownReason: 'access', detail },
+    { itemId: 'owner', status: 'unknown', detail },
+  ];
+  await showPlanning(planning);
+  const rows = () => [...metric('home-work-review').querySelector('ul').children].map(node => node.textContent);
+  expect(rows()).toEqual(['待核实 · ' + detail, '待核实 · ' + detail]);
+  language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 }; await act(async () => localeListener());
+  expect(rows()[0]).toContain('Access to the original source or assignment changed');
+  expect(rows()[0]).not.toMatch(/[\u3400-\u9fff]/);
+  expect(rows()[1]).toBe('Unknown · ' + detail);
+});
+
+it('工作计划与复盘的交办范围提示随语言切换，未识别的中文诊断可查原文', async () => {
+  const planning = workPlanning(), diagnostic = '旧日历连接返回了未知的资源标识';
+  const partial = '部分交办的来源或授权变化，当前无法列出全部交办。';
+  planning.plan.content.evidence.missing = [partial, diagnostic];
+  planning.review.content.missing = [partial];
+  const board = await showPlanning(planning);
+  const notice = () => board.querySelector('[role=status]');
+  const review = () => metric('home-work-review').querySelector('[role=status]');
+  expect(notice().textContent).toContain(diagnostic);
+  expect(review().textContent).toContain(partial);
+  language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 }; await act(async () => localeListener());
+  for (const row of [notice(), review()]) {
+    expect(row.textContent).toContain('Some assignments are unavailable');
+    expect(row.textContent).not.toMatch(/[\u3400-\u9fff]/);
+  }
+  expect(review().textContent).not.toContain('The operation could not be completed');
+  expect(notice().title).toBe(diagnostic);
+  expect(notice().textContent).toContain('Missing data');
+});
+
 it('采纳项全部隐藏仍列原位置，复盘缺少原采纳项时指向原版本', async () => {
   const planning = workPlanning();
   planning.plan.content = { items: [], hiddenPositions: [1, 2], evidence: { missing: [hiddenReason] },

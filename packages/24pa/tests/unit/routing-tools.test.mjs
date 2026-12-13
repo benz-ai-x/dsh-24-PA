@@ -148,6 +148,20 @@ describe('按原话逐项核对当日采纳版本', () => {
     expect(grant.capabilities.map(c => c.name)).not.toContain('planning_context');
   });
 
+  it.each(['委派', '分派'])('无关修改意见可以正常交给备忘角色%s', async mode => {
+    const f = await opened(), quote = '请把今天采纳的所有修改意见整理成备忘';
+    await ownerMessage(f, E, quote);
+    const { call } = await leadTurn(f);
+    const items = [{ quote, role: 'memo', title: '整理备忘' }];
+    if (mode === '分派') {
+      const { results } = ok(await call('pa24_route', { items, decisions: [{ quote, line: '整理备忘' }] }));
+      expect(results[0].outcome, results[0].reason).toBe('accepted');
+    } else {
+      ok(await call('pa24_route', { items }));
+      expect(ok(await call('pa24_delegate', { worker: 'memo', title: '整理备忘', instruction: quote })).status).toBe('queued');
+    }
+  });
+
   it('兼容委派仍按原角色交付普通日程结果', async () => {
     const f = await opened();
     await ownerMessage(f, E, A);

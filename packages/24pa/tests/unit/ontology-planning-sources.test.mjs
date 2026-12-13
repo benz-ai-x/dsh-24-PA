@@ -75,8 +75,8 @@ it('计划项只引用交办时，撤销原授权固定的清单后不再返回�
   const parent = f.agents.get(await f.rt.openLocalSession());
   const reviewer = await f.rt.delegate({ worker: 'calendar', title: '日终复盘', instruction: '核对重点的交付情况' }, parent);
   const review = (expectedRevision, status) => f.rt.work({ action: 'daily_review_save', date, acceptedRevision: 1, expectedRevision, results: [
-    { itemId: 'private', status, detail: '核对汇总' },
     { itemId: 'public', status: 'unknown', detail: '提纲待核对' },
+    { itemId: 'private', status, detail: '核对汇总' },
   ] }, f.agents.get(reviewer.workId));
   // The review refreshes the normal daily context. The adapter now reports
   // another owner, so that refresh cannot restore the lost permission.
@@ -91,7 +91,12 @@ it('计划项只引用交办时，撤销原授权固定的清单后不再返回�
   expect(JSON.stringify(saved.content.results[0])).not.toContain('confirm-task-list');
   await f.larkNext({});
   await verify();
-  expect((await review(1, 'completed')).content.results[0].status).toBe('completed');
+  expect((await f.rt.homeSnapshot()).workPlanning.review.content.results[0]).toMatchObject({
+    itemId: 'private', status: 'unknown', unknownReason: 'access',
+  });
+  const revised = await review(1, 'completed');
+  expect(revised.content.results[0].status).toBe('completed');
+  expect((await f.repos.workPlanning.get(revised.id)).content.results.map(row => row.itemId)).toEqual(['private', 'public']);
   const restored = (await ask()).items[0];
   expect(restored.delivery).toBe('delivered');
   expect(restored.evidence).toContainEqual(expect.objectContaining({ fact: 'acceptedResult', requestId: 'confirm-task-list' }));
@@ -112,7 +117,7 @@ it('计划项只引用交办时，撤销原授权固定的清单后不再返回�
   expect(result.content.hiddenPositions).toEqual([1]);
   expect(JSON.stringify(result)).not.toContain('private');
   const record = (await f.repos.workPlanning.get(result.id)).content;
-  expect(record.results).toMatchObject([{ itemId: 'private', status: 'unknown', evidence: 'unknown' }, visible]);
+  expect(record.results).toMatchObject([{ itemId: 'private', unknownReason: 'access', status: 'unknown', evidence: 'unknown' }, visible]);
   expect(record.results[0].outcomeGaps.join('')).toMatch(/权限|授权/);
   expect(record.results[0].outcomeEvidence).toEqual([]);
 

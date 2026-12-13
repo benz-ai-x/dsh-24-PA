@@ -3,8 +3,8 @@ import type { Repos } from './repo.js';
 import { sourceObjectId } from './repo/source-projection.js';
 import type { visibleSources } from './ontology-sources.js';
 import type { SourceRegistrationRow } from './repo/source.js';
-import type { GrantTarget, WorkMandateRow } from './repo/work-mandate.js';
-import type { WorkItemRow } from './repo/work.js';
+import type { GrantTarget } from './repo/work-mandate.js';
+import type { PlanningWork, PlanningMandate } from './repo/work.js';
 import { sourceScopeFingerprint, type SourceDomain } from './source-config.js';
 
 type VisibleSources = Awaited<ReturnType<typeof visibleSources>>;
@@ -28,8 +28,8 @@ export function planningSource(domain: SourceDomain, pin: SourcePin, sources: So
 
 /** A work-only reference still depends on the sources fixed at dispatch.
  * No platform calls and no re-resolution of today's defaults or names. */
-export function canReadPlanningWork(work: Pick<WorkItemRow, 'id' | 'decision_id' | 'mandate_id' | 'mandate_state'>,
-  mandate: Pick<WorkMandateRow, 'id' | 'decision_id' | 'work_item_id' | 'snapshot'> | null,
+export function canReadPlanningWork(work: PlanningWork,
+  mandate: PlanningMandate | null,
   sources: SourceRegistrationRow[], current?: VisibleSources): boolean {
   if (!mandate) return work.mandate_id == null && work.decision_id == null && work.mandate_state == null;
   const snapshot = mandate.snapshot;

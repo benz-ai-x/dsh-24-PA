@@ -26,7 +26,13 @@ function planIntent(value: string | null | undefined): { scope: PlanRead; comple
     return { scope: 'today_first_accepted', complete: first.index === 0 && (!detail || progress.test(detail)
       || detail === '的排期' || detail === ',告诉我它只排了时间,还是已经交付') };
   }
-  if (all) return { scope: 'today_all_accepted', complete: all.index === 0 && progress.test(zh.slice(all[0].length)) };
+  if (all) {
+    const detail = zh.slice(all.index + all[0].length);
+    // “所有修改意见” has its own object. Only reserve a bare quantifier
+    // for a progress question or an incomplete reference to the plan.
+    if (!/(?:所有|全部)$/u.test(all[0]) || !detail || /^(?:都|分别|完成|交付|做完|进展|进度|是否|的进展|的交付|[,.?。])/u.test(detail))
+      return { scope: 'today_all_accepted', complete: all.index === 0 && progress.test(detail) };
+  }
   const firstEn = 'first item i accepted today', prefix = 'was the ' + firstEn + ' ';
   if (words.includes(firstEn)) return { scope: 'today_first_accepted', complete: words.startsWith(prefix)
     && /^(?:just scheduled, or has it been delivered|scheduled or delivered)$/.test(words.slice(prefix.length)) };

@@ -4661,13 +4661,21 @@ window.__ModuleLoader__.load({
           const dismiss = () => { setDraftKind(''); trigger.current?.focus(); };
           const accessNotice = L('暂时无法确认授权。请核对原来源或交办的查看权限，再刷新首页。',
             'Access could not be verified. Check your permissions for the original source or assignment, then refresh the home page.');
-          const missingNotice = (missing = []) => missing.length > 0 && h('p', { className: 'pa24-meta', role: 'status' },
-            missing.map(message => {
+          const missingNotice = (missing = []) => {
+            if (!missing.length) return null;
+            const diagnostics = [];
+            const lines = missing.map(message => {
               if (message.startsWith('因来源或交办授权变化')) return accessNotice;
               if (message.startsWith('缺少复盘对应的原采纳项')) return L('缺少对应的采纳记录。请按复盘日期和版本核对原计划。',
                 'The adopted item is missing. Check the original plan for the date and revision shown in this review.');
-              return L('数据缺失：', 'Missing data: ') + technicalText(message);
-            }).join(' '));
+              if (message === '部分交办的来源或授权变化，当前无法列出全部交办。')
+                return L(message, 'Some assignments are unavailable because their sources or permissions changed.');
+              const translated = knownText(message);
+              if (translated == null) diagnostics.push(message);
+              return L('数据缺失：', 'Missing data: ') + (translated ?? technicalText(message));
+            });
+            return h('p', { className: 'pa24-meta', role: 'status', title: diagnostics.join('\n') || undefined }, lines.join(' '));
+          };
           const legacyNotice = ({ legacyGaps }) => legacyGaps?.length > 0 && h('p', { className: 'pa24-meta' },
             badge(L('待核对', 'Check needed'), 'amber', 'alert'), ' ',
             legacyGaps.map(gap => {
@@ -4715,7 +4723,9 @@ window.__ModuleLoader__.load({
                 missingNotice(review.content.missing),
                 h('ul', null, originalOrder(review.content.results, review.content.hiddenPositions).map((result, index) => result
                   ? h('li', { key: 'item-' + result.itemId }, !!review.content.hiddenPositions?.length && position(index),
-                    `${statusLabels[result.status] || statusLabels.unknown} · ${result.detail}`, legacyNotice(result))
+                    statusLabels[result.status] || statusLabels.unknown, ' · ', result.unknownReason === 'access'
+                      ? L('原来源或交办授权已变化，暂时无法核实。', 'Access to the original source or assignment changed. Progress could not be verified during this review.')
+                      : result.detail, legacyNotice(result))
                   : h('li', { key: 'hidden-' + index }, badge(L(`复盘第 ${index + 1} 项已隐藏`, `Review item ${index + 1} hidden`), 'amber', 'alert')))),
                 review.content.adjustments.length > 0 && h(React.Fragment, null, h('h4', null, L('后续调整建议', 'Suggested adjustments')),
                   h('ul', null, review.content.adjustments.map((value, index) => h('li', { key: index }, value)))),

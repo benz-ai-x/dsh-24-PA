@@ -84,8 +84,8 @@ describe('采纳计划核对交办的历史可见范围', () => {
     const planId = 'day:' + timeZone + ':' + date;
     const { accepted } = (await f.repos.workPlanning.get(planId)).content;
     await f.repos.workPlanning.save('review:' + timeZone + ':' + date, 0, { date, timeZone, acceptedRevision: 1,
-      results: [{ itemId: 'outline', status: 'unknown', detail: '提纲待确认' },
-        { itemId: 'price-doc-08', status: 'unknown', detail: '底价核对' }],
+      results: [{ itemId: 'price-doc-08', status: 'unknown', detail: '底价核对' },
+        { itemId: 'outline', status: 'unknown', detail: '提纲待确认' }],
       adjustments: ['保密报价'], question: '底价核对？' }, 'review', 'review');
     await f.repos.workPlanning.save(planId, 1, { date, timeZone, accepted,
       items: [...accepted.items, { id: 'legacy', title: '缺少历史观测', references: [{ kind: 'todo', id: 'old' }] }],
@@ -94,6 +94,7 @@ describe('采纳计划核对交办的历史可见范围', () => {
     expect(before.plan.content.accepted.items).toMatchObject(accepted.items);
     expect(before.plan.content.accepted.items[0]).not.toHaveProperty('legacyGaps');
     expect(before.plan.content.accepted.items[1].legacyGaps).toEqual(['原记录缺少来源或观测依据。']);
+    expect(before.review.content.results.map(row => row.itemId)).toEqual(accepted.items.map(row => row.id));
     expect(before.review.content.results[1].legacyGaps).toEqual(before.plan.content.accepted.items[1].legacyGaps);
     expect(before.plan.content.accepted).not.toHaveProperty('hiddenPositions');
     await f.rows("update pa24.work_item set mandate_state = 'revoked' where id = 'context-work'");
@@ -158,6 +159,7 @@ describe('采纳计划核对交办的历史可见范围', () => {
     const after = await context();
     expect(after.work.map(row => row.id)).toContain(reader.workId);
     expect(after.work.map(row => row.id)).not.toContain(task.id);
+    expect(after.missing.join('')).toContain('无法列出全部交办');
     expect(JSON.stringify(after)).not.toMatch(restricted);
   });
 

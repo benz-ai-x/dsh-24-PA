@@ -76,6 +76,9 @@ export interface WorkItemRow {
 const STARTABLE_WORKER = `(origin <> 'weixin' or exists (select 1 from pa24.weixin_binding b
   where b.session_id = pa24.work_item.parent_session_id and b.state = 'active' and b.enabled = true))`;
 
+export type PlanningWork = Pick<WorkItemRow, 'id' | 'decision_id' | 'mandate_id' | 'mandate_state'>;
+export type PlanningMandate = Pick<WorkMandateRow, 'id' | 'decision_id' | 'work_item_id' | 'snapshot'>;
+
 export class WorkItemRepo {
   constructor(private readonly db: PaDb) {}
 
@@ -289,11 +292,9 @@ export class WorkItemRepo {
   /** Planning spans up to 1,000 work items. Read the grant links and their
    * snapshots in two batches, without loading work results or input text. */
   async planningGrants(ids: string[]) {
-    type Work = Pick<WorkItemRow, 'id' | 'decision_id' | 'mandate_id' | 'mandate_state'>;
-    type Mandate = Pick<WorkMandateRow, 'id' | 'decision_id' | 'work_item_id' | 'snapshot'>;
     return this.db.withTransaction(async tx => {
-      const work = await tx.query<Work>('select id, decision_id, mandate_id, mandate_state from pa24.work_item where id = any($1)', [ids]);
-      const grants = await tx.query<Mandate>('select id, decision_id, work_item_id, snapshot from pa24.work_mandate where work_item_id = any($1)', [ids]);
+      const work = await tx.query<PlanningWork>('select id, decision_id, mandate_id, mandate_state from pa24.work_item where id = any($1)', [ids]);
+      const grants = await tx.query<PlanningMandate>('select id, decision_id, work_item_id, snapshot from pa24.work_mandate where work_item_id = any($1)', [ids]);
       const byWork = new Map(grants.rows.map(row => [row.work_item_id, row]));
       return work.rows.map(row => ({ work: row, mandate: byWork.get(row.id) ?? null }));
     });
