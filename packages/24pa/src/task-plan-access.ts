@@ -63,6 +63,31 @@ function readDomains(skill: TaskPlanAuthorization['skill']): Set<SourceDomain> {
   return domains;
 }
 
+// The live dispatcher and the receipt checker must reject conflicting
+// selectors before replacing them with the authorized source.
+function bindPlanWrite(authorization: TaskPlanAuthorization, target: SourceTarget, args: Record<string, unknown>, registry: SourceRegistry) {
+  const selected = authorization.selectors?.[target.domain] ?? {};
+  const basis = target.selectedBy === 'explicit' ? { sourceId: selected.sourceId }
+    : target.selectedBy === 'mapping' ? { company: selected.company, project: selected.project } : {};
+  registry.assertSelection(target, args, basis);
+  const { sourceId: _source, company: _company, project: _project, channel: _channel, calendarId: _calendar, _sourceTarget: _target, ...values } = args;
+  if ((args.channel && args.channel !== target.platform)
+    || (args.calendarId && args.calendarId !== target.resource.id)) throw new Error('本次动作要求的目标超出计划固定授权，请先明确重配计划。');
+  return { ...values, sourceId: target.sourceId, channel: target.platform, _sourceTarget: target };
+}
+
+/** Reconstruct the original tool request locally. Do not probe a platform
+ * or substitute the current default when the stored selectors disagree. */
+export function fixedPlanRequest(authorization: TaskPlanAuthorization, action: string, args: Record<string, unknown>,
+  registry: SourceRegistry): Record<string, unknown> | null {
+  const write = Object.hasOwn(writes, action) && writes[action];
+  if (!write || args.action !== action || !authorization.skill.contract?.actions?.includes(action)) return null;
+  const binding = authorization.targets.find(row => row.target.domain === write.domain && row.capability === write.capability);
+  if (!binding) return null;
+  try { return bindPlanWrite(authorization, binding.target, args, registry); }
+  catch { return null; }
+}
+
 /** A selected scope remains fixed when workspace defaults move. Every action
  * still checks current registration and the adapter's real identity/rights. */
 export class TaskPlanAccess {
@@ -175,14 +200,7 @@ export class TaskPlanAccess {
     if (!binding) throw new Error('本计划缺少已确认的业务目标。');
     this.checkConnection(binding.target);
     await this.deps.sources.verify(binding.target, scopeCapability(binding.target.domain, binding.capability), true);
-    const selected = authorization.selectors?.[write.domain] ?? {};
-    const basis = binding.target.selectedBy === 'explicit' ? { sourceId: selected.sourceId }
-      : binding.target.selectedBy === 'mapping' ? { company: selected.company, project: selected.project } : {};
-    this.deps.sources.assertSelection(binding.target, args, basis);
-    const { sourceId: _source, company: _company, project: _project, channel: _channel, calendarId: _calendar, _sourceTarget: _target, ...values } = args;
-    if ((args.channel && args.channel !== binding.target.platform)
-      || (args.calendarId && args.calendarId !== binding.target.resource.id)) throw new Error('本次动作要求的目标超出计划固定授权，请先明确重配计划。');
-    return { ...values, sourceId: binding.target.sourceId, channel: binding.target.platform, _sourceTarget: binding.target };
+    return bindPlanWrite(authorization, binding.target, args, this.deps.sources);
   }
   private checkAction(action: string): void {
     if (!Object.hasOwn(writes, action) && !reads.has(action) && !planningDrafts.has(action)) throw new Error(`后台动作 ${action} 尚无可核验的固定授权目标；请改为已支持的业务动作后启用。`);

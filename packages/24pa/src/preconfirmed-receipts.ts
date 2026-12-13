@@ -4,12 +4,13 @@ import { bindCalendarInstruction } from './calendar-instruction.js';
 import { matchesOperationSource } from './ontology-sources.js';
 import { planEvidence } from './plan-occurrence-evidence.js';
 import { authorization, confirmedMeeting, isProjectMeetingWork, originalEvent, projectMeetingOperationId } from './project-meeting-worker.js';
-import type { ActionOperationRow, Repos, WorkItemRow } from './repo.js';
+import type { SourceRegistry, SourceTarget } from './source-registry.js';
+import type { ActionOperationRow, Repos, SkillRunCall, SkillRunRow, WorkItemRow } from './repo.js';
 import { sourceObjectId } from './repo/source-projection.js';
 import { SourceCalendarWrites } from './source-calendar-writes.js';
 import { SourceTodoWrites } from './source-todo-writes.js';
 import { frozenTarget } from './source-write-proof.js';
-import { taskPlanFingerprint, workActionTarget } from './task-plan-access.js';
+import { fixedPlanRequest, taskPlanFingerprint } from './task-plan-access.js';
 
 type Check = (row: ActionOperationRow) => boolean;
 
@@ -32,39 +33,65 @@ async function meetingScope(repos: Repos, item: WorkItemRow): Promise<Check | nu
   };
 }
 
-/** Reuse the occurrence proof rather than reconstructing authorization from
- * today's plan. Unsettled writes prevent another run taking over this work. */
-async function planScope(repos: Repos, item: WorkItemRow): Promise<Check | null> {
-  const run = await repos.skillRuns.latestForWork(item.id);
-  const grant = run?.snapshot.plan?.authorization;
-  if (!run || !grant || run.mode !== 'business' || run.work_item_id !== item.id || run.session_id !== item.child_session_id
-    || item.skill !== grant.skill.name || !run.snapshot.tools.includes('pa24_work')) return null;
+// An archived request must still match the original call in its own
+// session. The continuation snapshot is covered by the rerun request hash.
+async function planRequests(repos: Repos, run: SkillRunRow, registry: SourceRegistry, archived?: SkillRunCall[]) {
+  const grant = run.snapshot.plan?.authorization;
+  if (!grant || run.mode !== 'business' || !run.snapshot.tools.includes('pa24_work')) return null;
   const proof = await planEvidence(repos, run);
-  if (proof.workItemId !== item.id || proof.decision !== 'accepted' || proof.status !== 'started' || !proof.authorizationHash) return null;
-  const requests = (await repos.skillRuns.calls(run.id))
-    .filter(call => call.session_id === run.session_id && call.tool === 'pa24_work').map(call => call.arguments);
-  const aliases = await todoAliases(repos, requests);
+  if (proof.workItemId !== run.work_item_id || proof.decision !== 'accepted' || proof.status !== 'started' || !proof.authorizationHash) return null;
+  const requests = [];
+  for (const call of await repos.skillRuns.calls(run.id)) {
+    if (call.session_id !== run.session_id || call.tool !== 'pa24_work') continue;
+    if (archived && !archived.some(previous => previous.run_id === run.id && previous.call_id === call.call_id
+      && previous.session_id === call.session_id && previous.tool === call.tool && isDeepStrictEqual(previous.arguments, call.arguments))) continue;
+    const action = String(call.arguments.action);
+    if (!run.snapshot.contract?.actions?.includes(action)) continue;
+    const bound = fixedPlanRequest(grant, action, call.arguments, registry);
+    if (bound) requests.push(bound);
+  }
+  return requests;
+}
+
+async function previousRequests(repos: Repos, run: SkillRunRow, registry: SourceRegistry) {
+  const requests = [];
+  for (const entry of run.snapshot.continuation?.runs ?? []) {
+    const previous = await repos.skillRuns.get(entry.id);
+    if (!previous || previous.id === run.id || previous.work_item_id !== run.work_item_id || previous.plan_id !== run.plan_id
+      || previous.source_session_id !== run.source_session_id || previous.workspace_path !== run.workspace_path
+      || previous.snapshot.plan?.triggeredAt !== run.snapshot.plan?.triggeredAt) continue;
+    const verified = await planRequests(repos, previous, registry, entry.calls);
+    if (verified) requests.push(...verified);
+  }
+  return requests;
+}
+
+/** Unsettled writes prevent another run taking over this work. A previously
+ * refused write may be reclaimed under the original operation ID. In that
+ * case require both the exact original request and a matching current intent. */
+async function planScope(repos: Repos, item: WorkItemRow, registry: SourceRegistry): Promise<Check | null> {
+  const run = await repos.skillRuns.latestForWork(item.id);
+  if (!run || run.work_item_id !== item.id || run.session_id !== item.child_session_id
+    || item.skill !== run.snapshot.plan?.authorization.skill.name) return null;
+  const current = await planRequests(repos, run, registry);
+  if (!current) return null;
+  const previous = await previousRequests(repos, run, registry);
+  const requests = [...current, ...previous], aliases = await todoAliases(repos, requests);
   const allowed: Check = op => {
     const p = op.params, target = frozenTarget(op);
     if (!target || op.work_item_id !== item.id || !op.id.startsWith('source-') || !p.request
       || p.requestHash !== taskPlanFingerprint(p.request) || p.request.sourceId !== target.sourceId
       || p.request.channel !== target.platform || (p.request._sourceTarget && !sameBusinessSource(p.request._sourceTarget, target))) return false;
     const action = (target.domain === 'todo' ? 'task_' : 'calendar_') + p.kind;
-    const effect = workActionTarget(action);
-    if (effect?.effect !== 'write' || !grant.skill.contract?.actions?.includes(action)
-      || !run.snapshot.contract?.actions?.includes(action)) return false;
-    const binding = grant.targets.find(row => row.capability === effect.capability && row.target.domain === effect.domain);
-    if (!binding || !sameBusinessSource(binding.target, target)) return false;
-    return requests.some(request => {
-      if (request.action !== action) return false;
-      // TaskPlanAccess.action replaced the selector with this fixed target.
-      const bound = { ...request, company: undefined, project: undefined, calendarId: undefined,
-        sourceId: target.sourceId, channel: target.platform, _sourceTarget: binding.target };
-      return target.domain === 'calendar' ? SourceCalendarWrites.matchesFrozenRequest(p, bound)
-        : SourceTodoWrites.matchesFrozenRequest(p, bound, aliases);
-    });
+    const exact = (bound: Record<string, unknown>) => bound.action === action && sameBusinessSource(bound._sourceTarget as SourceTarget, target)
+      && (target.domain === 'calendar' ? SourceCalendarWrites.matchesFrozenRequest(p, bound)
+        : SourceTodoWrites.matchesFrozenRequest(p, bound, aliases));
+    if (current.some(exact)) return true;
+    return previous.some(exact) && current.some(bound => bound.action === action
+      && (target.domain === 'calendar' ? isDeepStrictEqual(bound._sourceTarget, target) && SourceCalendarWrites.sameValues(bound, p)
+        : SourceTodoWrites.sameIntent(bound, p)));
   };
-  if (!requests.some(request => request.action === 'calendar_create' && Array.isArray(request.attendees))) return allowed;
+  if (!current.some(request => request.action === 'calendar_create' && Array.isArray(request.attendees))) return allowed;
   const creates = await repos.operations.calendarCreatesForWork(item.id);
   return op => {
     if (op.action !== 'calendar.invite') return allowed(op);
@@ -105,10 +132,10 @@ function matchesInvitation(parent: ActionOperationRow, op: ActionOperationRow, r
       && isDeepStrictEqual(request.attendees, attendees));
 }
 
-export async function preconfirmedScope(repos: Repos, item: WorkItemRow): Promise<Check | null> {
+export async function preconfirmedScope(repos: Repos, item: WorkItemRow, registry: SourceRegistry): Promise<Check | null> {
   if (item.decision_id || item.mandate_id || item.mandate_state || item.delivery_target || item.origin !== 'local'
     || item.delivery !== 'local:' + item.parent_session_id) return null;
   if (isProjectMeetingWork(item.id)) return meetingScope(repos, item);
-  if (item.role === 'skill' && item.execution_mode === 'skill' && item.active_skill_run_id) return planScope(repos, item);
+  if (item.role === 'skill' && item.execution_mode === 'skill' && item.active_skill_run_id) return planScope(repos, item, registry);
   return null;
 }

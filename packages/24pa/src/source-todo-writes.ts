@@ -131,7 +131,7 @@ export class SourceTodoWrites {
     return this.deps.gate(`source-todo-intent:${override ?? item.id}`, async () => {
       let previous = await this.deps.repos().operations.get(id);
       if (!previous && !override) {
-        const matches = (await this.deps.repos().operations.todoWritesForWork(item.id)).filter(row => row.params.kind === kind && this.sameIntent(args, row.params));
+        const matches = (await this.deps.repos().operations.todoWritesForWork(item.id)).filter(row => row.params.kind === kind && SourceTodoWrites.sameIntent(args, row.params));
         if (matches.length > 1) throw unknown('已有多条等价待办操作，请核对原回执，不再创建新操作。');
         if (matches[0]) { previous = matches[0]; id = previous.id; }
       }
@@ -152,7 +152,7 @@ export class SourceTodoWrites {
             || todoObservation(p.sourceTarget, p.before).version !== guard.expectedVersion))) {
           throw unknown('原待办操作与本次交办、授权、对象版本或请求不符，请核对原回执。');
         }
-      } else if (previous && previous.params.requestHash !== requestHash && !this.sameIntent(args, previous.params)) throw unknown('原待办操作参数或授权已变化，请沿原对象明确修改，不能覆盖原创建。');
+      } else if (previous && previous.params.requestHash !== requestHash && !SourceTodoWrites.sameIntent(args, previous.params)) throw unknown('原待办操作参数或授权已变化，请沿原对象明确修改，不能覆盖原创建。');
       let params: Record<string, any>;
       if (previous) params = previous.params;
       else {
@@ -191,7 +191,7 @@ export class SourceTodoWrites {
     if (row.status === 'succeeded' && !present(row.receipt?.guid)) throw unknown('原待办操作缺少可信对象回执，请先核对。');
   }
 
-  private sameIntent(args: Record<string, unknown>, saved: Record<string, any>): boolean {
+  static sameIntent(args: Record<string, unknown>, saved: Record<string, any>): boolean {
     if (saved.sourceContract !== 1 || !saved.sourceTarget || !saved.request) return false;
     const target = saved.sourceTarget as SourceTarget;
     if (args.channel && args.channel !== target.platform) return false;

@@ -157,8 +157,13 @@ export class SourceCalendarWrites {
    * into a new operation, and changing defaults cannot move an old intent. */
   private sameIntent(args: Record<string, unknown>, saved: Record<string, any>): boolean {
     if (saved.sourceContract !== 1 || !saved.sourceTarget || !saved.request) return false;
+    return sameCalendarTarget(args, saved.sourceTarget, saved, this.deps.config())
+      && SourceCalendarWrites.sameValues(args, saved);
+  }
+
+  /** Compare the business effect after verifying the original target. */
+  static sameValues(args: Record<string, unknown>, saved: Record<string, any>): boolean {
     const target = saved.sourceTarget as SourceTarget, old = saved.request;
-    if (!sameCalendarTarget(args, target, saved, this.deps.config())) return false;
     if (saved.kind !== 'create') {
       if (args.eventId !== undefined && args.eventId !== saved.eventId) return false;
       if (args.objectId !== undefined && args.objectId !== old.objectId

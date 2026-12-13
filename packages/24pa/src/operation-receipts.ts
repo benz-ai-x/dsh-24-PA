@@ -53,7 +53,7 @@ export class OperationReceipts {
     if (item.decision_id) return () => true;
     if (!item.active_skill_run_id && item.role !== 'calendar') return null;
     const repos = await this.deps.checkedWorkspace();
-    return repos ? preconfirmedScope(repos, item) : null;
+    return repos ? preconfirmedScope(repos, item, this.deps.registry) : null;
   }
 
   async recheck(workItemId: string, explicit = false): Promise<ReceiptCheck[]> {
