@@ -138,8 +138,34 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
     }
   });
 
-  it('两个独立日历查询各自固定原话指向的来源', async () => {
-    const f = await opened(), team = '查明天的团队日历', personal = '查后天的个人日历';
+  it.each(['pa24_route', 'pa24_delegate'])('%s 命中完整英文登记名时只读该日历', async tool => {
+    const f = await routingFixture({ router: true, stubLark: true,
+      config: { sources: { ...SOURCES, entries: [{ ...PERSONAL, name: 'My Calendar' }, TEAM, TODO] } } });
+    cleanup.push(() => f.cleanup());
+    const quote = 'check My Calendar';
+    await ownerMessage(f, EVENT_E, 'Have I completed my top three priorities today? Also ' + quote);
+    const { call } = await leadTurn(f, 1, EVENT_E);
+    ok(await call('pa24_route', { items: [{ ...QUERY, quote }] }));
+    const { workId } = tool === 'pa24_delegate'
+      ? ok(await call(tool, { worker: 'calendar', title: QUERY.title, instruction: quote }))
+      : ok(await call(tool, { decisions: [{ quote, line: 'Check calendar' }] })).results[0];
+    expect(workId).toBeTruthy();
+    const { snapshot } = await f.repos.workMandates.forWork(workId);
+    expect(snapshot.capabilities.map(c => c.targets?.map(t => t.sourceId))).toEqual([[PERSONAL.id], [PERSONAL.id]]);
+  });
+
+  it.each(['请仅限团队日历', '范围是团队日历', '请不要查个人日历', '只查团队日历'])('不能另列一个分派项丢弃限定语 %s', async qualifier => {
+    const f = await opened(), quote = '查日程';
+    await ownerMessage(f, EVENT_E, '今天最重要的三件事完成了吗？另外' + quote + '，' + qualifier);
+    const { call } = await leadTurn(f, 1, EVENT_E);
+    const items = [{ ...QUERY, quote }, { quote: qualifier, role: 'memo', title: '记录' }];
+    const { results } = ok(await call('pa24_route', { items, decisions: [{ quote, line: LINE_A }] }));
+    expect(results[0].outcome).toBe('refused');
+    expect(f.launches()).toBe(0);
+  });
+
+  it.each(['查', '只查'])('两个独立日历查询各自固定原话指向的来源 %s', async verb => {
+    const f = await opened(), team = verb + '明天的团队日历', personal = verb + '后天的个人日历';
     await ownerMessage(f, EVENT_E, '今天最重要的三件事完成了吗？另外' + team + '。再' + personal + '。');
     const { call } = await leadTurn(f, 1, EVENT_E);
     const items = [team, personal].map(quote => ({ ...QUERY, quote }));

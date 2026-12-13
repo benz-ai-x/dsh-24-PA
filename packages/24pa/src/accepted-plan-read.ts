@@ -14,8 +14,11 @@ const question = (value: string) => value.normalize('NFKC').trim().replace(/[?�
 
 // A different object and a complete recording instruction are both required.
 // A noun such as “反馈整理任务” is not an instruction to record feedback.
-function recordsFeedback(before: string, detail: string): boolean {
-  if (!/^(?:把|将)$/u.test(before)) return false;
+export function recordsFeedback(value: string): boolean {
+  const words = question(value).replace(/\s+/gu, '');
+  const prefix = /^(?:请)?(?:帮我)?(?:把|将)(?:今天|今日)(?:我)?(?:已)?采纳的(?:全部|所有|各项|[三3]项)/u.exec(words);
+  if (!prefix) return false;
+  const detail = words.slice(prefix[0].length);
   const object = /^(?:修改|修订|评审|审阅)?(?:意见|批注|反馈),?(?:请)?(?:都|全部|分别|一起)?/u.exec(detail);
   if (!object) return false;
   const command = detail.slice(object[0].length);
@@ -25,25 +28,18 @@ function recordsFeedback(before: string, detail: string): boolean {
 // A partial match can only require clarification. Granting access requires
 // one complete question, and an exact quote of that question.
 function planIntent(value: string | null | undefined): { scope: PlanRead; complete: boolean } | undefined {
-  if (!value) return;
+  if (!value || recordsFeedback(value)) return;
   const words = question(value).replace(/\s+/gu, ' ');
   const zh = words.replace(/\s/gu, '').replace(/^(?:请)?(?:帮我)?(?:查一下|核对一下|核对|看看|查查)?/u, '');
   const first = /(?:今天|今日)(?:我)?(?:已)?采纳的(?:第[一1]项(?:工作|重点)?|首项)/u.exec(zh);
-  const all = /(?:今天|今日)(?:我)?(?:最重要的[三3]件事|(?:已)?采纳的(?:全部|所有|各项|[三3]项)(?:工作|事项|重点|计划项)?)/gu;
+  const all = /(?:今天|今日)(?:我)?(?:最重要的[三3]件事|(?:已)?采纳的(?:全部|所有|各项|[三3]项)(?:工作|事项|重点|计划项)?)/u.exec(zh);
   const progress = /^(?:都|分别)?(?:完成了吗|完成了没|交付了吗|做完了吗|进展如何|进度怎么样|完成情况|的进展|的交付依据|是否完成|是否交付)$/u;
   if (first) {
     const detail = zh.slice(first[0].length);
     return { scope: 'today_first_accepted', complete: first.index === 0 && (!detail || progress.test(detail)
       || detail === '的排期' || detail === ',告诉我它只排了时间,还是已经交付') };
   }
-  for (const match of zh.matchAll(all)) {
-    const detail = zh.slice(match.index + match[0].length);
-    // Only skip an explicit request to record editorial feedback. Unknown
-    // nouns and punctuation still require clarification. Keep scanning the
-    // original message so a later question cannot inherit general access.
-    if (/(?:所有|全部|各项|[三3]项)$/u.test(match[0]) && recordsFeedback(zh.slice(0, match.index), detail)) continue;
-    return { scope: 'today_all_accepted', complete: match.index === 0 && progress.test(detail) };
-  }
+  if (all) return { scope: 'today_all_accepted', complete: all.index === 0 && progress.test(zh.slice(all[0].length)) };
   const firstEn = 'first item i accepted today', prefix = 'was the ' + firstEn + ' ';
   if (words.includes(firstEn)) return { scope: 'today_first_accepted', complete: words.startsWith(prefix)
     && /^(?:just scheduled, or has it been delivered|scheduled or delivered)$/.test(words.slice(prefix.length)) };
