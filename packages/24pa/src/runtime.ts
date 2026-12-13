@@ -2793,17 +2793,27 @@ export class PaRuntime {
           source: 'feishu',
           kind: event.kind,
           payload: { ...event, pilotProfile: pilot ? config.larkProfile : undefined,
-            receivedProfile: !pilot && db.kind === 'sqlite' ? config.larkProfile : undefined },
+            receivedProfile: !pilot && db.kind === 'sqlite' ? config.larkProfile : undefined,
+            // Scope a replay to this receiver without treating its app as evidence from the event.
+            dedupAppId: db.kind === 'sqlite' && !event.appId && knownTenant(event.tenantKey) ? expectedApp : undefined,
+            identityRejected: undefined, rejected: undefined, reservedNoteId: undefined },
           planTimeZone: event.kind === 'message' && planQuestionScope(event.text) ? config.timeZone : undefined,
         });
-        // A replay or a review click cannot establish its own tenant.
-        if (inserted && config.mode === 'feishu' && (event.kind === 'message' || db.kind !== 'sqlite')) {
-          await repos.bindings.upsert({
-            appId: event.appId || expectedApp, tenantKey: event.tenantKey || 'unknown',
-            ownerOpenId: config.ownerOpenId, larkProfile: config.larkProfile, chatId: event.chatId,
-          });
+        if (!inserted || config.mode !== 'feishu') return inserted;
+        const tenantKey = event.tenantKey || 'unknown';
+        if (db.kind === 'sqlite') {
+          // A click or an incomplete application identity cannot establish a tenant.
+          if (event.kind !== 'message' || !expectedApp || event.appId !== expectedApp) return true;
+          if (!knownTenant(tenantKey)) {
+            // Preserve the legacy placeholder once, never refresh it or store a malformed tenant.
+            if (tenantKey !== 'unknown' || await repos.bindings.get(event.appId, tenantKey, config.ownerOpenId)) return true;
+          }
         }
-        return inserted;
+        await repos.bindings.upsert({
+          appId: event.appId || expectedApp, tenantKey,
+          ownerOpenId: config.ownerOpenId, larkProfile: config.larkProfile, chatId: event.chatId,
+        });
+        return true;
       };
       // Keep the first tenant claim and inbox receipt indivisible. SQLite
       // repository calls join this transaction, including nested inbox inserts.
@@ -3512,7 +3522,7 @@ export class PaRuntime {
         const expectedApp = this.secretEnv()[this.config.appIdEnv] ?? '';
         const error = await this.feishuRejection(event, this.config, this.repos, { expectedApp, pilot, receipt: row });
         if (error) {
-          await this.repos.inbox.mark(row.event_id, { status: 'rejected', error });
+          await this.repos.inbox.rejectIdentityRecheck(row.event_id, error);
           return;
         }
       }
@@ -3524,7 +3534,7 @@ export class PaRuntime {
         }
         return;
       }
-      const isInboundImage = event.messageType === 'image' || this.handwriting.isImageFileMessage(event);
+      const isInboundImage = this.handwriting.isNoteImage(event);
       // Replies pin to their original target before any fresh handling: a photo
       // answering a note ack appends a page to that note instead of opening a
       // new one (P28: never auto-merge different discussions).

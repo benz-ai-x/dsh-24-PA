@@ -283,8 +283,22 @@ export class NoteRepo {
       counts };
   }
 
-  async nextNoteId(): Promise<string> {
-    return `N-${await this.db.nextNoteSeq()}`;
+  async nextNoteId(inboxEventId?: string): Promise<string> {
+    const allocate = async () => `N-${await this.db.nextNoteSeq()}`;
+    if (this.db.kind !== 'sqlite' || !inboxEventId) return allocate();
+    // Reserve the first page's directory before touching disk. A crash after
+    // writeFile must not allocate a second directory on the next dispatch.
+    return this.db.withTransaction(async tx => {
+      const receipt = (await tx.query<{ reserved: string | null }>(
+        `select payload ->> 'reservedNoteId' as reserved from pa24.inbox
+         where event_id = $1 and source = 'feishu' and kind = 'message' and status in ('received','processing')`,
+        [inboxEventId])).rows[0];
+      if (receipt?.reserved && /^N-[1-9]\d*$/.test(receipt.reserved)) return receipt.reserved;
+      const id = await allocate();
+      if (receipt) await tx.query(`update pa24.inbox set payload = json_set(payload, '$.reservedNoteId', $2)
+        where event_id = $1`, [inboxEventId, id]);
+      return id;
+    });
   }
 
   async insertNote(row: { id: string; title: string; origin: string; workItemId?: string | null }): Promise<NoteRow> {

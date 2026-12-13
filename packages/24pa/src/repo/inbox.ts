@@ -40,14 +40,15 @@ export class InboxRepo {
 
   /** Insert once; platform redelivery returns the original row untouched. */
   async insert(row: NewInbox): Promise<{ inserted: boolean; row: InboxRow }> {
-    const event = row.payload as InboundEvent | null;
+    const event = row.payload as (InboundEvent & { dedupAppId?: string }) | null;
     if (this.db.kind !== 'sqlite' || row.source !== 'feishu' || row.kind !== 'message') {
       return this.insertEvent(row, this.db);
     }
     // One ledger per workspace. Check the verified sender before either entry can claim this
     // message, even across changes of routing mode. A rejected reply after admission
     // retains its original request and session. A rejected photo can already have
-    // a note page instead. Neither proof exists for a refusal at ingress.
+    // a note page instead. An identity recheck can fail before either exists.
+    // Refusals at ingress never acquire any of these markers.
     // Before #403 the flattened SDK callback was stored under the message ID with
     // both identity fields empty. Suppress its replay without upgrading its authority.
     return this.db.withTransaction(async tx => {
@@ -57,14 +58,15 @@ export class InboxRepo {
           and (status in ('received', 'processing', 'admitted', 'delivered', 'duplicate')
             or (status = 'rejected' and (
               (request_id is not null and target_session is not null)
+              or (payload ->> 'rejected' is null and payload ->> 'identityRejected' = 1)
               or (payload ->> 'rejected' is null and payload ->> 'messageType' in ('image', 'file')
                 and exists (select 1 from pa24.note_page where message_id = $1
                   and image_key = coalesce(payload ->> 'imageKey', payload ->> 'fileKey'))))))
           and payload ->> 'messageId' = $1 and payload ->> 'senderOpenId' = $4
-          and ((payload ->> 'appId' = $2 and payload ->> 'tenantKey' = $3)
+          and ((coalesce(nullif(payload ->> 'appId', ''), payload ->> 'dedupAppId', '') = $2 and payload ->> 'tenantKey' = $3)
             or (event_id = $1 and payload ->> 'appId' = '' and payload ->> 'tenantKey' = ''))
         limit 1`,
-      [event.messageId, event.appId, event.tenantKey, event.senderOpenId])).rows[0];
+      [event.messageId, event.appId || event.dedupAppId || '', event.tenantKey, event.senderOpenId])).rows[0];
       if (first) return { inserted: false, row: first };
       return this.insertEvent(row, tx);
     });
@@ -102,6 +104,16 @@ export class InboxRepo {
     );
   }
 
+  /** SQLite keeps the original message claimed if its identity changed while queued. */
+  async rejectIdentityRecheck(eventId: string, reason: string): Promise<void> {
+    await this.db.query(
+      `update pa24.inbox set status = 'rejected', error = $2, processed_at = now(),
+         payload = json_set(payload, '$.identityRejected', 1)
+       where event_id = $1 and source = 'feishu' and status in ('received', 'processing')`,
+      [eventId, reason],
+    );
+  }
+
   /** Replies to different receipts can still append to the same note. Use the
    * SQLite insertion order even when two messages share a timestamp. */
   async pendingNoteAttachments(noteId: string, beforeEventId?: string): Promise<InboundEvent[]> {
@@ -129,6 +141,11 @@ export class InboxRepo {
     );
     // UPDATE RETURNING does not itself guarantee dispatch order.
     return sqlite ? result.rows.sort((a, b) => a.receipt_order - b.receipt_order) : result.rows;
+  }
+
+  /** Never regress a settled receipt if COMMIT succeeded but its reply was lost. */
+  async recordProcessingError(eventId: string, message: string): Promise<void> {
+    await this.db.query("update pa24.inbox set error = $2 where event_id = $1 and status = 'processing'", [eventId, message]);
   }
 
   /** Restart reconcile (F28): rows stuck mid-dispatch requeue for retry. */

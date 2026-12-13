@@ -310,21 +310,21 @@ it('共享日历默认仅本人参与，重选原来源仍保留主人配置', a
   expect(again.sources.entries).toEqual(patch.sources.entries);
 });
 
-async function startInboundPilot() {
+async function startInbound({ pilot = true } = {}) {
   const { appId, user } = cli.initial;
   await cli.change({ tenantKey: '' });
   Object.assign(f.options.env, { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: appId, PA24_FEISHU_APP_SECRET: 'test-only' });
   await bind();
   await runtime.updateWorkspaceConfig({ mode: 'feishu', folderToken: 'folder1', tasklistId: 'guid1' });
-  f.options.env.PA24_ROUTER_WORKSPACES = runtime.backupWorkspaceId;
+  if (pilot) f.options.env.PA24_ROUTER_WORKSPACES = runtime.backupWorkspaceId;
   await restart();
-  expect(runtime.routerPilot).toBe(true);
+  expect(runtime.routerPilot).toBe(pilot);
   await runtime.inboxLifecycle.pauseForSwitch();
   return { appId, senderOpenId: user.openId, kind: 'message', chatType: 'p2p', text: '/24pa' };
 }
 
 it('飞书首条入站并发时只能登记一个企业，已有两个未确认企业时停止试点收件', async () => {
-  const event = await startInboundPilot();
+  const event = await startInbound();
   const receive = tenantKey => runtime.handleInbound({ ...event, eventId: tenantKey, messageId: tenantKey, tenantKey });
   await Promise.all([receive('first'), receive('other')]);
   const { bindings, inbox } = runtime.repos;
@@ -338,7 +338,7 @@ it('飞书首条入站并发时只能登记一个企业，已有两个未确认�
 });
 
 it('飞书试点收件和绑定一并提交，退回旧入口后，撤销绑定的在途卡片和附件不继续办理', async () => {
-  const event = { ...await startInboundPilot(), tenantKey: 'first' };
+  const event = { ...await startInbound(), tenantKey: 'first' };
   const upsert = vi.spyOn(runtime.repos.bindings, 'upsert').mockRejectedValueOnce(new Error('binding failure'));
   await expect(runtime.handleInbound({ ...event, eventId: 'rollback' })).rejects.toThrow('binding failure');
   expect(await runtime.repos.inbox.get('rollback')).toBeNull();
@@ -357,6 +357,49 @@ it('飞书试点收件和绑定一并提交，退回旧入口后，撤销绑定�
       expect(await runtime.repos.inbox.get(id)).toMatchObject({ status: 'rejected', error: expect.stringContaining('绑定') });
     }
   });
+});
+
+it('默认入口缺应用的私聊可收件，补齐身份重投也不能为试点审核卡建立企业依据', async () => {
+  const event = { ...await startInbound({ pilot: false }), tenantKey: 'first', messageId: 'native' };
+  await runtime.handleInbound({ ...event, eventId: 'partial', appId: '' });
+  expect(await runtime.repos.inbox.get('partial')).toMatchObject({ status: 'received', payload: { appId: '' } });
+  await runtime.repos.inbox.mark('partial', { status: 'delivered' });
+  expect(await runtime.repos.bindings.tenantsFor(event.appId, event.senderOpenId)).toEqual([]);
+  f.options.env.PA24_ROUTER_WORKSPACES = runtime.backupWorkspaceId;
+  await restart();
+  await runtime.inboxLifecycle.pauseForSwitch();
+  const { inbox, bindings } = runtime.repos;
+  await runtime.handleInbound({ ...event, eventId: 'retry' });
+  expect(await inbox.get('retry')).toBeNull();
+  await runtime.handleInbound({ ...event, kind: 'card', eventId: 'click' });
+  expect(await inbox.get('click')).toMatchObject({ status: 'rejected', error: expect.stringContaining('租户') });
+  expect(await bindings.tenantsFor(event.appId, event.senderOpenId)).toEqual([]);
+});
+
+it('默认入口缺企业只保留首次占位，空白企业不能成为绑定', async () => {
+  const event = await startInbound({ pilot: false });
+  const { bindings } = runtime.repos;
+  const placeholder = () => bindings.get(event.appId, 'unknown', event.senderOpenId);
+  await runtime.handleInbound({ ...event, eventId: 'missing', messageId: 'first', tenantKey: '' });
+  expect(await placeholder()).toMatchObject({ lark_profile: runtime.config.larkProfile });
+  await runtime.db.query("update pa24.binding set lark_profile='previous', status='revoked'");
+  for (const tenantKey of ['', 'unknown', ' ']) {
+    await runtime.handleInbound({ ...event, eventId: 'event-' + tenantKey, messageId: 'message-' + tenantKey, tenantKey });
+  }
+  expect(await placeholder()).toMatchObject({ status: 'revoked', lark_profile: 'previous' });
+  expect(await bindings.tenantsFor(event.appId, event.senderOpenId)).toEqual([]);
+});
+
+it('默认入口切换 profile 后，缺应用的私聊和补齐身份的同一消息都不能刷新绑定', async () => {
+  const event = { ...await startInbound({ pilot: false }), tenantKey: 'tenant', messageId: 'native' };
+  const { inbox, bindings } = runtime.repos;
+  await bindings.upsert({ appId: event.appId, tenantKey: event.tenantKey, ownerOpenId: event.senderOpenId, larkProfile: 'previous' });
+  const previous = await bindings.get(event.appId, event.tenantKey, event.senderOpenId);
+  await runtime.handleInbound({ ...event, eventId: 'partial', appId: '' });
+  expect(await bindings.get(event.appId, event.tenantKey, event.senderOpenId)).toEqual(previous);
+  await runtime.handleInbound({ ...event, eventId: 'retry' });
+  expect(await inbox.get('retry')).toBeNull();
+  expect(await bindings.get(event.appId, event.tenantKey, event.senderOpenId)).toEqual(previous);
 });
 
 it('默认入口切换 profile 后，仅同一主人、应用和企业的新私聊能刷新有效绑定，旧收件不能随之迁移', async () => {
@@ -381,6 +424,15 @@ it('默认入口切换 profile 后，仅同一主人、应用和企业的新私�
   await receive('foreign', { tenantKey: 'other' });
   for (const id of ['card', 'foreign']) expect((await inbox.get(id)).status).toBe('rejected');
   expect(await getBinding()).toMatchObject({ status: 'active', lark_profile: previous });
+  // A queued receipt fails its identity recheck before the new profile has any binding.
+  await inbox.mark('first', { status: 'processing' });
+  await runtime.processInbox(await inbox.get('first'));
+  expect(await inbox.get('first')).toMatchObject({ status: 'rejected', error: expect.stringContaining('入账记录') });
+  await receive('replay', { messageId: 'first' });
+  expect(await inbox.get('replay')).toBeNull();
+  expect(await getBinding()).toMatchObject({ status: 'active', lark_profile: previous });
+  await receive('group', { chatType: 'group', messageId: 'new', receivedProfile: 'forged' });
+  expect((await inbox.get('group')).status).toBe('rejected');
   await receive('new', { receivedProfile: 'forged', pilotProfile: 'forged' });
   expect(await getBinding()).toMatchObject({ status: 'active', lark_profile: 'second' });
   expect(await inbox.get('retry')).toBeNull();
@@ -397,7 +449,7 @@ it('默认入口切换 profile 后，仅同一主人、应用和企业的新私�
 });
 
 it('试点入口的新私聊不能刷新另一 profile 的绑定', async () => {
-  const event = { ...await startInboundPilot(), tenantKey: 'tenant', eventId: 'pilot', messageId: 'pilot' };
+  const event = { ...await startInbound(), tenantKey: 'tenant', eventId: 'pilot', messageId: 'pilot' };
   const { bindings, inbox } = runtime.repos;
   await bindings.upsert({ appId: event.appId, tenantKey: event.tenantKey, ownerOpenId: event.senderOpenId, larkProfile: 'previous' });
   await runtime.handleInbound(event);

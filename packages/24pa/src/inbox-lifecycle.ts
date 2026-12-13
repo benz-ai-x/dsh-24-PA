@@ -48,7 +48,7 @@ export class InboxLifecycle {
         try { await this.deps.process(row); }
         catch (error) {
           if (error instanceof RetryInboxOnRestart) {
-            await repo.mark(row.event_id, { status: 'processing', error: error.message }).catch(() => {});
+            await repo.recordProcessingError(row.event_id, error.message).catch(() => {});
             continue;
           }
           const admitted = (await repo.get(row.event_id))?.status === 'admitted';

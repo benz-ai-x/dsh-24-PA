@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, expect, it } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { SqliteDb } from '../../lib/sqlite.js';
@@ -124,6 +124,51 @@ async function dispatch(parent) {
   await lifecycle.draining;
   await lifecycle.stop();
 }
+
+it('新原稿连续两次回滚后，重启只保留一份有账本引用的文件', async () => {
+  const photo = event('cover');
+  await repos.inbox.insert({ eventId: photo.eventId, source: 'feishu', kind: 'message', payload: photo });
+  const originals = join(root, '.24pa', 'originals');
+  const originalFiles = async () => (await readdir(originals, { recursive: true }))
+    .filter(name => name.endsWith('.png')).map(name => join(originals, name));
+  failInbox = true;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await dispatch(null);
+    expect((await repos.inbox.get(photo.eventId)).status).toBe('processing');
+    expect(await repos.notes.listNotes()).toHaveLength(0);
+    expect(await originalFiles()).toHaveLength(0);
+    await InboxLifecycle.recover(repos.inbox, async () => false, async () => {});
+  }
+  failInbox = false;
+  await dispatch(null);
+  const [note] = await repos.notes.listNotes();
+  const [page] = await repos.notes.pagesOf(note.id);
+  expect(await originalFiles()).toEqual([page.storage_path]);
+  expect(note.id).toBe('N-1');
+});
+
+it('事务已经提交但确认丢失时，保留有账本引用的原稿', async () => {
+  const photo = event('lost-result');
+  await repos.inbox.insert({ eventId: photo.eventId, source: 'feishu', kind: 'message', payload: photo });
+  const commit = db.withTransaction.bind(db);
+  let lost = false;
+  db.withTransaction = async work => {
+    const result = await commit(work);
+    // A nested savepoint can already see the page before the receipt settles.
+    if ((await repos.inbox.get(photo.eventId)).status === 'delivered') {
+      db.withTransaction = commit;
+      lost = true;
+      throw new Error('commit acknowledgement lost');
+    }
+    return result;
+  };
+  await dispatch(null);
+  expect(lost).toBe(true);
+  expect((await repos.inbox.get(photo.eventId)).status).toBe('delivered');
+  const page = await repos.notes.savedPageForMessage(photo.messageId);
+  expect(await readFile(page.storage_path)).toEqual(bytes);
+  expect(await repos.outbox.recent(20)).toHaveLength(1);
+});
 
 it('同批前一页未完成时，后页不能抢先入账或结束批次，重启后按收件顺序追加', async () => {
   await pipeline.collectNotePage('cover', event('cover'), null);

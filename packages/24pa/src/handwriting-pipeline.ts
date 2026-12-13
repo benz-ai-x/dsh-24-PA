@@ -327,6 +327,10 @@ export class HandwritingPipeline {
 
   // ---- handwriting notes (F06) ----------------------------------------------
 
+  isNoteImage(event: InboundEvent): boolean {
+    return event.messageType === 'image' || this.isImageFileMessage(event);
+  }
+
   isImageFileMessage(event: InboundEvent): boolean {
     if (event.messageType !== 'file') return false;
     return /\.(jpe?g|png|webp)$/i.test(String(event.fileName ?? ''));
@@ -379,7 +383,7 @@ export class HandwritingPipeline {
 
   private async requireSettledPages(noteId: string, beforeEventId?: string): Promise<void> {
     const earlier = await this.deps.repos().inbox.pendingNoteAttachments(noteId, beforeEventId);
-    if (!earlier.some(event => event.messageType === 'image' || this.isImageFileMessage(event))) return;
+    if (!earlier.some(event => this.isNoteImage(event))) return;
     const message = '同一批次还有原稿页待处理，请先完成收件或重启核对。';
     if (beforeEventId) throw new RetryInboxOnRestart(message);
     throw new Error(message);
@@ -424,7 +428,7 @@ export class HandwritingPipeline {
         await this.deps.repos().inbox.mark(inboxEventId, { status: 'rejected', error: '引用笔记不存在' });
         return;
       }
-      const id = noteId ?? await notes.nextNoteId();
+      const id = noteId ?? await notes.nextNoteId(inboxEventId);
       const record = (page: CollectedPage) => this.pageReceipt(inboxEventId, page, async () => {
         if (!noteId) await notes.insertNote({ id, title: `手写笔记 ${id}`, origin: 'feishu' });
         const saved = await notes.insertPage(page);
@@ -448,8 +452,21 @@ export class HandwritingPipeline {
       await mkdir(dir, { recursive: true });
       const storagePath = join(dir, `p${nextNo}-${sha.slice(0, 12)}.${extensionOf(mediaType)}`);
       await writeFile(storagePath, bytes, { mode: 0o600 });
-      await record({ ...origin, media_type: mediaType, byte_size: bytes.length, sha256: sha,
-        storage_path: storagePath, quality: null, status: 'saved' });
+      try {
+        await record({ ...origin, media_type: mediaType, byte_size: bytes.length, sha256: sha,
+          storage_path: storagePath, quality: null, status: 'saved' });
+      } catch (error) {
+        if (error instanceof RetryInboxOnRestart) {
+          // A lost commit acknowledgement is not proof that the write rolled back.
+          // Never remove an original if its ledger state cannot be checked.
+          try {
+            if (!await notes.getPage(id, nextNo)) await rm(storagePath, { force: true });
+          } catch (cleanup) {
+            throw new RetryInboxOnRestart(`${error.message}；原稿文件待核对：${(cleanup as Error).message}`);
+          }
+        }
+        throw error;
+      }
       this.deps.usage.notePagesInput += 1;
     } catch (error) {
       if (committed) {

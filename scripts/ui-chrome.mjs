@@ -67,12 +67,20 @@ export async function openPanelChrome([hostOutput, outDir], usage) {
   const openPanel = async () => {
     await send('Page.navigate', { url: info.url });
     await sleep(2500);
-    // The host's own preview notice comes first on a fresh profile.
-    await evaluate(`[...document.querySelectorAll('button')].find(node => ['继续', 'Continue'].includes(node.textContent.trim()))?.click()`);
     for (let attempt = 0; attempt < 60; attempt++) {
-      if (await evaluate(`!!document.querySelector('#pa24-tab-work')`)) return;
-      await evaluate(`(() => { const entry = [...document.querySelectorAll('span')].find(node => ['24私助工作区', '24PA Workspace'].includes(node.textContent.trim()));
-        if (entry) (entry.closest('[role="treeitem"], button, a, li') ?? entry).click(); })()`);
+      // The host can render the panel behind its preview notice while saving the acknowledgement.
+      if (await evaluate(`(() => {
+        const notice = document.querySelector('[role="dialog"][aria-label="预览版说明"], [role="dialog"][aria-label="Preview Notice"]');
+        if (notice) {
+          [...notice.querySelectorAll('button:enabled')].find(node => ['继续', 'Continue'].includes(node.textContent.trim()))?.click();
+          return false;
+        }
+        const panel = document.querySelector('#pa24-content');
+        if (panel) return !!document.querySelector('#pa24-tab-work') && !panel.closest('[inert]');
+        const entry = [...document.querySelectorAll('span')].find(node => ['24私助工作区', '24PA Workspace'].includes(node.textContent.trim()));
+        if (entry && !entry.closest('[inert]')) (entry.closest('[role="treeitem"], button, a, li') ?? entry).click();
+        return false;
+      })()`)) return;
       await sleep(700);
     }
     throw new Error('the panel did not open');
