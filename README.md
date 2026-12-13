@@ -20,9 +20,9 @@ kind: "package-bundle"
 
 *English desktop interface with sample data.*
 
-**0.3.0-rc.1.1** supports DSH `0.3.0-rc.1`. Pick a goal in Quick start, confirm your dedicated folder, then open a chat. Existing users keep their workspace and can open app connections or advanced settings as needed.
+**0.3.0-rc.1.2** supports DSH `0.3.0-rc.1`. Pick a goal in Quick start, confirm your dedicated folder, then open a chat. Existing users keep their workspace and can open app connections or advanced settings as needed.
 
-Before upgrading, stop the instance, back up the ledger and workspace together, and verify an isolated restore. Upgrade DSH and the installed extensions together. Keep the original profile, workspace and operating mode. See the [upgrade guide](docs/24PA-初始化指南.md#升级与健康检查) and [compatibility checks](docs/research/dsh-0.3.0-rc.1-适配核验.md).
+Before upgrading, stop the instance, back up the ledger and workspace together, and verify an isolated restore. On DSH `0.3.0-rc.1`, update 24PA and keep compatible extensions in place. If changing the host version, align all extensions with the target host. The first startup migrates SQLite from schema 39 to 42 and preserves the current routing configuration. Keep the original profile, workspace and operating mode. See the [upgrade guide](docs/24PA-初始化指南.md#升级与健康检查) and [compatibility checks](docs/research/dsh-0.3.0-rc.1-适配核验.md).
 
 This version requires Node.js `^24.22.3 || >=26.13.1` and dsh `0.3.0-rc.1`. Older hosts must use their matching plugin version in the table below.
 
@@ -111,7 +111,7 @@ See the [Manticore delivery and acceptance record](docs/planning/24PA-Manticore-
 npm install -g @deepseek-ai/dsh@0.3.0-rc.1
 
 # A new profile with a custom <name>: do the three steps of stage 3 in the initialization guide first (create the profile from the web template, approve the protobufjs build, then add)
-dsh plugin --profile <name> add --save-exact @benz-ai-x/dsh-24pa@0.3.0-rc.1.1 --registry=https://registry.npmjs.org
+dsh plugin --profile <name> add --save-exact @benz-ai-x/dsh-24pa@0.3.0-rc.1.2 --registry=https://registry.npmjs.org
 
 # The official Feishu plugin, needed before Feishu is connected; it also has a pnpm build approval (stage 3 of the initialization guide)
 dsh plugin --profile <name> add --save-exact @deepseek-ai/dsh-feishu@0.3.0-rc.1 --registry=https://registry.npmjs.org
@@ -128,7 +128,7 @@ Restart the same Profile, open the 24PA workspace, and choose the「24私助」p
 
 | dsh host | 24PA package |
 | --- | --- |
-| `0.3.0-rc.1` | `0.3.0-rc.1.1` (current release) |
+| `0.3.0-rc.1` | `0.3.0-rc.1.2` (current release) |
 | `0.3.0-alpha.1` | `0.3.0-alpha.1.1` |
 | `0.2.3-alpha.3` | `0.2.3-alpha.3.4` (line frozen here) |
 | `0.2.3-alpha.2` | `0.2.3-alpha.2.2` (line frozen here) |
@@ -208,7 +208,7 @@ They are written to the native calendar with an alert, so the model is not the r
 
 ---
 
-Package: [`@benz-ai-x/dsh-24pa`](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa) · Current release: [`v0.3.0-rc.1.1`](docs/research/dsh-0.3.0-rc.1-适配核验.md)
+Package: [`@benz-ai-x/dsh-24pa`](https://www.npmjs.com/package/@benz-ai-x/dsh-24pa) · Current release: [`v0.3.0-rc.1.2`](https://github.com/benz-ai-x/dsh-24-PA/releases/tag/v0.3.0-rc.1.2)
 
 ## Everyday work methods
 
