@@ -2778,7 +2778,9 @@ export class PaRuntime {
           return;
         }
       }
-      const conflict = await feishuBindingConflict(this.repos, config.ownerOpenId, appId, event.tenantKey);
+      const conflict = await feishuBindingConflict(this.repos, config.ownerOpenId, appId, event.tenantKey, {
+        requireEstablishedTenant: this.routerPilot && event.kind === 'card',
+      });
       if (conflict) {
         await reject(conflict === 'app' ? '事件应用与已确认的主人归属不一致。' : '事件租户缺失或与已绑定的主人身份不一致。');
         return;

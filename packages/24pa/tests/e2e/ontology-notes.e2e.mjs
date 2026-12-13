@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { sdkReceiver } from '../helpers/feishu-sdk.mjs';
+import { invalidFeishuIdentities, sdkReceiver } from '../helpers/feishu-sdk.mjs';
 import { bootHost } from '../helpers/host.mjs';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { SqliteDb } from '../../lib/sqlite.js';
@@ -21,7 +21,7 @@ async function until(read) {
   throw new Error('手写审核账本未在限定时间内达到预期状态。');
 }
 
-it.each([false, true])('手写笔记的人工审核凭证只覆盖冻结版本，只有另行授权的候选行动可以执行（切换试点 %s）', async pilot => {
+it.each([[false, false], [true, false], [true, true]])('手写笔记的人工审核凭证只覆盖冻结版本，只有另行授权的候选行动可以执行（切换试点 %s，旧绑定缺企业 %s）', async (pilot, legacy) => {
   const root = await mkdtemp(join(tmpdir(), 'pa24-ontology-notes-'));
   const workspace = join(root, 'workspace'), bin = join(root, 'bin'), state = join(root, 'lark.json');
   let host, db;
@@ -47,7 +47,7 @@ it.each([false, true])('手写笔记的人工审核凭证只覆盖冻结版本�
     const execute = (ref, params) => rpc('ontology.act', { action: 'executeCandidate', ref, params });
     const journal = async name => (await readFile(`${state}.${name}.jsonl`, 'utf8')).trim().split('\n').map(JSON.parse);
     const writes = async () => (await journal('calls')).filter(({ args }) => args.includes('create') && (args.includes('task') || args.includes('calendar'))).length;
-    await inject({ messageId: 'phase2-photo', messageType: 'image', imageKey: 'phase2-image', imageData: image });
+    await inject({ tenantKey: legacy ? '' : 'test-tenant', messageId: 'phase2-photo', messageType: 'image', imageKey: 'phase2-image', imageData: image });
     const noteId = await until(async () => (await rows("select note_id from pa24.note_page where status='saved'"))[0]?.note_id);
     const change = (action, args) => rpc('material.change', { action, noteId, requestId: crypto.randomUUID(), instruction: '主人明确保存或发布指定的审核内容', ...args });
     const draft = { transcript: '会后请准备报告', summary: '会议记录', candidates: [
@@ -69,13 +69,21 @@ it.each([false, true])('手写笔记的人工审核凭证只覆盖冻结版本�
     const click = (eventId, identity = {}) => receive({
       event_id: eventId, app_id: appId, tenant_key: 'test-tenant', event_type: 'card.action.trigger', ...identity,
     }, { operator: { open_id: owner }, context: { open_message_id: 'review-card' }, action: { value: { pa24: 'review', token } } });
+    if (legacy) {
+      // The old transport left only an unknown tenant. A click cannot establish its own authority.
+      await click('unconfirmed', { tenant_key: 'foreign' });
+      expect(await rows("select status from pa24.inbox where event_id='unconfirmed'")).toEqual([{ status: 'rejected' }]);
+      expect(await rows('select tenant_key from pa24.binding')).toEqual([{ tenant_key: 'unknown' }]);
+      expect(await rows('select id from pa24.review_decision')).toHaveLength(0);
+      await inject({ text: '/24pa', tenantKey: 'test-tenant' });
+    }
     if (pilot) {
       for (const messageType of ['image', 'file']) {
         const id = crypto.randomUUID();
         await inject({ eventId: id, messageType, appId: '', tenantKey: 'test-tenant' });
         expect(await rows('select status from pa24.inbox where event_id=$1', [id])).toEqual([{ status: 'rejected' }]);
       }
-      for (const identity of [{ app_id: undefined }, { tenant_key: undefined }, { tenant_key: 'foreign' }, { app_id: 'other' }]) {
+      for (const identity of invalidFeishuIdentities) {
         const id = crypto.randomUUID();
         await click(id, identity);
         expect(await rows('select status from pa24.inbox where event_id=$1', [id])).toEqual([{ status: 'rejected' }]);

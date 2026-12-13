@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { deliveryFingerprint } from '../../lib/repo/plan-result.js';
 import { DAY, SOURCES, launchObserver, routingBoot, textOf, toolAnswers } from '../helpers/routing-e2e.mjs';
-import { sdkReceiver } from '../helpers/feishu-sdk.mjs';
+import { invalidFeishuIdentities, sdkReceiver } from '../helpers/feishu-sdk.mjs';
 import { until } from '../helpers/until.mjs';
 
 const cleanup = [];
@@ -220,7 +220,7 @@ it('创建后重启，引用原接单回执改期，只改同一个日程并保�
 it('引用改期结果追问原回执和回读，重投不新增交办、平台动作或回复', async () => {
   const { opened, quote, notice, first, event, restart, say, receipt } = await scenario();
   const { rows, count } = opened;
-  for (const identity of [{ tenant_key: 'foreign' }, { tenant_key: undefined }, { app_id: 'other' }]) {
+  for (const identity of invalidFeishuIdentities) {
     const id = randomUUID();
     await say(id, 'owner-move', later, receipt.message_id, identity);
     expect(rows('select status from pa24_inbox where event_id=?', id)).toEqual([{ status: 'rejected' }]);

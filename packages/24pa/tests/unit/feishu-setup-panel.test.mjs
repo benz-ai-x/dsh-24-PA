@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fixture, join, readFile, writeFile } from '../helpers/runtime.mjs';
 import { confirmation, installSetupCli } from '../helpers/feishu-setup.mjs';
+import { feishuBindingConflict } from '../../lib/feishu-setup.js';
 import { resourcePatch } from '../../lib/feishu-resources.js';
 import { hash } from '../../lib/util.js';
 import { verifiedLarkUser } from '../../lib/lark.js';
@@ -178,6 +179,9 @@ it('先确认的企业约束首条入站及后续来源核验，冲突或缺失�
   await runtime.updateWorkspaceConfig({ mode: 'feishu', folderToken: 'folder1', tasklistId: 'guid1' });
   await restart();
   const event = { appId: cli.initial.appId, kind: 'message', senderOpenId: cli.initial.user.openId, chatType: 'p2p', text: '/24pa' };
+  const proof = tenant => feishuBindingConflict(runtime.repos, event.senderOpenId, event.appId, tenant, { requireEstablishedTenant: true });
+  expect(await proof(cli.initial.tenantKey)).toBeNull();
+  expect(await proof('foreign')).toBe('tenant');
   for (const tenantKey of ['foreign', '']) {
     const eventId = 'attempt-' + tenantKey;
     await runtime.handleInbound({ ...event, eventId, tenantKey });
