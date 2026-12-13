@@ -1,5 +1,7 @@
 # dsh 源码与插件机制：24PA 设计依据
 
+> 2026-12-13 补记。本文记录早期宿主的源码与当时方案。F25 已将业务账本默认后端改为 SQLite，PostgreSQL 暂停新增专项开发。F45 已将时钟型提醒交给原生日历。复用旧接口前需按当前宿主版本核验。详见[现行规格](../24PA-v1-SPEC.md)。
+
 调研日期：2026-10-05（Asia/Shanghai）。源码：`/Users/pc2026/DSH-Space/deepseek-harness`，HEAD `5badb15009ae1756c3afe0ae0cef1faafc290ccc`；`dsh-base` manifest 版本为 `0.2.1-alpha.1`。本笔记只记录源码和文档核查，以及据此提出的设计建议；没有安装插件、启动 dsh、访问用户飞书、调用视觉模型或编写插件实现。因此文中的精简组合与识别效果仍需开发获批后的验证。[版本依据](/Users/pc2026/DSH-Space/deepseek-harness/packages/bundle/base/package.json:4)
 
 本文的设计建议已随第一次审核更新：业务直接使用 Docker PostgreSQL、常规助理为主线、同 Host 管理多个 dsh Session。更细的调度与会话限制见 [存储与调度](../history/第一轮审核-存储与调度复用.md) 和 [多会话与恢复](../history/第一轮审核-多会话与恢复.md)。

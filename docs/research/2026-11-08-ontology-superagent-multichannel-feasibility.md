@@ -2,6 +2,8 @@
 
 日期：2026-11-08（Asia/Shanghai）。状态：设计方向分析，尚未确认为产品基线；未安装插件、修改业务代码或操作真实账号。
 
+> 2026-12-13 补记。分派与本体已有后续设计，见[大版本重构计划](../planning/24PA-大版本重构计划.md)及[规格第 23、24 节](../24PA-v1-SPEC.md#23-交办核心与重启恢复226)。[按工作区试点和退回](../24PA-v1-SPEC.md#34-按工作区试点和退回237)另有条件，本文不代表正式入口已切换。
+
 ## 对需求的理解与判断
 
 用户提出的方向是：24私助作为人的长期助理，以本体明确业务世界与可用能力，基于 Superagent 组织任务分解、执行和交付，通过飞书、微信 ClawBot、DSH 对话框等入口与人协作。前述长期专题／项目是这套架构中承载持续目标的业务对象。
@@ -130,7 +132,7 @@ Palantir 的官方方法将数据、逻辑、行动和安全共同纳入决策�
 
 [P1]: ../planning/24PA-Manticore-产品定稿.md
 [P2]: ../adr/0001-workspace-session-boundaries.md
-[P3]: ../planning/24PA-最小本体模型-设计草案.md
+[P3]: ./24PA-最小本体模型-设计草案.md
 [P4]: 2026-11-08-superagent-topic-integration.md
 [P5]: 2026-11-08-weixin-clawbot-current-code-analysis.md
 [S1]: https://www.palantir.com/docs/foundry/ontology/why-ontology

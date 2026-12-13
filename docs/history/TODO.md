@@ -12,9 +12,9 @@
 
 更新：2026-10-05。当前以用户确认的工作区、Lead/Worker、JSON 记忆和会话手工整理为准，协调与维护使用唯一「24私助」预设。旧 A–E 全局切换方案已被取代。上一轮已发布 GitHub 工单；本轮同步命名、规格和原型设计约定，正式版实施尚未授权。以下已勾选的原型版本记录属于历史证据。
 
-规格：[1.2](docs/24PA-v1-SPEC.md)；设计：[v0.4](docs/24PA-整体设计方案.md)；GitHub：[规格 #1](https://github.com/benz-ai-x/dsh-24-PA/issues/1)、[原型 #2](https://github.com/benz-ai-x/dsh-24-PA/issues/2)。
+规格：[1.2](../24PA-v1-SPEC.md)；设计：[v0.4](../24PA-整体设计方案.md)；GitHub：[规格 #1](https://github.com/benz-ai-x/dsh-24-PA/issues/1)、[原型 #2](https://github.com/benz-ai-x/dsh-24-PA/issues/2)。
 
-实施计划：[44 张 GitHub 工单](docs/planning/24PA-v1-GitHub工单索引.md)，其中 43 张实施票归入 12 个功能 PR，[#46](https://github.com/benz-ai-x/dsh-24-PA/issues/46) 为整体发布验收。
+实施计划：[44 张 GitHub 工单](../planning/24PA-v1-GitHub工单索引.md)，其中 43 张实施票归入 12 个功能 PR，[#46](https://github.com/benz-ai-x/dsh-24-PA/issues/46) 为整体发布验收。
 
 ## 历史：工作区原型
 
