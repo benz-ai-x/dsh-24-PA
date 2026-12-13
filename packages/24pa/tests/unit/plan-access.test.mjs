@@ -41,7 +41,7 @@ const grant = (...actions) => access.authorize({ selectors: {}, delivery: { chan
 }, null);
 async function captured(authorization, work) {
   let scope;
-  const result = await captureBusinessReads(work, async value => { scope = value; }, authorization.readTargets);
+  const result = await captureBusinessReads(work, async value => { scope = value; }, access.readLimit(authorization));
   return { result, scope };
 }
 const range = { from: '2026-12-13T01:00:00.000Z', to: '2026-12-13T03:00:00.000Z' };
@@ -128,7 +128,8 @@ it('原授权核对真实资源、身份与登记代次，既有授权缺失的�
   const authorization = await grant('calendar_query');
   const old = structuredClone(authorization); delete old.readTargets;
   const configOfPlan = { selectors: {}, delivery: { channel: 'none' } };
-  expect(await access.authorize(configOfPlan, old.skill, old)).not.toHaveProperty('readTargets');
+  await expect(access.authorize(configOfPlan, old.skill, old)).rejects.toThrow(/读取范围/);
+  expect(old).not.toHaveProperty('readTargets');
   connection = 'other';
   await expect(access.verifyForRun(authorization)).rejects.toThrow(/接入配置/);
   await expect(access.verifyReadScope({ version: 1, complete: true, targets: authorization.readTargets })).rejects.toThrow(/接入配置/);
@@ -138,6 +139,31 @@ it('原授权核对真实资源、身份与登记代次，既有授权缺失的�
   primary = 'cal-1'; config.sources.entries.shift(); await registry.synchronize();
   config.sources.entries.unshift(source('A')); await registry.synchronize();
   await expect(access.verifyForRun(authorization)).rejects.toThrow(/重新登记/);
+});
+
+it('旧任务缺少读取许可时，历史读取、原写入和新增登记都不能放宽范围', async () => {
+  config.sources.entries = [source('A')];
+  await registry.synchronize();
+  const { readTargets, ...old } = await grant('calendar_query');
+  const writer = await grant('calendar_create');
+  expect(writer).not.toHaveProperty('readTargets');
+  const prior = { version: 1, complete: true, targets: readTargets };
+  config.sources.entries.push(source('B'));
+  await registry.synchronize();
+  await expect(access.verifyForRun(old, prior)).rejects.toThrow(/读取范围/);
+  await access.verifyForRun(writer);
+  const read = vi.fn(async (_, query) => ({ query, state: 'complete', observedAt: new Date(), items: [] }));
+  const query = readers('calendar', read);
+  for (const authorization of [old, writer]) {
+    const denied = await captured(authorization, () => query('B'));
+    expect(denied.result).toMatchObject({ total: null, fresh: false, sources: [{ state: 'failed', reason: expect.stringContaining('已确认') }] });
+    expect(denied.scope).toMatchObject({ complete: false, targets: [] });
+  }
+  expect(check.mock.calls.some(([row]) => row.id === 'B')).toBe(false);
+  expect(read).not.toHaveBeenCalled();
+  expect((await captured(writer, () => query('A'))).scope.targets.map(t => t.sourceId)).toEqual(['A']);
+  const renewed = await grant('calendar_query');
+  expect((await captured(renewed, () => query('B'))).scope.targets.map(t => t.sourceId)).toEqual(['B']);
 });
 
 it('计划摘要只报告有原凭据的本地待办，日常列表仍保留历史记录', async () => {

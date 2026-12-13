@@ -124,7 +124,17 @@ export class TaskPlanAccess {
         await this.deps.sources.verify(target, 'read');
       }
     }
+    // Past observations prove what was read, not what may be read next.
+    // Only a fresh confirmation can bind a legacy task to today's sources.
+    if (this.deps.readSources?.() && !Array.isArray(authorization.readTargets) && readDomains(authorization.skill).size)
+      throw new Error('原计划缺少已确认的读取范围，请核对来源并重新配置授权。');
     if (authorization.delivery?.channel !== 'weixin') await this.verifyDelivery(authorization.delivery);
+  }
+  readLimit(authorization: TaskPlanAuthorization): SourceTarget[] | undefined {
+    if (!this.deps.readSources?.()) return undefined;
+    // A mutation can read back its own fixed target. Missing read evidence
+    // must never turn into an unrestricted scan, even after preflight.
+    return [...(authorization.readTargets ?? []), ...authorization.targets.map(row => row.target)];
   }
   private checkConnection(target: SourceTarget) {
     if (this.deps.readSources?.() && !this.deps.sources.isOriginalConnection(target)) throw new Error('原来源的接入配置已改变，请核对原身份后重配计划。');

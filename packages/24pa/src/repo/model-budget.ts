@@ -17,6 +17,7 @@ export interface BudgetReleaseRow { id: string; request_hash: string; run_id: st
     input?: { kind: 'original' | 'supplement'; id: string }; consumedBy?: string; consumedAt?: string }; created_at: Date }
 export class ModelBudgetRepo {
   constructor(private readonly db: PaDb) {}
+  get durableWake() { return this.db.kind === 'sqlite'; }
   private async lock(tx: PaQueryer) {
     await tx.query("insert into pa24.skill_run_admission_guard (id) values ('model-budget') on conflict (id) do nothing");
     await tx.query("select id from pa24.skill_run_admission_guard where id = 'model-budget' for update");
@@ -55,7 +56,7 @@ export class ModelBudgetRepo {
       await this.lock(tx);
       const control = await this.current(tx, owner);
       const grant = (await tx.query<BudgetReleaseRow>("select * from pa24.budget_release where run_id = $1 and session_id = $2 and status = 'ready' order by created_at, id", [owner.runId, owner.sessionId])).rows[0];
-      if (grant && grant.work_item_id !== owner.workId) throw new Error('预算许可的原交办归属不符。');
+      if (this.durableWake && grant && grant.work_item_id !== owner.workId) throw new Error('预算许可的原交办归属不符。');
       if (grant?.record.error) return { allowed: false, reason: grant.record.error };
       const summary = await this.summary(config, timeZone, tx);
       if (summary.reasons.length && !grant) {
@@ -111,8 +112,9 @@ export class ModelBudgetRepo {
         if (previous.request_hash !== input.hash || previous.run_id !== input.runId || previous.work_item_id !== input.workId || previous.session_id !== input.sessionId) throw new Error('放行标识已用于其他范围。');
         // Receipt replay remains readable after completion. Only an explicit
         // retry of a definitely unsubmitted wake may reuse the unused permit.
-        if (previous.status === 'ready' && previous.record.error && !previous.record.wake && !previous.native_message_id
-          && (previous.record.wakeFailure === 'not-sent' || previous.record.wakeFailure === 'rejected')) {
+        const retryable = !this.durableWake || (!previous.native_message_id
+          && (previous.record.wakeFailure === 'not-sent' || previous.record.wakeFailure === 'rejected'));
+        if (previous.status === 'ready' && previous.record.error && !previous.record.wake && retryable) {
           const owner = await this.owner(input.runId, tx); if (!owner) throw new Error('原运行不存在。');
           await this.current(tx, owner);
           delete previous.record.error;
@@ -138,12 +140,16 @@ export class ModelBudgetRepo {
       const owner = await this.owner(release.run_id, tx); if (!owner) return false;
       const control = await this.current(tx, owner);
       const row = (await tx.query<BudgetReleaseRow>('select * from pa24.budget_release where id = $1 for update', [release.id])).rows[0];
-      if (!row || row.status !== 'ready' || row.record.error || row.record.wake || row.native_message_id
-        || row.run_id !== owner.runId || row.work_item_id !== owner.workId || row.session_id !== release.session_id
-        || !canFinishDispatchedStep(control.state) || control.state.blocks.some(block => block.key === budgetBlockKey(row.session_id))) return false;
-      if (owner.kind === 'skill' && (await hasPendingTools(tx, owner.runId) || (owner.sessionId === row.session_id
-        && (await tx.query("select 1 from pa24.skill_run_resume where run_id = $1 and status <> 'submitted' limit 1", [owner.runId])).rowCount))) return false;
-      await tx.query('update pa24.budget_release set record = $2 where id = $1', [row.id, JSON.stringify({ ...row.record, originals, wake: 'claimed' })]);
+      if (!row || row.status !== 'ready' || row.record.error || !canFinishDispatchedStep(control.state)) return false;
+      if (owner.kind === 'skill' && await hasPendingTools(tx, owner.runId)) return false;
+      if (this.durableWake) {
+        if (row.record.wake || row.native_message_id || row.run_id !== owner.runId || row.work_item_id !== owner.workId
+          || row.session_id !== release.session_id || control.state.blocks.some(block => block.key === budgetBlockKey(row.session_id))) return false;
+        if (owner.kind === 'skill' && owner.sessionId === row.session_id
+          && (await tx.query("select 1 from pa24.skill_run_resume where run_id = $1 and status <> 'submitted' limit 1", [owner.runId])).rowCount) return false;
+      }
+      const claim = this.durableWake ? { originals, wake: 'claimed' } : { originals: row.record.originals ?? originals, wake: 'sending' };
+      await tx.query('update pa24.budget_release set record = $2 where id = $1', [row.id, JSON.stringify({ ...row.record, ...claim })]);
       await this.state(tx, owner, control.state.blocks.length ? 'waiting' : 'running', '预算一次放行已保存，沿原运行继续；其他会话等待保留');
       return true;
     });
@@ -151,6 +157,7 @@ export class ModelBudgetRepo {
   /** Resolve the parent before crossing this boundary. A lost 'claimed'
    * reservation has not submitted anything. A lost 'sending' one might have. */
   async beginWake(id: string): Promise<boolean> {
+    if (!this.durableWake) return false;
     return this.db.withTransaction(async tx => {
       await this.lock(tx);
       const row = (await tx.query<BudgetReleaseRow>('select * from pa24.budget_release where id = $1', [id])).rows[0];
@@ -174,8 +181,11 @@ export class ModelBudgetRepo {
       await this.current(tx, owner);
       const permit = (await tx.query<BudgetReleaseRow>(`select * from pa24.budget_release
         where run_id = $1 and session_id = $2 and status = 'ready' for update`, [runId, owner.sessionId])).rows[0];
-      if (!permit || permit.record.error || permit.native_message_id || permit.record.wake !== 'sending'
-        || permit.record.input?.kind !== 'supplement' || permit.record.input.id !== requestId) return false;
+      if (!permit || permit.record.error) return false;
+      if (this.durableWake) {
+        if (permit.native_message_id || permit.record.wake !== 'sending'
+          || permit.record.input?.kind !== 'supplement' || permit.record.input.id !== requestId) return false;
+      } else if (permit.record.wake) return false;
       const saved = await tx.query(`update pa24.skill_run_resume set status = 'prepared' where run_id = $1 and request_id = $2
         and status = 'calling' and native_message_id is null returning request_id`, [runId, requestId]);
       if (!saved.rowCount) return false;
@@ -190,13 +200,16 @@ export class ModelBudgetRepo {
     await this.db.withTransaction(async tx => {
       await this.lock(tx);
       const row = (await tx.query<BudgetReleaseRow>('select * from pa24.budget_release where id = $1', [id])).rows[0];
-      if (row?.status !== 'ready' || row.record.error || (expected && row.record.wake !== expected.wake)) return;
-      if (!mayHaveDispatched && (row.native_message_id || row.record.wake === 'sent')) return;
+      if (row?.status !== 'ready') return;
+      if (this.durableWake) {
+        if (row.record.error || (expected && row.record.wake !== expected.wake)) return;
+        if (!mayHaveDispatched && (row.native_message_id || row.record.wake === 'sent')) return;
+      }
       await tx.query('update pa24.budget_release set record = $2 where id = $1', [id, JSON.stringify({ ...row.record, error, wakeFailure: outcome, wake: mayHaveDispatched ? row.record.wake : undefined })]);
       const found = await this.owner(row.run_id, tx);
       const owner = found && (await this.lockOwner(tx, found)).run;
       if (!owner || !['running', 'waiting'].includes(owner.status)) return;
-      if (mayHaveDispatched && owner.kind === 'skill') {
+      if (this.durableWake && mayHaveDispatched && owner.kind === 'skill') {
         const control = (await tx.query<RunControlRow>('select * from pa24.skill_run_control where run_id = $1 for update', [owner.runId])).rows[0];
         if (control && !control.state.stop && !control.state.terminal) {
           finishRunControl(control.state, 'needs_reconciliation');
@@ -211,11 +224,15 @@ export class ModelBudgetRepo {
     await this.db.withTransaction(async tx => {
       await this.lock(tx);
       const row = (await tx.query<BudgetReleaseRow>('select * from pa24.budget_release where id = $1', [id])).rows[0];
-      if (!row || !row.record.wake || row.record.error || !message.id || (row.native_message_id && row.native_message_id !== message.id)
-        || (row.record.control && !isDeepStrictEqual(row.record.control, message))) throw new Error('预算控制输入身份冲突，须先核对。');
-      if (row.native_message_id === message.id && row.record.wake === 'sent') return;
+      if (!row || (row.native_message_id && row.native_message_id !== message.id)) throw new Error('预算控制输入身份冲突，须先核对。');
+      if (this.durableWake) {
+        if (!row.record.wake || row.record.error || !message.id || (row.record.control && !isDeepStrictEqual(row.record.control, message)))
+          throw new Error('预算控制输入身份冲突，须先核对。');
+        if (row.native_message_id === message.id && row.record.wake === 'sent') return;
+      }
       const owner = await this.owner(row.run_id, tx);
-      if (row.status !== 'ready' || !owner || owner.workId !== row.work_item_id) throw new Error('原运行或许可已失效。');
+      if (!owner) throw new Error('原运行不存在。');
+      if (this.durableWake && (row.status !== 'ready' || owner.workId !== row.work_item_id)) throw new Error('原运行或许可已失效。');
       await this.current(tx, owner);
       await tx.query('update pa24.budget_release set native_message_id = $2, record = $3 where id = $1',
         [id, message.id, JSON.stringify({ ...row.record, control: row.record.input ? undefined : message, wake: 'sent' })]);

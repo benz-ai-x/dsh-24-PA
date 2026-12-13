@@ -17,6 +17,8 @@ interface BudgetContext { repos: Repos; path: string; binding: string; config: B
  * outbox delivery. No platform action or template runs through this gate. */
 export class ModelBudgets {
   private readonly waking = new Set<string>();
+  // Legacy storage keeps its per-process dispatch guard and single-step claim.
+  private readonly legacySent = new Set<string>();
   constructor(private readonly deps: { host: () => DshContext; context(): BudgetContext | null; activate(runId: string): void; resumeInput?(runId: string, sessionId: string): Promise<boolean>; detached<T>(work: () => T): T;
     /** How long a wake waits for a closing session to leave the live store before it fails as it used to (#298). */
     closingSessionWaitMs?: number }) {}
@@ -66,12 +68,14 @@ export class ModelBudgets {
     return message.source?.kind === 'user' && message.source.rpcId === `pa24-budget:${release.id}` && message.content.length === 1 && message.content[0]?.type === 'text' && message.content[0].text === wakeMarker(release.id);
   }
   async ownsWake(runId: string, sessionId: string, message: RunInput): Promise<boolean> {
-    return (await this.context().repos.modelBudget.releases(runId)).some(row => row.session_id === sessionId && row.native_message_id === message.id
-      && !row.record.input && row.status === 'ready' && !row.record.error && isDeepStrictEqual(row.record.control?.source, message.source));
+    const budget = this.context().repos.modelBudget;
+    return (await budget.releases(runId)).some(row => row.session_id === sessionId && row.native_message_id === message.id
+      && (!budget.durableWake || (!row.record.input && row.status === 'ready' && !row.record.error && isDeepStrictEqual(row.record.control?.source, message.source))));
   }
   async inputs(runId: string, session: DshSession, messages: RunInput[]): Promise<RunInput[]> {
     const ctx = this.context(), releases = await ctx.repos.modelBudget.releases(runId), result: RunInput[] = [];
-    const input = releases.find(row => row.session_id === session.id && row.status === 'ready' && row.record.input && !row.record.error);
+    const durable = ctx.repos.modelBudget.durableWake;
+    const input = durable ? releases.find(row => row.session_id === session.id && row.status === 'ready' && row.record.input && !row.record.error) : undefined;
     const matchInput = input && await this.inputMatcher(ctx, input, session);
     for (const message of messages) {
       const release = releases.find(row => this.matches(row, session, message));
@@ -81,17 +85,18 @@ export class ModelBudgets {
         if (input && matchInput?.matches(message)) await ctx.repos.modelBudget.acceptedWake(input.id, message);
         result.push(message); continue;
       }
-      if (release.status !== 'ready' || !release.record.wake || release.record.input || release.record.error) continue;
+      if (release.status !== 'ready') continue;
       const canceled = canceledInputIds(session), taken = adopted(session);
-      if (canceled.has(message.id) || taken.has(message.id)) continue;
-      await ctx.repos.modelBudget.acceptedWake(release.id, message);
+      if (durable && (!release.record.wake || release.record.input || release.record.error || canceled.has(message.id) || taken.has(message.id))) continue;
+      const canonical = durable ? message : release.record.control ?? message;
+      await ctx.repos.modelBudget.acceptedWake(release.id, canonical);
       const owner = await ctx.repos.modelBudget.owner(runId);
-      if (owner?.kind === 'skill') await ctx.repos.skillRuns.input(runId, message, true, session.id);
+      if (owner?.kind === 'skill') await ctx.repos.skillRuns.input(runId, canonical, true, session.id);
       const originals = (release.record.originals ?? []).filter(original => !taken.has(original.id));
       if (originals.length) {
         if (originals.some(original => canceled.has(original.id))) throw new Error('原输入已取消，预算放行不能重新采用。');
         result.push(...originals);
-      } else result.push({ ...message, content: [{ type: 'text', text: '主人已明确放行本运行的下一次模型请求。沿原会话继续剩余工作，先核对已有工具回执，不重做已完成动作。' }] });
+      } else result.push({ ...canonical, content: [{ type: 'text', text: '主人已明确放行本运行的下一次模型请求。沿原会话继续剩余工作，先核对已有工具回执，不重做已完成动作。' }] });
     }
     return [...new Map(result.map(message => [message.id, message])).values()];
   }
@@ -147,7 +152,9 @@ export class ModelBudgets {
   }
   private async verifySession(ctx: BudgetContext, release: BudgetReleaseRow, owner: BudgetOwner, session: DshSession) {
     const parent = session.header.parentSession, parentId = typeof parent === 'string' ? parent : parent?.id;
-    if (session.id !== release.session_id || session.header.cwd !== ctx.path || owner.workId !== release.work_item_id) throw new Error('原会话历史或工作区归属无法核验。');
+    if (session.header.cwd !== ctx.path) throw new Error('原会话历史或工作区归属无法核验。');
+    if (!ctx.repos.modelBudget.durableWake) return parentId;
+    if (session.id !== release.session_id || owner.workId !== release.work_item_id) throw new Error('原会话历史或工作区归属无法核验。');
     if (owner.kind === 'skill') {
       const owned = (await ctx.repos.skillRuns.sessions(owner.runId)).find(row => row.session_id === session.id);
       if (!owned || owned.workspace_path !== ctx.path || owned.parent_session_id !== (parentId ?? null)) throw new Error('预算恢复不能改变原运行和父子会话。');
@@ -178,6 +185,7 @@ export class ModelBudgets {
    * concurrent poll: an ordinary dispatcher may still be awaiting the host. */
   async recover(): Promise<void> {
     const ctx = this.context();
+    if (!ctx.repos.modelBudget.durableWake) return this.poll();
     for (const release of await ctx.repos.modelBudget.releases()) {
       if (release.status !== 'ready' || release.record.error || !release.record.wake) continue;
       const owner = await ctx.repos.modelBudget.owner(release.run_id);
@@ -212,12 +220,13 @@ export class ModelBudgets {
     await this.poll();
   }
   async poll(): Promise<void> {
-    const ctx = this.context();
+    const ctx = this.context(), durable = ctx.repos.modelBudget.durableWake;
     for (const sessionId of new Set((await ctx.repos.modelBudget.requests()).filter(row => !row.event_id).map(row => row.session_id))) {
       const history = await this.history(sessionId); if (history) await this.observe(history);
     }
     for (const release of await ctx.repos.modelBudget.releases()) {
-      if (release.status !== 'ready' || release.record.error || release.record.wake || this.waking.has(release.id)) continue;
+      if (release.status !== 'ready' || release.record.error || this.waking.has(release.id)) continue;
+      if (durable ? release.record.wake : this.legacySent.has(release.id)) continue;
       this.waking.add(release.id);
       let failure: WakeFailure = 'not-sent', wake: BudgetReleaseRow['record']['wake'];
       try {
@@ -245,14 +254,18 @@ export class ModelBudgets {
         const canceled = canceledInputIds(history), adoptedIds = adopted(history);
         const originals = candidates.filter(row => !['agent-instructions', 'runtime-context'].includes(row.source?.kind ?? '') && !adoptedIds.has(row.id));
         if (originals.some(row => canceled.has(row.id))) throw new Error('原输入已取消，不能预算恢复。');
+        if (!durable && release.native_message_id && adoptedIds.has(release.native_message_id)) continue;
         if (!await ctx.repos.modelBudget.claimWake(release, originals, ctx.maxWorkers)) continue;
-        wake = 'claimed';
+        if (durable) wake = 'claimed';
+        else this.deps.activate(owner.runId);
         const parentAgent = parentId ? await this.deps.host().sessionController.resolveAgent(parentId) : null;
         if (parentAgent && 'error' in parentAgent) throw parentAgent.error;
-        if (parentAgent && parentAgent.agent.id !== parentId) throw new Error('预算恢复不能改变原父子会话。');
-        if (!await ctx.repos.modelBudget.beginWake(release.id)) continue;
-        wake = 'sending';
-        this.deps.activate(owner.runId);
+        if (durable) {
+          if (parentAgent && parentAgent.agent.id !== parentId) throw new Error('预算恢复不能改变原父子会话。');
+          if (!await ctx.repos.modelBudget.beginWake(release.id)) continue;
+          wake = 'sending';
+          this.deps.activate(owner.runId);
+        } else if (parentId && !await directChild(this.deps.host(), parentId, release.session_id)) throw new Error('预算恢复不能改变原父子会话。');
         failure = 'unknown';
         if (parentAgent) {
           await this.deps.detached(() => this.deps.host().subagents.sendMessage(parentAgent.agent, release.session_id, [{ type: 'text', text: wakeMarker(release.id) }], { signal: new AbortController().signal }));
@@ -261,6 +274,7 @@ export class ModelBudgets {
             sessionId: release.session_id, requestId: `pa24-budget:${release.id}`, mode: 'queue', content: [{ type: 'text', text: wakeMarker(release.id) }],
           }));
         }
+        if (!durable) this.legacySent.add(release.id);
       } catch (error) {
         await ctx.repos.modelBudget.wakeError(release.id, error instanceof Error ? error.message : String(error), error instanceof ResumePromptRejected ? 'rejected' : failure, { wake });
       }

@@ -62,6 +62,11 @@ export class RunControlRepo {
    * model step. All three claims hold the same Run and capacity locks. */
   private async claimInput(tx: PaQueryer, run: SkillRunRow, input: NonNullable<BudgetReleaseRow['record']['input']>): Promise<boolean> {
     if (await hasPendingTools(tx, run.id)) return false;
+    if (this.db.kind !== 'sqlite') {
+      const failed = await tx.query(`select 1 from pa24.budget_release where run_id = $1 and session_id = $2
+        and status = 'ready' and record->>'error' is not null limit 1`, [run.id, run.session_id]);
+      return !failed.rowCount;
+    }
     const permit = (await tx.query<BudgetReleaseRow>(`select * from pa24.budget_release where run_id = $1 and session_id = $2
       and status = 'ready' for update`, [run.id, run.session_id])).rows[0];
     if (!permit) return true;
@@ -78,8 +83,8 @@ export class RunControlRepo {
       if (!run || !['running', 'waiting'].includes(run.status)) return false;
       const control = (await tx.query<RunControlRow>('select * from pa24.skill_run_control where run_id = $1 for update', [run.id])).rows[0];
       if (!control || !await this.canResume(run, control.state, tx)) return false;
-      if (!(await tx.query("select 1 from pa24.skill_run_resume where request_id = $1 and status = 'prepared' for update", [id])).rowCount
-        || !await this.claimInput(tx, run, { kind: 'supplement', id })) return false;
+      if (this.db.kind === 'sqlite' && !(await tx.query("select 1 from pa24.skill_run_resume where request_id = $1 and status = 'prepared' for update", [id])).rowCount) return false;
+      if (!await this.claimInput(tx, run, { kind: 'supplement', id })) return false;
       const claimed = await tx.query("update pa24.skill_run_resume set status = 'calling' where request_id = $1 and status = 'prepared' returning request_id", [id]);
       if (!claimed.rowCount) return false;
       await tx.query("update pa24.skill_run set status = 'running', progress = '沿原运行继续', updated_at = now() where id = $1", [run.id]);
@@ -99,7 +104,8 @@ export class RunControlRepo {
       if (!run || !['running', 'waiting'].includes(run.status)) return false;
       const control = (await tx.query<RunControlRow>('select * from pa24.skill_run_control where run_id = $1 for update', [id])).rows[0];
       if (!control || !await this.canResume(run, control.state, tx)) return false;
-      if (typeof message.id !== 'string' || !await this.claimInput(tx, run, { kind: 'original', id: message.id })) return false;
+      if (this.db.kind === 'sqlite' && typeof message.id !== 'string') return false;
+      if (!await this.claimInput(tx, run, { kind: 'original', id: String(message.id) })) return false;
       await tx.query("update pa24.skill_run set status = 'running', recovery = $2, progress = '原输入已保存，等待执行采用', updated_at = now() where id = $1", [id, JSON.stringify({ message })]);
       await tx.query("update pa24.work_item set status = 'running', progress = '原输入已保存，等待执行采用', updated_at = now() where id = $1 and active_skill_run_id = $2", [run.work_item_id, id]);
       return true;

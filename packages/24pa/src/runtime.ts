@@ -635,7 +635,9 @@ export class PaRuntime {
     sanitize: value => this.sanitizeDiagnostic(value),
   });
   /** What came of platform writes the ledger has no answer for (#352). */
-  readonly operationReceipts = new OperationReceipts({ repos: () => this.repos!, calendar: () => this.sourceCalendarWrites, reader: () => this.sourceCalendarReader,
+  readonly operationReceipts = new OperationReceipts({ repos: () => this.repos!,
+    checkedWorkspace: async () => this.dbRef.kind === 'sqlite' ? (await this.ontologyWorkspace()).repos : null,
+    calendar: () => this.sourceCalendarWrites, reader: () => this.sourceCalendarReader,
     todo: () => this.sourceTodoWrites, todoReader: () => this.sourceTodoReader, registry: this.sourceRegistry,
     sanitize: message => this.sanitizeDiagnostic(message), inFlight: id => this.externalOperations.inFlight(id) });
   readonly sourceCalendarWrites = new SourceCalendarWrites({
@@ -1147,7 +1149,7 @@ export class PaRuntime {
       // #315: a stand-in row goes to the configured Feishu owner, the recipient `ownerNotification` uses;
       // the row's own pre-send check resolves the live identity.
       fallbackTarget: async () => this.config?.ownerOpenId ?? null });
-    this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns,
+    this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns, receipts: this.operationReceipts,
       secretValues: () => [
         ...SECRET_KEYS.map(key => resolveSecret(secretRefs(this.config)[key], this.env, this.secretStore, key)),
         ...Object.entries(this.secretEnv()).filter(([key, value]) => /SECRET|TOKEN|PASSWORD|API_KEY|DSN/i.test(key) && typeof value === 'string').map(([, value]) => value!),
@@ -1166,9 +1168,7 @@ export class PaRuntime {
   private capturePlanReads<T>(run: SkillRunRow | undefined, work: () => Promise<T>): Promise<T> {
     const repos = this.repos!;
     if (!run?.snapshot.plan) return work();
-    const { readTargets, targets } = run.snapshot.plan.authorization;
-    // A mutation may also need to read back its own fixed target.
-    const allowed = readTargets && [...readTargets, ...targets.map(row => row.target)];
+    const allowed = this.taskPlanAccess.readLimit(run.snapshot.plan.authorization);
     return captureBusinessReads(work, scope => repos.skillRuns.recordReadScope(run.id, scope), allowed);
   }
 
@@ -3306,7 +3306,7 @@ export class PaRuntime {
       const run = await repos.workerRuns.current(item.id);
       if (!run || run.status !== 'running' || !config.enabledWorkers.includes(item.role)) return false;
       // The budget dispatcher owns an outstanding permit, including the lost-receipt window.
-      if ((await repos.modelBudget.releases(run.id)).some(row => row.status === 'ready')) return 'later';
+      if (this.dbRef.kind === 'sqlite' && (await repos.modelBudget.releases(run.id)).some(row => row.status === 'ready')) return 'later';
       const control = await repos.runControls.get(run.id);
       // A run held back — stopped, out of time, or waiting for budget — goes on by its own way, not this one.
       if (control && (!canFinishDispatchedStep(control.state) || control.state.blocks.some(block => block.kind === 'budget'))) return false;
@@ -4294,10 +4294,10 @@ export class PaRuntime {
         if (!item || item.revision !== input.expectedRevision) throw new Error('原交办已变化或不存在，请刷新后核对。');
         const decision = item.decision_id && await repos.routingDecisions.get(item.decision_id);
         const mandate = item.mandate_id && await repos.workMandates.get(item.mandate_id);
-        if (!decision || decision.kind !== 'accept' || decision.work_item_id !== id || !mandate || decision.mandate_id !== mandate.id
+        if (item.decision_id && (!decision || decision.kind !== 'accept' || decision.work_item_id !== id || !mandate || decision.mandate_id !== mandate.id
           || mandate.work_item_id !== id || mandate.decision_id !== decision.id || mandate.snapshot?.workItemId !== id
-          || mandate.snapshot.decisionId !== decision.id) throw new Error('原交办缺少可信的接纳决定或授权记录，请核对账本。');
-        return { checks: await this.operationReceipts.recheck(id), workspaceBinding: this.workspaceBinding };
+          || mandate.snapshot.decisionId !== decision.id)) throw new Error('原交办缺少可信的接纳决定或授权记录，请核对账本。');
+        return { checks: await this.operationReceipts.recheck(id, true), workspaceBinding: this.workspaceBinding };
       });
     });
   }
