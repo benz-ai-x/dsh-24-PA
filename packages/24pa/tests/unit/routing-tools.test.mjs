@@ -218,6 +218,7 @@ describe('按原话逐项核对当日采纳版本', () => {
     });
     it.each([
       ['今天采纳的三项分别完成了吗？另外查明天的日程', '查明天的日程', 'accepted'],
+      ['今天最重要的三件事完成了吗？另外我已经知道明天的会议几点开。', '我已经知道明天的会议几点开', 'refused'],
       ['今天最重要的三件事完成了吗？另外我明天有空。', '我明天有空', 'refused'],
       ['今天最重要的三件事完成了吗？另外查日程。不要列待办。', '查日程', 'accepted'],
       ['今天最重要的三件事完成了吗？另外查日程。仅限研发日历', '查日程', 'refused'],
@@ -238,6 +239,12 @@ describe('按原话逐项核对当日采纳版本', () => {
       const { f, call } = await setup({}, memo + '。另外' + A + '，再' + B);
       expect(await decide(call, [memoItem(memo), ITEMS[1], calendarItem(A)])).toEqual(['accepted', 'accepted', 'accepted']);
       expect((await counts(f)).work_item).toBe(3);
+    });
+    it.each(['查一下我的待办', '列出逾期的待办'])('日历项不受相邻待办口吻影响 %s', async todo => {
+      const { f, call } = await setup({}, all + '？另外' + A + '。再' + todo);
+      const items = [{ quote: todo, role: 'tasks', title: '列待办' }, calendarItem(A)];
+      expect(await decide(call, items)).toEqual(['accepted', 'accepted']);
+      expect((await counts(f)).work_item).toBe(2);
     });
     it('执行独立日程时拒绝规划读取与写操作', async () => {
       const { f, call } = await setup({}, memo + '，并' + A);

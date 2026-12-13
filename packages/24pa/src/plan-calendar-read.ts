@@ -8,6 +8,7 @@ function clarify(): never {
 
 const normalized = (value: string) => value.normalize('NFKC').toLowerCase().trim();
 
+const clause = (quote: string) => normalized(quote).replace(conjunction, '').replace(/[?。.!]+$/u, '').trim();
 const separator = /[,.!?;。]/u;
 const connector = /(?:另外|并且?|再|然后|同时|顺便|还|also\b|and\b)/u.source;
 const conjunction = new RegExp('^' + connector + ',?\\s*', 'u');
@@ -48,9 +49,12 @@ function checkBoundary({ message, item, items }: MixedRequest, sources: SourceCo
 // A model-proposed item is not evidence that a qualifier stands alone.
 // Require an independent request, regardless of its proposed title or role.
 function checkSeparateRequest(quote: string, sources: SourceConfiguration, named?: string) {
-  const words = normalized(quote).replace(conjunction, '').replace(/[?。.!]+$/u, '').trim();
+  const words = clause(quote);
   if (planQuestionScope(words) || recordsFeedback(words)) return;
-  if (/^(?:请)?(?:查|列出|看看)(?:我|今天|明天|本周|到期|的)*待办$/u.test(words)) return;
+  // A separately requested to-do list need not use the calendar's query
+  // syntax. Reject attempts to hide a calendar qualifier in that span.
+  if (affirmative.test(words) && /待办(?:列表|事项|清单)?$/u.test(words)
+    && !/日历|日程|calendar|范围|仅限|[,.!?;。]/u.test(words)) return;
   if (!named && /只|仅|\bonly\b/u.test(words)) return clarify();
   calendarSelector(words, sources);
 }
@@ -61,24 +65,33 @@ const date = /^(?:(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]|今天|今日|明天|�
 const free = /^(?:我)?(?:今天|明天|后天|本周|下周)?(?:上午|下午|晚上)?(?:我)?(?:有空吗|有没有空|什么时候有空|空闲吗)$/u;
 const calendarSubject = /^(?:日程|日历|空闲时间|忙闲|冲突|[\p{L}\d]{0,24}(?:会议|例会|周会|进度会|进展会|评审会|讨论会|复盘会))(?:安排|详情|几点(?:开|开始|结束)?|什么时候(?:开始|结束))?$/u;
 
-function calendarSelector(quote: string, sources: SourceConfiguration) {
-  const words = normalized(quote).replace(conjunction, '').replace(/[?。.!]+$/u, '').trim();
+function calendarSelector(words: string, sources: SourceConfiguration) {
   const english = /^(?:please )?(?:check|show|list)\s+(.+)$/u.exec(words);
-  const question = /(?:几点(?:开|开始|结束)?|什么时候(?:开始|结束))$/u.test(words);
   const body = english?.[1] ?? words.replace(affirmative, '');
   const object = english ? body.replace(/^(?:today|tomorrow)['’]s\s+/u, '') : body.replace(date, '');
   if (/[不勿]|(?<!分)别|禁止|无需|取消|撤回|采纳|重点(?!项目)|成果依据|验收凭证|交付进度|计划项|这[三3]项/u.test(words)) return clarify();
-  if (!english && !affirmative.test(words) && !question && !free.test(words) && !/^am i free (?:today|tomorrow)$/u.test(words)) return clarify();
+  // Without an explicit lookup verb, require the entire subject to be
+  // a direct time question. A sentence ending in “几点开” is insufficient.
+  const timeQuestion = /^(?:会议|例会|周会|进度会|进展会|评审会|讨论会|复盘会)(?:几点(?:开|开始|结束)?|什么时候(?:开始|结束))$/u.test(object);
+  const asksAvailability = free.test(words) || /^am i free (?:today|tomorrow)$/u.test(words);
+  if (!english && !affirmative.test(words) && !timeQuestion && !asksAvailability) return clarify();
+  if (english && !/\b(?:calendar|schedule|meetings|availability)\b/u.test(body)) return clarify();
   const matches = new Set<string>();
+  // A mapping describes a project or company. Naming it alone does not
+  // ask for a calendar. Keep mappings in the ambiguity check as well.
+  const mappings = sources.mappings.filter(row => row.domain === 'calendar');
+  if (mappings.some(row => normalized(row.name) === object)) return clarify();
   const labels = sources.entries.filter(row => row.domain === 'calendar')
     .flatMap(row => [row.id, row.name].map(name => ({ name, sourceId: row.id })))
-    .concat(sources.mappings.filter(row => row.domain === 'calendar'));
+    .concat(mappings);
   for (const { name, sourceId } of labels) {
     const label = normalized(name);
     for (const phrase of [body, object]) {
       if (!label || !phrase.startsWith(label)) continue;
       const tail = phrase.slice(label.length);
-      if (!tail || (/^[\s的]/u.test(tail) && calendarSubject.test(tail.trim().replace(/^的/u, '').replace(date, ''))))
+      const subject = tail.trim().replace(/^的/u, '').replace(date, '');
+      if (!tail || (/^[\s的]/u.test(tail) && (calendarSubject.test(subject)
+        || (english && /^(?:calendar|meetings|schedule|availability)$/u.test(subject)))))
         matches.add(sourceId);
     }
   }
@@ -88,20 +101,21 @@ function calendarSelector(quote: string, sources: SourceConfiguration) {
   // fall back to a lookup across sources.
   if (labels.some(({ name }) => {
     const label = normalized(name);
-    return label.length > 1 && object.includes(label);
+    if (/^[a-z0-9_-]+$/u.test(label)) return object.split(/[^a-z0-9_-]+/u).includes(label);
+    return label.length > 0 && object.includes(label);
   })) return clarify();
   if (english) {
     if (!/^(?:my |today['’]s |tomorrow['’]s )?(?:calendar|schedule|meetings|availability)$/u.test(body)) return clarify();
     return;
   }
-  if (free.test(words) || /^am i free (?:today|tomorrow)$/u.test(words)) return;
+  if (asksAvailability) return;
   if (/只|仅/u.test(words) || !calendarSubject.test(object) || /(?:日历|日程).*会/u.test(object)) return clarify();
 }
 
 /** A decision can narrow an unqualified lookup. It cannot replace the
  * owner's explicit calendar or turn an unknown selector into global access. */
 export function mixedCalendarTarget(request: MixedRequest, sources: SourceConfiguration, requested?: unknown) {
-  const named = calendarSelector(request.item.owner_intent_ref.quote, sources);
+  const named = calendarSelector(clause(request.item.owner_intent_ref.quote), sources);
   checkBoundary(request, sources, named);
   if (requested !== undefined && typeof requested !== 'string') return clarify();
   const id = requested === undefined ? named : selectSource(sources, 'calendar', { sourceId: requested }, false).source.id;

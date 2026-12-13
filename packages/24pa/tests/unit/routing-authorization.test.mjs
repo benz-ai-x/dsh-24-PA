@@ -94,15 +94,20 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
     expect(await writes(f)).toEqual([]);
   });
 
-  it.each(['pa24_route', 'pa24_delegate'])('%s 省略目标也只能查原话点名的团队日历', async tool => {
-    const f = await opened(), quote = '只查团队日历';
-    await ownerMessage(f, EVENT_E, '今天最重要的三件事完成了吗？另外' + quote);
+  async function acceptMixedLookup(f, quote, tool, line) {
     const { call } = await leadTurn(f, 1, EVENT_E);
     ok(await call('pa24_route', { items: [{ ...QUERY, quote }] }));
     const { workId } = tool === 'pa24_delegate'
       ? ok(await call(tool, { worker: 'calendar', title: QUERY.title, instruction: quote }))
-      : ok(await call(tool, { decisions: [{ quote, line: LINE_A }] })).results[0];
+      : ok(await call(tool, { decisions: [{ quote, line }] })).results[0];
     expect(workId).toBeTruthy();
+    return workId;
+  }
+
+  it.each(['pa24_route', 'pa24_delegate'])('%s 省略目标也只能查原话点名的团队日历', async tool => {
+    const f = await opened(), quote = '只查团队日历';
+    await ownerMessage(f, EVENT_E, '今天最重要的三件事完成了吗？另外' + quote);
+    const workId = await acceptMixedLookup(f, quote, tool, LINE_A);
     await until(() => f.launches() === 1, 'calendar worker');
     const ask = sourceId => f.rt.work({ action: 'calendar_query', ...WINDOW, sourceId }, f.agents.get(workId));
     expect(await ask(PERSONAL.id)).toMatchObject({ status: 'rejected', businessExecuted: false });
@@ -144,16 +149,24 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
     cleanup.push(() => f.cleanup());
     const quote = 'check My Calendar';
     await ownerMessage(f, EVENT_E, 'Have I completed my top three priorities today? Also ' + quote);
-    const { call } = await leadTurn(f, 1, EVENT_E);
-    ok(await call('pa24_route', { items: [{ ...QUERY, quote }] }));
-    const { workId } = tool === 'pa24_delegate'
-      ? ok(await call(tool, { worker: 'calendar', title: QUERY.title, instruction: quote }))
-      : ok(await call(tool, { decisions: [{ quote, line: 'Check calendar' }] })).results[0];
-    expect(workId).toBeTruthy();
+    const workId = await acceptMixedLookup(f, quote, tool, 'Check calendar');
     const { snapshot } = await f.repos.workMandates.forWork(workId);
     expect(snapshot.capabilities.map(c => c.targets?.map(t => t.sourceId))).toEqual([[PERSONAL.id], [PERSONAL.id]]);
   });
 
+  it.each(['pa24_route', 'pa24_delegate'])('%s 只提项目名不授予日历读取', async tool => {
+    const f = await routingFixture({ router: true, stubLark: true,
+      config: { sources: { ...SOURCES, mappings: [{ domain: 'calendar', kind: 'project', name: 'Apollo', sourceId: TEAM.id }] } } });
+    cleanup.push(() => f.cleanup());
+    const quote = 'check Apollo';
+    await ownerMessage(f, EVENT_E, 'Have I completed my top three priorities today? Also ' + quote);
+    const { call } = await leadTurn(f, 1, EVENT_E);
+    ok(await call('pa24_route', { items: [{ ...QUERY, quote }] }));
+    if (tool === 'pa24_delegate') {
+      expect((await call(tool, { worker: 'calendar', title: QUERY.title, instruction: quote })).isError).toBe(true);
+    } else expect(ok(await call(tool, { decisions: [{ quote, line: LINE_A }] })).results[0].outcome).toBe('refused');
+    expect(f.launches()).toBe(0);
+  });
   it.each(['请仅限团队日历', '范围是团队日历', '请不要查个人日历', '只查团队日历'])('不能另列一个分派项丢弃限定语 %s', async qualifier => {
     const f = await opened(), quote = '查日程';
     await ownerMessage(f, EVENT_E, '今天最重要的三件事完成了吗？另外' + quote + '，' + qualifier);
