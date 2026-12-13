@@ -189,14 +189,17 @@ describe('按原话逐项核对当日采纳版本', () => {
     });
     it.each([
       [memo, A, 'accepted'], [three, A, 'accepted'],
+      [memo, A, 'accepted', '，并'], [three, A, 'accepted', '，顺便'],
+      [memo, all, 'refused', '，并'],
       [memo, all, 'refused'], [memo, '今天采纳的所有任务完成了吗', 'refused'],
       [three, '今天采纳的全部工作完成了吗', 'refused'], [memo, '今天采纳的所有项，哪些已经交付', 'refused'],
-    ])('先整理修改意见，后续请求单独判断 %s %s', async (firstQuote, quote, expected) => {
-      const { f, call } = await setup({}, firstQuote + '。另外' + quote + '？');
+    ])('先整理修改意见，后续请求单独判断 %s %s %s %s', async (firstQuote, quote, expected, join = '。另外') => {
+      const { f, call } = await setup({}, firstQuote + join + quote + '？');
       expect(await decide(call, [memoItem(firstQuote), calendarItem(quote)])).toEqual(['accepted', expected]);
       expect((await counts(f)).work_item).toBe(expected === 'accepted' ? 2 : 1);
     });
     it.each(['今天采纳的所有项，分别完成了吗？', '今天采纳的全部，哪些已经交付？',
+      '请把今天采纳的三项意见整理成备忘，再告诉我哪些已经交付？',
       '今天采纳的三项反馈整理任务都完成了吗？', '把今天采纳的三项意见整理成备忘，完成了吗？', '今天采纳的三项意见整理成备忘了吗？'])('量词有歧义时不能取得一般授权 %s', async quote => {
       const { f, call } = await setup({}, quote);
       expect(await decide(call, [calendarItem(quote)])).toEqual(['refused']);

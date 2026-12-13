@@ -19,7 +19,12 @@ function recordsFeedback(before: string, detail: string): boolean {
   const object = /^(?:修改|修订|评审|审阅)?(?:意见|批注|反馈),?(?:请)?(?:都|全部|分别|一起)?/u.exec(detail);
   if (!object) return false;
   const command = detail.slice(object[0].length);
-  return /^(?:整理|汇总|记录|写|做|保存|记|归档)(?:成|为|到|入)?(?:一条|一份|一个)?(?:备忘录?|笔记)(?=$|[.!;。]|,(?:另外|再|然后|同时))/u.test(command);
+  const record = /^(?:整理|汇总|记录|写|做|保存|记|归档)(?:成|为|到|入)?(?:一条|一份|一个)?(?:备忘录?|笔记)(?=$|[,.!?;。])/u.exec(command);
+  if (!record) return false;
+  // A follow-up on progress can still refer to the same items. Decide by
+  // the question after the instruction, not a list of conjunctions.
+  const followUp = command.slice(record[0].length);
+  return !/完成|做完|交付|进度|进展/u.test(followUp);
 }
 
 // A partial match can only require clarification. Granting access requires
