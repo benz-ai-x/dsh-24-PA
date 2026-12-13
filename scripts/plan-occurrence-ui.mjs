@@ -196,6 +196,9 @@ try {
     const usage = await recoveredHost.api('budget', { workspaceBinding: resumed });
     assert.equal(usage.releases.length, 1);
     assert.equal(usage.requests, 1);
+    // Close the polling page before the temporary host shuts down.
+    await send('Page.navigate', { url: 'about:blank' });
+    await waitFor("location.href === 'about:blank' && document.readyState === 'complete'", 'leave recovered host');
   });
   assert.deepEqual(ui.errors, []);
   report.passed = passed = true;

@@ -308,11 +308,21 @@ export function sessionsStep(checked: BackupSessionsCheck): RecoveryStep {
   return { id: 'sessions', status: 'passed', warning: true, message: `原生 Session 冷读、父子归属及必要附件检查通过；${summary}：历史会话无法找回，不影响恢复，只影响回看。`, evidence: checked };
 }
 
-function reconciliation(records: Record<string, Record<string, any>[]>) {
+function reconciliation(records: Record<string, Record<string, any>[]>, storage: 'sqlite' | 'postgres') {
+  const targetOf = (params: Record<string, any> | null) => {
+    // The operator needs the original registration, not the owner's identity or request body.
+    if (storage === 'sqlite' && params?.sourceTarget) {
+      const { sourceId, platform, registrationRevision } = params.sourceTarget;
+      if (typeof sourceId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(sourceId)
+        || !['feishu', 'wecom'].includes(platform) || !Number.isSafeInteger(registrationRevision)) return null;
+      return { sourceId, platform, registrationRevision };
+    }
+    return params?._sourceTarget ?? params?._channel ?? null;
+  };
   const choose = (row: Record<string, any>, fields: string[]) => Object.fromEntries(fields.filter(key => row[key] !== undefined).map(key => [key, row[key]]));
   return {
     outbox: (records.outbox ?? []).filter(row => !['sent', 'cancelled', 'expired', 'redirected'].includes(row.status)).map(row => choose(row, ['id', 'dedup_key', 'channel', 'target', 'kind', 'status', 'message_id'])),
-    operations: (records.action_operation ?? []).map(row => ({ ...choose(row, ['id', 'work_item_id', 'action', 'status']), target: row.params?._sourceTarget ?? row.params?._channel ?? null, receiptRecorded: Boolean(row.receipt) })),
+    operations: (records.action_operation ?? []).map(row => ({ ...choose(row, ['id', 'work_item_id', 'action', 'status']), target: targetOf(row.params), receiptRecorded: Boolean(row.receipt) })),
     runs: [...records.skill_run ?? [], ...records.worker_run ?? []].filter(row => !finished(row)).map(row => choose(row, ['id', 'work_item_id', 'session_id', 'status'])),
     controls: (records.skill_run_control ?? []).map(row => choose(row, ['run_id', 'revision', 'state'])),
     pendingCalls: [...records.skill_run_call ?? [], ...records.worker_run_call ?? []].filter(row => ['running', 'unknown'].includes(row.status)).map(row => choose(row, ['run_id', 'call_id', 'id', 'session_id', 'tool', 'status'])),
@@ -421,7 +431,7 @@ export async function inspectRecovery(context: RestoreContext, backupDir: string
     }
     steps.push({ id: 'memory', status: 'passed', message: mergeMemory ? '候选副本保留当前记忆与删除标记，历史正文清理完成；现场 JSON 未改动。' : '记忆权威 JSON 与派生审计可读取；尚未合并当前记忆。', evidence });
   } catch (error) { steps.push({ id: 'memory', status: 'failed', message: (error as Error).message }); }
-  const reconciliationItems = snapshot ? reconciliation(snapshot.records) : undefined;
+  const reconciliationItems = snapshot ? reconciliation(snapshot.records, manifest.storage) : undefined;
   steps.push({ id: 'remote-reconciliation', status: 'required', message: '切换前逐项查询原平台、身份和容器，核对旧运行、待发、已知远端对象与备份后动作。检查器没有发起外部请求或创建/重发对象。', evidence: reconciliationItems });
   steps.push({ id: 'credentials', status: 'required', message: '密钥和授权缓存未恢复；在隔离环境通过专门凭据机制重新配置并验证原身份，不能把环境引用名当授权通过。' });
   steps.push({ id: 'cutover', status: 'required', message: '当前仅完成隔离检查。保留原目录，停止现场 Host 后按指南人工切换；禁止删除隔离标记后直接自动恢复旧计划或 Outbox。' });
