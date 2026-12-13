@@ -107,6 +107,25 @@ it('晨报无账号时也能预览当地时间、当天草稿和费用。缺授�
   expect(nativeRows).toHaveLength(0);
 });
 
+it('无法核验晨报时，预览及确认保留脱敏诊断原文和双语提示，不创建计划', async () => {
+  const failure = new Error('权限核验失败 #76，api_key=example-value');
+  vi.spyOn(f.rt.taskPlans, 'creationPreview').mockRejectedValue(failure);
+  const input = { ...request(brief), locale: 'en' };
+  const shown = await preview(input);
+  expect(shown.blocked).toBe(true);
+  expect(shown.details.join(' ')).toContain('Brief permissions could not be verified');
+  expect(shown.diagnostic).toBe('权限核验失败 #76，api_key=[已隐藏]');
+  await expect(submit(input, shown)).rejects.toMatchObject({ evidence: {
+    desktopMessage: { zh: expect.stringContaining('尚未核验晨报权限'), en: expect.stringContaining('Brief permissions') },
+    desktopDiagnostic: shown.diagnostic,
+  } });
+  vi.spyOn(f.rt.repos.digests, 'listPlans').mockRejectedValue(failure);
+  await expect(submit(input, shown)).rejects.toMatchObject({
+    message: expect.stringContaining('Check the original request'), evidence: { desktopDiagnostic: shown.diagnostic },
+  });
+  expect(nativeRows).toHaveLength(0);
+});
+
 it('日程展示本人设置的默认时长。中英文共用确认凭据，切换语言会翻译错误和回执', async () => {
   await desktopCommit(scope, { items: [{ ...event, title: 'Planning', defaultMinutes: 30 }],
     origin: 'panel', requestId: randomUUID(), label: 'Update', expectedRevision: 1 });

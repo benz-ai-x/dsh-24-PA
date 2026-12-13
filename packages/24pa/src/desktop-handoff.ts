@@ -22,7 +22,7 @@ export interface DesktopHandoffInput {
 
 export interface DesktopHandoffResult {
   state: DesktopState;
-  preview?: { title: string; details: string[]; fingerprint: string; requestId: string; blocked?: boolean };
+  preview?: { title: string; details: string[]; fingerprint: string; requestId: string; blocked?: boolean; diagnostic?: string };
   receipt?: {
     status: string; message: string; workId?: string; planId?: string;
     operationId?: string; objectId?: string; url?: string; delivery?: string;
@@ -39,10 +39,17 @@ const changed = () => new DesktopActionError('原事项、工作区或权限已�
 const dateLabel = (day: string, t: Text) => new Intl.DateTimeFormat(t('zh-CN', 'en-US'), {
   year: 'numeric', month: 'short', day: 'numeric', weekday: 'short', timeZone: 'UTC',
 }).format(new Date(day + 'T00:00:00Z'));
-function reason(error: unknown, t: Text) {
-  if (error instanceof DesktopActionError) return t(error.message, error.en);
-  return t(error instanceof Error ? error.message : '无法核对原交办，请刷新工作区。',
-    'Check the original request and your account permissions in Connections. Refresh the workspace before continuing.');
+function explanation(runtime: PaRuntime, error: unknown) {
+  // Keep diagnostic text separate from the localized prompt. Never send
+  // the cause object, which can include a request, arguments or a stack.
+  const known = error instanceof DesktopActionError;
+  const cause = known ? error.cause : error;
+  const desktopDiagnostic = cause instanceof Error ? runtime.sanitizeDiagnostic(cause.message) : undefined;
+  const desktopMessage = known ? { zh: error.message, en: error.en } : {
+    zh: desktopDiagnostic || '无法核对原交办，请刷新工作区。',
+    en: 'Check the original request and your account permissions in Connections. Refresh the workspace before continuing.',
+  };
+  return { desktopMessage, desktopDiagnostic };
 }
 
 async function receipt(runtime: PaRuntime, scope: DesktopScope, item: DesktopItem, t: Text): Promise<Receipt> {
@@ -186,9 +193,9 @@ async function morning(runtime: PaRuntime, scope: DesktopScope, state: DesktopSt
   const form = { preset: 'morning', workspaceBinding, timing: { type: item.repeat, time: item.time + ':00' },
     delivery: { channel, mode: 'always', voice: false, overrideQuiet: false }, timeZone: config.timeZone };
   const plans = runtime.taskPlans;
-  const preview = await plans.creationPreview(form).catch(() => {
+  const preview = await plans.creationPreview(form).catch(cause => {
     throw new DesktopActionError('尚未核验晨报权限。请到环境与接入检查日程、待办的读取权限和' + platform(channel, chinese) + '本人账号，再核对工作晨报 Skill。',
-      'Brief permissions could not be verified. In Connections, check calendar and task read access and your ' + platform(channel, english) + ' account. Then check the morning brief Skill.');
+      'Brief permissions could not be verified. In Connections, check calendar and task read access and your ' + platform(channel, english) + ' account. Then check the morning brief Skill.', { cause });
   });
   const { authorization, nextTimes } = preview, recipient = authorization.delivery;
   const sources = authorization.readTargets ?? [];
@@ -272,7 +279,11 @@ async function business(runtime: PaRuntime, scope: DesktopScope, state: DesktopS
 export async function desktopHandoff(runtime: PaRuntime, scope: DesktopScope, input: DesktopHandoffInput): Promise<DesktopHandoffResult> {
   const t = input.locale === 'en' ? english : chinese;
   try { return await handoff(runtime, scope, input, t); }
-  catch (error) { throw new Error(reason(error, t), { cause: error }); }
+  catch (error) {
+    const evidence = explanation(runtime, error);
+    const { zh, en } = evidence.desktopMessage;
+    throw Object.assign(new Error(t(zh, en), { cause: error }), { evidence });
+  }
 }
 
 async function handoff(runtime: PaRuntime, scope: DesktopScope, input: DesktopHandoffInput, t: Text): Promise<DesktopHandoffResult> {
@@ -296,8 +307,10 @@ async function handoff(runtime: PaRuntime, scope: DesktopScope, input: DesktopHa
   } catch (error) {
     scope.active();
     if (input.op !== 'preview' || item.kind !== 'brief') throw error;
-    const details = [...morningOutline(runtime, state, item, t), t('尚未创建或启用计划。', 'No plan was created or enabled. ') + reason(error, t)];
-    return { state, preview: { title: t('工作晨报预览', 'Morning brief preview'), details, blocked: true, requestId: input.requestId, fingerprint: '' } };
+    const { desktopMessage: { zh, en }, desktopDiagnostic } = explanation(runtime, error);
+    const details = [...morningOutline(runtime, state, item, t), t('尚未创建或启用计划。', 'No plan was created or enabled. ') + t(zh, en)];
+    return { state, preview: { title: t('工作晨报预览', 'Morning brief preview'), details, diagnostic: desktopDiagnostic,
+      blocked: true, requestId: input.requestId, fingerprint: '' } };
   }
   scope.active();
   const fingerprint = taskPlanFingerprint([input.workspaceBinding, scope.workspaceId, scope.sessionId, scope.owner,

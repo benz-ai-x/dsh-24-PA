@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { localDay as calendarDay } from './calendar-time.js';
+import { clockMinutes, localDay as calendarDay } from './calendar-time.js';
 import { matchAdjustment } from './desktop-selection.js';
 import type { DesktopItem, DesktopState } from './desktop-journal.js';
 
@@ -18,7 +18,6 @@ const kinds: Kind[] = ['access', 'event', 'todo', 'brief', 'note'];
 const patterns = { feishu: /飞书|feishu|lark/i, wecom: /企微|企业微信|wecom/i };
 const write = /同步|写入|加入.{0,8}(?:日历|清单)|\b(?:sync|publish)\b/i;
 const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-const minutes = (time: string) => +time.slice(0, 2) * 60 + +time.slice(3);
 const format = (n: number) => String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0');
 export const boundItem = (item: DesktopItem) => !!(item.planId || item.workId);
 const noMatch = () => new Error('未找到唯一对应的本地草稿，请补充名称、来源或时间。已受理事项请先核对平台回执。');
@@ -88,12 +87,8 @@ export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, draft
     if (kind === 'brief' && !/晨报|早报|brief/i.test(quote)) throw new Error('请核对晨报要求。');
     if (kind === 'note' && !/笔记|记录|记下|note/i.test(message.text)) throw new Error('请确认是否记录笔记。');
     if ((kind === 'event' || kind === 'todo') && target && !write.test(quote)) throw new Error('尚未要求同步这项日程或待办，请留在本地。');
-    const key = JSON.stringify([kind, target, title, raw.day, raw.time, raw.end, raw.repeat]);
-    const same = spans.get(key) || [];
-    if (same.some(span => span.includes(quote) || quote.includes(span))) continue;
-    spans.set(key, [...same, quote]);
     if (kind === 'access' && result.some(item => item.kind === kind && item.target === target)) continue;
-    const item: DesktopItem = { id: 'd-' + digest(JSON.stringify([message.id, key, quote])).slice(0, 32), kind, title, quote, sourceId: message.id };
+    const item: Omit<DesktopItem, 'id'> = { kind, title, quote, sourceId: message.id };
     if (target) item.target = target;
     if (kind === 'event' || kind === 'todo') {
       const explicit = /后天/.test(quote) ? onDay('tomorrow', onDay('tomorrow', today)!) :
@@ -108,8 +103,8 @@ export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, draft
       if (!/(?:到|至|[-–—~～]|分钟|小时|半个?钟|until|to\b|minutes?|hours?)/i.test(quote)) throw new Error('没有给出结束时间，请先保留未定时长。');
       item.end = optional(raw.end);
     }
-    if (kind === 'event' && !item.end && item.time && defaultMinutes && minutes(item.time) + defaultMinutes < 1440) {
-      item.end = format(minutes(item.time) + defaultMinutes);
+    if (kind === 'event' && !item.end && item.time && defaultMinutes && clockMinutes(item.time) + defaultMinutes < 1440) {
+      item.end = format(clockMinutes(item.time) + defaultMinutes);
       item.defaultMinutes = defaultMinutes;
     }
     if (kind === 'brief' && (raw.repeat === 'daily' || raw.repeat === 'weekdays')) item.repeat = raw.repeat;
@@ -117,7 +112,14 @@ export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, draft
       item.body = optional(raw.body) || quote;
       if (!quote.includes(item.body)) throw new Error('请按原文记录笔记。');
     }
-    result.push(validateRange(item));
+    // The same request can be cited as a whole sentence and as a shorter
+    // span, with one of the two dates implicit. Compare resolved values.
+    const key = JSON.stringify([kind, target, title, item.date, item.time, item.end, item.repeat, item.body]);
+    const same = spans.get(key) || [];
+    if (same.some(span => span.includes(quote) || quote.includes(span))) continue;
+    spans.set(key, [...same, quote]);
+    const id = 'd-' + digest(JSON.stringify([message.id, key, quote])).slice(0, 32);
+    result.push(validateRange({ id, ...item }));
   }
   return result;
 }
@@ -135,14 +137,14 @@ export function editDraft(item: DesktopItem, patch: unknown) {
     }
   }
   const updated = validateRange({ ...item, ...patch });
-  if (updated.defaultMinutes && updated.time && updated.end && minutes(updated.end) - minutes(updated.time) !== updated.defaultMinutes)
+  if (updated.defaultMinutes && updated.time && updated.end && clockMinutes(updated.end) - clockMinutes(updated.time) !== updated.defaultMinutes)
     delete updated.defaultMinutes;
   return updated;
 }
 
 function shift(item: DesktopItem, delta: number) {
   if (!Number.isSafeInteger(delta) || !delta || !item.time) throw new Error('请补充要调整的时间。');
-  const from = minutes(item.time) + delta, to = item.end && minutes(item.end) + delta;
+  const from = clockMinutes(item.time) + delta, to = item.end && clockMinutes(item.end) + delta;
   if (from < 0 || from >= 1440 || (typeof to === 'number' && (to < 0 || to >= 1440))) throw new Error('跨天调整请明确新日期和起止时间。');
   return { ...item, time: format(from), ...(typeof to === 'number' ? { end: format(to) } : {}) };
 }
@@ -174,7 +176,7 @@ export function propose(items: DesktopItem[], text: string, args: Input, today: 
       if (args.day) patch.date = onDay(args.day, today);
       if (!Object.keys(patch).length) throw new Error('要改到什么时间，或要修改哪个状态？');
       if (before.kind === 'event' && before.time && before.end && present(patch.time) && !patch.end) {
-        patch.end = shift(before, minutes(patch.time) - minutes(before.time)).end;
+        patch.end = shift(before, clockMinutes(patch.time) - clockMinutes(before.time)).end;
       }
       after = editDraft(before, patch);
     }

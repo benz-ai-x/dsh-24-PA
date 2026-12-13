@@ -204,6 +204,40 @@ it('单一待办不能代替会议，重复引用原话同一待办只记一次'
   expect((await read()).items).toEqual(first.state.items);
 });
 
+it('先归一原话里的日期再去重，明天与等价的工具参数不产生两条提醒', async () => {
+  const [text, args] = journey.another;
+  const { state } = await say(text, { ...args, drafts: [{ ...args.drafts[0], day: undefined, quote: text }, ...args.drafts] });
+  expect(state.items).toHaveLength(1);
+  expect(state.items[0]).toMatchObject({ title: '整理反馈', time: '17:00', quote: text });
+  expect(state.items[0].date).toBeTruthy();
+});
+
+it('会议和待办混合时先按量词确定类别，不能把第三项待办当成第三场会议', async () => {
+  const { state } = await speak('prepare');
+  for (const label of ['第三场', '第二条待办', '第三场待办']) {
+    await expect(say('把' + label + '同步到飞书', journey.sync[1])).rejects.toThrow(/对应/);
+  }
+  expect((await read()).items).toEqual(state.items);
+  const next = await say('把第一条同步到飞书', journey.sync[1]);
+  expect(next.state.items.filter(item => item.kind === 'todo')[0].target).toBe('feishu');
+  expect(meetings(next.state)).toEqual(meetings(state));
+});
+
+it('答复同时指明日期与编号时，始终按原始候选校验，限定不一致则继续问', async () => {
+  const quote = '今天 11:00 到 11:30 安排例会';
+  await say(quote, { action: 'desktop_prepare', drafts: [{ kind: 'event', quote, title: '例会', time: '11:00', end: '11:30' }] });
+  const { state } = await speak('prepare');
+  const pending = (await speak('postpone')).state;
+  expect(pending.choice.options.map(o => o.before.title)).toEqual(['例会', '产品讨论', '选题会']);
+  for (const text of ['明天第一场', '今天第二场', '第二条', '16:00第二场']) {
+    const result = await say(text, { action: 'desktop_choose' });
+    expect(result.needsChoice).toBe(true);
+    expect(result.state.items).toEqual(state.items);
+  }
+  const chosen = await say('明天第二场', { action: 'desktop_choose' });
+  expect(meetings(chosen.state).map(row => row.time)).toEqual(['11:00', '14:30', '16:00']);
+});
+
 it('明确预设才补会议时长，独立待办没有截止日期。修改时长后不再标为默认值', async () => {
   scope.meetingDurationMinutes = 45;
   const { state } = await say('明天14点开周会，另外记一个待办买米', { action: 'desktop_prepare', drafts: [

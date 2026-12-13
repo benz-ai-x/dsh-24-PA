@@ -18,10 +18,14 @@ function toTime(match: RegExpExecArray): string | undefined {
   return String(hour).padStart(2, '0') + ':' + (match[3] === '半' ? '30' : match[3] || '00');
 }
 
-function byOrdinal(items: DesktopItem[], match: RegExpExecArray) {
-  const index = match[2] ? ['first', 'second', 'third', 'fourth'].indexOf(match[2].toLowerCase())
-    : /^\d+$/.test(match[1]!) ? Number(match[1]) - 1 : '一二三四五六七八九十'.indexOf(match[1]!.replace('两', '二'));
-  return items.filter((_, i) => i === index);
+function ordinalIndex(match: RegExpExecArray) {
+  if (match[2]) return ['first', 'second', 'third', 'fourth'].indexOf(match[2].toLowerCase());
+  const value = match[1]!.replace('两', '二');
+  if (/^\d+$/.test(value)) return Number(value) - 1;
+  const digits = '一二三四五六七八九';
+  const tens = /^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/.exec(value);
+  if (tens) return (tens[1] ? digits.indexOf(tens[1]) + 1 : 1) * 10 + (tens[2] ? digits.indexOf(tens[2]) : -1);
+  return value.length === 1 ? digits.indexOf(value) : -1;
 }
 
 function typeWord(word: string) {
@@ -35,6 +39,7 @@ function typeWord(word: string) {
  * silently drop an unknown name or retry without a failed restriction. */
 export function chooseByWords(items: DesktopItem[], text: string, today: string, generic = false): DesktopItem[] {
   if (negative.test(text)) return [];
+  const original = items;
   let label = clean(text);
   const exact = items.filter(row => row.title === label);
   if (exact.length && !typeWord(label)) return exact;
@@ -61,7 +66,13 @@ export function chooseByWords(items: DesktopItem[], text: string, today: string,
   }
   if (!label) return generic || time || when ? items : [];
   const number = ordinal.exec(label);
-  return number ? byOrdinal(items, number) : items.filter(row => row.title === label);
+  if (!number) return items.filter(row => row.title === label);
+  const kind = label.endsWith('场') ? 'event' : label.endsWith('条') ? 'todo' : undefined;
+  if (kind) items = items.filter(row => row.kind === kind);
+  // Only a new request can number a subset. When answering the numbered
+  // choices, every qualifier must match the item at its displayed position.
+  const selected = (generic ? items : original)[ordinalIndex(number)];
+  return items.filter(row => row === selected);
 }
 
 export function matchAdjustment(items: DesktopItem[], text: string, today: string, sync: boolean) {

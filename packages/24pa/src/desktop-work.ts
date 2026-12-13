@@ -18,7 +18,7 @@ export interface DesktopApproval {
 
 /** Localized only at the panel boundary, never as part of a work proof. */
 export class DesktopActionError extends Error {
-  constructor(zh: string, readonly en: string) { super(zh); }
+  constructor(zh: string, readonly en: string, options?: ErrorOptions) { super(zh, options); }
 }
 
 export function checkDesktopDependencies(item: DesktopItem, items: DesktopItem[], platform: SourceTarget['platform']) {

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { clockMinutes } from './calendar-time.js';
 import type { PaDb, PaQueryer } from './db.js';
 import { readLedgerOwner } from './repo/ledger.js';
 import { canonical } from './memory-model.js';
@@ -138,7 +139,6 @@ function effects(step: DesktopStep): Effect[] {
 
 function validate(item: DesktopItem) {
   const day = item?.date;
-  const minutes = (time: string) => 60 * Number(time.slice(0, 2)) + Number(time.slice(3));
   if (!item || Object.keys(item).some(name => !fields.has(name)) || !present(item.id) || !present(item.title)
     || !['event', 'todo', 'brief', 'note', 'access'].includes(item.kind)
     || (day !== undefined && (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)
@@ -146,7 +146,7 @@ function validate(item: DesktopItem) {
     || [item.time, item.end].some(t => t !== undefined && (typeof t !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))
     || (item.defaultMinutes !== undefined && (item.kind !== 'event' || !item.time || !item.end
       || !Number.isSafeInteger(item.defaultMinutes) || item.defaultMinutes < 1 || item.defaultMinutes > 1440
-      || minutes(item.end) - minutes(item.time) !== item.defaultMinutes))
+      || clockMinutes(item.end) - clockMinutes(item.time) !== item.defaultMinutes))
     || (item.repeat !== undefined && !['daily', 'weekdays'].includes(item.repeat))
     || (item.target !== undefined && !['feishu', 'wecom'].includes(item.target))
     || [item.done, item.paused].some(v => v !== undefined && typeof v !== 'boolean')

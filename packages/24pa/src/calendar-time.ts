@@ -1,5 +1,10 @@
 import { Temporal } from '@js-temporal/polyfill';
 
+/** Minutes since midnight for an HH:mm wall time. */
+export function clockMinutes(time: string) {
+  return Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+}
+
 export function localDay(input: string | Date, timeZone: string, addDays = 0) {
   const date = (typeof input === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input)
     ? Temporal.PlainDate.from(input, { overflow: 'reject' })

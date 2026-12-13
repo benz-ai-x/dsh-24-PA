@@ -6731,7 +6731,7 @@ export class PaRuntime {
       this.transportIdentity(this.config, this.secretStore), this.cliPath('lark'), this.cliPath('wecom'), resolveVersions()]));
   }
 
-  private sanitizeDiagnostic<T>(value: T): T {
+  sanitizeDiagnostic<T>(value: T): T {
     return redactDiagnostic(value, ['feishuAppSecret', 'pgDsn', 'volcTtsKey'].map(key => this.secretValue(key as SecretKey)));
   }
 
