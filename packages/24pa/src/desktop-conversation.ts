@@ -131,7 +131,9 @@ export class DesktopConversation {
     }
     if (op === 'extract') {
       const notes = state.items.filter(i => i.kind === 'note');
-      const matches = message ? (notes.length === 1 ? notes : chooseByWords(notes, message.text.replace(/(?:转成|转为|变成|提取为)待办.*$/, ''), today)) : notes.filter(i => i.id === input.id);
+      const reference = message?.text.replace(/(?:转[成为]?|变成|提取为|生成)(?:一条)?待办.*$|\s+(?:in)?to\s+(?:a\s+)?todo.*$/i, '')
+        .replace(/(?:这条|那条|这个|那个)(?=笔记)/, '').replace(/^(?:convert|turn)\s+(?:this |that )?/i, '');
+      const matches = reference !== undefined ? chooseByWords(notes, reference, today, true) : notes.filter(i => i.id === input.id);
       if (matches.length !== 1 || message && !/待办|todo/i.test(message.text)) throw new Error('请指明要转成待办的原笔记。');
       return commit('笔记转待办 · ' + matches[0]!.title, extractNote(state, matches[0]!));
     }

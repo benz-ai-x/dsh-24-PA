@@ -130,7 +130,14 @@ it('日程展示本人设置的默认时长。中英文共用确认凭据，切�
   await desktopCommit(scope, { items: [{ ...event, title: 'Planning', defaultMinutes: 30 }],
     origin: 'panel', requestId: randomUUID(), label: 'Update', expectedRevision: 1 });
   const input = request(event, 2), en = { ...input, locale: 'en' };
-  const shown = await preview(input), english = await preview(en);
+  const binding = vi.spyOn(f.rt.sourceRegistry, 'bind');
+  const shown = await preview(input);
+  expect(binding).toHaveBeenCalledTimes(1);
+  const english = await preview(en);
+  expect(shown.copy).toEqual({
+    zh: { title: shown.title, details: shown.details },
+    en: { title: english.title, details: english.details },
+  });
   expect(english.fingerprint).toBe(shown.fingerprint);
   expect(shown.details.join(' ')).toMatch(/默认时长 30 分钟/);
   expect(english.title + english.details.join(' ')).not.toMatch(/\p{Script=Han}/u);
@@ -138,6 +145,7 @@ it('日程展示本人设置的默认时长。中英文共用确认凭据，切�
   await expect(submit(en, { fingerprint: 'wrong' })).rejects.toThrow(/new preview/);
   const accepted = await submit(en, shown);
   expect(accepted.receipt.message).toMatch(/waiting for the platform receipt/);
+  expect(accepted.receipt.messages).toEqual({ zh: expect.stringContaining('等待平台回执'), en: accepted.receipt.message });
   const execute = worker(accepted.receipt.workId);
   await execute({ action: 'calendar_create' });
   const { receipt } = await act({ ...en, op: 'inspect' });

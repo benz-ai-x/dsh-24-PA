@@ -6132,7 +6132,6 @@ window.__ModuleLoader__.load({
           const [, rerender] = React.useState(0);
           const request = React.useRef(0), lock = React.useRef(false);
           const input = React.useRef(null);
-          const locale = L('zh', 'en');
           const observe = async () => {
             if (!binding || offline || lock.current) return;
             const seq = ++request.current;
@@ -6155,31 +6154,6 @@ window.__ModuleLoader__.load({
           }, [binding, offline]);
           React.useEffect(() => { void observe(); }, [binding, offline, tick]);
           const desktop = binding && loaded?.binding === binding ? loaded.data : null;
-          const current = binding && result?.binding === binding ? result : null;
-          const translating = current && current.locale !== locale && !current.error;
-          // A locale change can race a pending confirmation. Re-read only its
-          // resulting receipt or preview, never replay a write or replace the
-          // live journal with this read's snapshot.
-          React.useEffect(() => {
-            if (!translating || offline) return;
-            const controller = new AbortController();
-            const { id, requestId, state, preview, receipt } = current;
-            const apply = patch => {
-              if (!controller.signal.aborted) setResult(old => old === current ? { binding, id, requestId, state, locale, ...patch } : old);
-            };
-            rpc('desktop.change', { workspaceBinding: binding, id, requestId, expectedRevision: state.revision,
-              op: receipt ? 'inspect' : 'preview', locale }, controller.signal).then(next => {
-              if (next.preview && preview && next.preview.requestId === requestId && next.state.revision === state.revision &&
-                next.preview.fingerprint === preview.fingerprint && !!next.preview.blocked === !!preview.blocked) {
-                apply({ preview: next.preview });
-              } else if (next.receipt && (!receipt || (receipt.workId === next.receipt.workId && receipt.planId === next.receipt.planId))) {
-                apply({ receipt: next.receipt });
-              } else {
-                apply({ error: { changed: true } });
-              }
-            }).catch(err => apply({ error: deskError(err) }));
-            return () => controller.abort();
-          }, [binding, current, translating, offline, locale]);
           const text = deskInputs.get(binding) || '';
           const setText = value => {
             if (!binding) return;
@@ -6196,13 +6170,12 @@ window.__ModuleLoader__.load({
             const seq = ++request.current;
             setSending(true); setFailure(null); setResult(null);
             try {
-              const payload = { workspaceBinding: binding, op, locale,
-                requestId: crypto.randomUUID(), expectedRevision: desktop.revision, ...params };
-              const next = await rpc('desktop.change', payload);
+              const next = await rpc('desktop.change', { workspaceBinding: binding, op, locale: L('zh', 'en'),
+                requestId: crypto.randomUUID(), expectedRevision: desktop.revision, ...params });
               if (seq === request.current) {
                 setLoaded({ binding, data: { destinations: desktop.destinations, ...next.state } });
                 if (next.preview || next.receipt) {
-                  setResult({ binding, id: params.id, locale, requestId: payload.requestId, ...next });
+                  setResult({ binding, id: params.id, ...next });
                   setTimeout(() => document.querySelector('.pa24-desk-response')?.focus(), 0);
                 }
                 return true;
@@ -6214,12 +6187,11 @@ window.__ModuleLoader__.load({
               if (seq === request.current) void observe();
             }
           };
-          const problem = current?.error || (failure?.binding === binding ? failure : null);
-          const message = problem?.changed ? L('原事项或权限已变化，请重新核对。', 'The item or permissions changed. Check again.')
-            : problem?.message ? L(problem.message.zh, problem.message.en) : technicalText(problem?.original);
+          const problem = failure?.binding === binding ? failure : null;
+          const message = problem?.message ? L(problem.message.zh, problem.message.en) : technicalText(problem?.original);
           return { desktop, dismiss: () => setResult(null), input, text, setText, compose, change, observe, sending,
             failure: message, diagnostic: problem?.diagnostic || (!problem?.message && knownText(problem?.original) == null && problem?.original),
-            result: translating ? { translating: true } : current,
+            result: result?.binding === binding ? result : null,
             adjust: (item, patch, expectedRevision = desktop.revision) => change('edit', { id: item.id, patch, expectedRevision }) };
         }
         const deskButton = (name, onClick, props = {}) => h('button', { type: 'button', onClick, ...props }, name);
@@ -6307,6 +6279,10 @@ window.__ModuleLoader__.load({
           const from = direction === 'undo' ? step?.after : step?.before;
           const to = direction === 'undo' ? step?.before : step?.after;
           const preview = result?.preview, receipt = result?.receipt;
+          // A preview probes the source. Switching languages must only
+          // select text from the response that supplied the confirmation.
+          const locale = L('zh', 'en');
+          const copy = preview?.copy?.[locale] ?? preview;
           const last = desktop?.history?.[0];
           const lastLabel = last && L(last.label, last.action === 'bind' ? 'Accepted for processing'
             : (last.origin === 'chat' ? 'Conversation' : 'Manual change') + ' · ' + last.itemIds.length + ' item(s)');
@@ -6332,11 +6308,8 @@ window.__ModuleLoader__.load({
               h('p', null, L('不会修改平台数据、授权或已投递的消息。', 'Platform data, permissions and delivered messages remain unchanged.')),
               deskButton(L('确认', 'Confirm'), () => act(direction, true), { disabled }),
               deskButton(L('取消', 'Cancel'), () => { setDecision(null); if (desktop.reversal) void change('cancel'); }, { disabled })),
-            result?.translating && h('section', { className: 'pa24-desk-box pa24-desk-response', tabIndex: -1, role: 'status' },
-              offline ? L('连接恢复后重新核对。', 'Will recheck when reconnected.') : L('正在重新核对…', 'Checking again…'),
-              deskButton(L('关闭', 'Close'), helpers.dismiss)),
-            preview && h('section', { className: 'pa24-desk-box pa24-desk-response', tabIndex: -1 }, h('h3', null, preview.title),
-              preview.details.map((x, i) => h('p', { key: i }, x)),
+            preview && h('section', { className: 'pa24-desk-box pa24-desk-response', tabIndex: -1 }, h('h3', null, copy.title),
+              copy.details.map((x, i) => h('p', { key: i }, x)),
               deskDetails(preview.diagnostic),
               h('div', { className: 'pa24-row' }, preview.blocked
                 ? deskButton(L('核对环境与接入', 'Check connections'), () => {
@@ -6347,7 +6320,7 @@ window.__ModuleLoader__.load({
               }), { className: 'pa24-primary', disabled: disabled || result.state.revision !== desktop?.revision }),
               deskButton(L('暂不办理', 'Cancel'), helpers.dismiss))),
             receipt && h('section', { className: 'pa24-desk-box pa24-desk-response', tabIndex: -1, role: 'status' },
-              h('p', null, receipt.message), h('p', { className: 'pa24-meta' }, [receipt.delivery && ({
+              h('p', null, receipt.messages?.[locale] ?? receipt.message), h('p', { className: 'pa24-meta' }, [receipt.delivery && ({
                 delivered: L('已投递', 'Delivered'), pending: L('待投递', 'Delivery pending'), none: L('未投递', 'Not delivered'),
                 failed: L('投递失败', 'Delivery failed'), unknown: L('投递待核对', 'Check delivery'),
               })[receipt.delivery], receipt.operationId, receipt.objectId].filter(Boolean).join(' · ')),
@@ -6516,7 +6489,7 @@ window.__ModuleLoader__.load({
                     L('　待办 · ', '　Todos · '), extra._errors?.todos || homeCoverage(todos)),
                 local.length > 0 && h('div', { className: 'pa24-desk-agenda' },
                   h('p', { className: 'pa24-meta' }, L('本地草稿 · ', 'Local drafts · '), local.length),
-                  local.slice(0, 5).map(item => deskButton(deskKind(item.kind) + ' · ' + deskLabel(item), () => {
+                  local.slice(0, 5).map(item => deskButton(item.kind === 'brief' ? deskLabel(item) : deskKind(item.kind) + ' · ' + deskLabel(item), () => {
                     const row = document.getElementById('desk-' + item.id);
                     row?.scrollIntoView({ block: 'center' }); row?.querySelector('button')?.focus();
                   }, { key: item.id, className: 'pa24-quiet' }))),

@@ -67,8 +67,8 @@ export function chooseByWords(items: DesktopItem[], text: string, today: string,
   if (!label) return generic || time || when ? items : [];
   const number = ordinal.exec(label);
   if (!number) return items.filter(row => row.title === label);
-  const kind = label.endsWith('场') ? 'event' : label.endsWith('条') ? 'todo' : undefined;
-  if (kind) items = items.filter(row => row.kind === kind);
+  if (label.endsWith('场')) items = items.filter(row => row.kind === 'event');
+  if (label.endsWith('条')) items = items.filter(row => row.kind === 'todo' || row.kind === 'note');
   // Only a new request can number a subset. When answering the numbered
   // choices, every qualifier must match the item at its displayed position.
   const selected = (generic ? items : original)[ordinalIndex(number)];

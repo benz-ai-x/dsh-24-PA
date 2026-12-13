@@ -131,6 +131,21 @@ it('缺时长保持待补，补充后提示冲突；没有对应时间或名称�
   expect((await read()).revision).toBe(state.revision + 2);
 });
 
+it('笔记按原序号提取，量词“条”不把笔记当成待办，越界不替换目标', async () => {
+  const extract = n => say('把第' + n + '条笔记转成待办', { action: 'desktop_extract' });
+  const note = title => say('记一条笔记，' + title, { action: 'desktop_prepare', drafts: [
+    { kind: 'note', title, body: title, quote: title },
+  ] });
+  await note('调研提纲');
+  await expect(extract('二')).rejects.toThrow(/原笔记/);
+  const { state } = await note('整理反馈');
+  await expect(extract('三')).rejects.toThrow(/原笔记/);
+  expect((await read()).items).toEqual(state.items);
+  const second = await extract('二');
+  expect(second.state.items).toHaveLength(3);
+  expect(second.state.items[2]).toMatchObject({ kind: 'todo', title: '整理反馈', sourceId: state.items[1].id });
+});
+
 it('笔记有原文和修订，待办关联来源版本，旧版本不重用', async () => {
   const quote = '记一条笔记，准备讨论提纲，先看产品反馈';
   const { state } = await say(quote, { action: 'desktop_prepare', drafts: [{ kind: 'note', title: '准备讨论提纲', body: '先看产品反馈', quote }] });

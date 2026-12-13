@@ -644,29 +644,34 @@ async function showDesktop(desktop, change, applications) {
   await act(async () => poll());
 }
 async function switchLanguage(next) {
+  const count = fetch.mock.calls.length;
   language = next; localeSnapshot = { active: next, locales: [], revision: localeSnapshot.revision + 1 };
   await act(async () => localeListener());
+  expect(fetch).toHaveBeenCalledTimes(count);
 }
 const deskResponse = () => container.querySelector('.pa24-desk-response');
 const deskRequests = () => requests.filter(r => r.endpoint === 'desktop.change').map(r => r.payload);
 const deskButton = (parent, label) => [...parent.querySelectorAll('button')].find(node => node.textContent === label);
 const desktopEvent = { id: 'event', title: '产品讨论', kind: 'event', date: '2026-11-02', time: '14:00', end: '14:30', target: 'feishu' };
 
-it('切换语言只重读原预览和原回执，确认在途也不会重放写入', async () => {
+const eventCopy = {
+  zh: { title: '确认同步日程', details: [desktopEvent.title, '不邀请其他人。'] },
+  en: { title: 'Sync this event?', details: [desktopEvent.title, 'No guests.'] },
+};
+it('切换语言只使用原预览和回执的双语快照，确认在途也不发请求或重放写入', async () => {
   const desktop = { ...valueFor('desktop'), revision: 3, items: [desktopEvent] };
   const confirmed = Promise.withResolvers();
+  const messages = { zh: '等待平台回执。', en: 'Waiting for the platform receipt.' };
   await showDesktop(desktop, async ({ op, locale, requestId }) => {
-    const en = locale === 'en';
     if (op === 'preview') return { ok: true, value: { state: desktop, preview: {
-      title: en ? 'Sync this event?' : '确认同步日程', details: [desktopEvent.title, en ? 'No guests.' : '不邀请其他人。'],
-      requestId, fingerprint: 'original' } } };
+      ...eventCopy[locale], copy: eventCopy, requestId, fingerprint: 'original' } } };
     if (op === 'confirm') {
       await confirmed.promise;
       desktop.revision++;
       desktop.items = [{ ...desktopEvent, workId: 'w' }];
     }
     return { ok: true, value: { state: desktop, receipt: { status: 'processing', workId: 'w', delivery: 'pending',
-      message: en ? 'Waiting for the platform receipt.' : '等待平台回执。' } } };
+      message: messages[locale], messages } } };
   });
   await click(deskButton(metric('desktop-item-event'), '预览同步'));
   expect(deskResponse().textContent).toContain('确认同步日程产品讨论不邀请其他人。');
@@ -685,41 +690,53 @@ it('切换语言只重读原预览和原回执，确认在途也不会重放写�
   expect(deskResponse().textContent).toContain('Waiting for the platform receipt.Delivery pending');
   const base = { workspaceBinding: binding, id: desktopEvent.id, requestId, expectedRevision: 3 };
   expect(deskRequests()).toEqual([
-    { ...base, op: 'preview', locale: 'zh' }, { ...base, op: 'preview', locale: 'en' },
+    { ...base, op: 'preview', locale: 'zh' },
     { ...base, op: 'confirm', locale: 'en', confirm: true, fingerprint: 'original' },
-    { ...base, op: 'inspect', locale: 'zh', expectedRevision: 4 }, { ...base, op: 'inspect', locale: 'en', expectedRevision: 4 },
   ]);
 });
 
-it('在途预览跟随新语言，关闭后迟到的结果无效，目标变化不能沿用旧确认', async () => {
+it('在途预览按最新语言呈现，修订变化后切换语言也不能沿用旧确认', async () => {
   const desktop = { ...valueFor('desktop'), items: [desktopEvent] };
-  const first = Promise.withResolvers(), second = Promise.withResolvers();
-  let number = 0;
+  const first = Promise.withResolvers();
   await showDesktop(desktop, async ({ requestId, locale }) => {
-    const n = ++number;
-    if (n === 1) await first.promise;
-    if (n === 2) await second.promise;
-    return { ok: true, value: { state: desktop, preview: { title: locale === 'en' ? 'New preview' : '中文预览', details: [],
-      requestId, fingerprint: n === 4 ? 'changed' : 'original' } } };
+    await first.promise;
+    return { ok: true, value: { state: { ...desktop }, preview: { ...eventCopy[locale], copy: eventCopy,
+      requestId, fingerprint: 'original' } } };
   });
   await click(deskButton(metric('desktop-item-event'), '预览同步'));
   await switchLanguage('en');
   await act(async () => first.resolve());
-  expect(deskResponse().textContent).toContain('Checking again');
-  expect(deskResponse().querySelector('.pa24-primary')).toBeNull();
-  await click(deskButton(deskResponse(), 'Close'));
-  await act(async () => second.resolve());
-  expect(deskResponse()).toBeNull();
-  await click(deskButton(metric('desktop-item-event'), 'Preview sync'));
+  expect(deskResponse().textContent).toContain('Sync this event?产品讨论No guests.');
+  expect(deskButton(deskResponse(), 'Confirm').disabled).toBe(false);
+  desktop.revision++;
+  await click(metric('desktop-refresh'));
   await switchLanguage('zh');
-  expect(container.querySelector('.pa24-desk-tip[role=alert]').textContent).toContain('原事项或权限已变化');
+  expect(deskResponse().textContent).toContain('确认同步日程产品讨论不邀请其他人。');
+  expect(deskButton(deskResponse(), '确认办理').disabled).toBe(true);
+  await click(deskButton(deskResponse(), '暂不办理'));
+  await switchLanguage('en');
   expect(deskResponse()).toBeNull();
-  expect(deskRequests().map(row => row.op)).toEqual(['preview', 'preview', 'preview', 'preview']);
+  expect(deskRequests().map(row => row.op)).toEqual(['preview']);
+});
+
+it('旧响应缺少双语快照时保留预览和回执原文，切换语言不重新核验', async () => {
+  const desktop = { ...valueFor('desktop'), items: [desktopEvent, { ...desktopEvent, id: 'bound', workId: 'work' }] };
+  await showDesktop(desktop, async ({ requestId, op }) => ({ ok: true, value: { state: desktop, ...(op === 'preview'
+    ? { preview: { requestId, ...eventCopy.zh, fingerprint: 'original' } }
+    : { receipt: { message: 'Original receipt', status: 'processing', workId: 'work' } }) } }));
+  await click(deskButton(container, '预览同步'));
+  await switchLanguage('en');
+  expect(deskResponse().textContent).toContain('确认同步日程产品讨论不邀请其他人。');
+  await click(deskButton(container, 'Check receipt'));
+  await switchLanguage('zh');
+  expect(deskResponse().textContent).toContain('Original receipt');
+  expect(deskRequests().map(row => row.op)).toEqual(['preview', 'inspect']);
 });
 
 it('错误跟随宿主语言，技术详情仅显示未知原文或明确脱敏的诊断，阻塞的晨报也可查看', async () => {
   const desktop = { ...valueFor('desktop'), items: [{ id: 'brief', title: '晨报', kind: 'brief', target: 'feishu' }] };
   const known = { zh: '请核对晨报计划。', en: 'Check the brief schedule.' };
+  const copy = { zh: { title: '晨报预览', details: [] }, en: { title: 'Preview brief', details: [] } };
   const diagnostic = 'adapter [redacted]';
   const errors = [
     { message: known.zh, evidence: { desktopMessage: known, unrelated: 'never render' } },
@@ -727,12 +744,14 @@ it('错误跟随宿主语言，技术详情仅显示未知原文或明确脱敏�
     { message: 'Check connections.', evidence: { desktopDiagnostic: diagnostic, unrelated: 'never render' } },
   ];
   await showDesktop(desktop, async ({ requestId, locale }) => errors.length ? { ok: false, error: errors.shift() } :
-    { ok: true, value: { state: desktop, preview: { requestId, title: locale === 'zh' ? '晨报预览' : 'Preview brief', blocked: true,
-      details: [], fingerprint: '', diagnostic } } });
+    { ok: true, value: { state: desktop, preview: { requestId, ...copy[locale], copy, blocked: true, fingerprint: '', diagnostic } } });
   const alert = () => container.querySelector('.pa24-desk-tip[role=alert]');
+  const briefLabel = () => container.querySelector('.pa24-desk-agenda button').textContent;
+  expect(briefLabel()).toBe('工作晨报');
   await click(deskButton(metric('desktop-item-brief'), '预览晨报'));
   expect(alert().textContent).toContain(known.zh);
   await switchLanguage('en');
+  expect(briefLabel()).toBe('Morning brief');
   expect(alert().textContent).toContain(known.en);
   expect(alert().querySelector('details')).toBeNull();
   await click(deskButton(metric('desktop-item-brief'), 'Preview brief'));
@@ -750,7 +769,7 @@ it('错误跟随宿主语言，技术详情仅显示未知原文或明确脱敏�
   await switchLanguage('zh');
   expect(deskResponse().textContent).toContain('晨报预览技术详情');
   expect(deskResponse().querySelector('.pa24-primary')).toBeNull();
-  expect(deskRequests().every(row => row.op === 'preview')).toBe(true);
+  expect(deskRequests().map(row => row.op)).toEqual(['preview', 'preview', 'preview', 'preview']);
 });
 
 const calendarTarget = { id: 'cal-b', name: '项目日历', domain: 'calendar', platform: 'feishu' };

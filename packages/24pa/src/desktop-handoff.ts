@@ -20,11 +20,13 @@ export interface DesktopHandoffInput {
   locale?: 'zh' | 'en';
 }
 
+type PreviewCopy = { title: string; details: string[] };
+
 export interface DesktopHandoffResult {
   state: DesktopState;
-  preview?: { title: string; details: string[]; fingerprint: string; requestId: string; blocked?: boolean; diagnostic?: string };
+  preview?: PreviewCopy & { copy: { zh: PreviewCopy; en: PreviewCopy }; fingerprint: string; requestId: string; blocked?: boolean; diagnostic?: string };
   receipt?: {
-    status: string; message: string; workId?: string; planId?: string;
+    status: string; message: string; messages: { zh: string; en: string }; workId?: string; planId?: string;
     operationId?: string; objectId?: string; url?: string; delivery?: string;
   };
 }
@@ -52,22 +54,30 @@ function explanation(runtime: PaRuntime, error: unknown) {
   return { desktopMessage, desktopDiagnostic };
 }
 
+// Both languages describe the same check. Rendering a second language must
+// never call a connector, refresh a permission or run an approval again.
+function previewCopy(input: DesktopHandoffInput, render: (t: Text) => PreviewCopy) {
+  const copy = { zh: render(chinese), en: render(english) };
+  return { ...copy[input.locale ?? 'zh'], copy };
+}
+
 async function receipt(runtime: PaRuntime, scope: DesktopScope, item: DesktopItem, t: Text): Promise<Receipt> {
+  const message = (zh: string, en: string) => ({ message: t(zh, en), messages: { zh, en } });
   const repos = runtime.repos!;
   if (item.planId) {
     const planId = item.planId, plan = await repos.taskPlans.get(planId);
     if (!plan || plan.session_id !== scope.planSessionId || plan.recycled_at || plan.delete_when_idle) {
-      return { status: 'unavailable', planId, message: t('原计划已不可用，请核对定时任务记录，未另建。',
+      return { status: 'unavailable', planId, ...message('原计划已不可用，请核对定时任务记录，未另建。',
         'The original plan is unavailable. Check Scheduled tasks. No new plan was created.') };
     }
     if (plan.owner_enabled && plan.status === 'active' && plan.schedule_id) return {
-      status: 'enabled', planId, message: t('晨报计划已启用。请在运行记录核对每次生成和实际送达情况。',
+      status: 'enabled', planId, ...message('晨报计划已启用。请在运行记录核对每次生成和实际送达情况。',
         'The morning brief is enabled. Check run history to see whether each brief was generated and delivered.') };
-    return { status: 'paused', planId, message: t('晨报已保存，尚未确认生效。请在定时任务核对原计划的状态和授权，未重复创建。',
+    return { status: 'paused', planId, ...message('晨报已保存，尚未确认生效。请在定时任务核对原计划的状态和授权，未重复创建。',
       'The brief is saved. Check the original plan and its permissions in Scheduled tasks to verify activation. No duplicate plan was created.') };
   }
   const workId = item.workId;
-  if (!workId) return { status: 'draft', message: t('本地草稿，尚未提交。', 'Local draft. Nothing has been submitted.') };
+  if (!workId) return { status: 'draft', ...message('本地草稿，尚未提交。', 'Local draft. Nothing has been submitted.') };
   const work = await repos.workItems.get(workId), proof = work && desktopProof(work);
   const operationId = desktopOperationId(workId);
   if (!proof || proof.sessionId !== scope.sessionId || proof.owner !== scope.owner || proof.workspaceId !== scope.workspaceId
@@ -86,26 +96,27 @@ async function receipt(runtime: PaRuntime, scope: DesktopScope, item: DesktopIte
       if (code === 'AUTO_REVIEW_DENIED' || code === 'AUTO_REVIEW_FAILED') {
         const denied = code === 'AUTO_REVIEW_DENIED';
         return { status: denied ? 'denied' : 'review_failed', workId,
-          message: (denied ? t('DSH 自动授权审查拒绝了这次请求。', 'DSH Auto review denied this request. ')
-            : t('DSH 自动授权审查未能完成。', 'DSH Auto review could not finish. '))
-            + t('本次工具未执行，请在交办与运行记录核对原请求。', 'The tool did not run. Check the original request in run history.') };
+          ...message((denied ? 'DSH 自动授权审查拒绝了这次请求。' : 'DSH 自动授权审查未能完成。')
+            + '本次工具未执行，请在交办与运行记录核对原请求。',
+            (denied ? 'DSH Auto review denied this request. ' : 'DSH Auto review could not finish. ')
+            + 'The tool did not run. Check the original request in run history.') };
       }
     }
     if (['failed', 'stopped', 'rejected', 'timed_out'].includes(work.status)) return { status: 'failed', workId,
-      message: t('原交办已停止或失败，未查到平台操作。请打开原交办核对原因后继续。',
+      ...message('原交办已停止或失败，未查到平台操作。请打开原交办核对原因后继续。',
         'The request stopped or failed. No platform operation was found. Open the original request to check why.') };
     if (work.status === 'completed' || work.status === 'needs_reconciliation') return {
-      status: 'unknown', workId, message: t('原交办没有可核验的平台回执，请核对原记录，不会重复提交。',
+      status: 'unknown', workId, ...message('原交办没有可核验的平台回执，请核对原记录，不会重复提交。',
         'No platform receipt could be verified. Check the original request. It will not be submitted again.') };
-    return { status: 'processing', workId, message: t('已交给助理办理，等待平台回执。', 'Your assistant is waiting for the platform receipt.') };
+    return { status: 'processing', workId, ...message('已交给助理办理，等待平台回执。', 'Your assistant is waiting for the platform receipt.') };
   }
   const delivery = await repos.outbox.localResult(workId, scope.sessionId);
   const ref = { workId, operationId, delivery };
   if (op.work_item_id !== workId) throw changed();
-  if (op.status === 'failed') return { ...ref, status: 'failed', message: t('这次提交失败。请先核对原回执，再从原交办继续。',
+  if (op.status === 'failed') return { ...ref, status: 'failed', ...message('这次提交失败。请先核对原回执，再从原交办继续。',
     'Submission failed. Check the receipt before continuing from the original request.') };
   if (op.status !== 'succeeded' || !op.receipt?.platformAccepted || !(await preconfirmedScope(repos, work, runtime.sourceRegistry))?.(op)) {
-    return { ...ref, status: 'unknown', message: t('原操作结果尚待核对。请在交办记录核对原回执，暂不重复提交。',
+    return { ...ref, status: 'unknown', ...message('原操作结果尚待核对。请在交办记录核对原回执，暂不重复提交。',
       'The outcome is still unknown. Check the original receipt in run history before trying again.') };
   }
   const calendar = proof.target.domain === 'calendar';
@@ -114,14 +125,17 @@ async function receipt(runtime: PaRuntime, scope: DesktopScope, item: DesktopIte
   const verified = typeof objectId === 'string' && !!objectId && (calendar ? readback?.eventId : readback?.guid) === objectId
     && /^[0-9a-f]{64}$/.test(readback?.version);
   const url = typeof op.receipt.url === 'string' && /^https:\/\//i.test(op.receipt.url) ? op.receipt.url : undefined;
-  const sent = delivery === 'delivered' ? t('结果已送回本人会话。', 'The result was delivered to your chat.')
-    : delivery === 'failed' ? t('回传失败，请只重试投递。', 'Delivery failed. Retry delivery only.')
-    : delivery === 'unknown' ? t('回传结果待核对。', 'Delivery still needs verification.')
-    : t('结果尚未送回本人会话。', 'The result has not reached your chat yet.');
+  const summary = (text: Text) => {
+    const sent = delivery === 'delivered' ? text('结果已送回本人会话。', 'The result was delivered to your chat.')
+      : delivery === 'failed' ? text('回传失败，请只重试投递。', 'Delivery failed. Retry delivery only.')
+      : delivery === 'unknown' ? text('回传结果待核对。', 'Delivery still needs verification.')
+      : text('结果尚未送回本人会话。', 'The result has not reached your chat yet.');
+    return (verified ? text('平台已接收，已读回原对象并核验。', 'The platform accepted the request and the original item was verified. ')
+      : text('平台已接收，尚未核验原对象。请核对原回执，不会再次创建。',
+        'The platform accepted the request. Check the receipt to verify the original item. No duplicate will be created. ')) + sent;
+  };
   return { ...ref, objectId, ...(url ? { url } : {}), status: verified ? 'verified' : 'accepted',
-    message: (verified ? t('平台已接收，已读回原对象并核验。', 'The platform accepted the request and the original item was verified. ')
-      : t('平台已接收，尚未核验原对象。请核对原回执，不会再次创建。',
-        'The platform accepted the request. Check the receipt to verify the original item. No duplicate will be created. ')) + sent };
+    ...message(summary(chinese), summary(english)) };
 }
 
 async function ensureNoMorning(runtime: PaRuntime) {
@@ -134,7 +148,7 @@ async function ensureNoMorning(runtime: PaRuntime) {
 
 // Local, deterministic preview. It never runs the plan, reads private platform
 // content, or claims that a draft is already in the real morning report.
-function morningOutline(runtime: PaRuntime, state: DesktopState, item: DesktopItem, t: Text, firstAt?: string) {
+function morningOutline(runtime: PaRuntime, state: DesktopState, item: DesktopItem, t: Text, firstAt: string | Date) {
   const { timeZone, budget } = runtime.config!;
   const days = item.repeat === 'weekdays' ? t('周一至周五（不按法定调休）', 'Monday to Friday (no holiday adjustments)')
     : item.repeat === 'daily' ? t('每天', 'Every day') : t('待补充频率', 'Choose how often');
@@ -143,9 +157,9 @@ function morningOutline(runtime: PaRuntime, state: DesktopState, item: DesktopIt
       : t('待选择本人的接收渠道', 'Choose your delivery channel')),
     t('先给安排建议，再列昨日进展、固定日程和到期事项。最多建议三项成果，等你采纳后才调整今日计划。',
       'The brief suggests a schedule, then lists yesterday’s progress, fixed events, and deadlines. It suggests up to three outcomes. Your plan changes only when you accept them.')];
-  let day = firstAt && localDay(firstAt, timeZone).date;
-  if (!day && item.repeat && item.time) {
-    const now = new Date();
+  let day = typeof firstAt === 'string' ? localDay(firstAt, timeZone).date : undefined;
+  if (firstAt instanceof Date && item.repeat && item.time) {
+    const now = firstAt;
     for (let offset = 0; offset <= 7; offset++) {
       const date = localDay(now, timeZone, offset).date;
       if (item.repeat === 'weekdays' && [0, 6].includes(new Date(date).getUTCDay())) continue;
@@ -173,7 +187,7 @@ function morningOutline(runtime: PaRuntime, state: DesktopState, item: DesktopIt
   return details;
 }
 
-async function morning(runtime: PaRuntime, scope: DesktopScope, state: DesktopState, item: DesktopItem, input: DesktopHandoffInput, t: Text) {
+async function morning(runtime: PaRuntime, scope: DesktopScope, state: DesktopState, item: DesktopItem, input: DesktopHandoffInput) {
   const config = runtime.config!, workspaceBinding = input.workspaceBinding;
   if (!item.time || !item.repeat || !item.target || item.paused) throw new DesktopActionError('请先核对晨报的时间、重复方式和本人接收渠道。',
     'Check the brief schedule, frequency, and your delivery channel before enabling it.');
@@ -204,10 +218,12 @@ async function morning(runtime: PaRuntime, scope: DesktopScope, state: DesktopSt
       'Check your delivery account and read access to calendars and task lists. This brief cannot use write permissions.');
   }
   const fingerprint = taskPlanFingerprint([preview.fingerprint, nextTimes[0], config.budget]);
-  return { fingerprint, title: t('确认启用智能工作晨报', 'Enable the morning brief?'),
-    details: [...morningOutline(runtime, state, item, t, nextTimes[0]), t('已核验本人收件账号 · ', 'Verified delivery account · ') + recipient.target,
+  const firstAt = nextTimes[0];
+  const render = (t: Text) => ({ title: t('确认启用智能工作晨报', 'Enable the morning brief?'),
+    details: [...morningOutline(runtime, state, item, t, firstAt), t('已核验本人收件账号 · ', 'Verified delivery account · ') + recipient.target,
       t('只读取 · ', 'Read only · ') + sources.map(source => platform(source.platform, t) + ' ' + source.sourceId).join(t('、', ', ')),
-      t(preview.message, 'The morning brief uses a model to save suggestions. It leaves accepted plans intact. Confirm to save and enable the schedule. No brief has run or been sent yet.')],
+      t(preview.message, 'The morning brief uses a model to save suggestions. It leaves accepted plans intact. Confirm to save and enable the schedule. No brief has run or been sent yet.')] });
+  return { fingerprint, render,
     accept: async () => {
       // Persist the paused plan and its link atomically. Enabling the host's
       // schedule is intentionally outside this transaction and has its own receipt.
@@ -229,7 +245,7 @@ async function morning(runtime: PaRuntime, scope: DesktopScope, state: DesktopSt
     } };
 }
 
-async function business(runtime: PaRuntime, scope: DesktopScope, state: DesktopState, item: DesktopItem, input: DesktopHandoffInput, t: Text) {
+async function business(runtime: PaRuntime, scope: DesktopScope, state: DesktopState, item: DesktopItem, input: DesktopHandoffInput) {
   const config = runtime.config!, calendar = item.kind === 'event', domain = calendar ? 'calendar' : 'todo';
   const timing = desktopTiming(item, config.timeZone);
   if (!item.target && !item.destinationId) throw new DesktopActionError('这项只保存在本地。请先明确要同步的事项和平台。',
@@ -255,21 +271,24 @@ async function business(runtime: PaRuntime, scope: DesktopScope, state: DesktopS
   const approval: DesktopApproval = { sessionId: scope.sessionId, workspaceId: scope.workspaceId, owner: scope.owner,
     requestId: input.requestId, itemId: item.id, draftHash: taskPlanFingerprint(item), revision: input.expectedRevision, target,
     summary: item.title, ...timing, timeZone: config.timeZone };
-  const sourceName = config.sources == null ? t(source.name, calendar ? 'Original calendar' : 'Original task list') : source.name;
-  const date = item.date ? dateLabel(item.date, t) : t('无截止日期', 'No due date');
-  const time = (item.time ? ' ' + item.time : '') + (item.end ? '–' + item.end : '');
-  const details = [item.title, date + time + ' · ' + config.timeZone];
-  if (item.defaultMinutes !== undefined) details.push(t('已采用你设置的默认时长 ' + item.defaultMinutes + ' 分钟。',
-    'Using your default duration of ' + item.defaultMinutes + (item.defaultMinutes === 1 ? ' minute.' : ' minutes.')));
-  details.push(platform(target.platform, t) + ' · ' + sourceName + ' · ' + target.resource.id,
-    calendar ? t('仅创建这一场日程，提前 5 分钟提醒，不邀请其他人。', 'Create only this event with a reminder 5 minutes before it starts. No one will be invited.')
-      : t('仅创建这一条待办，按原清单核验本人负责范围。不会创建日历提醒。',
-        'Create only this task and verify your responsibility in the original list. No calendar reminder will be added.'),
-    t('提交后请核对平台回执和原件。本地撤销不能撤回已提交的操作。',
-      'After submission, check the receipt and the original item. Local undo cannot reverse a submitted action.'));
-  if (target.permission?.verdict === 'attemptable') details.push(t('平台允许尝试创建，实际写入权限和结果以平台回执为准。',
-    'The platform permits a creation attempt. Check its receipt for the actual permission and outcome.'));
-  return { title: calendar ? t('确认同步日程', 'Sync this event?') : t('确认同步待办', 'Sync this task?'), details,
+  const render = (t: Text) => {
+    const sourceName = config.sources == null ? t(source.name, calendar ? 'Original calendar' : 'Original task list') : source.name;
+    const date = item.date ? dateLabel(item.date, t) : t('无截止日期', 'No due date');
+    const time = (item.time ? ' ' + item.time : '') + (item.end ? '–' + item.end : '');
+    const details = [item.title, date + time + ' · ' + config.timeZone];
+    if (item.defaultMinutes !== undefined) details.push(t('已采用你设置的默认时长 ' + item.defaultMinutes + ' 分钟。',
+      'Using your default duration of ' + item.defaultMinutes + (item.defaultMinutes === 1 ? ' minute.' : ' minutes.')));
+    details.push(platform(target.platform, t) + ' · ' + sourceName + ' · ' + target.resource.id,
+      calendar ? t('仅创建这一场日程，提前 5 分钟提醒，不邀请其他人。', 'Create only this event with a reminder 5 minutes before it starts. No one will be invited.')
+        : t('仅创建这一条待办，按原清单核验本人负责范围。不会创建日历提醒。',
+          'Create only this task and verify your responsibility in the original list. No calendar reminder will be added.'),
+      t('提交后请核对平台回执和原件。本地撤销不能撤回已提交的操作。',
+        'After submission, check the receipt and the original item. Local undo cannot reverse a submitted action.'));
+    if (target.permission?.verdict === 'attemptable') details.push(t('平台允许尝试创建，实际写入权限和结果以平台回执为准。',
+      'The platform permits a creation attempt. Check its receipt for the actual permission and outcome.'));
+    return { title: calendar ? t('确认同步日程', 'Sync this event?') : t('确认同步待办', 'Sync this task?'), details };
+  };
+  return { render,
     fingerprint: taskPlanFingerprint({ ...approval, target: { ...target, checkedAt: undefined } }),
     accept: () => runtime.admitDesktopWork(scope, approval) };
 }
@@ -303,19 +322,23 @@ async function handoff(runtime: PaRuntime, scope: DesktopScope, input: DesktopHa
   if (!input.requestId?.trim() || input.requestId.length > 200 || input.expectedRevision !== state.revision) throw changed();
   let prepared;
   try {
-    prepared = item.kind === 'brief' ? await morning(runtime, scope, state, item, input, t) : await business(runtime, scope, state, item, input, t);
+    prepared = item.kind === 'brief' ? await morning(runtime, scope, state, item, input) : await business(runtime, scope, state, item, input);
   } catch (error) {
     scope.active();
     if (input.op !== 'preview' || item.kind !== 'brief') throw error;
     const { desktopMessage: { zh, en }, desktopDiagnostic } = explanation(runtime, error);
-    const details = [...morningOutline(runtime, state, item, t), t('尚未创建或启用计划。', 'No plan was created or enabled. ') + t(zh, en)];
-    return { state, preview: { title: t('工作晨报预览', 'Morning brief preview'), details, diagnostic: desktopDiagnostic,
+    const now = new Date();
+    const copy = previewCopy(input, text => ({
+      title: text('工作晨报预览', 'Morning brief preview'),
+      details: [...morningOutline(runtime, state, item, text, now), text('尚未创建或启用计划。', 'No plan was created or enabled. ') + text(zh, en)],
+    }));
+    return { state, preview: { ...copy, diagnostic: desktopDiagnostic,
       blocked: true, requestId: input.requestId, fingerprint: '' } };
   }
   scope.active();
   const fingerprint = taskPlanFingerprint([input.workspaceBinding, scope.workspaceId, scope.sessionId, scope.owner,
     input.requestId, state.revision, item, prepared.fingerprint]);
-  if (input.op === 'preview') return { state, preview: { title: prepared.title, details: prepared.details, fingerprint, requestId: input.requestId } };
+  if (input.op === 'preview') return { state, preview: { ...previewCopy(input, prepared.render), fingerprint, requestId: input.requestId } };
   if (input.confirm !== true || input.fingerprint !== fingerprint) throw changed();
   try { await prepared.accept(); }
   catch (error) {
