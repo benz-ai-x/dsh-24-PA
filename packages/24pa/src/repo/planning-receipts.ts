@@ -1,5 +1,7 @@
 import type { PaDb, PaQueryer } from '../db.js';
 import { hash } from '../util.js';
+import { visibleSources } from '../ontology-sources.js';
+import type { SourceRegistry } from '../source-registry.js';
 import { canReadPlanningWork } from '../planning-work-access.js';
 import { hasSubmissionBasis, type PlanningWorkReceipts } from '../work-planning-model.js';
 import { MinutesRepo } from './digest.js';
@@ -81,7 +83,7 @@ async function acceptance(db: PaDb, work: WorkItemRow, run: WorkerRunRow): Promi
 
 /** Read a consistent set of ledger receipts for the exact work revision seen
  * during planning. No document content, delivery text or owner input escapes. */
-export async function readPlanningReceipts(db: PaDb, expected: PlanningWork): Promise<PlanningWorkReceipts> {
+export async function readPlanningReceipts(db: PaDb, expected: PlanningWork, registry?: SourceRegistry): Promise<PlanningWorkReceipts> {
   if (db.kind !== 'sqlite') return {};
   return db.withTransaction(async tx => {
     const work = await new WorkItemRepo(db).get(expected.id, tx);
@@ -89,7 +91,10 @@ export async function readPlanningReceipts(db: PaDb, expected: PlanningWork): Pr
       || work.completion_criteria !== expected.completionCriteria || work.acceptance_required !== expected.acceptanceRequired
       || work.acceptance_status !== expected.acceptanceStatus) return {};
     const mandate = await new WorkMandateRepo(db).forWork(work.id, tx);
-    if (!canReadPlanningWork(work, mandate, mandate ? await new SourceRepo(db).list() : [])) return {};
+    // A registration alone does not prove the current connection can still
+    // read the source. Never probe a platform or trust a missing registry.
+    const current = mandate && registry ? await visibleSources(registry) : [];
+    if (!canReadPlanningWork(work, mandate, mandate ? await new SourceRepo(db).list() : [], current)) return {};
     const owner = await readLedgerOwner(tx), run = await new WorkerRunRepo(db).current(work.id, tx);
     if (!owner || !run || run.id !== work.active_worker_run_id || run.work_item_id !== work.id
       || run.snapshot?.workspaceId !== owner.workspace_id || work.execution_scope?.workspaceId !== owner.workspace_id

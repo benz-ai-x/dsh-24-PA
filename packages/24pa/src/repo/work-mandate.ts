@@ -9,6 +9,21 @@ import type { TriggerEventRow } from './trigger-event.js';
 import type { SourceDomain } from '../source-config.js';
 import type { SourceCapability } from '../source-registry.js';
 
+// Historic and current dedicated plan checks start with this instruction.
+// It can restrict a read even when the original grant has been lost.
+export const PLAN_CHECK_PREFIX = '本项只能调用 pa24_work 的 accepted_item_evidence';
+
+// Match the dedicated grant, not the action list of a full calendar role.
+// The completion instruction also identifies old checks whose mandate was lost.
+// Apply the same rule to the search predicate *before* counting and paginating.
+export function planRead(workId: 'r.id' | 'r.work_item_id') {
+  return `exists (select 1 from pa24.work_item checked left join pa24.work_mandate m on m.work_item_id = checked.id
+    where checked.id = ${workId} and checked.role = 'calendar' and checked.origin = 'feishu'
+      and (instr(checked.completion_criteria, '${PLAN_CHECK_PREFIX}') = 1
+        or (m.snapshot->>'access' = 'item' and exists (select 1 from json_each(m.snapshot, '$.capabilities') cap
+          where cap.value->>'name' = 'accepted_item_evidence'))))`;
+}
+
 /** A Skill pinned to one version. */
 export interface SkillRef { id: string; versionId: string; packageHash: string }
 

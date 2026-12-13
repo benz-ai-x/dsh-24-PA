@@ -7,8 +7,8 @@ import { sourceScopeFingerprint, type SourceDomain } from './source-config.js';
 type VisibleSources = Awaited<ReturnType<typeof visibleSources>>;
 type SourcePin = { sourceId?: unknown; registrationRevision?: unknown; scopeHash?: unknown; identityKey?: unknown };
 
-/** Pinning and receipt collection run against the ledger. Before disclosing
- * facts, the runtime also checks current connection and read permissions. */
+/** Pinning runs against the ledger. Both receipt collection and historical
+ * reads also check the current connection and read permissions. */
 export function planningSource(domain: SourceDomain, pin: SourcePin, sources: SourceRegistrationRow[], current?: VisibleSources) {
   const row = sources.find(entry => entry.id === pin.sourceId);
   if (!row || row.removed || !row.registration?.enabled || row.registration.domain !== domain || !row.identity_key

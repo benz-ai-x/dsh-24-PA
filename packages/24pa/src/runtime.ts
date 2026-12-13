@@ -78,6 +78,7 @@ import type { TodoPage } from './todo-page.js';
 import { calendarGrant, calendarReference } from './calendar-reference.js';
 import { bindCalendarInstruction } from './calendar-instruction.js';
 import { ChangedWork, currentWork, panelSourceActions, workActions } from './ontology-business.js';
+import { planQuestionScope } from './accepted-plan-read.js';
 import { isPlanReadWork, planReadCompletion, planReadHold } from './accepted-plan-result.js';
 import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, isPilotPolicy, knownTenant, pilotPolicy } from './ontology-worker.js';
 import { pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
@@ -794,7 +795,8 @@ export class PaRuntime {
     repo: () => this.repos!.workPlanning, timeZone: () => this.config!.timeZone,
     todos: () => this.sourceTodo.query({ status: 'all', deadline: 'all' }, true, false),
     calendar: args => this.sourceCalendar.all(args),
-    work: () => this.repos!.workItems.list(undefined, 1000), waiting: () => this.repos!.waiting.list('waiting'),
+    work: () => this.repos!.workItems.forPlanning(1000),
+    waiting: () => this.repos!.waiting.list('waiting'),
     bufferMinutes: () => this.digest.preferenceBufferMinutes(),
     isBackground: async id => (await this.repos!.digests.workSource(id))?.kind === 'schedule',
     ownerInput: item => this.adoptedOwnerInput(item),
@@ -1742,7 +1744,7 @@ export class PaRuntime {
     const candidate = await readWorkspaceConfiguration(real);
     const candidateRoles = await this.prepareRoles(real);
     const { db, postgresDsn } = await this.openDatabaseFor(real, candidate);
-    const repos = createRepos(db);
+    const repos = createRepos(db, this.sourceRegistry);
     // Keep notices and interrupted inputs on the target ledger, even before the target is active.
     const recoverInterrupted = (retained?: ReadonlySet<string>) => InboxLifecycle.recover(repos.inbox, row => this.turnTookWork(row, db, repos), async (row, taken) => {
       await repos.outbox.enqueue({
@@ -2691,6 +2693,7 @@ export class PaRuntime {
         source: 'feishu',
         kind: event.kind === 'card' ? 'card' : 'message',
         payload: event,
+        planTimeZone: event.kind === 'message' && planQuestionScope(event.text) ? config.timeZone : undefined,
       });
       if (!inserted) {
         // Platform redelivery of an event we already own; never process twice.

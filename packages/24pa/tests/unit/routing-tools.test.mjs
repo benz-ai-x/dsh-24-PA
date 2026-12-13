@@ -54,6 +54,8 @@ describe('按原话逐项核对当日采纳版本', () => {
     // A different selection became current before the Lead handled the message.
     const changed = { ...accepted, revision: 2, items: [items[1]] };
     await f.rt.repos.workPlanning.save(`day:${timeZone}:${date}`, 1, { date, timeZone, accepted: changed }, 'adopt2', 'plan2');
+    // SQLite clocks can assign both writes the very same millisecond.
+    await f.rows("update pa24.work_planning_revision set created_at=(select created_at from pa24.inbox where event_id=$1) where request_key='plan2'", [E]);
     const { call } = await leadTurn(f);
     const [result] = ok(await call('pa24_route', { items: [{ quote, role: 'calendar', title: all }],
       decisions: [{ quote, line: '核对成果', read, ...extra }] })).results;
@@ -61,6 +63,8 @@ describe('按原话逐项核对当日采纳版本', () => {
   };
 
   it.each([
+    ['今天采纳的第一项工作完成了吗？只看第一项', undefined, '今天采纳的第一项工作完成了吗'],
+    [all + '，只看第一项', undefined, all],
     [all, undefined], [first, undefined, '今天采纳的第一项工作'], [all, undefined, '今天最重要的三件事'],
     [first, 'today_all_accepted'], [all, 'today_first_accepted'], ['今天有哪些日程', 'today_all_accepted'],
     ['不要查，' + all, 'today_all_accepted', all], ['转述“' + all + '”', 'today_all_accepted', all],
@@ -72,13 +76,28 @@ describe('按原话逐项核对当日采纳版本', () => {
     expect(await counts(f)).toEqual(NOTHING);
   });
 
-  it('不能截去采纳问题的上下文后借兼容委派索取整份计划', async () => {
+  it.each([first, '今天采纳的第一项工作完成了吗？只看第一项'])('不能截去上下文后借兼容委派索取整份计划 %s', async message => {
     const f = await opened();
-    await ownerMessage(f, E, first);
+    await ownerMessage(f, E, message);
     const { call } = await leadTurn(f);
     ok(await call('pa24_route', { items: [{ quote: '今天采纳的第一项工作', role: 'calendar', title: '查重点' }] }));
-    const attempted = await call('pa24_delegate', { worker: 'calendar', title: '查重点', instruction: first });
+    const attempted = await call('pa24_delegate', { worker: 'calendar', title: '查重点', instruction: message });
     expect(JSON.stringify(attempted)).toContain('pa24_route');
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
+  it('入账时尚未采纳，同一消息重投也不能补取后来才有的版本', async () => {
+    const f = await opened(), { timeZone } = f.rt.config;
+    const date = localDay(new Date(), timeZone).date;
+    await ownerMessage(f, E, all);
+    const accepted = { revision: 1, confirmedAt: new Date().toISOString(), confirmation: '采纳', evidence: { focusRevision: 0 },
+      items: [{ id: 'later', title: '后续事项', outcome: '后续成果', references: [] }] };
+    await f.repos.workPlanning.save(`day:${timeZone}:${date}`, 0, { date, timeZone, accepted }, 'adopt', 'plan');
+    await f.inject(E, all);
+    const { call } = await leadTurn(f);
+    const [result] = ok(await call('pa24_route', { items: [{ quote: all, role: 'calendar', title: all }],
+      decisions: [{ quote: all, line: '核对成果', read: 'today_all_accepted' }] })).results;
+    expect(result).toMatchObject({ outcome: 'refused', reason: expect.stringMatching(/原请求时尚无/) });
     expect(await counts(f)).toEqual(NOTHING);
   });
 

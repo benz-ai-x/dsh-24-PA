@@ -3,6 +3,7 @@
 import type { ResolvedTaskSkill } from '../skills.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import { enqueueOutbox, type NewOutbox } from './outbox.js';
+import { planRead } from './work-mandate.js';
 import { WorkerRunRepo } from './worker-run.js';
 import { randomUUID } from 'node:crypto';
 import { readLedgerOwner } from './ledger.js';
@@ -283,6 +284,13 @@ export class WorkItemRepo {
   async get(id: string, tx: PaQueryer = this.db): Promise<WorkItemRow | null> {
     const result = await tx.query<WorkItemRow>('select * from pa24.work_item where id = $1', [id]);
     return result.rows[0] ?? null;
+  }
+
+  /** Do not include a plan check or its free-form progress in another Worker's planning inputs. */
+  async forPlanning(limit: number): Promise<WorkItemRow[]> {
+    if (this.db.kind !== 'sqlite') return this.list(undefined, limit);
+    return (await this.db.query<WorkItemRow>(`select r.* from pa24.work_item r where not ${planRead('r.id')}
+      order by r.created_at desc limit $1`, [limit])).rows;
   }
 
   async list(statuses?: readonly WorkItemStatus[], limit = 100, workersOnly = false): Promise<WorkItemRow[]> {

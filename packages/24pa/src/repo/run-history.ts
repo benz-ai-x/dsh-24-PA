@@ -1,19 +1,9 @@
+import { planRead } from './work-mandate.js';
 import { SKILL_RESULT_MATCH, SKILL_RESULT_STATUS } from './plan-result.js';
 import type { PaDb } from '../db.js';
 import { legacyDeliveryStatus, legacyExecutionStatus } from './legacy-plan-history.js';
 
 export const PLAN_READ_TITLE = '核对采纳计划';
-
-// Match the dedicated grant, not the action list of a full calendar role.
-// The completion instruction also identifies old checks whose mandate was lost.
-// Apply the same rule to the search predicate *before* counting and paginating.
-function planRead(workId: string) {
-  return `exists (select 1 from pa24.work_item checked left join pa24.work_mandate m on m.work_item_id = checked.id
-    where checked.id = ${workId} and checked.role = 'calendar' and checked.origin = 'feishu'
-      and (instr(checked.completion_criteria, '本项只能调用 pa24_work 的 accepted_item_evidence') = 1
-        or (m.snapshot->>'access' = 'item' and exists (select 1 from json_each(m.snapshot, '$.capabilities') cap
-          where cap.value->>'name' = 'accepted_item_evidence'))))`;
-}
 
 export type HistoryKind = 'runs' | 'work' | 'events' | 'legacy';
 export interface HistoryFilter {

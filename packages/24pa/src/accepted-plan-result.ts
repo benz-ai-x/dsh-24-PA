@@ -2,6 +2,7 @@ import type { PlanFact, readAcceptedPlan } from './accepted-plan-read.js';
 import type { DeliveryHold } from './outbox-delivery.js';
 import type { Repos } from './repo/index.js';
 import type { OutboxRow } from './repo/outbox.js';
+import { PLAN_CHECK_PREFIX } from './repo/work-mandate.js';
 import type { WorkItemRow } from './repo/work.js';
 
 type Answer = Awaited<ReturnType<typeof readAcceptedPlan>>;
@@ -35,14 +36,11 @@ function render(answer: Answer, overview: boolean) {
   }).join('\n');
 }
 
-const planCriteria = '本项只能调用 pa24_work 的 accepted_item_evidence';
-
 /** Role-wide compatibility delegations also include this action. Only a dedicated
  * item grant is a plan check. A lost grant must not expose a historical reply. */
 export async function isPlanReadWork(repos: Repos, item: WorkItemRow): Promise<boolean> {
   if (item.role !== 'calendar' || item.origin !== 'feishu') return false;
-  if (item.completion_criteria?.startsWith(planCriteria)) return true;
-  if (!item.decision_id && !item.mandate_id) return false;
+  if (item.completion_criteria?.startsWith(PLAN_CHECK_PREFIX)) return true;
   const mandate = (await repos.workMandates.forWork(item.id))?.snapshot;
   return mandate?.access === 'item' && Array.isArray(mandate.capabilities)
     && mandate.capabilities.some(c => c?.name === 'accepted_item_evidence');

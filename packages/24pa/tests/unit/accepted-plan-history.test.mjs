@@ -10,7 +10,7 @@ let f;
 afterEach(async () => { await f?.cleanup(); });
 
 async function opened() {
-  f = await routingFixture({ router: true, tenantKey: 'tenant' });
+  f = await routingFixture({ router: true, tenantKey: 'tenant', stubLark: true });
   const { timeZone } = f.rt.config, now = new Date(), date = localDay(now, timeZone).date;
   const source = await f.repos.workItems.insert({ id: 'context-work', origin: 'local', role: 'memo', parent_session_id: 'parent',
     title: '准备资料', instruction: '核对资料', delivery: 'local:parent', status: 'completed' });
@@ -71,6 +71,26 @@ describe('采纳计划核对交办的历史可见范围', () => {
     const continued = await call('pa24_jobs', { action: 'continue', workId, instruction: '再查一次' });
     expect(continued.value).toMatchObject({ workId, status: 'running' });
     expect(f.sent.at(-1).text).not.toMatch(restricted);
+  });
+
+  it('撤权后普通日程 Worker 的规划上下文不包含核对交办和它写入的受限进度', async () => {
+    const { item, lead } = await opened();
+    const execute = (agent, name, args) => executeTool(lead.ctx, { agent: { ...agent, ctx: lead.ctx },
+      callId: name, name, arguments: args, signal: new AbortController().signal });
+    const progress = await execute(f.agents.get(item.child_session_id), 'pa24_run',
+      { action: 'progress', stage: '受限资料', completed: '保密报价', next: '底价核对' });
+    expect(progress.value.progress.stage).toBe('受限资料');
+    await f.rows("update pa24.work_item set mandate_state = 'revoked' where id = 'context-work'");
+    const instruction = '查一下今天的日程';
+    await ownerMessage(f, EVENT_F, instruction);
+    const { call } = await leadTurn(f, 2, EVENT_F);
+    await call('pa24_route', { items: [{ quote: instruction, role: 'calendar', title: '普通日程查询' }] });
+    const delegated = await call('pa24_delegate', { worker: 'calendar', title: '普通日程查询', instruction });
+    const worker = await f.repos.workItems.get(delegated.value.workId);
+    const context = await execute(f.agents.get(worker.child_session_id), 'pa24_work', { action: 'planning_context' });
+    expect(context.value.work.map(row => row.id)).toContain(worker.id);
+    expect(context.value.work.map(row => row.id)).not.toContain(item.id);
+    expect(JSON.stringify(context.value)).not.toContain('受限资料');
   });
 
   it('接续回执重放仅保留元数据，撤销整项授权后不能再按编号启动', async () => {

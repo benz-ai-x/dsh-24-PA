@@ -1,6 +1,7 @@
 // Split from repo.ts (round-3 review): the Repos facade — the unchanged
 // seam every caller already uses (repo.ts is now a barrel re-exporting this).
 import { ModelBudgetRepo } from './model-budget.js';
+import type { SourceRegistry } from '../source-registry.js';
 import { WorkPlanningRepo } from './work-planning.js';
 import { WeixinRepo } from './weixin.js';
 import type { PaDb } from '../db.js';
@@ -92,10 +93,10 @@ export interface Repos {
   runLaunches: RunLaunchRepo;
 }
 
-export function createRepos(db: PaDb): Repos {
+export function createRepos(db: PaDb, registry?: SourceRegistry): Repos {
   return {
     weixin: new WeixinRepo(db),
-    workPlanning: new WorkPlanningRepo(db),
+    workPlanning: new WorkPlanningRepo(db, registry),
     backups: new BackupRepo(db),
     modelBudget: new ModelBudgetRepo(db),
     inbox: new InboxRepo(db),

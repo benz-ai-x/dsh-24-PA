@@ -34,9 +34,11 @@ it('计划项只引用交办时，撤销原授权固定的清单后不再返回�
   const now = new Date(), date = localDay(now, timeZone).date, id = `day:${timeZone}:${date}`;
   const facts = { revision: work.revision, status: work.status, completionCriteria: work.completion_criteria,
     acceptanceRequired: work.acceptance_required, acceptanceStatus: work.acceptance_status };
-  const receipts = () => f.repos.workPlanning.workReceipts({ id: work.id, ...facts });
+  const receipts = () => f.rt.repos.workPlanning.workReceipts({ id: work.id, ...facts });
   const observation = { kind: 'work', observedAt: now.toISOString(), ...facts, ...await receipts() };
   expect(observation.submission?.runId).toBe(work.active_worker_run_id);
+  // The fixture's second connection has no knowledge of the active adapter.
+  await expect(f.repos.workPlanning.workReceipts({ id: work.id, ...facts })).resolves.toEqual({});
   const items = [
     { id: 'private', title: '到期待办汇总', outcome: facts.completionCriteria, references: [{ kind: 'work', id: work.id, purpose: 'fulfills', observation }] },
     { id: 'public', title: '草拟提纲', outcome: '提纲', references: [] },
@@ -60,6 +62,7 @@ it('计划项只引用交办时，撤销原授权固定的清单后不再返回�
     const calls = await f.larkCalls();
     expect((await ask()).items).toEqual([{ unavailable: true }, before.items[1]]);
     await expect(read()).rejects.toThrow(/来源/);
+    await expect(receipts()).resolves.toEqual({});
     expect(await f.larkCalls()).toEqual(calls);
   };
 
@@ -69,13 +72,35 @@ it('计划项只引用交办时，撤销原授权固定的清单后不再返回�
   await verify();
   expect(await ask()).toEqual(before);
 
+  const parent = f.agents.get(await f.rt.openLocalSession());
+  const reviewer = await f.rt.delegate({ worker: 'calendar', title: '日终复盘', instruction: '核对重点的交付情况' }, parent);
+  const review = (expectedRevision, status) => f.rt.work({ action: 'daily_review_save', date, acceptedRevision: 1, expectedRevision, results: [
+    { itemId: 'private', status, detail: '核对汇总' },
+    { itemId: 'public', status: 'unknown', detail: '提纲待核对' },
+  ] }, f.agents.get(reviewer.workId));
+  // The review refreshes the normal daily context. The adapter now reports
+  // another owner, so that refresh cannot restore the lost permission.
+  await f.larkNext({ ownerOpenId: 'other' });
+  const calls = (await f.larkCalls()).length;
+  await expect(review(0, 'completed')).rejects.toThrow(/完成结论/);
+  await expect(receipts()).resolves.toEqual({});
+  expect((await f.larkCalls()).slice(calls).map(call => call.args[0])).toEqual(['auth']);
+  const unknown = await review(0, 'unknown');
+  const saved = await f.repos.workPlanning.get(unknown.id);
+  expect(JSON.stringify(saved.content.results[0])).not.toContain(work.active_worker_run_id);
+  expect(JSON.stringify(saved.content.results[0])).not.toContain('confirm-task-list');
+  await f.larkNext({});
+  await verify();
+  expect((await review(1, 'completed')).content.results[0].status).toBe('completed');
+  const restored = (await ask()).items[0];
+  expect(restored.delivery).toBe('delivered');
+  expect(restored.evidence).toContainEqual(expect.objectContaining({ fact: 'acceptedResult', requestId: 'confirm-task-list' }));
+
   await setSources({ ...sources, entries: [], defaults: { calendar: null, todo: null } });
   expect((await f.repos.sources.get(list.id)).removed).toBe(true);
   await unavailable();
-  await expect(receipts()).resolves.toEqual({});
 
   await setSources(sources);
   expect((await verify()).entries[0].status).toBe('verified');
   await unavailable();
-  await expect(receipts()).resolves.toEqual({});
 });

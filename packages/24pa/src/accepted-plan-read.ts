@@ -32,6 +32,27 @@ export function planQuestionScope(text: string | null | undefined, quote?: strin
     return 'today_all_accepted';
 }
 
+// An ambiguous plan check cannot downgrade to a general calendar delegation.
+// This guard only asks for clarification. It never grants a read.
+export function needsPlanScope(text: string | null | undefined) {
+  const words = text?.normalize('NFKC').toLowerCase() ?? '';
+  return !!planQuestionScope(words)
+    || /(?:今天|今日)(?:我)?(?:(?:已)?采纳的(?:第一项|首项|全部|所有|各项|三项|3项)|最重要的(?:三|3)件事)/u.test(words)
+    || /(?:first item i accepted today|my top (?:three|3) priorities today|all the items i accepted today)/u.test(words);
+}
+
+async function selectionAtReceipt(repos: Repos, trigger: TriggerEventRow, timeZone: string) {
+  const origin = await repos.inbox.get(trigger.origin_event_id);
+  if (!origin || origin.source !== 'feishu' || origin.created_at.getTime() !== trigger.occurred_at.getTime()) throw changed();
+  const date = localDay(origin.created_at, timeZone).date;
+  const pin = origin.payload.receivedPlan;
+  if (pin === undefined) return { date, version: await repos.workPlanning.acceptedRevisionAt(date, timeZone, origin.created_at) };
+  if (pin?.date !== date || pin.timeZone !== timeZone) throw changed();
+  const version: number = pin.revision;
+  if (!Number.isSafeInteger(version) || version < 1) throw new Error('原请求时尚无主人采纳的每日工作计划。');
+  return { date, version };
+}
+
 const changed = () => new Error('该采纳项的来源、身份或权限已变化，无法核对原依据。');
 
 /** Only target identities are stored in the mandate. Do not copy business facts into it. */
@@ -56,8 +77,7 @@ async function pinTargets(repos: Repos, ref: ObjectRef) {
 
 /** Inside the acceptance transaction. The original request time fixes the workday. */
 export async function pinAcceptedItems(repos: Repos, trigger: TriggerEventRow, config: PaConfig, scope: PlanRead): Promise<CapabilityGrant> {
-  const date = localDay(trigger.occurred_at, config.timeZone).date;
-  const version = await repos.workPlanning.acceptedRevisionAt(date, config.timeZone, trigger.occurred_at);
+  const { date, version } = await selectionAtReceipt(repos, trigger, config.timeZone);
   const grant = { kind: 'pa24', name: 'accepted_item_evidence', effect: 'read' } as const;
   if (scope === 'today_first_accepted') {
     const planItem = await firstAccepted(repos, trigger.workspace_id, date, config.timeZone, version);
@@ -119,8 +139,7 @@ async function itemEvidence(context: EvidenceContext, ref: ObjectRef, targets: G
 export async function readAcceptedPlan(context: EvidenceContext, grant: CapabilityGrant, trigger: TriggerEventRow, quote: string) {
   const { repos, workspaceId, config: { timeZone } } = context;
   if (grant?.kind !== 'pa24' || grant.name !== 'accepted_item_evidence' || grant.effect !== 'read') throw changed();
-  const date = localDay(trigger.occurred_at, timeZone).date;
-  const version = await repos.workPlanning.acceptedRevisionAt(date, timeZone, trigger.occurred_at);
+  const { date, version } = await selectionAtReceipt(repos, trigger, timeZone);
   const scope = planQuestionScope(trigger.text, quote);
   if (grant.planItems === undefined) {
     // Historical first-item mandates predate the explicit question forms. They can never read a second item.

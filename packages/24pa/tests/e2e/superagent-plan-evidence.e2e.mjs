@@ -441,6 +441,8 @@ it('三项重点分别核对排期、待办和纪要，日终验收后跨日重�
   await expect(readReview(3)).rejects.toThrow(/来源/);
   const dashboard = await host.api('snapshot');
   const prior = dashboard.work.find(row => row.id === first.workId);
+  const list = await host.api('action', { type: 'work.list', workspaceBinding: dashboard.workspaceBinding });
+  expect(list.items.find(row => row.id === first.workId)).toEqual(prior);
   const queued = dashboard.outbox.find(row => row.id === explanation.id);
   expect(prior).toMatchObject({ result: null });
   expect(queued).toMatchObject({ status: 'sent' });
