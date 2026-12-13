@@ -1,0 +1,134 @@
+{
+  "target": "DSH 0.3.0-rc.1 + 24PA 0.3.0-rc.1.2",
+  "base": "f51da50079bd5e1bff6d4dad02201ba381b65525",
+  "storage": "SQLite",
+  "model": "local script",
+  "liveAccounts": 0,
+  "humanTrials": 0,
+  "locale": [
+    "zh",
+    "en"
+  ],
+  "theme": [
+    "light",
+    "dark"
+  ],
+  "viewports": [
+    "1280x800",
+    "1440x900",
+    "1920x1080"
+  ],
+  "clientSha256": "4b9d415d42741860e60c3a62345bcdfb325db6a0c8892889332e356b30be2eb0",
+  "node": "v26.13.1",
+  "browser": "Chrome/158.0.8127.108",
+  "daily": {
+    "command": "node scripts/daily-ui.mjs <output>",
+    "passed": true,
+    "screens": 96,
+    "cases": [
+      "brief",
+      "day",
+      "feishu",
+      "home",
+      "planning",
+      "preferences",
+      "settings",
+      "wecom"
+    ],
+    "maxOverflow": 0,
+    "minSvg": 5,
+    "allFocused": true,
+    "allVisible": true,
+    "actions": [
+      "workspace.config-update"
+    ],
+    "activityBeforeAnyExplicitMessage": {
+      "model": 0,
+      "plans": 0,
+      "workers": 0,
+      "skills": 0
+    }
+  },
+  "quick-start": {
+    "command": "node scripts/quick-start-ui.mjs <output>",
+    "passed": true,
+    "screens": 36,
+    "cases": [
+      "confirm",
+      "goals",
+      "result"
+    ],
+    "maxOverflow": 0,
+    "minSvg": 2,
+    "allFocused": true,
+    "allVisible": true,
+    "actions": [
+      "workspace.start",
+      "robot.open"
+    ],
+    "activityBeforeAnyExplicitMessage": {
+      "model": 0,
+      "plans": 0,
+      "workers": 0,
+      "skills": 0
+    },
+    "workspace": {
+      "before": "new",
+      "after": "ready",
+      "directories": 1,
+      "mode": "demo",
+      "storage": "sqlite",
+      "sameBinding": true
+    },
+    "recovery": {
+      "staleOption": true,
+      "created": 0
+    },
+    "explicitRequests": 1,
+    "states": [
+      "loading",
+      "error",
+      "offline",
+      "recovery",
+      "missing-folder"
+    ],
+    "keyboardTiming": {
+      "steps": [
+        {
+          "id": "goal-brief",
+          "level": 1,
+          "tabs": 3,
+          "inputMs": 16,
+          "waitMs": 0,
+          "elapsedMs": 17
+        },
+        {
+          "id": "create",
+          "level": 2,
+          "tabs": 3,
+          "inputMs": 9,
+          "waitMs": 202,
+          "elapsedMs": 211
+        }
+      ],
+      "stepCount": 2,
+      "localReadyMs": 232,
+      "reopenedChat": {
+        "id": "chat",
+        "level": 3,
+        "tabs": 0,
+        "inputMs": 2,
+        "waitMs": 202,
+        "elapsedMs": 205
+      },
+      "localExample": {
+        "path": "English notes re-entry, explicit keyboard send to the local test model",
+        "inputMs": 12,
+        "replyMs": 202,
+        "level": 3
+      },
+      "firstBusinessResultMs": 419
+    }
+  },
+  "revision": "7e4104b"
+}

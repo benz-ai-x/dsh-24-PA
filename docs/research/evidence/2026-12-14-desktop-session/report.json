@@ -1,0 +1,142 @@
+{
+  "command": "node packages/24pa/scripts/desktop-walkthrough-ui.mjs <private-output-directory>",
+  "node": "v26.13.1",
+  "sqlite": "3.54.1",
+  "browser": "Chrome/158.0.8127.108",
+  "plugin": "0.3.0-rc.1.2",
+  "autoReview": "0.3.0-rc.1",
+  "dshCommit": "bb6cdc38265d7e445b9ae6e18ff025cc918a9b87",
+  "model": "Scripted loopback fixture",
+  "liveAccounts": 0,
+  "humanTrials": 0,
+  "matrix": {
+    "base": "7e4104bc1f12fdfa42da4e0f9789e0d88745a25f",
+    "viewports": [
+      "1280x800",
+      "1440x900",
+      "1920x1080"
+    ],
+    "locales": [
+      "zh",
+      "en"
+    ],
+    "themes": [
+      "light",
+      "dark"
+    ],
+    "surfaces": [
+      "compose",
+      "directory",
+      "agenda",
+      "reminders",
+      "work",
+      "brief",
+      "planning",
+      "digest",
+      "alerts",
+      "skills",
+      "activity",
+      "notes",
+      "qwennote",
+      "review",
+      "wiki",
+      "memory",
+      "discussions",
+      "applications",
+      "preferences",
+      "workspace",
+      "config",
+      "healthcheck",
+      "budget",
+      "storage"
+    ],
+    "verifiedScreens": 288,
+    "maxOverflowPixels": 0,
+    "focusVisibleOnScreen": true,
+    "checks": {
+      "en": {
+        "groups": [
+          9,
+          6,
+          7
+        ],
+        "uniquePages": 22,
+        "draftPreserved": true,
+        "modelRequests": 0
+      },
+      "zh": {
+        "groups": [
+          9,
+          6,
+          7
+        ],
+        "uniquePages": 22,
+        "draftPreserved": true,
+        "modelRequests": 0
+      },
+      "allow": {
+        "requests": 3,
+        "executions": 1,
+        "approvals": 0
+      },
+      "reject": {
+        "requests": 3,
+        "executions": 0,
+        "approvals": 1
+      },
+      "journey": {
+        "items": 6,
+        "secondMeeting": "16:30",
+        "manualRedo": true,
+        "invalidChoicePreserved": true,
+        "localDrafts": 7,
+        "externalWrites": 0
+      }
+    },
+    "pageErrors": 0,
+    "passed": true
+  },
+  "smoke": {
+    "option": "--smoke",
+    "base": "9cc192241fda3c8d37777e1e68174486c057557e",
+    "clientSha256": "17d390d603b35bae19d4b0c574762fb35351590f129db0f0c83fe550fb976b5e",
+    "checks": {
+      "zh": {
+        "groups": [
+          9,
+          6,
+          7
+        ],
+        "uniquePages": 22,
+        "draftPreserved": true,
+        "modelRequests": 0
+      },
+      "allow": {
+        "requests": 3,
+        "executions": 1,
+        "approvals": 0
+      },
+      "reject": {
+        "requests": 3,
+        "executions": 0,
+        "approvals": 1
+      },
+      "journey": {
+        "items": 6,
+        "secondMeeting": "16:30",
+        "manualRedo": true,
+        "manualEditInHistory": true,
+        "chatUndidManualEdit": true,
+        "invalidChoicePreserved": true,
+        "localDrafts": 7,
+        "externalWrites": 0
+      }
+    },
+    "screenshots": [
+      "journey-postpone.png",
+      "review-rejected.png"
+    ],
+    "pageErrors": 0,
+    "passed": true
+  }
+}

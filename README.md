@@ -26,6 +26,15 @@ Before upgrading, stop the instance, back up the ledger and workspace together, 
 
 This version requires Node.js `^24.22.3 || >=26.13.1` and dsh `0.3.0-rc.1`. Older hosts must use their matching plugin version in the table below.
 
+## Delegate from the desktop workspace in a source build
+
+Open **24PA Workspace** in the DSH sidebar. Confirm a dedicated folder on first use. Try “Schedule a product discussion tomorrow from 14:00 to 14:30 and an editorial meeting from 16:00 to 16:30. Add a todo to prepare the outline.” Samples fill an editable draft. Enter submits it and Shift + Enter adds a line.
+
+- Ask to move a meeting by half an hour, compare the original and proposed times, and choose the second option. Undo locally or open **View & adjust** to redo. Review the effects before reversing a batch.
+- **My agenda** distinguishes local drafts from platform results. Check connections for missing components, identity checks and permissions. Sign in through the official connector and confirm the intended destination before syncing. Enabling a brief has a separate confirmation.
+- **Auto review** shows the current DSH session mode and tool receipts. Check accepted changes against the original object. Local undo cannot recall a delivered message.
+- These features apply to a source build. Back up the ledger, workspace and host sessions together before the first startup migrates SQLite to schema 43. The published release has its own upgrade steps below.
+
 ## Why 24PA?
 
 - **More than a chatbot.** Move from a request to a work item, a Skill run, a platform object, and a traceable result — with schedules and follow-through built in.
