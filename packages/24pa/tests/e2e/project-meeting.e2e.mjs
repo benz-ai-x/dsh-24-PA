@@ -43,7 +43,14 @@ it('本人对话和桌面共用日程预览、确认与原件，修改和取消�
     expect(created).toMatchObject({ accepted: true, verified: true, revision: 2, start: new Date(slot(16).start).toISOString() });
     expect((await panel(second)).operationId).toBe(created.operationId);
     expect((await writes()).map(call => call[2])).toEqual(['create']);
+    // The CLI returned, but the local receipt was not committed before restart.
+    const loseReceipt = (card, receipt) => rows("update pa24.action_operation set status='unknown', receipt=$2 where id=$1",
+      [card.operationId, JSON.stringify(receipt)]);
+    const saved = event_id => ({ _externalResult: { data: { event: { event_id } } } });
+    const receipt = async card => (await rows('select status, receipt from pa24.action_operation where id=$1', [card.operationId]))[0];
+    await loseReceipt(created, saved(created.eventId));
     await f.reboot();
+    expect(await receipt(created)).toMatchObject({ status: 'succeeded', receipt: { settledBy: 'returned', eventId: created.eventId } });
     expect(await current()).toMatchObject({ state: 'completed', workId: created.workId, operationId: created.operationId });
     const follow = await ask('为什么安排在四点，上次答应的事项是什么？', { action: 'meeting_read', meetingId: id });
     expect(follow).toContain('交样稿'); expect(follow).toContain(created.operationId);
@@ -55,6 +62,19 @@ it('本人对话和桌面共用日程预览、确认与原件，修改和取消�
     const moved = await waitResult();
     expect(moved.eventId).toBe(created.eventId);
     expect(moved.start).toBe(new Date(slot(17).start).toISOString());
+    // A mismatched reply is never accepted. The explicit desktop check
+    // can use the original object's changed time if the reply was lost.
+    await loseReceipt(moved, saved('unrelated'));
+    const inspect = () => f.host.api('work.inspect', { workspaceBinding: f.binding, workId: moved.workId });
+    const detail = await inspect();
+    expect(detail.unsettled).toMatchObject([{ operationId: moved.operationId }]);
+    const recheck = () => rpc('work.recheck', { expectedRevision: detail.work.revision, workId: moved.workId });
+    expect((await recheck()).checks).toMatchObject([{ outcome: 'unresolved' }]);
+    expect((await receipt(moved)).status).toBe('unknown');
+    await loseReceipt(moved, {});
+    expect((await recheck()).checks).toMatchObject([{ outcome: 'settled', by: 'found', eventId: created.eventId }]);
+    expect((await recheck()).checks).toEqual([]);
+    expect((await inspect()).work.status).toBe(detail.work.status);
     const cancel = { action: 'meeting_prepare', meetingId: id, operation: 'cancel', expectedRevision: 3 };
     await ask('取消这场讨论，先让我看看', cancel);
     expect(await panel(await current(), 'dismiss')).toMatchObject({ state: 'dismissed' });
@@ -62,7 +82,13 @@ it('本人对话和桌面共用日程预览、确认与原件，修改和取消�
     await ask('确定要取消原日程，重新预览', { ...cancel, expectedRevision: 4 });
     await worker('calendar_cancel');
     await panel(await current());
-    expect(await waitResult()).toMatchObject({ action: 'calendar_cancel', eventId: created.eventId });
+    const cancelled = await waitResult();
+    expect(cancelled).toMatchObject({ action: 'calendar_cancel', eventId: created.eventId });
+    await loseReceipt(cancelled, saved(created.eventId));
+    await f.reboot();
+    expect(await receipt(cancelled)).toMatchObject({ status: 'succeeded', receipt: {
+      settledBy: 'returned', eventId: created.eventId, cancellationReadback: { active: false },
+    } });
     expect((await writes()).map(call => call[2])).toEqual(['create', 'patch', 'delete']);
     expect(await rows("select id from pa24.work_item where id like 'pa24-work-calendar-project-%'")).toHaveLength(3);
     expect(await rows("select * from pa24.project_meeting where state='confirmed'")).toHaveLength(3);

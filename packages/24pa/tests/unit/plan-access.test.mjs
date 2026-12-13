@@ -8,6 +8,9 @@ import { TaskPlanEngine } from '../../lib/task-plan-engine.js';
 import { taskPlanDraft } from '../../lib/task-plan.js';
 import { SkillRuns } from '../../lib/skill-runs.js';
 import { SourceRegistry, unknownCapabilities } from '../../lib/source-registry.js';
+import { OperationReceipts } from '../../lib/operation-receipts.js';
+import { ExternalOperations } from '../../lib/external-operations.js';
+import { SourceCalendarWrites } from '../../lib/source-calendar-writes.js';
 import { SourceCalendar } from '../../lib/source-calendar.js';
 import { SourceTodo } from '../../lib/source-todo.js';
 import { captureBusinessReads } from '../../lib/business-read-scope.js';
@@ -177,8 +180,8 @@ it('计划摘要只报告有原凭据的本地待办，日常列表仍保留历�
 });
 
 const identity = () => ({ requestId: randomUUID(), requestHash: randomUUID() });
-async function queued() {
-  const { entry, version } = await managedSkill(db, { tools: ['pa24_work'], actions: ['calendar_query'] });
+async function queued(actions = ['calendar_query']) {
+  const { entry, version } = await managedSkill(db, { tools: ['pa24_work'], actions });
   const sessionId = 'access', binding = 'workspace', cwd = LEDGER.workspacePath, context = () => ({ binding, repos, cwd, sessionId });
   const startBusiness = vi.fn(), available = { tools: ['pa24_work'], permission: 'granted', enabled: true };
   const events = [];
@@ -232,4 +235,44 @@ it('已采用首条输入的预算唤醒也复验，来源停用后保留同一�
   expect(await runs.resumeBudgetInput(run.id, run.session_id)).toBe(true);
   expect(await repos.skillRuns.get(run.id)).toMatchObject({ status: 'waiting', progress: expect.stringContaining('已变更') });
   expect((await repos.runControls.get(run.id)).state.blocks).toMatchObject([{ key: 'current-plan', kind: 'authorization' }]);
+});
+
+it('计划已获平台回执而补账中断，按原决定补记一次，不以当前配置或其他运行代替', async () => {
+  const action = 'calendar_create';
+  const { run } = await queued([action]);
+  const item = await repos.workItems.get(run.work_item_id);
+  expect(await repos.skillRuns.claimLaunch(run.id, '启动')).toBe(true);
+  const args = { action, summary: '原计划', start: range.from, end: range.to };
+  await repos.skillRuns.beginCall(run.id, 'original', 'pa24_work', args);
+  const bound = await access.action(run.snapshot.plan.authorization, action, args);
+  const external = new ExternalOperations(() => repos.operations);
+  const lark = vi.fn(async () => ({ data: { event: { event_id: 'original-event', summary: args.summary } } }));
+  const reader = { object: vi.fn(async () => { throw Error('已知回执可补记，回读另行核验'); }) };
+  const writer = new SourceCalendarWrites({ config: () => config, registry, reader, repos: () => repos, external, gate, lark });
+  vi.spyOn(repos.sourceProjection, 'recordReceipt').mockRejectedValueOnce(Error('本地补账中断'));
+  await expect(writer.write(item, 'create', bound)).rejects.toThrow(/本地补账中断/);
+  const [op] = await repos.operations.forWork(item.id);
+  const receipts = new OperationReceipts({ repos: () => repos, checkedWorkspace: async () => repos, registry,
+    inFlight: id => external.inFlight(id), reader: () => reader, calendar: () => writer, sanitize: value => value });
+  expect(await repos.operations.unsettledWork()).toEqual([item.id]);
+  await expect(repos.skillRuns.checkNewWork(run.skill_id)).rejects.toThrow(/待核对/);
+  const restore = params => db.query('update pa24.action_operation set params=$2 where id=$1', [op.id, JSON.stringify(params)]);
+  await restore({ ...op.params, request: { ...op.params.request, summary: '已篡改' } });
+  expect(await receipts.recheck(item.id)).toMatchObject([{ outcome: 'unresolved' }]);
+  await restore(op.params);
+  connection = 'replaced';
+  expect(await receipts.recheck(item.id)).toMatchObject([{ outcome: 'unresolved' }]);
+  expect(reader.object).not.toHaveBeenCalled();
+  connection = 'first';
+  config.sources.defaults.calendar = 'B';
+  await receipts.recover();
+  expect(await repos.operations.get(op.id)).toMatchObject({ status: 'succeeded',
+    receipt: { settledBy: 'returned', eventId: 'original-event', sourceId: 'A' } });
+  expect(await repos.skillRuns.unresolvedOperations(item.id)).toEqual([]);
+  expect(await receipts.recheck(item.id)).toEqual([]);
+  expect(lark).toHaveBeenCalledTimes(1);
+  expect(reader.object).toHaveBeenCalledTimes(1);
+  expect((await repos.skillRuns.get(run.id)).status).toBe('running');
+  expect((await repos.skillRuns.calls(run.id))[0].status).toBe('running');
+  expect((await db.query('select id from pa24.outbox')).rows).toEqual([]);
 });
