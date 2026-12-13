@@ -116,8 +116,9 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
     return workId;
   }
 
-  it.each(['pa24_route', 'pa24_delegate'])('%s 省略目标也只能查原话点名的团队日历', async tool => {
-    const f = await opened(), quote = '只查团队日历';
+  it.each(['pa24_route', 'pa24_delegate'].flatMap(tool =>
+    ['只查团队日历', '查团队日历的冲突'].map(quote => [tool, quote])))('%s 省略目标也只能查原话点名的团队日历 %s', async (tool, quote) => {
+    const f = await opened();
     await ownerMessage(f, EVENT_E, '今天最重要的三件事完成了吗？另外' + quote);
     const workId = await acceptMixedLookup(f, quote, tool, LINE_A);
     await until(() => f.launches() === 1, 'calendar worker');
@@ -162,7 +163,7 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
   });
 
   it.each(['pa24_route', 'pa24_delegate'])('%s 只提项目名不授予日历读取', async tool => {
-    for (const [name, quote] of [['Apollo', 'check Apollo'], ['Apollo', '查 Apollo'], ['今日头条', '查今日头条'], ['今日工作', '今日工作例会几点开']]) {
+    for (const [name, quote] of [['Apollo', 'check Apollo'], ['Apollo', '查 Apollo'], ['Apollo', '查 Apollo 的冲突'], ['今日头条', '查今日头条'], ['今日工作', '今日工作例会几点开']]) {
       const f = await routingFixture({ router: true, stubLark: true,
         config: { sources: { ...SOURCES, mappings: [{ domain: 'calendar', kind: 'project', name, sourceId: TEAM.id }] } } });
       cleanup.push(() => f.cleanup());

@@ -98,16 +98,18 @@ function calendarSelector(words: string, sources: SourceConfiguration) {
     for (const phrase of [body, object]) {
       if (!label || !phrase.startsWith(label)) continue;
       const tail = phrase.slice(label.length);
+      const explicitCalendar = !mapped && /(?:日历|日程|\bcalendar\b|\bschedule\b)/u.test(label);
       if (!tail) {
         // Check both the original and date-stripped object. "今日" can
         // itself be part of a company name. A project alone is never enough.
-        if (mapped || !withVerb || !/(?:日历|日程|\bcalendar\b|\bschedule\b)/u.test(label)) return clarify();
+        if (!explicitCalendar || !withVerb) return clarify();
         matches.add(sourceId);
         continue;
       }
       if (!/^[\s的]/u.test(tail)) continue;
       const subject = tail.trim().replace(/^的/u, '').replace(date, '');
-      if (english ? englishSubject.test(subject) : calendarSubject(subject, withVerb)) matches.add(sourceId);
+      if (explicitCalendar && withVerb && subject === '冲突') matches.add(sourceId);
+      else if (english ? englishSubject.test(subject) : calendarSubject(subject, withVerb)) matches.add(sourceId);
     }
   }
   if (matches.size > 1) return clarify();
