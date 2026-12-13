@@ -49,8 +49,12 @@ async function loadSkill(skill, index) {
   await writeFile(scriptPath, JSON.stringify({ steps: [{ tool: { name: 'skill', input: { name: skill } } }, { text: `已加载 ${skill} 技能。` }] }));
   const { marker, turn } = await promptLocal(host, llm, localSessionId, `加载 ${skill} 技能`, `connectors-local-${index}`);
   const call = await until(() => turn().find(row => requestText(row).includes(marker)), `${skill} 技能请求`, host);
-  const answer = await until(() => turn().slice(turn().indexOf(call) + 1).find(row => row.toolResults.length > 0), `${skill} 技能加载`, host);
-  return { call, result: answer.toolResults.join('') };
+  // Logging the incoming tool result precedes consuming the scripted reply. Wait for
+  // both before the next skill replaces the script, and ignore earlier turns' results.
+  const answer = await until(() => turn().slice(turn().indexOf(call) + 1).find(row =>
+    row.step && row.toolResults.length > call.toolResults.length && requestText(row).includes(marker)), `${skill} 技能加载`, host);
+  expect(call.step?.tool).toMatchObject({ name: 'skill', input: { name: skill } });
+  return { call, result: answer.toolResults.slice(call.toolResults.length).join('') };
 }
 
 describe.skipIf(!version)('官方连接器共载（真实 Loader，当前宿主基线）', () => {

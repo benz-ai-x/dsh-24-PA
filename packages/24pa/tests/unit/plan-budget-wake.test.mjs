@@ -174,3 +174,50 @@ it('迟到的旧检查和未提交结论不能覆盖已经发出的唤醒，另�
   expect(await service().inputs(run.id, session, [wake])).toEqual([]);
   expect(await repos.modelBudget.releases()).toHaveLength(1);
 });
+
+it.each(['新放行', '旧快照'])('上次放行唤醒已用，子任务新通知只采用一次（%s）', async phase => {
+  const notice = text => ({ id: randomUUID(), role: 'user', content: [{ type: 'text', text }],
+    source: { kind: 'subagent-settled', senderSessionId: 'child', form: 'notice' } });
+  const first = notice('子任务预算等待'), second = notice('子任务已完成');
+  await repos.skillRuns.input(run.id, first, true, session.id);
+  await service().poll();
+  const old = control();
+  events.push(splice([old]));
+  expect(await service().inputs(run.id, session, [old])).toEqual([first]);
+  events.push({ type: 'turn/start', data: { turn: 2 } }, splice([], 1), { type: 'step/start', data: { turn: 2, step: 1 } },
+    { type: 'user/message', data: first }, { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } });
+  expect(await gate(2)).toMatchObject({ allowed: true });
+  expect(await gate(3)).toMatchObject({ allowed: false });
+  await repos.skillRuns.input(run.id, second, true, session.id);
+  await restart();
+  permit = await repos.modelBudget.grant({ ...command, id: randomUUID() });
+  if (phase === '旧快照') {
+    expect(await repos.modelBudget.claimWake(permit, [old, second], 1)).toBe(true);
+    expect(await repos.modelBudget.beginWake(permit.id)).toBe(true);
+  } else {
+    await service().poll();
+    expect((await receipt()).record.originals).toEqual([second]);
+  }
+  const next = control();
+  events.push(splice([next]));
+  expect(await service().inputs(run.id, session, [next])).toEqual([second]);
+  expect(await gate(3)).toMatchObject({ allowed: true });
+  expect(await gate(4)).toMatchObject({ allowed: false });
+  expect(await repos.modelBudget.requests()).toHaveLength(3);
+});
+
+it.each(['编号', '来源', '正文'])('旧快照里%s不同的输入不能被当成用过的放行指令丢弃', async field => {
+  await service().poll();
+  const old = control();
+  await service().inputs(run.id, session, [old]);
+  expect(await gate(2)).toMatchObject({ allowed: true });
+  expect(await gate(3)).toMatchObject({ allowed: false });
+  permit = await repos.modelBudget.grant({ ...command, id: randomUUID() });
+  const message = structuredClone(old);
+  if (field === '编号') message.id = randomUUID();
+  if (field === '来源') message.source.rpcId = randomUUID();
+  if (field === '正文') message.content[0].text = '请保留这条补充';
+  expect(await repos.modelBudget.claimWake(permit, [message], 1)).toBe(true);
+  expect(await repos.modelBudget.beginWake(permit.id)).toBe(true);
+  expect(await service().inputs(run.id, session, [control()])).toEqual([message]);
+});

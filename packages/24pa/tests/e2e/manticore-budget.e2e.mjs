@@ -151,6 +151,13 @@ it.each([false, true])('原生子任务的模型也受预算控制，主子同�
   }
   const completed = await detail(run.id);
   expect(completed.run.status).toBe('completed');expect(released.some(id=>id!==run.session_id)).toBe(true);
+  if (!cluster) {
+    const permits = (await summary()).releases.filter(item => item.run_id === run.id);
+    const controls = new Set(permits.flatMap(item => item.record.control ? [item.record.control.id] : []));
+    expect(controls.size).toBeGreaterThan(0);
+    // A wake that delivered a pending input may not appear as a user message. It still belongs only to that permit.
+    expect(permits.flatMap(item => item.record.originals ?? []).filter(input => controls.has(input.id))).toEqual([]);
+  }
   // Seen a few times alone and under load: this call comes back "failed" (#298). Show the receipt when it does.
   const bashCall = completed.calls.find(row => row.tool === 'bash');
   expect(bashCall, JSON.stringify(bashCall)).toMatchObject({ status: 'returned' });
