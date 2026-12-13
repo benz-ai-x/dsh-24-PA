@@ -166,3 +166,52 @@ it('多来源只保存明确指定的同平台同类目标，不改变默认日�
   const moved = await say('把产品讨论同步到企微', { action: 'desktop_adjust', target: 'wecom' });
   expect(meetings(moved.state)[0]).not.toHaveProperty('destinationId');
 });
+
+it('取消和澄清也有去重回执。重启后重投同一“撤销”不会撤掉上次保存的待办', async () => {
+  await speak('prepare');
+  const before = (await speak('another')).state;
+  await speak('postpone', 'ask');
+  await speak('undo', 'cancel');
+  expect((await speak('undo', 'cancel')).repeated).toBe(true);
+  desk = new DesktopConversation();
+  expect((await speak('undo', 'cancel')).state).toEqual(before);
+  expect((await speak('postpone', 'ask')).state.choice).toBeUndefined();
+  expect(await read()).toEqual(before);
+});
+
+it('不把否定和不存在的时间、日期、标题当成确认，避免跨类别和名称子串误改', async () => {
+  const first = (await speak('prepare')).state;
+  const sync = text => say(text, journey.sync[1]);
+  await expect(say('今天的会议推迟半小时', journey.postpone[1])).rejects.toThrow(/对应/);
+  await expect(sync('把预算待办同步到飞书')).rejects.toThrow(/对应/);
+  await expect(sync('把产品讨论和没有的待办同步到飞书')).rejects.toThrow(/对应/);
+  await speak('postpone');
+  const negative = await say('不是选题会', { action: 'desktop_choose' });
+  expect(negative.needsChoice).toBe(true);
+  expect(negative.state.items).toEqual(first.items);
+  await speak('undo');
+  const quote = '明天 15:00 到 15:30 安排讨论';
+  await say(quote, { action: 'desktop_prepare', drafts: [{ kind: 'event', quote, title: '讨论', time: '15:00', end: '15:30' }] });
+  const result = (await sync('把产品讨论同步到飞书')).state;
+  expect(meetings(result).map(row => row.target)).toEqual(['feishu', undefined, undefined]);
+});
+
+it('单一待办不能代替会议，重复引用原话同一待办只记一次', async () => {
+  const [text, args] = journey.another;
+  const first = await say(text, { ...args, drafts: [...args.drafts, { ...args.drafts[0], quote: text }] });
+  expect(first.state.items).toHaveLength(1);
+  await expect(say('把会议同步到飞书', journey.sync[1])).rejects.toThrow(/对应/);
+  expect((await read()).items).toEqual(first.state.items);
+});
+
+it('明确预设才补会议时长，独立待办没有截止日期。修改时长后不再标为默认值', async () => {
+  scope.meetingDurationMinutes = 45;
+  const { state } = await say('明天14点开周会，另外记一个待办买米', { action: 'desktop_prepare', drafts: [
+    { kind: 'event', quote: '明天14点开周会', title: '周会', time: '14:00' },
+    { kind: 'todo', quote: '另外记一个待办买米', title: '买米' },
+  ] });
+  expect(state.items[0]).toMatchObject({ time: '14:00', end: '14:45', defaultMinutes: 45 });
+  expect(state.items[1]).not.toHaveProperty('date');
+  const changed = await panel(state, 'edit', { id: state.items[0].id, patch: { end: '14:30' } });
+  expect(changed.state.items[0]).not.toHaveProperty('defaultMinutes');
+});

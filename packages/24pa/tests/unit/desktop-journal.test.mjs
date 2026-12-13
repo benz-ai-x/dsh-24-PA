@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { WorkspaceBackup } from '../../lib/backup.js';
 import { inspectRecovery, sessionReferences } from '../../lib/backup-restore.js';
 import { workspaceLedgerIdentity } from '../../lib/ledger-identity.js';
-import { desktopRead, desktopBind, desktopCommit, desktopReverse } from '../../lib/desktop-journal.js';
+import { desktopRead, desktopBind, desktopCommit, desktopReverse, needsConfirmation } from '../../lib/desktop-journal.js';
 import { createRepos } from '../../lib/repo.js';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { rewindLedger } from '../helpers/ledger-rewind.mjs';
@@ -169,14 +169,39 @@ it('体验模式的同一会话在首次绑定后继续，不继承其他会话�
   const file = join(root, 'demo.db');
   db = new SqliteDb(file);
   await db.migrate({ ...ledger, ownerOpenId: '' });
+  await createRepos(db).workspaceState.save(ledger.workspacePath, { localSessionId: 'local' });
   const anon = { ...scope, db, owner: '' };
   const original = await desktopCommit(anon, chat(0, event));
   await desktopCommit({ ...anon, sessionId: 'other' }, chat(0, todo));
   await db.migrate(ledger);
   scope.db = db;
+  const owners = async () => (await db.query('select session_id, owner_open_id from pa24.desktop_item order by session_id')).rows;
+  expect(await owners()).toEqual([{ session_id: 'local', owner_open_id: 'owner' }, { session_id: 'other', owner_open_id: '' }]);
+  const writes = async () => (await db.query('select total_changes() as n')).rows[0].n;
+  const beforePolling = await writes();
   expect(await desktopRead(scope)).toEqual(original);
+  expect(await desktopRead(scope)).toEqual(original);
+  expect((await desktopRead({ ...scope, sessionId: 'other' })).items).toEqual([]);
+  expect(await writes()).toBe(beforePolling);
   await expect(desktopRead(anon)).rejects.toThrow();
   expect((await reverse(original, 'undo')).items).toEqual([]);
   await expect(db.migrate({ ...ledger, ownerOpenId: 'other' })).rejects.toThrow();
   await expect(desktopRead({ ...scope, owner: 'other' })).rejects.toThrow();
+});
+
+it('默认时长只在日程上且须匹配起止时间。撤销和重做共用服务端确认范围', async () => {
+  const withDefault = { ...event, defaultMinutes: 30 };
+  for (const item of [{ ...todo, defaultMinutes: 30 }, { ...event, defaultMinutes: 15 },
+    { ...event, defaultMinutes: 30.5 }, { ...event, defaultMinutes: 0 }]) {
+    await expect(desktopCommit(scope, chat(0, item))).rejects.toThrow();
+  }
+  const first = await desktopCommit(scope, chat(0, withDefault));
+  expect(first.undo.needConfirm).toBe(false);
+  const replacement = await desktopCommit(scope, chat(1, todo));
+  expect(replacement.undo.needConfirm).toBe(true);
+  expect(needsConfirmation(replacement.undo)).toBe(true);
+  await expect(reverse(replacement, 'undo')).rejects.toThrow(/确认/);
+  const restored = await reverse(replacement, 'undo', true);
+  expect(restored.redo.needConfirm).toBe(true);
+  expect(restored.items).toEqual([withDefault]);
 });

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { localDay as calendarDay } from './calendar-time.js';
-import type { DesktopItem, DesktopState, DesktopStep } from './desktop-journal.js';
+import { matchAdjustment } from './desktop-selection.js';
+import type { DesktopItem, DesktopState } from './desktop-journal.js';
 
 type Input = Record<string, unknown>;
 type Kind = DesktopItem['kind'];
@@ -72,9 +73,9 @@ export function desktopGaps(items: DesktopItem[]) {
 
 /** The model identifies spans and normalizes civil times. Neither its object
  * identifiers nor its assumptions about permissions enter the ledger. */
-export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, drafts: unknown, today: string) {
+export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, drafts: unknown, today: string, defaultMinutes?: number | null) {
   if (!Array.isArray(drafts) || !drafts.length || drafts.length > 32) throw new Error('请按原话逐项列出交办。');
-  const result = items.slice(), seen = new Set<string>();
+  const result = items.slice(), spans = new Map<string, string[]>();
   let inherited: string | undefined;
   for (const raw of drafts as Input[]) {
     const kind = raw?.kind as Kind, quote = optional(raw?.quote);
@@ -87,22 +88,29 @@ export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, draft
     if (kind === 'brief' && !/晨报|早报|brief/i.test(quote)) throw new Error('请核对晨报要求。');
     if (kind === 'note' && !/笔记|记录|记下|note/i.test(message.text)) throw new Error('请确认是否记录笔记。');
     if ((kind === 'event' || kind === 'todo') && target && !write.test(quote)) throw new Error('尚未要求同步这项日程或待办，请留在本地。');
-    const key = JSON.stringify([kind, target, title, quote]);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const key = JSON.stringify([kind, target, title, raw.day, raw.time, raw.end, raw.repeat]);
+    const same = spans.get(key) || [];
+    if (same.some(span => span.includes(quote) || quote.includes(span))) continue;
+    spans.set(key, [...same, quote]);
     if (kind === 'access' && result.some(item => item.kind === kind && item.target === target)) continue;
-    const item: DesktopItem = { id: 'd-' + digest(message.id + key).slice(0, 32), kind, title, quote, sourceId: message.id };
+    const item: DesktopItem = { id: 'd-' + digest(JSON.stringify([message.id, key, quote])).slice(0, 32), kind, title, quote, sourceId: message.id };
     if (target) item.target = target;
     if (kind === 'event' || kind === 'todo') {
       const explicit = /后天/.test(quote) ? onDay('tomorrow', onDay('tomorrow', today)!) :
         /明天|明日|tomorrow/i.test(quote) ? 'tomorrow' : /今天|今日|today/i.test(quote) ? 'today' : raw.day;
-      inherited = onDay(explicit, today, inherited);
-      if (inherited) item.date = inherited;
+      // An untimed todo does not inherit a deadline from the last event.
+      const canInherit = kind === 'event' || !!raw.time;
+      const day = onDay(explicit, today, canInherit ? inherited : undefined);
+      if (day) item.date = inherited = day;
     }
     if (['event', 'todo', 'brief'].includes(kind) && optional(raw.time)) item.time = optional(raw.time);
     if (kind === 'event' && optional(raw.end)) {
       if (!/(?:到|至|[-–—~～]|分钟|小时|半个?钟|until|to\b|minutes?|hours?)/i.test(quote)) throw new Error('没有给出结束时间，请先保留未定时长。');
       item.end = optional(raw.end);
+    }
+    if (kind === 'event' && !item.end && item.time && defaultMinutes && minutes(item.time) + defaultMinutes < 1440) {
+      item.end = format(minutes(item.time) + defaultMinutes);
+      item.defaultMinutes = defaultMinutes;
     }
     if (kind === 'brief' && (raw.repeat === 'daily' || raw.repeat === 'weekdays')) item.repeat = raw.repeat;
     if (kind === 'note') {
@@ -126,7 +134,10 @@ export function editDraft(item: DesktopItem, patch: unknown) {
       throw new Error('只能微调草稿的可编辑字段。');
     }
   }
-  return validateRange({ ...item, ...patch });
+  const updated = validateRange({ ...item, ...patch });
+  if (updated.defaultMinutes && updated.time && updated.end && minutes(updated.end) - minutes(updated.time) !== updated.defaultMinutes)
+    delete updated.defaultMinutes;
+  return updated;
 }
 
 function shift(item: DesktopItem, delta: number) {
@@ -136,46 +147,18 @@ function shift(item: DesktopItem, delta: number) {
   return { ...item, time: format(from), ...(typeof to === 'number' ? { end: format(to) } : {}) };
 }
 
-export function chooseByWords(items: DesktopItem[], text: string) {
-  const ordinal = /^(?:选|改|就|选择)?第?([一二三四五六七八九十两\d]+)(?:个|项|条|场|号|次)?(?:那场|那个|吧|的)?[。！! ]*$/.exec(text.trim());
-  if (ordinal) {
-    const n = Number(ordinal[1]) || '一二三四五六七八九十'.indexOf(ordinal[1]!.replace('两', '二')) + 1;
-    return items.filter((_, i) => i === n - 1);
-  }
-  const clock = /(上午|下午|晚上|早上|中午)?\s*([零一二三四五六七八九十两\d]+)(?:[:：点时])(\d{2}|半)?/.exec(text);
-  let matches = items;
-  if (clock) {
-    const digits = clock[2]!.replace('两', '二');
-    let hour = /^\d+$/.test(digits) ? Number(digits) : digits.split('').reduce((sum, c) => sum + '零一二三四五六七八九十'.indexOf(c), 0);
-    if (hour < 12 && ['下午', '晚上', '中午'].includes(clock[1] || '')) hour += 12;
-    const time = format(hour * 60 + (clock[3] === '半' ? 30 : Number(clock[3] || '0')));
-    matches = matches.filter(item => item.time === time);
-  }
-  const named = matches.filter(item => text.includes(item.title));
-  return named.length ? named : clock ? matches : [];
-}
-
-export function propose(items: DesktopItem[], text: string, args: Input, today: string): DesktopChoice & { all: boolean } {
+export function propose(items: DesktopItem[], text: string, args: Input, today: string): DesktopChoice & { applyAllNamedMatches: boolean } {
   const sync = write.test(text);
   const target = targetOf(args.target, text);
-  const kind = /待办|todo/i.test(text) ? 'todo' : /会议|场会|日程|meeting/i.test(text) ? 'event'
-    : /晨报|brief/i.test(text) ? 'brief' : args.kind;
   if (sync && !target) throw new Error('要同步到哪个应用？');
   const candidates = items.filter(item => !boundItem(item) && (sync ? ['event', 'todo'].includes(item.kind) :
-    item.kind === kind && (kind !== 'access' || target && item.target === target)));
-  const named = candidates.filter(item => text.includes(item.title));
-  const source = text.split(/改到|推迟|提前|改成|移到|顺延|推后|往后/)[0]!;
-  const timed = chooseByWords(named.length ? named : candidates, source);
-  const specifiesTime = /[零一二三四五六七八九十两\d](?:点|时|[:：]\d)/.test(source);
-  if (specifiesTime && !timed.length) throw noMatch();
-  // An unknown title is not a generic request to change any meeting.
-  const qualifier = source.replace(/^(?:请|帮我|把|将|那个|一下|这个|我的|明天|今天|的|全部|所有|\s)+/, '');
-  if (!named.length && !specifiesTime && /.+(?:会议|日程|待办)$/.test(qualifier) &&
-      !/第[一二三四五六七八九十\d]+/.test(source)) throw noMatch();
-  const ordinal = /第([一二三四五六七八九十\d]+)(?:场|个|条|项)/.exec(source);
-  const selected = ordinal ? chooseByWords(candidates, ordinal[0]) : timed.length ? timed : named.length ? named : candidates;
-  if (!selected.length || (!named.length && !ordinal && !timed.length && kind !== 'access' &&
-    !/会议|日程|待办|晨报|全部|所有|meeting|todo|brief/i.test(text))) throw noMatch();
+    item.kind === args.kind && (item.kind !== 'access' || target && item.target === target)));
+  const access = args.kind === 'access' && !sync;
+  if (access && !(args.paused === true ? /暂缓|跳过|稍后|先不接|skip|pause|later/i : /继续|恢复|resume|continue/i).test(text))
+    throw noMatch();
+  const { selected, applyAllNamedMatches } = access ? { selected: candidates, applyAllNamedMatches: false }
+    : matchAdjustment(candidates, text, today, sync);
+  if (!selected.length) throw noMatch();
   const options = selected.map(before => {
     let after: DesktopItem;
     if (sync) {
@@ -197,12 +180,7 @@ export function propose(items: DesktopItem[], text: string, args: Input, today: 
     }
     return { before, after: validateRange(after) };
   });
-  return { id: randomUUID(), options, all: sync && named.length > 1 && new Set(named.map(i => i.title)).size === named.length };
-}
-
-export function requiresPreview(step: DesktopStep) {
-  return !!step.locked?.length || step.before.length > 1 || step.after.length > 1 ||
-    [...step.before, ...step.after].some(item => item.kind === 'access');
+  return { id: randomUUID(), options, applyAllNamedMatches };
 }
 
 export function extractNote(state: DesktopState, note: DesktopItem) {

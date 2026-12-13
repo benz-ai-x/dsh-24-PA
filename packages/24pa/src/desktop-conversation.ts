@@ -1,6 +1,7 @@
 import { desktopCommit, desktopRead, desktopReverse, type DesktopItem, type DesktopScope, type DesktopState } from './desktop-journal.js';
-import { chooseByWords, desktopGaps, digest, editDraft, extractNote, localDay, prepareDrafts, propose,
-  requireInstruction, requiresPreview, type DesktopChoice, type OwnerMessage } from './desktop-intent.js';
+import { chooseByWords } from './desktop-selection.js';
+import { desktopGaps, digest, editDraft, extractNote, localDay, prepareDrafts, propose,
+  requireInstruction, type DesktopChoice, type OwnerMessage } from './desktop-intent.js';
 
 type Direction = 'undo' | 'redo';
 interface Pending {
@@ -13,6 +14,7 @@ type Input = Record<string, unknown>;
 export interface DesktopContext extends DesktopScope {
   authority: string;
   timeZone: string;
+  meetingDurationMinutes?: number | null;
   destinations?: { id: string; name: string; domain: string; platform: string }[];
 }
 
@@ -75,16 +77,24 @@ export class DesktopConversation {
       return { state: this.view(scope, next), status: 'local', external: false };
     };
     const replace = (changes: DesktopItem[]) => state.items.map(item => changes.find(row => row.id === item.id) || item);
+    // A retry must not reinterpret a cancelled change as "undo the prior
+    // edit", even across a restart. Unchanged commits store a request receipt
+    // without a revision, a draft write, or a position in the undo stack.
+    const acknowledge = async (label: string) => desktopCommit(scope, {
+      origin, requestId, expectedRevision, label, items: state.items,
+    });
 
     if (op === 'cancel' || op === 'undo' && state.choice) {
       if (!this.pending || (!message && state.choice && input.choiceId !== state.choice.id)) throw stale();
+      const unchanged = await acknowledge('取消待选调整');
       this.pending = undefined;
-      return { state: this.view(scope, await desktopRead(scope)), cancelled: true };
+      return { state: this.view(scope, unchanged), cancelled: true };
     }
     if (op === 'undo' || op === 'redo') {
       const step = state[op];
       if (!step) throw new Error(op === 'undo' ? state.undoUnavailable || '当前没有可撤销的本地修改。' : '当前没有可重做的本地修改。');
-      if (message && requiresPreview(step)) {
+      if (message && step.needConfirm) {
+        await acknowledge('等待本人确认范围');
         this.pending = { identity, revision: state.revision, reversal: op };
         return { state: this.view(scope, state), needsConfirmation: true };
       }
@@ -98,18 +108,22 @@ export class DesktopConversation {
       const choice = state.choice;
       if (!choice || (!message && input.choiceId !== choice.id)) throw stale();
       const candidates = choice.options.map(o => o.before);
-      const selected = message ? chooseByWords(candidates, message.text) : candidates.filter(item => item.id === input.id);
-      if (selected.length !== 1) return { state, needsChoice: true, reason: '未选中，请按原编号、名称或时间选择。' };
+      const selected = message ? chooseByWords(candidates, message.text, today) : candidates.filter(item => item.id === input.id);
+      if (selected.length !== 1) {
+        await acknowledge('等待有效选择');
+        return { state, needsChoice: true, reason: '未选中，请按原编号、名称或时间选择。' };
+      }
       const change = choice.options.find(o => o.before.id === selected[0]!.id)!;
       return commit('调整 · ' + change.before.title, replace([change.after]));
     }
     if (message && op === 'prepare') {
-      const items = prepareDrafts(state.items, message, input.drafts, today);
+      const items = prepareDrafts(state.items, message, input.drafts, today, scope.meetingDurationMinutes);
       return commit('交办 · ' + (items.length - state.items.length) + ' 项', items);
     }
     if (message && op === 'adjust') {
-      const { all, ...choice } = propose(state.items, message.text, input, today);
-      if (!all && choice.options.length > 1) {
+      const { applyAllNamedMatches, ...choice } = propose(state.items, message.text, input, today);
+      if (!applyAllNamedMatches && choice.options.length > 1) {
+        await acknowledge('等待选择事项');
         this.pending = { identity, revision: state.revision, choice };
         return { state: this.view(scope, state), needsChoice: true };
       }
@@ -117,7 +131,7 @@ export class DesktopConversation {
     }
     if (op === 'extract') {
       const notes = state.items.filter(i => i.kind === 'note');
-      const matches = message ? (notes.length === 1 ? notes : chooseByWords(notes, message.text)) : notes.filter(i => i.id === input.id);
+      const matches = message ? (notes.length === 1 ? notes : chooseByWords(notes, message.text.replace(/(?:转成|转为|变成|提取为)待办.*$/, ''), today)) : notes.filter(i => i.id === input.id);
       if (matches.length !== 1 || message && !/待办|todo/i.test(message.text)) throw new Error('请指明要转成待办的原笔记。');
       return commit('笔记转待办 · ' + matches[0]!.title, extractNote(state, matches[0]!));
     }

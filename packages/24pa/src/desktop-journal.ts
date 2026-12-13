@@ -22,6 +22,7 @@ export interface DesktopItem {
   date?: string;
   time?: string;
   end?: string;
+  defaultMinutes?: number;
   repeat?: 'daily' | 'weekdays';
   target?: 'feishu' | 'wecom';
   sourceId?: string;
@@ -44,6 +45,7 @@ export interface DesktopStep {
   after: DesktopItem[];
   /** Already accepted items in the same batch. Never part of the reversal. */
   locked?: string[];
+  needConfirm?: boolean;
 }
 
 export interface DesktopEntry {
@@ -122,7 +124,7 @@ const scoped = 'owner_open_id = $1 and session_id = $2';
 const outdated = () => new Error('交办已在别处修改，请刷新并核对最新内容。');
 const locked = () => new Error('事项已由业务受理，不能用本地撤销修改。请先核对原回执，再单独预览和确认变更。');
 const present = (value: unknown): value is string => typeof value === 'string' && !!value.trim() && !value.includes('\0');
-const fields = new Set(['id', 'kind', 'title', 'date', 'time', 'end', 'repeat', 'target', 'sourceId', 'quote', 'destinationId', 'done', 'paused', 'body', 'workId', 'planId']);
+const fields = new Set(['id', 'kind', 'title', 'date', 'time', 'end', 'defaultMinutes', 'repeat', 'target', 'sourceId', 'quote', 'destinationId', 'done', 'paused', 'body', 'workId', 'planId']);
 const ids = (step: DesktopStep) => [...new Set([...step.before, ...step.after].map(item => item.id))];
 const bound = (item?: DesktopItem) => !!(item?.workId || item?.planId);
 const key = (scope: DesktopScope) => [scope.owner, scope.sessionId];
@@ -136,11 +138,15 @@ function effects(step: DesktopStep): Effect[] {
 
 function validate(item: DesktopItem) {
   const day = item?.date;
+  const minutes = (time: string) => 60 * Number(time.slice(0, 2)) + Number(time.slice(3));
   if (!item || Object.keys(item).some(name => !fields.has(name)) || !present(item.id) || !present(item.title)
     || !['event', 'todo', 'brief', 'note', 'access'].includes(item.kind)
     || (day !== undefined && (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)
       || !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day))
     || [item.time, item.end].some(t => t !== undefined && (typeof t !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))
+    || (item.defaultMinutes !== undefined && (item.kind !== 'event' || !item.time || !item.end
+      || !Number.isSafeInteger(item.defaultMinutes) || item.defaultMinutes < 1 || item.defaultMinutes > 1440
+      || minutes(item.end) - minutes(item.time) !== item.defaultMinutes))
     || (item.repeat !== undefined && !['daily', 'weekdays'].includes(item.repeat))
     || (item.target !== undefined && !['feishu', 'wecom'].includes(item.target))
     || [item.done, item.paused].some(v => v !== undefined && typeof v !== 'boolean')
@@ -182,12 +188,15 @@ function diff(items: DesktopItem[], input: DesktopCommit): DesktopStep {
   return step;
 }
 
+export function needsConfirmation(step: DesktopStep): boolean {
+  return ids(step).length > 1 || !!step.locked?.length || [...step.before, ...step.after].some(item => item.kind === 'access');
+}
+
 function reversal(state: DesktopState, input: DesktopReverse): DesktopStep {
   const step = state[input.direction];
   if (!step) throw new Error(input.direction === 'undo' ? state.undoUnavailable : '当前没有可重做的本地修改。');
   if (!present(input.stepId) || input.stepId !== step.id) throw outdated();
-  if ((ids(step).length > 1 || step.locked?.length || [...step.before, ...step.after].some(item => item.kind === 'access'))
-      && input.confirm !== true) throw new Error('请先核对本轮变更范围和已受理的事项，再确认。');
+  if (needsConfirmation(step) && input.confirm !== true) throw new Error('请先核对本轮变更范围和已受理的事项，再确认。');
   const undo = input.direction === 'undo';
   return { id: step.id, label: step.label, before: undo ? step.after : step.before, after: undo ? step.before : step.after };
 }
@@ -230,8 +239,9 @@ async function read(tx: PaQueryer, scope: DesktopScope) {
     order by revision desc`, key(scope))).rows;
   if (stack.length > LIMIT || [...entries, ...stack].some(row => row.workspace_id !== scope.workspaceId)) throw outdated();
   const items = rows.map(fromRow);
-  const undo = stack.find(row => row.direction === 'undo')?.delta ?? null;
-  const redo = stack.findLast(row => row.direction === 'redo')?.delta ?? null;
+  const preview = (step?: DesktopStep | null) => step ? { ...step, needConfirm: needsConfirmation(step) } : null;
+  const undo = preview(stack.find(row => row.direction === 'undo')?.delta);
+  const redo = preview(stack.findLast(row => row.direction === 'redo')?.delta);
   const state: DesktopState = {
     revision: entries[0]?.revision ?? 0, items, undo, redo,
     history: entries.map(row => ({ revision: row.revision, origin: row.origin, action: row.action, label: row.label,
@@ -304,15 +314,6 @@ async function transact(scope: DesktopScope, input?: Change, insert?: (tx: PaQue
     const owner = await readLedgerOwner(tx);
     if (owner?.workspace_id !== scope.workspaceId || owner.owner_open_id !== scope.owner) {
       throw new Error('交办账本的工作区或主人已变化，请重新进入。');
-    }
-    // Ledger admission permits exactly one transition from demo to a named
-    // owner. Only their original local session can claim its own drafts.
-    if (scope.owner && (await tx.query(`select 1 from pa24.desktop_journal
-      where owner_open_id='' and session_id=$1 and workspace_id=$2 limit 1`, [scope.sessionId, scope.workspaceId])).rowCount) {
-      const existing = await tx.query(`select 1 from pa24.desktop_journal where ${scoped} limit 1`, key(scope));
-      if (existing.rowCount) throw outdated();
-      await tx.query(`update pa24.desktop_journal set owner_open_id=$1
-        where owner_open_id='' and session_id=$2 and workspace_id=$3`, [...key(scope), scope.workspaceId]);
     }
     const { state, stack, rows } = await read(tx, scope);
     scope.active();

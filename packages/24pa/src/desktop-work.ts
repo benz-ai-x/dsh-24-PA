@@ -16,28 +16,37 @@ export interface DesktopApproval {
   summary: string; start?: string; durationMinutes?: number; due?: string;
 }
 
+/** Localized only at the panel boundary, never as part of a work proof. */
+export class DesktopActionError extends Error {
+  constructor(zh: string, readonly en: string) { super(zh); }
+}
+
 export function checkDesktopDependencies(item: DesktopItem, items: DesktopItem[], platform: SourceTarget['platform']) {
   if (items.some(row => row.kind === 'access' && row.target === platform && row.paused)) {
-    throw new Error((platform === 'feishu' ? '飞书' : '企业微信') + '已暂缓。请先恢复接入并重新确认，不会自动补发。');
+    throw new DesktopActionError((platform === 'feishu' ? '飞书' : '企业微信') + '已暂缓。请先恢复接入并重新确认，不会自动补发。',
+      (platform === 'feishu' ? 'Feishu' : 'WeCom') + ' is paused. Resume the connection and confirm again. Nothing will be sent automatically.');
   }
   const note = items.find(row => row.kind === 'note' && row.id === item.sourceId);
   if (item.kind === 'todo' && (note || item.sourceId?.startsWith('d-'))) {
     if (!note?.body || note.body !== item.quote || item.id !== 'd-' + taskPlanFingerprint([note.id, note.title, note.body]).slice(0, 32)) {
-      throw new Error('原笔记已修改或不可用。请在当前版本重新提取待办，旧候选未提交。');
+      throw new DesktopActionError('原笔记已修改或不可用。请在当前版本重新提取待办，旧候选未提交。',
+        'The original note changed or is unavailable. Extract the task again from the current version. The previous draft was not submitted.');
     }
   }
 }
 
 export function desktopTiming(item: DesktopItem, zone: string) {
-  if (!item.title.trim() || item.title.length > 500) throw new Error('请核对标题，最多 500 字。');
+  if (!item.title.trim() || item.title.length > 500) throw new DesktopActionError('请核对标题，最多 500 字。', 'Enter a title of up to 500 characters.');
   if (item.kind === 'event') {
-    if (!item.date || !item.time || !item.end) throw new Error('请先补充这场日程的日期、开始和结束时间。');
+    if (!item.date || !item.time || !item.end) throw new DesktopActionError('请先补充这场日程的日期、开始和结束时间。',
+      'Enter the event date, start time, and end time.');
     const start = localInstant(item.date, item.time, zone), end = localInstant(item.date, item.end, zone);
-    if (start.getTime() <= Date.now() || end <= start) throw new Error('请核对开始和结束时间，不能新建已过期或时长无效的日程。');
+    if (start.getTime() <= Date.now() || end <= start) throw new DesktopActionError('请核对开始和结束时间，不能新建已过期或时长无效的日程。',
+      'Choose a future start time and an end time after it.');
     return { start: start.toISOString(), durationMinutes: (end.getTime() - start.getTime()) / 60000 };
   }
-  if (item.kind !== 'todo' || item.done) throw new Error('只能确认未完成的待办或日程。');
-  if (!item.date && item.time) throw new Error('请先补充待办截止日期。');
+  if (item.kind !== 'todo' || item.done) throw new DesktopActionError('只能确认未完成的待办或日程。', 'Only open tasks and events can be confirmed.');
+  if (!item.date && item.time) throw new DesktopActionError('请先补充待办截止日期。', 'Enter the task due date.');
   return item.date ? { due: item.time ? localInstant(item.date, item.time, zone).toISOString() : item.date } : {};
 }
 

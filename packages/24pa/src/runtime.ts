@@ -823,10 +823,11 @@ export class PaRuntime {
           throw new Error('原工作区、身份或授权已变化，请重新核对后再办理。');
       };
       active();
-      const destinations = this.config.mode === 'feishu' ? effectiveSources(this.config).entries
+      const sources = effectiveSources(this.config);
+      const destinations = this.config.mode === 'feishu' ? sources.entries
         .filter(row => row.enabled && row.access === 'readwrite')
         .map(({ id, name, domain, platform }) => ({ id, name, domain, platform })) : [];
-      const scope = { workspaceId, sessionId, owner, db: this.dbRef, authority, timeZone, destinations,
+      const scope = { workspaceId, sessionId, owner, db: this.dbRef, authority, timeZone, destinations, meetingDurationMinutes: sources.meetingDurationMinutes,
         planSessionId: this.accessSessionId ?? undefined, active };
       if (agent) {
         const proof = await this.captureOwnerInput(agent);
@@ -848,7 +849,7 @@ export class PaRuntime {
         if (typeof id !== 'string' || typeof requestId !== 'string' || requestId.startsWith('chat-') ||
             typeof expectedRevision !== 'number') throw new Error('请刷新后核对要办理的事项。');
         return desktopHandoff(this, scope, { op, id, workspaceBinding: binding, requestId, expectedRevision,
-          fingerprint: typeof fingerprint === 'string' ? fingerprint : undefined, confirm: confirm === true });
+          locale: input.locale === 'en' ? 'en' : 'zh', fingerprint: typeof fingerprint === 'string' ? fingerprint : undefined, confirm: confirm === true });
       }
       return this.desktopConversation.run(scope, input);
     }));

@@ -266,6 +266,14 @@ export class SqliteDb implements PaDb {
         this.db.exec(`insert into pa24_schema_migrations (version) values (${migration.version})`);
         applied = migration.version;
       }
+      // First owner binding is the only time a demo session can hand over
+      // its drafts. Never use a caller-supplied session or a later panel read.
+      if (identity?.ownerOpenId) await client.query(
+        `update pa24.desktop_journal set owner_open_id=$1
+          where owner_open_id='' and workspace_id=$2
+          and session_id=(select local_session_id from pa24.workspace_state where path=$3)
+          and exists (select 1 from pa24.ledger_owner where id=1 and owner_open_id='' and workspace_id=$2)`,
+        [identity.ownerOpenId, identity.workspaceId, identity.workspacePath]);
       if (identity) await claimLedgerOwnership(client, identity);
       return applied;
     });
