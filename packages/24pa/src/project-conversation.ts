@@ -73,22 +73,22 @@ function references(material: Material, selected: DiscussionSelection) {
     participants: selected.participants.map(mention), commitments: selected.commitments.map(mention) };
 }
 
-async function project(ctx: Context, id: string) {
+async function project(ctx: MeetingContext, id: string) {
   const row = await ctx.repos.projects.get(id);
   if (!row) throw new Error('未找到此项目，请按名称重新查找。');
   return { projectId: row.id, name: row.name, goal: row.goal };
 }
-function assertScope(ctx: Context, row: DiscussionDecision) {
+function assertScope(ctx: MeetingContext, row: DiscussionDecision) {
   if (row.workspaceId !== ctx.workspaceId || row.owner !== ctx.owner) throw changed();
 }
-async function visible(ctx: Context, row: DiscussionDecision) {
+async function visible(ctx: MeetingContext, row: DiscussionDecision) {
   assertScope(ctx, row);
   const { noteId, versionId } = row.selection;
   const material = await discussionMaterial(ctx, noteId, versionId);
   return { ...references(material, row.selection), revision: row.revision, confirmedAt: row.confirmedAt };
 }
 
-async function review(ctx: Context, projectId: string) {
+export async function reviewProject(ctx: Pick<Context, keyof MeetingContext | 'tasks' | 'withMaterial'>, projectId: string) {
   const info = await project(ctx, projectId);
   const records = await ctx.repos.projectDiscussions.list(projectId);
   const discussions = [];
@@ -144,7 +144,7 @@ export class ProjectConversation {
         return { matches: matches.map(({ id, name, goal }) => ({ projectId: id, name, goal })),
           nextStep: matches.length === 1 ? '按此项目编号核对。' : matches.length ? '有同名项目。请列出目标并让主人选定，不要自动合并。' : '没有匹配的项目，请核对名称。' };
       }
-      case 'project_read': return review(ctx, required(input.projectId));
+      case 'project_read': return reviewProject(ctx, required(input.projectId));
       case 'project_material': {
         if (input.noteId === undefined) {
           const found = await ctx.repos.notes.materialList({ query: required(input.name), status: 'approved', offset: 0, limit: 20 },

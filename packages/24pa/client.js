@@ -226,6 +226,7 @@ window.__ModuleLoader__.load({
       .pa24-home-hero h2{font-size:22px;letter-spacing:-.4px;line-height:1.32}.pa24 .pa24-home-date{color:var(--pa-blue);font-size:13px;margin-bottom:5px;font-weight:600}
       .pa24-home-hero button,.pa24-planning-actions button{min-height:36px;padding:7px 11px;border-color:transparent}
       .pa24-home-hero button svg,.pa24-planning-actions button svg{width:16px;height:16px;color:var(--pa-blue)}
+      .pa24-meetings h2{display:flex;align-items:center;gap:8px}.pa24-meetings h2 svg{color:var(--pa-blue)}.pa24-meetings .pa24-row>*{min-width:0;max-width:100%}.pa24-meetings select{width:min(300px,100%)}.pa24-meetings article{margin-top:10px}.pa24-meetings p,.pa24-meetings h3{margin-top:6px}.pa24-meetings details[open]{padding-bottom:6px}
       .pa24-home-priorities{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:16px}
       .pa24-home :is(.pa24-card,.pa24-home-more){border-color:color-mix(in srgb,var(--pa-line) 44%,var(--pa-surface));box-shadow:none}
       .pa24-home .pa24-home-board details{margin:8px 0 0;padding:0;border:0}.pa24-home .pa24-home-board summary{font-size:13px;color:var(--pa-blue)}
@@ -4756,8 +4757,8 @@ window.__ModuleLoader__.load({
             if (!missing.length) return null;
             const diagnostics = [];
             const lines = missing.map(message => {
-              if (message.startsWith('因来源或交办授权变化')) return accessNotice;
-              if (message.startsWith('缺少复盘对应的原采纳项')) return L('缺少对应的采纳记录。请按复盘日期和版本核对原计划。',
+              if (/^因来源或交办授权变化/u.test(message)) return accessNotice;
+              if (/^缺少复盘对应的原采纳项/u.test(message)) return L('缺少对应的采纳记录。请按复盘日期和版本核对原计划。',
                 'The adopted item is missing. Check the original plan for the date and revision shown in this review.');
               const translated = knownText(message);
               if (translated == null) diagnostics.push(message);
@@ -4768,8 +4769,8 @@ window.__ModuleLoader__.load({
           const legacyNotice = ({ legacyGaps }) => legacyGaps?.length > 0 && h('p', { className: 'pa24-meta' },
             badge(L('待核对', 'Check needed'), 'amber', 'alert'), ' ',
             legacyGaps.map(gap => {
-              if (gap === '原记录缺少关联用途。') return L('原记录缺少关联用途。', 'The original record does not say why this was linked.');
-              if (gap === '原记录缺少来源或观测依据。') return L('原记录缺少来源或核验记录。', 'The source or verification record is missing.');
+              if (/^原记录缺少关联用途。$/u.test(gap)) return L('原记录缺少关联用途。', 'The original record does not say why this was linked.');
+              if (/^原记录缺少来源或观测依据。$/u.test(gap)) return L('原记录缺少来源或核验记录。', 'The source or verification record is missing.');
               return technicalText(gap);
             }).join(' '), L('请核对原始记录再判断进展。', ' Check the original records before assessing progress.'));
           const position = index => L(`第 ${index + 1} 项 · `, `Item ${index + 1} · `);
@@ -5165,6 +5166,191 @@ window.__ModuleLoader__.load({
         }
 
 
+        const meetingStates = {
+          pending: ['待确认', 'Awaiting confirmation', 'amber', 'clock'],
+          working: ['办理中', 'In progress', 'blue', 'pulse'],
+          completed: ['已办理', 'Done', 'green', 'check'],
+          check: ['待核对', 'Needs verification', 'amber', 'alert'],
+          failed: ['未办理', 'Not completed', 'danger', 'alert'],
+          dismissed: ['已撤回预览', 'Preview withdrawn', 'neutral', 'info'],
+          blocked: ['需要授权', 'Access needed', 'amber', 'shield'],
+        };
+        const meetingButton = (id, symbol, label, onClick, disabled = false, className = '') =>
+          h('button', { type: 'button', 'data-testid': 'meeting-' + id, className, disabled, onClick }, icon(symbol), label);
+
+        function MeetingDraft({ card, kind, close, openRobot }) {
+          const input = React.useRef(null), [notice, setNotice] = React.useState('');
+          React.useEffect(() => { input.current?.focus(); }, [kind]);
+          const reference = card && L(`安排 ${card.meetingId}（版本 ${card.revision}）`, `Meeting ${card.meetingId} (revision ${card.revision})`);
+          const draft = kind === 'start'
+            ? L('安排明天下午的项目讨论，整理上次会议的未完成事项', 'Schedule a project discussion for tomorrow afternoon and list unfinished items from the last meeting.')
+            : [reference, kind === 'ask' ? L('请查这次办理的依据、结果和仍需跟进的事项，不改动日程。', 'Show the evidence, outcome and outstanding items. Do not change the calendar.')
+              : kind === 'cancel' ? L('请预览取消这场会议的影响，等我确认。', 'Preview the impact of cancelling this meeting and wait for my confirmation.')
+              : L('我想调整时间。请先问我新的起止时间，再给我预览，等我确认。', 'Ask for new start and end times, preview the change, then wait for my confirmation.')].join('\n');
+          React.useEffect(() => setNotice(''), [draft]);
+          const copy = async () => {
+            try { await navigator.clipboard.writeText(draft); if (input.current?.value === draft) setNotice('copied'); }
+            catch { if (input.current?.value === draft) { input.current.select(); setNotice('manual'); } }
+          };
+          return h('div', { className: 'pa24-home-planning-draft', onKeyDown: event => { if (event.key === 'Escape') close(); } },
+            h('label', { className: 'pa24-material-field' }, L('对话草稿', 'Chat draft'),
+              h('textarea', { ref: input, readOnly: true, rows: 3, value: draft, 'data-testid': 'meeting-draft' })),
+            h('div', { className: 'pa24-row' },
+              meetingButton('copy', 'note', L('复制草稿', 'Copy draft'), copy),
+              meetingButton('chat', 'chat', L('打开对话', 'Open chat'), openRobot),
+              meetingButton('close', 'close', L('关闭草稿', 'Close draft'), close)),
+            h('p', { role: 'status', className: 'pa24-meta' }, notice === 'copied' ? L('已复制。请在对话中粘贴、检查后发送。', 'Copied. Paste into chat, check, then send.')
+              : notice === 'manual' ? L('请手动复制草稿。', 'Please copy the draft manually.') : L('尚未发送。请复制到对话里。', 'Nothing sent yet. Copy the draft into chat.')));
+        }
+
+        function MeetingEvidence({ card }) {
+          const latest = card.review?.latest || [], tasks = card.review?.tasks;
+          const open = tasks?.tasks?.filter(task => task.status === 'open') || [];
+          return h('details', null,
+            h('summary', { 'data-testid': 'meeting-evidence' }, L('上次讨论和未完成事项', 'Last discussion and unfinished items')),
+            !latest.length && h('p', null, L('还没有可核实的讨论。请在对话中核对已审核的会议资料。', 'No discussion could be verified. Check the reviewed meeting notes in chat.')),
+            latest.length > 1 && h('p', null, L('最近有多条同时的讨论，请核对原会议。', 'Several discussions share the latest time. Check the original meetings.')),
+            latest.map(row => h('div', { key: row.noteId },
+              h('h3', null, row.meeting.title, ' · ', date(row.discussedAt, card.timeZone)),
+              h('p', { className: 'pa24-meta' }, row.title, L(` · 第 ${row.version} 版`, ` · Version ${row.version}`)),
+              h('p', null, L('讨论人', 'Participants'), ' · ', row.participants.map(person => person.context || person.text).join(' · ')),
+              row.commitments.length ? h('div', null, L('当时标注的待跟进约定，进展需另核实', 'Flagged for follow-up at the time. Progress needs checking.'),
+                h('ul', null, row.commitments.map((item, index) => h('li', { key: index }, item.context || item.text))))
+                : h('p', null, L('这份资料中没有已标注的待跟进约定。', 'No commitments flagged for follow-up in these notes.')))),
+            h('h3', null, L('项目待办', 'Project tasks')),
+            open.length ? h('ul', null, open.map((task, index) => h('li', { key: index }, task.summary, ' · ',
+              h('span', { className: 'pa24-meta' }, L('上次核对', 'Last checked'), ' ', date(task.checkedAt, card.timeZone)))))
+              : tasks && !tasks.missing.length && h('p', null, L('上次核对时没有未完成的待办。', 'No open tasks at the last check.')),
+            (!tasks || tasks.missing.length > 0) && h('p', null, L('只能核实部分待办。请检查原清单和查看权限。', 'Task coverage is limited. Check the original lists and access.')),
+            h('p', { className: 'pa24-meta' }, L('这里只整理线索，不会新增、分派或完成待办。', 'This review does not create, assign or close tasks.')));
+        }
+
+        function MeetingCard({ helpers, card, settle, saving, draft }) {
+          const { state, action, previous, timeZone, workId, delivery } = card;
+          const pending = state === 'pending', blocked = state === 'blocked', cancelling = action === 'calendar_cancel';
+          const expired = blocked && card.reason === 'expired';
+          const changeable = (!cancelling && (pending || state === 'completed' && card.verified)) || (state === 'dismissed' && !!previous);
+          const [zhLabel, enLabel, tone, symbol] = meetingStates[state];
+          const app = card.platform === 'wecom' ? L('企业微信', 'WeCom') : L('飞书', 'Feishu');
+          const range = value => new Intl.DateTimeFormat(displayLocale(), { timeZone, dateStyle: 'medium', timeStyle: 'short', hour12: false })
+            .formatRange(new Date(value.start), new Date(value.end));
+          const operation = cancelling ? L('取消整场会议', 'Cancel the entire meeting') : action === 'calendar_update' ? L('改期', 'Reschedule') : L('添加到日历', 'Add to calendar');
+          const showHistory = id => helpers.openRuns({ kind: 'work', range: 'all', workId: id }, null, id);
+          const notifications = { none: L('暂无通知记录', 'No notification recorded'), pending: L('通知待发送', 'Notification pending'), delivered: L('通知已送达', 'Notification delivered'),
+            failed: L('通知未送达', 'Notification not delivered'), unknown: L('通知送达待核对', 'Notification delivery unverified') };
+          return h('article', { 'data-testid': 'meeting-card', 'data-revision': card.revision },
+            h('div', { className: 'pa24-row', role: 'status' }, badge(expired ? L('预览已过期', 'Preview expired') : L(zhLabel, enLabel), tone, symbol),
+              h('strong', null, card.name), card.goal && h('span', null, card.goal), !blocked && h('span', null, operation)),
+            expired ? h('p', null, L('预览已过期。请在对话中重新核对时间和日历。', 'Preview expired. Check the time and calendar again in chat.'))
+              : blocked ? h('p', null, L(`请检查${app}日历的访问与写入权限，再回来刷新。`, `Check ${app} calendar access and write permissions, then refresh here.`))
+              : h('div', null,
+                h('p', null, card.summary, ' · ', app, ' · ', card.calendarName),
+                h('p', null, range(card), ' · ', timeZone),
+                previous && !cancelling && h('p', { className: 'pa24-meta' }, L('原时间', 'Previous time'), ' · ', range(previous)),
+                saving ? h('p', { role: 'status' }, L('正在提交，请稍候…', 'Submitting…')) : pending && h('p', { className: 'pa24-meta' }, cancelling ? L('确认后将取消原日历上的整场会议。', 'Confirming cancels the entire event on the original calendar.')
+                  : L('确认后只调整这份日程，不邀请他人。', 'Only this calendar entry will change. No invitations will be sent.')),
+                state === 'dismissed' && previous && h('p', null, L('原会议没有变动。', 'The original meeting is unchanged.')),
+                workId && h('p', { className: 'pa24-meta' }, [L('已受理', 'Request accepted'),
+                  card.accepted ? L('平台已接收', 'Platform accepted') : L('尚无平台接收凭据', 'No platform receipt yet'),
+                  card.verified ? L('已回读核实', 'Verified by reading back') : L('尚未回读核实', 'Not yet verified'), notifications[delivery]].filter(Boolean).join(' · ')),
+                state === 'failed' && h('p', null, L('请打开办理记录核对原因，再决定下一步。', 'Check the history before deciding what to do next.')),
+                state === 'check' && h('p', null, L('请先核对原日程，避免重复办理。', 'Check the original calendar before trying anything else.'))),
+            h('div', { className: 'pa24-row pa24-planning-actions' },
+              pending && meetingButton('confirm', 'check', L(`确认${operation}`, `Confirm · ${operation}`), () => settle('confirm'), saving || !card.confirmationId),
+              expired && meetingButton('change', 'chat', L('重新预览', 'Preview again'), draft(cancelling ? 'cancel' : 'change'), saving),
+              blocked && !expired && meetingButton('access', 'plug', L('检查应用授权', 'Check app access'), () => helpers.openApps(card.platform), saving),
+              changeable && meetingButton('change', 'clock', L('调整时间', 'Change time'), draft('change'), saving),
+              changeable && !pending && meetingButton('cancel', 'close', L('预览取消会议', 'Preview cancellation'), draft('cancel'), saving),
+              (pending || blocked) && card.confirmationId && meetingButton('dismiss', 'close', L('撤回预览', 'Withdraw preview'), () => settle('dismiss'), saving),
+              !blocked && meetingButton('ask', 'chat', L('追问依据', 'Ask for evidence'), draft('ask'), saving),
+              !blocked && (workId || previous?.workId) && meetingButton('history', 'history', L('查看办理记录', 'View history'), () => showHistory(workId || previous.workId), saving)),
+            h(MeetingEvidence, { card }));
+        }
+
+        function validMeeting(card) {
+          if (!card?.meetingId || !Number.isSafeInteger(card.revision) || !Object.hasOwn(meetingStates, card.state)
+            || !['calendar_create', 'calendar_update', 'calendar_cancel'].includes(card.action)
+            || !['feishu', 'wecom'].includes(card.platform)) return false;
+          if (!card.timeZone) return false;
+          try { new Intl.DateTimeFormat(displayLocale(), { timeZone: card.timeZone }); } catch { return false; }
+          if (card.review && (!Array.isArray(card.review.latest) || !card.review.latest.every(row =>
+            row?.meeting && Array.isArray(row.participants) && Array.isArray(row.commitments))
+            || !Array.isArray(card.review.tasks?.tasks) || !Array.isArray(card.review.tasks?.missing))) return false;
+          if (card.state === 'blocked') return true;
+          const interval = value => Date.parse(value.start) < Date.parse(value.end);
+          if (!interval(card) || (card.previous && !interval(card.previous))) return false;
+          return card.state !== 'pending' || !!(card.name && card.calendarName && card.confirmationId && card.summary);
+        }
+
+        function HomeMeetings({ helpers }) {
+          const binding = helpers.state.workspaceBinding, offline = helpers.offline;
+          const [items, setItems] = React.useState(null), [selected, select] = React.useState('');
+          const [error, setError] = React.useState(null), [saving, setSaving] = React.useState(false);
+          const [draft, setDraft] = React.useState(null), [outdated, setOutdated] = React.useState(false);
+          const reading = React.useRef(null), changing = React.useRef(false), trigger = React.useRef(null);
+          const card = items?.find(item => item.meetingId === selected) || items?.[0];
+          const version = card && JSON.stringify([card.meetingId, card.revision, card.state]);
+          const startDraft = kind => event => { trigger.current = event.currentTarget; setDraft({ kind, version }); };
+          const closeDraft = () => { setDraft(null); trigger.current?.focus(); };
+          const fail = failure => { setItems(null); setDraft(null); setError(failure); };
+          const load = async manual => {
+            if (offline || changing.current || (!manual && reading.current)) return;
+            reading.current?.abort();
+            const request = reading.current = new AbortController();
+            if (manual) { setError(null); setItems(null); setDraft(null); setOutdated(false); }
+            try {
+              const result = await rpc('project.meetings', { workspaceBinding: binding }, request.signal);
+              if (request.signal.aborted) return;
+              if (result?.workspaceBinding !== binding || !Array.isArray(result.items) || !result.items.every(validMeeting)) throw new Error();
+              setItems(result.items); setError(null);
+              select(id => result.items.some(item => item.meetingId === id) ? id : result.items[0]?.meetingId || '');
+            } catch (failure) { if (!request.signal.aborted) fail(failure); }
+            finally { if (reading.current === request) reading.current = null; }
+          };
+          React.useEffect(() => {
+            if (offline) { setItems(null); setDraft(null); return; }
+            void load(true);
+            const timer = setInterval(() => void load(false), 5000);
+            return () => { clearInterval(timer); reading.current?.abort(); };
+          }, [binding, offline]);
+          const settle = async action => {
+            if (!card?.confirmationId || offline || changing.current) return;
+            changing.current = true;
+            reading.current?.abort();
+            setSaving(true); setDraft(null); setOutdated(false);
+            try {
+              const result = await rpc('action', { type: 'project.meeting', workspaceBinding: binding, action,
+                meetingId: card.meetingId, expectedRevision: card.revision, confirmationId: card.confirmationId });
+              if (result?.workspaceBinding !== binding || result.meetingId !== card.meetingId || !validMeeting(result)) throw new Error();
+              setOutdated(result.revision !== card.revision);
+              setItems(rows => rows?.map(row => row.meetingId === result.meetingId ? result : row) ?? null);
+            } catch (failure) { fail(failure); }
+            finally { changing.current = false; setSaving(false); }
+          };
+          const status = offline ? 'offline' : error ? 'error' : !items ? 'loading' : card?.state || 'empty';
+          return h('section', { className: 'pa24-card pa24-home-board pa24-meetings', 'data-testid': 'project-meetings', 'data-state': status },
+            h('div', { className: 'pa24-row pa24-between' },
+              h('h2', null, icon('calendarClock'), L('项目讨论', 'Project discussions')),
+              h('div', { className: 'pa24-row' },
+                items?.length > 1 && h('select', { value: card.meetingId, 'data-testid': 'meeting-select', disabled: saving,
+                  'aria-label': L('最近的安排，最多 20 项', 'Recent meetings, up to 20'), onChange: event => { select(event.target.value); setDraft(null); setOutdated(false); } },
+                items.map(row => h('option', { key: row.meetingId, value: row.meetingId },
+                  [row.name, row.goal, row.state !== 'blocked' && date(row.start, row.timeZone), row.reason === 'expired' ? L('预览已过期', 'Preview expired') : L(...meetingStates[row.state])].filter(Boolean).join(' · ')))),
+                meetingButton('start', 'chat', L('安排讨论', 'Plan discussion'), startDraft('start'), saving || offline || !items),
+                meetingButton('refresh', 'refresh', error || offline ? L('重试', 'Retry') : L('刷新安排', 'Refresh meetings'),
+                  () => offline ? void helpers.refresh().catch(() => {}) : void load(true), saving, 'pa24-quiet'))),
+            offline ? h('p', { role: 'alert' }, L('连接已断开。恢复后请核对这次安排。', 'Offline. Check the meeting after reconnecting.'))
+              : error ? h('div', { role: 'alert' }, L('暂时无法核对安排。请重试读取，避免重复办理。', 'Unable to verify the meeting. Reload before trying again.'),
+                (error.originalMessage || error.message) && h('details', null, h('summary', null, L('技术详情', 'Technical details')), h('pre', null, error.originalMessage || error.message)))
+              : !items ? h('p', { role: 'status' }, L('正在读取安排…', 'Loading meetings…'))
+              : card ? h(MeetingCard, { helpers, card, settle, saving, draft: startDraft, key: version })
+              : h('p', { className: 'pa24-muted' }, L('还没有安排。试试「安排明天下午的项目讨论，整理上次会议的未完成事项」。',
+                'No meetings yet. Try “Schedule a project discussion for tomorrow afternoon and list unfinished items from the last meeting.”')),
+            !offline && card && outdated && h('p', { role: 'status' }, L('这份安排已更新。旧操作未提交，请核对当前版本。', 'This meeting changed. The previous action was not applied. Check the latest version.')),
+            !offline && draft && (draft.kind === 'start' || draft.version === version)
+              && h(MeetingDraft, { card, kind: draft.kind, close: closeDraft, openRobot: helpers.openRobot }));
+        }
+
         function HomeOverview(helpers) {
           const { extra, tz } = helpers;
           if (!helpers.workspace) {
@@ -5208,6 +5394,7 @@ window.__ModuleLoader__.load({
                 h(HomeMetric, { name: 'alert', label: L('需核对的运行', 'Unresolved runs'), value: runs?.unresolved,
                   detail: loading('runs') || (runs?.unresolved_events ? L(`另有 ${runs.unresolved_events} 个未执行事件`, `${runs.unresolved_events} unexecuted event(s)`) : ''),
                   onClick: () => helpers.openRuns({ kind: 'runs', range: 'all', includeUnresolved: true, attention: 'unresolved' }), tone: 'amber', testId: 'home-metric-runs' }))),
+            helpers.config?.storage === 'sqlite' && helpers.state.workspaceBinding && h(HomeMeetings, { helpers, key: 'meetings:' + helpers.state.workspaceBinding }),
             h('div', { className: 'pa24-home-boards' }, h(HomeCalendarBoard, { data: calendar, error: problem('calendar'), helpers }), h(HomeTodoBoard, { data: todos, error: problem('todos'), helpers })),
             h(HomeAssistantStatus, { helpers, key: helpers.state.workspaceBinding }));
         }
@@ -5472,8 +5659,8 @@ window.__ModuleLoader__.load({
             await rpc('action', { type: 'health.check', workspaceBinding: state.workspaceBinding });
             await refresh();
           };
-          const openRuns = (filters, selectedRun = null) => {
-            planRowState(planStates.current, 'run-history:' + state.workspaceBinding, {}).update({ filters: { kind: 'runs', range: '7', includeUnresolved: true, ...filters }, offset: 0, selectedRun, workId: null }); openCard('activity');
+          const openRuns = (filters, selectedRun = null, workId = null) => {
+            planRowState(planStates.current, 'run-history:' + state.workspaceBinding, {}).update({ filters: { kind: 'runs', range: '7', includeUnresolved: true, ...filters }, offset: 0, selectedRun, workId, workOffset: 0 }); openCard('activity');
           };
           const openPlan = id => { planRowState(planStates.current, 'task-manager:' + state.workspaceBinding, {}).update({ selected: id, form: null, preview: null }); openCard('digest'); };
           const openTodos = filters => openCard('work', null, { source: '', role: '', status: 'open', deadline: 'all', query: '', offset: 0, ...filters });

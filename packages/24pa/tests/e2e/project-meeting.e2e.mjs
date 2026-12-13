@@ -1,0 +1,71 @@
+import { expect, it } from 'vitest';
+import { withDiscussion } from '../helpers/project-discussion.mjs';
+import { localDay } from '../../lib/calendar-time.js';
+
+it('本人对话和桌面共用日程预览、确认与原件，修改和取消不重复新建', async () => {
+  await withDiscussion(async f => {
+    const { list, rpc, ask, field, rows, worker, until, writes } = f;
+    const date = localDay(new Date(), 'Asia/Shanghai', 1).date;
+    const slot = hour => ({ start: date + 'T' + hour + ':00:00+08:00', end: date + 'T' + (hour + 1) + ':00:00+08:00' });
+    const prepare = { action: 'meeting_prepare', projectId: 'p-one' };
+    const ids = card => ({ meetingId: card.meetingId, expectedRevision: card.revision, confirmationId: card.confirmationId });
+    const reply = card => ask(card.confirmationText, { action: 'meeting_confirm', ...ids(card) });
+    const panel = (card, action = 'confirm') => rpc('project.meeting', { action, ...ids(card) });
+    const current = async () => (await list())[0];
+    const waitResult = async () => {
+      let last;
+      return until(async () => {
+        last = await current();
+        return last?.state === 'completed' && last.delivery === 'delivered' && last;
+      }).catch(async () => { throw new Error(JSON.stringify({ last, jobs: await rows('select status,progress from pa24.work_item'),
+        ops: await rows('select action,status from pa24.action_operation'), tools: f.llm.log.slice(-4).map(row => row.toolResults.at(-1)?.slice(-500)) })); });
+    };
+    await f.associate();
+    expect(await list()).toEqual([]);
+    const partial = await ask('安排明天下午的项目讨论，整理上次会议的未完成事项', prepare);
+    expect(partial).toContain('交样稿');
+    expect(partial).toContain('"needs":"time"');
+    expect(await writes()).toEqual([]);
+    const preview = await ask('展陈的星桥项目，明天下午三点到四点', { ...prepare, ...slot(15) });
+    const id = field(preview, 'meetingId');
+    const first = await current();
+    expect(first).toMatchObject({ meetingId: id, state: 'pending', revision: 1, confirmationId: field(preview, 'confirmationId') });
+    expect(await ask('好', { action: 'meeting_confirm', ...ids(first) })).not.toContain('"working"');
+    const edit = { ...prepare, meetingId: id, expectedRevision: 1, ...slot(16) };
+    expect(await ask('先改成四点到五点', edit)).toContain('"revision":2');
+    expect(await panel(first)).toMatchObject({ state: 'pending', revision: 2 });
+    expect(await writes()).toEqual([]);
+    const second = await current();
+    await worker('calendar_create');
+    const both = await Promise.all([reply(second), panel(second)]);
+    expect(both[0]).toContain(both[1].workId);
+    const created = await waitResult();
+    expect(created).toMatchObject({ accepted: true, verified: true, revision: 2, start: new Date(slot(16).start).toISOString() });
+    expect((await panel(second)).operationId).toBe(created.operationId);
+    expect((await writes()).map(call => call[2])).toEqual(['create']);
+    await f.reboot();
+    expect(await current()).toMatchObject({ state: 'completed', workId: created.workId, operationId: created.operationId });
+    const follow = await ask('为什么安排在四点，上次答应的事项是什么？', { action: 'meeting_read', meetingId: id });
+    expect(follow).toContain('交样稿'); expect(follow).toContain(created.operationId);
+    await ask('改到明天下午五点到六点', { ...edit, expectedRevision: 2, ...slot(17) });
+    const next = await current();
+    expect(next).toMatchObject({ revision: 3, state: 'pending', previous: { operationId: created.operationId } });
+    await worker('calendar_update');
+    expect(await reply(next)).toContain('"workId"');
+    const moved = await waitResult();
+    expect(moved.eventId).toBe(created.eventId);
+    expect(moved.start).toBe(new Date(slot(17).start).toISOString());
+    const cancel = { action: 'meeting_prepare', meetingId: id, operation: 'cancel', expectedRevision: 3 };
+    await ask('取消这场讨论，先让我看看', cancel);
+    expect(await panel(await current(), 'dismiss')).toMatchObject({ state: 'dismissed' });
+    expect((await writes()).map(call => call[2])).toEqual(['create', 'patch']);
+    await ask('确定要取消原日程，重新预览', { ...cancel, expectedRevision: 4 });
+    await worker('calendar_cancel');
+    await panel(await current());
+    expect(await waitResult()).toMatchObject({ action: 'calendar_cancel', eventId: created.eventId });
+    expect((await writes()).map(call => call[2])).toEqual(['create', 'patch', 'delete']);
+    expect(await rows("select id from pa24.work_item where id like 'pa24-work-calendar-project-%'")).toHaveLength(3);
+    expect(await rows("select * from pa24.project_meeting where state='confirmed'")).toHaveLength(3);
+    expect(await rows('select * from pa24.task')).toHaveLength(0);
+  });
+}, 150000);

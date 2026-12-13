@@ -297,6 +297,12 @@ export class SourceCalendarWrites {
       await this.deps.mirror?.(target, observed, item ? 'write' : 'recheck');
       const differences = readbackDifferences(kind, target, params, observed);
       // Do not backfill old receipts from current state or overwrite the original version on replay.
+      if (params.projectMeeting && kind === 'cancel' && !differences.length && !receipt.cancellationReadback) {
+        const record = { eventId: receipt.eventId, active: observed.active, observedAt: observedAt.toISOString() };
+        const saved = await this.deps.repos().operations.recordObservation(id, receipt, record, 'cancellationReadback');
+        if (!saved) throw new Error('取消后的原件核对结果未能保存。');
+        receipt = saved.receipt;
+      }
       if (params.versionCheck && !differences.length && kind !== 'cancel') {
         const observation = calendarObservation(target, observed, observedAt);
         if (!receipt.observation) {

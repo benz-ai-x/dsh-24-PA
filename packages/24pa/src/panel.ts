@@ -63,6 +63,7 @@ export const PANEL_RPC = {
     runSummary: 'runs.summary',
     runExport: 'runs.export',
     runDiagnostics: 'runs.diagnostics',
+    projectMeetings: 'project.meetings',
     workInspect: 'work.inspect',
     workerRun: 'worker.run',
     sources: 'sources',
@@ -101,6 +102,7 @@ export const PANEL_RPC = {
     robotOpen: 'robot.open',
     roleRegister: 'role.register',
     workList: 'work.list',
+    projectMeeting: 'project.meeting',
     workChange: 'work.change',
     workRecheck: 'work.recheck',
     skillChange: 'skill.change',
@@ -169,6 +171,7 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
             if (endpoint === E.runExport) return respond({ ok: true, value: await runtime.runHistory.export(payload) });
             if (endpoint === E.runDiagnostics) return respond({ ok: true, value: await runtime.runHistory.diagnostics(payload) });
             if (endpoint === E.workerRun) return respond({ ok: true, value: await runtime.workerRuns.inspect(payload) });
+            if (endpoint === E.projectMeetings) return respond({ ok: true, value: await runtime.meetingWorkspace({ action: 'list', workspaceBinding: payload.workspaceBinding }) });
             if (endpoint === E.workInspect) return respond({ ok: true, value: await runtime.runHistory.work(payload) });
             if (endpoint === E.planRunPreview) return respond({ ok: true, value: await runtime.planEngine.previewRun(payload) });
             if (endpoint === E.sources) return respond({ ok: true, value: await runtime.sourcesSnapshot(payload) });
@@ -336,6 +339,7 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
     return { roles: runtime.listRoles() };
   },
   [PANEL_RPC.actions.workRecheck]: (runtime, payload) => runtime.recheckWork(payload),
+  [PANEL_RPC.actions.projectMeeting]: (runtime, payload) => runtime.meetingWorkspace(payload),
   [PANEL_RPC.actions.workChange]: (runtime, payload) => runtime.changeWork(payload),
   [PANEL_RPC.actions.workList]: runtime => runtime.inspectWorkspace(async () => {
     const repos = runtime.repos;

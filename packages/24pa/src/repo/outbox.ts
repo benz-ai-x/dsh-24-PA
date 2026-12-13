@@ -112,6 +112,16 @@ export class OutboxRepo {
     );
   }
   async get(id: number): Promise<OutboxRow | null> { return (await this.db.query<OutboxRow>('select * from pa24.outbox where id = $1', [id])).rows[0] ?? null; }
+  async localResult(workId: string, sessionId: string) {
+    const result = (await this.db.query<{ status: OutboxStatus }>(`select status from pa24.outbox
+      where channel = 'local' and target = $1 and dedup_key like $2 order by id desc limit 1`,
+      [sessionId, 'workitem:' + workId + ':result:%'])).rows[0];
+    if (!result) return 'none';
+    if (result.status === 'sent') return 'delivered';
+    if (result.status === 'unknown') return 'unknown';
+    return ['pending', 'sending'].includes(result.status) ? 'pending' : 'failed';
+  }
+
   async byInbox(eventId: string): Promise<OutboxRow[]> {
     const rows = (await this.db.query<OutboxRow>(`select * from pa24.outbox where channel = 'weixin'
       and binding_generation = (select binding_generation from pa24.inbox where event_id = $1) order by id`, [eventId])).rows;

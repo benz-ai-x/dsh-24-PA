@@ -431,7 +431,7 @@ export class ActionOperationRepo {
 
   /** Recording the original read-back is evidence, never a further attempt. */
   async recordObservation(id: string, receipt: Record<string, unknown>, observation: unknown,
-    key: 'observation' | 'todoReadback' = 'observation'): Promise<ActionOperationRow | null> {
+    key: 'observation' | 'todoReadback' | 'cancellationReadback' = 'observation'): Promise<ActionOperationRow | null> {
     if (receipt[key]) return null;
     const result = await this.db.query<ActionOperationRow>(`update pa24.action_operation
       set receipt = $3::jsonb, updated_at = now()

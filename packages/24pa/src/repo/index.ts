@@ -32,6 +32,7 @@ import { SourceRepo } from './source.js';
 import { SourceProjectionRepo } from './source-projection.js';
 import { DataChannel, ProjectRepo, ProjectRow, TaskRepo, TaskRow } from './task.js';
 import { ProjectDiscussionRepo } from './project-discussion.js';
+import { ProjectMeetingRepo } from './project-meeting.js';
 import { ActionOperationRepo, ActionOperationRow, OperationStatus, WorkItemRepo, WorkItemRow, WorkItemStatus } from './work.js';
 import { TriggerEventRepo } from './trigger-event.js';
 import { RoutingEvalRepo, RoutingItemRepo } from './routing-eval.js';
@@ -59,6 +60,7 @@ export interface Repos {
   tasks: TaskRepo;
   projects: ProjectRepo;
   projectDiscussions: ProjectDiscussionRepo;
+  projectMeetings: ProjectMeetingRepo;
   calendar: CalendarRepo;
   reminders: ReminderRepo;
   notes: NoteRepo;
@@ -112,6 +114,7 @@ export function createRepos(db: PaDb, registry?: SourceRegistry): Repos {
     tasks: new TaskRepo(db),
     projects: new ProjectRepo(db),
     projectDiscussions: new ProjectDiscussionRepo(db),
+    projectMeetings: new ProjectMeetingRepo(db),
     calendar: new CalendarRepo(db),
     reminders: new ReminderRepo(db),
     notes: new NoteRepo(db),
@@ -161,6 +164,7 @@ export * from './route.js';
 export * from './state.js';
 export * from './task.js';
 export * from './project-discussion.js';
+export * from './project-meeting.js';
 export * from './work.js';
 export * from './skill.js';
 export * from './skill-run.js';

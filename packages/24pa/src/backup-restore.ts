@@ -10,9 +10,11 @@ import type { MemoryFile } from './memory.js';
 import { validateSkillPackage } from './skill-package.js';
 import { openBackupLedger } from './backup-ledger.js';
 import { BackupInspectionRepo } from './repo/backup-inspection.js';
+import { checkMeetingHistory, type MeetingRow } from './repo/project-meeting.js';
+import { confirmedMeeting } from './project-meeting-worker.js';
 import { inspectBackupSessions } from './backup-host.js';
 import type { BackupSessionReference, BackupSessionsCheck } from './backup-host.js';
-import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
+import { UNSETTLED_WORK_STATUSES, type WorkItemRow } from './repo/work.js';
 
 /** `warning` marks a step that passed with something the owner should know (#336). */
 export interface RecoveryStep { id: string; status: 'passed' | 'failed' | 'not_checked' | 'required'; message: string; evidence?: unknown; warning?: boolean }
@@ -128,6 +130,18 @@ function closure(records: Record<string, Record<string, any>[]>) {
     }
     revisions.set(key, row.revision);
   }
+  relation('project_meeting', 'project_id', 'project');
+  const meetings = rows('project_meeting') as MeetingRow[];
+  if (meetings.length) try {
+    const work = new Map((rows('work_item') as WorkItemRow[]).map(row => [row.id, row]));
+    for (const row of checkMeetingHistory(meetings)) {
+      if (!owner?.owner_open_id || row.workspaceId !== owner.workspace_id || row.owner !== owner.owner_open_id) throw new Error();
+      if (row.state !== 'confirmed') continue;
+      const item = row.workId && work.get(row.workId);
+      if (!item || item.origin !== 'local' || item.role !== 'calendar' || item.parent_session_id !== row.sessionId
+        || !confirmedMeeting(item, row)) throw new Error();
+    }
+  } catch { errors.push('项目安排的归属、修订、日历依据或交办不符。'); }
   relation('skill_version', 'skill_id', 'skill_entry');
   relation('skill_entry', 'draft_version', 'skill_version'); relation('skill_entry', 'active_version', 'skill_version');
   relation('skill_run', 'work_item_id', 'work_item'); relation('worker_run', 'work_item_id', 'work_item');
@@ -276,6 +290,12 @@ export function sessionReferences(records: Record<string, Record<string, any>[]>
   for (const row of records.material_read_evidence ?? []) add(row.session_id, undefined, true);
   for (const row of records.note_material ?? []) add(row.source?.sessionId, undefined, true);
   for (const row of records.project_discussion ?? []) add(row.session_id, null, true);
+  // Only a current pending card needs its session for a future confirmation.
+  // Admitted work already contributes its own unsettled session references.
+  const latestMeeting = new Map<string, number>();
+  for (const row of records.project_meeting ?? []) latestMeeting.set(row.meeting_id, Math.max(row.revision, latestMeeting.get(row.meeting_id) ?? 0));
+  for (const row of records.project_meeting ?? []) add(row.session_id, null,
+    row.state !== 'pending' || row.revision !== latestMeeting.get(row.meeting_id));
   return [...refs.values()];
 }
 

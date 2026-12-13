@@ -19,7 +19,8 @@ import { TaskPlanAccess, taskPlanFingerprint, planAuthorizationScope, itemReadAl
 import { assertPlanRun } from './plan-run-access.js';
 import { bridgeScheduleService } from './schedule-bridge.js';
 import { TaskPlanService } from './task-plan-service.js';
-import { ProjectConversation } from './project-conversation.js';
+import { projectMeeting } from './project-meeting.js';
+import { ProjectConversation, reviewProject } from './project-conversation.js';
 import { SetupConversation } from './setup-conversation.js';
 import { PlanConversation, WeixinPlanRefusal, serviceKind, weixinPlanAllowed } from './plan-conversation.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
@@ -80,6 +81,7 @@ import { bindTodoInstruction } from './todo-instruction.js';
 import type { TodoPage } from './todo-page.js';
 import { calendarGrant, calendarReference } from './calendar-reference.js';
 import { bindCalendarInstruction } from './calendar-instruction.js';
+import { projectMeetingWorkId, isProjectMeetingWork, projectMeetingGrant, type ProjectMeetingGrant } from './project-meeting-worker.js';
 import { ChangedWork, currentWork, panelSourceActions, workActions } from './ontology-business.js';
 import { planQuestionScope } from './accepted-plan-read.js';
 import { isPlanReadWork, planReadCompletion, planReadHold } from './accepted-plan-result.js';
@@ -791,6 +793,59 @@ export class PaRuntime {
         withMaterial: (id, work) => this.handwriting.withCurrentMaterial(id, work),
         tasks: id => readProjectTasks({ repos: context.repos, registry: this.sourceRegistry, todos: this.sourceTodo }, id),
       }, input);
+    }));
+  }
+
+  async meetingWorkspace(input: Record<string, unknown>, agent?: DshAgent) {
+    const sessionId = this.localSessionId;
+    const binding = agent ? this.workspaceBinding : typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null;
+    return this.executions.run(() => this.gate('project:' + sessionId, async () => {
+      this.assertWorkspaceBinding(binding);
+      const chat = !!agent;
+      if (!chat && input.action === 'list' && (!sessionId || this.dbRef.kind !== 'sqlite' || !this.config?.ownerOpenId))
+        return { workspaceBinding: binding, items: [] };
+      if (!sessionId || this.dbRef.kind !== 'sqlite' || !this.config?.ownerOpenId)
+        throw new Error('请先在电脑端连接本人的工作区和日历。');
+      const context = await this.ontologyWorkspace();
+      const authority = this.planConversationAuthority(), timeZone = this.config.timeZone;
+      const active = () => {
+        this.assertWorkspaceBinding(binding);
+        if (sessionId !== this.localSessionId || authority !== this.planConversationAuthority()
+          || this.config?.timeZone !== timeZone || (agent && (agent.id !== sessionId || this.roleFor(agent) !== 'local-robot')))
+          throw new Error('请回到原工作区本人会话重新查看安排。');
+      };
+      active();
+      const result = await projectMeeting({
+        ...context, authority, timeZone, db: this.dbRef, registry: this.sourceRegistry, sessionId, active,
+        enabled: this.config.enabledWorkers.includes('calendar'),
+        ownerInput: agent ? () => this.captureOwnerInput(agent) : undefined,
+        review: projectId => reviewProject({
+          ...context, registry: this.sourceRegistry, canRead: source => this.mayReadMaterial(source),
+          withMaterial: (id, work) => this.handwriting.withCurrentMaterial(id, work),
+          tasks: id => readProjectTasks({ repos: context.repos, registry: this.sourceRegistry, todos: this.sourceTodo }, id),
+        }, projectId),
+        admit: async (row, proof, commit) => {
+          const resolved = await this.ctx.sessionController.resolveAgent(sessionId);
+          if ('error' in resolved || this.roleFor(resolved.agent) !== 'local-robot' || resolved.agent.id !== sessionId
+            || resolved.agent.session.header.parentSession || resolved.agent.session.header.cwd !== this.workspace?.statePath)
+            throw new Error('请在原工作区的电脑端本人会话中重新核对。');
+          const id = projectMeetingWorkId(row.confirmationId);
+          const { title, instruction, ownerInput } = await this.prepareDelegation({
+            worker: 'calendar', title: '项目讨论日程',
+            instruction: '本人已确认这次项目讨论。仅调用一次 pa24_work，参数为 ' + JSON.stringify({ action: row.instruction.action })
+              + '。系统已固定日历和参数，不要另选来源、邀请他人或创建其他日程。按真实回执分别报告平台接收和回读结果。'
+          }, resolved.agent, 'local-robot', proof);
+          return this.workLifecycle.admit(() => this.dbRef.withTransaction(async tx => {
+            active();
+            await commit(tx);
+            return context.repos.workItems.insert({ id, title, role: 'calendar', instruction, owner_input: ownerInput,
+              origin: 'local', parent_session_id: sessionId, child_session_id: id, delivery: 'local:' + sessionId,
+              status: 'queued' }, tx);
+          }));
+        },
+      }, input);
+      active();
+      return chat ? result : { ...result, workspaceBinding: binding };
     }));
   }
 
@@ -4470,8 +4525,9 @@ export class PaRuntime {
   /** Roles and Skill contracts select an existing handler. Neither a panel argument nor
    * a business object can choose the execution identity or its authorization. */
   private async invokeWork(handler: WorkerActionHandler, item: WorkItemRow, sessionId: string,
-    request: Record<string, unknown>, params: Record<string, unknown>, finishing: boolean) {
+    request: Record<string, unknown>, params: Record<string, unknown>, finishing: boolean, meeting?: ProjectMeetingGrant) {
     const action = String(request.action);
+    if (isProjectMeetingWork(item.id) && !meeting) throw new ChangedWork();
     if (this.dbRef.kind !== 'sqlite' || !Object.hasOwn(workActions, action)) return handler(params, item, this);
     if (Object.keys(request).some(key => key.startsWith('_'))) throw new ChangedWork();
     const { workspaceId, repos } = await this.ontologyWorkspace();
@@ -4507,7 +4563,9 @@ export class PaRuntime {
             await todoReference(this.quotedContext(trigger), trigger, todo.instruction.selector)))) throw new ChangedWork();
       }
       const verdict = await this.authorizedWorkAction(current, action, request);
-      if (!verdict.allowed || !isDeepStrictEqual(verdict.args._authorization, params._authorization)
+      if (!verdict.allowed || !isDeepStrictEqual(verdict.meeting, meeting)
+        || (meeting && !isDeepStrictEqual(verdict.args, params))
+        || !isDeepStrictEqual(verdict.args._authorization, params._authorization)
         || (current.mandate_id && verdict.args.sourceId !== params.sourceId)) throw new ChangedWork();
     };
     const report = item.role === 'tasks' && isPilotPolicy(mandate?.policyVersion);
@@ -4522,7 +4580,8 @@ export class PaRuntime {
           if (!await repos.workItems.stageTodoResult(item, todoResult(item, { page }))) throw new ChangedWork();
         } : undefined;
       const result = await handler(args, item, this, {
-        check, operationId: fixed?.operationId, expectedVersion: reference?.version, previousOperationId: reference?.operationId,
+        check, operationId: meeting?.operationId ?? fixed?.operationId,
+        expectedVersion: meeting?.expectedVersion ?? reference?.version, previousOperationId: meeting?.previousOperationId ?? reference?.operationId,
         defaultDuration: calendar?.instruction.defaultDuration, captureTodos,
       }).catch(async error => {
         // An unknown tool outcome blocks the run before there is a final turn to deliver.
@@ -4625,7 +4684,7 @@ export class PaRuntime {
         const allowed = verdict.args;
         if (['focus_update', 'daily_plan_confirm', 'daily_plan_save', 'daily_review_save', 'digest_enable', 'digest_control'].includes(action)) await this.workerRuns.observe(agent.session, true);
         const bounded = Object.hasOwn(this.planningActions, action) ? await this.digest.planningArgs(item, allowed) : allowed;
-        return await this.invokeWork(handler, item, agent.id, args, bounded, !!budgetWaiting);
+        return await this.invokeWork(handler, item, agent.id, args, bounded, !!budgetWaiting, verdict.meeting);
       } catch (error) {
         const refusal = error instanceof SourcePreparationError ? error.cause : error;
         if (refusal instanceof ChangedWork) return this.refusedWorkAction(item, String(args.action), {
@@ -4676,7 +4735,15 @@ export class PaRuntime {
    * authorization stands now (#350 fixed it, #352 reads its state): withdrawn allows nothing, and missing is
    * damaged data. Only an authorization fixed to the item is read otherwise; an item without one — delegated
    * directly, or by the compatible tool — is left to the action's own checks, as before. */
-  private async authorizedWorkAction(item: WorkItemRow, action: string, args: Record<string, unknown>): Promise<ActionVerdict> {
+  private async authorizedWorkAction(item: WorkItemRow, action: string, args: Record<string, unknown>):
+    Promise<ActionVerdict & { meeting?: ProjectMeetingGrant }> {
+    if (isProjectMeetingWork(item.id)) {
+      if (this.dbRef.kind !== 'sqlite' || !this.localSessionId || item.parent_session_id !== this.localSessionId) throw new ChangedWork();
+      const parent = await this.ctx.sessionController.resolveAgent(this.localSessionId);
+      if ('error' in parent || parent.agent.id !== this.localSessionId || this.roleFor(parent.agent) !== 'local-robot') throw new ChangedWork();
+      return projectMeetingGrant({ ...await this.ontologyWorkspace(), sessionId: parent.agent.id,
+        timeZone: this.config!.timeZone, registry: this.sourceRegistry }, item, args);
+    }
     if (item.origin === 'weixin' && item.role === 'reminders' && !ordinaryWeixinReminder.test(item.id)) {
       const source = item.owner_input;
       if (source?.kind !== 'weixin' || !source.sourceId || item.id !== weixinPlanWorkId(item.parent_session_id, source.sourceId))
