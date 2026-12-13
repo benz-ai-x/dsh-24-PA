@@ -7,13 +7,14 @@ function plugin({ role = 'local-robot', businessRole = role, extras = ['mcp__qwe
   let mounted = [], created;
   const disposals = [], allowed = [], records = [], guards = [];
   const runtime = { skillRuns: { codingTools: async () => codingTools }, businessToolPolicy: () => null, roleFor: () => businessRole, roleForToolMount: () => role, configFor: () => ({ extraLocalTools: extras }), providerAvailable: () => false, noteExtraToolResolution: r => records.push(r), workspaceRulesSection: () => '', routerEntryTools: () => [] };
+  const services = new Map([['pa24', runtime]]);
+  // Like the host, expose optional services only through get(name) unless injected.
+  if (manager) services.set('mcpManager', { list: () => Object.entries(states).map(([name, state]) => ({ name, status: { state } })) });
   const ctx = {
-    get: () => runtime,
+    get: name => services.get(name),
     effect: fn => { const cleanup = fn(); if (typeof cleanup === 'function') disposals.push(cleanup); },
     on: (name, fn) => { if (name === 'agent/created') created = fn; },
     tools: { getAll: () => mounted.map(name => ({ name })), register: () => () => {} },
-    // The host's MCP manager, as far as these tests read it: each server's state; absent where `manager` is false.
-    ...(manager ? { mcpManager: { list: () => Object.entries(states).map(([name, state]) => ({ name, status: { state } })) } } : {}),
     systemPrompt: { section: () => () => {} },
   };
   apply(ctx);

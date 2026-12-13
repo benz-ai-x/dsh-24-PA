@@ -110,7 +110,9 @@ const MCP_SERVER_PENDING: ReadonlySet<McpServerState> = new Set<McpServerState>(
 /** The state the host's MCP manager reports for the server, or null when no manager is loaded or none lists it. */
 export function mcpServerState(ctx: DshContext, server: ExtraMcpServer): McpServerState | null {
   try {
-    return ctx.mcpManager?.list().find(view => view.name === server)?.status.state ?? null;
+    // Cordis rejects direct property access to services outside the plugin's inject list.
+    const manager: DshContext['mcpManager'] = ctx.get('mcpManager');
+    return manager?.list().find(view => view.name === server)?.status.state ?? null;
   } catch {
     return null;
   }

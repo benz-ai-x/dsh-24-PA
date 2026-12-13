@@ -66,12 +66,17 @@ function worker(workId) {
 it('工作日晨报先展示本人、时间、费用，再确认唯一创建与启用。重放不会重复创建或投递', async () => {
   const input = request(brief), shown = await preview(input);
   expect(shown.details.join(' ')).toMatch(/周一至周五.*08:00.*本人.*费用/);
+  const english = await preview({ ...input, locale: 'en' });
+  expect(english.fingerprint).toBe(shown.fingerprint);
+  expect(english.details.join(' ')).toMatch(/Monday to Friday.*08:00.*Your Feishu account.*model charges.*Read only/);
+  expect(english.title + english.details.join(' ')).not.toMatch(/\p{Script=Han}/u);
   expect(nativeRows).toHaveLength(0);
   expect(await f.rt.repos.digests.listPlans()).toEqual([]);
   await expect(submit(input, { fingerprint: 'wrong' })).rejects.toThrow();
   const accepted = await submit(input, shown);
   expect(accepted.receipt).toMatchObject({ status: 'enabled', planId: expect.any(String) });
   expect((await submit(input, shown)).receipt).toEqual(accepted.receipt);
+  expect((await submit({ ...input, locale: 'en' }, shown)).receipt.message).toMatch(/morning brief is enabled/);
   expect(nativeRows).toHaveLength(1);
   const rows = await f.rt.repos.digests.listPlans();
   expect(rows).toHaveLength(1);
@@ -90,12 +95,37 @@ it('晨报无账号时也能预览当地时间、当天草稿和费用。缺授�
   const shown = await preview(input);
   expect(shown).toMatchObject({ blocked: true, fingerprint: '' });
   expect(shown.details.join(' ')).toMatch(/每天 23:59.*飞书本人.*选题会.*费用.*环境与接入/);
+  const english = await preview({ ...input, locale: 'en' });
+  expect(english).toMatchObject({ title: 'Morning brief preview', blocked: true, fingerprint: '' });
+  expect(english.details.join(' ')).toMatch(/Every day 23:59.*Your Feishu account.*选题会.*model charges.*Connections/);
+  await expect(submit({ ...input, locale: 'en' }, english)).rejects.toThrow(/Connections/);
   await expect(submit(input, shown)).rejects.toThrow();
   expect(nativeRows).toHaveLength(0);
   f.rt.config.mode = 'feishu';
   const valid = await preview(input);
   expect(valid.blocked).not.toBe(true);
   expect(nativeRows).toHaveLength(0);
+});
+
+it('日程展示本人设置的默认时长。中英文共用确认凭据，切换语言会翻译错误和回执', async () => {
+  await desktopCommit(scope, { items: [{ ...event, title: 'Planning', defaultMinutes: 30 }],
+    origin: 'panel', requestId: randomUUID(), label: 'Update', expectedRevision: 1 });
+  const input = request(event, 2), en = { ...input, locale: 'en' };
+  const shown = await preview(input), english = await preview(en);
+  expect(english.fingerprint).toBe(shown.fingerprint);
+  expect(shown.details.join(' ')).toMatch(/默认时长 30 分钟/);
+  expect(english.title + english.details.join(' ')).not.toMatch(/\p{Script=Han}/u);
+  expect(english.details.join(' ')).toMatch(/Dec 14, 2099.*16:00–16:30.*Using your default duration of 30 minutes/);
+  await expect(submit(en, { fingerprint: 'wrong' })).rejects.toThrow(/new preview/);
+  const accepted = await submit(en, shown);
+  expect(accepted.receipt.message).toMatch(/waiting for the platform receipt/);
+  const execute = worker(accepted.receipt.workId);
+  await execute({ action: 'calendar_create' });
+  const { receipt } = await act({ ...en, op: 'inspect' });
+  expect(receipt.status).toBe('verified');
+  expect(receipt.message).toMatch(/original item was verified/);
+  expect(receipt.message).not.toMatch(/\p{Script=Han}/u);
+  expect((await calls()).filter(args => args[2] === 'create')).toHaveLength(1);
 });
 
 it('笔记原文变更使候选失效，先暂缓飞书则不能预览或执行已排队的待办', async () => {

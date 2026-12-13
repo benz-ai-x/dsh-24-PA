@@ -260,14 +260,17 @@ async function checkReview(lang, L, firstReply) {
 
 async function checkJourney(lang, L, journey, workspaceBinding) {
   const read = () => host.api('desktop', { workspaceBinding });
+  const rounds = [];
   const historyTimes = state => state.items.filter(i => i.kind === 'event').map(i => i.time);
   const say = async (id, screenshot = id) => {
     const count = model.requests.length;
     const number = await ui.evaluate("document.querySelectorAll('.pa24-desk-log article[data-role=assistant]').length");
     await focus(compose);
     await insert(journey[id][0]);
+    const started = performance.now();
     await enter();
     await ui.waitFor(`document.querySelectorAll('.pa24-desk-log article[data-role=assistant]').length > ${number}`, id + ' reply', 10_000);
+    rounds.push({ step: screenshot, replyMs: Math.round(performance.now() - started) });
     assert.equal(model.requests.length - count, 3, id);
     const events = await history();
     const receipt = events.findLast(e => e.type === 'tool/result');
@@ -343,7 +346,7 @@ async function checkJourney(lang, L, journey, workspaceBinding) {
   assert.equal((await host.api('snapshot')).outbox.length, 0);
   report.checks[lang].journey = { items: initial.items.length, brief: initial.items[2].time, secondMeeting: historyTimes(moved)[1],
     manualRedo: true, manualEditInHistory: true, chatUndidManualEdit: true, invalidChoicePreserved: true,
-    localDrafts: final.items.length, externalWrites: 0 };
+    localDrafts: final.items.length, externalWrites: 0, rounds };
 }
 
 try {

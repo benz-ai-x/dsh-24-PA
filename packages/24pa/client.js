@@ -399,25 +399,25 @@ window.__ModuleLoader__.load({
           ['正文已批准，本版没有候选行动。', 'The body was approved. This version has no candidate actions.'],
           ['正文和候选已批准。请分别核对各项行动的授权。', 'The body and candidate actions were approved. Check authorization for each action separately.'],
         ]);
+        const deskMessages = new Map([
+          ['请补充日期和开始时间。', 'Supply the date and start time.'],
+          ['这场会议开多久？', 'How long should this meeting last?'],
+          ['与另一项日程重叠，请核对时间。', 'Another event overlaps. Check the times.'],
+          ['请补充晨报时间、频率和本人接收渠道中缺少的部分。', 'Check the time, frequency and delivery channel for your brief.'],
+          ['对应应用已暂缓，草稿保留。', 'Connection deferred. Your draft is saved.'],
+          ['当前没有可撤销的本地修改。只保留最近 25 步。', 'No local changes to undo. Up to 25 steps are retained.'],
+          ['当前没有可重做的本地修改。', 'No local changes to redo.'],
+          ['交办已在别处修改，请刷新并核对最新内容。', 'Updated elsewhere. Refresh to review the latest version.'],
+          ['原选择或草稿已经变化，请重新核对后再操作。', 'The selection or draft has changed. Check it again.'],
+          ['事项已由业务受理，不能用本地撤销修改。请先核对原回执，再单独预览和确认变更。', 'Already accepted. Check the original receipt and confirm changes separately.'],
+          ['请核对起止时间，结束时间须晚于开始。', 'The end time must be later than the start.'],
+          ['只能微调草稿的可编辑字段。', 'Check the editable fields in this draft.'],
+          ['交办草稿的内容、日期或时间无效。', 'Check draft content, date and time.'],
+        ]);
         const knownText = value => {
           const text = String(value ?? '');
           if (!/[\u3400-\u9fff]/.test(text) || displayLocale() !== 'en-US') return text;
-          const deskMessages = {
-            '请补充日期和开始时间。': 'Supply the date and start time.',
-            '这场会议开多久？': 'How long should this meeting last?',
-            '与另一项日程重叠，请核对时间。': 'Another event overlaps. Check the times.',
-            '请补充晨报时间、频率和本人接收渠道中缺少的部分。': 'Check the time, frequency and delivery channel for your brief.',
-            '对应应用已暂缓，草稿保留。': 'Connection deferred. Your draft is saved.',
-            '当前没有可撤销的本地修改。只保留最近 25 步。': 'No local changes to undo. Up to 25 steps are retained.',
-            '当前没有可重做的本地修改。': 'No local changes to redo.',
-            '交办已在别处修改，请刷新并核对最新内容。': 'Updated elsewhere. Refresh to review the latest version.',
-            '原选择或草稿已经变化，请重新核对后再操作。': 'The selection or draft has changed. Check it again.',
-            '事项已由业务受理，不能用本地撤销修改。请先核对原回执，再单独预览和确认变更。': 'Already accepted. Check the original receipt and confirm changes separately.',
-            '请核对起止时间，结束时间须晚于开始。': 'The end time must be later than the start.',
-            '只能微调草稿的可编辑字段。': 'Check the editable fields in this draft.',
-            '交办草稿的内容、日期或时间无效。': 'Check draft content, date and time.',
-          };
-          if (Object.hasOwn(deskMessages, text)) return deskMessages[text];
+          if (deskMessages.has(text)) return deskMessages.get(text);
           const pending = /^已生成待审版本 (v\d+) 并回读确认；等待本人在飞书审核卡上批准或退回。$/.exec(text);
           if (pending) return `Created and verified ${pending[1]}. Approve or return it using the Feishu review card.`;
           const reviewed = /^(v\d+) (.+)$/.exec(text);

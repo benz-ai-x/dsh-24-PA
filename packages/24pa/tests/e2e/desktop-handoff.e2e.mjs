@@ -122,6 +122,9 @@ it('桌面只受理本人确认的两项同步和工作日晨报，重启核对�
       }
       expect(latest).toMatchObject({ status: expected, workId: receipt.workId });
       expect((await change(confirm)).receipt).toEqual(latest);
+      expect((await change({ ...confirm, locale: 'en' })).receipt).toMatchObject({
+        status: expected, workId: receipt.workId, message: expect.stringMatching(/DSH Auto review.*tool did not run/),
+      });
       expect((await db.query('select id from pa24.action_operation where work_item_id=$1', [receipt.workId])).rows).toEqual([]);
       expect(await writes()).toEqual(['calendar', 'task']);
     }
