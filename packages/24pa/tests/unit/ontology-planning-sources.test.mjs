@@ -19,10 +19,10 @@ async function route(turn, event, quote, role, decision) {
 }
 
 it('计划项只引用交办时，撤销原授权固定的清单后不再返回该项成果与提交凭证', async () => {
-  f = await routingFixture({ router: true, tenantKey: 'tenant', stubLark: true, config: { sources } });
+  f = await routingFixture({ router: true, tenantKey: 'tenant', stubLark: true, cliTimeoutMs: 20_000, config: { sources } });
   const original = await route(1, EVENT_E, QUOTE_B, 'tasks', { targets: { todo: list.id } });
   const tasks = await f.rt.work({ action: 'task_list' }, f.agents.get(original.child_session_id));
-  expect(tasks.fresh).toBe(true);
+  expect(tasks.fresh, tasks.sources?.map(row => row.state + ' ' + (row.reason ?? '')).join(', ')).toBe(true);
   // The isolated routing tool fixes the source but does not expose the acceptance
   // switch. Seed a required acceptance, then use the real finish and owner decision.
   await f.rows('update pa24.work_item set acceptance_required = true where id = $1', [original.id]);

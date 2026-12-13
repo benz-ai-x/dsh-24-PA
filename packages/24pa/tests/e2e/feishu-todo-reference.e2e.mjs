@@ -43,7 +43,8 @@ async function scenario({ unauthorized = false, wecom = false } = {}) {
   };
   const worker = key => ({ includes: `本项原文依据：「${requests[key]}」`, steps: [{ action: actions[key] }], reply: '模型占位答复' });
   const handback = quote => ({ includes: `[本人补充] ${quote}`, steps: [
-    { tool: 'pa24_run', input: { action: 'handback', reason: '此项变更需要本人本次指令的独立授权。' } },
+    // The scope clarification may reach the same run while it still holds the first request.
+    { tool: 'pa24_run', input: { action: 'handback', text: quote, reason: '此项变更需要本人本次指令的独立授权。' } },
   ], reply: '已交回。' });
   const opened = await boot({ entry: false, config: { timeZone: 'Asia/Shanghai', sources }, text: list,
     script: { mode: 'dispatch', leadRequestText: list, leadReply: '已收到。', leadTool: route('list'), leadTools: [
@@ -112,7 +113,7 @@ async function scenario({ unauthorized = false, wecom = false } = {}) {
         dueDate: DAY, dueAt: null, dueHasTime: false, status: action === 'task.complete' ? 'completed' : 'open' } });
     return { id: row.id, params, receipt };
   };
-  return { opened, rows, count, restart, tasks, todos, send, notice, accept, result, writes, operation };
+  return { opened, requests, rows, count, restart, tasks, todos, send, notice, accept, result, writes, operation };
 }
 
 // Reading the original operations after restart must not refresh the platform or
@@ -212,7 +213,7 @@ it('引用跨来源列表改期，再引用已送达的改期回执完成，重�
 });
 
 it('企微覆盖不完整仍可引用已核验的条目，问清多人范围后只完成本人份额，飞书同名原件不受影响', async () => {
-  const { rows, todos, count, send, notice, accept, result, operation, writes } = await scenario({ wecom: true });
+  const { opened, requests, rows, todos, count, send, notice, accept, result, operation, writes } = await scenario({ wecom: true });
   const query = await accept('list'), listed = await result(query);
   const [run] = rows('select result_ref from pa24_worker_run where work_item_id=? and outbox_key=?', query.id, listed.dedup_key);
   const { page } = JSON.parse(run.result_ref).todoResult;
@@ -240,6 +241,10 @@ it('企微覆盖不完整仍可引用已核验的条目，问清多人范围后�
   expect(await writes()).toHaveLength(1);
 
   const complete = await accept('finish', moved), finished = await result(complete);
+  const handedBack = opened.llm.requests.map(request => request.step?.tool)
+    .filter(tool => tool?.name === 'pa24_run' && tool.input.action === 'handback')
+    .map(tool => tool.input.text);
+  expect(handedBack).toEqual(expect.arrayContaining([requests.finishUnscoped, requests.finish]));
   const second = operation(complete, 'wecom_todo.finish', other.todo_id);
   expect(second.params).toMatchObject({ previousOperationId: first.id, versionCheck: { expected: first.receipt.todoReadback.version } });
   expect(second.receipt).toMatchObject({ objectId: selected.objectId, effect: 'self', todoReadback: { ownerStatus: 'finished', status: 'open' } });

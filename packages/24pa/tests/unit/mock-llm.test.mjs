@@ -44,6 +44,29 @@ it.each(['old-tool-result', 'settlement-notice'])('明确的新维护指令与 %
   expect(stale).not.toContain('"type":"tool_use"'); expect(stale).toContain('已返回结果');
 });
 
+it.each([
+  ['写方案那件事改到下午两点', { worker: 'calendar', title: '改期写方案', instruction: '改到 14:00' }],
+  ['安排两个评审', ['A', 'B'].map(title => ({ worker: 'calendar', title, instruction: '安排评审' + title }))],
+])('同批有旧通知和工具回执时，只委派本人这次的「%s」', async (leadRequestText, delegate) => {
+  await writeFile(scriptPath, JSON.stringify({ mode: 'dispatch', leadRequestText, delegate }));
+  llm = await startMockLlm({ scriptPath, logPath: join(root, 'requests.json') });
+  const older = [{ type: 'text', text: 'Background subagent finished: ' + leadRequestText },
+    { type: 'tool_result', tool_use_id: 'old-calendar', content: leadRequestText }];
+  const mixed = { role: 'user', content: [...older, { type: 'text', text: leadRequestText }] };
+  const tools = [{ name: 'pa24_delegate' }];
+  const reply = await request({ tools, messages: [mixed] });
+  const expected = [].concat(delegate);
+  expect(reply.match(/"name":"pa24_delegate"/g) ?? []).toHaveLength(expected.length);
+  const calls = reply.split('\n').filter(line => line.startsWith('data:') && line.includes('input_json_delta'))
+    .map(line => JSON.parse(JSON.parse(line.slice(5)).delta.partial_json));
+  expect(calls).toEqual(expected);
+  const unrelated = { type: 'text', text: '查一下今天的天气' };
+  for (const content of [older, [...older, unrelated], [{ type: 'text', text: '[事项回传] ' + leadRequestText }, unrelated]]) {
+    const stale = await request({ tools, messages: [mixed, { role: 'user', content }] });
+    expect(stale).not.toContain('"type":"tool_use"');
+  }
+});
+
 it('主人后续消息的那次调用：`{{workId}}` 取这段对话里路由答复给出的 workId', async () => {
   // #352. The answer of a routing call reaches the model as text blocks; the id is inside their text.
   const later = '撤回「建复盘会」的授权';
