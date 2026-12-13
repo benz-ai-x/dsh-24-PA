@@ -229,7 +229,7 @@ try {
       assert.equal(saved.workspaceBinding, ready.workspaceBinding);
       await shot('saved');
       await enter('.pa24-detail-bar button');
-      await evaluate("dailyProbe.fault = 'read'; document.querySelector('#pa24-tab-home').click(); document.querySelector('.pa24-header .pa24-quiet').click()");
+      await evaluate("dailyProbe.fault = 'read'; document.querySelector('#pa24-tab-home').click(); document.querySelector('[data-testid=desktop-refresh]').click()");
       await readyFor('[data-testid=home-calendar-board] [role=alert]');
       await shot('read-error');
       await evaluate("dailyProbe.fault = ''; document.querySelector('[data-testid=home-calendar-board] [role=alert] button').click()");

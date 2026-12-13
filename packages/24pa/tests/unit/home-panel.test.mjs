@@ -42,6 +42,7 @@ const workPlanning = () => {
 const snapshot = () => ({ workspace: { path: '/workspace-' + binding, config: { ...DEFAULT_CONFIG, timeZone: zone } }, workspaceBinding: binding, work: [], outbox: [], secrets: {}, readiness: { items: [] } });
 const valueFor = (endpoint, payload) => {
   if (endpoint === 'snapshot') return snapshot();
+  if (endpoint === 'desktop') return { revision: 0, items: [], undo: null, redo: null, history: [] };
   if (endpoint === 'project.meetings') return { workspaceBinding: binding, items: [] };
   if (endpoint === 'home') return { workspaceBinding: binding, observedAt: '2026-11-01T01:30:00Z', calendar: calendarData(), todos: todoData(), review: reviewSummary(), plans: planSummary(), runs: runSummary(), workPlanning: ['planning', 'partial-adoption', 'resolved-decision'].includes(scenario) ? workPlanning() : { date: '2026-11-01', timeZone: zone, focus: null, plan: null, review: null, previousReview: null } };
   if (endpoint === 'calendar') return calendarData();
@@ -435,6 +436,178 @@ function setupReads(current, create) {
     return { ok: true, json: async () => ({ ok: true, value }) };
   });
 }
+
+const manualPages = [
+  ['agenda', '我的安排'], ['reminders', '日程'], ['work', '待办'], ['brief', '工作晨报'], ['planning', '今日计划与复盘'],
+  ['digest', '定时任务'], ['alerts', '提醒'], ['skills', 'Skill 管理'], ['activity', '运行记录'],
+  ['notes', '本地笔记'], ['qwennote', '听记'], ['review', '手写审核'], ['wiki', '飞书知识库'], ['memory', '结构化记忆'], ['discussions', '项目讨论'],
+  ['applications', '应用连接'], ['preferences', '偏好与通知'], ['workspace', '工作区与配置'], ['config', '参数配置'],
+  ['healthcheck', '健康检查'], ['budget', '模型与预算'], ['storage', '账本与备份'],
+];
+const manualLink = id => metric('home-manual-' + id);
+const openDirectory = async () => {
+  setupReads(readySnapshot, vi.fn());
+  await act(async () => poll());
+  expect(metric('manual-directory')).toBeNull();
+  expect(container.querySelectorAll('button.pa24-primary')).toHaveLength(1);
+  expect(container.querySelector('button.pa24-primary') === metric('desktop-send')).toBe(true);
+  expect(metric('desktop-refresh')).toBeTruthy();
+  expect(container.querySelector('#pa24-tab-home')).toBeNull();
+  await click(metric('desktop-manual'));
+  expect(metric('manual-directory')).toBeTruthy();
+};
+
+it('从交办直达手动版 9＋6＋7 页，返回时恢复目录焦点，浏览不做业务写入', async () => {
+  await openDirectory();
+  expect([...metric('manual-directory').querySelectorAll('.pa24-directory-list')].map(group => group.querySelectorAll('button').length)).toEqual([9, 6, 7]);
+  for (const [id, title] of manualPages) {
+    await click(manualLink(id));
+    const header = container.querySelector('.pa24-detail-bar');
+    expect(header?.textContent, id).toContain(title);
+    if (id === 'agenda') {
+      expect(metric('home-calendar-board').textContent).toContain('产品评审');
+      expect(metric('home-todo-board').textContent).toContain('提交预算');
+    }
+    if (id === 'alerts') expect(container.textContent).toContain('提醒管理');
+    if (id === 'discussions') expect(lastRequest('project.meetings').payload.workspaceBinding).toBe(binding);
+    await click(header.querySelector('button'));
+    expect(manualLink(id), id).toBeTruthy();
+    expect(win.document.activeElement === manualLink(id), id).toBe(true);
+  }
+  await click(metric('desktop-back'));
+  expect(metric('desktop-manual')).toBeTruthy();
+  expect(requests.filter(request => request.endpoint === 'action')).toEqual([]);
+});
+
+it('搜索按中英文页名和应用别名筛选，保留筛选，输入法选字不误进详情', async () => {
+  await openDirectory();
+  const search = () => metric('manual-directory').querySelector('input[type=search]');
+  const setQuery = async value => act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value').set.call(search(), value);
+    search().dispatchEvent(new win.Event('input', { bubbles: true }));
+  });
+  const press = async (key, isComposing = false) => act(async () => {
+    search().dispatchEvent(new win.KeyboardEvent('keydown', { key, bubbles: true, isComposing }));
+  });
+  await setQuery('企微');
+  expect(manualLink('applications')).toBeTruthy();
+  expect(metric('manual-directory').querySelectorAll('button')).toHaveLength(1);
+  await setQuery('no match');
+  expect(metric('manual-directory').querySelector('[role=status]')).toBeTruthy();
+  await setQuery('工作晨报');
+  await press('Enter', true);
+  expect(manualLink('brief')).toBeTruthy();
+  await press('Enter');
+  expect(container.querySelector('.pa24-detail-bar')?.textContent).toContain('工作晨报');
+  await click(container.querySelector('.pa24-detail-bar button'));
+  expect(search().value).toBe('工作晨报');
+  await press('Escape');
+  expect(metric('manual-directory').querySelectorAll('button')).toHaveLength(22);
+  language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 }; await act(async () => localeListener());
+  expect(metric('manual-directory').textContent).not.toMatch(/[\u3400-\u9fff]/);
+  await setQuery('LOCAL NOTES');
+  expect(manualLink('notes').textContent).toBe('Local notes');
+  expect(requests.filter(request => request.endpoint === 'action')).toEqual([]);
+});
+
+it.each([
+  ['reminders', '改期', 'eventId=native-personal', 'objectId=event-current'],
+  ['work', '延期或修改', 'guid=guid-overdue', 'sourceId=personal'],
+  ['planning', '讨论安排', '每日计划版本 3', '2026-11-01'],
+  ['discussions', '安排讨论', '项目讨论', '整理上次会议'],
+])('从 %s 把原事项草稿带回同一输入框，保留未发文字，不调用业务动作', async (page, title, reference, context) => {
+  scenario = 'planning';
+  await openDirectory();
+  await click(metric('desktop-refresh'));
+  await click(metric('desktop-back'));
+  const compose = metric('desktop-compose');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value').set.call(compose, '先核对一下');
+    compose.dispatchEvent(new win.Event('input', { bubbles: true }));
+  });
+  await click(metric('desktop-manual'));
+  await click(manualLink(page));
+  await click([...container.querySelectorAll('#pa24-content button')].find(button => button.textContent === title));
+  await click(metric('manual-continue'));
+  const text = metric('desktop-compose').value;
+  expect(text).toMatch(/^先核对一下\n/);
+  expect(text).toContain(reference);
+  expect(text).toContain(context);
+  expect(requests.filter(request => ['action', 'desktop.change'].includes(request.endpoint))).toEqual([]);
+});
+
+it('运行记录仅链接当前仍可见的交办，撤销历史不恢复已移除原文', async () => {
+  await openDirectory();
+  const read = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    if (JSON.parse(args[1].body).endpoint !== 'desktop') return read(...args);
+    return { ok: true, json: async () => ({ ok: true, value: {
+      ...valueFor('desktop'), items: [{ id: 'one', title: '当前日程', kind: 'event', workId: 'work-1' }],
+      history: [{ revision: 2, createdAt: '2026-11-01T02:00:00Z', action: 'undo', origin: 'panel', label: '不展示历史原文', itemIds: ['removed', 'one'] }],
+    } }) };
+  });
+  await click(metric('desktop-refresh'));
+  await click(manualLink('activity'));
+  const history = metric('desktop-history');
+  expect(history.textContent).toContain('撤销');
+  expect(history.textContent).toContain('手动调整');
+  expect(history.textContent).toContain('原事项已移除');
+  expect(history.textContent).not.toContain('不展示历史原文');
+  expect(history.querySelector('button').textContent).toBe('当前日程');
+  expect(history.querySelectorAll('button')).toHaveLength(1);
+});
+
+it('交办和接入详情区分组件、身份、来源读写与投递，企微可单独暂缓和继续', async () => {
+  const current = readySnapshot();
+  current.workspace.configVersion = 'v1';
+  current.workspace.config.mode = 'feishu';
+  const checkedAt = new Date().toISOString();
+  const app = { workspaceBinding: binding, configVersion: 'v1', readAt: checkedAt,
+    connectorPackages: ['@deepseek-ai/dsh-feishu@0.3.0-rc.1', '@deepseek-ai/dsh-wecom@0.3.0-rc.1'],
+    connectors: { feishu: 'missing', wecom: 'official' }, sources: [], docs: {}, minutes: {}, schedules: [],
+    proofs: { 'wecom.identity': { state: 'stale', checkedAt } } };
+  let desktop = { ...valueFor('desktop'), items: [
+    { id: 'w', title: '企业微信', kind: 'access', target: 'wecom' },
+    { id: 'e', title: '产品讨论', kind: 'event', target: 'feishu' },
+  ] };
+  setupReads(() => current, vi.fn());
+  const read = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    const { endpoint, payload } = JSON.parse(args[1].body);
+    if (!['desktop', 'desktop.change', 'applications'].includes(endpoint)) return read(...args);
+    requests.push({ endpoint, payload });
+    if (endpoint === 'desktop.change') desktop = { ...desktop, revision: desktop.revision + 1,
+      items: desktop.items.map(item => item.id === payload.id ? { ...item, ...payload.patch } : item) };
+    const value = endpoint === 'desktop.change' ? { state: desktop } : endpoint === 'desktop' ? desktop : app;
+    return { ok: true, json: async () => ({ ok: true, value }) };
+  });
+  await act(async () => poll());
+  const progress = platform => metric('connection-progress-' + platform);
+  expect(progress('feishu').textContent).toContain('已安装，组件不可用');
+  expect(progress('wecom').textContent).toContain('需重新检查');
+  await click(metric('access-toggle-wecom'));
+  expect(lastRequest('desktop.change').payload).toMatchObject({ op: 'edit', expectedRevision: 0, id: 'w', patch: { paused: true } });
+  expect(progress('wecom').textContent).toContain('已暂缓');
+  expect(progress('feishu').textContent).toContain('已安装，组件不可用');
+  await click(metric('access-toggle-wecom'));
+  expect(lastRequest('desktop.change').payload).toMatchObject({ expectedRevision: 1, id: 'w', patch: { paused: false } });
+  app.connectors.feishu = 'official';
+  app.proofs['wecom.identity'] = { state: 'fault', reason: 'expired', checkedAt };
+  for (const scope of ['feishu.identity', 'feishu.application', 'feishu.send']) app.proofs[scope] = { state: 'verified', checkedAt };
+  app.sources.push({ id: 'c', platform: 'feishu', domain: 'calendar', name: '项目日历', state: 'verified', checkedAt,
+    create: 'attemptable', update: 'denied' });
+  await click(progress('feishu').querySelector('button'));
+  expect(metric('environment-status')).toBeTruthy();
+  expect(progress('feishu').textContent).toContain('身份已核验，写入待核实');
+  expect(metric('app-detail-feishu').textContent).toContain('读取 已核验 · 新建 待实际核验 · 修改 不允许');
+  expect(metric('app-detail-feishu').textContent).toContain('平台接收不代表设备已送达');
+  await click(metric('desktop-back'));
+  expect(progress('feishu').textContent).toContain('身份已核验，写入待核实');
+  expect(progress('wecom').textContent).toContain('授权已过期');
+  expect(progress('wecom').textContent).toContain('续期');
+  expect(requests.filter(request => request.endpoint === 'action')).toEqual([]);
+});
+
 it('新空间需要本人确认，选择目标、返回及轮询均不写入；成功后可回首页再次打开', async () => {
   let saved = firstStart;
   const create = vi.fn(() => (saved = readySnapshot()));
@@ -453,6 +626,7 @@ it('新空间需要本人确认，选择目标、返回及轮询均不写入；�
   expect(quick('start').textContent).not.toContain('已连接');
   await click(quick('home'));
   expect(quick('start')).toBeNull();
+  await click(metric('desktop-manual'));
   await click(quick('open'));
   await click(quick('goal-note'));
   expect(quick('chat')).toBeTruthy();
@@ -505,6 +679,7 @@ it('回执丢失后读取实际绑定，回到当前首页，不重放创建也�
   await click(quick('goal-note'));
   await click(quick('create'));
   expect(quick('start')).toBeNull();
+  await click(metric('desktop-manual'));
   expect(quick('open')).toBeTruthy();
   expect(container.textContent).not.toContain('lost reply');
   await act(async () => poll());
@@ -514,6 +689,7 @@ it('回执丢失后读取实际绑定，回到当前首页，不重放创建也�
 it('复制示例不发送，剪贴板不可用时提示手动复制', async () => {
   setupReads(readySnapshot, vi.fn());
   await act(async () => poll());
+  await click(metric('desktop-manual'));
   await click(quick('open'));
   await click(quick('goal-day'));
   const write = vi.spyOn(win.navigator.clipboard, 'writeText').mockResolvedValueOnce(undefined).mockRejectedValueOnce(Error('denied'));

@@ -238,7 +238,12 @@ try {
   assert.deepEqual(report.actions, ['workspace.start']);
   await ready('plans');
   await matrix('zh', 'result', 'chat');
-  await choose('home', 'open');
+  await choose('home');
+  const manualEntry = "document.querySelector('[data-testid=desktop-manual]')";
+  await waitFor(manualEntry + '?.getClientRects().length', 'dispatch workspace');
+  await evaluate(manualEntry + '.focus()');
+  await key('Enter', 13);
+  await ready('open');
   assert.ok(!await evaluate(visible('start')));
   await shot('zh-home');
   await language('en');
