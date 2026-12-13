@@ -227,7 +227,7 @@ export class RoutingTools {
 
   /** Both entry points persist the same item grant on an independent
    * calendar read. The compatibility path normally uses a role grant. */
-  private async mixedCalendarGrant(event: RoutedEvent, item: RoutingItemRow, role: WorkerRoleDefinition | null,
+  private async mixedCalendarGrant(event: RoutedEvent, item: RoutingItemRow, items: RoutingItemRow[], role: WorkerRoleDefinition | null,
     actions: readonly string[], decision?: RouteDecisionInput) {
     const entry = this.entry()!;
     if (entry.db.kind !== 'sqlite') return null;
@@ -239,7 +239,7 @@ export class RoutingTools {
     if (requested !== undefined && (!isRecord(requested) || Object.keys(requested).some(key => key !== 'calendar')))
       throw new Error('本项只可用 pa24_route 指定日历来源。');
     const sources = effectiveSources(this.deps.config()!);
-    const calendar = mixedCalendarTarget(event.trigger.text ?? '', item.owner_intent_ref, sources, requested?.calendar);
+    const calendar = mixedCalendarTarget(event.trigger.text ?? '', item.owner_intent_ref, items.map(row => row.owner_intent_ref), sources, requested?.calendar);
     const grant = itemGrant(role, { writes: [], targets: calendar ? { calendar } : {} }, sources,
       calendar ? await entry.repos.sources.list() : []);
     grant.capabilities = grant.capabilities.filter(c => c.kind === 'pa24' && c.effect === 'read'
@@ -326,7 +326,7 @@ export class RoutingTools {
     if (item.role !== String(args.worker)) throw new Error(`这一项分派给「${item.role}」，与委派的 Worker「${args.worker}」不一致；请用 pa24_route 改选，或委派对应的 Worker。`);
     if (item.role === 'skill') throw new Error('内联任务 skill 暂不经隔离消息入口委派：请在本地24私助会话办理。');
     const checked = await this.deps.checkDelegation(args, agent, role);
-    const restricted = await this.mixedCalendarGrant(event, item, checked.roleDef, Object.keys(checked.roleDef.actions));
+    const restricted = await this.mixedCalendarGrant(event, item, items, checked.roleDef, Object.keys(checked.roleDef.actions));
     const evaluation = await this.currentEvaluation(event);
     const workId = `pa24-work-${item.role}-${randomUUID()}`;
     const grant = restricted ?? roleGrant(checked.roleDef);
@@ -527,8 +527,9 @@ export class RoutingTools {
       const executor = roleDef ? { name: roleDef.name, actions: Object.keys(roleDef.actions) }
         : { name: String(decision.skill).trim(), actions: dispatch!.capabilities.map(capability => capability.name) };
       const sources = effectiveSources(this.deps.config()!);
-      const restricted = planRead ? null : await this.mixedCalendarGrant(event, item, roleDef, executor.actions, decision);
-      const access = await this.itemAccess(event, item.owner_intent_ref, sources, executor, decision, items);
+      const restricted = planRead ? null : await this.mixedCalendarGrant(event, item, items, roleDef, executor.actions, decision);
+      const access: ItemAccess = restricted ? { writes: [], targets: {} }
+        : await this.itemAccess(event, item.owner_intent_ref, sources, executor, decision, items);
       if (typeof decision.line !== 'string' || !decision.line.trim()) throw new Error('接纳需要一行回执（line）：用一句话说明将为这件事做什么。');
       const line = decision.line.trim();
       const evaluation = await this.currentEvaluation(event);
@@ -536,7 +537,7 @@ export class RoutingTools {
       const preview = await entry.receipts.preview(this.receiptTurn(event, evaluation, turn), workId, line);
       if (!preview.withinLimit) throw new Error(`合并接纳回执最多 ${preview.limit} 词（加上这一行是 ${preview.words} 词），请把各行删短。`);
       // What the acceptance fixes: the role's grant narrowed to this item, or the Skill's declared actions narrowed to it.
-      const registrations = !restricted && (access.writes.length || Object.keys(access.targets).length) ? await repos.sources.list() : [];
+      const registrations = access.writes.length || Object.keys(access.targets).length ? await repos.sources.list() : [];
       const grant = restricted ?? (roleDef ? itemGrant(roleDef, access, sources, registrations) : null);
       if (weixin && grant) {
         grant.tools = grant.tools.filter(tool => ROLE_TOOLS.worker!.includes(tool));
