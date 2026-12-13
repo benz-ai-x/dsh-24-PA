@@ -258,11 +258,17 @@ export function apply(ctx: DshContext) {
     (args, exec) => runtime.maintenanceTool({ ...args, requestId: args.requestId ?? (typeof exec.callId === 'string' ? `backup:${exec.agent!.id}:${exec.callId}` : undefined) }, exec.agent!),
   );
 
+  const mentions = { type: 'array', items: { type: 'object', additionalProperties: false, required: ['text'],
+    properties: { text: string, start: { type: 'integer', description: '该提及在原文中的起始位置，按 UTF-16 从零计。重复片段必须指定。' } } } };
   register(
     'pa24_workspace',
-    '本地读取或重载工作区。接入企微或设置每日晨报用 setup_preview。缺授权时等本人操作后用 setup_resume 和原 setupIntentId。设置改动展示后，仅本人另发完整确认文字才用 setup_confirm 和对应编号。晨报 ready 后交 reminders 预览，计划另行确认。',
+    '本地读取或重载工作区。接入企微或设置每日晨报用 setup_preview。缺授权时等本人操作后用 setup_resume 和原 setupIntentId。设置改动展示后，仅本人另发完整确认文字才用 setup_confirm 和对应编号。晨报 ready 后交 reminders 预览，计划另行确认。本人项目用 project_find、project_read、project_material 和 project_history。只有 project_preview 后本人另发完整确认文字才允许 project_confirm。',
     {
-      action: { type: 'string', enum: ['read', 'reload', 'setup_preview', 'setup_resume', 'setup_confirm'] },
+      action: { type: 'string', enum: ['read', 'reload', 'setup_preview', 'setup_resume', 'setup_confirm',
+        'project_find', 'project_read', 'project_material', 'project_history', 'project_preview', 'project_confirm'] },
+      name: string, projectId: string, noteId: string, versionId: string, projectIntentId: string,
+      operation: { type: 'string', enum: ['link', 'revoke'] }, expectedRevision: { type: 'integer' },
+      discussedAt: { type: 'string', description: '本人核对的实际讨论时间，须带时区偏移。' }, participants: mentions, commitments: mentions,
       goal: { type: 'string', enum: ['wecom', 'morning'] },
       service: { type: 'string', enum: ['identity', 'calendar', 'todo', 'notify'], description: '企微默认只核对身份，请按本人明确要求选择一项服务。' },
       access: { type: 'string', enum: ['read', 'readwrite'], description: '登记来源默认只读。' },
@@ -274,7 +280,9 @@ export function apply(ctx: DshContext) {
     async (args, exec) => {
       const role = runtime.roleFor(exec.agent!);
       if (role !== 'local-robot') throw new Error('请在 dsh 的24私助会话中操作。');
+      if (args.action.startsWith('project_')) return runtime.projectWorkspace(args, exec.agent!);
       if (args.action.startsWith('setup_')) return runtime.setupWorkspace(args, exec.agent!);
+      if (!['read', 'reload'].includes(args.action)) throw new Error('工作区操作无效。');
       if (args.action === 'reload') await runtime.reloadWorkspace();
       const snapshot = runtime.snapshot() as any;
       return {

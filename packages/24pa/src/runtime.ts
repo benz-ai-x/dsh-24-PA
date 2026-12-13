@@ -19,6 +19,7 @@ import { TaskPlanAccess, taskPlanFingerprint, planAuthorizationScope, itemReadAl
 import { assertPlanRun } from './plan-run-access.js';
 import { bridgeScheduleService } from './schedule-bridge.js';
 import { TaskPlanService } from './task-plan-service.js';
+import { ProjectConversation } from './project-conversation.js';
 import { SetupConversation } from './setup-conversation.js';
 import { PlanConversation, WeixinPlanRefusal, serviceKind, weixinPlanAllowed } from './plan-conversation.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
@@ -123,6 +124,7 @@ import { SourceCalendarReader } from './source-calendar-reader.js';
 import { SourceTodoReader } from './source-todo-reader.js';
 import { SourceTodo, TodoQueryValidationError } from './source-todo.js';
 import { SourceTodoWrites } from './source-todo-writes.js';
+import { readDigestTasks, readProjectTasks } from './project-tasks.js';
 import { SourceCalendar } from './source-calendar.js';
 import { SourceCalendarWrites } from './source-calendar-writes.js';
 import { OperationReceipts } from './operation-receipts.js';
@@ -775,6 +777,23 @@ export class PaRuntime {
   readonly skillRuns: SkillRuns;
   readonly taskPlans: TaskPlanService;
   private readonly planConversation: PlanConversation;
+  private readonly projectConversation = new ProjectConversation();
+
+  projectWorkspace(input: Record<string, unknown>, agent: DshAgent) {
+    return this.executions.run(() => this.gate('project:' + agent.id, async () => {
+      if (this.dbRef.kind !== 'sqlite' || !this.workspaceBinding || this.roleFor(agent) !== 'local-robot'
+        || this.localSessionId !== agent.id) throw new Error('请在当前工作区的电脑端24私助本人会话中核对项目。');
+      const context = await this.ontologyWorkspace();
+      return this.projectConversation.run({
+        ...context, registry: this.sourceRegistry, canRead: source => this.mayReadMaterial(source),
+        binding: this.workspaceBinding, sessionId: agent.id, authority: this.planConversationAuthority(),
+        ownerInput: () => this.captureOwnerInput(agent),
+        withMaterial: (id, work) => this.handwriting.withCurrentMaterial(id, work),
+        tasks: id => readProjectTasks({ repos: context.repos, registry: this.sourceRegistry, todos: this.sourceTodo }, id),
+      }, input);
+    }));
+  }
+
   private readonly setupConversation = new SetupConversation(this, {
     context: () => {
       if (!this.workspaceBinding || !this.config || !this.repos) throw new Error('尚未绑定工作区。');
@@ -849,7 +868,9 @@ export class PaRuntime {
     planChangesAvailable: () => !this.closed && !this.workspaceChanging,
     syncCalendarWindow: (calendarId, from, to) => this.syncCalendarWindow(calendarId, from, to),
     queryCalendar: args => this.sourceCalendar.all(args),
-    recordTaskReadScope: tasks => this.sourceTodo.recordLocalReadScope(tasks),
+    recordTaskReadScope: tasks => this.dbRef.kind === 'sqlite'
+      ? readDigestTasks({ repos: this.repos!, registry: this.sourceRegistry, todos: this.sourceTodo }, tasks)
+      : this.sourceTodo.recordLocalReadScope(tasks),
     bindCalendar: args => this.sourceCalendarWrites.target(args),
     calendarWrite: (item, kind, args, operationId) => this.calendarWrite(item, kind, args, operationId),
     inspectNoteTrust: (noteId, versionId) => this.handwriting.inspectTrust(noteId, versionId),
@@ -1205,7 +1226,7 @@ export class PaRuntime {
         task_get: async args => this.taskGet(args),
         task_cancel: async (args, item) => this.sourceTodoWrites.write(item, 'cancel', args),
         task_list: async (args, _item, _runtime, guard) => this.taskList(args, guard),
-        project_create: async args => this.projectCreate(args),
+        project_create: async (args, item) => this.projectCreate(item, args),
         project_adopt: async (args, item) => this.projectAdopt(item, args),
         project_progress: async args => this.projectProgress(args),
         outreach_send: async (args, item) => this.outreachSend(item, args),
@@ -4910,11 +4931,15 @@ export class PaRuntime {
     }
   }
 
-  private async projectCreate(args: Record<string, unknown>): Promise<unknown> {
+  private async projectCreate(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> {
     const name = text(args.name, 200);
     const goal = args.goal == null ? '' : text(args.goal, 2000);
-    const id = `prj-${hash(`${this.workspace!.statePath}\n${name}`).slice(0, 16)}`;
-    const project = await this.repos!.projects.create({ id, name, goal });
+    // The durable work item survives retries, worker restarts and continuations.
+    // A model-supplied requestId must never choose another project's identity.
+    const scope = this.dbRef.kind === 'sqlite' ? await this.ontologyWorkspace() : null;
+    const id = scope ? `prj-${hash(JSON.stringify([scope.workspaceId, item.id, name])).slice(0, 32)}`
+      : `prj-${hash(`${this.workspace!.statePath}\n${name}`).slice(0, 16)}`;
+    const project = await (scope?.repos ?? this.repos!).projects.create({ id, name, goal });
     return { projectId: project.id, name: project.name, goal: project.goal, message: '项目（或个人清单）已建立；子任务经本人采纳后用 project_adopt 入账。' };
   }
 
@@ -4952,8 +4977,21 @@ export class PaRuntime {
 
   private async projectProgress(args: Record<string, unknown>): Promise<unknown> {
     const projectId = String(args.projectId ?? '');
-    const project = await this.repos!.projects.get(projectId);
+    const binding = this.workspaceBinding;
+    const scope = this.dbRef.kind === 'sqlite' ? await this.ontologyWorkspace() : null;
+    const project = await (scope?.repos ?? this.repos!).projects.get(projectId);
     if (!project) throw new Error('项目不存在。');
+    if (scope) {
+      const { tasks, missing } = await readProjectTasks({ repos: scope.repos, registry: this.sourceRegistry, todos: this.sourceTodo }, projectId);
+      this.assertWorkspaceBinding(binding);
+      const remaining = tasks.filter(task => task.status === 'open');
+      const summary = remaining.length ? `剩余 ${remaining.length} 项，下一步可核对「${remaining[0]!.summary}」。` : '暂未查到可核实的未完成待办。';
+      return { projectId, name: project.name, goal: project.goal, missing, cached: true,
+        total: tasks.length, completed: tasks.filter(task => task.status === 'completed').length,
+        canceled: tasks.filter(task => task.status === 'canceled').length,
+        remaining, next: remaining[0] ?? null,
+        message: `仅统计原来源可核验的待办记录，未实时刷新。${summary}${missing.join('')}` };
+    }
     const tasks = await this.repos!.projects.tasksOf(projectId);
     const open = tasks.filter(t => t.status === 'open');
     const completed = tasks.filter(t => t.status === 'completed');

@@ -111,6 +111,23 @@ function closure(records: Record<string, Record<string, any>[]>) {
   relation('review_decision', 'version_id', 'note_version');
   relation('note_action_link', 'version_id', 'note_version');
   relation('note_action_link', 'operation_id', 'action_operation');
+  relation('project_discussion', 'project_id', 'project');
+  // A deleted source is allowed to stay absent. An extant version cannot
+  // silently acquire a discussion from a different note, owner or revision.
+  const owner = rows('ledger_owner')[0];
+  const versions = new Map(rows('note_version').map(row => [row.id, row]));
+  const revisions = new Map<string, number>();
+  for (const row of rows('project_discussion').sort((a, b) => a.revision - b.revision)) {
+    const key = JSON.stringify([row.project_id, row.note_id]);
+    const version = versions.get(row.version_id);
+    if (!owner?.owner_open_id || row.workspace_id !== owner.workspace_id || row.owner_open_id !== owner.owner_open_id
+      || row.revision !== (revisions.get(key) ?? 0) + 1
+      || (version && (version.note_id !== row.note_id || version.fingerprint !== row.fingerprint))) {
+      errors.push('项目讨论的工作区、主人、修订或资料版本不符。');
+      break;
+    }
+    revisions.set(key, row.revision);
+  }
   relation('skill_version', 'skill_id', 'skill_entry');
   relation('skill_entry', 'draft_version', 'skill_version'); relation('skill_entry', 'active_version', 'skill_version');
   relation('skill_run', 'work_item_id', 'work_item'); relation('worker_run', 'work_item_id', 'work_item');
@@ -258,6 +275,7 @@ export function sessionReferences(records: Record<string, Record<string, any>[]>
   }
   for (const row of records.material_read_evidence ?? []) add(row.session_id, undefined, true);
   for (const row of records.note_material ?? []) add(row.source?.sessionId, undefined, true);
+  for (const row of records.project_discussion ?? []) add(row.session_id, null, true);
   return [...refs.values()];
 }
 

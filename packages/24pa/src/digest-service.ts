@@ -358,15 +358,26 @@ export class DigestService {
       missing.push('已审笔记列表读取失败；概览未包含该部分，不按零处理');
     }
     const projects: { id: string; name: string; completed: number; total: number }[] = [];
+    const checkedTasks = this.deps.config().storage === 'sqlite' && this.deps.recordTaskReadScope
+      ? new Map(tasks.map(task => [task.id, task])) : null;
     checkExecution();
     try {
-      for (const project of await this.deps.repos().projects.listIdNames()) {
+      const entries = await this.deps.repos().projects.listIdNames();
+      const names = new Map<string, number>();
+      for (const { name } of entries) names.set(name, (names.get(name) ?? 0) + 1);
+      for (const project of entries) {
         checkExecution();
+        const name = checkedTasks && names.get(project.name)! > 1 ? `${project.name}（${project.id}）` : project.name;
         try {
-          const projectTasks = await this.deps.repos().projects.tasksOf(project.id);
-          if (incompleteTasks && projectTasks.some(task => !tasks.some(visible => task.id === visible.id))) continue;
-          projects.push({ id: project.id, name: project.name, completed: projectTasks.filter(task => task.status === 'completed').length, total: projectTasks.length });
-        } catch { missing.push(`项目「${project.name}」任务读取失败，未按零处理`); }
+          const linked = await this.deps.repos().projects.tasksOf(project.id);
+          const projectTasks = checkedTasks ? linked.flatMap(task => checkedTasks.get(task.id) ?? []) : linked;
+          if (checkedTasks && (!projectTasks.length || projectTasks.length !== linked.length)) {
+            missing.push(`项目「${name}」的待办范围无法完整核实，未汇总完成数。`);
+            continue;
+          }
+          if (!checkedTasks && incompleteTasks && projectTasks.some(task => !tasks.some(visible => task.id === visible.id))) continue;
+          projects.push({ id: project.id, name, completed: projectTasks.filter(task => task.status === 'completed').length, total: projectTasks.length });
+        } catch { missing.push(`项目「${name}」任务读取失败，未按零处理`); }
       }
     } catch { missing.push('项目列表读取失败，概览未包含该部分，不按零处理'); }
     checkExecution();
@@ -675,7 +686,8 @@ export class DigestService {
     else if (facts.reviewQueueCount === 0) lines.push('· 没有待审手写笔记');
     else lines.push('· 待审笔记数暂时无法读取（不按零处理）');
     for (const noteItem of facts.reviewedNotes) lines.push(`· 已审核笔记 ${noteItem.noteId} v${noteItem.version}「${noteItem.summary}」${noteItem.docUrl ? ` ${noteItem.docUrl}` : ''}${noteItem.reviewedAt ? `（审核于 ${noteItem.reviewedAt}）` : ''}`);
-    for (const project of facts.projects) lines.push(`· 项目「${project.name}」：${project.completed}/${project.total} 完成（来源：飞书任务状态）`);
+    const projectSource = this.deps.config().storage === 'sqlite' ? '原平台待办的本地记录' : '飞书任务状态';
+    for (const project of facts.projects) lines.push(`· 项目「${project.name}」：${project.completed}/${project.total} 完成（来源：${projectSource}）`);
     lines.push('');
     lines.push('二、建议（推断，需你选定）');
     if (facts.incompleteTasks) lines.push('· 请先核对缺失的待办来源，再确定工作顺序。');

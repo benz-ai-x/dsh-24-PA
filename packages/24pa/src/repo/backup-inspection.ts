@@ -45,7 +45,8 @@ export class BackupInspectionRepo {
     for (const name of tables) {
       if (!/^[a-z_][a-z0-9_]*$/.test(name)) throw new Error('账本含不支持的表名。');
       counts[name] = Number((await this.db.query<{ n: string }>(`select count(*) as n from pa24.${name}`)).rows[0]!.n);
-      if (!CONTENT_TABLES.includes(name as typeof CONTENT_TABLES[number])) continue;
+      const discussion = this.kind === 'sqlite' && (name === 'project' || name === 'project_discussion');
+      if (!discussion && !CONTENT_TABLES.includes(name as typeof CONTENT_TABLES[number])) continue;
       records[name] = (await this.db.query(`select * from pa24.${name}`)).rows;
     }
     // node:sqlite only infers types declared in this build's migrations. Older

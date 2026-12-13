@@ -31,6 +31,7 @@ import { RunDiagnosticRepo } from './run-diagnostic.js';
 import { SourceRepo } from './source.js';
 import { SourceProjectionRepo } from './source-projection.js';
 import { DataChannel, ProjectRepo, ProjectRow, TaskRepo, TaskRow } from './task.js';
+import { ProjectDiscussionRepo } from './project-discussion.js';
 import { ActionOperationRepo, ActionOperationRow, OperationStatus, WorkItemRepo, WorkItemRow, WorkItemStatus } from './work.js';
 import { TriggerEventRepo } from './trigger-event.js';
 import { RoutingEvalRepo, RoutingItemRepo } from './routing-eval.js';
@@ -57,6 +58,7 @@ export interface Repos {
   messageRoutes: MessageRouteRepo;
   tasks: TaskRepo;
   projects: ProjectRepo;
+  projectDiscussions: ProjectDiscussionRepo;
   calendar: CalendarRepo;
   reminders: ReminderRepo;
   notes: NoteRepo;
@@ -109,6 +111,7 @@ export function createRepos(db: PaDb, registry?: SourceRegistry): Repos {
     messageRoutes: new MessageRouteRepo(db),
     tasks: new TaskRepo(db),
     projects: new ProjectRepo(db),
+    projectDiscussions: new ProjectDiscussionRepo(db),
     calendar: new CalendarRepo(db),
     reminders: new ReminderRepo(db),
     notes: new NoteRepo(db),
@@ -157,6 +160,7 @@ export * from './reminder.js';
 export * from './route.js';
 export * from './state.js';
 export * from './task.js';
+export * from './project-discussion.js';
 export * from './work.js';
 export * from './skill.js';
 export * from './skill-run.js';

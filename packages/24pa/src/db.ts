@@ -1164,6 +1164,35 @@ export const MIGRATIONS: readonly { version: number; sqliteOnly?: boolean; state
       `alter table pa24.material_read_evidence add column if not exists body_digest text`,
     ],
   },
+  {
+    version: 41,
+    sqliteOnly: true,
+    // The source can disappear. Keep only its identity, proof and UTF-16
+    // offsets, so a later revocation never needs to resurrect the original.
+    statements: [
+      `create table if not exists pa24.project_discussion (
+        project_id text not null references pa24.project (id),
+        note_id text not null,
+        revision integer not null check (revision > 0),
+        version_id text not null,
+        fingerprint text not null,
+        discussed_at timestamptz not null,
+        participants jsonb not null,
+        commitments jsonb not null,
+        revoked boolean not null check (revoked in (0, 1)),
+        workspace_id text not null,
+        owner_open_id text not null,
+        session_id text not null,
+        message_id text not null,
+        request_id text not null unique,
+        request_hash text not null,
+        confirmed_at timestamptz not null default now(),
+        primary key (project_id, note_id, revision),
+        unique (session_id, message_id)
+      )`,
+      `create index if not exists project_name_idx on pa24.project (name, created_at, id)`,
+    ],
+  },
 ];
 
 /** Only migrations available to this backend can be applied or expected on restore. */
