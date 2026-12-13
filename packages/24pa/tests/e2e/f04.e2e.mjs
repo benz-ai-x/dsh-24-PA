@@ -16,8 +16,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 let cluster, llm, host, root, workspace, stubStatePath, scriptPath, bootEnv, localSessionId;
 
 const writeScript = async script => writeFile(scriptPath, JSON.stringify(script, null, 2));
-const inject = event => host.api('action', { type: 'test.inject', event });
-const ownerEvent = (eventId, text, extra = {}) => ({ eventId, senderOpenId: 'ou_test_owner', appId: 'cli_test_app', text, ...extra });
+async function requestCalendar(eventId, text, script) {
+  await writeScript({ ...script, mode: 'dispatch', leadRequestText: text });
+  const event = { eventId, senderOpenId: 'ou_test_owner', appId: 'cli_test_app', text };
+  await host.api('action', { type: 'test.inject', event });
+}
 const readEvents = async () => {
   try {
     const lines = (await readFile(`${stubStatePath}.events.jsonl`, 'utf8')).split('\n').filter(Boolean);
@@ -98,50 +101,46 @@ afterAll(async () => {
 
 describe('F04 日程与会议安排（真实 Loader + 隔离 PG + 桩日历）', () => {
   it('P11：创建、改期、取消本人日程，均有 staged 回执且投影一致', async () => {
-    await writeScript({
-      mode: 'dispatch',
+    await requestCalendar('evt-cal-1', '明天上午十点到十一点安排我写方案', {
       delegate: { worker: 'calendar', title: '安排写方案', instruction: '明天 10:00–11:00 写方案' },
       leadReply: '已安排日程。',
       workerAction: { action: 'calendar_create', summary: '写方案', start: '2026-10-07T10:00:00+08:00', end: '2026-10-07T11:00:00+08:00' },
       workerReply: '日程已创建。',
     });
-    await inject(ownerEvent('evt-cal-1', '明天上午十点到十一点安排我写方案'));
     await waitWorkItem('安排写方案', '日程创建完成');
     const created = (await readEvents()).find(e => e.summary.includes('写方案'));
     expect(created).toBeTruthy();
-    expect((await cluster.query(`select count(*) from pa24.action_operation where action='calendar.create' and status='succeeded'`)).trim()).toBe('1');
 
-    await writeScript({
-      mode: 'dispatch',
+    await requestCalendar('evt-cal-2', '写方案那件事改到下午两点', {
       delegate: { worker: 'calendar', title: '改期写方案', instruction: '写方案改到 14:00' },
       leadReply: '已安排改期。',
       workerAction: { action: 'calendar_update', eventId: created.event_id, start: '2026-10-07T14:00:00+08:00', end: '2026-10-07T15:00:00+08:00' },
       workerReply: '已改期。',
     });
-    await inject(ownerEvent('evt-cal-2', '写方案那件事改到下午两点'));
     await waitWorkItem('改期写方案', '改期完成');
     const updated = parsedToolResult(await waitToolResult('已读取原平台对象并核对本次变更', '改期回读回执'));
     expect(updated).toMatchObject({ eventId: created.event_id, verification: { state: 'verified', active: true } });
     expect(Date.parse((await readEvents()).find(e => e.event_id === created.event_id).start)).toBe(Date.parse('2026-10-07T14:00:00+08:00'));
 
-    await writeScript({
-      mode: 'dispatch',
+    await requestCalendar('evt-cal-3', '取消写方案的日程', {
       delegate: { worker: 'calendar', title: '取消写方案', instruction: '取消写方案日程' },
       leadReply: '已安排取消。',
       workerAction: { action: 'calendar_cancel', eventId: created.event_id },
       workerReply: '已取消。',
     });
-    await inject(ownerEvent('evt-cal-3', '取消写方案的日程'));
     await waitWorkItem('取消写方案', '取消完成');
     const canceled = parsedToolResult(await waitToolResult('已读取原平台对象并核对本次变更', '取消回读回执'));
     expect(canceled).toMatchObject({ eventId: created.event_id, verification: { state: 'verified', active: false } });
     expect((await readEvents()).find(e => e.event_id === created.event_id).status).toBe('canceled');
+    for (const action of ['calendar.create', 'calendar.update', 'calendar.cancel']) {
+      const count = await cluster.query(`select count(*) from pa24.action_operation where action='${action}' and status='succeeded'`);
+      expect(count.trim(), action).toBe('1');
+    }
     expect((await cluster.query(`select count(*) from pa24.calendar_event where event_id='${created.event_id}' and status='canceled'`)).trim()).toBe('1');
   });
 
   it('P10：查询返回日程、冲突与新鲜度；取消后不再计入', async () => {
-    await writeScript({
-      mode: 'dispatch',
+    await requestCalendar('evt-cal-4', '后天上午安排两个评审：评审A 十点到十一点，评审B 十点半到十一点半', {
       delegate: [
         { worker: 'calendar', title: '安排评审A', instruction: '10:00–11:00 评审A' },
         { worker: 'calendar', title: '安排评审B', instruction: '10:30–11:30 评审B（与 A 冲突）' },
@@ -150,18 +149,15 @@ describe('F04 日程与会议安排（真实 Loader + 隔离 PG + 桩日历）',
       workerAction: { action: 'calendar_create', summary: '评审', start: '2026-10-08T10:00:00+08:00', end: '2026-10-08T11:00:00+08:00' },
       workerReply: '已创建。',
     });
-    await inject(ownerEvent('evt-cal-4', '后天上午安排两个评审：评审A 十点到十一点，评审B 十点半到十一点半'));
     await waitWorkItem('安排评审A', '评审A完成');
     await waitWorkItem('安排评审B', '评审B完成');
 
-    await writeScript({
-      mode: 'dispatch',
+    await requestCalendar('evt-cal-5', '查一下后天的安排', {
       delegate: { worker: 'calendar', title: '查询后天日程', instruction: '查询后天安排' },
       leadReply: '已安排查询。',
       workerAction: { action: 'calendar_query', from: '2026-10-08T00:00:00+08:00', to: '2026-10-09T00:00:00+08:00' },
       workerReply: '已查询。',
     });
-    await inject(ownerEvent('evt-cal-5', '查一下后天的安排'));
     await waitWorkItem('查询后天日程', '查询完成');
     const payload = await waitToolResult('冲突', '查询回执');
     expect(payload).toContain('评审');
@@ -175,14 +171,12 @@ describe('F04 日程与会议安排（真实 Loader + 隔离 PG + 桩日历）',
     const stateRaw = JSON.parse(await readFile(stubStatePath, 'utf8'));
     stateRaw.failNext = { command: 'calendar.agenda', error: '注入的日历读取失败' };
     await writeFile(stubStatePath, JSON.stringify(stateRaw));
-    await writeScript({
-      mode: 'dispatch',
+    await requestCalendar('evt-cal-6', '再查一下后天的安排', {
       delegate: { worker: 'calendar', title: '降级查询', instruction: '查询后天安排（预期同步失败）' },
       leadReply: '已安排查询。',
       workerAction: { action: 'calendar_query', from: '2026-10-08T00:00:00+08:00', to: '2026-10-09T00:00:00+08:00' },
       workerReply: '已查询。',
     });
-    await inject(ownerEvent('evt-cal-6', '再查一下后天的安排'));
     await waitWorkItem('降级查询', '降级查询完成');
     const payload = parsedToolResult(await waitToolResult('本次查询未完整核验', '逐来源降级回执'));
     expect(payload).toMatchObject({ fresh: false, complete: false, total: null });
@@ -201,14 +195,12 @@ describe('F04 日程与会议安排（真实 Loader + 隔离 PG + 桩日历）',
     await promptLocal('f04-contact-1', '记住联系人：小王，open_id 是 ou_xiaowang_1');
     for (let i = 0; i < 40 && (await host.api('memory', { query: '小王' })).revision < 1; i++) await new Promise(r => setTimeout(r, 500));
 
-    await writeScript({
-      mode: 'dispatch',
+    await requestCalendar('evt-meet-1', '明天下午三点和小王开半小时会议过方案，就邀请他', {
       delegate: { worker: 'calendar', title: '约小王过方案', instruction: '明天 15:00–15:30 和小王过方案（本人明确邀请）' },
       leadReply: '已安排会议。',
       workerAction: { action: 'meeting_schedule', title: '和小王过方案', start: '2026-10-07T15:00:00+08:00', end: '2026-10-07T15:30:00+08:00', instruction: '本人明确要求邀请小王', attendees: [{ name: '小王' }] },
       workerReply: '会议已安排。',
     });
-    await inject(ownerEvent('evt-meet-1', '明天下午三点和小王开半小时会议过方案，就邀请他'));
     await waitWorkItem('约小王过方案', '会议完成');
     const payload = await waitToolResult('已按本人明确指令创建会议并邀请 1 位参会人', '邀请回执');
     expect(payload).toContain('ou_xiaowang_1');
@@ -233,14 +225,12 @@ describe('F04 日程与会议安排（真实 Loader + 隔离 PG + 桩日历）',
     const ambiguous = await host.api('memory', { query: '小李' });
     expect(ambiguous.matched).toBe(2);
     const before = (await readEvents()).length;
-    await writeScript({
-      mode: 'dispatch',
+    await requestCalendar('evt-meet-2', '再约一个和小李的会', {
       delegate: { worker: 'calendar', title: '约小李（歧义）', instruction: '和小李开会（本人明确邀请）' },
       leadReply: '已安排。',
       workerAction: { action: 'meeting_schedule', title: '和小李对齐', start: '2026-10-07T16:00:00+08:00', end: '2026-10-07T16:30:00+08:00', instruction: '本人明确要求邀请小李', attendees: [{ name: '小李' }] },
       workerReply: '已安排。',
     });
-    await inject(ownerEvent('evt-meet-2', '再约一个和小李的会'));
     const waiting = await waitWorkerInput(host, '约小李（歧义）', '未发出任何邀请');
     expect((await readEvents()).length).toBe(before);
     const clarified = { action: 'meeting_schedule', title: '和小李对齐', start: '2026-10-07T16:00:00+08:00', end: '2026-10-07T16:30:00+08:00', instruction: '本人确认邀请销售小李', attendees: [{ name: '小李', openId: 'ou_xiaoli_1' }] };

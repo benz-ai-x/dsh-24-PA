@@ -49,6 +49,13 @@ function workIdOf(results) {
   return '';
 }
 
+// An explicit request can delegate one item or several, just as an
+// unbatched turn can. Keep the choice of tool independent of the batch.
+function leadStep({ leadTool, delegate }) {
+  return leadTool ? { tool: leadTool }
+    : { tools: [].concat(delegate ?? []).map(input => ({ name: 'pa24_delegate', input })) };
+}
+
 export async function startMockLlm({ scriptPath, logPath, recordInputs = false, recordSystem = false, sequenceKey, beforeReply }) {
   const requests = [];
   let scriptQueue = Promise.resolve(), logQueue = Promise.resolve();
@@ -128,7 +135,7 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
         const lastText = last?.role === 'user'
           ? (last.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n')
           : '';
-        const isNotice = lastText.includes('Background subagent') || lastText.includes('[事项回传]');
+        const isNotice = text => text.includes('Background subagent') || text.includes('[事项回传]');
         if (script.leadRequestText && tools.includes('pa24_delegate')) {
           // Native input batching can combine a new owner request with an
           // older receipt or settlement notice. Act only on this exact input.
@@ -140,18 +147,18 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
           // match). `{{workId}}` in that call stands for the work id the conversation's tool results carry (#352).
           const scripted = [].concat(script.leadTools ?? []).find(entry => lastText.includes(entry.includes));
           const filled = JSON.parse(JSON.stringify(scripted?.tool ?? null).replaceAll('{{workId}}', workIdOf(toolResults)));
+          const requested = last?.content?.some(block => block.type === 'text'
+            && !isNotice(block.text) && block.text.includes(script.leadRequestText));
           step = handedBack ? { text: script.leadReplyWhen.text }
             : scripted ? { tool: filled }
-            : lastText.includes(script.leadRequestText) ? { tool: script.leadTool }
+            : requested ? leadStep(script)
             : { text: script.leadReply ?? '已收到既有回执。' };
-        } else if (isNotice) {
+        } else if (isNotice(lastText)) {
           step = { text: script.leadReport ?? '事项已有结果，已记录并汇报。' };
         } else if (tools.includes('pa24_delegate')) {
           step = isContinuation
             ? { text: script.leadReply ?? '已安排。' }
-            : script.leadTool
-              ? { tool: { name: script.leadTool.name, input: script.leadTool.input } }
-              : { tools: [].concat(script.delegate ?? []).map(d => ({ name: 'pa24_delegate', input: d })) };
+            : leadStep(script);
         } else if (script.skillReply && (body.messages ?? []).some(message => (message.content ?? []).some(block => block.type === 'text' && /^\[24PA skill run: [^\]]+\]$/.test(block.text)))) {
           step = { text: script.skillReply };
         } else if (tools.includes('pa24_work')) {
