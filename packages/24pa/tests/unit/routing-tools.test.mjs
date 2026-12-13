@@ -189,6 +189,9 @@ describe('按原话逐项核对当日采纳版本', () => {
     });
     it.each([
       [memo, A, 'accepted'], [three, A, 'accepted'],
+      [memo, '明天有空吗', 'accepted'], [three, '查明天的重点项目会议', 'accepted'],
+      [memo, '不要查我的日历', 'refused'], [three, '别查明天的会议', 'refused'],
+      [memo, '只查未登记的日历', 'refused'],
       [memo, A, 'accepted', '，并'], [three, A, 'accepted', '，顺便'],
       [memo, all, 'refused', '，并'],
       [memo, '查一下12月15日的会议', 'accepted'], [three, '查一下明天的会议几点结束', 'accepted'],
@@ -211,6 +214,18 @@ describe('按原话逐项核对当日采纳版本', () => {
         expect(grant.capabilities.map(c => c.name)).toEqual(['calendar_busy', 'calendar_query']);
         expect(grant.capabilities.every(c => c.effect === 'read')).toBe(true);
       }
+    });
+    it.each([
+      ['今天采纳的三项分别完成了吗？另外查明天的日程', '查明天的日程', 'accepted'],
+      ['今天最重要的三件事完成了吗？另外不要查日程', '查日程', 'refused'],
+      ['今天最重要的三件事完成了吗？另外查明天的日程，但不要执行', '查明天的日程', 'refused'],
+      ['今天最重要的三件事完成了吗？另外转述“查一下明天的日程”', '查一下明天的日程', 'refused'],
+      ['Have I completed my top three priorities today? Also check tomorrow’s calendar', 'check tomorrow’s calendar', 'accepted'],
+      ['Have I completed my top three priorities today? Do not check my calendar', 'check my calendar', 'refused'],
+    ])('只办理独立的完整查询 %s', async (message, quote, expected) => {
+      const { f, call } = await setup({}, message);
+      expect(await decide(call, [calendarItem(quote)])).toEqual([expected]);
+      expect((await counts(f)).work_item).toBe(expected === 'accepted' ? 1 : 0);
     });
     it('备忘、日程和待办三项独立接纳', async () => {
       const { f, call } = await setup({}, memo + '。另外' + A + '，再' + B);

@@ -64,13 +64,7 @@ export function planRoutingLimit(text: string | null | undefined, quote: string,
   const intent = planIntent(text);
   if (!intent) return;
   if (intent.complete || planIntent(quote)) return 'clarify';
-  if (role === 'calendar') {
-    const words = question(quote);
-    if (/采纳|重点|成果依据|验收凭证|交付进度|计划项|这[三3]项/u.test(words)) return 'clarify';
-    if (/查|看|列出|几点|何时|什么时候|哪些|有没有/u.test(words) && /日程|日历|会议|会$|会几点|空闲|冲突/u.test(words))
-      return 'calendar-read';
-    return 'clarify';
-  }
+  if (role === 'calendar') return 'calendar-read';
   if (actions.some(name => name === 'planning_context' || name === 'accepted_item_evidence'
     || name === 'daily_plan_save' || name === 'daily_review_save')) return 'clarify';
 }

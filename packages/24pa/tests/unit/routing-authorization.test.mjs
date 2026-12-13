@@ -94,6 +94,35 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
     expect(await writes(f)).toEqual([]);
   });
 
+  it.each(['pa24_route', 'pa24_delegate'])('%s 省略目标也只能查原话点名的团队日历', async tool => {
+    const f = await opened(), quote = '只查团队日历';
+    await ownerMessage(f, EVENT_E, '今天最重要的三件事完成了吗？另外' + quote);
+    const { call } = await leadTurn(f, 1, EVENT_E);
+    ok(await call('pa24_route', { items: [{ ...QUERY, quote }] }));
+    const { workId } = tool === 'pa24_delegate'
+      ? ok(await call(tool, { worker: 'calendar', title: QUERY.title, instruction: quote }))
+      : ok(await call(tool, { decisions: [{ quote, line: LINE_A }] })).results[0];
+    expect(workId).toBeTruthy();
+    await until(() => f.launches() === 1, 'calendar worker');
+    const ask = sourceId => f.rt.work({ action: 'calendar_query', ...WINDOW, sourceId }, f.agents.get(workId));
+    expect(await ask(PERSONAL.id)).toMatchObject({ status: 'rejected', businessExecuted: false });
+    expect(summaries(await ask())).toEqual(['团队周会']);
+    expect(await reads(f)).toEqual(['cal_team']);
+  });
+
+  it('不能替换点名的日历，也不能截去原话末尾的来源限定', async () => {
+    for (const [quote, suffix] of [['查明天的日程', '，只查团队日历'], ['查明天的日程，只查团队日历', ''],
+      ['查明天的日程', '。只查团队日历']]) {
+      const f = await opened();
+      await ownerMessage(f, EVENT_E, '今天最重要的三件事完成了吗？另外' + quote + suffix);
+      const { call } = await leadTurn(f, 1, EVENT_E);
+      const { results } = ok(await call('pa24_route', { items: [{ ...QUERY, quote }],
+        decisions: [{ quote, line: LINE_A, targets: { calendar: PERSONAL.id } }] }));
+      expect(results[0].outcome).toBe('refused');
+      expect(f.launches()).toBe(0);
+    }
+  });
+
   it('指明了获准的来源：照原请求放行', async () => {
     const { f, worker } = await queryItem({ targets: { calendar: 'cal-team' } });
     const answer = await f.rt.work({ action: 'calendar_query', ...WINDOW, sourceId: 'cal-team' }, worker);
