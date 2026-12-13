@@ -1164,6 +1164,71 @@ export const MIGRATIONS: readonly { version: number; sqliteOnly?: boolean; state
       `alter table pa24.material_read_evidence add column if not exists body_digest text`,
     ],
   },
+  {
+    version: 41,
+    sqliteOnly: true,
+    // The source can disappear. Keep only its identity, proof and UTF-16
+    // offsets, so a later revocation never needs to resurrect the original.
+    statements: [
+      `create table if not exists pa24.project_discussion (
+        project_id text not null references pa24.project (id),
+        note_id text not null,
+        revision integer not null check (revision > 0),
+        version_id text not null,
+        fingerprint text not null,
+        discussed_at timestamptz not null,
+        participants jsonb not null,
+        commitments jsonb not null,
+        revoked boolean not null check (revoked in (0, 1)),
+        workspace_id text not null,
+        owner_open_id text not null,
+        session_id text not null,
+        message_id text not null,
+        request_id text not null unique,
+        request_hash text not null,
+        confirmed_at timestamptz not null default now(),
+        primary key (project_id, note_id, revision),
+        unique (session_id, message_id)
+      )`,
+      `create index if not exists project_name_idx on pa24.project (name, created_at, id)`,
+    ],
+  },
+  {
+    version: 42,
+    sqliteOnly: true,
+    // One immutable proposal per owner message. The winning confirmation
+    // reserves its WorkItem before admission inserts it in the same transaction.
+    statements: [
+      `create table if not exists pa24.project_meeting (
+        meeting_id text not null,
+        revision integer not null check (revision > 0),
+        workspace_id text not null,
+        owner_open_id text not null,
+        session_id text not null,
+        authority text not null,
+        project_id text not null references pa24.project (id),
+        confirmation_id text not null unique,
+        message_id text not null,
+        turn integer not null,
+        instruction jsonb not null,
+        target jsonb not null,
+        reference jsonb,
+        state text not null default 'pending',
+        work_id text unique references pa24.work_item (id) deferrable initially deferred,
+        confirmed_by text,
+        proof_id text,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now(),
+        primary key (meeting_id, revision),
+        unique (session_id, message_id),
+        check ((state = 'pending' and work_id is null and confirmed_by is null and proof_id is null)
+          or (confirmed_by is not null and confirmed_by in ('chat','panel') and proof_id is not null
+            and ((state = 'confirmed' and work_id is not null) or (state = 'dismissed' and work_id is null))))
+      )`,
+      `create unique index if not exists project_meeting_chat_proof_idx on pa24.project_meeting
+        (session_id, proof_id) where confirmed_by = 'chat'`,
+    ],
+  },
 ];
 
 /** Only migrations available to this backend can be applied or expected on restore. */

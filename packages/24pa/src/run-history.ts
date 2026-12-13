@@ -4,7 +4,7 @@ import type { Repos, WorkItemRow } from './repo.js';
 import { isPlanReadWork } from './accepted-plan-result.js';
 import type { SkillRuns } from './skill-runs.js';
 import { PLAN_READ_TITLE, type HistoryFilter, type HistoryKind } from './repo/run-history.js';
-import { isUnsettled, operationTarget } from './operation-receipts.js';
+import { isUnsettled, operationTarget, type OperationReceipts } from './operation-receipts.js';
 
 // Answers may cite several sources. Neither the saved text nor free-form fields
 // such as title and progress can be split reliably after one of them is revoked.
@@ -78,7 +78,7 @@ export function historyFilter(input: Record<string, unknown>, timeZone: string, 
  * Package bytes, credentials, raw model requests and full host paths stay out. */
 export class RunHistory {
   private cleaned: { binding: string; days: number; at: number } | null = null;
-  constructor(private readonly deps: { context(): HistoryContext | null; skills: SkillRuns; secretValues?(): string[] }) {}
+  constructor(private readonly deps: { context(): HistoryContext | null; skills: SkillRuns; receipts?: OperationReceipts; secretValues?(): string[] }) {}
   private context(binding: unknown): HistoryContext {
     const context = this.deps.context();
     if (!context || binding !== context.binding) throw new Error('工作区已切换或未就绪，请刷新运行记录。');
@@ -102,9 +102,9 @@ export class RunHistory {
     // With the business actions the item was refused and why (#350): nothing ran, so there is no operation row of
     // them. And every decision made about the item (#352): whether the owner withdrew its authorization is read
     // from here, with the acceptance it withdrew.
-    // Platform writes of an item the entry accepted that the ledger has no answer for, with where each was going
-    // and what the last look at it found (#352). Work the entry did not accept is told about as before.
-    const unsettled = work.decision_id ? (await context.repos.operations.forWork(work.id)).filter(isUnsettled)
+    // The original admission is read locally. Opening history never probes the platform.
+    const eligible = work.decision_id || await this.deps.receipts?.scope(work);
+    const unsettled = eligible ? (await context.repos.operations.forWork(work.id)).filter(isUnsettled)
       .map(row => ({ operationId: row.id, action: row.action, status: row.status, target: operationTarget(row), checked: row.receipt?._check ?? null })) : undefined;
     return { work, runs, decisions: await context.repos.routingDecisions.aboutWork(work.id), mandate: await context.repos.workMandates.forWork(work.id), unsettled,
       changes: await context.repos.workControls.history(work.id), refusals: await context.repos.actionRefusals.forWork(work.id), workspaceBinding: context.binding };

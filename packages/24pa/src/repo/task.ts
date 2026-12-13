@@ -85,12 +85,29 @@ export class ProjectRepo {
   }
 
   async create(row: { id: string; name: string; goal?: string }): Promise<ProjectRow> {
+    if (this.db.kind === 'sqlite') {
+      const { id, name, goal = '' } = row;
+      return this.db.withTransaction(async tx => {
+        const prior = (await tx.query<ProjectRow>('select * from pa24.project where id = $1', [id])).rows[0];
+        if (prior) {
+          if (prior.name !== name || prior.goal !== goal) throw new Error('该请求已建立其他项目，不能覆盖原项目。');
+          return prior;
+        }
+        return (await tx.query<ProjectRow>('insert into pa24.project (id, name, goal) values ($1,$2,$3) returning *',
+          [id, name, goal])).rows[0]!;
+      });
+    }
     const result = await this.db.query<ProjectRow>(
       `insert into pa24.project (id, name, goal) values ($1,$2,$3)
        on conflict (id) do update set name = excluded.name, goal = excluded.goal returning *`,
       [row.id, row.name, row.goal ?? ''],
     );
     return result.rows[0]!;
+  }
+
+  async findByName(name: string): Promise<ProjectRow[]> {
+    if (this.db.kind !== 'sqlite') throw new Error('按名称核对项目需要 SQLite 工作区。');
+    return (await this.db.query<ProjectRow>('select * from pa24.project where name = $1 order by created_at, id', [name])).rows;
   }
 
   async get(id: string): Promise<ProjectRow | null> {
@@ -103,6 +120,11 @@ export class ProjectRepo {
       `insert into pa24.project_task (project_id, task_id) values ($1,$2) on conflict do nothing`,
       [projectId, taskId],
     );
+  }
+
+  async linkedTaskIds(): Promise<Set<string>> {
+    const result = await this.db.query<{ task_id: string }>('select distinct task_id from pa24.project_task');
+    return new Set(result.rows.map(row => row.task_id));
   }
 
   async tasksOf(projectId: string): Promise<TaskRow[]> {

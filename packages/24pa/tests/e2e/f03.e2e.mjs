@@ -9,10 +9,13 @@ import { fileURLToPath } from 'node:url';
 import { startPgCluster } from '../helpers/pg.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
 import { bootHost } from '../helpers/host.mjs';
+import { SqliteDb } from '../../lib/sqlite.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-let cluster, llm, host, root, workspace, stubStatePath, scriptPath, bootEnv;
+const sqlite = process.env.PA24_E2E_STORAGE === 'sqlite';
+let db, cluster, llm, host, root, workspace, stubStatePath, scriptPath, bootEnv;
+const query = async sql => sqlite ? (await db.query(sql)).rows.map(row => Object.values(row).join('\t')).join('\n') : cluster.query(sql);
 
 const writeScript = async script => writeFile(scriptPath, JSON.stringify(script, null, 2));
 const inject = event => host.api('action', { type: 'test.inject', event });
@@ -47,7 +50,7 @@ const waitToolResult = async (substr, label, timeoutMs = 60_000) => {
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pa24-f03-'));
-  cluster = await startPgCluster();
+  if (!sqlite) cluster = await startPgCluster();
   scriptPath = join(root, 'llm-script.json');
   llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
   workspace = join(root, 'workspace');
@@ -70,7 +73,7 @@ beforeAll(async () => {
   );
   bootEnv = {
     PA24_WORKSPACE: workspace,
-    PA24_PG_DSN: cluster.dsn,
+    ...(!sqlite && { PA24_PG_DSN: cluster.dsn }),
     PA24_FEISHU_APP_ID: 'cli_test_app',
     PA24_FEISHU_APP_SECRET: 'test_secret',
     PA24_TRANSPORT: 'fake',
@@ -81,15 +84,17 @@ beforeAll(async () => {
   };
   host = await bootHost({ env: bootEnv });
   await host.waitUntil(s => (s.readiness?.items ?? []).find(i => i.id === 'postgres')?.state === 'ok' && !!s.workspace && s.transport?.connected === true, { label: '插件就绪' });
+  if (sqlite) db = new SqliteDb(join(workspace, 'data', 'pa24.db'));
 }, 600_000);
 
 afterAll(async () => {
+  await db?.close();
   await host?.stop();
   await cluster?.stop();
   await rm(root, { recursive: true, force: true }).catch(() => {});
 });
 
-describe('F03 任务与项目清单（真实 Loader + 隔离 PG + 桩飞书任务）', () => {
+describe(`F03 任务与项目清单（真实 Loader + 隔离 ${sqlite ? 'SQLite' : 'PG'} + 桩飞书任务）`, () => {
   it('P08：一句话创建真实任务并返回链接；重复委派不重复建任务', async () => {
     await writeScript({
       mode: 'dispatch',
@@ -107,8 +112,8 @@ describe('F03 任务与项目清单（真实 Loader + 隔离 PG + 桩飞书任�
     const tasks = await readTasks();
     expect(tasks).toHaveLength(1);
     expect(tasks[0].summary).toContain('周五前交预算');
-    expect((await cluster.query(`select count(*) from pa24.task`)).trim()).toBe('1');
-    expect((await cluster.query(`select count(*) from pa24.action_operation where action='task.create' and status='succeeded'`)).trim()).toBe('1');
+    expect((await query(`select count(*) from pa24.task`)).trim()).toBe('1');
+    expect((await query(`select count(*) from pa24.action_operation where action='task.create' and status='succeeded'`)).trim()).toBe('1');
 
     // 已结束事项不因引用补充复活；明确接续仍复用原操作，不重复写飞书。
     const resultRow = snap.outbox.find(o => o.dedup_key.startsWith(`workitem:${item.id}:result`) && o.status === 'sent');
@@ -126,7 +131,7 @@ describe('F03 任务与项目清单（真实 Loader + 隔离 PG + 桩飞书任�
     expect(detail.calls.some(call => call.tool === 'pa24_work' && call.result?.value?.reused === true)).toBe(true);
     expect(await readFile(`${stubStatePath}.tasks.jsonl`, 'utf8')).toBe(beforeRepeat);
     expect((await readTasks())).toHaveLength(1);
-    expect((await cluster.query(`select count(*) from pa24.action_operation where action='task.create'`)).trim()).toBe('1');
+    expect((await query(`select count(*) from pa24.action_operation where action='task.create'`)).trim()).toBe('1');
   });
 
   it('P09：修改截止（区分计划/估时）、完成与远端刷新查询', async () => {
@@ -153,7 +158,7 @@ describe('F03 任务与项目清单（真实 Loader + 隔离 PG + 桩飞书任�
     const remote = (await readTasks()).find(t => t.guid === guid);
     expect(remote.summary).toContain('延至下周一评审');
     expect(remote.status).toBe('completed');
-    const projection = await cluster.query(`select status, due_at from pa24.task where task_guid='${guid}'`);
+    const projection = await query(`select status, due_at from pa24.task where task_guid='${guid}'`);
     expect(projection).toContain('completed');
 
     // task_get 触发远端刷新并回读最新状态
@@ -180,7 +185,7 @@ describe('F03 任务与项目清单（真实 Loader + 隔离 PG + 桩飞书任�
     });
     await inject(ownerEvent('evt-proj-1', '新建项目：发布 v1'));
     await waitWork(items => items.some(w => w.role === 'tasks' && w.title === '建立发布项目' && w.status === 'completed'), '项目建立完成');
-    const projectId = (await cluster.query(`select id from pa24.project where name='发布 v1'`)).trim();
+    const projectId = (await query(`select id from pa24.project where name='发布 v1'`)).trim();
     expect(projectId).toMatch(/^prj-/);
 
     await writeScript({
@@ -200,7 +205,7 @@ describe('F03 任务与项目清单（真实 Loader + 隔离 PG + 桩飞书任�
     await inject(ownerEvent('evt-proj-2', '采纳这两项：整理发布说明、回归验证清单'));
     await waitWork(items => items.some(w => w.title === '采纳发布拆解' && w.status === 'completed'), '采纳完成');
     expect((await readTasks()).length).toBeGreaterThanOrEqual(3);
-    expect((await cluster.query(`select count(*) from pa24.project_task where project_id='${projectId}'`)).trim()).toBe('2');
+    expect((await query(`select count(*) from pa24.project_task where project_id='${projectId}'`)).trim()).toBe('2');
 
     await writeScript({
       mode: 'dispatch',
@@ -213,6 +218,36 @@ describe('F03 任务与项目清单（真实 Loader + 隔离 PG + 桩飞书任�
     await waitWork(items => items.some(w => w.title === '项目进展' && w.status === 'completed'), '进展汇报完成');
     const payload = await waitToolResult('剩余 2 项', '项目进展汇总');
     expect(payload).toContain('回归验证清单');
-    expect((await cluster.query(`select count(*) from pa24.project`)).trim()).toBe('1');
+    expect((await query(`select count(*) from pa24.project`)).trim()).toBe('1');
+    if (!sqlite) return;
+    expect(payload).toContain('checkedAt');
+    await inject(ownerEvent('evt-proj-1', '新建项目：发布 v1'));
+    await writeScript({
+      mode: 'dispatch',
+      delegate: { worker: 'tasks', title: '另建培训项目', instruction: '另建同名项目，用于培训，保留原发布项目' },
+      leadReply: '已安排另建。',
+      workerAction: { action: 'project_create', name: '发布 v1', goal: '培训同事' },
+      workerReply: '培训项目已建立。',
+    });
+    await inject(ownerEvent('evt-proj-4', '另建一个同名的发布 v1，用来培训同事'));
+    await waitWork(items => items.some(w => w.title === '另建培训项目' && w.status === 'completed'), '同名项目建立完成');
+    const { rows } = await db.query(`select p.id, p.goal, count(t.task_id) as tasks from pa24.project p
+      left join pa24.project_task t on p.id = t.project_id where p.name = '发布 v1' group by p.id order by p.goal`);
+    expect(rows).toHaveLength(2);
+    expect(rows).toContainEqual({ id: projectId, goal: '两周内完成 v1 发布准备', tasks: 2 });
+    const other = rows.find(row => row.id !== projectId);
+    expect(other).toMatchObject({ goal: '培训同事', tasks: 0 });
+    await writeScript({
+      mode: 'dispatch',
+      delegate: { worker: 'tasks', title: '查培训项目进展', instruction: '按培训项目编号查待办' },
+      leadReply: '已安排查询。',
+      workerAction: { action: 'project_progress', projectId: other.id },
+      workerReply: '待办范围需核实。',
+    });
+    await inject(ownerEvent('evt-proj-5', '培训项目还有什么待办'));
+    await waitWork(items => items.some(w => w.title === '查培训项目进展' && w.status === 'completed'), '同名项目分别查询');
+    const empty = await waitToolResult('不能据此判断项目已完成', '空项目提示');
+    expect(empty).toContain(other.id);
+    expect(empty).not.toMatch(/整理发布说明|回归验证清单/);
   });
 });

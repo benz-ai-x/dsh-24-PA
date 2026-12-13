@@ -126,7 +126,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true }).catch(() => {});
 });
 
-describe('F16 企微日程待办渠道（真实 Loader + 隔离 PG + 桩 wecom-cli）', () => {
+describe(`F16 企微日程待办渠道（真实 Loader + 隔离 ${process.env.PA24_E2E_STORAGE === 'sqlite' ? 'SQLite' : 'PG'} + 桩 wecom-cli）`, () => {
   it('wecom_guide/wecom_check：指南随包分发，检查通过并含 nextSteps', async () => {
     await writeScript({ mode: 'dispatch', leadTool: { name: 'pa24_connection', input: { action: 'wecom_guide' } }, leadReply: '已读取企微接入指南。' });
     await prompt('帮我看看企微渠道怎么接');
@@ -186,30 +186,46 @@ describe('F16 企微日程待办渠道（真实 Loader + 隔离 PG + 桩 wecom-c
   });
 
   it('待办域：创建/幂等（无平台幂等键，靠操作账）/完成；失败如实上报不盲重试', async () => {
+    const creation = { action: 'task_create', summary: '写渠道验收记录', due: '2026-10-09' };
     await writeScript({
       mode: 'dispatch',
       delegate: { worker: 'tasks', title: '创建企微待办', instruction: '创建企微待办' },
       leadReply: '已安排。',
-      workerAction: { action: 'task_create', summary: '写渠道验收记录', due: '2026-10-09', _operationId: 'f16-todo-op-1' },
+      workerAction: creation,
       workerReply: '待办已创建。',
     });
     await prompt('在企微建一条待办：写渠道验收记录');
-    await waitWork(items => items.some(w => w.role === 'tasks' && w.status === 'completed'), '创建完成');
+    const snap = await waitWork((items, state) => {
+      const item = items.find(w => w.role === 'tasks');
+      return item?.status === 'completed' && state.outbox.some(o => o.dedup_key.startsWith(`workitem:${item.id}:result`) && o.status === 'sent');
+    }, '创建完成并回传');
+    const item = snap.work.find(w => w.role === 'tasks');
     await waitToolResult('企微待办已创建', '创建回执');
     expect((await readJournal('todos', 'todo_id'))).toHaveLength(1);
     expect((await cluster.query(`select channel from pa24.task`)).trim()).toBe('wecom');
+    const operation = `select id from pa24.action_operation where action='wecom_todo.create' and status='succeeded'`;
+    const id = (await cluster.query(operation)).trim();
+    expect(id).toBeTruthy();
 
-    // 同一操作键二次提交：CLI 无幂等键，操作账是唯一防线——不重复建。
+    // 由宿主接续原交办。模型只能重复业务参数，不能指定操作号。
+    const request = '明确继续原待办，只核对原操作回执，不重复创建';
     await writeScript({
-      mode: 'dispatch',
-      delegate: { worker: 'tasks', title: '重复创建企微待办', instruction: '重复创建同一待办' },
-      leadReply: '已安排。',
-      workerAction: { action: 'task_create', summary: '写渠道验收记录', due: '2026-10-09', _operationId: 'f16-todo-op-1' },
-      workerReply: '已处理。',
+      mode: 'dispatch', leadRequestText: request,
+      leadTool: { name: 'pa24_jobs', input: { action: 'continue', workId: item.id, instruction: request } },
+      leadReply: '核对原操作。', workerAction: creation, workerReply: '已核对原回执。',
     });
-    await prompt('再创建一次完全相同的待办');
-    await waitWork(items => items.filter(w => w.role === 'tasks').length === 2 && items.every(w => w.status === 'completed'), '重复事项完成');
+    await prompt(request);
+    const repeated = await waitWork(items => items.some(w => w.id === item.id && w.active_worker_run_id !== item.active_worker_run_id
+      && w.status === 'completed'), '接续原交办完成');
+    const detail = await host.api('worker.run', {
+      runId: repeated.work.find(w => w.id === item.id).active_worker_run_id, workspaceBinding: repeated.workspaceBinding,
+    });
+    expect(detail.run.snapshot.fromRunId).toBe(item.active_worker_run_id);
+    expect(detail.calls.some(call => call.tool === 'pa24_work' && call.result?.value?.reused === true && call.result.value.operationId === id)).toBe(true);
     await waitToolResult('未重复写入', '幂等复用回执');
+    expect((await cluster.query(operation)).trim()).toBe(id);
+    const calls = (await readFile(`${stubStatePath}.calls.jsonl`, 'utf8')).trim().split('\n').map(line => JSON.parse(line).args);
+    expect(calls.filter(args => args.includes('todo') && args.includes('create'))).toHaveLength(1);
     expect((await readJournal('todos', 'todo_id'))).toHaveLength(1);
 
     const guid = (await readJournal('todos', 'todo_id'))[0].todo_id;
@@ -221,7 +237,7 @@ describe('F16 企微日程待办渠道（真实 Loader + 隔离 PG + 桩 wecom-c
       workerReply: '已完成。',
     });
     await prompt('渠道验收记录写完了，把这条待办整项完成');
-    await waitWork(items => items.filter(w => w.role === 'tasks').length === 3 && items.every(w => w.status === 'completed'), '完成事项结束');
+    await waitWork(items => items.filter(w => w.role === 'tasks').length === 2 && items.every(w => w.status === 'completed'), '完成事项结束');
     await waitToolResult('企微待办整项已完成', '完成回执');
     expect((await readJournal('todos', 'todo_id'))[0].status).toBe('finished');
     expect((await cluster.query(`select status from pa24.task where task_guid='${guid}'`))).toContain('completed');
@@ -232,13 +248,14 @@ describe('F16 企微日程待办渠道（真实 Loader + 隔离 PG + 桩 wecom-c
       mode: 'dispatch',
       delegate: { worker: 'tasks', title: '失败的待办创建', instruction: '创建会失败的待办' },
       leadReply: '已安排。',
-      workerAction: { action: 'task_create', summary: '这条会失败', _operationId: 'f16-todo-op-fail' },
+      workerAction: { action: 'task_create', summary: '这条会失败' },
       workerReply: '已处理。',
     });
     await prompt('再建一条：这条会失败');
     await waitWorkerToolError(host, '失败的待办创建', '40073');
     expect((await readJournal('todos', 'todo_id'))).toHaveLength(1);
-    expect((await cluster.query(`select status from pa24.action_operation where id like 'wecom_todo.create:%f16-todo-op-fail%' or id='f16-todo-op-fail'`)).trim()).toBe('failed');
+    expect((await cluster.query(`select status from pa24.action_operation where action='wecom_todo.create'
+      and work_item_id in (select id from pa24.work_item where title='失败的待办创建')`)).trim()).toBe('failed');
     await writeStubState({ ownerUserid: 'wou_test_owner' });
   });
 

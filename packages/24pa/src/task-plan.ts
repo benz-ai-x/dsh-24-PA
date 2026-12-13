@@ -24,6 +24,9 @@ export interface TaskPlanAuthorization {
   checkedAt: string;
   selectors?: TaskPlanConfiguration['selectors'];
   skill: { id: string; name: string; versionId: string; packageHash: string; tools: string[]; contract: SkillContract | null; resources: string[] };
+  /** Approved read domains are independent of the selected write destination.
+   * Older authorizations have no such evidence. */
+  readTargets?: SourceTarget[];
   targets: Array<{ target: SourceTarget; capability: SourceCapability }>;
   delivery: TaskPlanDestination | null;
 }

@@ -160,6 +160,14 @@ export function migrateLegacySourceChange(before: LegacySourceConfiguration, aft
 export interface SourceSelector { sourceId?: string; company?: string; project?: string }
 export interface SourceSelection { source: SourceRegistration; reason: 'explicit' | 'mapping' | 'default' }
 
+/** A mapping identifies a registration. Its availability is checked separately for live operations. */
+export function mappedSourceId(config: SourceConfiguration, kind: SourceDomain, key: SourceMapping['kind'], value: unknown) {
+  const name = string(value, key);
+  const match = config.mappings.find(row => row.domain === kind && row.kind === key && row.name === name);
+  if (!match) throw new SourceError(`尚未配置${key === 'company' ? '公司' : '项目'}「${name}」的来源，请补充目标。`);
+  return match.sourceId;
+}
+
 /** Routing returns one registration; it neither grants access nor falls back after a failure. */
 export function selectSource(config: SourceConfiguration, kind: SourceDomain, selector: SourceSelector = {}, writable = true): SourceSelection {
   let id: string | null = null, reason: SourceSelection['reason'] = 'default';
@@ -172,12 +180,7 @@ export function selectSource(config: SourceConfiguration, kind: SourceDomain, se
   } else {
     const names = (['company', 'project'] as const).filter(key => selector[key] !== undefined);
     if (names.length) {
-      const ids = new Set(names.map(key => {
-        const name = string(selector[key], key);
-        const match = config.mappings.find(row => row.domain === kind && row.kind === key && row.name === name);
-        if (!match) throw new SourceError(`尚未配置${key === 'company' ? '公司' : '项目'}「${name}」的来源，请补充目标。`);
-        return match.sourceId;
-      }));
+      const ids = new Set(names.map(key => mappedSourceId(config, kind, key, selector[key])));
       if (ids.size !== 1) throw new SourceError('公司与项目映射到不同来源，请明确本次唯一目标。');
       id = [...ids][0]!; reason = 'mapping';
     } else id = config.defaults[kind];

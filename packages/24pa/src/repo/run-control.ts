@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { PaDb, PaQueryer } from '../db.js';
 import { initialRunControl, canResumeSession, type RunControl } from '../run-control.js';
+import type { BudgetReleaseRow } from './model-budget.js';
 import type { SkillRunRow } from './skill-run.js';
 import { hasExecutionCapacity } from './execution-capacity.js';
 
@@ -57,11 +58,21 @@ export class RunControlRepo {
     const sessions = (await tx.query<{ session_id: string }>('select session_id from pa24.skill_run_session where run_id = $1', [run.id])).rows;
     return canResumeSession(state, run.session_id, sessions.map(row => row.session_id));
   }
-  private async canClaimInput(tx: PaQueryer, run: SkillRunRow): Promise<boolean> {
+  /** One release can wake the original, an owner supplement, or the next
+   * model step. All three claims hold the same Run and capacity locks. */
+  private async claimInput(tx: PaQueryer, run: SkillRunRow, input: NonNullable<BudgetReleaseRow['record']['input']>): Promise<boolean> {
     if (await hasPendingTools(tx, run.id)) return false;
-    const failed = await tx.query(`select 1 from pa24.budget_release where run_id = $1 and session_id = $2
-      and status = 'ready' and record->>'error' is not null limit 1`, [run.id, run.session_id]);
-    return !failed.rowCount;
+    if (this.db.kind !== 'sqlite') {
+      const failed = await tx.query(`select 1 from pa24.budget_release where run_id = $1 and session_id = $2
+        and status = 'ready' and record->>'error' is not null limit 1`, [run.id, run.session_id]);
+      return !failed.rowCount;
+    }
+    const permit = (await tx.query<BudgetReleaseRow>(`select * from pa24.budget_release where run_id = $1 and session_id = $2
+      and status = 'ready' for update`, [run.id, run.session_id])).rows[0];
+    if (!permit) return true;
+    if (permit.work_item_id !== run.work_item_id || permit.record.error || permit.record.wake || permit.native_message_id) return false;
+    await tx.query('update pa24.budget_release set record = $2 where id = $1', [permit.id, JSON.stringify({ ...permit.record, wake: 'sending', input })]);
+    return true;
   }
   async claimResume(id: string, limit = 2): Promise<boolean> {
     return this.db.withTransaction(async tx => {
@@ -72,7 +83,8 @@ export class RunControlRepo {
       if (!run || !['running', 'waiting'].includes(run.status)) return false;
       const control = (await tx.query<RunControlRow>('select * from pa24.skill_run_control where run_id = $1 for update', [run.id])).rows[0];
       if (!control || !await this.canResume(run, control.state, tx)) return false;
-      if (!await this.canClaimInput(tx, run)) return false;
+      if (this.db.kind === 'sqlite' && !(await tx.query("select 1 from pa24.skill_run_resume where request_id = $1 and status = 'prepared' for update", [id])).rowCount) return false;
+      if (!await this.claimInput(tx, run, { kind: 'supplement', id })) return false;
       const claimed = await tx.query("update pa24.skill_run_resume set status = 'calling' where request_id = $1 and status = 'prepared' returning request_id", [id]);
       if (!claimed.rowCount) return false;
       await tx.query("update pa24.skill_run set status = 'running', progress = '沿原运行继续', updated_at = now() where id = $1", [run.id]);
@@ -92,7 +104,8 @@ export class RunControlRepo {
       if (!run || !['running', 'waiting'].includes(run.status)) return false;
       const control = (await tx.query<RunControlRow>('select * from pa24.skill_run_control where run_id = $1 for update', [id])).rows[0];
       if (!control || !await this.canResume(run, control.state, tx)) return false;
-      if (!await this.canClaimInput(tx, run)) return false;
+      if (this.db.kind === 'sqlite' && typeof message.id !== 'string') return false;
+      if (!await this.claimInput(tx, run, { kind: 'original', id: String(message.id) })) return false;
       await tx.query("update pa24.skill_run set status = 'running', recovery = $2, progress = '原输入已保存，等待执行采用', updated_at = now() where id = $1", [id, JSON.stringify({ message })]);
       await tx.query("update pa24.work_item set status = 'running', progress = '原输入已保存，等待执行采用', updated_at = now() where id = $1 and active_skill_run_id = $2", [run.work_item_id, id]);
       return true;

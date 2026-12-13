@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { Window } from 'happy-dom';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 
-let React, act, createRoot, win, root, container, requests, binding, scenario, poll, homePoll, delayCalendar, releaseCalendar, language, localeListener, localeSnapshot;
+let React, act, createRoot, win, root, container, requests, binding, scenario, poll, homePoll, meetingPoll, delayCalendar, releaseCalendar, language, localeListener, localeSnapshot;
 const zone = 'Asia/Shanghai';
 const source = (id, domain, platform, state = 'complete') => ({ sourceId: id, name: id === 'personal' ? '个人来源' : '项目来源', platform, filter: 'all', state, fresh: false, reason: state === 'complete' ? null : '授权范围未完整核验', checkedAt: '2026-11-01T00:30:00Z', lastCompleteAt: state === 'complete' ? '2026-11-01T00:30:00Z' : null });
 const location = (sourceId, platform, url = 'https://calendar.example/review') => ({ sourceId, sourceName: sourceId === 'personal' ? '个人来源' : '项目来源', platform, roles: { complete: true, values: ['organizer'] }, capabilities: { update: 'allowed', cancel: 'allowed' }, locator: { eventId: 'native-' + sourceId, url } });
@@ -42,6 +42,7 @@ const workPlanning = () => {
 const snapshot = () => ({ workspace: { path: '/workspace-' + binding, config: { ...DEFAULT_CONFIG, timeZone: zone } }, workspaceBinding: binding, work: [], outbox: [], secrets: {}, readiness: { items: [] } });
 const valueFor = (endpoint, payload) => {
   if (endpoint === 'snapshot') return snapshot();
+  if (endpoint === 'project.meetings') return { workspaceBinding: binding, items: [] };
   if (endpoint === 'home') return { workspaceBinding: binding, observedAt: '2026-11-01T01:30:00Z', calendar: calendarData(), todos: todoData(), review: reviewSummary(), plans: planSummary(), runs: runSummary(), workPlanning: ['planning', 'partial-adoption', 'resolved-decision'].includes(scenario) ? workPlanning() : { date: '2026-11-01', timeZone: zone, focus: null, plan: null, review: null, previousReview: null } };
   if (endpoint === 'calendar') return calendarData();
   if (endpoint === 'todos') return todoData();
@@ -68,7 +69,7 @@ beforeEach(async () => {
   requests = []; binding = 'binding-a'; scenario = 'default'; delayCalendar = false; releaseCalendar = null; language = 'zh'; localeListener = null; localeSnapshot = { active: 'zh', locales: [], revision: 0 }; homePoll = null; win.localStorage.clear();
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-11-01T01:30:00Z'));
   const interval = globalThis.setInterval;
-  vi.spyOn(globalThis, 'setInterval').mockImplementation((fn, delay, ...args) => { if (delay === 2500) poll = fn; if (delay === 30000) homePoll = fn; return interval(fn, delay, ...args); });
+  vi.spyOn(globalThis, 'setInterval').mockImplementation((fn, delay, ...args) => { if (delay === 2500) poll = fn; if (delay === 30000) homePoll = fn; if (delay === 5000) meetingPoll = fn; return interval(fn, delay, ...args); });
   vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
     const request = JSON.parse(init.body); requests.push(request);
     if (scenario === 'error' && ['home', 'calendar', 'todos'].includes(request.endpoint)) return { ok: true, json: async () => ({ ok: false, error: { message: '本地读取离线' } }) };
@@ -725,4 +726,129 @@ it('切换语言和证据过期均保留来源原名，名称中的错误关键�
     expect(texts()[i]).not.toMatch(/Permission denied|新名称|读\/写授权/);
   });
   expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
+});
+
+const meeting = (patch = {}) => ({
+  meetingId: 'meeting-1', revision: 3, projectId: 'p1', name: '星桥', goal: '展陈',
+  action: 'calendar_create', summary: '样稿讨论', start: '2026-11-02T07:00:00Z', end: '2026-11-02T08:00:00Z',
+  timeZone: zone, calendarName: '展陈日历', platform: 'feishu', state: 'pending', delivery: 'none',
+  accepted: false, verified: false, confirmationId: 'opaque-evidence',
+  review: { latest: [{ title: '星桥纪要', discussedAt: '2026-10-30T09:00:00Z', noteId: 'n1', version: 2, meeting: { title: '样稿评审' },
+    participants: [{ text: '阿禾', context: '展陈的【阿禾】' }], commitments: [{ text: '我来交样稿' }] }],
+    tasks: { tasks: [{ summary: '核对场地', status: 'open', checkedAt: '2026-10-31T04:00:00Z' },
+      { summary: '完成会场签到', status: 'completed', checkedAt: '2026-10-31T04:00:00Z' }], missing: [] } },
+  ...patch,
+});
+const meetingResponse = value => ({ ok: true, json: async () => ({ ok: true, value }) });
+const meetings = (read, change) => {
+  const next = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    const request = JSON.parse(args[1].body);
+    if (request.endpoint !== 'project.meetings' && request.payload.type !== 'project.meeting') return next(...args);
+    requests.push(request);
+    return request.endpoint === 'project.meetings' ? read(request.payload) : change(request.payload);
+  });
+};
+
+it('项目讨论只读打开、按原会议整理约定和未完成待办，引用改期的草稿随语言和版本更新', async () => {
+  expect(metric('project-meetings').dataset.state).toBe('empty');
+  await click(metric('meeting-start'));
+  expect(metric('meeting-draft').value).toBe('安排明天下午的项目讨论，整理上次会议的未完成事项');
+  let item = meeting();
+  meetings(() => meetingResponse({ workspaceBinding: binding, items: [item] }));
+  await click(metric('meeting-refresh'));
+  expect(lastRequest('project.meetings').payload).toEqual({ workspaceBinding: 'binding-a' });
+  const card = () => metric('meeting-card');
+  for (const text of ['待确认', '星桥', '展陈日历', '样稿评审', '星桥纪要', '第 2 版', '展陈的【阿禾】', '我来交样稿', '核对场地'])
+    expect(card().textContent).toContain(text);
+  for (const text of ['opaque-evidence', '完成会场签到']) expect(card().textContent).not.toContain(text);
+  await click(metric('meeting-change'));
+  expect(win.document.activeElement).toBe(metric('meeting-draft'));
+  expect(metric('meeting-draft').value).toContain('meeting-1（版本 3）');
+  language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 }; await act(async () => localeListener());
+  expect(metric('meeting-draft').value).toContain('revision 3');
+  expect(card().textContent).toContain('Awaiting confirmation');
+  expect(card().textContent).toContain('Nov 2');
+  expect(card().textContent).toContain('我来交样稿');
+  await act(async () => metric('meeting-draft').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(win.document.activeElement).toBe(metric('meeting-change'));
+  await click(metric('meeting-ask'));
+  item = meeting({ state: 'completed', accepted: true, verified: true, delivery: 'failed', workId: 'w-original', revision: 4 });
+  await act(async () => meetingPoll());
+  expect(metric('meeting-draft')).toBeNull();
+  expect(metric('meeting-confirm')).toBeNull();
+  expect(card().textContent).toContain('Notification not delivered');
+  expect(card().textContent).toContain('Verified by reading back');
+  await click(metric('meeting-cancel'));
+  expect(metric('meeting-draft').value).toContain('revision 4');
+  expect(requests.filter(row => row.endpoint === 'action')).toEqual([]);
+});
+
+it('项目讨论的旧轮询不能覆盖确认结果，双击按当前修订只提交一次', async () => {
+  const pending = Promise.withResolvers(), late = Promise.withResolvers();
+  const initial = { workspaceBinding: binding, items: [meeting()] };
+  meetings(() => meetingResponse(initial), () => pending.promise);
+  await click(metric('meeting-refresh'));
+  meetings(() => late.promise, () => pending.promise);
+  await act(async () => { void meetingPoll(); });
+  const confirm = metric('meeting-confirm');
+  await act(async () => { confirm.click(); confirm.click(); });
+  expect(confirm.disabled).toBe(true);
+  expect(requests.filter(row => row.endpoint === 'action').map(row => row.payload)).toEqual([{
+    type: 'project.meeting', action: 'confirm', meetingId: 'meeting-1', confirmationId: 'opaque-evidence',
+    workspaceBinding: 'binding-a', expectedRevision: 3,
+  }]);
+  await act(async () => pending.resolve(meetingResponse(meeting({ workspaceBinding: binding, state: 'working', workId: 'w-original' }))));
+  await act(async () => late.resolve(meetingResponse(initial)));
+  expect(metric('project-meetings').dataset.state).toBe('working');
+  expect(metric('meeting-confirm')).toBeNull();
+  await click(metric('meeting-history'));
+  expect(lastRequest('runs').payload).toMatchObject({ kind: 'work', workId: 'w-original', range: 'all' });
+  expect(lastRequest('work.inspect').payload).toMatchObject({ workId: 'w-original' });
+});
+
+it('项目讨论读取中、失败、切换工作区和撤权时不保留可确认的旧预览或受限内容', async () => {
+  const late = Promise.withResolvers();
+  meetings(() => late.promise);
+  await click(metric('meeting-refresh'));
+  expect(metric('project-meetings').dataset.state).toBe('loading');
+  binding = 'binding-b';
+  let item = meeting({ state: 'blocked', reason: 'access', name: '培训', review: null, start: '', end: '', calendarName: '' });
+  meetings(() => meetingResponse({ workspaceBinding: binding, items: [item] }),
+    () => meetingResponse({ ...item, workspaceBinding: binding, state: 'dismissed', start: meeting().start, end: meeting().end }));
+  await act(async () => poll());
+  await act(async () => late.resolve(meetingResponse({ workspaceBinding: 'binding-a', items: [meeting()] })));
+  const panel = () => metric('project-meetings');
+  expect(panel().textContent).toContain('培训');
+  expect(panel().textContent).not.toContain('星桥纪要');
+  expect(metric('meeting-confirm')).toBeNull();
+  expect(metric('meeting-access')).toBeTruthy();
+  await click(metric('meeting-dismiss'));
+  expect(lastRequest('action').payload).toMatchObject({ action: 'dismiss', expectedRevision: 3, workspaceBinding: 'binding-b' });
+  item = meeting({ timeZone: 'nowhere' });
+  await act(async () => meetingPoll());
+  expect(panel().dataset.state).toBe('error');
+  expect(metric('meeting-confirm')).toBeNull();
+  item = meeting({ state: 'blocked', reason: 'expired' });
+  await click(metric('meeting-refresh'));
+  expect(panel().textContent).toContain('重新预览');
+  expect(metric('meeting-confirm')).toBeNull();
+  expect(metric('meeting-access')).toBeNull();
+  expect(metric('meeting-change')).toBeTruthy();
+});
+
+it('项目讨论旧预览只回读新修订，不把旧操作自动重交', async () => {
+  const first = meeting(), second = meeting({ meetingId: 'other', revision: 2, goal: '培训' });
+  const fresh = meeting({ meetingId: 'other', revision: 3, confirmationId: 'new-preview', goal: '培训', summary: '变更后的安排' });
+  meetings(() => meetingResponse({ workspaceBinding: binding, items: [first, second] }),
+    () => meetingResponse({ workspaceBinding: binding, ...fresh }));
+  await click(metric('meeting-refresh'));
+  const choice = metric('meeting-select');
+  choice.value = 'other';
+  await act(async () => choice.dispatchEvent(new win.Event('change', { bubbles: true })));
+  await click(metric('meeting-confirm'));
+  expect(lastRequest('action').payload).toMatchObject({ meetingId: 'other', expectedRevision: 2, confirmationId: second.confirmationId });
+  expect(metric('meeting-card').textContent).toContain('变更后的安排');
+  expect(metric('project-meetings').textContent).toContain('旧操作未提交');
+  expect(requests.filter(row => row.endpoint === 'action')).toHaveLength(1);
 });

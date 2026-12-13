@@ -41,7 +41,7 @@ export interface DigestDeps extends ChannelContextDeps {
   syncCalendarWindow(calendarId: string, from: Date, to: Date): Promise<{ ok: boolean; error?: string }>;
   queryCalendar?(args: Record<string, unknown>): ReturnType<SourceCalendar['all']>;
   bindCalendar?(args: Record<string, unknown>): Promise<SourceTarget>;
-  recordTaskReadScope?(tasks: TaskRow[]): Promise<void>;
+  recordTaskReadScope?(tasks: TaskRow[]): Promise<TaskRow[]>;
   calendarWrite(item: WorkItemRow, kind: 'create' | 'update' | 'cancel', args: Record<string, unknown>, operationId?: string): Promise<unknown>;
   inspectNoteTrust(noteId: string, versionId: string): Promise<NoteTrustResult>;
   ownerNotification(dedupKey: string, report: string): Promise<NewOutbox | null>;
@@ -59,6 +59,7 @@ export type DigestFacts = {
     period?: DigestPeriod & { observedAt: string; late: boolean; snapshotNote: string; completionTimeNote: string };
     nextWeek?: { calendar: DigestFacts['calendar']; tasks: DigestFacts['tasksDue'] };
     calendar: { fresh: boolean; syncedAt: string | null; sources?: Awaited<ReturnType<SourceCalendar['all']>>['sources']; events: { summary: string; start: string; end: string; allDay: boolean; sources?: string[] }[] };
+    incompleteTasks?: boolean;
     tasksDue: { guid: string; summary: string; dueAt: string | null; plannedAt: string | null; estimateMinutes: number | null; overdue: boolean }[];
     tasksCompletedToday: { guid: string; summary: string }[];
     waiting: { id: string; title: string; checkpointAt: string | null }[];
@@ -301,9 +302,11 @@ export class DigestService {
         start: new Date(Math.max(e.start_time.getTime(), from.getTime())).toISOString(), end: new Date(Math.min(e.end_time.getTime(), to.getTime())).toISOString(), allDay: e.is_all_day, sources: e.sources })) };
     };
     const calendar = await observe(dayStart, dayEnd);
-    const tasks = await this.deps.repos().tasks.all();
-    if (this.deps.recordTaskReadScope) await this.deps.recordTaskReadScope(tasks);
-    else if (tasks.length) unverifiedBusinessRead();
+    const storedTasks = await this.deps.repos().tasks.all();
+    const tasks = await this.deps.recordTaskReadScope?.(storedTasks) ?? storedTasks;
+    if (!this.deps.recordTaskReadScope && tasks.length) unverifiedBusinessRead();
+    const incompleteTasks = tasks.length !== storedTasks.length;
+    if (incompleteTasks) missing.push('部分待办缺少原来源凭据或超出本计划读取范围，已省略，不能据此确认全部安排。');
     checkExecution();
     const mapTask = (t: typeof tasks[number]) => ({ guid: t.task_guid, summary: t.summary, dueAt: isoDate(t.due_at), plannedAt: isoDate(t.planned_at), estimateMinutes: t.estimate_minutes,
       overdue: !!(t.due_at && new Date(t.due_at).getTime() < new Date(context.anchorAt).getTime()) });
@@ -355,20 +358,32 @@ export class DigestService {
       missing.push('已审笔记列表读取失败；概览未包含该部分，不按零处理');
     }
     const projects: { id: string; name: string; completed: number; total: number }[] = [];
+    const checkedTasks = this.deps.config().storage === 'sqlite' && this.deps.recordTaskReadScope
+      ? new Map(tasks.map(task => [task.id, task])) : null;
     checkExecution();
     try {
-      for (const project of await this.deps.repos().projects.listIdNames()) {
+      const entries = await this.deps.repos().projects.listIdNames();
+      const names = new Map<string, number>();
+      for (const { name } of entries) names.set(name, (names.get(name) ?? 0) + 1);
+      for (const project of entries) {
         checkExecution();
+        const name = checkedTasks && names.get(project.name)! > 1 ? `${project.name}（${project.id}）` : project.name;
         try {
-          const projectTasks = await this.deps.repos().projects.tasksOf(project.id);
-          projects.push({ id: project.id, name: project.name, completed: projectTasks.filter(task => task.status === 'completed').length, total: projectTasks.length });
-        } catch { missing.push(`项目「${project.name}」任务读取失败，未按零处理`); }
+          const linked = await this.deps.repos().projects.tasksOf(project.id);
+          const projectTasks = checkedTasks ? linked.flatMap(task => checkedTasks.get(task.id) ?? []) : linked;
+          if (checkedTasks && (!projectTasks.length || projectTasks.length !== linked.length)) {
+            missing.push(`项目「${name}」的待办范围无法完整核实，未汇总完成数。`);
+            continue;
+          }
+          if (!checkedTasks && incompleteTasks && projectTasks.some(task => !tasks.some(visible => task.id === visible.id))) continue;
+          projects.push({ id: project.id, name, completed: projectTasks.filter(task => task.status === 'completed').length, total: projectTasks.length });
+        } catch { missing.push(`项目「${name}」任务读取失败，未按零处理`); }
       }
     } catch { missing.push('项目列表读取失败，概览未包含该部分，不按零处理'); }
     checkExecution();
     return {
       period: { ...context, observedAt: now.toISOString(), late: now >= dayEnd, snapshotNote: '任务、等待、项目与笔记反映查询时的当前投影，并非原发生时刻的完整历史快照。', completionTimeNote: '完成任务按投影最后同步时间筛选，不能作为精确完成时间。' },
-      calendar, nextWeek,
+      calendar, nextWeek, ...(incompleteTasks ? { incompleteTasks } : {}),
       tasksDue: todayTasks.map(mapTask),
       tasksCompletedToday: completedToday.map(t => ({ guid: t.task_guid, summary: t.summary })),
       waiting: waiting.map(w => ({ id: w.id, title: w.title, checkpointAt: w.checkpoint_at?.toISOString() ?? null })),
@@ -652,7 +667,7 @@ export class DigestService {
         lines.push(`  - ${task.summary}${task.dueAt ? `，截止 ${task.dueAt}` : ''}${task.plannedAt ? `，计划 ${task.plannedAt}` : ''}${task.estimateMinutes != null ? `，估时 ${task.estimateMinutes} 分钟` : ''}${task.overdue ? '，【已逾期】' : ''}`);
       }
     } else {
-      lines.push(`· ${periodLabel}没有到期或计划中的待办`);
+      lines.push(facts.incompleteTasks ? '· 待办来源不全，暂无可核实的到期或计划安排' : `· ${periodLabel}没有到期或计划中的待办`);
     }
     if (plan.kind !== 'morning' && facts.tasksCompletedToday.length) {
       lines.push(`· ${periodLabel}同步到完成状态 ${facts.tasksCompletedToday.length} 项（来源：任务投影的同步时间，非精确完成时刻）：${facts.tasksCompletedToday.map(t => t.summary).join('、')}`);
@@ -671,10 +686,12 @@ export class DigestService {
     else if (facts.reviewQueueCount === 0) lines.push('· 没有待审手写笔记');
     else lines.push('· 待审笔记数暂时无法读取（不按零处理）');
     for (const noteItem of facts.reviewedNotes) lines.push(`· 已审核笔记 ${noteItem.noteId} v${noteItem.version}「${noteItem.summary}」${noteItem.docUrl ? ` ${noteItem.docUrl}` : ''}${noteItem.reviewedAt ? `（审核于 ${noteItem.reviewedAt}）` : ''}`);
-    for (const project of facts.projects) lines.push(`· 项目「${project.name}」：${project.completed}/${project.total} 完成（来源：飞书任务状态）`);
+    const projectSource = this.deps.config().storage === 'sqlite' ? '原平台待办的本地记录' : '飞书任务状态';
+    for (const project of facts.projects) lines.push(`· 项目「${project.name}」：${project.completed}/${project.total} 完成（来源：${projectSource}）`);
     lines.push('');
     lines.push('二、建议（推断，需你选定）');
-    if (plan.kind === 'morning') {
+    if (facts.incompleteTasks) lines.push('· 请先核对缺失的待办来源，再确定工作顺序。');
+    else if (plan.kind === 'morning') {
       const overloaded = facts.tasksDue.reduce((sum, t) => sum + (t.estimateMinutes ?? 30), 0) > 6 * 60;
       lines.push(`· 今日重点建议：${facts.tasksDue.slice(0, 3).map(t => t.summary).join('、') || '（无到期任务，可从项目下一步选择）'}${overloaded ? '；注意：按估时合计已超过 6 小时，建议延后部分任务（不会自动延期）' : ''}`);
     } else {

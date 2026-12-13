@@ -19,16 +19,34 @@ const decode = value => {
   if (value?.type === 'text') return decode(value.text);
   return value;
 };
+// Session input can batch an older settlement notice with a new request.
+// Only accept the call made after this prompt, even for identical retries.
+let pending;
+function captureReceipt({ messages }) {
+  if (!pending) return;
+  const index = messages.findLastIndex(m => m.role === 'user'
+    && m.content.some(b => b.type === 'text' && b.text.includes(pending.text)));
+  if (index < 0) return;
+  const blocks = messages.slice(index + 1).flatMap(m => m.content);
+  const call = blocks.find(b => b.type === 'tool_use' && b.name === pending.name);
+  const receipt = call && blocks.find(b => b.type === 'tool_result' && b.tool_use_id === call.id);
+  if (receipt) pending.result = receipt.content;
+}
 async function tool(name, input, sessionId = localId) {
-  const start = llm.log.length;
-  await writeFile(scriptPath, JSON.stringify({ mode: 'dispatch', leadTool: { name, input }, leadReply: '已返回实际工具结果。' }));
-  await host.remote('session/prompt', { request: { requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text: '主人明确发起本地维护：' + JSON.stringify(input) }], clientTimeZone: 'Asia/Shanghai' } });
+  const requestId = randomUUID();
+  const leadRequestText = '主人明确发起本地维护（' + requestId + '）：' + JSON.stringify(input);
+  const request = { name, text: leadRequestText };
+  pending = request;
+  await writeFile(scriptPath, JSON.stringify({ mode: 'dispatch', leadRequestText, leadTool: { name, input }, leadReply: '已返回实际工具结果。' }));
+  await host.remote('session/prompt', { request: { requestId, sessionId, mode: 'queue', content: [{ type: 'text', text: leadRequestText }], clientTimeZone: 'Asia/Shanghai' } });
   for (let index = 0; index < 2400; index++) {
-    const requests = llm.log.slice(start);
-    if (requests.length >= 2) { const result = requests.at(-1).toolResults?.at(-1); if (result) return decode(result); }
+    if (request.result != null) {
+      pending = undefined;
+      return decode(request.result);
+    }
     await pause();
   }
-  throw Error('等待真实 Session 维护工具回执超时');
+  throw Error('等待真实 Session 维护工具回执超时：' + input.action);
 }
 const maintenance = input => tool('pa24_maintenance', input);
 const memory = input => tool('pa24_memory', input);
@@ -57,7 +75,7 @@ beforeAll(async () => {
   const storage = process.env.PA24_E2E_STORAGE === 'postgres' ? 'postgres' : 'sqlite';
   cluster = storage === 'postgres' ? await startPgCluster() : null;
   scriptPath = join(root, 'script.json'); await writeFile(scriptPath, JSON.stringify({ steps: [{ text: 'Skill 实际运行结果。' }] }));
-  llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm.json') });
+  llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm.json'), beforeReply: captureReceipt });
   await writeFile(join(workspace, 'AGENTS.md'), '# 24私助 M09 隔离工作区\n\n```json\n' + JSON.stringify({ ...DEFAULT_CONFIG, storage, mode: 'feishu', ownerOpenId: 'ou_test_owner', folderToken: 'fld_test', tasklistId: 'tasklist-test', enabledWorkers: ['memo', 'handwriting', 'skill', 'reminders', 'digest'], workerModels: { handwriting: { provider: 'deepseek-official', model: 'deepseek-flash' } } }, null, 2) + '\n```\n');
   const bin = join(root, 'bin'); await mkdir(bin);
   const stub = fileURLToPath(new URL('../helpers/stub-lark-cli.mjs', import.meta.url));

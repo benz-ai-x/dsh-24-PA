@@ -81,6 +81,18 @@ describe('入口：登记与串行评估', () => {
     }
   });
 
+  it('重启中断已受理消息的答复，退出试点后更换事件号不能再次入队', async () => {
+    const event = eventId => ({ eventId, source: 'feishu', kind: 'message', payload: {
+      eventId, messageId: 'msg-taken', appId: 'app', tenantKey: 'tenant', senderOpenId: 'owner', chatType: 'p2p', text: TEXT,
+    } });
+    await repos.inbox.insert(event(E));
+    await repos.inbox.mark(E, { status: 'admitted', targetSession: LEAD, requestId: 'original-request' });
+    await InboxLifecycle.recover(repos.inbox, async () => true, async () => {});
+    expect(await repos.inbox.get(E)).toMatchObject({ status: 'rejected', request_id: 'original-request' });
+    expect(await repos.inbox.insert(event(F))).toMatchObject({ inserted: false, row: { event_id: E } });
+    expect(await repos.inbox.claim(1)).toEqual([]);
+  });
+
   it('同一条飞书原消息用两个事件号并发抵达，已经排队的副本和结束后的重投都不再评估', async () => {
     const first = await arrived(E), second = await arrived(F);
     const send = input => receive({ ...input, originMessageId: 'msg-1' });

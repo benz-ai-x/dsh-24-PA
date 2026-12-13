@@ -124,14 +124,14 @@ export class SourceTodoWrites {
       this.checkGrant(item, kind, args, guard);
       args = structuredClone(args);
     }
-    const request = Object.fromEntries(fields.filter(key => args[key] !== undefined).map(key => [key, args[key]]));
+    const request = SourceTodoWrites.request(args);
     const requestHash = hash(JSON.stringify(canonical(request)));
     const override = guard?.operationId ?? (args._operationId ? String(args._operationId) : null);
     let id = override ?? `source-todo:${kind}:${item.id}:${requestHash}`;
     return this.deps.gate(`source-todo-intent:${override ?? item.id}`, async () => {
       let previous = await this.deps.repos().operations.get(id);
       if (!previous && !override) {
-        const matches = (await this.deps.repos().operations.todoWritesForWork(item.id)).filter(row => row.params.kind === kind && this.sameIntent(args, row.params));
+        const matches = (await this.deps.repos().operations.todoWritesForWork(item.id)).filter(row => row.params.kind === kind && SourceTodoWrites.sameIntent(args, row.params));
         if (matches.length > 1) throw unknown('已有多条等价待办操作，请核对原回执，不再创建新操作。');
         if (matches[0]) { previous = matches[0]; id = previous.id; }
       }
@@ -145,14 +145,14 @@ export class SourceTodoWrites {
           || p.versionCheck.expected !== (guard.expectedVersion ?? null)
           || (p.previousOperationId ?? null) !== (guard.previousOperationId ?? null)
           || !isDeepStrictEqual(p.request._sourceTarget, p.sourceTarget)
-          || !isDeepStrictEqual(p.values, this.values(kind, args, p.sourceTarget, p.timeZone))
+          || !isDeepStrictEqual(p.values, SourceTodoWrites.values(kind, args, p.sourceTarget, p.timeZone))
           || p.projectId != null || (kind === 'complete' && p.effect !== (args.effect ?? (p.channel === 'wecom' ? 'self' : 'whole')))
           || p.requestHash !== hash(JSON.stringify(canonical(pinned))) || p.requestHash !== hash(JSON.stringify(canonical(p.request)))
           || (kind !== 'create' && (p.guid !== args.guid || p.before?.nativeId !== p.guid
             || todoObservation(p.sourceTarget, p.before).version !== guard.expectedVersion))) {
           throw unknown('原待办操作与本次交办、授权、对象版本或请求不符，请核对原回执。');
         }
-      } else if (previous && previous.params.requestHash !== requestHash && !this.sameIntent(args, previous.params)) throw unknown('原待办操作参数或授权已变化，请沿原对象明确修改，不能覆盖原创建。');
+      } else if (previous && previous.params.requestHash !== requestHash && !SourceTodoWrites.sameIntent(args, previous.params)) throw unknown('原待办操作参数或授权已变化，请沿原对象明确修改，不能覆盖原创建。');
       let params: Record<string, any>;
       if (previous) params = previous.params;
       else {
@@ -191,7 +191,7 @@ export class SourceTodoWrites {
     if (row.status === 'succeeded' && !present(row.receipt?.guid)) throw unknown('原待办操作缺少可信对象回执，请先核对。');
   }
 
-  private sameIntent(args: Record<string, unknown>, saved: Record<string, any>): boolean {
+  static sameIntent(args: Record<string, unknown>, saved: Record<string, any>): boolean {
     if (saved.sourceContract !== 1 || !saved.sourceTarget || !saved.request) return false;
     const target = saved.sourceTarget as SourceTarget;
     if (args.channel && args.channel !== target.platform) return false;
@@ -204,7 +204,7 @@ export class SourceTodoWrites {
     if ((args.tasklistId ?? args._tasklistId) !== undefined && (args.tasklistId ?? args._tasklistId) !== target.resource.id) return false;
     if (saved.kind !== 'create' && String(args.guid ?? args.taskId ?? args.objectId ?? '') !== String(saved.request.guid ?? saved.request.taskId ?? saved.request.objectId ?? '')) return false;
     try {
-      const normalized = this.values(saved.kind, args, target, saved.timeZone);
+      const normalized = SourceTodoWrites.values(saved.kind, args, target, saved.timeZone);
       const original = { ...saved.values };
       // Added wording is not a new business operation or permission to replay
       // an uncertain write. Explicit candidate authorization is checked above.
@@ -213,7 +213,33 @@ export class SourceTodoWrites {
     } catch { return false; }
   }
 
-  private values(kind: TodoMutation, args: Record<string, unknown>, target: SourceTarget, timeZone: string): Record<string, any> {
+  private static request(args: Record<string, unknown>) {
+    return Object.fromEntries(fields.filter(key => args[key] !== undefined).map(key => [key, args[key]]));
+  }
+
+  // The proof reader uses values, while the local projection also consumes
+  // their flattened copies. Neither copy can supply a different intent.
+  static matchesFrozenRequest(p: Record<string, any>, args: Record<string, unknown>, aliases: Map<string, string>): boolean {
+    try {
+      if (!isDeepStrictEqual(p.request, this.request(args)) || p.projectId !== (args.projectId ?? null)) return false;
+      const values = this.values(p.kind, args, p.sourceTarget, p.timeZone);
+      if (!isDeepStrictEqual(values, p.values)) return false;
+      const expected: Record<string, any> = { ...values, values, instruction: String(args.instruction ?? args._instruction ?? '') };
+      if (p.kind === 'create') {
+        if (p.guid !== null || p.before !== null) return false;
+      } else {
+        const objectId = sourceObjectId(p.sourceTarget, p.guid);
+        if (args.objectId !== undefined && args.objectId !== objectId) return false;
+        const key = String(args.taskId ?? args.guid ?? '');
+        if (!key && !args.objectId || key && key !== p.guid && key !== objectId && aliases.get(key) !== objectId) return false;
+        this.checkEffect(p.kind, p.sourceTarget, expected, p.before);
+      }
+      return ['summary', 'description', 'due', 'assigneeIds', 'instruction', 'plannedAt', 'estimateMinutes', 'effect', 'reason']
+        .every(key => isDeepStrictEqual(expected[key], p[key]));
+    } catch { return false; }
+  }
+
+  private static values(kind: TodoMutation, args: Record<string, unknown>, target: SourceTarget, timeZone: string): Record<string, any> {
     const result: Record<string, any> = {};
     if (kind === 'create' || args.summary !== undefined) result.summary = text(args.summary, 500);
     if (args.description !== undefined) result.description = String(args.description).slice(0, 3000);
@@ -252,7 +278,7 @@ export class SourceTodoWrites {
     const source = effectiveSources(this.deps.config()).entries.find(row => row.id === target.sourceId);
     if (!source?.enabled || source.access !== 'readwrite') throw new Error('原来源仅登记为读取，不能变更待办。');
     const timeZone = this.deps.config().timeZone;
-    const values = this.values(kind, args, target, timeZone);
+    const values = SourceTodoWrites.values(kind, args, target, timeZone);
     if (kind === 'update' && !Object.keys(values).length) throw new Error('请明确要修改的内容、截止时间或投入计划。');
     return { kind, sourceTarget: target, sourceName: source.name, channel: target.platform,
       tasklistId: target.resource.id, guid: resolved?.guid ?? null, before: null,
@@ -260,7 +286,7 @@ export class SourceTodoWrites {
       projectId: args.projectId ?? null };
   }
 
-  private checkEffect(kind: TodoMutation, target: SourceTarget, params: Record<string, any>, before: ObservedSourceItem): void {
+  private static checkEffect(kind: TodoMutation, target: SourceTarget, params: Record<string, any>, before: ObservedSourceItem): void {
     const assignees = before.body.assignees as TodoPerson[] ?? [];
     if (kind === 'complete') {
       if (target.platform === 'wecom') {
@@ -349,14 +375,15 @@ export class SourceTodoWrites {
           // Use the same locked snapshot for the ledger, effect checks and
           // invocation, including the participants retained by WeCom.
           params = { ...params, before: current };
-          this.checkEffect(kind, target, params, current);
+          SourceTodoWrites.checkEffect(kind, target, params, current);
         }
       } catch (error) {
         if (previous) throw error;
         throw new SourcePreparationError(error);
       }
     }
-    const staged = await this.deps.external.stageWithId(id, item, action, params);
+    const staged = await this.deps.external.stageWithId(id, item, action, params, undefined,
+      this.deps.registry.attemptName(target, item.role));
     if (guard && (staged.row.work_item_id !== item.id || staged.row.params.requestHash !== params.requestHash
       || !isDeepStrictEqual(staged.row.params.versionCheck, params.versionCheck))) throw unknown('原待办操作已由其他请求登记，请核对原回执。');
     let receipt: Record<string, any>;

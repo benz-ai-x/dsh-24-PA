@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { absoluteInstant } from './calendar-time.js';
 import { sourceObjectId } from './repo/source-projection.js';
 import { frozenTarget } from './source-write-proof.js';
+import type { SkillRunRow } from './repo/skill-run.js';
 import type { ActionOperationRow } from './repo/work.js';
 import { sourceScopeFingerprint } from './source-config.js';
 import { sourceIdentityKey, type SourceRegistry, type SourceTarget } from './source-registry.js';
@@ -19,12 +20,27 @@ export async function visibleSources(registry: SourceRegistry) {
   });
 }
 
-export async function assertSourceRead(registry: SourceRegistry, target: SourceTarget) {
-  const sources = await visibleSources(registry);
-  if (!sources.some(row => row.id === target.sourceId && row.domain === target.domain && row.platform === target.platform
+function visibleTarget(sources: Awaited<ReturnType<typeof visibleSources>>, target: SourceTarget) {
+  return sources.find(row => row.id === target.sourceId && row.domain === target.domain && row.platform === target.platform
     && row.identityKey === target.identityKey && row.revision === target.registrationRevision && row.scopeHash === target.scopeHash
-    && row.resource.kind === target.resource?.kind && row.resource.id === target.resource.id))
-    throw new Error('原来源的连接或读取权限已改变，请核验后再查。');
+    && row.resource.kind === target.resource?.kind && row.resource.id === target.resource.id);
+}
+
+export async function assertSourceRead(registry: SourceRegistry, target: SourceTarget) {
+  if (!visibleTarget(await visibleSources(registry), target)) throw new Error('原来源的连接或读取权限已改变，请核验后再查。');
+}
+
+/** Only the recorded business reads, not the plan's allowed write destinations.
+ * Continuations also cover any context inherited from earlier runs. */
+export async function planReadSummary(registry: SourceRegistry | undefined, run: SkillRunRow) {
+  const scope = run.read_scope, inherited = !!run.snapshot.continuation;
+  if (!registry || scope?.version !== 1 || !Array.isArray(scope.targets)) return { sources: [], complete: false, inherited };
+  const visible = scope.targets.length ? await visibleSources(registry) : [];
+  const sources = scope.targets.flatMap(target => {
+    const row = target && visibleTarget(visible, target);
+    return row && registry.isOriginalConnection(target) ? [{ domain: row.domain, platform: row.platform, name: row.name }] : [];
+  });
+  return { sources, complete: scope.complete === true && sources.length === scope.targets.length, inherited };
 }
 
 // Check the saved selectors against the *original* resolution. Re-resolving a

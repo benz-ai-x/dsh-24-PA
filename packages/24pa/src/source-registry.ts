@@ -2,9 +2,9 @@ import { CliUnavailableError } from './cli-source.js';
 import { WecomCliError, wecomFailure } from './wecom.js';
 import { LarkCliError } from './lark.js';
 import { createHash } from 'node:crypto';
-import { effectiveSources, selectSource, sourceScopeFingerprint, SourceError, type LegacySourceConfiguration, type SourceDomain, type SourcePlatform, type SourceRegistration, type SourceSelector } from './source-config.js';
+import { effectiveSources, mappedSourceId, selectSource, sourceScopeFingerprint, SourceError, type LegacySourceConfiguration, type SourceDomain, type SourcePlatform, type SourceRegistration, type SourceSelector } from './source-config.js';
 import type { SourceRepo, SourceEvidenceRow, SourceRegistrationRow } from './repo/source.js';
-import { recordBusinessSource } from './business-read-scope.js';
+import { assertBusinessSource, recordBusinessSource } from './business-read-scope.js';
 
 // Persist only local diagnostics. Platform strings may contain OAuth URLs or
 // private command output and this evidence is also visible to the assistant.
@@ -73,6 +73,7 @@ export function sourceIdentityKey(identity: SourceIdentity): string {
 
 export class SourceRegistry {
   constructor(private readonly deps: SourceRegistryDeps) {}
+  isOriginalConnection(target: SourceTarget): boolean { return this.deps.connectionHash(target.platform) === target.connectionHash; }
   async synchronize(): Promise<void> { await this.deps.repo().synchronize(effectiveSources(this.deps.config())); }
 
   /** Browsing only reads stored evidence; no implicit CLI or model invocation. */
@@ -120,8 +121,9 @@ export class SourceRegistry {
   /** Resolve once at authorization time; the snapshot survives future default changes.
    * Object mutations can require a writable registration while proving only
    * scope readability; the adapter must still check the actual object. */
-  async bind(domain: SourceDomain, selector: SourceSelector = {}, capability: SourceCapability = 'create', writable = capability !== 'read'): Promise<SourceTarget> {
+  async bind(domain: SourceDomain, selector: SourceSelector = {}, capability: SourceCapability = 'create', writable = capability !== 'read', record: 'binding' | 'observation' = 'binding'): Promise<SourceTarget> {
     const { source, reason } = selectSource(effectiveSources(this.deps.config()), domain, selector, writable || capability !== 'read');
+    assertBusinessSource(source.id);
     const connection = this.deps.connectionHash(source.platform);
     const proof = await this.check(source.id);
     this.assertCapability(proof, capability, source.name);
@@ -130,24 +132,49 @@ export class SourceRegistry {
     if (!current || row.removed || row.scope_hash !== sourceScopeFingerprint(source) || sourceScopeFingerprint(current) !== row.scope_hash || connection !== this.deps.connectionHash(source.platform)) throw new SourceError('目标解析期间来源已变更，请重新确认。');
     const target: SourceTarget = { sourceId: source.id, domain, platform: source.platform, identity: proof.identity!, identityKey: sourceIdentityKey(proof.identity!), resource: proof.resource!,
       registrationRevision: row.revision, scopeHash: row.scope_hash, connectionHash: connection, selectedBy: reason, permission: { capability, verdict: proof.capabilities[capability] }, checkedAt: proof.checkedAt };
-    recordBusinessSource(target);
+    if (record === 'binding') recordBusinessSource(target);
+    else assertBusinessSource(target.sourceId, target);
     return target;
   }
 
+  /** A retry reuses the first operation's parameters. Keep the name of
+   * the target verified for this attempt together with its own reply. */
+  attemptName(target: SourceTarget, role: string): string | undefined {
+    if (role !== 'skill') return;
+    const config = effectiveSources(this.deps.config());
+    const source = config.entries.find(row => row.id === target.sourceId);
+    if (!source || sourceScopeFingerprint(source) !== target.scopeHash) return;
+    if (config.entries.some(row => row.domain === target.domain && row.id !== target.sourceId
+      && (row.id === source.name || row.name === source.name))) return;
+    return source.name;
+  }
+
   /** Explicit routing conditions cannot silently replace a frozen target. */
-  assertSelection(target: SourceTarget, selector: SourceSelector, authorized: SourceSelector = {}): void {
+  assertSelection(target: SourceTarget, selector: SourceSelector, authorized: SourceSelector = {}, receipt?: { sourceName: unknown }): void {
     const config = effectiveSources(this.deps.config());
     for (const key of ['sourceId', 'company', 'project'] as const) {
       if (selector[key] === undefined || selector[key] === authorized[key]) continue;
       // Check each explicit condition, even if another field already names
       // the fixed source. Conflicting conditions must not disappear silently.
-      const selected = selectSource(config, target.domain, { [key]: selector[key] });
-      if (selected.source.id !== target.sourceId) throw new SourceError('本次动作要求的目标超出计划固定授权，请先明确重配计划。');
+      // A receipt belongs to the original ID and name. A new name or
+      // default cannot prove a historical match. For additional conditions,
+      // require an unambiguous mapping to the original ID, never a live grant.
+      const value = selector[key];
+      if (receipt && key === 'sourceId') {
+        const name = typeof value === 'string' ? value.trim() : '';
+        if (name === target.sourceId || (name && name === receipt.sourceName
+          && !config.entries.some(row => row.domain === target.domain && row.id === name))) continue;
+        throw new SourceError('原调用的来源与已记录的来源不符。');
+      }
+      const id = receipt && key !== 'sourceId' ? mappedSourceId(config, target.domain, key, value)
+        : selectSource(config, target.domain, { [key]: value }).source.id;
+      if (id !== target.sourceId) throw new SourceError('本次动作要求的目标超出计划固定授权，请先明确重配计划。');
     }
   }
 
   /** Current registration and actual permissions may only narrow an existing authorization. */
   async verify(target: SourceTarget, capability: SourceCapability, writable = capability !== 'read'): Promise<SourceEvidence> {
+    assertBusinessSource(target.sourceId, target);
     const source = effectiveSources(this.deps.config()).entries.find(row => row.id === target.sourceId);
     if (!source || !source.enabled || sourceScopeFingerprint(source) !== target.scopeHash) throw new SourceError('原目标的来源、接入身份或授权范围已变更；需明确修复或重配，不能改投新默认。');
     if ((writable || capability !== 'read') && source.access !== 'readwrite') throw new SourceError('原来源已改为只读。');

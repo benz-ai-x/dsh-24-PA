@@ -4,10 +4,12 @@ import type { SourceProjectionRepo, SourceMembershipRow, SourceObservation, Obse
 import type { TaskRow, ActionOperationRow } from './repo.js';
 import { sourceObjectId } from './repo/source-projection.js';
 import { activeTodoPerson } from './source-todo-reader.js';
-import { buildTodoPage, type TodoPage, type TodoRead } from './todo-page.js';
+import { buildTodoPage, type TodoPage } from './todo-page.js';
+import { projectObservation, readableProjectTarget } from './project-tasks.js';
+import { visibleSources } from './ontology-sources.js';
 import { localDay } from './calendar-time.js';
 import { isDeepStrictEqual } from 'node:util';
-import { recordBusinessSource, unverifiedBusinessRead } from './business-read-scope.js';
+import { businessObservation, capturingBusinessReads, currentBusinessRows, mayReadBusinessSource, recordBusinessSource, sameBusinessSource, unverifiedBusinessRead } from './business-read-scope.js';
 
 export type TodoRole = 'all' | 'responsible' | 'following' | 'assigned' | 'creator';
 
@@ -34,7 +36,7 @@ export function todoQueryFilters(args: Record<string, unknown>) {
 
 const query = { from: null, to: null };
 interface SourceTodoDeps {
-  config(): LegacySourceConfiguration & { timeZone: string };
+  config(): LegacySourceConfiguration & { timeZone: string; storage?: 'sqlite' | 'postgres' };
   registry: SourceRegistry;
   projection(): SourceProjectionRepo;
   read(target: SourceTarget): Promise<SourceObservation>;
@@ -54,9 +56,20 @@ function unknownRole(roles: SourceRoles, role: TodoRole): boolean {
 export class SourceTodo {
   constructor(private readonly deps: SourceTodoDeps) {}
 
+  roles(row: SourceMembershipRow, relations: ActionOperationRow[], original?: SourceTarget): SourceRoles {
+    const assigned = relations.some(operation => {
+      const target = operation.params.sourceTarget as SourceTarget | undefined;
+      if (original && (!target?.resource || !target.identity || !sameBusinessSource(target, original))) return false;
+      return target?.identityKey === row.identity_key && target.platform === row.platform && operation.receipt?.guid === row.native_id
+        && Array.isArray(operation.params.assigneeIds) && operation.params.assigneeIds.some((id: string) => id !== target.identity.ownerId && Array.isArray(row.body.assignees) && row.body.assignees.some((person: any) => person.id === id && activeTodoPerson(person)))
+        && typeof operation.params.instruction === 'string' && operation.params.instruction.trim();
+    });
+    return assigned ? { ...row.roles, values: [...new Set([...row.roles.values, 'assigned'])], unknown: row.roles.unknown?.filter(value => value !== 'assigned') } : row.roles;
+  }
+
   /** A legacy task GUID alone proves neither the platform identity nor the
    * original source. Only a durable receipt or a qualified projection ID links it. */
-  private async localReference(task: TaskRow): Promise<{ objectId: string; target?: SourceTarget } | null> {
+  async localReference(task: TaskRow): Promise<{ objectId: string; target?: SourceTarget } | null> {
     const operation = await this.deps.operation(task.id), receipt = operation?.receipt;
     const target = operation?.params.sourceTarget as SourceTarget | undefined;
     if (operation?.status === 'succeeded' && target?.domain === 'todo' && target.platform === task.channel
@@ -74,13 +87,16 @@ export class SourceTodo {
 
   /** Legacy projections without an original identity cannot lend today's
    * default identity to a historical result. */
-  async recordLocalReadScope(tasks: TaskRow[]): Promise<void> {
+  async recordLocalReadScope(tasks: TaskRow[]): Promise<TaskRow[]> {
+    if (!capturingBusinessReads()) return tasks;
+    const visible: TaskRow[] = [];
     for (const task of tasks) {
-      const reference = await this.localReference(task);
-      // One task without a receipt makes the whole scope unverifiable, whatever the others prove: stop reading there.
-      if (!reference?.target) { unverifiedBusinessRead(); return; }
-      recordBusinessSource(reference.target);
+      const target = (await this.localReference(task))?.target;
+      if (!target || !mayReadBusinessSource(target.sourceId, target)) { unverifiedBusinessRead(); continue; }
+      recordBusinessSource(target);
+      visible.push(task);
     }
+    return visible;
   }
 
   private selected(args: Record<string, unknown>, invalid: string[]): SourceRegistration[] {
@@ -106,23 +122,33 @@ export class SourceTodo {
     const search = String(args.query ?? '').trim().toLowerCase();
     const selected = this.selected(args, invalid), snapshot = await this.deps.registry.list();
     const [locals, relations] = await Promise.all([this.deps.localTasks(), this.deps.relations()]);
-    const localObjects = new Map(await Promise.all(locals.map(async task => [task.id, await this.localObjectId(task)] as const)));
+    const localRefs = new Map(await Promise.all(locals.map(async task => [task.id, await this.localReference(task)] as const)));
     const projectTasks = args.projectId === undefined ? null : await this.deps.projectTasks?.(String(args.projectId)) ?? [];
+    // Filter before merging locations. Membership of the same native object
+    // in a different list must not restore a withdrawn project association.
+    const project = projectTasks && this.deps.config().storage === 'sqlite' ? new Map(projectTasks.flatMap(task => {
+      const ref = localRefs.get(task.id);
+      return ref?.target ? [[ref.objectId, { task, target: ref.target }] as const] : [];
+    })) : null;
+    const readable = project && !refresh ? await visibleSources(this.deps.registry) : [];
     const objects = new Map<string, { row: SourceMembershipRow; locations: any[]; match: boolean; stale: boolean }>();
     const sources = [];
-    const reads = capture && new Map<string, TodoRead>();
+    const reads = capture || capturingBusinessReads() || (project && refresh) ? new Map<string, NonNullable<ReturnType<typeof businessObservation>>>() : undefined;
     for (const source of selected) {
       const stored = snapshot.entries.find(row => row.id === source.id);
       const scope = { sourceId: source.id, registrationRevision: stored?.revision ?? 0, scopeHash: sourceScopeFingerprint(source) };
       let failure: string | null = null, refreshed = false;
       if (refresh && source.enabled) try {
         await this.deps.gate(`source-todo:${source.id}`, async () => {
-          const target = await this.deps.registry.bind('todo', { sourceId: source.id }, 'read');
+          const target = await this.deps.registry.bind('todo', { sourceId: source.id }, 'read', false, 'observation');
           if (target.registrationRevision !== scope.registrationRevision || target.scopeHash !== scope.scopeHash) throw new Error('查询期间来源已改变，请重试。');
           const read = await this.deps.read(target);
           await this.deps.projection().observe(target, read);
-          if (read.state !== 'failed') reads?.set(source.id, { target, observedAt: read.observedAt,
-            items: new Map(read.items.map(item => [item.nativeId, item])) });
+          if (reads) {
+            const live = businessObservation(target, read);
+            if (live) reads.set(source.id, live);
+            else failure = read.reason ?? '待办读取失败，未采用旧缓存。';
+          }
         }); refreshed = true;
       } catch (error) { failure = (error as Error).message; }
       if (source.enabled && (!refreshed || failure)) unverifiedBusinessRead();
@@ -133,27 +159,25 @@ export class SourceTodo {
       let unknownRoles = 0, matching = 0;
       // An interactive reply can only include objects read under this call's identity.
       // A failed or partial scan leaves historical memberships for the local history panel.
-      const live = reads?.get(source.id);
-      const visible = reads && refresh ? cache.items.filter(row => {
-        const item = live?.items.get(row.native_id);
-        return live && item?.active && row.identity_key === live.target.identityKey
-          && row.observed_at.getTime() === live.observedAt.getTime() && isDeepStrictEqual(item.body, row.body)
-          && isDeepStrictEqual(item.locator, row.locator);
-      }) : cache.items;
+      const observed = reads && (refresh || capturingBusinessReads()) ? currentBusinessRows(cache.items, reads.get(source.id)) : undefined;
+      const verified = reads?.get(source.id)?.target;
+      const candidates = observed?.visible ?? cache.items;
+      const visible = !project ? candidates : candidates.filter(row => {
+        const original = project.get(row.object_id);
+        if (!original || !observation || observation.state === 'failed') return false;
+        const { target, task } = original;
+        if (refresh ? !verified || !target.resource || !sameBusinessSource(target, verified)
+          : !readableProjectTarget(this.deps.registry, target, readable)) return false;
+        return !!projectObservation(task, target, row);
+      });
       const rows = visible.map(row => {
-        const assigned = relations.some(operation => {
-          const target = operation.params.sourceTarget as SourceTarget | undefined;
-          return target?.identityKey === row.identity_key && target.platform === row.platform && operation.receipt?.guid === row.native_id
-            && Array.isArray(operation.params.assigneeIds) && operation.params.assigneeIds.some((id: string) => id !== target.identity.ownerId && Array.isArray(row.body.assignees) && row.body.assignees.some((person: any) => person.id === id && activeTodoPerson(person)))
-            && typeof operation.params.instruction === 'string' && operation.params.instruction.trim();
-        });
-        const roles = assigned ? { ...row.roles, values: [...new Set([...row.roles.values, 'assigned'])], unknown: row.roles.unknown?.filter(value => value !== 'assigned') } : row.roles;
+        const roles = this.roles(row, relations, project?.get(row.object_id)?.target);
         if (unknownRole(roles, filter)) unknownRoles++;
         return { ...row, roles };
       });
       let state = !source.enabled ? 'disabled' : failure ? 'failed' : !refreshed && stored?.evidence?.state === 'failed' ? 'failed'
         : !refreshed && stored?.evidence?.state !== 'verified' ? 'unverified' : observation?.state ?? 'unverified';
-      if (live && visible.length !== cache.items.length && state === 'complete') state = 'partial';
+      if (observed && state === 'complete' && !observed.complete) state = 'partial';
       if (state === 'complete' && unknownRoles) state = 'partial';
       if (state === 'complete' && status === 'canceled') state = 'partial';
       const fresh = refreshed && state === 'complete';
@@ -172,6 +196,14 @@ export class SourceTodo {
         checkedAt: observation?.observed_at.toISOString() ?? null, lastCompleteAt: observation?.last_complete_at?.toISOString() ?? null,
         reason: !source.enabled ? '来源已停用，本次不读取或计入待办' : failure ?? observation?.reason ?? (status === 'canceled' ? '原生列表不提供完整已删除待办范围，不能报告已删除总数' : unknownRoles ? `${unknownRoles} 项待办的所选角色尚未核实，可能遗漏匹配结果` : stored?.evidence?.state === 'failed' ? stored.evidence.message : state === 'unverified' ? '尚未核验此来源' : null) });
     }
+    if (project && objects.size) {
+      const current = await visibleSources(this.deps.registry);
+      for (const [objectId, { locations }] of objects) {
+        const original = project.get(objectId)!;
+        const source = readableProjectTarget(this.deps.registry, original.target, current);
+        if (!source || (!role && source.filter !== locations[0]?.filter)) throw new Error('项目待办来源或角色已改变，请重新查询。');
+      }
+    }
     const today = localDay(new Date(), this.deps.config().timeZone), now = Date.now();
     const bucket = (body: Record<string, unknown>): string => {
       if (!body.dueAt && !body.dueDate) return 'undated';
@@ -180,9 +212,11 @@ export class SourceTodo {
       return time < now ? 'overdue' : time < today.to.getTime() ? 'today' : 'upcoming';
     };
     const all = [...objects].filter(([, object]) => object.match).map(([objectId, { row, locations, stale }]) => {
-      const links = locals.filter(task => localObjects.get(task.id) === objectId);
+      const links = locals.filter(task => localRefs.get(task.id)?.objectId === objectId);
+      const original = project?.get(objectId);
       const relatedWork = relations.filter(operation => {
         const target = operation.params.sourceTarget as SourceTarget | undefined, receipt = operation.receipt;
+        if (original && (!target?.resource || !sameBusinessSource(target, original.target))) return false;
         return operation.status === 'succeeded' && target?.domain === 'todo' && receipt?.guid === row.native_id
           && receipt.channel === row.platform && target.platform === row.platform && target.identityKey === row.identity_key
           && receipt.objectId === objectId && isDeepStrictEqual(receipt.sourceTarget, target);
@@ -192,7 +226,7 @@ export class SourceTodo {
         checkedAt: row.observed_at.toISOString(), url: locations.find(location => location.locator.url)?.locator.url ?? null,
         workItemIds: [...new Set([...links.map(task => task.work_item_id), ...relatedWork].filter(Boolean))], taskId: links.length === 1 ? links[0]!.id : null,
         plannedAt: links.length === 1 ? links[0]!.planned_at?.toISOString() ?? null : null, estimateMinutes: links.length === 1 ? links[0]!.estimate_minutes : null };
-    }).filter(row => (projectTasks === null || projectTasks.some(task => localObjects.get(task.id) === row.objectId))
+    }).filter(row => (project || projectTasks === null || projectTasks.some(task => localRefs.get(task.id)?.objectId === row.objectId))
       && (status === 'all' || row.status === status) && (deadline === 'all' || row.bucket === deadline)
       && (!search || [row.summary, row.description,
         ...row.assignees.flatMap((person: any) => [person.name, person.id]),
@@ -202,7 +236,8 @@ export class SourceTodo {
     all.sort((a, b) => weight[a.bucket as keyof typeof weight] - weight[b.bucket as keyof typeof weight]
       || String(a.dueAt ?? a.dueDate ?? '').localeCompare(String(b.dueAt ?? b.dueDate ?? '')) || a.objectId.localeCompare(b.objectId));
     const enabled = sources.filter(source => source.state !== 'disabled');
-    const complete = enabled.length > 0 && enabled.every(source => source.state === 'complete'), fresh = complete && enabled.every(source => source.fresh);
+    const projectGap = project && (!objects.size || objects.size !== projectTasks?.length);
+    const complete = !projectGap && enabled.length > 0 && enabled.every(source => source.state === 'complete'), fresh = complete && enabled.every(source => source.fresh);
     const counts = { open: all.filter(row => row.status === 'open').length, overdue: all.filter(row => row.status === 'open' && row.bucket === 'overdue').length,
       today: all.filter(row => row.status === 'open' && row.bucket === 'today').length,
       undated: all.filter(row => row.status === 'open' && row.bucket === 'undated').length };

@@ -39,6 +39,34 @@ it('工作区不在名单内，即便原隔离开关打开仍走原入口', asyn
   expect(opened.count('routing_eval')).toBe(0);
 });
 
+it('同一试点名单下两份工作区只经过各自入口，跨工作区面板请求被拒绝', async () => {
+  const { opened: pilot, workspaceId } = await selected({ text: schedule, script: { mode: 'dispatch',
+    leadTool: { name: 'pa24_route', input: { items: [calendar], decisions: [decision] } },
+    leadReply: '收到日程查询', workerAction: query(13), workerReply: '完成日程查询' } });
+  const control = await boot({ entry: false, text: schedule, script: { steps: [{ text: '普通入口收到查询' }] } });
+  expect((await catalog(control)).workspaceId).not.toBe(workspaceId);
+  await control.host.stop({ keepRoot: true });
+  await control.relaunch({ PA24_ROUTER_WORKSPACES: workspaceId, PA24_ROUTER_ENTRY: '1' });
+  const active = (await pilot.host.api('snapshot')).workspaceBinding;
+  await expect(control.host.api('project.meetings', { workspaceBinding: active })).rejects.toThrow();
+  await expect(control.host.api('action', { type: 'ontology.catalog', workspaceBinding: active })).rejects.toThrow();
+  const send = opened => opened.inject('same-input', { messageId: 'same-native-id' });
+  await Promise.all([send(pilot), send(control)]);
+  const original = await sent(control, 'reply:same-input:1');
+  expect(textOf(original)).toBe('普通入口收到查询');
+  const result = await sent(pilot, 'workitem:%:result:%');
+  expect(result.target).toBe('ou_test_owner');
+  await Promise.all([send(pilot), send(control)]);
+  expect(pilot.count('trigger_event')).toBe(1);
+  expect(control.count('trigger_event')).toBe(0);
+  expect(countRuns(pilot)).toEqual([1, 1, 1, 0]);
+  expect(countRuns(control)).toEqual([0, 0, 0, 0]);
+  expect(control.llm.log.some(r => r.tools.includes('pa24_route'))).toBe(false);
+  expect(pilot.llm.log.some(r => r.tools.includes('pa24_route'))).toBe(true);
+  expect(control.count('outbox', "where dedup_key like 'reply:same-input:%'")).toBe(1);
+  expect(pilot.count('outbox', "where dedup_key like 'workitem:%:result:%'")).toBe(1);
+});
+
 it('选中工作区的评估只有一项未决时，不能用兼容委派绕过逐项授权', async () => {
   const { opened } = await selected({ text: schedule, script: { steps: [
     { tool: { name: 'pa24_route', input: { items: [calendar] } } },

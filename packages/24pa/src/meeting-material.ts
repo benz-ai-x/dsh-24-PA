@@ -190,7 +190,7 @@ export async function assertMeetingSource(ctx: MeetingContext, source: MaterialS
     const { minutes } = await checkOriginal(ctx.repos, ctx.owner, source);
     if (source.meeting && minutes.event_id && minutes.event_id !== source.meeting.eventId) throw new Error(missingEvent);
   }
-  if (source.meeting) await readMeeting(ctx, source.meeting);
+  if (source.meeting) return readMeeting(ctx, source.meeting);
 }
 
 interface MeetingDetail {

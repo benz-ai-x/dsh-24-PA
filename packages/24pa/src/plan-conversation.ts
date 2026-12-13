@@ -116,7 +116,8 @@ export class PlanConversation {
       delivery,
       ...(create || input.op === 'enable' ? { enabledAfterConfirmation: true } : {}),
       requiredActions: raw.authorization?.skill?.contract?.actions ?? [],
-      sources: (raw.authorization?.targets ?? []).map((entry: any) => ({ domain: entry.target.domain, platform: entry.target.platform, sourceId: entry.target.sourceId, capability: entry.capability })) };
+      sources: [...(raw.authorization?.targets ?? []), ...(raw.authorization?.readTargets ?? []).map((target: unknown) => ({ target, capability: 'read' }))]
+        .map((entry: any) => ({ domain: entry.target.domain, platform: entry.target.platform, sourceId: entry.target.sourceId, capability: entry.capability })) };
     return { ...view, previewId: id, ...confirmationTexts(id, item.id),
       expiresAt: new Date(now + 15 * 60000).toISOString(), pendingConfirmation: true,
       confirmationMessage: '请先向主人展示时间、时区、执行方式、语音、投递目标和权限。主人可回复 confirmationText，或用 continuationConfirmationText 按原交办编号继续确认。采用完整原文后，调用 digest_control {op:"confirm",previewId,instruction:主人完整原文}，不能截取确认子串。预览未执行写入。' };

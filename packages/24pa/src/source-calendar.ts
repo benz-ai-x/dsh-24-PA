@@ -3,7 +3,7 @@ import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import type { SourceProjectionRepo, SourceMembershipRow, SourceObservationQuery, SourceObservation, ObservedSourceItem } from './repo/source-projection.js';
 import { parseZonedRange } from './util.js';
 import { checkExecution } from './execution-cancellation.js';
-import { unverifiedBusinessRead } from './business-read-scope.js';
+import { businessObservation, capturingBusinessReads, currentBusinessRows, unverifiedBusinessRead } from './business-read-scope.js';
 
 type CalendarRole = 'all' | 'involved' | 'organizer' | 'participant';
 interface SourceCalendarDeps {
@@ -95,14 +95,21 @@ export class SourceCalendar {
       checkExecution();
       const stored = snapshot.entries.find(row => row.id === source.id);
       const scope = { sourceId: source.id, registrationRevision: stored?.revision ?? 0, scopeHash: sourceScopeFingerprint(source) };
+      const captured = capturingBusinessReads();
+      let live: ReturnType<typeof businessObservation>;
       let failure: string | null = null, refreshed = false;
       if (refresh && source.enabled) {
         try {
           await this.deps.gate(`source-calendar:${source.id}`, async () => {
-            const target = await this.deps.registry.bind('calendar', { sourceId: source.id }, 'read');
+            const target = await this.deps.registry.bind('calendar', { sourceId: source.id }, 'read', false, 'observation');
             checkExecution();
             if (target.registrationRevision !== scope.registrationRevision || target.scopeHash !== scope.scopeHash) throw new Error('查询期间来源已改变，请重新查询。');
-            await this.deps.projection().observe(target, await this.deps.read(target, query));
+            const read = await this.deps.read(target, query);
+            await this.deps.projection().observe(target, read);
+            if (captured) {
+              live = businessObservation(target, read);
+              if (!live) failure = read.reason ?? '日程读取失败，未采用旧缓存。';
+            }
           });
           refreshed = true;
         } catch (error) { failure = (error as Error).message; }
@@ -114,15 +121,18 @@ export class SourceCalendar {
       const current = effectiveSources(this.deps.config()).entries.find(row => row.id === source.id);
       if (!current || sourceScopeFingerprint(current) !== scope.scopeHash) throw new Error('查询期间来源配置已改变，请重新查询。');
       const filter = role ?? source.filter as CalendarRole;
-      const unknownRoles = cache.items.filter(row => !row.roles.complete).length;
+      const rows = captured ? currentBusinessRows(cache.items, live) : undefined;
+      const visible = rows?.visible ?? cache.items;
+      const unknownRoles = visible.filter(row => !row.roles.complete).length;
       let state = !source.enabled ? 'disabled' : failure ? 'failed'
         : !refreshed && stored?.evidence?.state === 'failed' ? 'failed'
         : !refreshed && stored?.evidence?.state !== 'verified' ? 'unverified'
         : observation?.state ?? 'unverified';
+      if (rows && state === 'complete' && !rows.complete) state = 'partial';
       if (state === 'complete' && filter !== 'all' && unknownRoles > 0) state = 'partial';
       const fresh = refreshed && state === 'complete';
       let matching = 0;
-      if (source.enabled) for (const row of cache.items) {
+      if (source.enabled) for (const row of visible) {
         if (!roleMatches(row, filter) || (search && !String(row.body.summary ?? '').toLowerCase().includes(search))) continue;
         matching++;
         const stale = !fresh || row.observed_at < observation!.observed_at;

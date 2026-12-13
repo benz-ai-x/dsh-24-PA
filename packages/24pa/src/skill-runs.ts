@@ -1,3 +1,5 @@
+import { planEvidence } from './plan-occurrence-evidence.js';
+import { planReadSummary } from './ontology-sources.js';
 import type { ModelBudgets } from './model-budgets.js';
 import type { DshAgent, DshContext, DshSession, ContentBlock } from './host.js';
 import type { PaQueryer } from './db.js';
@@ -5,6 +7,7 @@ import type { Repos, SkillRunRow, SkillRunSnapshot, SkillRunReview, SkillEntryRo
 import type { SkillPackages } from './skill-packages.js';
 import type { SkillManagement } from './skill-management.js';
 import type { SkillDefinitionLike } from './skills.js';
+import { taskPlanFingerprint } from './task-plan-access.js';
 import { skillContract, skillHash, skillParameters } from './skill-package.js';
 import { captureRunSkill, templateRunParameters } from './skill-selection.js';
 import type { TaskPlanConfiguration, TaskPlanAuthorization } from './task-plan.js';
@@ -22,7 +25,7 @@ import { actionGrants, type SkillDispatch } from './work-router.js';
 import type { LaunchOutcome } from './run-admission.js';
 import { dispatchBasis, type DispatchBasis } from './dispatch-basis.js';
 
-interface RunContext { binding: string; cwd: string; repos: Repos }
+interface RunContext { binding: string; cwd: string; repos: Repos; registry?: import('./source-registry.js').SourceRegistry }
 interface SkillRunsDeps {
   budget?: ModelBudgets;
   host: DshContext;
@@ -84,7 +87,14 @@ export class SkillRuns {
     // A budget wake cannot race its maintenance lease on the same Session;
     // a separately permitted child still resumes within its own scope.
     if (this.resuming.has(id)) return true;
-    if (!(await context.repos.runControls.resumes(id)).some(row => row.status !== 'submitted') && !(await this.pendingInputs(run)).length) return false;
+    if (!(await context.repos.runControls.resumes(id)).some(row => row.status !== 'submitted') && !(await this.pendingInputs(run)).length) {
+      if (!run.snapshot.plan || context.repos.workPlanning.storage !== 'sqlite') return false;
+      // The original prompt can already have been adopted. Recheck even when
+      // there is no owner input for the recovery dispatcher to resubmit.
+      await this.refreshBlocks(run);
+      const control = await context.repos.runControls.get(id);
+      return !control || !await context.repos.runControls.canResume(run, control.state);
+    }
     await this.dispatchResumes(run);
     return true;
   }
@@ -131,7 +141,9 @@ export class SkillRuns {
     const deliveries = run.plan_id ? await context.repos.planResults.inspect(run.id)
       : run.mode === 'business' ? await context.repos.planResults.skillResult(run.id) : [];
     const deliveryStatus = run.plan_id ? run.delivery_status : deliveries[0]?.deliveryStatus ?? run.delivery_status;
-    return { run: { ...this.view(run), delivery_status: deliveryStatus }, ...evidence, inputs: evidence.inputs.map(input => ({ ...input,
+    const occurrence = run.plan_id && context.repos.workPlanning.storage === 'sqlite' ? await planEvidence(context.repos, run) : undefined;
+    const planReads = occurrence?.runId === run.id ? await planReadSummary(context.registry, run) : undefined;
+    return { run: { ...this.view(run), delivery_status: deliveryStatus }, ...evidence, planEvidence: occurrence, planReads, inputs: evidence.inputs.map(input => ({ ...input,
       adopted: input.session_id && adoption.get(input.session_id) ? adoption.get(input.session_id)!.has(input.message_id) : null })),
       execution: control ? runControlSummary(control.state) : null, attempts: control?.state.attempts ?? [],
       deliveries,
@@ -176,9 +188,11 @@ export class SkillRuns {
       parameters, tools: [...new Set(tools)], permissionHash: this.deps.permissionHash(),
       ...(selection.provider ? { provider: selection.provider } : {}),
       executionLimitMs: original ? previous!.snapshot.executionLimitMs ?? 900000 : initialRunControl(planConfiguration?.executionLimitMs ?? (input.executionLimitMs === undefined ? 900000 : Number(input.executionLimitMs))).limitMs };
+    let verifiedAt: string | undefined;
     if (plan && planConfiguration && planAuthorization) {
       if (!this.deps.authorizePlan) throw new Error('计划授权核验尚未就绪，不能改用普通运行绕过。');
       const authorization = await this.deps.authorizePlan(planConfiguration, this.planSkill(selection, snapshot), planAuthorization);
+      verifiedAt = authorization.checkedAt;
       snapshot.permissionHash = this.deps.permissionHash(authorization);
       snapshot.plan = { ...previous!.snapshot.plan!, title: original ? previous!.snapshot.plan!.title : plan.title, source: 'manual',
         configuration: structuredClone(planConfiguration), authorization: { ...authorization, checkedAt: planAuthorization.checkedAt } };
@@ -188,7 +202,7 @@ export class SkillRuns {
       if (instruction.length > 4000) throw new Error('接续说明最多 4000 字符。');
       snapshot.continuation = { fromRunId: previous.id, instruction, runs: await context.repos.skillRuns.continuation(previous.id) };
     }
-    return { context, selection, versionId, mode, snapshot, sourceSessionId, previous, original, plan };
+    return { context, selection, versionId, mode, snapshot, sourceSessionId, previous, original, plan, verifiedAt };
   }
   private planSkill(selection: Awaited<ReturnType<typeof captureRunSkill>>, snapshot: SkillRunSnapshot): TaskPlanAuthorization['skill'] {
     return { id: selection.id, name: selection.name, versionId: selection.versionId, packageHash: snapshot.package.hash,
@@ -213,27 +227,42 @@ export class SkillRuns {
       expectedRevision: selection.revision, source_session_id: sourceSessionId, workspace_path: context.cwd };
   }
   async start(input: Record<string, unknown>) {
-    const context = this.context(input.workspaceBinding), id = requestId(input.requestId), hash = skillHash(JSON.stringify(input));
+    const context = this.context(input.workspaceBinding), id = requestId(input.requestId), legacyHash = skillHash(JSON.stringify(input));
     const priorRun = input.rerunId ? await context.repos.skillRuns.get(String(input.rerunId)) : null;
-    if (priorRun?.snapshot.plan) {
+    const sqlitePlan = priorRun?.snapshot.plan && context.repos.workPlanning.storage === 'sqlite';
+    const hash = sqlitePlan ? taskPlanFingerprint({ ...input, workspaceBinding: undefined }) : legacyHash;
+    const priorRequest = async () => {
+      if (!priorRun?.snapshot.plan) return null;
       const trigger = await context.repos.planTriggers.get(planTriggerId(priorRun.snapshot.plan.id, `manual:${id}`, id));
-      if (trigger) {
-        if (trigger.snapshot.requestHash !== hash) throw new Error('运行操作标识已用于不同输入。');
-        if (!trigger.run_id) throw new Error(trigger.reason ?? '本次计划接续未获准。');
-        return { run: this.view((await context.repos.skillRuns.get(trigger.run_id))!), repeated: true, workspaceBinding: context.binding };
-      }
-    }
-    const repeated = await context.repos.skillRuns.repeated(id, hash);
+      if (!trigger) return null;
+      if (trigger.snapshot.requestHash !== hash && trigger.snapshot.requestHash !== legacyHash) throw new Error('运行操作标识已用于不同输入。');
+      if (!trigger.run_id) throw new Error(trigger.reason ?? '本次计划接续未获准。');
+      const run = await context.repos.skillRuns.get(trigger.run_id);
+      if (!run || (sqlitePlan && (run.request_id !== trigger.id || run.work_item_id !== priorRun.work_item_id))) throw new Error('接续记录与原交办不符。');
+      return run;
+    };
+    const repeated = await priorRequest() ?? await context.repos.skillRuns.repeated(id, hash);
     if (repeated) return { run: this.view(repeated), repeated: true, workspaceBinding: context.binding };
-    const prepared = await this.prepare(input);
-    const fingerprint = skillHash(JSON.stringify([prepared.selection.revision, prepared.versionId, prepared.snapshot, prepared.sourceSessionId, prepared.plan?.revision ?? null]));
-    if (input.confirm !== true || input.fingerprint !== fingerprint) throw new Error('内容、权限或参数已改变，请重新预览并确认本次真实执行。');
+    let prepared: Awaited<ReturnType<SkillRuns['prepare']>>;
+    try {
+      prepared = await this.prepare(input);
+      const fingerprint = skillHash(JSON.stringify([prepared.selection.revision, prepared.versionId, prepared.snapshot, prepared.sourceSessionId, prepared.plan?.revision ?? null]));
+      if (input.confirm !== true || input.fingerprint !== fingerprint) throw new Error('内容、权限或参数已改变，请重新预览并确认本次真实执行。');
+    } catch (error) {
+      // A concurrent submission may have extended the continuation chain
+      // while this request was checking the original evidence.
+      if (!sqlitePlan) throw error;
+      const run = await priorRequest();
+      if (!run) throw error;
+      return { run: this.view(run), repeated: true, workspaceBinding: context.binding };
+    }
     const inputRun = { request_id: id, request_hash: hash, skill_id: prepared.selection.runSkillId, version_id: prepared.versionId,
       source_session_id: prepared.sourceSessionId, workspace_path: context.cwd, mode: prepared.mode, trial: input.trial === true,
       snapshot: prepared.snapshot, expectedRevision: prepared.selection.revision, workItemId: prepared.previous?.work_item_id, originalRerun: prepared.original };
     let admission;
     if (prepared.plan) {
       inputRun.snapshot.plan!.generation = `manual:${id}`;
+      if (sqlitePlan) inputRun.snapshot.plan!.authorization.checkedAt = prepared.verifiedAt!;
       const result = await context.repos.planTriggers.admit({ plan: prepared.plan, source: 'manual', generation: `manual:${id}`, occurrence: id,
         sessionId: prepared.sourceSessionId, triggeredAt: new Date(), requestHash: hash, admission: inputRun });
       if (!result.run) throw new Error(result.trigger.reason ?? '计划接续未获准。');
@@ -241,14 +270,18 @@ export class SkillRuns {
     } else admission = await context.repos.skillRuns.admitResult(inputRun);
     // The host owns the model lifetime. A lease covers admission and each
     // tool intent/receipt, rather than holding configuration changes forever.
-    await this.launch(admission.run);
+    if (!admission.repeated || !sqlitePlan) await this.launch(admission.run);
     return { run: this.view((await context.repos.skillRuns.get(admission.run.id))!), repeated: admission.repeated, workspaceBinding: context.binding };
   }
   private async launch(run: SkillRunRow, background = false): Promise<boolean> {
     const repo = this.context().repos.skillRuns;
     if (run.snapshot.plan) {
-      try { await this.verifyPlan(run); }
-      catch (error) {
+      try {
+        if (this.context().repos.workPlanning.storage === 'sqlite') {
+          const issues = await this.currentIssues(run);
+          if (issues.length) throw new Error(issues.map(issue => issue.reason).join('；'));
+        } else await this.verifyPlan(run);
+      } catch (error) {
         await repo.rejectPendingPlanRun(run.id, `启动前原计划目标核验失败：${errorText(error)}`);
         return false;
       }
@@ -614,11 +647,12 @@ export class SkillRuns {
   private async currentIssues(run: SkillRunRow) {
     const issues: Array<{ key: string; kind: RunBlockKind; reason: string }> = [];
     if (this.deps.permissionHash(run.snapshot.plan?.authorization) !== run.snapshot.permissionHash) issues.push({ key: 'current-authorization', kind: 'authorization', reason: '身份或授权配置与原运行不同；恢复原范围后可重新检查。' });
-    try { await this.verifyPlan(run); } catch (error) { issues.push({ key: 'current-plan', kind: 'authorization', reason: errorText(error) }); }
     const missing = await skillRequirements(run.snapshot.definition, run.snapshot.package);
     if (missing.length) issues.push({ key: 'current-dependencies', kind: 'dependency', reason: missing.join('；') });
     if (run.mode === 'business') try { this.deps.checkBusiness(run.snapshot.definition.name, run.snapshot.contract?.actions ?? []); }
     catch (error) { issues.push({ key: 'current-business', kind: 'authorization', reason: errorText(error) }); }
+    if (!issues.length || (run.snapshot.plan && this.context().repos.workPlanning.storage !== 'sqlite')) try { await this.verifyPlan(run); }
+    catch (error) { issues.push({ key: 'current-plan', kind: 'authorization', reason: errorText(error) }); }
     return issues;
   }
   private async refreshBlocks(run: SkillRunRow, revalidate = false): Promise<void> {
@@ -661,6 +695,12 @@ export class SkillRuns {
   private async verifyPlan(run: SkillRunRow): Promise<void> {
     if (!run.snapshot.plan) return;
     if (!this.deps.verifyPlan) throw new Error('当前运行环境缺少计划授权核验。');
+    if (this.context().repos.workPlanning.storage !== 'sqlite') return this.deps.verifyPlan(run);
+    if (run.mode === 'business') {
+      const available = await this.deps.tools('business');
+      if (run.snapshot.tools.some(name => !available.includes(name))) throw new Error('原计划声明的业务工具已不可用，请重新核验。');
+    } else if (run.mode === 'template') this.deps.checkTemplate(run.snapshot.definition);
+    else throw new Error('计划不可启动本地编程任务。');
     await this.deps.verifyPlan(run);
   }
   private async execute(run: SkillRunRow, binding: string, call: RunToolCall, next: () => Promise<RunToolResult>) {

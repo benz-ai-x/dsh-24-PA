@@ -382,10 +382,13 @@ export class ActionOperationRepo {
 
   /** Claim only a never-executed or explicitly failed attempt. Running and
    * unknown writes are not eligible, including after a process restart. */
-  async claim(id: string): Promise<ActionOperationRow | null> {
+  async claim(id: string, expected?: { attempt: number; receipt?: Record<string, unknown> }): Promise<ActionOperationRow | null> {
+    // A concurrent attempt may already have saved a response and failed
+    // during local processing. Never overwrite that newer receipt.
     const result = await this.db.query<ActionOperationRow>(
-      `update pa24.action_operation set status = 'running', updated_at = now()
-       where id = $1 and status in ('pending', 'failed') returning *`, [id],
+      `update pa24.action_operation set status = 'running', receipt = coalesce($2::jsonb, receipt), updated_at = now()
+       where id = $1 and status in ('pending', 'failed') and attempt = coalesce($3::integer, attempt) returning *`,
+      [id, expected?.receipt ? JSON.stringify(expected.receipt) : null, expected?.attempt ?? null],
     );
     return result.rows[0] ?? null;
   }
@@ -431,7 +434,7 @@ export class ActionOperationRepo {
 
   /** Recording the original read-back is evidence, never a further attempt. */
   async recordObservation(id: string, receipt: Record<string, unknown>, observation: unknown,
-    key: 'observation' | 'todoReadback' = 'observation'): Promise<ActionOperationRow | null> {
+    key: 'observation' | 'todoReadback' | 'cancellationReadback' = 'observation'): Promise<ActionOperationRow | null> {
     if (receipt[key]) return null;
     const result = await this.db.query<ActionOperationRow>(`update pa24.action_operation
       set receipt = $3::jsonb, updated_at = now()
@@ -491,11 +494,14 @@ export class ActionOperationRepo {
     return (await this.db.query<ActionOperationRow>('select * from pa24.action_operation where work_item_id = $1 order by created_at, id', [workItemId])).rows;
   }
 
-  /** The items the isolated entry accepted that hold an operation the ledger has no answer for (#352): claimed
-   * or unknown, or failed after the platform had answered. */
+  /** Candidate work only. OperationReceipts verifies the actual admission
+   * and operation before attempting reconciliation. */
   async unsettledWork(): Promise<string[]> {
+    const preconfirmed = this.db.kind === 'sqlite' ? `
+      or exists (select 1 from pa24.project_meeting m where m.work_id = w.id and m.state = 'confirmed')
+      or exists (select 1 from pa24.plan_trigger t where t.run_id = w.active_skill_run_id and t.status = 'started')` : '';
     return (await this.db.query<{ work_item_id: string }>(`select distinct o.work_item_id from pa24.action_operation o
-      join pa24.work_item w on w.id = o.work_item_id and w.decision_id is not null
+      join pa24.work_item w on w.id = o.work_item_id and (w.decision_id is not null${preconfirmed})
       where o.status in ('running', 'unknown') or (o.status = 'failed' and o.receipt->>'_externalResult' is not null)`)).rows.map(row => row.work_item_id);
   }
 }

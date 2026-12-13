@@ -14,17 +14,29 @@ export async function openPanelChrome([hostOutput, outDir], usage) {
   const info = JSON.parse(await readFile(hostOutput, 'utf8'));
   await mkdir(outDir, { recursive: true });
   const chromePath = process.env.PA24_UI_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  const port = 9400 + Math.floor(Math.random() * 400);
   const profile = await mkdtemp(join(tmpdir(), 'pa24-ui-chrome-'));
-  const chrome = spawn(chromePath, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--lang=zh-CN', '--no-first-run',
+  const chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--lang=zh-CN', '--no-first-run',
     '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   let target;
   for (let attempt = 0; attempt < 100 && !target; attempt++) {
-    try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(row => row.type === 'page'); } catch {}
+    // Concurrent walkthroughs must not attach to each other's page.
+    // Chrome writes its assigned port inside this launch's fresh profile.
+    if (chrome.exitCode !== null || chrome.signalCode !== null) break;
+    try {
+      const [port] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split(/\r?\n/);
+      if (/^\d+$/.test(port)) {
+        const response = await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(1000) });
+        target = (await response.json()).find(row => row.type === 'page');
+      }
+    } catch { /* Profile and target list can still be starting. */ }
     if (!target) await sleep(200);
   }
-  if (!target) { chrome.kill('SIGKILL'); throw new Error('Chrome did not expose a page target'); }
+  if (!target) {
+    chrome.kill('SIGKILL');
+    await rm(profile, { recursive: true, force: true }).catch(() => {});
+    throw new Error('Chrome did not expose a page target');
+  }
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.addEventListener('open', resolve); ws.addEventListener('error', reject); });
   let seq = 0; const pending = new Map(); const errors = [];

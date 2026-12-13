@@ -45,11 +45,14 @@ export class InboxRepo {
       return this.insertEvent(row, this.db);
     }
     // One ledger per workspace. Check the verified sender before either entry can claim this
-    // message, even across changes of routing mode. Refused deliveries and card clicks do not own it.
+    // message, even across changes of routing mode. A rejected reply after admission
+    // retains its original request and session. Refusals at ingress have neither.
     return this.db.withTransaction(async tx => {
       if (!event?.messageId) return this.insertEvent(row, tx);
       const first = (await tx.query<InboxRow>(`select * from pa24.inbox
-        where source = 'feishu' and kind = 'message' and status in ('received', 'processing', 'admitted', 'delivered')
+        where source = 'feishu' and kind = 'message'
+          and (status in ('received', 'processing', 'admitted', 'delivered')
+            or (status = 'rejected' and request_id is not null and target_session is not null))
           and payload ->> 'messageId' = $1 and payload ->> 'appId' = $2
           and payload ->> 'tenantKey' = $3 and payload ->> 'senderOpenId' = $4 limit 1`,
       [event.messageId, event.appId, event.tenantKey, event.senderOpenId])).rows[0];

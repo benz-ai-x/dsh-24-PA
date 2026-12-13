@@ -50,7 +50,8 @@ export class ExternalOperations {
     return this.stageWithId(`${action}:${item.id}:${hash(paramsKey)}`, item, action, params, hint);
   }
 
-  async stageWithId(id: string, item: Pick<WorkItemRow, 'id'>, action: string, params: Record<string, unknown>, hint = '请先核对远端实际对象，确认后再继续，不自动重试。'): Promise<{ created: boolean; row: ActionOperationRow }> {
+  async stageWithId(id: string, item: Pick<WorkItemRow, 'id'>, action: string, params: Record<string, unknown>,
+    hint = '请先核对远端实际对象，确认后再继续，不自动重试。', sourceName?: string): Promise<{ created: boolean; row: ActionOperationRow }> {
     const input = { id, workItemId: item.id, action, params };
     const { row } = this.registerNote && id.startsWith('note.action:') && params.destination
       ? await this.registerNote(input) : await this.repo().begin(input);
@@ -68,7 +69,10 @@ export class ExternalOperations {
     if (row.status === 'unknown' || (row.status === 'running' && !hasResult(row))) {
       throw unknownError(`上次操作结果未知或仍在执行；${hint}`);
     }
-    const claimed = await this.repo().claim(id);
+    // Record this attempt's verified name before sending, even if the
+    // process never receives a reply. Do not change the original request.
+    const claimed = await this.repo().claim(id, { attempt: row.attempt,
+      receipt: sourceName ? { ...row.receipt, _externalSourceName: sourceName } : undefined });
     if (!claimed) throw unknownError(`该操作已被认领；${hint}`);
     return { created: true, row: claimed };
   }

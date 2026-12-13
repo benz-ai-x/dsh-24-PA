@@ -22,8 +22,10 @@ export async function openBackupLedger(directory: string, storage: string): Prom
     const db = new SqliteDb(join(directory, 'pa24.db'));
     return { kind: 'sqlite', query: db.query.bind(db), close: () => db.close(), versions: { node: process.version },
       integrity: async () => {
-        const checked = await db.query('pragma integrity_check');
-        const foreign = await db.query('pragma foreign_key_check');
+        // The SQLite adapter returns rows for SELECT. A bare PRAGMA discards its diagnostics.
+        const checked = await db.query('select * from pragma_integrity_check()');
+        const foreign = await db.query('select * from pragma_foreign_key_check()');
+        if (!checked.rowCount) return ['SQLite 账本完整性检查未返回结果。'];
         return [...checked.rows.flatMap(row => Object.values(row).filter(value => value !== 'ok').map(String)), ...foreign.rows.map(() => '外键完整性失败')];
       } };
   }

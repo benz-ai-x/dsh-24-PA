@@ -3,7 +3,7 @@ import { afterEach, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { DAY, SOURCES, routingBoot, textOf, toolAnswers } from '../helpers/routing-e2e.mjs';
+import { DAY, SOURCES, launchObserver, routingBoot, textOf, toolAnswers } from '../helpers/routing-e2e.mjs';
 import { until } from '../helpers/until.mjs';
 import { startWeixinServer } from '../helpers/weixin-server.mjs';
 
@@ -32,12 +32,14 @@ const script = { mode: 'dispatch', leadRequestText: list, leadTool: route(list),
   ] };
 const identity = binding => ({ generation: binding.generation, accountId: binding.account_id, ownerId: binding.owner_id, sessionId: binding.session_id });
 
-async function scenario(model = script) {
+async function scenario(model = script, observer) {
   const wx = await startWeixinServer();
   cleanup.push(() => wx.close());
   const opened = await boot({ entry: false, config: { timeZone: 'Asia/Shanghai', sources: SOURCES,
     enabledWorkers: ['calendar', 'tasks', 'memo', 'reminders'] }, script: model,
-    env: { PA24_TEST_WEIXIN_URL: wx.url, NODE_OPTIONS: `--import=${resolve('tests/helpers/weixin-fetch-boundary.mjs')}` } });
+    extraPlugins: observer ? [observer.fixture] : [],
+    env: { ...(observer && { PA24_TEST_LAUNCH_LOG: observer.record }),
+      PA24_TEST_WEIXIN_URL: wx.url, NODE_OPTIONS: `--import=${resolve('tests/helpers/weixin-fetch-boundary.mjs')}` } });
   const { rows, count } = opened;
   const { workspaceId } = await opened.host.api('action', { type: 'ontology.catalog', workspaceBinding: opened.binding });
   const tasks = opened.larkState + '.tasks.jsonl';
@@ -63,9 +65,9 @@ async function scenario(model = script) {
     await apply('activate');
     return polling();
   };
-  const restart = async () => {
+  const restart = async (patch = {}) => {
     await opened.host.stop({ keepRoot: true });
-    await opened.relaunch({ PA24_ROUTER_WORKSPACES: workspaceId });
+    await opened.relaunch({ PA24_ROUTER_WORKSPACES: workspaceId, ...patch });
     workspaceBinding = (await opened.host.api('snapshot')).workspaceBinding;
   };
   await restart();
@@ -390,4 +392,81 @@ it('微信已接纳列表但未返回原生号时，按本人明确写出的交�
     .toEqual([{ reason_code: 'owner_number', work_item_id: query.work.id }]);
   expect(await platform()).toEqual([original, { ...original, due: { is_all_day: true, timestamp: String(Date.parse(DAY)) } }]);
   expect((await writes()).map(call => call.args[2])).toEqual(['patch']);
+});
+
+it('微信退出试点后，已接的引用改期按原交办和原代次收尾，新消息只走普通会话', async () => {
+  const observer = await launchObserver(cleanup);
+  const { opened, wx, rows, count, target, received, accept, quote, delivery, checkTarget, platform, writes,
+    restart, polling, replay, wait } = await scenario(script, observer);
+  const request = wx.input(list);
+  const query = await accept(request);
+  const listed = await delivery(query.inbox.event_id, query.work.id);
+  checkTarget(listed);
+  await restart({ PA24_TEST_BREAKPOINT: 'A1' });
+  expect(await polling()).toEqual(target);
+  const change = quote(move, { svr_id: listed.message_id });
+  await wait(() => opened.host.child.signalCode || undefined, '微信改期接单后、领用名额前断点');
+  const [pending] = rows("select * from pa24_work_item where status='queued'");
+  const events = (await readFile(observer.record, 'utf8')).trim().split('\n').map(JSON.parse);
+  expect(events.filter(row => row.type === 'lost')).toMatchObject([{ point: 'A1', work: pending.id }]);
+  expect(pending).toMatchObject({ origin: 'weixin', parent_session_id: target.sessionId, mandate_id: expect.any(String) });
+  expect(JSON.parse(pending.delivery_target)).toEqual(target);
+  const [trigger] = rows('select * from pa24_trigger_event where origin_message_id=?', change.message_id);
+  const [mandate] = rows('select * from pa24_work_mandate where id=?', pending.mandate_id);
+  expect(JSON.parse(mandate.snapshot).capabilities.filter(g => g.effect === 'write')).toMatchObject([
+    { name: 'task_update', todoReference: { messageId: listed.message_id, workId: query.work.id, guid: original.guid } },
+  ]);
+  expect(rows('select id from pa24_worker_run where work_item_id=?', pending.id)).toHaveLength(0);
+  expect(await writes()).toEqual([]);
+
+  await restart({ PA24_ROUTER_WORKSPACES: '', PA24_ROUTER_ENTRY: '1' });
+  expect(await polling()).toEqual(target);
+  const result = await delivery(trigger.origin_event_id, pending.id);
+  expect(checkTarget(result)).toHaveLength(1);
+  const [op] = rows('select * from pa24_action_operation where work_item_id=?', pending.id);
+  expect(op, textOf(result)).toMatchObject({ status: 'succeeded', id: 'granted:' + mandate.id + ':task_update' });
+  expect(JSON.parse(op.receipt)).toMatchObject({ guid: original.guid, platformAccepted: true, todoReadback: { dueDate: DAY } });
+  expect(rows('select * from pa24_work_mandate where id=?', pending.mandate_id)).toEqual([mandate]);
+  expect(rows('select id from pa24_worker_run where work_item_id=?', pending.id)).toHaveLength(1);
+  const checkpoint = opened.llm.log.length;
+  await replay(change, request, change);
+  const next = await received(wx.input('请确认微信可以收信'));
+  expect(next.status).toBe('delivered');
+  checkTarget(await delivery(next.event_id, null));
+  expect(opened.llm.log.slice(checkpoint).some(r => r.tools.includes('pa24_delegate') && !r.tools.includes('pa24_route'))).toBe(true);
+  expect(rows('select id from pa24_trigger_event where origin_event_id=?', next.event_id)).toHaveLength(0);
+  expect(count('trigger_event')).toBe(2);
+  expect(count('work_item')).toBe(2);
+  expect(count('action_operation')).toBe(1);
+  expect(await platform()).toEqual([original, { ...original, due: { is_all_day: true, timestamp: String(Date.parse(DAY)) } }]);
+  expect((await writes()).map(call => call.args[2])).toEqual(['patch']);
+  expect(checkTarget(result)).toHaveLength(1);
+  expect(count('outbox', "where channel <> 'weixin'")).toBe(0);
+});
+
+it('微信退出试点时原绑定已停用，不能趁恢复执行，重新启用原代次才办理一次', async () => {
+  const observer = await launchObserver(cleanup);
+  const { opened, wx, rows, count, target, checkTarget, delivery, writes, restart, polling, wait, apply } = await scenario(script, observer);
+  await restart({ PA24_TEST_BREAKPOINT: 'A1' });
+  expect(await polling()).toEqual(target);
+  const request = wx.input(create);
+  await wait(() => opened.host.child.signalCode || undefined, '微信建待办接单后断点');
+  const [item] = rows("select * from pa24_work_item where status='queued'");
+  const [trigger] = rows('select * from pa24_trigger_event where origin_message_id=?', request.message_id);
+  expect(item).toMatchObject({ origin: 'weixin', parent_session_id: target.sessionId });
+  // Inject a disabled binding only into this stopped test ledger. Resume via the real panel handler.
+  expect(opened.ledger.prepare("update pa24_weixin_binding set enabled=0, version=version+1 where generation=? and state='active'")
+    .run(target.generation).changes).toBe(1);
+  await restart({ PA24_ROUTER_WORKSPACES: '' });
+  await expect(apply('retire')).rejects.toThrow(/未结/);
+  expect(count('worker_run')).toBe(0);
+  expect(await writes()).toEqual([]);
+  await apply('enable');
+  expect(await polling()).toEqual(target);
+  const sent = await delivery(trigger.origin_event_id, item.id);
+  expect(checkTarget(sent)).toHaveLength(1);
+  expect(count('worker_run')).toBe(1);
+  expect(count('work_item')).toBe(1);
+  expect(rows('select status from pa24_action_operation where work_item_id=?', item.id)).toEqual([{ status: 'succeeded' }]);
+  expect(await writes()).toHaveLength(1);
 });

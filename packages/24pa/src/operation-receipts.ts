@@ -1,4 +1,5 @@
-import type { ActionOperationRow, Repos } from './repo.js';
+import type { ActionOperationRow, Repos, WorkItemRow } from './repo.js';
+import { preconfirmedScope } from './preconfirmed-receipts.js';
 import type { SourceCalendarReader } from './source-calendar-reader.js';
 import type { SourceCalendarWrites } from './source-calendar-writes.js';
 import type { SourceRegistry } from './source-registry.js';
@@ -35,6 +36,7 @@ export type ReceiptCheck = { operationId: string; action: string; target: string
 export class OperationReceipts {
   constructor(private readonly deps: {
     repos(): Repos;
+    checkedWorkspace(): Promise<Repos | null>;
     calendar(): SourceCalendarWrites;
     reader(): SourceCalendarReader;
     todo(): SourceTodoWrites;
@@ -45,11 +47,22 @@ export class OperationReceipts {
     inFlight(id: string): boolean;
   }) {}
 
-  /** Checks the unanswered writes of one item the entry accepted. Work the entry did not accept keeps the rule
-   * it always had: nothing is checked for it here. */
-  async recheck(workItemId: string): Promise<ReceiptCheck[]> {
+  /** A direct delegation has neither a routing decision nor a verified
+   * confirmation. Keep it outside both the recovery scan and desktop action. */
+  async scope(item: WorkItemRow) {
+    if (item.decision_id) return () => true;
+    if (!item.active_skill_run_id && item.role !== 'calendar') return null;
+    const repos = await this.deps.checkedWorkspace();
+    return repos ? preconfirmedScope(repos, item, this.deps.registry) : null;
+  }
+
+  async recheck(workItemId: string, explicit = false): Promise<ReceiptCheck[]> {
     const { repos } = this.deps, item = await repos().workItems.get(workItemId);
-    if (!item?.decision_id) return [];
+    const scope = item && await this.scope(item);
+    if (!scope) {
+      if (explicit) throw new Error('原交办缺少可信的接纳决定或授权记录，请核对账本。');
+      return [];
+    }
     const checks: ReceiptCheck[] = [];
     for (const row of await repos().operations.forWork(workItemId)) {
       if (!isUnsettled(row)) continue;
@@ -59,7 +72,9 @@ export class OperationReceipts {
         checks.push({ operationId: row.id, action: row.action, outcome: 'unresolved', status: row.status, target, reason: '平台的答复还在路上，等它自己的答复；这一轮不核对。' });
         continue;
       }
-      const check = await this.checkOne(row);
+      const check: OneCheck = !scope(row)
+        ? { outcome: 'unresolved', status: row.status, reason: '原操作与本人确认的请求或来源不符，请核对原回执。' }
+        : await this.checkOne(row, !item.decision_id);
       if (check.outcome === 'unresolved') await repos().operations.noteCheck(row, check.reason);
       checks.push({ operationId: row.id, action: row.action, target, ...check });
     }
@@ -76,10 +91,12 @@ export class OperationReceipts {
   }
 
   /** One operation, on its own record. */
-  private async checkOne(row: ActionOperationRow): Promise<OneCheck> {
+  private async checkOne(row: ActionOperationRow, preconfirmed: boolean): Promise<OneCheck> {
     const unresolved = (reason: string): OneCheck => ({ outcome: 'unresolved', status: row.status, reason });
     const target = frozenTarget(row);
     if (!target) return unresolved('原操作没有可核实的冻结身份、目标或操作契约，不自动核对。请在原平台核对。');
+    if (preconfirmed && !this.deps.registry.isOriginalConnection(target))
+      return unresolved('原接入配置已变化，请核验原身份后再核对。');
     try {
       // A stored reply is tied to the original operation. Only a fresh read needs the current account.
       if (!has(row.receipt, RESULT_KEY)) {

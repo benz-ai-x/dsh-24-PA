@@ -10,9 +10,11 @@ import type { MemoryFile } from './memory.js';
 import { validateSkillPackage } from './skill-package.js';
 import { openBackupLedger } from './backup-ledger.js';
 import { BackupInspectionRepo } from './repo/backup-inspection.js';
+import { checkMeetingHistory, type MeetingRow } from './repo/project-meeting.js';
+import { confirmedMeeting } from './project-meeting-worker.js';
 import { inspectBackupSessions } from './backup-host.js';
 import type { BackupSessionReference, BackupSessionsCheck } from './backup-host.js';
-import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
+import { UNSETTLED_WORK_STATUSES, type WorkItemRow } from './repo/work.js';
 
 /** `warning` marks a step that passed with something the owner should know (#336). */
 export interface RecoveryStep { id: string; status: 'passed' | 'failed' | 'not_checked' | 'required'; message: string; evidence?: unknown; warning?: boolean }
@@ -111,6 +113,35 @@ function closure(records: Record<string, Record<string, any>[]>) {
   relation('review_decision', 'version_id', 'note_version');
   relation('note_action_link', 'version_id', 'note_version');
   relation('note_action_link', 'operation_id', 'action_operation');
+  relation('project_discussion', 'project_id', 'project');
+  // A deleted source is allowed to stay absent. An extant version cannot
+  // silently acquire a discussion from a different note, owner or revision.
+  const owner = rows('ledger_owner')[0];
+  const versions = new Map(rows('note_version').map(row => [row.id, row]));
+  const revisions = new Map<string, number>();
+  for (const row of rows('project_discussion').sort((a, b) => a.revision - b.revision)) {
+    const key = JSON.stringify([row.project_id, row.note_id]);
+    const version = versions.get(row.version_id);
+    if (!owner?.owner_open_id || row.workspace_id !== owner.workspace_id || row.owner_open_id !== owner.owner_open_id
+      || row.revision !== (revisions.get(key) ?? 0) + 1
+      || (version && (version.note_id !== row.note_id || version.fingerprint !== row.fingerprint))) {
+      errors.push('项目讨论的工作区、主人、修订或资料版本不符。');
+      break;
+    }
+    revisions.set(key, row.revision);
+  }
+  relation('project_meeting', 'project_id', 'project');
+  const meetings = rows('project_meeting') as MeetingRow[];
+  if (meetings.length) try {
+    const work = new Map((rows('work_item') as WorkItemRow[]).map(row => [row.id, row]));
+    for (const row of checkMeetingHistory(meetings)) {
+      if (!owner?.owner_open_id || row.workspaceId !== owner.workspace_id || row.owner !== owner.owner_open_id) throw new Error();
+      if (row.state !== 'confirmed') continue;
+      const item = row.workId && work.get(row.workId);
+      if (!item || item.origin !== 'local' || item.role !== 'calendar' || item.parent_session_id !== row.sessionId
+        || !confirmedMeeting(item, row)) throw new Error();
+    }
+  } catch { errors.push('项目安排的归属、修订、日历依据或交办不符。'); }
   relation('skill_version', 'skill_id', 'skill_entry');
   relation('skill_entry', 'draft_version', 'skill_version'); relation('skill_entry', 'active_version', 'skill_version');
   relation('skill_run', 'work_item_id', 'work_item'); relation('worker_run', 'work_item_id', 'work_item');
@@ -258,6 +289,13 @@ export function sessionReferences(records: Record<string, Record<string, any>[]>
   }
   for (const row of records.material_read_evidence ?? []) add(row.session_id, undefined, true);
   for (const row of records.note_material ?? []) add(row.source?.sessionId, undefined, true);
+  for (const row of records.project_discussion ?? []) add(row.session_id, null, true);
+  // Only a current pending card needs its session for a future confirmation.
+  // Admitted work already contributes its own unsettled session references.
+  const latestMeeting = new Map<string, number>();
+  for (const row of records.project_meeting ?? []) latestMeeting.set(row.meeting_id, Math.max(row.revision, latestMeeting.get(row.meeting_id) ?? 0));
+  for (const row of records.project_meeting ?? []) add(row.session_id, null,
+    row.state !== 'pending' || row.revision !== latestMeeting.get(row.meeting_id));
   return [...refs.values()];
 }
 
@@ -270,11 +308,21 @@ export function sessionsStep(checked: BackupSessionsCheck): RecoveryStep {
   return { id: 'sessions', status: 'passed', warning: true, message: `原生 Session 冷读、父子归属及必要附件检查通过；${summary}：历史会话无法找回，不影响恢复，只影响回看。`, evidence: checked };
 }
 
-function reconciliation(records: Record<string, Record<string, any>[]>) {
+function reconciliation(records: Record<string, Record<string, any>[]>, storage: 'sqlite' | 'postgres') {
+  const targetOf = (params: Record<string, any> | null) => {
+    // The operator needs the original registration, not the owner's identity or request body.
+    if (storage === 'sqlite' && params?.sourceTarget) {
+      const { sourceId, platform, registrationRevision } = params.sourceTarget;
+      if (typeof sourceId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(sourceId)
+        || !['feishu', 'wecom'].includes(platform) || !Number.isSafeInteger(registrationRevision)) return null;
+      return { sourceId, platform, registrationRevision };
+    }
+    return params?._sourceTarget ?? params?._channel ?? null;
+  };
   const choose = (row: Record<string, any>, fields: string[]) => Object.fromEntries(fields.filter(key => row[key] !== undefined).map(key => [key, row[key]]));
   return {
     outbox: (records.outbox ?? []).filter(row => !['sent', 'cancelled', 'expired', 'redirected'].includes(row.status)).map(row => choose(row, ['id', 'dedup_key', 'channel', 'target', 'kind', 'status', 'message_id'])),
-    operations: (records.action_operation ?? []).map(row => ({ ...choose(row, ['id', 'work_item_id', 'action', 'status']), target: row.params?._sourceTarget ?? row.params?._channel ?? null, receiptRecorded: Boolean(row.receipt) })),
+    operations: (records.action_operation ?? []).map(row => ({ ...choose(row, ['id', 'work_item_id', 'action', 'status']), target: targetOf(row.params), receiptRecorded: Boolean(row.receipt) })),
     runs: [...records.skill_run ?? [], ...records.worker_run ?? []].filter(row => !finished(row)).map(row => choose(row, ['id', 'work_item_id', 'session_id', 'status'])),
     controls: (records.skill_run_control ?? []).map(row => choose(row, ['run_id', 'revision', 'state'])),
     pendingCalls: [...records.skill_run_call ?? [], ...records.worker_run_call ?? []].filter(row => ['running', 'unknown'].includes(row.status)).map(row => choose(row, ['run_id', 'call_id', 'id', 'session_id', 'tool', 'status'])),
@@ -383,7 +431,7 @@ export async function inspectRecovery(context: RestoreContext, backupDir: string
     }
     steps.push({ id: 'memory', status: 'passed', message: mergeMemory ? '候选副本保留当前记忆与删除标记，历史正文清理完成；现场 JSON 未改动。' : '记忆权威 JSON 与派生审计可读取；尚未合并当前记忆。', evidence });
   } catch (error) { steps.push({ id: 'memory', status: 'failed', message: (error as Error).message }); }
-  const reconciliationItems = snapshot ? reconciliation(snapshot.records) : undefined;
+  const reconciliationItems = snapshot ? reconciliation(snapshot.records, manifest.storage) : undefined;
   steps.push({ id: 'remote-reconciliation', status: 'required', message: '切换前逐项查询原平台、身份和容器，核对旧运行、待发、已知远端对象与备份后动作。检查器没有发起外部请求或创建/重发对象。', evidence: reconciliationItems });
   steps.push({ id: 'credentials', status: 'required', message: '密钥和授权缓存未恢复；在隔离环境通过专门凭据机制重新配置并验证原身份，不能把环境引用名当授权通过。' });
   steps.push({ id: 'cutover', status: 'required', message: '当前仅完成隔离检查。保留原目录，停止现场 Host 后按指南人工切换；禁止删除隔离标记后直接自动恢复旧计划或 Outbox。' });
