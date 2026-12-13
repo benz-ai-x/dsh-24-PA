@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { localDay } from '../../lib/calendar-time.js';
 import { EVENT_E, EVENT_F, leadTurn, ownerMessage, routingFixture, until } from '../helpers/routing-runtime.mjs';
 
@@ -6,22 +6,22 @@ const question = '今天最重要的三件事完成了吗';
 const action = { action: 'accepted_item_evidence' };
 const stale = '旧答复：报价和合同均已交付。';
 let f;
-afterEach(async () => { vi.restoreAllMocks(); await f?.cleanup(); });
+afterEach(async () => { await f?.cleanup(); });
 
 async function accept(eventId, turn) {
-  await ownerMessage(f, eventId, question);
   if (turn === 1) {
-    const { occurred_at } = await f.repos.triggerEvents.byOrigin('feishu', eventId);
     const { timeZone } = f.rt.config;
-    const date = localDay(new Date(occurred_at), timeZone).date;
+    const now = new Date(), date = localDay(now, timeZone).date;
+    const work = await f.repos.workItems.insert({ id: 'contract', title: '核对合同', role: 'memo', instruction: '核对保密条款',
+      origin: 'local', parent_session_id: 'parent', delivery: 'local:parent', status: 'completed' });
     const items = [
       { id: 'quote', title: '客户报价', outcome: '提交报价单', references: [] },
-      { id: 'terms', title: '合同条款', outcome: '确认保密条款', references: [] },
+      { id: 'terms', title: '合同条款', outcome: '确认保密条款', references: [{ kind: 'work', id: work.id, purpose: 'context' }] },
     ];
-    const accepted = { revision: 1, items, confirmedAt: new Date(occurred_at).toISOString(),
-      confirmation: '采纳两项', evidence: { focusRevision: 0 } };
+    const accepted = { revision: 1, items, confirmedAt: now.toISOString(), confirmation: '采纳两项', evidence: { focusRevision: 0 } };
     await f.repos.workPlanning.save(`day:${timeZone}:${date}`, 0, { date, timeZone, accepted }, 'adopt', 'plan');
   }
+  await ownerMessage(f, eventId, question);
   const { call } = await leadTurn(f, turn, eventId);
   const answer = await call('pa24_route', { items: [{ quote: question, role: 'calendar', title: '核对成果' }],
     decisions: [{ quote: question, line: '核对成果', read: 'today_all_accepted' }] });
@@ -97,6 +97,16 @@ describe('采纳计划的核对答复在投递前重新核验', () => {
     expect(await f.repos.outbox.get(row.id)).toMatchObject({ status: 'sent', attempts: 1, message_id: sent[0].messageId });
   });
 
+  it('引用追问不能把排队中的概览改成详答或阻止投递', async () => {
+    const item = await opened();
+    await read(item);
+    const row = await queue(item);
+    expect(row.content.text).not.toContain('预期成果为');
+    await f.rows('update pa24.work_item set execution_scope=$1 where id=$2',
+      [JSON.stringify({ ...item.execution_scope, input: 'followup' }), item.id]);
+    expect(await drain()).toMatchObject([{ openId: 'owner', text: row.content.text }]);
+  });
+
   it('答复入账后主人撤权，旧答复保留在原记录中且不发出', async () => {
     const item = await opened();
     await read(item);
@@ -108,9 +118,19 @@ describe('采纳计划的核对答复在投递前重新核验', () => {
 
   it('某一项的来源失效，既不发送旧答复也不在原投递键下改发删减版', async () => {
     const item = await opened();
-    const { items } = await read(item);
+    await read(item);
     const row = await queue(item);
-    vi.spyOn(f.rt, 'readAcceptedEvidence').mockResolvedValue({ items: [items[0], { unavailable: true }] });
+    await f.rows("update pa24.work_item set mandate_state = 'revoked' where id = 'contract'");
+    expect(await drain()).toEqual([]);
+    await held(row);
+  });
+
+  it('升级前的未投答复缺少新关联，来源撤销后依旧阻止发送', async () => {
+    const item = await opened();
+    await read(item);
+    const row = await queue(item);
+    await f.rows('update pa24.outbox set association=null where id=$1', [row.id]);
+    await f.rows("update pa24.work_item set mandate_state = 'revoked' where id = 'contract'");
     expect(await drain()).toEqual([]);
     await held(row);
   });

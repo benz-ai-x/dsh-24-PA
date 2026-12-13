@@ -7,6 +7,8 @@ import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
 import { migrationsFor } from '../../lib/db.js';
 import { WorkItemRepo } from '../../lib/repo/work.js';
+import { WorkControlRepo } from '../../lib/repo/work-control.js';
+import { hash } from '../../lib/util.js';
 import { WorkPlanningRepo } from '../../lib/repo/work-planning.js';
 import { WorkPlanning } from '../../lib/work-planning.js';
 import { startPgCluster } from '../helpers/pg.mjs';
@@ -56,14 +58,20 @@ for (const storage of ['sqlite', 'postgres']) describe(`工作方法的持久闭
   const save = (patch = {}, actor = owner) => service.savePlan({ date, focusRevision: 1, expectedRevision: 0, items: [item()], ...patch }, actor);
   const confirm = (revision = 1) => service.confirmPlan({ date, expectedRevision: revision, selectedItemIds: ['proposal'], instruction: '确认采纳方案' }, owner);
 
-  const saveWithDelivery = async () => {
+  const saveWithDelivery = async (accepted = true) => {
     if (storage !== 'sqlite') return save();
     const work = new WorkItemRepo(db), id = randomUUID();
     const row = await work.insert({ id, title: '客户方案初稿', role: 'digest', instruction: '提交可评审的初稿',
-      parent_session_id: 'parent', status: 'running', origin: 'local', delivery: 'local:parent', completion_criteria: item().outcome });
+      parent_session_id: 'parent', status: 'running', origin: 'local', delivery: 'local:parent', completion_criteria: item().outcome, acceptance_required: accepted });
     await work.beginExecution(row, root, 'start');
-    await work.finishWithDelivery(id, '初稿', false, { dedupKey: 'workitem:' + id + ':result:t1',
+    const finished = await work.finishWithDelivery(id, '初稿', false, { dedupKey: 'workitem:' + id + ':result:t1',
       target: 'parent', channel: 'local', kind: 'text', content: { text: '初稿' } });
+    if (accepted) {
+      const controls = new WorkControlRepo(db), requestId = randomUUID();
+      const input = { op: 'accept', requestId, workId: id, expectedRevision: finished.revision, confirm: true, instruction: '初稿已可评审' };
+      const change = await controls.prepare(requestId, hash(JSON.stringify(input)), id, finished.revision, input);
+      await controls.acceptance(change.row, finished.revision, input.op, input.instruction);
+    }
     return save({ items: [item({ references: [...item().references, { id, kind: 'work', purpose: 'fulfills' }] })] });
   };
 
@@ -80,6 +88,13 @@ for (const storage of ['sqlite', 'postgres']) describe(`工作方法的持久闭
       outcomeEvidence: [{ kind: 'todo', observation: { status: 'completed' } }], outcomeGaps: [expect.stringContaining('成果证据')] });
     todoFacts.tasks[1].status = 'open';
     expect(await service.saveReview(review, background)).toEqual(saved);
+  });
+
+  if (storage === 'sqlite') it('待办已完成且交办回传了文本，仍缺少符合初稿标准的成果证据', async () => {
+    await service.updateFocus(focusArgs, owner); await saveWithDelivery(false); await confirm();
+    todoFacts.tasks[1].status = 'completed';
+    await expect(service.saveReview({ date, expectedRevision: 0, acceptedRevision: 2,
+      results: [{ itemId: 'proposal', status: 'completed', detail: '方案完成' }] }, background)).rejects.toThrow(/业务凭证/);
   });
 
   it('无截止的重要事项可进入规划，建议与采纳分离，新建议不覆盖已采纳快照', async () => {

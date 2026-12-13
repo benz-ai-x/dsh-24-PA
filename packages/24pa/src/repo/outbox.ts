@@ -7,7 +7,7 @@ import { redactDiagnostic } from '../diagnostic-redaction.js';
 
 /** `redirected`: WeChat did not deliver this row and a Feishu row now stands in for it (#315); it is never sent again. */
 export type OutboxStatus = 'pending' | 'sending' | 'sent' | 'unknown' | 'limited' | 'failed' | 'expired' | 'redirected';
-export interface DeliveryAssociation { acceptedPlanCheck?: true; inboxEventId?: string; workItemId?: string; workerRunId?: string; planId?: string; skillRunId?: string; noticeId?: string }
+export interface DeliveryAssociation { acceptedPlanCheck?: true; planOverview?: boolean; inboxEventId?: string; workItemId?: string; workerRunId?: string; planId?: string; skillRunId?: string; noticeId?: string }
 
 export interface OutboxRow {
   id: number;

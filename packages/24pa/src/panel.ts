@@ -1,3 +1,5 @@
+import { isPlanReadWork, planDeliveryWorkId } from './accepted-plan-result.js';
+import { planReadMetadata } from './run-history.js';
 import { randomUUID } from 'node:crypto';
 import type { DshContext } from './host.js';
 import type { PaRuntime } from './runtime.js';
@@ -217,10 +219,23 @@ async function snapshot(runtime: PaRuntime): Promise<Record<string, unknown>> {
   return runtime.inspectWorkspace(async () => {
     const base = runtime.snapshot();
     const repos = runtime.repos;
+    const work = repos ? await repos.workItems.list(undefined, 50) : [];
+    const outbox = repos ? await repos.outbox.recent(20) : [];
+    // Historical replies are kept for reconciliation. The dashboard does not
+    // confer the original item's permission to read them.
+    const visibleWork = repos ? await Promise.all(work.map(async item =>
+      await isPlanReadWork(repos, item) ? planReadMetadata(item) : item)) : [];
+    const visibleOutbox = repos ? await Promise.all(outbox.map(async row => {
+      const id = planDeliveryWorkId(row);
+      const item = id && (work.find(w => w.id === id) ?? await repos.workItems.get(id));
+      if (!row.association?.acceptedPlanCheck && !(item && await isPlanReadWork(repos, item))) return row;
+      return { id: row.id, channel: row.channel, kind: row.kind, status: row.status, created_at: row.created_at,
+        content: { text: '请在原交办中重新核对采纳项及依据。' } };
+    })) : [];
     return {
       ...base,
-      work: repos ? await repos.workItems.list(undefined, 50) : [],
-      outbox: repos ? await repos.outbox.recent(20) : [],
+      work: visibleWork,
+      outbox: visibleOutbox,
       weixin: repos && runtime.workspace ? await runtime.weixin.snapshot() : null,
       // arch-4: the config field descriptors ride the snapshot so the form and
       // the voice list have one source (config.ts) — client.js carries no copy.

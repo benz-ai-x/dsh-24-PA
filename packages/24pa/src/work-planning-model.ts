@@ -14,6 +14,12 @@ export interface PlanningWorkReceipts {
   submission?: { runId: string; observedAt: string };
   acceptance?: { requestId: string; runId: string; revision: number; observedAt: string };
 }
+// A reply to the owner can be a submission for acceptance, or accompany a
+// verified document. Neither proves delivery to a third party.
+export function hasSubmissionBasis(required: boolean | undefined, documents: PlanningWorkReceipts['documents'], runId: string) {
+  return required === true || documents?.some(doc => doc.runId === runId) === true;
+}
+
 export type PlanningObservation =
   | (PlatformObservation & { kind: 'calendar'; calendarId?: string; eventId: string; start: string; end: string; operationId?: string; acceptedAt?: string | null })
   | (PlatformObservation & { kind: 'todo'; status: string; ownerStatus?: string })

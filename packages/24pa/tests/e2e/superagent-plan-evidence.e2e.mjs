@@ -439,6 +439,13 @@ it('三项重点分别核对排期、待办和纪要，日终验收后跨日重�
     config: { sources: catalog.config } });
   await expect(read(refs[1])).rejects.toThrow(/来源/);
   await expect(readReview(3)).rejects.toThrow(/来源/);
+  const dashboard = await host.api('snapshot');
+  const prior = dashboard.work.find(row => row.id === first.workId);
+  const queued = dashboard.outbox.find(row => row.id === explanation.id);
+  expect(prior).toMatchObject({ result: null });
+  expect(queued).toMatchObject({ status: 'sent' });
+  for (const value of [todoId, task.guid, items[1].title, items[1].outcome])
+    expect(JSON.stringify([prior, queued])).not.toContain(value);
   // A model may repeat facts from earlier turns. Only the still-authorized evidence can be sent.
   await script(opened, { ...routeAll, workerReply: `照抄上次回答：${textOf(explanation)}` });
   await opened.say('om_all_restricted', follow, { parentMessageId: explanation.message_id });

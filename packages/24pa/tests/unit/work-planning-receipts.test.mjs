@@ -16,19 +16,22 @@ beforeEach(async () => {
   db = new SqliteDb(':memory:');
   await db.migrate({ workspaceId: 'personal', workspacePath, ownerOpenId: 'owner' });
   repos = createRepos(db);
+});
+afterEach(async () => db.close());
+
+async function adopt(criterion = outcome, acceptanceRequired = true) {
   const work = await repos.workItems.insert({ id, role: 'memo', title: topic, status: 'running', instruction: '整理纪要',
-    origin: 'local', delivery: 'local:parent', parent_session_id: 'parent', completion_criteria: outcome, acceptance_required: true });
+    origin: 'local', delivery: 'local:parent', parent_session_id: 'parent', completion_criteria: criterion, acceptance_required: acceptanceRequired });
   runId = (await repos.workItems.beginExecution(work, workspacePath, 'start')).active_worker_run_id;
   planning = new WorkPlanning({ repo: () => repos.workPlanning, timeZone: () => 'Asia/Shanghai',
     work: () => repos.workItems.list(), waiting: async () => [], calendar: async () => ({ events: [], fresh: true }),
     todos: async () => ({ tasks: [], fresh: true }), isBackground: async () => false,
     ownerInput: async () => ({ kind: 'session', sourceId: 'parent', messages: [{ id: 'confirm', text: instruction }] }) });
   await planning.savePlan({ date, focusRevision: 0, expectedRevision: 0, items: [
-    { id: 'minutes', title: topic, outcome, references: [reference], reason: '会议后续', nextAction: '整理记录' },
+    { id: 'minutes', title: topic, outcome: criterion, references: [reference], reason: '会议后续', nextAction: '整理记录' },
   ] }, actor);
   accepted = (await planning.confirmPlan({ date, expectedRevision: 1, selectedItemIds: ['minutes'], instruction }, actor)).content.accepted.items[0];
-});
-afterEach(async () => db.close());
+}
 
 async function generate() {
   const call = await repos.workerRuns.call(runId, 'pa24_work', { action: 'minutes_build', topic, content });
@@ -56,8 +59,56 @@ const review = (status = 'completed', expectedRevision = 0) => planning.saveRevi
   results: [{ itemId: 'minutes', status, detail: '依据原业务记录' }] }, actor);
 const result = async (...args) => (await review(...args)).content.results[0];
 
+it.each([
+  [false, '缺地址无法提交'],
+  [false, '初稿已送到客户手中'],
+  [true, '初稿已送到客户手中'],
+])('外部交付缺少对应业务凭证，文档生成 %s、回传“%s”不能代替交付', async (generated, reply) => {
+  await adopt('向客户交付初稿', false);
+  if (generated) await generate();
+  await repos.workItems.finishWithDelivery(id, reply, false, { dedupKey: 'workitem:' + id + ':result:' + runId,
+    channel: 'local', target: 'parent', kind: 'text', content: { text: reply } });
+  await expect(review()).rejects.toThrow(/业务凭证/);
+  const saved = await result('unknown');
+  expect(saved.outcomeGaps.join('')).toContain('业务凭证');
+  const assessment = assessOutcome(accepted, saved.outcomeEvidence);
+  expect(assessment).toMatchObject({ produced: generated, delivered: false });
+  expect(assessment.evidence[0].observation.submission?.runId).toBe(generated ? runId : undefined);
+  // An older review could have recorded any reply as a submission.
+  saved.outcomeEvidence[0].observation.submission = { runId, observedAt: new Date().toISOString() };
+  const historical = assessOutcome(accepted, saved.outcomeEvidence);
+  expect(historical).toMatchObject({ produced: generated, delivered: false });
+  expect(historical.evidence[0].observation.submission?.runId).toBe(generated ? runId : undefined);
+});
+
+it('需验收的文字答复可核实本次提交，主人验收前不推断已形成成果或已交付', async () => {
+  await adopt('提交方案供本人验收');
+  await repos.workItems.finishWithDelivery(id, '初稿', false, { dedupKey: 'workitem:' + id + ':result:' + runId,
+    channel: 'local', target: 'parent', kind: 'text', content: { text: '初稿' } });
+  const saved = await result('unknown');
+  expect(saved.outcomeEvidence[0].observation.submission.runId).toBe(runId);
+  expect(assessOutcome(accepted, saved.outcomeEvidence)).toMatchObject({ produced: false, delivered: false });
+  await expect(review('completed', 1)).rejects.toThrow(/通过验收的回执/);
+});
+
+it.each([['无授权编号', false], ['快照编号错配', true]])('交办标为有效但%s时不返回文档或验收凭证', async (_, mismatch) => {
+  await adopt(); await generate(); await accept();
+  await repos.workItems.setMandateState(db, id, 'active');
+  if (mismatch) {
+    const decisionId = 'decision', mandateId = 'mandate';
+    await db.query('update pa24.work_item set decision_id = $1, mandate_id = $2 where id = $3', [decisionId, mandateId, id]);
+    await repos.workMandates.record({ id: mandateId, decisionId, workItemId: id, policyVersion: '1', capabilities: [] }, db);
+    await db.query('update pa24.work_mandate set snapshot = $1 where id = $2',
+      [{ id: 'different', decisionId, workItemId: id, capabilities: [] }, mandateId]);
+  }
+  await expect(review()).rejects.toThrow(/完成结论/);
+  const saved = await result('unknown');
+  expect(JSON.stringify(saved)).not.toContain(runId);
+  expect(JSON.stringify(saved)).not.toContain(memoId);
+});
+
 it('同一运行的文档、提交与验收均可核对，复盘不保存正文、链接和验收说明', async () => {
-  await generate();
+  await adopt(); await generate();
   const initial = await result('unknown');
   expect(initial.outcomeEvidence[0].observation).toMatchObject({ documents: [{ operationId: memoId, revision: '4', runId }] });
   expect(initial.outcomeGaps.join('')).toMatch(/提交.*验收/);
@@ -75,7 +126,7 @@ it.each([
   ['错交办', () => db.query("update pa24.memo set work_item_id = 'other'")],
   ['原文不匹配', () => db.query("update pa24.memo set content = '另一份'")],
 ])('%s 的文档缺少有效版本，即使运行已通过验收也不能确认该项交付', async (_, change) => {
-  await generate(); await accept(); await change();
+  await adopt(); await generate(); await accept(); await change();
   await expect(review()).rejects.toThrow(/文档版本/);
   const partial = await result('unknown');
   expect(partial.outcomeEvidence[0].observation).toMatchObject({ documents: [], submission: { runId }, acceptance: { runId } });
@@ -83,7 +134,7 @@ it.each([
 });
 
 it('后续运行遗留的文档引用不能证明这次提交包含那份文档', async () => {
-  await generate(); await accept();
+  await adopt(); await generate(); await accept();
   const again = await repos.workItems.update(id, { status: 'running' });
   runId = (await repos.workItems.beginExecution(again, workspacePath, 'followup')).active_worker_run_id;
   await accept();
@@ -94,7 +145,7 @@ it('后续运行遗留的文档引用不能证明这次提交包含那份文档'
 });
 
 it('渠道受理了其他交办或运行的结果，不能据此认定本次提交', async () => {
-  await generate(); await accept();
+  await adopt(); await generate(); await accept();
   await db.query("update pa24.outbox set status = 'sent', association = $1", [{ workItemId: id, workerRunId: 'another' }]);
   await expect(review()).rejects.toThrow(/提交记录/);
   const partial = await result('unknown');
@@ -104,7 +155,7 @@ it('渠道受理了其他交办或运行的结果，不能据此认定本次提�
 });
 
 it('交办状态已验收仍需核对请求的确认、修订与原运行，工作区错配不带出编号', async () => {
-  await generate(); const requestId = await accept();
+  await adopt(); await generate(); const requestId = await accept();
   const { record } = await repos.workControls.get(requestId);
   for (const change of [
     copy => { copy.input.confirm = false; },
@@ -125,7 +176,7 @@ it('交办状态已验收仍需核对请求的确认、修订与原运行，工�
 });
 
 it('逐项按对象核对，缺失、重复或错来源不得借相邻记录补足，完成标准与验收要求不能降级', async () => {
-  await generate(); await accept();
+  await adopt(); await generate(); await accept();
   const [work] = (await result()).outcomeEvidence;
   const todo = { kind: 'todo', id: 'task', purpose: 'fulfills', observation: { kind: 'todo', status: 'open',
     ownerStatus: 'finished', observedAt: '2026-12-12T08:00:00Z', sourceId: 'source', nativeId: 'task-id', identityKey: 'owner',

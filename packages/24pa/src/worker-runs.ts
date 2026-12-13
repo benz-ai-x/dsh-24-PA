@@ -1,6 +1,8 @@
 import type { ModelBudgets } from './model-budgets.js';
 import type { DshAgent, DshSession } from './host.js';
 import type { Repos } from './repo.js';
+import { isPlanReadWork } from './accepted-plan-result.js';
+import { planReadMetadata } from './run-history.js';
 import type { RunInput, RunToolCall, RunToolResult } from './skill-run-host.js';
 import { SkillRunClock } from './skill-run-clock.js';
 import { beginRunAttempt, canFinishDispatchedStep, blockRun, clearRunBlock, runControlSummary } from './run-control.js';
@@ -243,6 +245,19 @@ export class WorkerRuns {
     const context = this.deps.context();
     if (!context || context.binding !== input.workspaceBinding) throw new Error('运行所属工作区已切换。');
     const detail = await context.repos.workerRuns.detail(String(input.runId));
-    return { ...detail, work: await context.repos.workItems.get(detail.run.work_item_id), execution: detail.control ? runControlSummary(detail.control.state) : null, workspaceBinding: context.binding };
+    const work = await context.repos.workItems.get(detail.run.work_item_id);
+    if (!work) throw new Error('运行所属交办不存在。');
+    if (await isPlanReadWork(context.repos, work)) {
+      const { id, work_item_id, source, status, created_at, updated_at } = detail.run;
+      const metadata = planReadMetadata(work);
+      // Preserve call status and review handles. Input, snapshots, tool results,
+      // control reasons and delivery bodies can all contain earlier evidence.
+      return { work: metadata, run: { id, work_item_id, source, status, created_at, updated_at, progress: metadata.progress },
+        calls: detail.calls.map(({ id, tool, status }) => ({ id, tool, status })),
+        inputs: detail.inputs.map(({ execution_id, status }) => ({ execution_id, status })),
+        deliveries: detail.deliveries.map(({ id, channel, kind, status, fingerprint }) => ({ id, channel, kind, status, fingerprint, target: channel })),
+        fingerprint: detail.fingerprint, reviewed: detail.reviewed, reviews: [], operations: [], workspaceBinding: context.binding };
+    }
+    return { ...detail, work, execution: detail.control ? runControlSummary(detail.control.state) : null, workspaceBinding: context.binding };
   }
 }

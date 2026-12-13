@@ -1,0 +1,121 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { localDay } from '../../lib/calendar-time.js';
+import { weixinIdentity } from '../../lib/repo/weixin.js';
+import { executeTool } from '../helpers/tool-runtime.mjs';
+import { EVENT_E, EVENT_F, leadTurn, ownerMessage, routingFixture, until } from '../helpers/routing-runtime.mjs';
+
+const quote = '今天最重要的三件事完成了吗';
+const restricted = /保密报价|受限资料|price-doc-08|底价核对/;
+let f;
+afterEach(async () => { await f?.cleanup(); });
+
+async function opened() {
+  f = await routingFixture({ router: true, tenantKey: 'tenant' });
+  const { timeZone } = f.rt.config, now = new Date(), date = localDay(now, timeZone).date;
+  const source = await f.repos.workItems.insert({ id: 'context-work', origin: 'local', role: 'memo', parent_session_id: 'parent',
+    title: '准备资料', instruction: '核对资料', delivery: 'local:parent', status: 'completed' });
+  const items = [
+    { id: 'outline', title: '写提纲', outcome: '提交提纲', references: [] },
+    { id: 'price-doc-08', title: '保密报价', outcome: '底价核对', references: [{ kind: 'work', id: source.id, purpose: 'context' }] },
+  ];
+  const accepted = { revision: 1, items, confirmedAt: now.toISOString(), confirmation: '采纳两项', evidence: { focusRevision: 0 } };
+  await f.repos.workPlanning.save('day:' + timeZone + ':' + date, 0, { date, timeZone, accepted }, 'adopt', 'plan');
+  await ownerMessage(f, EVENT_E, quote);
+  const { lead, call } = await leadTurn(f);
+  const answer = await call('pa24_route', { items: [{ quote, role: 'calendar', title: '核对成果' }],
+    decisions: [{ quote, line: '核对采纳项', read: 'today_all_accepted' }] });
+  const [decision] = answer.value.results;
+  expect(decision.outcome, decision.reason).toBe('accepted');
+  f.endTurn(1, [EVENT_E], '已接单。');
+  await until(async () => (await f.outbox()).some(row => row.key === 'reply:' + EVENT_E + ':1'), '接单回执');
+  await f.rt.sendOutbox();
+  const item = await f.repos.workItems.get(decision.workId);
+  return { lead, call, item, workId: item.id, runId: item.active_worker_run_id, workspaceBinding: f.rt.workspaceBinding };
+}
+
+async function completed() {
+  const sample = await opened();
+  const { item, workId, runId } = sample, action = { action: 'accepted_item_evidence' };
+  const callId = await f.repos.workerRuns.call(runId, 'pa24_work', action);
+  const value = await f.rt.work(action, f.agents.get(item.child_session_id));
+  expect(value.items[1]).toMatchObject({ title: '保密报价', ref: { itemId: 'price-doc-08' } });
+  await f.repos.workerRuns.callResult(callId, 'succeeded', { value });
+  await f.finishWork(workId);
+  expect((await f.repos.workItems.get(workId)).result).toContain('保密报价');
+  await f.repos.workItems.update(workId, { progress: '受限资料', progress_detail: { stage: '底价核对', completed: '保密报价', next: '保密报价' } });
+  await f.rows("update pa24.work_item set mandate_state = 'revoked' where id = 'context-work'");
+  return sample;
+}
+
+describe('采纳计划核对交办的历史可见范围', () => {
+  it('部分撤权后，交办、关联运行、导出及搜索均不披露原答复或依据标识，账本仍保留原件', async () => {
+    const { call, workId, runId, workspaceBinding } = await completed();
+    const list = await call('pa24_jobs', { action: 'list' });
+    const inspect = await call('pa24_jobs', { action: 'inspect', workId });
+    expect(list.value.items.find(row => row.id === workId)).toMatchObject({ status: 'completed', result: null });
+    expect(inspect.value.work).toMatchObject({ id: workId, result: null });
+    expect(inspect.value.runs.rows[0]).toMatchObject({ id: runId, summary: null });
+    const detail = await f.rt.workerRuns.inspect({ workspaceBinding, runId });
+    expect(detail.calls).toMatchObject([{ tool: 'pa24_work', status: 'succeeded' }]);
+    expect(detail.deliveries).toMatchObject([{ status: 'sent' }]);
+    expect(JSON.stringify([list, inspect, detail])).not.toMatch(restricted);
+    for (const kind of ['work', 'runs']) {
+      const filter = { kind, workId, workspaceBinding };
+      expect((await f.rt.runHistory.list({ ...filter, query: '保密报价' })).total).toBe(0);
+      expect((await f.rt.runHistory.list({ ...filter, query: '核对采纳计划' })).total).toBe(1);
+      const archive = await f.rt.runHistory.export(filter);
+      expect(archive.total).toBe(1);
+      expect(archive.content).not.toMatch(restricted);
+    }
+    expect((await f.repos.workerRuns.get(runId)).result).toContain('保密报价');
+    const continued = await call('pa24_jobs', { action: 'continue', workId, instruction: '再查一次' });
+    expect(continued.value).toMatchObject({ workId, status: 'running' });
+    expect(f.sent.at(-1).text).not.toMatch(restricted);
+  });
+
+  it('接续回执重放仅保留元数据，撤销整项授权后不能再按编号启动', async () => {
+    const { workId, workspaceBinding, call } = await completed();
+    const control = { op: 'continue', confirm: true, workId, workspaceBinding, requestId: 'test-plan-control-123',
+      instruction: '核对保密报价', expectedRevision: (await f.repos.workItems.get(workId)).revision };
+    const first = await f.rt.changeWork(control);
+    expect(first.work).toMatchObject({ id: workId, status: 'running' });
+    await f.finishWork(workId);
+    const revoke = '撤回核对成果的授权';
+    await ownerMessage(f, EVENT_F, revoke);
+    const next = await leadTurn(f, 2, EVENT_F);
+    const answer = await next.call('pa24_route', { revokes: [{ quote: revoke, workId }] });
+    expect(answer.value.revokes[0].outcome).toBe('revoked');
+    const repeated = await f.rt.changeWork(control);
+    expect(repeated.repeated).toBe(true);
+    const detail = await call('pa24_jobs', { action: 'inspect', workId });
+    expect(detail.value.work.mandate_state).toBe('revoked');
+    expect(JSON.stringify([first, repeated, detail])).not.toMatch(restricted);
+    expect((await call('pa24_jobs', { action: 'continue', workId })).isError).toBe(true);
+    expect(f.sent).toHaveLength(1);
+  });
+
+  it('绑定微信即使明确写出飞书核对交办编号也不能查看、补充、停止或关联新目标，普通业务交办仍可见', async () => {
+    const { lead, workId } = await opened();
+    const registered = await f.repos.weixin.register(f.rt.backupWorkspaceId, 'wx-bot', 'wx-owner');
+    await f.repos.weixin.sessionReady(registered.generation);
+    const binding = await f.repos.weixin.activate(registered.generation, null);
+    f.rt.weixin.register([binding]);
+    const identity = weixinIdentity(binding), text = '停止 ' + workId;
+    const { inserted: [eventId] } = await f.repos.weixin.receive(binding, 'cursor', [{ ...identity, nativeId: '1234', text, replyTo: null, rejection: null }]);
+    await f.repos.inbox.mark(eventId, { status: 'admitted', requestId: 'wx-request', targetSession: identity.sessionId });
+    const events = [{ type: 'turn/start', data: { turn: 1 } }, { type: 'user/message', data: { id: 'message',
+      source: { kind: 'user', rpcId: 'wx-request' }, content: [{ type: 'text', text }] } }];
+    const agent = { ...lead, id: identity.sessionId, session: { ...lead.session, id: identity.sessionId, ownEvents: () => events } };
+    const jobs = args => executeTool(agent.ctx, { agent, callId: 'wx-' + args.action, name: 'pa24_jobs', arguments: args, signal: new AbortController().signal });
+    const list = await jobs({ action: 'list' });
+    expect(list.value.items.map(row => row.id)).toEqual(['context-work']);
+    for (const action of ['inspect', 'stop', 'continue', 'supplement', 'new-goal']) {
+      const refused = await jobs({ action, workId, title: '关联新交办', instruction: '继续' });
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused)).toContain('事项不存在');
+    }
+    expect((await f.repos.workItems.get(workId)).status).toBe('running');
+    expect(await f.repos.workControls.history(workId)).toHaveLength(0);
+    expect(f.sent).toEqual([]);
+  });
+});

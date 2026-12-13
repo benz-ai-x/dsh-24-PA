@@ -1,10 +1,12 @@
 import type { PaDb, PaQueryer } from '../db.js';
 import { hash } from '../util.js';
-import type { PlanningWorkReceipts } from '../work-planning-model.js';
+import { canReadPlanningWork } from '../planning-work-access.js';
+import { hasSubmissionBasis, type PlanningWorkReceipts } from '../work-planning-model.js';
 import { MinutesRepo } from './digest.js';
 import { readLedgerOwner } from './ledger.js';
 import { MemoRepo } from './memo.js';
 import type { OutboxRow } from './outbox.js';
+import { SourceRepo } from './source.js';
 import { WorkControlRepo } from './work-control.js';
 import { WorkMandateRepo } from './work-mandate.js';
 import { WorkItemRepo, type ActionOperationRow, type WorkItemRow } from './work.js';
@@ -50,9 +52,8 @@ async function documents(db: PaDb, work: WorkItemRow, run: WorkerRunRow): Promis
   return { documents };
 }
 
-// A persisted result and its original delivery key prove submission. Neither
-// the channel's acceptance nor the owner's reading of that message is implied.
-async function submitted(tx: PaQueryer, work: WorkItemRow, run: WorkerRunRow) {
+// This only ties the recorded reply to its original run and return target.
+async function hasResultReply(tx: PaQueryer, work: WorkItemRow, run: WorkerRunRow) {
   if (work.status !== 'completed' || run.status !== 'completed' || !nonempty(run.result) || run.result !== work.result
     || !Number.isFinite(run.updated_at.getTime()) || !run.outbox_key?.startsWith(`workitem:${work.id}:result:`)) return false;
   const delivery = (await tx.query<OutboxRow>(`select channel, target, association from pa24.outbox where dedup_key = $1
@@ -84,21 +85,18 @@ export async function readPlanningReceipts(db: PaDb, expected: PlanningWork): Pr
   if (db.kind !== 'sqlite') return {};
   return db.withTransaction(async tx => {
     const work = await new WorkItemRepo(db).get(expected.id, tx);
-    if (!work || work.mandate_state === 'revoked' || work.revision !== expected.revision || work.status !== expected.status
+    if (!work || work.revision !== expected.revision || work.status !== expected.status
       || work.completion_criteria !== expected.completionCriteria || work.acceptance_required !== expected.acceptanceRequired
       || work.acceptance_status !== expected.acceptanceStatus) return {};
-    if (work.decision_id || work.mandate_id) {
-      const mandate = await new WorkMandateRepo(db).forWork(work.id, tx);
-      if (work.mandate_state !== 'active' || !mandate || mandate.id !== work.mandate_id || mandate.decision_id !== work.decision_id
-        || mandate.snapshot?.workItemId !== work.id || mandate.snapshot.decisionId !== work.decision_id) return {};
-    }
+    const mandate = await new WorkMandateRepo(db).forWork(work.id, tx);
+    if (!canReadPlanningWork(work, mandate, mandate ? await new SourceRepo(db).list() : [])) return {};
     const owner = await readLedgerOwner(tx), run = await new WorkerRunRepo(db).current(work.id, tx);
     if (!owner || !run || run.id !== work.active_worker_run_id || run.work_item_id !== work.id
       || run.snapshot?.workspaceId !== owner.workspace_id || work.execution_scope?.workspaceId !== owner.workspace_id
       || run.snapshot.parentSessionId !== work.parent_session_id || run.snapshot.origin !== work.origin || run.snapshot.delivery !== work.delivery
       || run.session_id !== (work.child_session_id ?? work.id) || run.snapshot.completionCriteria !== work.completion_criteria) return {};
     const receipts = await documents(db, work, run);
-    if (!await submitted(tx, work, run)) return receipts;
+    if (!hasSubmissionBasis(work.acceptance_required, receipts.documents, run.id) || !await hasResultReply(tx, work, run)) return receipts;
     receipts.submission = { runId: run.id, observedAt: run.updated_at.toISOString() };
     const accepted = await acceptance(db, work, run);
     if (accepted) receipts.acceptance = accepted;

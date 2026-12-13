@@ -4,7 +4,7 @@ import { sourceObjectId } from './repo/source-projection.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
 import { visibleSources } from './ontology-sources.js';
 import type { SourceRegistry } from './source-registry.js';
-import { sourceScopeFingerprint } from './source-config.js';
+import { canReadPlanningWork, planningSource } from './planning-work-access.js';
 import { assessOutcome, confirmsDelivery } from './work-planning-evidence.js';
 import type { AcceptedWorkPlan, DailyWorkPlan, DailyWorkReview, FocusSet, PlanningContent, PlanningObservation, PlanningReference, ReviewResult, WorkPlanItem } from './work-planning-model.js';
 
@@ -241,34 +241,25 @@ export async function readPlanningObject(repos: Repos, ref: ObjectRef): Promise<
  * observations does not survive removal of their source or original grant. */
 export async function assertPlanningAccess(repos: Repos, view: ObjectView, registry?: SourceRegistry): Promise<void> {
   const denied = () => new Error('工作规划原来源、身份或交办授权已变化，无法读取历史依据。');
+  const sources = await repos.sources.list();
+  const current = registry && await visibleSources(registry);
   // Check relationships directly. Older work references have no observations, but still identify a grant.
   const checked = new Set<string>();
   for (const { target } of view.relations) {
     if (target.kind !== 'work' || checked.has(target.id)) continue;
     checked.add(target.id);
     const work = await repos.workItems.get(target.id);
-    if (!work || work.mandate_state === 'revoked') throw denied();
-    if (work.decision_id || work.mandate_id || work.mandate_state) {
-      const mandate = await repos.workMandates.forWork(work.id);
-      if (work.mandate_state !== 'active' || !mandate || mandate.id !== work.mandate_id || mandate.decision_id !== work.decision_id
-        || mandate.snapshot?.id !== mandate.id || mandate.snapshot.workItemId !== work.id || mandate.snapshot.decisionId !== work.decision_id) throw denied();
-    }
+    if (!work || !canReadPlanningWork(work, await repos.workMandates.forWork(work.id), sources, current)) throw denied();
   }
-  const sources = await repos.sources.list();
-  const current = registry && await visibleSources(registry);
   for (const { source, value } of view.evidence) {
     if (source.workspaceId !== view.ref.workspaceId) throw denied();
     if (source.kind === 'calendar' || source.kind === 'todo') {
-      const row = sources.find(entry => entry.id === value?.sourceId);
-      if (!value || !row || row.removed || !row.registration.enabled || row.registration.domain !== source.kind
-        || !row.identity_key || row.identity_key !== value.identityKey || row.registration.platform !== value.platform
-        || row.revision !== value.registrationRevision || row.scope_hash !== value.scopeHash || row.scope_hash !== sourceScopeFingerprint(row.registration)) throw denied();
+      const sourceAccess = value && planningSource(source.kind, value, sources, current);
+      if (!sourceAccess || typeof value?.identityKey !== 'string' || sourceAccess.row.registration.platform !== value.platform) throw denied();
+      const { row, visible } = sourceAccess;
       if (typeof value.nativeId === 'string' && source.id !== sourceObjectId({
-        domain: source.kind, platform: row.registration.platform, identityKey: row.identity_key,
+        domain: source.kind, platform: row.registration.platform, identityKey: value.identityKey,
       }, value.nativeId)) throw denied();
-      const visible = current?.find(entry => entry.id === row.id && entry.identityKey === row.identity_key
-        && entry.revision === row.revision && entry.scopeHash === row.scope_hash);
-      if (current && !visible) throw denied();
       if (row.registration.resourceKind === 'calendar') {
         // Pinning runs in the acceptance transaction with the local registry rows.
         // The actual read also requires the current connection via visibleSources.

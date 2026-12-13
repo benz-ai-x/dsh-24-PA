@@ -3,7 +3,6 @@ import type { DeliveryHold } from './outbox-delivery.js';
 import type { Repos } from './repo/index.js';
 import type { OutboxRow } from './repo/outbox.js';
 import type { WorkItemRow } from './repo/work.js';
-import { PLAN_ITEM_CRITERIA } from './prompts.js';
 
 type Answer = Awaited<ReturnType<typeof readAcceptedPlan>>;
 type Read = (item: WorkItemRow) => Promise<Answer>;
@@ -24,8 +23,8 @@ function explain(row: PlanFact, detailed: boolean) {
 
 /** Never relay a model's paraphrase of an earlier turn. The reply uses only
  * the current authorized selection, even after an item has been revoked. */
-function render(answer: Answer, item: WorkItemRow) {
-  const detailed = !('items' in answer) || item.execution_scope?.input !== 'start';
+function render(answer: Answer, overview: boolean) {
+  const detailed = !('items' in answer) || !overview;
   const rows = 'items' in answer ? answer.items : [answer];
   return rows.map((row, i) => {
     const prefix = rows.length > 1 ? `${i + 1}. ` : '';
@@ -36,37 +35,59 @@ function render(answer: Answer, item: WorkItemRow) {
   }).join('\n');
 }
 
-export async function planReadCompletion(repos: Repos, item: WorkItemRow, turnFailed: boolean, read: Read) {
-  if (item.role !== 'calendar' || item.origin !== 'feishu' || !item.decision_id) return;
+const planCriteria = '本项只能调用 pa24_work 的 accepted_item_evidence';
+
+/** Role-wide compatibility delegations also include this action. Only a dedicated
+ * item grant is a plan check. A lost grant must not expose a historical reply. */
+export async function isPlanReadWork(repos: Repos, item: WorkItemRow): Promise<boolean> {
+  if (item.role !== 'calendar' || item.origin !== 'feishu') return false;
+  if (item.completion_criteria?.startsWith(planCriteria)) return true;
+  if (!item.decision_id && !item.mandate_id) return false;
   const mandate = (await repos.workMandates.forWork(item.id))?.snapshot;
-  if (item.completion_criteria !== PLAN_ITEM_CRITERIA && !mandate?.capabilities.some(c => c.name === 'accepted_item_evidence')) return;
+  return mandate?.access === 'item' && Array.isArray(mandate.capabilities)
+    && mandate.capabilities.some(c => c?.name === 'accepted_item_evidence');
+}
+
+export async function planReadCompletion(repos: Repos, item: WorkItemRow, turnFailed: boolean, read: Read) {
+  if (!await isPlanReadWork(repos, item)) return;
   const runId = item.active_worker_run_id;
-  let output = unavailable;
+  const overview = item.execution_scope?.input === 'start';
+  let answer: Answer | undefined;
   if (!turnFailed && runId) {
     const { calls } = await repos.workerRuns.evidence(runId);
     const call = calls.findLast(c => c.tool === 'pa24_work' && (c.args as { action?: string })?.action === 'accepted_item_evidence');
     if (call?.status === 'succeeded') {
-      try { output = render(await read(item), item); }
+      try { answer = await read(item); }
       catch { /* A prior successful read does not survive revocation. */ }
     }
   }
-  return { output, failed: output === unavailable, verifiedReply: { content: { text: output },
-    association: { acceptedPlanCheck: true as const, workItemId: item.id, workerRunId: runId ?? undefined } } };
+  const output = answer ? render(answer, overview) : unavailable;
+  return { output, failed: !answer, verifiedReply: { content: { text: output },
+    association: { acceptedPlanCheck: true as const, planOverview: overview, workItemId: item.id, workerRunId: runId ?? undefined } } };
+}
+
+export function planDeliveryWorkId(row: OutboxRow) {
+  return row.channel === 'feishu' ? /^workitem:([^:]+):result:t[0-9]+(?::g[0-9]+)?$/u.exec(row.dedup_key)?.[1] : undefined;
 }
 
 /** A saved answer may sit in the outbox until after a configuration change.
  * Never replace an existing message under the same idempotency key. */
 export async function planReadHold(repos: Repos, row: OutboxRow, read: Read, identify: (item: WorkItemRow) => Promise<unknown>): Promise<DeliveryHold | null> {
-  if (!row.association?.acceptedPlanCheck) return null;
-  const { workItemId, workerRunId } = row.association;
   const hold = { status: 'failed' as const, error: '原计划核对的授权、来源或依据已变化。请重新询问。' };
-  const item = workItemId && await repos.workItems.get(workItemId);
+  // Before scoped replies, result deliveries had only the original work key.
+  // A free-form historical answer cannot be verified against today's authorization.
+  const workId = planDeliveryWorkId(row);
+  const association = row.association;
+  const item = workId && await repos.workItems.get(workId);
+  if (!item || !await isPlanReadWork(repos, item)) return association?.acceptedPlanCheck ? hold : null;
+  if (!association?.acceptedPlanCheck || association.workItemId !== item.id) return hold;
+  const { workerRunId, planOverview } = association;
   const run = workerRunId && await repos.workerRuns.get(workerRunId);
-  if (!item || !run || run.work_item_id !== item.id || run.outbox_key !== row.dedup_key || row.channel !== 'feishu'
+  if (!run || run.work_item_id !== item.id || run.outbox_key !== row.dedup_key || row.channel !== 'feishu'
     || row.kind !== 'text' || item.delivery !== 'feishu:' + row.target || run.result !== row.content?.text) return hold;
   try {
     if (run.status === 'failed' && run.result === unavailable) await identify(item);
-    else if (run.status !== 'completed' || render(await read(item), item) !== run.result) return hold;
+    else if (run.status !== 'completed' || render(await read(item), planOverview === true) !== run.result) return hold;
     return null;
   } catch { return hold; }
 }

@@ -480,3 +480,22 @@ it('旧观测没有核验时间时隐藏状态，仍要核验能识别的原来�
   await db.query('update pa24.source_registration set removed = true where id = $1', [todo.sourceId]);
   await expect(assertPlanningAccess(repos, view)).rejects.toThrow(/来源/);
 });
+
+it('复盘引用逐项核对的交办时，检查原授权每项可读来源和身份，保留原先不可查的项', async () => {
+  const decisionId = 'check-decision', mandateId = 'check-mandate';
+  const ref = { kind: 'planItem', workspaceId, id, version: 1 };
+  const planItems = [
+    { ref: { ...ref, itemId: 'withheld' }, targets: null },
+    { ref: { ...ref, itemId: 'visible' }, targets: [{ ...cal, capability: 'read' }] },
+  ];
+  await repos.workItems.dispatchOn(db, { id: work.id, title: '核对进展', role: 'calendar', instruction: '逐项核对',
+    origin: 'local', parent_session_id: 'parent', delivery: 'local:parent', status: 'completed' }, { decisionId, mandateId, mode: 'worker' });
+  await repos.workMandates.record({ id: mandateId, decisionId, workItemId: work.id, policyVersion: '1',
+    capabilities: [{ kind: 'pa24', name: 'accepted_item_evidence', effect: 'read', planItems }] }, db);
+  await propose([{ ...delegated, purpose: 'context' }]); await confirm();
+  const saved = await review(0, 2, { status: 'unknown' });
+  const view = await read('review', 1, item.id, saved.id);
+  await assertPlanningAccess(repos, view);
+  await db.query("update pa24.source_registration set identity_key = 'other' where id = $1", [cal.sourceId]);
+  await expect(assertPlanningAccess(repos, view)).rejects.toThrow(/来源/);
+});

@@ -1,9 +1,20 @@
 import { redactDiagnostic } from './diagnostic-redaction.js';
 import { Temporal } from '@js-temporal/polyfill';
-import type { Repos } from './repo.js';
+import type { Repos, WorkItemRow } from './repo.js';
+import { isPlanReadWork } from './accepted-plan-result.js';
 import type { SkillRuns } from './skill-runs.js';
-import type { HistoryFilter, HistoryKind } from './repo/run-history.js';
+import { PLAN_READ_TITLE, type HistoryFilter, type HistoryKind } from './repo/run-history.js';
 import { isUnsettled, operationTarget } from './operation-receipts.js';
+
+// Answers may cite several sources. Neither the saved text nor free-form fields
+// such as title and progress can be split reliably after one of them is revoked.
+export function planReadMetadata(item: WorkItemRow) {
+  const { id, role, status, origin, revision, active_worker_run_id, execution_mode, acceptance_required,
+    acceptance_status, mandate_state, created_at, updated_at } = item;
+  return { id, role, status, origin, revision, active_worker_run_id, execution_mode, acceptance_required,
+    acceptance_status, mandate_state, created_at, updated_at, title: PLAN_READ_TITLE, delivery: origin,
+    progress: '请在原交办中重新核对采纳项及依据。', result: null };
+}
 
 interface HistoryContext { binding: string; timeZone: string; repos: Repos; diagnosticRetentionDays?: number }
 const kinds: HistoryKind[] = ['runs', 'work', 'events', 'legacy'];
@@ -85,6 +96,9 @@ export class RunHistory {
     const context = this.context(input.workspaceBinding), work = await context.repos.workItems.get(String(input.workId));
     if (!work) throw new Error('助理交办不存在。');
     const runs = await context.repos.runHistory.list(historyFilter({ kind: 'runs', range: 'all', workId: work.id, offset: input.offset }, context.timeZone));
+    // Decisions, changes and refusals can contain quotes, targets or entire earlier work snapshots.
+    if (await isPlanReadWork(context.repos, work)) return { work: planReadMetadata(work), runs,
+      decisions: [], mandate: null, unsettled: [], changes: [], refusals: [], workspaceBinding: context.binding };
     // With the business actions the item was refused and why (#350): nothing ran, so there is no operation row of
     // them. And every decision made about the item (#352): whether the owner withdrew its authorization is read
     // from here, with the acceptance it withdrew.

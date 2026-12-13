@@ -4,7 +4,7 @@ import type { SourceMembershipRow } from './repo/source-projection.js';
 import type { ActionOperationRow } from './repo/work.js';
 import type { SourceTarget } from './source-registry.js';
 import type { WorkPlanning } from './work-planning.js';
-import type { PlanningObservation, PlanningReference, PlatformObservation, WorkPlanItem } from './work-planning-model.js';
+import { hasSubmissionBasis, type PlanningObservation, type PlanningReference, type PlatformObservation, type WorkPlanItem } from './work-planning-model.js';
 
 // Keep a label inside one quoted field, even when it contains quotes itself.
 // For unmatched punctuation or line breaks, show the exact escaped string to copy.
@@ -114,7 +114,8 @@ function verifiedWorkObservation(value: WorkObservation): WorkObservation {
   const observed: WorkObservation = basic;
   if (documents !== undefined) observed.documents = Array.isArray(documents)
     ? documents.filter(doc => text(doc?.operationId) && text(doc.revision) && timestamp(doc.observedAt)) : [];
-  if (!submission || value.status !== 'completed' || !text(submission.runId) || !timestamp(submission.observedAt)) return observed;
+  if (!submission || value.status !== 'completed' || !text(submission.runId) || !timestamp(submission.observedAt)
+    || !hasSubmissionBasis(value.acceptanceRequired, observed.documents, submission.runId)) return observed;
   observed.submission = submission;
   if (value.acceptanceRequired === true && value.acceptanceStatus === 'accepted' && text(acceptance?.requestId)
     && acceptance.runId === submission.runId && Number.isSafeInteger(acceptance.revision) && acceptance.revision === value.revision
@@ -148,9 +149,14 @@ function assessWork(before: WorkObservation, after: WorkObservation, outcome: st
     gaps.add('原记录缺少交办验收要求。');
   else if (before.acceptanceRequired || after.acceptanceRequired) {
     if (after.acceptanceStatus === 'returned') gaps.add('交办成果已退回，尚未通过验收。');
-    else if (!acceptance) gaps.add('还没有本次提交的验收通过记录。');
-  } else if (after.acceptanceStatus !== 'none') gaps.add('交办验收状态与验收要求不一致。');
-  return before.documents || documents ? !!documents?.length : !!submission;
+    else if (!acceptance) gaps.add('缺少本次提交通过验收的回执。');
+  } else {
+    if (after.acceptanceStatus !== 'none') gaps.add('交办验收状态与验收要求不一致。');
+    // The criterion is free text. A matching label, saved draft or reply to
+    // the owner cannot establish that the requested business action occurred.
+    gaps.add('缺少符合本项完成标准的业务凭证或本人确认。交办回传不能证明已对外交付。');
+  }
+  return before.documents || documents ? !!documents?.length : !!acceptance;
 }
 
 /** Shared by review writes and historical reads. A checked task is a required
@@ -161,7 +167,7 @@ export function assessOutcome(item: WorkPlanItem, proof: PlanningReference[]) {
   const evidence: PlanningReference[] = [], gaps = new Set<string>();
   let produced = false;
   if (!outcomes.some(ref => ref.kind === 'work')) gaps.add(outcomes.length
-    ? '仅凭待办状态无法核实交付，还需成果记录或本人确认。'
+    ? '仅凭待办状态无法核实交付，还需成果证据或本人确认。'
     : '缺少成果证据或本人确认。');
   for (const ref of outcomes) {
     const matches = proof.filter(row => row?.kind === ref.kind && row.id === ref.id);

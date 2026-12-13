@@ -44,14 +44,16 @@ describe('按原话逐项核对当日采纳版本', () => {
   const first = '查一下今天采纳的第一项工作，告诉我它只排了时间，还是已经交付';
   const route = async (text, read, quote = text, extra = {}) => {
     const f = await opened({ tenantKey: 'tenant' });
-    await ownerMessage(f, E, text);
     const timeZone = f.rt.config.timeZone;
-    const trigger = (await f.rows('select occurred_at from pa24.trigger_event'))[0];
-    const date = localDay(new Date(trigger.occurred_at), timeZone).date;
+    const now = new Date(), date = localDay(now, timeZone).date;
     const items = ['b', 'a'].map(id => ({ id, title: '重点' + id, outcome: '成果' + id, references: [] }));
-    const accepted = { revision: 1, items, confirmedAt: new Date(trigger.occurred_at).toISOString(),
+    const accepted = { revision: 1, items, confirmedAt: now.toISOString(),
       confirmation: '采纳两项', evidence: { focusRevision: 0 } };
     await f.rt.repos.workPlanning.save(`day:${timeZone}:${date}`, 0, { date, timeZone, accepted }, 'adopt', 'plan');
+    await ownerMessage(f, E, text);
+    // A different selection became current before the Lead handled the message.
+    const changed = { ...accepted, revision: 2, items: [items[1]] };
+    await f.rt.repos.workPlanning.save(`day:${timeZone}:${date}`, 1, { date, timeZone, accepted: changed }, 'adopt2', 'plan2');
     const { call } = await leadTurn(f);
     const [result] = ok(await call('pa24_route', { items: [{ quote, role: 'calendar', title: all }],
       decisions: [{ quote, line: '核对成果', read, ...extra }] })).results;
@@ -59,7 +61,8 @@ describe('按原话逐项核对当日采纳版本', () => {
   };
 
   it.each([
-    [all, undefined], [first, 'today_all_accepted'], [all, 'today_first_accepted'], ['今天有哪些日程', 'today_all_accepted'],
+    [all, undefined], [first, undefined, '今天采纳的第一项工作'], [all, undefined, '今天最重要的三件事'],
+    [first, 'today_all_accepted'], [all, 'today_first_accepted'], ['今天有哪些日程', 'today_all_accepted'],
     ['不要查，' + all, 'today_all_accepted', all], ['转述“' + all + '”', 'today_all_accepted', all],
     [all + '，只看第一项', 'today_all_accepted', all], [all, 'today_all_accepted', all, { writes: [] }],
     [all, 'today_all_accepted', all, { targets: [] }],
@@ -67,6 +70,26 @@ describe('按原话逐项核对当日采纳版本', () => {
     const { f, result } = await route(...input);
     expect(result).toMatchObject({ outcome: 'refused' });
     expect(await counts(f)).toEqual(NOTHING);
+  });
+
+  it('不能截去采纳问题的上下文后借兼容委派索取整份计划', async () => {
+    const f = await opened();
+    await ownerMessage(f, E, first);
+    const { call } = await leadTurn(f);
+    ok(await call('pa24_route', { items: [{ quote: '今天采纳的第一项工作', role: 'calendar', title: '查重点' }] }));
+    const attempted = await call('pa24_delegate', { worker: 'calendar', title: '查重点', instruction: first });
+    expect(JSON.stringify(attempted)).toContain('pa24_route');
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
+  it('兼容委派仍按原角色交付普通日程结果', async () => {
+    const f = await opened();
+    await ownerMessage(f, E, A);
+    const { call } = await leadTurn(f);
+    ok(await call('pa24_route', { items: [ITEMS[0]] }));
+    const { workId } = ok(await call('pa24_delegate', { worker: 'calendar', title: '日程查询', instruction: A }));
+    await f.finishWork(workId, '日程已核验');
+    expect(await f.repos.workItems.get(workId)).toMatchObject({ status: 'completed', result: '日程已核验' });
   });
 
   it.each([[all, 'today_all_accepted'], ['今天采纳的全部工作完成了吗？', 'today_all_accepted'],
@@ -78,10 +101,12 @@ describe('按原话逐项核对当日采纳版本', () => {
       expect(mandate.capabilities).toHaveLength(1);
       const [grant] = mandate.capabilities;
       const item = await f.rt.repos.workItems.get(result.workId);
-      const proof = await f.rt.readAcceptedEvidence(item);
+      const getProof = () => f.rt.work({ action: 'accepted_item_evidence' }, f.agents.get(item.child_session_id));
+      const proof = await getProof();
       if (read === 'today_first_accepted') {
         expect(grant.planItems).toBeUndefined();
         expect(proof.ref).toEqual(grant.planItem);
+        expect(proof.ref).toMatchObject({ version: 1, itemId: 'b' });
         expect(proof.items).toBeUndefined();
         return;
       }
@@ -92,7 +117,7 @@ describe('按原话逐项核对当日采纳版本', () => {
       expect(JSON.stringify(proof)).not.toContain('采纳两项');
       grant.planItems.reverse();
       await f.rt.db.query('update pa24.work_mandate set snapshot=$1 where id=$2', [JSON.stringify(mandate), mandate.id]);
-      await expect(f.rt.readAcceptedEvidence(item)).rejects.toThrow(/授权|权限|采纳/);
+      expect(await getProof()).toMatchObject({ status: 'rejected', businessExecuted: false });
     });
 });
 

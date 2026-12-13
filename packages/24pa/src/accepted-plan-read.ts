@@ -11,10 +11,11 @@ import type { CapabilityGrant, GrantTarget } from './repo/work-mandate.js';
 type PlanRead = 'today_first_accepted' | 'today_all_accepted';
 
 /** A Lead cannot manufacture a broader question by clipping a quote, using a title or adding a note. */
-export function planQuestionScope(text: string | null | undefined, quote: string): PlanRead | undefined {
+export function planQuestionScope(text: string | null | undefined, quote?: string): PlanRead | undefined {
   const question = (value: string) => value.normalize('NFKC').trim().replace(/[?。.!]+$/u, '').trim().toLowerCase();
-  const words = question(quote);
-  if (!text || words !== question(text)) return;
+  if (!text) return;
+  const words = question(text);
+  if (quote !== undefined && words !== question(quote)) return;
   const zh = words.replace(/^(?:请)?(?:帮我)?(?:查一下|核对一下|核对|看看|查查)?/u, '');
   const first = /^(?:今天|今日)(?:我)?(?:已)?采纳的(?:第一项(?:工作|重点)?|首项)/u;
   const all = /^(?:今天|今日)(?:我)?(?:最重要的(?:三|3)件事|(?:已)?采纳的(?:全部|所有|各项)(?:工作|事项|重点|计划项)|(?:已)?采纳的(?:三|3)项(?:工作|重点))/u;
@@ -56,12 +57,13 @@ async function pinTargets(repos: Repos, ref: ObjectRef) {
 /** Inside the acceptance transaction. The original request time fixes the workday. */
 export async function pinAcceptedItems(repos: Repos, trigger: TriggerEventRow, config: PaConfig, scope: PlanRead): Promise<CapabilityGrant> {
   const date = localDay(trigger.occurred_at, config.timeZone).date;
+  const version = await repos.workPlanning.acceptedRevisionAt(date, config.timeZone, trigger.occurred_at);
   const grant = { kind: 'pa24', name: 'accepted_item_evidence', effect: 'read' } as const;
   if (scope === 'today_first_accepted') {
-    const planItem = await firstAccepted(repos, trigger.workspace_id, date, config.timeZone);
+    const planItem = await firstAccepted(repos, trigger.workspace_id, date, config.timeZone, version);
     return { ...grant, planItem, targets: await pinTargets(repos, planItem) };
   }
-  const refs = await acceptedItems(repos, trigger.workspace_id, date, config.timeZone);
+  const refs = await acceptedItems(repos, trigger.workspace_id, date, config.timeZone, version);
   const planItems = [];
   for (const ref of refs) {
     try { planItems.push({ ref, targets: await pinTargets(repos, ref) }); }
@@ -118,18 +120,18 @@ export async function readAcceptedPlan(context: EvidenceContext, grant: Capabili
   const { repos, workspaceId, config: { timeZone } } = context;
   if (grant?.kind !== 'pa24' || grant.name !== 'accepted_item_evidence' || grant.effect !== 'read') throw changed();
   const date = localDay(trigger.occurred_at, timeZone).date;
+  const version = await repos.workPlanning.acceptedRevisionAt(date, timeZone, trigger.occurred_at);
   const scope = planQuestionScope(trigger.text, quote);
   if (grant.planItems === undefined) {
     // Historical first-item mandates predate the explicit question forms. They can never read a second item.
     const ref = grant.planItem;
-    if (!ref || !Number.isSafeInteger(ref.version) || scope === 'today_all_accepted'
+    if (!ref || ref.version !== version || planQuestionScope(trigger.text) === 'today_all_accepted'
       || !isDeepStrictEqual(ref, await firstAccepted(repos, workspaceId, date, timeZone, ref.version))) throw changed();
     return itemEvidence(context, ref, grant.targets);
   }
   const selected = grant.planItems;
-  const version = selected[0]?.ref?.version;
   if (scope !== 'today_all_accepted' || grant.planItem !== undefined || grant.targets !== undefined
-    || !Array.isArray(selected) || !Number.isSafeInteger(version)) throw changed();
+    || !Array.isArray(selected) || selected[0]?.ref?.version !== version) throw changed();
   const expected = await acceptedItems(repos, workspaceId, date, timeZone, version);
   if (!isDeepStrictEqual(expected, selected.map(row => row.ref))) throw changed();
 
