@@ -28,12 +28,11 @@ function planIntent(value: string | null | undefined): { scope: PlanRead; comple
   }
   for (const match of zh.matchAll(all)) {
     const detail = zh.slice(match.index + match[0].length);
-    // A quantifier may belong to a different object (“所有修改意见”).
-    // Check each clause, so it cannot mask a later question in the message.
-    if (/(?:所有|全部)$/u.test(match[0])) {
-      const clause = detail.split(/[,.!?;。]/u, 1)[0];
-      if (clause && !/任务|计划|目标|进展|进度|完成|交付|做完/u.test(clause)) continue;
-    }
+    // Only skip an explicit request to record editorial feedback. Unknown
+    // nouns and punctuation still require clarification. Keep scanning the
+    // original message so a later question cannot inherit general access.
+    if (/(?:所有|全部|各项|[三3]项)$/u.test(match[0])
+      && /^(?:修改|修订|评审|审阅)?(?:意见|批注|反馈)(?:整理|汇总|记录|写成|做成|保存|记为|归档)/u.test(detail)) continue;
     return { scope: 'today_all_accepted', complete: match.index === 0 && progress.test(detail) };
   }
   const firstEn = 'first item i accepted today', prefix = 'was the ' + firstEn + ' ';

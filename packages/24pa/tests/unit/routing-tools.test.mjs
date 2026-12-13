@@ -161,47 +161,51 @@ describe('按原话逐项核对当日采纳版本', () => {
   });
 
   const memo = '请把今天采纳的所有修改意见整理成备忘';
-  const memoItem = { quote: memo, role: 'memo', title: '整理备忘' };
-  const acceptMemo = { quote: memo, line: memoItem.title };
-  it.each(['pa24_delegate', 'pa24_route'])('无关修改意见可以正常交给备忘角色 %s', async tool => {
-    const f = await opened();
-    await ownerMessage(f, E, memo);
-    const { call } = await leadTurn(f);
-    const items = [memoItem];
-    if (tool === 'pa24_route') {
-      const { results } = ok(await call(tool, { items, decisions: [acceptMemo] }));
-      expect(results[0].outcome, results[0].reason).toBe('accepted');
-    } else {
-      ok(await call('pa24_route', { items }));
-      expect(ok(await call(tool, { worker: 'memo', title: memoItem.title, instruction: memo })).status).toBe('queued');
-    }
-  });
-
-  it.each([
-    ['pa24_route', A, 'accepted'], ['pa24_delegate', A, 'accepted'],
-    ['pa24_route', all, 'refused'], ['pa24_delegate', all, 'refused'],
-    ['pa24_route', '今天采纳的所有任务完成了吗', 'refused'],
-    ['pa24_delegate', '今天采纳的全部工作完成了吗', 'refused'],
-  ])('先整理修改意见，后续请求单独判断 %s %s', async (tool, quote, expected) => {
-    const f = await opened();
-    await ownerMessage(f, E, memo + '。另外' + quote + '？');
-    const { call } = await leadTurn(f);
-    const title = quote === A ? '日程查询' : '核对成果';
-    const items = [memoItem, { quote, role: 'calendar', title }];
-    const decisions = tool === 'pa24_route' ? [acceptMemo, { quote, line: title }] : [acceptMemo];
-    const { results } = ok(await call('pa24_route', { items, decisions }));
-    expect(results[0].outcome).toBe('accepted');
-    if (tool === 'pa24_route') {
-      expect(results[1].outcome, results[1].reason).toBe(expected);
-    } else {
-      const attempt = await call(tool, { worker: 'calendar', title, instruction: quote });
-      if (expected === 'accepted') expect(ok(attempt).status).toBe('queued');
-      else {
-        expect(attempt.isError).toBe(true);
-        expect(JSON.stringify(attempt)).toContain('pa24_route');
-      }
-    }
-    expect((await counts(f)).work_item).toBe(expected === 'accepted' ? 2 : 1);
+  const three = '请把今天采纳的三项修改意见整理成备忘';
+  const memoItem = quote => ({ quote, role: 'memo', title: '整理备忘' });
+  const calendarItem = quote => ({ quote, role: 'calendar', title: quote === A ? '日程查询' : '核对成果' });
+  const decision = ({ quote, title }) => ({ quote, line: title });
+  // Compare the two ways of deciding the final item. Compatibility
+  // delegation requires exactly one undecided item to remain.
+  const routes = [
+    ['pa24_route', async (call, items) => {
+      const { results } = ok(await call('pa24_route', { items, decisions: items.map(decision) }));
+      return results.map(row => row.outcome);
+    }],
+    ['pa24_delegate', async (call, items) => {
+      const prior = items.slice(0, -1), { role, title, quote } = items.at(-1);
+      const initial = ok(await call('pa24_route', { items, ...(prior.length && { decisions: prior.map(decision) }) }));
+      const attempt = await call('pa24_delegate', { worker: role, title, instruction: quote });
+      if (attempt.isError) expect(JSON.stringify(attempt)).toContain('pa24_route');
+      else expect(ok(attempt).status).toBe('queued');
+      return [...(prior.length ? initial.results.map(row => row.outcome) : []), attempt.isError ? 'refused' : 'accepted'];
+    }],
+  ];
+  describe.each(routes)('%s 按原话区分独立备忘、日程和采纳核对', (_name, decide) => {
+    it.each([memo, three])('正常办理修改意见 %s', async quote => {
+      const f = await opened();
+      await ownerMessage(f, E, quote);
+      const { call } = await leadTurn(f);
+      expect(await decide(call, [memoItem(quote)])).toEqual(['accepted']);
+    });
+    it.each([
+      [memo, A, 'accepted'], [three, A, 'accepted'],
+      [memo, all, 'refused'], [memo, '今天采纳的所有任务完成了吗', 'refused'],
+      [three, '今天采纳的全部工作完成了吗', 'refused'], [memo, '今天采纳的所有项，哪些已经交付', 'refused'],
+    ])('先整理修改意见，后续请求单独判断 %s %s', async (firstQuote, quote, expected) => {
+      const f = await opened();
+      await ownerMessage(f, E, firstQuote + '。另外' + quote + '？');
+      const { call } = await leadTurn(f);
+      expect(await decide(call, [memoItem(firstQuote), calendarItem(quote)])).toEqual(['accepted', expected]);
+      expect((await counts(f)).work_item).toBe(expected === 'accepted' ? 2 : 1);
+    });
+    it.each(['今天采纳的所有项，分别完成了吗？', '今天采纳的全部，哪些已经交付？'])('量词有歧义时不能取得一般授权 %s', async quote => {
+      const f = await opened();
+      await ownerMessage(f, E, quote);
+      const { call } = await leadTurn(f);
+      expect(await decide(call, [calendarItem(quote)])).toEqual(['refused']);
+      expect(await counts(f)).toEqual(NOTHING);
+    });
   });
 
   it('兼容委派仍按原角色交付普通日程结果', async () => {
