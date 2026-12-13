@@ -117,7 +117,7 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
   }
 
   it.each(['pa24_route', 'pa24_delegate'].flatMap(tool =>
-    ['只查团队日历', '查团队日历的冲突'].map(quote => [tool, quote])))('%s 省略目标也只能查原话点名的团队日历 %s', async (tool, quote) => {
+    ['只查团队日历', '查团队日历的冲突', '查团队日历冲突'].map(quote => [tool, quote])))('%s 省略目标也只能查原话点名的团队日历 %s', async (tool, quote) => {
     const f = await opened();
     await ownerMessage(f, EVENT_E, '今天最重要的三件事完成了吗？另外' + quote);
     const workId = await acceptMixedLookup(f, quote, tool, LINE_A);

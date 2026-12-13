@@ -106,7 +106,7 @@ function calendarSelector(words: string, sources: SourceConfiguration) {
         matches.add(sourceId);
         continue;
       }
-      if (!/^[\s的]/u.test(tail)) continue;
+      if (tail !== '冲突' && !/^[\s的]/u.test(tail)) continue;
       const subject = tail.trim().replace(/^的/u, '').replace(date, '');
       if (explicitCalendar && withVerb && subject === '冲突') matches.add(sourceId);
       else if (english ? englishSubject.test(subject) : calendarSubject(subject, withVerb)) matches.add(sourceId);
