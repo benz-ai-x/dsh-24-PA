@@ -437,13 +437,32 @@ function setupReads(current, create) {
   });
 }
 
+// The last column is the page's existing read-only retry control. Omitted
+// for the views that share the panel's snapshot, home or desktop reads.
 const manualPages = [
-  ['agenda', '我的安排'], ['reminders', '日程'], ['work', '待办'], ['brief', '工作晨报'], ['planning', '今日计划与复盘'],
-  ['digest', '定时任务'], ['alerts', '提醒'], ['skills', 'Skill 管理'], ['activity', '运行记录'],
-  ['notes', '本地笔记'], ['qwennote', '听记'], ['review', '手写审核'], ['wiki', '飞书知识库'], ['memory', '结构化记忆'], ['discussions', '项目讨论'],
-  ['applications', '应用连接'], ['preferences', '偏好与通知'], ['workspace', '工作区与配置'], ['config', '参数配置'],
-  ['healthcheck', '健康检查'], ['budget', '模型与预算'], ['storage', '账本与备份'],
-];
+  ['agenda', '我的安排', 'home', '正在读取日程和待办', '保存的完整观察为空'],
+  ['reminders', '日程', 'calendar', '正在读取保存的来源观察', '保存的完整观察为空', '重试读取'],
+  ['work', '待办', 'todos', '正在读取保存的来源观察', '保存的完整观察为空', '重试读取'],
+  ['brief', '工作晨报', 'applications', '正在读取连接记录', '还没有晨报计划', '重新读取'],
+  ['planning', '今日计划与复盘', 'home', '正在读取今日工作', '今天还没有工作计划'],
+  ['digest', '定时任务', 'plans', '正在读取计划', '尚无计划', '重试读取计划'],
+  ['alerts', '提醒', 'reminders', '正在读取提醒', '还没有提醒', '刷新'],
+  ['skills', 'Skill 管理', 'skills.catalog', '正在读取 Skill 目录', '本次未返回目录项', '刷新目录'],
+  ['activity', '运行记录', 'runs', '正在读取档案', '此类档案尚无记录', '刷新'],
+  ['notes', '本地笔记', 'desktop', '正在读取本地交办记录', '还没有本地笔记'],
+  ['qwennote', '听记', 'minutes', '正在读取…', '尚无本工作区当前配置的实际读取回执', '刷新接入记录'],
+  ['review', '手写审核', 'materials', '正在读取资料', '尚无资料记录', '重试读取'],
+  ['wiki', '飞书知识库', 'snapshot', '刷新中', '未配置（可选）'],
+  ['memory', '结构化记忆', 'memory', '正在读取记忆内容', '当前没有记忆正文', '重试读取'],
+  ['discussions', '项目讨论', 'project.meetings', '正在读取安排', '还没有安排', '重试'],
+  ['applications', '应用连接', 'applications', '正在读取连接记录', '未找到组件', '重新读取'],
+  ['preferences', '偏好与通知', 'workspace.evidence', '正在读取配置状态', '已保存并生效', '读取配置状态'],
+  ['workspace', '工作区与配置', 'workspace.evidence', '正在读取配置来源', '已保存并生效', '读取配置状态'],
+  ['config', '参数配置', 'workspace.evidence', '正在读取配置来源', '已保存并生效', '读取配置状态'],
+  ['healthcheck', '健康检查', 'health.snapshot', '正在读取检查证据', '当前配置版本：v1', '重试读取'],
+  ['budget', '模型与预算', 'budget', '正在读取持久用量', '本周期尚无受管请求', '重试读取'],
+  ['storage', '账本与备份', 'backups', '正在读取备份记录', '尚无持久备份记录', '重试记录'],
+].map(([id, title, endpoint, loading, initial, retry]) => ({ id, title, endpoint, loading, initial, retry }));
 const manualLink = id => metric('home-manual-' + id);
 const openDirectory = async () => {
   setupReads(readySnapshot, vi.fn());
@@ -460,7 +479,7 @@ const openDirectory = async () => {
 it('从交办直达手动版 9＋6＋7 页，返回时恢复目录焦点，浏览不做业务写入', async () => {
   await openDirectory();
   expect([...metric('manual-directory').querySelectorAll('.pa24-directory-list')].map(group => group.querySelectorAll('button').length)).toEqual([9, 6, 7]);
-  for (const [id, title] of manualPages) {
+  for (const { id, title } of manualPages) {
     await click(manualLink(id));
     const header = container.querySelector('.pa24-detail-bar');
     expect(header?.textContent, id).toContain(title);
@@ -1027,4 +1046,228 @@ it('项目讨论旧预览只回读新修订，不把旧操作自动重交', asyn
   expect(metric('meeting-card').textContent).toContain('变更后的安排');
   expect(metric('project-meetings').textContent).toContain('旧操作未提交');
   expect(requests.filter(row => row.endpoint === 'action')).toHaveLength(1);
+});
+
+const emptyResponse = (endpoint, payload) => {
+  const base = { workspaceBinding: binding };
+  if (endpoint === 'snapshot') {
+    const state = readySnapshot();
+    state.workspace.configVersion = 'v1';
+    state.workspace.sourceHash = 'source-v1';
+    return state;
+  }
+  if (endpoint === 'home') return { ...valueFor('home', payload),
+    review: { count: 0, counts: {}, items: [] }, plans: { ...base, total: 0, enabled: 0, paused: 0, blocked: 0, next: null },
+    runs: { ...base, runs24: 0, failed24: 0, delivery_failed24: 0, delivery_unknown24: 0, waiting_work: 0, active_work: 0,
+      failed_work: 0, unresolved: 0, unresolved_events: 0, empty: true, observedAt: new Date().toISOString() } };
+  if (endpoint === 'workspace.evidence') return { ...base, state: 'applied', savedHash: 'source-v1', activeHash: 'source-v1',
+    loadedAt: new Date().toISOString(), impacts: { work: 0, outbox: 0, reviews: 0, plans: 0 } };
+  if (endpoint === 'health.snapshot') return { ...base, configVersion: 'v1', readAt: new Date().toISOString(), evidence: [], tests: [] };
+  if (endpoint === 'weixin') return { ...base, binding: null, bindings: [], phase: 'unbound', loginPhase: 'idle', candidate: null, verified: false, inbox: [], deliveries: [] };
+  if (endpoint === 'minutes') return { ...base, mounted: false, lastRead: null, tools: [] };
+  if (endpoint === 'applications') return { ...base, configVersion: 'v1', connectorPackages: [], connectors: { feishu: 'missing', wecom: 'missing' },
+    sources: [], docs: {}, minutes: {}, schedules: [], proofs: {} };
+  if (endpoint === 'memory') return { ...base, revision: 0, total: 0, matched: 0, limit: 20, offset: 0, records: [], counts: { facts: 0, clues: 0, inactive: 0, recycled: 0, conflicts: 0, permanent: 0 } };
+  if (endpoint === 'skills.catalog') return { ...base, entries: [], discovery: 'complete' };
+  if (endpoint === 'plans' || endpoint === 'backups') return { ...base, rows: [], total: 0, limit: 20, offset: 0 };
+  if (endpoint === 'budget') return { ...base, status: 'ok', currency: 'CNY', requests: 0, tokens: 0, estimatedCost: 0, unknownUsage: 0, unknownCost: 0, pending: 0,
+    period: { from: '2026-10-01T00:00:00Z', to: '2026-11-01T00:00:00Z', timeZone: zone }, config: DEFAULT_CONFIG.budget, reasons: [], warnings: [], waiting: [], releases: [], records: [] };
+  return valueFor(endpoint, payload);
+};
+
+it.each(manualPages)('手动页 $id 的加载、读取出错、权限不足、重试、空白或默认配置、离线与重连', async ({ id, title, endpoint, loading, initial, retry }) => {
+  const pending = Promise.withResolvers();
+  // Wiki reads the already rendered workspace snapshot. Delay its next read.
+  const snapshotOnly = endpoint === 'snapshot';
+  let mode = snapshotOnly ? 'ready' : 'pending';
+  binding = 'empty-workspace';
+  scenario = 'empty';
+  const failure = '本地账本读取中断', denied = '权限不足，请联系工作区主人';
+  vi.mocked(fetch).mockImplementation(async (_url, init) => {
+    const request = JSON.parse(init.body);
+    requests.push(request);
+    if (request.endpoint === 'snapshot' && mode === 'offline') throw new TypeError('Failed to fetch');
+    if (request.endpoint === endpoint) {
+      if (mode === 'pending') await pending.promise;
+      if (mode === 'error' || mode === 'denied') {
+        const error = mode === 'error' ? { message: failure } : { message: denied, code: 'permission_denied' };
+        return { ok: true, json: async () => ({ ok: false, error }) };
+      }
+    }
+    return { ok: true, json: async () => ({ ok: true, value: emptyResponse(request.endpoint, request.payload) }) };
+  });
+  await act(async () => poll());
+  await click(metric('desktop-manual'));
+  await click(manualLink(id));
+  const page = () => container.querySelector('#pa24-content').textContent;
+  const alerts = () => [...container.querySelectorAll('[role=alert]')].map(row => row.textContent).join(' ');
+  const retryRead = async () => {
+    const before = requests.length;
+    await click(retry ? [...container.querySelectorAll('#pa24-content button')].find(node => node.textContent === retry) : metric('desktop-refresh'));
+    expect(requests.slice(before).some(request => request.endpoint === endpoint)).toBe(true);
+  };
+  if (snapshotOnly) {
+    mode = 'pending';
+    await retryRead();
+    expect(metric('desktop-refresh').textContent).toContain(loading);
+  } else {
+    expect(page()).toContain(loading);
+    expect(page()).not.toContain(initial);
+  }
+  mode = 'error';
+  await act(async () => pending.resolve());
+  expect(alerts()).toContain(failure);
+  if (!snapshotOnly) {
+    expect(page()).not.toContain(initial);
+    expect(page()).not.toContain(loading);
+  }
+  mode = 'denied';
+  await retryRead();
+  expect(alerts()).toContain(denied);
+  if (!snapshotOnly) expect(page()).not.toContain(initial);
+  mode = 'ready';
+  await retryRead();
+  expect(alerts()).not.toMatch(/权限不足|本地账本读取中断/);
+  expect(page()).toContain(initial);
+  expect(page()).not.toContain('undefined');
+  if (id === 'agenda') expect(metric('home-todo-board').textContent).toContain('保存观察中没有未完成待办');
+  if (id === 'config') expect(page()).toContain('尚未登记来源');
+  if (id === 'healthcheck') expect(page()).toContain('尚未执行主动检查');
+  mode = 'offline';
+  await act(async () => poll());
+  expect(alerts()).toContain('连接暂时中断，以下为上次读取的状态');
+  expect(container.querySelector('.pa24-detail-bar').textContent).toContain(title);
+  mode = 'ready';
+  await act(async () => poll());
+  expect(alerts()).not.toContain('连接暂时中断');
+  expect(page()).toContain(initial);
+  const example = metric('manual-example').title;
+  expect(example.trim()).not.toBe('');
+  await click(metric('manual-example'));
+  expect(metric('desktop-compose').value).toBe(example);
+  expect(requests.filter(request => ['action', 'desktop.change'].includes(request.endpoint))).toEqual([]);
+});
+
+it('既有 PG 工作区仍打开原首页和旧日程草稿，浏览不读取 SQLite 交办记录', async () => {
+  const state = readySnapshot();
+  state.workspace.config.storage = 'postgres';
+  setupReads(() => state, vi.fn());
+  await act(async () => poll());
+  expect(metric('home-overview')).toBeTruthy();
+  expect(container.querySelectorAll('[role=tab]')).toHaveLength(5);
+  expect(metric('desktop-compose')).toBeNull();
+  expect(metric('desktop-manual')).toBeNull();
+  expect(metric('manual-directory')).toBeNull();
+  await click(metric('home-metric-calendar'));
+  await click([...metric('calendar-detail').querySelectorAll('button')].find(node => node.textContent === '改期'));
+  expect(metric('manual-continue')).toBeNull();
+  expect(metric('calendar-detail').querySelector('textarea').value).toContain('产品评审');
+  expect(requests.filter(request => ['desktop', 'desktop.change', 'action'].includes(request.endpoint))).toEqual([]);
+});
+
+it('交办首页区分部分来源、无来源、读失败与完整空结果，两处入口跳到同一天与同一待办范围', async () => {
+  setupReads(readySnapshot, vi.fn());
+  const panel = () => container.querySelector('.pa24-desk aside section');
+  const entry = name => [...panel().querySelectorAll('button')].find(button => button.textContent.startsWith(name));
+  const counts = () => [entry('平台今日日程').textContent, entry('平台待办').textContent];
+  scenario = 'partial';
+  await refresh();
+  expect(counts()).toEqual(['平台今日日程 2 · 部分', '平台待办 8 · 部分']);
+  expect(panel().textContent.match(/1 \/ 2 个完整来源/g)).toHaveLength(2);
+  await click(entry('平台今日日程'));
+  expect(lastRequest('calendar').payload).toMatchObject({ date: '2026-11-01', period: 'day', offset: 0 });
+  expect(metric('calendar-detail').textContent).toContain('部分来源核验失败');
+  await click(metric('desktop-back'));
+  await click(entry('平台待办'));
+  expect(lastRequest('todos').payload).toMatchObject({ status: 'open', deadline: 'all', offset: 0 });
+  expect(metric('todo-detail').textContent).toContain('来源范围未完整核验');
+  await click(metric('desktop-back'));
+  scenario = 'no-sources';
+  await refresh();
+  expect(counts()).toEqual(['平台今日日程 —', '平台待办 —']);
+  expect(panel().textContent.match(/尚未登记来源/g)).toHaveLength(2);
+  await click(entry('查看全部'));
+  expect(metric('home-calendar-board').textContent).toContain('尚未登记日历来源');
+  expect(metric('home-todo-board').textContent).toContain('尚未登记待办来源');
+  await click(metric('desktop-back'));
+  const read = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => JSON.parse(args[1].body).endpoint === 'home'
+    ? { ok: true, json: async () => ({ ok: false, error: { message: '读取失败，请重试' } }) } : read(...args));
+  await refresh();
+  expect(counts()).toEqual(['平台今日日程 —', '平台待办 —']);
+  expect(panel().textContent).toContain('读取失败，请重试');
+  fetch.mockImplementation(read);
+  scenario = 'empty';
+  await refresh();
+  expect(counts()).toEqual(['平台今日日程 0', '平台待办 0']);
+  expect(panel().textContent).not.toContain('读取失败');
+  expect(requests.filter(request => ['action', 'desktop.change'].includes(request.endpoint))).toEqual([]);
+});
+
+it('查看与调整保留原四类 17 张卡和设置入口，按目标预览晨报后回到原目标', async () => {
+  binding = 'existing-workspace';
+  vi.mocked(fetch).mockImplementation(async (_url, init) => {
+    const request = JSON.parse(init.body);
+    requests.push(request);
+    return { ok: true, json: async () => ({ ok: true, value: emptyResponse(request.endpoint, request.payload) }) };
+  });
+  await act(async () => poll());
+  await click(metric('desktop-manual'));
+  for (const [tab, titles] of [
+    ['work', ['Skill 管理', '待办', '日程', '定时任务', '运行记录']],
+    ['knowledge', ['手写审核', '结构化记忆']],
+    ['setup', ['飞书', '微信 ClawBot', '企业微信', 'QwenNote 听记', '飞书知识库', '工作区与配置', '参数配置']],
+    ['ops', ['全应用健康检查', '模型与预算', '账本与备份']],
+  ]) {
+    const trigger = container.querySelector('#pa24-tab-' + tab);
+    await click(trigger);
+    for (const title of titles) {
+      const card = [...container.querySelectorAll('.pa24-cap-foot button')].find(node => node.getAttribute('aria-label')?.endsWith('：' + title));
+      await click(card);
+      const header = container.querySelector('.pa24-detail-bar');
+      expect(header.querySelector('h2').firstChild.textContent).toBe(title);
+      expect(header.querySelector('button').textContent).toBe('返回卡片');
+      await click(header.querySelector('button'));
+      expect(trigger.getAttribute('aria-selected')).toBe('true');
+    }
+  }
+  await click(container.querySelector('#pa24-tab-setup'));
+  for (const id of ['preferences', 'notifications', 'privacy', 'apps']) {
+    await click(metric('settings-' + id));
+    expect(container.querySelector('.pa24-detail-bar button').textContent).toBe('返回设置');
+    expect(metric('manual-example')).toBeTruthy();
+    await click(container.querySelector('.pa24-detail-bar button'));
+    expect(win.document.activeElement === metric('settings-' + id)).toBe(true);
+  }
+  await home();
+  for (const id of ['home-calendar-board', 'home-todo-board', 'home-work-planning', 'project-meetings']) expect(metric(id)).toBeTruthy();
+  await click(metric('home-scenarios'));
+  await click(metric('goal-pick-note'));
+  expect(metric('goal-detail-note')).toBeTruthy();
+  await click(metric('goal-pick-brief'));
+  await click(metric('goal-draft'));
+  expect(container.querySelector('.pa24-detail-bar').textContent).toContain('定时任务');
+  await click(container.querySelector('.pa24-detail-bar button'));
+  expect(metric('goal-detail-brief')).toBeTruthy();
+  expect(requests.filter(request => ['action', 'desktop.change'].includes(request.endpoint))).toEqual([]);
+});
+
+it('知识库显式选定的节点因失权不可读时保留原目标，恢复仅回读同一节点', async () => {
+  const current = readySnapshot();
+  current.workspace.config.wikiNodeToken = 'selected-node';
+  const wiki = { id: 'wiki', state: 'error', message: '原节点权限不足，无法读取' };
+  current.diagnostics = { resources: [wiki] };
+  setupReads(() => current, vi.fn());
+  await act(async () => poll());
+  await click(metric('desktop-manual'));
+  await click(manualLink('wiki'));
+  const fields = () => container.querySelector('#pa24-content dl').textContent;
+  expect(fields()).toContain('原节点权限不足');
+  expect(fields()).toContain('selected-node');
+  expect(fields()).not.toContain('回退文档目录');
+  Object.assign(wiki, { state: 'ok', message: '原节点已可读' });
+  await refresh();
+  expect(fields()).toContain('原节点已可读');
+  expect(fields()).toContain('selected-node');
+  expect(requests.filter(request => ['action', 'desktop.change'].includes(request.endpoint))).toEqual([]);
 });

@@ -402,6 +402,22 @@ window.__ModuleLoader__.load({
         const knownText = value => {
           const text = String(value ?? '');
           if (!/[\u3400-\u9fff]/.test(text) || displayLocale() !== 'en-US') return text;
+          const deskMessages = {
+            '请补充日期和开始时间。': 'Supply the date and start time.',
+            '这场会议开多久？': 'How long should this meeting last?',
+            '与另一项日程重叠，请核对时间。': 'Another event overlaps. Check the times.',
+            '请补充晨报时间、频率和本人接收渠道中缺少的部分。': 'Check the time, frequency and delivery channel for your brief.',
+            '对应应用已暂缓，草稿保留。': 'Connection deferred. Your draft is saved.',
+            '当前没有可撤销的本地修改。只保留最近 25 步。': 'No local changes to undo. Up to 25 steps are retained.',
+            '当前没有可重做的本地修改。': 'No local changes to redo.',
+            '交办已在别处修改，请刷新并核对最新内容。': 'Updated elsewhere. Refresh to review the latest version.',
+            '原选择或草稿已经变化，请重新核对后再操作。': 'The selection or draft has changed. Check it again.',
+            '事项已由业务受理，不能用本地撤销修改。请先核对原回执，再单独预览和确认变更。': 'Already accepted. Check the original receipt and confirm changes separately.',
+            '请核对起止时间，结束时间须晚于开始。': 'The end time must be later than the start.',
+            '只能微调草稿的可编辑字段。': 'Check the editable fields in this draft.',
+            '交办草稿的内容、日期或时间无效。': 'Check draft content, date and time.',
+          };
+          if (Object.hasOwn(deskMessages, text)) return deskMessages[text];
           const pending = /^已生成待审版本 (v\d+) 并回读确认；等待本人在飞书审核卡上批准或退回。$/.exec(text);
           if (pending) return `Created and verified ${pending[1]}. Approve or return it using the Feishu review card.`;
           const reviewed = /^(v\d+) (.+)$/.exec(text);
@@ -2595,7 +2611,7 @@ window.__ModuleLoader__.load({
             sectionHead('clock', L('提醒管理', 'Reminder management'), L('时钟提醒由日历 App 送达，稍后与改期在对应 App 办理；条件跟进由智能任务执行。', 'Calendar apps deliver clock reminders and handle snoozing; agent skills handle follow-ups.'),
               h('div', { className: 'pa24-row' }, button('refresh', L('刷新', 'Refresh'), refresh, { className: 'pa24-quiet' }), button('chat', L('通过对话管理', 'Manage in chat'), openRobot)), 'amber'),
             extra._errors?.reminders && h('div', { role: 'alert', className: 'pa24-error' }, h('strong', null, L('提醒读取失败', 'Failed to read reminders')), h('p', null, extra._errors.reminders)),
-            !data && h('div', { className: 'pa24-card pa24-row', role: 'status' }, icon('refresh', { className: 'pa24-spin' }), L('正在读取提醒…', 'Reading reminders…')),
+            !data && !extra._errors?.reminders && h('div', { className: 'pa24-card pa24-row', role: 'status' }, icon('refresh', { className: 'pa24-spin' }), L('正在读取提醒…', 'Reading reminders…')),
             data && rules.length === 0 && occurrences.length === 0 && h('div', { className: 'pa24-card' }, empty('clock', 'amber', L('还没有提醒', 'No reminders yet'), L('告诉24私助要提醒的内容和时间，保存后可在这里核对。', 'Tell 24PA what and when to remind; saved rules will appear here.'), button('chat', L('与24私助对话', 'Chat with 24PA'), openRobot, { className: 'pa24-primary' }))),
             rules.length > 0 && h('section', { className: 'pa24-card' }, sectionHead('tasks', L('提醒规则', 'Reminder rules'), L('核对实际日历归属、事件与首次安排。', 'Inspect the actual calendar, event, and original start.')), rules.map(rule => h('article', { key: rule.ruleId, className: 'pa24-job' },
               h('div', { className: 'pa24-row pa24-between' }, h('h3', null, rule.text), ruleStatus(rule.status)),
@@ -5090,7 +5106,7 @@ window.__ModuleLoader__.load({
           const statusLabels = { completed: L('已完成', 'Completed'), progress: L('推进中', 'In progress'), blocked: L('受阻', 'Blocked'), changed: L('主动调整', 'Adjusted'), unknown: L('待核实', 'Unknown') };
           return h('section', { className: 'pa24-card pa24-home-board', 'data-testid': 'home-work-planning', 'aria-label': L('今日工作', 'Today’s work') },
             h('div', { className: 'pa24-home-board-head' }, h('h2', null, icon('sunrise'), L('今日工作', 'Today’s work'))),
-            !data ? h('p', { role: 'status', className: 'pa24-meta' }, helpers.extra._errors?.calendar || (helpers.extra._status === 'loading'
+            !data ? h('p', { role: helpers.extra._errors?.calendar ? 'alert' : 'status', className: 'pa24-meta' }, helpers.extra._errors?.calendar || (helpers.extra._status === 'loading'
               ? L('正在读取今日工作…', 'Loading today’s work…') : L('规划记录暂不可用，请刷新重试。', 'Planning records unavailable. Refresh to retry.'))) : h(React.Fragment, null,
               plan?.content.decisions?.length > 0 && h('div', { role: 'note', className: 'pa24-home-choice' }, h('h3', null, L('待你决定', 'Your decision needed')), h('ul', null, plan.content.decisions.map((decision, index) => h('li', { key: index }, decision)))),
               missingNotice(plan?.content.evidence?.missing),
@@ -5163,7 +5179,7 @@ window.__ModuleLoader__.load({
           const data = current ? view.data : null;
           return { data, busy, check, reload, receipt: receipt?.workspaceBinding === workspaceBinding && receipt.configVersion === configVersion ? receipt : null,
             wait: view.status === 'loading' ? h('p', { role: 'status' }, L('正在读取连接记录…', 'Reading connection records…'))
-              : !current ? h('div', { role: 'alert' }, L('暂时无法读取当前工作区的记录。', 'Could not read the current workspace.'),
+              : !current ? h('div', { role: 'alert' }, L('暂时无法读取当前工作区的记录。', 'Could not read the current workspace.'), view.error && h('p', null, view.error),
                 h('button', { type: 'button', onClick: reload }, L('重新读取', 'Reload'))) : null };
         }
         const appStateText = state => ({
@@ -5384,7 +5400,7 @@ window.__ModuleLoader__.load({
 
 
         function draftHandoff(helpers, draft) {
-          if (helpers.state.setupState !== 'ready' || !helpers.state.workspaceBinding) return null;
+          if (!desktopBinding(helpers.state)) return null;
           return deskButton(L('带草稿回到交办', 'Continue with draft'), () => helpers.compose(draft),
             { disabled: !draft.trim(), 'data-testid': 'manual-continue' });
         }
@@ -5409,7 +5425,7 @@ window.__ModuleLoader__.load({
                 if (!item) return h('span', { key: id, className: 'pa24-meta' }, L('原事项已移除', 'Item removed'));
                 const linked = item.planId || item.workId;
                 return linked ? deskButton(item.title, () => item.planId ? openPlan(item.planId) : openRuns({ kind: 'work', range: 'all', workId: item.workId }, null, item.workId), { key: id })
-                  : h('span', { key: id }, item.kind === 'note' ? L('本地笔记', 'Local note') : item.title);
+                  : h('span', { key: id }, item.kind === 'note' ? L('本地笔记', 'Local note') : deskTitle(item));
               })))));
         }
 
@@ -5443,8 +5459,8 @@ window.__ModuleLoader__.load({
           const pending = items.filter(item => !item.workId && !item.planId && ['event', 'todo'].includes(item.kind));
           const blocked = pending.find(item => {
             const domain = item.kind === 'event' ? 'calendar' : 'todo';
-            const sources = data.sources.filter(row => row.platform === app && row.domain === domain && (!item.sourceId || row.id === item.sourceId));
-            const target = sources.length === 1 ? sources[0] : sources.find(row => row.primary);
+            const sources = data.sources.filter(row => row.platform === app && row.domain === domain && (!item.destinationId || row.id === item.destinationId));
+            const target = sources.length === 1 ? sources[0] : null;
             return !mode || target?.state !== 'verified' || target.create !== 'allowed';
           });
           const progress = (label, next) => ({ label, next, access, identity });
@@ -5653,6 +5669,8 @@ window.__ModuleLoader__.load({
             agenda: ['work', '今天的日程、待办与本地草稿', 'Today’s events, todos and local drafts', helpers => {
               const { calendar, todos, problem } = homeData(helpers.extra);
               return h(React.Fragment, null,
+                ((!calendar && !problem('calendar')) || (!todos && !problem('todos'))) &&
+                  h('p', { role: 'status', className: 'pa24-meta' }, L('正在读取日程和待办…', 'Loading calendar and todos…')),
                 h(DesktopDrafts, { helpers, kinds: ['event', 'todo'] }),
                 h('div', { className: 'pa24-home-boards' }, h(HomeCalendarBoard, { data: calendar, error: problem('calendar'), helpers }),
                   h(HomeTodoBoard, { data: todos, error: problem('todos'), helpers })));
@@ -6092,6 +6110,8 @@ window.__ModuleLoader__.load({
 
         // Memory only. Remounting the DSH panel must not drop unsent text or
         // offer it in a different workspace.
+        const desktopBinding = state => state?.workspace && state.setupState === 'ready' &&
+          state.workspace.config?.storage !== 'postgres' ? state.workspaceBinding : null;
         const deskInputs = new Map();
         function useDesktop(binding, offline, tick) {
           const [loaded, setLoaded] = React.useState(null);
@@ -6114,12 +6134,14 @@ window.__ModuleLoader__.load({
               if (seq === request.current) setFailure({ binding, read: true, text: err.message });
             }
           };
+          // A timer refresh may supersede reads but must not swallow a
+          // confirmation receipt that is still in flight.
           React.useEffect(() => {
             if (!binding || offline) return undefined;
-            void observe();
             const timer = setInterval(observe, 5000);
             return () => { ++request.current; clearInterval(timer); };
-          }, [binding, offline, tick]);
+          }, [binding, offline]);
+          React.useEffect(() => { void observe(); }, [binding, offline, tick]);
           const desktop = binding && loaded?.binding === binding ? loaded.data : null;
           const text = deskInputs.get(binding) || '';
           const setText = value => {
@@ -6137,7 +6159,7 @@ window.__ModuleLoader__.load({
             const seq = ++request.current;
             setSending(true); setFailure(null); setResult(null);
             try {
-              const next = await rpc('desktop.change', { workspaceBinding: binding, op,
+              const next = await rpc('desktop.change', { workspaceBinding: binding, op, locale: L('zh', 'en'),
                 requestId: crypto.randomUUID(), expectedRevision: desktop.revision, ...params });
               if (seq === request.current) {
                 setLoaded({ binding, data: { destinations: desktop.destinations, ...next.state } });
@@ -6162,7 +6184,9 @@ window.__ModuleLoader__.load({
         const deskWhen = item => [item.repeat && (item.repeat === 'weekdays' ? L('工作日', 'Weekdays') : L('每天', 'Daily')),
           item.date, item.time && (item.time + (item.end ? '–' + item.end : '')), item.done && L('已完成', 'Done'),
           item.paused && L('已暂缓', 'Deferred')].filter(Boolean).join(' · ');
-        const deskLabel = item => [item.title, deskWhen(item)].filter(Boolean).join(' · ');
+        const deskTitle = item => item.kind === 'brief' ? deskKind('brief') : item.kind === 'access'
+          ? (item.target === 'feishu' ? L('飞书', 'Feishu') : L('企业微信', 'WeCom')) : item.title;
+        const deskLabel = item => [deskTitle(item), deskWhen(item)].filter(Boolean).join(' · ');
 
         function DesktopChoice({ helpers }) {
           const { desktop, change, offline, sending } = helpers;
@@ -6187,8 +6211,7 @@ window.__ModuleLoader__.load({
           const act = (direction, confirmed = false) => {
             const step = desktop[direction];
             if (direction === 'undo' && desktop.choice) return change('cancel', { choiceId: desktop.choice.id });
-            if (!confirmed && (step.before.length > 1 || step.after.length > 1 || step.locked?.length ||
-              [...step.before, ...step.after].some(x => x.kind === 'access'))) {
+            if (!confirmed && step.needConfirm) {
               setDecision({ direction, id: step.id }); return;
             }
             setDecision(null);
@@ -6200,12 +6223,14 @@ window.__ModuleLoader__.load({
           const to = direction === 'undo' ? step?.before : step?.after;
           const preview = result?.preview, receipt = result?.receipt;
           const last = desktop?.history?.[0];
+          const lastLabel = last && L(last.label, last.action === 'bind' ? 'Accepted for processing'
+            : (last.origin === 'chat' ? 'Conversation' : 'Manual change') + ' · ' + last.itemIds.length + ' item(s)');
           return h(React.Fragment, null,
             failure && h('div', { className: 'pa24-desk-tip', role: 'alert' }, failure, ' ', L('刷新后核对最新状态。', 'Refresh to check the result.')),
             desktop && (desktop.undo || desktop.redo || desktop.choice || last) && h('div', { className: 'pa24-desk-actions' },
               h('strong', { role: 'status' }, desktop.choice ? L('有一项调整等你选择', 'Choose a target') :
-                last && (last.action === 'undo' ? L('已撤销 · ', 'Undone · ') : last.action === 'redo' ? L('已重做 · ', 'Redone · ') : '') + last.label),
-              deskButton(undo, () => act('undo'), { 'data-testid': 'desktop-undo', title: desktop.undoUnavailable, disabled: disabled || !(desktop.undo || desktop.choice) }),
+                last && (last.action === 'undo' ? L('已撤销 · ', 'Undone · ') : last.action === 'redo' ? L('已重做 · ', 'Redone · ') : '') + lastLabel),
+              deskButton(undo, () => act('undo'), { 'data-testid': 'desktop-undo', title: desktop.undoUnavailable && technicalText(desktop.undoUnavailable), disabled: disabled || !(desktop.undo || desktop.choice) }),
               deskButton(redo, () => act('redo'), { 'data-testid': 'desktop-redo', disabled: disabled || !desktop.redo || !!desktop.choice })),
             step && h('section', { className: 'pa24-desk-tip' },
               h('h3', null, direction === 'undo' ? L('确认撤销这些本地修改？', 'Undo these local changes?') : L('确认重做这些本地修改？', 'Redo these local changes?')),
@@ -6263,6 +6288,8 @@ window.__ModuleLoader__.load({
               h('span', { className: 'pa24-desk-sub' }, deskKind(item.kind), item.target && ' · ' + (item.target === 'feishu' ? L('飞书', 'Feishu') : L('企微', 'WeCom'))),
               h('span', { className: 'pa24-meta' }, status)),
             h('strong', null, deskLabel(item)),
+            item.defaultMinutes && h('p', { className: 'pa24-meta' }, L('已用你的默认会议时长 ', 'Using your default duration of '),
+              item.defaultMinutes, L(' 分钟', ' minutes')),
             desktop.gaps?.filter(row => row.id === item.id).map(row => h('p', { key: row.reason, className: 'pa24-desk-tip' }, technicalText(row.reason))),
             !compact && item.body && h('p', { className: 'pa24-note' }, item.body),
             !compact && item.quote && h('details', null, h('summary', null, L('查看原文', 'View original')), h('p', { className: 'pa24-note' }, item.quote)),
@@ -6294,6 +6321,9 @@ window.__ModuleLoader__.load({
           const { desktop } = helpers;
           const items = desktop?.items.filter(item => kinds.includes(item.kind)) || [];
           const notes = kinds.length === 1 && kinds[0] === 'note';
+          if (!desktop) return h('p', { role: helpers.failure || helpers.offline ? 'alert' : 'status', className: 'pa24-meta' },
+            helpers.failure || (helpers.offline ? L('连接中断，恢复后请刷新。', 'Offline. Refresh when reconnected.') :
+              L('正在读取本地交办记录…', 'Loading local items…')));
           if (!items.length && !notes) return null;
           return h('section', { className: 'pa24-desk-box' },
             h('h2', null, notes ? L('本地笔记', 'Local notes') : L('交办记录', 'Delegated items')),
@@ -6385,8 +6415,13 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'pa24-row pa24-between' }, h('h2', null, L('我的安排', 'My agenda')),
                   deskButton(L('查看全部', 'See all'), () => helpers.openManual('agenda', null, 'agenda'))),
                 h('div', { className: 'pa24-row' },
-                  deskButton(L('平台今日日程 ', 'Today on calendar ') + (calendar?.count ?? '—'), () => helpers.openCalendar()),
-                  deskButton(L('平台待办 ', 'Platform todos ') + (todos?.counts.open ?? '—'), () => helpers.openTodos())),
+                  deskButton(L('平台今日日程 ', 'Today on calendar ') + (homeAvailable(calendar, calendar?.count) ?? '—') +
+                    (calendar && !calendar.complete && calendar.count ? L(' · 部分', ' · Partial') : ''), () => helpers.openCalendar()),
+                  deskButton(L('平台待办 ', 'Platform todos ') + (homeAvailable(todos, todos?.counts.open) ?? '—') +
+                    (todos && !todos.complete && todos.counts.open ? L(' · 部分', ' · Partial') : ''), () => helpers.openTodos())),
+                (!calendar?.complete || !todos?.complete || !calendar.sources.length || !todos.sources.length) &&
+                  h('p', { className: 'pa24-meta' }, L('日程 · ', 'Calendar · '), extra._errors?.calendar || homeCoverage(calendar),
+                    L('　待办 · ', '　Todos · '), extra._errors?.todos || homeCoverage(todos)),
                 local.length > 0 && h('div', { className: 'pa24-desk-agenda' },
                   h('p', { className: 'pa24-meta' }, L('本地草稿 · ', 'Local drafts · '), local.length),
                   local.slice(0, 5).map(item => deskButton(deskKind(item.kind) + ' · ' + deskLabel(item), () => {
@@ -6547,7 +6582,7 @@ window.__ModuleLoader__.load({
             }
           };
           const [manual, setManual] = React.useState(null);
-          const binding = state?.workspace && state.setupState === 'ready' ? state.workspaceBinding : null;
+          const binding = desktopBinding(state);
           const desk = useDesktop(binding, !!connError, extraTick);
           const session = useDeskSession({ workspaceBinding: binding, sessionId: state?.workspace?.localSessionId, offline: !!connError,
             onChange: () => setExtraTick(n => n + 1) });
@@ -6664,6 +6699,8 @@ window.__ModuleLoader__.load({
             h('header', { className: 'pa24-header' },
               h('div', { className: 'pa24-identity' }, h('span', { className: 'pa24-brand' }, icon('bot')), h('div', null, h('div', { className: 'pa24-title-row' }, h('h1', null, t('title')), h('p', { className: 'pa24-tagline' }, L('日常交给我，重要的事由你决定。', 'Leave the routine to me; the important calls stay yours.'))))),
               h('div', { className: 'pa24-row' },
+                !binding && !guiding && workspace && state.setupState === 'ready' &&
+                  deskButton(L('打开本地会话', 'Open local session'), chatWithRobot, { disabled: busy || !!connError }),
                 binding && !guiding && h(DesktopReview, { review: session.review, openSession: session.openSession }),
                 binding && !guiding && (primary
                   ? deskButton(L('查看与调整', 'View & adjust'), showManual, { 'data-testid': 'desktop-manual' })

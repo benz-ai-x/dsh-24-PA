@@ -1,22 +1,22 @@
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { readFile } from 'node:fs/promises';
+import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { Window } from 'happy-dom';
 
-let React, act, createRoot, root, host, value, Desk, create, ctx, rpc, sessions, release, events, props;
+let React, act, createRoot, root, host, factory, ctx, rpc, sessions, release, events, props, readDesktop;
 
-// Exercise the exact panel hook and its disclosure without depending on other
-// dashboard polls. Production client.js is a single host-loaded factory.
+// Load the same client entry and main slot that DSH uses. Observe submitted
+// requests, retained session bindings and rendered text, including draft state.
 beforeAll(async () => {
   const win = new Window({ url: 'http://localhost/' });
-  vi.stubGlobal('window', win);
-  vi.stubGlobal('document', win.document);
+  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLTextAreaElement', 'Event', 'localStorage']) {
+    vi.stubGlobal(key, key === 'window' ? win : win[key]);
+  }
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   React = await import('react');
   ({ act } = React);
   ({ createRoot } = await import('react-dom/client'));
-  const source = await readFile(new URL('../../client.js', import.meta.url), 'utf8');
-  const fragment = source.slice(source.indexOf('function deskTranscript('), source.indexOf('const openRobot = async workspaceBinding'));
-  create = new Function('React', 'h', 'ctx', 'rpc', 'L', 'date', 'icon', fragment + '\nreturn { useDeskSession, DesktopReview };');
+  win.__ModuleLoader__ = { load: module => { factory = module.factory; } };
+  await import('../../client.js');
 });
 
 function store(initial) {
@@ -41,15 +41,29 @@ function fixture(sessionId) {
       prompt: vi.fn(async () => ({ ok: true, value: { accepted: true } })),
     } };
 }
-const render = async patch => {
-  props = { ...props, ...patch };
-  await act(async () => root.render(React.createElement(Desk)));
+const reviewText = () => host.querySelector('[data-testid=desktop-review]').textContent;
+const field = () => host.querySelector('[data-testid=desktop-compose]');
+const messages = () => [...host.querySelectorAll('.pa24-desk-log article[data-role]')]
+  .map(node => ({ role: node.dataset.role, text: node.lastChild.textContent }));
+const refresh = async patch => {
+  Object.assign(props, patch);
+  await act(async () => host.querySelector('[data-testid=desktop-refresh]').click());
 };
-const send = async text => {
-  let result;
-  await act(async () => { result = await value.send(text); });
-  return result;
+const send = async (text, twice = false) => {
+  const input = field();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(input.value).toBe(text);
+  await act(async () => {
+    const button = host.querySelector('[data-testid=desktop-send]');
+    button.click();
+    if (twice) button.click();
+  });
+  return field().value;
 };
+
 beforeEach(async () => {
   host = document.createElement('div');
   document.body.append(host);
@@ -58,7 +72,7 @@ beforeEach(async () => {
   sessions = { first: fixture('first'), second: fixture('second') };
   events = new Map();
   const on = (key, fn) => { events.set(key, fn); return () => events.delete(key); };
-  props = { sessionId: 'first', workspaceBinding: 'workspace-1', offline: false, onChange: vi.fn() };
+  props = { sessionId: 'first', workspaceBinding: 'workspace-1', offline: false };
   rpc = vi.fn(async () => ({ sessionId: props.sessionId }));
   ctx = { on, get: key => key.startsWith('remote.') ? ctx.remote[key.slice(7)] : undefined, uiWorkspace: { openSession: vi.fn() }, sessions: {
     retain: vi.fn(id => ({ sessionId: id, ready: Promise.resolve(sessions[id]), release })),
@@ -66,12 +80,27 @@ beforeEach(async () => {
     permissionPresets: { catalog: vi.fn(async () => ({ ok: true, value: { options: [{ value: 'auto' }] } })) },
     pluginManager: { listBundles: vi.fn(async () => ({ ok: true, value: [{ name: '@deepseek-ai/dsh-experimental-auto-review', installed: true }] })) },
   } };
-  const { useDeskSession, DesktopReview } = create(React, React.createElement, ctx, rpc, zh => zh, String, () => null);
-  Desk = () => {
-    value = useDeskSession(props);
-    return React.createElement(DesktopReview, { review: value.review, openSession: value.openSession });
-  };
-  await render();
+  readDesktop = vi.fn(() => ({ revision: 0, items: [], undo: null, redo: null, history: [] }));
+  vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
+    const { endpoint, payload } = JSON.parse(init.body);
+    if (props.offline) throw Error('offline');
+    let value;
+    if (endpoint === 'action') value = await rpc(endpoint, payload, init.signal);
+    if (endpoint === 'snapshot') value = { workspaceBinding: props.workspaceBinding, setupState: 'ready',
+      workspace: { localSessionId: props.sessionId, path: '/workspace', config: DEFAULT_CONFIG },
+      work: [], outbox: [], secrets: {}, readiness: { items: [] } };
+    if (endpoint === 'desktop') value = readDesktop();
+    return { ok: true, json: async () => value ? { ok: true, value } : { ok: false, error: { message: 'unavailable' } } };
+  }));
+  let Panel;
+  factory(name => { if (name !== 'react') throw Error(name); return React; }).apply({
+    ...ctx, effect: fn => fn(),
+    locale: { ...store({ active: 'zh' }), register: () => () => {}, bind: () => key => key, resolveText: ({ zh }) => zh },
+    slots: { inject: (_name, fn) => fn(), register: (spec, view) => { if (spec.name === 'main') Panel = view; } },
+  });
+  await act(async () => root.render(React.createElement(Panel)));
+  expect(field()).toBeTruthy();
+  readDesktop.mockClear();
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -81,18 +110,26 @@ afterEach(async () => {
 
 it('只在明确提交时核验绑定，同步双击不重复送达，原文与请求 ID 保持一致', async () => {
   const { session } = sessions.first, text = '明天上午开会\n再列待办';
-  await render({ onChange: vi.fn() });
+  await refresh({});
   expect(ctx.sessions.retain).toHaveBeenCalledOnce();
   expect(rpc).not.toHaveBeenCalled();
   expect(session.prompt).not.toHaveBeenCalled();
-  let responses;
-  await act(async () => { responses = await Promise.all([value.send(text), value.send(text)]); });
-  expect(responses).toEqual([{ ok: true, requestId: 'request-1' }, { ok: false }]);
+  expect(await send(text, true)).toBe('');
   expect(rpc).toHaveBeenCalledWith('action', { type: 'robot.open', workspaceBinding: 'workspace-1' }, expect.anything());
   expect(session.beginSubmission).toHaveBeenCalledWith({ mode: 'queue', text, attachments: [] });
   expect(session.prompt).toHaveBeenCalledOnce();
   expect(session.prompt).toHaveBeenCalledWith([{ type: 'text', text }], 'queue', expect.anything(), 'request-1');
-  expect(value.messages).toEqual([]);
+  expect(messages()).toEqual([]);
+});
+
+it('尚无本地会话时保留草稿，明确交办后才创建并投递到新绑定的会话', async () => {
+  await refresh({ sessionId: null, workspaceBinding: 'new-workspace' });
+  expect(rpc).not.toHaveBeenCalled();
+  rpc.mockResolvedValueOnce({ sessionId: 'second' });
+  expect(await send('列出我的本地待办')).toBe('');
+  expect(rpc).toHaveBeenCalledWith('action', { type: 'robot.open', workspaceBinding: 'new-workspace' }, expect.anything());
+  expect(sessions.first.session.prompt).not.toHaveBeenCalled();
+  expect(sessions.second.session.prompt).toHaveBeenCalledOnce();
 });
 
 it('从会话窗口回读本人和助理纯文本，重连替换不重复发送，不混入其他来源的回复', async () => {
@@ -103,96 +140,97 @@ it('从会话窗口回读本人和助理纯文本，重连替换不重复发送�
     event(8, 'user/message', { source: { kind: 'automation' }, content: [{ type: 'text', text: 'internal' }] }),
     assistant('内部回执')];
   await act(async () => sessions.first.eventSource.set({ entries }));
-  expect(value.messages).toEqual([{ id: 1, role: 'user', text: '本人' }, { id: 6, role: 'assistant', text: '回答' }]);
-  expect(props.onChange).toHaveBeenCalledOnce();
+  expect(messages()).toEqual([{ role: 'user', text: '本人' }, { role: 'assistant', text: '回答' }]);
+  expect(readDesktop).toHaveBeenCalledOnce();
   await act(async () => events.get('connection/reset')());
   expect(release).toHaveBeenCalledOnce();
-  expect(value.messages).toHaveLength(2);
-  expect(props.onChange).toHaveBeenCalledOnce();
+  expect(messages()).toHaveLength(2);
+  expect(readDesktop).toHaveBeenCalledOnce();
   expect(sessions.first.session.prompt).not.toHaveBeenCalled();
-  await render({ sessionId: 'second', workspaceBinding: 'workspace-2' });
+  await refresh({ sessionId: 'second', workspaceBinding: 'workspace-2' });
   await act(async () => sessions.first.eventSource.set({ entries: [user('旧内容')] }));
-  expect(value.messages).toEqual([]);
+  expect(messages()).toEqual([]);
 });
 
 it('会话改绑、预设变化和离线时隔离已加载的原文，不向旧会话提交', async () => {
   const { session } = sessions.first;
   await act(async () => sessions.first.eventSource.set({ entries: [user('仅原会话可见')] }));
   rpc.mockResolvedValueOnce({ sessionId: 'second' });
-  expect((await send('改绑')).ok).toBe(false);
+  expect(await send('改绑')).toBe('改绑');
   await act(async () => sessions.first.agentPreset.set('other'));
-  expect(value.messages).toEqual([]);
-  expect((await send('其他预设')).ok).toBe(false);
-  await render({ offline: true });
-  expect((await send('离线')).ok).toBe(false);
+  expect(messages()).toEqual([]);
+  expect(await send('其他预设')).toBe('其他预设');
+  await refresh({ offline: true });
+  expect(await send('离线')).toBe('离线');
   expect(session.prompt).not.toHaveBeenCalled();
 });
 
 it('权限状态由原生投影、目录和安装信息分别驱动，已选 Auto 时目录失效应阻止提交', async () => {
-  expect(host.textContent).toContain('已安装');
-  expect(host.textContent).toContain('本会话未开启');
+  expect(reviewText()).toContain('已安装');
+  expect(reviewText()).toContain('本会话未开启');
   await act(async () => sessions.first.permissions.set({ currentValue: 'auto' }));
-  expect(host.textContent).toContain('本会话已开启');
+  expect(reviewText()).toContain('本会话已开启');
   ctx.remote.permissionPresets.catalog.mockResolvedValue({ ok: true, value: { options: [] } });
   await act(async () => events.get('permission-presets/catalog-changed')());
-  expect(host.textContent).toContain('当前不可用');
-  expect((await send('保留草稿')).ok).toBe(false);
+  expect(reviewText()).toContain('当前不可用');
+  expect(await send('保留草稿')).toBe('保留草稿');
   await act(async () => sessions.first.permissions.set({ currentValue: 'danger-full-access' }));
-  expect((await send('热移除后保留草稿')).ok).toBe(false);
+  expect(await send('热移除后保留草稿')).toBe('热移除后保留草稿');
   expect(sessions.first.session.prompt).not.toHaveBeenCalled();
   ctx.remote.pluginManager.listBundles.mockResolvedValue({ ok: true, value: [] });
   await act(async () => events.get('plugin-manager/changed')());
-  expect(host.textContent).toContain('未安装');
+  expect(reviewText()).toContain('未安装');
   ctx.remote.pluginManager.listBundles.mockRejectedValue(new Error('private reason'));
   await act(async () => events.get('plugin-manager/changed')());
-  expect(host.textContent).toContain('安装状态待核实');
-  expect(host.textContent).not.toContain('private reason');
+  expect(reviewText()).toContain('安装状态待核实');
+  expect(reviewText()).not.toContain('private reason');
 });
 
 it('在原会话审批，关联调用与审批，取消、审查失败和未到达回执分开显示', async () => {
   const entries = [user('提醒我'), event(2, 'tool/call', { callId: 'tool', name: 'pa24_delegate', arguments: 'private-args' }),
     event(3, 'approval/asked', { id: 'ask', callId: 'tool', reason: 'private-reason' })];
   await act(async () => sessions.first.eventSource.set({ entries }));
-  expect(host.textContent).toContain('等你决定');
-  expect(host.textContent).not.toContain('工具已执行');
-  await act(async () => host.querySelector('button').click());
+  expect(reviewText()).toContain('等你决定');
+  expect(reviewText()).not.toContain('工具已执行');
+  await act(async () => host.querySelector('[data-testid=desktop-review] button').click());
   expect(ctx.uiWorkspace.openSession).toHaveBeenCalledWith('first');
   const cancelled = [...entries, event(4, 'approval/decided', { id: 'ask', outcome: 'cancelled' })];
   await act(async () => sessions.first.eventSource.set({ entries: cancelled }));
-  expect(host.textContent).toContain('已取消，未执行');
+  expect(reviewText()).toContain('已取消，未执行');
   await act(async () => sessions.first.eventSource.set({ entries: [...cancelled,
     event(5, 'tool/call', { callId: 'another', name: 'review' }),
     event(6, 'tool/result', { message: { toolCallId: 'another', isError: true, content: 'private-output' }, error: { code: 'AUTO_REVIEW_FAILED' } })] }));
-  expect(host.textContent).toContain('审查失败，未执行');
-  expect(host.textContent).not.toContain('private-');
+  expect(reviewText()).toContain('审查失败，未执行');
+  expect(reviewText()).not.toContain('private-');
 });
 
 it('重连后同一草稿先按请求 ID 查证，找回已受理消息后不会再投一次', async () => {
   const { session, eventSource } = sessions.first;
   session.prompt.mockRejectedValueOnce(new Error('lost receipt'));
-  expect(await send('只做一次')).toMatchObject({ ok: false, uncertain: true });
+  expect(await send('只做一次')).toBe('只做一次');
   await act(async () => events.get('connection/reset')());
-  expect(await send('只做一次')).toMatchObject({ ok: false, uncertain: true });
+  expect(await send('只做一次')).toBe('只做一次');
   const accepted = user('只做一次');
   accepted.event.data.source.rpcId = 'request-1';
   await act(async () => eventSource.set({ entries: [accepted] }));
-  expect(await send('只做一次')).toEqual({ ok: true, requestId: 'request-1' });
+  expect(await send('只做一次')).toBe('');
   expect(session.prompt).toHaveBeenCalledOnce();
 });
 
 it('回执丢失和异步换工作区均不重投', async () => {
   const { session } = sessions.first;
   session.prompt.mockRejectedValueOnce(new Error('private details'));
-  expect(await send('交办')).toMatchObject({ ok: false, uncertain: true });
-  expect(value.error).toContain('避免重复提交');
+  expect(await send('交办')).toBe('交办');
+  expect(host.querySelector('.pa24-desk [role=alert]').textContent).toContain('避免重复提交');
   await act(async () => events.get('connection/reset')());
   const gate = Promise.withResolvers();
   rpc.mockReturnValueOnce(gate.promise);
-  let sending;
-  await act(async () => { sending = value.send('换工作区'); });
-  await render({ sessionId: 'second', workspaceBinding: 'workspace-2' });
-  gate.resolve({ sessionId: 'first' });
-  expect((await sending).ok).toBe(false);
+  expect(await send('换工作区')).toBe('换工作区');
+  expect(rpc).toHaveBeenCalledTimes(2);
+  await refresh({ sessionId: 'second', workspaceBinding: 'workspace-2' });
+  expect(field().value).toBe('');
+  await act(async () => gate.resolve({ sessionId: 'first' }));
+  expect(field().value).toBe('');
   expect(session.prompt).toHaveBeenCalledOnce();
   expect(sessions.second.session.prompt).not.toHaveBeenCalled();
 });
