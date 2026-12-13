@@ -37,6 +37,10 @@ try {
     ui = await openPanelChrome([input, output], 'project-meeting-ui.mjs <output-directory>');
     const { evaluate, send, viewport, waitFor, openPanel, shot, sleep } = ui;
     const report = { head: process.env.PA24_UI_HEAD, browser: await ui.version(), screens: [], actions: [], errors: ui.errors };
+    // Keep the test tab active while other headless windows open. Actual
+    // control focus must still move via Enter and Escape in the product.
+    const focus = await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    assert(!focus.error, focus.error?.message);
     const section = "document.querySelector('[data-testid=project-meetings]')";
     const element = key => "document.querySelector('[data-testid=meeting-" + key + "]')";
     const state = value => waitFor(section + "?.dataset.state === '" + value + "'", value);
@@ -46,6 +50,7 @@ try {
     const activate = async key => {
       await waitFor('!!' + element(key) + ' && !' + element(key) + '.disabled', key);
       await evaluate(element(key) + '.focus()');
+      await waitFor(element(key) + ' === document.activeElement', 'focused ' + key);
       await press('Enter', 13);
     };
     const screen = async (name, required = []) => {
