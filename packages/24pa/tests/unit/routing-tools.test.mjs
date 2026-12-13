@@ -18,9 +18,9 @@ async function opened(options = {}) {
   const f = await routingFixture({ router: true, ...options }); cleanup.push(() => f.cleanup());
   return f;
 }
-async function setup(options = {}) {
+async function setup(options = {}, message) {
   const f = await opened(options);
-  await ownerMessage(f);
+  await ownerMessage(f, E, message);
   return { f, ...await leadTurn(f) };
 }
 const ITEMS = [{ quote: A, role: 'calendar', title: '日程查询' }, { quote: B, role: 'tasks', title: '待办清单' }];
@@ -182,10 +182,9 @@ describe('按原话逐项核对当日采纳版本', () => {
     }],
   ];
   describe.each(routes)('%s 按原话区分独立备忘、日程和采纳核对', (_name, decide) => {
-    it.each([memo, three])('正常办理修改意见 %s', async quote => {
-      const f = await opened();
-      await ownerMessage(f, E, quote);
-      const { call } = await leadTurn(f);
+    it.each([memo, three, '请把今天采纳的所有修改意见都整理成备忘', '请把今天采纳的所有修改意见，整理成备忘',
+      '请将今天采纳的所有评审反馈汇总成一份笔记'])('正常办理修改意见 %s', async quote => {
+      const { call } = await setup({}, quote);
       expect(await decide(call, [memoItem(quote)])).toEqual(['accepted']);
     });
     it.each([
@@ -193,16 +192,13 @@ describe('按原话逐项核对当日采纳版本', () => {
       [memo, all, 'refused'], [memo, '今天采纳的所有任务完成了吗', 'refused'],
       [three, '今天采纳的全部工作完成了吗', 'refused'], [memo, '今天采纳的所有项，哪些已经交付', 'refused'],
     ])('先整理修改意见，后续请求单独判断 %s %s', async (firstQuote, quote, expected) => {
-      const f = await opened();
-      await ownerMessage(f, E, firstQuote + '。另外' + quote + '？');
-      const { call } = await leadTurn(f);
+      const { f, call } = await setup({}, firstQuote + '。另外' + quote + '？');
       expect(await decide(call, [memoItem(firstQuote), calendarItem(quote)])).toEqual(['accepted', expected]);
       expect((await counts(f)).work_item).toBe(expected === 'accepted' ? 2 : 1);
     });
-    it.each(['今天采纳的所有项，分别完成了吗？', '今天采纳的全部，哪些已经交付？'])('量词有歧义时不能取得一般授权 %s', async quote => {
-      const f = await opened();
-      await ownerMessage(f, E, quote);
-      const { call } = await leadTurn(f);
+    it.each(['今天采纳的所有项，分别完成了吗？', '今天采纳的全部，哪些已经交付？',
+      '今天采纳的三项反馈整理任务都完成了吗？', '把今天采纳的三项意见整理成备忘，完成了吗？', '今天采纳的三项意见整理成备忘了吗？'])('量词有歧义时不能取得一般授权 %s', async quote => {
+      const { f, call } = await setup({}, quote);
       expect(await decide(call, [calendarItem(quote)])).toEqual(['refused']);
       expect(await counts(f)).toEqual(NOTHING);
     });

@@ -12,6 +12,16 @@ type PlanRead = 'today_first_accepted' | 'today_all_accepted';
 
 const question = (value: string) => value.normalize('NFKC').trim().replace(/[?。.!]+$/u, '').trim().toLowerCase();
 
+// A different object and a complete recording instruction are both required.
+// A noun such as “反馈整理任务” is not an instruction to record feedback.
+function recordsFeedback(before: string, detail: string): boolean {
+  if (!/(?:把|将)$/u.test(before)) return false;
+  const object = /^(?:修改|修订|评审|审阅)?(?:意见|批注|反馈),?(?:请)?(?:都|全部|分别|一起)?/u.exec(detail);
+  if (!object) return false;
+  const command = detail.slice(object[0].length);
+  return /^(?:整理|汇总|记录|写|做|保存|记|归档)(?:成|为|到|入)?(?:一条|一份|一个)?(?:备忘录?|笔记)(?=$|[.!;。]|,(?:另外|再|然后|同时))/u.test(command);
+}
+
 // A partial match can only require clarification. Granting access requires
 // one complete question, and an exact quote of that question.
 function planIntent(value: string | null | undefined): { scope: PlanRead; complete: boolean } | undefined {
@@ -31,8 +41,7 @@ function planIntent(value: string | null | undefined): { scope: PlanRead; comple
     // Only skip an explicit request to record editorial feedback. Unknown
     // nouns and punctuation still require clarification. Keep scanning the
     // original message so a later question cannot inherit general access.
-    if (/(?:所有|全部|各项|[三3]项)$/u.test(match[0])
-      && /^(?:修改|修订|评审|审阅)?(?:意见|批注|反馈)(?:整理|汇总|记录|写成|做成|保存|记为|归档)/u.test(detail)) continue;
+    if (/(?:所有|全部|各项|[三3]项)$/u.test(match[0]) && recordsFeedback(zh.slice(0, match.index), detail)) continue;
     return { scope: 'today_all_accepted', complete: match.index === 0 && progress.test(detail) };
   }
   const firstEn = 'first item i accepted today', prefix = 'was the ' + firstEn + ' ';
