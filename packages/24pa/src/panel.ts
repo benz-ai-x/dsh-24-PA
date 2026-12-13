@@ -1,6 +1,9 @@
+import { isPlanReadWork, planDeliveryWorkId } from './accepted-plan-result.js';
+import { planReadMetadata } from './run-history.js';
 import { randomUUID } from 'node:crypto';
 import type { DshContext } from './host.js';
 import type { PaRuntime } from './runtime.js';
+import type { Repos, WorkItemRow } from './repo.js';
 import { DIGEST_UNCONFIRMED_GRACE_MS } from './digest-service.js';
 import { ConfigError, CONFIG_FIELDS } from './config.js';
 import { FakeFeishuTransport } from './feishu.js';
@@ -213,14 +216,29 @@ function str(value: unknown): string | undefined {
   return text || undefined;
 }
 
+// Neither desktop list confers the original permission to read a plan answer.
+function panelWork(repos: Repos, work: WorkItemRow[]) {
+  return Promise.all(work.map(async item => await isPlanReadWork(repos, item) ? planReadMetadata(item) : item));
+}
+
 async function snapshot(runtime: PaRuntime): Promise<Record<string, unknown>> {
   return runtime.inspectWorkspace(async () => {
     const base = runtime.snapshot();
     const repos = runtime.repos;
+    const work = repos ? await repos.workItems.list(undefined, 50) : [];
+    const outbox = repos ? await repos.outbox.recent(20) : [];
+    const visibleWork = repos ? await panelWork(repos, work) : [];
+    const visibleOutbox = repos ? await Promise.all(outbox.map(async row => {
+      const id = planDeliveryWorkId(row);
+      const item = id && (work.find(w => w.id === id) ?? await repos.workItems.get(id));
+      if (!row.association?.acceptedPlanCheck && !(item && await isPlanReadWork(repos, item))) return row;
+      return { id: row.id, channel: row.channel, kind: row.kind, status: row.status, created_at: row.created_at,
+        content: { text: '请在原交办中重新核对采纳项及依据。' } };
+    })) : [];
     return {
       ...base,
-      work: repos ? await repos.workItems.list(undefined, 50) : [],
-      outbox: repos ? await repos.outbox.recent(20) : [],
+      work: visibleWork,
+      outbox: visibleOutbox,
       weixin: repos && runtime.workspace ? await runtime.weixin.snapshot() : null,
       // arch-4: the config field descriptors ride the snapshot so the form and
       // the voice list have one source (config.ts) — client.js carries no copy.
@@ -319,7 +337,10 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   },
   [PANEL_RPC.actions.workRecheck]: (runtime, payload) => runtime.recheckWork(payload),
   [PANEL_RPC.actions.workChange]: (runtime, payload) => runtime.changeWork(payload),
-  [PANEL_RPC.actions.workList]: runtime => runtime.inspectWorkspace(async () => ({ items: runtime.repos ? await runtime.repos.workItems.list(undefined, 100) : [] })),
+  [PANEL_RPC.actions.workList]: runtime => runtime.inspectWorkspace(async () => {
+    const repos = runtime.repos;
+    return { items: repos ? await panelWork(repos, await repos.workItems.list(undefined, 100)) : [] };
+  }),
   [PANEL_RPC.actions.testInject]: async (runtime, payload) => {
     const transport = runtime.getTransport();
     if (!transport || typeof (transport as FakeFeishuTransport).inject !== 'function') {

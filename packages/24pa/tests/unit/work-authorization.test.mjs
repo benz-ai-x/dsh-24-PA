@@ -46,6 +46,14 @@ it('核对采纳项必须持有有效的单项授权，不能从旧入口、角�
   const check = (extra = {}) => authorizeWorkAction({ registrations, action, args: { action }, mandate, mandateState: 'active',
     owner: OWNER, sources: SOURCES, recipient: RECIPIENT, ...extra });
   expect(check()).toMatchObject({ allowed: true, args: { action } });
+  const selected = { ref: planItem, targets: [TEAM] };
+  const multi = entries => ({ ...mandate, capabilities: [grant(action, { planItems: entries })] });
+  const both = multi([selected, { ref: { ...planItem, itemId: 'B' }, targets: null }]);
+  expect(check({ mandate: both }).allowed).toBe(true);
+  refused(check({ mandate: both, args: { action, itemId: 'B' } }));
+  refused(check({ mandate: both, action: 'planning_context' }));
+  refused(check({ mandate: both, mandateState: 'revoked' }));
+  for (const entries of [[], Array(4).fill(selected), [{ ref: planItem }], [null]]) refused(check({ mandate: multi(entries) }));
   for (const other of [null, ITEM, { ...mandate, access: undefined }, { ...mandate, capabilities: [grant(action)] }])
     refused(check({ mandate: other }));
   for (const args of [{ itemId: 'B' }, { sourceId: 'todo-list' }, { version: 4 }]) refused(check({ args: { action, ...args } }));

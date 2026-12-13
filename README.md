@@ -157,7 +157,9 @@ On both paths, 24PA tries to resume a professional Worker in its original sessio
 
 ### Checking a commitment or note approval
 
-In the isolated workspace above, adopt today's plan and ask “Was the first item I accepted today just scheduled, or has it been delivered?” Quote the result and ask “Which record supports that?” 24PA checks the original accepted revision. A one-hour calendar event proves the time was reserved. Delivery needs evidence from the review against the expected outcome.
+In the isolated workspace above, adopt today's plan and ask the owner's Feishu entry “Have I completed my top three priorities today?” 24PA checks the one to three items you selected. Quote the result and ask “Which record supports that?” The reply uses the original selection even after midnight or a revision. To check only the first item, ask “Was the first item I accepted today just scheduled, or has it been delivered?”
+
+A calendar event shows time reserved. A ticked task shows task status. Look for the document revision, submission and acceptance for each outcome. The reply explains any missing evidence. Moving work to tomorrow still requires your confirmation.
 
 Approving a handwritten note leaves each proposed action pending separate consent. The [desktop plugin interface](packages/24pa/README.md#checking-revisions-and-evidence) shows the approved revision, review scope and individual authorizations. These features apply to the SQLite source checkout.
 

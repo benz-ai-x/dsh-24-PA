@@ -2,6 +2,7 @@ import { meetingDetail, assertMeetingSource } from './meeting-material.js';
 import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
 import { noteOperationKey, noteRequest, registerNoteAction, candidateDestination, candidateFingerprint, type CandidateSources } from './candidate-target.js';
 import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js';
+import { hiddenPlanningItems, visiblePlanning } from './planning-projection.js';
 import { readLedgerObject } from './ontology-records.js';
 import { readMemoryObject } from './ontology-memory.js';
 import type { ObjectRef, ObjectView } from './ontology-types.js';
@@ -78,6 +79,8 @@ import type { TodoPage } from './todo-page.js';
 import { calendarGrant, calendarReference } from './calendar-reference.js';
 import { bindCalendarInstruction } from './calendar-instruction.js';
 import { ChangedWork, currentWork, panelSourceActions, workActions } from './ontology-business.js';
+import { planQuestionScope } from './accepted-plan-read.js';
+import { isPlanReadWork, planReadCompletion, planReadHold } from './accepted-plan-result.js';
 import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, isPilotPolicy, knownTenant, pilotPolicy } from './ontology-worker.js';
 import { pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
 import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
@@ -104,7 +107,7 @@ import { fixedPlanningWindow } from './work-planning-validation.js';
 import { ExternalOperations, isCandidateOperation } from './external-operations.js';
 import { noteDerivedContent } from './note-derivation.js';
 import { OutboxDelivery, DeliveryHeld, checkDeliveryHold } from './outbox-delivery.js';
-import { RunHistory } from './run-history.js';
+import { planReadMetadata, RunHistory } from './run-history.js';
 import { WaitingFollowups } from './waiting-followups.js';
 import { TaskTemplates } from './task-templates.js';
 import { TaskLifecycle } from './task-lifecycle.js';
@@ -402,7 +405,9 @@ export class PaRuntime {
       await this.recordConnectionEvidence(`${row.channel}.${row.channel === 'wecom' ? 'push' : 'send'}`, '平台已接纳一条出站消息；不代表已读。',
         { target: row.target, outboxId: row.id, deliveryId: messageId, nativeMessageId: row.channel === 'feishu' ? messageId : null });
     },
-    beforeSend: async row => await this.planResults.beforeSend(row) ?? await this.weixin.beforeSend(row),
+    beforeSend: async row => await this.planResults.beforeSend(row) ?? await this.weixin.beforeSend(row)
+      ?? await planReadHold(this.repos!, row, item => this.readAcceptedEvidence(item),
+        async item => assertRoutedEntry(this.entryContext((await this.ontologyWorkspace()).workspaceId), item, 'identify')),
     updated: row => this.planResults.updated(row),
     adapters: {
       weixin: { available: () => !this.closed && !!this.workspace, supports: kind => kind === 'text', send: row => this.weixin.send(row, () => this.planResults.prepareSend(row)) },
@@ -791,7 +796,9 @@ export class PaRuntime {
     repo: () => this.repos!.workPlanning, timeZone: () => this.config!.timeZone,
     todos: () => this.sourceTodo.query({ status: 'all', deadline: 'all' }, true, false),
     calendar: args => this.sourceCalendar.all(args),
-    work: () => this.repos!.workItems.list(undefined, 1000), waiting: () => this.repos!.waiting.list('waiting'),
+    work: () => this.repos!.workItems.forPlanning(1000),
+    hiddenItems: items => hiddenPlanningItems(this.repos!, this.sourceRegistry, items),
+    waiting: () => this.repos!.waiting.list('waiting'),
     bufferMinutes: () => this.digest.preferenceBufferMinutes(),
     isBackground: async id => (await this.repos!.digests.workSource(id))?.kind === 'schedule',
     ownerInput: item => this.adoptedOwnerInput(item),
@@ -811,8 +818,9 @@ export class PaRuntime {
     try {
       // Evidence in a saved revision requires the caller and source checks of ontologyRead.
       // This also covers previous-day snapshots and receipts returned by an idempotent replay.
-      return JSON.parse(JSON.stringify(await operation, function (key, value) {
-        if (key === 'observation' || key === 'outcomeEvidence') return undefined;
+      const result = await visiblePlanning(await operation, this.repos!, this.sourceRegistry);
+      return JSON.parse(JSON.stringify(result, function (key, value) {
+        if (key === 'observation' || key === 'outcomeEvidence' || key === 'outcomeGaps') return undefined;
         if (key === 'operationId' && this.kind === 'calendar' && this.purpose === 'schedules') return undefined;
         return value;
       }));
@@ -1142,7 +1150,7 @@ export class PaRuntime {
   }
 
   private skillBusinessAction(action: string): WorkerActionHandler {
-    if (action === 'accepted_item_evidence') throw new Error('核对采纳首项只对获准的日程编排 Worker 开放。');
+    if (action === 'accepted_item_evidence') throw new Error('核对采纳项只对获准的日程编排 Worker 开放。');
     if (['skill_run', 'skill_resource', 'skill_wait'].includes(action)) throw new Error('运行控制与资源读取不作为额外业务动作授权。');
     const matches = this.roles.list().filter(role => role.id !== 'skill' && role.available && this.config?.enabledWorkers.includes(role.id) && Object.hasOwn(role.actions, action));
     const handlers = [...new Set(matches.map(role => role.actions[action]!))];
@@ -1739,7 +1747,7 @@ export class PaRuntime {
     const candidate = await readWorkspaceConfiguration(real);
     const candidateRoles = await this.prepareRoles(real);
     const { db, postgresDsn } = await this.openDatabaseFor(real, candidate);
-    const repos = createRepos(db);
+    const repos = createRepos(db, this.sourceRegistry);
     // Keep notices and interrupted inputs on the target ledger, even before the target is active.
     const recoverInterrupted = (retained?: ReadonlySet<string>) => InboxLifecycle.recover(repos.inbox, row => this.turnTookWork(row, db, repos), async (row, taken) => {
       await repos.outbox.enqueue({
@@ -2439,7 +2447,9 @@ export class PaRuntime {
           const previous = run.snapshot.fromRunId ? await this.repos!.workerRuns.get(run.snapshot.fromRunId) : null;
           await this.repos!.workerRuns.freeze(run.id, { resumedInSession: item.child_session_id, fromRunId: previous?.id ?? null,
             original: previous?.snapshot.execution ?? null, selectedSkill: selected, instruction: input });
-          if (previous) input += '\n\n原执行和核对依据（仅续办未完成项）：\n' + JSON.stringify(await this.repos!.workerRuns.continuation(item.id));
+          // A plan check must read the pinned selection again. A previous turn
+          // may contain a now-restricted item, even when another is still visible.
+          if (previous && !await isPlanReadWork(this.repos!, item)) input += '\n\n原执行和核对依据（仅续办未完成项）：\n' + JSON.stringify(await this.repos!.workerRuns.continuation(item.id));
         }
       }
       input += '\n\n沿原交办完成剩余工作；核对原会话和已保存动作，已成功步骤不重做，未知结果先核对。使用 pa24_run progress 报告真实阶段、已完成内容和下一步；缺信息或外部结果时使用 wait。';
@@ -2467,7 +2477,8 @@ export class PaRuntime {
     },
     track: item => this.trackWorkItem(item),
     completion: { workspacePath: () => this.workspace!.statePath,
-      resolve: (item, failed) => todoCompletion(this.repos!, item, failed),
+      resolve: async (item, failed) => await todoCompletion(this.repos!, item, failed)
+        ?? await planReadCompletion(this.repos!, item, failed, current => this.readAcceptedEvidence(current)),
       read: item => new WorkCompletionHistory(this.ctx, async work => (await this.repos!.modelBudget.releases(work.active_worker_run_id ?? ''))
         .filter(row => row.run_id === work.active_worker_run_id && row.work_item_id === work.id && row.session_id === (work.child_session_id ?? work.id) && row.status === 'used' && row.record.consumedAt && row.record.executionId === work.execution_id)
         .map(row => ({ messageId: row.native_message_id, consumedAt: row.record.consumedAt! }))).read(item),
@@ -2685,6 +2696,7 @@ export class PaRuntime {
         source: 'feishu',
         kind: event.kind === 'card' ? 'card' : 'message',
         payload: event,
+        planTimeZone: event.kind === 'message' && planQuestionScope(event.text) ? config.timeZone : undefined,
       });
       if (!inserted) {
         // Platform redelivery of an event we already own; never process twice.
@@ -2773,7 +2785,7 @@ export class PaRuntime {
         const ids = weixinWorkIds(payload.text);
         if (ids.length) {
           const item = ids.length === 1 && await this.repos!.workItems.get(ids[0]!);
-          if (!item || !this.remoteBusinessWork(item, identity.sessionId)) return this.rejectWeixinReference(row, identity);
+          if (!item || !await this.remoteBusinessWork(item, identity.sessionId)) return this.rejectWeixinReference(row, identity);
         }
         // An unquoted control request is handled with pa24_jobs. It may
         // concern an earlier, non-routed work item. No implicit "latest".
@@ -2968,7 +2980,8 @@ export class PaRuntime {
     }
   }
 
-  private remoteBusinessWork(item: WorkItemRow, sessionId: string): boolean {
+  private async remoteBusinessWork(item: WorkItemRow, sessionId: string): Promise<boolean> {
+    if (await isPlanReadWork(this.repos!, item)) return false;
     if (item.origin === 'weixin' || item.delivery === 'weixin') {
       const binding = this.weixin.remote(sessionId);
       if (!binding?.enabled || binding.state !== 'active' || binding.workspace_id !== this.backupWorkspaceId
@@ -3943,7 +3956,10 @@ export class PaRuntime {
       if (!config.extraBusinessSkills.includes(skillName)) throw new Error(`任务 skill ${skillName} 未在 extraBusinessSkills 放行面内；请先在工作区配置放行。`);
       skillDefinition = await this.skillCatalog.resolveForAgentRun(skillName, ['pa24_work', 'pa24_memory']);
     }
-    if (args.parentWorkId && !await this.repos!.workItems.get(args.parentWorkId)) throw new Error('关联的原交办不存在。');
+    if (args.parentWorkId) {
+      const parent = await this.repos!.workItems.get(args.parentWorkId);
+      if (!parent || (role === 'weixin-access' && !await this.remoteBusinessWork(parent, agent.id))) throw new Error('关联的原交办不存在。');
+    }
     const title = text(args.title, 200);
     const instruction = text(args.instruction);
     const ownerInput = role === 'weixin-access' || ['calendar', 'reminders'].includes(args.worker)
@@ -4197,6 +4213,16 @@ export class PaRuntime {
     });
   }
 
+  /** A job number is not an entry credential. A desktop history view can
+   * show status, but only the verified original conversation can act by chat. */
+  private async originalPlanEntry(item: WorkItemRow, agent: DshAgent) {
+    if (agent.id !== this.accessSessionId || agent.id !== item.parent_session_id) return false;
+    try {
+      await assertRoutedEntry(this.entryContext((await this.ontologyWorkspace()).workspaceId), item, 'identify');
+      return true;
+    } catch { return false; }
+  }
+
   async changeWork(input: Record<string, unknown>, requester?: DshAgent): Promise<unknown> {
     return this.executions.run(async () => {
       if (requester) await this.assertCall(requester);
@@ -4208,24 +4234,33 @@ export class PaRuntime {
       return this.gate(`work-control:${id}`, async () => {
         const controls = this.repos!.workControls, item = await this.repos!.workItems.get(id);
         if (!item) throw new Error('原交办不存在。');
-        if (requester && this.weixin.remote(requester.id) && (!this.remoteBusinessWork(item, requester.id) || input.op === 'review')) throw new Error('此交办或核对操作仅可在电脑端办理。');
+        if (requester && this.weixin.remote(requester.id) && (!await this.remoteBusinessWork(item, requester.id) || input.op === 'review')) throw new Error('此交办或核对操作仅可在电脑端办理。');
         if (item.id.startsWith('pa24-material-') && !['review', 'new-goal'].includes(String(input.op))) throw new Error('资料直接操作请在原资料详情核对回执并明确重试；不能启动或接续模型 Worker。');
+        const planRead = await isPlanReadWork(this.repos!, item);
+        if (planRead && requester && !await this.originalPlanEntry(item, requester)) throw new Error('原交办不存在。');
+        // Replayed controls also contain the entire pre-revocation work/run.
+        const response = (result: unknown, repeated = false) => {
+          const saved = result as { work?: WorkItemRow; workId?: string };
+          const value = !planRead ? result as object : input.op === 'new-goal'
+            ? { workId: saved.workId } : { work: planReadMetadata(saved.work ?? item) };
+          return { ...value, ...(repeated ? { repeated: true } : {}), workspaceBinding: this.workspaceBinding };
+        };
         const { workspaceBinding: _binding, ...stable } = input;
         const hash = createHash('sha256').update(JSON.stringify(stable)).digest('hex');
         const claimed = await controls.prepare(requestId, hash, id, Number(input.expectedRevision), stable);
         if (!claimed.fresh) {
-          if (claimed.row.record.phase === 'completed') return { ...claimed.row.record.result as object, repeated: true, workspaceBinding: this.workspaceBinding };
+          if (claimed.row.record.phase === 'completed') return response(claimed.row.record.result, true);
           throw new Error(claimed.row.record.error ?? '原操作已经接纳或结果待核对，请查看原交办，不重复发送。');
         }
         try {
           let result: unknown;
           if (input.op === 'review') {
             result = await this.repos!.workerRuns.review(claimed.row, input);
-            return { ...result as object, workspaceBinding: this.workspaceBinding };
+            return response(result);
           }
           if (input.op === 'accept' || input.op === 'return') {
             result = await controls.acceptance(claimed.row, Number(input.expectedRevision), input.op, text(input.instruction, 4000));
-            return { ...result as object, workspaceBinding: this.workspaceBinding };
+            return response(result);
           } else if (input.op === 'new-goal') {
             const parent = requester ? { agent: requester } : await this.ctx.sessionController.resolveAgent(await this.openLocalSession());
             if ('error' in parent) throw parent.error;
@@ -4238,6 +4273,7 @@ export class PaRuntime {
               if (item.status !== 'stopped') await this.workLifecycle.stop(id);
               await this.inboxLifecycle.cancelTarget(item.child_session_id ?? item.id, '本人要求停止交办。');
             } else {
+              if (planRead) await this.readAcceptedEvidence(item);
               const instruction = text(input.instruction, 20000);
               const ownerInput = requester ? await this.captureOwnerInput(requester)
                 : { kind: 'panel' as const, sourceId: requestId, authority: this.planConversationAuthority(), messages: [{ id: requestId, text: instruction }] };
@@ -4246,7 +4282,7 @@ export class PaRuntime {
             result = { work: await this.repos!.workItems.get(id), run: await this.repos!.workerRuns.current(id) };
           }
           await controls.settle(claimed.row, 'completed', result);
-          return { ...result as object, workspaceBinding: this.workspaceBinding };
+          return response(result);
         } catch (error) {
           await controls.settle(claimed.row, (error as { outcome?: string }).outcome === 'rejected' ? 'failed' : 'unknown', undefined, (error as Error).message).catch(() => {});
           throw error;
@@ -4275,16 +4311,27 @@ export class PaRuntime {
       const repos = this.repos!;
       if (args.action === 'list') {
         const items = await repos.workItems.list(undefined, 50);
-        if (remote) return { items: items.filter(item => this.remoteBusinessWork(item, agent.id)).map(item => this.remoteWorkView(item)) };
         const visible = [];
-        for (const item of items) if (await this.visibleMaterialWork(item, role === 'local-robot')) visible.push(item);
-        return { items: visible.map(({ instruction, result_ref, ...view }) => view) };
+        for (const item of items) {
+          if (remote) {
+            if (await this.remoteBusinessWork(item, agent.id)) visible.push(this.remoteWorkView(item));
+          } else if (await isPlanReadWork(repos, item)) {
+            if (role === 'local-robot' || await this.originalPlanEntry(item, agent)) visible.push(planReadMetadata(item));
+          } else if (await this.visibleMaterialWork(item, role === 'local-robot')) {
+            const { instruction, result_ref, ...view } = item;
+            visible.push(view);
+          }
+        }
+        return { items: visible };
       }
       const id = String(args.workId ?? '');
       const item = await repos.workItems.get(id);
       if (!item) throw new Error('事项不存在。');
-      if (remote && !this.remoteBusinessWork(item, agent.id)) throw new Error('事项不存在。');
+      if (remote && !await this.remoteBusinessWork(item, agent.id)) throw new Error('事项不存在。');
       if (!await this.visibleMaterialWork(item, role === 'local-robot')) throw new Error('事项不存在。');
+      const planRead = await isPlanReadWork(repos, item);
+      if (planRead && !(role === 'local-robot' && args.action === 'inspect') && !await this.originalPlanEntry(item, agent))
+        throw new Error('事项不存在。');
       if (remote) {
         const owner = await this.captureOwnerInput(agent);
         const ids = owner?.messages.length === 1 ? weixinWorkIds(owner.messages[0]!.text) : [];
@@ -4317,6 +4364,7 @@ export class PaRuntime {
         return { workId: id, status: 'stopped' };
       }
       if (args.action === 'continue') {
+        if (planRead) await this.readAcceptedEvidence(item);
         await this.workLifecycle.resume(id, text(args.instruction ?? '请继续处理本事项。', 2000), false, await this.captureOwnerInput(agent));
         return { workId: id, status: 'running' };
       }

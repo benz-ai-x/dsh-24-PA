@@ -1,7 +1,9 @@
+import type { SourceRegistry } from '../source-registry.js';
 import { SourceProjectionRepo } from './source-projection.js';
 import { ActionOperationRepo } from './work.js';
+import { readPlanningReceipts, type PlanningWork } from './planning-receipts.js';
 import type { PaDb } from '../db.js';
-import type { DailyWorkReview, PlanningContent } from '../work-planning-model.js';
+import type { DailyWorkPlan, DailyWorkReview, PlanningContent } from '../work-planning-model.js';
 
 export interface PlanningRow<T extends PlanningContent = PlanningContent> {
   id: string; revision: number; content: T; work_item_id: string; updated_at: Date;
@@ -10,7 +12,7 @@ export interface PlanningRow<T extends PlanningContent = PlanningContent> {
 /** Current records and immutable revisions commit together. A replay returns
  * its original receipt, never overwrites a more recent owner decision. */
 export class WorkPlanningRepo {
-  constructor(private readonly db: PaDb) {}
+  constructor(private readonly db: PaDb, private readonly registry?: SourceRegistry) {}
   get storage() { return this.db.kind; }
 
   async get<T extends PlanningContent>(id: string): Promise<PlanningRow<T> | null> {
@@ -22,6 +24,20 @@ export class WorkPlanningRepo {
     return row ? { ...row.record, updated_at: new Date(row.record.updated_at) } : null;
   }
 
+  /** Compatibility for messages queued before the inbox pinned the adoption.
+   * Never guess the order of equal timestamps on an old ledger. */
+  async acceptedRevisionAt(date: string, timeZone: string, at: Date): Promise<number> {
+    const id = `day:${timeZone}:${date}`;
+    const { rows } = await this.db.query<{ revision: number; record: PlanningRow<DailyWorkPlan>; created_at: Date }>(`select revision, record, created_at
+      from pa24.work_planning_revision where record_id = $1 and created_at <= $2 order by revision desc limit 1`, [id, at]);
+    const row = rows[0], version = row?.record.content.accepted?.revision;
+    if (row?.created_at.getTime() === at.getTime()) throw new Error('收信与采纳顺序无法核实，请重新询问。');
+    if (!row || row.record.id !== id || row.record.revision !== row.revision || !version
+      || !Number.isSafeInteger(version) || version < 1 || version > row.revision)
+      throw new Error('原请求时尚无可核实的主人采纳计划。');
+    return version;
+  }
+
   async receipt<T extends PlanningContent>(requestKey: string): Promise<PlanningRow<T> | null> {
     const row = (await this.db.query<{ record: PlanningRow<T> }>('select record from pa24.work_planning_revision where request_key = $1', [requestKey])).rows[0];
     return row ? { ...row.record, updated_at: new Date(row.record.updated_at) } : null;
@@ -29,6 +45,8 @@ export class WorkPlanningRepo {
 
   locations(id: string) { return new SourceProjectionRepo(this.db).locations(id); }
   operation(id: string) { return new ActionOperationRepo(this.db).get(id); }
+
+  workReceipts(work: PlanningWork) { return readPlanningReceipts(this.db, work, this.registry); }
 
   /** An older acceptance may have been reviewed before the currently visible one. */
   async reviewForAcceptance(id: string, acceptedRevision: number): Promise<PlanningRow<DailyWorkReview> | null> {

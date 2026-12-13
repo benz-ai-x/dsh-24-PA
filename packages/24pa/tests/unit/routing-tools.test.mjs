@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { localDay } from '../../lib/calendar-time.js';
 import { sourceScopeFingerprint } from '../../lib/source-config.js';
 import { randomUUID } from 'node:crypto';
 import { wordCount } from '../../lib/word-count.js';
@@ -17,9 +18,9 @@ async function opened(options = {}) {
   const f = await routingFixture({ router: true, ...options }); cleanup.push(() => f.cleanup());
   return f;
 }
-async function setup(options = {}) {
+async function setup(options = {}, message) {
   const f = await opened(options);
-  await ownerMessage(f);
+  await ownerMessage(f, E, message);
   return { f, ...await leadTurn(f) };
 }
 const ITEMS = [{ quote: A, role: 'calendar', title: '日程查询' }, { quote: B, role: 'tasks', title: '待办清单' }];
@@ -37,6 +38,275 @@ const counts = async f => Object.fromEntries(await Promise.all([
   ['routing_decision', 'accept'], ['work_item', null], ['work_mandate', null], ['work_input', null], ['routing_receipt', null], ['run_launch', null],
 ].map(async ([table, kind]) => [table, (await f.rows(`select 1 as row from pa24.${table}${kind ? ` where kind = '${kind}'` : ''}`)).length])));
 const mandateOf = async (f, workItemId) => (await f.rt.repos.workMandates.forWork(workItemId)).snapshot;
+
+describe('按原话逐项核对当日采纳版本', () => {
+  const all = '今天最重要的三件事完成了吗';
+  const first = '查一下今天采纳的第一项工作，告诉我它只排了时间，还是已经交付';
+  const route = async (text, read, quote = text, extra = {}, legacy = false) => {
+    const f = await opened({ tenantKey: 'tenant' });
+    const timeZone = f.rt.config.timeZone;
+    const now = new Date(), date = localDay(now, timeZone).date;
+    const items = ['b', 'a'].map(id => ({ id, title: '重点' + id, outcome: '成果' + id, references: [] }));
+    const accepted = { revision: 1, items, confirmedAt: now.toISOString(),
+      confirmation: '采纳两项', evidence: { focusRevision: 0 } };
+    await f.rt.repos.workPlanning.save(`day:${timeZone}:${date}`, 0, { date, timeZone, accepted }, 'adopt', 'plan');
+    await ownerMessage(f, E, text);
+    // A different selection became current before the Lead handled the message.
+    const changed = { ...accepted, revision: 2, items: [items[1]] };
+    await f.rt.repos.workPlanning.save(`day:${timeZone}:${date}`, 1, { date, timeZone, accepted: changed }, 'adopt2', 'plan2');
+    if (legacy) await f.rows("update pa24.inbox set payload=json_remove(payload, '$.receivedPlan') where event_id=$1", [E]);
+    // SQLite clocks can assign both writes the very same millisecond.
+    await f.rows("update pa24.work_planning_revision set created_at=(select created_at from pa24.inbox where event_id=$1) where request_key='plan2'", [E]);
+    const { call } = await leadTurn(f);
+    const [result] = ok(await call('pa24_route', { items: [{ quote, role: 'calendar', title: all }],
+      decisions: [{ quote, line: '核对成果', read, ...extra }] })).results;
+    return { f, result };
+  };
+
+  it.each([
+    ['今天采纳的第一项工作完成了吗？只看第一项', undefined, '今天采纳的第一项工作完成了吗'],
+    [all + '，只看第一项', undefined, all],
+    ['今天采纳的第1项工作完成了吗？只看第1项', undefined, '今天采纳的第1项工作完成了吗'],
+    ['今天采纳的 第一项工作完成了吗', undefined, '第一项工作'],
+    ['今天采纳的三项都完成了吗？', undefined], ['今天采纳的各项进展如何？', undefined],
+    ['今天采纳的所有任务完成了吗？', undefined],
+    [all, undefined], [first, undefined, '今天采纳的第一项工作'], [all, undefined, '今天最重要的三件事'],
+    [first, 'today_all_accepted'], [all, 'today_first_accepted'], ['今天有哪些日程', 'today_all_accepted'],
+    ['不要查，' + all, 'today_all_accepted', all], ['转述“' + all + '”', 'today_all_accepted', all],
+    [all + '，只看第一项', 'today_all_accepted', all], [all, 'today_all_accepted', all, { writes: [] }],
+    [all, 'today_all_accepted', all, { targets: [] }],
+  ])('不能从标题、局部引文或错误范围接纳 %s / %s', async (...input) => {
+    const { f, result } = await route(...input);
+    expect(result).toMatchObject({ outcome: 'refused' });
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
+  it.each([first, '今天采纳的第一项工作完成了吗？只看第一项'])('不能截去上下文后借兼容委派索取整份计划 %s', async message => {
+    const f = await opened();
+    await ownerMessage(f, E, message);
+    const { call } = await leadTurn(f);
+    ok(await call('pa24_route', { items: [{ quote: '今天采纳的第一项工作', role: 'calendar', title: '查重点' }] }));
+    const attempted = await call('pa24_delegate', { worker: 'calendar', title: '查重点', instruction: message });
+    expect(JSON.stringify(attempted)).toContain('pa24_route');
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
+  it('升级前缺少采纳编号，同毫秒无法还原先后时拒绝猜测', async () => {
+    const { result, f } = await route(first, 'today_first_accepted', first, {}, true);
+    expect(result).toMatchObject({ outcome: 'refused', reason: expect.stringMatching(/顺序无法核实/) });
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
+  it.each(['今天采纳的三项都完成了吗？', '今天采纳的各项进展如何？'])('省略重点名词也不能用兼容委派取得完整规划 %s', async message => {
+    const f = await opened();
+    await ownerMessage(f, E, message);
+    const { call } = await leadTurn(f);
+    ok(await call('pa24_route', { items: [{ quote: message, role: 'calendar', title: '查重点' }] }));
+    const attempted = await call('pa24_delegate', { worker: 'calendar', title: '查重点', instruction: message });
+    expect(JSON.stringify(attempted)).toContain('pa24_route');
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
+  it('入账时尚未采纳，同一消息重投也不能补取后来才有的版本', async () => {
+    const f = await opened(), { timeZone } = f.rt.config;
+    const date = localDay(new Date(), timeZone).date;
+    await ownerMessage(f, E, all);
+    const accepted = { revision: 1, confirmedAt: new Date().toISOString(), confirmation: '采纳', evidence: { focusRevision: 0 },
+      items: [{ id: 'later', title: '后续事项', outcome: '后续成果', references: [] }] };
+    await f.repos.workPlanning.save(`day:${timeZone}:${date}`, 0, { date, timeZone, accepted }, 'adopt', 'plan');
+    await f.inject(E, all);
+    const { call } = await leadTurn(f);
+    const [result] = ok(await call('pa24_route', { items: [{ quote: all, role: 'calendar', title: all }],
+      decisions: [{ quote: all, line: '核对成果', read: 'today_all_accepted' }] })).results;
+    expect(result).toMatchObject({ outcome: 'refused', reason: expect.stringMatching(/原请求时尚无/) });
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
+  it.each(['今天采纳的第一项工作完成了吗？只看第一项', all])('核对范围需澄清时，独立的待办项仍可接单 %s', async question => {
+    const f = await opened();
+    await ownerMessage(f, E, question + '。另外' + B);
+    const { call } = await leadTurn(f);
+    const quote = question.split('？')[0];
+    const { results } = ok(await call('pa24_route', {
+      items: [{ quote, role: 'calendar', title: '核对重点' }, ITEMS[1]],
+      decisions: [{ quote, line: '核对进度' }, { quote: B, line: LINE_B }],
+    }));
+    expect(results.map(r => r.outcome)).toEqual(['refused', 'accepted']);
+    const grant = await mandateOf(f, results[1].workId);
+    expect(grant.capabilities.map(c => c.name)).toContain('task_list');
+    expect(grant.capabilities.map(c => c.name)).not.toContain('planning_context');
+    expect((await counts(f)).work_item).toBe(1);
+  });
+
+  it('独立待办可由兼容委派办理，不能取得同信核对项的读取能力', async () => {
+    const f = await opened();
+    await ownerMessage(f, E, all + '？另外' + B);
+    const { call } = await leadTurn(f);
+    ok(await call('pa24_route', { items: [ITEMS[1]] }));
+    const { workId } = ok(await call('pa24_delegate', { worker: 'tasks', title: '到期待办', instruction: B }));
+    const grant = await mandateOf(f, workId);
+    expect(grant.capabilities.map(c => c.name)).toContain('task_list');
+    expect(grant.capabilities.map(c => c.name)).not.toContain('planning_context');
+  });
+
+  it.each(['今天最重要的三件事', '完成了吗'])('完整核对问题不能截取片段换成有写权限的角色 %s', async quote => {
+    const f = await opened();
+    await ownerMessage(f, E, all + '？');
+    const { call } = await leadTurn(f);
+    ok(await call('pa24_route', { items: [{ quote, role: 'memo', title: '备忘' }] }));
+    const attempted = await call('pa24_delegate', { worker: 'memo', title: '备忘', instruction: quote });
+    expect(attempted.isError).toBe(true);
+    expect(JSON.stringify(attempted)).toContain('pa24_route');
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
+  const memo = '请把今天采纳的所有修改意见整理成备忘';
+  const three = '请把今天采纳的三项修改意见整理成备忘';
+  const memoItem = quote => ({ quote, role: 'memo', title: '整理备忘' });
+  const calendarItem = quote => ({ quote, role: 'calendar', title: quote === A ? '日程查询' : '核对成果' });
+  const decision = ({ quote, title }) => ({ quote, line: title });
+  // Compare the two ways of deciding the final item. Compatibility
+  // delegation requires exactly one undecided item to remain.
+  const routes = [
+    ['pa24_route', async (call, items) => {
+      const { results } = ok(await call('pa24_route', { items, decisions: items.map(decision) }));
+      return results.map(row => row.outcome);
+    }],
+    ['pa24_delegate', async (call, items) => {
+      const prior = items.slice(0, -1), { role, title, quote } = items.at(-1);
+      const initial = ok(await call('pa24_route', { items, ...(prior.length && { decisions: prior.map(decision) }) }));
+      const attempt = await call('pa24_delegate', { worker: role, title, instruction: quote });
+      if (attempt.isError) expect(JSON.stringify(attempt)).toContain('pa24_route');
+      else expect(ok(attempt).status).toBe('queued');
+      return [...(prior.length ? initial.results.map(row => row.outcome) : []), attempt.isError ? 'refused' : 'accepted'];
+    }],
+  ];
+  describe.each(routes)('%s 按原话区分独立备忘、日程和采纳核对', (_name, decide) => {
+    it.each([memo, three, '请把今天采纳的所有修改意见都整理成备忘', '请把今天采纳的所有修改意见，整理成备忘',
+      '请将今天采纳的所有评审反馈汇总成一份笔记'])('正常办理修改意见 %s', async quote => {
+      const { call } = await setup({}, quote);
+      expect(await decide(call, [memoItem(quote)])).toEqual(['accepted']);
+    });
+    it.each([
+      [memo, A, 'accepted'], [three, A, 'accepted'],
+      [memo, '明天的项目进度会几点开', 'accepted'], [three, '明天的产品评审会几点开始', 'accepted'],
+      [memo, '冲突什么时候结束', 'refused'], [memo, '明天的会议几点开', 'accepted'], [memo, '查一下翻译协会', 'refused'],
+      [memo, '明天有空吗', 'accepted'], [three, '查明天的重点项目会议', 'accepted'],
+      [memo, '不要查我的日历', 'refused'], [three, '别查明天的会议', 'refused'],
+      [memo, '只查未登记的日历', 'refused'],
+      [memo, A, 'accepted', '，并'], [three, A, 'accepted', '，顺便'],
+      [memo, all, 'refused', '，并'],
+      [memo, '查一下12月15日的会议', 'accepted'], [three, '查一下明天的会议几点结束', 'accepted'],
+      [three, '查一下今天我选定的全部重点的交付进度和日程安排', 'refused', '，并'],
+      [three, '查一下今天已选中的三项重点各自的交付进度和明天的日程', 'refused'],
+      [memo, '查一下明天的项目进度会几点开', 'accepted', '。另外，'],
+      [memo, '查一下明天的项目进展会', 'accepted', '。另外'],
+      [three, '核对这三项计划各自的排期和成果证据', 'refused', '，并'],
+      [three, '核对今天已采纳的这三项各自有无验收凭证', 'refused', '，并'],
+      [memo, all, 'refused'], [memo, '今天采纳的所有任务完成了吗', 'refused'],
+      [three, '今天采纳的全部工作完成了吗', 'refused'], [memo, '今天采纳的所有项，哪些已经交付', 'refused'],
+    ])('先整理修改意见，后续请求单独判断 %s %s %s %s', async (firstQuote, quote, expected, join = '。另外') => {
+      const { f, call } = await setup({}, firstQuote + join + quote + '？');
+      expect(await decide(call, [memoItem(firstQuote), calendarItem(quote)])).toEqual(['accepted', expected]);
+      expect((await counts(f)).work_item).toBe(expected === 'accepted' ? 2 : 1);
+      if (expected === 'accepted') {
+        const [row] = await f.rows("select id from pa24.work_item where role = 'calendar'");
+        const grant = await mandateOf(f, row.id);
+        expect(grant.access).toBe('item');
+        expect(grant.capabilities.map(c => c.name)).toEqual(['calendar_busy', 'calendar_query']);
+        expect(grant.capabilities.every(c => c.effect === 'read')).toBe(true);
+      }
+    });
+    it.each([
+      ['今天采纳的三项分别完成了吗？另外查明天的日程', '查明天的日程', 'accepted'],
+      ['今天最重要的三件事完成了吗？另外我已经知道明天的会议几点开。', '我已经知道明天的会议几点开', 'refused'],
+      ['今天最重要的三件事完成了吗？另外我明天有空。', '我明天有空', 'refused'],
+      ['今天最重要的三件事完成了吗？另外查日程。不要列待办。', '查日程', 'accepted'],
+      ['今天最重要的三件事完成了吗？另外查日程。仅限研发日历', '查日程', 'refused'],
+      ['今天最重要的三件事完成了吗？另外不要，查日程', '查日程', 'refused'],
+      ['今天最重要的三件事完成了吗？另外仅限研发日历，查日程', '查日程', 'refused'],
+      ['查明天的日程。另外今天最重要的三件事完成了吗？', '查明天的日程', 'accepted'],
+      ['今天最重要的三件事完成了吗？另外不要查日程', '查日程', 'refused'],
+      ['今天最重要的三件事完成了吗？另外查明天的日程，但不要执行', '查明天的日程', 'refused'],
+      ['今天最重要的三件事完成了吗？另外转述“查一下明天的日程”', '查一下明天的日程', 'refused'],
+      ['Have I completed my top three priorities today? Also check tomorrow’s calendar', 'check tomorrow’s calendar', 'accepted'],
+      ['Have I completed my top three priorities today? Do not check my calendar', 'check my calendar', 'refused'],
+    ])('只办理独立的完整查询 %s', async (message, quote, expected) => {
+      const { f, call } = await setup({}, message);
+      expect(await decide(call, [calendarItem(quote)])).toEqual([expected]);
+      expect((await counts(f)).work_item).toBe(expected === 'accepted' ? 1 : 0);
+    });
+    it('备忘、日程和待办三项独立接纳', async () => {
+      const { f, call } = await setup({}, memo + '。另外' + A + '，再' + B);
+      expect(await decide(call, [memoItem(memo), ITEMS[1], calendarItem(A)])).toEqual(['accepted', 'accepted', 'accepted']);
+      expect((await counts(f)).work_item).toBe(3);
+    });
+    it.each(['查一下我的待办', '列出逾期的待办', '列出今天待办', '列出下周的待办', '列出我负责的待办', '列出我关注的待办', '列出我创建的待办'])('日历项不受相邻待办口吻影响 %s', async todo => {
+      const { f, call } = await setup({}, all + '？另外' + A + '。再' + todo);
+      const items = [{ quote: todo, role: 'tasks', title: '列待办' }, calendarItem(A)];
+      expect(await decide(call, items)).toEqual(['accepted', 'accepted']);
+      expect((await counts(f)).work_item).toBe(2);
+    });
+    it('执行独立日程时拒绝规划读取与写操作', async () => {
+      const { f, call } = await setup({}, memo + '，并' + A);
+      expect(await decide(call, [memoItem(memo), calendarItem(A)])).toEqual(['accepted', 'accepted']);
+      const [row] = await f.rows("select id, child_session_id from pa24.work_item where role = 'calendar'");
+      const worker = f.agents.get(row.child_session_id);
+      for (const action of ['planning_context', 'accepted_item_evidence', 'plan_today', 'calendar_sources', 'calendar_create']) {
+        expect(await f.rt.work({ action }, worker)).toMatchObject({ action, status: 'rejected', businessExecuted: false });
+      }
+      expect((await counts(f)).work_item).toBe(2);
+    });
+    it.each(['今天采纳的所有项，分别完成了吗？', '今天采纳的全部，哪些已经交付？',
+      '请把今天采纳的三项意见整理成备忘，再告诉我哪些已经交付？',
+      '今天采纳的三项反馈整理任务都完成了吗？', '把今天采纳的三项意见整理成备忘，完成了吗？', '今天采纳的三项意见整理成备忘了吗？'])('量词有歧义时不能取得一般授权 %s', async quote => {
+      const { f, call } = await setup({}, quote);
+      expect(await decide(call, [calendarItem(quote)])).toEqual(['refused']);
+      expect(await counts(f)).toEqual(NOTHING);
+    });
+  });
+
+  it('兼容委派仍按原角色交付普通日程结果', async () => {
+    const f = await opened();
+    await ownerMessage(f, E, A);
+    const { call } = await leadTurn(f);
+    ok(await call('pa24_route', { items: [ITEMS[0]] }));
+    const { workId } = ok(await call('pa24_delegate', { worker: 'calendar', title: '日程查询', instruction: A }));
+    await f.finishWork(workId, '日程已核验');
+    expect(await f.repos.workItems.get(workId)).toMatchObject({ status: 'completed', result: '日程已核验' });
+  });
+
+  it.each([[all, 'today_all_accepted'], ['今天采纳的全部工作完成了吗？', 'today_all_accepted'],
+    ['今天采纳的三项都完成了吗？', 'today_all_accepted'], ['今天采纳的各项进展如何？', 'today_all_accepted'],
+    ['Have I completed my top three priorities today?', 'today_all_accepted'], [first, 'today_first_accepted'],
+    ['Was the first item I accepted today scheduled or delivered?', 'today_first_accepted'],
+    ['今天采纳的 第1项工作完成了吗？', 'today_first_accepted']])(
+    '只读本次明确询问的采纳项并按实际顺序冻结 %s', async (text, read) => {
+      const { f, result } = await route(text, read);
+      expect(result.outcome, result.reason).toBe('accepted');
+      const mandate = await mandateOf(f, result.workId);
+      expect(mandate.capabilities).toHaveLength(1);
+      const [grant] = mandate.capabilities;
+      const item = await f.rt.repos.workItems.get(result.workId);
+      const getProof = () => f.rt.work({ action: 'accepted_item_evidence' }, f.agents.get(item.child_session_id));
+      const proof = await getProof();
+      if (read === 'today_first_accepted') {
+        expect(grant.planItems).toBeUndefined();
+        expect(proof.ref).toEqual(grant.planItem);
+        expect(proof.ref).toMatchObject({ version: 1, itemId: 'b' });
+        expect(proof.items).toBeUndefined();
+        return;
+      }
+      expect(grant.planItem).toBeUndefined();
+      expect(grant.planItems.map(row => row.ref.itemId)).toEqual(['b', 'a']);
+      expect(proof.items.map(row => row.ref)).toEqual(grant.planItems.map(row => row.ref));
+      expect(proof.items.map(row => row.title)).toEqual(['重点b', '重点a']);
+      expect(JSON.stringify(proof)).not.toContain('采纳两项');
+      grant.planItems.reverse();
+      await f.rt.db.query('update pa24.work_mandate set snapshot=$1 where id=$2', [JSON.stringify(mandate), mandate.id]);
+      expect(await getProof()).toMatchObject({ status: 'rejected', businessExecuted: false });
+    });
+});
 
 describe('pa24_route：按主人原话显式选择', () => {
   it('采纳首项的读取不能换角色、扩来源、附写入，在无采纳时也不接单', async () => {

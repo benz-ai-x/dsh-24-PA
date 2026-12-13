@@ -1,17 +1,16 @@
 import { isDeepStrictEqual } from 'node:util';
-import { localDay } from './calendar-time.js';
+import { readAcceptedPlan } from './accepted-plan-read.js';
 import type { PaConfig } from './config.js';
 import { feishuBindingConflict } from './feishu-setup.js';
 import { ROLE_TOOLS } from './local-tool-access.js';
 import { workActions } from './ontology-business.js';
-import { assertPlanningAccess, firstAccepted, readPlanningObject } from './ontology-planning.js';
 import type { ObjectRef, ObjectView } from './ontology-types.js';
 import type { Repos } from './repo/index.js';
 import { decisionItemId } from './repo/routing-eval.js';
 import { triggerEventId, triggerIdentity, triggerRouteKey, type TriggerEventRow } from './repo/trigger-event.js';
 import type { WorkItemRow } from './repo/work.js';
 import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
-import type { CapabilityGrant, GrantTarget, WorkMandate } from './repo/work-mandate.js';
+import type { CapabilityGrant, WorkMandate } from './repo/work-mandate.js';
 import { skillHash } from './skill-package.js';
 import { readOnlyWorkActions } from './task-plan-access.js';
 import type { WeixinIdentity } from './weixin-protocol.js';
@@ -22,47 +21,6 @@ export const pilotPolicy = (version: string) => pilotPrefix + version;
 export const isPilotPolicy = (version?: string) => version?.startsWith(pilotPrefix) === true;
 
 export const evidenceTools = ['pa24_work', 'pa24_run'];
-
-const changed = () => new Error('该采纳项的来源、身份或权限已变化，无法核对原依据。');
-
-/** Only target identities are stored in the mandate. Do not copy business facts into it. */
-function targetsFor(view: ObjectView): GrantTarget[] {
-  const targets = new Map<string, GrantTarget>();
-  for (const { source, value } of view.evidence) {
-    const domain = source.kind;
-    if (domain !== 'calendar' && domain !== 'todo') continue;
-    const { containerId: sourceId, identityKey } = source;
-    const { scopeHash, registrationRevision } = value ?? {};
-    if (!sourceId || !identityKey || typeof scopeHash !== 'string' || typeof registrationRevision !== 'number') throw changed();
-    targets.set(sourceId, { domain, sourceId, scopeHash, registrationRevision, identityKey, capability: 'read' });
-  }
-  return [...targets.values()].sort((a, b) => a.sourceId.localeCompare(b.sourceId));
-}
-
-/** Run inside the acceptance transaction. The Lead selects a read, never an object ID, date, version or source. */
-export async function pinAcceptedItem(repos: Repos, trigger: TriggerEventRow, config: PaConfig): Promise<CapabilityGrant> {
-  const date = localDay(trigger.occurred_at, config.timeZone).date;
-  const planItem = await firstAccepted(repos, trigger.workspace_id, date, config.timeZone);
-  const view = await readPlanningObject(repos, planItem);
-  await assertPlanningAccess(repos, view);
-  const targets = targetsFor(view);
-  return { kind: 'pa24', name: 'accepted_item_evidence', effect: 'read', planItem, targets };
-}
-
-/** The scoped Worker never receives raw observations, confirmation text, the whole revision or other items. */
-export function evidenceSummary(view: ObjectView) {
-  const { title, outcome, delivery } = view.facts;
-  const evidence = view.evidence.flatMap(({ source, fact, observedAt }) => {
-    if (source.workspaceId !== view.ref.workspaceId) throw changed();
-    const scheduled = fact === 'scheduled' && ['operation', 'calendar'].includes(source.kind);
-    const fulfilled = fact === 'fulfilled' && ['work', 'todo', 'review'].includes(source.kind);
-    if (!scheduled && !fulfilled) return [];
-    return [{ kind: source.kind, id: source.id, ...(source.version === undefined ? {} : { version: source.version }), fact, observedAt }];
-  });
-  const proved = delivery === 'delivered' && evidence.some(entry => entry.fact === 'fulfilled');
-  const scheduled = evidence.some(entry => entry.fact === 'scheduled');
-  return { ref: view.ref, title, outcome, delivery: proved ? 'delivered' : scheduled ? 'scheduled' : 'unknown', evidence };
-}
 
 export interface EvidenceContext {
   repos: Repos;
@@ -218,17 +176,8 @@ export async function assertRoutedEntry(context: EntryContext, item: WorkItemRow
 
 /** Re-read the decision, authorization and source bindings on each call, including a continuation in a later turn. */
 export async function acceptedEvidence(context: EvidenceContext, item: WorkItemRow) {
-  const { repos, config, workspaceId } = context;
   const { mandate, trigger } = await assertRoutedEntry(context, item);
-  if (mandate.access !== 'item' || mandate.execution.kind !== 'role' || item.role !== 'calendar') throw changed();
-  const grant = mandate.capabilities[0], ref = grant?.planItem;
-  if (mandate.capabilities.length !== 1 || grant?.kind !== 'pa24' || grant.name !== 'accepted_item_evidence'
-    || grant.effect !== 'read' || !ref || !Number.isSafeInteger(ref.version)) throw changed();
-  const date = localDay(trigger.occurred_at, config.timeZone).date;
-  const expected = await firstAccepted(repos, workspaceId, date, config.timeZone, ref.version);
-  if (!isDeepStrictEqual(expected, ref)) throw changed();
-  // The shared read checks current source availability, identity, revision and permission, including work references.
-  const view = await context.read(ref);
-  if (!isDeepStrictEqual(view.ref, ref) || !isDeepStrictEqual(grant.targets, targetsFor(view))) throw changed();
-  return evidenceSummary(view);
+  if (mandate.access !== 'item' || mandate.execution.kind !== 'role' || item.role !== 'calendar'
+    || mandate.capabilities.length !== 1 || trigger.source !== 'feishu') throw entryChanged();
+  return readAcceptedPlan(context, mandate.capabilities[0]!, trigger, mandate.ownerEvidence.ownerIntentRef.quote);
 }

@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { bootHost } from '../packages/24pa/tests/helpers/host.mjs';
 import { startMockLlm } from '../packages/24pa/tests/helpers/mock-llm.mjs';
+import { SqliteDb } from '../packages/24pa/lib/sqlite.js';
+import { WorkPlanningRepo } from '../packages/24pa/lib/repo/work-planning.js';
 import { openPanelChrome } from './ui-chrome.mjs';
 
 function observe() {
@@ -22,6 +24,35 @@ function observe() {
     }
     return read(url, init);
   };
+}
+
+// Store a historical plan in the isolated ledger. The live home RPC decides
+// which records are still readable and where to mark missing evidence.
+async function saveHistoricalPlan(host, ready) {
+  const read = async () => (await host.api('home', { workspaceBinding: ready.workspaceBinding })).workPlanning;
+  const { date, timeZone, planId, reviewId, observedAt } = await read();
+  const db = new SqliteDb(join(ready.workspace.path, 'data', 'pa24.db'));
+  try {
+    const repo = new WorkPlanningRepo(db);
+    const legacy = { id: 'notes', title: 'Draft notes', outcome: 'Draft', reason: 'Review', nextAction: 'Read notes',
+      references: [{ kind: 'todo', id: 'old-task' }], focusId: null, estimateMinutes: null, start: null, end: null };
+    const hidden = { ...legacy, id: 'private', title: 'Withheld title',
+      references: [{ kind: 'work', id: 'unavailable-work', purpose: 'fulfills' }] };
+    const evidence = { observedAt, missing: [], focusRevision: 0, capacityMinutes: null, capacityBasis: 'unknown',
+      estimateMinutes: 0, unknownEstimates: 2 };
+    const content = { date, timeZone, items: [hidden, legacy], decisions: [], workWindows: [], evidence, accepted: null };
+    await repo.save(planId, 0, content, 'fixture', 'proposal');
+    await repo.save(planId, 1, { ...content, accepted: { revision: 2, items: [hidden], confirmation: 'Withheld choice',
+      confirmedAt: observedAt, evidence: { ...evidence, unknownEstimates: 1 } } }, 'fixture', 'adoption');
+    await repo.save(reviewId, 0, { date, timeZone, acceptedRevision: 2, observedAt, missing: [], adjustments: [],
+      results: [{ itemId: hidden.id, status: 'unknown', detail: 'Withheld detail', evidence: 'unknown' }],
+      question: null, questionRepeated: false }, 'fixture', 'review');
+  } finally { await db.close(); }
+  const snapshot = await read();
+  assert.deepEqual(snapshot.plan.content.accepted.hiddenPositions, [1]);
+  assert.deepEqual(snapshot.review.content.hiddenPositions, [1]);
+  assert.equal(snapshot.plan.content.items[0].legacyGaps.length, 2);
+  assert.doesNotMatch(JSON.stringify(snapshot), /Withheld/);
 }
 
 const destination = process.env.PA24_UI_OUTPUT || process.argv[2];
@@ -91,11 +122,14 @@ try {
       }
     }
   };
-  for (const lang of ['en', 'zh']) {
+  const openHome = async lang => {
     await viewport(1440, 900, 'light');
     await send('Emulation.setUserAgentOverride', { userAgent: await evaluate('navigator.userAgent'),
       acceptLanguage: lang === 'zh' ? 'zh-CN,zh;q=0.9' : 'en-US,en;q=0.9' });
     await openPanel();
+  };
+  for (const lang of ['en', 'zh']) {
+    await openHome(lang);
     const discuss = '[data-testid=home-discuss]', draft = '.pa24-home-planning-draft textarea';
     const test = id => '[data-testid="' + id + '"]';
     const back = () => enter('.pa24-detail-bar button');
@@ -206,6 +240,21 @@ try {
       await evaluate("dailyProbe.fault = ''");
       await waitFor("!document.querySelector('.pa24 [role=alert]')", 'reconnect');
     }
+    report.actions.push(...await evaluate('dailyProbe.actions'));
+  }
+  await saveHistoricalPlan(host, ready);
+  for (const lang of ['en', 'zh']) {
+    await openHome(lang);
+    const review = '[data-testid=home-work-review] summary';
+    await enter('[data-testid=home-work-proposals] summary');
+    await enter(review);
+    await readyFor('[data-testid=home-work-review] li');
+    const text = await evaluate(select('[data-testid=home-work-planning]') + '.innerText');
+    assert.doesNotMatch(text, /今天还没有工作计划|No work plan yet|Withheld|The operation could not be completed/);
+    const expected = lang === 'zh' ? ['采纳项 1 已隐藏', '第 2 项 · Draft notes', '缺少关联用途', '缺少来源或核验记录', '复盘第 1 项已隐藏', '查看权限']
+      : ['Adopted item 1 hidden', 'Item 2 · Draft notes', 'why this was linked', 'source or verification record', 'Review item 1 hidden', 'Check your permissions'];
+    for (const phrase of expected) assert.ok(text.includes(phrase), phrase);
+    await matrix(lang, 'planning', review);
     report.actions.push(...await evaluate('dailyProbe.actions'));
   }
   assert.deepEqual(report.actions, ['workspace.config-update']);

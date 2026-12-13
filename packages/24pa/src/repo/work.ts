@@ -3,6 +3,7 @@
 import type { ResolvedTaskSkill } from '../skills.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import { enqueueOutbox, type NewOutbox } from './outbox.js';
+import { planRead, type WorkMandateRow } from './work-mandate.js';
 import { WorkerRunRepo } from './worker-run.js';
 import { randomUUID } from 'node:crypto';
 import { readLedgerOwner } from './ledger.js';
@@ -74,6 +75,9 @@ export interface WorkItemRow {
 // A queued standalone Worker may start only while its entry still admits it: a WeChat item needs its live binding.
 const STARTABLE_WORKER = `(origin <> 'weixin' or exists (select 1 from pa24.weixin_binding b
   where b.session_id = pa24.work_item.parent_session_id and b.state = 'active' and b.enabled = true))`;
+
+export type PlanningWork = Pick<WorkItemRow, 'id' | 'decision_id' | 'mandate_id' | 'mandate_state'>;
+export type PlanningMandate = Pick<WorkMandateRow, 'id' | 'decision_id' | 'work_item_id' | 'snapshot'>;
 
 export class WorkItemRepo {
   constructor(private readonly db: PaDb) {}
@@ -283,6 +287,24 @@ export class WorkItemRepo {
   async get(id: string, tx: PaQueryer = this.db): Promise<WorkItemRow | null> {
     const result = await tx.query<WorkItemRow>('select * from pa24.work_item where id = $1', [id]);
     return result.rows[0] ?? null;
+  }
+
+  /** Planning spans up to 1,000 work items. Read the grant links and their
+   * snapshots in two batches, without loading work results or input text. */
+  async planningGrants(ids: string[]) {
+    return this.db.withTransaction(async tx => {
+      const work = await tx.query<PlanningWork>('select id, decision_id, mandate_id, mandate_state from pa24.work_item where id = any($1)', [ids]);
+      const grants = await tx.query<PlanningMandate>('select id, decision_id, work_item_id, snapshot from pa24.work_mandate where work_item_id = any($1)', [ids]);
+      const byWork = new Map(grants.rows.map(row => [row.work_item_id, row]));
+      return work.rows.map(row => ({ work: row, mandate: byWork.get(row.id) ?? null }));
+    });
+  }
+
+  /** Do not include a plan check or its free-form progress in another Worker's planning inputs. */
+  async forPlanning(limit: number): Promise<WorkItemRow[]> {
+    if (this.db.kind !== 'sqlite') return this.list(undefined, limit);
+    return (await this.db.query<WorkItemRow>(`select r.* from pa24.work_item r where not ${planRead('r.id')}
+      order by r.created_at desc limit $1`, [limit])).rows;
   }
 
   async list(statuses?: readonly WorkItemStatus[], limit = 100, workersOnly = false): Promise<WorkItemRow[]> {

@@ -21,7 +21,9 @@ import { captureWorkOwnerInput } from './work-owner-input.js';
 import { skillHash } from './skill-package.js';
 import { wordCount } from './word-count.js';
 import { PLAN_ITEM_CRITERIA, WORKER_PROMPTS } from './prompts.js';
-import { evidenceTools, pinAcceptedItem, weixinCapability } from './ontology-worker.js';
+import { mixedCalendarTarget, type MixedRequest } from './plan-calendar-read.js';
+import { planRoutingLimit, planQuestionScope, pinAcceptedItems } from './accepted-plan-read.js';
+import { evidenceTools, weixinCapability } from './ontology-worker.js';
 import { ROLE_TOOLS } from './local-tool-access.js';
 import { assertDirectCalendarWords, calendarInstruction, namedCalendarSource } from './calendar-instruction.js';
 import { todoInstruction, todoSource, type TodoInstruction } from './todo-instruction.js';
@@ -223,6 +225,29 @@ export class RoutingTools {
   /** The isolated entry is off: neither tool routes. */
   private entry(): RoutingEntry | null { return this.deps.entry(); }
 
+  /** Both entry points persist the same item grant on an independent
+   * calendar read. The compatibility path normally uses a role grant. */
+  private async mixedCalendarGrant(request: MixedRequest, role: WorkerRoleDefinition | null,
+    actions: readonly string[], decision?: RouteDecisionInput) {
+    const entry = this.entry()!;
+    if (entry.db.kind !== 'sqlite') return null;
+    const limit = planRoutingLimit(request.message, quoteOf(request.item), request.item.role, actions);
+    if (!limit) return null;
+    if (limit === 'clarify' || !role || decision?.writes !== undefined)
+      throw new Error('核对采纳项需要完整引用本人的问题，请用 pa24_route 指定只读范围。');
+    const requested = decision?.targets;
+    if (requested !== undefined && (!isRecord(requested) || Object.keys(requested).some(key => key !== 'calendar')))
+      throw new Error('本项只可用 pa24_route 指定日历来源。');
+    const sources = effectiveSources(this.deps.config()!);
+    const calendar = mixedCalendarTarget(request, sources, requested?.calendar);
+    const grant = itemGrant(role, { writes: [], targets: calendar ? { calendar } : {} }, sources,
+      calendar ? await entry.repos.sources.list() : []);
+    grant.capabilities = grant.capabilities.filter(c => c.kind === 'pa24' && c.effect === 'read'
+      && ['calendar_busy', 'calendar_query'].includes(c.name));
+    if (!grant.capabilities.some(c => c.name === 'calendar_query')) throw new Error('当前没有日历查询权限。');
+    return grant;
+  }
+
   /** What the calling turn consumed through the isolated entry, or null where it consumed nothing of the kind. */
   async routedTurn(agent: DshAgent): Promise<RoutedTurn | null> {
     const entry = this.entry();
@@ -301,9 +326,11 @@ export class RoutingTools {
     if (item.role !== String(args.worker)) throw new Error(`这一项分派给「${item.role}」，与委派的 Worker「${args.worker}」不一致；请用 pa24_route 改选，或委派对应的 Worker。`);
     if (item.role === 'skill') throw new Error('内联任务 skill 暂不经隔离消息入口委派：请在本地24私助会话办理。');
     const checked = await this.deps.checkDelegation(args, agent, role);
+    const restricted = await this.mixedCalendarGrant({ message: event.trigger.text ?? '', item, items },
+        checked.roleDef, Object.keys(checked.roleDef.actions));
     const evaluation = await this.currentEvaluation(event);
     const workId = `pa24-work-${item.role}-${randomUUID()}`;
-    const grant = roleGrant(checked.roleDef);
+    const grant = restricted ?? roleGrant(checked.roleDef);
     // The acceptance, what follows it and its line of the merged receipt are one write, as decide's are: an item
     // is never on record as accepted without them, nor left queued with its line missing and its follow-up steps
     // not made — a step that fails, or a process lost in between, leaves nothing for a later start to start or a
@@ -312,6 +339,7 @@ export class RoutingTools {
       const accepted = await router.acceptOn({
         triggerId: event.trigger.id, decisionItemId: item.decision_item_id, caller: { sessionId: event.trigger.session_id }, workItemId: workId,
         execution: { kind: 'role', ...grant, skill: null }, capabilities: grant.capabilities,
+        ...(restricted && { access: 'item' as const }),
         completionCriteria: args.completionCriteria ? text(args.completionCriteria, 4000) : WORKER_PROMPTS[item.role]?.doneCriteria ?? checked.roleDef.brief,
         instruction: checked.instruction,
         item: { acceptanceRequired: args.acceptanceRequired === true, parentWorkItemId: args.parentWorkId ?? null },
@@ -487,10 +515,12 @@ export class RoutingTools {
       if (!skill && (decision.skill !== undefined || decision.parameters !== undefined)) throw new Error(`这一项分派给专业 Worker「${item.role}」：skill 和 parameters 只用于 role 为 skill 的分派项。`);
       if (skill && decision.parameters !== undefined && !isRecord(decision.parameters)) throw new Error('parameters 须为字段映射。');
       const roleDef = skill ? null : this.role(item);
-      const planRead = decision.read === 'today_first_accepted';
+      const planRead = planQuestionScope(event.trigger.text);
+      if (decision.read !== planRead || (planRead && planQuestionScope(event.trigger.text, quote) !== planRead))
+        throw new Error('请逐字引用本人核对今天采纳首项或全部重点的完整问题，并选择对应范围。');
       if (decision.read !== undefined && (!planRead || entry.db.kind !== 'sqlite' || item.role !== 'calendar'
         || !Object.hasOwn(roleDef!.actions, 'accepted_item_evidence') || decision.writes !== undefined || decision.targets !== undefined)) {
-        throw new Error('核对采纳首项仅限 SQLite 隔离入口的 calendar，不能同时指定写入或其他来源。');
+        throw new Error('核对采纳项仅限 SQLite 逐项分派入口的 calendar，不能同时指定写入或其他来源。');
       }
       // The managed business Skill as the run module checked it. What it declares stands to its item as a
       // professional role's actions do: narrowed to the item, for either executor (#350).
@@ -498,7 +528,10 @@ export class RoutingTools {
       const executor = roleDef ? { name: roleDef.name, actions: Object.keys(roleDef.actions) }
         : { name: String(decision.skill).trim(), actions: dispatch!.capabilities.map(capability => capability.name) };
       const sources = effectiveSources(this.deps.config()!);
-      const access = await this.itemAccess(event, item.owner_intent_ref, sources, executor, decision, items);
+      const restricted = planRead ? null : await this.mixedCalendarGrant({ message: event.trigger.text ?? '', item, items },
+        roleDef, executor.actions, decision);
+      const access: ItemAccess = restricted ? { writes: [], targets: {} }
+        : await this.itemAccess(event, item.owner_intent_ref, sources, executor, decision, items);
       if (typeof decision.line !== 'string' || !decision.line.trim()) throw new Error('接纳需要一行回执（line）：用一句话说明将为这件事做什么。');
       const line = decision.line.trim();
       const evaluation = await this.currentEvaluation(event);
@@ -507,7 +540,7 @@ export class RoutingTools {
       if (!preview.withinLimit) throw new Error(`合并接纳回执最多 ${preview.limit} 词（加上这一行是 ${preview.words} 词），请把各行删短。`);
       // What the acceptance fixes: the role's grant narrowed to this item, or the Skill's declared actions narrowed to it.
       const registrations = access.writes.length || Object.keys(access.targets).length ? await repos.sources.list() : [];
-      const grant = roleDef ? itemGrant(roleDef, access, sources, registrations) : null;
+      const grant = restricted ?? (roleDef ? itemGrant(roleDef, access, sources, registrations) : null);
       if (weixin && grant) {
         grant.tools = grant.tools.filter(tool => ROLE_TOOLS.worker!.includes(tool));
         grant.capabilities = grant.capabilities.filter(capability => weixinCapability(item.role, capability));
@@ -519,7 +552,7 @@ export class RoutingTools {
       const accepted = await entry.db.withTransaction(async tx => {
         if (planRead) {
           grant!.tools = [...evidenceTools];
-          grant!.capabilities = [await pinAcceptedItem(repos, event.trigger, this.deps.config()!)];
+          grant!.capabilities = [await pinAcceptedItems(repos, event.trigger, this.deps.config()!, planRead)];
         }
         const accepted = await router.acceptOn({
           triggerId: event.trigger.id, decisionItemId: id, caller: { sessionId: event.trigger.session_id }, workItemId: workId,

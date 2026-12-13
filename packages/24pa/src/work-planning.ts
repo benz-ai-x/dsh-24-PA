@@ -15,6 +15,7 @@ interface PlanningDeps {
   todos(): ReturnType<SourceTodo['query']>;
   calendar(args: Record<string, unknown>): ReturnType<SourceCalendar['all']>;
   work(): Promise<WorkItemRow[]>;
+  hiddenItems?(items: WorkPlanItem[]): Promise<Set<string>>;
   waiting(): Promise<WaitingItemRow[]>;
   bufferMinutes?(): Promise<number>;
   isBackground(workId: string): Promise<boolean>;
@@ -173,9 +174,18 @@ export class WorkPlanning {
     const replay = await this.replay<DailyWorkReview>('daily_review_save', args, item); if (replay) return replay;
     const facts = await this.context(args), accepted = facts.plan?.content.accepted;
     if (!accepted || args.acceptedRevision !== accepted.revision) throw new Error('请先读取主人采纳的计划版本，再据此复盘。');
-    const results: ReviewResult[] = await Promise.all(planningList(args.results, 3).map(async raw => {
+    // The caller only sees authorized items. Preserve every original slot and
+    // record missing evidence locally without disclosing a hidden ID or title.
+    const hidden = await this.deps.hiddenItems?.(accepted.items) ?? new Set<string>();
+    const unknown = (itemId: string): ReviewResult => ({ itemId, status: 'unknown', evidence: 'unknown',
+      unknownReason: 'access', detail: '原来源或交办授权已变化，暂时无法核实。', outcomeEvidence: [], outcomeGaps: ['缺少当前有效的读取授权。'] });
+    const submitted: ReviewResult[] = await Promise.all(planningList(args.results, 3).map(async raw => {
       const row = planningObject(raw), planned = accepted.items.find(entry => entry.id === row.itemId);
       if (!planned || !['completed', 'progress', 'blocked', 'changed', 'unknown'].includes(String(row.status))) throw new Error('复盘项必须对应已采纳重点，状态须明确。');
+      if (hidden.has(planned.id)) {
+        if (row.status !== 'unknown' || row.instruction) throw new Error('无法核实完成结论。请刷新后仅提交当前可见的采纳项。');
+        return unknown(planned.id);
+      }
       const quote = typeof row.instruction === 'string' && row.instruction.trim() ? await this.confirmation({ instruction: row.instruction }, item) : null;
       if (['progress', 'blocked', 'changed'].includes(String(row.status)) && !quote) throw new Error('进展和受阻原因缺少本人说明，请标记未知并提出关键问题。');
       const result = { itemId: planned.id, status: row.status as ReviewResult['status'], detail: planningText(row.detail, '复盘说明') };
@@ -190,13 +200,20 @@ export class WorkPlanning {
       }
       if (quote && row.status === 'completed' && !confirmsDelivery(quote.quote, planned.id, accepted.items))
         throw new Error(`缺少对这一项的明确确认。请主人单独回复“${deliveryConfirmation(planned.id)}”，或暂记为未知。`);
-      if (quote) return { ...result, evidence: 'owner' as const, confirmationSource: quote.source,
+      const assessment = await outcomeEvidence(this.deps.repo(), facts, planned);
+      if (!quote && row.status === 'completed' && !assessment.delivered)
+        throw new Error('完成结论缺少对应的成果关系、当前成果证据或本人说明。' + assessment.gaps.join(''));
+      const observed = { ...result, outcomeEvidence: assessment.evidence,
+        outcomeGaps: quote && row.status === 'completed' ? [] : assessment.gaps };
+      if (quote) return { ...observed, evidence: 'owner' as const, confirmationSource: quote.source,
         confirmationMessageId: quote.source.messages.find(message => message.text === quote.quote)!.id };
-      if (row.status === 'completed') return { ...result, evidence: 'platform' as const,
-        outcomeEvidence: await outcomeEvidence(this.deps.repo(), facts, planned.references, planned.outcome) };
-      return { ...result, evidence: 'unknown' as const };
+      return { ...observed, evidence: row.status === 'completed' ? 'platform' as const : 'unknown' as const };
     }));
-    if (results.length !== accepted.items.length || new Set(results.map(row => row.itemId)).size !== results.length) throw new Error('复盘须覆盖每一项已采纳重点且不能重复。');
+    const byId = new Map(submitted.map(row => [row.itemId, row]));
+    if (byId.size !== submitted.length || accepted.items.some(row => !hidden.has(row.id) && !byId.has(row.id)))
+      throw new Error('复盘须覆盖每一项可见的已采纳重点且不能重复。');
+    const results = this.deps.repo().storage === 'sqlite'
+      ? accepted.items.map(row => byId.get(row.id) ?? unknown(row.id)) : submitted;
     const adjustments = planningList(args.adjustments ?? [], 3).map(value => planningText(value, '调整建议'));
     const question = args.question ? planningText(args.question, '关键问题') : null;
     const oldQuestion = facts.review?.content.acceptedRevision === accepted.revision ? facts.review.content.question : null;

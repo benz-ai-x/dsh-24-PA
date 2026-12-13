@@ -104,7 +104,7 @@ export function assertDirectCalendarWords(words: string) {
 // A title alone never authorizes a write. After the date, time and verb,
 // accept one meeting noun preceded by a recognizable topic or registered label.
 const meetingNoun = /(?=(?:日程|会议|开会|周例会|月例会|例会|周会|月会|年会|校友会|启动会|总结会|沟通会|会面|讨论会?|复盘会?|约谈|面谈|面试|评审会?|约会|培训会?|拜访|见面|聚餐|预约)$)/gu;
-const topic = /^(?:项目|团队|个人|产品|技术|方案|需求|设计|业务|客户|开发|研发|销售|工作|小组|部门|进度|财务|项目进度|产品需求|产品设计|项目方案|team|[A-Z][A-Z0-9]{0,15})$/u;
+export const knownCalendarTopic = /^(?:项目|团队|个人|产品|技术|方案|需求|设计|业务|客户|开发|研发|销售|工作|小组|部门|进度|财务|项目进度|产品需求|产品设计|项目方案|team|[A-Z][A-Z0-9]{0,15})$/u;
 
 function instructionText(words: string) {
   return words.trim().replace(/[。.!！]+$/u, '').replace(/，/gu, ',').replace(/：/gu, ':');
@@ -124,7 +124,7 @@ function meetingTopic(summary: string, sources: CalendarInstructionSource[]) {
     const qualifier = /^(.+?)(公司|项目)$/u.exec(subject);
     const label = qualifier ? qualifier[1]!.trim() : subject;
     const tokens = label.split(/\s+/u);
-    if (!names.has(label) && !names.has(subject) && !tokens.every(word => topic.test(word) || names.has(word))) continue;
+    if (!names.has(label) && !names.has(subject) && !tokens.every(word => knownCalendarTopic.test(word) || names.has(word))) continue;
     recognized = true;
     qualified ||= !!qualifier;
     const kind = qualifier?.[2] === '公司' ? 'company' : 'project';

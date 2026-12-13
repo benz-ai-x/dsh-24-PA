@@ -1,6 +1,9 @@
+import { planRead } from './work-mandate.js';
 import { SKILL_RESULT_MATCH, SKILL_RESULT_STATUS } from './plan-result.js';
 import type { PaDb } from '../db.js';
 import { legacyDeliveryStatus, legacyExecutionStatus } from './legacy-plan-history.js';
+
+export const PLAN_READ_TITLE = '核对采纳计划';
 
 export type HistoryKind = 'runs' | 'work' | 'events' | 'legacy';
 export interface HistoryFilter {
@@ -109,9 +112,15 @@ export class RunHistoryRepo {
     if (filter.attention === 'waiting') clauses.push(WORK_WAITING);
     if (filter.attention === 'unresolved') clauses.push(unresolved);
     if (filter.status) clauses.push(`r.status = ${bind(filter.status)}`);
+    const protectedWork = this.db.kind === 'sqlite' && filter.kind !== 'legacy'
+      ? planRead(filter.kind === 'work' ? 'r.id' : 'r.work_item_id') : null;
     if (filter.query?.trim()) {
       const query = bind(`%${filter.query.trim().toLowerCase().replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')}%`);
-      clauses.push(`(${search.map(column => `lower(coalesce(${column}, '')) like ${query} escape '\\'`).join(' or ')})`);
+      const matches = (column: string) => `lower(coalesce(${column}, '')) like ${query} escape '\\'`;
+      const full = search.map(matches).join(' or ');
+      clauses.push(protectedWork
+        ? `(case when ${protectedWork} then ${matches('r.id')} or ${matches(bind(PLAN_READ_TITLE))} else ${full} end)`
+        : `(${full})`);
     }
     const dates = [filter.from ? `r.created_at >= ${bind(filter.from)}` : '', filter.to ? `r.created_at <= ${bind(filter.to)}` : ''].filter(Boolean);
     if (dates.length) clauses.push(`((${dates.join(' and ')})${filter.includeUnresolved ? ` or ${unresolved}` : ''})`);
@@ -121,9 +130,14 @@ export class RunHistoryRepo {
     // records, so zero matches alone cannot establish an empty ledger.
     const empty = total ? false : !(await this.db.query(`select r.id from ${table}
       ${filter.kind === 'runs' ? `where ${EXECUTION_RECORD}` : filter.kind === 'events' ? "where r.status in ('skipped', 'rejected', 'expired', 'abandoned')" : ''} limit 1`)).rowCount;
+    if (protectedWork) fields += `, ${protectedWork} as plan_read`;
     const rows = (await this.db.query<Record<string, unknown>>(`select ${fields} from ${table} ${where}
       order by r.created_at desc, r.id limit ${bind(filter.limit)} offset ${bind(filter.offset)}`, values)).rows
-      .map(row => {
+      .map(({ plan_read, ...row }) => {
+        if (plan_read) {
+          row.title = PLAN_READ_TITLE;
+          for (const field of ['progress', 'progress_detail', 'summary', 'skill_name']) if (field in row) row[field] = null;
+        }
         // Delivery subqueries make this a mixed-table projection. Decode the
         // legacy report explicitly; PostgreSQL has already decoded its jsonb.
         if (filter.kind === 'legacy' && this.db.kind === 'sqlite' && typeof row.report === 'string') return { ...row, report: JSON.parse(row.report) };

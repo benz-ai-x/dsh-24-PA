@@ -1,6 +1,8 @@
 // Split from repo.ts (round-3 review): one aggregate per file; the
 // Repos facade in index.ts is the unchanged seam every caller already uses.
 import type { PaDb, PaQueryer } from '../db.js';
+import { localDay } from '../calendar-time.js';
+import type { DailyWorkPlan } from '../work-planning-model.js';
 import type { InboundEvent } from '../feishu.js';
 
 export type InboxStatus = 'received' | 'processing' | 'admitted' | 'delivered' | 'rejected' | 'duplicate';
@@ -24,6 +26,8 @@ export interface NewInbox {
   source: 'feishu' | 'local' | 'panel' | 'weixin';
   kind: 'message' | 'card' | 'command';
   payload: unknown;
+  /** Only the receiving runtime supplies this; never read it from the message. */
+  planTimeZone?: string;
 }
 
 export class InboxRepo {
@@ -37,12 +41,13 @@ export class InboxRepo {
   /** Insert once; platform redelivery returns the original row untouched. */
   async insert(row: NewInbox): Promise<{ inserted: boolean; row: InboxRow }> {
     const event = row.payload as InboundEvent | null;
-    if (this.db.kind !== 'sqlite' || row.source !== 'feishu' || row.kind !== 'message' || !event?.messageId) {
+    if (this.db.kind !== 'sqlite' || row.source !== 'feishu' || row.kind !== 'message') {
       return this.insertEvent(row, this.db);
     }
     // One ledger per workspace. Check the verified sender before either entry can claim this
     // message, even across changes of routing mode. Refused deliveries and card clicks do not own it.
     return this.db.withTransaction(async tx => {
+      if (!event?.messageId) return this.insertEvent(row, tx);
       const first = (await tx.query<InboxRow>(`select * from pa24.inbox
         where source = 'feishu' and kind = 'message' and status in ('received', 'processing', 'admitted', 'delivered')
           and payload ->> 'messageId' = $1 and payload ->> 'appId' = $2
@@ -63,7 +68,17 @@ export class InboxRepo {
       const existing = await tx.query<InboxRow>('select * from pa24.inbox where event_id = $1', [row.eventId]);
       return { inserted: false, row: existing.rows[0]! };
     }
-    return { inserted: true, row: result.rows[0]! };
+    const saved = result.rows[0]!;
+    // The inbox and plan use separate tables. Their clocks can tie, so take
+    // the selection in the same SQLite transaction as the first receipt.
+    if (this.db.kind === 'sqlite' && row.source === 'feishu' && row.kind === 'message' && row.planTimeZone) {
+      const timeZone = row.planTimeZone, date = localDay(saved.created_at, timeZone).date;
+      const plan = (await tx.query<{ content: DailyWorkPlan }>('select content from pa24.work_planning where id=$1',
+        [`day:${timeZone}:${date}`])).rows[0];
+      saved.payload = { ...saved.payload, receivedPlan: { date, timeZone, revision: plan?.content.accepted?.revision ?? null } };
+      await tx.query('update pa24.inbox set payload=$2 where event_id=$1', [row.eventId, JSON.stringify(saved.payload)]);
+    }
+    return { inserted: true, row: saved };
   }
 
   /** Atomically record an event that will never be processed (wrong sender, app, or tenant). */
