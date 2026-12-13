@@ -72,6 +72,7 @@ it('两份原生消息、同批两条计划及跨日重投只按各自原窗口�
     authorizationHash: planAuthorizationFingerprint(plan.task_authorization), authorizedAt: plan.task_authorization.checkedAt,
     versionId: prepared.version_id, packageHash: prepared.snapshot.package.hash, tools: ['pa24_run'] });
   expect(proof.verifiedAt).not.toBe(proof.authorizedAt);
+  expect(Date.parse(proof.decidedAt)).toBeGreaterThanOrEqual(Date.parse(proof.triggeredAt));
   expect((await read('occurrence', trigger.id)).relations.some(r => r.purpose === 'started')).toBe(false);
   await db.close(); vi.advanceTimersByTime(86_400_000); await open();
   await engine.recover({ id: session, ownEvents: () => [{ type: 'user/message', data: { ...input, id: randomUUID() } }] });
@@ -80,6 +81,7 @@ it('两份原生消息、同批两条计划及跨日重投只按各自原窗口�
     expect(await repos.skillRuns.claimLaunch(row.run_id, '执行')).toBe(true);
     await repos.skillRuns.transition(row.run_id, 'completed', '完成', 'private-result');
   }
+  expect((await planEvidence(repos, trigger)).missing).toEqual(['尚无可核对的结果回执。']);
   await Promise.all([repos.planResults.reconcile(), repos.planResults.reconcile()]);
   const [notice] = await repos.planResults.inspect(trigger.run_id), [{ outbox_id: delivery }] = notice.deliveries;
   await repos.outbox.mark(delivery, { status: 'sent', messageId: 'platform-receipt' });
@@ -102,6 +104,8 @@ it('两份原生消息、同批两条计划及跨日重投只按各自原窗口�
   expect(links(await read('skillRun', run.id), 'delivery')).toEqual([]);
   expect((await db.query('select id from pa24.skill_run')).rows).toHaveLength(2);
   expect((await db.query('select id from pa24.routing_decision')).rows).toEqual([]);
+  await db.query("update pa24.skill_run set result = 'wrong' where id = $1", [run.id]);
+  expect(await planEvidence(repos, trigger)).toMatchObject({ resultHash: null, missing: ['结果与原运行不符。'] });
 });
 
 it('暂停只改变排队状态，原决定和确认不变，继续保留跨重启手工请求身份', async () => {
@@ -122,6 +126,8 @@ it('暂停只改变排队状态，原决定和确认不变，继续保留跨重�
   const other = await enabled();
   await expect(engine.runNow({ ...await input(other.id), requestId: command.requestId })).rejects.toThrow(/其他内容/);
   expect((await repos.planTriggers.list(other.id)).total).toBe(0);
+  await db.query('update pa24.plan_trigger set run_id = $1 where id = $2', [row.run_id, one.trigger.id]);
+  await expect(engine.runNow({ ...command, workspaceBinding: binding })).rejects.toThrow(/发生记录不符/);
 });
 
 it('暂停与准入交错，拒绝决定使用待处理输入的旧修订，错失、取消、过期不建交办', async () => {
@@ -151,7 +157,8 @@ it('旧快照不回填，授权、工作区、运行、版本不符不得借用�
   ]) expect((await planEvidence(repos, bad)).runId).toBeNull();
   const changed = structuredClone(row); changed.snapshot.decision.workspaceId = 'other';
   expect(await planEvidence(repos, changed)).toMatchObject({ decision: null, runId: null });
-  await db.query("update pa24.task_plan_change set result = null where result->>'id' = $1", [plan.id]);
+  // Leave the later enable receipt intact. It cannot replace the exact confirmation.
+  await db.query('update pa24.task_plan_change set result = null where request_id = $1', [row.snapshot.decision.authorization.changeId]);
   expect(await planEvidence(repos, row)).toMatchObject({ authorizedAt: null, missing: ['缺少原授权依据。'] });
   const legacy = structuredClone(row.snapshot); delete legacy.decision;
   await db.query('update pa24.plan_trigger set snapshot = $1 where id = $2', [JSON.stringify(legacy), row.id]);
@@ -172,4 +179,6 @@ it('微信明确失败的回退行可沿原通知核对，不把回退当成已�
   const view = await read('delivery', String(replacement));
   expect(links(view, 'delivery')).toEqual([String(id)]); expect(links(view, 'skillRun')).toEqual([row.run_id]);
   expect(view.evidence.some(e => e.fact === 'channelAccepted')).toBe(false);
+  await db.query("update pa24.outbox set target = 'other-owner' where id = $1", [replacement]);
+  expect(links(await read('delivery', String(replacement)), 'skillRun')).toEqual([]);
 });

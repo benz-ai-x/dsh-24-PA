@@ -1,6 +1,6 @@
-import type { Repos, OutboxRow, SkillRunRow } from './repo.js';
+import type { OutboxRow, SkillRunRow } from './repo.js';
 import type { PlanNotice, PlanDelivery } from './repo/plan-result.js';
-import { fallbackKey, matchesStandIn } from './plan-fallback.js';
+import { fallbackGroup, fallbackKey, matchesStandIn } from './plan-fallback.js';
 import { planEvidence } from './plan-occurrence-evidence.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
 import { sameWeixinIdentity } from './weixin-protocol.js';
@@ -86,8 +86,8 @@ async function readDispatch(ctx: LedgerContext, p: View) {
 
 // The durable notice is authoritative even for Feishu and WeCom, where
 // outbox.association did not historically contain the skill run identifier.
-async function matchesDelivery(repos: Repos, run: SkillRunRow, notice: PlanNotice, d: PlanDelivery, row: OutboxRow): Promise<boolean> {
-  const plan = run.snapshot.plan, target = notice.destination, association = row.association;
+async function matchesDelivery(ctx: LedgerContext, run: SkillRunRow, notice: PlanNotice, d: PlanDelivery, row: OutboxRow): Promise<boolean> {
+  const { repos, db } = ctx, plan = run.snapshot.plan, target = notice.destination, association = row.association;
   if (!plan || !target || run.plan_id !== plan.id || notice.plan_id !== plan.id || notice.run_id !== run.id
     || notice.status !== 'queued' || d.notice_id !== notice.id || d.run_id !== run.id || d.outbox_id !== row.id
     || d.component !== row.kind || taskPlanFingerprint(target) !== taskPlanFingerprint(plan.authorization.delivery)
@@ -98,20 +98,25 @@ async function matchesDelivery(repos: Repos, run: SkillRunRow, notice: PlanNotic
     && (d.component !== 'audio' || (notice.kind === 'result' && row.channel === 'feishu' && plan.configuration.delivery.voice));
   if (association?.skillRunId !== run.id || association.planId !== plan.id || association.noticeId !== notice.id
     || association.workItemId || association.workerRunId || association.inboxEventId || d.component !== 'text') return false;
-  if (d.fallback_for_outbox_id == null) return row.channel === 'weixin' && row.target === target.target
+  if (d.fallback_for_outbox_id == null) return row.channel === 'weixin' && row.target === target.target && row.target === target.ownerId
     && row.binding_generation === target.generation && !!row.delivery_target && sameWeixinIdentity(target, row.delivery_target)
     && row.segment_group === notice.id && row.dedup_key === `${key}:segment:${row.segment_index}`;
   const original = await repos.planResults.delivery(d.fallback_for_outbox_id), source = await repos.outbox.get(d.fallback_for_outbox_id);
-  if (!source || !original || original.delivery.fallback_for_outbox_id != null || row.dedup_key !== fallbackKey(notice.id, row.segment_index!)
-    || !await matchesDelivery(repos, run, notice, original.delivery, source)) return false;
-  const changes = await repos.planResults.fallbackCause(source.id, row.id);
-  return matchesStandIn(row, source, d.fallback_first_index ?? 0, changes);
+  if (!source || !original || original.delivery.fallback_for_outbox_id != null || row.segment_group !== fallbackGroup(notice.id)
+    || row.dedup_key !== fallbackKey(notice.id, row.segment_index!) || !await matchesDelivery(ctx, run, notice, original.delivery, source)) return false;
+  const recorded = await db.query(`select outbox_id from pa24.task_plan_delivery_change
+    where outbox_id = $1 and record->>'op' = 'fallback' and record->>'fallbackOutboxId' = $2 and record->>'fallbackTarget' = $3`,
+  [source.id, row.id, row.target]);
+  if (recorded.rowCount !== 1) return false;
+  const cause = await repos.planResults.fallbackCause(source.id, row.id);
+  return matchesStandIn(row, source, d.fallback_first_index ?? 0, cause);
 }
 
-async function planRun({ repos, registry, db }: LedgerContext, { ref, view, link }: View, run: SkillRunRow) {
+async function planRun(ctx: LedgerContext, { ref, view, link }: View, run: SkillRunRow) {
+  const { repos, registry, db } = ctx;
   const proof = await planEvidence(repos, run);
   view.missing.push(...proof.missing);
-  if (!proof.runId) return;
+  if (!proof.runId) return false;
   link('triggeredBy', 'occurrence', proof.triggerId, run.created_at, proof.generation!);
   link('executes', 'work', proof.workItemId, run.created_at);
   link('reruns', 'skillRun', proof.fromRunId, run.created_at);
@@ -122,6 +127,7 @@ async function planRun({ repos, registry, db }: LedgerContext, { ref, view, link
   for (const target of run.read_scope?.targets ?? []) {
     try {
       await assertSourceRead(registry, target);
+      required(registry.isOriginalConnection(target));
       link('readFrom', 'source', target.sourceId, new Date(target.checkedAt), target.registrationRevision);
     } catch { view.missing.push('原读取来源已不可核验。'); }
   }
@@ -136,10 +142,11 @@ async function planRun({ repos, registry, db }: LedgerContext, { ref, view, link
       value: { id: notice.id, kind: notice.kind, status: notice.status, channel: notice.destination?.channel ?? 'none' } });
     if (notice.status === 'queued' && !notice.deliveries.length) view.missing.push('已请求投递，缺少发件记录。');
     for (const d of notice.deliveries) {
-      if (await matchesDelivery(repos, run, notice, d, d.outbox)) link('delivery', 'delivery', String(d.outbox_id), d.outbox.created_at);
+      if (await matchesDelivery(ctx, run, notice, d, d.outbox)) link('delivery', 'delivery', String(d.outbox_id), d.outbox.created_at);
       else view.missing.push('投递与原运行或通知不符。');
     }
   }
+  return true;
 }
 
 async function readRun(ctx: LedgerContext, p: View) {
@@ -160,8 +167,14 @@ async function readRun(ctx: LedgerContext, p: View) {
   } else {
     const run = required(await repos.skillRuns.get(ref.id));
     record({ status: run.status, sessionId: run.session_id, trial: run.trial, mode: run.mode }, run.updated_at);
-    if (run.plan_id) await planRun(ctx, p, run);
-    else link('executes', 'work', run.work_item_id, run.created_at);
+    if (run.plan_id) {
+      if (!await planRun(ctx, p, run)) return;
+    } else {
+      link('executes', 'work', run.work_item_id, run.created_at);
+      const messages = await db.query<{ id: number; created_at: Date }>(
+        "select id, created_at from pa24.outbox where association->>'skillRunId' = $1 and association->>'planId' is null", [run.id]);
+      for (const row of messages.rows) link('delivery', 'delivery', String(row.id), row.created_at);
+    }
     if (run.snapshot.provider) {
       // File providers have no managed version row. The package used by this run is the original evidence.
       view.evidence.push({ source: ref, fact: 'skillVersion', observedAt: run.created_at.toISOString(),
@@ -172,14 +185,12 @@ async function readRun(ctx: LedgerContext, p: View) {
         value: { nativeMessageId: input.message_id, accepted: input.accepted } });
     }
     if (run.plan_id && (run.mode === 'template' || ['pending', 'stopped'].includes(run.status))) return;
-    const messages = run.plan_id ? { rows: [] } : await db.query<{ id: number; created_at: Date }>(
-      "select id, created_at from pa24.outbox where association->>'skillRunId' = $1", [run.id]);
-    for (const row of messages.rows) link('delivery', 'delivery', String(row.id), row.created_at);
   }
   if (!view.evidence.some(e => e.fact === 'hostInput' && e.value?.nativeMessageId)) view.missing.push('缺少原生输入回执。');
 }
 
-async function readReceipt({ repos, registry }: LedgerContext, { ref, view, record, link }: View) {
+async function readReceipt(ctx: LedgerContext, { ref, view, record, link }: View) {
+  const { repos, registry } = ctx;
   if (ref.kind === 'operation') {
     const op = required(await repos.operations.get(ref.id));
     record({ action: op.action, status: op.status, attempt: op.attempt }, op.updated_at);
@@ -223,7 +234,7 @@ async function readReceipt({ repos, registry }: LedgerContext, { ref, view, reco
     const selected = await repos.planResults.delivery(row.id);
     if (selected) {
       const { delivery, notice, run } = selected;
-      if (!await matchesDelivery(repos, run, notice, delivery, row) || (await planEvidence(repos, run)).runId !== run.id) {
+      if (!await matchesDelivery(ctx, run, notice, delivery, row) || (await planEvidence(repos, run)).runId !== run.id) {
         view.missing.push('投递与原运行或通知不符。'); return;
       }
       link('reports', 'skillRun', run.id, row.created_at);
@@ -275,7 +286,7 @@ export async function readExecution(ctx: LedgerContext, p: View) {
       const { missing, ...proof } = await planEvidence(repos, row);
       record({ ...proof, occurrence: row.occurrence }, row.updated_at, row.generation);
       p.view.missing.push(...missing);
-      link('scheduledBy', 'taskPlan', row.plan_id, row.created_at);
+      link('scheduledBy', 'taskPlan', proof.planId, row.created_at);
       if (proof.decisionId) p.view.evidence.push({ source: ref, fact: 'directDecision', observedAt: proof.decidedAt,
         value: { id: proof.decisionId, decision: proof.decision, reason: proof.reasonCode, authorizationHash: proof.authorizationHash } });
       link('work', 'work', proof.workItemId, row.created_at);

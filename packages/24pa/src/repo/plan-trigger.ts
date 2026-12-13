@@ -44,8 +44,19 @@ export const planDecisionId = (id: string, snapshot: PlanSnapshot, decision: Omi
  * Skips and rejected/expired triggers remain events, never fictional Runs. */
 export class PlanTriggerRepo {
   constructor(private readonly db: PaDb) {}
-  async get(id: string): Promise<PlanTriggerRow | null> {
-    return (await this.db.query<PlanTriggerRow>('select * from pa24.plan_trigger where id = $1', [id])).rows[0] ?? null;
+  async get(id: string, tx: PaQueryer = this.db): Promise<PlanTriggerRow | null> {
+    return (await tx.query<PlanTriggerRow>('select * from pa24.plan_trigger where id = $1', [id])).rows[0] ?? null;
+  }
+  async repeated(id: string, hash: string | undefined, options: { tx?: PaQueryer; legacyHash?: string } = {}) {
+    const { tx = this.db, legacyHash = hash } = options;
+    const trigger = await this.get(id, tx);
+    if (!trigger) return null;
+    if (trigger.snapshot.requestHash !== hash && trigger.snapshot.requestHash !== legacyHash)
+      throw new Error('触发操作标识已用于其他内容。');
+    const run = trigger.run_id ? (await tx.query<SkillRunRow>(
+      'select * from pa24.skill_run where id = $1 and request_id = $2 and plan_id = $3', [trigger.run_id, id, trigger.plan_id])).rows[0] : null;
+    if (trigger.run_id && !run) throw new Error('原运行与发生记录不符。');
+    return { trigger, run: run ?? null, repeated: true };
   }
   async workspaceId(tx: PaQueryer = this.db) {
     return (await readLedgerOwner(tx))?.workspace_id ?? null;
@@ -106,11 +117,8 @@ export class PlanTriggerRepo {
       const plan = (await tx.query<TaskPlanRow>('select * from pa24.digest_plan where id = $1 for update', [input.plan.id])).rows[0];
       if (!plan?.task_config) throw new Error('计划已不存在或尚未使用通用配置。');
       const id = planTriggerId(plan.id, input.generation, input.occurrence);
-      const prior = (await tx.query<PlanTriggerRow>('select * from pa24.plan_trigger where id = $1', [id])).rows[0];
-      if (prior) {
-        if (prior.snapshot.requestHash !== input.requestHash) throw new Error('触发操作标识已用于其他内容。');
-        return { trigger: prior, run: prior.run_id ? (await tx.query<SkillRunRow>('select * from pa24.skill_run where id = $1', [prior.run_id])).rows[0] ?? null : null, repeated: true };
-      }
+      const prior = await this.repeated(id, input.requestHash, { tx });
+      if (prior) return prior;
       if (this.db.kind === 'sqlite' && input.source === 'manual' && (await tx.query(
         "select id from pa24.plan_trigger where source = 'manual' and occurrence = $1 limit 1", [input.occurrence])).rowCount)
         throw new Error('触发操作标识已用于其他内容。');
