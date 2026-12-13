@@ -101,7 +101,7 @@ try {
     await waitFor(`!!document.querySelector('${selector}').parentElement.open`, selector);
   };
   const screen = async (key, selector, expected) => {
-    await evaluate(`document.querySelector('${selector === '.pa24-budget' ? '.pa24-budget details[open] .pa24-helper' : selector}').scrollIntoView({block:'center'})`);
+    await evaluate(`document.querySelector('${selector === '.pa24-budget' ? '.pa24-budget details[open] [role="status"]' : selector}').scrollIntoView({block:'center'})`);
     await sleep(160);
     const view = await evaluate(`(() => {
       const section = document.querySelector('${selector}'), root = document.documentElement;

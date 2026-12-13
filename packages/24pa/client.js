@@ -1157,7 +1157,7 @@ window.__ModuleLoader__.load({
                 h('p', null, (row.status === 'used' ? L('已消费', 'Used') : L('等待可执行条件', 'Waiting for execution conditions')) + ' · ' + date(row.created_at, data.period.timeZone)), h('p', { className: 'pa24-meta' }, row.run_id),
                 row.record.error && h('details', null, h('summary', null, L('查看原记录', 'View original record')), h('p', null, row.record.error)),
                 row.status === 'ready' && row.record.error && h('div', { className: 'pa24-row' },
-                  h('p', { role: 'status' }, permitFeedback(row)),
+                  h('p', { role: 'status', className: 'pa24-helper' }, permitFeedback(row)),
                   canRetryPermit(row) && button('refresh', L('重试原许可续办', 'Retry the existing permit'), () => release(row)),
                   button('clock', L('查看原运行', 'View original run'), () => helpers.openRuns({ query: row.run_id }))))))));
         }
