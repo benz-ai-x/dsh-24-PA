@@ -414,11 +414,15 @@ it('三项重点分别核对排期、待办和纪要，日终验收后跨日重�
   const clock = larkState + '.clock.json';
   await writeFile(clock, JSON.stringify({ offsetMs: 86400000 }));
   const host = await opened.relaunch({ PA24_TEST_CLOCK_FILE: clock, NODE_OPTIONS: `--import=${resolve('tests/helpers/clock-boundary.mjs')}` });
-  const { workspaceBinding } = await host.api('snapshot');
+  let { workspaceBinding } = await host.api('snapshot');
   const tomorrow = (await host.api('home', { workspaceBinding })).workPlanning;
   expect(tomorrow.date).toBe(localDay(date, timeZone, 1).date);
   expect(tomorrow.plan).toBeNull();
   expect((await read({ kind: 'acceptedPlan', id: accepted.id })).facts.selectedItemIds).toEqual(['budget']);
+  // The message's original day and time zone survive a new workspace preference.
+  await host.api('action', { type: 'workspace.config-update', workspaceBinding, config: { timeZone: 'Asia/Tokyo' } });
+  workspaceBinding = (await host.api('snapshot')).workspaceBinding;
+  expect((await host.api('home', { workspaceBinding })).workPlanning.timeZone).toBe('Asia/Tokyo');
   await script(opened, routeAll);
   await opened.inject('om_all');
   await opened.say('om_all_followup', '逐项说明你当时判断的依据', { parentMessageId: receipt.message_id });

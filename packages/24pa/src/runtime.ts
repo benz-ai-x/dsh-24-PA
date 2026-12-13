@@ -2,6 +2,7 @@ import { meetingDetail, assertMeetingSource } from './meeting-material.js';
 import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
 import { noteOperationKey, noteRequest, registerNoteAction, candidateDestination, candidateFingerprint, type CandidateSources } from './candidate-target.js';
 import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js';
+import { visiblePlanning } from './planning-projection.js';
 import { readLedgerObject } from './ontology-records.js';
 import { readMemoryObject } from './ontology-memory.js';
 import type { ObjectRef, ObjectView } from './ontology-types.js';
@@ -816,7 +817,8 @@ export class PaRuntime {
     try {
       // Evidence in a saved revision requires the caller and source checks of ontologyRead.
       // This also covers previous-day snapshots and receipts returned by an idempotent replay.
-      return JSON.parse(JSON.stringify(await operation, function (key, value) {
+      const result = await visiblePlanning(await operation, this.repos!, this.sourceRegistry);
+      return JSON.parse(JSON.stringify(result, function (key, value) {
         if (key === 'observation' || key === 'outcomeEvidence' || key === 'outcomeGaps') return undefined;
         if (key === 'operationId' && this.kind === 'calendar' && this.purpose === 'schedules') return undefined;
         return value;

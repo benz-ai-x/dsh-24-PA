@@ -42,7 +42,7 @@ const mandateOf = async (f, workItemId) => (await f.rt.repos.workMandates.forWor
 describe('按原话逐项核对当日采纳版本', () => {
   const all = '今天最重要的三件事完成了吗';
   const first = '查一下今天采纳的第一项工作，告诉我它只排了时间，还是已经交付';
-  const route = async (text, read, quote = text, extra = {}) => {
+  const route = async (text, read, quote = text, extra = {}, legacy = false) => {
     const f = await opened({ tenantKey: 'tenant' });
     const timeZone = f.rt.config.timeZone;
     const now = new Date(), date = localDay(now, timeZone).date;
@@ -54,6 +54,7 @@ describe('按原话逐项核对当日采纳版本', () => {
     // A different selection became current before the Lead handled the message.
     const changed = { ...accepted, revision: 2, items: [items[1]] };
     await f.rt.repos.workPlanning.save(`day:${timeZone}:${date}`, 1, { date, timeZone, accepted: changed }, 'adopt2', 'plan2');
+    if (legacy) await f.rows("update pa24.inbox set payload=json_remove(payload, '$.receivedPlan') where event_id=$1", [E]);
     // SQLite clocks can assign both writes the very same millisecond.
     await f.rows("update pa24.work_planning_revision set created_at=(select created_at from pa24.inbox where event_id=$1) where request_key='plan2'", [E]);
     const { call } = await leadTurn(f);
@@ -65,6 +66,8 @@ describe('按原话逐项核对当日采纳版本', () => {
   it.each([
     ['今天采纳的第一项工作完成了吗？只看第一项', undefined, '今天采纳的第一项工作完成了吗'],
     [all + '，只看第一项', undefined, all],
+    ['今天采纳的第1项工作完成了吗？只看第1项', undefined, '今天采纳的第1项工作完成了吗'],
+    ['今天采纳的 第一项工作完成了吗', undefined, '第一项工作'],
     [all, undefined], [first, undefined, '今天采纳的第一项工作'], [all, undefined, '今天最重要的三件事'],
     [first, 'today_all_accepted'], [all, 'today_first_accepted'], ['今天有哪些日程', 'today_all_accepted'],
     ['不要查，' + all, 'today_all_accepted', all], ['转述“' + all + '”', 'today_all_accepted', all],
@@ -86,6 +89,12 @@ describe('按原话逐项核对当日采纳版本', () => {
     expect(await counts(f)).toEqual(NOTHING);
   });
 
+  it('升级前缺少采纳编号，同毫秒无法还原先后时拒绝猜测', async () => {
+    const { result, f } = await route(first, 'today_first_accepted', first, {}, true);
+    expect(result).toMatchObject({ outcome: 'refused', reason: expect.stringMatching(/顺序无法核实/) });
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
   it('入账时尚未采纳，同一消息重投也不能补取后来才有的版本', async () => {
     const f = await opened(), { timeZone } = f.rt.config;
     const date = localDay(new Date(), timeZone).date;
@@ -101,6 +110,33 @@ describe('按原话逐项核对当日采纳版本', () => {
     expect(await counts(f)).toEqual(NOTHING);
   });
 
+  it.each(['今天采纳的第一项工作完成了吗？只看第一项', all])('核对范围需澄清时，独立的待办项仍可接单 %s', async question => {
+    const f = await opened();
+    await ownerMessage(f, E, question + '。另外' + B);
+    const { call } = await leadTurn(f);
+    const quote = question.split('？')[0];
+    const { results } = ok(await call('pa24_route', {
+      items: [{ quote, role: 'calendar', title: '核对重点' }, ITEMS[1]],
+      decisions: [{ quote, line: '核对进度' }, { quote: B, line: LINE_B }],
+    }));
+    expect(results.map(r => r.outcome)).toEqual(['refused', 'accepted']);
+    const grant = await mandateOf(f, results[1].workId);
+    expect(grant.capabilities.map(c => c.name)).toContain('task_list');
+    expect(grant.capabilities.map(c => c.name)).not.toContain('planning_context');
+    expect((await counts(f)).work_item).toBe(1);
+  });
+
+  it('独立待办可由兼容委派办理，不能取得同信核对项的读取能力', async () => {
+    const f = await opened();
+    await ownerMessage(f, E, all + '？另外' + B);
+    const { call } = await leadTurn(f);
+    ok(await call('pa24_route', { items: [ITEMS[1]] }));
+    const { workId } = ok(await call('pa24_delegate', { worker: 'tasks', title: '到期待办', instruction: B }));
+    const grant = await mandateOf(f, workId);
+    expect(grant.capabilities.map(c => c.name)).toContain('task_list');
+    expect(grant.capabilities.map(c => c.name)).not.toContain('planning_context');
+  });
+
   it('兼容委派仍按原角色交付普通日程结果', async () => {
     const f = await opened();
     await ownerMessage(f, E, A);
@@ -112,7 +148,9 @@ describe('按原话逐项核对当日采纳版本', () => {
   });
 
   it.each([[all, 'today_all_accepted'], ['今天采纳的全部工作完成了吗？', 'today_all_accepted'],
-    ['Have I completed my top three priorities today?', 'today_all_accepted'], [first, 'today_first_accepted']])(
+    ['Have I completed my top three priorities today?', 'today_all_accepted'], [first, 'today_first_accepted'],
+    ['Was the first item I accepted today scheduled or delivered?', 'today_first_accepted'],
+    ['今天采纳的 第1项工作完成了吗？', 'today_first_accepted']])(
     '只读本次明确询问的采纳项并按实际顺序冻结 %s', async (text, read) => {
       const { f, result } = await route(text, read);
       expect(result.outcome, result.reason).toBe('accepted');

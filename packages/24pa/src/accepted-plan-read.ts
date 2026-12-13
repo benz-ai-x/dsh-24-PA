@@ -10,47 +10,58 @@ import type { CapabilityGrant, GrantTarget } from './repo/work-mandate.js';
 
 type PlanRead = 'today_first_accepted' | 'today_all_accepted';
 
-/** A Lead cannot manufacture a broader question by clipping a quote, using a title or adding a note. */
-export function planQuestionScope(text: string | null | undefined, quote?: string): PlanRead | undefined {
-  const question = (value: string) => value.normalize('NFKC').trim().replace(/[?。.!]+$/u, '').trim().toLowerCase();
-  if (!text) return;
-  const words = question(text);
-  if (quote !== undefined && words !== question(quote)) return;
-  const zh = words.replace(/^(?:请)?(?:帮我)?(?:查一下|核对一下|核对|看看|查查)?/u, '');
-  const first = /^(?:今天|今日)(?:我)?(?:已)?采纳的(?:第一项(?:工作|重点)?|首项)/u;
-  const all = /^(?:今天|今日)(?:我)?(?:最重要的(?:三|3)件事|(?:已)?采纳的(?:全部|所有|各项)(?:工作|事项|重点|计划项)|(?:已)?采纳的(?:三|3)项(?:工作|重点))/u;
+const question = (value: string) => value.normalize('NFKC').trim().replace(/[?。.!]+$/u, '').trim().toLowerCase();
+
+// A partial match can only require clarification. Granting access requires
+// one complete question, and an exact quote of that question.
+function planIntent(value: string | null | undefined): { scope: PlanRead; complete: boolean } | undefined {
+  if (!value) return;
+  const words = question(value).replace(/\s+/gu, ' ');
+  const zh = words.replace(/\s/gu, '').replace(/^(?:请)?(?:帮我)?(?:查一下|核对一下|核对|看看|查查)?/u, '');
+  const first = /(?:今天|今日)(?:我)?(?:已)?采纳的(?:第[一1]项(?:工作|重点)?|首项)/u.exec(zh);
+  const all = /(?:今天|今日)(?:我)?(?:最重要的[三3]件事|(?:已)?采纳的(?:全部|所有|各项)(?:工作|事项|重点|计划项)|(?:已)?采纳的[三3]项(?:工作|重点))/u.exec(zh);
   const progress = /^(?:都|分别)?(?:完成了吗|完成了没|交付了吗|做完了吗|进展如何|进度怎么样|完成情况|的进展|的交付依据|是否完成|是否交付)$/u;
-  if (first.test(zh)) {
-    const detail = zh.replace(first, '');
-    if (!detail || progress.test(detail) || detail === '的排期' || detail === ',告诉我它只排了时间,还是已经交付')
-      return 'today_first_accepted';
+  if (first) {
+    const detail = zh.slice(first[0].length);
+    return { scope: 'today_first_accepted', complete: first.index === 0 && (!detail || progress.test(detail)
+      || detail === '的排期' || detail === ',告诉我它只排了时间,还是已经交付') };
   }
-  if (all.test(zh) && progress.test(zh.replace(all, ''))) return 'today_all_accepted';
-  if (/^was the first item i accepted today (?:just scheduled, or has it been delivered|scheduled or delivered)$/.test(words))
-    return 'today_first_accepted';
-  if (/^(?:have i completed my top (?:three|3) priorities today|have i completed all the items i accepted today)$/.test(words))
-    return 'today_all_accepted';
+  if (all) return { scope: 'today_all_accepted', complete: all.index === 0 && progress.test(zh.slice(all[0].length)) };
+  const firstEn = 'first item i accepted today', prefix = 'was the ' + firstEn + ' ';
+  if (words.includes(firstEn)) return { scope: 'today_first_accepted', complete: words.startsWith(prefix)
+    && /^(?:just scheduled, or has it been delivered|scheduled or delivered)$/.test(words.slice(prefix.length)) };
+  const allEn = /my top (?:three|3) priorities today|all the items i accepted today/u.exec(words);
+  if (allEn) return { scope: 'today_all_accepted', complete: words === 'have i completed ' + allEn[0] };
 }
 
-// An ambiguous plan check cannot downgrade to a general calendar delegation.
-// This guard only asks for clarification. It never grants a read.
-export function needsPlanScope(text: string | null | undefined) {
-  const words = text?.normalize('NFKC').toLowerCase() ?? '';
-  return !!planQuestionScope(words)
-    || /(?:今天|今日)(?:我)?(?:(?:已)?采纳的(?:第一项|首项|全部|所有|各项|三项|3项)|最重要的(?:三|3)件事)/u.test(words)
-    || /(?:first item i accepted today|my top (?:three|3) priorities today|all the items i accepted today)/u.test(words);
+export function planQuestionScope(text: string | null | undefined, quote?: string): PlanRead | undefined {
+  if (!text || (quote !== undefined && question(text) !== question(quote))) return;
+  const intent = planIntent(text);
+  return intent?.complete ? intent.scope : undefined;
 }
 
-async function selectionAtReceipt(repos: Repos, trigger: TriggerEventRow, timeZone: string) {
+/** In a mixed message an unrelated task can proceed if the executor has
+ * no way to read the plan. Never let a clipped quote grant general access. */
+export function needsPlanScope(text: string | null | undefined, quote: string, actions: readonly string[]) {
+  return !!planIntent(text) && (!!planIntent(quote) || actions.some(name =>
+    name === 'planning_context' || name === 'accepted_item_evidence' || name === 'daily_plan_save' || name === 'daily_review_save'));
+}
+
+async function selectionAtReceipt(repos: Repos, trigger: TriggerEventRow, fallbackZone: string) {
   const origin = await repos.inbox.get(trigger.origin_event_id);
   if (!origin || origin.source !== 'feishu' || origin.created_at.getTime() !== trigger.occurred_at.getTime()) throw changed();
-  const date = localDay(origin.created_at, timeZone).date;
   const pin = origin.payload.receivedPlan;
-  if (pin === undefined) return { date, version: await repos.workPlanning.acceptedRevisionAt(date, timeZone, origin.created_at) };
-  if (pin?.date !== date || pin.timeZone !== timeZone) throw changed();
+  if (pin === undefined) {
+    const date = localDay(origin.created_at, fallbackZone).date;
+    return { date, timeZone: fallbackZone, version: await repos.workPlanning.acceptedRevisionAt(date, fallbackZone, origin.created_at) };
+  }
+  if (typeof pin?.timeZone !== 'string') throw changed();
+  const timeZone: string = pin.timeZone;
+  const date = localDay(origin.created_at, timeZone).date;
+  if (pin.date !== date) throw changed();
   const version: number = pin.revision;
   if (!Number.isSafeInteger(version) || version < 1) throw new Error('原请求时尚无主人采纳的每日工作计划。');
-  return { date, version };
+  return { date, timeZone, version };
 }
 
 const changed = () => new Error('该采纳项的来源、身份或权限已变化，无法核对原依据。');
@@ -77,13 +88,13 @@ async function pinTargets(repos: Repos, ref: ObjectRef) {
 
 /** Inside the acceptance transaction. The original request time fixes the workday. */
 export async function pinAcceptedItems(repos: Repos, trigger: TriggerEventRow, config: PaConfig, scope: PlanRead): Promise<CapabilityGrant> {
-  const { date, version } = await selectionAtReceipt(repos, trigger, config.timeZone);
+  const { date, timeZone, version } = await selectionAtReceipt(repos, trigger, config.timeZone);
   const grant = { kind: 'pa24', name: 'accepted_item_evidence', effect: 'read' } as const;
   if (scope === 'today_first_accepted') {
-    const planItem = await firstAccepted(repos, trigger.workspace_id, date, config.timeZone, version);
+    const planItem = await firstAccepted(repos, trigger.workspace_id, date, timeZone, version);
     return { ...grant, planItem, targets: await pinTargets(repos, planItem) };
   }
-  const refs = await acceptedItems(repos, trigger.workspace_id, date, config.timeZone, version);
+  const refs = await acceptedItems(repos, trigger.workspace_id, date, timeZone, version);
   const planItems = [];
   for (const ref of refs) {
     try { planItems.push({ ref, targets: await pinTargets(repos, ref) }); }
@@ -137,9 +148,9 @@ async function itemEvidence(context: EvidenceContext, ref: ObjectRef, targets: G
 
 /** Re-derive the full selection before reading any evidence. Recheck access separately for each item. */
 export async function readAcceptedPlan(context: EvidenceContext, grant: CapabilityGrant, trigger: TriggerEventRow, quote: string) {
-  const { repos, workspaceId, config: { timeZone } } = context;
+  const { repos, workspaceId, config } = context;
   if (grant?.kind !== 'pa24' || grant.name !== 'accepted_item_evidence' || grant.effect !== 'read') throw changed();
-  const { date, version } = await selectionAtReceipt(repos, trigger, timeZone);
+  const { date, timeZone, version } = await selectionAtReceipt(repos, trigger, config.timeZone);
   const scope = planQuestionScope(trigger.text, quote);
   if (grant.planItems === undefined) {
     // Historical first-item mandates predate the explicit question forms. They can never read a second item.

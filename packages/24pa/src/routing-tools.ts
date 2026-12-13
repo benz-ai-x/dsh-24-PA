@@ -301,9 +301,9 @@ export class RoutingTools {
     const item = undecided[0]!;
     if (item.role !== String(args.worker)) throw new Error(`这一项分派给「${item.role}」，与委派的 Worker「${args.worker}」不一致；请用 pa24_route 改选，或委派对应的 Worker。`);
     if (item.role === 'skill') throw new Error('内联任务 skill 暂不经隔离消息入口委派：请在本地24私助会话办理。');
-    if (entry.db.kind === 'sqlite' && needsPlanScope(event.trigger.text))
-      throw new Error('核对采纳项需要完整引用本人的问题，请用 pa24_route 指定只读范围。');
     const checked = await this.deps.checkDelegation(args, agent, role);
+    if (entry.db.kind === 'sqlite' && needsPlanScope(event.trigger.text, quoteOf(item), Object.keys(checked.roleDef.actions)))
+      throw new Error('核对采纳项需要完整引用本人的问题，请用 pa24_route 指定只读范围。');
     const evaluation = await this.currentEvaluation(event);
     const workId = `pa24-work-${item.role}-${randomUUID()}`;
     const grant = roleGrant(checked.roleDef);
@@ -491,8 +491,7 @@ export class RoutingTools {
       if (skill && decision.parameters !== undefined && !isRecord(decision.parameters)) throw new Error('parameters 须为字段映射。');
       const roleDef = skill ? null : this.role(item);
       const planRead = planQuestionScope(event.trigger.text);
-      if (decision.read !== planRead || (planRead && planQuestionScope(event.trigger.text, quote) !== planRead)
-        || (!planRead && entry.db.kind === 'sqlite' && needsPlanScope(event.trigger.text)))
+      if (decision.read !== planRead || (planRead && planQuestionScope(event.trigger.text, quote) !== planRead))
         throw new Error('请逐字引用本人核对今天采纳首项或全部重点的完整问题，并选择对应范围。');
       if (decision.read !== undefined && (!planRead || entry.db.kind !== 'sqlite' || item.role !== 'calendar'
         || !Object.hasOwn(roleDef!.actions, 'accepted_item_evidence') || decision.writes !== undefined || decision.targets !== undefined)) {
@@ -504,6 +503,8 @@ export class RoutingTools {
       const executor = roleDef ? { name: roleDef.name, actions: Object.keys(roleDef.actions) }
         : { name: String(decision.skill).trim(), actions: dispatch!.capabilities.map(capability => capability.name) };
       const sources = effectiveSources(this.deps.config()!);
+      if (!planRead && entry.db.kind === 'sqlite' && needsPlanScope(event.trigger.text, quote, executor.actions))
+        throw new Error('请逐字引用本人核对今天采纳首项或全部重点的完整问题，并选择对应范围。');
       const access = await this.itemAccess(event, item.owner_intent_ref, sources, executor, decision, items);
       if (typeof decision.line !== 'string' || !decision.line.trim()) throw new Error('接纳需要一行回执（line）：用一句话说明将为这件事做什么。');
       const line = decision.line.trim();

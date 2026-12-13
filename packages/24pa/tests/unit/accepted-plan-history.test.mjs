@@ -80,6 +80,17 @@ describe('采纳计划核对交办的历史可见范围', () => {
     const progress = await execute(f.agents.get(item.child_session_id), 'pa24_run',
       { action: 'progress', stage: '受限资料', completed: '保密报价', next: '底价核对' });
     expect(progress.value.progress.stage).toBe('受限资料');
+    const { timeZone } = f.rt.config, date = localDay(new Date(), timeZone).date;
+    const planId = 'day:' + timeZone + ':' + date;
+    const { accepted } = (await f.repos.workPlanning.get(planId)).content;
+    await f.repos.workPlanning.save('review:' + timeZone + ':' + date, 0, { date, timeZone, acceptedRevision: 1,
+      results: [{ itemId: 'outline', status: 'unknown', detail: '提纲待确认' },
+        { itemId: 'price-doc-08', status: 'unknown', detail: '底价核对' }],
+      adjustments: ['保密报价'], question: '底价核对？' }, 'review', 'review');
+    await f.repos.workPlanning.save(planId, 1, { date, timeZone, accepted,
+      items: [...accepted.items, { id: 'legacy', title: '缺少历史观测', references: [{ kind: 'todo', id: 'old' }] }],
+      decisions: ['保密报价'] }, 'proposal', 'proposal');
+    expect((await f.rt.homeSnapshot()).workPlanning.plan.content.accepted.items).toEqual(accepted.items);
     await f.rows("update pa24.work_item set mandate_state = 'revoked' where id = 'context-work'");
     const instruction = '查一下今天的日程';
     await ownerMessage(f, EVENT_F, instruction);
@@ -90,7 +101,28 @@ describe('采纳计划核对交办的历史可见范围', () => {
     const context = await execute(f.agents.get(worker.child_session_id), 'pa24_work', { action: 'planning_context' });
     expect(context.value.work.map(row => row.id)).toContain(worker.id);
     expect(context.value.work.map(row => row.id)).not.toContain(item.id);
-    expect(JSON.stringify(context.value)).not.toContain('受限资料');
+    expect(JSON.stringify(context.value)).not.toMatch(restricted);
+    expect(context.value.work.map(row => row.id)).not.toContain('context-work');
+    expect(context.value.plan.content.items.map(row => row.id)).toEqual(['outline', 'legacy']);
+    expect(context.value.plan.content.accepted.items).toEqual([accepted.items[0]]);
+    expect(context.value.plan.content.accepted.hiddenPositions).toEqual([2]);
+    expect(context.value.plan.content.evidence.missing.join('')).toContain('已隐藏');
+    expect(context.value.review.content.hiddenPositions).toEqual([2]);
+    expect(context.value.review.content.results).toMatchObject([{ itemId: 'outline', detail: '提纲待确认' }]);
+    const tomorrow = await execute(f.agents.get(worker.child_session_id), 'pa24_work',
+      { action: 'planning_context', date: localDay(date, timeZone, 1).date });
+    expect(tomorrow.value.previousDay.reviewedPlan.content.accepted.items).toEqual([accepted.items[0]]);
+    expect(tomorrow.value.previousReview.content.results).toHaveLength(1);
+    const home = (await f.rt.homeSnapshot()).workPlanning;
+    expect(home.plan.content.accepted.items).toEqual([accepted.items[0]]);
+    expect(JSON.stringify([tomorrow.value, home])).not.toMatch(restricted);
+    expect((await f.repos.workPlanning.revision(planId, 1)).content.accepted.items).toEqual(accepted.items);
+    await f.repos.workPlanning.save('review:' + timeZone + ':' + date, 1, { date, timeZone, acceptedRevision: 99,
+      results: [{ itemId: 'outline', status: 'unknown', detail: '底价核对' }], adjustments: ['保密报价'] }, 'review', 'missing-original');
+    const orphan = (await f.rt.homeSnapshot()).workPlanning.review.content;
+    expect(orphan.results).toEqual([]);
+    expect(orphan.missing.join('')).toContain('缺少复盘对应的原采纳项');
+    expect(JSON.stringify(orphan)).not.toMatch(restricted);
   });
 
   it('接续回执重放仅保留元数据，撤销整项授权后不能再按编号启动', async () => {
