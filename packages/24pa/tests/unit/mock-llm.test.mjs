@@ -60,8 +60,11 @@ it.each([
   const calls = reply.split('\n').filter(line => line.startsWith('data:') && line.includes('input_json_delta'))
     .map(line => JSON.parse(JSON.parse(line.slice(5)).delta.partial_json));
   expect(calls).toEqual(expected);
-  const stale = await request({ tools, messages: [mixed, { role: 'user', content: older }] });
-  expect(stale).not.toContain('"type":"tool_use"');
+  const unrelated = { type: 'text', text: '查一下今天的天气' };
+  for (const content of [older, [...older, unrelated], [{ type: 'text', text: '[事项回传] ' + leadRequestText }, unrelated]]) {
+    const stale = await request({ tools, messages: [mixed, { role: 'user', content }] });
+    expect(stale).not.toContain('"type":"tool_use"');
+  }
 });
 
 it('主人后续消息的那次调用：`{{workId}}` 取这段对话里路由答复给出的 workId', async () => {
