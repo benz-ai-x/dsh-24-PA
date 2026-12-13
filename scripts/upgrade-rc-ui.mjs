@@ -48,7 +48,7 @@ async function open(stage) {
     beforeBoot: async ({ profile }) => {
       const pkg = await json(join(profile, 'node_modules/@benz-ai-x/dsh-24pa/package.json'));
       assert.equal(pkg.engines.dsh, cli.version);
-      assert.equal(pkg.version, legacy ? '0.3.0-alpha.1.1' : '0.3.0-rc.1.1');
+      assert.equal(pkg.version, legacy ? '0.3.0-alpha.1.1' : '0.3.0-rc.1.2');
       report.packages.push({ stage, host: cli.version, plugin: pkg.version });
     } });
   port ??= Number(new URL(host.url).port);
