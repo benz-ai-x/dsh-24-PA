@@ -21,10 +21,15 @@ function recordsFeedback(before: string, detail: string): boolean {
   const command = detail.slice(object[0].length);
   const record = /^(?:整理|汇总|记录|写|做|保存|记|归档)(?:成|为|到|入)?(?:一条|一份|一个)?(?:备忘录?|笔记)(?=$|[,.!?;。])/u.exec(command);
   if (!record) return false;
-  // A follow-up on progress can still refer to the same items. Decide by
-  // the question after the instruction, not a list of conjunctions.
   const followUp = command.slice(record[0].length);
-  return !/完成|做完|交付|进度|进展/u.test(followUp);
+  if (!followUp) return true;
+  // A calendar role also has planning tools. Only disambiguate a separate,
+  // dated calendar lookup. A meeting title may itself mention progress.
+  const lookup = /^(?:[,.!?;。]+(?:另外|并且?|再|然后|同时|顺便|还)?[,]?)(?:请)?(?:帮我)?(?:查(?:询|一下)?|看看|列出)(?:我(?:的)?)?(?:今天|今日|明天|后天|昨天|(?:本|下|这)周[一二三四五六日天]?)/u.exec(followUp);
+  if (!lookup) return false;
+  const subject = followUp.slice(lookup[0].length);
+  return !/采纳|这[三3]项|计划项|[,.!?;。]/u.test(subject)
+    && /(?:日程|日历|会议?)(?:安排|几点(?:开|开始)?|什么时候开始)?$/u.test(subject);
 }
 
 // A partial match can only require clarification. Granting access requires

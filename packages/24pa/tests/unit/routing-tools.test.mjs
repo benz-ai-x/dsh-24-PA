@@ -191,6 +191,10 @@ describe('按原话逐项核对当日采纳版本', () => {
       [memo, A, 'accepted'], [three, A, 'accepted'],
       [memo, A, 'accepted', '，并'], [three, A, 'accepted', '，顺便'],
       [memo, all, 'refused', '，并'],
+      [memo, '查一下明天的项目进度会几点开', 'accepted', '。另外，'],
+      [memo, '查一下明天的项目进展会', 'accepted', '。另外'],
+      [three, '核对这三项计划各自的排期和成果证据', 'refused', '，并'],
+      [three, '核对今天已采纳的这三项各自有无验收凭证', 'refused', '，并'],
       [memo, all, 'refused'], [memo, '今天采纳的所有任务完成了吗', 'refused'],
       [three, '今天采纳的全部工作完成了吗', 'refused'], [memo, '今天采纳的所有项，哪些已经交付', 'refused'],
     ])('先整理修改意见，后续请求单独判断 %s %s %s %s', async (firstQuote, quote, expected, join = '。另外') => {
