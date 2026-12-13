@@ -24,9 +24,17 @@ export function appEvidence(snapshot: Awaited<ReturnType<ConnectionHealth['snaps
     const checkedAt = row.checkedAt;
     const obsolete = row.configVersion !== snapshot.configVersion;
     const state = obsolete ? 'stale' : status(row.state, checkedAt, now);
+    // Surface actionable classifications only. The raw platform detail may
+    // contain account information and one-use authorization links.
+    if ((state === 'fault' || state === 'unverified') && row.detail && typeof row.detail === 'object') {
+      const detail = row.detail as Record<string, unknown>;
+      const reason = detail.result ?? detail.reason;
+      if (typeof reason === 'string' && ['expired', 'unauthorized', 'signedOut', 'denied', 'unavailable', 'timeout', 'connectorUnavailable'].includes(reason))
+        return { state, checkedAt, reason };
+    }
     return { state, checkedAt };
   };
-  const signals = ['feishu', 'feishu.identity', 'feishu.application', 'feishu.resource:folder', 'feishu.resource:wiki',
+  const signals = ['models', 'feishu', 'feishu.identity', 'feishu.application', 'feishu.resource:folder', 'feishu.resource:wiki',
     'feishu.receive', 'feishu.send', 'wecom.identity', 'wecom.calendar', 'wecom.todo', 'wecom.push'];
   const proofs = Object.fromEntries(signals.map(scope => [scope, proof(scope)]));
   for (const platform of ['wecom', 'feishu']) {
@@ -51,9 +59,14 @@ export function appEvidence(snapshot: Awaited<ReturnType<ConnectionHealth['snaps
     const state = stale ? 'stale' : !evidence ? checkedAt ? 'stale' : 'unchecked'
       : evidence.state === 'failed' ? 'fault'
       : status(evidence.state === 'verified' && evidence.capabilities.read === 'allowed' ? 'verified' : 'unverified', checkedAt, now);
-    return { id, domain, name, platform, legacy: catalog.legacy, state, checkedAt, primary: catalog.config.defaults[domain] === id };
+    // A successful read and a permitted attempt are both weaker than a write
+    // grant. Discard prior verdicts when the evidence no longer applies.
+    const capability = (action: 'create' | 'update') => source.access === 'read' ? 'denied'
+      : state === 'verified' && source.access === 'readwrite' ? evidence?.capabilities[action] ?? 'unknown' : 'unknown';
+    return { id, domain, name, platform, legacy: catalog.legacy, state, checkedAt, primary: catalog.config.defaults[domain] === id,
+      create: capability('create'), update: capability('update') };
   });
-  return { proofs, sources, changed: !!snapshot.identity?.changed };
+  return { proofs, sources, changed: !!snapshot.identity?.changed, feishuChanged: !!snapshot.feishuChanged };
 }
 
 export function appTools(ctx: DshContext, config: PaConfig, active: string[] | undefined, lastRead: Record<string, any> | null) {

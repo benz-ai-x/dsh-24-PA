@@ -1,0 +1,134 @@
+{
+  "command": "node packages/24pa/scripts/desktop-walkthrough-ui.mjs <private-output-directory>",
+  "node": "v26.13.1",
+  "sqlite": "3.54.1",
+  "browser": "Chrome/158.0.8127.108",
+  "plugin": "0.3.0-rc.1.2",
+  "autoReview": "0.3.0-rc.1",
+  "dshCommit": "bb6cdc38265d7e445b9ae6e18ff025cc918a9b87",
+  "model": "scripted, loopback only",
+  "liveAccounts": 0,
+  "humanTrials": 0,
+  "matrix": {
+    "base": "efeb260c521e1a0335397bd716ecd2489b07ea79",
+    "clientSha256": "a24c68b397ae424f01fc45add33cccbb04d7a4d2439b03f1b0bc33a279b58166",
+    "viewports": [
+      "1280x800",
+      "1440x900",
+      "1920x1080"
+    ],
+    "locales": [
+      "en",
+      "zh"
+    ],
+    "themes": [
+      "light",
+      "dark"
+    ],
+    "surfaces": [
+      "compose",
+      "directory",
+      "agenda",
+      "reminders",
+      "work",
+      "brief",
+      "planning",
+      "digest",
+      "alerts",
+      "skills",
+      "activity",
+      "notes",
+      "qwennote",
+      "review",
+      "wiki",
+      "memory",
+      "discussions",
+      "applications",
+      "preferences",
+      "workspace",
+      "config",
+      "healthcheck",
+      "budget",
+      "storage"
+    ],
+    "verifiedScreens": 288,
+    "maxOverflowPixels": 0,
+    "focusVisibleOnScreen": true,
+    "checks": {
+      "en": {
+        "groups": [
+          9,
+          6,
+          7
+        ],
+        "uniquePages": 22,
+        "draftPreserved": true,
+        "modelRequests": 0,
+        "allow": {
+          "requests": 3,
+          "executions": 1,
+          "approvals": 0,
+          "receipt": "Tool executed"
+        },
+        "reject": {
+          "requests": 3,
+          "executions": 0,
+          "approvals": 1,
+          "receipt": "Declined, not executed"
+        },
+        "journey": {
+          "items": 6,
+          "brief": "08:00",
+          "secondMeeting": "16:30",
+          "manualRedo": true,
+          "manualEditInHistory": true,
+          "chatUndidManualEdit": true,
+          "invalidChoicePreserved": true,
+          "localDrafts": 7,
+          "externalWrites": 0
+        }
+      },
+      "zh": {
+        "groups": [
+          9,
+          6,
+          7
+        ],
+        "uniquePages": 22,
+        "draftPreserved": true,
+        "modelRequests": 0,
+        "allow": {
+          "requests": 3,
+          "executions": 1,
+          "approvals": 0,
+          "receipt": "工具已执行"
+        },
+        "reject": {
+          "requests": 3,
+          "executions": 0,
+          "approvals": 1,
+          "receipt": "本人拒绝，未执行"
+        },
+        "journey": {
+          "items": 6,
+          "brief": "08:00",
+          "secondMeeting": "16:30",
+          "manualRedo": true,
+          "manualEditInHistory": true,
+          "chatUndidManualEdit": true,
+          "invalidChoicePreserved": true,
+          "localDrafts": 7,
+          "externalWrites": 0
+        }
+      }
+    },
+    "screenshots": [
+      "journey-postpone.png",
+      "review-rejected.png",
+      "en-journey-postpone.png",
+      "en-review-rejected.png"
+    ],
+    "pageErrors": 0,
+    "passed": true
+  }
+}

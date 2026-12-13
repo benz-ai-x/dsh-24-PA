@@ -1229,6 +1229,51 @@ export const MIGRATIONS: readonly { version: number; sqliteOnly?: boolean; state
         (session_id, proof_id) where confirmed_by = 'chat'`,
     ],
   },
+  {
+    version: 43,
+    sqliteOnly: true,
+    // Keep request receipts when an undo step expires. Only the last 25
+    // reversible changes retain their local before/after values.
+    statements: [
+      `create table if not exists pa24.desktop_journal (
+        workspace_id text not null,
+        owner_open_id text not null,
+        session_id text not null,
+        request_id text not null,
+        request_hash text not null,
+        revision integer check (revision > 0),
+        origin text not null check (origin in ('chat','panel')),
+        action text not null check (action in ('commit','bind','undo','redo','noop')),
+        step_id text not null,
+        label text not null,
+        effects jsonb not null,
+        direction text check (direction in ('undo','redo')),
+        delta jsonb,
+        created_at timestamptz not null default now(),
+        primary key (owner_open_id, session_id, request_id),
+        unique (owner_open_id, session_id, revision),
+        check ((revision is null) = (action = 'noop')),
+        check ((direction is null) = (delta is null) and (direction is null or action = 'commit'))
+      )`,
+      `create index if not exists desktop_reversible_idx on pa24.desktop_journal
+        (owner_open_id, session_id, revision) where direction is not null`,
+      `create table if not exists pa24.desktop_item (
+        owner_open_id text not null,
+        session_id text not null,
+        item_id text not null,
+        revision integer not null,
+        draft jsonb not null,
+        work_id text unique references pa24.work_item (id),
+        plan_id text unique references pa24.digest_plan (id),
+        plan_session_id text,
+        primary key (owner_open_id, session_id, item_id),
+        foreign key (owner_open_id, session_id, revision)
+          references pa24.desktop_journal (owner_open_id, session_id, revision) on update cascade,
+        check (work_id is null or plan_id is null),
+        check ((plan_session_id is null) = (plan_id is null))
+      )`,
+    ],
+  },
 ];
 
 /** Only migrations available to this backend can be applied or expected on restore. */

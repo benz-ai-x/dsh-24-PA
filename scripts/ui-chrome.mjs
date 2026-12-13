@@ -64,7 +64,10 @@ export async function openPanelChrome([hostOutput, outDir], usage) {
   await send('Emulation.setUserAgentOverride', { userAgent: await evaluate('navigator.userAgent'), acceptLanguage: 'zh-CN,zh;q=0.9' });
 
   /** Loads the host's page and dismisses its own preview notice, then opens the 24私助 workspace. */
-  const openPanel = async () => {
+  // Existing drills exercise the manual cards. New dispatch drills stay in the
+  // default view with openPanel({ manual: false }). Older hosts and setup
+  // screens already open on their tabs.
+  const openPanel = async ({ manual = true } = {}) => {
     await send('Page.navigate', { url: info.url });
     await sleep(2500);
     for (let attempt = 0; attempt < 60; attempt++) {
@@ -73,6 +76,12 @@ export async function openPanelChrome([hostOutput, outDir], usage) {
         const notice = document.querySelector('[role="dialog"][aria-label="预览版说明"], [role="dialog"][aria-label="Preview Notice"]');
         if (notice) {
           [...notice.querySelectorAll('button:enabled')].find(node => ['继续', 'Continue'].includes(node.textContent.trim()))?.click();
+          return false;
+        }
+        const directory = document.querySelector('[data-testid=desktop-manual]');
+        if (directory?.getClientRects().length && !directory.closest('[inert]')) {
+          if (!${manual}) return true;
+          directory.click();
           return false;
         }
         const panel = document.querySelector('#pa24-content');

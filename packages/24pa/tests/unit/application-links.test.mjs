@@ -36,6 +36,8 @@ it('按项核验，已过期的待办不会拖累日程，恢复仅回读这一�
   const first = await read();
   expect(first.proofs['wecom.calendar'].state).toBe('verified');
   expect(first.proofs['wecom.todo'].state).toBe('fault');
+  expect(first.proofs['wecom.todo'].reason).toBe('expired');
+  expect(JSON.stringify(first)).not.toMatch(/raw-private|work.weixin/);
   expect(JSON.stringify(await f.rt.repos.health.latest())).not.toMatch(/raw-private|work.weixin/);
   expect(await request('wecom.todo')).toMatchObject({ state: 'verified' });
   expect((await read()).proofs['wecom.todo'].state).toBe('verified');
@@ -80,10 +82,12 @@ it('旧证据、错误身份及未挂载工具均不提供可用结论', () => {
     { scope: 'feishu.resource:folder', state: 'verified', checkedAt, configVersion: 'new' },
     { scope: 'wecom.calendar', state: 'verified', checkedAt, configVersion: 'old' },
     { scope: 'wecom.todo', state: 'verified', checkedAt: '2020-01-01', configVersion: 'new' },
+    { scope: 'wecom.identity', state: 'fault', checkedAt: '2020-01-01', configVersion: 'new', detail: { result: 'expired' } },
   ] };
   const links = appEvidence(snapshot, { config: { defaults: {} }, entries: [source] });
   expect(links.sources[0].state).toBe('stale');
   for (const name of ['wecom.calendar', 'wecom.todo', 'feishu.resource:folder']) expect(links.proofs[name].state).toBe('stale');
+  expect(links.proofs['wecom.identity']).toEqual({ state: 'stale', checkedAt: '2020-01-01' });
   snapshot.evidence[0].checkedAt = new Date(Date.now() - 172_800_000).toISOString();
   const catalog = { config: { defaults: {} }, entries: [source] };
   expect(appEvidence(snapshot, catalog).sources[0].state).toBe('verified');
@@ -91,6 +95,23 @@ it('旧证据、错误身份及未挂载工具均不提供可用结论', () => {
   const config = { extraLocalTools: ['mcp__qwennote__*'] };
   expect(appTools(f.ctx, config, [], null).minutes).toMatchObject({ configured: true, mounted: 0, state: 'unchecked' });
   expect(appTools(f.ctx, config, ['mcp__qwennote__read'], null).minutes.mounted).toBe(1);
+});
+
+it('安装包和可执行状态分别展示，来源的写入证据随身份、时效和只读设置收紧', async () => {
+  const observed = await read();
+  expect(observed.connectorPackages).toEqual(expect.any(Array));
+  expect(observed.connectors).toHaveProperty('feishu');
+  const now = Date.now(), checkedAt = new Date(now).toISOString();
+  const evidence = { state: 'verified', checkedAt, capabilities: { read: 'allowed', create: 'attemptable', update: 'allowed' } };
+  const source = { id: 'x', platform: 'feishu', domain: 'calendar', enabled: true, access: 'readwrite', evidence };
+  const catalog = { config: { defaults: {} }, entries: [source] };
+  const check = (at = now, feishuChanged = false) => appEvidence({ evidence: [], feishuChanged }, catalog, at).sources[0];
+  expect(check()).toMatchObject({ state: 'verified', create: 'attemptable', update: 'allowed' });
+  for (const row of [check(now, true), check(now + 86_400_001)]) {
+    expect(row).toMatchObject({ state: 'stale', create: 'unknown', update: 'unknown' });
+  }
+  source.access = 'read';
+  expect(check()).toMatchObject({ state: 'verified', create: 'denied', update: 'denied' });
 });
 
 it('仅按工作区和主人记住目标，保留暂停晨报和复盘，排除单次安排及回收站', async () => {

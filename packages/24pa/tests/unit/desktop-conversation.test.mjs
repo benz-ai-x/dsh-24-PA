@@ -1,0 +1,266 @@
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { journey } from '../helpers/desktop-journey.mjs';
+import { DesktopConversation } from '../../lib/desktop-conversation.js';
+import { localDay } from '../../lib/desktop-intent.js';
+import { workspaceLedgerIdentity } from '../../lib/ledger-identity.js';
+import { SqliteDb } from '../../lib/sqlite.js';
+
+let root, scope, desk;
+const say = (text, args, id = randomUUID()) => desk.run(scope, args, { id, text });
+const speak = (key, id) => say(...journey[key], id);
+const panel = (state, op, args = {}) => desk.run(scope, { op, expectedRevision: state.revision, requestId: randomUUID(), ...args });
+const read = () => desk.read(scope);
+const meetings = state => state.items.filter(i => i.kind === 'event');
+const notes = state => state.items.filter(i => i.kind === 'note');
+const list = () => say('为什么要授权飞书？不连企微会怎样？', { action: 'desktop_list' });
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), '24pa-desk-test-'));
+  const ledger = await workspaceLedgerIdentity(join(root, 'workspace'), '');
+  const db = new SqliteDb(join(root, 'local.sqlite'));
+  await db.migrate(ledger);
+  scope = { db, workspaceId: ledger.workspaceId, owner: '', sessionId: 'local',
+    timeZone: 'Asia/Shanghai', authority: 'first', active() {} };
+  desk = new DesktopConversation();
+});
+afterEach(async () => {
+  await scope.db.close();
+  await rm(root, { recursive: true, force: true });
+});
+
+it('六项逐字关联，授权按 1→3 项变更。相同输入重投、换工具重放、重启后重放均不执行', async () => {
+  expect(localDay(scope.timeZone, new Date('2026-02-28T17:00:00Z'))).toBe('2026-03-01');
+  const first = await speak('prepare', 'same');
+  expect(first.state.gaps).toEqual([]);
+  expect(first.state.items).toHaveLength(6);
+  for (const row of first.state.items) {
+    expect(row.sourceId).toBe('same');
+    expect(journey.prepare[0]).toContain(row.quote);
+  }
+  const uses = async () => (await list()).purposes.filter(p => p.target === 'feishu' && !p.use.includes('身份'));
+  expect(await uses()).toHaveLength(1);
+  expect((await speak('sync', 'same')).repeated).toBe(true);
+  expect((await speak('prepare', 'same')).state.revision).toBe(1);
+  await speak('sync');
+  expect(await uses()).toHaveLength(3);
+  await speak('pause');
+  expect((await list()).purposes.find(p => p.target === 'wecom').paused).toBe(true);
+  desk = new DesktopConversation();
+  expect((await speak('prepare', 'same')).state.revision).toBe(3);
+  expect(await uses()).toHaveLength(3);
+});
+
+it.each(['第二场', '选题会', '下午四点那场', '16:00', '点击'])('在澄清后仅修改原选题会 · %s', async reply => {
+  const { state } = await speak('prepare');
+  const pending = (await speak('postpone')).state;
+  expect(pending.choice.options.map(o => [o.before.time, o.before.end, o.after.time, o.after.end])).toEqual([
+    ['14:00', '14:30', '14:30', '15:00'], ['16:00', '16:30', '16:30', '17:00']]);
+  expect((await speak('invalid')).state.items).toEqual(state.items);
+  const second = meetings(state)[1];
+  const chosen = reply === '点击' ? await panel(pending, 'choose', { id: second.id, choiceId: pending.choice.id })
+    : await say(reply, { action: 'desktop_choose' });
+  expect(meetings(chosen.state)).toEqual([meetings(state)[0], { ...second, time: '16:30', end: '17:00' }]);
+  const undo = await say('刚才改错了，撤销', { action: 'desktop_reverse' });
+  expect(undo.state.items).toEqual(state.items);
+  const redo = await panel(undo.state, 'redo', { stepId: undo.state.redo.id });
+  expect(redo.state.items).toEqual(chosen.state.items);
+});
+
+it('批量先列影响，取消未执行调整和整批撤销均不改变草稿，不占历史', async () => {
+  const { state } = await speak('prepare');
+  await speak('postpone');
+  expect((await speak('undo')).state).toEqual(state);
+  await speak('postpone');
+  expect((await say('先不改', { action: 'desktop_choose' })).state).toEqual(state);
+  const preview = await speak('undo');
+  expect(preview.needsConfirmation).toBe(true);
+  expect(preview.state.reversal).toBe('undo');
+  expect(preview.state.undo.after).toHaveLength(6);
+  expect((await panel(state, 'cancel')).state).toEqual(state);
+  await expect(panel(state, 'undo', { stepId: state.undo.id })).rejects.toThrow(/确认/);
+  const undone = await panel(state, 'undo', { stepId: state.undo.id, confirm: true });
+  expect(undone.state.items).toEqual([]);
+  expect((await speak('redo')).needsConfirmation).toBe(true);
+  expect((await panel(undone.state, 'redo', { stepId: undone.state.redo.id, confirm: true })).state.items).toHaveLength(6);
+});
+
+it('另一端手改、权限变化和工作区切换，旧选择不再适用', async () => {
+  const { state } = await speak('prepare');
+  const first = meetings(state)[0];
+  const { choice } = (await speak('postpone')).state;
+  await panel(state, 'edit', { id: first.id, patch: { time: '14:15' } });
+  await expect(panel(state, 'choose', { choiceId: choice.id, id: first.id })).rejects.toThrow(/变化/);
+  await expect(speak('second')).rejects.toThrow(/变化/);
+  await speak('postpone');
+  scope.authority = 'updated';
+  await expect(speak('second')).rejects.toThrow(/变化/);
+  await speak('postpone');
+  scope.sessionId = 'other';
+  expect((await read()).items).toEqual([]);
+  scope.sessionId = 'local';
+  await expect(speak('second')).rejects.toThrow(/变化/);
+  expect(meetings(await read())[0].time).toBe('14:15');
+});
+
+it('只接受本人对应片段，禁止转述和伪造授权，提醒待办只记一条', async () => {
+  await expect(say('同事说：“记一条待办，整理反馈”', journey.another[1])).rejects.toThrow(/转述/);
+  await expect(say('帮我记录一件事', journey.another[1])).rejects.toThrow(/原话/);
+  const args = journey.another[1], item = args.drafts[0];
+  await expect(say(journey.another[0], { ...args, drafts: [{ ...item, target: 'feishu' }] })).rejects.toThrow(/飞书/);
+  const { state } = await say(journey.another[0], { ...args, drafts: [item, item] });
+  expect(state.items).toHaveLength(1);
+  expect(state.items[0]).toMatchObject({ kind: 'todo', title: '整理反馈', time: '17:00' });
+  await expect(panel(state, 'edit', { id: state.items[0].id, patch: { workId: 'forged' } })).rejects.toThrow(/可编辑/);
+  expect((await read()).revision).toBe(1);
+});
+
+it('缺时长保持待补，补充后提示冲突；没有对应时间或名称不会改其他会议', async () => {
+  const { state } = await speak('prepare');
+  const quote = '明天 14:15 安排新议题';
+  const { state: pending } = await say(quote, { action: 'desktop_prepare', drafts: [{ kind: 'event', title: '新议题', quote, time: '14:15' }] });
+  expect(pending.gaps[0].reason).toContain('多久');
+  const next = await panel(pending, 'edit', { id: pending.items.at(-1).id, patch: { end: '14:45' } });
+  expect(next.state.gaps.filter(gap => gap.reason.includes('重叠'))).toHaveLength(2);
+  for (const text of ['上午九点的会议推迟半小时', '预算会议推迟半小时', '第六场会议推迟半小时']) {
+    await expect(say(text, journey.postpone[1])).rejects.toThrow(/对应/);
+  }
+  expect((await read()).revision).toBe(state.revision + 2);
+});
+
+it('笔记按原序号提取，量词“条”不把笔记当成待办，越界不替换目标', async () => {
+  const extract = n => say('把第' + n + '条笔记转成待办', { action: 'desktop_extract' });
+  const note = title => say('记一条笔记，' + title, { action: 'desktop_prepare', drafts: [
+    { kind: 'note', title, body: title, quote: title },
+  ] });
+  await note('调研提纲');
+  await expect(extract('二')).rejects.toThrow(/原笔记/);
+  const { state } = await note('整理反馈');
+  await expect(extract('三')).rejects.toThrow(/原笔记/);
+  expect((await read()).items).toEqual(state.items);
+  const second = await extract('二');
+  expect(second.state.items).toHaveLength(3);
+  expect(second.state.items[2]).toMatchObject({ kind: 'todo', title: '整理反馈', sourceId: state.items[1].id });
+});
+
+it('笔记有原文和修订，待办关联来源版本，旧版本不重用', async () => {
+  const quote = '记一条笔记，准备讨论提纲，先看产品反馈';
+  const { state } = await say(quote, { action: 'desktop_prepare', drafts: [{ kind: 'note', title: '准备讨论提纲', body: '先看产品反馈', quote }] });
+  const { id } = notes(state)[0];
+  const revised = await panel(state, 'edit', { id, patch: { body: '先看设计反馈' } });
+  expect(notes(revised.state)[0]).toMatchObject({ quote, body: '先看设计反馈' });
+  const extract = () => say('把笔记转成待办', { action: 'desktop_extract' });
+  const extracted = await extract();
+  expect(extracted.state.items[1]).toMatchObject({ sourceId: id, quote: '先看设计反馈', kind: 'todo' });
+  expect((await extract()).state.revision).toBe(extracted.state.revision);
+  await expect(panel(state, 'extract', { id })).rejects.toThrow(/变化/);
+  await panel(extracted.state, 'edit', { id, patch: { body: '先看客户反馈' } });
+  expect((await extract()).state.items[2].quote).toBe('先看客户反馈');
+});
+
+it('多来源只保存明确指定的同平台同类目标，不改变默认日历，不越权替换来源', async () => {
+  scope.destinations = [
+    { id: 'a', domain: 'calendar', platform: 'feishu', name: '项目' },
+    { id: 'b', domain: 'calendar', platform: 'feishu', name: '办公' },
+    { id: 'c', domain: 'todo', platform: 'feishu', name: '清单' },
+    { id: 'd', domain: 'calendar', platform: 'wecom', name: '企微' },
+  ];
+  const prepared = await speak('prepare');
+  const id = meetings(prepared.state)[0].id;
+  const select = (state, destinationId) => panel(state, 'destination', { id, destinationId });
+  await expect(select(prepared.state, 'a')).rejects.toThrow(/变化/);
+  const { state } = await speak('sync');
+  for (const target of ['c', 'd', 'missing']) await expect(select(state, target)).rejects.toThrow(/变化/);
+  const selected = await select(state, 'b');
+  expect(meetings(selected.state)[0]).toMatchObject({ destinationId: 'b', target: 'feishu' });
+  expect(meetings(selected.state)[1]).not.toHaveProperty('destinationId');
+  expect(selected.external).toBe(false);
+  const moved = await say('把产品讨论同步到企微', { action: 'desktop_adjust', target: 'wecom' });
+  expect(meetings(moved.state)[0]).not.toHaveProperty('destinationId');
+});
+
+it('取消和澄清也有去重回执。重启后重投同一“撤销”不会撤掉上次保存的待办', async () => {
+  await speak('prepare');
+  const before = (await speak('another')).state;
+  await speak('postpone', 'ask');
+  await speak('undo', 'cancel');
+  expect((await speak('undo', 'cancel')).repeated).toBe(true);
+  desk = new DesktopConversation();
+  expect((await speak('undo', 'cancel')).state).toEqual(before);
+  expect((await speak('postpone', 'ask')).state.choice).toBeUndefined();
+  expect(await read()).toEqual(before);
+});
+
+it('不把否定和不存在的时间、日期、标题当成确认，避免跨类别和名称子串误改', async () => {
+  const first = (await speak('prepare')).state;
+  const sync = text => say(text, journey.sync[1]);
+  await expect(say('今天的会议推迟半小时', journey.postpone[1])).rejects.toThrow(/对应/);
+  await expect(sync('把预算待办同步到飞书')).rejects.toThrow(/对应/);
+  await expect(sync('把产品讨论和没有的待办同步到飞书')).rejects.toThrow(/对应/);
+  await speak('postpone');
+  const negative = await say('不是选题会', { action: 'desktop_choose' });
+  expect(negative.needsChoice).toBe(true);
+  expect(negative.state.items).toEqual(first.items);
+  await speak('undo');
+  const quote = '明天 15:00 到 15:30 安排讨论';
+  await say(quote, { action: 'desktop_prepare', drafts: [{ kind: 'event', quote, title: '讨论', time: '15:00', end: '15:30' }] });
+  const result = (await sync('把产品讨论同步到飞书')).state;
+  expect(meetings(result).map(row => row.target)).toEqual(['feishu', undefined, undefined]);
+});
+
+it('单一待办不能代替会议，重复引用原话同一待办只记一次', async () => {
+  const [text, args] = journey.another;
+  const first = await say(text, { ...args, drafts: [...args.drafts, { ...args.drafts[0], quote: text }] });
+  expect(first.state.items).toHaveLength(1);
+  await expect(say('把会议同步到飞书', journey.sync[1])).rejects.toThrow(/对应/);
+  expect((await read()).items).toEqual(first.state.items);
+});
+
+it('先归一原话里的日期再去重，明天与等价的工具参数不产生两条提醒', async () => {
+  const [text, args] = journey.another;
+  const { state } = await say(text, { ...args, drafts: [{ ...args.drafts[0], day: undefined, quote: text }, ...args.drafts] });
+  expect(state.items).toHaveLength(1);
+  expect(state.items[0]).toMatchObject({ title: '整理反馈', time: '17:00', quote: text });
+  expect(state.items[0].date).toBeTruthy();
+});
+
+it('会议和待办混合时先按量词确定类别，不能把第三项待办当成第三场会议', async () => {
+  const { state } = await speak('prepare');
+  for (const label of ['第三场', '第二条待办', '第三场待办']) {
+    await expect(say('把' + label + '同步到飞书', journey.sync[1])).rejects.toThrow(/对应/);
+  }
+  expect((await read()).items).toEqual(state.items);
+  const next = await say('把第一条同步到飞书', journey.sync[1]);
+  expect(next.state.items.filter(item => item.kind === 'todo')[0].target).toBe('feishu');
+  expect(meetings(next.state)).toEqual(meetings(state));
+});
+
+it('答复同时指明日期与编号时，始终按原始候选校验，限定不一致则继续问', async () => {
+  const quote = '今天 11:00 到 11:30 安排例会';
+  await say(quote, { action: 'desktop_prepare', drafts: [{ kind: 'event', quote, title: '例会', time: '11:00', end: '11:30' }] });
+  const { state } = await speak('prepare');
+  const pending = (await speak('postpone')).state;
+  expect(pending.choice.options.map(o => o.before.title)).toEqual(['例会', '产品讨论', '选题会']);
+  for (const text of ['明天第一场', '今天第二场', '第二条', '16:00第二场']) {
+    const result = await say(text, { action: 'desktop_choose' });
+    expect(result.needsChoice).toBe(true);
+    expect(result.state.items).toEqual(state.items);
+  }
+  const chosen = await say('明天第二场', { action: 'desktop_choose' });
+  expect(meetings(chosen.state).map(row => row.time)).toEqual(['11:00', '14:30', '16:00']);
+});
+
+it('明确预设才补会议时长，独立待办没有截止日期。修改时长后不再标为默认值', async () => {
+  scope.meetingDurationMinutes = 45;
+  const { state } = await say('明天14点开周会，另外记一个待办买米', { action: 'desktop_prepare', drafts: [
+    { kind: 'event', quote: '明天14点开周会', title: '周会', time: '14:00' },
+    { kind: 'todo', quote: '另外记一个待办买米', title: '买米' },
+  ] });
+  expect(state.items[0]).toMatchObject({ time: '14:00', end: '14:45', defaultMinutes: 45 });
+  expect(state.items[1]).not.toHaveProperty('date');
+  const changed = await panel(state, 'edit', { id: state.items[0].id, patch: { end: '14:30' } });
+  expect(changed.state.items[0]).not.toHaveProperty('defaultMinutes');
+});

@@ -253,7 +253,7 @@ window.__ModuleLoader__.load({
       @media(prefers-reduced-motion:reduce){.pa24 *{animation:none!important;transition:none!important}}
     `;
     return {
-      inject: ['slots', 'locale', 'connection', 'uiWorkspace'],
+      inject: ['slots', 'locale', 'connection', 'uiWorkspace', 'sessions', 'remote'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register('pa24', { zh, en }));
         const t = ctx.locale.bind('pa24');
@@ -399,9 +399,25 @@ window.__ModuleLoader__.load({
           ['正文已批准，本版没有候选行动。', 'The body was approved. This version has no candidate actions.'],
           ['正文和候选已批准。请分别核对各项行动的授权。', 'The body and candidate actions were approved. Check authorization for each action separately.'],
         ]);
+        const deskMessages = new Map([
+          ['请补充日期和开始时间。', 'Supply the date and start time.'],
+          ['这场会议开多久？', 'How long should this meeting last?'],
+          ['与另一项日程重叠，请核对时间。', 'Another event overlaps. Check the times.'],
+          ['请补充晨报时间、频率和本人接收渠道中缺少的部分。', 'Check the time, frequency and delivery channel for your brief.'],
+          ['对应应用已暂缓，草稿保留。', 'Connection deferred. Your draft is saved.'],
+          ['当前没有可撤销的本地修改。只保留最近 25 步。', 'No local changes to undo. Up to 25 steps are retained.'],
+          ['当前没有可重做的本地修改。', 'No local changes to redo.'],
+          ['交办已在别处修改，请刷新并核对最新内容。', 'Updated elsewhere. Refresh to review the latest version.'],
+          ['原选择或草稿已经变化，请重新核对后再操作。', 'The selection or draft has changed. Check it again.'],
+          ['事项已由业务受理，不能用本地撤销修改。请先核对原回执，再单独预览和确认变更。', 'Already accepted. Check the original receipt and confirm changes separately.'],
+          ['请核对起止时间，结束时间须晚于开始。', 'The end time must be later than the start.'],
+          ['只能微调草稿的可编辑字段。', 'Check the editable fields in this draft.'],
+          ['交办草稿的内容、日期或时间无效。', 'Check draft content, date and time.'],
+        ]);
         const knownText = value => {
           const text = String(value ?? '');
           if (!/[\u3400-\u9fff]/.test(text) || displayLocale() !== 'en-US') return text;
+          if (deskMessages.has(text)) return deskMessages.get(text);
           const pending = /^已生成待审版本 (v\d+) 并回读确认；等待本人在飞书审核卡上批准或退回。$/.exec(text);
           if (pending) return `Created and verified ${pending[1]}. Approve or return it using the Feishu review card.`;
           const reviewed = /^(v\d+) (.+)$/.exec(text);
@@ -1026,6 +1042,294 @@ window.__ModuleLoader__.load({
         // （无轮询，动作后立即重读）；F35 设置分区撤销后无调用方，参数移除，
         // 面板自身有 2.5s 轮询。
         // 打开固定本地助理会话——面板各视图共用。
+
+        // Rebuild only from the retained local session's durable window. On reconnect DSH
+        // can replace the whole window, so incremental appends alone cannot recover it.
+        function deskTranscript(entries) {
+          const messages = [], calls = new Map(), approvals = new Map();
+          let local = false, lastResult = 0;
+          for (const { type, event } of entries) {
+            if (type !== 'event') continue;
+            const { type: kind, data, seq } = event;
+            // DSH also records instructions and model context as user/message
+            // after the owner's text. Hide those rows without dropping the turn.
+            if (kind === 'turn/start') local = false;
+            if (kind === 'user/message') {
+              if (data.source?.kind !== 'user') continue;
+              local = true;
+            }
+            if (!local) continue;
+            if (kind === 'user/message' || kind === 'assistant/message') {
+              const user = kind === 'user/message', content = user ? data.content : data.message?.content;
+              const text = content?.filter(b => b.type === 'text').map(b => b.text).join('\n');
+              if (text && !data.interrupted) messages.push({ id: seq, role: user ? 'user' : 'assistant', text });
+            }
+            if (kind === 'tool/call') {
+              calls.set(data.callId, { id: seq, name: data.name, time: event.time, turn: data.turn });
+            }
+            if (kind === 'approval/asked') {
+              const call = calls.get(data.callId);
+              if (call) {
+                approvals.set(data.id, call);
+                call.approval = 'pending';
+              }
+            }
+            if (kind === 'approval/decided') {
+              const call = approvals.get(data.id);
+              if (call) call.approval = data.outcome;
+            }
+            if (kind === 'tool/result') {
+              const call = calls.get(data.message?.toolCallId);
+              if (call) call.result = data.message.isError ? data.error?.code || 'failed' : 'executed';
+              lastResult = seq;
+            }
+            if (kind === 'turn/end') {
+              for (const call of calls.values()) {
+                if (call.turn === data.turn && !call.result) call.result = 'unknown';
+              }
+              lastResult = seq;
+              local = false;
+            }
+          }
+          return { messages, records: [...calls.values()].reverse(), lastResult };
+        }
+
+        const deskReviewer = '@deepseek-ai/dsh-experimental-auto-review';
+        const deskCatalog = async () => {
+          try {
+            const result = await ctx.get('remote.permissionPresets').catalog();
+            if (result.ok) return result.value.options.some(item => item.value === 'auto');
+          } catch { /* Some hosts do not expose the permission directory. */ }
+          return null;
+        };
+        const deskInstalled = async () => {
+          try {
+            const result = await ctx.get('remote.pluginManager').listBundles({ names: [deskReviewer] });
+            if (result.ok) {
+              const bundle = result.value.find(item => item.name === deskReviewer);
+              return !!(bundle?.installed || bundle?.availability === 'installation' || bundle?.availability === 'profile');
+            }
+          } catch { /* A denied inventory read is not proof of absence. */ }
+          return null;
+        };
+
+        // Preserve an unacknowledged submission across panel navigation. The
+        // same draft may be offered again only after checking the original chat.
+        const deskUnconfirmed = new Map();
+        function deskAccepted(binding, requestId) {
+          const matches = message => message.source?.kind === 'user' && message.source.rpcId === requestId;
+          const inbox = binding.session.projections.faceOf('inbox')?.getSnapshot();
+          return ['next-turn', 'next-step'].some(queue => inbox?.[queue]?.some(matches))
+            || binding.eventSource.getSnapshot().entries.some(row =>
+              row.type === 'event' && row.event.type === 'user/message' && matches(row.event.data));
+        }
+
+        function useDeskSession({ workspaceBinding, sessionId, offline, onChange }) {
+          const active = React.useRef(null), changed = React.useRef(onChange);
+          const reviewedSession = React.useRef(null);
+          changed.current = onChange;
+          const [view, setView] = React.useState(null);
+          const [generation, reconnect] = React.useReducer(n => n + 1, 0);
+          const key = JSON.stringify([workspaceBinding, sessionId, offline, generation]);
+          const unavailable = L('本地会话暂时不可用，请刷新后再试。', 'The local session is unavailable. Refresh to try again.');
+          const mismatch = L('工作区或会话已变更，请刷新后核对原文。', 'The workspace or session changed. Refresh and check your draft.');
+          const uncertain = L('未能确认是否已受理，请先在原会话核对，避免重复提交。', 'Receipt unknown. Check the original session before submitting again.');
+          React.useEffect(() => {
+            if (offline || !workspaceBinding) return;
+            let ref, binding, opening, revision = 0, lastResult, previousWindow, transcript;
+            let installed = null, available = null, sending = false, error = '';
+            const stops = [], controller = new AbortController();
+            const current = () => !controller.signal.aborted;
+            const owns = () => {
+              const state = binding?.session.getSnapshot();
+              return state?.sessionId === binding?.sessionId && !!state && state.openState === 'open' &&
+                !state.removed && state.subagent === null && binding.session.projections.faceOf('agentPreset').getSnapshot() === 'pa24';
+            };
+            const mode = () => binding?.session.projections.faceOf('permissions').getSnapshot()?.currentValue;
+            const publish = () => {
+              if (!current()) return;
+              const ready = owns();
+              if (ready && mode() === 'auto') reviewedSession.current = binding.sessionId;
+              if (ready && mode() && !['auto', 'danger-full-access'].includes(mode())) reviewedSession.current = null;
+              const state = binding?.session.getSnapshot();
+              const window = ready ? binding.eventSource.getSnapshot() : null;
+              if (window !== previousWindow) {
+                previousWindow = window;
+                transcript = window ? deskTranscript(window.entries) : null;
+                if (transcript?.lastResult && lastResult != null && transcript.lastResult > lastResult) changed.current?.();
+                lastResult = transcript?.lastResult;
+              }
+              setView({ key, busy: sending, messages: transcript?.messages || [],
+                error: error || (state && !ready ? unavailable : ''),
+                review: { installed, available, mode: ready ? mode() : null, records: transcript?.records || [] } });
+            };
+            const refresh = async () => {
+              const token = ++revision;
+              const status = await Promise.all([deskCatalog(), deskInstalled()]);
+              if (current() && token === revision) {
+                [available, installed] = status;
+                publish();
+              }
+            };
+            const ensure = async id => {
+              if (!id || (sessionId && id !== sessionId) || (ref && id !== ref.sessionId)) throw Error(mismatch);
+              if (!ref) {
+                ref = ctx.sessions.retain(id, { source: 'pa24', facets: { conversation: true }, signal: controller.signal });
+                opening = ref.ready.then(value => {
+                  if (!current()) return;
+                  if (value.sessionId !== id) throw Error(mismatch);
+                  binding = value;
+                  const { session, eventSource } = value;
+                  stops.push(session.subscribe(publish), session.projections.faceOf('agentPreset').subscribe(publish),
+                    session.projections.faceOf('permissions').subscribe(publish), eventSource.subscribe(() => {
+                      const delta = eventSource.getSnapshot().change;
+                      if (delta?.kind !== 'append' || delta.entries.some(e => e.type === 'event')) publish();
+                    }));
+                  publish();
+                });
+              }
+              await opening;
+            };
+            const verify = async () => {
+              const result = await rpc('action', { type: 'robot.open', workspaceBinding }, controller.signal);
+              if (!current() || !result.sessionId || (sessionId && result.sessionId !== sessionId)) throw Error(mismatch);
+              return result.sessionId;
+            };
+            const openSession = async () => {
+              try {
+                const id = await verify();
+                if (current()) {
+                  ctx.uiWorkspace.openSession(id);
+                  const pending = deskUnconfirmed.get(workspaceBinding);
+                  if (pending?.sessionId === id) pending.checked = true;
+                }
+              } catch { error = mismatch; publish(); }
+            };
+            const send = async text => {
+              if (sending || !current() || !text?.trim()) return { ok: false };
+              sending = true;
+              error = '';
+              publish();
+              let handle;
+              try {
+                const id = await verify();
+                await ensure(id);
+                if (!current() || !owns()) throw Error(mismatch);
+                const pending = deskUnconfirmed.get(workspaceBinding);
+                if (pending?.sessionId === id && pending.text === text) {
+                  if (deskAccepted(binding, pending.requestId)) {
+                    deskUnconfirmed.delete(workspaceBinding);
+                    return { ok: true, requestId: pending.requestId };
+                  }
+                  if (!pending.checked) {
+                    error = uncertain;
+                    return { ok: false, error, uncertain: true };
+                  }
+                }
+                // Live removal of DSH's Auto plugin can switch a session to
+                // Full access. Never silently continue under that fallback.
+                const permission = mode();
+                if (!permission || ((permission === 'auto' || reviewedSession.current === id) && await deskCatalog() !== true)) {
+                  error = L('自动授权审查不可用，请在原会话核对权限后再试。', 'Auto review unavailable. Check permissions in the original session.');
+                  return { ok: false, error };
+                }
+                if (!current() || !owns() || permission !== mode()) throw Error(mismatch);
+                if (ctx.get?.('conversation')?.blocks.storeFor(id).getSnapshot() !== undefined) {
+                  error = L('请先在原会话处理待决定的事项。', 'Resolve the pending decision in the original session first.');
+                  return { ok: false, error };
+                }
+                const { session } = binding;
+                handle = session.beginSubmission({ mode: 'queue', text, attachments: [] });
+                deskUnconfirmed.set(workspaceBinding, { sessionId: id, requestId: handle.requestId, text });
+                const result = await session.prompt([{ type: 'text', text }], 'queue', controller.signal, handle.requestId);
+                if (!current() || !result.ok || !result.value?.accepted) {
+                  error = uncertain;
+                  return { ok: false, error, uncertain: true };
+                }
+                if (deskUnconfirmed.get(workspaceBinding)?.requestId === handle.requestId) deskUnconfirmed.delete(workspaceBinding);
+                return { ok: true, requestId: handle.requestId };
+              } catch {
+                handle?.abandon();
+                error = handle ? uncertain : mismatch;
+                return { ok: false, error, uncertain: !!handle };
+              } finally {
+                sending = false;
+                publish();
+              }
+            };
+            active.current = { key, send, openSession };
+            const reset = () => { if (current()) reconnect(); };
+            if (ctx.on) stops.push(ctx.on('connection/reset', reset));
+            if (ctx.remote?.$on) {
+              stops.push(ctx.remote.$on('permission-presets/catalog-changed', refresh), ctx.remote.$on('plugin-manager/changed', refresh));
+            }
+            void refresh();
+            if (sessionId) void ensure(sessionId).catch(() => { error = unavailable; publish(); });
+            return () => {
+              active.current = null;
+              controller.abort();
+              for (const stop of stops) stop();
+              ref?.release();
+            };
+          }, [key]);
+          const current = view?.key === key ? view : null;
+          return { messages: current?.messages || [], busy: !!current?.busy, error: current?.error || '',
+            review: current?.review || { records: [], offline, unbound: !workspaceBinding },
+            send: text => active.current?.key === key ? active.current.send(text) : Promise.resolve({ ok: false, error: unavailable }),
+            openSession: () => active.current?.key === key && active.current.openSession() };
+        }
+
+        function deskToolStatus(call) {
+          const { approval, result } = call;
+          switch (result || approval) {
+            case 'AUTO_REVIEW_FAILED': return L('审查失败，未执行', 'Review failed, not executed');
+            case 'AUTO_REVIEW_DENIED': return L('自动审查拒绝，未执行', 'Auto review denied, not executed');
+            case 'APPROVAL_REJECTED': case 'rejected': return L('本人拒绝，未执行', 'Declined, not executed');
+            case 'APPROVAL_CANCELLED': case 'cancelled': return L('已取消，未执行', 'Cancelled, not executed');
+            case 'APPROVAL_UNAVAILABLE': case 'unavailable': return L('无法请求本人审批，未执行', 'Approval unavailable, not executed');
+            case 'pending': return L('等你决定，尚未执行', 'Awaiting your decision');
+            case 'allowed-once': return L('本人已放行一次，等待执行回执', 'Allowed once, awaiting tool receipt');
+            case 'executed': return approval === 'allowed-once'
+              ? L('本人已放行一次，工具已执行', 'Allowed once, tool executed')
+              : L('工具已执行', 'Tool executed');
+            case 'unknown': return L('回执缺失，请在原会话核对', 'Missing receipt. Check the session.');
+            case undefined: return L('处理中，等待回执', 'In progress, awaiting receipt');
+            default: return L('工具执行失败', 'Tool failed');
+          }
+        }
+
+        function DesktopReview({ review, openSession }) {
+          const { installed, available, mode, records, offline, unbound } = review;
+          const navigation = ctx.get?.('pluginNavigation');
+          const pending = records.some(row => !row.result && row.approval === 'pending');
+          const status = offline ? L('离线', 'Offline') : unbound ? L('等待绑定工作区', 'No workspace')
+            : available == null ? L('可用性待核实', 'Availability unknown')
+            : !available ? (installed === false ? L('未安装', 'Not installed') : L('不可用', 'Unavailable'))
+            : !mode ? L('会话权限待核实', 'Session mode unknown')
+            : mode === 'auto' ? L('本会话已开启', 'On in this session') : L('本会话未开启', 'Off in this session');
+          return h('details', { className: 'pa24-desk-review', 'data-testid': 'desktop-review' },
+            h('summary', null, icon('shield'), ' ', L('自动授权审查', 'Auto review'), ' · ', status,
+              pending && ' · ' + L('等你决定', 'Decision needed')),
+            h('div', { className: 'pa24-note' },
+              h('p', null, installed == null ? L('安装状态待核实', 'Installation unknown') :
+                installed ? L('已安装', 'Installed') : L('未安装', 'Not installed'), ' · ',
+                available == null ? L('可用性待核实', 'Availability unknown') :
+                available ? L('当前可用', 'Available') : L('当前不可用', 'Unavailable'), ' · ',
+                mode === 'auto' ? L('会话已选择自动审查', 'Session uses Auto') :
+                mode ? L('会话未开启自动审查', 'Auto is off in this session') : L('会话权限待核实', 'Session mode unknown')),
+              h('p', { className: 'pa24-meta' },
+                L('DSH 在工具执行前检查权限。连接账号、授权和外发仍按各自规则确认。工具回执不能证明消息已送达。',
+                  'DSH checks permissions before a tool runs. Accounts, authorization and sending have separate checks. Tool receipts do not confirm delivery.')),
+              h('div', { className: 'pa24-row' },
+                h('button', { type: 'button', disabled: !!(offline || unbound), onClick: openSession },
+                  pending ? L('去原会话审批', 'Review in session') : L('查看会话权限', 'Session permissions')),
+                navigation && !available && h('button', { type: 'button', onClick: () => navigation.openList() },
+                  L('管理 DSH 插件', 'Manage DSH plugins'))),
+              records.length > 0 ? h('ul', null, records.map(row =>
+                h('li', { key: row.id, className: 'pa24-meta' }, date(row.time), ' · ', row.name, ' · ', deskToolStatus(row))))
+                : h('p', { className: 'pa24-meta' }, L('最近的会话中暂无工具记录。', 'No recent tool activity.'))));
+        }
+
         const openRobot = async workspaceBinding => { const r = await rpc('action', { type: 'robot.open', workspaceBinding }); ctx.uiWorkspace.openSession(r.sessionId); };
         function usePanelActions() {
           const [busy, setBusy] = React.useState(false), [error, setError] = React.useState('');
@@ -2060,7 +2364,7 @@ window.__ModuleLoader__.load({
               model.draft && h('section', { className: 'pa24-card pa24-calendar-draft pa24-todo-draft' }, h('h3', null, L('对话办理草稿', 'Chat request draft')),
                 h('p', { className: 'pa24-meta' }, L('草稿已生成并聚焦。复制或打开对话不会自动发送，也不会直接写入原平台。', 'The draft is visible and focused. Copying or opening chat does not send or write automatically.')),
                 h('textarea', { ref: draftRef, 'aria-label': L('待办对话内容', 'Todo chat draft'), rows: 5, value: model.draft, onChange: event => change('draft', event.target.value) }),
-                h('div', { className: 'pa24-row' }, button('copy', L('复制草稿', 'Copy draft'), async () => { try { await navigator.clipboard.writeText(model.draft); setNotice(L('草稿已复制。', 'Draft copied.')); } catch { setNotice(L('复制失败，请选中文字手动复制。', 'Copy failed; select the draft and copy it.')); } }), button('chat', L('打开24私助对话', 'Open 24PA chat'), openRobot)), notice && h('p', { role: 'status' }, notice))),
+                h('div', { className: 'pa24-row' }, button('copy', L('复制草稿', 'Copy draft'), async () => { try { await navigator.clipboard.writeText(model.draft); setNotice(L('草稿已复制。', 'Draft copied.')); } catch { setNotice(L('复制失败，请选中文字手动复制。', 'Copy failed; select the draft and copy it.')); } }), draftHandoff(helpers, model.draft) || button('chat', L('打开24私助对话', 'Open 24PA chat'), openRobot)), notice && h('p', { role: 'status' }, notice))),
             h(SourceScopePanel, { sources: data?.sources || [], registrations, defaultSourceId: activeConfig ? activeConfig.defaults.todo : undefined, tz, onRetry: verify, busy: view.busy, catalogError: catalog.key === binding ? catalog.error : '', catalogBusy: catalog.busy, onReload: reloadSources, onConfigure: () => setDrawerOpen(true), loading: !data && view.busy, unavailable: !data && !view.busy, domain: 'todo' })),
             drawerOpen && h(SourceSettingsDrawer, { key: binding + ':todo-sources', helpers, domain: 'todo', onClose: () => setDrawerOpen(false),
               onApplied: applied => { if (applied.workspaceBinding !== binding) return; catalogSequence.current++; setCatalog(adoptCatalog(applied)); retryRead(); },
@@ -2281,9 +2585,9 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'pa24-meta' }, L(`第 ${Math.floor(offset / limit) + 1} 页 · 本页 ${data.events.length} / 可展示 ${data.count}`, `Page ${Math.floor(offset / limit) + 1} · ${data.events.length} on this page / ${data.count} available`)),
                 button('arrow', L('下一页', 'Next'), () => setOffset(offset + limit), { disabled: view.busy || !data.hasMore })))),
             h(SourceScopePanel, { sources: data?.sources || [], tz, onRetry: verify, busy: view.busy, catalogError: catalog.key === binding ? catalog.error : '', catalogBusy: catalog.busy, onReload: reloadSources, onConfigure: () => openCard('config', 'pa24-sources'), loading: !data && view.busy, unavailable: !data && !view.busy })),
-            draft && h('section', { className: 'pa24-card pa24-calendar-draft' }, h('h3', null, L('带上下文继续对话', 'Continue with context')), h('p', { className: 'pa24-meta' }, L('草稿已生成并聚焦。补充后复制到对话，由你检查并发送；不会自动发送或直接写入。', 'The draft is visible and focused. Copy it into chat, review, and send; nothing is sent or written automatically.')),
+            draft && h('section', { className: 'pa24-card pa24-calendar-draft' }, h('h3', null, L('带上下文继续对话', 'Continue with context')), h('p', { className: 'pa24-meta' }, L('补充草稿后回到对话核对，确认发送前不会改动日程。', 'Edit the draft, then review it in chat. Your calendar stays unchanged until you send.')),
               h('textarea', { ref: draftRef, 'aria-label': L('日程对话内容', 'Calendar chat draft'), rows: 5, value: draft, onChange: event => setDraft(event.target.value) }),
-              h('div', { className: 'pa24-row' }, button('chat', L('复制并打开对话', 'Copy and open chat'), async () => { try { await navigator.clipboard.writeText(draft); } catch { setNote(L('无法自动复制，请手动复制上方内容后打开对话。', 'Copy the text manually, then open chat.')); return; } await openRobot(); setNote(L('已复制，请粘贴到对话并检查后发送。', 'Copied. Paste into chat, review, and send.')); }), button('chat', L('打开对话', 'Open chat'), openRobot, { className: 'pa24-quiet' })), note && h('p', { role: 'status' }, note)),
+              h('div', { className: 'pa24-row' }, draftHandoff(helpers, draft) || h(React.Fragment, null, button('chat', L('复制并打开对话', 'Copy and open chat'), async () => { try { await navigator.clipboard.writeText(draft); } catch { setNote(L('无法自动复制，请手动复制上方内容后打开对话。', 'Copy the text manually, then open chat.')); return; } await openRobot(); setNote(L('已复制，请粘贴到对话并检查后发送。', 'Copied. Paste into chat, review, and send.')); }), button('chat', L('打开对话', 'Open chat'), openRobot, { className: 'pa24-quiet' }))), note && h('p', { role: 'status' }, note)),
             h('details', { className: 'pa24-card' }, h('summary', null, L('提醒备份与历史', 'Reminder backups and history')), h(ReminderDetail, helpers)));
         }
 
@@ -2307,7 +2611,7 @@ window.__ModuleLoader__.load({
             sectionHead('clock', L('提醒管理', 'Reminder management'), L('时钟提醒由日历 App 送达，稍后与改期在对应 App 办理；条件跟进由智能任务执行。', 'Calendar apps deliver clock reminders and handle snoozing; agent skills handle follow-ups.'),
               h('div', { className: 'pa24-row' }, button('refresh', L('刷新', 'Refresh'), refresh, { className: 'pa24-quiet' }), button('chat', L('通过对话管理', 'Manage in chat'), openRobot)), 'amber'),
             extra._errors?.reminders && h('div', { role: 'alert', className: 'pa24-error' }, h('strong', null, L('提醒读取失败', 'Failed to read reminders')), h('p', null, extra._errors.reminders)),
-            !data && h('div', { className: 'pa24-card pa24-row', role: 'status' }, icon('refresh', { className: 'pa24-spin' }), L('正在读取提醒…', 'Reading reminders…')),
+            !data && !extra._errors?.reminders && h('div', { className: 'pa24-card pa24-row', role: 'status' }, icon('refresh', { className: 'pa24-spin' }), L('正在读取提醒…', 'Reading reminders…')),
             data && rules.length === 0 && occurrences.length === 0 && h('div', { className: 'pa24-card' }, empty('clock', 'amber', L('还没有提醒', 'No reminders yet'), L('告诉24私助要提醒的内容和时间，保存后可在这里核对。', 'Tell 24PA what and when to remind; saved rules will appear here.'), button('chat', L('与24私助对话', 'Chat with 24PA'), openRobot, { className: 'pa24-primary' }))),
             rules.length > 0 && h('section', { className: 'pa24-card' }, sectionHead('tasks', L('提醒规则', 'Reminder rules'), L('核对实际日历归属、事件与首次安排。', 'Inspect the actual calendar, event, and original start.')), rules.map(rule => h('article', { key: rule.ruleId, className: 'pa24-job' },
               h('div', { className: 'pa24-row pa24-between' }, h('h3', null, rule.text), ruleStatus(rule.status)),
@@ -3782,7 +4086,8 @@ window.__ModuleLoader__.load({
                 capLine(L('待我处理交办', 'Work awaiting you'), summary.waiting_work), capLine(L('异常交办', 'Failed work'), summary.failed_work))
                 : h('p', { className: 'pa24-meta' }, extra._errors?.runs || L('正在读取完整统计…', 'Reading complete statistics…'));
             },
-            detail: helpers => h(RunHistoryDetail, { key: helpers.state.workspaceBinding, ...helpers }),
+            detail: helpers => h(React.Fragment, { key: helpers.state.workspaceBinding },
+              h(DesktopHistory, { helpers }), h(RunHistoryDetail, helpers)),
           },
           {
             id: 'reminders', cat: 'work', tone: 'amber', icon: 'calendar', title: ['日程', 'Calendar'], sub: ['今日安排 · 多日历与原生提醒', 'Today · calendars and native reminders'], action: ['查看日程', 'View calendar'],
@@ -4801,7 +5106,7 @@ window.__ModuleLoader__.load({
           const statusLabels = { completed: L('已完成', 'Completed'), progress: L('推进中', 'In progress'), blocked: L('受阻', 'Blocked'), changed: L('主动调整', 'Adjusted'), unknown: L('待核实', 'Unknown') };
           return h('section', { className: 'pa24-card pa24-home-board', 'data-testid': 'home-work-planning', 'aria-label': L('今日工作', 'Today’s work') },
             h('div', { className: 'pa24-home-board-head' }, h('h2', null, icon('sunrise'), L('今日工作', 'Today’s work'))),
-            !data ? h('p', { role: 'status', className: 'pa24-meta' }, helpers.extra._errors?.calendar || (helpers.extra._status === 'loading'
+            !data ? h('p', { role: helpers.extra._errors?.calendar ? 'alert' : 'status', className: 'pa24-meta' }, helpers.extra._errors?.calendar || (helpers.extra._status === 'loading'
               ? L('正在读取今日工作…', 'Loading today’s work…') : L('规划记录暂不可用，请刷新重试。', 'Planning records unavailable. Refresh to retry.'))) : h(React.Fragment, null,
               plan?.content.decisions?.length > 0 && h('div', { role: 'note', className: 'pa24-home-choice' }, h('h3', null, L('待你决定', 'Your decision needed')), h('ul', null, plan.content.decisions.map((decision, index) => h('li', { key: index }, decision)))),
               missingNotice(plan?.content.evidence?.missing),
@@ -4812,9 +5117,9 @@ window.__ModuleLoader__.load({
                 helpers.button('note', L('开始复盘', 'Review day'), () => makeDraft('review'))),
               draft && h('div', { className: 'pa24-home-planning-draft', onKeyDown: e => { if (e.key === 'Escape') dismiss(); } },
                 h('label', { className: 'pa24-material-field' }, L('对话草稿', 'Chat draft'), h('textarea', { ref: draftRef, readOnly: true, rows: 4, value: draft })),
-                h('div', { className: 'pa24-row' }, helpers.button('chat', L('复制并打开对话', 'Copy and open chat'), async () => { try { await navigator.clipboard.writeText(draft); if (draftRef.current) { await helpers.openRobot(); setNotice('copied'); } } catch { setNotice('manual'); } }),
+                h('div', { className: 'pa24-row' }, draftHandoff(helpers, draft) || helpers.button('chat', L('复制并打开对话', 'Copy and open chat'), async () => { try { await navigator.clipboard.writeText(draft); if (draftRef.current) { await helpers.openRobot(); setNotice('copied'); } } catch { setNotice('manual'); } }),
                   helpers.button('close', L('关闭草稿', 'Close draft'), dismiss)),
-                h('p', { role: 'status', className: 'pa24-meta' }, notice === 'copied' ? L('已复制，请核对后发送。', 'Copied. Review and send in chat.') : notice === 'manual' ? L('请手动复制草稿并打开对话。', 'Copy the draft manually and open chat.') : L('尚未发送，请在对话中粘贴并确认。', 'Nothing sent. Paste and confirm in chat.'))),
+                h('p', { role: 'status', className: 'pa24-meta' }, notice === 'copied' ? L('已复制，请核对后发送。', 'Copied. Review and send in chat.') : notice === 'manual' ? L('请手动复制草稿并打开对话。', 'Copy the draft manually and open chat.') : L('尚未发送，请在对话中核对。', 'Nothing sent. Review the draft in chat.'))),
               focuses.length > 0 && h('details', null, h('summary', null, L('近期重点', 'Near-term focus')), h('ul', null, focuses.map(focus => h('li', { key: focus.id }, h('strong', null, focus.title), ' — ', focus.outcome,
                 focus.until && h('span', { className: 'pa24-meta' }, L(` · 适用至 ${focus.until}`, ` · Through ${focus.until}`), focus.until < data.date ? L('（待更新）', ' (needs updating)') : ''))))),
               pending.length > 0 && h('details', { 'data-testid': 'home-work-proposals' }, h('summary', null, proposalLabel), renderItems(pending, false)),
@@ -4851,7 +5156,7 @@ window.__ModuleLoader__.load({
         function useApplicationLinks(helpers) {
           const { state, workspace, offline } = helpers;
           const workspaceBinding = state.workspaceBinding, configVersion = workspace.configVersion;
-          const [view, reload] = useRpc('applications', { workspaceBinding }, [workspaceBinding, configVersion, offline]);
+          const [view, reload] = useRpc('applications', { workspaceBinding }, [workspaceBinding, configVersion, offline, helpers.extra.homeObservedAt]);
           const [busy, setBusy] = React.useState(''), [receipt, setReceipt] = React.useState(null);
           const current = view.data?.workspaceBinding === workspaceBinding && view.data?.configVersion === configVersion;
           const pending = React.useRef(null);
@@ -4874,11 +5179,13 @@ window.__ModuleLoader__.load({
           const data = current ? view.data : null;
           return { data, busy, check, reload, receipt: receipt?.workspaceBinding === workspaceBinding && receipt.configVersion === configVersion ? receipt : null,
             wait: view.status === 'loading' ? h('p', { role: 'status' }, L('正在读取连接记录…', 'Reading connection records…'))
-              : !current ? h('div', { role: 'alert' }, L('暂时无法读取当前工作区的记录。', 'Could not read the current workspace.'),
+              : !current ? h('div', { role: 'alert' }, L('暂时无法读取当前工作区的记录。', 'Could not read the current workspace.'), view.error && h('p', null, view.error),
                 h('button', { type: 'button', onClick: reload }, L('重新读取', 'Reload'))) : null };
         }
         const appStateText = state => ({
           verified: L('已核验', 'Verified'), missing: L('缺少连接器', 'Connector missing'), installed: L('已安装', 'Installed'),
+          cliUnavailable: L('组件不可用', 'CLI unavailable'),
+          signedOut: L('未登录', 'Signed out'), denied: L('授权不足', 'Insufficient access'),
           configured: L('已配置', 'Configured'), unverified: L('待核实', 'Unconfirmed'), disabled: L('未启用', 'Off'),
           partial: L('部分完成', 'Partial'), no_activity: L('暂无记录', 'No record'), changed: L('身份已变化', 'Identity changed'),
           stale: L('需重新检查', 'Check again'), expired: L('授权已过期', 'Grant expired'), unavailable: L('企业未开放', 'Unavailable in this organization'),
@@ -4887,7 +5194,7 @@ window.__ModuleLoader__.load({
           notMounted: L('未挂载', 'Not mounted'), notBound: L('未绑定', 'Not linked'), accepted: L('平台已接收', 'Accepted by platform'),
         }[state] || L('尚未检查', 'Not checked'));
         const appBadge = value => statusBadge(['verified', 'accepted', 'mounted', 'connected', 'installed'].includes(value) ? 'ok'
-          : ['fault', 'changed', 'expired', 'timeout', 'unavailable'].includes(value) ? 'error'
+          : ['fault', 'changed', 'expired', 'timeout', 'unavailable', 'cliUnavailable'].includes(value) ? 'error'
             : ['stale', 'partial', 'unauthorized', 'missing', 'notMounted'].includes(value) ? 'warn' : 'unchecked', appStateText(value));
         const accessFeedback = result => {
           if (!result) return null;
@@ -4915,8 +5222,9 @@ window.__ModuleLoader__.load({
           const { proofs, connectors, sources, minutes, docs } = data;
           const wx = state.weixin;
           const mode = workspace.config.mode === 'feishu';
-          const proof = id => proofs[id] || {};
-          const supply = name => connectors[name] === 'official' ? 'installed' : connectors[name] === 'missing' ? 'missing' : 'configured';
+          const proof = id => displayProof(proofs[id]);
+          const supply = name => connectors[name] === 'official' ? 'installed' : connectors[name] === 'missing'
+            ? officialPresent(data, name) ? 'cliUnavailable' : 'missing' : connectors[name] ? 'configured' : 'unchecked';
           const wxState = !wx?.binding ? 'notBound' : !wx.binding.enabled || wx.phase === 'stopped' ? 'paused'
             : wx.phase === 'polling' && wx.binding.session_ready ? 'connected' : 'fault';
           const docsState = !docs.server ? 'missing' : ['failed', 'disabled', 'closed'].includes(docs.server) ? 'fault'
@@ -4932,7 +5240,7 @@ window.__ModuleLoader__.load({
           ];
           const button = (id, text, click, primary = false, disabled = false) => h('button', { type: 'button', onClick: click,
             disabled: disabled || !!busy, className: primary ? 'pa24-primary' : '', 'data-testid': 'app-' + id }, text);
-          const plugin = (name, installed) => pluginNavigation()?.openBundle
+          const plugin = (name, installed) => (installed ? pluginNavigation()?.openBundle : pluginNavigation()?.openList)
             ? button('plugin-' + app, installed ? L('打开官方插件', 'Open official plugin') : L('前往插件安装', 'Open plugins'),
               () => installed ? pluginNavigation().openBundle('@deepseek-ai/dsh-' + name) : pluginNavigation().openList(), false, offline)
             : h('small', null, L('请在左侧「插件」页打开对应官方插件。', 'Open the official plugin from Plugins in the sidebar.'));
@@ -4951,15 +5259,12 @@ window.__ModuleLoader__.load({
           const summary = rows.find(row => row[0] === app);
           const active = app === 'feishu' || app === 'wecom';
           const hint = {
-            feishu: mode ? L('先核对账号，再选择日历、任务清单和笔记位置。', 'Verify your account, then choose a calendar, task list and notes folder.')
-              : L('体验模式可直接聊天。要用真实日历和文档，请先连接飞书。', 'Chat is available in demo mode. Connect Feishu to use real calendars and documents.'),
-            wecom: data.changed ? L('检测到身份变化，已保留原绑定。请在详细设置中核对。', 'Identity changed. Review the original binding in Manage.')
-              : L('本人先在官方插件扫码，然后分别检查日程和待办。这里只读，不会发送测试消息。', 'Scan the code in the official plugin, then check each service. No test messages are sent.'),
             weixin: L('打开详细设置扫码并确认本人身份。只在你确认后启用。', 'Scan and confirm your identity in Manage. Only you can activate the link.'),
             qwennote: L('挂载工具后，在本地对话中选择一份听记试读。最近一次成功仅代表当次读取。', 'Once mounted, try reading a recording in local chat. A receipt only proves that specific read.'),
             docs: L('先安装并登录腾讯文档官方插件，再在助理能力中允许访问。工具按需加载，连接状态不代表文档可读。', 'Install and sign in to Tencent Docs, then allow it in assistant capabilities. Connection alone does not prove document access.'),
           }[app];
           return h('section', { 'data-testid': 'application-links' },
+            h(EnvironmentStatus, { helpers, data }),
             h('div', { className: 'pa24-row pa24-between' }, h('p', { className: 'pa24-meta' },
               L('只连接需要的应用。超过一天的核验记录需复查。', 'Connect only what you need. Recheck records older than one day.')),
               button('reload', L('重新读取记录', 'Reload records'), reload)),
@@ -4969,8 +5274,10 @@ window.__ModuleLoader__.load({
                   onClick: () => { helpers.rememberSelection({ app: id }); select(id); } }, tile(glyph, tone), h('span', null, h('b', null, title), h('small', null, subtitle))))),
               h('div', { className: 'pa24-hub-body', 'data-testid': 'app-detail-' + app },
                 h('div', { className: 'pa24-row pa24-between' }, h('h2', null, summary[3]), details),
-                h('p', null, hint),
-                active && line(L('接入组件', 'Connector'), supply(app), '', plugin(app, connectors[app] === 'official')),
+                active ? h(ConnectionProgress, { helpers, data, app }) : h('p', null, hint),
+                active && line(L('接入组件', 'Connector'), supply(app),
+                  data.readAt ? L('读取于 ', 'Read at ') + date(data.readAt, helpers.tz) : '',
+                  plugin(app, officialPresent(data, app))),
                 app === 'feishu' && h(React.Fragment, null,
                   proofLine(L('本人身份', 'Account'), 'feishu.identity', '', button('feishu', L('连接与核验', 'Connect and verify'), () => openCard('feishu'), true)),
                   proofLine(L('应用匹配', 'App match'), 'feishu.application'),
@@ -4992,9 +5299,9 @@ window.__ModuleLoader__.load({
                   minutes.configured && !minutes.mounted ? L('请核对宿主中的听记连接，由本人完成浏览器授权后重新打开本地会话。', 'Check the QwenNote connection in the host. After authorization, reopen local chat.') : ''),
                   line(L('最近一次读取', 'Last read'), minutes, '', button('minutes', L('查看听记', 'View minutes'), () => openCard('qwennote')))),
                 app === 'docs' && line(L('腾讯文档服务', 'Tencent Docs service'), docsState, '', plugin('tencent-docs', !!docs.server)),
-                active && h('details', { open: registered.some(item => item.state === 'fault') },
+                active && h('details', { open: mode && registered.length > 0 },
                   h('summary', null, L('已启用的来源', 'Enabled sources') + ' · ' + (mode ? registered.length : 0)),
-                  mode && registered.map(item => line(sourceLabel(item), item, item.domain === 'todo' ? L('待办', 'Tasks') : L('日历', 'Calendar'),
+                  mode && registered.map(item => line(sourceLabel(item), item, sourceRights(item),
                     action('source:' + item.id), item.id)),
                   button('sources', L('管理来源', 'Manage sources'), () => openCard('config', null, { section: 'sources' }))),
                 receipt && (receipt.scope.startsWith(app + '.') || registered.some(item => receipt.scope === 'source:' + item.id)) && accessFeedback(receipt),
@@ -5092,12 +5399,305 @@ window.__ModuleLoader__.load({
         }
 
 
+        function draftHandoff(helpers, draft) {
+          if (!desktopBinding(helpers.state)) return null;
+          return deskButton(L('带草稿回到交办', 'Continue with draft'), () => helpers.compose(draft),
+            { disabled: !draft.trim(), 'data-testid': 'manual-continue' });
+        }
+
+        function DesktopHistory({ helpers }) {
+          const { desktop, openPlan, openRuns, tz } = helpers;
+          if (!desktop?.history?.length) return null;
+          const current = new Map(desktop.items.map(item => [item.id, item]));
+          const labels = { commit: L('修改', 'Change'), bind: L('关联办理结果', 'Link result'),
+            undo: L('撤销', 'Undo'), redo: L('重做', 'Redo') };
+          // Journal entries belong to the current owner and local conversation.
+          // Resolve links against live items. Never display a removed item's body.
+          return h('details', { className: 'pa24-card', 'data-testid': 'desktop-history' },
+            h('summary', null, L('当前会话的本地变更', 'Local changes in this conversation') + ' · ' + desktop.history.length),
+            h('p', { className: 'pa24-meta' }, L('最近 50 条。工具决定见页头的自动授权审查，执行与投递见下方运行记录。', 'Up to 50 entries. See Auto review above for tool decisions and run history below for execution and delivery.')),
+            desktop.history.map(entry => h('div', { key: entry.revision, className: 'pa24-job' },
+              h('div', { className: 'pa24-row' }, h('b', null, '#' + entry.revision, ' · ', labels[entry.action]),
+                h('span', { className: 'pa24-meta' }, entry.origin === 'chat' ? L('一句话交办', 'Conversation') : L('手动调整', 'Manual change'),
+                  ' · ', date(entry.createdAt, tz), ' · ', entry.itemIds.length, L(' 项', ' item(s)'))),
+              h('div', { className: 'pa24-row' }, entry.itemIds.map(id => {
+                const item = current.get(id);
+                if (!item) return h('span', { key: id, className: 'pa24-meta' }, L('原事项已移除', 'Item removed'));
+                const linked = item.planId || item.workId;
+                return linked ? deskButton(item.title, () => item.planId ? openPlan(item.planId) : openRuns({ kind: 'work', range: 'all', workId: item.workId }, null, item.workId), { key: id })
+                  : h('span', { key: id }, item.kind === 'note' ? L('本地笔记', 'Local note') : deskTitle(item));
+              })))));
+        }
+
+        function displayProof(item) {
+          if (!item?.reason) return item || {};
+          return { state: item.reason === 'connectorUnavailable' ? 'cliUnavailable' : item.reason, checkedAt: item.checkedAt };
+        }
+        function officialPresent(data, app) {
+          const name = '@deepseek-ai/dsh-' + app;
+          return data.connectors[app] === 'official' || data.connectorPackages?.some(row => row === name || row.startsWith(name + '@'));
+        }
+        function sourceRights(item) {
+          const verdict = value => ({
+            allowed: L('已授权', 'allowed'), denied: L('不允许', 'blocked'), attemptable: L('待实际核验', 'unconfirmed'),
+            adapter_unavailable: L('暂不支持', 'unsupported'),
+          }[value] || L('未知', 'unknown'));
+          return [item.domain === 'todo' ? L('待办', 'Todos') : L('日历', 'Calendar'),
+            L('读取', 'Read') + ' ' + appStateText(item.state),
+            L('新建', 'Create') + ' ' + verdict(item.create),
+            L('修改', 'Update') + ' ' + verdict(item.update)].join(' · ');
+        }
+        function appProgress(helpers, data, app) {
+          const wecom = app === 'wecom', channel = data.connectors[app];
+          const installed = officialPresent(data, app);
+          const identity = displayProof(data.proofs[app + '.identity']);
+          const changed = wecom ? data.changed : data.feishuChanged;
+          const match = wecom || data.proofs['feishu.application']?.state === 'verified';
+          const mode = helpers.config?.mode === 'feishu';
+          const items = (helpers.desktop?.items || []).filter(item => item.target === app);
+          const access = items.find(item => item.kind === 'access');
+          const pending = items.filter(item => !item.workId && !item.planId && ['event', 'todo'].includes(item.kind));
+          const blocked = pending.find(item => {
+            const domain = item.kind === 'event' ? 'calendar' : 'todo';
+            // Match the handoff's writable destination before checking its
+            // evidence. The connections catalog also includes read-only rows.
+            const destination = deskDestination(helpers.desktop, item);
+            const target = destination && data.sources.find(row => row.platform === app && row.domain === domain && row.id === destination.id);
+            return !mode || target?.state !== 'verified' || target.create !== 'allowed';
+          });
+          const progress = (label, next) => ({ label, next, access, identity });
+          if (access?.paused) return progress(L('已暂缓', 'Deferred'), L('草稿保留，准备好后继续。', 'Drafts kept. Resume when ready.'));
+          if (!channel) return progress(L('尚未核验', 'Not checked'), L('重新读取接入记录。', 'Reload connection records.'));
+          if (channel === 'missing') return installed
+            ? progress(L('已安装，组件不可用', 'Installed, CLI unavailable'), L('检查官方插件及命令行配置，修复后重启宿主。', 'Check plugin and CLI settings. Restart the host after repair.'))
+            : progress(L('未找到组件', 'Connector missing'), L('先在 DSH 安装官方插件并重启宿主。', 'Install the official plugin in DSH and restart the host.'));
+          if (changed) return progress(L('身份已变化', 'Identity changed'), L('请核对原绑定，旧授权不会沿用。', 'Check the original binding. Prior grants no longer apply.'));
+          if (identity.state === 'cliUnavailable') return progress(appStateText(identity.state),
+            L('请先修复官方插件，再重新核验身份。', 'Repair the official plugin before checking identity again.'));
+          if (identity.state === 'expired') return progress(appStateText(identity.state),
+            L('本人在官方插件续期后，回到这里重新核验身份。', 'Renew in the official plugin, then verify your identity here.'));
+          if (identity.state !== 'verified') return progress(
+            identity.state && identity.state !== 'unchecked' ? appStateText(identity.state)
+              : channel === 'official' ? L('已安装，待核验身份', 'Installed, verify identity') : L('已配置，待核验身份', 'Configured, verify identity'),
+            wecom ? L('本人在官方插件扫码，返回后检查真人和机器人。', 'Scan in the official plugin, then check user and bot here.')
+              : L('本人在官方插件登录，返回后点「连接与核验」。', 'Sign in to the official plugin, then choose Connect and verify.'));
+          if (!match) return progress(L('本人身份已核验', 'Identity verified'), L('核对飞书应用是否匹配。', 'Check that the Feishu app matches.'));
+          if (blocked) return progress(L('身份已核验，写入待核实', 'Identity verified, write pending'),
+            blocked.kind === 'event' ? L('核对目标日历和新建权限。', 'Check the calendar and create permission.')
+              : L('核对目标清单和新建权限。', 'Check the task list and create permission.'));
+          if (items.some(item => item.kind === 'brief' && !item.planId)) {
+            const transport = helpers.state.transport;
+            if (!wecom && (!mode || !transport?.connected || transport.name === 'fake')) return progress(
+              L('本人身份已核验', 'Identity verified'), L('晨报投递还需连接飞书消息服务。', 'Connect Feishu messaging for briefing delivery.'));
+            return progress(L('本人身份已核验', 'Identity verified'), L('请核对晨报和接收人，确认后再启用。', 'Review the briefing and recipient before enabling it.'));
+          }
+          return progress(wecom ? L('真人和机器人已核验', 'User and bot verified') : L('本人和应用已核验', 'User and app verified'),
+            wecom && !pending.length ? L('仅绑定机器人不会读取聊天。', 'Bot linking alone does not read chat.')
+              : L('业务权限和投递以各项记录为准。', 'Check each permission and delivery separately.'));
+        }
+        function ConnectionProgress({ helpers, data, app, compact }) {
+          const { label, next, access, identity } = appProgress(helpers, data, app);
+          const name = app === 'feishu' ? L('飞书', 'Feishu') : L('企业微信', 'WeCom');
+          return h('div', { className: 'pa24-progress-row', 'data-testid': 'connection-progress-' + app },
+            h('div', { className: 'pa24-row pa24-between' },
+              h('strong', null, compact && name + ' · ', label),
+              compact && h('button', { type: 'button', className: 'pa24-quiet', onClick: () => helpers.openApps(app),
+                'aria-label': L('查看' + name + '接入详情', 'View ' + name + ' details') }, L('详情', 'Details'), icon('arrow', { width: 13, height: 13 }))),
+            h('p', null, next),
+            h('div', { className: 'pa24-row pa24-between' },
+              identity.checkedAt && h('small', null, L('身份核验于 ', 'Identity checked ') + date(identity.checkedAt, helpers.tz)),
+              access && helpers.adjust && h('button', { type: 'button', className: 'pa24-quiet', disabled: helpers.sending || !!helpers.busy || helpers.offline,
+                'data-testid': 'access-toggle-' + app, onClick: () => helpers.adjust(access, { paused: !access.paused }) },
+                access.paused ? L('继续接入', 'Resume setup') : L('稍后接入', 'Set up later'))));
+        }
+        function DesktopConnections({ helpers, compact }) {
+          const { wait, data } = useApplicationLinks(helpers);
+          return h('section', { className: 'pa24-card pa24-progress', 'data-testid': 'desktop-connections' },
+            h('h2', null, L('环境与接入', 'Environment & connections')),
+            wait || ['feishu', 'wecom'].map(app => h(ConnectionProgress, { helpers, data, app, compact, key: app })));
+        }
+        function EnvironmentStatus({ helpers, data }) {
+          const items = helpers.state.readiness?.items || [];
+          const core = ['host', 'config', 'postgres', 'workspace'].map(id => items.find(row => row.id === id)?.state);
+          const ready = core.every(value => value === 'ok');
+          const review = helpers.session?.review;
+          const model = data.proofs.models;
+          const route = Object.keys(helpers.config.workerModels || {}).length;
+          const policy = review?.installed === false ? L('未安装', 'Not installed')
+            : review?.available === false ? L('不可用', 'Unavailable')
+            : !review?.available || !review.mode ? L('状态待核实', 'Status unknown')
+            : review.mode === 'auto' ? L('本会话已开启', 'On in this session') : L('本会话未开启', 'Off in this session');
+          const link = (name, value, id, preset) => h('button', { type: 'button', className: 'pa24-quiet',
+            onClick: () => helpers.openCard(id, null, preset) }, name + ' · ' + value, icon('chevron', { width: 14, height: 14 }));
+          return h('div', { className: 'pa24-row pa24-environment', 'data-testid': 'environment-status' },
+            link(L('工作区与账本', 'Workspace & ledger'), ready ? L('已就绪', 'Ready')
+              : core.includes('error') ? L('需处理', 'Needs attention') : L('待核验', 'Unverified'), 'healthcheck'),
+            link(L('模型', 'Models'), (route ? L('已设路由', 'Routes set') : L('沿用默认', 'Defaults'))
+              + ' · ' + (model?.state === 'verified' ? appStateText(model.state) : L('可用性待核实', 'Availability unknown')), 'budget'),
+            h('span', { className: 'pa24-meta' }, L('自动授权审查', 'Auto review') + ' · ' + policy));
+        }
+
+        function homeData(extra) {
+          const rawCalendar = extra.calendar, rawTodos = extra.todos, rawRuns = extra.runs, rawReview = extra.review;
+          const calendar = rawCalendar && Array.isArray(rawCalendar.sources) && Array.isArray(rawCalendar.events) && Array.isArray(rawCalendar.conflicts) && Number.isSafeInteger(rawCalendar.count) ? rawCalendar : null;
+          const todos = rawTodos && Array.isArray(rawTodos.sources) && Array.isArray(rawTodos.tasks) && rawTodos.counts && ['open', 'overdue', 'today'].every(key => Number.isSafeInteger(rawTodos.counts[key])) ? rawTodos : null;
+          const runs = rawRuns && ['waiting_work', 'active_work', 'failed_work', 'unresolved', 'unresolved_events', 'failed24'].every(key => Number.isSafeInteger(rawRuns[key])) ? rawRuns : null;
+          const review = rawReview && Number.isSafeInteger(rawReview.count) ? rawReview : null;
+          const valid = { calendar, todos, runs, review };
+          const problem = key => extra._errors?.[key] || (extra[key] !== undefined && !valid[key] ? L('首页响应不完整，请重试读取。', 'The home response is incomplete. Retry reading.') : '');
+          return { ...valid, problem };
+        }
+
+        // These are shortcuts into the existing board, records and settings.
+        // Keep card IDs stable for saved preferences and older links.
+        const manualStyle = `
+          .pa24-progress-row{padding:10px 0;overflow-wrap:anywhere}
+          .pa24-progress-row+.pa24-progress-row{border-top:1px solid var(--pa-line)}
+          .pa24-progress-row p,.pa24-progress-row small{color:var(--pa-muted);font-size:13px}
+          .pa24-progress-row .pa24-row,.pa24-environment{flex-wrap:wrap;gap:4px}
+          .pa24 .pa24-progress-row button.pa24-quiet{padding:2px 4px;min-height:30px;color:var(--pa-blue)}
+          .pa24-progress-row strong{min-width:0}
+          .pa24-environment{margin-bottom:8px;padding:6px;background:var(--pa-soft);border-radius:10px}
+          .pa24-directory{margin-bottom:16px;display:grid;gap:10px;padding:16px 20px}
+          .pa24-directory-head,.pa24-directory-search,.pa24-directory-list{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+          .pa24-directory-head{justify-content:space-between}
+          .pa24-directory-search{min-width:0;max-width:100%;color:var(--pa-muted);position:relative}
+          .pa24-directory-search>svg{position:absolute;left:10px;pointer-events:none}
+          .pa24-directory-search input{width:265px;max-width:100%;padding:6px 10px 6px 34px}
+          .pa24-directory-group{display:grid;grid-template-columns:135px minmax(0,1fr);align-items:baseline;gap:10px;padding-top:8px;border-top:1px solid var(--pa-line)}
+          .pa24-directory-group h3{font-size:13px;color:var(--pa-muted)}
+          .pa24-directory-list{gap:3px}
+          .pa24-directory-list button{background:transparent;border-color:transparent;min-height:32px;padding:4px 9px;white-space:normal;text-align:left}
+          .pa24-directory-list button svg{color:var(--tone);flex-shrink:0}
+          .pa24-directory-list button:hover:not(:disabled){background:var(--pa-soft)}
+          @container(max-width:830px){.pa24-directory-group{grid-template-columns:1fr;gap:4px}}
+        `;
+
+        // Index only static labels and synonyms. No personal content is searched.
+        const manualGroups = [
+          { title: ['事务与计划', 'Work & plans'], tone: 'blue', items: [
+            ['agenda', 'calendarRange', '我的安排', 'My agenda', '今天 今日 时间线 today timeline', '帮我按时间列出今天的安排和冲突。', 'Show my schedule and conflicts for today.'],
+            ['reminders', 'calendar', '日程', 'Calendar', '会议 日历 改期 meeting', '帮我看看明天下午还有哪些空档。', 'Find my free time tomorrow afternoon.'],
+            ['work', 'tasks', '待办', 'Todos', '清单 任务 截止 tasks', '帮我列出我负责且今天到期的待办。', 'Show my own todos due today.'],
+            ['brief', 'sunrise', '工作晨报', 'Morning brief', '简报 早报 briefing', '工作日早上八点把晨报发到我的飞书，先给我看预览。', 'Preview a weekday 8 am briefing to me on Feishu.'],
+            ['planning', 'sunset', '今日计划与复盘', 'Daily plan & review', '重点 成果 采纳 priorities', '结合今天的日程和待办，先建议三件重点工作。', 'Suggest three priorities based on today’s calendar and todos.'],
+            ['digest', 'calendarClock', '定时任务', 'Scheduled tasks', '周期 自动化 暂停 运行 recurring', '列出已启用的定时任务和下次运行时间。', 'List enabled tasks and their next run times.'],
+            ['alerts', 'clock', '提醒', 'Reminders', '闹钟 稍后 alert', '帮我核对已有提醒和各自的送达渠道。', 'Check my existing reminders and their delivery channels.'],
+            ['skills', 'blocks', 'Skill 管理', 'Skill management', '技能 版本 导入 version', '列出可用的 Skill 和各自需要的权限。', 'List available skills and their required permissions.'],
+            ['activity', 'history', '交办与运行记录', 'Requests & run history', '执行 历史 结果 回执 投递 审查 撤销 receipts', '哪些交办还需要我确认或核对结果？', 'Which requests still need my decision or verification?'],
+          ] },
+          { title: ['知识与资料', 'Knowledge & content'], tone: 'violet', items: [
+            ['notes', 'note', '本地笔记', 'Local notes', '记录 想法 memo', '记一条本地笔记，', 'Save a local note, '],
+            ['qwennote', 'chat', '听记与录音', 'Minutes & recordings', '转写 纪要 qwennote transcript', '帮我核对听记能读取哪些内容。', 'Check what recordings I can access.'],
+            ['review', 'pen', '手写审核', 'Handwriting review', '原稿 候选 审批 materials', '列出需要我审核的手写记录，先不执行候选行动。', 'List handwritten notes awaiting my review. Leave suggested actions pending.'],
+            ['wiki', 'folder', '飞书知识库', 'Feishu wiki', '文档 节点 documents', '核对飞书知识库当前选中的节点和读取权限。', 'Check the selected Feishu wiki node and its read access.'],
+            ['memory', 'memory', '结构化记忆', 'Structured memory', '事实 修订 历史 json', '请列出已记录的工作偏好和来源。', 'Show my saved work preferences and their sources.'],
+            ['discussions', 'chat', '项目讨论', 'Project discussions', '会议 议题 承诺 meeting', '帮我核对项目讨论中还有哪些承诺未完成。', 'Check outstanding commitments from project discussions.'],
+          ] },
+          { title: ['接入与维护', 'Setup & maintenance'], tone: 'green', items: [
+            ['applications', 'plug', '环境与接入', 'Environment & connections', '连接 配置 安装 授权 飞书 企业微信 企微 wecom weixin feishu qwennote', '飞书和企微分别接到哪一步了？下一步需要我做什么？', 'How far along are Feishu and WeCom setup, and what do you need from me?'],
+            ['preferences', 'clock', '偏好与通知', 'Preferences & notifications', '语音 时区 隐私 消息 推送 privacy voice', '告诉我现在生效的时区和默认通知渠道。', 'Show my active time zone and default notification channel.'],
+            ['workspace', 'folder', '工作区与配置', 'Workspace & config', '目录 绑定 切换 恢复 folder', '现在用的是哪个工作区？配置是否已生效？', 'Which workspace is active and is its configuration in effect?'],
+            ['config', 'code', '参数配置', 'Configuration', '高级 设置 工具 来源 settings mcp', '检查有哪些已保存但尚未生效的设置。', 'Check for saved settings that are not yet active.'],
+            ['healthcheck', 'shield', '健康检查', 'Health check', '诊断 告警 修复 diagnostics', '根据已有检查记录说明哪些问题需要我处理。', 'Use existing health reports to tell me what needs my attention.'],
+            ['budget', 'pulse', '模型与预算', 'Models & budget', '账单 限额 用量 费用 costs usage', '查看当前模型、用量和预算余额。', 'Show the current model, usage and remaining budget.'],
+            ['storage', 'history', '账本与备份', 'Ledger & backups', '存储 恢复 数据库 sqlite restore', '上次备份是什么时候？请只查看已有记录。', 'When was the last backup? Read existing records only.'],
+          ] },
+        ];
+        const manualItems = manualGroups.flatMap(group => group.items);
+        function manualExample(id, preset) {
+          const key = id === 'config' && dailySettings[preset?.value?.section] ? 'preferences'
+            : ['feishu', 'wecom', 'weixin', 'scenarios'].includes(id) ? 'applications' : id;
+          const item = manualItems.find(row => row[0] === key);
+          return item ? L(item[5], item[6]) : '';
+        }
+        function ManualDirectory({ helpers }) {
+          const binding = helpers.state.workspaceBinding;
+          const model = planRowState(helpers.planStates, 'manual-directory:' + binding, {});
+          const { query = '' } = React.useSyncExternalStore(model.subscribe, model.getSnapshot);
+          const words = query.trim().toLowerCase().split(/\s+/);
+          const matches = manualGroups.map(group => ({ ...group, items: group.items.filter(([, , zh, en, keywords]) => {
+            const index = [zh, en, keywords, ...group.title].join(' ').toLowerCase();
+            return words.every(word => index.includes(word));
+          }) })).filter(group => group.items.length);
+          const open = id => {
+            const app = /企微|企业微信|wecom/i.test(query) ? 'wecom'
+              : /微信|weixin/i.test(query) ? 'weixin' : /qwennote/i.test(query) ? 'qwennote' : 'feishu';
+            helpers.openManual(id, id === 'applications' ? { app } : null, id);
+          };
+          const search = L('搜索页面，如晨报、企微', 'Find a page, e.g. WeCom');
+          return h('section', { className: 'pa24-card pa24-directory', 'aria-labelledby': 'pa24-directory-title', 'data-testid': 'manual-directory' },
+            h('div', { className: 'pa24-directory-head' },
+              h('h2', { id: 'pa24-directory-title' }, L('查看与调整', 'View & adjust')),
+              h('label', { className: 'pa24-directory-search' }, icon('search', { width: 16, height: 16 }),
+                h('input', { type: 'search', 'aria-label': search, placeholder: search, value: query,
+                  onChange: event => model.update({ query: event.target.value }),
+                  onKeyDown: event => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    if (event.key === 'Escape') model.update({ query: '' });
+                    if (event.key === 'Enter' && matches.length === 1 && matches[0].items.length === 1) {
+                      event.preventDefault(); open(matches[0].items[0][0]);
+                    }
+                  } }))),
+            !matches.length && h('p', { role: 'status' }, L('没找到这个页面。换个关键词，或按 Esc 显示全部。', 'No matching pages. Try another term or press Esc to show all.')),
+            matches.map(group => h('div', { key: group.tone, className: 'pa24-directory-group pa24-tone-' + group.tone },
+              h('h3', null, L(...group.title)), h('div', { className: 'pa24-directory-list' },
+                group.items.map(([id, glyph, zh, en]) => h('button', { key: id, type: 'button', 'data-testid': 'home-manual-' + id,
+                  onClick: () => open(id) }, icon(glyph, { width: 16, height: 16 }), L(zh, en)))))));
+        }
+
+        function MorningBrief({ helpers }) {
+          const { data, wait } = useApplicationLinks(helpers);
+          const plans = data?.schedules?.filter(plan => plan.goal === 'brief');
+          return h(React.Fragment, null, h(DesktopDrafts, { helpers, kinds: ['brief'] }),
+            h('section', { className: 'pa24-card' }, wait || (!plans ? h('p', { role: 'alert' }, L('请刷新后重新读取晨报计划。', 'Refresh to reload the briefing plans.'))
+              : plans.length ? plans.map(plan => h('div', { key: plan.id, className: 'pa24-hub-step' },
+                h('div', null, h('b', null, plan.title), h('small', null, plan.active ? L('已启用', 'Enabled') : L('未启用', 'Inactive'))),
+                h('button', { type: 'button', onClick: () => helpers.openPlan(plan.id) }, L('核对时间与接收人', 'Review time and recipient'))))
+                : h(React.Fragment, null, h('p', null, L('还没有晨报计划。先核对时间、内容和接收人，确认后再启用。', 'No briefing plan yet. Review time, content and recipient before enabling.')),
+                  h('button', { type: 'button', onClick: () => helpers.openCard('digest', null, { scenario: 'morning' }) }, icon('sunrise'), L('预览晨报设置', 'Preview briefing settings'))))));
+        }
+
+        function PreferencesDetail({ helpers }) {
+          const section = helpers.detailPreset?.value?.section || 'preferences';
+          return h(React.Fragment, null,
+            h('div', { className: 'pa24-row', style: { marginBottom: 14 } }, Object.entries(dailySettings).map(([id, item]) =>
+              h('button', { type: 'button', key: id, 'aria-pressed': id === section, className: id === section ? 'pa24-tone-blue' : 'pa24-quiet',
+                onClick: () => helpers.openManual('preferences', { section: id }, 'preferences') }, L(...item.title)))),
+            h(ConfigFormDetail, { key: section, helpers: { ...helpers, detailPreset: { card: 'config', value: { section } } } }));
+        }
+
+        const manualPages = {
+            agenda: ['work', '今天的日程、待办与本地草稿', 'Today’s events, todos and local drafts', helpers => {
+              const { calendar, todos, problem } = homeData(helpers.extra);
+              return h(React.Fragment, null,
+                ((!calendar && !problem('calendar')) || (!todos && !problem('todos'))) &&
+                  h('p', { role: 'status', className: 'pa24-meta' }, L('正在读取日程和待办…', 'Loading calendar and todos…')),
+                h(DesktopDrafts, { helpers, kinds: ['event', 'todo'] }),
+                h('div', { className: 'pa24-home-boards' }, h(HomeCalendarBoard, { data: calendar, error: problem('calendar'), helpers }),
+                  h(HomeTodoBoard, { data: todos, error: problem('todos'), helpers })));
+            }],
+            planning: ['work', '重点、采纳与成果', 'Priorities, decisions and outcomes', helpers => h(HomeWorkPlanning, { helpers })],
+            brief: ['work', '草稿和已有计划', 'Drafts and existing plans', helpers => h(MorningBrief, { helpers })],
+            alerts: ['work', '日历提醒、条件跟进与历史', 'Calendar reminders, follow-ups and history', helpers => h(ReminderDetail, helpers)],
+            notes: ['knowledge', '保存在当前工作区', 'Saved in this workspace', helpers => h(DesktopDrafts, { helpers, kinds: ['note'] })],
+            discussions: ['knowledge', '安排、议题与承诺', 'Meetings, topics and commitments', helpers => h(HomeMeetings, { helpers })],
+            preferences: ['setup', '个人偏好、通知和隐私', 'Personal settings, delivery and privacy', helpers => h(PreferencesDetail, { helpers })],
+        };
+        function manualPage(id) {
+          if (!Object.hasOwn(manualPages, id)) return null;
+          const page = manualPages[id];
+          const [cat, zh, en, render] = page;
+          return { id, cat, title: manualItems.find(item => item[0] === id).slice(2, 4), sub: [zh, en],
+            detail: helpers => helpers.workspace && h(React.Fragment, { key: helpers.state.workspaceBinding }, render(helpers)) };
+        }
+
         function navigationEntry(id) {
           if (id === 'scenarios') return { id, cat: 'setup', title: ['按目标配置', 'Set up by goal'], sub: ['只准备需要的功能', 'Choose what you need'],
             detail: helpers => helpers.workspace ? h(ScenarioSetup, { key: helpers.state.workspaceBinding + helpers.workspace.configVersion, helpers }) : null };
           if (id === 'applications') return { id, cat: 'setup', title: ['应用连接', 'App connections'], sub: ['按需连接和修复', 'Connect or repair'],
             detail: helpers => helpers.workspace ? h(Applications, { key: helpers.state.workspaceBinding + helpers.workspace.configVersion, helpers }) : null };
-          return CARDS.find(c => c.id === id);
+          return CARDS.find(c => c.id === id) || manualPage(id);
         }
 
         function QuickStart({ state, goal, choose, close, create, pending, offline, helpers }) {
@@ -5189,7 +5789,7 @@ window.__ModuleLoader__.load({
         const meetingButton = (id, symbol, label, onClick, disabled = false, className = '') =>
           h('button', { type: 'button', 'data-testid': 'meeting-' + id, className, disabled, onClick }, icon(symbol), label);
 
-        function MeetingDraft({ card, kind, close, openRobot }) {
+        function MeetingDraft({ card, kind, close, helpers }) {
           const input = React.useRef(null), [notice, setNotice] = React.useState('');
           React.useEffect(() => { input.current?.focus(); }, [kind]);
           const reference = card && L(`安排 ${card.meetingId}（版本 ${card.revision}）`, `Meeting ${card.meetingId} (revision ${card.revision})`);
@@ -5208,10 +5808,10 @@ window.__ModuleLoader__.load({
               h('textarea', { ref: input, readOnly: true, rows: 3, value: draft, 'data-testid': 'meeting-draft' })),
             h('div', { className: 'pa24-row' },
               meetingButton('copy', 'note', L('复制草稿', 'Copy draft'), copy),
-              meetingButton('chat', 'chat', L('打开对话', 'Open chat'), openRobot),
+              draftHandoff(helpers, draft) || meetingButton('chat', 'chat', L('打开对话', 'Open chat'), helpers.openRobot),
               meetingButton('close', 'close', L('关闭草稿', 'Close draft'), close)),
             h('p', { role: 'status', className: 'pa24-meta' }, notice === 'copied' ? L('已复制。请在对话中粘贴、检查后发送。', 'Copied. Paste into chat, check, then send.')
-              : notice === 'manual' ? L('请手动复制草稿。', 'Please copy the draft manually.') : L('尚未发送。请复制到对话里。', 'Nothing sent yet. Copy the draft into chat.')));
+              : notice === 'manual' ? L('请手动复制草稿。', 'Please copy the draft manually.') : L('尚未发送，请在对话中核对。', 'Nothing sent. Review the draft in chat.')));
         }
 
         function MeetingEvidence({ card }) {
@@ -5361,7 +5961,7 @@ window.__ModuleLoader__.load({
                 'No meetings yet. Try “Schedule a project discussion for tomorrow afternoon and list unfinished items from the last meeting.”')),
             !offline && card && outdated && h('p', { role: 'status' }, L('这份安排已更新。旧操作未提交，请核对当前版本。', 'This meeting changed. The previous action was not applied. Check the latest version.')),
             !offline && draft && (draft.kind === 'start' || draft.version === version)
-              && h(MeetingDraft, { card, kind: draft.kind, close: closeDraft, openRobot: helpers.openRobot }));
+              && h(MeetingDraft, { card, kind: draft.kind, close: closeDraft, helpers }));
         }
 
         function HomeOverview(helpers) {
@@ -5375,13 +5975,7 @@ window.__ModuleLoader__.load({
                 h('button', { type: 'button', className: 'pa24-primary', onClick: () => helpers.openCard(unavailable ? 'healthcheck' : 'workspace') },
                   unavailable ? L('查看服务状态', 'Check service status') : L('选择原文件夹', 'Choose original folder'))));
           }
-          const rawCalendar = extra.calendar, rawTodos = extra.todos, rawRuns = extra.runs, rawReview = extra.review;
-          const calendar = rawCalendar && Array.isArray(rawCalendar.sources) && Array.isArray(rawCalendar.events) && Array.isArray(rawCalendar.conflicts) && Number.isSafeInteger(rawCalendar.count) ? rawCalendar : null;
-          const todos = rawTodos && Array.isArray(rawTodos.sources) && Array.isArray(rawTodos.tasks) && rawTodos.counts && ['open', 'overdue', 'today'].every(key => Number.isSafeInteger(rawTodos.counts[key])) ? rawTodos : null;
-          const runs = rawRuns && ['waiting_work', 'active_work', 'failed_work', 'unresolved', 'unresolved_events', 'failed24'].every(key => Number.isSafeInteger(rawRuns[key])) ? rawRuns : null;
-          const review = rawReview && Number.isSafeInteger(rawReview.count) ? rawReview : null;
-          const valid = { calendar, todos, runs, review };
-          const problem = key => extra._errors?.[key] || (extra[key] !== undefined && !valid[key] ? L('首页响应不完整，请重试读取。', 'The home response is incomplete. Retry reading.') : '');
+          const { calendar, todos, runs, review, problem } = homeData(extra);
           const loading = key => problem(key) || (extra[key] === undefined ? L('正在读取…', 'Loading…') : '');
           const reviewDetail = review?.counts;
           return h('section', { className: 'pa24-home', 'data-testid': 'home-overview' },
@@ -5480,6 +6074,432 @@ window.__ModuleLoader__.load({
               foot: [card.quick && h(React.Fragment, { key: 'quick' }, card.quick(helpers)), h('button', { key: 'open', type: 'button', 'aria-label': (card.action ? L(...card.action) : L('查看详情', 'Open')) + '：' + L(...card.title), onClick: () => openDetail(card.id) }, icon('arrow'), card.action ? L(...card.action) : L('查看详情', 'Open'))],
             });
           })));
+        }
+
+        const deskStyle = `
+          .pa24-desk{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(320px,1fr);align-items:start;gap:18px}
+          .pa24-desk-column{min-width:0;display:grid;gap:14px}
+          .pa24-desk-box{min-width:0;padding:18px;border:1px solid var(--pa-line);border-radius:15px;background:var(--pa-surface);display:grid;gap:12px;overflow-wrap:anywhere}
+          .pa24-desk-box+.pa24-desk-box,.pa24-desk-box+.pa24-card{margin-top:14px}
+          .pa24-desk-column>.pa24-desk-box{margin:0}
+          .pa24-desk-main{padding:24px;gap:16px;background:linear-gradient(166deg,var(--pa-blue-bg),var(--pa-surface) 45%)}
+          .pa24-desk-main h2{font-size:22px;letter-spacing:-.02em;margin-top:5px}
+          .pa24-desk-compose{border:1px solid color-mix(in srgb,var(--pa-blue) 48%,var(--pa-line));padding:14px;background:var(--pa-surface);border-radius:14px}
+          .pa24-desk-compose:focus-within{border-color:var(--pa-blue);box-shadow:0 0 0 3px var(--pa-blue-bg)}
+          .pa24 .pa24-desk-compose textarea{display:block;width:100%;border:0;outline:none;box-shadow:none;resize:vertical;min-height:72px;max-height:220px;font:inherit;font-size:15px;line-height:1.7;background:transparent;color:var(--pa-ink);padding:0}
+          .pa24 .pa24-desk-examples button,.pa24 .pa24-desk-box button:not(.pa24-primary),.pa24 .pa24-desk-actions button{font-size:12px;padding:5px 9px;min-height:30px;border-radius:8px}
+          .pa24 .pa24-desk-compose textarea:focus-visible{outline:0}
+          .pa24 details.pa24-desk-review{margin:0;padding:0;border:0;position:relative;font-size:12px;color:var(--pa-muted)}
+          .pa24-desk-review summary{cursor:pointer;display:flex;align-items:center;gap:5px;min-height:36px}
+          .pa24-desk-review>.pa24-note{position:absolute;z-index:9;right:0;top:100%;background:var(--pa-surface);border:1px solid var(--pa-line);color:var(--pa-ink);padding:18px;width:min(400px,65vw);max-height:60vh;overflow:auto;border-radius:14px;box-shadow:0 10px 38px #0002}
+          .pa24-desk-log{display:flex;flex-direction:column;gap:12px;overflow:auto;max-height:clamp(112px,28vh,255px)}
+          .pa24-desk-main:has([data-testid=desktop-choice]) .pa24-desk-log{max-height:clamp(88px,15vh,164px)}
+          .pa24-desk-log article{background:var(--pa-soft);border-radius:12px;padding:10px 14px;max-width:94%;align-self:flex-start;white-space:pre-wrap;overflow-wrap:anywhere}
+          .pa24-desk-log article[data-role=user]{align-self:flex-end;background:var(--pa-blue-bg)}
+          .pa24 .pa24-desk-agenda{display:flex;gap:5px;flex-direction:column;align-items:stretch}
+          .pa24 .pa24-desk-agenda button{justify-content:flex-start;text-align:left}
+          .pa24-desk-item{display:grid;gap:6px;border-top:1px solid var(--pa-line);padding-top:10px}
+          .pa24-desk-item input,.pa24-desk-item textarea{min-width:0;max-width:100%;background:var(--pa-surface);color:var(--pa-ink);border:1px solid var(--pa-line);border-radius:7px;font:inherit;padding:6px}
+          .pa24-desk-item textarea{width:100%;min-height:75px}
+          .pa24-desk-item summary{cursor:pointer;font-size:13px;color:var(--pa-blue)}
+          .pa24-desk-actions{margin:0 0 14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+          .pa24-desk-actions>strong{margin-right:auto;font-size:13px}
+          .pa24-desk-tip{padding:12px 14px;color:var(--pa-amber);background:var(--pa-amber-bg);border-radius:10px;overflow-wrap:anywhere}
+          .pa24 .pa24-desk-tip .pa24-desk-option{display:block;text-align:left;white-space:normal;line-height:1.6}
+          .pa24-desk-tip pre,.pa24-desk-response pre{white-space:pre-wrap;overflow-wrap:anywhere}
+          .pa24-desk-sub{color:var(--pa-blue);font-size:12px;font-weight:650}
+          @container (max-width:840px){.pa24-desk{grid-template-columns:1fr}}
+          .pa24-wrap{container-type:inline-size}
+        `;
+
+        // Memory only. Remounting the DSH panel must not drop unsent text or
+        // offer it in a different workspace.
+        const desktopBinding = state => state?.workspace && state.setupState === 'ready' &&
+          state.workspace.config?.storage !== 'postgres' ? state.workspaceBinding : null;
+        const deskInputs = new Map();
+        function deskError(err) {
+          const { desktopMessage, desktopDiagnostic } = err.evidence || {};
+          return { original: err.originalMessage || err.message,
+            message: typeof desktopMessage?.zh === 'string' && typeof desktopMessage.en === 'string' ? desktopMessage : null,
+            diagnostic: typeof desktopDiagnostic === 'string' ? desktopDiagnostic : null };
+        }
+        const deskDetails = text => text && h('details', null, h('summary', null, L('技术详情', 'Technical details')), h('pre', null, text));
+        function useDesktop(binding, offline, tick) {
+          const [loaded, setLoaded] = React.useState(null);
+          const [sending, setSending] = React.useState(false);
+          const [failure, setFailure] = React.useState(null);
+          const [result, setResult] = React.useState(null);
+          const [, rerender] = React.useState(0);
+          const request = React.useRef(0), lock = React.useRef(false);
+          const input = React.useRef(null);
+          const observe = async () => {
+            if (!binding || offline || lock.current) return;
+            const seq = ++request.current;
+            try {
+              const data = await rpc('desktop', { workspaceBinding: binding });
+              if (seq === request.current) {
+                setLoaded({ binding, data });
+                setFailure(old => old?.read ? null : old);
+              }
+            } catch (err) {
+              if (seq === request.current) setFailure({ binding, read: true, ...deskError(err) });
+            }
+          };
+          // A timer refresh may supersede reads but must not swallow a
+          // confirmation receipt that is still in flight.
+          React.useEffect(() => {
+            if (!binding || offline) return undefined;
+            const timer = setInterval(observe, 5000);
+            return () => { ++request.current; clearInterval(timer); };
+          }, [binding, offline]);
+          React.useEffect(() => { void observe(); }, [binding, offline, tick]);
+          const desktop = binding && loaded?.binding === binding ? loaded.data : null;
+          const text = deskInputs.get(binding) || '';
+          const setText = value => {
+            if (!binding) return;
+            if (value) deskInputs.set(binding, value); else deskInputs.delete(binding);
+            rerender(n => n + 1);
+          };
+          const compose = example => {
+            if (example && !text.includes(example)) setText(text ? text + '\n' + example : example);
+            setTimeout(() => input.current?.focus(), 0);
+          };
+          const change = async (op, params = {}) => {
+            if (!desktop || offline || lock.current) return;
+            lock.current = true;
+            const seq = ++request.current;
+            setSending(true); setFailure(null); setResult(null);
+            try {
+              const next = await rpc('desktop.change', { workspaceBinding: binding, op, locale: L('zh', 'en'),
+                requestId: crypto.randomUUID(), expectedRevision: desktop.revision, ...params });
+              if (seq === request.current) {
+                setLoaded({ binding, data: { destinations: desktop.destinations, ...next.state } });
+                if (next.preview || next.receipt) {
+                  setResult({ binding, id: params.id, ...next });
+                  setTimeout(() => document.querySelector('.pa24-desk-response')?.focus(), 0);
+                }
+                return true;
+              }
+            } catch (err) {
+              if (seq === request.current) setFailure({ binding, ...deskError(err) });
+            } finally {
+              lock.current = false; setSending(false);
+              if (seq === request.current) void observe();
+            }
+          };
+          const problem = failure?.binding === binding ? failure : null;
+          const message = problem?.message ? L(problem.message.zh, problem.message.en) : technicalText(problem?.original);
+          return { desktop, dismiss: () => setResult(null), input, text, setText, compose, change, observe, sending,
+            failure: message, diagnostic: problem?.diagnostic || (!problem?.message && knownText(problem?.original) == null && problem?.original),
+            result: result?.binding === binding ? result : null,
+            adjust: (item, patch, expectedRevision = desktop.revision) => change('edit', { id: item.id, patch, expectedRevision }) };
+        }
+        const deskButton = (name, onClick, props = {}) => h('button', { type: 'button', onClick, ...props }, name);
+        const deskKind = kind => ({ event: L('日程', 'Event'), todo: L('待办', 'Todo'), note: L('笔记', 'Note'),
+          brief: L('工作晨报', 'Morning brief'), access: L('接入', 'Connection') })[kind];
+        const deskWhen = item => [item.repeat && (item.repeat === 'weekdays' ? L('工作日', 'Weekdays') : L('每天', 'Daily')),
+          item.date && dayText(item.date + 'T00:00:00Z', 'UTC'), item.time && (item.time + (item.end ? '–' + item.end : '')), item.done && L('已完成', 'Done'),
+          item.paused && L('已暂缓', 'Deferred')].filter(Boolean).join(' · ');
+        const deskApp = target => target === 'feishu' ? L('飞书', 'Feishu') : L('企业微信', 'WeCom');
+        const deskTitle = item => item.kind === 'brief' ? deskKind('brief') : item.kind === 'access' ? deskApp(item.target) : item.title;
+        const deskLabel = item => [deskTitle(item), deskWhen(item)].filter(Boolean).join(' · ');
+        const deskStatus = item => item.workId || item.planId ? L('已受理，核对回执', 'Accepted, check receipt') :
+          item.kind === 'access' ? L('接入意向，查看应用证据', 'Connection request, check evidence') :
+          item.kind === 'note' ? L('已保存到本机', 'Saved locally') :
+          item.kind === 'brief' ? L('草稿 · 尚未启用', 'Draft · Not enabled') :
+          item.target ? L('草稿 · 待确认同步', 'Draft · Pending confirmation') : L('本地草稿 · 未同步', 'Local draft · Not synced');
+        const deskDestinations = (desktop, item) => (desktop.destinations || []).filter(row => item.target === row.platform &&
+          row.domain === (item.kind === 'event' ? 'calendar' : 'todo'));
+        function deskDestination(desktop, item) {
+          const targets = deskDestinations(desktop, item);
+          return item.destinationId ? targets.find(row => row.id === item.destinationId) : targets.length === 1 ? targets[0] : null;
+        }
+        function deskTarget(desktop, item) {
+          if (!item.target || item.kind === 'access') return '';
+          const app = deskApp(item.target);
+          if (item.kind === 'brief') return app + L('本人', ' · Your account');
+          if (item.workId) return [app, item.destinationId].filter(Boolean).join(' · ');
+          const destination = deskDestination(desktop, item);
+          const sameName = destination && deskDestinations(desktop, item).some(row => row.id !== destination.id && row.name === destination.name);
+          const label = destination ? destination.name + (sameName ? ' · ' + destination.id : '') :
+            item.destinationId ? item.destinationId + L('（需重新核对）', ' (check again)') :
+            item.kind === 'event' ? L('待核对目标日历', 'Check target calendar') : L('待核对目标清单', 'Check target task list');
+          return app + ' · ' + label;
+        }
+        function deskDifference(desktop, start, end, prefix = '') {
+          const item = start || end;
+          const note = item.sourceId && desktop.items.find(row => row.id === item.sourceId && row.kind === 'note');
+          const source = note ? L('来自笔记「' + note.title + '」', 'From note “' + note.title + '”')
+            : item.sourceId?.startsWith('d-') ? L('原笔记待核对', 'Check original note')
+            : L('本地交办', 'Local request');
+          const common = [item.kind !== 'brief' && deskKind(item.kind), deskTitle(item), source];
+          const before = [], after = [];
+          const timing = row => row.kind === 'access' && !row.paused ? L('继续接入', 'Continue setup') :
+            row.kind === 'todo' && !row.done && !deskWhen(row) ? L('待完成', 'Open') : deskWhen(row);
+          for (const get of [timing, row => deskTarget(desktop, row), deskStatus]) {
+            const a = start && get(start), b = end && get(end);
+            if (a && a === b) common.push(a);
+            else { if (a) before.push(a); if (b) after.push(b); }
+          }
+          const title = [...new Set([item.sourceId, start?.destinationId, end?.destinationId].filter(Boolean))].join(' · ');
+          return h('span', { title }, prefix, common.filter(Boolean).join(' · '), ' · ',
+            before.join(' · ') || (start ? L('未指定', 'Not set') : L('恢复草稿', 'Restore draft')), ' → ',
+            after.join(' · ') || (end ? L('未指定', 'Not set') : L('移除草稿', 'Remove draft')));
+        }
+
+        function DesktopChoice({ helpers }) {
+          const { desktop, change, offline, sending } = helpers;
+          const choice = desktop?.choice;
+          if (!choice) return null;
+          return h('section', { className: 'pa24-desk-tip', 'data-testid': 'desktop-choice' },
+            h('h3', null, L('你指的是哪一项？', 'Which one did you mean?')),
+            h('p', null, L('选定前不会修改。可以说序号、名称或原时间。', 'Nothing has changed. Reply with a number, name or original time.')),
+            choice.options.map(({ before, after }, index) => h('div', { key: before.id, style: { marginTop: 6 } },
+              deskButton(deskDifference(desktop, before, after, (index + 1) + '. '),
+                () => change('choose', { choiceId: choice.id, id: before.id }), { disabled: offline || sending, className: 'pa24-desk-option', 'data-testid': 'desk-option-' + (index + 1) }))),
+            deskButton(L('先不改', 'Cancel'), () => change('cancel', { choiceId: choice.id }), { disabled: offline || sending, className: 'pa24-quiet' }));
+        }
+        function DesktopActions({ helpers }) {
+          const { desktop, change, offline, sending, failure, result } = helpers;
+          const [decision, setDecision] = React.useState(null);
+          const current = decision && desktop?.[decision.direction]?.id === decision.id ? decision.direction : null;
+          const disabled = offline || sending;
+          const undo = L('撤销', 'Undo'), redo = L('重做', 'Redo');
+          const act = (direction, confirmed = false) => {
+            const step = desktop[direction];
+            if (direction === 'undo' && desktop.choice) return change('cancel', { choiceId: desktop.choice.id });
+            if (!confirmed && step.needConfirm) {
+              setDecision({ direction, id: step.id }); return;
+            }
+            setDecision(null);
+            return change(direction, { stepId: step.id, confirm: confirmed });
+          };
+          const direction = current || desktop?.reversal;
+          const step = desktop?.[direction];
+          const from = direction === 'undo' ? step?.after : step?.before;
+          const to = direction === 'undo' ? step?.before : step?.after;
+          const preview = result?.preview, receipt = result?.receipt;
+          // A preview probes the source. Switching languages must only
+          // select text from the response that supplied the confirmation.
+          const locale = L('zh', 'en');
+          const copy = preview?.copy?.[locale] ?? preview;
+          const last = desktop?.history?.[0];
+          const lastLabel = last && L(last.label, last.action === 'bind' ? 'Accepted for processing'
+            : (last.origin === 'chat' ? 'Conversation' : 'Manual change') + ' · ' + last.itemIds.length + ' item(s)');
+          return h(React.Fragment, null,
+            failure && h('div', { className: 'pa24-desk-tip', role: 'alert' }, failure, ' ', L('刷新后核对最新状态。', 'Refresh to check the result.'),
+              deskDetails(helpers.diagnostic)),
+            desktop && (desktop.undo || desktop.redo || desktop.choice || last) && h('div', { className: 'pa24-desk-actions' },
+              h('strong', { role: 'status' }, desktop.choice ? L('有一项调整等你选择', 'Choose a target') :
+                last && (last.action === 'undo' ? L('已撤销 · ', 'Undone · ') : last.action === 'redo' ? L('已重做 · ', 'Redone · ') : '') + lastLabel),
+              deskButton(undo, () => act('undo'), { 'data-testid': 'desktop-undo', title: desktop.undoUnavailable && technicalText(desktop.undoUnavailable), disabled: disabled || !(desktop.undo || desktop.choice) }),
+              deskButton(redo, () => act('redo'), { 'data-testid': 'desktop-redo', disabled: disabled || !desktop.redo || !!desktop.choice })),
+            step && h('section', { className: 'pa24-desk-tip', 'data-testid': 'desktop-reversal' },
+              h('h3', null, direction === 'undo' ? L('确认撤销这些本地修改？', 'Undo these local changes?') : L('确认重做这些本地修改？', 'Redo these local changes?')),
+              [...new Set([...from, ...to].map(x => x.id))].map(id => {
+                const start = from.find(x => x.id === id), end = to.find(x => x.id === id);
+                return h('p', { key: id }, deskDifference(desktop, start, end));
+              }),
+              step.locked?.map(id => {
+                const item = desktop.items.find(x => x.id === id);
+                return h('p', { key: id }, item && [deskLabel(item), deskTarget(desktop, item)].filter(Boolean).join(' · '),
+                  L(' · 已受理，保留原回执', ' · Accepted, receipt retained'));
+              }),
+              h('p', null, L('不会修改平台数据、授权或已投递的消息。', 'Platform data, permissions and delivered messages remain unchanged.')),
+              deskButton(L('确认', 'Confirm'), () => act(direction, true), { disabled }),
+              deskButton(L('取消', 'Cancel'), () => { setDecision(null); if (desktop.reversal) void change('cancel'); }, { disabled })),
+            preview && h('section', { className: 'pa24-desk-box pa24-desk-response', tabIndex: -1 }, h('h3', null, copy.title),
+              copy.details.map((x, i) => h('p', { key: i }, x)),
+              deskDetails(preview.diagnostic),
+              h('div', { className: 'pa24-row' }, preview.blocked
+                ? deskButton(L('核对环境与接入', 'Check connections'), () => {
+                  helpers.dismiss(); helpers.openApps(desktop.items.find(item => item.id === result.id)?.target);
+                })
+                : deskButton(L('确认办理', 'Confirm'), () => change('confirm', {
+                id: result.id, confirm: true, expectedRevision: result.state.revision, fingerprint: preview.fingerprint, requestId: preview.requestId
+              }), { className: 'pa24-primary', disabled: disabled || result.state.revision !== desktop?.revision }),
+              deskButton(L('暂不办理', 'Cancel'), helpers.dismiss))),
+            receipt && h('section', { className: 'pa24-desk-box pa24-desk-response', tabIndex: -1, role: 'status' },
+              h('p', null, receipt.messages?.[locale] ?? receipt.message), h('p', { className: 'pa24-meta' }, [receipt.delivery && ({
+                delivered: L('已投递', 'Delivered'), pending: L('待投递', 'Delivery pending'), none: L('未投递', 'Not delivered'),
+                failed: L('投递失败', 'Delivery failed'), unknown: L('投递待核对', 'Check delivery'),
+              })[receipt.delivery], receipt.operationId, receipt.objectId].filter(Boolean).join(' · ')),
+              receipt.url && /^https:\/\//.test(receipt.url) && h('a', { href: receipt.url, target: '_blank', rel: 'noreferrer' }, L('打开原对象', 'Open original')),
+              deskButton(L('关闭', 'Close'), helpers.dismiss)));
+        }
+        function DesktopDraft({ helpers, item, compact }) {
+          const { change, adjust, desktop, sending, offline } = helpers;
+          const disabled = sending || offline;
+          const [edit, setEdit] = React.useState(null);
+          const locked = !!(item.workId || item.planId);
+          const fields = item.kind === 'note' ? ['title', 'body'] : item.kind === 'brief' ? ['time'] :
+            ['title', 'date', 'time', ...(item.kind === 'event' ? ['end'] : [])];
+          const names = { title: L('标题', 'Title'), date: L('日期', 'Date'), time: L('时间', 'Time'), end: L('结束', 'End'), body: L('正文', 'Text') };
+          const status = deskStatus(item);
+          const source = item.sourceId && desktop.items.find(i => i.id === item.sourceId);
+          const destinations = deskDestinations(desktop, item);
+          const needsTarget = !locked && !item.done && item.target && ['todo', 'event'].includes(item.kind)
+            && (destinations.length > 1 || item.destinationId && !destinations.some(d => d.id === item.destinationId));
+          const select = () => {
+            if (item.kind === 'access') helpers.openApps(item.target);
+            else if (item.planId) helpers.openPlan(item.planId);
+            else if (item.workId) helpers.openRuns({}, null, item.workId);
+            else helpers.openManual(({ note: 'notes', brief: 'brief', event: 'reminders', todo: 'work' })[item.kind],
+              { desktopId: item.id }, item.kind);
+            setTimeout(() => document.getElementById('desk-' + item.id)?.scrollIntoView({ block: 'center' }), 0);
+          };
+          return h('article', { className: 'pa24-desk-item', 'data-testid': 'desktop-item-' + item.kind, id: 'desk-' + item.id },
+            h('div', { className: 'pa24-row pa24-between' },
+              h('span', { className: 'pa24-desk-sub' }, deskKind(item.kind), item.target && ' · ' + (item.target === 'feishu' ? L('飞书', 'Feishu') : L('企微', 'WeCom'))),
+              h('span', { className: 'pa24-meta' }, status)),
+            h('strong', null, deskLabel(item)),
+            item.defaultMinutes && h('p', { className: 'pa24-meta' }, L('已用你的默认会议时长 ', 'Using your default duration of '),
+              item.defaultMinutes, L(' 分钟', ' minutes')),
+            desktop.gaps?.filter(row => row.id === item.id).map(row => h('p', { key: row.reason, className: 'pa24-desk-tip' }, technicalText(row.reason))),
+            !compact && item.body && h('p', { className: 'pa24-note' }, item.body),
+            !compact && item.quote && h('details', null, h('summary', null, L('查看原文', 'View original')), h('p', { className: 'pa24-note' }, item.quote)),
+            source && h('p', { className: 'pa24-meta' }, L('来源 · ', 'Source · '), source.title),
+            needsTarget && h('label', null, L('这次写到哪里？', 'Choose a destination for this item'),
+              h('select', { value: item.destinationId || '', disabled, onChange: e =>
+                change('destination', { id: item.id, destinationId: e.target.value }) },
+                h('option', { value: '', disabled: true }, L('选择后仍需核对预览', 'Select, then review the preview')),
+                destinations.map(row => h('option', { key: row.id, value: row.id }, row.name + ' · ' + row.id)))),
+            edit ? h('form', { onSubmit: async e => {
+              e.preventDefault();
+              if (await adjust(item, edit.patch, edit.revision)) setEdit(null);
+            } }, h('div', { className: 'pa24-row' }, fields.map(field => h('label', { key: field }, names[field], ' ',
+              h(field === 'body' ? 'textarea' : 'input', { type: field === 'date' ? 'date' : ['time', 'end'].includes(field) ? 'time' : 'text',
+                value: edit.patch[field] ?? edit.original[field] ?? '', onChange: e => setEdit({ ...edit, patch: { ...edit.patch, [field]: e.target.value } }) })))),
+              h('button', { type: 'submit', disabled: disabled || !Object.keys(edit.patch).length }, L('保存修改', 'Save changes')),
+              deskButton(L('取消', 'Cancel'), () => setEdit(null)))
+            : h('div', { className: 'pa24-row' },
+              (compact || locked || item.kind === 'access') && deskButton(L('查看详情', 'Details'), select),
+              !locked && item.kind !== 'access' && deskButton(L('微调', 'Edit'), () => setEdit({ original: item, revision: desktop.revision, patch: {} }), { disabled }),
+              !locked && item.kind === 'todo' && deskButton(item.done ? L('恢复待办', 'Reopen') : L('标为完成', 'Done'), () => adjust(item, { done: !item.done }), { disabled }),
+              item.kind === 'note' && deskButton(L('提取为待办草稿', 'Draft a todo'), () => change('extract', { id: item.id }), { disabled }),
+              !locked && (item.kind === 'brief' || item.target && ['todo', 'event'].includes(item.kind)) && !item.done &&
+                deskButton(item.kind === 'brief' ? L('预览晨报', 'Preview brief') : L('预览同步', 'Preview sync'), () => change('preview', { id: item.id }),
+                  { disabled: disabled || !!needsTarget && !destinations.some(d => d.id === item.destinationId) }),
+              locked && deskButton(L('核对回执', 'Check receipt'), () => change('inspect', { id: item.id }), { disabled })));
+        }
+        function DesktopDrafts({ helpers, kinds, compact }) {
+          const { desktop } = helpers;
+          const items = desktop?.items.filter(item => kinds.includes(item.kind)) || [];
+          const notes = kinds.length === 1 && kinds[0] === 'note';
+          if (!desktop) return h('p', { role: helpers.failure || helpers.offline ? 'alert' : 'status', className: 'pa24-meta' },
+            helpers.failure || (helpers.offline ? L('连接中断，恢复后请刷新。', 'Offline. Refresh when reconnected.') :
+              L('正在读取本地交办记录…', 'Loading local items…')));
+          if (!items.length && !notes) return null;
+          return h('section', { className: 'pa24-desk-box' },
+            h('h2', null, notes ? L('本地笔记', 'Local notes') : L('交办记录', 'Delegated items')),
+            !items.length && h('p', null, L('还没有本地笔记。回到交办，说“记一条笔记”。', 'No notes yet. Ask me to take a note.')),
+            items.map(item => h(DesktopDraft, { key: item.id, item, helpers, compact })));
+        }
+        function DesktopPurposes({ helpers, detail }) {
+          const { desktop, openApps } = helpers;
+          if (!desktop?.items.length) return null;
+          return ['feishu', 'wecom'].map(target => {
+            const rows = desktop.items.filter(item => item.target === target && !item.workId && !item.planId);
+            if (!rows.length) return null;
+            const app = target === 'feishu' ? L('飞书', 'Feishu') : L('企微', 'WeCom');
+            const paused = rows.some(item => item.kind === 'access' && item.paused);
+            return h('section', { key: target, className: 'pa24-desk-box' },
+              h('h3', null, app, L(' · 为什么需要授权', ' · Why connect'), paused && L(' · 已暂缓', ' · Deferred')),
+              rows.filter(item => item.kind !== 'access').map(item => h('p', { key: item.id },
+                item.kind === 'brief' ? L('把晨报发给你本人', 'Send your brief to you') :
+                  item.kind === 'event' ? L('写入指定日历', 'Write to the selected calendar') : L('写入指定清单', 'Write to the selected task list'),
+                ' · ', deskLabel(item))),
+              h('p', { className: 'pa24-meta' }, target === 'wecom'
+                ? L('机器人仅单向推送，不接收聊天。日程、待办需另行指定。', 'The bot only pushes messages. Calendar and task access are separate.')
+                : L('本人登录核验身份。未指定的日历、待办不会写入。', 'Sign in to verify identity. No other calendars or tasks will be changed.')),
+              h('p', { className: 'pa24-meta' }, L('稍后再接，保留本地草稿。连接后仍须确认同步或启用计划。', 'Drafts stay local. Connecting does not sync data or enable a plan.')),
+              !detail && deskButton(L('查看接入进度', 'View connection progress'), () => openApps(target)));
+          });
+        }
+
+        function DesktopWorkspace({ helpers }) {
+          const { text, input, setText, compose, session, offline, desktop, state, extra, config } = helpers;
+          const [problem, setProblem] = React.useState('');
+          const sending = React.useRef(false), log = React.useRef(null);
+          const { calendar, todos, runs, review } = homeData(extra);
+          const last = session.messages.at(-1);
+          const local = (desktop?.items || []).filter(i => !i.workId && !i.planId && !i.done && ['event', 'todo', 'brief'].includes(i.kind))
+            .sort((a, b) => ((a.date || '') + a.time).localeCompare((b.date || '') + b.time));
+          React.useEffect(() => {
+            if (log.current) log.current.scrollTop = log.current.scrollHeight;
+          }, [last?.id, last?.text]);
+          const submit = async () => {
+            if (!text.trim() || sending.current || session.busy || offline) return;
+            sending.current = true; setProblem('');
+            try {
+              const response = await session.send(text.trim());
+              if (response.ok) {
+                if (deskInputs.get(state.workspaceBinding) === text) setText('');
+                void helpers.observe();
+              } else setProblem(response.error);
+            } catch (err) { setProblem(err.message); }
+            finally { sending.current = false; input.current?.focus(); }
+          };
+          const examples = [
+            [L('接入应用', 'Connect apps'), L('帮我接入飞书和企微', 'Connect Feishu and WeCom')],
+            [L('设晨报', 'Daily brief'), L('工作日早上八点把晨报发到飞书', 'Send me a Feishu brief at 8 am on weekdays')],
+            [L('排日程', 'Schedule'), L('明天 14:00 到 14:30 安排产品讨论', 'Schedule a product discussion tomorrow 14:00–14:30')],
+            [L('记待办', 'Add todo'), L('记一条待办，明天中午前准备讨论提纲', 'Add a todo to prepare a discussion outline by noon tomorrow')],
+          ];
+          const pending = session.review.records.some(row => !row.result && row.approval === 'pending');
+          return h('div', { className: 'pa24-desk' },
+            h('div', { className: 'pa24-desk-column' },
+              h('section', { className: 'pa24-desk-box pa24-desk-main' },
+                h('div', null, h('span', { className: 'pa24-desk-sub' }, dayText(new Date(), config.timeZone || 'Asia/Shanghai'), ' · ', config.timeZone,
+                  config.mode === 'demo' && L(' · 体验模式，本机保存', ' · Demo, saved locally')),
+                  h('h2', { id: 'desk-title' }, last ? L('接着交代就好', 'Keep going') : L('今天，想交给我什么事？', 'What can I take care of today?'))),
+                last && h('div', { ref: log, className: 'pa24-desk-log', role: 'log', tabIndex: 0, 'aria-label': L('本地会话', 'Local session') },
+                  session.messages.map(row => h('article', { key: row.id, 'data-role': row.role },
+                    h('div', { className: 'pa24-meta' }, row.role === 'user' ? L('我', 'Me') : t('title')), row.text))),
+                pending && h('div', { className: 'pa24-desk-tip' }, deskButton(L('有工具等待你审批', 'Review a pending tool'), session.openSession)),
+                h(DesktopChoice, { helpers }),
+                h('div', { className: 'pa24-desk-compose' },
+                  h('textarea', { ref: input, value: text, 'data-testid': 'desktop-compose', maxLength: 8000,
+                    'aria-label': L('一句话交办', 'Delegate'), placeholder: L('可以一次说几件事，比如接入飞书、设晨报、安排两场会议…', 'Tell me about one or more tasks…'),
+                    onChange: e => setText(e.target.value),
+                    onKeyDown: e => {
+                      if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229 || e.repeat) return;
+                      e.preventDefault(); void submit();
+                    } }),
+                  h('div', { className: 'pa24-row pa24-between' },
+                    h('span', { className: 'pa24-meta' }, L('Enter 交办 · Shift + Enter 换行', 'Enter to send · Shift + Enter for a new line')),
+                    deskButton(session.busy ? L('正在交办…', 'Sending…') : L('一句话交办', 'Delegate'), submit,
+                      { className: 'pa24-primary', 'data-testid': 'desktop-send', disabled: offline || !text.trim() || session.busy }))),
+                h('div', { className: 'pa24-row pa24-desk-examples' }, h('span', { className: 'pa24-meta' }, L('填入例句', 'Try a draft')),
+                  examples.map(([name, example]) => deskButton(name, () => compose(example), { key: name, title: example }))),
+                (problem || session.error) && h('div', { role: 'alert', className: 'pa24-desk-tip' }, problem || session.error,
+                  deskButton(L('核对原会话', 'Check session'), session.openSession, { disabled: offline }))),
+              h(DesktopDrafts, { helpers, kinds: ['event', 'todo', 'brief', 'note'], compact: true })),
+            h('aside', { className: 'pa24-desk-column' },
+              h('section', { className: 'pa24-desk-box' },
+                h('div', { className: 'pa24-row pa24-between' }, h('h2', null, L('我的安排', 'My agenda')),
+                  deskButton(L('查看全部', 'See all'), () => helpers.openManual('agenda', null, 'agenda'))),
+                h('div', { className: 'pa24-row' },
+                  deskButton(L('平台今日日程 ', 'Today on calendar ') + (homeAvailable(calendar, calendar?.count) ?? '—') +
+                    (calendar && !calendar.complete && calendar.count ? L(' · 部分', ' · Partial') : ''), () => helpers.openCalendar()),
+                  deskButton(L('平台待办 ', 'Platform todos ') + (homeAvailable(todos, todos?.counts.open) ?? '—') +
+                    (todos && !todos.complete && todos.counts.open ? L(' · 部分', ' · Partial') : ''), () => helpers.openTodos())),
+                (!calendar?.complete || !todos?.complete || !calendar.sources.length || !todos.sources.length) &&
+                  h('p', { className: 'pa24-meta' }, L('日程 · ', 'Calendar · '), extra._errors?.calendar || homeCoverage(calendar),
+                    L('　待办 · ', '　Todos · '), extra._errors?.todos || homeCoverage(todos)),
+                local.length > 0 && h('div', { className: 'pa24-desk-agenda' },
+                  h('p', { className: 'pa24-meta' }, L('本地草稿 · ', 'Local drafts · '), local.length),
+                  local.slice(0, 5).map(item => deskButton(item.kind === 'brief' ? deskLabel(item) : deskKind(item.kind) + ' · ' + deskLabel(item), () => {
+                    const row = document.getElementById('desk-' + item.id);
+                    row?.scrollIntoView({ block: 'center' }); row?.querySelector('button')?.focus();
+                  }, { key: item.id, className: 'pa24-quiet' }))),
+                h('h3', null, L('等你决定', 'Your decisions')),
+                h('div', { className: 'pa24-row' },
+                  deskButton(L('待审核 ', 'Review ') + (review?.count ?? '—'), () => helpers.openCard('review')),
+                  deskButton(L('待补充 ', 'Needs input ') + (runs?.waiting_work ?? '—'), () => helpers.openRuns({}))),
+                !desktop && h('p', { className: 'pa24-meta' }, L('正在核对本地记录，可刷新重试。', 'Checking local records. Refresh to retry.'))),
+              h(DesktopConnections, { helpers, compact: true }),
+              h(DesktopPurposes, { helpers })));
         }
 
         function Panel() {
@@ -5626,6 +6646,11 @@ window.__ModuleLoader__.load({
               hideNoteTimer.current = setTimeout(() => setHideNote(''), 5000);
             }
           };
+          const [manual, setManual] = React.useState(null);
+          const binding = desktopBinding(state);
+          const desk = useDesktop(binding, !!connError, extraTick);
+          const session = useDeskSession({ workspaceBinding: binding, sessionId: state?.workspace?.localSessionId, offline: !!connError,
+            onChange: () => setExtraTick(n => n + 1) });
           if (!state) return h('main', { className: 'pa24' }, h('style', null, style),
             h('div', { className: 'pa24-wrap', role: connError ? 'alert' : 'status' },
               empty(connError ? 'alert' : 'bot', connError ? 'danger' : 'blue',
@@ -5678,7 +6703,21 @@ window.__ModuleLoader__.load({
           const openPlan = id => { planRowState(planStates.current, 'task-manager:' + state.workspaceBinding, {}).update({ selected: id, form: null, preview: null }); openCard('digest'); };
           const openTodos = filters => openCard('work', null, { source: '', role: '', status: 'open', deadline: 'all', query: '', offset: 0, ...filters });
           const openCalendar = filters => openCard('reminders', null, { date: calendarDay(new Date(), tz || 'Asia/Shanghai'), period: 'day', source: '', role: '', query: '', offset: 0, ...filters });
-          const helpers = { state, extra, workspace, config, tz, offline: !!connError,
+          const primary = !!binding && manual !== binding && !guiding && !detail && tab === 'home';
+          const compose = text => {
+            if (!selectTab('home')) return;
+            setManual(null); desk.compose(text);
+          };
+          const showManual = () => {
+            if (!selectTab('home')) return;
+            setManual(binding);
+            setTimeout(() => main.current?.querySelector('.pa24-directory input')?.focus(), 0);
+          };
+          const openManual = (id, preset, origin) => {
+            openCard(id, null, preset);
+            settingOrigin.current = { id: 'manual-' + origin, binding, home: true };
+          };
+          const helpers = { ...desk, session, compose, openManual, state, extra, workspace, config, tz, offline: !!connError,
             rememberSelection: value => { hubSelection.current = value; },
             openScenarios: goal => openCard('scenarios', null, { goal: typeof goal === 'string' ? goal : undefined }),
             openApps: app => openCard('applications', null, { app: typeof app === 'string' ? app : 'feishu' }),
@@ -5702,38 +6741,51 @@ window.__ModuleLoader__.load({
           };
           const entry = detail ? navigationEntry(detail) : null;
           let content;
-          if (entry) {
+          if (primary) {
+            content = h(DesktopWorkspace, { key: binding, helpers });
+          } else if (entry) {
+            const example = binding && manualExample(detail, detailPreset);
             content = h('div', null,
               h('div', { className: 'pa24-detail-bar' },
                 button('chevron', helpers.detailPreset?.previous ? L('返回上一步', 'Back one step') : settingOrigin.current?.home ? L('返回首页', 'Back home') : settingOrigin.current ? L('返回设置', 'Back to settings') : L('返回卡片', 'Back to cards'), closeDetail, { className: 'pa24-quiet' }),
-                h('h2', { style: { margin: 0 } }, L(...entry.title), h('span', { className: 'pa24-muted', style: { fontSize: 12, fontWeight: 400, marginLeft: 8 } }, L(...entry.sub)))),
+                h('h2', { style: { margin: 0, flex: '1 1 280px' } }, L(...entry.title), h('span', { className: 'pa24-muted', style: { fontSize: 12, fontWeight: 400, marginLeft: 8 } }, L(...entry.sub))),
+                example && deskButton(L('带例句回到交办', 'Use a draft example'), () => compose(example),
+                  { 'data-testid': 'manual-example', title: example })),
+              binding && ['work', 'reminders'].includes(detail) && h(DesktopDrafts, { helpers, kinds: [({ work: 'todo', reminders: 'event' })[detail]] }),
+              binding && detail === 'applications' && h(DesktopPurposes, { helpers, detail: true }),
               entry.detail(helpers));
           } else {
             content = guiding ? h(QuickStart, { helpers, state, goal: currentGuide?.goal, choose, close: () => setGuide(null),
               create: createSpace, pending: starting.current, offline: !!connError })
-              : tab === 'home' ? h(HomeOverview, { ...helpers, beginGuide: () => choose(null) })
+              : tab === 'home' ? h(React.Fragment, null, binding && h(ManualDirectory, { helpers, openSetting }), h(HomeOverview, { ...helpers, beginGuide: () => choose(null) }))
                 : h(CardGrid, { cat: tab, helpers, manage, hidden, toggleHidden, openDetail, openSetting });
           }
-          return h('main', { className: 'pa24' + (manage ? ' pa24-manage' : '') + (guiding ? ' pa24-starting' : ''), ref: main }, h('style', null, style), h('div', { className: 'pa24-wrap' },
+          return h('main', { className: 'pa24' + (manage ? ' pa24-manage' : '') + (guiding ? ' pa24-starting' : ''), ref: main }, h('style', null, style + deskStyle + manualStyle), h('div', { className: 'pa24-wrap' },
             h('header', { className: 'pa24-header' },
               h('div', { className: 'pa24-identity' }, h('span', { className: 'pa24-brand' }, icon('bot')), h('div', null, h('div', { className: 'pa24-title-row' }, h('h1', null, t('title')), h('p', { className: 'pa24-tagline' }, L('日常交给我，重要的事由你决定。', 'Leave the routine to me; the important calls stay yours.'))))),
               h('div', { className: 'pa24-row' },
-                !guiding && button('chat', L('与24私助对话', 'Chat with 24PA'), chatWithRobot, { className: 'pa24-primary', disabled: busy || !workspace }),
-                button('refresh', refreshing ? L('刷新中…', 'Refreshing…') : L('刷新', 'Refresh'), () => refresh(), { className: 'pa24-quiet', disabled: refreshing || starting.current }),
+                !binding && !guiding && workspace && state.setupState === 'ready' &&
+                  deskButton(L('打开本地会话', 'Open local session'), chatWithRobot, { disabled: busy || !!connError }),
+                binding && !guiding && h(DesktopReview, { review: session.review, openSession: session.openSession }),
+                binding && !guiding && (primary
+                  ? deskButton(L('查看与调整', 'View & adjust'), showManual, { 'data-testid': 'desktop-manual' })
+                  : deskButton(L('返回一句话交办', 'Back to delegation'), () => compose(), { 'data-testid': 'desktop-back' })),
+                button('refresh', refreshing ? L('刷新中…', 'Refreshing…') : L('刷新', 'Refresh'), () => refresh(), { className: 'pa24-quiet', disabled: refreshing || starting.current, 'data-testid': 'desktop-refresh' }),
                 tab !== 'home' && button('grid', manage ? L('完成（Esc）', 'Done (Esc)') : L('管理卡片', 'Manage cards'), toggleManage, { className: manage ? 'pa24-manage-done' : 'pa24-quiet', 'aria-pressed': manage ? 'true' : 'false' }),
                 lastRefreshAt && h('span', { className: 'pa24-meta', role: 'status' }, L('已更新 ', 'Updated ') + date(lastRefreshAt, tz)))),
             manage && h('div', { className: 'pa24-notice pa24-tone-blue' }, icon('info', { width: 18, height: 18 }), h('div', null, h('strong', null, L('管理态', 'Manage')), L(' · 点卡片顶部「隐藏」收起（再点「显示」恢复）；偏好保存在本浏览器，按分类分别记忆；Esc 退出。', ' · Use Hide at the top of a card to tuck it away (Show brings it back); preferences persist in this browser, remembered per category; Esc exits.'), hideNote && h('p', { className: 'pa24-meta', style: { marginTop: 4 } }, hideNote))),
-            !guiding && config?.mode === 'demo' && !noticeClosed && h('div', { className: 'pa24-notice pa24-tone-amber' }, icon('info', { width: 18, height: 18 }), h('div', null, h('strong', null, L('体验模式', 'Demo mode')), L(' · 日常记录保存在本机。接入应用时可按提示核验，创建资源前会单独确认。', ' · Daily records stay local. Connecting an app can check access. Creating resources requires your confirmation.')), h('button', { type: 'button', className: 'pa24-quiet', 'aria-label': L('关闭体验模式提示', 'Dismiss demo-mode notice'), onClick: () => setNoticeClosed(true) }, icon('close', { width: 15, height: 15 }))),
+            !primary && !guiding && config?.mode === 'demo' && !noticeClosed && h('div', { className: 'pa24-notice pa24-tone-amber' }, icon('info', { width: 18, height: 18 }), h('div', null, h('strong', null, L('体验模式', 'Demo mode')), L(' · 日常记录保存在本机。接入应用时可按提示核验，创建资源前会单独确认。', ' · Daily records stay local. Connecting an app can check access. Creating resources requires your confirmation.')), h('button', { type: 'button', className: 'pa24-quiet', 'aria-label': L('关闭体验模式提示', 'Dismiss demo-mode notice'), onClick: () => setNoticeClosed(true) }, icon('close', { width: 15, height: 15 }))),
             (error || connError) && h('div', { role: 'alert', className: 'pa24-error' }, h('strong', null, connError ? L('连接暂时中断，以下为上次读取的状态', 'Connection lost — showing the last read state') : L('操作未完成', 'Action did not complete')), h('p', null, error || connError)),
-            h('nav', { className: 'pa24-tabs', role: 'tablist', 'aria-label': L('24私助工作区导航', '24PA workspace navigation') }, CATEGORY_TABS.map(([id, name, tone], index) => {
+            binding && !guiding && h(DesktopActions, { helpers }),
+            !primary && h('nav', { className: 'pa24-tabs', role: 'tablist', 'aria-label': L('24私助工作区导航', '24PA workspace navigation') }, CATEGORY_TABS.map(([id, name, tone], index) => {
               const chip = chipOf(id);
               return h('button', { key: id, id: 'pa24-tab-' + id, type: 'button', role: 'tab', className: 'pa24-tone-' + tone, 'aria-selected': tab === id, 'aria-controls': 'pa24-content', tabIndex: tab === id ? 0 : -1, onClick: () => selectTab(id), onKeyDown: e => {
                 const next = e.key === 'ArrowRight' ? (index + 1) % CATEGORY_TABS.length : e.key === 'ArrowLeft' ? (index + CATEGORY_TABS.length - 1) % CATEGORY_TABS.length : e.key === 'Home' ? 0 : e.key === 'End' ? CATEGORY_TABS.length - 1 : null;
                 if (next === null) return; e.preventDefault(); if (selectTab(CATEGORY_TABS[next][0])) e.currentTarget.parentElement.querySelectorAll('[role=tab]')[next].focus();
               } }, icon(name, { width: 17, height: 17 }), t(id), chip && h('span', { className: 'pa24-chip show' + (chip.tone === 'error' ? ' error' : ''), 'aria-label': L('该分类有 ' + chip.n + ' 张卡片需要关注（角标按卡片计，健康卡内的数字按检查项计）', chip.n + ' card(s) in this category need attention (the chip counts cards; health-card numbers count checks)') }, String(chip.n)));
             })),
-            h('div', { id: 'pa24-content', role: guiding ? 'region' : 'tabpanel', 'aria-labelledby': guiding ? 'quick-title' : 'pa24-tab-' + tab, tabIndex: 0 }, content),
-            h('footer', { className: 'pa24-footer' }, icon('shield', { width: 13, height: 13 }),
+            h('div', { id: 'pa24-content', role: primary || guiding ? 'region' : 'tabpanel', 'aria-labelledby': primary ? 'desk-title' : guiding ? 'quick-title' : 'pa24-tab-' + tab, tabIndex: 0 }, content),
+            !primary && h('footer', { className: 'pa24-footer' }, icon('shield', { width: 13, height: 13 }),
               tab === 'home' && extra.homeObservedAt ? L('首页读取于 ', 'Home read at ') + date(extra.homeObservedAt, tz) + L(' · 请在日程或待办中核验最新状态。', ' · Check for updates in Calendar or Todos.')
                 : L('可在工作区与配置中查看保存位置和生效状态。', 'View storage location and active settings in Workspace & config.'))));
         }

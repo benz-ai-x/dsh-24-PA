@@ -225,10 +225,14 @@ for (const backend of ['sqlite', 'postgres']) describe(`ordinary worker run jour
       const call = { agent, callId: 'guard-denied', name: 'note_approve', arguments: {}, signal: new AbortController().signal };
       const result = await executeTool(ctx, call);
       expect(result.error.message).toBe('没有执行这项操作的权限'); expect(writes).toBe(0);
-      let detail;
-      await vi.waitFor(async () => { detail = await repos.workerRuns.detail(item.active_worker_run_id); expect(detail.calls).toHaveLength(1); });
-      expect(detail.calls[0]).toMatchObject({ status: 'unknown', result: { error: { message: '没有执行这项操作的权限' } } });
-      expect(detail.run.status).toBe('needs_reconciliation');
+      // The host notifies the journal asynchronously. A call can already
+      // exist while its denial receipt has not been recorded yet.
+      await vi.waitFor(async () => {
+        const detail = await repos.workerRuns.detail(item.active_worker_run_id);
+        expect(detail.calls).toHaveLength(1);
+        expect(detail.calls[0]).toMatchObject({ status: 'unknown', result: { error: { message: '没有执行这项操作的权限' } } });
+        expect(detail.run.status).toBe('needs_reconciliation');
+      });
       await expect(journal(item).then(hook => hook.request(async () => { writes++; }))).rejects.toThrow();
       expect(writes).toBe(0);
     } finally { await ctx.fiber.dispose(); }

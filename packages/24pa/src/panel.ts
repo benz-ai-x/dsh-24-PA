@@ -63,6 +63,7 @@ export const PANEL_RPC = {
     runSummary: 'runs.summary',
     runExport: 'runs.export',
     runDiagnostics: 'runs.diagnostics',
+    desktop: 'desktop', desktopChange: 'desktop.change',
     projectMeetings: 'project.meetings',
     workInspect: 'work.inspect',
     workerRun: 'worker.run',
@@ -137,6 +138,8 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
           const payload = body.payload ?? {};
           const E = PANEL_RPC.endpoints;
           if (endpoint === E.feishuSetup) return respond({ ok: true, value: await runtime.feishuSetup.handle(payload, request.signal) });
+          if (endpoint === E.desktop) return respond({ ok: true, value: await runtime.desktopWorkspace({ op: 'read', workspaceBinding: payload.workspaceBinding }) });
+          if (endpoint === E.desktopChange) return respond({ ok: true, value: await runtime.desktopWorkspace(payload) });
           if (endpoint === E.action) return respond({ ok: true, value: await action(runtime, payload) });
           if (endpoint === E.snapshot && runtime.closed) return respond({ ok: true, value: { ...runtime.snapshot(), work: [], outbox: [], configMeta: { fields: CONFIG_FIELDS } } });
           return await runtime.inspectWorkspace(async () => {
@@ -240,6 +243,8 @@ async function snapshot(runtime: PaRuntime): Promise<Record<string, unknown>> {
     })) : [];
     return {
       ...base,
+      workspace: base.workspace && typeof base.workspace === 'object'
+        ? { ...base.workspace, localSessionId: await runtime.desktopSessionId() } : null,
       work: visibleWork,
       outbox: visibleOutbox,
       weixin: repos && runtime.workspace ? await runtime.weixin.snapshot() : null,
