@@ -75,7 +75,8 @@ async function planScope(repos: Repos, item: WorkItemRow, registry: SourceRegist
   const current = await planRequests(repos, run);
   if (!current) return null;
   const previous = await previousRequests(repos, run);
-  const requests = [...current, ...previous].map(call => call.args);
+  const history = [...previous, ...current];
+  const requests = history.map(call => call.args);
   const aliases = await todoAliases(repos, requests);
   const allowed = (op: ActionOperationRow, attempt: ActionOperationRow) => {
     const p = op.params, target = frozenTarget(op);
@@ -92,7 +93,9 @@ async function planScope(repos: Repos, item: WorkItemRow, registry: SourceRegist
       fixedPlanRequest(grant, action, args, registry, name)).filter(request => request !== null);
     const active = bind(current, attempt.receipt?._externalSourceName ?? p.sourceName);
     if (active.some(exact)) return true;
-    return bind(previous, p.sourceName).some(exact) && active.some(bound => bound.action === action
+    // An explicit refusal can be retried within one run. The exact
+    // original may therefore be in this session or an archived one.
+    return bind(history, p.sourceName).some(exact) && active.some(bound => bound.action === action
       && (target.domain === 'calendar' ? isDeepStrictEqual(bound._sourceTarget, target) && SourceCalendarWrites.sameValues(bound, p)
         : SourceTodoWrites.sameIntent(bound, p)));
   };

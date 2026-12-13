@@ -238,7 +238,8 @@ it('已采用首条输入的预算唤醒也复验，来源停用后保留同一�
   expect((await repos.runControls.get(run.id)).state.blocks).toMatchObject([{ key: 'current-plan', kind: 'authorization' }]);
 });
 
-const changeCall = (runId, args) => db.query('update pa24.skill_run_call set arguments=$2 where run_id=$1', [runId, JSON.stringify(args)]);
+const changeCall = (runId, args, callId = 'original') => db.query(
+  'update pa24.skill_run_call set arguments=$2 where run_id=$1 and call_id=$3', [runId, JSON.stringify(args), callId]);
 
 async function plannedCreate(input = {}) {
   const action = input.action ?? 'calendar_create';
@@ -415,13 +416,17 @@ it.each(['calendar_create', 'task_create'])('%s 核对前比对原调用、请�
   expect(lark).toHaveBeenCalledTimes(1);
 });
 
-it.each(['calendar', 'invite', 'todo', 'calendar-renamed', 'invite-renamed', 'todo-renamed'])(
-  '%s 明确拒绝后本人重跑，沿原操作核对等价请求的迟到回执', async kind => {
-  const invite = kind.startsWith('invite'), todo = kind.startsWith('todo'), renamed = kind.endsWith('-renamed');
+it.each(['calendar', 'invite', 'todo'].flatMap(kind =>
+  ['rerun', 'renamed-rerun', 'renamed-retry'].map(mode => [kind, mode])))(
+  '%s %s 明确拒绝后重跑或同一运行重试，沿原操作核对等价请求的迟到回执', async (kind, mode) => {
+  const invite = kind === 'invite', todo = kind === 'todo';
+  const renamed = mode.startsWith('renamed'), sameRun = mode === 'renamed-retry';
+  const entry = config.sources.entries.find(row => row.id === (todo ? 'todos' : 'A'));
+  if (sameRun) entry.name = '原名称';
   const attendees = ['ou_A', 'ou_B'];
   const original = todo ? { action: 'task_create' } : { action: 'calendar_create',
     ...(invite && { attendees, instruction: '请邀请两位' }) };
-  const { run, item, writer, receipts, bound, lark } = await plannedCreate(original);
+  const { run, item, writer, receipts, bound, lark } = await plannedCreate({ ...original, ...(sameRun && { sourceId: entry.name }) });
   const rejected = Object.assign(Error('平台明确拒绝'), { outcome: 'failed' });
   if (invite) lark.mockResolvedValueOnce({ data: { event: { event_id: 'original-event' } } });
   lark.mockRejectedValueOnce(rejected);
@@ -430,27 +435,32 @@ it.each(['calendar', 'invite', 'todo', 'calendar-renamed', 'invite-renamed', 'to
   const op = (await repos.operations.forWork(item.id)).find(row => row.status === 'failed');
   expect(op).toBeDefined();
   await repos.skillRuns.finishCall(run.id, 'original', { error: '平台明确拒绝' }, 'failed');
-  await repos.skillRuns.transition(run.id, 'failed', '平台明确拒绝');
-  const entry = config.sources.entries.find(row => row.id === (todo ? 'todos' : 'A'));
+  if (!sameRun) await repos.skillRuns.transition(run.id, 'failed', '平台明确拒绝');
   if (renamed) {
     entry.name = '新名称';
     await registry.synchronize();
   }
-  const base = { rerunId: run.id, configuration: 'original', workspaceBinding: 'workspace' };
-  const preview = await runs.preview(base);
-  vi.spyOn(runs, 'launch').mockResolvedValue(false);
-  const { run: next } = await runs.start({ ...base, requestId: randomUUID(), confirm: true, fingerprint: preview.fingerprint });
-  expect(next.work_item_id).toBe(item.id);
-  expect(await repos.skillRuns.claimLaunch(next.id, '重跑')).toBe(true);
+  let next = run;
+  if (!sameRun) {
+    const base = { rerunId: run.id, configuration: 'original', workspaceBinding: 'workspace' };
+    const preview = await runs.preview(base);
+    vi.spyOn(runs, 'launch').mockResolvedValue(false);
+    next = (await runs.start({ ...base, requestId: randomUUID(), confirm: true, fingerprint: preview.fingerprint })).run;
+    expect(next.work_item_id).toBe(item.id);
+    expect(await repos.skillRuns.claimLaunch(next.id, '重跑')).toBe(true);
+  }
   const request = { ...original, ...(renamed && { sourceId: entry.name }), summary: '原计划', ...(todo ? { instruction: '重试原待办' } : { start: range.from, durationMinutes: 120 }) };
   await repos.skillRuns.beginCall(next.id, 'retry', 'pa24_work', request);
-  const retry = await access.action(next.plan.authorization, request.action, request);
-  if (invite) lark.mockResolvedValueOnce({ data: { attendees: attendees.map(user_id => ({ type: 'user', user_id, attendee_id: user_id })) } });
-  if (todo) lark.mockResolvedValueOnce({ data: { task: { guid: 'todo-g' } } });
-  const save = repos.operations.update.bind(repos.operations);
+  const retry = await access.action((await repos.skillRuns.get(next.id)).snapshot.plan.authorization, request.action, request);
   let beforeReply;
-  vi.spyOn(repos.operations, 'update').mockImplementation(async (id, patch) => {
-    if (id === op.id && patch.receipt?._externalResult) beforeReply = (await repos.operations.get(id)).receipt;
+  lark.mockImplementationOnce(async () => {
+    beforeReply = (await repos.operations.get(op.id)).receipt;
+    if (invite) return { data: { attendees: attendees.map(user_id => ({ type: 'user', user_id, attendee_id: user_id })) } };
+    if (todo) return { data: { task: { guid: 'todo-g' } } };
+    return { data: { event: { event_id: 'original-event' } } };
+  });
+  const save = repos.operations.update.bind(repos.operations);
+  vi.spyOn(repos.operations, 'update').mockImplementation((id, patch) => {
     if (id === op.id && patch.status === 'succeeded') throw Error('补账中断');
     return save(id, patch);
   });
@@ -466,22 +476,23 @@ it.each(['calendar', 'invite', 'todo', 'calendar-renamed', 'invite-renamed', 'to
   expect(await repos.operations.claim(op.id, { attempt: op.attempt, receipt: {} })).toBeNull();
   expect((await repos.operations.get(op.id)).receipt).toEqual(current.receipt);
   expect(await repos.operations.forWork(item.id)).toHaveLength(invite ? 2 : 1);
-  const prior = (await repos.skillRuns.calls(run.id))[0].arguments;
-  await changeCall(next.id, { ...request, summary: '无关' });
+  const prior = (await repos.skillRuns.calls(run.id)).find(call => call.call_id === 'original').arguments;
+  const replaceRetry = args => changeCall(next.id, args, 'retry');
+  await replaceRetry({ ...request, summary: '无关' });
   expect(await receipts.recheck(item.id)).toMatchObject([{ outcome: 'unresolved' }]);
-  await changeCall(next.id, request);
+  await replaceRetry(request);
   await changeCall(run.id, { ...prior, summary: '无关' });
   expect(await receipts.recheck(item.id)).toMatchObject([{ outcome: 'unresolved' }]);
   await changeCall(run.id, prior);
   if (renamed) {
-    expect(beforeReply).toEqual({ _externalSourceName: entry.name });
+    expect(beforeReply?._externalSourceName).toBe(entry.name);
     expect(current.receipt._externalSourceName).toBe(entry.name);
     entry.name = '别处';
     entry.enabled = false;
     await registry.synchronize();
-    await changeCall(next.id, { ...request, sourceId: '别处' });
+    await replaceRetry({ ...request, sourceId: '别处' });
     expect(await receipts.recheck(item.id)).toMatchObject([{ outcome: 'unresolved' }]);
-    await changeCall(next.id, request);
+    await replaceRetry(request);
   }
   expect(await receipts.recheck(item.id)).toMatchObject([{ operationId: op.id, by: 'returned', outcome: 'settled' }]);
   expect(await repos.skillRuns.unresolvedOperations(item.id)).toEqual([]);

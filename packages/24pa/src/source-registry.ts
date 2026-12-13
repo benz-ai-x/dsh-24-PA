@@ -139,7 +139,8 @@ export class SourceRegistry {
 
   /** A retry reuses the first operation's parameters. Keep the name of
    * the target verified for this attempt together with its own reply. */
-  attemptName(target: SourceTarget): string | undefined {
+  attemptName(target: SourceTarget, role: string): string | undefined {
+    if (role !== 'skill') return;
     const config = effectiveSources(this.deps.config());
     const source = config.entries.find(row => row.id === target.sourceId);
     if (!source || sourceScopeFingerprint(source) !== target.scopeHash) return;

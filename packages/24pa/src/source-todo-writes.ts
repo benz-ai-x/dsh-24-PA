@@ -383,7 +383,7 @@ export class SourceTodoWrites {
       }
     }
     const staged = await this.deps.external.stageWithId(id, item, action, params, undefined,
-      item.role === 'skill' ? this.deps.registry.attemptName(target) : undefined);
+      this.deps.registry.attemptName(target, item.role));
     if (guard && (staged.row.work_item_id !== item.id || staged.row.params.requestHash !== params.requestHash
       || !isDeepStrictEqual(staged.row.params.versionCheck, params.versionCheck))) throw unknown('原待办操作已由其他请求登记，请核对原回执。');
     let receipt: Record<string, any>;
