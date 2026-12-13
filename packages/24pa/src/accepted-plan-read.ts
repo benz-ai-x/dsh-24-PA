@@ -26,13 +26,7 @@ function planIntent(value: string | null | undefined): { scope: PlanRead; comple
     return { scope: 'today_first_accepted', complete: first.index === 0 && (!detail || progress.test(detail)
       || detail === '的排期' || detail === ',告诉我它只排了时间,还是已经交付') };
   }
-  if (all) {
-    const detail = zh.slice(all.index + all[0].length);
-    // “所有修改意见” has its own object. Only reserve a bare quantifier
-    // for a progress question or an incomplete reference to the plan.
-    if (!/(?:所有|全部)$/u.test(all[0]) || !detail || /^(?:都|分别|完成|交付|做完|进展|进度|是否|的进展|的交付|[,.?。])/u.test(detail))
-      return { scope: 'today_all_accepted', complete: all.index === 0 && progress.test(detail) };
-  }
+  if (all) return { scope: 'today_all_accepted', complete: all.index === 0 && progress.test(zh.slice(all[0].length)) };
   const firstEn = 'first item i accepted today', prefix = 'was the ' + firstEn + ' ';
   if (words.includes(firstEn)) return { scope: 'today_first_accepted', complete: words.startsWith(prefix)
     && /^(?:just scheduled, or has it been delivered|scheduled or delivered)$/.test(words.slice(prefix.length)) };
@@ -49,7 +43,10 @@ export function planQuestionScope(text: string | null | undefined, quote?: strin
 /** In a mixed message an unrelated task can proceed if the executor has
  * no way to read the plan. Never let a clipped quote grant general access. */
 export function needsPlanScope(text: string | null | undefined, quote: string, actions: readonly string[]) {
-  return !!planIntent(text) && (!!planIntent(quote) || actions.some(name =>
+  // Treat a possible plan reference anywhere in the message as a limit
+  // on planning tools. An unrelated memo without those tools is safe even
+  // if its wording overlaps a fragment of a plan question.
+  return !!planIntent(text) && (planIntent(quote)?.complete === true || actions.some(name =>
     name === 'planning_context' || name === 'accepted_item_evidence' || name === 'daily_plan_save' || name === 'daily_review_save'));
 }
 

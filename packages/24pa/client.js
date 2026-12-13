@@ -4668,8 +4668,6 @@ window.__ModuleLoader__.load({
               if (message.startsWith('因来源或交办授权变化')) return accessNotice;
               if (message.startsWith('缺少复盘对应的原采纳项')) return L('缺少对应的采纳记录。请按复盘日期和版本核对原计划。',
                 'The adopted item is missing. Check the original plan for the date and revision shown in this review.');
-              if (message === '部分交办的来源或授权变化，当前无法列出全部交办。')
-                return L(message, 'Some assignments are unavailable because their sources or permissions changed.');
               const translated = knownText(message);
               if (translated == null) diagnostics.push(message);
               return L('数据缺失：', 'Missing data: ') + (translated ?? technicalText(message));

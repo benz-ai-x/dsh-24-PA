@@ -69,6 +69,7 @@ describe('按原话逐项核对当日采纳版本', () => {
     ['今天采纳的第1项工作完成了吗？只看第1项', undefined, '今天采纳的第1项工作完成了吗'],
     ['今天采纳的 第一项工作完成了吗', undefined, '第一项工作'],
     ['今天采纳的三项都完成了吗？', undefined], ['今天采纳的各项进展如何？', undefined],
+    ['今天采纳的所有任务完成了吗？', undefined],
     [all, undefined], [first, undefined, '今天采纳的第一项工作'], [all, undefined, '今天最重要的三件事'],
     [first, 'today_all_accepted'], [all, 'today_first_accepted'], ['今天有哪些日程', 'today_all_accepted'],
     ['不要查，' + all, 'today_all_accepted', all], ['转述“' + all + '”', 'today_all_accepted', all],
@@ -146,6 +147,25 @@ describe('按原话逐项核对当日采纳版本', () => {
     const grant = await mandateOf(f, workId);
     expect(grant.capabilities.map(c => c.name)).toContain('task_list');
     expect(grant.capabilities.map(c => c.name)).not.toContain('planning_context');
+  });
+
+  it.each(['委派', '分派'])('先要求整理备忘，再核对采纳项，%s仍只接纳独立备忘', async mode => {
+    const f = await opened(), memo = '请把今天采纳的所有修改意见整理成备忘';
+    await ownerMessage(f, E, memo + '。另外' + all + '？');
+    const { call } = await leadTurn(f);
+    const items = [{ quote: memo, role: 'memo', title: '整理备忘' }, { quote: all, role: 'calendar', title: '核对成果' }];
+    if (mode === '分派') {
+      const decisions = items.map(({ quote, title }) => ({ quote, line: title }));
+      const { results } = ok(await call('pa24_route', { items, decisions }));
+      expect(results.map(row => row.outcome)).toEqual(['accepted', 'refused']);
+    } else {
+      const { results } = ok(await call('pa24_route', { items, decisions: [{ quote: memo, line: '整理备忘' }] }));
+      expect(results[0].outcome).toBe('accepted');
+      const attempted = await call('pa24_delegate', { worker: 'calendar', title: '核对成果', instruction: all });
+      expect(attempted.isError).toBe(true);
+      expect(JSON.stringify(attempted)).toContain('pa24_route');
+    }
+    expect((await counts(f)).work_item).toBe(1);
   });
 
   it.each(['委派', '分派'])('无关修改意见可以正常交给备忘角色%s', async mode => {

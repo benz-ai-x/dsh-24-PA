@@ -334,24 +334,19 @@ it('复盘仅翻译系统标明的授权变化，保留文字相同的本人说�
   expect(rows()[1]).toBe('Unknown · ' + detail);
 });
 
-it('工作计划与复盘的交办范围提示随语言切换，未识别的中文诊断可查原文', async () => {
+it('工作计划与复盘使用英文提示，未识别的中文诊断可查原文', async () => {
   const planning = workPlanning(), diagnostic = '旧日历连接返回了未知的资源标识';
-  const partial = '部分交办的来源或授权变化，当前无法列出全部交办。';
-  planning.plan.content.evidence.missing = [partial, diagnostic];
-  planning.review.content.missing = [partial];
+  planning.plan.content.evidence.missing = [diagnostic];
+  planning.review.content.missing = [diagnostic];
   const board = await showPlanning(planning);
-  const notice = () => board.querySelector('[role=status]');
-  const review = () => metric('home-work-review').querySelector('[role=status]');
-  expect(notice().textContent).toContain(diagnostic);
-  expect(review().textContent).toContain(partial);
+  const notices = () => [board, metric('home-work-review')].map(node => node.querySelector('[role=status]'));
+  for (const row of notices()) expect(row.textContent).toContain(diagnostic);
   language = 'en'; localeSnapshot = { active: 'en', locales: [], revision: 1 }; await act(async () => localeListener());
-  for (const row of [notice(), review()]) {
-    expect(row.textContent).toContain('Some assignments are unavailable');
+  for (const row of notices()) {
+    expect(row.textContent).toContain('Missing data');
     expect(row.textContent).not.toMatch(/[\u3400-\u9fff]/);
+    expect(row.title).toBe(diagnostic);
   }
-  expect(review().textContent).not.toContain('The operation could not be completed');
-  expect(notice().title).toBe(diagnostic);
-  expect(notice().textContent).toContain('Missing data');
 });
 
 it('采纳项全部隐藏仍列原位置，复盘缺少原采纳项时指向原版本', async () => {
