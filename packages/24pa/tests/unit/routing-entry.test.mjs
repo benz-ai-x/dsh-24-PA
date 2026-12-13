@@ -81,6 +81,26 @@ describe('入口：登记与串行评估', () => {
     }
   });
 
+  it('旧 SDK 用消息号入账且缺应用和企业，升级后同一主人重投不再入队，也不补写旧授权', async () => {
+    const input = (eventId, messageId, identity = {}) => ({ eventId, source: 'feishu', kind: 'message',
+      payload: { eventId, messageId, appId: 'app', tenantKey: 'tenant', senderOpenId: 'owner', chatType: 'p2p', text: TEXT, ...identity } });
+    const missing = { appId: '', tenantKey: '' };
+    const old = input('old', 'old', missing);
+    await repos.inbox.insert(old);
+    await repos.inbox.mark('old', { status: 'delivered' });
+    const before = await repos.inbox.get('old');
+    expect(await repos.inbox.insert(input('replay', 'old'))).toEqual({ inserted: false, row: before });
+    expect(await repos.inbox.get('old')).toEqual(before);
+    expect(await repos.inbox.get('replay')).toBeNull();
+    expect((await repos.inbox.insert(input('another', 'old', { senderOpenId: 'other' }))).inserted).toBe(true);
+    await repos.inbox.insertRejected(input('refused', 'refused', missing), '入口前拒收');
+    expect((await repos.inbox.insert(input('valid', 'refused'))).inserted).toBe(true);
+    await repos.inbox.insert(input('different-event', 'msg', missing));
+    expect((await repos.inbox.insert(input('new', 'msg'))).inserted).toBe(true);
+    await repos.inbox.insert(input('partial', 'partial', { tenantKey: '' }));
+    expect((await repos.inbox.insert(input('retry', 'partial'))).inserted).toBe(true);
+  });
+
   it('重启中断已受理消息的答复，退出试点后更换事件号不能再次入队', async () => {
     const event = eventId => ({ eventId, source: 'feishu', kind: 'message', payload: {
       eventId, messageId: 'msg-taken', appId: 'app', tenantKey: 'tenant', senderOpenId: 'owner', chatType: 'p2p', text: TEXT,

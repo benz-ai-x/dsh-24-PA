@@ -47,14 +47,18 @@ export class InboxRepo {
     // One ledger per workspace. Check the verified sender before either entry can claim this
     // message, even across changes of routing mode. A rejected reply after admission
     // retains its original request and session. Refusals at ingress have neither.
+    // Before #403 the flattened SDK callback was stored under the message ID with
+    // both identity fields empty. Suppress its replay without upgrading its authority.
     return this.db.withTransaction(async tx => {
       if (!event?.messageId) return this.insertEvent(row, tx);
       const first = (await tx.query<InboxRow>(`select * from pa24.inbox
         where source = 'feishu' and kind = 'message'
           and (status in ('received', 'processing', 'admitted', 'delivered')
             or (status = 'rejected' and request_id is not null and target_session is not null))
-          and payload ->> 'messageId' = $1 and payload ->> 'appId' = $2
-          and payload ->> 'tenantKey' = $3 and payload ->> 'senderOpenId' = $4 limit 1`,
+          and payload ->> 'messageId' = $1 and payload ->> 'senderOpenId' = $4
+          and ((payload ->> 'appId' = $2 and payload ->> 'tenantKey' = $3)
+            or (event_id = $1 and payload ->> 'appId' = '' and payload ->> 'tenantKey' = ''))
+        limit 1`,
       [event.messageId, event.appId, event.tenantKey, event.senderOpenId])).rows[0];
       if (first) return { inserted: false, row: first };
       return this.insertEvent(row, tx);
