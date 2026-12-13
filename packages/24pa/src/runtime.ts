@@ -86,7 +86,8 @@ import { ChangedWork, currentWork, panelSourceActions, workActions } from './ont
 import { planQuestionScope } from './accepted-plan-read.js';
 import { isPlanReadWork, planReadCompletion, planReadHold } from './accepted-plan-result.js';
 import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, isPilotPolicy, knownTenant, pilotPolicy } from './ontology-worker.js';
-import { pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
+import { WorkAttach, pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
+import { WorkHandback } from './work-handback.js';
 import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
 import { captureBusinessReads, IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
@@ -4513,9 +4514,12 @@ export class PaRuntime {
   }
 
   private quotedContext(trigger: TriggerEventRow) {
-    const routing = this.routingFor();
-    if (!routing || trigger.workspace_id !== this.backupWorkspaceId) throw new ChangedWork();
-    return { ...this.entryContext(trigger.workspace_id), routing };
+    if (!this.repos || !this.db || trigger.workspace_id !== this.backupWorkspaceId) throw new ChangedWork();
+    // A previously accepted change still has to prove the original quote after opt-out.
+    // Read its evidence directly without reopening the path that admits new requests.
+    const deps = { db: this.db, repos: this.repos };
+    return { ...this.entryContext(trigger.workspace_id),
+      routing: { attach: new WorkAttach(deps), handback: new WorkHandback(deps) } };
   }
 
   private async quotedCalendar(trigger: TriggerEventRow) {
@@ -4609,7 +4613,9 @@ export class PaRuntime {
 
   private entryContext(workspaceId: string) {
     const config = this.config!;
-    return { repos: this.repos!, config, workspaceId, weixinSessionId: this.weixinEntryId, requireTenant: this.routerPilot, entryId: this.accessSessionId ?? '', appId: this.secretEnv()[config.appIdEnv] ?? '' };
+    // The pilot switch controls admission. Existing grants still require the live binding of this ledger.
+    return { repos: this.repos!, config, workspaceId, weixinSessionId: this.weixin.activeSession(workspaceId),
+      requireTenant: this.routerPilot, entryId: this.accessSessionId ?? '', appId: this.secretEnv()[config.appIdEnv] ?? '' };
   }
 
   private async checkWorkOrigin(item: WorkItemRow, workspaceId: string) {

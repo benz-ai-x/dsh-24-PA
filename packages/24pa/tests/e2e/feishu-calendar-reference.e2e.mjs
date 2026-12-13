@@ -12,6 +12,7 @@ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await c
 
 const initial = '明天下午三点安排项目讨论，提前半小时提醒';
 const later = '改到后天下午四点';
+const question = '上次改期的依据和核对结果是什么？';
 const nextDay = new Date(Date.parse(DAY) + 86400000).toISOString().slice(0, 10);
 const create = { action: 'calendar_create', summary: '项目讨论', start: `${DAY}T15:00:00+08:00`, reminderMinutes: [30] };
 const move = { action: 'calendar_update', start: `${nextDay}T16:00:00+08:00` };
@@ -22,6 +23,15 @@ const route = (quote, action) => ({ name: 'pa24_route', input: {
 } });
 
 function fromReceipt(body, step) {
+  if (step.text === '核对改期依据') {
+    // The continued Worker sees its own earlier tool output. No fixture access to SQLite or Feishu here.
+    const outputs = body.messages.filter(m => m.role === 'user').flatMap(m => m.content).filter(b => b.type === 'tool_result');
+    const [proof] = outputs.flatMap(b => toolAnswers(typeof b.content === 'string' ? b.content : JSON.stringify(b.content)))
+      .filter(value => value?.kind === 'update' && value.platformAccepted && value.verification?.state === 'verified');
+    step.text = proof?.observation?.version ? `改期回执 ${proof.operationId}，日程 ${proof.eventId}，原件回读 ${proof.observation.start}。设备触达未测。`
+      : '没有找到改期的回读。';
+    return;
+  }
   if (step.text !== '按平台回读回答') return;
   const result = body.messages.findLast(m => m.role === 'user')?.content.findLast(b => b.type === 'tool_result');
   const [value] = toolAnswers(typeof result?.content === 'string' ? result.content : JSON.stringify(result?.content));
@@ -30,21 +40,23 @@ function fromReceipt(body, step) {
     : '未能核对原日程。';
 }
 
-async function scenario({ crash = false } = {}) {
+async function scenario({ crash = false, retire = false } = {}) {
   const { fixture, record } = await launchObserver(cleanup);
   const opened = await boot({ entry: false, text: initial, config: { timeZone: 'Asia/Shanghai', sources: { ...SOURCES, meetingDurationMinutes: 45 } },
     env: { PA24_TEST_LAUNCH_LOG: record }, extraPlugins: [fixture], beforeReply: fromReceipt,
     script: { mode: 'dispatch', leadRequestText: initial, leadReply: '已收到。',
       leadTool: route(initial, create.action), leadTools: [{ includes: '[交回重评', tool: route(later, move.action) }],
       workerScripts: [
+        { includes: `[本人补充] ${question}`, steps: [], reply: '核对改期依据' },
         { includes: `本项原文依据：「${later}」`, steps: [move], reply: '按平台回读回答' },
         { includes: `[本人补充] ${later}`, steps: [{ tool: 'pa24_run', input: { action: 'handback', reason: '原授权仅允许创建，请核对原日程和改期授权。' } }], reply: '改期已交回。' },
         { includes: `本项原文依据：「${initial}」`, steps: [create], reply: '按平台回读回答' },
       ] } });
   const { workspaceId } = await opened.host.api('action', { type: 'ontology.catalog', workspaceBinding: opened.binding });
-  const restart = async ({ point = '', refuseText = '' } = {}) => {
+  const restart = async ({ point = '', refuseText = '', disable = false } = {}) => {
     await opened.host.stop({ keepRoot: true });
-    await opened.relaunch({ PA24_ROUTER_WORKSPACES: workspaceId, PA24_TEST_BREAKPOINT: point, PA24_TEST_FEISHU_REFUSE_TEXT: refuseText });
+    await opened.relaunch({ PA24_ROUTER_WORKSPACES: disable ? '' : workspaceId, PA24_ROUTER_ENTRY: '1',
+      PA24_TEST_BREAKPOINT: point, PA24_TEST_FEISHU_REFUSE_TEXT: refuseText });
   };
   await restart({ point: crash ? 'A1' : '' });
   const { rows } = opened;
@@ -62,7 +74,7 @@ async function scenario({ crash = false } = {}) {
     expect(queued).toMatchObject({ status: 'queued', mandate_id: expect.any(String) });
     expect(opened.count('worker_run')).toBe(0);
     expect(await calendarCalls(opened)).toEqual([]);
-    await restart();
+    await restart({ disable: retire });
     await submit();
   } else {
     await submit();
@@ -194,6 +206,71 @@ it('创建后重启，引用原接单回执改期，只改同一个日程并保�
     work: row.work, decision: row.decision_id, mandate: row.mandate_id, role: row.snapshot.execution.role, personaHash: row.snapshot.execution.personaHash,
     action: row.action, operation: row.id, accepted: row.receipt.platformAccepted, readback: row.receipt.observation, receipt: row.message_id,
   })), results: [original.message_id, updated.message_id], writes: writes.length, failedAttempts: failed.attempts, retryAttempts: updated.attempts, device: '未测' }));
+});
+
+it('引用改期结果追问原回执和回读，重投不新增交办、平台动作或回复', async () => {
+  const { opened, quote, notice, first, event, restart } = await scenario();
+  const { rows, count } = opened;
+  await quote();
+  await notice('reply:move:%');
+  const [second] = rows('select id, mandate_id from pa24_work_item where id<>?', first.id);
+  const updated = await notice(`workitem:${second.id}:result:%`);
+  const [operation] = rows("select id, receipt from pa24_action_operation where action='calendar.update' and status='succeeded'");
+  await restart();
+  const before = await calendarCalls(opened);
+  const ask = id => opened.say(id, question, { messageId: 'owner-evidence', parentMessageId: updated.message_id });
+  await ask('evidence');
+  const answer = await until(() => rows(`select * from pa24_outbox where dedup_key like ?
+    and status='sent' and message_id<>?`, `workitem:${second.id}:result:%`, updated.message_id)[0], '改期后追问', opened.host);
+  expect(answer).toMatchObject({ channel: 'feishu', target: 'ou_test_owner' });
+  expect(textOf(answer)).toContain(`改期回执 ${operation.id}，日程 ${event.event_id}，原件回读 ${JSON.parse(operation.receipt).observation.start}`);
+  await ask('redelivery');
+  expect(rows(`select d.work_item_id, d.mandate_id from pa24_routing_decision d join pa24_trigger_event t on t.id=d.trigger_id
+    where t.origin_event_id='evidence' and d.reason_code='quoted_result'`)).toEqual([{ work_item_id: second.id, mandate_id: second.mandate_id }]);
+  expect(count('inbox', "where event_id='redelivery'")).toBe(0);
+  expect(count('work_item')).toBe(2);
+  expect(count('action_operation')).toBe(2);
+  expect(await calendarCalls(opened)).toEqual(before);
+  expect(await opened.platformEvents()).toEqual([{ ...event, ...times(move) }]);
+});
+
+it('创建接单后中断，退出试点仍沿原授权写一次，原消息换号重投不走旧入口，只有新消息走旧入口', async () => {
+  const { opened, first, original, notice, restart } = await scenario({ crash: true, retire: true });
+  const { rows, count } = opened;
+  expect(original).toMatchObject({ channel: 'feishu', target: 'ou_test_owner' });
+  expect(rows("select status from pa24_inbox where event_id='create'")).toEqual([{ status: 'rejected' }]);
+  await opened.inject('create-retry', { messageId: 'owner-create' });
+  expect(count('inbox', "where event_id='create-retry'")).toBe(0);
+  await opened.say('new', '今天是星期几？', { messageId: 'owner-new' });
+  expect(textOf(await notice('reply:new:%'))).toBe('已收到。');
+  expect(count('trigger_event')).toBe(1);
+  expect(count('routing_eval', "where status='active'")).toBe(0);
+  await restart({ disable: true });
+  await opened.inject('create-again', { messageId: 'owner-create' });
+  expect(count('inbox', "where event_id='create-again'")).toBe(0);
+  expect(rows('select id, mandate_id, status from pa24_work_item')).toEqual([{ id: first.id, mandate_id: first.mandate_id, status: 'completed' }]);
+  expect(count('worker_run')).toBe(1);
+  expect(count('action_operation')).toBe(1);
+  expect(count('outbox', "where dedup_key like 'workitem:%:result:%'")).toBe(1);
+  expect((await calendarCalls(opened)).map(row => row.args[2]).filter(method => method !== 'get')).toEqual(['create']);
+});
+
+it('引用改期已接单后中断，退出试点仍沿原引用和授权修改同一日程', async () => {
+  const { opened, quote, first, event, restart, notice } = await scenario();
+  const { rows } = opened;
+  await restart({ point: 'A1' });
+  void quote().catch(() => {});
+  await until(() => opened.host.child.signalCode || undefined, '引用改期已受理，尚未启动', opened.host);
+  const [queued] = rows('select id, status, mandate_id from pa24_work_item where id<>?', first.id);
+  expect(queued).toMatchObject({ status: 'queued', mandate_id: expect.any(String) });
+  expect(await opened.platformEvents()).toEqual([event]);
+  await restart({ disable: true });
+  const result = await notice(`workitem:${queued.id}:result:%`);
+  expect(result).toMatchObject({ channel: 'feishu', target: 'ou_test_owner' });
+  expect(textOf(result)).toContain(`项目讨论（${event.event_id}）已核对，开始于 ${times(move).start}`);
+  expect(rows('select id, status, mandate_id from pa24_work_item where id<>?', first.id)).toEqual([{ ...queued, status: 'completed' }]);
+  expect(await opened.platformEvents()).toEqual([{ ...event, ...times(move) }]);
+  expect((await calendarCalls(opened)).map(row => row.args[2]).filter(method => method !== 'get')).toEqual(['create', 'patch']);
 });
 
 async function calendarCalls(opened) {
