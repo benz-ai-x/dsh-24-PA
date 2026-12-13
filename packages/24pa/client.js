@@ -5459,8 +5459,10 @@ window.__ModuleLoader__.load({
           const pending = items.filter(item => !item.workId && !item.planId && ['event', 'todo'].includes(item.kind));
           const blocked = pending.find(item => {
             const domain = item.kind === 'event' ? 'calendar' : 'todo';
-            const sources = data.sources.filter(row => row.platform === app && row.domain === domain && (!item.destinationId || row.id === item.destinationId));
-            const target = sources.length === 1 ? sources[0] : null;
+            // Match the handoff's writable destination before checking its
+            // evidence. The connections catalog also includes read-only rows.
+            const destination = deskDestination(helpers.desktop, item);
+            const target = destination && data.sources.find(row => row.platform === app && row.domain === domain && row.id === destination.id);
             return !mode || target?.state !== 'verified' || target.create !== 'allowed';
           });
           const progress = (label, next) => ({ label, next, access, identity });
@@ -6103,6 +6105,8 @@ window.__ModuleLoader__.load({
           .pa24-desk-actions{margin:0 0 14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
           .pa24-desk-actions>strong{margin-right:auto;font-size:13px}
           .pa24-desk-tip{padding:12px 14px;color:var(--pa-amber);background:var(--pa-amber-bg);border-radius:10px;overflow-wrap:anywhere}
+          .pa24 .pa24-desk-tip .pa24-desk-option{display:block;text-align:left;white-space:normal;line-height:1.6}
+          .pa24-desk-tip pre,.pa24-desk-response pre{white-space:pre-wrap;overflow-wrap:anywhere}
           .pa24-desk-sub{color:var(--pa-blue);font-size:12px;font-weight:650}
           @container (max-width:840px){.pa24-desk{grid-template-columns:1fr}}
           .pa24-wrap{container-type:inline-size}
@@ -6113,6 +6117,13 @@ window.__ModuleLoader__.load({
         const desktopBinding = state => state?.workspace && state.setupState === 'ready' &&
           state.workspace.config?.storage !== 'postgres' ? state.workspaceBinding : null;
         const deskInputs = new Map();
+        function deskError(err) {
+          const { desktopMessage, desktopDiagnostic } = err.evidence || {};
+          return { original: err.originalMessage || err.message,
+            message: typeof desktopMessage?.zh === 'string' && typeof desktopMessage.en === 'string' ? desktopMessage : null,
+            diagnostic: typeof desktopDiagnostic === 'string' ? desktopDiagnostic : null };
+        }
+        const deskDetails = text => text && h('details', null, h('summary', null, L('技术详情', 'Technical details')), h('pre', null, text));
         function useDesktop(binding, offline, tick) {
           const [loaded, setLoaded] = React.useState(null);
           const [sending, setSending] = React.useState(false);
@@ -6121,6 +6132,7 @@ window.__ModuleLoader__.load({
           const [, rerender] = React.useState(0);
           const request = React.useRef(0), lock = React.useRef(false);
           const input = React.useRef(null);
+          const locale = L('zh', 'en');
           const observe = async () => {
             if (!binding || offline || lock.current) return;
             const seq = ++request.current;
@@ -6131,7 +6143,7 @@ window.__ModuleLoader__.load({
                 setFailure(old => old?.read ? null : old);
               }
             } catch (err) {
-              if (seq === request.current) setFailure({ binding, read: true, text: err.message });
+              if (seq === request.current) setFailure({ binding, read: true, ...deskError(err) });
             }
           };
           // A timer refresh may supersede reads but must not swallow a
@@ -6143,6 +6155,31 @@ window.__ModuleLoader__.load({
           }, [binding, offline]);
           React.useEffect(() => { void observe(); }, [binding, offline, tick]);
           const desktop = binding && loaded?.binding === binding ? loaded.data : null;
+          const current = binding && result?.binding === binding ? result : null;
+          const translating = current && current.locale !== locale && !current.error;
+          // A locale change can race a pending confirmation. Re-read only its
+          // resulting receipt or preview, never replay a write or replace the
+          // live journal with this read's snapshot.
+          React.useEffect(() => {
+            if (!translating || offline) return;
+            const controller = new AbortController();
+            const { id, requestId, state, preview, receipt } = current;
+            const apply = patch => {
+              if (!controller.signal.aborted) setResult(old => old === current ? { binding, id, requestId, state, locale, ...patch } : old);
+            };
+            rpc('desktop.change', { workspaceBinding: binding, id, requestId, expectedRevision: state.revision,
+              op: receipt ? 'inspect' : 'preview', locale }, controller.signal).then(next => {
+              if (next.preview && preview && next.preview.requestId === requestId && next.state.revision === state.revision &&
+                next.preview.fingerprint === preview.fingerprint && !!next.preview.blocked === !!preview.blocked) {
+                apply({ preview: next.preview });
+              } else if (next.receipt && (!receipt || (receipt.workId === next.receipt.workId && receipt.planId === next.receipt.planId))) {
+                apply({ receipt: next.receipt });
+              } else {
+                apply({ error: { changed: true } });
+              }
+            }).catch(err => apply({ error: deskError(err) }));
+            return () => controller.abort();
+          }, [binding, current, translating, offline, locale]);
           const text = deskInputs.get(binding) || '';
           const setText = value => {
             if (!binding) return;
@@ -6159,34 +6196,84 @@ window.__ModuleLoader__.load({
             const seq = ++request.current;
             setSending(true); setFailure(null); setResult(null);
             try {
-              const next = await rpc('desktop.change', { workspaceBinding: binding, op, locale: L('zh', 'en'),
-                requestId: crypto.randomUUID(), expectedRevision: desktop.revision, ...params });
+              const payload = { workspaceBinding: binding, op, locale,
+                requestId: crypto.randomUUID(), expectedRevision: desktop.revision, ...params };
+              const next = await rpc('desktop.change', payload);
               if (seq === request.current) {
                 setLoaded({ binding, data: { destinations: desktop.destinations, ...next.state } });
-                setResult({ binding, id: params.id, ...next });
-                if (next.preview || next.receipt) setTimeout(() => document.querySelector('.pa24-desk-response')?.focus(), 0);
+                if (next.preview || next.receipt) {
+                  setResult({ binding, id: params.id, locale, requestId: payload.requestId, ...next });
+                  setTimeout(() => document.querySelector('.pa24-desk-response')?.focus(), 0);
+                }
                 return true;
               }
             } catch (err) {
-              if (seq === request.current) setFailure({ binding, text: err.message });
+              if (seq === request.current) setFailure({ binding, ...deskError(err) });
             } finally {
               lock.current = false; setSending(false);
               if (seq === request.current) void observe();
             }
           };
+          const problem = current?.error || (failure?.binding === binding ? failure : null);
+          const message = problem?.changed ? L('原事项或权限已变化，请重新核对。', 'The item or permissions changed. Check again.')
+            : problem?.message ? L(problem.message.zh, problem.message.en) : technicalText(problem?.original);
           return { desktop, dismiss: () => setResult(null), input, text, setText, compose, change, observe, sending,
-            failure: failure?.binding === binding ? failure.text : '', result: result?.binding === binding ? result : null,
+            failure: message, diagnostic: problem?.diagnostic || (!problem?.message && knownText(problem?.original) == null && problem?.original),
+            result: translating ? { translating: true } : current,
             adjust: (item, patch, expectedRevision = desktop.revision) => change('edit', { id: item.id, patch, expectedRevision }) };
         }
         const deskButton = (name, onClick, props = {}) => h('button', { type: 'button', onClick, ...props }, name);
         const deskKind = kind => ({ event: L('日程', 'Event'), todo: L('待办', 'Todo'), note: L('笔记', 'Note'),
           brief: L('工作晨报', 'Morning brief'), access: L('接入', 'Connection') })[kind];
         const deskWhen = item => [item.repeat && (item.repeat === 'weekdays' ? L('工作日', 'Weekdays') : L('每天', 'Daily')),
-          item.date, item.time && (item.time + (item.end ? '–' + item.end : '')), item.done && L('已完成', 'Done'),
+          item.date && dayText(item.date + 'T00:00:00Z', 'UTC'), item.time && (item.time + (item.end ? '–' + item.end : '')), item.done && L('已完成', 'Done'),
           item.paused && L('已暂缓', 'Deferred')].filter(Boolean).join(' · ');
-        const deskTitle = item => item.kind === 'brief' ? deskKind('brief') : item.kind === 'access'
-          ? (item.target === 'feishu' ? L('飞书', 'Feishu') : L('企业微信', 'WeCom')) : item.title;
+        const deskApp = target => target === 'feishu' ? L('飞书', 'Feishu') : L('企业微信', 'WeCom');
+        const deskTitle = item => item.kind === 'brief' ? deskKind('brief') : item.kind === 'access' ? deskApp(item.target) : item.title;
         const deskLabel = item => [deskTitle(item), deskWhen(item)].filter(Boolean).join(' · ');
+        const deskStatus = item => item.workId || item.planId ? L('已受理，核对回执', 'Accepted, check receipt') :
+          item.kind === 'access' ? L('接入意向，查看应用证据', 'Connection request, check evidence') :
+          item.kind === 'note' ? L('已保存到本机', 'Saved locally') :
+          item.kind === 'brief' ? L('草稿 · 尚未启用', 'Draft · Not enabled') :
+          item.target ? L('草稿 · 待确认同步', 'Draft · Pending confirmation') : L('本地草稿 · 未同步', 'Local draft · Not synced');
+        const deskDestinations = (desktop, item) => (desktop.destinations || []).filter(row => item.target === row.platform &&
+          row.domain === (item.kind === 'event' ? 'calendar' : 'todo'));
+        function deskDestination(desktop, item) {
+          const targets = deskDestinations(desktop, item);
+          return item.destinationId ? targets.find(row => row.id === item.destinationId) : targets.length === 1 ? targets[0] : null;
+        }
+        function deskTarget(desktop, item) {
+          if (!item.target || item.kind === 'access') return '';
+          const app = deskApp(item.target);
+          if (item.kind === 'brief') return app + L('本人', ' · Your account');
+          if (item.workId) return [app, item.destinationId].filter(Boolean).join(' · ');
+          const destination = deskDestination(desktop, item);
+          const sameName = destination && deskDestinations(desktop, item).some(row => row.id !== destination.id && row.name === destination.name);
+          const label = destination ? destination.name + (sameName ? ' · ' + destination.id : '') :
+            item.destinationId ? item.destinationId + L('（需重新核对）', ' (check again)') :
+            item.kind === 'event' ? L('待核对目标日历', 'Check target calendar') : L('待核对目标清单', 'Check target task list');
+          return app + ' · ' + label;
+        }
+        function deskDifference(desktop, start, end, prefix = '') {
+          const item = start || end;
+          const note = item.sourceId && desktop.items.find(row => row.id === item.sourceId && row.kind === 'note');
+          const source = note ? L('来自笔记「' + note.title + '」', 'From note “' + note.title + '”')
+            : item.sourceId?.startsWith('d-') ? L('原笔记待核对', 'Check original note')
+            : L('本地交办', 'Local request');
+          const common = [item.kind !== 'brief' && deskKind(item.kind), deskTitle(item), source];
+          const before = [], after = [];
+          const timing = row => row.kind === 'access' && !row.paused ? L('继续接入', 'Continue setup') :
+            row.kind === 'todo' && !row.done && !deskWhen(row) ? L('待完成', 'Open') : deskWhen(row);
+          for (const get of [timing, row => deskTarget(desktop, row), deskStatus]) {
+            const a = start && get(start), b = end && get(end);
+            if (a && a === b) common.push(a);
+            else { if (a) before.push(a); if (b) after.push(b); }
+          }
+          const title = [...new Set([item.sourceId, start?.destinationId, end?.destinationId].filter(Boolean))].join(' · ');
+          return h('span', { title }, prefix, common.filter(Boolean).join(' · '), ' · ',
+            before.join(' · ') || (start ? L('未指定', 'Not set') : L('恢复草稿', 'Restore draft')), ' → ',
+            after.join(' · ') || (end ? L('未指定', 'Not set') : L('移除草稿', 'Remove draft')));
+        }
 
         function DesktopChoice({ helpers }) {
           const { desktop, change, offline, sending } = helpers;
@@ -6196,10 +6283,8 @@ window.__ModuleLoader__.load({
             h('h3', null, L('你指的是哪一项？', 'Which one did you mean?')),
             h('p', null, L('选定前不会修改。可以说序号、名称或原时间。', 'Nothing has changed. Reply with a number, name or original time.')),
             choice.options.map(({ before, after }, index) => h('div', { key: before.id, style: { marginTop: 6 } },
-              deskButton((index + 1) + '. ' + deskKind(before.kind) + ' · ' + deskLabel(before) + ' → ' +
-                (deskWhen(after) || after.title) + (after.target && before.target !== after.target ? ' · ' + after.target : '') +
-                ' · ' + L('本地草稿', 'Local draft'),
-                () => change('choose', { choiceId: choice.id, id: before.id }), { disabled: offline || sending, 'data-testid': 'desk-option-' + (index + 1) }))),
+              deskButton(deskDifference(desktop, before, after, (index + 1) + '. '),
+                () => change('choose', { choiceId: choice.id, id: before.id }), { disabled: offline || sending, className: 'pa24-desk-option', 'data-testid': 'desk-option-' + (index + 1) }))),
             deskButton(L('先不改', 'Cancel'), () => change('cancel', { choiceId: choice.id }), { disabled: offline || sending, className: 'pa24-quiet' }));
         }
         function DesktopActions({ helpers }) {
@@ -6226,24 +6311,33 @@ window.__ModuleLoader__.load({
           const lastLabel = last && L(last.label, last.action === 'bind' ? 'Accepted for processing'
             : (last.origin === 'chat' ? 'Conversation' : 'Manual change') + ' · ' + last.itemIds.length + ' item(s)');
           return h(React.Fragment, null,
-            failure && h('div', { className: 'pa24-desk-tip', role: 'alert' }, failure, ' ', L('刷新后核对最新状态。', 'Refresh to check the result.')),
+            failure && h('div', { className: 'pa24-desk-tip', role: 'alert' }, failure, ' ', L('刷新后核对最新状态。', 'Refresh to check the result.'),
+              deskDetails(helpers.diagnostic)),
             desktop && (desktop.undo || desktop.redo || desktop.choice || last) && h('div', { className: 'pa24-desk-actions' },
               h('strong', { role: 'status' }, desktop.choice ? L('有一项调整等你选择', 'Choose a target') :
                 last && (last.action === 'undo' ? L('已撤销 · ', 'Undone · ') : last.action === 'redo' ? L('已重做 · ', 'Redone · ') : '') + lastLabel),
               deskButton(undo, () => act('undo'), { 'data-testid': 'desktop-undo', title: desktop.undoUnavailable && technicalText(desktop.undoUnavailable), disabled: disabled || !(desktop.undo || desktop.choice) }),
               deskButton(redo, () => act('redo'), { 'data-testid': 'desktop-redo', disabled: disabled || !desktop.redo || !!desktop.choice })),
-            step && h('section', { className: 'pa24-desk-tip' },
+            step && h('section', { className: 'pa24-desk-tip', 'data-testid': 'desktop-reversal' },
               h('h3', null, direction === 'undo' ? L('确认撤销这些本地修改？', 'Undo these local changes?') : L('确认重做这些本地修改？', 'Redo these local changes?')),
               [...new Set([...from, ...to].map(x => x.id))].map(id => {
                 const start = from.find(x => x.id === id), end = to.find(x => x.id === id);
-                return h('p', { key: id }, start && deskLabel(start), start && ' → ', end ? deskLabel(end) : L('移除草稿', 'Remove draft'));
+                return h('p', { key: id }, deskDifference(desktop, start, end));
               }),
-              step.locked?.map(id => h('p', { key: id }, desktop.items.find(x => x.id === id)?.title, L(' · 已受理，保留原回执', ' · Accepted, receipt retained'))),
+              step.locked?.map(id => {
+                const item = desktop.items.find(x => x.id === id);
+                return h('p', { key: id }, item && [deskLabel(item), deskTarget(desktop, item)].filter(Boolean).join(' · '),
+                  L(' · 已受理，保留原回执', ' · Accepted, receipt retained'));
+              }),
               h('p', null, L('不会修改平台数据、授权或已投递的消息。', 'Platform data, permissions and delivered messages remain unchanged.')),
               deskButton(L('确认', 'Confirm'), () => act(direction, true), { disabled }),
               deskButton(L('取消', 'Cancel'), () => { setDecision(null); if (desktop.reversal) void change('cancel'); }, { disabled })),
+            result?.translating && h('section', { className: 'pa24-desk-box pa24-desk-response', tabIndex: -1, role: 'status' },
+              offline ? L('连接恢复后重新核对。', 'Will recheck when reconnected.') : L('正在重新核对…', 'Checking again…'),
+              deskButton(L('关闭', 'Close'), helpers.dismiss)),
             preview && h('section', { className: 'pa24-desk-box pa24-desk-response', tabIndex: -1 }, h('h3', null, preview.title),
               preview.details.map((x, i) => h('p', { key: i }, x)),
+              deskDetails(preview.diagnostic),
               h('div', { className: 'pa24-row' }, preview.blocked
                 ? deskButton(L('核对环境与接入', 'Check connections'), () => {
                   helpers.dismiss(); helpers.openApps(desktop.items.find(item => item.id === result.id)?.target);
@@ -6253,7 +6347,10 @@ window.__ModuleLoader__.load({
               }), { className: 'pa24-primary', disabled: disabled || result.state.revision !== desktop?.revision }),
               deskButton(L('暂不办理', 'Cancel'), helpers.dismiss))),
             receipt && h('section', { className: 'pa24-desk-box pa24-desk-response', tabIndex: -1, role: 'status' },
-              h('p', null, receipt.message), h('p', { className: 'pa24-meta' }, [receipt.status, receipt.delivery && L('投递 ', 'Delivery ') + receipt.delivery, receipt.operationId, receipt.objectId].filter(Boolean).join(' · ')),
+              h('p', null, receipt.message), h('p', { className: 'pa24-meta' }, [receipt.delivery && ({
+                delivered: L('已投递', 'Delivered'), pending: L('待投递', 'Delivery pending'), none: L('未投递', 'Not delivered'),
+                failed: L('投递失败', 'Delivery failed'), unknown: L('投递待核对', 'Check delivery'),
+              })[receipt.delivery], receipt.operationId, receipt.objectId].filter(Boolean).join(' · ')),
               receipt.url && /^https:\/\//.test(receipt.url) && h('a', { href: receipt.url, target: '_blank', rel: 'noreferrer' }, L('打开原对象', 'Open original')),
               deskButton(L('关闭', 'Close'), helpers.dismiss)));
         }
@@ -6265,14 +6362,9 @@ window.__ModuleLoader__.load({
           const fields = item.kind === 'note' ? ['title', 'body'] : item.kind === 'brief' ? ['time'] :
             ['title', 'date', 'time', ...(item.kind === 'event' ? ['end'] : [])];
           const names = { title: L('标题', 'Title'), date: L('日期', 'Date'), time: L('时间', 'Time'), end: L('结束', 'End'), body: L('正文', 'Text') };
-          const status = locked ? L('已受理，核对回执', 'Accepted, check receipt') :
-            item.kind === 'access' ? L('接入意向，查看应用证据', 'Connection request, check evidence') :
-            item.kind === 'note' ? L('已保存到本机', 'Saved locally') :
-            item.kind === 'brief' ? L('草稿 · 尚未启用', 'Draft · Not enabled') :
-            item.target ? L('草稿 · 待确认同步', 'Draft · Pending confirmation') : L('本地草稿 · 未同步', 'Local draft · Not synced');
+          const status = deskStatus(item);
           const source = item.sourceId && desktop.items.find(i => i.id === item.sourceId);
-          const destinations = (desktop.destinations || []).filter(row => item.target === row.platform &&
-            row.domain === (item.kind === 'event' ? 'calendar' : 'todo'));
+          const destinations = deskDestinations(desktop, item);
           const needsTarget = !locked && !item.done && item.target && ['todo', 'event'].includes(item.kind)
             && (destinations.length > 1 || item.destinationId && !destinations.some(d => d.id === item.destinationId));
           const select = () => {
@@ -6385,7 +6477,7 @@ window.__ModuleLoader__.load({
           return h('div', { className: 'pa24-desk' },
             h('div', { className: 'pa24-desk-column' },
               h('section', { className: 'pa24-desk-box pa24-desk-main' },
-                h('div', null, h('span', { className: 'pa24-desk-sub' }, calendarDay(new Date(), config.timeZone || 'Asia/Shanghai'), ' · ', config.timeZone,
+                h('div', null, h('span', { className: 'pa24-desk-sub' }, dayText(new Date(), config.timeZone || 'Asia/Shanghai'), ' · ', config.timeZone,
                   config.mode === 'demo' && L(' · 体验模式，本机保存', ' · Demo, saved locally')),
                   h('h2', { id: 'desk-title' }, last ? L('接着交代就好', 'Keep going') : L('今天，想交给我什么事？', 'What can I take care of today?'))),
                 last && h('div', { ref: log, className: 'pa24-desk-log', role: 'log', tabIndex: 0, 'aria-label': L('本地会话', 'Local session') },

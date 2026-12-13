@@ -627,6 +627,215 @@ it('交办和接入详情区分组件、身份、来源读写与投递，企微�
   expect(requests.filter(request => request.endpoint === 'action')).toEqual([]);
 });
 
+async function showDesktop(desktop, change, applications) {
+  const current = readySnapshot();
+  current.workspace.configVersion = 'v1';
+  current.workspace.config.mode = 'feishu';
+  setupReads(() => current, vi.fn());
+  const read = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    const { endpoint, payload } = JSON.parse(args[1].body);
+    if (!['desktop', 'desktop.change'].includes(endpoint) && !(endpoint === 'applications' && applications)) return read(...args);
+    requests.push({ endpoint, payload });
+    const body = endpoint === 'desktop.change' ? await change(payload)
+      : { ok: true, value: endpoint === 'desktop' ? desktop : applications };
+    return { ok: true, json: async () => body };
+  });
+  await act(async () => poll());
+}
+async function switchLanguage(next) {
+  language = next; localeSnapshot = { active: next, locales: [], revision: localeSnapshot.revision + 1 };
+  await act(async () => localeListener());
+}
+const deskResponse = () => container.querySelector('.pa24-desk-response');
+const deskRequests = () => requests.filter(r => r.endpoint === 'desktop.change').map(r => r.payload);
+const deskButton = (parent, label) => [...parent.querySelectorAll('button')].find(node => node.textContent === label);
+const desktopEvent = { id: 'event', title: '产品讨论', kind: 'event', date: '2026-11-02', time: '14:00', end: '14:30', target: 'feishu' };
+
+it('切换语言只重读原预览和原回执，确认在途也不会重放写入', async () => {
+  const desktop = { ...valueFor('desktop'), revision: 3, items: [desktopEvent] };
+  const confirmed = Promise.withResolvers();
+  await showDesktop(desktop, async ({ op, locale, requestId }) => {
+    const en = locale === 'en';
+    if (op === 'preview') return { ok: true, value: { state: desktop, preview: {
+      title: en ? 'Sync this event?' : '确认同步日程', details: [desktopEvent.title, en ? 'No guests.' : '不邀请其他人。'],
+      requestId, fingerprint: 'original' } } };
+    if (op === 'confirm') {
+      await confirmed.promise;
+      desktop.revision++;
+      desktop.items = [{ ...desktopEvent, workId: 'w' }];
+    }
+    return { ok: true, value: { state: desktop, receipt: { status: 'processing', workId: 'w', delivery: 'pending',
+      message: en ? 'Waiting for the platform receipt.' : '等待平台回执。' } } };
+  });
+  await click(deskButton(metric('desktop-item-event'), '预览同步'));
+  expect(deskResponse().textContent).toContain('确认同步日程产品讨论不邀请其他人。');
+  expect(metric('desktop-item-event').textContent).toContain('2026年11月2日');
+  const { requestId } = deskRequests()[0];
+  await switchLanguage('en');
+  expect(deskResponse().textContent).toContain('Sync this event?产品讨论No guests.');
+  expect(metric('desktop-item-event').textContent).toContain('November 2, 2026');
+  expect(container.querySelector('.pa24-desk-main').textContent).toContain('November 1, 2026');
+  await click(deskButton(deskResponse(), 'Confirm'));
+  await switchLanguage('zh');
+  expect(deskResponse()).toBeNull();
+  await act(async () => confirmed.resolve());
+  expect(deskResponse().textContent).toContain('等待平台回执。待投递');
+  await switchLanguage('en');
+  expect(deskResponse().textContent).toContain('Waiting for the platform receipt.Delivery pending');
+  const base = { workspaceBinding: binding, id: desktopEvent.id, requestId, expectedRevision: 3 };
+  expect(deskRequests()).toEqual([
+    { ...base, op: 'preview', locale: 'zh' }, { ...base, op: 'preview', locale: 'en' },
+    { ...base, op: 'confirm', locale: 'en', confirm: true, fingerprint: 'original' },
+    { ...base, op: 'inspect', locale: 'zh', expectedRevision: 4 }, { ...base, op: 'inspect', locale: 'en', expectedRevision: 4 },
+  ]);
+});
+
+it('在途预览跟随新语言，关闭后迟到的结果无效，目标变化不能沿用旧确认', async () => {
+  const desktop = { ...valueFor('desktop'), items: [desktopEvent] };
+  const first = Promise.withResolvers(), second = Promise.withResolvers();
+  let number = 0;
+  await showDesktop(desktop, async ({ requestId, locale }) => {
+    const n = ++number;
+    if (n === 1) await first.promise;
+    if (n === 2) await second.promise;
+    return { ok: true, value: { state: desktop, preview: { title: locale === 'en' ? 'New preview' : '中文预览', details: [],
+      requestId, fingerprint: n === 4 ? 'changed' : 'original' } } };
+  });
+  await click(deskButton(metric('desktop-item-event'), '预览同步'));
+  await switchLanguage('en');
+  await act(async () => first.resolve());
+  expect(deskResponse().textContent).toContain('Checking again');
+  expect(deskResponse().querySelector('.pa24-primary')).toBeNull();
+  await click(deskButton(deskResponse(), 'Close'));
+  await act(async () => second.resolve());
+  expect(deskResponse()).toBeNull();
+  await click(deskButton(metric('desktop-item-event'), 'Preview sync'));
+  await switchLanguage('zh');
+  expect(container.querySelector('.pa24-desk-tip[role=alert]').textContent).toContain('原事项或权限已变化');
+  expect(deskResponse()).toBeNull();
+  expect(deskRequests().map(row => row.op)).toEqual(['preview', 'preview', 'preview', 'preview']);
+});
+
+it('错误跟随宿主语言，技术详情仅显示未知原文或明确脱敏的诊断，阻塞的晨报也可查看', async () => {
+  const desktop = { ...valueFor('desktop'), items: [{ id: 'brief', title: '晨报', kind: 'brief', target: 'feishu' }] };
+  const known = { zh: '请核对晨报计划。', en: 'Check the brief schedule.' };
+  const diagnostic = 'adapter [redacted]';
+  const errors = [
+    { message: known.zh, evidence: { desktopMessage: known, unrelated: 'never render' } },
+    { message: '新类型报错 785', evidence: { unrelated: 'never render' } },
+    { message: 'Check connections.', evidence: { desktopDiagnostic: diagnostic, unrelated: 'never render' } },
+  ];
+  await showDesktop(desktop, async ({ requestId, locale }) => errors.length ? { ok: false, error: errors.shift() } :
+    { ok: true, value: { state: desktop, preview: { requestId, title: locale === 'zh' ? '晨报预览' : 'Preview brief', blocked: true,
+      details: [], fingerprint: '', diagnostic } } });
+  const alert = () => container.querySelector('.pa24-desk-tip[role=alert]');
+  await click(deskButton(metric('desktop-item-brief'), '预览晨报'));
+  expect(alert().textContent).toContain(known.zh);
+  await switchLanguage('en');
+  expect(alert().textContent).toContain(known.en);
+  expect(alert().querySelector('details')).toBeNull();
+  await click(deskButton(metric('desktop-item-brief'), 'Preview brief'));
+  expect(alert().textContent).toContain('The operation could not be completed');
+  expect(alert().querySelector('details pre').textContent).toBe('新类型报错 785');
+  expect(alert().textContent).not.toContain('never render');
+  await switchLanguage('zh');
+  expect(alert().textContent).toContain('新类型报错 785');
+  await switchLanguage('en');
+  await click(deskButton(metric('desktop-item-brief'), 'Preview brief'));
+  expect(alert().querySelector('details pre').textContent).toBe(diagnostic);
+  expect(alert().textContent).not.toContain('never render');
+  await click(deskButton(metric('desktop-item-brief'), 'Preview brief'));
+  expect(deskResponse().querySelector('details pre').textContent).toBe(diagnostic);
+  await switchLanguage('zh');
+  expect(deskResponse().textContent).toContain('晨报预览技术详情');
+  expect(deskResponse().querySelector('.pa24-primary')).toBeNull();
+  expect(deskRequests().every(row => row.op === 'preview')).toBe(true);
+});
+
+const calendarTarget = { id: 'cal-b', name: '项目日历', domain: 'calendar', platform: 'feishu' };
+const todoTarget = { id: 'tasks', name: '项目清单', domain: 'todo', platform: 'feishu' };
+const otherTarget = { ...calendarTarget, id: 'cal-a', name: '个人日历' };
+const wecomTarget = { ...calendarTarget, id: 'wecom-a', name: '销售日历', platform: 'wecom' };
+const originalItems = [{ ...desktopEvent, target: undefined, sourceId: 'm1' },
+  { id: 'todo', title: '跟进', kind: 'todo', sourceId: 'd-note' }];
+const forFeishu = [{ ...desktopEvent, destinationId: 'cal-b', sourceId: 'm1' }, { ...originalItems[1], target: 'feishu' }];
+const note = { id: 'd-note', kind: 'note', title: '客户记录' };
+
+it('多项撤销和重做逐项区分未同步、待确认的目标与已受理项，不把本地变更显示为已同步', async () => {
+  const step = { id: 'batch', before: originalItems, after: forFeishu, locked: ['locked'], needConfirm: true };
+  const desktop = { ...valueFor('desktop'), undo: step, destinations: [otherTarget, calendarTarget, todoTarget, wecomTarget],
+    items: [...forFeishu, note, { ...desktopEvent, id: 'locked', title: '已提交', workId: 'work', target: 'wecom' }] };
+  await showDesktop(desktop);
+  await click(metric('desktop-undo'));
+  const lines = () => [...metric('desktop-reversal').querySelectorAll('p')].map(p => p.textContent);
+  expect(lines()[0]).toMatch(/产品讨论.*2026年11月2日.*飞书 · 项目日历.*待确认同步 → .*本地草稿 · 未同步/);
+  expect(metric('desktop-reversal').querySelector('p span').title).toContain('cal-b');
+  expect(lines()[1]).toMatch(/来自笔记「客户记录」.*飞书 · 项目清单.*待确认同步 → .*本地草稿 · 未同步/);
+  expect(lines()[2]).toContain('企业微信 · 已受理，保留原回执');
+  expect(metric('desktop-reversal').textContent).not.toMatch(/已同步|个人日历|销售日历/);
+  await click(deskButton(metric('desktop-reversal'), '取消'));
+  desktop.undo = null;
+  desktop.redo = step;
+  desktop.items = [...originalItems, note, desktop.items.at(-1)];
+  await click(metric('desktop-refresh'));
+  await click(metric('desktop-redo'));
+  await switchLanguage('en');
+  expect(lines()[0]).toMatch(/November 2, 2026.*Not synced → .*Feishu · 项目日历.*Pending confirmation/);
+  expect(lines()[1]).toMatch(/From note “客户记录”.*Not synced → .*Feishu · 项目清单.*Pending confirmation/);
+  expect(lines()[2]).toContain('WeCom · Accepted, receipt retained');
+  expect(deskRequests()).toEqual([]);
+});
+
+it('澄清展示原来源、原目标与拟修改目标，已失效和待选择的目标不套用别的日历', async () => {
+  const previous = { ...desktopEvent, sourceId: 'm2', target: 'wecom', destinationId: 'wecom-a' };
+  const missing = { ...desktopEvent, id: 'other', sourceId: 'm3', destinationId: 'removed' };
+  const desktop = { ...valueFor('desktop'), destinations: [calendarTarget, otherTarget, wecomTarget], items: [previous, missing],
+    choice: { id: 'pending', options: [
+      { before: previous, after: { ...previous, target: 'feishu', destinationId: undefined } },
+      { before: missing, after: { ...missing, time: '16:00', end: '16:30' } },
+    ] } };
+  await showDesktop(desktop);
+  expect(metric('desk-option-1').textContent).toMatch(/本地交办.*企业微信 · 销售日历.* → .*飞书 · 待核对目标日历/);
+  expect(metric('desk-option-1').querySelector('span').title).toBe('m2 · wecom-a');
+  expect(metric('desk-option-2').textContent).toMatch(/removed（需重新核对）.*待确认同步.*14:00–14:30.* → .*16:00–16:30/);
+  expect(metric('desktop-choice').textContent).not.toMatch(/已同步|个人日历|项目日历|2026-11-02/);
+  await switchLanguage('en');
+  expect(metric('desk-option-1').textContent).toMatch(/Local request.*November 2, 2026.*WeCom · 销售日历.* → .*Feishu · Check target calendar/);
+  expect(metric('desk-option-2').textContent).toContain('removed (check again)');
+  expect(deskRequests()).toEqual([]);
+});
+
+it('接入进度先匹配唯一可写目标，再核实同来源的新建证据，缺少、过期或不确定都保留待核实', async () => {
+  const checkedAt = new Date().toISOString(), verified = { checkedAt, state: 'verified' };
+  const target = { ...calendarTarget, ...verified, create: 'allowed' };
+  const app = { workspaceBinding: binding, configVersion: 'v1', readAt: checkedAt,
+    connectors: { feishu: 'official', wecom: 'missing' }, docs: {}, minutes: {}, schedules: [],
+    proofs: { 'feishu.identity': verified, 'feishu.application': verified },
+    sources: [{ ...otherTarget, ...verified, create: 'denied' }, target] };
+  const desktop = { ...valueFor('desktop'), items: [desktopEvent], destinations: [wecomTarget, todoTarget, calendarTarget] };
+  const progress = () => metric('connection-progress-feishu').textContent;
+  await showDesktop(desktop, undefined, app);
+  expect(progress()).toContain('本人和应用已核验');
+  for (const [destinations, proof, destinationId] of [
+    [[], target], [[calendarTarget], null], [[calendarTarget], { ...target, state: 'stale' }],
+    [[calendarTarget], { ...target, create: 'unknown' }], [[calendarTarget], { ...target, create: 'attemptable' }],
+    [[calendarTarget], { ...target, domain: 'todo' }], [[calendarTarget], { ...target, platform: 'wecom' }],
+    [[calendarTarget, otherTarget], target], [[calendarTarget], target, 'removed'],
+  ]) {
+    desktop.destinations = destinations;
+    desktop.items = [{ ...desktopEvent, destinationId }];
+    app.sources = proof ? [proof] : [];
+    await click(metric('desktop-refresh'));
+    expect(progress()).toContain('写入待核实');
+  }
+  desktop.destinations = [otherTarget, calendarTarget];
+  desktop.items = [forFeishu[0]];
+  await click(metric('desktop-refresh'));
+  expect(progress()).toContain('本人和应用已核验');
+  expect(deskRequests()).toEqual([]);
+});
+
 it('新空间需要本人确认，选择目标、返回及轮询均不写入；成功后可回首页再次打开', async () => {
   let saved = firstStart;
   const create = vi.fn(() => (saved = readySnapshot()));
