@@ -86,6 +86,13 @@ it('失败许可显示原范围并复用原标识续办；接纳未知只引导�
   await click(button('重试原许可续办')); expect(requests.filter(row => row.payload.type === 'budget.release').at(-1).payload).toMatchObject({ requestId: 'existing-permit-123456', runId: 'run-1', workId: 'work-1', sessionId: 'session-1' });
   budget.releases[0].record.wake = 'sending'; await click(button('刷新用量'));
   expect(button('重试原许可续办')).toBeUndefined(); expect(container.textContent).toContain('接纳状态未知，请先核对原运行');
+  budget.releases[0].record = { wakeFailure: 'not-sent', error: '重启前尚未向宿主提交。' };
+  await click(button('刷新用量'));
+  expect(container.textContent).toContain('续办请求尚未发给宿主。');
+  expect(button('重试原许可续办')).toBeTruthy();
+  const details = [...container.querySelectorAll('details')].find(node => node.querySelector('summary')?.textContent === '查看原记录');
+  expect(details.open).toBe(false);
+  expect(details.textContent).toContain('重启前尚未向宿主提交。');
   budget.releases[0].record = { error: 'interrupted' };
   await click(button('刷新用量'));
   expect(button('重试原许可续办')).toBeUndefined();

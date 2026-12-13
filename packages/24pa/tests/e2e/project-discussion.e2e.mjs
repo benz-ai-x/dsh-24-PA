@@ -27,6 +27,8 @@ it('本人按项目核对已审核讨论、纠正同名人，跨重启保留修�
     const latest = await read();
     expect(latest).toContain('交样稿'); expect(latest).toContain('brief_0');
     expect(latest).not.toContain('核预算');
+    expect(latest).toContain('"discussionsIncomplete":false');
+    expect(latest).toContain('"confirmedAt":');
     expect(await ask('培训的呢？', { action: 'project_read', projectId: 'p-two' })).not.toContain('阿禾');
     const correction = await ask('更正成培训的阿禾，其他不变', { ...original, expectedRevision: 1,
       participants: [{ text: '阿禾', start: transcript.lastIndexOf('阿禾') }] });
@@ -53,7 +55,11 @@ it('本人按项目核对已审核讨论、纠正同名人，跨重启保留修�
     sources.entries = sources.entries.filter(row => row.domain !== 'calendar');
     sources.defaults.calendar = null;
     await rpc('workspace.config-update', { expectedSourcesHash: registered.configHash, config: { sources } });
-    expect(await read()).not.toContain('阿禾');
+    const limited = await read();
+    expect(limited).toContain('"discussionsIncomplete":true');
+    expect(limited).toContain('部分讨论暂时无法核实');
+    expect(limited).not.toContain('阿禾');
+    expect(limited).not.toContain('brief_0');
     expect(await revisions()).not.toContain('交样稿');
     expect(await approve(stale)).not.toContain('recorded');
     expect(await ask('再看原文', { action: 'project_material', noteId })).not.toContain('阿禾');

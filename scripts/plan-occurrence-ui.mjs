@@ -12,6 +12,7 @@ import { bootHost } from '../packages/24pa/tests/helpers/host.mjs';
 import { startMockLlm } from '../packages/24pa/tests/helpers/mock-llm.mjs';
 import { DEFAULT_CONFIG } from '../packages/24pa/lib/config.js';
 import { withRecoveredPlan } from '../packages/24pa/tests/helpers/plan-budget-wake.mjs';
+import { redactString } from '../packages/24pa/scripts/secrets/redact.mjs';
 import { openPanelChrome } from './ui-chrome.mjs';
 
 if (!process.argv[2]) throw new Error('Missing output directory');
@@ -202,7 +203,7 @@ try {
   });
   assert.deepEqual(ui.errors, []);
   report.passed = passed = true;
-  await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2));
+  await writeFile(join(output, 'report.json'), redactString(JSON.stringify(report, null, 2)), { mode: 0o600 });
   console.log(JSON.stringify({ screens: Object.keys(report.screens).length, states: Object.keys(report.states), requests: 1, modelCalls: model.requests.length }));
 } catch (error) {
   passed = false;

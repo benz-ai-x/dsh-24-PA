@@ -1140,14 +1140,17 @@ window.__ModuleLoader__.load({
                 records.length > 20 && h('nav', { className: 'pa24-page-nav', 'aria-label': L('用量分页', 'Usage pagination') }, button('chevron', L('上一页', 'Previous'), () => setOffset(Math.max(0,offset-20)), { disabled: !offset }), h('span', null, `${offset+1}–${Math.min(offset+20,records.length)} / ${records.length}`), button('chevron', L('下一页', 'Next'), () => setOffset(offset+20), { disabled: offset+20 >= records.length }))),
               data.releases.length > 0 && h('details', { open: data.releases.some(row => row.status === 'ready' && row.record.error) }, h('summary', null, L('一次放行记录', 'One-time release history')), data.releases.map(row => h('div', { key: row.id, className: 'pa24-resource' },
                 h('p', null, (row.status === 'used' ? L('已消费', 'Used') : L('等待可执行条件', 'Waiting for execution conditions')) + ' · ' + date(row.created_at, data.period.timeZone)), h('p', { className: 'pa24-meta' }, row.run_id),
-                row.record.error && (row.record.wakeFailure === 'accepted'
-                  ? h('details', null, h('summary', null, L('查看原记录', 'View original record')), h('p', null, row.record.error))
-                  : h('p', { role: 'status' }, row.record.error)),
+                row.record.error && h('details', null, h('summary', null, L('查看原记录', 'View original record')), h('p', null, row.record.error)),
                 row.status === 'ready' && row.record.error && h('div', { className: 'pa24-row' },
                   row.record.wake || row.native_message_id || !['not-sent', 'rejected'].includes(row.record.wakeFailure)
                     ? h('p', { className: 'pa24-helper' }, row.record.wakeFailure === 'accepted'
                     ? L('宿主已接纳，许可还未使用。请核对原运行。', 'The host accepted the input. The permit is still unused. Check the original run.')
-                    : L('接纳状态未知，请先核对原运行。', 'Acceptance is unknown. Check the original run first.')) : button('refresh', L('重试原许可续办', 'Retry the existing permit'), () => release(row)),
+                    : L('接纳状态未知，请先核对原运行。', 'Acceptance is unknown. Check the original run first.'))
+                    : h(React.Fragment, null,
+                      h('p', { role: 'status' }, row.record.wakeFailure === 'not-sent'
+                        ? L('续办请求尚未发给宿主。', 'The request has not been sent to the host.')
+                        : L('宿主拒绝了续办请求。', 'The host rejected the request.')),
+                      button('refresh', L('重试原许可续办', 'Retry the existing permit'), () => release(row))),
                   button('clock', L('查看原运行', 'View original run'), () => helpers.openRuns({ query: row.run_id }))))))));
         }
 
@@ -5207,12 +5210,14 @@ window.__ModuleLoader__.load({
           const latest = card.review?.latest || [], tasks = card.review?.tasks;
           const open = tasks?.tasks?.filter(task => task.status === 'open') || [];
           return h('details', null,
-            h('summary', { 'data-testid': 'meeting-evidence' }, L('上次讨论和未完成事项', 'Last discussion and unfinished items')),
+            h('summary', { 'data-testid': 'meeting-evidence' }, L('最近可核实的讨论和未完成事项', 'Latest verified discussion and unfinished items')),
+            card.review?.discussionsIncomplete && h('p', { role: 'status' }, L('部分讨论暂时无法核实，可能还有更近的记录。', 'Some discussions could not be verified. A later discussion may be missing.')),
             !latest.length && h('p', null, L('还没有可核实的讨论。请在对话中核对已审核的会议资料。', 'No discussion could be verified. Check the reviewed meeting notes in chat.')),
             latest.length > 1 && h('p', null, L('最近有多条同时的讨论，请核对原会议。', 'Several discussions share the latest time. Check the original meetings.')),
             latest.map(row => h('div', { key: row.noteId },
               h('h3', null, row.meeting.title, ' · ', date(row.discussedAt, card.timeZone)),
               h('p', { className: 'pa24-meta' }, row.title, L(` · 第 ${row.version} 版`, ` · Version ${row.version}`)),
+              h('p', { className: 'pa24-meta' }, L('本人确认时间', 'Confirmed by you on'), ' ', date(row.confirmedAt, card.timeZone)),
               h('p', null, L('讨论人', 'Participants'), ' · ', row.participants.map(person => person.context || person.text).join(' · ')),
               row.commitments.length ? h('div', null, L('当时标注的待跟进约定，进展需另核实', 'Flagged for follow-up at the time. Progress needs checking.'),
                 h('ul', null, row.commitments.map((item, index) => h('li', { key: index }, item.context || item.text))))

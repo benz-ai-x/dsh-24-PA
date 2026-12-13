@@ -13,6 +13,11 @@ export const isProjectMeetingWork = (id: string) => id.startsWith(prefix);
 export const projectMeetingWorkId = (confirmationId: string) => prefix + hash(confirmationId);
 export const projectMeetingOperationId = (workId: string) => 'project-meeting:' + hash(workId);
 
+export function meetingWords(id: string, dismiss = false) {
+  return { confirmationText: (dismiss ? '撤回预览 ' : '确认日程 ') + id,
+    confirmationTextEn: (dismiss ? 'Dismiss preview ' : 'Confirm meeting ') + id };
+}
+
 export interface ProjectMeetingGrant {
   operationId: string;
   expectedVersion?: string;
@@ -23,7 +28,7 @@ interface Context {
   repos: Repos; workspaceId: string; owner: string; sessionId: string; timeZone: string; registry: SourceRegistry;
 }
 
-function authorization({ meetingId, revision, confirmationId, confirmedBy, proofId }: MeetingRecord) {
+export function authorization({ meetingId, revision, confirmationId, confirmedBy, proofId }: MeetingRecord) {
   return { projectMeeting: { meetingId, revision, confirmationId, confirmedBy, proofId } };
 }
 
@@ -31,7 +36,7 @@ export function confirmedMeeting(item: WorkItemRow, row: MeetingRecord) {
   const input = item.owner_input;
   if (row.state !== 'confirmed' || row.workId !== item.id || !row.confirmationId || projectMeetingWorkId(row.confirmationId) !== item.id
     || !row.authority || input?.authority !== row.authority || !row.proofId || input.messages.length !== 1
-    || input.messages[0]?.id !== row.proofId || !['确认日程 ' + row.confirmationId, 'Confirm meeting ' + row.confirmationId].includes(input.messages[0].text)) return false;
+    || input.messages[0]?.id !== row.proofId || !Object.values(meetingWords(row.confirmationId)).includes(input.messages[0].text)) return false;
   if (row.confirmedBy === 'panel') return input.kind === 'panel' && input.sourceId === row.proofId;
   return row.confirmedBy === 'chat' && input.kind === 'session' && input.sourceId === row.sessionId
     && input.turn != null && input.turn > row.turn && row.proofId !== row.messageId;
@@ -39,7 +44,7 @@ export function confirmedMeeting(item: WorkItemRow, row: MeetingRecord) {
 
 // Only the first verified observation of the preceding write can anchor a change.
 // SourceCalendarWrites compares that version with the live event under the calendar lock.
-async function originalEvent(repos: Repos, row: MeetingRecord) {
+export async function originalEvent(repos: Repos, row: MeetingRecord) {
   const ref = row.reference;
   if (row.instruction.action === 'calendar_create') return ref === null;
   if (!ref?.eventId || !/^[a-f0-9]{64}$/.test(ref.version) || ref.operationId !== projectMeetingOperationId(ref.workId)

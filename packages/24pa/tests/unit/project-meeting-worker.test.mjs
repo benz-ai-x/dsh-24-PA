@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ExternalOperations } from '../../lib/external-operations.js';
+import { projectMeeting } from '../../lib/project-meeting.js';
+import { SourceCalendarReader } from '../../lib/source-calendar-reader.js';
 import { projectMeetingGrant, projectMeetingOperationId, projectMeetingWorkId } from '../../lib/project-meeting-worker.js';
 import { createRepos } from '../../lib/repo.js';
 import { SourceCalendarWrites } from '../../lib/source-calendar-writes.js';
@@ -23,8 +25,9 @@ beforeEach(async () => {
     defaults: { calendar: source.id }, mappings: [] };
   const registry = new SourceRegistry({ config: () => ({ sources }), repo: () => repos.sources, gate: (_, run) => run(),
     connectionHash: () => connection, probe: async row => ({ state: 'verified', checkedAt: new Date().toISOString(),
-      identity: { platform: row.platform, ownerId: owner, authority: 'private-app' }, resource: { kind: 'calendar', id: row.resourceId },
-      capabilities: { read: 'allowed', create: 'allowed', update: 'allowed', cancel: 'allowed' } }) });
+      identity: { platform: row.platform, ownerId: owner, authority: 'private-app' }, resource: { kind: row.resourceKind, id: row.resourceId },
+      capabilities: row.platform === 'wecom' ? { read: 'allowed', create: 'attemptable', update: 'unknown', cancel: 'unknown' }
+        : { read: 'allowed', create: 'allowed', update: 'allowed', cancel: 'allowed' } }) });
   target = await registry.bind('calendar', { sourceId: source.id }, 'create');
   ctx = { repos, registry, workspaceId, owner, sessionId, timeZone };
 });
@@ -115,4 +118,94 @@ it.each(['calendar_update', 'calendar_cancel'])('%s 必须沿用原平台对象�
   expect(lark).toHaveBeenCalledTimes(1);
   await ctx.repos.operations.update(result.operationId, { status: 'unknown' });
   expect(await projectMeetingGrant(ctx, next, { action })).toMatchObject({ allowed: false });
+});
+
+function meetingService() {
+  let turn = 0;
+  const authority = 'authority';
+  const service = { ...ctx, db, enabled: true, active() {}, authority,
+    review: async () => ({ name: '星桥', goal: '展陈', latest: [{ discussedAt: '2025-01-05', confirmedAt: '2025-01-07' }],
+      discussionsIncomplete: true, nextStep: '部分资料无法核实', tasks: {} }),
+    admit: (row, owner_input, commit) => db.withTransaction(async tx => {
+      const id = projectMeetingWorkId(row.confirmationId);
+      await commit(tx);
+      return ctx.repos.workItems.insert({ id, owner_input, title: summary, role: 'calendar', instruction: '按预览办理',
+        origin: 'local', parent_session_id: sessionId, child_session_id: id, delivery: 'local:' + sessionId, status: 'running' }, tx);
+    }) };
+  return {
+    prepare(fields) {
+      turn++;
+      const ownerInput = async () => ({ kind: 'session', sourceId: sessionId, authority, turn,
+        messages: [{ id: 'ask-' + turn, text: '核对星桥项目讨论' }] });
+      return projectMeeting({ ...service, ownerInput }, { action: 'prepare', projectId: 'project', ...fields });
+    },
+    confirm: ({ meetingId, revision, confirmationId }) => projectMeeting(service, { action: 'confirm', meetingId, expectedRevision: revision, confirmationId }),
+    read: meetingId => projectMeeting(service, { action: 'read', meetingId }),
+  };
+}
+
+it('日历遵循明确目标、唯一项目映射、默认的顺序，同名或不可写不回落，补问和卡片都说明讨论范围', async () => {
+  const { prepare, read } = meetingService();
+  const review = { latest: [{ confirmedAt: '2025-01-07' }], discussionsIncomplete: true, nextStep: '部分资料无法核实' };
+  expect(await prepare({})).toMatchObject({ needs: 'time', review });
+  sources.entries.push({ ...sources.entries[0], id: 'personal', name: '我的日历', resourceId: 'personal' });
+  sources.defaults.calendar = 'personal';
+  expect(await prepare({ start, end })).toMatchObject({ calendarName: '我的日历' });
+  sources.mappings.push({ domain: 'calendar', kind: 'project', name: '星桥', sourceId: source.id });
+  const mapped = await prepare({ start, end });
+  expect(mapped).toMatchObject({ state: 'pending', calendarName: source.name, review });
+  expect(await read(mapped.meetingId)).toMatchObject({ review });
+  expect((await ctx.repos.projectMeetings.current(mapped.meetingId)).target.selectedBy).toBe('mapping');
+  sources.entries[0].access = 'read';
+  expect(await prepare({ start, end })).toMatchObject({ needs: 'calendar', calendarName: source.name, review });
+  sources.entries[0].access = 'readwrite';
+  await ctx.repos.projects.create({ id: 'another', name: '星桥', goal: '文稿' });
+  expect(await prepare({ start, end })).toMatchObject({ needs: 'calendar', nextStep: expect.stringContaining('同名') });
+  expect(await prepare({ start, end, sourceId: 'personal' })).toMatchObject({ state: 'pending', calendarName: '我的日历' });
+});
+
+it('企微登记可写、原创建可核对时允许改期和取消，取消后无法读取不宣称已核验', async () => {
+  const { prepare, confirm, read } = meetingService();
+  sources.entries.push({ ...sources.entries[0], id: 'wx', name: '企微', platform: 'wecom', resourceKind: 'authorized_scope', resourceId: 'authorized' });
+  const writes = [];
+  let event;
+  const wecom = async args => {
+    const action = args[2], arg = flag => args[args.indexOf(flag) + 1];
+    if (action === 'get') return { data: { schedule_list: event ? [event] : [] } };
+    writes.push(action);
+    if (action === 'create') {
+      event = { schedule_id: 'one', subject: arg('--subject'), begin_time: arg('--begin-time'), end_time: arg('--end-time'),
+        attendees: [], reminders: JSON.parse(arg('--reminders')) };
+      return { data: { schedule_id: 'one' } };
+    }
+    const body = JSON.parse(arg('--json'));
+    expect(body.schedule_id).toBe('one');
+    event = action === 'cancel' ? null : { ...event, ...body };
+    return { data: {} };
+  };
+  const writer = new SourceCalendarWrites({ config: () => ({ sources, timeZone }), registry: ctx.registry,
+    reader: new SourceCalendarReader({ timeZone: () => timeZone, wecom }), repos: () => ctx.repos,
+    external: new ExternalOperations(() => ctx.repos.operations), wecom, gate: (_, run) => run() });
+  const write = async card => {
+    expect(card).toMatchObject({ state: 'pending', calendarName: '企微' });
+    const { workId } = await confirm(card), item = await ctx.repos.workItems.get(workId);
+    const grant = () => projectMeetingGrant(ctx, item, { action: card.action });
+    const first = await grant();
+    expect(first.allowed).toBe(true);
+    await writer.write(item, card.action.slice(9), first.args, first.meeting.operationId,
+      { ...first.meeting, check: async () => expect(await grant()).toEqual(first) });
+    return read(card.meetingId);
+  };
+  const created = await write(await prepare({ start, end, sourceId: 'wx' }));
+  expect(created).toMatchObject({ state: 'completed', eventId: 'one' });
+  const meetingId = created.meetingId;
+  const move = await prepare({ meetingId, expectedRevision: 1, start: end, end: '2099-12-14T09:00:00.000Z' });
+  sources.entries[1].access = 'read';
+  await expect(confirm(move)).rejects.toThrow();
+  expect(writes).toEqual(['create']);
+  sources.entries[1].access = 'readwrite';
+  expect(await write(move)).toMatchObject({ state: 'completed', eventId: 'one', start: end });
+  const cancel = await prepare({ meetingId, expectedRevision: 2, operation: 'cancel' });
+  expect(await write(cancel)).toMatchObject({ state: 'check', eventId: 'one', accepted: true, verified: false });
+  expect(writes).toEqual(['create', 'update', 'cancel']);
 });

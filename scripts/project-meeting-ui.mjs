@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { redactString } from '../packages/24pa/scripts/secrets/redact.mjs';
 import { openPanelChrome } from './ui-chrome.mjs';
 import { localDay } from '../packages/24pa/lib/calendar-time.js';
 import { withDiscussion } from '../packages/24pa/tests/helpers/project-discussion.mjs';
@@ -115,7 +116,8 @@ try {
       await state('pending');
       await activate('evidence');
       await waitFor(section + ".innerText.includes('交样稿')", 'original discussion');
-      await matrix(lang, 'pending', [lang === 'zh' ? '待确认' : 'Awaiting confirmation', 'Asia/Shanghai', '交样稿']);
+      await matrix(lang, 'pending', [lang === 'zh' ? '待确认' : 'Awaiting confirmation', 'Asia/Shanghai', '交样稿',
+        lang === 'zh' ? '最近可核实的讨论' : 'Latest verified discussion', lang === 'zh' ? '本人确认时间' : 'Confirmed by you on']);
       await evaluate("meetingProbe.fault='loading'");
       await activate('refresh');
       await state('loading');
@@ -160,7 +162,7 @@ try {
     await waitFor("!document.querySelector('.pa24-drawer')", 'history closed');
     report.writes = (await f.writes()).map(args => args[2]);
     assert.deepEqual(report.writes, ['create']);
-    await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2));
+    await writeFile(join(output, 'report.json'), redactString(JSON.stringify(report, null, 2)), { mode: 0o600 });
     console.log('project meeting', report.screens.length, 'screens', report.actions, report.writes);
   });
   passed = true;

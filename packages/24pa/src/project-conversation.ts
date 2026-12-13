@@ -92,17 +92,20 @@ export async function reviewProject(ctx: Pick<Context, keyof MeetingContext | 't
   const info = await project(ctx, projectId);
   const records = await ctx.repos.projectDiscussions.list(projectId);
   const discussions = [];
+  let discussionsIncomplete = false;
   for (const row of records) {
     if (row.revoked) continue;
     const entry = await ctx.withMaterial(row.selection.noteId, () => visible(ctx, row)).catch(() => null);
     if (entry) discussions.push(entry);
+    else discussionsIncomplete = true;
   }
   const latest = discussions[0]?.discussedAt;
-  return { ...info, latest: discussions.filter(row => row.discussedAt === latest),
+  return { ...info, discussionsIncomplete, latest: discussions.filter(row => row.discussedAt === latest),
     followUps: discussions.filter(row => row.commitments.length).map(({ noteId, versionId, discussedAt, confirmedAt, commitments }) =>
       ({ noteId, versionId, discussedAt, confirmedAt, commitments })),
     tasks: await ctx.tasks(projectId),
-    nextStep: '只列当前能核实的讨论，时间并列时请主人指明。人名限本次原文。需跟进事项是主人确认时的判断，请按原资料核实最新进展。待办状态不能证明交付。' };
+    nextStep: (discussionsIncomplete ? '部分讨论暂时无法核实，不能据此认定最后一次讨论。' : '')
+      + '只列最近可核实的讨论和本人确认时间。时间并列时请主人指明。人名限本次原文。需跟进事项是主人确认时的判断，请按原资料核实最新进展。待办状态不能证明交付。' };
 }
 
 async function history(ctx: Context, projectId: string, noteId: string) {
