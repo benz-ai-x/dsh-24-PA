@@ -149,37 +149,59 @@ describe('按原话逐项核对当日采纳版本', () => {
     expect(grant.capabilities.map(c => c.name)).not.toContain('planning_context');
   });
 
-  it.each(['委派', '分派'])('先要求整理备忘，再核对采纳项，%s仍只接纳独立备忘', async mode => {
-    const f = await opened(), memo = '请把今天采纳的所有修改意见整理成备忘';
-    await ownerMessage(f, E, memo + '。另外' + all + '？');
+  it.each(['今天最重要的三件事', '完成了吗'])('完整核对问题不能截取片段换成有写权限的角色 %s', async quote => {
+    const f = await opened();
+    await ownerMessage(f, E, all + '？');
     const { call } = await leadTurn(f);
-    const items = [{ quote: memo, role: 'memo', title: '整理备忘' }, { quote: all, role: 'calendar', title: '核对成果' }];
-    if (mode === '分派') {
-      const decisions = items.map(({ quote, title }) => ({ quote, line: title }));
-      const { results } = ok(await call('pa24_route', { items, decisions }));
-      expect(results.map(row => row.outcome)).toEqual(['accepted', 'refused']);
-    } else {
-      const { results } = ok(await call('pa24_route', { items, decisions: [{ quote: memo, line: '整理备忘' }] }));
-      expect(results[0].outcome).toBe('accepted');
-      const attempted = await call('pa24_delegate', { worker: 'calendar', title: '核对成果', instruction: all });
-      expect(attempted.isError).toBe(true);
-      expect(JSON.stringify(attempted)).toContain('pa24_route');
-    }
-    expect((await counts(f)).work_item).toBe(1);
+    ok(await call('pa24_route', { items: [{ quote, role: 'memo', title: '备忘' }] }));
+    const attempted = await call('pa24_delegate', { worker: 'memo', title: '备忘', instruction: quote });
+    expect(attempted.isError).toBe(true);
+    expect(JSON.stringify(attempted)).toContain('pa24_route');
+    expect(await counts(f)).toEqual(NOTHING);
   });
 
-  it.each(['委派', '分派'])('无关修改意见可以正常交给备忘角色%s', async mode => {
-    const f = await opened(), quote = '请把今天采纳的所有修改意见整理成备忘';
-    await ownerMessage(f, E, quote);
+  const memo = '请把今天采纳的所有修改意见整理成备忘';
+  const memoItem = { quote: memo, role: 'memo', title: '整理备忘' };
+  const acceptMemo = { quote: memo, line: memoItem.title };
+  it.each(['pa24_delegate', 'pa24_route'])('无关修改意见可以正常交给备忘角色 %s', async tool => {
+    const f = await opened();
+    await ownerMessage(f, E, memo);
     const { call } = await leadTurn(f);
-    const items = [{ quote, role: 'memo', title: '整理备忘' }];
-    if (mode === '分派') {
-      const { results } = ok(await call('pa24_route', { items, decisions: [{ quote, line: '整理备忘' }] }));
+    const items = [memoItem];
+    if (tool === 'pa24_route') {
+      const { results } = ok(await call(tool, { items, decisions: [acceptMemo] }));
       expect(results[0].outcome, results[0].reason).toBe('accepted');
     } else {
       ok(await call('pa24_route', { items }));
-      expect(ok(await call('pa24_delegate', { worker: 'memo', title: '整理备忘', instruction: quote })).status).toBe('queued');
+      expect(ok(await call(tool, { worker: 'memo', title: memoItem.title, instruction: memo })).status).toBe('queued');
     }
+  });
+
+  it.each([
+    ['pa24_route', A, 'accepted'], ['pa24_delegate', A, 'accepted'],
+    ['pa24_route', all, 'refused'], ['pa24_delegate', all, 'refused'],
+    ['pa24_route', '今天采纳的所有任务完成了吗', 'refused'],
+    ['pa24_delegate', '今天采纳的全部工作完成了吗', 'refused'],
+  ])('先整理修改意见，后续请求单独判断 %s %s', async (tool, quote, expected) => {
+    const f = await opened();
+    await ownerMessage(f, E, memo + '。另外' + quote + '？');
+    const { call } = await leadTurn(f);
+    const title = quote === A ? '日程查询' : '核对成果';
+    const items = [memoItem, { quote, role: 'calendar', title }];
+    const decisions = tool === 'pa24_route' ? [acceptMemo, { quote, line: title }] : [acceptMemo];
+    const { results } = ok(await call('pa24_route', { items, decisions }));
+    expect(results[0].outcome).toBe('accepted');
+    if (tool === 'pa24_route') {
+      expect(results[1].outcome, results[1].reason).toBe(expected);
+    } else {
+      const attempt = await call(tool, { worker: 'calendar', title, instruction: quote });
+      if (expected === 'accepted') expect(ok(attempt).status).toBe('queued');
+      else {
+        expect(attempt.isError).toBe(true);
+        expect(JSON.stringify(attempt)).toContain('pa24_route');
+      }
+    }
+    expect((await counts(f)).work_item).toBe(expected === 'accepted' ? 2 : 1);
   });
 
   it('兼容委派仍按原角色交付普通日程结果', async () => {

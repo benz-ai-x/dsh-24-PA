@@ -19,14 +19,23 @@ function planIntent(value: string | null | undefined): { scope: PlanRead; comple
   const words = question(value).replace(/\s+/gu, ' ');
   const zh = words.replace(/\s/gu, '').replace(/^(?:请)?(?:帮我)?(?:查一下|核对一下|核对|看看|查查)?/u, '');
   const first = /(?:今天|今日)(?:我)?(?:已)?采纳的(?:第[一1]项(?:工作|重点)?|首项)/u.exec(zh);
-  const all = /(?:今天|今日)(?:我)?(?:最重要的[三3]件事|(?:已)?采纳的(?:全部|所有|各项|[三3]项)(?:工作|事项|重点|计划项)?)/u.exec(zh);
+  const all = /(?:今天|今日)(?:我)?(?:最重要的[三3]件事|(?:已)?采纳的(?:全部|所有|各项|[三3]项)(?:工作|事项|重点|计划项)?)/gu;
   const progress = /^(?:都|分别)?(?:完成了吗|完成了没|交付了吗|做完了吗|进展如何|进度怎么样|完成情况|的进展|的交付依据|是否完成|是否交付)$/u;
   if (first) {
     const detail = zh.slice(first[0].length);
     return { scope: 'today_first_accepted', complete: first.index === 0 && (!detail || progress.test(detail)
       || detail === '的排期' || detail === ',告诉我它只排了时间,还是已经交付') };
   }
-  if (all) return { scope: 'today_all_accepted', complete: all.index === 0 && progress.test(zh.slice(all[0].length)) };
+  for (const match of zh.matchAll(all)) {
+    const detail = zh.slice(match.index + match[0].length);
+    // A quantifier may belong to a different object (“所有修改意见”).
+    // Check each clause, so it cannot mask a later question in the message.
+    if (/(?:所有|全部)$/u.test(match[0])) {
+      const clause = detail.split(/[,.!?;。]/u, 1)[0];
+      if (clause && !/任务|计划|目标|进展|进度|完成|交付|做完/u.test(clause)) continue;
+    }
+    return { scope: 'today_all_accepted', complete: match.index === 0 && progress.test(detail) };
+  }
   const firstEn = 'first item i accepted today', prefix = 'was the ' + firstEn + ' ';
   if (words.includes(firstEn)) return { scope: 'today_first_accepted', complete: words.startsWith(prefix)
     && /^(?:just scheduled, or has it been delivered|scheduled or delivered)$/.test(words.slice(prefix.length)) };
@@ -43,11 +52,12 @@ export function planQuestionScope(text: string | null | undefined, quote?: strin
 /** In a mixed message an unrelated task can proceed if the executor has
  * no way to read the plan. Never let a clipped quote grant general access. */
 export function needsPlanScope(text: string | null | undefined, quote: string, actions: readonly string[]) {
-  // Treat a possible plan reference anywhere in the message as a limit
-  // on planning tools. An unrelated memo without those tools is safe even
-  // if its wording overlaps a fragment of a plan question.
-  return !!planIntent(text) && (planIntent(quote)?.complete === true || actions.some(name =>
-    name === 'planning_context' || name === 'accepted_item_evidence' || name === 'daily_plan_save' || name === 'daily_review_save'));
+  const intent = planIntent(text);
+  if (!intent) return false;
+  // A single complete question has no independent task, even if a clipped
+  // quote is routed to a different role with no planning tools.
+  return intent.complete || !!planIntent(quote) || actions.some(name =>
+    name === 'planning_context' || name === 'accepted_item_evidence' || name === 'daily_plan_save' || name === 'daily_review_save');
 }
 
 async function selectionAtReceipt(repos: Repos, trigger: TriggerEventRow, fallbackZone: string) {
