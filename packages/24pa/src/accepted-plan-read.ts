@@ -15,21 +15,11 @@ const question = (value: string) => value.normalize('NFKC').trim().replace(/[?�
 // A different object and a complete recording instruction are both required.
 // A noun such as “反馈整理任务” is not an instruction to record feedback.
 function recordsFeedback(before: string, detail: string): boolean {
-  if (!/(?:把|将)$/u.test(before)) return false;
+  if (!/^(?:把|将)$/u.test(before)) return false;
   const object = /^(?:修改|修订|评审|审阅)?(?:意见|批注|反馈),?(?:请)?(?:都|全部|分别|一起)?/u.exec(detail);
   if (!object) return false;
   const command = detail.slice(object[0].length);
-  const record = /^(?:整理|汇总|记录|写|做|保存|记|归档)(?:成|为|到|入)?(?:一条|一份|一个)?(?:备忘录?|笔记)(?=$|[,.!?;。])/u.exec(command);
-  if (!record) return false;
-  const followUp = command.slice(record[0].length);
-  if (!followUp) return true;
-  // A calendar role also has planning tools. Only disambiguate a separate,
-  // dated calendar lookup. A meeting title may itself mention progress.
-  const lookup = /^(?:[,.!?;。]+(?:另外|并且?|再|然后|同时|顺便|还)?[,]?)(?:请)?(?:帮我)?(?:查(?:询|一下)?|看看|列出)(?:我(?:的)?)?(?:今天|今日|明天|后天|昨天|(?:本|下|这)周[一二三四五六日天]?)/u.exec(followUp);
-  if (!lookup) return false;
-  const subject = followUp.slice(lookup[0].length);
-  return !/采纳|这[三3]项|计划项|[,.!?;。]/u.test(subject)
-    && /(?:日程|日历|会议?)(?:安排|几点(?:开|开始)?|什么时候开始)?$/u.test(subject);
+  return /^(?:整理|汇总|记录|写|做|保存|记|归档)(?:成|为|到|入)?(?:一条|一份|一个)?(?:备忘录?|笔记)$/u.test(command);
 }
 
 // A partial match can only require clarification. Granting access requires
@@ -67,15 +57,22 @@ export function planQuestionScope(text: string | null | undefined, quote?: strin
   return intent?.complete ? intent.scope : undefined;
 }
 
-/** In a mixed message an unrelated task can proceed if the executor has
- * no way to read the plan. Never let a clipped quote grant general access. */
-export function needsPlanScope(text: string | null | undefined, quote: string, actions: readonly string[]) {
+// With a possible plan question, never give a calendar lookup access to
+// planning. Use only its quoted item to decide whether it can proceed
+// with read-only calendar actions, without inspecting titles or dates.
+export function planRoutingLimit(text: string | null | undefined, quote: string, role: string, actions: readonly string[]) {
   const intent = planIntent(text);
-  if (!intent) return false;
-  // A single complete question has no independent task, even if a clipped
-  // quote is routed to a different role with no planning tools.
-  return intent.complete || !!planIntent(quote) || actions.some(name =>
-    name === 'planning_context' || name === 'accepted_item_evidence' || name === 'daily_plan_save' || name === 'daily_review_save');
+  if (!intent) return;
+  if (intent.complete || planIntent(quote)) return 'clarify';
+  if (role === 'calendar') {
+    const words = question(quote);
+    if (/采纳|重点|成果依据|验收凭证|交付进度|计划项|这[三3]项/u.test(words)) return 'clarify';
+    if (/查|看|列出|几点|何时|什么时候|哪些|有没有/u.test(words) && /日程|日历|会议|会$|会几点|空闲|冲突/u.test(words))
+      return 'calendar-read';
+    return 'clarify';
+  }
+  if (actions.some(name => name === 'planning_context' || name === 'accepted_item_evidence'
+    || name === 'daily_plan_save' || name === 'daily_review_save')) return 'clarify';
 }
 
 async function selectionAtReceipt(repos: Repos, trigger: TriggerEventRow, fallbackZone: string) {

@@ -21,7 +21,7 @@ import { captureWorkOwnerInput } from './work-owner-input.js';
 import { skillHash } from './skill-package.js';
 import { wordCount } from './word-count.js';
 import { PLAN_ITEM_CRITERIA, WORKER_PROMPTS } from './prompts.js';
-import { needsPlanScope, planQuestionScope, pinAcceptedItems } from './accepted-plan-read.js';
+import { planRoutingLimit, planQuestionScope, pinAcceptedItems } from './accepted-plan-read.js';
 import { evidenceTools, weixinCapability } from './ontology-worker.js';
 import { ROLE_TOOLS } from './local-tool-access.js';
 import { assertDirectCalendarWords, calendarInstruction, namedCalendarSource } from './calendar-instruction.js';
@@ -169,6 +169,14 @@ export function itemGrant(roleDef: WorkerRoleDefinition, access: ItemAccess, sou
   return { ...grant, capabilities: itemCapabilities(grant.capabilities, access, sources, registrations) };
 }
 
+// Apply after ordinary item targeting so the original source restriction
+// survives. Compatibility delegation must also persist access: 'item'.
+function calendarReadsOnly(grant: ReturnType<typeof roleGrant>) {
+  grant.capabilities = grant.capabilities.filter(c => c.kind === 'pa24' && c.effect === 'read'
+    && ['calendar_busy', 'calendar_query'].includes(c.name));
+  if (!grant.capabilities.some(c => c.name === 'calendar_query')) throw new Error('当前没有日历查询权限。');
+}
+
 /** The owner's words an item rests on, whichever row shape it is read from. */
 const quoteOf = (item: { ownerIntentRef?: OwnerIntentRef; owner_intent_ref?: OwnerIntentRef }) => (item.ownerIntentRef ?? item.owner_intent_ref)!.quote;
 
@@ -302,11 +310,13 @@ export class RoutingTools {
     if (item.role !== String(args.worker)) throw new Error(`这一项分派给「${item.role}」，与委派的 Worker「${args.worker}」不一致；请用 pa24_route 改选，或委派对应的 Worker。`);
     if (item.role === 'skill') throw new Error('内联任务 skill 暂不经隔离消息入口委派：请在本地24私助会话办理。');
     const checked = await this.deps.checkDelegation(args, agent, role);
-    if (entry.db.kind === 'sqlite' && needsPlanScope(event.trigger.text, quoteOf(item), Object.keys(checked.roleDef.actions)))
+    const limit = entry.db.kind === 'sqlite' && planRoutingLimit(event.trigger.text, quoteOf(item), item.role, Object.keys(checked.roleDef.actions));
+    if (limit === 'clarify')
       throw new Error('核对采纳项需要完整引用本人的问题，请用 pa24_route 指定只读范围。');
     const evaluation = await this.currentEvaluation(event);
     const workId = `pa24-work-${item.role}-${randomUUID()}`;
     const grant = roleGrant(checked.roleDef);
+    if (limit === 'calendar-read') calendarReadsOnly(grant);
     // The acceptance, what follows it and its line of the merged receipt are one write, as decide's are: an item
     // is never on record as accepted without them, nor left queued with its line missing and its follow-up steps
     // not made — a step that fails, or a process lost in between, leaves nothing for a later start to start or a
@@ -315,6 +325,7 @@ export class RoutingTools {
       const accepted = await router.acceptOn({
         triggerId: event.trigger.id, decisionItemId: item.decision_item_id, caller: { sessionId: event.trigger.session_id }, workItemId: workId,
         execution: { kind: 'role', ...grant, skill: null }, capabilities: grant.capabilities,
+        ...(limit === 'calendar-read' && { access: 'item' as const }),
         completionCriteria: args.completionCriteria ? text(args.completionCriteria, 4000) : WORKER_PROMPTS[item.role]?.doneCriteria ?? checked.roleDef.brief,
         instruction: checked.instruction,
         item: { acceptanceRequired: args.acceptanceRequired === true, parentWorkItemId: args.parentWorkId ?? null },
@@ -503,7 +514,8 @@ export class RoutingTools {
       const executor = roleDef ? { name: roleDef.name, actions: Object.keys(roleDef.actions) }
         : { name: String(decision.skill).trim(), actions: dispatch!.capabilities.map(capability => capability.name) };
       const sources = effectiveSources(this.deps.config()!);
-      if (!planRead && entry.db.kind === 'sqlite' && needsPlanScope(event.trigger.text, quote, executor.actions))
+      const limit = !planRead && entry.db.kind === 'sqlite' && planRoutingLimit(event.trigger.text, quote, item.role, executor.actions);
+      if (limit === 'clarify' || (limit === 'calendar-read' && decision.writes !== undefined))
         throw new Error('请逐字引用本人核对今天采纳首项或全部重点的完整问题，并选择对应范围。');
       const access = await this.itemAccess(event, item.owner_intent_ref, sources, executor, decision, items);
       if (typeof decision.line !== 'string' || !decision.line.trim()) throw new Error('接纳需要一行回执（line）：用一句话说明将为这件事做什么。');
@@ -515,6 +527,7 @@ export class RoutingTools {
       // What the acceptance fixes: the role's grant narrowed to this item, or the Skill's declared actions narrowed to it.
       const registrations = access.writes.length || Object.keys(access.targets).length ? await repos.sources.list() : [];
       const grant = roleDef ? itemGrant(roleDef, access, sources, registrations) : null;
+      if (limit === 'calendar-read') calendarReadsOnly(grant!);
       if (weixin && grant) {
         grant.tools = grant.tools.filter(tool => ROLE_TOOLS.worker!.includes(tool));
         grant.capabilities = grant.capabilities.filter(capability => weixinCapability(item.role, capability));

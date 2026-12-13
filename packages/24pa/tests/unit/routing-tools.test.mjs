@@ -191,6 +191,9 @@ describe('按原话逐项核对当日采纳版本', () => {
       [memo, A, 'accepted'], [three, A, 'accepted'],
       [memo, A, 'accepted', '，并'], [three, A, 'accepted', '，顺便'],
       [memo, all, 'refused', '，并'],
+      [memo, '查一下12月15日的会议', 'accepted'], [three, '查一下明天的会议几点结束', 'accepted'],
+      [three, '查一下今天我选定的全部重点的交付进度和日程安排', 'refused', '，并'],
+      [three, '查一下今天已选中的三项重点各自的交付进度和明天的日程', 'refused'],
       [memo, '查一下明天的项目进度会几点开', 'accepted', '。另外，'],
       [memo, '查一下明天的项目进展会', 'accepted', '。另外'],
       [three, '核对这三项计划各自的排期和成果证据', 'refused', '，并'],
@@ -201,6 +204,28 @@ describe('按原话逐项核对当日采纳版本', () => {
       const { f, call } = await setup({}, firstQuote + join + quote + '？');
       expect(await decide(call, [memoItem(firstQuote), calendarItem(quote)])).toEqual(['accepted', expected]);
       expect((await counts(f)).work_item).toBe(expected === 'accepted' ? 2 : 1);
+      if (expected === 'accepted') {
+        const [row] = await f.rows("select id from pa24.work_item where role = 'calendar'");
+        const grant = await mandateOf(f, row.id);
+        expect(grant.access).toBe('item');
+        expect(grant.capabilities.map(c => c.name)).toEqual(['calendar_busy', 'calendar_query']);
+        expect(grant.capabilities.every(c => c.effect === 'read')).toBe(true);
+      }
+    });
+    it('备忘、日程和待办三项独立接纳', async () => {
+      const { f, call } = await setup({}, memo + '。另外' + A + '，再' + B);
+      expect(await decide(call, [memoItem(memo), ITEMS[1], calendarItem(A)])).toEqual(['accepted', 'accepted', 'accepted']);
+      expect((await counts(f)).work_item).toBe(3);
+    });
+    it('执行独立日程时拒绝规划读取与写操作', async () => {
+      const { f, call } = await setup({}, memo + '，并' + A);
+      expect(await decide(call, [memoItem(memo), calendarItem(A)])).toEqual(['accepted', 'accepted']);
+      const [row] = await f.rows("select id, child_session_id from pa24.work_item where role = 'calendar'");
+      const worker = f.agents.get(row.child_session_id);
+      for (const action of ['planning_context', 'accepted_item_evidence', 'plan_today', 'calendar_sources', 'calendar_create']) {
+        expect(await f.rt.work({ action }, worker)).toMatchObject({ action, status: 'rejected', businessExecuted: false });
+      }
+      expect((await counts(f)).work_item).toBe(2);
     });
     it.each(['今天采纳的所有项，分别完成了吗？', '今天采纳的全部，哪些已经交付？',
       '请把今天采纳的三项意见整理成备忘，再告诉我哪些已经交付？',

@@ -82,6 +82,18 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
     expect(summaries(answer)).toEqual(['团队周会']);
   });
 
+  it('附带采纳核对的独立查询仍按指定日历运行，不能读取规划或写日程', async () => {
+    const { f, worker } = await accepted({ message: '今天最重要的三件事完成了吗？另外' + A,
+      items: [QUERY], decision: { targets: { calendar: 'cal-team' } } });
+    expect(summaries(await f.rt.work({ action: 'calendar_query', ...WINDOW }, worker))).toEqual(['团队周会']);
+    for (const args of [{ action: 'calendar_query', ...WINDOW, sourceId: PERSONAL.id },
+      { action: 'calendar_create', ...CREATE }, { action: 'planning_context' }]) {
+      expect(await f.rt.work(args, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
+    }
+    expect(await reads(f)).toEqual(['cal_team']);
+    expect(await writes(f)).toEqual([]);
+  });
+
   it('指明了获准的来源：照原请求放行', async () => {
     const { f, worker } = await queryItem({ targets: { calendar: 'cal-team' } });
     const answer = await f.rt.work({ action: 'calendar_query', ...WINDOW, sourceId: 'cal-team' }, worker);
