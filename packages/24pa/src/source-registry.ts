@@ -138,13 +138,16 @@ export class SourceRegistry {
   }
 
   /** Explicit routing conditions cannot silently replace a frozen target. */
-  assertSelection(target: SourceTarget, selector: SourceSelector, authorized: SourceSelector = {}): void {
+  assertSelection(target: SourceTarget, selector: SourceSelector, authorized: SourceSelector = {}, purpose: 'write' | 'receipt' = 'write'): void {
     const config = effectiveSources(this.deps.config());
     for (const key of ['sourceId', 'company', 'project'] as const) {
       if (selector[key] === undefined || selector[key] === authorized[key]) continue;
       // Check each explicit condition, even if another field already names
       // the fixed source. Conflicting conditions must not disappear silently.
-      const selected = selectSource(config, target.domain, { [key]: selector[key] });
+      // A frozen ID still identifies a past operation after access is
+      // withdrawn. This comparison grants neither a platform read nor a write.
+      if (purpose === 'receipt' && key === 'sourceId' && typeof selector.sourceId === 'string' && selector.sourceId.trim() === target.sourceId) continue;
+      const selected = selectSource(config, target.domain, { [key]: selector[key] }, purpose === 'write');
       if (selected.source.id !== target.sourceId) throw new SourceError('本次动作要求的目标超出计划固定授权，请先明确重配计划。');
     }
   }

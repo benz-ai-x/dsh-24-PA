@@ -238,6 +238,8 @@ it('已采用首条输入的预算唤醒也复验，来源停用后保留同一�
   expect((await repos.runControls.get(run.id)).state.blocks).toMatchObject([{ key: 'current-plan', kind: 'authorization' }]);
 });
 
+const changeCall = (runId, args) => db.query('update pa24.skill_run_call set arguments=$2 where run_id=$1', [runId, JSON.stringify(args)]);
+
 async function plannedCreate(input = {}) {
   const action = input.action ?? 'calendar_create';
   const { run } = await queued([action]);
@@ -283,6 +285,46 @@ it('计划已获平台回执而补账中断，按原决定补记一次，不以�
   expect((await repos.skillRuns.get(run.id)).status).toBe('running');
   expect((await repos.skillRuns.calls(run.id))[0].status).toBe('running');
   expect((await db.query('select id from pa24.outbox')).rows).toEqual([]);
+});
+
+it('旧运行保留计划但缺少授权时仍能检查范围，不能推断操作许可', async () => {
+  const { run, item, receipts, lark } = await plannedCreate();
+  const snapshot = (await repos.skillRuns.get(run.id)).snapshot;
+  delete snapshot.plan.authorization;
+  await db.query('update pa24.skill_run set snapshot=$2 where id=$1', [run.id, JSON.stringify(snapshot)]);
+  expect(await receipts.scope(await repos.workItems.get(item.id))).toBeNull();
+  await expect(receipts.recheck(item.id, true)).rejects.toThrow(/缺少可信/);
+  expect(lark).not.toHaveBeenCalled();
+});
+
+it.each(['read', 'disabled', 'removed'])('原调用明确指出冻结日历，来源变为 %s 后只补已有回执，不再读取或写入', async state => {
+  const args = { sourceId: 'A', channel: 'feishu', calendarId: primary };
+  const { run, item, bound, lark, reader, writer, receipts } = await plannedCreate(args);
+  vi.spyOn(repos.sourceProjection, 'recordReceipt').mockRejectedValueOnce(Error('本地补账中断'));
+  await expect(writer.write(item, 'create', bound)).rejects.toThrow(/本地补账中断/);
+  const [op] = await repos.operations.forWork(item.id);
+  const answer = op.receipt;
+  expect(answer._externalResult).toBeTruthy();
+  config.sources.defaults.calendar = 'B';
+  if (state === 'read') config.sources.entries[0].access = 'read';
+  else if (state === 'disabled') config.sources.entries[0].enabled = false;
+  else config.sources.entries.shift();
+  await registry.synchronize();
+  await expect(access.action(run.snapshot.plan.authorization, 'calendar_create', args)).rejects.toThrow();
+  const probes = check.mock.calls.length;
+  reader.read = vi.fn();
+  const reset = receipt => db.query("update pa24.action_operation set status='unknown', receipt=$2 where id=$1", [op.id, JSON.stringify(receipt)]);
+  await reset({});
+  expect(await receipts.recheck(item.id)).toMatchObject([{ outcome: 'unresolved' }]);
+  expect((await repos.operations.get(op.id)).status).toBe('unknown');
+  await reset(answer);
+  await receipts.recover();
+  expect(await repos.operations.get(op.id)).toMatchObject({ status: 'succeeded',
+    receipt: { settledBy: 'returned', eventId: 'original-event', sourceId: 'A' } });
+  expect(check).toHaveBeenCalledTimes(probes);
+  expect(reader.read).not.toHaveBeenCalled();
+  expect(reader.object).not.toHaveBeenCalled();
+  expect(lark).toHaveBeenCalledTimes(1);
 });
 
 it('计划邀请只能补记原创建下的完整回执，原事件、来源、名单不符或答复丢失时不补发', async () => {
@@ -341,17 +383,16 @@ it.each(['calendar_create', 'task_create'])('%s 核对前比对原调用、请�
   }
   await write({});
   const call = (await repos.skillRuns.calls(run.id))[0];
-  const changeCall = args => db.query('update pa24.skill_run_call set arguments=$2 where run_id=$1', [run.id, JSON.stringify(args)]);
   const conflicts = [{ summary }, { sourceId: 'B' }, { channel: 'wecom' }, { calendarId: 'B' }, { project: '未登记项目' }];
   const probes = check.mock.calls.length;
   for (const patch of conflicts) {
-    await changeCall({ ...call.arguments, ...patch });
+    await changeCall(run.id, { ...call.arguments, ...patch });
     expect(await receipts.recheck(item.id, true)).toMatchObject([{ outcome: 'unresolved' }]);
     expect((await repos.operations.get(op.id)).status).toBe('unknown');
   }
   expect(check).toHaveBeenCalledTimes(probes);
   expect(lookup).not.toHaveBeenCalled();
-  await changeCall(call.arguments);
+  await changeCall(run.id, call.arguments);
   summary = p.summary;
   expect(await receipts.recheck(item.id, true)).toMatchObject([{ outcome: 'settled', by: 'found' }]);
   expect(lookup).toHaveBeenCalledTimes(1);
@@ -396,14 +437,13 @@ it.each(['calendar', 'invite', 'todo'])('%s 明确拒绝后本人重跑，沿原
   expect(current.receipt._externalResult).toBeTruthy();
   expect(current.params).toEqual(op.params);
   expect(await repos.operations.forWork(item.id)).toHaveLength(invite ? 2 : 1);
-  const change = (runId, args) => db.query('update pa24.skill_run_call set arguments=$2 where run_id=$1', [runId, JSON.stringify(args)]);
   const prior = (await repos.skillRuns.calls(run.id))[0].arguments;
-  await change(next.id, { ...request, summary: '无关' });
+  await changeCall(next.id, { ...request, summary: '无关' });
   expect(await receipts.recheck(item.id)).toMatchObject([{ outcome: 'unresolved' }]);
-  await change(next.id, request);
-  await change(run.id, { ...prior, summary: '无关' });
+  await changeCall(next.id, request);
+  await changeCall(run.id, { ...prior, summary: '无关' });
   expect(await receipts.recheck(item.id)).toMatchObject([{ outcome: 'unresolved' }]);
-  await change(run.id, prior);
+  await changeCall(run.id, prior);
   expect(await receipts.recheck(item.id)).toMatchObject([{ operationId: op.id, by: 'returned', outcome: 'settled' }]);
   expect(await repos.skillRuns.unresolvedOperations(item.id)).toEqual([]);
   expect(lark).toHaveBeenCalledTimes(invite ? 3 : 2);

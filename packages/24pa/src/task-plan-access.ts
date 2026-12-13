@@ -65,11 +65,12 @@ function readDomains(skill: TaskPlanAuthorization['skill']): Set<SourceDomain> {
 
 // The live dispatcher and the receipt checker must reject conflicting
 // selectors before replacing them with the authorized source.
-function bindPlanWrite(authorization: TaskPlanAuthorization, target: SourceTarget, args: Record<string, unknown>, registry: SourceRegistry) {
+function bindPlanWrite(authorization: TaskPlanAuthorization, target: SourceTarget, args: Record<string, unknown>,
+  registry: SourceRegistry, purpose: 'write' | 'receipt') {
   const selected = authorization.selectors?.[target.domain] ?? {};
   const basis = target.selectedBy === 'explicit' ? { sourceId: selected.sourceId }
     : target.selectedBy === 'mapping' ? { company: selected.company, project: selected.project } : {};
-  registry.assertSelection(target, args, basis);
+  registry.assertSelection(target, args, basis, purpose);
   const { sourceId: _source, company: _company, project: _project, channel: _channel, calendarId: _calendar, _sourceTarget: _target, ...values } = args;
   if ((args.channel && args.channel !== target.platform)
     || (args.calendarId && args.calendarId !== target.resource.id)) throw new Error('本次动作要求的目标超出计划固定授权，请先明确重配计划。');
@@ -84,7 +85,7 @@ export function fixedPlanRequest(authorization: TaskPlanAuthorization, action: s
   if (!write || args.action !== action || !authorization.skill.contract?.actions?.includes(action)) return null;
   const binding = authorization.targets.find(row => row.target.domain === write.domain && row.capability === write.capability);
   if (!binding) return null;
-  try { return bindPlanWrite(authorization, binding.target, args, registry); }
+  try { return bindPlanWrite(authorization, binding.target, args, registry, 'receipt'); }
   catch { return null; }
 }
 
@@ -200,7 +201,7 @@ export class TaskPlanAccess {
     if (!binding) throw new Error('本计划缺少已确认的业务目标。');
     this.checkConnection(binding.target);
     await this.deps.sources.verify(binding.target, scopeCapability(binding.target.domain, binding.capability), true);
-    return bindPlanWrite(authorization, binding.target, args, this.deps.sources);
+    return bindPlanWrite(authorization, binding.target, args, this.deps.sources, 'write');
   }
   private checkAction(action: string): void {
     if (!Object.hasOwn(writes, action) && !reads.has(action) && !planningDrafts.has(action)) throw new Error(`后台动作 ${action} 尚无可核验的固定授权目标；请改为已支持的业务动作后启用。`);

@@ -37,7 +37,7 @@ async function meetingScope(repos: Repos, item: WorkItemRow): Promise<Check | nu
 // session. The continuation snapshot is covered by the rerun request hash.
 async function planRequests(repos: Repos, run: SkillRunRow, registry: SourceRegistry, archived?: SkillRunCall[]) {
   const grant = run.snapshot.plan?.authorization;
-  if (!grant || run.mode !== 'business' || !run.snapshot.tools.includes('pa24_work')) return null;
+  if (!grant?.skill || !Array.isArray(grant.targets) || run.mode !== 'business' || !run.snapshot.tools?.includes('pa24_work')) return null;
   const proof = await planEvidence(repos, run);
   if (proof.workItemId !== run.work_item_id || proof.decision !== 'accepted' || proof.status !== 'started' || !proof.authorizationHash) return null;
   const requests = [];
@@ -71,8 +71,8 @@ async function previousRequests(repos: Repos, run: SkillRunRow, registry: Source
  * case require both the exact original request and a matching current intent. */
 async function planScope(repos: Repos, item: WorkItemRow, registry: SourceRegistry): Promise<Check | null> {
   const run = await repos.skillRuns.latestForWork(item.id);
-  if (!run || run.work_item_id !== item.id || run.session_id !== item.child_session_id
-    || item.skill !== run.snapshot.plan?.authorization.skill.name) return null;
+  const skill = run?.snapshot.plan?.authorization?.skill;
+  if (!run || !skill || run.work_item_id !== item.id || run.session_id !== item.child_session_id || item.skill !== skill.name) return null;
   const current = await planRequests(repos, run, registry);
   if (!current) return null;
   const previous = await previousRequests(repos, run, registry);
