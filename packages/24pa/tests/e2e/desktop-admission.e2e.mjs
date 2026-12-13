@@ -36,8 +36,14 @@ it('桌面交办只向已绑定本地会话提交一次，重启后可关联原�
     await writeFile(scriptPath, JSON.stringify({ steps: [{ text: reply }] }));
     const initial = await boot();
     const bound = await host.api('action', { type: 'workspace.start', setupToken: initial.setupToken });
+    const original = bound.workspace.localSessionId;
+    expect((await open(bound.workspaceBinding)).sessionId).toBe(original);
+    // DSH's New Session action can repurpose a blank 24PA session (#297).
+    await host.remote('session/create', { request: { sessionId: original, cwd: bound.workspace.path } });
+    expect((await host.api('snapshot')).workspace.localSessionId).toBeNull();
     const { sessionId } = await open(bound.workspaceBinding);
-    expect(sessionId).toBe(bound.workspace.localSessionId);
+    expect(sessionId).not.toBe(original);
+    expect((await host.api('snapshot')).workspace.localSessionId).toBe(sessionId);
     const catalog = await host.remote('permissionPresets/catalog', {});
     expect(catalog.options.some(option => option.value === 'auto')).toBe(false);
     expect(llm.requests).toHaveLength(0);

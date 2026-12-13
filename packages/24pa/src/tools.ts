@@ -262,11 +262,24 @@ export function apply(ctx: DshContext) {
     properties: { text: string, start: { type: 'integer', description: '该提及在原文中的起始位置，按 UTF-16 从零计。重复片段必须指定。' } } } };
   register(
     'pa24_workspace',
-    '本地读取或重载工作区。接入企微或设置每日晨报用 setup_preview。缺授权时等本人操作后用 setup_resume 和原 setupIntentId。设置改动展示后，仅本人另发完整确认文字才用 setup_confirm 和对应编号。晨报 ready 后交 reminders 预览，计划另行确认。本人项目用 project_find、project_read、project_material 和 project_history。只有 project_preview 后本人另发完整确认文字才允许 project_confirm。安排项目讨论并整理未完成事项用 meeting_prepare，追问用 meeting_read 或 meeting_list。',
+    '电脑端一句话交办用 desktop_prepare(drafts) 逐项保存本地草稿。desktop_list 查询安排及授权用途。desktop_adjust 调整，desktop_choose 选择，desktop_reverse 撤销或重做，desktop_extract 笔记转待办。仅本地修改，平台同步和启用须在原预览另行确认。本地读取或重载工作区。接入企微或设置每日晨报用 setup_preview。缺授权时等本人操作后用 setup_resume 和原 setupIntentId。设置改动展示后，仅本人另发完整确认文字才用 setup_confirm 和对应编号。晨报 ready 后交 reminders 预览，计划另行确认。本人项目用 project_find、project_read、project_material 和 project_history。只有 project_preview 后本人另发完整确认文字才允许 project_confirm。安排项目讨论并整理未完成事项用 meeting_prepare，追问用 meeting_read 或 meeting_list。',
     {
       action: { type: 'string', enum: ['read', 'reload', 'setup_preview', 'setup_resume', 'setup_confirm',
         'project_find', 'project_read', 'project_material', 'project_history', 'project_preview', 'project_confirm',
+        'desktop_prepare', 'desktop_adjust', 'desktop_list', 'desktop_choose', 'desktop_reverse', 'desktop_extract',
         'meeting_prepare', 'meeting_list', 'meeting_read', 'meeting_confirm', 'meeting_dismiss'] },
+      kind: { type: 'string', enum: ['access', 'brief', 'event', 'todo', 'note'] },
+      target: { type: 'string', enum: ['feishu', 'wecom'] },
+      day: string, repeat: { type: 'string', enum: ['weekdays', 'daily'] }, shiftMinutes: { type: 'integer' },
+      done: { type: 'boolean' }, paused: { type: 'boolean' },
+      drafts: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['kind', 'quote'], properties: {
+        kind: { type: 'string', enum: ['access', 'brief', 'event', 'todo', 'note'] },
+        quote: { type: 'string', description: '逐字引用对应的本人原话，包含该项时间和目标。' },
+        title: { type: 'string', description: '日程、待办、笔记的原文标题。' },
+        day: { type: 'string', description: 'today、tomorrow 或 YYYY-MM-DD，省略承接前项。' },
+        time: string, end: string, body: string, target: { type: 'string', enum: ['feishu', 'wecom'] },
+        repeat: { type: 'string', enum: ['weekdays', 'daily'] },
+      } } },
       meetingId: string, confirmationId: string, sourceId: string, start: string, end: string,
       name: string, projectId: string, noteId: string, versionId: string, projectIntentId: string,
       operation: { type: 'string', enum: ['link', 'revoke', 'cancel'] }, expectedRevision: { type: 'integer' },
@@ -282,6 +295,7 @@ export function apply(ctx: DshContext) {
     async (args, exec) => {
       const role = runtime.roleFor(exec.agent!);
       if (role !== 'local-robot') throw new Error('请在 dsh 的24私助会话中操作。');
+      if (args.action.startsWith('desktop_')) return runtime.desktopWorkspace(args, exec.agent!);
       if (args.action.startsWith('meeting_')) return runtime.meetingWorkspace({ ...args, action: args.action.slice(8) }, exec.agent!);
       if (args.action.startsWith('project_')) return runtime.projectWorkspace(args, exec.agent!);
       if (args.action.startsWith('setup_')) return runtime.setupWorkspace(args, exec.agent!);

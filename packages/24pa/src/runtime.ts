@@ -1,3 +1,5 @@
+import { DesktopConversation } from './desktop-conversation.js';
+import { desktopHandoff } from './desktop-handoff.js';
 import { meetingDetail, assertMeetingSource } from './meeting-material.js';
 import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
 import { noteOperationKey, noteRequest, registerNoteAction, candidateDestination, candidateFingerprint, type CandidateSources } from './candidate-target.js';
@@ -82,6 +84,8 @@ import type { TodoPage } from './todo-page.js';
 import { calendarGrant, calendarReference } from './calendar-reference.js';
 import { bindCalendarInstruction } from './calendar-instruction.js';
 import { projectMeetingWorkId, isProjectMeetingWork, projectMeetingGrant, type ProjectMeetingGrant } from './project-meeting-worker.js';
+import { desktopBind, type DesktopScope } from './desktop-journal.js';
+import { desktopAction, desktopGrant, desktopOwnerInput, desktopRole, desktopWorkId, isDesktopWork, type DesktopApproval } from './desktop-work.js';
 import { ChangedWork, currentWork, panelSourceActions, workActions } from './ontology-business.js';
 import { planQuestionScope } from './accepted-plan-read.js';
 import { isPlanReadWork, planReadCompletion, planReadHold } from './accepted-plan-result.js';
@@ -800,6 +804,45 @@ export class PaRuntime {
     }));
   }
 
+  private readonly desktopConversation = new DesktopConversation();
+
+  async desktopWorkspace(input: Record<string, unknown>, agent?: DshAgent) {
+    const sessionId = this.localSessionId;
+    const binding = agent ? this.workspaceBinding : typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null;
+    return this.executions.run(() => this.gate('desktop:' + sessionId, async () => {
+      this.assertWorkspaceBinding(binding);
+      const workspaceId = this.backupWorkspaceId;
+      if (!binding || !workspaceId || !sessionId || this.dbRef.kind !== 'sqlite' || !this.config)
+        throw new Error('请先在电脑端绑定本地工作区。');
+      const current = () => taskPlanFingerprint([this.planConversationAuthority(), this.sourceHash, this.connectionVersion()]);
+      const authority = current(), { ownerOpenId: owner, timeZone } = this.config;
+      const active = () => {
+        this.assertWorkspaceBinding(binding);
+        if (sessionId !== this.localSessionId || workspaceId !== this.backupWorkspaceId || authority !== current()
+            || this.config?.timeZone !== timeZone || agent && (agent.id !== sessionId || this.roleFor(agent) !== 'local-robot'))
+          throw new Error('原工作区、身份或授权已变化，请重新核对后再办理。');
+      };
+      active();
+      const scope = { workspaceId, sessionId, owner, db: this.dbRef, authority, timeZone,
+        planSessionId: this.accessSessionId ?? undefined, active };
+      if (agent) {
+        const proof = await this.captureOwnerInput(agent);
+        if (proof?.kind !== 'session' || proof.messages.length !== 1 || proof.sourceId !== sessionId)
+          throw new Error('请在当前电脑端会话单独说出要处理的事。');
+        return this.desktopConversation.run(scope, input, proof.messages[0]!);
+      }
+      if (input.op === 'read') return this.desktopConversation.read(scope);
+      if (input.op === 'preview' || input.op === 'confirm' || input.op === 'inspect') {
+        const { op, id, requestId, expectedRevision, fingerprint, confirm } = input;
+        if (typeof id !== 'string' || typeof requestId !== 'string' || requestId.startsWith('chat-') ||
+            typeof expectedRevision !== 'number') throw new Error('请刷新后核对要办理的事项。');
+        return desktopHandoff(this, scope, { op, id, workspaceBinding: binding, requestId, expectedRevision,
+          fingerprint: typeof fingerprint === 'string' ? fingerprint : undefined, confirm: confirm === true });
+      }
+      return this.desktopConversation.run(scope, input);
+    }));
+  }
+
   async meetingWorkspace(input: Record<string, unknown>, agent?: DshAgent) {
     const sessionId = this.localSessionId;
     const binding = agent ? this.workspaceBinding : typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null;
@@ -851,6 +894,34 @@ export class PaRuntime {
       active();
       return chat ? result : { ...result, workspaceBinding: binding };
     }));
+  }
+
+  /** The only writer of a desktop worker proof. Admission and locking the
+   * corresponding draft share the same durable SQLite transaction. */
+  async admitDesktopWork(scope: DesktopScope, approval: DesktopApproval) {
+    scope.active();
+    const resolved = await this.ctx.sessionController.resolveAgent(scope.sessionId);
+    if ('error' in resolved || resolved.agent.id !== this.localSessionId || this.roleFor(resolved.agent) !== 'local-robot'
+      || resolved.agent.session.header.parentSession || resolved.agent.session.header.cwd !== this.workspace?.statePath
+      || this.dbRef !== scope.db || !this.repos) throw new Error('请回到当前工作区的电脑端本人会话确认。');
+    const role = desktopRole(approval), id = desktopWorkId(approval), repos = this.repos;
+    const proof = desktopOwnerInput(approval, this.planConversationAuthority());
+    const { title, instruction } = await this.prepareDelegation({
+      worker: role, title: role === 'tasks' ? '同步待办' : '同步日程',
+      instruction: '仅调用一次 pa24_work，参数为 ' + JSON.stringify({ action: desktopAction(approval) })
+        + '。本人已确认唯一对象和来源，不得添加参数、另行委派或邀请他人。根据真实回执报告平台受理与回读结果。',
+    }, resolved.agent, 'local-robot', proof);
+    return this.workLifecycle.admit(async () => {
+      await desktopBind(scope, { expectedRevision: approval.revision, requestId: approval.requestId, id: approval.itemId, workId: id },
+        async tx => {
+          scope.active();
+          if (!this.sourceRegistry.isOriginalConnection(approval.target) || proof.authority !== this.planConversationAuthority()
+            || !this.config?.enabledWorkers.includes(role)) throw new Error('来源或工作区授权已变化，请重新确认。');
+          await repos.workItems.insert({ id, title, instruction, role, owner_input: proof, origin: 'local',
+            parent_session_id: scope.sessionId, child_session_id: id, delivery: 'local:' + scope.sessionId, status: 'queued' }, tx);
+        });
+      return (await repos.workItems.get(id))!;
+    });
   }
 
   private readonly setupConversation = new SetupConversation(this, {
@@ -4564,7 +4635,7 @@ export class PaRuntime {
   private async invokeWork(handler: WorkerActionHandler, item: WorkItemRow, sessionId: string,
     request: Record<string, unknown>, params: Record<string, unknown>, finishing: boolean, meeting?: ProjectMeetingGrant) {
     const action = String(request.action);
-    if (isProjectMeetingWork(item.id) && !meeting) throw new ChangedWork();
+    if ((isProjectMeetingWork(item.id) || isDesktopWork(item.id)) && !meeting) throw new ChangedWork();
     if (this.dbRef.kind !== 'sqlite' || !Object.hasOwn(workActions, action)) return handler(params, item, this);
     if (Object.keys(request).some(key => key.startsWith('_'))) throw new ChangedWork();
     const { workspaceId, repos } = await this.ontologyWorkspace();
@@ -4776,12 +4847,18 @@ export class PaRuntime {
    * directly, or by the compatible tool — is left to the action's own checks, as before. */
   private async authorizedWorkAction(item: WorkItemRow, action: string, args: Record<string, unknown>):
     Promise<ActionVerdict & { meeting?: ProjectMeetingGrant }> {
-    if (isProjectMeetingWork(item.id)) {
+    if (isProjectMeetingWork(item.id) || isDesktopWork(item.id)) {
       if (this.dbRef.kind !== 'sqlite' || !this.localSessionId || item.parent_session_id !== this.localSessionId) throw new ChangedWork();
       const parent = await this.ctx.sessionController.resolveAgent(this.localSessionId);
       if ('error' in parent || parent.agent.id !== this.localSessionId || this.roleFor(parent.agent) !== 'local-robot') throw new ChangedWork();
-      return projectMeetingGrant({ ...await this.ontologyWorkspace(), sessionId: parent.agent.id,
-        timeZone: this.config!.timeZone, registry: this.sourceRegistry }, item, args);
+      const context = { ...await this.ontologyWorkspace(), sessionId: parent.agent.id,
+        timeZone: this.config!.timeZone, registry: this.sourceRegistry };
+      if (isDesktopWork(item.id)) {
+        if (parent.agent.session.header.parentSession || parent.agent.session.header.cwd !== this.workspace?.statePath
+          || !this.config?.enabledWorkers.includes(item.role)) throw new ChangedWork();
+        return desktopGrant({ ...context, db: this.dbRef }, item, args);
+      }
+      return projectMeetingGrant(context, item, args);
     }
     if (item.origin === 'weixin' && item.role === 'reminders' && !ordinaryWeixinReminder.test(item.id)) {
       const source = item.owner_input;
@@ -6673,7 +6750,7 @@ export class PaRuntime {
       };
       return { workspaceBinding: this.workspaceBinding, configVersion: health.configVersion, readAt: health.readAt,
         schedules, preferenceKey: this.backupWorkspaceId ? hash(JSON.stringify([this.backupWorkspaceId, config.ownerOpenId])) : null,
-        connectors: { feishu: supply('lark'), wecom: supply('wecom') },
+        connectorPackages: this.vendorClis.connectors(), connectors: { feishu: supply('lark'), wecom: supply('wecom') },
         ...appEvidence(health, catalog), ...appTools(this.ctx, config, this.extraToolResolution?.active, lastRead?.state === 'unverified' ? null : lastRead) };
     });
   }
@@ -6911,6 +6988,22 @@ export class PaRuntime {
       lines.push(`${name}：${CLI_SOURCE_LABELS[found.source]}（${found.connector ? `${found.connector}，` : ''}${found.path}）`);
     }
     return { id: 'vendor-cli', state, message: lines.join('；') };
+  }
+
+  /** A blank local session can be claimed by the host under a different preset
+   * (#297). Browsing never reclaims it or materializes a cold conversation. */
+  async desktopSessionId(): Promise<string | null> {
+    const id = this.localSessionId;
+    if (!id || this.closed || this.setupState !== 'ready' || !this.workspace) return null;
+    try {
+      if (this.ctx.sessions.get && !this.ctx.sessions.get(id)) return null;
+      const result = await this.ctx.sessionController.resolveAgent(id);
+      if ('error' in result || result.agent.id !== id || this.localSessionId !== id) return null;
+      return this.roleFor(result.agent) === 'local-robot' ? id : null;
+    } catch {
+      // Unavailable host metadata must not expose history or break the rest of the panel.
+      return null;
+    }
   }
 
   snapshot(): Record<string, unknown> {
