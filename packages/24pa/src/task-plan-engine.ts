@@ -84,10 +84,10 @@ export class TaskPlanEngine {
     if (!/^[a-zA-Z0-9-]{16,100}$/.test(requestId)) throw new Error('缺少有效的运行操作标识。');
     const plan = await context.repos.taskPlans.get(String(input.id));
     if (!plan?.task_config) throw new Error('定时任务不存在或尚未完成迁移。');
-    const generation = `manual:${requestId}`, requestHash = taskPlanFingerprint(input);
+    const generation = `manual:${requestId}`, requestHash = taskPlanFingerprint({ ...input, workspaceBinding: undefined });
     const prior = await context.repos.planTriggers.get(planTriggerId(plan.id, generation, requestId));
     if (prior) {
-      if (prior.snapshot.requestHash !== requestHash) throw new Error('触发操作标识已用于其他内容。');
+      if (prior.snapshot.requestHash !== requestHash && prior.snapshot.requestHash !== taskPlanFingerprint(input)) throw new Error('触发操作标识已用于其他内容。');
       return { trigger: prior, run: prior.run_id ? await context.repos.skillRuns.get(prior.run_id) : null, repeated: true };
     }
     const check = await this.prepared(plan);
@@ -132,6 +132,7 @@ export class TaskPlanEngine {
         await this.admit({ plan, source: 'schedule', generation: scheduleGeneration(reminder.reminder_prompt) ?? 'unverified',
           occurrence: reminder.occurrence_at, triggeredAt: new Date(reminder.occurrence_at), sessionId,
           scheduleId: reminder.schedule_id, messageId: batch.message.id, nativeMessage: batch.message,
+          rejectionCode: canceled.has(batch.message.id) ? 'cancelled' : future ? 'future' : undefined,
           rejection: canceled.has(batch.message.id) ? '原生计划输入已被取消。' : future ? '发生时间尚未到达，拒绝提前执行。' : undefined,
           skipReason: reminder.occurrence_at !== latest.get(group(plan, reminder)) ? '已有更新的触发窗口，旧窗口不补执行。' : undefined });
       }

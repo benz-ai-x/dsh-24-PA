@@ -16,6 +16,7 @@ import { ROLE_TOOLS, agentToolNames } from './local-tool-access.js';
 import { directChild } from './subagent-access.js';
 import type { BusinessToolPolicy } from './business-tool-scope.js';
 import { TaskPlanAccess, taskPlanFingerprint, planAuthorizationScope, itemReadAllowed } from './task-plan-access.js';
+import { assertPlanRun } from './plan-run-access.js';
 import { bridgeScheduleService } from './schedule-bridge.js';
 import { TaskPlanService } from './task-plan-service.js';
 import { SetupConversation } from './setup-conversation.js';
@@ -590,6 +591,7 @@ export class PaRuntime {
       : [this.config!.mode, this.cliPath('wecom')]));
   }
   private readonly taskPlanAccess = new TaskPlanAccess({ sources: this.sourceRegistry,
+    readSources: () => this.dbRef.kind !== 'sqlite' ? undefined : this.config?.mode === 'feishu' ? effectiveSources(this.config).entries : [],
     owner: async channel => {
       if (this.config?.mode !== 'feishu') throw new Error('体验模式不能把飞书、企微或微信的主人设为投递身份。');
       if (channel === 'weixin') return this.weixin.notificationTarget();
@@ -985,7 +987,7 @@ export class PaRuntime {
       budget: this.modelBudgets, host: ctx, packages: this.skillPackages, management: this.skillManagement,
       maxWorkers: () => this.config?.maxWorkers ?? 2,
       context: () => this.workspace && this.workspaceBinding && this.repos
-        ? { cwd: this.workspace.statePath, binding: this.workspaceBinding, repos: this.repos } : null,
+        ? { cwd: this.workspace.statePath, binding: this.workspaceBinding, repos: this.repos, registry: this.sourceRegistry } : null,
       closing: () => this.closed,
       sourceSession: () => this.openLocalSession(),
       tools: async mode => {
@@ -998,10 +1000,14 @@ export class PaRuntime {
       authorizePlan: (configuration, skill, previous) => this.taskPlanAccess.authorize(configuration, skill, previous),
       verifyPlan: async run => {
         const authorization = run.snapshot.plan!.authorization;
-        try { await this.taskPlanAccess.verifyForRun(authorization); } catch (error) {
+        if (this.dbRef.kind === 'sqlite') await assertPlanRun(this.repos!, run, this.workspace!.statePath, this.accessSessionId);
+        try {
+          const prior = this.dbRef.kind === 'sqlite' ? (await this.repos!.skillRuns.get(run.id))?.read_scope : undefined;
+          await this.taskPlanAccess.verifyForRun(authorization, prior);
+        } catch (error) {
           const plan = await this.repos!.taskPlans.get(run.snapshot.plan!.id);
           const old = planAuthorizationScope(run.snapshot.plan!.authorization), current = plan?.task_authorization && planAuthorizationScope(plan.task_authorization);
-          if (plan && current && taskPlanFingerprint([current.targets, current.delivery]) === taskPlanFingerprint([old.targets, old.delivery])) {
+          if (plan && current && taskPlanFingerprint([current.targets, current.readTargets, current.delivery]) === taskPlanFingerprint([old.targets, old.readTargets, old.delivery])) {
             await this.repos!.taskPlans.block(plan.id, { key: 'preflight', kind: 'authorization', reason: (error as Error).message }, plan.revision);
           }
           throw error;
@@ -1082,7 +1088,11 @@ export class PaRuntime {
 
   private capturePlanReads<T>(run: SkillRunRow | undefined, work: () => Promise<T>): Promise<T> {
     const repos = this.repos!;
-    return run?.snapshot.plan ? captureBusinessReads(work, scope => repos.skillRuns.recordReadScope(run.id, scope)) : work();
+    if (!run?.snapshot.plan) return work();
+    const { readTargets, targets } = run.snapshot.plan.authorization;
+    // A mutation may also need to read back its own fixed target.
+    const allowed = readTargets && [...readTargets, ...targets.map(row => row.target)];
+    return captureBusinessReads(work, scope => repos.skillRuns.recordReadScope(run.id, scope), allowed);
   }
 
   async planStep(agent: DshAgent, messages: RunInput[], next: () => Promise<{ kind: 'reject' } | { kind: 'enter'; messages: RunInput[] }>) {
@@ -1629,7 +1639,7 @@ export class PaRuntime {
     // to look at for it. It is started last, once, on the run its acceptance had made.
     const unsubmitted = await admission?.pendingStarts() ?? [];
     await this.workLifecycle.recover(new Set(unsubmitted.map(item => item.id)));
-    await this.modelBudgets.poll();
+    await this.modelBudgets.recover();
     await this.skillRuns.recover(new Set(unsubmitted.map(item => item.id)));
     await admission?.startClaimed(unsubmitted);
     await this.reconcileWeixinInputs();
@@ -3218,6 +3228,8 @@ export class PaRuntime {
     try {
       const run = await repos.workerRuns.current(item.id);
       if (!run || run.status !== 'running' || !config.enabledWorkers.includes(item.role)) return false;
+      // The budget dispatcher owns an outstanding permit, including the lost-receipt window.
+      if ((await repos.modelBudget.releases(run.id)).some(row => row.status === 'ready')) return 'later';
       const control = await repos.runControls.get(run.id);
       // A run held back — stopped, out of time, or waiting for budget — goes on by its own way, not this one.
       if (control && (!canFinishDispatchedStep(control.state) || control.state.blocks.some(block => block.kind === 'budget'))) return false;

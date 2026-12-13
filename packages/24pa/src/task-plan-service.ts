@@ -1,3 +1,4 @@
+import { planEvidence } from './plan-occurrence-evidence.js';
 import type { Repos } from './repo.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
 import type { SkillManagement } from './skill-management.js';
@@ -79,10 +80,22 @@ export class TaskPlanService {
   }
   async inspect(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding), row = await this.required(context, input.id);
+    const offset = Number(input.offset ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('请求记录页码无效。');
+    const page = await context.repos.planTriggers.list(row.id, offset);
+    // Never send the stored native message (which can include other plans)
+    // as the display record for one occurrence.
+    const triggers = context.repos.workPlanning.storage === 'sqlite' ? {
+      total: page.total, offset, rows: await Promise.all(page.rows.map(async trigger => {
+        const evidence = await planEvidence(context.repos, trigger);
+        return { id: trigger.id, plan_id: row.id, status: trigger.status, source: trigger.source, created_at: trigger.created_at,
+          run_id: evidence.runId, evidence };
+      })),
+    } : page;
     return { plan: row, form: row.task_config ? taskPlanForm(row) : null, settings: planSettingsForm(row, context.timeZone), blocks: await context.repos.taskPlans.blocks(row.id),
       migration: await context.repos.taskPlans.migration(row.id),
       legacyHistory: await context.repos.digests.occurrencesOf(row.id),
-      triggers: await context.repos.planTriggers.list(row.id, Math.max(0, Math.floor(Number(input.offset) || 0))),
+      triggers,
       activeRuns: await context.repos.taskPlans.activeRuns(row.id), workspaceBinding: context.binding };
   }
   async reconcile(): Promise<void> {

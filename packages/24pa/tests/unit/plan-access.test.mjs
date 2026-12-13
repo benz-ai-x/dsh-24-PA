@@ -1,0 +1,185 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { SqliteDb } from '../../lib/sqlite.js';
+import { createRepos } from '../../lib/repo.js';
+import { TaskPlanAccess, planAuthorizationFingerprint } from '../../lib/task-plan-access.js';
+import { assertPlanRun } from '../../lib/plan-run-access.js';
+import { TaskPlanEngine } from '../../lib/task-plan-engine.js';
+import { taskPlanDraft } from '../../lib/task-plan.js';
+import { SkillRuns } from '../../lib/skill-runs.js';
+import { SourceRegistry, unknownCapabilities } from '../../lib/source-registry.js';
+import { SourceCalendar } from '../../lib/source-calendar.js';
+import { SourceTodo } from '../../lib/source-todo.js';
+import { captureBusinessReads } from '../../lib/business-read-scope.js';
+import { relayMessage } from '../helpers/relay.mjs';
+import { LEDGER, managedSkill } from '../helpers/superagent-dispatch.mjs';
+
+let db, repos, registry, config, access, primary, connection, owner, check, runs;
+const source = (id, domain = 'calendar') => ({ id, domain, platform: 'feishu', name: id, purpose: 'personal',
+  ownerId: LEDGER.ownerOpenId, resourceKind: domain === 'calendar' ? 'calendar' : 'tasklist',
+  resourceId: id === 'A' ? 'primary' : id, filter: 'all', access: 'readwrite', enabled: true });
+const gate = (_, work) => work();
+beforeEach(async () => {
+  db = new SqliteDb(':memory:');
+  await db.migrate(LEDGER); repos = createRepos(db);
+  config = { timeZone: 'Asia/Shanghai', sources: { version: 1, entries: [source('A'), source('B'), source('todos', 'todo')],
+    defaults: { calendar: 'A', todo: 'todos' }, mappings: [], meetingDurationMinutes: 60 } };
+  primary = 'cal-1'; connection = 'first'; owner = LEDGER.ownerOpenId;
+  check = vi.fn(async row => ({ state: 'verified', checkedAt: new Date().toISOString(),
+    identity: { platform: 'feishu', ownerId: owner, authority: 'app:original' },
+    resource: { kind: row.resourceKind, id: row.resourceId === 'primary' ? primary : row.resourceId },
+    capabilities: { ...unknownCapabilities(), read: 'allowed', create: 'allowed' }, message: '已核验' }));
+  registry = new SourceRegistry({ config: () => config, repo: () => repos.sources, gate, connectionHash: () => connection, probe: check });
+  await registry.synchronize();
+  access = new TaskPlanAccess({ sources: registry, readSources: () => config.sources.entries, owner: async () => { throw Error('未选择投递'); } });
+});
+afterEach(async () => { runs?.dispose(); await db.close(); });
+
+const grant = (...actions) => access.authorize({ selectors: {}, delivery: { channel: 'none' } }, {
+  id: 'managed:calendar', name: 'calendar', versionId: 'v1', packageHash: 'same', tools: ['pa24_work'],
+  contract: { mode: 'business', actions }, resources: ['SKILL.md'],
+}, null);
+async function captured(authorization, work) {
+  let scope;
+  const result = await captureBusinessReads(work, async value => { scope = value; }, authorization.readTargets);
+  return { result, scope };
+}
+const range = { from: '2026-12-13T01:00:00.000Z', to: '2026-12-13T03:00:00.000Z' };
+function readers(domain, read) {
+  const deps = { config: () => config, registry, projection: () => repos.sourceProjection, read, gate,
+    localTasks: async () => [], relations: async () => [] };
+  const service = domain === 'calendar' ? new SourceCalendar(deps) : new SourceTodo(deps);
+  return (id, refresh = true) => service.query({ ...(domain === 'calendar' ? range : {}), ...(id ? { sourceId: id } : {}) }, refresh);
+}
+
+it('只读授权覆盖全部已登记的相关来源，默认写入目标改变不影响旧计划，新增来源不自动开放', async () => {
+  const authorization = await grant('calendar_query', 'calendar_create');
+  expect(authorization.targets.map(row => row.target.sourceId)).toEqual(['A']);
+  expect(authorization.readTargets.map(target => target.sourceId)).toEqual(['A', 'B']);
+  const copy = structuredClone(authorization);
+  copy.checkedAt = copy.targets[0].target.checkedAt = copy.readTargets[0].checkedAt = 'later';
+  expect(planAuthorizationFingerprint(copy)).toBe(planAuthorizationFingerprint(authorization));
+  copy.readTargets[0].resource.id = 'another';
+  expect(planAuthorizationFingerprint(copy)).not.toBe(planAuthorizationFingerprint(authorization));
+  config.sources.defaults.calendar = 'B';
+  config.sources.entries.push(source('C')); await registry.synchronize();
+  expect(await access.action(authorization, 'calendar_create', {})).toMatchObject({ sourceId: 'A' });
+  const read = vi.fn(async (_, query) => ({ query, state: 'complete', observedAt: new Date(), items: [] }));
+  const query = readers('calendar', read);
+  const { result, scope } = await captured(authorization, () => query('B'));
+  expect(result).toMatchObject({ total: 0, fresh: true, complete: true });
+  expect(scope.targets.map(target => target.sourceId)).toEqual(['B']);
+  const denied = await captured(authorization, () => query('C'));
+  expect(denied.result).toMatchObject({ total: null, fresh: false, sources: [{ state: 'failed', reason: expect.stringContaining('已确认') }] });
+  expect(denied.scope).toMatchObject({ complete: false, targets: [] });
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(check.mock.calls.some(([row]) => row.id === 'C')).toBe(false);
+});
+
+it.each(['calendar', 'todo'])('%s 来源故障、部分读取、撤权不泄露旧缓存，完整空结果可核实', async domain => {
+  const calendar = domain === 'calendar', id = calendar ? 'A' : 'todos';
+  const authorization = await grant(calendar ? 'calendar_query' : 'task_list');
+  const item = (nativeId, summary) => ({ nativeId, active: true,
+    locator: calendar ? { eventId: nativeId, calendarId: primary } : { guid: nativeId },
+    startTime: calendar ? new Date(range.from) : null, endTime: calendar ? new Date(range.to) : null,
+    roles: { complete: true, values: [] }, capabilities: {}, body: { summary, status: 'open' } });
+  const observedAt = new Date();
+  const read = vi.fn().mockImplementationOnce(async () => ({ query: calendar ? range : { from: null, to: null },
+    state: 'complete', observedAt, items: [item('old', '旧正文')] }));
+  const query = readers(domain, read), perform = () => captured(authorization, () => query(id));
+  expect((await perform()).result).toMatchObject({ total: 1, fresh: true });
+  for (const state of ['throw', 'failed', 'partial']) {
+    read.mockImplementationOnce(async () => {
+      if (state === 'throw') throw Error('来源不可用');
+      return { query: calendar ? range : { from: null, to: null }, state, observedAt, reason: '范围不完整',
+        items: state === 'partial' ? [item('new', '本次所见')] : [] };
+    });
+    const { result, scope } = await perform();
+    expect(result).toMatchObject({ fresh: false, total: null, complete: false, count: state === 'partial' ? 1 : 0 });
+    expect(JSON.stringify(result)).not.toContain('旧正文');
+    expect(scope.complete).toBe(false);
+    expect(scope.targets.map(target => target.sourceId)).toEqual(state === 'partial' ? [id] : []);
+  }
+  expect(JSON.stringify(await query(id, false))).toContain('旧正文');
+  owner = 'another-owner';
+  const denied = await perform();
+  expect(denied.result.sources[0].state).toBe('failed');
+  expect(JSON.stringify(denied.result)).not.toMatch(/旧正文|本次所见/);
+  expect(denied.scope).toMatchObject({ complete: false, targets: [] });
+  owner = LEDGER.ownerOpenId;
+  read.mockResolvedValueOnce({ query: calendar ? range : { from: null, to: null }, state: 'complete', observedAt, items: [] });
+  expect((await perform()).result).toMatchObject({ total: 0, complete: true, fresh: true });
+});
+
+it('原授权核对真实资源、身份与登记代次，既有授权缺失的字段不从新默认补造', async () => {
+  const authorization = await grant('calendar_query');
+  const old = structuredClone(authorization); delete old.readTargets;
+  const configOfPlan = { selectors: {}, delivery: { channel: 'none' } };
+  expect(await access.authorize(configOfPlan, old.skill, old)).not.toHaveProperty('readTargets');
+  connection = 'other';
+  await expect(access.verifyForRun(authorization)).rejects.toThrow(/接入配置/);
+  connection = 'first'; primary = 'cal-2';
+  await expect(access.verifyForRun(authorization)).rejects.toThrow(/资源已改变/);
+  await expect(access.verifyForRun(old, { version: 1, complete: true, targets: authorization.readTargets })).rejects.toThrow(/资源已改变/);
+  primary = 'cal-1'; config.sources.entries.shift(); await registry.synchronize();
+  config.sources.entries.unshift(source('A')); await registry.synchronize();
+  await expect(access.verifyForRun(authorization)).rejects.toThrow(/重新登记/);
+});
+
+const identity = () => ({ requestId: randomUUID(), requestHash: randomUUID() });
+async function queued() {
+  const { entry, version } = await managedSkill(db, { tools: ['pa24_work'], actions: ['calendar_query'] });
+  const sessionId = 'access', binding = 'workspace', cwd = LEDGER.workspacePath, context = () => ({ binding, repos, cwd, sessionId });
+  const startBusiness = vi.fn(), available = { tools: ['pa24_work'], permission: 'granted', enabled: true };
+  const events = [];
+  const sessions = { get: id => ({ id, header: { cwd, parentSession: sessionId }, ownEvents: () => events }), flush: async () => true };
+  runs = new SkillRuns({ context, host: { sessions }, startBusiness,
+    packages: { capture: async () => version.package_data, check: async () => [] }, permissionHash: () => available.permission,
+    checkBusiness: () => { if (!available.enabled) throw Error('已撤销业务 Skill 放行'); },
+    tools: async () => available.tools, verifyPlan: async run => {
+      await assertPlanRun(repos, run, cwd, sessionId);
+      await access.verifyForRun(run.snapshot.plan.authorization, run.read_scope);
+    }, detached: work => work(), control: work => work() });
+  const draft = taskPlanDraft({ title: '日历简报', skillId: 'managed:' + entry.id, timing: { type: 'daily' } }, config.timeZone);
+  const saved = await repos.taskPlans.save({ ...identity(), ...draft, skill: entry.name, sessionId });
+  const prepared = await runs.preparePlan(draft.configuration, sessionId);
+  const authorization = await access.authorize(draft.configuration, prepared.skill, null);
+  const plan = await repos.taskPlans.authorize({ ...identity(), id: saved.id, expectedRevision: saved.revision, authorization });
+  const engine = new TaskPlanEngine({ context, skills: runs, access, permissionHash: () => available.permission });
+  const input = { workspaceBinding: binding, id: plan.id }, preview = await engine.previewRun(input);
+  const { run } = await engine.runNow({ ...input, requestId: randomUUID(), confirm: true, fingerprint: preview.fingerprint });
+  expect(run.status).toBe('pending');
+  return { run, available, startBusiness, events };
+}
+it.each(['role', 'tool', 'permission', 'resource', 'identity', 'package', 'work'])('排队后 %s 改变，重启不启动原运行', async kind => {
+  const { run, available, startBusiness } = await queued();
+  await assertPlanRun(repos, run, LEDGER.workspacePath, 'access');
+  if (kind === 'role') available.enabled = false;
+  if (kind === 'tool') available.tools = [];
+  if (kind === 'permission') available.permission = 'changed';
+  if (kind === 'resource') primary = 'moved';
+  if (kind === 'identity') owner = 'another-owner';
+  if (kind === 'package') {
+    run.snapshot.package.files[0].content = 'AA==';
+    await db.query('update pa24.skill_run set snapshot = $2 where id = $1', [run.id, JSON.stringify(run.snapshot)]);
+  }
+  if (kind === 'work') await db.query("update pa24.work_item set role = 'calendar' where id = $1", [run.work_item_id]);
+  await runs.recover();
+  expect(startBusiness).not.toHaveBeenCalled();
+  expect(await repos.skillRuns.get(run.id)).toMatchObject({ status: 'stopped', stop_reason: 'blocked', progress: expect.stringContaining('核验失败') });
+  expect(await repos.planTriggers.get(run.request_id)).toMatchObject({ status: 'skipped', run_id: run.id });
+});
+
+it('已采用首条输入的预算唤醒也复验，来源停用后保留同一等待运行及独立阻断原因', async () => {
+  const { run, events } = await queued();
+  const first = relayMessage(run.source_session_id, [{ type: 'text', text: `[24PA skill run: ${run.id}]` }]);
+  events.push({ type: 'agent/inbox/spliced', data: { inserted: [first] } }, { type: 'user/message', data: first });
+  await repos.skillRuns.input(run.id, first, true, run.session_id);
+  await repos.skillRuns.claimLaunch(run.id, '已启动');
+  await repos.skillRuns.transition(run.id, 'waiting', '等待预算核对');
+  expect(await runs.resumeBudgetInput(run.id, run.session_id)).toBe(false);
+  config.sources.entries[0].enabled = false;
+  expect(await runs.resumeBudgetInput(run.id, run.session_id)).toBe(true);
+  expect(await repos.skillRuns.get(run.id)).toMatchObject({ status: 'waiting', progress: expect.stringContaining('已变更') });
+  expect((await repos.runControls.get(run.id)).state.blocks).toMatchObject([{ key: 'current-plan', kind: 'authorization' }]);
+});

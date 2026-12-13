@@ -4,7 +4,7 @@ import { LarkCliError } from './lark.js';
 import { createHash } from 'node:crypto';
 import { effectiveSources, selectSource, sourceScopeFingerprint, SourceError, type LegacySourceConfiguration, type SourceDomain, type SourcePlatform, type SourceRegistration, type SourceSelector } from './source-config.js';
 import type { SourceRepo, SourceEvidenceRow, SourceRegistrationRow } from './repo/source.js';
-import { recordBusinessSource } from './business-read-scope.js';
+import { assertBusinessSource, recordBusinessSource } from './business-read-scope.js';
 
 // Persist only local diagnostics. Platform strings may contain OAuth URLs or
 // private command output and this evidence is also visible to the assistant.
@@ -73,6 +73,7 @@ export function sourceIdentityKey(identity: SourceIdentity): string {
 
 export class SourceRegistry {
   constructor(private readonly deps: SourceRegistryDeps) {}
+  isOriginalConnection(target: SourceTarget): boolean { return this.deps.connectionHash(target.platform) === target.connectionHash; }
   async synchronize(): Promise<void> { await this.deps.repo().synchronize(effectiveSources(this.deps.config())); }
 
   /** Browsing only reads stored evidence; no implicit CLI or model invocation. */
@@ -120,8 +121,9 @@ export class SourceRegistry {
   /** Resolve once at authorization time; the snapshot survives future default changes.
    * Object mutations can require a writable registration while proving only
    * scope readability; the adapter must still check the actual object. */
-  async bind(domain: SourceDomain, selector: SourceSelector = {}, capability: SourceCapability = 'create', writable = capability !== 'read'): Promise<SourceTarget> {
+  async bind(domain: SourceDomain, selector: SourceSelector = {}, capability: SourceCapability = 'create', writable = capability !== 'read', record: 'binding' | 'observation' = 'binding'): Promise<SourceTarget> {
     const { source, reason } = selectSource(effectiveSources(this.deps.config()), domain, selector, writable || capability !== 'read');
+    assertBusinessSource(source.id);
     const connection = this.deps.connectionHash(source.platform);
     const proof = await this.check(source.id);
     this.assertCapability(proof, capability, source.name);
@@ -130,7 +132,8 @@ export class SourceRegistry {
     if (!current || row.removed || row.scope_hash !== sourceScopeFingerprint(source) || sourceScopeFingerprint(current) !== row.scope_hash || connection !== this.deps.connectionHash(source.platform)) throw new SourceError('目标解析期间来源已变更，请重新确认。');
     const target: SourceTarget = { sourceId: source.id, domain, platform: source.platform, identity: proof.identity!, identityKey: sourceIdentityKey(proof.identity!), resource: proof.resource!,
       registrationRevision: row.revision, scopeHash: row.scope_hash, connectionHash: connection, selectedBy: reason, permission: { capability, verdict: proof.capabilities[capability] }, checkedAt: proof.checkedAt };
-    recordBusinessSource(target);
+    if (record === 'binding') recordBusinessSource(target);
+    else assertBusinessSource(target.sourceId, target);
     return target;
   }
 
@@ -148,6 +151,7 @@ export class SourceRegistry {
 
   /** Current registration and actual permissions may only narrow an existing authorization. */
   async verify(target: SourceTarget, capability: SourceCapability, writable = capability !== 'read'): Promise<SourceEvidence> {
+    assertBusinessSource(target.sourceId, target);
     const source = effectiveSources(this.deps.config()).entries.find(row => row.id === target.sourceId);
     if (!source || !source.enabled || sourceScopeFingerprint(source) !== target.scopeHash) throw new SourceError('原目标的来源、接入身份或授权范围已变更；需明确修复或重配，不能改投新默认。');
     if ((writable || capability !== 'read') && source.access !== 'readwrite') throw new SourceError('原来源已改为只读。');

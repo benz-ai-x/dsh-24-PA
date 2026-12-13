@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { SourceMembershipRow, SourceObservation } from './repo/source-projection.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { SourceTarget } from './source-registry.js';
 
@@ -9,7 +11,7 @@ export interface BusinessReadScope { version: 1; complete: boolean; targets: Sou
 export class IncompleteReadScope extends Error {
   constructor() { super('原结果没有完整的业务读取来源依据，不能在微信披露，请在电脑端查看。'); this.name = 'IncompleteReadScope'; }
 }
-const active = new AsyncLocalStorage<BusinessReadScope>();
+const active = new AsyncLocalStorage<{ scope: BusinessReadScope; allowed?: SourceTarget[] }>();
 export const emptyBusinessReadScope = (): BusinessReadScope => ({ version: 1, complete: true, targets: [] });
 
 const targetKey = (target: SourceTarget) => JSON.stringify([target.sourceId, target.domain, target.platform,
@@ -23,16 +25,42 @@ export function mergeBusinessReadScopes(...scopes: Array<BusinessReadScope | nul
   result.targets = [...targets.values()];
   return result;
 }
+/** Plan reads may narrow the approved set, never follow a new default or registration. */
+export function mayReadBusinessSource(id: string, target?: SourceTarget): boolean {
+  const allowed = active.getStore()?.allowed;
+  return !allowed || allowed.some(row => row.sourceId === id && (!target || targetKey(row) === targetKey(target)));
+}
+export function capturingBusinessReads(): boolean { return active.getStore() !== undefined; }
+export function assertBusinessSource(id: string, target?: SourceTarget): void {
+  if (!mayReadBusinessSource(id, target)) throw new Error('来源不在计划已确认的身份和资源范围内，请核验原来源或重配计划。');
+}
 export function recordBusinessSource(target: SourceTarget): void {
-  const scope = active.getStore(); if (!scope) return;
+  const scope = active.getStore()?.scope; if (!scope) return;
+  assertBusinessSource(target.sourceId, target);
   if (!scope.targets.some(row => targetKey(row) === targetKey(target))) scope.targets.push(structuredClone(target));
 }
-export function unverifiedBusinessRead(): void { const scope = active.getStore(); if (scope) scope.complete = false; }
+export function unverifiedBusinessRead(): void { const scope = active.getStore()?.scope; if (scope) scope.complete = false; }
+
+/** A partial scan deliberately keeps old memberships for local browsing.
+ * A plan may use only records actually returned by this call, even if a
+ * concurrent observation, or an old cache, has the same timestamp. */
+export function businessObservation(target: SourceTarget, read: SourceObservation) {
+  if (read.state !== 'complete') unverifiedBusinessRead();
+  if (read.state === 'failed') return;
+  recordBusinessSource(target);
+  return { target, observedAt: read.observedAt, items: new Map(read.items.map(item => [item.nativeId, item])) };
+}
+export function matchesBusinessObservation(row: SourceMembershipRow, live: ReturnType<typeof businessObservation>): boolean {
+  const item = live?.items.get(row.native_id);
+  return !!live && !!item?.active && row.identity_key === live.target.identityKey
+    && row.observed_at.getTime() === live.observedAt.getTime() && isDeepStrictEqual(item.body, row.body)
+    && isDeepStrictEqual(item.locator, row.locator);
+}
 
 /** Save before a tool result or template result can leave the operation. */
-export async function captureBusinessReads<T>(work: () => Promise<T>, save: (scope: BusinessReadScope) => Promise<void>): Promise<T> {
+export async function captureBusinessReads<T>(work: () => Promise<T>, save: (scope: BusinessReadScope) => Promise<void>, allowed?: SourceTarget[]): Promise<T> {
   const scope = emptyBusinessReadScope();
-  return active.run(scope, async () => {
+  return active.run({ scope, allowed }, async () => {
     let outcome: T;
     try { outcome = await work(); }
     catch (error) {

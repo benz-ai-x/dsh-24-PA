@@ -7,7 +7,7 @@ import { activeTodoPerson } from './source-todo-reader.js';
 import { buildTodoPage, type TodoPage, type TodoRead } from './todo-page.js';
 import { localDay } from './calendar-time.js';
 import { isDeepStrictEqual } from 'node:util';
-import { recordBusinessSource, unverifiedBusinessRead } from './business-read-scope.js';
+import { businessObservation, capturingBusinessReads, matchesBusinessObservation, mayReadBusinessSource, recordBusinessSource, unverifiedBusinessRead } from './business-read-scope.js';
 
 export type TodoRole = 'all' | 'responsible' | 'following' | 'assigned' | 'creator';
 
@@ -74,13 +74,16 @@ export class SourceTodo {
 
   /** Legacy projections without an original identity cannot lend today's
    * default identity to a historical result. */
-  async recordLocalReadScope(tasks: TaskRow[]): Promise<void> {
+  async recordLocalReadScope(tasks: TaskRow[]): Promise<TaskRow[]> {
+    if (!capturingBusinessReads()) return tasks;
+    const visible: TaskRow[] = [];
     for (const task of tasks) {
-      const reference = await this.localReference(task);
-      // One task without a receipt makes the whole scope unverifiable, whatever the others prove: stop reading there.
-      if (!reference?.target) { unverifiedBusinessRead(); return; }
-      recordBusinessSource(reference.target);
+      const target = (await this.localReference(task))?.target;
+      if (!target || !mayReadBusinessSource(target.sourceId, target)) { unverifiedBusinessRead(); continue; }
+      recordBusinessSource(target);
+      visible.push(task);
     }
+    return visible;
   }
 
   private selected(args: Record<string, unknown>, invalid: string[]): SourceRegistration[] {
@@ -110,19 +113,22 @@ export class SourceTodo {
     const projectTasks = args.projectId === undefined ? null : await this.deps.projectTasks?.(String(args.projectId)) ?? [];
     const objects = new Map<string, { row: SourceMembershipRow; locations: any[]; match: boolean; stale: boolean }>();
     const sources = [];
-    const reads = capture && new Map<string, TodoRead>();
+    const reads = capture || capturingBusinessReads() ? new Map<string, TodoRead>() : undefined;
     for (const source of selected) {
       const stored = snapshot.entries.find(row => row.id === source.id);
       const scope = { sourceId: source.id, registrationRevision: stored?.revision ?? 0, scopeHash: sourceScopeFingerprint(source) };
       let failure: string | null = null, refreshed = false;
       if (refresh && source.enabled) try {
         await this.deps.gate(`source-todo:${source.id}`, async () => {
-          const target = await this.deps.registry.bind('todo', { sourceId: source.id }, 'read');
+          const target = await this.deps.registry.bind('todo', { sourceId: source.id }, 'read', false, 'observation');
           if (target.registrationRevision !== scope.registrationRevision || target.scopeHash !== scope.scopeHash) throw new Error('查询期间来源已改变，请重试。');
           const read = await this.deps.read(target);
           await this.deps.projection().observe(target, read);
-          if (read.state !== 'failed') reads?.set(source.id, { target, observedAt: read.observedAt,
-            items: new Map(read.items.map(item => [item.nativeId, item])) });
+          if (reads) {
+            const live = businessObservation(target, read);
+            if (live) reads.set(source.id, live);
+            else failure = read.reason ?? '待办读取失败，未采用旧缓存。';
+          }
         }); refreshed = true;
       } catch (error) { failure = (error as Error).message; }
       if (source.enabled && (!refreshed || failure)) unverifiedBusinessRead();
@@ -134,12 +140,7 @@ export class SourceTodo {
       // An interactive reply can only include objects read under this call's identity.
       // A failed or partial scan leaves historical memberships for the local history panel.
       const live = reads?.get(source.id);
-      const visible = reads && refresh ? cache.items.filter(row => {
-        const item = live?.items.get(row.native_id);
-        return live && item?.active && row.identity_key === live.target.identityKey
-          && row.observed_at.getTime() === live.observedAt.getTime() && isDeepStrictEqual(item.body, row.body)
-          && isDeepStrictEqual(item.locator, row.locator);
-      }) : cache.items;
+      const visible = reads && (refresh || capturingBusinessReads()) ? cache.items.filter(row => matchesBusinessObservation(row, live)) : cache.items;
       const rows = visible.map(row => {
         const assigned = relations.some(operation => {
           const target = operation.params.sourceTarget as SourceTarget | undefined;
