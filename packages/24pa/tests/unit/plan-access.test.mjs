@@ -11,6 +11,7 @@ import { SourceRegistry, unknownCapabilities } from '../../lib/source-registry.j
 import { OperationReceipts } from '../../lib/operation-receipts.js';
 import { ExternalOperations } from '../../lib/external-operations.js';
 import { SourceCalendarWrites } from '../../lib/source-calendar-writes.js';
+import { SourceTodoWrites } from '../../lib/source-todo-writes.js';
 import { SourceCalendar } from '../../lib/source-calendar.js';
 import { SourceTodo } from '../../lib/source-todo.js';
 import { captureBusinessReads } from '../../lib/business-read-scope.js';
@@ -237,23 +238,30 @@ it('已采用首条输入的预算唤醒也复验，来源停用后保留同一�
   expect((await repos.runControls.get(run.id)).state.blocks).toMatchObject([{ key: 'current-plan', kind: 'authorization' }]);
 });
 
-it('计划已获平台回执而补账中断，按原决定补记一次，不以当前配置或其他运行代替', async () => {
-  const action = 'calendar_create';
+async function plannedCreate(input = {}) {
+  const action = input.action ?? 'calendar_create';
   const { run } = await queued([action]);
   const item = await repos.workItems.get(run.work_item_id);
   expect(await repos.skillRuns.claimLaunch(run.id, '启动')).toBe(true);
-  const args = { action, summary: '原计划', start: range.from, end: range.to };
+  const args = { action, summary: '原计划', ...(action === 'calendar_create' && { start: range.from, end: range.to }), ...input };
   await repos.skillRuns.beginCall(run.id, 'original', 'pa24_work', args);
   const bound = await access.action(run.snapshot.plan.authorization, action, args);
   const external = new ExternalOperations(() => repos.operations);
   const lark = vi.fn(async () => ({ data: { event: { event_id: 'original-event', summary: args.summary } } }));
   const reader = { object: vi.fn(async () => { throw Error('已知回执可补记，回读另行核验'); }) };
-  const writer = new SourceCalendarWrites({ config: () => config, registry, reader, repos: () => repos, external, gate, lark });
+  const Writer = action === 'calendar_create' ? SourceCalendarWrites : SourceTodoWrites;
+  const writer = new Writer({ config: () => config, registry, reader, repos: () => repos, external, gate, lark });
+  const receipts = new OperationReceipts({ repos: () => repos, checkedWorkspace: async () => repos, registry,
+    inFlight: id => external.inFlight(id), reader: () => reader, calendar: () => writer, todoReader: () => reader,
+    todo: () => writer, sanitize: value => value });
+  return { run, item, bound, lark, reader, writer, receipts };
+}
+
+it('计划已获平台回执而补账中断，按原决定补记一次，不以当前配置或其他运行代替', async () => {
+  const { run, item, bound, lark, reader, writer, receipts } = await plannedCreate();
   vi.spyOn(repos.sourceProjection, 'recordReceipt').mockRejectedValueOnce(Error('本地补账中断'));
   await expect(writer.write(item, 'create', bound)).rejects.toThrow(/本地补账中断/);
   const [op] = await repos.operations.forWork(item.id);
-  const receipts = new OperationReceipts({ repos: () => repos, checkedWorkspace: async () => repos, registry,
-    inFlight: id => external.inFlight(id), reader: () => reader, calendar: () => writer, sanitize: value => value });
   expect(await repos.operations.unsettledWork()).toEqual([item.id]);
   await expect(repos.skillRuns.checkNewWork(run.skill_id)).rejects.toThrow(/待核对/);
   const restore = params => db.query('update pa24.action_operation set params=$2 where id=$1', [op.id, JSON.stringify(params)]);
@@ -275,4 +283,71 @@ it('计划已获平台回执而补账中断，按原决定补记一次，不以�
   expect((await repos.skillRuns.get(run.id)).status).toBe('running');
   expect((await repos.skillRuns.calls(run.id))[0].status).toBe('running');
   expect((await db.query('select id from pa24.outbox')).rows).toEqual([]);
+});
+
+it('计划邀请只能补记原创建下的完整回执，原事件、来源、名单不符或答复丢失时不补发', async () => {
+  const attendees = ['ou_A', 'ou_B'];
+  const { item, bound, lark, writer, receipts } = await plannedCreate({ attendees, instruction: '请邀请两位' });
+  const accepted = attendees.map(user_id => ({ user_id, type: 'user', attendee_id: 'accepted-' + user_id }));
+  const answer = { _externalResult: { data: { attendees: accepted } } };
+  lark.mockResolvedValueOnce({ data: { event: { event_id: 'original-event' } } }).mockResolvedValueOnce(answer._externalResult);
+  const created = await writer.write(item, 'create', bound);
+  expect(created.invitation.state).toBe('succeeded');
+  const invite = await repos.operations.get(created.operationId + ':invite');
+  const reset = (params, receipt) => db.query("update pa24.action_operation set status='running', params=$2, receipt=$3 where id=$1",
+    [invite.id, JSON.stringify(params), JSON.stringify(receipt)]);
+  const other = await registry.bind('calendar', { sourceId: 'B' }, 'create');
+  for (const [patch, reply] of [
+    [{ eventId: 'another-event' }, answer], [{ sourceTarget: other }, answer], [{ attendees: ['ou_A'] }, answer],
+    [{}, {}], [{}, { _externalResult: { data: { attendees: accepted.slice(0, 1) } } }],
+  ]) {
+    await reset({ ...invite.params, ...patch }, reply);
+    expect(await receipts.recheck(item.id, true)).toMatchObject([{ operationId: invite.id, outcome: 'unresolved' }]);
+    expect(await repos.skillRuns.unresolvedOperations(item.id)).toHaveLength(1);
+  }
+  await reset(invite.params, answer);
+  await receipts.recover();
+  expect(await repos.operations.get(invite.id)).toMatchObject({ status: 'succeeded',
+    receipt: { eventId: created.eventId, sourceTarget: invite.params.sourceTarget, attendees, settledBy: 'returned' } });
+  expect(await receipts.recheck(item.id, true)).toEqual([]);
+  expect(lark).toHaveBeenCalledTimes(2);
+  expect(await repos.skillRuns.unresolvedOperations(item.id)).toHaveLength(0);
+});
+
+it.each(['calendar_create', 'task_create'])('%s 核对前比对原调用、请求和实际写入字段，不能认领另一件相似对象', async action => {
+  const { item, writer, lark, reader, receipts, bound, run } = await plannedCreate({ action });
+  lark.mockRejectedValueOnce(Error('平台答复丢失'));
+  await expect(writer.write(item, 'create', bound)).rejects.toThrow(/答复丢失/);
+  const [op] = await repos.operations.forWork(item.id);
+  const p = op.params;
+  const calendar = action === 'calendar_create';
+  let summary = '其他对象';
+  const lookup = vi.fn(async () => {
+    const body = { summary, start: range.from, end: range.to, dueAt: null, dueDate: null, dueHasTime: false,
+      assignees: [{ id: owner, state: 'active' }] };
+    const found = { nativeId: 'native', active: true, roles: { values: ['organizer', 'creator'] }, body,
+      locator: { eventId: 'native', organizerCalendarId: 'cal-1', reminders: [{ minutes: 5 }] } };
+    return calendar ? { state: 'complete', items: [found] } : [found];
+  });
+  if (calendar) reader.read = lookup;
+  else reader.createdWithToken = lookup;
+  const write = patch => db.query('update pa24.action_operation set params=$2 where id=$1', [op.id, JSON.stringify({ ...p, ...patch })]);
+  const changes = calendar ? [{ summary }, { start: range.to }, { end: range.from }, { reminderMinutes: [15] }]
+    : [{ summary }, { values: { ...p.values, summary } }, { due: null }, { assigneeIds: ['other'] }];
+  for (const patch of changes) {
+    await write(patch);
+    expect(await receipts.recheck(item.id, true)).toMatchObject([{ outcome: 'unresolved' }]);
+    expect((await repos.operations.get(op.id)).status).toBe('unknown');
+  }
+  await write({});
+  const call = (await repos.skillRuns.calls(run.id))[0];
+  const changeCall = args => db.query('update pa24.skill_run_call set arguments=$2 where run_id=$1', [run.id, JSON.stringify(args)]);
+  await changeCall({ ...call.arguments, summary });
+  expect(await receipts.recheck(item.id, true)).toMatchObject([{ outcome: 'unresolved' }]);
+  expect(lookup).not.toHaveBeenCalled();
+  await changeCall(call.arguments);
+  summary = p.summary;
+  expect(await receipts.recheck(item.id, true)).toMatchObject([{ outcome: 'settled', by: 'found' }]);
+  expect(lookup).toHaveBeenCalledTimes(1);
+  expect(lark).toHaveBeenCalledTimes(1);
 });

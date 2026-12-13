@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { competingCreate, type CalendarProof } from './source-write-proof.js';
 import type { PaConfig } from './config.js';
 import { effectiveSources, selectSource, sourceScopeFingerprint, SourcePreparationError } from './source-config.js';
@@ -112,7 +113,7 @@ export class SourceCalendarWrites {
   }
 
   async write(item: WorkItemRow, kind: CalendarMutation, args: Record<string, unknown>, override?: string, guard?: CalendarWriteGuard): Promise<unknown> {
-    const request = Object.fromEntries(requestFields.filter(key => args[key] !== undefined).map(key => [key, args[key]]));
+    const request = SourceCalendarWrites.request(args);
     const requestHash = hash(JSON.stringify(canonical(request)));
     let id = override ?? `source-calendar:${kind}:${item.id}:${requestHash}`;
     return this.deps.gate(`source-calendar-intent:${override ?? item.id}`, async () => {
@@ -338,7 +339,7 @@ export class SourceCalendarWrites {
   }
 
   private async prepare(kind: CalendarMutation, args: Record<string, unknown>): Promise<Record<string, any>> {
-    const config = this.deps.config(), defaultsUsed: string[] = [];
+    const config = this.deps.config();
     const timeZone = String(args.timeZone ?? config.timeZone);
     new Intl.DateTimeFormat('en', { timeZone }).format();
     let target: SourceTarget, eventId = String(args.eventId ?? '');
@@ -367,6 +368,35 @@ export class SourceCalendarWrites {
     }
     const source = effectiveSources(config).entries.find(source => source.id === target.sourceId)!;
     if (source.access !== 'readwrite') throw new Error('原来源登记为只读，不能变更对象。');
+    return { sourceTarget: target, sourceName: source.name, registeredResourceId: source.resourceId, channel: target.platform,
+      calendarId: target.resource.id, receiptFormat: `${target.platform}-calendar-v1`, kind, eventId,
+      ...SourceCalendarWrites.values(kind, args, target, timeZone, effectiveSources(config).meetingDurationMinutes) };
+  }
+
+  private static request(args: Record<string, unknown>) {
+    return Object.fromEntries(requestFields.filter(key => args[key] !== undefined).map(key => [key, args[key]]));
+  }
+
+  // Compare the exact bound tool request and the values used for platform
+  // matching. Never infer a historical default from today's configuration.
+  static matchesFrozenRequest(p: Record<string, any>, args: Record<string, unknown>): boolean {
+    try {
+      if (!isDeepStrictEqual(p.request, this.request(args)) || p.eventId !== String(args.eventId ?? '')) return false;
+      if (args.objectId !== undefined && (!p.before?.nativeId || args.objectId !== sourceObjectId(p.sourceTarget, p.before.nativeId))) return false;
+      const minutes = (Date.parse(p.end) - Date.parse(p.start)) / 60000;
+      const values = this.values(p.kind, args, p.sourceTarget, String(args.timeZone ?? p.timeZone), minutes);
+      if (p.kind === 'update' && p.versionCheck) {
+        const original = calendarReminderMinutes(p.sourceTarget.platform, p.before.locator.reminders);
+        if (args.reminderMinutes !== undefined && !sameMinutes(original, values.reminderMinutes)) return false;
+        values.reminderMinutes = original;
+      }
+      return Object.entries(values).every(([key, value]) => isDeepStrictEqual(value, p[key]));
+    } catch { return false; }
+  }
+
+  private static values(kind: CalendarMutation, args: Record<string, unknown>, target: SourceTarget,
+    timeZone: string, defaultMinutes: number | null): Record<string, any> {
+    const defaultsUsed: string[] = [];
     if (args.effect && !['whole_event', 'personal_reminder'].includes(String(args.effect))) throw new Error('本人退出尚未接通可靠的原生语义，请在原平台办理，不会将退出替换成删除。');
     if (args.effect === 'personal_reminder' && kind !== 'reminders') throw new Error('取消本人提醒须使用 calendar_reminders；不能删除业务会议。');
     const summary = kind === 'create' ? text(args.summary ?? args.title ?? '会议', 500) : args.summary !== undefined ? text(args.summary, 500) : undefined;
@@ -375,7 +405,7 @@ export class SourceCalendarWrites {
     let end = args.end === undefined ? null : absoluteInstant(args.end);
     if (kind === 'create' && !start) throw new Error('请补充明确开始日期、时间和时区。');
     if (kind === 'create' && !end) {
-      const duration = args.durationMinutes === undefined ? effectiveSources(config).meetingDurationMinutes : Number(args.durationMinutes);
+      const duration = args.durationMinutes === undefined ? defaultMinutes : Number(args.durationMinutes);
       if (!Number.isInteger(duration) || Number(duration) < 1 || Number(duration) > 1440) throw new Error('请补充结束时间或会议时长；当前没有可用的默认时长。');
       end = new Date(start!.getTime() + Number(duration) * 60000);
       if (args.durationMinutes === undefined) defaultsUsed.push(`使用预设会议时长 ${duration} 分钟`);
@@ -390,8 +420,7 @@ export class SourceCalendarWrites {
     const reminderMinutes = args.reminderMinutes === undefined ? kind === 'reminders' ? null : kind === 'create' ? [5] : [] : args.reminderMinutes;
     if (!Array.isArray(reminderMinutes) || reminderMinutes.some(value => !Number.isInteger(value) || value < 0 || value > 20160)) throw new Error('提醒提前量须为分钟数组；清除本人提醒传空数组。');
     if (args.rrule && kind !== 'create') throw new Error('修改重复规则须在原平台核验，不能将普通改期扩展到整个系列。');
-    return { sourceTarget: target, sourceName: source.name, registeredResourceId: source.resourceId, channel: target.platform, calendarId: target.resource.id, receiptFormat: `${target.platform}-calendar-v1`, kind,
-      eventId, summary, start: start?.toISOString(), end: end?.toISOString(), timeZone, defaultsUsed, attendees: [...new Set(attendees)],
+    return { summary, start: start?.toISOString(), end: end?.toISOString(), timeZone, defaultsUsed, attendees: [...new Set(attendees)],
       rrule: args.rrule ? String(args.rrule) : null, repeatScope: args.repeatScope ?? null,
       instanceStart: args.instanceStart === undefined ? null : absoluteInstant(args.instanceStart).toISOString(),
       effect: kind === 'reminders' ? 'personal_reminder' : 'whole_event', reminderMinutes };
