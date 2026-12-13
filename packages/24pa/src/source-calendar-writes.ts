@@ -219,7 +219,8 @@ export class SourceCalendarWrites {
         throw new SourcePreparationError(error);
       }
     }
-    const staged = await this.deps.external.stageWithId(id, item, action, params);
+    const staged = await this.deps.external.stageWithId(id, item, action, params, undefined,
+      item.role === 'skill' ? this.deps.registry.attemptName(target) : undefined);
     let receipt: Record<string, any>;
     try {
       if (!staged.created && staged.row.status === 'succeeded') receipt = staged.row.receipt!;
@@ -513,7 +514,8 @@ export class SourceCalendarWrites {
       const completed = await this.deps.repos().operations.get(id);
       if (completed?.status === 'succeeded') return { state: 'succeeded', operationId: id, reused: true, count: attendees.length };
       await this.deps.registry.verify(target, 'create');
-      const staged = await this.deps.external.stageWithId(id, item, 'calendar.invite', { sourceTarget: target, eventId, attendees });
+      const staged = await this.deps.external.stageWithId(id, item, 'calendar.invite', { sourceTarget: target, eventId, attendees }, undefined,
+        item.role === 'skill' ? this.deps.registry.attemptName(target) : undefined);
       if (!staged.created) return { state: 'succeeded', operationId: id, reused: true };
       const response = await this.deps.external.perform(id, () => whileAuthorized(guard, () => this.deps.lark(['calendar', 'event.attendees', 'create', '--as', 'user', '--calendar-id', target.resource.id,
         '--event-id', eventId, '--user-id-type', 'open_id', '--data', JSON.stringify({ attendees: attendees.map(user_id => ({ type: 'user', user_id })), need_notification: true })])));

@@ -382,10 +382,13 @@ export class ActionOperationRepo {
 
   /** Claim only a never-executed or explicitly failed attempt. Running and
    * unknown writes are not eligible, including after a process restart. */
-  async claim(id: string): Promise<ActionOperationRow | null> {
+  async claim(id: string, expected?: { attempt: number; receipt?: Record<string, unknown> }): Promise<ActionOperationRow | null> {
+    // A concurrent attempt may already have saved a response and failed
+    // during local processing. Never overwrite that newer receipt.
     const result = await this.db.query<ActionOperationRow>(
-      `update pa24.action_operation set status = 'running', updated_at = now()
-       where id = $1 and status in ('pending', 'failed') returning *`, [id],
+      `update pa24.action_operation set status = 'running', receipt = coalesce($2::jsonb, receipt), updated_at = now()
+       where id = $1 and status in ('pending', 'failed') and attempt = coalesce($3::integer, attempt) returning *`,
+      [id, expected?.receipt ? JSON.stringify(expected.receipt) : null, expected?.attempt ?? null],
     );
     return result.rows[0] ?? null;
   }

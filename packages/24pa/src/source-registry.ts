@@ -137,6 +137,17 @@ export class SourceRegistry {
     return target;
   }
 
+  /** A retry reuses the first operation's parameters. Keep the name of
+   * the target verified for this attempt together with its own reply. */
+  attemptName(target: SourceTarget): string | undefined {
+    const config = effectiveSources(this.deps.config());
+    const source = config.entries.find(row => row.id === target.sourceId);
+    if (!source || sourceScopeFingerprint(source) !== target.scopeHash) return;
+    if (config.entries.some(row => row.domain === target.domain && row.id !== target.sourceId
+      && (row.id === source.name || row.name === source.name))) return;
+    return source.name;
+  }
+
   /** Explicit routing conditions cannot silently replace a frozen target. */
   assertSelection(target: SourceTarget, selector: SourceSelector, authorized: SourceSelector = {}, receipt?: { sourceName: unknown }): void {
     const config = effectiveSources(this.deps.config());

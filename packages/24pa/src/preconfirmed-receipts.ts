@@ -77,7 +77,7 @@ async function planScope(repos: Repos, item: WorkItemRow, registry: SourceRegist
   const previous = await previousRequests(repos, run);
   const requests = [...current, ...previous].map(call => call.args);
   const aliases = await todoAliases(repos, requests);
-  const allowed: Check = op => {
+  const allowed = (op: ActionOperationRow, attempt: ActionOperationRow) => {
     const p = op.params, target = frozenTarget(op);
     if (!target || op.work_item_id !== item.id || !op.id.startsWith('source-') || !p.request
       || p.requestHash !== taskPlanFingerprint(p.request) || p.request.sourceId !== target.sourceId
@@ -86,20 +86,22 @@ async function planScope(repos: Repos, item: WorkItemRow, registry: SourceRegist
     const exact = (bound: Record<string, unknown>) => bound.action === action && sameBusinessSource(bound._sourceTarget as SourceTarget, target)
       && (target.domain === 'calendar' ? SourceCalendarWrites.matchesFrozenRequest(p, bound)
         : SourceTodoWrites.matchesFrozenRequest(p, bound, aliases));
-    const bind = (calls: typeof previous) => calls.map(({ grant, args }) =>
-      fixedPlanRequest(grant, action, args, registry, p.sourceName)).filter(request => request !== null);
-    const active = bind(current);
+    // A separate invitation can be retried even when its parent already
+    // succeeded. Only the current call can use the retry's verified name.
+    const bind = (calls: typeof previous, name: unknown) => calls.map(({ grant, args }) =>
+      fixedPlanRequest(grant, action, args, registry, name)).filter(request => request !== null);
+    const active = bind(current, attempt.receipt?._externalSourceName ?? p.sourceName);
     if (active.some(exact)) return true;
-    return bind(previous).some(exact) && active.some(bound => bound.action === action
+    return bind(previous, p.sourceName).some(exact) && active.some(bound => bound.action === action
       && (target.domain === 'calendar' ? isDeepStrictEqual(bound._sourceTarget, target) && SourceCalendarWrites.sameValues(bound, p)
         : SourceTodoWrites.sameIntent(bound, p)));
   };
-  if (!current.some(({ args }) => args.action === 'calendar_create' && Array.isArray(args.attendees))) return allowed;
+  if (!current.some(({ args }) => args.action === 'calendar_create' && Array.isArray(args.attendees))) return op => allowed(op, op);
   const creates = await repos.operations.calendarCreatesForWork(item.id);
   return op => {
-    if (op.action !== 'calendar.invite') return allowed(op);
+    if (op.action !== 'calendar.invite') return allowed(op, op);
     const parent = creates.find(row => row.id + ':invite' === op.id);
-    return !!parent && allowed(parent) && matchesInvitation(parent, op, requests);
+    return !!parent && allowed(parent, op) && matchesInvitation(parent, op, requests);
   };
 }
 
