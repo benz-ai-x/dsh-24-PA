@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { Window } from 'happy-dom';
 import { DEFAULT_CONFIG, CONFIG_FIELDS } from '../../lib/config.js';
 import { validateBudget } from '../../lib/model-budget.js';
+let language, localeChanged, releaseResult;
 let React, createRoot, act, win, root, container, requests, budget, config, failRead, failRelease, binding, poll, pendingRead;
 const source = await readFile(new URL('../../client.js', import.meta.url), 'utf8');
 const snapshot = () => ({ workspace: { path: `/test/${binding}`, config, sourceHash: 'saved-1', configVersion: 'active-1' }, workspaceBinding: binding,
@@ -24,6 +25,7 @@ beforeAll(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); React = await import('react'); ({ act } = React); ({ createRoot } = await import('react-dom/client'));
 });
 beforeEach(async () => {
+  language = 'zh'; releaseResult = null;
   binding = 'binding-a'; config = structuredClone(DEFAULT_CONFIG); config.budget.maxRequests = 20; budget = fixture(); requests = []; failRead = false; failRelease = false; pendingRead = null; win.localStorage.clear();
   const interval = globalThis.setInterval; vi.spyOn(globalThis, 'setInterval').mockImplementation((fn, delay, ...args) => { if (delay === 2500) poll = fn; return interval(fn, delay, ...args); });
   vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
@@ -32,7 +34,7 @@ beforeEach(async () => {
       if (req.endpoint === 'budget') { if (pendingRead) value = await pendingRead; else if (failRead) throw Error('预算账本读取失败'); else value = budget; }
       else if (req.payload.type === 'budget.release') {
         if (failRelease) throw Error('暂时断线，请重试');
-        value = { message: '一次放行已保存，只解除预算阻断。' }; budget = { ...budget, waiting: [] };
+        value = releaseResult ?? { release: { id: req.payload.requestId, status: 'ready', record: {} }, message: '一次放行已保存，只解除预算阻断。' }; budget = { ...budget, waiting: [] };
       } else if (req.payload.type === 'workspace.config-update') { config = { ...config, budget: validateBudget(req.payload.config.budget) }; value = snapshot(); }
       else if (req.endpoint === 'snapshot' || req.endpoint === 'action') value = snapshot();
       else if (req.endpoint === 'workspace.config-impact') { if (req.payload.config.budget) validateBudget(req.payload.config.budget); value = { workspaceBinding: binding, version: 'impact-version', kinds: { identity: false, targets: false, postgres: false } }; }
@@ -45,7 +47,8 @@ beforeEach(async () => {
     } catch(error) { return { ok: true, json: async () => ({ ok: false, error: { message: error.message } }) }; }
   }));
   let mod, Panel; win.__ModuleLoader__ = { load: value => { mod = value; } }; new Function('window','document','navigator',source)(win,win.document,win.navigator);
-  mod.factory(name => { if (name !== 'react') throw Error(name); return React; }).apply({ effect: fn => fn(), locale: { register: () => () => {}, bind: () => key => key, resolveText: ({ zh }) => zh, subscribe: () => () => {}, getSnapshot: () => 'zh' },
+  mod.factory(name => { if (name !== 'react') throw Error(name); return React; }).apply({ effect: fn => fn(), locale: { register: () => () => {}, bind: () => key => key, resolveText: value => value[language],
+    subscribe: listener => { localeChanged = listener; return () => {}; }, getSnapshot: () => language },
     slots: { inject: (_name,fn) => fn(), register: (spec,view) => { if (spec.name === 'main') Panel=view; } }, uiWorkspace: { openSession() {} } });
   container=win.document.createElement('div');win.document.body.append(container);root=createRoot(container);await act(async () => root.render(React.createElement(Panel)));
   await click(container.querySelector('#pa24-tab-ops')); await openCard('模型与预算');
@@ -101,4 +104,39 @@ it('失败许可显示原范围并复用原标识续办；接纳未知只引导�
   expect(button('重试原许可续办')).toBeUndefined();
   expect(container.textContent).toContain('宿主已接纳，许可还未使用');
   expect(container.textContent).not.toContain('接纳状态未知');
+});
+
+it('英文界面重试原许可后按回执显示接纳结果，技术原文只在折叠记录中', async () => {
+  const permit = { id: 'existing-permit-123456', run_id: 'run-1', work_item_id: 'work-1', session_id: 'session-1', status: 'ready',
+    record: { error: '重启前尚未向宿主提交。', wakeFailure: 'not-sent' }, created_at: '2026-10-23T00:00:00Z' };
+  budget.releases = [permit];
+  await click(button('刷新用量'));
+  await act(async () => { language = 'en'; localeChanged(); });
+  expect(container.textContent).toContain('The request has not been sent to the host.');
+  const retry = async (wakeFailure, error) => {
+    const submit = button('Retry the existing permit');
+    permit.record = { error, wakeFailure };
+    releaseResult = { release: permit, message: '一次放行已保存，续办失败：' + error };
+    await click(submit);
+    const statuses = [...container.querySelectorAll('.pa24-budget [role=status]')].map(node => node.textContent);
+    expect(statuses.some(text => text.includes(error))).toBe(false);
+    return container.querySelector('.pa24-budget > [role=status]')?.textContent;
+  };
+  expect(await retry('rejected', '接纳被拒绝。')).toBe('The host rejected the request.');
+  expect(await retry('unknown', '原会话历史缺失。')).toBe('Acceptance is unknown. Check the original run first.');
+  expect(button('Retry the existing permit')).toBeUndefined();
+  expect([...container.querySelectorAll('details')].some(node => !node.open && node.textContent.includes('原会话历史缺失。'))).toBe(true);
+});
+
+it('放行回复缺少许可时提示核对，切换工作区后清除反馈', async () => {
+  releaseResult = { release: null, message: '一次放行已保存' };
+  await click(button('准备放行一次'));
+  await click(input('确认仅放行以上范围一次'));
+  await click(button('确认放行一次'));
+  expect(container.textContent).toContain('尚未取得放行记录');
+  expect(container.textContent).not.toContain('一次放行已保存');
+  binding = 'binding-b';
+  budget = fixture();
+  await act(async () => { await poll(); });
+  expect(container.textContent).not.toContain('尚未取得放行记录');
 });

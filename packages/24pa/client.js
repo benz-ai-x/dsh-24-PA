@@ -1093,24 +1093,39 @@ window.__ModuleLoader__.load({
                 h('button', { type: 'button', onClick: () => change('prices', value.prices.filter((_, index) => i !== index)) }, L('移除此价格', 'Remove price')))),
               h('button', { type: 'button', disabled: value.prices.length >= 100, onClick: () => change('prices', [...value.prices, { provider: '', model: '', inputPerMillion: '', outputPerMillion: '', basis: '' }]) }, L('添加模型价格', 'Add model price'))));
         }
+        const canRetryPermit = row => row.status === 'ready' && !!row.record.error && !row.record.wake && !row.native_message_id
+          && ['not-sent', 'rejected'].includes(row.record.wakeFailure);
+        function permitFeedback(row) {
+          if (!row?.record) return L('尚未取得放行记录，请刷新用量后核对。', 'No permit record was returned. Refresh usage and check the original run.');
+          if (row.status === 'used') return L('原许可已使用。请查看原运行。', 'This permit has already been used. Check the original run.');
+          if (!row.record.error) return L('一次放行已保存。其他阻断、授权和时限仍然生效。', 'One-time release saved. Other blockers, permissions and time limits still apply.');
+          if (row.record.wakeFailure === 'accepted') return L('宿主已接纳，许可还未使用。请核对原运行。', 'The host accepted the input. The permit is still unused. Check the original run.');
+          if (!canRetryPermit(row)) return L('接纳状态未知，请先核对原运行。', 'Acceptance is unknown. Check the original run first.');
+          return row.record.wakeFailure === 'not-sent'
+            ? L('续办请求尚未发给宿主。', 'The request has not been sent to the host.')
+            : L('宿主拒绝了续办请求。', 'The host rejected the request.');
+        }
         function BudgetDetail({ helpers }) {
           const binding = helpers.state.workspaceBinding;
           const [view, reload] = useRpc('budget', { workspaceBinding: binding }, [binding]);
-          const [grant, setGrant] = React.useState(null), [confirm, setConfirm] = React.useState(false), [message, setMessage] = React.useState(''), [offset, setOffset] = React.useState(0);
+          const [grant, setGrant] = React.useState(null), [confirm, setConfirm] = React.useState(false), [result, setResult] = React.useState(null), [offset, setOffset] = React.useState(0);
           const { busy, error, button } = usePanelActions();
           const data = view.data?.workspaceBinding === binding ? view.data : null;
           React.useEffect(() => { setOffset(0); }, [data?.period?.from, data?.records?.length]);
           const limit = value => value == null ? L('不限', 'Unlimited') : budgetValue(value);
-          const prepare = row => { setGrant({ ...row, requestId: crypto.randomUUID() }); setConfirm(false); setMessage(''); };
+          const prepare = row => { setGrant({ ...row, requestId: crypto.randomUUID() }); setConfirm(false); setResult(null); };
           const release = async (selected = grant) => {
-            const result = await rpc('action', { type: 'budget.release', workspaceBinding: binding, requestId: selected.requestId ?? selected.id, runId: selected.run_id, workId: selected.work_item_id, sessionId: selected.session_id, scope: 'next-model-request', confirm: true });
-            setMessage(result.message); setGrant(null); setConfirm(false); reload(); await helpers.refresh();
+            setResult(null);
+            const receipt = await rpc('action', { type: 'budget.release', workspaceBinding: binding, requestId: selected.requestId ?? selected.id, runId: selected.run_id, workId: selected.work_item_id, sessionId: selected.session_id, scope: 'next-model-request', confirm: true });
+            setResult({ binding, release: receipt?.release }); setGrant(null); setConfirm(false); reload(); await helpers.refresh();
           };
+          const feedback = result && result.binding === binding
+            ? permitFeedback(data?.releases.find(row => row.id === result.release?.id) ?? result.release) : '';
           const records = [...(data?.records || [])].reverse();
           return h('section', { className: 'pa24-manager pa24-budget' },
             sectionHead('pulse', L('模型与预算', 'Models & budget'), L('受管请求的持久用量、实际模型和一次放行。', 'Durable usage, actual models, and one-time releases for managed requests.'),
               h('div', { className: 'pa24-row' }, button('refresh', L('刷新用量', 'Refresh usage'), reload), button('code', L('设置预算与模型', 'Configure budget and models'), () => helpers.openCard('config', 'pa24-config-budget')))),
-            (error || message) && h('p', { role: error ? 'alert' : 'status', className: error ? 'pa24-error' : 'pa24-helper' }, error || message),
+            (error || feedback) && h('p', { role: error ? 'alert' : 'status', className: error ? 'pa24-error' : 'pa24-helper' }, error || feedback),
             view.status === 'loading' && h('p', { role: 'status' }, L('正在读取持久用量…', 'Reading durable usage…')),
             view.status === 'error' && h('div', { role: 'alert', className: 'pa24-error' }, view.error, button('refresh', L('重试读取', 'Retry reading'), reload)),
             data && h(React.Fragment, null,
@@ -1142,15 +1157,8 @@ window.__ModuleLoader__.load({
                 h('p', null, (row.status === 'used' ? L('已消费', 'Used') : L('等待可执行条件', 'Waiting for execution conditions')) + ' · ' + date(row.created_at, data.period.timeZone)), h('p', { className: 'pa24-meta' }, row.run_id),
                 row.record.error && h('details', null, h('summary', null, L('查看原记录', 'View original record')), h('p', null, row.record.error)),
                 row.status === 'ready' && row.record.error && h('div', { className: 'pa24-row' },
-                  row.record.wake || row.native_message_id || !['not-sent', 'rejected'].includes(row.record.wakeFailure)
-                    ? h('p', { className: 'pa24-helper' }, row.record.wakeFailure === 'accepted'
-                    ? L('宿主已接纳，许可还未使用。请核对原运行。', 'The host accepted the input. The permit is still unused. Check the original run.')
-                    : L('接纳状态未知，请先核对原运行。', 'Acceptance is unknown. Check the original run first.'))
-                    : h(React.Fragment, null,
-                      h('p', { role: 'status' }, row.record.wakeFailure === 'not-sent'
-                        ? L('续办请求尚未发给宿主。', 'The request has not been sent to the host.')
-                        : L('宿主拒绝了续办请求。', 'The host rejected the request.')),
-                      button('refresh', L('重试原许可续办', 'Retry the existing permit'), () => release(row))),
+                  h('p', { role: 'status' }, permitFeedback(row)),
+                  canRetryPermit(row) && button('refresh', L('重试原许可续办', 'Retry the existing permit'), () => release(row)),
                   button('clock', L('查看原运行', 'View original run'), () => helpers.openRuns({ query: row.run_id }))))))));
         }
 
