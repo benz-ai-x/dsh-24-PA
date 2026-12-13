@@ -190,7 +190,7 @@ describe('按原话逐项核对当日采纳版本', () => {
     it.each([
       [memo, A, 'accepted'], [three, A, 'accepted'],
       [memo, '明天的项目进度会几点开', 'accepted'], [three, '明天的产品评审会几点开始', 'accepted'],
-      [memo, '明天的会议几点开', 'accepted'], [memo, '查一下翻译协会', 'refused'],
+      [memo, '冲突什么时候结束', 'refused'], [memo, '明天的会议几点开', 'accepted'], [memo, '查一下翻译协会', 'refused'],
       [memo, '明天有空吗', 'accepted'], [three, '查明天的重点项目会议', 'accepted'],
       [memo, '不要查我的日历', 'refused'], [three, '别查明天的会议', 'refused'],
       [memo, '只查未登记的日历', 'refused'],
@@ -241,7 +241,7 @@ describe('按原话逐项核对当日采纳版本', () => {
       expect(await decide(call, [memoItem(memo), ITEMS[1], calendarItem(A)])).toEqual(['accepted', 'accepted', 'accepted']);
       expect((await counts(f)).work_item).toBe(3);
     });
-    it.each(['查一下我的待办', '列出逾期的待办'])('日历项不受相邻待办口吻影响 %s', async todo => {
+    it.each(['查一下我的待办', '列出逾期的待办', '列出今天待办', '列出下周的待办', '列出我负责的待办', '列出我关注的待办', '列出我创建的待办'])('日历项不受相邻待办口吻影响 %s', async todo => {
       const { f, call } = await setup({}, all + '？另外' + A + '。再' + todo);
       const items = [{ quote: todo, role: 'tasks', title: '列待办' }, calendarItem(A)];
       expect(await decide(call, items)).toEqual(['accepted', 'accepted']);

@@ -47,14 +47,16 @@ function checkBoundary({ message, item, items }: MixedRequest, sources: SourceCo
   gap(message.slice(offset));
 }
 
+const taskSubject = /^(?:我|今天|明天|后天|今日|(?:本|这|下)(?:周[一二三四五六日天]?|月)内?|负责|关注|创建|到期|逾期|未完成|已完成|全部|所有|的)*待办(?:列表|事项|清单)?$/u;
+
 // A model-proposed item is not evidence that a qualifier stands alone.
 // Require an independent request, regardless of its proposed title or role.
 function checkSeparateRequest(quote: string, sources: SourceConfiguration, named?: string) {
   const words = clause(quote);
   if (planQuestionScope(words) || recordsFeedback(words)) return;
-  // Check the whole to-do request. Its suffix alone does not establish
-  // that a calendar qualifier is unrelated.
-  if (affirmative.test(words) && /^(?:我|今天|明天|本周|本月|本周内|到期|逾期|未完成|已完成|全部|所有|的)*待办(?:列表|事项|清单)?$/u.test(words.replace(affirmative, ''))) return;
+  // Avoid treating a calendar qualifier with a trailing task as an
+  // independent request. Only allow task dates, states and owners here.
+  if (affirmative.test(words) && taskSubject.test(words.replace(affirmative, ''))) return;
   if (!named && /只|仅|\bonly\b/u.test(words)) return clarify();
   calendarSelector(words, sources);
 }
@@ -72,7 +74,7 @@ const englishSubject = /^(?:calendar|schedule|meetings|availability)$/u;
 function calendarSubject(value: string, withVerb: boolean): boolean {
   if (!withVerb && !when.test(value)) return false;
   const noun = value.replace(when, '').replace(/(?:安排|详情)$/u, '');
-  if (/^(?:日程|日历|空闲时间|忙闲|冲突)$/u.test(noun)) return true;
+  if (/^(?:日程|日历|空闲时间|忙闲|日历冲突|日程冲突)$/u.test(noun)) return true;
   const match = meeting.exec(noun);
   if (!match || /日历|日程|限定|仅限|只查|只看/u.test(match[1]!)) return false;
   return withVerb ? /^[\p{L}\d]{0,24}$/u.test(match[1]!)
@@ -114,8 +116,9 @@ function calendarSelector(words: string, sources: SourceConfiguration) {
   // fall back to a lookup across sources.
   if (labels.some(({ name }) => {
     const label = normalized(name);
-    if (/^[a-z0-9_-]+$/u.test(label)) return object.split(/[^a-z0-9_-]+/u).includes(label);
-    return label.length > 0 && object.includes(label);
+    return [body, object].some(phrase => /^[a-z0-9_-]+$/u.test(label)
+      ? phrase.split(/[^a-z0-9_-]+/u).includes(label)
+      : label.length > 0 && phrase.includes(label));
   })) return clarify();
   if (english) {
     if (!englishSubject.test(object.replace(/^my /u, ''))) return clarify();

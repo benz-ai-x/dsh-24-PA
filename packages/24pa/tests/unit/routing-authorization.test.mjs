@@ -94,21 +94,24 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
     expect(await writes(f)).toEqual([]);
   });
 
-  async function expectMixedLookupRefused(f, quote, tool) {
+  async function mixedLookup(f, quote, tool, line) {
     const { call } = await leadTurn(f, 1, EVENT_E);
     ok(await call('pa24_route', { items: [{ ...QUERY, quote }] }));
     if (tool === 'pa24_delegate') {
-      expect((await call(tool, { worker: 'calendar', title: QUERY.title, instruction: quote })).isError).toBe(true);
-    } else expect(ok(await call(tool, { decisions: [{ quote, line: LINE_A }] })).results[0].outcome).toBe('refused');
+      const attempt = await call(tool, { worker: 'calendar', title: QUERY.title, instruction: quote });
+      return attempt.isError ? { outcome: 'refused' } : { ...ok(attempt), outcome: 'accepted' };
+    }
+    return ok(await call(tool, { decisions: [{ quote, line }] })).results[0];
+  }
+
+  async function expectMixedLookupRefused(f, quote, tool) {
+    expect((await mixedLookup(f, quote, tool, LINE_A)).outcome).toBe('refused');
     expect(f.launches()).toBe(0);
   }
 
   async function acceptMixedLookup(f, quote, tool, line) {
-    const { call } = await leadTurn(f, 1, EVENT_E);
-    ok(await call('pa24_route', { items: [{ ...QUERY, quote }] }));
-    const { workId } = tool === 'pa24_delegate'
-      ? ok(await call(tool, { worker: 'calendar', title: QUERY.title, instruction: quote }))
-      : ok(await call(tool, { decisions: [{ quote, line }] })).results[0];
+    const { outcome, workId } = await mixedLookup(f, quote, tool, line);
+    expect(outcome).toBe('accepted');
     expect(workId).toBeTruthy();
     return workId;
   }
@@ -159,7 +162,7 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
   });
 
   it.each(['pa24_route', 'pa24_delegate'])('%s 只提项目名不授予日历读取', async tool => {
-    for (const [name, quote] of [['Apollo', 'check Apollo'], ['Apollo', '查 Apollo'], ['今日头条', '查今日头条']]) {
+    for (const [name, quote] of [['Apollo', 'check Apollo'], ['Apollo', '查 Apollo'], ['今日头条', '查今日头条'], ['今日工作', '今日工作例会几点开']]) {
       const f = await routingFixture({ router: true, stubLark: true,
         config: { sources: { ...SOURCES, mappings: [{ domain: 'calendar', kind: 'project', name, sourceId: TEAM.id }] } } });
       cleanup.push(() => f.cleanup());
