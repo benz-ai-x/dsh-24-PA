@@ -2,7 +2,7 @@ import { CliUnavailableError } from './cli-source.js';
 import { WecomCliError, wecomFailure } from './wecom.js';
 import { LarkCliError } from './lark.js';
 import { createHash } from 'node:crypto';
-import { effectiveSources, selectSource, sourceScopeFingerprint, SourceError, type LegacySourceConfiguration, type SourceDomain, type SourcePlatform, type SourceRegistration, type SourceSelector } from './source-config.js';
+import { effectiveSources, mappedSourceId, selectSource, sourceScopeFingerprint, SourceError, type LegacySourceConfiguration, type SourceDomain, type SourcePlatform, type SourceRegistration, type SourceSelector } from './source-config.js';
 import type { SourceRepo, SourceEvidenceRow, SourceRegistrationRow } from './repo/source.js';
 import { assertBusinessSource, recordBusinessSource } from './business-read-scope.js';
 
@@ -138,17 +138,25 @@ export class SourceRegistry {
   }
 
   /** Explicit routing conditions cannot silently replace a frozen target. */
-  assertSelection(target: SourceTarget, selector: SourceSelector, authorized: SourceSelector = {}, purpose: 'write' | 'receipt' = 'write'): void {
+  assertSelection(target: SourceTarget, selector: SourceSelector, authorized: SourceSelector = {}, receipt?: { sourceName: unknown }): void {
     const config = effectiveSources(this.deps.config());
     for (const key of ['sourceId', 'company', 'project'] as const) {
       if (selector[key] === undefined || selector[key] === authorized[key]) continue;
       // Check each explicit condition, even if another field already names
       // the fixed source. Conflicting conditions must not disappear silently.
-      // A frozen ID still identifies a past operation after access is
-      // withdrawn. This comparison grants neither a platform read nor a write.
-      if (purpose === 'receipt' && key === 'sourceId' && typeof selector.sourceId === 'string' && selector.sourceId.trim() === target.sourceId) continue;
-      const selected = selectSource(config, target.domain, { [key]: selector[key] }, purpose === 'write');
-      if (selected.source.id !== target.sourceId) throw new SourceError('本次动作要求的目标超出计划固定授权，请先明确重配计划。');
+      // A receipt belongs to the original ID and name. A new name or
+      // default cannot prove a historical match. For additional conditions,
+      // require an unambiguous mapping to the original ID, never a live grant.
+      const value = selector[key];
+      if (receipt && key === 'sourceId') {
+        const name = typeof value === 'string' ? value.trim() : '';
+        if (name === target.sourceId || (name && name === receipt.sourceName
+          && !config.entries.some(row => row.domain === target.domain && row.id === name))) continue;
+        throw new SourceError('原调用的来源与已记录的来源不符。');
+      }
+      const id = receipt && key !== 'sourceId' ? mappedSourceId(config, target.domain, key, value)
+        : selectSource(config, target.domain, { [key]: value }).source.id;
+      if (id !== target.sourceId) throw new SourceError('本次动作要求的目标超出计划固定授权，请先明确重配计划。');
     }
   }
 

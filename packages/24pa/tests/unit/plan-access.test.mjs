@@ -297,8 +297,15 @@ it('旧运行保留计划但缺少授权时仍能检查范围，不能推断操�
   expect(lark).not.toHaveBeenCalled();
 });
 
-it.each(['read', 'disabled', 'removed'])('原调用明确指出冻结日历，来源变为 %s 后只补已有回执，不再读取或写入', async state => {
-  const args = { sourceId: 'A', channel: 'feishu', calendarId: primary };
+it.each([
+  ['read', 'A'], ['disabled', 'A'], ['removed', 'A'],
+  ['read', '团队日历'], ['disabled', '团队日历'], ['removed', '团队日历'],
+  ['disabled', '团队日历', '星桥'], ['disabled', undefined, '星桥'],
+])('来源变为 %s，原选择 %s、项目 %s 只允许补记已有回执', async (state, sourceId, project) => {
+  config.sources.entries[0].name = '团队日历';
+  if (project) config.sources.mappings.push({ domain: 'calendar', kind: 'project', name: project, sourceId: 'A' });
+  await registry.synchronize();
+  const args = { sourceId, project, channel: 'feishu', calendarId: primary };
   const { run, item, bound, lark, reader, writer, receipts } = await plannedCreate(args);
   vi.spyOn(repos.sourceProjection, 'recordReceipt').mockRejectedValueOnce(Error('本地补账中断'));
   await expect(writer.write(item, 'create', bound)).rejects.toThrow(/本地补账中断/);
@@ -318,6 +325,15 @@ it.each(['read', 'disabled', 'removed'])('原调用明确指出冻结日历，�
   expect(await receipts.recheck(item.id)).toMatchObject([{ outcome: 'unresolved' }]);
   expect((await repos.operations.get(op.id)).status).toBe('unknown');
   await reset(answer);
+  const original = (await repos.skillRuns.calls(run.id))[0].arguments;
+  await changeCall(run.id, { ...original, sourceId: 'B' });
+  expect(await receipts.recheck(item.id)).toMatchObject([{ outcome: 'unresolved' }]);
+  await changeCall(run.id, original);
+  if (project) {
+    config.sources.mappings[0].sourceId = 'B';
+    expect(await receipts.recheck(item.id)).toMatchObject([{ outcome: 'unresolved' }]);
+    config.sources.mappings[0].sourceId = 'A';
+  }
   await receipts.recover();
   expect(await repos.operations.get(op.id)).toMatchObject({ status: 'succeeded',
     receipt: { settledBy: 'returned', eventId: 'original-event', sourceId: 'A' } });

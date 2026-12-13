@@ -35,7 +35,7 @@ async function meetingScope(repos: Repos, item: WorkItemRow): Promise<Check | nu
 
 // An archived request must still match the original call in its own
 // session. The continuation snapshot is covered by the rerun request hash.
-async function planRequests(repos: Repos, run: SkillRunRow, registry: SourceRegistry, archived?: SkillRunCall[]) {
+async function planRequests(repos: Repos, run: SkillRunRow, archived?: SkillRunCall[]) {
   const grant = run.snapshot.plan?.authorization;
   if (!grant?.skill || !Array.isArray(grant.targets) || run.mode !== 'business' || !run.snapshot.tools?.includes('pa24_work')) return null;
   const proof = await planEvidence(repos, run);
@@ -47,20 +47,19 @@ async function planRequests(repos: Repos, run: SkillRunRow, registry: SourceRegi
       && previous.session_id === call.session_id && previous.tool === call.tool && isDeepStrictEqual(previous.arguments, call.arguments))) continue;
     const action = String(call.arguments.action);
     if (!run.snapshot.contract?.actions?.includes(action)) continue;
-    const bound = fixedPlanRequest(grant, action, call.arguments, registry);
-    if (bound) requests.push(bound);
+    requests.push({ grant, args: call.arguments });
   }
   return requests;
 }
 
-async function previousRequests(repos: Repos, run: SkillRunRow, registry: SourceRegistry) {
+async function previousRequests(repos: Repos, run: SkillRunRow) {
   const requests = [];
   for (const entry of run.snapshot.continuation?.runs ?? []) {
     const previous = await repos.skillRuns.get(entry.id);
     if (!previous || previous.id === run.id || previous.work_item_id !== run.work_item_id || previous.plan_id !== run.plan_id
       || previous.source_session_id !== run.source_session_id || previous.workspace_path !== run.workspace_path
       || previous.snapshot.plan?.triggeredAt !== run.snapshot.plan?.triggeredAt) continue;
-    const verified = await planRequests(repos, previous, registry, entry.calls);
+    const verified = await planRequests(repos, previous, entry.calls);
     if (verified) requests.push(...verified);
   }
   return requests;
@@ -73,10 +72,11 @@ async function planScope(repos: Repos, item: WorkItemRow, registry: SourceRegist
   const run = await repos.skillRuns.latestForWork(item.id);
   const skill = run?.snapshot.plan?.authorization?.skill;
   if (!run || !skill || run.work_item_id !== item.id || run.session_id !== item.child_session_id || item.skill !== skill.name) return null;
-  const current = await planRequests(repos, run, registry);
+  const current = await planRequests(repos, run);
   if (!current) return null;
-  const previous = await previousRequests(repos, run, registry);
-  const requests = [...current, ...previous], aliases = await todoAliases(repos, requests);
+  const previous = await previousRequests(repos, run);
+  const requests = [...current, ...previous].map(call => call.args);
+  const aliases = await todoAliases(repos, requests);
   const allowed: Check = op => {
     const p = op.params, target = frozenTarget(op);
     if (!target || op.work_item_id !== item.id || !op.id.startsWith('source-') || !p.request
@@ -86,12 +86,15 @@ async function planScope(repos: Repos, item: WorkItemRow, registry: SourceRegist
     const exact = (bound: Record<string, unknown>) => bound.action === action && sameBusinessSource(bound._sourceTarget as SourceTarget, target)
       && (target.domain === 'calendar' ? SourceCalendarWrites.matchesFrozenRequest(p, bound)
         : SourceTodoWrites.matchesFrozenRequest(p, bound, aliases));
-    if (current.some(exact)) return true;
-    return previous.some(exact) && current.some(bound => bound.action === action
+    const bind = (calls: typeof previous) => calls.map(({ grant, args }) =>
+      fixedPlanRequest(grant, action, args, registry, p.sourceName)).filter(request => request !== null);
+    const active = bind(current);
+    if (active.some(exact)) return true;
+    return bind(previous).some(exact) && active.some(bound => bound.action === action
       && (target.domain === 'calendar' ? isDeepStrictEqual(bound._sourceTarget, target) && SourceCalendarWrites.sameValues(bound, p)
         : SourceTodoWrites.sameIntent(bound, p)));
   };
-  if (!current.some(request => request.action === 'calendar_create' && Array.isArray(request.attendees))) return allowed;
+  if (!current.some(({ args }) => args.action === 'calendar_create' && Array.isArray(args.attendees))) return allowed;
   const creates = await repos.operations.calendarCreatesForWork(item.id);
   return op => {
     if (op.action !== 'calendar.invite') return allowed(op);
