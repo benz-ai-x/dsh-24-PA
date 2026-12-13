@@ -11,6 +11,7 @@ import { validateSkillPackage } from './skill-package.js';
 import { openBackupLedger } from './backup-ledger.js';
 import { BackupInspectionRepo } from './repo/backup-inspection.js';
 import { checkMeetingHistory, type MeetingRow } from './repo/project-meeting.js';
+import { checkDesktopJournal } from './desktop-journal.js';
 import { confirmedMeeting } from './project-meeting-worker.js';
 import { inspectBackupSessions } from './backup-host.js';
 import type { BackupSessionReference, BackupSessionsCheck } from './backup-host.js';
@@ -142,6 +143,8 @@ function closure(records: Record<string, Record<string, any>[]>) {
         || !confirmedMeeting(item, row)) throw new Error();
     }
   } catch { errors.push('项目安排的归属、修订、日历依据或交办不符。'); }
+  try { checkDesktopJournal(records); }
+  catch { errors.push('桌面交办的归属、修订、撤销历史或受理记录不符。'); }
   relation('skill_version', 'skill_id', 'skill_entry');
   relation('skill_entry', 'draft_version', 'skill_version'); relation('skill_entry', 'active_version', 'skill_version');
   relation('skill_run', 'work_item_id', 'work_item'); relation('worker_run', 'work_item_id', 'work_item');
@@ -296,6 +299,11 @@ export function sessionReferences(records: Record<string, Record<string, any>[]>
   for (const row of records.project_meeting ?? []) latestMeeting.set(row.meeting_id, Math.max(row.revision, latestMeeting.get(row.meeting_id) ?? 0));
   for (const row of records.project_meeting ?? []) add(row.session_id, null,
     row.state !== 'pending' || row.revision !== latestMeeting.get(row.meeting_id));
+  const owner = records.ledger_owner?.[0]?.owner_open_id;
+  for (const row of records.desktop_journal ?? []) add(row.session_id, null,
+    !row.direction || (owner !== undefined && row.owner_open_id !== owner));
+  for (const row of records.desktop_item ?? []) add(row.session_id, null,
+    !!(row.plan_id || row.work_id) || (owner !== undefined && row.owner_open_id !== owner));
   return [...refs.values()];
 }
 

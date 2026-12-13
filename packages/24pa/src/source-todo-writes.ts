@@ -14,6 +14,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { hash, text } from './util.js';
 import { wecomWallTime } from './wecom.js';
 import { taskFingerprint } from './task-lifecycle.js';
+import { desktopTodoAllowed, isDesktopWork } from './desktop-work.js';
 
 export type TodoMutation = 'create' | 'update' | 'complete' | 'cancel' | 'assign';
 type WriteGuard = Parameters<WorkerActionHandler>[3];
@@ -98,7 +99,9 @@ export class SourceTodoWrites {
     const action = `task_${kind}`;
     const allowed = ['action', 'sourceId', '_authorization', '_sourceTarget',
       ...(kind === 'create' ? ['summary', 'due'] : ['guid', 'objectId', kind === 'update' ? 'due' : 'effect'])];
-    if (!['create', 'update', 'complete'].includes(kind) || !item.mandate_id || auth?.mandateId !== item.mandate_id
+    const desktop = isDesktopWork(item.id);
+    if (desktop ? (kind !== 'create' || !desktopTodoAllowed(item, args, guard.operationId))
+      : !['create', 'update', 'complete'].includes(kind) || !item.mandate_id || auth?.mandateId !== item.mandate_id
       || item.mandate_state === 'revoked' || (item.decision_id && auth.decisionId !== item.decision_id)
       || guard.operationId !== `granted:${item.mandate_id}:${action}` || (args.action !== undefined && args.action !== action)
       || (args.effect !== undefined && args.effect !== 'whole' && args.effect !== 'self')

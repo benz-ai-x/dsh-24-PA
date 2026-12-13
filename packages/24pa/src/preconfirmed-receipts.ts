@@ -11,6 +11,7 @@ import { SourceCalendarWrites } from './source-calendar-writes.js';
 import { SourceTodoWrites } from './source-todo-writes.js';
 import { frozenTarget } from './source-write-proof.js';
 import { fixedPlanRequest, taskPlanFingerprint } from './task-plan-access.js';
+import { desktopArgs, desktopOperationId, desktopProof, isDesktopWork } from './desktop-work.js';
 
 type Check = (row: ActionOperationRow) => boolean;
 
@@ -144,6 +145,15 @@ export async function preconfirmedScope(repos: Repos, item: WorkItemRow, registr
   if (item.decision_id || item.mandate_id || item.mandate_state || item.delivery_target || item.origin !== 'local'
     || item.delivery !== 'local:' + item.parent_session_id) return null;
   if (isProjectMeetingWork(item.id)) return meetingScope(repos, item);
+  if (isDesktopWork(item.id)) {
+    const proof = desktopProof(item);
+    if (!proof) return null;
+    const args = desktopArgs(proof);
+    return op => op.id === desktopOperationId(item.id) && op.work_item_id === item.id && op.params.kind === 'create'
+      && isDeepStrictEqual(frozenTarget(op), proof.target) && op.params.requestHash === taskPlanFingerprint(op.params.request)
+      && (proof.target.domain === 'calendar' ? SourceCalendarWrites.matchesFrozenRequest(op.params, args)
+        : SourceTodoWrites.matchesFrozenRequest(op.params, args, new Map()));
+  }
   if (item.role === 'skill' && item.execution_mode === 'skill' && item.active_skill_run_id) return planScope(repos, item, registry);
   return null;
 }
