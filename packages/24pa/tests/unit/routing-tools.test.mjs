@@ -189,6 +189,7 @@ describe('按原话逐项核对当日采纳版本', () => {
     });
     it.each([
       [memo, A, 'accepted'], [three, A, 'accepted'],
+      [memo, '明天的项目进度会几点开', 'accepted'], [three, '明天的产品评审会几点开始', 'accepted'],
       [memo, '明天的会议几点开', 'accepted'], [memo, '查一下翻译协会', 'refused'],
       [memo, '明天有空吗', 'accepted'], [three, '查明天的重点项目会议', 'accepted'],
       [memo, '不要查我的日历', 'refused'], [three, '别查明天的会议', 'refused'],

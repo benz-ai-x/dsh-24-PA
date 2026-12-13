@@ -94,6 +94,15 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
     expect(await writes(f)).toEqual([]);
   });
 
+  async function expectMixedLookupRefused(f, quote, tool) {
+    const { call } = await leadTurn(f, 1, EVENT_E);
+    ok(await call('pa24_route', { items: [{ ...QUERY, quote }] }));
+    if (tool === 'pa24_delegate') {
+      expect((await call(tool, { worker: 'calendar', title: QUERY.title, instruction: quote })).isError).toBe(true);
+    } else expect(ok(await call(tool, { decisions: [{ quote, line: LINE_A }] })).results[0].outcome).toBe('refused');
+    expect(f.launches()).toBe(0);
+  }
+
   async function acceptMixedLookup(f, quote, tool, line) {
     const { call } = await leadTurn(f, 1, EVENT_E);
     ok(await call('pa24_route', { items: [{ ...QUERY, quote }] }));
@@ -133,12 +142,7 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
       ['查明天的日程', '。只查未登记的日历'], ['查明天的日程', '。仅限研发日历']]) {
       const f = await opened();
       await ownerMessage(f, EVENT_E, '今天最重要的三件事完成了吗？另外' + quote + suffix);
-      const { call } = await leadTurn(f, 1, EVENT_E);
-      ok(await call('pa24_route', { items: [{ ...QUERY, quote }] }));
-      if (tool === 'pa24_delegate') {
-        expect((await call(tool, { worker: 'calendar', title: QUERY.title, instruction: quote })).isError).toBe(true);
-      } else expect(ok(await call(tool, { decisions: [{ quote, line: LINE_A }] })).results[0].outcome).toBe('refused');
-      expect(f.launches()).toBe(0);
+      await expectMixedLookupRefused(f, quote, tool);
       expect(await reads(f)).toEqual([]);
     }
   });
@@ -155,19 +159,24 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
   });
 
   it.each(['pa24_route', 'pa24_delegate'])('%s 只提项目名不授予日历读取', async tool => {
-    const f = await routingFixture({ router: true, stubLark: true,
-      config: { sources: { ...SOURCES, mappings: [{ domain: 'calendar', kind: 'project', name: 'Apollo', sourceId: TEAM.id }] } } });
-    cleanup.push(() => f.cleanup());
-    const quote = 'check Apollo';
-    await ownerMessage(f, EVENT_E, 'Have I completed my top three priorities today? Also ' + quote);
-    const { call } = await leadTurn(f, 1, EVENT_E);
-    ok(await call('pa24_route', { items: [{ ...QUERY, quote }] }));
-    if (tool === 'pa24_delegate') {
-      expect((await call(tool, { worker: 'calendar', title: QUERY.title, instruction: quote })).isError).toBe(true);
-    } else expect(ok(await call(tool, { decisions: [{ quote, line: LINE_A }] })).results[0].outcome).toBe('refused');
-    expect(f.launches()).toBe(0);
+    for (const [name, quote] of [['Apollo', 'check Apollo'], ['Apollo', '查 Apollo'], ['今日头条', '查今日头条']]) {
+      const f = await routingFixture({ router: true, stubLark: true,
+        config: { sources: { ...SOURCES, mappings: [{ domain: 'calendar', kind: 'project', name, sourceId: TEAM.id }] } } });
+      cleanup.push(() => f.cleanup());
+      await ownerMessage(f, EVENT_E, 'Have I completed my top three priorities today? Also ' + quote);
+      await expectMixedLookupRefused(f, quote, tool);
+    }
   });
-  it.each(['请仅限团队日历', '范围是团队日历', '请不要查个人日历', '只查团队日历'])('不能另列一个分派项丢弃限定语 %s', async qualifier => {
+  it.each(['pa24_route', 'pa24_delegate'])('%s 带来源名称的会议时间问题只授权该来源', async tool => {
+    const f = await opened(), quote = '团队日历的周会几点开';
+    await ownerMessage(f, EVENT_E, '今天最重要的三件事完成了吗？另外' + quote + '？');
+    const workId = await acceptMixedLookup(f, quote, tool, LINE_A);
+    const { snapshot } = await f.repos.workMandates.forWork(workId);
+    expect(snapshot.capabilities.map(c => c.targets?.map(t => t.sourceId))).toEqual([[TEAM.id], [TEAM.id]]);
+  });
+
+  it.each(['请仅限团队日历', '范围是团队日历', '请不要查个人日历', '只查团队日历',
+    '只查 cal-team 并列出我的待办', '只查 Apollo 的会议和待办'])('不能另列一个分派项丢弃限定语 %s', async qualifier => {
     const f = await opened(), quote = '查日程';
     await ownerMessage(f, EVENT_E, '今天最重要的三件事完成了吗？另外' + quote + '，' + qualifier);
     const { call } = await leadTurn(f, 1, EVENT_E);
