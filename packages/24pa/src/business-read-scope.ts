@@ -16,6 +16,7 @@ export const emptyBusinessReadScope = (): BusinessReadScope => ({ version: 1, co
 
 const targetKey = (target: SourceTarget) => JSON.stringify([target.sourceId, target.domain, target.platform,
   target.identityKey, target.resource.kind, target.resource.id, target.registrationRevision, target.scopeHash, target.connectionHash]);
+export const sameBusinessSource = (left: SourceTarget, right: SourceTarget) => targetKey(left) === targetKey(right);
 export function mergeBusinessReadScopes(...scopes: Array<BusinessReadScope | null | undefined>): BusinessReadScope {
   const result = emptyBusinessReadScope(), targets = new Map<string, SourceTarget>();
   for (const scope of scopes) {
@@ -28,7 +29,7 @@ export function mergeBusinessReadScopes(...scopes: Array<BusinessReadScope | nul
 /** Plan reads may narrow the approved set, never follow a new default or registration. */
 export function mayReadBusinessSource(id: string, target?: SourceTarget): boolean {
   const allowed = active.getStore()?.allowed;
-  return !allowed || allowed.some(row => row.sourceId === id && (!target || targetKey(row) === targetKey(target)));
+  return !allowed || allowed.some(row => row.sourceId === id && (!target || sameBusinessSource(row, target)));
 }
 export function capturingBusinessReads(): boolean { return active.getStore() !== undefined; }
 export function assertBusinessSource(id: string, target?: SourceTarget): void {
@@ -37,7 +38,7 @@ export function assertBusinessSource(id: string, target?: SourceTarget): void {
 export function recordBusinessSource(target: SourceTarget): void {
   const scope = active.getStore()?.scope; if (!scope) return;
   assertBusinessSource(target.sourceId, target);
-  if (!scope.targets.some(row => targetKey(row) === targetKey(target))) scope.targets.push(structuredClone(target));
+  if (!scope.targets.some(row => sameBusinessSource(row, target))) scope.targets.push(structuredClone(target));
 }
 export function unverifiedBusinessRead(): void { const scope = active.getStore()?.scope; if (scope) scope.complete = false; }
 
@@ -48,13 +49,23 @@ export function businessObservation(target: SourceTarget, read: SourceObservatio
   if (read.state !== 'complete') unverifiedBusinessRead();
   if (read.state === 'failed') return;
   recordBusinessSource(target);
-  return { target, observedAt: read.observedAt, items: new Map(read.items.map(item => [item.nativeId, item])) };
+  return { target, observedAt: read.observedAt, complete: read.state === 'complete',
+    activeCount: read.items.filter(item => item.active).length, items: new Map(read.items.map(item => [item.nativeId, item])) };
 }
-export function matchesBusinessObservation(row: SourceMembershipRow, live: ReturnType<typeof businessObservation>): boolean {
+function matchesBusinessObservation(row: SourceMembershipRow, live: ReturnType<typeof businessObservation>): boolean {
   const item = live?.items.get(row.native_id);
   return !!live && !!item?.active && row.identity_key === live.target.identityKey
     && row.observed_at.getTime() === live.observedAt.getTime() && isDeepStrictEqual(item.body, row.body)
-    && isDeepStrictEqual(item.locator, row.locator);
+    && isDeepStrictEqual(item.locator, row.locator) && isDeepStrictEqual(item.roles, row.roles)
+    && isDeepStrictEqual(item.capabilities, row.capabilities)
+    && item.startTime?.getTime() === row.start_time?.getTime() && item.endTime?.getTime() === row.end_time?.getTime();
+}
+
+export function currentBusinessRows(items: SourceMembershipRow[], live: ReturnType<typeof businessObservation>) {
+  const visible = items.filter(row => matchesBusinessObservation(row, live));
+  const complete = !!live?.complete && visible.length === items.length && visible.length === live.activeCount;
+  if (live && !complete) unverifiedBusinessRead();
+  return { visible, complete };
 }
 
 /** Save before a tool result or template result can leave the operation. */

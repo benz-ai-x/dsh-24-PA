@@ -45,8 +45,8 @@ async function captured(authorization, work) {
   return { result, scope };
 }
 const range = { from: '2026-12-13T01:00:00.000Z', to: '2026-12-13T03:00:00.000Z' };
-function readers(domain, read) {
-  const deps = { config: () => config, registry, projection: () => repos.sourceProjection, read, gate,
+function readers(domain, read, projection = repos.sourceProjection) {
+  const deps = { config: () => config, registry, projection: () => projection, read, gate,
     localTasks: async () => [], relations: async () => [] };
   const service = domain === 'calendar' ? new SourceCalendar(deps) : new SourceTodo(deps);
   return (id, refresh = true) => service.query({ ...(domain === 'calendar' ? range : {}), ...(id ? { sourceId: id } : {}) }, refresh);
@@ -74,6 +74,10 @@ it('只读授权覆盖全部已登记的相关来源，默认写入目标改变�
   expect(denied.scope).toMatchObject({ complete: false, targets: [] });
   expect(read).toHaveBeenCalledTimes(1);
   expect(check.mock.calls.some(([row]) => row.id === 'C')).toBe(false);
+  config.sources.entries.find(source => source.id === 'C').enabled = false; await registry.synchronize();
+  const all = await captured(authorization, () => query());
+  expect(all.scope.complete).toBe(true);
+  expect(all.scope.targets.map(target => target.sourceId)).toEqual(['A', 'B']);
 });
 
 it.each(['calendar', 'todo'])('%s 来源故障、部分读取、撤权不泄露旧缓存，完整空结果可核实', async domain => {
@@ -88,6 +92,15 @@ it.each(['calendar', 'todo'])('%s 来源故障、部分读取、撤权不泄露�
     state: 'complete', observedAt, items: [item('old', '旧正文')] }));
   const query = readers(domain, read), perform = () => captured(authorization, () => query(id));
   expect((await perform()).result).toMatchObject({ total: 1, fresh: true });
+  // Another successful scan can remove an object between observation and cache lookup.
+  const rival = readers(domain, async () => ({ query: calendar ? range : { from: null, to: null },
+    state: 'complete', observedAt, items: [item('old', '旧正文')] }), {
+    observe: async () => {},
+    cached: async (...args) => ({ ...await repos.sourceProjection.cached(...args), items: [] }),
+  });
+  const changed = await captured(authorization, () => rival(id));
+  expect(changed.result).toMatchObject({ fresh: false, total: null, complete: false, count: 0 });
+  expect(changed.scope.complete).toBe(false);
   for (const state of ['throw', 'failed', 'partial']) {
     read.mockImplementationOnce(async () => {
       if (state === 'throw') throw Error('来源不可用');
@@ -118,12 +131,23 @@ it('原授权核对真实资源、身份与登记代次，既有授权缺失的�
   expect(await access.authorize(configOfPlan, old.skill, old)).not.toHaveProperty('readTargets');
   connection = 'other';
   await expect(access.verifyForRun(authorization)).rejects.toThrow(/接入配置/);
+  await expect(access.verifyReadScope({ version: 1, complete: true, targets: authorization.readTargets })).rejects.toThrow(/接入配置/);
   connection = 'first'; primary = 'cal-2';
   await expect(access.verifyForRun(authorization)).rejects.toThrow(/资源已改变/);
   await expect(access.verifyForRun(old, { version: 1, complete: true, targets: authorization.readTargets })).rejects.toThrow(/资源已改变/);
   primary = 'cal-1'; config.sources.entries.shift(); await registry.synchronize();
   config.sources.entries.unshift(source('A')); await registry.synchronize();
   await expect(access.verifyForRun(authorization)).rejects.toThrow(/重新登记/);
+});
+
+it('计划摘要只报告有原凭据的本地待办，日常列表仍保留历史记录', async () => {
+  const authorization = await grant('planning_context');
+  const missing = { task_guid: 'old', id: 'unknown', channel: 'feishu', summary: '旧记录' };
+  const service = new SourceTodo({ operation: async () => null });
+  expect(await service.recordLocalReadScope([missing])).toEqual([missing]);
+  const { result, scope } = await captured(authorization, () => service.recordLocalReadScope([missing]));
+  expect(result).toEqual([]);
+  expect(scope).toEqual({ version: 1, complete: false, targets: [] });
 });
 
 const identity = () => ({ requestId: randomUUID(), requestHash: randomUUID() });

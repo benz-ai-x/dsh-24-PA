@@ -4,10 +4,10 @@ import type { SourceProjectionRepo, SourceMembershipRow, SourceObservation, Obse
 import type { TaskRow, ActionOperationRow } from './repo.js';
 import { sourceObjectId } from './repo/source-projection.js';
 import { activeTodoPerson } from './source-todo-reader.js';
-import { buildTodoPage, type TodoPage, type TodoRead } from './todo-page.js';
+import { buildTodoPage, type TodoPage } from './todo-page.js';
 import { localDay } from './calendar-time.js';
 import { isDeepStrictEqual } from 'node:util';
-import { businessObservation, capturingBusinessReads, matchesBusinessObservation, mayReadBusinessSource, recordBusinessSource, unverifiedBusinessRead } from './business-read-scope.js';
+import { businessObservation, capturingBusinessReads, currentBusinessRows, mayReadBusinessSource, recordBusinessSource, unverifiedBusinessRead } from './business-read-scope.js';
 
 export type TodoRole = 'all' | 'responsible' | 'following' | 'assigned' | 'creator';
 
@@ -113,7 +113,7 @@ export class SourceTodo {
     const projectTasks = args.projectId === undefined ? null : await this.deps.projectTasks?.(String(args.projectId)) ?? [];
     const objects = new Map<string, { row: SourceMembershipRow; locations: any[]; match: boolean; stale: boolean }>();
     const sources = [];
-    const reads = capture || capturingBusinessReads() ? new Map<string, TodoRead>() : undefined;
+    const reads = capture || capturingBusinessReads() ? new Map<string, NonNullable<ReturnType<typeof businessObservation>>>() : undefined;
     for (const source of selected) {
       const stored = snapshot.entries.find(row => row.id === source.id);
       const scope = { sourceId: source.id, registrationRevision: stored?.revision ?? 0, scopeHash: sourceScopeFingerprint(source) };
@@ -139,8 +139,8 @@ export class SourceTodo {
       let unknownRoles = 0, matching = 0;
       // An interactive reply can only include objects read under this call's identity.
       // A failed or partial scan leaves historical memberships for the local history panel.
-      const live = reads?.get(source.id);
-      const visible = reads && (refresh || capturingBusinessReads()) ? cache.items.filter(row => matchesBusinessObservation(row, live)) : cache.items;
+      const observed = reads && (refresh || capturingBusinessReads()) ? currentBusinessRows(cache.items, reads.get(source.id)) : undefined;
+      const visible = observed?.visible ?? cache.items;
       const rows = visible.map(row => {
         const assigned = relations.some(operation => {
           const target = operation.params.sourceTarget as SourceTarget | undefined;
@@ -154,7 +154,7 @@ export class SourceTodo {
       });
       let state = !source.enabled ? 'disabled' : failure ? 'failed' : !refreshed && stored?.evidence?.state === 'failed' ? 'failed'
         : !refreshed && stored?.evidence?.state !== 'verified' ? 'unverified' : observation?.state ?? 'unverified';
-      if (live && visible.length !== cache.items.length && state === 'complete') state = 'partial';
+      if (observed && state === 'complete' && !observed.complete) state = 'partial';
       if (state === 'complete' && unknownRoles) state = 'partial';
       if (state === 'complete' && status === 'canceled') state = 'partial';
       const fresh = refreshed && state === 'complete';

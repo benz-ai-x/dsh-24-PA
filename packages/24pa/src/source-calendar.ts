@@ -3,7 +3,7 @@ import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import type { SourceProjectionRepo, SourceMembershipRow, SourceObservationQuery, SourceObservation, ObservedSourceItem } from './repo/source-projection.js';
 import { parseZonedRange } from './util.js';
 import { checkExecution } from './execution-cancellation.js';
-import { businessObservation, capturingBusinessReads, matchesBusinessObservation, unverifiedBusinessRead } from './business-read-scope.js';
+import { businessObservation, capturingBusinessReads, currentBusinessRows, unverifiedBusinessRead } from './business-read-scope.js';
 
 type CalendarRole = 'all' | 'involved' | 'organizer' | 'participant';
 interface SourceCalendarDeps {
@@ -121,13 +121,14 @@ export class SourceCalendar {
       const current = effectiveSources(this.deps.config()).entries.find(row => row.id === source.id);
       if (!current || sourceScopeFingerprint(current) !== scope.scopeHash) throw new Error('查询期间来源配置已改变，请重新查询。');
       const filter = role ?? source.filter as CalendarRole;
-      const visible = captured ? cache.items.filter(row => matchesBusinessObservation(row, live)) : cache.items;
+      const rows = captured ? currentBusinessRows(cache.items, live) : undefined;
+      const visible = rows?.visible ?? cache.items;
       const unknownRoles = visible.filter(row => !row.roles.complete).length;
       let state = !source.enabled ? 'disabled' : failure ? 'failed'
         : !refreshed && stored?.evidence?.state === 'failed' ? 'failed'
         : !refreshed && stored?.evidence?.state !== 'verified' ? 'unverified'
         : observation?.state ?? 'unverified';
-      if (captured && state === 'complete' && (!live || visible.length !== cache.items.length)) state = 'partial';
+      if (rows && state === 'complete' && !rows.complete) state = 'partial';
       if (state === 'complete' && filter !== 'all' && unknownRoles > 0) state = 'partial';
       const fresh = refreshed && state === 'complete';
       let matching = 0;

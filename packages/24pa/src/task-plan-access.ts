@@ -1,8 +1,8 @@
-import type { SourceRegistry, SourceCapability } from './source-registry.js';
+import type { SourceRegistry, SourceCapability, SourceTarget } from './source-registry.js';
 import type { SourceDomain, SourceRegistration } from './source-config.js';
 import type { TaskPlanAuthorization, TaskPlanConfiguration } from './task-plan.js';
 import { skillHash } from './skill-package.js';
-import { IncompleteReadScope, type BusinessReadScope } from './business-read-scope.js';
+import { IncompleteReadScope, sameBusinessSource, type BusinessReadScope } from './business-read-scope.js';
 
 const writes: Record<string, { domain: SourceDomain; capability: SourceCapability }> = {
   calendar_create: { domain: 'calendar', capability: 'create' }, calendar_update: { domain: 'calendar', capability: 'update' },
@@ -94,14 +94,14 @@ export class TaskPlanAccess {
       targets.push({ target, capability: write.capability });
     }
     const registrations = this.deps.readSources?.(), domains = readDomains(skill);
-    const readTargets = registrations && domains.size ? [] as NonNullable<TaskPlanAuthorization['readTargets']> : undefined;
-    if (readTargets) for (const source of registrations!) {
+    const readTargets: SourceTarget[] = [];
+    for (const source of registrations ?? []) {
       if (!source.enabled || !source.resourceId || !domains.has(source.domain)) continue;
       const target = await this.deps.sources.bind(source.domain, { sourceId: source.id }, 'read');
       readTargets.push(target);
     }
     return { checkedAt: new Date().toISOString(), selectors: structuredClone(config.selectors), skill, targets,
-      ...(readTargets ? { readTargets } : {}),
+      ...(registrations && domains.size ? { readTargets } : {}),
       delivery: config.delivery.channel === 'none' ? null : await this.deps.owner(config.delivery.channel) };
   }
   /** The Feishu owner a row standing in for an undelivered WeChat result may go to (#315); throws when this Host has none. */
@@ -118,10 +118,7 @@ export class TaskPlanAccess {
     // An explicit continuation can bring in evidence from a different
     // configuration. Those earlier reads must still be permitted today.
     for (const target of prior?.targets ?? []) {
-      const alreadyChecked = authorization.readTargets?.some(row => row.sourceId === target.sourceId
-        && row.identityKey === target.identityKey && row.registrationRevision === target.registrationRevision
-        && row.scopeHash === target.scopeHash && row.connectionHash === target.connectionHash
-        && row.resource.id === target.resource.id && row.resource.kind === target.resource.kind);
+      const alreadyChecked = authorization.readTargets?.some(row => sameBusinessSource(row, target));
       if (!alreadyChecked) {
         this.checkConnection(target);
         await this.deps.sources.verify(target, 'read');
@@ -129,7 +126,7 @@ export class TaskPlanAccess {
     }
     if (authorization.delivery?.channel !== 'weixin') await this.verifyDelivery(authorization.delivery);
   }
-  private checkConnection(target: TaskPlanAuthorization['targets'][number]['target']) {
+  private checkConnection(target: SourceTarget) {
     if (this.deps.readSources?.() && !this.deps.sources.isOriginalConnection(target)) throw new Error('原来源的接入配置已改变，请核对原身份后重配计划。');
   }
   async verifyBusiness(authorization: TaskPlanAuthorization): Promise<void> {
@@ -145,7 +142,10 @@ export class TaskPlanAccess {
   }
   async verifyReadScope(scope: BusinessReadScope | null | undefined): Promise<void> {
     if (scope?.version !== 1 || scope.complete !== true || !Array.isArray(scope.targets)) throw new IncompleteReadScope();
-    for (const target of scope.targets) await this.deps.sources.verify(target, 'read', false);
+    for (const target of scope.targets) {
+      this.checkConnection(target);
+      await this.deps.sources.verify(target, 'read', false);
+    }
   }
   async verifyDelivery(delivery: TaskPlanAuthorization['delivery']): Promise<void> {
     if (delivery) {
@@ -163,6 +163,7 @@ export class TaskPlanAccess {
     }
     const binding = authorization.targets.find(row => row.target.domain === write.domain && row.capability === write.capability);
     if (!binding) throw new Error('本计划缺少已确认的业务目标。');
+    this.checkConnection(binding.target);
     await this.deps.sources.verify(binding.target, scopeCapability(binding.target.domain, binding.capability), true);
     const selected = authorization.selectors?.[write.domain] ?? {};
     const basis = binding.target.selectedBy === 'explicit' ? { sourceId: selected.sourceId }
