@@ -2765,11 +2765,16 @@ export class PaRuntime {
         await reject('事件来自另一个应用，不属于本24私助。');
         return;
       }
-      if (this.routerPilot && event.kind === 'message' && event.messageType !== 'image' && event.messageType !== 'file') {
-        const previous = await this.repos.bindings.get(appId, event.tenantKey || 'unknown', config.ownerOpenId);
-        if (config.mode !== 'feishu' || !expectedApp || !event.appId || (previous && (previous.status !== 'active' || previous.lark_profile !== config.larkProfile))
-          || !knownTenant(event.tenantKey)) {
-          await reject('私聊的应用、租户或绑定无法核对。');
+      // A card issued before the switch still uses its original review token.
+      // Its new callback has to prove the same identity as any other pilot input.
+      if (this.routerPilot) {
+        if (config.mode !== 'feishu' || !expectedApp || !event.appId || !knownTenant(event.tenantKey)) {
+          await reject('飞书事件的应用或租户无法核对。');
+          return;
+        }
+        const previous = await this.repos.bindings.get(event.appId, event.tenantKey, config.ownerOpenId);
+        if (previous && (previous.status !== 'active' || previous.lark_profile !== config.larkProfile)) {
+          await reject('飞书事件的绑定无法核对。');
           return;
         }
       }

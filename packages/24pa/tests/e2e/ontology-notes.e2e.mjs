@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { sdkReceiver } from '../helpers/feishu-sdk.mjs';
 import { bootHost } from '../helpers/host.mjs';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { SqliteDb } from '../../lib/sqlite.js';
@@ -64,8 +65,28 @@ it.each([false, true])('手写笔记的人工审核凭证只覆盖冻结版本�
       host = await bootHost({ env, root: previous });
       workspaceBinding = await ready();
     }
-    await inject({ kind: 'card', cardAction: { value: { pa24: 'review', token } } });
+    const receive = await sdkReceiver(inject);
+    const click = (eventId, identity = {}) => receive({
+      event_id: eventId, app_id: appId, tenant_key: 'test-tenant', event_type: 'card.action.trigger', ...identity,
+    }, { operator: { open_id: owner }, context: { open_message_id: 'review-card' }, action: { value: { pa24: 'review', token } } });
+    if (pilot) {
+      for (const messageType of ['image', 'file']) {
+        const id = crypto.randomUUID();
+        await inject({ eventId: id, messageType, appId: '', tenantKey: 'test-tenant' });
+        expect(await rows('select status from pa24.inbox where event_id=$1', [id])).toEqual([{ status: 'rejected' }]);
+      }
+      for (const identity of [{ app_id: undefined }, { tenant_key: undefined }, { tenant_key: 'foreign' }, { app_id: 'other' }]) {
+        const id = crypto.randomUUID();
+        await click(id, identity);
+        expect(await rows('select status from pa24.inbox where event_id=$1', [id])).toEqual([{ status: 'rejected' }]);
+      }
+      expect(await rows('select id from pa24.review_decision')).toHaveLength(0);
+    }
+    await click('review-click');
     const decision = await until(async () => (await rows("select id from pa24.review_decision where version_id=$1 and doc_sync_status='synced'", [versionId]))[0]);
+    await click('review-click');
+    expect(await rows("select event_id from pa24.inbox where kind='card' and status <> 'rejected'")).toEqual([{ event_id: 'review-click' }]);
+    expect(await rows('select id from pa24.review_decision')).toEqual([{ id: decision.id }]);
     expect(await rows('select id from pa24.trigger_event')).toHaveLength(0);
     const ref = { workspaceId, kind: 'noteVersion', id: versionId };
     const refs = (await read(ref)).relations.filter(row => row.purpose === 'hasCandidate').map(row => row.target);
