@@ -6,19 +6,20 @@
   "plugin": "0.3.0-rc.1.2",
   "autoReview": "0.3.0-rc.1",
   "dshCommit": "bb6cdc38265d7e445b9ae6e18ff025cc918a9b87",
-  "model": "Scripted loopback fixture",
+  "model": "scripted, loopback only",
   "liveAccounts": 0,
   "humanTrials": 0,
   "matrix": {
-    "base": "7e4104bc1f12fdfa42da4e0f9789e0d88745a25f",
+    "base": "efeb260c521e1a0335397bd716ecd2489b07ea79",
+    "clientSha256": "a24c68b397ae424f01fc45add33cccbb04d7a4d2439b03f1b0bc33a279b58166",
     "viewports": [
       "1280x800",
       "1440x900",
       "1920x1080"
     ],
     "locales": [
-      "zh",
-      "en"
+      "en",
+      "zh"
     ],
     "themes": [
       "light",
@@ -62,7 +63,30 @@
         ],
         "uniquePages": 22,
         "draftPreserved": true,
-        "modelRequests": 0
+        "modelRequests": 0,
+        "allow": {
+          "requests": 3,
+          "executions": 1,
+          "approvals": 0,
+          "receipt": "Tool executed"
+        },
+        "reject": {
+          "requests": 3,
+          "executions": 0,
+          "approvals": 1,
+          "receipt": "Declined, not executed"
+        },
+        "journey": {
+          "items": 6,
+          "brief": "08:00",
+          "secondMeeting": "16:30",
+          "manualRedo": true,
+          "manualEditInHistory": true,
+          "chatUndidManualEdit": true,
+          "invalidChoicePreserved": true,
+          "localDrafts": 7,
+          "externalWrites": 0
+        }
       },
       "zh": {
         "groups": [
@@ -72,69 +96,37 @@
         ],
         "uniquePages": 22,
         "draftPreserved": true,
-        "modelRequests": 0
-      },
-      "allow": {
-        "requests": 3,
-        "executions": 1,
-        "approvals": 0
-      },
-      "reject": {
-        "requests": 3,
-        "executions": 0,
-        "approvals": 1
-      },
-      "journey": {
-        "items": 6,
-        "secondMeeting": "16:30",
-        "manualRedo": true,
-        "invalidChoicePreserved": true,
-        "localDrafts": 7,
-        "externalWrites": 0
-      }
-    },
-    "pageErrors": 0,
-    "passed": true
-  },
-  "smoke": {
-    "option": "--smoke",
-    "base": "9cc192241fda3c8d37777e1e68174486c057557e",
-    "clientSha256": "17d390d603b35bae19d4b0c574762fb35351590f129db0f0c83fe550fb976b5e",
-    "checks": {
-      "zh": {
-        "groups": [
-          9,
-          6,
-          7
-        ],
-        "uniquePages": 22,
-        "draftPreserved": true,
-        "modelRequests": 0
-      },
-      "allow": {
-        "requests": 3,
-        "executions": 1,
-        "approvals": 0
-      },
-      "reject": {
-        "requests": 3,
-        "executions": 0,
-        "approvals": 1
-      },
-      "journey": {
-        "items": 6,
-        "secondMeeting": "16:30",
-        "manualRedo": true,
-        "manualEditInHistory": true,
-        "chatUndidManualEdit": true,
-        "invalidChoicePreserved": true,
-        "localDrafts": 7,
-        "externalWrites": 0
+        "modelRequests": 0,
+        "allow": {
+          "requests": 3,
+          "executions": 1,
+          "approvals": 0,
+          "receipt": "工具已执行"
+        },
+        "reject": {
+          "requests": 3,
+          "executions": 0,
+          "approvals": 1,
+          "receipt": "本人拒绝，未执行"
+        },
+        "journey": {
+          "items": 6,
+          "brief": "08:00",
+          "secondMeeting": "16:30",
+          "manualRedo": true,
+          "manualEditInHistory": true,
+          "chatUndidManualEdit": true,
+          "invalidChoicePreserved": true,
+          "localDrafts": 7,
+          "externalWrites": 0
+        }
       }
     },
     "screenshots": [
       "journey-postpone.png",
-      "review-rejected.png"
+      "review-rejected.png",
+      "en-journey-postpone.png",
+      "en-review-rejected.png"
     ],
     "pageErrors": 0,
     "passed": true
