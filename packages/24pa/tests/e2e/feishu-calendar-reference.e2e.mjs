@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { deliveryFingerprint } from '../../lib/repo/plan-result.js';
 import { DAY, SOURCES, launchObserver, routingBoot, textOf, toolAnswers } from '../helpers/routing-e2e.mjs';
+import { invalidFeishuIdentities, sdkReceiver } from '../helpers/feishu-sdk.mjs';
 import { until } from '../helpers/until.mjs';
 
 const cleanup = [];
@@ -64,7 +65,15 @@ async function scenario({ crash = false, retire = false } = {}) {
     'select * from pa24_outbox where dedup_key like ? and status=?', pattern, status)[0], pattern, opened.host);
   const observed = async () => (await readFile(record, 'utf8')).trim().split('\n').map(JSON.parse);
   const channel = async key => (await observed()).filter(r => r.key === key);
-  const submit = () => opened.inject('create', { messageId: 'owner-create' });
+  // Feed the SDK callback into the installed plugin without opening a live WebSocket.
+  const receive = await sdkReceiver(event => opened.host.api('action', { type: 'test.inject', event }));
+  const say = (eventId, messageId, text, parentId, identity = {}) => receive({
+    event_type: 'im.message.receive_v1', event_id: eventId, app_id: 'cli_test_app', tenant_key: 'test-tenant', ...identity,
+  }, {
+    sender: { sender_id: { open_id: 'ou_test_owner' } },
+    message: { message_id: messageId, parent_id: parentId, chat_type: 'p2p', message_type: 'text', content: JSON.stringify({ text }) },
+  });
+  const submit = () => say('create', 'owner-create', initial);
   let receipt, queued;
   if (crash) {
     void submit().catch(() => {});
@@ -87,8 +96,8 @@ async function scenario({ crash = false, retire = false } = {}) {
   const [event] = await opened.platformEvents();
   expect(event).toMatchObject({ ...times(create), calendar_id: 'cal_personal', summary: create.summary, timezone: 'Asia/Shanghai', reminders: [{ minutes: 30 }] });
   expect(textOf(original)).toContain(`项目讨论（${event.event_id}）已核对，开始于 ${times(create).start}，提前 30 分钟提醒。设备触达未测。`);
-  const quote = () => opened.say('move', later, { messageId: 'owner-move', parentMessageId: (receipt ?? original).message_id });
-  return { opened, restart, notice, channel, submit, quote, event, first, receipt, original };
+  const quote = () => say('move', 'owner-move', later, (receipt ?? original).message_id);
+  return { opened, restart, notice, channel, submit, quote, event, first, receipt, original, say };
 }
 
 it('创建后重启，引用原接单回执改期，只改同一个日程并保留时长和提醒，补投和重投均不重复写', async () => {
@@ -209,8 +218,14 @@ it('创建后重启，引用原接单回执改期，只改同一个日程并保�
 });
 
 it('引用改期结果追问原回执和回读，重投不新增交办、平台动作或回复', async () => {
-  const { opened, quote, notice, first, event, restart } = await scenario();
+  const { opened, quote, notice, first, event, restart, say, receipt } = await scenario();
   const { rows, count } = opened;
+  for (const identity of invalidFeishuIdentities) {
+    const id = randomUUID();
+    await say(id, 'owner-move', later, receipt.message_id, identity);
+    expect(rows('select status from pa24_inbox where event_id=?', id)).toEqual([{ status: 'rejected' }]);
+  }
+  expect(count('trigger_event')).toBe(1);
   await quote();
   await notice('reply:move:%');
   const [second] = rows('select id, mandate_id from pa24_work_item where id<>?', first.id);
@@ -218,7 +233,7 @@ it('引用改期结果追问原回执和回读，重投不新增交办、平台�
   const [operation] = rows("select id, receipt from pa24_action_operation where action='calendar.update' and status='succeeded'");
   await restart();
   const before = await calendarCalls(opened);
-  const ask = id => opened.say(id, question, { messageId: 'owner-evidence', parentMessageId: updated.message_id });
+  const ask = id => say(id, 'owner-evidence', question, updated.message_id);
   await ask('evidence');
   const answer = await until(() => rows(`select * from pa24_outbox where dedup_key like ?
     and status='sent' and message_id<>?`, `workitem:${second.id}:result:%`, updated.message_id)[0], '改期后追问', opened.host);

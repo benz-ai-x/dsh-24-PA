@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { invalidFeishuIdentities, sdkReceiver } from '../helpers/feishu-sdk.mjs';
 import { bootHost } from '../helpers/host.mjs';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { SqliteDb } from '../../lib/sqlite.js';
@@ -20,7 +21,7 @@ async function until(read) {
   throw new Error('手写审核账本未在限定时间内达到预期状态。');
 }
 
-it.each([false, true])('手写笔记的人工审核凭证只覆盖冻结版本，只有另行授权的候选行动可以执行（切换试点 %s）', async pilot => {
+it.each([[false, false], [true, false], [true, true]])('手写笔记的人工审核凭证只覆盖冻结版本，只有另行授权的候选行动可以执行（切换试点 %s，旧绑定缺企业 %s）', async (pilot, legacy) => {
   const root = await mkdtemp(join(tmpdir(), 'pa24-ontology-notes-'));
   const workspace = join(root, 'workspace'), bin = join(root, 'bin'), state = join(root, 'lark.json');
   let host, db;
@@ -46,7 +47,7 @@ it.each([false, true])('手写笔记的人工审核凭证只覆盖冻结版本�
     const execute = (ref, params) => rpc('ontology.act', { action: 'executeCandidate', ref, params });
     const journal = async name => (await readFile(`${state}.${name}.jsonl`, 'utf8')).trim().split('\n').map(JSON.parse);
     const writes = async () => (await journal('calls')).filter(({ args }) => args.includes('create') && (args.includes('task') || args.includes('calendar'))).length;
-    await inject({ messageId: 'phase2-photo', messageType: 'image', imageKey: 'phase2-image', imageData: image });
+    await inject({ tenantKey: legacy ? '' : 'test-tenant', messageId: 'phase2-photo', messageType: 'image', imageKey: 'phase2-image', imageData: image });
     const noteId = await until(async () => (await rows("select note_id from pa24.note_page where status='saved'"))[0]?.note_id);
     const change = (action, args) => rpc('material.change', { action, noteId, requestId: crypto.randomUUID(), instruction: '主人明确保存或发布指定的审核内容', ...args });
     const draft = { transcript: '会后请准备报告', summary: '会议记录', candidates: [
@@ -57,15 +58,87 @@ it.each([false, true])('手写笔记的人工审核凭证只覆盖冻结版本�
     const { versionId } = await change('publish_draft', { expectedRevision: saved.revision });
     const [{ token }] = await rows("select token from pa24.review_token where version_id=$1 and action='approve'", [versionId]);
     const { workspaceId } = await rpc('ontology.catalog');
+    const badPhoto = { messageId: 'old-photo', messageType: 'image', imageKey: 'invalid', imageData: Buffer.from('invalid').toString('base64') };
+    const cardAction = { value: { pa24: 'review', token } };
     if (pilot) {
+      // Keep the original, non-pilot envelope. An unsupported button lets us
+      // inspect its stored identity, then simulate a crash with the real action.
+      const tenantKey = legacy ? '' : 'test-tenant';
+      await inject({ ...badPhoto, appId: legacy ? '' : appId, tenantKey, eventId: badPhoto.messageId });
+      await until(async () => (await rows("select status from pa24.inbox where event_id='old-photo'"))[0]?.status === 'rejected');
+      const [page] = await rows("select quality from pa24.note_page where message_id='old-photo' and status='rejected'");
+      expect(page.quality).toContain('无法识别');
+      await inject({ kind: 'card', eventId: legacy ? 'unbound-click' : '', tenantKey: legacy ? 'foreign' : tenantKey,
+        messageId: 'interrupted-review', cardAction: { value: {} } });
+      const stored = await until(async () => (await rows("select event_id, payload from pa24.inbox where kind='card' and status='rejected'"))[0]);
       const previous = host.root;
       await host.stop({ keepRoot: true });
+      await db.query("update pa24.inbox set status='processing', payload=$1, error=null, processed_at=null where event_id=$2",
+        [JSON.stringify({ ...stored.payload, cardAction }), stored.event_id]);
+      if (!legacy) {
+        // Page and notification were committed before the final inbox update.
+        await db.query("update pa24.inbox set status='processing', error=null, processed_at=null where event_id='old-photo'");
+      } else {
+        // Crash between storing a pre-upgrade callback and processing it.
+        const interrupted = async (eventId, kind, status, fields) => {
+          const payload = { eventId, kind, senderOpenId: owner, appId: '', tenantKey: '', ...fields };
+          await db.query('insert into pa24.inbox (event_id, source, kind, payload, status) values ($1, $2, $3, $4, $5)',
+            [eventId, 'feishu', kind, JSON.stringify(payload), status]);
+        };
+        await interrupted('queued-card', 'card', 'processing', { cardAction, messageId: 'review-card' });
+        await interrupted('queued-photo', 'message', 'received', { chatType: 'p2p', messageId: 'queued-photo', messageType: 'image', imageKey: 'queued' });
+      }
       env.PA24_ROUTER_WORKSPACES = workspaceId;
       host = await bootHost({ env, root: previous });
       workspaceBinding = await ready();
+      const restored = async id => until(async () => (await rows("select status, error from pa24.inbox where event_id=$1 and status in ('rejected','delivered')", [id]))[0]);
+      expect(await restored(stored.event_id)).toMatchObject({ status: 'rejected', error: expect.stringContaining(legacy ? '租户' : '不符') });
+      if (!legacy) {
+        expect(stored.payload.eventId).toBe('');
+        expect(await restored('old-photo')).toEqual({ status: 'rejected', error: page.quality });
+      }
+      expect(await rows("select id from pa24.outbox where dedup_key='noteinfo:old-photo'")).toHaveLength(1);
     }
-    await inject({ kind: 'card', cardAction: { value: { pa24: 'review', token } } });
+    const receive = await sdkReceiver(inject);
+    const click = (eventId, identity = {}) => receive({
+      event_id: eventId, app_id: appId, tenant_key: 'test-tenant', event_type: 'card.action.trigger', ...identity,
+    }, { operator: { open_id: owner }, context: { open_message_id: 'review-card' }, action: cardAction });
+    if (legacy) {
+      const queued = await until(async () => {
+        const records = await rows("select status, error from pa24.inbox where event_id in ('queued-card','queued-photo')");
+        return records.length === 2 && records.every(row => !['received', 'processing'].includes(row.status)) && records;
+      });
+      for (const row of queued) expect(row).toMatchObject({ status: 'rejected', error: expect.stringContaining('应用') });
+      // The old transport left only an unknown tenant. A click cannot establish its own authority.
+      await click('unconfirmed', { tenant_key: 'foreign' });
+      expect(await rows("select status from pa24.inbox where event_id='unconfirmed'")).toEqual([{ status: 'rejected' }]);
+      expect(await rows('select tenant_key from pa24.binding')).toEqual([{ tenant_key: 'unknown' }]);
+      expect(await rows('select id from pa24.review_decision')).toHaveLength(0);
+      await inject({ text: '/24pa', tenantKey: 'test-tenant' });
+      await inject({ ...badPhoto, eventId: 'photo-retry', tenantKey: 'test-tenant' });
+      expect(await rows("select event_id from pa24.inbox where event_id='photo-retry'")).toHaveLength(0);
+      expect(await rows("select id from pa24.note_page where message_id='old-photo'")).toHaveLength(1);
+    }
+    if (pilot) {
+      for (const id of [undefined, undefined, '   ']) await click(id);
+      expect(await rows("select status from pa24.inbox where kind='card' and error like '%事件号%'")).toEqual([{ status: 'rejected' }]);
+      for (const messageType of ['image', 'file']) {
+        const id = crypto.randomUUID();
+        await inject({ eventId: id, messageType, appId: '', tenantKey: 'test-tenant' });
+        expect(await rows('select status from pa24.inbox where event_id=$1', [id])).toEqual([{ status: 'rejected' }]);
+      }
+      for (const identity of invalidFeishuIdentities) {
+        const id = crypto.randomUUID();
+        await click(id, identity);
+        expect(await rows('select status from pa24.inbox where event_id=$1', [id])).toEqual([{ status: 'rejected' }]);
+      }
+      expect(await rows('select id from pa24.review_decision')).toHaveLength(0);
+    }
+    await click('review-click');
     const decision = await until(async () => (await rows("select id from pa24.review_decision where version_id=$1 and doc_sync_status='synced'", [versionId]))[0]);
+    await click('review-click');
+    expect(await rows("select event_id from pa24.inbox where kind='card' and status <> 'rejected'")).toEqual([{ event_id: 'review-click' }]);
+    expect(await rows('select id from pa24.review_decision')).toEqual([{ id: decision.id }]);
     expect(await rows('select id from pa24.trigger_event')).toHaveLength(0);
     const ref = { workspaceId, kind: 'noteVersion', id: versionId };
     const refs = (await read(ref)).relations.filter(row => row.purpose === 'hasCandidate').map(row => row.target);

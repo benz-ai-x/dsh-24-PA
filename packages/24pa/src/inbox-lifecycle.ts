@@ -1,5 +1,9 @@
 import type { InboxRepo, InboxRow } from './repo.js';
 
+// Only for a local receipt transaction which did not commit. Leave the claim
+// in processing for resetProcessing on restart, never retry in the same drain.
+export class RetryInboxOnRestart extends Error {}
+
 /** Owns a received message until its reply is durable. A workspace may retire
  * only after both dispatch and admitted turns have released its ledger. */
 export class InboxLifecycle {
@@ -43,6 +47,10 @@ export class InboxLifecycle {
       for (const row of rows) {
         try { await this.deps.process(row); }
         catch (error) {
+          if (error instanceof RetryInboxOnRestart) {
+            await repo.recordProcessingError(row.event_id, error.message).catch(() => {});
+            continue;
+          }
           const admitted = (await repo.get(row.event_id))?.status === 'admitted';
           const status = admitted && (error as { outcome?: string }).outcome !== 'rejected' ? 'admitted' : 'rejected';
           // Local bookkeeping failure after acceptance never makes an input

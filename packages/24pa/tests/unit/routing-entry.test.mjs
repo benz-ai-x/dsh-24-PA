@@ -54,6 +54,12 @@ async function endTurn(turn, ids, reply, failed = false) {
   return result;
 }
 
+function feishuMessage(eventId, messageId, extra = {}) {
+  return { eventId, source: 'feishu', kind: 'message', payload: {
+    eventId, messageId, appId: 'app', tenantKey: 'tenant', senderOpenId: 'owner', chatType: 'p2p', text: TEXT, ...extra,
+  } };
+}
+
 describe('入口：登记与串行评估', () => {
   it('一条主人消息到达入口：登记一次、打开评估并交给 Lead；原文与回复目标随事件保存', async () => {
     const message = await arrived(E);
@@ -66,30 +72,60 @@ describe('入口：登记与串行评估', () => {
   });
 
   it('只在同一飞书身份内去重。拒收和审核卡不占用消息号，原消息并发重投只入队一次', async () => {
-    const incoming = (eventId, extra = {}) => ({ eventId, source: 'feishu', kind: 'message', payload: {
-      eventId, messageId: 'msg-1', appId: 'app', tenantKey: 'tenant', senderOpenId: 'owner', chatType: 'p2p', text: TEXT, ...extra,
-    } });
-    await repos.inbox.insertRejected(incoming('group', { chatType: 'group' }), '仅处理主人私聊消息。');
-    await repos.inbox.insert({ ...incoming('card'), kind: 'card' });
-    const concurrent = await Promise.all([E, F].map(id => repos.inbox.insert(incoming(id))));
+    await repos.inbox.insertRejected(feishuMessage('group', 'msg-1', { chatType: 'group' }), '仅处理主人私聊消息。');
+    await repos.inbox.insert({ ...feishuMessage('card', 'msg-1'), kind: 'card' });
+    const concurrent = await Promise.all([E, F].map(id => repos.inbox.insert(feishuMessage(id, 'msg-1'))));
     expect(concurrent.filter(result => result.inserted)).toHaveLength(1);
     expect(concurrent.map(result => result.row.event_id)).toEqual([E, E]);
     await repos.inbox.mark(E, { status: 'delivered' });
-    expect((await repos.inbox.insert(incoming('retry'))).inserted).toBe(false);
+    expect((await repos.inbox.insert(feishuMessage('retry', 'msg-1'))).inserted).toBe(false);
     for (const field of ['messageId', 'appId', 'tenantKey', 'senderOpenId']) {
-      expect((await repos.inbox.insert(incoming(field, { [field]: 'other' }))).inserted).toBe(true);
+      expect((await repos.inbox.insert(feishuMessage(field, 'msg-1', { [field]: 'other' }))).inserted).toBe(true);
     }
   });
 
+  it('旧版本用消息号入账且缺应用和企业，升级后同一主人重投不再入队，也不补写旧授权', async () => {
+    const missing = { appId: '', tenantKey: '' };
+    const old = feishuMessage('old', 'old', missing);
+    await repos.inbox.insert(old);
+    await repos.inbox.mark('old', { status: 'delivered' });
+    const before = await repos.inbox.get('old');
+    expect(await repos.inbox.insert(feishuMessage('replay', 'old'))).toEqual({ inserted: false, row: before });
+    expect(await repos.inbox.get('old')).toEqual(before);
+    expect(await repos.inbox.get('replay')).toBeNull();
+    expect((await repos.inbox.insert(feishuMessage('another', 'old', { senderOpenId: 'other' }))).inserted).toBe(true);
+    await repos.inbox.insertRejected(feishuMessage('refused', 'refused', missing), '入口前拒收');
+    expect((await repos.inbox.insert(feishuMessage('valid', 'refused'))).inserted).toBe(true);
+    await repos.inbox.insert(feishuMessage('different-event', 'msg', missing));
+    expect((await repos.inbox.insert(feishuMessage('new', 'msg'))).inserted).toBe(true);
+    await repos.inbox.insert(feishuMessage('partial', 'partial', { tenantKey: '' }));
+    expect((await repos.inbox.insert(feishuMessage('retry', 'partial'))).inserted).toBe(true);
+  });
+
+  it('旧版已回告重复页的消息换事件号重投时沿用原记录', async () => {
+    const photo = { messageType: 'image', imageKey: 'same' };
+    await repos.inbox.insert(feishuMessage('dup', 'dup', { ...photo, appId: '', tenantKey: '' }));
+    await repos.inbox.mark('dup', { status: 'duplicate', error: '重复页' });
+    expect(await repos.inbox.insert(feishuMessage('replay', 'dup', photo))).toMatchObject({ inserted: false, row: { event_id: 'dup' } });
+  });
+
+  it.each(['image', 'file'])('旧版飞书已登记缺页的 %s 在升级重投后不再新建笔记，补发新页仍可入队', async messageType => {
+    const photo = { messageType, [messageType + 'Key']: 'photo-key' };
+    await repos.inbox.insert(feishuMessage('photo', 'photo', { ...photo, appId: '', tenantKey: '' }));
+    await repos.notes.insertNote({ id: 'note', title: '笔记', origin: 'feishu' });
+    await repos.notes.insertPage({ note_id: 'note', page_no: 1, message_id: 'photo', image_key: 'photo-key',
+      media_type: 'unknown', byte_size: 0, sha256: '', storage_path: '', source_type: messageType, quality: '格式不支持', status: 'rejected' });
+    await repos.inbox.mark('photo', { status: 'rejected', error: '格式不支持' });
+    expect(await repos.inbox.insert(feishuMessage('replay', 'photo', photo))).toMatchObject({ inserted: false, row: { event_id: 'photo' } });
+    expect((await repos.inbox.insert(feishuMessage('replacement', 'new-photo', photo))).inserted).toBe(true);
+  });
+
   it('重启中断已受理消息的答复，退出试点后更换事件号不能再次入队', async () => {
-    const event = eventId => ({ eventId, source: 'feishu', kind: 'message', payload: {
-      eventId, messageId: 'msg-taken', appId: 'app', tenantKey: 'tenant', senderOpenId: 'owner', chatType: 'p2p', text: TEXT,
-    } });
-    await repos.inbox.insert(event(E));
+    await repos.inbox.insert(feishuMessage(E, 'msg-taken'));
     await repos.inbox.mark(E, { status: 'admitted', targetSession: LEAD, requestId: 'original-request' });
     await InboxLifecycle.recover(repos.inbox, async () => true, async () => {});
     expect(await repos.inbox.get(E)).toMatchObject({ status: 'rejected', request_id: 'original-request' });
-    expect(await repos.inbox.insert(event(F))).toMatchObject({ inserted: false, row: { event_id: E } });
+    expect(await repos.inbox.insert(feishuMessage(F, 'msg-taken'))).toMatchObject({ inserted: false, row: { event_id: E } });
     expect(await repos.inbox.claim(1)).toEqual([]);
   });
 

@@ -9,6 +9,7 @@ import { startPgCluster } from '../helpers/pg.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
 import { startWeixinServer } from '../helpers/weixin-server.mjs';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
+import { WEIXIN_INCOMPLETE_TURN } from '../../lib/weixin-session.js';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { assertLiveWorkspace } from '../../lib/backup.js';
 import { redactString } from '../../scripts/secrets/redact.mjs';
@@ -39,6 +40,24 @@ async function waitFor(check, label = '微信状态') {
   const started = Date.now(); let latest;
   while (Date.now() - started < 40000) { latest = await state(); if (check(latest)) return latest; await delay(200); }
   throw new Error(`${label}超时: ${JSON.stringify(latest)}\n${JSON.stringify(host.logs()).slice(-6000)}`);
+}
+async function waitForFailedInput(input) {
+  // Reconciliation can report incomplete evidence while the model is still answering.
+  const failed = await waitFor(s => s.inbox.some(row => row.payload.nativeId === input.message_id &&
+    row.status === 'admitted' && row.error === WEIXIN_INCOMPLETE_TURN), '微信原输入已消费且回合失败');
+  const row = failed.inbox.find(item => item.payload.nativeId === input.message_id);
+  expect(row.target_session).toBe(failed.binding.session_id);
+  expect(row.request_id).toBeTruthy();
+  const idle = await host.remote('session/wait', { request: { sessionId: row.target_session, timeoutMs: 10000, maxMessages: 1 } });
+  expect(idle.reason).toBe('idle');
+  expect(idle.state.running).toBe(false);
+  expect(idle.state.queue?.some(item => item.rpcId === row.request_id)).toBe(false);
+  const { records } = await host.remote('session/events', { request: { address: { kind: 'session', sessionId: row.target_session }, maxMessages: 30 } });
+  const consumed = records.filter(({ event }) => event.type === 'user/message' && event.data.source?.rpcId === row.request_id);
+  expect(consumed).toHaveLength(1);
+  const end = records.slice(records.indexOf(consumed[0]) + 1).find(({ event }) => event.type === 'turn/end');
+  expect(end?.event.data.reason?.kind).toBe('error');
+  return { row, binding: failed.binding };
 }
 async function apply(op) { const preview = await action('preview', { op }); await action('apply', { previewId: preview.previewId, confirm: true }); }
 async function login() { await action('login'); await waitFor(s => !!s.candidate); await apply('activate'); return waitFor(s => s.phase === 'polling'); }
@@ -335,11 +354,10 @@ it('WX-03/08 跨入口热续办业务 Worker 保持工具范围及原结果目�
 it('WX-05 已消费但失败的输入经真实宿主状态核验关闭，不重提或补发', async () => {
   await writeFile(scriptPath, JSON.stringify({ steps: Array.from({ length: 8 }, () => ({ httpError: { status: 400, type: 'invalid_request_error', message: 'isolated failed-input verification' } })) }));
   const input = wx.input('隔离验证：此输入只用于核对失败回合，不执行业务。');
-  const failed = await waitFor(s => s.inbox.some(row => row.payload.nativeId === input.message_id && row.status === 'admitted' && row.error));
-  const row = failed.inbox.find(row => row.payload.nativeId === input.message_id), sent = wx.sent.length;
+  const { row, binding: original } = await waitForFailedInput(input), sent = wx.sent.length;
   await apply('disable');
   try {
-    await action('input-close', { eventId: row.event_id, generation: failed.binding.generation, requestId: randomUUID(), confirm: true,
+    await action('input-close', { eventId: row.event_id, generation: original.generation, requestId: randomUUID(), confirm: true,
       evidence: '隔离模型明确失败；已核对本次未执行业务，只关闭原输入。' });
     const closed = await state();
     expect(closed.inbox.find(item => item.event_id === row.event_id)).toMatchObject({ status: 'rejected', error: '主人已核对关闭原输入；未证明原业务成功，未重新执行。' });
@@ -465,8 +483,7 @@ it('WX-23 会话文件缺失且绑定上有一条未结输入：关闭该输入�
   // A consumed input whose turn failed stays admitted until the owner closes it (WX-05).
   await writeFile(scriptPath, JSON.stringify({ steps: [{ httpError: { status: 400, type: 'invalid_request_error', message: 'isolated dead-end verification' } }] }));
   const input = wx.input('隔离验证：此输入只用于核对会话缺失时的关闭，不执行业务。');
-  const failed = await waitFor(s => s.inbox.some(row => row.payload.nativeId === input.message_id && row.status === 'admitted' && row.error));
-  const row = failed.inbox.find(row => row.payload.nativeId === input.message_id), before = failed.binding;
+  const { row, binding: before } = await waitForFailedInput(input);
   // The Host is stopped first; the file is removed on disk the way a lost store leaves it.
   const home = join(host.root, 'home'), reuse = host.root;
   await host.stop({ keepRoot: true });

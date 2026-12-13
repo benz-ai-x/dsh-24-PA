@@ -1,7 +1,6 @@
 import { cliVersion } from './cli-gateway.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import type { PaConfig } from './config.js';
 import { runLarkCli, verifiedLarkUser, type LarkCliOptions } from './lark.js';
 import { redactDiagnostic } from './diagnostic-redaction.js';
@@ -109,9 +108,20 @@ export class SdkFeishuTransport implements FeishuTransport {
   }
 }
 
+// EventDispatcher flattens v2 headers into the callback. Keep a raw envelope's
+// identity together, without filling missing fields from its sender or the local app.
+function feishuEnvelope(data: any) {
+  const header = data?.header ?? data;
+  return {
+    event: data?.event ?? data,
+    eventId: typeof header?.event_id === 'string' && header.event_id ? header.event_id : undefined,
+    appId: typeof header?.app_id === 'string' ? header.app_id : '',
+    tenantKey: typeof header?.tenant_key === 'string' ? header.tenant_key : '',
+  };
+}
+
 function mapMessageEvent(data: any): InboundEvent | null {
-  const header = data?.header ?? {};
-  const event = data?.event ?? data;
+  const { event, eventId, appId, tenantKey } = feishuEnvelope(data);
   const message = event?.message;
   const sender = event?.sender?.sender_id;
   if (!message?.message_id || !sender?.open_id) return null;
@@ -141,9 +151,9 @@ function mapMessageEvent(data: any): InboundEvent | null {
     }
   }
   return {
-    eventId: String(header.event_id ?? message.message_id),
-    appId: String(header.app_id ?? ''),
-    tenantKey: String(header.tenant_key ?? ''),
+    eventId: eventId ?? String(message.message_id),
+    appId,
+    tenantKey,
     kind: 'message',
     senderOpenId: String(sender.open_id),
     chatType: message.chat_type,
@@ -159,15 +169,14 @@ function mapMessageEvent(data: any): InboundEvent | null {
 }
 
 function mapCardEvent(data: any): InboundEvent | null {
-  const header = data?.header ?? {};
-  const operator = data?.operator ?? data?.event?.operator;
-  const action = data?.action ?? data?.event?.action;
-  const context = data?.context ?? data?.event?.context;
+  const { event, eventId, appId, tenantKey } = feishuEnvelope(data);
+  const { operator, action, context } = event ?? {};
   if (!operator?.open_id) return null;
   return {
-    eventId: String(header.event_id ?? randomUUID()),
-    appId: String(header.app_id ?? ''),
-    tenantKey: String(header.tenant_key ?? ''),
+    // Only the legacy entry can assign a local ID for an unnumbered click.
+    eventId: eventId?.trim() ? eventId : '',
+    appId,
+    tenantKey,
     kind: 'card',
     senderOpenId: String(operator.open_id),
     messageId: context?.open_message_id ? String(context.open_message_id) : undefined,

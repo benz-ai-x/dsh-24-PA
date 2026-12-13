@@ -40,22 +40,41 @@ export class InboxRepo {
 
   /** Insert once; platform redelivery returns the original row untouched. */
   async insert(row: NewInbox): Promise<{ inserted: boolean; row: InboxRow }> {
-    const event = row.payload as InboundEvent | null;
+    const event = row.payload as (InboundEvent & { dedupScope?: { app: string; tenant: string | null } }) | null;
     if (this.db.kind !== 'sqlite' || row.source !== 'feishu' || row.kind !== 'message') {
       return this.insertEvent(row, this.db);
     }
     // One ledger per workspace. Check the verified sender before either entry can claim this
     // message, even across changes of routing mode. A rejected reply after admission
-    // retains its original request and session. Refusals at ingress have neither.
+    // retains its original request and session. A rejected photo can already have
+    // a note page instead. An identity recheck can fail before either exists.
+    // Refusals at ingress never acquire any of these markers.
+    // Before #403 the flattened SDK callback was stored under the message ID with
+    // both identity fields empty. Suppress its replay without upgrading its authority.
     return this.db.withTransaction(async tx => {
       if (!event?.messageId) return this.insertEvent(row, tx);
+      // Within a known receiver and sender, a missing tenant on either delivery
+      // cannot turn the same native message into a new request. Older receipts
+      // without a receiver keep the exact identity and legacy SDK rules.
       const first = (await tx.query<InboxRow>(`select * from pa24.inbox
         where source = 'feishu' and kind = 'message'
-          and (status in ('received', 'processing', 'admitted', 'delivered')
-            or (status = 'rejected' and request_id is not null and target_session is not null))
-          and payload ->> 'messageId' = $1 and payload ->> 'appId' = $2
-          and payload ->> 'tenantKey' = $3 and payload ->> 'senderOpenId' = $4 limit 1`,
-      [event.messageId, event.appId, event.tenantKey, event.senderOpenId])).rows[0];
+          and (status in ('received', 'processing', 'admitted', 'delivered', 'duplicate')
+            or (status = 'rejected' and (
+              (request_id is not null and target_session is not null)
+              or (payload ->> 'rejected' is null and payload ->> 'identityRejected' = 1)
+              or (payload ->> 'rejected' is null and payload ->> 'messageType' in ('image', 'file')
+                and exists (select 1 from pa24.note_page where message_id = $1
+                  and image_key = coalesce(payload ->> 'imageKey', payload ->> 'fileKey'))))))
+          and payload ->> 'messageId' = $1 and payload ->> 'senderOpenId' = $4
+          and ((payload ->> 'dedupScope' is null and (
+                (payload ->> 'appId' = $2 and payload ->> 'tenantKey' = $3)
+                or (event_id = $1 and payload ->> 'appId' = '' and payload ->> 'tenantKey' = '')))
+            or (json_extract(payload, '$.dedupScope.app') = $5
+              and ($6 is null or json_extract(payload, '$.dedupScope.tenant') is null
+                or json_extract(payload, '$.dedupScope.tenant') = $6)))
+        limit 1`,
+      [event.messageId, event.appId, event.tenantKey, event.senderOpenId,
+        event.dedupScope?.app ?? event.appId, event.dedupScope ? event.dedupScope.tenant : event.tenantKey])).rows[0];
       if (first) return { inserted: false, row: first };
       return this.insertEvent(row, tx);
     });
@@ -93,19 +112,48 @@ export class InboxRepo {
     );
   }
 
+  /** SQLite keeps the original message claimed if its identity changed while queued. */
+  async rejectIdentityRecheck(eventId: string, reason: string): Promise<void> {
+    await this.db.query(
+      `update pa24.inbox set status = 'rejected', error = $2, processed_at = now(),
+         payload = json_set(payload, '$.identityRejected', 1)
+       where event_id = $1 and source = 'feishu' and status in ('received', 'processing')`,
+      [eventId, reason],
+    );
+  }
+
+  /** Replies to different receipts can still append to the same note. Use the
+   * SQLite insertion order even when two messages share a timestamp. */
+  async pendingNoteAttachments(noteId: string, beforeEventId?: string): Promise<InboundEvent[]> {
+    if (this.db.kind !== 'sqlite') return [];
+    const pending = await this.db.query<{ payload: InboundEvent }>(
+      `select i.payload from pa24.inbox i join pa24.message_route r on r.message_id = (i.payload ->> 'parentMessageId')
+       where r.note_id = $1 and i.source = 'feishu' and i.kind = 'message'
+         and i.status in ('received', 'processing') and i.payload ->> 'messageType' in ('image', 'file')
+         and ($2 is null or i.rowid < (select rowid from pa24.inbox where event_id = $2))`, [noteId, beforeEventId ?? null]);
+    return pending.rows.map(row => row.payload);
+  }
+
   /** Claim queued rows for the single dispatcher; SKIP LOCKED keeps future workers safe. */
   async claim(limit: number): Promise<InboxRow[]> {
-    const result = await this.db.query<InboxRow>(
+    const sqlite = this.db.kind === 'sqlite';
+    const result = await this.db.query<InboxRow & { receipt_order: number }>(
       `update pa24.inbox set status = 'processing'
        where event_id in (
          select event_id from pa24.inbox where status = 'received'
          and (source <> 'weixin' or exists (select 1 from pa24.weixin_binding b
            where b.generation = pa24.inbox.binding_generation and b.state = 'active' and b.enabled = true))
-         order by created_at limit $1 for update skip locked
-       ) returning *`,
+         order by ${sqlite ? 'rowid' : 'created_at'} limit $1 for update skip locked
+       ) returning *${sqlite ? ', rowid as receipt_order' : ''}`,
       [limit],
     );
-    return result.rows;
+    // UPDATE RETURNING does not itself guarantee dispatch order.
+    return sqlite ? result.rows.sort((a, b) => a.receipt_order - b.receipt_order) : result.rows;
+  }
+
+  /** Never regress a settled receipt if COMMIT succeeded but its reply was lost. */
+  async recordProcessingError(eventId: string, message: string): Promise<void> {
+    await this.db.query("update pa24.inbox set error = $2 where event_id = $1 and status = 'processing'", [eventId, message]);
   }
 
   /** Restart reconcile (F28): rows stuck mid-dispatch requeue for retry. */

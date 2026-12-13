@@ -67,6 +67,19 @@ export class ModelBudgets {
     }
     return message.source?.kind === 'user' && message.source.rpcId === `pa24-budget:${release.id}` && message.content.length === 1 && message.content[0]?.type === 'text' && message.content[0].text === wakeMarker(release.id);
   }
+  private pendingOriginals(release: BudgetReleaseRow, session: DshSession, candidates: RunInput[],
+    taken: Set<string>, receipts: BudgetReleaseRow[]): RunInput[] {
+    // A wake replaced by pending inputs has no user/message of its own. It stays
+    // in the input ledger for audit, but cannot become work for another permit.
+    const controls = new Map<string, RunInput>();
+    for (const row of receipts) {
+      if (row.run_id !== release.run_id || row.work_item_id !== release.work_item_id || row.session_id !== release.session_id
+        || row.status !== 'used' || row.record.wake !== 'sent' || row.record.input || row.record.error) continue;
+      const control = row.record.control;
+      if (control && row.native_message_id === control.id && this.matches(row, session, control)) controls.set(control.id, control);
+    }
+    return candidates.filter(message => !taken.has(message.id) && !isDeepStrictEqual(controls.get(message.id), message));
+  }
   async ownsWake(runId: string, sessionId: string, message: RunInput): Promise<boolean> {
     const budget = this.context().repos.modelBudget;
     return (await budget.releases(runId)).some(row => row.session_id === sessionId && row.native_message_id === message.id
@@ -92,7 +105,7 @@ export class ModelBudgets {
       await ctx.repos.modelBudget.acceptedWake(release.id, canonical);
       const owner = await ctx.repos.modelBudget.owner(runId);
       if (owner?.kind === 'skill') await ctx.repos.skillRuns.input(runId, canonical, true, session.id);
-      const originals = (release.record.originals ?? []).filter(original => !taken.has(original.id));
+      const originals = this.pendingOriginals(release, session, release.record.originals ?? [], taken, durable ? releases : []);
       if (originals.length) {
         if (originals.some(original => canceled.has(original.id))) throw new Error('原输入已取消，预算放行不能重新采用。');
         result.push(...originals);
@@ -224,7 +237,8 @@ export class ModelBudgets {
     for (const sessionId of new Set((await ctx.repos.modelBudget.requests()).filter(row => !row.event_id).map(row => row.session_id))) {
       const history = await this.history(sessionId); if (history) await this.observe(history);
     }
-    for (const release of await ctx.repos.modelBudget.releases()) {
+    const releases = await ctx.repos.modelBudget.releases();
+    for (const release of releases) {
       if (release.status !== 'ready' || release.record.error || this.waking.has(release.id)) continue;
       if (durable ? release.record.wake : this.legacySent.has(release.id)) continue;
       this.waking.add(release.id);
@@ -252,7 +266,8 @@ export class ModelBudgets {
         const candidates = owner.kind === 'worker' ? (await ctx.repos.workerRuns.inputs(owner.runId)).flatMap(row => row.message ? [row.message] : [])
           : (await ctx.repos.skillRuns.inputs(owner.runId)).filter(row => row.accepted && row.session_id === release.session_id).map(row => row.message as RunInput);
         const canceled = canceledInputIds(history), adoptedIds = adopted(history);
-        const originals = candidates.filter(row => !['agent-instructions', 'runtime-context'].includes(row.source?.kind ?? '') && !adoptedIds.has(row.id));
+        const taskInputs = candidates.filter(row => !['agent-instructions', 'runtime-context'].includes(row.source?.kind ?? ''));
+        const originals = this.pendingOriginals(release, history, taskInputs, adoptedIds, durable ? releases : []);
         if (originals.some(row => canceled.has(row.id))) throw new Error('原输入已取消，不能预算恢复。');
         if (!durable && release.native_message_id && adoptedIds.has(release.native_message_id)) continue;
         if (!await ctx.repos.modelBudget.claimWake(release, originals, ctx.maxWorkers)) continue;
