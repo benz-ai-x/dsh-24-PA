@@ -21,7 +21,8 @@ import { captureWorkOwnerInput } from './work-owner-input.js';
 import { skillHash } from './skill-package.js';
 import { wordCount } from './word-count.js';
 import { PLAN_ITEM_CRITERIA, WORKER_PROMPTS } from './prompts.js';
-import { evidenceTools, pinAcceptedItem, weixinCapability } from './ontology-worker.js';
+import { planQuestionScope, pinAcceptedItems } from './accepted-plan-read.js';
+import { evidenceTools, weixinCapability } from './ontology-worker.js';
 import { ROLE_TOOLS } from './local-tool-access.js';
 import { assertDirectCalendarWords, calendarInstruction, namedCalendarSource } from './calendar-instruction.js';
 import { todoInstruction, todoSource, type TodoInstruction } from './todo-instruction.js';
@@ -487,10 +488,12 @@ export class RoutingTools {
       if (!skill && (decision.skill !== undefined || decision.parameters !== undefined)) throw new Error(`这一项分派给专业 Worker「${item.role}」：skill 和 parameters 只用于 role 为 skill 的分派项。`);
       if (skill && decision.parameters !== undefined && !isRecord(decision.parameters)) throw new Error('parameters 须为字段映射。');
       const roleDef = skill ? null : this.role(item);
-      const planRead = decision.read === 'today_first_accepted';
+      const planRead = planQuestionScope(event.trigger.text, quote);
+      if (decision.read !== planRead)
+        throw new Error('请逐字引用本人核对今天采纳首项或全部重点的完整问题，并选择对应范围。');
       if (decision.read !== undefined && (!planRead || entry.db.kind !== 'sqlite' || item.role !== 'calendar'
         || !Object.hasOwn(roleDef!.actions, 'accepted_item_evidence') || decision.writes !== undefined || decision.targets !== undefined)) {
-        throw new Error('核对采纳首项仅限 SQLite 隔离入口的 calendar，不能同时指定写入或其他来源。');
+        throw new Error('核对采纳项仅限 SQLite 逐项分派入口的 calendar，不能同时指定写入或其他来源。');
       }
       // The managed business Skill as the run module checked it. What it declares stands to its item as a
       // professional role's actions do: narrowed to the item, for either executor (#350).
@@ -519,7 +522,7 @@ export class RoutingTools {
       const accepted = await entry.db.withTransaction(async tx => {
         if (planRead) {
           grant!.tools = [...evidenceTools];
-          grant!.capabilities = [await pinAcceptedItem(repos, event.trigger, this.deps.config()!)];
+          grant!.capabilities = [await pinAcceptedItems(repos, event.trigger, this.deps.config()!, planRead)];
         }
         const accepted = await router.acceptOn({
           triggerId: event.trigger.id, decisionItemId: id, caller: { sessionId: event.trigger.session_id }, workItemId: workId,

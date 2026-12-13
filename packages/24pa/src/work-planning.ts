@@ -190,11 +190,14 @@ export class WorkPlanning {
       }
       if (quote && row.status === 'completed' && !confirmsDelivery(quote.quote, planned.id, accepted.items))
         throw new Error(`缺少对这一项的明确确认。请主人单独回复“${deliveryConfirmation(planned.id)}”，或暂记为未知。`);
-      if (quote) return { ...result, evidence: 'owner' as const, confirmationSource: quote.source,
+      const assessment = await outcomeEvidence(this.deps.repo(), facts, planned);
+      if (!quote && row.status === 'completed' && !assessment.delivered)
+        throw new Error('完成结论缺少对应的成果关系、当前成果证据或本人说明。' + assessment.gaps.join(''));
+      const observed = { ...result, outcomeEvidence: assessment.evidence,
+        outcomeGaps: quote && row.status === 'completed' ? [] : assessment.gaps };
+      if (quote) return { ...observed, evidence: 'owner' as const, confirmationSource: quote.source,
         confirmationMessageId: quote.source.messages.find(message => message.text === quote.quote)!.id };
-      if (row.status === 'completed') return { ...result, evidence: 'platform' as const,
-        outcomeEvidence: await outcomeEvidence(this.deps.repo(), facts, planned.references, planned.outcome) };
-      return { ...result, evidence: 'unknown' as const };
+      return { ...observed, evidence: row.status === 'completed' ? 'platform' as const : 'unknown' as const };
     }));
     if (results.length !== accepted.items.length || new Set(results.map(row => row.itemId)).size !== results.length) throw new Error('复盘须覆盖每一项已采纳重点且不能重复。');
     const adjustments = planningList(args.adjustments ?? [], 3).map(value => planningText(value, '调整建议'));

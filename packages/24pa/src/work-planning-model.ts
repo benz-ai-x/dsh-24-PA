@@ -7,10 +7,17 @@ export interface PlatformObservation {
   sourceId: string; registrationRevision: number; scopeHash: string; identityKey: string;
   platform: string; nativeId: string; observedAt: string;
 }
+export interface PlanningWorkReceipts {
+  /** Empty when a document was attempted but its revision could not be verified.
+   * A run id is present only when this run actually returned the operation. */
+  documents?: { operationId: string; revision: string; runId?: string; observedAt: string }[];
+  submission?: { runId: string; observedAt: string };
+  acceptance?: { requestId: string; runId: string; revision: number; observedAt: string };
+}
 export type PlanningObservation =
   | (PlatformObservation & { kind: 'calendar'; calendarId?: string; eventId: string; start: string; end: string; operationId?: string; acceptedAt?: string | null })
-  | (PlatformObservation & { kind: 'todo'; status: string })
-  | { kind: 'work'; observedAt: string; status: string; acceptanceStatus: string; acceptanceRequired: boolean; revision?: number; completionCriteria?: string | null };
+  | (PlatformObservation & { kind: 'todo'; status: string; ownerStatus?: string })
+  | (PlanningWorkReceipts & { kind: 'work'; observedAt: string; status: string; acceptanceStatus: string; acceptanceRequired: boolean; revision?: number; completionCriteria?: string | null });
 export interface PlanningReference {
   kind: 'todo' | 'work' | 'calendar'; id: string;
   /** Absent on earlier records. An unidentified relationship never proves an outcome. */
@@ -40,7 +47,7 @@ export interface DailyWorkPlan {
 export type ReviewStatus = 'completed' | 'progress' | 'blocked' | 'changed' | 'unknown';
 export interface ReviewResult {
   itemId: string; status: ReviewStatus; detail: string; evidence: 'platform' | 'owner' | 'unknown';
-  confirmationSource?: WorkOwnerInput; confirmationMessageId?: string; outcomeEvidence?: PlanningReference[];
+  confirmationSource?: WorkOwnerInput; confirmationMessageId?: string; outcomeEvidence?: PlanningReference[]; outcomeGaps?: string[];
 }
 export interface DailyWorkReview {
   date: string; timeZone: string; acceptedRevision: number; results: ReviewResult[];

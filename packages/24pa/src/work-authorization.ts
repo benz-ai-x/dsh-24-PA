@@ -92,7 +92,13 @@ export function writeBasisInItem(text: string, item?: OwnerIntentRef, basis?: Ow
  * against today's rules without rewriting it, including the evidence and fixed target of each write. */
 function usableGrant(grant: CapabilityGrant, { owner, mandate, sources, registrations }: AuthorizeInput, limited: boolean): boolean {
   if (grant.kind !== 'pa24') return false;
-  if (grant.name === 'accepted_item_evidence') return grant.effect === 'read' && grant.planItem?.kind === 'planItem';
+  if (grant.name === 'accepted_item_evidence') {
+    if (grant.effect !== 'read') return false;
+    if (grant.planItems === undefined) return grant.planItem?.kind === 'planItem' && Array.isArray(grant.targets);
+    return grant.planItem === undefined && grant.targets === undefined && Array.isArray(grant.planItems)
+      && grant.planItems.length >= 1 && grant.planItems.length <= 3
+      && grant.planItems.every(row => row?.ref?.kind === 'planItem' && (row.targets === null || Array.isArray(row.targets)));
+  }
   const scope = workActionTarget(grant.name);
   if (!scope) return grant.effect === 'read' && !grant.targets?.length && itemReadAllowed(grant.name, limited);
   if (grant.effect !== scope.effect) return false;
@@ -142,7 +148,7 @@ export function authorizeWorkAction(input: AuthorizeInput): ActionVerdict {
   }
   if (action === 'accepted_item_evidence' && (mandate?.access !== 'item' || input.mandateState !== 'active'
     || mandate.capabilities.length !== 1 || Object.keys(args).some(key => key !== 'action'))) {
-    return { allowed: false, code: 'not_granted', reason: '仅能按本项授权读取固定采纳版本的首项依据，不能另选目标。',
+    return { allowed: false, code: 'not_granted', reason: '仅能按本项授权读取固定采纳版本的选中项依据，不能另选目标。',
       target: null, grant: null, allowedActions: [] };
   }
   if (!mandate || mandate.access !== 'item') return { allowed: true, args };

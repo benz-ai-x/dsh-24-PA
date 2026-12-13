@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { localDay } from '../../lib/calendar-time.js';
 import { sourceScopeFingerprint } from '../../lib/source-config.js';
 import { randomUUID } from 'node:crypto';
 import { wordCount } from '../../lib/word-count.js';
@@ -37,6 +38,63 @@ const counts = async f => Object.fromEntries(await Promise.all([
   ['routing_decision', 'accept'], ['work_item', null], ['work_mandate', null], ['work_input', null], ['routing_receipt', null], ['run_launch', null],
 ].map(async ([table, kind]) => [table, (await f.rows(`select 1 as row from pa24.${table}${kind ? ` where kind = '${kind}'` : ''}`)).length])));
 const mandateOf = async (f, workItemId) => (await f.rt.repos.workMandates.forWork(workItemId)).snapshot;
+
+describe('按原话逐项核对当日采纳版本', () => {
+  const all = '今天最重要的三件事完成了吗';
+  const first = '查一下今天采纳的第一项工作，告诉我它只排了时间，还是已经交付';
+  const route = async (text, read, quote = text, extra = {}) => {
+    const f = await opened({ tenantKey: 'tenant' });
+    await ownerMessage(f, E, text);
+    const timeZone = f.rt.config.timeZone;
+    const trigger = (await f.rows('select occurred_at from pa24.trigger_event'))[0];
+    const date = localDay(new Date(trigger.occurred_at), timeZone).date;
+    const items = ['b', 'a'].map(id => ({ id, title: '重点' + id, outcome: '成果' + id, references: [] }));
+    const accepted = { revision: 1, items, confirmedAt: new Date(trigger.occurred_at).toISOString(),
+      confirmation: '采纳两项', evidence: { focusRevision: 0 } };
+    await f.rt.repos.workPlanning.save(`day:${timeZone}:${date}`, 0, { date, timeZone, accepted }, 'adopt', 'plan');
+    const { call } = await leadTurn(f);
+    const [result] = ok(await call('pa24_route', { items: [{ quote, role: 'calendar', title: all }],
+      decisions: [{ quote, line: '核对成果', read, ...extra }] })).results;
+    return { f, result };
+  };
+
+  it.each([
+    [all, undefined], [first, 'today_all_accepted'], [all, 'today_first_accepted'], ['今天有哪些日程', 'today_all_accepted'],
+    ['不要查，' + all, 'today_all_accepted', all], ['转述“' + all + '”', 'today_all_accepted', all],
+    [all + '，只看第一项', 'today_all_accepted', all], [all, 'today_all_accepted', all, { writes: [] }],
+    [all, 'today_all_accepted', all, { targets: [] }],
+  ])('不能从标题、局部引文或错误范围接纳 %s / %s', async (...input) => {
+    const { f, result } = await route(...input);
+    expect(result).toMatchObject({ outcome: 'refused' });
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
+  it.each([[all, 'today_all_accepted'], ['今天采纳的全部工作完成了吗？', 'today_all_accepted'],
+    ['Have I completed my top three priorities today?', 'today_all_accepted'], [first, 'today_first_accepted']])(
+    '只读本次明确询问的采纳项并按实际顺序冻结 %s', async (text, read) => {
+      const { f, result } = await route(text, read);
+      expect(result.outcome, result.reason).toBe('accepted');
+      const mandate = await mandateOf(f, result.workId);
+      expect(mandate.capabilities).toHaveLength(1);
+      const [grant] = mandate.capabilities;
+      const item = await f.rt.repos.workItems.get(result.workId);
+      const proof = await f.rt.readAcceptedEvidence(item);
+      if (read === 'today_first_accepted') {
+        expect(grant.planItems).toBeUndefined();
+        expect(proof.ref).toEqual(grant.planItem);
+        expect(proof.items).toBeUndefined();
+        return;
+      }
+      expect(grant.planItem).toBeUndefined();
+      expect(grant.planItems.map(row => row.ref.itemId)).toEqual(['b', 'a']);
+      expect(proof.items.map(row => row.ref)).toEqual(grant.planItems.map(row => row.ref));
+      expect(proof.items.map(row => row.title)).toEqual(['重点b', '重点a']);
+      expect(JSON.stringify(proof)).not.toContain('采纳两项');
+      grant.planItems.reverse();
+      await f.rt.db.query('update pa24.work_mandate set snapshot=$1 where id=$2', [JSON.stringify(mandate), mandate.id]);
+      await expect(f.rt.readAcceptedEvidence(item)).rejects.toThrow(/授权|权限|采纳/);
+    });
+});
 
 describe('pa24_route：按主人原话显式选择', () => {
   it('采纳首项的读取不能换角色、扩来源、附写入，在无采纳时也不接单', async () => {

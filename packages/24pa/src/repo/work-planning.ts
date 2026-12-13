@@ -1,5 +1,6 @@
 import { SourceProjectionRepo } from './source-projection.js';
 import { ActionOperationRepo } from './work.js';
+import { readPlanningReceipts, type PlanningWork } from './planning-receipts.js';
 import type { PaDb } from '../db.js';
 import type { DailyWorkReview, PlanningContent } from '../work-planning-model.js';
 
@@ -29,6 +30,8 @@ export class WorkPlanningRepo {
 
   locations(id: string) { return new SourceProjectionRepo(this.db).locations(id); }
   operation(id: string) { return new ActionOperationRepo(this.db).get(id); }
+
+  workReceipts(work: PlanningWork) { return readPlanningReceipts(this.db, work); }
 
   /** An older acceptance may have been reviewed before the currently visible one. */
   async reviewForAcceptance(id: string, acceptedRevision: number): Promise<PlanningRow<DailyWorkReview> | null> {

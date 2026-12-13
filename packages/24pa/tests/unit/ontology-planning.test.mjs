@@ -9,7 +9,8 @@ import { createRepos } from '../../lib/repo.js';
 import { sourceObjectId } from '../../lib/repo/source-projection.js';
 import { sourceScopeFingerprint } from '../../lib/source-config.js';
 import { WorkPlanning } from '../../lib/work-planning.js';
-import { assertPlanningAccess, firstAccepted, readPlanningObject } from '../../lib/ontology-planning.js';
+import { hash } from '../../lib/util.js';
+import { acceptedItems, assertPlanningAccess, firstAccepted, readPlanningObject } from '../../lib/ontology-planning.js';
 
 const workspaceId = 'workspace-A', date = '2026-12-12', timeZone = 'Asia/Shanghai', id = `day:${timeZone}:${date}`;
 const start = '2026-12-12T06:00:00.000Z', end = '2026-12-12T07:00:00.000Z';
@@ -30,7 +31,7 @@ const delegated = { kind: 'work', id: work.id, purpose: 'fulfills' };
 let root, db, repos, service, state, calls;
 async function open() {
   db = new SqliteDb(join(root, 'ledger.sqlite'));
-  await db.migrate();
+  await db.migrate({ workspaceId, workspacePath: root, ownerOpenId: 'owner' });
   repos = createRepos(db);
 }
 beforeEach(async () => {
@@ -55,7 +56,7 @@ beforeEach(async () => {
       messages: [instruction, '确认完成「交付可以评审的初稿」', '确认近期重点', '我还没有交付初稿', '初稿已完成吗？', '确认完成「其他项」',
         '确认完成「draft」', '确认完成「初稿」', '初稿已完成', '确认完成「other」', '交付了可以评审的初稿',
         '已完成初稿？', '我并不认为初稿已完成', '已交付初稿吗', '确认完成「draft」？', '确认完成「draft」但还没交付', ...(state.extraMessages ?? [])].map((text, i) => ({ id: 'user-' + i, text })) }),
-    work: async () => [{ ...work, completion_criteria: state.criteria === undefined ? outcome : state.criteria, acceptance_required: state.required, acceptance_status: state.acceptance }],
+    work: async () => [await repos.workItems.get(work.id) ?? { ...work, completion_criteria: state.criteria === undefined ? outcome : state.criteria, acceptance_required: state.required, acceptance_status: state.acceptance }],
     calendar: async () => {
       calls++;
       return { fresh: true, events: [{ objectId: calendarId, start, end, eventId, checkedAt, stale: false,
@@ -80,6 +81,24 @@ const review = (expectedRevision = 0, acceptedRevision = 2, result = {}) => serv
 const read = (kind, version, itemId, sourceId = id) => readPlanningObject(repos, { workspaceId, kind, id: sourceId, version, itemId });
 const readItem = () => read('planItem', 2, item.id);
 const first = () => firstAccepted(repos, workspaceId, date, timeZone);
+const all = version => acceptedItems(repos, workspaceId, date, timeZone, version);
+
+async function beginWork() {
+  const row = await repos.workItems.insert({ id: work.id, title: '初稿', role: 'memo', instruction: '整理初稿', origin: 'local',
+    parent_session_id: 'parent', child_session_id: work.id, delivery: 'local:parent', status: 'running',
+    acceptance_required: true, completion_criteria: outcome });
+  return repos.workItems.beginExecution(row, root, 'start');
+}
+const submitWork = row => repos.workItems.finishWithDelivery(row.id, '已提交初稿', false, {
+  dedupKey: `workitem:${row.id}:result:${row.execution_id}`, channel: 'local', target: 'parent', kind: 'text', content: { text: '已提交初稿' },
+  association: { workItemId: row.id, workerRunId: row.active_worker_run_id },
+});
+async function decide(row, op) {
+  const requestId = 'request-decision-' + op;
+  const input = { op, workId: row.id, confirm: true, requestId, instruction: '本地核对说明', expectedRevision: row.revision };
+  const { row: record } = await repos.workControls.prepare(requestId, hash(JSON.stringify(input)), row.id, row.revision, input);
+  return (await repos.workControls.acceptance(record, row.revision, op, input.instruction)).work;
+}
 
 it('按采纳版本核对选中项、日程回执与成果观测，过时请求和新建议不改变采纳', async () => {
   await propose([schedules, fulfills]);
@@ -104,10 +123,12 @@ it('按采纳版本核对选中项、日程回执与成果观测，过时请求�
   state.status = 'completed'; state.stale = true;
   await expect(review()).rejects.toThrow(/完成结论/);
   state.stale = false;
-  await review();
-  const delivered = await readItem();
-  expect(delivered.facts.delivery).toBe('delivered');
-  expect(delivered.evidence.find(row => row.fact === 'fulfilled')).toMatchObject({ source: { kind: 'todo', id: todoId },
+  await expect(review()).rejects.toThrow(/完成结论/);
+  await review(0, 2, { status: 'unknown' });
+  const checked = await readItem();
+  expect(checked.facts).toMatchObject({ date, timeZone, acceptedRevision: 2, delivery: 'scheduled' });
+  expect(checked.evidence.some(row => row.fact === 'fulfilled')).toBe(false);
+  expect(checked.evidence.find(row => row.fact === 'todoStatus')).toMatchObject({ source: { kind: 'todo', id: todoId },
     value: { nativeId: guid, sourceId: todo.sourceId, status: 'completed' } });
   state.status = 'open';
   await propose([], 2);
@@ -119,7 +140,7 @@ it('按采纳版本核对选中项、日程回执与成果观测，过时请求�
   const count = calls;
   await db.close(); await open();
   expect((await first()).version).toBe(4);
-  expect(await readItem()).toEqual(delivered);
+  expect(await readItem()).toEqual(checked);
   expect((await read('planItem', 4, 'draft')).facts.delivery).toBe('unknown');
   expect((await read('review', 1, 'draft', `review:${timeZone}:${date}`)).relations[0].target).toMatchObject({ kind: 'planItem', id, version: 2 });
   expect(calls).toBe(count);
@@ -189,17 +210,54 @@ it.each([
   expect((await read('review', 1, item.id, saved.id)).evidence.some(row => row.fact === 'fulfilled')).toBe(false);
 });
 
-it('多个成果都要满足，交办待验收、退回和缺验收状态均不构成完成', async () => {
+it('多项成果须同时满足，同次提交的验收与整项待办状态各有独立凭据', async () => {
+  const running = await beginWork();
   await propose([fulfills, delegated]); await confirm();
   state.status = 'completed';
-  for (const status of ['pending', 'returned', 'none']) {
-    state.acceptance = status;
-    await expect(review()).rejects.toThrow(/完成结论/);
-  }
-  state.acceptance = 'accepted'; state.status = 'open';
+  const pending = await submitWork(running);
+  await expect(review()).rejects.toThrow(/完成结论/);
+  const returned = await decide(pending, 'return');
+  await expect(review()).rejects.toThrow(/完成结论/);
+  const accepted = await decide(returned, 'accept');
+  state.status = 'open';
   await expect(review()).rejects.toThrow(/完成结论/);
   state.status = 'completed'; await review();
-  expect((await readItem()).evidence.filter(row => row.fact === 'fulfilled').map(row => row.source.kind)).toEqual(['todo', 'work']);
+  const view = await readItem();
+  expect(view.facts.delivery).toBe('delivered');
+  expect(view.evidence.filter(row => row.fact === 'fulfilled').map(row => row.source.kind)).toEqual(['work']);
+  expect(view.evidence.find(row => row.fact === 'todoStatus').value.status).toBe('completed');
+  expect(view.evidence.find(row => row.fact === 'submitted').source).toMatchObject({ kind: 'workerRun', id: running.active_worker_run_id });
+  expect(view.evidence.find(row => row.fact === 'acceptedResult').value).toMatchObject({
+    itemId: item.id, requestId: 'request-decision-accept', runId: running.active_worker_run_id, revision: accepted.revision });
+});
+
+it('已保存文档、提交和验收分开取证，后来的交付不改写原复盘', async () => {
+  const running = await beginWork(), runId = running.active_worker_run_id;
+  const topic = '初稿', content = '原文仅在备忘中保存', memoId = `memo:${work.id}:${hash(topic + '\n' + content)}`;
+  const call = await repos.workerRuns.call(runId, 'pa24_work', { action: 'memo_save', topic, content });
+  await repos.operations.begin({ id: memoId, workItemId: work.id, action: 'memo.save_doc', params: { topic, contentHash: hash(content) } });
+  await repos.memos.insert({ id: memoId, work_item_id: work.id, topic, content, source: '交办', occurred_on: date,
+    doc_id: 'draft-doc', doc_url: 'https://private.example/draft-doc', doc_revision: '5' });
+  await repos.operations.update(memoId, { status: 'succeeded', receipt: { docId: 'draft-doc', revision: '5', memoId, demo: false } });
+  await repos.workerRuns.callResult(call, 'succeeded', { ok: true, value: { operationId: memoId, demo: false } });
+  await propose([delegated]); await confirm();
+  const initial = await readItem();
+  expect(initial.facts.delivery).toBe('produced');
+  expect(initial.evidence.find(row => row.fact === 'document')).toMatchObject({ source: { id: memoId, kind: 'operation' }, value: { revision: '5' } });
+  expect(initial.evidence.some(row => row.fact === 'submitted')).toBe(false);
+  const pending = await submitWork(running);
+  const saved = await review(0, 2, { status: 'unknown' });
+  const old = await read('review', 1, item.id, saved.id);
+  expect(old.facts.results[0]).toMatchObject({ status: 'unknown', detail: '核验结果', delivery: 'produced' });
+  expect(old.evidence.find(row => row.fact === 'submitted').source.id).toBe(runId);
+  expect(old.evidence.some(row => row.fact === 'acceptedResult')).toBe(false);
+  await decide(pending, 'accept');
+  await review(1);
+  const delivered = await readItem();
+  expect(delivered.facts.delivery).toBe('delivered');
+  expect(delivered.evidence.find(row => row.fact === 'document').value).toMatchObject({ runId, revision: '5' });
+  expect(JSON.stringify(delivered)).not.toMatch(/原文仅在备忘中保存|private.example|本地核对说明/);
+  expect(await read('review', 1, item.id, saved.id)).toEqual(old);
 });
 
 it.each(['留一小时讨论初稿', null, ''])('把排程交办标成成果也不能代替采纳项的完成标准 %s', async criteria => {
@@ -220,6 +278,8 @@ it('旧计划项缺用途与来源时列明缺口，不从当前已完成待办�
   await expect(review()).rejects.toThrow(/成果/);
   const saved = await readItem();
   expect(saved.facts.delivery).toBe('unknown');
+  expect(saved.facts.gaps.join()).toMatch(/关联用途.*来源/);
+  expect(saved.facts.gaps.join()).not.toContain(todoId);
   expect(saved.missing.join('')).toMatch(/缺少关联用途.*缺少原来源.*缺少.*成果证据/);
   expect(saved.relations).toContainEqual({ purpose: 'unknown', target: { workspaceId, kind: 'todo', id: todoId }, evidence: [] });
   await db.query('delete from pa24.work_planning_revision where record_id = $1 and revision = 2', [id]);
@@ -242,7 +302,7 @@ it('拒绝虚构回执、同名异目标和版本错配，原平台既有日程�
 });
 
 it('来源移除、代次变化阻止历史读取，覆盖建议、采纳、计划项与复盘', async () => {
-  await propose([schedules, fulfills]); await confirm(); state.status = 'completed'; await review();
+  await propose([schedules, fulfills]); await confirm(); state.status = 'completed'; await review(0, 2, { status: 'unknown' });
   const views = await Promise.all([read('plan', 1), read('acceptedPlan', 2), readItem(), read('review', 1, undefined, `review:${timeZone}:${date}`)]);
   for (const view of views) await assertPlanningAccess(repos, view);
   await db.query('update pa24.source_registration set removed = true where id = $1', [cal.sourceId]);
@@ -319,4 +379,104 @@ it.each([
   const result = await read('planItem', 2, itemId);
   expect(result.facts.delivery).toBe('delivered');
   expect(result.evidence.find(row => row.fact === 'fulfilled').value.instruction).toBe(message);
+});
+
+it('按原建议顺序固定全部选中项，换版后仍可按原修订核对，拒绝建议版与无效选中项', async () => {
+  const third = { ...item, id: 'third' };
+  await service.savePlan({ date, focusRevision: 1, expectedRevision: 0, items: [unrelated, third, item] }, actor);
+  await confirm(1, ['draft', 'third']);
+  const refs = await all();
+  expect(refs).toEqual(['third', 'draft'].map(itemId => ({ kind: 'planItem', workspaceId, version: 2, id, itemId })));
+  expect(await first()).toEqual(refs[0]);
+  await propose([], 2);
+  await expect(all(3)).rejects.toThrow(/采纳版本/);
+  await confirm(3);
+  expect(await all()).toEqual([{ ...refs[1], version: 4 }]);
+  expect(await all(2)).toEqual(refs);
+  const original = await repos.workPlanning.revision(id, 2);
+  for (const ids of [[], [''], ['  '], ['draft', 'draft'], ['a', 'b', 'c', 'd']]) {
+    original.content.accepted.items = ids.map(id => ({ ...item, id }));
+    await db.query('update pa24.work_planning_revision set record = $1 where record_id = $2 and revision = 2', [JSON.stringify(original), id]);
+    await expect(all(2)).rejects.toThrow(/选中项/);
+    await expect(firstAccepted(repos, workspaceId, date, timeZone, 2)).rejects.toThrow(/选中项/);
+  }
+});
+
+it('复盘逐项复用原证据，单项无其他建议或原话，撤销来源只影响引用该来源的项', async () => {
+  const schedule = { ...item, id: 'calendar-only', references: [schedules] };
+  const task = { ...item, references: [fulfills] };
+  const done = { ...unrelated, id: 'other' };
+  await service.savePlan({ date, focusRevision: 1, expectedRevision: 0, items: [schedule, task, done] }, actor);
+  await confirm(1, [done.id, task.id, schedule.id]);
+  state.status = 'completed';
+  const saved = await service.saveReview({ date, expectedRevision: 0, acceptedRevision: 2, results: [
+    { itemId: done.id, status: 'completed', detail: '已交付第三项', instruction: '确认完成「other」' },
+    { itemId: task.id, status: 'unknown', detail: '已勾选' },
+    { itemId: schedule.id, status: 'unknown', detail: '已安排' },
+  ], adjustments: ['明日补第三项材料'], question: '第三项如何调整？' }, actor);
+  const full = await read('review', 1, undefined, saved.id);
+  const selected = await all();
+  const plans = await Promise.all(selected.map(ref => readPlanningObject(repos, ref)));
+  expect(plans.map(view => view.facts.delivery)).toEqual(['scheduled', 'unknown', 'delivered']);
+  expect(full.facts.adjustments).toEqual(['明日补第三项材料']);
+  expect(full.facts.question).toBe('第三项如何调整？');
+  for (const [index, result] of full.facts.results.entries()) {
+    const { delivery, gaps } = plans[index].facts;
+    expect(result).toMatchObject({ delivery, gaps });
+  }
+  const single = await read('review', 1, task.id, saved.id);
+  expect(single.facts.results).toEqual([full.facts.results[1]]);
+  expect(single.facts).not.toHaveProperty('adjustments');
+  expect(single.facts).not.toHaveProperty('question');
+  expect(JSON.stringify(single)).not.toMatch(/第三项|确认完成|calendar-only|other/);
+  expect(single.evidence.find(e => e.fact === 'todoStatus').value.status).toBe('completed');
+  expect(single.evidence.some(e => e.fact === 'fulfilled')).toBe(false);
+  await db.query('update pa24.source_registration set removed = true where id = $1', [cal.sourceId]);
+  await expect(assertPlanningAccess(repos, full)).rejects.toThrow(/来源/);
+  await expect(assertPlanningAccess(repos, plans[0])).rejects.toThrow(/来源/);
+  for (const view of [single, plans[1], plans[2]]) await assertPlanningAccess(repos, view);
+});
+
+it('历史复盘只凭勾选记为完成，保留当时结论并列明缺口，不采信其他来源或照抄原文', async () => {
+  await propose([fulfills]); await confirm(); state.status = 'completed';
+  const saved = await review(0, 2, { status: 'unknown' });
+  const result = saved.content.results[0];
+  Object.assign(result, { status: 'completed', evidence: 'platform', outcomeGaps: ['私密来源编号或原文'] });
+  const persist = () => db.query('update pa24.work_planning_revision set record = $1 where record_id = $2 and revision = 1',
+    [JSON.stringify(saved), saved.id]);
+  await persist();
+  const legacy = await readItem();
+  expect(legacy.facts.delivery).toBe('unknown');
+  expect(legacy.facts.gaps.join()).toMatch(/待办.*原复盘.*完成/);
+  expect(legacy.facts.gaps.join()).not.toContain('私密来源编号或原文');
+  expect(legacy.evidence.find(e => e.fact === 'todoStatus').value.status).toBe('completed');
+  expect(legacy.evidence.some(e => e.fact === 'fulfilled')).toBe(false);
+  const historical = await read('review', 1, item.id, saved.id);
+  expect(historical.facts.results).toEqual([{ itemId: item.id, detail: '核验结果', status: 'completed', delivery: 'unknown', gaps: legacy.facts.gaps }]);
+
+  result.outcomeEvidence[0].observation.sourceId = 'unrelated-location';
+  result.outcomeEvidence.push({ ...delegated, id: 'unrelated-grant', observation: { kind: 'work', observedAt: start, status: 'completed' } });
+  await persist();
+  for (const view of [await readItem(), await read('review', 1, item.id, saved.id)]) {
+    expect(view.evidence.some(e => ['todoStatus', 'fulfilled'].includes(e.fact))).toBe(false);
+    expect(JSON.stringify(view)).not.toMatch(/unrelated-location|unrelated-grant|私密来源编号或原文/);
+  }
+  delete saved.content.acceptedRevision;
+  await persist();
+  await expect(read('review', 1, item.id, saved.id)).rejects.toThrow(/采纳/);
+});
+
+it('旧观测没有核验时间时隐藏状态，仍要核验能识别的原来源', async () => {
+  await propose([fulfills]); await confirm();
+  const saved = await repos.workPlanning.revision(id, 2);
+  const { observation } = saved.content.accepted.items[0].references[0];
+  delete observation.observedAt;
+  await db.query('update pa24.work_planning_revision set record = $1 where record_id = $2 and revision = 2', [JSON.stringify(saved), id]);
+  const view = await readItem();
+  expect(view.facts.delivery).toBe('unknown');
+  expect(view.facts.gaps.join()).toMatch(/观测/);
+  expect(view.evidence.find(entry => entry.source.kind === 'todo').value).not.toHaveProperty('status');
+  await assertPlanningAccess(repos, view);
+  await db.query('update pa24.source_registration set removed = true where id = $1', [todo.sourceId]);
+  await expect(assertPlanningAccess(repos, view)).rejects.toThrow(/来源/);
 });

@@ -78,6 +78,7 @@ import type { TodoPage } from './todo-page.js';
 import { calendarGrant, calendarReference } from './calendar-reference.js';
 import { bindCalendarInstruction } from './calendar-instruction.js';
 import { ChangedWork, currentWork, panelSourceActions, workActions } from './ontology-business.js';
+import { planReadCompletion, planReadHold } from './accepted-plan-result.js';
 import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, isPilotPolicy, knownTenant, pilotPolicy } from './ontology-worker.js';
 import { pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
 import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
@@ -402,7 +403,9 @@ export class PaRuntime {
       await this.recordConnectionEvidence(`${row.channel}.${row.channel === 'wecom' ? 'push' : 'send'}`, '平台已接纳一条出站消息；不代表已读。',
         { target: row.target, outboxId: row.id, deliveryId: messageId, nativeMessageId: row.channel === 'feishu' ? messageId : null });
     },
-    beforeSend: async row => await this.planResults.beforeSend(row) ?? await this.weixin.beforeSend(row),
+    beforeSend: async row => await this.planResults.beforeSend(row) ?? await this.weixin.beforeSend(row)
+      ?? await planReadHold(this.repos!, row, item => this.readAcceptedEvidence(item),
+        async item => assertRoutedEntry(this.entryContext((await this.ontologyWorkspace()).workspaceId), item, 'identify')),
     updated: row => this.planResults.updated(row),
     adapters: {
       weixin: { available: () => !this.closed && !!this.workspace, supports: kind => kind === 'text', send: row => this.weixin.send(row, () => this.planResults.prepareSend(row)) },
@@ -812,7 +815,7 @@ export class PaRuntime {
       // Evidence in a saved revision requires the caller and source checks of ontologyRead.
       // This also covers previous-day snapshots and receipts returned by an idempotent replay.
       return JSON.parse(JSON.stringify(await operation, function (key, value) {
-        if (key === 'observation' || key === 'outcomeEvidence') return undefined;
+        if (key === 'observation' || key === 'outcomeEvidence' || key === 'outcomeGaps') return undefined;
         if (key === 'operationId' && this.kind === 'calendar' && this.purpose === 'schedules') return undefined;
         return value;
       }));
@@ -1142,7 +1145,7 @@ export class PaRuntime {
   }
 
   private skillBusinessAction(action: string): WorkerActionHandler {
-    if (action === 'accepted_item_evidence') throw new Error('核对采纳首项只对获准的日程编排 Worker 开放。');
+    if (action === 'accepted_item_evidence') throw new Error('核对采纳项只对获准的日程编排 Worker 开放。');
     if (['skill_run', 'skill_resource', 'skill_wait'].includes(action)) throw new Error('运行控制与资源读取不作为额外业务动作授权。');
     const matches = this.roles.list().filter(role => role.id !== 'skill' && role.available && this.config?.enabledWorkers.includes(role.id) && Object.hasOwn(role.actions, action));
     const handlers = [...new Set(matches.map(role => role.actions[action]!))];
@@ -2467,7 +2470,8 @@ export class PaRuntime {
     },
     track: item => this.trackWorkItem(item),
     completion: { workspacePath: () => this.workspace!.statePath,
-      resolve: (item, failed) => todoCompletion(this.repos!, item, failed),
+      resolve: async (item, failed) => await todoCompletion(this.repos!, item, failed)
+        ?? await planReadCompletion(this.repos!, item, failed, current => this.readAcceptedEvidence(current)),
       read: item => new WorkCompletionHistory(this.ctx, async work => (await this.repos!.modelBudget.releases(work.active_worker_run_id ?? ''))
         .filter(row => row.run_id === work.active_worker_run_id && row.work_item_id === work.id && row.session_id === (work.child_session_id ?? work.id) && row.status === 'used' && row.record.consumedAt && row.record.executionId === work.execution_id)
         .map(row => ({ messageId: row.native_message_id, consumedAt: row.record.consumedAt! }))).read(item),

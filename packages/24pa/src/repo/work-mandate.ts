@@ -34,6 +34,8 @@ export interface CapabilityGrant {
   targets?: GrantTarget[];
   /** The precise accepted revision and item, for a scoped read of its evidence only. */
   planItem?: ObjectRef;
+  /** One acceptance in its original order. A null target list permanently withholds that item. */
+  planItems?: { ref: ObjectRef; targets: GrantTarget[] | null }[];
   /** The owner's own words, in their message, that a write rests on. */
   basis?: OwnerIntentRef;
   exactAction?: boolean;

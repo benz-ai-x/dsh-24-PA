@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
 import { migrationsFor } from '../../lib/db.js';
+import { WorkItemRepo } from '../../lib/repo/work.js';
 import { WorkPlanningRepo } from '../../lib/repo/work-planning.js';
 import { WorkPlanning } from '../../lib/work-planning.js';
 import { startPgCluster } from '../helpers/pg.mjs';
@@ -28,7 +30,8 @@ for (const storage of ['sqlite', 'postgres']) describe(`工作方法的持久闭
     root = await mkdtemp(join(tmpdir(), 'pa24-method-'));
     if (storage === 'postgres') { cluster = await startPgCluster(); db = new PaDatabase(cluster.dsn); }
     else db = new SqliteDb(join(root, 'ledger.sqlite'));
-    await db.migrate(); repo = new WorkPlanningRepo(db);
+    await db.migrate(storage === 'sqlite' ? { workspaceId: 'planning', workspacePath: root, ownerOpenId: 'owner' } : undefined);
+    repo = new WorkPlanningRepo(db);
   }, 120000);
   afterAll(async () => { await db?.close(); await cluster?.stop(); if (root) await rm(root, { recursive: true, force: true }); });
   beforeEach(async () => {
@@ -46,12 +49,38 @@ for (const storage of ['sqlite', 'postgres']) describe(`工作方法的持久闭
     }
     calendarFacts = { fresh: true, complete: true, events: [] };
     service = new WorkPlanning({ repo: () => repo, timeZone: () => zone, todos: async () => { calls++; return todoFacts; },
-      calendar: async () => { calls++; return calendarFacts; }, work: async () => [], waiting: async () => [], isBackground: async () => scheduled,
+      calendar: async () => { calls++; return calendarFacts; }, work: async () => storage === 'sqlite' ? new WorkItemRepo(db).list() : [], waiting: async () => [], isBackground: async () => scheduled,
       ownerInput: async actor => actor.id === owner.id ? { kind: 'session', sourceId: 'owner-session', turn: 1,
         messages: ['本周重点是客户方案', '工作时段9点至12点', '确认采纳方案', '方案完成'].map((text, i) => ({ id: String(i), text })) } : null });
   });
   const save = (patch = {}, actor = owner) => service.savePlan({ date, focusRevision: 1, expectedRevision: 0, items: [item()], ...patch }, actor);
   const confirm = (revision = 1) => service.confirmPlan({ date, expectedRevision: revision, selectedItemIds: ['proposal'], instruction: '确认采纳方案' }, owner);
+
+  const saveWithDelivery = async () => {
+    if (storage !== 'sqlite') return save();
+    const work = new WorkItemRepo(db), id = randomUUID();
+    const row = await work.insert({ id, title: '客户方案初稿', role: 'digest', instruction: '提交可评审的初稿',
+      parent_session_id: 'parent', status: 'running', origin: 'local', delivery: 'local:parent', completion_criteria: item().outcome });
+    await work.beginExecution(row, root, 'start');
+    await work.finishWithDelivery(id, '初稿', false, { dedupKey: 'workitem:' + id + ':result:t1',
+      target: 'parent', channel: 'local', kind: 'text', content: { text: '初稿' } });
+    return save({ items: [item({ references: [...item().references, { id, kind: 'work', purpose: 'fulfills' }] })] });
+  };
+
+  if (storage === 'sqlite') it('单独勾选待办只冻结状态，复盘不能采用工具参数中虚构的交付证据', async () => {
+    await service.updateFocus(focusArgs, owner); await save(); await confirm();
+    todoFacts.tasks[1].status = 'completed';
+    const result = { itemId: 'proposal', status: 'completed', detail: '平台待办已完成', evidence: 'owner',
+      outcomeEvidence: [{ kind: 'work', id: 'forged' }], outcomeGaps: [] };
+    const review = { date, expectedRevision: 0, acceptedRevision: 2, results: [result] };
+    await expect(service.saveReview(review, background)).rejects.toThrow(/待办状态/);
+    result.status = 'unknown';
+    const saved = await service.saveReview(review, background);
+    expect(saved.content.results[0]).toMatchObject({ evidence: 'unknown', status: 'unknown',
+      outcomeEvidence: [{ kind: 'todo', observation: { status: 'completed' } }], outcomeGaps: [expect.stringContaining('成果证据')] });
+    todoFacts.tasks[1].status = 'open';
+    expect(await service.saveReview(review, background)).toEqual(saved);
+  });
 
   it('无截止的重要事项可进入规划，建议与采纳分离，新建议不覆盖已采纳快照', async () => {
     await service.updateFocus(focusArgs, owner); const context = await service.context({ date });
@@ -142,7 +171,7 @@ for (const storage of ['sqlite', 'postgres']) describe(`工作方法的持久闭
   });
 
   it('复盘核对采纳快照；日程结束和未知原因不构成完成，调整供次日读取', async () => {
-    await service.updateFocus(focusArgs, owner); await save(); await confirm();
+    await service.updateFocus(focusArgs, owner); await saveWithDelivery(); await confirm();
     const review = { date, expectedRevision: 0, acceptedRevision: 2, results: [{ itemId: 'proposal', status: 'completed', detail: '方案完成' }], adjustments: ['明天先核对客户反馈'] };
     await expect(service.saveReview(review, background)).rejects.toThrow(/完成结论/);
     await expect(service.saveReview({ ...review, results: [{ itemId: 'proposal', status: 'blocked', detail: '猜测客户没回复' }] }, background)).rejects.toThrow(/未知/);
@@ -163,7 +192,7 @@ for (const storage of ['sqlite', 'postgres']) describe(`工作方法的持久闭
   });
 
   it('晨报的昨日进展绑定复盘时的采纳版本，不被后来的建议或重新采纳替换', async () => {
-    await service.updateFocus(focusArgs, owner); await save(); await confirm();
+    await service.updateFocus(focusArgs, owner); await saveWithDelivery(); await confirm();
     todoFacts.tasks[1].status = 'completed';
     await service.saveReview({ date, expectedRevision: 0, acceptedRevision: 2,
       results: [{ itemId: 'proposal', status: 'completed', detail: '初稿已核验完成' }] }, background);
@@ -203,7 +232,7 @@ for (const storage of ['sqlite', 'postgres']) describe(`工作方法的持久闭
   });
 
   it('无关来源失败不抹掉已核验完成依据；关联对象过期仍拒绝完成', async () => {
-    await service.updateFocus(focusArgs, owner); await save(); await confirm();
+    await service.updateFocus(focusArgs, owner); await saveWithDelivery(); await confirm();
     todoFacts.fresh = false; todoFacts.message = '无关来源 B 暂不可用'; todoFacts.tasks[1].status = 'completed';
     const review = { date, expectedRevision: 0, acceptedRevision: 2, results: [{ itemId: 'proposal', status: 'completed', detail: 'A 已完成' }] };
     const saved = await service.saveReview(review, background);

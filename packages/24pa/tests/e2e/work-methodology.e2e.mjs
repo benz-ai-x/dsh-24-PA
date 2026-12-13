@@ -73,13 +73,24 @@ it('近期重点→建议→采纳→复盘→原生定时建议→重启：首�
     const frozenTask = (await readItem()).evidence.find(row => row.source.id === originalTask.id).value;
     expect(frozenTask).toMatchObject({ sourceId: 'todos', nativeId: task.guid, status: 'open' });
     await appendFile(state + '.tasks.jsonl', JSON.stringify({ ...task, status: 'completed' }) + '\n');
-    await invoke('日终核对成果', { action: 'daily_review_save', date, expectedRevision: 0, acceptedRevision: 2, results: [{ itemId: 'draft', status: 'completed', detail: '原待办已核验完成' }], adjustments: ['明天先确认客户反馈'] }, 'digest');
+    // A tick in the original task is a fact. There is no draft or owner confirmation in this sample.
+    const result = storage === 'sqlite'
+      ? { itemId: 'draft', status: 'unknown', detail: '原待办已核验完成，初稿交付待核对' }
+      : { itemId: 'draft', status: 'completed', detail: '原待办已核验完成' };
+    const review = { action: 'daily_review_save', acceptedRevision: 2, results: [result], adjustments: ['明天先确认客户反馈'] };
+    await invoke('日终核对成果', { ...review, date, expectedRevision: 0 }, 'digest');
     const reviewed = await host.api('home', { workspaceBinding: binding });
-    expect(reviewed.workPlanning.review.content.results[0]).toMatchObject({ status: 'completed', evidence: 'platform' });
+    expect(reviewed.workPlanning.review.content.results[0]).toMatchObject({ ...result, evidence: storage === 'sqlite' ? 'unknown' : 'platform' });
     expect(reviewed.workPlanning.review.content.results[0]).not.toHaveProperty('outcomeEvidence');
-    expect((await readItem()).evidence.find(row => row.fact === 'fulfilled')).toMatchObject({ source: { kind: 'todo', id: originalTask.id },
-      value: { sourceId: 'todos', nativeId: task.guid, status: 'completed', identityKey: frozenTask.identityKey,
-        registrationRevision: frozenTask.registrationRevision } });
+    if (storage === 'sqlite') {
+      const checked = await readItem();
+      expect(checked.facts.delivery).toBe('unknown');
+      expect(checked.facts.gaps.join('')).toMatch(/成果|交付/);
+      expect(checked.evidence.some(row => row.fact === 'fulfilled')).toBe(false);
+      expect(checked.evidence).toContainEqual(expect.objectContaining({ fact: 'todoStatus', source: expect.objectContaining({ kind: 'todo', id: originalTask.id }),
+        value: expect.objectContaining({ sourceId: 'todos', nativeId: task.guid, status: 'completed', identityKey: frozenTask.identityKey,
+          registrationRevision: frozenTask.registrationRevision }) }));
+    }
 
     const contextWork = await invoke('读取次日晨报依据', { action: 'planning_context', date: localDay(date, zone, 1).date });
     const contextRun = await host.api('worker.run', { runId: contextWork.active_worker_run_id, workspaceBinding: binding });
@@ -88,7 +99,7 @@ it('近期重点→建议→采纳→复盘→原生定时建议→重启：首�
     const prior = contextCall.result.value.previousDay;
     expect(JSON.stringify(prior)).not.toMatch(/"observation"|"outcomeEvidence"/);
     expect(prior.date).toBe(date);
-    expect(prior.review.content.results[0]).toMatchObject({ itemId: 'draft', status: 'completed' });
+    expect(prior.review.content.results[0]).toMatchObject(result);
     expect(prior.reviewedPlan.content.accepted).toMatchObject({ revision: 2, items: [{ id: 'draft', outcome: '交付初稿' }] });
 
     const scheduled = async (skillId, input) => {
@@ -115,9 +126,11 @@ it('近期重点→建议→采纳→复盘→原生定时建议→重启：首�
     const morningRun = await scheduled('builtin:daily-planning', { action: 'daily_plan_save', focusRevision: 1, expectedRevision: 2, items: [{ ...item, id: 'feedback', title: '核对客户反馈', references: [] }] });
     expect(morningRun.contract.expectedResult).toContain('智能工作晨报');
     expect(morningRun.mode).toBe('business');
-    await scheduled('builtin:daily-review', { action: 'daily_review_save', expectedRevision: 1, acceptedRevision: 2, results: [{ itemId: 'draft', status: 'completed', detail: '原待办已核验完成' }], adjustments: ['明天先确认客户反馈'] });
+    await scheduled('builtin:daily-review', { ...review, expectedRevision: 1 });
     const home = await host.api('home', { workspaceBinding: binding });
     expect(home.workPlanning.review.revision).toBe(2);
+    expect(home.workPlanning.review.content.results[0]).toMatchObject(result);
+    expect((await readFile(state + '.tasks.jsonl', 'utf8')).trim().split('\n').map(JSON.parse)).toEqual([task, { ...task, status: 'completed' }]);
     expect(home.workPlanning.plan.revision).toBe(3); expect(home.workPlanning.plan.content.accepted.items[0].id).toBe('draft');
     expect(home.workPlanning.plan.content.items[0].id).toBe('feedback');
     const models = llm.requests.length, calls = await readFile(state + '.calls.jsonl', 'utf8');
