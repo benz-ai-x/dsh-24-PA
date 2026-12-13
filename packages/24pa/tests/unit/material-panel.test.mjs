@@ -107,6 +107,7 @@ it.each([
   ['v12 正文和候选已退回，修改后可重新送审。', /v12.*body and candidate actions were returned.*resubmit/],
   ['v12 仅正文已批准，摘要与候选需重新整理，旧行动不可执行。', /v12.*Only the body was approved.*cannot be executed/],
   ['v12 正文和候选已批准，但缺少同源证明，候选需重新整理。', /v12.*approved.*source could not be verified.*Rebuild/],
+  ['v12 正文已退回，本版没有候选行动。', /v12.*body was returned.*no candidate actions/],
   ['v12 正文已批准，本版没有候选行动。', /v12.*body was approved.*no candidate actions/],
   ['v12 正文和候选已批准。请分别核对各项行动的授权。', /v12.*body and candidate actions were approved.*authorization for each action/],
   ['该版本此前已发布，未重复创建文档。', /already published.*No duplicate document/],

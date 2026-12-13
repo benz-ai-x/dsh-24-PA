@@ -533,6 +533,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
   if (sqlite) it.each([
     { scenario: '正文和候选', expected: /正文和候选已批准.+行动.+授权/ },
     { scenario: '没有候选', input: { candidates: [] }, expected: /正文已批准，本版没有候选行动/ },
+    { scenario: '没有候选时退回', action: 'return', input: { candidates: [] }, expected: /正文已退回，本版没有候选行动/ },
     { scenario: '退回', action: 'return', expected: /正文和候选已退回/ },
     { scenario: '仅正文', bodyOnly: true, expected: /仅正文已批准.+候选需重新整理/ },
     { scenario: '仅正文退回', action: 'return', bodyOnly: true, expected: /仅正文已退回/ },

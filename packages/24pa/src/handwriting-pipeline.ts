@@ -807,12 +807,15 @@ export class HandwritingPipeline {
     if (!ownerReviewed || decision?.decision !== (current.status === 'approved' ? 'approve' : 'return'))
       return `${label} 缺少当前主人对该内容指纹的有效审核凭证，请重新核对。`;
     if (scope === 'unknown') return `${label} ${current.status === 'returned' ? '已退回，' : ''}旧凭证的审核范围不明，请重新核对。`;
-    if (current.status === 'returned') return `${label} ${scope === 'body' ? '仅正文' : '正文和候选'}已退回，修改后可重新送审。`;
-    if (scope === 'body') return `${label} 仅正文已批准，摘要与候选需重新整理，旧行动不可执行。`;
+    const returned = current.status === 'returned';
+    if (scope === 'body') return returned ? `${label} 仅正文已退回，修改后可重新送审。`
+      : `${label} 仅正文已批准，摘要与候选需重新整理，旧行动不可执行。`;
     const content = noteDerivedContent(current);
+    if (content.derivedStatus === 'ready' && !content.candidates?.length)
+      return `${label} 正文已${returned ? '退回' : '批准'}，本版没有候选行动。`;
+    if (returned) return `${label} 正文和候选已退回，修改后可重新送审。`;
     if (content.derivedStatus !== 'ready')
       return `${label} 正文和候选已批准，但缺少同源证明，候选需重新整理。`;
-    if (!content.candidates?.length) return `${label} 正文已批准，本版没有候选行动。`;
     return `${label} 正文和候选已批准。请分别核对各项行动的授权。`;
   }
 

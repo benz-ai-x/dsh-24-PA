@@ -391,6 +391,7 @@ window.__ModuleLoader__.load({
           ['正文和候选已退回，修改后可重新送审。', 'The body and candidate actions were returned. Edit and resubmit for review.'],
           ['仅正文已批准，摘要与候选需重新整理，旧行动不可执行。', 'Only the body was approved. Rebuild the summary and candidate actions. Previous actions cannot be executed.'],
           ['正文和候选已批准，但缺少同源证明，候选需重新整理。', 'The body and candidate actions were approved. Their common source could not be verified. Rebuild the candidate actions.'],
+          ['正文已退回，本版没有候选行动。', 'The body was returned. This version has no candidate actions.'],
           ['正文已批准，本版没有候选行动。', 'The body was approved. This version has no candidate actions.'],
           ['正文和候选已批准。请分别核对各项行动的授权。', 'The body and candidate actions were approved. Check authorization for each action separately.'],
         ]);
