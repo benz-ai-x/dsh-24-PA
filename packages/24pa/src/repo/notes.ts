@@ -355,6 +355,12 @@ export class NoteRepo {
     return (await this.db.query<NotePageRow>("select * from pa24.note_page where message_id = $1 and status = 'saved' order by created_at limit 1", [messageId])).rows[0] ?? null;
   }
 
+  async rejectedPageForMessage(messageId: string, resourceKey: string): Promise<NotePageRow | null> {
+    if (this.db.kind !== 'sqlite') return null;
+    return (await this.db.query<NotePageRow>(`select * from pa24.note_page
+      where message_id = $1 and image_key = $2 and status = 'rejected' order by created_at, id limit 1`, [messageId, resourceKey])).rows[0] ?? null;
+  }
+
   async getPage(noteId: string, pageNo: number): Promise<NotePageRow | null> {
     const result = await this.db.query<NotePageRow>('select * from pa24.note_page where note_id = $1 and page_no = $2', [noteId, pageNo]);
     return result.rows[0] ?? null;

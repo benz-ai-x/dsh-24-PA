@@ -61,14 +61,24 @@ it.each([[false, false], [true, false], [true, true]])('手写笔记的人工审
     const badPhoto = { messageId: 'old-photo', messageType: 'image', imageKey: 'invalid', imageData: Buffer.from('invalid').toString('base64') };
     const cardAction = { value: { pa24: 'review', token } };
     if (pilot) {
-      if (legacy) {
-        await inject({ ...badPhoto, appId: '', tenantKey: '', eventId: badPhoto.messageId });
-        await until(async () => (await rows("select status from pa24.inbox where event_id='old-photo'"))[0]?.status === 'rejected');
-        expect(await rows("select id from pa24.note_page where message_id='old-photo' and status='rejected'")).toHaveLength(1);
-      }
+      // Keep the original, non-pilot envelope. An unsupported button lets us
+      // inspect its stored identity, then simulate a crash with the real action.
+      const tenantKey = legacy ? '' : 'test-tenant';
+      await inject({ ...badPhoto, appId: legacy ? '' : appId, tenantKey, eventId: badPhoto.messageId });
+      await until(async () => (await rows("select status from pa24.inbox where event_id='old-photo'"))[0]?.status === 'rejected');
+      const [page] = await rows("select quality from pa24.note_page where message_id='old-photo' and status='rejected'");
+      expect(page.quality).toContain('无法识别');
+      await inject({ kind: 'card', eventId: legacy ? 'unbound-click' : '', tenantKey: legacy ? 'foreign' : tenantKey,
+        messageId: 'interrupted-review', cardAction: { value: {} } });
+      const stored = await until(async () => (await rows("select event_id, payload from pa24.inbox where kind='card' and status='rejected'"))[0]);
       const previous = host.root;
       await host.stop({ keepRoot: true });
-      if (legacy) {
+      await db.query("update pa24.inbox set status='processing', payload=$1, error=null, processed_at=null where event_id=$2",
+        [JSON.stringify({ ...stored.payload, cardAction }), stored.event_id]);
+      if (!legacy) {
+        // Page and notification were committed before the final inbox update.
+        await db.query("update pa24.inbox set status='processing', error=null, processed_at=null where event_id='old-photo'");
+      } else {
         // Crash between storing a pre-upgrade callback and processing it.
         const interrupted = async (eventId, kind, status, fields) => {
           const payload = { eventId, kind, senderOpenId: owner, appId: '', tenantKey: '', ...fields };
@@ -81,6 +91,13 @@ it.each([[false, false], [true, false], [true, true]])('手写笔记的人工审
       env.PA24_ROUTER_WORKSPACES = workspaceId;
       host = await bootHost({ env, root: previous });
       workspaceBinding = await ready();
+      const restored = async id => until(async () => (await rows("select status, error from pa24.inbox where event_id=$1 and status in ('rejected','delivered')", [id]))[0]);
+      expect(await restored(stored.event_id)).toMatchObject({ status: 'rejected', error: expect.stringContaining(legacy ? '租户' : '不符') });
+      if (!legacy) {
+        expect(stored.payload.eventId).toBe('');
+        expect(await restored('old-photo')).toEqual({ status: 'rejected', error: page.quality });
+      }
+      expect(await rows("select id from pa24.outbox where dedup_key='noteinfo:old-photo'")).toHaveLength(1);
     }
     const receive = await sdkReceiver(inject);
     const click = (eventId, identity = {}) => receive({

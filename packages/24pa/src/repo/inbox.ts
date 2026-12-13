@@ -54,7 +54,7 @@ export class InboxRepo {
       if (!event?.messageId) return this.insertEvent(row, tx);
       const first = (await tx.query<InboxRow>(`select * from pa24.inbox
         where source = 'feishu' and kind = 'message'
-          and (status in ('received', 'processing', 'admitted', 'delivered')
+          and (status in ('received', 'processing', 'admitted', 'delivered', 'duplicate')
             or (status = 'rejected' and (
               (request_id is not null and target_session is not null)
               or (payload ->> 'rejected' is null and payload ->> 'messageType' in ('image', 'file')

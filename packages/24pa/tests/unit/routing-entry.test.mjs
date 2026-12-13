@@ -102,6 +102,13 @@ describe('入口：登记与串行评估', () => {
     expect((await repos.inbox.insert(feishuMessage('retry', 'partial'))).inserted).toBe(true);
   });
 
+  it('旧版已回告重复页的消息换事件号重投时沿用原记录', async () => {
+    const photo = { messageType: 'image', imageKey: 'same' };
+    await repos.inbox.insert(feishuMessage('dup', 'dup', { ...photo, appId: '', tenantKey: '' }));
+    await repos.inbox.mark('dup', { status: 'duplicate', error: '重复页' });
+    expect(await repos.inbox.insert(feishuMessage('replay', 'dup', photo))).toMatchObject({ inserted: false, row: { event_id: 'dup' } });
+  });
+
   it.each(['image', 'file'])('旧版飞书已登记缺页的 %s 在升级重投后不再新建笔记，补发新页仍可入队', async messageType => {
     const photo = { messageType, [messageType + 'Key']: 'photo-key' };
     await repos.inbox.insert(feishuMessage('photo', 'photo', { ...photo, appId: '', tenantKey: '' }));

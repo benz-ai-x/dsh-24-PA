@@ -2769,11 +2769,12 @@ export class PaRuntime {
         await this.repos.inbox.insertRejected({ eventId, source: 'feishu', kind: event.kind, payload: event }, reason);
         return;
       }
-      if (event.kind === 'card' && !event.eventId) event = { ...event, eventId: randomUUID() };
+      // An unnumbered legacy click needs a local row key. Leave its platform
+      // ID empty so recovery after a switch cannot mistake it for proof.
       const { inserted } = await this.repos.inbox.insert({
-        eventId: event.eventId,
+        eventId: event.kind === 'card' && !event.eventId ? randomUUID() : event.eventId,
         source: 'feishu',
-        kind: event.kind === 'card' ? 'card' : 'message',
+        kind: event.kind,
         payload: event,
         planTimeZone: event.kind === 'message' && planQuestionScope(event.text) ? config.timeZone : undefined,
       });
@@ -2787,7 +2788,9 @@ export class PaRuntime {
         await this.recordConnectionEvidence(event.kind === 'card' ? 'feishu.card-receive' : 'feishu.receive',
           '已接纳通过主人、应用与企业归属校验的入站；消息处理与审核裁决分别记录。', { eventId: event.eventId, kind: event.kind, tenantKey: event.tenantKey, profile: config.larkProfile });
       }
-      if (config.mode === 'feishu') {
+      // A click received before the switch must not establish its own tenant
+      // for a later pilot restart. Ordinary owner messages still bind as before.
+      if (config.mode === 'feishu' && (event.kind === 'message' || this.db?.kind !== 'sqlite')) {
         await this.repos.bindings.upsert({
           appId,
           tenantKey: event.tenantKey || 'unknown',
