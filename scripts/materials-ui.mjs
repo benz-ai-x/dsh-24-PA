@@ -135,6 +135,7 @@ try {
       document.getElementById(node.getAttribute('aria-controls')).getAttribute('aria-labelledby') === node.id;
   })()`));
   stage = 'empty';
+  await viewport(1440, 900, 'light');
   await openPanel();
   await navigate('knowledge', '手写审核');
   await expectText('.pa24-materials', '尚无资料记录');

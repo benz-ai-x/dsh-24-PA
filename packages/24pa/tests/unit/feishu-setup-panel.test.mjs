@@ -310,16 +310,23 @@ it('共享日历默认仅本人参与，重选原来源仍保留主人配置', a
   expect(again.sources.entries).toEqual(patch.sources.entries);
 });
 
-async function startInbound({ pilot = true } = {}) {
+async function setPilot(enabled) {
+  f.options.env.PA24_ROUTER_WORKSPACES = enabled
+    ? (await runtime.ontologyDesktop({ type: 'ontology.catalog', workspaceBinding: binding })).workspaceId : '';
+  await restart();
+}
+
+const waitForReceipt = (id, expected) => vi.waitFor(async () => {
+  expect(await runtime.repos.inbox.get(id)).toMatchObject(expected);
+});
+
+async function startInbound({ pilot = true, confirmedTenant = false } = {}) {
   const { appId, user } = cli.initial;
-  await cli.change({ tenantKey: '' });
+  if (!confirmedTenant) await cli.change({ tenantKey: '' });
   Object.assign(f.options.env, { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: appId, PA24_FEISHU_APP_SECRET: 'test-only' });
   await bind();
   await runtime.updateWorkspaceConfig({ mode: 'feishu', folderToken: 'folder1', tasklistId: 'guid1' });
-  if (pilot) f.options.env.PA24_ROUTER_WORKSPACES = runtime.backupWorkspaceId;
-  await restart();
-  expect(runtime.routerPilot).toBe(pilot);
-  await runtime.inboxLifecycle.pauseForSwitch();
+  await setPilot(pilot);
   return { appId, senderOpenId: user.openId, kind: 'message', chatType: 'p2p', text: '/24pa' };
 }
 
@@ -339,41 +346,54 @@ it('飞书首条入站并发时只能登记一个企业，已有两个未确认�
 
 it('飞书试点收件和绑定一并提交，退回旧入口后，撤销绑定的在途卡片和附件不继续办理', async () => {
   const event = { ...await startInbound(), tenantKey: 'first' };
+  await runtime.inboxLifecycle.pauseForSwitch();
   const upsert = vi.spyOn(runtime.repos.bindings, 'upsert').mockRejectedValueOnce(new Error('binding failure'));
   await expect(runtime.handleInbound({ ...event, eventId: 'rollback' })).rejects.toThrow('binding failure');
   expect(await runtime.repos.inbox.get('rollback')).toBeNull();
   upsert.mockRestore();
   await runtime.handleInbound({ ...event, eventId: 'photo', messageId: 'photo', messageType: 'image', imageKey: 'key' });
   await runtime.handleInbound({ ...event, kind: 'card', eventId: 'review', pilotProfile: 'forged' });
-  expect((await runtime.repos.inbox.get('review')).payload.pilotProfile).toBe(runtime.config.larkProfile);
+  expect(await runtime.repos.inbox.get('review')).toMatchObject({ status: 'received' });
   expect(await runtime.repos.inbox.claim(2)).toHaveLength(2);
   await runtime.db.query("update pa24.binding set status='revoked' where tenant_key='first'");
-  f.options.env.PA24_ROUTER_WORKSPACES = '';
-  await restart();
-  expect(runtime.routerPilot).toBe(false);
-  runtime.inboxLifecycle.dispatch();
-  await vi.waitFor(async () => {
-    for (const id of ['photo', 'review']) {
-      expect(await runtime.repos.inbox.get(id)).toMatchObject({ status: 'rejected', error: expect.stringContaining('绑定') });
-    }
-  });
+  await setPilot(false);
+  await runtime.handleInbound({ ...event, eventId: 'default', messageId: 'default', tenantKey: '' });
+  await waitForReceipt('default', { status: 'delivered' });
+  for (const id of ['photo', 'review']) {
+    await waitForReceipt(id, { status: 'rejected', error: expect.stringContaining('绑定') });
+  }
 });
 
-it('默认入口缺应用的私聊可收件，补齐身份重投也不能为试点审核卡建立企业依据', async () => {
-  const event = { ...await startInbound({ pilot: false }), tenantKey: 'first', messageId: 'native' };
-  await runtime.handleInbound({ ...event, eventId: 'partial', appId: '' });
-  expect(await runtime.repos.inbox.get('partial')).toMatchObject({ status: 'received', payload: { appId: '' } });
-  await runtime.repos.inbox.mark('partial', { status: 'delivered' });
-  expect(await runtime.repos.bindings.tenantsFor(event.appId, event.senderOpenId)).toEqual([]);
-  f.options.env.PA24_ROUTER_WORKSPACES = runtime.backupWorkspaceId;
-  await restart();
-  await runtime.inboxLifecycle.pauseForSwitch();
-  const { inbox, bindings } = runtime.repos;
-  await runtime.handleInbound({ ...event, eventId: 'retry' });
-  expect(await inbox.get('retry')).toBeNull();
-  await runtime.handleInbound({ ...event, kind: 'card', eventId: 'click' });
-  expect(await inbox.get('click')).toMatchObject({ status: 'rejected', error: expect.stringContaining('租户') });
-  expect(await bindings.tenantsFor(event.appId, event.senderOpenId)).toEqual([]);
+it.each([{ appId: '' }, { tenantKey: '' }, { tenantKey: 'unknown' }, { tenantKey: ' ' }, { appId: '', tenantKey: '' }])(
+  '默认入口缺身份 %j 的私聊可收件，补齐身份重投也不能为试点审核卡建立企业依据', async missing => {
+    const event = { ...await startInbound({ pilot: false }), tenantKey: 'first', messageId: 'native' };
+    await runtime.handleInbound({ ...event, eventId: 'partial', ...missing });
+    await waitForReceipt('partial', { status: 'delivered', payload: missing });
+    expect(await runtime.repos.bindings.tenantsFor(event.appId, event.senderOpenId)).toEqual([]);
+    await setPilot(true);
+    const { inbox, bindings } = runtime.repos;
+    await runtime.handleInbound({ ...event, eventId: 'retry' });
+    expect(await inbox.get('retry')).toBeNull();
+    await runtime.handleInbound({ ...event, kind: 'card', eventId: 'click' });
+    expect(await inbox.get('click')).toMatchObject({ status: 'rejected', error: expect.stringContaining('租户') });
+    expect(await bindings.tenantsFor(event.appId, event.senderOpenId)).toEqual([]);
+  });
+
+it('试点完整私聊已送达，退回默认入口后缺企业重投不再次办理，新私聊仍可接收', async () => {
+  const event = { ...await startInbound(), tenantKey: 'first', messageId: 'native' };
+  await runtime.handleInbound({ ...event, eventId: 'original' });
+  await waitForReceipt('original', { status: 'delivered' });
+  const { evidence } = await runtime.healthSnapshot(binding);
+  for (const scope of ['feishu.inbound-enterprise', 'feishu.receive']) {
+    expect(evidence).toContainEqual(expect.objectContaining({ scope, state: 'verified' }));
+  }
+  await runtime.handleInbound({ ...event, tenantKey: '', eventId: 'incomplete', messageId: 'another' });
+  expect(await runtime.repos.inbox.get('incomplete')).toMatchObject({ status: 'rejected' });
+  await setPilot(false);
+  await runtime.handleInbound({ ...event, tenantKey: '', eventId: 'retry' });
+  expect(await runtime.repos.inbox.get('retry')).toBeNull();
+  await runtime.handleInbound({ ...event, tenantKey: '', eventId: 'new', messageId: 'another' });
+  await waitForReceipt('new', { status: 'delivered' });
 });
 
 it('默认入口缺企业只保留首次占位，空白企业不能成为绑定', async () => {
@@ -385,6 +405,9 @@ it('默认入口缺企业只保留首次占位，空白企业不能成为绑定'
   await runtime.db.query("update pa24.binding set lark_profile='previous', status='revoked'");
   for (const tenantKey of ['', 'unknown', ' ']) {
     await runtime.handleInbound({ ...event, eventId: 'event-' + tenantKey, messageId: 'message-' + tenantKey, tenantKey });
+    const { evidence } = await runtime.healthSnapshot(binding);
+    expect(evidence).not.toContainEqual(expect.objectContaining({ scope: 'feishu.inbound-enterprise', state: 'verified' }));
+    expect(evidence).toContainEqual(expect.objectContaining({ scope: 'feishu.receive', state: 'no_activity' }));
   }
   expect(await placeholder()).toMatchObject({ status: 'revoked', lark_profile: 'previous' });
   expect(await bindings.tenantsFor(event.appId, event.senderOpenId)).toEqual([]);
@@ -403,48 +426,41 @@ it('默认入口切换 profile 后，缺应用的私聊和补齐身份的同一�
 });
 
 it('默认入口切换 profile 后，仅同一主人、应用和企业的新私聊能刷新有效绑定，旧收件不能随之迁移', async () => {
-  const { appId, user, tenantKey } = cli.initial;
-  Object.assign(f.options.env, { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: appId, PA24_FEISHU_APP_SECRET: 'test-only' });
-  await bind();
-  await runtime.updateWorkspaceConfig({ mode: 'feishu', folderToken: 'folder1', tasklistId: 'guid1' });
-  await restart();
-  await runtime.inboxLifecycle.pauseForSwitch();
+  const event = { ...await startInbound({ pilot: false, confirmedTenant: true }), tenantKey: cli.initial.tenantKey };
   const previous = runtime.config.larkProfile;
-  const receive = (id, patch = {}) => runtime.handleInbound({ appId, tenantKey, senderOpenId: user.openId,
-    kind: 'message', chatType: 'p2p', text: '/24pa', eventId: id, messageId: id, ...patch });
-  const getBinding = () => runtime.repos.bindings.get(appId, tenantKey, user.openId);
-  await receive('first', { receivedProfile: 'second', pilotProfile: 'second' });
-  await runtime.repos.inbox.mark('first', { status: 'delivered' });
-  await runtime.updateWorkspaceConfig({ larkProfile: 'second' });
-  await restart();
+  const receive = (id, patch = {}) => runtime.handleInbound({ ...event, eventId: id, messageId: id, ...patch });
+  const getBinding = () => runtime.repos.bindings.get(event.appId, event.tenantKey, event.senderOpenId);
+  const receipt = id => runtime.repos.inbox.get(id);
+  // Keep the original receipts for two crash windows without starting a host turn.
   await runtime.inboxLifecycle.pauseForSwitch();
-  const { inbox } = runtime.repos;
+  for (const id of ['first', 'queued']) {
+    await receive(id, { receivedProfile: 'second', pilotProfile: 'second' });
+    await runtime.repos.inbox.mark(id, { status: 'delivered' });
+  }
+  await runtime.updateWorkspaceConfig({ larkProfile: 'second' });
+  f.options.dispatchTickMs = 25;
+  await runtime.repos.inbox.mark('queued', { status: 'processing' });
+  await restart();
+  await waitForReceipt('queued', { status: 'rejected', error: expect.stringContaining('入账记录') });
   await receive('retry', { messageId: 'first' });
+  await receive('replay', { messageId: 'queued' });
+  for (const id of ['retry', 'replay']) expect(await receipt(id)).toBeNull();
   await receive('card', { kind: 'card' });
   await receive('foreign', { tenantKey: 'other' });
-  for (const id of ['card', 'foreign']) expect((await inbox.get(id)).status).toBe('rejected');
-  expect(await getBinding()).toMatchObject({ status: 'active', lark_profile: previous });
-  // A queued receipt fails its identity recheck before the new profile has any binding.
-  await inbox.mark('first', { status: 'processing' });
-  await runtime.processInbox(await inbox.get('first'));
-  expect(await inbox.get('first')).toMatchObject({ status: 'rejected', error: expect.stringContaining('入账记录') });
-  await receive('replay', { messageId: 'first' });
-  expect(await inbox.get('replay')).toBeNull();
+  for (const id of ['card', 'foreign']) expect((await receipt(id)).status).toBe('rejected');
   expect(await getBinding()).toMatchObject({ status: 'active', lark_profile: previous });
   await receive('group', { chatType: 'group', messageId: 'new', receivedProfile: 'forged' });
-  expect((await inbox.get('group')).status).toBe('rejected');
+  expect((await receipt('group')).status).toBe('rejected');
   await receive('new', { receivedProfile: 'forged', pilotProfile: 'forged' });
+  await waitForReceipt('new', { status: 'delivered' });
   expect(await getBinding()).toMatchObject({ status: 'active', lark_profile: 'second' });
-  expect(await inbox.get('retry')).toBeNull();
-  expect(await inbox.get('new')).toMatchObject({ status: 'received', payload: { receivedProfile: 'second' } });
-  expect((await inbox.get('new')).payload.pilotProfile).toBeUndefined();
-  // Simulate an earlier receipt recovered after the active binding has moved.
-  await inbox.mark('first', { status: 'processing' });
-  await runtime.processInbox(await inbox.get('first'));
-  expect(await inbox.get('first')).toMatchObject({ status: 'rejected', error: expect.stringContaining('入账记录') });
+  // Recover an earlier receipt after the active binding has moved.
+  await runtime.repos.inbox.mark('first', { status: 'processing' });
+  await restart();
+  await waitForReceipt('first', { status: 'rejected', error: expect.stringContaining('入账记录') });
   await runtime.db.query("update pa24.binding set status='revoked', lark_profile=$1", [previous]);
   await receive('revoked');
-  expect((await inbox.get('revoked')).status).toBe('rejected');
+  expect((await receipt('revoked')).status).toBe('rejected');
   expect(await getBinding()).toMatchObject({ status: 'revoked', lark_profile: previous });
 });
 

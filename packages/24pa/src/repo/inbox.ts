@@ -40,7 +40,7 @@ export class InboxRepo {
 
   /** Insert once; platform redelivery returns the original row untouched. */
   async insert(row: NewInbox): Promise<{ inserted: boolean; row: InboxRow }> {
-    const event = row.payload as (InboundEvent & { dedupAppId?: string }) | null;
+    const event = row.payload as (InboundEvent & { dedupScope?: { app: string; tenant: string | null } }) | null;
     if (this.db.kind !== 'sqlite' || row.source !== 'feishu' || row.kind !== 'message') {
       return this.insertEvent(row, this.db);
     }
@@ -53,6 +53,9 @@ export class InboxRepo {
     // both identity fields empty. Suppress its replay without upgrading its authority.
     return this.db.withTransaction(async tx => {
       if (!event?.messageId) return this.insertEvent(row, tx);
+      // Within a known receiver and sender, a missing tenant on either delivery
+      // cannot turn the same native message into a new request. Older receipts
+      // without a receiver keep the exact identity and legacy SDK rules.
       const first = (await tx.query<InboxRow>(`select * from pa24.inbox
         where source = 'feishu' and kind = 'message'
           and (status in ('received', 'processing', 'admitted', 'delivered', 'duplicate')
@@ -63,10 +66,15 @@ export class InboxRepo {
                 and exists (select 1 from pa24.note_page where message_id = $1
                   and image_key = coalesce(payload ->> 'imageKey', payload ->> 'fileKey'))))))
           and payload ->> 'messageId' = $1 and payload ->> 'senderOpenId' = $4
-          and ((coalesce(nullif(payload ->> 'appId', ''), payload ->> 'dedupAppId', '') = $2 and payload ->> 'tenantKey' = $3)
-            or (event_id = $1 and payload ->> 'appId' = '' and payload ->> 'tenantKey' = ''))
+          and ((payload ->> 'dedupScope' is null and (
+                (payload ->> 'appId' = $2 and payload ->> 'tenantKey' = $3)
+                or (event_id = $1 and payload ->> 'appId' = '' and payload ->> 'tenantKey' = '')))
+            or (json_extract(payload, '$.dedupScope.app') = $5
+              and ($6 is null or json_extract(payload, '$.dedupScope.tenant') is null
+                or json_extract(payload, '$.dedupScope.tenant') = $6)))
         limit 1`,
-      [event.messageId, event.appId || event.dedupAppId || '', event.tenantKey, event.senderOpenId])).rows[0];
+      [event.messageId, event.appId, event.tenantKey, event.senderOpenId,
+        event.dedupScope?.app ?? event.appId, event.dedupScope ? event.dedupScope.tenant : event.tenantKey])).rows[0];
       if (first) return { inserted: false, row: first };
       return this.insertEvent(row, tx);
     });

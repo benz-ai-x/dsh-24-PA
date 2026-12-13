@@ -2795,7 +2795,8 @@ export class PaRuntime {
           payload: { ...event, pilotProfile: pilot ? config.larkProfile : undefined,
             receivedProfile: !pilot && db.kind === 'sqlite' ? config.larkProfile : undefined,
             // Scope a replay to this receiver without treating its app as evidence from the event.
-            dedupAppId: db.kind === 'sqlite' && !event.appId && knownTenant(event.tenantKey) ? expectedApp : undefined,
+            dedupScope: db.kind === 'sqlite' && expectedApp && event.kind === 'message'
+              ? { app: expectedApp, tenant: knownTenant(event.tenantKey) ? event.tenantKey : null } : undefined,
             identityRejected: undefined, rejected: undefined, reservedNoteId: undefined },
           planTimeZone: event.kind === 'message' && planQuestionScope(event.text) ? config.timeZone : undefined,
         });
@@ -2820,7 +2821,7 @@ export class PaRuntime {
       const inserted = db.kind === 'sqlite' ? await db.withTransaction(accept) : await accept();
       if (!inserted) return;
       this.lastReceivedAt = nowIso();
-      if (config.ownerOpenId && event.senderOpenId === config.ownerOpenId && expectedApp && event.appId === expectedApp && event.tenantKey) {
+      if (config.ownerOpenId && event.senderOpenId === config.ownerOpenId && expectedApp && event.appId === expectedApp && knownTenant(event.tenantKey)) {
         await this.recordConnectionEvidence('feishu.inbound-enterprise', '真实入站携带企业标识，已通过当前主人与应用校验；授权企业另列。', { appId: event.appId, tenantKey: event.tenantKey, ownerOpenId: event.senderOpenId });
         await this.recordConnectionEvidence(event.kind === 'card' ? 'feishu.card-receive' : 'feishu.receive',
           '已接纳通过主人、应用与企业归属校验的入站；消息处理与审核裁决分别记录。', { eventId: event.eventId, kind: event.kind, tenantKey: event.tenantKey, profile: config.larkProfile });
@@ -3529,7 +3530,7 @@ export class PaRuntime {
       if (row.kind === 'card') {
         await this.handwriting.processReviewCard(row.event_id, event);
         const receipt = await this.repos.inbox.get(row.event_id);
-        if (receipt?.status === 'delivered' && event.tenantKey && event.appId === this.secretValue('feishuAppId') && event.senderOpenId === this.config!.ownerOpenId) {
+        if (receipt?.status === 'delivered' && knownTenant(event.tenantKey) && event.appId && event.appId === this.secretValue('feishuAppId') && event.senderOpenId === this.config!.ownerOpenId) {
           await this.recordConnectionEvidence('feishu.review-callback', '真实版本审核回调已通过主人、应用、企业与版本校验并保存裁决。', { eventId: row.event_id, requestId: receipt.request_id });
         }
         return;

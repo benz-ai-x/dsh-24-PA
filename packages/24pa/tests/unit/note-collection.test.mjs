@@ -7,11 +7,12 @@ import { createRepos } from '../../lib/repo.js';
 import { InboxLifecycle } from '../../lib/inbox-lifecycle.js';
 import { HandwritingPipeline } from '../../lib/handwriting-pipeline.js';
 
-let root, db, repos, pipeline, downloads, failAck, failInbox, bytes;
+let root, db, repos, pipeline, downloads, failAck, failInbox, bytes, imageFor;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'pa24-collection-'));
   db = new SqliteDb(join(root, 'ledger.db')); await db.migrate(); repos = createRepos(db);
   bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  imageFor = () => bytes;
   downloads = 0; failAck = false; failInbox = false;
   const mark = repos.inbox.mark.bind(repos.inbox);
   repos.inbox.mark = async (...args) => { if (failInbox) throw new Error('inbox disk failure'); return mark(...args); };
@@ -22,7 +23,7 @@ beforeEach(async () => {
   pipeline = new HandwritingPipeline({
     dbRef: () => db, ownerNotification,
     repos: () => repos, config: () => ({ mode: 'feishu' }), workspace: () => ({ statePath: root }),
-    transport: () => ({ downloadImage: async () => { downloads++; return bytes; } }),
+    transport: () => ({ downloadImage: async messageId => { downloads++; return imageFor(messageId); } }),
     notifyOwner: async (...args) => repos.outbox.enqueue(await ownerNotification(...args)),
     usage: { notePagesInput: 0 }, roleFor: () => 'local-robot',
   });
@@ -114,14 +115,16 @@ it.each(['saved', 'rejected', 'duplicate'])('真实收件调度中断，%s 页�
 });
 
 async function dispatch(parent) {
+  let dispatched;
   const lifecycle = new InboxLifecycle({ repo: () => repos.inbox, available: () => true,
+    execute: work => (dispatched = work()),
     process: async row => {
       const reply = row.payload.parentMessageId;
       const target = reply ? (await repos.messageRoutes.lookup(reply)).note_id : parent;
       return pipeline.collectNotePage(row.event_id, row.payload, target);
     } });
   lifecycle.dispatch();
-  await lifecycle.draining;
+  await dispatched;
   await lifecycle.stop();
 }
 
@@ -182,8 +185,7 @@ it('同批前一页未完成时，后页不能抢先入账或结束批次，重�
   }
   const separate = event('unrelated');
   await repos.inbox.insert({ eventId: separate.eventId, source: 'feishu', kind: 'message', payload: separate });
-  const download = pipeline.deps.transport().downloadImage;
-  pipeline.deps.transport = () => ({ downloadImage: async messageId => Buffer.concat([await download(), Buffer.from(messageId)]) });
+  imageFor = messageId => Buffer.concat([bytes, Buffer.from(messageId)]);
   const enqueue = repos.outbox.enqueue.bind(repos.outbox);
   repos.outbox.enqueue = async input => {
     repos.outbox.enqueue = enqueue;
