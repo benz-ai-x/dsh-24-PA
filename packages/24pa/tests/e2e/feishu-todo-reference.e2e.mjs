@@ -43,7 +43,8 @@ async function scenario({ unauthorized = false, wecom = false } = {}) {
   };
   const worker = key => ({ includes: `本项原文依据：「${requests[key]}」`, steps: [{ action: actions[key] }], reply: '模型占位答复' });
   const handback = quote => ({ includes: `[本人补充] ${quote}`, steps: [
-    { tool: 'pa24_run', input: { action: 'handback', reason: '此项变更需要本人本次指令的独立授权。' } },
+    // The scope clarification may reach the same run while it still holds the first request.
+    { tool: 'pa24_run', input: { action: 'handback', text: quote, reason: '此项变更需要本人本次指令的独立授权。' } },
   ], reply: '已交回。' });
   const opened = await boot({ entry: false, config: { timeZone: 'Asia/Shanghai', sources }, text: list,
     script: { mode: 'dispatch', leadRequestText: list, leadReply: '已收到。', leadTool: route('list'), leadTools: [
