@@ -10,7 +10,7 @@
 
 **必须按稳定 Skill ID 和版本身份执行，不能以同名 registry 条目作为回退。** 探针已证明：停用自定义 provider 中的条目后，按名称查找会露出较低优先级的同名 runtime 条目。显示名称、宿主名称、来源、管理 ID 与版本 ID 不能混用。禁用、删除、改名与旧计划迁移的门禁由业务账本负责，宿主 registry 只做发现与加载。
 
-依据：[已审核定稿](../planning/24PA-Manticore-产品定稿.md#skill-管理规则)、[SPEC 第 16 节](../24PA-v1-SPEC.md#16-manticore-统一执行契约213)、[宿主 provider 生命周期](https://github.com/deepseek-ai/deepseek-harness/blob/1600d8a1e140dcde43a1a0941940a0480712c011/packages/skill/skill/src/index.ts#L379)、[宿主同名合并](https://github.com/deepseek-ai/deepseek-harness/blob/1600d8a1e140dcde43a1a0941940a0480712c011/packages/skill/skill/src/index.ts#L551)。
+依据：[已审核定稿](../planning/24PA-Manticore-产品定稿.md#skill-管理规则)、[SPEC 第 16 节](../24PA-v1-SPEC.md#16-manticore-统一执行契约213214)、[宿主 provider 生命周期](https://github.com/deepseek-ai/deepseek-harness/blob/1600d8a1e140dcde43a1a0941940a0480712c011/packages/skill/skill/src/index.ts#L379)、[宿主同名合并](https://github.com/deepseek-ai/deepseek-harness/blob/1600d8a1e140dcde43a1a0941940a0480712c011/packages/skill/skill/src/index.ts#L551)。
 
 ## 来源、固定版本与验证范围
 

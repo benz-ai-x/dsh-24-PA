@@ -1,6 +1,6 @@
 # 既有偶发用例：证据（#298）
 
-对应 [#298](https://github.com/benz-ai-x/dsh-24-PA/issues/298) 的三条：`worker-run` 同毫秒排序、预算委派不产生事项、恢复演练回执超 40 秒。被审查的提交见 PR 正文；第 2 条的根因与修法见[研究记录](../2026-12-01-budget-wake-closing-session.md)。
+对应 [#298](https://github.com/benz-ai-x/dsh-24-PA/issues/298) 的三条：`worker-run` 同毫秒排序、预算委派不产生事项、恢复演练回执超 40 秒。被审查的提交见 PR 正文；第 2 条的根因与修法见[研究记录](../../2026-12-01-budget-wake-closing-session.md)。
 
 环境都是官方 `dsh 0.2.3-alpha.3` CLI、Node 24.22.3、SQLite。循环输出保留原样；「负载」一行是每轮开始时 `uptime` 的读数。
 
