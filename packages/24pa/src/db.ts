@@ -1154,6 +1154,16 @@ export const MIGRATIONS: readonly { version: number; sqliteOnly?: boolean; state
       `create index if not exists note_action_version_idx on pa24.note_action_link (note_id, version_id)`,
     ],
   },
+  {
+    version: 40,
+    sqliteOnly: true,
+    // Earlier tool receipts did not attest to the account, recording or body.
+    statements: [
+      `alter table pa24.material_read_evidence add column if not exists recording_id text`,
+      `alter table pa24.material_read_evidence add column if not exists account_fingerprint text`,
+      `alter table pa24.material_read_evidence add column if not exists body_digest text`,
+    ],
+  },
 ];
 
 /** Only migrations available to this backend can be applied or expected on restore. */

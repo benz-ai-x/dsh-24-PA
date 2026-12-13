@@ -10,7 +10,8 @@ export const isCandidateOperation = (id: string): boolean => id.startsWith('note
 /** Durable external-write stages. An acknowledged write can repair its local
  * projection; an unacknowledged running write must be reconciled, never replayed. */
 export class ExternalOperations {
-  constructor(private readonly repo: () => ActionOperationRepo) {}
+  constructor(private readonly repo: () => ActionOperationRepo,
+    private readonly registerNote?: ActionOperationRepo['begin']) {}
   /** The operations this process is waiting for the platform to answer right now. */
   private readonly sent = new Set<string>();
   /** Whether the platform's answer to an operation is still on its way to this process (#352). */
@@ -50,7 +51,9 @@ export class ExternalOperations {
   }
 
   async stageWithId(id: string, item: Pick<WorkItemRow, 'id'>, action: string, params: Record<string, unknown>, hint = '请先核对远端实际对象，确认后再继续，不自动重试。'): Promise<{ created: boolean; row: ActionOperationRow }> {
-    const { row } = await this.repo().begin({ id, workItemId: item.id, action, params });
+    const input = { id, workItemId: item.id, action, params };
+    const { row } = this.registerNote && id.startsWith('note.action:') && params.destination
+      ? await this.registerNote(input) : await this.repo().begin(input);
     if (row.action !== action) throw unknownError('原操作类型与当前执行器不符，请先核对原渠道，不会重发。');
     if (isCandidateOperation(id)) {
       const normalized = JSON.parse(JSON.stringify(params));

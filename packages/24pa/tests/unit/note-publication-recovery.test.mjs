@@ -21,6 +21,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${ba
   const makePipeline = () => {
     const operations = new ExternalOperations(() => repos.operations);
     return new HandwritingPipeline({
+      assertMaterialAccess: async () => {},
       repos: () => repos,
       config: () => ({ mode: 'feishu', larkProfile: 'default', folderToken: 'folder', ownerOpenId: 'owner', workerModels: {} }),
       cli: () => ({ bin, timeoutMs: 5_000, source: 'config' }),
@@ -94,7 +95,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${ba
     expect((await attempts()).map(row => row.id)).toEqual([legacyId]);
   });
 
-  it.each(['readback', 'version'])('V01 %s 失败后正文被改，重建发布不能把旧候选与新正文拼接', async fault => {
+  it.each(backend === 'sqlite' ? ['readback', 'version', 'bodyCard'] : ['readback', 'version'])('V01 %s 失败后正文被改，重建发布不能把旧候选与新正文拼接', async fault => {
     let removeFault = async () => {};
     if (fault === 'readback') await writeFile(statePath, JSON.stringify({ documentOverride: { content: '<unsupported/>', revision_id: 1 } }));
     else if (backend === 'sqlite') {
@@ -105,13 +106,24 @@ for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${ba
       await db.query('create trigger version_fault before insert on pa24.note_version for each row execute function pa24.version_fault()');
       removeFault = async () => { await db.query('drop trigger version_fault on pa24.note_version'); await db.query('drop function pa24.version_fault()'); };
     }
-    try { await expect(pipeline.noteSubmit(item, { ...args, candidates: [{ summary: '联系王工' }] })).rejects.toThrow(fault === 'version' ? 'VERSION_SQL_DOWN' : /不支持|尚无/); }
+    try { await expect(pipeline.noteSubmit(item, { ...args, candidates: [{ summary: '联系王工' }] })).rejects.toThrow(fault === 'readback' ? /不支持|尚无/ : 'VERSION_SQL_DOWN'); }
     finally { await removeFault(); }
     expect(await repos.notes.versionsOf('N-1')).toHaveLength(0);
     const doc = (await readFile(`${statePath}.docs.jsonl`, 'utf8')).trim().split('\n').map(JSON.parse).at(-1);
     await writeFile(`${statePath}.docs.jsonl`, JSON.stringify({ ...doc, content: doc.content.replaceAll('王工', '李工'), revision: doc.revision + 1 }) + '\n', { flag: 'a' });
     await writeFile(statePath, '{}'); pipeline = makePipeline();
-    expect(await pipeline.noteSubmit(item, { ...args, candidates: [{ summary: '联系王工' }] })).toMatchObject({ version: 1 });
+    const retry = () => pipeline.noteSubmit(item, { ...args, candidates: [{ summary: '联系王工' }] });
+    if (fault === 'bodyCard') {
+      failProjection = true;
+      await expect(retry()).rejects.toThrow('post-version');
+      expect((await repos.notes.getVersion('N-1:v1')).content.derivedStatus).toBe('needs_rebuild');
+      failProjection = false; pipeline = makePipeline();
+    }
+    expect(await retry()).toMatchObject({ version: 1 });
+    if (fault === 'bodyCard') {
+      expect(await retry()).toMatchObject({ version: 1, reused: true });
+      expect((await repos.outbox.recent(10)).filter(row => row.dedup_key.startsWith('notereview:'))).toHaveLength(1);
+    }
     const version = await repos.notes.getVersion('N-1:v1');
     expect(version.doc_snapshot).toContain('李工'); expect(version.doc_snapshot).not.toContain('王工');
     expect(version.content).toMatchObject({ candidates: [], summary: '', derivedStatus: 'needs_rebuild' });
@@ -181,7 +193,11 @@ for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${ba
       if (++count === 1) { captured = result; await writeFile(statePath, JSON.stringify({ docEdits: { 'docstub-1': '<p>随后再次编辑</p>' } })); }
       return result;
     };
-    await pipeline.notesTool({ action: 'republish', noteId: 'N-1' }, { id: 'local' });
+    const publication = pipeline.notesTool({ action: 'republish', noteId: 'N-1' }, { id: 'local' });
+    if (backend === 'sqlite') {
+      await expect(publication).rejects.toThrow('当前内容已变化');
+      expect((await repos.outbox.recent(10)).filter(row => row.dedup_key.startsWith('notereview:N-1:v2:'))).toHaveLength(0);
+    } else await publication;
     const version = await repos.notes.latestVersion('N-1');
     expect(version.doc_snapshot).toBe(captured.content); expect(version.normalized_text).toBe(captured.normalized);
     expect(version.doc_revision).toBe(captured.revision);

@@ -68,6 +68,12 @@ it.each([false, true])('手写笔记的人工审核凭证只覆盖冻结版本�
     const decision = await until(async () => (await rows("select id from pa24.review_decision where version_id=$1 and doc_sync_status='synced'", [versionId]))[0]);
     expect(await rows('select id from pa24.trigger_event')).toHaveLength(0);
     const ref = { workspaceId, kind: 'noteVersion', id: versionId };
+    const refs = (await read(ref)).relations.filter(row => row.purpose === 'hasCandidate').map(row => row.target);
+    for (const target of refs) {
+      const pending = await read(target);
+      if (pending.facts.needsTargetCheck) await change('check_target', { versionId, candidateId: target.id });
+    }
+    await expect(change('adopt_actions', { versionId, candidateIds: refs.map(target => target.id) })).rejects.toThrow('单独确认');
     const beforeRead = (await journal('calls')).length;
     const version = await read(ref);
     expect(version.facts).toMatchObject({ approved: true, current: true, scope: 'bodyAndCandidates', transcript: draft.transcript });
@@ -92,7 +98,20 @@ it.each([false, true])('手写笔记的人工审核凭证只覆盖冻结版本�
     const deniedWrites = await writes();
     expect(deniedWrites).toBe(0);
 
-    const success = await execute(task.ref, consent);
+    expect(task.facts).toMatchObject({ executable: true, target: { platform: 'feishu', resource: 'tasks' } });
+    // A primary calendar may resolve to a different actual resource even
+    // without changing its displayed alias. The old preview cannot follow it.
+    await writeFile(state, JSON.stringify({ appId, ownerOpenId: owner, primaryCalendarId: 'replacement-calendar' }));
+    await expect(execute(calendar.ref, authorize(calendar))).rejects.toThrow(/办理位置|来源/);
+    await writeFile(state, JSON.stringify({ appId, ownerOpenId: owner }));
+    await change('check_target', { versionId, candidateId: calendar.ref.id });
+    await expect(execute(task.ref, { ...consent, authorization: { ...consent.authorization,
+      parametersFingerprint: calendar.facts.parametersFingerprint } })).rejects.toThrow('行动授权');
+    expect(await rows('select operation_id from pa24.note_action_link')).toHaveLength(0);
+    expect(await writes()).toBe(0);
+    const [success, replay] = await Promise.all([execute(task.ref, consent), execute(task.ref, authorize(task))]);
+    expect(replay.operationId).toBe(success.operationId);
+    expect(success.nativeId).toBeTruthy();
     expect(success).toMatchObject({ status: 'succeeded', workId: expect.any(String), runId: expect.any(String), operationId: expect.any(String) });
     expect((await execute(task.ref, consent)).operationId).toBe(success.operationId);
     expect(await execute(task.ref, authorize(task))).toMatchObject({ reused: true, operationId: success.operationId });
@@ -101,6 +120,17 @@ it.each([false, true])('手写笔记的人工审核凭证只覆盖冻结版本�
     expect(grant.facts).toMatchObject({ complete: true, parametersFingerprint: task.facts.parametersFingerprint });
     expect(grant.relations.find(row => row.purpose === 'operation').target.id).toBe(success.operationId);
     expect(JSON.stringify([grant, authorized, success])).not.toMatch(/_externalResult|sourceSessionId|主人单独授权|authorization_record/);
+    const local = await host.api('materials', { workspaceBinding, kind: 'detail', noteId });
+    expect(local.candidates[0].facts.receipt).toMatchObject({ operationId: success.operationId, nativeId: success.nativeId });
+    expect(JSON.stringify(local)).not.toContain(token);
+    expect(JSON.stringify(local)).not.toMatch(/doc_snapshot|_externalResult|sourceSessionId|主人单独授权|authorization_record|storage_path/);
+    const savedOperation = (await rows('select params from pa24.action_operation where id=$1', [success.operationId]))[0];
+    const tampered = structuredClone(savedOperation.params);
+    tampered.request.summary = '与本人确认不符';
+    await rows('update pa24.action_operation set params=$1 where id=$2', [JSON.stringify(tampered), success.operationId]);
+    expect((await read(task.ref)).facts.receipt.nativeId).toBeUndefined();
+    await expect(execute(task.ref, consent)).rejects.toThrow(/成功回执|原请求状态|没有成功回执/);
+    await rows('update pa24.action_operation set params=$1 where id=$2', [JSON.stringify(savedOperation.params), success.operationId]);
     const afterReplay = await writes();
     expect(afterReplay).toBe(1);
     expect((await rows('select id from pa24.task')).length).toBe(1);

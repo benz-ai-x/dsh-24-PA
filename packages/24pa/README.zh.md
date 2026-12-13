@@ -224,6 +224,9 @@ if (first) console.log(await read(first.target))
 - 交互式日程 Worker 通过 `daily_plan_confirm` 采纳主人所选的当前建议。提议时在 `items[].references[]` 给出对象 `kind`、`id` 和用途 `purpose`。排期用 `schedules`，成果用 `fulfills`，背景用 `context`。排期如带 `operationId`，须与原日程回执匹配。日终复盘按采纳修订核对成果。
 - 用交办证明成果时，交办完成标准需与该项预期成果一致。主人也可在交互式日程会话中单独回复“确认完成「draft」”，将 `draft` 换成该计划项的实际编号。引号内优先匹配编号，也可填写当次采纳项中唯一匹配的完整标题或预期成果。编号里有未配对的引号或换行时，照抄提示中的完整确认句。缺少这句明确确认且没有业务凭证时，交付状态保持未确认。首页和规划上下文只返回规划摘要，原始观测经对象接口核对。
 - 在上述隔离入口发「查一下今天采纳的第一项工作，告诉我它只排了时间，还是已经交付」，引用结果追问「你的判断依据是哪一条记录」。分派时 `read: 'today_first_accepted'` 把本项范围固定到原工作日的首个选中项。该 Worker 只能凭原授权用 `accepted_item_evidence` 读取摘要。
+- 在电脑端「手写审核」打开一份资料。按日程原件明确关联会议，同名记录只作为检索线索。查看来源、修订、正文、疑点和候选，保存草稿后单独发布。飞书审核卡只批准所示内容。需要创建待办或日程时，在具体候选上核对办理位置、时区和参数，每次只确认一项。记录记忆还需要本人的独立确认。
+- 工具挂载只说明本地会话可以使用该工具。听记以本次实际读取的原始编号与正文为准。只保存本人指定的转写或 AI 纪要。核对编号后可说“保存 minutes-1 的转写为草稿”，其中 minutes-1 换成实际原始编号。失去来源权限或历史速记缺少可验证身份时保留旧账本，重新核实前不展示受限内容。查看列表和详情不会自动同步听记。
+- SQLite 旧版 `minutes_adopt_actions`、`note_adopt_actions` 和直接 `adopt_actions` 请求不再执行。办理位置未经核对时，在资料面板选择核对，或通过 `material.change` 的 `check_target` 传入工作区绑定、笔记、版本与候选编号。核对只检查来源，刷新候选后再确认。
 - 按 `kind: 'noteVersion'` 与原版本 ID 查阅正文，沿 `reviewedBy` 核对范围，沿 `hasCandidate` 读候选。只有主人明确同意该候选及最终参数，才可从本地管理端调用 `ontology.act`。传入 `action: 'executeCandidate'`、完整候选引用 `ref` 与 `params: { requestId, authorization: { confirmed: true, noteId, versionId, candidateId, parametersFingerprint, instruction } }`。参数指纹取自已展示给主人的候选 `facts.parametersFingerprint`。同一请求保留原编号。结果未知时先核对原操作，避免重复写入。
 
 [隔离用例与回执](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/research/24PA-第二阶段-对象与证据.md)标明外部替身与验证范围。

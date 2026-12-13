@@ -97,6 +97,7 @@ describe('待审版本当前可信裁定（真实账本＋文档 stub adapter）
     await notes.insertToken({ token: 'opaque-token:body', note_id: 'N-1', version_id: v.id, action: 'approve', owner_open_id: 'owner', fingerprint: v.fingerprint, expires_at: new Date(Date.now() + 60_000) });
     let failCommit = true;
     const pipeline = new HandwritingPipeline({
+      assertMaterialAccess: async () => {},
       repos: () => repos, config: () => ({ ownerOpenId: 'owner', mode: 'demo' }), transport: () => null,
       notifyOwner: (dedupKey, text) => repos.outbox.enqueue({ dedupKey, channel: 'feishu', target: 'owner', kind: 'text', content: { text } }),
       dbRef: () => ({ withTransaction: work => db.withTransaction(client => work({ query: (sql, values) => {

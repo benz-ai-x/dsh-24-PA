@@ -310,15 +310,19 @@ describe('M02 管理界面', () => {
     expect(requests.filter(row => row.endpoint === 'action').at(-1).payload).toMatchObject({ type: 'plan.delivery', runId: 'run-a', outboxId: 12, fingerprint: 'worker-delivery', op: 'retry' });
     expect(requests.filter(row => row.endpoint === 'worker.run').length).toBeGreaterThan(0);
   });
-  it('资料直接运行及关联交办均显示业务结果，完整输入回执折叠且无通用接续', async () => {
+  it('资料直接运行及关联交办显示业务结果，折叠输入与回执不暴露授权且无通用接续', async () => {
     work.id = 'pa24-material-a'; work.acceptance_required = false; work.acceptance_status = null;
-    work.instruction = JSON.stringify({ action: 'adopt_actions', noteId: 'N-1', versionId: 'N-1:v1' });
-    work.result = JSON.stringify({ message: '已返回原行动对象', results: [{ ok: true, reused: true, url: 'https://example.test/original-task' }] });
+    work.instruction = JSON.stringify({ action: 'adopt_actions', noteId: 'N-1', versionId: 'N-1:v1', candidateIds: ['c-123'],
+      instruction: 'private-authorization', destination: { identityKey: 'private-account' } });
+    work.result = JSON.stringify({ message: '已返回原行动对象', results: [{ ok: true, reused: true, url: 'https://example.test/original-task', _authorization: { sourceSessionId: 'private-session' } }] });
     Object.assign(run.run, { record_kind: 'worker', work_item_id: work.id, instruction: work.instruction, result: work.result, snapshot: { executor: 'material-action', title: '明确执行资料候选' } });
     run.execution = null;
     await open('运行记录'); await click(button('查看执行与投递'));
     const verify = () => {
       expect(container.textContent).toContain('已返回原行动对象');
+      expect(container.textContent).toContain('历史操作已记录，原对象待核对');
+      expect(container.textContent).toContain('c-123');
+      expect(container.textContent).not.toMatch(/private-(authorization|account|session)/);
       expect(container.querySelector('a[href="https://example.test/original-task"]')).not.toBeNull();
       for (const node of container.querySelectorAll('pre,p')) if (node.textContent.trim().startsWith('{')) {
         expect(node.closest('details')).not.toBeNull(); expect(node.closest('details').open).toBe(false);

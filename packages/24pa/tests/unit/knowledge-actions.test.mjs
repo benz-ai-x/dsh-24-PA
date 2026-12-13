@@ -1,3 +1,4 @@
+import { historicalAction } from '../helpers/historical-actions.mjs';
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
 import { chmod } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -37,6 +38,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 知识与行动公开
   afterEach(async () => { await f?.cleanup(); await cluster?.stop(); cluster = null; });
   const worker = async role => ({ id: (await f.rt.delegate({ worker: role, title: role, instruction: '本人交办' }, local)).workId });
   const resumeForRead = async child => {
+    if (backend === 'sqlite') return child; // Refusal leaves the existing run available.
     const work = await f.rt.repos.workItems.get(child.id);
     await f.rt.changeWork({ op: 'supplement', workId: child.id, expectedRevision: work.revision, workspaceBinding: f.rt.workspaceBinding,
       requestId: randomUUID(), confirm: true, instruction: '仅查询原笔记，不执行候选行动。' }, local);
@@ -85,7 +87,8 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 知识与行动公开
     await approve(published.versionId);
     expect((await f.rt.repos.notes.getVersion(published.versionId)).status).toBe('approved');
     const waiting = await f.rt.work({ action: 'note_adopt_actions', noteId: 'N-1', versionId: published.versionId, indexes: [0], instruction: '执行第一项' }, child);
-    expect(waiting).toMatchObject({ status: 'waiting', businessExecuted: false }); expect(waiting.reason).toMatch(/同源|重建/);
+    expect(waiting).toMatchObject({ status: backend === 'sqlite' ? 'rejected' : 'waiting', businessExecuted: false });
+    expect(waiting.reason).toMatch(backend === 'sqlite' ? /单独确认/ : /同源|重建/);
     expect(version.content).toMatchObject({ derivedStatus: 'needs_rebuild', summary: '', transcript: '', candidates: [], unknowns: [], suggestions: [], relativeDates: [], pages: [], doubts: [], diagrams: [] });
     const search = await f.rt.work({ action: 'notes_search', query: 'N-1' }, await resumeForRead(child));
     expect(search.items.find(row => row.version === version.version)).toMatchObject({ summary: '', candidates: [], derivedStatus: 'needs_rebuild' });
@@ -109,7 +112,19 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 知识与行动公开
     expect((await f.rt.work({ action: 'notes_search', query: '王工' }, child)).items[0]).toMatchObject({ summary: '联系王工', derivedStatus: 'ready', currentValidity: 'matches' });
     const overview = await f.rt.work({ action: 'overview_today' }, await worker('calendar'));
     expect(overview.reviewedNotes).toMatchObject([{ summary: '联系王工', version: 1 }]);
-    expect(await f.rt.work({ action: 'note_adopt_actions', noteId: 'N-1', versionId: published.versionId, indexes: [0], instruction: '执行第一项' }, child)).toMatchObject({ executed: 1, failed: 0 });
+    const old = await f.rt.work({ action: 'note_adopt_actions', noteId: 'N-1', versionId: published.versionId, indexes: [0], instruction: '执行第一项' }, child);
+    if (backend === 'sqlite') {
+      expect(old).toMatchObject({ status: 'rejected', businessExecuted: false });
+      expect(await f.rt.repos.tasks.list()).toEqual([]);
+      const workspaceBinding = f.rt.workspaceBinding, noteId = 'N-1', versionId = published.versionId;
+      const detail = () => f.rt.materialSnapshot({ kind: 'detail', noteId, workspaceBinding });
+      const candidateId = (await detail()).candidates[0].ref.id;
+      await f.rt.changeMaterial({ action: 'check_target', workspaceBinding, noteId, versionId, candidateId });
+      const [{ ref, facts }] = (await detail()).candidates;
+      expect(await f.rt.ontologyDesktop({ type: 'ontology.act', action: 'executeCandidate', workspaceBinding, ref,
+        params: { requestId: randomUUID(), authorization: { confirmed: true, noteId, versionId, candidateId,
+          parametersFingerprint: facts.parametersFingerprint, instruction: '执行第一项' } } })).toMatchObject({ status: 'succeeded' });
+    } else expect(old).toMatchObject({ executed: 1, failed: 0 });
     expect((await f.rt.repos.tasks.list()).map(row => row.summary)).toEqual(['联系王工']);
   });
 
@@ -134,7 +149,8 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 知识与行动公开
     await click(current.token);
     expect((await f.rt.repos.notes.getVersion(version.id)).status).toBe('approved');
     const waiting = await f.rt.work({ action: 'note_adopt_actions', noteId: 'N-1', versionId: version.id, indexes: [0], instruction: '执行第一项' }, child);
-    expect(waiting).toMatchObject({ status: 'waiting', businessExecuted: false }); expect(waiting.reason).toMatch(/同源|重建/);
+    expect(waiting).toMatchObject({ status: backend === 'sqlite' ? 'rejected' : 'waiting', businessExecuted: false });
+    expect(waiting.reason).toMatch(backend === 'sqlite' ? /单独确认/ : /同源|重建/);
   });
 
   it.each(['legacy', 'changed-derived'])('V01 %s 已批准版本不能继承未证实的候选，历史凭证保留', async mode => {
@@ -147,7 +163,8 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 知识与行动公开
     else version.content.candidates[0].summary = '联系李工';
     await f.rt.db.query('update pa24.note_version set content = $2 where id = $1', [version.id, JSON.stringify(version.content)]);
     const waiting = await f.rt.work({ action: 'note_adopt_actions', noteId: 'N-1', versionId: version.id, indexes: [0], instruction: '执行第一项' }, child);
-    expect(waiting).toMatchObject({ status: 'waiting', businessExecuted: false }); expect(waiting.reason).toMatch(/同源|重建/);
+    expect(waiting).toMatchObject({ status: backend === 'sqlite' ? 'rejected' : 'waiting', businessExecuted: false });
+    expect(waiting.reason).toMatch(backend === 'sqlite' ? /单独确认/ : /同源|重建/);
     expect((await f.rt.work({ action: 'notes_search', query: 'N-1' }, await resumeForRead(child))).items[0]).toMatchObject({ summary: '', candidates: [], derivedStatus: 'needs_rebuild' });
     expect(await f.rt.repos.tasks.list()).toEqual([]);
     expect(await f.rt.repos.notes.decisionsOf('N-1')).toEqual(before);
@@ -212,18 +229,23 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 知识与行动公开
     const results = await Promise.all(Array.from({ length: 8 }, () => f.rt.work(args, child)));
     const id = results[0].minutesId; expect(new Set(results.map(r => r.minutesId)).size).toBe(1);
     const instruction = '本人确认执行预算和评审两个行动';
-    const adopted = await f.rt.work({ action: 'minutes_adopt_actions', minutesId: id, indexes: [0, 1], instruction }, child);
+    if (backend === 'sqlite') {
+      expect(await f.rt.work({ action: 'minutes_adopt_actions', minutesId: id, indexes: [0], instruction }, child))
+        .toMatchObject({ status: 'rejected', businessExecuted: false });
+      expect(await f.rt.repos.operations.get(`minutes.action:${id}:0`)).toBeNull();
+    }
+    const adopted = await historicalAction(f.rt, { action: 'minutes_adopt_actions', minutesId: id, indexes: [0, 1], instruction }, child);
     expect(adopted).toMatchObject({ executed: 2, failed: 0 });
     for (const index of [0, 1]) expect((await f.rt.repos.operations.get(`minutes.action:${id}:${index}`)).params).toMatchObject({ minutesId: id, index, instruction });
     const other = await worker('memo');
-    expect(await f.rt.work({ action: 'minutes_adopt_actions', minutesId: id, indexes: [0, 1], instruction: '再次确认' }, other)).toMatchObject({ executed: 2, failed: 0 });
+    expect(await historicalAction(f.rt, { action: 'minutes_adopt_actions', minutesId: id, indexes: [0, 1], instruction: '再次确认' }, other)).toMatchObject({ executed: 2, failed: 0 });
     expect((await f.rt.repos.operations.get(`minutes.action:${id}:0`)).params.instruction).toBe(instruction);
     expect((await f.rt.work({ ...args, revisionKey: '本人要求第二稿' }, child)).minutesId).not.toBe(id);
     const legacy = await f.rt.work({ ...args, content: '旧随机身份的记录' }, child);
     await f.rt.db.query('update pa24.minutes set id = $2 where id = $1', [legacy.minutesId, 'min-legacy']);
     expect((await f.rt.work({ ...args, content: '旧随机身份的记录' }, child)).minutesId).toBe('min-legacy');
     const old = await f.rt.repos.minutes.get('min-legacy'); await f.rt.repos.minutes.insert({ ...old, id: 'min-legacy-second' });
-    await f.rt.work({ action: 'minutes_adopt_actions', minutesId: 'min-legacy-second', indexes: [0], instruction: '本人此前只采纳第二份的第一项' }, child);
+    await historicalAction(f.rt, { action: 'minutes_adopt_actions', minutesId: 'min-legacy-second', indexes: [0], instruction: '本人此前只采纳第二份的第一项' }, child);
     const tasksBefore = (await f.rt.repos.tasks.list()).length;
     await expect(f.rt.work({ ...args, content: '旧随机身份的记录' }, child)).rejects.toThrow('多个历史身份');
     expect((await f.rt.repos.tasks.list()).length).toBe(tasksBefore);
@@ -242,16 +264,17 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 知识与行动公开
     const token = (await f.rt.repos.notes.tokensOf(published.versionId)).find(row => row.action === 'approve').token;
     await f.rt.handwriting.processReviewCard('approve', { senderOpenId: 'owner', cardAction: { value: { pa24: 'review', token } } });
     const action = { action: 'note_adopt_actions', noteId: 'N-1', versionId: published.versionId, indexes: [0, 1], instruction: '执行第0项和第1项' };
-    const first = await f.rt.work(action, child); expect(first).toMatchObject({ executed: 1, failed: 1 }); expect(first.results[0].error).toContain(sample.unknown);
+    const first = await historicalAction(f.rt, action, child); expect(first).toMatchObject({ executed: 1, failed: 1 }); expect(first.results[0].error).toContain(sample.unknown);
     const clarification = { index: 0, resolutions: [{ unknown: sample.unknown, answer: '本人明确确认最终行动字段' }], resolved: sample.resolved };
-    expect(await f.rt.work({ ...action, indexes: [0], clarifications: [clarification] }, child)).toMatchObject({ executed: 1, failed: 0 });
+    expect(await historicalAction(f.rt, { ...action, indexes: [0], clarifications: [clarification] }, child)).toMatchObject({ executed: 1, failed: 0 });
     expect((await f.rt.repos.operations.get('note.action:N-1:v1:0')).params.clarification).toEqual(clarification);
     // Historical payloads without these associations cannot inherit a proof
     // bound to a different payload, even when their body approval survives.
     delete version.content.candidates[0].unknowns;
     await f.rt.db.query('update pa24.note_version set content = $2 where id = $1', [published.versionId, JSON.stringify(version.content)]);
     const waiting = await f.rt.work(action, child);
-    expect(waiting).toMatchObject({ status: 'waiting', businessExecuted: false }); expect(waiting.reason).toMatch(/同源|重建/);
+    expect(waiting).toMatchObject({ status: backend === 'sqlite' ? 'rejected' : 'waiting', businessExecuted: false });
+    expect(waiting.reason).toMatch(backend === 'sqlite' ? /单独确认/ : /同源|重建/);
     expect((await f.rt.repos.notes.getVersion(published.versionId)).content.candidates[0].unknowns).toBeUndefined();
   });
 
@@ -266,11 +289,12 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 知识与行动公开
     const token = (await f.rt.repos.notes.tokensOf(published.versionId)).find(row => row.action === 'approve').token;
     await f.rt.handwriting.processReviewCard('approve', { senderOpenId: 'owner', cardAction: { value: { pa24: 'review', token } } });
     const action = { action: 'note_adopt_actions', noteId: 'N-1', versionId: published.versionId, indexes: [0, 1, 2], instruction: '执行所选行动' };
-    expect(await f.rt.work(action, child)).toMatchObject({ executed: 1, failed: 2 });
+    expect(await historicalAction(f.rt, action, child)).toMatchObject({ executed: 1, failed: 2 });
     for (const row of version.content.candidates) delete row.unknowns;
     await f.rt.db.query('update pa24.note_version set content = $2 where id = $1', [published.versionId, JSON.stringify(version.content)]);
     const waiting = await f.rt.work(action, child);
-    expect(waiting).toMatchObject({ status: 'waiting', businessExecuted: false }); expect(waiting.reason).toMatch(/同源|重建/);
+    expect(waiting).toMatchObject({ status: backend === 'sqlite' ? 'rejected' : 'waiting', businessExecuted: false });
+    expect(waiting.reason).toMatch(backend === 'sqlite' ? /单独确认/ : /同源|重建/);
     expect((await f.rt.repos.tasks.list()).map(row => row.summary)).toEqual(['备份确认材料']);
   });
 
@@ -289,15 +313,15 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 知识与行动公开
     repository[method] = async (...args) => { if (failOnce) { failOnce = false; throw new Error('local projection failed'); } return originalSave(...args); };
     const changed = { ...clarification, resolved: { ...resolved, summary: '联系李工', ...(kind === 'task' ? { due: '2026-11-02' } : { start: '2026-11-02T02:00:00Z', end: '2026-11-02T03:00:00Z' }) } };
     const competing = await Promise.all([
-      f.rt.work({ ...action, clarifications: [clarification] }, child),
-      f.rt.work({ ...action, versionId: undefined, clarifications: [changed] }, child),
-      f.rt.work({ ...action, versionId: '', clarifications: [changed] }, child),
+      historicalAction(f.rt, { ...action, clarifications: [clarification] }, child),
+      historicalAction(f.rt, { ...action, versionId: undefined, clarifications: [changed] }, child),
+      historicalAction(f.rt, { ...action, versionId: '', clarifications: [changed] }, child),
     ]);
     expect(competing[0]).toMatchObject({ executed: 0, failed: 1 }); expect(competing[0].results[0].error).toContain('local projection failed');
     for (const attempt of competing.slice(1)) { expect(attempt).toMatchObject({ executed: 0, failed: 1 }); expect(attempt.results[0].error).toContain('不能在重试中改写'); }
     const channelKey = kind === 'task' ? 'todoChannel' : 'calendarChannel'; f.rt.config[channelKey] = channel === 'feishu' ? 'wecom' : 'feishu';
-    expect(await f.rt.work(action, child)).toMatchObject({ executed: 1, failed: 0 });
-    expect(await f.rt.work({ ...action, instruction: '按原授权恢复' }, child)).toMatchObject({ executed: 1, failed: 0 });
+    expect(await historicalAction(f.rt, action, child)).toMatchObject({ executed: 1, failed: 0 });
+    expect(await historicalAction(f.rt, { ...action, instruction: '按原授权恢复' }, child)).toMatchObject({ executed: 1, failed: 0 });
     const op = await f.rt.repos.operations.get('note.action:N-1:v1:0');
     expect(op.params).toMatchObject({ summary: '联系王工', clarification, instruction: action.instruction }); expect(op.status).toBe('succeeded');
     const projected = kind === 'task' ? (await f.rt.repos.sourceProjection.todoLocations(op.receipt.guid))[0]?.body : await f.rt.repos.calendar.findEvent(op.receipt.eventId);
@@ -313,10 +337,10 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 知识与行动公开
     const token = (await f.rt.repos.notes.tokensOf(published.versionId)).find(row => row.action === 'approve').token;
     await f.rt.handwriting.processReviewCard('approve', { senderOpenId: 'owner', cardAction: { value: { pa24: 'review', token } } });
     const action = { action: 'note_adopt_actions', noteId: 'N-1', versionId: published.versionId, indexes: [0, 1], instruction: '本人确认执行所选行动' };
-    expect(await f.rt.work(action, child)).toMatchObject({ executed: 1, failed: 1 });
+    expect(await historicalAction(f.rt, action, child)).toMatchObject({ executed: 1, failed: 1 });
     const clarification = { index: 0, resolutions: [{ unknown: '人名不清', answer: '王工' }], resolved: { summary: '联系王工', due: '2026-11-01' } };
-    expect(await f.rt.work({ ...action, indexes: [0], clarifications: [clarification] }, child)).toMatchObject({ executed: 1, failed: 0 });
-    expect(await f.rt.work({ ...action, indexes: [0], instruction: '再执行一次' }, child)).toMatchObject({ executed: 1, failed: 0, results: [{ reused: true }] });
+    expect(await historicalAction(f.rt, { ...action, indexes: [0], clarifications: [clarification] }, child)).toMatchObject({ executed: 1, failed: 0 });
+    expect(await historicalAction(f.rt, { ...action, indexes: [0], instruction: '再执行一次' }, child)).toMatchObject({ executed: 1, failed: 0, results: [{ reused: true }] });
     expect((await f.rt.repos.operations.get('note.action:N-1:v1:0')).params).toMatchObject({ noteId: 'N-1', versionId: published.versionId, index: 0, instruction: action.instruction, clarification });
     f.rt.repos.notes.versionsWithDecisions = async () => { throw new Error('source unavailable'); };
     await expect(f.rt.work({ action: 'notes_search', query: 'N-1' }, child)).rejects.toThrow('source unavailable');

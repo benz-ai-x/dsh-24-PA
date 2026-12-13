@@ -16,7 +16,9 @@ const params = { requestId: 'only-one', authorization: { confirmed: true, noteId
   parametersFingerprint: materialFingerprint(parameters), instruction: '明确授权只创建这一项' } };
 const read = ref => readNoteObject(repos, owner, ref);
 const refused = vi.fn(async () => { throw new Error('不应到达处理器'); });
-const run = (input, ref = candidate, identity = owner) => executeCandidate(repos, identity, ref, input, refused, refused);
+const run = (input, ref = candidate, identity = owner) => executeCandidate(repos, identity, ref, input, refused, refused, {
+  registry: { list: async () => ({ config: { defaults: { todo: null }, entries: [] }, entries: [] }) }, bind: refused, timeZone: 'Asia/Shanghai',
+});
 
 beforeEach(async () => {
   refused.mockClear();

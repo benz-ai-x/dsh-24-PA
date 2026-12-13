@@ -4,11 +4,12 @@
 // domain concept (原稿/待审版本/人工审核凭证) lives here. See GLOSSARY.
 
 import { randomUUID } from 'node:crypto';
-import { freezeNoteDerivation, noteDerivedContent } from './note-derivation.js';
-import { parseNoteDocument, registeredStatus, documentText } from './note-document.js';
+import { freezeNoteDerivation, noteDerivedContent, reviewScope, versionReview } from './note-derivation.js';
+import { parseNoteDocument, registeredStatus, documentText, frozenBody } from './note-document.js';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
-import type { DshAgent } from './host.js';
+import type { DshAgent, DshSession } from './host.js';
+import { captureWorkOwnerInput } from './work-owner-input.js';
 import { noteParentToken, type PaConfig } from './config.js';
 import type { ChannelContextDeps } from './channel-deps.js';
 import { runLarkCli } from './lark.js';
@@ -17,15 +18,43 @@ import {
   candidateUnknowns, extensionOf, fingerprintOf, normalizeDocument, diffNormalized, sha256Hex,
   cropBox, noteDocumentXml, newReviewToken, reviewCard, systemLine, pendingReviewLine,
   detectImageMediaType, MAX_PAGE_BYTES, MAX_PAGES_PER_NOTE, REVIEW_TOKEN_TTL_MS,
-  type CropSpec, type DoubtSpec, type DiagramSpec, type RecognizedNote, type Region,
+  type CropSpec, type DoubtSpec, type DiagramSpec, type RecognizedNote, type Region, type NoteCandidate,
 } from './handwriting.js';
 import type { PaDb } from './db.js';
 import type { Repos, NoteRow, NotePageRow, NoteVersionRow, WorkItemRow, ActionOperationRow, ReviewReminderRow } from './repo.js';
 import { text, nowIso, isoDate, hash } from './util.js';
 import type { RuntimeRole } from './runtime.js';
-import { LarkNoteDocumentReader, TrustedNotes, type NoteDocumentReader, type NoteTrustResult, type NoteDocumentSnapshot } from './note-trust.js';
-import { parseMaterialDraft, materialDiff, materialFingerprint, materialSourceReference, qwenReadEvidence, type MaterialDraft, type MaterialSource } from './material-draft.js';
+import { LarkNoteDocumentReader, TrustedNotes, matchesMaterialRevision, type NoteDocumentReader, type NoteTrustResult, type NoteDocumentSnapshot } from './note-trust.js';
+import { confirmsQwenImport, parseMaterialDraft, materialDiff, materialFingerprint, materialSourceReference, qwenReadEvidence, type QwenAccess, type MaterialDraft, type MaterialSource } from './material-draft.js';
 import type { NoteMaterialRow } from './repo/notes.js';
+import { checkMeetingCandidates, collectMeetingMinutes, meetingNoteId, selectMeeting, verifyMinutesDocument, type MeetingContext } from './meeting-material.js';
+
+// Reuse generated IDs only when the *whole* draft matches position by
+// position. This also covers repeated identical actions within one draft.
+function sameRecognition(original: MaterialDraft, incoming: MaterialDraft, explicit: NoteCandidate[]) {
+  if (original.candidates.length !== incoming.candidates.length) return false;
+  const candidates = incoming.candidates.map((candidate, index) => explicit[index]?.id
+    ? candidate : { ...candidate, id: original.candidates[index]!.id });
+  return materialFingerprint(original) === materialFingerprint({ ...incoming, candidates });
+}
+
+function publicNoteContent(version: NoteVersionRow) {
+  const { title, transcript, summary, candidates, unknowns, suggestions, relativeDates, pages, doubts, diagrams, derivedStatus, pageOrder }
+    = noteDerivedContent(version);
+  return { title, transcript, summary, candidates, unknowns, suggestions, relativeDates, pages, doubts, diagrams, derivedStatus, pageOrder };
+}
+
+// Preserve the existing PostgreSQL import contract. SQLite never consumes
+// these unscoped receipts, including after an upgrade.
+function legacyRead(session: DshSession, callId: string) {
+  const events = session.ownEvents();
+  const calls = events.filter(e => e.type === 'tool/call' && e.data.callId === callId && String(e.data.name).startsWith('mcp__qwennote__'));
+  const results = events.filter(e => e.type === 'tool/result' && e.data.message?.toolCallId === callId);
+  if (calls.length !== 1 || results.length !== 1 || results[0]!.data.message?.isError || results[0]!.data.error) throw new Error('需要本地会话中唯一且成功的 QwenNote 读取回执 callId；失败或未完成的读取不能导入。');
+  const content = (results[0]!.data.message.content ?? []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n');
+  if (!content.trim() || content.length > 200000) throw new Error('听记回执没有可导入的文字，或超过单份资料 20 万字上限。');
+  return { callId, sessionId: session.id, toolName: String(calls[0]!.data.name), arguments: typeof calls[0]!.data.arguments === 'string' ? calls[0]!.data.arguments : JSON.stringify(calls[0]!.data.arguments ?? {}), content, digest: sha256Hex(content) };
+}
 
 export interface HandwritingDeps extends ChannelContextDeps {
   /** F44：工作流口径参数（handwriting-review-flow 的 frontmatter params）。 */
@@ -35,6 +64,7 @@ export interface HandwritingDeps extends ChannelContextDeps {
   trackWorkItem(item: WorkItemRow): void;
   roleFor(agent: DshAgent | undefined): RuntimeRole;
   reviewQueue(): Promise<unknown>;
+  assertMaterialAccess(noteId: string): Promise<void>;
   usage: { modelRequests: number; notePagesInput: number; noteCrops: number };
   dbRef(): PaDb;
 }
@@ -45,7 +75,8 @@ export class HandwritingPipeline {
 
   constructor(private readonly deps: HandwritingDeps, reader?: NoteDocumentReader) {
     this.reader = reader ?? new LarkNoteDocumentReader(() => this.cli());
-    this.trust = new TrustedNotes(() => this.deps.repos().notes, this.reader);
+    this.trust = new TrustedNotes(() => this.deps.repos().notes, this.reader,
+      source => verifyMinutesDocument(this.deps.repos(), this.deps.config().ownerOpenId, source, this.reader));
   }
 
   private readonly pending = new Map<string, Promise<unknown>>();
@@ -60,13 +91,16 @@ export class HandwritingPipeline {
     return this.serial(`note:${noteId}`, work);
   }
 
-  inspectTrust(noteId: string, versionId?: string): Promise<NoteTrustResult> {
-    return this.trust.inspect(noteId, versionId);
+  async inspectTrust(noteId: string, versionId?: string): Promise<NoteTrustResult> {
+    await this.deps.assertMaterialAccess(noteId);
+    const trust = await this.trust.inspect(noteId, versionId);
+    await this.deps.assertMaterialAccess(noteId);
+    return trust;
   }
 
   /** Read-only detail preserves historical snapshots and never fetches a remote
    * document. Draft initialization is deferred until an explicit write. */
-  async materialDetail(noteId: string, versionId?: string): Promise<unknown> {
+  async materialDetail(noteId: string, versionId?: string) {
     const notes = this.deps.repos().notes, note = await notes.getNote(noteId);
     if (!note) throw new Error('资料不存在。');
     const [material, pages, versions, decisions, links] = await Promise.all([notes.material(noteId), notes.pagesOf(noteId), notes.versionsOf(noteId), notes.decisionsOf(noteId), notes.actionLinks(noteId)]);
@@ -75,17 +109,33 @@ export class HandwritingPipeline {
     if (versionId && !selected) throw new Error('版本不属于这份资料。');
     const draft = material?.draft ?? this.legacyDraft(note, latest, pages);
     const prior = latest ? this.versionDraft(note, latest, pages) : null;
-    return { note, material: material ? { ...material, source: { ...material.source, originalText: undefined } } : { note_id: noteId, revision: 0, draft, recognition: null, source: { kind: 'handwriting', type: 'images', title: note.title }, edited_by: 'legacy', published_revision: null },
+    const original: MaterialSource = material?.source ?? { kind: 'handwriting', type: 'images', title: note.title };
+    const { kind, type, title, reference, readAt } = original;
+    const source = { kind, type, title, reference, readAt,
+      ...(original.kind === 'qwennote' && { recordingId: original.recordingId }),
+      ...(original.kind === 'meeting-minutes' && { minutesId: original.minutesId, memoId: original.memoId, memoRevision: original.memoRevision }) };
+    return { note, material: { note_id: noteId, revision: material?.revision ?? 0, draft, recognition: material?.recognition ?? null,
+        source, published_revision: material?.published_revision ?? null },
       sourceText: material?.source.originalText ?? null,
       pages: pages.map(p => ({ pageNo: p.page_no, mediaType: p.media_type, byteSize: p.byte_size, sha256: p.sha256, sourceType: p.source_type, status: p.status, quality: p.quality })),
       versions: versions.map(v => ({ id: v.id, version: v.version, status: v.status, fingerprint: v.fingerprint, docUrl: v.doc_url, createdAt: v.created_at, verifiedAt: v.verified_at, verifyResult: v.verify_result })),
-      selected: selected ? { ...selected, content: { ...selected.content, crops: (selected.content?.crops ?? []).map(({ path: _path, ...crop }: CropSpec) => crop) } } : null,
-      decisions, diff: materialDiff(prior, draft),
-      actions: await Promise.all(links.map(async link => ({ ...link, operation: await this.deps.repos().operations.get(link.operation_id) }))) };
+      selected: selected ? {
+        id: selected.id, note_id: selected.note_id, version: selected.version, status: selected.status,
+        doc_url: selected.doc_url, fingerprint: selected.fingerprint, normalized_text: noteDerivedContent(selected).transcript ? undefined : frozenBody(selected),
+        created_at: selected.created_at, verified_at: selected.verified_at, verify_result: selected.verify_result,
+        content: publicNoteContent(selected),
+      } : null,
+      decisions: decisions.map(row => ({ id: row.id, version_id: row.version_id, decision: row.decision, decided_at: row.decided_at,
+        doc_sync_status: row.doc_sync_status, reviewer_open_id: row.reviewer_open_id, scope: reviewScope(row) })), diff: materialDiff(prior, draft),
+      actions: await Promise.all(links.map(async ({ candidate_id, operation_id, version_id, parameters }) => {
+        const operation = await this.deps.repos().operations.get(operation_id);
+        return { candidate_id, operation_id, version_id, parameters,
+          operation: operation && { id: operation.id, status: operation.status, action: operation.action } };
+      })) };
   }
 
   private versionDraft(note: NoteRow, version: NoteVersionRow, pages: NotePageRow[]): MaterialDraft {
-    const derived = noteDerivedContent(version), content = derived.derivedStatus === 'ready' ? derived : { transcript: documentText(parseNoteDocument(version.doc_snapshot)), candidates: [] };
+    const derived = noteDerivedContent(version), content = derived.derivedStatus === 'ready' ? derived : { transcript: frozenBody(version) ?? '', candidates: [] };
     const candidateIds = (content.candidates ?? []).map((c: any, index: number) => ({ ...c, id: c.id ?? `legacy-${version.version}-${index}` }));
     const seed = { ...content, title: content.title ?? note.title, candidates: candidateIds, pageOrder: content.pageOrder ?? pages.filter(p => p.status === 'saved').map(p => p.page_no) } as MaterialDraft;
     return parseMaterialDraft(seed, seed, pages.filter(p => p.status === 'saved').map(p => p.page_no), note.title);
@@ -100,6 +150,23 @@ export class HandwritingPipeline {
     return notes.initializeMaterial(note.id, draft, { kind: 'handwriting', type: 'images', title: note.title });
   }
 
+  collectMeetingMinutes(minutesId: string) {
+    return this.withCurrentMaterial(meetingNoteId(minutesId), () =>
+      collectMeetingMinutes(this.deps.repos(), this.deps.config().ownerOpenId, minutesId));
+  }
+
+  async linkMeeting(noteId: string, expectedRevision: number, ctx: MeetingContext, input: Record<string, unknown>) {
+    return this.withCurrentMaterial(noteId, async () => {
+      const { notes } = ctx.repos, note = await notes.getNote(noteId), saved = await notes.material(noteId);
+      if (!note || (saved?.revision ?? 0) !== expectedRevision) throw new Error('草稿版本已变化，请重新读取后确认关联。');
+      if (!saved && !(await notes.pagesOf(noteId)).some(page => page.status === 'saved')) throw new Error('资料原稿缺失，无法关联。');
+      const meeting = await selectMeeting(ctx, saved?.source ?? { kind: 'handwriting', type: 'images', title: note.title }, input);
+      const current = saved ?? await this.ensureMaterial(note);
+      const linked = await notes.saveMaterial(noteId, current.revision, current.draft, 'local-panel', { ...current.source, meeting });
+      return { noteId, revision: linked.revision, saved: true, published: false };
+    });
+  }
+
   async saveDraft(noteId: string, expectedRevision: number, value: unknown, editor: string): Promise<unknown> {
     return this.serial(`note:${noteId}`, async () => {
       const notes = this.deps.repos().notes, note = await notes.getNote(noteId);
@@ -109,6 +176,7 @@ export class HandwritingPipeline {
       const current = await this.ensureMaterial(note);
       const pages = (await notes.pagesOf(noteId)).filter(p => p.status === 'saved');
       const draft = parseMaterialDraft(value, current.draft, pages.map(p => p.page_no), note.title);
+      if (current.source.kind === 'meeting-minutes') checkMeetingCandidates(draft.candidates, current.source.originalText ?? '');
       const result = await notes.saveMaterial(noteId, current.revision, draft, editor);
       return { noteId, revision: result.revision, saved: true, published: false, message: '草稿已保存；尚未发布新待审版本，也未执行候选行动。' };
     });
@@ -131,8 +199,6 @@ export class HandwritingPipeline {
     return this.serial(`note:${noteId}`, async () => {
       const version = await this.deps.repos().notes.latestVersion(noteId);
       if (!version || version.id !== versionId || version.status !== 'pending_review') throw new Error('只能重发当前待审版本的审核入口。');
-      const trust = await this.inspectTrust(noteId, versionId);
-      if (trust.contentValidity !== 'matches' || !trust.current) throw new Error('当前内容已变化或无法核验，请先核对资料并发布新版本。');
       await this.sendReviewCard(noteId, versionId, requestId);
       return { noteId, versionId, queued: true, message: '已登记重发审核入口；沿用同一版本，没有重新识别或生成内容。' };
     });
@@ -150,9 +216,9 @@ export class HandwritingPipeline {
     return { noteId, pageNo, mediaType: page.media_type, sha256: page.sha256, data: `data:${page.media_type};base64,${bytes.toString('base64')}` };
   }
 
-  async importMinutes(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
+  private async importLegacyMinutes(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
     if (this.deps.roleFor(agent) !== 'local-robot') throw new Error('听记资料只能由本地24私助会话按需保存。');
-    const callId = String(args.callId ?? ''), evidence = qwenReadEvidence(agent.session, callId);
+    const callId = String(args.callId ?? ''), evidence = legacyRead(agent.session, callId);
     if (!this.deps.config().extraLocalTools.some(name => name === 'mcp__qwennote__*' || name === evidence.toolName)) throw new Error('本次来源工具未在当前工作区放行，不能沿用旧配置导入。');
     const sourceType = String(args.materialType ?? '');
     if (!['transcript', 'minutes', 'quick-note'].includes(sourceType)) throw new Error('听记需明确真实类型：transcript/minutes/quick-note。');
@@ -165,16 +231,59 @@ export class HandwritingPipeline {
     const reference = args.reference ? text(args.reference, 2000) : undefined;
     if (reference && !evidence.content.includes(reference) && !evidence.arguments.includes(reference)) throw new Error('资料引用不在实际读取参数或回执中。');
     const id = `N-Q${hash(`${agent.id}:${callId}:${materialFingerprint(originalText)}`).slice(0, 20)}`;
+    const source: MaterialSource = { kind: 'qwennote', type: sourceType as 'transcript' | 'minutes' | 'quick-note', title, reference,
+      sessionId: agent.id, callId, toolName: evidence.toolName, readAt: new Date().toISOString(), digest: sha256Hex(originalText), originalText };
+    return this.storeRecording(id, source);
+  }
+
+  async importMinutes(args: Record<string, unknown>, agent: DshAgent, access: QwenAccess): Promise<unknown> {
+    if (this.deps.roleFor(agent) !== 'local-robot') throw new Error('听记资料只能由本地24私助会话按需保存。');
+    if (this.deps.dbRef().kind === 'postgres') return this.importLegacyMinutes(args, agent);
+    const evidence = qwenReadEvidence(agent.session, args.callId, access);
+    const owner = captureWorkOwnerInput(agent.session);
+    const title = text(args.title, 300);
+    const instruction = owner?.messages.at(-1)?.text;
+    if (!title.trim() || !owner || owner.turn !== evidence.turn || !instruction || instruction !== args.instruction) {
+      throw new Error('请在同一回合读取指定听记，提供标题和主人保存草稿的完整原话。');
+    }
+    if (!confirmsQwenImport(instruction, evidence.recordingId, evidence.type)) {
+      throw new Error('请主人明确要求保存指定听记，如“保存 原始编号 的转写为草稿”或“保存 原始编号 的纪要为草稿”。');
+    }
+    if (args.materialType !== evidence.type) throw new Error('听记类型与实际读取的转写或纪要不符。');
+    if (args.reference !== evidence.recordingId) throw new Error('请提供与实际读取一致的完整听记原始编号。');
+    const originalText = args.sourceText === undefined ? evidence.content : args.sourceText;
+    if (typeof originalText !== 'string' || !originalText.trim() || originalText.length > 100000 || !evidence.content.includes(originalText)) {
+      throw new Error('所选文字不在实际读取的听记正文中，或超过 10 万字。');
+    }
+    const source: MaterialSource = { kind: 'qwennote', type: evidence.type, title, reference: evidence.recordingId,
+      recordingId: evidence.recordingId, accountFingerprint: evidence.accountFingerprint, sourceFingerprint: evidence.configuration,
+      sessionId: evidence.sessionId, callId: evidence.callId, toolName: evidence.toolName, readAt: evidence.readAt,
+      bodyDigest: evidence.bodyDigest, digest: sha256Hex(originalText), originalText };
+    // Another read has a different call ID, but must not create a second
+    // review and action chain for the same source revision and excerpt.
+    const identity = [source.sourceFingerprint, source.accountFingerprint, source.recordingId, source.type, source.bodyDigest, source.digest];
+    const id = `N-Q${materialFingerprint(identity).slice(0, 20)}`;
+    return this.storeRecording(id, source, access);
+  }
+
+  private storeRecording(id: string, source: Extract<MaterialSource, { kind: 'qwennote' }>, access?: QwenAccess) {
+    const { title, originalText } = source;
     return this.serial(`note:${id}`, async () => {
       const notes = this.deps.repos().notes;
-      if (await notes.material(id)) return { noteId: id, reused: true, message: '这份已选听记已有草稿，未重复导入。' };
+      if (this.deps.dbRef().kind === 'sqlite' && !access) throw new Error('缺少听记来源凭证。');
+      if (access && !await notes.qwenSourceAllowed(source, access)) throw new Error('听记来源或正文读取证据已变化，请重新核对。');
+      const saved = await notes.material(id);
+      if (saved) {
+        if (access && !await notes.qwenSourceAllowed(saved.source, access)) throw new Error('旧草稿的听记凭证已失效，请先核对原资料。');
+        return { noteId: id, reused: true, message: '这份已选听记已有草稿，未重复导入。' };
+      }
       if (!await notes.getNote(id)) await notes.insertNote({ id, title, origin: 'qwennote' });
-      const source: MaterialSource = { kind: 'qwennote', type: sourceType as MaterialSource['type'], title, reference,
-        sessionId: agent.id, callId, toolName: evidence.toolName, readAt: new Date().toISOString(), digest: sha256Hex(originalText), originalText };
       const draft = parseMaterialDraft({ title, transcript: originalText, candidates: [] }, null, [], title);
       const material = await notes.initializeMaterial(id, draft, source);
       await notes.updateNote(id, { status: 'collected' });
-      return { noteId: id, revision: material.revision, source: { ...source, originalText: undefined }, published: false, message: '所选听记已保存为本地草稿；尚未发布审核或执行行动，没有同步资料库或写入记忆。' };
+      return { noteId: id, revision: material.revision, source: !access ? materialSourceReference(source) : { kind: source.kind, type: source.type, title, reference: source.reference,
+        recordingId: source.recordingId, toolName: source.toolName, readAt: source.readAt, digest: source.digest },
+        published: false, message: '所选听记已保存为本地草稿，尚未发布审核或执行行动，没有同步资料库或写入记忆。' };
     });
   }
 
@@ -435,20 +544,54 @@ export class HandwritingPipeline {
     const existingMaterial = await notes.material(note.id);
     const latest = await notes.latestVersion(note.id);
     const previous = existingMaterial?.draft ?? this.legacyDraft(note, latest, savedPages);
-    const draft = parseMaterialDraft(recognized, previous, savedPages.map(p => p.page_no), note.title);
+    const incoming = parseMaterialDraft(recognized, previous, savedPages.map(p => p.page_no), note.title);
+    const sqlite = this.deps.dbRef().kind === 'sqlite';
+    const draft = sqlite && (existingMaterial || latest) && sameRecognition(previous, incoming, noteCandidates) ? previous : incoming;
     const material = existingMaterial ?? await notes.initializeMaterial(note.id, latest ? previous : draft, { kind: 'handwriting', type: 'images', title: note.title }, draft);
     await notes.saveRecognition(note.id, draft);
     const localEdits = existingMaterial && existingMaterial.edited_by !== 'recognition';
+    const draftChanged = materialFingerprint(material.draft) !== materialFingerprint(draft);
+    const legacyParamsKey = sha256Hex(JSON.stringify(recognized));
+    // A late retry of the same Worker is not a request to roll back the draft.
+    // Keep the recognition for comparison. An owner can still save and publish
+    // it explicitly as a new revision, even if the text is identical.
+    if (sqlite && draftChanged && !localEdits) {
+      for (const { action, params } of await this.deps.repos().operations.forWork(item.id)) {
+        if (action !== 'note.publish' || params.noteId !== note.id || params.republish || params.version === latest?.version) continue;
+        const prior = await notes.getVersion(`${note.id}:v${params.version}`);
+        // The original content key included generated candidate IDs. Older
+        // publications must instead be compared with their frozen derivation.
+        if (prior && params.recognitionDigest !== legacyParamsKey && noteDerivedContent(prior).derivedStatus === 'ready'
+          && !sameRecognition(this.versionDraft(note, prior, savedPages), draft, noteCandidates)) continue;
+        return { noteId: note.id, revision: material.revision, recognized: true, protectedDraft: true, published: false,
+          diff: materialDiff(material.draft, draft), message: '先前的发布需要核对。新识别只保留供对照。需要采用时请核对后另存并重新送审。' };
+      }
+    }
     // A cloud edit may not have been republished locally yet. Check before
     // replacing the draft or superseding its version; unknown is not unchanged.
     const verification = latest && !localEdits ? await this.verifyCurrentNote(note.id, { persist: true }) as { result: string; message: string } : null;
-    if (localEdits || latest?.content?.republishedFromDoc || (verification && verification.result !== 'matches')) {
+    // The fallback transcript alone cannot establish that a proposed
+    // derivation differs from the old publication. Never publish it on replay.
+    const missingDerivation = sqlite && latest && noteDerivedContent(latest).derivedStatus !== 'ready';
+    const savedBody = missingDerivation && !draftChanged && latest.content?.materialRevision === material.revision;
+    if (localEdits || (missingDerivation && !savedBody) || latest?.content?.republishedFromDoc || (verification && verification.result !== 'matches')) {
       return { noteId: note.id, revision: material.revision, recognized: true, protectedDraft: true, published: false,
         ...(verification ? { verification, docUrl: latest?.doc_url } : {}), diff: materialDiff(material.draft, draft),
         message: '新的识别结果已保存供对照；原草稿和已发布版本未被替换。请核对飞书原文与修订后单独发布。' + (verification?.message ?? '') };
     }
-    if (materialFingerprint(material.draft) !== materialFingerprint(draft)) await notes.saveMaterial(note.id, material.revision, draft, 'recognition');
-    return this.publishNoteVersion(item, note, draft, null, crops, sha256Hex(JSON.stringify(recognized)));
+    if (sqlite && latest && !draftChanged && (latest.content?.materialRevision == null || savedBody)) {
+      // Before drafts existed the operation key used the raw recognition.
+      // Match the verified frozen version and document instead of generating
+      // a new operation from the newly assigned compatibility IDs.
+      const original = (await this.deps.repos().operations.forWork(item.id)).filter(row =>
+        row.action === 'note.publish' && row.params.noteId === note.id && row.params.version === latest.version);
+      const operation = original[0];
+      if (original.length !== 1 || !operation || (operation.params.materialRevision != null && operation.params.materialRevision !== material.revision))
+        throw new Error('缺少与原交办及修订一致的文档回执，请先核对原发布。');
+      return this.resumePublication(item, operation, latest);
+    }
+    if (draftChanged) await notes.saveMaterial(note.id, material.revision, draft, 'recognition');
+    return this.publishNoteVersion(item, note, draft, null, crops, legacyParamsKey);
   }
 
   /**
@@ -494,6 +637,40 @@ export class HandwritingPipeline {
     return crops;
   }
 
+  /** A refreshed version reads the existing document. Until the final
+   * receipt is saved it has no independent document creation receipt. */
+  private checkPublication(operation: ActionOperationRow, frozen: NoteVersionRow | null, readDocumentId?: string) {
+    if (this.deps.dbRef().kind !== 'sqlite') return;
+    const { params, receipt, status } = operation;
+    const fromRead = params.republish === true && status !== 'succeeded' ? readDocumentId : undefined;
+    if (!frozen?.doc_id || (receipt?.docId ?? fromRead) !== frozen.doc_id
+      || (readDocumentId && readDocumentId !== frozen.doc_id)
+      || (receipt?.versionId != null && receipt.versionId !== frozen.id)
+      || params.noteId !== frozen.note_id || params.version !== frozen.version)
+      throw new Error('发布版本与文档回执不符，请先核对。');
+  }
+
+  private async checkedPublication(version: NoteVersionRow) {
+    const publication = await this.deps.repos().notes.publicationForVersion(version.note_id, version.version);
+    if (publication) this.checkPublication(publication, version, version.doc_id ?? undefined);
+    return publication;
+  }
+
+  private async resumePublication(item: WorkItemRow, operation: ActionOperationRow, frozen: NoteVersionRow | null, readDocumentId?: string) {
+    this.checkPublication(operation, frozen, readDocumentId);
+    const { params, receipt, status } = operation;
+    if (status === 'succeeded') {
+      return { noteId: params.noteId, version: params.version, versionId: frozen?.id ?? `${params.noteId}:v${params.version}`, reused: true,
+        docUrl: frozen?.doc_url ?? receipt?.docUrl ?? null, message: '该版本此前已发布，未重复创建文档。' };
+    }
+    if (!frozen) throw new Error('原发布缺少冻结版本，请核对文档回执。');
+    try { return await this.finishPublication(item, operation, frozen); }
+    catch (error) {
+      await this.deps.failStaged(operation.id, error);
+      throw error;
+    }
+  }
+
   /**
    * Publish a pending review version. Stage-resumable: the created document id
    * is persisted on the staged operation before anything else can fail, so a
@@ -516,8 +693,10 @@ export class HandwritingPipeline {
     const savedPages = (await notes.pagesOf(note.id)).filter(p => p.status === 'saved');
     const order = recognized?.pageOrder ?? material?.draft.pageOrder ?? savedPages.map(p => p.page_no);
     const pages = order.map(no => savedPages.find(p => p.page_no === no)!).filter(Boolean);
-    if (pages.length === 0 && material?.source.kind !== 'qwennote') throw new Error('这份笔记还没有已保存的原稿页。');
-    this.deps.assertLive('手写笔记发布需要 feishu 模式与飞书连接');
+    const source = material?.source;
+    if (!pages.length && source?.kind !== 'qwennote' && source?.kind !== 'meeting-minutes') throw new Error('这份笔记还没有已保存的原稿页。');
+    this.deps.assertLive('资料发布需要 feishu 模式与飞书连接');
+    if (source?.kind === 'meeting-minutes') await verifyMinutesDocument(this.deps.repos(), this.deps.config().ownerOpenId, source, this.reader);
     const visionRoute = this.deps.config().workerModels.handwriting;
     const paramsKey = republishFromDoc ? `republish:${republishFromDoc.docId}:${sha256Hex(republishFromDoc.normalized)}` : sha256Hex(JSON.stringify(recognized));
     // The aggregate only coordinates local stages; each remote write owns a
@@ -527,19 +706,18 @@ export class HandwritingPipeline {
       workItemId: item.id,
       contentKey: hash(JSON.stringify([note.id, paramsKey, pages.map(p => [p.page_no, p.sha256]), crops.map(c => c.sha256)])),
       legacyParamsKey: legacyParamsKey ?? paramsKey,
+      // Candidate IDs may be regenerated if an intervening version removed
+      // an action. Preserve the digest before IDs are allocated.
+      recognitionDigest: this.deps.dbRef().kind === 'sqlite' ? legacyParamsKey : undefined,
       republish: !!republishFromDoc,
-      materialRevision,
+      // A panel retry has a different work ID from the recognizing Worker.
+      materialRevision: recognized && this.deps.dbRef().kind === 'sqlite' ? material?.revision : materialRevision,
     });
     const version = Number(operation.params.version);
     const versionId = `${note.id}:v${version}`;
     const existing = await notes.getVersion(versionId);
-    if (operation.status === 'succeeded') {
-      return { noteId: note.id, version, versionId, reused: true, docUrl: existing?.doc_url ?? operation.receipt?.docUrl ?? null, message: '该版本此前已发布，未重复创建文档。' };
-    }
+    if (existing || operation.status === 'succeeded') return this.resumePublication(item, operation, existing, republishFromDoc?.docId);
     try {
-      // A stored version is the read-back receipt. Finish only its local
-      // projections even if the aggregate completion failed after insertion.
-      if (existing) return await this.finishPublication(item, operation, existing);
       if (operation.status === 'unknown' || (operation.status === 'running' && !operation.receipt?.docId)) {
         throw Object.assign(new Error('先前发布结果未知；请先核对是否已生成待审文档，不会自动重试。'), { outcome: 'unknown' });
       }
@@ -616,6 +794,31 @@ export class HandwritingPipeline {
     }
   }
 
+  private async publicationMessage(version: NoteVersionRow, current: NoteVersionRow | null) {
+    const label = `v${version.version}`;
+    if (this.deps.dbRef().kind !== 'sqlite' || (current?.id === version.id && current.status === 'pending_review'))
+      return `已生成待审版本 ${label} 并回读确认；等待本人在飞书审核卡上批准或退回。`;
+    if (current?.id !== version.id || current.status === 'superseded') return `${label} 为历史版本，请核对当前版本。`;
+    if (current.status === 'stale') return `${label} 内容已变化，请核对后重新送审。`;
+
+    // A review can predate the receipt recovery. Never infer its scope from version status alone.
+    const decisions = await this.deps.repos().notes.decisionsOf(current.note_id);
+    const { ownerReviewed, decision, scope } = versionReview(current, this.deps.config()?.ownerOpenId, decisions);
+    if (!ownerReviewed || decision?.decision !== (current.status === 'approved' ? 'approve' : 'return'))
+      return `${label} 缺少当前主人对该内容指纹的有效审核凭证，请重新核对。`;
+    if (scope === 'unknown') return `${label} ${current.status === 'returned' ? '已退回，' : ''}旧凭证的审核范围不明，请重新核对。`;
+    const returned = current.status === 'returned';
+    if (scope === 'body') return returned ? `${label} 仅正文已退回，修改后可重新送审。`
+      : `${label} 仅正文已批准，摘要与候选需重新整理，旧行动不可执行。`;
+    const content = noteDerivedContent(current);
+    if (content.derivedStatus === 'ready' && !content.candidates?.length)
+      return `${label} 正文已${returned ? '退回' : '批准'}，本版没有候选行动。`;
+    if (returned) return `${label} 正文和候选已退回，修改后可重新送审。`;
+    if (content.derivedStatus !== 'ready')
+      return `${label} 正文和候选已批准，但缺少同源证明，候选需重新整理。`;
+    return `${label} 正文和候选已批准。请分别核对各项行动的授权。`;
+  }
+
   private async finishPublication(item: WorkItemRow, operation: ActionOperationRow, published: NoteVersionRow): Promise<unknown> {
     const notes = this.deps.repos().notes;
     const { note_id: noteId, version, id: versionId, doc_id: docId, doc_url: docUrl, fingerprint, normalized_text: normalized } = published;
@@ -653,17 +856,11 @@ export class HandwritingPipeline {
         );
       }
     }
+    const message = await this.publicationMessage(published, current);
     await this.deps.repos().operations.update(operation.id, {
       status: 'succeeded', receipt: { docId, docUrl, versionId, fingerprint, revision: published.doc_revision },
     });
-    return {
-      noteId,
-      version,
-      versionId,
-      docUrl,
-      fingerprint,
-      message: `已生成待审版本 v${version} 并回读确认；等待本人在飞书审核卡上批准或退回。`,
-    };
+    return { noteId, version, versionId, docUrl, fingerprint, message };
   }
 
   private async fetchNoteDocument(docId: string): Promise<NoteDocumentSnapshot> {
@@ -672,9 +869,17 @@ export class HandwritingPipeline {
 
   /** Enqueue the durable review card with opaque, server-verified tokens (P31). */
   private async sendReviewCard(noteId: string, versionId: string, resendId?: string): Promise<void> {
+    // A saved version can predate this attempt by a restart or a manual
+    // edit. The status block alone does not authenticate the document.
+    if (this.deps.dbRef().kind === 'sqlite' || resendId) {
+      const trust = await this.inspectTrust(noteId, versionId);
+      if (trust.contentValidity !== 'matches' || !trust.current || trust.version.status !== 'pending_review')
+        throw new Error('当前内容已变化或无法核验，请先核对资料并发布新版本。');
+    } else await this.deps.assertMaterialAccess(noteId);
     const notes = this.deps.repos().notes;
     const version = await notes.getVersion(versionId);
     if (!version) throw new Error('版本不存在，无法发送审核卡。');
+    if (this.deps.dbRef().kind === 'sqlite') await this.checkedPublication(version);
     const derived = noteDerivedContent(version), bodyOnly = derived.derivedStatus === 'needs_rebuild';
     const tokenScope = bodyOnly ? ':body' : ':derived';
     const existing = await notes.tokensOf(versionId);
@@ -690,7 +895,7 @@ export class HandwritingPipeline {
     const summary = String(derived.summary ?? '（见文档）');
     const flowParams = await this.deps.skillParams('handwriting-review-flow');
     const card = reviewCard(noteId, version.version, version.doc_url, summary, version.fingerprint.slice(0, 12), approveToken, returnToken,
-      typeof flowParams.cardHeader === 'string' ? flowParams.cardHeader : undefined, bodyOnly);
+      typeof flowParams.cardHeader === 'string' ? flowParams.cardHeader : undefined, bodyOnly, version.content?.materialSource?.kind);
     await this.deps.repos().outbox.enqueue({
       dedupKey: `notereview:${noteId}:v${version.version}:${hash(approveToken)}${resendId ? `:resend:${hash(resendId)}` : ''}`,
       channel: 'feishu',
@@ -961,13 +1166,20 @@ export class HandwritingPipeline {
     if (!note) throw new Error('笔记不存在。');
     const latest = await notes.latestVersion(noteId);
     if (!latest) throw new Error('这份笔记还没有已发布版本，无候选可刷新；请先识别整理。');
+    if (this.deps.dbRef().kind === 'sqlite') {
+      if (!matchesMaterialRevision(latest, await notes.material(noteId)))
+        throw new Error('资料已修改或改绑，不能用旧文档覆盖当前草稿。请核对并发布当前草稿。');
+      await this.deps.assertMaterialAccess(noteId);
+    }
     const readback = await this.fetchNoteDocument(latest.doc_id!);
     const normalized = readback.normalized ?? normalizeDocument(readback.content);
     const carriedCrops = (Array.isArray(latest.content?.crops) ? latest.content.crops : []) as CropSpec[];
+    const publication = await this.checkedPublication(latest);
     if (normalized === latest.normalized_text) {
-      const operation = await notes.unfinishedPublicationForVersion(noteId, latest.version);
-      if (operation) return this.finishPublication(item, operation, latest);
+      if (publication && publication.status !== 'succeeded') return this.resumePublication(item, publication, latest, latest.doc_id!);
       if (latest.status === 'pending_review') await this.sendReviewCard(noteId, latest.id);
+      else if (this.deps.dbRef().kind === 'sqlite')
+        return { noteId, result: 'unchanged', message: await this.publicationMessage(latest, latest) };
       return { noteId, result: 'unchanged', message: `当前文档与 v${latest.version} 一致；仍待审时已确保可用审核卡，不新建内容版本。` };
     }
     const diff = diffNormalized(latest.normalized_text, normalized);
@@ -1005,6 +1217,7 @@ export class HandwritingPipeline {
       const rows = await notes.listNotes(args.status ? String(args.status) : undefined, 20);
       const view = [];
       for (const row of rows) {
+        if (role !== 'local-robot' && (row.origin === 'qwennote' || row.origin === 'meeting-minutes')) continue;
         const pages = await notes.pagesOf(row.id);
         const latest = await notes.latestVersion(row.id);
         view.push({

@@ -1,5 +1,5 @@
 import type { RecognizedNote } from './handwriting.js';
-import type { NoteVersionRow } from './repo.js';
+import type { NoteVersionRow, ReviewDecisionRow } from './repo.js';
 import { canonicalDerivationSource } from './note-document.js';
 import { createHash } from 'node:crypto';
 
@@ -30,4 +30,22 @@ export function noteDerivedContent(version: Pick<NoteVersionRow, 'content' | 'fi
       && proof.contentDigest === contentDigest(content, proof.format)) return content;
   } catch { /* Unsupported historical sources cannot gain new trust. */ }
   return emptyContent();
+}
+
+// The opaque card carries the scope actually presented at review. Do not infer
+// a broader scope from today's ability to reconstruct derived content.
+export function reviewScope(decision: ReviewDecisionRow) {
+  if (decision.token?.endsWith(':body')) return 'body';
+  if (decision.token?.endsWith(':derived')) return 'bodyAndCandidates';
+  return 'unknown';
+}
+
+/** Bind the credential to this frozen version, including its owner and exact content. */
+export function versionReview(version: NoteVersionRow, owner: string | undefined, decisions: ReviewDecisionRow[]) {
+  const recorded = decisions.filter(row => row.note_id === version.note_id && row.version_id === version.id);
+  if (recorded.length > 1) throw new Error('该版本有多条审核凭证，请先核对决定。');
+  const decision = recorded[0];
+  const ownerReviewed = !!decision && !!owner?.trim() && decision.reviewer_open_id === owner && decision.fingerprint === version.fingerprint;
+  const approved = ownerReviewed && decision?.decision === 'approve';
+  return { decision, ownerReviewed, approved, scope: decision ? reviewScope(decision) : null };
 }

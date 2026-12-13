@@ -1,6 +1,7 @@
 import { runLarkCli } from './lark.js';
 import { fingerprintOf, normalizeDocument } from './handwriting.js';
-import type { NoteRepo, NoteVersionRow } from './repo.js';
+import type { NoteRepo, NoteVersionRow, NoteMaterialRow } from './repo.js';
+import { materialFingerprint, materialSourceReference, type MaterialSource } from './material-draft.js';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,6 +27,7 @@ export class LarkNoteDocumentReader implements NoteDocumentReader {
   async read(docId: string): Promise<NoteDocumentSnapshot> {
     const result = await runLarkCli(this.options(), ['docs', '+fetch', '--as', 'user', '--doc', docId, '--doc-format', 'xml', '--detail', 'full']);
     const document = result.data?.document;
+    if (document?.document_id != null && document.document_id !== docId) throw new Error('文档回读编号与所选原件不一致。');
     if (typeof document?.content !== 'string' || !document.content.trim()) throw new Error('文档回读不完整，不能作为待审内容。');
     if (document.revision_id == null) throw new Error('文档缺少版本号，不能核验整稿。');
     const tree = parseNoteDocument(document.content), images: DocumentNode[] = [];
@@ -46,6 +48,8 @@ export class LarkNoteDocumentReader implements NoteDocumentReader {
         mediaHashes.push(sha256Hex(bytes));
       }
       const confirmed = await runLarkCli(this.options(), ['docs', '+fetch', '--as', 'user', '--doc', docId, '--doc-format', 'xml', '--detail', 'full']);
+      if (confirmed.data?.document?.document_id != null && confirmed.data.document.document_id !== docId)
+        throw new Error('资源读取期间文档编号已变化。');
       if (String(confirmed.data?.document?.revision_id) !== String(document.revision_id)) throw new Error('资源读取期间文档版本变化，本次整稿核验未完成。');
       return { content: document.content, revision: String(document.revision_id), referenceMap, mediaHashes, normalized: canonicalDocument(document.content, mediaHashes) };
     } finally { await rm(dir, { recursive: true, force: true }); }
@@ -61,10 +65,24 @@ export interface NoteTrustResult {
   reason: string | null;
 }
 
+export function matchesMaterialRevision(version: NoteVersionRow, material: NoteMaterialRow | null) {
+  const { materialRevision: revision, materialSource: source } = version.content ?? {};
+  // Older handwriting was reviewed against the original pages, before a
+  // draft revision existed. A linked event or imported body needs its own row.
+  if (revision == null) {
+    if (source && (source.kind !== 'handwriting' || source.meeting)) return false;
+    if (!material) return true;
+    if (material.revision !== 1 || material.edited_by !== 'recognition') return false;
+  } else if (!material || revision !== material.revision) return false;
+  if (!source) return material.source.kind === 'handwriting' && !material.source.meeting;
+  return materialFingerprint(materialSourceReference(material.source)) === materialFingerprint(source);
+}
+
 /** Current version + exact content + approval are one business decision.
  * Content approval does not authorize executing any candidate action. */
 export class TrustedNotes {
-  constructor(private readonly notes: () => NoteRepo, private readonly reader: NoteDocumentReader) {}
+  constructor(private readonly notes: () => NoteRepo, private readonly reader: NoteDocumentReader,
+    private readonly verifyMinutes?: (source: MaterialSource) => Promise<void>) {}
 
   async inspect(noteId: string, versionId?: string): Promise<NoteTrustResult> {
     const notes = this.notes();
@@ -79,11 +97,20 @@ export class TrustedNotes {
       if (!version.doc_id) throw new Error('版本缺少可核验的文档标识。');
       const pages = (await notes.pagesOf(noteId)).filter(page => page.status === 'saved');
       const material = await notes.material(noteId);
-      if (!pages.length && !(version.content?.materialSource?.kind === 'qwennote' && material?.source.kind === 'qwennote' && material.source.digest === version.content.materialSource.digest)) throw new Error('原稿依据缺失，不能核验完整版本。');
-      if (material && ((version.content?.materialRevision && material.revision !== version.content.materialRevision) || (!version.content?.materialRevision && material.edited_by !== 'recognition'))) return changed('草稿在发布后已修改；旧审核不覆盖新草稿，请单独发布并审核。');
+      const source = material?.source;
+      const textSource = source?.kind === 'qwennote' || source?.kind === 'meeting-minutes';
+      if (!pages.length && !textSource) throw new Error('原稿依据缺失，不能核验完整版本。');
+      if (!matchesMaterialRevision(version, material))
+        return changed('草稿、资料来源或会议关联已变化，请重新发布并审核。');
+      if (textSource && (!source.originalText || sha256Hex(source.originalText) !== source.digest))
+        return changed('保存的文字原件摘要已变化。');
       const originals = Array.isArray(version.content?.originals) ? version.content.originals : pages.map(page => ({ pageNo: page.page_no, sha256: page.sha256 }));
       if (originals.some((original: { pageNo: number; sha256: string }) => !pages.some(page => page.page_no === original.pageNo && page.sha256 === original.sha256))) return changed('保存的原稿依据已变化。');
       const crops = Array.isArray(version.content?.crops) ? version.content.crops : [];
+      if (source?.kind === 'meeting-minutes') {
+        if (!this.verifyMinutes) throw new Error('无法核验纪要原件。');
+        await this.verifyMinutes(source);
+      }
       const readback = await this.reader.read(version.doc_id);
       if (!readback.content.trim()) throw new Error('文档回读为空，不能核验完整版本。');
       fingerprint = fingerprintOf(readback.normalized ?? normalizeDocument(readback.content), originals.map((original: { sha256: string }) => original.sha256), crops.map((crop: { sha256: string }) => crop.sha256));
@@ -94,7 +121,8 @@ export class TrustedNotes {
       if (latest?.id !== version.id) return changed('核验期间已发布新版本，历史批准不覆盖当前版本。');
       if (version.status === 'superseded' || version.status === 'stale') return changed('核验期间版本已失效。');
       const currentMaterial = await notes.material(noteId);
-      if (material && currentMaterial?.revision !== material.revision) return changed('核验期间草稿已变化。');
+      if (material && (currentMaterial?.revision !== material.revision || materialFingerprint(currentMaterial.source) !== materialFingerprint(material.source)))
+        return changed('核验期间草稿或资料来源已变化。');
     } catch (error) {
       if (!version) throw error;
       return { version, current: latest?.id === version.id, contentValidity: 'unknown', currentValidity: 'unknown', fingerprint: null, reason: (error as Error).message };

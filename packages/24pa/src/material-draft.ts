@@ -2,19 +2,42 @@ import { randomUUID } from 'node:crypto';
 import { sha256Hex, type RecognizedNote, type NoteCandidate } from './handwriting.js';
 import type { DshSession } from './host.js';
 
-export interface MaterialSource {
-  kind: 'handwriting' | 'qwennote';
-  type: 'images' | 'transcript' | 'minutes' | 'quick-note';
+interface Original {
   title: string;
   reference?: string;
+  meeting?: import('./meeting-material.js').MeetingReference;
+  readAt?: string;
+  digest?: string;
+  /** The explicitly selected external material, not a library mirror. */
+  originalText?: string;
+}
+
+interface RecordingSource extends Original {
+  kind: 'qwennote';
+  type: 'transcript' | 'minutes' | 'quick-note';
+  // Historical recordings can lack a verifiable account and object ID.
+  recordingId?: string;
+  accountFingerprint?: string;
+  sourceFingerprint?: string;
+  bodyDigest?: string;
   sessionId?: string;
   callId?: string;
   toolName?: string;
-  readAt?: string;
-  digest?: string;
-  /** The explicitly selected external material; never an automatic library mirror. */
-  originalText?: string;
 }
+
+interface MinutesSource extends Original {
+  kind: 'meeting-minutes';
+  type: 'minutes';
+  minutesId: string;
+  minutesFingerprint: string;
+  memoId: string;
+  memoDocId?: string;
+  memoRevision?: string;
+  candidateIds: string[];
+  ownerOpenId: string;
+}
+
+export type MaterialSource = (Original & { kind: 'handwriting'; type: 'images' }) | RecordingSource | MinutesSource;
 export interface MaterialDraft extends RecognizedNote {
   title: string;
   pageOrder: number[];
@@ -103,13 +126,147 @@ export function materialDiff(before: MaterialDraft | null, after: MaterialDraft)
   };
 }
 
-/** Evidence is taken from the actual local Session, never model-supplied text. */
-export function qwenReadEvidence(session: DshSession, callId: string) {
+type QwenType = 'transcript' | 'minutes';
+const bodyTools = new Map<string, QwenType>([
+  ['mcp__qwennote__get_minutes_transcription', 'transcript'],
+  ['mcp__qwennote__get_minutes_ai_summary', 'minutes'],
+]);
+export const qwenMaterialType = (toolName: string) => bodyTools.get(toolName);
+// Editing a transcript (including speaker attribution) can also affect its AI summary.
+const transcriptEdits = ['mcp__qwennote__replace_minutes_text', 'mcp__qwennote__replace_speaker'];
+const summaryEdits = [...transcriptEdits, 'mcp__qwennote__update_minutes_summary'];
+export const qwenEditsFor = (type: QwenType) => type === 'transcript' ? transcriptEdits : summaryEdits;
+type MountedTool = { name: string; parameters: Record<string, unknown> };
+export interface QwenAccess {
+  tools: MountedTool[];
+  configuration: string;
+}
+
+/** Host registration, the local role's resolved scope and today's configuration
+ * must all agree. A schema change cannot reinterpret an older call. */
+export function qwenAccess(tools: readonly MountedTool[], active: readonly string[] | undefined,
+  allowed: readonly string[], configuration: string): QwenAccess {
+  const mounted = tools.filter(({ name }) => name.startsWith('mcp__qwennote__') && active?.includes(name)
+    && (allowed.includes(name) || allowed.includes('mcp__qwennote__*')));
+  const schemas = mounted.map(({ name, parameters }) => ({ name, parameters })).sort((a, b) => a.name.localeCompare(b.name));
+  return { tools: mounted, configuration: materialFingerprint({ configuration, schemas }) };
+}
+
+export interface QwenReadObservation {
+  sessionId: string;
+  callId: string;
+  toolName: string;
+  configuration: string;
+  readAt: string;
+  startedAt?: string;
+  pendingEdit?: boolean;
+  state: 'succeeded' | 'failed' | 'unverified';
+  recordingId?: string;
+  accountFingerprint?: string;
+  bodyDigest?: string;
+}
+
+function objectValue(value: unknown): Record<string, any> | null {
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { return null; }
+  }
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : null;
+}
+
+const nativeId = (id: unknown): id is string => typeof id === 'string' && /^[A-Za-z0-9_.:@-]{1,256}$/.test(id);
+
+/** Only the two single-record body readers have a known purpose. For the
+ * projected MCP text accept a single self-identifying JSON record. Unknown
+ * envelopes, metadata, bare strings and host placeholders stay unverified. */
+function inspectQwenRead(session: DshSession, callId: unknown, access: QwenAccess) {
+  if (typeof callId !== 'string' || !callId.trim()) return null;
   const events = session.ownEvents();
-  const calls = events.filter(e => e.type === 'tool/call' && e.data.callId === callId && String(e.data.name).startsWith('mcp__qwennote__'));
+  const calls = events.filter(e => e.type === 'tool/call' && e.data.callId === callId);
   const results = events.filter(e => e.type === 'tool/result' && e.data.message?.toolCallId === callId);
-  if (calls.length !== 1 || results.length !== 1 || results[0]!.data.message?.isError || results[0]!.data.error) throw new Error('需要本地会话中唯一且成功的 QwenNote 读取回执 callId；失败或未完成的读取不能导入。');
-  const content = (results[0]!.data.message.content ?? []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n');
-  if (!content.trim() || content.length > 200000) throw new Error('听记回执没有可导入的文字，或超过单份资料 20 万字上限。');
-  return { callId, sessionId: session.id, toolName: String(calls[0]!.data.name), arguments: typeof calls[0]!.data.arguments === 'string' ? calls[0]!.data.arguments : JSON.stringify(calls[0]!.data.arguments ?? {}), content, digest: sha256Hex(content) };
+  const call = calls[0], result = results.at(-1);
+  if (!call || typeof call.time !== 'number' || !Number.isFinite(new Date(call.time).getTime())) return null;
+  const toolName = call.data.name, type = qwenMaterialType(toolName), edit = summaryEdits.includes(toolName);
+  const tools = access.tools.filter(tool => tool.name === toolName);
+  if ((!type && !edit) || tools.length !== 1) return null;
+  const observation: QwenReadObservation = { sessionId: session.id, callId, toolName, configuration: access.configuration,
+    readAt: new Date(call.time).toISOString(), state: 'unverified' };
+  const parameters = tools[0]!.parameters, args = objectValue(call.data.arguments);
+  const keys = ['minutesId', 'minutes_id'].filter(key => parameters?.type === 'object'
+    && objectValue(parameters.properties)?.[key]?.type === 'string' && Array.isArray(parameters.required) && parameters.required.includes(key));
+  const key = keys[0];
+  // Only the registered argument identifies the target. Never extract an
+  // account, a target or proof of reading from the editor's response.
+  if (calls.length === 1 && key && keys.length === 1 && args && nativeId(args[key])
+    && (edit ? !('minutesId' in args && 'minutes_id' in args) : Object.keys(args).length === 1)) observation.recordingId = args[key];
+  if (!result) {
+    if (!edit) return null;
+    observation.pendingEdit = true;
+    return { observation };
+  }
+  if (typeof result.time !== 'number' || result.time < call.time || !Number.isFinite(new Date(result.time).getTime())) return { observation };
+  observation.startedAt = observation.readAt;
+  observation.readAt = new Date(result.time).toISOString();
+  const seq = (call as { seq?: number }).seq, sources = (result as { sourceEventSeqs?: number[] }).sourceEventSeqs;
+  if (calls.length !== 1 || results.length !== 1 || events.indexOf(call) >= events.indexOf(result)
+    || call.data.turn !== result.data.turn || call.data.step !== result.data.step
+    || !Number.isInteger(call.data.turn) || !Number.isInteger(call.data.step)
+    || !Number.isInteger(seq) || sources?.length !== 1 || sources[0] !== seq
+    || result.data.message.role !== 'tool' || result.data.message.source?.kind !== 'tool'
+    || result.data.message.source.callId !== callId) return { observation };
+
+  if (edit) {
+    // A timeout, an MCP error or a repaired unknown outcome does not prove
+    // that the server left the body untouched. Only trust a host refusal.
+    const error = result.data.error;
+    if (result.data.message.isError === true && ((error?.name === 'AbortError' && error.code === 'ABORTED_BEFORE_DISPATCH')
+      || (error?.name === 'ApprovalError' && ['APPROVAL_REJECTED', 'APPROVAL_CANCELLED', 'APPROVAL_UNAVAILABLE'].includes(error.code)))) {
+      observation.state = 'failed';
+    }
+    return { observation };
+  }
+  if (result.data.message.isError || result.data.error) {
+    observation.state = 'failed';
+    return { observation };
+  }
+  const blocks = result.data.message.content;
+  if (!key || !observation.recordingId || result.data.message.isError !== false || !Array.isArray(blocks) || blocks.length !== 1 || blocks[0]?.type !== 'text'
+    || typeof blocks[0].text !== 'string' || blocks[0].text.length > 200000) return { observation };
+  const payload = objectValue(blocks[0].text);
+  const accountKey = key === 'minutesId' ? 'accountId' : 'account_id';
+  const field = type === 'transcript' ? 'transcription' : 'summary';
+  if (!payload || payload[key] !== observation.recordingId || !nativeId(payload[accountKey])
+    || Object.keys(payload).some(k => ![key, accountKey, field, 'title'].includes(k))) return { observation };
+  const content: unknown = payload[field];
+  if (typeof content !== 'string' || !content.trim()
+    || /^(?:null|\[\s*\]|\{\s*\}|\(.*returned no model-visible content\)|\[unsupported MCP content.*\])$/i.test(content.trim())) {
+    return { observation };
+  }
+  observation.state = 'succeeded';
+  observation.accountFingerprint = materialFingerprint(['qwennote', payload[accountKey]]);
+  observation.bodyDigest = sha256Hex(content);
+  return { observation, content, type, turn: call.data.turn };
+}
+
+export function qwenReadObservation(session: DshSession, callId: unknown, access: QwenAccess): QwenReadObservation | null {
+  return inspectQwenRead(session, callId, access)?.observation ?? null;
+}
+
+// Match one direct request and its exact object. Never interpret quoted
+// speech, the imported body or a different recording mentioned later as consent.
+export function confirmsQwenImport(text: string, recordingId: string | undefined, type: QwenType) {
+  if (!recordingId) return false;
+  const request = text.trim().replace(/[。！!.]$/u, '');
+  const chinese = /^(?:请)?(?:帮我|替我)?(?:保存|导入|留存|存档)\s*(?:听记\s*)?([A-Za-z0-9_.:@-]{1,256})\s*的?\s*(会议文字|转写(?:原文)?|(?:AI\s*)?纪要)(?:(?:保存)?(?:为|到|成)(?:本地|待整理)?草稿)?(?:[，,](?:但)?(?:不要|不)执行行动)?$/iu.exec(request);
+  const english = /^(?:please\s+)?(?:save|import)\s+(?:the\s+)?(transcript|minutes)\s+(?:of|for)\s+([A-Za-z0-9_.:@-]{1,256})(?:\s+as\s+(?:a\s+)?(?:local\s+)?draft)?$/iu.exec(request);
+  const id = chinese?.[1] ?? english?.[2];
+  const kind = chinese?.[2] ?? english?.[1] ?? '';
+  return id === recordingId && type === (/(纪要|minutes)$/iu.test(kind) ? 'minutes' : 'transcript');
+}
+
+export function qwenReadEvidence(session: DshSession, callId: unknown, access: QwenAccess) {
+  const read = inspectQwenRead(session, callId, access);
+  if (!read || read.observation.state !== 'succeeded' || !read.content || !read.type) {
+    throw new Error('需要本次本地会话中唯一且成功的 QwenNote 转写或纪要读取回执，须能核实来源账号、原始编号和正文。');
+  }
+  return { ...read.observation, content: read.content, type: read.type, turn: read.turn as number };
 }

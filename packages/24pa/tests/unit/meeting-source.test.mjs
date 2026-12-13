@@ -99,6 +99,6 @@ it.each([false, true])('只有关联纪要进入准备包，不兜底最近无�
   expect(await build()).toMatchObject({ eventId: 'meeting', sources: { 纪要: { status: 'ok' } } });
   const report = (await rt.repos.outbox.recent())[0].content.text;
   expect(report).not.toContain('客户交接'); expect(report).not.toContain('无关行动');
-  if (related) { expect(report).toContain('上次纪要「季度评审」'); expect(report).toContain('评审预算'); }
+  if (related) { expect(report).toContain('纪要线索（尚未确认关联）「季度评审」'); expect(report).toContain('评审预算'); }
   else expect(report).toContain('未找到相关材料');
 });

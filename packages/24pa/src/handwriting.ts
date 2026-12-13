@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { canonicalDocument } from './note-document.js';
+import { canonicalDocument, meetingAttribution } from './note-document.js';
 
 // F06/F07 handwriting pure helpers: note document templates, review
 // fingerprints, crop geometry, line diffs and the review card payload. The
@@ -110,7 +110,7 @@ export function candidateUnknowns(candidate: NoteCandidate, index: number, docum
 export interface RecognizedNote {
   title?: string;
   pageOrder?: number[];
-  materialSource?: { kind: string; type: string; title: string; reference?: string; digest?: string };
+  materialSource?: import('./material-draft.js').MaterialSource & { originalText?: never };
   transcript: string;
   summary: string;
   suggestions: string[];
@@ -270,10 +270,15 @@ export function noteDocumentXml(
   if ((recognized.pages?.length ?? 0) > 1) {
     sections.push(`<h1>逐页转写</h1>\n${pages}`);
   }
-  if (recognized.materialSource?.kind === 'qwennote') {
+  if (recognized.materialSource?.kind === 'meeting-minutes') {
+    const source = recognized.materialSource;
+    sections.push(`<h1>会议纪要来源</h1>\n<p>${xml(source.title)}，纪要编号 ${xml(source.minutesId ?? '')}，备忘编号 ${xml(source.memoId ?? '')}，${source.memoDocId ? '原文档修订 ' + xml(source.memoRevision ?? '未核实') : '本地备忘'}，来源摘要 ${xml(source.digest ?? '')}。</p>`);
+  } else if (recognized.materialSource?.kind === 'qwennote') {
     const source = recognized.materialSource;
     sections.push(`<h1>听记来源</h1>\n<p>${xml(source.title)}；类型 ${xml(source.type)}；引用 ${xml(source.reference ?? '见本地读取记录')}；来源摘要 ${xml(source.digest ?? '')}。本资料为文字听记，没有手写图像原稿。</p>`);
   } else sections.push(`<h1>原稿索引</h1>\n${pageInfos.map(p => `<p>第 ${p.pageNo} 页：${p.mediaType}，${p.byteSize} 字节，sha256 ${p.sha256.slice(0, 16)}…，${p.sourceType === 'file' ? '文件原图' : '平台图片（可能已压缩）'}（原件已保存，识别内容为派生副本）</p>`).join('\n')}`);
+  const meeting = recognized.materialSource?.meeting;
+  if (meeting) sections.push(`<h1>会议日程关联</h1>\n<p>${xml(meetingAttribution(meeting))}</p>`);
   sections.push(`<h1>发布说明</h1>\n<p>本候选版本尚未经人工审核；批准/退回请使用24私助发送的审核卡按钮，按钮仅对本版本内容指纹有效。模型自报的置信度不作为概率使用；无法辨认的内容保持未知。</p>`);
   return `<title>${xml(recognized.title ? `[24PA] ${recognized.title} ${noteId} v${version}` : `[24PA] 手写笔记 ${noteId} v${version}`)}</title>\n${sections.join('\n')}`;
 }
@@ -324,15 +329,16 @@ export function newReviewToken(): string {
 }
 
 /** Feishu interactive card for a pending review version (P31). */
-export function reviewCard(noteId: string, version: number, docUrl: string | null, summary: string, fingerprintStart: string, approveToken: string, returnToken: string, headerTemplate?: string, bodyOnly = false): Record<string, unknown> {
+export function reviewCard(noteId: string, version: number, docUrl: string | null, summary: string, fingerprintStart: string, approveToken: string, returnToken: string, headerTemplate?: string, bodyOnly = false, sourceKind?: string): Record<string, unknown> {
+  const label = sourceKind === 'meeting-minutes' ? '会议纪要' : sourceKind === 'qwennote' ? '听记资料' : null;
   const elements: Record<string, unknown>[] = [
     {
       tag: 'div',
       text: {
         tag: 'lark_md',
-        content: (headerTemplate && headerTemplate.includes('{noteId}')
+        content: (label ? `**${label} ${noteId} 待审版本 v${version}**` : headerTemplate && headerTemplate.includes('{noteId}')
             ? headerTemplate.replaceAll('{noteId}', noteId).replaceAll('{version}', String(version))
-            : `**手写笔记 ${noteId} 待审版本 v${version}**`) + `\n摘要：${summary || '请查看当前正文'}\n内容指纹：${fingerprintStart}…\n请先打开文档核对完整正文、疑点定位与原稿，再批准这一具体版本；按钮仅对本版本指纹有效。${bodyOnly ? '\n当前正文的摘要与候选需重新整理；本次仅批准正文，旧行动不可执行。' : ''}`,
+            : `**手写笔记 ${noteId} 待审版本 v${version}**`) + `\n摘要：${summary || '请查看当前正文'}\n内容指纹：${fingerprintStart}…\n请先打开文档核对完整正文、疑点定位与原稿，再批准这一具体版本；按钮仅对本版本指纹有效。批准内容不会执行候选行动。${bodyOnly ? '\n当前正文的摘要与候选需重新整理；本次仅批准正文，旧行动不可执行。' : ''}`,
       },
     },
   ];
@@ -351,7 +357,7 @@ export function reviewCard(noteId: string, version: number, docUrl: string | nul
   });
   return {
     config: { wide_screen_mode: true },
-    header: { title: { tag: 'plain_text', content: `24私助手写审核 ${noteId} v${version}` }, template: 'orange' },
+    header: { title: { tag: 'plain_text', content: `24私助${label ?? '手写'}审核 ${noteId} v${version}` }, template: 'orange' },
     elements,
   };
 }

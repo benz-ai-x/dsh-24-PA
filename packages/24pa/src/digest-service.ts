@@ -325,6 +325,8 @@ export class DigestService {
       for (const row of recent) {
         checkExecution();
         if (reviewedNotes.length >= 3) break;
+        // Local meeting materials are not available to background briefs.
+        if (await this.deps.repos().notes.isLocalMaterial(row.note_id)) continue;
         const derived = noteDerivedContent(row);
         if (derived.derivedStatus === 'needs_rebuild') { missing.push(`笔记 ${row.note_id} v${row.version} 摘要/候选尚未重建或缺少同源证明，未引用旧派生资料`); continue; }
         // Overview facts must be currently valid: re-verify the live document

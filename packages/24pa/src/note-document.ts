@@ -32,7 +32,7 @@ export function registeredStatus(root: DocumentNode): DocumentNode | null {
   const first = root.children.find(child => typeof child !== 'string' && child.name !== 'title');
   if (typeof first === 'string' || first?.name !== 'p' || first.children.some(child => typeof child !== 'string')) return null;
   const value = documentText(first);
-  const identity = 'N-(?:\\d+|Q[a-f0-9]{20}) v\\d+';
+  const identity = 'N-(?:\\d+|[QM][a-f0-9]{20}) v\\d+';
   const instant = '\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z';
   const registered = [
     `待本人审核 ${identity}（尚未经人工审核）`,
@@ -68,4 +68,38 @@ export function canonicalDocument(xml: string, mediaHashes?: readonly string[]):
  * the independent review fingerprint continues to bind media and positions. */
 export function canonicalDerivationSource(xml: string): string {
   return canonical(xml, undefined, true);
+}
+
+type FrozenMeeting = Pick<import('./meeting-material.js').MeetingReference, 'sourceId' | 'eventId' | 'observedAt'>;
+
+export function meetingAttribution(meeting: FrozenMeeting) {
+  return `来源 ${meeting.sourceId}，日程编号 ${meeting.eventId}，核验时间 ${meeting.observedAt}。`;
+}
+
+export function frozenBody(version: import('./repo.js').NoteVersionRow) {
+  return snapshotText(version.doc_snapshot, version.content?.materialSource?.meeting);
+}
+
+export function snapshotText(xml: string, meeting?: FrozenMeeting): string | null {
+  try {
+    const doc = parseNoteDocument(xml);
+    const status = registeredStatus(doc);
+    // XML inter-block whitespace is a separate text node. Only suppress
+    // the generated attribution, never an unrelated heading with this name.
+    const blocks = doc.children.filter(node => node !== status && (typeof node !== 'string' || node.trim()));
+    if (meeting) {
+      const attribution = meetingAttribution(meeting).replace(/\s+/gu, ' ').trim();
+      // The template places the association after all user content. Remove
+      // at most one matching pair so a quoted example remains in the body.
+      for (let i = blocks.length - 1; i > 0; i--) {
+        const heading = blocks[i - 1]!, paragraph = blocks[i]!;
+        if (typeof heading !== 'string' && heading.name === 'h1' && documentText(heading) === '会议日程关联'
+          && typeof paragraph !== 'string' && paragraph.name === 'p' && documentText(paragraph) === attribution) {
+          blocks.splice(i - 1, 2);
+          break;
+        }
+      }
+    }
+    return blocks.map(node => typeof node === 'string' ? node : documentText(node)).join('\n').trim() || null;
+  } catch { return null; }
 }
