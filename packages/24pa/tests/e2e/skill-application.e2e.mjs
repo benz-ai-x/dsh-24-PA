@@ -99,6 +99,16 @@ it('S58–S60 真实晨报与周报，草稿只读试用、发布、启用、页
   expect((await api('plans')).total).toBe(0);
   const proposed = await api('apps.compose', { text });
   expect(proposed.schedule).toMatchObject({ time: '17:00', channel: 'feishu', weekdays: [5] });
+  for (const mixed of [
+    '每周五下午五点，把这周的日程和待办整理成工作周报，通过飞书发送，请把文字版晨报发到企微。',
+    '把文字版晨报发到企微。每周五下午五点，把这周的日程和待办整理成工作周报，发到飞书。',
+  ]) {
+    const weekly = await api('apps.compose', { text: mixed });
+    expect(weekly.schedule).toEqual(proposed.schedule);
+    expect(weekly.markdown).toEqual(proposed.markdown);
+  }
+  expect(llm.requirements).toHaveLength(5);
+  expect((await api('plans')).total).toBe(0);
   const draft = { ...proposed.draft, sources: ['todo'], steps: '只汇总待办，标注还需跟进的事项。' };
   const save = { op: 'save', requestId: randomUUID(), draft, schedule: proposed.schedule };
   const saved = await action(save), id = saved.id;

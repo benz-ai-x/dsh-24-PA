@@ -124,8 +124,8 @@ export class ModelBudgets {
       waiting.push({ ...row, title: work?.title ?? row.work_item_id, blocks: control.state.blocks });
     }
     return { ...summary, waiting, releases: await ctx.repos.modelBudget.releases(), config: ctx.config, fingerprint: budgetHash(ctx.config), workspaceBinding: ctx.binding,
-      coverage: '本工作区受管 Skill 及普通助理交办的原生模型请求；不含自由对话、外部 CLI、TTS 或升级前未记录请求。',
-      basis: '宿主持久 Session 事件与派发意向按身份去重。费用使用请求时保存的每百万 token 价格；估算不是供应商账单，未知不按零计算。',
+      coverage: '本工作区的需求理解、受管 Skill 和普通助理交办的模型请求。不含自由对话、外部 CLI、TTS 或升级前未记录的请求。',
+      basis: '需求理解按单次请求计量，受管运行按宿主持久 Session 事件与派发意向去重。估算费用采用请求时的每百万 token 价格，实际费用以供应商账单为准。未知费用保留为未知。',
       notice: '仅暂停新的受管模型请求；已发请求可能继续计费，原生日历提醒、已完成结果保存与投递继续。' };
   }
   async grant(input: Record<string, unknown>) {

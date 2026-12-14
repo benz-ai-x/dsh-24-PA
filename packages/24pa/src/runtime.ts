@@ -1,3 +1,5 @@
+import { requirementModel } from './requirement-model.js';
+import { understandWith } from './requirement.js';
 import { DesktopConversation } from './desktop-conversation.js';
 import { goalProofs, goalStep, saveGoalProof } from './desktop-goal-proof.js';
 import { desktopHandoff } from './desktop-handoff.js';
@@ -824,7 +826,7 @@ export class PaRuntime {
     }));
   }
 
-  private readonly desktopConversation = new DesktopConversation();
+  private readonly desktopConversation: DesktopConversation;
   private readonly independentRead = new WecomIndependentRead();
 
   // Only saved, read-only progress uses this narrower version. Every pending
@@ -862,13 +864,13 @@ export class PaRuntime {
         .filter(row => row.enabled && row.access === 'readwrite')
         .map(({ id, name, domain, platform }) => ({ id, name, domain, platform })) : [];
       const scope = { workspaceId, sessionId, owner, db: this.dbRef, authority, timeZone, destinations, meetingDurationMinutes: sources.meetingDurationMinutes,
-        defaults: draftDefaults(this.config.preferences, sources),
+        defaults: draftDefaults(this.config.preferences, sources), notify:this.config.preferences?.notify ?? 'none' as const,
         planSessionId: this.accessSessionId ?? undefined, active };
       const proofsFor = (state: Awaited<ReturnType<typeof desktopRead>>) =>
         goalProofs(this.repos!.health, scope, state.items, { sample: this.connectionVersion(),
           voice: morningVoice(this.config!.tts, !!this.secretValue('volcTtsKey')).fingerprint });
       const readWecom = (message?: { id: string; text: string }) => this.independentRead.run({
-        ...scope, ...this.wecomReadContext(),
+        ...scope, ...this.wecomReadContext(), requirement:input => this.desktopConversation.readRequirement(scope, input),
         ownerIdentity: () => this.wecomChannels.wecomOwnerUserid(true),
         observe: identity => this.observeWecomIdentity(identity),
         run: args => this.wecomChannels.wecomRun(args),
@@ -1268,7 +1270,12 @@ export class PaRuntime {
         deliveryChannel: this.config.notifyChannel === 'wecom' ? 'wecom' as const : this.config.ownerOpenId ? 'feishu' as const : 'none' as const } : null;
     this.taskPlans = new TaskPlanService({ context: planContext, skills: this.skillRuns, management: this.skillManagement,
       lifecycle: this.digest.plans, access: this.taskPlanAccess, gate: (key, work) => this.gate(key, work) });
+    const model = requirementModel(ctx, () => this.repos && this.workspaceBinding && this.config
+      ? { repos:this.repos, binding:this.workspaceBinding, config:this.config } : null);
+    const understand = understandWith((system, input) => model(system, input, this.lifetime.signal));
+    this.desktopConversation = new DesktopConversation(understand);
     this.applications = new SkillApplications({
+      understand,
       context: () => this.repos && this.workspaceBinding && this.config
         ? { repos: this.repos, binding: this.workspaceBinding, config: this.config, permission: this.skillPermissionHash() } : null,
       lease: work => this.executions.run(work), gate: (key, work) => this.gate(key, work),

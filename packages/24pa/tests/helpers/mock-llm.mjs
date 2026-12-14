@@ -20,6 +20,7 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
+import { requirementResponse } from './requirement-fixtures.mjs';
 
 const readJson = async (path, fallback) => {
   try {
@@ -96,16 +97,26 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
       .slice(-2000);
     // The system prompt reaches the model as a string or as content blocks; recorded verbatim either way.
     const system = typeof body.system === 'string' ? body.system : JSON.stringify(body.system ?? null);
+    // Tool-free requirement extraction is independent of the lead/worker and
+    // trial scripts, including when invoked inside a workspace tool call.
+    const requirement = system.includes('PA24_REQUIREMENT_V1');
     // What the scripted model answered is added to this entry once it is chosen.
     const entry = { at: new Date().toISOString(), model: body.model, tools, toolResults, images, lastUserText,
-      ...(recordSystem ? { system } : {}),
+      ...(requirement && { requirement }), ...(recordSystem ? { system } : {}),
       ...(recordInputs ? { inputs: (body.messages ?? []).filter(message => message.role === 'user') } : {}) };
     requests.push(entry);
     logQueue = logQueue.then(() => writeJson(logPath, requests)).catch(() => {});
     await logQueue;
 
-    const sequence = sequenceKey?.(body);
     const step = await updateScript(script => {
+      if (requirement) {
+        try {
+          return { value: { text: requirementResponse(body) } };
+        } catch (error) {
+          return { value: { httpError: { status: 400, type: 'test_script_error', message: error.message } } };
+        }
+      }
+      const sequence = sequenceKey?.(body);
       const selected = sequence ? script.sequences?.[sequence] : script;
       let step, changed = false;
       if (script.onlySkillRuns && !(body.messages ?? []).some(message => (message.content ?? []).some(part => part.type === 'text' && /^\[24PA skill run: [^\]]+\]$/.test(part.text)))) {
@@ -216,7 +227,7 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
     entry.step = step;
     const turn = requests.length;
     // A test may derive the outgoing model text from the tool result in this exact request.
-    await beforeReply?.(body, step);
+    if (!requirement) await beforeReply?.(body, step);
     if (step.httpError) {
       res.writeHead(step.httpError.status, { 'content-type': 'application/json', 'retry-after': '0.01' });
       res.end(JSON.stringify({ error: { type: step.httpError.type, message: step.httpError.message ?? '隔离模型暂时拒绝请求' } }));
@@ -252,6 +263,9 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
   return {
     url: `http://127.0.0.1:${port}`,
     requests,
+    get requirements() {
+      return requests.filter(row => row.requirement);
+    },
     async setSequence(key, steps) {
       await updateScript(script => {
         script.onlySkillRuns = true;

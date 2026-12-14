@@ -10,10 +10,10 @@
 | --- | --- | --- | --- |
 | [#449](https://github.com/benz-ai-x/dsh-24-PA/issues/449) | 固定可复核的原型与整改前画面，统一视觉、页头和导航 | 191、194 / S58、S61、T20 | 无 |
 | [#450](https://github.com/benz-ai-x/dsh-24-PA/issues/450) | 确认空间后直达交办，首屏展示晨报、例句和本地入口 | 191、194 / S58、S61 | #449 |
-| [#451](https://github.com/benz-ai-x/dsh-24-PA/issues/451) | 普通对话和面板用本人原话核对同一份准备范围 | 194–195 / S61–S62 | 无 |
+| [#451](https://github.com/benz-ai-x/dsh-24-PA/issues/451) | 普通对话和面板按[模型提取的需求](../research/2026-12-15-451-结构化需求.md)核对同一份准备范围 | 194–195 / S61–S62 | 无 |
 | [#452](https://github.com/benz-ai-x/dsh-24-PA/issues/452) | 一次核对一步，先出可用结果，返回原交办继续 | 194–197 / S61–S64 | #450、#451 |
 | [#453](https://github.com/benz-ai-x/dsh-24-PA/issues/453) | 五组参数随时可查，改动回读并保留原草稿和焦点 | 198 / S65 | #449 |
-| [#454](https://github.com/benz-ai-x/dsh-24-PA/issues/454) | 试用内置晨报、创建个人 Skill，另行确认定时和试送 | 191–192、198 / S58–S59、S65 | #450 |
+| [#454](https://github.com/benz-ai-x/dsh-24-PA/issues/454) | 试用内置晨报、按分报告的资料和去向创建个人 Skill，另行确认定时和试送 | 191–192、198 / S58–S59、S65 | #450 |
 | [#455](https://github.com/benz-ai-x/dsh-24-PA/issues/455) | 同页按应用核对正在运行、定时任务和运行记录 | 193 / S60 | #454 |
 | [#456](https://github.com/benz-ai-x/dsh-24-PA/issues/456) | 从主按钮、普通对话到非空任务页逐屏复验 | 199 / S66，回归 S58–S65、T20 | #452、#453、#455 |
 

@@ -54,7 +54,9 @@ it('五组偏好同一版本生效，真实会话新建 45 分钟草稿，冲突
     expect((await api('apps.compose', { text: '每天上午八点整理工作晨报，只保存在工作区' })).schedule.channel).toBe('none');
     expect((await api('desktop.change', { op: 'morning_read' })).schedule.channel).toBe('weixin');
     expect((await api('plans')).total).toBe(0);
-    expect(model.requests).toEqual([]);
+    expect(model.requests.map(row => [row.requirement, row.tools, JSON.parse(row.lastUserText).text])).toEqual([
+      [true, [], '每天上午八点整理工作晨报'], [true, [], '每天上午八点整理工作晨报，只保存在工作区'],
+    ]);
     const quote = '明天 14:00 安排产品讨论';
     const event = { kind: 'event', title: '产品讨论', day: 'tomorrow', time: '14:00', quote };
     await writeFile(scriptPath, JSON.stringify({ steps: [

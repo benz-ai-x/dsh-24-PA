@@ -90,7 +90,7 @@ it.each(['swap','reply','expired','missing'])('身份中途改变、回执冲突
 });
 it('按本次交办关联回执，变更绑定或失效后不回显。平台撤权的更新覆盖旧观察', async () => {
   const details = { requestId:'original-goal', expectedRevision:0, timeZone:'Asia/Shanghai', text:'帮我查企微日程和待办。' };
-  await act('goal_preview', details);
+  details.requestId = (await act('goal_preview', details)).requestId;
   const { state:goal } = await act('goal_save', { ...details, confirm:true });
   const request = { service:'calendar', goalId:goal.items[0].sourceId };
   await expect(act('wecom_preview', { service:'calendar', goalId:'other' })).rejects.toThrow();
@@ -110,7 +110,7 @@ it('按本次交办关联回执，变更绑定或失效后不回显。平台撤�
 });
 it('授权过期回到同一次交办，暂缓再继续不会重查或误报已完成', async () => {
   const details = { text:'先查企微日程和待办',requestId:'expired-goal',expectedRevision:0,timeZone:'Asia/Shanghai' };
-  await act('goal_preview',details);
+  details.requestId = (await act('goal_preview', details)).requestId;
   const { state:goal } = await act('goal_save',{ ...details,confirm:true });
   const { sourceId:goalId,id } = goal.items[0];
   const request = { service:'calendar',goalId };
@@ -156,7 +156,7 @@ it('已有双平台按原登记查询，不改默认值或项目绑定，已停�
 it('同一会话的两次交办各自保留当时的范围与结果，其他入口只见摘要，撤权同时清除', async () => {
   const request = async (requestId, expectedRevision) => {
     const details = { requestId, expectedRevision, timeZone:'Asia/Shanghai', text:'查今天的企微日程' };
-    await act('goal_preview', details);
+    details.requestId = (await act('goal_preview', details)).requestId;
     const { state:goal } = await act('goal_save',{ ...details, confirm:true });
     const goalId = goal.items.at(-1).sourceId;
     await approve(await act('wecom_preview',{ service:'calendar', goalId }),{ goalId });

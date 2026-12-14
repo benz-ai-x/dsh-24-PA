@@ -2,6 +2,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { Window } from 'happy-dom';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
+import { understand } from '../helpers/controlled-requirement.mjs';
 import { composeRequest } from '../../lib/skill-app-draft.js';
 
 let React, act, createRoot, win, root, container, requests, binding, scenario, poll, homePoll, meetingPoll, delayCalendar, releaseCalendar, language, localeListener, localeSnapshot;
@@ -693,13 +694,14 @@ it('接入请求与原生预览共用编号，修改和取消均不提交，改�
 });
 it.each(['Customize a morning brief using only my calendar.', '帮我做一个每周五发到飞书的周报 Skill'])(
   '按服务端的个人 Skill 标记打开编辑器，保留资料和定时建议 · %s', async text => {
-    await showDesktop(valueFor('desktop'), () => ({ok:true, value:{steps:[], personalSkill:true}}), emptyResponse('applications'));
+    const application = composeRequest(await understand(text, { entry:'desktop', timeZone:zone }), zone);
+    await showDesktop(valueFor('desktop'), () => ({ok:true, value:{steps:[], personalSkill:true, application}}), emptyResponse('applications'));
     const read = fetch.getMockImplementation();
     fetch.mockImplementation(async (...args) => {
       const request = JSON.parse(args[1].body);
       if (request.endpoint !== 'apps.compose') return read(...args);
       requests.push(request);
-      const value = composeRequest(request.payload.text, zone);
+      const value = request.payload;
       return {ok:true,json:async () => ({ok:true,value})};
     });
     const input = metric('desktop-compose');
@@ -709,7 +711,8 @@ it.each(['Customize a morning brief using only my calendar.', '帮我做一个�
     });
     await click(metric('desktop-send'));
     expect(deskRequests().map(row => row.op)).toEqual(['goal_preview']);
-    expect(lastRequest('apps.compose').payload.text).toBe(text);
+    expect(lastRequest('apps.compose').payload).toMatchObject({draft:application.draft,schedule:application.schedule});
+    expect(lastRequest('apps.compose').payload).not.toHaveProperty('text');
     expect(metric('studio-editor')).toBeTruthy();
     expect(metric('studio-source-calendar').checked).toBe(true);
     if (text.includes('周报')) {

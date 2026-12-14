@@ -428,6 +428,15 @@ window.__ModuleLoader__.load({
           ['请核对起止时间，结束时间须晚于开始。', 'The end time must be later than the start.'],
           ['只能微调草稿的可编辑字段。', 'Check the editable fields in this draft.'],
           ['交办草稿的内容、日期或时间无效。', 'Check draft content, date and time.'],
+          ['未能核对需求范围。请补充说明，或从「查看与调整」手动办理。', 'Clarify your request or use View and adjust to choose manually.'],
+          ['工作区或预算已变化，请重新核对需求。', 'The workspace or budget changed. Review your request again.'],
+          ['当前预算不允许调用模型。请检查「模型与预算」或手动办理。', 'The budget blocks this model request. Check Models and budget or continue manually.'],
+          ['已取消本次需求理解。', 'Request interpretation cancelled.'],
+          ['理解需求超时。请稍后重试或手动办理。', 'The model timed out. Try again or continue manually.'],
+          ['暂时无法通过模型理解需求。请重试或手动办理。', 'The model is unavailable. Try again or continue manually.'],
+          ['请说明要生成哪一份报告，以及它要用的资料和结果去向。', 'Specify the report, its sources and where to deliver it.'],
+          ['请到工作晨报中单独试听语音。', 'Use Morning brief to preview the voice separately.'],
+          ['接入预览已变化。请回到原交办，重新核对范围。', 'The preview changed. Return to the original request and review the scope again.'],
           ['已按你的要求停止，未生成草稿。', 'Stopped as requested. No draft was created.'],
           ['个人应用暂不支持按平台筛选同一类资料。请按日程或待办选择资料后再试。', 'Personal apps cannot filter the same type of data by platform. Choose calendar events, tasks, or both and try again.'],
         ]);
@@ -1479,7 +1488,7 @@ window.__ModuleLoader__.load({
                   h('strong', null, row.record.actual ? row.record.actual.provider + ' / ' + row.record.actual.model : L('实际模型尚未回报', 'Actual model not yet reported')),
                   fields([[L('请求时间', 'Requested at'), date(row.record.at, data.period.timeZone)], [L('请求路由', 'Requested route'), [row.record.proposed?.provider, row.record.proposed?.model].filter(Boolean).join(' / ') || L('未记录', 'Not recorded')],
                     [L('Token', 'Tokens'), row.record.usage ? budgetValue(row.record.usage.totalTokens ?? row.record.usage.inputTokens + row.record.usage.outputTokens + (row.record.usage.cacheReadTokens ?? 0) + (row.record.usage.cacheWriteTokens ?? 0)) : L('未知', 'Unknown')], [L('估算费用', 'Estimated cost'), budgetValue(row.record.estimate) + ' ' + row.record.currency], [L('价格依据', 'Price source'), row.record.price?.basis || L('缺少可核对价格', 'No verified price')]]),
-                  button('clock', L('查看关联运行', 'View linked run'), () => helpers.openRuns({ query: row.run_id })), h('details', null, h('summary', null, L('完整计量记录', 'Full measurement record')), h('pre', null, JSON.stringify(row, null, 2))))) : h('p', { className: 'pa24-meta' }, L('本周期尚无受管请求；未记录不代表供应商没有费用。', 'No managed requests recorded this period; providers may still have charges.')),
+                  row.run_id ? button('clock', L('查看关联运行', 'View linked run'), () => helpers.openRuns({ query: row.run_id })) : L('需求理解','Request interpretation'), h('details', null, h('summary', null, L('完整计量记录', 'Full measurement record')), h('pre', null, JSON.stringify(row, null, 2))))) : h('p', { className: 'pa24-meta' }, L('本周期尚无受管请求；未记录不代表供应商没有费用。', 'No managed requests recorded this period; providers may still have charges.')),
                 records.length > 20 && h('nav', { className: 'pa24-page-nav', 'aria-label': L('用量分页', 'Usage pagination') }, button('chevron', L('上一页', 'Previous'), () => setOffset(Math.max(0,offset-20)), { disabled: !offset }), h('span', null, `${offset+1}–${Math.min(offset+20,records.length)} / ${records.length}`), button('chevron', L('下一页', 'Next'), () => setOffset(offset+20), { disabled: offset+20 >= records.length }))),
               data.releases.length > 0 && h('details', { open: data.releases.some(row => row.status === 'ready' && row.record.error) }, h('summary', null, L('一次放行记录', 'One-time release history')), data.releases.map(row => h('div', { key: row.id, className: 'pa24-resource' },
                 h('p', null, (row.status === 'used' ? L('已消费', 'Used') : L('等待可执行条件', 'Waiting for execution conditions')) + ' · ' + date(row.created_at, data.period.timeZone)), h('p', { className: 'pa24-meta' }, row.run_id),
@@ -7360,13 +7369,15 @@ window.__ModuleLoader__.load({
         })[item.title] || item.title;
         function goalScope(step, feishuDelivery) {
           const service = goalService(step);
-          if (service === 'brief') return [deskWhen(step), step.target && deskApp(step.target),
+          if (service === 'brief') return [deskWhen(step), step.briefSchedule?.timeZone, deskTarget(null,step),
             step.excludedChannels?.length && !step.target && !step.briefSchedule && L('只保存在工作区','Save in workspace only'),
             L('只留草稿，启用时另行确认','Draft only. Scheduling requires separate confirmation.')].filter(Boolean).join(' · ');
           if (service === 'wecomRead') return L('仅本次读取，先核对本人、企业和机器人','One-time read. Check your account, company and bot first.');
           if (service === 'feishuRead') return L('只核对指定来源的读取范围，不申请写入','Check read access to the selected source only. No write access.');
           if (service === 'sample') return L('只核对你选的一份资料，可暂缓','Check one selected item. You can defer.');
-          if (step.title === 'voice') return L('仅试听，不投递。也可保留文字','Listen without sending. Text is also available.');
+          if (step.title === 'voice') return step.listenOnly
+            ? L('仅试听，晨报保留文字','Listen only. Keep the brief in text.')
+            : L('先试听，晨报建议使用语音和文字。启用前可改为仅文字。','Preview the voice. The proposed brief includes audio and text. You can switch to text before enabling it.');
           if (service === 'feishu' && feishuDelivery) return L('核对本人和机器人消息收发，无需日历和待办权限','Verify your identity and bot replies. No calendar or task access needed.');
           if (step.title === 'weixin') return L('本人私聊核验，可稍后连接','Check your own direct chat. You can defer.');
           return L('先核对本人身份，不读取日程或待办','Check identity only. No calendar or task reads.');
@@ -7812,7 +7823,8 @@ window.__ModuleLoader__.load({
           const { app, preview, busy } = view, { draft, schedule, builtin } = app;
           const binding = helpers.state.workspaceBinding, disabled = helpers.offline || busy;
           const change = patch => edit({ ...app, draft: { ...draft, ...patch } }, true);
-          const setSchedule = value => edit({ ...app, schedule:value }, false);
+          const setSchedule = value => edit({ ...app, schedule:value,
+            ...(!value && schedule && { draft:{...draft, scheduleDefaults:schedule} }) }, !value);
           const field = (name, label, lines = 0) => h('label', null, label,
             h(lines ? 'textarea' : 'input', { rows:lines || undefined, value:draft[name], 'data-testid':'studio-' + name,
               onChange: e => change({ [name]:e.target.value }) }));
@@ -7948,7 +7960,7 @@ window.__ModuleLoader__.load({
               const value = await rpc('apps.preview',{workspaceBinding:binding,...trial});
               preview = {...value,args:trial,requestId:crypto.randomUUID()};
             }
-            model.update({ app, preview, checked:null, request:'', dirty:!app.id, scheduleDirty:false, runId:null, planId:null, changeId:crypto.randomUUID() });
+            model.update({ app, preview, checked:null, request:args.text || '', dirty:!app.id, scheduleDirty:false, runId:null, planId:null, changeId:crypto.randomUUID() });
             setTimeout(() => {
               const target = document.querySelector(purpose === 'trial' ? '[data-testid="studio-preview"]' :
                 purpose === 'schedule' ? '[data-testid="studio-editor"] [data-testid="studio-time"],[data-testid="studio-editor"] [data-testid="morning-preview"]' :
@@ -8153,8 +8165,18 @@ window.__ModuleLoader__.load({
                 setTimeout(() => document.querySelector('[data-testid="goal-preview"]')?.focus(),0);
                 return;
               }
+              if (result.cancelled) { setText(''); return; }
+              if (result.clarification) {
+                setProblem(result.clarification === 'sources'
+                  ? L('个人应用目前只能读取日程和待办。请核对要使用的资料。','Personal apps can only use calendars and tasks. Please check your sources.')
+                  : result.clarification === 'platform'
+                  ? L('个人应用暂不支持按平台筛选同一类资料。','Personal apps cannot filter one source type by platform.')
+                  : L('请说明要办理的事项和范围，也可以从「查看与调整」手动办理。','Clarify your request and its scope or use View and adjust.'));
+                return;
+              }
               if (result.personalSkill) {
-                if (await helpers.draftApp(text.trim())) { setText(''); return; }
+                if (await helpers.draftApp(text.trim(),result.application)) setText('');
+                return;
               }
               const response = await session.send(text.trim());
               if (response.ok) {
@@ -8519,14 +8541,13 @@ window.__ModuleLoader__.load({
               history?.focus(); history?.scrollIntoView({block:'start'});
             },0);
           };
-          const draftApp = async text => {
+          const draftApp = async (text, {draft,schedule}) => {
             if (studioView.busy) return false;
-            if (studioView.dirty || studioView.scheduleDirty) {
-              switchPage('apps', { request:text }); return true;
-            }
-            const app = await rpc('apps.compose', { workspaceBinding:binding,text });
+            if ((studioView.dirty || studioView.scheduleDirty) &&
+              !window.confirm(L('切换会放弃尚未保存的修改，继续吗？','Discard unsaved edits and switch?'))) return false;
+            const app = await rpc('apps.compose', { workspaceBinding:binding,draft,schedule });
             if (app.oneOff) return false;
-            switchPage('apps', { app,dirty:true,preview:null,checked:null,note:'',error:'',request:'',runId:null,planId:null,changeId:crypto.randomUUID() });
+            switchPage('apps', { app,dirty:true,preview:null,checked:null,note:'',error:'',request:text,runId:null,planId:null,changeId:crypto.randomUUID() });
             return true;
           };
           const compose = text => {

@@ -8,7 +8,7 @@ import { startMockLlm } from '../helpers/mock-llm.mjs';
 import { journey, modelSteps } from '../helpers/desktop-journey.mjs';
 
 // Real web Loader, session controller, official Auto plugin and SQLite.
-// Only the model's three responses per turn are scripted. No account is connected.
+// Three session responses per turn, plus a tool-free decision for each new request.
 it('一句话六项交办，按用途接入、澄清两种歧义并跨入口撤销，重启回读原对象', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'pa24-desktop-journey-')));
   const scriptPath = join(root, 'model.json');
@@ -29,7 +29,10 @@ it('一句话六项交办，按用途接入、澄清两种歧义并跨入口撤�
       content: [{ type: 'text', text: journey[id][0] }] } });
     const status = await host.remote('session/wait', { request: { sessionId, timeoutMs: 15_000, maxMessages: 1 } });
     expect(status.reason).toBe('idle');
-    expect(model.requests.length - requests, id).toBe(3);
+    const turnRequests = model.requests.slice(requests);
+    expect(turnRequests.filter(row => !row.requirement), id).toHaveLength(3);
+    expect(turnRequests.filter(row => row.requirement).map(row => JSON.parse(row.lastUserText).text), id)
+      .toEqual(journey[id][1].action === 'desktop_prepare' ? [journey[id][0]] : []);
     const { records } = await host.remote('session/events', { request: { address: { kind: 'session', sessionId }, maxMessages: 30 } });
     const events = records.map(row => row.event);
     const start = events.findIndex(e => e.type === 'user/message' && e.data.source?.rpcId === requestId);

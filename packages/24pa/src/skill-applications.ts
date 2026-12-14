@@ -1,3 +1,4 @@
+import type { Understand } from './requirement.js';
 import type { Repos } from './repo.js';
 import type { PaConfig } from './config.js';
 import type { SkillRuns } from './skill-runs.js';
@@ -10,7 +11,7 @@ import type { TaskPlanService } from './task-plan-service.js';
 import { taskPlanFingerprint as hash } from './task-plan-access.js';
 import { captureRunSkill } from './skill-selection.js';
 import { readSkillFile, parseSkillMarkdown } from './skill-package.js';
-import { applicationDraft, applicationMarkdown, applicationSchedule, composeRequest, MORNING_APPLICATION, type AppDraft, type AppSchedule } from './skill-app-draft.js';
+import { applicationDraft, applicationMarkdown, applicationSchedule, applicationText, composeRequest, MORNING_APPLICATION, type AppDraft, type AppSchedule } from './skill-app-draft.js';
 import { applicationPlanForm, applicationPlanMatch, enableApplicationPlan } from './skill-app-plan.js';
 import { trialReport } from './skill-app-trial.js';
 import { sourceDisplayLabel, targetDisplayLabel } from './source-config.js';
@@ -21,6 +22,7 @@ type TrialGap = { domain: AppDraft['sources'][number]; text: string } &
   ({ code: 'disabled' } | { code: 'unchecked'; name: string; nameEn: string });
 type Context = { repos: Repos; binding: string; config: PaConfig; permission: string };
 interface Dependencies {
+  understand: Understand;
   context(): Context | null;
   lease<T>(work: () => Promise<T>): Promise<T>;
   gate<T>(key: string, work: () => Promise<T>): Promise<T>;
@@ -79,6 +81,11 @@ export class SkillApplications {
       copyFrom: app?.copyFrom, fingerprint, trialCount } };
   }
 
+  private async fromRequest(ctx: Context, value: unknown) {
+    const request = await this.deps.understand(applicationText(value), { entry: 'application', timeZone: ctx.config.timeZone });
+    return composeRequest(request, ctx.config.timeZone, ctx.config.preferences?.notify ?? 'none');
+  }
+
   compose(input: Input) {
     return this.deps.lease(async () => {
       const ctx = this.context(input);
@@ -86,7 +93,7 @@ export class SkillApplications {
       const origin = input.copyFrom ? await this.open(ctx, input.copyFrom) : null;
       const proposal = input.draft ? { draft: applicationDraft(input.draft), schedule: input.schedule ? applicationSchedule(input.schedule, ctx.config.timeZone) : null }
         : origin ? { draft: { ...origin.view.draft, title: origin.view.draft.title.slice(0, 114) + ' · 个人版' }, schedule: origin.view.schedule }
-        : composeRequest(input.text, ctx.config.timeZone, ctx.config.preferences?.notify ?? 'none');
+        : await this.fromRequest(ctx, input.text);
       if ('oneOff' in proposal && proposal.oneOff) return { ...proposal, workspaceBinding: ctx.binding };
       const { draft, schedule } = proposal, copyFrom = origin?.view.id;
       const markdown = applicationMarkdown(draft, schedule, copyFrom);
@@ -133,9 +140,10 @@ export class SkillApplications {
       }
     }
     const permissions = targets.map(target => ({ domain:target.domain, ...targetDisplayLabel(entries, target) }));
-    const fingerprint = hash(['trial', view.fingerprint, ctx.permission, ctx.config.timeZone, missing, targets.map(({ checkedAt, ...target }) => target)]);
+    const timeZone = view.schedule?.timeZone ?? view.draft.scheduleDefaults?.timeZone ?? ctx.config.timeZone;
+    const fingerprint = hash(['trial', view.fingerprint, ctx.permission, timeZone, missing, targets.map(({ checkedAt, ...target }) => target)]);
     return { id: view.id, purpose: 'trial' as const, versionId: view.versionId, trialCount: view.trialCount, permissions, missing: missing.map(trialGap),
-      targets, timeZone: ctx.config.timeZone, workspaceBinding: ctx.binding, fingerprint, usesModel: true,
+      targets, timeZone, workspaceBinding: ctx.binding, fingerprint, usesModel: true,
       message: '仅用本次可读资料生成试运行结果，可能产生模型费用。不会写入日程、待办或工作建议，不启用定时或外发。' };
   }
 

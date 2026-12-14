@@ -1,7 +1,8 @@
 import { desktopCommit, desktopRead, desktopReverse, type DesktopItem, type DesktopScope, type DesktopState } from './desktop-journal.js';
 import { chooseByWords } from './desktop-selection.js';
 import { DesktopGoalPreview } from './desktop-goal-preview.js';
-import { desktopRoute } from './desktop-goal.js';
+import type { Understand } from './requirement.js';
+import { composeRequest, type AppSchedule } from './skill-app-draft.js';
 import { desktopGaps, digest, editDraft, extractNote, localDay, prepareDrafts, propose,
   requireInstruction, type DesktopChoice, type OwnerMessage } from './desktop-intent.js';
 
@@ -15,6 +16,7 @@ interface Pending {
 type Input = Record<string, unknown>;
 export interface DesktopContext extends DesktopScope {
   authority: string;
+  notify?: AppSchedule['channel'];
   timeZone: string;
   meetingDurationMinutes?: number | null;
   defaults?: Parameters<typeof prepareDrafts>[5];
@@ -23,6 +25,8 @@ export interface DesktopContext extends DesktopScope {
 
 const stale = () => new Error('原选择或草稿已经变化，请重新核对后再操作。');
 const cancel = /^(?:先不改|算了|取消|不改了|暂不修改|cancel)[。！! ]*$/i;
+// Only an explicit new owner reply can confirm a displayed proposal. This
+// check is an authorization boundary, not an intent supplied by the model.
 const prepareGoal = /^(?:好[的啊]?[,， ]*)?(?:确认并准备|确认准备|确认这个安排|按这个安排准备|按这个来|就这样准备|确认|confirm(?: and prepare)?|go ahead)[。！!. ]*$/i;
 const cancelGoal = /^(?:取消(?:接入|预览|准备|这次安排)?|算了|先不接了|不要接入|cancel(?: setup)?)[。！!. ]*$/i;
 const reverse = /^(?:刚才改错了[，, ]*|请|帮我)?(撤销|重做|undo|redo)(?:上一步|刚才的修改)?[。！! ]*$/i;
@@ -32,7 +36,17 @@ const idOf = (scope: DesktopContext) => digest(JSON.stringify([scope.workspaceId
  * objects, deduplication, history and version comparisons live in SQLite. */
 export class DesktopConversation {
   private pending?: Pending;
-  private readonly goals = new DesktopGoalPreview();
+  private readonly goals: DesktopGoalPreview;
+  constructor(understand: Understand) {
+    this.goals = new DesktopGoalPreview(understand);
+  }
+
+  async readRequirement(scope: DesktopContext, message: OwnerMessage) {
+    requireInstruction(message);
+    const state = await desktopRead(scope);
+    scope.active();
+    return this.goals.interpret(idOf(scope) + ':' + state.revision, message, scope.timeZone, 'wecom', scope.active);
+  }
 
   private view(scope: DesktopContext, state: DesktopState) {
     const pending = this.pending;
@@ -59,7 +73,7 @@ export class DesktopConversation {
     const today = localDay(scope.timeZone);
     let op = message ? String(input.action).slice('desktop_'.length) : input.op;
     if (message && op === 'list') {
-      this.goals.observeStatus(goalScope, message.text);
+      this.goals.observeStatus(goalScope);
       return { state, today, timeZone: scope.timeZone,
         purposes: state.items.filter(item => item.target && !item.workId && !item.planId).map(({ id, title, kind, target, paused }) =>
           ({ id, title, target, paused: !!paused, use: kind === 'brief' ? '仅向本人投递晨报' :
@@ -110,26 +124,34 @@ export class DesktopConversation {
       return { state: this.view(scope, stored), cancelled: true, external: false };
     }
     if (message && op === 'goal' && prepareGoal.test(message.text)) {
-      const preview = this.goals.matching(goalScope, input.previewId ?? state.goalPreview?.requestId, message.id);
+      const preview = this.goals.matching(goalScope, input.previewId, message.id);
       return commit('首次交办', [...state.items, ...preview.steps]);
     }
     if (!message && op === 'goal_preview' || message && (op === 'goal' || op === 'prepare')) {
-      const text = message?.text ?? input.text;
-      const preview = this.goals.propose(goalScope, text, message ? 'owner-' + digest(message.id) : requestId,
-        expectedRevision, scope.timeZone, message?.id);
-      if (preview) {
-        const proposal = structuredClone(preview);
+      const raw = message?.text ?? input.text;
+      if (typeof raw !== 'string' || !raw.trim() || raw.length > 8000) throw stale();
+      const source = message ?? { id:'panel-' + digest(JSON.stringify([requestId, raw])), text:raw.trim() };
+      const request = await this.goals.interpret(goalScope, source, scope.timeZone, 'desktop', scope.active);
+      const empty = { steps:[], external:false };
+      if (request.intent === 'prepare') {
+        const proposal = structuredClone(this.goals.propose(goalScope, request, source, expectedRevision, scope.timeZone));
         if (!message) return proposal;
-        return { ...proposal, goalPreview: proposal, previewId: proposal.requestId, external: false,
-          question: '这样安排，可以吗？', nextStep: '仅在本人确认后保存到本地。接入、读取资料、定时与试送分别核对。可修改需求、暂缓或回到24私助交办。' };
+        return { ...proposal, goalPreview:proposal, previewId:proposal.requestId, external:false,
+          question:'这样安排，可以吗？', nextStep:'仅在本人确认后保存到本地。接入、读取资料、定时与试送分别核对。可修改需求、暂缓或回到24私助交办。' };
       }
-      if (desktopRoute(text) === 'personalSkill') return { steps: [], personalSkill: true, external: false };
-      // A legacy model can still choose desktop_prepare for an access or
-      // briefing question. Its drafts must not turn a negation into a save.
-      if (op !== 'prepare' || Array.isArray(input.drafts) && input.drafts.length &&
-          input.drafts.every(draft => draft?.kind === 'access' || draft?.kind === 'brief')) {
-        return { steps: [], external: false };
+      if (request.intent === 'cancel') {
+        this.goals.clear();
+        return { ...empty, cancelled:true };
       }
+      if (request.intent === 'clarify') return { ...empty, clarification:request.clarification };
+      if (request.intent === 'application') {
+        const application = composeRequest(request, scope.timeZone, scope.notify);
+        return { ...empty, personalSkill:true, application };
+      }
+      // Existing mixed business drafts have their own per-item evidence
+      // checks. Pure connection and briefing proposals cannot use that path.
+      if (request.intent !== 'other' || op !== 'prepare' || Array.isArray(input.drafts) && input.drafts.length &&
+          input.drafts.every(draft => draft?.kind === 'access' || draft?.kind === 'brief')) return empty;
     }
     if (op === 'cancel' || op === 'undo' && state.choice) {
       if (!this.pending || (!message && state.choice && input.choiceId !== state.choice.id)) throw stale();

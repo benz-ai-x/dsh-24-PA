@@ -1,3 +1,4 @@
+import { understand } from '../helpers/controlled-requirement.mjs';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -25,7 +26,7 @@ beforeEach(async () => {
   await db.migrate(ledger);
   scope = { db, workspaceId: ledger.workspaceId, owner: '', sessionId: 'local',
     timeZone: 'Asia/Shanghai', authority: 'first', active() {} };
-  desk = new DesktopConversation();
+  desk = new DesktopConversation(understand);
 });
 afterEach(async () => {
   await scope.db.close();
@@ -49,7 +50,7 @@ it('六项逐字关联，授权按 1→3 项变更。相同输入重投、换工
   expect(await uses()).toHaveLength(3);
   await speak('pause');
   expect((await list()).purposes.find(p => p.target === 'wecom').paused).toBe(true);
-  desk = new DesktopConversation();
+  desk = new DesktopConversation(understand);
   expect((await speak('prepare', 'same')).state.revision).toBe(3);
   expect(await uses()).toHaveLength(3);
 });
@@ -188,7 +189,7 @@ it('取消和澄清也有去重回执。重启后重投同一“撤销”不会�
   await speak('postpone', 'ask');
   await speak('undo', 'cancel');
   expect((await speak('undo', 'cancel')).repeated).toBe(true);
-  desk = new DesktopConversation();
+  desk = new DesktopConversation(understand);
   expect((await speak('undo', 'cancel')).state).toEqual(before);
   expect((await speak('postpone', 'ask')).state.choice).toBeUndefined();
   expect(await read()).toEqual(before);
@@ -275,14 +276,14 @@ it('首次交办预览和暂缓只改变当前目标，重开 SQLite 恢复原�
   expect(await read()).toMatchObject(initial);
   await expect(panel(initial, 'goal_save', { text })).rejects.toThrow();
   const args = { text, requestId: randomUUID(), timeZone: scope.timeZone, confirm: true };
-  await panel(initial, 'goal_preview', args);
+  args.requestId = (await panel(initial, 'goal_preview', args)).requestId;
   const { state } = await panel(initial, 'goal_save', args);
   await expect(panel(initial, 'goal_save', args)).rejects.toThrow();
   expect(state.items.every(item => item.quote === text && !item.workId && !item.planId)).toBe(true);
   await panel(state, 'edit', { id: state.items[1].id, patch: { paused: true } });
   await scope.db.close();
   scope.db = new SqliteDb(join(root, 'local.sqlite'));
-  const restored = await new DesktopConversation().read(scope);
+  const restored = await new DesktopConversation(understand).read(scope);
   expect(restored.items).toEqual(state.items.map((item, i) => i === 1 ? { ...item, paused: true } : item));
   for (const other of ['明天提醒我提交周报', '给企微日历添加会议', '不要查企微日程', '查明天企微日程']) {
     expect((await panel(restored, 'goal_preview', { text: other })).steps).toEqual([]);
@@ -295,7 +296,7 @@ it('个人 Skill 交给编辑器，工作区与本人会话均不生成普通晨
     '制作一份只看日程的晨报', '每天早上八点，帮我制作一份只看日程的晨报，留在工作区。',
     '每天早上八点，帮我做一份只看日程的晨报，留在工作区。',
     '定制一个每天早上八点的晨报', '创建一个只看日程的工作日晨报应用',
-    '帮我做一个每周五发到飞书的周报 Skill', '每周五只用飞书查日程和文档做周报',
+    '帮我做一个每周五发到飞书的周报 Skill',
     'Customize a morning brief using only my calendar.', 'Make a daily morning brief using only my calendar.',
     'Make a Skill that sends my weekly report to Feishu every Friday.',
   ]) {
@@ -303,6 +304,8 @@ it('个人 Skill 交给编辑器，工作区与本人会话均不生成普通晨
     expect(result, text).toMatchObject({ steps: [], personalSkill: true, external: false });
     expect(await say(text, { action:'desktop_goal' })).toEqual(result);
   }
+  expect(await panel(initial, 'goal_preview', {text:'每周五只用飞书查日程和文档做周报'}))
+    .toMatchObject({steps:[], clarification:'sources', external:false});
   for (const text of ['你好', '飞书已接入吗？', '明天提醒我写周报', '一次性制作一份晨报',
     '不要制作晨报', '示例：创建一个周报 Skill', 'Remind me to submit the weekly report tomorrow.']) {
     const result = await panel(initial, 'goal_preview', { text });
@@ -351,7 +354,7 @@ it('工作区预览在原生会话继续，模型参数不能确认，换身份�
   await expect(save(b)).rejects.toThrow();
   scope.sessionId = 'local';
   const c = await propose();
-  desk = new DesktopConversation();
+  desk = new DesktopConversation(understand);
   await expect(save(c)).rejects.toThrow();
   const d = await propose();
   await say('我再想想', { ...goal, previewId:d.requestId, confirm:true });
@@ -377,4 +380,40 @@ it('旧版工具调用不能把纯接入需求直接写成草稿，取消后只�
   const cancelled = await say('取消', { action:'desktop_goal', previewId:preview.previewId });
   expect(cancelled.state).toEqual(initial);
   expect(await read()).toEqual(initial);
+});
+
+it('同一输入重复预览复用结果，取消后重新核对，旧确认不能命中新版本', async () => {
+  const initial = await read();
+  let calls = 0;
+  desk = new DesktopConversation(async (...args) => { calls++; return understand(...args); });
+  const args = {text:'帮我接入飞书和企微',requestId:'retry'};
+  const first = await panel(initial,'goal_preview',args);
+  expect(await panel(initial,'goal_preview',args)).toEqual(first);
+  await panel(initial,'goal_cancel',{requestId:first.requestId});
+  const next = await panel(initial,'goal_preview',args);
+  expect(next.requestId).not.toBe(first.requestId);
+  await expect(panel(initial,'goal_save',{...first,confirm:true})).rejects.toThrow();
+  await expect(say('确认并准备',{action:'desktop_goal'})).rejects.toThrow();
+  await say('确认并准备',{action:'desktop_goal',previewId:next.requestId});
+  expect((await read()).items).toEqual(next.steps);
+  expect(calls).toBe(2);
+});
+
+it('修改时模型失败，旧范围失效。重试与独立读取共用同一条本人输入', async () => {
+  let calls = 0;
+  desk = new DesktopConversation(async (...args) => {
+    calls++;
+    if (calls === 2) throw Error('模型不可用');
+    return understand(...args);
+  });
+  const action = {action:'desktop_goal'};
+  const old = await say('帮我接入飞书和企微',action);
+  const message = {id:'request',text:'只查今天的企微日程，不接飞书'};
+  await expect(desk.run(scope,action,message)).rejects.toThrow(/模型不可用/);
+  await expect(say('确认并准备',{...action,previewId:old.previewId})).rejects.toThrow();
+  expect((await read()).items).toEqual([]);
+  const proposal = await desk.run(scope,action,message);
+  expect(proposal.steps.map(row => row.title)).toEqual(['calendar']);
+  expect((await desk.readRequirement(scope,message)).queries).toEqual(['calendar']);
+  expect(calls).toBe(3);
 });

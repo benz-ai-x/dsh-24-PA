@@ -1,0 +1,115 @@
+// Scripted model answers shared by the in-process host and the real DSH provider.
+// Match whole inputs only. These fixtures exercise the code's treatment of a
+// model response, not the model's ability to understand a new utterance.
+import { journey } from './desktop-journey.mjs';
+
+const responses = new Map();
+function record(response, ...inputs) {
+  for (const text of inputs) responses.set(text, response);
+}
+
+const readBoth = ['calendar', 'todo'];
+const feishuReads = ['feishu-calendar', 'feishu-todo'];
+const accounts = ['wecom', 'feishu', 'weixin'];
+const pair = { intent: 'prepare', accounts: ['wecom', 'feishu'] };
+const calendar = { intent: 'prepare', reads: ['calendar'], queries: ['calendar'] };
+const queryBoth = { reads: readBoth, queries: readBoth };
+const weekdays = { repeat: 'weekdays', time: '08:00', delivery: 'feishu' };
+const daily = { repeat: 'daily', time: '08:00' };
+const morning = (report, scope) => ({
+  intent: 'prepare', ...scope, primary: 'morning', reports: [{ kind: 'morning', period: 'day', ...report }],
+});
+const original = '先查企微日程和待办，以后工作日早八点把晨报发到飞书';
+const complete = '帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。';
+const voice = '帮我接入飞书、企业微信、个人微信、听记和腾讯文档。日程和待办用企微，每天早上八点把语音晨报发到飞书。';
+const feishu = '用飞书查日程和待办，每天早上八点把晨报发到飞书。';
+
+record(pair, '帮我接入飞书和企微', '连接飞书和企微', '企业微信、飞书都帮我连上',
+  '请帮忙把企业微信与飞书接上', 'Link WeCom and Lark', 'Connect Feishu and WeCom');
+record(calendar, '只帮我查今天的企微日程，不接飞书。', 'Only check my WeCom calendar today, without Feishu.',
+  '只查今天的企微日程，不接飞书', '查今天的企微日程');
+record({ ...calendar, excluded: ['todo'] }, '帮我查企微日程和待办，不查待办');
+record({ intent: 'prepare', ...queryBoth }, '帮我查企微日程和待办。', '先查企微日程和待办');
+record({ intent: 'prepare', accounts: ['minutes', 'docs'] }, '帮我接入听记和腾讯文档');
+record(morning(weekdays, queryBoth), original);
+record(morning(weekdays, { reads: readBoth, accounts }), complete,
+  'Connect Feishu, WeCom and WeChat. Check my WeCom calendar and tasks and send a morning brief to Feishu at 8 am on weekdays.');
+record(morning({ ...weekdays, time: '09:00' }, { reads: readBoth, accounts }), complete.replace('八点', '九点'));
+record(morning(weekdays, { ...queryBoth, accounts: ['weixin'], deferred: ['weixin'] }), original + '，个人微信稍后再接');
+record(morning({ ...daily, time: '11:30' }, calendar), '查企微日程，以后每天上午十一点半发晨报');
+record(morning(weekdays), '工作日早上八点把晨报发到飞书');
+record(morning(daily), '每天早上八点发晨报');
+record(morning({ ...daily, excludedChannels: ['feishu'] }), '每天早上八点发晨报，不使用飞书', '每天早上八点发晨报，不向飞书发送',
+  '每天早上八点发晨报，不要发到飞书', 'Send my morning brief at 8 am daily, but not to Feishu.');
+record(morning({ ...daily, excludedChannels: ['wecom'] }), '每天早上八点发晨报，不要发到企微');
+record(morning({ ...daily, delivery: 'wecom', excludedChannels: ['feishu'] }), '每天早上八点把晨报发到企微，不要发到飞书');
+const onFeishu = { ...daily, delivery: 'feishu' };
+const spoken = { ...onFeishu, format: 'voice' };
+record(morning(onFeishu, { reads: feishuReads }), feishu,
+  'Check my Feishu calendar and tasks. Send a morning brief to Feishu at 8 am daily.');
+record(morning(spoken, { reads: readBoth, accounts: [...accounts, 'minutes', 'docs'] }), voice,
+  'Connect Feishu, WeCom, WeChat, meeting notes and Tencent Docs. Check my WeCom calendar and tasks. Send a voice morning brief to Feishu at 8 am daily.');
+record(morning(spoken, { reads: readBoth, accounts: [...accounts, 'minutes'], excluded: ['docs'] }), voice + '不授权腾讯文档。');
+record(morning(spoken, { reads: readBoth, accounts, excluded: ['minutes', 'docs'] }), voice + '不读听记和腾讯文档。');
+const documents = ['docs', 'feishu-docs', 'wecom-docs'];
+record({ ...calendar, excluded: ['feishu', ...documents] }, '只帮我查今天的企微日程，不接飞书。不读任何文档。');
+record({ ...calendar, excluded: ['wecom-docs'] }, '只查企微日程，不读企微文档《待办清单》。');
+record(morning(onFeishu, { reads: feishuReads, excluded: documents }), feishu + '不读取任何文档。');
+record(morning(weekdays, { ...queryBoth, excluded: documents }), original + '，不要查看任何文档。');
+record(morning(weekdays, { excluded: [...readBoth, 'wecom-docs'] }), original + '，不要再读企微的任何资料和文档。');
+record({ ...pair, excluded: ['feishu-docs', 'wecom-docs'] }, '帮我接入飞书和企微，不读飞书文档和企微文档。');
+record(morning(spoken, { accounts: ['feishu', 'minutes'] }), '帮我接入飞书和听记，每天早上八点把语音晨报发到飞书。');
+const sample = feishu.slice(0, -1) + '，只发文字。';
+record(morning(spoken, { reads: feishuReads }), sample + '现在改成语音晨报。');
+record(morning({ ...onFeishu, format: 'listen' }, { reads: feishuReads }), sample + '单独试听语音。', sample + '单独试听一段语音。',
+  sample + '单独试听语音晨报的发音。', sample + '试听语音晨报后只发文字。');
+
+const application = report => ({ intent: 'application', primary: report.kind, reports: [report] });
+const friday = { kind: 'weekly', period: 'week', sources: readBoth, repeat: 'weekly', weekdays: [5] };
+const weekly = { ...friday, delivery: 'feishu', time: '17:00' };
+const textBrief = { kind: 'morning', period: 'day', delivery: 'wecom' };
+record(application(weekly),
+  '每周五下午五点，把这周的日程和待办整理成工作周报，发到飞书', '每周五下午五点，帮我把这周的日程和待办整理成工作周报，发到飞书');
+record({ ...application(weekly), reports: [weekly, textBrief] },
+  '每周五下午五点，把这周的日程和待办整理成工作周报，通过飞书发送，请把文字版晨报发到企微。');
+record({ ...application(weekly), reports: [textBrief, weekly] },
+  '把文字版晨报发到企微。每周五下午五点，把这周的日程和待办整理成工作周报，发到飞书。');
+record(application({ ...friday, delivery: 'feishu' }), '帮我做一个每周五发到飞书的周报 Skill',
+  'Make a Skill that sends my weekly report to Feishu every Friday.');
+record(application({ ...friday, excludedChannels: ['feishu'] }), '每周五把日程和待办整理成周报，别发到飞书');
+const custom = { kind: 'morning', period: 'day', sources: ['calendar'] };
+record(application(custom), '制作一份只看日程的晨报', 'Customize a morning brief using only my calendar.');
+record(application({ ...custom, repeat: 'weekdays' }), '创建一个只看日程的工作日晨报应用');
+record(application({ ...custom, repeat: 'daily' }), 'Make a daily morning brief using only my calendar.');
+record(application({ ...custom, ...daily, sources: readBoth }), '定制一个每天早上八点的晨报', '每天上午八点整理工作晨报');
+record(application({ ...custom, ...daily, sources: readBoth, delivery: 'none' }), '每天上午八点整理工作晨报，只保存在工作区');
+record(application({ ...custom, ...daily, delivery: 'none' }), '每天早上八点，帮我制作一份只看日程的晨报，留在工作区。',
+  '每天早上八点，帮我做一份只看日程的晨报，留在工作区。');
+record({ intent: 'clarify', clarification: 'sources' }, '每周五只用飞书查日程和文档做周报',
+  '每周五下午五点，用销售明细整理成工作周报，发到飞书', '每周五下午五点，用听记和腾讯文档整理成工作周报，发到飞书');
+
+record({ intent: 'status' }, '现在是不是已经配置好基础环境？', '飞书连接正常吗？', '帮我看看飞书接入了没？',
+  '飞书已接入吗？', '只看飞书接入状态', 'Did you connect Feishu yet?');
+record({ intent: 'other' }, '我暂时不准备接入飞书和企微', '我不希望接入飞书和企微', 'Do not connect meeting notes or Tencent Docs.',
+  '不要接入飞书', '怎么配置飞书？', '不要查企微日程', '查明天企微日程', '给企微日历添加会议', '明天提醒我提交周报',
+  '你好', '明天提醒我写周报', '一次性制作一份晨报', '不要制作晨报', '示例：创建一个周报 Skill', '我再想想',
+  'Remind me to submit the weekly report tomorrow.', '明天上午开会\n再列待办', '列出我的本地待办', '改绑', '其他预设',
+  '离线', '保留草稿', '热移除后保留草稿', '只做一次', '交办', '换工作区',
+  journey.prepare[0], journey.another[0], '帮我记录一件事', '明天 14:15 安排新议题', '记一条笔记，调研提纲',
+  '记一条笔记，整理反馈', '记一条笔记，准备讨论提纲，先看产品反馈', '明天 15:00 到 15:30 安排讨论', '今天 11:00 到 11:30 安排例会',
+  '明天14点开周会，另外记一个待办买米', '明天 14:00 安排产品讨论', '明天 18:00 到 18:30 安排复盘并同步到飞书', '明天 18:00 到 18:30 安排总结并同步到飞书');
+
+export function requirementFixture({ text, previous, choosing }) {
+  if (text === '飞书和企业微信' && choosing) return structuredClone(pair);
+  if (text === '把工作日八点改为九点' && previous === original)
+    return morning({ ...weekdays, time: '09:00' }, { ...structuredClone(queryBoth), revision: true });
+  if (!responses.has(text)) throw Error('No scripted requirement for ' + text);
+  return structuredClone(responses.get(text));
+}
+
+export function requirementResponse({ messages, tools }) {
+  const first = messages[0];
+  if (tools?.length || messages.length !== 1 || first.role !== 'user' || first.content.length !== 1 || first.content[0].type !== 'text')
+    throw Error('Expected only the requirement input and no tools or session history');
+  return JSON.stringify(requirementFixture(JSON.parse(first.content[0].text)));
+}

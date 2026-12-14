@@ -71,6 +71,11 @@ try {
   assert.equal(initial.workspace.config.storage, 'sqlite');
   assert.equal(initial.workspace.config.mode, 'demo');
   const api = (endpoint, payload) => host.api(endpoint, { workspaceBinding:initial.workspaceBinding, ...payload });
+  const checkModel = (requirements, trials = 0) => {
+    assert.equal(model.requirements.length, requirements, 'only submitted descriptions undergo extraction');
+    assert.equal(model.log.length, requirements + trials, 'no other model calls');
+  };
+  checkModel(0);
   const preview = async (text, titles, button = false, lang = 'zh') => {
     if (button === 'example') {
       assert.ok(await evaluate('document.activeElement === ' + selector('desktop-compose')));
@@ -84,7 +89,8 @@ try {
     assert.equal(desktop.items.length, 0);
     assert.deepEqual(desktop.goalPreview.steps.map(step => step.title),titles);
     assert.equal((await api('plans')).total, 0);
-    assert.equal(model.requests.length, 0);
+    checkModel(report.previews.length + 1);
+    assert.equal(JSON.parse(model.requirements.at(-1).lastUserText).text, text);
     const scope = desktop.goalPreview.steps.map(({ title, kind, target, repeat, time }) =>
       ({ title, kind, target, repeat, time }));
     report.previews.push({ lang, text, titles, scope, result });
@@ -194,7 +200,7 @@ try {
   await click('wecom-read-confirm');
   await waitFor(selector('goal-current') + "?.textContent.includes('设计讨论')", 'first scoped calendar result', 15000);
   mark('first-result');
-  assert.equal(model.log.length,0,'one-time calendar reads need no model call');
+  checkModel(report.previews.length);
   await wait('wecom-read-todo');
   await matrix('result','zh');
   await reopen('en');
@@ -265,7 +271,7 @@ try {
   await click('morning-save');
   await waitFor(selector('morning-save') + '?.disabled === false','save draft');
   await waitFor(selector('goal-current') + "?.textContent.includes('已保存草稿')",'morning saved');
-  assert.equal(model.log.length,0,'no model before a confirmed application trial');
+  checkModel(report.previews.length);
   await evaluate(`(() => {
     const read = window.fetch;
     window.applicationFault = 'hold';
@@ -387,13 +393,12 @@ try {
     await shot('trial-history-'+lang);
   }
   assert.equal((await host.api('plans',{ workspaceBinding:initial.workspaceBinding })).total,0);
-  assert.equal(model.log.length,1,'only the confirmed read-only trial invokes the model');
+  checkModel(report.previews.length + 1, 1); // One weekly report description and one confirmed trial.
   await assert.rejects(readFile(join(root,'unexpected-lark')), { code:'ENOENT' });
   const calls = (await readFile(state+'.calls.jsonl','utf8')).trim().split('\n').map(line => JSON.parse(line).args[0]);
   assert.equal(calls.filter(name=>name === 'calendar').length, 1);
   assert.ok(!calls.includes('todo'));
   report.calendarReads = 1;
-  report.modelRequests = model.log.length;
   // Two further requests use the same authenticated scope and the original
   // desktop entry. Only a complete response is allowed to claim the day is free.
   await click('nav-desk');
@@ -413,7 +418,7 @@ try {
     assert.equal(wecomRead.calendar.earlier.at(-1).result.items[0].title,'设计讨论');
     await shot(partial?'partial':'empty');
   }
-  assert.equal(model.log.length,1);
+  checkModel(report.previews.length + 3, 1);
   await assert.rejects(readFile(join(root,'unexpected-lark')), {code:'ENOENT'});
   report.additionalCases=['verified-empty','partial'];
   // Start at Delegate, not the app example buttons. Unsupported inputs must
@@ -447,7 +452,9 @@ try {
   assert.equal(await evaluate(selector('studio-schedule') + '.disabled'),true);
   assert.equal((await api('plans')).total,0);
   assert.equal(await runCount(),previousRuns);
-  assert.equal(model.log.length,1,'no model call for a request opened in the editor');
+  checkModel(report.previews.length + 3 + unsupported.length + 1, 1);
+  report.modelRequests = model.log.length;
+  report.requirementRequests = model.requirements.length;
   assert.deepEqual(await serviceCalls(),previousCalls);
   await assert.rejects(readFile(join(root,'unexpected-lark')), {code:'ENOENT'});
   report.personalDraft = { custom, editor, unsupported, inputsPreserved:true, plans:0, newRuns:0 };

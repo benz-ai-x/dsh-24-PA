@@ -11,6 +11,18 @@ import { budgetPeriod, budgetSummary, estimateUsage, type BudgetConfig, type Bud
 
 export interface BudgetOwner { runId: string; workId: string; sessionId: string; kind: 'skill' | 'worker' }
 export interface BudgetRequestRow { id: string; run_id: string; work_item_id: string; session_id: string; turn: number; step: number; event_id: string | null; record: BudgetMeasurement }
+type RequirementRequest = Pick<BudgetRequestRow, 'id' | 'record'>;
+
+function dispatchRecord(config: BudgetConfig, proposed: BudgetMeasurement['proposed']): BudgetMeasurement {
+  return { proposed, prices: structuredClone(config.prices), currency: config.currency, at: new Date().toISOString() };
+}
+
+type ModelObservation = { at: string; actual: BudgetMeasurement['actual']; usage: BudgetUsage | null; type: string; interrupted: boolean };
+function measured(base: BudgetMeasurement, { at, actual, usage, type, interrupted }: ModelObservation) {
+  const price = base.prices.find(price => price.provider === actual?.provider && price.model === actual?.model);
+  return { ...base, actual, usage, estimate: estimateUsage(usage, price), price, settledAt: at, eventType: type, interrupted };
+}
+
 export type WakeFailure = 'not-sent' | 'rejected' | 'unknown' | 'accepted';
 export interface BudgetReleaseRow { id: string; request_hash: string; run_id: string; work_item_id: string; session_id: string; status: 'ready' | 'used'; native_message_id: string | null;
   record: { control?: RunInput; originals?: RunInput[]; error?: string; wakeFailure?: WakeFailure; executionId?: string; wake?: 'claimed' | 'sending' | 'sent';
@@ -44,9 +56,36 @@ export class ModelBudgetRepo {
   }
   async requests(tx: PaQueryer = this.db): Promise<BudgetRequestRow[]> { return (await tx.query<BudgetRequestRow>('select * from pa24.budget_request order by created_at, id')).rows; }
   async summary(config: BudgetConfig, timeZone: string, tx: PaQueryer = this.db) {
-    const period = budgetPeriod(config, timeZone), rows = await this.requests(tx);
+    const period = budgetPeriod(config, timeZone), runs = await this.requests(tx);
+    const inputs = this.db.kind === 'sqlite'
+      ? (await tx.query<RequirementRequest>('select id, record from pa24.requirement_request')).rows : [];
+    const rows = inputs.length ? [...runs, ...inputs].sort((a, b) => a.record.at.localeCompare(b.record.at)) : runs;
     const records = rows.filter(row => new Date(row.record.at) >= period.from && new Date(row.record.at) < period.to);
     return { ...budgetSummary(records.map(row => row.record), config), period, recordedSince: rows[0]?.record.at ?? null, records };
+  }
+  /** Share the dispatch limit with managed runs without inventing a Session
+   * for one-shot requests. Only a real run can consume a one-time release. */
+  async reserveRequirement(config: BudgetConfig, timeZone: string, route: BudgetMeasurement['proposed']) {
+    if (this.db.kind !== 'sqlite') return null;
+    return this.db.withTransaction(async tx => {
+      await this.lock(tx);
+      if ((await this.summary(config, timeZone, tx)).reasons.length) return null;
+      const id = randomUUID();
+      const record = dispatchRecord(config, route);
+      await tx.query('insert into pa24.requirement_request (id, record) values ($1,$2)', [id, JSON.stringify(record)]);
+      return { id, record };
+    });
+  }
+  async settleRequirement({ id, record }: RequirementRequest, result: { usage: BudgetUsage | null; completed: boolean } | null) {
+    // Only a cancellation before dispatch can return a reservation. A lost
+    // response still counts, even if the host didn't report token usage.
+    if (!result) {
+      await this.db.query('delete from pa24.requirement_request where id = $1', [id]);
+      return;
+    }
+    const actual = result.completed || result.usage ? record.proposed : undefined;
+    const settled = measured(record, { actual, usage: result.usage, type: 'requirement', interrupted: !result.completed, at: new Date().toISOString() });
+    await this.db.query('update pa24.requirement_request set record = $2 where id = $1', [id, JSON.stringify(settled)]);
   }
   async waiters() { return (await this.db.query<{ run_id: string; work_item_id: string; session_id: string; reason: string }>('select * from pa24.budget_wait order by created_at')).rows; }
   async releases(id?: string): Promise<BudgetReleaseRow[]> { return (await this.db.query<BudgetReleaseRow>(`select * from pa24.budget_release ${id ? 'where run_id = $1' : ''} order by created_at, id`, id ? [id] : [])).rows; }
@@ -73,7 +112,7 @@ export class ModelBudgetRepo {
       if (!canFinishDispatchedStep(control.state) || control.state.blocks.some(block => block.key === budgetBlockKey(owner.sessionId))) return { allowed: false, reason: control.state.blocks.map(block => block.reason).join('；') || '累计执行时限已用尽' };
       if (request) {
         const id = randomUUID();
-        const record: BudgetMeasurement = { proposed: request.route, prices: config.prices, currency: config.currency, at: new Date().toISOString() };
+        const record = dispatchRecord(config, request.route);
         if (grant) {
           const executionId = owner.kind === 'worker' ? (await tx.query<{ execution_id: string }>('select execution_id from pa24.work_item where id = $1', [owner.workId])).rows[0]?.execution_id : undefined;
           await tx.query("update pa24.budget_release set status = 'used', record = $2 where id = $1 and status = 'ready'", [grant.id, JSON.stringify({ ...grant.record, executionId, consumedBy: id, consumedAt: record.at })]);
@@ -92,14 +131,13 @@ export class ModelBudgetRepo {
     const active = owner.kind === 'skill' ? 'active_skill_run_id' : 'active_worker_run_id';
     await tx.query(`update pa24.work_item set status = $2, progress = $3, revision = revision + 1, updated_at = now() where id = $1 and ${active} = $4 and status in ('running','waiting_input')`, [owner.workId, status === 'waiting' ? 'waiting_input' : status, reason, owner.runId]);
   }
-  async event(owner: BudgetOwner, input: { id: string; turn: number; step: number; at: string; actual: BudgetMeasurement['actual']; usage: BudgetUsage | null; type: string; interrupted: boolean }, config: BudgetConfig): Promise<void> {
+  async event(owner: BudgetOwner, input: ModelObservation & { id: string; turn: number; step: number }, config: BudgetConfig): Promise<void> {
     await this.db.withTransaction(async tx => {
       await this.lock(tx);
       if ((await tx.query('select id from pa24.budget_request where event_id = $1', [input.id])).rowCount) return;
       const request = (await tx.query<BudgetRequestRow>(`select * from pa24.budget_request where session_id = $1 and turn = $2 and step = $3 and event_id is null order by created_at, id limit 1`, [owner.sessionId, input.turn, input.step])).rows[0];
       const base = request?.record ?? { proposed: input.actual ?? { provider: '', model: '' }, at: input.at, currency: config.currency, prices: config.prices };
-      const price = base.prices.find(price => price.provider === input.actual?.provider && price.model === input.actual?.model);
-      const record = { ...base, actual: input.actual, usage: input.usage, estimate: estimateUsage(input.usage, price), price, settledAt: input.at, eventType: input.type, interrupted: input.interrupted };
+      const record = measured(base, input);
       if (request) await tx.query('update pa24.budget_request set event_id = $2, record = $3 where id = $1', [request.id, input.id, JSON.stringify(record)]);
       else await tx.query(`insert into pa24.budget_request (id,run_id,work_item_id,session_id,turn,step,event_id,record) values ($1,$2,$3,$4,$5,$6,$7,$8)`, [randomUUID(), owner.runId, owner.workId, owner.sessionId, input.turn, input.step, input.id, JSON.stringify(record)]);
     });

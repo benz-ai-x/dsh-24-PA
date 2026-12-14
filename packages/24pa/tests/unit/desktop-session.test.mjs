@@ -1,3 +1,4 @@
+import { understand } from '../helpers/controlled-requirement.mjs';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { DesktopConversation } from '../../lib/desktop-conversation.js';
@@ -87,7 +88,7 @@ beforeEach(async () => {
     permissionPresets: { catalog: vi.fn(async () => ({ ok: true, value: { options: [{ value: 'auto' }] } })) },
     pluginManager: { listBundles: vi.fn(async () => ({ ok: true, value: [{ name: '@deepseek-ai/dsh-experimental-auto-review', installed: true }] })) },
   } };
-  const desk = new DesktopConversation();
+  const desk = new DesktopConversation(understand);
   directory = await mkdtemp(join(tmpdir(), 'pa24-panel-'));
   const ledger = await workspaceLedgerIdentity(join(directory,'workspace'),'');
   const db = new SqliteDb(join(directory,'local.sqlite'));

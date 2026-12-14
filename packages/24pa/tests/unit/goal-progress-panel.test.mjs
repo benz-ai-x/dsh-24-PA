@@ -1,3 +1,4 @@
+import { understand } from '../helpers/controlled-requirement.mjs';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -112,7 +113,7 @@ beforeEach(async () => {
   const db = new SqliteDb(join(directory, 'local.sqlite'));
   await db.migrate(ledger);
   scope = { db, timeZone, workspaceId: ledger.workspaceId, sessionId: 'local', owner: '', authority: 'binding', active() {} };
-  desk = new DesktopConversation();
+  desk = new DesktopConversation(understand);
   requests = []; tick = 0; offline = false;
   health = new HealthRepo(db);
   samples = mockReaders();
@@ -214,7 +215,7 @@ it('三账号的日程先交付。查看另一项、返回、断线和重开都�
   await act(() => vi.advanceTimersByTimeAsync(2500));
   expect(node('goal-later').disabled).toBe(false);
   await act(async () => root.unmount());
-  desk = new DesktopConversation();
+  desk = new DesktopConversation(understand);
   await mount();
   count(1, 5);
   expect(current().textContent).toContain('团队评审');

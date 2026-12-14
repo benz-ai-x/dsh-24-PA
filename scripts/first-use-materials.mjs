@@ -113,9 +113,11 @@ async function verifySelection(ui, controls, route) {
       ['tencent-docs','get_content',{file_id:'D123'}],
     ]);
     assert.equal((await host.api('plans',{workspaceBinding})).total,0);
-    assert.equal(model.requests.length,0);
+    assert.equal(model.requests.length,1);
+    assert.equal(model.requirements.length,1);
     await send('Page.navigate',{url:'about:blank'});
-    return { steps:items.length, restored, read:['minutes','docs'], voice:'text only', plans:0, modelRequests:0 };
+    return { steps:items.length, restored, read:['minutes','docs'], voice:'text only', plans:0,
+      modelRequests:model.requests.length, requirementRequests:model.requirements.length };
   } finally {
     await host?.stop({keepRoot:true});
     await model?.close();

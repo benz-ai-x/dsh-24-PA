@@ -1,5 +1,4 @@
-import { actionBoundary, changedOption, channels, continuedDestination, dateOrTime, deliveryOption, deliveryScope, deliveryTarget, deliveryVia, listBoundary, local, negative, oneOff, pausedRoutes, polite, readRestrictions, remainingRequest, reportFrequency, reportGeneration, reportInstructions, reportTitle, revisedDestination, sending, separateRestrictions, skippedDestination, sourceNames, standaloneVia } from './request-scope.js';
-import { suggestedTime } from './calendar-time.js';
+import { primaryReport, reportChannel, type Requirement } from './requirement.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
 import type { TaskPlanConfiguration } from './task-plan.js';
@@ -10,7 +9,10 @@ export const MORNING_APPLICATION = 'builtin:daily-planning';
 export const firstSend = (planId: string) => 'morning-' + taskPlanFingerprint(['first-send', planId]);
 
 export type AppSource = 'calendar' | 'todo';
-export type AppDraft = { title: string; goal: string; steps: string; output: string; sources: AppSource[]; period: 'day' | 'week'; scheduleDefaults?: Pick<AppSchedule, 'channel' | 'repeat' | 'weekdays'> };
+export type AppDraft = {
+  title: string; goal: string; steps: string; output: string; sources: AppSource[]; period: 'day' | 'week';
+  scheduleDefaults?: Pick<AppSchedule, 'channel' | 'repeat' | 'weekdays'> & Partial<Pick<AppSchedule, 'time' | 'timeZone' | 'voice'>>;
+};
 export type AppSchedule = {
   repeat: 'weekly' | 'weekdays' | 'daily'; weekdays: number[]; time: string;
   channel: TaskPlanConfiguration['delivery']['channel']; timeZone: string; voice: boolean;
@@ -27,15 +29,14 @@ export function applicationDraft(raw: unknown): AppDraft {
     || !draft.sources.length || draft.sources.some(s => !['calendar', 'todo'].includes(s))) throw new Error('请选择工作周期和要读取的日程或待办。');
   const title = field(draft.title, 120, '应用名称');
   if (/[\r\n]/.test(title)) throw new Error('应用名称只写一行。');
-  // A missing time means there is no schedule. Keep the owner's constraint
+  // Without both time and frequency there is no schedule. Keep the owner's constraint
   // in the editable Skill, including across a draft save and later reopen.
   const defaults = draft.scheduleDefaults;
   let scheduleDefaults: AppDraft['scheduleDefaults'];
   if (defaults) {
-    const { channel, repeat, weekdays } = applicationSchedule({
-      repeat:defaults.repeat, weekdays:defaults.weekdays, channel:defaults.channel, time:'08:00',
-    }, 'UTC');
-    scheduleDefaults = { channel, repeat, weekdays };
+    const { channel, repeat, weekdays, time, timeZone, voice } = applicationSchedule({ ...defaults, time: defaults.time ?? '08:00' }, 'UTC');
+    scheduleDefaults = { channel, repeat, weekdays, ...(defaults.time && { time }),
+      ...(defaults.timeZone && { timeZone }), ...(defaults.voice !== undefined && { voice }) };
   }
   return { title, period: draft.period, sources: [...new Set(draft.sources)].sort(), goal: field(draft.goal, 1800, '应用目标'),
     steps: field(draft.steps, 6000, '执行步骤'), output: field(draft.output, 2000, '输出要求'), ...(scheduleDefaults && { scheduleDefaults }) };
@@ -50,155 +51,54 @@ export function applicationSchedule(raw: unknown, zone: string): AppSchedule {
   if (input.repeat === 'weekly' && (!weekdays.length || weekdays.some(n => !Number.isInteger(n) || n < 1 || n > 7))) throw new Error('请选择每周执行的日期。');
   const channel = input.channel ?? 'none', timeZone = input.timeZone || zone;
   if (!['none', 'wecom', 'feishu', 'weixin'].includes(channel) || (input.voice && channel !== 'feishu')) throw new Error('请核对投递渠道，语音仅可选飞书。');
+  if (typeof timeZone !== 'string') throw new Error('请核对时区。');
   try { new Intl.DateTimeFormat('en', { timeZone }); } catch { throw new Error('请核对时区。'); }
   return { repeat: input.repeat, time: input.time, weekdays, channel, timeZone, voice: input.voice === true };
 }
 
-const otherSources = /听记|录音|会议纪要|会议记录|文档|文件|笔记|邮件|聊天记录|表格|\b(?:qwen\s*note|recordings?|meeting (?:notes?|minutes|transcripts?)|docs?|documents?|files?|notes?|e-?mails?|spreadsheets?|chat history)\b/gi;
+export const applicationText = (value: unknown) => field(value, 4000, '要反复办理的事项');
+
 const sourceLimit = '个人应用目前只能读取日程和待办。请选择其中一项或两项，去掉其他资料要求后再试。';
-
 const domains: AppSource[] = ['calendar', 'todo'];
-const namedSources = (part: string) => domains.filter(domain => sourceNames[domain].test(part));
-const sourceRequest = /(?<!应)用|来自|包含|只含|仅含|指定资料|根据|基于|参考|取自|来源|从|读取|只看|只读|汇总|统计|整理|\b(?:use|using|read|based on|summarize|include|from(?!\s+\d))\b/i;
-// An unqualified report may suggest both sources. A subject like “销售周报”
-// or “a sales report” is a different request, even without a verb like “use”.
-const genericReport = /(?:^|[，。；,;个份点分每天日发做\d]|帮我|给我|生成|创建|(?:飞书|企微|企业微信|个人微信|微信)的|整理|汇总|定制|开发|制作)(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)/;
-const genericReportEn = /(?:^|[,.]|\b(?:make|prepare|create|generate|send|give me|my|a))\s*(?:(?:weekly|daily|morning|work) )*(?:report|brief|review|summary)\b/i;
-// Only a title, timing or delivery instruction may accompany a generic
-// template without naming a supported input. An unknown subject is not consent.
-const timedTitle = new RegExp('的\\s*' + reportTitle.source, 'i');
-function reportTemplate(part: string) {
-  if (genericReport.test(part) || genericReportEn.test(part)) return true;
-  // Test the whole modifier, so “每周五下午五点的周报” qualifies but
-  // “销售明细的周报” never silently selects calendar and tasks.
-  const title = timedTitle.exec(part);
-  if (!title) return false;
-  const suffix = part.slice(title.index + title[0].length).trim().replace(polite, '').replace(/[吧啊呀呢吗啦哦哈嘛\s\p{P}]+$/u, '');
-  if (suffix && (!sending.test(suffix) && !local.test(suffix) || /数据|明细|资料|来源/.test(suffix))) return false;
-  const modifier = part.slice(0, title.index).trim().replace(polite, '').replace(/^(?:做|制作|定制|创建|生成|开发|新建)?(?:一?[份个])?/, '');
-  return dateOrTime.test(modifier);
-}
-const stopGeneration = new RegExp('^(?:请)?(?:先|暂时)?(?:停止|暂停|不要|不用|别|无需)(?:再)?' + reportGeneration.source + '[了吧啦！!]*$');
-function reportActions(text: string) {
-  return text.split(listBoundary).flatMap(c => c.split(actionBoundary)).flatMap(c => c.split(/也|还要|(?=请)/))
-    .map(part => part.trim().replace(polite,'')).filter(Boolean);
-}
-const reportOption = (part: string) => !part || /(?:一份|一个|帮我做|帮我制作)$/.test(part) || reportTemplate(part) || stopGeneration.test(part)
-  || dateOrTime.test(part.replace(/^[在于]\s*/, '')) || sending.test(part) || skippedDestination.test(part) || local.test(part);
+const titles = {
+  zh: { weekly: '工作周报', morning: '工作晨报', daily: '工作日报', review: '工作复盘' },
+  en: { weekly: 'Weekly report', morning: 'Morning brief', daily: 'Daily report', review: 'Work review' },
+};
 
-function reportSources(text: string): AppSource[] {
-  const requested = new Set<AppSource>(), excluded = new Set<AppSource>();
-  // Recipient lists in delivery instructions do not specify data sources.
-  const inputScope = readRestrictions(text.replace(pausedRoutes, '暂停定时推送'));
-  const platformExclusions = new Set<AppSource>();
-  for (const clause of separateRestrictions(inputScope).split(/[，。；,;.\n]|\bbut\b|(?=只用|只读|只看|仅用|仅读)/i)) {
-    // “请先不要定时生成” is a scheduling instruction. Splitting at
-    // “不” first would turn its opening adverb into an unknown source.
-    const options = reportActions(clause);
-    if (options.length && stopGeneration.test(options[0]!) && options.slice(1).every(part => deliveryOption.test(part))) continue;
-    // “日程不要读” excludes the names on the left. In “日程，不读待办”
-    // or “calendar without tasks” the restriction applies to the right.
-    const split = clause.search(negative);
-    const right = split < 0 ? '' : clause.slice(split);
-    const postfix = split > 0 && namedSources(clause.slice(0,split)).length > 0
-      && !namedSources(right).length && !right.match(otherSources) && !sending.test(right) && !local.test(right);
-    const exclude = (postfix ? clause : right).replace(otherSources, '');
-    if (/任何(?:资料|来源|数据)|\b(?:any|all) (?:data|sources?)\b/i.test(exclude)) throw new Error(sourceLimit);
-    // A platform can qualify a list (“飞书的文档和任务”) or follow a
-    // source (“待办中来自飞书的部分”). “任何待办” starts a global exclusion.
-    for (const domain of namedSources(exclude)) {
-      let byPlatform = false;
-      const parts = exclude.split(listBoundary).flatMap(item => {
-        const from = item.indexOf('来自');
-        if (from > 0) {
-          const before = item.slice(0, from);
-          // “待办或文档中来自…” shares the platform qualifier, whereas
-          // “任何待办或来自…的文档” excludes the whole first domain.
-          const alternatives = before.split('或');
-          const shared = /[中里]$/.test(before) && !/任何|全部|所有/.test(alternatives[0]!);
-          const subject = shared ? before : alternatives.at(-1)!;
-          if (sourceNames[domain].test(subject)) return [item];
-        }
-        return /来自[^或]+或(?!任何|全部|所有)/.test(item) ? [item] : item.split('或');
-      });
-      for (const part of parts) {
-        if (Object.values(channels).some(pattern => pattern.test(part))) byPlatform = true;
-        else if (/任何|全部|所有/.test(part) && !/(?:该|这个|同一)(?:账号|平台)/.test(part)) byPlatform = false;
-        if (sourceNames[domain].test(part)) break;
-      }
-      if (sending.test(exclude)) byPlatform = false;
-      (byPlatform ? platformExclusions : excluded).add(domain);
-    }
-
-    const include = postfix ? '' : split < 0 ? clause : clause.slice(0, split);
-    if (include.match(otherSources)) throw new Error(sourceLimit);
-    const named = namedSources(include);
-    // Validate each explicitly requested input, even in a list with supported
-    // sources. A delivery instruction or a generic report title is not input.
-    for (const part of include.split(listBoundary)) {
-      if (!part.trim() || namedSources(part).length) continue;
-      const input = part.replace(deliveryVia, '').replace(/(?:整理|汇总)(?:本周|今天|今日)?的?(?:工作)?(?:周报|晨报|早报|日报|复盘)/, '');
-      const extraSource = named.length > 0 && !sending.test(part) && !local.test(part);
-      const option = part.trim().replace(polite, '');
-      const unknown = !reportOption(option) && !namedSources(exclude).length;
-      if (sourceRequest.test(input) || extraSource || unknown) throw new Error(sourceLimit);
-    }
-    for (const domain of named) requested.add(domain);
+/** Only the selected report supplies the editable Skill and its optional
+ * schedule. Neither the utterance nor other reports become instructions. */
+export function composeRequest(request: Requirement, zone: string, preferred: AppSchedule['channel'] = 'none') {
+  if (request.intent === 'cancel') throw new Error('已按你的要求停止，未生成草稿。');
+  if (request.intent === 'clarify') {
+    if (request.clarification === 'sources') throw new Error(sourceLimit);
+    if (request.clarification === 'platform') throw new Error('个人应用暂不支持按平台筛选同一类资料。请按日程或待办选择资料后再试。');
+    throw new Error('请说明要生成哪一份报告，以及它要用的资料和结果去向。');
   }
-  // An omitted choice is allowed only for a report template or an explicit
-  // exclusion. Never substitute both sources for an unrecognized request.
-  if (!requested.size && !excluded.size && !platformExclusions.size && !text.split(/[，。；,;.\n]/).some(reportTemplate)) throw new Error(sourceLimit);
-  // A Skill grants access by domain. It cannot express "use WeCom tasks,
-  // skip Feishu tasks" without dropping or granting the whole domain.
-  for (const domain of platformExclusions) {
-    if (requested.has(domain) && !excluded.has(domain))
-      throw new Error('个人应用暂不支持按平台筛选同一类资料。请按日程或待办选择资料后再试。');
-    excluded.add(domain);
-  }
-  const sources = (requested.size ? [...requested] : domains).filter(domain => !excluded.has(domain));
+  if (request.intent !== 'application') return { oneOff: true as const, message: '请回到交办处理这项请求。' };
+  const report = primaryReport(request);
+  if (!report) throw new Error('请选择要生成的报告。');
+  if (report.format === 'listen') throw new Error('请到工作晨报中单独试听语音。');
+  const sources = (report.sources.length ? report.sources : domains).filter(source => !report.excludedSources.includes(source));
   if (!sources.length) throw new Error(sourceLimit);
-  return sources;
-}
 
-export function composeRequest(value: unknown, zone: string, preferred: AppSchedule['channel'] = 'none') {
-  const quote = reportInstructions(field(value, 1800, '要反复办理的事项'));
-  const text = remainingRequest(quote);
-  if (text !== quote && !reportTitle.test(text)) throw new Error('已按你的要求停止，未生成草稿。');
-  const { weekly, repeat } = reportFrequency(text);
-  const weeklyDay = weekly?.[1] ? Number(weekly[1]) || '一二三四五六日'.indexOf(weekly[1]) + 1 || 7
-    : ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].indexOf(weekly?.[2]?.toLowerCase() ?? '') + 1;
-  if (!repeat && (oneOff.test(text)
-    || !/应用|skill|长期|定期|每周|每月|周报|晨报|日报|复盘|morning brief|daily brief|report|recurring/i.test(text))) return { oneOff: true as const, message: '这是一项单次请求，请回到交办处理。' };
-  const week = !!weekly || /本周|这周|每周|周报|周回顾|week\b|weekly/i.test(text);
-  const sources = reportSources(text);
-  const english = !/\p{Script=Han}/u.test(text) && /[a-z]/i.test(text);
-  const report = /周报|weekly (?:work )?report|week.s report/i.test(text) ? (english ? 'Weekly report' : '工作周报')
-    : /晨报|早报|morning brief/i.test(text) ? (english ? 'Morning brief' : '工作晨报') : /复盘|review/i.test(text) ? (english ? 'Work review' : '工作复盘') : null;
-  const title = report ?? (text.split(/[，。,\n]/).find(t => t.length >= 4)?.slice(0, 36) || (english ? 'Work summary' : '个人工作摘要'));
-  const goal = !report ? text : english ? 'Prepare a ' + title.toLowerCase() + ' for ' + (week ? 'this week' : 'today') + ' using only the selected sources.'
-    : '使用本次勾选的资料整理' + (week ? '本周' : '当天') + '工作，生成可核对的' + title + '。';
-  const draft = applicationDraft({ title, goal, period: week ? 'week' : 'day', sources,
-    steps: english ? 'Check dates in the workspace time zone. Group items by topic and flag conflicts, completed work and pending follow-ups.'
-      : (week ? '按工作区时区核对本周安排和进展。' : '按工作区时区核对当天安排和进展。') + '\n按主题归纳，标出时间冲突、已完成和仍要跟进的项目。',
+  const suggestion = {
+    repeat: report.repeat ?? 'weekdays', weekdays: report.weekdays, channel: reportChannel(report, preferred),
+    time: report.time ?? undefined, timeZone: report.timeZone ?? undefined, voice: report.format === 'voice' || undefined,
+  };
+  const schedule = report.repeat && report.time ? applicationSchedule(suggestion, zone) : null;
+  const hasOptions = report.repeat !== null || report.time !== null || report.timeZone !== null
+    || report.delivery !== 'unspecified' || report.excludedChannels.length > 0 || report.format === 'voice';
+  const english = request.language === 'en', week = report.period === 'week';
+  const title = titles[request.language][report.kind];
+  const draft = applicationDraft({
+    title, period: report.period, sources, scheduleDefaults: !schedule && hasOptions ? suggestion : undefined,
+    goal: english ? 'Prepare a ' + title.toLowerCase() + ' for ' + (week ? 'this week' : 'today') + ' using only the selected sources.'
+      : '使用本次勾选的资料整理' + (week ? '本周' : '当天') + '工作，生成可核对的' + title + '。',
+    steps: english ? 'Check dates in this run’s time zone. Group items by topic and flag conflicts, completed work and pending follow-ups.'
+      : (week ? '按本次运行的时区核对本周安排和进展。' : '按本次运行的时区核对当天安排和进展。') + '\n按主题归纳，标出时间冲突、已完成和仍要跟进的项目。',
     output: english ? 'List priorities, evidence and next steps. State which sources were checked, what is missing and what needs my decision.'
-      : '列出重点、证据与下一步。说明实际读取范围、缺少的资料和待本人决定的事项。' });
-  // Keep a routing change with its verb so the last explicit destination
-  // can supersede earlier ones. Other changes still start a new option.
-  const clauses = separateRestrictions(text).replace(changedOption, '，').split(/[，。；,;.\n]|(?:但是|但)|\b(?:but|instead)\b|\s+(?=without\b|never\b|not\b)/i);
-  // Check the retained report even when there was no other report to cancel.
-  const actions = clauses.flatMap(reportActions);
-  const time = actions.some(c => stopGeneration.test(c)) ? undefined : suggestedTime(text);
-  const { allowed, excludedFor } = deliveryScope(clauses);
-  const via = deliveryVia.exec(allowed);
-  const destination = revisedDestination(allowed) ?? via?.[1] ?? via?.[2] ?? deliveryTarget.exec(allowed)?.[1]
-    ?? continuedDestination.exec(allowed)?.[1] ?? standaloneVia.exec(allowed)?.[1] ?? '';
-  const candidate = channels.feishu.test(destination) ? 'feishu' : channels.wecom.test(destination) ? 'wecom' : destination ? 'weixin' : null;
-  const excluded = excludedFor(candidate);
-  const channel = candidate && !excluded.includes(candidate) ? candidate : excluded.length ? 'none' : preferred;
-  const schedule = repeat && time ? applicationSchedule({ repeat, weekdays: [weeklyDay], time, channel }, zone) : null;
-  if (!schedule && (candidate || excluded.length || repeat)) {
-    draft.scheduleDefaults = { repeat: repeat ?? 'weekdays', weekdays: weekly ? [weeklyDay] : repeat === 'daily' ? [] : [1,2,3,4,5], channel };
-  }
+      : '列出重点、证据与下一步。说明实际读取范围、缺少的资料和待本人决定的事项。',
+  });
   return { oneOff: false as const, draft, schedule };
 }
 

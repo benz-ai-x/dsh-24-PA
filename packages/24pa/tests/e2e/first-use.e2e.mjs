@@ -64,8 +64,9 @@ it('S66 空工作区逐项接入，暂缓待办后换页、绑定消息、查两
     const initial = (await host.api('snapshot')).workspace;
     expect(initial.config).toMatchObject({mode:'demo',storage:'sqlite',folderToken:'',tasklistId:'',ownerOpenId:''});
     const input = {text:'先查企微日程和待办，以后工作日早八点把晨报发到飞书',timeZone,requestId:randomUUID(),expectedRevision:0};
-    expect((await desk('goal_preview',input)).steps).toHaveLength(3);
-    const { state:goal } = await desk('goal_save',{...input,confirm:true});
+    const proposal = await desk('goal_preview',input);
+    expect(proposal.steps).toHaveLength(3);
+    const { state:goal } = await desk('goal_save',{...input,requestId:proposal.requestId,confirm:true});
     const [calendar,todo,brief]=goal.items;
     const goalId=calendar.sourceId;
     const once = async service => {
@@ -113,7 +114,7 @@ it('S66 空工作区逐项接入，暂缓待办后换页、绑定消息、查两
       expect((await api('application.sample',{...request,token:offer.token,confirm:true})).state).toBe('read');
     }
     expect((await readFile(samples,'utf8')).trim().split('\n')).toHaveLength(2);
-    expect(model.log).toHaveLength(0);
+    expect(model.log).toMatchObject([{ requirement:true, tools:[], toolResults:[] }]);
     // Explicitly opt into recurring reads separately from the two one-time checks.
     const entries=['calendar','todo'].map(domain=>({domain,id:'approved-'+domain,platform:'wecom',ownerId:'wou_test_owner',
       name:'企业微信 '+domain,purpose:'personal',enabled:true,access:'read',resourceKind:'authorized_scope',resourceId:'authorized',filter:'all'}));

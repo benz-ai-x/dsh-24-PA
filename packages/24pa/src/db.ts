@@ -1274,6 +1274,17 @@ export const MIGRATIONS: readonly { version: number; sqliteOnly?: boolean; state
       )`,
     ],
   },
+  {
+    version: 44,
+    sqliteOnly: true,
+    // A request to understand the owner's words precedes any WorkItem or Run.
+    statements: [
+      `create table if not exists pa24.requirement_request (
+        id text primary key,
+        record jsonb not null
+      )`,
+    ],
+  },
 ];
 
 /** Only migrations available to this backend can be applied or expected on restore. */

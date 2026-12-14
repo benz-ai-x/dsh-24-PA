@@ -97,7 +97,7 @@ it.each(['已有工作区', '新建后重启'])('%s的空白会话恢复后，�
       ['tencent-docs', 'get_content', { file_id: 'D123' }],
       ['tencent-docs', 'get_content', { file_id: 'empty' }],
     ]);
-    expect(model.requests).toEqual([]);
+    expect(model.requests).toMatchObject([{ requirement:true, tools:[], toolResults:[] }]);
   } finally {
     await host?.stop({ keepRoot: true });
     await model?.close();

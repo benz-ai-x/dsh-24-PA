@@ -295,6 +295,9 @@ try {
   assert.equal((await desktop()).goalPreview,undefined);
   assert.equal((await desktop()).items.length,0);
   report.explicitRequests = model.requests.length;
+  report.requirementRequests = model.requirements.length;
+  assert.equal(report.requirementRequests, 1);
+  assert.equal(JSON.parse(model.requirements[0].lastUserText).text, '飞书和企业微信');
   // Reopen the same profile with its actual saved directory missing. The
   // registry may still list it. Selecting that path must not initialize it.
   await send('Page.navigate', { url: 'about:blank' });
