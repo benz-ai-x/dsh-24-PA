@@ -107,7 +107,7 @@ it('S58–S60 真实晨报与周报，草稿只读试用、发布、启用、页
   await action({ type: 'source.check', sourceId: 'legacy-todo-wecom' });
   const before = await readFile(state + '.calls.jsonl', 'utf8');
   const checked = await api('apps.preview', { id, purpose: 'trial' });
-  expect(checked.permissions).toEqual([{ domain: 'todo', name: '企微原待办来源', nameEn: 'WeCom task list' }]);
+  expect(checked.permissions).toEqual([{ id:'legacy-todo-wecom', domain: 'todo', name: '企微原待办来源', nameEn: 'WeCom task list' }]);
   expect(await readFile(state + '.calls.jsonl', 'utf8')).toBe(before);
   const sample = await trial(id);
   expect(sample.result).toContain('首份合成核对表');
@@ -139,6 +139,9 @@ it('S58–S60 真实晨报与周报，草稿只读试用、发布、启用、页
   await expect(action({ ...enable, schedule: { ...schedule, time: '01:03' } })).rejects.toThrow();
   const [one, other] = await Promise.all([action(enable), action({ ...enable, requestId: randomUUID() })]);
   expect(one.plan.id).toBe(other.plan.id);
+  const existing = await api('plans.preview', {id:one.plan.id,rebind:true});
+  expect(existing.sourceLabels).toEqual([{ id:'legacy-todo-wecom',name:'企微原待办来源',nameEn:'WeCom task list' }]);
+  expect(existing.sourceLabels).toEqual(preview.sourceLabels);
   expect(one.plan.schedule_id).toBeTruthy();
   expect((await api('plans', { skillId: id })).total).toBe(1);
   await restart();

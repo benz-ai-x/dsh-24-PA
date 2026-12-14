@@ -3,6 +3,8 @@ import { calendarReadMetadata, hasCalendarReturn, planReadMetadata } from './run
 import { randomUUID } from 'node:crypto';
 import type { DshContext } from './host.js';
 import type { PaRuntime } from './runtime.js';
+import type { TaskPlanAuthorization } from './task-plan.js';
+import { effectiveSources, targetDisplayLabel } from './source-config.js';
 import type { Repos, WorkItemRow } from './repo.js';
 import { DIGEST_UNCONFIRMED_GRACE_MS } from './digest-service.js';
 import { ConfigError, CONFIG_FIELDS } from './config.js';
@@ -175,9 +177,9 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
             if (endpoint === E.planSummary) return respond({ ok: true, value: await runtime.taskPlans.summary(payload) });
             if (endpoint === E.plan) return respond({ ok: true, value: await runtime.taskPlans.inspect(payload) });
             if (endpoint === E.planDraft) return respond({ ok: true, value: await runtime.taskPlans.draft(payload) });
-            if (endpoint === E.planPreview) return respond({ ok: true, value: await runtime.taskPlans.preview(payload) });
-            if (endpoint === E.planSettingsPreview) return respond({ ok: true, value: await runtime.taskPlans.settingsPreview(payload) });
-            if (endpoint === E.planMigrationPreview) return respond({ ok: true, value: await runtime.taskPlans.migrationPreview(payload) });
+            if (endpoint === E.planPreview) return respond({ ok: true, value: planLabels(runtime, await runtime.taskPlans.preview(payload)) });
+            if (endpoint === E.planSettingsPreview) return respond({ ok: true, value: planLabels(runtime, await runtime.taskPlans.settingsPreview(payload)) });
+            if (endpoint === E.planMigrationPreview) return respond({ ok: true, value: planLabels(runtime, await runtime.taskPlans.migrationPreview(payload)) });
             if (endpoint === E.runHistory) return respond({ ok: true, value: await runtime.runHistory.list(payload) });
             if (endpoint === E.runSummary) return respond({ ok: true, value: await runtime.runHistory.summary(payload) });
             if (endpoint === E.runExport) return respond({ ok: true, value: await runtime.runHistory.export(payload) });
@@ -185,7 +187,7 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
             if (endpoint === E.workerRun) return respond({ ok: true, value: await runtime.workerRuns.inspect(payload) });
             if (endpoint === E.projectMeetings) return respond({ ok: true, value: await runtime.meetingWorkspace({ action: 'list', workspaceBinding: payload.workspaceBinding }) });
             if (endpoint === E.workInspect) return respond({ ok: true, value: await runtime.runHistory.work(payload) });
-            if (endpoint === E.planRunPreview) return respond({ ok: true, value: await runtime.planEngine.previewRun(payload) });
+            if (endpoint === E.planRunPreview) return respond({ ok: true, value: planLabels(runtime, await runtime.planEngine.previewRun(payload)) });
             if (endpoint === E.sources) return respond({ ok: true, value: await runtime.sourcesSnapshot(payload) });
             if (endpoint === E.home) return respond({ ok: true, value: await runtime.homeSnapshot(payload) });
             if (endpoint === E.calendar) return respond({ ok: true, value: await runtime.calendarSnapshot(payload) });
@@ -235,6 +237,14 @@ function str(value: unknown): string | undefined {
 function panelWork(repos: Repos, work: WorkItemRow[]) {
   return Promise.all(work.map(async item => await hasCalendarReturn(repos, item) ? calendarReadMetadata(item)
     : await isPlanReadWork(repos, item) ? planReadMetadata(item) : item));
+}
+
+// Keep presentation labels out of authorization snapshots and confirmation hashes.
+function planLabels(runtime: PaRuntime, value: { authorization?: TaskPlanAuthorization | null; workspaceBinding: string }) {
+  if (!value.authorization || runtime.config?.storage !== 'sqlite') return value;
+  const { entries } = effectiveSources(runtime.config);
+  const targets = [...(value.authorization.readTargets ?? []), ...value.authorization.targets.map(row => row.target)];
+  return { ...value, sourceLabels: targets.map(target => targetDisplayLabel(entries, target)) };
 }
 
 async function snapshot(runtime: PaRuntime): Promise<Record<string, unknown>> {

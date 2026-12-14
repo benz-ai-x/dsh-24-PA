@@ -233,7 +233,7 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
     missingEn.push('Only verified sources authorized for the original schedule are included. Check that schedule for missing calendars or task lists.');
   }
   const report = await trialReport({title:'工作晨报',goal:'',steps:'',output:'',period:'day',sources:['calendar','todo']},
-    schedule.timeZone, targets, missing, {calendar:runtime.sourceCalendar,todo:runtime.sourceTodo}, missingEn);
+    schedule.timeZone, targets, missing, {calendar:runtime.sourceCalendar,todo:runtime.sourceTodo}, missingEn, trial.permissions);
   const previous = await services.previous(report.first, schedule.timeZone, targets.filter(target => report.facts.some(row => row.sourceId === target.sourceId)));
   const text = morningCopy(report, previous), textEn = morningCopy(report, previous, true);
   scope.active();

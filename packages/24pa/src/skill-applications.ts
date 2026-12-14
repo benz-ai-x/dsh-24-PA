@@ -12,7 +12,8 @@ import { captureRunSkill } from './skill-selection.js';
 import { readSkillFile, parseSkillMarkdown } from './skill-package.js';
 import { applicationDraft, applicationMarkdown, applicationSchedule, composeRequest, MORNING_APPLICATION, type AppDraft, type AppSchedule } from './skill-app-draft.js';
 import { applicationPlanForm, applicationPlanMatch, enableApplicationPlan } from './skill-app-plan.js';
-import { englishSourceName, trialReport } from './skill-app-trial.js';
+import { trialReport } from './skill-app-trial.js';
+import { sourceDisplayLabel, targetDisplayLabel } from './source-config.js';
 
 type Input = Record<string, unknown>;
 type Gap = { code: 'unpublished'|'otherApps'|'grant'|'connection'|'scope'; text: string };
@@ -30,10 +31,6 @@ interface Dependencies {
 
 const labels = { calendar: '日程', todo: '待办' };
 const worker = { calendar: 'calendar', todo: 'tasks' };
-function sourceLabel(entries: Array<{ id:string; name:string }>, target: SourceTarget) {
-  const name = entries.find(entry => entry.id === target.sourceId)?.name ?? target.sourceId;
-  return { name, nameEn:englishSourceName(target, name) };
-}
 function trialGap(item: TrialGap) {
   if (item.code === 'disabled') return { ...item,
     textEn: `${item.domain === 'todo' ? 'Tasks' : 'Calendars'} are not connected or enabled. This preview skips them.` };
@@ -131,11 +128,11 @@ export class SkillApplications {
       for (const source of selected) {
         const target = await this.deps.registry.storedReadTarget(source.id);
         if (target) targets.push(target);
-        else missing.push({ code:'unchecked', domain, name:source.name, nameEn:englishSourceName(source, source.name),
+        else missing.push({ code:'unchecked', domain, ...sourceDisplayLabel(source),
           text:source.name + '尚未核对读取权限，本次不读取。' });
       }
     }
-    const permissions = targets.map(target => ({ domain:target.domain, ...sourceLabel(entries, target) }));
+    const permissions = targets.map(target => ({ domain:target.domain, ...targetDisplayLabel(entries, target) }));
     const fingerprint = hash(['trial', view.fingerprint, ctx.permission, ctx.config.timeZone, missing, targets.map(({ checkedAt, ...target }) => target)]);
     return { id: view.id, purpose: 'trial' as const, versionId: view.versionId, trialCount: view.trialCount, permissions, missing: missing.map(trialGap),
       targets, timeZone: ctx.config.timeZone, workspaceBinding: ctx.binding, fingerprint, usesModel: true,
@@ -174,7 +171,7 @@ export class SkillApplications {
     if (proposal.authorization.skill.versionId !== selection.versionId) throw changed();
     const match = await applicationPlanMatch(ctx.repos, proposal, input);
     const fingerprint = hash(['enable', ctx.permission, view.fingerprint, proposal.fingerprint, common.firstAt, input.planId, input.expectedRevision]);
-    const sourceLabels = (proposal.authorization.readTargets ?? []).map(target => ({id:target.sourceId, ...sourceLabel(entries, target)}));
+    const sourceLabels = (proposal.authorization.readTargets ?? []).map(target => targetDisplayLabel(entries, target));
     return { proposal, match, view: { ...proposal, ...common, sourceLabels, existingPlanId: match.plan?.id, fingerprint } };
   }
 
@@ -203,7 +200,7 @@ export class SkillApplications {
           if (check.fingerprint !== input.fingerprint) throw changed();
           await ctx.repos.skillRuns.checkNewWork(opened.selection.runSkillId);
           const report = await trialReport(opened.view.draft, check.timeZone, check.targets, check.missing.map(item => item.text),
-            this.deps, check.missing.map(item => item.textEn));
+            this.deps, check.missing.map(item => item.textEn), check.permissions);
           return this.deps.runs.applicationTrial({ workspaceBinding: ctx.binding, selection: opened.selection, report, requestId, hash: receipt });
         }
         const operation = { requestId: 'application:' + requestId, requestHash: receipt };

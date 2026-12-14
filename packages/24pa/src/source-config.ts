@@ -122,6 +122,34 @@ export interface LegacySourceConfiguration {
   todoChannel: SourcePlatform;
 }
 
+function legacyLabel(domain: SourceDomain, platform: SourcePlatform) {
+  return (platform === 'feishu' ? '飞书' : '企微') + (domain === 'calendar' ? '原日历来源' : '原待办来源');
+}
+
+function migratedId(source: SourceRegistration) {
+  return `${source.id}-${sourceScopeFingerprint(source).slice(0, 12)}`;
+}
+
+/** A custom source with the same display name is still owner-authored. */
+export function hasLegacyLabel(source: SourceRegistration) {
+  const { domain, platform, name } = source;
+  if (name !== legacyLabel(domain, platform)) return false;
+  const id = `legacy-${domain}-${platform}`;
+  return source.id === id || source.id === migratedId({ ...source, id });
+}
+
+export function sourceDisplayLabel(source: SourceRegistration) {
+  const { id, name, domain, platform } = source;
+  const nameEn = hasLegacyLabel(source)
+    ? (platform === 'feishu' ? 'Feishu' : 'WeCom') + (domain === 'calendar' ? ' calendar' : ' task list') : name;
+  return { id, name, nameEn };
+}
+
+export function targetDisplayLabel(entries: SourceRegistration[], target: { sourceId:string; platform:SourcePlatform; domain:SourceDomain }) {
+  const source = entries.find(entry => entry.id === target.sourceId && entry.platform === target.platform && entry.domain === target.domain);
+  return source ? sourceDisplayLabel(source) : { id:target.sourceId, name:target.sourceId, nameEn:target.sourceId };
+}
+
 /** Deterministic, local-only migration; an explicit empty registry stays empty. */
 export function effectiveSources(config: LegacySourceConfiguration): SourceConfiguration {
   if (config.sources) return config.sources;
@@ -130,7 +158,7 @@ export function effectiveSources(config: LegacySourceConfiguration): SourceConfi
     const resourceId = platform === 'wecom' ? 'authorized' : kind === 'calendar' ? config.calendarId : config.tasklistId;
     return {
       id: `legacy-${kind}-${platform}`, domain: kind, platform,
-      name: `${platform === 'feishu' ? '飞书' : '企微'}${kind === 'calendar' ? '原日历来源' : '原待办来源'}`,
+      name: legacyLabel(kind, platform),
       purpose: 'personal', ownerId: platform === 'feishu' ? config.ownerOpenId : '',
       resourceKind: platform === 'wecom' ? 'authorized_scope' : kind === 'calendar' ? 'calendar' : 'tasklist',
       resourceId, filter: 'all', access: 'readwrite', enabled: true,
@@ -151,7 +179,7 @@ export function migrateLegacySourceChange(before: LegacySourceConfiguration, aft
     const match = entries.find(row => row.domain === source.domain && row.platform === source.platform && row.ownerId === source.ownerId
       && row.resourceKind === source.resourceKind && row.resourceId === source.resourceId);
     if (match) { defaults[source.domain] = match.id; continue; }
-    const id = entries.some(row => row.id === source.id) ? `${source.id}-${sourceScopeFingerprint(source).slice(0, 12)}` : source.id;
+    const id = entries.some(row => row.id === source.id) ? migratedId(source) : source.id;
     entries.push({ ...source, id }); defaults[source.domain] = id;
   }
   return { ...old, entries, defaults };

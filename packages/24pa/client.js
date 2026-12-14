@@ -3589,7 +3589,22 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', disabled: busy || !confirmed || detail.unresolvedOperations.length > 0, onClick: save }, L('保存核对并结束本次运行', 'Save findings and close run')));
         }
 
-        const skillProgress = run => run.trial ? L(run.progress || runStatusLabel(run.status),runStatusLabel(run.status)) : run.progress;
+        function skillProgress(run, statusShown = false) {
+          const status = runStatusLabel(run.status);
+          const text = run.progress || status;
+          if (!run.trial || displayLocale() !== 'en-US') return statusShown && text === status ? null : h('p', null, text);
+          if (!run.progress || !['failed','needs_reconciliation','timed_out'].includes(run.status)) {
+            return statusShown ? null : h('p', null, status);
+          }
+          const advice = run.status === 'needs_reconciliation' ? 'Check the original session before doing anything else. Do not resubmit this trial.'
+            : run.status === 'timed_out' ? 'The trial timed out. Review the original run before retrying.'
+            : /^启动未完成/.test(text) ? 'The trial could not start. Review the original error before retrying.'
+            : 'The trial failed. Review the original error for details.';
+          const reason = knownText(text);
+          return h(React.Fragment, null, h('p', null, reason ? advice + ' ' + reason : advice),
+            reason !== text && h('details', null, h('summary', null, L('原始错误','Original error')),
+              h('pre', { className:'pa24-json' }, text)));
+        }
         const skillResult = run => L(run.result,run.resultEn || run.result);
         function SkillRunControls({ data, binding, detailOnly = false, initialRunId = null, openWork, section = 'all', tz }) {
           const overview = section === 'all' || section === 'overview', deliveryView = section === 'all' || section === 'delivery', diagnosticsView = section === 'all' || section === 'diagnostics';
@@ -3712,7 +3727,7 @@ window.__ModuleLoader__.load({
             selected && !detail && h('p', { role: 'status' }, L('正在读取运行详情…', 'Reading run…')),
             detail && h('div', { className: 'pa24-note' },
               overview && h(React.Fragment, null,
-                h('h4', null, status(detail.run.status)), skillProgress(detail.run) !== status(detail.run.status) && h('p', null, skillProgress(detail.run)),
+                h('h4', null, status(detail.run.status)), skillProgress(detail.run, true),
                 detail.execution ? h('div', { className: 'pa24-note' },
                   h('p', null, L('累计执行 ', 'Active execution ') + (detail.execution.executionMs / 1000).toFixed(1) + L(' 秒 · 剩余 ', ' s · Remaining ') + (detail.execution.remainingMs / 1000).toFixed(1) + L(' 秒', ' s')),
                   h('p', { className: 'pa24-meta' }, L('排队 ', 'Queued ') + (detail.execution.queuedMs / 1000).toFixed(1) + L(' 秒 · 等待 ', ' s · Waiting ') + (detail.execution.waitingMs / 1000).toFixed(1) + L(' 秒', ' s')),
@@ -7446,7 +7461,7 @@ window.__ModuleLoader__.load({
           }, [binding, id, helpers.offline]);
           return h('section', { className:'pa24-card', 'data-testid':'studio-result' },
             h('h3', null, L('试运行结果', 'Trial result')),
-            h('p', { role:'status' }, problem || (record ? skillProgress(record)
+            h('div', { role:'status' }, problem || (record ? skillProgress(record)
               : L('正在核对执行记录…','Reading execution record…'))),
             record?.result && h('pre', { className:'pa24-json' }, skillResult(record)),
             deskButton(L('查看运行与停止操作','Run details and stop controls'), () => helpers.openRuns({ range:'all' }, { id, skillId:record?.skill_id, createdAt:record?.created_at, source:'trial', title:L('试运行','Trial') })));

@@ -382,6 +382,21 @@ describe('M02 管理界面', () => {
     expect(container.textContent).toContain('Read-only trial\nFeishu calendar\n原始正文');
     expect(container.textContent).not.toMatch(/本次执行已完成|只读试运行 · 未外发|飞书原日历来源/);
   });
+  it.each([
+    ['failed', '启动未完成：会话初始化被中断', 'The trial could not start'],
+    ['needs_reconciliation', '启动未完成：超时；请核对原会话，不重复提交。', 'Check the original session'],
+    ['failed', '未知执行异常甲', 'The trial failed'],
+  ])('试运行 %s 详情保留诊断原文并说明如何核对 %s', async (status, progress, advice) => {
+    Object.assign(run.run, { trial:true, status, progress, result:null });
+    await open('运行记录');
+    await click(button('查看执行与投递'));
+    expect(container.textContent).toContain(progress);
+    language = 'en'; await click(managerButton('刷新'));
+    expect(container.textContent).toContain(advice);
+    const diagnostic = [...container.querySelectorAll('details')].find(node => node.querySelector('summary')?.textContent === 'Original error');
+    expect(diagnostic?.open).toBe(false);
+    expect(diagnostic.querySelector('pre').textContent).toBe(progress);
+  });
   it('运行列表、详情和发生记录用中英文区分晨报试送、试运行、普通手工与到点触发', async () => {
     run.planEvidence = { source: 'manual', test_delivery: true, triggerId: 'sample-trigger', runId: 'run-a', status: 'started' };
     await open('运行记录');

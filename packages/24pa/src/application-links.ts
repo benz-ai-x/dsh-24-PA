@@ -2,6 +2,7 @@ import type { HealthEvidence, HealthRepo } from './repo/health.js';
 import type { WecomChannels } from './wecom-channels.js';
 import { wecomFailure } from './wecom.js';
 import type { SourceRegistry } from './source-registry.js';
+import { hasLegacyLabel } from './source-config.js';
 import type { ConnectionHealth } from './connection-health.js';
 import { mcpServerState } from './local-tool-access.js';
 import type { DshContext } from './host.js';
@@ -63,9 +64,7 @@ export function appEvidence(snapshot: Awaited<ReturnType<ConnectionHealth['snaps
     // grant. Discard prior verdicts when the evidence no longer applies.
     const capability = (action: 'create' | 'update') => source.access === 'read' ? 'denied'
       : state === 'verified' && source.access === 'readwrite' ? evidence?.capabilities[action] ?? 'unknown' : 'unknown';
-    const migratedLabel = id === 'legacy-' + domain + '-' + platform &&
-      name === (platform === 'feishu' ? '飞书' : '企微') + (domain === 'calendar' ? '原日历来源' : '原待办来源');
-    return { id, domain, name, platform, legacy: catalog.legacy || migratedLabel, state, checkedAt, primary: catalog.config.defaults[domain] === id,
+    return { id, domain, name, platform, legacy: catalog.legacy || hasLegacyLabel(source), state, checkedAt, primary: catalog.config.defaults[domain] === id,
       create: capability('create'), update: capability('update') };
   });
   return { proofs, sources, changed: !!snapshot.identity?.changed, feishuChanged: !!snapshot.feishuChanged };

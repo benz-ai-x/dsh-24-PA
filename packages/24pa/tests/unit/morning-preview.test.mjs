@@ -5,15 +5,21 @@ import { routingFixture } from '../helpers/routing-runtime.mjs';
 import { localDay } from '../../lib/calendar-time.js';
 import { sourceObjectId } from '../../lib/repo/source-projection.js';
 import { morningCopy, morningVoice, listenMorning, trialStatus } from '../../lib/morning-preview.js';
-import { englishSourceName } from '../../lib/skill-app-trial.js';
+import { sourceDisplayLabel, migrateLegacySourceChange } from '../../lib/source-config.js';
 
 it('英文只翻译预设编号、平台、领域和名称全部相符的旧来源', () => {
-  const todo = { sourceId:'legacy-todo-wecom', domain:'todo',platform:'wecom' }, name = '企微原待办来源';
-  expect(englishSourceName(todo,name)).toBe('WeCom task list');
-  for (const change of [{sourceId:'my-list'},{domain:'calendar'},{platform:'feishu'}]) {
-    expect(englishSourceName({...todo,...change},name)).toBe(name);
+  const todo = { id:'legacy-todo-wecom', domain:'todo',platform:'wecom',name:'企微原待办来源' };
+  expect(sourceDisplayLabel(todo).nameEn).toBe('WeCom task list');
+  for (const change of [{id:'my-list'},{domain:'calendar'},{platform:'feishu'}]) {
+    expect(sourceDisplayLabel({...todo,...change}).nameEn).toBe(todo.name);
   }
-  expect(englishSourceName(todo,'我的待办')).toBe('我的待办');
+  expect(sourceDisplayLabel({...todo,name:'我的待办'}).nameEn).toBe('我的待办');
+  const old = {sources:null,ownerOpenId:'owner',calendarId:'primary',calendarChannel:'feishu',todoChannel:'feishu',tasklistId:'list'};
+  const next = migrateLegacySourceChange(old,{...old,calendarId:'calendar-2'});
+  const changed = next.entries.find(row => row.id === next.defaults.calendar);
+  expect(changed.id).toMatch(/^legacy-calendar-feishu-[a-f0-9]{12}$/);
+  expect(sourceDisplayLabel(changed).nameEn).toBe('Feishu calendar');
+  expect(sourceDisplayLabel({...changed,id:'legacy-calendar-feishu-aaaaaaaaaaaa'}).nameEn).toBe(changed.name);
 });
 
 const date = '2026-12-14', zone = 'Asia/Shanghai';
