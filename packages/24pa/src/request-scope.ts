@@ -13,7 +13,7 @@ export const dateOrTime = /^(?:每个?|本|这|工作日|周|星期|礼拜|日|�
 const reportReference = /(?:这(?:一)?份|本份|该)(?:工作)?报告/;
 
 // Pausing delivery leaves scheduled generation available for local use.
-const pausedDelivery = /(?:暂停|停止|停用|关闭|关掉)的?(?:所有|全部)?定时(?:推送|发送|投递|通知)/;
+const pausedDelivery = /(?:暂停|停止|停用|关闭|关掉)的?(?:所有|全部)?定时(?:推送|发送|投递|通知)|定时(?:推送|发送|投递|通知)(?:暂停|停止|停用|关闭|关掉)/;
 
 export function reportFrequency(text: string) {
   const weekly = /每(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.exec(text);
@@ -177,15 +177,21 @@ const deliveryVerb = /(?<!开)发(?!布|票|货|展|现|生|行)|推(?=送|给|�
 export const sending = new RegExp(declinedSend.source + '|' + deliveryVerb.source, 'i');
 export const local = /(?:仅|只)(?:在|限于|留在)?(?:本地|工作区)|(?:仅|只)(?:在|限于)(?:当前|我的|本)?工作区|(?:仅|只)(?:保留|保存|存|留)|(?:保存|留|存)(?:在|到|于)?(?:当前|我的|本)?工作区|工作区(?:内)?(?:保存|留存)|本地保存|save locally|(?:workspace|local|save)[ -]only|save (?:it )?(?:to|in) (?:my |the )?workspace/i;
 
-export function deliveryExclusions(clauses: string[]) {
-  if (clauses.some(c => local.test(c) && !negative.test(c))) return [...names];
+export function deliveryScope(clauses: string[]) {
+  // “发到飞书并停止定时推送到企微” has two independent predicates.
+  // Use the same split for the destination and the exclusions, in either order.
+  const paused = (c: string) => pausedDelivery.test(c.replace(reportReference,''));
+  const parts = clauses.flatMap(c => paused(c)
+    ? c.split(/(?:并且|并|同时|且|以及|和|也)(?=暂停|停止|停用|关闭|关掉|把|发|推送|投递|改发)/) : [c]);
+  const allowed = parts.filter(c => !negative.test(c) && !paused(c)).join('，');
+  if (clauses.some(c => local.test(c) && !negative.test(c))) return { allowed, excluded: [...names] };
   const excluded = new Set<Channel>();
-  for (const clause of clauses) {
-    if (!negative.test(clause) && !pausedDelivery.test(clause.replace(reportReference,''))) continue;
+  for (const clause of parts) {
+    if (!negative.test(clause) && !paused(clause)) continue;
     const delivery = sending.test(clause);
     if (!delivery && /读|查|看|日历|日程|待办|\b(?:read|check|calendar|tasks?)\b/i.test(clause)) continue;
     const mentioned = names.filter(name => channels[name].test(clause));
     for (const name of !mentioned.length && delivery ? names : mentioned) excluded.add(name);
   }
-  return Array.from(excluded);
+  return { allowed, excluded: Array.from(excluded) };
 }

@@ -1,4 +1,4 @@
-import { accounts, connect, deliveryExclusions, inConnectionList, isAppList, lookup, negative, oneOff, remainingRequest, sending, separateRestrictions } from './request-scope.js';
+import { accounts, connect, deliveryScope, inConnectionList, isAppList, lookup, negative, oneOff, remainingRequest, sending, separateRestrictions } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
@@ -183,7 +183,7 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
       || /改(?:为|成)?(?:发|推送|投递)|\binstead\b/i.test(c) && sending.test(c)));
     // Keep exclusions with the draft. Missing recipient information alone
     // would let a notification preference reintroduce an excluded channel.
-    const excludedChannels = deliveryExclusions(clauses);
+    const { excluded: excludedChannels } = deliveryScope(clauses);
     const target = delivery && sourceOf(delivery);
     if (positive.some(c => /语音|朗读|播报|\b(?:audio|voice|spoken)\b/i.test(c))) items.push(step('voice'));
     items.push({ ...step('brief'), kind: 'brief', title: '工作晨报', ...(time && { time }), ...(repeat && { repeat }),
