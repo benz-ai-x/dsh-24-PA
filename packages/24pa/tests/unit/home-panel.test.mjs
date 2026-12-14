@@ -845,7 +845,8 @@ async function reviewMorningDraft(load = async app => app) {
   await showDesktop(desktop,({op,itemId,schedule:form}) => {
     if (op === 'morning_listen') desktop.goalProofs = {[brief.sourceId]:{voice:{state:'generated',checkedAt:'2026-11-01T00:30:00Z'}}};
     if (op === 'morning_save') { stored.schedule = form; stored.revision++; }
-    return {ok:true,value:{workspaceBinding:binding,itemId:itemId || brief.id,...stored,timeZone:zone,
+    const draftVersion = JSON.stringify([stored.itemId || itemId || brief.id,stored.schedule]);
+    return {ok:true,value:{workspaceBinding:binding,itemId:itemId || brief.id,...stored,timeZone:zone,draftVersion,
       voice:{available:true,engine:'melo',speed:1,sample:'试听',fingerprint:'sample'}}};
   },emptyResponse('applications'));
   const read = fetch.getMockImplementation();
@@ -889,7 +890,7 @@ it('查看与调整中打开原晨报草稿，保留暂缓信息和试听证据�
   expect(lastRequest('action')).toBeUndefined();
 });
 
-async function editMorningField(id, value) {
+async function change(id, value) {
   await act(async () => {
     const node = metric(id);
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value').set.call(node, value);
@@ -904,8 +905,8 @@ async function returnFromTasks() {
 
 it('晨报时间和接收渠道跨页面保留，其他交办更新不丢输入，保存后不重复套用旧表单', async () => {
   const stored = await reviewMorningDraft();
-  await editMorningField('studio-time','09:15');
-  await editMorningField('studio-channel','wecom');
+  await change('studio-time','09:15');
+  await change('studio-channel','wecom');
   stored.revision++;
   await returnFromTasks();
   expect(metric('studio-time').value).toBe('09:15');
@@ -925,9 +926,48 @@ it('晨报时间和接收渠道跨页面保留，其他交办更新不丢输入�
   expect(metric('studio-time').value).toBe('10:40');
 });
 
+it('从应用列表编辑晨报，切页保留输入，默认草稿换成相同安排时不覆盖新对象', async () => {
+  const stored = await reviewMorningDraft();
+  await click(metric('studio-morning'));
+  await change('studio-time','09:25');
+  await change('studio-channel','wecom');
+  await returnFromTasks();
+  expect(metric('studio-time').value).toBe('09:25');
+  expect(metric('studio-channel').value).toBe('wecom');
+  expect(metric('morning-save').disabled).toBe(false);
+  stored.itemId = 'other';
+  stored.revision++;
+  await returnFromTasks();
+  expect(metric('studio-time').value).toBe('09:25');
+  expect(metric('morning-save').disabled).toBe(true);
+  expect(metric('morning-load').disabled).toBe(true);
+  await click(metric('morning-reload'));
+  expect(metric('studio-time').value).toBe('07:30');
+  expect(deskRequests().every(row => row.op === 'morning_read')).toBe(true);
+});
+
+it('预览核对已存草稿，其他交办更新后仍可保存，与原草稿冲突则不覆盖', async () => {
+  const stored = await reviewMorningDraft();
+  await change('studio-time','09:15');
+  stored.revision++;
+  await click(metric('morning-load'));
+  expect(metric('studio-time').value).toBe('09:15');
+  expect(metric('morning-save').disabled).toBe(false);
+  await click(metric('morning-save'));
+  expect(deskRequests().at(-1)).toMatchObject({op:'morning_save',expectedRevision:1,schedule:{time:'09:15'}});
+  const draftVersion = JSON.stringify(['specific',stored.schedule]);
+  stored.schedule = {...stored.schedule,time:'10:40',voice:false};
+  stored.revision++;
+  await click(metric('morning-load'));
+  expect(deskRequests().at(-1)).toMatchObject({op:'morning_preview',draftVersion});
+  expect(metric('morning-save').disabled).toBe(true);
+  await click(metric('morning-reload'));
+  expect(metric('studio-time').value).toBe('10:40');
+});
+
 it('同一晨报已被其他入口修改时保留输入供核对，不用新版本提交旧表单', async () => {
   const stored = await reviewMorningDraft();
-  await editMorningField('studio-time','09:15');
+  await change('studio-time','09:15');
   stored.schedule = {...stored.schedule,time:'10:40'};
   stored.revision++;
   await returnFromTasks();
@@ -940,7 +980,7 @@ it('同一晨报已被其他入口修改时保留输入供核对，不用新版�
 
 it('编辑期间原晨报已经启用时，只显示已关联计划', async () => {
   const stored = await reviewMorningDraft();
-  await editMorningField('studio-time','09:15');
+  await change('studio-time','09:15');
   stored.plan = {id:'plan-original',title:'已确认的工作晨报',active:true,schedule:stored.schedule};
   stored.revision++;
   await returnFromTasks();
@@ -2052,11 +2092,6 @@ it('参数设置保留交办原话和五页输入，错误能定位，预览后�
     return { ok: true, json: async () => ({ ok: true, value: current }) };
   });
   await act(async () => poll());
-  const change = async (key, value) => act(async () => {
-    const node = metric(key), select = node.tagName === 'SELECT';
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value').set.call(node, value);
-    node.dispatchEvent(new win.Event(select ? 'change' : 'input', { bubbles: true }));
-  });
   await change('desktop-compose', '先请你帮我核对原任务');
   await click(metric('nav-preferences'));
   await change('pref-minutes', '0');

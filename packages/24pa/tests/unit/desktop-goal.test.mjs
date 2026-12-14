@@ -95,11 +95,11 @@ it('禁读资料随晨报保留，预览、启用及旧入口都在账号核验�
     const { state } = await call('goal_save',{...draft,confirm:true});
     const [{id:itemId,excludedReads}] = state.items;
     expect(excludedReads).toEqual(['calendar','todo']);
-    const {schedule} = await call('morning_read',{itemId});
+    const {schedule,draftVersion} = await call('morning_read',{itemId});
     const old = await call('preview',{id:itemId,expectedRevision:state.revision});
     expect(old.preview.blocked).toBe(true);
     expect(old.preview.details.join('')).toContain('排除');
-    await expect(call('morning_preview',{itemId,schedule})).rejects.toThrow(/排除/);
+    await expect(call('morning_preview',{itemId,draftVersion,schedule})).rejects.toThrow(/排除/);
     const saved = await call('morning_save',{itemId,schedule,expectedRevision:state.revision,confirm:true});
     await expect(call('morning_enable',{itemId,schedule,expectedRevision:saved.revision,confirm:true,fingerprint:'forged'})).rejects.toThrow(/排除/);
     expect(probe).not.toHaveBeenCalled();
@@ -163,20 +163,20 @@ it('微信即使已绑定，原交办暂缓期间也不能启用投递。仍可�
     const draft = await call('goal_preview',{text:'个人微信稍后再接，工作日早八点把晨报发到我的微信。'});
     const {state} = await call('goal_save',{...draft,confirm:true});
     const [{id},{id:itemId}] = state.items;
-    const {schedule} = await call('morning_read',{itemId});
+    const {schedule,draftVersion} = await call('morning_read',{itemId});
     expect(schedule.channel).toBe('weixin');
     const preview = vi.spyOn(rt.applications,'preview').mockImplementation(async input => input.purpose === 'trial'
       ? {purpose:'trial',targets:[],missing:[],permissions:[]}
       : {purpose:'enable',authorization:{delivery:input.schedule.channel === 'weixin' ? {channel:'weixin',target:'me',generation:'active'} : undefined},
         missing:[],fingerprint:'valid'});
-    await expect(call('morning_preview',{itemId,schedule})).rejects.toThrow(/个人微信已暂缓/);
+    await expect(call('morning_preview',{itemId,draftVersion,schedule})).rejects.toThrow(/个人微信已暂缓/);
     await expect(call('morning_enable',{itemId,schedule,confirm:true,expectedRevision:state.revision,fingerprint:'old'})).rejects.toThrow(/个人微信已暂缓/);
     expect(preview).not.toHaveBeenCalled();
-    const local = await call('morning_preview',{itemId,schedule:{...schedule,channel:'none'}});
+    const local = await call('morning_preview',{itemId,draftVersion,schedule:{...schedule,channel:'none'}});
     expect(local.schedule.channel).toBe('none');
     expect(local.enable.target).toBeUndefined();
     await call('edit',{expectedRevision:state.revision,id,patch:{paused:false}});
-    const restored = await call('morning_preview',{itemId,schedule});
+    const restored = await call('morning_preview',{itemId,draftVersion,schedule});
     expect(restored.enable.target).toBe('me');
     expect(await rt.repos.digests.listPlans()).toEqual([]);
   } finally { await f.cleanup(); }
@@ -203,7 +203,14 @@ it('从晨报编辑器只保存文字时同步暂缓本组语音，可撤销，�
     };
     const voiceSteps = state => state.items.filter(row => row.kind === 'goal' && row.title === 'voice');
     expect(voiceSteps(await save(listen,false))[1]).toMatchObject({listenOnly:true});
+    const before = await call('morning_read',{itemId});
     const textOnly = await save(itemId,false);
+    const probe = vi.spyOn(rt.applications,'preview');
+    const changed = await call('morning_preview',{itemId,draftVersion:before.draftVersion,schedule:before.schedule});
+    expect(changed.draftVersion).not.toBe(before.draftVersion);
+    expect(changed.schedule.voice).toBe(false);
+    expect(changed.enable).toBeUndefined();
+    expect(probe).not.toHaveBeenCalled();
     expect(voiceSteps(textOnly).map(row => !!row.paused)).toEqual([true,false]);
     expect((await call('morning_read',{itemId})).schedule.voice).toBe(false);
     await call('undo',{expectedRevision:textOnly.revision,stepId:textOnly.undo.id,confirm:true});

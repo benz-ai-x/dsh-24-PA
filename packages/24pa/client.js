@@ -7588,13 +7588,13 @@ window.__ModuleLoader__.load({
           const { state, offline, observe } = helpers, binding = state.workspaceBinding;
           // Keep only the owner's edits across navigation. Confirmation and
           // authorization must always come from a fresh preview.
-          const editor = item && !voiceStep ? planRowState(helpers.planStates, JSON.stringify(['brief',binding,item.id]), {}) : null;
+          const editor = voiceStep ? null : planRowState(helpers.planStates, JSON.stringify(['brief',binding,item?.id]), {});
           const [view, setView] = React.useState(null), [form, setForm] = React.useState(null);
           const [notice, setNotice] = React.useState(''), [problem, setProblem] = React.useState('');
           const [busy, setBusy] = React.useState(''), [audio, setAudio] = React.useState(''), [send, setSend] = React.useState(null);
           const pending = React.useRef(null), player = React.useRef(null), draftId = React.useRef(item?.id);
           const edit = editor?.getSnapshot().edit;
-          const conflict = edit && edit.revision !== view?.revision;
+          const conflict = edit && edit.draftVersion !== view?.draftVersion;
           const plan = view?.plan, voice = view?.voice, enable = !conflict && view?.enable, receipt = view?.receipt;
           React.useEffect(() => {
             if (!setDelivery || !item?.planId) return;
@@ -7621,19 +7621,12 @@ window.__ModuleLoader__.load({
               else if (op === 'send' || op === 'send_preview') {
                 setView(old => ({ ...old, receipt:value.receipt })); setSend(null);
               } else {
-                draftId.current = value.itemId || draftId.current;
-                setView(old => ({ ...value, text:value.text ?? old?.text, textEn:value.textEn ?? old?.textEn })); setSend(null);
-                if (editor && (value.plan || op === 'save' || op === 'enable')) editor.update({edit:null});
-                const pendingEdit = editor?.getSnapshot().edit;
-                if (op === 'read' && pendingEdit) {
-                  // The journal revision covers all drafts. Only advance it
-                  // if this draft still has its original saved schedule.
-                  if (JSON.stringify(value.schedule) === JSON.stringify(pendingEdit.base))
-                    editor.update({edit:{...pendingEdit,revision:value.revision}});
-                  setForm(pendingEdit.form);
-                } else if (editor || op !== 'read' || !form || value.plan || view?.workspaceBinding !== binding) {
-                  setForm(value.plan?.schedule || value.schedule);
-                }
+                draftId.current = value.itemId;
+                setView(value); setSend(null);
+                if (value.plan || op === 'save' || op === 'enable') editor?.update({edit:null});
+                else if (op === 'preview' && value.draftVersion !== view.draftVersion)
+                  editor.update({edit:{form,draftVersion:view.draftVersion}});
+                setForm(editor?.getSnapshot().edit?.form ?? value.plan?.schedule ?? value.schedule);
                 if (op === 'save' || op === 'enable') {
                   setNotice(op === 'save' ? L('已保存草稿，尚未启用。重新预览后可启用。', 'Saved as a draft. Review it again to enable it.')
                     : value.plan?.active ? L('已启用定时，未立即发送。', 'Schedule enabled. Nothing sent yet.')
@@ -7672,7 +7665,7 @@ window.__ModuleLoader__.load({
           const destination = channel => ({ none:L('本工作区','This workspace'), feishu:L('飞书本人','You on Feishu'),
             wecom:L('企微本人','You on WeCom'), weixin:L('微信本人','You on WeChat') }[channel]);
           const change = next => {
-            editor?.update({edit:{form:next,base:edit?.base ?? view.schedule,revision:edit?.revision ?? view.revision}});
+            editor.update({edit:{form:next,draftVersion:edit?.draftVersion ?? view.draftVersion}});
             setForm(next); setView({ ...view, enable:null, text:null }); setNotice(''); setProblem('');
           };
           const location = voice.cloud ? L('豆包云端合成，可能按字数计费。', 'Volcengine cloud synthesis may incur per-character fees.')
@@ -7684,8 +7677,8 @@ window.__ModuleLoader__.load({
             partial:L('部分投递失败','Delivery incomplete'), failed:L('未完成，请查看原运行','Check the original run'),
             accepted:L('平台已接收，无法确认本人已读','Accepted by platform. Reading unconfirmed.'),
             owner:L('已由本人确认收到','Receipt confirmed by you') };
-          const preview = () => run('preview', { schedule:form });
-          const confirm = (op, onSaved) => run(op, { schedule:form, expectedRevision:edit?.revision ?? view.revision, requestId:crypto.randomUUID(),
+          const preview = () => run('preview', { schedule:form, draftVersion:view.draftVersion });
+          const confirm = (op, onSaved) => run(op, { schedule:form, expectedRevision:view.revision, requestId:crypto.randomUUID(),
             confirm:true, fingerprint:enable?.fingerprint }, onSaved);
           const sample = h('details', { open:voiceStep || form.voice || undefined },
                 h('summary', null, L('语音与试听', 'Voice and sample')),

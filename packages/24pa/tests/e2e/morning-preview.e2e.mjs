@@ -46,7 +46,7 @@ it('S65 晨报预览、保存草稿、单独启用与原计划试送，重复确
     expect(saved.itemId).toBeTruthy();
     expect((await plans()).total).toBe(0);
     const args={itemId:saved.itemId,schedule};
-    const preview=await api('preview',args);
+    const preview=await api('preview',{...args,draftVersion:saved.draftVersion});
     expect(preview.text).toContain('昨日未记录复盘');
     expect(preview.text).toContain('核对设计稿');
     expect(preview.text).toContain('发送预算表');

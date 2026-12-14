@@ -122,8 +122,8 @@ it('S66 空工作区逐项接入，暂缓待办后换页、绑定消息、查两
     await update({sources,enabledWorkers:['memo','skill','calendar','tasks','digest'],extraBusinessSkills:['daily-planning']});
     for(const row of entries) await api('action',{type:'source.check',sourceId:row.id});
     const params={itemId:brief.id,schedule:{repeat:'weekdays',time:'08:00',channel:'feishu',voice:false}};
-    await desk('morning_save',{...params,expectedRevision:(await api('desktop')).revision,requestId:randomUUID(),confirm:true});
-    const preview=await desk('morning_preview',params);
+    const savedBrief=await desk('morning_save',{...params,expectedRevision:(await api('desktop')).revision,requestId:randomUUID(),confirm:true});
+    const preview=await desk('morning_preview',{...params,draftVersion:savedBrief.draftVersion});
     expect(preview.text).toContain('设计讨论');
     expect(preview.enable.target).toBe('ou_friend');
     expect((await api('plans')).total).toBe(0);

@@ -160,13 +160,18 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   const preferredChannel = original || item?.excludedChannels?.length ? 'none' : config.preferences?.notify ?? 'none';
   const stored = applicationSchedule({ voice: wantsVoice, ...item?.briefSchedule, repeat:item?.repeat ?? item?.briefSchedule?.repeat ?? 'weekdays',
     time:item?.time ?? item?.briefSchedule?.time ?? '08:00', channel:item?.target ?? item?.briefSchedule?.channel ?? preferredChannel }, config.timeZone);
-  const view = async (plan: TaskPlanRow | undefined = original) => ({
-    workspaceBinding, voice, revision:state.revision, itemId:item?.id, timeZone:config.timeZone,
-    schedule:stored,
+  // The journal revision covers every request. Bind the preview to the saved
+  // briefing, independently of the proposed changes and of unrelated edits.
+  const draftVersion = (id = item?.id, schedule = stored) => hash([id, schedule]);
+  const view = async (plan: TaskPlanRow | undefined = original, itemId = item?.id, schedule = stored) => ({
+    workspaceBinding, voice, revision:state.revision, itemId, timeZone:config.timeZone,
+    schedule, draftVersion:draftVersion(itemId, schedule),
     plan:plan ? await planStatus(runtime, plan) : null, receipt:plan ? await receipt(runtime,plan) : null,
   });
   scope.active();
   if (input.op === 'morning_read') return view();
+  if (input.op === 'morning_preview' && (item || input.draftVersion !== undefined) &&
+      input.draftVersion !== draftVersion()) return view();
   if (input.op === 'morning_listen') {
     // A sample from the editor of this specific brief also belongs to its
     // voice step. A standalone sample must never complete an unrelated goal.
@@ -220,7 +225,7 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
       return row;
     }) : [...state.items, draft];
     const saved = await desktopCommit(scope,{ expectedRevision:state.revision, requestId:input.requestId, origin:'panel', label:'保存晨报草稿', items });
-    return { ...await view(), itemId:draft.id, schedule, revision:saved.revision };
+    return { ...await view(undefined,draft.id,schedule), revision:saved.revision };
   }
   if (!['morning_preview','morning_enable'].includes(String(input.op))) throw changed();
   if (schedule.channel !== 'none')
