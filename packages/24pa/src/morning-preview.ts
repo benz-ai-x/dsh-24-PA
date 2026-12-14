@@ -147,13 +147,16 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   const state = await desktopRead(scope);
   const briefs = state.items.filter(i => i.kind === 'brief' && !i.done);
   const drafts = briefs.filter(i => !i.planId);
-  const item = input.itemId ? briefs.find(i => i.id === input.itemId)
-    : input.planId ? briefs.find(i => i.planId === input.planId) : drafts.length === 1 ? drafts[0] : undefined;
-  if (input.itemId && !item) throw changed();
+  const selected = input.itemId ? briefs.find(i => i.id === input.itemId)
+    : !input.planId && drafts.length === 1 ? drafts[0] : undefined;
+  if (input.itemId && !selected) throw changed();
   const plans = (await runtime.repos!.digests.listPlans() as TaskPlanRow[]).filter(row => !row.recycled_at && serviceKind(row) === 'morning');
-  const requestedId = input.planId ?? item?.planId;
-  const original = requestedId ? plans.find(p => p.id === requestedId) : item ? undefined : plans[0];
-  if (requestedId && (!original || item && requestedId !== item.planId)) throw changed();
+  const requestedId = input.planId ?? selected?.planId;
+  const original = requestedId ? plans.find(p => p.id === requestedId) : selected ? undefined : plans[0];
+  if (requestedId && (!original || selected && requestedId !== selected.planId)) throw changed();
+  // A default plan and an explicitly selected plan share the same source
+  // briefing, its exclusions and its version.
+  const item = selected ?? (original && briefs.find(i => i.planId === original.id));
   const voiceStep = item?.sourceId ? state.items.find(i =>
     i.kind === 'goal' && i.sourceId === item.sourceId && i.title === 'voice') : undefined;
   const wantsVoice = item?.target === 'feishu' && !!voiceStep && !voiceStep.paused && !voiceStep.listenOnly;

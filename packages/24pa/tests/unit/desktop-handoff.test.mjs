@@ -62,6 +62,15 @@ it('首份晨报原交办启用后换日历或换号，预览不扩展范围、�
   expect(shown.enable.needsSave).toBe(false);
   const enabled = await api('enable',{schedule,requestId:randomUUID(),confirm:true,expectedRevision:shown.revision,fingerprint:shown.enable.fingerprint});
   const planId = enabled.plan.id;
+  // Opening the built-in app without a selection, then following its plan,
+  // must resolve the same briefing as the original request.
+  const fromList = await api('read',{itemId:undefined});
+  expect(fromList.plan.id).toBe(planId);
+  const fromPlan = await api('preview',{itemId:undefined,planId:fromList.plan.id,
+    draftVersion:fromList.draftVersion,schedule:fromList.plan.schedule});
+  expect(fromPlan.text).toBeTruthy();
+  expect(fromList).toMatchObject({itemId:brief.id,draftVersion});
+  expect(fromPlan).toMatchObject({itemId:brief.id,draftVersion});
   const original = await f.rt.repos.taskPlans.get(planId);
   const calendar = original.task_authorization.readTargets.find(t => t.domain === 'calendar');
   expect(calendar).toBeTruthy();
