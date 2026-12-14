@@ -20,7 +20,7 @@ const scheduledDelivery = '定时(?:推送|发送|投递|通知)';
 // the nouns “时间”, “时长” and “时事” introduce another source.
 const conjunction = '(?:以及|和|与|(?<!涉|提|触|波|谈|顾|论|普|危|惠)及(?!时(?!间|长|事))|、)';
 export const listBoundary = new RegExp(conjunction + '|\\b(?:and|or)\\b', 'i');
-export const actionBoundary = /并且|并|同时|然后|接着|且|[！!]/;
+export const actionBoundary = /并且|(?<!一)并|同时|然后|接着|且|[！!]/;
 const channel = '(?:企业微信|企微|飞书|个人微信|微信)';
 const recipients = channel + '(?:' + conjunction + channel + ')*';
 const routeVerb = '(?:发送?|推送|投递)(?:到|至|给|往)';
@@ -58,14 +58,20 @@ export const continuedDestination = new RegExp('(?:^|[！!，]|' + conjunction +
 // Separate the instruction following a cancellation before checking its
 // own verb and restrictions. “取消后勿再发” cannot resume a route.
 const afterCancellation = /(?<=取消)(?=(?:之|以)?后|再)/;
-const deliveryHold = /停|终止|撤销|勿|禁|暂缓/;
+const deliveryHold = /停|终止|撤销|勿|禁|暂缓|无须|避免|跳过/;
 export const deliveryTarget = /(?:发送?|投递|推送|送达|sends?|deliver|post)[^，。,\n]{0,64}?(飞书|feishu|lark|企微|企业微信|wecom|个人微信|微信|wechat)/i;
 // Require a delivery verb paired with its own destination. A trailing
 // “给我” or “即可” does not change it. “发到飞书的…” names an object.
 const sendVia = new RegExp('用' + channel + '(?:发送?|推送|投递)');
 function explicitDelivery(text: string) {
+  if (sendVia.test(text)) return true;
   const target = deliveryTarget.exec(text);
-  return sendVia.test(text) || !!target && text[target.index + target[0].length] !== '的';
+  if (!target) return false;
+  // A report may come between the verb and the destination, but the
+  // mention must still be the object of a positive delivery instruction.
+  const before = target[0].slice(0, -target[1]!.length).trim();
+  const after = text.slice(target.index + target[0].length);
+  return /到|至|给|往|^(?:发送?|投递|推送|送达)$|^(?:sends?|deliver|post)\b/i.test(before) && !/^的(?!私聊)/.test(after);
 }
 const pauseList = new RegExp('^(?:先|暂时)?[把将][^把将]*?' + pauseAfterDelivery + '(?:(?:后再?|再)' + alsoPaused + ')?');
 const nextDelivery = new RegExp('(?:(?<=' + pause + ')(?:后再?|再)(?!' + alsoPaused + ')'
@@ -246,7 +252,7 @@ export function deliveryScope(clauses: string[]) {
     if (!list) return part.split(nextDelivery);
     return [list, ...action.slice(list.length).split(nextDelivery)];
   };
-  const parts = clauses.flatMap(c => !paused(c) ? [c] : c.split(actionBoundary).flatMap(splitActions).flatMap(action => {
+  const splitObjects = (action: string) => {
     if (pauseList.test(action.trim().replace(polite,'')) || pausedNotice(action)) return [action];
     const pieces = action.split(leadingPause);
     // A second named object can contain modifiers. Keep it with the pause
@@ -281,12 +287,18 @@ export function deliveryScope(clauses: string[]) {
       pieces[i] = resume ? following : '';
     }
     return pieces.flatMap((part, index) => index % 2 ? [part] : part.split(deliveryBoundary));
-  }));
-  const allowed = parts.filter(c => !negative.test(c) && !paused(c)).join('，');
+  };
+  const parts = clauses.flatMap(c => {
+    const actions = c.split(actionBoundary);
+    return paused(c) || actions.some(pausedNotice) ? actions.flatMap(splitActions).flatMap(splitObjects) : [c];
+  });
+  const refused = (c: string) => negative.test(c)
+    || /^(?:切勿|勿|严禁|无须|暂缓|避免)/.test(c.trim().replace(polite,'')) && sending.test(c);
+  const allowed = parts.filter(c => !refused(c) && !paused(c)).join('，');
   if (clauses.some(c => local.test(c) && !negative.test(c))) return { allowed, excluded: [...names] };
   const excluded = new Set<Channel>();
   for (const clause of parts) {
-    if (!negative.test(clause) && !paused(clause)) continue;
+    if (!refused(clause) && !paused(clause)) continue;
     const delivery = sending.test(clause);
     if (!delivery && /读|查|看|日历|日程|待办|\b(?:read|check|calendar|tasks?)\b/i.test(clause)) continue;
     const mentioned = names.filter(name => channels[name].test(clause));
