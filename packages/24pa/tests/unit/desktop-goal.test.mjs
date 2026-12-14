@@ -170,3 +170,21 @@ it('后置的资料排除不能撤回另一项查询', () => {
   expect(asksForWecomRead(text,'calendar')).toBe(true);
   expect(asksForWecomRead(text,'todo')).toBe(false);
 });
+
+it.each(['帮我查企微日程和待办，晨报不要了','晨报不要做了，帮我查企微日程和待办',
+  '帮我查企微日程和待办，不要在企微发布消息','帮我查企微日程和待办，不要在企微发布'])(
+  '取消其他事项仍保留单项核验和完整原话 · %s', text => {
+    expect(titles(text)).toEqual(['calendar','todo']);
+    expect(parse(text).every(item => item.quote === text)).toBe(true);
+    expect(asksForWecomRead(text,'todo')).toBe(true);
+    expect(asksForWecomRead(text,'calendar')).toBe(true);
+  });
+
+it('取消晨报不影响接入、周报或同一交办内的其他限制', () => {
+  expect(titles('帮我接入飞书和企微，晨报不要做了。')).toEqual(['wecom','feishu']);
+  expect(desktopRoute('每周五下午五点，用日程做周报，晨报不用做了')).toBe('personalSkill');
+  expect(titles('查企微日程和待办，晨报不要了，不读待办')).toEqual(['calendar']);
+  expect(titles('每天早上八点发晨报，晨报不要了')).toEqual([]);
+  expect(titles('用企微日程，做周报，不要做了')).toEqual([]);
+  expect(parse('每天早上八点发晨报，别把晨报发布出去')[0].excludedChannels).toEqual(['wecom','feishu','weixin']);
+});

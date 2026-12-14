@@ -1,4 +1,4 @@
-import { channels, declinesReport, deliveryExclusions, local, negative, oneOff, sending, separateRestrictions, sourceNames } from './request-scope.js';
+import { channels, dateOrTime, deliveryExclusions, local, negative, oneOff, remainingRequest, reportTitle, sending, separateRestrictions, sourceNames } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
@@ -67,15 +67,15 @@ const genericReport = /(?:^|[，。；,;个份点分每天日发做\d]|帮我|�
 const genericReportEn = /(?:^|[,.]|\b(?:make|prepare|create|generate|send|give me|my|a))\s*(?:(?:weekly|daily|morning|work) )*(?:report|brief|review|summary)\b/i;
 // Only a title, timing or delivery instruction may accompany a generic
 // template without naming a supported input. An unknown subject is not consent.
-const dateOrTime = /^(?:每个?|本|这|工作日|周|星期|礼拜|日|天|早上|晚上|上午|下午|中午|傍晚|[\d:：零一二三四五六七八九十点时分半]|every|weekdays?|daily|day|morning|evening|at|on|(?:mon|tues|wednes|thurs|fri|satur|sun)day|[ap]m|\s)+$/i;
 const polite = /^(?:(?:麻烦(?:你|您)?|请(?:你|您)?|帮我|劳驾|谢谢(?:你|您)?|多谢|辛苦了|please\b|thank you\b|thanks\b)\s*)+/i;
+const timedTitle = new RegExp('的\\s*' + reportTitle.source, 'i');
 function reportTemplate(part: string) {
   if (genericReport.test(part) || genericReportEn.test(part)) return true;
   // Test the whole modifier, so “每周五下午五点的周报” qualifies but
   // “销售明细的周报” never silently selects calendar and tasks.
-  const title = /的\s*(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)(?:\s*(?:skill|应用))?/i.exec(part);
+  const title = timedTitle.exec(part);
   if (!title) return false;
-  const suffix = part.slice(title.index + title[0].length).trim().replace(polite, '');
+  const suffix = part.slice(title.index + title[0].length).trim().replace(polite, '').replace(/[吧啊呀呢吗啦哦哈嘛\s\p{P}]+$/u, '');
   if (suffix && (!sending.test(suffix) && !local.test(suffix) || /数据|明细|资料|来源/.test(suffix))) return false;
   const modifier = part.slice(0, title.index).trim().replace(polite, '').replace(/^(?:做|制作|定制|创建|生成|开发|新建)?(?:一?[份个])?/, '');
   return dateOrTime.test(modifier);
@@ -120,8 +120,9 @@ function reportSources(text: string): AppSource[] {
 }
 
 export function composeRequest(value: unknown, zone: string, preferred: AppSchedule['channel'] = 'none') {
-  const text = field(value, 1800, '要反复办理的事项');
-  if (declinesReport(text)) throw new Error('已按你的要求停止，未生成草稿。');
+  const quote = field(value, 1800, '要反复办理的事项');
+  const text = remainingRequest(quote);
+  if (text !== quote && !reportTitle.test(text)) throw new Error('已按你的要求停止，未生成草稿。');
   const weekly = /每(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.exec(text);
   const weeklyDay = weekly?.[1] ? Number(weekly[1]) || '一二三四五六日'.indexOf(weekly[1]) + 1 || 7
     : ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].indexOf(weekly?.[2]?.toLowerCase() ?? '') + 1;

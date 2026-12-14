@@ -3,19 +3,37 @@
 export const negative = /不(?!仅|论|同|少)|(?<!分|特|区)别|无需|拒绝|取消|禁止|排除|除外|而非|请勿|\b(?:no|not|never|without|don['’]t|exclude|excluding|except|skip|avoid)\b/i;
 export const oneOff = /提醒我|一次性|临时|明天|\b(?:remind me|tomorrow|one[ -](?:off|time))\b/i;
 
-// Check a refusal of the report itself before splitting the request into
-// individual data and delivery choices. “待办不用做了” has its own subject.
-export function declinesReport(text: string) {
-  const title = /(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)(?:\s*(?:应用|skill))?/i;
+export const reportTitle = /(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)(?:\s*(?:应用|skill))?/i;
+export const dateOrTime = /^(?:每个?|本|这|工作日|周|星期|礼拜|日|天|早上|晚上|上午|下午|中午|傍晚|[\d:：零一二三四五六七八九十点时分半]|every|weekdays?|daily|day|morning|evening|at|on|(?:mon|tues|wednes|thurs|fri|satur|sun)day|[ap]m|\s)+$/i;
+
+// “周报，不要做了” cancels the preceding report. Keep independent clauses
+// (a lookup, connection or another report) and the original quote intact.
+export function remainingRequest(text: string) {
   const refusal = /^(?:请|也|先|还是|暂时|\s)*(?:(?:不(?:要|用|必|想|需要)?|别|请勿|无需)(?:再|继续|帮我|给我|\s)*(?:做|制作|生成|创建|定制|开发|写)|不要了|不用了|取消)(?:了|吧|啦|了吧)?\s*$/;
-  let mentioned = false;
-  for (const part of text.split(/[，。；,;.!！\n]/)) {
-    if (mentioned && refusal.test(part)) return true;
-    if (!title.test(part)) continue;
-    if (refusal.test(part.replace(title, '')) || refusal.test(part.split(title).at(-1)!)) return true;
-    mentioned = true;
+  const parts = text.split(/[，。；,;.!！\n]/);
+  const kinds = parts.map(part => part.match(reportTitle)?.[0].replace(/^工作|(?:应用|skill)$/gi, '').trim().replace('早报','晨报'));
+  let last: string | undefined;
+  const cancelled = new Set<string>();
+  const removed = new Set<number>();
+  for (const [i, part] of parts.entries()) {
+    const kind = kinds[i];
+    if (last && refusal.test(part)) {
+      cancelled.add(last);
+      removed.add(i);
+      last = undefined;
+    } else if (kind) {
+      if (refusal.test(part.replace(reportTitle, '')) || refusal.test(part.split(reportTitle).at(-1)!)) cancelled.add(kind);
+      else last = kind;
+    }
   }
-  return false;
+  if (!cancelled.size) return text;
+  for (const [i, kind] of kinds.entries()) {
+    if (!kind || !cancelled.has(kind)) continue;
+    removed.add(i);
+    // Drop a detached time prefix when it belongs to this report.
+    if (i > 0 && !kinds[i-2] && dateOrTime.test(parts[i-1]!)) removed.add(i-1);
+  }
+  return parts.filter((part,i) => part.trim() && !removed.has(i)).join('，');
 }
 
 // Separate coordinated restrictions before identifying the object of each
@@ -52,7 +70,7 @@ type Channel = keyof typeof channels;
 const names = Object.keys(channels) as Channel[];
 // A refusal applies to the delivery verb whatever the payload is. Words
 // inside a data description (“产品发布”, “推广数据”) are not instructions.
-const declinedSend = /(?:不(?:要|用|必|想|需要|希望)?|别|请勿|无需|禁止)(?:再|给我|向我|自动|主动|继续|对外|\s)*(?:发布|推(?!广|进|动|销|迟|后|理|荐))/;
+const declinedSend = /(?:不|别|请勿|无需|禁止)[^读查含看，。；,;.!！\n]*?(?:发布(?!数据|相关|记录|资料|明细)|推(?!广|进|动|销|迟|后|理|荐))/;
 const deliveryVerb = /(?<!开)发(?!布|票|货|展|现|生|行)|推(?=送|给|到|至|向|我|飞书|企微|企业微信|微信|消息|通知|晨报|周报|这|那|任何|过来|出去|了|吧|[！!。？?]|\s*$)|送达|接收|投递|通知|\b(?:send|deliver|push|post|notify)\b/i;
 export const sending = new RegExp(declinedSend.source + '|' + deliveryVerb.source, 'i');
 export const local = /(?:仅|只)(?:在|限于|留在)?(?:本地|工作区)|(?:仅|只)(?:在|限于)(?:当前|我的|本)?工作区|(?:仅|只)(?:保留|保存|存|留)|(?:保存|留|存)(?:在|到|于)?(?:当前|我的|本)?工作区|工作区(?:内)?(?:保存|留存)|本地保存|save locally|(?:workspace|local|save)[ -]only|save (?:it )?(?:to|in) (?:my |the )?workspace/i;

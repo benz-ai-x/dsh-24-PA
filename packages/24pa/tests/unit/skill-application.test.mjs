@@ -152,11 +152,19 @@ it.each(['帮我制作一份销售明细的周报','做一份库存数据的工�
   });
 it.each(['别推给我','不用推给我','别推到飞书','不要向我推送','不用推','别推消息了','不推给飞书',
   '别再推这份周报了','别推任何消息','不要推过来','不用推结果','不要推报告给我','别推结果',
-  '不发布任何消息','别发布'])('明确拒绝推送时不沿用通知偏好 · %s', ending => {
+  '不发布任何消息','别发布','不要把结果发布出去','不要通过任何渠道发布','不要把周报发布出去'])('明确拒绝推送时不沿用通知偏好 · %s', ending => {
   expect(composeRequest('每周五下午五点做一份工作周报，'+ending,'UTC','feishu').schedule.channel).toBe('none');
 });
 
-it.each(['每周五下午五点的周报，不要做了。','每周五下午五点，工作周报，不要做了',
+it.each(['每周五下午五点，用日程做周报，晨报不用做了','晨报不要做了，每周五下午五点，用日程做周报',
+  '每天早上八点，晨报不要做了，每周五下午五点用日程做周报'])(
+  '放弃晨报不影响同一请求的周报 · %s', text => {
+    const result = composeRequest(text,'UTC');
+    expect(result.draft).toMatchObject({title:'工作周报',sources:['calendar']});
+    expect(result.schedule).toMatchObject({weekdays:[5],time:'17:00'});
+  });
+
+it.each(['每周五下午五点的周报，不要做了。','每周五下午五点，工作周报，不要做了','每周五用日程做周报，工作周报不要做了',
   '每周五下午五点，工作周报也不要做了','周报不用做了','不要做周报','每周五下午五点的周报，不要了。'])('应用列表也尊重取消请求 · %s', text => {
   expect(() => composeRequest(text,'UTC','feishu')).toThrow(/未生成草稿/);
 });
@@ -181,6 +189,10 @@ it.each([
   ['请帮我做一份每周五 17:00 的周报','weekly','17:00','none'],
   ['每周五下午五点的周报发到飞书','weekly','17:00','feishu'],
   ['每周五下午五点的周报只留在工作区','weekly','17:00','none'],
+  ['帮我做一个每周五下午五点的周报 Skill！','weekly','17:00','none'],
+  ['帮我做一个每周五下午五点的周报吧','weekly','17:00','none'],
+  ['定制一个每天早上八点的晨报！','daily','08:00','none'],
+  ['定制一个每天早上八点的晨报吧','daily','08:00','none'],
 ])('报告前的时间修饰保留通用模板 · %s', (text,repeat,time,channel) => {
   const result = composeRequest(text,'UTC');
   expect(result.draft.sources).toEqual(['calendar','todo']);

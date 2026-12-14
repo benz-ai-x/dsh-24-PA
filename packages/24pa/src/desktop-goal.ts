@@ -1,4 +1,4 @@
-import { accounts, declinesReport, deliveryExclusions, negative, oneOff, sending, separateRestrictions } from './request-scope.js';
+import { accounts, deliveryExclusions, negative, oneOff, remainingRequest, sending, separateRestrictions } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
@@ -43,9 +43,11 @@ function sourceOf(clause: string) {
 // standard morning brief or a one-time account read from the same words.
 export function desktopRoute(raw: unknown) {
   if (typeof raw !== 'string') return 'other';
-  const text = raw.trim();
-  try { requireInstruction({ id: '', text }); } catch { return 'other'; }
-  if (oneOff.test(text) || environmentQuestion(text) || declinesReport(text)) return 'other';
+  const quote = raw.trim();
+  try { requireInstruction({ id: '', text:quote }); } catch { return 'other'; }
+  if (oneOff.test(quote) || environmentQuestion(quote)) return 'other';
+  const text = remainingRequest(quote);
+  if (text !== quote && !reportTitleOrAction(text)) return 'other';
   const personal = clausesOf(text).some(clause => {
     if (status.test(clause)) return false;
     const split = clause.search(negative);
@@ -63,6 +65,10 @@ export function desktopRoute(raw: unknown) {
   });
   if (personal) return 'personalSkill';
   return otherWork.test(text) || weeklyReport.test(text) ? 'other' : 'goal';
+}
+
+function reportTitleOrAction(text: string) {
+  return weeklyReport.test(text) || brief.test(text) || connect.test(text) || lookup.test(text);
 }
 
 const readDomains = { calendar, todo: tasks };
@@ -100,7 +106,7 @@ function requestedReads(clauses: string[], requireLookup = false) {
 // The broader setup grammar is never sufficient to run a connector probe.
 export function asksForWecomRead(text: string, service: string) {
   if (desktopRoute(text) !== 'goal' || !domains.some(key => key === service)) return false;
-  return requestedReads(clausesOf(text), true).has(service);
+  return requestedReads(clausesOf(remainingRequest(text)), true).has(service);
 }
 
 export function goalTimeChange(text: string) {
@@ -115,7 +121,7 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
   const text = raw.trim();
   const selected = new Set<Account>();
   const later = new Set<Account>();
-  const clauses = clausesOf(text);
+  const clauses = clausesOf(remainingRequest(text));
   const services = requestedReads(clauses);
   const positive = clauses.filter(c => !negative.test(c) && !status.test(c));
   const wantsBrief = positive.some(c => brief.test(c)) && positive.some(c => recurring.test(c) || /设(?:置)?晨报|安排晨报|schedule .*brief/i.test(c));
