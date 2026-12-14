@@ -361,10 +361,31 @@ for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${ba
   });
 
   async function useLegacyKey(first) {
-    const legacyId = `note.publish:work:${hash(`N-1:v1\n${sha256Hex(JSON.stringify(recognized))}`)}`;
-    await db.query('update pa24.action_operation set id = $2, params = $3 where id = $1', [first.id, legacyId, JSON.stringify({ noteId: 'N-1', version: 1, republish: false })]);
+    const { version } = first.params;
+    const legacyId = `note.publish:work:${hash(`N-1:v${version}\n${sha256Hex(JSON.stringify(recognized))}`)}`;
+    await db.query('update pa24.action_operation set id = $2, params = $3 where id = $1', [first.id, legacyId, JSON.stringify({ noteId: 'N-1', version, republish: false })]);
     return legacyId;
   }
+
+  if (backend === 'sqlite') it('独立旧稿缺少父操作和修订号，仍可按旧键续办已冻结的当前版本', async () => {
+    await pipeline.noteSubmit(item, args);
+    const [first] = await attempts();
+    const { draft } = await repos.notes.material('N-1');
+    await pipeline.saveDraft('N-1', 1, draft, 'local-panel');
+    failProjection = true;
+    await expect(pipeline.publishDraft(item, 'N-1', 2)).rejects.toThrow('post-version');
+    await db.query('delete from pa24.action_operation where id = $1', [first.id]);
+    const { materialRevision, ...content } = (await repos.notes.getVersion('N-1:v1')).content;
+    await repos.notes.updateVersion('N-1:v1', { content });
+    const legacyId = await useLegacyKey((await attempts())[0]);
+    const panel = await repos.workItems.insert({ ...item, id: 'panel' });
+    failProjection = false; pipeline = makePipeline();
+    expect(await pipeline.publishDraft(panel, 'N-1', 2)).toMatchObject({ versionId: 'N-1:v2' });
+    expect(await pipeline.publishDraft(panel, 'N-1', 2)).toMatchObject({ version: 2, reused: true });
+    expect((await attempts()).map(row => [row.id, row.status])).toEqual([[legacyId, 'succeeded']]);
+    expect(await createCount()).toBe(2);
+    expect((await repos.outbox.recent(10)).filter(row => row.dedup_key.startsWith('notereview:N-1:v2:'))).toHaveLength(1);
+  });
 
   if (backend === 'sqlite') it.each(['note.document.create', 'note.document.media'])('旧操作在 %s 前中断，没有冻结修订时新交办不得另起发布，原识别可续办', async action => {
     const legacyId = await useLegacyKey(await interruptBefore(action));

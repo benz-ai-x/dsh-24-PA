@@ -125,18 +125,6 @@ export async function matchSqlitePublication(input: PublicationRequest, attempts
   const revision = input.materialRevision;
   const { versions, creations, readVersion } = ledger;
   const latest = versions[0]?.version ?? 0;
-  // A missing parent is not proof that the document was never created.
-  // Only a known earlier revision is independent of this draft.
-  const reserved = new Set(attempts.map(row => row.params.version));
-  for (const frozen of versions) {
-    const prior = frozen.revision;
-    if (!reserved.has(frozen.version) && revision != null
-      && (prior == null || !Number.isSafeInteger(prior) || prior < 1 || prior >= revision))
-      throw new Error('已有冻结版本缺少原发布记录，请先核对稿件修订及文档回执。');
-    reserved.add(frozen.version);
-  }
-  if (creations.some(row => !Number.isSafeInteger(row.version) || row.version < 1 || !reserved.has(row.version)))
-    throw new Error('已有建文操作缺少可核对的发布记录和版本，不能再次建文。');
   // The same Worker can submit a new revision with identical content.
   const id = revision == null ? base : `${base}:revision:${revision}`;
   let matched: ActionOperationRow | undefined;
@@ -174,6 +162,21 @@ export async function matchSqlitePublication(input: PublicationRequest, attempts
       throw new Error('发布记录无法唯一核对，请先核对已有的待审文档。');
     matched = operation;
   }
+  // An unnumbered legacy draft cannot rule out a duplicate creation.
+  // It does not prevent resuming a later, already verified frozen version.
+  const resumingLatest = matched?.params.version === latest;
+  const reserved = new Set(attempts.map(row => row.params.version));
+  for (const frozen of versions) {
+    const prior = frozen.revision;
+    if (!reserved.has(frozen.version) && revision != null) {
+      const independent = prior == null ? resumingLatest && frozen.version < latest
+        : Number.isSafeInteger(prior) && prior > 0 && prior < revision;
+      if (!independent) throw new Error('已有冻结版本缺少原发布记录，请先核对稿件修订及文档回执。');
+    }
+    reserved.add(frozen.version);
+  }
+  if (creations.some(row => !Number.isSafeInteger(row.version) || row.version < 1 || !reserved.has(row.version)))
+    throw new Error('已有建文操作缺少可核对的发布记录和版本，不能再次建文。');
   if (!matched && revision != null && versions.some(frozen => frozen.revision === revision))
     throw new Error('该修订已有冻结版本，请先核对原发布及文档回执。');
   return { id, matched };
