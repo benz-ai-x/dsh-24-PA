@@ -90,7 +90,7 @@ const reportOption = (part: string) => !part || /(?:一份|一个|帮我做|帮�
 function reportSources(text: string): AppSource[] {
   const requested = new Set<AppSource>(), excluded = new Set<AppSource>();
   // Recipient lists in delivery instructions do not specify data sources.
-  const inputScope = readRestrictions(text.replace(pausedRoutes, '暂停定时推送'));
+  const { input: inputScope, platformSkips } = readRestrictions(text.replace(pausedRoutes, '暂停定时推送'));
   for (const clause of separateRestrictions(inputScope).split(/[，。；,;.\n]|\bbut\b|(?=只用|只读|只看|仅用|仅读)/i)) {
     // “请先不要定时生成” is a scheduling instruction. Splitting at
     // “不” first would turn its opening adverb into an unknown source.
@@ -124,6 +124,10 @@ function reportSources(text: string): AppSource[] {
   // An omitted choice is allowed only for a report template or an explicit
   // exclusion. Never substitute both sources for an unrecognized request.
   if (!requested.size && !excluded.size && !text.split(/[，。；,;.\n]/).some(reportTemplate)) throw new Error(sourceLimit);
+  // A Skill grants access by domain. It cannot express "use WeCom tasks,
+  // skip Feishu tasks" without dropping or granting the whole domain.
+  if (platformSkips.some(source => namedSources(source).some(domain => requested.has(domain))))
+    throw new Error('个人应用暂不支持按平台筛选同一类资料。请按日程或待办选择资料后再试。');
   const sources = (requested.size ? [...requested] : domains).filter(domain => !excluded.has(domain));
   if (!sources.length) throw new Error(sourceLimit);
   return sources;

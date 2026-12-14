@@ -4,7 +4,7 @@ import * as tts from '../../lib/tts.js';
 import { workspaceLedgerIdentity } from '../../lib/ledger-identity.js';
 import { goalProofs, saveGoalProof } from '../../lib/desktop-goal-proof.js';
 
-it.each([['单独试听语音。',false],['现在改成语音晨报。',true]])('保存后按最后指定的形式建议投递 · %s', async (tail,voice) => {
+it.each([['单独试听语音。',false],['单独试听一段语音。',false],['现在改成语音晨报。',true]])('保存后按最后指定的形式建议投递 · %s', async (tail,voice) => {
   const f = await fixture();
   try {
     const { rt } = f;

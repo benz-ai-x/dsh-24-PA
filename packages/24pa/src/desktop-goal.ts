@@ -1,4 +1,4 @@
-import { accounts, actionBoundary, connect, deliveryScope, inConnectionList, isAppList, lookup, negative, oneOff, polite, readRestrictions, remainingRequest, sending, separateRestrictions, skippedRecipient, textOnly } from './request-scope.js';
+import { accounts, actionBoundary, connect, deliveryScope, inConnectionList, isAppList, lookup, negative, oneOff, polite, readRestrictions, remainingRequest, sending, separateRestrictions, skippedRecipient, skipVoice, textOnly } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
@@ -79,7 +79,7 @@ function accountExclusion(clause: string) {
 }
 
 function requestedReads(input: string[], requireLookup = false) {
-  const clauses = input.flatMap(part => readRestrictions(part).split('，'));
+  const clauses = input.flatMap(part => readRestrictions(part).input.split('，'));
   const result = new Set<string>();
   // In “发布记录和待办” and “发布相关的待办”, 发布 describes data.
   // A compound noun cannot override an explicit exclusion of that domain.
@@ -189,9 +189,16 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
     // An audition is independent of the last requested delivery format.
     let listen = false, spoken = false;
     for (const action of positive.flatMap(c => c.split(actionBoundary))) {
-      if (textOnly.test(action.trim().replace(polite, ''))) spoken = false;
-      else if (/试听(?:一下)?语音|语音试听/.test(action)) listen = true;
-      else if (/语音|朗读|播报|\b(?:audio|voice|spoken)\b/i.test(action)) spoken = true;
+      const choice = action.trim().replace(polite, '');
+      if (skipVoice.test(choice)) listen = spoken = false;
+      else if (textOnly.test(choice)) spoken = false;
+      else if (/语音|朗读|播报|\b(?:audio|voice|spoken)\b/i.test(choice)) {
+        if (choice.includes('试听')) {
+          listen = true;
+          if (!/语音(?:工作)?(?:晨报|早报)/.test(choice) || !sending.test(choice)) continue;
+        }
+        spoken = true;
+      }
     }
     if (spoken || listen) items.push({ ...step('voice'), ...(!spoken && { listenOnly: true }) });
     items.push({ ...step('brief'), kind: 'brief', title: '工作晨报', ...(time && { time }), ...(repeat && { repeat }),

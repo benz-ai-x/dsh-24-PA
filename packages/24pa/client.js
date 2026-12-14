@@ -429,6 +429,7 @@ window.__ModuleLoader__.load({
           ['只能微调草稿的可编辑字段。', 'Check the editable fields in this draft.'],
           ['交办草稿的内容、日期或时间无效。', 'Check draft content, date and time.'],
           ['已按你的要求停止，未生成草稿。', 'Stopped as requested. No draft was created.'],
+          ['个人应用暂不支持按平台筛选同一类资料。请按日程或待办选择资料后再试。', 'Personal apps cannot filter the same type of data by platform. Choose calendar events, tasks, or both and try again.'],
         ]);
         const knownText = value => {
           const text = String(value ?? '');

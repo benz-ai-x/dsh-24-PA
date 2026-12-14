@@ -114,6 +114,11 @@ it.each(['不授权飞书收取周报。','不授权飞书收周报。','不要�
   expect(composeRequest(text,'UTC','feishu').schedule.channel).toBe('none');
 });
 
+it('同类资料按平台取舍时说明限制，不能默默删掉企微待办', () => {
+  const text = '每周五下午五点，把这周的企微日程和企微待办整理成工作周报，跳过飞书任务，发到飞书。';
+  expect(() => composeRequest(text, 'UTC')).toThrow(/按平台/);
+});
+
 it('改投企微保留肯定分句，日程版定制晨报只在工作区保存', () => {
   const changed = composeRequest('每周五下午五点，只用日程和待办整理周报，别发到飞书，改发到企微','UTC');
   expect(changed.schedule.channel).toBe('wecom');
@@ -377,6 +382,8 @@ it.each([
   ['发到飞书，先跳过企微。','feishu'],
   ['发到飞书，不要重复发送这份周报。','feishu'],
   ['停止发送到企微以后改用飞书发送。','feishu'],
+  ['停止发送到企微后改发到飞书、暂停发到个人微信的通知。','feishu'],
+  ['停止发送到企微后改发到飞书、暂停个人微信通知。','feishu'],
   ['发到飞书后把企微的定时推送暂停。','feishu'],
   ['将企微的定时推送先暂停后改发到飞书。','feishu'],
   ['将企微的定时推送先暂停再改发到飞书。','feishu'],
