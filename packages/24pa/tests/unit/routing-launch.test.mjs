@@ -165,6 +165,13 @@ describe('经分派接纳的专业 Worker 的启动', () => {
     const decided = ok(await call('pa24_route', { items: ITEMS, decisions: [{ quote: A, line: LINE_A }] }));
     expect(await f.rows('select status, progress from pa24.work_item')).toEqual([{ status: 'needs_reconciliation', progress: 'Worker 接纳待核对：宿主没有返回首条输入的消息标识。' }]);
     expect(await f.rows('select work_item_id, status from pa24.run_launch')).toEqual([{ work_item_id: decided.results[0].workId, status: 'unknown' }]);
+    const item = await f.repos.workItems.get(decided.results[0].workId);
+    expect(item.waiting_launch_id).toBe(item.execution_id);
+    await f.repos.workItems.update(item.id, { progress: '启动等待已登记' });
+    await f.restart();
+    expect(await f.repos.workItems.get(item.id)).toMatchObject({ status: 'running', waiting_launch_id: null });
+    expect(f.sent.map(msg => msg.childId)).toEqual([item.id]);
+    expect(f.launches()).toBe(1);
   });
 
   it('已经启动的不再启动：派发循环反复轮询，宿主只被调用一次', async () => {

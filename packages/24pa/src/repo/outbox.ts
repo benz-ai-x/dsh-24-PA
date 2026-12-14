@@ -184,6 +184,13 @@ export class OutboxRepo {
     });
   }
 
+  async reviewCardKeys(prefix: string, owner: string): Promise<string[]> {
+    const result = await this.db.query<Pick<OutboxRow, 'dedup_key'>>(
+      `select dedup_key from pa24.outbox where channel = 'feishu' and kind = 'card' and target = $1
+        and dedup_key >= $2 and dedup_key < $3`, [owner, prefix, prefix + '\uffff']);
+    return result.rows.map(row => row.dedup_key);
+  }
+
   async recent(limit = 50): Promise<OutboxRow[]> {
     const result = await this.db.query<OutboxRow>('select * from pa24.outbox order by id desc limit $1', [limit]);
     return result.rows;

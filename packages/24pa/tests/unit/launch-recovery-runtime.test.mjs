@@ -5,6 +5,7 @@ import { routingFixture, ownerMessage, leadTurn, ticks, until } from '../helpers
 import { managedSkill } from '../helpers/superagent-dispatch.mjs';
 import { relayMessage } from '../helpers/relay.mjs';
 import { WorkerRuns } from '../../lib/worker-runs.js';
+import { rewindLedger } from '../helpers/ledger-rewind.mjs';
 
 // #351: the plugin's process is lost between the host's taking a run's first input and the ledger's getting the
 // receipt. What is left is read on the next start — the ledger, and what the host's own store kept of the
@@ -479,6 +480,69 @@ describe('启动断点：宿主已收下首条输入，回执没有进账本（�
 });
 
 describe('断点 B：留下的记录对不上，或者还不足以说明宿主收下了输入', () => {
+  async function waitingForEvidence() {
+    const { f, workA, workB } = await acceptedUnrecorded({ hostFlushed: false, startAgainDelayMs: 600_000 });
+    await f.restart();
+    for (const id of [workA, workB]) {
+      expect((await itemOf(f, id)).status).toBe('needs_reconciliation');
+      f.histories.set(id, [{ type: 'turn/start', data: { turn: 1 } }, { type: 'user/message', data: await nativeInput(f, id) }]);
+    }
+    return { f, workA, workB };
+  }
+
+  it('启动待核对只改显示文字，重启仍补记两个原回执，各唤醒一次且无新启动', async () => {
+    const { f, workA, workB } = await waitingForEvidence();
+    await f.repos.workItems.update(workB, { progress: 'Worker 启动待确认：启动请求没有回音。' });
+    await f.restart();
+    for (const id of [workA, workB]) {
+      expect((await startOf(f, id)).launch.status).toBe('accepted');
+      expect((await itemOf(f, id)).status).toBe('running');
+      expect(f.sent.filter(msg => msg.childId === id).map(msg => msg.text)).toEqual([`[24PA recover input: start-${id}]`]);
+      expect(await runsOf(f, id)).toBe(1);
+    }
+    expect(f.launches()).toBe(2);
+  });
+
+  it('启动待核对被工具等待或主人叫停取代后，迟到的原回执只补记', async () => {
+    const { f, workA, workB } = await waitingForEvidence();
+    const run = await f.repos.workerRuns.current(workA);
+    await f.repos.workerRuns.block(run.id, '工具待核对');
+    await f.repos.workItems.update(workA, { progress: 'Worker 接纳待核对：看起来像旧的提示' });
+    await f.repos.workItems.stopWithReceipt(workB, 'stopped', '本人要求停止');
+    await f.restart();
+    for (const id of [workA, workB]) expect((await startOf(f, id)).launch.status).toBe('accepted');
+    expect((await itemOf(f, workA)).status).toBe('needs_reconciliation');
+    expect((await itemOf(f, workB)).status).toBe('stopped');
+    await nothingElse(f, 2, 0);
+  });
+
+  it('第 44 版的启动待核对只在升级时识别，旧原因不明的记录不自动放行', async () => {
+    const { f, workA, workB } = await acceptedUnrecorded();
+    await rewindLedger(f.db, 44);
+    await f.rows("update pa24.work_item set status = 'needs_reconciliation', progress = case when id = $1 then 'Worker 接纳待核对：未收到启动答复' else null end", [workA]);
+    await f.db.migrate();
+    await f.rows("update pa24.work_item set progress = case when id = $1 then '等待宿主确认' else 'Worker 接纳待核对：缺少依据' end", [workA]);
+    await f.restart();
+    expect((await itemOf(f, workA)).status).toBe('running');
+    expect((await itemOf(f, workB)).status).toBe('needs_reconciliation');
+    expect(f.sent.map(msg => msg.childId)).toEqual([workA]);
+    expect(f.launches()).toBe(2);
+  });
+
+  it('两次核对并发读到同一未结启动时，每条回执只补一次，重复核对不再唤醒', async () => {
+    const { f, workA, workB } = await waitingForEvidence();
+    const admission = f.rt.admissionFor();
+    await Promise.all([admission.recover(), admission.recover()]);
+    await admission.recover();
+    for (const id of [workA, workB]) {
+      const native = `start-${id}`;
+      expect((await startsOf(f, id)).launches).toEqual([expect.objectContaining({ status: 'accepted', native_message_id: native })]);
+      expect(await inputs(f, id)).toEqual([{ status: 'received', native_message_id: native }]);
+      expect(f.sent.filter(msg => msg.childId === id).map(msg => msg.text)).toEqual([`[24PA recover input: ${native}]`]);
+    }
+    expect(f.launches()).toBe(2);
+  });
+
   it('存储里的会话不是这次运行的（父子会话不符）：不补记，待核对并写明哪一处不符', async () => {
     const { f, workA, workB } = await acceptedUnrecorded();
     // The session in the store was asked for by another session: its input is not this run's receipt.
@@ -771,6 +835,8 @@ describe('受管业务 Skill 的启动断点', () => {
 
   it('宿主的存储里没有这个会话：不补记、不重新启动，运行和交办待核对——交办上留着启动核对写明的所缺证据，运行模块自己找到的同一件事只记在运行上', async () => {
     const { f } = await skillStartedUnrecorded({ hostFlushed: false });
+    const original = f.launched[0].spec.childId;
+    const events = f.agents.get(original).session.ownEvents();
     const launchesBefore = f.launches(), sentBefore = f.sent.length;
 
     await f.restart();
@@ -786,6 +852,12 @@ describe('受管业务 Skill 的启动断点', () => {
     expect(f.launches()).toBe(launchesBefore);
     expect(f.sent.length).toBe(sentBefore);
     expect(await results(f)).toEqual([]);
+    // A late receipt can be recorded, but cannot override the Skill's own terminal hold.
+    f.histories.set(original, events);
+    await f.restart();
+    expect(await skillStart(f)).toMatchObject({ launch: { status: 'accepted' }, run: { status: 'needs_reconciliation' } });
+    expect(await f.rows('select status, waiting_launch_id from pa24.work_item')).toEqual([{ status: 'needs_reconciliation', waiting_launch_id: null }]);
+    await nothingElse(f, launchesBefore, sentBefore);
   });
 
   /** The Skill's item accepted behind a Worker that takes the only slot, then the slot freed with no poll run. */
@@ -1042,14 +1114,79 @@ describe('缺省路径：隔离入口关着，交办直接启动', () => {
   /** The entry off, as the product has it by default: one item the Lead delegates directly, which the host was
    * asked to start and did — its first input is in the session it made. The direct path keeps no receipt of that.
    * `flushed` false: the process was lost before the host's store was written, so the store has no session. */
-  async function delegated(cleanup, { flushed = true, ...options } = {}) {
+  async function delegated(cleanup, { flushed = true, loseAnswer = false, beforeLoss, ...options } = {}) {
     const f = await routingFixture({ router: false, ...options });
     cleanup.push(() => f.cleanup());
     f.host.flushed = flushed;
+    if (loseAnswer) {
+      const accept = f.ctx.subagents.startActivation;
+      f.ctx.subagents.startActivation = async spec => {
+        await accept(spec);
+        await beforeLoss?.(f, spec.childId);
+        throw new Error('宿主答复中断');
+      };
+    }
     const accepted = await f.rt.delegate({ worker: 'memo', title: '日程查询', instruction: '查一下明天下午的日程' }, f.agents.get(f.access()));
     await until(() => f.launches() === 1, 'the host to be asked for the start');
     return { f, work: accepted.workId };
   }
+
+  it.each([44, 45])('第 %i 版直接交办的启动答复丢失，重启只补记原运行的唯一首条输入', async version => {
+    const { f, work } = await delegated(cleanup, { loseAnswer: true });
+    const before = await executionOf(f, work);
+    expect(before.status).toBe('needs_reconciliation');
+    if (version === 44) {
+      await rewindLedger(f.db, 44);
+      await f.db.migrate();
+    }
+    await f.repos.workItems.update(work, { progress: '等待宿主确认' });
+    await f.restart();
+    expect(await executionOf(f, work)).toEqual({ ...before, status: 'running' });
+    expect(await inputs(f, work)).toEqual([{ status: 'received', native_message_id: `start-${work}` }]);
+    expect((await startsOf(f, work)).launches).toEqual([]);
+    expect(f.sent.map(msg => msg.text)).toEqual([`[24PA recover input: start-${work}]`]);
+    await nothingElse(f, 1, 1);
+  });
+
+  it('直接交办的启动答复丢失，证据迟到后并发核对只唤醒一次', async () => {
+    const { f, work } = await delegated(cleanup, { loseAnswer: true, startAgainDelayMs: 0 });
+    const saved = f.histories.get(work);
+    f.histories.delete(work);
+    await f.restart();
+    expect((await itemOf(f, work)).status).toBe('needs_reconciliation');
+    await nothingElse(f, 1, 0);
+    f.histories.set(work, saved);
+    const admission = f.rt.admissionFor();
+    await Promise.all([admission.recover(), admission.recover()]);
+    await admission.recover();
+    expect((await itemOf(f, work)).status).toBe('running');
+    expect(await inputs(f, work)).toEqual([{ status: 'received', native_message_id: `start-${work}` }]);
+    expect(f.sent.map(msg => msg.text)).toEqual([`[24PA recover input: start-${work}]`]);
+    await nothingElse(f, 1, 1);
+  });
+
+  it('直接交办在宿主答复期间已被工具阻断，答复中断不能把它改回启动等待', async () => {
+    const { f, work } = await delegated(cleanup, { loseAnswer: true, beforeLoss: async (f, id) => {
+      await f.repos.workerRuns.block((await executionOf(f, id)).active_worker_run_id, '工具结果待核对');
+    } });
+    await f.restart();
+    expect(await itemOf(f, work)).toEqual({ status: 'needs_reconciliation', progress: '工具结果待核对' });
+    await nothingElse(f, 1, 0);
+  });
+
+  it.each(['两条首输入', '其他输入', '工具待核对', '投递授权失效', '主人已停止'])('直接交办的启动答复丢失，%s 不唤醒也不重投', async why => {
+    const { f, work } = await delegated(cleanup, { loseAnswer: true, startAgainDelayMs: 0 });
+    const history = f.histories.get(work);
+    if (why === '两条首输入') history.push({ type: 'user/message', data: await nativeInput(f, work, 'duplicate') });
+    if (why === '其他输入') history[1].data.content = [{ type: 'text', text: '[24PA execution: another]' }];
+    if (why === '工具待核对') await f.repos.workerRuns.block((await executionOf(f, work)).active_worker_run_id, '工具结果待核对');
+    if (why === '投递授权失效') await f.rows("update pa24.work_item set delivery = 'feishu:other' where id = $1", [work]);
+    if (why === '主人已停止') await f.repos.workItems.stopWithReceipt(work, 'stopped', '本人要求停止');
+    await f.restart();
+    expect((await itemOf(f, work)).status).toBe(why === '主人已停止' ? 'stopped' : 'needs_reconciliation');
+    expect(await inputs(f, work)).toEqual([{ status: 'prepared', native_message_id: null }]);
+    await nothingElse(f, 1, 0);
+  });
   /** The host's store goes on to show the turn a wake opened ending with `output`, as the host writes a wake it
    *  already holds: in the step after the input it names. */
   function wentOnInTheStore(f, workItemId, output = '日程已经查好。') {

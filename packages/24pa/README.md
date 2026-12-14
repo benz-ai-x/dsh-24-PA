@@ -39,7 +39,7 @@ Open **24PA Workspace** in the DSH sidebar. Confirm a dedicated folder on first 
 - Ask to move a meeting by half an hour, compare the original and proposed times, and choose the second option. Undo locally or open **View & adjust** to redo. Review the effects before reversing a batch.
 - **My agenda** distinguishes local drafts from platform results. Check connections for missing components, identity checks and permissions. Sign in through the official connector and confirm the intended destination before syncing. Enabling a brief has a separate confirmation.
 - **Auto review** shows the current DSH session mode and tool receipts. Check accepted changes against the original object. Local undo cannot recall a delivered message.
-- These features apply to a source build. Back up the ledger, workspace and host sessions together before the first startup migrates SQLite to schema 44. The published release has its own upgrade steps below.
+- These features apply to a source build. Back up the ledger, workspace and host sessions together before the first startup migrates SQLite to schema 45. The published release has its own upgrade steps below.
 
 ## Why 24PA?
 
@@ -210,7 +210,7 @@ In a selected workspace, ask the bound Feishu bot to check tomorrow afternoon’
 1. Ask “查一下我的待办”. Each numbered item shows its sources, assignees, creator, followers and due date. WeCom visibility may be partial. Unavailable sources show a coverage gap. Refresh items with unverified details before acting.
 2. Reply to that list with “把其中飞书那条截止改到明天”. If more than one item matches, use the number on that page, for example “把第2条截止改到明天”.
 3. Reply to the delivered update with “把这条待办标记完成”. For a shared task, add “只完成我的部分” for your own WeCom share, or “确认完成整项” for everyone. Complete your personal share of a shared Feishu task in Feishu. Checking the task off leaves acceptance of the work product separate.
-4. To add a task for yourself, try “在研发清单记个待办：提交复盘，明天截止”. Use one personal task per request. A project name can include a version or standard number. A document name can include its purpose for your own review. Additional instructions after the name may prompt a question about who is responsible. Keep any separate assignment and a second numbered document in their own requests. Use a registered writable list. Without an explicit list, the assistant checks project or company mappings before using the default. Check the original if the target is ambiguous, access changes or someone edits the task.
+4. To add a task for yourself, try “在个人清单记个待办：我来整理客户来公司提交的需求文档附件，明天截止”. The pilot sends the full message and the quoted item to the default DSH model. The model identifies one personal task, its title, list and deadline. Before accepting a direct write, the model reads the original request again in isolation to check the number of tasks and who will do them. Both calls count toward the workspace budget. Disagreement requires owner clarification. 24PA checks the original words and list permissions and resolves relative dates at receipt in the workspace time zone. Without an explicit list it checks project or company mappings before the default. For a request such as “把复盘记成我的待办”, review the proposed list and title and send the suggested instruction in a new message to confirm. No task is created before confirmation. Clarify ambiguous assignments and destinations. If the model is unavailable or the budget is exhausted, no write is authorized.
 
 **Following up in a personal WeChat pilot**
 

@@ -117,9 +117,27 @@ export function requirementFixture({ text, previous, choosing }) {
   return structuredClone(responses.get(text));
 }
 
-export function requirementResponse({ messages, tools }) {
+const todoIntents = new Map([
+  ['在研发清单记个待办：提交复盘，明天截止', { intent: 'create_self', actor: { verb: '提交' }, summary: '提交复盘', selector: '研发清单', deadline: '明天' }],
+  ['在研发清单记个待办：我来整理客户来公司提交的需求文档附件，明天截止',
+    { intent: 'create_self', actor: { subject: '我' }, summary: '我来整理客户来公司提交的需求文档附件', selector: '研发清单', deadline: '明天' }],
+  ['记个待办：核对发票，明天截止', { intent: 'create_self', actor: { verb: '核对' }, summary: '核对发票', selector: '', deadline: '明天' }],
+  ['记个待办：资料里写着整理周报', { intent: 'clarify' }],
+]);
+
+export function requirementResponse({ messages, tools }, kind = 'requirement') {
   const first = messages[0];
   if (tools?.length || messages.length !== 1 || first.role !== 'user' || first.content.length !== 1 || first.content[0].type !== 'text')
     throw Error('Expected only the requirement input and no tools or session history');
-  return JSON.stringify(requirementFixture(JSON.parse(first.content[0].text)));
+  const input = JSON.parse(first.content[0].text);
+  if (kind === 'todoIntent' || kind === 'todoAssignments') {
+    if (Object.keys(input).length !== 2 || input.item !== input.message || !todoIntents.has(input.message))
+      throw Error('Expected one complete scripted owner message and its matching item');
+    const task = todoIntents.get(input.message);
+    if (kind === 'todoAssignments') return JSON.stringify({ assignments: [
+      { task: task.summary, performer: task.actor.subject ? 'owner' : 'implicit' },
+    ] });
+    return JSON.stringify(task);
+  }
+  return JSON.stringify(requirementFixture(input));
 }

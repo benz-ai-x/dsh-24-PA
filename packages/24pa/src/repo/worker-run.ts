@@ -1,8 +1,10 @@
+import { unconfirmedWriteSql } from '../operation-state.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { RunInput } from '../skill-run-host.js';
 import { randomUUID } from 'node:crypto';
 import type { PaDb, PaQueryer } from '../db.js';
 import type { WorkItemRow, WorkExecutionScope } from './work.js';
+import { applyRunState } from './work-item-state.js';
 import { initializeRunControl, RunControlRepo } from './run-control.js';
 import { finishRunControl } from '../run-control.js';
 import { deliveryFingerprint } from './plan-result.js';
@@ -86,11 +88,15 @@ export class WorkerRunRepo {
       return run;
     });
   }
+  async hasUnsettledOperation(workId: string, tx: PaQueryer = this.db): Promise<boolean> {
+    return (await tx.query(`select 1 from pa24.action_operation o
+      where o.work_item_id = $1 and ${unconfirmedWriteSql(this.db.kind)} limit 1`, [workId])).rowCount > 0;
+  }
   async finishMaterial(workId: string, progress: string, result: unknown, error = false): Promise<void> {
     await this.db.withTransaction(async tx => {
       const run = await this.current(workId, tx);
       if (!run || run.snapshot.executor !== 'material-action' || run.status !== 'running') throw new Error('资料运行已经结束或待核对，不能覆盖原结果。');
-      const unknown = (await tx.query("select id from pa24.action_operation where work_item_id=$1 and status in ('running','unknown')", [workId])).rowCount > 0;
+      const unknown = await this.hasUnsettledOperation(workId, tx);
       const failed = error || Number((result as { failed?: number })?.failed ?? 0) > 0;
       const status = failed || unknown ? 'failed' : 'completed', ref = error ? { materialError: progress } : { materialResult: result };
       await tx.query('update pa24.worker_run_call set status=$2,result=$3,updated_at=now() where id=$1',
@@ -181,14 +187,12 @@ export class WorkerRunRepo {
       await tx.query('update pa24.worker_run set snapshot = $2 where id = $1', [id, JSON.stringify({ ...run.snapshot, execution })]);
     });
   }
-  async rejected(workId: string, reason: string): Promise<void> {
-    await this.db.withTransaction(async tx => {
-      const run = await this.current(workId, tx); if (!run) return;
-      const adopted = await tx.query("select execution_id from pa24.worker_run_input where run_id = $1 and status in ('received','adopted')", [run.id]);
-      if (adopted.rowCount) return;
-      await tx.query("update pa24.worker_run_input set status = 'rejected', reason = $2 where run_id = $1 and status = 'prepared'", [run.id, reason]);
-      await tx.query("update pa24.worker_run set status = 'rejected', progress = $2 where id = $1", [run.id, reason]);
-    });
+  async rejected(workId: string, reason: string, tx: PaQueryer): Promise<void> {
+    const run = await this.current(workId, tx); if (!run) return;
+    const adopted = await tx.query("select execution_id from pa24.worker_run_input where run_id = $1 and status in ('received','adopted')", [run.id]);
+    if (adopted.rowCount) return;
+    await tx.query("update pa24.worker_run_input set status = 'rejected', reason = $2 where run_id = $1 and status = 'prepared'", [run.id, reason]);
+    await tx.query("update pa24.worker_run set status = 'rejected', progress = $2 where id = $1", [run.id, reason]);
   }
   /** The run is given up before it began: the session of its start could not be gone on with, and the work was
    *  started again (#346). What the host took of it stays on record; its status says that it never ran, and its
@@ -264,7 +268,8 @@ export class WorkerRunRepo {
     // WorkItem or change a different continuation's state.
     if (item?.active_worker_run_id !== id || !['running','waiting_input','needs_reconciliation'].includes(item.status)) return;
     const blocked = await tx.query("update pa24.worker_run set status = 'needs_reconciliation', progress = $2, updated_at = now() where id = $1 and status in ('running','waiting','needs_reconciliation')", [id, reason]);
-    if (blocked.rowCount) await tx.query("update pa24.work_item set status = 'needs_reconciliation', progress = $2, revision = revision + 1, updated_at = now() where id = $1", [item.id, reason]);
+    if (blocked.rowCount) await applyRunState(this.db, tx, { source: 'worker', workId: item.id, runId: id,
+      status: 'needs_reconciliation', progress: reason });
   }
   async evidence(id: string, tx: PaQueryer = this.db) {
     // SQLite's now() has millisecond precision, so results of one cancellation can share created_at;
@@ -288,8 +293,7 @@ export class WorkerRunRepo {
       if (!Array.isArray(calls) || calls.length !== unknown.length || unknown.some(call => calls.filter(row => row?.id === call.id).length !== 1)
         || calls.some(row => !['completed','not_performed','partial'].includes(row.outcome) || typeof row.evidence !== 'string' || !row.evidence.trim() || row.evidence.length > 4000)) throw new Error('须逐项核对所有未知动作并填写依据。');
       for (const key of ['summary','completed','remaining']) if (typeof input[key] !== 'string' || !String(input[key]).trim() || String(input[key]).length > 4000) throw new Error('请填写核对摘要、已完成与剩余步骤。');
-      const unknownOperations = await tx.query("select id from pa24.action_operation where work_item_id = $1 and status in ('running','unknown')", [run.work_item_id]);
-      if (unknownOperations.rowCount) throw new Error('关联平台动作仍待核对，请先修复原对象回执。');
+      if (await this.hasUnsettledOperation(run.work_item_id, tx)) throw new Error('关联平台动作仍待核对，请先修复原对象回执。');
       const result = { runId: run.id, fingerprint: evidence.fingerprint, summary: input.summary, completed: input.completed, remaining: input.remaining, calls };
       await tx.query('update pa24.work_change set record = $2 where request_id = $1', [change.request_id, JSON.stringify({ ...change.record, phase: 'completed', result })]);
       await tx.query("update pa24.work_item set progress = '人工核对已留档，接续须另行确认', revision = revision + 1, updated_at = now() where id = $1", [run.work_item_id]);

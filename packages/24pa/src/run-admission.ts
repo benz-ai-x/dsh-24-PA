@@ -3,9 +3,11 @@ import type { PaDb, PaQueryer } from './db.js';
 import type { Repos } from './repo/index.js';
 import type { LaunchStatus, RunLaunchRow } from './repo/run-launch.js';
 import type { WorkItemRow } from './repo/work.js';
+import { launchWaitingWords } from './repo/work-item-state.js';
 import { classifyLaunchRecovery, type HostSessionRead } from './launch-recovery.js';
 import { hasExecutionCapacity } from './repo/execution-capacity.js';
 import type { Pa24Start } from './host-events.js';
+import { canFinishDispatchedStep } from './run-control.js';
 
 /** What the host is asked to do once: start one run with its first input. */
 export interface LaunchIntent {
@@ -17,6 +19,8 @@ export interface LaunchIntent {
   parentSessionId: string;
   childSessionId: string;
   workspacePath: string;
+  /** A direct delegation was submitted by the dispatcher and has no run_launch row. */
+  direct?: true;
 }
 
 /** The host's answer. `rejected` means the host definitely did not take the input; anything the launcher
@@ -36,11 +40,24 @@ export interface LaunchRead {
   messages: Record<string, unknown>;
 }
 
-/** What puts an item in wait for a start's answer, in the owner's words. An item that waits for this reason is
- *  brought back to its run once the answer is found; an item waiting for any other reason is left alone. */
-export const launchWaitingWords = { worker: 'Worker 接纳待核对', skill: 'Skill 运行接纳待核对' } as const;
-export const isWaitingForLaunch = (item: Pick<WorkItemRow, 'execution_mode' | 'progress'>): boolean =>
-  (item.progress ?? '').startsWith(launchWaitingWords[item.execution_mode === 'skill' ? 'skill' : 'worker']);
+function currentLaunchId(item: WorkItemRow) {
+  return item.execution_mode === 'skill' ? item.active_skill_run_id : item.execution_id;
+}
+
+/** A late receipt belongs to its original input, never to a continuation or replacement run. */
+export function isCurrentLaunch(item: WorkItemRow, intent: LaunchIntent): boolean {
+  if (intent.direct ? item.decision_id || item.mandate_id : !item.decision_id) return false;
+  return item.id === intent.workItemId && item.execution_mode === intent.executor && currentLaunchId(item) === intent.id
+    && (intent.executor === 'worker' ? item.active_worker_run_id === intent.runId && item.execution_scope?.input === 'start' : intent.id === intent.runId);
+}
+
+export function isWaitingForLaunch(item: WorkItemRow): boolean {
+  if (item.status !== 'needs_reconciliation') return false;
+  const skill = item.execution_mode === 'skill';
+  // The frozen PostgreSQL schema predates v45. SQLite always has the field, including when null.
+  if (!('waiting_launch_id' in item)) return !!item.progress?.startsWith(launchWaitingWords[skill ? 'skill' : 'worker']);
+  return !!item.waiting_launch_id && item.waiting_launch_id === currentLaunchId(item);
+}
 /** How long a start must have been claimed before work whose session is gone is started again (#346). A start
  *  claimed a moment ago may be one the host is still making — a plugin loaded again while the host it asked is
  *  not done — whose session is not there yet because it is on its way. */
@@ -80,6 +97,7 @@ export class RunAdmission {
     db: PaDb; repos: Repos; maxWorkers: () => number; workspacePath: () => string;
     launch: (intent: LaunchIntent) => Promise<LaunchOutcome>;
     read: (intent: LaunchIntent) => Promise<LaunchRead>;
+    canResumeDirect: (item: WorkItemRow) => Promise<boolean>;
     /** The receipt and what follows from it in the ledger are written together, or not at all. */
     backfilled: (intent: LaunchIntent, nativeMessageId: string, message: unknown) => Promise<void>;
     /** The receipt is committed: the run is looked at again, outside that write. */
@@ -101,6 +119,7 @@ export class RunAdmission {
   /** The host's answers the ledger could not keep (#351), by launch id, until a later poll writes them.
    * An answer kept here is not looked for in the host's store: it is not in doubt. */
   private readonly unwritten = new Map<string, LaunchOutcome>();
+  private recovery: Promise<void> | null = null;
   /** What the last failed write or check of one start said, so that a fault that stays is not repeated at every poll. */
   private readonly said = new Map<string, string>();
 
@@ -143,18 +162,18 @@ export class RunAdmission {
   }
 
   private async startItem(item: WorkItemRow): Promise<StartResult> {
-    let claimed = false;
+    let launchId: string | undefined;
     this.starting.add(item.id);
     try {
       const { admitted, run } = await this.admit(item.id);
       if (!admitted || !run) return { started: false, reason: 'no-capacity' };
-      claimed = true;
-      const result = await this.launch(run.kind === 'worker' ? run.inputId : run.runId);
+      launchId = run.kind === 'worker' ? run.inputId : run.runId;
+      const result = await this.launch(launchId);
       if (result.outcome === 'already-claimed') return { started: false, reason: 'claimed-before' };
       if (result.outcome === 'accepted') return { started: true, nativeMessageId: result.nativeMessageId };
       // The host declined for sure, or nobody can vouch either way: the item ends or waits to be checked, as
       // the direct path's does.
-      await this.notStarted(item, result.outcome === 'unknown', result.reason ?? '宿主未说明原因', result.settled === true);
+      await this.notStarted(item, result.outcome === 'unknown', result.reason ?? '宿主未说明原因', launchId, result.settled);
       return { started: false, reason: 'failed', uncertain: result.outcome === 'unknown', error: result.reason ?? '' };
     } catch (error) {
       // The host answered and only the ledger refused the answer. A start the host took is a start; one it
@@ -164,8 +183,8 @@ export class RunAdmission {
         return { started: false, reason: 'failed', uncertain: error.outcome.outcome === 'unknown', error: error.outcome.reason ?? '' };
       }
       // Before the submit was claimed nothing reached the host; after it, only a check can tell.
-      const uncertain = claimed;
-      await this.notStarted(item, uncertain, (error as Error).message);
+      const uncertain = !!launchId;
+      await this.notStarted(item, uncertain, (error as Error).message, launchId);
       return { started: false, reason: 'failed', uncertain, error: (error as Error).message };
     } finally { this.starting.delete(item.id); }
   }
@@ -185,14 +204,15 @@ export class RunAdmission {
   async startClaimed(items: readonly WorkItemRow[]): Promise<void> {
     for (const item of items) {
       this.starting.add(item.id);
+      const launchId = currentLaunchId(item)!;
       try {
-        const result = await this.launch(item.execution_mode === 'skill' ? item.active_skill_run_id! : item.execution_id!);
+        const result = await this.launch(launchId);
         // Claimed since it was found: that start is another's, or its answer is on record already.
         if (result.outcome === 'accepted' || result.outcome === 'already-claimed') continue;
-        await this.notStarted(item, result.outcome === 'unknown', result.reason ?? '宿主未说明原因', result.settled === true);
+        await this.notStarted(item, result.outcome === 'unknown', result.reason ?? '宿主未说明原因', launchId, result.settled);
       } catch (error) {
         // The host answered and only the ledger refused the answer: the item is told once the answer is written.
-        if (!(error instanceof ReceiptUnwrittenError)) await this.notStarted(item, true, (error as Error).message);
+        if (!(error instanceof ReceiptUnwrittenError)) await this.notStarted(item, true, (error as Error).message, launchId);
       } finally { this.starting.delete(item.id); }
     }
   }
@@ -205,7 +225,12 @@ export class RunAdmission {
    * anything else is left to be checked, with the item saying what is missing. In one case the item says
    * instead that the start is being confirmed, and the work is started again by `startAgain` — elsewhere, in
    * the recovery's own order. A start whose write or check fails is not decided, and does not stop the others. */
-  async recover(): Promise<void> {
+  recover(): Promise<void> {
+    // Concurrent polls must wait for the same receipt and the same post-commit check.
+    return this.recovery ??= this.recoverClaims().finally(() => { this.recovery = null; });
+  }
+
+  private async recoverClaims(): Promise<void> {
     for (const row of await this.deps.repos.runLaunches.unanswered()) {
       if (this.asking.has(row.id)) continue;
       const heard = this.unwritten.get(row.id);
@@ -217,21 +242,61 @@ export class RunAdmission {
         const intent = await this.intent(row.id, this.deps.db);
         const read = await this.deps.read(intent);
         const decision = classifyLaunchRecovery({ submitClaimed: true }, read.session);
-        if (decision.disposition === 'backfill') {
+        // Host reads occur outside the transaction. Another poll may have settled
+        // or abandoned the claim in the meantime, even while this read was pending.
+        const backfilled = await this.deps.db.withTransaction(async tx => {
+          const claim = await this.deps.repos.runLaunches.get(row.id, tx);
+          if (!claim || claim.native_message_id || !['claimed', 'unknown'].includes(claim.status)
+            || claim.run_id !== intent.runId || claim.work_item_id !== intent.workItemId || claim.executor !== intent.executor) return false;
+          if (decision.disposition !== 'backfill') {
+            await this.deps.unverified(intent, decision.gaps ?? [], claim.reason);
+            return false;
+          }
           const nativeMessageId = decision.nativeMessageId!;
-          await this.deps.db.withTransaction(async tx => {
-            await this.record(intent, { outcome: 'accepted', nativeMessageId }, tx);
-            await this.deps.backfilled(intent, nativeMessageId, read.messages[nativeMessageId]);
-          });
-          await this.deps.checked?.(intent);
-        } else await this.deps.unverified(intent, decision.gaps ?? [], row.reason);
+          await this.record(intent, { outcome: 'accepted', nativeMessageId }, tx);
+          await this.deps.backfilled(intent, nativeMessageId, read.messages[nativeMessageId]);
+          return true;
+        });
+        if (backfilled) await this.deps.checked?.(intent);
         this.said.delete(row.id);
-      } catch (error) {
-        const message = (error as Error).message;
-        if (this.said.get(row.id) !== message) console.warn(`[pa24] 启动回执未核对：${message}`);
-        this.said.set(row.id, message);
-      }
+      } catch (error) { this.reportCheckError(row.id, error); }
     }
+    for (const item of await this.deps.repos.workItems.directLaunchWaits()) {
+      try {
+        await this.recoverDirect(item);
+        this.said.delete(item.execution_id!);
+      } catch (error) { this.reportCheckError(item.execution_id!, error); }
+    }
+  }
+
+  private reportCheckError(id: string, error: unknown): void {
+    const message = (error as Error).message;
+    if (this.said.get(id) !== message) console.warn(`[pa24] 启动回执未核对：${message}`);
+    this.said.set(id, message);
+  }
+
+  /** A direct start waiting for a lost answer has already been submitted. No evidence here permits another submit. */
+  private async recoverDirect(item: WorkItemRow): Promise<void> {
+    const { workItems, workerRuns, runControls } = this.deps.repos;
+    const scope = item.execution_scope!;
+    const intent: LaunchIntent = { direct: true, executor: 'worker', id: item.execution_id!, runId: item.active_worker_run_id!,
+      workItemId: item.id, parentSessionId: scope.parentSessionId, childSessionId: scope.childSessionId, workspacePath: scope.workspacePath };
+    const read = await this.deps.read(intent);
+    const { nativeMessageId } = classifyLaunchRecovery({ directSubmitted: true }, read.session);
+    if (!nativeMessageId || !await this.deps.canResumeDirect(item)) return;
+    const resumed = await this.deps.db.withTransaction(async tx => {
+      const [current] = await workItems.directLaunchWaits(tx, item.id);
+      if (!current || current.revision !== item.revision || current.delivery !== item.delivery || current.role !== item.role || !isCurrentLaunch(current, intent)
+        || (current.native_message_id && current.native_message_id !== nativeMessageId)) return false;
+      const control = await runControls.get(intent.runId);
+      if (!control || !canFinishDispatchedStep(control.state) || control.state.blocks.length) return false;
+      if (!await hasExecutionCapacity(tx, this.deps.maxWorkers(), { workId: item.id, parentSessionId: item.parent_session_id })) return false;
+      await workItems.assertKnownEffects(item.id, true);
+      await workerRuns.inputReceipt(intent.id, 'received', nativeMessageId, undefined, undefined, tx);
+      await this.deps.backfilled(intent, nativeMessageId, read.messages[nativeMessageId]);
+      return true;
+    });
+    if (resumed) await this.deps.checked?.(intent);
   }
 
   /** A start's answer this process could not write when it came, written now. One the host did not confirm
@@ -242,7 +307,7 @@ export class RunAdmission {
     this.unwritten.delete(id);
     if (outcome.outcome === 'accepted') return;
     const item = await this.deps.repos.workItems.get(intent.workItemId);
-    if (item) await this.notStarted(item, outcome.outcome === 'unknown', outcome.reason ?? '宿主未说明原因', outcome.settled === true);
+    if (item) await this.notStarted(item, outcome.outcome === 'unknown', outcome.reason ?? '宿主未说明原因', id, outcome.settled);
     this.said.delete(id);
   }
 
@@ -265,12 +330,12 @@ export class RunAdmission {
       // Work the direct path took has no decision, and made no claim for its start.
       const direct = !item.decision_id;
       if (!direct && !item.mandate_id) return null;
-      if (item.status !== 'running' && !(item.status === 'needs_reconciliation' && isWaitingForLaunch(item))) return null;
+      if (item.status !== 'running' && !isWaitingForLaunch(item)) return null;
       // The first execution of the work: a later one, a start already started again, or one whose answer is on
       // its way to the ledger, is left as it is.
       if ((item.recovery_gen ?? 0) !== 0 || item.execution_scope?.input !== 'start' || this.asking.has(launchId) || this.unwritten.has(launchId)) return null;
       const launch = direct ? null : await runLaunches.get(launchId, tx);
-      if (!direct && !launch) return null;
+      if (!direct && (!launch || launch.run_id !== item.active_worker_run_id || launch.work_item_id !== item.id || launch.executor !== 'worker')) return null;
       // A start taken a moment ago may be one the host is still making, whose session is not there yet because it
       // is on its way: when its claim was made says so, or — where none was — when its run was.
       const takenAt = launch ? launch.created_at : (await workerRuns.get(item.active_worker_run_id, tx))?.created_at;
@@ -297,11 +362,19 @@ export class RunAdmission {
     });
   }
 
-  private async notStarted(item: WorkItemRow, uncertain: boolean, reason: string, settled = false): Promise<void> {
+  private async notStarted(item: WorkItemRow, uncertain: boolean, reason: string, launchId?: string, settled = false): Promise<void> {
     if (settled) return;
-    const words = item.execution_mode === 'skill' ? ['Skill 运行未启动', launchWaitingWords.skill] : ['Worker 未启动', launchWaitingWords.worker];
-    await this.deps.repos.workItems.update(item.id, { status: uncertain ? 'needs_reconciliation' : 'failed', progress: `${words[uncertain ? 1 : 0]}：${reason}` });
-    if (!uncertain) await this.deps.repos.workItems.rejectedExecution(item.id, reason);
+    const { workItems, runLaunches } = this.deps.repos;
+    await this.deps.db.withTransaction(async tx => {
+      const current = await workItems.get(item.id, tx);
+      if (!current || !['running', 'queued'].includes(current.status)) return;
+      if (launchId) {
+        const claim = await runLaunches.get(launchId, tx);
+        if (launchId !== currentLaunchId(current)
+          || claim?.status === 'accepted' || claim?.status === 'abandoned') return;
+      }
+      await workItems.recordStartFailure(current, { unknown: uncertain, reason, launchId }, tx);
+    });
   }
 
   /** Claims the right to submit one run's first input, durably, and only then calls the host. The claim

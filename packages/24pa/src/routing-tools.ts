@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import type { DshAgent, DshSession } from './host.js';
 import type { PaRuntime } from './runtime.js';
@@ -26,6 +27,7 @@ import { planRoutingLimit, planQuestionScope, pinAcceptedItems } from './accepte
 import { evidenceTools, weixinCapability } from './ontology-worker.js';
 import { ROLE_TOOLS } from './local-tool-access.js';
 import { assertDirectCalendarWords, calendarInstruction, namedCalendarSource } from './calendar-instruction.js';
+import { resolvePersonalTodo, TodoConfirmation } from './todo-intent.js';
 import { todoInstruction, todoSource, type TodoInstruction } from './todo-instruction.js';
 import type { TodoReference } from './todo-reference.js';
 import type { CalendarReference } from './calendar-reference.js';
@@ -80,6 +82,7 @@ export type RevokeResult =
 
 export interface RoutingToolHost {
   pilot?(): boolean;
+  interpretRequirement(system: string, input: string): Promise<string>;
   todoReference?(trigger: TriggerEventRow, instruction: TodoInstruction): Promise<TodoReference>;
   reference?(trigger: TriggerEventRow): Promise<CalendarReference>;
   entry(): RoutingEntry | null;
@@ -177,11 +180,6 @@ const quoteOf = (item: { ownerIntentRef?: OwnerIntentRef; owner_intent_ref?: Own
  * or grant a second item authority over the same words. Unclear requests need clarification. */
 function checkWriteWords(message: string, intent: OwnerIntentRef, basis: OwnerIntentRef, items: RoutingItemRow[],
   checkOtherCreation: (quote: string) => void) {
-  // A complete, literal task title may itself be about organizing documents.
-  // Keep the outer message check unchanged for every other clause.
-  const directTask = items.length === 1 && message.trim() === basis.quote.trim() && /待办(?:事项)?(?:[：:]|\s)/u.test(basis.quote);
-  const words = directTask ? message.replace(/(整理|归档|核对|提交)(?:资料|文档)/gu, '$1文件') : message;
-  assertDirectCalendarWords(words.replace(/待办(事项)?[：:]/gu, '待办 '));
   if (basis.start !== intent.start || basis.end !== intent.end) throw new Error('请逐字引用本项完整原话。');
   let end = 0;
   for (const span of items.map(row => row.owner_intent_ref).sort((a, b) => a.start - b.start)) {
@@ -422,6 +420,19 @@ export class RoutingTools {
     return states;
   }
 
+  private async personalTodo(event: RoutedEvent, basis: OwnerIntentRef, timeZone: string, sources: SourceConfiguration) {
+    const evaluation = await this.currentEvaluation(event);
+    const before = structuredClone(sources);
+    return resolvePersonalTodo(this.deps.interpretRequirement, { message: event.trigger.text ?? '', item: basis.quote,
+      at: event.trigger.occurred_at, timeZone, sources }, async () => {
+      const active = await this.currentEvaluation(event);
+      const config = this.deps.config();
+      if (!config || !this.deps.pilot?.() || active.id !== evaluation.id || config.timeZone !== timeZone
+        || !isDeepStrictEqual(before, effectiveSources(config)))
+        throw new Error('分派或清单配置已变化，请重新确认本次待办。');
+    });
+  }
+
   /** What the decision says the item may touch (#350), checked before anything is accepted, for an item of
    * either executor. A write rests on the owner's own words in this message, located as an item's own words
    * are; a target is a registered source of its domain, by id or name. An executor with no platform write in a
@@ -451,11 +462,15 @@ export class RoutingTools {
         if (!writeBasisInItem(message, intent, basis)) throw new Error('引用须完整落在本项原话内，不能借用另一项的文字。');
         if (pilot) {
           const timeZone = this.deps.config()!.timeZone;
+          const createTodo = raw.domain === 'todo' && raw.action === 'task_create';
+          if (!createTodo) assertDirectCalendarWords(message.replace(/待办(事项)?[：:]/gu, '待办 '));
           checkWriteWords(message, intent, basis, items, quote => calendarInstruction('calendar_create', quote,
             event.trigger.occurred_at, timeZone, sources.meetingDurationMinutes, calendarSource(quote, sources)));
           if (typeof raw.action !== 'string' || !executor.actions.includes(raw.action)) throw new Error('本项须明确指定可执行的写动作 action。');
           if (raw.domain === 'todo') {
-            const instruction = todoInstruction(raw.action, basis.quote, event.trigger.occurred_at, timeZone, event.trigger.source);
+            const instruction = createTodo
+              ? await this.personalTodo(event, basis, timeZone, sources)
+              : todoInstruction(raw.action, basis.quote, event.trigger.occurred_at, timeZone, event.trigger.source);
             const reference = instruction.action === 'task_create' ? undefined : await this.deps.todoReference?.(event.trigger, instruction);
             const sourceId = todoSource(sources, instruction, reference);
             if (targets.todo && targets.todo !== sourceId) throw new Error('所选清单与本人指定的原待办或创建目标不符。');
@@ -477,7 +492,10 @@ export class RoutingTools {
           if (raw.action !== undefined) throw new Error('按动作授权仅适用于已启用的工作区。');
           writes.push({ domain: raw.domain, basis });
         }
-      } catch (error) { throw new Error(`writes 的 quote 须逐字引用主人这条消息里要求改动的原话——${(error as Error).message}`); }
+      } catch (error) {
+        if (error instanceof TodoConfirmation) throw error;
+        throw new Error(`writes 的 quote 须逐字引用主人这条消息里要求改动的原话——${(error as Error).message}`);
+      }
     }
     return { writes, targets };
   }

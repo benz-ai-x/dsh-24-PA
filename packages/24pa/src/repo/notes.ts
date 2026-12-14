@@ -2,6 +2,7 @@
 // Repos facade in index.ts is the unchanged seam every caller already uses.
 import type { PaDb, PaQueryer } from '../db.js';
 import type { ActionOperationRow } from './work.js';
+import { matchPostgresPublication, matchSqlitePublication, type PublicationRequest } from '../note-publication.js';
 import { hash } from '../util.js';
 import { qwenEditsFor, qwenMaterialType, type MaterialDraft, type MaterialSource, type QwenAccess, type QwenReadObservation } from '../material-draft.js';
 
@@ -402,46 +403,28 @@ export class NoteRepo {
 
   /** Reserve the candidate number once, before any document write. The input
    * identity survives version insertion and a restarted publication attempt. */
-  async beginPublication(input: { noteId: string; workItemId: string; contentKey: string; legacyParamsKey: string; republish: boolean; materialRevision?: number; recognitionDigest?: string }): Promise<ActionOperationRow> {
+  async beginPublication(input: PublicationRequest): Promise<ActionOperationRow> {
     return this.db.withTransaction(async client => {
       await client.query('select id from pa24.note where id = $1 for update', [input.noteId]);
       const attempts = (await client.query<ActionOperationRow>(
         "select * from pa24.action_operation where action = 'note.publish' and params->>'noteId' = $1", [input.noteId],
       )).rows.sort((a, b) => Number(a.params?.version) - Number(b.params?.version));
-      const id = `note.publish:${input.workItemId}:content:${input.contentKey}`;
-      const existing = attempts.find(row => row.id === id) ?? (input.materialRevision ? attempts.find(row => row.params.materialRevision === input.materialRevision && row.params.contentKey === input.contentKey) : undefined) ?? attempts.find(row =>
-        row.work_item_id === input.workItemId && Number.isInteger(row.params?.version) &&
-        row.id === `note.publish:${input.workItemId}:${hash(`${input.noteId}:v${row.params.version}\n${input.legacyParamsKey}`)}`,
-      );
-      if (existing) return existing;
-      const latest = (await client.query<{ version: number }>('select version from pa24.note_version where note_id = $1 order by version desc limit 1', [input.noteId])).rows[0];
-      if (this.db.kind === 'sqlite' && input.materialRevision && !input.republish) {
-        // An older recognition has no draft revision in its request. Once the
-        // version exists, its frozen revision and document prove the match,
-        // including a retry after the review card or the final receipt.
-        const prior = attempts.filter(row => row.params.republish === false && row.params.materialRevision == null
-          && row.params.contentKey === input.contentKey);
-        let recoverable: ActionOperationRow | undefined;
-        for (const operation of prior) {
-          const version = operation.params.version;
-          if (!Number.isSafeInteger(version) || version < 1) throw new Error('旧稿件缺少发布版本，请先核对。');
-          if (version <= (latest?.version ?? 0) || operation.status === 'succeeded') {
-            const recorded = (await client.query<Pick<NoteVersionRow, 'doc_id' | 'content'>>(
-              'select doc_id, content from pa24.note_version where note_id = $1 and version = $2', [input.noteId, version],
-            )).rows[0];
-            const frozen = recorded?.content?.materialRevision;
-            if (!recorded?.doc_id || recorded.doc_id !== operation.receipt?.docId || !Number.isSafeInteger(frozen) || frozen < 1)
-              throw new Error('旧稿件的发布版本或文档回执无法核对。');
-            if (operation.status === 'succeeded' && frozen < input.materialRevision) continue;
-            if (frozen !== input.materialRevision || (version !== latest?.version && operation.status !== 'succeeded'))
-              throw new Error('旧稿件的发布版本与当前修订不符，请先核对。');
-          }
-          if (recoverable) throw new Error('旧稿件的发布记录无法唯一核对，请先核对已有的待审文档。');
-          recoverable = operation;
-        }
-        if (recoverable) return recoverable;
-      }
-      const version = Math.max(latest?.version ?? 0, ...attempts.map(row => Number(row.params?.version) || 0)) + 1;
+      const versions = (await client.query<{ version: number; revision?: number }>(this.db.kind === 'postgres'
+        ? 'select version from pa24.note_version where note_id = $1 order by version desc limit 1'
+        : "select version, content->>'materialRevision' as revision from pa24.note_version where note_id = $1 order by version desc",
+      [input.noteId])).rows;
+      const { id, matched } = this.db.kind === 'postgres'
+        ? matchPostgresPublication(input, attempts)
+        : await matchSqlitePublication(input, attempts, {
+          versions,
+          creations: (await client.query<{ version: number }>(
+            "select params->>'version' as version from pa24.action_operation where action = 'note.document.create' and params->>'noteId' = $1",
+            [input.noteId])).rows,
+          readVersion: async version => (await client.query<NoteVersionRow>(
+            'select * from pa24.note_version where note_id = $1 and version = $2', [input.noteId, version])).rows[0] ?? null,
+        });
+      if (matched) return matched;
+      const version = Math.max(versions[0]?.version ?? 0, ...attempts.map(row => Number(row.params?.version) || 0)) + 1;
       const params = { noteId: input.noteId, version, republish: input.republish, contentKey: input.contentKey,
         ...(input.recognitionDigest ? { recognitionDigest: input.recognitionDigest } : {}), ...(input.materialRevision ? { materialRevision: input.materialRevision } : {}) };
       return (await client.query<ActionOperationRow>(
@@ -463,6 +446,18 @@ export class NoteRepo {
     const matches = result.rows.filter(row => row.params?.version === version);
     if (matches.length > 1) throw new Error('该版本有多条发布记录，请先核对文档回执。');
     return matches[0] ?? null;
+  }
+
+  // Legacy creation receipts can outlive their parent or use another ID.
+  // Include the usual ID even if its action or parameters are inconsistent.
+  async documentCreationsForVersion(noteId: string, version: number, publicationId?: string): Promise<ActionOperationRow[]> {
+    const result = await this.db.query<ActionOperationRow>(
+      `select * from pa24.action_operation
+       where (action = 'note.document.create' and params->>'noteId' = $1 and params->>'version' = $2)
+          or id = $3`,
+      [noteId, version, publicationId ? publicationId + ':create' : null],
+    );
+    return result.rows;
   }
 
   async insertVersion(row: Omit<NoteVersionRow, 'created_at' | 'decided_at' | 'verified_at' | 'verify_result' | 'verify_fingerprint'>): Promise<NoteVersionRow> {

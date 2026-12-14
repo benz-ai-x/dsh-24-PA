@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { unsettledOperationSql } from '../operation-state.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import type { SkillDefinitionLike } from '../skills.js';
 import type { SkillContract, SkillPackage } from '../skill-package.js';
 import type { SkillEntryRow } from './skill.js';
 import type { WorkItemRow } from './work.js';
+import { applyRunState } from './work-item-state.js';
 import { initializeRunControl, type RunControlRow } from './run-control.js';
 import { modelStepKey, finishRunControl, canFinishDispatchedStep } from '../run-control.js';
 import type { TaskPlanAuthorization, TaskPlanConfiguration } from '../task-plan.js';
@@ -220,10 +222,10 @@ export class SkillRunRepo {
     return (await this.db.query<SkillRunRow>(`select r.* from pa24.skill_run r where ${unfinishedRun} order by r.created_at, r.id`)).rows;
   }
   async unresolvedOperations(workId: string, tx: PaQueryer = this.db): Promise<unknown[]> {
-    return (await tx.query(`select * from pa24.action_operation where
+    return (await tx.query(`select * from pa24.action_operation o where
       (work_item_id = $1 or work_item_id in (select s.session_id from pa24.skill_run_session s
         join pa24.skill_run r on r.id = s.run_id where r.work_item_id = $1))
-      and (status in ('running', 'unknown') or (status = 'failed' and receipt->>'_externalResult' is not null))`, [workId])).rows;
+      and ${unsettledOperationSql(this.db.kind)}`, [workId])).rows;
   }
   async nativeDeliveries(id: string): Promise<Array<{ dedup_key: string; target: string; status: string; content: { text?: string } }>> {
     return (await this.db.query<{ dedup_key: string; target: string; status: string; content: { text?: string } }>(`select o.* from pa24.outbox o
@@ -277,11 +279,7 @@ export class SkillRunRepo {
           const priorRun = (await tx.query<{ id: string }>('select id from pa24.skill_run where work_item_id = $1 limit 1', [workId])).rows[0];
           if (priorRun) await this.continuation(priorRun.id, tx);
         }
-        const unknownOperations = await tx.query(`select id from pa24.action_operation where
-          (work_item_id = $1 or work_item_id in (select s.session_id from pa24.skill_run_session s
-            join pa24.skill_run r on r.id = s.run_id where r.work_item_id = $1))
-          and (status in ('running', 'unknown') or (status = 'failed' and receipt->>'_externalResult' is not null))`, [workId]);
-        if (unresolved.rowCount || unknownOperations.rowCount) throw new Error('原交办仍在执行或结果待核对，不能新开运行绕过。');
+        if (unresolved.rowCount || (await this.unresolvedOperations(workId, tx)).length) throw new Error('原交办仍在执行或结果待核对，不能新开运行绕过。');
       } else {
         await this.checkNewWork(input.skill_id, tx);
         await tx.query(`insert into pa24.work_item (id, title, role, instruction, origin, parent_session_id, delivery, status, execution_mode)
@@ -337,12 +335,8 @@ export class SkillRunRepo {
       }
       const next = (await tx.query<SkillRunRow>('update pa24.skill_run set status = $2, progress = $3, result = $4, updated_at = now() where id = $1 returning *',
         [id, status, progress, result ?? row.result])).rows[0]!;
-      // An item already waiting to be checked keeps what it says (#351): the launch check may have said on it what
-      // the host's store is missing, and a run that comes to wait afterwards keeps its own reason on itself.
-      const waitingAlready = status === 'needs_reconciliation'
-        && (await tx.query("select 1 as row from pa24.work_item where id = $1 and status = 'needs_reconciliation'", [row.work_item_id])).rows.length > 0;
-      await tx.query(`update pa24.work_item set status = $2, progress = ${waitingAlready ? 'progress' : '$3'}, result = $4, updated_at = now() where id = $1 and active_skill_run_id = $5`,
-        [row.work_item_id, status === 'pending' ? 'queued' : status === 'stopping' ? 'running' : status === 'waiting' ? 'waiting_input' : status === 'timed_out' ? 'failed' : status, progress, next.result, id]);
+      await applyRunState(this.db, tx, { source: 'skill', workId: row.work_item_id, runId: id, progress, result: next.result,
+        status: status === 'pending' ? 'queued' : status === 'stopping' ? 'running' : status === 'waiting' ? 'waiting_input' : status === 'timed_out' ? 'failed' : status });
       if (['completed', 'failed', 'stopped', 'timed_out', 'needs_reconciliation'].includes(status)) {
         const control = (await tx.query<RunControlRow>('select * from pa24.skill_run_control where run_id = $1 for update', [id])).rows[0];
         if (control) {

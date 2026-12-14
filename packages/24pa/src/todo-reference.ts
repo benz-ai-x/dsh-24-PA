@@ -9,7 +9,7 @@ import type { SourceTarget } from './source-registry.js';
 import { frozenTarget } from './source-write-proof.js';
 import { todoObservation, type TodoObservation } from './source-todo-version.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
-import { bindTodoInstruction, todoInstruction, type TodoInstruction } from './todo-instruction.js';
+import { bindTodoInstruction, personalTodoEvidence, todoInstruction, type TodoInstruction } from './todo-instruction.js';
 import { selectTodo, todoLine, todoLocator, todoPeople, type TodoPage } from './todo-page.js';
 import { todoPlatform } from './todo-selector.js';
 import { wecomWallTime } from './wecom.js';
@@ -35,9 +35,13 @@ const uncertain = () => new Error('原待办、回执、版本或授权无法核
 export function todoGrant(mandate: WorkMandate, action: string, trigger: TriggerEventRow) {
   const { grant, sourceId, operationId } = singleWrite(mandate, action, 'todo');
   const instruction = grant.todoInstruction, reference = grant.todoReference;
-  if (instruction?.action !== action
-    || !isDeepStrictEqual(instruction, todoInstruction(action, mandate.ownerEvidence.ownerIntentRef.quote, trigger.occurred_at, instruction.timeZone, trigger.source))
-    || (action === 'task_create' ? !!reference : reference?.sourceTarget.sourceId !== sourceId)) throw uncertain();
+  if (instruction?.action !== action || (action === 'task_create' ? !!reference : reference?.sourceTarget.sourceId !== sourceId))
+    throw uncertain();
+  const quote = mandate.ownerEvidence.ownerIntentRef.quote;
+  const expected = instruction.intent === 'create_self'
+    ? personalTodoEvidence(quote, trigger.occurred_at, instruction.timeZone, instruction.actor)?.instruction
+    : todoInstruction(action, quote, trigger.occurred_at, instruction.timeZone, trigger.source);
+  if (!isDeepStrictEqual(instruction, expected)) throw uncertain();
   return { grant, instruction, reference, sourceId, operationId };
 }
 

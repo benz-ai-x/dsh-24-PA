@@ -119,6 +119,35 @@ for (const backend of ['sqlite', 'postgres']) describe(`ordinary worker run jour
     detail = await repos.workerRuns.detail(item.active_worker_run_id); expect(detail.deliveries[0].status).toBe('pending'); expect((await list(item.id)).total).toBe(1);
     expect(detail.deliveries[0].target).toBe('parent'); expect(detail.run.result).toBe('交付物与原对象凭证');
   });
+  if (backend === 'sqlite') it('平台已返回空值而本地失败，不得用接续或运行复核绕过原对象核对', async () => {
+    const item = await make(); await life.pump(); await life.stop(item.id);
+    const id = randomUUID();
+    await repos.operations.begin({ id, workItemId: item.id, action: 'memo.save_doc', params: {} });
+    await repos.operations.update(id, { status: 'failed', receipt: { _externalResult: null } });
+    await expect(life.resume(item.id, '继续剩余部分')).rejects.toThrow('未知外部操作');
+    const stopped = await repos.workItems.get(item.id);
+    const detail = await repos.workerRuns.detail(stopped.active_worker_run_id);
+    const input = { op: 'review', runId: detail.run.id, fingerprint: detail.fingerprint,
+      summary: '核对工作记录', completed: '整理材料', remaining: '更新文档', calls: [] };
+    const request = randomUUID();
+    const claim = await repos.workControls.prepare(request, request, item.id, stopped.revision, input);
+    await expect(repos.workerRuns.review(claim.row, input)).rejects.toThrow('关联平台动作仍待核对');
+    expect((await repos.workerRuns.detail(detail.run.id)).reviewed).toBe(false);
+    expect((await list(item.id)).total).toBe(1);
+    await repos.operations.update(id, { status: 'succeeded', receipt: { docId: 'original' } });
+    await repos.workerRuns.review(claim.row, input);
+    await life.resume(item.id, '只核对已写入的文档');
+    expect((await list(item.id)).total).toBe(2);
+  });
+  if (backend === 'sqlite') it('资料操作即使返回成功计数，未核实的空回执仍使动作留在未知状态', async () => {
+    const item = await make({ status: 'running' });
+    const run = await repos.workerRuns.beginMaterial(item, { path: '/workspace', id: 'workspace' }, 'publish_draft');
+    const id = randomUUID();
+    await repos.operations.begin({ id, workItemId: item.id, action: 'note.document.create', params: {} });
+    await repos.operations.update(id, { status: 'failed', receipt: { _externalResult: null } });
+    await repos.workerRuns.finishMaterial(item.id, '处理完毕', { failed: 0 });
+    expect(await repos.workerRuns.detail(run.id)).toMatchObject({ run: { status: 'failed' }, calls: [{ status: 'unknown' }] });
+  });
   it('未知动作须逐项核对；迟到证据使核对失效，原回执从不改写为成功', async () => {
     let item = await make(); await life.pump(); item = await repos.workItems.get(item.id);
     const callId = await repos.workerRuns.call(item.active_worker_run_id, 'save_file', { path: '/workspace/result' });

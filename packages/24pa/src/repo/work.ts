@@ -1,10 +1,12 @@
 // Split from repo.ts (round-3 review): one aggregate per file; the
 // Repos facade in index.ts is the unchanged seam every caller already uses.
 import type { ResolvedTaskSkill } from '../skills.js';
+import { unsettledOperationSql } from '../operation-state.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import { enqueueOutbox, type NewOutbox } from './outbox.js';
 import { planRead, type WorkMandateRow } from './work-mandate.js';
 import { WorkerRunRepo } from './worker-run.js';
+import { clearLaunchWaitSql, launchWaitingWords } from './work-item-state.js';
 import { randomUUID } from 'node:crypto';
 import { readLedgerOwner } from './ledger.js';
 import { executionCapacity, hasExecutionCapacity } from './execution-capacity.js';
@@ -37,6 +39,8 @@ export interface WorkItemRow {
   execution_mode?: 'worker' | 'skill';
   active_skill_run_id?: string | null;
   active_worker_run_id?: string | null;
+  /** The one first input whose missing receipt is blocking this item. SQLite v45+. */
+  waiting_launch_id?: string | null;
   completion_criteria?: string | null;
   parent_work_item_id?: string | null;
   acceptance_required?: boolean;
@@ -103,6 +107,41 @@ export class WorkItemRepo {
    * its own capacity claim; claimNext leaves them alone. */
   async dispatchWaiting(): Promise<WorkItemRow[]> {
     return (await this.db.query<WorkItemRow>("select * from pa24.work_item where decision_id is not null and status = 'queued' order by created_at, id")).rows;
+  }
+
+  /** A direct start can fail after its run has already stopped or encountered a different block. */
+  async directStartFailed(item: WorkItemRow, unknown: boolean, reason: string): Promise<WorkItemRow | null> {
+    return this.db.withTransaction(async tx => {
+      const current = await this.get(item.id, tx);
+      if (!current || current.status !== 'running' || current.execution_id !== item.execution_id
+        || current.active_worker_run_id !== item.active_worker_run_id) return null;
+      return this.recordStartFailure(current, { unknown, reason, launchId: item.execution_id }, tx);
+    });
+  }
+
+  /** The rejection and the run it rejects must be written under the same lock. */
+  async recordStartFailure(item: WorkItemRow, failure: { unknown: boolean; reason: string; launchId?: string | null }, tx: PaQueryer) {
+    const { unknown, reason, launchId } = failure;
+    const kind = item.execution_mode ?? 'worker';
+    const title = unknown ? launchWaitingWords[kind] : kind === 'skill' ? 'Skill 运行未启动' : 'Worker 未启动';
+    const failed = await this.update(item.id, { status: unknown ? 'needs_reconciliation' : 'failed',
+      waiting_launch_id: launchId, progress: `${title}：${reason}` }, undefined, tx);
+    if (failed && !unknown && kind === 'worker') await new WorkerRunRepo(this.db).rejected(item.id, reason, tx);
+    return failed;
+  }
+
+  /** Direct delegation has no submit claim. Only its original first input can prove an uncertain start. */
+  async directLaunchWaits(tx: PaQueryer = this.db, id?: string): Promise<Array<WorkItemRow & { native_message_id: string | null }>> {
+    if (this.db.kind !== 'sqlite') return [];
+    return (await tx.query<WorkItemRow & { native_message_id: string | null }>(`select w.*, i.native_message_id from pa24.work_item w
+      join pa24.worker_run r on r.id = w.active_worker_run_id and r.work_item_id = w.id and r.session_id = w.child_session_id
+      join pa24.worker_run_input i on i.run_id = r.id and i.execution_id = w.execution_id and i.scope = w.execution_scope
+      where w.decision_id is null and w.mandate_id is null and w.execution_mode = 'worker'
+        and w.status = 'needs_reconciliation' and w.waiting_launch_id = w.execution_id and r.status = 'needs_reconciliation'
+        and i.status <> 'rejected' and i.scope->>'input' = 'start'
+        and i.scope->>'childSessionId' = w.child_session_id and i.scope->>'parentSessionId' = w.parent_session_id
+        and i.scope->>'generation' = w.recovery_gen
+        ${id ? 'and w.id = $1' : ''}`, id ? [id] : [])).rows;
   }
 
   /** Work accepted through a dispatch decision that is running and has no submit claim on record, neither for
@@ -176,9 +215,9 @@ export class WorkItemRepo {
     await this.assertKnownEffects(id, !!run && ['completed','failed','stopped','timed_out','rejected'].includes(run.status));
   }
   async assertKnownEffects(id: string, includeRunning = false, activeCalls?: ReadonlySet<string>): Promise<void> {
-    await new WorkerRunRepo(this.db).continuation(id, includeRunning, activeCalls);
-    const unknown = await this.db.query("select id from pa24.action_operation where work_item_id = $1 and status in ('running','unknown') limit 1", [id]);
-    if (unknown.rowCount) throw new Error('原交办仍有未知外部操作，请先核对原平台回执；不以新运行重复写入。');
+    const runs = new WorkerRunRepo(this.db);
+    await runs.continuation(id, includeRunning, activeCalls);
+    if (await runs.hasUnsettledOperation(id)) throw new Error('原交办仍有未知外部操作，请先核对原平台回执；不以新运行重复写入。');
   }
   async pendingStops(): Promise<Array<WorkItemRow & { stop_reason: 'stopped' | 'timed_out' }>> {
     return (await this.db.query<WorkItemRow & { stop_reason: 'stopped' | 'timed_out' }>(`select w.*, r.stop_reason from pa24.work_item w
@@ -187,7 +226,6 @@ export class WorkItemRepo {
   async inputReceipt(executionId: string, status: 'received' | 'unknown', nativeId?: string): Promise<void> {
     await new WorkerRunRepo(this.db).inputReceipt(executionId, status, nativeId);
   }
-  async rejectedExecution(id: string, reason: string): Promise<void> { await new WorkerRunRepo(this.db).rejected(id, reason); }
   async stopReceipt(id: string, settled: boolean, status: 'stopped' | 'timed_out' = 'stopped', error?: string): Promise<void> {
     await new WorkerRunRepo(this.db).stop(id, settled, status, error);
   }
@@ -197,7 +235,7 @@ export class WorkItemRepo {
    *  stands then; null where there is no such work. */
   async stopWithReceipt(id: string, status: 'stopped' | 'timed_out', progress: string): Promise<WorkItemRow | null> {
     return this.db.withTransaction(async tx => {
-      const result = await tx.query<WorkItemRow>(`update pa24.work_item set status = 'stopped', progress = $2, updated_at = now(), revision = revision + 1
+      const result = await tx.query<WorkItemRow>(`update pa24.work_item set status = 'stopped', ${clearLaunchWaitSql(this.db)} progress = $2, updated_at = now(), revision = revision + 1
         where id = $1 returning *`, [id, progress]);
       if (!result.rows[0]) return null;
       await new WorkerRunRepo(this.db).updateForWork(tx, result.rows[0]);
@@ -263,11 +301,17 @@ export class WorkItemRepo {
   }
 
   /** In the transaction it is given where it has one, as what is written with the work's acceptance is. */
-  async update(id: string, patch: Partial<Pick<WorkItemRow, 'status' | 'progress' | 'progress_detail' | 'result' | 'result_ref' | 'child_session_id'>>, limit?: number, tx?: PaQueryer): Promise<WorkItemRow | null> {
+  async update(id: string, patch: Partial<Pick<WorkItemRow, 'status' | 'progress' | 'progress_detail' | 'result' | 'result_ref' | 'child_session_id' | 'waiting_launch_id'>>, limit?: number, tx?: PaQueryer): Promise<WorkItemRow | null> {
     const sets: string[] = ['updated_at = now()', 'revision = revision + 1'];
     const values: unknown[] = [id];
     let n = 2;
+    // A status decision replaces the previous cause. Editing progress alone does not.
+    if (this.db.kind === 'sqlite' && patch.status) {
+      sets.push(`waiting_launch_id = $${n++}`);
+      values.push(patch.status === 'needs_reconciliation' ? patch.waiting_launch_id ?? null : null);
+    }
     for (const [key, value] of Object.entries(patch)) {
+      if (key === 'waiting_launch_id') continue;
       sets.push(`${key} = $${n}`);
       values.push(value === undefined ? null : ['result_ref','progress_detail'].includes(key) ? JSON.stringify(value) : value);
       n += 1;
@@ -333,6 +377,7 @@ export class WorkItemRepo {
    *  write. Gives the item as it stands then. */
   async startAgain(id: string, next: { session: string; generation: number; progress: string; queued?: boolean }, tx: PaQueryer): Promise<WorkItemRow> {
     const result = await tx.query<WorkItemRow>(`update pa24.work_item set child_session_id = $2, recovery_gen = $3, progress = $4,
+      ${clearLaunchWaitSql(this.db)}
       status = case when $5 = 1 then 'queued' else 'running' end,
       execution_id = case when $5 = 1 then null else execution_id end, execution_scope = case when $5 = 1 then null else execution_scope end,
       revision = revision + 1, updated_at = now() where id = $1 and status in ('running', 'needs_reconciliation') returning *`,
@@ -480,8 +525,8 @@ export class ActionOperationRepo {
   }
 
   async unresolvedCalendarCreates(): Promise<ActionOperationRow[]> {
-    return (await this.db.query<ActionOperationRow>(`select * from pa24.action_operation
-      where action in ('calendar.create', 'wecom_calendar.create') and (status in ('running', 'unknown') or (status = 'failed' and receipt->>'_externalResult' is not null))`)).rows;
+    return (await this.db.query<ActionOperationRow>(`select * from pa24.action_operation o
+      where action in ('calendar.create', 'wecom_calendar.create') and ${unsettledOperationSql(this.db.kind)}`)).rows;
   }
 
   async get(id: string): Promise<ActionOperationRow | null> {
@@ -502,6 +547,6 @@ export class ActionOperationRepo {
       or exists (select 1 from pa24.plan_trigger t where t.run_id = w.active_skill_run_id and t.status = 'started')` : '';
     return (await this.db.query<{ work_item_id: string }>(`select distinct o.work_item_id from pa24.action_operation o
       join pa24.work_item w on w.id = o.work_item_id and (w.decision_id is not null${preconfirmed})
-      where o.status in ('running', 'unknown') or (o.status = 'failed' and o.receipt->>'_externalResult' is not null)`)).rows.map(row => row.work_item_id);
+      where ${unsettledOperationSql(this.db.kind)}`)).rows.map(row => row.work_item_id);
   }
 }

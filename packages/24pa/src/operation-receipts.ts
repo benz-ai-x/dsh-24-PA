@@ -6,13 +6,9 @@ import type { SourceRegistry } from './source-registry.js';
 import type { SourceTodoWrites } from './source-todo-writes.js';
 import type { SourceTodoReader } from './source-todo-reader.js';
 import { calendarProof, frozenTarget, todoProof } from './source-write-proof.js';
+import { hasExternalResult, isUnsettled } from './operation-state.js';
 
-const RESULT_KEY = '_externalResult';
-const has = (value: unknown, key: string): boolean => !!value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, key);
-
-/** An operation the ledger has no answer for (#352): claimed or unknown, or failed after the platform had answered. */
-export const isUnsettled = (row: Pick<ActionOperationRow, 'status' | 'receipt'>): boolean =>
-  ['running', 'unknown'].includes(row.status) || (row.status === 'failed' && has(row.receipt, RESULT_KEY));
+export { isUnsettled } from './operation-state.js';
 
 /** Where an operation was going, as its own record says: the source's name and its id. */
 export const operationTarget = (row: Pick<ActionOperationRow, 'params'>): string => {
@@ -99,7 +95,7 @@ export class OperationReceipts {
       return unresolved('原接入配置已变化，请核验原身份后再核对。');
     try {
       // A stored reply is tied to the original operation. Only a fresh read needs the current account.
-      if (!has(row.receipt, RESULT_KEY)) {
+      if (!hasExternalResult(row)) {
         if (row.action === 'calendar.invite') return unresolved('邀请没有完整的平台回执，无法证实，不补发邀请。');
         await this.deps.registry.verify(target, 'read');
       }
