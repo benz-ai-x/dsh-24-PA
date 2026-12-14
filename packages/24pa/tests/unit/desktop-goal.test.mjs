@@ -16,6 +16,8 @@ it.each([
   '帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。跳过飞书文档授权。',
   '先查企微日程和待办，以后工作日早八点把晨报发到飞书，跳过飞书的文档授权。',
   '用飞书查日程和待办，每天早上八点把晨报发到飞书。跳过飞书文档的授权。',
+  '先查企微日程和待办，以后工作日早八点把晨报发到飞书，跳过飞书表格和腾讯文档授权。',
+  '帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。跳过飞书知识库和文档授权。',
 ])('保留指定的飞书文字晨报 %s', text => {
   const items = parse(text);
   expect(items.map(item => item.title)).not.toContain('voice');
@@ -51,8 +53,8 @@ it.each(['现在改成语音晨报。','单独试听语音。'])('文字晨报�
     .toEqual(['feishu-calendar','feishu-todo','voice','工作晨报']);
 });
 
-it.each(['语音晨报','语音版晨报'])('先试听不取消同句明确要求投递的%s', name => {
-  const steps = parse('每天早上八点把'+name+'发到飞书前先试听。');
+it.each(['把语音晨报发到飞书','把语音版晨报发到飞书','通过飞书发送语音晨报'])('先试听不取消同句明确要求投递的%s', action => {
+  const steps = parse('每天早上八点'+action+'前先试听。');
   expect(steps.map(item => item.title)).toEqual(['voice','工作晨报']);
   expect(steps[0].listenOnly).toBeUndefined();
 });

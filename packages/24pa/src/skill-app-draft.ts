@@ -105,7 +105,9 @@ function reportSources(text: string): AppSource[] {
       && !namedSources(right).length && !right.match(otherSources) && !sending.test(right) && !local.test(right);
     const exclude = (postfix ? clause : right).replace(otherSources, '');
     if (/任何(?:资料|来源|数据)|\b(?:any|all) (?:data|sources?)\b/i.test(exclude)) throw new Error(sourceLimit);
-    const byPlatform = !sending.test(exclude) && Object.values(channels).some(pattern => pattern.test(exclude));
+    // “不读任何待办及飞书文档” qualifies the documents, not the tasks.
+    const byPlatform = !sending.test(exclude) && exclude.split(listBoundary).some(part =>
+      namedSources(part).length && Object.values(channels).some(pattern => pattern.test(part)));
     for (const domain of namedSources(exclude)) (byPlatform ? platformExclusions : excluded).add(domain);
 
     const include = postfix ? '' : split < 0 ? clause : clause.slice(0, split);

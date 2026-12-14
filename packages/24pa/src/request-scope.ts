@@ -45,7 +45,9 @@ const pauseVerb = new RegExp(pause);
 const actionPrefix = '(?:请)?(?:先|暂时)?';
 const pauseAction = actionPrefix + pause;
 const deliveryBoundary = new RegExp('(?:' + conjunction + '|也)(?=' + pauseAction + '|' + actionPrefix + '(?:把|将|发|推送|投递|改发))');
-const independentPause = new RegExp(conjunction + '(?=(?:' + channel + '的?通知也?)?' + pauseAction + ')');
+const noticePause = channel + '的?通知也?' + pauseAction;
+const independentPause = new RegExp(conjunction + '(?=' + noticePause + '|' + pauseAction + ')');
+const sharedNoticePause = new RegExp('^改(?:' + route + '|用' + channel + '(?:发送?|投递|推送))' + deliveryNoun + conjunction + noticePause);
 // “暂停再改发” starts a new action. Keep “不要再改发” together.
 // “稍后发到企微的定时推送” still names a delivery, not a new action.
 const routePrefix = '(?:请)?(?:只|仅)?';
@@ -75,21 +77,24 @@ const stopRoute = new RegExp('^(?:先|暂时)?(?:停止|暂停)' + route + actio
 // A standalone reminder about duplicates is neither a new destination nor
 // a prohibition on sending the first copy.
 const duplicateReminder = new RegExp('^(?:避免|不要|别|勿|请勿)(?:重复|多次|反复)(?:发送?|推送|投递|通知)(?:(?:这(?:一)?份|该|本份)?' + reportTitle.source + ')?(?:(?:到|至|给|往)' + channel + ')?[了吧啦！!\\s]*$');
+const instruction = (clause: string) => clause.trim().replace(polite, '').replace(/^(?:先|暂时)/, '');
+const keepsDestination = (text: string) => stopOtherRoutes.test(text)
+  || text.split(actionBoundary).every(action => !action.trim() || textOnly.test(action.trim().replace(polite, '')));
 function heldDelivery(clause: string) {
-  const text = clause.trim().replace(polite, '').replace(/^(?:先|暂时)/, '');
-  if (stopOtherRoutes.test(text) || text.split(actionBoundary).every(action => !action.trim() || textOnly.test(action.trim().replace(polite, '')))) return false;
+  const text = instruction(clause);
+  if (keepsDestination(text)) return false;
   const skipped = skippedChannel.exec(text);
   if (skipped) {
     const object = text.slice(skipped.index);
     const first = object.split(listBoundary, 1)[0]!;
-    return sending.test(object) || !(dataRequest(object) || first.includes('文档'));
+    return sending.test(object) || first.includes('收件') || !(dataRequest(object) || object.includes('文档'));
   }
   return (deliveryHold.exec(text)?.index === 0 || /^(?:停止|暂停)(?:发|推送|投递|通知)/.test(text)) && sending.test(text);
 }
 export const deliveryTarget = /(?:发送?|投递|推送|送达|sends?|deliver|post)[^，。,\n]{0,64}?(飞书|feishu|lark|企微|企业微信|wecom|个人微信|微信|wechat)/i;
 // Require a delivery verb paired with its own destination. A trailing
 // “给我” or “即可” does not change it. “发到飞书的…” names an object.
-const sendVia = new RegExp('用' + channel + '(?:发送?|推送|投递)');
+const sendVia = new RegExp('(?:通过|用)' + channel + '(?:发送?|推送|投递)');
 export function explicitDelivery(text: string) {
   if (sendVia.test(text)) return true;
   const target = deliveryTarget.exec(text);
@@ -326,16 +331,17 @@ export function deliveryScope(clauses: string[]) {
     }
     return pieces.flatMap((part, index) => index % 2 ? [part] : part.split(deliveryBoundary));
   };
-  const followingPauses = new Set<string>();
+  const followingPauses: string[] = [];
   const parts = clauses.flatMap(c => {
     const actions = c.split(actionBoundary).flatMap(part => {
       const change = /(?:(?:之|以)?后再?|再)(?=改用|改发)/.exec(part);
       // Only a pause on the changed route itself cancels that route.
       if (change && stopRoute.test(part.slice(0, change.index).trim().replace(polite, ''))) {
-        const changed = part.slice(change.index + change[0].length).split(independentPause);
-        if (!pauseVerb.test(changed[0]!)) {
-          for (const other of changed.slice(1)) followingPauses.add(other);
-          return [part.slice(0, change.index), ...changed];
+        const rest = part.slice(change.index + change[0].length);
+        const [changed, ...others] = rest.split(independentPause);
+        if (!pauseVerb.test(changed!) && !sharedNoticePause.test(rest)) {
+          followingPauses.push(...others.filter(other => !keepsDestination(instruction(other))));
+          return [part.slice(0, change.index), changed!];
         }
       }
       const at = part.indexOf('再');
@@ -344,12 +350,11 @@ export function deliveryScope(clauses: string[]) {
     if (paused(c) || actions.some(pausedNotice)) return actions.flatMap(splitActions).flatMap(splitObjects);
     return actions.some(heldDelivery) ? actions : [c];
   }).filter(part => !duplicateReminder.test(part.trim().replace(polite, '')));
-  const refused = (c: string) => followingPauses.has(c) || negative.test(c) || heldDelivery(c);
+  const refused = (c: string) => negative.test(c) || heldDelivery(c);
   const allowed = parts.filter(c => !refused(c) && !paused(c)).join('，');
   if (clauses.some(c => local.test(c) && !negative.test(c))) return { allowed, excluded: [...names] };
   const excluded = new Set<Channel>();
-  for (const clause of parts) {
-    if (!refused(clause) && !paused(clause)) continue;
+  for (const clause of [...parts.filter(c => refused(c) || paused(c)), ...followingPauses]) {
     const delivery = sending.test(clause);
     if (!delivery && dataRequest(clause)) continue;
     const mentioned = names.filter(name => channels[name].test(clause));
