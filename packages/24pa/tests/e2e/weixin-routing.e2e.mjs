@@ -300,6 +300,7 @@ it('飞书替身已创建但回执丢失，微信提示核对；重启沿原操�
   expect(JSON.parse(recovered.receipt)).toMatchObject({ guid: before[1].guid, settledBy: 'found',
     _reconciled: { by: 'unique_object', guid: before[1].guid }, todoReadback: { guid: before[1].guid, dueDate: DAY } });
   expect(['trigger_event', 'work_item', 'worker_run', 'action_operation'].map(table => count(table))).toEqual([1, 1, 1, 1]);
+  expect(opened.llm.requests.filter(row => row.todoAssignments)).toMatchObject([{ tools: [] }]);
   const calls = opened.llm.requests.filter(row => row.todoIntent);
   expect(calls).toMatchObject([{ tools: [] }]);
   expect(JSON.parse(calls[0].lastUserText)).toEqual({ message: create, item: create });

@@ -27,7 +27,7 @@ import { planRoutingLimit, planQuestionScope, pinAcceptedItems } from './accepte
 import { evidenceTools, weixinCapability } from './ontology-worker.js';
 import { ROLE_TOOLS } from './local-tool-access.js';
 import { assertDirectCalendarWords, calendarInstruction, namedCalendarSource } from './calendar-instruction.js';
-import { authorizePersonalTodo, TodoConfirmation, understandTodo } from './todo-intent.js';
+import { resolvePersonalTodo, TodoConfirmation } from './todo-intent.js';
 import { todoInstruction, todoSource, type TodoInstruction } from './todo-instruction.js';
 import type { TodoReference } from './todo-reference.js';
 import type { CalendarReference } from './calendar-reference.js';
@@ -423,14 +423,14 @@ export class RoutingTools {
   private async personalTodo(event: RoutedEvent, basis: OwnerIntentRef, timeZone: string, sources: SourceConfiguration) {
     const evaluation = await this.currentEvaluation(event);
     const before = structuredClone(sources);
-    const task = await understandTodo(this.deps.interpretRequirement, event.trigger.text ?? '', basis.quote,
-      event.trigger.occurred_at, timeZone);
-    const active = await this.currentEvaluation(event);
-    const config = this.deps.config();
-    if (!config || !this.deps.pilot?.() || active.id !== evaluation.id || config.timeZone !== timeZone
-      || !isDeepStrictEqual(before, effectiveSources(config)))
-      throw new Error('分派或清单配置已变化，请重新确认本次待办。');
-    return authorizePersonalTodo(task, basis.quote, event.trigger.occurred_at, timeZone, sources);
+    return resolvePersonalTodo(this.deps.interpretRequirement, { message: event.trigger.text ?? '', item: basis.quote,
+      at: event.trigger.occurred_at, timeZone, sources }, async () => {
+      const active = await this.currentEvaluation(event);
+      const config = this.deps.config();
+      if (!config || !this.deps.pilot?.() || active.id !== evaluation.id || config.timeZone !== timeZone
+        || !isDeepStrictEqual(before, effectiveSources(config)))
+        throw new Error('分派或清单配置已变化，请重新确认本次待办。');
+    });
   }
 
   /** What the decision says the item may touch (#350), checked before anything is accepted, for an item of

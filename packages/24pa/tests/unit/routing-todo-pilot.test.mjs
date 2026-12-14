@@ -34,10 +34,12 @@ const samples = new Map([
   ['记个待办：新星河项目整理周报', self('新星河项目整理周报')],
 ]);
 
-function scriptedModel(f, answer) {
+function scriptedModel(f, answer, assessment) {
   const get = f.ctx.get;
   const stream = vi.fn(async function* (input) {
-    const response = typeof answer === 'function' ? await answer(f, input) : answer;
+    const assess = input.system.includes('PA24_TODO_ASSIGNMENTS_V1');
+    const response = assess ? (typeof assessment === 'function' ? await assessment(f, input) : assessment)
+      : typeof answer === 'function' ? await answer(f, input) : answer;
     yield { type: 'block-end', block: { type: 'text', text: typeof response === 'string' ? response : JSON.stringify(response) } };
     yield { type: 'usage', usage: { inputTokens: 50, outputTokens: 18 } };
     yield { type: 'finish', reason: { kind: 'stop' } };
@@ -47,13 +49,15 @@ function scriptedModel(f, answer) {
   return stream;
 }
 
-async function pilot(message, config = sources, answer = samples.get(message) ?? { intent: 'clarify' }) {
+const duties = (task, performer) => ({ assignments: [{ task, performer }] });
+async function pilot(message, config = sources, answer = samples.get(message) ?? { intent: 'clarify' },
+  assessment = duties(answer?.summary, answer?.actor?.subject ? 'owner' : 'implicit')) {
   const f = await routingFixture({ tenantKey: 'fixture-tenant', stubLark: true, cliTimeoutMs: 20000,
     config: { timeZone: 'Asia/Shanghai', sources: config } });
   cleanup.push(f);
   f.options.env.PA24_ROUTER_WORKSPACES = (await f.catalog()).workspaceId;
   await f.restart();
-  const stream = scriptedModel(f, answer);
+  const stream = scriptedModel(f, answer, assessment);
   await ownerMessage(f, EVENT_E, message);
   const { call } = await leadTurn(f);
   const decide = async (quote, decisions = [decision(quote)]) => {
@@ -79,8 +83,12 @@ it.each(personalTodoTitles)('本人标题经模型理解与分派，重放只用
   const [first] = await decide(quote);
   expect(first.outcome, first.reason).toBe('accepted');
   expect(await decide(quote)).toMatchObject([{ outcome: 'repeated', workId: first.workId, mandateId: first.mandateId }]);
-  expect(stream).toHaveBeenCalledTimes(1);
+  expect(stream).toHaveBeenCalledTimes(2);
   const [input] = stream.mock.calls[0];
+  const [audit] = stream.mock.calls[1];
+  expect(audit.tools).toBeUndefined();
+  expect(audit.system).not.toEqual(input.system);
+  expect(audit.messages).toEqual(input.messages);
   expect(input.tools).toBeUndefined();
   expect(input.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: JSON.stringify({ message: quote, item: quote }) }] }]);
   const { snapshot } = await f.rt.repos.workMandates.forWork(first.workId);
@@ -149,6 +157,35 @@ it.each([
   expect(await f.larkCalls()).toHaveLength(0);
 });
 
+it.each([
+  ['李四签字', { verb: '李四' }, duties('李四签字', 'other')],
+  ['整理文件 李四签字', { verb: '整理' }, { assignments: [{ task: '整理文件', performer: 'implicit' }, { task: '李四签字', performer: 'other' }] }],
+  ['我同事李四签字', { subject: '我' }, duties('我同事李四签字', 'other')],
+  ['我的同事李四签字', { subject: '我' }, duties('我的同事李四签字', 'uncertain')],
+  ['整理文件', { verb: '整理' }, duties('整理', 'implicit')],
+  ['整理文件', { verb: '整理' }, self('整理文件')],
+  ['整理文件', { verb: '整理' }, '{'],
+  ['整理文件', { verb: '整理' }, () => { throw Error('offline'); }],
+])('独立核实整条原话时发现其他主体、多个动作或缺少证据，须本人确认 %s', async (summary, actor, assessment) => {
+  const quote = '在个人清单记个待办：' + summary + '，明天截止';
+  const { f, decide, stream } = await pilot(quote, sources, self(summary, personal.name, '明天', actor), assessment);
+  expect(await decide(quote)).toMatchObject([{ outcome: 'refused' }]);
+  expect(stream).toHaveBeenCalledTimes(2);
+  expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
+  expect(await f.larkCalls()).toHaveLength(0);
+});
+
+it('独立核实期间清单换绑，立即停止', async () => {
+  const { f, decide, stream } = await pilot(create, structuredClone(sources), samples.get(create), async fixture => {
+    fixture.rt.config.sources.entries[1].resourceId = 'changed';
+    return duties('提交复盘', 'implicit');
+  });
+  expect(await decide(create)).toMatchObject([{ outcome: 'refused', reason: expect.stringContaining('变化') }]);
+  expect(stream).toHaveBeenCalledTimes(2);
+  expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
+  expect(await f.larkCalls()).toHaveLength(0);
+});
+
 it('本人明确办理的说明书按材料标题理解', async () => {
   const summary = '我来整理产品说明书';
   const quote = '在个人清单记个待办：' + summary;
@@ -177,7 +214,7 @@ it('自由表述先展示模型提取的待办，只有本人另发明确指令�
   const quote = '把复盘记成我的待办';
   const confirmed = '在个人清单记个待办：复盘';
   const { f, decide, stream } = await pilot(quote, sources, (_, input) =>
-    JSON.parse(input.messages[0].content[0].text).item === quote ? self('复盘') : self('复盘', personal.name));
+    JSON.parse(input.messages[0].content[0].text).item === quote ? self('复盘') : self('复盘', personal.name), duties('复盘', 'implicit'));
   const [proposal] = await decide(quote);
   expect(proposal).toMatchObject({ outcome: 'refused', reason: expect.stringContaining(confirmed) });
   expect(await decide(confirmed)).toMatchObject([{ outcome: 'refused' }]);
@@ -189,7 +226,7 @@ it('自由表述先展示模型提取的待办，只有本人另发明确指令�
   const routed = await call('pa24_route', { items: [{ quote: confirmed, role: 'tasks', title: '记录复盘' }], decisions: [decision(confirmed)] });
   const [result] = routed.value.results;
   expect(result.outcome, result.reason).toBe('accepted');
-  expect(stream).toHaveBeenCalledTimes(2);
+  expect(stream).toHaveBeenCalledTimes(3);
   expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(1);
   const { snapshot } = await f.rt.repos.workMandates.forWork(result.workId);
   expect(snapshot.ownerEvidence.ownerIntentRef.quote).toBe(confirmed);
@@ -236,7 +273,7 @@ it('标题中的书名和标点按本人原话送办，执行重放不再次询�
   const worker = f.agents.get(result.workId);
   await f.rt.work(request, worker);
   expect(await f.rt.work(request, worker)).toMatchObject({ reused: true });
-  expect(stream).toHaveBeenCalledTimes(1);
+  expect(stream).toHaveBeenCalledTimes(2);
   const writes = (await f.larkCalls()).filter(({ args }) => args[0] === 'task' && args[2] === 'create');
   expect(writes).toHaveLength(1);
   expect(JSON.parse(writes[0].args[writes[0].args.indexOf('--data') + 1]).summary).toBe(summary);

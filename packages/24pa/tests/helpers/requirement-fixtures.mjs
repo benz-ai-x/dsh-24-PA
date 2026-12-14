@@ -130,10 +130,14 @@ export function requirementResponse({ messages, tools }, kind = 'requirement') {
   if (tools?.length || messages.length !== 1 || first.role !== 'user' || first.content.length !== 1 || first.content[0].type !== 'text')
     throw Error('Expected only the requirement input and no tools or session history');
   const input = JSON.parse(first.content[0].text);
-  if (kind === 'todoIntent') {
+  if (kind === 'todoIntent' || kind === 'todoAssignments') {
     if (Object.keys(input).length !== 2 || input.item !== input.message || !todoIntents.has(input.message))
       throw Error('Expected one complete scripted owner message and its matching item');
-    return JSON.stringify(todoIntents.get(input.message));
+    const task = todoIntents.get(input.message);
+    if (kind === 'todoAssignments') return JSON.stringify({ assignments: [
+      { task: task.summary, performer: task.actor.subject ? 'owner' : 'implicit' },
+    ] });
+    return JSON.stringify(task);
   }
   return JSON.stringify(requirementFixture(input));
 }

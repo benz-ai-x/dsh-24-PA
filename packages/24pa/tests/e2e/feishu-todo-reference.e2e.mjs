@@ -29,7 +29,9 @@ const other = { todo_id: original.guid, title: original.summary, status: 'procee
 const due = { is_all_day: true, timestamp: String(Date.parse(DAY)) };
 const journal = async path => (await readFile(path, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
 
-function checkTodoIntent(llm, quote) {
+function checkTodoIntent(llm, quote, granted = true) {
+  const checks = llm.requests.filter(row => row.todoAssignments);
+  expect(checks).toMatchObject(granted ? [{ tools: [] }] : []);
   const calls = llm.requests.filter(row => row.todoIntent);
   expect(calls).toMatchObject([{ tools: [] }]);
   expect(JSON.parse(calls[0].lastUserText)).toEqual({ message: quote, item: quote });
@@ -292,7 +294,7 @@ it('资料中的转述需要澄清，Lead 提议创建也不产生授权或平�
   const decision = await until(() => opened.llm.requests.flatMap(row => row.toolResults).flatMap(toolAnswers)
     .flatMap(answer => answer?.results ?? []).find(row => row.quote === create), '原话待核实', opened.host);
   expect(decision.outcome).toBe('refused');
-  checkTodoIntent(opened.llm, create);
+  checkTodoIntent(opened.llm, create, false);
   expect(['work_item', 'work_mandate', 'action_operation'].map(table => count(table))).toEqual([0, 0, 0]);
   expect(await writes()).toEqual([]);
   expect(await journal(tasks)).toEqual([original]);

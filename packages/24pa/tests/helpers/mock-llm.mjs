@@ -99,7 +99,8 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
     const system = typeof body.system === 'string' ? body.system : JSON.stringify(body.system ?? null);
     // Tool-free requirement extraction is independent of the lead/worker and
     // trial scripts, including when invoked inside a workspace tool call.
-    const extraction = system.includes('PA24_TODO_INTENT_V1') ? 'todoIntent'
+    const extraction = system.includes('PA24_TODO_ASSIGNMENTS_V1') ? 'todoAssignments'
+      : system.includes('PA24_TODO_INTENT_V1') ? 'todoIntent'
       : system.includes('PA24_REQUIREMENT_V1') ? 'requirement' : null;
     // What the scripted model answered is added to this entry once it is chosen.
     const entry = { at: new Date().toISOString(), model: body.model, tools, toolResults, images, lastUserText,
