@@ -10,6 +10,10 @@ export const lookup = /查|看|读|列出|列一下|获取|\b(?:show|check|read|
 export const reportTitle = /(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)(?:\s*(?:应用|skill))?/i;
 export const polite = /^(?:(?:麻烦(?:你|您)?|请(?:你|您)?|帮我|劳驾|谢谢(?:你|您)?|多谢|辛苦了|please\b|thank you\b|thanks\b)\s*)+/i;
 export const dateOrTime = /^(?:每个?|本|这|工作日|周|星期|礼拜|日|天|早上|晚上|上午|下午|中午|傍晚|[\d:：零一二三四五六七八九十点时分半]|every|weekdays?|daily|day|morning|evening|at|on|(?:mon|tues|wednes|thurs|fri|satur|sun)day|[ap]m|\s)+$/i;
+const reportReference = /(?:这(?:一)?份|本份|该)(?:工作)?报告/;
+
+// Pausing delivery leaves scheduled generation available for local use.
+const pausedDelivery = /(?:暂停|停止|停用|关闭|关掉)的?(?:所有|全部)?定时(?:推送|发送|投递|通知)/;
 
 export function reportFrequency(text: string) {
   const weekly = /每(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.exec(text);
@@ -50,13 +54,13 @@ export function remainingRequest(text: string) {
   const standalone = (value: string) => connect.test(value)
     || lookup.test(value) && Object.values(accounts).some(pattern => pattern.test(value));
   const hasAccountRequest = sentences.flat().some(p => !p.kind && !negative.test(p.value) && standalone(p.value));
-  const reportReference = /(?:这(?:一)?份|本份|该)(?:工作)?报告/;
   // Bind the refusal to scheduling itself, not to an earlier predicate
   // such as “别推送” in “别推送但要定时生成这份报告”.
-  const declinesSchedule = (value: string) => {
+  const declinesSchedule = (clause: string) => {
+    const value = clause.replace(reportReference,'').replace(pausedDelivery,'');
     const at = value.indexOf('定时');
     if (at < 0) return false;
-    const prefix = value.slice(0,at).replace(reportReference,'').trim();
+    const prefix = value.slice(0,at).trim();
     const action = prefix.split(/但(?:是)?|不过|却|而是|仍(?:然)?要|还要|也要/).at(-1)!;
     // “暂停这份报告的定时” and “把这份报告的定时关掉” target the same schedule.
     const stop = /(?:关掉|关闭|暂停|停用|停止|禁用|撤销|移除|删除)$/;
@@ -177,7 +181,7 @@ export function deliveryExclusions(clauses: string[]) {
   if (clauses.some(c => local.test(c) && !negative.test(c))) return [...names];
   const excluded = new Set<Channel>();
   for (const clause of clauses) {
-    if (!negative.test(clause)) continue;
+    if (!negative.test(clause) && !pausedDelivery.test(clause.replace(reportReference,''))) continue;
     const delivery = sending.test(clause);
     if (!delivery && /读|查|看|日历|日程|待办|\b(?:read|check|calendar|tasks?)\b/i.test(clause)) continue;
     const mentioned = names.filter(name => channels[name].test(clause));

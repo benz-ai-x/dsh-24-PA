@@ -80,7 +80,7 @@ function reportTemplate(part: string) {
   return dateOrTime.test(modifier);
 }
 const reportOption = (part: string) => !part || /(?:一份|一个|帮我做|帮我制作)$/.test(part) || reportTemplate(part)
-  || dateOrTime.test(part) || sending.test(part) || local.test(part);
+  || dateOrTime.test(part.replace(/^[在于]\s*/, '')) || sending.test(part) || local.test(part);
 
 function reportSources(text: string): AppSource[] {
   const requested = new Set<AppSource>(), excluded = new Set<AppSource>();
