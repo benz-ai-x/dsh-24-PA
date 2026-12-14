@@ -58,7 +58,10 @@ export function remainingRequest(text: string) {
     if (at < 0) return false;
     const prefix = value.slice(0,at).replace(reportReference,'').trim();
     const action = prefix.split(/但(?:是)?|不过|却|而是|仍(?:然)?要|还要|也要/).at(-1)!;
-    if (/(?:关掉|关闭|停用|停止|禁用|撤销|移除|删除)的?(?:(?:所有|全部)的?)?$/.test(action)) return true;
+    // “暂停这份报告的定时” and “把这份报告的定时关掉” target the same schedule.
+    const stop = /(?:关掉|关闭|暂停|停用|停止|禁用|撤销|移除|删除)$/;
+    const after = value.slice(at + '定时'.length).trim().replace(/[了吧啦]+$/, '');
+    if (stop.test(action.replace(/的?(?:(?:所有|全部)的?)?$/, '')) || stop.exec(after)?.index === 0) return true;
     const predicates = action.split(negative);
     const target = predicates.at(-1)!;
     return predicates.length > 1 && !sending.test(target) && !lookup.test(target);

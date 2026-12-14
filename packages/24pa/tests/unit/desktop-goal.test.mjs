@@ -157,8 +157,12 @@ it.each(['不查待办也不推送', '不查待办也不发消息', '不查待�
     expect(asksForWecomRead(request,'todo')).toBe(false);
   });
 
-it('过滤标题中的日程字样不撤销单独的日程读取', () => {
-  const text = '只查今天的企微日程，不要把“未经我同意发布会议日程”这个项目的待办算进去';
+it.each([
+  '只查今天的企微日程，不要把“未经我同意发布会议日程”这个项目的待办算进去',
+  '只查今天的企微日程，不要把“在群里发布会议日程”这项待办算进去。',
+  '只查今天的企微日程，不要把“在群里发布会议日程”这条任务算进去。',
+  '只查今天的企微日程，不要把“发布会议日程”这条待办算进去',
+])('过滤标题中的日程字样不撤销单独的日程读取 · %s', text => {
   expect(titles(text)).toEqual(['calendar']);
   expect(asksForWecomRead(text,'calendar')).toBe(true);
   expect(asksForWecomRead(text,'todo')).toBe(false);

@@ -94,7 +94,10 @@ function requestedReads(clauses: string[], requireLookup = false) {
     if (!hasDomain(outside)) return c;
     return c.replace(quotedTopic, (title, start) => {
       const after = c.slice(start + title.length).trimStart();
-      const modifier = /^[^和与及或、]*?(?:的|相关|有关)/.test(after) && hasDomain(after);
+      // In “发布会议日程”这条待办 the classifier introduces the object.
+      const object = after.replace(/^[这那该]一?[项条件个份类]?\s*/, '');
+      const modifier = domains.some(key => readDomains[key].exec(object)?.index === 0)
+        || /^[^和与及或、]*?(?:的|相关|有关)/.test(after) && hasDomain(after);
       // Keep the data names in a list, never the quoted delivery verb.
       return modifier ? '' : domains.map(key => readDomains[key].exec(title)?.[0]).join(' ');
     });
