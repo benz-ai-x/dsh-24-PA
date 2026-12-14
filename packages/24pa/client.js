@@ -7353,7 +7353,7 @@ window.__ModuleLoader__.load({
           calendar:'wecomRead', todo:'wecomRead', 'feishu-calendar':'feishuRead', 'feishu-todo':'feishuRead',
           minutes:'sample', docs:'sample',
         })[item.title] || item.title;
-        function goalScope(step) {
+        function goalScope(step, feishuDelivery) {
           const service = goalService(step);
           if (service === 'brief') return [deskWhen(step), step.target && deskApp(step.target),
             step.excludedChannels?.length && !step.target && !step.briefSchedule && L('只保存在工作区','Save in workspace only'),
@@ -7362,6 +7362,7 @@ window.__ModuleLoader__.load({
           if (service === 'feishuRead') return L('只核对指定来源的读取范围，不申请写入','Check read access to the selected source only. No write access.');
           if (service === 'sample') return L('只核对你选的一份资料，可暂缓','Check one selected item. You can defer.');
           if (step.title === 'voice') return L('仅试听，不投递。也可保留文字','Listen without sending. Text is also available.');
+          if (service === 'feishu' && feishuDelivery) return L('核对本人和机器人消息收发，无需日历和待办权限','Verify your identity and bot replies. No calendar or task access needed.');
           if (step.title === 'weixin') return L('本人私聊核验，可稍后连接','Check your own direct chat. You can defer.');
           return L('先核对本人身份，不读取日程或待办','Check identity only. No calendar or task reads.');
         }
@@ -7370,13 +7371,13 @@ window.__ModuleLoader__.load({
           return h('section', { className:'pa24-desk-box','data-testid':'goal-preview',tabIndex:-1 },
             h('h2', {id:'desk-title'}, L('这样安排，可以吗？','Does this look right?')),
             h('p',{className:'pa24-muted'},preview.text),
-            assessGoal(helpers, preview.steps, data).map(({item:step, done, pending}) => {
+            assessGoal(helpers, preview.steps, data).map(({item:step, done, pending, feishuDelivery}) => {
               const access = data?.access?.find(row => row.platform === 'wecom' && row.domain === step.title);
               return h('div',{key:step.id,className:'pa24-desk-item'},
-                h('strong',null,goalName(step)),step.kind === 'goal' && h('small',{className:'pa24-muted'},' · ',
+                h('div',null,h('strong',null,goalName(step)),step.kind === 'goal' && h('small',{className:'pa24-muted'},' · ',
                   done ? L('沿用已核验项','Already verified') : step.paused ? L('已暂缓','Deferred')
-                    : pending ? L('待核对回执','Check receipt') : L('需核对，可暂缓','Review or defer')),
-                h('p',null,goalScope(step)),
+                    : pending ? L('待核对回执','Check receipt') : L('需核对，可暂缓','Review or defer'))),
+                h('p',null,goalScope(step, feishuDelivery)),
                 access && h('small',{className:'pa24-muted'},accessReason(access)));
             }),
             h('p',{className:'pa24-meta'},L('沿用已核验的连接。确认只保存交办，可以逐项暂缓。登录、读取和定时分别由你决定。',
@@ -7428,7 +7429,7 @@ window.__ModuleLoader__.load({
             } else done = sample?.state === (key === 'voice' ? 'generated' : 'read');
             const pending = plan?.pending || ['pending','unknown'].includes(reply?.state);
             const blocked = plan && (!plan.active || plan.failed) || proof?.state === 'blocked' || reason === 'changed' || data?.[platform === 'feishu' ? 'feishuChanged' : 'changed'] && ['wecom','feishu'].includes(platform);
-            return { item, read, reply, access, sample, pending, done: !item.paused && done,
+            return { item, read, reply, access, sample, pending, feishuDelivery, done: !item.paused && done,
               status:item.paused ? L('已暂缓','Deferred') : done ? item.planId ? L('已关联计划','Scheduled') : L('已核对','Verified')
                 : pending ? L('待核对回执','Check receipt') : reason === 'expired' || proof?.state === 'stale' ? L('待续期','Renew access')
                 : blocked ? L('受阻','Blocked') : read ? L('部分结果','Partial') : null };
@@ -7504,7 +7505,7 @@ window.__ModuleLoader__.load({
               h('p',{className:'pa24-meta'},L('已收到本人私聊，平台已接收回复，无法确认本人已读。','Your message arrived. The platform accepted the reply. Reading is unconfirmed.')),
             selected && deskButton(L('返回当前步骤','Back to current step'),() => inspect(null)),
             next ? h(React.Fragment,null,h('h3',null,step.status,' · ',deskLabel(next)),
-              h('p',{className:'pa24-muted'},goalScope(next)),
+              h('p',{className:'pa24-muted'},goalScope(next,step.feishuDelivery)),
               next.kind !== 'brief' && h(ConnectionStep,{key:next.id,helpers,step,links,brief,inspect}),
               next.kind === 'goal' && !step.done && deskButton(L('稍后连接','Connect later'),async () => {
                 if (await helpers.adjust(next,{paused:true})) inspect(null);
