@@ -28,6 +28,8 @@ This version requires Node.js `^24.22.3 || >=26.13.1` and dsh `0.3.0-rc.1`. Olde
 
 ## Delegate from the desktop workspace in a source build
 
+Submitting a request or describing a new app sends your words and any necessary revision context to the default DSH model. This counts toward your workspace budget. Review the accounts, data sources, timing and destination for each report. Confirm and prepare saves local steps and drafts only. If the model or budget is unavailable, keep your input for a retry or use View and adjust to continue manually.
+
 In a desktop SQLite workspace, try “Check today's WeCom calendar without Feishu.” Verify your WeCom account, organization and bot. Confirm a single read to see the scope and results in the original request. You can defer other steps and resume them from Request progress.
 
 Open **Apps** to try the built-in morning brief or enter “Every Friday at 5 pm, summarize this week's calendar and tasks in a weekly report and send it to me on Feishu.” Review the personal skill's inputs, steps and output before saving. Trials use the model and keep results in the workspace. Scheduling starts off. Once you confirm a schedule, use **Tasks and runs** to filter by app and inspect runs and receipts. Sending the first sample briefing requires separate confirmation.
@@ -37,7 +39,7 @@ Open **24PA Workspace** in the DSH sidebar. Confirm a dedicated folder on first 
 - Ask to move a meeting by half an hour, compare the original and proposed times, and choose the second option. Undo locally or open **View & adjust** to redo. Review the effects before reversing a batch.
 - **My agenda** distinguishes local drafts from platform results. Check connections for missing components, identity checks and permissions. Sign in through the official connector and confirm the intended destination before syncing. Enabling a brief has a separate confirmation.
 - **Auto review** shows the current DSH session mode and tool receipts. Check accepted changes against the original object. Local undo cannot recall a delivered message.
-- These features apply to a source build. Back up the ledger, workspace and host sessions together before the first startup migrates SQLite to schema 43. The published release has its own upgrade steps below.
+- These features apply to a source build. Back up the ledger, workspace and host sessions together before the first startup migrates SQLite to schema 44. The published release has its own upgrade steps below.
 
 ## Why 24PA?
 

@@ -227,8 +227,9 @@ async function checkReview(lang, L, firstReply) {
   assert.equal(events.filter(e => e.type === 'tool/call' && e.data.name === 'pa24_jobs').length, 1);
   assert.equal(events.filter(e => e.type === 'tool/result' && !e.data.message.isError).length, 1);
   assert.equal(events.filter(e => e.type === 'approval/asked').length, 0);
-  assert.equal(model.requests.length, 3);
-  report.checks[lang].allow = { requests: 3, executions: 1, approvals: 0, receipt: executed };
+  assert.equal(model.requirements.length, 1);
+  assert.equal(model.requests.length, 4);
+  report.checks[lang].allow = { requests: 4, executions: 1, approvals: 0, receipt: executed };
   await focus(compose);
   await insert(L('再核对一次本地列表，这次等我决定。', 'Check again and wait for my decision.'));
   await enter();
@@ -253,8 +254,9 @@ async function checkReview(lang, L, firstReply) {
   await waitText(review, refused);
   await click(review + ' summary');
   await shot(lang, 'review-rejected', review);
-  report.checks[lang].reject = { requests: model.requests.length - 3, executions: 0, approvals: 1, receipt: refused };
-  assert.equal(model.requests.length, 6, 'reopening must not resubmit');
+  report.checks[lang].reject = { requests: model.requests.length - 4, executions: 0, approvals: 1, receipt: refused };
+  assert.equal(model.requirements.length, 2);
+  assert.equal(model.requests.length, 8, 'reopening must not resubmit');
 }
 
 
@@ -269,9 +271,17 @@ async function checkJourney(lang, L, journey, workspaceBinding) {
     await insert(journey[id][0]);
     const started = performance.now();
     await enter();
-    await ui.waitFor(`document.querySelectorAll('.pa24-desk-log article[data-role=assistant]').length > ${number}`, id + ' reply', 10_000);
+    if (id === 'prepare') {
+      await visible('[data-testid=goal-preview]');
+      // The panel can already display the tool's proposal while the session
+      // is still writing its reply. Count requests after the turn finishes.
+      const status = await host.remote('session/wait', { request: { sessionId, timeoutMs:15_000, maxMessages:1 } });
+      assert.equal(status.reason, 'idle');
+    } else await ui.waitFor(`document.querySelectorAll('.pa24-desk-log article[data-role=assistant]').length > ${number}`, id + ' reply', 10_000);
     rounds.push({ step: screenshot, replyMs: Math.round(performance.now() - started) });
-    assert.equal(model.requests.length - count, 3, id);
+    const requests = model.requests.slice(count);
+    assert.equal(requests.filter(row => !row.requirement).length, 3, id);
+    assert.equal(requests.filter(row => row.requirement).length, journey[id][1].action === 'desktop_prepare' ? 2 : 1, id);
     const events = await history();
     const receipt = events.findLast(e => e.type === 'tool/result');
     assert.equal(receipt.data.message.isError, false, id + ' ' + receipt.data.error?.code);
@@ -280,7 +290,13 @@ async function checkJourney(lang, L, journey, workspaceBinding) {
     return read();
   };
   if (await ui.evaluate(node(review) + '.open')) await click(review + ' summary');
-  const initial = await say('prepare');
+  const preview = await say('prepare');
+  assert.deepEqual(preview.items, []);
+  assert.equal(preview.goalPreview.steps.length, 6);
+  await click('[data-testid=goal-commit]');
+  await visible(compose);
+  const initial = await read();
+  assert.deepEqual(initial.items, preview.goalPreview.steps);
   assert.deepEqual(initial.items.map(row => row.kind), ['access', 'access', 'brief', 'event', 'event', 'todo']);
   assert.deepEqual(historyTimes(initial), ['14:00', '16:00']);
   assert.deepEqual(initial.items.slice(0, 3).map(row => row.target), ['feishu', 'wecom', 'feishu']);

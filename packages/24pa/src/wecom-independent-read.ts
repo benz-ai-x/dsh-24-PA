@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { localDay } from './calendar-time.js';
 import { digest, type OwnerMessage } from './desktop-intent.js';
-import { desktopGoal } from './desktop-goal.js';
+import type { Requirement } from './requirement.js';
+import { asksForWecomRead } from './desktop-goal.js';
 import { desktopRead } from './desktop-journal.js';
 import type { DesktopContext } from './desktop-conversation.js';
 import type { HealthRepo, HealthIdentityRow } from './repo/health.js';
@@ -14,6 +15,7 @@ import { wecomActor, wecomFailure, type WecomCliResult } from './wecom.js';
 
 type Service = SourceDomain;
 type Scope = DesktopContext & {
+  requirement(message: OwnerMessage): Promise<Requirement>;
   health: HealthRepo;
   sources: SourceRegistration[];
   version: string;
@@ -39,7 +41,7 @@ type RecordOfCheck = {
 }
 interface Offer {
   id: string; scope: string; identity: string; service: Service; source: SourceRegistration; organization: string;
-  expires: number; messageId?: string; date: string; goalId?: string;
+  expires: number; messageId?: string; date: string; goalId?: string; revision?: number;
 }
 const displaySource = (scope: Scope, source: SourceRegistration) => ({
   id:source.id, name:source.name, filter:source.filter, oneTimeScope:!scope.sources.some(row=>row.id===source.id),
@@ -78,7 +80,8 @@ export async function wecomReadStatus(context?: Pick<Scope,'health'|'version'|'s
         && (!entry.date || localDay(new Date(),timeZone).date === entry.date);
     };
     if (last.checkedAt && !valid(last)) {
-      result[key] = { state:'stale', checkedAt:last.checkedAt, reason: record.identity !== stamp(row) ? 'changed' : 'stale' };
+      result[key] = { state:'stale', checkedAt:last.checkedAt, reason: record.identity !== stamp(row) ? 'changed' : 'stale',
+        ...(includeDetails && sessionId === record.sessionId && last.goalId ? { goalId:last.goalId } : {}) };
     } else if (!includeDetails) {
       const { result: _private, ...summary } = last;
       result[key] = summary;
@@ -104,9 +107,11 @@ function select(scope: Scope, service: Service, owner: string): SourceRegistrati
 
 async function checkGoal(scope: Scope, service: Service, goalId: unknown) {
   if (goalId === undefined) return;
-  if (typeof goalId !== 'string' || !goalId || !(await desktopRead(scope)).items
+  const state = await desktopRead(scope);
+  if (typeof goalId !== 'string' || !goalId || !state.items
     .some(row=>row.kind === 'goal' && row.title === service && !row.paused && row.sourceId === goalId)) throw changed();
   scope.active();
+  return state.revision;
 }
 
 function organizationOf(input: Record<string, unknown>, offer: Offer, message?: OwnerMessage) {
@@ -153,25 +158,25 @@ export class WecomIndependentRead {
       return empty();
     }
     if (op === 'wecom_preview' && (input.service === 'calendar' || input.service === 'todo')) {
-      if (message && !desktopGoal(message.text, message.id).some(row=>row.kind==='goal' && row.title===input.service))
+      if (message && !asksForWecomRead(await scope.requirement(message), input.service))
         throw new Error('请直接说明要查今天的企微日程或企微待办。');
-      await checkGoal(scope,input.service,input.goalId);
-      return this.preview(scope, input.service, message, typeof input.goalId === 'string' ? input.goalId : undefined);
+      const revision = await checkGoal(scope,input.service,input.goalId);
+      return this.preview(scope, input.service, message, typeof input.goalId === 'string' ? input.goalId : undefined, revision);
     }
     if (op !== 'wecom_confirm' || typeof input.previewId !== 'string') throw changed();
     const offer = this.pending.get(input.previewId);
     if (!offer || !!message !== !!offer.messageId || offer.expires <= Date.now() || offer.scope !== scopeKey(scope)
         || offer.date !== localDay(new Date(),scope.timeZone).date || offer.goalId !== input.goalId) throw changed();
-    await checkGoal(scope,offer.service,offer.goalId);
+    if (await checkGoal(scope,offer.service,offer.goalId) !== offer.revision) throw changed();
     const organization = organizationOf(input, offer, message);
     this.pending.delete(offer.id);
     return this.read(scope, offer, organization);
   }
 
-  private async preview(scope: Scope, service: Service, message?: OwnerMessage, goalId?: string) {
+  private async preview(scope: Scope, service: Service, message?: OwnerMessage, goalId?: string, revision?: number) {
     let person;
     try { person = await scope.ownerIdentity(); }
-    catch (error) { return this.failure(scope, service, error, true); }
+    catch (error) { return this.failure(scope, service, error, true, goalId); }
     const row = await scope.health.identity('wecom'), identity = stamp(row);
     if (!identity || row?.accepted.ownerId !== person.userid || row.accepted.authority !== person.authority) return blocked(service,'changed');
     const source = select(scope, service, person.userid);
@@ -184,7 +189,7 @@ export class WecomIndependentRead {
     if (this.pending.size >= 32) this.pending.delete(this.pending.keys().next().value!);
     const id = randomUUID();
     this.pending.set(id, { id, scope:scopeKey(scope), identity, service, source, organization, date,
-      expires: now + 10*60000, messageId: message?.id, goalId });
+      expires: now + 10*60000, messageId: message?.id, goalId, revision });
     return { state:'confirmation', previewId:id, service, ownerId:person.userid, name:person.name, authority:person.authority,
       date, timeZone:scope.timeZone, source:displaySource(scope,source), organization,
       confirmationText: '确认只读 '+id.slice(0,8)+' 组织：'+(organization || '【本人核对的组织全名】'),
@@ -193,15 +198,17 @@ export class WecomIndependentRead {
         (service==='calendar' ? '今天的' : '授权范围内的')+title(service)+'，不写入、不推送、不改默认来源或计划。' };
   }
 
-  private async failure(scope: Scope, service: Service, error: unknown, identity = false) {
+  private async failure(scope: Scope, service: Service, error: unknown, identity: boolean, goalId?: string) {
     scope.active();
     const row = await scope.health.identity('wecom'), previous = await evidence(scope.health);
     const code = wecomFailure(error);
     const reason = row?.changed ? 'changed' : identity && code === 'fault' ? 'identity' : code;
-    if (previous) {
-      if (identity || row?.changed) { previous.identity = ''; previous.services = {}; }
-      previous.services[service] = statusOf('blocked',reason);
-      await scope.health.saveMonitor(recordKey, previous);
+    if (previous || goalId) {
+      const record: RecordOfCheck = previous?.sessionId === scope.sessionId && previous.version === scope.version
+        ? previous : { version:scope.version, sessionId:scope.sessionId, identity:'', organization:'', organizationEvidence:'owner', services:{} };
+      if (identity || row?.changed) { record.identity = ''; record.services = {}; }
+      record.services[service] = { ...statusOf('blocked',reason), ...(goalId && { goalId }) };
+      await scope.health.saveMonitor(recordKey, record);
     }
     return blocked(service,reason);
   }
@@ -220,7 +227,7 @@ export class WecomIndependentRead {
     };
     let identity: SourceIdentity;
     try { identity = await person(); }
-    catch (error) { return this.failure(scope,service,error,true); }
+    catch (error) { return this.failure(scope,service,error,true,offer.goalId); }
     const status: RecordOfCheck = { version:scope.version, identity:offer.identity, organization, organizationEvidence:'owner',
       sessionId:scope.sessionId, services: previous?.identity === offer.identity && previous.version === scope.version
         && previous.sessionId === scope.sessionId ? previous.services : {} };
@@ -230,7 +237,8 @@ export class WecomIndependentRead {
     const earlier = [last, ...history].filter(entry => entry.goalId && entry.goalId !== offer.goalId
       && entry.state === 'verified' && entry.sourceVersion === sourceVersion(scope.sources,service)
       && Date.now() - Date.parse(entry.checkedAt!) <= 6*3600000).slice(0,24);
-    status.services[service] = { ...statusOf('confirmed'), sourceVersion:sourceVersion(scope.sources,service), earlier };
+    status.services[service] = { ...statusOf('confirmed'), sourceVersion:sourceVersion(scope.sources,service), earlier,
+      ...(offer.goalId && { goalId:offer.goalId }) };
     await scope.health.saveMonitor(recordKey, status);
     const target: SourceTarget = { sourceId:source.id, domain:service, platform:'wecom', identity, identityKey:sourceIdentityKey(identity),
       resource:{kind:'authorized_scope',id:'authorized'}, registrationRevision:0, scopeHash:sourceScopeFingerprint(source),
@@ -257,7 +265,7 @@ export class WecomIndependentRead {
     };
     const observation = service === 'calendar' ? await new SourceCalendarReader(adapters).read(target,range)
       : await new SourceTodoReader(adapters).read(target);
-    if (problem || observation.state === 'failed') return this.failure(scope,service,problem);
+    if (problem || observation.state === 'failed') return this.failure(scope,service,problem,false,offer.goalId);
     await checkLedger(scope.db,scope.workspaceId,scope.owner);
     scope.active();
     const filter = source.filter;

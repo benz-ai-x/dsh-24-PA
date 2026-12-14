@@ -15,7 +15,7 @@ export interface DesktopChoice {
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const present = (value: unknown): value is string => typeof value === 'string' && !!value.trim();
 const optional = (v: unknown) => present(v) ? v.trim() : undefined;
-const kinds: Kind[] = ['access', 'event', 'todo', 'brief', 'note'];
+const kinds: Kind[] = ['event', 'todo', 'note'];
 const patterns = { feishu: /飞书|feishu|lark/i, wecom: /企微|企业微信|wecom/i };
 const write = /同步|写入|加入.{0,8}(?:日历|清单)|\b(?:sync|publish)\b/i;
 const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -23,10 +23,17 @@ const format = (n: number) => String(Math.floor(n / 60)).padStart(2, '0') + ':' 
 export const boundItem = (item: DesktopItem) => !!(item.planId || item.workId);
 const noMatch = () => new Error('未找到唯一对应的本地草稿，请补充名称、来源或时间。已受理事项请先核对平台回执。');
 
-export function requireInstruction({ text }: OwnerMessage) {
-  if (!text.trim() || text.length > 8000 || /^(?:以下|这段|原文|材料|转述|引用|示例|例如|摘录|请?翻译|请?总结|「|“|>|\x60{3}|quote\b|example\b)|(?:说|原话|原文|材料|示例|转述|记录如下)[：:「“]|不要(?:执行|安排|记录|操作|同步)|仅供|别执行|do not (?:act|execute)/i.test(text)) {
-    throw new Error('请单独说出你要办理的事。转述、示例和材料不会作为交办执行。');
-  }
+const quoted = () => new Error('请单独说出你要办理的事。转述、示例和材料不会作为交办执行。');
+
+export function requireDirectMessage({ text }: OwnerMessage) {
+  if (!text.trim() || text.length > 8000 || /^(?:以下|这段|原文|材料|转述|引用|示例|例如|摘录|请?翻译|请?总结|「|“|>|\x60{3}|quote\b|example\b)|(?:说|原话|原文|材料|示例|转述|记录如下)[：:「“]|仅供/i.test(text)) throw quoted();
+}
+
+// Legacy operations with no proposal must still guard the full instruction.
+// In a mixed proposal a restriction can refer to a different, independent step.
+export function requireInstruction(message: OwnerMessage) {
+  requireDirectMessage(message);
+  if (/不要(?:执行|安排|记录|操作|同步)|别执行|do not (?:act|execute)/i.test(message.text)) throw quoted();
 }
 
 function targetOf(raw: unknown, evidence: string) {
@@ -63,7 +70,7 @@ export function desktopGaps(items: DesktopItem[]) {
       else if (items.some(other => other.id !== item.id && other.kind === 'event' && other.date === item.date &&
         other.time && other.end && item.time! < other.end && item.end! > other.time)) gap('与另一项日程重叠，请核对时间。');
     }
-    if (item.kind === 'brief' && !item.briefSchedule && (!item.time || !item.repeat || !item.target)) gap('请补充晨报时间、频率和本人接收渠道中缺少的部分。');
+    if (item.kind === 'brief' && !item.briefSchedule && (!item.time || !item.repeat || !item.target && !item.excludedChannels?.length)) gap('请补充晨报时间、频率和本人接收渠道中缺少的部分。');
     if (item.target && item.kind !== 'access' && items.some(other => other.kind === 'access' && other.target === item.target && other.paused)) {
       gap('对应应用已暂缓，草稿保留。');
     }
@@ -81,14 +88,10 @@ export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, draft
     const kind = raw?.kind as Kind, quote = optional(raw?.quote);
     if (!kinds.includes(kind) || !quote || !message.text.includes(quote)) throw new Error('每项交办都需要对应本轮本人原话。');
     const target = targetOf(raw.target, quote);
-    const title = kind === 'access' ? (target === 'wecom' ? '企业微信' : '飞书') :
-      kind === 'brief' ? '工作晨报' : optional(raw.title);
-    if (!title || title.length > 500 || (!['access', 'brief'].includes(kind) && !quote.includes(title))) throw new Error('请用原文中的名称标记事项。');
-    if (kind === 'access' && (!target || !/连接|接入|绑定|配置|安装|connect|link/i.test(message.text))) throw new Error('请指明要接入的应用。');
-    if (kind === 'brief' && !/晨报|早报|brief/i.test(quote)) throw new Error('请核对晨报要求。');
+    const title = optional(raw.title);
+    if (!title || title.length > 500 || !quote.includes(title)) throw new Error('请用原文中的名称标记事项。');
     if (kind === 'note' && !/笔记|记录|记下|note/i.test(message.text)) throw new Error('请确认是否记录笔记。');
     if ((kind === 'event' || kind === 'todo') && target && !write.test(quote)) throw new Error('尚未要求同步这项日程或待办，请留在本地。');
-    if (kind === 'access' && result.some(item => item.kind === kind && item.target === target)) continue;
     const item: Omit<DesktopItem, 'id'> = { kind, title, quote, sourceId: message.id };
     if (target) item.target = target;
     if (kind === 'event' && defaults && defaults.reminderMinutes !== 5) item.reminderMinutes = defaults.reminderMinutes;
@@ -107,7 +110,7 @@ export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, draft
       const day = onDay(explicit, today, canInherit ? inherited : undefined);
       if (day) item.date = inherited = day;
     }
-    if (['event', 'todo', 'brief'].includes(kind) && optional(raw.time)) item.time = optional(raw.time);
+    if ((kind === 'event' || kind === 'todo') && optional(raw.time)) item.time = optional(raw.time);
     if (kind === 'event' && optional(raw.end)) {
       if (!/(?:到|至|[-–—~～]|分钟|小时|半个?钟|until|to\b|minutes?|hours?)/i.test(quote)) throw new Error('没有给出结束时间，请先保留未定时长。');
       item.end = optional(raw.end);
@@ -116,7 +119,6 @@ export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, draft
       item.end = format(clockMinutes(item.time) + defaultMinutes);
       item.defaultMinutes = defaultMinutes;
     }
-    if (kind === 'brief' && (raw.repeat === 'daily' || raw.repeat === 'weekdays')) item.repeat = raw.repeat;
     if (kind === 'note') {
       item.body = optional(raw.body) || quote;
       if (!quote.includes(item.body)) throw new Error('请按原文记录笔记。');
@@ -135,7 +137,7 @@ export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, draft
 
 const editable: Record<Kind, readonly string[]> = {
   event: ['date', 'time', 'end', 'title'], todo: ['date', 'time', 'title', 'done'],
-  brief: ['time', 'repeat'], access: ['paused'], note: ['title', 'body'], goal: ['paused'],
+  brief: ['time', 'repeat', 'paused'], access: ['paused'], note: ['title', 'body'], goal: ['paused'],
 };
 export function editDraft(item: DesktopItem, patch: unknown) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch) || boundItem(item)) throw noMatch();

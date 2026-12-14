@@ -54,7 +54,9 @@ it('五组偏好同一版本生效，真实会话新建 45 分钟草稿，冲突
     expect((await api('apps.compose', { text: '每天上午八点整理工作晨报，只保存在工作区' })).schedule.channel).toBe('none');
     expect((await api('desktop.change', { op: 'morning_read' })).schedule.channel).toBe('weixin');
     expect((await api('plans')).total).toBe(0);
-    expect(model.requests).toEqual([]);
+    expect(model.requests.map(row => [row.requirement, row.tools, JSON.parse(row.lastUserText).text])).toEqual([
+      [true, [], '每天上午八点整理工作晨报'], [true, [], '每天上午八点整理工作晨报，只保存在工作区'],
+    ]);
     const quote = '明天 14:00 安排产品讨论';
     const event = { kind: 'event', title: '产品讨论', day: 'tomorrow', time: '14:00', quote };
     await writeFile(scriptPath, JSON.stringify({ steps: [
@@ -68,16 +70,35 @@ it('五组偏好同一版本生效，真实会话新建 45 分钟草稿，冲突
     expect(items).toMatchObject([{ title: event.title, quote, time: '14:00', end: '14:45', defaultMinutes: 45, reminderMinutes: 20 }]);
     expect(items[0].target).toBeUndefined();
     expect(items[0].workId).toBeUndefined();
+    const initialBrief = await api('desktop.change', { op: 'morning_read' });
+    const schedule = { repeat: 'daily', time: '09:15', channel: 'wecom', voice: false, timeZone: 'Asia/Shanghai' };
+    const draft = await api('desktop.change', { op: 'morning_save', requestId: randomUUID(), confirm: true,
+      expectedRevision: initialBrief.revision, schedule });
+    expect(draft.itemId).toBeTruthy();
+    const { plan } = await api('action', { type: 'plan.change', op: 'save', requestId: randomUUID(),
+      title: '原计划', skillId: 'builtin:digest-morning', timing: { type: 'daily', time: '09:00:00' },
+      delivery: { channel: 'none' } });
+    const before = await api('plans.inspect', { id: plan.id });
+    expect(before.plan).toMatchObject({ id: plan.id, status: 'paused', owner_enabled: false, task_authorization: null });
+    const prior = (await api('desktop')).items;
+    expect(prior).toContainEqual(items[0]);
     await host.stop({ keepRoot: true });
     const reopened = await boot(true);
     expect(reopened.workspace.localSessionId).toBe(sessionId);
     expect(reopened.workspace.config).toMatchObject(patch);
-    const change = await host.api('workspace.config-impact', { workspaceBinding: reopened.workspaceBinding,
-      config: { sources: { ...patch.sources, meetingDurationMinutes: 60 } } });
-    await host.api('action', { type: 'workspace.config-update', workspaceBinding: reopened.workspaceBinding,
-      config: { sources: { ...patch.sources, meetingDurationMinutes: 60 } },
+    const config = { preferences: { notify: 'feishu' }, sources: { ...patch.sources, meetingDurationMinutes: 60 } };
+    const change = await host.api('workspace.config-impact', { workspaceBinding: reopened.workspaceBinding, config });
+    await host.api('action', { type: 'workspace.config-update', workspaceBinding: reopened.workspaceBinding, config,
       expectedConfigHash: reopened.workspace.sourceHash, expectedSourcesHash: reopened.workspace.preferenceSourcesHash, expectedImpactVersion: change.version });
-    expect((await host.api('desktop', { workspaceBinding: reopened.workspaceBinding })).items).toEqual(items);
+    const readback = await host.api('snapshot');
+    expect(readback.workspace.config).toMatchObject(config);
+    expect(readback.outbox).toEqual([]);
+    expect((await host.api('desktop', { workspaceBinding: reopened.workspaceBinding })).items).toEqual(prior);
+    const unchanged = await host.api('desktop.change', { workspaceBinding: reopened.workspaceBinding, op: 'morning_read', itemId: draft.itemId });
+    expect(unchanged).toMatchObject({ itemId: draft.itemId, schedule, plan: null });
+    const after = await host.api('plans.inspect', { workspaceBinding: reopened.workspaceBinding, id: plan.id });
+    expect(after.plan).toEqual(before.plan);
+    expect(after.triggers.total).toBe(0);
   } finally {
     await host?.stop({ keepRoot: true });
     await model.close();

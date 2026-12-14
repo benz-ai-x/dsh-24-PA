@@ -52,6 +52,9 @@ it('S62 本地会话只查今天的企微日程。飞书字段全空，确认前
     expect(await ask('我再看看',confirm)).not.toContain('今日产品讨论');
     expect((await calls()).filter(a => a.startsWith('calendar'))).toEqual([]);
     const read = await ask('确认只读 '+previewId.slice(0,8)+' 组织：示例组织', confirm);
+    expect(llm.requirements.map(row => JSON.parse(row.lastUserText))).toMatchObject([
+      { entry: 'wecom', text: '只查今天的企微日程，不接飞书' },
+    ]);
     expect(read).toContain('今日产品讨论');
     expect(read).toContain('"complete":true');
     expect((await host.api('plans',{ workspaceBinding:s.workspaceBinding })).total).toBe(0);

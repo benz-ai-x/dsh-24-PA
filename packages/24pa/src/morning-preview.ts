@@ -8,7 +8,8 @@ import type { OutboxRow } from './repo/outbox.js';
 import { localDay } from './calendar-time.js';
 import { acceptedMessageState } from './message-proof.js';
 import { desktopBind, desktopCommit, desktopRead, type DesktopItem, type DesktopScope } from './desktop-journal.js';
-import { checkDesktopDependencies } from './desktop-work.js';
+import { goalStep, saveGoalProof } from './desktop-goal-proof.js';
+import { checkDesktopDependencies, checkMorningSources } from './desktop-work.js';
 import { trialReport } from './skill-app-trial.js';
 import { MORNING_APPLICATION, applicationSchedule, firstSend, type AppSchedule } from './skill-app-draft.js';
 import { taskPlanFingerprint as hash } from './task-plan-access.js';
@@ -145,24 +146,52 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   const voice = morningVoice(config.tts, !!runtime.secretValue('volcTtsKey'));
   const state = await desktopRead(scope);
   const briefs = state.items.filter(i => i.kind === 'brief' && !i.done);
-  const item = input.itemId ? briefs.find(i => i.id === input.itemId)
-    : input.planId ? briefs.find(i => i.planId === input.planId) : briefs.find(i => !i.planId);
-  if (input.itemId && !item) throw changed();
+  const drafts = briefs.filter(i => !i.planId);
+  const selected = input.itemId ? briefs.find(i => i.id === input.itemId)
+    : !input.planId && drafts.length === 1 ? drafts[0] : undefined;
+  if (input.itemId && !selected) throw changed();
   const plans = (await runtime.repos!.digests.listPlans() as TaskPlanRow[]).filter(row => !row.recycled_at && serviceKind(row) === 'morning');
-  const requestedId = input.planId ?? item?.planId;
-  const original = requestedId ? plans.find(p => p.id === requestedId) : item ? undefined : plans[0];
-  if (requestedId && (!original || item && requestedId !== item.planId)) throw changed();
-  const stored = applicationSchedule({ ...item?.briefSchedule, repeat:item?.repeat ?? item?.briefSchedule?.repeat ?? 'weekdays',
-    time:item?.time ?? item?.briefSchedule?.time ?? '08:00', channel:item?.target ?? item?.briefSchedule?.channel ?? (original ? 'none' : config.preferences?.notify ?? 'none') }, config.timeZone);
-  const view = async (plan: TaskPlanRow | undefined = original) => ({
-    workspaceBinding, voice, revision:state.revision, itemId:item?.id, timeZone:config.timeZone,
-    schedule:stored,
+  const requestedId = input.planId ?? selected?.planId;
+  const original = requestedId ? plans.find(p => p.id === requestedId) : selected ? undefined : plans[0];
+  if (requestedId && (!original || selected && requestedId !== selected.planId)) throw changed();
+  // A default plan and an explicitly selected plan share the same source
+  // briefing, its exclusions and its version.
+  const item = selected ?? (original && briefs.find(i => i.planId === original.id));
+  const voiceStep = item?.sourceId ? state.items.find(i =>
+    i.kind === 'goal' && i.sourceId === item.sourceId && i.title === 'voice') : undefined;
+  const wantsVoice = item?.target === 'feishu' && !!voiceStep && !voiceStep.paused && !voiceStep.listenOnly;
+  const preferredChannel = original || item?.excludedChannels?.length ? 'none' : config.preferences?.notify ?? 'none';
+  const stored = applicationSchedule({ voice: wantsVoice, ...item?.briefSchedule, repeat:item?.repeat ?? item?.briefSchedule?.repeat ?? 'weekdays',
+    time:item?.time ?? item?.briefSchedule?.time ?? '08:00', channel:item?.target ?? item?.briefSchedule?.channel ?? preferredChannel }, config.timeZone);
+  // The journal revision covers every request. Bind the preview to the saved
+  // briefing, independently of the proposed changes and of unrelated edits.
+  const linkedVoice = voiceStep?.listenOnly ? undefined : voiceStep;
+  const snapshot = (itemId = item?.id, schedule = stored, paused = !!linkedVoice?.paused) => ({
+    itemId, schedule, draftVersion:hash([itemId, schedule, linkedVoice && [linkedVoice.id, paused]]),
+  });
+  const current = snapshot();
+  const view = async (plan: TaskPlanRow | undefined = original, draft = current) => ({
+    workspaceBinding, voice, revision:state.revision, timeZone:config.timeZone, ...draft,
     plan:plan ? await planStatus(runtime, plan) : null, receipt:plan ? await receipt(runtime,plan) : null,
   });
   scope.active();
   if (input.op === 'morning_read') return view();
-  if (input.op === 'morning_listen') return listenMorning(voice, input, services.synth());
+  if (input.op === 'morning_preview' && (item || input.draftVersion !== undefined) &&
+      input.draftVersion !== current.draftVersion) return view();
+  if (input.op === 'morning_listen') {
+    // A sample from the editor of this specific brief also belongs to its
+    // voice step. A standalone sample must never complete an unrelated goal.
+    const goalId = input.goalId !== undefined ? goalStep(state.items, input.goalId, 'voice')
+      : voiceStep && !voiceStep.paused && item?.id === input.itemId ? voiceStep.sourceId : undefined;
+    if (goalId && (item?.sourceId !== goalId || item.id !== input.itemId)) throw changed();
+    const audio = await listenMorning(voice, input, services.synth());
+    scope.active();
+    if (goalId) await saveGoalProof(runtime.repos!.health, scope, goalId, 'voice', voice.fingerprint,
+      { state: 'generated', checkedAt: new Date().toISOString() });
+    return audio;
+  }
   if (item?.paused) throw new Error('本项晨报已暂缓，请先回到原交办继续。');
+  if (input.op !== 'morning_save') checkMorningSources(item, config);
   if (input.op === 'morning_send' || input.op === 'morning_send_preview') {
     if (!original || requestedId !== original.id || original.task_config?.skillId !== MORNING_APPLICATION ||
         original.session_id !== scope.planSessionId || !original.task_authorization?.delivery) throw changed();
@@ -192,12 +221,20 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
     // Undo hashes use the canonical form of exactly what survives JSON storage.
     if (!draft.repeat) delete draft.repeat;
     if (!draft.target) delete draft.target;
-    const saved = await desktopCommit(scope,{ expectedRevision:state.revision, requestId:input.requestId, origin:'panel', label:'保存晨报草稿',
-      items:item ? state.items.map(i => i.id === item.id ? draft : i) : [...state.items, draft] });
-    return { ...await view(), itemId:draft.id, schedule, revision:saved.revision };
+    // Save the selected format and its pending step as one reversible edit.
+    // A separate request to hear a sample is independent of delivery format.
+    const pauseVoice = schedule.voice === stored.voice ? !!linkedVoice?.paused : !schedule.voice;
+    const items = item ? state.items.map(row => {
+      if (row === item) return draft;
+      if (row === linkedVoice && !!row.paused !== pauseVoice)
+        return { ...row, paused:pauseVoice };
+      return row;
+    }) : [...state.items, draft];
+    const saved = await desktopCommit(scope,{ expectedRevision:state.revision, requestId:input.requestId, origin:'panel', label:'保存晨报草稿', items });
+    return { ...await view(undefined,snapshot(draft.id,schedule,pauseVoice)), revision:saved.revision };
   }
   if (!['morning_preview','morning_enable'].includes(String(input.op))) throw changed();
-  if (schedule.channel === 'wecom' || schedule.channel === 'feishu')
+  if (schedule.channel !== 'none')
     checkDesktopDependencies(item ?? { kind:'brief',title:'工作晨报',id:'preview' }, state.items,schedule.channel);
   const proposal = { id:MORNING_APPLICATION, workspaceBinding, purpose:'enable', schedule };
   if (input.op === 'morning_enable') {

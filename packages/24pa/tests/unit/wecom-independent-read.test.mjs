@@ -89,8 +89,9 @@ it.each(['swap','reply','expired','missing'])('身份中途改变、回执冲突
   expect(JSON.stringify(await act('read'))).not.toContain('唯一日程');
 });
 it('按本次交办关联回执，变更绑定或失效后不回显。平台撤权的更新覆盖旧观察', async () => {
-  const { state:goal } = await act('goal_save', { requestId:'original-goal', expectedRevision:0, confirm:true,
-    timeZone:'Asia/Shanghai', text:'帮我查企微日程和待办。' });
+  const details = { requestId:'original-goal', expectedRevision:0, timeZone:'Asia/Shanghai', text:'帮我查企微日程和待办。' };
+  details.requestId = (await act('goal_preview', details)).requestId;
+  const { state:goal } = await act('goal_save', { ...details, confirm:true });
   const request = { service:'calendar', goalId:goal.items[0].sourceId };
   await expect(act('wecom_preview', { service:'calendar', goalId:'other' })).rejects.toThrow();
   const offer = await act('wecom_preview', request);
@@ -106,6 +107,29 @@ it('按本次交办关联回执，变更绑定或失效后不回显。平台撤�
     state:'fault', message:'未授权', coverage:'', impact:'', nextSteps:[], detail:{ result:'unauthorized' } });
   expect((await act('read')).wecomRead.calendar.state).toBe('stale');
   expect(JSON.stringify(await act('read'))).not.toContain('唯一日程');
+});
+it('授权过期回到同一次交办，暂缓再继续不会重查或误报已完成', async () => {
+  const details = { text:'先查企微日程和待办',requestId:'expired-goal',expectedRevision:0,timeZone:'Asia/Shanghai' };
+  details.requestId = (await act('goal_preview', details)).requestId;
+  const { state:goal } = await act('goal_save',{ ...details,confirm:true });
+  const { sourceId:goalId,id } = goal.items[0];
+  const request = { service:'calendar',goalId };
+  const offer = await act('wecom_preview',request);
+  expect(offer.state).toBe('confirmation');
+  await act('edit',{id,expectedRevision:1,requestId:'pause-calendar',patch:{paused:true}});
+  await expect(approve(offer,request)).rejects.toThrow();
+  expect(calendar()).toEqual([]);
+  await act('edit',{id,expectedRevision:2,requestId:'resume-calendar',patch:{paused:false}});
+  await expect(approve(offer,request)).rejects.toThrow();
+  expect(calendar()).toEqual([]);
+  state.expired = true;
+  const fresh = await act('wecom_preview',request);
+  expect(await approve(fresh,request)).toMatchObject({state:'blocked',reason:'expired'});
+  const saved = (await act('read')).wecomRead;
+  expect(saved.calendar).toMatchObject({goalId,state:'blocked',reason:'expired'});
+  expect(saved.calendar.result).toBeUndefined();
+  expect(saved.todo.state).toBe('unconfirmed');
+  expect(calendar()).toHaveLength(1);
 });
 it('只有完整零结果可称查空。还有下一页的空列表只标部分读取', async () => {
   state.data = { schedule_list_count: 0 };
@@ -131,8 +155,9 @@ it('已有双平台按原登记查询，不改默认值或项目绑定，已停�
 
 it('同一会话的两次交办各自保留当时的范围与结果，其他入口只见摘要，撤权同时清除', async () => {
   const request = async (requestId, expectedRevision) => {
-    const { state:goal } = await act('goal_save',{ requestId, expectedRevision, confirm:true,
-      timeZone:'Asia/Shanghai', text:'查今天的企微日程' });
+    const details = { requestId, expectedRevision, timeZone:'Asia/Shanghai', text:'查今天的企微日程' };
+    details.requestId = (await act('goal_preview', details)).requestId;
+    const { state:goal } = await act('goal_save',{ ...details, confirm:true });
     const goalId = goal.items.at(-1).sourceId;
     await approve(await act('wecom_preview',{ service:'calendar', goalId }),{ goalId });
     return goalId;

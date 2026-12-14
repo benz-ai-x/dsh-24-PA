@@ -103,6 +103,7 @@ export async function openPanelChrome([hostOutput, outDir], usage) {
     if (!clicked) throw new Error(`no entry for ${label}`);
   };
   const shot = async name => {
+    if (chrome.exitCode !== null || chrome.signalCode !== null) return;
     const reply = await send('Page.captureScreenshot', { format: 'png' });
     await writeFile(join(outDir, name + '.png'), Buffer.from(reply.result.data, 'base64'));
   };
@@ -112,11 +113,22 @@ export async function openPanelChrome([hostOutput, outDir], usage) {
   };
   /** The browser names itself; evidence never hard-codes its version. */
   const version = async () => (await send('Browser.getVersion')).result?.product ?? 'unknown browser';
+  /** A scheduling check must observe the actual browser process exit before the next trigger. */
+  const close = async () => {
+    if (chrome.exitCode === null && chrome.signalCode === null) {
+      await new Promise(resolve => {
+        const forced = setTimeout(() => chrome.kill('SIGKILL'), 3000);
+        chrome.once('exit', () => { clearTimeout(forced); resolve(); });
+        chrome.kill('SIGTERM');
+      });
+    }
+    await rm(profile, { recursive: true, force: true, maxRetries:3 });
+  };
   /** Closes the browser whatever happened and exits with 0 when passed, else 1. */
   const finish = async passed => {
-    chrome.kill('SIGKILL'); await rm(profile, { recursive: true, force: true }).catch(() => {}); process.exit(passed ? 0 : 1);
+    await close(); process.exit(passed ? 0 : 1);
   };
-  return { info, outDir, send, evaluate, waitFor, sleep, shot, viewport, errors, openPanel, openWorkView, version, finish };
+  return { info, outDir, send, evaluate, waitFor, sleep, shot, viewport, errors, openPanel, openWorkView, version, close, finish };
 }
 
 /** Horizontal overflow of a screen: the page or the section under review is wider than the viewport. `wide` is

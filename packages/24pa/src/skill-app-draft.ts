@@ -1,4 +1,4 @@
-import { suggestedTime } from './calendar-time.js';
+import { frequencies, primaryReport, reportChannel, validScheduleTime, validScheduleZone, type Requirement } from './requirement.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
 import type { TaskPlanConfiguration } from './task-plan.js';
@@ -9,7 +9,10 @@ export const MORNING_APPLICATION = 'builtin:daily-planning';
 export const firstSend = (planId: string) => 'morning-' + taskPlanFingerprint(['first-send', planId]);
 
 export type AppSource = 'calendar' | 'todo';
-export type AppDraft = { title: string; goal: string; steps: string; output: string; sources: AppSource[]; period: 'day' | 'week' };
+export type AppDraft = {
+  title: string; goal: string; steps: string; output: string; sources: AppSource[]; period: 'day' | 'week';
+  scheduleDefaults?: Pick<AppSchedule, 'channel' | 'repeat' | 'weekdays'> & Partial<Pick<AppSchedule, 'time' | 'timeZone' | 'voice'>>;
+};
 export type AppSchedule = {
   repeat: 'weekly' | 'weekdays' | 'daily'; weekdays: number[]; time: string;
   channel: TaskPlanConfiguration['delivery']['channel']; timeZone: string; voice: boolean;
@@ -26,55 +29,74 @@ export function applicationDraft(raw: unknown): AppDraft {
     || !draft.sources.length || draft.sources.some(s => !['calendar', 'todo'].includes(s))) throw new Error('请选择工作周期和要读取的日程或待办。');
   const title = field(draft.title, 120, '应用名称');
   if (/[\r\n]/.test(title)) throw new Error('应用名称只写一行。');
+  // Without both time and frequency there is no schedule. Keep the owner's constraint
+  // in the editable Skill, including across a draft save and later reopen.
+  const defaults = draft.scheduleDefaults;
+  let scheduleDefaults: AppDraft['scheduleDefaults'];
+  if (defaults) {
+    const { channel, repeat, weekdays, time, timeZone, voice } = applicationSchedule({ ...defaults, time: defaults.time ?? '08:00' }, 'UTC');
+    scheduleDefaults = { channel, repeat, weekdays, ...(defaults.time && { time }),
+      ...(defaults.timeZone && { timeZone }), ...(defaults.voice !== undefined && { voice }) };
+  }
   return { title, period: draft.period, sources: [...new Set(draft.sources)].sort(), goal: field(draft.goal, 1800, '应用目标'),
-    steps: field(draft.steps, 6000, '执行步骤'), output: field(draft.output, 2000, '输出要求') };
+    steps: field(draft.steps, 6000, '执行步骤'), output: field(draft.output, 2000, '输出要求'), ...(scheduleDefaults && { scheduleDefaults }) };
 }
 
 export function applicationSchedule(raw: unknown, zone: string): AppSchedule {
   const input = raw as AppSchedule;
-  if (!input || !['weekly', 'weekdays', 'daily'].includes(input.repeat) || typeof input.time !== 'string'
-    || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.time)) throw new Error('请选择重复方式和有效的本地时间。');
+  if (!input || !frequencies.includes(input.repeat) || !validScheduleTime(input.time)) throw new Error('请选择重复方式和有效的本地时间。');
   const weekdays = input.repeat === 'weekdays' ? [1, 2, 3, 4, 5] : input.repeat === 'daily' ? []
     : Array.isArray(input.weekdays) ? [...new Set(input.weekdays)].sort() : [];
   if (input.repeat === 'weekly' && (!weekdays.length || weekdays.some(n => !Number.isInteger(n) || n < 1 || n > 7))) throw new Error('请选择每周执行的日期。');
   const channel = input.channel ?? 'none', timeZone = input.timeZone || zone;
   if (!['none', 'wecom', 'feishu', 'weixin'].includes(channel) || (input.voice && channel !== 'feishu')) throw new Error('请核对投递渠道，语音仅可选飞书。');
-  try { new Intl.DateTimeFormat('en', { timeZone }); } catch { throw new Error('请核对时区。'); }
+  if (!validScheduleZone(timeZone)) throw new Error('请核对时区。');
   return { repeat: input.repeat, time: input.time, weekdays, channel, timeZone, voice: input.voice === true };
 }
 
-export function composeRequest(value: unknown, zone: string, preferred: AppSchedule['channel'] = 'none') {
-  const text = field(value, 1800, '要反复办理的事项');
-  const weekly = /每(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.exec(text);
-  const weeklyDay = weekly?.[1] ? Number(weekly[1]) || '一二三四五六日'.indexOf(weekly[1]) + 1 || 7
-    : ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].indexOf(weekly?.[2]?.toLowerCase() ?? '') + 1;
-  const repeat = /工作日|周一至周五|weekday/i.test(text) ? 'weekdays' : weekly ? 'weekly' : /每天|每日|每天早|每天晚|每早|每晚|daily|every day/i.test(text) ? 'daily' : null;
-  if (!repeat && (/提醒我|一次性|明天|remind me|tomorrow|one.off/i.test(text)
-    || !/应用|skill|长期|定期|每周|每月|周报|晨报|日报|复盘|report|recurring/i.test(text))) return { oneOff: true as const, message: '这是一项单次请求，请回到交办处理。' };
-  const week = !!weekly || /本周|这周|每周|周报|周回顾|week\b|weekly/i.test(text);
-  const sourceNames = { calendar: '日程|安排|日历|会议|calendar|meeting|schedule', todo: '待办|任务|task|todo' };
-  const domains: AppSource[] = ['calendar','todo'];
-  const named = domains.filter(domain => new RegExp(sourceNames[domain], 'i').test(text));
-  const excluded = domains.filter(domain => new RegExp(
-    '(?:不(?:要|用)?(?:看|读|读取|含|查|包括|使用)?|排除|without |exclude |do not read |don.t read )(?:my )?(?:'+sourceNames[domain]+')','i').test(text));
-  const sources = (excluded.length || !named.length ? domains : named).filter(domain => !excluded.includes(domain));
-  const english = !/\p{Script=Han}/u.test(text) && /[a-z]/i.test(text);
-  const report = /周报|weekly (?:work )?report|week.s report/i.test(text) ? (english ? 'Weekly report' : '工作周报')
-    : /晨报|早报|morning brief/i.test(text) ? (english ? 'Morning brief' : '工作晨报') : /复盘|review/i.test(text) ? (english ? 'Work review' : '工作复盘') : null;
-  const title = report ?? (text.split(/[，。,\n]/).find(t => t.length >= 4)?.slice(0, 36) || (english ? 'Work summary' : '个人工作摘要'));
-  const goal = !report ? text : english ? 'Prepare a ' + title.toLowerCase() + ' for ' + (week ? 'this week' : 'today') + ' using only the selected sources.'
-    : '使用本次勾选的资料整理' + (week ? '本周' : '当天') + '工作，生成可核对的' + title + '。';
-  const draft = applicationDraft({ title, goal, period: week ? 'week' : 'day', sources,
-    steps: english ? 'Check dates in the workspace time zone. Group items by topic and flag conflicts, completed work and pending follow-ups.'
-      : (week ? '按工作区时区核对本周安排和进展。' : '按工作区时区核对当天安排和进展。') + '\n按主题归纳，标出时间冲突、已完成和仍要跟进的项目。',
+export const applicationText = (value: unknown) => field(value, 4000, '要反复办理的事项');
+
+const sourceLimit = '个人应用目前只能读取日程和待办。请选择其中一项或两项，去掉其他资料要求后再试。';
+const domains: AppSource[] = ['calendar', 'todo'];
+const titles = {
+  zh: { weekly: '工作周报', morning: '工作晨报', daily: '工作日报', review: '工作复盘' },
+  en: { weekly: 'Weekly report', morning: 'Morning brief', daily: 'Daily report', review: 'Work review' },
+};
+
+/** Only the selected report supplies the editable Skill and its optional
+ * schedule. Neither the utterance nor other reports become instructions. */
+export function composeRequest(request: Requirement, zone: string, preferred: AppSchedule['channel'] = 'none') {
+  if (request.intent === 'cancel') throw new Error('已按你的要求停止，未生成草稿。');
+  if (request.intent === 'clarify') {
+    if (request.clarification === 'sources') throw new Error(sourceLimit);
+    if (request.clarification === 'platform') throw new Error('个人应用暂不支持按平台筛选同一类资料。请按日程或待办选择资料后再试。');
+    throw new Error('请说明要生成哪一份报告，以及它要用的资料和结果去向。');
+  }
+  if (request.intent !== 'application') return { oneOff: true as const, message: '请回到交办处理这项请求。' };
+  const report = primaryReport(request);
+  if (!report) throw new Error('请选择要生成的报告。');
+  if (report.format === 'listen') throw new Error('请到工作晨报中单独试听语音。');
+  const sources = (report.sources.length ? report.sources : domains).filter(source => !report.excludedSources.includes(source));
+  if (!sources.length) throw new Error(sourceLimit);
+
+  const suggestion = {
+    repeat: report.repeat ?? 'weekdays', weekdays: report.weekdays, channel: reportChannel(report, preferred),
+    time: report.time ?? undefined, timeZone: report.timeZone ?? undefined, voice: report.format === 'voice' || undefined,
+  };
+  const schedule = report.repeat && report.time ? applicationSchedule(suggestion, zone) : null;
+  const hasOptions = report.repeat !== null || report.time !== null || report.timeZone !== null
+    || report.delivery !== 'unspecified' || report.excludedChannels.length > 0 || report.format === 'voice';
+  const english = request.language === 'en', week = report.period === 'week';
+  const title = titles[request.language][report.kind];
+  const draft = applicationDraft({
+    title, period: report.period, sources, scheduleDefaults: !schedule && hasOptions ? suggestion : undefined,
+    goal: english ? 'Prepare a ' + title.toLowerCase() + ' for ' + (week ? 'this week' : 'today') + ' using only the selected sources.'
+      : '使用本次勾选的资料整理' + (week ? '本周' : '当天') + '工作，生成可核对的' + title + '。',
+    steps: english ? 'Check dates in this run’s time zone. Group items by topic and flag conflicts, completed work and pending follow-ups.'
+      : (week ? '按本次运行的时区核对本周安排和进展。' : '按本次运行的时区核对当天安排和进展。') + '\n按主题归纳，标出时间冲突、已完成和仍要跟进的项目。',
     output: english ? 'List priorities, evidence and next steps. State which sources were checked, what is missing and what needs my decision.'
-      : '列出重点、证据与下一步。说明实际读取范围、缺少的资料和待本人决定的事项。' });
-  const time = suggestedTime(text);
-  const local = /不(?:要|用)?(?:外发|发|投递|推送)|(?:仅|只)(?:保留|保存|存|留)|(?:保存|留|存)(?:在|到|于)?(?:当前|我的|本)?工作区|工作区(?:内)?(?:保存|留存)|本地保存|save locally|don.t send|do not send|(?:workspace|local|save)[ -]only|save (?:it )?(?:to|in) (?:my |the )?workspace/i;
-  const destination = /(?:发送?|投递|推送|送达|send|deliver|post)[^，。,\n]{0,16}?(飞书|feishu|lark|企微|企业微信|wecom|个人微信|微信|wechat)/i.exec(text)?.[1] ?? '';
-  const channel = local.test(text) ? 'none'
-    : /飞书|feishu|lark/i.test(destination) ? 'feishu' : /企微|企业微信|wecom/i.test(destination) ? 'wecom' : destination ? 'weixin' : preferred;
-  const schedule = repeat && time ? applicationSchedule({ repeat, weekdays: [weeklyDay], time, channel }, zone) : null;
+      : '列出重点、证据与下一步。说明实际读取范围、缺少的资料和待本人决定的事项。',
+  });
   return { oneOff: false as const, draft, schedule };
 }
 

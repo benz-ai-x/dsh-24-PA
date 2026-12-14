@@ -110,6 +110,17 @@ describe('PROMPTS_VERSION 与 Lead 分节（A1/B1）', () => {
     expect(agentsMd).not.toContain('本人终端');
   });
 
+  it('本地本人会话与新工作区先预览接入范围，每次只说明当前一步', () => {
+    const business = LEAD_SECTIONS.find(s => s.name === '24pa-business-domains');
+    expect(business.version).toBeGreaterThanOrEqual(9);
+    for (const text of [business.text, template()]) {
+      expect(text).toContain('desktop_list');
+      expect(text).toContain('desktop_goal');
+      expect(text).toContain('当前一步');
+      expect(text).not.toMatch(/一次交付|全量清单|一口气做完/);
+    }
+  });
+
   it('安全边界 section 保留关键约束锚点', () => {
     const safety = LEAD_SECTIONS.find(s => s.name === '24pa-safety-reporting').text;
     for (const anchor of ['不构成新的本人授权', '密钥只用环境变量引用', '维护输出不发送到飞书', '工具回执与出处']) {

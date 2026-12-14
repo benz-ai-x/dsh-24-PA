@@ -1,8 +1,16 @@
+import { understand } from '../helpers/controlled-requirement.mjs';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
+import { DesktopConversation } from '../../lib/desktop-conversation.js';
+import { SqliteDb } from '../../lib/sqlite.js';
+import { workspaceLedgerIdentity } from '../../lib/ledger-identity.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Window } from 'happy-dom';
 
 let React, act, createRoot, root, host, factory, ctx, rpc, sessions, release, events, props, readDesktop;
+let goalRpc, scope, directory;
 
 // Load the same client entry and main slot that DSH uses. Observe submitted
 // requests, retained session bindings and rendered text, including draft state.
@@ -61,7 +69,7 @@ const send = async (text, twice = false) => {
     button.click();
     if (twice) button.click();
   });
-  return field().value;
+  return field()?.value;
 };
 
 beforeEach(async () => {
@@ -80,16 +88,29 @@ beforeEach(async () => {
     permissionPresets: { catalog: vi.fn(async () => ({ ok: true, value: { options: [{ value: 'auto' }] } })) },
     pluginManager: { listBundles: vi.fn(async () => ({ ok: true, value: [{ name: '@deepseek-ai/dsh-experimental-auto-review', installed: true }] })) },
   } };
-  readDesktop = vi.fn(() => ({ revision: 0, items: [], undo: null, redo: null, history: [] }));
+  const desk = new DesktopConversation(understand);
+  directory = await mkdtemp(join(tmpdir(), 'pa24-panel-'));
+  const ledger = await workspaceLedgerIdentity(join(directory,'workspace'),'');
+  const db = new SqliteDb(join(directory,'local.sqlite'));
+  await db.migrate(ledger);
+  scope = { workspaceId:ledger.workspaceId,owner:'',sessionId:'first',timeZone:DEFAULT_CONFIG.timeZone,db,authority:'initial',active(){} };
+  const current = () => ({ ...scope, sessionId:props.sessionId || 'before-open',authority:props.workspaceBinding });
+  readDesktop = vi.fn(() => desk.read(current()));
+  // Keep session management mocks independent of the side-effect-free
+  // classification call. Exercise the same SQLite confirmation as the panel.
+  goalRpc = vi.fn(payload => desk.run(current(), payload));
   vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
     const { endpoint, payload } = JSON.parse(init.body);
     if (props.offline) throw Error('offline');
     let value;
-    if (endpoint === 'action' || endpoint === 'desktop.change') value = await rpc(endpoint, payload, init.signal);
+    if (endpoint === 'desktop.change' && payload.op.startsWith('goal_')) value = await goalRpc(payload);
+    else if (endpoint === 'action' || endpoint === 'desktop.change') value = await rpc(endpoint, payload, init.signal);
     if (endpoint === 'snapshot') value = { workspaceBinding: props.workspaceBinding, setupState: 'ready',
       workspace: { localSessionId: props.sessionId, path: '/workspace', config: DEFAULT_CONFIG },
       work: [], outbox: [], secrets: {}, readiness: { items: [] } };
-    if (endpoint === 'desktop') value = readDesktop();
+    if (endpoint === 'applications') value = { workspaceBinding:props.workspaceBinding,access:[],components:{},proofs:{},
+      sources:[],connectors:{},connectorPackages:[],schedules:[],messages:{},minutes:{},docs:{} };
+    if (endpoint === 'desktop') value = await readDesktop();
     return { ok: true, json: async () => value ? { ok: true, value } : { ok: false, error: { message: 'unavailable' } } };
   }));
   let Panel;
@@ -105,7 +126,37 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  await scope.db.close();
+  await rm(directory,{recursive:true,force:true});
   expect(events.size).toBe(0);
+});
+
+it('只问环境继续普通对话。本人再选账号时只出预览，取消不留交办，确认只保存一次', async () => {
+  const { session } = sessions.first;
+  const question = '现在是不是已经配置好基础环境？';
+  expect(await send(question)).toBe('');
+  expect(session.prompt).toHaveBeenCalledWith([{type:'text',text:question}], 'queue', expect.anything(), 'request-1');
+  expect(host.querySelector('[data-testid=goal-preview]')).toBeNull();
+  await send('飞书和企业微信',true);
+  const preview = () => host.querySelector('[data-testid=goal-preview]');
+  expect(preview().textContent).toContain('这样安排，可以吗？');
+  expect(preview().textContent).toContain('飞书和企业微信');
+  expect((await readDesktop()).items).toEqual([]);
+  await act(async () => host.querySelector('[data-testid=goal-cancel]').click());
+  expect(preview()).toBeNull();
+  expect(await readDesktop()).toMatchObject({revision:0,items:[]});
+  await send('帮我接入飞书和企微');
+  const proposal = (await readDesktop()).goalPreview;
+  await act(async () => {
+    const save = host.querySelector('[data-testid=goal-commit]');
+    save.click();
+    save.click();
+  });
+  expect(await readDesktop()).toMatchObject({revision:1,items:proposal.steps});
+  expect(goalRpc.mock.calls.map(([input]) => input.op))
+    .toEqual(['goal_preview','goal_preview','goal_cancel','goal_preview','goal_save']);
+  expect(session.prompt).toHaveBeenCalledOnce();
+  expect(rpc.mock.calls.map(([_,input])=>input.type)).toEqual(['robot.open']);
 });
 
 it('企微独立读取先核对身份，缺少组织不可确认，重复点击只提交一次', async () => {

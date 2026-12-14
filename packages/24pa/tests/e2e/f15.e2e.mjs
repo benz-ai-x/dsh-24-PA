@@ -91,7 +91,9 @@ describe('F15 飞书接入配置向导（真实 Loader + 隔离 PG）', () => {
     // #307: linking the app and signing in are the official Feishu plugin's page operations.
     expect(result).toContain('「登录飞书账号」');
     expect(result).not.toContain('--device-code');
-    expect(result).toContain('自动验收（一次汇总');
+    expect(result).toContain('默认只说明当前一步和原因');
+    expect(result).toContain('本人操作参考（按需展开）');
+    expect(result).toContain('无需文档目录、任务清单或写权限');
     expect(result).toContain('version');
   });
 

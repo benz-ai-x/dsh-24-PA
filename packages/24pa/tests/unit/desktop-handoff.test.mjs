@@ -57,18 +57,27 @@ const submit = (input, shown) => act({ ...input, op: 'confirm', confirm: true, f
 const calls = async () => (await readFile(file + '.calls.jsonl', 'utf8')).trim().split('\n').map(line => JSON.parse(line).args);
 it('首份晨报原交办启用后换日历或换号，预览不扩展范围、旧试送确认失效，原计划不换人、不新建', async () => {
   const api = (op, args = {}) => act({ workspaceBinding:f.rt.workspaceBinding,itemId:brief.id,op:'morning_'+op,...args });
-  const schedule = (await api('read')).schedule;
-  const shown = await api('preview',{schedule});
+  const {schedule,draftVersion} = await api('read');
+  const shown = await api('preview',{draftVersion,schedule});
   expect(shown.enable.needsSave).toBe(false);
   const enabled = await api('enable',{schedule,requestId:randomUUID(),confirm:true,expectedRevision:shown.revision,fingerprint:shown.enable.fingerprint});
   const planId = enabled.plan.id;
+  // Opening the built-in app without a selection, then following its plan,
+  // must resolve the same briefing as the original request.
+  const fromList = await api('read',{itemId:undefined});
+  expect(fromList.plan.id).toBe(planId);
+  const fromPlan = await api('preview',{itemId:undefined,planId:fromList.plan.id,
+    draftVersion:fromList.draftVersion,schedule:fromList.plan.schedule});
+  expect(fromPlan.text).toBeTruthy();
+  expect(fromList).toMatchObject({itemId:brief.id,draftVersion});
+  expect(fromPlan).toMatchObject({itemId:brief.id,draftVersion});
   const original = await f.rt.repos.taskPlans.get(planId);
   const calendar = original.task_authorization.readTargets.find(t => t.domain === 'calendar');
   expect(calendar).toBeTruthy();
   const read = vi.spyOn(f.rt.sourceCalendar,'query');
   const proposals = vi.spyOn(f.rt.applications,'preview').mockResolvedValueOnce({purpose:'trial',missing:[],
     targets:[{...calendar,resource:{...calendar.resource,id:'another-calendar'}}]});
-  const revised = await api('preview',{schedule,planId});
+  const revised = await api('preview',{draftVersion,schedule,planId});
   expect(revised.text).toContain('仅列原计划已授权且当前可核验的来源');
   expect(read).not.toHaveBeenCalled();
   proposals.mockRestore();
@@ -82,8 +91,8 @@ it('首份晨报原交办启用后换日历或换号，预览不扩展范围、�
 
 it('启用后关联前中断，重试只补关联。另一份九点晨报独立预览和启用', async () => {
   const api = (op, args = {}) => act({ workspaceBinding:f.rt.workspaceBinding,itemId:brief.id,op:'morning_'+op,...args });
-  const schedule = (await api('read')).schedule;
-  const shown = await api('preview',{schedule});
+  const {schedule,draftVersion} = await api('read');
+  const shown = await api('preview',{draftVersion,schedule});
   const confirm = { schedule, requestId:randomUUID(),confirm:true,expectedRevision:shown.revision,fingerprint:shown.enable.fingerprint };
   const change = f.rt.applications.change.bind(f.rt.applications);
   vi.spyOn(f.rt.applications,'change').mockImplementationOnce(async input => { await change(input); throw Error('关联前中断'); });
@@ -100,7 +109,7 @@ it('启用后关联前中断，重试只补关联。另一份九点晨报独立�
   expect(next.plan).toBeNull();
   expect(next.schedule.time).toBe('09:00');
   await expect(api('read',{itemId,planId:first.plan.id})).rejects.toThrow();
-  const preview = await api('preview',{itemId,schedule:next.schedule});
+  const preview = await api('preview',{itemId,draftVersion:next.draftVersion,schedule:next.schedule});
   const second = await api('enable',{itemId,schedule:next.schedule,requestId:randomUUID(),confirm:true,
     expectedRevision:preview.revision,fingerprint:preview.enable.fingerprint});
   expect(second.plan.id).not.toBe(first.plan.id);
@@ -111,8 +120,8 @@ it('启用后关联前中断，重试只补关联。另一份九点晨报独立�
 it('存在已登记的日程和待办来源时，缺少相应业务权限须逐项授权后再预览', async () => {
   f.rt.config.enabledWorkers = ['skill','digest'];
   const api = (op, args = {}) => act({workspaceBinding:f.rt.workspaceBinding,itemId:brief.id,op:'morning_'+op,...args});
-  const {schedule} = await api('read');
-  const shown = await api('preview',{schedule});
+  const {schedule,draftVersion} = await api('read');
+  const shown = await api('preview',{draftVersion,schedule});
   expect(shown.enable.grant.enabledWorkers).toEqual(expect.arrayContaining(['calendar','tasks']));
   expect(shown.enable.fingerprint).toBeNull();
   expect(shown.enable.authorization).toBeUndefined();
@@ -311,8 +320,8 @@ it('撤权、旧修订和未确认的请求不提交，旧预览不能覆盖其�
 it('工作晨报关闭待办后，固定清单在试送、到点和运行中均不可读，恢复能力沿用原计划', async () => {
   const workspaceBinding = f.rt.workspaceBinding;
   const api = (op, args = {}) => act({ workspaceBinding, itemId: brief.id, op: 'morning_' + op, ...args });
-  const { schedule } = await api('read');
-  const shown = await api('preview', { schedule });
+  const { schedule, draftVersion } = await api('read');
+  const shown = await api('preview', { schedule, draftVersion });
   const { plan: { id } } = await api('enable', { schedule, requestId: randomUUID(), confirm: true,
     expectedRevision: shown.revision, fingerprint: shown.enable.fingerprint });
   const plan = await f.rt.repos.taskPlans.get(id);

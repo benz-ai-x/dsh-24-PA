@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { effectiveSources, type LegacySourceConfiguration } from './source-config.js';
 import { localInstant } from './calendar-time.js';
 import type { DesktopItem, DesktopScope } from './desktop-journal.js';
 import { assertSourceRead } from './ontology-sources.js';
@@ -21,10 +22,23 @@ export class DesktopActionError extends Error {
   constructor(zh: string, readonly en: string, options?: ErrorOptions) { super(zh, options); }
 }
 
-export function checkDesktopDependencies(item: DesktopItem, items: DesktopItem[], platform: SourceTarget['platform']) {
-  if (items.some(row => row.kind === 'access' && row.target === platform && row.paused)) {
-    throw new DesktopActionError((platform === 'feishu' ? '飞书' : '企业微信') + '已暂缓。请先恢复接入并重新确认，不会自动补发。',
-      (platform === 'feishu' ? 'Feishu' : 'WeCom') + ' is paused. Resume the connection and confirm again. Nothing will be sent automatically.');
+// The built-in plan uses all enabled calendars and lists. Reject an incompatible
+// draft before even checking connector identities, including after a source edit.
+export function checkMorningSources(item: DesktopItem | undefined, config: LegacySourceConfiguration) {
+  const excluded = item?.excludedReads;
+  if (excluded && effectiveSources(config).entries.some(source => source.enabled && source.resourceId &&
+      excluded.includes(source.platform === 'wecom' ? source.domain : `feishu-${source.domain}`))) {
+    throw new DesktopActionError('内置晨报会使用你已排除的来源。请先在来源设置中停用该来源，再预览晨报。',
+      'The built-in brief would use a source you excluded. Disable it in source settings before previewing the brief.');
+  }
+}
+
+export function checkDesktopDependencies(item: DesktopItem, items: DesktopItem[], platform: SourceTarget['platform'] | 'weixin') {
+  if (items.some(row => row.paused && (row.kind === 'access' && row.target === platform ||
+      row.kind === 'goal' && row.sourceId === item.sourceId && row.title === platform))) {
+    const [zh, en] = { feishu:['飞书','Feishu'], wecom:['企业微信','WeCom'], weixin:['个人微信','WeChat'] }[platform];
+    throw new DesktopActionError(zh + '已暂缓。请先恢复接入并重新确认，不会自动补发。',
+      en + ' is paused. Resume the connection and confirm again. Nothing will be sent automatically.');
   }
   const note = items.find(row => row.kind === 'note' && row.id === item.sourceId);
   if (item.kind === 'todo' && (note || item.sourceId?.startsWith('d-'))) {

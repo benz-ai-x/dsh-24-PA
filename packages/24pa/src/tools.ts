@@ -262,11 +262,11 @@ export function apply(ctx: DshContext) {
     properties: { text: string, start: { type: 'integer', description: '该提及在原文中的起始位置，按 UTF-16 从零计。重复片段必须指定。' } } } };
   register(
     'pa24_workspace',
-    '电脑端一句话交办用 desktop_prepare(drafts) 逐项保存本地草稿。desktop_list 查询安排及授权用途。desktop_adjust 调整，desktop_choose 选择，desktop_reverse 撤销或重做，desktop_extract 笔记转待办。仅本地修改，平台同步和启用须在原预览另行确认。本地读取或重载工作区。只查今天的企微日程或读取企微待办，用 desktop_wecom_preview(service=calendar 或 todo) 说明核对范围，等本人另发确认文字后用 desktop_wecom_confirm(previewId)。组织必须由本人在企业微信核对，不能代填。无需先配飞书。接入企微或设置每日晨报用 setup_preview。缺授权时等本人操作后用 setup_resume 和原 setupIntentId。设置改动展示后，仅本人另发完整确认文字才用 setup_confirm 和对应编号。晨报 ready 后交 reminders 预览，计划另行确认。本人项目用 project_find、project_read、project_material 和 project_history。只有 project_preview 后本人另发完整确认文字才允许 project_confirm。安排项目讨论并整理未完成事项用 meeting_prepare，追问用 meeting_read 或 meeting_list。',
+    '电脑端问环境或授权状态先用 desktop_list。接入账号、指定资料来源、查询企微或设置晨报先用 desktop_goal 按本人原话预览。改时间、取消、本人新一轮确认并准备仍用 desktop_goal，确认时必须附所展示的 previewId。只保存本地范围，逐项说明当前一步。其它本地草稿用 desktop_prepare(drafts)。混合交办或 mixed 为真时，drafts 只填日程、待办和笔记。展示合并预览，本人新一轮确认时用 desktop_goal 和所展示的 previewId。desktop_adjust 调整，desktop_choose 选择，desktop_reverse 撤销或重做，desktop_extract 笔记转待办。仅本地修改，平台同步和启用须在原预览另行确认。本地读取或重载工作区。准备后本人明确查今天的企微日程或读取企微待办，用 desktop_wecom_preview(service=calendar 或 todo，原交办附 goalId=sourceId) 说明核对范围，等本人另发确认文字后用 desktop_wecom_confirm(previewId，原交办附同一 goalId)。组织必须由本人在企业微信核对，不能代填。无需先配飞书。确认准备后要更改企微或每日晨报设置用 setup_preview。缺授权时等本人操作后用 setup_resume 和原 setupIntentId。设置改动展示后，仅本人另发完整确认文字才用 setup_confirm 和对应编号。晨报 ready 后交 reminders 预览，计划另行确认。本人项目用 project_find、project_read、project_material 和 project_history。只有 project_preview 后本人另发完整确认文字才允许 project_confirm。安排项目讨论并整理未完成事项用 meeting_prepare，追问用 meeting_read 或 meeting_list。',
     {
       action: { type: 'string', enum: ['read', 'reload', 'setup_preview', 'setup_resume', 'setup_confirm',
         'project_find', 'project_read', 'project_material', 'project_history', 'project_preview', 'project_confirm',
-        'desktop_wecom_preview', 'desktop_wecom_confirm', 'desktop_prepare', 'desktop_adjust', 'desktop_list', 'desktop_choose', 'desktop_reverse', 'desktop_extract',
+        'desktop_goal', 'desktop_wecom_preview', 'desktop_wecom_confirm', 'desktop_prepare', 'desktop_adjust', 'desktop_list', 'desktop_choose', 'desktop_reverse', 'desktop_extract',
         'meeting_prepare', 'meeting_list', 'meeting_read', 'meeting_confirm', 'meeting_dismiss'] },
       kind: { type: 'string', enum: ['access', 'brief', 'event', 'todo', 'note'] },
       target: { type: 'string', enum: ['feishu', 'wecom'] },
@@ -280,7 +280,7 @@ export function apply(ctx: DshContext) {
         time: string, end: string, body: string, target: { type: 'string', enum: ['feishu', 'wecom'] },
         repeat: { type: 'string', enum: ['weekdays', 'daily'] },
       } } },
-      previewId: string, meetingId: string, confirmationId: string, sourceId: string, start: string, end: string,
+      previewId: string, goalId: string, meetingId: string, confirmationId: string, sourceId: string, start: string, end: string,
       name: string, projectId: string, noteId: string, versionId: string, projectIntentId: string,
       operation: { type: 'string', enum: ['link', 'revoke', 'cancel'] }, expectedRevision: { type: 'integer' },
       discussedAt: { type: 'string', description: '本人核对的实际讨论时间，须带时区偏移。' }, participants: mentions, commitments: mentions,
@@ -346,7 +346,7 @@ async function readSetupGuide(): Promise<Record<string, unknown>> {
     guide: 'feishu-setup.md',
     version: pkg.version ?? null,
     content,
-    usage: '配置飞书接入前先通读；一次交付本人操作全量清单，本人回报后自动循环 pa24_connection action=check 收敛并按 nextSteps 一次汇总。',
+    usage: '按已确认的飞书用途，仅说明当前一步和原因。本人返回后复核当前项。按需展开完整手册。',
   };
 }
 
@@ -361,6 +361,6 @@ async function readWecomSetupGuide(): Promise<Record<string, unknown>> {
     guide: 'wecom-setup.md',
     version: pkg.version ?? null,
     content,
-    usage: '接入企微日程/待办渠道前先通读；一次交付本人操作全量清单，本人回报后自动循环 wecom_check 收敛并按 nextSteps 一次汇总。',
+    usage: '仅核对本人已选的企微服务，说明当前一步和原因。本人返回后继续原请求。按需展开完整手册。',
   };
 }

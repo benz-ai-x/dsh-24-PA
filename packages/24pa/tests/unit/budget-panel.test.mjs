@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { Window } from 'happy-dom';
 import { DEFAULT_CONFIG, CONFIG_FIELDS } from '../../lib/config.js';
-import { validateBudget } from '../../lib/model-budget.js';
+import { budgetSummary, validateBudget } from '../../lib/model-budget.js';
 let language, localeChanged, releaseResult;
 let React, createRoot, act, win, root, container, requests, budget, config, failRead, failRelease, binding, poll, pendingRead;
 const source = await readFile(new URL('../../client.js', import.meta.url), 'utf8');
@@ -59,6 +59,35 @@ it('实际模型、未知用量、统计范围与完整分页可查，普通查�
   expect(container.textContent).not.toContain('actual-provider / actual-model-0'); await click(button('下一页')); expect(container.textContent).toContain('actual-provider / actual-model-0');expect(container.textContent).toContain('21–25 / 25');
   expect([...container.querySelectorAll('pre')].every(node => node.closest('details') && !node.closest('details').open)).toBe(true);
   await click(button('刷新用量'));expect(requests.filter(row=>row.endpoint==='action')).toHaveLength(0);
+});
+it('需求理解用量、统计口径、限额与预警随宿主切换语言，保留原交办和价格依据', async () => {
+  const limits = validateBudget({ maxRequests: 1, maxTokens: 100, maxEstimatedCost: 10 });
+  const record = { eventType: 'requirement', at: budget.recordedSince, actual: { provider: 'test', model: 'model' },
+    usage: { inputTokens: 20, outputTokens: 70 }, estimate: null, currency: 'CNY', price: { basis: '合同单价' } };
+  budget = { ...budget, ...budgetSummary([record], limits), config: limits, records: [{ id: 'single', record }],
+    coverage: '本工作区的需求理解、受管 Skill 和普通助理交办的模型请求。不含自由对话、外部 CLI、TTS 或升级前未记录的请求。',
+    basis: '需求理解按单次请求计量，受管运行按宿主持久 Session 事件与派发意向去重。估算费用采用请求时的每百万 token 价格，实际费用以供应商账单为准。未知费用保留为未知。',
+    notice: '仅暂停新的受管模型请求；已发请求可能继续计费，原生日历提醒、已完成结果保存与投递继续。' };
+  await click(button('刷新用量'));
+  const summary = () => container.querySelector('.pa24-budget .pa24-card').textContent;
+  const original = summary();
+  for (const text of [budget.coverage, budget.basis, budget.notice, ...budget.reasons, ...budget.warnings])
+    expect(original).toContain(text);
+  expect(button('查看关联运行')).toBeUndefined();
+  await act(async () => { language = 'en'; localeChanged(); });
+  expect(summary()).not.toMatch(/[\u3400-\u9fff]/);
+  for (const text of ['request interpretation', 'per million tokens', 'calendar reminders', 'Request limit reached (1 / 1)',
+    'Approaching the token usage limit (90 / 100)', 'Unknown estimated cost for 1 request']) expect(summary()).toContain(text);
+  const detail = [...container.querySelectorAll('.pa24-budget details')].find(row => row.querySelector('summary')?.textContent.includes('Waiting for budget approval'));
+  expect(detail.open).toBe(false);
+  expect(detail.textContent).toContain(budget.waiting[0].reason);
+  expect(container.textContent).toContain('Request interpretation');
+  expect(container.textContent).toContain('整理会议材料');
+  expect(container.textContent).toContain('合同单价');
+  expect(button('View linked run')).toBeUndefined();
+  await act(async () => { language = 'zh'; localeChanged(); });
+  expect(summary()).toBe(original);
+  expect(requests.filter(row => row.endpoint === 'action')).toHaveLength(0);
 });
 it('一次放行显示原范围和其他阻断，显式确认后提交；断线重试保持同一标识', async () => {
   await click(button('准备放行一次'));expect(container.textContent).toContain('需要会议日期');expect(container.textContent).toContain('session-1');expect(button('确认放行一次').disabled).toBe(true);

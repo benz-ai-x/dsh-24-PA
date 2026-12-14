@@ -41,18 +41,24 @@ it('桌面只受理本人确认的两项同步和工作日晨报，重启核对�
     const writes = async () => (await readFile(file + '.calls.jsonl', 'utf8')).trim().split('\n').map(line => JSON.parse(line).args)
       .filter(args => args[2] === 'create' && ['calendar', 'task'].includes(args[0])).map(args => args[0]);
     expect((await host.remote('permissionPresets/set', { request: { sessionId, preset: 'auto' } })).currentValue).toBe('auto');
+    const change = input => host.api('desktop.change', { workspaceBinding: binding, ...input });
     for (const id of ['prepare', 'sync', 'pause']) {
       await writeFile(scriptPath, JSON.stringify({ steps: modelSteps(id) }));
       await host.remote('session/prompt', { request: { sessionId, mode: 'queue', requestId: randomUUID(),
         content: [{ type: 'text', text: journey[id][0] }], clientTimeZone: 'Asia/Shanghai' } });
       const status = await host.remote('session/wait', { request: { sessionId, timeoutMs: 15000, maxMessages: 1 } });
       expect(status.reason).toBe('idle');
+      if (id === 'prepare') {
+        const {items, revision, goalPreview} = await read();
+        expect(items).toEqual([]);
+        const result = await change({ op:'goal_save', expectedRevision:revision, ...goalPreview, confirm:true });
+        expect(result.state.items).toEqual(goalPreview.steps);
+      }
     }
     const original = await read();
     expect(original.items).toHaveLength(6);
     expect(original.items.find(item => item.target === 'wecom').paused).toBe(true);
     const receipts = [];
-    const change = input => host.api('desktop.change', { workspaceBinding: binding, ...input });
     const inspect = id => change({ op: 'inspect', id, requestId: randomUUID(), expectedRevision: 0 });
     for (const kind of ['brief', 'event', 'todo']) {
       const state = await read();

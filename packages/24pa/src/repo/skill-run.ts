@@ -74,6 +74,12 @@ const decodeInput = (row: SkillRunInput): SkillRunInput => {
     ? { ...row, message: JSON.parse(Buffer.from(stored.jsonBase64, 'base64').toString('utf8')) } : row;
 };
 
+// Keep the active list and scheduler recovery in agreement while a timeout
+// still has an unsettled stop. Both queries alias the run table as r.
+const unfinishedRun = `r.status in ('pending', 'running', 'waiting', 'stopping')
+  or (r.status = 'timed_out' and exists (select 1 from pa24.skill_run_control c where c.run_id = r.id
+    and c.state->'stop' is not null and c.state->'stop'->>'settledAt' is null))`;
+
 /** One durable run admission owns its WorkItem, input and tool intents.
  * A retry key is not a new run, and a new run cannot bypass an unresolved one. */
 export class SkillRunRepo {
@@ -201,10 +207,17 @@ export class SkillRunRepo {
       order by created_at desc, id limit $${values.length + 1} offset $${values.length + 2}`, [...values, limit, offset])).rows;
     return { rows, total: Number(count.count) };
   }
+  // The header and the active list must agree even beyond page one. Never
+  // send package files, input parameters or model output on this poll.
+  async activeCards() {
+    return (await this.db.query<Pick<SkillRunRow, 'id' | 'skill_id' | 'status' | 'created_at' | 'plan_id' | 'trial'> &
+      { name: string; plan_title: string | null }>(`select r.id, r.skill_id, r.status, r.created_at, r.plan_id, r.trial,
+      r.snapshot->>'name' as name, p.title as plan_title from pa24.skill_run r left join pa24.digest_plan p on p.id = r.plan_id
+      where ${unfinishedRun}
+      order by r.created_at, r.id`)).rows;
+  }
   async unfinished(): Promise<SkillRunRow[]> {
-    return (await this.db.query<SkillRunRow>(`select r.* from pa24.skill_run r where r.status in ('pending', 'running', 'waiting', 'stopping')
-      or (r.status = 'timed_out' and exists (select 1 from pa24.skill_run_control c where c.run_id = r.id
-        and c.state->'stop' is not null and c.state->'stop'->>'settledAt' is null)) order by r.created_at, r.id`)).rows;
+    return (await this.db.query<SkillRunRow>(`select r.* from pa24.skill_run r where ${unfinishedRun} order by r.created_at, r.id`)).rows;
   }
   async unresolvedOperations(workId: string, tx: PaQueryer = this.db): Promise<unknown[]> {
     return (await tx.query(`select * from pa24.action_operation where

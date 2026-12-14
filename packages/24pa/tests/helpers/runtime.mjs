@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { PaRuntime } from '../../lib/runtime.js';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { relayMessage } from './relay.mjs';
+import { requirementResponse } from './requirement-fixtures.mjs';
 export { PaRuntime, DEFAULT_CONFIG, mkdir, writeFile, readFile, rm, join };
 export const delay = ms => new Promise(r => setTimeout(r, ms));
 /** An lark-cli that is where the plugin row says and still cannot start: the Feishu channel switches on (#306 refuses one whose CLI cannot run), and every call on it fails to spawn, as a name that is nowhere on PATH did. */
@@ -34,11 +35,24 @@ export async function fixture(overrides = {}, { startInputSource = 'relay' } = {
   // The host's event bus as the host has it, as far as the plugin uses it: who listens to what. `emit` calls every
   // listener of an event in a row and lets one that fails stop the row; `events.dispatch` hands them over one by one.
   const listeners = new Map();
+  const requirementCalls = [];
+  const model = { currentSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-flash' }) };
+  const llm = {
+    async *stream(request) {
+      if (!request.system.includes('PA24_REQUIREMENT_V1')) throw Error('Unscripted model request');
+      requirementCalls.push(request);
+      const text = requirementResponse(request);
+      yield { type: 'block-end', index: 0, block: { type: 'text', text } };
+      yield { type: 'usage', usage: { inputTokens: 10, outputTokens: 5 } };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    },
+  };
   const ctx = {
     on: (name, listen) => { if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name).add(listen); return () => listeners.get(name)?.delete(listen); },
     emit: (name, ...params) => { for (const listen of listeners.get(name) ?? []) listen(...params); },
     events: { dispatch: (type, args) => [...(listeners.get(args[0]) ?? [])].map(listen => (...params) => listen(...params)) },
-skills: null, get: name => name === 'sessionPersistence' ? persistence : name === 'sessionQuery' ? { observeSession: async id => ({ projections: { values: { subagentCatalog: catalogs.get(id) ?? [] } }, [Symbol.dispose]: () => {} }) } : name === 'agents' ? agents : name === 'sessionTitle' ? titles : null, fs: workspaceFiles(),
+    skills: null, get: name => name === 'agentDefaultModel' ? model : name === 'llm' ? llm
+      : name === 'sessionPersistence' ? persistence : name === 'sessionQuery' ? { observeSession: async id => ({ projections: { values: { subagentCatalog: catalogs.get(id) ?? [] } }, [Symbol.dispose]: () => {} }) } : name === 'agents' ? agents : name === 'sessionTitle' ? titles : null, fs: workspaceFiles(),
     workspaceRegistry: { list: () => [], create: async path => ({ id: path, path, title: '24私助' }) },
     sessionController: { create: async request => { if (!agents.has(request.sessionId)) agents.set(request.sessionId, { id: request.sessionId, status: 'idle', whenIdle: async () => { }, ctx: {}, session: { id: request.sessionId, header: { cwd: request.workspaceId, agentPreset: request.agentPreset }, ownEvents: () => [] } }); return { sessionId: request.sessionId }; }, rename: async request => {
       // As on the host: the session controller does not name a subagent-owned Session.
@@ -75,5 +89,5 @@ skills: null, get: name => name === 'sessionPersistence' ? persistence : name ==
   const runtimes = []; const make = () => { const rt = new PaRuntime(ctx, options); runtimes.push(rt); return rt; }; const rt = make();
   const workspace = async (name, patch = {}) => { const path = join(root, name); await mkdir(path, { recursive: true }); await writeFile(join(path, 'AGENTS.md'), '# 主人规则\n\n```json\n' + JSON.stringify({ ...DEFAULT_CONFIG, ...patch }) + '\n```\n'); return path; };
   const cleanup = async () => { for (const runtime of runtimes) await runtime.stop(); await rm(root, { recursive: true, force: true }); };
-  return { root, ctx, options, rt, make, agents, prompts, nativeInputs, storedSessions, catalogs, acceptInput, workspace, cleanup, titles };
+  return { root, ctx, options, rt, make, agents, prompts, requirementCalls, nativeInputs, storedSessions, catalogs, acceptInput, workspace, cleanup, titles };
 }

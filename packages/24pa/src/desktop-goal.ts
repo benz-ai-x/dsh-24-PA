@@ -1,29 +1,46 @@
-import { suggestedTime } from './calendar-time.js';
-import { digest, requireInstruction } from './desktop-intent.js';
+import { digest } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
+import { accounts, channels, primaryReport, readPlatforms, reads, reportChannel, type Requirement } from './requirement.js';
+import { applicationSchedule } from './skill-app-draft.js';
 
-// Recognize a narrow read request. Everything else stays with the normal
-// conversation. This produces local items only, never a capability or grant.
-export function desktopGoal(raw: unknown, request: string): DesktopItem[] {
-  if (typeof raw !== 'string') return [];
-  const text = raw.trim();
-  const read = text.split(/以后|随后|之后|将来|然后|[，,。;；\n]|and then/i)[0] || '';
-  if (!/企微|企业微信|wecom/i.test(read) || !/查|看|读|列出|show|check|read|list/i.test(read)
-    || /不查|别查|不要|不用|不看|不读|不接企微|明天|昨天|周[一二三四五六日]|下周|本周|明日|昨天|创建|添加|取消|写入|删除|修改|tomorrow|yesterday|week\b|do not|don't|create|update|delete/i.test(read)) return [];
-  const services = [/日历|日程|安排|calendar|schedule/i.test(read) && 'calendar', /待办|任务|todos?|tasks?/i.test(read) && 'todo'].filter(Boolean);
-  if (!services.length) return [];
-  requireInstruction({ id: request, text });
-  const sourceId = 'goal-' + digest(request).slice(0, 32);
-  const step = (title: string): DesktopItem => ({ id: sourceId + '-' + title, sourceId, kind: 'goal', title, quote: text });
-  const items = services.map(service => step(String(service)));
-  if (/个人微信|微信私聊|wechat/i.test(text) && !/不接(?:入)?个人微信|不用个人微信|without wechat/i.test(text)) items.push(step('weixin'));
-  if (/晨报|早报|morning brief/i.test(text) && !/不(?:要|用|设|开|发).{0,4}(?:晨报|早报)|no morning brief/i.test(text)) {
-    const when = text.slice(read.length);
-    const time = suggestedTime(when);
-    const repeat = /工作日|weekday/i.test(when) ? 'weekdays' : /每天|每日|daily|every day/i.test(when) ? 'daily' : undefined;
-    const target = /飞书|feishu|lark/i.test(when) && !/不接飞书|不发飞书|without feishu/i.test(when) ? 'feishu'
-      : /企微|企业微信|wecom/i.test(when) ? 'wecom' : undefined;
-    items.push({ ...step('brief'), kind: 'brief', title: '工作晨报', ...(time && { time }), ...(repeat && { repeat }), ...(target && { target }) });
+// Preparation of a source is distinct from a request to query it now.
+export function asksForWecomRead(request: Requirement, service: string) {
+  return request.intent === 'prepare' && request.queries.some(query => query === service);
+}
+
+/** Calendar and todo retain their historical WeCom-only meaning in SQLite.
+ * A report's inputs and its delivery channel never grant connector access. */
+export function desktopGoal(request: Requirement, quote: string, id: string, zone: string): DesktopItem[] {
+  if (request.intent !== 'prepare') return [];
+  const sourceId = 'goal-' + digest(id).slice(0, 32);
+  const step = (title: string): DesktopItem => ({ id: sourceId + '-' + title, sourceId, kind: 'goal', title, quote });
+  const items = request.reads.map(service => {
+    const item = step(service);
+    if (readPlatforms[service] === 'wecom' && !asksForWecomRead(request, service)) item.sourceOnly = true;
+    return item;
+  });
+  for (const app of accounts) {
+    if (!request.accounts.includes(app) || request.reads.some(s => readPlatforms[s] === app)) continue;
+    items.push({ ...step(app), ...(request.deferred.includes(app) && { paused:true }) });
   }
+
+  const report = primaryReport(request);
+  if (!report) return items;
+  const { format, repeat, time, timeZone, weekdays } = report;
+  const channel = reportChannel(report);
+  const excludedChannels = report.delivery === 'none' ? [...channels] : report.excludedChannels;
+  const excludedReads = reads.filter(service => request.excluded.includes(service) || request.excluded.includes(readPlatforms[service]));
+  const target = channel === 'feishu' || channel === 'wecom' ? channel : undefined;
+  // Weekly, WeChat and explicit time zones require the full schedule form.
+  // Do not manufacture missing choices to fill that form.
+  const full = repeat === 'weekly' || channel === 'weixin' || timeZone !== null;
+  if (full && (!time || !repeat || report.delivery === 'unspecified' && !excludedChannels.length))
+    throw new Error('请补充晨报时间、频率和本人接收渠道中缺少的部分。');
+  if (format !== 'text') items.push({ ...step('voice'), ...(format === 'listen' && { listenOnly:true }) });
+  items.push({ ...step('brief'), kind:'brief', title:'工作晨报', ...(time && { time }),
+    ...(repeat && repeat !== 'weekly' && { repeat }), ...(target && { target }),
+    ...(excludedChannels.length && { excludedChannels }),
+    ...(excludedReads.length && { excludedReads }),
+    ...(full && { briefSchedule:applicationSchedule({ repeat, weekdays, time, timeZone, channel, voice:format === 'voice' }, zone) }) });
   return items;
 }

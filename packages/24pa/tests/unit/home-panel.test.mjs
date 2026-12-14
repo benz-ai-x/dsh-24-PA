@@ -2,6 +2,8 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { Window } from 'happy-dom';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
+import { understand } from '../helpers/controlled-requirement.mjs';
+import { composeRequest } from '../../lib/skill-app-draft.js';
 
 let React, act, createRoot, win, root, container, requests, binding, scenario, poll, homePoll, meetingPoll, delayCalendar, releaseCalendar, language, localeListener, localeSnapshot;
 const zone = 'Asia/Shanghai';
@@ -432,6 +434,9 @@ function setupReads(current, create) {
     const { endpoint, payload } = JSON.parse(init.body);
     requests.push({ endpoint, payload });
     const value = endpoint === 'snapshot' ? current()
+      : endpoint === 'installation' ? { workspaceBinding:null, setupState:'new', compatibility:'compatible', version:'0.3.0-rc.1', model:'registered',
+          components:{ wecom:{state:'missing'}, feishu:{state:'missing'} } }
+      : endpoint === 'skills.runs' && payload.overview ? { workspaceBinding:binding, counts:[], active:[] }
       : payload?.type === 'workspace.start' ? await create(payload) : valueFor(endpoint, payload);
     return { ok: true, json: async () => ({ ok: true, value }) };
   });
@@ -652,6 +657,131 @@ async function switchLanguage(next) {
 }
 const deskResponse = () => container.querySelector('.pa24-desk-response');
 const deskRequests = () => requests.filter(r => r.endpoint === 'desktop.change').map(r => r.payload);
+it('混合交办逐项显示时间、原题、同步目标和笔记正文，切换语言保留本人的文字', async () => {
+  const steps = [
+    {id:'f',kind:'access',target:'feishu',title:'飞书'},
+    {id:'w',kind:'access',target:'wecom',title:'企业微信'},
+    {id:'b',kind:'brief',title:'工作晨报',time:'08:00',repeat:'weekdays',target:'feishu'},
+    {id:'e',kind:'event',title:'产品讨论',date:'2026-12-18',time:'14:00',end:'14:30',target:'feishu',destinationId:'calendar-a'},
+    {id:'t',kind:'todo',title:'准备讨论提纲',date:'2026-12-18',time:'12:00',target:'wecom'},
+    {id:'n',kind:'note',title:'calendar',body:'原话第一行\n第二行'},
+  ];
+  const desktop = { ...valueFor('desktop'), items:[], destinations:[
+    {id:'calendar-a',platform:'feishu',domain:'calendar',name:'产品日历'},
+  ], goalPreview:{requestId:'mixed',text:'接入并准备几件事',revision:0,timeZone:zone,steps} };
+  await showDesktop(desktop,vi.fn(),emptyResponse('applications'));
+  const rows = () => [...metric('goal-preview').querySelectorAll('.pa24-desk-item')].map(row => row.textContent);
+  expect(rows()).toEqual([
+    expect.stringMatching(/接入.*飞书.*本地/), expect.stringMatching(/接入.*企业微信.*本地/),
+    expect.stringMatching(/工作晨报.*工作日.*08:00.*飞书本人/),
+    expect.stringMatching(/日程.*产品讨论.*2026.*14:00–14:30.*飞书.*产品日历.*本地草稿.*确认.*同步/),
+    expect.stringMatching(/待办.*准备讨论提纲.*2026.*12:00.*企业微信.*待核对目标清单.*本地草稿/),
+    expect.stringMatching(/笔记.*calendar.*本地草稿.*原话第一行\n第二行/),
+  ]);
+  await switchLanguage('en');
+  expect(rows()).toEqual([
+    expect.stringMatching(/Connection.*Feishu/), expect.stringMatching(/Connection.*WeCom/),
+    expect.stringMatching(/Morning brief.*Weekdays.*08:00/),
+    expect.stringMatching(/Event.*产品讨论.*14:00–14:30.*Feishu.*产品日历/),
+    expect.stringMatching(/Todo.*准备讨论提纲.*12:00.*WeCom.*Check target task list/),
+    expect.stringMatching(/Note.*calendar.*原话第一行\n第二行/),
+  ]);
+  expect(deskRequests()).toEqual([]);
+});
+
+it('旧接入暂缓时即使有有效凭据也不能把新组标为完成，需本人到原卡片恢复', async () => {
+  const original = {id:'old',sourceId:'local',kind:'access',target:'wecom',title:'企业微信',paused:true};
+  const desktop = {...valueFor('desktop'),items:[original,
+    {id:'new',sourceId:'goal-new',kind:'goal',title:'wecom',quote:'接入企微，再加一条待办'},
+    {id:'todo',sourceId:'goal-new',kind:'todo',title:'feishu',time:'12:00'},
+  ]};
+  const applications = {...emptyResponse('applications'),proofs:{'wecom.identity':{state:'verified'}}};
+  await showDesktop(desktop,({patch}) => {
+    original.paused = patch.paused;
+    return {ok:true,value:{state:desktop}};
+  },applications);
+  expect(metric('goal-progress').textContent).toContain('0 / 1');
+  expect(metric('goal-progress').textContent).toContain('原接入已暂缓');
+  expect(metric('goal-current').textContent).toContain('不会自动恢复账号');
+  expect(metric('goal-progress').querySelector('select')).toBeNull();
+  await click(metric('goal-current').querySelector('.pa24-primary'));
+  expect(metric('app-detail-wecom')).toBeTruthy();
+  expect(metric('access-toggle-wecom').textContent).toContain('继续接入');
+  expect(deskRequests()).toEqual([]);
+  await click(metric('access-toggle-wecom'));
+  expect(deskRequests()).toMatchObject([{op:'edit',id:'old',patch:{paused:false}}]);
+  await click(metric('desktop-back'));
+  await click(metric('desktop-refresh'));
+  expect(metric('goal-progress').textContent).toContain('1 / 1');
+});
+
+it('接入请求与原生预览共用编号，修改和取消均不提交，改九点后才保存', async () => {
+  const desktop = { ...valueFor('desktop'), revision:7,items:[] };
+  const steps = text => [{id:'a',sourceId:'goal-a',kind:'goal',title:'weixin',quote:text},
+    {id:'b',sourceId:'goal-a',kind:'brief',title:'工作晨报',quote:text,time:text.includes('九点')?'09:00':'08:00',target:'feishu'}];
+  await showDesktop(desktop,({op,requestId,text}) => {
+    if (op === 'goal_preview') {
+      desktop.goalPreview = {requestId,text,revision:7,steps:steps(text),timeZone:zone};
+      return {ok:true,value:desktop.goalPreview};
+    }
+    expect(desktop.goalPreview.requestId).toBe(requestId);
+    if (op === 'goal_save') desktop.items = desktop.goalPreview.steps;
+    delete desktop.goalPreview;
+    return {ok:true,value:{state:desktop}};
+  }, emptyResponse('applications'));
+  await click(metric('desktop-example-0'));
+  await click(metric('desktop-send'));
+  expect(metric('goal-preview').textContent).toMatch(/这样安排.*个人微信.*08:00/);
+  await click(metric('goal-edit'));
+  const input = metric('desktop-compose');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype,'value').set.call(input,input.value.replace('八点','九点'));
+    input.dispatchEvent(new win.Event('input',{bubbles:true}));
+  });
+  await click(metric('desktop-send'));
+  expect(metric('goal-preview').textContent).toContain('09:00');
+  expect(metric('goal-preview').textContent).not.toContain('08:00');
+  await click(metric('goal-cancel'));
+  expect(desktop.items).toEqual([]);
+  desktop.goalPreview = {requestId:'owner-1',text:'个人微信，九点发晨报',revision:7,steps:steps('九点'),timeZone:zone};
+  await click(metric('desktop-refresh'));
+  await click(metric('goal-commit'));
+  expect(deskRequests().map(r=>r.op)).toEqual(['goal_preview','goal_cancel','goal_preview','goal_cancel','goal_save']);
+  expect(deskRequests().at(-1)).toMatchObject({confirm:true,text:'个人微信，九点发晨报',requestId:'owner-1'});
+  expect(metric('goal-progress')).toBeTruthy();
+});
+it.each(['Customize a morning brief using only my calendar.', '帮我做一个每周五发到飞书的周报 Skill'])(
+  '按服务端的个人 Skill 标记打开编辑器，保留资料和定时建议 · %s', async text => {
+    const application = composeRequest(await understand(text, { entry:'desktop', timeZone:zone }), zone);
+    await showDesktop(valueFor('desktop'), () => ({ok:true, value:{steps:[], personalSkill:true, application}}), emptyResponse('applications'));
+    const read = fetch.getMockImplementation();
+    fetch.mockImplementation(async (...args) => {
+      const request = JSON.parse(args[1].body);
+      if (request.endpoint !== 'apps.compose') return read(...args);
+      requests.push(request);
+      const value = request.payload;
+      return {ok:true,json:async () => ({ok:true,value})};
+    });
+    const input = metric('desktop-compose');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype,'value').set.call(input,text);
+      input.dispatchEvent(new win.Event('input',{bubbles:true}));
+    });
+    await click(metric('desktop-send'));
+    expect(deskRequests().map(row => row.op)).toEqual(['goal_preview']);
+    expect(lastRequest('apps.compose').payload).toMatchObject({draft:application.draft,schedule:application.schedule});
+    expect(lastRequest('apps.compose').payload).not.toHaveProperty('text');
+    expect(metric('studio-editor')).toBeTruthy();
+    expect(metric('studio-source-calendar').checked).toBe(true);
+    if (text.includes('周报')) {
+      await click(metric('studio-add-schedule'));
+      expect(metric('studio-channel').value).toBe('feishu');
+      const days = [...metric('studio-channel').closest('fieldset').querySelectorAll('input[type=checkbox]')];
+      expect(days.slice(0,7).map(day => day.checked)).toEqual([false,false,false,false,true,false,false]);
+    } else expect(metric('studio-source-todo').checked).toBe(false);
+    expect(lastRequest('action')).toBeUndefined();
+  });
+
 it('个人应用试运行结果与范围切换英文，微信投递缺授权打开微信', async () => {
   await showDesktop(valueFor('desktop'),vi.fn(),emptyResponse('applications'));
   const read = fetch.getMockImplementation();
@@ -682,6 +812,9 @@ it('个人应用试运行结果与范围切换英文，微信投递缺授权打�
   expect(metric('studio-result').textContent).toContain('Read-only trial');
   expect(metric('studio-result').textContent).not.toMatch(/\p{Script=Han}/u);
   await click(metric('studio-schedule'));
+  await click(metric('studio-nav'));
+  expect(document.activeElement).toBe(metric('nav-apps'));
+  expect(metric('studio-preview')).toBeTruthy();
   await click(metric('studio-access'));
   expect(metric('app-detail-weixin')).toBeTruthy();
 });
@@ -698,6 +831,221 @@ it.each([['no_activity',false],['pending',false],['unknown',false],['stale',fals
     if (paused) expect(metric('goal-toggle-weixin').textContent).toBe('继续');
     expect(deskRequests()).toEqual([]);
   });
+async function reviewMorningDraft(load = async app => app) {
+  const schedule = {repeat:'daily',channel:'feishu',time:'07:30',weekdays:[],voice:true,timeZone:zone};
+  const stored = { schedule,revision:0 };
+  const brief = {id:'specific',kind:'brief',sourceId:'goal-draft',title:'工作晨报',time:schedule.time,target:'feishu'};
+  const desktop = {...valueFor('desktop'),morningEditorIds:[brief.id],items:[
+    {id:'other',kind:'brief',title:'另一份晨报',time:'10:00'},
+    {id:'first',kind:'goal',sourceId:brief.sourceId,title:'weixin',quote:'先连接微信'},
+    {id:'second',kind:'goal',sourceId:brief.sourceId,title:'feishu',paused:true},
+    {id:'sample',kind:'goal',sourceId:brief.sourceId,title:'voice'},brief,
+  ]};
+  const app = {workspaceBinding:binding,id:'builtin:daily-planning',builtin:true,name:'Morning'};
+  await showDesktop(desktop,({op,itemId,planId,schedule:form}) => {
+    if (op === 'morning_read' && !itemId && !planId && stored.otherPlan)
+      return {ok:true,value:{workspaceBinding:binding,plan:stored.otherPlan,voice:{},revision:stored.revision,timeZone:zone}};
+    if (op === 'morning_listen') desktop.goalProofs = {[brief.sourceId]:{voice:{state:'generated',checkedAt:'2026-11-01T00:30:00Z'}}};
+    if (op === 'morning_save') { stored.schedule = form; stored.revision++; }
+    const draftVersion = JSON.stringify([stored.itemId || itemId || brief.id,stored.schedule]);
+    return {ok:true,value:{workspaceBinding:binding,itemId:itemId || brief.id,...stored,timeZone:zone,draftVersion,
+      voice:{available:true,engine:'melo',speed:1,sample:'试听',fingerprint:'sample'}}};
+  },emptyResponse('applications'));
+  const read = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    const request = JSON.parse(args[1].body);
+    if (!['apps.compose','skills.catalog'].includes(request.endpoint)) return read(...args);
+    requests.push(request);
+    const value = request.endpoint === 'apps.compose' ? await load(app) : {workspaceBinding:binding,entries:[app]};
+    return {ok:true,json:async()=>({ok:true,value})};
+  });
+  await click(metric('desktop-manual'));
+  await click(manualLink('brief'));
+  expect(deskButton(container.querySelector('#desk-other'),'预览晨报')).toBeTruthy();
+  await click(deskButton(container.querySelector('#desk-specific'),'核对晨报草稿'));
+  expect(lastRequest('apps.compose').payload).toMatchObject({workspaceBinding:binding,id:app.id});
+  return stored;
+}
+
+it('查看与调整中打开原晨报草稿，保留暂缓信息和试听证据，重新选择应用才显示通用操作', async () => {
+  await reviewMorningDraft();
+  expect(metric('studio-editor')).toBeTruthy();
+  expect(metric('morning-preview').textContent).toContain('这个账号已暂缓');
+  expect(metric('studio-copy')).toBeNull();
+  expect(metric('studio-try')).toBeNull();
+  expect(deskRequests()).toMatchObject([{op:'morning_read',itemId:'specific'}]);
+  const reads = () => requests.filter(row => row.endpoint === 'desktop').length;
+  const before = reads();
+  await click(metric('morning-listen'));
+  expect(deskRequests().at(-1)).toMatchObject({op:'morning_listen',itemId:'specific',confirm:true});
+  expect(reads()).toBeGreaterThan(before);
+  await click(metric('nav-desk'));
+  expect(metric('goal-progress').textContent).toContain('语音试听 · 已核对');
+  await click(metric('nav-apps'));
+  await click(metric('studio-morning'));
+  expect(metric('studio-copy')).toBeTruthy();
+  expect(metric('studio-try')).toBeTruthy();
+  expect(deskRequests().at(-1).itemId).toBeUndefined();
+  await click(metric('morning-listen'));
+  expect(deskRequests().at(-1)).toMatchObject({op:'morning_listen',confirm:true});
+  expect(deskRequests().at(-1)).not.toHaveProperty('itemId');
+  expect(lastRequest('action')).toBeUndefined();
+});
+
+async function change(id, value) {
+  await act(async () => {
+    const node = metric(id);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value').set.call(node, value);
+    node.dispatchEvent(new win.Event(node.tagName === 'SELECT' ? 'change' : 'input', { bubbles:true }));
+  });
+}
+async function returnFromTasks() {
+  await click(metric('nav-tasks'));
+  expect(metric('task-center')).toBeTruthy();
+  await click(metric('nav-apps'));
+}
+
+it('晨报时间和接收渠道跨页面保留，其他交办更新不丢输入，保存后不重复套用旧表单', async () => {
+  const stored = await reviewMorningDraft();
+  await change('studio-time','09:15');
+  await change('studio-channel','wecom');
+  stored.revision++;
+  await returnFromTasks();
+  expect(metric('studio-time').value).toBe('09:15');
+  expect(metric('studio-channel').value).toBe('wecom');
+  await click(metric('studio-morning'));
+  expect(metric('studio-time').value).toBe('07:30');
+  expect(metric('studio-channel').value).toBe('feishu');
+  await click(metric('nav-desk'));
+  await click(deskButton(container.querySelector('#desk-specific'),'核对晨报草稿'));
+  expect(metric('studio-time').value).toBe('09:15');
+  await click(metric('morning-save'));
+  expect(deskRequests().at(-1)).toMatchObject({op:'morning_save',itemId:'specific',expectedRevision:1,
+    schedule:{time:'09:15',channel:'wecom',voice:false}});
+  stored.schedule = {...stored.schedule,time:'10:40'};
+  stored.revision++;
+  await returnFromTasks();
+  expect(metric('studio-time').value).toBe('10:40');
+});
+
+it('从应用列表编辑晨报，切页保留输入，默认草稿换成相同安排时不覆盖新对象', async () => {
+  const stored = await reviewMorningDraft();
+  await click(metric('studio-morning'));
+  await change('studio-time','09:25');
+  await change('studio-channel','wecom');
+  await returnFromTasks();
+  expect(metric('studio-time').value).toBe('09:25');
+  expect(metric('studio-channel').value).toBe('wecom');
+  expect(metric('morning-save').disabled).toBe(false);
+  stored.itemId = 'other';
+  stored.revision++;
+  await returnFromTasks();
+  expect(metric('studio-time').value).toBe('09:25');
+  expect(metric('morning-save').disabled).toBe(true);
+  expect(metric('morning-load').disabled).toBe(true);
+  expect(metric('studio-time').closest('fieldset').disabled).toBe(true);
+  await click(metric('morning-reload'));
+  expect(metric('studio-time').value).toBe('07:30');
+  expect(deskRequests().every(row => row.op === 'morning_read')).toBe(true);
+});
+
+it('在应用列表修改过时间后再切页，新增其他草稿或计划不会替换正在编辑的晨报', async () => {
+  const stored = await reviewMorningDraft();
+  await click(metric('studio-morning'));
+  await change('studio-time','09:45');
+  stored.otherPlan = {id:'other-plan',title:'另一份计划',active:true,schedule:stored.schedule};
+  stored.revision++;
+  await returnFromTasks();
+  expect(deskRequests().at(-1)).toMatchObject({op:'morning_read',itemId:'specific'});
+  expect(metric('studio-time').value).toBe('09:45');
+  expect(metric('morning-save').disabled).toBe(false);
+  await click(metric('morning-listen'));
+  expect(deskRequests().at(-1)).not.toHaveProperty('itemId');
+});
+
+it.each(['specific',undefined])('从应用列表核对未知试送只读原计划，新默认对象不替换原回执，草稿编号 %s', async itemId => {
+  const stored = await reviewMorningDraft();
+  stored.itemId = itemId;
+  stored.plan = {id:'sent-plan',title:'原计划',active:true,schedule:stored.schedule};
+  stored.receipt = {planId:stored.plan.id,triggerId:'sent-once',state:'unknown',channel:'feishu',deliveries:[]};
+  await click(metric('studio-morning'));
+  expect(metric('morning-receipt').textContent).toContain('sent-once');
+  stored.otherPlan = {id:'other-plan',title:'另一份计划',active:true,schedule:stored.schedule};
+  const before = deskRequests().length;
+  await click(metric('morning-refresh'));
+  expect(deskRequests().slice(before)).toMatchObject([{op:'morning_read',planId:'sent-plan'}]);
+  expect(deskRequests().at(-1).itemId).toBe(itemId);
+  expect(metric('morning-receipt').textContent).toContain('sent-once');
+  expect(metric('morning-send')).toBeNull();
+  await returnFromTasks();
+  expect(deskRequests().slice(before+1)).toMatchObject([{op:'morning_read',planId:'sent-plan'}]);
+  expect(metric('morning-receipt').textContent).toContain('sent-once');
+});
+
+it('预览核对已存草稿，其他交办更新后仍可保存，与原草稿冲突则不覆盖', async () => {
+  const stored = await reviewMorningDraft();
+  await change('studio-time','09:15');
+  stored.revision++;
+  await click(metric('morning-load'));
+  expect(metric('studio-time').value).toBe('09:15');
+  expect(metric('morning-save').disabled).toBe(false);
+  await click(metric('morning-save'));
+  expect(deskRequests().at(-1)).toMatchObject({op:'morning_save',expectedRevision:1,schedule:{time:'09:15'}});
+  const draftVersion = JSON.stringify(['specific',stored.schedule]);
+  stored.schedule = {...stored.schedule,time:'10:40',voice:false};
+  stored.revision++;
+  await click(metric('morning-load'));
+  expect(deskRequests().at(-1)).toMatchObject({op:'morning_preview',draftVersion});
+  expect(metric('morning-save').disabled).toBe(true);
+  expect(metric('morning-text')).toBeNull();
+  await click(metric('morning-reload'));
+  expect(metric('studio-time').value).toBe('10:40');
+});
+
+it('同一晨报已被其他入口修改时保留输入供核对，不用新版本提交旧表单', async () => {
+  const stored = await reviewMorningDraft();
+  await change('studio-time','09:15');
+  stored.schedule = {...stored.schedule,time:'10:40'};
+  stored.revision++;
+  await returnFromTasks();
+  expect(metric('studio-time').value).toBe('09:15');
+  expect(metric('morning-save').disabled).toBe(true);
+  await click(metric('morning-reload'));
+  expect(metric('studio-time').value).toBe('10:40');
+  expect(deskRequests().every(row => row.op === 'morning_read')).toBe(true);
+});
+
+it('编辑期间原晨报已经启用时，只显示已关联计划', async () => {
+  const stored = await reviewMorningDraft();
+  await change('studio-time','09:15');
+  stored.plan = {id:'plan-original',title:'已确认的工作晨报',active:true,schedule:stored.schedule};
+  stored.revision++;
+  await returnFromTasks();
+  expect(metric('morning-preview').textContent).toContain('已确认的工作晨报');
+  expect(metric('morning-save')).toBeNull();
+  expect(metric('studio-time')).toBeNull();
+  expect(metric('morning-reload')).toBeNull();
+  expect(deskRequests().every(row => row.op === 'morning_read')).toBe(true);
+});
+
+it.each(['leave','mismatch','switch'])('打开晨报草稿期间离开详情或切换工作区时不跳转 %s', async reason => {
+  let release;
+  await reviewMorningDraft(app => new Promise(resolve => {
+    release = () => resolve(reason === 'mismatch' ? {...app,workspaceBinding:'another'} : app);
+  }));
+  if (reason === 'leave') await click(container.querySelector('.pa24-detail-bar button'));
+  if (reason === 'switch') {
+    const value = {...readySnapshot(), workspaceBinding:'another'};
+    fetch.mockImplementationOnce(async () => ({ok:true,json:async()=>({ok:true,value})}));
+    await act(async () => poll());
+    expect(lastRequest('desktop').payload.workspaceBinding).toBe('another');
+  }
+  await act(async () => release());
+  expect(metric('studio-editor')).toBeNull();
+  expect(reason === 'leave' ? manualLink('brief') : container.querySelector('#desk-specific')).toBeTruthy();
+  expect(deskRequests()).toEqual([]);
+});
+
 it('微信晨报确认列明来源、绑定版本、超时限制和飞书回退。切语言复用文稿，重放暂停计划不会显示已启用',async () => {
   const desktop = { ...valueFor('desktop'), revision:7,items:[
     { id:'read',kind:'goal',sourceId:'g',title:'calendar',quote:'我想看晨报',paused:true },
@@ -801,7 +1149,7 @@ it('切换语言只使用原预览和回执的双语快照，确认在途也不�
   await switchLanguage('en');
   expect(deskResponse().textContent).toContain('Sync this event?产品讨论No guests.');
   expect(metric('desktop-item-event').textContent).toContain('November 2, 2026');
-  expect(container.querySelector('.pa24-desk-main').textContent).toContain('November 1, 2026');
+  expect(metric('desktop-status').textContent).toContain('November 1, 2026');
   await click(deskButton(deskResponse(), 'Confirm'));
   await switchLanguage('zh');
   expect(deskResponse()).toBeNull();
@@ -976,23 +1324,38 @@ it('接入进度先匹配唯一可写目标，再核实同来源的新建证据�
   expect(deskRequests()).toEqual([]);
 });
 
-it('新空间需要本人确认，选择目标、返回及轮询均不写入；成功后可回首页再次打开', async () => {
+const inspectInstall = async () => {
+  expect(metric('install-sample').textContent).toContain('示例');
+  expect(container.querySelector('.pa24-primary') === metric('install-open')).toBe(true);
+  await click(metric('install-open'));
+  await click(metric('install-continue'));
+};
+it('新空间需要本人确认，返回及轮询均不写入，成功后直接到交办，例句只填入', async () => {
   let saved = firstStart;
   const create = vi.fn(() => (saved = readySnapshot()));
   setupReads(() => saved, create);
   await act(async () => poll());
-  await click(quick('goal-brief'));
+  await inspectInstall();
   expect(quick('create').disabled).toBe(false);
-  expect(quick('start').querySelector('details').textContent).toContain('/private/instance');
+  expect(quick('start').textContent).toMatch(/private\/instance.*SQLite/);
   await click(quick('back'));
-  await click(quick('goal-day'));
+  await inspectInstall();
   await act(async () => poll());
   expect(create).not.toHaveBeenCalled();
   await click(quick('create'));
   expect(create).toHaveBeenCalledTimes(1); expect(create).toHaveBeenCalledWith({ type: 'workspace.start', setupToken: 'first-confirmation' });
-  expect(quick('start').textContent).toContain('体验');
-  expect(quick('start').textContent).not.toContain('已连接');
-  await click(quick('home'));
+  expect(metric('desktop-send').textContent).toContain('交给24私助');
+  expect(metric('desktop-status').textContent).toContain('SQLite');
+  expect(metric('desktop-chat')).toBeTruthy();
+  expect(metric('desktop-morning').textContent).toContain('定时运行需要你确认');
+  expect(metric('desktop-compose').value).toMatch(/飞书、企业微信和个人微信/);
+  for (const i of [0,1,2,3]) {
+    const example = metric('desktop-example-' + i);
+    await click(example);
+    expect(metric('desktop-compose').value).toBe(example.title);
+    expect(win.document.activeElement === metric('desktop-compose')).toBe(true);
+  }
+  expect(deskRequests()).toEqual([]);
   expect(quick('start')).toBeNull();
   await click(metric('desktop-manual'));
   await click(quick('open'));
@@ -1009,7 +1372,7 @@ it('恢复失败和不可用不能新建，过期确认回到选择目标', asyn
   let saved = firstStart;
   setupReads(() => saved, vi.fn());
   await act(async () => poll());
-  await click(quick('skip'));
+  await inspectInstall();
   expect(quick('create')).toBeTruthy();
   saved = { ...firstStart, setupToken: 'different' };
   await act(async () => poll());
@@ -1026,7 +1389,7 @@ it('保存失败时保留选择，断线禁止提交，用户可以返回重选'
   const create = vi.fn(() => { throw Error('not saved'); });
   setupReads(() => firstStart, create);
   await act(async () => poll());
-  await click(quick('goal-note'));
+  await inspectInstall();
   await click(quick('create'));
   expect(container.querySelector('[role="alert"]')).toBeTruthy();
   expect(quick('create')).toBeTruthy();
@@ -1035,7 +1398,7 @@ it('保存失败时保留选择，断线禁止提交，用户可以返回重选'
   expect(quick('create').disabled).toBe(true);
   await act(async () => poll());
   await click(quick('back'));
-  expect(quick('goal-note')).toBeTruthy();
+  expect(metric('install-open')).toBeTruthy();
   expect(create).toHaveBeenCalledTimes(1);
 });
 
@@ -1044,7 +1407,7 @@ it('回执丢失后读取实际绑定，回到当前首页，不重放创建也�
   const create = vi.fn(() => { saved = readySnapshot(); throw Error('lost reply'); });
   setupReads(() => saved, create);
   await act(async () => poll());
-  await click(quick('goal-note'));
+  await inspectInstall();
   await click(quick('create'));
   expect(quick('start')).toBeNull();
   await click(metric('desktop-manual'));
@@ -1092,8 +1455,12 @@ it('在另一个窗口完成绑定后，已有文件夹选择失效，不能用�
   expect(select().value).toBe('/old');
   saved = readySnapshot();
   await act(async () => poll());
+  expect(metric('desktop-send')).toBeTruthy();
+  expect(metric('install-bind')).toBeNull();
+  await click(metric('desktop-manual'));
+  await click(manualLink('workspace'));
   expect(select().value).toBe('');
-  expect([...container.querySelectorAll('button')].find(node => node.textContent.includes('绑定所选工作区')).disabled).toBe(true);
+  expect(metric('install-bind').disabled).toBe(true);
   expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
 });
 
@@ -1516,7 +1883,7 @@ it('既有 PG 工作区仍打开原首页和旧日程草稿，浏览不读取 SQ
 
 it('交办首页区分部分来源、无来源、读失败与完整空结果，两处入口跳到同一天与同一待办范围', async () => {
   setupReads(readySnapshot, vi.fn());
-  const panel = () => container.querySelector('.pa24-desk aside section');
+  const panel = () => metric('desktop-agenda');
   const entry = name => [...panel().querySelectorAll('button')].find(button => button.textContent.startsWith(name));
   const counts = () => [entry('平台今日日程').textContent, entry('平台待办').textContent];
   scenario = 'partial';
@@ -1619,6 +1986,38 @@ it('知识库显式选定的节点因失权不可读时保留原目标，恢复�
   expect(fields()).toContain('原节点已可读');
   expect(fields()).toContain('selected-node');
   expect(requests.filter(request => ['action', 'desktop.change'].includes(request.endpoint))).toEqual([]);
+});
+
+it('安装首页的旧检查不能让继续按钮先出现再消失', async () => {
+  setupReads(() => firstStart, vi.fn());
+  await act(async () => poll());
+  const released = Promise.withResolvers();
+  const next = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    if (JSON.parse(args[1].body).endpoint === 'installation') await released.promise;
+    return next(...args);
+  });
+  const removed = [];
+  const capture = changes => {
+    for (const change of changes) for (const node of change.removedNodes) {
+      const button = '[data-testid="install-continue"]';
+      if (node.matches?.(button) || node.querySelector?.(button)) removed.push('install-continue');
+    }
+  };
+  const observer = new win.MutationObserver(capture);
+  observer.observe(container, { childList:true, subtree:true });
+  try {
+    await click(metric('install-open'));
+    expect(metric('install-continue')).toBeNull();
+    expect(metric('install-check').querySelector('[role=status]')).toBeTruthy();
+    await act(async () => released.resolve());
+    expect(metric('install-continue')).toBeTruthy();
+    capture(observer.takeRecords());
+    expect(removed).toEqual([]);
+  } finally {
+    observer.disconnect();
+    released.resolve();
+  }
 });
 
 it('安装前展示检查，补装后不重复安装，待加载、重试和已加载分别反馈', async () => {
@@ -1730,11 +2129,6 @@ it('参数设置保留交办原话和五页输入，错误能定位，预览后�
     return { ok: true, json: async () => ({ ok: true, value: current }) };
   });
   await act(async () => poll());
-  const change = async (key, value) => act(async () => {
-    const node = metric(key), select = node.tagName === 'SELECT';
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value').set.call(node, value);
-    node.dispatchEvent(new win.Event(select ? 'change' : 'input', { bubbles: true }));
-  });
   await change('desktop-compose', '先请你帮我核对原任务');
   await click(metric('nav-preferences'));
   await change('pref-minutes', '0');
@@ -1773,4 +2167,28 @@ it('参数设置保留交办原话和五页输入，错误能定位，预览后�
   await change('pref-minutes', '55');
   await click(metric('pref-cancel'));
   expect(writes).toHaveLength(1);
+});
+
+it('重新打开只保存的周报再添加时间，保留每周五和工作区内保存，不能套用飞书偏好', async () => {
+  const current = readySnapshot();
+  current.workspace.config.preferences = { ...current.workspace.config.preferences, notify:'feishu' };
+  const app = { id:'managed:friday', name:'Friday', applicationEditor:true, versionId:'v1', schedule:null,
+    draft:{title:'Friday',goal:'Review',period:'week',sources:['todo'],steps:'Read',output:'List',
+      scheduleDefaults:{repeat:'weekly',weekdays:[5],channel:'none'} } };
+  await showDesktop(valueFor('desktop'),vi.fn(),emptyResponse('applications'));
+  const read = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    const {endpoint} = JSON.parse(args[1].body);
+    if (endpoint === 'snapshot') return {ok:true,json:async()=>({ok:true,value:current})};
+    const result = endpoint === 'skills.catalog' ? {entries:[app]} : endpoint === 'apps.compose' ? app : null;
+    if (!result) return read(...args);
+    return {ok:true,json:async()=>({ok:true,value:{workspaceBinding:binding,...result}})};
+  });
+  await click(metric('desktop-refresh'));
+  await click(metric('nav-apps'));
+  await click(container.querySelector('.pa24-app-entry button'));
+  await click(metric('studio-add-schedule'));
+  expect(metric('studio-channel').value).toBe('none');
+  expect(metric('studio-time').closest('fieldset').querySelector('select').value).toBe('weekly');
+  expect(requests.filter(r => r.endpoint === 'action')).toEqual([]);
 });

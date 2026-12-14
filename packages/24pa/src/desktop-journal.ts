@@ -1,3 +1,4 @@
+import { channels, reads } from './requirement.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { clockMinutes } from './calendar-time.js';
@@ -37,6 +38,10 @@ export interface DesktopItem {
   workId?: string;
   planId?: string;
   briefSchedule?: AppSchedule;
+  listenOnly?: true;
+  sourceOnly?: true;
+  excludedReads?: (typeof reads)[number][];
+  excludedChannels?: ('feishu' | 'wecom' | 'weixin')[];
 }
 
 type Origin = 'chat' | 'panel';
@@ -65,6 +70,7 @@ export interface DesktopEntry {
 export interface DesktopState {
   revision: number;
   items: DesktopItem[];
+  morningEditorIds: string[];
   undo: DesktopStep | null;
   redo: DesktopStep | null;
   history: DesktopEntry[];
@@ -79,6 +85,8 @@ export interface DesktopCommit extends Request {
   label: string;
   items: DesktopItem[];
   origin: Origin;
+  /** Original chat turn and any revisions accepted by a separate confirmation. */
+  sourceRequestIds?: string[];
 }
 export interface DesktopReverse extends Request {
   direction: Direction;
@@ -128,7 +136,7 @@ const scoped = 'owner_open_id = $1 and session_id = $2';
 const outdated = () => new Error('交办已在别处修改，请刷新并核对最新内容。');
 const locked = () => new Error('事项已由业务受理，不能用本地撤销修改。请先核对原回执，再单独预览和确认变更。');
 const present = (value: unknown): value is string => typeof value === 'string' && !!value.trim() && !value.includes('\0');
-const fields = new Set(['id', 'kind', 'title', 'date', 'time', 'end', 'defaultMinutes', 'reminderMinutes', 'repeat', 'target', 'sourceId', 'quote', 'destinationId', 'done', 'paused', 'body', 'workId', 'planId', 'briefSchedule']);
+const fields = new Set(['id', 'kind', 'title', 'date', 'time', 'end', 'defaultMinutes', 'reminderMinutes', 'repeat', 'target', 'sourceId', 'quote', 'destinationId', 'done', 'paused', 'body', 'workId', 'planId', 'briefSchedule', 'excludedReads', 'excludedChannels', 'listenOnly', 'sourceOnly']);
 const ids = (step: DesktopStep) => [...new Set([...step.before, ...step.after].map(item => item.id))];
 const bound = (item?: DesktopItem) => !!(item?.workId || item?.planId);
 const key = (scope: DesktopScope) => [scope.owner, scope.sessionId];
@@ -140,11 +148,16 @@ function effects(step: DesktopStep): Effect[] {
     after: after.has(id) ? hashOf(after.get(id)) : null }));
 }
 
+function validExclusions(item: DesktopItem, values: unknown, allowed: readonly string[]) {
+  return values === undefined || item.kind === 'brief' && Array.isArray(values) && values.length > 0 &&
+    values.length === new Set(values).size && values.every(value => allowed.includes(value));
+}
+
 function validate(item: DesktopItem) {
   const day = item?.date;
   if (!item || Object.keys(item).some(name => !fields.has(name)) || !present(item.id) || !present(item.title)
     || !['event', 'todo', 'brief', 'note', 'access', 'goal'].includes(item.kind)
-    || (item.kind === 'goal' && (!['calendar', 'todo', 'weixin'].includes(item.title)
+    || (item.kind === 'goal' && (!['calendar', 'todo', 'feishu-calendar', 'feishu-todo', 'feishu', 'wecom', 'weixin', 'minutes', 'docs', 'voice'].includes(item.title)
       || !present(item.sourceId) || !present(item.quote) || !!item.target || bound(item)))
     || (day !== undefined && (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)
       || !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day))
@@ -155,6 +168,10 @@ function validate(item: DesktopItem) {
       || !Number.isSafeInteger(item.defaultMinutes) || item.defaultMinutes < 1 || item.defaultMinutes > 1440
       || clockMinutes(item.end) - clockMinutes(item.time) !== item.defaultMinutes))
     || (item.repeat !== undefined && !['daily', 'weekdays'].includes(item.repeat))
+    || (item.sourceOnly !== undefined && (item.kind !== 'goal' || !['calendar', 'todo'].includes(item.title) || item.sourceOnly !== true))
+    || (item.listenOnly !== undefined && (item.kind !== 'goal' || item.title !== 'voice' || item.listenOnly !== true))
+    || !validExclusions(item, item.excludedChannels, channels)
+    || !validExclusions(item, item.excludedReads, reads)
     || (item.briefSchedule !== undefined && (item.kind !== 'brief'
       || !isDeepStrictEqual(applicationSchedule(item.briefSchedule, ''), item.briefSchedule)))
     || (item.target !== undefined && !['feishu', 'wecom'].includes(item.target))
@@ -251,8 +268,13 @@ async function read(tx: PaQueryer, scope: DesktopScope) {
   const preview = (step?: DesktopStep | null) => step ? { ...step, needConfirm: needsConfirmation(step) } : null;
   const undo = preview(stack.find(row => row.direction === 'undo')?.delta);
   const redo = preview(stack.findLast(row => row.direction === 'redo')?.delta);
+  // Both the panel and the legacy handoff need the same decision. The legacy
+  // text form cannot represent a full schedule or a linked voice selection.
+  const voiceGroups = new Set(items.filter(row => row.kind === 'goal' && row.title === 'voice').map(row => row.sourceId));
+  const morningEditorIds = items.filter(row => row.kind === 'brief' && (row.briefSchedule ||
+    row.sourceId && voiceGroups.has(row.sourceId))).map(row => row.id);
   const state: DesktopState = {
-    revision: entries[0]?.revision ?? 0, items, undo, redo,
+    revision: entries[0]?.revision ?? 0, items, morningEditorIds, undo, redo,
     history: entries.map(row => ({ revision: row.revision, origin: row.origin, action: row.action, label: row.label,
       stepId: row.step_id, itemIds: row.effects.map(effect => effect.id), createdAt: row.created_at.toISOString() })),
   };
@@ -343,6 +365,17 @@ async function transact(scope: DesktopScope, input?: Change, insert?: (tx: PaQue
     const revision = changes.length ? state.revision + 1 : null;
     const record = revision && change.action === 'commit';
     scope.active();
+    // The preview itself is read-only. Consume the original handoff and
+    // the approval atomically, even if the owner later undoes the edit.
+    for (const id of change.action === 'commit' ? change.sourceRequestIds ?? [] : []) {
+      if (!/^chat-[a-f0-9]{64}$/.test(id) || id === change.requestId) throw outdated();
+      const receipt = await tx.query(`insert into pa24.desktop_journal
+        (owner_open_id,session_id,workspace_id,request_id,request_hash,origin,action,step_id,label,effects)
+        values ($1,$2,$3,$4,$5,'chat','noop',$6,$7,$8)
+        on conflict (owner_open_id,session_id,request_id) do nothing`,
+      [...key(scope), scope.workspaceId, id, hash, step.id, step.label, '[]']);
+      if (!receipt.rowCount) throw outdated();
+    }
     await tx.query(`insert into pa24.desktop_journal
       (owner_open_id,session_id,workspace_id,request_id,request_hash,revision,origin,action,step_id,label,effects,direction,delta)
       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,

@@ -1,4 +1,7 @@
+import { requirementModel } from './requirement-model.js';
+import { understandWith } from './requirement.js';
 import { DesktopConversation } from './desktop-conversation.js';
+import { goalProofs, goalStep, saveGoalProof } from './desktop-goal-proof.js';
 import { desktopHandoff } from './desktop-handoff.js';
 import { meetingDetail, assertMeetingSource } from './meeting-material.js';
 import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
@@ -90,7 +93,7 @@ import type { TodoPage } from './todo-page.js';
 import { calendarGrant, calendarReference } from './calendar-reference.js';
 import { bindCalendarInstruction } from './calendar-instruction.js';
 import { projectMeetingWorkId, isProjectMeetingWork, projectMeetingGrant, type ProjectMeetingGrant } from './project-meeting-worker.js';
-import { desktopBind, type DesktopScope } from './desktop-journal.js';
+import { desktopBind, desktopRead, type DesktopScope } from './desktop-journal.js';
 import { desktopAction, desktopGrant, desktopOwnerInput, desktopRole, desktopWorkId, isDesktopWork, type DesktopApproval } from './desktop-work.js';
 import { ChangedWork, currentWork, panelSourceActions, workActions } from './ontology-business.js';
 import { planQuestionScope } from './accepted-plan-read.js';
@@ -107,7 +110,7 @@ import { readAccess } from './read-access.js';
 import { qwennoteChannelState } from './local-tool-access.js';
 import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
 import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
-import { morningPreview } from './morning-preview.js';
+import { morningPreview, morningVoice } from './morning-preview.js';
 import { DEFAULT_LARK_PROFILE, runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
 import { writeSecretStore, secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
@@ -823,7 +826,7 @@ export class PaRuntime {
     }));
   }
 
-  private readonly desktopConversation = new DesktopConversation();
+  private readonly desktopConversation: DesktopConversation;
   private readonly independentRead = new WecomIndependentRead();
 
   // Only saved, read-only progress uses this narrower version. Every pending
@@ -861,10 +864,13 @@ export class PaRuntime {
         .filter(row => row.enabled && row.access === 'readwrite')
         .map(({ id, name, domain, platform }) => ({ id, name, domain, platform })) : [];
       const scope = { workspaceId, sessionId, owner, db: this.dbRef, authority, timeZone, destinations, meetingDurationMinutes: sources.meetingDurationMinutes,
-        defaults: draftDefaults(this.config.preferences, sources),
+        defaults: draftDefaults(this.config.preferences, sources), notify:this.config.preferences?.notify ?? 'none' as const,
         planSessionId: this.accessSessionId ?? undefined, active };
+      const proofsFor = (state: Awaited<ReturnType<typeof desktopRead>>) =>
+        goalProofs(this.repos!.health, scope, state.items, { sample: this.connectionVersion(),
+          voice: morningVoice(this.config!.tts, !!this.secretValue('volcTtsKey')).fingerprint });
       const readWecom = (message?: { id: string; text: string }) => this.independentRead.run({
-        ...scope, ...this.wecomReadContext(),
+        ...scope, ...this.wecomReadContext(), requirement:input => this.desktopConversation.readRequirement(scope, input),
         ownerIdentity: () => this.wecomChannels.wecomOwnerUserid(true),
         observe: identity => this.observeWecomIdentity(identity),
         run: args => this.wecomChannels.wecomRun(args),
@@ -875,14 +881,16 @@ export class PaRuntime {
           throw new Error('请在当前电脑端会话单独说出要处理的事。');
         if (String(input.action).startsWith('desktop_wecom_')) return readWecom(proof.messages[0]!);
         const result = await this.desktopConversation.run(scope, input, proof.messages[0]!);
-        if (input.action !== 'desktop_list') return result;
+        if (input.action !== 'desktop_list' && input.action !== 'desktop_goal' && !('goalPreview' in result)) return result;
         // Match the panel's passive evidence. Never ask a connector to sign
         // in or run a probe just to answer a question about current status.
-        const { readAt, proofs, connectors, connectorPackages, components, sources, changed, feishuChanged, minutes, schedules, access } =
+        const { readAt, proofs, connectors, connectorPackages, components, sources, changed, feishuChanged, minutes, docs, samples, messages, schedules, access } =
           await this.applicationLinks(binding);
+        const goalEvidence = 'state' in result && result.state ? await proofsFor(result.state) : {};
         active();
-        return { ...result, applications: { readAt, proofs, connectors, connectorPackages, components, sources, access,
-          changed, feishuChanged, minutes, schedules } };
+        return { ...result, goalProofs: goalEvidence, environment: { workspace: 'ready', storage: scope.db.kind, mode: this.config.mode },
+          applications: { readAt, proofs, connectors, connectorPackages, components, sources, access,
+            changed, feishuChanged, minutes, docs, samples, messages, schedules } };
       }
       if (String(input.op).startsWith('wecom_')) return readWecom();
       if (String(input.op).startsWith('morning_')) return morningPreview(this, scope, input, {
@@ -894,8 +902,9 @@ export class PaRuntime {
       if (input.op === 'read') {
         const state = await this.desktopConversation.read(scope);
         const wecomRead = await wecomReadStatus(this.wecomReadContext(), true);
+        const goalEvidence = await proofsFor(state);
         active();
-        return { ...state, wecomRead };
+        return { ...state, wecomRead, goalProofs: goalEvidence };
       }
       if (input.op === 'preview' || input.op === 'confirm' || input.op === 'inspect') {
         const { op, id, requestId, expectedRevision, fingerprint, confirm } = input;
@@ -1261,7 +1270,12 @@ export class PaRuntime {
         deliveryChannel: this.config.notifyChannel === 'wecom' ? 'wecom' as const : this.config.ownerOpenId ? 'feishu' as const : 'none' as const } : null;
     this.taskPlans = new TaskPlanService({ context: planContext, skills: this.skillRuns, management: this.skillManagement,
       lifecycle: this.digest.plans, access: this.taskPlanAccess, gate: (key, work) => this.gate(key, work) });
+    const model = requirementModel(ctx, () => this.repos && this.workspaceBinding && this.config
+      ? { repos:this.repos, binding:this.workspaceBinding, config:this.config } : null);
+    const understand = understandWith((system, input) => model(system, input, this.lifetime.signal));
+    this.desktopConversation = new DesktopConversation(understand);
     this.applications = new SkillApplications({
+      understand,
       context: () => this.repos && this.workspaceBinding && this.config
         ? { repos: this.repos, binding: this.workspaceBinding, config: this.config, permission: this.skillPermissionHash() } : null,
       lease: work => this.executions.run(work), gate: (key, work) => this.gate(key, work),
@@ -6862,17 +6876,55 @@ export class PaRuntime {
 
   applicationSample(input: Record<string, unknown>, signal: AbortSignal) {
     return this.executions.read(async () => {
-      const binding = this.workspaceBinding, sessionId = this.localSessionId;
-      if (!binding || input.workspaceBinding !== binding || !sessionId || !this.repos || !this.config
+      const binding = this.workspaceBinding, sessionId = this.localSessionId, workspaceId = this.backupWorkspaceId;
+      if (!binding || input.workspaceBinding !== binding || !sessionId || !workspaceId || !this.repos || !this.config
         || this.db?.kind !== 'sqlite' || input.configVersion !== this.connectionVersion()) return { state: 'stale' };
       const resolved = await this.ctx.sessionController.resolveAgent(sessionId);
       if ('error' in resolved) return { state: 'unavailable' };
-      const current = (agent: DshAgent) => !this.closed && this.workspaceBinding === binding && this.localSessionId === sessionId
-        && this.connectionVersion() === input.configVersion && agent.id === sessionId && this.roleFor(agent) === 'local-robot';
+      const owner = this.config.ownerOpenId, workspace = this.workspace;
+      const sameSession = () => !this.closed && this.workspaceBinding === binding && this.localSessionId === sessionId
+        && this.backupWorkspaceId === workspaceId && this.config?.ownerOpenId === owner && this.connectionVersion() === input.configVersion;
+      const current = (agent: DshAgent) => sameSession() && agent.id === sessionId && this.roleFor(agent) === 'local-robot';
       const control = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(45000)]);
-      return this.applicationSamples.check(input, { binding, sessionId, current, ctx: this.ctx, version: this.connectionVersion(),
-        allowed: this.config.extraLocalTools, active: this.extraToolResolution?.active ?? [], health: this.repos.health,
-        owner: this.config.ownerOpenId }, resolved.agent, control);
+      const check = () => this.applicationSamples.check(input, { binding, sessionId, current, ctx: this.ctx, version: this.connectionVersion(),
+        allowed: this.config!.extraLocalTools, active: this.extraToolResolution?.active ?? [], health: this.repos!.health,
+        owner: this.config!.ownerOpenId }, resolved.agent, control);
+      if (input.cancel === true) return check();
+      if (input.restore === true || !current(resolved.agent)) {
+        // A draft can predate DSH reclaiming the blank session. Its owner,
+        // directory, session and original step must still match before we
+        // even offer to restore its preset. This path never reads a file.
+        return this.gate('local-session-open', () => this.gate('desktop:' + sessionId, async () => {
+          if (!workspace || !sameSession() || current(resolved.agent)) return { state: 'stale' };
+          const active = () => sameSession() && resolved.agent.id === sessionId && sessionId !== this.accessSessionId
+            && !this.weixin.remote(sessionId) && !this.workItemByChild.has(sessionId);
+          if (!active()) return { state: 'sessionBlocked' };
+          const saved = await this.repos!.workspaceState.get(workspace.statePath);
+          if (saved?.local_session_id !== sessionId || saved.feishu_session_id === sessionId) return { state: 'sessionBlocked' };
+          const state = await desktopRead({ workspaceId, sessionId, owner, db: this.dbRef,
+            active: () => { if (!active()) throw new Error('请回到原工作区重新核对。'); } });
+          if (input.goalId !== undefined) goalStep(state.items, input.goalId, input.app === 'qwennote' ? 'minutes' : 'docs');
+          return this.applicationSamples.recover(input, { ctx: this.ctx, sessionId, owner, active,
+            directory: workspace.statePath, workspaceId: workspace.id, revision: state.revision,
+            restored: () => current(resolved.agent) }, resolved.agent, control);
+        }));
+      }
+      if (input.goalId === undefined) return check();
+      // Serialize a linked sample with edits to this request (including defer
+      // and undo). Unlinked sample checks retain their original behavior.
+      return this.gate('desktop:' + sessionId, async () => {
+        const scope = { workspaceId, sessionId, db: this.dbRef, owner: this.config!.ownerOpenId,
+          active: () => { if (!current(resolved.agent)) throw new Error('请回到原工作区重新核对。'); } };
+        const kind = input.app === 'qwennote' ? 'minutes' : 'docs';
+        const sourceId = goalStep((await desktopRead(scope)).items, input.goalId, kind);
+        const receipt = await check();
+        scope.active();
+        if (input.confirm === true && receipt.checkedAt) {
+          await saveGoalProof(this.repos!.health, scope, sourceId, kind, this.connectionVersion(),
+            { state: receipt.state, checkedAt: receipt.checkedAt });
+        }
+        return receipt;
+      });
     });
   }
 

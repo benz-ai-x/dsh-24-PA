@@ -1,0 +1,60 @@
+{
+  "head": "a6bb7c8ba370bb6b6588eaf0f5cf6aec47ba0424",
+  "buildSha256": "020939bb4b71c0fd05a8ea0c60c61dab378e52e6e8517ba9269a5e29bfe54468",
+  "browser": "Chrome/158.0.8127.108",
+  "passed": false,
+  "visualFailures": [
+    {
+      "key": "preview-zh-1280-light",
+      "target": {
+        "id": "goal-commit",
+        "x": 328.84375,
+        "y": 763.234375,
+        "width": 95,
+        "height": 40,
+        "color": "rgb(18, 109, 89)",
+        "font": "13px",
+        "visible": false
+      }
+    },
+    {
+      "key": "preview-zh-1280-dark",
+      "target": {
+        "id": "goal-commit",
+        "x": 328.84375,
+        "y": 763.234375,
+        "width": 95,
+        "height": 40,
+        "color": "rgb(118, 216, 179)",
+        "font": "13px",
+        "visible": false
+      }
+    },
+    {
+      "key": "preview-en-1280-light",
+      "target": {
+        "id": "goal-commit",
+        "x": 328.84375,
+        "y": 763.234375,
+        "width": 159.15625,
+        "height": 40,
+        "color": "rgb(18, 109, 89)",
+        "font": "13px",
+        "visible": false
+      }
+    },
+    {
+      "key": "preview-en-1280-dark",
+      "target": {
+        "id": "goal-commit",
+        "x": 328.84375,
+        "y": 763.234375,
+        "width": 159.15625,
+        "height": 40,
+        "color": "rgb(118, 216, 179)",
+        "font": "13px",
+        "visible": false
+      }
+    }
+  ]
+}

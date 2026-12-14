@@ -7,7 +7,7 @@ import { preconfirmedScope } from './preconfirmed-receipts.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
 import { effectiveSources, selectSource } from './source-config.js';
 import { planAuthorizationFingerprint, taskPlanFingerprint } from './task-plan-access.js';
-import { checkDesktopDependencies, DesktopActionError, desktopOperationId, desktopProof, desktopTiming, type DesktopApproval } from './desktop-work.js';
+import { checkDesktopDependencies, checkMorningSources, DesktopActionError, desktopOperationId, desktopProof, desktopTiming, type DesktopApproval } from './desktop-work.js';
 
 export interface DesktopHandoffInput {
   op: 'preview' | 'confirm' | 'inspect';
@@ -188,11 +188,13 @@ function morningOutline(runtime: PaRuntime, state: DesktopState, item: DesktopIt
 }
 
 async function morning(runtime: PaRuntime, scope: DesktopScope, state: DesktopState, item: DesktopItem, input: DesktopHandoffInput) {
-  if (item.briefSchedule) throw new DesktopActionError('请回到首份晨报核对周期、语音和本人接收位置。', 'Review frequency, voice and destination in Morning briefing.');
+  if (state.morningEditorIds.includes(item.id))
+    throw new DesktopActionError('请回到首份晨报核对周期、语音和本人接收位置。', 'Review frequency, voice and destination in Morning briefing.');
   const config = runtime.config!, workspaceBinding = input.workspaceBinding;
   if (!item.time || !item.repeat || !item.target || item.paused) throw new DesktopActionError('请先核对晨报的时间、重复方式和本人接收渠道。',
     'Check the brief schedule, frequency, and your delivery channel before enabling it.');
   checkDesktopDependencies(item, state.items, item.target);
+  checkMorningSources(item, config);
   if (!scope.owner || config.mode !== 'feishu' || !scope.planSessionId) {
     throw new DesktopActionError('下一步请在环境与接入核对工作区、本人账号、日程和待办的读取权限，以及' + platform(item.target, chinese) + '的本人投递权限。',
       'In Connections, check your workspace and account, calendar and task read access, and delivery to your ' + platform(item.target, english) + ' account.');

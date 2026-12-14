@@ -312,11 +312,11 @@ export const BUILTIN_TASK_SKILLS: readonly { name: string; description: string; 
   },
 ];
 
-/** 接入向导 skill（F43/spec 2.11）：正文＝随包指南全文（单一来源），agent 按其执行一次交付＋自动验收；用户不可直调（向导经对话/pa24_connection 发起）。 */
+/** 接入向导 skill（F43/spec 2.11）：正文＝随包指南全文（单一来源），默认按目标一次核对一步；用户不可直调（向导经对话/pa24_connection 发起）。 */
 export function setupGuideSkills(readGuide: (file: 'feishu-setup.md' | 'wecom-setup.md') => string | null): { name: string; description: string; whenToUse: string; content: string; metadata: { track: 'template' | 'agent'; kind: string; pa24: true } }[] {
   const defs: [string, 'feishu-setup.md' | 'wecom-setup.md', string, string][] = [
-    ['feishu-setup-flow', 'feishu-setup.md', '飞书接入向导：一次交付＋一次验收（正文＝唯一权威指南）', '主人要求接通飞书，或 pa24_connection check 显示接入未收敛。'],
-    ['wecom-setup-flow', 'wecom-setup.md', '企微渠道接入向导：一次交付＋自动验收（正文＝唯一权威指南）', '本人要求连接企业微信、启用企微日程或待办、切换默认通知，或授权过期。'],
+    ['feishu-setup-flow', 'feishu-setup.md', '飞书接入向导：按需接入，逐项核对', '主人要求接通飞书，或 pa24_connection check 显示接入未收敛。'],
+    ['wecom-setup-flow', 'wecom-setup.md', '企微渠道接入向导：按需接入，逐项核对', '本人要求连接企业微信、启用企微日程或待办、切换默认通知，或授权过期。'],
   ];
   return defs
     .map(([name, file, description, whenToUse]) => ({ name, description, whenToUse, file }))
