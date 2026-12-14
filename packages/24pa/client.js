@@ -619,12 +619,12 @@ window.__ModuleLoader__.load({
 
         // arch-5: the loading/ready/error triplet behind one hook. Views declare
         // the rpc key, payload and deps; abort-on-unmount and retry come along.
-        const useRpc = (key, payload, deps) => {
+        const useRpc = (key, payload, deps, keepWhileLoading = false) => {
           const [retry, setRetry] = React.useState(0);
           const [view, setView] = React.useState({ status: 'loading', data: null, error: '' });
           React.useEffect(() => {
             const abort = new AbortController();
-            setView({ status: 'loading', data: null, error: '' });
+            setView(old => ({ status:'loading', data:keepWhileLoading ? old.data : null, error:'' }));
             void rpc(key, payload, abort.signal).then(data => {
               if (!abort.signal.aborted) setView({ status: 'ready', data, error: '' });
             }).catch(error => { if (!abort.signal.aborted) setView({ status: 'error', data: null, error: error.originalMessage || error.message }); });
@@ -5667,10 +5667,10 @@ window.__ModuleLoader__.load({
               : check === false ? L('暂时无法核对，请重试。', 'Cannot check now. Please retry.') : L('正在核对当前实例…', 'Checking this instance…'))));
         }
 
-        function useApplicationLinks(helpers) {
+        function useApplicationLinks(helpers, keepWhileLoading = false) {
           const { state, workspace, offline } = helpers;
           const workspaceBinding = state.workspaceBinding, configVersion = workspace.configVersion;
-          const [view, reload] = useRpc('applications', { workspaceBinding }, [workspaceBinding, configVersion, offline, helpers.extra.homeObservedAt]);
+          const [view, reload] = useRpc('applications', { workspaceBinding }, [workspaceBinding, configVersion, offline, helpers.extra.homeObservedAt],keepWhileLoading);
           const [busy, setBusy] = React.useState(''), [receipt, setReceipt] = React.useState(null);
           const current = view.data?.workspaceBinding === workspaceBinding && view.data?.configVersion === configVersion;
           const pending = React.useRef(null);
@@ -5691,7 +5691,7 @@ window.__ModuleLoader__.load({
             }
           };
           const data = current ? view.data : null;
-          return { data, busy, check, reload, receipt: receipt?.workspaceBinding === workspaceBinding && receipt.configVersion === configVersion ? receipt : null,
+          return { data, busy, check, reload, refreshing:view.status === 'loading', receipt: receipt?.workspaceBinding === workspaceBinding && receipt.configVersion === configVersion ? receipt : null,
             wait: view.status === 'loading' ? h('p', { role: 'status' }, L('正在读取连接记录…', 'Reading connection records…'))
               : !current ? h('div', { role: 'alert' }, L('暂时无法读取当前工作区的记录。', 'Could not read the current workspace.'), view.error && h('p', null, view.error),
                 h('button', { type: 'button', onClick: reload }, L('重新读取', 'Reload'))) : null };
@@ -5800,7 +5800,7 @@ window.__ModuleLoader__.load({
           }));
         }
 
-        function ApplicationSample({ helpers, data, app, goalId }) {
+        function ApplicationSample({ helpers, data, app, goalId, refreshing }) {
           const [selection, select] = React.useState('');
           const [receipt, set] = React.useState(null);
           const [busy, wait] = React.useState(false);
@@ -5809,7 +5809,7 @@ window.__ModuleLoader__.load({
           const docs = app === 'docs';
           const source = docs ? L('腾讯文档', 'Tencent Docs') : L('听记纪要', 'QwenNote summary');
           const { workspaceBinding, configVersion } = data;
-          const request = { workspaceBinding, configVersion, app, goalId };
+          const request = { workspaceBinding, configVersion, app:app === 'minutes' ? 'qwennote' : app, goalId };
           const preview = receipt?.state === 'preview';
           React.useEffect(() => () => controller.current?.abort(), []);
           React.useEffect(() => {
@@ -5882,7 +5882,7 @@ window.__ModuleLoader__.load({
                 receipt.excerpt && h('p', null, receipt.excerpt),
                 receipt.checkedAt && h('p', { className: 'pa24-meta' }, source, ' · ', receipt.reference, ' · ', date(receipt.checkedAt, helpers.tz)))),
             h('div', { className: 'pa24-row' },
-              h('button', { type: 'button', disabled: helpers.offline || busy || !selection.trim(), onClick: check,
+              h('button', { type: 'button', disabled: helpers.offline || refreshing || busy || !selection.trim(), onClick: check,
                 'data-testid': preview ? 'sample-confirm' : 'sample-preview' }, preview ? L('确认只读核验', 'Confirm read-only check') : L('核对选择', 'Review selection')),
               preview && !busy && h('button', { type: 'button', onClick: () => set(null), 'data-testid': 'sample-back' }, L('返回修改', 'Edit selection')),
               (preview || busy) && h('button', { type: 'button', onClick: cancel, 'data-testid': 'sample-cancel' }, L('取消', 'Cancel'))));
@@ -6905,12 +6905,14 @@ window.__ModuleLoader__.load({
           .pa24 .pa24-app-nav button[aria-pressed=true],.pa24 .pa24-app-library button[aria-pressed=true]{background:var(--pa-blue-bg);color:var(--pa-brand)}
           .pa24-app-nav b{background:var(--pa-brand);color:var(--pa-surface);font-size:12px;padding:0 6px;border-radius:12px}
           .pa24-shell .pa24-desk-actions{margin:12px clamp(16px,3cqw,40px)}
-          .pa24-shell .pa24-desk-rail{padding:24px clamp(15px,2cqw,26px);border-left:1px solid var(--pa-line);background:var(--pa-surface);min-height:calc(100vh - 66px)}
+          .pa24-shell .pa24-desk-rail{position:sticky;top:64px;max-height:calc(100vh - 64px);overflow:auto;padding:24px clamp(15px,2cqw,26px);border-left:1px solid var(--pa-line);background:var(--pa-surface);min-height:calc(100vh - 66px)}
+          .pa24-shell [data-testid=task-plans] .pa24-plan-row{padding-block:9px}
+          @container(min-width:881px){.pa24-shell [data-testid=task-plans] .pa24-plan-cell-label{display:none}}
           .pa24-shell .pa24-desk-body{width:calc(100% - clamp(32px,6cqw,88px));max-width:815px;margin:0 auto;align-self:start;padding:clamp(20px,3.5vh,40px) 0;gap:16px}
           .pa24-shell .pa24-desk{grid-template-columns:minmax(0,1fr) clamp(244px,25%,332px);max-width:1510px;margin:auto;gap:0}
           .pa24-shell .pa24-desk-body h2{font-size:clamp(21px,2.4cqw,28px);letter-spacing:-.025em}
           @container(max-width:940px){.pa24-shell .pa24-top{gap:4px}.pa24 .pa24-top button{padding:6px;font-size:13px}.pa24 .pa24-top button svg{display:none}}
-          @container(max-width:730px){.pa24-shell .pa24-desk{grid-template-columns:1fr}.pa24-shell .pa24-desk-rail{min-height:0;border:0}}
+          @container(max-width:730px){.pa24-shell .pa24-desk{grid-template-columns:1fr}.pa24-shell .pa24-desk-rail{position:static;max-height:none;min-height:0;border:0}}
           .pa24.pa24-starting{background:radial-gradient(ellipse at 78% 38%,var(--pa-blue-bg),transparent 62%),var(--pa-canvas)}
           .pa24-starting #pa24-content:has(.pa24-first){min-height:calc(100vh - 110px);display:grid;align-items:center;max-width:1110px;margin:auto;padding:24px 4%}
           .pa24-first{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);align-items:center;gap:40px 4%;padding:24px 0}
@@ -7076,7 +7078,8 @@ window.__ModuleLoader__.load({
                   if (next.steps.length) setLoaded({binding, data:{...desktop,goalPreview:next}});
                   return next;
                 }
-                setLoaded({ binding, data: { destinations: desktop.destinations, ...next.state } });
+                setLoaded({ binding, data: { destinations:desktop.destinations, goalProofs:desktop.goalProofs,
+                  wecomRead:desktop.wecomRead, ...next.state } });
                 if (next.preview || next.receipt) {
                   setResult({ binding, id: params.id, ...next });
                   setTimeout(() => document.querySelector('.pa24-desk-response')?.focus(), 0);
@@ -7443,9 +7446,9 @@ window.__ModuleLoader__.load({
           if (key === 'voice') return brief ? h(MorningPreview,{helpers,item:brief,voiceStep:true,voiceItem:item,inspect}) :
             deskButton(L('检查语音服务','Check voice service'),() => helpers.openPreferences('voice'));
           if (!data) return wait;
-          if (key === 'minutes' || key === 'docs') return h(ApplicationSample,{key:data.configVersion,helpers,data,app:key,goalId:item.sourceId});
+          if (key === 'minutes' || key === 'docs') return h(ApplicationSample,{key:data.configVersion,helpers,data,app:key,goalId:item.sourceId,refreshing:links.refreshing});
           const platform = key.startsWith('feishu') ? 'feishu' : 'wecom';
-          const component = data.connectors?.[platform];
+          const component = data.components?.[platform]?.state || data.connectors?.[platform];
           const changed = platform === 'feishu' ? data.feishuChanged : data.changed;
           return h('div',{className:'pa24-desk-column'},
             h('p',null,component === 'missing' ? L('先在 DSH 插件页添加官方组件。','Add the official plugin in DSH first.') :
@@ -7453,7 +7456,7 @@ window.__ModuleLoader__.load({
               L('由你在官方入口登录。回来后重新核对本人和当前组织。','Sign in through the official app. Return here to verify your identity and organization.')),
             changed && h('p',{role:'alert'},L('当前登录账号与原确认不同。请先核对原绑定，再决定是否切换。','Your signed-in account differs from the confirmed one. Review the binding before switching.')),
             access.map((row,i) => h('p',{key:i},sourceLabel(row),' · ',accessReason(row))),
-            platform === 'feishu' && brief?.target === 'feishu' && !access.length &&
+            key === 'feishu' && brief?.target === 'feishu' &&
               h('p',null,L('飞书用于接收晨报，只需消息连接。日历、待办和文档授权可以跳过。','Receiving a brief only needs messaging. Skip calendar, tasks and documents.')),
             h('div',{className:'pa24-row'},
               deskButton(L('核对账号与授权','Check account and access'),() => helpers.openApps(platform),{className:'pa24-primary'}),
@@ -7597,6 +7600,8 @@ window.__ModuleLoader__.load({
               h('small', null, L('原计划 ', 'Plan ') + plan.id, plan.versionId && ' · ' + plan.versionId),
               button('plan', L('查看原计划', 'Open plan'), () => helpers.openPlan(plan.id))),
             !plan && h(SkillSchedule, { schedule:form, change, tz:view.timeZone, disabled, fixed:true }),
+            !plan && helpers.desktop?.items.some(row => row.kind === 'goal' && row.sourceId === item?.sourceId && row.paused && row.title === form.channel) &&
+              h('p',{className:'pa24-desk-tip'},L('这个账号已暂缓。可将结果位置改为「只保存在工作区」继续，或在本次进度中恢复账号。','This account is deferred. Choose Workspace only to continue, or resume the account in request progress.')),
             !plan?.legacy && h(React.Fragment, null,
               form.channel !== 'feishu' && h('small', null, L('仅飞书支持附语音。企微和微信只接收文字。', 'Voice delivery is available on Feishu only. WeCom and WeChat receive text.')),
               sample,
@@ -7919,6 +7924,10 @@ window.__ModuleLoader__.load({
           const visible = entries.filter(entry => entry.type !== 'persona' && entry.type !== 'setup').filter(entry => [entry.name,entry.description,entry.id,entry.id === morningSkillId ? L('工作晨报','Morning brief') : '']
             .join(' ').toLowerCase().includes(query.toLowerCase())).sort((a,b) => rank(a) - rank(b));
           const disabled = helpers.offline || view.busy;
+          const cards = entries => h('div',{className:'pa24-app-grid'},entries.map(entry =>
+            h(ApplicationCard,{key:entry.id,entry,helpers,open,disabled,selected:view.app?.id === entry.id})));
+          const apps = visible.filter(entry => rank(entry) < 2);
+          const other = visible.filter(entry => rank(entry) === 2);
           return h('section', { className:'pa24-app-library', 'data-testid':'skill-library' },
             h('div', { className:'pa24-row pa24-between' }, h('h2', { id:'desk-title' }, L('应用列表','Apps')),
               h('div',{className:'pa24-row'},
@@ -7938,12 +7947,13 @@ window.__ModuleLoader__.load({
             (view.note || view.busy) && h('p',{role:'status',className:'pa24-note'},view.busy ? L('正在核对…','Checking…') : view.note),
             h('div',{className:view.app ? 'pa24-app-columns' : ''},
               h('section',{ className:'pa24-catalog' },
-                h('h3',null,L('我的应用','My apps'),' · ',visible.length),
+                h('h3',null,query ? L('搜索结果','Search results') : L('我的应用','My apps'),' · ',query ? visible.length : apps.length),
                 h('label', null, L('查找应用','Search apps'), h('input',{type:'search','data-testid':'studio-search',value:query,onChange:e=>search(e.target.value)})),
                 catalog.status === 'loading' ? h('p',{role:'status'},L('读取应用中…','Loading apps…'))
                   : catalog.error ? h('div',{role:'alert'},catalog.error,deskButton(L('重试','Retry'),reload,{'data-testid':'studio-retry'}))
                   : !visible.length ? h('p',null,L('没有匹配的应用。','No matching apps.'))
-                  : h('div',{className:'pa24-app-grid'},visible.map(entry => h(ApplicationCard,{ key:entry.id,entry,helpers,open,disabled,selected:view.app?.id === entry.id })))),
+                  : query || !apps.length ? cards(visible) : h(React.Fragment,null,cards(apps),
+                    other.length > 0 && h('details',null,h('summary',null,L('其他已安装的 Skill','Other installed Skills'),' · ',other.length),cards(other)))),
               view.app && h(SkillEditor,{helpers,model,view,run,edit,key:view.app.id || 'new'})));
         }
 
@@ -7991,6 +8001,7 @@ window.__ModuleLoader__.load({
             h('div',{className:'pa24-row pa24-between'},
               h('h2',{id:'desk-title'},L('任务与运行','Tasks and runs')),
               h('div',{className:'pa24-row'},
+                deskButton(L('跳到运行记录','Jump to history'),() => document.querySelector('[data-testid="task-runs"]')?.focus(),{className:'pa24-quiet'}),
                 h('label',null,L('应用','App'),h('select',{value:skillId,'data-testid':'task-skill',
                   onChange:e => helpers.openTaskCenter(e.target.value)},
                   h('option',{value:''},L('全部应用','All apps')),
@@ -8047,12 +8058,17 @@ window.__ModuleLoader__.load({
 
         function DesktopWorkspace({ helpers }) {
           const { text, input, setText, session, offline, desktop, state, extra, config } = helpers;
-          const [chosen, choose] = React.useState(null), [selected,setSelected] = React.useState(null);
+          const selection = planRowState(helpers.planStates,'goal-view:'+state.workspaceBinding,{});
+          const {chosen,selected} = React.useSyncExternalStore(selection.subscribe,selection.getSnapshot);
+          const choose = chosen => selection.update({chosen});
+          const setSelected = selected => selection.update({selected});
           const inspect = id => {
             setSelected(id);
             setTimeout(() => document.getElementById('pa24-active-goal')?.focus(),0);
           };
-          const links = useApplicationLinks(helpers);
+          // Keep an open scoped confirmation mounted across passive refreshes.
+          // useApplicationLinks rejects a changed workspace or config version.
+          const links = useApplicationLinks(helpers,true);
           const [delivery, setDelivery] = React.useState(null);
           const steps = requestedSteps(helpers, chosen, links.data, delivery);
           const returnCheck = React.useRef(null);
