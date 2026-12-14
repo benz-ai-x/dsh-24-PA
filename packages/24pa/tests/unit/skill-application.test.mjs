@@ -191,6 +191,21 @@ it('晨报的前置时间不能给未指定时间的周报安排定时', () => {
   expect(composeRequest('用日程做周报。每天早上八点，只看日程，发到飞书的晨报不用做了。','UTC').schedule).toBeNull();
 });
 
+it.each(['每周五做周报。不要给这份报告定时，每周五早上八点，晨报不用做了。',
+  '用日程做周报。不要给这份报告设定时，每周五早上八点，原来的晨报取消。'])(
+  '明确拒绝定时的指代不能引入下一份报告的时间 · %s', text => {
+    expect(composeRequest(text,'UTC').schedule).toBeNull();
+  });
+
+it.each(['每周五做周报，每周五下午五点不读待办也不推送，只用日程生成这份报告，另做晨报。晨报取消。',
+  '每周五做周报，每周五下午五点，只用日程生成这份报告，不要推送，另外再做一份晨报。晨报取消。'])(
+  '同一周期补充的时刻与指明本份报告的资料属于周报 · %s', text => {
+    const result = composeRequest(text,'UTC','feishu');
+    expect(result.draft.sources).toEqual(['calendar']);
+    expect(result.schedule).toMatchObject({time:'17:00',weekdays:[5],channel:'none'});
+    expect(() => composeRequest(text.replace('日程','腾讯文档'),'UTC')).toThrow(/只能读取日程和待办/);
+  });
+
 it.each(['第一份不读待办也不推送，每天做晨报，第二份每周五下午五点用日程和待办做周报，发到企微。晨报取消。',
   '每天早上八点做晨报，仅这份不读待办且所有渠道都不推送，每周五下午五点用日程和待办做周报，发到企微。晨报取消。',
   '每天做晨报，这份的待办都不读也不推送，每周五下午五点用日程和待办做周报，发到企微。晨报取消。',
