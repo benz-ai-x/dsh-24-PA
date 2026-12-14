@@ -32,6 +32,10 @@ it.each([
   '每天早上八点发晨报，跳过飞书文档授权但保留飞书晨报推送、跳过听记。',
   '每天早上八点发晨报，跳过飞书文档授权但保留该账号的晨报推送。',
   '每天早上八点把晨报发到飞书，跳过飞书文档授权及该账号的文档通知。',
+  '每天早上八点把晨报发到飞书，跳过飞书文档授权和该账号的文档同步还有文档更新通知、企微通知。',
+  '每天早上八点把晨报发到飞书，跳过企微文档授权但保留企微通知、停发其他渠道的文档通知。',
+  '先查企微日程和待办，以后工作日早八点把晨报发到飞书，跳过企微文档授权但保留企微通知、停发其他渠道的文档更新通知。',
+  '每天早上八点发晨报，跳过飞书文档授权但保留飞书收取晨报。',
   '每天早上八点把晨报发到飞书并跳过飞书文档授权但保留飞书收件。',
   '先查企微日程和待办，以后工作日早八点把晨报发到飞书并跳过飞书文档授权但保留飞书收件。',
   '先查企微日程和待办，以后工作日早八点把晨报发到飞书，跳过企微文档授权和该账号的文档通知还有晨报收件。',
@@ -96,11 +100,17 @@ it('同一账号的文档同步和晨报收件都跳过', () => {
     .toMatchObject({kind:'brief',excludedChannels:['feishu']});
 });
 
-it.each(['收件','收取晨报'])('停发其他渠道时保留飞书%s且不能恢复企微或微信偏好', inbox => {
-  const plan = parse('每天早上八点发晨报，跳过飞书文档授权但保留飞书'+inbox+'、停发其他渠道的通知。').at(-1);
+it.each(['飞书收件、','飞书收取晨报、','飞书收件，','飞书收取晨报，','通过飞书收取晨报、'])('停发其他渠道时保留%s且不能恢复企微或微信偏好', inbox => {
+  const plan = parse('每天早上八点发晨报，跳过飞书文档授权但保留'+inbox+'停发其他渠道的通知。').at(-1);
   expect(plan.target).toBe('feishu');
   expect(plan.excludedChannels).toEqual(expect.arrayContaining(['wecom','weixin']));
   expect(plan.excludedChannels).not.toContain('feishu');
+});
+
+it('停发其他渠道之外又明确停发飞书，不恢复收件', () => {
+  const plan = parse('每天早上八点发晨报，跳过飞书文档授权但保留飞书收件、停发其他渠道的通知和飞书的晨报通知。').at(-1);
+  expect(plan.target).toBeUndefined();
+  expect(plan.excludedChannels).toEqual(expect.arrayContaining(['feishu','wecom','weixin']));
 });
 
 it('文档通知后面的晨报通知仍指向该账号', () => {
@@ -139,6 +149,13 @@ it.each(['把语音晨报发到飞书再把文字晨报发到飞书','把语音�
   expect(steps[0].listenOnly).toBeUndefined();
 });
 
+it.each(['语音晨报再把文字版发到飞书、语音版也发到飞书','语音版晨报再把文字版推到飞书、语音版也推到飞书'])('试听后两个版本都要求发送 · %s', send => {
+  const steps = parse('每天早上八点先试听'+send+'。');
+  expect(steps[0].title).toBe('voice');
+  expect(steps[0].listenOnly).toBeUndefined();
+  expect(steps.at(-1).target).toBe('feishu');
+});
+
 it.each(['发送文字版晨报和语音版晨报','发送语音版晨报、发送文字版晨报','发语音晨报也发文字晨报'])('先试听再发两个版本时保留语音建议 · %s', send => {
   const steps = parse('每天早上八点先试听再通过飞书'+send+'。');
   expect(steps[0].title).toBe('voice');
@@ -151,7 +168,7 @@ it.each(['语音晨报','语音版晨报'])('通过飞书发文字，%s只试听
   expect(steps.at(-1)).toMatchObject({kind:'brief',target:'feishu'});
 });
 
-it.each(['通过飞书发送文字版晨报','把文字版晨报发到飞书','只把文字版推到飞书','把文字版推到飞书'])('先试听语音再发送文字时不建议语音投递 · %s', send => {
+it.each(['通过飞书发送文字版晨报','把文字版晨报发到飞书','只把文字版推到飞书','把文字版推到飞书','只发送文字版到飞书'])('先试听语音再发送文字时不建议语音投递 · %s', send => {
   const steps = parse('每天早上八点先试听语音版晨报再'+send+'。');
   expect(steps[0]).toMatchObject({title:'voice',listenOnly:true});
   expect(steps.at(-1)).toMatchObject({kind:'brief',target:'feishu'});

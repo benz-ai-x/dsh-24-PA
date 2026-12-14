@@ -200,10 +200,12 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
           const sent = choice.split('试听').find(explicitDelivery) ?? '';
           const written = /(?:发送?|把|将)文字(?:版)?(?:(?:工作)?(?:晨报|早报)|(?=推|发|投递))/.exec(sent);
           const earlier = sent.slice(0, written?.index);
+          const voiceVersion = /语音版(?:也)?(?:发送?|推送?|投递)/.exec(sent);
           const sendsBoth = written && (voiceBrief.test(sent.slice(written.index))
+            || voiceVersion && explicitDelivery(sent.slice(voiceVersion.index).split('、', 1)[0]!)
             || new RegExp('发送?' + voiceBrief.source).test(earlier)
             || voiceBrief.test(earlier) && explicitDelivery(earlier));
-          if (choice.includes('只发文字') || written && !sendsBoth) {
+          if (/只发送?文字/.test(choice) || written && !sendsBoth) {
             spoken = false;
             continue;
           }

@@ -50,8 +50,7 @@ try {
   const value = id => evaluate(selector(id) + '.value');
   const label = id => evaluate(selector(id) + '.innerText');
   const primary = async id => {
-    await wait(id);
-    assert.ok(await evaluate(selector(id) + ".matches('.pa24-primary')"), 'primary action ' + id);
+    await waitFor(visible(id) + ' && ' + selector(id) + ".matches('.pa24-primary')", 'primary action ' + id, 12000);
     await click(id);
   };
   const enter = async (text, button = false) => {

@@ -90,6 +90,7 @@ const instruction = (clause: string) => clause.trim().replace(polite, '').replac
 const keepsDestination = (text: string) => stopOtherRoutes.test(text)
   || text.split(actionBoundary).every(action => !action.trim() || textOnly.test(action.trim().replace(polite, '')));
 const inboxTerm = /收件|收取|渠道/;
+const withoutDocumentNotices = (text: string) => text.replace(/文档(?:更新)?通知/g, '文档');
 const inboxItems = (text: string) => text.split(/还有|但/).flatMap(part => part.split(listBoundary));
 function heldDelivery(clause: string) {
   const text = instruction(clause);
@@ -97,7 +98,7 @@ function heldDelivery(clause: string) {
   if (stopAll.test(text) || heldVia.test(text)) return true;
   const skipped = skippedChannel.exec(text);
   if (skipped) {
-    const object = text.slice(skipped.index).split('但保留', 1)[0]!.replace(/文档(?:更新)?通知/g, '文档');
+    const object = withoutDocumentNotices(text.slice(skipped.index).split('但保留', 1)[0]!);
     const inbox = inboxItems(object).some(part => !part.includes('文档') && inboxTerm.test(part));
     return sending.test(object) || inbox
       || !(dataRequest(object) || object.includes('文档'));
@@ -118,8 +119,14 @@ const accountReference = /(?:该|这个)(?:账号|平台)/;
 const nextRestriction = /、(?:停发|跳过)/;
 const retainedItem = new RegExp('但保留[^、]+(?=' + nextRestriction.source + '(?!' + remainingRoutes + '))', 'g');
 const inboxBrief = '(?:工作)?(?:晨报|早报)';
-const onlyInbox = new RegExp('但保留(' + channel + ')的?(?:(?:收取|接收)' + inboxBrief
-  + '|' + inboxBrief + '?(?:收件|推送|通知))、停发' + remainingRoutes);
+const keepInbox = '但保留(?:通过)?(' + channel + ')的?';
+const receiveBrief = '(?:收取|接收)' + inboxBrief;
+const retainedBrief = new RegExp(keepInbox + receiveBrief + actionEnd);
+// Only a complete stop on the other inboxes limits delivery. Stopping
+// document notices, for example, does not redirect a morning brief.
+const onlyInbox = new RegExp(keepInbox + '(?:' + receiveBrief + '|' + inboxBrief + '?(?:收件|推送|通知))'
+  + '、停发' + remainingRoutes + '(?:的?' + inboxBrief + '?(?:通知|推送|投递|发送))?'
+  + '(?:' + conjunction + '(.+))?' + actionEnd);
 const nextStop = new RegExp('、(?=停发' + channel + ')');
 function recipientNames(clause: string) {
   if (!skippedChannel.test(clause)) return clause;
@@ -131,7 +138,7 @@ function recipientNames(clause: string) {
     if (/^的?文档/.test(object)) {
       // “文档更新通知” belongs to the document. A coordinated “晨报通知”
       // can refer to this account only before the next account is named.
-      const rest = inboxItems(object).slice(1).join(' ');
+      const rest = withoutDocumentNotices(inboxItems(object).slice(1).join(' '));
       if (!sending.test(rest) && !inboxTerm.test(rest)) return '';
     }
     return auth;
@@ -350,7 +357,13 @@ export const sending = new RegExp(declinedSend.source + '|' + deliveryVerb.sourc
 export const local = /(?:仅|只)(?:在|限于|留在)?(?:本地|工作区)|(?:仅|只)(?:在|限于)(?:当前|我的|本)?工作区|(?:仅|只)(?:保留|保存|存|留)|(?:保存|留|存)(?:在|到|于)?(?:当前|我的|本)?工作区|工作区(?:内)?(?:保存|留存)|本地保存|save locally|(?:workspace|local|save)[ -]only|save (?:it )?(?:to|in) (?:my |the )?workspace/i;
 
 export function deliveryScope(input: string[]) {
-  const clauses = input.map(deliveryInstruction);
+  const clauses: string[] = [];
+  for (const clause of input.map(deliveryInstruction)) {
+    const previous = clauses.at(-1);
+    if (previous && skippedChannel.test(previous) && clause.startsWith('停发') && onlyInbox.test(previous + '、' + clause)) {
+      clauses[clauses.length - 1] += '、' + clause;
+    } else clauses.push(clause);
+  }
   // “发到飞书并停止定时推送到企微” has two independent predicates.
   // Use the same split for the destination and the exclusions, in either order.
   const paused = (c: string) => pausedDelivery.test(c.replace(reportReference,'')) || pausedNotice(c);
@@ -451,10 +464,19 @@ export function deliveryScope(input: string[]) {
   const excluded = new Set<Channel>();
   let retainedInbox: string | undefined;
   for (const clause of clauses) {
-    const inbox = skippedChannel.test(clause) && onlyInbox.exec(clause)?.[1];
-    if (!inbox) continue;
-    retainedInbox = inbox;
-    for (const name of names) if (!channels[name].test(inbox)) excluded.add(name);
+    if (!skippedChannel.test(clause)) continue;
+    const only = onlyInbox.exec(clause);
+    if (!only) {
+      retainedInbox = retainedBrief.exec(clause)?.[1] ?? retainedInbox;
+      continue;
+    }
+    retainedInbox = only[1]!;
+    const additional = inboxItems(withoutDocumentNotices(only[2] ?? ''));
+    for (const name of names) {
+      const alsoStopped = additional.some(item => channels[name].test(item)
+        && /(?:通知|推送|投递|发送|收件)[了吧啦！!\s]*$/.test(item) && !continuedDestination.test(item));
+      if (!channels[name].test(retainedInbox) || alsoStopped) excluded.add(name);
+    }
   }
   for (const clause of [...parts.filter(c => refused(c) || paused(c)), ...followingPauses]) {
     const delivery = sending.test(clause);
