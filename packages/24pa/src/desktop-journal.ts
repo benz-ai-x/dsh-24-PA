@@ -6,6 +6,7 @@ import { readLedgerOwner } from './repo/ledger.js';
 import { canonical } from './memory-model.js';
 import { desktopProof, isDesktopWork } from './desktop-work.js';
 import type { WorkItemRow } from './repo/work.js';
+import { applicationSchedule, type AppSchedule } from './skill-app-draft.js';
 
 export interface DesktopScope {
   db: PaDb;
@@ -24,6 +25,7 @@ export interface DesktopItem {
   time?: string;
   end?: string;
   defaultMinutes?: number;
+  reminderMinutes?: number;
   repeat?: 'daily' | 'weekdays';
   target?: 'feishu' | 'wecom';
   sourceId?: string;
@@ -34,6 +36,7 @@ export interface DesktopItem {
   body?: string;
   workId?: string;
   planId?: string;
+  briefSchedule?: AppSchedule;
 }
 
 type Origin = 'chat' | 'panel';
@@ -125,7 +128,7 @@ const scoped = 'owner_open_id = $1 and session_id = $2';
 const outdated = () => new Error('交办已在别处修改，请刷新并核对最新内容。');
 const locked = () => new Error('事项已由业务受理，不能用本地撤销修改。请先核对原回执，再单独预览和确认变更。');
 const present = (value: unknown): value is string => typeof value === 'string' && !!value.trim() && !value.includes('\0');
-const fields = new Set(['id', 'kind', 'title', 'date', 'time', 'end', 'defaultMinutes', 'repeat', 'target', 'sourceId', 'quote', 'destinationId', 'done', 'paused', 'body', 'workId', 'planId']);
+const fields = new Set(['id', 'kind', 'title', 'date', 'time', 'end', 'defaultMinutes', 'reminderMinutes', 'repeat', 'target', 'sourceId', 'quote', 'destinationId', 'done', 'paused', 'body', 'workId', 'planId', 'briefSchedule']);
 const ids = (step: DesktopStep) => [...new Set([...step.before, ...step.after].map(item => item.id))];
 const bound = (item?: DesktopItem) => !!(item?.workId || item?.planId);
 const key = (scope: DesktopScope) => [scope.owner, scope.sessionId];
@@ -146,10 +149,14 @@ function validate(item: DesktopItem) {
     || (day !== undefined && (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)
       || !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day))
     || [item.time, item.end].some(t => t !== undefined && (typeof t !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))
+    || (item.reminderMinutes !== undefined && (item.kind !== 'event' || !Number.isInteger(item.reminderMinutes)
+      || item.reminderMinutes < 0 || item.reminderMinutes > 1440))
     || (item.defaultMinutes !== undefined && (item.kind !== 'event' || !item.time || !item.end
       || !Number.isSafeInteger(item.defaultMinutes) || item.defaultMinutes < 1 || item.defaultMinutes > 1440
       || clockMinutes(item.end) - clockMinutes(item.time) !== item.defaultMinutes))
     || (item.repeat !== undefined && !['daily', 'weekdays'].includes(item.repeat))
+    || (item.briefSchedule !== undefined && (item.kind !== 'brief'
+      || !isDeepStrictEqual(applicationSchedule(item.briefSchedule, ''), item.briefSchedule)))
     || (item.target !== undefined && !['feishu', 'wecom'].includes(item.target))
     || [item.done, item.paused].some(v => v !== undefined && typeof v !== 'boolean')
     || (item.body !== undefined && typeof item.body !== 'string')

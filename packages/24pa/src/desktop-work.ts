@@ -13,7 +13,7 @@ import type { ActionVerdict } from './work-authorization.js';
 export interface DesktopApproval {
   sessionId: string; workspaceId: string; owner: string; requestId: string;
   itemId: string; draftHash: string; revision: number; target: SourceTarget; timeZone: string;
-  summary: string; start?: string; durationMinutes?: number; due?: string;
+  summary: string; start?: string; durationMinutes?: number; reminderMinutes?: number; due?: string;
 }
 
 /** Localized only at the panel boundary, never as part of a work proof. */
@@ -75,7 +75,7 @@ export function desktopProof(item: WorkItemRow) {
 
 export function desktopArgs(proof: DesktopApproval) {
   return { action: desktopAction(proof), sourceId: proof.target.sourceId, summary: proof.summary,
-    ...(proof.target.domain === 'calendar' ? { timeZone: proof.timeZone, start: proof.start, durationMinutes: proof.durationMinutes, reminderMinutes: [5] }
+    ...(proof.target.domain === 'calendar' ? { timeZone: proof.timeZone, start: proof.start, durationMinutes: proof.durationMinutes, reminderMinutes: [proof.reminderMinutes ?? 5] }
       : proof.due ? { due: proof.due } : {}),
     _sourceTarget: proof.target,
     _authorization: { desktop: { itemId: proof.itemId, revision: proof.revision, requestId: proof.requestId } } };

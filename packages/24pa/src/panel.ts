@@ -45,6 +45,8 @@ export const PANEL_RPC = {
     reminders: 'reminders',
     digests: 'digests',
     skillsCatalog: 'skills.catalog',
+    appCompose: 'apps.compose',
+    appPreview: 'apps.preview',
     skillsInspect: 'skills.inspect',
     skillsExport: 'skills.export',
     skillsPackage: 'skills.package',
@@ -109,6 +111,7 @@ export const PANEL_RPC = {
     workChange: 'work.change',
     workRecheck: 'work.recheck',
     skillChange: 'skill.change',
+    appChange: 'app.change',
     skillRun: 'skill.run',
     budgetRelease: 'budget.release',
     planChange: 'plan.change',
@@ -154,6 +157,8 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
             if (endpoint === E.configEvidence) return respond({ ok: true, value: await runtime.configurationEvidence(payload.workspaceBinding) });
             if (endpoint === E.configImpact) return respond({ ok: true, value: await runtime.configurationImpact((payload.config ?? {}) as Record<string, unknown>, (payload.secretKeys ?? []) as string[], requiredBinding(payload)) });
             if (endpoint === E.skillsCatalog) return respond({ ok: true, value: await runtime.skillManagement.list(payload.workspaceBinding) });
+            if (endpoint === E.appCompose) return respond({ ok: true, value: await runtime.applications.compose(payload) });
+            if (endpoint === E.appPreview) return respond({ ok: true, value: await runtime.applications.preview(payload) });
             if (endpoint === E.skillsInspect) return respond({ ok: true, value: await runtime.skillManagement.inspect(payload.id, payload.workspaceBinding) });
             if (endpoint === E.skillsExport) return respond({ ok: true, value: await runtime.skillManagement.exportMarkdown(payload.id, payload.fingerprint, payload.workspaceBinding, typeof payload.versionId === 'string' ? payload.versionId : undefined) });
             if (endpoint === E.skillsPackage) return respond({ ok: true, value: typeof payload.id === 'string' && payload.id.startsWith('managed:')
@@ -288,6 +293,7 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   [PANEL_RPC.actions.healthTestCleanup]: (runtime, payload) => runtime.connectionTest(payload, 'cleanup'),
   [PANEL_RPC.actions.healthIdentityAccept]: (runtime, payload) => runtime.acceptWecomIdentity(payload),
   [PANEL_RPC.actions.skillChange]: (runtime, payload) => runtime.changeSkill(payload),
+  [PANEL_RPC.actions.appChange]: (runtime, payload) => runtime.applications.change(payload),
   [PANEL_RPC.actions.skillRun]: (runtime, payload) => runtime.runSkill(payload),
   [PANEL_RPC.actions.sourceCheck]: (runtime, payload) => runtime.checkSource(payload),
   [PANEL_RPC.actions.calendarVerify]: (runtime, payload) => runtime.verifyCalendar(payload),

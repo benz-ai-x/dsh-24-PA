@@ -236,3 +236,16 @@ it.each([
   expect(result.nextStep).toContain(guidance);
   expect(result.nextStep).not.toMatch(/扫码|授权管理/);
 });
+
+it('未指定渠道的晨报沿用新计划偏好，不覆盖明示渠道，个人微信留给电脑端核对', async () => {
+  await f.rt.updateWorkspaceConfig({ preferences: { notify: 'wecom' } }, f.rt.workspaceBinding);
+  user('每天八点发晨报');
+  expect(await morning()).toMatchObject({ channel: 'wecom' });
+  user('每天八点请在飞书发晨报');
+  expect(await setup({ action: 'setup_preview', goal: 'morning', time: '08:00', channel: 'feishu' })).toMatchObject({ channel: 'feishu' });
+  await f.rt.updateWorkspaceConfig({ preferences: { notify: 'weixin' } }, f.rt.workspaceBinding);
+  user('每天八点发晨报');
+  expect(await morning()).toMatchObject({ state: 'blocked', channel: 'weixin', nextStep: expect.stringContaining('电脑端') });
+  expect(f.rt.config.notifyChannel).toBe('feishu');
+  expect(await f.rt.repos.digests.listPlans()).toEqual([]);
+});

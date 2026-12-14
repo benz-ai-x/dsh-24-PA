@@ -92,3 +92,13 @@ it.each([false, true])('微信提醒按受理时的权限办理，切换后当�
     expect(await f.rt.work({ action: 'digest_list' }, changed)).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: [] });
   } finally { await f.cleanup(); }
 });
+
+it('微信远程会话不能通过偏好默认选择微信为新计划接收位置', async () => {
+  const f = conversation();
+  f.plans.draft = vi.fn(async () => ({ form: {}, configuration: { delivery: { channel: 'weixin' } } }));
+  f.plans.creationPreview = vi.fn();
+  await expect(f.service.enable({ kind: 'evening' }, f.item)).rejects.toBeInstanceOf(WeixinPlanRefusal);
+  expect(f.plans.draft).toHaveBeenCalledOnce();
+  expect(f.plans.creationPreview).not.toHaveBeenCalled();
+  expect(f.plans.change).not.toHaveBeenCalled();
+});

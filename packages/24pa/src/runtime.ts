@@ -22,6 +22,7 @@ import { TaskPlanAccess, taskPlanFingerprint, planAuthorizationScope, itemReadAl
 import { assertPlanRun } from './plan-run-access.js';
 import { bridgeScheduleService } from './schedule-bridge.js';
 import { TaskPlanService } from './task-plan-service.js';
+import { SkillApplications } from './skill-applications.js';
 import { projectMeeting } from './project-meeting.js';
 import { ProjectConversation, reviewProject } from './project-conversation.js';
 import { SetupConversation } from './setup-conversation.js';
@@ -51,6 +52,7 @@ import { createRequire } from 'node:module';
 import { link, lstat, mkdir, mkdtemp, readdir, realpath, rmdir, stat, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, NativeScheduleService, SessionTitleService, AgentRegistry, ProfileContextService } from './host.js';
+import { draftDefaults, quietUntil } from './preferences.js';
 import { ApplicationSamples, sampleHistory } from './application-sample.js';
 import { installationHost, inspectComponents } from './installation.js';
 import { VendorClis, CliUnavailableError, CLI_SOURCE_LABELS, hasOfficialConnectors, unusableCli, type CliLocation, type PackageResolver, type VendorCli } from './cli-source.js';
@@ -798,6 +800,7 @@ export class PaRuntime {
   readonly skillPackages: SkillPackages;
   readonly skillRuns: SkillRuns;
   readonly taskPlans: TaskPlanService;
+  readonly applications: SkillApplications;
   private readonly planConversation: PlanConversation;
   private readonly projectConversation = new ProjectConversation();
 
@@ -854,6 +857,7 @@ export class PaRuntime {
         .filter(row => row.enabled && row.access === 'readwrite')
         .map(({ id, name, domain, platform }) => ({ id, name, domain, platform })) : [];
       const scope = { workspaceId, sessionId, owner, db: this.dbRef, authority, timeZone, destinations, meetingDurationMinutes: sources.meetingDurationMinutes,
+        defaults: draftDefaults(this.config.preferences, sources),
         planSessionId: this.accessSessionId ?? undefined, active };
       const readWecom = (message?: { id: string; text: string }) => this.independentRead.run({
         ...scope, ...this.wecomReadContext(),
@@ -1243,9 +1247,17 @@ export class PaRuntime {
         legacyDelivery: { channel: this.config.mode === 'demo' ? 'local' : this.config.notifyChannel,
           target: this.config.mode === 'demo' ? this.accessSessionId : this.config.notifyChannel === 'feishu' ? this.config.ownerOpenId : null,
           configurationKey: taskPlanFingerprint([this.planConversationAuthority(), this.sourceConnectionHash(this.config.notifyChannel)]) },
+        newPlanChannel: this.config.preferences?.notify,
         deliveryChannel: this.config.notifyChannel === 'wecom' ? 'wecom' as const : this.config.ownerOpenId ? 'feishu' as const : 'none' as const } : null;
     this.taskPlans = new TaskPlanService({ context: planContext, skills: this.skillRuns, management: this.skillManagement,
       lifecycle: this.digest.plans, access: this.taskPlanAccess, gate: (key, work) => this.gate(key, work) });
+    this.applications = new SkillApplications({
+      context: () => this.repos && this.workspaceBinding && this.config
+        ? { repos: this.repos, binding: this.workspaceBinding, config: this.config, permission: this.skillPermissionHash() } : null,
+      lease: work => this.executions.run(work), gate: (key, work) => this.gate(key, work),
+      packages: this.skillPackages, management: this.skillManagement, plans: this.taskPlans, runs: this.skillRuns,
+      registry: this.sourceRegistry, calendar: this.sourceCalendar, todo: this.sourceTodo, refresh: () => this.readBusinessSkills(),
+    });
     this.planConversation = new PlanConversation({ plans: this.taskPlans,
       guidedMorning: (id, sessionId) => this.setupConversation.guidedMorning(id, sessionId),
       context: () => { const context = planContext(); return context ? { ...context, authority: this.planConversationAuthority() } : null; },
@@ -2740,7 +2752,10 @@ export class PaRuntime {
       const search = await this.memory!.prepareSearch(), binding = this.workspaceBinding, tz = this.config?.timeZone ?? 'Asia/Shanghai';
       return () => {
         if (binding !== this.workspaceBinding || tz !== (this.config?.timeZone ?? 'Asia/Shanghai')) throw new Error('工作区或通知时区已变化，请重新核验。');
-        const timestamp = Date.now(), vacation = search({ topic: '休假', mode: 'facts', limit: 20 }, timestamp);
+        const timestamp = Date.now();
+        const until = quietUntil(this.config?.preferences, tz, timestamp);
+        if (until) return until;
+        const vacation = search({ topic: '休假', mode: 'facts', limit: 20 }, timestamp);
         for (const record of vacation.records) {
           if (record.status !== 'confirmed') continue;
           const end = record.validUntil ? new Date(record.validUntil) : null;
@@ -7165,6 +7180,8 @@ export class PaRuntime {
         ? {
           path: this.workspace.statePath,
           config: this.config,
+          ...(this.config?.storage === 'sqlite' ? { preferenceSources: effectiveSources(this.config),
+            preferenceSourcesHash: sourceConfigurationFingerprint(effectiveSources(this.config)) } : {}),
           loadedAt: this.loadedAt,
           configError: this.configError,
           sourceHash: this.sourceHash,

@@ -97,6 +97,20 @@ export class SourceRegistry {
       && (proof.evidence.state !== 'verified' || this.deps.evidenceCurrent?.(proof.evidence) !== false);
   }
 
+  /** A trial preview can only describe a previously verified read boundary.
+   * The adapter still binds and checks again when the owner actually runs it. */
+  async storedReadTarget(id: string): Promise<SourceTarget | null> {
+    const source = effectiveSources(this.deps.config()).entries.find(s => s.id === id);
+    const repo = this.deps.repo(), row = await repo.get(id), stored = await repo.evidence(id);
+    if (!source?.enabled || !row || !stored || !this.validEvidence(source, row, stored)) return null;
+    const proof = stored.evidence;
+    if (proof.state !== 'verified' || proof.capabilities.read !== 'allowed' || !proof.identity || !proof.resource) return null;
+    return { sourceId: id, domain: source.domain, platform: source.platform,
+      identity: proof.identity, identityKey: sourceIdentityKey(proof.identity), resource: proof.resource,
+      registrationRevision: row.revision, scopeHash: row.scope_hash, connectionHash: stored.connection_hash,
+      selectedBy: 'explicit', permission: { capability: 'read', verdict: 'allowed' }, checkedAt: proof.checkedAt };
+  }
+
   async check(id: string): Promise<SourceEvidence> {
     return this.deps.gate(`source-check:${id}`, async () => {
       await this.synchronize();

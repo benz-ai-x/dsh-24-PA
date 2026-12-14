@@ -1,3 +1,4 @@
+import { DEFAULT_PREFERENCES, validatePreferences, type Preferences } from './preferences.js';
 import { DEFAULT_BUDGET, validateBudget, type BudgetConfig } from './model-budget.js';
 import { createHash } from 'node:crypto';
 import { agentsMdTemplate } from './prompts.js';
@@ -87,6 +88,7 @@ export interface PaConfig {
    * existing files; choosing an engine makes its own fields required.
    */
   tts: TtsConfig;
+  preferences: Preferences;
 }
 
 /** TTS 引擎（spec 2.3/F19）：none＝语音关闭（默认，存量配置零影响）。 */
@@ -100,6 +102,7 @@ export interface TtsConfig {
   volcKeyEnv: string;
   /** Melo 部署目录（含合成脚本、venv 与模型文件）。 */
   meloDir: string;
+  speed?: number;
 }
 
 /** 豆包云首发五音色（2026-10-17 全部经生产 unidirectional 真机合成验证；自定义 ID 经格式校验放行）。 */
@@ -206,6 +209,7 @@ export const DEFAULT_CONFIG: PaConfig = {
   enabledWorkers: ['memo'],
   workerModels: {},
   budget: DEFAULT_BUDGET,
+  preferences: DEFAULT_PREFERENCES,
   extraLocalTools: [],
   extraBusinessSkills: [],
   tts: { engine: 'none', voice: '', volcKeyEnv: '', meloDir: '' },
@@ -221,8 +225,8 @@ function validateTts(raw: unknown): TtsConfig {
   if (raw === undefined) return { ...DEFAULT_TTS };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ConfigError('tts 必须是对象。');
   const input = raw as Record<string, unknown>;
-  const unknownKeys = Object.keys(input).filter(k => !(k in DEFAULT_TTS));
-  if (unknownKeys.length) throw new ConfigError(`tts 只接受 ${Object.keys(DEFAULT_TTS).join('、')} 字段。`);
+  const unknownKeys = Object.keys(input).filter(k => k !== 'speed' && !Object.hasOwn(DEFAULT_TTS, k));
+  if (unknownKeys.length) throw new ConfigError(`tts 只接受 ${[...Object.keys(DEFAULT_TTS), 'speed'].join('、')} 字段。`);
   for (const key of Object.keys(DEFAULT_TTS) as (keyof TtsConfig)[]) {
     if (input[key] !== undefined && typeof input[key] !== 'string') throw new ConfigError(`tts.${key} 必须为字符串。`);
   }
@@ -234,6 +238,12 @@ function validateTts(raw: unknown): TtsConfig {
     volcKeyEnv: (input.volcKeyEnv ?? '') as string,
     meloDir: (input.meloDir ?? '') as string,
   };
+  if (input.speed !== undefined) {
+    if (typeof input.speed !== 'number' || !Number.isInteger(input.speed * 10) || input.speed < 0.7 || input.speed > 1.5) {
+      throw new ConfigError('tts.speed 请填写 0.7–1.5 的倍速，步长 0.1。');
+    }
+    tts.speed = input.speed;
+  }
   // 非空即校验格式（切换引擎时保留他引擎残留值不报错，但格式必须合法）。
   if (tts.volcKeyEnv && !ENV_NAME.test(tts.volcKeyEnv)) throw new ConfigError('tts.volcKeyEnv 应填写环境变量名称（大写字母、数字、下划线）。');
   if (tts.voice && !VOLC_VOICE_ID.test(tts.voice)) throw new ConfigError('tts.voice 应填写豆包语音合成 2.0 音色 ID（如 zh_female_cancan_uranus_bigtts）。');
@@ -342,6 +352,8 @@ export function validateConfig(raw: unknown): PaConfig {
     throw new ConfigError(`extraLocalTools 只接受不重复的 ${DELEGATION_EXTRA_TOOLS.join('、')}、${EXTRA_MCP_WILDCARDS.join('、')} 或 ${EXTRA_MCP_SERVERS.map(server => `${mcpToolPrefixOf(server.name)}<工具名>`).join('、')}。`);
   }
   const tts = validateTts(input.tts);
+  let preferences: Preferences;
+  try { preferences = validatePreferences(input.preferences); } catch (error) { throw new ConfigError((error as Error).message); }
   let sources: SourceConfiguration | null;
   try { sources = validateSources(input.sources); } catch (error) { throw new ConfigError((error as Error).message); }
   const config: PaConfig = {
@@ -365,6 +377,7 @@ export function validateConfig(raw: unknown): PaConfig {
     maxWorkers: maxWorkers as number,
     diagnosticRetentionDays: diagnosticRetentionDays as number,
     enabledWorkers: enabledWorkers as string[],
+    preferences,
     budget: validateBudget(input.budget),
     workerModels: workerModels as PaConfig['workerModels'],
     extraLocalTools: extraLocalTools as string[],
@@ -444,6 +457,7 @@ export const CONFIG_FIELDS: readonly ConfigFieldDescriptor[] = [
   { name: 'tasklistId', group: 'resources', label: '任务清单（tasklistId）', kind: 'string', formAllowed: true, default: DEFAULT_CONFIG.tasklistId },
   { name: 'calendarId', group: 'resources', label: '本人日历（calendarId）', kind: 'string', formAllowed: true, default: DEFAULT_CONFIG.calendarId },
   { name: 'sources', group: 'resources', label: '日历与待办来源（sources）', kind: 'string', formAllowed: true, default: DEFAULT_CONFIG.sources },
+  { name: 'preferences', group: 'runtime', label: '个人偏好（preferences）', kind: 'string', formAllowed: true, default: DEFAULT_CONFIG.preferences },
   { name: 'timeZone', group: 'runtime', label: '时区（timeZone）', kind: 'string', formAllowed: true, default: DEFAULT_CONFIG.timeZone },
   { name: 'maxWorkers', group: 'runtime', label: '并行上限（maxWorkers）', kind: 'number', formAllowed: true, default: DEFAULT_CONFIG.maxWorkers },
   { name: 'diagnosticRetentionDays', group: 'runtime', label: '详细诊断保留天数（diagnosticRetentionDays）', kind: 'number', formAllowed: true, default: DEFAULT_CONFIG.diagnosticRetentionDays },
@@ -454,6 +468,7 @@ export const CONFIG_FIELDS: readonly ConfigFieldDescriptor[] = [
   { name: 'extraBusinessSkills', group: 'runtime', label: '业务 skill 放行面（extraBusinessSkills）', kind: 'list', formAllowed: true, default: DEFAULT_CONFIG.extraBusinessSkills },
   { name: 'tts', group: 'tts', label: '语音 TTS（tts）', kind: 'string', formAllowed: true, default: DEFAULT_CONFIG.tts },
   { name: 'tts.engine', group: 'tts', label: 'TTS 引擎（tts.engine）', kind: 'enum', options: [{ value: 'none', label: '关闭' }, { value: 'melo', label: 'Melo 本地' }, { value: 'volcengine', label: '豆包云' }], formAllowed: false, default: DEFAULT_CONFIG.tts.engine }, // dotted tts.* fields describe structure; updatability rides the top-level 'tts' entry
+  { name: 'tts.speed', group: 'tts', label: '语速（tts.speed）', kind: 'number', formAllowed: false, default: 1 },
   { name: 'tts.voice', group: 'tts', label: '音色（tts.voice）', kind: 'enum', options: VOLC_TTS_VOICES.map(v => ({ value: v.id, label: v.label })), formAllowed: false, default: DEFAULT_CONFIG.tts.voice },
   { name: 'tts.volcKeyEnv', group: 'tts', label: '豆包密钥环境变量名（tts.volcKeyEnv）', kind: 'string', formAllowed: false, default: DEFAULT_CONFIG.tts.volcKeyEnv },
   { name: 'tts.meloDir', group: 'tts', label: 'Melo 部署目录（tts.meloDir）', kind: 'string', formAllowed: false, default: DEFAULT_CONFIG.tts.meloDir },

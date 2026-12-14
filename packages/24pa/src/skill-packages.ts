@@ -93,6 +93,8 @@ export class SkillPackages {
       try {
         const version = await this.version(ctx, entry, entry.draft_version);
         return { ...base,
+        ...((version.definition?.metadata?.application as { version?: number } | undefined)?.version === 1
+          && !['disabled', 'deleted'].includes(entry.status) ? { applicationEditor: true } : {}),
         status: version.validation_error ? 'error' as const : 'loaded' as const, error: version.validation_error,
         description: version.definition?.description ?? '未完成草稿', verification: await ctx.repo.verification(entry.id, version.id),
         type: this.type(version.definition), track: String(version.definition?.metadata?.track ?? 'agent') };
@@ -146,10 +148,10 @@ export class SkillPackages {
     return (await this.version(ctx, entry, versionId)).package_data;
   }
 
-  async change(input: Record<string, unknown>, copiedPackage?: SkillPackage | (() => Promise<SkillPackage>)) {
+  async change(input: Record<string, unknown>, copiedPackage?: SkillPackage | (() => Promise<SkillPackage>), applicationReceipt?: string) {
     const ctx = this.context(input.workspaceBinding);
     if (typeof input.requestId !== 'string' || !/^[a-zA-Z0-9-]{16,100}$/.test(input.requestId)) throw new Error('缺少有效的操作标识。');
-    const requestHash = skillHash(JSON.stringify(input));
+    const requestHash = applicationReceipt ?? skillHash(JSON.stringify(input));
     const repeated = await ctx.repo.repeated(input.requestId, requestHash);
     if (repeated) { this.refresh(); return { entry: repeated, repeated: true, warnings: await this.reconcilePlans() }; }
     const op = String(input.op);

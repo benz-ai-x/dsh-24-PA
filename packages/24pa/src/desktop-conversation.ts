@@ -16,6 +16,7 @@ export interface DesktopContext extends DesktopScope {
   authority: string;
   timeZone: string;
   meetingDurationMinutes?: number | null;
+  defaults?: Parameters<typeof prepareDrafts>[5];
   destinations?: { id: string; name: string; domain: string; platform: string }[];
 }
 
@@ -124,7 +125,7 @@ export class DesktopConversation {
       return commit('首次交办', [...state.items, ...steps]);
     }
     if (message && op === 'prepare') {
-      const items = prepareDrafts(state.items, message, input.drafts, today, scope.meetingDurationMinutes);
+      const items = prepareDrafts(state.items, message, input.drafts, today, scope.meetingDurationMinutes, scope.defaults);
       return commit('交办 · ' + (items.length - state.items.length) + ' 项', items);
     }
     if (message && op === 'adjust') {

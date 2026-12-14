@@ -12,6 +12,7 @@ import { planSettings, planSettingsForm } from './task-plan-settings.js';
 
 interface PlanContext extends PlanMigrationContext {
   sessionId: string; repos: Repos;
+  newPlanChannel?: PlanMigrationContext['deliveryChannel'] | null;
   legacyDelivery?: { channel: string; target: string | null; configurationKey: string };
 }
 interface TaskPlanServiceDeps {
@@ -139,7 +140,13 @@ export class TaskPlanService {
   }
   async draft(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding);
+    // Never substitute today's preference into an existing plan, a migration,
+    // a confirmed recipient, or an explicit workspace-only delivery.
+    const preference = !input.id && !input.planId ? context.newPlanChannel : null;
     const form = input.preset ? taskPlanPreset(input, context) : { ...input };
+    if (preference && input.delivery === undefined) {
+      form.delivery = { channel: preference, mode: 'always', voice: false, overrideQuiet: false };
+    }
     let legacySkillName: string | undefined;
     if (input.skill) {
       const name = String(input.skill), catalog = await this.deps.management.list(context.binding);

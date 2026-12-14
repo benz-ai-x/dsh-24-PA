@@ -14,6 +14,8 @@ import { emptyBusinessReadScope, mergeBusinessReadScopes, type BusinessReadScope
 
 export type SkillRunStatus = 'pending' | 'running' | 'waiting' | 'stopping' | 'completed' | 'failed' | 'stopped' | 'timed_out' | 'needs_reconciliation';
 export interface SkillRunSnapshot {
+  /** A tools-free application trial, bound to its original package and observations. */
+  applicationTrial?: { coverage: string[] };
   name: string;
   definition: SkillDefinitionLike;
   package: SkillPackage;

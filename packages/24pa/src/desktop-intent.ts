@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { clockMinutes, localDay as calendarDay } from './calendar-time.js';
+import type { draftDefaults } from './preferences.js';
 import { matchAdjustment } from './desktop-selection.js';
 import type { DesktopItem, DesktopState } from './desktop-journal.js';
 
@@ -62,7 +63,7 @@ export function desktopGaps(items: DesktopItem[]) {
       else if (items.some(other => other.id !== item.id && other.kind === 'event' && other.date === item.date &&
         other.time && other.end && item.time! < other.end && item.end! > other.time)) gap('与另一项日程重叠，请核对时间。');
     }
-    if (item.kind === 'brief' && (!item.time || !item.repeat || !item.target)) gap('请补充晨报时间、频率和本人接收渠道中缺少的部分。');
+    if (item.kind === 'brief' && !item.briefSchedule && (!item.time || !item.repeat || !item.target)) gap('请补充晨报时间、频率和本人接收渠道中缺少的部分。');
     if (item.target && item.kind !== 'access' && items.some(other => other.kind === 'access' && other.target === item.target && other.paused)) {
       gap('对应应用已暂缓，草稿保留。');
     }
@@ -72,7 +73,7 @@ export function desktopGaps(items: DesktopItem[]) {
 
 /** The model identifies spans and normalizes civil times. Neither its object
  * identifiers nor its assumptions about permissions enter the ledger. */
-export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, drafts: unknown, today: string, defaultMinutes?: number | null) {
+export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, drafts: unknown, today: string, defaultMinutes?: number | null, defaults?: ReturnType<typeof draftDefaults>) {
   if (!Array.isArray(drafts) || !drafts.length || drafts.length > 32) throw new Error('请按原话逐项列出交办。');
   const result = items.slice(), spans = new Map<string, string[]>();
   let inherited: string | undefined;
@@ -90,6 +91,14 @@ export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, draft
     if (kind === 'access' && result.some(item => item.kind === kind && item.target === target)) continue;
     const item: Omit<DesktopItem, 'id'> = { kind, title, quote, sourceId: message.id };
     if (target) item.target = target;
+    if (kind === 'event' && defaults && defaults.reminderMinutes !== 5) item.reminderMinutes = defaults.reminderMinutes;
+    if (defaults && (kind === 'event' || kind === 'todo') && write.test(quote)) {
+      const preferred = kind === 'event' ? defaults.calendar : defaults.todo;
+      // A local draft remains local. Only apply the preference to an explicit
+      // sync request, and never replace a platform named by the owner.
+      if (preferred && !target && !patterns.feishu.test(quote) && !patterns.wecom.test(quote)) item.target = preferred.platform;
+      if (preferred?.id && item.target === preferred.platform) item.destinationId = preferred.id;
+    }
     if (kind === 'event' || kind === 'todo') {
       const explicit = /后天/.test(quote) ? onDay('tomorrow', onDay('tomorrow', today)!) :
         /明天|明日|tomorrow/i.test(quote) ? 'tomorrow' : /今天|今日|today/i.test(quote) ? 'today' : raw.day;
