@@ -49,10 +49,15 @@ const routePrefix = '(?:请)?(?:只|仅)?';
 const namedRoute = routePrefix + route + deliveryNoun;
 // “把企微的定时推送暂停后发到飞书的通知也暂停” has two paused objects.
 const alsoPaused = namedRoute + '(?:也|请|先|暂时)*' + pause;
-const standalonePause = new RegExp('^\\s*' + alsoPaused + '[了吧啦\\s]*$');
+const actionEnd = '[了吧啦！!\\s]*';
+const standalonePause = new RegExp('^\\s*' + alsoPaused + '(?:一下)?' + actionEnd + '$');
 const continueVerb = '(?:请)?(?:仍然?)?(?:照常|照旧|继续|正常)(?:发送?|投递|推送|通知)';
 const keepSending = new RegExp('^' + continueVerb);
-export const continuedDestination = new RegExp('(?:^|，|' + conjunction + ')\\s*(' + channel + ')' + deliveryNoun + '\\s*' + continueVerb + '[了吧啦\\s]*(?=，|$)');
+export const continuedDestination = new RegExp('(?:^|，|' + conjunction + ')\\s*(' + channel + ')' + deliveryNoun + '\\s*' + continueVerb + actionEnd + '(?=，|$)');
+// Require a delivery verb paired with its own destination. A trailing
+// “给我” or “即可” does not change it. “发到飞书的…” names an object.
+const explicitDelivery = new RegExp('(?:' + routeVerb + '|发送?|投递|推送|送达)\\s*(?:我的)?' + channel
+  + '(?!的)|用' + channel + '(?:发送?|推送|投递)');
 const pauseList = new RegExp('^(?:先|暂时)?[把将][^把将]*?' + pauseAfterDelivery + '(?:(?:后再?|再)' + alsoPaused + ')?');
 const nextDelivery = new RegExp('(?:(?<=' + pause + ')(?:后再?|再)(?!' + alsoPaused + ')'
   + '|(?:后再?|(?<=' + channel + ')再)(?!' + namedRoute + '))'
@@ -245,7 +250,7 @@ export function deliveryScope(clauses: string[]) {
       // Check only this object's predicate. “通知统一改发到飞书” changes the
       // destination, while “通知和发到个人微信的提醒” continues the list.
       const rest = tail.slice(object[0].length);
-      const predicate = rest.split(listBoundary, 1)[0]!;
+      const predicate = rest.split(listBoundary, 1)[0]!.split(/(?<=取消)(?=(?:之|以)?后|再)/, 1)[0]!;
       // Only the new instruction supplies a destination. A channel inside
       // “原来发到个人微信的通知” describes the old delivery.
       if (sending.test(predicate) && names.some(name => channels[name].test(predicate))) {
@@ -261,7 +266,8 @@ export function deliveryScope(clauses: string[]) {
       const following = rest.slice(predicate.length);
       const next = following.match(nextObject)?.[0];
       const resume = negative.test(predicate) && !negative.test(following) && !pauseVerb.test(following)
-        && (next ? keepSending.test(following.slice(next.length).trim()) : sending.test(following));
+        && !/停|终止|撤销/.test(following)
+        && (next ? keepSending.test(following.slice(next.length).trim()) : explicitDelivery.test(following));
       pieces[i-1] += resume ? object[0] + predicate : tail;
       pieces[i] = resume ? following : '';
     }
