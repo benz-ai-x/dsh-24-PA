@@ -4,6 +4,25 @@ import * as tts from '../../lib/tts.js';
 import { workspaceLedgerIdentity } from '../../lib/ledger-identity.js';
 import { goalProofs, saveGoalProof } from '../../lib/desktop-goal-proof.js';
 
+it.each([['单独试听语音。',false],['现在改成语音晨报。',true]])('保存后按最后指定的形式建议投递 · %s', async (tail,voice) => {
+  const f = await fixture();
+  try {
+    const { rt } = f;
+    await rt.bind(await f.workspace('voice-choice',{ storage:'sqlite' }));
+    const { workspaceBinding } = rt.snapshot();
+    const call = (op, args={}) => rt.desktopWorkspace({ workspaceBinding,op,...args });
+    const text = '用飞书查日程和待办，每天早上八点把晨报发到飞书，只发文字。' + tail;
+    const preview = await call('goal_preview',{text,requestId:'voice-choice',expectedRevision:0});
+    await call('goal_save',{...preview,expectedRevision:0,confirm:true});
+    const {items} = await call('read');
+    expect(items.some(item => item.title === 'voice')).toBe(true);
+    const itemId = items.find(item => item.kind === 'brief').id;
+    expect((await call('morning_read',{itemId})).schedule).toMatchObject({voice,channel:'feishu'});
+    expect(await rt.repos.outbox.recent()).toEqual([]);
+    expect(await rt.repos.digests.listPlans()).toEqual([]);
+  } finally { await f.cleanup(); }
+});
+
 it('语音晨报试听只能记在本人确认的原交办。生成才计入结果，不关联投递', async () => {
   const f = await fixture();
   try {

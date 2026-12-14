@@ -45,6 +45,7 @@ describe('个人业务应用草稿', () => {
     ['工作周报，只看待办，不读会议纪要', 'todo'],
     ['工作周报，不要使用我的日历，只看待办', 'todo'],
     ['每周五根据日程做周报，别用待办', 'calendar'],
+    ['每周五下午五点，只用日程做周报，跳过飞书任务，发到飞书。', 'calendar'],
     ['Weekly report from my calendar without meeting notes', 'calendar'],
     ['Weekly report excluding meetings but including tasks', 'todo'],
     ["Don't use my calendar. Make a weekly report from my to-dos.", 'todo'],
@@ -107,6 +108,11 @@ it.each(['每周五下午五点用日程整理周报，不希望发到飞书','�
   '明确拒绝通知渠道，个人应用不生成该外发建议 · %s', text => {
     expect(composeRequest(text, 'UTC', 'feishu').schedule.channel).toBe('none');
   });
+
+it.each(['不授权飞书收取周报。','不授权飞书收周报。','不要用未授权的飞书渠道。'])('个人周报不能套用拒绝的渠道 · %s', tail => {
+  const text = '每周五下午五点，帮我把这周的日程和待办整理成工作周报，'+tail;
+  expect(composeRequest(text,'UTC','feishu').schedule.channel).toBe('none');
+});
 
 it('改投企微保留肯定分句，日程版定制晨报只在工作区保存', () => {
   const changed = composeRequest('每周五下午五点，只用日程和待办整理周报，别发到飞书，改发到企微','UTC');
@@ -367,6 +373,10 @@ it.each([
   ['停止发送到企微后改用飞书发送。','feishu'],
   ['发到飞书，跳过企微。','feishu'],
   ['发到飞书，不要重复发送周报。','feishu'],
+  ['停止发送到企微后改发到飞书的通知也暂停，只发到个人微信。','weixin'],
+  ['发到飞书，先跳过企微。','feishu'],
+  ['发到飞书，不要重复发送这份周报。','feishu'],
+  ['停止发送到企微以后改用飞书发送。','feishu'],
   ['发到飞书后把企微的定时推送暂停。','feishu'],
   ['将企微的定时推送先暂停后改发到飞书。','feishu'],
   ['将企微的定时推送先暂停再改发到飞书。','feishu'],

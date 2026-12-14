@@ -1,4 +1,4 @@
-import { actionBoundary, channels, continuedDestination, dateOrTime, deliveryOption, deliveryScope, deliveryTarget, listBoundary, local, negative, oneOff, pausedRoutes, polite, remainingRequest, reportFrequency, reportGeneration, reportTitle, sending, separateRestrictions, skippedDestination, sourceNames } from './request-scope.js';
+import { actionBoundary, channels, continuedDestination, dateOrTime, deliveryOption, deliveryScope, deliveryTarget, listBoundary, local, negative, oneOff, pausedRoutes, polite, readRestrictions, remainingRequest, reportFrequency, reportGeneration, reportTitle, sending, separateRestrictions, skippedDestination, sourceNames } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
@@ -90,7 +90,7 @@ const reportOption = (part: string) => !part || /(?:一份|一个|帮我做|帮�
 function reportSources(text: string): AppSource[] {
   const requested = new Set<AppSource>(), excluded = new Set<AppSource>();
   // Recipient lists in delivery instructions do not specify data sources.
-  const inputScope = text.replace(pausedRoutes, '暂停定时推送');
+  const inputScope = readRestrictions(text.replace(pausedRoutes, '暂停定时推送'));
   for (const clause of separateRestrictions(inputScope).split(/[，。；,;.\n]|\bbut\b|(?=只用|只读|只看|仅用|仅读)/i)) {
     // “请先不要定时生成” is a scheduling instruction. Splitting at
     // “不” first would turn its opening adverb into an unknown source.

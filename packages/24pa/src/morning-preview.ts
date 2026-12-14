@@ -154,7 +154,7 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   const original = requestedId ? plans.find(p => p.id === requestedId) : item ? undefined : plans[0];
   if (requestedId && (!original || item && requestedId !== item.planId)) throw changed();
   const wantsVoice = item?.target === 'feishu' && state.items.some(i =>
-    i.kind === 'goal' && i.sourceId === item.sourceId && i.title === 'voice' && !i.paused);
+    i.kind === 'goal' && i.sourceId === item.sourceId && i.title === 'voice' && !i.paused && !i.listenOnly);
   const preferredChannel = original || item?.excludedChannels?.length ? 'none' : config.preferences?.notify ?? 'none';
   const stored = applicationSchedule({ voice: wantsVoice, ...item?.briefSchedule, repeat:item?.repeat ?? item?.briefSchedule?.repeat ?? 'weekdays',
     time:item?.time ?? item?.briefSchedule?.time ?? '08:00', channel:item?.target ?? item?.briefSchedule?.channel ?? preferredChannel }, config.timeZone);

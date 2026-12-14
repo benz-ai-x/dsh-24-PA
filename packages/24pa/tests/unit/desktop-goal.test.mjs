@@ -10,6 +10,7 @@ it.each([
   '帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。跳过飞书的资料授权。',
   '用飞书查日程和待办，每天早上八点把晨报发到飞书。停止发送语音，只发文字。',
   '用飞书查日程和待办，每天早上八点把语音晨报发到飞书。停止发送语音，只发文字。',
+  '用飞书查日程和待办，每天早上八点把晨报发到飞书。停止发送语音并只发文字。',
 ])('保留指定的飞书文字晨报 %s', text => {
   const items = parse(text);
   expect(items.map(item => item.title)).not.toContain('voice');
@@ -20,6 +21,23 @@ it.each([
 it('飞书晨报跳过企微时只排除企微', () => {
   const goal = parse('用飞书查日程和待办，每天早上八点把晨报发到飞书并跳过企微。');
   expect(goal.at(-1)).toMatchObject({ kind:'brief', target:'feishu', excludedChannels:['wecom'] });
+});
+
+it('明确拒绝飞书收件时不从偏好恢复', () => {
+  expect(parse('先查企微日程和待办，以后工作日早八点发晨报，不授权飞书收取晨报。').at(-1))
+    .toMatchObject({ kind:'brief', excludedChannels:['feishu'] });
+});
+
+it('只查日程并跳过待办时不能用同一句话发起待办查询', () => {
+  const text = '只查今天的企微日程并跳过待办，不接飞书。';
+  expect(titles(text)).toEqual(['calendar']);
+  expect(asksForWecomRead(text, 'calendar')).toBe(true);
+  expect(asksForWecomRead(text, 'todo')).toBe(false);
+});
+
+it.each(['现在改成语音晨报。','单独试听语音。'])('文字晨报后追加%s', tail => {
+  expect(titles('用飞书查日程和待办，每天早上八点把晨报发到飞书，只发文字。'+tail))
+    .toEqual(['feishu-calendar','feishu-todo','voice','工作晨报']);
 });
 
 it.each([
