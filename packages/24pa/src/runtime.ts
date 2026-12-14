@@ -6874,13 +6874,35 @@ export class PaRuntime {
         || this.db?.kind !== 'sqlite' || input.configVersion !== this.connectionVersion()) return { state: 'stale' };
       const resolved = await this.ctx.sessionController.resolveAgent(sessionId);
       if ('error' in resolved) return { state: 'unavailable' };
-      const current = (agent: DshAgent) => !this.closed && this.workspaceBinding === binding && this.localSessionId === sessionId
-        && this.connectionVersion() === input.configVersion && agent.id === sessionId && this.roleFor(agent) === 'local-robot';
+      const owner = this.config.ownerOpenId, workspace = this.workspace;
+      const sameSession = () => !this.closed && this.workspaceBinding === binding && this.localSessionId === sessionId
+        && this.backupWorkspaceId === workspaceId && this.config?.ownerOpenId === owner && this.connectionVersion() === input.configVersion;
+      const current = (agent: DshAgent) => sameSession() && agent.id === sessionId && this.roleFor(agent) === 'local-robot';
       const control = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(45000)]);
       const check = () => this.applicationSamples.check(input, { binding, sessionId, current, ctx: this.ctx, version: this.connectionVersion(),
         allowed: this.config!.extraLocalTools, active: this.extraToolResolution?.active ?? [], health: this.repos!.health,
         owner: this.config!.ownerOpenId }, resolved.agent, control);
-      if (input.goalId === undefined || input.cancel === true) return check();
+      if (input.cancel === true) return check();
+      if (input.restore === true || !current(resolved.agent)) {
+        // A draft can predate DSH reclaiming the blank session. Its owner,
+        // directory, session and original step must still match before we
+        // even offer to restore its preset. This path never reads a file.
+        return this.gate('local-session-open', () => this.gate('desktop:' + sessionId, async () => {
+          if (!workspace || !sameSession() || current(resolved.agent)) return { state: 'stale' };
+          const active = () => sameSession() && resolved.agent.id === sessionId && sessionId !== this.accessSessionId
+            && !this.weixin.remote(sessionId) && !this.workItemByChild.has(sessionId);
+          if (!active()) return { state: 'sessionBlocked' };
+          const saved = await this.repos!.workspaceState.get(workspace.statePath);
+          if (saved?.local_session_id !== sessionId || saved.feishu_session_id === sessionId) return { state: 'sessionBlocked' };
+          const state = await desktopRead({ workspaceId, sessionId, owner, db: this.dbRef,
+            active: () => { if (!active()) throw new Error('请回到原工作区重新核对。'); } });
+          if (input.goalId !== undefined) goalStep(state.items, input.goalId, input.app === 'qwennote' ? 'minutes' : 'docs');
+          return this.applicationSamples.recover(input, { ctx: this.ctx, sessionId, owner, active,
+            directory: workspace.statePath, workspaceId: workspace.id, revision: state.revision,
+            restored: () => current(resolved.agent) }, resolved.agent, control);
+        }));
+      }
+      if (input.goalId === undefined) return check();
       // Serialize a linked sample with edits to this request (including defer
       // and undo). Unlinked sample checks retain their original behavior.
       return this.gate('desktop:' + sessionId, async () => {

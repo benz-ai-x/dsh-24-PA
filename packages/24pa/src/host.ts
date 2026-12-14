@@ -243,6 +243,7 @@ export interface WorkspaceInfo {
   id: string;
   title: string;
   path: string;
+  readonly sessionIds?: readonly string[];
 }
 
 /**
@@ -347,9 +348,11 @@ export interface DshContext {
     create(path: string, title?: string): Promise<WorkspaceInfo>;
     list(): WorkspaceInfo[];
     get(id: string): WorkspaceInfo | undefined;
+    readonly archivedSessionIds?: readonly string[];
   };
   agentPresets?: {
     composedPreset(ctx: DshContext): string | undefined;
+    select?(agent: DshAgent, preset: string): Promise<string>;
   };
   connection: {
     fetch: { register(route: ConnectionFetchRoute): Promise<void> | void };

@@ -6,18 +6,20 @@ import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { bootHost } from '../helpers/host.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
 
-it('本人在真实 DSH 本地会话逐份核验，按需挂载腾讯文档，仅有确认的读取到达服务', async () => {
+it.each(['已有工作区', '新建后重启'])('%s的空白会话恢复后，真实 DSH 仅在确认后核验选定听记和腾讯文档', async scenario => {
   const root = await mkdtemp(join(tmpdir(), 'pa24-read-sample-'));
   const workspace = join(root, 'workspace'), log = join(root, 'samples.ndjson');
   const calls = async () => (await readFile(log, 'utf8')).split('\n').filter(Boolean).map(JSON.parse);
   let host, model;
   try {
-    await mkdir(workspace);
     await writeFile(log, '');
     const config = { ...DEFAULT_CONFIG, storage: 'sqlite', extraLocalTools: ['mcp__qwennote__get_minutes_ai_summary', 'mcp__tencent-docs__*'] };
-    await writeFile(join(workspace, 'AGENTS.md'), '# 24私助\n\n\x60\x60\x60json\n' + JSON.stringify(config) + '\n\x60\x60\x60\n');
+    if (scenario === '已有工作区') {
+      await mkdir(workspace);
+      await writeFile(join(workspace, 'AGENTS.md'), '# 24私助\n\n\x60\x60\x60json\n' + JSON.stringify(config) + '\n\x60\x60\x60\n');
+    }
     model = await startMockLlm({ scriptPath: join(root, 'model.json'), logPath: join(root, 'requests.json') });
-    const env = { PA24_WORKSPACE: workspace, DEEPSEEK_API_KEY: 'test-key', DEEPSEEK_BASE_URL: model.url };
+    const env = { PA24_WORKSPACE: scenario === '已有工作区' ? workspace : '', DEEPSEEK_API_KEY: 'test-key', DEEPSEEK_BASE_URL: model.url };
     const beforeBoot = ({ addPatch }) => addPatch([
       '- id: mcp-manager', '  config:', '    servers:',
       ...['qwennote', 'tencent-docs'].flatMap(server => [
@@ -27,6 +29,14 @@ it('本人在真实 DSH 本地会话逐份核验，按需挂载腾讯文档，�
       ]),
     ].join('\n'));
     host = await bootHost({ root, env, beforeBoot });
+    if (scenario === '新建后重启') {
+      const { setupToken } = await host.waitUntil(s => s.setupState === 'new');
+      const initial = await host.api('action', { type: 'workspace.start', setupToken });
+      await host.api('action', { type: 'workspace.config-update', workspaceBinding: initial.workspaceBinding,
+        expectedConfigHash: initial.workspace.sourceHash, config: { extraLocalTools: config.extraLocalTools } });
+      await host.stop({ keepRoot: true });
+      host = await bootHost({ root, env, beforeBoot, reuseInstalled: true });
+    }
     const { workspaceBinding, workspace: { localSessionId, configVersion } } = await host.waitUntil(s => s.workspace?.localSessionId);
     const desk = (op, data) => host.api('desktop.change', { workspaceBinding, op, ...data });
     const read = () => host.api('desktop', { workspaceBinding });
@@ -35,6 +45,26 @@ it('本人在真实 DSH 本地会话逐份核验，按需挂载腾讯文档，�
     const goalId = state.items[0].sourceId;
     const apps = () => host.api('applications', { workspaceBinding });
     const sample = (app, reference, extra = {}) => host.api('application.sample', { app, reference, workspaceBinding, configVersion, ...extra });
+    // The DSH browser may reuse the workspace's blank session and reset its
+    // preset (#297) even though the panel already holds local SQLite drafts.
+    const sessions = async () => (await host.remote('session/list', { _request: {} })).items;
+    const original = await sessions();
+    const cwd = (await host.api('snapshot')).workspace.path;
+    expect(await host.remote('session/create', { request: { sessionId: localSessionId, cwd } })).toMatchObject({ sessionId: localSessionId });
+    expect((await host.api('snapshot')).workspace.localSessionId).toBeNull();
+    expect((await sessions()).find(s => s.sessionId === localSessionId)).toMatchObject({ blank: true, cwd });
+    const recovery = await sample('qwennote', 'meeting-1', { goalId });
+    expect(recovery).toMatchObject({ state: 'sessionRecovery', token: expect.any(String) });
+    expect((await host.api('snapshot')).workspace.localSessionId).toBeNull();
+    expect((await read()).items).toEqual(state.items);
+    expect(await calls()).toEqual([]);
+    const repair = { restore: true, confirm: true, goalId, token: recovery.token };
+    expect(await sample('qwennote', undefined, repair)).toEqual({ state: 'restored' });
+    expect((await host.api('snapshot')).workspace.localSessionId).toBe(localSessionId);
+    expect((await sessions()).map(row => row.sessionId).sort()).toEqual(original.map(row => row.sessionId).sort());
+    expect((await read()).items).toEqual(state.items);
+    expect((await sample('qwennote', undefined, repair)).state).toBe('stale');
+    expect(await calls()).toEqual([]);
     const preview = await sample('qwennote', 'meeting-1', { goalId });
     expect(preview.state).toBe('preview');
     expect(await calls()).toEqual([]);

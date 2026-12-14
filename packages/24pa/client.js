@@ -5810,10 +5810,10 @@ window.__ModuleLoader__.load({
           const source = docs ? L('腾讯文档', 'Tencent Docs') : L('听记纪要', 'QwenNote summary');
           const { workspaceBinding, configVersion } = data;
           const request = { workspaceBinding, configVersion, app:app === 'minutes' ? 'qwennote' : app, goalId };
-          const preview = receipt?.state === 'preview';
+          const preview = receipt?.state === 'preview', restore = receipt?.state === 'sessionRecovery';
           React.useEffect(() => () => controller.current?.abort(), []);
           React.useEffect(() => {
-            if (preview) return () => {
+            if (preview || restore) return () => {
               rpc('application.sample', { ...request, token: receipt.token, cancel: true }).catch(() => {});
             };
           }, [receipt]);
@@ -5823,12 +5823,14 @@ window.__ModuleLoader__.load({
             controller.current = control;
             wait(true);
             try {
-              const payload = preview ? { ...request, reference: receipt.reference, token: receipt.token, confirm: true }
+              const payload = restore ? { ...request, token:receipt.token, restore:true, confirm:true }
+                : preview ? { ...request, reference: receipt.reference, token: receipt.token, confirm: true }
                 : { ...request, reference: docs && selection.trim().startsWith('https://docs.qq.com/doc/') ? selection.trim().split(/[?#]/)[0] : selection.trim() };
               const result = await rpc('application.sample', payload, control.signal);
               if (!control.signal.aborted) {
                 set(result);
                 if (goalId && result.state === 'read') void helpers.observe();
+                if (result.state === 'restored') void helpers.refresh().catch(() => {});
               }
             } catch {
               if (!control.signal.aborted) set({ state: 'failed' });
@@ -5843,6 +5845,9 @@ window.__ModuleLoader__.load({
             set({ state: 'cancelled' });
           };
           const message = {
+            sessionRecovery:L('DSH 把原空白会话切换到了其他预设。恢复后仍使用原会话和草稿，本次不读取资料。','DSH changed the preset on your empty session. Restore 24PA on that same session and keep your drafts. This does not read the selected item.'),
+            sessionBlocked:L('原会话与当前工作区或身份不匹配，或已包含对话。请在 DSH 核对原会话和预设后重试。','Check the original session and preset in DSH. Its identity or workspace changed, or it now has messages.'),
+            restored:L('原会话已恢复，请重新核对所选资料。','Session restored. Review your selection again.'),
             selection: docs ? L('请粘贴一份 docs.qq.com/doc/ 文档链接或文档 ID。', 'Paste a docs.qq.com/doc/ link or one document ID.')
               : L('请输入一份听记的纪要 ID。', 'Enter the ID of one meeting.'),
             missing: docs ? L('请先添加腾讯文档插件。', 'Add the Tencent Docs plugin first.') : L('请先在宿主中添加听记服务。', 'Add the QwenNote service to the host first.'),
@@ -5883,9 +5888,10 @@ window.__ModuleLoader__.load({
                 receipt.checkedAt && h('p', { className: 'pa24-meta' }, source, ' · ', receipt.reference, ' · ', date(receipt.checkedAt, helpers.tz)))),
             h('div', { className: 'pa24-row' },
               h('button', { type: 'button', disabled: helpers.offline || refreshing || busy || !selection.trim(), onClick: check,
-                'data-testid': preview ? 'sample-confirm' : 'sample-preview' }, preview ? L('确认只读核验', 'Confirm read-only check') : L('核对选择', 'Review selection')),
+                'data-testid': restore ? 'sample-restore' : preview ? 'sample-confirm' : 'sample-preview' },
+                restore ? L('恢复原会话','Restore original session') : preview ? L('确认只读核验','Confirm read-only check') : L('核对选择','Review selection')),
               preview && !busy && h('button', { type: 'button', onClick: () => set(null), 'data-testid': 'sample-back' }, L('返回修改', 'Edit selection')),
-              (preview || busy) && h('button', { type: 'button', onClick: cancel, 'data-testid': 'sample-cancel' }, L('取消', 'Cancel'))));
+              (preview || busy || restore) && h('button', { type: 'button', onClick: cancel, 'data-testid': 'sample-cancel' }, L('取消', 'Cancel'))));
         }
 
         function Applications({ helpers }) {

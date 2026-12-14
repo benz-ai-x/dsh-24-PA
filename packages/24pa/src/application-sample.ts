@@ -12,6 +12,7 @@ const readers = {
 } as const;
 type App = keyof typeof readers;
 type Status = 'missing' | 'login' | 'unavailable' | 'disabled' | 'unmounted' | 'selection' | 'stale' | 'cancelled'
+  | 'sessionRecovery' | 'sessionBlocked' | 'restored'
   | 'denied' | 'removed' | 'expired' | 'failed' | 'partial' | 'empty' | 'read' | 'preview';
 type Receipt = { state: Status; title?: string; excerpt?: string; length?: number; checkedAt?: string; reference?: string; token?: string };
 type Scope = {
@@ -108,14 +109,73 @@ export async function sampleHistory(health: HealthRepo, scope: Pick<Scope, 'owne
   return { qwennote: await previous('qwennote'), docs: await previous('docs') };
 }
 
+// DSH can repurpose an empty workspace session when its browser opens (#297).
+// Only setup events are expected. In particular a queued input, message,
+// subagent descriptor or unfinished turn rules out changing its preset.
+const setupEvents = new Set(['session', 'session/title', 'agent-preset/selected', 'model/selection',
+  'sandbox/mode', 'approval/policy', 'permission/preset']);
+type Recovery = {
+  ctx: DshContext; sessionId: string; directory: string; workspaceId: string;
+  revision: number; owner: string; active: () => boolean; restored: () => boolean;
+};
+
 /** At most one short-lived confirmation per source. Keep only the server-side selection fingerprint. */
 export class ApplicationSamples {
   private readonly pending = new Map<App, { token: string; key: string; expires: number; tool: ToolDefinition }>();
+  private recovery?: { token: string; key: string; expires: number };
+
+  async recover(input: Record<string, unknown>, scope: Recovery, agent: DshAgent, signal: AbortSignal): Promise<Receipt> {
+    const { ctx, sessionId, workspaceId, directory } = scope, { app } = input;
+    const stale = { state: 'stale' } as const, blocked = { state: 'sessionBlocked' } as const;
+    if (app !== 'qwennote' && app !== 'docs') return { state: 'selection' };
+    const restore = input.restore === true;
+    if (!restore && (input.confirm || !sampleReference(app, input.reference))) return stale;
+    const offer = this.recovery;
+    if (restore && (input.confirm !== true || !offer || offer.token !== input.token || offer.expires <= Date.now())) return stale;
+    this.recovery = undefined;
+    this.pending.clear();
+    const presets = ctx.agentPresets;
+    if (!presets?.select || !ctx.sessionController.state) return blocked;
+    try {
+      const state = await ctx.sessionController.state({ sessionId }, signal);
+      const workspace = ctx.workspaceRegistry.get(workspaceId);
+      const session = ctx.sessions.get?.(sessionId);
+      if (signal.aborted || !scope.active() || !session || session !== agent.session || agent.id !== sessionId ||
+          session.id !== sessionId || session.header.cwd !== directory || session.header.parentSession ||
+          session.header.origin === 'subagent' || session.header.isSeeded || workspace?.path !== directory || !workspace.sessionIds?.includes(sessionId) ||
+          ctx.workspaceRegistry.archivedSessionIds?.includes(sessionId) !== false ||
+          agent.status !== 'idle' || state.running || state.queue?.length !== 0) return blocked;
+      const events = session.ownEvents();
+      const choices = events.filter(row => row.type === 'agent-preset/selected').map(row => row.data.agentPreset);
+      const preset = agent.ctx && presets.composedPreset(agent.ctx);
+      // DSH session-store appends an empty end-seed marker on restart. A
+      // marker carrying inherited history belongs to a different case.
+      if (!preset || preset === 'pa24' || choices.at(-1) !== preset ||
+          !(session.header.agentPreset === 'pa24' || choices.includes('pa24')) ||
+          !events.every(row => setupEvents.has(row.type) ||
+            row.type === 'session/end-seed' && Object.keys(row.data).length === 0)) return blocked;
+      const key = hash(JSON.stringify([input.workspaceBinding, input.configVersion, sessionId, workspaceId,
+        scope.owner, scope.revision, input.goalId, app, preset, events.length]));
+      if (!restore) {
+        this.recovery = { token: randomUUID(), key, expires: Date.now() + 120000 };
+        return { state: 'sessionRecovery', token: this.recovery.token };
+      }
+      if (offer?.key !== key) return stale;
+      // Unlike session/create, registry.select is locked by a started turn
+      // and never creates, replaces or adopts a different session.
+      const selected = await presets.select(agent, 'pa24');
+      return selected === 'pa24' && scope.restored() && ctx.sessions.get?.(sessionId) === session
+        ? { state: 'restored' } : blocked;
+    } catch {
+      return blocked;
+    }
+  }
 
   async check(input: Record<string, unknown>, scope: Scope, agent: DshAgent, signal: AbortSignal): Promise<Receipt> {
     const app = input.app;
     if (app !== 'qwennote' && app !== 'docs') return { state: 'selection' };
     if (input.cancel === true) {
+      if (this.recovery?.token === input.token) this.recovery = undefined;
       if (this.pending.get(app)?.token === input.token) this.pending.delete(app);
       return { state: 'cancelled' };
     }
