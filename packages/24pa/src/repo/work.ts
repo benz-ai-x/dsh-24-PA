@@ -180,9 +180,9 @@ export class WorkItemRepo {
     await this.assertKnownEffects(id, !!run && ['completed','failed','stopped','timed_out','rejected'].includes(run.status));
   }
   async assertKnownEffects(id: string, includeRunning = false, activeCalls?: ReadonlySet<string>): Promise<void> {
-    await new WorkerRunRepo(this.db).continuation(id, includeRunning, activeCalls);
-    const unknown = await this.db.query("select id from pa24.action_operation where work_item_id = $1 and status in ('running','unknown') limit 1", [id]);
-    if (unknown.rowCount) throw new Error('原交办仍有未知外部操作，请先核对原平台回执；不以新运行重复写入。');
+    const runs = new WorkerRunRepo(this.db);
+    await runs.continuation(id, includeRunning, activeCalls);
+    if (await runs.hasUnsettledOperation(id)) throw new Error('原交办仍有未知外部操作，请先核对原平台回执；不以新运行重复写入。');
   }
   async pendingStops(): Promise<Array<WorkItemRow & { stop_reason: 'stopped' | 'timed_out' }>> {
     return (await this.db.query<WorkItemRow & { stop_reason: 'stopped' | 'timed_out' }>(`select w.*, r.stop_reason from pa24.work_item w
@@ -492,7 +492,7 @@ export class ActionOperationRepo {
 
   async unresolvedCalendarCreates(): Promise<ActionOperationRow[]> {
     return (await this.db.query<ActionOperationRow>(`select * from pa24.action_operation o
-      where action in ('calendar.create', 'wecom_calendar.create') and ${unsettledOperationSql}`)).rows;
+      where action in ('calendar.create', 'wecom_calendar.create') and ${unsettledOperationSql(this.db.kind)}`)).rows;
   }
 
   async get(id: string): Promise<ActionOperationRow | null> {
@@ -513,6 +513,6 @@ export class ActionOperationRepo {
       or exists (select 1 from pa24.plan_trigger t where t.run_id = w.active_skill_run_id and t.status = 'started')` : '';
     return (await this.db.query<{ work_item_id: string }>(`select distinct o.work_item_id from pa24.action_operation o
       join pa24.work_item w on w.id = o.work_item_id and (w.decision_id is not null${preconfirmed})
-      where ${unsettledOperationSql}`)).rows.map(row => row.work_item_id);
+      where ${unsettledOperationSql(this.db.kind)}`)).rows.map(row => row.work_item_id);
   }
 }

@@ -450,8 +450,9 @@ it.each([
   await before.skillRuns.transition(run.runId, 'failed', '运行结束');
   await reopen();
 
-  const { operations, skillRuns } = createRepos(db);
+  const { operations, skillRuns, health } = createRepos(db);
   expect(isUnsettled(await operations.get(id))).toBe(unsettled);
+  expect(await health.unsettledWrites()).toBe(unsettled ? 1 : 0);
   expect((await operations.unsettledWork()).includes(workItemId)).toBe(unsettled);
   expect((await operations.unresolvedCalendarCreates()).some(row => row.id === id)).toBe(unsettled);
   expect((await skillRuns.unresolvedOperations(workItemId)).some(row => row.id === id)).toBe(unsettled);

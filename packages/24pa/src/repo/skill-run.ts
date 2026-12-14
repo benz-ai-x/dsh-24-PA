@@ -225,7 +225,7 @@ export class SkillRunRepo {
     return (await tx.query(`select * from pa24.action_operation o where
       (work_item_id = $1 or work_item_id in (select s.session_id from pa24.skill_run_session s
         join pa24.skill_run r on r.id = s.run_id where r.work_item_id = $1))
-      and ${unsettledOperationSql}`, [workId])).rows;
+      and ${unsettledOperationSql(this.db.kind)}`, [workId])).rows;
   }
   async nativeDeliveries(id: string): Promise<Array<{ dedup_key: string; target: string; status: string; content: { text?: string } }>> {
     return (await this.db.query<{ dedup_key: string; target: string; status: string; content: { text?: string } }>(`select o.* from pa24.outbox o

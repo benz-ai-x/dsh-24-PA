@@ -1,4 +1,5 @@
 import type { PaDb } from '../db.js';
+import { unconfirmedWriteSql } from '../operation-state.js';
 import { hash } from '../util.js';
 
 export type HealthState = 'verified' | 'partial' | 'unverified' | 'unchecked' | 'disabled' | 'no_activity' | 'fault' | 'stale';
@@ -90,7 +91,8 @@ export class HealthRepo {
   }
   /** Pending writes and unconfirmed outcomes must survive a maintenance interruption. */
   async unsettledWrites(): Promise<number> {
-    const row = await this.db.query<{ count: number }>("select count(*) as count from pa24.action_operation where status in ('pending','running','unknown')");
+    const row = await this.db.query<{ count: number }>(`select count(*) as count from pa24.action_operation o
+      where o.status = 'pending' or ${unconfirmedWriteSql(this.db.kind)}`);
     return Number(row.rows[0]!.count);
   }
   async impacts(): Promise<Record<string, number>> {
