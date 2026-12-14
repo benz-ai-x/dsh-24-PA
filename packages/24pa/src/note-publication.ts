@@ -55,7 +55,7 @@ export async function verifiedPublication(repos: Repos, operation: ActionOperati
     // Legacy versions may lack a publication. Their frozen data still
     // participates in the check and does not cut off earlier receipts.
     const checked = publication ? checkFrozenReceipt(publication, version, readDocumentId) : version;
-    const createdUrl = publication ? await verifyCreatedDocument(repos, publication) : null;
+    const createdUrl = await creationLink(repos, version.note_id, version.version, frozen.doc_id, publication?.id);
     url = documentLink(url, checked.doc_url, createdUrl);
     const prior = version.content?.previousVersion;
     if (prior == null) break;
@@ -70,18 +70,25 @@ export async function verifiedPublication(repos: Repos, operation: ActionOperati
   return { ...frozen, doc_url: url };
 }
 
-// A staged document can predate its frozen version. Old releases had no child operation.
+async function creationLink(repos: Repos, noteId: string, version: number, docId: string, publicationId?: string) {
+  const creations = await repos.notes.documentCreationsForVersion(noteId, version, publicationId);
+  let url: string | null = null;
+  for (const created of creations) {
+    const document = created.receipt?.result?.data?.document;
+    if (created.action !== 'note.document.create' || created.status !== 'succeeded'
+      || created.params?.noteId !== noteId || created.params?.version !== version
+      || document?.document_id !== docId)
+      throw new Error('文档回执与原建文结果不符，请先核对。');
+    url = documentLink(url, document.url);
+  }
+  return url;
+}
+
+// A staged document can predate its frozen version.
 export async function verifyCreatedDocument(repos: Repos, operation: ActionOperationRow) {
-  const url = operation.receipt?.docUrl;
-  if (!operation.receipt?.docId || operation.params.republish) return documentLink(url);
-  const created = await repos.operations.get(operation.id + ':create');
-  if (!created) return documentLink(url);
-  const document = created.receipt?.result?.data?.document;
-  if (created.action !== 'note.document.create' || created.status !== 'succeeded'
-    || created.params.noteId !== operation.params.noteId || created.params.version !== operation.params.version
-    || document?.document_id !== operation.receipt.docId)
-    throw new Error('文档回执与原建文结果不符，请先核对。');
-  return documentLink(url, document.url);
+  const { receipt, params, id } = operation;
+  if (!receipt?.docId || params.republish) return documentLink(receipt?.docUrl);
+  return documentLink(receipt.docUrl, await creationLink(repos, params.noteId, params.version, receipt.docId, id));
 }
 
 function publicationKeys(input: PublicationRequest) {

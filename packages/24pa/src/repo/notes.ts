@@ -440,6 +440,18 @@ export class NoteRepo {
     return matches[0] ?? null;
   }
 
+  // Legacy creation receipts can outlive their parent or use another ID.
+  // Include the usual ID even if its action or parameters are inconsistent.
+  async documentCreationsForVersion(noteId: string, version: number, publicationId?: string): Promise<ActionOperationRow[]> {
+    const result = await this.db.query<ActionOperationRow>(
+      `select * from pa24.action_operation
+       where (action = 'note.document.create' and params->>'noteId' = $1 and params->>'version' = $2)
+          or id = $3`,
+      [noteId, version, publicationId ? publicationId + ':create' : null],
+    );
+    return result.rows;
+  }
+
   async insertVersion(row: Omit<NoteVersionRow, 'created_at' | 'decided_at' | 'verified_at' | 'verify_result' | 'verify_fingerprint'>): Promise<NoteVersionRow> {
     return this.db.withTransaction(async client => {
       await client.query('select id from pa24.note where id = $1 for update', [row.note_id]);

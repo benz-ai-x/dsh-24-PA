@@ -149,7 +149,10 @@ for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${ba
       child.receipt.result.data.document.url = scenario.created;
       await repos.operations.update(child.id, { status: 'succeeded', receipt: child.receipt });
     }
-    if (scenario.legacy) await useLegacyKey(operation);
+    if (scenario.legacy) {
+      await useLegacyKey(operation);
+      await db.query('delete from pa24.action_operation where id = $1', [operation.id + ':create']);
+    }
     const before = await attempts();
     const versions = await repos.notes.versionsOf('N-1');
     pipeline = makePipeline();
@@ -222,6 +225,42 @@ for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${ba
       [JSON.stringify({ ...middle.content, previousVersion: 3 }), middle.id]);
     await expect(pipeline.resendReview('N-1', 'N-1:v3', 'retry')).rejects.toThrow('文档回执');
     expect(await repos.outbox.recent(10)).toHaveLength(2);
+  });
+
+  if (backend === 'sqlite') it.each(['链接冲突', '仅剩建文链接', '无建文记录'])('刷新链缺少首版发布操作，按笔记和版本核对建文回执（%s）', async mode => {
+    await interruptRefresh(2);
+    const first = (await attempts()).find(row => row.params.version === 1);
+    await db.query('delete from pa24.action_operation where id = $1', [first.id]);
+    await db.query('update pa24.note_version set doc_url = null where id = $1', ['N-1:v1']);
+    if (mode === '无建文记录') {
+      await db.query('delete from pa24.action_operation where id = $1', [first.id + ':create']);
+    } else {
+      await db.query('update pa24.action_operation set id = $1 where id = $2', ['old-create', first.id + ':create']);
+      await db.query('update pa24.note_version set doc_url = $1 where id = $2', [mode === '链接冲突' ? otherUrl : null, 'N-1:v2']);
+    }
+    const retry = pipeline.resendReview('N-1', 'N-1:v2', 'retry');
+    if (mode === '链接冲突') {
+      await expect(retry).rejects.toThrow('文档回执');
+      expect(await repos.outbox.recent(10)).toHaveLength(1);
+      expect(await repos.notes.tokensOf('N-1:v2')).toHaveLength(0);
+    } else {
+      await retry;
+      const cards = (await repos.outbox.recent(10)).filter(row => row.dedup_key.startsWith('notereview:N-1:v2:'));
+      expect(cards).toHaveLength(1);
+      expect(JSON.stringify(cards[0].content)).toContain(first.receipt.docUrl);
+    }
+  });
+
+  if (backend === 'sqlite') it.each(['url', 'document_id'])('标准建文回执一致，同版本另一条旧建文回执的 %s 冲突时拒绝重发', async field => {
+    await pipeline.noteSubmit(item, args);
+    const [publication] = await attempts();
+    const child = await repos.operations.get(publication.id + ':create');
+    const id = 'legacy-document-operation';
+    await repos.operations.begin({ id, workItemId: item.id, action: child.action, params: child.params });
+    child.receipt.result.data.document[field] = field === 'url' ? otherUrl : 'other';
+    await repos.operations.update(id, { status: 'succeeded', receipt: child.receipt });
+    await expect(pipeline.resendReview('N-1', 'N-1:v1', 'retry')).rejects.toThrow('文档回执');
+    expect(await repos.outbox.recent(10)).toHaveLength(1);
   });
 
   if (backend === 'sqlite') it('重发请求在审核凭证过期和重启后仍去重，新请求才续发，普通刷新沿用可用卡', async () => {
