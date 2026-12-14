@@ -88,6 +88,11 @@ export class HealthRepo {
     const inbox = (await this.db.query(`select source,kind,status,count(*) as count,min(created_at) as since,max(created_at) as last_received_at from pa24.inbox group by source,kind,status order by source,kind,status`)).rows;
     return { channels, inbox, since: null };
   }
+  /** Pending writes and unconfirmed outcomes must survive a maintenance interruption. */
+  async unsettledWrites(): Promise<number> {
+    const row = await this.db.query<{ count: number }>("select count(*) as count from pa24.action_operation where status in ('pending','running','unknown')");
+    return Number(row.rows[0]!.count);
+  }
   async impacts(): Promise<Record<string, number>> {
     const result = (await this.db.query<{ kind: string; count: string }>(`select 'work' as kind,count(*) as count from pa24.work_item where status in ('queued','running','waiting_input','needs_reconciliation')
       union all select 'outbox',count(*) from pa24.outbox where status in ('pending','sending','unknown')

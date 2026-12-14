@@ -9,6 +9,8 @@ import { PaDatabase } from '../../lib/pg.js';
 import { createRepos } from '../../lib/repo.js';
 import { RunHistory, historyFilter } from '../../lib/run-history.js';
 import { STAND_IN_ROWS_SQL } from '../../lib/repo/run-history.js';
+import { planTriggerId } from '../../lib/repo/plan-trigger.js';
+import { firstSend, MORNING_APPLICATION } from '../../lib/skill-app-draft.js';
 import { initializeRunControl } from '../../lib/repo/run-control.js';
 import { beginRunAttempt, failRunAttempt } from '../../lib/run-control.js';
 import { startPgCluster } from '../helpers/pg.mjs';
@@ -85,6 +87,36 @@ for (const backend of ['sqlite', 'postgres']) describe(`全局运行档案 (${ba
     await expect(list({ kind: 'work', attention: 'unresolved' })).rejects.toThrow(/只适用于执行记录/);
     await expect(list({ kind: 'runs', attention: 'waiting' })).rejects.toThrow(/只适用于助理交办/);
     await expect(list({ attention: 'other' })).rejects.toThrow(/待处理筛选无效/);
+  });
+  it.runIf(backend === 'sqlite')('晨报试送沿用手工来源，只标明本计划的原触发，跳过时不增加执行数', async () => {
+    const planId = 'plan-a';
+    await db.query("insert into pa24.digest_plan (id, kind, title, session_id, schedule_spec) values ('plan-a','task','同名晨报','parent','{}')");
+    const add = async (runId, occurrence) => {
+      const generation = 'manual:' + occurrence, triggerId = planTriggerId(planId, generation, occurrence);
+      await db.query("update pa24.skill_run set trigger_kind = 'manual', request_id = $2, skill_id = $3 where id = $1", [runId, triggerId, MORNING_APPLICATION]);
+      await db.query(`insert into pa24.plan_trigger (id, plan_id, run_id, generation, occurrence, source, status, snapshot)
+        values ($1,$2,$3,$4,$5,'manual','started',$6)`, [triggerId, planId, runId, generation, occurrence, JSON.stringify({ configuration: { skillId: MORNING_APPLICATION } })]);
+      return triggerId;
+    };
+    const sample = await add('r0', firstSend(planId));
+    await add('r1', firstSend('another-plan'));
+    const filter = { planId, source: 'manual' };
+    const { rows, total } = await list(filter);
+    expect(total).toBe(2);
+    expect(rows[0]).toMatchObject({ id: 'r0', source: 'manual', test_delivery: true, trigger_id: sample });
+    expect(rows[1]).toMatchObject({ id: 'r1', source: 'manual' });
+    expect(rows[1]).not.toHaveProperty('test_delivery');
+    const exported = await history.export({ ...filter, workspaceBinding: 'binding' });
+    expect(JSON.parse(exported.content).rows[0]).toMatchObject({ test_delivery: true, trigger_id: sample });
+    expect(exported.content).not.toContain(firstSend(planId));
+    expect((await list({ planId, source: 'schedule' })).rows.map(r => r.id)).toEqual(['r2']);
+    expect((await list({ planId, source: 'trial' })).rows.map(r => r.id)).toEqual(['r3']);
+    await db.query("update pa24.skill_run set request_id = 'other' where id = 'r0'");
+    expect((await list(filter)).rows[0]).not.toHaveProperty('test_delivery');
+    await db.query("update pa24.skill_run set request_id = $1 where id = 'r0'", [sample]);
+    await db.query("update pa24.plan_trigger set status = 'skipped' where id = $1", [sample]);
+    expect((await list({ ...filter, kind: 'events' })).rows).toMatchObject([{ id: sample, source: 'manual', status: 'skipped', test_delivery: true }]);
+    expect((await list(filter)).rows.map(row => row.id)).toEqual(['r1']);
   });
   it('暂停取消的未启动排队只计未执行，原始记录仍可核对', async () => {
     await db.query("insert into pa24.digest_plan (id, kind, title, session_id, schedule_spec) values ('plan-a','task','排队计划','parent','{}')");

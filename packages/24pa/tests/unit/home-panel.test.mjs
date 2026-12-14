@@ -82,7 +82,7 @@ beforeEach(async () => {
   }));
   let module, Panel; win.__ModuleLoader__ = { load: value => { module = value; } };
   new Function('window', 'document', 'navigator', await readFile(new URL('../../client.js', import.meta.url), 'utf8'))(win, win.document, win.navigator);
-  module.factory(name => { if (name !== 'react') throw Error(name); return React; }).apply({ effect: fn => fn(),
+  module.factory(name => { if (name !== 'react') throw Error(name); return React; }).apply({ effect: fn => fn(), get: service => service === 'pluginNavigation' ? win.installNavigation : undefined,
     locale: { register: () => () => {}, bind: () => key => key, resolveText: ({ zh, en }) => language === 'en' ? en : zh, subscribe: listener => { localeListener = listener; return () => {}; }, getSnapshot: () => localeSnapshot },
     slots: { inject: (_name, fn) => fn(), register: (spec, view) => { if (spec.name === 'main') Panel = view; } }, uiWorkspace: { openSession: () => {} } });
   container = win.document.createElement('div'); win.document.body.append(container); root = createRoot(container);
@@ -627,8 +627,9 @@ it('交办和接入详情区分组件、身份、来源读写与投递，企微�
   expect(requests.filter(request => request.endpoint === 'action')).toEqual([]);
 });
 
-async function showDesktop(desktop, change, applications) {
+async function showDesktop(desktop, change, applications, weixin) {
   const current = readySnapshot();
+  if (weixin) current.weixin = weixin;
   current.workspace.configVersion = 'v1';
   current.workspace.config.mode = 'feishu';
   setupReads(() => current, vi.fn());
@@ -651,6 +652,126 @@ async function switchLanguage(next) {
 }
 const deskResponse = () => container.querySelector('.pa24-desk-response');
 const deskRequests = () => requests.filter(r => r.endpoint === 'desktop.change').map(r => r.payload);
+it('个人应用试运行结果与范围切换英文，微信投递缺授权打开微信', async () => {
+  await showDesktop(valueFor('desktop'),vi.fn(),emptyResponse('applications'));
+  const read = fetch.getMockImplementation();
+  const app = { id:'managed:report', name:'Weekly', applicationEditor:true, versionId:'v1', activeVersion:'v1',
+    schedule:{channel:'weixin',repeat:'daily',time:'08:00',timeZone:zone},
+    draft:{title:'Weekly',goal:'Review',period:'day',sources:['todo'],steps:'Read',output:'List'} };
+  fetch.mockImplementation(async (...args) => {
+    const {endpoint,payload} = JSON.parse(args[1].body);
+    const result = endpoint === 'skills.catalog' ? {entries:[app]}
+      : endpoint === 'apps.compose' ? app
+      : endpoint === 'apps.preview' ? payload.purpose === 'trial' ? {purpose:'trial',fingerprint:'f',
+          permissions:[{domain:'todo',name:'企微原待办来源',nameEn:'WeCom task list'}],
+          missing:[{code:'disabled',text:'日程未连接',textEn:'Calendar unavailable'}]}
+        : {purpose:'enable',schedule:app.schedule,missing:[{code:'connection',text:'请检查微信'}]}
+      : endpoint === 'action' && payload.type === 'app.change' ? {run:{id:'trial'}}
+      : endpoint === 'skills.run' ? {run:{id:'trial',trial:true,status:'completed',progress:'已执行',result:'只读试运行',resultEn:'Read-only trial'}}
+      : null;
+    if (!result) return read(...args);
+    return {ok:true,json:async()=>({ok:true,value:{workspaceBinding:binding,...result}})};
+  });
+  await click(metric('nav-apps'));
+  await click(container.querySelector('.pa24-app-entry button'));
+  await click(metric('studio-try'));
+  await switchLanguage('en');
+  expect(metric('application-access').textContent).toContain('WeCom task list');
+  expect(metric('application-access').textContent).toContain('Calendar unavailable');
+  await click(metric('studio-confirm'));
+  expect(metric('studio-result').textContent).toContain('Read-only trial');
+  expect(metric('studio-result').textContent).not.toMatch(/\p{Script=Han}/u);
+  await click(metric('studio-schedule'));
+  await click(metric('studio-access'));
+  expect(metric('app-detail-weixin')).toBeTruthy();
+});
+it.each([['no_activity',false],['pending',false],['unknown',false],['stale',false],['accepted',true],['owner',true],['accepted',false,true]])(
+  '微信轮询就绪，本人私聊有可核验收发回执才标记完成 %s %s', async (state,done,paused=false) => {
+    const desktop = { ...valueFor('desktop'), items:[{ id:'wechat',kind:'goal',sourceId:'g',title:'weixin',quote:'看看个人微信',paused }] };
+    const messages = {weixin:{reply:{state,receivedAt:new Date().toISOString()}}};
+    await showDesktop(desktop,vi.fn(),{...emptyResponse('applications'),messages},
+      {phase:'polling',binding:{enabled:true,session_ready:true},verified:true});
+    expect(metric('goal-progress').textContent).toContain(done ? '1 / 1' : '0 / 1');
+    const prompt = metric('goal-current').textContent;
+    expect(prompt).toContain(done ? '本次要求都已核对' : paused ? '还有暂缓项' :
+      ['pending','unknown'].includes(state) ? '无需重复发送' : '连上了吗');
+    if (paused) expect(metric('goal-toggle-weixin').textContent).toBe('继续');
+    expect(deskRequests()).toEqual([]);
+  });
+it('微信晨报确认列明来源、绑定版本、超时限制和飞书回退。切语言复用文稿，重放暂停计划不会显示已启用',async () => {
+  const desktop = { ...valueFor('desktop'), revision:7,items:[
+    { id:'read',kind:'goal',sourceId:'g',title:'calendar',quote:'我想看晨报',paused:true },
+    { id:'brief-2',kind:'brief',sourceId:'g',title:'工作晨报',time:'08:00' },
+  ] };
+  const schedule = {repeat:'daily',channel:'weixin',time:'08:00',weekdays:[],voice:false,timeZone:zone};
+  const base = {workspaceBinding:binding,itemId:'brief-2',schedule,revision:7,voice:{available:false,cloud:false,sample:'早上好',speed:1}};
+  const authorization = {skill:{name:'daily-planning',versionId:'one',resources:[],tools:[]},targets:[],
+    readTargets:[{domain:'calendar',platform:'wecom',resource:{id:'calendar-a'},sourceId:'one'}],
+    delivery:{channel:'weixin',target:'me',ownerId:'wx-me',accountId:'wx-acc',generation:'wx-gen'}};
+  await showDesktop(desktop,async payload=>({ok:true,value:payload.op === 'morning_preview'
+    ? {...base,text:'昨日复盘',textEn:'Yesterday’s progress',enable:{versionId:'one',fingerprint:'enable',target:'me',authorization,
+      sourceLabels:[{id:'one',name:'企微原日历来源',nameEn:'WeCom calendar'}], firstAt:'2026-11-02T00:00:00Z'}}
+    : payload.op === 'morning_enable' ? {...base,plan:{id:'old',active:false,schedule}} : base}));
+  await click(metric('goal-brief'));
+  expect(metric('morning-preview').textContent).toContain('相隔一天以上');
+  await click(metric('morning-load'));
+  expect(metric('application-access').textContent).toContain('绑定版本');
+  await switchLanguage('en');
+  expect(metric('morning-copy').textContent).toContain('Yesterday’s progress');
+  expect(metric('morning-preview').textContent).toContain('This version has not been tested');
+  for (const text of ['WeCom calendar','calendar-a','wx-me','wx-acc','wx-gen','more than a day','Feishu']) {
+    expect(metric('application-access').textContent).toContain(text);
+  }
+  await click(metric('morning-enable'));
+  expect(metric('morning-preview').textContent).toContain('schedule is inactive');
+  expect(metric('morning-preview').textContent).not.toContain('Schedule enabled');
+});
+it('原交办内核对首份晨报，预览、仅文字、启用、试送和原回执分别操作，切语言不重送', async () => {
+  const desktop = { ...valueFor('desktop'), revision:7,items:[
+    { id:'read-calendar',kind:'goal',sourceId:'copy',title:'calendar',quote:'先看日程，再试晨报',paused:true },
+    { id:'brief-1',kind:'brief',sourceId:'copy',title:'工作晨报',time:'08:00',repeat:'daily',target:'feishu' },
+  ] };
+  const schedule = {repeat:'daily',channel:'feishu',time:'08:00',weekdays:[],voice:true,timeZone:zone};
+  const base = {workspaceBinding:binding,itemId:'brief-1',schedule,revision:7,voice:{available:false,cloud:true,sample:'早上好',speed:1.1}};
+  const plan = {id:'plan-1',title:'工作晨报',target:'me',active:true,versionId:'one',schedule:{...schedule,voice:false}};
+  const receipt = {planId:'plan-1',triggerId:'first',runId:'run-1',state:'unknown',target:'me',channel:'feishu',deliveries:[]};
+  let sent = false;
+  await showDesktop(desktop, async payload => {
+    if (payload.op === 'morning_enable') {
+      desktop.items[1] = {...desktop.items[1],planId:plan.id};
+      desktop.revision++;
+    }
+    const value = payload.op === 'morning_preview' ? { ...base,schedule:payload.schedule,text:'昨日未记录复盘',
+      enable:{versionId:'one',trialCount:2,fingerprint:'activation',target:'me',firstAt:'2026-11-02T00:00:00Z'} }
+      : payload.op === 'morning_enable' ? {...base,plan}
+      : payload.op === 'morning_send_preview' ? {plan,fingerprint:'send'}
+      : payload.op === 'morning_send' ? (sent=true,{receipt})
+      : sent ? {...base,plan,receipt} : desktop.items[1].planId ? {...base,plan} : base;
+    return {ok:true,value};
+  });
+  await click(metric('goal-brief'));
+  expect(metric('morning-listen').disabled).toBe(true);
+  await click(metric('morning-load'));
+  expect(metric('morning-copy').textContent).toContain('昨日未记录复盘');
+  expect(metric('morning-preview').textContent).toContain('已试运行 2');
+  expect(metric('morning-enable').disabled).toBe(true);
+  await click(metric('morning-text'));
+  await click(metric('morning-load'));
+  await click(metric('morning-enable'));
+  expect(deskRequests().find(r => r.op==='morning_enable')).toMatchObject({itemId:'brief-1',confirm:true,fingerprint:'activation',schedule:{voice:false}});
+  expect(metric('goal-brief').textContent).toContain('核对原晨报');
+  expect(deskRequests().at(-1)).toMatchObject({op:'morning_read',itemId:'brief-1'});
+  expect(sent).toBe(false);
+  await click(metric('morning-send'));
+  expect(sent).toBe(false);
+  await click(metric('morning-confirm-send'));
+  expect(deskRequests().at(-1)).toMatchObject({op:'morning_send',planId:'plan-1',confirm:true,fingerprint:'send'});
+  expect(metric('morning-receipt').textContent).toContain('待核对原回执');
+  await click(metric('morning-refresh'));
+  await switchLanguage('en');
+  expect(metric('morning-receipt').textContent).toContain('Receipt uncertain');
+  expect(deskRequests().filter(r => r.op === 'morning_send')).toHaveLength(1);
+});
 const deskButton = (parent, label) => [...parent.querySelectorAll('button')].find(node => node.textContent === label);
 const desktopEvent = { id: 'event', title: '产品讨论', kind: 'event', date: '2026-11-02', time: '14:00', end: '14:30', target: 'feishu' };
 
@@ -1498,4 +1619,158 @@ it('知识库显式选定的节点因失权不可读时保留原目标，恢复�
   expect(fields()).toContain('原节点已可读');
   expect(fields()).toContain('selected-node');
   expect(requests.filter(request => ['action', 'desktop.change'].includes(request.endpoint))).toEqual([]);
+});
+
+it('安装前展示检查，补装后不重复安装，待加载、重试和已加载分别反馈', async () => {
+  const nav = { openList: vi.fn(), openBundle: vi.fn() };
+  win.installNavigation = nav;
+  const current = { workspaceBinding: null, setupState: 'new', profile: 'test-instance', version: '0.3.0-rc.1',
+    compatibility: 'compatible', model: 'registered', components: { wecom: { state: 'missing', cli: 'missing' }, feishu: { state: 'missing', cli: 'missing' } } };
+  setupReads(() => firstStart, vi.fn());
+  const next = fetch.getMockImplementation();
+  let unavailable = false;
+  fetch.mockImplementation(async (...args) => {
+    const request = JSON.parse(args[1].body);
+    if (request.endpoint !== 'installation') return next(...args);
+    expect(request.payload.workspaceBinding).toBeNull();
+    if (unavailable) throw new Error('offline');
+    return { ok: true, json: async () => ({ ok: true, value: structuredClone(current) }) };
+  });
+  try {
+    await act(async () => poll());
+    await click(metric('install-open'));
+    expect(metric('install-host').textContent).toContain('test-instance');
+    expect(metric('install-model').textContent).toContain('尚未试用');
+    expect(metric('install-workspace').textContent).toContain('SQLite');
+    await click(metric('install-plugin-wecom'));
+    expect(nav.openList).toHaveBeenCalledTimes(1);
+    current.components.wecom = { state: 'pending', cli: 'official', hmr: false };
+    await click(metric('install-refresh'));
+    expect(metric('install-wecom').textContent).toContain('已安装，待加载');
+    expect(metric('install-wecom').textContent).toContain('取得中断许可');
+    expect(metric('install-wecom').textContent).not.toContain('前往插件安装');
+    await click(metric('install-plugin-wecom'));
+    expect(nav.openBundle).toHaveBeenCalledWith('@deepseek-ai/dsh-wecom');
+    current.components.wecom = { state: 'failed', cli: 'official', reload: true };
+    await click(metric('install-refresh'));
+    expect(metric('install-plugin-wecom').textContent).toContain('重试');
+    unavailable = true;
+    await click(metric('install-refresh'));
+    expect(metric('install-check').textContent).toContain('暂时无法核对');
+    expect(metric('install-continue')).toBeNull();
+    unavailable = false;
+    current.components.wecom = { state: 'loaded', cli: 'official' };
+    await click(metric('install-refresh'));
+    expect(metric('install-wecom').textContent).toContain('组件已加载');
+    await click(metric('install-continue'));
+    expect(quick('create')).toBeTruthy();
+    expect(requests.filter(request => request.endpoint === 'action')).toHaveLength(0);
+  } finally {
+    delete win.installNavigation;
+  }
+});
+
+it('应用内核对一份资料，返回修改或取消不读取，切换来源清除片段', async () => {
+  const base = { workspaceBinding: binding, configVersion: 'v1' };
+  const saved = snapshot();
+  saved.workspace.configVersion = base.configVersion;
+  const next = fetch.getMockImplementation(), reads = [];
+  fetch.mockImplementation(async (...args) => {
+    const { endpoint, payload } = JSON.parse(args[1].body);
+    const app = { server: 'connected', configured: true, mounted: 1 };
+    const value = endpoint === 'snapshot' ? saved : endpoint === 'applications'
+      ? { ...base, proofs: {}, connectors: {}, sources: [], docs: app, minutes: app }
+      : endpoint !== 'application.sample' ? null : payload.cancel ? { state: 'cancelled' } : payload.confirm
+        ? (reads.push(payload), { state: 'read', title: '报告', reference: 'D1', excerpt: '核验片段', checkedAt: new Date().toISOString() })
+        : { state: 'preview', token: 'once', reference: 'D1' };
+    return value ? { ok: true, json: async () => ({ ok: true, value }) } : next(...args);
+  });
+  await refresh();
+  await click(metric('home-apps'));
+  await click(metric('app-pick-docs'));
+  expect(metric('sample-preview').disabled).toBe(true);
+  await act(async () => {
+    const input = metric('sample-reference');
+    Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value').set.call(input, 'D1');
+    input.dispatchEvent(new win.Event('input', { bubbles: true }));
+  });
+  await click(metric('sample-preview'));
+  expect(metric('sample-docs').textContent).toContain('只读取这一份资料');
+  await click(metric('sample-back'));
+  expect(metric('sample-reference').value).toBe('D1');
+  await click(metric('sample-preview'));
+  await click(metric('sample-cancel'));
+  expect(metric('sample-receipt').textContent).toContain('已取消');
+  expect(reads).toEqual([]);
+  await click(metric('sample-preview'));
+  await click(metric('sample-confirm'));
+  expect(reads).toEqual([{ ...base, app: 'docs', reference: 'D1', confirm: true, token: 'once' }]);
+  expect(metric('sample-receipt').textContent).toContain('核验片段');
+  await click(metric('app-pick-qwennote'));
+  expect(metric('sample-reference').value).toBe('');
+  expect(container.textContent).not.toContain('核验片段');
+});
+
+it('参数设置保留交办原话和五页输入，错误能定位，预览后只提交改动，取消不写', async () => {
+  const current = readySnapshot(), writes = [];
+  current.workspace.sourceHash = 'old';
+  current.workspace.preferenceSourcesHash = 'sources';
+  current.workspace.preferenceSources = { entries: [], defaults: { calendar: null, todo: null }, meetingDurationMinutes: null, version: 1, mappings: [] };
+  current.configMeta = { fields: [{ name: 'tts.voice', options: [{ value: 'test_voice', label: '测试音色' }] }] };
+  setupReads(() => current, vi.fn());
+  const read = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    const { endpoint, payload } = JSON.parse(args[1].body);
+    if (endpoint === 'workspace.config-impact') return { ok: true, json: async () => ({ ok: true, value: { workspaceBinding: binding, version: 'impact' } }) };
+    if (payload?.type !== 'workspace.config-update') return read(...args);
+    writes.push(payload);
+    const config = current.workspace.config, patch = payload.config;
+    current.workspace = { ...current.workspace, sourceHash: 'new', preferenceSources: patch.sources,
+      config: { ...config, ...patch, preferences: { ...config.preferences, ...patch.preferences }, tts: { ...config.tts, ...patch.tts } } };
+    return { ok: true, json: async () => ({ ok: true, value: current }) };
+  });
+  await act(async () => poll());
+  const change = async (key, value) => act(async () => {
+    const node = metric(key), select = node.tagName === 'SELECT';
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value').set.call(node, value);
+    node.dispatchEvent(new win.Event(select ? 'change' : 'input', { bubbles: true }));
+  });
+  await change('desktop-compose', '先请你帮我核对原任务');
+  await click(metric('nav-preferences'));
+  await change('pref-minutes', '0');
+  await click(metric('pref-tab-source'));
+  await click(metric('pref-error'));
+  expect(document.activeElement).toBe(metric('pref-minutes'));
+  await change('pref-name', '小林');
+  await change('pref-minutes', '45');
+  await click(metric('pref-tab-source'));
+  await change('pref-todoFilter', 'following');
+  await click(metric('pref-tab-voice'));
+  await change('pref-engine', 'volcengine');
+  await change('pref-voice', 'test_voice');
+  await change('pref-speed', '1.2');
+  await click(metric('pref-tab-model'));
+  await change('pref-maxRequests', '0');
+  await click(metric('pref-tab-advanced'));
+  await change('pref-workers', '3');
+  await click(metric('pref-tab-basic'));
+  expect(metric('pref-minutes').value).toBe('45');
+  expect(metric('pref-review').disabled).toBe(false);
+  await click(metric('pref-review'));
+  expect(metric('pref-summary').textContent).toContain('小林');
+  expect(writes).toEqual([]);
+  await click(metric('pref-confirm'));
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ expectedSourcesHash: 'sources', expectedConfigHash: 'old', expectedImpactVersion: 'impact',
+    config: { preferences: { name: '小林', todoFilter: 'following' }, sources: { meetingDurationMinutes: 45 },
+      maxWorkers: 3, budget: { maxRequests: 0 }, tts: { engine: 'volcengine', voice: 'test_voice', speed: 1.2 } } });
+  expect(metric('pref-notice').textContent).toContain('已保存');
+  await click(metric('pref-cancel'));
+  expect(metric('desktop-compose').value).toBe('先请你帮我核对原任务');
+  expect(container.querySelector('#desk-title').textContent).toContain('小林');
+  await click(metric('nav-preferences'));
+  expect(metric('pref-minutes').value).toBe('45');
+  await change('pref-minutes', '55');
+  await click(metric('pref-cancel'));
+  expect(writes).toHaveLength(1);
 });

@@ -176,6 +176,7 @@ export interface SubprocessService {
 
 /** The profile this process runs, as the launcher provides it. */
 export interface ProfileContextService {
+  readonly installAnchor?: string;
   readonly name: string;
   /** The profile directory: packages installed into the profile resolve from its node_modules. */
   readonly dir: string;

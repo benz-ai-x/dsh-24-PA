@@ -85,7 +85,7 @@ beforeEach(async () => {
     const { endpoint, payload } = JSON.parse(init.body);
     if (props.offline) throw Error('offline');
     let value;
-    if (endpoint === 'action') value = await rpc(endpoint, payload, init.signal);
+    if (endpoint === 'action' || endpoint === 'desktop.change') value = await rpc(endpoint, payload, init.signal);
     if (endpoint === 'snapshot') value = { workspaceBinding: props.workspaceBinding, setupState: 'ready',
       workspace: { localSessionId: props.sessionId, path: '/workspace', config: DEFAULT_CONFIG },
       work: [], outbox: [], secrets: {}, readiness: { items: [] } };
@@ -106,6 +106,27 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   expect(events.size).toBe(0);
+});
+
+it('企微独立读取先核对身份，缺少组织不可确认，重复点击只提交一次', async () => {
+  const element = key => host.querySelector('[data-testid="wecom-read-' + key + '"]');
+  expect(rpc).not.toHaveBeenCalled();
+  rpc.mockResolvedValueOnce({ state:'confirmation', service:'calendar', source:{ name:'本人范围', filter:'all' },
+    previewId:'identity-proof', name:'本人', ownerId:'person', authority:'bot:bot', organization:'' });
+  await act(async () => element('calendar').click());
+  expect(rpc).toHaveBeenCalledWith('desktop.change', { workspaceBinding: 'workspace-1', op:'wecom_preview', service:'calendar' }, expect.anything());
+  expect(element('confirm').disabled).toBe(true);
+  await act(async () => {
+    const input = element('organization');
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, '示例组织');
+    input.dispatchEvent(new Event('input', { bubbles:true }));
+  });
+  expect(element('confirm').disabled).toBe(false);
+  rpc.mockResolvedValueOnce({ state:'verified', service:'calendar' });
+  await act(async () => { element('confirm').click(); element('confirm').click(); });
+  expect(rpc).toHaveBeenCalledTimes(2);
+  expect(rpc).toHaveBeenLastCalledWith('desktop.change', { workspaceBinding:'workspace-1', op:'wecom_confirm',
+    previewId:'identity-proof', organization:'示例组织', confirm:true }, expect.anything());
 });
 
 it('只在明确提交时核验绑定，同步双击不重复送达，原文与请求 ID 保持一致', async () => {

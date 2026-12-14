@@ -6,7 +6,7 @@
 // a host line without the connector service (the rc line) the plugin entry
 // names the bare executables, and a runtime built without either has no CLI.
 
-import { accessSync, constants, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 
@@ -55,7 +55,7 @@ export class CliUnavailableError extends Error {
   }
 }
 
-const OFFICIAL = {
+export const OFFICIAL = {
   lark: { connector: '@deepseek-ai/dsh-feishu', cli: '@larksuite/cli', label: '飞书' },
   wecom: { connector: '@deepseek-ai/dsh-wecom', cli: '@wecom/cli', label: '企业微信' },
 } as const;
@@ -89,7 +89,12 @@ export interface VendorCliDeps {
 
 const resolveInstalled: PackageResolver = (name, from) => {
   try {
-    return createRequire(from ?? import.meta.url).resolve(`${name}/package.json`);
+    // Re-resolve the profile's direct dependency, including a changed pnpm
+    // symlink. Node can retain a successful require.resolve after removal.
+    if (from && (name === OFFICIAL.lark.connector || name === OFFICIAL.wecom.connector)) {
+      return realpathSync(join(dirname(from), 'node_modules', name, 'package.json'));
+    }
+    return realpathSync(createRequire(from ?? import.meta.url).resolve(`${name}/package.json`));
   } catch {
     return null;
   }
@@ -142,11 +147,8 @@ function packageVersion(manifest: string): string | undefined {
   }
 }
 
-/** Answers how each vendor CLI is supplied. Only the installed-layout lookup is cached; it cannot change while the process runs. */
+/** Plugins can be added, repaired or removed without stopping this Host. */
 export class VendorClis {
-  private readonly installed = new Map<VendorCli, CliLocation | CliUnavailableError>();
-  private connectorVersions: string[] | undefined;
-
   constructor(private readonly settings: VendorCliSettings, private readonly deps: VendorCliDeps = {}) {}
 
   /** Resolves a package's manifest from `from`, by default the profile this process runs. */
@@ -169,38 +171,31 @@ export class VendorClis {
       const what = `插件行配置的 ${BARE[cli]} 不是绝对路径（${configured}）`, todo = `要用官方插件托管的 ${BARE[cli]}，请删除这一项`;
       return new CliUnavailableError(`${what}：提供官方连接器的宿主上，${OPTION[cli]} 只接受可执行文件的绝对路径；${todo}。`, cli, { headline: `${what}；${todo}` });
     }
-    let found = this.installed.get(cli);
-    if (!found) this.installed.set(cli, found = this.fromConnector(cli));
-    return found;
+    return this.fromConnector(cli);
   }
 
-  /**
-   * The official connector packages installed in this profile, whatever supplies the CLIs; each with its version when its
-   * manifest has one. Read once, like the lookup, so the two never disagree about what is installed: installing a connector
-   * takes effect when the Host restarts.
-   */
+  /** Read the same on-disk layout as describe(), even with an explicit CLI override. */
   connectors(): string[] {
-    if (this.connectorVersions) return this.connectorVersions;
-    return (this.connectorVersions = (['lark', 'wecom'] as const).flatMap(cli => {
+    return (['lark', 'wecom'] as const).flatMap(cli => {
       const name = OFFICIAL[cli].connector;
       const manifest = this.resolvePackage(name);
       if (!manifest) return [];
       const version = packageVersion(manifest);
       return [version ? `${name}@${version}` : name];
-    }));
+    });
   }
 
   /** The connector's own lookup: its CLI dependency from the connector's location. */
   private fromConnector(cli: VendorCli): CliLocation | CliUnavailableError {
     const official = OFFICIAL[cli], name = BARE[cli];
+    const connector = this.resolvePackage(official.connector);
     const missing = (problem: string): CliUnavailableError => {
       const install = this.settings.profile ? `dsh plugin --profile ${this.settings.profile} add ${official.connector}` : `dsh plugin --profile <实例名> add ${official.connector}`;
-      const how = `请安装官方${official.label}插件后重启宿主：在宿主「插件」页安装，或执行 ${install}；也可在24私助插件行显式设置 ${OPTION[cli]}。`;
+      const how = connector ? '请在宿主「插件」页核对现有组件，修复后返回重新检查。'
+        : `请在宿主「插件」页安装后返回重新检查，或执行 ${install}；也可在24私助插件行显式设置 ${OPTION[cli]}。`;
       // The lead-in names the CLI the official plugin provides; what is wrong, and the whole way, are said without it.
       return new CliUnavailableError(`需要官方${official.label}插件提供的 ${name}：${problem}。${how}`, cli, { headline: problem, whole: `${problem}。${how}` });
     };
-    // Packages installed into the profile resolve from the profile itself, wherever this plugin's own files live.
-    const connector = this.resolvePackage(official.connector);
     if (!connector) return missing(`当前实例未安装官方${official.label}插件（${official.connector}）`);
     const cliPackage = this.resolvePackage(official.cli, connector);
     if (!cliPackage) return missing(`官方${official.label}插件缺少它托管的 ${official.cli} 包`);
@@ -213,7 +208,7 @@ export class VendorClis {
     }
     const path = join(binDir, (this.deps.platform ?? process.platform) === 'win32' ? `${name}.exe` : name);
     // The connector's own row can point its CLI elsewhere (its `binDir`); this lookup reads the package as installed.
-    if (!(this.deps.executable ?? isExecutable)(path)) return missing(`官方${official.label}插件托管的 ${name} 不可执行（${path}）；请重新安装该插件${cli === 'lark' ? '，并批准 @larksuite/cli 的安装脚本' : ''}；若该插件行另设了 CLI 目录，24私助不读取它，请在24私助插件行用 ${OPTION[cli]} 指向那里的 ${name}`);
+    if (!(this.deps.executable ?? isExecutable)(path)) return missing(`官方${official.label}插件托管的 ${name} 不可执行（${path}）；请核对该插件的安装结果${cli === 'lark' ? '，并批准 @larksuite/cli 的安装脚本' : ''}；若该插件行另设了 CLI 目录，24私助不读取它，请在24私助插件行用 ${OPTION[cli]} 指向那里的 ${name}`);
     const version = packageVersion(connector);
     return { cli, path, source: 'official', connector: version ? `${official.connector}@${version}` : official.connector };
   }

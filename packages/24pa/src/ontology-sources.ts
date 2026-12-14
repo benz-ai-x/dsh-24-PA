@@ -20,7 +20,7 @@ export async function visibleSources(registry: SourceRegistry) {
   });
 }
 
-function visibleTarget(sources: Awaited<ReturnType<typeof visibleSources>>, target: SourceTarget) {
+export function visibleTarget(sources: Awaited<ReturnType<typeof visibleSources>>, target: SourceTarget) {
   return sources.find(row => row.id === target.sourceId && row.domain === target.domain && row.platform === target.platform
     && row.identityKey === target.identityKey && row.revision === target.registrationRevision && row.scopeHash === target.scopeHash
     && row.resource.kind === target.resource?.kind && row.resource.id === target.resource.id);

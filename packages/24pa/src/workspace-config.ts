@@ -65,6 +65,7 @@ export function mergeWorkspaceConfiguration(current: Record<string, unknown>, pa
   const merged = { ...current, ...patch };
   const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
   // TTS fields are individually editable; retain concurrently changed siblings.
+  if (record(patch.preferences)) merged.preferences = { ...(record(current.preferences) ? current.preferences : {}), ...patch.preferences };
   if (record(patch.tts)) merged.tts = { ...(record(current.tts) ? current.tts : {}), ...patch.tts };
   if (record(patch.workerModels)) {
     const routes: Record<string, unknown> = { ...(record(current.workerModels) ? current.workerModels : {}) };

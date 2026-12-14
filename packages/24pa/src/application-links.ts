@@ -2,6 +2,7 @@ import type { HealthEvidence, HealthRepo } from './repo/health.js';
 import type { WecomChannels } from './wecom-channels.js';
 import { wecomFailure } from './wecom.js';
 import type { SourceRegistry } from './source-registry.js';
+import { hasLegacyLabel } from './source-config.js';
 import type { ConnectionHealth } from './connection-health.js';
 import { mcpServerState } from './local-tool-access.js';
 import type { DshContext } from './host.js';
@@ -34,14 +35,14 @@ export function appEvidence(snapshot: Awaited<ReturnType<ConnectionHealth['snaps
     }
     return { state, checkedAt };
   };
-  const signals = ['models', 'feishu', 'feishu.identity', 'feishu.application', 'feishu.resource:folder', 'feishu.resource:wiki',
+  const signals = ['models', 'feishu', 'feishu.login', 'feishu.tenant', 'feishu.identity', 'feishu.application', 'feishu.resource:folder', 'feishu.resource:wiki',
     'feishu.receive', 'feishu.send', 'wecom.identity', 'wecom.calendar', 'wecom.todo', 'wecom.push'];
   const proofs = Object.fromEntries(signals.map(scope => [scope, proof(scope)]));
   for (const platform of ['wecom', 'feishu']) {
     const blocked = platform === 'wecom' ? snapshot.identity?.changed : snapshot.feishuChanged || proofs['feishu.application']?.state === 'fault';
     if (blocked || ['fault', 'unverified', 'stale'].includes(proofs[platform + '.identity']!.state)) {
       for (const [name, value] of Object.entries(proofs)) {
-        if (name.startsWith(platform + '.') && value.state === 'verified') value.state = 'stale';
+        if (name !== 'feishu.login' && name.startsWith(platform + '.') && value.state === 'verified') value.state = 'stale';
       }
     }
   }
@@ -63,7 +64,7 @@ export function appEvidence(snapshot: Awaited<ReturnType<ConnectionHealth['snaps
     // grant. Discard prior verdicts when the evidence no longer applies.
     const capability = (action: 'create' | 'update') => source.access === 'read' ? 'denied'
       : state === 'verified' && source.access === 'readwrite' ? evidence?.capabilities[action] ?? 'unknown' : 'unknown';
-    return { id, domain, name, platform, legacy: catalog.legacy, state, checkedAt, primary: catalog.config.defaults[domain] === id,
+    return { id, domain, name, platform, legacy: catalog.legacy || hasLegacyLabel(source), state, checkedAt, primary: catalog.config.defaults[domain] === id,
       create: capability('create'), update: capability('update') };
   });
   return { proofs, sources, changed: !!snapshot.identity?.changed, feishuChanged: !!snapshot.feishuChanged };

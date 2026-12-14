@@ -7,7 +7,7 @@ import { redactDiagnostic } from '../diagnostic-redaction.js';
 
 /** `redirected`: WeChat did not deliver this row and a Feishu row now stands in for it (#315); it is never sent again. */
 export type OutboxStatus = 'pending' | 'sending' | 'sent' | 'unknown' | 'limited' | 'failed' | 'expired' | 'redirected';
-export interface DeliveryAssociation { acceptedPlanCheck?: true; planOverview?: boolean; inboxEventId?: string; workItemId?: string; workerRunId?: string; planId?: string; skillRunId?: string; noticeId?: string }
+export interface DeliveryAssociation { acceptedPlanCheck?: true; planOverview?: boolean; inboxEventId?: string; workItemId?: string; workerRunId?: string; calendarCallId?: string; planId?: string; skillRunId?: string; noticeId?: string }
 
 export interface OutboxRow {
   id: number;
@@ -64,8 +64,20 @@ export async function enqueueOutbox(db: PaQueryer, row: NewOutbox): Promise<{ cr
   return { created: true, row: result.rows[0]! };
 }
 
+export function calendarResultFor(workId: 'r.id' | 'r.work_item_id' | '$1') {
+  return `exists (select 1 from pa24.worker_run cr join pa24.outbox co on co.dedup_key = cr.outbox_key
+    where cr.work_item_id = ${workId} and co.association->>'calendarCallId' is not null)`;
+}
+
 export class OutboxRepo {
   constructor(private readonly db: PaDb) {}
+
+  async messageReplies(eventId: string): Promise<OutboxRow[]> {
+    if (this.db.kind !== 'sqlite') return [];
+    return (await this.db.query<OutboxRow>(`select channel, target, status, sent_at, message_id, binding_generation,
+      delivery_target, association, acceptance from pa24.outbox
+      where association ->> 'inboxEventId' = $1 order by id`, [eventId])).rows;
+  }
 
   /** Idempotent enqueue: one business notification keeps one stable key. */
   async enqueue(row: NewOutbox): Promise<{ created: boolean; row: OutboxRow }> {
@@ -78,6 +90,23 @@ export class OutboxRepo {
   async recoverInterrupted(): Promise<void> {
     await this.db.query(`update pa24.outbox set status = 'unknown', revision = revision + 1, last_error = '投递中断且未保存平台回执；请先核对，不自动重发。' where status = 'sending' and message_id is null and acceptance is null`);
     await this.db.query(`update pa24.outbox set status = 'pending', revision = revision + 1, next_attempt_at = null where status in ('sending', 'unknown') and (message_id is not null or acceptance is not null)`);
+  }
+
+  async hasCalendarResult(workId: string) {
+    return this.db.kind === 'sqlite' && !!(await this.db.query(`select 1 where ${calendarResultFor('$1')}`, [workId])).rowCount;
+  }
+
+  async interruptedCalendarReads() {
+    return (await this.db.query<OutboxRow>(`select * from pa24.outbox
+      where channel='local' and kind='text' and status='unknown' and message_id is null
+        and association->>'calendarCallId' is not null`)).rows;
+  }
+
+  async confirmCalendarReceipt(row: OutboxRow): Promise<void> {
+    await this.db.query(`update pa24.outbox set status='sent', revision=revision+1,
+      message_id=$3, sent_at=now(), last_error=null where id=$1 and revision=$2
+      and channel='local' and status='unknown' and message_id is null and dedup_key=$4`,
+      [row.id, row.revision, 'local:' + row.dedup_key, row.dedup_key]);
   }
 
   async claim(limit: number): Promise<OutboxRow[]> {

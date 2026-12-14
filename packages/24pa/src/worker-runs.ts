@@ -2,13 +2,15 @@ import type { ModelBudgets } from './model-budgets.js';
 import type { DshAgent, DshSession } from './host.js';
 import type { Repos } from './repo.js';
 import { isPlanReadWork } from './accepted-plan-result.js';
-import { planReadMetadata } from './run-history.js';
+import { calendarReadMetadata, hasCalendarReturn, planReadMetadata } from './run-history.js';
 import type { RunInput, RunToolCall, RunToolResult } from './skill-run-host.js';
 import { SkillRunClock } from './skill-run-clock.js';
 import { beginRunAttempt, canFinishDispatchedStep, blockRun, clearRunBlock, runControlSummary } from './run-control.js';
 import { executionMarker, isWorkExecutionInput, recoverInputId } from './work-completion.js';
 import { canceledInputIds, consumedTurn, turnHasModelInput } from './host-turn.js';
 import type { WorkerInputRow } from './repo/worker-run.js';
+import { messageDeniedBeforeDispatch } from './business-tool-scope.js';
+import type { CalendarProof } from './calendar-read-result.js';
 
 /** What the Worker is told when its run goes on after a restart cut its turn off: the work is the one already before it. */
 const RECOVERY_NOTE = '服务重启打断了上一回合，这项交办还没有办完。请沿上面的交办接着办：先核对上一回合已发出的动作及其外部结果，已成功的不要重复执行，结果未知的先查清；办完按原要求交回。';
@@ -31,11 +33,13 @@ function resultStatus(call: RunToolCall, result: RunToolResult): 'succeeded' | '
 export class WorkerRuns {
   private readonly clock: SkillRunClock;
   private readonly activeCalls = new Set<string>();
-  private readonly callKeys = new WeakMap<RunToolCall, { runId: string; key: string }>();
+  private readonly callKeys = new WeakMap<RunToolCall, { runId: string; key: string; calendar?: CalendarProof }>();
+  private readonly seenDenials = new WeakSet<RunToolCall>();
   private readonly blocked = new Set<string>();
   private readonly revived = new Set<string>();
   constructor(private readonly deps: {
     budget?: ModelBudgets;
+    calendarRead?(value: unknown): Promise<CalendarProof | undefined>;
     lease?<T>(work: () => Promise<T>): Promise<T>;
     context(): { repos: Repos; path: string; binding: string } | null;
     allowed(role: string): boolean;
@@ -50,7 +54,8 @@ export class WorkerRuns {
   dispose(): void { this.clock.dispose(); this.revived.clear(); }
   private async recordResult(owned: NonNullable<Awaited<ReturnType<WorkerRuns['owned']>>>, call: RunToolCall, result: RunToolResult, runId: string, key: string, status = resultStatus(call, result)): Promise<void> {
     if (status === 'unknown') { this.blocked.add(runId); this.clock.disarm(runId); }
-    await owned.context.repos.workerRuns.callResult(key, status, result);
+    const proof = this.callKeys.get(call)?.calendar;
+    await owned.context.repos.workerRuns.callResult(key, status, proof && status === 'succeeded' ? { ...result, calendarRead: proof } : result);
     try { await owned.context.repos.workItems.assertKnownEffects(owned.item.id, true, this.activeCalls); }
     catch (error) {
       this.blocked.add(runId); this.clock.disarm(runId);
@@ -161,6 +166,10 @@ export class WorkerRuns {
         this.callKeys.set(call, { runId: active.run.id, key });
         try {
           const result = await next();
+          if (call.name === 'pa24_work' && call.arguments.action === 'calendar_query'
+            && active.item.origin === 'local' && active.item.role === 'calendar' && resultStatus(call, result) === 'succeeded') {
+            this.callKeys.get(call)!.calendar = await this.deps.calendarRead?.(result.value);
+          }
           // ToolRuntime returns handler failures as values, including a lost
           // acknowledgement after a write. Only its pre-dispatch cancellation
           // proves that this call did not execute.
@@ -179,6 +188,15 @@ export class WorkerRuns {
         if (call.agent?.id !== agent.id) return;
         const owned = await this.owned(call.agent.session); if (!owned) return;
         const existing = this.callKeys.get(call);
+        if (!existing && call.name === 'send_message' && result.isError && messageDeniedBeforeDispatch(call)
+          && owned.item.origin === 'local' && owned.item.role === 'calendar') {
+          if (this.seenDenials.has(call)) return;
+          this.seenDenials.add(call);
+          const id = await owned.context.repos.workerRuns.call(owned.run.id, call.name, call.arguments);
+          const denied = { ...result, dispatch: 'denied' };
+          await this.recordResult(owned, call, denied, owned.run.id, id, 'failed');
+          return;
+        }
         const original = existing ? await owned.context.repos.workerRuns.get(existing.runId) : null;
         if (existing && (!original || original.session_id !== call.agent.id || original.work_item_id !== owned.item.id)) throw new Error('工具回执的原运行归属不符。');
         const key = existing?.key ?? await owned.context.repos.workerRuns.call(owned.run.id, call.name, call.arguments);
@@ -247,9 +265,12 @@ export class WorkerRuns {
     const detail = await context.repos.workerRuns.detail(String(input.runId));
     const work = await context.repos.workItems.get(detail.run.work_item_id);
     if (!work) throw new Error('运行所属交办不存在。');
-    if (await isPlanReadWork(context.repos, work)) {
+    const calendarRead = await hasCalendarReturn(context.repos, work)
+      || detail.calls.some(c => (c.result as { calendarRead?: CalendarProof } | null)?.calendarRead)
+        && detail.calls.some(c => c.tool === 'send_message' && (c.result as { dispatch?: string } | null)?.dispatch === 'denied');
+    if (calendarRead || await isPlanReadWork(context.repos, work)) {
       const { id, work_item_id, source, status, created_at, updated_at } = detail.run;
-      const metadata = planReadMetadata(work);
+      const metadata = calendarRead ? calendarReadMetadata(work) : planReadMetadata(work);
       // Preserve call status and review handles. Input, snapshots, tool results,
       // control reasons and delivery bodies can all contain earlier evidence.
       return { work: metadata, run: { id, work_item_id, source, status, created_at, updated_at, progress: metadata.progress },

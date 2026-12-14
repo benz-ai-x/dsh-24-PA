@@ -80,8 +80,19 @@ export class ConnectionHealth {
               impact: '企业归属未验证时，连接已启动不等于全部身份边界通过。', nextSteps: ['核对接入应用所属企业，并由主人发送一条真实私聊取得入站企业证据。'] });
             await save(scope, { state: result.auth.state === 'ok' ? records.some(row => row.scope.startsWith('feishu.') && ['fault', 'unverified'].includes(row.state)) ? 'partial' : 'verified' : ['error', 'mismatch'].includes(String(result.auth.state)) ? 'fault' : 'unverified', coverage: 'CLI、主人/应用身份、登录账号与已配置资源的只读接口', message: '飞书只读检查完成；不包含真实消息、审核回调或资源写入。', impact: '逐项状态决定对应能力；连接启动不等于端到端通过。', nextSteps: result.nextSteps });
           } else if (scope === 'wecom') {
-            const enabled = this.deps.config().mode === 'feishu' && (effectiveSources(this.deps.config()).entries.some(row => row.platform === 'wecom' && row.enabled) || this.deps.config().notifyChannel === 'wecom');
-            if (!enabled) { await save(scope, { state: 'disabled', coverage: '已启用企微能力', message: '尚未启用企微来源或推送', impact: '企微不接收聊天消息。', nextSteps: [] }); continue; }
+            const config = this.deps.config();
+            const selected = effectiveSources(config).entries.filter(row => row.platform === 'wecom' && row.enabled);
+            if (config.mode === 'demo' || !selected.length && config.notifyChannel !== 'wecom') {
+              await save(scope, selected.length ? {
+                state: 'partial', coverage: '常规企微业务模式',
+                message: '已选择企微来源。体验模式限制常规业务读取，单次只读由本人单独确认。',
+                impact: '不更改已核验的账号、来源或独立读取记录。',
+                nextSteps: ['在账号与授权中查看所需范围，只确认这次需要的读取。'],
+              } : { state: 'disabled', coverage: '常规企微业务模式', message: config.mode === 'demo'
+                ? '体验模式未选择企微来源。可单独确认一次读取。' : '尚未启用企微来源或推送',
+                impact: '不影响独立授权的只读查询。', nextSteps: [] });
+              continue;
+            }
             const result = observed.wecom ?? await this.deps.wecom();
             const identityResult = result.cli.state === 'ok' ? result.identity.reason ?? result.identity.state : 'connectorUnavailable';
             for (const service of result.services) await save(`wecom.${service.id === 'push' ? 'push-authorization' : service.id}`, { state: service.state === 'ok' ? 'verified' : service.state === 'skipped' ? 'disabled' : service.state === 'unverified' ? 'unverified' : 'fault', coverage: service.id === 'push' ? '当前真人和机器人绑定；不包含实际发送' : `${service.id === 'calendar' ? '日程' : '待办'}服务授权只读接口`, message: service.message, impact: `仅 ${service.id} 域受此结果影响；不解除其他等待或暂停。`, nextSteps: service.helpMessage ? [service.helpMessage] : result.nextSteps,

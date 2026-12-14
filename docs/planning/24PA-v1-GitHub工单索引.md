@@ -1,5 +1,31 @@
 # 24私助（24PA） v1 GitHub 工单索引
 
+## 首次使用与配置优化（2026-12-14）
+
+[总票 #435](https://github.com/benz-ai-x/dsh-24-PA/issues/435) · [规格 2.39 第 36.1 节](../24PA-v1-SPEC.md#361-首次使用与配置优化) · [交付范围](24PA-v1-PR交付计划.md#首次使用与配置优化规格-239-补充)
+
+以下 11 项按原型走查结果独立跟踪。#440 和 #441 为缺陷修复。与 #434 共享 S58，沿用既有应用、计划和回执。
+
+| 工单 | 验收目标 | 故事与场景 |
+| --- | --- | --- |
+| [#436](https://github.com/benz-ai-x/dsh-24-PA/issues/436) | 安装前核对环境和原工作区，组件已装待加载时接着办 | 194 / S61 |
+| [#437](https://github.com/benz-ai-x/dsh-24-PA/issues/437) | 一句话选目标，先给可用结果，跳过或中断后回到原进度 | 194 / S61 |
+| [#438](https://github.com/benz-ai-x/dsh-24-PA/issues/438) | 对话、接入页和健康检查给出同一原因，只补当前缺的权限 | 195 / S62 |
+| [#439](https://github.com/benz-ai-x/dsh-24-PA/issues/439) | 只用企业微信查今天的日程，无需先配置飞书 | 195 / S62 |
+| [#440](https://github.com/benz-ai-x/dsh-24-PA/issues/440) | 修复来源核验时间导致 DSH 无法读取日历来源列表 | 196 / S63 |
+| [#441](https://github.com/benz-ai-x/dsh-24-PA/issues/441) | 日程读到后直接返回原交办，回传失败只补回传 | 196 / S63 |
+| [#442](https://github.com/benz-ai-x/dsh-24-PA/issues/442) | 分别核验飞书与个人微信的本人身份、资料权限和消息收发 | 197 / S64 |
+| [#443](https://github.com/benz-ai-x/dsh-24-PA/issues/443) | 听记和腾讯文档按需接入，用本人选定的一份资料验证读取 | 197 / S64 |
+| [#444](https://github.com/benz-ai-x/dsh-24-PA/issues/444) | 五组参数随时可调，保存后看到实际效果并保留原任务目标 | 198 / S65 |
+| [#445](https://github.com/benz-ai-x/dsh-24-PA/issues/445) | 先看真实晨报内容和语音效果，再分别确认启用、试送与回执 | 198 / S65 |
+| [#446](https://github.com/benz-ai-x/dsh-24-PA/issues/446) | 从决定安装开始验收四条路线，量出拿到首个可信结果的成本 | 199 / S66 |
+
+## Skill 应用与任务运行（2026-12-14）
+
+[规格 2.39 第 36 节](../24PA-v1-SPEC.md#36-从首次使用到-skill-应用与定时运行239) · [父规格 #1](https://github.com/benz-ai-x/dsh-24-PA/issues/1) · [功能票 #434](https://github.com/benz-ai-x/dsh-24-PA/issues/434) · [交付范围](24PA-v1-PR交付计划.md#skill-应用与任务运行规格-239)
+
+原型评审通过，待实施。#434 覆盖内置工作晨报与首次接入（191 / S58）、一句话开发个人 Skill 与确认定时（192 / S59）、运行管理与回执核对（193 / S60）。沿用 [PR #433](https://github.com/benz-ai-x/dsh-24-PA/pull/433) 已交付的桌面交办入口。
+
 ## 快速配置与日常使用（2026-12-12）
 
 [PR #390](https://github.com/benz-ai-x/dsh-24-PA/pull/390) 统一交付下列 11 张实施票及 DSH 0.3.0-rc.1 适配。依赖按同一 PR 内的提交与验收记录推进。

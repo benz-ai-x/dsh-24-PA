@@ -28,6 +28,7 @@ export class WorkItemLifecycle {
     track: (item: WorkItemRow) => void;
     completion?: { workspacePath: () => string; read: (item: WorkItemRow) => Promise<WorkCompletion>;
       resolve?: (item: WorkItemRow, turnFailed: boolean) => Promise<{
+        calendarRead?: { workerRunId: string; workItemId: string; calendarCallId: string };
         output: string; failed: boolean; verifiedReply?: Pick<NewOutbox, 'content' | 'association'>;
       } | undefined>;
       delivered: () => void; warn: (message: string) => void };
@@ -183,6 +184,11 @@ export class WorkItemLifecycle {
       const resolved = await this.deps.completion?.resolve?.(item, result.failed === true);
       if (resolved) result = { ...result, ...resolved };
       const delivery = result.delivery(item, result.output, result.failed === true);
+      if (resolved?.calendarRead) {
+        if (Array.isArray(delivery) || delivery.kind !== 'text' || delivery.channel !== 'local'
+          || delivery.target !== item.parent_session_id) throw new Error('日程结果只能返回原本地会话。');
+        delivery.association = resolved.calendarRead;
+      }
       if (resolved?.verifiedReply) {
         if (Array.isArray(delivery) || delivery.kind !== 'text' || delivery.channel !== 'feishu') throw new Error('核验答复的原投递入口不匹配。');
         Object.assign(delivery, resolved.verifiedReply);

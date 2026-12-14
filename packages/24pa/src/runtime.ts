@@ -4,7 +4,7 @@ import { meetingDetail, assertMeetingSource } from './meeting-material.js';
 import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
 import { noteOperationKey, noteRequest, registerNoteAction, candidateDestination, candidateFingerprint, type CandidateSources } from './candidate-target.js';
 import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js';
-import { hiddenPlanningItems, visiblePlanning } from './planning-projection.js';
+import { hiddenPlanningItems, visibleMorningProgress, visiblePlanning } from './planning-projection.js';
 import { readLedgerObject } from './ontology-records.js';
 import { readMemoryObject } from './ontology-memory.js';
 import type { ObjectRef, ObjectView } from './ontology-types.js';
@@ -13,14 +13,17 @@ import { canFinishDispatchedStep } from './run-control.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
 import { consumedTurn, leadRequests, readHostSession, turnAnswers } from './host-turn.js';
+import { calendarProof, calendarReadCompletion, mayDeliverCalendar, reconcileCalendarReceipts } from './calendar-read-result.js';
 import { sessionUntouched } from './launch-recovery.js';
 import { ROLE_TOOLS, agentToolNames } from './local-tool-access.js';
 import { directChild } from './subagent-access.js';
 import type { BusinessToolPolicy } from './business-tool-scope.js';
 import { TaskPlanAccess, taskPlanFingerprint, planAuthorizationScope, itemReadAllowed } from './task-plan-access.js';
+import { MORNING_APPLICATION } from './skill-app-draft.js';
 import { assertPlanRun } from './plan-run-access.js';
 import { bridgeScheduleService } from './schedule-bridge.js';
 import { TaskPlanService } from './task-plan-service.js';
+import { SkillApplications } from './skill-applications.js';
 import { projectMeeting } from './project-meeting.js';
 import { ProjectConversation, reviewProject } from './project-conversation.js';
 import { SetupConversation } from './setup-conversation.js';
@@ -50,6 +53,9 @@ import { createRequire } from 'node:module';
 import { link, lstat, mkdir, mkdtemp, readdir, realpath, rmdir, stat, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, NativeScheduleService, SessionTitleService, AgentRegistry, ProfileContextService } from './host.js';
+import { draftDefaults, quietUntil } from './preferences.js';
+import { ApplicationSamples, sampleHistory } from './application-sample.js';
+import { installationHost, inspectComponents } from './installation.js';
 import { VendorClis, CliUnavailableError, CLI_SOURCE_LABELS, hasOfficialConnectors, unusableCli, type CliLocation, type PackageResolver, type VendorCli } from './cli-source.js';
 import type { ChannelCli } from './channel-deps.js';
 import { feishuAccessReport, wecomAccessReport, type AccessAccount } from './connector-account.js';
@@ -95,10 +101,13 @@ import { WorkHandback } from './work-handback.js';
 import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
 import { captureBusinessReads, IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
-import { template, ConfigError, validateConfig, QWENNOTE_TOOL_PREFIX, QWENNOTE_TOOL_WILDCARD, VOLC_TTS_VOICES, noteParentToken, type PaConfig } from './config.js';
+import { template, ConfigError, validateConfig, QWENNOTE_TOOL_PREFIX, QWENNOTE_TOOL_WILDCARD, VOLC_TTS_VOICES, requiredNoteParent, type PaConfig } from './config.js';
 import { appEvidence, appTools, checkWecomService } from './application-links.js';
+import { readAccess } from './read-access.js';
 import { qwennoteChannelState } from './local-tool-access.js';
 import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
+import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
+import { morningPreview } from './morning-preview.js';
 import { DEFAULT_LARK_PROFILE, runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
 import { writeSecretStore, secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
@@ -109,6 +118,7 @@ import { HandwritingPipeline } from './handwriting-pipeline.js';
 import { matchesMaterialRevision } from './note-trust.js';
 import { candidateParameters, materialFingerprint, qwenAccess, qwenReadObservation, type MaterialSource } from './material-draft.js';
 import { WecomChannels, WECOM_CALENDAR_ID, wecomRepeatRule, type WecomDiagnostics } from './wecom-channels.js';
+import { WecomIndependentRead, wecomReadStatus } from './wecom-independent-read.js';
 import { DigestService } from './digest-service.js';
 import { WorkPlanning } from './work-planning.js';
 import { captureWorkOwnerInput, workOwnerInputPrompt, type WorkOwnerInput } from './work-owner-input.js';
@@ -116,7 +126,7 @@ import { fixedPlanningWindow } from './work-planning-validation.js';
 import { ExternalOperations, isCandidateOperation } from './external-operations.js';
 import { noteDerivedContent } from './note-derivation.js';
 import { OutboxDelivery, DeliveryHeld, checkDeliveryHold } from './outbox-delivery.js';
-import { planReadMetadata, RunHistory } from './run-history.js';
+import { calendarReadMetadata, hasCalendarReturn, planReadMetadata, RunHistory } from './run-history.js';
 import { WaitingFollowups } from './waiting-followups.js';
 import { TaskTemplates } from './task-templates.js';
 import { TaskLifecycle } from './task-lifecycle.js';
@@ -427,6 +437,12 @@ export class PaRuntime {
         send: row => this.gate(row.target, async () => {
           const resolved = await this.ctx.sessionController.resolveAgent(row.target).catch(error => { throw Object.assign(new Error(`原发起会话暂不可用：${(error as Error).message}`), { outcome: 'failed' }); });
           if ('error' in resolved) throw Object.assign(new Error('原发起会话暂不可用，稍后补交事项结果。'), { outcome: 'failed' });
+          if (row.association?.calendarCallId && (this.roleFor(resolved.agent) !== 'local-robot'
+            || !this.config?.enabledWorkers.includes('calendar') || !await mayDeliverCalendar(this.repos!, row, {
+              ...this.calendarReadScope(), identity: platform => this.sourceAccess.identity(platform),
+            }).catch(() => false))) {
+            throw new DeliveryHeld({ status: 'failed', error: '日程已读，原身份、会话或读取权限未通过复核，未回传。' });
+          }
           let result;
           try {
             result = await this.executions.detached(() => this.ctx.sessionController.prompt({ requestId: row.dedup_key, sessionId: row.target, mode: 'queue', content: [{ type: 'text', text: String(row.content?.text ?? '') }], clientTimeZone: this.config!.timeZone }, this.lifetime.signal));
@@ -602,6 +618,8 @@ export class PaRuntime {
   }
   private readonly taskPlanAccess = new TaskPlanAccess({ sources: this.sourceRegistry,
     readSources: () => this.dbRef.kind !== 'sqlite' ? undefined : this.config?.mode === 'feishu' ? effectiveSources(this.config).entries : [],
+    canReadDomain: (skillId, domain) => this.dbRef.kind !== 'sqlite' || skillId !== MORNING_APPLICATION
+      || !!this.config?.enabledWorkers.includes(domain === 'calendar' ? 'calendar' : 'tasks'),
     owner: async channel => {
       if (this.config?.mode !== 'feishu') throw new Error('体验模式不能把飞书、企微或微信的主人设为投递身份。');
       if (channel === 'weixin') return this.weixin.notificationTarget();
@@ -786,6 +804,7 @@ export class PaRuntime {
   readonly skillPackages: SkillPackages;
   readonly skillRuns: SkillRuns;
   readonly taskPlans: TaskPlanService;
+  readonly applications: SkillApplications;
   private readonly planConversation: PlanConversation;
   private readonly projectConversation = new ProjectConversation();
 
@@ -805,6 +824,20 @@ export class PaRuntime {
   }
 
   private readonly desktopConversation = new DesktopConversation();
+  private readonly independentRead = new WecomIndependentRead();
+
+  // Only saved, read-only progress uses this narrower version. Every pending
+  // confirmation still checks the full binding, config and live actor.
+  private wecomReadContext() {
+    const { timeZone } = this.config!;
+    const version = hash(JSON.stringify([this.backupWorkspaceId, this.localSessionId, timeZone, this.cliPath('wecom')]));
+    return { health:this.repos!.health, sessionId:this.localSessionId!, sources:effectiveSources(this.config!).entries, timeZone, version };
+  }
+
+  async wecomReadStatus() {
+    if (!this.config || !this.localSessionId || !this.repos || this.dbRef.kind !== 'sqlite') return wecomReadStatus();
+    return wecomReadStatus(this.wecomReadContext());
+  }
 
   async desktopWorkspace(input: Record<string, unknown>, agent?: DshAgent) {
     const sessionId = this.localSessionId;
@@ -828,22 +861,42 @@ export class PaRuntime {
         .filter(row => row.enabled && row.access === 'readwrite')
         .map(({ id, name, domain, platform }) => ({ id, name, domain, platform })) : [];
       const scope = { workspaceId, sessionId, owner, db: this.dbRef, authority, timeZone, destinations, meetingDurationMinutes: sources.meetingDurationMinutes,
+        defaults: draftDefaults(this.config.preferences, sources),
         planSessionId: this.accessSessionId ?? undefined, active };
+      const readWecom = (message?: { id: string; text: string }) => this.independentRead.run({
+        ...scope, ...this.wecomReadContext(),
+        ownerIdentity: () => this.wecomChannels.wecomOwnerUserid(true),
+        observe: identity => this.observeWecomIdentity(identity),
+        run: args => this.wecomChannels.wecomRun(args),
+      }, input, message);
       if (agent) {
         const proof = await this.captureOwnerInput(agent);
         if (proof?.kind !== 'session' || proof.messages.length !== 1 || proof.sourceId !== sessionId)
           throw new Error('请在当前电脑端会话单独说出要处理的事。');
+        if (String(input.action).startsWith('desktop_wecom_')) return readWecom(proof.messages[0]!);
         const result = await this.desktopConversation.run(scope, input, proof.messages[0]!);
         if (input.action !== 'desktop_list') return result;
         // Match the panel's passive evidence. Never ask a connector to sign
         // in or run a probe just to answer a question about current status.
-        const { readAt, proofs, connectors, connectorPackages, sources, changed, feishuChanged, minutes, schedules } =
+        const { readAt, proofs, connectors, connectorPackages, components, sources, changed, feishuChanged, minutes, schedules, access } =
           await this.applicationLinks(binding);
         active();
-        return { ...result, applications: { readAt, proofs, connectors, connectorPackages, sources,
+        return { ...result, applications: { readAt, proofs, connectors, connectorPackages, components, sources, access,
           changed, feishuChanged, minutes, schedules } };
       }
-      if (input.op === 'read') return this.desktopConversation.read(scope);
+      if (String(input.op).startsWith('wecom_')) return readWecom();
+      if (String(input.op).startsWith('morning_')) return morningPreview(this, scope, input, {
+        previous: async (day, zone, targets) => visibleMorningProgress(
+          await this.workPlanning.previousDay(day, zone), this.repos!, this.sourceRegistry, targets),
+        verifyDelivery: delivery => this.taskPlanAccess.verifyDelivery(delivery),
+        synth: () => resolveTtsEngine(this.config!.tts, this.secretEnv()),
+      });
+      if (input.op === 'read') {
+        const state = await this.desktopConversation.read(scope);
+        const wecomRead = await wecomReadStatus(this.wecomReadContext(), true);
+        active();
+        return { ...state, wecomRead };
+      }
       if (input.op === 'preview' || input.op === 'confirm' || input.op === 'inspect') {
         const { op, id, requestId, expectedRevision, fingerprint, confirm } = input;
         if (typeof id !== 'string' || typeof requestId !== 'string' || requestId.startsWith('chat-') ||
@@ -1204,9 +1257,17 @@ export class PaRuntime {
         legacyDelivery: { channel: this.config.mode === 'demo' ? 'local' : this.config.notifyChannel,
           target: this.config.mode === 'demo' ? this.accessSessionId : this.config.notifyChannel === 'feishu' ? this.config.ownerOpenId : null,
           configurationKey: taskPlanFingerprint([this.planConversationAuthority(), this.sourceConnectionHash(this.config.notifyChannel)]) },
+        newPlanChannel: this.config.preferences?.notify,
         deliveryChannel: this.config.notifyChannel === 'wecom' ? 'wecom' as const : this.config.ownerOpenId ? 'feishu' as const : 'none' as const } : null;
     this.taskPlans = new TaskPlanService({ context: planContext, skills: this.skillRuns, management: this.skillManagement,
       lifecycle: this.digest.plans, access: this.taskPlanAccess, gate: (key, work) => this.gate(key, work) });
+    this.applications = new SkillApplications({
+      context: () => this.repos && this.workspaceBinding && this.config
+        ? { repos: this.repos, binding: this.workspaceBinding, config: this.config, permission: this.skillPermissionHash() } : null,
+      lease: work => this.executions.run(work), gate: (key, work) => this.gate(key, work),
+      packages: this.skillPackages, management: this.skillManagement, plans: this.taskPlans, runs: this.skillRuns,
+      registry: this.sourceRegistry, calendar: this.sourceCalendar, todo: this.sourceTodo, refresh: () => this.readBusinessSkills(),
+    });
     this.planConversation = new PlanConversation({ plans: this.taskPlans,
       guidedMorning: (id, sessionId) => this.setupConversation.guidedMorning(id, sessionId),
       context: () => { const context = planContext(); return context ? { ...context, authority: this.planConversationAuthority() } : null; },
@@ -1622,7 +1683,10 @@ export class PaRuntime {
     const requested = explicit && saved ? await realpath(explicit).catch(() => null) : explicit;
     if (explicit && saved && !requested) {
       this.configError = '找不到指定的工作区，请先恢复原文件夹或选择正确的文件夹。';
-    } else if (explicit && saved !== undefined && saved?.path !== requested) {
+    } else if (explicit && saved && saved.path !== requested) {
+      // A moved startup path must not silently supersede a prior ledger.
+      this.configError = '启动目录与原工作区不同，请先核对原目录，再选择要恢复的工作区。';
+    } else if (explicit && saved === null) {
       await this.bind(explicit, true);
     } else if (saved !== undefined) {
       try {
@@ -1783,6 +1847,7 @@ export class PaRuntime {
   private async reconcileAfterRestart(): Promise<void> {
     if (!this.repos) return;
     await this.outboxDelivery.recover();
+    if (this.dbRef.kind === 'sqlite') await reconcileCalendarReceipts(this.ctx, this.repos, this.workspace!.statePath);
     await this.repos!.workerRuns.recoverMaterials();
     // Before the work is recovered: a start whose answer is found again puts its item back among the running.
     const admission = this.admissionFor();
@@ -2183,6 +2248,10 @@ export class PaRuntime {
     return this.transition(async () => {
       this.assertWorkspaceBinding(guard.binding);
       await guard.verifyTarget?.();
+      if (!guard.verifyTarget && this.config?.storage === 'sqlite' && this.config.mode === 'demo' && patch.mode === 'feishu'
+          && (!(patch.folderToken ?? this.config.folderToken) || !(patch.tasklistId ?? this.config.tasklistId))) {
+        throw new ConfigError('只接入飞书消息时，请在飞书接入中核对本人账号并确认启用。');
+      }
       await this.assertConfigurationImpact(patch, [], guard.impactVersion);
       await writeWorkspaceConfiguration(this.workspace!.statePath, patch, (config, secrets) => this.checkWorkspaceConfiguration(config, secrets), {
         fs: this.ctx.fs, expectedSourcesHash, expectedConfigHash, reserveOwner: guard.reserveOwner,
@@ -2593,7 +2662,11 @@ export class PaRuntime {
     activate: id => this.skillRuns.activateBudget(id), resumeInput: (id, sessionId) => this.skillRuns.resumeBudgetInput(id, sessionId), detached: work => this.executions.detached(work),
   });
   async releaseBudget(input: Record<string, unknown>) { return this.executions.run(() => this.modelBudgets.grant(input)); }
+  private calendarReadScope() {
+    return { registry: this.sourceRegistry, owner: this.config!.ownerOpenId, workspace: this.workspace!.statePath, timeZone: this.config!.timeZone };
+  }
   readonly workerRuns = new WorkerRuns({
+    calendarRead: async value => this.dbRef.kind === 'sqlite' ? calendarProof(value, this.calendarReadScope()) : undefined,
     budget: this.modelBudgets,
     lease: work => this.executions.run(work),
     context: () => this.repos && this.workspace && this.workspaceBinding ? { repos: this.repos, path: this.workspace.statePath, binding: this.workspaceBinding } : null,
@@ -2620,7 +2693,7 @@ export class PaRuntime {
             original: previous?.snapshot.execution ?? null, selectedSkill: selected, instruction: input });
           // A plan check must read the pinned selection again. A previous turn
           // may contain a now-restricted item, even when another is still visible.
-          if (previous && !await isPlanReadWork(this.repos!, item)) input += '\n\n原执行和核对依据（仅续办未完成项）：\n' + JSON.stringify(await this.repos!.workerRuns.continuation(item.id));
+          if (previous && !await isPlanReadWork(this.repos!, item) && !await hasCalendarReturn(this.repos!, item)) input += '\n\n原执行和核对依据（仅续办未完成项）：\n' + JSON.stringify(await this.repos!.workerRuns.continuation(item.id));
         }
       }
       input += '\n\n沿原交办完成剩余工作；核对原会话和已保存动作，已成功步骤不重做，未知结果先核对。使用 pa24_run progress 报告真实阶段、已完成内容和下一步；缺信息或外部结果时使用 wait。';
@@ -2648,7 +2721,8 @@ export class PaRuntime {
     },
     track: item => this.trackWorkItem(item),
     completion: { workspacePath: () => this.workspace!.statePath,
-      resolve: async (item, failed) => await todoCompletion(this.repos!, item, failed)
+      resolve: async (item, failed) => await calendarReadCompletion(this.repos!, item, failed)
+        ?? await todoCompletion(this.repos!, item, failed)
         ?? await planReadCompletion(this.repos!, item, failed, current => this.readAcceptedEvidence(current)),
       read: item => new WorkCompletionHistory(this.ctx, async work => (await this.repos!.modelBudget.releases(work.active_worker_run_id ?? ''))
         .filter(row => row.run_id === work.active_worker_run_id && row.work_item_id === work.id && row.session_id === (work.child_session_id ?? work.id) && row.status === 'used' && row.record.consumedAt && row.record.executionId === work.execution_id)
@@ -2688,7 +2762,10 @@ export class PaRuntime {
       const search = await this.memory!.prepareSearch(), binding = this.workspaceBinding, tz = this.config?.timeZone ?? 'Asia/Shanghai';
       return () => {
         if (binding !== this.workspaceBinding || tz !== (this.config?.timeZone ?? 'Asia/Shanghai')) throw new Error('工作区或通知时区已变化，请重新核验。');
-        const timestamp = Date.now(), vacation = search({ topic: '休假', mode: 'facts', limit: 20 }, timestamp);
+        const timestamp = Date.now();
+        const until = quietUntil(this.config?.preferences, tz, timestamp);
+        if (until) return until;
+        const vacation = search({ topic: '休假', mode: 'facts', limit: 20 }, timestamp);
         for (const record of vacation.records) {
           if (record.status !== 'confirmed') continue;
           const end = record.validUntil ? new Date(record.validUntil) : null;
@@ -2834,7 +2911,7 @@ export class PaRuntime {
     if (event.kind === 'message' && event.chatType !== 'p2p') return '仅处理主人私聊消息。';
     if (!config.ownerOpenId || event.senderOpenId !== config.ownerOpenId) return '发送者不是已绑定的主人。';
     if (expectedApp && event.appId && event.appId !== expectedApp) return '事件来自另一个应用，不属于本24私助。';
-    if (pilot) {
+    if (pilot || config.storage === 'sqlite' && config.sources && config.mode === 'feishu' && (!config.folderToken || !config.tasklistId)) {
       if (config.mode !== 'feishu' || !expectedApp || !event.appId || !knownTenant(event.tenantKey)) return '飞书事件的应用或租户无法核对。';
       if (event.kind === 'card' && !event.eventId?.trim()) return '飞书审核卡缺少可核验的事件号。';
     }
@@ -2958,6 +3035,14 @@ export class PaRuntime {
         !payload.nativeId || payload.rejection || !payload.text.trim()) {
       await this.repos!.inbox.mark(row.event_id, { status: 'rejected', error: '微信清洁收件与当前绑定不符。' }); return;
     }
+    if (this.db?.kind === 'sqlite' && isWeixinConnectionQuestion(payload)) {
+      const target = weixinIdentity(binding);
+      const prior = await this.repos!.inbox.latestWeixinMessage(binding.generation, row.event_id);
+      const evidence = messageProof(prior, prior ? await this.repos!.outbox.messageReplies(prior.event_id) : [], target);
+      await this.weixin.enqueue(`weixin-connection:${row.event_id}`, target, { inboxEventId: row.event_id }, weixinConnectionAnswer(evidence));
+      await this.repos!.inbox.mark(row.event_id, { status: 'delivered' });
+      return;
+    }
     if (['/24pa', '/帮助'].includes(payload.text.trim())) {
       await this.weixin.enqueue(`weixin-help:${row.event_id}`, weixinIdentity(binding), { inboxEventId: row.event_id },
         '24私助已收到你的消息。你可以用文字交办日程、待办、备忘，查看进度，按事项编号补充、停止或继续，也可以管理晨报、复盘等常用计划。配置、资料审核和投递核对请到电脑端。计划结果可以发到微信：在电脑端为选定计划选择「微信本人（文本）」，只发文本。'
@@ -3003,7 +3088,9 @@ export class PaRuntime {
         const bindings = (await this.repos!.weixin.list()).filter(row => row.workspace_id === this.backupWorkspaceId)
           .map(({ cursor: _cursor, ...row }) => row);
         if (generation && !bindings.some(row => row.generation === generation)) throw new Error('微信历史不属于此工作区。');
-        return { ...state, bindings, generation, offset, workspaceBinding: this.workspaceBinding,
+        const original = state.binding && this.db?.kind === 'sqlite' ? await this.repos!.inbox.latestWeixinMessage(state.binding.generation) : null;
+        const reply = original && state.binding ? messageProof(original, await this.repos!.outbox.messageReplies(original.event_id), weixinIdentity(state.binding)) : null;
+        return { ...state, bindings, generation, offset, workspaceBinding: this.workspaceBinding, reply,
           inbox: generation ? await this.repos!.inbox.weixinRows(generation, offset) : [],
           deliveries: generation ? await this.repos!.outbox.weixinRows(generation, offset) : [] };
       };
@@ -3173,7 +3260,7 @@ export class PaRuntime {
   }
 
   private async remoteBusinessWork(item: WorkItemRow, sessionId: string): Promise<boolean> {
-    if (await isPlanReadWork(this.repos!, item)) return false;
+    if (await isPlanReadWork(this.repos!, item) || await hasCalendarReturn(this.repos!, item)) return false;
     if (item.origin === 'weixin' || item.delivery === 'weixin') {
       const binding = this.weixin.remote(sessionId);
       if (!binding?.enabled || binding.state !== 'active' || binding.workspace_id !== this.backupWorkspaceId
@@ -3294,7 +3381,8 @@ export class PaRuntime {
     }
     const target = String(trigger.reply_target ?? '');
     if (trigger.source === 'feishu' && target.startsWith('feishu:')) {
-      await this.repos!.outbox.enqueue({ dedupKey, channel: 'feishu', target: target.slice('feishu:'.length), kind: 'text', content: { text } });
+      await this.repos!.outbox.enqueue({ dedupKey, channel: 'feishu', target: target.slice('feishu:'.length), kind: 'text',
+        content: { text }, association: { inboxEventId: trigger.origin_event_id } });
       return;
     }
     await this.notifyOwner(dedupKey, text);
@@ -3641,7 +3729,7 @@ export class PaRuntime {
       if (input === '/24pa' || input === '/帮助') {
         const ready = this.readiness();
         const pg = ready.items.find(i => i.id === 'postgres');
-        await this.notifyOwner(
+        const reply = await this.ownerNotification(
           `status:${event.eventId}`,
           [
             '24私助已收到你的消息。',
@@ -3650,6 +3738,7 @@ export class PaRuntime {
             '直接告诉我需要办理什么；也可以说“查看正在处理的事”。配置与记忆维护请到 dsh 的24私助会话。',
           ].join('\n'),
         );
+        if (reply) await this.repos.outbox.enqueue({ ...reply, association: { inboxEventId: row.event_id } });
         await this.repos.inbox.mark(row.event_id, { status: 'delivered', requestId: `status:${event.eventId}` });
         return;
       }
@@ -4091,7 +4180,7 @@ export class PaRuntime {
           const row = await this.repos!.inbox.get(inboxId);
           await this.repos!.outbox.enqueue({
             dedupKey: `reply:${inboxId}:${turn}`, channel: 'feishu',
-            target: row!.payload.senderOpenId, kind: 'text', content: { text }
+            target: row!.payload.senderOpenId, kind: 'text', content: { text }, association: { inboxEventId: inboxId }
           });
         }, id => !routing && unanswered(id) ? String(failure?.message ?? '模型执行失败') : undefined);
       };
@@ -4441,13 +4530,13 @@ export class PaRuntime {
         if (!item) throw new Error('原交办不存在。');
         if (requester && this.weixin.remote(requester.id) && (!await this.remoteBusinessWork(item, requester.id) || input.op === 'review')) throw new Error('此交办或核对操作仅可在电脑端办理。');
         if (item.id.startsWith('pa24-material-') && !['review', 'new-goal'].includes(String(input.op))) throw new Error('资料直接操作请在原资料详情核对回执并明确重试；不能启动或接续模型 Worker。');
-        const planRead = await isPlanReadWork(this.repos!, item);
+        const planRead = await isPlanReadWork(this.repos!, item), calendarRead = await hasCalendarReturn(this.repos!, item);
         if (planRead && requester && !await this.originalPlanEntry(item, requester)) throw new Error('原交办不存在。');
         // Replayed controls also contain the entire pre-revocation work/run.
         const response = (result: unknown, repeated = false) => {
           const saved = result as { work?: WorkItemRow; workId?: string };
-          const value = !planRead ? result as object : input.op === 'new-goal'
-            ? { workId: saved.workId } : { work: planReadMetadata(saved.work ?? item) };
+          const value = !planRead && !calendarRead ? result as object : input.op === 'new-goal'
+            ? { workId: saved.workId } : { work: calendarRead ? calendarReadMetadata(saved.work ?? item) : planReadMetadata(saved.work ?? item) };
           return { ...value, ...(repeated ? { repeated: true } : {}), workspaceBinding: this.workspaceBinding };
         };
         const { workspaceBinding: _binding, ...stable } = input;
@@ -4520,6 +4609,8 @@ export class PaRuntime {
         for (const item of items) {
           if (remote) {
             if (await this.remoteBusinessWork(item, agent.id)) visible.push(this.remoteWorkView(item));
+          } else if (await hasCalendarReturn(repos, item)) {
+            if (role === 'local-robot') visible.push(calendarReadMetadata(item));
           } else if (await isPlanReadWork(repos, item)) {
             if (role === 'local-robot' || await this.originalPlanEntry(item, agent)) visible.push(planReadMetadata(item));
           } else if (await this.visibleMaterialWork(item, role === 'local-robot')) {
@@ -5243,6 +5334,7 @@ export class PaRuntime {
           warnings: [],
         };
         if (live && !external.docId) {
+          requiredNoteParent(this.config!);
           external = await this.externalOperations.perform(operationId, () => this.feishu.createMemoDocument(item, topic, content));
         }
         if (external.docId && live) {
@@ -6743,6 +6835,47 @@ export class PaRuntime {
       nextSteps: [], detail }).catch(error => console.warn(`[pa24] 接入证据未保存：${(error as Error).message}`));
   }
 
+  private installationComponents() {
+    const supply = (id: VendorCli) => {
+      const item = this.findCli(id);
+      return item instanceof CliUnavailableError ? 'missing' : item.source;
+    };
+    return inspectComponents(this.ctx, { feishu: supply('lark'), wecom: supply('wecom') });
+  }
+
+  /** The installation panel also runs before a workspace is bound. It may only inspect the current instance. */
+  installation(binding: unknown) {
+    return this.executions.read(async () => {
+      if (binding !== this.workspaceBinding) throw new Error('工作区已切换，请刷新后重新选择。');
+      const setupState = this.setupState;
+      const originalPath = setupState === 'recovery' ? (await this.readSavedWorkspace().catch(() => null))?.path ?? null : null;
+      const active = this.db?.kind === 'sqlite' && this.repos ? await Promise.all([
+        this.repos.health.impacts(), this.repos.health.unsettledWrites(), this.repos.skillRuns.hasUnsettled(),
+      ]).then(([impact, writes, skills]) => ({ work: impact.work, outbox: impact.outbox, writes, skills })) : null;
+      const components = await this.installationComponents();
+      return { workspaceBinding: this.workspaceBinding, setupState, originalPath, active, components,
+        ...installationHost(this.ctx), checkedAt: nowIso() };
+    });
+  }
+
+  private readonly applicationSamples = new ApplicationSamples();
+
+  applicationSample(input: Record<string, unknown>, signal: AbortSignal) {
+    return this.executions.read(async () => {
+      const binding = this.workspaceBinding, sessionId = this.localSessionId;
+      if (!binding || input.workspaceBinding !== binding || !sessionId || !this.repos || !this.config
+        || this.db?.kind !== 'sqlite' || input.configVersion !== this.connectionVersion()) return { state: 'stale' };
+      const resolved = await this.ctx.sessionController.resolveAgent(sessionId);
+      if ('error' in resolved) return { state: 'unavailable' };
+      const current = (agent: DshAgent) => !this.closed && this.workspaceBinding === binding && this.localSessionId === sessionId
+        && this.connectionVersion() === input.configVersion && agent.id === sessionId && this.roleFor(agent) === 'local-robot';
+      const control = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(45000)]);
+      return this.applicationSamples.check(input, { binding, sessionId, current, ctx: this.ctx, version: this.connectionVersion(),
+        allowed: this.config.extraLocalTools, active: this.extraToolResolution?.active ?? [], health: this.repos.health,
+        owner: this.config.ownerOpenId }, resolved.agent, control);
+    });
+  }
+
   applicationLinks(binding: unknown) {
     return this.executions.run(async () => {
       this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
@@ -6756,15 +6889,37 @@ export class PaRuntime {
         return kind === 'morning' || kind === 'evening'
           ? [{ id: row.id, title: row.title, goal: kind === 'morning' ? 'brief' : 'review', active: row.status === 'active' }] : [];
       });
-      const supply = (id: VendorCli) => {
-        const item = this.findCli(id);
-        return item instanceof CliUnavailableError ? 'missing' : item.source;
-      };
-      return { workspaceBinding: this.workspaceBinding, configVersion: health.configVersion, readAt: health.readAt,
-        schedules, preferenceKey: this.backupWorkspaceId ? hash(JSON.stringify([this.backupWorkspaceId, config.ownerOpenId])) : null,
-        connectorPackages: this.vendorClis.connectors(), connectors: { feishu: supply('lark'), wecom: supply('wecom') },
-        ...appEvidence(health, catalog), ...appTools(this.ctx, config, this.extraToolResolution?.active, lastRead?.state === 'unverified' ? null : lastRead) };
+      const components = await this.installationComponents();
+      const samples = this.db?.kind === 'sqlite' && this.localSessionId ? await sampleHistory(this.repos!.health,
+        { owner: config.ownerOpenId, sessionId: this.localSessionId, version: health.configVersion }) : null;
+      const evidence = appEvidence(health, catalog);
+      const messages = await this.messageReceipts(evidence.proofs['feishu.receive']?.state === 'verified'
+        ? health.evidence.find(row => row.scope === 'feishu.receive')?.detail : undefined);
+      const access = readAccess({ config, evidence, components, independent: await this.wecomReadStatus() });
+      this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
+      return { workspaceBinding: this.workspaceBinding, configVersion: health.configVersion, readAt: health.readAt, access,
+        schedules, messages, preferenceKey: this.backupWorkspaceId ? hash(JSON.stringify([this.backupWorkspaceId, config.ownerOpenId])) : null,
+        components, samples, connectorPackages: this.vendorClis.connectors(), connectors: { feishu: components.feishu.cli, wecom: components.wecom.cli },
+        ...evidence, ...appTools(this.ctx, config, this.extraToolResolution?.active, lastRead?.state === 'unverified' ? null : lastRead) };
     });
+  }
+
+  private async messageReceipts(received: unknown) {
+    const config = this.config!, repos = this.repos!;
+    const app = this.secretValue('feishuAppId');
+    const credentials = !!app && !!this.secretValue('feishuAppSecret');
+    const eventId = (received as { eventId?: unknown })?.eventId;
+    const sqlite = config.storage === 'sqlite';
+    const row = sqlite && typeof eventId === 'string' && app && config.mode === 'feishu' ? await repos.inbox.get(eventId) : null;
+    const original = row && row.payload?.appId === app && knownTenant(row.payload?.tenantKey)
+      && !await feishuBindingConflict(repos, config.ownerOpenId, app, row.payload.tenantKey, { requireUniqueTenant: true }) ? row : null;
+    const active = sqlite && this.backupWorkspaceId && await repos.weixin.active(this.backupWorkspaceId);
+    const wx = active ? await repos.inbox.latestWeixinMessage(active.generation) : null;
+    return {
+      feishu: { credentials, simulated: this.fakeTransport,
+        reply: messageProof(original, original ? await repos.outbox.messageReplies(original.event_id) : [], config.ownerOpenId) },
+      weixin: { reply: active ? messageProof(wx, wx ? await repos.outbox.messageReplies(wx.event_id) : [], weixinIdentity(active)) : { state: 'no_activity' } },
+    };
   }
 
   checkAppAccess(input: Record<string, unknown>) {
@@ -6791,7 +6946,13 @@ export class PaRuntime {
   async healthSnapshot(binding?: unknown): Promise<unknown> {
     if (binding !== undefined) this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
     if (!this.repos || !this.config) throw new Error('尚未绑定工作区。');
-    return this.connectionHealth.snapshot();
+    const current = this.workspaceBinding;
+    const snapshot = await this.connectionHealth.snapshot();
+    if (this.dbRef.kind !== 'sqlite') return snapshot;
+    const { access } = await this.applicationLinks(current);
+    this.assertWorkspaceBinding(current);
+    if (snapshot.configVersion !== this.connectionVersion()) throw new Error('配置已变化，请重新读取接入判断。');
+    return { ...snapshot, access };
   }
 
   async checkHealth(input: Record<string, unknown>): Promise<unknown> {
@@ -7029,6 +7190,8 @@ export class PaRuntime {
         ? {
           path: this.workspace.statePath,
           config: this.config,
+          ...(this.config?.storage === 'sqlite' ? { preferenceSources: effectiveSources(this.config),
+            preferenceSourcesHash: sourceConfigurationFingerprint(effectiveSources(this.config)) } : {}),
           loadedAt: this.loadedAt,
           configError: this.configError,
           sourceHash: this.sourceHash,

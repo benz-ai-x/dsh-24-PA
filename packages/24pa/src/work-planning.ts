@@ -38,7 +38,7 @@ export class WorkPlanning {
     return { ...identity, focus, plan, review, previousReview, observedAt: new Date().toISOString() };
   }
 
-  private async previousDay(date: string, timeZone: string) {
+  async previousDay(date: string, timeZone: string) {
     const previous = this.identity(localDay(date, timeZone, -1).date, timeZone), repo = this.deps.repo();
     const [plan, review] = await Promise.all([
       repo.get<DailyWorkPlan>(previous.planId), repo.get<DailyWorkReview>(previous.reviewId),

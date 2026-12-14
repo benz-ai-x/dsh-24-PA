@@ -1,8 +1,10 @@
 import { isPlanReadWork, planDeliveryWorkId } from './accepted-plan-result.js';
-import { planReadMetadata } from './run-history.js';
+import { calendarReadMetadata, hasCalendarReturn, planReadMetadata } from './run-history.js';
 import { randomUUID } from 'node:crypto';
 import type { DshContext } from './host.js';
 import type { PaRuntime } from './runtime.js';
+import type { TaskPlanAuthorization } from './task-plan.js';
+import { effectiveSources, targetDisplayLabel } from './source-config.js';
 import type { Repos, WorkItemRow } from './repo.js';
 import { DIGEST_UNCONFIRMED_GRACE_MS } from './digest-service.js';
 import { ConfigError, CONFIG_FIELDS } from './config.js';
@@ -26,6 +28,8 @@ export const PANEL_RPC = {
     snapshot: 'snapshot',
     home: 'home',
     applications: 'applications',
+    installation: 'installation',
+    applicationSample: 'application.sample',
     action: 'action',
     feishuSetup: 'feishu.setup',
     memory: 'memory',
@@ -43,6 +47,8 @@ export const PANEL_RPC = {
     reminders: 'reminders',
     digests: 'digests',
     skillsCatalog: 'skills.catalog',
+    appCompose: 'apps.compose',
+    appPreview: 'apps.preview',
     skillsInspect: 'skills.inspect',
     skillsExport: 'skills.export',
     skillsPackage: 'skills.package',
@@ -107,6 +113,7 @@ export const PANEL_RPC = {
     workChange: 'work.change',
     workRecheck: 'work.recheck',
     skillChange: 'skill.change',
+    appChange: 'app.change',
     skillRun: 'skill.run',
     budgetRelease: 'budget.release',
     planChange: 'plan.change',
@@ -144,12 +151,16 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
           if (endpoint === E.snapshot && runtime.closed) return respond({ ok: true, value: { ...runtime.snapshot(), work: [], outbox: [], configMeta: { fields: CONFIG_FIELDS } } });
           return await runtime.inspectWorkspace(async () => {
             if (endpoint === E.weixin) return respond({ ok: true, value: await runtime.weixinDesktop(payload) });
+            if (endpoint === E.applicationSample) return respond({ ok: true, value: await runtime.applicationSample(payload, request.signal) });
+            if (endpoint === E.installation) return respond({ ok: true, value: await runtime.installation(payload.workspaceBinding) });
             if (endpoint === E.applications) return respond({ ok: true, value: await runtime.applicationLinks(payload.workspaceBinding) });
             if (endpoint === E.healthSnapshot) return respond({ ok: true, value: await runtime.healthSnapshot(payload.workspaceBinding) });
             if (endpoint === E.healthTestPreview) return respond({ ok: true, value: await runtime.connectionTest(payload, 'preview') });
             if (endpoint === E.configEvidence) return respond({ ok: true, value: await runtime.configurationEvidence(payload.workspaceBinding) });
             if (endpoint === E.configImpact) return respond({ ok: true, value: await runtime.configurationImpact((payload.config ?? {}) as Record<string, unknown>, (payload.secretKeys ?? []) as string[], requiredBinding(payload)) });
             if (endpoint === E.skillsCatalog) return respond({ ok: true, value: await runtime.skillManagement.list(payload.workspaceBinding) });
+            if (endpoint === E.appCompose) return respond({ ok: true, value: await runtime.applications.compose(payload) });
+            if (endpoint === E.appPreview) return respond({ ok: true, value: await runtime.applications.preview(payload) });
             if (endpoint === E.skillsInspect) return respond({ ok: true, value: await runtime.skillManagement.inspect(payload.id, payload.workspaceBinding) });
             if (endpoint === E.skillsExport) return respond({ ok: true, value: await runtime.skillManagement.exportMarkdown(payload.id, payload.fingerprint, payload.workspaceBinding, typeof payload.versionId === 'string' ? payload.versionId : undefined) });
             if (endpoint === E.skillsPackage) return respond({ ok: true, value: typeof payload.id === 'string' && payload.id.startsWith('managed:')
@@ -166,9 +177,9 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
             if (endpoint === E.planSummary) return respond({ ok: true, value: await runtime.taskPlans.summary(payload) });
             if (endpoint === E.plan) return respond({ ok: true, value: await runtime.taskPlans.inspect(payload) });
             if (endpoint === E.planDraft) return respond({ ok: true, value: await runtime.taskPlans.draft(payload) });
-            if (endpoint === E.planPreview) return respond({ ok: true, value: await runtime.taskPlans.preview(payload) });
-            if (endpoint === E.planSettingsPreview) return respond({ ok: true, value: await runtime.taskPlans.settingsPreview(payload) });
-            if (endpoint === E.planMigrationPreview) return respond({ ok: true, value: await runtime.taskPlans.migrationPreview(payload) });
+            if (endpoint === E.planPreview) return respond({ ok: true, value: planLabels(runtime, await runtime.taskPlans.preview(payload)) });
+            if (endpoint === E.planSettingsPreview) return respond({ ok: true, value: planLabels(runtime, await runtime.taskPlans.settingsPreview(payload)) });
+            if (endpoint === E.planMigrationPreview) return respond({ ok: true, value: planLabels(runtime, await runtime.taskPlans.migrationPreview(payload)) });
             if (endpoint === E.runHistory) return respond({ ok: true, value: await runtime.runHistory.list(payload) });
             if (endpoint === E.runSummary) return respond({ ok: true, value: await runtime.runHistory.summary(payload) });
             if (endpoint === E.runExport) return respond({ ok: true, value: await runtime.runHistory.export(payload) });
@@ -176,7 +187,7 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
             if (endpoint === E.workerRun) return respond({ ok: true, value: await runtime.workerRuns.inspect(payload) });
             if (endpoint === E.projectMeetings) return respond({ ok: true, value: await runtime.meetingWorkspace({ action: 'list', workspaceBinding: payload.workspaceBinding }) });
             if (endpoint === E.workInspect) return respond({ ok: true, value: await runtime.runHistory.work(payload) });
-            if (endpoint === E.planRunPreview) return respond({ ok: true, value: await runtime.planEngine.previewRun(payload) });
+            if (endpoint === E.planRunPreview) return respond({ ok: true, value: planLabels(runtime, await runtime.planEngine.previewRun(payload)) });
             if (endpoint === E.sources) return respond({ ok: true, value: await runtime.sourcesSnapshot(payload) });
             if (endpoint === E.home) return respond({ ok: true, value: await runtime.homeSnapshot(payload) });
             if (endpoint === E.calendar) return respond({ ok: true, value: await runtime.calendarSnapshot(payload) });
@@ -224,7 +235,16 @@ function str(value: unknown): string | undefined {
 
 // Neither desktop list confers the original permission to read a plan answer.
 function panelWork(repos: Repos, work: WorkItemRow[]) {
-  return Promise.all(work.map(async item => await isPlanReadWork(repos, item) ? planReadMetadata(item) : item));
+  return Promise.all(work.map(async item => await hasCalendarReturn(repos, item) ? calendarReadMetadata(item)
+    : await isPlanReadWork(repos, item) ? planReadMetadata(item) : item));
+}
+
+// Keep presentation labels out of authorization snapshots and confirmation hashes.
+function planLabels(runtime: PaRuntime, value: { authorization?: TaskPlanAuthorization | null; workspaceBinding: string }) {
+  if (!value.authorization || runtime.config?.storage !== 'sqlite') return value;
+  const { entries } = effectiveSources(runtime.config);
+  const targets = [...(value.authorization.readTargets ?? []), ...value.authorization.targets.map(row => row.target)];
+  return { ...value, sourceLabels: targets.map(target => targetDisplayLabel(entries, target)) };
 }
 
 async function snapshot(runtime: PaRuntime): Promise<Record<string, unknown>> {
@@ -237,9 +257,9 @@ async function snapshot(runtime: PaRuntime): Promise<Record<string, unknown>> {
     const visibleOutbox = repos ? await Promise.all(outbox.map(async row => {
       const id = planDeliveryWorkId(row);
       const item = id && (work.find(w => w.id === id) ?? await repos.workItems.get(id));
-      if (!row.association?.acceptedPlanCheck && !(item && await isPlanReadWork(repos, item))) return row;
+      if (!row.association?.calendarCallId && !row.association?.acceptedPlanCheck && !(item && await isPlanReadWork(repos, item))) return row;
       return { id: row.id, channel: row.channel, kind: row.kind, status: row.status, created_at: row.created_at,
-        content: { text: '请在原交办中重新核对采纳项及依据。' } };
+        content: { text: row.association?.calendarCallId ? '日程已读，内容只回传到原会话。' : '请在原交办中重新核对采纳项及依据。' } };
     })) : [];
     return {
       ...base,
@@ -283,6 +303,7 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   [PANEL_RPC.actions.healthTestCleanup]: (runtime, payload) => runtime.connectionTest(payload, 'cleanup'),
   [PANEL_RPC.actions.healthIdentityAccept]: (runtime, payload) => runtime.acceptWecomIdentity(payload),
   [PANEL_RPC.actions.skillChange]: (runtime, payload) => runtime.changeSkill(payload),
+  [PANEL_RPC.actions.appChange]: (runtime, payload) => runtime.applications.change(payload),
   [PANEL_RPC.actions.skillRun]: (runtime, payload) => runtime.runSkill(payload),
   [PANEL_RPC.actions.sourceCheck]: (runtime, payload) => runtime.checkSource(payload),
   [PANEL_RPC.actions.calendarVerify]: (runtime, payload) => runtime.verifyCalendar(payload),

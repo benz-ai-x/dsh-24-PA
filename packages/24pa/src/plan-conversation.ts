@@ -144,6 +144,9 @@ export class PlanConversation {
       ...(kind === 'once' ? { at: input.at ?? new Date((this.deps.now?.() ?? Date.now()) + Number(input.afterSeconds ?? 0) * 1000).toISOString() } : {}) });
     const form = { ...draft.form, timing: { ...draft.form.timing as object, ...(input.time ? { time: input.time } : {}), ...(input.weekdays ? { weekdays: input.weekdays } : {}) },
       delivery: { ...draft.configuration.delivery, ...(input.voice === undefined ? {} : { voice: input.voice }), ...(input.channel ? { channel: input.channel } : {}) } };
+    if (source.kind === 'weixin' && form.delivery.channel === 'weixin') {
+      throw this.refusal(item, '微信接收偏好不能替代电脑端确认。请回到电脑端为这项计划核对接收位置。');
+    }
     const legacyInput = { kind, skill: draft.legacySkillName,
       time: String((form.timing as Record<string, unknown>).time ?? '').replace(/^(\d{2}:\d{2})$/, '$1:00'), weekdays: (form.timing as Record<string, unknown>).weekdays, at: draft.scheduleSpec.at,
       timeZone: draft.configuration.timeZone, voice: form.delivery.voice, intentKey: randomUUID() };

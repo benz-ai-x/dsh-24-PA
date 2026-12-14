@@ -10,7 +10,7 @@ import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
 import type { DshAgent, DshSession } from './host.js';
 import { captureWorkOwnerInput } from './work-owner-input.js';
-import { noteParentToken, type PaConfig } from './config.js';
+import { requiredNoteParent, type PaConfig } from './config.js';
 import type { ChannelContextDeps } from './channel-deps.js';
 import { runLarkCli } from './lark.js';
 import { cliOptions, type FeishuTransport, type InboundEvent } from './feishu.js';
@@ -769,7 +769,7 @@ export class HandwritingPipeline {
       if (!docId) {
         if (!recognized) throw new Error('发布新版本需要结构化识别结果。');
         // F22：待审文档同样落在知识库节点（wiki 优先、folder 回退）。
-        const parentToken = noteParentToken(this.deps.config());
+        const parentToken = requiredNoteParent(this.deps.config());
         const { data } = await this.externalWrite(item, `${operation.id}:create`, 'note.document.create', { noteId: note.id, version }, () => runLarkCli(this.cli(), [
           'docs', '+create', '--as', 'user', '--doc-format', 'xml', '--parent-token', parentToken, '--content', '-',
         ], generatedXml!));

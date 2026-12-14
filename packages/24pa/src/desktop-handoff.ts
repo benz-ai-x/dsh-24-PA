@@ -188,6 +188,7 @@ function morningOutline(runtime: PaRuntime, state: DesktopState, item: DesktopIt
 }
 
 async function morning(runtime: PaRuntime, scope: DesktopScope, state: DesktopState, item: DesktopItem, input: DesktopHandoffInput) {
+  if (item.briefSchedule) throw new DesktopActionError('请回到首份晨报核对周期、语音和本人接收位置。', 'Review frequency, voice and destination in Morning briefing.');
   const config = runtime.config!, workspaceBinding = input.workspaceBinding;
   if (!item.time || !item.repeat || !item.target || item.paused) throw new DesktopActionError('请先核对晨报的时间、重复方式和本人接收渠道。',
     'Check the brief schedule, frequency, and your delivery channel before enabling it.');
@@ -270,7 +271,8 @@ async function business(runtime: PaRuntime, scope: DesktopScope, state: DesktopS
   await assertSourceRead(runtime.sourceRegistry, target);
   const approval: DesktopApproval = { sessionId: scope.sessionId, workspaceId: scope.workspaceId, owner: scope.owner,
     requestId: input.requestId, itemId: item.id, draftHash: taskPlanFingerprint(item), revision: input.expectedRevision, target,
-    summary: item.title, ...timing, timeZone: config.timeZone };
+    summary: item.title, ...timing, timeZone: config.timeZone,
+    ...(calendar && item.reminderMinutes !== undefined ? { reminderMinutes: item.reminderMinutes } : {}) };
   const render = (t: Text) => {
     const sourceName = config.sources == null ? t(source.name, calendar ? 'Original calendar' : 'Original task list') : source.name;
     const date = item.date ? dateLabel(item.date, t) : t('无截止日期', 'No due date');
@@ -279,7 +281,8 @@ async function business(runtime: PaRuntime, scope: DesktopScope, state: DesktopS
     if (item.defaultMinutes !== undefined) details.push(t('已采用你设置的默认时长 ' + item.defaultMinutes + ' 分钟。',
       'Using your default duration of ' + item.defaultMinutes + (item.defaultMinutes === 1 ? ' minute.' : ' minutes.')));
     details.push(platform(target.platform, t) + ' · ' + sourceName + ' · ' + target.resource.id,
-      calendar ? t('仅创建这一场日程，提前 5 分钟提醒，不邀请其他人。', 'Create only this event with a reminder 5 minutes before it starts. No one will be invited.')
+      calendar ? t('仅创建这一场日程，提前 ' + (approval.reminderMinutes ?? 5) + ' 分钟提醒，不邀请其他人。',
+        'Create only this event with a reminder ' + (approval.reminderMinutes ?? 5) + ' minutes before it starts. No one will be invited.')
         : t('仅创建这一条待办，按原清单核验本人负责范围。不会创建日历提醒。',
           'Create only this task and verify your responsibility in the original list. No calendar reminder will be added.'),
       t('提交后请核对平台回执和原件。本地撤销不能撤回已提交的操作。',

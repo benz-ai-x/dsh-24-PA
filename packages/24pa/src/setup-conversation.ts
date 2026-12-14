@@ -218,7 +218,8 @@ export class SetupConversation {
     const existing = rows.filter(row => !row.recycled_at && serviceKind(row) === 'morning');
     if (existing.length) return { view: { state: 'existing', plans: existing.map(row => ({ planId: row.id, title: row.title,
       status: row.status, skill: row.skill, timing: row.schedule_spec ?? null })), nextStep: '已有晨报，请到定时任务核对原计划，或请本人指定原编号调整或恢复，未新建。' } };
-    const config = this.host.config!, time = request.time, channel = request.channel ?? config.notifyChannel;
+    const config = this.host.config!, time = request.time, channel = request.channel ?? config.preferences?.notify ?? config.notifyChannel;
+    if (channel === 'weixin') return blocked('本次偏好是个人微信，请在电脑端晨报页核对微信绑定和接收位置。未创建计划。', { channel, time });
     const draft = await this.host.taskPlans.draft({ preset: 'morning', timing: { type: 'daily', time },
       timeZone: request.timeZone ?? config.timeZone, workspaceBinding: this.deps.context().binding });
     const firstAt = draft.nextTimes[0], timeZone = draft.configuration.timeZone;

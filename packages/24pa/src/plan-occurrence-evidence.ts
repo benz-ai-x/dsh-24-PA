@@ -2,10 +2,12 @@ import type { Repos, SkillRunRow } from './repo.js';
 import { planDecisionId, planTriggerId, type PlanDecision, type PlanTriggerRow } from './repo/plan-trigger.js';
 import { scheduleGeneration } from './digest-trigger.js';
 import { scheduleReminders } from './schedule-message.js';
+import { firstSend, MORNING_APPLICATION } from './skill-app-draft.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
 
 export interface PlanOccurrenceEvidence {
   triggerId: string | null; planId: string | null; source: 'schedule' | 'manual' | 'rerun' | null;
+  test_delivery?: true;
   generation: string | null; status: PlanTriggerRow['status'] | null; messageId: string | null;
   triggeredAt: string | null; windowAt: string | null; timeZone: string | null;
   decisionId: string | null; decision: PlanDecision['kind'] | null; reasonCode: PlanDecision['reasonCode'] | null;
@@ -16,6 +18,14 @@ export interface PlanOccurrenceEvidence {
   workItemId: string | null; runId: string | null; fromRunId: string | null;
   runStatus: SkillRunRow['status'] | null; deliveryStatus: SkillRunRow['delivery_status'] | null;
   resultHash: string | null; missing: string[];
+}
+
+/** Display only. A sample keeps its manual source, even if delivery failed or never started. */
+export function isMorningTestDelivery(trigger: { id: unknown; plan_id: unknown; generation: unknown; occurrence: unknown }, skillId: unknown) {
+  if (skillId !== MORNING_APPLICATION || typeof trigger.plan_id !== 'string' || typeof trigger.occurrence !== 'string') return false;
+  const request = firstSend(trigger.plan_id), generation = `manual:${request}`;
+  return trigger.occurrence === request && trigger.generation === generation
+    && trigger.id === planTriggerId(trigger.plan_id, generation, request);
 }
 
 function nativeMessage(trigger: PlanTriggerRow) {
@@ -90,6 +100,8 @@ export async function planEvidence(repos: Repos, row: PlanTriggerRow | SkillRunR
   }
   summary.triggerId = id; summary.planId = plan_id; summary.generation = generation;
   summary.status = trigger.status; summary.source = source; summary.triggeredAt = snapshot.triggeredAt ?? null;
+  if (source === 'manual' && isMorningTestDelivery(trigger, configuration?.skillId))
+    summary.test_delivery = true;
   summary.timeZone = configuration?.timeZone ?? null;
   if (source === 'schedule') {
     summary.messageId = nativeMessage(trigger);

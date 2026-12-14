@@ -1,10 +1,11 @@
-import { visibleSources } from './ontology-sources.js';
+import { visibleSources, visibleTarget } from './ontology-sources.js';
 import { canReadPlanningWork, canReadPlanningObservation, completePlanningObservation } from './planning-work-access.js';
+import { assessOutcome, confirmsDelivery } from './work-planning-evidence.js';
 import type { Repos } from './repo.js';
 import type { PlanningRow } from './repo/work-planning.js';
-import type { SourceRegistry } from './source-registry.js';
+import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import type { WorkPlanning } from './work-planning.js';
-import type { DailyWorkPlan, DailyWorkReview, PlanningReference, WorkPlanItem } from './work-planning-model.js';
+import type { DailyWorkPlan, DailyWorkReview, PlanningReference, ReviewResult, WorkPlanItem } from './work-planning-model.js';
 
 type Context = Awaited<ReturnType<WorkPlanning['context']>>;
 type Snapshot = Awaited<ReturnType<WorkPlanning['snapshot']>> & Partial<Pick<Context, 'previousDay' | 'work' | 'missing'>>;
@@ -20,8 +21,12 @@ function withGaps<T>(row: T, item: WorkPlanItem) {
   return legacyGaps.length ? { ...row, legacyGaps } : row;
 }
 
-async function planningReader(repos: Repos, registry: SourceRegistry) {
-  const [sources, current] = await Promise.all([repos.sources.list(), visibleSources(registry)]);
+async function planningReader(repos: Repos, registry: SourceRegistry, targets?: SourceTarget[]) {
+  const [sources, visible] = await Promise.all([repos.sources.list(), visibleSources(registry)]);
+  const current = targets ? targets.flatMap(target => {
+    const source = visibleTarget(visible, target);
+    return source && registry.isOriginalConnection(target) ? [source] : [];
+  }) : visible;
   const workAccess = new Map<string, boolean>();
 
   async function loadWork(ids: string[]) {
@@ -53,7 +58,45 @@ async function planningReader(repos: Repos, registry: SourceRegistry) {
     return result;
   }
 
-  return { readable, items, loadWork, workAccess };
+  async function reviewEntry(item: WorkPlanItem | undefined, results: ReviewResult[]) {
+    const matches = item && results.filter(result => result.itemId === item.id);
+    const result = matches?.length === 1 ? matches[0] : undefined;
+    if (!item || !result) return { missing: 'plan' as const };
+    if (!await readable(item.references) || !await readable(result.outcomeEvidence)) return { missing: 'access' as const };
+    return { item, result };
+  }
+
+  return { reviewEntry, items, loadWork, workAccess };
+}
+
+function supportedProgress(item: WorkPlanItem, result: ReviewResult, selected: WorkPlanItem[]): boolean {
+  const proof = result.outcomeEvidence ?? [];
+  if (!item.references || [...item.references, ...proof].some(ref => !ref.purpose || !completePlanningObservation(ref))) return false;
+  if (result.evidence === 'platform') return result.status === 'completed' && assessOutcome(item, proof).delivered;
+  const message = result.confirmationSource?.messages?.find(row => row.id === result.confirmationMessageId);
+  if (result.evidence !== 'owner' || !result.confirmationSource?.sourceId || !message?.id || !message.text?.trim()) return false;
+  return result.status === 'completed' ? confirmsDelivery(message.text, item.id, selected) : ['progress', 'blocked', 'changed'].includes(result.status);
+}
+
+// A preview has the additional limit of the sources available to this trial.
+// Never pass the original messages, evidence or unreviewed plan to the renderer.
+export async function visibleMorningProgress(previous: Context['previousDay'], repos: Repos, registry: SourceRegistry, targets: SourceTarget[]) {
+  const progress: { title: string; detail: string }[] = [];
+  const missing = new Set<'review' | 'plan' | 'access' | 'evidence'>();
+  const review = previous.review?.content, accepted = previous.reviewedPlan?.content.accepted;
+  if (!review) missing.add('review');
+  else if (!accepted || review.date !== previous.date || review.timeZone !== previous.timeZone ||
+    accepted.revision !== review.acceptedRevision || previous.reviewedPlan?.revision !== review.acceptedRevision) missing.add('plan');
+  else {
+    const { reviewEntry } = await planningReader(repos, registry, targets);
+    for (const item of accepted.items) {
+      const entry = await reviewEntry(item, review.results);
+      if (!entry.result) missing.add(entry.missing);
+      else if (!supportedProgress(item, entry.result, accepted.items)) missing.add('evidence');
+      else progress.push({ title: item.title, detail: entry.result.detail });
+    }
+  }
+  return { progress, missing: [...missing] };
 }
 
 export async function hiddenPlanningItems(repos: Repos, registry: SourceRegistry, items: WorkPlanItem[]): Promise<Set<string>> {
@@ -70,7 +113,7 @@ export async function visiblePlanning(value: unknown, repos: Repos, registry: So
   const snapshot = 'planId' in value && 'reviewId' in value;
   const id = 'id' in value && typeof value.id === 'string' && 'content' in value ? value.id : '';
   if (!snapshot && !id.startsWith('day:') && !id.startsWith('review:')) return value;
-  const { readable, items, loadWork, workAccess } = await planningReader(repos, registry);
+  const { reviewEntry, items, loadWork, workAccess } = await planningReader(repos, registry);
 
   async function plan(row: PlanningRow<DailyWorkPlan> | null) {
     if (!row) return null;
@@ -98,15 +141,12 @@ export async function visiblePlanning(value: unknown, repos: Repos, registry: So
     // accepted revision, even when the next proposal or access has changed.
     const originalItems = accepted?.items ?? [];
     for (let index = 0; index < Math.max(originalItems.length, day.results.length); index++) {
-      const item = originalItems[index];
-      const matches = item && day.results.filter(result => result.itemId === item.id);
-      const result = matches?.length === 1 ? matches[0] : undefined;
-      if (!item || !result) {
-        missing.push('缺少复盘对应的原采纳项，已隐藏该项，不能用其他项替代。');
-      } else if (await readable(item.references) && await readable(result.outcomeEvidence)) {
-        results.push(withGaps(result, item));
+      const entry = await reviewEntry(originalItems[index], day.results);
+      if (entry.result) {
+        results.push(withGaps(entry.result, entry.item));
         continue;
-      } else missing.push(hidden);
+      }
+      missing.push(entry.missing === 'access' ? hidden : '缺少复盘对应的原采纳项，已隐藏该项，不能用其他项替代。');
       positions.push(index + 1);
     }
     if (!positions.length) return { ...row, content: { ...day, results } };

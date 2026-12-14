@@ -51,7 +51,8 @@ export function volcengineTts(config: TtsConfig, apiKey: string, fetchImpl: Fetc
           req_params: {
             text,
             speaker: config.voice,
-            audio_params: { format: 'ogg_opus', sample_rate: 48000 },
+            audio_params: { format: 'ogg_opus', sample_rate: 48000,
+              ...(config.speed && config.speed !== 1 ? { speech_rate: Math.round(100 * (config.speed - 1)) } : {}) },
           },
         }),
         signal: AbortSignal.timeout(VOLC_TIMEOUT_MS),
@@ -118,7 +119,7 @@ export function meloTts(config: TtsConfig, scriptPath: string): TtsSynth {
       if (synth.exitCode !== 0) throw new TtsError(`Melo 合成失败（exit ${synth.exitCode}）：${synth.stderr.slice(0, 300)}`);
       const transcode = await runCliProcess({
         bin: 'ffmpeg',
-        argv: ['-y', '-i', wav, '-c:a', 'libopus', '-b:a', '32k', ogg],
+        argv: ['-y', '-i', wav, ...(config.speed && config.speed !== 1 ? ['-af', 'atempo=' + config.speed] : []), '-c:a', 'libopus', '-b:a', '32k', ogg],
         timeoutMs: FFMPEG_TIMEOUT_MS,
         fail: (kind, cause) => new TtsError(`ffmpeg 转码失败（${kind}）${cause ? `：${cause.message}` : ''}`),
       });

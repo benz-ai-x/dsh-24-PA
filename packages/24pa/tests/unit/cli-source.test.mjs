@@ -151,7 +151,7 @@ describe('VendorClis：提供官方连接器的宿主线', () => {
     }
     expect(answer.headline).toBe('当前实例未安装官方企业微信插件（@deepseek-ai/dsh-wecom）');
     // The whole way without the lead-in that names the CLI the official plugin provides.
-    expect(answer.whole).toBe('当前实例未安装官方企业微信插件（@deepseek-ai/dsh-wecom）。请安装官方企业微信插件后重启宿主：在宿主「插件」页安装，或执行 dsh plugin --profile off add @deepseek-ai/dsh-wecom；也可在24私助插件行显式设置 wecomCliBin。');
+    expect(answer.whole).toBe('当前实例未安装官方企业微信插件（@deepseek-ai/dsh-wecom）。请在宿主「插件」页安装后返回重新检查，或执行 dsh plugin --profile off add @deepseek-ai/dsh-wecom；也可在24私助插件行显式设置 wecomCliBin。');
   });
 
   it('不知道实例名时，安装命令用占位符', async () => {
@@ -214,17 +214,22 @@ describe('VendorClis：提供官方连接器的宿主线', () => {
     expect(connectorLine(layout, { resolvePackage: () => null }).connectors()).toEqual([]);
   });
 
-  it('连接器版本只读一次：宿主运行中装上的连接器要重启后才出现，与定位结果一致', async () => {
+  it('同一实例补装和移除后同时更新组件版本和可执行位置，不沿用失败或成功缓存', async () => {
     const layout = await installed();
     let present = false;
     const clis = connectorLine(layout, { resolvePackage: name => present ? layout.resolvePackage(name) : null });
     expect(clis.connectors()).toEqual([]);
     expect(clis.describe('lark')).toBeInstanceOf(CliUnavailableError);
     present = true;
+    expect(clis.connectors()).toEqual(['@deepseek-ai/dsh-feishu', '@deepseek-ai/dsh-wecom']);
+    expect(clis.describe('lark')).toMatchObject({ path: layout.lark, source: 'official' });
+    await chmod(layout.lark, 0o644);
+    const broken = clis.describe('lark');
+    expect(broken).toBeInstanceOf(CliUnavailableError);
+    expect(broken.message).not.toContain('dsh plugin');
+    present = false;
     expect(clis.connectors()).toEqual([]);
     expect(clis.describe('lark')).toBeInstanceOf(CliUnavailableError);
-    // A Host that started with the connectors installed sees them.
-    expect(connectorLine(layout).connectors()).toEqual(['@deepseek-ai/dsh-feishu', '@deepseek-ai/dsh-wecom']);
   });
 });
 

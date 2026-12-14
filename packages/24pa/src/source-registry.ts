@@ -84,14 +84,31 @@ export class SourceRegistry {
       const registration = rows.find(row => row.id === source.id && !row.removed), stored = await repo.evidence(source.id);
       const valid = registration && this.validEvidence(source, registration, stored);
       return { ...source, revision: registration?.revision ?? null, evidence: valid ? stored!.evidence : null,
-        previousCheckAt: stored?.checked_at ?? null, status: !source.enabled ? 'disabled' : valid ? stored!.evidence.state : 'pending' };
+        previousCheckAt: stored?.checked_at.toISOString() ?? null, status: !source.enabled ? 'disabled' : valid ? stored!.evidence.state : 'pending' };
     }));
-    return { config, legacy: this.deps.config().sources == null, entries, removed: rows.filter(row => row.removed) };
+    const removed = rows.filter(row => row.removed).map(row => ({
+      ...row, created_at: row.created_at.toISOString(), updated_at: row.updated_at.toISOString(),
+    }));
+    return { config, legacy: this.deps.config().sources == null, entries, removed };
   }
   private validEvidence(source: SourceRegistration, row: SourceRegistrationRow, proof: SourceEvidenceRow | null): boolean {
     return !!proof && !row.removed && proof.registration_revision === row.revision && proof.scope_hash === sourceScopeFingerprint(source)
       && proof.connection_hash === this.deps.connectionHash(source.platform)
       && (proof.evidence.state !== 'verified' || this.deps.evidenceCurrent?.(proof.evidence) !== false);
+  }
+
+  /** A trial preview can only describe a previously verified read boundary.
+   * The adapter still binds and checks again when the owner actually runs it. */
+  async storedReadTarget(id: string): Promise<SourceTarget | null> {
+    const source = effectiveSources(this.deps.config()).entries.find(s => s.id === id);
+    const repo = this.deps.repo(), row = await repo.get(id), stored = await repo.evidence(id);
+    if (!source?.enabled || !row || !stored || !this.validEvidence(source, row, stored)) return null;
+    const proof = stored.evidence;
+    if (proof.state !== 'verified' || proof.capabilities.read !== 'allowed' || !proof.identity || !proof.resource) return null;
+    return { sourceId: id, domain: source.domain, platform: source.platform,
+      identity: proof.identity, identityKey: sourceIdentityKey(proof.identity), resource: proof.resource,
+      registrationRevision: row.revision, scopeHash: row.scope_hash, connectionHash: stored.connection_hash,
+      selectedBy: 'explicit', permission: { capability: 'read', verdict: 'allowed' }, checkedAt: proof.checkedAt };
   }
 
   async check(id: string): Promise<SourceEvidence> {
