@@ -272,9 +272,10 @@ it('首次交办预览和暂缓只改变当前目标，重开 SQLite 恢复原�
   expect(steps.map(step => step.title)).toEqual(['calendar', 'todo', 'weixin', '工作晨报']);
   expect(steps.at(-1)).toMatchObject({ kind: 'brief', repeat: 'weekdays', time: '08:00', target: 'feishu' });
   expect((await panel(initial, 'goal_preview', { text: '查企微日程，以后每天上午十一点半发晨报' })).steps.at(-1).time).toBe('11:30');
-  expect(await read()).toEqual(initial);
+  expect(await read()).toMatchObject(initial);
   await expect(panel(initial, 'goal_save', { text })).rejects.toThrow();
   const args = { text, requestId: randomUUID(), timeZone: scope.timeZone, confirm: true };
+  await panel(initial, 'goal_preview', args);
   const { state } = await panel(initial, 'goal_save', args);
   await expect(panel(initial, 'goal_save', args)).rejects.toThrow();
   expect(state.items.every(item => item.quote === text && !item.workId && !item.planId)).toBe(true);
@@ -286,4 +287,63 @@ it('首次交办预览和暂缓只改变当前目标，重开 SQLite 恢复原�
   for (const other of ['明天提醒我提交周报', '给企微日历添加会议', '不要查企微日程', '查明天企微日程']) {
     expect((await panel(restored, 'goal_preview', { text: other })).steps).toEqual([]);
   }
+});
+
+it('同一份本人预览可以回到工作区取消和确认，确认前只读，取消后旧卡失效', async () => {
+  const initial = await read();
+  const goal = { action: 'desktop_goal' };
+  await say('现在是不是已经配置好基础环境？', { action: 'desktop_list' });
+  const accounts = await say('飞书和企业微信', goal);
+  expect(accounts.steps.map(s => s.title)).toEqual(['wecom','feishu']);
+  expect((await read()).goalPreview).toEqual(accounts.goalPreview);
+  expect((await read()).items).toEqual([]);
+  await panel(initial, 'goal_cancel', { requestId: accounts.requestId });
+  await expect(panel(initial, 'goal_save', { ...accounts.goalPreview, confirm:true })).rejects.toThrow();
+  expect(await read()).toEqual(initial);
+  const request = '先查企微日程和待办，以后工作日早八点把晨报发到飞书';
+  const first = await say(request, goal);
+  const second = await say('把工作日八点改为九点', goal);
+  expect(second.steps.map(s => s.time).filter(Boolean)).toEqual(['09:00']);
+  await expect(say('确认并准备', { ...goal, previewId:first.previewId })).rejects.toThrow();
+  await expect(panel(initial, 'goal_save', { ...second.goalPreview, confirm:true, text:request })).rejects.toThrow();
+  const saved = await panel(initial, 'goal_save', { ...second.goalPreview, confirm:true });
+  expect(saved.state.items).toEqual(second.steps);
+  expect(saved.state.goalPreview).toBeUndefined();
+  expect((await list()).state.items).toEqual(second.steps);
+  await expect(say('确认并准备', { ...goal, previewId:second.previewId })).rejects.toThrow();
+  expect((await read()).revision).toBe(1);
+});
+
+it('工作区预览在原生会话继续，模型参数不能确认，换身份、换会话、重启及修订后原确认都失效', async () => {
+  const initial = await read();
+  const goal = { action: 'desktop_goal' };
+  const propose = () => panel(initial, 'goal_preview', { text: '帮我接入飞书和企微' });
+  const save = preview => panel(initial, 'goal_save', { ...preview, confirm:true });
+  const a = await propose();
+  scope.authority = 'new';
+  await expect(save(a)).rejects.toThrow();
+  const b = await propose();
+  scope.sessionId = 'other';
+  await expect(save(b)).rejects.toThrow();
+  scope.sessionId = 'local';
+  const c = await propose();
+  desk = new DesktopConversation();
+  await expect(save(c)).rejects.toThrow();
+  const d = await propose();
+  await say('我再想想', { ...goal, previewId:d.requestId, confirm:true });
+  expect((await read()).items).toEqual([]);
+  const confirmation = { ...goal, previewId:d.requestId };
+  const confirmed = await say('确认并准备', confirmation, 'same-proof');
+  expect(confirmed.state.items).toEqual(d.steps);
+  expect((await say('确认并准备', confirmation, 'same-proof')).repeated).toBe(true);
+  await expect(save(d)).rejects.toThrow();
+  expect((await read()).revision).toBe(1);
+});
+
+it('旧版工具调用不能把纯接入需求直接写成草稿，取消后只保留原会话记录', async () => {
+  const initial = await read();
+  const preview = await say('连接飞书和企微', { action:'desktop_prepare', drafts:[{ kind:'access', target:'feishu', quote:'飞书' }] });
+  expect(preview.steps.map(i => i.title)).toEqual(['wecom','feishu']);
+  await say('取消', { action:'desktop_goal', previewId:preview.previewId });
+  expect(await read()).toEqual(initial);
 });

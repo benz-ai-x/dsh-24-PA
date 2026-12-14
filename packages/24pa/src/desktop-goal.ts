@@ -2,27 +2,118 @@ import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
 
-// Recognize a narrow read request. Everything else stays with the normal
-// conversation. This produces local items only, never a capability or grant.
-export function desktopGoal(raw: unknown, request: string): DesktopItem[] {
+const accounts = {
+  wecom: /企微|企业微信|\bwecom\b|\bwechat work\b/i,
+  feishu: /飞书|\bfeishu\b|\blark\b/i,
+  weixin: /个人微信|(?<!企业)微信私聊|\bwechat\b(?! work)|\bweixin\b/i,
+  minutes: /听记|录音卡|\bqwen\s*note\b/i,
+  docs: /腾讯文档|\btencent docs?\b/i,
+};
+type Account = keyof typeof accounts;
+const accountNames = Object.keys(accounts) as Account[];
+const appsIn = (clause: string) => accountNames.filter(app => accounts[app].test(clause));
+const isAppList = (text: string) => /^(?:[、和与及都选要先把好啦的，,。!！.\s]|选择|两个|这两[个项]|\b(?:and|both|please|of them)\b)*$/i
+  .test(accountNames.reduce((s, app) => s.replace(accounts[app], ''), text));
+const connect = /接入|接上|连上|连入|连接|接通|绑定|开通|配置|对接|接进来|加进来|[接连]起来|再接|\b(?:connect|link|bind|set up|integrate|hook up)\b/i;
+const lookup = /查|看|读|列出|列一下|获取|\b(?:show|check|read|list|fetch|look up|view)\b/i;
+const use = /用|取自|来自|走|来源|\b(?:use|using|from|via)\b/i;
+const calendar = /日历|日程|安排|\b(?:calendars?|schedules?|agenda)\b/i;
+const tasks = /待办|任务|\b(?:to-?dos?|tasks?)\b/i;
+const brief = /晨报|早报|\b(?:morning|daily|feishu|lark|wecom) brief(?:ing)?\b/i;
+const recurring = /工作日|每天|每日|每早|周一至周五|定时|\b(?:weekdays?|workdays?|daily|every day|every morning|recurring)\b/i;
+const deferred = /稍后|以后再接|暂缓|先跳过|\blater\b/i;
+const negative = /不(?:要|用|想|必|再|需要|打算)?(?:帮我)?(?:接|连|配|开|绑|设|读|查|发|看|含|包括|用|给|推|收|要)|(?<!分)别|无需|拒绝|取消|排除|\b(?:no|not|never|without|don['’]t|exclude|except|skip)\b/i;
+const status = /状态|现状|进度|情况|是否|是不是|有没有|好了没|了[吗么]|已经|怎么样|如何|怎么|指南|教程|能否接|\b(?:status|already|how (?:can|do|to)|is .*ready|are .*connected)\b/i;
+const otherDate = /明天|昨天|后天|明日|昨日|周[一二三四五六日]|下周|本周|下月|\d+月\d+日|\b(?:tomorrow|yesterday|week|next month)\b/i;
+const otherWork = /提醒我|一次性|临时|创建|新建|新增|添加|改期|取消日程|安排.{0,8}(?:会议|讨论|见面)|记一|写入|删除|同步到|定制|开发|试送|试发|暂停|停用|恢复|预览|\b(?:remind me|one.off|create|update|delete|reschedule|preview|pause|resume)\b/i;
+
+export function environmentQuestion(text: string) {
+  return /环境|配置|安装|接入|连接|\b(?:setup|environment|installation|connection)\b/i.test(text)
+    && (status.test(text) || /(?:基础)?环境.*[?？]|\bready\b/i.test(text));
+}
+
+// Split coordinated requests at changes of action, not between names in a list.
+// Keep exclusions local so “只查企微日程，不接飞书” still has one positive request.
+function clausesOf(text: string) {
+  return text.split(/[。！!，,；;\n]|\.\s+|然后|接着|之后|(?=以后(?!再接))|(?<=日程|日历|待办|任务)(?=不|别)|(?:并且|但是|但|以及|和|\b(?:but|and)\s+)(?=不|别|无需|只|再|发|查|用|每天|工作日|no\b|without\b|don['’]t\b|send\b|then\b|use\b|check\b)/i)
+    .map(s => s.trim()).filter(Boolean);
+}
+
+function sourceOf(clause: string) {
+  const options = appsIn(clause).filter(app => app === 'wecom' || app === 'feishu');
+  return options.length === 1 ? options[0] : undefined;
+}
+
+function servicesOf(clause: string) {
+  if (otherDate.test(clause) || status.test(clause) || !(lookup.test(clause) || use.test(clause))) return [];
+  return [calendar.test(clause) && 'calendar', tasks.test(clause) && 'todo'].filter(Boolean);
+}
+
+// The broader setup grammar is never sufficient to run a connector probe.
+export function asksForWecomRead(text: string, service: string) {
+  if (otherWork.test(text)) return false;
+  requireInstruction({ text, id: '' });
+  return clausesOf(text).some(clause => !negative.test(clause) && sourceOf(clause) === 'wecom'
+    && lookup.test(clause) && servicesOf(clause).includes(service));
+}
+
+export function goalTimeChange(text: string) {
+  const change = /^(?:(?:请|帮我|把|将|工作日|每天|每日|晨报|早报|早上|上午|时间|的|[\d:：点时分一二三四五六七八九十半 ])*)(?:改到|改为|改成|换成|调整到|调整为|推迟到)\s*(.+)$|^(?:please )?(?:change|move|switch) (?:it|the (?:morning )?brief|[\d: ]+[ap]m) to (.+)$/i.exec(text);
+  return change && !negative.test(text) && suggestedTime(change[1] ?? change[2]!);
+}
+
+/** Build only local, separately deferrable items. No item grants access.
+ * Calendar and todo retain their historical WeCom-only meaning in SQLite. */
+export function desktopGoal(raw: unknown, request: string, choosingAccounts = false): DesktopItem[] {
   if (typeof raw !== 'string') return [];
   const text = raw.trim();
-  const read = text.split(/以后|随后|之后|将来|然后|[，,。;；\n]|and then/i)[0] || '';
-  if (!/企微|企业微信|wecom/i.test(read) || !/查|看|读|列出|show|check|read|list/i.test(read)
-    || /不查|别查|不要|不用|不看|不读|不接企微|明天|昨天|周[一二三四五六日]|下周|本周|明日|昨天|创建|添加|取消|写入|删除|修改|tomorrow|yesterday|week\b|do not|don't|create|update|delete/i.test(read)) return [];
-  const services = [/日历|日程|安排|calendar|schedule/i.test(read) && 'calendar', /待办|任务|todos?|tasks?/i.test(read) && 'todo'].filter(Boolean);
-  if (!services.length) return [];
-  requireInstruction({ id: request, text });
+  try { requireInstruction({ id: request, text }); } catch { return []; }
+  if (otherWork.test(text) || environmentQuestion(text) || /^(?:不要接入|不要连接|不接入|别接入|do not connect|don['’]t connect)\s*[。！!.]?$/i.test(text)) return [];
+  const selected = new Set<Account>();
+  const later = new Set<Account>();
+  const services = new Set<string>();
+  const clauses = clausesOf(text);
+  const positive = clauses.filter(c => !negative.test(c) && !status.test(c));
+  const wantsBrief = positive.some(c => brief.test(c)) && positive.some(c => recurring.test(c) || /设(?:置)?晨报|安排晨报|schedule .*brief/i.test(c));
   const sourceId = 'goal-' + digest(request).slice(0, 32);
   const step = (title: string): DesktopItem => ({ id: sourceId + '-' + title, sourceId, kind: 'goal', title, quote: text });
-  const items = services.map(service => step(String(service)));
-  if (/个人微信|微信私聊|wechat/i.test(text) && !/不接(?:入)?个人微信|不用个人微信|without wechat/i.test(text)) items.push(step('weixin'));
-  if (/晨报|早报|morning brief/i.test(text) && !/不(?:要|用|设|开|发).{0,4}(?:晨报|早报)|no morning brief/i.test(text)) {
-    const when = text.slice(read.length);
-    const time = suggestedTime(when);
-    const repeat = /工作日|weekday/i.test(when) ? 'weekdays' : /每天|每日|daily|every day/i.test(when) ? 'daily' : undefined;
-    const target = /飞书|feishu|lark/i.test(when) && !/不接飞书|不发飞书|without feishu/i.test(when) ? 'feishu'
-      : /企微|企业微信|wecom/i.test(when) ? 'wecom' : undefined;
+
+  // A bare list is a choice only in the immediately preceding setup context.
+  if (choosingAccounts && !negative.test(text) && !status.test(text)) {
+    if (isAppList(text)) {
+      for (const app of appsIn(text)) selected.add(app);
+      if (!selected.size && /两[个项]都|\bboth\b/i.test(text)) { selected.add('wecom'); selected.add('feishu'); }
+    }
+  }
+  let listing = false;
+  for (const clause of clauses) {
+    if (negative.test(clause) || status.test(clause)) { listing = false; continue; }
+    const apps = appsIn(clause);
+    listing = (connect.test(clause) && !brief.test(clause)) || (listing && isAppList(clause));
+    if (listing) {
+      for (const app of apps) {
+        selected.add(app);
+        if (deferred.test(clause)) later.add(app);
+      }
+    }
+    const source = sourceOf(clause);
+    if (!source || brief.test(clause) && !lookup.test(clause)) continue;
+    for (const service of servicesOf(clause)) services.add(source === 'feishu' ? 'feishu-' + service : String(service));
+  }
+  // A platform-specific read already includes its identity check. A separate
+  // account step is needed only when that check has a purpose of its own.
+  if (services.has('calendar') || services.has('todo')) selected.delete('wecom');
+  if (services.has('feishu-calendar') || services.has('feishu-todo')) selected.delete('feishu');
+  const items = Array.from(services, step);
+  for (const app of selected) items.push({ ...step(app), ...(later.has(app) && { paused: true }) });
+  if (wantsBrief) {
+    const timing = positive.join(' ');
+    const time = suggestedTime(timing);
+    const repeat = /工作日|周一至周五|\b(?:weekdays?|workdays?)\b/i.test(timing) ? 'weekdays'
+      : /每天|每日|每早|\b(?:daily|every day|every morning)\b/i.test(timing) ? 'daily' : undefined;
+    const delivery = positive.find(c => brief.test(c) && /发|送|推|接收|\b(?:send|deliver|to|on)\b/i.test(c));
+    const target = delivery && sourceOf(delivery);
+    if (positive.some(c => /语音|朗读|播报|\b(?:audio|voice|spoken)\b/i.test(c))) items.push(step('voice'));
     items.push({ ...step('brief'), kind: 'brief', title: '工作晨报', ...(time && { time }), ...(repeat && { repeat }), ...(target && { target }) });
   }
   return items;

@@ -135,7 +135,7 @@ export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, draft
 
 const editable: Record<Kind, readonly string[]> = {
   event: ['date', 'time', 'end', 'title'], todo: ['date', 'time', 'title', 'done'],
-  brief: ['time', 'repeat'], access: ['paused'], note: ['title', 'body'], goal: ['paused'],
+  brief: ['time', 'repeat', 'paused'], access: ['paused'], note: ['title', 'body'], goal: ['paused'],
 };
 export function editDraft(item: DesktopItem, patch: unknown) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch) || boundItem(item)) throw noMatch();

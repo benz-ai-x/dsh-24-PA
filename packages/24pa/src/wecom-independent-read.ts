@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { localDay } from './calendar-time.js';
 import { digest, type OwnerMessage } from './desktop-intent.js';
-import { desktopGoal } from './desktop-goal.js';
+import { asksForWecomRead } from './desktop-goal.js';
 import { desktopRead } from './desktop-journal.js';
 import type { DesktopContext } from './desktop-conversation.js';
 import type { HealthRepo, HealthIdentityRow } from './repo/health.js';
@@ -153,7 +153,7 @@ export class WecomIndependentRead {
       return empty();
     }
     if (op === 'wecom_preview' && (input.service === 'calendar' || input.service === 'todo')) {
-      if (message && !desktopGoal(message.text, message.id).some(row=>row.kind==='goal' && row.title===input.service))
+      if (message && !asksForWecomRead(message.text, input.service))
         throw new Error('请直接说明要查今天的企微日程或企微待办。');
       await checkGoal(scope,input.service,input.goalId);
       return this.preview(scope, input.service, message, typeof input.goalId === 'string' ? input.goalId : undefined);

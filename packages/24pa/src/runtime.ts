@@ -875,14 +875,15 @@ export class PaRuntime {
           throw new Error('请在当前电脑端会话单独说出要处理的事。');
         if (String(input.action).startsWith('desktop_wecom_')) return readWecom(proof.messages[0]!);
         const result = await this.desktopConversation.run(scope, input, proof.messages[0]!);
-        if (input.action !== 'desktop_list') return result;
+        if (input.action !== 'desktop_list' && input.action !== 'desktop_goal' && !('goalPreview' in result)) return result;
         // Match the panel's passive evidence. Never ask a connector to sign
         // in or run a probe just to answer a question about current status.
-        const { readAt, proofs, connectors, connectorPackages, components, sources, changed, feishuChanged, minutes, schedules, access } =
+        const { readAt, proofs, connectors, connectorPackages, components, sources, changed, feishuChanged, minutes, docs, samples, messages, schedules, access } =
           await this.applicationLinks(binding);
         active();
-        return { ...result, applications: { readAt, proofs, connectors, connectorPackages, components, sources, access,
-          changed, feishuChanged, minutes, schedules } };
+        return { ...result, environment: { workspace: 'ready', storage: scope.db.kind, mode: this.config.mode },
+          applications: { readAt, proofs, connectors, connectorPackages, components, sources, access,
+            changed, feishuChanged, minutes, docs, samples, messages, schedules } };
       }
       if (String(input.op).startsWith('wecom_')) return readWecom();
       if (String(input.op).startsWith('morning_')) return morningPreview(this, scope, input, {

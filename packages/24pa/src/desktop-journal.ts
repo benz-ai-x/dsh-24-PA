@@ -144,7 +144,7 @@ function validate(item: DesktopItem) {
   const day = item?.date;
   if (!item || Object.keys(item).some(name => !fields.has(name)) || !present(item.id) || !present(item.title)
     || !['event', 'todo', 'brief', 'note', 'access', 'goal'].includes(item.kind)
-    || (item.kind === 'goal' && (!['calendar', 'todo', 'weixin'].includes(item.title)
+    || (item.kind === 'goal' && (!['calendar', 'todo', 'feishu-calendar', 'feishu-todo', 'feishu', 'wecom', 'weixin', 'minutes', 'docs', 'voice'].includes(item.title)
       || !present(item.sourceId) || !present(item.quote) || !!item.target || bound(item)))
     || (day !== undefined && (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)
       || !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day))

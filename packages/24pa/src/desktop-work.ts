@@ -22,7 +22,8 @@ export class DesktopActionError extends Error {
 }
 
 export function checkDesktopDependencies(item: DesktopItem, items: DesktopItem[], platform: SourceTarget['platform']) {
-  if (items.some(row => row.kind === 'access' && row.target === platform && row.paused)) {
+  if (items.some(row => row.paused && (row.kind === 'access' && row.target === platform ||
+      row.kind === 'goal' && row.sourceId === item.sourceId && row.title === platform))) {
     throw new DesktopActionError((platform === 'feishu' ? '飞书' : '企业微信') + '已暂缓。请先恢复接入并重新确认，不会自动补发。',
       (platform === 'feishu' ? 'Feishu' : 'WeCom') + ' is paused. Resume the connection and confirm again. Nothing will be sent automatically.');
   }

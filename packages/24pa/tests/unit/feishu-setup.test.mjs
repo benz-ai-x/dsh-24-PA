@@ -30,13 +30,14 @@ const diag = (patch = {}) => ({
 });
 
 describe('飞书接入指南（feishu-setup.md）', () => {
-  it('随包分发且包含一次交付结构与关键契约', async () => {
+  it('默认仅给当前一步，按需查看完整手册和关键契约', async () => {
     const content = await readFile(resolve(pkgDir, 'feishu-setup.md'), 'utf8');
-    // F23: 一次交付＋一次验收 structure replaces the stage ladder.
-    for (const heading of ['准备（你代办，配置开始立即做）', '本人操作全量清单（一次交付给本人）', '块 A', '块 B', '块 C', '本人回报后你收尾', '自动验收（一次汇总，不逐项追问）', '故障对照表', '安全红线']) {
+    for (const heading of ['核对已确认范围内的准备情况', '本人操作参考（按需展开）', '块 A', '块 B', '块 C', '本人回报后你收尾', '复核当前一步', '故障对照表', '安全红线']) {
       expect(content).toContain(heading);
     }
-    expect(content).toContain('一次交付＋一次验收');
+    expect(content).toContain('默认只说明当前一步和原因');
+    expect(content).toContain('desktop_goal');
+    expect(content).not.toMatch(/一次交付|一口气做完|本人操作全量清单/);
     // #306/#307: the CLI comes from the official Feishu plugin, and linking the
     // app and signing in are that plugin's page operations, named as its page
     // names them; no terminal login or server installation remains.

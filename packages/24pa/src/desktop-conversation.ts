@@ -1,6 +1,6 @@
 import { desktopCommit, desktopRead, desktopReverse, type DesktopItem, type DesktopScope, type DesktopState } from './desktop-journal.js';
 import { chooseByWords } from './desktop-selection.js';
-import { desktopGoal } from './desktop-goal.js';
+import { DesktopGoalPreview } from './desktop-goal-preview.js';
 import { desktopGaps, digest, editDraft, extractNote, localDay, prepareDrafts, propose,
   requireInstruction, type DesktopChoice, type OwnerMessage } from './desktop-intent.js';
 
@@ -22,6 +22,8 @@ export interface DesktopContext extends DesktopScope {
 
 const stale = () => new Error('原选择或草稿已经变化，请重新核对后再操作。');
 const cancel = /^(?:先不改|算了|取消|不改了|暂不修改|cancel)[。！! ]*$/i;
+const prepareGoal = /^(?:好[的啊]?[,， ]*)?(?:确认并准备|确认准备|确认这个安排|按这个安排准备|按这个来|就这样准备|确认|confirm(?: and prepare)?|go ahead)[。！!. ]*$/i;
+const cancelGoal = /^(?:取消(?:接入|预览|准备|这次安排)?|算了|先不接了|不要接入|cancel(?: setup)?)[。！!. ]*$/i;
 const reverse = /^(?:刚才改错了[，, ]*|请|帮我)?(撤销|重做|undo|redo)(?:上一步|刚才的修改)?[。！! ]*$/i;
 const idOf = (scope: DesktopContext) => digest(JSON.stringify([scope.workspaceId, scope.sessionId, scope.owner, scope.timeZone, scope.authority]));
 
@@ -29,11 +31,14 @@ const idOf = (scope: DesktopContext) => digest(JSON.stringify([scope.workspaceId
  * objects, deduplication, history and version comparisons live in SQLite. */
 export class DesktopConversation {
   private pending?: Pending;
+  private readonly goals = new DesktopGoalPreview();
 
   private view(scope: DesktopContext, state: DesktopState) {
     const pending = this.pending;
     if (pending && (pending.identity !== idOf(scope) || pending.revision !== state.revision)) this.pending = undefined;
+    const goalPreview = this.goals.current(idOf(scope) + ':' + state.revision);
     return { ...state, destinations: scope.destinations ?? [], gaps: desktopGaps(state.items), ...(this.pending?.choice ? { choice: this.pending.choice } : {}),
+      ...(goalPreview && { goalPreview: structuredClone(goalPreview) }),
       ...(this.pending?.reversal ? { reversal: this.pending.reversal } : {}) };
   }
 
@@ -45,10 +50,12 @@ export class DesktopConversation {
     const state = await this.read(scope);
     scope.active();
     const identity = idOf(scope);
+    const goalScope = identity + ':' + state.revision;
     const origin = message ? 'chat' : 'panel';
     const today = localDay(scope.timeZone);
     let op = message ? String(input.action).slice('desktop_'.length) : input.op;
     if (message && op === 'list') {
+      this.goals.observeStatus(goalScope, message.text);
       return { state, today, timeZone: scope.timeZone,
         purposes: state.items.filter(item => item.target && !item.workId && !item.planId).map(({ id, title, kind, target, paused }) =>
           ({ id, title, target, paused: !!paused, use: kind === 'brief' ? '仅向本人投递晨报' :
@@ -68,7 +75,7 @@ export class DesktopConversation {
       scope.active();
       if (receipt.rows.length) return { state, repeated: true };
       const command = reverse.exec(message.text);
-      if (cancel.test(message.text)) op = 'cancel';
+      if (cancel.test(message.text) && op !== 'goal') op = 'cancel';
       if (command) op = /重做|redo/i.test(command[1]!) ? 'redo' : 'undo';
       if (op === 'reverse') throw new Error('请明确说撤销或重做。');
       if (state.choice && op !== 'undo' && op !== 'cancel') op = 'choose';
@@ -86,6 +93,32 @@ export class DesktopConversation {
       origin, requestId, expectedRevision, label, items: state.items,
     });
 
+    if (!message && op === 'goal_save') {
+      const preview = this.goals.matching(goalScope, requestId);
+      if (input.confirm !== true || input.timeZone !== preview.timeZone || typeof input.text !== 'string'
+          || input.text.trim() !== preview.text) throw stale();
+      return commit('首次交办', [...state.items, ...preview.steps]);
+    }
+    if (!message && op === 'goal_cancel' || message && op === 'goal' && cancelGoal.test(message.text)) {
+      this.goals.matching(goalScope, message ? input.previewId ?? state.goalPreview?.requestId : requestId, message?.id);
+      this.goals.clear();
+      return { state: this.view(scope, state), cancelled: true, external: false };
+    }
+    if (message && op === 'goal' && prepareGoal.test(message.text)) {
+      const preview = this.goals.matching(goalScope, input.previewId ?? state.goalPreview?.requestId, message.id);
+      return commit('首次交办', [...state.items, ...preview.steps]);
+    }
+    if (!message && op === 'goal_preview' || message && (op === 'goal' || op === 'prepare')) {
+      const preview = this.goals.propose(goalScope, message?.text ?? input.text, message ? 'owner-' + digest(message.id) : requestId,
+        expectedRevision, scope.timeZone, message?.id);
+      if (preview) {
+        const proposal = structuredClone(preview);
+        if (!message) return proposal;
+        return { ...proposal, goalPreview: proposal, previewId: proposal.requestId, external: false,
+          question: '这样安排，可以吗？', nextStep: '仅在本人确认后保存到本地。接入、读取资料、定时与试送分别核对。可修改需求、暂缓或回到24私助交办。' };
+      }
+      if (op !== 'prepare') return { steps: [], external: false };
+    }
     if (op === 'cancel' || op === 'undo' && state.choice) {
       if (!this.pending || (!message && state.choice && input.choiceId !== state.choice.id)) throw stale();
       const unchanged = await acknowledge('取消待选调整');
@@ -117,12 +150,6 @@ export class DesktopConversation {
       }
       const change = choice.options.find(o => o.before.id === selected[0]!.id)!;
       return commit('调整 · ' + change.before.title, replace([change.after]));
-    }
-    if (!message && (op === 'goal_preview' || op === 'goal_save')) {
-      const steps = desktopGoal(input.text, requestId);
-      if (op === 'goal_preview') return { steps };
-      if (!steps.length || input.confirm !== true || input.timeZone !== scope.timeZone) throw stale();
-      return commit('首次交办', [...state.items, ...steps]);
     }
     if (message && op === 'prepare') {
       const items = prepareDrafts(state.items, message, input.drafts, today, scope.meetingDurationMinutes, scope.defaults);
