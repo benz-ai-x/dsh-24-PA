@@ -24,7 +24,8 @@ export const actionBoundary = /并且|(?<!一)并|同时|然后|接着|且|[！!
 const channel = '(?:企业微信|企微|飞书|个人微信|微信)';
 const recipients = channel + '(?:' + conjunction + channel + ')*';
 const toRecipient = '(?:到|至|给|往)';
-const routeVerb = '(?:发送?|推送|投递)' + toRecipient;
+const sendVerb = '(?:发送?|推送|投递)';
+const routeVerb = sendVerb + toRecipient;
 const shortPush = new RegExp('推(?=' + toRecipient + ')', 'g');
 const route = routeVerb + recipients;
 export const reportGeneration = /(?:定时|自动)生成(?:(?:这(?:一)?份|该|本份)?(?:工作)?(?:报告|周报|晨报))?/;
@@ -77,13 +78,16 @@ export const skippedDestination = new RegExp('^' + skippedChannel.source + '[了
 const skippedRecipient = new RegExp('并(?:且)?' + skippedChannel.source, 'g');
 export const skipVoice = new RegExp('^' + skip + '语音(?:消息|播报|版)?[了吧啦！!\\s]*$');
 // Stopping a format or the *other* channels keeps the named recipient.
-export const textOnly = /^(?:先|暂时)?(?:(?:停止|暂停)(?:发送?|推送|投递)语音(?:消息|通知)?|(?:只|仅)(?:发送?|推送)文字(?:版)?(?:(?:工作)?(?:晨报|早报))?)[了吧啦！!\s]*$/;
+const inboxBrief = '(?:工作)?(?:晨报|早报)';
+const writtenOnly = '(?:只|仅)' + sendVerb + '文字(?:版)?(?:' + inboxBrief + ')?';
+export const textOnly = new RegExp('^(?:先|暂时)?(?:(?:停止|暂停)' + sendVerb + '语音(?:消息|通知|版)?|'
+  + writtenOnly + '(?:' + toRecipient + channel + ')?)' + actionEnd);
 const otherRoutes = '其[他它]渠道';
 const remainingRoutes = '(?:所有|全部)?' + otherRoutes;
 const otherChannelsOnly = new RegExp('^' + remainingRoutes);
 const stopOtherRoutes = new RegExp('^(?:停止|暂停)' + routeVerb + otherRoutes + actionEnd);
 const documentNotice = '文档(?:更新)?通知';
-const stopDocumentNotices = new RegExp('^(?:停发|' + pause + '发送?)(?:' + remainingRoutes + '|' + channel + ')的?' + documentNotice + actionEnd);
+const stopDocumentNotices = new RegExp('^(?:停发|' + pause + sendVerb + ')(?:' + remainingRoutes + '|' + recipients + ')的?' + documentNotice + actionEnd);
 const stopRoute = new RegExp('^(?:先|暂时)?(?:停止|暂停)' + route + actionEnd);
 const stopAll = new RegExp('^' + pauseAction + '(?:所有|全部)(?:投递|发送|推送|通知)' + actionEnd);
 // A standalone reminder about duplicates is neither a new destination nor
@@ -124,17 +128,20 @@ const namedChannel = new RegExp(channel);
 const accountReference = /(?:该|这个)(?:账号|平台)/;
 const nextRestriction = /、(?:停发|跳过)/;
 const retainedItem = new RegExp('但保留[^、]+(?=' + nextRestriction.source + '(?!' + remainingRoutes + '))', 'g');
-const inboxBrief = '(?:工作)?(?:晨报|早报)';
-const briefRoute = '(?:发送?|推送?|投递)' + toRecipient;
-const stopBriefRoute = new RegExp('^' + pause + '(?:[把将]?' + inboxBrief + briefRoute + recipients
-  + '|(?:给|向)' + recipients + '(?:发送?|推送|投递)' + inboxBrief + ')' + actionEnd);
-const stopVoiceRoute = pause + '[把将]?语音(?:版' + inboxBrief + '?|' + inboxBrief + ')' + briefRoute + recipients;
+const reportName = '(?:工作)?(?:晨报|早报|周报)';
+// “推到” is also an explicit direction when it follows the report name.
+const briefRoute = '(?:' + sendVerb + '|推)' + toRecipient;
+export const writtenRoute = new RegExp('^(?:[把将]?文字版' + briefRoute + '|' + writtenOnly + toRecipient + ')' + channel + actionEnd);
+const stopReport = (report: string) => pause + '(?:[把将]?' + report + briefRoute + recipients
+  + '|(?:给|向)' + recipients + sendVerb + report + ')';
+const stopBriefRoute = new RegExp('^' + stopReport(reportName) + actionEnd);
+const stopVoiceRoute = stopReport('语音(?:版(?:' + inboxBrief + ')?|' + inboxBrief + ')');
 export const stopVoiceBrief = new RegExp('^' + stopVoiceRoute + actionEnd);
 export const voiceStopBoundary = new RegExp('、(?=' + stopVoiceRoute + actionEnd + ')');
 const keepInbox = '但保留(?:通过)?(' + channel + ')的?';
 const receiveBrief = '(?:收取|接收)' + inboxBrief;
 export const retainedBrief = new RegExp(keepInbox + receiveBrief + actionEnd);
-const briefNotice = '(?:' + inboxBrief + '|' + inboxBrief + '?' + notification + ')';
+const briefNotice = '(?:' + reportName + '|(?:' + reportName + ')?' + notification + ')';
 const stoppedInbox = new RegExp('(?:' + briefNotice + '|收件)' + actionEnd);
 const stopChannel = new RegExp('^停发' + channel + actionEnd);
 const otherInboxStop = '停发' + remainingRoutes + '(?:的?' + briefNotice + ')?';
@@ -186,6 +193,14 @@ export function deliveryCandidates(clause: string) {
 export const standaloneVia = new RegExp('(?:^|，)\\s*(?:请)?(?:只|仅)?通过' + channelBeforeVerb + actionEnd);
 export const deliveryVia = new RegExp('(?:只|仅)?(?:使用|用)' + channelBeforeVerb
   + '|\\b(?:only use|use only|use) (feishu|lark|wecom|wechat) to (?:send|deliver|post)\\b', 'i');
+// An explicit change comes after the original delivery in the owner's text.
+const redirect = new RegExp('^改(?:为|成)?(?:' + briefRoute + '(' + channel + ')|用' + channelBeforeVerb + ')' + actionEnd);
+export function revisedDestination(allowed: string) {
+  for (const part of allowed.split('，').reverse()) {
+    const match = redirect.exec(instruction(part));
+    if (match) return match[1] ?? match[2];
+  }
+}
 export function explicitDelivery(text: string) {
   if (sendVia.test(text)) return true;
   text = text.replace(shortPush, '推送');

@@ -1,4 +1,4 @@
-import { accounts, actionBoundary, connect, deliveryCandidates, deliveryInstruction, deliveryScope, documentAccess, explicitDelivery, inConnectionList, isAppList, lookup, negative, oneOff, polite, readRestrictions, remainingRequest, retainedBrief, sending, sendsVoiceVersion, separateRestrictions, skipVoice, stopVoiceBrief, textOnly, voiceStopBoundary } from './request-scope.js';
+import { accounts, actionBoundary, connect, deliveryCandidates, deliveryInstruction, deliveryScope, documentAccess, explicitDelivery, inConnectionList, isAppList, lookup, negative, oneOff, polite, readRestrictions, remainingRequest, retainedBrief, sending, sendsVoiceVersion, separateRestrictions, skipVoice, stopVoiceBrief, textOnly, voiceStopBoundary, writtenRoute } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
@@ -183,7 +183,7 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
     const instructions = clauses.map(deliveryInstruction).filter(c => !negative.test(c) && !status.test(c))
       .flatMap(c => c.split(voiceStopBoundary));
     const delivery = instructions.flatMap(deliveryCandidates).findLast(c => sourceOf(c) && (brief.test(c) && /发|送|推|接收|\b(?:send|deliver|to|on)\b/i.test(c)
-      || /^(?:把|将)?文字版/.test(c) && explicitDelivery(c)
+      || writtenRoute.test(c.trim().replace(polite, ''))
       || retainedBrief.test(c) || /改(?:为|成)?(?:发|推送|投递)|\binstead\b/i.test(c) && sending.test(c)));
     // Keep exclusions with the draft. Missing recipient information alone
     // would let a notification preference reintroduce an excluded channel.

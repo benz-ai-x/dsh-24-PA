@@ -1712,6 +1712,38 @@ it('知识库显式选定的节点因失权不可读时保留原目标，恢复�
   expect(requests.filter(request => ['action', 'desktop.change'].includes(request.endpoint))).toEqual([]);
 });
 
+it('安装首页的旧检查不能让继续按钮先出现再消失', async () => {
+  setupReads(() => firstStart, vi.fn());
+  await act(async () => poll());
+  const released = Promise.withResolvers();
+  const next = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    if (JSON.parse(args[1].body).endpoint === 'installation') await released.promise;
+    return next(...args);
+  });
+  const removed = [];
+  const capture = changes => {
+    for (const change of changes) for (const node of change.removedNodes) {
+      const button = '[data-testid="install-continue"]';
+      if (node.matches?.(button) || node.querySelector?.(button)) removed.push('install-continue');
+    }
+  };
+  const observer = new win.MutationObserver(capture);
+  observer.observe(container, { childList:true, subtree:true });
+  try {
+    await click(metric('install-open'));
+    expect(metric('install-continue')).toBeNull();
+    expect(metric('install-check').querySelector('[role=status]')).toBeTruthy();
+    await act(async () => released.resolve());
+    expect(metric('install-continue')).toBeTruthy();
+    capture(observer.takeRecords());
+    expect(removed).toEqual([]);
+  } finally {
+    observer.disconnect();
+    released.resolve();
+  }
+});
+
 it('安装前展示检查，补装后不重复安装，待加载、重试和已加载分别反馈', async () => {
   const nav = { openList: vi.fn(), openBundle: vi.fn() };
   win.installNavigation = nav;

@@ -1,4 +1,4 @@
-import { actionBoundary, channels, continuedDestination, dateOrTime, deliveryOption, deliveryScope, deliveryTarget, deliveryVia, listBoundary, local, negative, oneOff, pausedRoutes, polite, readRestrictions, remainingRequest, reportFrequency, reportGeneration, reportTitle, sending, separateRestrictions, skippedDestination, sourceNames, standaloneVia } from './request-scope.js';
+import { actionBoundary, channels, continuedDestination, dateOrTime, deliveryOption, deliveryScope, deliveryTarget, deliveryVia, listBoundary, local, negative, oneOff, pausedRoutes, polite, readRestrictions, remainingRequest, reportFrequency, reportGeneration, reportTitle, revisedDestination, sending, separateRestrictions, skippedDestination, sourceNames, standaloneVia } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
@@ -188,7 +188,7 @@ export function composeRequest(value: unknown, zone: string, preferred: AppSched
   const time = actions.some(c => stopGeneration.test(c)) ? undefined : suggestedTime(text);
   const { allowed, excludedFor } = deliveryScope(clauses);
   const via = deliveryVia.exec(allowed);
-  const destination = via?.[1] ?? via?.[2] ?? deliveryTarget.exec(allowed)?.[1]
+  const destination = revisedDestination(allowed) ?? via?.[1] ?? via?.[2] ?? deliveryTarget.exec(allowed)?.[1]
     ?? continuedDestination.exec(allowed)?.[1] ?? standaloneVia.exec(allowed)?.[1] ?? '';
   const candidate = channels.feishu.test(destination) ? 'feishu' : channels.wecom.test(destination) ? 'wecom' : destination ? 'weixin' : null;
   const excluded = excludedFor(candidate);

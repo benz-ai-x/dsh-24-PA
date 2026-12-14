@@ -5592,6 +5592,9 @@ window.__ModuleLoader__.load({
         function InstallationCheck({ state, offline, proceed, adjust, initiallyOpen = false }) {
           const [open, setOpen] = React.useState(initiallyOpen);
           const [check, setCheck] = React.useState(null);
+          // Clear the previous view's result in the same render. Otherwise
+          // Continue can receive keyboard focus and disappear on refresh.
+          const toggleCheck = () => { setCheck(null); setOpen(!open); };
           const [revision, refresh] = React.useReducer(n => n + 1, 0);
           const binding = state.workspaceBinding ?? null;
           React.useEffect(() => {
@@ -5655,12 +5658,12 @@ window.__ModuleLoader__.load({
             ].join(' · ') : check === false || offline ? L('暂时无法核对，可重新检查。','Check failed. Try again.') : L('正在核对 DSH 与模型…','Checking DSH and model…')),
             h('div',{className:'pa24-row'},icon('folder'),L('新建专用空间','Dedicated workspace'),' · SQLite',adjust),
             h('small',{className:'pa24-meta'},state.setupDirectory,'/24pa-workspace-…'),
-            h('div',null,deskButton([L('安装并开始','Install and start'),icon('arrow',{key:'next'})], () => setOpen(true),
+            h('div',null,deskButton([L('安装并开始','Install and start'),icon('arrow',{key:'next'})], toggleCheck,
               {className:'pa24-primary','data-testid':'install-open', disabled:offline})));
 
           return h('section', { className: 'pa24-install' },
             h('div', { className: 'pa24-row pa24-between' },
-              h('button', { className: 'pa24-quiet', type: 'button', 'aria-expanded': open, 'data-testid': 'install-open', onClick: () => setOpen(!open) },
+              h('button', { className: 'pa24-quiet', type: 'button', 'aria-expanded': open, 'data-testid': 'install-open', onClick: toggleCheck },
                 icon('pulse'), adjust ? L('返回安装首页','Back to start') : L('安装并开始', 'Install and start'), icon('arrow', { width: 14, height: 14 })),
               open ? h('button', { type: 'button', 'data-testid': 'install-refresh', disabled: offline || check === null, onClick: refresh },
                 icon('refresh'), L('重新检查', 'Check again'))
