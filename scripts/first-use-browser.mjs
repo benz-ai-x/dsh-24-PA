@@ -43,7 +43,8 @@ export function firstUseBrowser(ui, report) {
       }
       order.push(active.id);
       if (active.hit) {
-        report.keyboard.push({ id, tabs: i, order });
+        // A control can briefly disable during a refresh. Waiting emits no Tab.
+        report.keyboard.push({ id, tabs: order.length - 1, order });
         return;
       }
       await press('Tab', active.before);
