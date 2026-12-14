@@ -85,9 +85,13 @@ function requestedReads(clauses: string[], requireLookup = false) {
   const topic = /(?<!不|要|用|别|再|先|禁止|请勿|对外|公开|擅自|私自|随意|任意|直接|自动|主动|随便|提前|立即|继续|定时)发布(?=(?:会(?!议)|会议(?=的|记录|纪要|相关|.*(?:算进|计入|纳入|和任何))|记录|数据|相关|明细|信息|资料|消息).*?(?:的|和|与|及|、|或))/g;
   const addressed = /(?:在|往|向|给|通过)[^，。；,;.!！\n]+发布会议|(?:不准|不许|不得|(?:不(?:本人)?|未经[^，。；,;.!！\n]*?)(?:允许|同意|许可|授权|批准|确认))发布会议/;
   // A quoted subject in a data filter is not an instruction to publish.
-  const quotedTopic = /[「『《“"][^」』》”"]*发布会议[^」』》”"]*[」』》”"](?=相关|有关|的|所涉)/g;
-  const exclusions = clauses.filter(c => negative.test(c) && !sending.test(
-    !addressed.test(c.replace(quotedTopic, '')) && domains.some(key => readDomains[key].test(c)) ? c.replace(topic, '') : c));
+  const quotedTopic = /[「『《“"][^」』》”"]*发布会议[^」』》”"]*[」』》”"]/g;
+  const exclusions = clauses.filter(c => {
+    if (!negative.test(c)) return false;
+    const outside = c.replace(quotedTopic, '');
+    const filter = domains.some(key => readDomains[key].test(outside)) && !addressed.test(outside);
+    return !sending.test(filter ? c.replace(topic, '') : c);
+  });
   for (const clause of clauses) {
     const source = sourceOf(clause);
     if (!source || negative.test(clause) || otherDate.test(clause) || status.test(clause)) continue;

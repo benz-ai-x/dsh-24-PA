@@ -51,6 +51,14 @@ export function remainingRequest(text: string) {
     || lookup.test(value) && Object.values(accounts).some(pattern => pattern.test(value));
   const hasAccountRequest = sentences.flat().some(p => !p.kind && !negative.test(p.value) && standalone(p.value));
   const reportReference = /(?:这(?:一)?份|本份|该)(?:工作)?报告/;
+  // Bind the refusal to scheduling itself, not to an earlier predicate
+  // such as “别推送” in “别推送但要定时生成这份报告”.
+  const declinesSchedule = (value: string) => {
+    const at = value.indexOf('定时');
+    if (at < 0) return false;
+    const predicate = value.slice(0,at).split(/但(?:是)?|不过|却|而是|仍(?:然)?要|还要|也要/).at(-1)!;
+    return negative.test(predicate);
+  };
   let previous: string | undefined;
   let listing = false;
   for (const sentence of sentences) {
@@ -78,21 +86,22 @@ export function remainingRequest(text: string) {
         // Repeating a weekday can add a restriction. A new clock time
         // before “另做晨报” starts a separate schedule even on the same day.
         const time = suggestedTime(value);
-        const supplementsCurrent = next && following.slice(0,following.indexOf(next)).some(p => reportReference.test(p.value));
+        const supplements = next ? following.slice(0,following.indexOf(next)).filter(p => reportReference.test(p.value)) : [];
         const sameSchedule = timing.weekly && owner && !cancelled.has(owner) && next?.value.trim().startsWith('另')
           && sentence.slice(0,i).some(p => {
             if (p.kind !== owner || p.refused || reportFrequency(p.value).weekly?.[0] !== timing.weekly?.[0]) return false;
             const earlier = suggestedTime(p.value);
-            return !time || earlier === time || !earlier && supplementsCurrent;
+            return !time || earlier === time || !earlier && supplements.length > 0;
           });
         if (next?.kind && !dailyBrief && !reportFrequency(next.value).repeat) {
+          if (sameSchedule && time && dateOrTime.test(value) && supplements.some(p => declinesSchedule(p.value))) continue;
           if (next.refused && (!shared || next === sentence[i + 1]) && dateOrTime.test(value)
             && !following.some(p => reportReference.test(p.value))) {
             // “这份报告，每周五下午五点” can fill in a missing day or
             // time for the weekly report, but cannot replace an existing one.
             const before = sentence.slice(0,i);
             if (previous !== '周报' || !before.some(p => reportReference.test(p.value))
-              || before.some(p => p.value.includes('定时') && negative.test(p.value.split('定时')[0]!))) continue;
+              || before.some(p => declinesSchedule(p.value))) continue;
             const prior = retained.join('，');
             const day = reportFrequency(prior).weekly?.[0];
             const clock = suggestedTime(prior);

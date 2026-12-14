@@ -192,10 +192,21 @@ it('晨报的前置时间不能给未指定时间的周报安排定时', () => {
 });
 
 it.each(['每周五做周报。不要给这份报告定时，每周五早上八点，晨报不用做了。',
+  '每周五只用日程做周报，每周五下午五点，不要给这份报告设定时，另做一份晨报。晨报取消。',
   '用日程做周报。不要给这份报告设定时，每周五早上八点，原来的晨报取消。'])(
   '明确拒绝定时的指代不能引入下一份报告的时间 · %s', text => {
     expect(composeRequest(text,'UTC').schedule).toBeNull();
   });
+
+it.each([
+  ['每周五做周报，别推送但要定时生成这份报告，下午五点，另把原来的晨报取消。',['calendar','todo'],'none'],
+  ['用日程做周报。不推送但要定时生成这份报告，每周五下午五点，原来的晨报取消。',['calendar'],'none'],
+  ['每周五做周报。不要读待办但要定时生成这份报告，下午五点，晨报取消。',['calendar'],'feishu'],
+])('拒绝推送或资料不影响明确要求的定时 · %s', (text,sources,channel) => {
+  const result = composeRequest(text,'UTC','feishu');
+  expect(result.draft.sources).toEqual(sources);
+  expect(result.schedule).toMatchObject({time:'17:00',weekdays:[5],channel});
+});
 
 it.each(['每周五做周报，每周五下午五点不读待办也不推送，只用日程生成这份报告，另做晨报。晨报取消。',
   '每周五做周报，每周五下午五点，只用日程生成这份报告，不要推送，另外再做一份晨报。晨报取消。'])(
