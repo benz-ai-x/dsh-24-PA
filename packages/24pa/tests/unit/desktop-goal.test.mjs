@@ -165,10 +165,23 @@ it('同一停发动作可以列出多个收件方', () => {
   expect(plan.excludedChannels).toEqual(expect.arrayContaining(['feishu','wecom']));
 });
 
-it.each(['改用企微发送','改发企微','改发到企业微信上','改发到我的企微','改发到企微就可以了','改发到企微并停发其他渠道的通知'])('改发时按新收件方核对其他渠道 · %s', change => {
+it.each(['改用企微发送','改发企微','改发到企业微信上','改发到我的企微','改发到企微就可以了','改发到企微并停发其他渠道的通知',
+  '以后改发到企微','后续改发到企微','请把晨报改发到企微','以后改发到企微，停发其他渠道的通知','停止发到飞书后改为发到企微'])('改发时按新收件方核对其他渠道 · %s', change => {
   const plan = parse('先查企微日程和待办，以后工作日早八点把晨报发到飞书，'+change+'。').at(-1);
   expect(plan.target).toBe('wecom');
   if (change.includes('停发')) expect(plan.excludedChannels).toEqual(expect.arrayContaining(['feishu','weixin']));
+});
+
+it.each(['只保存在本地但日程提醒改发到企微','只保存在工作区、日程提醒改发到企微'])('独立提醒不能解除本地限制 · %s', end => {
+  const local = parse('每天早上八点生成晨报，'+end+'。');
+  expect(local.at(-1).excludedChannels).toEqual(expect.arrayContaining(['wecom','feishu','weixin']));
+});
+
+it('日程提醒的渠道不改变晨报的资料与保存范围', () => {
+  expect(titles('只查今天的企微日程，不接飞书，待办提醒改用企微发送。')).toEqual(['calendar']);
+  const denied = parse('先查企微日程和待办，以后工作日早八点把晨报发到飞书，不要再发到飞书但日程提醒改发到企微。');
+  expect(denied.at(-1).excludedChannels).toContain('feishu');
+  expect(titles('每天早上八点把晨报发到飞书，日程提醒改用企微发送。')).toEqual(['工作晨报']);
 });
 
 it('明确试听后不要语音版仍可试听', () => {
@@ -260,7 +273,7 @@ it.each(['通过飞书发送文字版晨报','把文字版晨报发到飞书','�
 });
 
 it.each(['只发文字版','只发文字版晨报','只发文字版到飞书','只发文字版晨报到飞书','停止发送语音版',
-  '请不要语音版','只把文字版推到飞书','只要文字版','别发语音版',
+  '请不要语音版','不用语音版','别发语音版并只发文字版','只把文字版推到飞书','只要文字版','别发语音版',
   '只发文字版晨报到飞书即可','不要语音版','只把文字版发到飞书','停发语音版'])('含语音和资料的例句追加%s后取消语音建议', format => {
   const steps = parse('帮我接入飞书、企业微信、个人微信、听记和腾讯文档。日程和待办用企微，每天早上八点把语音晨报发到飞书。'+format+'。');
   expect(steps.map(item => item.title)).not.toContain('voice');

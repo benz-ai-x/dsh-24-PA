@@ -103,6 +103,12 @@ it.each(['每天上午八点整理工作晨报','每天上午八点整理工作�
     expect(composeRequest(text, 'UTC').draft.sources).toEqual(['calendar','todo']);
   });
 
+it.each(['日程提醒改发到企微','日程提醒以后改发到企微','日程提醒改发到企微即可','日程提醒改为通过企微发送'])('单独改发日程提醒不会给待办周报添加资料 · %s', notice => {
+  const {draft,schedule} = composeRequest('每周五下午五点，只用这周的待办整理成工作周报，发到飞书，'+notice+'。','UTC');
+  expect(draft.sources).toEqual(['todo']);
+  expect(schedule.channel).toBe('feishu');
+});
+
 it.each(['每周五下午五点用日程整理周报，不希望发到飞书','每周五下午五点，只用日程和待办整理周报，别发到飞书',
   '每周五下午五点，只用日程整理周报，不向飞书发送','Every Friday at 5 pm, summarize tasks, never send to Feishu.'])(
   '明确拒绝通知渠道，个人应用不生成该外发建议 · %s', text => {
@@ -439,6 +445,14 @@ it.each([
   ['发到飞书，改发到我的企微。','wecom'],
   ['发到飞书，改发到企微就可以了。','wecom'],
   ['发到飞书，日程提醒改发到企微。','feishu'],
+  ['发到飞书，以后改发到企微。','wecom'],
+  ['发到飞书，后续改发到企微。','wecom'],
+  ['发到飞书，请把周报改发到企微。','wecom'],
+  ['只保存在工作区、日程提醒改发到企微。','none'],
+  ['发到飞书，只在工作区保存而日程提醒改发到企微。','none'],
+  ['发到飞书，把周报改发到企微。','wecom'],
+  ['只在工作区保存而日程提醒改发到企微。','none'],
+  ['发到飞书，停止发到飞书后改为发到企微。','wecom'],
   ['发到飞书后改发到企微。','wecom'],
   ['发到飞书，后来改发到企微。','wecom'],
   ['发到飞书，最后改发到企微。','wecom'],

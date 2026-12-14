@@ -28,7 +28,8 @@ const sendVerb = '(?:发送?|推送|投递)';
 const routeVerb = sendVerb + toRecipient;
 const briefVerb = '(?:' + sendVerb + '|推)';
 const briefRoute = briefVerb + toRecipient;
-const changeVerb = '(?:只|仅)?(?:' + briefVerb + '|用)';
+const viaChannel = '(?:通过|使用|用)';
+const changeVerb = '(?:只|仅)?(?:' + briefVerb + '|' + viaChannel + ')';
 const changeRoute = '改(?:为|成)?(?=' + changeVerb + ')';
 export const changedOption = new RegExp('改为(?!' + changeVerb + ')', 'g');
 const afterStop = new RegExp('(?:(?:之|以)?后再?|再)(?=' + changeRoute + ')');
@@ -85,11 +86,12 @@ const skippedRecipient = new RegExp('并(?:且)?' + skippedChannel.source, 'g');
 export const skipVoice = new RegExp('^' + skip + '语音(?:消息|播报|版)?[了吧啦！!\\s]*$');
 // Stopping a format or the *other* channels keeps the named recipient.
 const inboxBrief = '(?:工作)?(?:晨报|早报)';
-const deliveryEnd = '(?:上)?(?:给我|给本人)?(?:即可|就行|就好|就可以)?' + actionEnd;
+const deliveryTail = '(?:上)?(?:给我|给本人)?(?:即可|就行|就好|就可以)?';
+const deliveryEnd = deliveryTail + actionEnd;
 const textVersion = '文字(?:版)?(?:' + inboxBrief + ')?';
 const writtenOnly = '(?:只|仅)' + sendVerb + textVersion;
 const writtenTo = '(?:' + writtenOnly + toRecipient + '|(?:只|仅)[把将]' + textVersion + briefRoute + ')' + channel;
-const declineVoice = '(?:(?:停止|暂停)' + sendVerb + '|停发|(?:不要|别|不|勿|无需)' + sendVerb + '?)语音(?:消息|播报|通知|版)?';
+const declineVoice = '(?:(?:停止|暂停)' + sendVerb + '|停发|(?:不(?:要|用|必|需要)?|别|勿|无需)' + sendVerb + '?)语音(?:消息|播报|通知|版)?';
 export const textOnly = new RegExp('^' + actionPrefix + '(?:' + declineVoice + '|(?:只|仅)要' + textVersion
   + '|' + writtenOnly + '|' + writtenTo + ')' + deliveryEnd);
 const otherRoutes = '其[他它]渠道';
@@ -104,6 +106,13 @@ const stopAll = new RegExp('^' + pauseAction + '(?:所有|全部)(?:投递|发�
 // a prohibition on sending the first copy.
 const duplicateReminder = new RegExp('^(?:避免|不要|别|勿|请勿)(?:重复|多次|反复)(?:发送?|推送|投递|通知)(?:(?:这(?:一)?份|该|本份)?' + reportTitle.source + ')?(?:(?:到|至|给|往)' + channel + ')?[了吧啦！!\\s]*$');
 const instruction = (clause: string) => clause.trim().replace(polite, '').replace(/^(?:先|暂时)/, '');
+// Declining the voice version alone still allows delivery of the text.
+export const rejectsDelivery = (clause: string) => negative.test(clause)
+  && !clause.split(actionBoundary).every(action => textOnly.test(instruction(action)));
+function changeAfterStop(part: string) {
+  const change = afterStop.exec(part);
+  return change && stopRoute.test(part.slice(0, change.index).trim().replace(polite, '')) ? change : null;
+}
 const keepsDestination = (text: string) => stopOtherRoutes.test(text)
   || text.split(actionBoundary).every(action => {
     const item = action.trim().replace(polite, '');
@@ -129,7 +138,7 @@ export const deliveryTarget = /(?:发送?|投递|推送|送达|sends?|deliver|po
 // Require a delivery verb paired with its own destination. A trailing
 // “给我” or “即可” does not change it. “发到飞书的…” names an object.
 const channelBeforeVerb = '(' + channel + ')(?:发送?|推送|投递)';
-const sendVia = new RegExp('(?:通过|使用|用)' + channelBeforeVerb);
+const sendVia = new RegExp(viaChannel + channelBeforeVerb);
 const heldVia = new RegExp('^' + sendVia.source + deliveryNoun + '(?:也)?' + actionPrefix + '(?:' + pause + '|搁置)' + pauseEnd);
 // A following account reference belongs to the document's channel. Do
 // not restore unrelated document authorizations elsewhere in the list.
@@ -178,13 +187,11 @@ function recipientNames(clause: string) {
     return auth;
   });
 }
-// A title or a separate reminder may name a different recipient. Keep
-// the report's own action when both are in the same sentence.
-const separateNotice = new RegExp('(?:日程|待办|会议|文档(?:更新)?)的?(?:通知|提醒|消息)(?:也|请)?' + changeRoute);
+// A document title may name a different recipient or contain a delivery
+// verb. Infer both the destination and exclusions from the instruction.
 export function deliveryInstruction(clause: string) {
-  if (skippedChannel.test(clause)) clause = clause.replace(/《[^》]*》(?=文档)/g, '');
-  if (!separateNotice.test(clause)) return clause;
-  return clause.split(actionBoundary).filter(c => !separateNotice.test(c)).join('并');
+  if (!skippedChannel.test(clause)) return clause;
+  return clause.replace(/《[^》]*》(?=文档)/g, '');
 }
 // “跳过企微文档授权但保留上述晨报推送” names no new inbox.
 export function deliveryCandidates(clause: string) {
@@ -206,11 +213,16 @@ export const standaloneVia = new RegExp('(?:^|，)\\s*(?:请)?(?:只|仅)?通过
 export const deliveryVia = new RegExp('(?:只|仅)?(?:使用|用)' + channelBeforeVerb
   + '|\\b(?:only use|use only|use) (feishu|lark|wecom|wechat) to (?:send|deliver|post)\\b', 'i');
 // An explicit change comes after the original delivery in the owner's text.
-const redirect = new RegExp('(?:^|(?<=' + channel + ')(?:之?后)?)'
-  + '(?:' + reportName + ')?(?:现在|还是|再|直接|统一|最后|后来|随后|最终|请)*' + changeRoute + '(?:只|仅)?(?:'
-  + briefVerb + toRecipient + '?(?:我的)?(' + channel + ')|用' + channelBeforeVerb + ')' + deliveryEnd);
+const redirectTo = changeRoute + '(?:只|仅)?(?:' + briefVerb + toRecipient + '?(?:我的)?(' + channel + ')|' + sendVia.source + ')';
+const redirect = new RegExp(redirectTo + deliveryEnd);
+// A reminder reroute is neither a data request nor the report's route.
+// Remove only that action, retaining local-only or opt-out instructions.
+const separateNotice = new RegExp('(?:并且?|但是?|而|、)?[把将]?(?:日程|待办|会议|文档(?:更新)?)的?(?:通知|提醒|消息)'
+  + '(?:也|请|以后|之后|后续|今后|单独|统一|还是|现在)*' + redirectTo + deliveryTail + '[了吧啦]*', 'g');
 export function revisedDestination(allowed: string) {
-  for (const part of allowed.split('，').flatMap(c => c.split(actionBoundary)).reverse()) {
+  for (let part of allowed.split('，').flatMap(c => c.split(actionBoundary)).reverse()) {
+    const change = changeAfterStop(part);
+    if (change) part = part.slice(change.index + change[0].length);
     if (negative.test(part) || pauseVerb.test(part) || deliveryHold.test(part)) continue;
     const match = redirect.exec(instruction(part));
     if (match) return match[1] ?? match[2];
@@ -362,7 +374,7 @@ export function separateRestrictions(text: string) {
   // In “待办也不要读” the particle belongs to a single restriction. Only
   // split at 也/又/还 when there are two predicates, as in “待办不看也不发”.
   const join = /(?:并且|而且|以及|也|又|还|且|、|和|并|或|\b(?:and|or)\s+)(?=不|别|请勿|无需|禁止|排除|no\b|not\b|never\b|without\b|don['’]t\b|skip\b)/gi;
-  return text.replace(/[^，。；,;.!！\n]+/g, clause => clause.replace(join, (word, index) => {
+  return text.replace(separateNotice, '，').replace(/[^，。；,;.!！\n]+/g, clause => clause.replace(join, (word, index) => {
     const left = clause.slice(0, index);
     if (/^[也又还]$/.test(word) && scopeObjects.some(pattern => pattern.test(left))
       && !negative.test(left) && !/查|读|看|用|接入|连接|绑定/.test(left) && !sending.test(left)) return word;
@@ -474,9 +486,9 @@ export function deliveryScope(input: string[]) {
       // Keep the affirmative request intact for destination selection. A
       // later stop in this action still applies to its own named recipient.
       if (skippedChannel.test(part)) part = part.replace(retainedItem, '');
-      const change = afterStop.exec(part);
+      const change = changeAfterStop(part);
       // Only a pause on the changed route itself cancels that route.
-      if (change && stopRoute.test(part.slice(0, change.index).trim().replace(polite, ''))) {
+      if (change) {
         const rest = part.slice(change.index + change[0].length);
         const [changed, ...others] = rest.split(independentPause);
         if (!pauseVerb.test(changed!) && !sharedNoticePause.test(rest)) {
@@ -513,7 +525,7 @@ export function deliveryScope(input: string[]) {
     if (paused(c) || actions.some(pausedNotice)) return actions.flatMap(splitActions).flatMap(splitObjects);
     return actions.some(heldDelivery) ? actions : [c];
   }).filter(part => !duplicateReminder.test(part.trim().replace(polite, '')));
-  const refused = (c: string) => negative.test(c) && !textOnly.test(instruction(c)) || heldDelivery(c);
+  const refused = (c: string) => rejectsDelivery(c) || heldDelivery(c);
   const allowed = parts.filter(c => !refused(c) && !paused(c)).join('，');
   if (clauses.some(c => local.test(c) && !negative.test(c))) return { allowed, excludedFor: () => [...names] };
   const excluded = new Set<Channel>();
