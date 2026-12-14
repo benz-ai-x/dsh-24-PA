@@ -108,7 +108,8 @@ const duplicateReminder = new RegExp('^(?:避免|不要|别|勿|请勿)(?:重复
 const instruction = (clause: string) => clause.trim().replace(polite, '').replace(/^(?:先|暂时)/, '');
 function formatActions(clause: string, includeNotices = false) {
   const actions = clause.split(actionBoundary).map(instruction).filter(Boolean);
-  return actions.every(item => textOnly.test(item) || includeNotices && stopDocumentNotices.test(item)) ? actions : null;
+  return actions.every(item => textOnly.test(item) || writtenRoute.test(item)
+    || includeNotices && stopDocumentNotices.test(item)) ? actions : null;
 }
 // Declining the voice version alone still allows delivery of the text.
 export const rejectsDelivery = (clause: string) => negative.test(clause) && !formatActions(clause);
@@ -186,12 +187,6 @@ function recipientNames(clause: string) {
     return auth;
   });
 }
-// A document title may name a different recipient or contain a delivery
-// verb. Infer both the destination and exclusions from the instruction.
-export function deliveryInstruction(clause: string) {
-  if (!skippedChannel.test(clause)) return clause;
-  return clause.replace(/《[^》]*》(?=文档)/g, '');
-}
 // “跳过企微文档授权但保留上述晨报推送” names no new inbox.
 export function deliveryCandidates(clause: string) {
   const formats = formatActions(clause);
@@ -219,10 +214,22 @@ const redirect = new RegExp(redirectTo + deliveryEnd);
 // A reminder reroute is neither a data request nor the report's route.
 // Remove only that action, retaining local-only or opt-out instructions.
 const noticeSubject = '(?:' + channel + '的?)?(?:日程|日历|待办|任务|会议|文档(?:更新)?|其[他它])的?(?:通知|提醒|消息)';
-const noticeChange = '(?:并且?|但是?|而|、)?(?:另外|此外|请|只|仅|再|还|也|单独)*[把将]?' + noticeSubject
-  + '(?:也|都|全部|请|以后|之后|后续|今后|单独|统一|还是|现在)*' + redirectTo + deliveryTail + '[了吧啦]*';
-// A quoted document name has no instructions, even if it names a route.
-const titleOrNotice = new RegExp('《[^》]*》|' + noticeChange, 'g');
+const noticeModifier = '(?:也|都|全部|请|以后|之后|后续|今后|单独|统一|还是|现在|另外|此外|只|仅|再|还)*';
+const noticeChange = '(?:并且?|但是?|而|、)?' + noticeModifier + '[把将]?(?:其[他它])?' + noticeSubject
+  + noticeModifier + redirectTo + deliveryTail + '[了吧啦！!]*';
+// “周报的定时任务通知” refers to the report, not a separate task source.
+const ownNotice = '(' + reportName + ')的?(?:定时)?任务的?(?=(?:通知|提醒|消息)' + noticeModifier + changeRoute + ')';
+const title = '《[^》]*》';
+const documentTitle = new RegExp(title + '(?=\\s*文档)|(?<=文档\\s*)' + title, 'g');
+const titleOrNotice = new RegExp(title + '|' + ownNotice + '|' + noticeChange, 'g');
+function reportInstructions(text: string) {
+  // A document name can itself contain a request. Keep it in the
+  // original quote, out of both the source and destination checks.
+  return text.replace(documentTitle, '').replace(titleOrNotice, (item, report) => {
+    if (report) return report + '的';
+    return item.startsWith('《') ? item : '，';
+  });
+}
 export function revisedDestination(allowed: string) {
   for (let part of allowed.split('，').flatMap(c => c.split(actionBoundary)).reverse()) {
     const change = changeAfterStop(part);
@@ -378,7 +385,7 @@ export function separateRestrictions(text: string) {
   // In “待办也不要读” the particle belongs to a single restriction. Only
   // split at 也/又/还 when there are two predicates, as in “待办不看也不发”.
   const join = /(?:并且|而且|以及|也|又|还|且|、|和|并|或|\b(?:and|or)\s+)(?=不|别|请勿|无需|禁止|排除|no\b|not\b|never\b|without\b|don['’]t\b|skip\b)/gi;
-  const request = text.replace(titleOrNotice, item => item.startsWith('《') ? item : '，');
+  const request = reportInstructions(text);
   return request.replace(/[^，。；,;.!！\n]+/g, clause => clause.replace(join, (word, index) => {
     const left = clause.slice(0, index);
     if (/^[也又还]$/.test(word) && scopeObjects.some(pattern => pattern.test(left))
@@ -429,7 +436,7 @@ export const local = /(?:仅|只)(?:在|限于|留在)?(?:本地|工作区)|(?:�
 
 export function deliveryScope(input: string[]) {
   const clauses: string[] = [];
-  for (const clause of input.map(deliveryInstruction)) {
+  for (const clause of input) {
     const previous = clauses.at(-1);
     if (previous && skippedChannel.test(previous) && !onlyInbox.test(previous)
         && clause.startsWith('停发') && onlyInbox.test(previous + '、' + clause)) {

@@ -192,8 +192,25 @@ it('独立任务提醒不要求读取待办', () => {
   expect(titles('只查今天的企微日程，不接飞书，任务提醒改用企微发送。')).toEqual(['calendar']);
 });
 
-it('停发语音和改发文字写在一起时仍核对文字的收件方', () => {
-  const steps = parse('帮我接入飞书、企业微信、个人微信、听记和腾讯文档。日程和待办用企微，每天早上八点把语音晨报发到飞书。别发语音版并只发文字版到企微，停发其他渠道。');
+it.each(['跳过企微《待办提醒改用企微发送》文档授权','跳过腾讯文档《待办提醒改用企微发送》'])('文档标题不增加待办读取 · %s', note => {
+  expect(titles('只查今天的企微日程，不接飞书，'+note+'。')).toEqual(['calendar']);
+});
+
+it.each(['跳过飞书《日程提醒改用飞书发送》文档授权','不读腾讯文档《日程提醒改发到飞书》',
+  '不读飞书《日程提醒改发到企微》文档','跳过飞书文档《日程提醒改发到飞书》的授权'])('标题不改变日程平台或晨报去向 · %s', note => {
+  const text = '先查企微日程和待办，以后工作日早八点把晨报发到飞书，'+note+'。';
+  const items = parse(text);
+  expect(items.map(s => s.title)).toEqual(['calendar','todo','工作晨报']);
+  expect(items.at(-1)).toMatchObject({target:'feishu',quote:text});
+});
+
+it('晨报的定时任务通知沿用本报告的操作', () => {
+  const steps = parse('先查企微日程和待办，以后工作日早八点把晨报发到飞书，晨报的定时任务通知改发到企微。');
+  expect(steps.at(-1).target).toBe('wecom');
+});
+
+it.each(['只发文字版到企微','把文字版发到企微'])('停发语音和改发文字写在一起时仍核对文字的收件方 · %s', written => {
+  const steps = parse('帮我接入飞书、企业微信、个人微信、听记和腾讯文档。日程和待办用企微，每天早上八点把语音晨报发到飞书。别发语音版并'+written+'，停发其他渠道。');
   expect(steps.at(-1).target).toBe('wecom');
   expect(steps.map(s => s.title)).not.toContain('voice');
 });
