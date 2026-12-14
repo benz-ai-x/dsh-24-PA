@@ -1,4 +1,4 @@
-import { accounts, actionBoundary, connect, deliveryScope, documentAccess, explicitDelivery, inConnectionList, isAppList, lookup, negative, oneOff, polite, readRestrictions, remainingRequest, sending, separateRestrictions, skippedRecipient, skipVoice, textOnly } from './request-scope.js';
+import { accounts, actionBoundary, connect, deliveryInstruction, deliveryScope, documentAccess, explicitDelivery, inConnectionList, isAppList, lookup, negative, oneOff, polite, readRestrictions, remainingRequest, sending, separateRestrictions, skippedRecipient, skipVoice, textOnly } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
@@ -180,7 +180,7 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
     const time = suggestedTime(timing);
     const repeat = /工作日|周一至周五|\b(?:weekdays?|workdays?)\b/i.test(timing) ? 'weekdays'
       : /每天|每日|每早|\b(?:daily|every day|every morning)\b/i.test(timing) ? 'daily' : undefined;
-    const delivery = positive.map(c => c.replace(skippedRecipient, '')).findLast(c => sourceOf(c) && (brief.test(c) && /发|送|推|接收|\b(?:send|deliver|to|on)\b/i.test(c)
+    const delivery = positive.map(c => deliveryInstruction(c).replace(skippedRecipient, '')).findLast(c => sourceOf(c) && (brief.test(c) && /发|送|推|接收|\b(?:send|deliver|to|on)\b/i.test(c)
       || /改(?:为|成)?(?:发|推送|投递)|\binstead\b/i.test(c) && sending.test(c)));
     // Keep exclusions with the draft. Missing recipient information alone
     // would let a notification preference reintroduce an excluded channel.
@@ -198,7 +198,10 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
           const voiceBrief = /语音(?:版)?(?:工作)?(?:晨报|早报)/;
           const sent = choice.split('试听').find(explicitDelivery) ?? '';
           const written = /(?:发送?|把|将)文字(?:版)?(?:工作)?(?:晨报|早报)/.exec(sent);
-          const sendsBoth = written && (voiceBrief.test(sent.slice(written.index)) || new RegExp('(?:发送?|把|将)' + voiceBrief.source).test(sent));
+          const earlier = sent.slice(0, written?.index);
+          const sendsBoth = written && (voiceBrief.test(sent.slice(written.index))
+            || new RegExp('发送?' + voiceBrief.source).test(earlier)
+            || voiceBrief.test(earlier) && explicitDelivery(earlier));
           if (choice.includes('只发文字') || written && !sendsBoth) {
             spoken = false;
             continue;
