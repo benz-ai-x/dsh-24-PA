@@ -4,7 +4,7 @@
 // domain concept (原稿/待审版本/人工审核凭证) lives here. See GLOSSARY.
 
 import { randomUUID } from 'node:crypto';
-import { frozenPublication, queueReviewCard, verifyCreatedDocument } from './note-publication.js';
+import { queueReviewCard, verifiedPublicationStep, verifyCreatedDocument } from './note-publication.js';
 import { freezeNoteDerivation, noteDerivedContent, reviewScope, versionReview } from './note-derivation.js';
 import { parseNoteDocument, registeredStatus, documentText, frozenBody } from './note-document.js';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
@@ -680,14 +680,15 @@ export class HandwritingPipeline {
 
   private async checkedPublication(version: NoteVersionRow) {
     const publication = await this.deps.repos().notes.publicationForVersion(version.note_id, version.version);
-    if (publication && this.deps.dbRef().kind === 'sqlite') frozenPublication(publication, version, version.doc_id ?? undefined);
+    if (publication && this.deps.dbRef().kind === 'sqlite')
+      await verifiedPublicationStep(this.deps.repos(), publication, version, version.doc_id ?? undefined);
     return publication;
   }
 
   private async resumePublication(item: WorkItemRow, operation: ActionOperationRow, frozen: NoteVersionRow | null, readDocumentId?: string) {
     const { params, receipt, status } = operation;
     const reuse = this.deps.dbRef().kind === 'sqlite'
-      ? frozenPublication(operation, frozen, readDocumentId) === 'reuse' : status === 'succeeded';
+      ? await verifiedPublicationStep(this.deps.repos(), operation, frozen, readDocumentId) === 'reuse' : status === 'succeeded';
     if (reuse) {
       return { noteId: params.noteId, version: params.version, versionId: frozen?.id ?? `${params.noteId}:v${params.version}`, reused: true,
         docUrl: frozen?.doc_url ?? receipt?.docUrl ?? null, message: '该版本此前已发布，未重复创建文档。' };

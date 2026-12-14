@@ -99,6 +99,31 @@ for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${ba
     expect(await repos.outbox.recent(10)).toHaveLength(0);
   });
 
+  if (backend === 'sqlite') it.each(['panel', 'worker', 'resend', 'refresh', 'completed'])('版本入账后建文回执冲突，%s 不复用、不补发审核卡', async via => {
+    failProjection = via !== 'completed';
+    if (failProjection) await expect(pipeline.noteSubmit(item, args)).rejects.toThrow('post-version');
+    else await pipeline.noteSubmit(item, args);
+    failProjection = false;
+    const [operation] = await attempts();
+    const created = await repos.operations.get(operation.id + ':create');
+    created.receipt.result.data.document.document_id = 'other';
+    await repos.operations.update(created.id, { status: 'succeeded', receipt: created.receipt });
+    const before = await repos.outbox.recent(10);
+    const writes = async () => (await calls()).filter(row => row.args.some(arg => ['+create', '+media-insert', '+update'].includes(arg)));
+    const beforeWrites = await writes();
+    pipeline = makePipeline();
+    const retry = {
+      worker: () => pipeline.noteSubmit(item, args),
+      resend: () => pipeline.resendReview('N-1', 'N-1:v1', 'resend-1'),
+      refresh: () => pipeline.republishNote(item, 'N-1'),
+    }[via] ?? (() => pipeline.publishDraft(item, 'N-1', 1));
+    await expect(retry()).rejects.toThrow('文档回执');
+    expect(await attempts()).toEqual([operation]);
+    expect(await repos.notes.versionsOf('N-1')).toHaveLength(1);
+    expect(await repos.outbox.recent(10)).toEqual(before);
+    expect(await writes()).toEqual(beforeWrites);
+  });
+
   if (backend === 'sqlite') it('重发请求在审核凭证过期和重启后仍去重，新请求才续发，普通刷新沿用可用卡', async () => {
     const { versionId } = await pipeline.noteSubmit(item, args);
     const resend = requestId => pipeline.resendReview('N-1', versionId, requestId);

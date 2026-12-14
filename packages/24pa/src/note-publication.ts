@@ -15,7 +15,7 @@ export interface PublicationRequest {
 
 /** A refresh reads an existing document, so until its final receipt is
  * committed only the verified read can stand in for a creation receipt. */
-export function frozenPublication(operation: ActionOperationRow, frozen: NoteVersionRow | null, readDocumentId?: string) {
+function checkFrozenReceipt(operation: ActionOperationRow, frozen: NoteVersionRow | null, readDocumentId?: string) {
   const { params, receipt, status } = operation;
   const fromRead = params.republish === true && status !== 'succeeded' ? readDocumentId : undefined;
   if (!frozen?.doc_id || (receipt?.docId ?? fromRead) !== frozen.doc_id
@@ -26,11 +26,18 @@ export function frozenPublication(operation: ActionOperationRow, frozen: NoteVer
       && params.materialRevision !== frozen.content.materialRevision)
     || params.noteId !== frozen.note_id || params.version !== frozen.version)
     throw new Error('发布版本与文档回执不符，请先核对。');
-  return status === 'succeeded' ? 'reuse' : 'finish';
 }
 
-// A staged document can predate its frozen version. Verify the durable
-// create result before writing any media. Old releases had no child operation.
+// A stored version does not supersede the original document creation receipt.
+// Verify both before resuming, returning a previous result or issuing a card.
+export async function verifiedPublicationStep(repos: Repos, operation: ActionOperationRow,
+  frozen: NoteVersionRow | null, readDocumentId?: string) {
+  checkFrozenReceipt(operation, frozen, readDocumentId);
+  await verifyCreatedDocument(repos, operation);
+  return operation.status === 'succeeded' ? 'reuse' : 'finish';
+}
+
+// A staged document can predate its frozen version. Old releases had no child operation.
 export async function verifyCreatedDocument(repos: Repos, operation: ActionOperationRow) {
   if (!operation.receipt?.docId || operation.params.republish) return;
   const created = await repos.operations.get(operation.id + ':create');
@@ -86,7 +93,7 @@ export async function matchSqlitePublication(input: PublicationRequest, attempts
       || (version < latest && status !== 'succeeded'))
       throw new Error('发布记录与本次稿件不符，请先核对。');
     if (revision != null) {
-      if (version <= latest || status === 'succeeded') frozenPublication(operation, frozen);
+      if (version <= latest || status === 'succeeded') checkFrozenReceipt(operation, frozen);
       const prior = params.materialRevision ?? frozen?.content?.materialRevision;
       if (prior == null && frozen) {
         // Pre-draft publications precede the first explicit edit.
