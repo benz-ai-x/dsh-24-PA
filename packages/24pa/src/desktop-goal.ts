@@ -180,14 +180,17 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
     const time = suggestedTime(timing);
     const repeat = /工作日|周一至周五|\b(?:weekdays?|workdays?)\b/i.test(timing) ? 'weekdays'
       : /每天|每日|每早|\b(?:daily|every day|every morning)\b/i.test(timing) ? 'daily' : undefined;
-    const instructions = clauses.map(deliveryInstruction).filter(c => !negative.test(c) && !status.test(c) || skipVoice.test(c))
+    const instructions = clauses.map(deliveryInstruction).filter(c => !negative.test(c) && !status.test(c) || textOnly.test(c.trim().replace(polite, '')))
       .flatMap(c => c.split(voiceStopBoundary));
-    const delivery = instructions.flatMap(deliveryCandidates).findLast(c => sourceOf(c) && (brief.test(c) && /发|送|推|接收|\b(?:send|deliver|to|on)\b/i.test(c)
-      || writtenRoute.test(c.trim().replace(polite, ''))
-      || retainedBrief.test(c) || revisedDestination(c) || /\binstead\b/i.test(c) && sending.test(c)));
+    const destination = instructions.flatMap(deliveryCandidates).map(c => {
+      const change = revisedDestination(c);
+      if (change) return sourceOf(change);
+      if (brief.test(c) && /发|送|推|接收|\b(?:send|deliver|to|on)\b/i.test(c)
+        || writtenRoute.test(c.trim().replace(polite, ''))
+        || retainedBrief.test(c) || /\binstead\b/i.test(c) && sending.test(c)) return sourceOf(c);
+    }).findLast(Boolean);
     // Keep exclusions with the draft. Missing recipient information alone
     // would let a notification preference reintroduce an excluded channel.
-    const destination = sourceOf(delivery ?? '');
     const { excludedFor, retainedInbox } = deliveryScope(clauses);
     const target = retainedInbox ? sourceOf(retainedInbox) : destination;
     const excludedChannels = excludedFor(target);

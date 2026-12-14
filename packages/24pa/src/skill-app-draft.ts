@@ -1,4 +1,4 @@
-import { actionBoundary, channels, continuedDestination, dateOrTime, deliveryOption, deliveryScope, deliveryTarget, deliveryVia, listBoundary, local, negative, oneOff, pausedRoutes, polite, readRestrictions, remainingRequest, reportFrequency, reportGeneration, reportTitle, revisedDestination, sending, separateRestrictions, skippedDestination, sourceNames, standaloneVia } from './request-scope.js';
+import { actionBoundary, changedOption, channels, continuedDestination, dateOrTime, deliveryOption, deliveryScope, deliveryTarget, deliveryVia, listBoundary, local, negative, oneOff, pausedRoutes, polite, readRestrictions, remainingRequest, reportFrequency, reportGeneration, reportTitle, revisedDestination, sending, separateRestrictions, skippedDestination, sourceNames, standaloneVia } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
@@ -184,7 +184,7 @@ export function composeRequest(value: unknown, zone: string, preferred: AppSched
       : '列出重点、证据与下一步。说明实际读取范围、缺少的资料和待本人决定的事项。' });
   // Keep a routing change with its verb so the last explicit destination
   // can supersede earlier ones. Other changes still start a new option.
-  const clauses = separateRestrictions(text).split(/[，。；,;.\n]|(?:但是|但|改为(?!(?:只|仅)?(?:发|推送|投递|用)))|\b(?:but|instead)\b|\s+(?=without\b|never\b|not\b)/i);
+  const clauses = separateRestrictions(text).replace(changedOption, '，').split(/[，。；,;.\n]|(?:但是|但)|\b(?:but|instead)\b|\s+(?=without\b|never\b|not\b)/i);
   // Check the retained report even when there was no other report to cancel.
   const actions = clauses.flatMap(reportActions);
   const time = actions.some(c => stopGeneration.test(c)) ? undefined : suggestedTime(text);
