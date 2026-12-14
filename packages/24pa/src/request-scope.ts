@@ -3,6 +3,21 @@
 export const negative = /不(?!仅|论|同|少)|(?<!分|特|区)别|无需|拒绝|取消|禁止|排除|除外|而非|请勿|\b(?:no|not|never|without|don['’]t|exclude|excluding|except|skip|avoid)\b/i;
 export const oneOff = /提醒我|一次性|临时|明天|\b(?:remind me|tomorrow|one[ -](?:off|time))\b/i;
 
+// Check a refusal of the report itself before splitting the request into
+// individual data and delivery choices. “待办不用做了” has its own subject.
+export function declinesReport(text: string) {
+  const title = /(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)(?:\s*(?:应用|skill))?/i;
+  const refusal = /^(?:请|也|先|还是|暂时|\s)*(?:(?:不(?:要|用|必|想|需要)?|别|请勿|无需)(?:再|继续|帮我|给我|\s)*(?:做|制作|生成|创建|定制|开发|写)|不要了|不用了|取消)(?:了|吧|啦|了吧)?\s*$/;
+  let mentioned = false;
+  for (const part of text.split(/[，。；,;.!！\n]/)) {
+    if (mentioned && refusal.test(part)) return true;
+    if (!title.test(part)) continue;
+    if (refusal.test(part.replace(title, '')) || refusal.test(part.split(title).at(-1)!)) return true;
+    mentioned = true;
+  }
+  return false;
+}
+
 // Separate coordinated restrictions before identifying the object of each
 // verb. A delivery opt-out neither grants nor revokes permission to read.
 export function separateRestrictions(text: string) {
@@ -11,7 +26,7 @@ export function separateRestrictions(text: string) {
   const join = /(?:并且|而且|以及|也|又|还|且|、|和|并|或|\b(?:and|or)\s+)(?=不|别|请勿|无需|禁止|排除|no\b|not\b|never\b|without\b|don['’]t\b|skip\b)/gi;
   return text.replace(/[^，。；,;.!！\n]+/g, clause => clause.replace(join, (word, index) => {
     const left = clause.slice(0, index);
-    if (/^[也又还]$/.test(word) && /(?:日程|日历|安排|会议|待办|任务|飞书|企微|微信|听记|录音卡|文档)\s*$/.test(left)
+    if (/^[也又还]$/.test(word) && scopeObjects.some(pattern => pattern.test(left))
       && !negative.test(left) && !/查|读|看|用|接入|连接|绑定/.test(left) && !sending.test(left)) return word;
     return '，';
   }));
@@ -22,9 +37,24 @@ export const channels = {
   feishu: /飞书|\bfeishu\b|\blark\b/i,
   weixin: /(?<!企业)微信|\bwechat\b(?! work)|\bweixin\b/i,
 };
+export const accounts = {
+  ...channels,
+  minutes: /听记|录音卡|\b(?:qwen\s*note|meeting notes)\b/i,
+  docs: /腾讯文档|\btencent docs?\b/i,
+};
+export const sourceNames = {
+  calendar: /日程|安排|日历|会议|\b(?:calendars?|meetings?|schedules?)\b/i,
+  todo: /待办|任务|\b(?:tasks?|to[ -]?dos?)\b/i,
+};
+const scopeObjects = Object.values({ ...accounts, ...sourceNames })
+  .map(pattern => new RegExp('(?:' + pattern.source + ')\\s*$', 'i'));
 type Channel = keyof typeof channels;
 const names = Object.keys(channels) as Channel[];
-export const sending = /(?<!开)发|推(?=送|给|到|至|向|我|飞书|企微|企业微信|微信|消息|通知|晨报|周报|这|那|任何|过来|出去|了|吧|[！!。？?]|\s*$)|送达|接收|投递|通知|\b(?:send|deliver|push|post|notify)\b/i;
+// A refusal applies to the delivery verb whatever the payload is. Words
+// inside a data description (“产品发布”, “推广数据”) are not instructions.
+const declinedSend = /(?:不(?:要|用|必|想|需要|希望)?|别|请勿|无需|禁止)(?:再|给我|向我|自动|主动|继续|对外|\s)*(?:发布|推(?!广|进|动|销|迟|后|理|荐))/;
+const deliveryVerb = /(?<!开)发(?!布|票|货|展|现|生|行)|推(?=送|给|到|至|向|我|飞书|企微|企业微信|微信|消息|通知|晨报|周报|这|那|任何|过来|出去|了|吧|[！!。？?]|\s*$)|送达|接收|投递|通知|\b(?:send|deliver|push|post|notify)\b/i;
+export const sending = new RegExp(declinedSend.source + '|' + deliveryVerb.source, 'i');
 export const local = /(?:仅|只)(?:在|限于|留在)?(?:本地|工作区)|(?:仅|只)(?:在|限于)(?:当前|我的|本)?工作区|(?:仅|只)(?:保留|保存|存|留)|(?:保存|留|存)(?:在|到|于)?(?:当前|我的|本)?工作区|工作区(?:内)?(?:保存|留存)|本地保存|save locally|(?:workspace|local|save)[ -]only|save (?:it )?(?:to|in) (?:my |the )?workspace/i;
 
 export function deliveryExclusions(clauses: string[]) {

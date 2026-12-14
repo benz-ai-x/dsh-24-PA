@@ -1,4 +1,4 @@
-import { channels, deliveryExclusions, local, negative, oneOff, sending, separateRestrictions } from './request-scope.js';
+import { channels, declinesReport, deliveryExclusions, local, negative, oneOff, sending, separateRestrictions, sourceNames } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
@@ -54,17 +54,13 @@ export function applicationSchedule(raw: unknown, zone: string): AppSchedule {
   return { repeat: input.repeat, time: input.time, weekdays, channel, timeZone, voice: input.voice === true };
 }
 
-const sourceNames = {
-  calendar: /日程|安排|日历|会议|\b(?:calendars?|meetings?|schedules?)\b/i,
-  todo: /待办|任务|\b(?:tasks?|to[ -]?dos?)\b/i,
-};
 const otherSources = /听记|录音|会议纪要|会议记录|文档|文件|笔记|邮件|聊天记录|表格|\b(?:qwen\s*note|recordings?|meeting (?:notes?|minutes|transcripts?)|docs?|documents?|files?|notes?|e-?mails?|spreadsheets?|chat history)\b/gi;
 const sourceLimit = '个人应用目前只能读取日程和待办。请选择其中一项或两项，去掉其他资料要求后再试。';
 const deliveryVia = /(?:只|仅)?(?:使用|用)(飞书|企微|企业微信|个人微信|微信)(?:发|投递|推送)|\b(?:only use|use only|use) (feishu|lark|wecom|wechat) to (?:send|deliver|post)\b/i;
 
 const domains: AppSource[] = ['calendar', 'todo'];
 const namedSources = (part: string) => domains.filter(domain => sourceNames[domain].test(part));
-const sourceRequest = /(?<!应)用|来自|包含|根据|基于|参考|取自|来源|从|读取|只看|只读|汇总|统计|整理|\b(?:use|using|read|based on|summarize|include|from(?!\s+\d))\b/i;
+const sourceRequest = /(?<!应)用|来自|包含|只含|仅含|指定资料|根据|基于|参考|取自|来源|从|读取|只看|只读|汇总|统计|整理|\b(?:use|using|read|based on|summarize|include|from(?!\s+\d))\b/i;
 // An unqualified report may suggest both sources. A subject like “销售周报”
 // or “a sales report” is a different request, even without a verb like “use”.
 const genericReport = /(?:^|[，。；,;个份点分每天日发做\d]|帮我|给我|生成|创建|(?:飞书|企微|企业微信|个人微信|微信)的|整理|汇总|定制|开发|制作)(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)/;
@@ -77,9 +73,11 @@ function reportTemplate(part: string) {
   if (genericReport.test(part) || genericReportEn.test(part)) return true;
   // Test the whole modifier, so “每周五下午五点的周报” qualifies but
   // “销售明细的周报” never silently selects calendar and tasks.
-  const title = part.search(/的\s*(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)/);
-  if (title < 0) return false;
-  const modifier = part.slice(0, title).trim().replace(polite, '').replace(/^(?:做|制作|定制|创建|生成|开发|新建)?(?:一?[份个])?/, '');
+  const title = /的\s*(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)(?:\s*(?:skill|应用))?/i.exec(part);
+  if (!title) return false;
+  const suffix = part.slice(title.index + title[0].length).trim().replace(polite, '');
+  if (suffix && (!sending.test(suffix) && !local.test(suffix) || /数据|明细|资料|来源/.test(suffix))) return false;
+  const modifier = part.slice(0, title.index).trim().replace(polite, '').replace(/^(?:做|制作|定制|创建|生成|开发|新建)?(?:一?[份个])?/, '');
   return dateOrTime.test(modifier);
 }
 const reportOption = (part: string) => !part || /(?:一份|一个|帮我做|帮我制作)$/.test(part) || reportTemplate(part)
@@ -123,6 +121,7 @@ function reportSources(text: string): AppSource[] {
 
 export function composeRequest(value: unknown, zone: string, preferred: AppSchedule['channel'] = 'none') {
   const text = field(value, 1800, '要反复办理的事项');
+  if (declinesReport(text)) throw new Error('已按你的要求停止，未生成草稿。');
   const weekly = /每(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.exec(text);
   const weeklyDay = weekly?.[1] ? Number(weekly[1]) || '一二三四五六日'.indexOf(weekly[1]) + 1 || 7
     : ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].indexOf(weekly?.[2]?.toLowerCase() ?? '') + 1;

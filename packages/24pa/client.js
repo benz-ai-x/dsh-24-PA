@@ -428,6 +428,7 @@ window.__ModuleLoader__.load({
           ['请核对起止时间，结束时间须晚于开始。', 'The end time must be later than the start.'],
           ['只能微调草稿的可编辑字段。', 'Check the editable fields in this draft.'],
           ['交办草稿的内容、日期或时间无效。', 'Check draft content, date and time.'],
+          ['已按你的要求停止，未生成草稿。', 'Stopped as requested. No draft was created.'],
         ]);
         const knownText = value => {
           const text = String(value ?? '');

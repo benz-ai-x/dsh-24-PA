@@ -1,13 +1,8 @@
-import { channels, deliveryExclusions, negative, oneOff, sending, separateRestrictions } from './request-scope.js';
+import { accounts, declinesReport, deliveryExclusions, negative, oneOff, sending, separateRestrictions } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
 
-const accounts = {
-  ...channels,
-  minutes: /听记|录音卡|\b(?:qwen\s*note|meeting notes)\b/i,
-  docs: /腾讯文档|\btencent docs?\b/i,
-};
 type Account = keyof typeof accounts;
 const accountNames = Object.keys(accounts) as Account[];
 const appsIn = (clause: string) => accountNames.filter(app => accounts[app].test(clause));
@@ -50,7 +45,7 @@ export function desktopRoute(raw: unknown) {
   if (typeof raw !== 'string') return 'other';
   const text = raw.trim();
   try { requireInstruction({ id: '', text }); } catch { return 'other'; }
-  if (oneOff.test(text) || environmentQuestion(text)) return 'other';
+  if (oneOff.test(text) || environmentQuestion(text) || declinesReport(text)) return 'other';
   const personal = clausesOf(text).some(clause => {
     if (status.test(clause)) return false;
     const split = clause.search(negative);
