@@ -175,6 +175,19 @@ function objectValue(value: unknown): Record<string, any> | null {
 
 const nativeId = (id: unknown): id is string => typeof id === 'string' && /^[A-Za-z0-9_.:@-]{1,256}$/.test(id);
 
+export function qwenBody(payload: Record<string, any> | null, key: string, recordingId: string, type: QwenType) {
+  const accountKey = key === 'minutesId' ? 'accountId' : 'account_id';
+  const field = type === 'transcript' ? 'transcription' : 'summary';
+  if (!payload || payload[key] !== recordingId || !nativeId(payload[accountKey])
+    || Object.keys(payload).some(k => ![key, accountKey, field, 'title'].includes(k))) return null;
+  const content: unknown = payload[field];
+  if (typeof content !== 'string'
+    || /^(?:null|\[\s*\]|\{\s*\}|\(.*returned no model-visible content\)|\[unsupported MCP content.*\])$/i.test(content.trim())) {
+    return null;
+  }
+  return { text: content, accountId: payload[accountKey] };
+}
+
 /** Only the two single-record body readers have a known purpose. For the
  * projected MCP text accept a single self-identifying JSON record. Unknown
  * envelopes, metadata, bare strings and host placeholders stay unverified. */
@@ -232,17 +245,11 @@ function inspectQwenRead(session: DshSession, callId: unknown, access: QwenAcces
   if (!key || !observation.recordingId || result.data.message.isError !== false || !Array.isArray(blocks) || blocks.length !== 1 || blocks[0]?.type !== 'text'
     || typeof blocks[0].text !== 'string' || blocks[0].text.length > 200000) return { observation };
   const payload = objectValue(blocks[0].text);
-  const accountKey = key === 'minutesId' ? 'accountId' : 'account_id';
-  const field = type === 'transcript' ? 'transcription' : 'summary';
-  if (!payload || payload[key] !== observation.recordingId || !nativeId(payload[accountKey])
-    || Object.keys(payload).some(k => ![key, accountKey, field, 'title'].includes(k))) return { observation };
-  const content: unknown = payload[field];
-  if (typeof content !== 'string' || !content.trim()
-    || /^(?:null|\[\s*\]|\{\s*\}|\(.*returned no model-visible content\)|\[unsupported MCP content.*\])$/i.test(content.trim())) {
-    return { observation };
-  }
+  const body = qwenBody(payload, key, observation.recordingId, type!);
+  if (!body?.text.trim()) return { observation };
+  const { accountId, text: content } = body;
   observation.state = 'succeeded';
-  observation.accountFingerprint = materialFingerprint(['qwennote', payload[accountKey]]);
+  observation.accountFingerprint = materialFingerprint(['qwennote', accountId]);
   observation.bodyDigest = sha256Hex(content);
   return { observation, content, type, turn: call.data.turn };
 }

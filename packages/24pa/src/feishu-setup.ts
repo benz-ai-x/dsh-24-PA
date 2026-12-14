@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { PaConfig } from './config.js';
 import type { Repos } from './repo/index.js';
 import type { PaRuntime } from './runtime.js';
@@ -26,7 +27,7 @@ interface Dependencies {
 type Page = { kind: ResourceKind; items: Resource[]; parent?: Resource; cursor?: string };
 type Preview = { ticket: string } & (
   | { action: 'create'; kind: 'folder' | 'tasklist'; parent?: Resource; name: string; key: string }
-  | { action: 'bind' | 'save' | 'enable'; resources: Resource[]; patch: Input; impact: Impact }
+  | { action: 'bind' | 'save' | 'enable' | 'messages'; resources: Resource[]; patch: Input; impact: Impact }
 );
 type Session = {
   token: string; identity: Identity; expires: number; binding: string; version: string;
@@ -81,11 +82,13 @@ async function evidence(ctx: Context, id: string, verified: boolean, detail: Inp
 }
 
 async function login(ctx: Context, expected?: Identity): Promise<Identity> {
+  let signedIn = false;
   try {
     const data = await ctx.run(['auth', 'status', '--verify']);
     const user = data?.identities?.user;
     if (!user?.openId || ['missing','not_configured'].includes(user.status)) throw new SetupError('signedOut');
     if (!verifiedLarkUser(data)) throw new SetupError('expired');
+    signedIn = true;
     const account = { appId: identifier(data.appId), owner: identifier(user.openId), name: typeof user.userName === 'string' ? user.userName : '',
       tenant: data.tenantKey || user.tenantKey ? identifier(data.tenantKey ?? user.tenantKey) : '' };
     const bound = ctx.config.ownerOpenId;
@@ -100,12 +103,16 @@ async function login(ctx: Context, expected?: Identity): Promise<Identity> {
       const observed = await ctx.repos.health.observeIdentity('feishu', actual);
       if (observed.changed) await ctx.repos.health.acceptIdentity('feishu', actual);
       await evidence(ctx, 'feishu.identity', true, { openId: account.owner, appId: account.appId, profile: ctx.config.larkProfile, tenantKey: account.tenant || null });
+      await evidence(ctx, 'feishu.tenant', !!account.tenant, {});
       await evidence(ctx, 'feishu.application', account.appId === ctx.appId, { appId: account.appId });
     }
+    await evidence(ctx, 'feishu.login', true, {});
     return account;
   } catch (error) {
+    await evidence(ctx, 'feishu.login', signedIn, signedIn ? {} : { reason: problem(error) });
     if (ctx.config.ownerOpenId) {
       await evidence(ctx, 'feishu.identity', false, { reason: problem(error) });
+      await evidence(ctx, 'feishu.tenant', false, { reason: problem(error) });
       await evidence(ctx, 'feishu.application', false, { reason: problem(error) });
       for (const kind of kinds) {
         if (configuredId(ctx.config, kind)) await evidence(ctx, scope(kind), false, { reason: problem(error) });
@@ -210,7 +217,7 @@ export class FeishuSetup {
       mode: ctx.config.mode, checkedAt: new Date().toISOString(), preview };
   }
 
-  private async preview(ctx: Context, session: Session, action: 'bind' | 'save' | 'enable', patch: Input, resources: Resource[]) {
+  private async preview(ctx: Context, session: Session, action: 'bind' | 'save' | 'enable' | 'messages', patch: Input, resources: Resource[]) {
     const impact = await this.deps.impact(patch, [], ctx.binding);
     if (impact.pendingSavedChanges) throw new SetupError('changed');
     const ticket = randomUUID();
@@ -226,6 +233,18 @@ export class FeishuSetup {
     session.preview = undefined;
     const owner = session.identity.owner;
     await login(ctx, session.identity);
+    if (input.op === 'messagesPreview') {
+      if (ctx.config.mode !== 'demo' || !ctx.credentials) throw new SetupError('credentials');
+      // A fresh demo's generated legacy defaults express no choice of resources.
+      // Keep every explicit selection. Do not probe or create any resource.
+      const sources = effectiveSources(ctx.config);
+      const fresh = !ctx.config.tasklistId && ctx.config.calendarId === 'primary' &&
+        ctx.config.calendarChannel === 'feishu' && ctx.config.todoChannel === 'feishu' &&
+        isDeepStrictEqual(sources, effectiveSources({ ...ctx.config, sources: null }));
+      const patch = { mode: 'feishu', sources: fresh ? { ...sources, entries: [], defaults: { calendar: null, todo: null } } : sources,
+        ...(fresh ? { calendarId: '' } : {}) };
+      return { preview: await this.preview(ctx, session, 'messages', patch, []) };
+    }
     if (input.op === 'enablePreview') {
       if (ctx.config.mode !== 'demo' || !ctx.credentials) throw new SetupError('credentials');
       const targets: Resource[] = [];
@@ -307,6 +326,7 @@ export class FeishuSetup {
         const ctx = this.context(binding);
         this.session(ctx, session.token);
         await login(ctx, session.identity);
+        if (preview.action === 'messages' && !ctx.credentials) throw new SetupError('credentials');
         if (preview.resources.length) await recheck(ctx, session, preview.resources);
         if (preview.action === 'enable' && ctx.config.wikiNodeToken) await asUser(ctx)(['wiki', '+node-get', '--node-token', ctx.config.wikiNodeToken]);
         this.session(ctx, session.token);
@@ -317,7 +337,7 @@ export class FeishuSetup {
     try {
       return await this.deps.read(async () => {
         const ctx = this.context(binding);
-        if (ctx.config.ownerOpenId !== session.identity.owner || (preview.action === 'enable' && ctx.config.mode !== 'feishu')) throw new SetupError('changed');
+        if (ctx.config.ownerOpenId !== session.identity.owner || (['enable','messages'].includes(preview.action) && ctx.config.mode !== 'feishu')) throw new SetupError('changed');
         await recheck(ctx, session, preview.resources, true);
         return { ...await this.start(ctx, session.identity), saved: preview.action, resources: preview.resources };
       });

@@ -33,6 +33,13 @@ export interface NewInbox {
 export class InboxRepo {
   constructor(private readonly db: PaDb) {}
 
+  async latestWeixinMessage(generation: string, exclude = ''): Promise<InboxRow | null> {
+    if (this.db.kind !== 'sqlite') return null;
+    return (await this.db.query<InboxRow>(`select * from pa24.inbox where source='weixin' and kind='message'
+      and binding_generation=$1 and status <> 'rejected' and event_id <> $2
+      order by created_at desc, rowid desc limit 1`, [generation, exclude])).rows[0] ?? null;
+  }
+
   async hasUnsettled(): Promise<boolean> {
     const result = await this.db.query(`select event_id from pa24.inbox where status in ('received', 'processing', 'admitted') limit 1`);
     return result.rows.length > 0;

@@ -72,6 +72,13 @@ export function calendarResultFor(workId: 'r.id' | 'r.work_item_id' | '$1') {
 export class OutboxRepo {
   constructor(private readonly db: PaDb) {}
 
+  async messageReplies(eventId: string): Promise<OutboxRow[]> {
+    if (this.db.kind !== 'sqlite') return [];
+    return (await this.db.query<OutboxRow>(`select channel, target, status, sent_at, message_id, binding_generation,
+      delivery_target, association, acceptance from pa24.outbox
+      where association ->> 'inboxEventId' = $1 order by id`, [eventId])).rows;
+  }
+
   /** Idempotent enqueue: one business notification keeps one stable key. */
   async enqueue(row: NewOutbox): Promise<{ created: boolean; row: OutboxRow }> {
     return enqueueOutbox(this.db, row);

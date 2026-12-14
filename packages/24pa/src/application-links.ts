@@ -34,14 +34,14 @@ export function appEvidence(snapshot: Awaited<ReturnType<ConnectionHealth['snaps
     }
     return { state, checkedAt };
   };
-  const signals = ['models', 'feishu', 'feishu.identity', 'feishu.application', 'feishu.resource:folder', 'feishu.resource:wiki',
+  const signals = ['models', 'feishu', 'feishu.login', 'feishu.tenant', 'feishu.identity', 'feishu.application', 'feishu.resource:folder', 'feishu.resource:wiki',
     'feishu.receive', 'feishu.send', 'wecom.identity', 'wecom.calendar', 'wecom.todo', 'wecom.push'];
   const proofs = Object.fromEntries(signals.map(scope => [scope, proof(scope)]));
   for (const platform of ['wecom', 'feishu']) {
     const blocked = platform === 'wecom' ? snapshot.identity?.changed : snapshot.feishuChanged || proofs['feishu.application']?.state === 'fault';
     if (blocked || ['fault', 'unverified', 'stale'].includes(proofs[platform + '.identity']!.state)) {
       for (const [name, value] of Object.entries(proofs)) {
-        if (name.startsWith(platform + '.') && value.state === 'verified') value.state = 'stale';
+        if (name !== 'feishu.login' && name.startsWith(platform + '.') && value.state === 'verified') value.state = 'stale';
       }
     }
   }

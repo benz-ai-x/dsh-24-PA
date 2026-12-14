@@ -94,6 +94,8 @@ it('已确认身份跨重启保护主人、应用、企业，体验模式不启�
   const next = await api('check');
   expect(next).toMatchObject({ bound:true });
   expect(await api('enablePreview', { token:next.token })).toMatchObject({problem:'credentials'});
+  expect(await api('messagesPreview', { token:next.token })).toMatchObject({problem:'credentials'});
+  expect((await runtime.applicationLinks(binding)).messages.feishu.credentials).toBe(false);
   expect(await readFile(join(path,'AGENTS.md'),'utf8')).toContain('# 主人规则');
 });
 

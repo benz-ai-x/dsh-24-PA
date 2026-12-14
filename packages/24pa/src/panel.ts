@@ -27,6 +27,7 @@ export const PANEL_RPC = {
     home: 'home',
     applications: 'applications',
     installation: 'installation',
+    applicationSample: 'application.sample',
     action: 'action',
     feishuSetup: 'feishu.setup',
     memory: 'memory',
@@ -145,6 +146,7 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
           if (endpoint === E.snapshot && runtime.closed) return respond({ ok: true, value: { ...runtime.snapshot(), work: [], outbox: [], configMeta: { fields: CONFIG_FIELDS } } });
           return await runtime.inspectWorkspace(async () => {
             if (endpoint === E.weixin) return respond({ ok: true, value: await runtime.weixinDesktop(payload) });
+            if (endpoint === E.applicationSample) return respond({ ok: true, value: await runtime.applicationSample(payload, request.signal) });
             if (endpoint === E.installation) return respond({ ok: true, value: await runtime.installation(payload.workspaceBinding) });
             if (endpoint === E.applications) return respond({ ok: true, value: await runtime.applicationLinks(payload.workspaceBinding) });
             if (endpoint === E.healthSnapshot) return respond({ ok: true, value: await runtime.healthSnapshot(payload.workspaceBinding) });

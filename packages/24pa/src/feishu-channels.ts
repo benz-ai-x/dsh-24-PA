@@ -11,7 +11,7 @@ import { localDay } from './calendar-time.js';
 import { runLarkCli } from './lark.js';
 import { cliOptions } from './feishu.js';
 import { text, nowIso, isoDate, parseZonedRange, parseDue, eventFingerprint, hash } from './util.js';
-import { noteParentToken } from './config.js';
+import { requiredNoteParent } from './config.js';
 import { taskPlanKey, taskFingerprint, saveTaskObservation } from './task-lifecycle.js';
 import { isCandidateOperation } from './external-operations.js';
 export { taskFingerprint } from './task-lifecycle.js';
@@ -497,7 +497,7 @@ export class FeishuChannels {
     const title = `[24PA] ${topic}`;
     const body = `<title>${xml(title)}</title><p>来源事项：${xml(item.id)}</p><p>保存时间：${nowIso()}</p><h1>内容</h1>${paragraphs}`;
     // F22：知识库节点优先，未配置沿用文档目录（wiki 优先、folder 回退）。
-    const parentToken = noteParentToken(config);
+    const parentToken = requiredNoteParent(config);
     const { data } = await runLarkCli(cliOptions(config, this.deps.cli().bin, this.deps.cli().timeoutMs), [
       'docs', '+create', '--as', 'user', '--doc-format', 'xml', '--parent-token', parentToken, '--content', '-',
     ], body);

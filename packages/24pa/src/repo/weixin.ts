@@ -16,7 +16,7 @@ export interface WeixinBindingRow {
 export interface WeixinImpact {
   fingerprint: string; inbox: string[]; work: string[]; deliveries: number[]; unknown: number[];
 }
-export const weixinIdentity = (row: WeixinBindingRow): WeixinIdentity => ({ generation: row.generation,
+export const weixinIdentity = (row: Pick<WeixinBindingRow, 'generation' | 'account_id' | 'owner_id' | 'session_id'>): WeixinIdentity => ({ generation: row.generation,
   accountId: row.account_id, ownerId: row.owner_id, sessionId: row.session_id });
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const weixinEventId = (identity: WeixinIdentity, nativeId: string) =>

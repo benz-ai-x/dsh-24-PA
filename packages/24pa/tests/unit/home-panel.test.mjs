@@ -1548,3 +1548,44 @@ it('安装前展示检查，补装后不重复安装，待加载、重试和已�
     delete win.installNavigation;
   }
 });
+
+it('应用内核对一份资料，返回修改或取消不读取，切换来源清除片段', async () => {
+  const base = { workspaceBinding: binding, configVersion: 'v1' };
+  const saved = snapshot();
+  saved.workspace.configVersion = base.configVersion;
+  const next = fetch.getMockImplementation(), reads = [];
+  fetch.mockImplementation(async (...args) => {
+    const { endpoint, payload } = JSON.parse(args[1].body);
+    const app = { server: 'connected', configured: true, mounted: 1 };
+    const value = endpoint === 'snapshot' ? saved : endpoint === 'applications'
+      ? { ...base, proofs: {}, connectors: {}, sources: [], docs: app, minutes: app }
+      : endpoint !== 'application.sample' ? null : payload.cancel ? { state: 'cancelled' } : payload.confirm
+        ? (reads.push(payload), { state: 'read', title: '报告', reference: 'D1', excerpt: '核验片段', checkedAt: new Date().toISOString() })
+        : { state: 'preview', token: 'once', reference: 'D1' };
+    return value ? { ok: true, json: async () => ({ ok: true, value }) } : next(...args);
+  });
+  await refresh();
+  await click(metric('home-apps'));
+  await click(metric('app-pick-docs'));
+  expect(metric('sample-preview').disabled).toBe(true);
+  await act(async () => {
+    const input = metric('sample-reference');
+    Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value').set.call(input, 'D1');
+    input.dispatchEvent(new win.Event('input', { bubbles: true }));
+  });
+  await click(metric('sample-preview'));
+  expect(metric('sample-docs').textContent).toContain('只读取这一份资料');
+  await click(metric('sample-back'));
+  expect(metric('sample-reference').value).toBe('D1');
+  await click(metric('sample-preview'));
+  await click(metric('sample-cancel'));
+  expect(metric('sample-receipt').textContent).toContain('已取消');
+  expect(reads).toEqual([]);
+  await click(metric('sample-preview'));
+  await click(metric('sample-confirm'));
+  expect(reads).toEqual([{ ...base, app: 'docs', reference: 'D1', confirm: true, token: 'once' }]);
+  expect(metric('sample-receipt').textContent).toContain('核验片段');
+  await click(metric('app-pick-qwennote'));
+  expect(metric('sample-reference').value).toBe('');
+  expect(container.textContent).not.toContain('核验片段');
+});

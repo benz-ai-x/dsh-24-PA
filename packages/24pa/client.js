@@ -1696,7 +1696,11 @@ window.__ModuleLoader__.load({
                 data.error && h('p', { className: 'pa24-note' }, entryErrorText(data)),
                 current?.session_rebuilt_at && h('p', { className: 'pa24-note' }, L('接入会话已于 ', 'The access session was rebuilt on ') + date(current.session_rebuilt_at, tz) + L(' 重建；此前的会话历史缺失，无法找回。', '. Its earlier history is missing and cannot be recovered.')),
                 current && fields([[L('绑定账号', 'Bot account'), current.account_id], [L('本人微信', 'Owner identity'), current.owner_id], [L('最近收信', 'Last received'), date(current.last_received_at, tz)], [L('最近接纳回执', 'Last send acceptance'), date(current.last_sent_at, tz)]]),
-                h('p', { className: 'pa24-meta' }, data.verified ? L('此绑定已有收信和发送接纳记录；接纳回执不等于本人已读。', 'This binding has received input and send acceptance records. Acceptance does not prove the owner read the message.') : L('此绑定尚未完成收发验证。绑定后从微信发送 /24pa 查看帮助。', 'Receive/send verification is pending. Send /24pa from WeChat after binding.')),
+                h('p', { className: 'pa24-meta' }, data.reply ? L('最近一条本人消息的回复 · ', 'Reply to your latest message · ') + appStateText(data.reply.state) +
+                  (data.reply.state === 'unknown' ? L('。请核对下方原回执，不会自动重发。', '. Review the receipt below. No automatic resend.')
+                    : L('。平台接收不能证明本人已读。', '. Platform acceptance does not prove a read.'))
+                  : data.verified ? L('此绑定已有收信和发送接纳记录。', 'This binding has incoming and outgoing activity.')
+                    : L('尚无收发记录。绑定后可从微信发「连上了吗」。', 'No activity yet. After linking, send “连上了吗” on WeChat.')),
                 h('div', { className: 'pa24-actions' }, actionButton(current ? L('重新扫码登录', 'Sign in again') : L('扫码绑定微信', 'Bind WeChat'), 'login', {}, !current),
                   current && actionButton(current.enabled ? L('停止微信入口', 'Stop WeChat') : L('启用原绑定', 'Enable binding'), 'preview', { op: current.enabled ? 'disable' : 'enable' }),
                   current && actionButton(L('预览解绑', 'Preview unbind'), 'preview', { op: 'retire' }),
@@ -2075,7 +2079,7 @@ window.__ModuleLoader__.load({
             }
           };
           const action = (image, label, op, payload = {}, primary = false) => h('button', { type: 'button', disabled, onClick: () => void run(op, payload), className: primary ? 'pa24-primary' : '' }, icon(image), label);
-          const confirm = { bind: L('确认这是我的账号', 'Confirm my account'), save: L('确认保存目标', 'Save destination'), enable: L('确认启用飞书模式', 'Enable Feishu mode'), create: L('确认在飞书创建', 'Create in Feishu') };
+          const confirm = { bind: L('确认这是我的账号', 'Confirm my account'), save: L('确认保存目标', 'Save destination'), enable: L('确认启用飞书模式', 'Enable Feishu mode'), create: L('确认在飞书创建', 'Create in Feishu'), messages: L('确认接入飞书消息', 'Enable Feishu messaging') };
           const complete = !!(config.folderToken && config.tasklistId && config.calendarId);
           const rows = page?.items.filter(item => (item.name + ' ' + item.id).toLowerCase().includes(query.toLowerCase().trim()));
           const target = preview?.resources?.[0];
@@ -2096,14 +2100,15 @@ window.__ModuleLoader__.load({
                 view.saved && L('已保存，随后复核未通过。', 'Saved, but the follow-up check failed. '), feishuProblem(offline ? 'offline' : view.problem),
                 view.reason && ' ' + feishuProblem(view.reason)),
               !view.problem && view.saved && h('div', null, h('p', { role: 'status' },
-                view.saved === 'bind' ? L('本人账号已保存。接下来可逐项选择资源。', 'Account saved. You can now choose individual resources.')
-                  : view.saved === 'enable' ? view.connected ? L('飞书模式已生效，机器人已连接。实际收发仍需验证。', 'Feishu mode is active and the bot is connected. Message delivery still needs verification.') : L('飞书模式已保存，机器人尚未连接。', 'Feishu mode saved. Bot offline.')
+                view.saved === 'bind' ? L('已保存本人账号。可以只接入消息，日历、清单和文档按需选择。', 'Account saved. Enable messaging alone or select resources as needed.')
+                  : ['enable','messages'].includes(view.saved) ? view.connected ? L('机器人已启动。到应用页查看本人消息和对应回复的回执。', 'Bot started. Check your message and its reply receipt in Applications.') : L('飞书模式已保存，机器人尚未连接。', 'Feishu mode saved. Bot offline.')
                     : L('目标已生效，已复核读取权限。', 'Destination active. Read access checked.')), view.resources?.map(item => h('div', { key: item.kind }, summary(item)))),
               view.created && h('p', { role: 'status' }, L('已在飞书创建并核对。请在下方单独选择是否使用。', 'Created and checked in Feishu. Choose below whether to use it.')),
               preview && h('div', { className: 'pa24-fs-preview' },
                 preview.action === 'bind' && h('p', null, L('将此账号设为当前工作区的主人。绑定后不能在此更换或清空，机器人暂不启用。', 'Make this account the owner of this workspace. It cannot be replaced or cleared here. The bot stays off.')),
                 preview.action === 'create' && h('p', null, L('将在飞书新建', 'Create in Feishu '), labels[preview.kind], '「', preview.name, '」', preview.kind === 'folder' && ' · ' + folder(preview.parent), L('。只创建一个对象，不更改当前默认目标。', '. Creates one item without changing the current destination.')),
                 preview.action === 'enable' && h('p', null, L('切换为飞书模式，使用已配置的应用凭据连接机器人。此操作不发送测试消息。', 'Switch to Feishu mode and connect the bot with the configured credentials. No test message will be sent.')),
+                preview.action === 'messages' && h('p', null, L('将启用飞书机器人收发消息。保留已选来源，无需新授权日历、清单和文档。不会发送测试消息或启用晨报。', 'Start bot messaging and keep existing sources. No additional calendar, task or document access, test message or briefing schedule.')),
                 preview.action === 'save' && h('p', null, target.kind === 'folder'
                   ? config.wikiNodeToken ? L('更改备用目录。笔记仍优先保存到原知识库，不搬移历史文件。', 'Change the fallback folder. The existing wiki keeps priority. No files move.')
                     : L('以后在此目录保存文档，不搬移历史文件。', 'New documents will use this folder. Existing files stay in place.')
@@ -2114,6 +2119,14 @@ window.__ModuleLoader__.load({
                   action('check', confirm[preview.action], 'confirm', { ticket: preview.ticket, impactVersion: preview.impact?.version, confirm: true }, true),
                   h('button', { type: 'button', disabled, onClick: () => preview.action === 'bind' ? leave() : setView({ ...view, preview: undefined }) }, L('取消', 'Cancel'))))),
             view.bound && !preview && h('div', { className: 'pa24-fs-options' },
+              view.mode === 'demo' && h('div', { className: 'pa24-helper' },
+                h('p', null, L('只想接收晨报？先接入飞书消息，随后在晨报里选择接收时间。', 'To receive a briefing, start messaging here and set the schedule in Morning briefing.')),
+                view.credentials ? action('chat', L('预览接入飞书消息', 'Preview messaging'), 'messagesPreview', {}, true)
+                  : h('button', { type: 'button', disabled, onClick: () => openCard('config', null, { section: 'feishuCredentials' }) },
+                    L('补充机器人凭据', 'Add bot credentials'))),
+              view.mode === 'feishu' && h('button', { type: 'button', disabled, onClick: () => helpers.openApps('feishu') },
+                L('查看飞书收发记录', 'Check Feishu receipts')),
+              h('small', null, L('按需选择资料，接收消息可跳过。', 'Optional resources for reading or saving.')),
               h('div', { className: 'pa24-row' }, action('calendarRange', L('选择日历', 'Choose calendar'), 'list', { kind: 'calendar' }),
                 action('tasks', L('选择任务清单', 'Choose task list'), 'list', { kind: 'tasklist' }),
                 action('folder', L('选择文档目录', 'Choose docs folder'), 'list', { kind: 'folder' })),
@@ -2131,11 +2144,8 @@ window.__ModuleLoader__.load({
                 page.kind !== 'calendar' && h('div', { className: 'pa24-row' },
                   h('label', null, L('新建专用', 'Create a dedicated '), labels[page.kind], h('input', { value: name, disabled, maxLength: 100, onChange: e => setName(e.target.value), placeholder: L('名称', 'Name') })),
                   action('plus', L('预览创建', 'Preview creation'), 'createPreview', { name }))),
-              view.mode === 'demo' && h('div', { className: 'pa24-helper' },
-                h('p', null, L('仍处于体验模式。账号和资源可以分次保存，尚未启用机器人收发。', 'Still in demo mode. You can save one setting at a time. Bot messaging is off.')),
-                !complete ? h('p', null, L('启用前还需确认日历、任务清单和文档目录。', 'A calendar, task list and docs folder are required before enabling.'))
-                  : view.credentials ? action('plug', L('核对并预览启用', 'Check and preview activation'), 'enablePreview')
-                    : h('button', { type: 'button', disabled, onClick: () => openCard('config') }, L('核对机器人应用凭据', 'Review bot credentials')))));
+              view.mode === 'demo' && complete && view.credentials &&
+                action('plug', L('核对所有资料并预览启用', 'Check all resources and preview activation'), 'enablePreview')));
         }
 
         function FeishuDetail({ state, busy, button, openRobot, openRepair }) {
@@ -4595,7 +4605,8 @@ window.__ModuleLoader__.load({
           const section = !maintenance && helpers.detailPreset?.card === 'config' ? helpers.detailPreset.value.section : null;
           const [expanded, setExpanded] = React.useState('');
           const daily = !expanded && dailySettings[section];
-          const full = !maintenance && !daily;
+          const feishuCredentials = section === 'feishuCredentials';
+          const full = !maintenance && !daily && !feishuCredentials;
           // arch-4: the voice list and the known extra tools ride the snapshot's
           // configMeta (single source in config.ts) — client.js carries no second copy.
           const configFields = state.configMeta && state.configMeta.fields ? state.configMeta.fields : [];
@@ -4636,7 +4647,7 @@ window.__ModuleLoader__.load({
           const [saveState, setSaveState] = React.useState(null);
           React.useEffect(() => {
             if (!maintenance) focusConfigField(expanded || daily?.fields[0] ||
-              ({ sources: 'sources', models: 'enabledWorkers', tools: 'extraLocalTools' })[section] || helpers.repairContext?.field);
+              ({ sources: 'sources', models: 'enabledWorkers', tools: 'extraLocalTools', feishuCredentials: 'feishuAppId' })[section] || helpers.repairContext?.field);
           }, [expanded, section, helpers.repairContext, maintenance]);
           const [busy, setBusy] = React.useState(false);
           const configDirty = JSON.stringify(form) !== JSON.stringify(baseline);
@@ -4760,7 +4771,7 @@ window.__ModuleLoader__.load({
             ['feishuAppSecret', L('飞书 App Secret', 'Feishu App Secret')],
             ['pgDsn', L('PostgreSQL DSN', 'PostgreSQL DSN')],
             ['volcTtsKey', L('豆包语音密钥', 'Volcengine voice key')],
-          ].filter(([key]) => maintenance ? key === 'pgDsn' : key !== 'pgDsn');
+          ].filter(([key]) => maintenance ? key === 'pgDsn' : feishuCredentials ? key.startsWith('feishu') : key !== 'pgDsn');
           const secretPlaceholder = (secrets, key) => {
             const s = secrets && secrets[key];
             return s && s.set ? (s.source === 'env' ? L('已设置（来源：环境变量）', 'Set (from env var)') : L('已设置（来源：密钥库）', 'Set (from secret store)')) : L('未设置——在此填写', 'Not set — enter here');
@@ -4835,7 +4846,7 @@ window.__ModuleLoader__.load({
                 const scope = helpers.repairContext.scope.startsWith('source:') ? 'sources' : helpers.repairContext.scope.split('.')[0];
                 await rpc('action', { type: 'health.check', workspaceBinding: state.workspaceBinding, scopes: [scope] }); await helpers.refresh(); helpers.openCard('healthcheck');
               }) }, L('修复后只读重验', 'Recheck after repair'))),
-            h(ConfigurationEvidence, { state, concise: true, revision: saveState, compact: !!daily }),
+            !feishuCredentials && h(ConfigurationEvidence, { state, concise: true, revision: saveState, compact: !!daily }),
             full && h(SourceSettings, { key: state.workspaceBinding, helpers, compact: true, onDirtyChange: setSourceDirty }),
             (full || daily && section === 'preferences') && h('section', { className: 'pa24-card' },
               h('h2', null, daily ? L('日期与时间', 'Date and time') : L('模式与身份', 'Mode & identity')),
@@ -4891,7 +4902,8 @@ window.__ModuleLoader__.load({
             // F36: 密钥值只写不回显——进工作区密钥库（.24pa/secrets.json，0600），
             // 永不进 AGENTS.md/系统提示/备份；环境变量（下方引用名）存在时优先。
             !daily && h('section', { className: 'pa24-card' },
-              h('h2', null, maintenance ? L('PostgreSQL 凭据', 'PostgreSQL credentials') : L('密钥', 'Secrets')),
+              h('h2', null, maintenance ? L('PostgreSQL 凭据', 'PostgreSQL credentials') : feishuCredentials ? L('飞书机器人凭据', 'Feishu bot credentials') : L('密钥', 'Secrets')),
+              feishuCredentials && h('p', null, L('只填写缺少的应用凭据。请勿粘贴到聊天中。', 'Enter only missing bot credentials here. Keep them out of chat.')),
               SECRET_FIELDS.map(([key, label]) => row(key, label, h('div', { className: 'pa24-row', style: { flexWrap: 'nowrap' } },
                 txt(secretDraft[key] || '', v => { setSecretDraft(d => ({ ...d, [key]: v })); setSecretClears(c => ({ ...c, [key]: false })); setSaveState(null); }, { type: 'password', autoComplete: 'new-password', placeholder: secretPlaceholder(state.secrets, key), style: { flex: 1, minWidth: 0 } }),
                 h('button', { type: 'button', className: 'pa24-quiet', 'aria-pressed': secretClears[key] ? 'true' : 'false', onClick: () => {
@@ -4926,7 +4938,8 @@ window.__ModuleLoader__.load({
               saveState && h('div', { role: saveState.ok ? 'status' : 'alert', className: saveState.ok ? 'pa24-example' : 'pa24-error', style: { flex: '1 1 100%', margin: 0 } }, icon(saveState.ok ? 'check' : 'alert', { width: 16, height: 16 }), h('span', { style: { minWidth: 0, overflowWrap: 'anywhere' }, title: saveState.original }, saveState.original ? technicalText(saveState.original) : saveState.message),
                 saveState.field && h('button', { type: 'button', onClick: () => focusConfigField(saveState.field) }, L('定位字段', 'Go to field'))),
               h('button', { type: 'button', className: 'pa24-quiet', disabled: busy || (!configDirty && !secretDirty), onClick: reset }, icon('close', { width: 16, height: 16 }), L('重置修改', 'Reset changes')),
-              h('button', { type: 'button', className: 'pa24-primary', disabled: busy || !configDirty || !configImpact.ready, onClick: () => void save() }, icon('check', { width: 16, height: 16 }), busy ? L('保存中…', 'Saving…') : L('保存并重载', 'Save & reload')),
+              feishuCredentials ? h('button', { type: 'button', disabled: busy || secretDirty, onClick: () => helpers.openCard('feishu') }, L('返回飞书接入', 'Back to Feishu setup'))
+                : h('button', { type: 'button', className: 'pa24-primary', disabled: busy || !configDirty || !configImpact.ready, onClick: () => void save() }, icon('check', { width: 16, height: 16 }), busy ? L('保存中…', 'Saving…') : L('保存并重载', 'Save & reload')),
               h('span', { className: 'pa24-meta', role: 'status' }, configDirty ? L('参数有未保存修改', 'Unsaved configuration changes') : secretDirty ? L('密钥有未保存修改，请点「保存密钥」', 'Unsaved secrets — use Save secrets') : L('参数无未保存修改', 'No unsaved parameter changes'))));
         }
 
@@ -5291,6 +5304,8 @@ window.__ModuleLoader__.load({
           unauthorized: L('需本人授权', 'Authorization required'), timeout: L('检查超时', 'Check timed out'), fault: L('需处理', 'Needs attention'),
           connected: L('已连接', 'Connected'), mounted: L('已挂载', 'Mounted'), paused: L('已暂停', 'Paused'),
           notMounted: L('未挂载', 'Not mounted'), notBound: L('未绑定', 'Not linked'), accepted: L('平台已接收', 'Accepted by platform'),
+          missingCredentials: L('缺少凭据', 'Missing credentials'), pending: L('等待回复', 'Reply pending'),
+          unknown: L('待核对', 'Needs review'), owner: L('本人确认收到', 'Confirmed by you'), simulated: L('模拟回执', 'Simulated receipt'),
         }[state] || L('尚未检查', 'Not checked'));
         const appBadge = value => statusBadge(['verified', 'accepted', 'mounted', 'connected', 'installed'].includes(value) ? 'ok'
           : ['fault', 'changed', 'expired', 'timeout', 'unavailable', 'cliUnavailable'].includes(value) ? 'error'
@@ -5380,6 +5395,91 @@ window.__ModuleLoader__.load({
           }));
         }
 
+        function ApplicationSample({ helpers, data, app }) {
+          const [selection, select] = React.useState('');
+          const [receipt, set] = React.useState(null);
+          const [busy, wait] = React.useState(false);
+          const controller = React.useRef(null);
+          const history = data.samples?.[app];
+          const docs = app === 'docs';
+          const source = docs ? L('腾讯文档', 'Tencent Docs') : L('听记纪要', 'QwenNote summary');
+          const { workspaceBinding, configVersion } = data;
+          const request = { workspaceBinding, configVersion, app };
+          const preview = receipt?.state === 'preview';
+          React.useEffect(() => () => controller.current?.abort(), []);
+          React.useEffect(() => {
+            if (preview) return () => {
+              rpc('application.sample', { ...request, token: receipt.token, cancel: true }).catch(() => {});
+            };
+          }, [receipt]);
+          const check = async () => {
+            if (controller.current) return;
+            const control = new AbortController();
+            controller.current = control;
+            wait(true);
+            try {
+              const payload = preview ? { ...request, reference: receipt.reference, token: receipt.token, confirm: true }
+                : { ...request, reference: docs && selection.trim().startsWith('https://docs.qq.com/doc/') ? selection.trim().split(/[?#]/)[0] : selection.trim() };
+              const result = await rpc('application.sample', payload, control.signal);
+              if (!control.signal.aborted) set(result);
+            } catch {
+              if (!control.signal.aborted) set({ state: 'failed' });
+            } finally {
+              if (controller.current === control) { controller.current = null; wait(false); }
+            }
+          };
+          const cancel = () => {
+            controller.current?.abort();
+            controller.current = null;
+            wait(false);
+            set({ state: 'cancelled' });
+          };
+          const message = {
+            selection: docs ? L('请粘贴一份 docs.qq.com/doc/ 文档链接或文档 ID。', 'Paste a docs.qq.com/doc/ link or one document ID.')
+              : L('请输入一份听记的纪要 ID。', 'Enter the ID of one meeting.'),
+            missing: docs ? L('请先添加腾讯文档插件。', 'Add the Tencent Docs plugin first.') : L('请先在宿主中添加听记服务。', 'Add the QwenNote service to the host first.'),
+            disabled: L('请在助理能力中允许本地会话读取此类资料。', 'Enable this reader for local chat in assistant capabilities.'),
+            login: L('请用本人账号在服务中登录并完成授权，再试一次。', 'Sign in and authorize the service as yourself, then retry.'),
+            unavailable: L('服务暂不可用。检查宿主中的连接状态后重试。', 'Service unavailable. Check its connection in the host and retry.'),
+            unmounted: L('单份读取工具未就绪。请核对插件版本和助理能力，重新打开本地会话。', 'Single-item reader unavailable. Check the plugin and assistant capabilities, then reopen local chat.'),
+            denied: L('未获读取许可。请核对账号和访问权限，或另选一份。', 'Access denied. Check the account and sharing permissions or select another item.'),
+            expired: L('授权已过期。请重新登录并授权。', 'Authorization expired. Sign in and authorize again.'),
+            removed: L('找不到这份资料，可能已被移除。请检查编号或重新选择。', 'Item missing or removed. Check the ID or choose another item.'),
+            partial: L('只读到部分内容，未完成核验。请稍后重试。', 'Partial content only. Verification is incomplete. Retry later.'),
+            stale: L('确认已失效。请重新读取连接记录后再选择。', 'Confirmation expired. Reload the connections and choose again.'),
+            failed: L('无法核实本次读取。检查服务和资料编号后重试。', 'Could not verify the read. Check the service and item ID, then retry.'),
+            cancelled: L('已取消。可以稍后继续。', 'Cancelled. You can resume later.'),
+            empty: L('资料为空，未读到正文。可另选一份。', 'Empty item. No text was read. You can choose another item.'),
+            read: L('已读到正文，仅展示开头片段。', 'Text received. Only the opening excerpt is shown.'),
+          };
+          const link = docs ? data.docs : data.minutes;
+          const readiness = link.server?.startsWith('waiting-') ? 'login' : !link.server && (docs || !link.mounted) ? 'missing'
+            : !link.configured ? 'disabled' : link.server && link.server !== 'connected' ? 'unavailable' : !link.mounted ? 'unmounted' : null;
+          return h('section', { className: 'pa24-quick-box', 'data-testid': 'sample-' + app },
+            h('h3', null, L('只读核验一份资料', 'Check one item, read only')),
+            !receipt && history && h('p', { className: 'pa24-meta' }, history.state === 'read' ? L('上次读到正文', 'Last read with text') : L('上次资料为空', 'Last empty item'),
+              ' · ', date(history.checkedAt, helpers.tz), L('。只代表当次读取。', '. Only that read was checked.')),
+            !receipt && readiness && h('p', null, message[readiness]),
+            (!link.configured || !link.mounted) && h('button', { type: 'button', onClick: () => helpers.openCard('config', null, { section: 'tools' }) },
+              L('查看助理能力', 'Review assistant capabilities')),
+            preview ? h('p', null, source, ' · ', receipt.reference) : h('label', null,
+              docs ? L('文档链接或 ID', 'Document link or ID') : L('听记纪要 ID', 'Meeting ID'),
+              h('input', { 'data-testid': 'sample-reference', value: selection, disabled: busy, autoComplete: 'off', maxLength: 2048,
+                onChange: e => { select(e.target.value); set(null); } })),
+            preview && h('p', null, L('只读取这一份资料，不改原件。片段只在这里显示，不加入晨报、记忆或消息。', 'Read this item only. The original stays unchanged. The excerpt stays here, outside briefings, memory and messages.')),
+            h('div', { role: 'status', 'data-testid': 'sample-receipt' },
+              busy ? h('p', null, L('正在核验…', 'Checking…')) : receipt && !preview && h(React.Fragment, null,
+                h('p', null, message[receipt.state] || message.failed),
+                receipt.title && h('b', null, receipt.title),
+                receipt.excerpt && h('p', null, receipt.excerpt),
+                receipt.checkedAt && h('p', { className: 'pa24-meta' }, source, ' · ', receipt.reference, ' · ', date(receipt.checkedAt, helpers.tz)))),
+            h('div', { className: 'pa24-row' },
+              h('button', { type: 'button', disabled: helpers.offline || busy || !selection.trim(), onClick: check,
+                'data-testid': preview ? 'sample-confirm' : 'sample-preview' }, preview ? L('确认只读核验', 'Confirm read-only check') : L('核对选择', 'Review selection')),
+              preview && !busy && h('button', { type: 'button', onClick: () => set(null), 'data-testid': 'sample-back' }, L('返回修改', 'Edit selection')),
+              (preview || busy) && h('button', { type: 'button', onClick: cancel, 'data-testid': 'sample-cancel' }, L('取消', 'Cancel'))));
+        }
+
         function Applications({ helpers }) {
           const links = useApplicationLinks(helpers);
           const { state, openCard, workspace, offline, detailPreset } = helpers;
@@ -5421,13 +5521,22 @@ window.__ModuleLoader__.load({
           const proofLine = (title, id, note, right) => line(title, proof(id), note, right);
           const delivered = (title, id) => line(title, { ...proof(id), state: proof(id).state === 'verified' ? 'accepted' : proof(id).state },
             L('平台接收不代表设备已送达或已读。', 'Platform acceptance does not prove delivery or a read.'));
+          const message = data.messages?.[app];
+          const reply = message?.reply || { state: 'no_activity' };
+          const paired = () => line(L('这条消息的回复', 'Reply to this message'),
+            message?.simulated && reply.state === 'accepted' ? { ...reply, state: 'simulated' } : reply,
+            reply.state === 'unknown' ? L('核对原回执。结果不明时不会自动重发。', 'Review the original receipt. Uncertain replies are never resent automatically.')
+              : reply.state === 'accepted' ? L('仅代表平台接收，无法判断你是否已读。', 'Platform acceptance alone does not prove a read.')
+              : reply.state === 'no_activity' ? L('暂无可配对的本人消息。', 'No matching message from you yet.')
+              : L('根据同一条本人消息的投递记录核对。', 'Linked to the original message from you.'),
+            reply.state === 'unknown' && button('reply-check', L('核对原回执', 'Review receipt'), () => openCard(app === 'weixin' ? 'weixin' : 'healthcheck')));
           const registered = sources.filter(s => s.platform === app);
           const details = button('manage', L('详细设置', 'Manage'), () => openCard(app === 'docs' ? 'config' : app, null, app === 'docs' ? { section: 'tools' } : null));
           const summary = rows.find(row => row[0] === app);
           const active = app === 'feishu' || app === 'wecom';
           const hint = {
             weixin: L('打开详细设置扫码并确认本人身份。只在你确认后启用。', 'Scan and confirm your identity in Manage. Only you can activate the link.'),
-            qwennote: L('挂载工具后，在本地对话中选择一份听记试读。最近一次成功仅代表当次读取。', 'Once mounted, try reading a recording in local chat. A receipt only proves that specific read.'),
+            qwennote: L('挂载工具后，在这里选择一份听记试读。最近一次成功仅代表当次读取。', 'Once mounted, try reading a recording here. A receipt only proves that specific read.'),
             docs: L('先安装并登录腾讯文档官方插件，再在助理能力中允许访问。工具按需加载，连接状态不代表文档可读。', 'Install and sign in to Tencent Docs, then allow it in assistant capabilities. Connection alone does not prove document access.'),
           }[app];
           return h('section', { 'data-testid': 'application-links' },
@@ -5446,26 +5555,34 @@ window.__ModuleLoader__.load({
                   data.readAt ? L('读取于 ', 'Read at ') + date(data.readAt, helpers.tz) : '',
                   plugin(app, officialPresent(data, app))),
                 app === 'feishu' && h(React.Fragment, null,
+                  proofLine(L('官方账号登录', 'Official sign-in'), 'feishu.login'),
                   proofLine(L('本人身份', 'Account'), 'feishu.identity', '', button('feishu', L('连接与核验', 'Connect and verify'), () => openCard('feishu'), true)),
+                  proofLine(L('登录账号所属企业', 'Signed-in organization'), 'feishu.tenant',
+                    proof('feishu.tenant').state === 'unverified' && L('尚未核实登录企业。来自机器人私聊的记录另列。', 'Organization not verified at sign-in. Bot messages are checked separately.')),
                   proofLine(L('应用匹配', 'App match'), 'feishu.application'),
+                  line(L('机器人凭据', 'Bot credentials'), message?.credentials ? 'configured' : 'missingCredentials',
+                    L('只接收晨报可跳过文档、日历和待办授权。', 'Receiving a briefing requires no document, calendar or task permissions.'),
+                    !message?.credentials && button('bot-credentials', L('补充凭据', 'Add credentials'), () => openCard('config', null, { section: 'feishuCredentials' }))),
+                  line(L('机器人启动', 'Bot connection'), mode && state.transport?.connected && state.transport?.name !== 'fake' ? 'connected' : mode ? 'unverified' : 'disabled'),
+                  proofLine(L('收到本人消息', 'Message from you'), 'feishu.receive'), paired(),
+                  !message && delivered(L('最近一次发送回执', 'Last send receipt'), 'feishu.send'),
                   workspace.config.wikiNodeToken && proofLine(L('笔记知识库', 'Notes wiki'), 'feishu.resource:wiki',
                     L('优先保存到这里。修改备用文件夹不会切换知识库。', 'This is the primary destination. Changing the fallback folder does not change it.'),
                     button('wiki', L('核对知识库', 'Check wiki'), () => openCard('wiki'))),
-                  proofLine(workspace.config.wikiNodeToken ? L('备用文件夹', 'Fallback folder') : L('笔记文件夹', 'Notes folder'), 'feishu.resource:folder', '', button('folder', L('选择文件夹', 'Choose folder'), () => openCard('feishu'))),
-                  line(L('消息连接', 'Message connection'), mode && state.transport?.connected && state.transport?.name !== 'fake' ? 'connected' : mode ? 'unverified' : 'disabled'),
-                  proofLine(L('收到本人消息', 'Message from you'), 'feishu.receive'), delivered(L('发送回执', 'Send receipt'), 'feishu.send')),
+                  proofLine(workspace.config.wikiNodeToken ? L('备用文件夹', 'Fallback folder') : L('笔记文件夹', 'Notes folder'), 'feishu.resource:folder', '', button('folder', L('选择文件夹', 'Choose folder'), () => openCard('feishu')))),
                 app === 'wecom' && h(React.Fragment, null,
                   line(L('真人和机器人', 'Account and bot'), data.changed ? 'changed' : proof('wecom.identity'), '', action('wecom.identity')),
                   proofLine(L('日程授权', 'Calendar access'), 'wecom.calendar', '', action('wecom.calendar')),
                   proofLine(L('待办授权', 'Task access'), 'wecom.todo', '', action('wecom.todo')),
                   delivered(L('推送回执', 'Push receipt'), 'wecom.push')),
                 app === 'weixin' && h(React.Fragment, null, line(L('本人绑定与连接', 'Account and connection'), wxState),
-                  line(L('最近收到消息', 'Last message received'), wx?.binding?.last_received_at ? { state: 'verified', checkedAt: wx.binding.last_received_at } : 'no_activity'),
-                  line(L('最近发送回执', 'Last send receipt'), wx?.binding?.last_sent_at ? { state: 'accepted', checkedAt: wx.binding.last_sent_at } : 'no_activity')),
+                  line(L('最近收到消息', 'Last message received'), reply.receivedAt ? { state: reply.state === 'stale' ? 'stale' : 'verified', checkedAt: reply.receivedAt } : 'no_activity',
+                    L('只核对当前微信绑定的私聊，飞书身份单独核验。', 'Only this WeChat binding counts. Feishu is checked separately.')), paired()),
                 app === 'qwennote' && h(React.Fragment, null, line(L('本地对话工具', 'Local chat tools'), minutesState,
                   minutes.configured && !minutes.mounted ? L('请核对宿主中的听记连接，由本人完成浏览器授权后重新打开本地会话。', 'Check the QwenNote connection in the host. After authorization, reopen local chat.') : ''),
                   line(L('最近一次读取', 'Last read'), minutes, '', button('minutes', L('查看听记', 'View minutes'), () => openCard('qwennote')))),
                 app === 'docs' && line(L('腾讯文档服务', 'Tencent Docs service'), docsState, '', plugin('tencent-docs', !!docs.server)),
+                (app === 'docs' || app === 'qwennote') && h(ApplicationSample, { key: [app, data.workspaceBinding, data.configVersion].join(':'), helpers, app, data }),
                 active && h('details', { open: registered.length > 0 },
                   h('summary', null, L('已选择的来源', 'Selected sources') + ' · ' + registered.length),
                   registered.map(item => line(sourceLabel(item), item, sourceRights(item),

@@ -51,6 +51,7 @@ import { createRequire } from 'node:module';
 import { link, lstat, mkdir, mkdtemp, readdir, realpath, rmdir, stat, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, NativeScheduleService, SessionTitleService, AgentRegistry, ProfileContextService } from './host.js';
+import { ApplicationSamples, sampleHistory } from './application-sample.js';
 import { installationHost, inspectComponents } from './installation.js';
 import { VendorClis, CliUnavailableError, CLI_SOURCE_LABELS, hasOfficialConnectors, unusableCli, type CliLocation, type PackageResolver, type VendorCli } from './cli-source.js';
 import type { ChannelCli } from './channel-deps.js';
@@ -97,11 +98,12 @@ import { WorkHandback } from './work-handback.js';
 import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
 import { captureBusinessReads, IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
-import { template, ConfigError, validateConfig, QWENNOTE_TOOL_PREFIX, QWENNOTE_TOOL_WILDCARD, VOLC_TTS_VOICES, noteParentToken, type PaConfig } from './config.js';
+import { template, ConfigError, validateConfig, QWENNOTE_TOOL_PREFIX, QWENNOTE_TOOL_WILDCARD, VOLC_TTS_VOICES, requiredNoteParent, type PaConfig } from './config.js';
 import { appEvidence, appTools, checkWecomService } from './application-links.js';
 import { readAccess } from './read-access.js';
 import { qwennoteChannelState } from './local-tool-access.js';
 import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
+import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
 import { DEFAULT_LARK_PROFILE, runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
 import { writeSecretStore, secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
@@ -2216,6 +2218,10 @@ export class PaRuntime {
     return this.transition(async () => {
       this.assertWorkspaceBinding(guard.binding);
       await guard.verifyTarget?.();
+      if (!guard.verifyTarget && this.config?.storage === 'sqlite' && this.config.mode === 'demo' && patch.mode === 'feishu'
+          && (!(patch.folderToken ?? this.config.folderToken) || !(patch.tasklistId ?? this.config.tasklistId))) {
+        throw new ConfigError('只接入飞书消息时，请在飞书接入中核对本人账号并确认启用。');
+      }
       await this.assertConfigurationImpact(patch, [], guard.impactVersion);
       await writeWorkspaceConfiguration(this.workspace!.statePath, patch, (config, secrets) => this.checkWorkspaceConfiguration(config, secrets), {
         fs: this.ctx.fs, expectedSourcesHash, expectedConfigHash, reserveOwner: guard.reserveOwner,
@@ -2872,7 +2878,7 @@ export class PaRuntime {
     if (event.kind === 'message' && event.chatType !== 'p2p') return '仅处理主人私聊消息。';
     if (!config.ownerOpenId || event.senderOpenId !== config.ownerOpenId) return '发送者不是已绑定的主人。';
     if (expectedApp && event.appId && event.appId !== expectedApp) return '事件来自另一个应用，不属于本24私助。';
-    if (pilot) {
+    if (pilot || config.storage === 'sqlite' && config.sources && config.mode === 'feishu' && (!config.folderToken || !config.tasklistId)) {
       if (config.mode !== 'feishu' || !expectedApp || !event.appId || !knownTenant(event.tenantKey)) return '飞书事件的应用或租户无法核对。';
       if (event.kind === 'card' && !event.eventId?.trim()) return '飞书审核卡缺少可核验的事件号。';
     }
@@ -2996,6 +3002,14 @@ export class PaRuntime {
         !payload.nativeId || payload.rejection || !payload.text.trim()) {
       await this.repos!.inbox.mark(row.event_id, { status: 'rejected', error: '微信清洁收件与当前绑定不符。' }); return;
     }
+    if (this.db?.kind === 'sqlite' && isWeixinConnectionQuestion(payload)) {
+      const target = weixinIdentity(binding);
+      const prior = await this.repos!.inbox.latestWeixinMessage(binding.generation, row.event_id);
+      const evidence = messageProof(prior, prior ? await this.repos!.outbox.messageReplies(prior.event_id) : [], target);
+      await this.weixin.enqueue(`weixin-connection:${row.event_id}`, target, { inboxEventId: row.event_id }, weixinConnectionAnswer(evidence));
+      await this.repos!.inbox.mark(row.event_id, { status: 'delivered' });
+      return;
+    }
     if (['/24pa', '/帮助'].includes(payload.text.trim())) {
       await this.weixin.enqueue(`weixin-help:${row.event_id}`, weixinIdentity(binding), { inboxEventId: row.event_id },
         '24私助已收到你的消息。你可以用文字交办日程、待办、备忘，查看进度，按事项编号补充、停止或继续，也可以管理晨报、复盘等常用计划。配置、资料审核和投递核对请到电脑端。计划结果可以发到微信：在电脑端为选定计划选择「微信本人（文本）」，只发文本。'
@@ -3041,7 +3055,9 @@ export class PaRuntime {
         const bindings = (await this.repos!.weixin.list()).filter(row => row.workspace_id === this.backupWorkspaceId)
           .map(({ cursor: _cursor, ...row }) => row);
         if (generation && !bindings.some(row => row.generation === generation)) throw new Error('微信历史不属于此工作区。');
-        return { ...state, bindings, generation, offset, workspaceBinding: this.workspaceBinding,
+        const original = state.binding && this.db?.kind === 'sqlite' ? await this.repos!.inbox.latestWeixinMessage(state.binding.generation) : null;
+        const reply = original && state.binding ? messageProof(original, await this.repos!.outbox.messageReplies(original.event_id), weixinIdentity(state.binding)) : null;
+        return { ...state, bindings, generation, offset, workspaceBinding: this.workspaceBinding, reply,
           inbox: generation ? await this.repos!.inbox.weixinRows(generation, offset) : [],
           deliveries: generation ? await this.repos!.outbox.weixinRows(generation, offset) : [] };
       };
@@ -3332,7 +3348,8 @@ export class PaRuntime {
     }
     const target = String(trigger.reply_target ?? '');
     if (trigger.source === 'feishu' && target.startsWith('feishu:')) {
-      await this.repos!.outbox.enqueue({ dedupKey, channel: 'feishu', target: target.slice('feishu:'.length), kind: 'text', content: { text } });
+      await this.repos!.outbox.enqueue({ dedupKey, channel: 'feishu', target: target.slice('feishu:'.length), kind: 'text',
+        content: { text }, association: { inboxEventId: trigger.origin_event_id } });
       return;
     }
     await this.notifyOwner(dedupKey, text);
@@ -3679,7 +3696,7 @@ export class PaRuntime {
       if (input === '/24pa' || input === '/帮助') {
         const ready = this.readiness();
         const pg = ready.items.find(i => i.id === 'postgres');
-        await this.notifyOwner(
+        const reply = await this.ownerNotification(
           `status:${event.eventId}`,
           [
             '24私助已收到你的消息。',
@@ -3688,6 +3705,7 @@ export class PaRuntime {
             '直接告诉我需要办理什么；也可以说“查看正在处理的事”。配置与记忆维护请到 dsh 的24私助会话。',
           ].join('\n'),
         );
+        if (reply) await this.repos.outbox.enqueue({ ...reply, association: { inboxEventId: row.event_id } });
         await this.repos.inbox.mark(row.event_id, { status: 'delivered', requestId: `status:${event.eventId}` });
         return;
       }
@@ -4129,7 +4147,7 @@ export class PaRuntime {
           const row = await this.repos!.inbox.get(inboxId);
           await this.repos!.outbox.enqueue({
             dedupKey: `reply:${inboxId}:${turn}`, channel: 'feishu',
-            target: row!.payload.senderOpenId, kind: 'text', content: { text }
+            target: row!.payload.senderOpenId, kind: 'text', content: { text }, association: { inboxEventId: inboxId }
           });
         }, id => !routing && unanswered(id) ? String(failure?.message ?? '模型执行失败') : undefined);
       };
@@ -5283,6 +5301,7 @@ export class PaRuntime {
           warnings: [],
         };
         if (live && !external.docId) {
+          requiredNoteParent(this.config!);
           external = await this.externalOperations.perform(operationId, () => this.feishu.createMemoDocument(item, topic, content));
         }
         if (external.docId && live) {
@@ -6806,6 +6825,24 @@ export class PaRuntime {
     });
   }
 
+  private readonly applicationSamples = new ApplicationSamples();
+
+  applicationSample(input: Record<string, unknown>, signal: AbortSignal) {
+    return this.executions.read(async () => {
+      const binding = this.workspaceBinding, sessionId = this.localSessionId;
+      if (!binding || input.workspaceBinding !== binding || !sessionId || !this.repos || !this.config
+        || this.db?.kind !== 'sqlite' || input.configVersion !== this.connectionVersion()) return { state: 'stale' };
+      const resolved = await this.ctx.sessionController.resolveAgent(sessionId);
+      if ('error' in resolved) return { state: 'unavailable' };
+      const current = (agent: DshAgent) => !this.closed && this.workspaceBinding === binding && this.localSessionId === sessionId
+        && this.connectionVersion() === input.configVersion && agent.id === sessionId && this.roleFor(agent) === 'local-robot';
+      const control = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(45000)]);
+      return this.applicationSamples.check(input, { binding, sessionId, current, ctx: this.ctx, version: this.connectionVersion(),
+        allowed: this.config.extraLocalTools, active: this.extraToolResolution?.active ?? [], health: this.repos.health,
+        owner: this.config.ownerOpenId }, resolved.agent, control);
+    });
+  }
+
   applicationLinks(binding: unknown) {
     return this.executions.run(async () => {
       this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
@@ -6820,14 +6857,36 @@ export class PaRuntime {
           ? [{ id: row.id, title: row.title, goal: kind === 'morning' ? 'brief' : 'review', active: row.status === 'active' }] : [];
       });
       const components = await this.installationComponents();
+      const samples = this.db?.kind === 'sqlite' && this.localSessionId ? await sampleHistory(this.repos!.health,
+        { owner: config.ownerOpenId, sessionId: this.localSessionId, version: health.configVersion }) : null;
       const evidence = appEvidence(health, catalog);
+      const messages = await this.messageReceipts(evidence.proofs['feishu.receive']?.state === 'verified'
+        ? health.evidence.find(row => row.scope === 'feishu.receive')?.detail : undefined);
       const access = readAccess({ config, evidence, components, independent: await this.wecomReadStatus() });
       this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
       return { workspaceBinding: this.workspaceBinding, configVersion: health.configVersion, readAt: health.readAt, access,
-        schedules, preferenceKey: this.backupWorkspaceId ? hash(JSON.stringify([this.backupWorkspaceId, config.ownerOpenId])) : null,
-        components, connectorPackages: this.vendorClis.connectors(), connectors: { feishu: components.feishu.cli, wecom: components.wecom.cli },
+        schedules, messages, preferenceKey: this.backupWorkspaceId ? hash(JSON.stringify([this.backupWorkspaceId, config.ownerOpenId])) : null,
+        components, samples, connectorPackages: this.vendorClis.connectors(), connectors: { feishu: components.feishu.cli, wecom: components.wecom.cli },
         ...evidence, ...appTools(this.ctx, config, this.extraToolResolution?.active, lastRead?.state === 'unverified' ? null : lastRead) };
     });
+  }
+
+  private async messageReceipts(received: unknown) {
+    const config = this.config!, repos = this.repos!;
+    const app = this.secretValue('feishuAppId');
+    const credentials = !!app && !!this.secretValue('feishuAppSecret');
+    const eventId = (received as { eventId?: unknown })?.eventId;
+    const sqlite = config.storage === 'sqlite';
+    const row = sqlite && typeof eventId === 'string' && app && config.mode === 'feishu' ? await repos.inbox.get(eventId) : null;
+    const original = row && row.payload?.appId === app && knownTenant(row.payload?.tenantKey)
+      && !await feishuBindingConflict(repos, config.ownerOpenId, app, row.payload.tenantKey, { requireUniqueTenant: true }) ? row : null;
+    const active = sqlite && this.backupWorkspaceId && await repos.weixin.active(this.backupWorkspaceId);
+    const wx = active ? await repos.inbox.latestWeixinMessage(active.generation) : null;
+    return {
+      feishu: { credentials, simulated: this.fakeTransport,
+        reply: messageProof(original, original ? await repos.outbox.messageReplies(original.event_id) : [], config.ownerOpenId) },
+      weixin: { reply: active ? messageProof(wx, wx ? await repos.outbox.messageReplies(wx.event_id) : [], weixinIdentity(active)) : { state: 'no_activity' } },
+    };
   }
 
   checkAppAccess(input: Record<string, unknown>) {

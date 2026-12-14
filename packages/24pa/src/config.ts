@@ -168,6 +168,14 @@ export function noteParentToken(config: Pick<PaConfig, 'wikiNodeToken' | 'folder
   return config.wikiNodeToken || config.folderToken;
 }
 
+/** Explicit SQLite registrations may omit legacy destinations. Never turn
+ * an empty parent into a request to create documents at the Drive root. */
+export function requiredNoteParent(config: Pick<PaConfig, 'wikiNodeToken' | 'folderToken'>): string {
+  const destination = noteParentToken(config).trim();
+  if (!destination) throw new ConfigError('还没有选择飞书文档目录或知识库。请先在飞书接入中选择保存位置。');
+  return destination;
+}
+
 export class ConfigError extends Error {
   constructor(message: string) {
     super(message);
@@ -365,6 +373,7 @@ export function validateConfig(raw: unknown): PaConfig {
   };
   if (config.mode === 'feishu') {
     for (const key of ['ownerOpenId', 'folderToken', 'tasklistId'] as const) {
+      if (key !== 'ownerOpenId' && config.storage === 'sqlite' && config.sources) continue;
       if (!config[key]) throw new ConfigError(`feishu 模式缺少 ${key}。`);
     }
   }
