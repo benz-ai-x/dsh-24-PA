@@ -57,8 +57,9 @@ export function remainingRequest(text: string) {
     const at = value.indexOf('定时');
     if (at < 0) return false;
     const prefix = value.slice(0,at).replace(reportReference,'').trim();
-    if (/(?:关掉|关闭|停用|停止|禁用|撤销|移除|删除)的?$/.test(prefix)) return true;
-    const predicates = prefix.split(negative);
+    const action = prefix.split(/但(?:是)?|不过|却|而是|仍(?:然)?要|还要|也要/).at(-1)!;
+    if (/(?:关掉|关闭|停用|停止|禁用|撤销|移除|删除)的?(?:(?:所有|全部)的?)?$/.test(action)) return true;
+    const predicates = action.split(negative);
     const target = predicates.at(-1)!;
     return predicates.length > 1 && !sending.test(target) && !lookup.test(target);
   };

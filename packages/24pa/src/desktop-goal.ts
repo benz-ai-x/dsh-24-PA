@@ -95,7 +95,8 @@ function requestedReads(clauses: string[], requireLookup = false) {
     return c.replace(quotedTopic, (title, start) => {
       const after = c.slice(start + title.length).trimStart();
       const modifier = /^[^和与及或、]*?(?:的|相关|有关)/.test(after) && hasDomain(after);
-      return hasDomain(title) && !modifier ? title : '';
+      // Keep the data names in a list, never the quoted delivery verb.
+      return modifier ? '' : domains.map(key => readDomains[key].exec(title)?.[0]).join(' ');
     });
   }).filter(c => !sending.test(hasDomain(c) && !addressed.test(c) ? c.replace(topic, '') : c));
   for (const clause of clauses) {
