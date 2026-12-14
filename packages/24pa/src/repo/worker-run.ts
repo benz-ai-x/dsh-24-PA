@@ -187,14 +187,12 @@ export class WorkerRunRepo {
       await tx.query('update pa24.worker_run set snapshot = $2 where id = $1', [id, JSON.stringify({ ...run.snapshot, execution })]);
     });
   }
-  async rejected(workId: string, reason: string): Promise<void> {
-    await this.db.withTransaction(async tx => {
-      const run = await this.current(workId, tx); if (!run) return;
-      const adopted = await tx.query("select execution_id from pa24.worker_run_input where run_id = $1 and status in ('received','adopted')", [run.id]);
-      if (adopted.rowCount) return;
-      await tx.query("update pa24.worker_run_input set status = 'rejected', reason = $2 where run_id = $1 and status = 'prepared'", [run.id, reason]);
-      await tx.query("update pa24.worker_run set status = 'rejected', progress = $2 where id = $1", [run.id, reason]);
-    });
+  async rejected(workId: string, reason: string, tx: PaQueryer): Promise<void> {
+    const run = await this.current(workId, tx); if (!run) return;
+    const adopted = await tx.query("select execution_id from pa24.worker_run_input where run_id = $1 and status in ('received','adopted')", [run.id]);
+    if (adopted.rowCount) return;
+    await tx.query("update pa24.worker_run_input set status = 'rejected', reason = $2 where run_id = $1 and status = 'prepared'", [run.id, reason]);
+    await tx.query("update pa24.worker_run set status = 'rejected', progress = $2 where id = $1", [run.id, reason]);
   }
   /** The run is given up before it began: the session of its start could not be gone on with, and the work was
    *  started again (#346). What the host took of it stays on record; its status says that it never ran, and its

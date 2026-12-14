@@ -3,6 +3,7 @@ import type { PaDb, PaQueryer } from './db.js';
 import type { Repos } from './repo/index.js';
 import type { LaunchStatus, RunLaunchRow } from './repo/run-launch.js';
 import type { WorkItemRow } from './repo/work.js';
+import { launchWaitingWords } from './repo/work-item-state.js';
 import { classifyLaunchRecovery, type HostSessionRead } from './launch-recovery.js';
 import { hasExecutionCapacity } from './repo/execution-capacity.js';
 import type { Pa24Start } from './host-events.js';
@@ -38,8 +39,6 @@ export interface LaunchRead {
   session: HostSessionRead;
   messages: Record<string, unknown>;
 }
-
-export const launchWaitingWords = { worker: 'Worker 接纳待核对', skill: 'Skill 运行接纳待核对' } as const;
 
 function currentLaunchId(item: WorkItemRow) {
   return item.execution_mode === 'skill' ? item.active_skill_run_id : item.execution_id;
@@ -365,7 +364,6 @@ export class RunAdmission {
 
   private async notStarted(item: WorkItemRow, uncertain: boolean, reason: string, launchId?: string, settled = false): Promise<void> {
     if (settled) return;
-    const words = item.execution_mode === 'skill' ? ['Skill 运行未启动', launchWaitingWords.skill] : ['Worker 未启动', launchWaitingWords.worker];
     const { workItems, runLaunches } = this.deps.repos;
     await this.deps.db.withTransaction(async tx => {
       const current = await workItems.get(item.id, tx);
@@ -375,9 +373,7 @@ export class RunAdmission {
         if (launchId !== currentLaunchId(current)
           || claim?.status === 'accepted' || claim?.status === 'abandoned') return;
       }
-      await workItems.update(item.id, { status: uncertain ? 'needs_reconciliation' : 'failed', waiting_launch_id: launchId,
-        progress: `${words[uncertain ? 1 : 0]}：${reason}` }, undefined, tx);
-      if (!uncertain) await workItems.rejectedExecution(item.id, reason);
+      await workItems.recordStartFailure(current, { unknown: uncertain, reason, launchId }, tx);
     });
   }
 

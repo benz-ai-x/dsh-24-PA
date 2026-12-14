@@ -1,6 +1,8 @@
 import type { PaDb, PaQueryer } from '../db.js';
 import type { WorkItemStatus } from './work.js';
 
+export const launchWaitingWords = { worker: 'Worker 接纳待核对', skill: 'Skill 运行接纳待核对' } as const;
+
 /** A different run decision supersedes a launch hold even when it keeps the same status and text. */
 export const clearLaunchWaitSql = (db: PaDb) => db.kind === 'sqlite' ? 'waiting_launch_id = null,' : '';
 

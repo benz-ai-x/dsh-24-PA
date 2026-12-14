@@ -6,7 +6,7 @@ import type { PaDb, PaQueryer } from '../db.js';
 import { enqueueOutbox, type NewOutbox } from './outbox.js';
 import { planRead, type WorkMandateRow } from './work-mandate.js';
 import { WorkerRunRepo } from './worker-run.js';
-import { clearLaunchWaitSql } from './work-item-state.js';
+import { clearLaunchWaitSql, launchWaitingWords } from './work-item-state.js';
 import { randomUUID } from 'node:crypto';
 import { readLedgerOwner } from './ledger.js';
 import { executionCapacity, hasExecutionCapacity } from './execution-capacity.js';
@@ -115,11 +115,19 @@ export class WorkItemRepo {
       const current = await this.get(item.id, tx);
       if (!current || current.status !== 'running' || current.execution_id !== item.execution_id
         || current.active_worker_run_id !== item.active_worker_run_id) return null;
-      const failed = await this.update(item.id, { status: unknown ? 'needs_reconciliation' : 'failed', waiting_launch_id: item.execution_id,
-        progress: `${unknown ? 'Worker 接纳待核对' : 'Worker 未启动'}：${reason}` }, undefined, tx);
-      if (!unknown) await this.rejectedExecution(item.id, reason);
-      return failed;
+      return this.recordStartFailure(current, { unknown, reason, launchId: item.execution_id }, tx);
     });
+  }
+
+  /** The rejection and the run it rejects must be written under the same lock. */
+  async recordStartFailure(item: WorkItemRow, failure: { unknown: boolean; reason: string; launchId?: string | null }, tx: PaQueryer) {
+    const { unknown, reason, launchId } = failure;
+    const kind = item.execution_mode ?? 'worker';
+    const title = unknown ? launchWaitingWords[kind] : kind === 'skill' ? 'Skill 运行未启动' : 'Worker 未启动';
+    const failed = await this.update(item.id, { status: unknown ? 'needs_reconciliation' : 'failed',
+      waiting_launch_id: launchId, progress: `${title}：${reason}` }, undefined, tx);
+    if (failed && !unknown && kind === 'worker') await new WorkerRunRepo(this.db).rejected(item.id, reason, tx);
+    return failed;
   }
 
   /** Direct delegation has no submit claim. Only its original first input can prove an uncertain start. */
@@ -218,7 +226,6 @@ export class WorkItemRepo {
   async inputReceipt(executionId: string, status: 'received' | 'unknown', nativeId?: string): Promise<void> {
     await new WorkerRunRepo(this.db).inputReceipt(executionId, status, nativeId);
   }
-  async rejectedExecution(id: string, reason: string): Promise<void> { await new WorkerRunRepo(this.db).rejected(id, reason); }
   async stopReceipt(id: string, settled: boolean, status: 'stopped' | 'timed_out' = 'stopped', error?: string): Promise<void> {
     await new WorkerRunRepo(this.db).stop(id, settled, status, error);
   }
