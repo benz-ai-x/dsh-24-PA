@@ -35,7 +35,6 @@ const pausedDelivery = new RegExp(pause + sharedPause + '(?:' + route + ')?的?(
 const routedDelivery = route + '的(?:所有|全部)?' + scheduledDelivery;
 export const deliveryOption = new RegExp('^' + pause + '?' + scheduledDelivery + '[了吧啦！!]*$');
 const postposedPause = '(?:把|将)?' + recipients + '的' + pauseAfterDelivery;
-const pauseList = new RegExp('^(?:先|暂时)?[把将][^把将]*?' + pauseAfterDelivery);
 const leadingPause = new RegExp('(' + pause + sharedPause + routedDelivery + '(?:' + conjunction + routedDelivery + ')*)');
 export const pausedRoutes = new RegExp(leadingPause.source + '|' + postposedPause, 'g');
 const deliveryNoun = '的(?:定时)?(?:推送|通知|投递|发送)';
@@ -48,7 +47,10 @@ const deliveryBoundary = new RegExp('(?:' + conjunction + '|也)(?=(?:请|先|�
 // “稍后发到企微的定时推送” still names a delivery, not a new action.
 const routePrefix = '(?:请)?(?:只|仅)?';
 const namedRoute = routePrefix + route + deliveryNoun;
-const nextDelivery = new RegExp('(?:(?<=' + pause + ')(?:后再?|再)(?!' + namedRoute + '(?:也|先|暂时)*' + pause + ')'
+// “把企微的定时推送暂停后发到飞书的通知也暂停” has two paused objects.
+const alsoPaused = namedRoute + '(?:也|请|先|暂时)*' + pause;
+const pauseList = new RegExp('^(?:先|暂时)?[把将][^把将]*?' + pauseAfterDelivery + '(?:(?:后再?|再)' + alsoPaused + ')?');
+const nextDelivery = new RegExp('(?:(?<=' + pause + ')(?:后再?|再)(?!' + alsoPaused + ')'
   + '|(?:后再?|(?<=' + channel + ')再)(?!' + namedRoute + '))'
   + '(?=把|将|改发|改成|继续发|' + routePrefix + routeVerb + ')');
 
@@ -235,7 +237,7 @@ export function deliveryScope(clauses: string[]) {
       const tail = pieces[i]!;
       const object = tail.match(nextObject);
       // A negative prefix (“请不要把…”) must stay with its instruction.
-      if (!object || negative.test(tail)) continue;
+      if (!object || negative.test(object[0])) continue;
       // Check only this object's predicate. “通知统一改发到飞书” changes the
       // destination, while “通知和发到个人微信的提醒” continues the list.
       const rest = tail.slice(object[0].length);
@@ -247,7 +249,7 @@ export function deliveryScope(clauses: string[]) {
         continue;
       }
       // “发到飞书的通知照常发” retains the named destination.
-      if (/^(?:请)?(?:照常|照旧|继续|正常)(?:发送?|投递|推送|通知)/.test(predicate.trim())) continue;
+      if (/^(?:请)?(?:仍然?)?(?:照常|照旧|继续|正常)(?:发送?|投递|推送|通知)/.test(predicate.trim())) continue;
       // “把/将” starts its own instruction unless it also asks to pause.
       if (object[1] && !pauseVerb.test(predicate)) continue;
       pieces[i-1] += pieces[i]!;
