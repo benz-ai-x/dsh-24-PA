@@ -182,7 +182,9 @@ export function composeRequest(value: unknown, zone: string, preferred: AppSched
       : (week ? '按工作区时区核对本周安排和进展。' : '按工作区时区核对当天安排和进展。') + '\n按主题归纳，标出时间冲突、已完成和仍要跟进的项目。',
     output: english ? 'List priorities, evidence and next steps. State which sources were checked, what is missing and what needs my decision.'
       : '列出重点、证据与下一步。说明实际读取范围、缺少的资料和待本人决定的事项。' });
-  const clauses = separateRestrictions(text).split(/[，。；,;.\n]|(?:但是|但|改为)|\b(?:but|instead)\b|\s+(?=without\b|never\b|not\b)/i);
+  // Keep a routing change with its verb so the last explicit destination
+  // can supersede earlier ones. Other changes still start a new option.
+  const clauses = separateRestrictions(text).split(/[，。；,;.\n]|(?:但是|但|改为(?!(?:只|仅)?(?:发|推送|投递|用)))|\b(?:but|instead)\b|\s+(?=without\b|never\b|not\b)/i);
   // Check the retained report even when there was no other report to cancel.
   const actions = clauses.flatMap(reportActions);
   const time = actions.some(c => stopGeneration.test(c)) ? undefined : suggestedTime(text);
