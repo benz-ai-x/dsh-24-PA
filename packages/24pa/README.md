@@ -39,7 +39,7 @@ Open **24PA Workspace** in the DSH sidebar. Confirm a dedicated folder on first 
 - Ask to move a meeting by half an hour, compare the original and proposed times, and choose the second option. Undo locally or open **View & adjust** to redo. Review the effects before reversing a batch.
 - **My agenda** distinguishes local drafts from platform results. Check connections for missing components, identity checks and permissions. Sign in through the official connector and confirm the intended destination before syncing. Enabling a brief has a separate confirmation.
 - **Auto review** shows the current DSH session mode and tool receipts. Check accepted changes against the original object. Local undo cannot recall a delivered message.
-- These features apply to a source build. Back up the ledger, workspace and host sessions together before the first startup migrates SQLite to schema 44. The published release has its own upgrade steps below.
+- These features apply to a source build. Back up the ledger, workspace and host sessions together before the first startup migrates SQLite to schema 45. The published release has its own upgrade steps below.
 
 ## Why 24PA?
 

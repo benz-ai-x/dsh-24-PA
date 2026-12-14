@@ -6,6 +6,7 @@ import type { PaDb, PaQueryer } from '../db.js';
 import { enqueueOutbox, type NewOutbox } from './outbox.js';
 import { planRead, type WorkMandateRow } from './work-mandate.js';
 import { WorkerRunRepo } from './worker-run.js';
+import { clearLaunchWaitSql } from './run-launch.js';
 import { randomUUID } from 'node:crypto';
 import { readLedgerOwner } from './ledger.js';
 import { executionCapacity, hasExecutionCapacity } from './execution-capacity.js';
@@ -38,6 +39,8 @@ export interface WorkItemRow {
   execution_mode?: 'worker' | 'skill';
   active_skill_run_id?: string | null;
   active_worker_run_id?: string | null;
+  /** The one first input whose missing receipt is blocking this item. SQLite v45+. */
+  waiting_launch_id?: string | null;
   completion_criteria?: string | null;
   parent_work_item_id?: string | null;
   acceptance_required?: boolean;
@@ -198,7 +201,7 @@ export class WorkItemRepo {
    *  stands then; null where there is no such work. */
   async stopWithReceipt(id: string, status: 'stopped' | 'timed_out', progress: string): Promise<WorkItemRow | null> {
     return this.db.withTransaction(async tx => {
-      const result = await tx.query<WorkItemRow>(`update pa24.work_item set status = 'stopped', progress = $2, updated_at = now(), revision = revision + 1
+      const result = await tx.query<WorkItemRow>(`update pa24.work_item set status = 'stopped', ${clearLaunchWaitSql(this.db)} progress = $2, updated_at = now(), revision = revision + 1
         where id = $1 returning *`, [id, progress]);
       if (!result.rows[0]) return null;
       await new WorkerRunRepo(this.db).updateForWork(tx, result.rows[0]);
@@ -264,11 +267,17 @@ export class WorkItemRepo {
   }
 
   /** In the transaction it is given where it has one, as what is written with the work's acceptance is. */
-  async update(id: string, patch: Partial<Pick<WorkItemRow, 'status' | 'progress' | 'progress_detail' | 'result' | 'result_ref' | 'child_session_id'>>, limit?: number, tx?: PaQueryer): Promise<WorkItemRow | null> {
+  async update(id: string, patch: Partial<Pick<WorkItemRow, 'status' | 'progress' | 'progress_detail' | 'result' | 'result_ref' | 'child_session_id' | 'waiting_launch_id'>>, limit?: number, tx?: PaQueryer): Promise<WorkItemRow | null> {
     const sets: string[] = ['updated_at = now()', 'revision = revision + 1'];
     const values: unknown[] = [id];
     let n = 2;
+    // A status decision replaces the previous cause. Editing progress alone does not.
+    if (this.db.kind === 'sqlite' && patch.status) {
+      sets.push(`waiting_launch_id = $${n++}`);
+      values.push(patch.status === 'needs_reconciliation' ? patch.waiting_launch_id ?? null : null);
+    }
     for (const [key, value] of Object.entries(patch)) {
+      if (key === 'waiting_launch_id') continue;
       sets.push(`${key} = $${n}`);
       values.push(value === undefined ? null : ['result_ref','progress_detail'].includes(key) ? JSON.stringify(value) : value);
       n += 1;
@@ -334,6 +343,7 @@ export class WorkItemRepo {
    *  write. Gives the item as it stands then. */
   async startAgain(id: string, next: { session: string; generation: number; progress: string; queued?: boolean }, tx: PaQueryer): Promise<WorkItemRow> {
     const result = await tx.query<WorkItemRow>(`update pa24.work_item set child_session_id = $2, recovery_gen = $3, progress = $4,
+      ${clearLaunchWaitSql(this.db)}
       status = case when $5 = 1 then 'queued' else 'running' end,
       execution_id = case when $5 = 1 then null else execution_id end, execution_scope = case when $5 = 1 then null else execution_scope end,
       revision = revision + 1, updated_at = now() where id = $1 and status in ('running', 'needs_reconciliation') returning *`,

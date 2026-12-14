@@ -81,14 +81,16 @@ export class WorkItemLifecycle {
       const item = await repo.claimNext(this.deps.maxWorkers());
       if (!item) break;
       this.deps.track(item);
+      let executing = item;
       try {
-        const executing = this.deps.completion ? await repo.beginExecution(item, this.deps.completion.workspacePath(), 'start') : item;
+        if (this.deps.completion) executing = await repo.beginExecution(item, this.deps.completion.workspacePath(), 'start');
         this.deps.track(executing);
         await this.deps.start(executing);
       }
       catch (error) {
         const unknown = (error as { outcome?: string }).outcome === 'unknown';
-        const failed = await repo.update(item.id, { status: unknown ? 'needs_reconciliation' : 'failed', progress: `${unknown ? 'Worker 接纳待核对' : 'Worker 未启动'}：${(error as Error).message}` });
+        const failed = await repo.update(item.id, { status: unknown ? 'needs_reconciliation' : 'failed', waiting_launch_id: executing.execution_id,
+          progress: `${unknown ? 'Worker 接纳待核对' : 'Worker 未启动'}：${(error as Error).message}` });
         if (!unknown) await repo.rejectedExecution(item.id, (error as Error).message);
         if (failed) this.deps.track(failed);
       }

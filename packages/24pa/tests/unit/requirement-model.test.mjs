@@ -7,6 +7,7 @@ import { SqliteDb } from '../../lib/sqlite.js';
 import { createRepos } from '../../lib/repo.js';
 import { BackupInspectionRepo } from '../../lib/repo/backup-inspection.js';
 import { requirementModel } from '../../lib/requirement-model.js';
+import { rewindLedger } from '../helpers/ledger-rewind.mjs';
 
 const route = { provider: 'fixture', model: 'one-shot' };
 const text = value => ({ type: 'block-end', block: { type: 'text', text: value } });
@@ -145,8 +146,7 @@ it('等待回复时预算变更不改变历史计价，禁止把迟到回复作�
 });
 
 it('从第 43 版升级，SQLite 备份恢复后保留预算与历史工作区，没有虚构运行和会话', async () => {
-  await db.query('drop table pa24.requirement_request');
-  await db.query('delete from pa24.schema_migrations where version >= 44');
+  await rewindLedger(db, 43);
   await db.query('insert into pa24.workspace_state (path,local_session_id) values ($1,$2)', [identity.workspacePath, 'original']);
   expect(await db.schemaVersion()).toBe(43);
   await db.migrate(identity);

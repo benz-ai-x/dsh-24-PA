@@ -3,6 +3,7 @@ import type { RunInput } from '../skill-run-host.js';
 import { randomUUID } from 'node:crypto';
 import type { PaDb, PaQueryer } from '../db.js';
 import type { WorkItemRow, WorkExecutionScope } from './work.js';
+import { clearLaunchWaitSql } from './run-launch.js';
 import { initializeRunControl, RunControlRepo } from './run-control.js';
 import { finishRunControl } from '../run-control.js';
 import { deliveryFingerprint } from './plan-result.js';
@@ -264,7 +265,8 @@ export class WorkerRunRepo {
     // WorkItem or change a different continuation's state.
     if (item?.active_worker_run_id !== id || !['running','waiting_input','needs_reconciliation'].includes(item.status)) return;
     const blocked = await tx.query("update pa24.worker_run set status = 'needs_reconciliation', progress = $2, updated_at = now() where id = $1 and status in ('running','waiting','needs_reconciliation')", [id, reason]);
-    if (blocked.rowCount) await tx.query("update pa24.work_item set status = 'needs_reconciliation', progress = $2, revision = revision + 1, updated_at = now() where id = $1", [item.id, reason]);
+    if (blocked.rowCount) await tx.query(`update pa24.work_item set status = 'needs_reconciliation', progress = $2,
+      ${clearLaunchWaitSql(this.db)} revision = revision + 1, updated_at = now() where id = $1`, [item.id, reason]);
   }
   async evidence(id: string, tx: PaQueryer = this.db) {
     // SQLite's now() has millisecond precision, so results of one cancellation can share created_at;

@@ -8,6 +8,8 @@ export async function rewindLedger(db, version) {
   for (const migration of [...MIGRATIONS].reverse()) {
     if (migration.version <= version) continue;
     for (const sql of [...migration.statements].reverse()) {
+      // This backfill only populated the new column dropped in the next step.
+      if (migration.version === 45 && sql.startsWith('update pa24.work_item as w set waiting_launch_id =')) continue;
       let match = /^create (?:unique )?index if not exists (\w+) on pa24\.\w+/.exec(sql);
       if (match) { await db.query(`drop index if exists ${match[1]}`); continue; }
       match = /^create table if not exists pa24\.(\w+)/.exec(sql);

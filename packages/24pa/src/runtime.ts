@@ -82,7 +82,7 @@ import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, typ
 import { recoverWeixinReply } from './weixin-recovery.js';
 import { RoutingEntry, leadRequestId } from './routing-entry.js';
 import { RoutingTools, roleGrant, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
-import { RunAdmission, type LaunchIntent, type LaunchOutcome, type LaunchRead, LAUNCH_GAPS, DEFAULT_START_AGAIN_DELAY_MS, isWaitingForLaunch, launchWaitingWords } from './run-admission.js';
+import { RunAdmission, type LaunchIntent, type LaunchOutcome, type LaunchRead, LAUNCH_GAPS, DEFAULT_START_AGAIN_DELAY_MS, isCurrentLaunch, isWaitingForLaunch, launchWaitingWords } from './run-admission.js';
 import type { Pa24Events } from './host-events.js';
 import { PILOT_ROUTER_ENTRY_TEXT, ROUTER_ENTRY_SECTION, dispatchableExecutors, type DispatchableSkill } from './prompts.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
@@ -3567,8 +3567,8 @@ export class PaRuntime {
     const repos = this.repos!;
     if (intent.executor === 'skill') await this.skillRuns.launchProven(intent.runId, message as RunInput);
     const item = await repos.workItems.get(intent.workItemId);
-    const onThisRun = !!item && (intent.executor === 'worker' ? item.execution_id === intent.id : item.active_skill_run_id === intent.runId);
-    if (!item || !onThisRun || item.status !== 'needs_reconciliation' || !isWaitingForLaunch(item)) return;
+    if (!item || !isCurrentLaunch(item, intent) || !isWaitingForLaunch(item)) return;
+    if (intent.executor === 'skill' && (await repos.skillRuns.get(intent.runId))?.status !== 'running') return;
     const updated = await repos.workItems.update(item.id, { status: 'running', progress: '启动回执已补记；沿原运行核对采用与结果。' });
     if (updated) this.trackWorkItem(updated);
   }
@@ -3577,7 +3577,7 @@ export class PaRuntime {
    * looks at a run whose session is gone, or as a turn's end does at one still live. */
   private async launchChecked(intent: LaunchIntent): Promise<void> {
     const item = await this.repos!.workItems.get(intent.workItemId);
-    if (!item || item.status !== 'running' || item.execution_mode !== 'worker') return;
+    if (!item || item.status !== 'running' || intent.executor !== 'worker' || !isCurrentLaunch(item, intent)) return;
     await this.workLifecycle.reverify(item.id, !!this.ctx.sessions.get?.(intent.childSessionId));
   }
 
@@ -3605,9 +3605,7 @@ export class PaRuntime {
    * keeps what it says, and has what is missing said after it. */
   private async launchUnverified(intent: LaunchIntent, gaps: string[], reason: string | null): Promise<void> {
     const item = await this.repos!.workItems.get(intent.workItemId);
-    if (!item || !['running', 'needs_reconciliation'].includes(item.status)) return;
-    const onThisRun = intent.executor === 'worker' ? item.execution_id === intent.id : item.active_skill_run_id === intent.runId;
-    if (!onThisRun) return;
+    if (!item || !['running', 'needs_reconciliation'].includes(item.status) || !isCurrentLaunch(item, intent)) return;
     const waiting = launchWaitingWords[item.execution_mode === 'skill' ? 'skill' : 'worker'];
     const missing = gaps.map(gap => LAUNCH_GAPS[gap] ?? gap).join('；'), lack = reason ? `${reason}（${missing}）` : missing;
     if (item.status === 'needs_reconciliation' && !isWaitingForLaunch(item)) {
@@ -3628,14 +3626,14 @@ export class PaRuntime {
       if (again === 'waiting') {
         const confirming = `${waiting}：${lack}。正在确认原会话确已不在；稍后仍找不到，就重新启动一次，不重发。`;
         if (item.status === 'needs_reconciliation' && item.progress === confirming) return;
-        const updated = await this.repos!.workItems.update(item.id, { status: 'needs_reconciliation', progress: confirming });
+        const updated = await this.repos!.workItems.update(item.id, { status: 'needs_reconciliation', waiting_launch_id: intent.id, progress: confirming });
         if (updated) this.trackWorkItem(updated);
         return;
       }
     }
     const progress = `${waiting}：${lack}。没有重新启动，也没有重发；请核对原会话后决定。`;
     if (item.status === 'needs_reconciliation' && item.progress === progress) return;
-    const updated = await this.repos!.workItems.update(item.id, { status: 'needs_reconciliation', progress });
+    const updated = await this.repos!.workItems.update(item.id, { status: 'needs_reconciliation', waiting_launch_id: intent.id, progress });
     if (updated) this.trackWorkItem(updated);
   }
 

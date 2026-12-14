@@ -78,6 +78,7 @@ it('试点停机后从 SQLite 39 备份隔离恢复并升级，原交办、未�
     expect(operation.params.sourceTarget).toMatchObject({ sourceId: 'personal' });
 
     const { context, backupDir } = await backup39(f.root, f.path, workspaceId, f.db, f.ctx);
+    const legacy = { ...before, work_item: before.work_item.map(({ waiting_launch_id, ...item }) => item) };
     const original = await readFile(join(backupDir, 'pa24.db'));
     const { previewToken } = await previewRestore(context, backupDir);
     const check = await inspectRecovery(context, backupDir, join(f.root, 'isolated'), true, previewToken);
@@ -106,7 +107,7 @@ it('试点停机后从 SQLite 39 备份隔离恢复并升级，原交办、未�
       await expect(copy.migrate({ ...identity, workspaceId: randomUUID() })).rejects.toThrow('归属');
       await expect(copy.migrate({ ...identity, ownerOpenId: 'another' })).rejects.toThrow('归属');
       expect(await copy.schemaVersion()).toBe(39);
-      expect(await records(copy)).toEqual(before);
+      expect(await records(copy)).toEqual(legacy);
       await copy.migrate(identity);
       expect((await copy.query('select version from pa24.schema_migrations where version between 40 and 42 order by version')).rows)
         .toEqual([{ version: 40 }, { version: 41 }, { version: 42 }]);
@@ -122,7 +123,7 @@ it('试点停机后从 SQLite 39 备份隔离恢复并升级，原交办、未�
     } finally { await copy.close(); }
     await expect(assertLiveWorkspace(workspace)).rejects.toThrow('恢复隔离');
     expect(await f.db.schemaVersion()).toBe(39);
-    expect(await records(f.db)).toEqual(before);
+    expect(await records(f.db)).toEqual(legacy);
     expect((await readFile(join(backupDir, 'pa24.db'))).equals(original)).toBe(true);
     expect(await f.larkCalls()).toEqual(calls);
     expect(await f.platformEvents()).toEqual(events);
