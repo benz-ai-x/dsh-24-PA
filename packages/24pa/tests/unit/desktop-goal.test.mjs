@@ -149,3 +149,35 @@ it.each(['weekly','daily'])('明确的时区不跟随偏好变动，语音可改
     expect(await read()).toMatchObject({voice:true,timeZone:zone});
   } finally { await f.cleanup(); }
 });
+
+it('微信即使已绑定，原交办暂缓期间也不能启用投递。仍可改为本地或恢复账号', async () => {
+  const f = await fixture(), {rt} = f;
+  try {
+    await rt.bind(await f.workspace('deferred',{storage:'sqlite',timeZone:zone}));
+    const request = {...brief({...morning,delivery:'weixin'}),accounts:['weixin'],deferred:['weixin']};
+    f.ctx.get('llm').stream = async function *() {
+      yield {type:'block-end',block:{type:'text',text:JSON.stringify(request)}};
+      yield {type:'finish',reason:{kind:'stop'}};
+    };
+    const call = (op, args={}) => rt.desktopWorkspace({op,workspaceBinding:rt.workspaceBinding,expectedRevision:0,requestId:crypto.randomUUID(),...args});
+    const draft = await call('goal_preview',{text:'个人微信稍后再接，工作日早八点把晨报发到我的微信。'});
+    const {state} = await call('goal_save',{...draft,confirm:true});
+    const [{id},{id:itemId}] = state.items;
+    const {schedule} = await call('morning_read',{itemId});
+    expect(schedule.channel).toBe('weixin');
+    const preview = vi.spyOn(rt.applications,'preview').mockImplementation(async input => input.purpose === 'trial'
+      ? {purpose:'trial',targets:[],missing:[],permissions:[]}
+      : {purpose:'enable',authorization:{delivery:input.schedule.channel === 'weixin' ? {channel:'weixin',target:'me',generation:'active'} : undefined},
+        missing:[],fingerprint:'valid'});
+    await expect(call('morning_preview',{itemId,schedule})).rejects.toThrow(/个人微信已暂缓/);
+    await expect(call('morning_enable',{itemId,schedule,confirm:true,expectedRevision:state.revision,fingerprint:'old'})).rejects.toThrow(/个人微信已暂缓/);
+    expect(preview).not.toHaveBeenCalled();
+    const local = await call('morning_preview',{itemId,schedule:{...schedule,channel:'none'}});
+    expect(local.schedule.channel).toBe('none');
+    expect(local.enable.target).toBeUndefined();
+    await call('edit',{expectedRevision:state.revision,id,patch:{paused:false}});
+    const restored = await call('morning_preview',{itemId,schedule});
+    expect(restored.enable.target).toBe('me');
+    expect(await rt.repos.digests.listPlans()).toEqual([]);
+  } finally { await f.cleanup(); }
+});

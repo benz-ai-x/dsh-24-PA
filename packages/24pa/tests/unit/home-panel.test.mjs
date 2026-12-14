@@ -831,6 +831,76 @@ it.each([['no_activity',false],['pending',false],['unknown',false],['stale',fals
     if (paused) expect(metric('goal-toggle-weixin').textContent).toBe('继续');
     expect(deskRequests()).toEqual([]);
   });
+async function reviewMorningDraft(load = async app => app) {
+  const schedule = {repeat:'daily',channel:'feishu',time:'07:30',weekdays:[],voice:true,timeZone:zone};
+  const brief = {id:'specific',kind:'brief',sourceId:'goal-draft',title:'工作晨报',time:schedule.time,target:'feishu'};
+  const desktop = {...valueFor('desktop'),morningEditorIds:[brief.id],items:[
+    {id:'other',kind:'brief',title:'另一份晨报',time:'10:00'},
+    {id:'first',kind:'goal',sourceId:brief.sourceId,title:'weixin',quote:'先连接微信'},
+    {id:'second',kind:'goal',sourceId:brief.sourceId,title:'feishu',paused:true},
+    {id:'sample',kind:'goal',sourceId:brief.sourceId,title:'voice'},brief,
+  ]};
+  const app = {workspaceBinding:binding,id:'builtin:daily-planning',builtin:true,name:'Morning'};
+  await showDesktop(desktop,({op,itemId}) => {
+    if (op === 'morning_listen') desktop.goalProofs = {[brief.sourceId]:{voice:{state:'generated',checkedAt:'2026-11-01T00:30:00Z'}}};
+    return {ok:true,value:{workspaceBinding:binding,itemId,schedule,timeZone:zone,revision:0,
+      voice:{available:true,engine:'melo',speed:1,sample:'试听',fingerprint:'sample'}}};
+  },emptyResponse('applications'));
+  const read = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    const request = JSON.parse(args[1].body);
+    if (!['apps.compose','skills.catalog'].includes(request.endpoint)) return read(...args);
+    requests.push(request);
+    const value = request.endpoint === 'apps.compose' ? await load(app) : {workspaceBinding:binding,entries:[app]};
+    return {ok:true,json:async()=>({ok:true,value})};
+  });
+  await click(metric('desktop-manual'));
+  await click(manualLink('brief'));
+  expect(deskButton(container.querySelector('#desk-other'),'预览晨报')).toBeTruthy();
+  await click(deskButton(container.querySelector('#desk-specific'),'核对晨报草稿'));
+  expect(lastRequest('apps.compose').payload).toMatchObject({workspaceBinding:binding,id:app.id});
+}
+
+it('查看与调整中打开原晨报草稿，保留暂缓信息和试听证据，重新选择应用才显示通用操作', async () => {
+  await reviewMorningDraft();
+  expect(metric('studio-editor')).toBeTruthy();
+  expect(metric('morning-preview').textContent).toContain('这个账号已暂缓');
+  expect(metric('studio-copy')).toBeNull();
+  expect(metric('studio-try')).toBeNull();
+  expect(deskRequests()).toMatchObject([{op:'morning_read',itemId:'specific'}]);
+  const reads = () => requests.filter(row => row.endpoint === 'desktop').length;
+  const before = reads();
+  await click(metric('morning-listen'));
+  expect(deskRequests().at(-1)).toMatchObject({op:'morning_listen',itemId:'specific',confirm:true});
+  expect(reads()).toBeGreaterThan(before);
+  await click(metric('nav-desk'));
+  expect(metric('goal-progress').textContent).toContain('语音试听 · 已核对');
+  await click(metric('nav-apps'));
+  await click(metric('studio-morning'));
+  expect(metric('studio-copy')).toBeTruthy();
+  expect(metric('studio-try')).toBeTruthy();
+  expect(deskRequests().at(-1).itemId).toBeUndefined();
+  expect(lastRequest('action')).toBeUndefined();
+});
+
+it.each(['leave','mismatch','switch'])('打开晨报草稿期间离开详情或切换工作区时不跳转 %s', async reason => {
+  let release;
+  await reviewMorningDraft(app => new Promise(resolve => {
+    release = () => resolve(reason === 'mismatch' ? {...app,workspaceBinding:'another'} : app);
+  }));
+  if (reason === 'leave') await click(container.querySelector('.pa24-detail-bar button'));
+  if (reason === 'switch') {
+    const value = {...readySnapshot(), workspaceBinding:'another'};
+    fetch.mockImplementationOnce(async () => ({ok:true,json:async()=>({ok:true,value})}));
+    await act(async () => poll());
+    expect(lastRequest('desktop').payload.workspaceBinding).toBe('another');
+  }
+  await act(async () => release());
+  expect(metric('studio-editor')).toBeNull();
+  expect(reason === 'leave' ? manualLink('brief') : container.querySelector('#desk-specific')).toBeTruthy();
+  expect(deskRequests()).toEqual([]);
+});
+
 it('微信晨报确认列明来源、绑定版本、超时限制和飞书回退。切语言复用文稿，重放暂停计划不会显示已启用',async () => {
   const desktop = { ...valueFor('desktop'), revision:7,items:[
     { id:'read',kind:'goal',sourceId:'g',title:'calendar',quote:'我想看晨报',paused:true },

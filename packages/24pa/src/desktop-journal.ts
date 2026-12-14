@@ -70,6 +70,7 @@ export interface DesktopEntry {
 export interface DesktopState {
   revision: number;
   items: DesktopItem[];
+  morningEditorIds: string[];
   undo: DesktopStep | null;
   redo: DesktopStep | null;
   history: DesktopEntry[];
@@ -267,8 +268,13 @@ async function read(tx: PaQueryer, scope: DesktopScope) {
   const preview = (step?: DesktopStep | null) => step ? { ...step, needConfirm: needsConfirmation(step) } : null;
   const undo = preview(stack.find(row => row.direction === 'undo')?.delta);
   const redo = preview(stack.findLast(row => row.direction === 'redo')?.delta);
+  // Both the panel and the legacy handoff need the same decision. The legacy
+  // text form cannot represent a full schedule or a linked voice selection.
+  const voiceGroups = new Set(items.filter(row => row.kind === 'goal' && row.title === 'voice').map(row => row.sourceId));
+  const morningEditorIds = items.filter(row => row.kind === 'brief' && (row.briefSchedule ||
+    row.sourceId && voiceGroups.has(row.sourceId))).map(row => row.id);
   const state: DesktopState = {
-    revision: entries[0]?.revision ?? 0, items, undo, redo,
+    revision: entries[0]?.revision ?? 0, items, morningEditorIds, undo, redo,
     history: entries.map(row => ({ revision: row.revision, origin: row.origin, action: row.action, label: row.label,
       stepId: row.step_id, itemIds: row.effects.map(effect => effect.id), createdAt: row.created_at.toISOString() })),
   };

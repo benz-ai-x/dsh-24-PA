@@ -611,3 +611,20 @@ it('关联旧晨报计划要核对状态。未知回执只能核对原记录，�
   expect(node('morning-receipt').textContent).toContain('无法确认本人已读');
   expect(actions().filter(a => a.op.startsWith('morning_')).every(a => a.op === 'morning_read' && a.itemId === brief.id)).toBe(true);
 });
+
+it('从原晨报草稿试听可沿用原交办凭据，独立试听和串用其它目标不计入进度', async () => {
+  const [first] = await submit(3);
+  const state = await desk.read(scope);
+  const item = state.items.find(i => i.kind === 'brief' && i.sourceId === first.sourceId);
+  expect(state.morningEditorIds).toContain(item.id);
+  const voice = morningVoice(services.tts,false);
+  const sample = args => response('desktop.change',{op:'morning_listen',confirm:true,fingerprint:voice.fingerprint,...args});
+  const proof = async () => (await response('desktop',{})).goalProofs[first.sourceId]?.voice;
+  await sample({});
+  expect(await proof()).toBeUndefined();
+  await expect(sample({itemId:item.id,goalId:'another'})).rejects.toThrow(/原交办/);
+  expect(await proof()).toBeUndefined();
+  await sample({itemId:item.id});
+  expect(await proof()).toMatchObject({state:'generated'});
+  expect(services.synth).toHaveBeenCalledTimes(2);
+});

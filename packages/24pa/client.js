@@ -421,6 +421,9 @@ window.__ModuleLoader__.load({
           ['请补充晨报时间、频率和本人接收渠道中缺少的部分。', 'Check the time, frequency and delivery channel for your brief.'],
           ['内置晨报会使用你已排除的来源。请先在来源设置中停用该来源，再预览晨报。', 'The built-in brief would use a source you excluded. Disable it in source settings before previewing the brief.'],
           ['对应应用已暂缓，草稿保留。', 'Connection deferred. Your draft is saved.'],
+          ...[['飞书','Feishu'],['企业微信','WeCom'],['个人微信','WeChat']].map(([zh,en]) => [
+            zh + '已暂缓。请先恢复接入并重新确认，不会自动补发。',
+            en + ' is paused. Resume the connection and confirm again. Nothing will be sent automatically.']),
           ['当前没有可撤销的本地修改。只保留最近 25 步。', 'No local changes to undo. Up to 25 steps are retained.'],
           ['当前没有可重做的本地修改。', 'No local changes to redo.'],
           ['交办已在别处修改，请刷新并核对最新内容。', 'Updated elsewhere. Refresh to review the latest version.'],
@@ -7287,8 +7290,7 @@ window.__ModuleLoader__.load({
           const names = { title: L('标题', 'Title'), date: L('日期', 'Date'), time: L('时间', 'Time'), end: L('结束', 'End'), body: L('正文', 'Text') };
           const status = deskStatus(item);
           const source = item.sourceId && desktop.items.find(i => i.id === item.sourceId);
-          const reviewBrief = item.kind === 'brief' && (item.briefSchedule || item.sourceId && desktop.items.some(row =>
-            row.kind === 'goal' && row.title === 'voice' && row.sourceId === item.sourceId));
+          const reviewBrief = desktop.morningEditorIds?.includes(item.id);
           const destinations = deskDestinations(desktop, item);
           const needsTarget = !locked && !item.done && item.target && ['todo', 'event'].includes(item.kind)
             && (destinations.length > 1 || item.destinationId && !destinations.some(d => d.id === item.destinationId));
@@ -7607,7 +7609,8 @@ window.__ModuleLoader__.load({
               if (controller.signal.aborted || value.workspaceBinding && value.workspaceBinding !== binding) return;
               if (op === 'listen') {
                 setAudio(value.audio);
-                if (voiceStep) { inspect(voiceItem.id); void observe?.(); }
+                if (voiceStep) inspect(voiceItem.id);
+                if (draftId.current) void observe?.();
               }
               else if (op === 'send_preview' && !value.receipt) setSend(value);
               else if (op === 'send' || op === 'send_preview') {
@@ -7867,6 +7870,12 @@ window.__ModuleLoader__.load({
 
         function SkillEditor({ helpers, model, edit, run, view }) {
           const { app, preview, busy } = view, { draft, schedule, builtin } = app;
+          if (app.desktopId) {
+            const item = helpers.desktop?.items.find(row => row.kind === 'brief' && row.id === app.desktopId);
+            return h('section', { className:'pa24-studio', 'data-testid':'studio-editor' },
+              item ? h(MorningPreview,{ helpers, key:item.id, item })
+                : h('p',{role:'alert'},L('找不到原晨报草稿，请回到交办核对。','The original briefing draft is unavailable. Check your request.')));
+          }
           const binding = helpers.state.workspaceBinding, disabled = helpers.offline || busy;
           const change = patch => edit({ ...app, draft: { ...draft, ...patch } }, true);
           const setSchedule = value => edit({ ...app, schedule:value,
@@ -7947,7 +7956,7 @@ window.__ModuleLoader__.load({
             preview && h(StudioPreview, { helpers, preview, accept:() => run(accept), disabled, cancel:() => model.update({preview:null}) }),
             view.planId && deskButton(L('查看原任务','View schedule'), () => helpers.openPlan(view.planId)),
             view.runId && h(StudioRun, { helpers, key:view.runId, id:view.runId }),
-            builtin && h(MorningPreview, { helpers, key:app.desktopId || 'builtin', item:app.desktopId && { id:app.desktopId } }));
+            builtin && h(MorningPreview, { helpers }));
         }
 
         const belongsToSkill = (run,id) => !id || run.skill_id === id || 'managed:' + run.skill_id === id;
@@ -8511,6 +8520,9 @@ window.__ModuleLoader__.load({
           }, [binding, state?.setupState]);
           const studio = planRowState(planStates.current, 'studio:' + binding, {});
           const studioView = React.useSyncExternalStore(studio.subscribe, studio.getSnapshot);
+          const morningOpening = React.useRef(0);
+          React.useLayoutEffect(() => () => { ++morningOpening.current; },
+            [binding, tab, detail, manual, studioView.page, preferenceView]);
           const overview = useRunOverview(binding, !!connError, extraTick);
           const desk = useDesktop(binding, !!connError, extraTick);
           const session = useDeskSession({ workspaceBinding: binding, sessionId: state?.workspace?.localSessionId, offline: !!connError,
@@ -8614,8 +8626,11 @@ window.__ModuleLoader__.load({
           const openMorningDraft = async id => {
             if (studioView.busy) return;
             if ((studioView.dirty || studioView.scheduleDirty) && !window.confirm(L('切换会放弃尚未保存的修改，继续吗？','Discard unsaved edits and switch?'))) return;
+            const opening = ++morningOpening.current;
             const app = await rpc('apps.compose', { workspaceBinding:binding,id:morningSkillId });
-            if (app.workspaceBinding === binding) switchPage('apps',{ app:{...app,desktopId:id},dirty:false,scheduleDirty:false,
+            if (opening !== morningOpening.current || app.workspaceBinding !== binding || !selectTab('home')) return;
+            setManual(null);
+            switchPage('apps',{ app:{...app,desktopId:id},dirty:false,scheduleDirty:false,query:'',
               preview:null,checked:null,note:'',error:'',request:'',runId:null,planId:null,changeId:crypto.randomUUID() });
           };
           const helpers = { ...desk, openMorningDraft, overview, showManual, switchPage,

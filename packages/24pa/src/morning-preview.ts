@@ -153,8 +153,9 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   const requestedId = input.planId ?? item?.planId;
   const original = requestedId ? plans.find(p => p.id === requestedId) : item ? undefined : plans[0];
   if (requestedId && (!original || item && requestedId !== item.planId)) throw changed();
-  const wantsVoice = item?.target === 'feishu' && state.items.some(i =>
-    i.kind === 'goal' && i.sourceId === item.sourceId && i.title === 'voice' && !i.paused && !i.listenOnly);
+  const voiceStep = item?.sourceId && state.items.find(i =>
+    i.kind === 'goal' && i.sourceId === item.sourceId && i.title === 'voice' && !i.paused);
+  const wantsVoice = item?.target === 'feishu' && !!voiceStep && !voiceStep.listenOnly;
   const preferredChannel = original || item?.excludedChannels?.length ? 'none' : config.preferences?.notify ?? 'none';
   const stored = applicationSchedule({ voice: wantsVoice, ...item?.briefSchedule, repeat:item?.repeat ?? item?.briefSchedule?.repeat ?? 'weekdays',
     time:item?.time ?? item?.briefSchedule?.time ?? '08:00', channel:item?.target ?? item?.briefSchedule?.channel ?? preferredChannel }, config.timeZone);
@@ -166,7 +167,10 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   scope.active();
   if (input.op === 'morning_read') return view();
   if (input.op === 'morning_listen') {
-    const goalId = input.goalId === undefined ? undefined : goalStep(state.items, input.goalId, 'voice');
+    // A sample from the editor of this specific brief also belongs to its
+    // voice step. A standalone sample must never complete an unrelated goal.
+    const goalId = input.goalId !== undefined ? goalStep(state.items, input.goalId, 'voice')
+      : voiceStep && item?.id === input.itemId ? voiceStep.sourceId : undefined;
     if (goalId && (item?.sourceId !== goalId || item.id !== input.itemId)) throw changed();
     const audio = await listenMorning(voice, input, services.synth());
     scope.active();
@@ -210,7 +214,7 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
     return { ...await view(), itemId:draft.id, schedule, revision:saved.revision };
   }
   if (!['morning_preview','morning_enable'].includes(String(input.op))) throw changed();
-  if (schedule.channel === 'wecom' || schedule.channel === 'feishu')
+  if (schedule.channel !== 'none')
     checkDesktopDependencies(item ?? { kind:'brief',title:'工作晨报',id:'preview' }, state.items,schedule.channel);
   const proposal = { id:MORNING_APPLICATION, workspaceBinding, purpose:'enable', schedule };
   if (input.op === 'morning_enable') {

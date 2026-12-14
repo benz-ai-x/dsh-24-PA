@@ -33,11 +33,12 @@ export function checkMorningSources(item: DesktopItem | undefined, config: Legac
   }
 }
 
-export function checkDesktopDependencies(item: DesktopItem, items: DesktopItem[], platform: SourceTarget['platform']) {
+export function checkDesktopDependencies(item: DesktopItem, items: DesktopItem[], platform: SourceTarget['platform'] | 'weixin') {
   if (items.some(row => row.paused && (row.kind === 'access' && row.target === platform ||
       row.kind === 'goal' && row.sourceId === item.sourceId && row.title === platform))) {
-    throw new DesktopActionError((platform === 'feishu' ? '飞书' : '企业微信') + '已暂缓。请先恢复接入并重新确认，不会自动补发。',
-      (platform === 'feishu' ? 'Feishu' : 'WeCom') + ' is paused. Resume the connection and confirm again. Nothing will be sent automatically.');
+    const [zh, en] = { feishu:['飞书','Feishu'], wecom:['企业微信','WeCom'], weixin:['个人微信','WeChat'] }[platform];
+    throw new DesktopActionError(zh + '已暂缓。请先恢复接入并重新确认，不会自动补发。',
+      en + ' is paused. Resume the connection and confirm again. Nothing will be sent automatically.');
   }
   const note = items.find(row => row.kind === 'note' && row.id === item.sourceId);
   if (item.kind === 'todo' && (note || item.sourceId?.startsWith('d-'))) {
