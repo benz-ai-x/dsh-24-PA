@@ -1,3 +1,5 @@
+import { suggestedTime } from './calendar-time.js';
+
 // Interpret restrictions before inferring steps or applying a saved notification
 // preference. A prohibition can follow the noun ("日程不要读") or precede it.
 export const negative = /不(?!仅|论|同|少)|(?<!分|特|区)别|无需|拒绝|取消|禁止|排除|除外|而非|请勿|\b(?:no|not|never|without|don['’]t|exclude|excluding|except|skip|avoid)\b/i;
@@ -73,15 +75,26 @@ export function remainingRequest(text: string) {
         const following = sentence.slice(i+1);
         const next = following.find(p => p.kind);
         const dailyBrief = owner === '晨报' && timing.repeat === 'daily' && next?.kind === '周报';
-        // “每周五…，另外做晨报” repeats the current report's weekday.
-        // “另外” is the transition to the next report in that construction.
-        const sameDay = timing.weekly && owner && !cancelled.has(owner) && next?.value.trim().startsWith('另')
+        // Repeating a weekday can add a restriction. A new clock time
+        // before “另做晨报” starts a separate schedule even on the same day.
+        const time = suggestedTime(value);
+        const sameSchedule = timing.weekly && owner && !cancelled.has(owner) && next?.value.trim().startsWith('另')
           && sentence.slice(0,i).some(p => p.kind === owner
-          && !p.refused && reportFrequency(p.value).weekly?.[0] === timing.weekly?.[0]);
+          && !p.refused && reportFrequency(p.value).weekly?.[0] === timing.weekly?.[0]
+          && (!time || suggestedTime(p.value) === time));
         if (next?.kind && !dailyBrief && !reportFrequency(next.value).repeat) {
           if (next.refused && (!shared || next === sentence[i + 1]) && dateOrTime.test(value)
-            && !following.some(p => reportReference.test(p.value))) continue;
-          if (!next.refused && !sameDay) owner = next.kind;
+            && !following.some(p => reportReference.test(p.value))) {
+            // “这份报告，每周五下午五点” can fill in a missing day or
+            // time for the weekly report, but cannot replace an existing one.
+            if (previous !== '周报' || !sentence.slice(0,i).some(p => reportReference.test(p.value))) continue;
+            const prior = retained.join('，');
+            const day = reportFrequency(prior).weekly?.[0];
+            const clock = suggestedTime(prior);
+            if (timing.repeat && (!timing.weekly || day && day !== timing.weekly[0])
+              || time && clock && clock !== time) continue;
+          }
+          if (!next.refused && !sameSchedule) owner = next.kind;
         }
       }
       const independent = hasAccountRequest && (standalone(value) || listing || negative.test(value));
