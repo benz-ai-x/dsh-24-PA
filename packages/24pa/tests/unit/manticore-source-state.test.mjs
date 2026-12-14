@@ -143,8 +143,12 @@ for (const backend of ['sqlite', 'postgres']) describe(`Manticore 来源、身�
   });
   it('一次只读检查失败保留时间，不能作为其他来源的能力证明', async () => {
     await service.check('a'); probe = async () => { throw Error('权限已过期'); };
-    expect((await service.check('a')).state).toBe('failed');
-    const list = await service.list(); expect(list.entries[0].evidence.message).toBe('权限已过期'); expect(list.entries[0].previousCheckAt).toBeInstanceOf(Date);
+    const failed = await service.check('a');
+    expect(failed.state).toBe('failed');
+    const list = await service.list();
+    expect(list.entries[0].evidence.message).toBe('权限已过期');
+    expect(list.entries[0].previousCheckAt).toBe(failed.checkedAt);
+    expect(new Date(list.entries[0].previousCheckAt).toISOString()).toBe(failed.checkedAt);
     expect(list.entries[1].evidence).toBeNull();
   });
   it('同一用户标识换了应用或机器人，反复检查和改筛选仍不能替换原身份', async () => {
