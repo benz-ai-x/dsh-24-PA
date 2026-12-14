@@ -55,11 +55,13 @@ const namedRoute = routePrefix + route + deliveryNoun;
 // “把企微的定时推送暂停后发到飞书的通知也暂停” has two paused objects.
 const alsoPaused = namedRoute + '(?:也|请|先|暂时)*' + pause;
 const actionEnd = '[了吧啦\\s]*(?=[！!，]|$)';
-const standalonePause = new RegExp('^(?:先|暂时)?[把将]?' + alsoPaused + '(?:一下)?' + actionEnd);
+const pauseEnd = '(?:一下)?' + actionEnd;
+const standalonePause = new RegExp('^(?:先|暂时)?[把将]?' + alsoPaused + pauseEnd);
 const pausedNotice = (clause: string) => standalonePause.test(clause.trim().replace(polite, ''));
 const continueVerb = '(?:请)?(?:仍然?)?(?:照常|照旧|继续|正常)(?:发送?|投递|推送|通知)';
 const keepSending = new RegExp('^' + continueVerb);
 const trailingPause = new RegExp(pause + actionEnd);
+const trailingJoin = new RegExp(conjunction + '$');
 export const continuedDestination = new RegExp('(?:^|[！!，]|' + conjunction + ')\\s*(' + channel + ')' + deliveryNoun + '\\s*' + continueVerb + actionEnd);
 // Separate the instruction following a cancellation before checking its
 // own verb and restrictions. “取消后勿再发” cannot resume a route.
@@ -91,7 +93,7 @@ function heldDelivery(clause: string) {
     const object = text.slice(skipped.index);
     // A document title can itself contain “收件”. Only the channel's
     // immediate qualifier names the inbox, before the next listed item.
-    const first = object.split(listBoundary, 1)[0]!;
+    const first = object.replace(/《[^》]*》(?=文档)/g, '').split(/还有|但(?:保留)?/, 1)[0]!.split(listBoundary, 1)[0]!;
     const inbox = !first.includes('文档') && /收件|收取|渠道/.test(first);
     return sending.test(object) || inbox
       || !(dataRequest(object) || object.includes('文档'));
@@ -103,7 +105,8 @@ export const deliveryTarget = /(?:发送?|投递|推送|送达|sends?|deliver|po
 // “给我” or “即可” does not change it. “发到飞书的…” names an object.
 const channelBeforeVerb = '(' + channel + ')(?:发送?|推送|投递)';
 const sendVia = new RegExp('(?:通过|使用|用)' + channelBeforeVerb);
-const heldVia = new RegExp('^' + sendVia.source + deliveryNoun + '(?:也)?' + actionPrefix + '(?:' + pause + '|搁置)' + actionEnd);
+const heldVia = new RegExp('^' + sendVia.source + deliveryNoun + '(?:也)?' + actionPrefix + '(?:' + pause + '|搁置)' + pauseEnd);
+const documentAuthorization = new RegExp(channel + '的?文档的?授权', 'g');
 // Only a complete affirmative “通过…发送” clause can supply a new route.
 export const standaloneVia = new RegExp('(?:^|，)\\s*(?:请)?(?:只|仅)?通过' + channelBeforeVerb + actionEnd);
 export const deliveryVia = new RegExp('(?:只|仅)?(?:使用|用)' + channelBeforeVerb
@@ -357,9 +360,19 @@ export function deliveryScope(clauses: string[]) {
           for (const other of others) {
             // Scheduled delivery lists use the same split below, including
             // any explicit continuation after the paused notification.
+            if (keepsDestination(instruction(other))) continue;
             const last = other.split(listBoundary).at(-1)!;
-            if (paused(other) && !heldDelivery(last) && !trailingPause.test(last)) result.push(other);
-            else if (!keepsDestination(instruction(other))) followingPauses.push(other);
+            const stopsLast = heldDelivery(last) || trailingPause.test(last);
+            if (paused(other) && !stopsLast) result.push(other);
+            else {
+              // A final stop belongs to its own recipient when the preceding
+              // instruction explicitly keeps another notification running.
+              const prior = other.slice(0, other.length - last.length).replace(trailingJoin, '');
+              if (paused(prior) && continuedDestination.test(prior)) {
+                result.push(prior);
+                followingPauses.push(last);
+              } else followingPauses.push(other);
+            }
           }
           return result;
         }
@@ -377,7 +390,8 @@ export function deliveryScope(clauses: string[]) {
   for (const clause of [...parts.filter(c => refused(c) || paused(c)), ...followingPauses]) {
     const delivery = sending.test(clause);
     if (!delivery && dataRequest(clause)) continue;
-    const mentioned = names.filter(name => channels[name].test(clause));
+    const recipients = skippedChannel.test(clause) ? clause.replace(documentAuthorization, '') : clause;
+    const mentioned = names.filter(name => channels[name].test(recipients));
     for (const name of !mentioned.length && delivery ? names : mentioned) excluded.add(name);
   }
   return { allowed, excluded: Array.from(excluded) };

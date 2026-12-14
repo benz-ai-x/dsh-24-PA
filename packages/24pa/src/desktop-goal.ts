@@ -196,8 +196,9 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
         if (choice.includes('试听')) {
           listen = true;
           const voiceBrief = /语音(?:版)?(?:工作)?(?:晨报|早报)/;
-          const sent = choice.split('试听').find(explicitDelivery);
-          if (choice.includes('只发文字') || sent && /发送?文字(?:版)?(?:工作)?(?:晨报|早报)/.test(sent) && !voiceBrief.test(sent)) {
+          const sent = choice.split('试听').find(explicitDelivery) ?? '';
+          const written = /发送?文字(?:版)?(?:工作)?(?:晨报|早报)/.exec(sent);
+          if (choice.includes('只发文字') || written && !voiceBrief.test(sent.slice(written.index))) {
             spoken = false;
             continue;
           }
