@@ -319,8 +319,10 @@ export class PaRuntime {
   private admissionInstance: { repos: Repos; admission: RunAdmission } | null = null;
   /** Items found to have lost their authorization (#352): said in the log once for each. */
   private readonly mandateMissing = new Set<string>();
+  private readonly interpretRequirement: (system: string, input: string) => Promise<string>;
   /** The two tools the Lead has for new work (#349), over the entry's acceptance interface. */
   private readonly routingTools = new RoutingTools({
+    interpretRequirement: (system, input) => this.interpretRequirement(system, input),
     entry: () => this.routingFor(), pilot: () => this.routerPilot, config: () => this.config, roleDefinition: id => this.roles.get(id),
     verdict: trigger => this.routingVerdict(trigger),
     reference: trigger => this.quotedCalendar(trigger),
@@ -1272,7 +1274,8 @@ export class PaRuntime {
       lifecycle: this.digest.plans, access: this.taskPlanAccess, gate: (key, work) => this.gate(key, work) });
     const model = requirementModel(ctx, () => this.repos && this.workspaceBinding && this.config
       ? { repos:this.repos, binding:this.workspaceBinding, config:this.config } : null);
-    const understand = understandWith((system, input) => model(system, input, this.lifetime.signal));
+    this.interpretRequirement = (system, input) => model(system, input, this.lifetime.signal);
+    const understand = understandWith(this.interpretRequirement);
     this.desktopConversation = new DesktopConversation(understand);
     this.applications = new SkillApplications({
       understand,

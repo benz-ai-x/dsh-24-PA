@@ -9,6 +9,8 @@ export interface TodoInstruction {
   action: 'task_create' | 'task_update' | 'task_complete';
   timeZone: string;
   selector: string;
+  /** Earlier grants have no intent and must keep their original verification. */
+  intent?: 'create_self';
   summary?: string;
   due?: string;
   effect?: 'whole' | 'self';
@@ -349,12 +351,23 @@ function checkTitle(summary: string, hasDeadline: boolean, qualified: TopicLabel
   if (extra.test(text) || conditional.test(text) || indirect.test(text)) return clarify();
 }
 
-function creation(body: string, at: Date, timeZone: string) {
+function directWords(body: string) {
+  return body.trim().replace(/[。!！]+$/u, '').replace(/^(?:请|麻烦)?(?:帮我|替我|给我|为我)?/u, '').trim();
+}
+
+// Evidence for a write must cover the whole command. Only the calendar
+// conversion is derived. A model cannot choose a list, date, or revised title.
+function creation(words: string, at: Date, timeZone: string) {
+  const create = /^(?:在([^，,。:：]+?))?(?:记(?:一?个|一?条)?|新增|添加|创建|新建)(?:一?个|一?条)?待办(?:事项)?(?:[：:]|\s+)(.+)$/u.exec(words);
+  if (!create || (create[1] !== undefined && !create[1].trim())) return clarify();
+  const body = create[2]!;
+  let dueText = '';
   const [title, dueWords, extra] = body.split(/[,，]/u);
   let summary = title!.trim();
   let due: string | undefined;
   if (summary.startsWith('周五前')) {
-    const rest = summary.slice('周五前'.length).trim();
+    dueText = '周五前';
+    const rest = summary.slice(dueText.length).trim();
     // A relative period is not Friday itself. Keep 前往、前进 and other words
     // intact, but allow a new word such as 面试 after the deadline.
     if (!rest || /^(?:往|后|进|夕|期|端|台|任|面(?!试)|景|置|线|方|程)/u.test(rest)
@@ -368,12 +381,18 @@ function creation(body: string, at: Date, timeZone: string) {
   } else if (dueWords !== undefined) {
     const date = /^(?:截止(?:到|时间)?\s*(.+)|(.+?)\s*(?:截止|到期))$/u.exec(dueWords.trim());
     if (!date || extra !== undefined) return clarify();
-    due = deadline((date[1] ?? date[2])!.trim(), at, timeZone);
+    dueText = (date[1] ?? date[2])!.trim();
+    due = deadline(dueText, at, timeZone);
   }
-  // A prefix of a multi-label title must never gain a qualification that
-  // the source resolver cannot verify for the whole title.
-  checkTitle(summary, due !== undefined, topicLabel(summary, true));
-  return { summary, ...(due && { due }) };
+  if (!summary || summary.length > 500) return clarify();
+  return { summary, selector: create[1]?.trim() ?? '', dueText, ...(due && { due }) };
+}
+
+export function personalTodoEvidence(quote: string, at: Date, timeZone: string) {
+  if (!quote.trim() || quote.length > 800 || !Number.isFinite(at.getTime()) || !timeZone) return clarify();
+  const { dueText, ...fields } = creation(directWords(quote), at, timeZone);
+  const instruction: TodoInstruction = { action: 'task_create', intent: 'create_self', timeZone, ...fields };
+  return { instruction, evidence: { intent: instruction.intent, summary: fields.summary, selector: fields.selector, deadline: dueText } };
 }
 
 function selectWords(words: string) {
@@ -394,11 +413,13 @@ export function todoInstruction(action: string, quote: string, at: Date, timeZon
   // unmodified owner message, binding and delivered result before granting.
   const body = source === 'weixin' && (action === 'task_update' || action === 'task_complete')
     ? quote.trim().replace(/^(?:交办(?:编号)?\s*[:：]?\s*)?pa24-work-[a-zA-Z0-9_-]+(?:\s+|\s*[,，:：]\s*)/u, '') : quote;
-  const words = body.trim().replace(/[。!！]+$/u, '').replace(/^(?:请|麻烦)?(?:帮我|替我|给我|为我)?/u, '').trim();
+  const words = directWords(body);
   if (action === 'task_create') {
-    const create = /^(?:在([^，,。:：]+?))?(?:记(?:一?个|一?条)?|新增|添加|创建|新建)(?:一?个|一?条)?待办(?:事项)?(?:[：:]|\s+)(.+)$/u.exec(words);
-    if (!create || (create[1] !== undefined && !create[1].trim())) return clarify();
-    return { action, timeZone, selector: create[1]?.trim() ?? '', ...creation(create[2]!, at, timeZone) };
+    // Compatibility for previously stored instructions, never a fallback
+    // for a failed or ambiguous model response.
+    const { summary, selector, due } = creation(words, at, timeZone);
+    checkTitle(summary, due !== undefined, topicLabel(summary, true));
+    return { action, timeZone, selector, summary, ...(due && { due }) };
   }
   if (action === 'task_update') {
     const change = /^(.*?)的?(?:截止(?:日期|时间)?|到期日)(?:改到|改为|改成|调整到|设为|延到|延期到)(.+)$/u.exec(words);
@@ -414,7 +435,7 @@ export function todoInstruction(action: string, quote: string, at: Date, timeZon
   return clarify();
 }
 
-function todoDestination(config: SourceConfiguration, { selector, summary = '', due }: TodoInstruction) {
+function todoDestination(config: SourceConfiguration, { selector, summary = '', due, intent }: TodoInstruction) {
   const sources = config.entries.filter(s => s.domain === 'todo');
   const mappings = config.mappings.filter(m => m.domain === 'todo');
   const topic = summary.replace(/ +/gu, '');
@@ -445,6 +466,7 @@ function todoDestination(config: SourceConfiguration, { selector, summary = '', 
     }
     if (ids.size !== 1) return clarify();
     if (explicit) {
+      if (intent === 'create_self') return [...ids][0]!;
       // Explicit destination wins, but an unregistered phrase before 公司
       // or 项目 cannot hide an actor or a time qualifier.
       const label = topicLabel(summary, true);

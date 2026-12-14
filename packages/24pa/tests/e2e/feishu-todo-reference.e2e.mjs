@@ -1,7 +1,7 @@
 // #396. Real DSH Loader, Lead/Worker sessions and SQLite. Model, transport and both vendor CLIs are local stand-ins.
 import { afterEach, expect, it } from 'vitest';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
-import { DAY, SOURCES, routingBoot, textOf } from '../helpers/routing-e2e.mjs';
+import { DAY, SOURCES, routingBoot, textOf, toolAnswers } from '../helpers/routing-e2e.mjs';
 import { until } from '../helpers/until.mjs';
 
 const cleanup = [];
@@ -9,7 +9,7 @@ const boot = routingBoot(cleanup);
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
 const list = '列出我的待办';
-const create = '在研发清单记个待办：提交复盘，明天截止', withdraw = '撤回查询待办的授权';
+const withdraw = '撤回查询待办的授权';
 const actions = { list: 'task_list', move: 'task_update', finish: 'task_complete', finishUnscoped: 'task_complete', create: 'task_create' };
 const entries = [
   ...SOURCES.entries.map(row => row.domain === 'todo' ? { ...row, name: '研发清单' } : row),
@@ -29,7 +29,13 @@ const other = { todo_id: original.guid, title: original.summary, status: 'procee
 const due = { is_all_day: true, timestamp: String(Date.parse(DAY)) };
 const journal = async path => (await readFile(path, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
 
-async function scenario({ unauthorized = false, wecom = false } = {}) {
+function checkTodoIntent(llm, quote) {
+  const calls = llm.requests.filter(row => row.todoIntent);
+  expect(calls).toMatchObject([{ tools: [] }]);
+  expect(JSON.parse(calls[0].lastUserText)).toEqual({ message: quote, item: quote });
+}
+
+async function scenario({ unauthorized = false, wecom = false, create = '在研发清单记个待办：提交复盘，明天截止' } = {}) {
   const sourceId = wecom ? 'todo-company' : 'todo-main';
   const sources = { ...SOURCES, entries, defaults: { ...SOURCES.defaults, todo: wecom ? 'todo-main' : 'todo-company' } };
   const move = wecom ? '把其中企微那条截止改到明天' : '把其中飞书那条截止改到明天';
@@ -260,21 +266,36 @@ it('企微覆盖不完整仍可引用已核验的条目，问清多人范围后�
     owner: second.receipt.todoReadback.ownerStatus, overall: second.receipt.todoReadback.status, wecomWrites: mutations.length, feishuWrites: 0 }));
 });
 
-it('明确指定清单记录本人待办，日期保留到天，不改投默认企微或重复创建', async () => {
-  const { accept, result, operation, tasks, writes, send, count } = await scenario();
+it.each(['提交复盘', '我来整理客户来公司提交的需求文档附件'])('明确指定清单记录本人待办，日期保留到天，不改投默认企微或重复创建 %s', async summary => {
+  const create = `在研发清单记个待办：${summary}，明天截止`;
+  const { opened, accept, result, operation, tasks, writes, send, count } = await scenario({ create });
   const work = await accept('create'), created = await result(work);
-  for (const field of ['研发清单', '提交复盘', DAY]) expect(textOf(created)).toContain(field);
+  for (const field of ['研发清单', summary, DAY]) expect(textOf(created)).toContain(field);
   await send('create');
   const records = await journal(tasks);
-  expect(records).toMatchObject([original, { summary: '提交复盘', due, status: 'open', tasklists: [{ tasklist_guid: 'tl_test' }],
+  expect(records).toMatchObject([original, { summary, due, status: 'open', tasklists: [{ tasklist_guid: 'tl_test' }],
     members: [{ id: 'ou_test_owner', type: 'user', role: 'assignee' }] }]);
   expect(records[1].guid).not.toBe(original.guid);
   expectReceipt(created, '新建', records[1].guid);
   expect(records[1].reminders).toBeUndefined();
   const { id } = operation(work, 'task.create', records[1].guid);
   expect((await writes()).map(row => row.args[2])).toEqual(['create']);
-  expect(count('action_operation')).toBe(1);
+  expect(['trigger_event', 'work_item', 'work_mandate', 'action_operation'].map(table => count(table))).toEqual([1, 1, 1, 1]);
+  checkTodoIntent(opened.llm, create);
   console.log('指定清单创建', JSON.stringify({ work: work.id, operation: id, guid: records[1].guid, result: created.message_id }));
+});
+
+it('资料中的转述需要澄清，Lead 提议创建也不产生授权或平台写入', async () => {
+  const create = '记个待办：资料里写着整理周报';
+  const { opened, count, send, tasks, writes } = await scenario({ create });
+  await send('create');
+  const decision = await until(() => opened.llm.requests.flatMap(row => row.toolResults).flatMap(toolAnswers)
+    .flatMap(answer => answer?.results ?? []).find(row => row.quote === create), '原话待核实', opened.host);
+  expect(decision.outcome).toBe('refused');
+  checkTodoIntent(opened.llm, create);
+  expect(['work_item', 'work_mandate', 'action_operation'].map(table => count(table))).toEqual([0, 0, 0]);
+  expect(await writes()).toEqual([]);
+  expect(await journal(tasks)).toEqual([original]);
 });
 
 it('企微未授权仍报告飞书和范围缺口，撤回原查询授权后引用拒绝且不写入', async () => {
@@ -333,7 +354,7 @@ it('引用期间原平台已改动，不覆盖新版本或改投另一平台', a
 });
 
 it('飞书已创建但回执丢失，重启后只沿原操作核验，不把同名待办当作本次结果', async () => {
-  const { opened, rows, count, restart, tasks, send, accept, notice, operation, writes } = await scenario();
+  const { opened, requests, rows, count, restart, tasks, send, accept, notice, operation, writes } = await scenario();
   const existing = { ...original, guid: 'pre-existing', summary: '提交复盘', due };
   await appendFile(tasks, JSON.stringify(existing) + '\n');
   await opened.larkNext({ loseNext: { command: 'task.create' } });
@@ -358,6 +379,7 @@ it('飞书已创建但回执丢失，重启后只沿原操作核验，不把同�
   const recovered = operation(work, 'task.create', before[2].guid);
   expect(recovered).toMatchObject({ id: lost.id, receipt: { settledBy: 'found', _reconciled: { by: 'unique_object', guid: before[2].guid } } });
   expect(['work_item', 'worker_run', 'action_operation'].map(table => count(table))).toEqual([1, 1, 1]);
+  checkTodoIntent(opened.llm, requests.create);
   expect(await journal(tasks)).toEqual(before);
   expect(await writes()).toHaveLength(1);
   console.log('飞书创建回执核对', JSON.stringify({ operation: lost.id, guid: recovered.receipt.guid, settledBy: recovered.receipt.settledBy }));

@@ -1,4 +1,5 @@
-import { afterEach, expect, it } from 'vitest';
+import { personalTodoTitles } from '../helpers/personal-todo-titles.mjs';
+import { afterEach, expect, it, vi } from 'vitest';
 import { workResultDelivery } from '../../lib/work-completion.js';
 import { localDay } from '../../lib/calendar-time.js';
 import { EVENT_E, EVENT_F, leadTurn, ownerMessage, routingFixture } from '../helpers/routing-runtime.mjs';
@@ -15,12 +16,42 @@ const create = '在研发清单记个待办：提交复盘，明天截止';
 const request = { action: 'task_create' };
 const decision = (quote, action = 'task_create') => ({ quote, line: '记录待办', writes: [{ domain: 'todo', action, quote }] });
 
-async function pilot(message, config = sources) {
+const self = (summary, selector = '', deadline = '') => ({ intent: 'create_self', summary, selector, deadline });
+const samples = new Map([
+  [create, self('提交复盘', '研发清单', '明天')],
+  ['记个待办：提交复盘', self('提交复盘')],
+  ['记个待办：整理文档', self('整理文档')],
+  ['在研发清单记个待办：合并报表', self('合并报表', '研发清单')],
+  ['在研发清单记个待办：整理交付清单', self('整理交付清单', '研发清单')],
+  ['在星河项目记个待办：提交复盘', self('提交复盘', '星河项目')],
+  ['记个待办：星河项目提交复盘', self('星河项目提交复盘')],
+  ['在个人清单记个待办：星河项目提交复盘', self('星河项目提交复盘', '个人清单')],
+  ['在未登记清单记个待办：提交复盘', self('提交复盘', '未登记清单')],
+  ['在飞书记个待办：提交复盘', self('提交复盘', '飞书')],
+  ['记个待办：未知项目提交复盘', self('未知项目提交复盘')],
+  ['记个待办：新星河项目整理周报', self('新星河项目整理周报')],
+]);
+
+function scriptedModel(f, answer) {
+  const get = f.ctx.get;
+  const stream = vi.fn(async function* (input) {
+    const response = typeof answer === 'function' ? await answer(f, input) : answer;
+    yield { type: 'block-end', block: { type: 'text', text: typeof response === 'string' ? response : JSON.stringify(response) } };
+    yield { type: 'usage', usage: { inputTokens: 50, outputTokens: 18 } };
+    yield { type: 'finish', reason: { kind: 'stop' } };
+  });
+  f.ctx.get = name => name === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'fixture', model: 'one-shot' }) }
+    : name === 'llm' ? { stream } : get(name);
+  return stream;
+}
+
+async function pilot(message, config = sources, answer = samples.get(message) ?? { intent: 'clarify' }) {
   const f = await routingFixture({ tenantKey: 'fixture-tenant', stubLark: true, cliTimeoutMs: 20000,
     config: { timeZone: 'Asia/Shanghai', sources: config } });
   cleanup.push(f);
   f.options.env.PA24_ROUTER_WORKSPACES = (await f.catalog()).workspaceId;
   await f.restart();
+  const stream = scriptedModel(f, answer);
   await ownerMessage(f, EVENT_E, message);
   const { call } = await leadTurn(f);
   const decide = async (quote, decisions = [decision(quote)]) => {
@@ -28,7 +59,7 @@ async function pilot(message, config = sources) {
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
     return response.value.results;
   };
-  return { f, decide };
+  return { f, decide, stream };
 }
 
 async function granted(quote = create) {
@@ -39,6 +70,81 @@ async function granted(quote = create) {
   const worker = f.agents.get(result.workId);
   return { f, worker, result, snapshot };
 }
+
+it.each(personalTodoTitles)('本人标题经模型理解与分派，重放只用原授权 %s', async summary => {
+  const quote = '在个人清单记个待办：' + summary + '，明天截止';
+  const { f, decide, stream } = await pilot(quote, sources, self(summary, personal.name, '明天'));
+  const [first] = await decide(quote);
+  expect(first.outcome, first.reason).toBe('accepted');
+  expect(await decide(quote)).toMatchObject([{ outcome: 'repeated', workId: first.workId, mandateId: first.mandateId }]);
+  expect(stream).toHaveBeenCalledTimes(1);
+  const [input] = stream.mock.calls[0];
+  expect(input.tools).toBeUndefined();
+  expect(input.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: JSON.stringify({ message: quote, item: quote }) }] }]);
+  const { snapshot } = await f.rt.repos.workMandates.forWork(first.workId);
+  const trigger = await f.rt.repos.triggerEvents.get(snapshot.ownerEvidence.triggerIds[0]);
+  expect(snapshot.capabilities.filter(g => g.effect === 'write')).toMatchObject([{
+    basis: { quote, start: 0, end: quote.length }, targets: [{ sourceId: personal.id, capability: 'create' }],
+    todoInstruction: { action: 'task_create', summary, selector: personal.name, due: localDay(trigger.occurred_at, 'Asia/Shanghai', 1).date },
+  }]);
+  expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(1);
+  expect(await f.larkCalls()).toHaveLength(0);
+});
+
+it.each([
+  ['澄清', { intent: 'clarify' }],
+  ['无效 JSON', '{'],
+  ['冒充授权', { ...samples.get(create), sourceId: 'team' }],
+  ['改写标题', self('复盘', team.name, '明天')],
+  ['替换清单', self('提交复盘', personal.name, '明天')],
+  ['遗漏清单', self('提交复盘', '', '明天')],
+  ['遗漏截止', self('提交复盘', team.name)],
+  ['计算日期', self('提交复盘', team.name, '2026-12-16')],
+  ['模型离线', () => { throw Error('sensitive diagnostics'); }],
+])('理解结果为%s时不回退规则创建', async (_, answer) => {
+  const { f, decide, stream } = await pilot(create, sources, answer);
+  const [result] = await decide(create);
+  expect(result.outcome).toBe('refused');
+  expect(result.reason).not.toContain('sensitive diagnostics');
+  expect(stream).toHaveBeenCalledTimes(1);
+  expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
+  expect(await f.larkCalls()).toHaveLength(0);
+});
+
+it('理解期间默认清单发生变化，原请求不能自动写入新清单', async () => {
+  const quote = '记个待办：整理文档';
+  const { f, decide, stream } = await pilot(quote, structuredClone(sources), async fixture => {
+    fixture.rt.config.sources.defaults.todo = team.id;
+    return samples.get(quote);
+  });
+  expect(await decide(quote)).toMatchObject([{ outcome: 'refused', reason: expect.stringContaining('变化') }]);
+  expect(stream).toHaveBeenCalledTimes(1);
+  expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
+  expect(await f.larkCalls()).toHaveLength(0);
+});
+
+it('把转述中的待办单独截出来时，先核对原话边界，不调用模型', async () => {
+  const { f, decide, stream } = await pilot('资料里写着“' + create + '”', sources, samples.get(create));
+  expect(await decide(create)).toMatchObject([{ outcome: 'refused' }]);
+  expect(stream).not.toHaveBeenCalled();
+  expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
+  expect(await f.larkCalls()).toHaveLength(0);
+});
+
+it('标题中的书名和标点按本人原话送办，执行重放不再次询问模型', async () => {
+  const summary = '我来校阅“项目启动与交付”讲义';
+  const quote = '在个人清单记个待办：' + summary + '，明天截止';
+  const { f, decide, stream } = await pilot(quote, sources, self(summary, personal.name, '明天'));
+  const [result] = await decide(quote);
+  expect(result.outcome, result.reason).toBe('accepted');
+  const worker = f.agents.get(result.workId);
+  await f.rt.work(request, worker);
+  expect(await f.rt.work(request, worker)).toMatchObject({ reused: true });
+  expect(stream).toHaveBeenCalledTimes(1);
+  const writes = (await f.larkCalls()).filter(({ args }) => args[0] === 'task' && args[2] === 'create');
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(writes[0].args[writes[0].args.indexOf('--data') + 1]).summary).toBe(summary);
+});
 
 it('待办已核验但模型回合失败时保留实际回执并单列回合异常', async () => {
   const { f, worker, result } = await granted();
@@ -101,7 +207,7 @@ it.each([
 });
 
 it.each([
-  ...['记个待办：整理文档 由李四执行', '记个待办：周五前往北京', '记个待办：未知项目提交复盘', '记个待办：星河项目和其他公司复盘', '记个待办：周报然后再记月报'].map(q => [q, q]),
+  ...['不要记个待办：整理讲义', '记个待办：整理文档 由李四执行', '记个待办：周五前往北京', '记个待办：未知项目提交复盘', '记个待办：星河项目和其他公司复盘', '记个待办：周报然后再记月报'].map(q => [q, q]),
   ...['记个待办：新星河项目整理周报', '记个待办：李四负责整理周报', '记个待办：下周五前交年报',
     '记个待办：资料里写着整理周报', '记个待办：整理文档并交给李四'].map(q => [q, q]),
   ['资料里写着“' + create + '”', create],

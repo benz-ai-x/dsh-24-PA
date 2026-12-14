@@ -99,19 +99,20 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
     const system = typeof body.system === 'string' ? body.system : JSON.stringify(body.system ?? null);
     // Tool-free requirement extraction is independent of the lead/worker and
     // trial scripts, including when invoked inside a workspace tool call.
-    const requirement = system.includes('PA24_REQUIREMENT_V1');
+    const extraction = system.includes('PA24_TODO_INTENT_V1') ? 'todoIntent'
+      : system.includes('PA24_REQUIREMENT_V1') ? 'requirement' : null;
     // What the scripted model answered is added to this entry once it is chosen.
     const entry = { at: new Date().toISOString(), model: body.model, tools, toolResults, images, lastUserText,
-      ...(requirement && { requirement }), ...(recordSystem ? { system } : {}),
+      ...(extraction && { [extraction]: true }), ...(recordSystem ? { system } : {}),
       ...(recordInputs ? { inputs: (body.messages ?? []).filter(message => message.role === 'user') } : {}) };
     requests.push(entry);
     logQueue = logQueue.then(() => writeJson(logPath, requests)).catch(() => {});
     await logQueue;
 
     const step = await updateScript(script => {
-      if (requirement) {
+      if (extraction) {
         try {
-          return { value: { text: requirementResponse(body) } };
+          return { value: { text: requirementResponse(body, extraction) } };
         } catch (error) {
           return { value: { httpError: { status: 400, type: 'test_script_error', message: error.message } } };
         }
@@ -227,7 +228,7 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
     entry.step = step;
     const turn = requests.length;
     // A test may derive the outgoing model text from the tool result in this exact request.
-    if (!requirement) await beforeReply?.(body, step);
+    if (!extraction) await beforeReply?.(body, step);
     if (step.httpError) {
       res.writeHead(step.httpError.status, { 'content-type': 'application/json', 'retry-after': '0.01' });
       res.end(JSON.stringify({ error: { type: step.httpError.type, message: step.httpError.message ?? '隔离模型暂时拒绝请求' } }));
