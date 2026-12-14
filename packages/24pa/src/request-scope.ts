@@ -49,15 +49,24 @@ const routePrefix = '(?:请)?(?:只|仅)?';
 const namedRoute = routePrefix + route + deliveryNoun;
 // “把企微的定时推送暂停后发到飞书的通知也暂停” has two paused objects.
 const alsoPaused = namedRoute + '(?:也|请|先|暂时)*' + pause;
-const actionEnd = '[了吧啦！!\\s]*';
-const standalonePause = new RegExp('^\\s*' + alsoPaused + '(?:一下)?' + actionEnd + '$');
+const actionEnd = '[了吧啦\\s]*(?=[！!，]|$)';
+const standalonePause = new RegExp('^(?:先|暂时)?[把将]?' + alsoPaused + '(?:一下)?' + actionEnd);
+const pausedNotice = (clause: string) => standalonePause.test(clause.trim().replace(polite, ''));
 const continueVerb = '(?:请)?(?:仍然?)?(?:照常|照旧|继续|正常)(?:发送?|投递|推送|通知)';
 const keepSending = new RegExp('^' + continueVerb);
-export const continuedDestination = new RegExp('(?:^|，|' + conjunction + ')\\s*(' + channel + ')' + deliveryNoun + '\\s*' + continueVerb + actionEnd + '(?=，|$)');
+export const continuedDestination = new RegExp('(?:^|[！!，]|' + conjunction + ')\\s*(' + channel + ')' + deliveryNoun + '\\s*' + continueVerb + actionEnd);
+// Separate the instruction following a cancellation before checking its
+// own verb and restrictions. “取消后勿再发” cannot resume a route.
+const afterCancellation = /(?<=取消)(?=(?:之|以)?后|再)/;
+const deliveryHold = /停|终止|撤销|勿|禁|暂缓/;
+export const deliveryTarget = /(?:发送?|投递|推送|送达|sends?|deliver|post)[^，。,\n]{0,64}?(飞书|feishu|lark|企微|企业微信|wecom|个人微信|微信|wechat)/i;
 // Require a delivery verb paired with its own destination. A trailing
 // “给我” or “即可” does not change it. “发到飞书的…” names an object.
-const explicitDelivery = new RegExp('(?:' + routeVerb + '|发送?|投递|推送|送达)\\s*(?:我的)?' + channel
-  + '(?!的)|用' + channel + '(?:发送?|推送|投递)');
+const sendVia = new RegExp('用' + channel + '(?:发送?|推送|投递)');
+function explicitDelivery(text: string) {
+  const target = deliveryTarget.exec(text);
+  return sendVia.test(text) || !!target && text[target.index + target[0].length] !== '的';
+}
 const pauseList = new RegExp('^(?:先|暂时)?[把将][^把将]*?' + pauseAfterDelivery + '(?:(?:后再?|再)' + alsoPaused + ')?');
 const nextDelivery = new RegExp('(?:(?<=' + pause + ')(?:后再?|再)(?!' + alsoPaused + ')'
   + '|(?:后再?|(?<=' + channel + ')再)(?!' + namedRoute + '))'
@@ -228,7 +237,7 @@ export const local = /(?:仅|只)(?:在|限于|留在)?(?:本地|工作区)|(?:�
 export function deliveryScope(clauses: string[]) {
   // “发到飞书并停止定时推送到企微” has two independent predicates.
   // Use the same split for the destination and the exclusions, in either order.
-  const paused = (c: string) => pausedDelivery.test(c.replace(reportReference,'')) || standalonePause.test(c);
+  const paused = (c: string) => pausedDelivery.test(c.replace(reportReference,'')) || pausedNotice(c);
   const splitActions = (part: string) => {
     if (negative.test(part) || !paused(part)) return [part];
     // Keep the entire object of a trailing pause, including its internal “再”.
@@ -238,7 +247,7 @@ export function deliveryScope(clauses: string[]) {
     return [list, ...action.slice(list.length).split(nextDelivery)];
   };
   const parts = clauses.flatMap(c => !paused(c) ? [c] : c.split(actionBoundary).flatMap(splitActions).flatMap(action => {
-    if (pauseList.test(action.trim().replace(polite,'')) || standalonePause.test(action)) return [action];
+    if (pauseList.test(action.trim().replace(polite,'')) || pausedNotice(action)) return [action];
     const pieces = action.split(leadingPause);
     // A second named object can contain modifiers. Keep it with the pause
     // until the next action instead of inferring a new positive instruction.
@@ -250,7 +259,7 @@ export function deliveryScope(clauses: string[]) {
       // Check only this object's predicate. “通知统一改发到飞书” changes the
       // destination, while “通知和发到个人微信的提醒” continues the list.
       const rest = tail.slice(object[0].length);
-      const predicate = rest.split(listBoundary, 1)[0]!.split(/(?<=取消)(?=(?:之|以)?后|再)/, 1)[0]!;
+      const predicate = rest.split(listBoundary, 1)[0]!.split(afterCancellation, 1)[0]!;
       // Only the new instruction supplies a destination. A channel inside
       // “原来发到个人微信的通知” describes the old delivery.
       if (sending.test(predicate) && names.some(name => channels[name].test(predicate))) {
@@ -266,8 +275,8 @@ export function deliveryScope(clauses: string[]) {
       const following = rest.slice(predicate.length);
       const next = following.match(nextObject)?.[0];
       const resume = negative.test(predicate) && !negative.test(following) && !pauseVerb.test(following)
-        && !/停|终止|撤销/.test(following)
-        && (next ? keepSending.test(following.slice(next.length).trim()) : explicitDelivery.test(following));
+        && !deliveryHold.test(following)
+        && (next ? keepSending.test(following.slice(next.length).trim()) : explicitDelivery(following));
       pieces[i-1] += resume ? object[0] + predicate : tail;
       pieces[i] = resume ? following : '';
     }

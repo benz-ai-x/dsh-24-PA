@@ -1,4 +1,4 @@
-import { actionBoundary, channels, continuedDestination, dateOrTime, deliveryOption, deliveryScope, listBoundary, local, negative, oneOff, pausedRoutes, polite, remainingRequest, reportFrequency, reportGeneration, reportTitle, sending, separateRestrictions, sourceNames } from './request-scope.js';
+import { actionBoundary, channels, continuedDestination, dateOrTime, deliveryOption, deliveryScope, deliveryTarget, listBoundary, local, negative, oneOff, pausedRoutes, polite, remainingRequest, reportFrequency, reportGeneration, reportTitle, sending, separateRestrictions, sourceNames } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
@@ -157,7 +157,7 @@ export function composeRequest(value: unknown, zone: string, preferred: AppSched
   const time = actions.some(c => stopGeneration.test(c)) ? undefined : suggestedTime(text);
   const { allowed, excluded } = deliveryScope(clauses);
   const via = deliveryVia.exec(allowed);
-  const destination = via?.[1] ?? via?.[2] ?? /(?:发送?|投递|推送|送达|sends?|deliver|post)[^，。,\n]{0,64}?(飞书|feishu|lark|企微|企业微信|wecom|个人微信|微信|wechat)/i.exec(allowed)?.[1]
+  const destination = via?.[1] ?? via?.[2] ?? deliveryTarget.exec(allowed)?.[1]
     ?? continuedDestination.exec(allowed)?.[1] ?? '';
   const candidate = channels.feishu.test(destination) ? 'feishu' : channels.wecom.test(destination) ? 'wecom' : destination ? 'weixin' : null;
   const channel = candidate && !excluded.includes(candidate) ? candidate : excluded.length ? 'none' : preferred;
