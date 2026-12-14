@@ -37,6 +37,7 @@ export interface DesktopItem {
   workId?: string;
   planId?: string;
   briefSchedule?: AppSchedule;
+  excludedChannels?: ('feishu' | 'wecom' | 'weixin')[];
 }
 
 type Origin = 'chat' | 'panel';
@@ -128,7 +129,7 @@ const scoped = 'owner_open_id = $1 and session_id = $2';
 const outdated = () => new Error('交办已在别处修改，请刷新并核对最新内容。');
 const locked = () => new Error('事项已由业务受理，不能用本地撤销修改。请先核对原回执，再单独预览和确认变更。');
 const present = (value: unknown): value is string => typeof value === 'string' && !!value.trim() && !value.includes('\0');
-const fields = new Set(['id', 'kind', 'title', 'date', 'time', 'end', 'defaultMinutes', 'reminderMinutes', 'repeat', 'target', 'sourceId', 'quote', 'destinationId', 'done', 'paused', 'body', 'workId', 'planId', 'briefSchedule']);
+const fields = new Set(['id', 'kind', 'title', 'date', 'time', 'end', 'defaultMinutes', 'reminderMinutes', 'repeat', 'target', 'sourceId', 'quote', 'destinationId', 'done', 'paused', 'body', 'workId', 'planId', 'briefSchedule', 'excludedChannels']);
 const ids = (step: DesktopStep) => [...new Set([...step.before, ...step.after].map(item => item.id))];
 const bound = (item?: DesktopItem) => !!(item?.workId || item?.planId);
 const key = (scope: DesktopScope) => [scope.owner, scope.sessionId];
@@ -155,6 +156,9 @@ function validate(item: DesktopItem) {
       || !Number.isSafeInteger(item.defaultMinutes) || item.defaultMinutes < 1 || item.defaultMinutes > 1440
       || clockMinutes(item.end) - clockMinutes(item.time) !== item.defaultMinutes))
     || (item.repeat !== undefined && !['daily', 'weekdays'].includes(item.repeat))
+    || (item.excludedChannels !== undefined && (item.kind !== 'brief' || !Array.isArray(item.excludedChannels)
+      || !item.excludedChannels.length || item.excludedChannels.length !== new Set(item.excludedChannels).size
+      || item.excludedChannels.some(channel => !['feishu', 'wecom', 'weixin'].includes(channel))))
     || (item.briefSchedule !== undefined && (item.kind !== 'brief'
       || !isDeepStrictEqual(applicationSchedule(item.briefSchedule, ''), item.briefSchedule)))
     || (item.target !== undefined && !['feishu', 'wecom'].includes(item.target))

@@ -7,12 +7,11 @@ beforeEach(async () => {
   const { rt, ctx, agents } = f;
   await rt.start();
   await rt.bind(await f.workspace('materials', { storage: 'sqlite' }));
-  const workspaceBinding = rt.workspaceBinding;
+  const { workspaceBinding, workspace: { localSessionId: sessionId, configVersion } } = rt.snapshot();
   desk = (op, args = {}) => rt.desktopWorkspace({ workspaceBinding, op, ...args });
   const proposal = await desk('goal_preview', { text: '帮我接入听记和腾讯文档', expectedRevision: 0, requestId: 'setup' });
   [item] = (await desk('goal_save', { ...proposal, expectedRevision: 0, confirm: true })).state.items;
-  const sessionId = rt.localSessionId;
-  request = { workspaceBinding, app: 'qwennote', reference: 'meeting', goalId: item.sourceId, configVersion: rt.connectionVersion() };
+  request = { workspaceBinding, app: 'qwennote', reference: 'meeting', goalId: item.sourceId, configVersion };
   sample = patch => rt.applicationSample({ ...request, ...patch }, new AbortController().signal);
   agent = agents.get(sessionId);
   events = [{ type: 'session/title', data: {} }, { type: 'session/end-seed', data: {} },
@@ -77,7 +76,7 @@ it('取消、超时、切换资料或交办、换配置及暂缓后恢复均使�
   expect(select).not.toHaveBeenCalled();
 });
 
-it('恢复前逐项复核原身份、目录、登记与角色，拒绝不同工作区、归档、子会话、远程和已换登记的会话', async () => {
+it('恢复前逐项复核原身份、目录、登记与角色，拒绝不同工作区、归档、子会话和已换登记的会话', async () => {
   const blocked = async () => expect((await sample()).state).toBe('sessionBlocked');
   const header = agent.session.header;
   for (const patch of [{ cwd: '/elsewhere' }, { parentSession: 'parent' }, { origin: 'subagent' }, { isSeeded: true }, { agentPreset: 'standard' }]) {
@@ -91,12 +90,15 @@ it('恢复前逐项复核原身份、目录、登记与角色，拒绝不同工�
   f.ctx.workspaceRegistry.archivedSessionIds.push(agent.id);
   await blocked();
   f.ctx.workspaceRegistry.archivedSessionIds = [];
-  const remote = vi.spyOn(f.rt.weixin, 'remote').mockImplementation(id => id === agent.id ? { enabled: false } : null);
-  await blocked();
-  remote.mockRestore();
   const { token } = await sample();
   await f.rt.repos.workspaceState.save(hostWorkspace.path, { localSessionId: 'other-local' });
   expect((await restore(token)).state).toBe('sessionBlocked');
+  expect(select).not.toHaveBeenCalled();
+});
+
+it('即使当前登记与原会话编号一致，也不恢复已登记的远程身份', async () => {
+  f.rt.weixin.register([{ session_id: agent.id, state: 'retired', enabled: false }]);
+  expect((await sample()).state).toBe('sessionBlocked');
   expect(select).not.toHaveBeenCalled();
 });
 

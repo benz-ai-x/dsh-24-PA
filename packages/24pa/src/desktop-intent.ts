@@ -63,7 +63,7 @@ export function desktopGaps(items: DesktopItem[]) {
       else if (items.some(other => other.id !== item.id && other.kind === 'event' && other.date === item.date &&
         other.time && other.end && item.time! < other.end && item.end! > other.time)) gap('与另一项日程重叠，请核对时间。');
     }
-    if (item.kind === 'brief' && !item.briefSchedule && (!item.time || !item.repeat || !item.target)) gap('请补充晨报时间、频率和本人接收渠道中缺少的部分。');
+    if (item.kind === 'brief' && !item.briefSchedule && (!item.time || !item.repeat || !item.target && !item.excludedChannels?.length)) gap('请补充晨报时间、频率和本人接收渠道中缺少的部分。');
     if (item.target && item.kind !== 'access' && items.some(other => other.kind === 'access' && other.target === item.target && other.paused)) {
       gap('对应应用已暂缓，草稿保留。');
     }

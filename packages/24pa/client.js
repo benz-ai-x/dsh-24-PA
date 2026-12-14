@@ -433,6 +433,7 @@ window.__ModuleLoader__.load({
           const text = String(value ?? '');
           if (!/[\u3400-\u9fff]/.test(text) || displayLocale() !== 'en-US') return text;
           if (deskMessages.has(text)) return deskMessages.get(text);
+          if (/个人应用目前只能读取日程和待办/.test(text)) return 'Personal apps can only read calendar events and tasks. Choose one or both and remove other sources before trying again.';
           const pending = /^已生成待审版本 (v\d+) 并回读确认；等待本人在飞书审核卡上批准或退回。$/.exec(text);
           if (pending) return `Created and verified ${pending[1]}. Approve or return it using the Feishu review card.`;
           const reviewed = /^(v\d+) (.+)$/.exec(text);
@@ -7347,12 +7348,19 @@ window.__ModuleLoader__.load({
           wecom:L('企业微信','WeCom'), feishu:L('飞书','Feishu'), weixin:L('个人微信','WeChat'),
           minutes:L('听记','Meeting notes'), docs:L('腾讯文档','Tencent Docs'), voice:L('语音试听','Voice sample')
         })[step.title] || step.title;
+        // Scope, evidence and the action for each step must refer to the same service.
+        const goalService = item => item.kind === 'brief' ? 'brief' : ({
+          calendar:'wecomRead', todo:'wecomRead', 'feishu-calendar':'feishuRead', 'feishu-todo':'feishuRead',
+          minutes:'sample', docs:'sample',
+        })[item.title] || item.title;
         function goalScope(step) {
-          if (step.kind === 'brief') return [deskWhen(step), step.target && deskApp(step.target),
+          const service = goalService(step);
+          if (service === 'brief') return [deskWhen(step), step.target && deskApp(step.target),
+            step.excludedChannels?.length && !step.target && !step.briefSchedule && L('只保存在工作区','Save in workspace only'),
             L('只留草稿，启用时另行确认','Draft only. Scheduling requires separate confirmation.')].filter(Boolean).join(' · ');
-          if (['calendar','todo'].includes(step.title)) return L('仅本次读取，先核对本人、企业和机器人','One-time read. Check your account, company and bot first.');
-          if (step.title.startsWith('feishu-')) return L('只核对指定来源的读取范围，不申请写入','Check read access to the selected source only. No write access.');
-          if (['minutes','docs'].includes(step.title)) return L('只核对你选的一份资料，可暂缓','Check one selected item. You can defer.');
+          if (service === 'wecomRead') return L('仅本次读取，先核对本人、企业和机器人','One-time read. Check your account, company and bot first.');
+          if (service === 'feishuRead') return L('只核对指定来源的读取范围，不申请写入','Check read access to the selected source only. No write access.');
+          if (service === 'sample') return L('只核对你选的一份资料，可暂缓','Check one selected item. You can defer.');
           if (step.title === 'voice') return L('仅试听，不投递。也可保留文字','Listen without sending. Text is also available.');
           if (step.title === 'weixin') return L('本人私聊核验，可稍后连接','Check your own direct chat. You can defer.');
           return L('先核对本人身份，不读取日程或待办','Check identity only. No calendar or task reads.');
@@ -7362,10 +7370,13 @@ window.__ModuleLoader__.load({
           return h('section', { className:'pa24-desk-box','data-testid':'goal-preview',tabIndex:-1 },
             h('h2', {id:'desk-title'}, L('这样安排，可以吗？','Does this look right?')),
             h('p',{className:'pa24-muted'},preview.text),
-            preview.steps.map(step => {
+            assessGoal(helpers, preview.steps, data).map(({item:step, done, pending}) => {
               const access = data?.access?.find(row => row.platform === 'wecom' && row.domain === step.title);
               return h('div',{key:step.id,className:'pa24-desk-item'},
-                h('strong',null,goalName(step)),h('p',null,goalScope(step)),
+                h('strong',null,goalName(step)),step.kind === 'goal' && h('small',{className:'pa24-muted'},' · ',
+                  done ? L('沿用已核验项','Already verified') : step.paused ? L('已暂缓','Deferred')
+                    : pending ? L('待核对回执','Check receipt') : L('需核对，可暂缓','Review or defer')),
+                h('p',null,goalScope(step)),
                 access && h('small',{className:'pa24-muted'},accessReason(access)));
             }),
             h('p',{className:'pa24-meta'},L('沿用已核验的连接。确认只保存交办，可以逐项暂缓。登录、读取和定时分别由你决定。',
@@ -7377,35 +7388,47 @@ window.__ModuleLoader__.load({
         }
         const goalMember = row => row.kind === 'goal' || row.kind === 'brief' && row.sourceId?.startsWith('goal-');
         function requestedSteps(helpers, id, data, delivery) {
-          const { desktop, state } = helpers;
+          const { desktop } = helpers;
           const members = desktop?.items.filter(goalMember) || [];
           const current = members.find(row => row.sourceId === id) || members.at(-1);
           if (!current) return [];
+          const group = desktop.items.filter(row => row.sourceId === current.sourceId && ['goal','brief'].includes(row.kind));
+          return assessGoal(helpers, group, data, delivery);
+        }
+        function assessGoal({desktop, state, config}, group, data, delivery) {
           const verified = key => data?.proofs?.[key]?.state === 'verified';
-          const steps = desktop.items.filter(row => row.sourceId === current.sourceId && ['goal','brief'].includes(row.kind)).map(item => {
-            const key = item.title, platform = key.split('-')[0];
-            const proof = goalEvidence(desktop.wecomRead?.[key],current.sourceId);
+          const feishuDelivery = group.some(row => row.kind === 'brief' && row.target === 'feishu');
+          const steps = group.map(item => {
+            const key = item.title, service = goalService(item);
+            const platform = service === 'feishuRead' ? 'feishu' : service;
+            const proof = goalEvidence(desktop.wecomRead?.[key],item.sourceId);
             const read = proof?.state === 'verified' && proof.result;
-            const sample = desktop.goalProofs?.[current.sourceId]?.[key];
-            const message = data?.messages?.[platform], reply = message?.reply;
-            const access = data?.access?.filter(row => row.platform === 'feishu' && row.domain === key.slice(7)) || [];
+            const sample = desktop.goalProofs?.[item.sourceId]?.[key];
+            const messaging = service === 'weixin' || service === 'feishu' && feishuDelivery;
+            const message = messaging ? data?.messages?.[platform] : null, reply = message?.reply;
+            const answered = !message?.simulated && ['accepted','owner'].includes(reply?.state) && !!reply.receivedAt;
+            const access = service === 'feishuRead' ? data?.access?.filter(row => row.platform === 'feishu' && row.domain === key.slice(7)) || [] : [];
             let done = false, reason = proof?.reason;
             const plan = item.planId && item.planId === delivery?.id ? delivery : null;
             if (item.kind === 'brief') done = !!plan?.active && !plan.pending && !plan.failed;
-            else if (key === 'calendar' || key === 'todo') done = !!read?.complete;
+            else if (service === 'wecomRead') done = !!read?.complete;
             else if (key === 'weixin') {
               const wx = state.weixin;
-              done = !!wx?.binding?.enabled && wx.phase === 'polling' && !!wx.binding.session_ready &&
-                !message?.simulated && ['accepted','owner'].includes(reply?.state) && !!reply.receivedAt;
+              done = !!wx?.binding?.enabled && wx.phase === 'polling' && !!wx.binding.session_ready && answered;
             } else if (key === 'wecom') done = !data?.changed && verified('wecom.identity');
-            else if (key === 'feishu') done = !data?.feishuChanged && verified('feishu.identity') && verified('feishu.application');
-            else if (key.startsWith('feishu-')) {
+            else if (key === 'feishu') {
+              const connected = config?.mode === 'feishu' && state.transport?.connected && state.transport.name !== 'fake';
+              done = !data?.feishuChanged && verified('feishu.identity') && verified('feishu.application')
+                && (!feishuDelivery || connected && message?.credentials && answered);
+              if (reply?.state === 'stale') reason = 'expired';
+            }
+            else if (service === 'feishuRead') {
               done = !data?.feishuChanged && access.length > 0 && access.every(r => r.sourceId && r.reason === 'ready' && r.sourceState === 'verified' && r.checkedAt);
               reason = access.find(r => r.reason !== 'ready')?.reason;
             } else done = sample?.state === (key === 'voice' ? 'generated' : 'read');
             const pending = plan?.pending || ['pending','unknown'].includes(reply?.state);
             const blocked = plan && (!plan.active || plan.failed) || proof?.state === 'blocked' || reason === 'changed' || data?.[platform === 'feishu' ? 'feishuChanged' : 'changed'] && ['wecom','feishu'].includes(platform);
-            return { item, read, reply, access, sample, done: !item.paused && done,
+            return { item, read, reply, access, sample, pending, done: !item.paused && done,
               status:item.paused ? L('已暂缓','Deferred') : done ? item.planId ? L('已关联计划','Scheduled') : L('已核对','Verified')
                 : pending ? L('待核对回执','Check receipt') : reason === 'expired' || proof?.state === 'stale' ? L('待续期','Renew access')
                 : blocked ? L('受阻','Blocked') : read ? L('部分结果','Partial') : null };
@@ -7440,10 +7463,10 @@ window.__ModuleLoader__.load({
             deskButton(selected ? L('返回当前步骤','Back to current step') : L('返回原交办','Return to request'),() => inspect(null)));
         }
         function ConnectionStep({ helpers, step, links, brief, inspect }) {
-          const {item,reply,access} = step, key = item.title;
+          const {item,reply,access} = step, key = item.title, service = goalService(item);
           const {data,check,busy,wait} = links;
           const disabled = helpers.offline || helpers.sending || !!busy;
-          if (key === 'calendar' || key === 'todo') return h(WecomRead,{helpers,service:key,goalId:item.sourceId,receiptsOnly:step.done});
+          if (service === 'wecomRead') return h(WecomRead,{helpers,service:key,goalId:item.sourceId,receiptsOnly:step.done});
           if (key === 'weixin') return h('div',null,
             h('p',null,!reply || reply.state === 'no_activity' || reply.state === 'stale'
               ? L('用本人微信私聊发送「连上了吗」，等收到回复后核对收发记录。','Send “连上了吗” from your private WeChat chat, then check the original reply receipt.')
@@ -7452,8 +7475,8 @@ window.__ModuleLoader__.load({
           if (key === 'voice') return brief ? h(MorningPreview,{helpers,item:brief,voiceStep:true,voiceItem:item,inspect}) :
             deskButton(L('检查语音服务','Check voice service'),() => helpers.openPreferences('voice'));
           if (!data) return wait;
-          if (key === 'minutes' || key === 'docs') return h(ApplicationSample,{key:data.configVersion,helpers,data,app:key,goalId:item.sourceId,refreshing:links.refreshing});
-          const platform = key.startsWith('feishu') ? 'feishu' : 'wecom';
+          if (service === 'sample') return h(ApplicationSample,{key:data.configVersion,helpers,data,app:key,goalId:item.sourceId,refreshing:links.refreshing});
+          const platform = service === 'feishuRead' ? 'feishu' : service;
           const component = data.components?.[platform]?.state || data.connectors?.[platform];
           const changed = platform === 'feishu' ? data.feishuChanged : data.changed;
           return h('div',{className:'pa24-desk-column'},
@@ -7464,6 +7487,9 @@ window.__ModuleLoader__.load({
             access.map((row,i) => h('p',{key:i},sourceLabel(row),' · ',accessReason(row))),
             key === 'feishu' && brief?.target === 'feishu' &&
               h('p',null,L('飞书用于接收晨报，只需消息连接。日历、待办和文档授权可以跳过。','Receiving a brief only needs messaging. Skip calendar, tasks and documents.')),
+            key === 'feishu' && brief?.target === 'feishu' && !step.done && h('p',null,step.pending
+              ? L('请核对原消息的回复回执，无需重复发送。','Review the original reply receipt. Do not resend.')
+              : L('连接机器人后，用本人飞书私聊核对收发记录。','After connecting the bot, verify the reply to your own direct message in Feishu.')),
             h('div',{className:'pa24-row'},
               deskButton(L('核对账号与授权','Check account and access'),() => helpers.openApps(platform),{className:'pa24-primary'}),
               platform === 'wecom' && deskButton(L('核验真人和机器人','Verify account and bot'),() => check('wecom.identity'),{disabled}),
@@ -7745,7 +7771,9 @@ window.__ModuleLoader__.load({
               preview.existingPlanId ? deskButton(L('打开原计划', 'Open existing schedule'), () => helpers.openPlan(preview.existingPlanId))
               : deskButton(trial ? L('确认试运行','Start trial') : L('确认启用定时','Enable schedule'), accept,
                 { disabled: disabled || !trial && (!!preview.grant || !!preview.missing?.length), 'data-testid':'studio-confirm' }),
-              deskButton(L('返回修改','Back to editing'), cancel, { disabled:helpers.sending })));
+              deskButton(L('返回修改','Back to editing'), cancel, { disabled:helpers.sending }),
+              deskButton(L('返回页头','Back to navigation'), () => document.querySelector('.pa24-app-nav [aria-pressed="true"]')?.focus(),
+                {className:'pa24-quiet','data-testid':'studio-nav'})));
         }
         function StudioRun({ helpers, id }) {
           const binding = helpers.state.workspaceBinding;

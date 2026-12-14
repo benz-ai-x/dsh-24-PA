@@ -47,7 +47,10 @@ export class DesktopConversation {
   }
 
   async run(scope: DesktopContext, input: Input, message?: OwnerMessage) {
-    const state = await this.read(scope);
+    // Always project transient choices from the stored snapshot. Spreading
+    // an earlier view would put its cancelled goalPreview back in the reply.
+    const stored = await desktopRead(scope);
+    const state = this.view(scope, stored);
     scope.active();
     const identity = idOf(scope);
     const goalScope = identity + ':' + state.revision;
@@ -103,7 +106,7 @@ export class DesktopConversation {
       if (message && !state.goalPreview && input.previewId === undefined) return { steps: [], cancelled: true, external: false };
       this.goals.matching(goalScope, message ? input.previewId ?? state.goalPreview?.requestId : requestId, message?.id);
       this.goals.clear();
-      return { state: this.view(scope, state), cancelled: true, external: false };
+      return { state: this.view(scope, stored), cancelled: true, external: false };
     }
     if (message && op === 'goal' && prepareGoal.test(message.text)) {
       const preview = this.goals.matching(goalScope, input.previewId ?? state.goalPreview?.requestId, message.id);
@@ -137,7 +140,7 @@ export class DesktopConversation {
       if (message && step.needConfirm) {
         await acknowledge('等待本人确认范围');
         this.pending = { identity, revision: state.revision, reversal: op };
-        return { state: this.view(scope, state), needsConfirmation: true };
+        return { state: this.view(scope, stored), needsConfirmation: true };
       }
       if (!message && step.id !== input.stepId) throw stale();
       const next = await desktopReverse(scope, { origin, expectedRevision, requestId, direction: op,
@@ -166,7 +169,7 @@ export class DesktopConversation {
       if (!applyAllNamedMatches && choice.options.length > 1) {
         await acknowledge('等待选择事项');
         this.pending = { identity, revision: state.revision, choice };
-        return { state: this.view(scope, state), needsChoice: true };
+        return { state: this.view(scope, stored), needsChoice: true };
       }
       return commit('调整 · ' + choice.options.map(o => o.before.title).join('、'), replace(choice.options.map(o => o.after)));
     }

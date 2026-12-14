@@ -155,8 +155,9 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   if (requestedId && (!original || item && requestedId !== item.planId)) throw changed();
   const wantsVoice = item?.target === 'feishu' && state.items.some(i =>
     i.kind === 'goal' && i.sourceId === item.sourceId && i.title === 'voice' && !i.paused);
+  const preferredChannel = original || item?.excludedChannels?.length ? 'none' : config.preferences?.notify ?? 'none';
   const stored = applicationSchedule({ voice: wantsVoice, ...item?.briefSchedule, repeat:item?.repeat ?? item?.briefSchedule?.repeat ?? 'weekdays',
-    time:item?.time ?? item?.briefSchedule?.time ?? '08:00', channel:item?.target ?? item?.briefSchedule?.channel ?? (original ? 'none' : config.preferences?.notify ?? 'none') }, config.timeZone);
+    time:item?.time ?? item?.briefSchedule?.time ?? '08:00', channel:item?.target ?? item?.briefSchedule?.channel ?? preferredChannel }, config.timeZone);
   const view = async (plan: TaskPlanRow | undefined = original) => ({
     workspaceBinding, voice, revision:state.revision, itemId:item?.id, timeZone:config.timeZone,
     schedule:stored,

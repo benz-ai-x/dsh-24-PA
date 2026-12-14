@@ -261,11 +261,13 @@ it('只查企微按原交办区分查全为空和部分结果。返回旧交办�
 });
 
 it('只用飞书按日程、待办分开核对。登录不等于可读，组件待加载无需重装，换号后撤销旧进度', async () => {
+  links.messages.feishu = { reply: { state: 'unknown', receivedAt: checkedAt } };
   links.connectors.feishu = 'missing';
   links.components.feishu = { cli: 'missing', state: 'pending' };
   links.proofs = { 'feishu.identity': verified, 'feishu.application': verified };
   await refresh();
   await submit(2);
+  expect(progress().textContent).not.toContain('待核对回执');
   count(0, 3);
   expect(progress().textContent).not.toMatch(/企微|个人微信/);
   expect(current().textContent).toContain('无需重复安装');
@@ -295,9 +297,42 @@ it('只用飞书按日程、待办分开核对。登录不等于可读，组件�
 
 function verifiedChannels() {
   links.proofs = { 'feishu.identity': verified, 'feishu.application': verified };
+  snapshot.workspace.config = { ...snapshot.workspace.config, mode: 'feishu' };
+  snapshot.transport = { connected: true, name: 'feishu' };
+  links.messages.feishu = { credentials: true, simulated: false, reply: { state: 'accepted', receivedAt: checkedAt, checkedAt } };
   snapshot.weixin = { phase: 'polling', binding: { enabled: true, session_ready: true } };
   links.messages.weixin = { reply: { state: 'accepted', receivedAt: checkedAt, checkedAt } };
 }
+it('飞书收晨报需实际消息证据，旧应用匹配、模拟消息、断线和未知回执均不计完成', async () => {
+  await submit(0);
+  await click('goal-later');
+  await click('goal-later');
+  links.proofs = { 'feishu.identity': verified, 'feishu.application': verified };
+  await refresh();
+  count(0, 5);
+  verifiedChannels();
+  delete links.messages.weixin;
+  links.messages.feishu.reply.state = 'unknown';
+  await refresh();
+  count(0, 5);
+  expect(rows()[2].textContent).toContain('待核对回执');
+  expect(current().textContent).toContain('无需重复发送');
+  links.messages.feishu.reply.state = 'accepted';
+  links.messages.feishu.simulated = true;
+  await refresh();
+  count(0, 5);
+  links.messages.feishu.simulated = false;
+  snapshot.transport.connected = false;
+  await refresh();
+  count(0, 5);
+  snapshot.transport.connected = true;
+  await refresh();
+  count(1, 5);
+  links.feishuChanged = true;
+  await refresh();
+  count(0, 5);
+  expect(calls('action')).toHaveLength(0);
+});
 it('个人微信仅凭连接、无本人私聊、模拟回复或未知回执不算完成，平台接收也不宣称本人已读', async () => {
   await submit(0);
   await click('goal-later');

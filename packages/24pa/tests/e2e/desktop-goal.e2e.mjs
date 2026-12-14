@@ -43,26 +43,65 @@ it('S61 同一本地本人会话先问环境、选择接入、修改晨报、两
     const preview = (await read()).goalPreview;
     expect(preview.steps.map(row => row.title)).toEqual(['wecom','feishu']);
     expect((await read()).items).toEqual([]);
-    await change('goal_cancel', { requestId:preview.requestId, expectedRevision:0 });
+    const cancelPanel = async requestId => {
+      const result = await change('goal_cancel', { requestId, expectedRevision:0 });
+      expect(result).toMatchObject({ cancelled:true, external:false, state:{ items:[], revision:0 } });
+      expect(result.state).not.toHaveProperty('goalPreview');
+    };
+    await cancelPanel(preview.requestId);
     expect((await read()).goalPreview).toBeUndefined();
     expect(await say('不要接入')).toContain('"cancelled":true');
     expect((await read()).goalPreview).toBeUndefined();
+    for (const text of [
+      '帮我看看飞书接入了没？', '我不希望接入飞书和企微', '每周五只用飞书查日程和文档做周报',
+      'Do not connect meeting notes or Tencent Docs.', 'Did you connect Feishu yet?',
+    ]) {
+      expect((await change('goal_preview', { text, requestId:randomUUID(), expectedRevision:0 })).steps).toEqual([]);
+      expect(await say(text)).toContain('"steps":[]');
+      expect(await read()).not.toHaveProperty('goalPreview');
+    }
+    // The three original requests, the four built-in examples in both
+    // languages, then alternate wording and exclusions through both entries.
+    const full = ['calendar','todo','feishu','weixin','工作晨报'];
+    const materials = ['calendar','todo','feishu','weixin','minutes','docs','voice','工作晨报'];
+    const feishu = ['feishu-calendar','feishu-todo','工作晨报'];
+    const original = '先查企微日程和待办，以后工作日早八点把晨报发到飞书';
     const cases = [
       ['帮我接入飞书和企微', ['wecom','feishu']],
-      ['帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。',
-        ['calendar','todo','feishu','weixin','工作晨报']],
-      ['先查企微日程和待办，以后工作日早八点把晨报发到飞书', ['calendar','todo','工作晨报']],
+      ['帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。', full],
+      ['Connect Feishu, WeCom and WeChat. Check my WeCom calendar and tasks and send a morning brief to Feishu at 8 am on weekdays.', full],
+      ['只帮我查今天的企微日程，不接飞书。', ['calendar']],
+      ['Only check my WeCom calendar today, without Feishu.', ['calendar']],
+      ['用飞书查日程和待办，每天早上八点把晨报发到飞书。', feishu],
+      ['Check my Feishu calendar and tasks. Send a morning brief to Feishu at 8 am daily.', feishu],
+      ['帮我接入飞书、企业微信、个人微信、听记和腾讯文档。日程和待办用企微，每天早上八点把语音晨报发到飞书。', materials],
+      ['Connect Feishu, WeCom, WeChat, meeting notes and Tencent Docs. Check my WeCom calendar and tasks. Send a voice morning brief to Feishu at 8 am daily.', materials],
+      ['企业微信、飞书都帮我连上', ['wecom','feishu']],
+      ['Link WeCom and Lark', ['wecom','feishu']],
+      ['每天早上八点发晨报，不要发到飞书', ['工作晨报'], ['feishu']],
+      ['Send my morning brief at 8 am daily, but not to Feishu.', ['工作晨报'], ['feishu']],
+      [original, ['calendar','todo','工作晨报']],
     ];
-    for (const [text,titles] of cases) {
+    for (const [text,titles,excludedChannels] of cases) {
       const proposal = await change('goal_preview', { text, requestId:randomUUID(),expectedRevision:0 });
-      expect(proposal.steps.map(row => row.title)).toEqual(titles);
-      await say('取消', {action:'desktop_goal',previewId:proposal.requestId});
-      expect((await read()).goalPreview).toBeUndefined();
+      expect(proposal.steps.map(row => row.title), text).toEqual(titles);
+      const cancelled = await say('取消', { action:'desktop_goal', previewId:proposal.requestId });
+      expect(cancelled).toContain('"cancelled":true');
+      expect(cancelled).not.toContain('"goalPreview":');
+      expect(await read()).not.toHaveProperty('goalPreview');
       await say(text);
       const current = await read();
-      expect(current.goalPreview.steps.map(row => row.title)).toEqual(titles);
+      const details = steps => steps.map(({ kind, title, time, target, repeat, excludedChannels }) =>
+        ({ kind, title, time, target, repeat, excludedChannels }));
       expect(current.goalPreview.text).toBe(text);
+      expect(details(current.goalPreview.steps), text).toEqual(details(proposal.steps));
+      if (excludedChannels) {
+        expect(current.goalPreview.steps[0].excludedChannels).toEqual(excludedChannels);
+        expect(current.goalPreview.steps[0]).not.toHaveProperty('target');
+      }
+      expect(current.items).toEqual([]);
       expect(current.revision).toBe(0);
+      if (text !== original) await cancelPanel(current.goalPreview.requestId);
     }
     await say('把工作日八点改为九点');
     const latest = (await read()).goalPreview;

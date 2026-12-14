@@ -22,9 +22,37 @@ describe('个人业务应用草稿', () => {
     expect(schedule).toMatchObject({ weekdays: [5], time: '17:30', channel: 'feishu' });
   });
   it('不从一次性提醒或查询新建应用', () => {
-    for (const text of ['明天提醒我提交周报', '查一下我今天的日程', 'Remind me to submit the weekly report tomorrow']) {
+    for (const text of ['明天提醒我提交周报', '查一下我今天的日程', 'Remind me to submit the weekly report tomorrow', '明天提醒我用听记整理周报']) {
       expect(composeRequest(text, 'UTC').oneOff).toBe(true);
     }
+  });
+  it.each([
+    '每周五下午五点，只用听记和腾讯文档整理成工作周报，发到飞书',
+    '每周五汇总日程和会议纪要做周报',
+    '每周只用销售明细整理周报',
+    'Every Friday at 5 pm, prepare a weekly report from meeting notes and Tencent Docs.',
+    'Weekly report from my tasks and emails',
+    'Use only expenses for my weekly report and send it to Feishu',
+    '每周五做周报，不要用我的日程和待办',
+    '周报，日程和待办都不要用',
+    '周报，不读任何资料',
+    'Weekly report without my calendar or tasks',
+    'Weekly report without any data',
+  ])('资料超出支持范围或已全部排除时要求重新选择 · %s', text => {
+    expect(() => composeRequest(text, 'UTC')).toThrow(/个人应用目前只能读取日程和待办/);
+  });
+  it.each([
+    ['工作周报，只看待办，不读会议纪要', 'todo'],
+    ['工作周报，不要使用我的日历，只看待办', 'todo'],
+    ['每周五根据日程做周报，别用待办', 'calendar'],
+    ['Weekly report from my calendar without meeting notes', 'calendar'],
+    ['Weekly report excluding meetings but including tasks', 'todo'],
+    ["Don't use my calendar. Make a weekly report from my to-dos.", 'todo'],
+  ])('排除的资料不进入个人应用 · %s', (text, source) => {
+    const { draft, schedule } = composeRequest(text, 'UTC');
+    expect(draft.sources).toEqual([source]);
+    const actions = skillContract(parseSkillMarkdown(applicationMarkdown(draft, schedule))).actions;
+    expect(actions).toEqual([source === 'calendar' ? 'calendar_query' : 'task_list']);
   });
   it('步骤和结果以文本保存，业务权限只由勾选的来源决定', () => {
     const { draft, schedule } = composeRequest(request, 'Asia/Shanghai');
@@ -47,6 +75,7 @@ it('新个人应用只在未指定投递时使用偏好，明确工作区保存�
   expect(channel('每天上午八点整理日程和待办，发到飞书')).toBe('feishu');
   expect(channel('每天上午八点整理飞书日程，发到企微')).toBe('wecom');
   expect(channel('每天上午八点整理飞书日程')).toBe('wecom');
+  expect(channel('每天上午八点整理日程，只用飞书发送晨报')).toBe('feishu');
   expect(composeRequest('工作周报，不读日程', 'UTC').draft.sources).toEqual(['todo']);
   expect(composeRequest('Weekly report without tasks', 'UTC').draft.sources).toEqual(['calendar']);
   expect(() => composeRequest('周报，不读日程，不读待办', 'UTC')).toThrow(/请选择/);

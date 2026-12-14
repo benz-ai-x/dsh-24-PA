@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { fixture } from '../helpers/runtime.mjs';
-import { morningPreview } from '../../lib/morning-preview.js';
+import * as tts from '../../lib/tts.js';
+import { workspaceLedgerIdentity } from '../../lib/ledger-identity.js';
 import { goalProofs, saveGoalProof } from '../../lib/desktop-goal-proof.js';
 
 it('语音晨报试听只能记在本人确认的原交办。生成才计入结果，不关联投递', async () => {
@@ -8,18 +9,20 @@ it('语音晨报试听只能记在本人确认的原交办。生成才计入结�
   try {
     const { rt } = f;
     await rt.bind(await f.workspace('voice-proof',{ storage:'sqlite', tts:{engine:'melo',voice:'',speed:1,meloDir:f.root} }));
-    const workspaceBinding = rt.workspaceBinding;
+    const { workspaceBinding, workspace } = rt.snapshot();
     const call = (op, args={}) => rt.desktopWorkspace({ workspaceBinding,op,...args });
     const text = '帮我接入飞书和听记，每天早上八点把语音晨报发到飞书。';
     const proposal = await call('goal_preview',{text,requestId:'voice',expectedRevision:0});
     const { state } = await call('goal_save',{...proposal,expectedRevision:0,confirm:true});
     const brief = state.items.find(row=>row.kind==='brief'), goalId = brief.sourceId;
-    const scope = { workspaceId:rt.backupWorkspaceId,db:rt.dbRef,sessionId:rt.localSessionId,owner:rt.config.ownerOpenId, active(){} };
+    const { workspaceId } = await workspaceLedgerIdentity(workspace.path, workspace.config.ownerOpenId);
+    const scope = { workspaceId, sessionId:workspace.localSessionId, owner:workspace.config.ownerOpenId };
     const inspect = await call('morning_read',{ itemId:brief.id });
     expect(inspect.schedule).toMatchObject({voice:true,channel:'feishu'});
     const synth = vi.fn(async () => Buffer.from('OggS'));
-    const play = (args={}) => morningPreview(rt,scope,{workspaceBinding,op:'morning_listen',fingerprint:inspect.voice.fingerprint,
-      itemId:brief.id,goalId,confirm:true,...args},{synth:()=>synth});
+    vi.spyOn(tts, 'resolveTtsEngine').mockReturnValue(synth);
+    const play = (args={}) => call('morning_listen',{ fingerprint:inspect.voice.fingerprint,
+      itemId:brief.id,goalId,confirm:true,...args });
     await expect(play({goalId:'another-goal'})).rejects.toThrow();
     await expect(play({confirm:false})).rejects.toThrow();
     expect(synth).not.toHaveBeenCalled();
@@ -41,5 +44,34 @@ it('语音晨报试听只能记在本人确认的原交办。生成才计入结�
     await call('edit',{ id:voice.id,expectedRevision:1,requestId:'pause',patch:{paused:true} });
     await expect(play()).rejects.toThrow();
     expect(synth).toHaveBeenCalledOnce();
+  } finally { vi.restoreAllMocks(); await f.cleanup(); }
+});
+
+it('明示不发到飞书的交办保存后默认只留工作区，未限制的草稿仍用偏好', async () => {
+  const f = await fixture();
+  try {
+    const { rt } = f;
+    await rt.bind(await f.workspace('excluded', { storage: 'sqlite', preferences: { notify: 'feishu' } }));
+    const { workspaceBinding } = rt.snapshot();
+    const call = (op, data = {}) => rt.desktopWorkspace({ workspaceBinding, op, ...data });
+    for (const [text, channel] of [
+      ['每天早上八点发晨报，不要发到飞书', 'none'],
+      ['Send my morning brief at 8 am daily, but not to Feishu.', 'none'],
+      ['每天早上八点发晨报，不要发到企微', 'none'],
+      ['每天早上八点把晨报发到企微，不要发到飞书', 'wecom'],
+      ['每天早上八点发晨报', 'feishu'],
+    ]) {
+      const expectedRevision = (await call('read')).revision;
+      const preview = await call('goal_preview', { text, requestId: 'proposal-' + expectedRevision, expectedRevision });
+      const itemId = preview.steps[0].id;
+      await call('goal_save', { ...preview, confirm: true, expectedRevision });
+      const { items, gaps } = await call('read');
+      const stored = items.find(item => item.id === itemId);
+      expect(stored).toEqual(preview.steps[0]);
+      expect(gaps.some(gap => gap.id === itemId)).toBe(!stored.target && !stored.excludedChannels);
+      expect((await call('morning_read', { itemId })).schedule).toMatchObject({ channel, voice: false, time: '08:00', repeat: 'daily' });
+    }
+    expect(await rt.repos.outbox.recent()).toEqual([]);
+    expect(await rt.repos.digests.listPlans()).toEqual([]);
   } finally { await f.cleanup(); }
 });

@@ -6,7 +6,7 @@ const accounts = {
   wecom: /企微|企业微信|\bwecom\b|\bwechat work\b/i,
   feishu: /飞书|\bfeishu\b|\blark\b/i,
   weixin: /个人微信|(?<!企业)微信私聊|\bwechat\b(?! work)|\bweixin\b/i,
-  minutes: /听记|录音卡|\bqwen\s*note\b/i,
+  minutes: /听记|录音卡|\b(?:qwen\s*note|meeting notes)\b/i,
   docs: /腾讯文档|\btencent docs?\b/i,
 };
 type Account = keyof typeof accounts;
@@ -22,10 +22,10 @@ const tasks = /待办|任务|\b(?:to-?dos?|tasks?)\b/i;
 const brief = /晨报|早报|\b(?:morning|daily|feishu|lark|wecom) brief(?:ing)?\b/i;
 const recurring = /工作日|每天|每日|每早|周一至周五|定时|\b(?:weekdays?|workdays?|daily|every day|every morning|recurring)\b/i;
 const deferred = /稍后|以后再接|暂缓|先跳过|\blater\b/i;
-const negative = /不(?:要|用|想|必|再|需要|打算)?(?:帮我)?(?:接|连|配|开|绑|设|读|查|发|看|含|包括|用|给|推|收|要)|(?<!分)别|无需|拒绝|取消|排除|\b(?:no|not|never|without|don['’]t|exclude|except|skip)\b/i;
-const status = /状态|现状|进度|情况|是否|是不是|有没有|好了没|了[吗么]|已经|怎么样|如何|怎么|指南|教程|能否接|\b(?:status|already|how (?:can|do|to)|is .*ready|are .*connected)\b/i;
+const negative = /不(?:想|希望|愿意|需要|打算)|不(?:要|用|必|再)?(?:你|让你|帮我|你帮我)?(?:接|连|配|开|绑|设|读|查|发|看|含|包括|用|给|推|收|要|外发|投递)|(?<!分)别|无需|拒绝|取消|排除|\b(?:no|not|never|without|don['’]t|exclude|except|skip)\b/i;
+const status = /状态|现状|进度|情况|是否|是不是|有没有|好了没|了[吗么没]|(?:接入|接上|接通|连接|连上|绑定|配置)好?没(?:有)?|已经|怎么样|如何|怎么|指南|教程|能否接|\b(?:status|already|whether|check if|how (?:can|do|to)|is .*ready|are .*connected|(?:did|have|has) (?:you|we|i) (?:connect|link|set up))\b/i;
 const otherDate = /明天|昨天|后天|明日|昨日|周[一二三四五六日]|下周|本周|下月|\d+月\d+日|\b(?:tomorrow|yesterday|week|next month)\b/i;
-const otherWork = /提醒我|一次性|临时|创建|新建|新增|添加|改期|取消日程|安排.{0,8}(?:会议|讨论|见面)|记一|写入|删除|同步到|定制|开发|试送|试发|暂停|停用|恢复|预览|\b(?:remind me|one.off|create|update|delete|reschedule|preview|pause|resume)\b/i;
+const otherWork = /周报|提醒我|一次性|临时|创建|新建|新增|添加|改期|取消日程|安排.{0,8}(?:会议|讨论|见面)|记一|写入|删除|同步到|定制|开发|试送|试发|暂停|停用|恢复|预览|\b(?:weekly (?:work )?reports?|remind me|one.off|create|update|delete|reschedule|preview|pause|resume)\b/i;
 
 export function environmentQuestion(text: string) {
   return /环境|配置|安装|接入|连接|\b(?:setup|environment|installation|connection)\b/i.test(text)
@@ -35,7 +35,7 @@ export function environmentQuestion(text: string) {
 // Split coordinated requests at changes of action, not between names in a list.
 // Keep exclusions local so “只查企微日程，不接飞书” still has one positive request.
 function clausesOf(text: string) {
-  return text.split(/[。！!，,；;\n]|\.\s+|然后|接着|之后|(?=以后(?!再接))|(?<=日程|日历|待办|任务)(?=不|别)|(?:并且|但是|但|以及|和|\b(?:but|and)\s+)(?=不|别|无需|只|再|发|查|用|每天|工作日|no\b|without\b|don['’]t\b|send\b|then\b|use\b|check\b)/i)
+  return text.split(/[。！!，,；;\n]|\.\s+|然后|接着|之后|(?=以后(?!再接))|(?<=日程|日历|待办|任务|晨报|早报)(?=不|别)|\s+(?=without\b|not to\b)|(?:并且|但是|但|以及|和|\b(?:but|and)\s+)(?=不|别|无需|只|再|发|查|用|每天|工作日|no\b|without\b|don['’]t\b|send\b|then\b|use\b|check\b)/i)
     .map(s => s.trim()).filter(Boolean);
 }
 
@@ -112,9 +112,19 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
     const repeat = /工作日|周一至周五|\b(?:weekdays?|workdays?)\b/i.test(timing) ? 'weekdays'
       : /每天|每日|每早|\b(?:daily|every day|every morning)\b/i.test(timing) ? 'daily' : undefined;
     const delivery = positive.find(c => brief.test(c) && /发|送|推|接收|\b(?:send|deliver|to|on)\b/i.test(c));
+    // Keep exclusions with the draft. Missing recipient information alone
+    // would let a notification preference reintroduce an excluded channel.
+    const channels = ['feishu', 'wecom', 'weixin'] as const;
+    const excludedChannels = channels.filter(channel => clauses.some(clause => {
+      if (!negative.test(clause)) return false;
+      const sending = /发|推|送|收|投递|\b(?:send|deliver|push|notify)\b/i.test(clause);
+      if (lookup.test(clause) && !sending) return false;
+      return accounts[channel].test(clause) || (sending && !appsIn(clause).length);
+    }));
     const target = delivery && sourceOf(delivery);
     if (positive.some(c => /语音|朗读|播报|\b(?:audio|voice|spoken)\b/i.test(c))) items.push(step('voice'));
-    items.push({ ...step('brief'), kind: 'brief', title: '工作晨报', ...(time && { time }), ...(repeat && { repeat }), ...(target && { target }) });
+    items.push({ ...step('brief'), kind: 'brief', title: '工作晨报', ...(time && { time }), ...(repeat && { repeat }),
+      ...(excludedChannels.length && { excludedChannels }), ...(target && !excludedChannels.includes(target) && { target }) });
   }
   return items;
 }

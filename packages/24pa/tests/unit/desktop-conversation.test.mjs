@@ -297,7 +297,8 @@ it('同一份本人预览可以回到工作区取消和确认，确认前只读�
   expect(accounts.steps.map(s => s.title)).toEqual(['wecom','feishu']);
   expect((await read()).goalPreview).toEqual(accounts.goalPreview);
   expect((await read()).items).toEqual([]);
-  await panel(initial, 'goal_cancel', { requestId: accounts.requestId });
+  const cancelled = await panel(initial, 'goal_cancel', { requestId: accounts.requestId });
+  expect(cancelled.state).toEqual(initial);
   await expect(panel(initial, 'goal_save', { ...accounts.goalPreview, confirm:true })).rejects.toThrow();
   expect(await read()).toEqual(initial);
   const request = '先查企微日程和待办，以后工作日早八点把晨报发到飞书';
@@ -350,6 +351,7 @@ it('旧版工具调用不能把纯接入需求直接写成草稿，取消后只�
   }
   const preview = await say('连接飞书和企微', input);
   expect(preview.steps.map(i => i.title)).toEqual(['wecom','feishu']);
-  await say('取消', { action:'desktop_goal', previewId:preview.previewId });
+  const cancelled = await say('取消', { action:'desktop_goal', previewId:preview.previewId });
+  expect(cancelled.state).toEqual(initial);
   expect(await read()).toEqual(initial);
 });

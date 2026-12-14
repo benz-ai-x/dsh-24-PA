@@ -720,6 +720,9 @@ it('个人应用试运行结果与范围切换英文，微信投递缺授权打�
   expect(metric('studio-result').textContent).toContain('Read-only trial');
   expect(metric('studio-result').textContent).not.toMatch(/\p{Script=Han}/u);
   await click(metric('studio-schedule'));
+  await click(metric('studio-nav'));
+  expect(document.activeElement).toBe(metric('nav-apps'));
+  expect(metric('studio-preview')).toBeTruthy();
   await click(metric('studio-access'));
   expect(metric('app-detail-weixin')).toBeTruthy();
 });
