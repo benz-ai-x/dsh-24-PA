@@ -82,11 +82,10 @@ function requestedReads(clauses: string[], requireLookup = false) {
   const result = new Set<string>();
   // In “发布记录和待办” and “发布相关的待办”, 发布 describes data.
   // A compound noun cannot override an explicit exclusion of that domain.
-  // “发布会议记录” is an action unless a release is the subject of
-  // the meeting (“产品发布会议记录”). Its adverbs need no special handling.
-  const topic = /(?<!不|要|用|别|禁止|请勿|对外|公开)发布(?=(?:会(?!议)|记录|数据|相关|明细|信息|资料|消息).*?(?:的|和|与|及|、|或))|(?<=产品|版本|新品|新书|软件|项目)发布(?=会议.*?(?:的|和|与|及|、|或))/g;
+  const topic = /(?<!不|要|用|别|再|先|禁止|请勿|对外|公开|擅自|私自|随意|任意|直接|自动|主动|随便|提前|立即|继续|定时)发布(?=(?:会(?!议)|会议(?=的|记录|纪要|相关)|记录|数据|相关|明细|信息|资料|消息).*?(?:的|和|与|及|、|或))/g;
+  const addressed = /(?:在|往|向|给|通过)[^，。；,;.!！\n]+发布会议/;
   const exclusions = clauses.filter(c => negative.test(c) && !sending.test(
-    domains.some(key => readDomains[key].test(c)) ? c.replace(topic, '') : c));
+    !addressed.test(c) && domains.some(key => readDomains[key].test(c)) ? c.replace(topic, '') : c));
   for (const clause of clauses) {
     const source = sourceOf(clause);
     if (!source || negative.test(clause) || otherDate.test(clause) || status.test(clause)) continue;
