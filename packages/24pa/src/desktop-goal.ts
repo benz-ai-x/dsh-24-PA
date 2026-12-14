@@ -86,12 +86,18 @@ function requestedReads(clauses: string[], requireLookup = false) {
   const addressed = /(?:在|往|向|给|通过)[^，。；,;.!！\n]+发布会议|(?:不准|不许|不得|(?:不(?:本人)?|未经[^，。；,;.!！\n]*?)(?:允许|同意|许可|授权|批准|确认))发布会议/;
   // A quoted subject in a data filter is not an instruction to publish.
   const quotedTopic = /[「『《“"][^」』》”"]*发布会议[^」』》”"]*[」』》”"]/g;
-  const exclusions = clauses.filter(c => {
-    if (!negative.test(c)) return false;
+  const hasDomain = (value: string) => domains.some(key => readDomains[key].test(value));
+  const exclusions = clauses.filter(c => negative.test(c)).map(c => {
     const outside = c.replace(quotedTopic, '');
-    const filter = domains.some(key => readDomains[key].test(outside)) && !addressed.test(outside);
-    return !sending.test(filter ? c.replace(topic, '') : c);
-  });
+    // A quoted object can itself be the whole exclusion or part of a list.
+    // Otherwise the title qualifies the domain named outside the quotes.
+    if (!hasDomain(outside)) return c;
+    return c.replace(quotedTopic, (title, start) => {
+      const after = c.slice(start + title.length).trimStart();
+      const modifier = /^[^和与及或、]*?(?:的|相关|有关)/.test(after) && hasDomain(after);
+      return hasDomain(title) && !modifier ? title : '';
+    });
+  }).filter(c => !sending.test(hasDomain(c) && !addressed.test(c) ? c.replace(topic, '') : c));
   for (const clause of clauses) {
     const source = sourceOf(clause);
     if (!source || negative.test(clause) || otherDate.test(clause) || status.test(clause)) continue;

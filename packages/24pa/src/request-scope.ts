@@ -56,8 +56,11 @@ export function remainingRequest(text: string) {
   const declinesSchedule = (value: string) => {
     const at = value.indexOf('定时');
     if (at < 0) return false;
-    const predicate = value.slice(0,at).split(/但(?:是)?|不过|却|而是|仍(?:然)?要|还要|也要/).at(-1)!;
-    return negative.test(predicate);
+    const prefix = value.slice(0,at).replace(reportReference,'').trim();
+    if (/(?:关掉|关闭|停用|停止|禁用|撤销|移除|删除)的?$/.test(prefix)) return true;
+    const predicates = prefix.split(negative);
+    const target = predicates.at(-1)!;
+    return predicates.length > 1 && !sending.test(target) && !lookup.test(target);
   };
   let previous: string | undefined;
   let listing = false;

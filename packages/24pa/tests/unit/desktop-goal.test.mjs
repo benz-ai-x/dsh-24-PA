@@ -144,6 +144,9 @@ it.each(['不查待办也不推送', '不查待办也不发消息', '不查待�
   '不要把关于“未经我同意发布会议纪要”一事的待办算进去',
   '不要把“未经我同意发布会议纪要”这个项目的待办算进去',
   '不要把“未经我同意发布会议纪要”和任何待办算进去',
+  '不要把关于“未经我同意发布会议日程”一事的待办算进去',
+  '不要把“产品发布会议的待办”算进去','不要把“版本发布会议记录和所有待办”读进来',
+  '不要把“版本发布会议记录和所有待办”算进去',
   '不要把产品发布会议上的待办算进去','不要版本发布会议材料和任何待办'])(
   '一条输入可以同时限制读取与投递 · %s', tail => {
     const request = '帮我查企微日程和待办，' + tail;
@@ -151,6 +154,13 @@ it.each(['不查待办也不推送', '不查待办也不发消息', '不查待�
     expect(asksForWecomRead(request,'calendar')).toBe(true);
     expect(asksForWecomRead(request,'todo')).toBe(false);
   });
+
+it('过滤标题中的日程字样不撤销单独的日程读取', () => {
+  const text = '只查今天的企微日程，不要把“未经我同意发布会议日程”这个项目的待办算进去';
+  expect(titles(text)).toEqual(['calendar']);
+  expect(asksForWecomRead(text,'calendar')).toBe(true);
+  expect(asksForWecomRead(text,'todo')).toBe(false);
+});
 
 it('拒绝一项连接及推送，保留其他账号', () => {
   expect(titles('帮我接入企微和飞书，不接入飞书也不推送')).toEqual(['wecom']);
