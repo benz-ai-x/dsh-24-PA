@@ -432,6 +432,9 @@ function setupReads(current, create) {
     const { endpoint, payload } = JSON.parse(init.body);
     requests.push({ endpoint, payload });
     const value = endpoint === 'snapshot' ? current()
+      : endpoint === 'installation' ? { workspaceBinding:null, setupState:'new', compatibility:'compatible', version:'0.3.0-rc.1', model:'registered',
+          components:{ wecom:{state:'missing'}, feishu:{state:'missing'} } }
+      : endpoint === 'skills.runs' && payload.overview ? { workspaceBinding:binding, counts:[], active:[] }
       : payload?.type === 'workspace.start' ? await create(payload) : valueFor(endpoint, payload);
     return { ok: true, json: async () => ({ ok: true, value }) };
   });
@@ -801,7 +804,7 @@ it('切换语言只使用原预览和回执的双语快照，确认在途也不�
   await switchLanguage('en');
   expect(deskResponse().textContent).toContain('Sync this event?产品讨论No guests.');
   expect(metric('desktop-item-event').textContent).toContain('November 2, 2026');
-  expect(container.querySelector('.pa24-desk-main').textContent).toContain('November 1, 2026');
+  expect(metric('desktop-status').textContent).toContain('November 1, 2026');
   await click(deskButton(deskResponse(), 'Confirm'));
   await switchLanguage('zh');
   expect(deskResponse()).toBeNull();
@@ -976,23 +979,38 @@ it('接入进度先匹配唯一可写目标，再核实同来源的新建证据�
   expect(deskRequests()).toEqual([]);
 });
 
-it('新空间需要本人确认，选择目标、返回及轮询均不写入；成功后可回首页再次打开', async () => {
+const inspectInstall = async () => {
+  expect(metric('install-sample').textContent).toContain('示例');
+  expect(container.querySelector('.pa24-primary') === metric('install-open')).toBe(true);
+  await click(metric('install-open'));
+  await click(metric('install-continue'));
+};
+it('新空间需要本人确认，返回及轮询均不写入，成功后直接到交办，例句只填入', async () => {
   let saved = firstStart;
   const create = vi.fn(() => (saved = readySnapshot()));
   setupReads(() => saved, create);
   await act(async () => poll());
-  await click(quick('goal-brief'));
+  await inspectInstall();
   expect(quick('create').disabled).toBe(false);
-  expect(quick('start').querySelector('details').textContent).toContain('/private/instance');
+  expect(quick('start').textContent).toMatch(/private\/instance.*SQLite/);
   await click(quick('back'));
-  await click(quick('goal-day'));
+  await inspectInstall();
   await act(async () => poll());
   expect(create).not.toHaveBeenCalled();
   await click(quick('create'));
   expect(create).toHaveBeenCalledTimes(1); expect(create).toHaveBeenCalledWith({ type: 'workspace.start', setupToken: 'first-confirmation' });
-  expect(quick('start').textContent).toContain('体验');
-  expect(quick('start').textContent).not.toContain('已连接');
-  await click(quick('home'));
+  expect(metric('desktop-send').textContent).toContain('交给24私助');
+  expect(metric('desktop-status').textContent).toContain('SQLite');
+  expect(metric('desktop-chat')).toBeTruthy();
+  expect(metric('desktop-morning').textContent).toContain('定时运行需要你确认');
+  expect(metric('desktop-compose').value).toMatch(/飞书、企业微信和个人微信/);
+  for (const i of [0,1,2,3]) {
+    const example = metric('desktop-example-' + i);
+    await click(example);
+    expect(metric('desktop-compose').value).toBe(example.title);
+    expect(win.document.activeElement === metric('desktop-compose')).toBe(true);
+  }
+  expect(deskRequests()).toEqual([]);
   expect(quick('start')).toBeNull();
   await click(metric('desktop-manual'));
   await click(quick('open'));
@@ -1009,7 +1027,7 @@ it('恢复失败和不可用不能新建，过期确认回到选择目标', asyn
   let saved = firstStart;
   setupReads(() => saved, vi.fn());
   await act(async () => poll());
-  await click(quick('skip'));
+  await inspectInstall();
   expect(quick('create')).toBeTruthy();
   saved = { ...firstStart, setupToken: 'different' };
   await act(async () => poll());
@@ -1026,7 +1044,7 @@ it('保存失败时保留选择，断线禁止提交，用户可以返回重选'
   const create = vi.fn(() => { throw Error('not saved'); });
   setupReads(() => firstStart, create);
   await act(async () => poll());
-  await click(quick('goal-note'));
+  await inspectInstall();
   await click(quick('create'));
   expect(container.querySelector('[role="alert"]')).toBeTruthy();
   expect(quick('create')).toBeTruthy();
@@ -1035,7 +1053,7 @@ it('保存失败时保留选择，断线禁止提交，用户可以返回重选'
   expect(quick('create').disabled).toBe(true);
   await act(async () => poll());
   await click(quick('back'));
-  expect(quick('goal-note')).toBeTruthy();
+  expect(metric('install-open')).toBeTruthy();
   expect(create).toHaveBeenCalledTimes(1);
 });
 
@@ -1044,7 +1062,7 @@ it('回执丢失后读取实际绑定，回到当前首页，不重放创建也�
   const create = vi.fn(() => { saved = readySnapshot(); throw Error('lost reply'); });
   setupReads(() => saved, create);
   await act(async () => poll());
-  await click(quick('goal-note'));
+  await inspectInstall();
   await click(quick('create'));
   expect(quick('start')).toBeNull();
   await click(metric('desktop-manual'));
@@ -1092,8 +1110,12 @@ it('在另一个窗口完成绑定后，已有文件夹选择失效，不能用�
   expect(select().value).toBe('/old');
   saved = readySnapshot();
   await act(async () => poll());
+  expect(metric('desktop-send')).toBeTruthy();
+  expect(metric('install-bind')).toBeNull();
+  await click(metric('desktop-manual'));
+  await click(manualLink('workspace'));
   expect(select().value).toBe('');
-  expect([...container.querySelectorAll('button')].find(node => node.textContent.includes('绑定所选工作区')).disabled).toBe(true);
+  expect(metric('install-bind').disabled).toBe(true);
   expect(requests.filter(r => r.endpoint === 'action')).toHaveLength(0);
 });
 
@@ -1516,7 +1538,7 @@ it('既有 PG 工作区仍打开原首页和旧日程草稿，浏览不读取 SQ
 
 it('交办首页区分部分来源、无来源、读失败与完整空结果，两处入口跳到同一天与同一待办范围', async () => {
   setupReads(readySnapshot, vi.fn());
-  const panel = () => container.querySelector('.pa24-desk aside section');
+  const panel = () => metric('desktop-agenda');
   const entry = name => [...panel().querySelectorAll('button')].find(button => button.textContent.startsWith(name));
   const counts = () => [entry('平台今日日程').textContent, entry('平台待办').textContent];
   scenario = 'partial';

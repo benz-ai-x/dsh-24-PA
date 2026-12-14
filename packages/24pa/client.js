@@ -1368,6 +1368,7 @@ window.__ModuleLoader__.load({
                 h('select', { 'data-testid': 'install-folder', value: path, onChange: e => onPathChange(e.target.value), style: { marginTop: 6 } },
                   h('option', { value: '' }, L('选择一个工作区…', 'Pick a workspace…')),
                   (snapshot.availableWorkspaces || []).map(w => h('option', { value: w.path, key: w.id }, w.title + ' · ' + w.path)))),
+              path && h('p',{className:'pa24-meta'},path,L(' · 新空间使用 SQLite，已有空间保留原存储与配置。',' · New spaces use SQLite. Existing spaces keep their storage and settings.')),
               button('folder', L('绑定所选工作区', 'Bind selected workspace'), () => rpc('action', { type: 'workspace.bind', path, workspaceBinding: snapshot.workspaceBinding }), { disabled: busy || !path, className: 'pa24-primary', 'data-testid': 'install-bind' }),
               h('div', { className: 'pa24-helper' }, L('当前目录', 'Current directory'), h('p', { className: 'pa24-meta' }, workspace ? workspace.path : L('未绑定', 'Not bound')))),
             h('section', { className: 'pa24-card' },
@@ -5493,13 +5494,13 @@ window.__ModuleLoader__.load({
           }
         };
 
-        function InstallationCheck({ state, offline, proceed, initiallyOpen = false }) {
+        function InstallationCheck({ state, offline, proceed, adjust, initiallyOpen = false }) {
           const [open, setOpen] = React.useState(initiallyOpen);
           const [check, setCheck] = React.useState(null);
           const [revision, refresh] = React.useReducer(n => n + 1, 0);
           const binding = state.workspaceBinding ?? null;
           React.useEffect(() => {
-            if (!open || offline) return;
+            if ((!open && !adjust) || offline) return;
             const request = new AbortController();
             setCheck(null);
             rpc('installation', { workspaceBinding: binding }, request.signal).then(data => {
@@ -5549,11 +5550,23 @@ window.__ModuleLoader__.load({
               L('中断可能导致结果未知，请先核对回执，暂缓重载。', 'Interruption may leave results unknown. Check receipts and defer reloading.'))
               : h('p', { className: 'pa24-meta' }, L('若 DSH 提示重启，请维护人核对在办工作，取得你的许可后按原方式重启。回来后重新检查。', 'If DSH requires a restart, ask the operator to check ongoing work and get your approval first. Return here and check again.')),
             proceed && current.compatibility !== 'incompatible' && h('button', { type: 'button', className: 'pa24-primary', onClick: proceed, 'data-testid': 'install-continue' },
-              state.workspace ? L('继续使用原工作区', 'Continue in this workspace') : L('先使用本地功能', 'Start locally')));
+              state.workspace ? L('继续使用原工作区', 'Continue in this workspace') : L('继续准备工作区', 'Continue to workspace')));
+          if (adjust && !open) return h('div', { className:'pa24-first-env' },
+            h('div', {className:'pa24-row'}, icon('pulse'), current ? [
+              'DSH ' + (current.version || ''), current.compatibility === 'compatible' ? L('版本兼容','Compatible')
+                : current.compatibility === 'incompatible' ? L('版本不兼容，请维护人核对','Incompatible version. Contact your operator.') : L('版本待核对','Check compatibility'),
+              current.model === 'registered' ? L('模型已登记，尚未试用','Model registered, untested')
+                : current.model === 'missing' ? L('模型未登记','No model provider') : L('模型待核对','Check model')
+            ].join(' · ') : check === false || offline ? L('暂时无法核对，可重新检查。','Check failed. Try again.') : L('正在核对 DSH 与模型…','Checking DSH and model…')),
+            h('div',{className:'pa24-row'},icon('folder'),L('新建专用空间','Dedicated workspace'),' · SQLite',adjust),
+            h('small',{className:'pa24-meta'},state.setupDirectory,'/24pa-workspace-…'),
+            h('div',null,deskButton([L('安装并开始','Install and start'),icon('arrow',{key:'next'})], () => setOpen(true),
+              {className:'pa24-primary','data-testid':'install-open', disabled:offline})));
+
           return h('section', { className: 'pa24-install' },
             h('div', { className: 'pa24-row pa24-between' },
               h('button', { className: 'pa24-quiet', type: 'button', 'aria-expanded': open, 'data-testid': 'install-open', onClick: () => setOpen(!open) },
-                icon('pulse'), L('安装并开始', 'Install and start'), icon('arrow', { width: 14, height: 14 })),
+                icon('pulse'), adjust ? L('返回安装首页','Back to start') : L('安装并开始', 'Install and start'), icon('arrow', { width: 14, height: 14 })),
               open ? h('button', { type: 'button', 'data-testid': 'install-refresh', disabled: offline || check === null, onClick: refresh },
                 icon('refresh'), L('重新检查', 'Check again'))
                 : h('small', null, L('核对 DSH、模型、工作区和组件', 'Check DSH, model, workspace and plugins'))),
@@ -6375,6 +6388,28 @@ window.__ModuleLoader__.load({
           return CARDS.find(c => c.id === id) || manualPage(id);
         }
 
+        function BriefSample() {
+          const sample = (name,title,time) => h('div',{className:'pa24-row'},icon(name,{width:17,height:17}),title,h('small',{className:'pa24-muted'},time));
+          return h('aside',{className:'pa24-sample','data-testid':'install-sample','aria-label':L('工作晨报示例','Sample morning brief')},
+            h('div',{className:'pa24-sample-board'},
+              h('svg',{viewBox:'0 0 360 126',preserveAspectRatio:'xMidYMid slice','aria-hidden':true},
+                h('rect',{width:360,height:126,fill:'#dceee2'}),h('circle',{cx:254,cy:68,r:37,fill:'#f8c76a'}),
+                h('path',{d:'M-5 82 Q72 37 166 72 T370 62 V130H-5Z',fill:'#97cbb3'}),
+                h('path',{d:'M0 65 Q80 50 173 96 T360 64 V130H0Z',fill:'#5aab8c'}),
+                h('path',{d:'M0 106 Q82 86 205 111Q297 98 365 68V130H0Z',fill:'#287965'}),
+                h('path',{d:'M-7 119 Q85 99 177 126L375 110V133H-7Z',fill:'#175748'}),
+                h('path',{d:'M177 36q5-1 8 4q2-6 7-6M199 25q3 0 5 3q2-4 6-4',stroke:'#307668',strokeWidth:1.5,fill:'none'}),
+                h('text',{x:25,y:38,fill:'#195448',fontSize:13,fontWeight:600},L('工作晨报','Morning brief')),
+                h('text',{x:23,y:74,fill:'#114537',fontSize:31,fontWeight:600},'08:00')),
+              h('div',{className:'pa24-row pa24-between'},h('h2',null,L('今天的安排','Today’s agenda')),badge(L('示例','Sample'),'neutral')),
+              sample('calendarRange',L('产品设计评审','Design review'),'09:30 – 10:15'),
+              sample('tasks',L('发送评审纪要','Send review notes'),L('11:30 前','By 11:30')),
+              sample('calendarRange',L('季度计划讨论','Quarterly planning'),'14:00 – 15:00')),
+            h('div',{className:'pa24-row pa24-sample-float'},tile('check','green'),
+              h('div',null,h('strong',null,L('内置 Skill · 工作晨报','Built-in Skill · Morning brief')),
+                h('p',{className:'pa24-meta'},L('确认时间后再启用','Starts only after confirmation')))));
+        }
+
         function QuickStart({ state, goal, choose, close, create, pending, offline, helpers }) {
           const { workspace, openCard, openCalendar, openRobot, busy } = helpers;
           const goals = [
@@ -6403,6 +6438,15 @@ window.__ModuleLoader__.load({
           const leave = action('home', L('返回首页', 'Go to home'), close);
           const back = action('back', L('重新选择', 'Choose again'), () => choose(null));
           const section = (...body) => h('section', { className: 'pa24-quick', 'aria-labelledby': 'quick-title', 'data-testid': 'quick-start' }, ...body);
+          if (!workspace && !goal) return h('section',{className:'pa24-first','data-testid':'quick-start'},
+            h('div',null,
+              h('div',{className:'pa24-row pa24-desk-sub'}, icon('spark'), L('DSH　 /　 首次使用','DSH　 /　 First use')),
+              h('h2',{id:'quick-title'}, L('从今天起，','Starting today,'), h('br'), L('让24私助帮你安排。','let 24PA plan with you.')),
+              h('p',{className:'pa24-muted'},L('想让助理每天替你做什么？自带工作晨报，也可以用一句话创建自己的 Skill 应用。定时执行前会先请你确认。','What would you like help with each day? Try the built-in morning brief or describe a Skill of your own. Schedules only start with your confirmation.')),
+              h(InstallationCheck,{state,offline,key:state.setupToken,proceed:() => choose('chat'),
+                adjust:action('existing',L('调整','Change'),() => openCard('workspace'))})),
+            h(BriefSample),
+            h('div',{className:'pa24-row pa24-meta'},icon('shield'),L('示例仅供预览。检查环境不会调用模型、登录账号或发送消息。','Sample only. Checking your setup won’t call a model, sign in or send a message.')));
           if (!goal) return section(
             intro(workspace ? L('快速开始', 'Quick start') : L('欢迎使用24私助', 'Welcome to 24PA'),
               L('先从哪件事开始？', 'What would you like to do first?'),
@@ -6419,8 +6463,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'pa24-quick-box' },
               h('h3', null, icon('folder'), ' ', L('保存在运行24私助的设备上', 'Stored on the device running 24PA')),
               h('p', null, L('可以先体验对话。连接日历、发送消息或开启定时任务时，会另行向你确认。', 'You can try a chat first. Connecting a calendar, sending messages and scheduling tasks need separate confirmation.')),
-              h('details', null, h('summary', null, L('查看保存位置和格式', 'Location and storage details')),
-                h('p', null, state.setupDirectory, '/24pa-workspace-… · SQLite'), chooseFolder)),
+              h('p', { className:'pa24-meta' }, state.setupDirectory, '/24pa-workspace-… · SQLite'), chooseFolder),
             h('div', { className: 'pa24-quick-actions' }, back,
               action('create', pending ? L('正在准备…', 'Preparing…') : L('创建专用空间', 'Create my space'), create, true, busy || offline)));
           const demo = workspace.config?.mode === 'demo';
@@ -6773,6 +6816,27 @@ window.__ModuleLoader__.load({
           .pa24-shell .pa24-desk-body h2{font-size:clamp(21px,2.4cqw,28px);letter-spacing:-.025em}
           @container(max-width:940px){.pa24-shell .pa24-top{gap:4px}.pa24 .pa24-top button{padding:6px;font-size:13px}.pa24 .pa24-top button svg{display:none}}
           @container(max-width:730px){.pa24-shell .pa24-desk{grid-template-columns:1fr}.pa24-shell .pa24-desk-rail{min-height:0;border:0}}
+          .pa24.pa24-starting{background:radial-gradient(ellipse at 78% 38%,var(--pa-blue-bg),transparent 62%),var(--pa-canvas)}
+          .pa24-starting #pa24-content:has(.pa24-first){min-height:calc(100vh - 110px);display:grid;align-items:center;max-width:1110px;margin:auto;padding:24px 4%}
+          .pa24-first{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);align-items:center;gap:40px 4%;padding:24px 0}
+          .pa24-first:has([data-testid=install-check]){display:block;max-width:790px;margin:auto}
+          .pa24-first:has([data-testid=install-check]) :is(.pa24-sample,.pa24-desk-sub,h2,.pa24-muted){display:none}
+          .pa24-first h2{font-size:clamp(27px,3.2cqw,38px);letter-spacing:-.04em;margin:18px 0 15px;line-height:1.32}
+          .pa24-first p.pa24-muted{font-size:15px;line-height:1.9;max-width:455px}
+          .pa24-first>.pa24-meta{grid-column:1/-1}
+          .pa24-first-env{display:grid;gap:6px;margin-top:22px;font-size:13px;overflow-wrap:anywhere}
+          .pa24-first-env svg,.pa24-sample .pa24-row svg{color:var(--pa-brand)}
+          .pa24-first-env button.pa24-primary{margin-top:16px;padding:12px 21px;font-size:15px}
+          .pa24-first-env button.pa24-primary svg{color:inherit}
+          .pa24-sample{position:relative;display:grid;place-items:center;isolation:isolate;padding:20px 0 42px}
+          .pa24-sample:before{content:'';position:absolute;z-index:-1;width:94%;aspect-ratio:1;max-width:430px;border-radius:50%;background:linear-gradient(153deg,#b9e3ca88,#e8efb844 65%,transparent 86%)}
+          .pa24-sample-board,.pa24-sample-float{box-shadow:0 30px 70px -25px #16534240,0 3px 12px #1653420b;border:1px solid var(--pa-line);border-radius:21px;background:var(--pa-surface)}
+          .pa24-sample-board{width:86%;max-width:380px;overflow:hidden;transform:rotate(2deg);padding:0 0 20px}
+          .pa24-sample-board>svg{width:100%;height:121px;display:block}
+          .pa24-sample-board>.pa24-row{margin:0 20px;border-top:1px solid var(--pa-line);padding:12px 0}
+          .pa24-sample-board small{margin-left:auto}
+          .pa24-sample-board h2{font-size:17px;margin:0}
+          .pa24-sample-float{position:absolute;bottom:0;left:0;padding:12px 16px;border-radius:14px}
           .pa24-app-library,.pa24-studio,.pa24-app-fields,.pa24-app-entry{display:grid;gap:14px;min-width:0;overflow-wrap:anywhere}
           .pa24-app-library{margin-top:12px}
           .pa24-app-columns{display:grid;grid-template-columns:minmax(250px,1fr) minmax(0,2.5fr);gap:16px;align-items:start}
@@ -6798,7 +6862,16 @@ window.__ModuleLoader__.load({
           .pa24-desk-column>.pa24-desk-box{margin:0}
           .pa24-desk-main{padding:24px;gap:16px;background:linear-gradient(166deg,var(--pa-blue-bg),var(--pa-surface) 45%)}
           .pa24-desk-main h2{font-size:22px;letter-spacing:-.02em;margin-top:5px}
-          .pa24-desk-compose{border:1px solid color-mix(in srgb,var(--pa-blue) 48%,var(--pa-line));padding:14px;background:var(--pa-surface);border-radius:14px}
+          .pa24-desk-compose,.pa24-starter{border:1px solid var(--pa-line);border-radius:15px;padding:clamp(13px,2cqw,21px);box-shadow:0 4px 14px #193c3208;background:var(--pa-surface);min-width:0}
+          .pa24-desk-intro h2{margin:7px 0}
+          .pa24-desk-compose .pa24-desk-examples{gap:6px;margin-bottom:12px}
+          .pa24 .pa24-desk-examples button[aria-pressed=true]{background:var(--pa-blue-bg);color:var(--pa-brand);border-color:var(--pa-brand)}
+          .pa24 .pa24-desk-compose .pa24-row:last-child{margin-top:10px}
+          .pa24 .pa24-subnav button,.pa24 .pa24-desk-rail [data-testid=desktop-status] button{color:var(--pa-muted);border:0;padding:6px;background:transparent;font-weight:500;justify-content:start;min-height:32px}
+          .pa24 .pa24-desk-rail [data-testid=desktop-status]{gap:7px;overflow-wrap:anywhere}
+          .pa24 .pa24-desk-rail [data-testid=desktop-status] h3:nth-of-type(2){border-top:1px solid var(--pa-line);margin-top:12px;padding-top:15px}
+          .pa24 .pa24-starter button{padding:6px 9px;min-height:34px}
+          .pa24 .pa24-desk-rail .pa24-desk-box{padding:14px 0;border:0;border-top:1px solid var(--pa-line);border-radius:0}
           .pa24-desk-compose:focus-within{border-color:var(--pa-blue);box-shadow:0 0 0 3px var(--pa-blue-bg)}
           .pa24 .pa24-desk-compose textarea{display:block;width:100%;border:0;outline:none;box-shadow:none;resize:vertical;min-height:72px;max-height:220px;font:inherit;font-size:15px;line-height:1.7;background:transparent;color:var(--pa-ink);padding:0}
           .pa24 .pa24-desk-examples button,.pa24 .pa24-desk-box button:not(.pa24-primary),.pa24 .pa24-desk-actions button{font-size:12px;padding:5px 9px;min-height:30px;border-radius:8px}
@@ -7649,8 +7722,49 @@ window.__ModuleLoader__.load({
             h(runs ? RunHistoryDetail : TaskPlansDetail, { ...helpers, appFilter:view.skillId || '' }));
         }
 
+        const deskExamples = () => [
+          [L('完整接入','Full setup'),L('帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。',
+            'Connect Feishu, WeCom and WeChat. Check my WeCom calendar and tasks and send a morning brief to Feishu at 8 am on weekdays.')],
+          [L('只查企微日程','WeCom calendar'),L('只帮我查今天的企微日程，不接飞书。','Only check my WeCom calendar today, without Feishu.')],
+          [L('只用飞书','Feishu only'),L('用飞书查日程和待办，每天早上八点把晨报发到飞书。','Check my Feishu calendar and tasks. Send a morning brief to Feishu at 8 am daily.')],
+          [L('含语音和资料','Voice and files'),L('帮我接入飞书、企业微信、个人微信、听记和腾讯文档。日程和待办用企微，每天早上八点把语音晨报发到飞书。',
+            'Connect Feishu, WeCom, WeChat, meeting notes and Tencent Docs. Check my WeCom calendar and tasks. Send a voice morning brief to Feishu at 8 am daily.')],
+        ];
+        function MorningStarter({ helpers }) {
+          const { overview, switchPage } = helpers;
+          const counts = overview?.counts?.find(r => r.skill_id === morningSkillId);
+          const hint = !overview?.counts ? L('定时状态待核对','Checking schedule status') : counts?.total
+            ? L('定时 ' + counts.total + ' 项，已启用 ' + counts.enabled + ' 项','Schedules ' + counts.total + ' · Enabled ' + counts.enabled)
+              + (counts.blocked ? L('，受阻 ',' · Blocked ') + counts.blocked : '')
+            : L('已添加到应用列表，定时运行需要你确认。','Ready to try. Scheduling requires your confirmation.');
+          return h('section',{className:'pa24-row pa24-starter','data-testid':'desktop-morning'},
+            tile('sunrise','amber'),h('div',{style:{flex:'1 1 176px'}},
+              h('strong',null,L('工作晨报','Morning brief')),' ',badge(L('内置 Skill','Built-in Skill'),'amber'),
+              h('p',{className:'pa24-meta'},hint)),
+            deskButton([icon('grid',{key:'i',width:16,height:16}),L('应用列表','Apps')],() => switchPage('apps'),{'data-testid':'desktop-apps'}),
+            deskButton([icon('plus',{key:'i',width:16,height:16}),L('新建 Skill','New Skill')],() => {
+              switchPage('apps');
+              setTimeout(() => document.querySelector('[data-testid="studio-request"]')?.focus(),0);
+            },{className:'pa24-quiet','data-testid':'desktop-new'}));
+        }
+        function WorkspaceStatus({ helpers }) {
+          const { workspace, openPreferences, showManual, session } = helpers;
+          return h('section',{className:'pa24-desk-column','data-testid':'desktop-status'},
+            h('h3',null,L('安装结果','Installation')),
+            h('div',{className:'pa24-row'},icon('check'),L('24私助已加载','24PA loaded')),
+            h('div',null,h('strong',null,L('本地工作区','Local workspace'),' · SQLite'),
+              h('p',{className:'pa24-meta'},workspace.path),
+              h('p',{className:'pa24-meta'},dayText(new Date(),helpers.tz || 'Asia/Shanghai'),' · ',helpers.tz,
+                workspace.config?.mode === 'demo' && L(' · 体验模式，本机保存',' · Demo, saved locally'))),
+            h('h3',null,L('查看与调整','View & adjust')),
+            deskButton(L('来源与通知','Sources & notices'),() => openPreferences('source'),{'data-testid':'desktop-source'}),
+            deskButton(L('模型与预算','Models & budget'),() => openPreferences('model'),{'data-testid':'desktop-model'}),
+            deskButton(L('查看与调整','View & adjust'),showManual,{'data-testid':'desktop-manual'}),
+            h(DesktopReview, {review:session.review,openSession:session.openSession}));
+        }
+
         function DesktopWorkspace({ helpers }) {
-          const { text, input, setText, compose, session, offline, desktop, state, extra, config } = helpers;
+          const { text, input, setText, session, offline, desktop, state, extra, config } = helpers;
           const [draft, setDraft] = React.useState(null), [chosen, choose] = React.useState(null);
           const links = useApplicationLinks(helpers);
           const steps = requestedSteps(helpers, chosen, links.data?.messages?.weixin?.reply);
@@ -7698,21 +7812,18 @@ window.__ModuleLoader__.load({
             } catch (err) { setProblem(err.message); }
             finally { sending.current = false; input.current?.focus(); }
           };
-          const examples = [
-            [L('从今天开始', 'Start today'), L('先查企微日程和待办，以后工作日早八点把晨报发到飞书',
-              'Check my WeCom calendar and tasks, then send a morning brief to Feishu at 8 am on weekdays')],
-            [L('接入应用', 'Connect apps'), L('帮我接入飞书和企微', 'Connect Feishu and WeCom')],
-            [L('设晨报', 'Daily brief'), L('工作日早上八点把晨报发到飞书', 'Send me a Feishu brief at 8 am on weekdays')],
-            [L('排日程', 'Schedule'), L('明天 14:00 到 14:30 安排产品讨论', 'Schedule a product discussion tomorrow 14:00–14:30')],
-            [L('记待办', 'Add todo'), L('记一条待办，明天中午前准备讨论提纲', 'Add a todo to prepare a discussion outline by noon tomorrow')],
-          ];
+          const examples = deskExamples();
           const pending = session.review.records.some(row => !row.result && row.approval === 'pending');
           return h('div', { className: 'pa24-desk' },
             h('div', { className: 'pa24-desk-column pa24-desk-body' },
-              h('section', { className: 'pa24-desk-box pa24-desk-main' },
-                h('div', null, h('span', { className: 'pa24-desk-sub' }, dayText(new Date(), config.timeZone || 'Asia/Shanghai'), ' · ', config.timeZone,
-                  config.mode === 'demo' && L(' · 体验模式，本机保存', ' · Demo, saved locally')),
-                  h('h2', { id: 'desk-title' }, config.preferences?.name && config.preferences.name + L('，', ', '), last ? L('接着交代就好', 'Keep going') : L('今天，想交给我什么事？', 'What can I take care of today?'))),
+              h('section', { className: 'pa24-desk-column pa24-desk-intro' },
+                h('div',null,
+                  h('div',{className:'pa24-row pa24-desk-sub'},icon('spark',{width:16,height:16}),
+                    L('安装完成 · 工作区已准备好','Installed · Workspace ready')),
+                  h('h2',{id:'desk-title'},L('你好','Hello'),config.preferences?.name && L('，',', ') + config.preferences.name,
+                    L('。想先办什么？','. What shall we do first?')),
+                  h('p',{className:'pa24-muted'},L('你可以交代一次性的事，也可以说「帮我做一个每周五发到飞书的周报 Skill」。',
+                    'Ask once or say “Make a Skill that sends my weekly report to Feishu every Friday.”'))),
                 last && h('div', { ref: log, className: 'pa24-desk-log', role: 'log', tabIndex: 0, 'aria-label': L('本地会话', 'Local session') },
                   session.messages.map(row => h('article', { key: row.id, 'data-role': row.role },
                     h('div', { className: 'pa24-meta' }, row.role === 'user' ? L('我', 'Me') : t('title')), row.text))),
@@ -7721,7 +7832,10 @@ window.__ModuleLoader__.load({
                 preview && h(GoalPreview, { helpers, preview, commit: saveGoal, cancel: () => { setDraft(null); input.current?.focus(); } }),
                 !preview && steps.length > 0 && h(CurrentGoal, { helpers, steps }),
                 h('div', { className: 'pa24-desk-compose' },
-                  h('textarea', { ref: input, value: text, 'data-testid': 'desktop-compose', maxLength: 8000,
+                  h('div',{className:'pa24-row pa24-desk-examples'},examples.map(([name,example],index) =>
+                    deskButton(name,() => { setText(example); input.current?.focus(); },
+                      { key:name,title:example,'aria-pressed':example === text,'data-testid':'desktop-example-' + index }))),
+                  h('textarea', { ref: input, rows:4, value: text, 'data-testid': 'desktop-compose', maxLength: 8000,
                     'aria-label': L('一句话交办', 'Delegate'), placeholder: L('可以一次说几件事，比如接入飞书、设晨报、安排两场会议…', 'Tell me about one or more tasks…'),
                     onChange: e => setText(e.target.value),
                     onKeyDown: e => {
@@ -7730,20 +7844,20 @@ window.__ModuleLoader__.load({
                     } }),
                   h('div', { className: 'pa24-row pa24-between' },
                     h('span', { className: 'pa24-meta' }, L('Enter 交办 · Shift + Enter 换行', 'Enter to send · Shift + Enter for a new line')),
-                    deskButton(session.busy ? L('正在交办…', 'Sending…') : L('一句话交办', 'Delegate'), submit,
+                    deskButton(session.busy ? L('正在交办…', 'Sending…') : L('交给24私助', 'Delegate to 24PA'), submit,
                       { className: 'pa24-primary', 'data-testid': 'desktop-send', disabled: !!preview || offline || !text.trim() || session.busy }))),
-                h('div', { className: 'pa24-row pa24-desk-examples' }, h('span', { className: 'pa24-meta' }, L('填入例句', 'Try a draft')),
-                  examples.map(([name, example]) => deskButton(name, () => compose(example), { key: name, title: example })),
-                  deskButton(L('先使用本地功能', 'Start locally'), () => helpers.openManual('agenda', null, 'agenda')),
-                  deskButton(L('自己接入账号', 'Connect accounts'), () => helpers.openApps())),
+                h(MorningStarter,{helpers}),
+                h('div', { className:'pa24-row pa24-subnav' },
+                  helpers.button('folder',L('先使用本地功能','Start locally'),() => helpers.openManual('agenda',null,'agenda')),
+                  helpers.button('grid',L('自己接入账号','Connect accounts'),() => helpers.openApps(),{'data-testid':'nav-accounts'}),
+                  helpers.button('chat',L('普通对话','Open chat'),helpers.openRobot,{'data-testid':'desktop-chat',disabled:offline || helpers.busy})),
                 (problem || session.error) && h('div', { role: 'alert', className: 'pa24-desk-tip' }, problem || session.error,
                   deskButton(L('核对原会话', 'Check session'), session.openSession, { disabled: offline }))),
               h(DesktopDrafts, { helpers, kinds: ['event', 'todo', 'brief', 'note'], compact: true })),
             h('aside', { className: 'pa24-desk-column pa24-desk-rail' },
-              deskButton(L('查看与调整','View & adjust'), helpers.showManual, { 'data-testid':'desktop-manual' }),
-              h(DesktopReview, { review:session.review, openSession:session.openSession }),
               steps.length > 0 && h(GoalProgress, { helpers, steps, select: choose }),
-              h('section', { className: 'pa24-desk-box' },
+              h(WorkspaceStatus, {helpers}),
+              h('section', { className: 'pa24-desk-box','data-testid':'desktop-agenda' },
                 h('div', { className: 'pa24-row pa24-between' }, h('h2', null, L('我的安排', 'My agenda')),
                   deskButton(L('查看全部', 'See all'), () => helpers.openManual('agenda', null, 'agenda'))),
                 h('div', { className: 'pa24-row' },
@@ -7960,6 +8074,14 @@ window.__ModuleLoader__.load({
           };
           const [manual, setManual] = React.useState(null);
           const binding = desktopBinding(state);
+          const previousSetup = React.useRef(null);
+          React.useEffect(() => {
+            if (binding && ['new','recovery'].includes(previousSetup.current)) {
+              setTab('home'); setManual(null); setDetail(null); setGuide(null);
+              main.current?.scrollTo({top:0});
+            }
+            previousSetup.current = state?.setupState;
+          }, [binding, state?.setupState]);
           const studio = planRowState(planStates.current, 'studio:' + binding, {});
           const studioView = React.useSyncExternalStore(studio.subscribe, studio.getSnapshot);
           const overview = useRunOverview(binding, !!connError, extraTick);
@@ -7991,8 +8113,11 @@ window.__ModuleLoader__.load({
                 if (!hasBoundWorkspace(result)) {
                   throw new Error(L('还未确认创建结果，请刷新后查看。', 'Creation is unconfirmed. Refresh to check the result.'));
                 }
+                if (!deskInputs.has(result.workspaceBinding)) deskInputs.set(result.workspaceBinding, deskExamples()[0][1]);
                 setState(result);
-                setGuide({ key: result.workspaceBinding, goal: currentGuide.goal });
+                setGuide(null);
+                setManual(null);
+                setTimeout(() => main.current?.scrollTo({top:0}), 0);
               } catch (failure) {
                 // A lost response can still mean the space exists. Read, never replay.
                 const current = await refresh().catch(() => null);
