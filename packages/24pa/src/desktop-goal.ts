@@ -1,4 +1,4 @@
-import { accounts, connect, deliveryExclusions, lookup, negative, oneOff, remainingRequest, sending, separateRestrictions } from './request-scope.js';
+import { accounts, connect, deliveryExclusions, isAppList, lookup, negative, oneOff, remainingRequest, sending, separateRestrictions } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
@@ -6,8 +6,6 @@ import type { DesktopItem } from './desktop-journal.js';
 type Account = keyof typeof accounts;
 const accountNames = Object.keys(accounts) as Account[];
 const appsIn = (clause: string) => accountNames.filter(app => accounts[app].test(clause));
-const isAppList = (text: string) => /^(?:[、和与及都选要先把好啦的，,。!！.\s]|选择|两个|这两[个项]|\b(?:and|both|please|of them)\b)*$/i
-  .test(accountNames.reduce((s, app) => s.replace(accounts[app], ''), text));
 const use = /用|取自|来自|走|来源|\b(?:use|using|from|via)\b/i;
 const calendar = /日历|日程|安排|\b(?:calendars?|schedules?|agenda)\b/i;
 const tasks = /待办|任务|\b(?:to-?dos?|tasks?)\b/i;
@@ -82,7 +80,11 @@ function accountExclusion(clause: string) {
 
 function requestedReads(clauses: string[], requireLookup = false) {
   const result = new Set<string>();
-  const exclusions = clauses.filter(c => negative.test(c) && !sending.test(c));
+  // In “发布记录和待办” and “发布相关的待办”, 发布 describes data.
+  // A compound noun cannot override an explicit exclusion of that domain.
+  const topic = /(?<!不|要|用|别|禁止|请勿|对外|公开)发布(?=(?:会|记录|数据|相关|明细|信息|资料|消息).*?(?:的|和|与|及|、|或))/g;
+  const exclusions = clauses.filter(c => negative.test(c) && !sending.test(
+    domains.some(key => readDomains[key].test(c)) ? c.replace(topic, '') : c));
   for (const clause of clauses) {
     const source = sourceOf(clause);
     if (!source || negative.test(clause) || otherDate.test(clause) || status.test(clause)) continue;

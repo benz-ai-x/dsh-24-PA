@@ -37,20 +37,30 @@ export function remainingRequest(text: string) {
   const standalone = (value: string) => connect.test(value)
     || lookup.test(value) && Object.values(accounts).some(pattern => pattern.test(value));
   const hasAccountRequest = sentences.flat().some(p => !p.kind && !negative.test(p.value) && standalone(p.value));
+  let previous: string | undefined;
   for (const sentence of sentences) {
     // A report owns its sources and delivery instructions, even when they
     // are in separate clauses. A connection or an account lookup stands alone.
     const reports = sentence.filter(p => p.kind && !p.refused);
     let owner = reports[0]?.kind;
+    const shared = reports.some(p => !cancelled.has(p.kind!));
     for (const [i, { value, kind, refused }] of sentence.entries()) {
-      if (kind && !refused) owner = kind;
+      if (refused) previous = undefined;
+      else if (kind) previous = owner = kind;
       if (refused || !value.trim() || kind && cancelled.has(kind)) continue;
       const next = sentence[i + 1]?.kind;
       if (dateOrTime.test(value) && next) {
         if (!cancelled.has(next)) retained.push(value);
         continue;
       }
-      if (owner && cancelled.has(owner) && !(hasAccountRequest && (negative.test(value) || standalone(value)))) continue;
+      // A new schedule starts the next report, even when its title follows
+      // the requested sources. Keep shared restrictions in a mixed sentence.
+      if (!kind && reports.length > 1 && /每(?:个)?(?:天|周|日|星期|早|晚)|工作日/.test(value)) {
+        owner = sentence.slice(i+1).find(p => p.kind && !p.refused)?.kind ?? owner;
+      }
+      const independent = hasAccountRequest && (standalone(value) || isAppList(value) || negative.test(value));
+      if (owner && cancelled.has(owner) && !independent && !(shared && negative.test(value))) continue;
+      if (!owner && previous && cancelled.has(previous) && sending.test(value) && !negative.test(value) && !independent) continue;
       retained.push(value);
     }
   }
@@ -81,6 +91,8 @@ export const accounts = {
   minutes: /听记|录音卡|\b(?:qwen\s*note|meeting notes)\b/i,
   docs: /腾讯文档|\btencent docs?\b/i,
 };
+export const isAppList = (text: string) => /^(?:[、和与及都选要先把好啦的，,。!！.\s]|选择|两个|这两[个项]|\b(?:and|both|please|of them)\b)*$/i
+  .test(Object.values(accounts).reduce((s, pattern) => s.replace(pattern, ''), text));
 export const sourceNames = {
   calendar: /日程|安排|日历|会议|\b(?:calendars?|meetings?|schedules?)\b/i,
   todo: /待办|任务|\b(?:tasks?|to[ -]?dos?)\b/i,
