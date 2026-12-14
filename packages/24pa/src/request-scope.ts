@@ -35,17 +35,18 @@ const pausedDelivery = new RegExp(pause + sharedPause + '(?:' + route + ')?的?(
 const routedDelivery = route + '的(?:所有|全部)?' + scheduledDelivery;
 export const deliveryOption = new RegExp('^' + pause + '?' + scheduledDelivery + '[了吧啦！!]*$');
 const postposedPause = '(?:把|将)?' + recipients + '的' + pauseAfterDelivery;
-const pauseList = new RegExp('^(?:先|暂时)?[把将][^把将]*?' + pauseAfterDelivery + '[了吧啦]*(?=$|(?:之|以)?后|再)');
+const pauseList = new RegExp('^(?:先|暂时)?[把将][^把将]*?' + pauseAfterDelivery);
 const leadingPause = new RegExp('(' + pause + sharedPause + routedDelivery + '(?:' + conjunction + routedDelivery + ')*)');
 export const pausedRoutes = new RegExp(leadingPause.source + '|' + postposedPause, 'g');
-// “把企微的通知改用飞书发送” starts a new action. Decide from the
-// immediate object, not from a route elsewhere in the list.
-const nextObject = new RegExp('^\\s*' + conjunction + '(?!\\s*(?:请|先|暂时)?[把将]).*?' + channel + '(?:发送|推送|投递)?的(?:定时)?(?:推送|通知|投递|发送)(?!\\s*改)');
+const deliveryNoun = '的(?:定时)?(?:推送|通知|投递|发送)';
+const nextObject = new RegExp('^\\s*' + conjunction + '\\s*((?:请|先|暂时)?[把将])?.*?' + channel + '(?:发送|推送|投递)?' + deliveryNoun);
+const pauseVerb = new RegExp(pause);
 // “并” joins actions even when the verb is qualified (“并继续发到…”).
 // “和” can instead join two recipients of the same action.
 const deliveryBoundary = new RegExp('(?:' + conjunction + '|也)(?=(?:请|先|暂时)?(?:' + pause + '|把|将|发|推送|投递|改发))');
 // “暂停再改发” starts a new action. Keep “不要再改发” together.
-const nextDelivery = new RegExp('(?:后再?|(?<=' + pause + '|' + channel + ')再)(?=把|将|改发|改成|继续发|' + routeVerb + ')');
+// “稍后发到企微的定时推送” still names a delivery, not a new action.
+const nextDelivery = new RegExp('(?:后再?|(?<=' + pause + '|' + channel + ')再)(?!' + route + deliveryNoun + ')(?=把|将|改发|改成|继续发|(?:只|仅)?' + routeVerb + ')');
 
 export function reportFrequency(text: string) {
   const weekly = /每(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.exec(text);
@@ -227,7 +228,14 @@ export function deliveryScope(clauses: string[]) {
     // A second named object can contain modifiers. Keep it with the pause
     // until the next action instead of inferring a new positive instruction.
     for (let i = 2; i < pieces.length; i += 2) {
-      if (!nextObject.test(pieces[i]!)) continue;
+      const tail = pieces[i]!;
+      const object = tail.match(nextObject);
+      if (!object) continue;
+      // Check only this object's predicate. “通知统一改发到飞书” changes the
+      // destination, while “通知和发到个人微信的提醒” continues the list.
+      const predicate = tail.slice(object[0].length).split(listBoundary, 1)[0]!;
+      // “把/将” starts its own instruction unless it also asks to pause.
+      if (sending.test(predicate) || object[1] && !pauseVerb.test(predicate)) continue;
       pieces[i-1] += pieces[i]!;
       pieces[i] = '';
     }
