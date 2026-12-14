@@ -148,7 +148,7 @@ const accountReference = /(?:该|这个)(?:账号|平台)/;
 const nextRestriction = /、(?:停发|跳过)/;
 const retainedItem = new RegExp('但保留[^、]+(?=' + nextRestriction.source + '(?!' + remainingRoutes + '))', 'g');
 const reportName = '(?:工作)?(?:晨报|早报|周报)';
-export const writtenRoute = new RegExp('^(?:[把将]?' + textVersion + actionPrefix + briefRoute + channel
+const writtenRoute = new RegExp('^(?:[把将]?' + textVersion + actionPrefix + briefRoute + channel
   + '|' + writtenTo + ')' + deliveryEnd);
 const stopReport = (report: string) => '(?:' + pause + '(?:[把将]?' + report + briefRoute + recipients
   + '|(?:给|向)' + recipients + sendVerb + report + '|(?:通过|用)' + recipients + sendVerb + report + ')'
@@ -213,21 +213,25 @@ const redirectTo = changeRoute + '(?:只|仅)?(?:' + briefVerb + toRecipient + '
 const redirect = new RegExp(redirectTo + deliveryEnd);
 // A reminder reroute is neither a data request nor the report's route.
 // Remove only that action, retaining local-only or opt-out instructions.
-const noticeSubject = '(?:' + channel + '的?)?(?:日程|日历|待办|任务|会议|文档(?:更新)?|其[他它])的?(?:通知|提醒|消息)';
+const noticeNoun = '(?:通知|提醒|消息)';
+const noticeSubject = '(?:' + channel + '的?)?(?:日程|日历|待办|任务|会议|文档(?:更新)?|其[他它])的?' + noticeNoun;
 const noticeModifier = '(?:也|都|全部|请|以后|之后|后续|今后|单独|统一|还是|现在|另外|此外|只|仅|再|还)*';
-const noticeChange = '(?:并且?|但是?|而|、)?' + noticeModifier + '[把将]?(?:其[他它])?' + noticeSubject
-  + noticeModifier + redirectTo + deliveryTail + '[了吧啦！!]*';
-// “周报的定时任务通知” refers to the report, not a separate task source.
-const ownNotice = '(' + reportName + ')的?(?:定时)?任务的?(?=(?:通知|提醒|消息)' + noticeModifier + changeRoute + ')';
+const noticePrefix = '(?:并且?|但是?|而|、)?' + noticeModifier + '[把将]?';
+const reportNotice = '(其[他它]|另(?:外)?(?:一)?[份个]?)?(' + reportName + ')的?(?:定时)?任务的?' + noticeNoun;
 const title = '《[^》]*》';
 const documentTitle = new RegExp(title + '(?=\\s*文档)|(?<=文档\\s*)' + title, 'g');
-const titleOrNotice = new RegExp(title + '|' + ownNotice + '|' + noticeChange, 'g');
-function reportInstructions(text: string) {
+const changeNotice = new RegExp(title + '|' + noticePrefix + '(?:' + reportNotice + '|(?:其[他它])?' + noticeSubject + ')'
+  + noticeModifier + redirectTo + deliveryTail + '[了吧啦！!]*', 'g');
+const reportKind = (name?: string) => name?.replace(/^工作|(?:应用|skill)$/gi, '').trim().replace('早报','晨报');
+export function reportInstructions(text: string) {
   // A document name can itself contain a request. Keep it in the
   // original quote, out of both the source and destination checks.
-  return text.replace(documentTitle, '').replace(titleOrNotice, (item, report) => {
-    if (report) return report + '的';
-    return item.startsWith('《') ? item : '，';
+  const request = text.replace(documentTitle, '');
+  const current = reportKind(request.replace(changeNotice, '').match(reportTitle)?.[0]);
+  return request.replace(changeNotice, (item, other, report) => {
+    if (item.startsWith('《')) return item;
+    if (!report || other || current && reportKind(report) !== current) return '，';
+    return item.replace(/(?:定时)?任务的?/, '');
   });
 }
 export function revisedDestination(allowed: string) {
@@ -235,7 +239,9 @@ export function revisedDestination(allowed: string) {
     const change = changeAfterStop(part);
     if (change) part = part.slice(change.index + change[0].length);
     if (negative.test(part) || pauseVerb.test(part) || deliveryHold.test(part)) continue;
-    const match = redirect.exec(instruction(part));
+    const action = instruction(part);
+    if (writtenRoute.test(action)) return namedChannel.exec(action)?.[0];
+    const match = redirect.exec(action);
     if (match) return match[1] ?? match[2];
   }
 }
@@ -278,7 +284,7 @@ export function remainingRequest(text: string) {
   const refusal = /^(?:请|也|先|还是|暂时|\s)*(?:(?:不(?:要|用|必|想|需要)?|别|请勿|无需)(?:再|继续|帮我|给我|\s)*(?:做|制作|生成|创建|定制|开发|写)|不要了|不用了|取消)(?:了|吧|啦|了吧)?\s*$/;
   const sentences = text.split(/[。；;.!！\n]/).map(sentence =>
     sentence.split(/[，,]/).map(value => {
-      const kind = value.match(reportTitle)?.[0].replace(/^工作|(?:应用|skill)$/gi, '').trim().replace('早报','晨报');
+      const kind = reportKind(value.match(reportTitle)?.[0]);
       return { value, kind, refused: false };
     }));
   let last: string | undefined;
@@ -385,8 +391,7 @@ export function separateRestrictions(text: string) {
   // In “待办也不要读” the particle belongs to a single restriction. Only
   // split at 也/又/还 when there are two predicates, as in “待办不看也不发”.
   const join = /(?:并且|而且|以及|也|又|还|且|、|和|并|或|\b(?:and|or)\s+)(?=不|别|请勿|无需|禁止|排除|no\b|not\b|never\b|without\b|don['’]t\b|skip\b)/gi;
-  const request = reportInstructions(text);
-  return request.replace(/[^，。；,;.!！\n]+/g, clause => clause.replace(join, (word, index) => {
+  return text.replace(/[^，。；,;.!！\n]+/g, clause => clause.replace(join, (word, index) => {
     const left = clause.slice(0, index);
     if (/^[也又还]$/.test(word) && scopeObjects.some(pattern => pattern.test(left))
       && !negative.test(left) && !/查|读|看|用|接入|连接|绑定/.test(left) && !sending.test(left)) return word;

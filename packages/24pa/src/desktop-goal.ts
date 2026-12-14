@@ -1,4 +1,4 @@
-import { accounts, actionBoundary, connect, deliveryCandidates, deliveryScope, documentAccess, explicitDelivery, inConnectionList, isAppList, lookup, negative, oneOff, polite, readRestrictions, rejectsDelivery, remainingRequest, retainedBrief, revisedDestination, sending, sendsVoiceVersion, separateRestrictions, skipVoice, stopVoiceBrief, textOnly, voiceStopBoundary, writtenRoute } from './request-scope.js';
+import { accounts, actionBoundary, connect, deliveryCandidates, deliveryScope, documentAccess, explicitDelivery, inConnectionList, isAppList, lookup, negative, oneOff, polite, readRestrictions, rejectsDelivery, remainingRequest, reportInstructions, retainedBrief, revisedDestination, sending, sendsVoiceVersion, separateRestrictions, skipVoice, stopVoiceBrief, textOnly, voiceStopBoundary } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
@@ -41,9 +41,10 @@ export function desktopRoute(raw: unknown) {
   if (typeof raw !== 'string') return 'other';
   const quote = raw.trim();
   try { requireInstruction({ id: '', text:quote }); } catch { return 'other'; }
-  if (oneOff.test(quote) || environmentQuestion(quote)) return 'other';
-  const text = remainingRequest(quote);
-  if (text !== quote && !reportTitleOrAction(text)) return 'other';
+  const request = reportInstructions(quote);
+  if (oneOff.test(request) || environmentQuestion(request)) return 'other';
+  const text = remainingRequest(request);
+  if (text !== request && !reportTitleOrAction(text)) return 'other';
   const personal = clausesOf(text).some(clause => {
     if (status.test(clause)) return false;
     const split = clause.search(negative);
@@ -74,6 +75,7 @@ const domains = Object.keys(readDomains) as Domain[];
 // Interpret a named account exclusion in both setup and read previews. A
 // restriction on delivery alone never withdraws a separate read request.
 function accountExclusion(clause: string) {
+  if (lookup.test(clause) && clause.includes('文档') && !connect.test(clause)) return false;
   return negative.test(clause) && !sending.test(clause) && !documentAccess.test(clause)
     && !domains.some(key => readDomains[key].test(clause));
 }
@@ -124,7 +126,7 @@ function requestedReads(input: string[], requireLookup = false) {
 // The broader setup grammar is never sufficient to run a connector probe.
 export function asksForWecomRead(text: string, service: string) {
   if (desktopRoute(text) !== 'goal' || !domains.some(key => key === service)) return false;
-  return requestedReads(clausesOf(remainingRequest(text)), true).has(service);
+  return requestedReads(clausesOf(remainingRequest(reportInstructions(text))), true).has(service);
 }
 
 export function goalTimeChange(text: string) {
@@ -139,7 +141,7 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
   const text = raw.trim();
   const selected = new Set<Account>();
   const later = new Set<Account>();
-  const clauses = clausesOf(remainingRequest(text));
+  const clauses = clausesOf(remainingRequest(reportInstructions(text)));
   const services = requestedReads(clauses);
   const positive = clauses.filter(c => !negative.test(c) && !status.test(c));
   const wantsBrief = positive.some(c => brief.test(c)) && positive.some(c => recurring.test(c) || /设(?:置)?晨报|安排晨报|schedule .*brief/i.test(c));
@@ -186,7 +188,6 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
       const change = revisedDestination(c);
       if (change) return sourceOf(change);
       if (brief.test(c) && /发|送|推|接收|\b(?:send|deliver|to|on)\b/i.test(c)
-        || writtenRoute.test(c.trim().replace(polite, ''))
         || retainedBrief.test(c) || /\binstead\b/i.test(c) && sending.test(c)) return sourceOf(c);
     }).findLast(Boolean);
     // Keep exclusions with the draft. Missing recipient information alone

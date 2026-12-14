@@ -1,4 +1,4 @@
-import { actionBoundary, changedOption, channels, continuedDestination, dateOrTime, deliveryOption, deliveryScope, deliveryTarget, deliveryVia, listBoundary, local, negative, oneOff, pausedRoutes, polite, readRestrictions, remainingRequest, reportFrequency, reportGeneration, reportTitle, revisedDestination, sending, separateRestrictions, skippedDestination, sourceNames, standaloneVia } from './request-scope.js';
+import { actionBoundary, changedOption, channels, continuedDestination, dateOrTime, deliveryOption, deliveryScope, deliveryTarget, deliveryVia, listBoundary, local, negative, oneOff, pausedRoutes, polite, readRestrictions, remainingRequest, reportFrequency, reportGeneration, reportInstructions, reportTitle, revisedDestination, sending, separateRestrictions, skippedDestination, sourceNames, standaloneVia } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
@@ -161,7 +161,7 @@ function reportSources(text: string): AppSource[] {
 }
 
 export function composeRequest(value: unknown, zone: string, preferred: AppSchedule['channel'] = 'none') {
-  const quote = field(value, 1800, '要反复办理的事项');
+  const quote = reportInstructions(field(value, 1800, '要反复办理的事项'));
   const text = remainingRequest(quote);
   if (text !== quote && !reportTitle.test(text)) throw new Error('已按你的要求停止，未生成草稿。');
   const { weekly, repeat } = reportFrequency(text);
