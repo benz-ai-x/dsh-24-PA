@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { bootHost } from '../packages/24pa/tests/helpers/host.mjs';
 import { startMockLlm } from '../packages/24pa/tests/helpers/mock-llm.mjs';
 import { redactString } from '../packages/24pa/scripts/secrets/redact.mjs';
-import { firstUseBrowser, byId, buildIdentity } from './first-use-browser.mjs';
+import { firstUseBrowser, byId, buildIdentity, reportJson } from './first-use-browser.mjs';
 import { openPanelChrome } from './ui-chrome.mjs';
 
 // Installed before the client starts. Keep action names only, never request data or setup tokens.
@@ -343,9 +343,9 @@ try {
     await host?.stop({ keepRoot: true });
     await model?.close();
     await rm(root, { recursive: true, force: true });
-    await writeFile(join(output, 'report.json'), JSON.stringify(report, (_key, value) => clean(value), 2), { mode: 0o600 });
+    await writeFile(join(output, 'report.json'), reportJson(report,clean), { mode: 0o600 });
     written = true;
-    console.log(JSON.stringify({ output, passed: report.passed, screens: report.screens.length, activity: report.activity }));
+    console.log(clean(JSON.stringify({ output, passed: report.passed, screens: report.screens.length, activity: report.activity })));
   } finally {
     if (ui) await ui.finish(written && report.passed);
     else process.exitCode = 1;

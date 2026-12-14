@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { bootHost } from '../packages/24pa/tests/helpers/host.mjs';
 import { startMockLlm } from '../packages/24pa/tests/helpers/mock-llm.mjs';
 import { localDay } from '../packages/24pa/lib/calendar-time.js';
-import { byId as selector, buildIdentity, firstUseBrowser } from './first-use-browser.mjs';
+import { redactString } from '../packages/24pa/scripts/secrets/redact.mjs';
+import { byId as selector, buildIdentity, firstUseBrowser, reportJson } from './first-use-browser.mjs';
 import { populatedTasks } from './first-use-tasks.mjs';
 import { selectedMaterials } from './first-use-materials.mjs';
 import { openPanelChrome } from './ui-chrome.mjs';
@@ -16,6 +17,8 @@ await mkdir(output, { recursive: true, mode: 0o700 });
 const root = await realpath(await mkdtemp(join(tmpdir(), 'pa24-first-use-')));
 const state = join(root,'service.json'), launch = join(root,'launch.json');
 const report = { ...await buildIdentity(), previews: [], screens: [], steps: [], automated: true, passed: false };
+const clean = value => redactString(value.replaceAll(root,'<temporary>').replaceAll(process.cwd(),'<checkout>')
+  .replace(/\/Users\/[^/\s]+/g,'<home>').replace(/https?:\/\/\S+/g,'<url>'));
 let model, host, ui;
 const begin = performance.now();
 const mark = name => report.steps.push({ name, elapsedMs: Math.round(performance.now() - begin) });
@@ -69,36 +72,41 @@ try {
   assert.equal(initial.workspace.config.storage, 'sqlite');
   assert.equal(initial.workspace.config.mode, 'demo');
   const api = (endpoint, payload) => host.api(endpoint, { workspaceBinding:initial.workspaceBinding, ...payload });
-  const preview = async (text, titles, button = false) => {
+  const preview = async (text, titles, button = false, lang = 'zh') => {
     if (button === 'example') {
       assert.ok(await evaluate('document.activeElement === ' + selector('desktop-compose')));
       await press('Enter');
     } else await enter(text, button);
     await wait('goal-preview');
     const result = await label('goal-preview');
-    assert.match(result, /这样安排，可以吗/);
+    assert.match(result, lang === 'zh' ? /这样安排，可以吗/ : /Does this look right/);
     assert.ok(result.includes(text), 'original words visible');
     const desktop = await api('desktop');
     assert.equal(desktop.items.length, 0);
     assert.deepEqual(desktop.goalPreview.steps.map(step => step.title),titles);
     assert.equal((await api('plans')).total, 0);
     assert.equal(model.requests.length, 0);
-    report.previews.push({ text, titles, result });
+    const scope = desktop.goalPreview.steps.map(({ title, kind, target, repeat, time }) =>
+      ({ title, kind, target, repeat, time }));
+    report.previews.push({ lang, text, titles, scope, result });
+    return scope;
   };
   const cancel = async () => {
     await click('goal-cancel');
     await waitFor('!' + visible('goal-preview'), 'dismissed preview');
-    assert.equal((await api('desktop')).items.length, 0);
+    const desktop = await api('desktop');
+    assert.equal(desktop.goalPreview,undefined);
+    assert.equal(desktop.items.length, 0);
   };
   const full = '帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。';
   const pair = ['wecom','feishu'];
   const three = ['calendar','todo','feishu','weixin','工作晨报'];
-  const examples = {
-    '完整接入': three,
-    '只查企微日程':['calendar'],
-    '只用飞书':['feishu-calendar','feishu-todo','工作晨报'],
-    '含语音和资料':['calendar','todo','feishu','weixin','minutes','docs','voice','工作晨报'],
-  };
+  const examples = [
+    { zh:'完整接入', en:'Full setup', titles:three },
+    { zh:'只查企微日程', en:'WeCom calendar', titles:['calendar'] },
+    { zh:'只用飞书', en:'Feishu only', titles:['feishu-calendar','feishu-todo','工作晨报'] },
+    { zh:'含语音和资料', en:'Voice and files', titles:['calendar','todo','feishu','weixin','minutes','docs','voice','工作晨报'] },
+  ];
   const reopen = async lang => {
     await send('Emulation.setUserAgentOverride', { userAgent:await evaluate('navigator.userAgent'),
       acceptLanguage:lang === 'zh' ? 'zh-CN,zh;q=0.9' : 'en-US,en;q=0.9' });
@@ -122,16 +130,29 @@ try {
   assert.match(await label('goal-preview'), /09:00/);
   assert.doesNotMatch(await label('goal-preview'), /08:00/);
   await cancel();
-  for (const [name, titles] of Object.entries(examples)) {
-    const node = "[...document.querySelectorAll('#pa24-content button')].find(b => b.innerText.trim() === " + JSON.stringify(name) + ")";
-    await click(name, node);
-    const text = await value('desktop-compose');
-    if (name === '完整接入') assert.equal(text, full);
-    assert.ok(text.trim());
-    assert.equal(await evaluate(visible('goal-preview')), false);
-    await preview(text, titles, 'example');
-    await cancel();
+  const scopes = new Map();
+  for (const lang of ['zh','en']) {
+    if (lang === 'en') await reopen(lang);
+    for (const example of examples) {
+      const name = example[lang];
+      const node = "[...document.querySelectorAll('#pa24-content button')].find(b => b.innerText.trim() === " + JSON.stringify(name) + ")";
+      await click(name, node);
+      const text = await value('desktop-compose');
+      if (name === '完整接入') assert.equal(text, full);
+      assert.match(text, lang === 'zh' ? /[\u3400-\u9fff]/ : /^[A-Za-z]/);
+      assert.equal(await evaluate(visible('goal-preview')), false);
+      const scope = await preview(text, example.titles, 'example',lang);
+      if (lang === 'zh') scopes.set(example.zh,scope);
+      else assert.deepEqual(scope,scopes.get(example.zh),name + ' must match ' + example.zh);
+      if (name === 'Voice and files') {
+        assert.match(await label('goal-preview'), /Meeting notes[\s\S]*Tencent Docs[\s\S]*Voice sample/);
+        await reach('goal-commit');
+        await shot('voice-and-files-en');
+      }
+      await cancel();
+    }
   }
+  await reopen('zh');
   await preview('请帮忙把企业微信与飞书接上', pair);
   await cancel();
   await preview('Connect Feishu and WeCom', pair);
@@ -188,6 +209,7 @@ try {
   }
   await click('goal-toggle-todo');
   await waitFor(selector('goal-current') + "?.innerText.includes('只需消息连接')", 'Feishu needs messages only');
+  assert.match(await label('goal-current'), /本人飞书私聊/);
   await shot('feishu-receive');
   await click('goal-later');
   await waitFor(selector('goal-current') + "?.innerText.includes('本人微信私聊')", 'WeChat private chat check');
@@ -297,8 +319,16 @@ try {
   await waitFor(selector('studio-schedule') + '?.disabled === false', 'published app',12000);
   await click('studio-schedule');
   await wait('studio-preview');
+  await reach('studio-nav');
+  const tabsToHeaderButton = report.keyboard.at(-1).tabs;
   await shot('weekly-schedule');
+  await press('Enter');
+  await waitFor('document.activeElement === ' + selector('nav-apps'),'return focus to Apps');
   await click('nav-tasks');
+  const tabsToTasks = report.keyboard.at(-1).tabs;
+  assert.equal(tabsToTasks,1,'Tasks follows Apps');
+  assert.ok(tabsToHeaderButton + tabsToTasks < 48,'shorter return from the weekly schedule preview');
+  report.weeklyNavigation = { tabsToHeaderButton, tabsToTasks, enterPresses:2 };
   await wait('task-center');
   await wait('task-active');
   await wait('task-plans');
@@ -395,15 +425,15 @@ try {
   report.passed = true;
 } catch (error) {
   await ui?.shot('failure').catch(()=>{});
-  for (const issue of ui?.errors || []) console.error(issue.replaceAll(root, '<temporary>').replace(/https?:\/\/\S+/g,'<url>').slice(0,200));
-  const source = error.stack?.split('\n').slice(1,3).join(' ').replaceAll(process.cwd(),'<checkout>');
-  console.error(source, error.name, error.message.replaceAll(root, '<temporary>').replace(/https?:\/\/\S+/g,'<url>').slice(0,240));
+  for (const issue of ui?.errors || []) console.error(clean(issue).slice(0,200));
+  const source = error.stack?.split('\n').slice(1,3).join(' ') ?? '';
+  console.error(clean(source), clean(error.name), clean(error.message).slice(0,240));
   process.exitCode = 1;
 } finally {
   await host?.stop({keepRoot:true});
   await model?.close();
   await rm(root,{recursive:true,force:true});
-  await writeFile(join(output,'first-use.json'), JSON.stringify(report,null,2),{mode:0o600});
+  await writeFile(join(output,'first-use.json'), reportJson(report,clean),{mode:0o600});
   console.log(report.passed,report.steps,report.screens.length);
   await ui?.finish(report.passed);
 }

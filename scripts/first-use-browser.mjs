@@ -3,6 +3,19 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
+import { redactString } from '../packages/24pa/scripts/secrets/redact.mjs';
+
+// Normalize only the random selectors in the keyboard trace. Keep the event
+// names and the separate plan/run identifiers available for cross-checks.
+export function reportJson(report, clean) {
+  const json = JSON.stringify(report, (_key, value) => {
+    if (typeof value !== 'string') return value;
+    const normalized = value.replace(/^(task-(?:plan|run|pause|resume|stop(?:-confirm)?))-(?:plan-)?[0-9a-f-]{36}$/i,'$1');
+    return clean(normalized);
+  }, 2);
+  // A value alone lacks the surrounding credential field name.
+  return redactString(json);
+}
 
 export async function buildIdentity() {
   const files = ['client.js', 'cordis.patch.yml', ...(await readdir('packages/24pa/lib', { recursive: true }))
