@@ -92,9 +92,8 @@ export async function readLegacyWorkItems(sample, { db }) {
 async function installLegacyItem(repos, sample, item) {
   const { workItem, execution, resultDelivery } = item;
   await repos.workItems.insert({ id: workItem.id, title: workItem.title, role: workItem.role, instruction: workItem.instruction, origin: workItem.origin,
-    parent_session_id: workItem.parentSessionId, delivery: workItem.delivery, status: 'queued', owner_input: workItem.ownerInput ?? null,
+    parent_session_id: workItem.parentSessionId, child_session_id: workItem.id, delivery: workItem.delivery, status: 'running', owner_input: workItem.ownerInput ?? null,
     delivery_target: workItem.deliveryTarget ?? null });
-  await repos.workItems.update(workItem.id, { status: 'running', child_session_id: workItem.id }, 1);
   const executing = await repos.workItems.beginExecution(await repos.workItems.get(workItem.id), sample.ledger.workspacePath, 'start');
   await repos.workerRuns.inputReceipt(executing.execution_id, 'adopted', execution.nativeMessageId, execution.adoptedTurn);
   await repos.workItems.finishWithDelivery(workItem.id, execution.output, false, { dedupKey: resultDelivery.dedupKey, channel: resultDelivery.channel,
