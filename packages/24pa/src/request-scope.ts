@@ -15,7 +15,9 @@ const reportReference = /(?:这(?:一)?份|本份|该)(?:工作)?报告/;
 // Pausing delivery leaves scheduled generation available for local use.
 const pause = '(?:暂停|停止|停用|关闭|关掉)';
 const scheduledDelivery = '定时(?:推送|发送|投递|通知)';
-const conjunction = '(?:以及|和|与|(?<!涉)及(?!时)|、)';
+// “及” joins named objects and actions, but is also part of verbs such
+// as “提及” and “涉及”. Only split it after a recognized list item.
+const conjunction = '(?:以及|和|与|(?<=生成|推送|发送|投递|通知|日历|日程|待办|任务|会议|微信|企微|飞书|报告)及|、)';
 export const listBoundary = new RegExp(conjunction + '|\\b(?:and|or)\\b', 'i');
 export const actionBoundary = /并且|并|同时|然后|接着|且|[！!]/;
 const channel = '(?:企业微信|企微|飞书|个人微信|微信)';
@@ -27,11 +29,13 @@ const pausedDelivery = new RegExp(pause + sharedPause + '(?:' + route + ')?的?(
 // Capture the whole list before splitting independent actions. In
 // “暂停发到飞书的定时推送、发到企微的定时推送” both routes are paused.
 const routedDelivery = route + '的(?:所有|全部)?' + scheduledDelivery;
-export const deliveryOption = new RegExp('^' + scheduledDelivery + '[了吧啦！!]*$');
-export const pausedRoutes = new RegExp('(' + pause + sharedPause + routedDelivery + '(?:' + conjunction + routedDelivery + ')*)', 'g');
+export const deliveryOption = new RegExp('^' + pause + '?' + scheduledDelivery + '[了吧啦！!]*$');
+const postposedPause = '(?:把|将)?' + recipients + '的' + scheduledDelivery + '(?:先|暂时)?' + pause;
+export const pausedRoutes = new RegExp('(' + pause + sharedPause + routedDelivery + '(?:' + conjunction + routedDelivery + ')*|' + postposedPause + ')', 'g');
+const nextObject = new RegExp('^\\s*' + conjunction + '.*?的(?:定时)?(?:推送|通知|投递|发送)');
 // “并” joins actions even when the verb is qualified (“并继续发到…”).
 // “和” can instead join two recipients of the same action.
-const deliveryBoundary = new RegExp(actionBoundary.source + '|(?:' + conjunction + '|也)(?=(?:请|先|暂时)?(?:' + pause + '|把|将|发|推送|投递|改发))');
+const deliveryBoundary = new RegExp('(?:' + conjunction + '|也)(?=(?:请|先|暂时)?(?:' + pause + '|把|将|发|推送|投递|改发))');
 
 export function reportFrequency(text: string) {
   const weekly = /每(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.exec(text);
@@ -199,8 +203,17 @@ export function deliveryScope(clauses: string[]) {
   // “发到飞书并停止定时推送到企微” has two independent predicates.
   // Use the same split for the destination and the exclusions, in either order.
   const paused = (c: string) => pausedDelivery.test(c.replace(reportReference,''));
-  const parts = clauses.flatMap(c => !paused(c) ? [c] : c.split(pausedRoutes)
-    .flatMap((part, index) => index % 2 ? [part] : part.split(deliveryBoundary)));
+  const parts = clauses.flatMap(c => !paused(c) ? [c] : c.split(actionBoundary).flatMap(action => {
+    const pieces = action.split(pausedRoutes);
+    // A second named object can contain modifiers. Keep it with the pause
+    // until the next action instead of inferring a new positive instruction.
+    for (let i = 2; i < pieces.length; i += 2) {
+      if (!nextObject.test(pieces[i]!)) continue;
+      pieces[i-1] += pieces[i]!;
+      pieces[i] = '';
+    }
+    return pieces.flatMap((part, index) => index % 2 ? [part] : part.split(deliveryBoundary));
+  }));
   const allowed = parts.filter(c => !negative.test(c) && !paused(c)).join('，');
   if (clauses.some(c => local.test(c) && !negative.test(c))) return { allowed, excluded: [...names] };
   const excluded = new Set<Channel>();

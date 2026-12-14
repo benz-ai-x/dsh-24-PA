@@ -80,6 +80,10 @@ function reportTemplate(part: string) {
   return dateOrTime.test(modifier);
 }
 const stopGeneration = /^(?:请)?(?:先|暂时)?(?:停止|暂停|不要|不用|别|无需)(?:再)?(?:自动|定时)生成(?:(?:这(?:一)?份|该|本份)?(?:报告|周报|晨报))?[了吧啦！!]*$/;
+function reportActions(text: string) {
+  return text.split(listBoundary).flatMap(c => c.split(actionBoundary)).flatMap(c => c.split(/也|还要|(?=请)/))
+    .map(part => part.trim().replace(polite,'')).filter(Boolean);
+}
 const reportOption = (part: string) => !part || /(?:一份|一个|帮我做|帮我制作)$/.test(part) || reportTemplate(part) || stopGeneration.test(part)
   || dateOrTime.test(part.replace(/^[在于]\s*/, '')) || sending.test(part) || local.test(part);
 
@@ -90,8 +94,8 @@ function reportSources(text: string): AppSource[] {
   for (const clause of separateRestrictions(inputScope).split(/[，。；,;.\n]|\bbut\b|(?=只用|只读|只看|仅用|仅读)/i)) {
     // “请先不要定时生成” is a scheduling instruction. Splitting at
     // “不” first would turn its opening adverb into an unknown source.
-    const options = clause.split(listBoundary).map(part => part.trim().replace(polite,''));
-    if (stopGeneration.test(options[0]!) && options.slice(1).every(part => deliveryOption.test(part))) continue;
+    const options = reportActions(clause);
+    if (options.length && stopGeneration.test(options[0]!) && options.slice(1).every(part => deliveryOption.test(part))) continue;
     // “日程不要读” excludes the names on the left. In “日程，不读待办”
     // or “calendar without tasks” the restriction applies to the right.
     const split = clause.search(negative);
@@ -149,9 +153,8 @@ export function composeRequest(value: unknown, zone: string, preferred: AppSched
       : '列出重点、证据与下一步。说明实际读取范围、缺少的资料和待本人决定的事项。' });
   const clauses = separateRestrictions(text).split(/[，。；,;.\n]|(?:但是|但|改为)|\b(?:but|instead)\b|\s+(?=without\b|never\b|not\b)/i);
   // Check the retained report even when there was no other report to cancel.
-  const actions = clauses.flatMap(c => c.split(listBoundary))
-    .flatMap(c => c.split(actionBoundary)).flatMap(c => c.split(/也|还要|(?=请)/));
-  const time = actions.some(c => stopGeneration.test(c.trim().replace(polite,''))) ? undefined : suggestedTime(text);
+  const actions = clauses.flatMap(reportActions);
+  const time = actions.some(c => stopGeneration.test(c)) ? undefined : suggestedTime(text);
   const { allowed, excluded } = deliveryScope(clauses);
   const via = deliveryVia.exec(allowed);
   const destination = via?.[1] ?? via?.[2] ?? /(?:发送?|投递|推送|送达|sends?|deliver|post)[^，。,\n]{0,64}?(飞书|feishu|lark|企微|企业微信|wecom|个人微信|微信|wechat)/i.exec(allowed)?.[1] ?? '';
