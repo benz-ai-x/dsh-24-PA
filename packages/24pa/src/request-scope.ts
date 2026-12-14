@@ -8,6 +8,16 @@ export const lookup = /查|看|读|列出|列一下|获取|\b(?:show|check|read|
 export const reportTitle = /(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)(?:\s*(?:应用|skill))?/i;
 export const dateOrTime = /^(?:每个?|本|这|工作日|周|星期|礼拜|日|天|早上|晚上|上午|下午|中午|傍晚|[\d:：零一二三四五六七八九十点时分半]|every|weekdays?|daily|day|morning|evening|at|on|(?:mon|tues|wednes|thurs|fri|satur|sun)day|[ap]m|\s)+$/i;
 
+export function reportFrequency(text: string) {
+  const weekly = /每(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.exec(text);
+  const weekdays = /工作日|周一至周五|weekday/i.exec(text);
+  const daily = /每天|每日|每早|每晚|daily|every day/i.exec(text);
+  const repeat = weekdays ? 'weekdays' : weekly ? 'weekly' : daily ? 'daily' : null;
+  const match = weekdays ?? weekly ?? daily;
+  const prefix = match?.index === 0 && text[match[0].length] !== '的';
+  return { weekly, repeat, prefix } as const;
+}
+
 // “周报，不要做了” cancels the preceding report. Keep independent clauses
 // (a lookup, connection or another report) and the original quote intact.
 export function remainingRequest(text: string) {
@@ -38,6 +48,7 @@ export function remainingRequest(text: string) {
     || lookup.test(value) && Object.values(accounts).some(pattern => pattern.test(value));
   const hasAccountRequest = sentences.flat().some(p => !p.kind && !negative.test(p.value) && standalone(p.value));
   let previous: string | undefined;
+  let listing = false;
   for (const sentence of sentences) {
     // A report owns its sources and delivery instructions, even when they
     // are in separate clauses. A connection or an account lookup stands alone.
@@ -45,21 +56,26 @@ export function remainingRequest(text: string) {
     let owner = reports[0]?.kind;
     const shared = reports.some(p => !cancelled.has(p.kind!));
     for (const [i, { value, kind, refused }] of sentence.entries()) {
+      // Track the list in the original text. Removing a report must not
+      // turn a later recipient into another account to connect.
+      listing = !kind && !negative.test(value) && (connect.test(value) || listing && isAppList(value));
       if (refused) previous = undefined;
       else if (kind) previous = owner = kind;
       if (refused || !value.trim() || kind && cancelled.has(kind)) continue;
-      const next = sentence[i + 1]?.kind;
-      if (dateOrTime.test(value) && next) {
-        if (!cancelled.has(next)) retained.push(value);
-        continue;
+      // Only a schedule prefix can start the following report. A title
+      // with its own frequency is already a complete scheduling request.
+      const timing = reportFrequency(value.trim());
+      if (!kind && (dateOrTime.test(value) || timing.prefix)) {
+        const next = sentence.slice(i+1).find(p => p.kind);
+        const dailyBrief = owner === '晨报' && timing.repeat === 'daily' && next?.kind === '周报';
+        if (next?.kind && !dailyBrief && !reportFrequency(next.value).repeat) {
+          if (next.refused && dateOrTime.test(value)) continue;
+          if (!next.refused) owner = next.kind;
+        }
       }
-      // A new schedule starts the next report, even when its title follows
-      // the requested sources. Keep shared restrictions in a mixed sentence.
-      if (!kind && reports.length > 1 && /每(?:个)?(?:天|周|日|星期|早|晚)|工作日/.test(value)) {
-        owner = sentence.slice(i+1).find(p => p.kind && !p.refused)?.kind ?? owner;
-      }
-      const independent = hasAccountRequest && (standalone(value) || isAppList(value) || negative.test(value));
-      if (owner && cancelled.has(owner) && !independent && !(shared && negative.test(value))) continue;
+      const independent = hasAccountRequest && (standalone(value) || listing || negative.test(value));
+      const common = shared && negative.test(value) && /另外|此外|两份|所有|全部|都不/.test(value);
+      if (owner && cancelled.has(owner) && !independent && !common) continue;
       if (!owner && previous && cancelled.has(previous) && sending.test(value) && !negative.test(value) && !independent) continue;
       retained.push(value);
     }

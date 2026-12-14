@@ -82,7 +82,7 @@ function requestedReads(clauses: string[], requireLookup = false) {
   const result = new Set<string>();
   // In “发布记录和待办” and “发布相关的待办”, 发布 describes data.
   // A compound noun cannot override an explicit exclusion of that domain.
-  const topic = /(?<!不|要|用|别|禁止|请勿|对外|公开)发布(?=(?:会|记录|数据|相关|明细|信息|资料|消息).*?(?:的|和|与|及|、|或))/g;
+  const topic = /(?<!不|要|用|别|禁止|请勿|对外|公开)发布(?=(?:会(?!议)|记录|数据|相关|明细|信息|资料|消息).*?(?:的|和|与|及|、|或))/g;
   const exclusions = clauses.filter(c => negative.test(c) && !sending.test(
     domains.some(key => readDomains[key].test(c)) ? c.replace(topic, '') : c));
   for (const clause of clauses) {

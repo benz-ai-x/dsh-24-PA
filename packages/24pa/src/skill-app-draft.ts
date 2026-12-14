@@ -1,4 +1,4 @@
-import { channels, dateOrTime, deliveryExclusions, local, negative, oneOff, remainingRequest, reportTitle, sending, separateRestrictions, sourceNames } from './request-scope.js';
+import { channels, dateOrTime, deliveryExclusions, local, negative, oneOff, remainingRequest, reportFrequency, reportTitle, sending, separateRestrictions, sourceNames } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
@@ -123,10 +123,9 @@ export function composeRequest(value: unknown, zone: string, preferred: AppSched
   const quote = field(value, 1800, '要反复办理的事项');
   const text = remainingRequest(quote);
   if (text !== quote && !reportTitle.test(text)) throw new Error('已按你的要求停止，未生成草稿。');
-  const weekly = /每(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.exec(text);
+  const { weekly, repeat } = reportFrequency(text);
   const weeklyDay = weekly?.[1] ? Number(weekly[1]) || '一二三四五六日'.indexOf(weekly[1]) + 1 || 7
     : ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].indexOf(weekly?.[2]?.toLowerCase() ?? '') + 1;
-  const repeat = /工作日|周一至周五|weekday/i.test(text) ? 'weekdays' : weekly ? 'weekly' : /每天|每日|每天早|每天晚|每早|每晚|daily|every day/i.test(text) ? 'daily' : null;
   if (!repeat && (oneOff.test(text)
     || !/应用|skill|长期|定期|每周|每月|周报|晨报|日报|复盘|morning brief|daily brief|report|recurring/i.test(text))) return { oneOff: true as const, message: '这是一项单次请求，请回到交办处理。' };
   const week = !!weekly || /本周|这周|每周|周报|周回顾|week\b|weekly/i.test(text);
