@@ -651,6 +651,45 @@ async function switchLanguage(next) {
 }
 const deskResponse = () => container.querySelector('.pa24-desk-response');
 const deskRequests = () => requests.filter(r => r.endpoint === 'desktop.change').map(r => r.payload);
+it('原交办内核对首份晨报，预览、仅文字、启用、试送和原回执分别操作，切语言不重送', async () => {
+  const desktop = { ...valueFor('desktop'), revision:7,items:[
+    { id:'read-calendar',kind:'goal',sourceId:'copy',title:'calendar',quote:'先看日程，再试晨报',paused:true },
+    { id:'brief-1',kind:'brief',sourceId:'copy',title:'工作晨报',time:'08:00',repeat:'daily',target:'feishu' },
+  ] };
+  const schedule = {repeat:'daily',channel:'feishu',time:'08:00',weekdays:[],voice:true,timeZone:zone};
+  const base = {workspaceBinding:binding,itemId:'brief-1',schedule,revision:7,voice:{available:false,cloud:true,sample:'早上好',speed:1.1}};
+  const plan = {id:'plan-1',title:'工作晨报',target:'me',active:true,versionId:'one',schedule:{...schedule,voice:false}};
+  const receipt = {planId:'plan-1',triggerId:'first',runId:'run-1',state:'unknown',target:'me',channel:'feishu',deliveries:[]};
+  let sent = false;
+  await showDesktop(desktop, async payload => {
+    const value = payload.op === 'morning_preview' ? { ...base,schedule:payload.schedule,text:'昨日未记录复盘',
+      enable:{versionId:'one',fingerprint:'activation',target:'me',firstAt:'2026-11-02T00:00:00Z'} }
+      : payload.op === 'morning_enable' ? {...base,plan}
+      : payload.op === 'morning_send_preview' ? {plan,fingerprint:'send'}
+      : payload.op === 'morning_send' ? (sent=true,{receipt})
+      : sent ? {...base,plan,receipt} : base;
+    return {ok:true,value};
+  });
+  await click(metric('goal-brief'));
+  expect(metric('morning-listen').disabled).toBe(true);
+  await click(metric('morning-load'));
+  expect(metric('morning-copy').textContent).toContain('昨日未记录复盘');
+  expect(metric('morning-enable').disabled).toBe(true);
+  await click(metric('morning-text'));
+  await click(metric('morning-load'));
+  await click(metric('morning-enable'));
+  expect(deskRequests().at(-1)).toMatchObject({op:'morning_enable',itemId:'brief-1',confirm:true,fingerprint:'activation',schedule:{voice:false}});
+  expect(sent).toBe(false);
+  await click(metric('morning-send'));
+  expect(sent).toBe(false);
+  await click(metric('morning-confirm-send'));
+  expect(deskRequests().at(-1)).toMatchObject({op:'morning_send',planId:'plan-1',confirm:true,fingerprint:'send'});
+  expect(metric('morning-receipt').textContent).toContain('待核对原回执');
+  await click(metric('morning-refresh'));
+  await switchLanguage('en');
+  expect(metric('morning-receipt').textContent).toContain('Receipt uncertain');
+  expect(deskRequests().filter(r => r.op === 'morning_send')).toHaveLength(1);
+});
 const deskButton = (parent, label) => [...parent.querySelectorAll('button')].find(node => node.textContent === label);
 const desktopEvent = { id: 'event', title: '产品讨论', kind: 'event', date: '2026-11-02', time: '14:00', end: '14:30', target: 'feishu' };
 
@@ -1588,4 +1627,68 @@ it('应用内核对一份资料，返回修改或取消不读取，切换来源�
   await click(metric('app-pick-qwennote'));
   expect(metric('sample-reference').value).toBe('');
   expect(container.textContent).not.toContain('核验片段');
+});
+
+it('参数设置保留交办原话和五页输入，错误能定位，预览后只提交改动，取消不写', async () => {
+  const current = readySnapshot(), writes = [];
+  current.workspace.sourceHash = 'old';
+  current.workspace.preferenceSourcesHash = 'sources';
+  current.workspace.preferenceSources = { entries: [], defaults: { calendar: null, todo: null }, meetingDurationMinutes: null, version: 1, mappings: [] };
+  current.configMeta = { fields: [{ name: 'tts.voice', options: [{ value: 'test_voice', label: '测试音色' }] }] };
+  setupReads(() => current, vi.fn());
+  const read = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    const { endpoint, payload } = JSON.parse(args[1].body);
+    if (endpoint === 'workspace.config-impact') return { ok: true, json: async () => ({ ok: true, value: { workspaceBinding: binding, version: 'impact' } }) };
+    if (payload?.type !== 'workspace.config-update') return read(...args);
+    writes.push(payload);
+    const config = current.workspace.config, patch = payload.config;
+    current.workspace = { ...current.workspace, sourceHash: 'new', preferenceSources: patch.sources,
+      config: { ...config, ...patch, preferences: { ...config.preferences, ...patch.preferences }, tts: { ...config.tts, ...patch.tts } } };
+    return { ok: true, json: async () => ({ ok: true, value: current }) };
+  });
+  await act(async () => poll());
+  const change = async (key, value) => act(async () => {
+    const node = metric(key), select = node.tagName === 'SELECT';
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value').set.call(node, value);
+    node.dispatchEvent(new win.Event(select ? 'change' : 'input', { bubbles: true }));
+  });
+  await change('desktop-compose', '先请你帮我核对原任务');
+  await click(metric('nav-preferences'));
+  await change('pref-minutes', '0');
+  await click(metric('pref-tab-source'));
+  await click(metric('pref-error'));
+  expect(document.activeElement).toBe(metric('pref-minutes'));
+  await change('pref-name', '小林');
+  await change('pref-minutes', '45');
+  await click(metric('pref-tab-source'));
+  await change('pref-todoFilter', 'following');
+  await click(metric('pref-tab-voice'));
+  await change('pref-engine', 'volcengine');
+  await change('pref-voice', 'test_voice');
+  await change('pref-speed', '1.2');
+  await click(metric('pref-tab-model'));
+  await change('pref-maxRequests', '0');
+  await click(metric('pref-tab-advanced'));
+  await change('pref-workers', '3');
+  await click(metric('pref-tab-basic'));
+  expect(metric('pref-minutes').value).toBe('45');
+  expect(metric('pref-review').disabled).toBe(false);
+  await click(metric('pref-review'));
+  expect(metric('pref-summary').textContent).toContain('小林');
+  expect(writes).toEqual([]);
+  await click(metric('pref-confirm'));
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ expectedSourcesHash: 'sources', expectedConfigHash: 'old', expectedImpactVersion: 'impact',
+    config: { preferences: { name: '小林', todoFilter: 'following' }, sources: { meetingDurationMinutes: 45 },
+      maxWorkers: 3, budget: { maxRequests: 0 }, tts: { engine: 'volcengine', voice: 'test_voice', speed: 1.2 } } });
+  expect(metric('pref-notice').textContent).toContain('已保存');
+  await click(metric('pref-cancel'));
+  expect(metric('desktop-compose').value).toBe('先请你帮我核对原任务');
+  expect(container.querySelector('#desk-title').textContent).toContain('小林');
+  await click(metric('nav-preferences'));
+  expect(metric('pref-minutes').value).toBe('45');
+  await change('pref-minutes', '55');
+  await click(metric('pref-cancel'));
+  expect(writes).toHaveLength(1);
 });

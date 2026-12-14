@@ -55,6 +55,43 @@ const act = args => f.rt.desktopWorkspace(args);
 const preview = async input => (await act({ ...input, op: 'preview' })).preview;
 const submit = (input, shown) => act({ ...input, op: 'confirm', confirm: true, fingerprint: shown.fingerprint });
 const calls = async () => (await readFile(file + '.calls.jsonl', 'utf8')).trim().split('\n').map(line => JSON.parse(line).args);
+it('首份晨报原交办启用后换日历或换号，预览不扩展范围、旧试送确认失效，原计划不换人、不新建', async () => {
+  const api = (op, args = {}) => act({ workspaceBinding:f.rt.workspaceBinding,itemId:brief.id,op:'morning_'+op,...args });
+  const schedule = (await api('read')).schedule;
+  const shown = await api('preview',{schedule});
+  expect(shown.enable.needsSave).toBe(false);
+  const enabled = await api('enable',{schedule,requestId:randomUUID(),confirm:true,expectedRevision:shown.revision,fingerprint:shown.enable.fingerprint});
+  const planId = enabled.plan.id;
+  const original = await f.rt.repos.taskPlans.get(planId);
+  const calendar = original.task_authorization.readTargets.find(t => t.domain === 'calendar');
+  expect(calendar).toBeTruthy();
+  const read = vi.spyOn(f.rt.sourceCalendar,'query');
+  const proposals = vi.spyOn(f.rt.applications,'preview').mockResolvedValueOnce({purpose:'trial',missing:[],
+    targets:[{...calendar,resource:{...calendar.resource,id:'another-calendar'}}]});
+  const revised = await api('preview',{schedule,planId});
+  expect(revised.text).toContain('仅列原计划已授权且当前可核验的来源');
+  expect(read).not.toHaveBeenCalled();
+  proposals.mockRestore();
+  const check = await api('send_preview',{planId});
+  await writeFile(file, JSON.stringify({ ownerOpenId:'somebody',appId:'app' }));
+  await expect(api('send',{planId,fingerprint:check.fingerprint,confirm:true})).rejects.toThrow();
+  expect((await f.rt.repos.planTriggers.list(planId)).total).toBe(0);
+  expect((await f.rt.repos.taskPlans.get(planId)).task_authorization.delivery.target).toBe('owner');
+  expect(nativeRows).toHaveLength(1);
+});
+
+it('旧模板保留，已有安排不得从首份晨报入口静默改绑或触发', async () => {
+  const legacy = await f.rt.repos.digests.insertPlan({id:'old-morning',title:'原模板',kind:'morning',skill:'digest-morning',
+    voice:false,session_id:scope.planSessionId,schedule_spec:{daily:{time:'08:00:00',time_zone:'Asia/Shanghai'}},
+    last_window:null,status:'paused',schedule_id:null,lifecycle:null});
+  const api = (op, args = {}) => act({ workspaceBinding:f.rt.workspaceBinding,itemId:brief.id,op:'morning_'+op,...args });
+  const current = await api('read');
+  expect(current.plan).toMatchObject({legacy:true,id:legacy.id});
+  await expect(api('enable',{schedule:current.schedule,requestId:randomUUID(),confirm:true,expectedRevision:1,fingerprint:'old'})).rejects.toThrow();
+  await expect(api('send_preview',{planId:legacy.id})).rejects.toThrow();
+  expect((await f.rt.repos.digests.listPlans()).map(r=>r.skill)).toEqual(['digest-morning']);
+  expect(nativeRows).toEqual([]);
+});
 function worker(workId) {
   const child = f.agents.get(workId);
   child.session.ownEvents().push(...[{ type: 'turn/start', data: { turn: 1 } }, { type: 'user/message', data: f.nativeInputs.get('start-' + workId) },

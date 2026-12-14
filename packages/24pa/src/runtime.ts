@@ -106,6 +106,7 @@ import { readAccess } from './read-access.js';
 import { qwennoteChannelState } from './local-tool-access.js';
 import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
 import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
+import { morningPreview } from './morning-preview.js';
 import { DEFAULT_LARK_PROFILE, runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
 import { writeSecretStore, secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
@@ -881,6 +882,11 @@ export class PaRuntime {
           changed, feishuChanged, minutes, schedules } };
       }
       if (String(input.op).startsWith('wecom_')) return readWecom();
+      if (String(input.op).startsWith('morning_')) return morningPreview(this, scope, input, {
+        previous: (day, zone) => this.workPlanning.previousDay(day, zone),
+        verifyDelivery: delivery => this.taskPlanAccess.verifyDelivery(delivery),
+        synth: () => resolveTtsEngine(this.config!.tts, this.secretEnv()),
+      });
       if (input.op === 'read') {
         const state = await this.desktopConversation.read(scope);
         const wecomRead = await wecomReadStatus(this.wecomReadContext(), true);
