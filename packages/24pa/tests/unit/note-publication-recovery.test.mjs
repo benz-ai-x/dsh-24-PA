@@ -133,12 +133,44 @@ for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${ba
     expect((await repos.outbox.recent(10)).filter(row => row.dedup_key.startsWith('notereview:N-1:v1:'))).toHaveLength(1);
   });
 
+  async function useLegacyKey(first) {
+    const legacyId = `note.publish:work:${hash(`N-1:v1\n${sha256Hex(JSON.stringify(recognized))}`)}`;
+    await db.query('update pa24.action_operation set id = $2, params = $3 where id = $1', [first.id, legacyId, JSON.stringify({ noteId: 'N-1', version: 1, republish: false })]);
+    return legacyId;
+  }
+
+  if (backend === 'sqlite') it.each(['note.document.create', 'note.document.media'])('旧操作在 %s 前中断，没有冻结修订时新交办不得另起发布，原识别可续办', async action => {
+    const legacyId = await useLegacyKey(await interruptBefore(action));
+    const panel = await repos.workItems.insert({ ...item, id: 'panel' });
+    pipeline = makePipeline();
+    await expect(pipeline.publishDraft(panel, 'N-1', 1)).rejects.toThrow('核对');
+    expect((await attempts()).map(row => row.id)).toEqual([legacyId]);
+    expect(await repos.notes.versionsOf('N-1')).toHaveLength(0);
+    expect(await repos.outbox.recent(10)).toHaveLength(0);
+    expect(await pipeline.noteSubmit(item, args)).toMatchObject({ versionId: 'N-1:v1' });
+    expect((await attempts()).map(row => row.id)).toEqual([legacyId]);
+    expect(await createCount()).toBe(1);
+    expect((await calls()).filter(row => row.args.includes('+media-insert'))).toHaveLength(1);
+    expect(await repos.outbox.recent(10)).toHaveLength(1);
+  });
+
+  if (backend === 'sqlite') it('已完成的旧发布没有草稿修订号，允许人工保存并发布新修订', async () => {
+    const result = await pipeline.noteSubmit(item, args);
+    await useLegacyKey((await attempts())[0]);
+    const { materialRevision, ...content } = (await repos.notes.getVersion(result.versionId)).content;
+    await repos.notes.updateVersion(result.versionId, { content });
+    const { draft } = await repos.notes.material('N-1');
+    await pipeline.saveDraft('N-1', 1, draft, 'local-panel');
+    const panel = await repos.workItems.insert({ ...item, id: 'panel' });
+    expect(await pipeline.publishDraft(panel, 'N-1', 2)).toMatchObject({ versionId: 'N-1:v2' });
+    expect(await createCount()).toBe(2);
+  });
+
   it.each(backend === 'sqlite' ? ['worker', 'panel'] : ['worker'])('升级前含版本号的旧 operation key 在 %s 仍恢复原版本，不建立新的内容 key', async via => {
     failProjection = true;
     await expect(pipeline.noteSubmit(item, args)).rejects.toThrow('post-version');
     const first = (await attempts())[0];
-    const legacyId = `note.publish:work:${hash(`N-1:v1\n${sha256Hex(JSON.stringify(recognized))}`)}`;
-    await db.query('update pa24.action_operation set id = $2, params = $3 where id = $1', [first.id, legacyId, JSON.stringify({ noteId: 'N-1', version: 1, republish: false })]);
+    const legacyId = await useLegacyKey(first);
     failProjection = false; pipeline = makePipeline();
     const retryItem = via === 'worker' ? item : await repos.workItems.insert({ ...item, id: 'other-work' });
     const retry = via === 'worker' ? pipeline.noteSubmit(item, args) : pipeline.publishDraft(retryItem, 'N-1', 1);

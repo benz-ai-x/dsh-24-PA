@@ -42,22 +42,29 @@ export async function verifyCreatedDocument(repos: Repos, operation: ActionOpera
     throw new Error('文档回执与原建文结果不符，请先核对。');
 }
 
+function publicationKeys(input: PublicationRequest) {
+  const base = `note.publish:${input.workItemId}:content:${input.contentKey}`;
+  const legacyKey = (row: ActionOperationRow) => row.work_item_id === input.workItemId && Number.isSafeInteger(row.params?.version)
+    && row.id === `note.publish:${input.workItemId}:${hash(`${input.noteId}:v${row.params.version}\n${input.legacyParamsKey}`)}`;
+  return { base, legacyKey };
+}
+
+/** Preserve the PostgreSQL lookup order and operation identities. */
+export function matchPostgresPublication(input: PublicationRequest, attempts: ActionOperationRow[]) {
+  const { base, legacyKey } = publicationKeys(input);
+  const revision = input.materialRevision;
+  const matched = attempts.find(row => row.id === base) ?? (revision ? attempts.find(row =>
+    row.params.materialRevision === revision && row.params.contentKey === input.contentKey) : undefined) ?? attempts.find(legacyKey);
+  return { id: base, matched };
+}
+
 /** Older operations encoded the raw recognition and candidate number in the
  * key. The intermediate format knew the content but had no draft revision.
  * Resolve both under the same lock as reservation of a new candidate. */
-export async function matchPublication(input: PublicationRequest, attempts: ActionOperationRow[], latest: number,
-  readVersion?: (version: number) => Promise<NoteVersionRow | null>) {
-  const base = `note.publish:${input.workItemId}:content:${input.contentKey}`;
+export async function matchSqlitePublication(input: PublicationRequest, attempts: ActionOperationRow[], latest: number,
+  readVersion: (version: number) => Promise<NoteVersionRow | null>) {
+  const { base, legacyKey } = publicationKeys(input);
   const revision = input.materialRevision;
-  const legacyKey = (row: ActionOperationRow) => row.work_item_id === input.workItemId && Number.isSafeInteger(row.params?.version)
-    && row.id === `note.publish:${input.workItemId}:${hash(`${input.noteId}:v${row.params.version}\n${input.legacyParamsKey}`)}`;
-  // Keep the existing PostgreSQL lookup order and operation identities.
-  if (!readVersion) {
-    const matched = attempts.find(row => row.id === base) ?? (revision ? attempts.find(row =>
-      row.params.materialRevision === revision && row.params.contentKey === input.contentKey) : undefined) ?? attempts.find(legacyKey);
-    return { id: base, matched };
-  }
-
   // The same Worker can submit a new revision with identical content.
   const id = revision == null ? base : `${base}:revision:${revision}`;
   let matched: ActionOperationRow | undefined;
@@ -71,7 +78,9 @@ export async function matchPublication(input: PublicationRequest, attempts: Acti
     const historical = !direct && params.contentKey == null;
     if (!historical && !direct && params.contentKey !== input.contentKey && params.materialRevision !== revision) continue;
     const frozen = version <= latest || status === 'succeeded' ? await readVersion(version) : null;
-    if (historical && frozen?.content?.materialRevision !== revision) continue;
+    // An unfinished legacy write may already have created a document.
+    // A different work item cannot adopt it or safely start another write.
+    if (historical && !frozen) throw new Error('旧发布尚无冻结版本，请先核对原交办及文档回执。');
     if (!Number.isSafeInteger(version) || version < 1 || params.republish !== input.republish
       || (params.contentKey != null && params.contentKey !== input.contentKey)
       || (version < latest && status !== 'succeeded'))
@@ -79,7 +88,11 @@ export async function matchPublication(input: PublicationRequest, attempts: Acti
     if (revision != null) {
       if (version <= latest || status === 'succeeded') frozenPublication(operation, frozen);
       const prior = params.materialRevision ?? frozen?.content?.materialRevision;
-      if (prior == null && frozen && !direct) throw new Error('旧稿件的发布修订无法核对。');
+      if (prior == null && frozen) {
+        // Pre-draft publications precede the first explicit edit.
+        if (status === 'succeeded' && revision > 1) continue;
+        if (!direct) throw new Error('旧稿件的发布修订无法核对。');
+      }
       if (prior != null && prior !== revision) {
         if (status === 'succeeded' && Number.isSafeInteger(prior) && prior > 0 && prior < revision) continue;
         throw new Error('发布版本与当前修订不符，请先核对。');

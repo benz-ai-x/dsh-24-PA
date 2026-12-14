@@ -2,7 +2,7 @@
 // Repos facade in index.ts is the unchanged seam every caller already uses.
 import type { PaDb, PaQueryer } from '../db.js';
 import type { ActionOperationRow } from './work.js';
-import { matchPublication, type PublicationRequest } from '../note-publication.js';
+import { matchPostgresPublication, matchSqlitePublication, type PublicationRequest } from '../note-publication.js';
 import { hash } from '../util.js';
 import { qwenEditsFor, qwenMaterialType, type MaterialDraft, type MaterialSource, type QwenAccess, type QwenReadObservation } from '../material-draft.js';
 
@@ -410,10 +410,11 @@ export class NoteRepo {
         "select * from pa24.action_operation where action = 'note.publish' and params->>'noteId' = $1", [input.noteId],
       )).rows.sort((a, b) => Number(a.params?.version) - Number(b.params?.version));
       const latest = (await client.query<{ version: number }>('select version from pa24.note_version where note_id = $1 order by version desc limit 1', [input.noteId])).rows[0];
-      const { id, matched } = await matchPublication(input, attempts, latest?.version ?? 0,
-        this.db.kind === 'sqlite' ? async version =>
+      const { id, matched } = this.db.kind === 'postgres'
+        ? matchPostgresPublication(input, attempts)
+        : await matchSqlitePublication(input, attempts, latest?.version ?? 0, async version =>
           (await client.query<NoteVersionRow>('select * from pa24.note_version where note_id = $1 and version = $2',
-            [input.noteId, version])).rows[0] ?? null : undefined);
+            [input.noteId, version])).rows[0] ?? null);
       if (matched) return matched;
       const version = Math.max(latest?.version ?? 0, ...attempts.map(row => Number(row.params?.version) || 0)) + 1;
       const params = { noteId: input.noteId, version, republish: input.republish, contentKey: input.contentKey,
