@@ -86,15 +86,23 @@ function heldDelivery(clause: string) {
   const skipped = skippedChannel.exec(text);
   if (skipped) {
     const object = text.slice(skipped.index);
-    const first = object.split(listBoundary, 1)[0]!;
-    return sending.test(object) || first.includes('收件') || !(dataRequest(object) || object.includes('文档'));
+    // A document title can itself contain “收件”. Only the channel's
+    // immediate qualifier names the inbox, before the next listed item.
+    const qualifier = object.slice(skipped[0].length).trim();
+    return sending.test(object) || /^的?(?:收件|收取|渠道)/.test(qualifier)
+      || !(dataRequest(object) || object.includes('文档'));
   }
   return (deliveryHold.exec(text)?.index === 0 || /^(?:停止|暂停)(?:发|推送|投递|通知)/.test(text)) && sending.test(text);
 }
 export const deliveryTarget = /(?:发送?|投递|推送|送达|sends?|deliver|post)[^，。,\n]{0,64}?(飞书|feishu|lark|企微|企业微信|wecom|个人微信|微信|wechat)/i;
 // Require a delivery verb paired with its own destination. A trailing
 // “给我” or “即可” does not change it. “发到飞书的…” names an object.
-const sendVia = new RegExp('(?:通过|用)' + channel + '(?:发送?|推送|投递)');
+const channelBeforeVerb = '(' + channel + ')(?:发送?|推送|投递)';
+const sendVia = new RegExp('(?:通过|用)' + channelBeforeVerb);
+// Only a complete affirmative “通过…发送” clause can supply a new route.
+export const standaloneVia = new RegExp('(?:^|，)\\s*(?:请)?(?:只|仅)?通过' + channelBeforeVerb + actionEnd);
+export const deliveryVia = new RegExp('(?:只|仅)?(?:使用|用)' + channelBeforeVerb
+  + '|\\b(?:only use|use only|use) (feishu|lark|wecom|wechat) to (?:send|deliver|post)\\b', 'i');
 export function explicitDelivery(text: string) {
   if (sendVia.test(text)) return true;
   const target = deliveryTarget.exec(text);
@@ -340,8 +348,14 @@ export function deliveryScope(clauses: string[]) {
         const rest = part.slice(change.index + change[0].length);
         const [changed, ...others] = rest.split(independentPause);
         if (!pauseVerb.test(changed!) && !sharedNoticePause.test(rest)) {
-          followingPauses.push(...others.filter(other => !keepsDestination(instruction(other))));
-          return [part.slice(0, change.index), changed!];
+          const result = [part.slice(0, change.index), changed!];
+          for (const other of others) {
+            // Scheduled delivery lists use the same split below, including
+            // any explicit continuation after the paused notification.
+            if (paused(other)) result.push(other);
+            else if (!keepsDestination(instruction(other))) followingPauses.push(other);
+          }
+          return result;
         }
       }
       const at = part.indexOf('再');

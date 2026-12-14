@@ -1,4 +1,4 @@
-import { actionBoundary, channels, continuedDestination, dateOrTime, deliveryOption, deliveryScope, deliveryTarget, listBoundary, local, negative, oneOff, pausedRoutes, polite, readRestrictions, remainingRequest, reportFrequency, reportGeneration, reportTitle, sending, separateRestrictions, skippedDestination, sourceNames } from './request-scope.js';
+import { actionBoundary, channels, continuedDestination, dateOrTime, deliveryOption, deliveryScope, deliveryTarget, deliveryVia, listBoundary, local, negative, oneOff, pausedRoutes, polite, readRestrictions, remainingRequest, reportFrequency, reportGeneration, reportTitle, sending, separateRestrictions, skippedDestination, sourceNames, standaloneVia } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
@@ -56,7 +56,6 @@ export function applicationSchedule(raw: unknown, zone: string): AppSchedule {
 
 const otherSources = /听记|录音|会议纪要|会议记录|文档|文件|笔记|邮件|聊天记录|表格|\b(?:qwen\s*note|recordings?|meeting (?:notes?|minutes|transcripts?)|docs?|documents?|files?|notes?|e-?mails?|spreadsheets?|chat history)\b/gi;
 const sourceLimit = '个人应用目前只能读取日程和待办。请选择其中一项或两项，去掉其他资料要求后再试。';
-const deliveryVia = /(?:只|仅)?(?:使用|用)(飞书|企微|企业微信|个人微信|微信)(?:发|投递|推送)|\b(?:only use|use only|use) (feishu|lark|wecom|wechat) to (?:send|deliver|post)\b/i;
 
 const domains: AppSource[] = ['calendar', 'todo'];
 const namedSources = (part: string) => domains.filter(domain => sourceNames[domain].test(part));
@@ -106,9 +105,13 @@ function reportSources(text: string): AppSource[] {
     const exclude = (postfix ? clause : right).replace(otherSources, '');
     if (/任何(?:资料|来源|数据)|\b(?:any|all) (?:data|sources?)\b/i.test(exclude)) throw new Error(sourceLimit);
     // “不读任何待办及飞书文档” qualifies the documents, not the tasks.
-    const byPlatform = !sending.test(exclude) && exclude.split(listBoundary).some(part =>
-      namedSources(part).length && Object.values(channels).some(pattern => pattern.test(part)));
-    for (const domain of namedSources(exclude)) (byPlatform ? platformExclusions : excluded).add(domain);
+    for (const domain of namedSources(exclude)) {
+      const byPlatform = !sending.test(exclude) && Object.values(channels).some(pattern => {
+        const account = pattern.exec(exclude);
+        return account && sourceNames[domain].test(exclude.slice(account.index + account[0].length));
+      });
+      (byPlatform ? platformExclusions : excluded).add(domain);
+    }
 
     const include = postfix ? '' : split < 0 ? clause : clause.slice(0, split);
     if (include.match(otherSources)) throw new Error(sourceLimit);
@@ -169,7 +172,7 @@ export function composeRequest(value: unknown, zone: string, preferred: AppSched
   const { allowed, excluded } = deliveryScope(clauses);
   const via = deliveryVia.exec(allowed);
   const destination = via?.[1] ?? via?.[2] ?? deliveryTarget.exec(allowed)?.[1]
-    ?? continuedDestination.exec(allowed)?.[1] ?? '';
+    ?? continuedDestination.exec(allowed)?.[1] ?? standaloneVia.exec(allowed)?.[1] ?? '';
   const candidate = channels.feishu.test(destination) ? 'feishu' : channels.wecom.test(destination) ? 'wecom' : destination ? 'weixin' : null;
   const channel = candidate && !excluded.includes(candidate) ? candidate : excluded.length ? 'none' : preferred;
   const schedule = repeat && time ? applicationSchedule({ repeat, weekdays: [weeklyDay], time, channel }, zone) : null;
