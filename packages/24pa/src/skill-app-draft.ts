@@ -1,4 +1,4 @@
-import { actionBoundary, channels, dateOrTime, deliveryOption, deliveryScope, listBoundary, local, negative, oneOff, pausedRoutes, polite, remainingRequest, reportFrequency, reportTitle, sending, separateRestrictions, sourceNames } from './request-scope.js';
+import { actionBoundary, channels, dateOrTime, deliveryOption, deliveryScope, listBoundary, local, negative, oneOff, pausedRoutes, polite, remainingRequest, reportFrequency, reportGeneration, reportTitle, sending, separateRestrictions, sourceNames } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
@@ -79,7 +79,7 @@ function reportTemplate(part: string) {
   const modifier = part.slice(0, title.index).trim().replace(polite, '').replace(/^(?:做|制作|定制|创建|生成|开发|新建)?(?:一?[份个])?/, '');
   return dateOrTime.test(modifier);
 }
-const stopGeneration = /^(?:请)?(?:先|暂时)?(?:停止|暂停|不要|不用|别|无需)(?:再)?(?:自动|定时)生成(?:(?:这(?:一)?份|该|本份)?(?:报告|周报|晨报))?[了吧啦！!]*$/;
+const stopGeneration = new RegExp('^(?:请)?(?:先|暂时)?(?:停止|暂停|不要|不用|别|无需)(?:再)?' + reportGeneration.source + '[了吧啦！!]*$');
 function reportActions(text: string) {
   return text.split(listBoundary).flatMap(c => c.split(actionBoundary)).flatMap(c => c.split(/也|还要|(?=请)/))
     .map(part => part.trim().replace(polite,'')).filter(Boolean);

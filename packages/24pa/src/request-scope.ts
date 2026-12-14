@@ -16,14 +16,16 @@ const reportReference = /(?:这(?:一)?份|本份|该)(?:工作)?报告/;
 const pause = '(?:暂停|停止|停用|关闭|关掉)';
 const scheduledDelivery = '定时(?:推送|发送|投递|通知)';
 // A list can start with an unsupported source. Split it before validating
-// each item, but keep words such as “提及”, “涉及” and “及时” intact.
-const conjunction = '(?:以及|和|与|(?<!涉|提|触|波|谈|顾|论|普|危|惠)及(?!时)|、)';
+// each item. Keep “提及”, “涉及” and the adverb “及时” intact, but
+// “日程及时间…” and “日程及时事…” introduce another source.
+const conjunction = '(?:以及|和|与|(?<!涉|提|触|波|谈|顾|论|普|危|惠)及(?!时(?!间|事))|、)';
 export const listBoundary = new RegExp(conjunction + '|\\b(?:and|or)\\b', 'i');
 export const actionBoundary = /并且|并|同时|然后|接着|且|[！!]/;
 const channel = '(?:企业微信|企微|飞书|个人微信|微信)';
 const recipients = channel + '(?:' + conjunction + channel + ')*';
 const route = '(?:发送?|推送|投递)(?:到|至|给)' + recipients;
-const sharedPause = '(?:(?:定时|自动)生成(?:(?:这(?:一)?份|该|本份)?(?:报告|周报|晨报))?' + conjunction + ')?';
+export const reportGeneration = /(?:定时|自动)生成(?:(?:这(?:一)?份|该|本份)?(?:工作)?(?:报告|周报|晨报))?/;
+const sharedPause = '(?:' + reportGeneration.source + conjunction + ')?';
 const pauseAfterDelivery = scheduledDelivery + '(?:先|暂时)?' + pause;
 const pausedDelivery = new RegExp(pause + sharedPause + '(?:' + route + ')?的?(?:所有|全部)?' + scheduledDelivery
   + '|' + pauseAfterDelivery);
@@ -35,10 +37,14 @@ const postposedPause = '(?:把|将)?' + recipients + '的' + pauseAfterDelivery;
 const pauseList = new RegExp('^[把将][^把将]*' + pauseAfterDelivery + '[了吧啦]*$');
 const leadingPause = new RegExp('(' + pause + sharedPause + routedDelivery + '(?:' + conjunction + routedDelivery + ')*)');
 export const pausedRoutes = new RegExp(leadingPause.source + '|' + postposedPause, 'g');
-const nextObject = new RegExp('^\\s*' + conjunction + '.*?' + route + '的(?:定时)?(?:推送|通知|投递|发送)');
+// A recipient before “的通知” belongs to the object (“用企微发送的通知”).
+// In “把周报的通知改发到飞书” the recipient belongs to a new action.
+const nextObject = new RegExp('^\\s*' + conjunction + '.*?' + channel + '(?:发送|推送|投递)?的(?:定时)?(?:推送|通知|投递|发送)');
 // “并” joins actions even when the verb is qualified (“并继续发到…”).
 // “和” can instead join two recipients of the same action.
 const deliveryBoundary = new RegExp('(?:' + conjunction + '|也)(?=(?:请|先|暂时)?(?:' + pause + '|把|将|发|推送|投递|改发))');
+// “暂停再改发” starts a new action. Keep “不要再改发” together.
+const nextDelivery = new RegExp('(?:后|(?<=' + pause + '|' + channel + ')后?再)(?=把|将|改发|改成|继续发|发送?(?:到|至|给))');
 
 export function reportFrequency(text: string) {
   const weekly = /每(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.exec(text);
@@ -207,7 +213,7 @@ export function deliveryScope(clauses: string[]) {
   // Use the same split for the destination and the exclusions, in either order.
   const paused = (c: string) => pausedDelivery.test(c.replace(reportReference,''));
   const parts = clauses.flatMap(c => !paused(c) ? [c] : c.split(actionBoundary)
-    .flatMap(part => part.split(/后(?=把|将|改发|改成|继续发)/)).flatMap(action => {
+    .flatMap(part => negative.test(part) || !paused(part) ? [part] : part.split(nextDelivery)).flatMap(action => {
     // A trailing pause applies to the preceding list as a whole.
     if (pauseList.test(action.trim().replace(polite,''))) return [action];
     const pieces = action.split(leadingPause);
