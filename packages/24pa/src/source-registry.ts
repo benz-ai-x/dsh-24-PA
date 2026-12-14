@@ -84,9 +84,12 @@ export class SourceRegistry {
       const registration = rows.find(row => row.id === source.id && !row.removed), stored = await repo.evidence(source.id);
       const valid = registration && this.validEvidence(source, registration, stored);
       return { ...source, revision: registration?.revision ?? null, evidence: valid ? stored!.evidence : null,
-        previousCheckAt: stored?.checked_at ?? null, status: !source.enabled ? 'disabled' : valid ? stored!.evidence.state : 'pending' };
+        previousCheckAt: stored?.checked_at.toISOString() ?? null, status: !source.enabled ? 'disabled' : valid ? stored!.evidence.state : 'pending' };
     }));
-    return { config, legacy: this.deps.config().sources == null, entries, removed: rows.filter(row => row.removed) };
+    const removed = rows.filter(row => row.removed).map(row => ({
+      ...row, created_at: row.created_at.toISOString(), updated_at: row.updated_at.toISOString(),
+    }));
+    return { config, legacy: this.deps.config().sources == null, entries, removed };
   }
   private validEvidence(source: SourceRegistration, row: SourceRegistrationRow, proof: SourceEvidenceRow | null): boolean {
     return !!proof && !row.removed && proof.registration_revision === row.revision && proof.scope_hash === sourceScopeFingerprint(source)

@@ -193,6 +193,7 @@ if (plain[0] === 'calendar' && plain[1] === 'schedules' && plain[2] === 'list') 
     expiredService('日程', 2);
   }
   if (state.calendarUnauthorized) failErrcode(853006, 'this tool is not available for your corporation');
+  if (state.calendarListResponse) ok(state.calendarListResponse);
   const begin = argOf('--begin-time');
   const end = argOf('--end-time');
   const list = [...schedules.values()]
