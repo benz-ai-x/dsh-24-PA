@@ -254,6 +254,13 @@ it.each([
   ['暂停发到飞书的定时推送和原来发到企微的定时推送。','none'],
   ['发到飞书，把企微及个人微信的定时推送暂停。','feishu'],
   ['发到飞书，把企微和个人微信的定时推送暂停。','feishu'],
+  ['把发到飞书的定时推送和企微的定时推送暂停。','none'],
+  ['把发到飞书和原来发到企微的定时推送暂停。','none'],
+  ['把发到飞书的定时推送和发到企微的定时推送暂停。','none'],
+  ['把发到飞书和发到企微的定时推送暂停。','none'],
+  ['发到飞书后把企微的定时推送暂停。','feishu'],
+  ['将企微的定时推送先暂停后改发到飞书。','feishu'],
+  ['暂停发到企微的定时推送、把周报的通知改发到飞书。','feishu'],
   ['发到飞书后暂停发到企微和个人微信的定时推送。','feishu'],
   ['暂停发到企微的定时推送并继续发到飞书。','feishu'],
   ['发到飞书并暂停发到企微的定时推送。','feishu'],
@@ -262,12 +269,20 @@ it.each([
   expect(result.schedule).toMatchObject({time:'17:00',weekdays:[5],channel});
 });
 
-it.each(['',' ','原来'])('共用暂停动作的两个渠道不能覆盖后来明确指定的收件人 · %s', modifier => {
-  const result = composeRequest('每周五下午五点只用日程做周报，暂停发到飞书的定时推送、'+modifier+'发到企微的定时推送，只发到个人微信。','UTC');
+it.each(['、','、 ','、原来','及 ','及原来'])('共用暂停动作的两个渠道不能覆盖后来明确指定的收件人 · %s', modifier => {
+  const result = composeRequest('每周五下午五点只用日程做周报，暂停发到飞书的定时推送'+modifier+'发到企微的定时推送，只发到个人微信。','UTC');
   expect(result.schedule).toMatchObject({time:'17:00',weekdays:[5],channel:'weixin'});
 });
 
+it.each(['每周五下午五点，用销售明细及日程做工作周报，发到飞书。',
+  '每周五下午五点，把这周的销售明细及日程整理成工作周报，发到飞书',
+  '每周五下午五点，使用推广数据及待办做周报'])('并列的资料均须支持 · %s', text => {
+  expect(() => composeRequest(text,'UTC')).toThrow(/只能读取日程和待办/);
+});
+
 it('资料中的涉及不拆成并列项', () => {
+  expect(composeRequest('每周五下午五点，把这周的日程和待办及时整理成工作周报，发到飞书','UTC').schedule)
+    .toMatchObject({weekdays:[5],time:'17:00',channel:'feishu'});
   expect(composeRequest('每周五下午五点做周报，涉及日程和待办','UTC').draft.sources).toEqual(['calendar','todo']);
   expect(composeRequest('每周五下午五点做周报，只提及日程，不查待办。','UTC').draft.sources).toEqual(['calendar']);
   expect(composeRequest('每周五下午五点做周报，只提及本周的待办。','UTC').draft.sources).toEqual(['todo']);
@@ -276,6 +291,7 @@ it('资料中的涉及不拆成并列项', () => {
 it.each(['停止自动生成和定时推送。','停止自动生成、停止定时推送。','先停止定时生成和定时推送。','请先不要定时生成和定时推送！',
   '停止自动生成及定时推送。','停止定时生成及定时推送。','先暂停发到飞书的定时推送然后停止自动生成。','请先不要定时生成和定时推送。',
   '请先不要定时生成并暂停定时推送。',
+  '停止自动生成这份周报及定时推送。','停止定时生成这份周报及定时推送。',
   '先停止定时生成、暂停定时推送。','请先不要定时生成。'])(
   '生成与推送并列时仍然核对是否停止自动生成 · %s', tail => {
     const result = composeRequest('每周五下午五点，把这周的日程和待办整理成工作周报，'+tail,'UTC','feishu');
