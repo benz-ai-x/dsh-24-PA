@@ -59,6 +59,7 @@ const standalonePause = new RegExp('^(?:先|暂时)?[把将]?' + alsoPaused + '(
 const pausedNotice = (clause: string) => standalonePause.test(clause.trim().replace(polite, ''));
 const continueVerb = '(?:请)?(?:仍然?)?(?:照常|照旧|继续|正常)(?:发送?|投递|推送|通知)';
 const keepSending = new RegExp('^' + continueVerb);
+const trailingPause = new RegExp(pause + actionEnd);
 export const continuedDestination = new RegExp('(?:^|[！!，]|' + conjunction + ')\\s*(' + channel + ')' + deliveryNoun + '\\s*' + continueVerb + actionEnd);
 // Separate the instruction following a cancellation before checking its
 // own verb and restrictions. “取消后勿再发” cannot resume a route.
@@ -74,6 +75,7 @@ export const skipVoice = new RegExp('^' + skip + '语音(?:消息|播报|版)?[�
 export const textOnly = /^(?:先|暂时)?(?:(?:停止|暂停)(?:发送?|推送|投递)语音(?:消息|通知)?|只发文字)[了吧啦！!\s]*$/;
 const stopOtherRoutes = new RegExp('^(?:停止|暂停)' + routeVerb + '其[他它]渠道' + actionEnd);
 const stopRoute = new RegExp('^(?:先|暂时)?(?:停止|暂停)' + route + actionEnd);
+const stopAll = new RegExp('^' + pauseAction + '(?:所有|全部)(?:投递|发送|推送|通知)' + actionEnd);
 // A standalone reminder about duplicates is neither a new destination nor
 // a prohibition on sending the first copy.
 const duplicateReminder = new RegExp('^(?:避免|不要|别|勿|请勿)(?:重复|多次|反复)(?:发送?|推送|投递|通知)(?:(?:这(?:一)?份|该|本份)?' + reportTitle.source + ')?(?:(?:到|至|给|往)' + channel + ')?[了吧啦！!\\s]*$');
@@ -83,13 +85,15 @@ const keepsDestination = (text: string) => stopOtherRoutes.test(text)
 function heldDelivery(clause: string) {
   const text = instruction(clause);
   if (keepsDestination(text)) return false;
+  if (stopAll.test(text) || heldVia.test(text)) return true;
   const skipped = skippedChannel.exec(text);
   if (skipped) {
     const object = text.slice(skipped.index);
     // A document title can itself contain “收件”. Only the channel's
     // immediate qualifier names the inbox, before the next listed item.
-    const qualifier = object.slice(skipped[0].length).trim();
-    return sending.test(object) || /^的?(?:收件|收取|渠道)/.test(qualifier)
+    const first = object.split(listBoundary, 1)[0]!;
+    const inbox = !first.includes('文档') && /收件|收取|渠道/.test(first);
+    return sending.test(object) || inbox
       || !(dataRequest(object) || object.includes('文档'));
   }
   return (deliveryHold.exec(text)?.index === 0 || /^(?:停止|暂停)(?:发|推送|投递|通知)/.test(text)) && sending.test(text);
@@ -98,7 +102,8 @@ export const deliveryTarget = /(?:发送?|投递|推送|送达|sends?|deliver|po
 // Require a delivery verb paired with its own destination. A trailing
 // “给我” or “即可” does not change it. “发到飞书的…” names an object.
 const channelBeforeVerb = '(' + channel + ')(?:发送?|推送|投递)';
-const sendVia = new RegExp('(?:通过|用)' + channelBeforeVerb);
+const sendVia = new RegExp('(?:通过|使用|用)' + channelBeforeVerb);
+const heldVia = new RegExp('^' + sendVia.source + deliveryNoun + '(?:也)?' + actionPrefix + '(?:' + pause + '|搁置)' + actionEnd);
 // Only a complete affirmative “通过…发送” clause can supply a new route.
 export const standaloneVia = new RegExp('(?:^|，)\\s*(?:请)?(?:只|仅)?通过' + channelBeforeVerb + actionEnd);
 export const deliveryVia = new RegExp('(?:只|仅)?(?:使用|用)' + channelBeforeVerb
@@ -352,7 +357,8 @@ export function deliveryScope(clauses: string[]) {
           for (const other of others) {
             // Scheduled delivery lists use the same split below, including
             // any explicit continuation after the paused notification.
-            if (paused(other)) result.push(other);
+            const last = other.split(listBoundary).at(-1)!;
+            if (paused(other) && !heldDelivery(last) && !trailingPause.test(last)) result.push(other);
             else if (!keepsDestination(instruction(other))) followingPauses.push(other);
           }
           return result;

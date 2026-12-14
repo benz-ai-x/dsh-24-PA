@@ -104,12 +104,16 @@ function reportSources(text: string): AppSource[] {
       && !namedSources(right).length && !right.match(otherSources) && !sending.test(right) && !local.test(right);
     const exclude = (postfix ? clause : right).replace(otherSources, '');
     if (/任何(?:资料|来源|数据)|\b(?:any|all) (?:data|sources?)\b/i.test(exclude)) throw new Error(sourceLimit);
-    // “不读任何待办及飞书文档” qualifies the documents, not the tasks.
+    // A platform can qualify a list (“飞书的文档和任务”) or follow a
+    // source (“待办中来自飞书的部分”). “任何待办” starts a global exclusion.
     for (const domain of namedSources(exclude)) {
-      const byPlatform = !sending.test(exclude) && Object.values(channels).some(pattern => {
-        const account = pattern.exec(exclude);
-        return account && sourceNames[domain].test(exclude.slice(account.index + account[0].length));
-      });
+      let byPlatform = false;
+      for (const part of exclude.split(listBoundary)) {
+        if (Object.values(channels).some(pattern => pattern.test(part))) byPlatform = true;
+        else if (/任何|全部|所有/.test(part)) byPlatform = false;
+        if (sourceNames[domain].test(part)) break;
+      }
+      if (sending.test(exclude)) byPlatform = false;
       (byPlatform ? platformExclusions : excluded).add(domain);
     }
 
