@@ -110,7 +110,15 @@ function reportSources(text: string): AppSource[] {
       let byPlatform = false;
       const parts = exclude.split(listBoundary).flatMap(item => {
         const from = item.indexOf('来自');
-        if (from > 0 && sourceNames[domain].test(item.slice(0, from).split('或').at(-1)!)) return [item];
+        if (from > 0) {
+          const before = item.slice(0, from);
+          // “待办或文档中来自…” shares the platform qualifier, whereas
+          // “任何待办或来自…的文档” excludes the whole first domain.
+          const alternatives = before.split('或');
+          const shared = before.endsWith('中') && !/任何|全部|所有/.test(alternatives[0]!);
+          const subject = shared ? before : alternatives.at(-1)!;
+          if (sourceNames[domain].test(subject)) return [item];
+        }
         return /来自[^或]+或(?!任何|全部|所有)/.test(item) ? [item] : item.split('或');
       });
       for (const part of parts) {

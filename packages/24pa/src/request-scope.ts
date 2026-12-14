@@ -23,7 +23,9 @@ export const listBoundary = new RegExp(conjunction + '|\\b(?:and|or)\\b', 'i');
 export const actionBoundary = /并且|(?<!一)并|同时|然后|接着|且|[！!]/;
 const channel = '(?:企业微信|企微|飞书|个人微信|微信)';
 const recipients = channel + '(?:' + conjunction + channel + ')*';
-const routeVerb = '(?:发送?|推送|投递)(?:到|至|给|往)';
+const toRecipient = '(?:到|至|给|往)';
+const routeVerb = '(?:发送?|推送|投递)' + toRecipient;
+const shortPush = new RegExp('推(?=' + toRecipient + ')', 'g');
 const route = routeVerb + recipients;
 export const reportGeneration = /(?:定时|自动)生成(?:(?:这(?:一)?份|该|本份)?(?:工作)?(?:报告|周报|晨报))?/;
 const sharedPause = '(?:' + reportGeneration.source + conjunction + ')?';
@@ -71,7 +73,7 @@ const deliveryHold = /停发|终止|撤销|切勿|勿|严禁|暂缓|无须|避�
 const skip = actionPrefix + '跳过\\s*';
 const skippedChannel = new RegExp(skip + channel);
 export const skippedDestination = new RegExp('^' + skippedChannel.source + '[了吧啦！!\\s]*$');
-export const skippedRecipient = new RegExp('并(?:且)?' + skippedChannel.source, 'g');
+const skippedRecipient = new RegExp('并(?:且)?' + skippedChannel.source, 'g');
 export const skipVoice = new RegExp('^' + skip + '语音(?:消息|播报|版)?[了吧啦！!\\s]*$');
 // Stopping a format or the *other* channels keeps the named recipient.
 export const textOnly = /^(?:先|暂时)?(?:(?:停止|暂停)(?:发送?|推送|投递)语音(?:消息|通知)?|只发文字)[了吧啦！!\s]*$/;
@@ -94,7 +96,7 @@ function heldDelivery(clause: string) {
   if (stopAll.test(text) || heldVia.test(text)) return true;
   const skipped = skippedChannel.exec(text);
   if (skipped) {
-    const object = text.slice(skipped.index).split('但保留', 1)[0]!;
+    const object = text.slice(skipped.index).split('但保留', 1)[0]!.replace(/文档(?:更新)?通知/g, '文档');
     const inbox = object.split(/还有|但/)
       .flatMap(part => part.split(listBoundary)).some(part => !part.includes('文档') && inboxTerm.test(part));
     return sending.test(object) || inbox
@@ -112,15 +114,23 @@ const heldVia = new RegExp('^' + sendVia.source + deliveryNoun + '(?:也)?' + ac
 // not restore unrelated document authorizations elsewhere in the list.
 const documentAuthorization = new RegExp(channel + '的?文档的?授权', 'g');
 const namedChannel = new RegExp(channel);
+const accountReference = /(?:该|这个)(?:账号|平台)/;
 const retainedItem = new RegExp('但保留[^、]+(?=、(?:停发|跳过)(?!' + remainingRoutes + '))', 'g');
+const onlyInbox = new RegExp('但保留(' + channel + ')的?(?:工作)?(?:晨报|早报)?(?:收件|推送|通知)、停发' + remainingRoutes);
+const nextStop = new RegExp('、(?=停发' + channel + ')');
 function recipientNames(clause: string) {
   if (!skippedChannel.test(clause)) return clause;
   return clause.replace(documentAuthorization, (auth, offset) => {
     const scope = clause.slice(offset + auth.length).split(namedChannel, 1)[0]!;
-    const reference = /(?:该|这个)(?:账号|平台)/.exec(scope);
+    const reference = accountReference.exec(scope);
     if (!reference) return '';
     const object = scope.slice(reference.index + reference[0].length);
-    if (/^的?文档/.test(object) && !sending.test(object) && !inboxTerm.test(object)) return '';
+    if (/^的?文档/.test(object)) {
+      // “文档更新通知” belongs to the document. A coordinated “晨报通知”
+      // can refer to this account only before the next account is named.
+      const rest = object.split(listBoundary).slice(1).join(' ');
+      if (!sending.test(rest) && !inboxTerm.test(rest)) return '';
+    }
     return auth;
   });
 }
@@ -130,12 +140,25 @@ export function deliveryInstruction(clause: string) {
   if (!skippedChannel.test(clause)) return clause;
   return clause.replace(/《[^》]*》(?=文档)/g, '');
 }
+// “跳过企微文档授权但保留上述晨报推送” names no new inbox.
+export function deliveryCandidate(clause: string) {
+  const skipped = skippedChannel.exec(clause);
+  const keep = clause.indexOf('但保留');
+  if (skipped && keep > skipped.index) {
+    const retained = clause.slice(keep).split(/、(?:停发|跳过)/, 1)[0]!;
+    if (namedChannel.test(retained)) return retained;
+    if (accountReference.test(retained)) return clause.slice(skipped.index, keep) + retained;
+    return clause.slice(0, skipped.index);
+  }
+  return clause.replace(skippedRecipient, '');
+}
 // Only a complete affirmative “通过…发送” clause can supply a new route.
 export const standaloneVia = new RegExp('(?:^|，)\\s*(?:请)?(?:只|仅)?通过' + channelBeforeVerb + actionEnd);
 export const deliveryVia = new RegExp('(?:只|仅)?(?:使用|用)' + channelBeforeVerb
   + '|\\b(?:only use|use only|use) (feishu|lark|wecom|wechat) to (?:send|deliver|post)\\b', 'i');
 export function explicitDelivery(text: string) {
   if (sendVia.test(text)) return true;
+  text = text.replace(shortPush, '推送');
   const target = deliveryTarget.exec(text);
   if (!target) return false;
   // A report may come between the verb and the destination, but the
@@ -373,7 +396,9 @@ export function deliveryScope(input: string[]) {
   };
   const followingPauses: string[] = [];
   const parts = clauses.flatMap(c => {
+    const retains = skippedChannel.test(c) && c.includes('但保留');
     const actions = c.split(actionBoundary).flatMap(part => {
+      if (retains && !skippedChannel.test(part) && nextStop.test(part)) return part.split(nextStop);
       // Keep the affirmative request intact for destination selection. A
       // later stop in this action still applies to its own named recipient.
       if (skippedChannel.test(part)) part = part.replace(retainedItem, '');
@@ -420,6 +445,10 @@ export function deliveryScope(input: string[]) {
   const allowed = parts.filter(c => !refused(c) && !paused(c)).join('，');
   if (clauses.some(c => local.test(c) && !negative.test(c))) return { allowed, excluded: [...names] };
   const excluded = new Set<Channel>();
+  for (const clause of clauses) {
+    const inbox = skippedChannel.test(clause) && onlyInbox.exec(clause)?.[1];
+    if (inbox) for (const name of names) if (!channels[name].test(inbox)) excluded.add(name);
+  }
   for (const clause of [...parts.filter(c => refused(c) || paused(c)), ...followingPauses]) {
     const delivery = sending.test(clause);
     if (!delivery && dataRequest(clause)) continue;
