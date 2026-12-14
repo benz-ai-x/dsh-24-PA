@@ -39,7 +39,7 @@ export function todoGrant(mandate: WorkMandate, action: string, trigger: Trigger
     throw uncertain();
   const quote = mandate.ownerEvidence.ownerIntentRef.quote;
   const expected = instruction.intent === 'create_self'
-    ? personalTodoEvidence(quote, trigger.occurred_at, instruction.timeZone).instruction
+    ? personalTodoEvidence(quote, trigger.occurred_at, instruction.timeZone)?.instruction
     : todoInstruction(action, quote, trigger.occurred_at, instruction.timeZone, trigger.source);
   if (!isDeepStrictEqual(instruction, expected)) throw uncertain();
   return { grant, instruction, reference, sourceId, operationId };

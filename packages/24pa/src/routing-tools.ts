@@ -27,7 +27,7 @@ import { planRoutingLimit, planQuestionScope, pinAcceptedItems } from './accepte
 import { evidenceTools, weixinCapability } from './ontology-worker.js';
 import { ROLE_TOOLS } from './local-tool-access.js';
 import { assertDirectCalendarWords, calendarInstruction, namedCalendarSource } from './calendar-instruction.js';
-import { understandTodo } from './todo-intent.js';
+import { authorizePersonalTodo, TodoConfirmation, understandTodo } from './todo-intent.js';
 import { todoInstruction, todoSource, type TodoInstruction } from './todo-instruction.js';
 import type { TodoReference } from './todo-reference.js';
 import type { CalendarReference } from './calendar-reference.js';
@@ -423,14 +423,14 @@ export class RoutingTools {
   private async personalTodo(event: RoutedEvent, basis: OwnerIntentRef, timeZone: string, sources: SourceConfiguration) {
     const evaluation = await this.currentEvaluation(event);
     const before = structuredClone(sources);
-    const instruction = await understandTodo(this.deps.interpretRequirement, event.trigger.text ?? '', basis.quote,
+    const task = await understandTodo(this.deps.interpretRequirement, event.trigger.text ?? '', basis.quote,
       event.trigger.occurred_at, timeZone);
     const active = await this.currentEvaluation(event);
     const config = this.deps.config();
     if (!config || !this.deps.pilot?.() || active.id !== evaluation.id || config.timeZone !== timeZone
       || !isDeepStrictEqual(before, effectiveSources(config)))
       throw new Error('分派或清单配置已变化，请重新确认本次待办。');
-    return instruction;
+    return authorizePersonalTodo(task, basis.quote, event.trigger.occurred_at, timeZone, sources);
   }
 
   /** What the decision says the item may touch (#350), checked before anything is accepted, for an item of
@@ -492,7 +492,10 @@ export class RoutingTools {
           if (raw.action !== undefined) throw new Error('按动作授权仅适用于已启用的工作区。');
           writes.push({ domain: raw.domain, basis });
         }
-      } catch (error) { throw new Error(`writes 的 quote 须逐字引用主人这条消息里要求改动的原话——${(error as Error).message}`); }
+      } catch (error) {
+        if (error instanceof TodoConfirmation) throw error;
+        throw new Error(`writes 的 quote 须逐字引用主人这条消息里要求改动的原话——${(error as Error).message}`);
+      }
     }
     return { writes, targets };
   }

@@ -338,6 +338,12 @@ function hasUnresolvedTime(text: string, hasDeadline: boolean, qualified: TopicL
 
 function checkTitle(summary: string, hasDeadline: boolean, qualified: TopicLabel) {
   if (!summary || summary.length > 500 || !/^[\p{L}\p{N} &+._-]+$/u.test(summary)) return clarify();
+  checkPersonalScope(summary, hasDeadline, qualified);
+}
+
+// Existing vetoes on direct authorization also apply if the model mistakenly
+// calls a quotation, conditional request or assignment a personal task.
+function checkPersonalScope(summary: string, hasDeadline: boolean, qualified: TopicLabel) {
   const title = summary.normalize('NFKC');
   const text = title.replace(/\s+/gu, '');
   if (hasAssignment(title, qualified)) throw new Error('请确认待办负责人。本次只能为本人记录，指定他人需先核实身份与分派授权。');
@@ -359,7 +365,8 @@ function directWords(body: string) {
 // conversion is derived. A model cannot choose a list, date, or revised title.
 function creation(words: string, at: Date, timeZone: string) {
   const create = /^(?:在([^，,。:：]+?))?(?:记(?:一?个|一?条)?|新增|添加|创建|新建)(?:一?个|一?条)?待办(?:事项)?(?:[：:]|\s+)(.+)$/u.exec(words);
-  if (!create || (create[1] !== undefined && !create[1].trim())) return clarify();
+  if (!create) return undefined;
+  if (create[1] !== undefined && !create[1].trim()) return clarify();
   const body = create[2]!;
   let dueText = '';
   const [title, dueWords, extra] = body.split(/[,，]/u);
@@ -388,9 +395,16 @@ function creation(words: string, at: Date, timeZone: string) {
   return { summary, selector: create[1]?.trim() ?? '', dueText, ...(due && { due }) };
 }
 
-export function personalTodoEvidence(quote: string, at: Date, timeZone: string) {
+export function assertTodoInput(quote: string, at: Date, timeZone: string) {
   if (!quote.trim() || quote.length > 800 || !Number.isFinite(at.getTime()) || !timeZone) return clarify();
-  const { dueText, ...fields } = creation(directWords(quote), at, timeZone);
+}
+
+export function personalTodoEvidence(quote: string, at: Date, timeZone: string) {
+  assertTodoInput(quote, at, timeZone);
+  const consent = creation(directWords(quote), at, timeZone);
+  if (!consent) return;
+  const { dueText, ...fields } = consent;
+  checkPersonalScope(fields.summary, !!fields.due, topicLabel(fields.summary, true));
   const instruction: TodoInstruction = { action: 'task_create', intent: 'create_self', timeZone, ...fields };
   return { instruction, evidence: { intent: instruction.intent, summary: fields.summary, selector: fields.selector, deadline: dueText } };
 }
@@ -408,7 +422,7 @@ function selectWords(words: string) {
 
 /** A separate owner instruction for each effect. No LLM-supplied title, GUID, or date identifies a write. */
 export function todoInstruction(action: string, quote: string, at: Date, timeZone: string, source?: 'feishu' | 'weixin'): TodoInstruction {
-  if (!quote.trim() || quote.length > 800 || !Number.isFinite(at.getTime()) || !timeZone) return clarify();
+  assertTodoInput(quote, at, timeZone);
   // The reference resolver separately verifies the ID against the full,
   // unmodified owner message, binding and delivered result before granting.
   const body = source === 'weixin' && (action === 'task_update' || action === 'task_complete')
@@ -417,7 +431,7 @@ export function todoInstruction(action: string, quote: string, at: Date, timeZon
   if (action === 'task_create') {
     // Compatibility for previously stored instructions, never a fallback
     // for a failed or ambiguous model response.
-    const { summary, selector, due } = creation(words, at, timeZone);
+    const { summary, selector, due } = creation(words, at, timeZone) ?? clarify();
     checkTitle(summary, due !== undefined, topicLabel(summary, true));
     return { action, timeZone, selector, summary, ...(due && { due }) };
   }
@@ -441,7 +455,7 @@ function todoDestination(config: SourceConfiguration, { selector, summary = '', 
   const topic = summary.replace(/ +/gu, '');
   // A checklist can be the deliverable. Only accept a single content phrase,
   // never reinterpret an embedded destination as the title of a personal task.
-  if (/清单/u.test(topic) && !/^(?:整理|编制|核对|提交|合并|归档)(?:客户|交付|验收|物料|采购|费用|发货)?清单$/u.test(topic)) return clarify();
+  if (!(intent === 'create_self' && selector) && /清单/u.test(topic) && !/^(?:整理|编制|核对|提交|合并|归档)(?:客户|交付|验收|物料|采购|费用|发货)?清单$/u.test(topic)) return clarify();
   if (/企业微信|飞书|企微/u.test(topic) || /项 +目|公 +司/u.test(summary)) return clarify();
   const matching = (label: TopicLabel) => label
     ? mappings.filter(m => m.kind === label.kind && (m.name === label.prefix || m.name === label.name))
