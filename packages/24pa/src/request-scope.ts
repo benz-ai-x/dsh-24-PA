@@ -15,16 +15,23 @@ const reportReference = /(?:这(?:一)?份|本份|该)(?:工作)?报告/;
 // Pausing delivery leaves scheduled generation available for local use.
 const pause = '(?:暂停|停止|停用|关闭|关掉)';
 const scheduledDelivery = '定时(?:推送|发送|投递|通知)';
-const conjunction = '(?:以及|和|与|及|、)';
+const conjunction = '(?:以及|和|与|(?<!涉)及(?!时)|、)';
+export const listBoundary = new RegExp(conjunction + '|\\b(?:and|or)\\b', 'i');
+export const actionBoundary = /并且|并|同时|然后|接着|且|[！!]/;
 const channel = '(?:企业微信|企微|飞书|个人微信|微信)';
 const recipients = channel + '(?:' + conjunction + channel + ')*';
-const recipient = '(?:(?:发送?|推送|投递)(?:到|至|给)' + recipients + ')?';
+const route = '(?:发送?|推送|投递)(?:到|至|给)' + recipients;
 const sharedPause = '(?:(?:定时|自动)生成' + conjunction + ')?';
-const pausedDelivery = new RegExp(pause + sharedPause + recipient + '的?(?:所有|全部)?' + scheduledDelivery
+const pausedDelivery = new RegExp(pause + sharedPause + '(?:' + route + ')?的?(?:所有|全部)?' + scheduledDelivery
   + '|' + scheduledDelivery + '(?:先|暂时)?' + pause);
+// Capture the whole list before splitting independent actions. In
+// “暂停发到飞书的定时推送、发到企微的定时推送” both routes are paused.
+const routedDelivery = route + '的(?:所有|全部)?' + scheduledDelivery;
+export const deliveryOption = new RegExp('^' + scheduledDelivery + '[了吧啦！!]*$');
+export const pausedRoutes = new RegExp('(' + pause + sharedPause + routedDelivery + '(?:' + conjunction + routedDelivery + ')*)', 'g');
 // “并” joins actions even when the verb is qualified (“并继续发到…”).
 // “和” can instead join two recipients of the same action.
-const deliveryBoundary = new RegExp('并且|并|同时|然后|接着|且|[！!]|(?:' + conjunction + '|也)(?=(?:请|先|暂时)?(?:' + pause + '|把|将|发|推送|投递|改发))');
+const deliveryBoundary = new RegExp(actionBoundary.source + '|(?:' + conjunction + '|也)(?=(?:请|先|暂时)?(?:' + pause + '|把|将|发|推送|投递|改发))');
 
 export function reportFrequency(text: string) {
   const weekly = /每(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.exec(text);
@@ -192,7 +199,8 @@ export function deliveryScope(clauses: string[]) {
   // “发到飞书并停止定时推送到企微” has two independent predicates.
   // Use the same split for the destination and the exclusions, in either order.
   const paused = (c: string) => pausedDelivery.test(c.replace(reportReference,''));
-  const parts = clauses.flatMap(c => paused(c) ? c.split(deliveryBoundary) : [c]);
+  const parts = clauses.flatMap(c => !paused(c) ? [c] : c.split(pausedRoutes)
+    .flatMap((part, index) => index % 2 ? [part] : part.split(deliveryBoundary)));
   const allowed = parts.filter(c => !negative.test(c) && !paused(c)).join('，');
   if (clauses.some(c => local.test(c) && !negative.test(c))) return { allowed, excluded: [...names] };
   const excluded = new Set<Channel>();
