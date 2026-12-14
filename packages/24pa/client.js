@@ -5800,16 +5800,16 @@ window.__ModuleLoader__.load({
           }));
         }
 
-        function ApplicationSample({ helpers, data, app }) {
+        function ApplicationSample({ helpers, data, app, goalId }) {
           const [selection, select] = React.useState('');
           const [receipt, set] = React.useState(null);
           const [busy, wait] = React.useState(false);
           const controller = React.useRef(null);
-          const history = data.samples?.[app];
+          const history = !goalId && data.samples?.[app];
           const docs = app === 'docs';
           const source = docs ? L('腾讯文档', 'Tencent Docs') : L('听记纪要', 'QwenNote summary');
           const { workspaceBinding, configVersion } = data;
-          const request = { workspaceBinding, configVersion, app };
+          const request = { workspaceBinding, configVersion, app, goalId };
           const preview = receipt?.state === 'preview';
           React.useEffect(() => () => controller.current?.abort(), []);
           React.useEffect(() => {
@@ -5826,7 +5826,10 @@ window.__ModuleLoader__.load({
               const payload = preview ? { ...request, reference: receipt.reference, token: receipt.token, confirm: true }
                 : { ...request, reference: docs && selection.trim().startsWith('https://docs.qq.com/doc/') ? selection.trim().split(/[?#]/)[0] : selection.trim() };
               const result = await rpc('application.sample', payload, control.signal);
-              if (!control.signal.aborted) set(result);
+              if (!control.signal.aborted) {
+                set(result);
+                if (goalId && result.state === 'read') void helpers.observe();
+              }
             } catch {
               if (!control.signal.aborted) set({ state: 'failed' });
             } finally {
@@ -6279,7 +6282,7 @@ window.__ModuleLoader__.load({
                 { disabled: busy || offline || !organization.trim(), className:'pa24-primary' }),
                 button(L('取消', 'Cancel'), 'cancel', () => { setOffer(null); setOrg(''); }))) :
               h('div', { className:'pa24-row' }, domains.map(key => button(L('查', 'Check ') + title(key), key,
-                () => action('wecom_preview', { service:key }), { key }))),
+                () => action('wecom_preview', { service:key }), { key, className:goalId ? 'pa24-primary' : undefined }))),
             h('div', { role:'status' }, busy ? L('正在核对…', 'Checking…') : problem),
             problem && h('button', { type:'button', className:'pa24-quiet', onClick:() => helpers.openApps('wecom') }, L('检查企微接入', 'Check WeCom setup')),
             !resetOnly && domains.map(receipt),
@@ -6966,6 +6969,11 @@ window.__ModuleLoader__.load({
           .pa24-desk-column>.pa24-desk-box{margin:0}
           .pa24-desk-main{padding:24px;gap:16px;background:linear-gradient(166deg,var(--pa-blue-bg),var(--pa-surface) 45%)}
           .pa24-desk-main h2{font-size:22px;letter-spacing:-.02em;margin-top:5px}
+          .pa24-steps{gap:7px}
+          .pa24-steps progress{accent-color:var(--pa-brand);width:100%;height:6px}
+          .pa24 .pa24-steps details{padding:10px 0;margin:0;border:0;border-bottom:1px solid var(--pa-line);font-size:13px;overflow-wrap:anywhere}
+          .pa24 .pa24-steps summary{cursor:pointer;color:var(--pa-muted)}
+          .pa24 .pa24-steps summary[aria-current=step]{color:var(--pa-brand);font-weight:650}
           .pa24-desk-compose,.pa24-starter{border:1px solid var(--pa-line);border-radius:15px;padding:clamp(13px,2cqw,21px);box-shadow:0 4px 14px #193c3208;background:var(--pa-surface);min-width:0}
           .pa24-desk-intro h2{margin:7px 0}
           .pa24-desk-compose .pa24-desk-examples{gap:6px;margin-bottom:12px}
@@ -7358,71 +7366,138 @@ window.__ModuleLoader__.load({
               deskButton(L('返回修改','Edit request'),() => cancel(true),{'data-testid':'goal-edit',disabled}),
               deskButton(L('取消','Cancel'),() => cancel(false),{'data-testid':'goal-cancel',disabled})));
         }
-        function requestedSteps(helpers, id, weixinReply) {
+        const goalMember = row => row.kind === 'goal' || row.kind === 'brief' && row.sourceId?.startsWith('goal-');
+        function requestedSteps(helpers, id, data, delivery) {
           const { desktop, state } = helpers;
-          const goals = desktop?.items.filter(row => row.kind === 'goal') || [];
-          const current = goals.find(row => row.sourceId === id) || goals.at(-1);
+          const members = desktop?.items.filter(goalMember) || [];
+          const current = members.find(row => row.sourceId === id) || members.at(-1);
           if (!current) return [];
-          return desktop.items.filter(row => row.sourceId === current.sourceId && ['goal', 'brief'].includes(row.kind)).map(item => {
-            const proof = goalEvidence(desktop.wecomRead?.[item.title],current.sourceId);
-            const read = proof?.goalId === current.sourceId && proof?.state === 'verified' && proof.result;
-            const wx = state.weixin;
-            const verified = item.kind === 'brief' ? !!item.planId : item.title === 'weixin'
-              ? !!wx?.binding?.enabled && wx.phase === 'polling' && wx.binding.session_ready &&
-                ['accepted','owner'].includes(weixinReply?.state) && !!weixinReply.receivedAt : !!read?.complete;
-            return { item, read, done: !item.paused && verified,
-              reply: item.title === 'weixin' ? weixinReply : undefined };
+          const verified = key => data?.proofs?.[key]?.state === 'verified';
+          const steps = desktop.items.filter(row => row.sourceId === current.sourceId && ['goal','brief'].includes(row.kind)).map(item => {
+            const key = item.title, platform = key.split('-')[0];
+            const proof = goalEvidence(desktop.wecomRead?.[key],current.sourceId);
+            const read = proof?.state === 'verified' && proof.result;
+            const sample = desktop.goalProofs?.[current.sourceId]?.[key];
+            const message = data?.messages?.[platform], reply = message?.reply;
+            const access = data?.access?.filter(row => row.platform === 'feishu' && row.domain === key.slice(7)) || [];
+            let done = false, reason = proof?.reason;
+            const plan = item.planId && item.planId === delivery?.id ? delivery : null;
+            if (item.kind === 'brief') done = !!plan?.active && !plan.pending && !plan.failed;
+            else if (key === 'calendar' || key === 'todo') done = !!read?.complete;
+            else if (key === 'weixin') {
+              const wx = state.weixin;
+              done = !!wx?.binding?.enabled && wx.phase === 'polling' && !!wx.binding.session_ready &&
+                !message?.simulated && ['accepted','owner'].includes(reply?.state) && !!reply.receivedAt;
+            } else if (key === 'wecom') done = !data?.changed && verified('wecom.identity');
+            else if (key === 'feishu') done = !data?.feishuChanged && verified('feishu.identity') && verified('feishu.application');
+            else if (key.startsWith('feishu-')) {
+              done = !data?.feishuChanged && access.length > 0 && access.every(r => r.sourceId && r.reason === 'ready' && r.sourceState === 'verified' && r.checkedAt);
+              reason = access.find(r => r.reason !== 'ready')?.reason;
+            } else done = sample?.state === (key === 'voice' ? 'generated' : 'read');
+            const pending = plan?.pending || ['pending','unknown'].includes(reply?.state);
+            const blocked = plan && (!plan.active || plan.failed) || proof?.state === 'blocked' || reason === 'changed' || data?.[platform === 'feishu' ? 'feishuChanged' : 'changed'] && ['wecom','feishu'].includes(platform);
+            return { item, read, reply, access, sample, done: !item.paused && done,
+              status:item.paused ? L('已暂缓','Deferred') : done ? item.planId ? L('已关联计划','Scheduled') : L('已核对','Verified')
+                : pending ? L('待核对回执','Check receipt') : reason === 'expired' || proof?.state === 'stale' ? L('待续期','Renew access')
+                : blocked ? L('受阻','Blocked') : read ? L('部分结果','Partial') : null };
           });
+          const next = steps.find(row => !row.item.paused && !row.done);
+          for (const step of steps) {
+            step.next = step === next;
+            step.status ||= step.next ? L('下一步','Next') : L('待核对','Pending');
+          }
+          return steps;
         }
-        function GoalProgress({ helpers, steps, select }) {
-          const ids = [...new Map(helpers.desktop.items.filter(row => row.kind === 'goal').map(row => [row.sourceId, row.quote]))];
-          return h('section', { className: 'pa24-desk-box', 'data-testid': 'goal-progress' },
-            h('h3', null, L('本次进度', 'Request progress'), ' · ', steps.filter(step => step.done).length, ' / ', steps.length),
-            ids.length > 1 && h('select', { 'aria-label': L('返回原交办', 'Return to request'),
-              value: steps[0].item.sourceId, onChange: e => select(e.target.value), style: { maxWidth: '100%' } },
-              ids.map(([id, quote]) => h('option', { value: id, key: id }, quote))),
-            steps.map(({ item, read, done }) => h('details', { key: item.id },
-              h('summary', null, goalName(item), ' · ', item.paused ? L('已暂缓', 'Deferred')
-                : done ? item.planId ? L('已关联计划', 'Scheduled') : L('已核对', 'Verified')
-                : read ? L('部分结果', 'Partial') : L('待核对', 'Pending')),
-              read && h('p', null, sourceLabel(read.source), ' · ', date(read.checkedAt, helpers.tz)),
-              item.planId && deskButton(L('查看原计划', 'Open schedule'), () => helpers.openPlan(item.planId)),
-              item.kind === 'goal' && !done && h('div', null,
-                h('p', null, L('暂缓只跳过这一步，不改变账号和其他事项。', 'Deferring skips only this step. Other items are unchanged.')),
-                deskButton(item.paused ? L('继续', 'Resume') : L('暂缓', 'Defer'),
-                  () => helpers.adjust(item, { paused: !item.paused }), { disabled: helpers.offline || helpers.sending, 'data-testid': 'goal-toggle-' + item.title })))),
-            deskButton(L('返回原交办', 'Return to request'), () => document.getElementById('pa24-active-goal')?.focus()));
+        function GoalProgress({ helpers, steps, select, inspect, selected }) {
+          const ids = [...new Map(helpers.desktop.items.filter(goalMember).map(row => [row.sourceId, row.quote]))];
+          const count = steps.filter(step => step.done).length;
+          return h('section', { className:'pa24-desk-column pa24-steps','data-testid':'goal-progress' },
+            h('h3',null,L('本次进度','Request progress'),' · ',count,' / ',steps.length),
+            h('progress',{value:count,max:steps.length,'aria-label':L('已核对','Verified')}),
+            ids.length > 1 && h('select', { 'aria-label':L('返回原交办','Return to request'),
+              value:steps[0].item.sourceId,onChange:e => select(e.target.value),style:{maxWidth:'100%'} },
+              ids.map(([id,quote]) => h('option',{value:id,key:id},quote))),
+            steps.map(({item,read,done,next,status,sample}) => h('details',{key:item.id},
+              h('summary',{'aria-current':next?'step':undefined},icon(done?'check':next?'arrow':'clock',{width:15,height:15}),' ',goalName(item),' · ',status),
+              read && h('p',null,sourceLabel(read.source),' · ',date(read.checkedAt,helpers.tz)),
+              sample && h('p',null,date(sample.checkedAt,helpers.tz)),
+              item.planId && deskButton(L('查看原计划','Open schedule'),() => helpers.openPlan(item.planId)),
+              !next && !item.paused && deskButton(L('查看这一步','View step'),() => inspect(item.id)),
+              item.kind === 'goal' && !done && h('div',null,
+                h('p',null,L('暂缓只跳过这一步，不改变账号和其他事项。','Deferring skips only this step. Other items are unchanged.')),
+                deskButton(item.paused ? L('继续','Resume') : L('暂缓','Defer'),
+                  async () => { if (await helpers.adjust(item,{paused:!item.paused})) inspect(null); },
+                  {disabled:helpers.offline || helpers.sending,'data-testid':'goal-toggle-'+item.title})))),
+            deskButton(selected ? L('返回当前步骤','Back to current step') : L('返回原交办','Return to request'),() => inspect(null)));
         }
-        function CurrentGoal({ helpers, steps }) {
-          const step = steps.find(row => !row.item.paused && !row.done), next = step?.item;
-          return h('section', { className: 'pa24-desk-box', id: 'pa24-active-goal', tabIndex: -1, 'data-testid': 'goal-current' },
-            h('strong', null, steps[0].item.quote),
-            steps.filter(step => step.read && step.item !== next).map(({ item }) =>
-              h(WecomRead, { helpers, key: item.id, service: item.title, goalId: item.sourceId, receiptsOnly: true })),
-            next ? h(React.Fragment, null, h('h3', null, L('下一步', 'Next'), ' · ', deskLabel(next)),
-              next.kind === 'brief' ? null
-              : next.title === 'weixin' ? h('div', null,
-                h('p', null, step.reply?.state === 'no_activity' || step.reply?.state === 'stale'
-                  ? L('用本人微信私聊发送「连上了吗」，等收到回复后核对收发记录。','Send “连上了吗” from your private WeChat chat, then check the original reply receipt.')
-                  : L('请核对当前微信绑定、原消息与回复回执，无需重复发送。','Check the current WeChat binding, original message and reply receipt. No need to resend.')),
-                deskButton(L('核对个人微信', 'Review WeChat'), () => helpers.openApps('weixin')))
-              : h(WecomRead, { helpers, key: next.id, service: next.title, goalId: next.sourceId }))
-            : h('p', { role: 'status' }, steps.every(row => row.done) ? L('本次要求都已核对。', 'All steps checked.')
-              : L('还有暂缓项，随时可以继续。', 'Resume deferred steps at any time.')),
-            steps.filter(({item}) => item.kind === 'brief' && (item === next || item.planId)).map(({item}) =>
-              h('details', { key:item.id },
-                h('summary', { 'data-testid':'goal-brief' }, item.planId
-                  ? L('核对原晨报、试送与回执', 'Review briefing, test delivery and receipt') : L('核对晨报草稿', 'Review morning draft')),
-                h(MorningPreview,{ helpers, item }))));
+        function ConnectionStep({ helpers, step, links, brief, inspect }) {
+          const {item,reply,access} = step, key = item.title;
+          const {data,check,busy,wait} = links;
+          const disabled = helpers.offline || helpers.sending || !!busy;
+          if (key === 'calendar' || key === 'todo') return h(WecomRead,{helpers,service:key,goalId:item.sourceId,receiptsOnly:step.done});
+          if (key === 'weixin') return h('div',null,
+            h('p',null,!reply || reply.state === 'no_activity' || reply.state === 'stale'
+              ? L('用本人微信私聊发送「连上了吗」，等收到回复后核对收发记录。','Send “连上了吗” from your private WeChat chat, then check the original reply receipt.')
+              : L('请核对当前微信绑定、原消息与回复回执，无需重复发送。','Check the current WeChat binding, original message and reply receipt. No need to resend.')),
+            deskButton(L('核对个人微信','Review WeChat'),() => helpers.openApps('weixin'),{className:'pa24-primary'}));
+          if (key === 'voice') return brief ? h(MorningPreview,{helpers,item:brief,voiceStep:true,voiceItem:item,inspect}) :
+            deskButton(L('检查语音服务','Check voice service'),() => helpers.openPreferences('voice'));
+          if (!data) return wait;
+          if (key === 'minutes' || key === 'docs') return h(ApplicationSample,{key:data.configVersion,helpers,data,app:key,goalId:item.sourceId});
+          const platform = key.startsWith('feishu') ? 'feishu' : 'wecom';
+          const component = data.connectors?.[platform];
+          const changed = platform === 'feishu' ? data.feishuChanged : data.changed;
+          return h('div',{className:'pa24-desk-column'},
+            h('p',null,component === 'missing' ? L('先在 DSH 插件页添加官方组件。','Add the official plugin in DSH first.') :
+              component === 'pending' ? L('已安装，等待 DSH 加载。无需重复安装。','Installed. Wait for DSH to load it.') :
+              L('由你在官方入口登录。回来后重新核对本人和当前组织。','Sign in through the official app. Return here to verify your identity and organization.')),
+            changed && h('p',{role:'alert'},L('当前登录账号与原确认不同。请先核对原绑定，再决定是否切换。','Your signed-in account differs from the confirmed one. Review the binding before switching.')),
+            access.map((row,i) => h('p',{key:i},sourceLabel(row),' · ',accessReason(row))),
+            platform === 'feishu' && brief?.target === 'feishu' && !access.length &&
+              h('p',null,L('飞书用于接收晨报，只需消息连接。日历、待办和文档授权可以跳过。','Receiving a brief only needs messaging. Skip calendar, tasks and documents.')),
+            h('div',{className:'pa24-row'},
+              deskButton(L('核对账号与授权','Check account and access'),() => helpers.openApps(platform),{className:'pa24-primary'}),
+              platform === 'wecom' && deskButton(L('核验真人和机器人','Verify account and bot'),() => check('wecom.identity'),{disabled}),
+              deskButton(L('返回后复核','Recheck after returning'),() => {links.reload(); void helpers.observe();},{disabled})));
+        }
+        function CurrentGoal({ helpers, steps, links, selected, inspect, setDelivery }) {
+          const step = steps.find(row => row.item.id === selected && !row.item.paused) || steps.find(row => row.next);
+          const next = step?.item, brief = steps.find(row => row.item.kind === 'brief')?.item;
+          return h('section',{className:'pa24-desk-box',id:'pa24-active-goal',tabIndex:-1,'data-testid':'goal-current'},
+            h('strong',null,steps[0].item.quote),
+            steps.some(row => row.item.title === 'weixin' && row.done && row.reply?.state === 'accepted') &&
+              h('p',{className:'pa24-meta'},L('已收到本人私聊，平台已接收回复，无法确认本人已读。','Your message arrived. The platform accepted the reply. Reading is unconfirmed.')),
+            selected && deskButton(L('返回当前步骤','Back to current step'),() => inspect(null)),
+            next ? h(React.Fragment,null,h('h3',null,step.status,' · ',deskLabel(next)),
+              h('p',{className:'pa24-muted'},goalScope(next)),
+              next.kind !== 'brief' && h(ConnectionStep,{key:next.id,helpers,step,links,brief,inspect}),
+              next.kind === 'goal' && !step.done && deskButton(L('稍后连接','Connect later'),async () => {
+                if (await helpers.adjust(next,{paused:true})) inspect(null);
+              },{disabled:helpers.sending || helpers.offline,'data-testid':'goal-later'}))
+            : h('p',{role:'status'},steps.every(row => row.done) ? L('本次要求都已核对。','All steps checked.')
+              : L('还有暂缓项，随时可以继续。','Resume deferred steps at any time.')),
+            brief && (brief === next || brief.planId) && h('details',{key:brief.id},
+              h('summary',{'data-testid':'goal-brief'},brief.planId
+                ? L('核对原晨报、试送与回执','Review briefing, test delivery and receipt') : L('核对晨报草稿','Review morning draft')),
+              h(MorningPreview,{helpers,item:brief,setDelivery})),
+            steps.filter(row => row.read && row.item !== next).map(({item}) =>
+              h(WecomRead,{helpers,key:item.id,service:item.title,goalId:item.sourceId,receiptsOnly:true})));
         }
 
-        function MorningPreview({ helpers, item }) {
+        function MorningPreview({ helpers, item, voiceStep = false, voiceItem, inspect, setDelivery }) {
           const { state, offline, observe } = helpers, binding = state.workspaceBinding;
           const [view, setView] = React.useState(null), [form, setForm] = React.useState(null);
           const [notice, setNotice] = React.useState(''), [problem, setProblem] = React.useState('');
           const [busy, setBusy] = React.useState(''), [audio, setAudio] = React.useState(''), [send, setSend] = React.useState(null);
           const pending = React.useRef(null), player = React.useRef(null), draftId = React.useRef(item?.id);
           const plan = view?.plan, voice = view?.voice, enable = view?.enable, receipt = view?.receipt;
+          React.useEffect(() => {
+            if (!setDelivery || !item?.planId) return;
+            setDelivery(plan && !problem && !offline ? { id:plan.id, active:plan.active,
+              pending:['unknown','pending','running','generated'].includes(receipt?.state),
+              failed:['failed','partial'].includes(receipt?.state) } : null);
+            return () => setDelivery(null);
+          }, [item?.planId, plan, receipt?.state, setDelivery, offline, problem]);
           const disabled = !!busy || offline || helpers.sending;
           const run = async (op, params = {}, onSaved) => {
             if (pending.current || offline) return;
@@ -7430,9 +7505,12 @@ window.__ModuleLoader__.load({
             setBusy(op); setProblem(''); setNotice('');
             try {
               const value = await rpc('desktop.change', { op:'morning_' + op, workspaceBinding: binding,
-                itemId:draftId.current, ...params }, controller.signal);
+                itemId:draftId.current, ...(op === 'listen' && voiceStep && {goalId:item.sourceId}), ...params }, controller.signal);
               if (controller.signal.aborted || value.workspaceBinding && value.workspaceBinding !== binding) return;
-              if (op === 'listen') setAudio(value.audio);
+              if (op === 'listen') {
+                setAudio(value.audio);
+                if (voiceStep) { inspect(voiceItem.id); void observe?.(); }
+              }
               else if (op === 'send_preview' && !value.receipt) setSend(value);
               else if (op === 'send' || op === 'send_preview') {
                 setView(old => ({ ...old, receipt:value.receipt })); setSend(null);
@@ -7490,6 +7568,24 @@ window.__ModuleLoader__.load({
           const preview = () => run('preview', { schedule:form });
           const confirm = (op, onSaved) => run(op, { schedule:form, expectedRevision:view.revision, requestId:crypto.randomUUID(),
             confirm:true, fingerprint:enable?.fingerprint }, onSaved);
+          const sample = h('details', { open:voiceStep || form.voice || undefined },
+                h('summary', null, L('语音与试听', 'Voice and sample')),
+                h('p', null, location, voice.voice && ' · ' + voice.voice, ' · ' + voice.speed + '×'),
+                h('p', null, L('试听只合成这一句，不会试送。', 'The sample uses only this line and sends no briefing. '), '「', voice.sample, '」'),
+                !voice.available && h('p', null, voice.cloud ? L('请先补充语音密钥和音色，或选仅文字。','Add credentials and a voice, or use text only.')
+                  : L('可先使用文字。','You can start with text.')),
+                h('div', { className:'pa24-row' },
+                  button('configure-voice', L('调整音色与语速', 'Voice and speed'), configure),
+                  button('listen', voice.cloud ? L('确认云端试听', 'Confirm cloud sample') : L('确认本地试听', 'Play local sample'),
+                    () => run('listen',{confirm:true,fingerprint:voice.fingerprint}), !voice.available),
+                  !plan && (voiceStep || form.voice) && button('text', L('改用仅文字','Use text only'), async () => {
+                    if (!voiceStep) return change({...form,voice:false});
+                    if (await helpers.adjust(voiceItem,{paused:true})) inspect(null);
+                  })),
+                audio && h('audio', { ref:player, src:audio, controls:true, style:{maxWidth:'100%'},
+                  'aria-label':L('试听晨报短句','Briefing sample') }));
+          if (voiceStep) return h('section',{'data-testid':'morning-preview'},error,sample,
+            audio && deskButton(L('继续准备晨报','Continue to briefing'),() => inspect(null),{className:'pa24-primary'}));
           const cloud = form.voice && voice.cloud && L('每次正式运行会将晨报口播稿提交豆包云端，可能另收语音费。', 'Each run sends the spoken script to Volcengine. Speech fees may apply.');
           return h('section', { className:'pa24-card', 'data-testid':'morning-preview', 'aria-busy':!!busy },
             title, error, notice && h('p', { role:'status' }, notice),
@@ -7503,19 +7599,7 @@ window.__ModuleLoader__.load({
             !plan && h(SkillSchedule, { schedule:form, change, tz:view.timeZone, disabled, fixed:true }),
             !plan?.legacy && h(React.Fragment, null,
               form.channel !== 'feishu' && h('small', null, L('仅飞书支持附语音。企微和微信只接收文字。', 'Voice delivery is available on Feishu only. WeCom and WeChat receive text.')),
-              h('details', { open:form.voice || undefined },
-                h('summary', null, L('语音与试听', 'Voice and sample')),
-                h('p', null, location, voice.voice && ' · ' + voice.voice, ' · ' + voice.speed + '×'),
-                h('p', null, L('试听只合成这一句，不会试送。', 'The sample uses only this line and sends no briefing. '), '「', voice.sample, '」'),
-                !voice.available && h('p', null, voice.cloud ? L('请先补充语音密钥和音色，或选仅文字。','Add credentials and a voice, or use text only.')
-                  : L('可先使用文字。','You can start with text.')),
-                h('div', { className:'pa24-row' },
-                  button('configure-voice', L('调整音色与语速', 'Voice and speed'), configure),
-                  button('listen', voice.cloud ? L('确认云端试听', 'Confirm cloud sample') : L('确认本地试听', 'Play local sample'),
-                    () => run('listen',{confirm:true,fingerprint:voice.fingerprint}), !voice.available),
-                  !plan && form.voice && button('text', L('改用仅文字','Use text only'), () => change({...form,voice:false}))),
-                audio && h('audio', { ref:player, src:audio, controls:true, style:{maxWidth:'100%'},
-                  'aria-label':L('试听晨报短句','Briefing sample') })),
+              sample,
               h('p', null, L('预览仅用已获准读取的日程、到期事项和昨日复盘。预览不调用模型，不保存今日建议，不外发。',
                 'Preview reads authorized events, deadlines and yesterday’s review. No model call, saved recommendations or delivery.')),
               h('div', { className:'pa24-row' },
@@ -7963,16 +8047,33 @@ window.__ModuleLoader__.load({
 
         function DesktopWorkspace({ helpers }) {
           const { text, input, setText, session, offline, desktop, state, extra, config } = helpers;
-          const [chosen, choose] = React.useState(null);
+          const [chosen, choose] = React.useState(null), [selected,setSelected] = React.useState(null);
+          const inspect = id => {
+            setSelected(id);
+            setTimeout(() => document.getElementById('pa24-active-goal')?.focus(),0);
+          };
           const links = useApplicationLinks(helpers);
-          const steps = requestedSteps(helpers, chosen, links.data?.messages?.weixin?.reply);
+          const [delivery, setDelivery] = React.useState(null);
+          const steps = requestedSteps(helpers, chosen, links.data, delivery);
+          const returnCheck = React.useRef(null);
+          returnCheck.current = () => { if (!offline && !document.hidden) { links.reload(); void helpers.observe(); } };
+          React.useEffect(() => {
+            if (!steps.length) return;
+            const refresh = () => returnCheck.current();
+            window.addEventListener('focus',refresh);
+            document.addEventListener('visibilitychange',refresh);
+            return () => {
+              window.removeEventListener('focus',refresh);
+              document.removeEventListener('visibilitychange',refresh);
+            };
+          },[steps.length]);
           const preview = desktop?.goalPreview;
           const finishPreview = async (op, edit) => {
             if (!preview || !await helpers.change(op, { requestId:preview.requestId, expectedRevision:preview.revision,
               ...(op === 'goal_save' && {confirm:true,text:preview.text,timeZone:preview.timeZone}) })) return;
             if (edit) setText(preview.text);
             else if (text.trim() === preview.text) setText('');
-            if (op === 'goal_save') choose(preview.steps[0].sourceId);
+            if (op === 'goal_save') { choose(preview.steps[0].sourceId); setSelected(null); }
             setTimeout(() => (op === 'goal_save' ? document.getElementById('pa24-active-goal') : input.current)?.focus(),0);
           };
           const [problem, setProblem] = React.useState('');
@@ -8013,20 +8114,23 @@ window.__ModuleLoader__.load({
           return h('div', { className: 'pa24-desk' },
             h('div', { className: 'pa24-desk-column pa24-desk-body' },
               h('section', { className: 'pa24-desk-column pa24-desk-intro' },
-                !preview && h('div',null,
+                !preview && steps.length > 0 && h('h2',{id:'desk-title'},config.preferences?.name && config.preferences.name + L('，',', '),L('接着办理','Continue your request')),
+                !preview && !steps.length && h('div',null,
                   h('div',{className:'pa24-row pa24-desk-sub'},icon('spark',{width:16,height:16}),
                     L('安装完成 · 工作区已准备好','Installed · Workspace ready')),
                   h('h2',{id:'desk-title'},L('你好','Hello'),config.preferences?.name && L('，',', ') + config.preferences.name,
                     L('。想先办什么？','. What shall we do first?')),
                   h('p',{className:'pa24-muted'},L('你可以交代一次性的事，也可以说「帮我做一个每周五发到飞书的周报 Skill」。',
                     'Ask once or say “Make a Skill that sends my weekly report to Feishu every Friday.”'))),
-                !preview && last && h('div', { ref: log, className: 'pa24-desk-log', role: 'log', tabIndex: 0, 'aria-label': L('本地会话', 'Local session') },
+                !preview && last && !steps.length && h('div', { ref: log, className: 'pa24-desk-log', role: 'log', tabIndex: 0, 'aria-label': L('本地会话', 'Local session') },
                   session.messages.map(row => h('article', { key: row.id, 'data-role': row.role },
                     h('div', { className: 'pa24-meta' }, row.role === 'user' ? L('我', 'Me') : t('title')), row.text))),
                 pending && h('div', { className: 'pa24-desk-tip' }, deskButton(L('有工具等待你审批', 'Review a pending tool'), session.openSession)),
                 h(DesktopChoice, { helpers }),
                 preview && h(GoalPreview,{helpers,preview,data:links.data,commit:() => finishPreview('goal_save'),cancel:edit => finishPreview('goal_cancel',edit)}),
-                !preview && steps.length > 0 && h(CurrentGoal, { helpers, steps }),
+                !preview && steps.length > 0 && h(CurrentGoal,{helpers,steps,selected,inspect,links,setDelivery}),
+                !preview && steps.length > 0 && last && h('details',null,h('summary',null,L('本地会话','Local session')),
+                  h('div',{ref:log,className:'pa24-desk-log',role:'log'},session.messages.map(row => h('article',{key:row.id,'data-role':row.role},row.text)))),
                 !preview && h('div', { className: 'pa24-desk-compose' },
                   h('div',{className:'pa24-row pa24-desk-examples'},examples.map(([name,example],index) =>
                     deskButton(name,() => { setText(example); input.current?.focus(); },
@@ -8051,7 +8155,7 @@ window.__ModuleLoader__.load({
                   deskButton(L('核对原会话', 'Check session'), session.openSession, { disabled: offline }))),
               h(DesktopDrafts, { helpers, kinds: ['event', 'todo', 'brief', 'note'], compact: true })),
             h('aside', { className: 'pa24-desk-column pa24-desk-rail' },
-              !preview && steps.length > 0 && h(GoalProgress, { helpers, steps, select: choose }),
+              !preview && steps.length > 0 && h(GoalProgress,{helpers,steps,selected,inspect,select:id => {choose(id); inspect(null);}}),
               h(WorkspaceStatus, {helpers}),
               h('section', { className: 'pa24-desk-box','data-testid':'desktop-agenda' },
                 h('div', { className: 'pa24-row pa24-between' }, h('h2', null, L('我的安排', 'My agenda')),

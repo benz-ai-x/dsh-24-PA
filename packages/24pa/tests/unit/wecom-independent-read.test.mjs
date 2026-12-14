@@ -108,6 +108,29 @@ it('按本次交办关联回执，变更绑定或失效后不回显。平台撤�
   expect((await act('read')).wecomRead.calendar.state).toBe('stale');
   expect(JSON.stringify(await act('read'))).not.toContain('唯一日程');
 });
+it('授权过期回到同一次交办，暂缓再继续不会重查或误报已完成', async () => {
+  const details = { text:'先查企微日程和待办',requestId:'expired-goal',expectedRevision:0,timeZone:'Asia/Shanghai' };
+  await act('goal_preview',details);
+  const { state:goal } = await act('goal_save',{ ...details,confirm:true });
+  const { sourceId:goalId,id } = goal.items[0];
+  const request = { service:'calendar',goalId };
+  const offer = await act('wecom_preview',request);
+  expect(offer.state).toBe('confirmation');
+  await act('edit',{id,expectedRevision:1,requestId:'pause-calendar',patch:{paused:true}});
+  await expect(approve(offer,request)).rejects.toThrow();
+  expect(calendar()).toEqual([]);
+  await act('edit',{id,expectedRevision:2,requestId:'resume-calendar',patch:{paused:false}});
+  await expect(approve(offer,request)).rejects.toThrow();
+  expect(calendar()).toEqual([]);
+  state.expired = true;
+  const fresh = await act('wecom_preview',request);
+  expect(await approve(fresh,request)).toMatchObject({state:'blocked',reason:'expired'});
+  const saved = (await act('read')).wecomRead;
+  expect(saved.calendar).toMatchObject({goalId,state:'blocked',reason:'expired'});
+  expect(saved.calendar.result).toBeUndefined();
+  expect(saved.todo.state).toBe('unconfirmed');
+  expect(calendar()).toHaveLength(1);
+});
 it('只有完整零结果可称查空。还有下一页的空列表只标部分读取', async () => {
   state.data = { schedule_list_count: 0 };
   expect(await approve(await preview())).toMatchObject({ state: 'verified', complete: true, items: [] });

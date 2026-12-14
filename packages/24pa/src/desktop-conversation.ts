@@ -100,6 +100,7 @@ export class DesktopConversation {
       return commit('首次交办', [...state.items, ...preview.steps]);
     }
     if (!message && op === 'goal_cancel' || message && op === 'goal' && cancelGoal.test(message.text)) {
+      if (message && !state.goalPreview && input.previewId === undefined) return { steps: [], cancelled: true, external: false };
       this.goals.matching(goalScope, message ? input.previewId ?? state.goalPreview?.requestId : requestId, message?.id);
       this.goals.clear();
       return { state: this.view(scope, state), cancelled: true, external: false };
@@ -117,7 +118,12 @@ export class DesktopConversation {
         return { ...proposal, goalPreview: proposal, previewId: proposal.requestId, external: false,
           question: '这样安排，可以吗？', nextStep: '仅在本人确认后保存到本地。接入、读取资料、定时与试送分别核对。可修改需求、暂缓或回到24私助交办。' };
       }
-      if (op !== 'prepare') return { steps: [], external: false };
+      // A legacy model can still choose desktop_prepare for an access or
+      // briefing question. Its drafts must not turn a negation into a save.
+      if (op !== 'prepare' || Array.isArray(input.drafts) && input.drafts.length &&
+          input.drafts.every(draft => draft?.kind === 'access' || draft?.kind === 'brief')) {
+        return { steps: [], external: false };
+      }
     }
     if (op === 'cancel' || op === 'undo' && state.choice) {
       if (!this.pending || (!message && state.choice && input.choiceId !== state.choice.id)) throw stale();

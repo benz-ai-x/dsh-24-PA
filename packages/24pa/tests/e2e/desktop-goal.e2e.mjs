@@ -45,6 +45,8 @@ it('S61 同一本地本人会话先问环境、选择接入、修改晨报、两
     expect((await read()).items).toEqual([]);
     await change('goal_cancel', { requestId:preview.requestId, expectedRevision:0 });
     expect((await read()).goalPreview).toBeUndefined();
+    expect(await say('不要接入')).toContain('"cancelled":true');
+    expect((await read()).goalPreview).toBeUndefined();
     const cases = [
       ['帮我接入飞书和企微', ['wecom','feishu']],
       ['帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。',

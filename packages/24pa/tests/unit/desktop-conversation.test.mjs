@@ -342,7 +342,13 @@ it('工作区预览在原生会话继续，模型参数不能确认，换身份�
 
 it('旧版工具调用不能把纯接入需求直接写成草稿，取消后只保留原会话记录', async () => {
   const initial = await read();
-  const preview = await say('连接飞书和企微', { action:'desktop_prepare', drafts:[{ kind:'access', target:'feishu', quote:'飞书' }] });
+  const input = { action:'desktop_prepare', drafts:[{ kind:'access', target:'feishu', quote:'飞书' }] };
+  expect(await say('不要接入',{ action:'desktop_goal' })).toMatchObject({steps:[],cancelled:true,external:false});
+  for (const text of ['不要接入飞书','只看飞书接入状态','怎么配置飞书？']) {
+    expect(await say(text,input)).toMatchObject({steps:[],external:false});
+    expect(await read()).toEqual(initial);
+  }
+  const preview = await say('连接飞书和企微', input);
   expect(preview.steps.map(i => i.title)).toEqual(['wecom','feishu']);
   await say('取消', { action:'desktop_goal', previewId:preview.previewId });
   expect(await read()).toEqual(initial);

@@ -135,7 +135,7 @@ export class ApplicationSamples {
     const tool = tools?.get(name, agent);
     const candidate = tool ?? (viaLoader ? tools?.get(loaderName, agent) : undefined);
     if (!tools?.execute || !candidate || (tool && !readerKey(tool, keys))) return { state: 'unmounted' };
-    const key = hash(JSON.stringify([scope.binding, scope.version, scope.sessionId, scope.owner, app, reference, candidate.parameters]));
+    const key = hash(JSON.stringify([scope.binding, scope.version, scope.sessionId, scope.owner, input.goalId, app, reference, candidate.parameters]));
     if (input.confirm !== true) {
       const token = randomUUID();
       this.pending.set(app, { token, key, expires: Date.now() + 120000, tool: candidate });

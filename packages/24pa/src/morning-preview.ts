@@ -8,6 +8,7 @@ import type { OutboxRow } from './repo/outbox.js';
 import { localDay } from './calendar-time.js';
 import { acceptedMessageState } from './message-proof.js';
 import { desktopBind, desktopCommit, desktopRead, type DesktopItem, type DesktopScope } from './desktop-journal.js';
+import { goalStep, saveGoalProof } from './desktop-goal-proof.js';
 import { checkDesktopDependencies } from './desktop-work.js';
 import { trialReport } from './skill-app-trial.js';
 import { MORNING_APPLICATION, applicationSchedule, firstSend, type AppSchedule } from './skill-app-draft.js';
@@ -163,7 +164,15 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   });
   scope.active();
   if (input.op === 'morning_read') return view();
-  if (input.op === 'morning_listen') return listenMorning(voice, input, services.synth());
+  if (input.op === 'morning_listen') {
+    const goalId = input.goalId === undefined ? undefined : goalStep(state.items, input.goalId, 'voice');
+    if (goalId && (item?.sourceId !== goalId || item.id !== input.itemId)) throw changed();
+    const audio = await listenMorning(voice, input, services.synth());
+    scope.active();
+    if (goalId) await saveGoalProof(runtime.repos!.health, scope, goalId, 'voice', voice.fingerprint,
+      { state: 'generated', checkedAt: new Date().toISOString() });
+    return audio;
+  }
   if (item?.paused) throw new Error('本项晨报已暂缓，请先回到原交办继续。');
   if (input.op === 'morning_send' || input.op === 'morning_send_preview') {
     if (!original || requestedId !== original.id || original.task_config?.skillId !== MORNING_APPLICATION ||

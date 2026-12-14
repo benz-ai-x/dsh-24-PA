@@ -1,4 +1,5 @@
 import { DesktopConversation } from './desktop-conversation.js';
+import { goalProofs, goalStep, saveGoalProof } from './desktop-goal-proof.js';
 import { desktopHandoff } from './desktop-handoff.js';
 import { meetingDetail, assertMeetingSource } from './meeting-material.js';
 import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
@@ -90,7 +91,7 @@ import type { TodoPage } from './todo-page.js';
 import { calendarGrant, calendarReference } from './calendar-reference.js';
 import { bindCalendarInstruction } from './calendar-instruction.js';
 import { projectMeetingWorkId, isProjectMeetingWork, projectMeetingGrant, type ProjectMeetingGrant } from './project-meeting-worker.js';
-import { desktopBind, type DesktopScope } from './desktop-journal.js';
+import { desktopBind, desktopRead, type DesktopScope } from './desktop-journal.js';
 import { desktopAction, desktopGrant, desktopOwnerInput, desktopRole, desktopWorkId, isDesktopWork, type DesktopApproval } from './desktop-work.js';
 import { ChangedWork, currentWork, panelSourceActions, workActions } from './ontology-business.js';
 import { planQuestionScope } from './accepted-plan-read.js';
@@ -107,7 +108,7 @@ import { readAccess } from './read-access.js';
 import { qwennoteChannelState } from './local-tool-access.js';
 import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
 import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
-import { morningPreview } from './morning-preview.js';
+import { morningPreview, morningVoice } from './morning-preview.js';
 import { DEFAULT_LARK_PROFILE, runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
 import { writeSecretStore, secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
@@ -863,6 +864,9 @@ export class PaRuntime {
       const scope = { workspaceId, sessionId, owner, db: this.dbRef, authority, timeZone, destinations, meetingDurationMinutes: sources.meetingDurationMinutes,
         defaults: draftDefaults(this.config.preferences, sources),
         planSessionId: this.accessSessionId ?? undefined, active };
+      const proofsFor = (state: Awaited<ReturnType<typeof desktopRead>>) =>
+        goalProofs(this.repos!.health, scope, state.items, { sample: this.connectionVersion(),
+          voice: morningVoice(this.config!.tts, !!this.secretValue('volcTtsKey')).fingerprint });
       const readWecom = (message?: { id: string; text: string }) => this.independentRead.run({
         ...scope, ...this.wecomReadContext(),
         ownerIdentity: () => this.wecomChannels.wecomOwnerUserid(true),
@@ -880,8 +884,9 @@ export class PaRuntime {
         // in or run a probe just to answer a question about current status.
         const { readAt, proofs, connectors, connectorPackages, components, sources, changed, feishuChanged, minutes, docs, samples, messages, schedules, access } =
           await this.applicationLinks(binding);
+        const goalEvidence = 'state' in result && result.state ? await proofsFor(result.state) : {};
         active();
-        return { ...result, environment: { workspace: 'ready', storage: scope.db.kind, mode: this.config.mode },
+        return { ...result, goalProofs: goalEvidence, environment: { workspace: 'ready', storage: scope.db.kind, mode: this.config.mode },
           applications: { readAt, proofs, connectors, connectorPackages, components, sources, access,
             changed, feishuChanged, minutes, docs, samples, messages, schedules } };
       }
@@ -895,8 +900,9 @@ export class PaRuntime {
       if (input.op === 'read') {
         const state = await this.desktopConversation.read(scope);
         const wecomRead = await wecomReadStatus(this.wecomReadContext(), true);
+        const goalEvidence = await proofsFor(state);
         active();
-        return { ...state, wecomRead };
+        return { ...state, wecomRead, goalProofs: goalEvidence };
       }
       if (input.op === 'preview' || input.op === 'confirm' || input.op === 'inspect') {
         const { op, id, requestId, expectedRevision, fingerprint, confirm } = input;
@@ -6863,17 +6869,33 @@ export class PaRuntime {
 
   applicationSample(input: Record<string, unknown>, signal: AbortSignal) {
     return this.executions.read(async () => {
-      const binding = this.workspaceBinding, sessionId = this.localSessionId;
-      if (!binding || input.workspaceBinding !== binding || !sessionId || !this.repos || !this.config
+      const binding = this.workspaceBinding, sessionId = this.localSessionId, workspaceId = this.backupWorkspaceId;
+      if (!binding || input.workspaceBinding !== binding || !sessionId || !workspaceId || !this.repos || !this.config
         || this.db?.kind !== 'sqlite' || input.configVersion !== this.connectionVersion()) return { state: 'stale' };
       const resolved = await this.ctx.sessionController.resolveAgent(sessionId);
       if ('error' in resolved) return { state: 'unavailable' };
       const current = (agent: DshAgent) => !this.closed && this.workspaceBinding === binding && this.localSessionId === sessionId
         && this.connectionVersion() === input.configVersion && agent.id === sessionId && this.roleFor(agent) === 'local-robot';
       const control = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(45000)]);
-      return this.applicationSamples.check(input, { binding, sessionId, current, ctx: this.ctx, version: this.connectionVersion(),
-        allowed: this.config.extraLocalTools, active: this.extraToolResolution?.active ?? [], health: this.repos.health,
-        owner: this.config.ownerOpenId }, resolved.agent, control);
+      const check = () => this.applicationSamples.check(input, { binding, sessionId, current, ctx: this.ctx, version: this.connectionVersion(),
+        allowed: this.config!.extraLocalTools, active: this.extraToolResolution?.active ?? [], health: this.repos!.health,
+        owner: this.config!.ownerOpenId }, resolved.agent, control);
+      if (input.goalId === undefined || input.cancel === true) return check();
+      // Serialize a linked sample with edits to this request (including defer
+      // and undo). Unlinked sample checks retain their original behavior.
+      return this.gate('desktop:' + sessionId, async () => {
+        const scope = { workspaceId, sessionId, db: this.dbRef, owner: this.config!.ownerOpenId,
+          active: () => { if (!current(resolved.agent)) throw new Error('请回到原工作区重新核对。'); } };
+        const kind = input.app === 'qwennote' ? 'minutes' : 'docs';
+        const sourceId = goalStep((await desktopRead(scope)).items, input.goalId, kind);
+        const receipt = await check();
+        scope.active();
+        if (input.confirm === true && receipt.checkedAt) {
+          await saveGoalProof(this.repos!.health, scope, sourceId, kind, this.connectionVersion(),
+            { state: receipt.state, checkedAt: receipt.checkedAt });
+        }
+        return receipt;
+      });
     });
   }
 
