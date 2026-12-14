@@ -6,6 +6,7 @@ export const oneOff = /提醒我|一次性|临时|明天|\b(?:remind me|tomorrow
 export const connect = /接入|接上|连上|连入|连接|接通|绑定|开通|配置|对接|接进来|加进来|[接连]起来|再接|\b(?:connect|link|bind|set up|integrate|hook up)\b/i;
 export const lookup = /查|看|读|列出|列一下|获取|\b(?:show|check|read|list|fetch|look up|view)\b/i;
 export const reportTitle = /(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)(?:\s*(?:应用|skill))?/i;
+export const polite = /^(?:(?:麻烦(?:你|您)?|请(?:你|您)?|帮我|劳驾|谢谢(?:你|您)?|多谢|辛苦了|please\b|thank you\b|thanks\b)\s*)+/i;
 export const dateOrTime = /^(?:每个?|本|这|工作日|周|星期|礼拜|日|天|早上|晚上|上午|下午|中午|傍晚|[\d:：零一二三四五六七八九十点时分半]|every|weekdays?|daily|day|morning|evening|at|on|(?:mon|tues|wednes|thurs|fri|satur|sun)day|[ap]m|\s)+$/i;
 
 export function reportFrequency(text: string) {
@@ -14,7 +15,7 @@ export function reportFrequency(text: string) {
   const daily = /每天|每日|每早|每晚|daily|every day/i.exec(text);
   const repeat = weekdays ? 'weekdays' : weekly ? 'weekly' : daily ? 'daily' : null;
   const match = weekdays ?? weekly ?? daily;
-  const prefix = match?.index === 0 && text[match[0].length] !== '的';
+  const prefix = !!match && !text.slice(0,match.index).trim().replace(polite, '') && text[match.index + match[0].length] !== '的';
   return { weekly, repeat, prefix } as const;
 }
 
@@ -55,10 +56,11 @@ export function remainingRequest(text: string) {
     const reports = sentence.filter(p => p.kind && !p.refused);
     let owner = reports[0]?.kind;
     const shared = reports.some(p => !cancelled.has(p.kind!));
+    const firstReport = sentence.findIndex(p => p.kind && !p.refused);
     for (const [i, { value, kind, refused }] of sentence.entries()) {
       // Track the list in the original text. Removing a report must not
       // turn a later recipient into another account to connect.
-      listing = !kind && !negative.test(value) && (connect.test(value) || listing && isAppList(value));
+      listing = !kind && !negative.test(value) && inConnectionList(value, listing);
       if (refused) previous = undefined;
       else if (kind) previous = owner = kind;
       if (refused || !value.trim() || kind && cancelled.has(kind)) continue;
@@ -69,12 +71,12 @@ export function remainingRequest(text: string) {
         const next = sentence.slice(i+1).find(p => p.kind);
         const dailyBrief = owner === '晨报' && timing.repeat === 'daily' && next?.kind === '周报';
         if (next?.kind && !dailyBrief && !reportFrequency(next.value).repeat) {
-          if (next.refused && dateOrTime.test(value)) continue;
+          if (next.refused && next === sentence[i + 1] && dateOrTime.test(value)) continue;
           if (!next.refused) owner = next.kind;
         }
       }
       const independent = hasAccountRequest && (standalone(value) || listing || negative.test(value));
-      const common = shared && negative.test(value) && /另外|此外|两份|所有|全部|都不/.test(value);
+      const common = shared && negative.test(value) && (i < firstReport || /另外|此外|两份|所有|任何报告|全部|都不/.test(value));
       if (owner && cancelled.has(owner) && !independent && !common) continue;
       if (!owner && previous && cancelled.has(previous) && sending.test(value) && !negative.test(value) && !independent) continue;
       retained.push(value);
@@ -109,6 +111,7 @@ export const accounts = {
 };
 export const isAppList = (text: string) => /^(?:[、和与及都选要先把好啦的，,。!！.\s]|选择|两个|这两[个项]|\b(?:and|both|please|of them)\b)*$/i
   .test(Object.values(accounts).reduce((s, pattern) => s.replace(pattern, ''), text));
+export const inConnectionList = (text: string, listing: boolean) => connect.test(text) || listing && isAppList(text);
 export const sourceNames = {
   calendar: /日程|安排|日历|会议|\b(?:calendars?|meetings?|schedules?)\b/i,
   todo: /待办|任务|\b(?:tasks?|to[ -]?dos?)\b/i,

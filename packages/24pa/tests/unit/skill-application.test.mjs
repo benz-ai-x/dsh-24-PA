@@ -165,6 +165,8 @@ it.each([
   ['做晨报，每天早上八点用待办，发到飞书，每周五下午五点只用日程做周报，发到企微。晨报取消。','wecom'],
   ['每天做晨报，只看待办，不含日程，每周五下午五点只用日程做周报。晨报取消。','none'],
   ['每天做晨报，每个礼拜五下午五点，只用日程，做周报。取消晨报。','none'],
+  ['每天做晨报，请每周五下午五点，仅用日程，给我做一份周报。晨报取消。','none'],
+  ['每周五做周报，下午五点，只用日程，发到企微，晨报取消。','wecom'],
   ['每天早上八点做晨报，只看待办，发到企微。每周五下午五点做周报，只看日程，发到飞书。晨报取消。','feishu'],
   ['每天早上八点做晨报，不看日程，不发飞书。每周五下午五点做周报，只看日程，发到飞书。晨报取消。','feishu'],
   ['每周五下午五点，只用日程做周报。工作日早上八点，晨报不用做了。','none'],
@@ -181,10 +183,19 @@ it('晨报的前置时间不能给未指定时间的周报安排定时', () => {
 
 it('撤回报告后仍检查保留报告的资料，保留额外排除项', () => {
   expect(() => composeRequest('每天做晨报，每周五下午五点，只用腾讯文档，做周报。取消晨报。','UTC')).toThrow(/只能读取日程和待办/);
+  expect(() => composeRequest('每天做晨报，请每周五下午五点，仅用腾讯文档，给我做一份周报。晨报取消。','UTC')).toThrow(/只能读取日程和待办/);
   const result = composeRequest('每天早上八点做晨报，另外不读待办也不推送，每周五下午五点做周报。晨报取消。','UTC','feishu');
   expect(result.draft.sources).toEqual(['calendar']);
   expect(result.schedule).toMatchObject({repeat:'weekly',weekdays:[5],time:'17:00',channel:'none'});
 });
+
+it.each(['任何报告都禁止读取待办，也不要推送，每天做晨报，每周五下午五点做周报。晨报取消。',
+  '不要为任何报告读取待办也不推送，每天早上八点做晨报，每周五下午五点做周报。晨报取消。'])(
+  '开头的共同限制适用于余下的周报 · %s', text => {
+    const result = composeRequest(text,'UTC','feishu');
+    expect(result.draft.sources).toEqual(['calendar']);
+    expect(result.schedule).toMatchObject({time:'17:00',channel:'none'});
+  });
 
 it('仅本份的限制与描述资料的时间短语不改变另一份报告', () => {
   const weekly = composeRequest('每天早上八点做晨报，这份不读待办也不推送，每周五下午五点用日程和待办做周报，发到企微。晨报取消。','UTC','feishu');

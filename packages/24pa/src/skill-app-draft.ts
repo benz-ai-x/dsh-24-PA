@@ -1,4 +1,4 @@
-import { channels, dateOrTime, deliveryExclusions, local, negative, oneOff, remainingRequest, reportFrequency, reportTitle, sending, separateRestrictions, sourceNames } from './request-scope.js';
+import { channels, dateOrTime, deliveryExclusions, local, negative, oneOff, polite, remainingRequest, reportFrequency, reportTitle, sending, separateRestrictions, sourceNames } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
@@ -67,7 +67,6 @@ const genericReport = /(?:^|[，。；,;个份点分每天日发做\d]|帮我|�
 const genericReportEn = /(?:^|[,.]|\b(?:make|prepare|create|generate|send|give me|my|a))\s*(?:(?:weekly|daily|morning|work) )*(?:report|brief|review|summary)\b/i;
 // Only a title, timing or delivery instruction may accompany a generic
 // template without naming a supported input. An unknown subject is not consent.
-const polite = /^(?:(?:麻烦(?:你|您)?|请(?:你|您)?|帮我|劳驾|谢谢(?:你|您)?|多谢|辛苦了|please\b|thank you\b|thanks\b)\s*)+/i;
 const timedTitle = new RegExp('的\\s*' + reportTitle.source, 'i');
 function reportTemplate(part: string) {
   if (genericReport.test(part) || genericReportEn.test(part)) return true;

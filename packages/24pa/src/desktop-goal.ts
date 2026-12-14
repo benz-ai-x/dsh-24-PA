@@ -1,4 +1,4 @@
-import { accounts, connect, deliveryExclusions, isAppList, lookup, negative, oneOff, remainingRequest, sending, separateRestrictions } from './request-scope.js';
+import { accounts, connect, deliveryExclusions, inConnectionList, isAppList, lookup, negative, oneOff, remainingRequest, sending, separateRestrictions } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
@@ -82,9 +82,10 @@ function requestedReads(clauses: string[], requireLookup = false) {
   const result = new Set<string>();
   // In “发布记录和待办” and “发布相关的待办”, 发布 describes data.
   // A compound noun cannot override an explicit exclusion of that domain.
-  const topic = /(?<!不|要|用|别|禁止|请勿|对外|公开)发布(?=(?:会(?!议)|记录|数据|相关|明细|信息|资料|消息).*?(?:的|和|与|及|、|或))/g;
+  const topic = /(?<!不|要|用|别|禁止|请勿|对外|公开)发布(?=(?:会(?!议)|会议(?=的|记录|纪要|相关)|记录|数据|相关|明细|信息|资料|消息).*?(?:的|和|与|及|、|或))/g;
+  const addressed = /(?:在|往|向|给|通过)[^，。；,;.!！\n]+发布会议/;
   const exclusions = clauses.filter(c => negative.test(c) && !sending.test(
-    domains.some(key => readDomains[key].test(c)) ? c.replace(topic, '') : c));
+    !addressed.test(c) && domains.some(key => readDomains[key].test(c)) ? c.replace(topic, '') : c));
   for (const clause of clauses) {
     const source = sourceOf(clause);
     if (!source || negative.test(clause) || otherDate.test(clause) || status.test(clause)) continue;
@@ -139,7 +140,7 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
   for (const clause of clauses) {
     if (negative.test(clause) || status.test(clause)) { listing = false; continue; }
     const apps = appsIn(clause);
-    listing = (connect.test(clause) && !brief.test(clause)) || (listing && isAppList(clause));
+    listing = !brief.test(clause) && inConnectionList(clause, listing);
     if (listing) {
       for (const app of apps) {
         selected.add(app);
