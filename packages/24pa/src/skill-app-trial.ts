@@ -12,18 +12,25 @@ type TrialSource = {
   tasks?: Array<{ summary: string; status: string; dueAt: unknown; dueDate: unknown; stale: boolean }>;
 };
 
+type TrialScope = {
+  timeZone: string;
+  targets: SourceTarget[];
+  permissions: Array<{ id:string; name:string; nameEn:string }>;
+  missing: Array<{ text:string; textEn:string }>;
+};
+
 /** Project only the current observations into the isolated trial. Do not give
  * the model any channel, planning save, memory, shell or connector tool. */
-export async function trialReport(draft: AppDraft, zone: string, targets: SourceTarget[], missing: string[],
-  readers: { calendar: SourceCalendar; todo: SourceTodo }, missingEn: string[], labels: {id:string; name:string; nameEn:string}[]) {
+export async function trialReport(period: AppDraft['period'], scope: TrialScope, readers: { calendar: SourceCalendar; todo: SourceTodo }) {
+  const { timeZone:zone, targets, missing, permissions } = scope;
   const today = localDay(new Date(), zone).date;
-  const first = localDay(today, zone, draft.period === 'week' ? 1 - Temporal.PlainDate.from(today).dayOfWeek : 0);
-  const last = localDay(first.date, zone, draft.period === 'week' ? 6 : 0);
-  const facts: TrialSource[] = [], coverage = [...missing], coverageEn = [...missingEn];
+  const first = localDay(today, zone, period === 'week' ? 1 - Temporal.PlainDate.from(today).dayOfWeek : 0);
+  const last = localDay(first.date, zone, period === 'week' ? 6 : 0);
+  const facts: TrialSource[] = [], coverage = missing.map(row => row.text), coverageEn = missing.map(row => row.textEn);
   const sourceNamesEn = new Map<string,string>();
   function record(fact: TrialSource, partial: boolean, reason?: string | null) {
     facts.push(fact);
-    const name = labels.find(row => row.id === fact.sourceId && row.name === fact.name)?.nameEn ?? fact.name;
+    const name = permissions.find(row => row.id === fact.sourceId && row.name === fact.name)?.nameEn ?? fact.name;
     sourceNamesEn.set(fact.sourceId, name);
     const count = fact.events?.length ?? fact.tasks!.length;
     coverage.push(`${fact.name} · ${count} 项${fact.events ? '日程' : '待办'}${partial ? '，未查全' : ''}${reason ? '，' + reason : ''}`);

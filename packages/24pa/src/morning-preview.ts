@@ -226,14 +226,13 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   // of an existing plan. Missing or changed sources remain explicit.
   const fixed = original?.task_authorization?.readTargets ?? [];
   const targets = original ? trial.targets.filter(t => fixed.some(row => sameBusinessSource(row,t))) : trial.targets;
-  const missing = trial.missing.map(item => item.text);
-  const missingEn = trial.missing.map(item => item.textEn);
+  const missing = trial.missing.map(({text,textEn}) => ({text,textEn}));
   if (original && (!fixed.length || fixed.length !== targets.length || targets.length !== trial.targets.length)) {
-    missing.push('仅列原计划已授权且当前可核验的来源。请在原计划核对未覆盖的日程或待办。');
-    missingEn.push('Only verified sources authorized for the original schedule are included. Check that schedule for missing calendars or task lists.');
+    missing.push({ text:'仅列原计划已授权且当前可核验的来源。请在原计划核对未覆盖的日程或待办。',
+      textEn:'Only verified sources authorized for the original schedule are included. Check that schedule for missing calendars or task lists.' });
   }
-  const report = await trialReport({title:'工作晨报',goal:'',steps:'',output:'',period:'day',sources:['calendar','todo']},
-    schedule.timeZone, targets, missing, {calendar:runtime.sourceCalendar,todo:runtime.sourceTodo}, missingEn, trial.permissions);
+  const report = await trialReport('day', {timeZone:schedule.timeZone, targets, missing, permissions:trial.permissions},
+    {calendar:runtime.sourceCalendar,todo:runtime.sourceTodo});
   const previous = await services.previous(report.first, schedule.timeZone, targets.filter(target => report.facts.some(row => row.sourceId === target.sourceId)));
   const text = morningCopy(report, previous), textEn = morningCopy(report, previous, true);
   scope.active();

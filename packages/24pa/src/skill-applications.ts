@@ -199,8 +199,7 @@ export class SkillApplications {
           const check = await this.trial(ctx, opened);
           if (check.fingerprint !== input.fingerprint) throw changed();
           await ctx.repos.skillRuns.checkNewWork(opened.selection.runSkillId);
-          const report = await trialReport(opened.view.draft, check.timeZone, check.targets, check.missing.map(item => item.text),
-            this.deps, check.missing.map(item => item.textEn), check.permissions);
+          const report = await trialReport(opened.view.draft.period, check, this.deps);
           return this.deps.runs.applicationTrial({ workspaceBinding: ctx.binding, selection: opened.selection, report, requestId, hash: receipt });
         }
         const operation = { requestId: 'application:' + requestId, requestHash: receipt };

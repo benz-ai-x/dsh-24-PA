@@ -126,6 +126,8 @@ function legacyLabel(domain: SourceDomain, platform: SourcePlatform) {
   return (platform === 'feishu' ? '飞书' : '企微') + (domain === 'calendar' ? '原日历来源' : '原待办来源');
 }
 
+const legacyAccess = { access:'readwrite', enabled:true } as const;
+
 function migratedId(source: SourceRegistration) {
   return `${source.id}-${sourceScopeFingerprint(source).slice(0, 12)}`;
 }
@@ -135,7 +137,9 @@ export function hasLegacyLabel(source: SourceRegistration) {
   const { domain, platform, name } = source;
   if (name !== legacyLabel(domain, platform)) return false;
   const id = `legacy-${domain}-${platform}`;
-  return source.id === id || source.id === migratedId({ ...source, id });
+  // The generated ID survives later access and enablement edits. Recreate
+  // only its original label identity, never a grant or current scope hash.
+  return source.id === id || source.id === migratedId({ ...source, id, ...legacyAccess });
 }
 
 export function sourceDisplayLabel(source: SourceRegistration) {
@@ -161,7 +165,7 @@ export function effectiveSources(config: LegacySourceConfiguration): SourceConfi
       name: legacyLabel(kind, platform),
       purpose: 'personal', ownerId: platform === 'feishu' ? config.ownerOpenId : '',
       resourceKind: platform === 'wecom' ? 'authorized_scope' : kind === 'calendar' ? 'calendar' : 'tasklist',
-      resourceId, filter: 'all', access: 'readwrite', enabled: true,
+      resourceId, filter: 'all', ...legacyAccess,
     };
   });
   return { version: 1, entries, defaults: { calendar: entries[0]!.id, todo: entries[1]!.id }, mappings: [], meetingDurationMinutes: null };

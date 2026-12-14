@@ -19,6 +19,12 @@ it('英文只翻译预设编号、平台、领域和名称全部相符的旧来�
   const changed = next.entries.find(row => row.id === next.defaults.calendar);
   expect(changed.id).toMatch(/^legacy-calendar-feishu-[a-f0-9]{12}$/);
   expect(sourceDisplayLabel(changed).nameEn).toBe('Feishu calendar');
+  for (const patch of [{access:'read'}, {enabled:false}, {access:'read',enabled:false}]) {
+    const edited = {...changed,...patch};
+    expect(sourceDisplayLabel(edited).nameEn).toBe('Feishu calendar');
+    expect(edited).toMatchObject(patch);
+    expect(sourceDisplayLabel({...edited,name:'产品排期'}).nameEn).toBe('产品排期');
+  }
   expect(sourceDisplayLabel({...changed,id:'legacy-calendar-feishu-aaaaaaaaaaaa'}).nameEn).toBe(changed.name);
 });
 
