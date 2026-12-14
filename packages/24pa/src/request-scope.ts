@@ -15,12 +15,16 @@ const reportReference = /(?:这(?:一)?份|本份|该)(?:工作)?报告/;
 // Pausing delivery leaves scheduled generation available for local use.
 const pause = '(?:暂停|停止|停用|关闭|关掉)';
 const scheduledDelivery = '定时(?:推送|发送|投递|通知)';
-const recipient = '(?:(?:发送?|推送|投递)(?:到|至|给)(?:企业微信|企微|飞书|个人微信|微信))?';
-const pausedDelivery = new RegExp(pause + recipient + '的?(?:所有|全部)?' + scheduledDelivery
+const conjunction = '(?:以及|和|与|及|、)';
+const channel = '(?:企业微信|企微|飞书|个人微信|微信)';
+const recipients = channel + '(?:' + conjunction + channel + ')*';
+const recipient = '(?:(?:发送?|推送|投递)(?:到|至|给)' + recipients + ')?';
+const sharedPause = '(?:(?:定时|自动)生成' + conjunction + ')?';
+const pausedDelivery = new RegExp(pause + sharedPause + recipient + '的?(?:所有|全部)?' + scheduledDelivery
   + '|' + scheduledDelivery + '(?:先|暂时)?' + pause);
 // “并” joins actions even when the verb is qualified (“并继续发到…”).
 // “和” can instead join two recipients of the same action.
-const deliveryBoundary = new RegExp('并且|并|同时|且|[！!]|(?:以及|和|也)(?=(?:请|先|暂时)?(?:' + pause + '|把|将|发|推送|投递|改发))');
+const deliveryBoundary = new RegExp('并且|并|同时|然后|接着|且|[！!]|(?:' + conjunction + '|也)(?=(?:请|先|暂时)?(?:' + pause + '|把|将|发|推送|投递|改发))');
 
 export function reportFrequency(text: string) {
   const weekly = /每(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.exec(text);

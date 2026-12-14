@@ -242,12 +242,24 @@ it.each([
   ['发到飞书！企微的定时推送先暂停。','feishu'],
   ['把企微的定时推送先暂停并改成发到飞书。','feishu'],
   ['暂停发到飞书的定时推送。','none'],
+  ['发到飞书、暂停发到企微的定时推送。','feishu'],
+  ['发到飞书然后暂停发到企微的定时推送。','feishu'],
+  ['暂停发到飞书和企微的定时推送。','none'],
+  ['暂停发到飞书、企微的定时推送。','none'],
   ['暂停发到企微的定时推送并继续发到飞书。','feishu'],
   ['发到飞书并暂停发到企微的定时推送。','feishu'],
 ])('按相应的动作决定每个渠道的去向 · %s', (tail,channel) => {
   const result = composeRequest('每周五下午五点，把这周的日程和待办整理成工作周报，'+tail,'UTC');
   expect(result.schedule).toMatchObject({time:'17:00',weekdays:[5],channel});
 });
+
+it.each(['停止自动生成和定时推送。','停止自动生成、停止定时推送。','先停止定时生成和定时推送。',
+  '先停止定时生成、暂停定时推送。','请先不要定时生成。'])(
+  '生成与推送并列时仍然核对是否停止自动生成 · %s', tail => {
+    const result = composeRequest('每周五下午五点，把这周的日程和待办整理成工作周报，'+tail,'UTC','feishu');
+    expect(result.schedule).toBeNull();
+    if (tail.includes('推送')) expect(result.draft.scheduleDefaults.channel).toBe('none');
+  });
 
 it.each(['每周五做周报，每周五下午五点不读待办也不推送，只用日程生成这份报告，另做晨报。晨报取消。',
   '每周五做周报，每周五下午五点，只用日程生成这份报告，不要推送，另外再做一份晨报。晨报取消。'])(
