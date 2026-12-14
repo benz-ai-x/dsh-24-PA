@@ -6797,7 +6797,7 @@ window.__ModuleLoader__.load({
 
         const deskStyle = `
           .pa24.pa24-shell{padding:0;--pa-ink:#1a2c2a;--pa-muted:#586d68;--pa-line:#dfe7e4;--pa-surface:#fff;--pa-soft:#f5f8f7;--pa-brand:#126d59;--pa-brand-hover:#095743;--pa-blue:var(--pa-brand);--pa-blue-bg:#e7f5ee;--pa-amber:#97560c;--pa-amber-bg:#fff3d8;--pa-canvas:#f9fbfa;scroll-padding-top:86px}
-          body[data-ds-dark-theme] .pa24.pa24-shell{--pa-ink:#e4efed;--pa-muted:#abbcb9;--pa-line:#374644;--pa-surface:#202b29;--pa-soft:#263330;--pa-brand:#76d8b3;--pa-brand-hover:#8fe3c0;--pa-blue-bg:#203f35;--pa-canvas:#17201e;--pa-danger:#ff9984;--pa-amber:#ffce82;--pa-amber-bg:#463722}
+          body[data-ds-dark-theme] .pa24.pa24-shell{--pa-ink:#e4efed;--pa-muted:#abbcb9;--pa-line:#374644;--pa-surface:#202b29;--pa-soft:#263330;--pa-brand:#76d8b3;--pa-blue:var(--pa-brand);--pa-brand-hover:#8fe3c0;--pa-blue-bg:#203f35;--pa-canvas:#17201e;--pa-danger:#ff9984;--pa-amber:#ffce82;--pa-amber-bg:#463722}
           .pa24-shell>.pa24-wrap{max-width:none}
           .pa24-shell #pa24-content{outline-offset:-3px}
           .pa24-shell #pa24-content:not(:has(>.pa24-desk)){max-width:1250px;padding:clamp(16px,3cqw,36px);margin:auto}
@@ -6960,6 +6960,10 @@ window.__ModuleLoader__.load({
               const next = await rpc('desktop.change', { workspaceBinding: binding, op, locale: L('zh', 'en'),
                 requestId: crypto.randomUUID(), expectedRevision: desktop.revision, ...params });
               if (seq === request.current) {
+                if (op === 'goal_preview') {
+                  if (next.steps.length) setLoaded({binding, data:{...desktop,goalPreview:next}});
+                  return next;
+                }
                 setLoaded({ binding, data: { destinations: desktop.destinations, ...next.state } });
                 if (next.preview || next.receipt) {
                   setResult({ binding, id: params.id, ...next });
@@ -7216,26 +7220,39 @@ window.__ModuleLoader__.load({
           });
         }
 
-        const goalName = step => step.kind === 'brief' ? L('工作晨报', 'Morning brief') :
-          ({ calendar: L('今天的企微日程', 'Today’s WeCom calendar'), todo: L('企微待办', 'WeCom tasks'),
-            weixin: L('个人微信', 'WeChat') })[step.title];
-        function GoalPreview({ preview, helpers, cancel, commit }) {
-          const { data } = useApplicationLinks(helpers);
-          return h('section', { className: 'pa24-desk-box', 'data-testid': 'goal-preview' },
-            h('h3', null, L('这次先办什么', 'What to do first')),
+        const goalName = step => step.kind === 'brief' ? L('工作晨报','Morning brief') : ({
+          calendar:L('今天的企微日程','Today’s WeCom calendar'), todo:L('企微待办','WeCom tasks'),
+          'feishu-calendar':L('飞书日程','Feishu calendar'), 'feishu-todo':L('飞书待办','Feishu tasks'),
+          wecom:L('企业微信','WeCom'), feishu:L('飞书','Feishu'), weixin:L('个人微信','WeChat'),
+          minutes:L('听记','Meeting notes'), docs:L('腾讯文档','Tencent Docs'), voice:L('语音试听','Voice sample')
+        })[step.title] || step.title;
+        function goalScope(step) {
+          if (step.kind === 'brief') return [deskWhen(step), step.target && deskApp(step.target),
+            L('只留草稿，启用时另行确认','Draft only. Scheduling requires separate confirmation.')].filter(Boolean).join(' · ');
+          if (['calendar','todo'].includes(step.title)) return L('仅本次读取，先核对本人、企业和机器人','One-time read. Check your account, company and bot first.');
+          if (step.title.startsWith('feishu-')) return L('只核对指定来源的读取范围，不申请写入','Check read access to the selected source only. No write access.');
+          if (['minutes','docs'].includes(step.title)) return L('只核对你选的一份资料，可暂缓','Check one selected item. You can defer.');
+          if (step.title === 'voice') return L('仅试听，不投递。也可保留文字','Listen without sending. Text is also available.');
+          if (step.title === 'weixin') return L('本人私聊核验，可稍后连接','Check your own direct chat. You can defer.');
+          return L('先核对本人身份，不读取日程或待办','Check identity only. No calendar or task reads.');
+        }
+        function GoalPreview({ preview, helpers, cancel, commit, data }) {
+          const disabled = helpers.sending || helpers.offline;
+          return h('section', { className:'pa24-desk-box','data-testid':'goal-preview',tabIndex:-1 },
+            h('h2', {id:'desk-title'}, L('这样安排，可以吗？','Does this look right?')),
+            h('p',{className:'pa24-muted'},preview.text),
             preview.steps.map(step => {
-              const status = data?.access?.find(row => row.platform === 'wecom' && row.domain === step.title);
-              return h('p', { key: step.id }, h('strong', null, goalName(step)), ' · ',
-                step.kind === 'brief' ? [L('以后', 'Later'), deskWhen(step), step.target && deskApp(step.target),
-                  L('只留草稿，启用时另行确认', 'Draft only. Confirm scheduling separately.')].filter(Boolean).join(' · ')
-                : step.title === 'weixin' ? L('可稍后连接，不影响读取。', 'Optional. Read without connecting.')
-                : [L('现在 · 本人确认本次读取', 'Now · Confirm a one-time read'), status && accessReason(status)].filter(Boolean).join(' · '));
+              const access = data?.access?.find(row => row.platform === 'wecom' && row.domain === step.title);
+              return h('div',{key:step.id,className:'pa24-desk-item'},
+                h('strong',null,goalName(step)),h('p',null,goalScope(step)),
+                access && h('small',{className:'pa24-muted'},accessReason(access)));
             }),
-            h('div', { className: 'pa24-row' },
-              deskButton(L('保留交办，逐项核对', 'Save request and review'), commit,
-                { className: 'pa24-primary', 'data-testid': 'goal-commit', disabled: helpers.sending || helpers.offline }),
-              deskButton(L('返回修改', 'Edit request'), cancel, { disabled: helpers.sending }),
-              deskButton(L('取消', 'Cancel'), () => { cancel(); helpers.setText(''); }, { disabled: helpers.sending })));
+            h('p',{className:'pa24-meta'},L('沿用已核验的连接。确认只保存交办，可以逐项暂缓。登录、读取和定时分别由你决定。',
+              'Verified connections can be reused. This only saves the request. Sign-in, reads and scheduling remain separate.')),
+            h('div',{className:'pa24-row'},
+              deskButton(L('确认并准备','Confirm and prepare'),commit,{className:'pa24-primary','data-testid':'goal-commit',disabled}),
+              deskButton(L('返回修改','Edit request'),() => cancel(true),{'data-testid':'goal-edit',disabled}),
+              deskButton(L('取消','Cancel'),() => cancel(false),{'data-testid':'goal-cancel',disabled})));
         }
         function requestedSteps(helpers, id, weixinReply) {
           const { desktop, state } = helpers;
@@ -7765,17 +7782,17 @@ window.__ModuleLoader__.load({
 
         function DesktopWorkspace({ helpers }) {
           const { text, input, setText, session, offline, desktop, state, extra, config } = helpers;
-          const [draft, setDraft] = React.useState(null), [chosen, choose] = React.useState(null);
+          const [chosen, choose] = React.useState(null);
           const links = useApplicationLinks(helpers);
           const steps = requestedSteps(helpers, chosen, links.data?.messages?.weixin?.reply);
-          const preview = draft && draft.text === text && draft.binding === state.workspaceBinding &&
-            draft.revision === desktop?.revision && draft.timeZone === config.timeZone ? draft : null;
-          const saveGoal = async () => {
-            if (preview && await helpers.change('goal_save', { requestId: preview.requestId, confirm: true, text, timeZone: preview.timeZone,
-              expectedRevision: preview.revision })) {
-              choose(preview.steps[0].sourceId); setDraft(null); setText('');
-              setTimeout(() => document.getElementById('pa24-active-goal')?.focus());
-            }
+          const preview = desktop?.goalPreview;
+          const finishPreview = async (op, edit) => {
+            if (!preview || !await helpers.change(op, { requestId:preview.requestId, expectedRevision:preview.revision,
+              ...(op === 'goal_save' && {confirm:true,text:preview.text,timeZone:preview.timeZone}) })) return;
+            if (edit) setText(preview.text);
+            else if (text.trim() === preview.text) setText('');
+            if (op === 'goal_save') choose(preview.steps[0].sourceId);
+            setTimeout(() => (op === 'goal_save' ? document.getElementById('pa24-active-goal') : input.current)?.focus(),0);
           };
           const [problem, setProblem] = React.useState('');
           const sending = React.useRef(false), log = React.useRef(null);
@@ -7791,14 +7808,12 @@ window.__ModuleLoader__.load({
             if (preview) return;
             sending.current = true; setProblem('');
             try {
-              if (desktop && /企微|企业微信|wecom/i.test(text) && /查|看|读|列出|show|check|read|list/i.test(text)) {
-                const requestId = crypto.randomUUID();
-                const result = await rpc('desktop.change', { workspaceBinding: state.workspaceBinding, op: 'goal_preview',
-                  text, requestId, expectedRevision: desktop.revision });
-                if (result.steps.length) {
-                  setDraft({ text, requestId, binding: state.workspaceBinding, revision: desktop.revision, timeZone: config.timeZone, steps: result.steps });
-                  return;
-                }
+              if (!desktop || helpers.sending) return;
+              const result = await helpers.change('goal_preview',{ text:text.trim() });
+              if (!result) return;
+              if (result.steps.length) {
+                setTimeout(() => document.querySelector('[data-testid="goal-preview"]')?.focus(),0);
+                return;
               }
               if (/周报|weekly report|(?:开发|制作|新建|创建|定制|做个|做一[个份]).{0,12}(?:应用|skill|晨报)/i.test(text)
                   && !/提醒我|一次性|明天|remind me|tomorrow|one.off/i.test(text)) {
@@ -7817,25 +7832,25 @@ window.__ModuleLoader__.load({
           return h('div', { className: 'pa24-desk' },
             h('div', { className: 'pa24-desk-column pa24-desk-body' },
               h('section', { className: 'pa24-desk-column pa24-desk-intro' },
-                h('div',null,
+                !preview && h('div',null,
                   h('div',{className:'pa24-row pa24-desk-sub'},icon('spark',{width:16,height:16}),
                     L('安装完成 · 工作区已准备好','Installed · Workspace ready')),
                   h('h2',{id:'desk-title'},L('你好','Hello'),config.preferences?.name && L('，',', ') + config.preferences.name,
                     L('。想先办什么？','. What shall we do first?')),
                   h('p',{className:'pa24-muted'},L('你可以交代一次性的事，也可以说「帮我做一个每周五发到飞书的周报 Skill」。',
                     'Ask once or say “Make a Skill that sends my weekly report to Feishu every Friday.”'))),
-                last && h('div', { ref: log, className: 'pa24-desk-log', role: 'log', tabIndex: 0, 'aria-label': L('本地会话', 'Local session') },
+                !preview && last && h('div', { ref: log, className: 'pa24-desk-log', role: 'log', tabIndex: 0, 'aria-label': L('本地会话', 'Local session') },
                   session.messages.map(row => h('article', { key: row.id, 'data-role': row.role },
                     h('div', { className: 'pa24-meta' }, row.role === 'user' ? L('我', 'Me') : t('title')), row.text))),
                 pending && h('div', { className: 'pa24-desk-tip' }, deskButton(L('有工具等待你审批', 'Review a pending tool'), session.openSession)),
                 h(DesktopChoice, { helpers }),
-                preview && h(GoalPreview, { helpers, preview, commit: saveGoal, cancel: () => { setDraft(null); input.current?.focus(); } }),
+                preview && h(GoalPreview,{helpers,preview,data:links.data,commit:() => finishPreview('goal_save'),cancel:edit => finishPreview('goal_cancel',edit)}),
                 !preview && steps.length > 0 && h(CurrentGoal, { helpers, steps }),
-                h('div', { className: 'pa24-desk-compose' },
+                !preview && h('div', { className: 'pa24-desk-compose' },
                   h('div',{className:'pa24-row pa24-desk-examples'},examples.map(([name,example],index) =>
                     deskButton(name,() => { setText(example); input.current?.focus(); },
                       { key:name,title:example,'aria-pressed':example === text,'data-testid':'desktop-example-' + index }))),
-                  h('textarea', { ref: input, rows:4, value: text, 'data-testid': 'desktop-compose', maxLength: 8000,
+                  h('textarea', { ref: input, readOnly:helpers.sending, rows:4, value: text, 'data-testid': 'desktop-compose', maxLength: 8000,
                     'aria-label': L('一句话交办', 'Delegate'), placeholder: L('可以一次说几件事，比如接入飞书、设晨报、安排两场会议…', 'Tell me about one or more tasks…'),
                     onChange: e => setText(e.target.value),
                     onKeyDown: e => {
@@ -7845,8 +7860,8 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'pa24-row pa24-between' },
                     h('span', { className: 'pa24-meta' }, L('Enter 交办 · Shift + Enter 换行', 'Enter to send · Shift + Enter for a new line')),
                     deskButton(session.busy ? L('正在交办…', 'Sending…') : L('交给24私助', 'Delegate to 24PA'), submit,
-                      { className: 'pa24-primary', 'data-testid': 'desktop-send', disabled: !!preview || offline || !text.trim() || session.busy }))),
-                h(MorningStarter,{helpers}),
+                      { className: 'pa24-primary', 'data-testid': 'desktop-send', disabled: !desktop || helpers.sending || offline || !text.trim() || session.busy }))),
+                !preview && h(MorningStarter,{helpers}),
                 h('div', { className:'pa24-row pa24-subnav' },
                   helpers.button('folder',L('先使用本地功能','Start locally'),() => helpers.openManual('agenda',null,'agenda')),
                   helpers.button('grid',L('自己接入账号','Connect accounts'),() => helpers.openApps(),{'data-testid':'nav-accounts'}),
@@ -7855,7 +7870,7 @@ window.__ModuleLoader__.load({
                   deskButton(L('核对原会话', 'Check session'), session.openSession, { disabled: offline }))),
               h(DesktopDrafts, { helpers, kinds: ['event', 'todo', 'brief', 'note'], compact: true })),
             h('aside', { className: 'pa24-desk-column pa24-desk-rail' },
-              steps.length > 0 && h(GoalProgress, { helpers, steps, select: choose }),
+              !preview && steps.length > 0 && h(GoalProgress, { helpers, steps, select: choose }),
               h(WorkspaceStatus, {helpers}),
               h('section', { className: 'pa24-desk-box','data-testid':'desktop-agenda' },
                 h('div', { className: 'pa24-row pa24-between' }, h('h2', null, L('我的安排', 'My agenda')),

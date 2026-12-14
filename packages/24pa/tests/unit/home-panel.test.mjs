@@ -655,6 +655,41 @@ async function switchLanguage(next) {
 }
 const deskResponse = () => container.querySelector('.pa24-desk-response');
 const deskRequests = () => requests.filter(r => r.endpoint === 'desktop.change').map(r => r.payload);
+it('接入请求与原生预览共用编号，修改和取消均不提交，改九点后才保存', async () => {
+  const desktop = { ...valueFor('desktop'), revision:7,items:[] };
+  const steps = text => [{id:'a',sourceId:'goal-a',kind:'goal',title:'weixin',quote:text},
+    {id:'b',sourceId:'goal-a',kind:'brief',title:'工作晨报',quote:text,time:text.includes('九点')?'09:00':'08:00',target:'feishu'}];
+  await showDesktop(desktop,({op,requestId,text}) => {
+    if (op === 'goal_preview') {
+      desktop.goalPreview = {requestId,text,revision:7,steps:steps(text),timeZone:zone};
+      return {ok:true,value:desktop.goalPreview};
+    }
+    expect(desktop.goalPreview.requestId).toBe(requestId);
+    if (op === 'goal_save') desktop.items = desktop.goalPreview.steps;
+    delete desktop.goalPreview;
+    return {ok:true,value:{state:desktop}};
+  }, emptyResponse('applications'));
+  await click(metric('desktop-example-0'));
+  await click(metric('desktop-send'));
+  expect(metric('goal-preview').textContent).toMatch(/这样安排.*个人微信.*08:00/);
+  await click(metric('goal-edit'));
+  const input = metric('desktop-compose');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype,'value').set.call(input,input.value.replace('八点','九点'));
+    input.dispatchEvent(new win.Event('input',{bubbles:true}));
+  });
+  await click(metric('desktop-send'));
+  expect(metric('goal-preview').textContent).toContain('09:00');
+  expect(metric('goal-preview').textContent).not.toContain('08:00');
+  await click(metric('goal-cancel'));
+  expect(desktop.items).toEqual([]);
+  desktop.goalPreview = {requestId:'owner-1',text:'个人微信，九点发晨报',revision:7,steps:steps('九点'),timeZone:zone};
+  await click(metric('desktop-refresh'));
+  await click(metric('goal-commit'));
+  expect(deskRequests().map(r=>r.op)).toEqual(['goal_preview','goal_cancel','goal_preview','goal_cancel','goal_save']);
+  expect(deskRequests().at(-1)).toMatchObject({confirm:true,text:'个人微信，九点发晨报',requestId:'owner-1'});
+  expect(metric('goal-progress')).toBeTruthy();
+});
 it('个人应用试运行结果与范围切换英文，微信投递缺授权打开微信', async () => {
   await showDesktop(valueFor('desktop'),vi.fn(),emptyResponse('applications'));
   const read = fetch.getMockImplementation();
