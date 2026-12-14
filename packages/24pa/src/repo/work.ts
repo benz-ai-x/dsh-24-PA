@@ -1,6 +1,7 @@
 // Split from repo.ts (round-3 review): one aggregate per file; the
 // Repos facade in index.ts is the unchanged seam every caller already uses.
 import type { ResolvedTaskSkill } from '../skills.js';
+import { unsettledOperationSql } from '../operation-state.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import { enqueueOutbox, type NewOutbox } from './outbox.js';
 import { planRead, type WorkMandateRow } from './work-mandate.js';
@@ -480,8 +481,8 @@ export class ActionOperationRepo {
   }
 
   async unresolvedCalendarCreates(): Promise<ActionOperationRow[]> {
-    return (await this.db.query<ActionOperationRow>(`select * from pa24.action_operation
-      where action in ('calendar.create', 'wecom_calendar.create') and (status in ('running', 'unknown') or (status = 'failed' and receipt->>'_externalResult' is not null))`)).rows;
+    return (await this.db.query<ActionOperationRow>(`select * from pa24.action_operation o
+      where action in ('calendar.create', 'wecom_calendar.create') and ${unsettledOperationSql}`)).rows;
   }
 
   async get(id: string): Promise<ActionOperationRow | null> {
@@ -502,6 +503,6 @@ export class ActionOperationRepo {
       or exists (select 1 from pa24.plan_trigger t where t.run_id = w.active_skill_run_id and t.status = 'started')` : '';
     return (await this.db.query<{ work_item_id: string }>(`select distinct o.work_item_id from pa24.action_operation o
       join pa24.work_item w on w.id = o.work_item_id and (w.decision_id is not null${preconfirmed})
-      where o.status in ('running', 'unknown') or (o.status = 'failed' and o.receipt->>'_externalResult' is not null)`)).rows.map(row => row.work_item_id);
+      where ${unsettledOperationSql}`)).rows.map(row => row.work_item_id);
   }
 }

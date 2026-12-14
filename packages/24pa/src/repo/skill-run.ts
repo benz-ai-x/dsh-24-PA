@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { unsettledOperationSql } from '../operation-state.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import type { SkillDefinitionLike } from '../skills.js';
 import type { SkillContract, SkillPackage } from '../skill-package.js';
@@ -220,10 +221,10 @@ export class SkillRunRepo {
     return (await this.db.query<SkillRunRow>(`select r.* from pa24.skill_run r where ${unfinishedRun} order by r.created_at, r.id`)).rows;
   }
   async unresolvedOperations(workId: string, tx: PaQueryer = this.db): Promise<unknown[]> {
-    return (await tx.query(`select * from pa24.action_operation where
+    return (await tx.query(`select * from pa24.action_operation o where
       (work_item_id = $1 or work_item_id in (select s.session_id from pa24.skill_run_session s
         join pa24.skill_run r on r.id = s.run_id where r.work_item_id = $1))
-      and (status in ('running', 'unknown') or (status = 'failed' and receipt->>'_externalResult' is not null))`, [workId])).rows;
+      and ${unsettledOperationSql}`, [workId])).rows;
   }
   async nativeDeliveries(id: string): Promise<Array<{ dedup_key: string; target: string; status: string; content: { text?: string } }>> {
     return (await this.db.query<{ dedup_key: string; target: string; status: string; content: { text?: string } }>(`select o.* from pa24.outbox o
@@ -277,11 +278,7 @@ export class SkillRunRepo {
           const priorRun = (await tx.query<{ id: string }>('select id from pa24.skill_run where work_item_id = $1 limit 1', [workId])).rows[0];
           if (priorRun) await this.continuation(priorRun.id, tx);
         }
-        const unknownOperations = await tx.query(`select id from pa24.action_operation where
-          (work_item_id = $1 or work_item_id in (select s.session_id from pa24.skill_run_session s
-            join pa24.skill_run r on r.id = s.run_id where r.work_item_id = $1))
-          and (status in ('running', 'unknown') or (status = 'failed' and receipt->>'_externalResult' is not null))`, [workId]);
-        if (unresolved.rowCount || unknownOperations.rowCount) throw new Error('原交办仍在执行或结果待核对，不能新开运行绕过。');
+        if (unresolved.rowCount || (await this.unresolvedOperations(workId, tx)).length) throw new Error('原交办仍在执行或结果待核对，不能新开运行绕过。');
       } else {
         await this.checkNewWork(input.skill_id, tx);
         await tx.query(`insert into pa24.work_item (id, title, role, instruction, origin, parent_session_id, delivery, status, execution_mode)

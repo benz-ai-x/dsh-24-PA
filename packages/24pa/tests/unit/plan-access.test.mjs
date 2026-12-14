@@ -260,6 +260,22 @@ async function plannedCreate(input = {}) {
   return { run, item, bound, lark, reader, writer, receipts };
 }
 
+it('日程写入返回空值后仍待核对，重启扫描和并发核对均不补发', async () => {
+  const { item, bound, lark, writer, receipts } = await plannedCreate();
+  lark.mockResolvedValueOnce(null);
+  await expect(writer.write(item, 'create', bound)).rejects.toThrow();
+  const [op] = await repos.operations.forWork(item.id);
+  expect(op).toMatchObject({ status: 'failed', receipt: { _externalResult: null } });
+  await receipts.recover();
+  expect((await repos.operations.get(op.id)).receipt._check).toBeDefined();
+  const checks = await Promise.all([receipts.recheck(item.id, true), receipts.recheck(item.id, true)]);
+  for (const check of checks) expect(check).toMatchObject([{ operationId: op.id, outcome: 'unresolved' }]);
+  expect(await repos.operations.unsettledWork()).toEqual([item.id]);
+  expect(await repos.operations.forWork(item.id)).toMatchObject([{ id: op.id, status: 'failed' }]);
+  expect(lark).toHaveBeenCalledTimes(1);
+  expect((await db.query('select id from pa24.outbox')).rows).toEqual([]);
+});
+
 it('计划已获平台回执而补账中断，按原决定补记一次，不以当前配置或其他运行代替', async () => {
   const { run, item, bound, lark, reader, writer, receipts } = await plannedCreate();
   vi.spyOn(repos.sourceProjection, 'recordReceipt').mockRejectedValueOnce(Error('本地补账中断'));

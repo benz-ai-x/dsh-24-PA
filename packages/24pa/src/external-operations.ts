@@ -1,9 +1,8 @@
 import type { ActionOperationRepo, ActionOperationRow, WorkItemRow, DataChannel } from './repo.js';
 import { hash } from './util.js';
 import { isDeepStrictEqual } from 'node:util';
+import { hasExternalResult, RESULT_KEY } from './operation-state.js';
 
-const RESULT_KEY = '_externalResult';
-const hasResult = (row: ActionOperationRow): boolean => !!row.receipt && Object.prototype.hasOwnProperty.call(row.receipt, RESULT_KEY);
 const unknownError = (message: string): Error => Object.assign(new Error(message), { outcome: 'unknown' });
 export const isCandidateOperation = (id: string): boolean => id.startsWith('note.action:') || id.startsWith('minutes.action:');
 
@@ -65,8 +64,8 @@ export class ExternalOperations {
     if (row.status === 'succeeded') return { created: false, row };
     // Legacy memo writes saved docId before readback; preserve that recovery
     // evidence too. Both forms permit local repair, never a second write.
-    if (hasResult(row) || (row.action === 'memo.save_doc' && typeof row.receipt?.docId === 'string')) return { created: true, row };
-    if (row.status === 'unknown' || (row.status === 'running' && !hasResult(row))) {
+    if (hasExternalResult(row) || (row.action === 'memo.save_doc' && typeof row.receipt?.docId === 'string')) return { created: true, row };
+    if (row.status === 'unknown' || (row.status === 'running' && !hasExternalResult(row))) {
       throw unknownError(`上次操作结果未知或仍在执行；${hint}`);
     }
     // Record this attempt's verified name before sending, even if the
@@ -80,7 +79,7 @@ export class ExternalOperations {
   async perform<T>(id: string, invoke: () => Promise<T>): Promise<T> {
     const row = await this.repo().get(id);
     if (!row) throw new Error('外部操作尚未登记。');
-    if (hasResult(row)) return row.receipt![RESULT_KEY] as T;
+    if (hasExternalResult(row)) return row.receipt![RESULT_KEY] as T;
     if (row.status !== 'running') throw unknownError('操作未持有执行资格；请先核对远端实际对象。');
     let result: T;
     this.sent.add(id);

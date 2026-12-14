@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { createRepos } from '../../lib/repo.js';
+import { ExternalOperations } from '../../lib/external-operations.js';
+import { isUnsettled } from '../../lib/operation-receipts.js';
 import { WorkRouter } from '../../lib/work-router.js';
 import { MIGRATIONS } from '../../lib/db.js';
 import { loadLegacyWorkItems, loadSuperagentSamples, readLegacyWorkItems } from '../helpers/superagent-samples.mjs';
@@ -421,4 +423,44 @@ describe('升级前的 SQLite 副本', () => {
     expect(Object.keys(items).sort()).toEqual(['pa24-work-calendar-legacy-complete', 'pa24-work-memo-legacy-missing', a.workItemId].sort());
     expect((await createRepos(db).workMandates.forWork(a.workItemId)).snapshot.ownerEvidence.ownerIntentRef.quote).toBe('查一下明天下午的日程');
   });
+});
+
+it.each([
+  ['failed', undefined, false],
+  ['failed', null, true],
+  ['failed', { eventId: 'known' }, true],
+  ['running', undefined, true],
+  ['unknown', undefined, true],
+  ['succeeded', null, false],
+])('重开账本后 %s、平台返回 %j 的待核对判断与 Skill 准入一致', async (status, result, unsettled) => {
+  const { ownerMessage } = await loadSuperagentSamples();
+  const ids = await dispatched(router, ownerMessage);
+  const skill = await managedSkill(db, { name: 'calendar-check', actions: ['calendar_create'], tools: ['pa24_run', 'pa24_work'] });
+  const request = skillAcceptance(ownerMessage, ids, 'A', skill, {
+    capabilities: [{ kind: 'pa24', name: 'calendar_create', effect: 'write', recovery: 'ledger' }],
+  });
+  const { workItemId, run } = await router.accept(request);
+  const before = createRepos(db);
+  const external = new ExternalOperations(() => before.operations);
+  const id = 'calendar-operation';
+  await external.stageWithId(id, { id: workItemId }, 'calendar.create', { calendarId: 'original' });
+  if (result !== undefined) await external.perform(id, async () => result);
+  if (status === 'failed') await external.fail(id, Error('本地处理失败'));
+  else if (status !== 'running') await before.operations.update(id, { status });
+  await before.skillRuns.transition(run.runId, 'failed', '运行结束');
+  await reopen();
+
+  const { operations, skillRuns } = createRepos(db);
+  expect(isUnsettled(await operations.get(id))).toBe(unsettled);
+  expect((await operations.unsettledWork()).includes(workItemId)).toBe(unsettled);
+  expect((await operations.unresolvedCalendarCreates()).some(row => row.id === id)).toBe(unsettled);
+  expect((await skillRuns.unresolvedOperations(workItemId)).some(row => row.id === id)).toBe(unsettled);
+  const admit = () => skillRuns.admit({ ...request.execution.admission, workItemId, request_id: 'new-request', request_hash: 'new-hash' });
+  if (unsettled) {
+    await expect(skillRuns.checkNewWork(skill.entry.id)).rejects.toThrow(/核对/);
+    await expect(admit()).rejects.toThrow(/核对/);
+  } else {
+    await skillRuns.checkNewWork(skill.entry.id);
+    await admit();
+  }
 });
