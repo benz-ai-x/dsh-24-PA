@@ -46,7 +46,10 @@ const pauseVerb = new RegExp(pause);
 const deliveryBoundary = new RegExp('(?:' + conjunction + '|也)(?=(?:请|先|暂时)?(?:' + pause + '|把|将|发|推送|投递|改发))');
 // “暂停再改发” starts a new action. Keep “不要再改发” together.
 // “稍后发到企微的定时推送” still names a delivery, not a new action.
-const nextDelivery = new RegExp('(?:后再?|(?<=' + pause + '|' + channel + ')再)(?!' + route + deliveryNoun + ')(?=把|将|改发|改成|继续发|(?:只|仅)?' + routeVerb + ')');
+const routePrefix = '(?:请)?(?:只|仅)?';
+const nextDelivery = new RegExp('(?:(?<=' + pause + ')(?:后再?|再)'
+  + '|(?:后再?|(?<=' + channel + ')再)(?!' + routePrefix + route + deliveryNoun + '))'
+  + '(?=把|将|改发|改成|继续发|' + routePrefix + routeVerb + ')');
 
 export function reportFrequency(text: string) {
   const weekly = /每(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.exec(text);
@@ -233,9 +236,16 @@ export function deliveryScope(clauses: string[]) {
       if (!object) continue;
       // Check only this object's predicate. “通知统一改发到飞书” changes the
       // destination, while “通知和发到个人微信的提醒” continues the list.
-      const predicate = tail.slice(object[0].length).split(listBoundary, 1)[0]!;
+      const rest = tail.slice(object[0].length);
+      const predicate = rest.split(listBoundary, 1)[0]!;
+      // Only the new instruction supplies a destination. A channel inside
+      // “原来发到个人微信的通知” describes the old delivery.
+      if (sending.test(predicate) && names.some(name => channels[name].test(predicate))) {
+        pieces[i] = rest;
+        continue;
+      }
       // “把/将” starts its own instruction unless it also asks to pause.
-      if (sending.test(predicate) || object[1] && !pauseVerb.test(predicate)) continue;
+      if (object[1] && !pauseVerb.test(predicate)) continue;
       pieces[i-1] += pieces[i]!;
       pieces[i] = '';
     }
