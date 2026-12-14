@@ -73,7 +73,16 @@ const genericReportEn = /(?:^|[,.]|\b(?:make|prepare|create|generate|send|give m
 // template without naming a supported input. An unknown subject is not consent.
 const dateOrTime = /^(?:每个?|本|这|工作日|周|星期|礼拜|日|天|早上|晚上|上午|下午|中午|傍晚|[\d:：零一二三四五六七八九十点时分半]|every|weekdays?|daily|day|morning|evening|at|on|(?:mon|tues|wednes|thurs|fri|satur|sun)day|[ap]m|\s)+$/i;
 const polite = /^(?:(?:麻烦(?:你|您)?|请(?:你|您)?|帮我|劳驾|谢谢(?:你|您)?|多谢|辛苦了|please\b|thank you\b|thanks\b)\s*)+/i;
-const reportOption = (part: string) => !part || /(?:一份|一个|帮我做|帮我制作)$/.test(part) || genericReport.test(part) || genericReportEn.test(part)
+function reportTemplate(part: string) {
+  if (genericReport.test(part) || genericReportEn.test(part)) return true;
+  // Test the whole modifier, so “每周五下午五点的周报” qualifies but
+  // “销售明细的周报” never silently selects calendar and tasks.
+  const title = part.search(/的\s*(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)/);
+  if (title < 0) return false;
+  const modifier = part.slice(0, title).trim().replace(polite, '').replace(/^(?:做|制作|定制|创建|生成|开发|新建)?(?:一?[份个])?/, '');
+  return dateOrTime.test(modifier);
+}
+const reportOption = (part: string) => !part || /(?:一份|一个|帮我做|帮我制作)$/.test(part) || reportTemplate(part)
   || dateOrTime.test(part) || sending.test(part) || local.test(part);
 
 function reportSources(text: string): AppSource[] {
@@ -106,7 +115,7 @@ function reportSources(text: string): AppSource[] {
   }
   // An omitted choice is allowed only for a report template or an explicit
   // exclusion. Never substitute both sources for an unrecognized request.
-  if (!requested.size && !excluded.size && !genericReport.test(text) && !genericReportEn.test(text)) throw new Error(sourceLimit);
+  if (!requested.size && !excluded.size && !text.split(/[，。；,;.\n]/).some(reportTemplate)) throw new Error(sourceLimit);
   const sources = (requested.size ? [...requested] : domains).filter(domain => !excluded.has(domain));
   if (!sources.length) throw new Error(sourceLimit);
   return sources;

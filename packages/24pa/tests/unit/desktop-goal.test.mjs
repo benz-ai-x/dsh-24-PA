@@ -133,7 +133,8 @@ it('排除账号同时撤回对应的读取提议', () => {
 });
 
 it.each(['不查待办也不推送', '不查待办也不发消息', '不查待办、不发消息', '不用推送也不要查待办',
-  '别读待办，别推给我', '不推送且不查待办', '不读取待办并且不要向我发送'])(
+  '别读待办，别推给我', '不推送且不查待办', '不读取待办并且不要向我发送',
+  '别推送，待办也不用', '待办也不要读，别发消息', '待办也不要读也别推送', '不查推广相关的待办'])(
   '一条输入可以同时限制读取与投递 · %s', tail => {
     const request = '帮我查企微日程和待办，' + tail;
     expect(titles(request)).toEqual(['calendar']);
@@ -150,6 +151,14 @@ it.each(['工作周报不读日程','每天早上八点，帮我做一份不读�
     expect(desktopRoute(text)).toBe('personalSkill');
     expect(parse(text)).toEqual([]);
   });
-it.each(['不要做周报','不需要定制晨报','不要帮我做一个周报 Skill'])('拒绝创建时不打开编辑器 · %s', text => {
+it.each(['不要做周报','不需要定制晨报','不要帮我做一个周报 Skill','周报不要做了','工作周报不用做了',
+  '每周五下午五点，工作周报不要做了','定制的晨报取消','周报不用了','周报先别做'])('拒绝创建时不打开编辑器 · %s', text => {
   expect(desktopRoute(text)).not.toBe('personalSkill');
+});
+
+it('后置的资料排除不能撤回另一项查询', () => {
+  const text = '帮我查企微日程，别发消息，待办也不要读';
+  expect(titles(text)).toEqual(['calendar']);
+  expect(asksForWecomRead(text,'calendar')).toBe(true);
+  expect(asksForWecomRead(text,'todo')).toBe(false);
 });

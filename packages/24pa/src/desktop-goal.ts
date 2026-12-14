@@ -55,7 +55,14 @@ export function desktopRoute(raw: unknown) {
     if (status.test(clause)) return false;
     const split = clause.search(negative);
     const instruction = split < 0 ? clause : clause.slice(0, split);
-    // “做一份不含待办的周报” limits the inputs, not the request to create.
+    // “做一份不含待办的周报” limits the inputs. A bare refusal or a
+    // cancellation after the title (“周报不要做了”) declines the report.
+    if (split >= 0) {
+      const restriction = clause.slice(split);
+      if (!/含|读|查|资料|来源|语音|定时|\b(?:without|excluding|except)\b/i.test(restriction)
+        && !calendar.test(restriction) && !tasks.test(restriction) && !sending.test(restriction)
+        && !appsIn(restriction).length) return false;
+    }
     return weeklyReport.test(instruction) || customize.test(instruction)
       && (weeklyReport.test(clause) || brief.test(clause) || /应用|skill|\bapps?\b/i.test(clause));
   });
