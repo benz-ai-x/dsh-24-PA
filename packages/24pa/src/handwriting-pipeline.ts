@@ -4,7 +4,7 @@
 // domain concept (原稿/待审版本/人工审核凭证) lives here. See GLOSSARY.
 
 import { randomUUID } from 'node:crypto';
-import { queueReviewCard, verifiedPublicationStep, verifyCreatedDocument } from './note-publication.js';
+import { queueReviewCard, verifiedPublication, verifyCreatedDocument } from './note-publication.js';
 import { freezeNoteDerivation, noteDerivedContent, reviewScope, versionReview } from './note-derivation.js';
 import { parseNoteDocument, registeredStatus, documentText, frozenBody } from './note-document.js';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
@@ -680,16 +680,16 @@ export class HandwritingPipeline {
 
   private async checkedPublication(version: NoteVersionRow) {
     const publication = await this.deps.repos().notes.publicationForVersion(version.note_id, version.version);
-    if (publication && this.deps.dbRef().kind === 'sqlite')
-      await verifiedPublicationStep(this.deps.repos(), publication, version, version.doc_id ?? undefined);
-    return publication;
+    const checked = publication && this.deps.dbRef().kind === 'sqlite'
+      ? await verifiedPublication(this.deps.repos(), publication, version, version.doc_id ?? undefined) : version;
+    return { publication, version: checked };
   }
 
   private async resumePublication(item: WorkItemRow, operation: ActionOperationRow, frozen: NoteVersionRow | null, readDocumentId?: string) {
     const { params, receipt, status } = operation;
-    const reuse = this.deps.dbRef().kind === 'sqlite'
-      ? await verifiedPublicationStep(this.deps.repos(), operation, frozen, readDocumentId) === 'reuse' : status === 'succeeded';
-    if (reuse) {
+    if (this.deps.dbRef().kind === 'sqlite')
+      frozen = await verifiedPublication(this.deps.repos(), operation, frozen, readDocumentId);
+    if (status === 'succeeded') {
       return { noteId: params.noteId, version: params.version, versionId: frozen?.id ?? `${params.noteId}:v${params.version}`, reused: true,
         docUrl: frozen?.doc_url ?? receipt?.docUrl ?? null, message: '该版本此前已发布，未重复创建文档。' };
     }
@@ -752,11 +752,12 @@ export class HandwritingPipeline {
       if (operation.status === 'unknown' || (operation.status === 'running' && !operation.receipt?.docId)) {
         throw Object.assign(new Error('先前发布结果未知；请先核对是否已生成待审文档，不会自动重试。'), { outcome: 'unknown' });
       }
-      if (this.deps.dbRef().kind === 'sqlite') await verifyCreatedDocument(this.deps.repos(), operation);
+      const createdUrl = this.deps.dbRef().kind === 'sqlite'
+        ? await verifyCreatedDocument(this.deps.repos(), operation) : operation.receipt?.docUrl;
       const latest = (await notes.versionsOf(note.id)).filter(row => row.version < version).at(-1) ?? null;
       const generatedXml = recognized ? noteDocumentXml(note.id, version, recognized, pages.map(p => ({ pageNo: p.page_no, sha256: p.sha256, mediaType: p.media_type, byteSize: p.byte_size, sourceType: p.source_type }))) : null;
       let docId = (operation.receipt?.docId as string | undefined) ?? republishFromDoc?.docId ?? null;
-      let docUrl = (operation.receipt?.docUrl as string | undefined) ?? republishFromDoc?.docUrl ?? null;
+      let docUrl: string | null = createdUrl ?? republishFromDoc?.docUrl ?? null;
       if (!docId) {
         if (!recognized) throw new Error('发布新版本需要结构化识别结果。');
         // F22：待审文档同样落在知识库节点（wiki 优先、folder 回退）。
@@ -912,14 +913,14 @@ export class HandwritingPipeline {
     const owner = this.deps.config().ownerOpenId;
     const { cardHeader } = await this.deps.skillParams('handwriting-review-flow');
     const enqueue = async () => {
-      const version = await repos.notes.getVersion(versionId);
+      let version = await repos.notes.getVersion(versionId);
       if (!version) throw new Error('版本不存在，无法发送审核卡。');
       if (db.kind === 'sqlite') {
         const current = await repos.notes.latestVersion(noteId);
         if (version.status !== 'pending_review' || current?.id !== versionId || owner !== this.deps.config().ownerOpenId
           || !matchesMaterialRevision(version, await repos.notes.material(noteId)))
           throw new Error('审核版本、主人或资料已变化，请先核对。');
-        await this.checkedPublication(version);
+        version = (await this.checkedPublication(version)).version;
       }
       await queueReviewCard(repos, version, owner, typeof cardHeader === 'string' ? cardHeader : undefined, resendId, db.kind === 'sqlite');
     };
@@ -1196,9 +1197,9 @@ export class HandwritingPipeline {
     const readback = await this.fetchNoteDocument(latest.doc_id!);
     const normalized = readback.normalized ?? normalizeDocument(readback.content);
     const carriedCrops = (Array.isArray(latest.content?.crops) ? latest.content.crops : []) as CropSpec[];
-    const publication = await this.checkedPublication(latest);
+    const { publication, version } = await this.checkedPublication(latest);
     if (normalized === latest.normalized_text) {
-      if (publication && publication.status !== 'succeeded') return this.resumePublication(item, publication, latest, latest.doc_id!);
+      if (publication && publication.status !== 'succeeded') return this.resumePublication(item, publication, version, latest.doc_id!);
       if (latest.status === 'pending_review') await this.sendReviewCard(noteId, latest.id);
       else if (this.deps.dbRef().kind === 'sqlite')
         return { noteId, result: 'unchanged', message: await this.publicationMessage(latest, latest) };
@@ -1207,7 +1208,7 @@ export class HandwritingPipeline {
     const diff = diffNormalized(latest.normalized_text, normalized);
     const result = (await this.publishNoteVersion(item, note, null, {
       docId: latest.doc_id!,
-      docUrl: latest.doc_url,
+      docUrl: version.doc_url,
       normalized,
       snapshot: readback.content,
       revision: readback.revision,

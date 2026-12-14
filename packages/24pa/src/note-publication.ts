@@ -13,6 +13,19 @@ export interface PublicationRequest {
   recognitionDigest?: string;
 }
 
+// Old records may lack a link. Every link that is present has to agree
+// before we use it in a card, a recovery result or another receipt.
+function documentLink(...values: unknown[]): string | null {
+  let link: string | null = null;
+  for (const value of values) {
+    if (value == null || value === '') continue;
+    if (typeof value !== 'string' || (link && link !== value))
+      throw new Error('文档回执中的链接与发布记录不符，请先核对。');
+    link = value;
+  }
+  return link;
+}
+
 /** A refresh reads an existing document, so until its final receipt is
  * committed only the verified read can stand in for a creation receipt. */
 function checkFrozenReceipt(operation: ActionOperationRow, frozen: NoteVersionRow | null, readDocumentId?: string) {
@@ -22,31 +35,45 @@ function checkFrozenReceipt(operation: ActionOperationRow, frozen: NoteVersionRo
     || (readDocumentId && readDocumentId !== frozen.doc_id)
     || (receipt?.versionId != null && receipt.versionId !== frozen.id)
     || (receipt?.fingerprint != null && receipt.fingerprint !== frozen.fingerprint)
+    || (receipt?.revision != null && frozen.doc_revision != null && receipt.revision !== frozen.doc_revision)
     || (params.materialRevision != null && frozen.content?.materialRevision != null
       && params.materialRevision !== frozen.content.materialRevision)
     || params.noteId !== frozen.note_id || params.version !== frozen.version)
     throw new Error('发布版本与文档回执不符，请先核对。');
+  return { ...frozen, doc_url: documentLink(frozen.doc_url, receipt?.docUrl) };
 }
 
 // A stored version does not supersede the original document creation receipt.
 // Verify both before resuming, returning a previous result or issuing a card.
-export async function verifiedPublicationStep(repos: Repos, operation: ActionOperationRow,
+export async function verifiedPublication(repos: Repos, operation: ActionOperationRow,
   frozen: NoteVersionRow | null, readDocumentId?: string) {
-  checkFrozenReceipt(operation, frozen, readDocumentId);
-  await verifyCreatedDocument(repos, operation);
-  return operation.status === 'succeeded' ? 'reuse' : 'finish';
+  const version = checkFrozenReceipt(operation, frozen, readDocumentId);
+  const createdUrl = await verifyCreatedDocument(repos, operation);
+  // A refresh keeps the previous document, even if the final receipt
+  // hasn't been saved yet. Only its content revision can change.
+  const prior = version.content?.previousVersion;
+  if (operation.params.republish && prior != null) {
+    const previous = await repos.notes.getVersion(`${version.note_id}:v${prior}`);
+    if (!previous || previous.version >= version.version || previous.doc_id !== version.doc_id)
+      throw new Error('原版本与刷新后的文档回执不符，请先核对。');
+    version.doc_url = documentLink(version.doc_url, previous.doc_url);
+  }
+  version.doc_url = documentLink(version.doc_url, createdUrl);
+  return version;
 }
 
 // A staged document can predate its frozen version. Old releases had no child operation.
 export async function verifyCreatedDocument(repos: Repos, operation: ActionOperationRow) {
-  if (!operation.receipt?.docId || operation.params.republish) return;
+  const url = operation.receipt?.docUrl;
+  if (!operation.receipt?.docId || operation.params.republish) return documentLink(url);
   const created = await repos.operations.get(operation.id + ':create');
-  if (!created) return;
+  if (!created) return documentLink(url);
   const document = created.receipt?.result?.data?.document;
   if (created.action !== 'note.document.create' || created.status !== 'succeeded'
     || created.params.noteId !== operation.params.noteId || created.params.version !== operation.params.version
-    || document?.document_id !== operation.receipt.docId || document?.url !== operation.receipt.docUrl)
+    || document?.document_id !== operation.receipt.docId)
     throw new Error('文档回执与原建文结果不符，请先核对。');
+  return documentLink(url, document.url);
 }
 
 function publicationKeys(input: PublicationRequest) {
