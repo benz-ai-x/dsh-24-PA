@@ -419,6 +419,7 @@ window.__ModuleLoader__.load({
           ['这场会议开多久？', 'How long should this meeting last?'],
           ['与另一项日程重叠，请核对时间。', 'Another event overlaps. Check the times.'],
           ['请补充晨报时间、频率和本人接收渠道中缺少的部分。', 'Check the time, frequency and delivery channel for your brief.'],
+          ['内置晨报会使用你已排除的来源。请先在来源设置中停用该来源，再预览晨报。', 'The built-in brief would use a source you excluded. Disable it in source settings before previewing the brief.'],
           ['对应应用已暂缓，草稿保留。', 'Connection deferred. Your draft is saved.'],
           ['当前没有可撤销的本地修改。只保留最近 25 步。', 'No local changes to undo. Up to 25 steps are retained.'],
           ['当前没有可重做的本地修改。', 'No local changes to redo.'],
@@ -1459,6 +1460,10 @@ window.__ModuleLoader__.load({
           const feedback = result && result.binding === binding
             ? permitFeedback(data?.releases.find(row => row.id === result.release?.id) ?? result.release) : '';
           const records = [...(data?.records || [])].reverse();
+          const budgetMessage = (text, translation, fallback) => displayLocale() === 'en-US' && !translation
+            ? h('details', { key:text }, h('summary', null, fallback), h('p', null, text))
+            : h('p', { key:text, className:'pa24-helper' }, L(text, translation));
+          const requestCount = n => n + L(' 次', n === 1 ? ' request' : ' requests');
           return h('section', { className: 'pa24-manager pa24-budget' },
             sectionHead('pulse', L('模型与预算', 'Models & budget'), L('受管请求的持久用量、实际模型和一次放行。', 'Durable usage, actual models, and one-time releases for managed requests.'),
               h('div', { className: 'pa24-row' }, button('refresh', L('刷新用量', 'Refresh usage'), reload), button('code', L('设置预算与模型', 'Configure budget and models'), () => helpers.openCard('config', 'pa24-config-budget')))),
@@ -1469,12 +1474,20 @@ window.__ModuleLoader__.load({
               h('section', { className: 'pa24-card' }, h('div', { className: 'pa24-row' }, h('h3', null, L('本周期用量', 'Usage this period')), badge(data.status === 'blocked' ? L('等待预算处理', 'Budget action needed') : data.status === 'warning' ? L('接近限额', 'Near limit') : L('限额内', 'Within limits'), data.status === 'ok' ? 'blue' : 'amber', data.status === 'ok' ? 'check' : 'info')),
                 fields([[L('统计时段', 'Period'), date(data.period.from, data.period.timeZone) + ' → ' + date(data.period.to, data.period.timeZone) + ' · ' + data.period.timeZone], [L('开始记录', 'Recorded since'), data.recordedSince ? date(data.recordedSince, data.period.timeZone) : L('尚无受管请求', 'No managed requests yet')],
                   [L('请求次数 / 限额', 'Requests / limit'), data.requests + ' / ' + limit(data.config.maxRequests)], [L('Token / 限额', 'Tokens / limit'), budgetValue(data.tokens) + ' / ' + limit(data.config.maxTokens)], [L('估算费用 / 限额', 'Estimated cost / limit'), budgetValue(data.estimatedCost) + ' / ' + limit(data.config.maxEstimatedCost) + ' ' + data.currency],
-                  [L('未取得完整用量', 'Unknown usage'), data.unknownUsage + L(' 次', ' requests')], [L('费用未知', 'Unknown cost'), data.unknownCost + L(' 次', ' requests')], [L('未结算请求', 'Unsettled requests'), data.pending]]),
+                  [L('未取得完整用量', 'Unknown usage'), requestCount(data.unknownUsage)], [L('费用未知', 'Unknown cost'), requestCount(data.unknownCost)], [L('未结算请求', 'Unsettled requests'), data.pending]]),
                 data.unknownUsage > 0 && h('p', { className: 'pa24-meta' }, L('已知部分 Token：', 'Known token subtotal: ') + budgetValue(data.knownTokens)),
                 data.unknownCost > 0 && h('p', { className: 'pa24-meta' }, L('已知部分估算：', 'Known estimated subtotal: ') + budgetValue(data.knownEstimatedCost) + ' ' + data.currency),
-                [...data.reasons, ...data.warnings].map(reason => h('p', { key: reason, className: 'pa24-helper' }, reason)), h('p', { className: 'pa24-meta' }, data.coverage), h('p', { className: 'pa24-meta' }, data.basis), h('p', { className: 'pa24-helper' }, data.notice)),
+                data.reasons.map((text, i) => budgetMessage(text, data.reasonsEn?.[i], 'Budget hold · View original message')),
+                data.warnings.map((text, i) => budgetMessage(text, data.warningsEn?.[i], 'Near limit · View original message')),
+                h('p', { className: 'pa24-meta' }, L(data.coverage,
+                  'This workspace counts model calls for request interpretation, managed Skills and delegated work. It excludes free chat, external CLIs, text-to-speech and requests unrecorded before the upgrade.')),
+                h('p', { className: 'pa24-meta' }, L(data.basis,
+                  'Each interpretation counts as one request. For managed runs, 24PA matches dispatch records to saved session events to avoid double counting. Estimates use the price per million tokens at request time. Your provider determines the final charge. Missing costs stay unknown.')),
+                h('p', { className: 'pa24-helper' }, L(data.notice,
+                  'A budget hold pauses new managed model requests. Requests already sent may still incur charges. Native calendar reminders continue, and completed results are still saved and delivered.'))),
               h('section', { className: 'pa24-card' }, h('h3', null, L('等待预算处理的运行', 'Runs awaiting budget action')),
-                data.waiting.length ? data.waiting.map(row => h('article', { key: row.run_id + ':' + row.session_id, className: 'pa24-resource' }, h('strong', null, row.title), h('p', null, row.reason),
+                data.waiting.length ? data.waiting.map(row => h('article', { key: row.run_id + ':' + row.session_id, className: 'pa24-resource' }, h('strong', null, row.title),
+                  budgetMessage(row.reason, null, 'Waiting for budget approval. Input and progress saved. View original message'),
                   row.blocks.filter(block => block.kind !== 'budget').map(block => h('p', { key: block.key }, L('另有阻断：', 'Other blocker: ') + block.reason)),
                   h('div', { className: 'pa24-row' }, button('check', L('准备放行一次', 'Prepare one-time release'), () => prepare(row)), button('clock', L('查看原运行', 'View original run'), () => helpers.openRuns({ query: row.run_id }))),
                   h('details', null, h('summary', null, L('原交办与运行标识', 'Original work and run IDs')), fields([[L('交办', 'Work'), row.work_item_id], [L('运行', 'Run'), row.run_id], [L('会话', 'Session'), row.session_id]])))) : h('p', { className: 'pa24-meta' }, L('没有等待预算处理的运行。', 'No runs awaiting budget action.'))),
@@ -6232,7 +6245,7 @@ window.__ModuleLoader__.load({
         function goalEvidence(latest, goalId) {
           return !goalId || latest?.goalId === goalId ? latest : latest?.earlier?.find(entry => entry.goalId === goalId);
         }
-        function WecomRead({ helpers, service, goalId, onResult, receiptsOnly, resetOnly }) {
+        function WecomRead({ helpers, service, goalId, onResult, receiptsOnly, resetOnly, sourceSetup }) {
           const { state, offline, desktop } = helpers;
           const binding = state.workspaceBinding;
           const [busy, setBusy] = React.useState(false), [offer, setOffer] = React.useState(null);
@@ -6302,8 +6315,9 @@ window.__ModuleLoader__.load({
               h('div', { className:'pa24-row' }, button(L('确认本人、组织并读取', 'Confirm account and read'), 'confirm', confirm,
                 { disabled: busy || offline || !organization.trim(), className:'pa24-primary' }),
                 button(L('取消', 'Cancel'), 'cancel', () => { setOffer(null); setOrg(''); }))) :
-              h('div', { className:'pa24-row' }, domains.map(key => button(L('查', 'Check ') + title(key), key,
-                () => action('wecom_preview', { service:key }), { key, className:goalId ? 'pa24-primary' : undefined }))),
+              h(React.Fragment, null, sourceSetup,
+                h('div', { className:'pa24-row' }, domains.map(key => button((sourceSetup ? L('另查', 'Also check ') : L('查', 'Check ')) + title(key), key,
+                  () => action('wecom_preview', { service:key }), { key, className:goalId && !sourceSetup ? 'pa24-primary' : undefined })))),
             h('div', { role:'status' }, busy ? L('正在核对…', 'Checking…') : problem),
             problem && h('button', { type:'button', className:'pa24-quiet', onClick:() => helpers.openApps('wecom') }, L('检查企微接入', 'Check WeCom setup')),
             !resetOnly && domains.map(receipt),
@@ -7356,22 +7370,32 @@ window.__ModuleLoader__.load({
           });
         }
 
-        const goalName = step => step.kind === 'brief' ? L('工作晨报','Morning brief') : ({
-          calendar:L('今天的企微日程','Today’s WeCom calendar'), todo:L('企微待办','WeCom tasks'),
+        const goalName = step => step.kind === 'brief' ? deskKind('brief')
+          : step.kind !== 'goal' ? [deskKind(step.kind), deskTitle(step)].join(' · ') : ({
+          calendar:step.sourceOnly ? L('企微日程来源','WeCom calendar source') : L('今天的企微日程','Today’s WeCom calendar'),
+          todo:step.sourceOnly ? L('企微待办来源','WeCom task source') : L('企微待办','WeCom tasks'),
           'feishu-calendar':L('飞书日程','Feishu calendar'), 'feishu-todo':L('飞书待办','Feishu tasks'),
           wecom:L('企业微信','WeCom'), feishu:L('飞书','Feishu'), weixin:L('个人微信','WeChat'),
           minutes:L('听记','Meeting notes'), docs:L('腾讯文档','Tencent Docs'), voice:L('语音试听','Voice sample')
         })[step.title] || step.title;
         // Scope, evidence and the action for each step must refer to the same service.
-        const goalService = item => item.kind === 'brief' ? 'brief' : ({
+        const goalService = item => item.kind === 'brief' ? 'brief' : item.sourceOnly ? 'wecom' : ({
           calendar:'wecomRead', todo:'wecomRead', 'feishu-calendar':'feishuRead', 'feishu-todo':'feishuRead',
           minutes:'sample', docs:'sample',
         })[item.title] || item.title;
-        function goalScope(step, feishuDelivery) {
+        function goalScope(step, feishuDelivery, desktop) {
+          if (step.kind === 'access') return L('只保存本地接入需求。登录和授权由你另行确认。','Save the connection request locally. Confirm sign-in and access separately.');
+          if (step.kind === 'note') return L('只保存本地草稿，不上传。','Local draft only. No upload.');
+          if (step.kind === 'event' || step.kind === 'todo') return [deskWhen(step), deskTarget(desktop, step),
+            step.target ? L('先保存本地草稿，另行确认后才同步。','Save a local draft. Sync requires separate confirmation.')
+              : L('只保存本地草稿。','Local draft only.')].filter(Boolean).join(' · ');
           const service = goalService(step);
           if (service === 'brief') return [deskWhen(step), step.briefSchedule?.timeZone, deskTarget(null,step),
             step.excludedChannels?.length && !step.target && !step.briefSchedule && L('只保存在工作区','Save in workspace only'),
+            step.excludedReads?.length && L('不读取','Excluded sources') + ' ' +
+              step.excludedReads.map(title => goalName({kind:'goal',title,sourceOnly:true})).join(L('、',', ')),
             L('只留草稿，启用时另行确认','Draft only. Scheduling requires separate confirmation.')].filter(Boolean).join(' · ');
+          if (step.sourceOnly) return L('只核对来源和读取权限。需要查看内容时可以另行确认单次查询。','Check the source and read access only. You can confirm a separate one-time read.');
           if (service === 'wecomRead') return L('仅本次读取，先核对本人、企业和机器人','One-time read. Check your account, company and bot first.');
           if (service === 'feishuRead') return L('只核对指定来源的读取范围，不申请写入','Check read access to the selected source only. No write access.');
           if (service === 'sample') return L('只核对你选的一份资料，可暂缓','Check one selected item. You can defer.');
@@ -7388,12 +7412,13 @@ window.__ModuleLoader__.load({
             h('h2', {id:'desk-title'}, L('这样安排，可以吗？','Does this look right?')),
             h('p',{className:'pa24-muted'},preview.text),
             assessGoal(helpers, preview.steps, data).map(({item:step, done, pending, feishuDelivery}) => {
-              const access = data?.access?.find(row => row.platform === 'wecom' && row.domain === step.title);
+              const access = step.kind === 'goal' && data?.access?.find(row => row.platform === 'wecom' && row.domain === step.title);
               return h('div',{key:step.id,className:'pa24-desk-item'},
                 h('div',null,h('strong',null,goalName(step)),step.kind === 'goal' && h('small',{className:'pa24-muted'},' · ',
                   done ? L('沿用已核验项','Already verified') : step.paused ? L('已暂缓','Deferred')
                     : pending ? L('待核对回执','Check receipt') : L('需核对，可暂缓','Review or defer'))),
-                h('p',null,goalScope(step, feishuDelivery)),
+                h('p',null,goalScope(step, feishuDelivery, helpers.desktop)),
+                step.kind === 'note' && h('p',{style:{whiteSpace:'pre-wrap'}},step.body),
                 access && h('small',{className:'pa24-muted'},accessReason(access)));
             }),
             h('p',{className:'pa24-meta'},L('沿用已核验的连接。确认只保存交办，可以逐项暂缓。登录、读取和定时分别由你决定。',
@@ -7416,15 +7441,18 @@ window.__ModuleLoader__.load({
           const verified = key => data?.proofs?.[key]?.state === 'verified';
           const feishuDelivery = group.some(row => row.kind === 'brief' && row.target === 'feishu');
           const steps = group.map(item => {
+            // A local draft's title is owner text, never a connector key.
+            if (item.kind !== 'goal' && item.kind !== 'brief') return { item };
             const key = item.title, service = goalService(item);
             const platform = service === 'feishuRead' ? 'feishu' : service;
             const proof = goalEvidence(desktop.wecomRead?.[key],item.sourceId);
-            const read = proof?.state === 'verified' && proof.result;
+            const read = !(item.sourceOnly && data?.changed) && proof?.state === 'verified' && proof.result;
             const sample = desktop.goalProofs?.[item.sourceId]?.[key];
             const messaging = service === 'weixin' || service === 'feishu' && feishuDelivery;
             const message = messaging ? data?.messages?.[platform] : null, reply = message?.reply;
             const answered = !message?.simulated && ['accepted','owner'].includes(reply?.state) && !!reply.receivedAt;
-            const access = service === 'feishuRead' ? data?.access?.filter(row => row.platform === 'feishu' && row.domain === key.slice(7)) || [] : [];
+            const domain = item.sourceOnly ? key : service === 'feishuRead' ? key.slice(7) : null;
+            const access = domain ? data?.access?.filter(row => row.platform === platform && row.domain === domain) || [] : [];
             let done = false, reason = proof?.reason;
             const plan = item.planId && item.planId === delivery?.id ? delivery : null;
             if (item.kind === 'brief') done = !!plan?.active && !plan.pending && !plan.failed;
@@ -7439,14 +7467,17 @@ window.__ModuleLoader__.load({
                 && (!feishuDelivery || connected && message?.credentials && answered);
               if (reply?.state === 'stale') reason = 'expired';
             }
-            else if (service === 'feishuRead') {
-              done = !data?.feishuChanged && access.length > 0 && access.every(r => r.sourceId && r.reason === 'ready' && r.sourceState === 'verified' && r.checkedAt);
-              reason = access.find(r => r.reason !== 'ready')?.reason;
+            else if (domain) {
+              const changed = platform === 'feishu' ? data?.feishuChanged : data?.changed;
+              const ready = access.length > 0 && access.every(r => r.sourceId && r.reason === 'ready' && r.sourceState === 'verified' && r.checkedAt);
+              done = !changed && (ready || item.sourceOnly && !!read?.complete);
+              reason ||= access.find(r => r.reason !== 'ready')?.reason;
             } else done = sample?.state === (key === 'voice' ? 'generated' : 'read');
             const pending = plan?.pending || ['pending','unknown'].includes(reply?.state);
             const blocked = plan && (!plan.active || plan.failed) || proof?.state === 'blocked' || reason === 'changed' || data?.[platform === 'feishu' ? 'feishuChanged' : 'changed'] && ['wecom','feishu'].includes(platform);
-            return { item, read, reply, access, sample, pending, feishuDelivery, done: !item.paused && done,
-              status:item.paused ? L('已暂缓','Deferred') : done ? item.planId ? L('已关联计划','Scheduled') : L('已核对','Verified')
+            return { item, platform, read, reply, access, sample, pending, feishuDelivery, done: !item.paused && done,
+              status:item.paused ? L('已暂缓','Deferred') : done && item.sourceOnly && read?.complete ? L('已核对一次','One-time check complete')
+                : done ? item.planId ? L('已关联计划','Scheduled') : L('已核对','Verified')
                 : pending ? L('待核对回执','Check receipt') : reason === 'expired' || proof?.state === 'stale' ? L('待续期','Renew access')
                 : blocked ? L('受阻','Blocked') : read ? L('部分结果','Partial') : null };
           });
@@ -7480,7 +7511,7 @@ window.__ModuleLoader__.load({
             deskButton(selected ? L('返回当前步骤','Back to current step') : L('返回原交办','Return to request'),() => inspect(null)));
         }
         function ConnectionStep({ helpers, step, links, brief, inspect }) {
-          const {item,reply,access} = step, key = item.title, service = goalService(item);
+          const {item,reply,access,platform} = step, key = item.title, service = goalService(item);
           const {data,check,busy,wait} = links;
           const disabled = helpers.offline || helpers.sending || !!busy;
           if (service === 'wecomRead') return h(WecomRead,{helpers,service:key,goalId:item.sourceId,receiptsOnly:step.done});
@@ -7493,15 +7524,14 @@ window.__ModuleLoader__.load({
             deskButton(L('检查语音服务','Check voice service'),() => helpers.openPreferences('voice'));
           if (!data) return wait;
           if (service === 'sample') return h(ApplicationSample,{key:data.configVersion,helpers,data,app:key,goalId:item.sourceId,refreshing:links.refreshing});
-          const platform = service === 'feishuRead' ? 'feishu' : service;
           const component = data.components?.[platform]?.state || data.connectors?.[platform];
           const changed = platform === 'feishu' ? data.feishuChanged : data.changed;
-          return h('div',{className:'pa24-desk-column'},
+          const setup = h('div',{className:'pa24-desk-column'},
             h('p',null,component === 'missing' ? L('先在 DSH 插件页添加官方组件。','Add the official plugin in DSH first.') :
               component === 'pending' ? L('已安装，等待 DSH 加载。无需重复安装。','Installed. Wait for DSH to load it.') :
               L('由你在官方入口登录。回来后重新核对本人和当前组织。','Sign in through the official app. Return here to verify your identity and organization.')),
             changed && h('p',{role:'alert'},L('当前登录账号与原确认不同。请先核对原绑定，再决定是否切换。','Your signed-in account differs from the confirmed one. Review the binding before switching.')),
-            access.map((row,i) => h('p',{key:i},sourceLabel(row),' · ',accessReason(row))),
+            access.map((row,i) => h('p',{key:i},[sourceLabel(row),accessReason(row)].filter(Boolean).join(' · '))),
             key === 'feishu' && brief?.target === 'feishu' &&
               h('p',null,L('飞书用于接收晨报，只需消息连接。日历、待办和文档授权可以跳过。','Receiving a brief only needs messaging. Skip calendar, tasks and documents.')),
             key === 'feishu' && brief?.target === 'feishu' && !step.done && h('p',null,step.pending
@@ -7511,6 +7541,8 @@ window.__ModuleLoader__.load({
               deskButton(L('核对账号与授权','Check account and access'),() => helpers.openApps(platform),{className:'pa24-primary'}),
               platform === 'wecom' && deskButton(L('核验真人和机器人','Verify account and bot'),() => check('wecom.identity'),{disabled}),
               deskButton(L('返回后复核','Recheck after returning'),() => {links.reload(); void helpers.observe();},{disabled})));
+          return item.sourceOnly && !changed ? h(WecomRead,{ helpers, service:key, goalId:item.sourceId,
+            sourceSetup:setup, receiptsOnly:!!step.read?.complete }) : setup;
         }
         function CurrentGoal({ helpers, steps, links, selected, inspect, setDelivery }) {
           const step = steps.find(row => row.item.id === selected && !row.item.paused) || steps.find(row => row.next);
@@ -7521,7 +7553,7 @@ window.__ModuleLoader__.load({
               h('p',{className:'pa24-meta'},L('已收到本人私聊，平台已接收回复，无法确认本人已读。','Your message arrived. The platform accepted the reply. Reading is unconfirmed.')),
             selected && deskButton(L('返回当前步骤','Back to current step'),() => inspect(null)),
             next ? h(React.Fragment,null,h('h3',null,step.status,' · ',deskLabel(next)),
-              h('p',{className:'pa24-muted'},goalScope(next,step.feishuDelivery)),
+              h('p',{className:'pa24-muted'},goalScope(next,step.feishuDelivery,helpers.desktop)),
               next.kind !== 'brief' && h(ConnectionStep,{key:next.id,helpers,step,links,brief,inspect}),
               next.kind === 'goal' && !step.done && deskButton(L('稍后连接','Connect later'),async () => {
                 if (await helpers.adjust(next,{paused:true})) inspect(null);
@@ -8069,11 +8101,11 @@ window.__ModuleLoader__.load({
 
         const deskExamples = () => [
           [L('完整接入','Full setup'),L('帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。',
-            'Connect Feishu, WeCom and WeChat. Check my WeCom calendar and tasks and send a morning brief to Feishu at 8 am on weekdays.')],
+            'Connect Feishu, WeCom and WeChat. Use WeCom for my calendar and tasks, and send a morning brief to Feishu at 8 am on weekdays.')],
           [L('只查企微日程','WeCom calendar'),L('只帮我查今天的企微日程，不接飞书。','Only check my WeCom calendar today, without Feishu.')],
           [L('只用飞书','Feishu only'),L('用飞书查日程和待办，每天早上八点把晨报发到飞书。','Check my Feishu calendar and tasks. Send a morning brief to Feishu at 8 am daily.')],
           [L('含语音和资料','Voice and files'),L('帮我接入飞书、企业微信、个人微信、听记和腾讯文档。日程和待办用企微，每天早上八点把语音晨报发到飞书。',
-            'Connect Feishu, WeCom, WeChat, meeting notes and Tencent Docs. Check my WeCom calendar and tasks. Send a voice morning brief to Feishu at 8 am daily.')],
+            'Connect Feishu, WeCom, WeChat, meeting notes and Tencent Docs. Use WeCom for my calendar and tasks. Send a voice morning brief to Feishu at 8 am daily.')],
         ];
         function MorningStarter({ helpers }) {
           const { overview, switchPage } = helpers;
@@ -8141,8 +8173,9 @@ window.__ModuleLoader__.load({
               ...(op === 'goal_save' && {confirm:true,text:preview.text,timeZone:preview.timeZone}) })) return;
             if (edit) setText(preview.text);
             else if (text.trim() === preview.text) setText('');
-            if (op === 'goal_save') { choose(preview.steps[0].sourceId); setSelected(null); }
-            setTimeout(() => (op === 'goal_save' ? document.getElementById('pa24-active-goal') : input.current)?.focus(),0);
+            const goal = op === 'goal_save' && preview.steps.find(goalMember);
+            if (goal) { choose(goal.sourceId); setSelected(null); }
+            setTimeout(() => (goal ? document.getElementById('pa24-active-goal') : input.current)?.focus(),0);
           };
           const [problem, setProblem] = React.useState('');
           const sending = React.useRef(false), log = React.useRef(null);

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { effectiveSources, type LegacySourceConfiguration } from './source-config.js';
 import { localInstant } from './calendar-time.js';
 import type { DesktopItem, DesktopScope } from './desktop-journal.js';
 import { assertSourceRead } from './ontology-sources.js';
@@ -19,6 +20,17 @@ export interface DesktopApproval {
 /** Localized only at the panel boundary, never as part of a work proof. */
 export class DesktopActionError extends Error {
   constructor(zh: string, readonly en: string, options?: ErrorOptions) { super(zh, options); }
+}
+
+// The built-in plan uses all enabled calendars and lists. Reject an incompatible
+// draft before even checking connector identities, including after a source edit.
+export function checkMorningSources(item: DesktopItem | undefined, config: LegacySourceConfiguration) {
+  const excluded = item?.excludedReads;
+  if (excluded && effectiveSources(config).entries.some(source => source.enabled && source.resourceId &&
+      excluded.includes(source.platform === 'wecom' ? source.domain : `feishu-${source.domain}`))) {
+    throw new DesktopActionError('内置晨报会使用你已排除的来源。请先在来源设置中停用该来源，再预览晨报。',
+      'The built-in brief would use a source you excluded. Disable it in source settings before previewing the brief.');
+  }
 }
 
 export function checkDesktopDependencies(item: DesktopItem, items: DesktopItem[], platform: SourceTarget['platform']) {

@@ -657,6 +657,38 @@ async function switchLanguage(next) {
 }
 const deskResponse = () => container.querySelector('.pa24-desk-response');
 const deskRequests = () => requests.filter(r => r.endpoint === 'desktop.change').map(r => r.payload);
+it('混合交办逐项显示时间、原题、同步目标和笔记正文，切换语言保留本人的文字', async () => {
+  const steps = [
+    {id:'f',kind:'access',target:'feishu',title:'飞书'},
+    {id:'w',kind:'access',target:'wecom',title:'企业微信'},
+    {id:'b',kind:'brief',title:'工作晨报',time:'08:00',repeat:'weekdays',target:'feishu'},
+    {id:'e',kind:'event',title:'产品讨论',date:'2026-12-18',time:'14:00',end:'14:30',target:'feishu',destinationId:'calendar-a'},
+    {id:'t',kind:'todo',title:'准备讨论提纲',date:'2026-12-18',time:'12:00',target:'wecom'},
+    {id:'n',kind:'note',title:'calendar',body:'原话第一行\n第二行'},
+  ];
+  const desktop = { ...valueFor('desktop'), items:[], destinations:[
+    {id:'calendar-a',platform:'feishu',domain:'calendar',name:'产品日历'},
+  ], goalPreview:{requestId:'mixed',text:'接入并准备几件事',revision:0,timeZone:zone,steps} };
+  await showDesktop(desktop,vi.fn(),emptyResponse('applications'));
+  const rows = () => [...metric('goal-preview').querySelectorAll('.pa24-desk-item')].map(row => row.textContent);
+  expect(rows()).toEqual([
+    expect.stringMatching(/接入.*飞书.*本地/), expect.stringMatching(/接入.*企业微信.*本地/),
+    expect.stringMatching(/工作晨报.*工作日.*08:00.*飞书本人/),
+    expect.stringMatching(/日程.*产品讨论.*2026.*14:00–14:30.*飞书.*产品日历.*本地草稿.*确认.*同步/),
+    expect.stringMatching(/待办.*准备讨论提纲.*2026.*12:00.*企业微信.*待核对目标清单.*本地草稿/),
+    expect.stringMatching(/笔记.*calendar.*本地草稿.*原话第一行\n第二行/),
+  ]);
+  await switchLanguage('en');
+  expect(rows()).toEqual([
+    expect.stringMatching(/Connection.*Feishu/), expect.stringMatching(/Connection.*WeCom/),
+    expect.stringMatching(/Morning brief.*Weekdays.*08:00/),
+    expect.stringMatching(/Event.*产品讨论.*14:00–14:30.*Feishu.*产品日历/),
+    expect.stringMatching(/Todo.*准备讨论提纲.*12:00.*WeCom.*Check target task list/),
+    expect.stringMatching(/Note.*calendar.*原话第一行\n第二行/),
+  ]);
+  expect(deskRequests()).toEqual([]);
+});
+
 it('接入请求与原生预览共用编号，修改和取消均不提交，改九点后才保存', async () => {
   const desktop = { ...valueFor('desktop'), revision:7,items:[] };
   const steps = text => [{id:'a',sourceId:'goal-a',kind:'goal',title:'weixin',quote:text},

@@ -9,7 +9,7 @@ import { localDay } from './calendar-time.js';
 import { acceptedMessageState } from './message-proof.js';
 import { desktopBind, desktopCommit, desktopRead, type DesktopItem, type DesktopScope } from './desktop-journal.js';
 import { goalStep, saveGoalProof } from './desktop-goal-proof.js';
-import { checkDesktopDependencies } from './desktop-work.js';
+import { checkDesktopDependencies, checkMorningSources } from './desktop-work.js';
 import { trialReport } from './skill-app-trial.js';
 import { MORNING_APPLICATION, applicationSchedule, firstSend, type AppSchedule } from './skill-app-draft.js';
 import { taskPlanFingerprint as hash } from './task-plan-access.js';
@@ -175,6 +175,7 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
     return audio;
   }
   if (item?.paused) throw new Error('本项晨报已暂缓，请先回到原交办继续。');
+  if (input.op !== 'morning_save') checkMorningSources(item, config);
   if (input.op === 'morning_send' || input.op === 'morning_send_preview') {
     if (!original || requestedId !== original.id || original.task_config?.skillId !== MORNING_APPLICATION ||
         original.session_id !== scope.planSessionId || !original.task_authorization?.delivery) throw changed();

@@ -1,4 +1,4 @@
-import { primaryReport, reportChannel, type Requirement } from './requirement.js';
+import { frequencies, primaryReport, reportChannel, validScheduleTime, validScheduleZone, type Requirement } from './requirement.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
 import type { TaskPlanConfiguration } from './task-plan.js';
@@ -44,15 +44,13 @@ export function applicationDraft(raw: unknown): AppDraft {
 
 export function applicationSchedule(raw: unknown, zone: string): AppSchedule {
   const input = raw as AppSchedule;
-  if (!input || !['weekly', 'weekdays', 'daily'].includes(input.repeat) || typeof input.time !== 'string'
-    || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.time)) throw new Error('请选择重复方式和有效的本地时间。');
+  if (!input || !frequencies.includes(input.repeat) || !validScheduleTime(input.time)) throw new Error('请选择重复方式和有效的本地时间。');
   const weekdays = input.repeat === 'weekdays' ? [1, 2, 3, 4, 5] : input.repeat === 'daily' ? []
     : Array.isArray(input.weekdays) ? [...new Set(input.weekdays)].sort() : [];
   if (input.repeat === 'weekly' && (!weekdays.length || weekdays.some(n => !Number.isInteger(n) || n < 1 || n > 7))) throw new Error('请选择每周执行的日期。');
   const channel = input.channel ?? 'none', timeZone = input.timeZone || zone;
   if (!['none', 'wecom', 'feishu', 'weixin'].includes(channel) || (input.voice && channel !== 'feishu')) throw new Error('请核对投递渠道，语音仅可选飞书。');
-  if (typeof timeZone !== 'string') throw new Error('请核对时区。');
-  try { new Intl.DateTimeFormat('en', { timeZone }); } catch { throw new Error('请核对时区。'); }
+  if (!validScheduleZone(timeZone)) throw new Error('请核对时区。');
   return { repeat: input.repeat, time: input.time, weekdays, channel, timeZone, voice: input.voice === true };
 }
 

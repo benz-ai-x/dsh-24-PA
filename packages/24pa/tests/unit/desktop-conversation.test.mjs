@@ -6,13 +6,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { journey } from '../helpers/desktop-journey.mjs';
 import { DesktopConversation } from '../../lib/desktop-conversation.js';
+import { parseRequirement } from '../../lib/requirement.js';
 import { localDay } from '../../lib/desktop-intent.js';
 import { workspaceLedgerIdentity } from '../../lib/ledger-identity.js';
 import { SqliteDb } from '../../lib/sqlite.js';
 
 let root, scope, desk;
 const say = (text, args, id = randomUUID()) => desk.run(scope, args, { id, text });
-const speak = (key, id) => say(...journey[key], id);
+const speak = async (key, id) => {
+  const result = await say(...journey[key], id);
+  if (key !== 'prepare' || result.repeated) return result;
+  return say('确认并准备', { action:'desktop_goal', previewId:result.previewId });
+};
 const panel = (state, op, args = {}) => desk.run(scope, { op, expectedRevision: state.revision, requestId: randomUUID(), ...args });
 const read = () => desk.read(scope);
 const meetings = state => state.items.filter(i => i.kind === 'event');
@@ -31,6 +36,100 @@ beforeEach(async () => {
 afterEach(async () => {
   await scope.db.close();
   await rm(root, { recursive: true, force: true });
+});
+
+it('不要求同步仍可明确请求读取企微日程，两个入口都由模型理解原话', async () => {
+  const text = '只查今天的企微日程，不要同步到飞书';
+  const seen = [];
+  desk = new DesktopConversation((raw, context) => {
+    seen.push([raw, context.entry]);
+    return understand(raw, context);
+  });
+  const query = await desk.readRequirement(scope, { id:'wecom', text });
+  expect(query).toMatchObject({ queries:['calendar'], excluded:['feishu'] });
+  const preview = await say(text, { action:'desktop_goal' });
+  expect(preview.steps.map(item => item.title)).toEqual(['calendar']);
+  expect(seen).toEqual([[text, 'wecom'], [text, 'desktop']]);
+  expect((await read()).items).toEqual([]);
+  await expect(say(text, journey.sync[1])).rejects.toThrow(/转述/);
+});
+
+it('普通事项不接受旧工具夹带的接入与晨报。本人只要求记录的笔记仍可保存', async () => {
+  const text = '不要接入飞书，也不要每天八点发晨报到飞书。记一条笔记买米';
+  const result = await say(text, { action:'desktop_prepare', drafts:[
+    { kind:'access', target:'feishu', quote:'飞书' },
+    { kind:'brief', target:'feishu', quote:'每天八点发晨报到飞书', repeat:'daily', time:'08:00' },
+    { kind:'note', title:'买米', quote:'买米' },
+  ] });
+  expect(result.state.items).toMatchObject([{kind:'note', title:'买米'}]);
+  expect(result.state.goalPreview).toBeUndefined();
+  expect((await read()).items).toEqual(result.state.items);
+});
+
+it('混合交办由结构化范围和本人业务片段共同预览。草稿变化后旧确认失效，原交办与确认只消费一次', async () => {
+  const [text, args] = journey.prepare;
+  const initial = await read();
+  expect(await panel(initial, 'goal_preview', { text })).toMatchObject({steps:[], mixed:true});
+  expect(await say(text, { action:'desktop_goal' }, 'original')).toMatchObject({steps:[], mixed:true});
+  const preview = drafts => say(text, { ...args, drafts }, 'original');
+  const local = args.drafts.slice(3);
+  const first = await preview(local);
+  expect(first.steps.map(i => i.kind)).toEqual(['access','access','brief','event','event','todo']);
+  expect(await preview(local)).toEqual(first);
+  const newer = await preview([
+    { kind:'brief', time:'23:01', repeat:'daily', target:'wecom', quote:text },
+    ...local.map((row, i) => i ? row : {...row, time:'14:01'}),
+  ]);
+  expect(newer.steps[2]).toMatchObject({ time:'08:00', repeat:'weekdays', target:'feishu' });
+  expect(newer.steps[3].time).toBe('14:01');
+  expect(newer.previewId).not.toEqual(first.previewId);
+  const confirm = previewId => say('确认并准备', { action:'desktop_goal', previewId }, 'proof');
+  await expect(confirm(first.previewId)).rejects.toThrow(/变化/);
+  await expect(panel(initial, 'goal_save', { ...first.goalPreview, confirm:true })).rejects.toThrow(/变化/);
+  await expect(say('确认并准备', { action:'desktop_goal', previewId:newer.previewId }, 'original')).rejects.toThrow(/变化/);
+  expect((await read()).items).toEqual([]);
+  const { state } = await confirm(newer.previewId);
+  expect(state.items).toEqual(newer.steps);
+  expect(state.history).toHaveLength(1);
+  await panel(state, 'undo', { stepId:state.undo.id, confirm:true });
+  desk = new DesktopConversation(understand);
+  expect((await confirm(newer.previewId)).repeated).toBe(true);
+  expect((await preview(local)).repeated).toBe(true);
+  expect((await read()).items).toEqual([]);
+});
+
+it.each([false, true])('排除的平台不能从旧工具或默认同步目标带回，混合交办 %s', async mixed => {
+  const proposal = mixed ? { intent:'prepare', mixed, accounts:['wecom'] } : {intent:'other'};
+  desk = new DesktopConversation(async () => parseRequirement(JSON.stringify({ ...proposal, excluded:['feishu'] })));
+  scope.defaults = { todo:{ id:'old', platform:'feishu' }, reminderMinutes:5 };
+  const text = (mixed ? '只接入企微。' : '') + '记一条待办买米并同步，别用飞书';
+  for (const draft of [{ target:'feishu', quote:text }, { quote:'记一条待办买米并同步' }]) {
+    await expect(say(text, { action:'desktop_prepare', drafts:[{ kind:'todo', title:'买米', ...draft }] })).rejects.toThrow(/变化/);
+    expect((await read()).goalPreview).toBeUndefined();
+    expect((await read()).items).toEqual([]);
+  }
+});
+
+it('只修改晨报时沿用同一批普通事项。确认后重放原交办或修改都不会另建', async () => {
+  desk = new DesktopConversation(async (text, options) => {
+    if (text !== '请改到九点') return understand(text, options);
+    return parseRequirement(JSON.stringify({ intent:'prepare', mixed:true, revision:true, accounts:['feishu','wecom'],
+      reports:[{ kind:'morning', period:'day', repeat:'weekdays', delivery:'feishu', time:'09:00' }] }));
+  });
+  const original = () => say(...journey.prepare, 'initial');
+  const revise = () => say('请改到九点', {action:'desktop_goal'}, 'revision');
+  const before = await original(), after = await revise();
+  expect(after.steps.slice(3)).toEqual(before.steps.slice(3));
+  expect(after.steps[2].time).toBe('09:00');
+  const save = preview => panel({revision:0}, 'goal_save', { ...preview.goalPreview, confirm:true });
+  await expect(save(before)).rejects.toThrow(/变化/);
+  const { state } = await save(after);
+  expect(state.items).toEqual(after.steps);
+  await panel(state, 'undo', {stepId:state.undo.id, confirm:true});
+  desk = new DesktopConversation(understand);
+  expect((await original()).repeated).toBe(true);
+  expect((await revise()).repeated).toBe(true);
+  expect((await read()).items).toEqual([]);
 });
 
 it('六项逐字关联，授权按 1→3 项变更。相同输入重投、换工具重放、重启后重放均不执行', async () => {

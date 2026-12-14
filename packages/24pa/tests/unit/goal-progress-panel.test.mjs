@@ -190,7 +190,11 @@ async function read(service, result) {
 it('三账号的日程先交付。查看另一项、返回、断线和重开都保留已读与暂缓的步骤', async () => {
   const [calendar, todo] = await submit(0);
   count(0, 5);
-  expect(current().querySelector('h3').textContent).toContain('今天的企微日程');
+  expect(calendar.sourceOnly).toBe(true);
+  expect(todo.sourceOnly).toBe(true);
+  expect(current().querySelector('h3').textContent).toContain('企微日程来源');
+  expect(node('wecom-read-calendar').textContent).toContain('另查今天的企微日程');
+  expect(node('wecom-read-calendar').classList.contains('pa24-primary')).toBe(false);
   expect(node('wecom-read-todo')).toBeNull();
   expect(actions().map(row => row.op)).toEqual(['goal_preview','goal_save']);
   const feishu = rows().find(row => row.textContent.includes('飞书'));
@@ -202,6 +206,7 @@ it('三账号的日程先交付。查看另一项、返回、断线和重开都�
   await read('calendar', { items: [event] });
   expect(actions('wecom_confirm')).toMatchObject([{ goalId: calendar.sourceId, previewId: 'scope-calendar', confirm: true }]);
   count(1, 5);
+  expect(rows()[0].textContent).toContain('已核对一次');
   for (const fragment of ['团队评审','企微本人授权范围',timeZone]) expect(node('wecom-read-result').textContent).toContain(fragment);
   expect(node('wecom-read-todo')).toBeTruthy();
   await click('goal-later');
@@ -228,8 +233,66 @@ it('三账号的日程先交付。查看另一项、返回、断线和重开都�
   expect(calls('action')).toHaveLength(0);
 });
 
+it('本人会话拒读的来源在面板确认前逐项列明', async () => {
+  const text = '先查企微日程和待办，以后工作日早八点把晨报发到飞书，不要再读企微的任何资料和文档。';
+  await desk.run(scope,{action:'desktop_goal'},{id:'restricted',text});
+  await refresh();
+  expect(node('goal-preview').textContent).toContain('不读取 企微日程来源、企微待办来源');
+  expect((await desk.read(scope)).items).toHaveLength(0);
+});
+
+it('另行确认的一次查询在本人换号后不再代替来源核对', async () => {
+  await submit(0);
+  await read('calendar', { items:[event] });
+  count(1, 5);
+  links.changed = true;
+  await refresh();
+  count(0, 5);
+  expect(current().textContent).toContain('当前登录账号与原确认不同');
+  expect(current().textContent).not.toContain('团队评审');
+  expect(node('wecom-read-calendar')).toBeNull();
+  expect(actions('wecom_confirm')).toHaveLength(1);
+});
+
+it('指定企微来源只核对现有授权，已核验来源直接续办，换号或到期后重新核对', async () => {
+  const source = { platform:'wecom', domain:'calendar', sourceId:'my-calendar', name:'本人日历', checkedAt, sourceState:'verified', reason:'ready' };
+  links.access = [source, { ...source, domain:'todo', sourceId:'tasks', name:'待办清单', reason:'role' }];
+  await refresh();
+  await click('desktop-example-0');
+  await click('desktop-send');
+  const preview = node('goal-preview');
+  expect(preview.textContent).toContain('企微日程来源');
+  expect(preview.textContent).toContain('企微待办来源');
+  expect(preview.textContent).toContain('沿用已核验项');
+  expect(preview.textContent).not.toMatch(/今天的企微日程|仅本次读取/);
+  await click('goal-commit');
+  count(1, 5);
+  expect(current().textContent).toContain('只需开放工作角色');
+  expect(current().querySelector('.pa24-primary').textContent).toBe('核对账号与授权');
+  links.access[1].reason = 'ready';
+  await refresh();
+  count(2, 5);
+  expect(current().textContent).toContain('只需消息连接');
+  links.changed = true;
+  await refresh();
+  count(0, 5);
+  expect(current().textContent).toContain('当前登录账号与原确认不同');
+  links.changed = false;
+  source.reason = 'expired';
+  await refresh();
+  count(1, 5);
+  expect(rows()[0].textContent).toContain('待续期');
+  expect(actions().map(row => row.op)).toEqual(['goal_preview','goal_save']);
+  expect(calls('action')).toHaveLength(0);
+});
+
 it('只查企微按原交办区分查全为空和部分结果。返回旧交办不串用最新结果，授权失效后清除旧结果', async () => {
+  links.access = [{ platform:'wecom', domain:'calendar', sourceId:'my-calendar', name:'本人日历', checkedAt, sourceState:'verified', reason:'ready' }];
+  await refresh();
   const [first] = await submit(1);
+  expect(first.sourceOnly).toBeUndefined();
+  expect(current().querySelector('h3').textContent).toContain('今天的企微日程');
+  expect(node('wecom-read-calendar').classList.contains('pa24-primary')).toBe(true);
   count(0, 1);
   expect(progress().textContent).not.toMatch(/飞书|待办/);
   await read('calendar', { items: [] });

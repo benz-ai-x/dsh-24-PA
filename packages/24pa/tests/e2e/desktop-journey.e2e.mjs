@@ -60,7 +60,11 @@ it('一句话六项交办，按用途接入、澄清两种歧义并跨入口撤�
     expect((await read()).items).toEqual([]);
     expect(model.requests).toHaveLength(0);
 
-    const prepared = await say('prepare');
+    const preview = await say('prepare');
+    expect(preview.items).toEqual([]);
+    expect(preview.goalPreview.steps).toHaveLength(6);
+    const prepared = await change(preview, 'goal_save', { ...preview.goalPreview, confirm:true });
+    expect(prepared.items).toEqual(preview.goalPreview.steps);
     expect(prepared.items.map(i => i.kind)).toEqual(['access', 'access', 'brief', 'event', 'event', 'todo']);
     expect(byKind(prepared, 'brief')[0]).toMatchObject({ target: 'feishu', time: '08:00', repeat: 'weekdays' });
     expect(times(prepared)).toEqual(['14:00', '16:00']);

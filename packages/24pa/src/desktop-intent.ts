@@ -15,7 +15,7 @@ export interface DesktopChoice {
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const present = (value: unknown): value is string => typeof value === 'string' && !!value.trim();
 const optional = (v: unknown) => present(v) ? v.trim() : undefined;
-const kinds: Kind[] = ['access', 'event', 'todo', 'brief', 'note'];
+const kinds: Kind[] = ['event', 'todo', 'note'];
 const patterns = { feishu: /飞书|feishu|lark/i, wecom: /企微|企业微信|wecom/i };
 const write = /同步|写入|加入.{0,8}(?:日历|清单)|\b(?:sync|publish)\b/i;
 const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -81,14 +81,10 @@ export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, draft
     const kind = raw?.kind as Kind, quote = optional(raw?.quote);
     if (!kinds.includes(kind) || !quote || !message.text.includes(quote)) throw new Error('每项交办都需要对应本轮本人原话。');
     const target = targetOf(raw.target, quote);
-    const title = kind === 'access' ? (target === 'wecom' ? '企业微信' : '飞书') :
-      kind === 'brief' ? '工作晨报' : optional(raw.title);
-    if (!title || title.length > 500 || (!['access', 'brief'].includes(kind) && !quote.includes(title))) throw new Error('请用原文中的名称标记事项。');
-    if (kind === 'access' && (!target || !/连接|接入|绑定|配置|安装|connect|link/i.test(message.text))) throw new Error('请指明要接入的应用。');
-    if (kind === 'brief' && !/晨报|早报|brief/i.test(quote)) throw new Error('请核对晨报要求。');
+    const title = optional(raw.title);
+    if (!title || title.length > 500 || !quote.includes(title)) throw new Error('请用原文中的名称标记事项。');
     if (kind === 'note' && !/笔记|记录|记下|note/i.test(message.text)) throw new Error('请确认是否记录笔记。');
     if ((kind === 'event' || kind === 'todo') && target && !write.test(quote)) throw new Error('尚未要求同步这项日程或待办，请留在本地。');
-    if (kind === 'access' && result.some(item => item.kind === kind && item.target === target)) continue;
     const item: Omit<DesktopItem, 'id'> = { kind, title, quote, sourceId: message.id };
     if (target) item.target = target;
     if (kind === 'event' && defaults && defaults.reminderMinutes !== 5) item.reminderMinutes = defaults.reminderMinutes;
@@ -107,7 +103,7 @@ export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, draft
       const day = onDay(explicit, today, canInherit ? inherited : undefined);
       if (day) item.date = inherited = day;
     }
-    if (['event', 'todo', 'brief'].includes(kind) && optional(raw.time)) item.time = optional(raw.time);
+    if ((kind === 'event' || kind === 'todo') && optional(raw.time)) item.time = optional(raw.time);
     if (kind === 'event' && optional(raw.end)) {
       if (!/(?:到|至|[-–—~～]|分钟|小时|半个?钟|until|to\b|minutes?|hours?)/i.test(quote)) throw new Error('没有给出结束时间，请先保留未定时长。');
       item.end = optional(raw.end);
@@ -116,7 +112,6 @@ export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, draft
       item.end = format(clockMinutes(item.time) + defaultMinutes);
       item.defaultMinutes = defaultMinutes;
     }
-    if (kind === 'brief' && (raw.repeat === 'daily' || raw.repeat === 'weekdays')) item.repeat = raw.repeat;
     if (kind === 'note') {
       item.body = optional(raw.body) || quote;
       if (!quote.includes(item.body)) throw new Error('请按原文记录笔记。');

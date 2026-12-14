@@ -65,16 +65,23 @@ export function budgetSummary(records: BudgetMeasurement[], config: BudgetConfig
   const unknownCost = records.filter(row => row.estimate == null || row.currency !== config.currency).length;
   const knownTokens = records.reduce((sum, row) => sum + (row.usage ? row.usage.totalTokens ?? row.usage.inputTokens + row.usage.outputTokens + (row.usage.cacheReadTokens ?? 0) + (row.usage.cacheWriteTokens ?? 0) : 0), 0);
   const knownEstimatedCost = records.reduce((sum, row) => sum + (row.currency === config.currency ? row.estimate ?? 0 : 0), 0);
-  const reasons: string[] = [], warnings: string[] = [];
-  for (const [label, limit, amount, unknown] of [
-    ['模型请求', config.maxRequests, records.length, 0], ['token', config.maxTokens, knownTokens, unknownUsage], ['估算费用', config.maxEstimatedCost, knownEstimatedCost, unknownCost],
+  const reasons: { zh: string; en: string }[] = [], warnings: typeof reasons = [];
+  for (const [label, metric, limit, amount, unknown] of [
+    ['模型请求', 'Request', config.maxRequests, records.length, 0],
+    ['token', 'Token usage', config.maxTokens, knownTokens, unknownUsage],
+    ['估算费用', 'Estimated cost', config.maxEstimatedCost, knownEstimatedCost, unknownCost],
   ] as const) {
     if (limit === null) continue;
-    if (amount >= limit) reasons.push(`${label}已达到预算限额（${amount} / ${limit}）`);
-    else if (unknown) reasons.push(`${label}有 ${unknown} 次未知用量或价格，不能证明仍在限额内`);
-    else if (amount >= limit * config.warningRatio) warnings.push(`${label}已接近预算限额（${amount} / ${limit}）`);
+    if (amount >= limit) reasons.push({ zh: `${label}已达到预算限额（${amount} / ${limit}）`,
+      en: `${metric} limit reached (${amount} / ${limit})` });
+    else if (unknown) reasons.push({ zh: `${label}有 ${unknown} 次未知用量或价格，不能证明仍在限额内`,
+      en: `Unknown ${metric.toLowerCase()} for ${unknown} request${unknown === 1 ? '' : 's'}. The remaining budget cannot be verified.` });
+    else if (amount >= limit * config.warningRatio) warnings.push({ zh: `${label}已接近预算限额（${amount} / ${limit}）`,
+      en: `Approaching the ${metric.toLowerCase()} limit (${amount} / ${limit})` });
   }
   return { requests: records.length, knownTokens, tokens: unknownUsage ? null : knownTokens, unknownUsage, unknownCost,
     knownEstimatedCost, estimatedCost: unknownCost ? null : knownEstimatedCost, currency: config.currency,
-    pending: records.filter(row => !row.eventType).length, reasons, warnings, status: reasons.length ? 'blocked' : warnings.length ? 'warning' : 'ok' };
+    pending: records.filter(row => !row.eventType).length, reasons: reasons.map(r => r.zh), warnings: warnings.map(r => r.zh),
+    reasonsEn: reasons.map(r => r.en), warningsEn: warnings.map(r => r.en),
+    status: reasons.length ? 'blocked' : warnings.length ? 'warning' : 'ok' };
 }

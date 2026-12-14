@@ -38,7 +38,7 @@ it.each([
 });
 
 it.each([
-  null, [], {}, {intent:'shell'}, {intent:'prepare'}, {intent:'prepare',accounts:['other']},
+  {intent:'other',mixed:true}, {intent:'prepare',accounts:['wecom'],mixed:'yes'}, null, [], {}, {intent:'shell'}, {intent:'prepare'}, {intent:'prepare',accounts:['other']},
   {intent:'prepare',reads:['calendar'],confirm:true}, {intent:'status', reads:['todo']},
   {intent:'prepare',reads:['calendar'],queries:['todo']}, {intent:'prepare',reads:['calendar'],excluded:['wecom']},
   {intent:'prepare',reads:['calendar'],excluded:['calendar']}, {intent:'prepare',accounts:['docs','docs']},
@@ -74,4 +74,59 @@ it('每周和指定时区留在原晨报安排，微信不被映射为企微，�
 it('唯一的报告直接绑定自身，避免要求模型重复报告名', () => {
   const request = proposal({intent:'prepare',reports:[morning]});
   expect(desktopGoal(request,'工作日八点发晨报','proposal',zone)).toMatchObject([{time:'08:00',target:'feishu'}]);
+});
+
+it('禁读资料随晨报保留，预览、启用及旧入口都在账号核验前停止', async () => {
+  const f = await fixture({ wecomCliBin:process.execPath, env:{ PA24_TRANSPORT:'fake', PA24_FEISHU_APP_ID:'app', PA24_FEISHU_APP_SECRET:'fixture-secret' } });
+  const { rt } = f;
+  try {
+    const probe = rt.wecomChannels.wecomRun = vi.fn(async () => ({
+      raw:{extra_identity_context:'授权真人用户身份： 名字：测试主人 ID：u-person 机器人身份：名字：机器人 ID：b-demo'},
+      data:{items:[],has_more:false,schedule_list_count:0,schedule_list:[]},
+    }));
+    await rt.start();
+    await rt.bind(await f.workspace('exclude', {storage:'sqlite',mode:'feishu',ownerOpenId:'owner',folderToken:'folder',tasklistId:'list',
+      calendarChannel:'wecom',todoChannel:'wecom',enabledWorkers:['calendar','tasks','skill','digest'],extraBusinessSkills:['daily-planning']}));
+    const call = (op, args={}) => rt.desktopWorkspace({ op, workspaceBinding:rt.workspaceBinding, expectedRevision:0, requestId:crypto.randomUUID(), ...args });
+    for (const source of (await rt.sourceRegistry.list()).entries.filter(s => s.platform === 'wecom')) await rt.sourceRegistry.check(source.id);
+    expect(probe).toHaveBeenCalled();
+    probe.mockClear();
+    const draft = await call('goal_preview',{text:'先查企微日程和待办，以后工作日早八点把晨报发到飞书，不要再读企微的任何资料和文档。'});
+    const { state } = await call('goal_save',{...draft,confirm:true});
+    const [{id:itemId,excludedReads}] = state.items;
+    expect(excludedReads).toEqual(['calendar','todo']);
+    const {schedule} = await call('morning_read',{itemId});
+    const old = await call('preview',{id:itemId,expectedRevision:state.revision});
+    expect(old.preview.blocked).toBe(true);
+    expect(old.preview.details.join('')).toContain('排除');
+    await expect(call('morning_preview',{itemId,schedule})).rejects.toThrow(/排除/);
+    const saved = await call('morning_save',{itemId,schedule,expectedRevision:state.revision,confirm:true});
+    await expect(call('morning_enable',{itemId,schedule,expectedRevision:saved.revision,confirm:true,fingerprint:'forged'})).rejects.toThrow(/排除/);
+    expect(probe).not.toHaveBeenCalled();
+    expect(await rt.repos.digests.listPlans()).toEqual([]);
+  } finally { await f.cleanup(); }
+});
+
+it.each(['weekly','daily'])('明确的时区不跟随偏好变动，语音可改文字并由本人重新选择 · %s', async repeat => {
+  const f = await fixture(), {rt} = f;
+  try {
+    await rt.bind(await f.workspace('voice',{storage:'sqlite',timeZone:zone}));
+    const request = brief({...morning,repeat,format:'voice',timeZone:zone,weekdays:repeat==='weekly'?[1]:[]});
+    f.ctx.get('llm').stream = async function *() {
+      yield {type:'block-end',block:{type:'text',text:JSON.stringify(request)}};
+      yield {type:'finish',reason:{kind:'stop'}};
+    };
+    const call = (op, args={}) => rt.desktopWorkspace({op,workspaceBinding:rt.workspaceBinding,expectedRevision:0,requestId:crypto.randomUUID(),...args});
+    const draft = await call('goal_preview',{text:(repeat === 'weekly' ? '每周一':'每天')+'北京时间8点发语音晨报到飞书'});
+    const {state} = await call('goal_save',{...draft,confirm:true});
+    const [{id},{id:itemId}] = state.items;
+    const read = async () => (await call('morning_read',{itemId})).schedule;
+    expect(await read()).toMatchObject({voice:true, timeZone:zone, repeat});
+    const edited = await call('edit',{expectedRevision:state.revision,id,patch:{paused:true}});
+    await rt.updateWorkspaceConfig({timeZone:'Asia/Tokyo'});
+    const schedule = await read();
+    expect(schedule).toMatchObject({voice:false,timeZone:zone,time:'08:00',repeat});
+    await call('morning_save',{itemId,expectedRevision:edited.state.revision,confirm:true,schedule:{...schedule,voice:true}});
+    expect(await read()).toMatchObject({voice:true,timeZone:zone});
+  } finally { await f.cleanup(); }
 });

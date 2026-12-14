@@ -42,7 +42,6 @@ export class DesktopConversation {
   }
 
   async readRequirement(scope: DesktopContext, message: OwnerMessage) {
-    requireInstruction(message);
     const state = await desktopRead(scope);
     scope.active();
     return this.goals.interpret(idOf(scope) + ':' + state.revision, message, scope.timeZone, 'wecom', scope.active);
@@ -85,7 +84,6 @@ export class DesktopConversation {
     const requestId = message ? 'chat-' + digest(message.id) : input.requestId;
     if (typeof requestId !== 'string' || !requestId.trim() || requestId.length > 160 || (!message && requestId.startsWith('chat-'))) throw stale();
     if (message) {
-      requireInstruction(message);
       // A second tool call for this consumed message cannot apply to a new
       // revision, even if the prompt retried with different arguments.
       const receipt = await scope.db.query('select 1 from pa24.desktop_journal where owner_open_id=$1 and session_id=$2 and request_id=$3',
@@ -96,10 +94,13 @@ export class DesktopConversation {
       if (cancel.test(message.text) && op !== 'goal') op = 'cancel';
       if (command) op = /重做|redo/i.test(command[1]!) ? 'redo' : 'undo';
       if (op === 'reverse') throw new Error('请明确说撤销或重做。');
-      if (state.choice && op !== 'undo' && op !== 'cancel') op = 'choose';
+      if (op !== 'goal' && op !== 'prepare') {
+        if (state.choice && op !== 'undo' && op !== 'cancel') op = 'choose';
+        requireInstruction(message);
+      }
     }
-    const commit = async (label: string, items: DesktopItem[]) => {
-      const next = await desktopCommit(scope, { origin, requestId, expectedRevision, label, items });
+    const commit = async (label: string, items: DesktopItem[], sourceRequestIds?: string[]) => {
+      const next = await desktopCommit(scope, { origin, requestId, sourceRequestIds, expectedRevision, label, items });
       this.pending = undefined;
       return { state: this.view(scope, next), status: 'local', external: false };
     };
@@ -115,7 +116,7 @@ export class DesktopConversation {
       const preview = this.goals.matching(goalScope, requestId);
       if (input.confirm !== true || input.timeZone !== preview.timeZone || typeof input.text !== 'string'
           || input.text.trim() !== preview.text) throw stale();
-      return commit('首次交办', [...state.items, ...preview.steps]);
+      return commit('首次交办', [...state.items, ...preview.steps], preview.sourceRequestIds);
     }
     if (!message && op === 'goal_cancel' || message && op === 'goal' && cancelGoal.test(message.text)) {
       if (message && !state.goalPreview && input.previewId === undefined) return { steps: [], cancelled: true, external: false };
@@ -125,7 +126,7 @@ export class DesktopConversation {
     }
     if (message && op === 'goal' && prepareGoal.test(message.text)) {
       const preview = this.goals.matching(goalScope, input.previewId, message.id);
-      return commit('首次交办', [...state.items, ...preview.steps]);
+      return commit('首次交办', [...state.items, ...preview.steps], preview.sourceRequestIds);
     }
     if (!message && op === 'goal_preview' || message && (op === 'goal' || op === 'prepare')) {
       const raw = message?.text ?? input.text;
@@ -133,8 +134,18 @@ export class DesktopConversation {
       const source = message ?? { id:'panel-' + digest(JSON.stringify([requestId, raw])), text:raw.trim() };
       const request = await this.goals.interpret(goalScope, source, scope.timeZone, 'desktop', scope.active);
       const empty = { steps:[], external:false };
+      // Tool-provided access and brief rows cannot create a scope. Only
+      // ordinary drafts still use the local write and source-span checks.
+      const drafts = message && op === 'prepare' && Array.isArray(input.drafts)
+        ? input.drafts.filter(row => row?.kind !== 'access' && row?.kind !== 'brief') : [];
+      const business = () => {
+        requireInstruction(source);
+        return prepareDrafts([], source, drafts, today, scope.meetingDurationMinutes, scope.defaults);
+      };
       if (request.intent === 'prepare') {
-        const proposal = structuredClone(this.goals.propose(goalScope, request, source, expectedRevision, scope.timeZone));
+        const proposal = structuredClone(this.goals.propose(goalScope, request, source, expectedRevision, scope.timeZone,
+          { existing:state.items, sourceRequestId:message ? requestId : undefined, prepareBusiness:drafts.length ? business : undefined }));
+        if (!proposal) return { ...empty, mixed:true };
         if (!message) return proposal;
         return { ...proposal, goalPreview:proposal, previewId:proposal.requestId, external:false,
           question:'这样安排，可以吗？', nextStep:'仅在本人确认后保存到本地。接入、读取资料、定时与试送分别核对。可修改需求、暂缓或回到24私助交办。' };
@@ -148,10 +159,10 @@ export class DesktopConversation {
         const application = composeRequest(request, scope.timeZone, scope.notify);
         return { ...empty, personalSkill:true, application };
       }
-      // Existing mixed business drafts have their own per-item evidence
-      // checks. Pure connection and briefing proposals cannot use that path.
-      if (request.intent !== 'other' || op !== 'prepare' || Array.isArray(input.drafts) && input.drafts.length &&
-          input.drafts.every(draft => draft?.kind === 'access' || draft?.kind === 'brief')) return empty;
+      if (request.intent !== 'other' || !drafts.length) return empty;
+      const items = business();
+      if (items.some(item => item.target && request.excluded.includes(item.target))) throw stale();
+      return commit('交办 · ' + items.length + ' 项', [...state.items, ...items]);
     }
     if (op === 'cancel' || op === 'undo' && state.choice) {
       if (!this.pending || (!message && state.choice && input.choiceId !== state.choice.id)) throw stale();
@@ -185,10 +196,6 @@ export class DesktopConversation {
       const change = choice.options.find(o => o.before.id === selected[0]!.id)!;
       return commit('调整 · ' + change.before.title, replace([change.after]));
     }
-    if (message && op === 'prepare') {
-      const items = prepareDrafts(state.items, message, input.drafts, today, scope.meetingDurationMinutes, scope.defaults);
-      return commit('交办 · ' + (items.length - state.items.length) + ' 项', items);
-    }
     if (message && op === 'adjust') {
       const { applyAllNamedMatches, ...choice } = propose(state.items, message.text, input, today);
       if (!applyAllNamedMatches && choice.options.length > 1) {
@@ -217,7 +224,15 @@ export class DesktopConversation {
     if (!message && op === 'edit') {
       const item = state.items.find(x => x.id === input.id);
       if (!item) throw stale();
-      return commit('微调 · ' + item.title, replace([editDraft(item, input.patch)]));
+      const edited = editDraft(item, input.patch);
+      const changes = [edited];
+      if (item.kind === 'goal' && item.title === 'voice' && item.sourceId && !item.paused && edited.paused) {
+        for (const brief of state.items) {
+          if (brief.kind === 'brief' && brief.sourceId === item.sourceId && !brief.planId && brief.briefSchedule?.voice)
+            changes.push({ ...brief, briefSchedule:{ ...brief.briefSchedule, voice:false } });
+        }
+      }
+      return commit('微调 · ' + item.title, replace(changes));
     }
     throw new Error('无法识别这次本地交办，请重新说明要处理的事项。');
   }
