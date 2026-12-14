@@ -1,6 +1,6 @@
 {
-  "head": "02ae15487138e2bc833c8ada78aa51f1f3cee2bd",
-  "buildSha256": "ce66bb42b5dfff63d215d820183e57e43a3048e03ebd0645e7bce15cc0e53ffd",
+  "head": "799dbd222d9b13b54e32b34c0ab24949349a6c85",
+  "buildSha256": "8daac93542b14d82df058e13d807b45f1a79594caf4ccae771fd3999d96fe68e",
   "browser": "Chrome/158.0.8127.108",
   "node": "v26.13.1",
   "sqlite": true,
@@ -13,42 +13,42 @@
       "selfServiceRate": null,
       "helpRequests": null,
       "clock": "Visible panel to install action, plus Tab and Enter until each destination is visible. Host launch excluded.",
-      "panelReadyMs": 6,
+      "panelReadyMs": 9,
       "steps": [
         {
           "id": "install-open",
           "next": "install-continue",
           "tabs": 4,
-          "inputMs": 16,
+          "inputMs": 18,
           "waitMs": 0,
-          "elapsedMs": 16
+          "elapsedMs": 18
         },
         {
           "id": "install-continue",
           "next": "quick-create",
           "tabs": 5,
-          "inputMs": 213,
+          "inputMs": 11,
           "waitMs": 0,
-          "elapsedMs": 213
+          "elapsedMs": 11
         },
         {
           "id": "quick-create",
           "next": "desktop-compose",
           "tabs": 3,
-          "inputMs": 5,
-          "waitMs": 201,
-          "elapsedMs": 206
+          "inputMs": 8,
+          "waitMs": 204,
+          "elapsedMs": 212
         }
       ],
-      "localReadyMs": 441,
-      "reopenedChatMs": 214,
+      "localReadyMs": 250,
+      "reopenedChatMs": 217,
       "localExample": {
         "path": "English notes re-entry, explicit keyboard send to the local test model",
-        "inputMs": 11,
-        "replyMs": 201,
+        "inputMs": 15,
+        "replyMs": 202,
         "level": 3
       },
-      "firstBusinessResultMs": 426
+      "firstBusinessResultMs": 434
     },
     "actions": [
       "workspace.start",
@@ -119,133 +119,145 @@
       "en-home-manual-budget": "Models & budgetActual models · durable usage · limits",
       "en-home-manual-storage": "Ledger & backupThe single source of business truth"
     },
-    "keyboard": [{"target":"retry","tabs":16},
-    {"target":"install-open","tabs":4},
-    {"target":"install-continue","tabs":5},
-    {"target":"quick-back","tabs":2},
-    {"target":"quick-existing","tabs":18},
-    {"target":"install-open","tabs":4},
-    {"target":"install-continue","tabs":5},
-    {"target":"quick-back","tabs":2},
-    {"target":"quick-existing","tabs":19},
-    {"target":"install-open","tabs":4},
-    {"target":"install-continue","tabs":5},
-    {"target":"quick-create","tabs":3},
-    {"target":"desktop-compose","tabs":5},
-    {"target":"desktop-compose","tabs":0},
-    {"target":"desktop-manual","tabs":9},
-    {"target":"home-manual-agenda","tabs":1},
-    {"target":"return-home-manual-agenda","tabs":0},
-    {"target":"home-manual-reminders","tabs":1},
-    {"target":"return-home-manual-reminders","tabs":0},
-    {"target":"home-manual-work","tabs":1},
-    {"target":"return-home-manual-work","tabs":0},
-    {"target":"home-manual-brief","tabs":1},
-    {"target":"return-home-manual-brief","tabs":0},
-    {"target":"home-manual-planning","tabs":1},
-    {"target":"return-home-manual-planning","tabs":0},
-    {"target":"home-manual-digest","tabs":1},
-    {"target":"return-home-manual-digest","tabs":0},
-    {"target":"home-manual-alerts","tabs":1},
-    {"target":"return-home-manual-alerts","tabs":0},
-    {"target":"home-manual-skills","tabs":1},
-    {"target":"return-home-manual-skills","tabs":0},
-    {"target":"home-manual-activity","tabs":1},
-    {"target":"return-home-manual-activity","tabs":0},
-    {"target":"home-manual-notes","tabs":1},
-    {"target":"return-home-manual-notes","tabs":0},
-    {"target":"home-manual-qwennote","tabs":1},
-    {"target":"return-home-manual-qwennote","tabs":0},
-    {"target":"home-manual-review","tabs":1},
-    {"target":"return-home-manual-review","tabs":0},
-    {"target":"home-manual-wiki","tabs":1},
-    {"target":"return-home-manual-wiki","tabs":0},
-    {"target":"home-manual-memory","tabs":1},
-    {"target":"return-home-manual-memory","tabs":0},
-    {"target":"home-manual-discussions","tabs":1},
-    {"target":"return-home-manual-discussions","tabs":0},
-    {"target":"home-manual-applications","tabs":1},
-    {"target":"return-home-manual-applications","tabs":0},
-    {"target":"home-manual-preferences","tabs":1},
-    {"target":"return-home-manual-preferences","tabs":7},
-    {"target":"home-manual-workspace","tabs":1},
-    {"target":"return-home-manual-workspace","tabs":0},
-    {"target":"home-manual-config","tabs":1},
-    {"target":"return-home-manual-config","tabs":0},
-    {"target":"home-manual-healthcheck","tabs":1},
-    {"target":"return-home-manual-healthcheck","tabs":0},
-    {"target":"home-manual-budget","tabs":1},
-    {"target":"return-home-manual-budget","tabs":0},
-    {"target":"home-manual-storage","tabs":1},
-    {"target":"return-home-manual-storage","tabs":0},
-    {"target":"desktop-back","tabs":27},
-    {"target":"desktop-compose","tabs":12},
-    {"target":"desktop-compose","tabs":0},
-    {"target":"desktop-manual","tabs":9},
-    {"target":"home-manual-agenda","tabs":1},
-    {"target":"return-home-manual-agenda","tabs":0},
-    {"target":"home-manual-reminders","tabs":1},
-    {"target":"return-home-manual-reminders","tabs":0},
-    {"target":"home-manual-work","tabs":1},
-    {"target":"return-home-manual-work","tabs":0},
-    {"target":"home-manual-brief","tabs":1},
-    {"target":"return-home-manual-brief","tabs":0},
-    {"target":"home-manual-planning","tabs":1},
-    {"target":"return-home-manual-planning","tabs":0},
-    {"target":"home-manual-digest","tabs":1},
-    {"target":"return-home-manual-digest","tabs":0},
-    {"target":"home-manual-alerts","tabs":1},
-    {"target":"return-home-manual-alerts","tabs":0},
-    {"target":"home-manual-skills","tabs":1},
-    {"target":"return-home-manual-skills","tabs":0},
-    {"target":"home-manual-activity","tabs":1},
-    {"target":"return-home-manual-activity","tabs":0},
-    {"target":"home-manual-notes","tabs":1},
-    {"target":"return-home-manual-notes","tabs":0},
-    {"target":"home-manual-qwennote","tabs":1},
-    {"target":"return-home-manual-qwennote","tabs":0},
-    {"target":"home-manual-review","tabs":1},
-    {"target":"return-home-manual-review","tabs":0},
-    {"target":"home-manual-wiki","tabs":1},
-    {"target":"return-home-manual-wiki","tabs":0},
-    {"target":"home-manual-memory","tabs":1},
-    {"target":"return-home-manual-memory","tabs":0},
-    {"target":"home-manual-discussions","tabs":1},
-    {"target":"return-home-manual-discussions","tabs":0},
-    {"target":"home-manual-applications","tabs":1},
-    {"target":"return-home-manual-applications","tabs":0},
-    {"target":"home-manual-preferences","tabs":1},
-    {"target":"return-home-manual-preferences","tabs":7},
-    {"target":"home-manual-workspace","tabs":1},
-    {"target":"return-home-manual-workspace","tabs":0},
-    {"target":"home-manual-config","tabs":1},
-    {"target":"return-home-manual-config","tabs":0},
-    {"target":"home-manual-healthcheck","tabs":1},
-    {"target":"return-home-manual-healthcheck","tabs":0},
-    {"target":"home-manual-budget","tabs":1},
-    {"target":"return-home-manual-budget","tabs":0},
-    {"target":"home-manual-storage","tabs":1},
-    {"target":"return-home-manual-storage","tabs":0},
-    {"target":"desktop-back","tabs":27},
-    {"target":"desktop-chat","tabs":6},
-    {"target":"local-composer","tabs":0},
-    {"target":"local-composer","tabs":0},
-    {"target":"local-composer","tabs":0},
-    {"target":"goal-cancel","tabs":10},
-    {"target":"recover","tabs":24},
-    {"target":"install-folder","tabs":5},
-    {"target":"bind","tabs":1}]
+    "keyboard": [{"target":"retry","tabs":16,"order":["BODY","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","DIV","DIV","BUTTON","BUTTON"]},
+    {"target":"install-open","tabs":4,"order":["BODY","nav-preferences","pa24-content","quick-existing","install-open"]},
+    {"target":"install-continue","tabs":5,"order":["BODY","install-open","install-refresh","install-plugin-wecom","install-plugin-feishu","install-continue"]},
+    {"target":"quick-back","tabs":2,"order":["quick-title","quick-existing","quick-back"]},
+    {"target":"quick-existing","tabs":18,"order":["BODY","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","DIV","DIV","BUTTON","nav-preferences","pa24-content","quick-existing"]},
+    {"target":"install-open","tabs":4,"order":["BODY","nav-preferences","pa24-content","quick-existing","install-open"]},
+    {"target":"install-continue","tabs":5,"order":["BODY","install-open","install-refresh","install-plugin-wecom","install-plugin-feishu","install-continue"]},
+    {"target":"quick-back","tabs":2,"order":["quick-title","quick-existing","quick-back"]},
+    {"target":"quick-existing","tabs":19,"order":["BODY","BODY","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","DIV","DIV","BUTTON","nav-preferences","pa24-content","quick-existing"]},
+    {"target":"install-open","tabs":4,"order":["BODY","nav-preferences","pa24-content","quick-existing","install-open"]},
+    {"target":"install-continue","tabs":5,"order":["BODY","install-open","install-refresh","install-plugin-wecom","install-plugin-feishu","install-continue"]},
+    {"target":"quick-create","tabs":3,"order":["quick-title","quick-existing","quick-back","quick-create"]},
+    {"target":"desktop-compose","tabs":5,"order":["BODY","desktop-example-0","desktop-example-1","desktop-example-2","desktop-example-3","desktop-compose"]},
+    {"target":"desktop-compose","tabs":0,"order":["desktop-compose"]},
+    {"target":"desktop-manual","tabs":9,"order":["desktop-compose","desktop-send","desktop-apps","desktop-new","BUTTON","nav-accounts","desktop-chat","desktop-source","desktop-model","desktop-manual"]},
+    {"target":"home-manual-agenda","tabs":1,"order":["INPUT","home-manual-agenda"]},
+    {"target":"return-home-manual-agenda","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-reminders","tabs":1,"order":["home-manual-agenda","home-manual-reminders"]},
+    {"target":"return-home-manual-reminders","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-work","tabs":1,"order":["home-manual-reminders","home-manual-work"]},
+    {"target":"return-home-manual-work","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-brief","tabs":1,"order":["home-manual-work","home-manual-brief"]},
+    {"target":"return-home-manual-brief","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-planning","tabs":1,"order":["home-manual-brief","home-manual-planning"]},
+    {"target":"return-home-manual-planning","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-digest","tabs":1,"order":["home-manual-planning","home-manual-digest"]},
+    {"target":"return-home-manual-digest","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-alerts","tabs":1,"order":["home-manual-digest","home-manual-alerts"]},
+    {"target":"return-home-manual-alerts","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-skills","tabs":1,"order":["home-manual-alerts","home-manual-skills"]},
+    {"target":"return-home-manual-skills","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-activity","tabs":1,"order":["home-manual-skills","home-manual-activity"]},
+    {"target":"return-home-manual-activity","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-notes","tabs":1,"order":["home-manual-activity","home-manual-notes"]},
+    {"target":"return-home-manual-notes","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-qwennote","tabs":1,"order":["home-manual-notes","home-manual-qwennote"]},
+    {"target":"return-home-manual-qwennote","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-review","tabs":1,"order":["home-manual-qwennote","home-manual-review"]},
+    {"target":"return-home-manual-review","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-wiki","tabs":1,"order":["home-manual-review","home-manual-wiki"]},
+    {"target":"return-home-manual-wiki","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-memory","tabs":1,"order":["home-manual-wiki","home-manual-memory"]},
+    {"target":"return-home-manual-memory","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-discussions","tabs":1,"order":["home-manual-memory","home-manual-discussions"]},
+    {"target":"return-home-manual-discussions","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-applications","tabs":1,"order":["home-manual-discussions","home-manual-applications"]},
+    {"target":"return-home-manual-applications","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-preferences","tabs":1,"order":["home-manual-applications","home-manual-preferences"]},
+    {"target":"return-home-manual-preferences","tabs":7,"order":["pa24-field-timeZone","BUTTON","config-expand","BUTTON","BUTTON","BUTTON","manual-example","BUTTON"]},
+    {"target":"home-manual-workspace","tabs":1,"order":["home-manual-preferences","home-manual-workspace"]},
+    {"target":"return-home-manual-workspace","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-config","tabs":1,"order":["home-manual-workspace","home-manual-config"]},
+    {"target":"return-home-manual-config","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-healthcheck","tabs":1,"order":["home-manual-config","home-manual-healthcheck"]},
+    {"target":"return-home-manual-healthcheck","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-budget","tabs":1,"order":["home-manual-healthcheck","home-manual-budget"]},
+    {"target":"return-home-manual-budget","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-storage","tabs":1,"order":["home-manual-budget","home-manual-storage"]},
+    {"target":"return-home-manual-storage","tabs":0,"order":["BUTTON"]},
+    {"target":"desktop-back","tabs":27,"order":["home-manual-storage","home-manual-budget","home-manual-healthcheck","home-manual-config","home-manual-workspace","home-manual-preferences","home-manual-applications","home-manual-discussions","home-manual-memory","home-manual-wiki","home-manual-review","home-manual-qwennote","home-manual-notes","home-manual-activity","home-manual-skills","home-manual-alerts","home-manual-digest","home-manual-planning","home-manual-brief","home-manual-work","home-manual-reminders","home-manual-agenda","INPUT","pa24-content","pa24-tab-home","BUTTON","desktop-refresh","desktop-back"]},
+    {"target":"desktop-compose","tabs":12,"order":["BODY","nav-desk","nav-apps","nav-tasks","nav-records","nav-preferences","desktop-refresh","pa24-content","desktop-example-0","desktop-example-1","desktop-example-2","desktop-example-3","desktop-compose"]},
+    {"target":"desktop-compose","tabs":0,"order":["desktop-compose"]},
+    {"target":"desktop-manual","tabs":9,"order":["desktop-compose","desktop-send","desktop-apps","desktop-new","BUTTON","nav-accounts","desktop-chat","desktop-source","desktop-model","desktop-manual"]},
+    {"target":"home-manual-agenda","tabs":1,"order":["INPUT","home-manual-agenda"]},
+    {"target":"return-home-manual-agenda","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-reminders","tabs":1,"order":["home-manual-agenda","home-manual-reminders"]},
+    {"target":"return-home-manual-reminders","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-work","tabs":1,"order":["home-manual-reminders","home-manual-work"]},
+    {"target":"return-home-manual-work","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-brief","tabs":1,"order":["home-manual-work","home-manual-brief"]},
+    {"target":"return-home-manual-brief","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-planning","tabs":1,"order":["home-manual-brief","home-manual-planning"]},
+    {"target":"return-home-manual-planning","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-digest","tabs":1,"order":["home-manual-planning","home-manual-digest"]},
+    {"target":"return-home-manual-digest","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-alerts","tabs":1,"order":["home-manual-digest","home-manual-alerts"]},
+    {"target":"return-home-manual-alerts","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-skills","tabs":1,"order":["home-manual-alerts","home-manual-skills"]},
+    {"target":"return-home-manual-skills","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-activity","tabs":1,"order":["home-manual-skills","home-manual-activity"]},
+    {"target":"return-home-manual-activity","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-notes","tabs":1,"order":["home-manual-activity","home-manual-notes"]},
+    {"target":"return-home-manual-notes","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-qwennote","tabs":1,"order":["home-manual-notes","home-manual-qwennote"]},
+    {"target":"return-home-manual-qwennote","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-review","tabs":1,"order":["home-manual-qwennote","home-manual-review"]},
+    {"target":"return-home-manual-review","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-wiki","tabs":1,"order":["home-manual-review","home-manual-wiki"]},
+    {"target":"return-home-manual-wiki","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-memory","tabs":1,"order":["home-manual-wiki","home-manual-memory"]},
+    {"target":"return-home-manual-memory","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-discussions","tabs":1,"order":["home-manual-memory","home-manual-discussions"]},
+    {"target":"return-home-manual-discussions","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-applications","tabs":1,"order":["home-manual-discussions","home-manual-applications"]},
+    {"target":"return-home-manual-applications","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-preferences","tabs":1,"order":["home-manual-applications","home-manual-preferences"]},
+    {"target":"return-home-manual-preferences","tabs":7,"order":["pa24-field-timeZone","BUTTON","config-expand","BUTTON","BUTTON","BUTTON","manual-example","BUTTON"]},
+    {"target":"home-manual-workspace","tabs":1,"order":["home-manual-preferences","home-manual-workspace"]},
+    {"target":"return-home-manual-workspace","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-config","tabs":1,"order":["home-manual-workspace","home-manual-config"]},
+    {"target":"return-home-manual-config","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-healthcheck","tabs":1,"order":["home-manual-config","home-manual-healthcheck"]},
+    {"target":"return-home-manual-healthcheck","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-budget","tabs":1,"order":["home-manual-healthcheck","home-manual-budget"]},
+    {"target":"return-home-manual-budget","tabs":0,"order":["BUTTON"]},
+    {"target":"home-manual-storage","tabs":1,"order":["home-manual-budget","home-manual-storage"]},
+    {"target":"return-home-manual-storage","tabs":0,"order":["BUTTON"]},
+    {"target":"desktop-back","tabs":27,"order":["home-manual-storage","home-manual-budget","home-manual-healthcheck","home-manual-config","home-manual-workspace","home-manual-preferences","home-manual-applications","home-manual-discussions","home-manual-memory","home-manual-wiki","home-manual-review","home-manual-qwennote","home-manual-notes","home-manual-activity","home-manual-skills","home-manual-alerts","home-manual-digest","home-manual-planning","home-manual-brief","home-manual-work","home-manual-reminders","home-manual-agenda","INPUT","pa24-content","pa24-tab-home","BUTTON","desktop-refresh","desktop-back"]},
+    {"target":"desktop-chat","tabs":10,"order":["BODY","nav-desk","nav-apps","nav-tasks","desktop-compose","desktop-send","desktop-apps","desktop-new","BUTTON","nav-accounts","desktop-chat"]},
+    {"target":"local-composer","tabs":0,"order":["DIV"]},
+    {"target":"local-composer","tabs":0,"order":["DIV"]},
+    {"target":"local-composer","tabs":0,"order":["DIV"]},
+    {"target":"goal-cancel","tabs":10,"order":["BODY","nav-desk","nav-apps","nav-tasks","nav-records","nav-preferences","desktop-refresh","pa24-content","goal-commit","goal-edit","goal-cancel"]},
+    {"target":"recover","tabs":24,"order":["BODY","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","DIV","DIV","DIV","BUTTON","BUTTON","BUTTON","DIV","BUTTON","desktop-refresh","pa24-tab-home","pa24-content","install-recovery"]},
+    {"target":"install-folder","tabs":5,"order":["BODY","BUTTON","install-open","BUTTON","BUTTON","install-folder"]},
+    {"target":"bind","tabs":1,"order":["install-folder","install-bind"]}]
   },
   "first": {
     "previews": [
       {
+        "lang": "zh",
         "text": "帮我接入飞书和企微",
         "titles": [
           "wecom",
           "feishu"
+        ],
+        "scope": [
+          {
+            "title": "wecom",
+            "kind": "goal"
+          },
+          {
+            "title": "feishu",
+            "kind": "goal"
+          }
         ]
       },
       {
+        "lang": "zh",
         "text": "帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。",
         "titles": [
           "calendar",
@@ -253,9 +265,35 @@
           "feishu",
           "weixin",
           "工作晨报"
+        ],
+        "scope": [
+          {
+            "title": "calendar",
+            "kind": "goal"
+          },
+          {
+            "title": "todo",
+            "kind": "goal"
+          },
+          {
+            "title": "feishu",
+            "kind": "goal"
+          },
+          {
+            "title": "weixin",
+            "kind": "goal"
+          },
+          {
+            "title": "工作晨报",
+            "kind": "brief",
+            "target": "feishu",
+            "repeat": "weekdays",
+            "time": "08:00"
+          }
         ]
       },
       {
+        "lang": "zh",
         "text": "帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上九点把晨报发到飞书。",
         "titles": [
           "calendar",
@@ -263,9 +301,35 @@
           "feishu",
           "weixin",
           "工作晨报"
+        ],
+        "scope": [
+          {
+            "title": "calendar",
+            "kind": "goal"
+          },
+          {
+            "title": "todo",
+            "kind": "goal"
+          },
+          {
+            "title": "feishu",
+            "kind": "goal"
+          },
+          {
+            "title": "weixin",
+            "kind": "goal"
+          },
+          {
+            "title": "工作晨报",
+            "kind": "brief",
+            "target": "feishu",
+            "repeat": "weekdays",
+            "time": "09:00"
+          }
         ]
       },
       {
+        "lang": "zh",
         "text": "帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。",
         "titles": [
           "calendar",
@@ -273,23 +337,74 @@
           "feishu",
           "weixin",
           "工作晨报"
+        ],
+        "scope": [
+          {
+            "title": "calendar",
+            "kind": "goal"
+          },
+          {
+            "title": "todo",
+            "kind": "goal"
+          },
+          {
+            "title": "feishu",
+            "kind": "goal"
+          },
+          {
+            "title": "weixin",
+            "kind": "goal"
+          },
+          {
+            "title": "工作晨报",
+            "kind": "brief",
+            "target": "feishu",
+            "repeat": "weekdays",
+            "time": "08:00"
+          }
         ]
       },
       {
+        "lang": "zh",
         "text": "只帮我查今天的企微日程，不接飞书。",
         "titles": [
           "calendar"
+        ],
+        "scope": [
+          {
+            "title": "calendar",
+            "kind": "goal"
+          }
         ]
       },
       {
+        "lang": "zh",
         "text": "用飞书查日程和待办，每天早上八点把晨报发到飞书。",
         "titles": [
           "feishu-calendar",
           "feishu-todo",
           "工作晨报"
+        ],
+        "scope": [
+          {
+            "title": "feishu-calendar",
+            "kind": "goal"
+          },
+          {
+            "title": "feishu-todo",
+            "kind": "goal"
+          },
+          {
+            "title": "工作晨报",
+            "kind": "brief",
+            "target": "feishu",
+            "repeat": "daily",
+            "time": "08:00"
+          }
         ]
       },
       {
+        "lang": "zh",
         "text": "帮我接入飞书、企业微信、个人微信、听记和腾讯文档。日程和待办用企微，每天早上八点把语音晨报发到飞书。",
         "titles": [
           "calendar",
@@ -300,37 +415,251 @@
           "docs",
           "voice",
           "工作晨报"
+        ],
+        "scope": [
+          {
+            "title": "calendar",
+            "kind": "goal"
+          },
+          {
+            "title": "todo",
+            "kind": "goal"
+          },
+          {
+            "title": "feishu",
+            "kind": "goal"
+          },
+          {
+            "title": "weixin",
+            "kind": "goal"
+          },
+          {
+            "title": "minutes",
+            "kind": "goal"
+          },
+          {
+            "title": "docs",
+            "kind": "goal"
+          },
+          {
+            "title": "voice",
+            "kind": "goal"
+          },
+          {
+            "title": "工作晨报",
+            "kind": "brief",
+            "target": "feishu",
+            "repeat": "daily",
+            "time": "08:00"
+          }
         ]
       },
       {
+        "lang": "en",
+        "text": "Connect Feishu, WeCom and WeChat. Check my WeCom calendar and tasks and send a morning brief to Feishu at 8 am on weekdays.",
+        "titles": [
+          "calendar",
+          "todo",
+          "feishu",
+          "weixin",
+          "工作晨报"
+        ],
+        "scope": [
+          {
+            "title": "calendar",
+            "kind": "goal"
+          },
+          {
+            "title": "todo",
+            "kind": "goal"
+          },
+          {
+            "title": "feishu",
+            "kind": "goal"
+          },
+          {
+            "title": "weixin",
+            "kind": "goal"
+          },
+          {
+            "title": "工作晨报",
+            "kind": "brief",
+            "target": "feishu",
+            "repeat": "weekdays",
+            "time": "08:00"
+          }
+        ]
+      },
+      {
+        "lang": "en",
+        "text": "Only check my WeCom calendar today, without Feishu.",
+        "titles": [
+          "calendar"
+        ],
+        "scope": [
+          {
+            "title": "calendar",
+            "kind": "goal"
+          }
+        ]
+      },
+      {
+        "lang": "en",
+        "text": "Check my Feishu calendar and tasks. Send a morning brief to Feishu at 8 am daily.",
+        "titles": [
+          "feishu-calendar",
+          "feishu-todo",
+          "工作晨报"
+        ],
+        "scope": [
+          {
+            "title": "feishu-calendar",
+            "kind": "goal"
+          },
+          {
+            "title": "feishu-todo",
+            "kind": "goal"
+          },
+          {
+            "title": "工作晨报",
+            "kind": "brief",
+            "target": "feishu",
+            "repeat": "daily",
+            "time": "08:00"
+          }
+        ]
+      },
+      {
+        "lang": "en",
+        "text": "Connect Feishu, WeCom, WeChat, meeting notes and Tencent Docs. Check my WeCom calendar and tasks. Send a voice morning brief to Feishu at 8 am daily.",
+        "titles": [
+          "calendar",
+          "todo",
+          "feishu",
+          "weixin",
+          "minutes",
+          "docs",
+          "voice",
+          "工作晨报"
+        ],
+        "scope": [
+          {
+            "title": "calendar",
+            "kind": "goal"
+          },
+          {
+            "title": "todo",
+            "kind": "goal"
+          },
+          {
+            "title": "feishu",
+            "kind": "goal"
+          },
+          {
+            "title": "weixin",
+            "kind": "goal"
+          },
+          {
+            "title": "minutes",
+            "kind": "goal"
+          },
+          {
+            "title": "docs",
+            "kind": "goal"
+          },
+          {
+            "title": "voice",
+            "kind": "goal"
+          },
+          {
+            "title": "工作晨报",
+            "kind": "brief",
+            "target": "feishu",
+            "repeat": "daily",
+            "time": "08:00"
+          }
+        ]
+      },
+      {
+        "lang": "zh",
         "text": "请帮忙把企业微信与飞书接上",
         "titles": [
           "wecom",
           "feishu"
+        ],
+        "scope": [
+          {
+            "title": "wecom",
+            "kind": "goal"
+          },
+          {
+            "title": "feishu",
+            "kind": "goal"
+          }
         ]
       },
       {
+        "lang": "zh",
         "text": "Connect Feishu and WeCom",
         "titles": [
           "wecom",
           "feishu"
+        ],
+        "scope": [
+          {
+            "title": "wecom",
+            "kind": "goal"
+          },
+          {
+            "title": "feishu",
+            "kind": "goal"
+          }
         ]
       },
       {
+        "lang": "zh",
         "text": "工作日早上八点把晨报发到飞书",
         "titles": [
           "工作晨报"
+        ],
+        "scope": [
+          {
+            "title": "工作晨报",
+            "kind": "brief",
+            "target": "feishu",
+            "repeat": "weekdays",
+            "time": "08:00"
+          }
         ]
       },
       {
+        "lang": "zh",
         "text": "先查企微日程和待办，以后工作日早八点把晨报发到飞书",
         "titles": [
           "calendar",
           "todo",
           "工作晨报"
+        ],
+        "scope": [
+          {
+            "title": "calendar",
+            "kind": "goal"
+          },
+          {
+            "title": "todo",
+            "kind": "goal"
+          },
+          {
+            "title": "工作晨报",
+            "kind": "brief",
+            "target": "feishu",
+            "repeat": "weekdays",
+            "time": "08:00"
+          }
         ]
       },
       {
+        "lang": "zh",
         "text": "帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。",
         "titles": [
           "calendar",
@@ -338,57 +667,82 @@
           "feishu",
           "weixin",
           "工作晨报"
+        ],
+        "scope": [
+          {
+            "title": "calendar",
+            "kind": "goal"
+          },
+          {
+            "title": "todo",
+            "kind": "goal"
+          },
+          {
+            "title": "feishu",
+            "kind": "goal"
+          },
+          {
+            "title": "weixin",
+            "kind": "goal"
+          },
+          {
+            "title": "工作晨报",
+            "kind": "brief",
+            "target": "feishu",
+            "repeat": "weekdays",
+            "time": "08:00"
+          }
         ]
       }
     ],
     "steps": [
       {
         "name": "before-install",
-        "elapsedMs": 6
+        "elapsedMs": 9
       },
       {
         "name": "host-ready",
-        "elapsedMs": 2166
+        "elapsedMs": 2544
       },
       {
         "name": "panel-open",
-        "elapsedMs": 6447
+        "elapsedMs": 7129
       },
       {
         "name": "workspace-ready",
-        "elapsedMs": 6925
+        "elapsedMs": 7614
       },
       {
         "name": "read-only-previews-complete",
-        "elapsedMs": 21025
+        "elapsedMs": 29998
       },
       {
         "name": "begin-three-account-request",
-        "elapsedMs": 21485
+        "elapsedMs": 30480
       },
       {
         "name": "request-saved",
-        "elapsedMs": 21906
+        "elapsedMs": 30913
       },
       {
         "name": "request-identity",
-        "elapsedMs": 30520
+        "elapsedMs": 39727
       },
       {
         "name": "identity-shown",
-        "elapsedMs": 30740
+        "elapsedMs": 39950
       },
       {
         "name": "enter-identity",
-        "elapsedMs": 32251
+        "elapsedMs": 41534
       },
       {
         "name": "confirm-identity",
-        "elapsedMs": 32274
+        "elapsedMs": 41564
       },
       {
         "name": "first-result",
-        "elapsedMs": 32680
+        "elapsedMs": 42180
       }
     ],
     "calendarReadsBeforeEmptyCases": 1,
@@ -426,178 +780,193 @@
       "triggerWhileBrowserClosed": true,
       "testDeliveryAttempts": 1,
       "testDeliveryState": "unknown",
-      "originalTrigger": "trigger-1835f9043ca65c3e69870ab2162c5ede195d5ef3846028bf52d80de820266bc3",
+      "originalTrigger": "trigger-cb85eebee0767199d44a21b2d4a75614d3cdcf20bb0f082c9416dd700d685dc5",
       "scheduleTriggers": 1,
-      "scheduleId": "plan-e28d9733-44a8-4bf1-887e-b206cbe64354",
-      "stopped": "5b523b8f-933b-4fdf-a607-ae406b33d81f",
+      "scheduleId": "plan-a9712d10-a1be-43bd-9104-e1f5787da112",
+      "stopped": "b6502aeb-a197-4abc-a9f6-81c42b79c736",
       "planAfterStop": "active",
       "modelRequests": 2
     },
-    "keyboard": [{"target":"install-open","tabs":19},
-    {"target":"install-continue","tabs":7},
-    {"target":"quick-create","tabs":3},
-    {"target":"desktop-compose","tabs":5},
-    {"target":"desktop-send","tabs":1},
-    {"target":"goal-cancel","tabs":3},
-    {"target":"desktop-compose","tabs":5},
-    {"target":"goal-edit","tabs":9},
-    {"target":"desktop-compose","tabs":5},
-    {"target":"goal-cancel","tabs":3},
-    {"target":"完整接入","tabs":1},
-    {"target":"goal-cancel","tabs":3},
-    {"target":"只查企微日程","tabs":2},
-    {"target":"goal-cancel","tabs":3},
-    {"target":"只用飞书","tabs":3},
-    {"target":"goal-cancel","tabs":3},
-    {"target":"含语音和资料","tabs":4},
-    {"target":"goal-cancel","tabs":3},
-    {"target":"desktop-compose","tabs":5},
-    {"target":"goal-cancel","tabs":3},
-    {"target":"desktop-compose","tabs":5},
-    {"target":"goal-cancel","tabs":3},
-    {"target":"desktop-compose","tabs":5},
-    {"target":"goal-cancel","tabs":3},
-    {"target":"desktop-compose","tabs":5},
-    {"target":"desktop-send","tabs":1},
-    {"target":"goal-cancel","tabs":3},
-    {"target":"desktop-compose","tabs":5},
-    {"target":"desktop-send","tabs":1},
-    {"target":"goal-commit","tabs":1},
-    {"target":"wecom-read-calendar","tabs":9},
-    {"target":"wecom-read-calendar","tabs":9},
-    {"target":"wecom-read-organization","tabs":1},
-    {"target":"wecom-read-confirm","tabs":1},
-    {"target":"todo-progress","tabs":26},
-    {"target":"goal-toggle-todo","tabs":1},
-    {"target":"goal-later","tabs":3},
-    {"target":"goal-later","tabs":2},
-    {"target":"nav-preferences","tabs":4},
-    {"target":"nav-preferences","tabs":0},
-    {"target":"pref-name","tabs":5},
-    {"target":"pref-minutes","tabs":2},
-    {"target":"pref-error","tabs":4},
-    {"target":"pref-minutes","tabs":0},
-    {"target":"pref-tab-source","tabs":6},
-    {"target":"pref-todoFilter","tabs":7},
-    {"target":"pref-tab-voice","tabs":6},
-    {"target":"pref-engine","tabs":3},
-    {"target":"pref-voice","tabs":1},
-    {"target":"pref-speed","tabs":1},
-    {"target":"pref-tab-model","tabs":4},
-    {"target":"pref-maxRequests","tabs":6},
-    {"target":"pref-tab-advanced","tabs":5},
-    {"target":"pref-retention","tabs":9},
-    {"target":"pref-tab-basic","tabs":13},
-    {"target":"pref-review","tabs":12},
-    {"target":"pref-confirm","tabs":0},
-    {"target":"pref-cancel","tabs":15},
-    {"target":"goal-brief","tabs":4},
-    {"target":"morning-load","tabs":10},
-    {"target":"studio-channel","tabs":5},
-    {"target":"morning-load","tabs":2},
-    {"target":"morning-save","tabs":1},
-    {"target":"morning-save","tabs":0},
-    {"target":"nav-apps","tabs":19},
-    {"target":"studio-retry","tabs":7},
-    {"target":"studio-search","tabs":2},
-    {"target":"studio-search","tabs":0},
-    {"target":"studio-search","tabs":0},
-    {"target":"app-try-builtin:daily-planning","tabs":2},
-    {"target":"studio-confirm","tabs":1},
-    {"target":"studio-example","tabs":12},
-    {"target":"studio-compose","tabs":1},
-    {"target":"studio-source-calendar","tabs":4},
-    {"target":"studio-save","tabs":21},
-    {"target":"studio-publish","tabs":26},
-    {"target":"studio-schedule","tabs":1},
-    {"target":"nav-tasks","tabs":48},
-    {"target":"task-skill","tabs":2},
-    {"target":"nav-desk","tabs":7},
-    {"target":"nav-preferences","tabs":5},
-    {"target":"pref-tab-voice","tabs":2},
-    {"target":"pref-cancel","tabs":8},
-    {"target":"goal-brief","tabs":4},
-    {"target":"morning-load","tabs":9},
-    {"target":"morning-save","tabs":1},
-    {"target":"nav-apps","tabs":17},
-    {"target":"studio-morning","tabs":7},
-    {"target":"app-tasks-builtin:daily-planning","tabs":6},
-    {"target":"nav-preferences","tabs":5},
-    {"target":"pref-tab-voice","tabs":2},
-    {"target":"pref-cancel","tabs":8},
-    {"target":"goal-brief","tabs":4},
-    {"target":"morning-load","tabs":9},
-    {"target":"morning-save","tabs":1},
-    {"target":"nav-apps","tabs":17},
-    {"target":"studio-morning","tabs":7},
-    {"target":"app-tasks-builtin:daily-planning","tabs":6},
-    {"target":"nav-desk","tabs":7},
-    {"target":"desktop-compose","tabs":7},
-    {"target":"desktop-send","tabs":1},
-    {"target":"goal-commit","tabs":1},
-    {"target":"wecom-read-calendar","tabs":1},
-    {"target":"wecom-read-confirm","tabs":2},
-    {"target":"desktop-compose","tabs":6},
-    {"target":"desktop-send","tabs":1},
-    {"target":"goal-commit","tabs":1},
-    {"target":"wecom-read-calendar","tabs":1},
-    {"target":"wecom-read-confirm","tabs":2},
-    {"target":"含语音和资料","tabs":26},
-    {"target":"goal-commit","tabs":1},
-    {"target":"goal-later","tabs":2},
-    {"target":"goal-later","tabs":2},
-    {"target":"goal-later","tabs":3},
-    {"target":"goal-later","tabs":2},
-    {"target":"sample-reference","tabs":1},
-    {"target":"sample-preview","tabs":1},
-    {"target":"sample-cancel","tabs":1},
-    {"target":"sample-preview","tabs":2},
-    {"target":"sample-restore","tabs":2},
-    {"target":"sample-preview","tabs":2},
-    {"target":"sample-confirm","tabs":2},
-    {"target":"sample-reference","tabs":1},
-    {"target":"sample-preview","tabs":1},
-    {"target":"sample-confirm","tabs":2},
-    {"target":"morning-text","tabs":3},
-    {"target":"goal-brief","tabs":1},
-    {"target":"install-open","tabs":19},
-    {"target":"install-continue","tabs":5},
-    {"target":"quick-create","tabs":3},
-    {"target":"含语音和资料","tabs":27},
-    {"target":"goal-commit","tabs":1},
-    {"target":"goal-later","tabs":2},
-    {"target":"goal-later","tabs":2},
-    {"target":"goal-later","tabs":3},
-    {"target":"goal-later","tabs":2},
-    {"target":"sample-reference","tabs":1},
-    {"target":"sample-preview","tabs":1},
-    {"target":"sample-cancel","tabs":1},
-    {"target":"sample-preview","tabs":2},
-    {"target":"sample-restore","tabs":2},
-    {"target":"sample-preview","tabs":2},
-    {"target":"sample-confirm","tabs":2},
-    {"target":"sample-reference","tabs":1},
-    {"target":"sample-preview","tabs":1},
-    {"target":"sample-confirm","tabs":2},
-    {"target":"morning-text","tabs":3},
-    {"target":"goal-brief","tabs":1},
-    {"target":"nav-tasks","tabs":18},
-    {"target":"nav-tasks","tabs":3},
-    {"target":"task-skill","tabs":2},
-    {"target":"task-skill","tabs":2},
-    {"target":"pending-receipt","tabs":27},
-    {"target":"nav-tasks","tabs":3},
-    {"target":"nav-apps","tabs":6},
-    {"target":"app-tasks-builtin:daily-planning","tabs":10},
-    {"target":"task-skill","tabs":2},
-    {"target":"pending-receipt","tabs":27},
-    {"target":"task-plan","tabs":13},
-    {"target":"task-pause","tabs":3},
-    {"target":"task-resume","tabs":1},
-    {"target":"review-resume","tabs":9},
-    {"target":"confirm-resume","tabs":1},
-    {"target":"task-stop","tabs":21},
-    {"target":"task-stop-confirm","tabs":1}]
+    "weeklyNavigation": {
+      "tabsToHeaderButton": 5,
+      "tabsToTasks": 1,
+      "enterPresses": 2
+    },
+    "keyboard": [{"target":"install-open","tabs":19,"order":["BODY","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","DIV","DIV","BUTTON","nav-preferences","pa24-content","quick-existing","install-open"]},
+    {"target":"install-continue","tabs":8,"order":["BODY","install-open","install-refresh","install-plugin-wecom","install-plugin-feishu","BODY","install-plugin-wecom","install-plugin-feishu","install-continue"]},
+    {"target":"quick-create","tabs":3,"order":["quick-title","quick-existing","quick-back","quick-create"]},
+    {"target":"desktop-compose","tabs":5,"order":["BODY","desktop-example-0","desktop-example-1","desktop-example-2","desktop-example-3","desktop-compose"]},
+    {"target":"desktop-send","tabs":1,"order":["desktop-compose","desktop-send"]},
+    {"target":"goal-cancel","tabs":3,"order":["goal-preview","goal-commit","goal-edit","goal-cancel"]},
+    {"target":"desktop-compose","tabs":0,"order":["desktop-compose"]},
+    {"target":"goal-edit","tabs":9,"order":["BODY","nav-desk","nav-apps","nav-tasks","nav-records","nav-preferences","desktop-refresh","pa24-content","goal-commit","goal-edit"]},
+    {"target":"desktop-compose","tabs":0,"order":["desktop-compose"]},
+    {"target":"goal-cancel","tabs":3,"order":["goal-preview","goal-commit","goal-edit","goal-cancel"]},
+    {"target":"完整接入","tabs":4,"order":["desktop-compose","desktop-example-3","desktop-example-2","desktop-example-1","desktop-example-0"]},
+    {"target":"goal-cancel","tabs":3,"order":["goal-preview","goal-commit","goal-edit","goal-cancel"]},
+    {"target":"只查企微日程","tabs":3,"order":["desktop-compose","desktop-example-3","desktop-example-2","desktop-example-1"]},
+    {"target":"goal-cancel","tabs":3,"order":["goal-preview","goal-commit","goal-edit","goal-cancel"]},
+    {"target":"只用飞书","tabs":2,"order":["desktop-compose","desktop-example-3","desktop-example-2"]},
+    {"target":"goal-cancel","tabs":3,"order":["goal-preview","goal-commit","goal-edit","goal-cancel"]},
+    {"target":"含语音和资料","tabs":1,"order":["desktop-compose","desktop-example-3"]},
+    {"target":"goal-cancel","tabs":3,"order":["goal-preview","goal-commit","goal-edit","goal-cancel"]},
+    {"target":"Full setup","tabs":8,"order":["BODY","nav-desk","nav-apps","nav-tasks","nav-records","nav-preferences","desktop-refresh","pa24-content","desktop-example-0"]},
+    {"target":"goal-cancel","tabs":3,"order":["goal-preview","goal-commit","goal-edit","goal-cancel"]},
+    {"target":"WeCom calendar","tabs":3,"order":["desktop-compose","desktop-example-3","desktop-example-2","desktop-example-1"]},
+    {"target":"goal-cancel","tabs":3,"order":["goal-preview","goal-commit","goal-edit","goal-cancel"]},
+    {"target":"Feishu only","tabs":2,"order":["desktop-compose","desktop-example-3","desktop-example-2"]},
+    {"target":"goal-cancel","tabs":3,"order":["goal-preview","goal-commit","goal-edit","goal-cancel"]},
+    {"target":"Voice and files","tabs":1,"order":["desktop-compose","desktop-example-3"]},
+    {"target":"goal-commit","tabs":1,"order":["goal-preview","goal-commit"]},
+    {"target":"goal-cancel","tabs":2,"order":["goal-commit","goal-edit","goal-cancel"]},
+    {"target":"desktop-compose","tabs":12,"order":["BODY","nav-desk","nav-apps","nav-tasks","nav-records","nav-preferences","desktop-refresh","pa24-content","desktop-example-0","desktop-example-1","desktop-example-2","desktop-example-3","desktop-compose"]},
+    {"target":"goal-cancel","tabs":3,"order":["goal-preview","goal-commit","goal-edit","goal-cancel"]},
+    {"target":"desktop-compose","tabs":0,"order":["desktop-compose"]},
+    {"target":"goal-cancel","tabs":3,"order":["goal-preview","goal-commit","goal-edit","goal-cancel"]},
+    {"target":"desktop-compose","tabs":0,"order":["desktop-compose"]},
+    {"target":"goal-cancel","tabs":3,"order":["goal-preview","goal-commit","goal-edit","goal-cancel"]},
+    {"target":"desktop-compose","tabs":0,"order":["desktop-compose"]},
+    {"target":"desktop-send","tabs":1,"order":["desktop-compose","desktop-send"]},
+    {"target":"goal-cancel","tabs":3,"order":["goal-preview","goal-commit","goal-edit","goal-cancel"]},
+    {"target":"desktop-compose","tabs":0,"order":["desktop-compose"]},
+    {"target":"desktop-send","tabs":1,"order":["desktop-compose","desktop-send"]},
+    {"target":"goal-commit","tabs":1,"order":["goal-preview","goal-commit"]},
+    {"target":"wecom-read-calendar","tabs":9,"order":["BODY","nav-desk","nav-apps","nav-tasks","nav-records","nav-preferences","desktop-refresh","desktop-undo","pa24-content","wecom-read-calendar"]},
+    {"target":"wecom-read-calendar","tabs":9,"order":["BODY","nav-desk","nav-apps","nav-tasks","nav-records","nav-preferences","desktop-refresh","desktop-undo","pa24-content","wecom-read-calendar"]},
+    {"target":"wecom-read-organization","tabs":1,"order":["BODY","wecom-read-organization"]},
+    {"target":"wecom-read-confirm","tabs":1,"order":["wecom-read-organization","wecom-read-confirm"]},
+    {"target":"todo-progress","tabs":26,"order":["BODY","nav-desk","nav-apps","nav-tasks","nav-records","nav-preferences","desktop-refresh","desktop-undo","pa24-content","wecom-read-todo","goal-later","SUMMARY","desktop-example-0","desktop-example-1","desktop-example-2","desktop-example-3","desktop-compose","desktop-apps","desktop-new","BUTTON","nav-accounts","desktop-chat","BUTTON","BUTTON","BUTTON","SUMMARY","SUMMARY"]},
+    {"target":"goal-toggle-todo","tabs":1,"order":["SUMMARY","goal-toggle-todo"]},
+    {"target":"goal-later","tabs":3,"order":["goal-current","BUTTON","BUTTON","goal-later"]},
+    {"target":"goal-later","tabs":2,"order":["goal-current","BUTTON","goal-later"]},
+    {"target":"nav-preferences","tabs":4,"order":["goal-current","pa24-content","desktop-undo","desktop-refresh","nav-preferences"]},
+    {"target":"nav-preferences","tabs":0,"order":["nav-preferences"]},
+    {"target":"pref-name","tabs":5,"order":["pref-tab-basic","pref-tab-source","pref-tab-voice","pref-tab-model","pref-tab-advanced","pref-name"]},
+    {"target":"pref-minutes","tabs":2,"order":["pref-name","pref-timeZone","pref-minutes"]},
+    {"target":"pref-error","tabs":4,"order":["pref-minutes","pref-reminder","pref-quiet","BUTTON","pref-error"]},
+    {"target":"pref-minutes","tabs":0,"order":["pref-minutes"]},
+    {"target":"pref-tab-source","tabs":6,"order":["pref-minutes","pref-timeZone","pref-name","pref-tab-advanced","pref-tab-model","pref-tab-voice","pref-tab-source"]},
+    {"target":"pref-todoFilter","tabs":7,"order":["pref-tab-source","pref-tab-voice","pref-tab-model","pref-tab-advanced","pref-calendar","pref-todo","pref-notify","pref-todoFilter"]},
+    {"target":"pref-tab-voice","tabs":6,"order":["pref-todoFilter","pref-notify","pref-todo","pref-calendar","pref-tab-advanced","pref-tab-model","pref-tab-voice"]},
+    {"target":"pref-engine","tabs":3,"order":["pref-tab-voice","pref-tab-model","pref-tab-advanced","pref-engine"]},
+    {"target":"pref-voice","tabs":1,"order":["pref-engine","pref-voice"]},
+    {"target":"pref-speed","tabs":1,"order":["pref-voice","pref-speed"]},
+    {"target":"pref-tab-model","tabs":4,"order":["pref-speed","pref-voice","pref-engine","pref-tab-advanced","pref-tab-model"]},
+    {"target":"pref-maxRequests","tabs":6,"order":["pref-tab-model","pref-tab-advanced","pref-provider-memo","pref-model-memo","pref-period","pref-currency","pref-maxRequests"]},
+    {"target":"pref-tab-advanced","tabs":5,"order":["pref-maxRequests","pref-currency","pref-period","pref-model-memo","pref-provider-memo","pref-tab-advanced"]},
+    {"target":"pref-retention","tabs":9,"order":["pref-tab-advanced","pref-role-memo","pref-role-tasks","pref-role-calendar","pref-role-reminders","pref-role-handwriting","pref-role-digest","pref-role-skill","pref-workers","pref-retention"]},
+    {"target":"pref-tab-basic","tabs":13,"order":["pref-retention","pref-workers","pref-role-skill","pref-role-digest","pref-role-handwriting","pref-role-reminders","pref-role-calendar","pref-role-tasks","pref-role-memo","pref-tab-advanced","pref-tab-model","pref-tab-voice","pref-tab-source","pref-tab-basic"]},
+    {"target":"pref-review","tabs":12,"order":["pref-tab-basic","pref-tab-source","pref-tab-voice","pref-tab-model","pref-tab-advanced","pref-name","pref-timeZone","pref-minutes","pref-reminder","pref-quiet","BUTTON","pref-cancel","pref-review"]},
+    {"target":"pref-confirm","tabs":0,"order":["pref-confirm"]},
+    {"target":"pref-cancel","tabs":15,"order":["BODY","BODY","BUTTON","pref-tab-basic","pref-tab-source","pref-tab-voice","pref-tab-model","pref-tab-advanced","pref-name","pref-timeZone","pref-minutes","pref-reminder","pref-quiet","BUTTON","BUTTON","pref-cancel"]},
+    {"target":"goal-brief","tabs":4,"order":["nav-preferences","desktop-refresh","desktop-undo","pa24-content","goal-brief"]},
+    {"target":"morning-load","tabs":10,"order":["goal-brief","SELECT","studio-time","studio-time","studio-time","studio-time","INPUT","studio-channel","INPUT","SUMMARY","morning-load"]},
+    {"target":"studio-channel","tabs":5,"order":["BODY","morning-save","morning-load","SUMMARY","INPUT","studio-channel"]},
+    {"target":"morning-load","tabs":2,"order":["studio-channel","SUMMARY","morning-load"]},
+    {"target":"morning-save","tabs":1,"order":["BODY","morning-save"]},
+    {"target":"morning-save","tabs":0,"order":["morning-save"]},
+    {"target":"nav-apps","tabs":19,"order":["BODY","SUMMARY","morning-save","morning-load","SUMMARY","studio-channel","INPUT","studio-time","studio-time","studio-time","studio-time","SELECT","goal-brief","pa24-content","desktop-undo","desktop-refresh","nav-preferences","nav-records","nav-tasks","nav-apps"]},
+    {"target":"studio-retry","tabs":7,"order":["pa24-content","studio-new","nav-accounts","BUTTON","studio-request","studio-example","studio-search","studio-retry"]},
+    {"target":"studio-search","tabs":2,"order":["BODY","studio-morning","studio-search"]},
+    {"target":"studio-search","tabs":0,"order":["studio-search"]},
+    {"target":"studio-search","tabs":0,"order":["studio-search"]},
+    {"target":"app-try-builtin:daily-planning","tabs":2,"order":["studio-search","studio-morning","app-try-builtin:daily-planning"]},
+    {"target":"studio-confirm","tabs":1,"order":["studio-preview","studio-confirm"]},
+    {"target":"studio-example","tabs":12,"order":["BODY","BUTTON","BUTTON","studio-try","SUMMARY","studio-copy","SUMMARY","app-tasks-builtin:daily-planning","app-schedule-builtin:daily-planning","app-try-builtin:daily-planning","studio-morning","studio-search","studio-example"]},
+    {"target":"studio-compose","tabs":1,"order":["studio-example","studio-compose"]},
+    {"target":"studio-source-calendar","tabs":4,"order":["studio-editor","studio-title","studio-goal","SELECT","studio-source-calendar"]},
+    {"target":"studio-save","tabs":21,"order":["studio-source-calendar","studio-source-todo","studio-steps","studio-output","SUMMARY","SELECT","studio-time","studio-time","studio-time","studio-time","INPUT","INPUT","INPUT","INPUT","INPUT","INPUT","INPUT","INPUT","studio-channel","INPUT","BUTTON","studio-save"]},
+    {"target":"studio-publish","tabs":26,"order":["BODY","studio-title","studio-goal","SELECT","studio-source-calendar","studio-source-todo","studio-steps","studio-output","SUMMARY","SELECT","studio-time","studio-time","studio-time","studio-time","INPUT","INPUT","INPUT","INPUT","INPUT","INPUT","INPUT","INPUT","studio-channel","INPUT","BUTTON","studio-try","studio-publish"]},
+    {"target":"studio-schedule","tabs":1,"order":["BODY","studio-schedule"]},
+    {"target":"studio-nav","tabs":5,"order":["BODY","BUTTON","studio-grant","studio-access","BUTTON","studio-nav"]},
+    {"target":"nav-tasks","tabs":1,"order":["nav-apps","nav-tasks"]},
+    {"target":"task-skill","tabs":2,"order":["pa24-content","BUTTON","task-skill"]},
+    {"target":"nav-desk","tabs":7,"order":["pa24-content","desktop-refresh","desktop-manual","nav-preferences","nav-records","nav-tasks","nav-apps","nav-desk"]},
+    {"target":"nav-preferences","tabs":5,"order":["BODY","nav-desk","nav-apps","nav-tasks","nav-records","nav-preferences"]},
+    {"target":"pref-tab-voice","tabs":2,"order":["pref-tab-basic","pref-tab-source","pref-tab-voice"]},
+    {"target":"pref-cancel","tabs":8,"order":["pref-tab-voice","pref-tab-model","pref-tab-advanced","pref-engine","pref-voice","pref-speed","BUTTON","BUTTON","pref-cancel"]},
+    {"target":"goal-brief","tabs":4,"order":["nav-preferences","desktop-refresh","desktop-undo","pa24-content","goal-brief"]},
+    {"target":"morning-load","tabs":9,"order":["goal-brief","SELECT","studio-time","studio-time","studio-time","studio-time","INPUT","studio-channel","SUMMARY","morning-load"]},
+    {"target":"morning-save","tabs":1,"order":["BODY","morning-save"]},
+    {"target":"nav-apps","tabs":17,"order":["morning-save","morning-load","SUMMARY","studio-channel","INPUT","studio-time","studio-time","studio-time","studio-time","SELECT","goal-brief","pa24-content","desktop-undo","desktop-refresh","nav-preferences","nav-records","nav-tasks","nav-apps"]},
+    {"target":"studio-morning","tabs":7,"order":["pa24-content","studio-new","nav-accounts","BUTTON","studio-request","studio-example","studio-search","studio-morning"]},
+    {"target":"app-tasks-builtin:daily-planning","tabs":6,"order":["studio-editor","SUMMARY","app-tasks-managed","app-schedule-managed","app-try-managed","BUTTON","app-tasks-builtin:daily-planning"]},
+    {"target":"nav-preferences","tabs":5,"order":["BODY","nav-desk","nav-apps","nav-tasks","nav-records","nav-preferences"]},
+    {"target":"pref-tab-voice","tabs":2,"order":["pref-tab-basic","pref-tab-source","pref-tab-voice"]},
+    {"target":"pref-cancel","tabs":8,"order":["pref-tab-voice","pref-tab-model","pref-tab-advanced","pref-engine","pref-voice","pref-speed","BUTTON","BUTTON","pref-cancel"]},
+    {"target":"goal-brief","tabs":4,"order":["nav-preferences","desktop-refresh","desktop-undo","pa24-content","goal-brief"]},
+    {"target":"morning-load","tabs":9,"order":["goal-brief","SELECT","studio-time","studio-time","studio-time","studio-time","INPUT","studio-channel","SUMMARY","morning-load"]},
+    {"target":"morning-save","tabs":1,"order":["BODY","morning-save"]},
+    {"target":"nav-apps","tabs":17,"order":["morning-save","morning-load","SUMMARY","studio-channel","INPUT","studio-time","studio-time","studio-time","studio-time","SELECT","goal-brief","pa24-content","desktop-undo","desktop-refresh","nav-preferences","nav-records","nav-tasks","nav-apps"]},
+    {"target":"studio-morning","tabs":7,"order":["pa24-content","studio-new","nav-accounts","BUTTON","studio-request","studio-example","studio-search","studio-morning"]},
+    {"target":"app-tasks-builtin:daily-planning","tabs":6,"order":["studio-editor","SUMMARY","app-tasks-managed","app-schedule-managed","app-try-managed","BUTTON","app-tasks-builtin:daily-planning"]},
+    {"target":"nav-desk","tabs":7,"order":["pa24-content","desktop-refresh","desktop-manual","nav-preferences","nav-records","nav-tasks","nav-apps","nav-desk"]},
+    {"target":"desktop-compose","tabs":14,"order":["nav-desk","nav-apps","nav-tasks","nav-records","nav-preferences","desktop-refresh","desktop-undo","pa24-content","goal-brief","SUMMARY","desktop-example-0","desktop-example-1","desktop-example-2","desktop-example-3","desktop-compose"]},
+    {"target":"desktop-send","tabs":1,"order":["desktop-compose","desktop-send"]},
+    {"target":"goal-commit","tabs":1,"order":["goal-preview","goal-commit"]},
+    {"target":"wecom-read-calendar","tabs":1,"order":["goal-current","wecom-read-calendar"]},
+    {"target":"wecom-read-confirm","tabs":2,"order":["BODY","wecom-read-organization","wecom-read-confirm"]},
+    {"target":"desktop-compose","tabs":6,"order":["BODY","SUMMARY","desktop-example-0","desktop-example-1","desktop-example-2","desktop-example-3","desktop-compose"]},
+    {"target":"desktop-send","tabs":1,"order":["desktop-compose","desktop-send"]},
+    {"target":"goal-commit","tabs":1,"order":["goal-preview","goal-commit"]},
+    {"target":"wecom-read-calendar","tabs":1,"order":["goal-current","wecom-read-calendar"]},
+    {"target":"wecom-read-confirm","tabs":2,"order":["BODY","wecom-read-organization","wecom-read-confirm"]},
+    {"target":"含语音和资料","tabs":26,"order":["BODY","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","DIV","DIV","BUTTON","nav-desk","nav-apps","nav-tasks","nav-records","nav-preferences","desktop-refresh","pa24-content","desktop-example-0","desktop-example-1","desktop-example-2","desktop-example-3"]},
+    {"target":"goal-commit","tabs":1,"order":["goal-preview","goal-commit"]},
+    {"target":"goal-later","tabs":2,"order":["goal-current","wecom-read-calendar","goal-later"]},
+    {"target":"goal-later","tabs":2,"order":["goal-current","wecom-read-todo","goal-later"]},
+    {"target":"goal-later","tabs":3,"order":["goal-current","BUTTON","BUTTON","goal-later"]},
+    {"target":"goal-later","tabs":2,"order":["goal-current","BUTTON","goal-later"]},
+    {"target":"sample-reference","tabs":1,"order":["goal-current","sample-reference"]},
+    {"target":"sample-preview","tabs":1,"order":["sample-reference","sample-preview"]},
+    {"target":"sample-cancel","tabs":1,"order":["BODY","sample-cancel"]},
+    {"target":"sample-preview","tabs":2,"order":["BODY","goal-later","sample-preview"]},
+    {"target":"sample-restore","tabs":2,"order":["BODY","sample-cancel","sample-restore"]},
+    {"target":"sample-preview","tabs":2,"order":["BODY","goal-later","sample-preview"]},
+    {"target":"sample-confirm","tabs":2,"order":["BODY","sample-back","sample-confirm"]},
+    {"target":"sample-reference","tabs":1,"order":["BODY","sample-reference"]},
+    {"target":"sample-preview","tabs":1,"order":["sample-reference","sample-preview"]},
+    {"target":"sample-confirm","tabs":2,"order":["BODY","sample-back","sample-confirm"]},
+    {"target":"morning-text","tabs":3,"order":["BODY","SUMMARY","morning-configure-voice","morning-text"]},
+    {"target":"goal-brief","tabs":1,"order":["goal-current","goal-brief"]},
+    {"target":"install-open","tabs":19,"order":["BODY","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","DIV","DIV","BUTTON","nav-preferences","pa24-content","quick-existing","install-open"]},
+    {"target":"install-continue","tabs":5,"order":["BODY","install-open","install-refresh","install-plugin-wecom","install-plugin-feishu","install-continue"]},
+    {"target":"quick-create","tabs":3,"order":["quick-title","quick-existing","quick-back","quick-create"]},
+    {"target":"含语音和资料","tabs":27,"order":["BODY","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","DIV","DIV","DIV","BUTTON","nav-desk","nav-apps","nav-tasks","nav-records","nav-preferences","desktop-refresh","pa24-content","desktop-example-0","desktop-example-1","desktop-example-2","desktop-example-3"]},
+    {"target":"goal-commit","tabs":1,"order":["goal-preview","goal-commit"]},
+    {"target":"goal-later","tabs":2,"order":["goal-current","wecom-read-calendar","goal-later"]},
+    {"target":"goal-later","tabs":2,"order":["goal-current","wecom-read-todo","goal-later"]},
+    {"target":"goal-later","tabs":3,"order":["goal-current","BUTTON","BUTTON","goal-later"]},
+    {"target":"goal-later","tabs":2,"order":["goal-current","BUTTON","goal-later"]},
+    {"target":"sample-reference","tabs":1,"order":["goal-current","sample-reference"]},
+    {"target":"sample-preview","tabs":1,"order":["sample-reference","sample-preview"]},
+    {"target":"sample-cancel","tabs":1,"order":["BODY","sample-cancel"]},
+    {"target":"sample-preview","tabs":2,"order":["BODY","goal-later","sample-preview"]},
+    {"target":"sample-restore","tabs":2,"order":["BODY","sample-cancel","sample-restore"]},
+    {"target":"sample-preview","tabs":2,"order":["BODY","goal-later","sample-preview"]},
+    {"target":"sample-confirm","tabs":2,"order":["BODY","sample-back","sample-confirm"]},
+    {"target":"sample-reference","tabs":1,"order":["BODY","sample-reference"]},
+    {"target":"sample-preview","tabs":1,"order":["sample-reference","sample-preview"]},
+    {"target":"sample-confirm","tabs":2,"order":["BODY","sample-back","sample-confirm"]},
+    {"target":"morning-text","tabs":3,"order":["BODY","SUMMARY","morning-configure-voice","morning-text"]},
+    {"target":"goal-brief","tabs":1,"order":["goal-current","goal-brief"]},
+    {"target":"nav-tasks","tabs":18,"order":["BODY","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","DIV","DIV","BUTTON","nav-desk","nav-apps","nav-tasks"]},
+    {"target":"nav-tasks","tabs":3,"order":["BODY","nav-desk","nav-apps","nav-tasks"]},
+    {"target":"task-skill","tabs":2,"order":["pa24-content","BUTTON","task-skill"]},
+    {"target":"task-skill","tabs":2,"order":["pa24-content","BUTTON","task-skill"]},
+    {"target":"pending-receipt","tabs":27,"order":["pa24-content","BUTTON","task-skill","BUTTON","BUTTON","BUTTON","task-stop","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","INPUT","SELECT","task-plan","task-plan","task-plan","SUMMARY","BUTTON","BUTTON","pa24-history-tab-runs","pa24-history-primary","INPUT","SELECT","SELECT","BUTTON","BUTTON","BUTTON"]},
+    {"target":"nav-tasks","tabs":3,"order":["BODY","nav-desk","nav-apps","nav-tasks"]},
+    {"target":"nav-apps","tabs":6,"order":["pa24-content","desktop-refresh","desktop-manual","nav-preferences","nav-records","nav-tasks","nav-apps"]},
+    {"target":"app-tasks-builtin:daily-planning","tabs":10,"order":["pa24-content","studio-new","nav-accounts","BUTTON","studio-request","studio-example","studio-search","studio-morning","app-try-builtin:daily-planning","app-schedule-builtin:daily-planning","app-tasks-builtin:daily-planning"]},
+    {"target":"task-skill","tabs":2,"order":["pa24-content","BUTTON","task-skill"]},
+    {"target":"pending-receipt","tabs":27,"order":["pa24-content","BUTTON","task-skill","BUTTON","BUTTON","BUTTON","task-stop","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","INPUT","SELECT","task-plan","task-plan","task-plan","SUMMARY","BUTTON","BUTTON","pa24-history-tab-runs","pa24-history-primary","INPUT","SELECT","SELECT","BUTTON","BUTTON","BUTTON"]},
+    {"target":"task-plan","tabs":13,"order":["BUTTON","BUTTON","BUTTON","SELECT","SELECT","INPUT","pa24-history-primary","pa24-history-tab-runs","BUTTON","BUTTON","SUMMARY","task-plan","task-plan","task-plan"]},
+    {"target":"task-pause","tabs":3,"order":["task-plan","task-plan","task-plan","task-pause"]},
+    {"target":"task-resume","tabs":1,"order":["BODY","task-resume"]},
+    {"target":"review-resume","tabs":9,"order":["BODY","BUTTON","BUTTON","BUTTON","BUTTON","SUMMARY","SUMMARY","SUMMARY","SUMMARY","INPUT"]},
+    {"target":"confirm-resume","tabs":1,"order":["INPUT","BUTTON"]},
+    {"target":"task-stop","tabs":21,"order":["BODY","SUMMARY","SUMMARY","SUMMARY","SUMMARY","SUMMARY","BUTTON","BUTTON","BUTTON","task-resume","task-pause","task-plan","task-plan","task-plan","SELECT","INPUT","BUTTON","BUTTON","BUTTON","BUTTON","BUTTON","task-stop"]},
+    {"target":"task-stop-confirm","tabs":1,"order":["task-stop","task-stop-confirm"]}]
   },
   "screens": [{"key":"install-en-1280-light","left":280,"scroll":[0,0],"overflow":0,"svg":17,"background":"rgb(249, 251, 250)","reduced":true,"targets":[["install-open",true,320,530,182,51,"rgb(18, 109, 89)"],["install-sample",true,813,176,423,399,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1152,11,100,37,"rgba(0, 0, 0, 0)"]]},
     {"key":"install-en-1280-dark","left":280,"scroll":[0,0],"overflow":0,"svg":17,"background":"rgb(23, 32, 30)","reduced":true,"targets":[["install-open",true,320,530,182,51,"rgb(118, 216, 179)"],["install-sample",true,813,176,423,399,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1152,11,100,37,"rgba(0, 0, 0, 0)"]]},
@@ -623,14 +992,14 @@
     {"key":"create-zh-1440-dark","left":280,"scroll":[0,0],"overflow":0,"svg":10,"background":"rgb(23, 32, 30)","reduced":true,"targets":[["quick-create",true,1133,521,155,47,"rgb(118, 216, 179)"],["quick-back",true,428,524,82,40,"rgba(0, 0, 0, 0)"]]},
     {"key":"create-zh-1920-light","left":280,"scroll":[0,0],"overflow":0,"svg":10,"background":"rgb(249, 251, 250)","reduced":true,"targets":[["quick-create",true,1373,533,155,47,"rgb(18, 109, 89)"],["quick-back",true,668,537,82,40,"rgba(0, 0, 0, 0)"]]},
     {"key":"create-zh-1920-dark","left":280,"scroll":[0,0],"overflow":0,"svg":10,"background":"rgb(23, 32, 30)","reduced":true,"targets":[["quick-create",true,1373,533,155,47,"rgb(118, 216, 179)"],["quick-back",true,668,537,82,40,"rgba(0, 0, 0, 0)"]]},
-    {"key":"desk-zh-1280-light","left":280,"scroll":[0,0],"overflow":0,"svg":18,"background":"rgb(249, 251, 250)","reduced":true,"targets":[["nav-desk",true,416,9,76,41,"rgb(231, 245, 238)"],["nav-apps",true,495,9,104,41,"rgba(0, 0, 0, 0)"],["nav-tasks",true,602,9,118,41,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1068,11,100,37,"rgba(0, 0, 0, 0)"],["desktop-compose",true,331,259,645,102,"rgba(0, 0, 0, 0)"],["desktop-send",true,874,371,102,40,"rgb(18, 109, 89)"],["desktop-morning",true,310,446,687,87,"rgb(255, 255, 255)"],["desktop-status",true,1047,84,208,411,"rgba(0, 0, 0, 0)"]]},
-    {"key":"desk-zh-1280-dark","left":280,"scroll":[0,0],"overflow":0,"svg":18,"background":"rgb(23, 32, 30)","reduced":true,"targets":[["nav-desk",true,416,9,76,41,"rgb(32, 63, 53)"],["nav-apps",true,495,9,104,41,"rgba(0, 0, 0, 0)"],["nav-tasks",true,602,9,118,41,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1068,11,100,37,"rgba(0, 0, 0, 0)"],["desktop-compose",true,331,259,645,102,"rgba(0, 0, 0, 0)"],["desktop-send",true,874,371,102,40,"rgb(118, 216, 179)"],["desktop-morning",true,310,446,687,87,"rgb(32, 43, 41)"],["desktop-status",true,1047,84,208,411,"rgba(0, 0, 0, 0)"]]},
+    {"key":"desk-zh-1280-light","left":280,"scroll":[0,0],"overflow":0,"svg":18,"background":"rgb(249, 251, 250)","reduced":true,"targets":[["nav-desk",true,416,9,76,41,"rgb(231, 245, 238)"],["nav-apps",true,495,9,104,41,"rgba(0, 0, 0, 0)"],["nav-tasks",true,602,9,118,41,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1068,11,100,37,"rgba(0, 0, 0, 0)"],["desktop-compose",true,331,259,645,102,"rgba(0, 0, 0, 0)"],["desktop-send",true,874,371,102,40,"rgb(18, 109, 89)"],["desktop-morning",true,310,446,687,87,"rgb(255, 255, 255)"],["desktop-status",true,1047,84,208,391,"rgba(0, 0, 0, 0)"]]},
+    {"key":"desk-zh-1280-dark","left":280,"scroll":[0,0],"overflow":0,"svg":16,"background":"rgb(23, 32, 30)","reduced":true,"targets":[["nav-desk",true,416,9,76,41,"rgb(32, 63, 53)"],["nav-apps",true,495,9,104,41,"rgba(0, 0, 0, 0)"],["nav-tasks",true,602,9,118,41,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1068,11,100,37,"rgba(0, 0, 0, 0)"],["desktop-compose",true,331,259,645,102,"rgba(0, 0, 0, 0)"],["desktop-send",true,874,371,102,40,"rgb(118, 216, 179)"],["desktop-morning",true,310,446,687,87,"rgb(32, 43, 41)"],["desktop-status",true,1047,84,208,391,"rgba(0, 0, 0, 0)"]]},
     {"key":"desk-zh-1440-light","left":280,"scroll":[0,0],"overflow":0,"svg":18,"background":"rgb(249, 251, 250)","reduced":true,"targets":[["nav-desk",true,420,9,76,41,"rgb(231, 245, 238)"],["nav-apps",true,499,9,104,41,"rgba(0, 0, 0, 0)"],["nav-tasks",true,606,9,118,41,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1224,11,100,37,"rgba(0, 0, 0, 0)"],["desktop-compose",true,337,270,753,102,"rgba(0, 0, 0, 0)"],["desktop-send",true,988,382,102,40,"rgb(18, 109, 89)"],["desktop-morning",true,315,458,797,89,"rgb(255, 255, 255)"],["desktop-status",true,1170,84,242,391,"rgba(0, 0, 0, 0)"]]},
     {"key":"desk-zh-1440-dark","left":280,"scroll":[0,0],"overflow":0,"svg":18,"background":"rgb(23, 32, 30)","reduced":true,"targets":[["nav-desk",true,420,9,76,41,"rgb(32, 63, 53)"],["nav-apps",true,499,9,104,41,"rgba(0, 0, 0, 0)"],["nav-tasks",true,606,9,118,41,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1224,11,100,37,"rgba(0, 0, 0, 0)"],["desktop-compose",true,337,270,753,102,"rgba(0, 0, 0, 0)"],["desktop-send",true,988,382,102,40,"rgb(118, 216, 179)"],["desktop-morning",true,315,458,797,89,"rgb(32, 43, 41)"],["desktop-status",true,1170,84,242,391,"rgba(0, 0, 0, 0)"]]},
     {"key":"desk-zh-1920-light","left":280,"scroll":[0,0],"overflow":0,"svg":18,"background":"rgb(249, 251, 250)","reduced":true,"targets":[["nav-desk",true,432,9,76,41,"rgb(231, 245, 238)"],["nav-apps",true,511,9,104,41,"rgba(0, 0, 0, 0)"],["nav-tasks",true,618,9,118,41,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1693,11,100,37,"rgba(0, 0, 0, 0)"],["desktop-compose",true,546,277,771,102,"rgba(0, 0, 0, 0)"],["desktop-send",true,1215,389,102,40,"rgb(18, 109, 89)"],["desktop-morning",true,524,465,815,89,"rgb(255, 255, 255)"],["desktop-status",true,1548,84,279,391,"rgba(0, 0, 0, 0)"]]},
     {"key":"desk-zh-1920-dark","left":280,"scroll":[0,0],"overflow":0,"svg":18,"background":"rgb(23, 32, 30)","reduced":true,"targets":[["nav-desk",true,432,9,76,41,"rgb(32, 63, 53)"],["nav-apps",true,511,9,104,41,"rgba(0, 0, 0, 0)"],["nav-tasks",true,618,9,118,41,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1693,11,100,37,"rgba(0, 0, 0, 0)"],["desktop-compose",true,546,277,771,102,"rgba(0, 0, 0, 0)"],["desktop-send",true,1215,389,102,40,"rgb(118, 216, 179)"],["desktop-morning",true,524,465,815,89,"rgb(32, 43, 41)"],["desktop-status",true,1548,84,279,391,"rgba(0, 0, 0, 0)"]]},
-    {"key":"desk-en-1280-light","left":280,"scroll":[0,0],"overflow":0,"svg":18,"background":"rgb(249, 251, 250)","reduced":true,"targets":[["nav-desk",true,403,9,108,41,"rgb(231, 245, 238)"],["nav-apps",true,514,9,82,41,"rgba(0, 0, 0, 0)"],["nav-tasks",true,599,9,148,41,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1047,11,100,37,"rgba(0, 0, 0, 0)"],["desktop-compose",true,331,259,645,102,"rgba(0, 0, 0, 0)"],["desktop-send",true,837,371,139,40,"rgb(18, 109, 89)"],["desktop-morning",true,310,446,687,87,"rgb(255, 255, 255)"],["desktop-status",true,1047,84,208,411,"rgba(0, 0, 0, 0)"]]},
-    {"key":"desk-en-1280-dark","left":280,"scroll":[0,0],"overflow":0,"svg":18,"background":"rgb(23, 32, 30)","reduced":true,"targets":[["nav-desk",true,403,9,108,41,"rgb(32, 63, 53)"],["nav-apps",true,514,9,82,41,"rgba(0, 0, 0, 0)"],["nav-tasks",true,599,9,148,41,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1047,11,100,37,"rgba(0, 0, 0, 0)"],["desktop-compose",true,331,259,645,102,"rgba(0, 0, 0, 0)"],["desktop-send",true,837,371,139,40,"rgb(118, 216, 179)"],["desktop-morning",true,310,446,687,87,"rgb(32, 43, 41)"],["desktop-status",true,1047,84,208,411,"rgba(0, 0, 0, 0)"]]},
+    {"key":"desk-en-1280-light","left":280,"scroll":[0,0],"overflow":0,"svg":18,"background":"rgb(249, 251, 250)","reduced":true,"targets":[["nav-desk",true,403,9,108,41,"rgb(231, 245, 238)"],["nav-apps",true,514,9,82,41,"rgba(0, 0, 0, 0)"],["nav-tasks",true,599,9,148,41,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1047,11,100,37,"rgba(0, 0, 0, 0)"],["desktop-compose",true,331,259,645,102,"rgba(0, 0, 0, 0)"],["desktop-send",true,837,371,139,40,"rgb(18, 109, 89)"],["desktop-morning",true,310,446,687,87,"rgb(255, 255, 255)"],["desktop-status",true,1047,84,208,391,"rgba(0, 0, 0, 0)"]]},
+    {"key":"desk-en-1280-dark","left":280,"scroll":[0,0],"overflow":0,"svg":18,"background":"rgb(23, 32, 30)","reduced":true,"targets":[["nav-desk",true,403,9,108,41,"rgb(32, 63, 53)"],["nav-apps",true,514,9,82,41,"rgba(0, 0, 0, 0)"],["nav-tasks",true,599,9,148,41,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1047,11,100,37,"rgba(0, 0, 0, 0)"],["desktop-compose",true,331,259,645,102,"rgba(0, 0, 0, 0)"],["desktop-send",true,837,371,139,40,"rgb(118, 216, 179)"],["desktop-morning",true,310,446,687,87,"rgb(32, 43, 41)"],["desktop-status",true,1047,84,208,391,"rgba(0, 0, 0, 0)"]]},
     {"key":"desk-en-1440-light","left":280,"scroll":[0,0],"overflow":0,"svg":18,"background":"rgb(249, 251, 250)","reduced":true,"targets":[["nav-desk",true,407,9,108,41,"rgb(231, 245, 238)"],["nav-apps",true,518,9,82,41,"rgba(0, 0, 0, 0)"],["nav-tasks",true,603,9,148,41,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1203,11,100,37,"rgba(0, 0, 0, 0)"],["desktop-compose",true,337,270,753,102,"rgba(0, 0, 0, 0)"],["desktop-send",true,951,382,139,40,"rgb(18, 109, 89)"],["desktop-morning",true,315,458,797,89,"rgb(255, 255, 255)"],["desktop-status",true,1170,84,242,391,"rgba(0, 0, 0, 0)"]]},
     {"key":"desk-en-1440-dark","left":280,"scroll":[0,0],"overflow":0,"svg":18,"background":"rgb(23, 32, 30)","reduced":true,"targets":[["nav-desk",true,407,9,108,41,"rgb(32, 63, 53)"],["nav-apps",true,518,9,82,41,"rgba(0, 0, 0, 0)"],["nav-tasks",true,603,9,148,41,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1203,11,100,37,"rgba(0, 0, 0, 0)"],["desktop-compose",true,337,270,753,102,"rgba(0, 0, 0, 0)"],["desktop-send",true,951,382,139,40,"rgb(118, 216, 179)"],["desktop-morning",true,315,458,797,89,"rgb(32, 43, 41)"],["desktop-status",true,1170,84,242,391,"rgba(0, 0, 0, 0)"]]},
     {"key":"desk-en-1920-light","left":280,"scroll":[0,0],"overflow":0,"svg":18,"background":"rgb(249, 251, 250)","reduced":true,"targets":[["nav-desk",true,418,9,108,41,"rgb(231, 245, 238)"],["nav-apps",true,529,9,82,41,"rgba(0, 0, 0, 0)"],["nav-tasks",true,615,9,148,41,"rgba(0, 0, 0, 0)"],["nav-preferences",true,1671,11,100,37,"rgba(0, 0, 0, 0)"],["desktop-compose",true,546,277,771,102,"rgba(0, 0, 0, 0)"],["desktop-send",true,1178,389,139,40,"rgb(18, 109, 89)"],["desktop-morning",true,524,465,815,89,"rgb(255, 255, 255)"],["desktop-status",true,1548,84,279,391,"rgba(0, 0, 0, 0)"]]},
