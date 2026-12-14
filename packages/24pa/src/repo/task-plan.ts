@@ -248,6 +248,14 @@ export class TaskPlanRepo {
       from pa24.digest_occurrence r ${id ? 'where r.plan_id = $1' : ''}) recent
       order by recent.created_at desc, recent.id limit 1`, id ? [id] : [])).rows[0] ?? null;
   }
+  async skillCounts() {
+    return (await this.db.query<{ skill_id: string; total: number; enabled: number; blocked: number }>(`
+      select p.task_config->>'skillId' as skill_id, count(*) as total,
+        sum(case when ${ENABLED} then 1 else 0 end) as enabled,
+        sum(case when ${BLOCKED} then 1 else 0 end) as blocked
+      from pa24.digest_plan p where p.recycled_at is null and p.task_config is not null
+      group by p.task_config->>'skillId'`)).rows;
+  }
   async summary() {
     const row = (await this.db.query<Record<string, string | number | null>>(`select count(*) as total,
       sum(case when ${ENABLED} then 1 else 0 end) as enabled,

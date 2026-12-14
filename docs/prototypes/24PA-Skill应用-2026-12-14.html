@@ -1,0 +1,1739 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>24私助 · 首次使用交互原型</title>
+<style>:root{color-scheme:light dark;--ink:#1a2c2a;--muted:#617370;--line:#dfe7e4;--surface:#fff;--soft:#f5f8f7;--accent:#126d59;--hover:#095743;--tint:#e7f5ee;--danger:#af432c;--warn:#97560c;--sun:#fff3d8;--base:#f9fbfa;--shadow:0 4px 14px #193c3208;--blue:#3665bb;--bluebg:#eaf2ff;--violet:#715baa;--vb:#f1ecff}
+@media(prefers-color-scheme:dark){:root{--ink:#e4efed;--muted:#abbcb9;--line:#374644;--surface:#202b29;--soft:#263330;--accent:#76d8b3;--hover:#8fe3c0;--tint:#203f35;--base:#17201e;--danger:#ff9984;--warn:#ffce82;--sun:#463722;--blue:#9fc4ff;--bluebg:#233958;--violet:#c9b7ff;--vb:#382f4c}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--base);height:100dvh;display:flex;flex-direction:column;letter-spacing:.01em}
+button,select,textarea,input{font:inherit;color:inherit}button{cursor:pointer;background:transparent;border:0;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:7px;line-height:1.5}button:disabled{opacity:.48;cursor:default}
+select,input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea{min-width:0;max-width:100%;border:1px solid var(--line);border-radius:9px;background:var(--surface);padding:9px 11px;outline-color:var(--accent)}
+input[type=checkbox],input[type=radio]{accent-color:var(--accent);width:16px;height:16px;margin:2px;flex-shrink:0}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button:not(:disabled):hover{color:var(--accent)}button.primary,.send{background:var(--accent);color:var(--surface);border:1px solid transparent;box-shadow:0 2px 5px #0f504312;font-weight:550}
+button.primary:hover:not(:disabled),button.send:hover:not(:disabled){background:var(--hover);color:var(--surface)}
+h1,h2,h3,h4,p,ul,ol{margin:0}h1,h2,h3,h4{line-height:1.34}h1{font-size:clamp(27px,2.55vw,38px);letter-spacing:-.04em}h2{font-size:clamp(21px,2vw,28px);letter-spacing:-.025em}h3{font-size:17px}h4{font-size:15px}small,.small{font-size:12px}small,.sub{color:var(--muted)}b,strong,h1,h2,h3,h4{font-weight:600}p{overflow-wrap:anywhere}svg{flex:none;vertical-align:middle}
+#top{min-height:60px;display:flex;align-items:center;gap:13px;border-bottom:1px solid var(--line);padding:10px clamp(16px,2.4vw,40px);background:var(--surface)}
+.row,.spread,.group,.acts,.stack,.stamp,.field{display:flex;gap:10px;align-items:center}.spread{justify-content:space-between}.group,.acts{flex-wrap:wrap}.stack,.field{flex-direction:column;align-items:stretch}.stack{gap:16px}.field{gap:5px}.grow{flex:1;min-width:0}.ml{margin-left:auto}.tight{gap:5px}.muted{color:var(--muted);font-size:13px}.accent{color:var(--accent)}.strong{font-weight:600}.dim{font-size:12.5px;color:var(--muted)}.btn,.primary,.ghost,.hot,.textbtn{border-radius:9px;font-size:13.5px;font-weight:500;min-height:36px;padding:8px 14px}.primary{padding:9px 17px}.ghost,.textbtn{padding:6px 9px;color:var(--muted)}.ghost:hover,.btn:hover{background:var(--soft)}.textbtn{padding:4px;color:var(--accent)}.textbtn:hover{text-decoration:underline}.btn{border:1px solid var(--line);background:var(--surface)}.hot{background:var(--tint);color:var(--accent)}.danger{color:var(--danger)}
+.brand{display:flex;align-items:center;gap:9px;font-size:16px;font-weight:650;letter-spacing:-.03em}.pill{display:inline-flex;gap:5px;align-items:center;border-radius:7px;font-size:12px;background:var(--soft);color:var(--muted);padding:3px 8px;font-weight:500;white-space:nowrap}
+.ok{background:var(--tint);color:var(--accent)}.amber{background:var(--sun);color:var(--warn)}.bullet{height:6px;width:6px;border-radius:100%;background:currentColor}
+#main{min-height:0;flex:1;overflow:auto}#main.lobby{display:flex;align-items:safe center;justify-content:center;padding:24px 4%;background:radial-gradient(ellipse at 78% 38%,var(--tint),transparent 62%),var(--base)}
+.install{max-width:1030px;width:100%;display:grid;grid-template-columns:1.08fr 1fr;align-items:center;column-gap:4%;padding:20px 0}
+.install .lead{font-size:15px;line-height:1.9;margin:15px 0 20px;color:var(--muted);max-width:455px}.install h1{line-height:1.32;font-weight:650;margin:18px 0 5px}.kicker{color:var(--accent);letter-spacing:.04em;font-size:13px;font-weight:550;display:flex;align-items:center;gap:8px}
+.hero{position:relative;min-height:318px;isolation:isolate;display:grid;place-items:center}
+.sunrise{position:absolute;z-index:-2;width:94%;aspect-ratio:1;max-width:430px;border-radius:50%;background:linear-gradient(153deg,#b9e3ca88,#e8efb844 65%,transparent 86%)}
+.board{width:86%;max-width:380px;box-shadow:0 30px 70px -25px #16534240,0 3px 12px #1653420b;border:1px solid var(--surface);border-radius:21px;overflow:hidden;background:var(--surface);transform:rotate(2deg);padding:21px 24px}
+.art{display:block;width:calc(100% + 48px);margin:-21px -24px 14px;height:121px}
+.floating{position:absolute;bottom:1%;right:0;font-size:13px;border:1px solid var(--line);background:var(--surface);padding:11px 17px;box-shadow:0 11px 24px #174c3420;border-radius:13px;display:flex;align-items:center;gap:10px}
+.env{margin:26px 0 14px;display:grid;gap:10px}.env>div{font-size:13px;display:flex;gap:8px;align-items:center}.env .icon{color:var(--accent)}.big{font-size:15px;padding:12px 21px;border-radius:11px}.footnote{grid-column:span 2;display:flex;align-items:center;gap:8px;margin-top:46px;color:var(--muted);font-size:12px;line-height:1.65}
+.space{height:100%;display:grid;grid-template-columns:minmax(0,1fr) clamp(245px,25%,332px);max-width:1510px;margin:auto}
+.thread{min-width:0;min-height:0;display:flex;flex-direction:column;position:relative}
+.feed{overflow:auto;flex:1;min-height:0;scrollbar-gutter:stable both-edges}
+.body{width:calc(100% - clamp(34px,6vw,88px));max-width:815px;margin:auto;padding:clamp(20px,3.5vh,40px) 0 20px;display:grid;gap:16px}
+.side{padding:24px clamp(15px,2.1vw,26px);overflow:auto;border-left:1px solid var(--line);background:var(--surface);min-height:0}.side h3{font-size:15px}
+.section{margin-top:21px;border-top:1px solid var(--line);padding-top:17px}.asideItem{width:100%;text-align:left;padding:10px 0;gap:10px;justify-content:flex-start;min-height:50px;border-radius:8px;font-size:13px}.asideItem:hover{background:var(--soft)}.asideItem .name{font-weight:540}.asideItem small{display:block;line-height:1.5;margin-top:2px}.asideItem .pill{padding:3px 6px;font-size:11.5px}.side .asideItem.active{color:var(--accent)}
+.sq{display:inline-grid;place-items:center;flex-shrink:0;width:34px;height:34px;border-radius:10px;background:var(--tint);color:var(--accent)}
+.sq.wecom,.sq.docs,.sq.calendar{background:var(--bluebg);color:var(--blue)}.sq.minutes,.sq.voice{background:var(--vb);color:var(--violet)}.sq.brief,.sq.sun{background:var(--sun);color:var(--warn)}.sq.weby{background:var(--soft);color:var(--ink)}.sq.lg{width:50px;height:50px;border-radius:15px}
+.pace{margin:15px 0;display:flex;gap:4px}.pace>i{height:4px;border-radius:4px;flex:1;background:var(--line)}.pace .done{background:var(--accent)}
+.paper{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px 22px;box-shadow:var(--shadow);min-width:0;display:grid;gap:15px}
+.note,.warning{background:var(--tint);color:var(--accent);padding:11px 14px;border-radius:10px;font-size:13px;display:flex;gap:9px;align-items:flex-start}.warning{background:var(--sun);color:var(--warn)}.note svg,.warning svg{margin-top:2px}
+.info{padding:13px 15px;border-radius:11px;background:var(--soft);color:var(--ink);font-size:13px}
+.ruled>div,.ruled>.line{border-bottom:1px solid var(--line);padding:11px 0}.ruled>:last-child{border-bottom:0;padding-bottom:0}.ruled>:first-child{padding-top:0}.line{display:flex;align-items:center;gap:11px;font-size:13.5px;text-align:left}.line strong,.line small{display:block}.line small{margin-top:2px}.line button{flex:none}
+.composer{padding:8px clamp(18px,4vw,50px) 11px;margin:0 auto;width:100%;max-width:915px}
+.write{border-radius:16px;background:var(--surface);border:1px solid var(--line);padding:9px;display:flex;align-items:flex-end;gap:8px;box-shadow:var(--shadow)}
+.write:focus-within{border-color:var(--accent)}.write textarea{display:block;flex:1;border:0;background:transparent;resize:none;outline:0;min-height:41px;max-height:120px;line-height:1.5;padding:9px 7px}
+.send{width:39px;height:39px;border-radius:11px;flex:none}.caption{text-align:center;margin-top:6px;font-size:11.5px;color:var(--muted)}.quote{padding:11px 15px 11px 17px;border-left:3px solid var(--accent);color:var(--muted);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.menuRow{display:flex;align-items:center;gap:12px;text-align:left;padding:13px;border:1px solid var(--line);border-radius:12px;background:var(--surface);min-width:0}.menuRow:hover,.menuRow.sel{background:var(--tint);border-color:var(--accent)}.menuRow small{display:block;margin-top:3px}.menuRow .icon:last-child{margin-left:auto}
+.chips{display:flex;gap:8px;flex-wrap:wrap}.chip{font-size:12.5px;border:1px solid var(--line);border-radius:20px;padding:6px 11px;background:var(--surface);color:var(--muted)}.chip.on{background:var(--tint);border-color:var(--accent);color:var(--accent)}
+.inputBig{display:block;width:100%;min-height:100px;resize:vertical;font-size:15px;line-height:1.7}.split{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}.split>*{min-width:0}.clock{font-variant-numeric:tabular-nums;color:var(--accent);font-size:13px;font-weight:600;min-width:48px}
+.bar{display:flex;gap:12px;align-items:center;border-bottom:1px solid var(--line);padding:0 0 12px}.bar:last-child{border:0}.new{display:grid;gap:3px}.toolbox{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.minibtn{padding:5px 7px;color:var(--muted);border-radius:8px;font-size:12px}.minibtn:hover{background:var(--soft)}.mag{color:var(--accent);font-size:24px;font-weight:600}.taskDone{text-decoration:line-through;color:var(--muted)}
+dialog{padding:0;border:1px solid var(--line);border-radius:20px;background:var(--surface);color:var(--ink);width:min(555px,94%);max-height:91dvh;box-shadow:0 24px 65px #0b2b2730;overflow:hidden}
+dialog.wide{width:min(790px,96%)}dialog[open]{display:flex;flex-direction:column}dialog::backdrop{background:#0c201d45;backdrop-filter:blur(3px)}
+.modalHead{padding:16px 21px;border-bottom:1px solid var(--line);flex:none}.modalBody{padding:21px;min-height:0;overflow:auto}.modalBody>.stack{gap:17px}.close{border-radius:50%;width:30px;height:30px;color:var(--muted)}.close:hover{background:var(--soft)}
+.login{padding:15px;border-radius:12px;display:grid;gap:11px;place-items:center;background:var(--soft);text-align:center}
+.scan{width:92px;height:92px;background:var(--surface);border-radius:20px;display:grid;place-items:center;color:var(--accent);box-shadow:var(--shadow)}
+#pop{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--surface);padding:10px 19px;border-radius:12px;z-index:20;font-size:13px;box-shadow:var(--shadow);max-width:80%;pointer-events:none}
+#pop:empty{display:none}.alertText{color:var(--danger);font-size:13px}.sim{white-space:nowrap}.receipt{display:flex;gap:10px;padding:9px 0;font-size:13px;align-items:baseline}.receipt small{flex:none;font-variant-numeric:tabular-nums}
+.letter{border:1px solid var(--line);background:var(--base);padding:17px;border-radius:13px;display:grid;gap:9px}.letter p{font-size:13px;line-height:1.75}.asideItem .icon,.bar .icon{flex-shrink:0}.scrollTop{display:none}.grid3{display:grid;grid-template-columns:1.05fr 1fr 1fr;gap:9px}
+@media(max-width:1020px){.body{width:calc(100% - 34px);gap:12px}.composer{padding:6px 27px 10px}.side{padding:18px 15px}.paper{padding:17px}.hero{min-height:285px}.sim{display:none}.brand{font-size:15px}.install{column-gap:2%}.env{margin:17px 0}.footnote{margin-top:32px}#top{gap:8px;min-height:53px;padding:8px 17px}.board{width:93%}}
+@media(max-width:805px){.space{grid-template-columns:minmax(0,1fr) 205px}.side{padding:16px 10px}.side .sq{width:26px;height:26px}.brand{gap:4px}#top .ghost{padding:6px}.body{width:calc(100% - 20px)}.grid3,.split{grid-template-columns:1fr}.board{width:98%;padding:17px}.topExtra{display:none}.hero .line{gap:6px}.install .lead{font-size:14px}.install .big{padding:10px 15px}}
+@media(max-height:690px){.body{padding:16px 0}.install{padding:0}.paper{gap:12px;padding:16px}.env{gap:6px;margin-top:14px}.footnote{margin-top:22px}.side{padding-top:16px}.section{margin-top:14px;padding-top:12px}.asideItem{padding:7px 0;min-height:43px}.caption{margin-top:3px}.stack{gap:12px}}
+
+
+/* 24私助首次使用原型 · 设置 */
+.prefs{display:flex;flex-direction:column;min-width:0;color:var(--ink);font:inherit;font-size:14px;line-height:1.55;text-align:left}
+.prefs *{box-sizing:border-box}
+.prefs .pf-tabs,.prefs .pf-actions,.prefs .pf-choices,.prefs .pf-links,.prefs .pf-speed,.prefs .pf-ready{display:flex;align-items:center;gap:8px}
+.prefs .pf-tabs{gap:2px;padding:4px;background:var(--soft);border-radius:12px;flex-wrap:wrap}
+.prefs .pf-button{appearance:none;cursor:pointer;margin:0;padding:8px 14px;background:transparent;color:var(--ink);font:inherit;line-height:20px;min-height:36px;font-size:13px;font-weight:500;border:1px solid transparent;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;box-shadow:none}
+.prefs .pf-button svg,.prefs .pf-ready svg{width:16px;height:16px;flex:none}
+.prefs .pf-button:hover{color:var(--accent);background:var(--tint)}
+.prefs .pf-button:focus-visible,.prefs .pf-field input:focus,.prefs .pf-field select:focus,.prefs .pf-toggle input:focus-visible+i,.prefs .pf-speed input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.prefs .pf-tab{flex:1 1 auto;position:relative;padding:7px 12px;color:var(--muted)}
+.prefs .pf-tab[aria-selected=true]{color:var(--accent);font-weight:600;background:var(--surface);box-shadow:0 1px 4px #10241b12}
+.prefs .pf-tab.pf-changed:after{content:'';width:5px;height:5px;position:absolute;top:7px;right:7px;background:var(--accent);border-radius:50%}
+.prefs .pf-scroll{display:grid;align-content:start;gap:16px;padding:19px 5px 17px;overflow:auto;min-height:min(319px,43vh);max-height:min(415px,49vh);scrollbar-gutter:stable;scrollbar-width:thin;overscroll-behavior:contain}
+.prefs .pf-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px 20px}
+.prefs .pf-field{display:grid;gap:6px;min-width:0}
+.prefs .pf-field>span,.prefs .pf-speed label,.prefs .pf-roles>div:first-child{font-size:13px;color:var(--ink);font-weight:500}
+.prefs .pf-field input,.prefs .pf-field select,.prefs .pf-value{display:block;min-width:0;width:100%;height:37px;margin:0;padding:7px 11px;border-radius:8px;background-color:var(--surface);color:var(--ink);border:1px solid var(--line);font:inherit;line-height:1.4;font-size:14px;box-shadow:none}
+.prefs .pf-field input:hover,.prefs .pf-field select:hover{border-color:var(--muted)}
+.prefs .pf-field select{cursor:pointer;appearance:auto}
+.prefs .pf-value{color:var(--muted);background:var(--soft)}
+.prefs .pf-toggle{display:flex;align-items:center;gap:16px;position:relative;cursor:pointer;min-height:36px}
+.prefs .pf-toggle span{flex:1;display:grid;gap:2px;font-size:14px;font-weight:500}
+.prefs .pf-toggle input{position:absolute;right:0;opacity:0;width:36px;height:21px;cursor:pointer;margin:0}
+.prefs .pf-toggle i{width:36px;height:21px;border-radius:99px;background:var(--muted);opacity:.65;padding:3px;pointer-events:none;display:flex}
+.prefs .pf-toggle i:after{content:'';width:15px;height:15px;border-radius:50%;background:var(--surface);box-shadow:0 1px 3px #122a2126}
+.prefs .pf-toggle input:checked+i{background:var(--accent);opacity:1;justify-content:flex-end}
+.prefs small,.prefs .pf-count{font-size:12px;color:var(--muted);font-weight:400}
+.prefs .pf-note{padding:11px 13px;background:var(--soft);color:var(--muted);border-radius:9px;font-size:13px;line-height:1.65}
+.prefs .pf-links{font-size:13px;flex-wrap:wrap;gap:4px 10px}
+.prefs .pf-links>div{margin-right:auto}
+.prefs .pf-ready{color:var(--accent);font-size:13px}
+.prefs .pf-speed{gap:20px}
+.prefs .pf-speed label{display:grid;align-items:center;grid-template-columns:auto 54px 1fr;gap:8px;flex:1;min-width:0}
+.prefs .pf-speed output{font-variant-numeric:tabular-nums;color:var(--accent)}
+.prefs .pf-speed input[type=range]{margin:0;cursor:pointer;min-width:0;width:100%;padding:0;accent-color:var(--accent)}
+.prefs .pf-count{float:right}
+.prefs .pf-choices{gap:7px;flex-wrap:wrap;margin:9px 0 7px}
+.prefs .pf-choice{background:var(--surface);border-color:var(--line);padding:6px 12px;min-height:34px;border-radius:99px}
+.prefs .pf-choice[aria-pressed=true]{color:var(--accent);background:var(--tint);border-color:var(--accent)}
+.prefs .pf-bottom{display:flex;align-items:center;justify-content:space-between;gap:15px;padding-top:15px;border-top:1px solid var(--line);flex-wrap:wrap}
+.prefs .pf-summary{flex:1 1 194px;font-size:12px;line-height:1.6;color:var(--muted)}
+.prefs .pf-summary.pf-error{color:var(--danger);font-weight:500}
+.prefs .pf-actions{margin-left:auto}
+.prefs .pf-link{color:var(--accent);padding:6px 9px}
+.prefs .pf-secondary{border-color:var(--line);color:var(--ink);background:var(--surface)}
+.prefs .pf-primary,.prefs .pf-primary:hover{background:var(--accent);color:var(--surface);padding-inline:20px}
+.prefs .pf-primary:hover{background:var(--hover,var(--accent))}
+
+.skNav{display:flex;gap:3px;align-items:center;margin-left:clamp(3px,1.2vw,20px)}
+.sk-tab{font-size:14px;font-weight:520;padding:9px 12px;border-radius:9px;color:var(--muted);white-space:nowrap}
+.sk-tab.selected,.sk-tab:hover{background:var(--tint);color:var(--accent)}.sk-tab em{font:600 12px/20px inherit;font-style:normal;border-radius:12px;background:var(--accent);color:var(--surface);padding:0 6px}
+.skStarter{padding:14px 18px}.skStarter .line{flex-wrap:wrap}
+.studio{scrollbar-gutter:stable both-edges}
+.skWrap{display:grid;gap:20px;max-width:1170px;margin:auto;width:calc(100% - clamp(42px,7vw,110px));padding:clamp(22px,4vh,44px) 0 26px}
+.skWrap>*{min-width:0}.skWrap .sub{font-size:14px}
+.skAsk{display:grid;gap:13px;background:linear-gradient(125deg,var(--tint),color-mix(in srgb,var(--tint) 24%,var(--surface)));border:1px solid color-mix(in srgb,var(--accent) 15%,var(--surface));padding:21px 24px 18px;border-radius:18px}
+.skAsk h3,.skLive h3{color:var(--accent)}.skAsk .write{align-items:center;padding:9px 12px 9px 16px;border-radius:13px}.skAsk .write textarea{min-height:55px;height:60px;padding:7px 4px;font-size:15px}.skAsk .chip{background:var(--surface)}.skAsk .chip:hover{border-color:var(--accent)}.skAsk .textbtn{min-height:30px}
+.skGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:17px}.skRowHead{margin:2px 0 -10px}.skRowHead h3 small,.skList h3 small,.skLive h3 b{font-size:14px;font-variant-numeric:tabular-nums}
+.skCard{position:relative;gap:12px;align-content:start;grid-template-rows:auto 1fr auto auto;overflow:hidden;padding:21px}
+.skTitle{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font-weight:600;font-size:17px}
+.skCard .skDesc{font-size:14px;line-height:1.65;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.skCard .skMeta{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:13px}.skCard .acts{padding-top:13px;border-top:1px solid var(--line)}
+.skCard .sq.lg{width:45px;height:45px}.skCard.seed{background:linear-gradient(160deg,color-mix(in srgb,var(--sun) 47%,var(--surface)),var(--surface) 60%)}
+.skAdd{display:flex;flex-direction:column;min-height:170px;background:var(--soft);border:1px dashed color-mix(in srgb,var(--muted) 45%,var(--soft));border-radius:16px;gap:7px;color:var(--accent)}.skAdd:hover{border-color:var(--accent);background:var(--surface)}
+.skFoot{display:flex;gap:7px;align-items:center;font-size:12px;color:var(--muted);margin-top:6px}
+.skCols{display:grid;grid-template-columns:1.04fr 1fr;gap:18px;align-items:start}
+.skForm{gap:14px;overflow-wrap:anywhere}.skForm h4{font-size:14px}.skForm textarea{resize:vertical;line-height:1.6}.skForm>:is(.field,.split) select,.skForm input{width:100%}.skForm input[type=checkbox]{width:16px}.skForm .field>span:empty,#skFilter+span:empty,.skWrap .field>span:empty{display:none}
+.skInputs{margin-top:8px;display:grid;gap:4px}.skInputs>.row{min-height:33px;font-size:13px}.skInputs .field select{font-size:13px;padding:5px 9px;min-width:128px}
+.skFile{font-size:13px;color:var(--muted);min-width:0}.skFile summary{cursor:pointer;color:var(--accent)}.skFile pre,.skOut{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}.skFile pre{background:var(--soft);padding:11px 15px;border-radius:9px;font-size:13px}.skOut{font-size:14px;line-height:1.85}
+.skLive{border:1px solid color-mix(in srgb,var(--accent) 18%,var(--surface));background:linear-gradient(110deg,var(--tint),var(--surface));border-radius:16px;padding:18px 22px;display:grid;gap:12px}
+.skLiveRow{display:flex;gap:20px;align-items:center}.skLiveRow>.line{min-width:27%}.skLiveRow .grow{margin-right:12px}.skMeter{display:flex;height:6px;border-radius:8px;margin:4px 0 6px;background:var(--line);overflow:hidden}.skMeter div{height:100%;background:var(--accent);border-radius:8px}
+.skList{gap:15px}.skSched,.skLog{display:grid;align-items:center;gap:14px;overflow-wrap:anywhere}
+.skSched{grid-template-columns:minmax(190px,.93fr) minmax(228px,1.15fr) auto}.skLog{grid-template-columns:1.2fr .69fr .6fr auto}.skSched .acts{gap:3px;justify-content:flex-end}.skSched .row{gap:8px}
+.skList .ruled>div:not(:first-child){padding-top:16px}.skList .ruled>div:not(:last-child){padding-bottom:16px}.skList .ruled>div:first-child{border-top:1px solid var(--line);padding-top:16px}
+@media(min-width:1300px){.skGrid{grid-template-columns:repeat(3,minmax(0,1fr))}.skGrid:has(>:only-child),.skGrid:has(>:nth-child(2):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:1110px){#top{gap:8px;padding-left:16px;padding-right:16px}#top .ghost{padding:6px;font-size:13px}.sk-tab{padding:8px 9px}.skWrap{width:calc(100% - 46px);gap:16px}.skStarter{padding:12px}.skStarter .line{gap:7px}.skStarter .line>button{padding:6px 9px}.skWrap .paper{padding:17px}.skLiveRow{gap:12px}.skNav{margin:0}.skGrid,.skCols{gap:13px}}
+@media(max-width:930px){#top:has(.skNav)>.pill,#top .ghost svg,.sk-tab svg{display:none}.skSched .acts>.ghost{padding:6px 5px}.skSched .acts>.hot{padding:8px}.skSched{gap:9px;grid-template-columns:minmax(170px,.95fr) minmax(194px,1.1fr) auto}.skWrap{width:calc(100% - 28px)}.skWrap .paper{padding:15px}.skLiveRow>.line{min-width:180px}.skWrap .split{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+</style>
+</head>
+<body>
+<header id="top"></header>
+<main id="main"></main>
+<dialog id="dialog" aria-labelledby="modalTitle"></dialog>
+<div id="pop" role="status"></div>
+<script>
+/* 24私助首次使用原型。设置只回传给当前演示页面。 */
+const prefsUI = (() => {
+  const defaults = {
+    name:'小林', timezone:'Asia/Shanghai', minutes:30, leadMinutes:10,
+    quiet:true, quietFrom:'22:00', quietTo:'07:00',
+    calendar:'wecom', todo:'wecom', notify:'feishu', taskFilter:'responsible',
+    voice:false, voiceName:'知性灿灿', voiceEngine:'melo', voiceSpeed:1, voiceKey:false,
+    model:'DSH 默认模型', budget:20, currency:'CNY', budgetPeriod:'month',
+    warnAt:80, maxRequests:'', maxTokens:'', maxWorkers:2, retentionDays:90, roles:['memo']
+  };
+  const pages = {
+    basic:['日常偏好','name timezone minutes leadMinutes quiet quietFrom quietTo'],
+    source:['来源与通知','calendar todo notify taskFilter'],
+    voice:['语音','voice voiceName voiceEngine voiceSpeed voiceKey'],
+    model:['模型与预算','model budget currency budgetPeriod warnAt maxRequests maxTokens'],
+    advanced:['能力与维护','roles maxWorkers retentionDays']
+  };
+  const apps={wecom:'企业微信',feishu:'飞书',weixin:'个人微信'};
+  const roles={memo:'备忘',calendar:'日程',tasks:'待办',reminders:'提醒',digest:'简报',handwriting:'手写笔记',skill:'任务技能'};
+  const zones={'Asia/Shanghai':'北京 · UTC+8','Asia/Hong_Kong':'香港 · UTC+8','Asia/Singapore':'新加坡 · UTC+8','Asia/Tokyo':'东京 · UTC+9','Europe/London':'伦敦','Europe/Paris':'巴黎','America/New_York':'纽约','America/Los_Angeles':'洛杉矶','UTC':'UTC'};
+  const voices={'知性灿灿':'知性灿灿 · 清晰','知性女声':'知性女声 · 沉稳','云舟':'云舟 · 稳重',Vivi:'Vivi · 元气','小何':'小何 · 柔和'};
+  const strings = a => Object.fromEntries(a.map(k=>[k,k]));
+  const escape = s => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const copy = o => JSON.parse(JSON.stringify(o));
+  const fmt = n => Number(n.toFixed(2));
+  const fields = t => pages[t][1].split(' ');
+  function mount(el,current,api,tab) {
+    const saved=copy({...defaults,...current});
+    const draft=copy(saved);
+    let active=Object.hasOwn(pages,tab)?tab:'basic', utterance=null, timer=null;
+    const changed=k=>JSON.stringify(saved[k])!==JSON.stringify(draft[k]);
+    const changes=()=>Object.keys(defaults).filter(changed);
+    const root=document.createElement('div');
+    root.className='prefs';
+    el.replaceChildren(root);
+    const $=sel=>root.querySelector(sel);
+    const $$=sel=>Array.from(root.querySelectorAll(sel));
+    const button=(action,text,cls='',extra='')=>'<button type="button" data-pf="'+action+'" class="pf-button '+cls+'" '+extra+'>'+text+'</button>';
+    const label=(k,title,control)=>'<label class="pf-field"><span>'+title+'</span>'+control+'</label>';
+    const input=(k,title,type='text',attrs='')=>label(k,title,'<input data-key="'+k+'" type="'+type+'" value="'+escape(draft[k])+'" '+attrs+' autocomplete="off">');
+    const number=(k,title,min,max,step=1,opt=false)=>input(k,title,'number','min="'+min+'" max="'+max+'" step="'+step+'" '+(opt?'placeholder="不限"':'required'));
+    const select=(k,title,options)=>label(k,title,'<select data-key="'+k+'">'+Object.entries(Object.hasOwn(options,draft[k])?options:{[draft[k]]:String(draft[k]),...options}).map(([v,n])=>'<option value="'+escape(v)+'" '+(String(draft[k])===v?'selected':'')+'>'+escape(n)+'</option>').join('')+'</select>');
+    const toggle=(k,title,hint)=>'<label class="pf-toggle"><span>'+title+(hint?'<small>'+hint+'</small>':'')+'</span><input type="checkbox" role="switch" data-key="'+k+'" '+(draft[k]?'checked':'')+'><i aria-hidden="true"></i></label>';
+    const grid=(...rows)=>'<div class="pf-grid">'+rows.join('')+'</div>';
+    const note=text=>'<div class="pf-note">'+text+'</div>';
+    const icon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5 19 12 8 19Z" fill="currentColor"/></svg>';
+    const check='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const needed=()=>[...new Set([draft.calendar,draft.todo,draft.notify])].filter(a=>!api.isReady(a));
+    function pane(){
+      switch(active){
+        case 'basic':return grid(
+          input('name','怎么称呼你','text','maxlength="18" required placeholder="输入称呼"'),
+          select('timezone','工作时区',zones),
+          number('minutes','默认会议时长（分钟）',5,480),
+          select('leadMinutes','日程提醒',{0:'开始时',5:'提前 5 分钟',10:'提前 10 分钟',15:'提前 15 分钟',30:'提前 30 分钟',60:'提前 1 小时'})
+        )+toggle('quiet','免打扰','暂缓一般通知，保留原生日历提醒。')+
+        (draft.quiet?grid(input('quietFrom','开始时间','time','required'),input('quietTo','结束时间','time','required')):'')+
+        note('<span data-live="basic"></span>');
+        case 'source': {
+          const sources={wecom:'企业微信',feishu:'飞书'};
+          const missing=needed();
+          return grid(select('calendar','新日程优先写到',sources),select('todo','新待办优先写到',sources),
+            select('taskFilter','默认查看的待办',{responsible:'我负责的',following:'我关注的',assigned:'我交办的',creator:'我创建的',all:'全部授权可见'}),
+            select('notify','新计划默认通知我',apps))+
+            note('查询会覆盖已授权的来源。已有日程和待办留在原应用，已启用的计划仍发给原接收人。')+
+            (missing.length?'<div class="pf-links"><div>还需连接 '+missing.map(k=>apps[k]).join('、')+'</div>'+
+              (changes().length?'<small>可以先保存偏好，再回到接入流程。只有授权后才能使用。</small>':missing.map(k=>button('link','连接'+apps[k],'pf-link','data-app="'+k+'"')).join(''))+'</div>':
+              '<div class="pf-ready">'+check+'已选应用均已连接。实际写入和投递仍会单独确认。</div>');
+        }
+        case 'voice':return toggle('voice','语音播报','新建计划时可以选用语音，原计划保持不变。')+
+          (draft.voice?grid(
+            select('voiceEngine','合成方式',{melo:'Melo 本地',volcengine:'豆包云 · 示例服务'}),
+            draft.voiceEngine==='volcengine'?select('voiceName','音色',voices):'<div class="pf-field"><span>音色</span><div class="pf-value">本地普通话</div></div>'
+          )+(draft.voiceEngine==='volcengine'?toggle('voiceKey','使用示例密钥','仅模拟密钥状态，无需输入真实凭据。'):'')+
+          '<div class="pf-speed"><label>语速 <output data-live="speed"></output><input type="range" min="0.7" max="1.5" step="0.1" data-key="voiceSpeed" value="'+escape(draft.voiceSpeed)+'"></label>'+button('listen',icon+'试听示例','pf-secondary')+'</div>'+
+          note('<span data-live="listen" role="status">仅用电脑自带的中文语音体验语速，不调用云服务。</span>'):
+          note('当前使用文字。打开后可选合成方式、调节语速并试听晨报示例。'));
+        case 'model':return grid(
+          select('model','对话模型',strings(['DSH 默认模型','DeepSeek · 快速','DeepSeek · 推理'])),
+          select('budgetPeriod','预算周期',{month:'每月',day:'每天'}),
+          number('budget','估算费用上限（元）',0,1000000,0.01),select('warnAt','用量提醒',{50:'达到 50%',70:'达到 70%',80:'达到 80%',90:'达到 90%',95:'达到 95%'}),
+          number('maxRequests','请求上限（次）',0,10000000,1,true), number('maxTokens','用量上限（Token）',0,1000000000,1,true)
+        )+note('<span data-live="model"></span> 原型使用模拟用量，不调用付费模型。');
+        case 'advanced':return '<div class="pf-roles"><div>允许助理办理的工作 <span class="pf-count">'+draft.roles.length+' 项</span></div>'+
+          '<div class="pf-choices">'+Object.entries(roles).map(([k,v])=>button('role',(draft.roles.includes(k)?check:'')+v,'pf-choice','aria-pressed="'+draft.roles.includes(k)+'" data-role="'+k+'"')).join('')+'</div>'+
+          '<small>这里只设置工作偏好。外部账号授权、实际写入、启用计划仍需单独确认。</small></div>'+
+          grid(number('maxWorkers','同时办理上限（1–8 项）',1,8),number('retentionDays','诊断记录保留天数（1–3650）',1,3650))+
+          note('诊断记录只用于排查问题。调短保留时间不删除日程、待办和聊天记录。');
+      }
+    }
+    function checkDraft(){
+      const e=(k,t)=>({k,t,page:Object.keys(pages).find(p=>fields(p).includes(k))});
+      if(!draft.name.trim())return e('name','请填写希望助理使用的称呼。');
+      if(!Number.isInteger(draft.minutes)||draft.minutes<5||draft.minutes>480)return e('minutes','会议时长应为 5 到 480 分钟的整数。');
+      if(draft.quiet&&(!draft.quietFrom||!draft.quietTo||draft.quietFrom===draft.quietTo))return e('quietTo','免打扰需要两个不同的时间。');
+      if(draft.voice&&draft.voiceEngine==='volcengine'&&!draft.voiceKey)return e('voiceKey','请选择示例密钥，或改用本地合成。');
+      if(!Number.isFinite(draft.budget)||draft.budget<0||draft.budget>1000000||Math.abs(draft.budget*100-Math.round(draft.budget*100))>1e-6)return e('budget','请输入 0 至 100 万元的金额，最多两位小数。');
+      for(const [k,label,max] of [['maxRequests','请求上限',10000000],['maxTokens','用量上限',1000000000]]){
+        if(draft[k]!==''&&(!Number.isInteger(draft[k])||draft[k]<0||draft[k]>max))return e(k,label+'须为 0 到 '+max+' 的整数，留空则不限制。');
+      }
+      if(!draft.roles.length)return e('roles','请至少保留一项工作能力。');
+      if(!Number.isInteger(draft.maxWorkers)||draft.maxWorkers<1||draft.maxWorkers>8)return e('maxWorkers','同时办理上限应为 1 至 8 的整数。');
+      if(!Number.isInteger(draft.retentionDays)||draft.retentionDays<1||draft.retentionDays>3650)return e('retentionDays','诊断记录保留时间应为 1 至 3650 天的整数。');
+      return null;
+    }
+    function state(){
+      const issue=checkDraft();
+      const summary=$('.pf-summary');
+      const keys=changes();
+      summary.classList.toggle('pf-error',!!issue);
+      summary.textContent=issue?(issue.page===active?'':pages[issue.page][0]+' · ')+issue.t:
+        ['calendar','todo','notify','timezone'].some(changed)?'仅改变新安排的默认值，已有安排和投递目标不变。':
+        changed('roles')?'能力偏好只作用于新交办，不会改变外部权限。':
+        changed('voiceKey')?'仅改变演示密钥状态，不会向外发送数据。':
+        keys.length?'已修改 '+keys.length+' 项，保存后在本次体验中生效。':'当前设置仅用于本次体验。';
+      $$('.pf-tab').forEach(b=>b.classList.toggle('pf-changed',fields(b.dataset.page).some(changed)));
+      if(active==='basic')$('[data-live=basic]').textContent=
+        (draft.name.trim()||'你好')+'，新会议未指定时长时，将安排 '+(draft.minutes||'—')+' 分钟。'+
+        (draft.quiet&&draft.quietFrom&&draft.quietTo?'免打扰从 '+draft.quietFrom+' 到 '+(draft.quietFrom>draft.quietTo?'次日 ':'')+draft.quietTo+'。':'');
+      if(active==='model')$('[data-live=model]').textContent=
+        [draft.budget,draft.maxRequests,draft.maxTokens].includes(0)?'有一项上限为 0，将暂停新模型请求。':
+        '每'+(draft.budgetPeriod==='month'?'月':'日')+'估算费用达到 '+fmt(draft.budget*draft.warnAt/100)+' 元时提醒，任一用量到限即暂停新模型请求。';
+      if(active==='voice'&&draft.voice)$('[data-live=speed]').textContent=Number(draft.voiceSpeed).toFixed(1)+' 倍';
+    }
+    function stop(){
+      if(timer)clearTimeout(timer);
+      timer=null;
+      if(utterance){utterance.onend=utterance.onerror=null;utterance=null;window.speechSynthesis?.cancel();}
+    }
+    function listen(){
+      const output=$('[data-live=listen]');
+      const btn=$('[data-pf=listen]');
+      const sample='早上好。今天上午十点有一场会议，请记得提前准备。';
+      const finished=message=>{stop();btn.innerHTML=icon+'试听示例';output.textContent=message;};
+      if(utterance){finished('已停止试听。');return;}
+      const fallback=()=>finished('没有可用的本机中文语音。示例文稿 · '+sample);
+      try {
+        const synth=window.speechSynthesis;
+        const voice=synth?.getVoices().find(v=>v.localService&&/^zh[-_](CN|Hans)/i.test(v.lang));
+        if(!voice||synth.speaking||synth.pending){fallback();return;}
+        utterance=new SpeechSynthesisUtterance(sample);
+        utterance.lang=voice.lang;utterance.voice=voice;utterance.rate=Number(draft.voiceSpeed);
+        utterance.onend=()=>finished('本机试听完成。正式音色以所选合成服务为准。');
+        utterance.onerror=fallback;
+        btn.textContent='停止试听';output.textContent='正在用电脑自带的语音试听。'+sample;
+        timer=setTimeout(fallback,18000);
+        synth.speak(utterance);
+      } catch {fallback();}
+    }
+    function draw(focus){
+      stop();
+      root.innerHTML='<div class="pf-tabs" role="tablist" aria-label="参数分组">'+Object.entries(pages).map(([k,[name]])=>button('tab',name,'pf-tab','id="pf-tab-'+k+'" data-page="'+k+'" role="tab" aria-selected="'+(active===k)+'" tabindex="'+(active===k?0:-1)+'" aria-controls="pf-panel"')).join('')+'</div>'+
+        '<div class="pf-scroll" id="pf-panel" role="tabpanel" aria-labelledby="pf-tab-'+active+'">'+pane()+'</div>'+
+        '<div class="pf-bottom"><div role="status" class="pf-summary"></div><div class="pf-actions">'+button('restore','本页恢复默认','pf-link')+button('cancel','取消','pf-secondary')+button('save','保存设置','pf-primary')+'</div></div>';
+      state();
+      if(focus)$(focus)?.focus({preventScroll:true});
+    }
+    root.oninput=e=>{
+      const x=e.target,k=x.dataset.key;
+      if(!k||x.tagName==='SELECT'||x.type==='checkbox')return;
+      draft[k]=['number','range'].includes(x.type)&&x.value!==''?Number(x.value):x.value;
+      if(k==='voiceSpeed'&&utterance){stop();$('[data-pf=listen]').innerHTML=icon+'试听示例';$('[data-live=listen]').textContent='语速已调整，可重新试听。';}
+      state();
+    };
+    root.onchange=e=>{
+      const x=e.target,k=x.dataset.key;
+      if(!k||!(x.tagName==='SELECT'||x.type==='checkbox'))return;
+      draft[k]=x.type==='checkbox'?x.checked:typeof defaults[k]==='number'?Number(x.value):x.value;
+      draw('[data-key="'+k+'"]');
+    };
+    root.onclick=e=>{
+      const b=e.target.closest('[data-pf]');if(!b)return;
+      const {pf,page,role,app}=b.dataset;
+      if(pf==='tab'){active=page;draw('[data-page="'+active+'"]');}
+      if(pf==='restore'){for(const k of fields(active))draft[k]=copy(defaults[k]);draw('[data-pf=restore]');}
+      if(pf==='role'){
+        draft.roles=draft.roles.includes(role)?draft.roles.filter(x=>x!==role):[...draft.roles,role];
+        if(draft.roles.length===saved.roles.length&&saved.roles.every(r=>draft.roles.includes(r)))draft.roles=[...saved.roles];
+        draw('[data-role="'+role+'"]');
+      }
+      if(pf==='link'){stop();api.openApp(app);}
+      if(pf==='listen')listen();
+      if(pf==='cancel'){stop();api.close();}
+      if(pf==='save'){
+        const issue=checkDraft();
+        if(issue){active=issue.page;draw();const field=$(issue.k==='roles'?'[data-role]':'[data-key="'+issue.k+'"]');field?.focus();return;}
+        stop();api.save({...copy(draft),name:draft.name.trim()});
+      }
+    };
+    root.onkeydown=e=>{
+      if(e.target.matches('.pf-tab')&&['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){
+        e.preventDefault();
+        const ids=Object.keys(pages),i=ids.indexOf(active),len=ids.length;
+        active=ids[e.key==='Home'?0:e.key==='End'?len-1:(i+(e.key==='ArrowLeft'?-1:1)+len)%len];
+        draw('[data-page="'+active+'"]');
+      } else if(e.key==='Enter'&&!e.isComposing&&e.target.matches('input[type=text],input[type=number]')){
+        e.preventDefault();$('[data-pf=save]').click();
+      }
+    };
+    root.closest('dialog')?.addEventListener('close',stop,{once:true});
+    draw();
+  }
+  return {defaults,mount};
+})();
+
+// 24私助原型：仅识别示例中的意图，所有实际动作由预览与确认流程决定。
+function parseIntent(text) {
+  const out = { apps: [], exclude: [], only: false, want: [], action: 'unknown', events: [], tasks: [], notes: [] };
+  const raw = String(text ?? '').slice(0, 4000).normalize('NFKC').trim();
+  if (!raw || /^(?:例句|比如|示例|引用|原文|翻译|同事说|他说|她说|不要执行|别执行|先别操作|>)/.test(raw)) return out;
+  const norm = s => s.replace(/企业微信|企业微|企信|wecom/gi,'企微').replace(/个人微信|私人微信|微信号|weixin|wechat/gi,'微信')
+    .replace(/lark|feishu/gi,'飞书').replace(/腾讯文档|腾讯在线文档/gi,'腾讯文档').replace(/qwennote|千问听记|通义听悟/gi,'听记')
+    .replace(/\s+/g, '');
+  const q = norm(raw).replace(/[!。?]+$/,'');
+  const solo = q.replace(/^(?:那就|好的?,?|麻烦|请|请你|帮我|给我|先)+/,'').replace(/(?:一下|吧|了|呀|啊|啦)$/,'');
+  const command = [
+    ['undo', /^(?:撤回|撤销|撤消|取消上一步|退回上一步|回退|上一步|undo)(?:刚才的修改|刚才的操作|刚才那步|刚才|上一步|一步)?$/i],
+    ['skip', /^(?:跳过|稍后|下次再说|暂缓|暂不|先不|不用|不需要|拒绝|算了|取消|不要|不)(?:当前步骤|这一步|这项|设置|配置|接入|授权|登录|启用|确认|连接|办理|操作|处理|开通|继续)?$/],
+    ['continue', /^(?:继续|接着|下一步|接着办|开始|恢复进度|好了|我?已(?:经)?(?:完成|扫码|授权|登录)|扫码完成|登录好了|我回来了|下一项|重试)(?:上次的|刚才的|完成|配置|接入|安装|设置|操作|办理|下一步|吧)?$/],
+    ['confirm', /^(?:确认|确定|同意|可以|是的|是|没问题|就这样|按这个来|允许|好|好的|ok)(?:以上|本次|并|全部)?(?:确认|安装|授权|接入|绑定|启用|开启|应用|保存|配置|设置|执行|启用晨报|这个方案|该方案|创建|开通)?$/i],
+    ['help', /^(?:帮助|使用说明|怎么用|你好|您好|hi|hello|help|你是谁|你能做什么|可以做什么|你能帮我做哪些事|有例子吗|有什么功能|如何开始)$/i],
+  ];
+  for (const [action,re] of command) if (re.test(solo) || re.test(q)) return { ...out, action };
+  const aliases = {企微:'wecom', 飞书:'feishu', 微信:'weixin', 听记:'minutes', 腾讯文档:'docs'};
+  const names = s => (s.match(/企微|飞书|微信|听记|腾讯文档/g) || []).map(n => aliases[n]);
+  const add = (list, value) => { if (value && !list.includes(value)) list.push(value); };
+  const number = s => {
+    if (/^\d+$/.test(s)) return Number(s);
+    const digit = x => '零一二三四五六七八九'.indexOf(x);
+    s = s.replaceAll('两','二').replaceAll('〇','零');
+    if (!s.includes('十')) return Number([...s].map(digit).join(''));
+    const [a,b] = s.split('十');
+    return (a ? digit(a) : 1) * 10 + (b ? digit(b) : 0);
+  };
+  const times = (s,period='') => {
+    const found = [];
+    const re = /(凌晨|清晨|早上|早晨|早|上午|中午|下午|傍晚|晚间|晚上|晚)?\s*([零〇一二两三四五六七八九十\d]{1,3})\s*(?:[:]\s*(\d{1,2})|[点时]\s*(?:(半|一刻|三刻|[零〇一二两三四五六七八九十\d]{1,3})分?)?)/g;
+    for (const match of s.matchAll(re)) {
+      period = match[1] || period;
+      let h = number(match[2]), m = number(match[3] || ({半:'30',一刻:'15',三刻:'45'})[match[4]] || match[4] || '0');
+      if (h < 12 && (/下午|傍晚|晚/.test(period) || (period==='中午' && h<=5))) h += 12;
+      if (h===12 && /凌晨|早/.test(period)) h=0;
+      if (h>23 || m>59) continue;
+      found.push({ time: String(h).padStart(2,'0')+':'+String(m).padStart(2,'0'), raw:match[0].trim(), period });
+    }
+    return found;
+  };
+  const dateWord = /今天|今日|明天|明日|后天/;
+  const dayOf = s => /后天/.test(s) ? 'after' : /明天|明日/.test(s) ? 'tomorrow' : /今天|今日/.test(s) ? 'today' : undefined;
+  const briefRe = /晨报|早报|晨间简报|简报|早间汇报|每日汇报|早间播报/;
+  const voiceRe = /语音|音频|朗读|声音|播报|朗诵/;
+  const neg = /不要|无需|不想|不用|不需要|不必|别|暂不|先不|不接|不连|不调整|不改|不动|先算了|暂缓|跳过|稍后|之后再|以后再|暂时不/;
+  const timeOnly = /^(?:把?时间)?(?:给我|帮我|调整|调到|改成|改到|设在|设置为|设置成|设为|换成|提前到|延后到|推迟到|变为|改为|改|定在|每天|工作日|周末|早上|早晨|上午|下午|晚上|周一|\d)/;
+  const addEvent = /安排|开个会|开会|约个|约一|约在|预订|排个|排一|排到|排在|(?:加|添加|新增|新建|建|创建|记|定|补|排)(?:个|一个|一条|场|一场)?(?:日历|日程|会议|会|行程)/;
+  const addTask = /(?:添加|增加|新增|新建|创建|记录|记下|记|加|建|写|设|留|补|排)(?:一条|一个|一项|个|条|件|项|一件)?(?:待办事项|待办|任务|提醒)|提醒我/;
+  const addNote = /(?:记下|记住|记录|添加|新增|新建|创建|保存|记|写|加|留|做|存|建)(?:一条|一个|一篇|个|条|篇|份|一份)?(?:本地)?(?:笔记|便签|备忘录|备忘|想法)|记下|记住|记一下[:：]/;
+  const view = /查看|查查|查询|查|看看|看下|看一看|看一下|展示|列出|有什么|有哪些|有什么事|有何|什么安排|什么事|多少|几点|读取|空档|空闲|读一下|列一下|告诉我/;
+  const bind = /连接|接通|接入|绑定|关联|授权|打通|连上|连一下|登录|安装|启用|开通|接上|对接|接一下|配置/;
+  let inheritedDay, previousEvent=false;
+  const chunks = [];
+  for (const chunk of raw.split(/[,。;!？?\n]+/).map(s=>s.trim()).filter(Boolean)) {
+    const last=chunks.at(-1)||'';
+    if (/(待办(?:事项)?|笔记|备忘录|任务|日程|会议)$/.test(last) && (addTask.test(last)||addNote.test(last)||addEvent.test(last))) chunks[chunks.length-1]+=' '+chunk;
+    else if (addNote.test(last) && !addTask.test(chunk) && !addNote.test(chunk) && !addEvent.test(chunk) && !bind.test(chunk) && !briefRe.test(chunk)) chunks[chunks.length-1]+='，'+chunk;
+    else chunks.push(chunk);
+  }
+  const settings = [];
+  for (const chunk of chunks) {
+    const s = norm(chunk), day = dayOf(s), t = times(chunk);
+    const task = addTask.test(s), note = !task && addNote.test(s);
+    const range = t.length>=2 && /到|至|—|–|-|~/.test(s);
+    const event = !note && !task && !briefRe.test(s) && !/改期|调整|推迟|延期|提前|延后|取消|撤销/.test(s) &&
+      (t.length && !view.test(s) && (addEvent.test(s) || /会议|例会|讨论|评审|开[一场个]?会|复盘|午餐|见面|面试/.test(s) || previousEvent&&range) ||
+      !view.test(s) && /(?:新增|新建|添加|创建|记一条|加个|加一条)(?:日程|会议)/.test(s));
+    if (!(note || task || event) || neg.test(s) || /(?:同事|他说|转述|原话|材料|例句)[说:]/.test(s)) { settings.push(s); continue; }
+    let title = chunk.replace(/^(?:请|帮我|给我|替我|麻烦|另外|再|顺便|还要|然后|请你|我想|我要|并且|并|新增一下|先|\s)+/,'');
+    if (!note) {
+      for (const {raw} of t.slice(0,2)) title = title.replace(raw,' ');
+      title = title.replace(dateWord,' ').replace(/\s*(?:到|至|—|–|-|~)\s*(?=\s|$)/,' ').replace(/^\s*(?:中午|早上|上午|下午|晚上)?\s*(?:前|之前|时)?\s*/,'');
+    }
+    title = title.replace(task ? addTask : note ? addNote : addEvent,' ').trim().replace(/^(?:安排|提醒我|给我|帮我|一下|为|叫|是|关于|一场|一次|一个|个|在|到|至|前|之前|中午前|[:、\s])+/,'').replace(/^(?:「|“|《)|(?:」|”|》)$/g,'').trim();
+    if (event) title=title.replace(/^(?:新建|创建|新增|添加|开)(?:一个|一场|一个叫)?\s*的?\s*/,'');
+    if (event && !title && /开个?会|会议/.test(s)) title='会议';
+    if (!title) { settings.push(s); continue; }
+    const when = day || (event || t.length ? inheritedDay : undefined);
+    if (when) inheritedDay=when;
+    if (note) out.notes.push(title);
+    else {
+      const item = {title};
+      if (when) item.day = when;
+      if (t.length) item[task?'time':'start']=t[0].time;
+      else if (task && /中午前|午前/.test(s)) item.time='12:00';
+      if (event && range && t[1].time>t[0].time) item.end=t[1].time;
+      (task?out.tasks:out.events).push(item);
+    }
+    previousEvent=event;
+  }
+  const toParse=settings.join('，');
+  out.only = /只(?:需|要|用|帮|看|查|接|连|开|读|想|配置|做)|仅|单独|只在/.test(toParse);
+  const active = [];
+  for (const part of settings) {
+    for (const s of part.split(/但(?:是)?|(?<=[程历办单报音信微书])(?=(?:先|暂时)?(?:不要|别|不|无需).*(?:飞书|企微|微信|语音|晨报|待办|日程|听记|腾讯文档))/)) {
+      if (/不调整|不改|不动|(?:不要|先别|别|不用|无需)(?:更?改|调整|动|关闭|暂停|取消|停用)|保持.*不变/.test(s)) continue;
+      const disabled = neg.test(s) || /关闭|停用|禁用|关掉|暂停|取消/.test(s);
+      if (disabled) {
+        if (voiceRe.test(s)) out.voice=false;
+        if (briefRe.test(s) && !/晨报.*语音|语音晨报.*文字/.test(s)) out.brief=false;
+        if (!voiceRe.test(s) && !briefRe.test(s)) for (const app of names(s)) add(out.exclude,app);
+      } else {
+        active.push(s);
+        for (const app of names(s)) add(out.apps,app);
+        if (voiceRe.test(s)) out.voice=true;
+        if (briefRe.test(s)) out.brief=true;
+      }
+    }
+  }
+  const yes = active.join('，');
+  for (const [role,re] of [['calendar',/日历|日程|行程|会议|安排|空档|空闲|会[吗呢？]?$/],['todo',/待办|任务|要办的事/],
+    ['note',/笔记|备忘|便签|知识库/],['message',/消息|收发|聊天|对话|找你|通知|回复|发给|联系|交办|私聊/]]) if (re.test(yes)) add(out.want,role);
+  if (out.voice) add(out.want,'voice');
+  if (out.only && out.apps.includes('wecom') && /查|看|读/.test(yes) && !out.want.length) out.want.push('calendar','todo');
+  for (const s of active) {
+    const matches = names(s), source=matches.filter(a=>a==='feishu'||a==='wecom');
+    for (const [kind,domain] of [['calendar','日历|日程|行程'],['todo','待办|任务清单|任务']]) {
+      if (!new RegExp(domain).test(s)) continue;
+      const right = s.match(new RegExp('(?:'+domain+')(?:都|默认|优先)?(?:使用|用|来自|通过|放在|选|从|走|选择|改用|换成|改成|设为)(飞书|企微)'));
+      const left = s.match(new RegExp('(飞书|企微)(?:里|上|中|的|查|查询|读取|查看|今天|明天|我|个人|公司|工作|管理){0,8}(?:'+domain+')'));
+      const app = aliases[right?.[1] || left?.[1]] || (source.length===1 && (!briefRe.test(s)||!/(?:发|送|推).{0,5}(?:飞书|企微)/.test(s)) ? source[0]: null);
+      if (app) out[kind]=app;
+    }
+    const chan = s.match(/(?:发|送|发送|投递|推送|通知|转发|改发|改用|换成|改到|改成|发给)(?:送|至|到|给|我|的|用|改|成|在|上|个人)*(飞书|企微|微信)/);
+    if (chan) out.notify=aliases[chan[1]];
+    else if (matches.length===1 && ['feishu','wecom','weixin'].includes(matches[0]) && (briefRe.test(s)||/接收|通知|投递|推送/.test(s))) out.notify=matches[0];
+  }
+  out.apps=out.apps.filter(a=>!out.exclude.includes(a));
+  for (const k of ['calendar','todo','notify']) if(out.exclude.includes(out[k])) delete out[k];
+  const added = out.events.length+out.tasks.length+out.notes.length;
+  const reading = out.want.includes('calendar') || out.want.includes('todo') || out.want.includes('note');
+  if (out.brief || out.brief!==false && !reading && !added) {
+    if (/工作日|周一到周五|周一至周五|周一到五|星期一至星期五/.test(yes)) out.days='workday';
+    else if (/周末|星期六和星期天|双休/.test(yes)) out.days='weekend';
+    else if (/周一|星期一|礼拜一/.test(yes)) out.days='weekday1';
+    else if (/每天|每日|天天|每早|每晚/.test(yes)) out.days='daily';
+    const timeText=active.find(s=>briefRe.test(s)&&times(s).length) || active.find(s=>(out.days||timeOnly.test(s))&&times(s).length);
+    if(timeText) out.time=times(timeText).at(-1).time;
+    if (out.time || out.days) out.brief=true;
+  }
+  if (/复查|检查|检测|连通|是否.*(?:正常|成功|可用)|成功了?吗|好了吗|接好了吗|连接状态|重新核验|接入进度|健康|就绪|能用了吗|还有什么没|状态如何|授权过期|查进度|查状态|查不到|无法读取|为什么|跑通了?吗/.test(toParse)) out.action='check';
+  else if (/参数|偏好|维护配置|设置页|打开设置|查看配置|修改配置|调整配置|时区|预算|免打扰|模型|音色|语速|保存期限|会议时长|^(?:设置|配置)$/.test(toParse)) out.action='settings';
+  else if (!reading && (out.brief===false || /^(?:请|帮我)?暂停(?:晨报|计划)?$/.test(toParse))) out.action='pause';
+  else if (/恢复晨报|继续晨报|重启晨报|重新开启晨报|恢复计划|^恢复$/.test(yes)) out.action='resume';
+  else if (/预览|试读|试发|预演|演练|先看.*晨报/.test(yes) || out.brief && view.test(yes) && !bind.test(yes)) out.action='preview';
+  else if (bind.test(yes) || out.brief || out.voice!==undefined || /全部启用|全套|全功能|全流程|跑通|设置.*来源|接入|全都开|只用本地|(?:日程|待办|日历|任务)(?:都|默认)?(?:用|使用|放在|改为|设置为)(?:企微|飞书)/.test(yes)) out.action='setup';
+  else if (added) out.action='create';
+  else if (reading || /安排|看一下今天|今天有什么|今天有啥|日历|待办/.test(yes)) out.action='list';
+  else if (out.apps.length) out.action='setup';
+  else if (out.exclude.length || /跳过|暂缓/.test(toParse)) out.action='skip';
+  else if (/帮助|怎么用|如何使用|能做什么|怎么操作|新手|使用说明/.test(toParse)) out.action='help';
+  else if (/继续|再试一次|重试/.test(yes)) out.action='continue';
+  return out;
+}
+
+// Throwaway state model. Only simulation data, no real accounts or workspaces.
+const Flow=(()=>{
+ const labels={wecom:'企业微信',feishu:'飞书',weixin:'个人微信',minutes:'QwenNote 听记',docs:'腾讯文档',brief:'工作晨报',voice:'语音播报',run:'试送与回执',install:'安装',restart:'重新加载'}
+ const apps=['wecom','feishu','weixin','minutes','docs']
+ const presets=[
+ '帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。',
+ '只帮我查今天的企微日程，不接飞书。',
+ '用飞书查日程和待办，每天早上八点把晨报发到飞书。',
+ '帮我接入飞书、企业微信、个人微信、听记和腾讯文档。日程和待办用企微，每天早上八点把语音晨报发到飞书。']
+ const uniq=x=>[...new Set(x)]
+ function init(defaults,route='full'){
+ return {v:5,route,phase:'install',folder:'new',p:structuredClone(defaults),q:'',goal:null,installed:[],access:{},defer:[],expired:[],tested:{},proof:{},log:[],plan:null,receipt:'',rev:0,events:[],tasks:[],notes:[],draft:null,turns:[],undo:[],blip:false,stale:false,local:false,planHold:false}
+ }
+ function intent(s,raw,x){
+   const g=s.goal, pick=x.apps.filter(a=>['wecom','feishu'].includes(a)),single=pick.length===1?pick[0]:null
+   // A narrow lookup should not reconfigure an existing briefing or reopen every connection.
+   const amend=x.brief===true&&!!s.plan&&!x.only
+   const prior=g?.brief?g:amend?s.plan:null
+   const note=x.want.includes('note')&&x.apps.includes('feishu')
+   const b=x.brief??(!!g?.brief&&!x.only)
+   const next={...s.p}
+   for(const k of ['calendar','todo','notify','voice'])if(x[k]!==undefined&&!(amend&&k==='notify'))next[k]=x[k]
+   const wants=x.want.filter(k=>['calendar','todo'].includes(k))
+   if(!wants.length&&x.apps.includes('wecom')&&!b)wants.push('calendar','todo')
+   const existingDomains=x.only?[]:prior?.domains||g?.domains||[]
+   if(b&&!wants.length&&!existingDomains.length)wants.push('calendar','todo')
+   for(const k of wants)if(!x[k]&&single&&(!g||x.only||!x.notify)&&!amend)next[k]=single
+   const domains=uniq([...existingDomains,...wants])
+   const channel=x.notify||(x.only&&single&&b?single:prior?.channel||next.notify)
+   let chosen=uniq([...(x.only?[]:g?.apps||[]),...x.apps,...domains.map(k=>next[k]),...(b?[channel]:[])])
+   chosen=apps.filter(k=>chosen.includes(k)&&!x.exclude.includes(k))
+   const goal={apps:chosen,domains:domains.filter(k=>chosen.includes(next[k])),note:note||(!x.only&&g?.note)||false,
+     brief:b,time:x.time||prior?.time||'08:00',days:x.days||prior?.days||'workday',channel,
+     voice:x.voice??(x.only&&!b?false:prior?.voice??next.voice),request:raw}
+   // Excluding an app never means consenting to a different recipient.
+   if(b&&!chosen.includes(channel))goal.brief=false
+   if(goal.brief&&goal.channel==='wecom')goal.voice=false
+   return {goal,p:next}
+ }
+ function needs(s,a){
+   const g=s.goal
+   const want=(g?.domains||[]).filter(k=>s.p[k]===a)
+   if(a==='feishu'&&g?.note)want.push('note')
+   if(a==='wecom'&&g?.channel==='wecom'&&g?.brief)want.push('push')
+   if(['weixin','feishu'].includes(a))want.push('message')
+   if(['minutes','docs'].includes(a))want.push('sample')
+   return want
+ }
+ const role=k=>({calendar:'calendar',todo:'tasks',note:'memo'})[k]
+ function usable(s,a,k){
+   return !!s.access[a]&&!s.expired.includes(a)&&(!k||s.access[a].grants.includes(k)&&(!role(k)||s.p.roles.includes(role(k))))
+ }
+ const ready=(s,a)=>usable(s,a)&&needs(s,a).every(k=>usable(s,a,k))
+ function block(s){
+   if(!s.goal)return []
+   const missing=s.goal.domains.filter(k=>!usable(s,s.p[k],k)).map(k=>s.p[k])
+   const target=s.goal.channel
+   if(s.goal.brief&&!usable(s,target,target==='wecom'?'push':'message'))missing.push(target)
+   return uniq(missing)
+ }
+ function steps(s){
+   if(!s.goal)return []
+   const a=s.goal.apps.map(id=>({id,done:ready(s,id)}))
+   if(s.goal.voice)a.push({id:'voice',done:s.p.voice&&s.tested.voice})
+   if(s.goal.brief){
+     a.push({id:'brief',done:!!s.plan&&!s.planHold&&!s.dirty&&!block(s).length&&s.plan.status==='on'})
+     a.push({id:'run',done:s.receipt==='sent'&&a.at(-1).done})
+   }
+   return a
+ }
+ function next(s){
+   if(s.phase!=='work')return s.phase
+   for(const row of steps(s)){
+    if(row.done||s.defer.includes(row.id))continue
+    if(['brief','run'].includes(row.id)&&(block(s).length||s.planHold||s.defer.includes('brief')||s.plan?.status==='paused'&&!s.dirty))continue
+    if(row.id==='run'&&(!s.plan||s.dirty||s.plan.status!=='on'))continue
+    return row.id
+   }
+   return 'home'
+ }
+ function summary(s,k){
+   const a=s.p[k]
+   if(!usable(s,a,k))return []
+   const fs=a==='feishu',team=s.access[a]?.[k]?.includes('团队'),e=k==='calendar'
+   const data=e? (team?[['10:30','项目周会'],['15:00','方案评审']]:fs?[['09:45','产品进展同步'],['16:30','内容选题会']]:[['09:30','产品设计评审'],['14:00','季度计划讨论']]):(team?[['11:00','整理项目风险']]:fs?[['12:00','提交本周工作小结'],['17:30','更新团队看板']]:[['11:30','发送评审纪要'],['17:00','核对下周排期']])
+   return data.map(([time,title],i)=>({time,title,day:'today',id:[a,k,s.access[a][k],i].join('-'),app:a}))
+ }
+ function rows(s,k){
+   return [...summary(s,k),...(k==='calendar'?s.events:s.tasks)].sort((a,b)=>[a.day==='today'?0:a.day==='tomorrow'?1:2,a.time].join().localeCompare([b.day==='today'?0:b.day==='tomorrow'?1:2,b.time].join()))
+ }
+ function edit(state,action){
+   const s=structuredClone(state),{type,id,value,stamp}=action
+   const log=(line)=>s.log.unshift({line,time:stamp})
+   const clear=(a)=>s.defer=s.defer.filter(k=>k!==a)
+   const add=(a,resume=true)=>{if(!s.goal.apps.includes(a))s.goal.apps.push(a);if(resume)clear(a)}
+   const roleSet=xs=>s.p.roles=uniq([...s.p.roles,...xs.filter(Boolean)])
+   const review=()=>{
+     if(state.phase!=='review')s.beforeReview=structuredClone({phase:state.phase,q:state.q,goal:state.goal,p:state.p,defer:state.defer,planHold:state.planHold,dirty:!!state.dirty,draft:state.draft})
+     s.phase='review'
+   }
+   switch(type){
+    case 'location':s.folder=value;break
+    case 'install':s.phase='goal';log('已准备 DSH、示例模型和独立 SQLite 空间');break
+    case 'goal':{
+     const x=value.x,g=intent(s,value.text,x)
+     review()
+     const resume=[...x.apps,...(x.brief?['brief','run']:[]),...(x.voice?['voice']:[])]
+     s.defer=s.defer.filter(id=>!resume.includes(id))
+     if(x.brief)s.planHold=false
+     if(s.plan&&g.goal.brief){
+       const changed=['days','time','channel','voice'].some(k=>s.plan[k]!==g.goal[k])||
+        g.goal.domains.some(k=>s.p[k]!==g.p[k]||!s.plan.domains.includes(k))||g.goal.domains.length!==s.plan.domains.length
+       if(changed||s.plan.status==='paused'&&x.brief)s.dirty=true
+     }
+     s.q=value.text;s.turns.push(value.text);s.goal=g.goal;s.p=g.p
+     log('已拆解交办，等待确认范围');break}
+    case 'cancelReview':
+     if(s.beforeReview){Object.assign(s,s.beforeReview);delete s.beforeReview}
+     else s.phase=s.goal?'work':'goal'
+     break
+    case 'prepare':{
+     delete s.beforeReview
+     const missing=s.goal.apps.filter(a=>!s.installed.includes(a))
+     s.installed=uniq(s.installed.concat(missing))
+     s.phase=s.route==='recovery'&&!s.blip&&missing.length?'restart':'work'
+     log(missing.length?'已准备组件 · '+missing.map(k=>labels[k]).join('、'):'已复用现有环境')
+     break}
+    case 'restart':s.phase='work';s.blip=true;log('重新加载完成，回到原交办');break
+    case 'local':s.goal={domains:[],apps:[],brief:false,voice:false,days:'workday',time:'08:00',channel:s.p.notify};s.phase='work';s.local=true;log('已进入本地工作区');break
+    case 'grant':{
+     s.installed=uniq([...s.installed,id])
+     s.access[id]=value
+     s.expired=s.expired.filter(k=>k!==id);clear(id)
+     roleSet(value.grants.map(role))
+     log(labels[id]+' · 已核对本人和所选权限')
+     if(value.grants.includes('message'))log(labels[id]+' · 收到本人示例消息，平台已接收回复')
+     if(value.grants.includes('sample'))log(labels[id]+' · 已读取一份示例资料')
+     if(value.grants.some(k=>['todo','calendar'].includes(k)))log(labels[id]+' · 已读取'+value.grants.filter(k=>['todo','calendar'].includes(k)).map(k=>k==='calendar'?'日程':'待办').join('和'))
+     break}
+    case 'expire':s.expired=uniq([...s.expired,id]);log(labels[id]+' · 授权已过期，保留进度');break
+    case 'skip':s.defer=uniq([...s.defer,id]);if(id==='voice'){s.goal.voice=false;s.p.voice=false}if(id==='brief')s.planHold=true;log('暂缓'+labels[id]+'，其他目标继续');break
+    case 'resume':clear(id);if(id==='brief'){s.planHold=false;clear('run');if(s.plan?.status==='paused')s.dirty=true}break
+    case 'app':add(id);if(id==='wecom'&&!needs(s,id).length){s.p.calendar=id;s.p.todo=id;s.goal.domains=['calendar','todo'];if(s.plan)s.dirty=true}
+     if(!s.installed.includes(id))review();break
+    case 'pref':
+      if(s.plan&&['calendar','todo'].some(k=>value[k]!==s.p[k]))s.dirty=true
+      s.p=value
+      if(s.goal&&['work','review'].includes(s.phase)){
+       for(const k of s.goal.domains)add(s.p[k],false)
+       if(!s.plan){
+        if(state.p.notify!==value.notify)s.goal.channel=s.p.notify
+        if(s.goal.brief)add(s.goal.channel,false)
+        if(state.p.voice!==value.voice)s.goal.voice=s.p.voice
+        if(s.goal.brief&&s.goal.channel==='wecom')s.goal.voice=false
+       }
+       if(s.goal.apps.some(a=>!s.installed.includes(a)))review()
+      }
+      log('已保存日常偏好与参数，已确认计划保持原设置');break
+    case 'voice':s.p.voice=true;s.tested.voice=true;log('语音样例已生成 · '+s.p.voiceName);break
+    case 'draftPlan':
+     Object.assign(s.goal,value);s.goal.brief=true;add(s.goal.channel);s.dirty=true;s.planHold=false;clear('brief');clear('run')
+     if(s.goal.channel==='wecom')s.goal.voice=false
+     if(s.goal.voice)clear('voice')
+     if(!s.installed.includes(s.goal.channel))review()
+     log('晨报预览已更新，等待确认');break
+    case 'plan':
+     if(!s.goal?.brief||block(s).length||s.receipt==='pending')break
+     roleSet(['reminders','skill','digest']);s.rev++;s.dirty=false;s.planHold=false;clear('brief');clear('run')
+     s.plan={...structuredClone(s.goal),rev:s.rev,status:'on',voice:s.goal.voice&&s.p.voice&&s.goal.channel!=='wecom',timezone:s.p.timezone,budget:s.p.budget,owner:s.access[s.goal.channel]?.owner};s.receipt=''
+     log('晨报已启用 · '+s.plan.time+' · '+labels[s.plan.channel]+'本人');break
+    case 'pause':if(s.plan){s.plan.status='paused';s.planHold=true;log('晨报已暂停，保留原配置')}break
+    case 'send':if(s.goal?.brief&&s.plan&&s.plan.status==='on'&&!s.dirty&&!block(s).length&&!s.receipt){s.receipt=value;log(value==='sent'?'晨报试送 · 平台已接收，仅演示':'晨报试送 · 等待原回执，未重复发送')}break
+    case 'receipt':if(s.receipt==='pending'){s.receipt='sent';log('核对原记录 · 平台已接收，未重发')}break
+    case 'saveLocal':
+     s.undo.push({events:s.events,tasks:s.tasks,notes:s.notes});s.undo=s.undo.slice(-25)
+     for(const k of ['events','tasks','notes'])s[k]=s[k].concat(value[k]||[])
+     log('已保存本地事项，未同步到外部平台');break
+    case 'undo':if(s.undo.length){Object.assign(s,s.undo.pop());log('已撤销上次本地修改')}break
+    case 'toggle':s.proof[id]=!s.proof[id];log('本地待办状态已更新');break
+    case 'check':log('重新核对当前工作区的示例记录，无外部写入');break
+   }
+   return s
+ }
+ return {labels,apps,presets,init,intent,needs,usable,ready,next,steps,rows,block,edit}
+})();
+
+// 24私助体验版 · 只整理候选 Skill 和模拟输出。这里没有授权、调度或投递。
+const SkillDraft = (() => {
+  const names = {calendar:'日程', todo:'待办', notes:'本地笔记'}
+  const types = {
+    weekly: ['工作周报', /周报|周小结|周总结|周回顾|周复盘|每周总结|每周回顾|本周总结/, '17:00',
+      '按本周已有记录梳理工作线索，标出资料覆盖的范围。', '区分已核实的成果和待确认的进展，列出下周跟进建议。'],
+    review: ['下班复盘', /复盘|晚报|日结|日报|下班总结|每日总结|今日总结|日终回顾|每日回顾/, '18:00',
+      '核对今天的安排和已有进展，标明缺少完成依据的事项。', '提出一个需要本人核对的问题，为明天留下建议。'],
+    meeting: ['会前准备', /会前|备会|会议准备|准备(?:下一场|今天的|明天的)?会议|开会前|会议提纲/, '09:00',
+      '找出目标日期的首场会议，列出时间和主题。', '整理需要带到会上的问题和材料，不修改会议安排。'],
+    brief: ['工作晨报', /晨报|早报|早间|晨间|晨会简报|早上.{0,12}简报/, '08:00',
+      '先给今天的安排建议，再说明昨日进展、固定时间和到期事项。', '建议至多三项优先工作，给出第一步，说明待决定的取舍和依据缺口。'],
+    custom: ['我的应用', /./, '09:00',
+      '按主题整理已知信息，标明缺少的资料。', '生成一份供本人核对的摘要，列出下一步建议。']
+  }
+  const plain = value => String(value || '').replace(/\s+/g, ' ').trim()
+  const title = value => plain(value).replace(/[「」“”《》"'。！!?？]/g,'').slice(0,24)
+  function appName(text, kind) {
+    const named = text.match(/(?:命名为|名字叫|名为|取名叫?|叫做?|名称是)\s*[「“《"']?([^」”》"'，,。；;\n]{1,24})/i)
+      || text.match(/[「“《"]([^」”》"]{1,24})[」”》"](?:的)?\s*(?:skill|技能|应用)/i)
+    if (named) return title(named[1].replace(/的?\s*(?:skill|技能|应用)$/i,''))
+    if (kind !== 'custom') return types[kind][0]
+    const name = text.split(/[,，。;；]/).map(s => s
+      .replace(/(?:每个?工作日|工作日|每个?周末|周末|每天|每日|每晚|每早|每周[一二三四五六日天]?)/g,'')
+      .replace(/(?:早上|上午|下午|晚上|早晨|中午)?[\d一二三四五六七八九十两]+(?:点半?|[:：]\d{2})\s*/g,'')
+      .replace(/^(?:请|帮我|给我|我想要?|我要|开发|新增|创建|制作|生成|定制|做|写|设计|一个|一份|个|\s)+/,'')
+      .replace(/的?\s*(?:skill|技能|应用).*/i,'').trim()
+    ).find(s => s && !/^(?:通过|发到|发送|推送|留在|定时|自动运行)/.test(s))
+    return title(name).slice(0,16) || types.custom[0]
+  }
+  function generate(text) {
+    const request = String(text || '').trim()
+    const q = request.normalize('NFKC').replace(/\s+/g,'').replace(/企业微信/g,'企微').replace(/个人微信/g,'微信')
+    const kind = Object.keys(types).find(k => types[k][1].test(q)) || 'custom'
+    const name = appName(request,kind)
+    const [, ,defaultTime,read,write] = types[kind]
+    const parts = q.split(/[,。;！!]|但是?|(?=不要|不用|无需|只用|只看|仅用)/).filter(Boolean)
+    const denied = part => /^(?:先|也|暂时)?(?:不要|不用|无需|不必|别|跳过|排除|不读|不看|不使用|不含|不发|不需要|不接|不查|不包括|不推|不启)/.test(part)
+    const yes = parts.filter(p=>!denied(p)).join(','), no = parts.filter(denied).join(',')
+    const sourcesFor = str => Object.entries({calendar:/日程|行程|日历|会议|会前|例会|安排/, todo:/待办|任务清单|到期事项|截止事项|未完成任务/, notes:/笔记|便签|备忘/})
+      .filter(([,pattern])=>pattern.test(str)).map(([key])=>key)
+    const include = sourcesFor(yes), exclude = sourcesFor(no)
+    const defaults = kind === 'custom' ? [] : kind === 'meeting' ? ['calendar'] : ['calendar','todo']
+    const sources = (include.length ? include : defaults).filter(k=>!exclude.includes(k))
+    const week = yes.match(/(?:周|星期|礼拜)([一二三四五六日天1-7])/)
+    const weekday = week ? Number(week[1]) || Math.min(7,'一二三四五六日天'.indexOf(week[1])+1) : 5
+    const days = /工作日|周一[到至~\-](?:周)?五|星期一[到至]星期五/.test(yes) ? 'workday' :
+      /周末|双休日|周六和周日/.test(yes) ? 'weekend' : week ? 'weekly' :
+      /每天|每日|天天|每晚|每早|每个早/.test(yes) ? 'daily' : /每周|每星期/.test(yes) || kind==='weekly' ? 'weekly' : 'workday'
+    const clock = yes.match(/(?:凌晨|清晨|早上|早晨|早|上午|中午|下午|傍晚|晚间|晚上|晚)?[零〇一二两三四五六七八九十\d]{1,3}(?::\d{1,2}|[点时](?:半|一刻|三刻|[零〇一二两三四五六七八九十\d]{1,3}分?)?)/)?.[0]
+    const time = clock && typeof parseIntent === 'function' ? parseIntent('晨报'+clock).time || defaultTime : defaultTime
+    const dest = yes.match(/(?:发|送|投递|推送|通知|推|发布|传)(?:送|给|到|至|在|我的|我|本人|的|上)*(飞书|企微|微信)/)
+      || yes.match(/(?:通过|用|在|从)?(飞书|企微|微信)(?:上|私聊|给我|里)*(?:收取|接收|推送|通知|发给我|发送|发我)/)
+    const channel = (/(?:留在|存到|发到|放到|只在)(?:本地)?工作区|仅本地|本地查看|不外发/.test(q) || !dest || no.includes(dest[1])) ? 'local' : ({飞书:'feishu',企微:'wecom',微信:'weixin'})[dest[1]]
+    const voice = /语音|音频|朗读|播报/.test(yes) && !/语音|音频|朗读|播报/.test(no) && !/纯文字|只用文字|仅文字/.test(q)
+    const steps = [kind==='custom' ? '围绕「'+name+'」整理资料，标明缺少的内容。' : read,write,'核对信息来源，仅返回建议，不替本人确认或更改事项。']
+    return {name,kind,request,steps,sources,days,weekday,time,channel,voice}
+  }
+  function sample(skill, data = {}) {
+    const keys = Object.keys(names).filter(k=>skill.sources.includes(k))
+    const day = skill.kind==='meeting' && /明天|明日/.test(skill.request) ? 'tomorrow' : 'today'
+    const rows = {}
+    const lines = []
+    for (const key of keys) {
+      rows[key] = (data[key] || []).map(x=>typeof x === 'string' ? {title:x} : x)
+        .filter(x=>x?.title && (key==='notes' || !x.day || x.day===day || (skill.kind==='weekly' && x.day==='yesterday')))
+        .sort((a,b)=>String(a.time || '99').localeCompare(String(b.time || '99')))
+      const entries = rows[key].slice(0,3).map(x=>[x.day==='yesterday'?'昨日':'',x.time,x.title].filter(Boolean).join(' '))
+      lines.push(names[key]+' · '+(entries.join('、') || '暂无可用记录')+(rows[key].length>3?' 等 '+rows[key].length+' 项':''))
+    }
+    const event=rows.calendar?.[0], todo=rows.todo?.[0], first=todo || event || rows.notes?.[0]
+    const next=first ? '「'+first.title+'」' : ''
+    let intro=skill.name, advice=''
+    if (!keys.length) return [intro,'仅按应用说明执行，不读取工作区资料。',...skill.steps,'示例仅展示这份任务说明，实际生成内容需要模型。'].join('\n')
+    if (skill.kind==='brief') {
+      intro='早上好'+(data.name?'，'+data.name:'')+'。'+(todo?'建议先核对'+next+'的交付要求。':event?'先为'+next+'准备讨论要点。':'')
+      advice='昨日进展 · 暂无已确认的复盘。'
+    } else if (skill.kind==='review') {
+      advice=first?'今天'+next+'推进到了哪一步？确认进展后再安排明天的工作。':''
+    } else if (skill.kind==='weekly') {
+      intro+=' · 仅汇总当前可见的记录，未覆盖整周。'
+      advice=first?'下周建议 · 先核对'+next+'的结果和后续负责人。':''
+    } else if (skill.kind==='meeting') {
+      intro+=' · '+(day==='tomorrow'?'明天':'今天')
+      advice=event?'会前请确认「'+event.title+'」要做出的决定，备好相关材料。':'暂无可定位的会议，请先指定会议。'
+    } else if (first) advice='建议先核对'+next+'与「'+skill.name+'」相关的内容。'
+    if (!first) advice='当前没有可用于生成建议的资料。'
+    return [intro,...lines,advice].filter(Boolean).join('\n')
+  }
+  function markdown(skill) {
+    const keys = Object.keys(names).filter(k=>skill.sources.includes(k))
+    return ['# '+plain(skill.name),'','## 使用范围',keys.length?'只使用本次已获准的'+keys.map(k=>names[k]).join('、')+'。':'仅按已确认的说明执行，无需读取其他资料。','',
+      '## 工作步骤',...skill.steps.map((step,i)=>(i+1)+'. '+plain(step)),'',
+      '## 完成标准','给出可核对的摘要和下一步建议。没有资料时说明缺口，不虚构进展。','',
+      '## 限制','仅生成内容。不得修改原始资料、扩展权限或自行发布结果。'].join('\n')
+  }
+  return {generate,sample,markdown}
+})();
+
+// 24私助交互原型。Skill、定时任务与运行分开存放，仅在当前标签页中演示。
+const Studio=(()=>{
+ const builtin='daily-planning',first='onboarding',duration=16000
+ const sources={calendar:'日程',todo:'待办',notes:'本地笔记'}
+ const channels={local:'留在工作区',feishu:'飞书 · 本人',wecom:'企业微信 · 本人',weixin:'个人微信 · 本人'}
+ const frequencies={daily:'每天',workday:'周一至周五',weekend:'周末',weekly:'每周'}
+ const week='日一二三四五六日'
+ const frequency=p=>p.days==='weekly'?'每周'+week[p.weekday]:p.days==='weekday1'?'每周一':frequencies[p.days]
+ const skill=(s,id)=>s.hub.items.find(a=>a.id===id)
+ const sourceId=(s,k)=>k!=='notes'&&Flow.usable(s,s.p[k],k)?s.p[k]:'local'
+ function makePlan(s,a){
+   const {id,days,time,weekday,channel,voice}=a
+   return {skill:id,days,time,weekday:weekday||1,channel,voice,timezone:s.p.timezone,from:Object.fromEntries(a.sources.map(k=>[k,sourceId(s,k)]))}
+ }
+ function bind(s,p){
+   const scope={}
+   for(const [k,app] of Object.entries(p.from))if(app!=='local')scope[k]=s.access[app]?.[k]
+   return {...p,scope,owner:s.access[p.channel]?.owner||'本人'}
+ }
+ function init(s){
+   if(!s.hub){
+     const seed={...SkillDraft.generate('每个工作日早上八点，结合今天的日程和待办，帮我准备工作晨报。'),name:'工作晨报',id:builtin,days:'workday',time:'08:00',channel:'local',sources:['calendar','todo'],builtin:true}
+     s.hub={items:[seed],plans:[],runs:[],page:'',filter:'all',editor:null,seq:0}
+   }
+   if(s.plan&&!s.plan.from){
+     s.plan=bind(s,{...s.plan,id:first,skill:builtin,from:Object.fromEntries(s.plan.domains.map(k=>[k,s.p[k]]))})
+   }
+   if(s.plan&&s.receipt){
+     const id='DEMO-'+String(s.rev).padStart(3,'0')
+     let r=s.hub.runs.find(x=>x.id===id)
+     if(!r){
+       r={id,name:'工作晨报',skill:builtin,plan:first,mode:'晨报试送',channel:s.plan.channel,config:structuredClone(s.plan),stamp:s.log.find(x=>x.line.includes('晨报试送'))?.time||'已保存',output:'工作晨报 · '+frequency(s.plan)+' '+s.plan.time+' · '+channels[s.plan.channel]+'\n'+sample(s,skill(s,builtin),s.plan)}
+       s.hub.runs.unshift(r)
+     }
+     r.status=s.receipt==='pending'?'pending':'done'
+   }
+   return s.hub
+ }
+ const plans=s=>s.plan?[s.plan,...s.hub.plans]:s.hub.plans
+ const running=s=>s.hub.runs.filter(r=>r.status==='live')
+ const busy=(s,p)=>s.hub.runs.find(r=>r.plan===p.id&&['live','pending'].includes(r.status))
+ function check(s,p){
+   const missing={}
+   const add=(a,k)=>{(missing[a]??=[]).push(k)}
+   for(const [k,a] of Object.entries(p.from)){
+     if(a==='local')continue
+     if(!Flow.usable(s,a,k))add(a,k)
+     else if(p.scope?.[k]&&s.access[a][k]!==p.scope[k])return {error:'已绑定的'+sources[k]+'来源已变更。请重新核对计划。'}
+   }
+   const ch=p.channel,key=ch==='wecom'?'push':'message'
+   if(ch!=='local'&&!Flow.usable(s,ch,key))add(ch,key)
+   if(ch!=='local'&&p.owner&&s.access[ch]?.owner&&p.owner!==s.access[ch].owner)return {error:'接收身份已变化，请重新核对。'}
+   const app=Object.keys(missing)[0]
+   if(app)return {app,needs:missing[app],error:Flow.labels[app]+'需核对授权'}
+   if([s.p.budget,s.p.maxRequests,s.p.maxTokens].includes(0))return {error:'模型用量上限为零',settings:'model'}
+   if(p.status&&(!s.p.roles.includes('skill')||!s.p.roles.includes('reminders')))return {error:'定时任务或提醒能力已关闭',settings:'advanced'}
+   return {}
+ }
+ function data(s,p,trial=false){
+   const d={name:s.p.name,calendar:[],todo:[],notes:[]}
+   for(const [k,src] of Object.entries(p.from)){
+     if(k==='notes'){d.notes=s.notes.map(title=>({title}));continue}
+     d[k]=Flow.rows({...s,p:{...s.p,[k]:src}},k).filter(x=>!x.app||x.app===src).map(x=>({...x,done:!!s.proof[x.id]}))
+     if((trial||src==='local')&&!d[k].length)d[k]=(k==='calendar'?[['09:30','产品设计评审'],['14:00','季度计划讨论']]:[['11:30','发送评审纪要'],['17:00','核对下周排期']]).map(([time,title])=>({time,title,day:'today'}))
+   }
+   return d
+ }
+ function sample(s,a,p,trial=false){
+   const d=data(s,p,trial)
+   const text=SkillDraft.sample({...a,sources:Object.keys(p.from)},d)
+   return text+(p.voice?'\n\n语音文稿 · '+text.replaceAll('\n','。'):'')
+ }
+ function clock(p,now){
+   const local=new Date(new Date(now).toLocaleString('en-US',{timeZone:p.timezone}))
+   const d=new Date(local),[h,m]=p.time.split(':').map(Number)
+   d.setHours(h,m,0,0)
+   function matches(n){return p.days==='daily'||(p.days==='workday'&&n>0&&n<6)||(p.days==='weekend'&&(n===0||n===6))||(p.days==='weekly'&&n===Number(p.weekday)%7)||p.days==='weekday1'&&n===1}
+   const due=matches(d.getDay())&&local>=d&&local-d<60000?d.toDateString()+p.time:''
+   for(let i=0;i<9&&(d<=local||!matches(d.getDay()));i++)d.setDate(d.getDate()+1)
+   return {due,next:(d.getMonth()+1)+' 月 '+d.getDate()+' 日 周'+week[d.getDay()]+' '+p.time}
+ }
+ const stamp=t=>new Date(t).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})
+ const key=h=>'s'+(++h.seq)
+ function log(s,msg,t){s.log.unshift({line:msg,time:stamp(t)})}
+ function start(s,a,p,mode,t,trial=false){
+   if(!trial&&(p.status!=='on'||busy(s,p)||check(s,p).error))return false
+   const r={id:'RUN-'+String(++s.hub.seq).padStart(3,'0'),skill:a.id,name:a.name,plan:trial?'':p.id,mode,channel:trial?'local':p.channel,config:structuredClone(p),started:t,stamp:stamp(t),status:trial?'trial':'live',output:sample(s,a,p,trial)}
+   s.hub.runs.unshift(r)
+   log(s,a.name+' · '+mode+(trial?' · 示例结果仅在工作区展示':' · 模拟运行中'),t)
+   return r
+ }
+ function finish(s,r,t,stop=false){
+   if(!r||r.status!=='live')return
+   const problem=check(s,r.config)
+   r.status=stop?'stopped':problem.error?'blocked':'done'
+   r.ended=stamp(t)
+   if(problem.error)r.error=problem.error
+   log(s,r.name+' · '+(stop?'已停止本次运行':problem.error?'已中断，未投递':r.channel==='local'?'结果已存入工作区':'模拟平台已接收')+' · '+r.id,t)
+ }
+ function tick(s,t,previous){
+   let change=false
+   for(const r of running(s))if(t-r.started>=duration||check(s,r.config).error){finish(s,r,t);change=true}
+   if(previous!==Math.floor(t/60000)){
+     for(const p of plans(s)){
+       if(p.status!=='on')continue
+       const {due}=clock(p,t)
+       if(!due||p.lastDue===due)continue
+       p.lastDue=due
+       const a=skill(s,p.skill)
+       if(!start(s,a,p,'定时触发',t))log(s,a.name+' · 本次未启动 · '+(check(s,p).error||'已有任务运行或等待回执'),t)
+       change=true
+     }
+   }
+   return change
+ }
+ return {builtin,first,init,skill,makePlan,bind,plans,running,busy,check,sample,sources,channels,frequencies,frequency,clock,stamp,key,log,start,finish,tick,duration}
+})()
+
+
+;(()=>{
+'use strict'
+const $=s=>document.querySelector(s), all=s=>Array.from(document.querySelectorAll(s))
+const esc=v=>String(v??'').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]))
+const vault='24pa-onboarding-20261214-v5'
+let s=Flow.init(prefsUI.defaults),draft='',selector=0,compose='',toastTimer,beforeGoal,freeView='',latest='',pendingCreate,loginDraft={}
+try{let old=JSON.parse(sessionStorage.getItem(vault));if(old?.v===5)s=old;draft=sessionStorage.getItem(vault+'-input')||''}catch{}
+const names=Flow.labels, appIds=Flow.apps, days={workday:'工作日',daily:'每天',weekday1:'每周一',weekend:'周末'}, scopes={calendar:'日程',todo:'待办',message:'本人私聊',note:'笔记位置',sample:'示例资料',push:'本人推送'}
+const when={today:'今天',tomorrow:'明天',after:'后天'}
+const desc={wecom:'日程、待办和单向推送',feishu:'本人消息、日历及文档',weixin:'通过私聊交办和接收回复',minutes:'按需读取会议纪要',docs:'选择并阅读一份资料',brief:'确定时间和接收人',voice:'试听晨报样例',run:'核对模拟投递结果'}
+const paths={
+ check:'M5 12l5 5L20 6',circle:'M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9 M8 12l3 3 5-6',arr:'M5 12h14m-6-6 6 6-6 6',next:'m9 6 6 6-6 6',up:'M12 19V5m-7 7 7-7 7 7',x:'m6 6 12 12M6 18 18 6',undo:'M4 9h11a6 6 0 0 1 0 12H8M9 4 4 9l5 5',reset:'M3 11a9 9 0 1 1 2 7M3 4v7h7',history:'M3 11a9 9 0 1 1 2 7M3 4v7h7m2-4v6l4 2',plus:'M5 12h14M12 5v14',folder:'M3 19V5h7l3 3h8v11z',shield:'M12 2 4 5v6q0 7 8 11 8-4 8-11V5zM8 12l3 3 5-6',gear:'M4 7h4m4 0h8M4 17h8m4 0h4M12 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0m4 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0',clock:'M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9M12 7v6l3 2',calendar:'M4 5h16v16H4zM4 10h16M8 3v4M16 3v4M8 14h3m3 0h2m-8 3h3',todo:'M4 5h16v16H4zM8 12l3 3 5-6',
+ wecom:'M3 10a9 7 0 1 1 8 7l-5 3v-4q-3-2-3-6M7 10l4 3 6-6',feishu:'M3 4l18 3-9 14-2-9zM10 12l11-5',weixin:'M12 15H9l-4 2v-3a6 6 0 1 1 11-6m6 6q0 3-2 4v3l-3-2q-7 0-7-5a6 5 0 0 1 12 0M14 13h.3m3.5 0h.3',brief:'M3 17h18M6 20h12M7 14a5 5 0 0 1 10 0M12 3v3M4 7l2 2m12 0 2-2M4 13H2m18 0h2',run:'M3 11 21 3l-6 18-4-7zM11 14 21 3',minutes:'M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4',voice:'M4 10h4l5-5v14l-5-5H4zM16 9q3 3 0 6M19 6q6 6 0 12',docs:'M6 3h8l5 5v13H6zM14 3v6h5M9 13h7m-7 4h5',grid:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',edit:'M4 16 17 3l4 4L8 20H4zM14 6l4 4',scan:'M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5M2 12h20M9 8h6m-6 8h6',spark:'M12 3c0 5 4 9 9 9-5 0-9 4-9 9 0-5-4-9-9-9 5 0 9-4 9-9ZM19 2v5m-2-2h5',install:'M4 15v5h16v-5M12 3v12M7 10l5 5 5-5',help:'M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9M9 9a3 3 0 1 1 5 2l-2 2v1m0 3h.1',pin:'M12 21s7-6 7-12A7 7 0 1 0 5 9c0 6 7 12 7 12zm2-12a2 2 0 1 1-4 0 2 2 0 1 1 4 0'}
+const icon=(k,w=17)=>`<svg class="icon" width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.72" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[k]||paths.spark}"/></svg>`
+const badge=(k,lg=false)=>`<span class="sq ${k} ${lg?'lg':''}">${icon(k,lg?26:18)}</span>`
+const pill=(t,m='')=>`<span class="pill ${m}">${t}</span>`
+const B=(key,txt,c='btn',i='')=>`<button class="${c}" type="button" data-do="${esc(key)}">${i?icon(i):''}${txt}</button>`
+const item=(k,title,detail,right='')=>`<div class="line">${badge(k)}<div class="grow"><strong>${title}</strong><small>${detail}</small></div>${right}</div>`
+const option=(key,dict,v,label)=>`<label class="field"><span class="muted">${label}</span><select id="${key}">${Object.entries(dict).map(([x,d])=>`<option value="${esc(x)}" ${x===v?'selected':''}>${esc(d)}</option>`).join('')}</select></label>`
+const note=(msg,warn=false)=>`<div class="${warn?'warning':'note'}">${icon(warn?'help':'circle')}<div>${msg}</div></div>`
+const menu=(action,k,title,detail,sel=false)=>`<button type="button" class="menuRow ${sel?'sel':''}" data-do="${action}">${badge(k)}<div class="grow"><strong>${title}</strong><small>${detail}</small></div>${icon(sel?'circle':'next')}</button>`
+const brand=`<div class="brand"><svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#126d59"/><circle cx="18" cy="18" r="11.8" stroke="#e3fbdf" fill="none" stroke-width="1.7" stroke-dasharray="51 25" stroke-linecap="round" transform="rotate(-64 18 18)"/><path d="M18 10v9l6 3" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/><circle cx="9" cy="10" r="3.5" fill="#f4ca6f"/></svg>24私助</div>`
+const modalEl=$('#dialog')
+const save=()=>{try{sessionStorage.setItem(vault,JSON.stringify(s));sessionStorage.setItem(vault+'-input',draft)}catch{}}
+function close(){modalEl.close();modalEl.innerHTML=''}
+function modal(label,body,wide=false){
+ modalEl.className=wide?'wide':''
+ modalEl.innerHTML=`<div class="modalHead spread"><h3 id="modalTitle">${label}</h3><button class="close" type="button" data-do="close" aria-label="关闭">${icon('x',20)}</button></div><div class="modalBody"><div class="stack" id="inner">${body}</div></div>`
+ if(!modalEl.open)modalEl.showModal()
+}
+function toast(text){
+ const pop=$('#pop');clearTimeout(toastTimer)
+ if(modalEl.open){let p=$('#pfalert');if(!p){p=document.createElement('div');p.id='pfalert';p.className='note';$('.modalHead').after(p)}p.textContent=text;return}
+ pop.textContent=text;toastTimer=setTimeout(()=>pop.textContent='',2950)
+}
+function dispatch(type,id,value){
+ s=Flow.edit(s,{type,id,value,stamp:new Date().toLocaleTimeString('zh-CN',{hour12:false})});Studio.init(s);save()
+}
+function act(type,id,value,focus=''){
+ close();dispatch(type,id,value);freeView=focus;latest='';render()
+}
+const routeNames={full:'完整体验',single:'只查企微',recovery:'中断恢复',all:'全部接入'}
+function roleBlocked(a){
+ return Flow.usable(s,a)&&Flow.needs(s,a).some(k=>s.access[a].grants.includes(k)&&!Flow.usable(s,a,k))
+}
+// 注入独立体验页内，复用现有模拟工作区、授权弹窗与主题。
+const S=Studio
+const examples=[
+ ['工作周报','每周五下午五点，帮我把这周的日程和待办整理成工作周报，发到飞书。'],
+ ['下班复盘','每个工作日 18:00 汇总今天的待办，生成下班复盘，留在工作区。'],
+ ['会前准备','每天早上九点，读今天的日程，帮我做一份会前准备清单。'],
+ ['定制晨报','每天早上八点，帮我做一份只看日程的晨报，留在工作区。']
+]
+const skIcon=a=>({brief:'brief',weekly:'calendar',review:'history',meeting:'minutes',custom:'spark'})[a.kind]
+const countLive=()=>S.running(s).length
+const skPlans=id=>S.plans(s).filter(p=>p.skill===id)
+const skPlan=id=>S.plans(s).find(p=>p.id===id)
+const skWhen=p=>S.frequency(p)+' '+p.time
+const skNext=p=>S.clock(p,Date.now()).next
+const skDestination=p=>S.channels[p.channel]+(p.voice?' · 附语音文稿':'')
+const skSources=a=>a.sources.map(k=>S.sources[k]).join('、')||'无外部资料'
+const skDescription=a=>a.builtin?'汇总今日安排和到期事项，建议先做什么。':esc(a.request)
+const skResult=r=>r.status==='trial'?'试运行 · 未发送':r.status==='stopped'?'已停止':r.status==='pending'?'待核对回执':r.status==='blocked'?'执行中断':r.status==='live'?'运行中':r.channel==='local'?'已完成 · 工作区':'模拟平台已接收'
+const skLink=(key,name,i)=>B('skPage:'+key,name,'sk-tab '+(s.hub.page===key?'selected':''),i)
+function studioNav(){
+ const n=countLive(),page=s.hub.page
+ return `<nav class="skNav" aria-label="工作区">${skLink('','交办','spark')}${B('skPage:apps','应用列表','sk-tab '+(page==='apps'||page==='editor'?'selected':''),'grid')}${skLink('tasks','任务与运行'+(n?' <em>'+n+'</em>':''),'clock')}</nav>`
+}
+function studioStarter(){
+ return `<div class="paper skStarter">${item('brief','工作晨报 '+pill('内置 Skill','amber'),skPlans(S.builtin).length?'在应用列表里管理定时任务':'已添加到应用列表，定时运行需要你确认。',B('skPage:apps','应用列表','btn','grid')+B('skNew','新建 Skill','textbtn','plus'))}</div>`
+}
+function skGo(page){
+ close();$('#pop').textContent='';s.hub.page=page;save();render();$('#main').scrollTop=0
+}
+function studioIntent(text){
+ if(/^(看|查看|打开|看看|显示|我的|一下|有什么|有哪些|正在|当前|所有|列出|已安装|的|\s)*(应用列表|我的应用|技能列表|skill列表|应用|skills?)[。?？]*$/i.test(text)){skGo('apps');return true}
+ if(/(任务与运行|运行记录|什么.{0,8}在运行|正在运行|运行中|定时任务列表|有哪些定时任务|查看定时任务)/.test(text)){skGo('tasks');return true}
+ const manage=/暂停|停用|停止|恢复|启用|重启|调整|修改|改成|取消/.test(text)
+ if(manage&&/周报|复盘|会前准备|定时任务|skill|技能|晨报|早报/i.test(text)){
+   if(/晨报/.test(text)&&s.goal?.brief&&!/定时任务|skill/i.test(text))return false
+   s.hub.filter='all';skGo('tasks');return true
+ }
+ if(/提醒我|记一[条个]|新建待办|安排[在到]|[今天明后]天.{0,10}(?:交|提交|写完)/.test(text)&&!/skill|技能|定时任务|每周|每天|工作日/i.test(text))return false
+ if(/开发|创建|生成|定制|新建|编写|做|设计|写|帮我|想要/.test(text)&&/skill|技能|[一1个]应用|应用叫|定时任务/i.test(text)||/周报|周总结|下班复盘|日终复盘|会前准备|工作日报|工作晚报|周回顾/.test(text)||/晨报|早报/.test(text)&&!(/接入|连接|调整|更改|改到|改成|暂停|恢复|预览|取消|停用|关闭|启用|试送|试发|只查/.test(text)||s.goal?.brief&&s.phase==='work'&&!/开发|做一|定制|新建|写一/.test(text))&&(!/查日程和待办/.test(text))){
+   draft='';skGenerate(text);return true
+ }
+ return false
+}
+function studioPage(){
+ const h=s.hub
+ return '<section class="skWrap">'+(h.page==='editor'&&h.editor?skEditor():h.page==='tasks'?skTasks():skCatalog())+'<div class="skFoot">'+icon('shield',14)+' 交互原型 · 用本地规则生成示例，所有运行和投递都在当前标签页模拟。</div></section>'
+}
+function skCatalog(){
+ const h=s.hub, items=h.items
+ const active=S.plans(s).filter(p=>p.status==='on'&&!S.check(s,p).error)
+ return `<div class="spread"><div class="stack tight"><h2>应用列表</h2><p class="sub">每个应用都是一个 Skill。描述你想重复做的事，试过满意再开启定时。</p></div>
+ ${B('skPage:tasks','任务与运行 '+icon('next',14),'btn','clock')}</div>
+ <div class="skAsk"><div class="spread"><h3 class="row">${icon('spark',19)} 让24私助开发一个 Skill</h3><small>只生成草稿，不会自动启动</small></div>
+ <div class="write"><textarea aria-label="描述 Skill 需求" id="skText" maxlength="800" rows="2" placeholder="例如，每周五下午五点，把这周的日程和待办整理成周报，发给我。">${esc(h.input||'')}</textarea>${B('skGenerate','生成 Skill '+icon('arr'),'primary')}</div>
+ <div class="chips">${examples.map(([label],i)=>B('skFill:'+i,label,'chip')).join('')}${h.editor?B('skPage:editor','继续上次编辑','textbtn','undo'):''}</div></div>
+ <div class="spread skRowHead"><h3>我的应用 <small>${items.length}</small></h3><div class="row"><small>${active.length} 个定时任务已启用 · ${countLive()} 个运行中</small>${B('apps','账号与授权','ghost','shield')}</div></div>
+ <div class="skGrid">${items.map(skCard).join('')}<button class="skAdd" data-do="skNew">${badge('plus',true)}<h4>新建 Skill</h4><small>从一句话开始</small></button></div>`
+}
+function skCard(a){
+ const list=skPlans(a.id),live=countLive()&&S.running(s).filter(r=>r.skill===a.id).length
+ const active=list.filter(p=>p.status==='on'&&!S.check(s,p).error)
+ const state=live?'运行中 · '+live:a.draft?'草稿':active.length?'已启用 '+active.length+' 个任务':list.some(p=>p.status==='on')?'待处理':list.length?'已暂停':'未开启定时'
+ const label=a.builtin?'内置 Skill':a.draft?'个人草稿':'个人 Skill'
+ return `<article class="paper skCard ${a.builtin?'seed':''}">
+ <div class="row">${badge(skIcon(a),true)}<div class="grow"><button class="skTitle" data-do="skView:${a.id}">${esc(a.name)}</button><small>${label}</small></div>${pill(state,live||active.length?'ok':a.draft?'amber':'')}</div>
+ <p class="skDesc">${skDescription(a)}</p>
+ <div class="skMeta">${icon(active.length?'clock':'folder',15)}${active.length?skWhen(active[0])+' · '+skDestination(active[0]):skSources(a)}</div>
+ <div class="acts">${a.draft?B('skEdit:'+a.id,'继续编辑','primary','edit'):B('skTry:'+a.id,'试运行','btn','spark')}
+ ${list.length?B('skFor:'+a.id,'查看任务 ('+list.length+')','hot'):!a.draft?B('skPlan:'+a.id,'设置定时','hot','clock'):''}
+ ${B('skView:'+a.id,'详情','textbtn ml')}</div></article>`
+}
+function skDetails(a){
+ const list=skPlans(a.id)
+ modal('应用详情',`<div class="row">${badge(skIcon(a),true)}<div class="grow"><h3>${esc(a.name)}</h3><small>${a.builtin?'内置 Skill · daily-planning':a.draft?'个人 Skill · 草稿':'个人 Skill'}</small></div>${B('skCopy:'+a.id,'定制副本','btn','edit')}</div>
+ <p class="sub">${skDescription(a)}</p><div class="info">只读范围 · ${skSources(a)}<br>${a.steps.map((v,i)=>i+1+'. '+esc(v)).join('<br>')}</div>
+ <details class="skFile"><summary>查看 SKILL.md</summary><pre>${esc(SkillDraft.markdown(a))}</pre></details>
+ <div class="spread"><h4>定时任务 · ${list.length}</h4>${list.length?B('skFor:'+a.id,'管理任务','textbtn'):''}</div>
+ ${list.map(p=>item('clock',skWhen(p),skDestination(p),skPlanStatus(p))).join('')||'<small>尚未安排。试运行只展示示例，不会启动定时任务。</small>'}
+ <div class="acts">${a.draft?B('skEdit:'+a.id,'继续编辑','primary'):B('skPlan:'+a.id,list.length?'新增定时任务':'设置定时','primary','clock')+B('skTry:'+a.id,'试运行','btn','spark')}${B('close','关闭','ghost')}</div>`)
+}
+function skUnique(name,id){
+ let n=name,i=1
+ while(s.hub.items.some(a=>a.id!==id&&a.name===n))n=name+' · '+(++i)
+ return n
+}
+function skGenerate(text){
+ const model=SkillDraft.generate(text)
+ if(!text.trim())return toast('先写一句你想让应用做的事。')
+ const a={...model,id:S.key(s.hub)}
+ if(a.name==='工作晨报')a.name=a.sources.length===1?'晨报 · 仅'+S.sources[a.sources[0]]:'我的工作晨报'
+ a.name=skUnique(a.name,a.id)
+ const p=S.makePlan(s,a)
+ const from=text.replace(/(?:发|送|推送)(?:送|给|到|至|本人|的|我)*(?:飞书|企微|企业微信)/g,'')
+ const origin=from.match(/(企微|企业微信|飞书)(?:的|里|查|读取|看|中|上|取){0,4}(?:日历|日程|待办|行程|任务)/)
+ if(origin&&!/不要企微|不接企微|不用企微|不要飞书|不用飞书/.test(from))for(const k of a.sources)if(k!=='notes'){
+   const match=from.match(new RegExp('(企微|企业微信|飞书)(?:的|里|查|读取|看|中|上|取){0,4}'+(k==='calendar'?'(?:日历|日程|行程)':'(?:待办|任务)')))
+   p.from[k]=(match||origin)[1]==='飞书'?'feishu':'wecom'
+ }
+ if(p.channel==='wecom')p.voice=false
+ s.hub.editor={a,p,newApp:true}
+ s.hub.input=text;skGo('editor')
+}
+function skBegin(a,mode,plan){
+ a=structuredClone(a)
+ if(mode==='copy'){
+  a.builtin=false;a.id=S.key(s.hub);a.name=skUnique(a.name+' · 我的版本',a.id)
+ }
+ const p=plan?structuredClone(plan):a.savedPlan?structuredClone(a.savedPlan):S.makePlan(s,a)
+ p.skill=a.id
+ if(p.days==='weekday1'){p.days='weekly';p.weekday=1}
+ delete p.status;delete p.scope;delete p.owner;delete p.lastDue
+ if(!plan)delete p.id
+ s.hub.editor={a,p,newApp:mode!=='plan',oldId:plan?.id}
+ skGo('editor')
+}
+function skEditor(){
+ const h=s.hub,e=h.editor,{a,p,newApp}=e
+ const head=e.oldId?'调整定时任务':newApp?'核对 Skill 草稿':'设置定时任务'
+ const named=(key,title,txt)=>`<label class="field"><span class="muted">${title}</span><input id="${key}" type="text" maxlength="40" value="${esc(txt)}"></label>`
+ const meta=Object.keys(p.from).map(k=>S.sources[k]+' · '+(names[p.from[k]]||'示例工作区')).join('，')||'仅按应用说明生成'
+ const req=S.check(s,p)
+ const weeks=Object.fromEntries(Array.from({length:7},(_,i)=>[String(i+1),'周'+'一二三四五六日'[i]]))
+ const choices={local:'工作区',wecom:'企业微信',feishu:'飞书'}
+ const related=skPlans(a.id).filter(x=>x.id!==e.oldId)
+ return `<div class="spread"><div class="row">${B('skPage:'+ (e.oldId?'tasks':'apps'),e.oldId?'任务与运行':'应用列表','textbtn','undo')}<span class="muted">/</span><h2>${head}</h2></div>${pill(newApp?'未启用 · 可编辑':a.builtin?'内置 Skill':'个人 Skill','ok')}</div>
+ <div class="skCols" id="skEdit">
+ <div class="paper skForm">
+ <div class="row">${badge(skIcon(a))}<div class="grow"><h3>${esc(a.name)}</h3><small>${newApp?'按需求生成 · 确认前可修改':'只改变这条任务，保留应用原件'}</small></div>${newApp?B('skRewrite','修改需求','textbtn','edit'):B('skCopy:'+a.id,'定制副本','textbtn','edit')}</div>
+ ${newApp?named('skName','应用名称',a.name)+`<label class="field"><span class="muted">执行说明 · 每行一个步骤</span><textarea id="skSteps" rows="4" maxlength="1200">${esc(a.steps.join('\n'))}</textarea></label>`:'<p class="muted">'+skDescription(a)+'</p>'}
+ <div><h4>允许读取的资料</h4><div class="skInputs">
+ ${Object.entries(S.sources).map(([k,label])=>newApp||Object.hasOwn(p.from,k)?`<div class="row"><label class="row grow">${newApp?`<input type="checkbox" data-src="${k}" ${Object.hasOwn(p.from,k)?'checked':''}>`:icon('circle',15)}${label}</label>${Object.hasOwn(p.from,k)?k==='notes'?'<small>工作区</small>':option('skFrom-'+k,choices,p.from[k],''):'<small>未选择</small>'}</div>`:'').join('')}
+ </div></div>
+ <details class="skFile"><summary>查看 SKILL.md</summary><pre>${esc(SkillDraft.markdown(a))}</pre></details>
+ <div class="acts">${B('skTrial','试运行','btn','spark')}${newApp?B('skSave','只保存应用','textbtn')+B('skDraft','存为草稿','ghost'):''}</div>
+ ${e.trial?'<div class="info skOut"><b>示例结果 · 未发送</b>\n'+esc(e.trial)+'</div>':''}</div>
+ <div class="paper skForm">
+ <div class="spread"><h3>定时运行</h3>${pill(p.timezone)}</div>
+ <div class="split">${option('skDays',S.frequencies,p.days,'运行频率')}<label class="field"><span class="muted">时间</span><input type="time" id="skTime" value="${p.time}"></label></div>
+ ${p.days==='weekly'?option('skWeek',weeks,String(p.weekday),'星期'):''}
+ ${option('skDest',S.channels,p.channel,'结果发到哪里')}
+ ${p.channel!=='wecom'?'<label class="row muted"><input type="checkbox" id="skVoice" '+(p.voice?'checked':'')+'>附上语音文稿</label>':'<small>企业微信只支持文字推送。</small>'}
+ <div class="letter"><h4>${skWhen(p)} · ${skDestination(p)}</h4><div class="muted">下次运行　${skNext(p)}<br>读取　${meta}<br><span id="skTrialInfo">${e.trial?'已试运行，未投递':'本次设置尚未试运行'}</span> · 仅模拟，无费用</div></div>
+ ${related.length?note('这个 Skill 另有 '+related.length+' 条任务，将分别运行。',true):''}
+ ${req.error?note(req.error+'，完成后可在这里继续。',true):'<small>确认后开启任务技能和提醒权限。每次按此范围读取并生成结果，原始资料保持不变。</small>'}
+ <div class="acts">${req.app?B('skAuth:'+req.app,'核对'+names[req.app]+'授权','primary','shield'):req.settings?B('prefs:'+req.settings,'调整设置','primary'):B('skConfirm',e.oldId?'确认修改并启用':'确认并启用定时任务','primary','clock')}${B('skCancel','取消','ghost')}</div>
+ </div></div>`
+}
+
+function skPlanStatus(p){
+ if(p.status==='paused')return pill('已暂停')
+ if(S.check(s,p).error)return pill('待处理','amber')
+ return pill('已启用','ok')
+}
+function skProgress(r){
+ const x=Math.min(99,Math.max(1,Math.floor((Date.now()-r.started)/S.duration*100)))
+ return `<div class="skMeter"><div style="width:${x}%"></div></div><small>${x<35?'读取已选资料':x<78?'按 Skill 生成内容':'核对结果与投递位置'} · ${x}%</small>`
+}
+function skTasks(){
+ const h=s.hub,runs=h.runs,plans=S.plans(s)
+ const filter=h.filter,show=x=>filter==='all'||x.skill===filter
+ const live=S.running(s).filter(show),logs=runs.filter(r=>r.status!=='live'&&show(r)),subset=plans.filter(show)
+ return `<div class="spread"><div class="stack tight"><h2>任务与运行</h2><p class="sub">暂停只影响下次触发。要结束正在运行的任务，请单独停止本次。</p></div>
+ <div class="row">${option('skFilter',{all:'全部 Skill',...Object.fromEntries(h.items.map(a=>[a.id,a.name]))},filter,'')}${B('skPage:apps','应用列表','btn','grid')}</div></div>
+ <section class="skLive"><div class="spread"><h3 class="row">${icon('spark')}正在运行 <b>${live.length}</b></h3><small>保留此标签页，按设定时间模拟运行</small></div>
+ ${live.map(r=>`<div class="skLiveRow"><div class="line">${badge(skIcon(S.skill(s,r.skill)||{}))}<div><h4>${esc(r.name)}</h4><small>${r.mode} · ${r.stamp}</small></div></div><div class="grow" data-progress="${r.id}">${skProgress(r)}</div>
+ ${B('skStop:'+r.id,'停止本次','btn danger')+B('skFinish:'+r.id,'立即完成','hot','check')}</div>`).join('')||'<p class="muted">此刻没有任务在运行。可在下方点「模拟到点」，立即观察一次执行。</p>'}</section>
+ <section class="paper skList"><div class="spread"><h3>定时任务 <small>${subset.length}</small></h3>${B('skPick','新增定时任务','textbtn','plus')}</div>
+ <div class="ruled">${subset.map(p=>{
+ const a=S.skill(s,p.skill),busy=S.busy(s,p),problem=S.check(s,p),paused=p.status==='paused'
+ const last=runs.find(r=>r.plan===p.id),when=paused?'已保留原时间':problem.error||'下次 '+skNext(p)
+ return `<div class="skSched"><div class="row">${badge(skIcon(a))}<div class="grow"><h4>${esc(a.name)}</h4><small>${skWhen(p)} · ${skDestination(p)}</small></div></div>
+ <div><div class="row">${skPlanStatus(p)}<small>${esc(when)}</small></div><small>${last?'最近 · '+last.stamp+' '+skResult(last):'尚无运行记录'} · ${esc(p.timezone)}</small></div>
+ <div class="acts">${busy?.status==='pending'?B('receipt','核对原回执','hot'):busy?pill('执行中','ok'):paused?B('skResume:'+p.id,'恢复','btn'):problem.error?B('skRepair:'+p.id,'处理','btn'):B('skStart:'+p.id,'模拟到点','hot','clock')}
+ ${paused?'':B('skPause:'+p.id,'暂停','ghost')}${busy?.status==='pending'?'':B('skAdjust:'+p.id,'调整','ghost')}</div></div>`
+ }).join('')||'<p class="muted">还没有定时任务。工作晨报已内置，你可以为它安排一个时间。</p>'}</div></section>
+ <section class="paper skList"><div class="spread"><h3>运行记录 <small>${logs.length}</small></h3><small>试运行、到点运行与回执分别标记</small></div><div class="ruled">
+ ${logs.map(r=>`<div class="skLog"><div class="row">${badge(skIcon(S.skill(s,r.skill)||{}))}<div><h4>${esc(r.name)}</h4><small>${r.mode} · ${r.stamp}</small></div></div><small>${r.id}<br>${S.channels[r.channel]}</small><div>${pill(skResult(r),r.status==='done'?'ok':r.status==='pending'||r.status==='blocked'?'amber':'')}</div>${B('skResult:'+r.id,'查看结果','textbtn','next')}</div>`).join('')||'<p class="muted">完成一次试运行后，可在这里查看结果。</p>'}</div></section>`
+}
+function skOutput(r){
+ modal(esc(r.name)+' · '+r.mode,`<div class="spread">${pill(skResult(r),'ok')}<small>${r.stamp} · ${r.id}</small></div>
+ <div class="info">${S.channels[r.channel]} · ${r.status==='trial'?'试运行使用示例资料，未启动定时或投递。':r.status==='done'?'仅模拟执行。工作区日程或待办为空时使用样例，不会发出真实消息。':r.status==='pending'?'请先核对原记录，不重复投递。':esc(r.error||'已停止，未投递。')}</div>
+ ${['done','trial'].includes(r.status)?'<div class="letter skOut">'+esc(r.output)+'</div>':''}
+ <div class="acts">${r.status==='pending'?B('receipt','核对原回执','primary'):''}${r.status==='trial'&&s.hub.page!=='editor'&&S.skill(s,r.skill)&&!S.skill(s,r.skill).draft?B('skPlan:'+r.skill,'设置定时','primary','clock'):''}${B('close','返回','btn')}</div>`)
+}
+function skCapture(){
+ const e=s.hub.editor
+ if(!e||!$('#skEdit'))return
+ const {a,p}=e
+ if(e.newApp){
+   a.name=$('#skName').value.trim()
+   a.steps=$('#skSteps').value.split('\n').map(v=>v.trim()).filter(Boolean)
+   a.sources=all('[data-src]:checked').map(el=>el.dataset.src)
+ }
+ for(const k of Object.keys(S.sources)){
+  if(!a.sources.includes(k))delete p.from[k]
+  else if(!e.oldId||Object.hasOwn(p.from,k))p.from[k]=$('#skFrom-'+k)?.value||p.from[k]||'local'
+ }
+ p.time=$('#skTime').value||p.time;p.days=$('#skDays').value;p.weekday=Number($('#skWeek')?.value||p.weekday)
+ p.channel=$('#skDest').value;p.voice=p.channel!=='wecom'&&!!$('#skVoice')?.checked
+ save()
+}
+function skValid(e){
+ const {a,p}=e
+ if(!a.name||!a.steps.length){toast('请填写应用名和执行说明。');return false}
+ if(!Object.keys(p.from).length&&a.kind!=='custom'){toast('请先勾选需要读取的资料。');return false}
+ if(!$('#skTime')?.value){toast('请选择运行时间。');return false}
+ if(!a.builtin&&s.hub.items.some(v=>v.id!==a.id&&v.name===a.name)){toast('已存在同名应用，请给这个 Skill 换一个名字。');return false}
+ return true
+}
+function skStore(e,draft){
+ const h=s.hub,a=structuredClone(e.a)
+ if(!e.newApp)return
+ a.draft=draft;a.savedPlan=structuredClone(e.p)
+ const index=h.items.findIndex(v=>v.id===a.id)
+ if(index<0)h.items.push(a);else h.items[index]=a
+ S.log(s,a.name+(draft?' · 保存为草稿':' · 已添加到应用列表'),Date.now())
+}
+function authNeeds(id){
+ const h=s.hub
+ if(h?.page==='editor'&&h.editor){
+   const req=S.check(s,h.editor.p)
+   if(req.app===id)return req.needs
+ }
+ return Flow.needs(s,id)
+}
+function skCommit(e){
+ const {a,p}=e,h=s.hub
+ if(!skValid(e))return
+ const conflict=S.check(s,p)
+ if(conflict.error)return toast(conflict.error)
+ if(e.oldId===S.first&&s.receipt==='pending')return toast('请先核对原试送回执。')
+ const duplicate=S.plans(s).find(x=>x.id!==e.oldId&&x.skill===a.id&&x.status==='on'&&skWhen(x)===skWhen(p)&&x.channel===p.channel)
+ if(duplicate)return toast('同一应用已有相同时间和渠道的任务，请调整时间或原任务。')
+ skStore(e,false)
+ const plan=S.bind(s,{...p,skill:a.id,status:'on',id:e.oldId||S.key(h)})
+ plan.lastDue=S.clock(plan,Date.now()).due
+ s.p.roles=[...new Set([...s.p.roles,'skill','reminders',...(a.kind==='brief'?['digest']:[])])]
+ if(e.oldId===S.first){
+   s.plan={...s.plan,...plan,domains:Object.keys(plan.from),rev:++s.rev}
+   s.receipt='';s.planHold=false;s.defer=s.defer.filter(k=>!['brief','run'].includes(k))
+   if(s.goal?.brief){Object.assign(s.goal,{time:plan.time,days:plan.days,weekday:plan.weekday,channel:plan.channel,voice:plan.voice});s.dirty=false}
+ }else{
+   const index=h.plans.findIndex(v=>v.id===plan.id)
+   if(index<0)h.plans.push(plan);else h.plans[index]=plan
+ }
+ S.log(s,a.name+' · 已确认定时任务 · '+skWhen(plan)+' · '+skDestination(plan),Date.now())
+ h.editor=null;h.input='';h.filter='all';skGo('tasks');toast('定时任务已启用。点「模拟到点」可以马上体验。')
+}
+function studioAction(cmd,id){
+ const h=s.hub,e=h.editor,a=S.skill(s,id),p=skPlan(id),r=h.runs.find(v=>v.id===id)
+ if($('#skEdit'))skCapture()
+ switch(cmd){
+ case 'skQuick':dispatch('install');return skGo('apps')
+ case 'skPage':if(id==='tasks')h.filter='all';return skGo(id)
+ case 'skNew':h.input='';skGo('apps');$('#skText').focus();return
+ case 'skFill':h.input=examples[Number(id)][1];$('#skText').value=h.input;$('#skText').focus();save();return
+ case 'skGenerate':return skGenerate($('#skText').value.trim())
+ case 'skView':return skDetails(a)
+ case 'skCopy':return skBegin(a,'copy')
+ case 'skEdit':return skBegin(a,'edit')
+ case 'skPlan':return skBegin(a,'plan')
+ case 'skAdjust':if(id===S.first&&s.goal?.brief){skGo('');return planEdit()}return skBegin(S.skill(s,p.skill),'plan',p)
+ case 'skRepair':{
+   const req=S.check(s,p)
+   if(req.settings)return settings(req.settings)
+   if(id===S.first&&s.goal?.brief){skGo('');return req.app?go(req.app):planEdit()}
+   return skBegin(S.skill(s,p.skill),'plan',p)}
+ case 'skPick':return modal('选择要定时运行的 Skill',h.items.filter(v=>!v.draft).map(v=>menu('skPlan:'+v.id,skIcon(v),esc(v.name),skSources(v))).join(''))
+ case 'skRewrite':h.input=e.a.request;skGo('apps');$('#skText').focus();return
+ case 'skCancel':h.editor=null;return skGo(e.oldId?'tasks':'apps')
+ case 'skDraft':case 'skSave':
+   if(!e.a.name||cmd==='skSave'&&!skValid(e))return toast('请确认名称、执行步骤、时间及资料来源。')
+   skStore(e,cmd==='skDraft');h.editor=null;h.input='';skGo('apps');return toast('已保存到应用列表，未开启定时。')
+ case 'skAuth':return login(id)
+ case 'skFor':h.filter=id;return skGo('tasks')
+ case 'skTrial':{
+   if(!skValid(e))return
+   const trial=S.start(s,e.a,e.p,'试运行',Date.now(),true)
+   e.trial=trial.output;save();render();return skOutput(trial)}
+ case 'skTry':{
+   const trial=S.start(s,a,a.savedPlan||S.makePlan(s,a),'试运行',Date.now(),true)
+   save();return skOutput(trial)}
+ case 'skConfirm':return skCommit(e)
+ case 'skPause':return modal('暂停定时任务？',item('clock',esc(S.skill(s,p.skill).name),skWhen(p)+' · '+skDestination(p))+note('暂停后不再触发。已开始的运行会继续，其他任务不受影响。')+'<div class="acts">'+B('skPaused:'+id,'确认暂停','primary')+B('close','取消','ghost')+'</div>')
+ case 'skPaused':
+   if(id===S.first)dispatch('pause')
+   else{p.status='paused';S.log(s,S.skill(s,p.skill).name+' · 已暂停',Date.now())}
+   return skGo('tasks')
+ case 'skResume':
+   if(S.check(s,p).error)return studioAction('skRepair',id)
+   return modal('恢复定时任务？',item('clock',esc(S.skill(s,p.skill).name),skWhen(p)+' · '+skDestination(p))+note('下次 '+skNext(p)+'，不会补发暂停期间的内容。')+'<div class="acts">'+B('skResumed:'+id,'确认恢复','primary')+B('close','取消','ghost')+'</div>')
+ case 'skResumed':
+   if(S.check(s,p).error)return toast('请先处理授权或设置。')
+   p.status='on';p.lastDue=S.clock(p,Date.now()).due;if(id===S.first)s.planHold=false
+   S.log(s,S.skill(s,p.skill).name+' · 已恢复',Date.now());return skGo('tasks')
+ case 'skStart':{
+   if(!S.start(s,S.skill(s,p.skill),p,'模拟到点',Date.now()))return toast('请先处理授权、运行或回执。')
+   save();render();$('#main').scrollTop=0;return}
+ case 'skStop':case 'skFinish':
+   S.finish(s,r,Date.now(),cmd==='skStop');save();render();return
+ case 'skResult':return skOutput(r)
+ }
+}
+document.addEventListener('input',event=>{
+ if(event.target.id==='skText'){s.hub.input=event.target.value;save()}
+ if(event.target.matches('#skName,#skSteps')){s.hub.editor.trial='';skCapture();const a=s.hub.editor.a;$('#skEdit h3').textContent=a.name||'未命名';$('#skEdit pre').textContent=SkillDraft.markdown(a);$('#skEdit .skOut')?.remove();const status=$('#skTrialInfo');if(status)status.textContent='本次设置尚未试运行'}
+})
+document.addEventListener('change',event=>{
+ if(!event.target.closest('#skEdit')&&event.target.id!=='skFilter')return
+ if(event.target.matches('#skName,#skSteps'))return
+ if(event.target.id==='skFilter')s.hub.filter=event.target.value
+ else{
+  if(event.target.id==='skTime'&&!event.target.value)return
+  skCapture();s.hub.editor.trial=''
+ }
+ const y=$('#main').scrollTop
+ save();render();$('#main').scrollTop=y
+})
+document.addEventListener('keydown',e=>{if(e.target.id==='skText'&&!e.isComposing&&!e.shiftKey&&e.key==='Enter'){e.preventDefault();studioAction('skGenerate','')}})
+function studioTimer(){
+ let minute=Math.floor(Date.now()/60000)
+ setInterval(()=>{
+  if(!s.hub||s.phase==='install')return
+  const t=Date.now(),change=S.tick(s,t,minute);minute=Math.floor(t/60000)
+  if(change){save();if(['tasks','apps'].includes(s.hub.page)&&!$('#skText:focus'))render();else top()}
+  if(s.hub.page==='tasks')for(const r of S.running(s)){
+    const el=$('[data-progress="'+r.id+'"]')
+    if(el)el.innerHTML=skProgress(r)
+  }
+ },850)
+}
+
+
+function top(){
+ Studio.init(s)
+ $('#top').innerHTML=brand+pill('交互原型','ok')+(s.phase==='install'?'<small class="sim">模拟安装与授权，不会连接真实账号</small>':studioNav())+'<div class="grow"></div>'+B('route',routeNames[s.route],'ghost','grid')+(s.phase==='install'?'':B('logs','记录','ghost','history'))+B('prefs','参数设置','ghost','gear')+(s.phase!=='install'?B('reset','重新体验','ghost','reset'):'')
+}
+function lobby(){
+ const folder=s.folder==='new'?'新建专用空间':'使用已有示例空间'
+ return `<section class="install">
+ <div><div class="kicker">${icon('spark',18)} DSH &nbsp; / &nbsp; 首次使用</div>
+ <h1>从今天起，<br>让24私助帮你安排。</h1>
+ <p class="lead">想让助理每天替你做什么？自带工作晨报，也可以用一句话创建自己的 Skill 应用。定时执行前会先请你确认。</p>
+ <div class="env">
+ <div>${icon('circle')}DSH 环境和示例模型已就绪</div>
+ <div>${icon('folder')}${folder} · SQLite ${B('location','调整','textbtn')}</div>
+ </div>
+ <div class="acts">${B('install','安装并开始 '+icon('arr'),'primary big')}${B('route','选择体验路线','ghost')}</div>
+ <div class="acts">${B('skQuick','直接体验 Skill 应用 '+icon('arr',15),'textbtn','grid')}</div>
+ </div>
+ <div class="hero" aria-label="工作晨报示例"><div class="sunrise"></div><div class="board">
+ <svg viewBox="0 0 360 126" preserveAspectRatio="xMidYMid slice" class="art" aria-hidden="true"><rect width="360" height="126" fill="#dceee2"/><circle cx="254" cy="68" r="37" fill="#f8c76a"/><path d="M-5 82 Q72 37 166 72 T370 62 V130H-5Z" fill="#97cbb3"/><path d="M0 65 Q80 50 173 96 T360 64 V130H0Z" fill="#5aab8c"/><path d="M0 106 Q82 86 205 111Q297 98 365 68V130H0Z" fill="#287965"/><path d="M-7 119 Q85 99 177 126L375 110V133H-7Z" fill="#175748"/><g stroke="#307668" stroke-width="1.5" stroke-linecap="round" fill="none"><path d="M177 36q5-1 8 4q2-6 7-6M199 25q3 0 5 3q2-4 6-4"/></g><text x="25" y="38" fill="#195448" font-size="13" font-weight="600">工作晨报</text><text x="23" y="74" fill="#114537" font-size="31" font-weight="600">08:00</text></svg>
+ <div class="spread"><h3>今天的安排</h3>${pill('示例')}</div><div class="ruled" style="margin-top:14px">
+ ${item('calendar','产品设计评审','09:30 – 10:15')+item('todo','发送评审纪要','11:30 前')+item('calendar','季度计划讨论','14:00 – 15:00')}</div></div>
+ <div class="floating">${badge('circle')}<div><b>内置 Skill · 工作晨报</b><small style="display:block">确认时间后再启用</small></div></div></div>
+ <div class="footnote">${icon('shield')}本次只使用示例数据，安装、扫码、重启和投递均为模拟。进度仅留在当前标签页。</div></section>`
+}
+function heading(eye,title,body=''){return `<div class="stack" style="gap:8px"><div class="kicker">${icon('spark',16)}${eye}</div><h2>${title}</h2>${body?' <p class="sub">'+body+'</p>':''}</div>`}
+const done=a=>Flow.steps(s).find(r=>r.id===a)?.done
+const can=(k)=>Flow.usable(s,s.p[k],k)
+const unavailable=()=>[s.p.budget,s.p.maxRequests,s.p.maxTokens].some(v=>v===0)
+function side(){
+ const steps=Flow.steps(s),goal=s.goal,n=steps.filter(x=>x.done).length
+ return `<aside class="side">
+ <div class="spread"><h3>${goal?'当前进度':'安装结果'}</h3>${goal?pill(n+' / '+steps.length,'ok'):pill('已就绪','ok')}</div>
+ ${goal&&steps.length?'<div class="pace">'+steps.map(x=>'<i class="'+(x.done?'done':'')+'"></i>').join('')+'</div>':''}
+ <button class="asideItem" data-do="environment">${badge('folder')}<div class="grow"><div class="name">本地工作区</div><small>${s.folder==="new"?"专用空间":"已有示例空间"} · 安装详情</small></div>${icon('circle')}</button>
+ ${steps.map(({id,done})=>{
+ let is=Flow.next(s)===id,blocked=!!s.expired.includes(id)||id==='brief'&&Flow.block(s).length
+ let txt=done?'已核验':s.defer.includes(id)?'稍后':blocked?'待处理':is?'下一步':s.phase==='review'?'待准备':'待连接'
+ if(id==='voice')txt=done?'已生成':'待设置'
+ if(id==='brief')txt=done?'已启用':s.plan?.status==='paused'?'已暂停':s.planHold?'稍后':'草稿'
+ if(id==='run')txt=done?'已接收':s.receipt==='pending'?'待核对':'待试送'
+ if(roleBlocked(id))txt='能力关闭'
+ if(s.expired.includes(id))txt='待续期'
+ return `<button class="asideItem ${is?'active':''}" data-do="goto:${id}">${badge(id)}<div class="grow"><div class="name">${names[id]}</div><small>${appIds.includes(id)?Flow.needs(s,id).map(k=>scopes[k]).join('、')||'核对本人':id==='brief'?days[goal.days]+' '+goal.time:desc[id]}</small></div>${pill(txt,done?'ok':is?'amber':'')}</button>`
+ }).join('')}
+ <div class="section stack" style="gap:6px"><h3>查看与调整</h3>
+ ${[['work','calendar','我的安排'],['apps','shield','账号与授权'],['prefs:source','gear','来源与通知'],['prefs:model','spark','模型与预算'],['logs','history','操作与回执']].map(([a,i,l])=>`<button data-do="${a}" class="spread ghost" style="padding:7px 0"><span class="row">${icon(i,16)}${l}</span>${icon('next',14)}</button>`).join('')}
+ </div><div class="section dim">${icon('shield',14)} 原型仅使用模拟数据。<br>刷新可在这个标签页接着办。</div></aside>`
+}
+function goalView(){
+ const opts=['完整接入','只查企微日程','只用飞书','含语音和资料']
+ const key=s.route==='single'?1:s.route==='all'?3:0
+ if(!compose)compose=s.q||Flow.presets[key]
+ return heading('安装完成 · 工作区已准备好','你好，'+esc(s.p.name)+'。想先办什么？','你可以交代一次性的事，也可以说「帮我做一个每周五发到飞书的周报 Skill」。')+
+ `<div class="paper"><div class="chips">${opts.map((x,i)=>B('preset:'+i,x,'chip '+(compose===Flow.presets[i]?'on':''))).join('')}</div>
+ <textarea class="inputBig" id="goal" maxlength="800" rows="4" aria-label="交代你的需求" placeholder="例如，帮我查一下今天的企微日程">${esc(compose)}</textarea>
+ <div class="spread"><span class="dim">可以改写示例，按 Enter 交办</span>${B('goal','交给24私助 '+icon('arr'),'primary')}</div></div>
+ ${studioStarter()}
+ <div class="group">${B('local','先使用本地功能','ghost','folder')}${B('apps','自己接入账号','ghost','grid')}</div>`
+}
+function review(){
+ const g=s.goal
+ return heading('我理解的需求','这样安排，可以吗？','先准备所需组件，再逐项请你确认账号与权限。已经可用的部分会直接保留。')+
+ `<div class="quote">${esc(g.request||s.q||'按选择准备接入')}</div>
+ <div class="paper"><div class="ruled">
+ ${g.apps.map(a=>item(a,names[a],(Flow.needs(s,a).map(k=>scopes[k]).join('、')||'本人身份')+(a==='wecom'?' · 不接收聊天':'')+(a==='feishu'&&!Flow.needs(s,a).includes('note')?' · 无需文档目录':''),pill(Flow.ready(s,a)?'可复用':!s.installed.includes(a)?'准备组件':'待授权'))).join('')}
+ ${g.voice?item('voice','语音播报','先试听示例，可改用文字'):''}
+ ${g.brief?item('brief','工作晨报 · 内置 Skill',days[g.days]+' '+g.time+' · '+names[g.channel]+'本人',pill('启用前预览')):''}
+ </div>${note(g.apps.length?'只准备上述组件，不会替你扫码、创建日程或开启定时发送。':'使用本地空间，不连接外部账号。')}
+ <div class="acts">${B('prepare','确认并准备 '+icon('arr'),'primary')+B('backgoal','修改需求','ghost','edit')}</div></div>`
+}
+function ch(a){return Flow.needs(s,a).map(k=>scopes[k]).join('、')||'本人身份'}
+function appStep(a){
+ if(roleBlocked(a))return heading('无需重复扫码','账号已核验，工作能力还没打开','你之前关闭了部分工作能力。只需恢复当前使用的项目。')+`<div class="paper">${note('尚需开放 '+Flow.needs(s,a).filter(k=>s.access[a].grants.includes(k)&&!Flow.usable(s,a,k)).map(k=>scopes[k]).join('、')+'。现有应用授权仍然有效。',true)}<div class="acts">${B('prefs:advanced','核对工作能力','primary','gear')+B('skip:'+a,'稍后','ghost')}</div></div>`
+ const expired=s.expired.includes(a)
+ const reason={wecom:'核对企微中的真人和机器人，再选本次可读取的范围。无需先连接飞书。',feishu:'登录身份和机器人收发分别核验。接入本人消息无需选择文档目录。',weixin:'用个人微信和助理私聊。只能看到这个入口获准使用的结果。',minutes:'只查看你选中的一份会议纪要，不同步整个资料库。',docs:'在当前工作区查看指定文档，原文件保持不变。'}[a]
+ return heading('现在需要你 · '+names[a],expired?'重新确认'+names[a]+'授权':'连接'+names[a],reason)+
+ `<div class="paper">${item(a,names[a]+' · '+ch(a),expired?'保留原交办和已核验项目':'组件已加载，可以使用示例账户',pill(expired?'待续期':'待本人授权','amber'))}
+ ${note(expired?'上次授权已经过期。只需补这一步，不会重复安装。':'模拟官方授权流程，使用虚构账号，不需要真实扫码。',expired)}
+ <div class="acts">${B('login:'+a,expired?'重新授权':a==='weixin'?'模拟微信扫码':'模拟登录'+names[a],'primary','scan')+B('skip:'+a,'稍后连接','ghost')}</div></div>`
+}
+function workRows(k,limit=10,interact=false){
+ const rows=Flow.rows(s,k).slice(0,limit)
+ return rows.map(e=>`<div class="line"><span class="clock">${e.day==='today'?'':when[e.day]+' ' }${esc(e.time||'全天')}</span><div class="grow ${s.proof[e.id]?'taskDone':''}">${esc(e.title)}${e.end?' · '+esc(e.end)+' 结束':''}<small>${e.app?names[e.app]+' · '+esc(s.access[e.app][k]):'本地草稿'}</small></div>${k==='todo'&&interact?B('toggle:'+e.id,s.proof[e.id]?'恢复':'标记完成','minibtn'):pill(k==='todo'?(s.proof[e.id]?'完成':'待办'):'日程')}</div>`).join('')||'<p class="muted">'+(can(k)?'当前示例没有更多事项。':'还没有本地事项。外部来源尚未读取。')+'</p>'
+}
+function receiptBox(a){
+ const x=s.access[a];if(!x)return ''
+ const msg=x.grants.includes('message')
+ return `<div class="paper"><div class="spread"><div class="row">${badge(a)}<h3>${names[a]} · ${esc(x.owner)}</h3></div>${pill('模拟核验通过','ok')}</div>
+ ${x.grants.filter(k=>['calendar','todo'].includes(k)).map(k=>`<div class="ruled">${workRows(k,2)}</div>`).join('')}
+ ${msg?`<div class="info"><div>本人　 连接成功了吗？</div><div class="accent">助理　我已经收到你从${names[a]}发来的消息了。</div><small>本人来信已收 · 平台已接收回复 · 示例</small></div>`:''}
+ ${x.grants.includes('sample')?note('已读「'+(a==='docs'?'产品计划 · 示例文档':'周一碰头会 · 示例纪要')+'」。下一步建议为评审整理需求清单。'):''}
+ ${x.grants.includes('push')?note('已核对本人推送授权，实际送达仍待试送。'):''}
+ <div class="acts">${B('details:'+a,'查看授权与回执','textbtn')+(x.grants.includes('calendar')?B('work','全部安排','textbtn'):'' )}</div></div>`
+}
+
+function deliveryDate(plan){
+ const date=new Date()
+ const local=new Date(date.toLocaleString('en-US',{timeZone:plan.timezone||s.p.timezone}))
+ const next=new Date(local);const [h,m]=plan.time.split(':').map(Number);next.setHours(h,m,0,0)
+ for(let t=0;t<9;t++){
+  const d=next.getDay()
+  if(next>local&&(plan.days==='daily'||(plan.days==='workday'&&d>0&&d<6)||(plan.days==='weekend'&&[0,6].includes(d))||plan.days==='weekday1'&&d===1))break
+  next.setDate(next.getDate()+1)
+ }
+ return (next.getMonth()+1)+' 月 '+next.getDate()+' 日 周'+'日一二三四五六'[next.getDay()]+' '+plan.time
+}
+function letter(){
+ const e=Flow.rows(s,'calendar').filter(x=>x.day==='today'),t=Flow.rows(s,'todo').filter(x=>x.day==='today'&&!s.proof[x.id])
+ return `<div class="letter"><div class="spread"><h4>早上好，${esc(s.p.name)}</h4>${pill('模拟晨报','ok')}</div>
+ <p>${e.length?'今天有 '+e.length+' 项安排，第一项是 '+esc(e[0].time)+' 的「'+esc(e[0].title)+'」。':can('calendar')?'今天没有固定安排。':'日历尚未读取。'}${t.length?'建议先为「'+esc(t[0].title)+'」留出 20 分钟。':can('todo')?'今天暂无未完成的示例待办。':'待办尚未读取。'}</p>
+ <div class="ruled">${e.concat(t).sort((x,y)=>x.time.localeCompare(y.time)).slice(0,5).map(x=>`<div class="line"><span class="clock">${esc(x.time)}</span><span class="grow">${esc(x.title)}</span><small>${t.includes(x)?'到期':'日程'}</small></div>`).join('')}</div>
+ <small>昨日进展 · 暂无已确认的复盘，先按今天的安排规划。</small></div>`
+}
+function briefView(){
+ const g=s.goal,blocked=Flow.block(s)
+ return heading('内置 Skill · 工作晨报','这是你将收到的晨报','已读到的日程和待办会直接出现在预览里。只有你确认后，计划才会在原型中启用。')+
+ `<div class="paper">
+ ${item('brief',days[g.days]+' '+g.time+' · '+names[g.channel]+'本人',(s.p.voice&&g.voice?'语音和文字':'文字')+' · '+s.p.timezone+' · '+(s.p.budgetPeriod==='month'?'月':'日')+'预算 ¥'+s.p.budget,B('planEdit','调整','btn','gear'))}
+ ${blocked.length?note('待完成 '+blocked.map(k=>names[k]).join('、')+' 的授权。其他应用可以继续使用。',true):''}
+ ${unavailable()?note('模型用量上限设为 0，启用前请调整预算。',true):''}
+ ${letter()}
+ <p class="muted">首次预计 ${deliveryDate(g)}。启用晨报会开放提醒和智能规划，读取所选来源并发给本人。实际模型请求可能计费，本次不产生费用。${g.channel==='weixin'?'微信未必能在长时间未交互后主动送达。':''}</p>
+ <div class="acts">${blocked.length?B('goto:'+blocked[0],'继续授权','primary'):unavailable()?B('prefs:model','调整预算','primary'):B('enable','确认启用晨报','primary','check')}${B('skip:brief','只保留草稿','ghost')+B('skView:daily-planning','查看 Skill','textbtn')}</div></div>`
+}
+function runView(){
+ const p=s.plan,pending=s.receipt==='pending',sent=s.receipt==='sent'
+ return heading('启用和试送分别确认',pending?'已提交，正在等待回执':sent?'本次晨报已模拟送达':'晨报已启用，试送一份？','只模拟本次投递，不会产生真实消息或改变下一次执行时间。')+
+ `<div class="paper">${item('brief',days[p.days]+' '+p.time+' · '+names[p.channel]+'本人','下一次 '+deliveryDate(p)+' · '+(p.voice?'语音和文字':'文字'),pill('已启用','ok'))}
+ ${pending?note('平台接收情况还不明确。请查原回执，避免重复发送。',true):sent?note('平台已接收本人模拟消息，未验证真人已读。'):letter()}
+ <div class="acts">${pending?B('receipt','核对原回执','primary','history'):sent?B('logs','查看记录','primary'):B('send','模拟试送到'+names[p.channel],'primary','run')+B('skip:run','以后再试','ghost')+B('pending','模拟回执延迟','ghost')}</div></div>`
+}
+function workSummary(full=false){
+ return `<div class="paper"><div class="spread"><h3>今天的安排</h3>${B('new','新增草稿','btn','plus')}</div>
+ <div class="ruled">${workRows('calendar',full?30:3,full)}${s.goal?.domains.includes('todo')||s.tasks.length||full?workRows('todo',full?30:3,full):''}</div>
+ ${s.notes.length?'<div class="info">'+s.notes.map(n=>'<p>本地笔记 · '+esc(n)+'</p>').join('')+'</div>':''}
+ ${!full?'<div class="acts">'+B('work','查看全部','textbtn')+B('apps','连接其他账号','textbtn')+'</div>':''}</div>`
+}
+function home(){
+ const items=Flow.steps(s),remaining=items.filter(x=>!x.done)
+ const finished=items.length&&!remaining.length
+ return heading(finished?'本次目标已完成':!items.length?'本地空间已就绪':'可以先用已接通的功能',finished?'已安排好，接下来交给我。':remaining.length?'已保存进度，随时可以接着办。':'今天想先做什么？',finished?'已按你的要求走完全部模拟步骤。可以继续试着交办、调整设置或查看回执。':'在下方输入需求，或选择下一项。')+
+ (s.goal.brief&&s.plan?`<div class="paper">${item('brief',days[s.plan.days]+' '+s.plan.time+' · '+names[s.plan.channel]+'本人',s.plan.status==='paused'?'已暂停':s.dirty?'新设置待确认，保留原计划':s.receipt==='sent'?'模拟试送已由平台接收 · 未验证已读':'已启用，尚未试送',B('planEdit','调整','btn'))}
+ <div class="acts">${s.plan.status==='on'?B('pause','暂停晨报','ghost'):B('goto:brief','重新启用','btn') }${B('skPage:tasks','查看定时任务','btn','clock')+B('preview','查看晨报','ghost')+B('logs','查看回执','ghost')}</div></div>`:'')+
+ (!s.goal.brief?studioStarter():'')+
+ (remaining.length?`<div class="paper"><h3>尚待处理</h3><div class="ruled">${remaining.map(x=>item(x.id,names[x.id],s.defer.includes(x.id)?'已暂缓，进度保留':x.id==='brief'&&Flow.block(s).length?'等候 '+Flow.block(s).map(a=>names[a]).join('、')+' 授权':desc[x.id],B('goto:'+x.id,'继续','btn'))).join('')}</div></div>`:'')+
+ (s.goal.brief&&s.receipt==='sent'&&s.plan&&!s.dirty?`<div class="paper">${item(s.plan.channel,names[s.plan.channel]+' · 本人收件箱','试送编号 DEMO-'+String(s.rev).padStart(3,'0'),pill('已接收','ok'))}${letter()}</div>`:workSummary())+
+ `<div class="chips">${B('sample:list','查今天的安排','chip')+B('sample:create','新建一条待办','chip')+B('sample:morning','调整晨报时间','chip')+B('health','查看能力','chip')}</div>`
+}
+function content(){
+ if(s.phase==='goal')return goalView()
+ if(s.phase==='review')return review()
+ if(s.phase==='restart')return heading('异常体验 · 插件待加载','组件已经装好，需要重新加载一次','这会短暂中断示例服务。当前交办已保存，回来以后会接着办理。')+`<div class="paper">${item('grid','企业微信与飞书','软件包已安装 · 当前进程尚未加载',pill('无需重装','amber'))+note('未发现进行中的写入，重启后将重新核对身份。')}<div class="acts">${B('restart','模拟重启并继续','primary','reset')+B('environment','查看详情','ghost')}</div></div>`
+ const a=freeView||Flow.next(s)
+ let body=''
+ if(appIds.includes(a))body=Flow.ready(s,a)?receiptBox(a):appStep(a)
+ else if(a==='voice')body=heading('可选 · 语音播报','把晨报读给你听','先生成一段文字和语音样例，随时可改用文字。')+`<div class="paper">${item('voice',s.p.voiceEngine==='melo'?'本地普通话':esc(s.p.voiceName),s.p.voiceSpeed+' 倍速 · 原型优先使用本机中文语音',B('prefs:voice','调整','btn'))}
+ <div class="info">早上好，${esc(s.p.name)}。${Flow.rows(s,'calendar')[0]?'第一项安排是'+esc(Flow.rows(s,'calendar')[0].title)+'。':'今天的安排已经整理好了。'}</div>
+ <div class="acts">${B('voice','生成示例并试听','primary','voice')+B('skip:voice','只要文字','ghost')}</div></div>`
+ else if(a==='brief')body=briefView()
+ else if(a==='run'&&s.plan)body=runView()
+ else body=home()
+ if(latest&&appIds.includes(latest)&&s.access[latest]){
+ if(a==='brief')body=`<div class="spread info"><span class="row">${icon('circle')}${names[latest]}已核验 · ${['weixin','feishu'].includes(latest)?'本人收发通过':'授权范围可用'}</span>${B('details:'+latest,'查看回执','textbtn')}</div>`+body
+ else if(a!=='home'||!s.access[latest].grants.includes('calendar'))body=receiptBox(latest)+body
+}
+ if(freeView&&freeView!==Flow.next(s))body='<div class="acts">'+B('continue','回到当前交办','textbtn','undo')+'</div>'+body
+ return body
+}
+function render(){
+ top()
+ const m=$('#main'),landing=s.phase==='install'
+ if(!landing&&s.hub.page){m.className='studio';m.innerHTML=studioPage();return}
+ m.className=landing?'lobby':''
+ m.innerHTML=landing?lobby():`<div class="space"><div class="thread"><div class="feed"><div class="body">${content()}</div></div>${s.phase==='goal'?'':`<div class="composer"><div class="write"><textarea id="chat" maxlength="800" rows="1" aria-label="一句话交办" placeholder="继续交办，或说「查一下今天的日程」">${esc(draft)}</textarea><button data-do="chat" class="send" aria-label="发送交办">${icon('up',21)}</button></div><div class="caption">本地规则演示 · Enter 交办，Shift + Enter 换行 · 不要输入真实密钥</div></div>`}</div>${side()}</div>`
+ if(latest&&$('.feed')&&$('.feed').scrollHeight>$('.feed').clientHeight+35&&Flow.next(s)!=='home'){
+ const f=$('.feed'),h=f.querySelector('.kicker');if(h)f.scrollTop=Math.max(0,h.offsetTop-f.offsetTop-18)
+ }
+}
+function environment(){
+ modal('安装环境与工作区',`<div class="ruled">${item('grid','DSH · 0.3.0-rc.1','桌面环境 · 独立原型',pill('可用','ok'))+item('folder',s.folder==='new'?'24私助专用空间':'我的工作资料 · 示例','SQLite · 本次使用模拟空间',pill(s.phase==='install'?'待确认':'已就绪'))+item('spark',esc(s.p.model),'不请求真实模型',B('prefs:model','设置','btn'))}
+ ${s.phase!=='install'?item('shield','工作区与权限','本地交办可用，外部操作仍需本人确认',pill('已核验','ok')):''}${s.installed.map(a=>item(a,names[a],s.phase==='restart'?'已安装 · 等待加载':'组件已加载',pill(s.phase==='restart'?'待重启':'已准备'))).join('')}</div>${note('不访问你的文件，不修改正在使用的工作区或账号。')+B('close','知道了','primary')}`)
+}
+function settings(tab){
+ modal('参数设置','',true)
+ prefsUI.mount($('#inner'),s.p,{close,toast,isReady:a=>Flow.ready(s,a),openApp:a=>go(a),save:p=>{
+  act('pref',null,p)
+  toast('参数已在本次体验中生效，已确认的投递目标保持不变。')
+ }},tab||'basic')
+}
+function showLogs(){
+ modal('操作与回执',`<div class="info">仅显示本标签页的模拟操作。平台接收、本人已读与业务完成分别记录。</div>
+ ${s.receipt?item('run','晨报试送 · DEMO-'+String(s.rev).padStart(3,'0'),names[s.plan.channel]+' · '+esc(s.plan.owner),s.receipt==='pending'?B('receipt','查原回执','btn'):pill('平台已接收','ok')):''}
+ <div>${s.log.map(r=>`<div class="receipt"><small>${r.time}</small><span>${esc(r.line)}</span></div>`).join('')||'暂无记录'}</div>
+ <div class="acts">${B('close','返回','btn')+B('environment','查看环境','ghost')}</div>`)
+}
+function showApps(){
+ modal('账号与授权',`<p class="sub">可单独接入。使用日程和待办时，不需要先配齐其他应用。</p><div class="ruled">${appIds.map(a=>item(a,names[a],s.expired.includes(a)?'需要续期':s.access[a]?esc(s.access[a].owner)+' · '+ch(a):desc[a],B('goto:'+a,Flow.ready(s,a)?'查看':s.expired.includes(a)?'续期':s.phase==='install'?'安装后连接':s.installed.includes(a)?'继续':'接入','btn'))).join('')}</div>${B('prefs:source','调整默认来源与通知','ghost','gear')}`)
+}
+function detail(a){
+ const v=s.access[a]
+ if(!v)return go(a)
+ modal(names[a]+' · 权限与回执',`<div class="info">${esc(v.owner)} · ${esc(v.org)} · 示例账户</div>
+ <div class="ruled">${v.grants.map(k=>item(k==='message'?a:k,scopes[k],k==='message'?'已实收一条模拟消息，回复已被平台接收':k==='sample'?'已读一份示例文件':k==='push'?'本人推送 · 未验证实际送达':esc(v[k])+' · 只读',pill(s.expired.includes(a)?'已过期':Flow.usable(s,a,k)?'已核验':'角色关闭',Flow.usable(s,a,k)?'ok':'amber'))).join('')}</div>
+ ${a==='feishu'?note('本人身份和机器人凭据已检查。实际资源写入、审核回调需另行确认。'):''}
+ <div class="acts">${B('login:'+a,'重新核验','primary')+B('expire:'+a,'模拟授权过期','ghost')+B('close','关闭','ghost')}</div>`)
+}
+function health(){
+ const list=[...appIds.filter(a=>s.access[a]||s.goal?.apps.includes(a)),...['brief','voice'].filter(a=>s.goal?.[a])]
+ modal('我的助理现在能做什么？',`<div class="ruled">${item('folder','本地事项','记录安排和笔记 · 仅本次演示',pill('可用','ok'))}
+ ${list.map(a=>{const ready=appIds.includes(a)?Flow.ready(s,a):done(a);return item(a,names[a],ready?(a==='brief'?s.receipt==='sent'?'模拟试送已接收':'已启用，未核对试送':a==='voice'?'样例已生成':ch(a)+' · 已核验'):s.expired.includes(a)?'本人授权已过期':s.phase==='restart'?'已安装 · 待重启':s.defer.includes(a)?'已暂缓':'尚待确认',B('goto:'+a,ready?'查看':'继续','btn'))}).join('')}</div>
+ ${note('只使用当前工作区的模拟记录。检查不会试发消息。')}<div class="acts">${B('check','重新检查','primary')+B('logs','看操作记录','ghost')}</div>`)
+}
+function login(a,retry=false){
+ const old=s.access[a]
+ const labels={wecom:'星洲设计 · 工作账号',feishu:'星洲设计 · 自建应用',weixin:'微信 · ClawBot 私聊',minutes:'听记 · 示例账号',docs:'腾讯文档 · 示例账号'}
+ const needs=authNeeds(a)
+ const opt=(k,values,l)=>option(k,Object.fromEntries(values.map(v=>[v,v])),old?.[k]||values[0],l)
+ modal('模拟官方授权 · '+names[a],`<div class="login"><div class="scan">${icon('scan',56)}</div><div><strong>${labels[a]}</strong><p class="muted">示例扫码区，无需拿出手机或输入账号</p></div></div>
+ ${retry?note('模拟授权已过期，请重新登录。流程会回到这一步。',true):''}
+ ${option('owner',{'林晓 · 本人':'林晓 · 本人','非本人':'林川 · 其他账号（演示身份不符）'},'林晓 · 本人','登录身份')}
+ ${a==='feishu'?option('robot',{'new':'24私助 · 使用示例应用和托管凭据','old':'已有应用 · 使用示例凭据','missing':'模拟缺少机器人凭据'},'new','应用与机器人'):''}
+ ${a==='wecom'?'<div class="info">将核对真人与「星洲助理」机器人。不接收企微聊天。</div>':''}
+ <div class="acts">${B('auth:'+a,'模拟扫码并登录','primary','scan')+B('timeout:'+a,'模拟授权过期','ghost')+B('skip:'+a,'稍后','ghost')}</div><div id="error" class="alertText" role="alert"></div>`)
+}
+function auth(a){
+ if($('#owner').value==='非本人'){$('#error').textContent='所选账号与当前工作区本人不符，请选择林晓。已有记录保持不变。';return}
+ if($('#robot')?.value==='missing'){$('#error').textContent='已识别本人，但机器人还缺少应用凭据。请选择示例应用，不需要重新安装。';return}
+ const old=s.access[a]||{}
+ loginDraft={owner:$('#owner').value,org:a==='weixin'?'微信私聊':a==='feishu'&&$('#robot').value==='old'?'星洲设计 · 已有应用':'星洲设计',grants:authNeeds(a)}
+ const needs=loginDraft.grants
+ const field=(k,labels,l)=>option(k,Object.fromEntries(labels.map(v=>[v,v])),old[k]||labels[0],l)
+ modal('确认'+names[a]+'的使用范围',`<div class="row">${badge(a,true)}<div><h3>${loginDraft.owner}</h3><small>${loginDraft.org} · 示例身份已核对</small></div></div>
+ <div class="stack">
+ ${needs.includes('calendar')?field('calendar',['我的日历','团队日历 · 项目组'],'读取日程 · 仅所选日历'):''}
+ ${needs.includes('todo')?field('todo',['我的待办','团队待办 · 项目组'],'读取待办 · 仅所选清单'):''}
+ ${needs.includes('note')?field('note',['个人文档 · 笔记','知识库 · 工作笔记'],'笔记保存位置 · 写入另行确认'):''}
+ ${needs.includes('message')?item(a,'允许本人私聊并核对收发','模拟一条本人来信和回复，不开放工作区维护权限。'):''}
+ ${needs.includes('push')?item('run','向本人推送文字','启用定时任务或发出消息需另外确认。'):''}
+ ${needs.includes('sample')?item('docs','仅查看所选示例','一次性读取一份示例，不修改原内容。'):''}
+ </div>${note('仅开放以上能力。不会创建、修改或删除外部事项，也不会启动定时任务。')}
+ <div class="acts">${B('grant:'+a,needs.includes('calendar')||needs.includes('todo')?'确认并读取':'确认并核验','primary','check')+B('login:'+a,'上一步','ghost')+B('skip:'+a,'暂缓','ghost')}</div>`)
+}
+function go(id){
+ close();if(s.hub.page){s.hub.page='';save();render()}
+ if(s.phase==='install'){toast('请先安装并创建示例空间');return}
+ if(id==='voice'){
+ if(s.goal?.voice&&!done('voice')&&s.phase==='work')return act('resume','voice',null,'voice')
+ return settings('voice')}
+ if(id==='brief'||id==='run'){
+  if(!s.goal){toast('请先交代你的晨报需求');return}
+  if(s.phase!=='work'){toast('先确认准备工作，随后可以调整晨报');return}
+  if(id==='brief'&&done(id))return planEdit()
+  if(id==='run'&&!done('brief')){if(s.plan?.status==='paused')return planEdit();toast('请先完成晨报启用');return}
+  act('resume',id,null,id);return
+ }
+ if(!appIds.includes(id))return
+ if(Flow.ready(s,id))return detail(id)
+ if(s.phase==='goal'){const text='帮我接入'+(id==='minutes'?'听记':names[id]);submit(text);return}
+ if(s.phase==='restart'){toast('先完成重新加载，再继续登录');return}
+ if(s.phase==='review'&&s.goal.apps.includes(id)){toast('先确认准备范围，再进行本人授权');return}
+ dispatch('app',id);freeView=s.phase==='work'?id:'';latest='';render()
+}
+
+function planEdit(){
+ const g=s.goal||s.plan
+ modal('调整工作晨报',`<div class="split">${option('days',days,g.days,'发送频率')}<label class="field"><span class="muted">时间 · ${esc(s.p.timezone)}</span><input type="time" id="time" value="${g.time}"></label></div>
+ ${option('channel',{feishu:'飞书 · 本人',weixin:'个人微信 · 本人',wecom:'企业微信 · 本人文字推送'},g.channel,'接收渠道')}
+ <label class="row"><input type="checkbox" id="voiced" ${g.voice?'checked':''}>附带语音播报</label>
+ <div class="muted">企业微信只发文字。切换到尚未连接的应用时会先核对授权。保存预览不会自动启用或替换原计划。</div>
+ <div class="acts">${B('savePlan','更新预览','primary')+B('close','取消','ghost')}</div>`)
+}
+function play(){
+ const txt='早上好，'+s.p.name+'。'+(Flow.rows(s,'calendar')[0]?'第一项安排是'+Flow.rows(s,'calendar')[0].title+'。':'今天的安排已经整理好了。')
+ const v=window.speechSynthesis?.getVoices().find(x=>x.localService&&x.lang.startsWith('zh'))
+ if(v&&window.SpeechSynthesisUtterance){
+  const utt=new SpeechSynthesisUtterance(txt);utt.voice=v;utt.lang=v.lang;utt.rate=s.p.voiceSpeed;window.speechSynthesis.speak(utt);toast('正在用本机示例音色试听')
+ }else modal('语音试听 · 示例文稿',note('本机没有可用的中文离线音色。这里展示试听文字，没有播放或调用云服务。',true)+'<div class="info">'+esc(txt)+'</div>'+B('close','继续体验','primary'))
+}
+function route(){
+ modal('选择一条体验路线',`<div class="stack" style="gap:9px">${[
+ ['full','brief','完整接入','企微日程和待办、飞书晨报、个人微信私聊'],
+ ['single','calendar','只查企微日程','跳过飞书、清单、通知与晨报，直接取得日程'],
+ ['all','grid','全部接入与语音','在完整接入基础上加听记、腾讯文档、语音试听'],
+ ['recovery','history','中断后接着办','试试组件待加载、授权过期、试送回执迟到']
+ ].map(([id,i,t,d])=>menu('routeChoose:'+id,i,t,d,s.route===id)).join('')}</div><p class="muted">选路线从安装开始。当前标签页的模拟进度可以重置，不影响其他工作区。</p>`)
+}
+function reset(id){
+ close();s=Flow.init(prefsUI.defaults,id||s.route);draft='';compose='';latest='';freeView='';pendingCreate=null;save();render()
+}
+function confirmReset(id){
+ modal('重新开始体验？',`<p>将清空本标签页里的模拟设置、交办和回执，回到「${routeNames[id]}」的安装页。真实工作区保持不变。</p><div class="acts">${B('again:'+id,'重新开始','primary')+B('close','保留进度','btn')}</div>`)
+}
+function work(){
+ modal('我的安排 · 示例数据',workSummary(true)+`<div class="acts">${B('prefs:source','调整来源','ghost','gear')+B('undo','撤销本地新增','ghost','undo')+B('close','返回','btn')}</div>`,true)
+}
+function makeNew(){
+ modal('新增本地草稿',`<p class="muted">可以一次安排多件事。保存后在「我的安排」查看，不会同步到外部应用。</p><textarea aria-label="新增事项" id="create" rows="4">明天下午两点安排产品讨论，中午十二点前记一条待办，准备讨论提纲。</textarea><div class="acts">${B('parseNew','预览草稿','primary')+B('close','取消','ghost')}</div>`)
+}
+function createPreview(x){
+ const id=Date.now()
+ const norm=(items,prefix)=>items.map((it,n)=>({...it,day:it.day||'today',time:it.time||it.start||'',id:prefix+id+'-'+n}))
+ const value={events:norm(x.events,'e'),tasks:norm(x.tasks,'t'),notes:x.notes}
+ for(const e of value.events)if(e.time&&!e.end){const [h,m]=e.time.split(':').map(Number),v=h*60+m+Number(s.p.minutes);e.end=String(Math.floor(v/60)%24).padStart(2,'0')+':'+String(v%60).padStart(2,'0')}
+ if(!value.events.length&&!value.tasks.length&&!value.notes.length)return toast('没有识别到事项，可以试试“明天三点安排产品讨论”。')
+ pendingCreate=value
+ modal('核对本地草稿',`<div class="ruled">${[...value.events,...value.tasks].map(t=>item(t.id[0]==='e'?'calendar':'todo',esc(t.title),when[t.day]+' '+t.time+(t.end?' – '+t.end:''))).join('')+value.notes.map(t=>item('docs',esc(t),'本地笔记')).join('')}</div>
+ ${note('只保存在本次体验中，没有外部写入。')}<div class="acts">${B('saveNew','保存到我的安排','primary')+B('close','取消','btn')}</div>`)
+}
+function submit(text){
+ text=text.trim();if(!text)return toast('请写下你希望我做的事。')
+ if(studioIntent(text))return
+ const x=parseIntent(text)
+ const isCreate=x.tasks.length||x.events.length||x.notes.length
+ const clearInput=()=>{draft='';save();if($('#chat'))$('#chat').value=''}
+ if(x.action==='settings'){settings(/语音|音色|语速/.test(text)?'voice':/预算|模型/.test(text)?'model':/维护|角色|并发/.test(text)?'advanced':/来源|通知渠道/.test(text)?'source':'basic');return}
+ if(x.action==='check'){health();return}
+ if(x.action==='help'||x.action==='unknown'&&!x.apps.length&&!isCreate&&!x.brief&&x.voice===undefined){
+  modal('试着这样交办',`<p class="muted">原型只识别部分中文表达。选一句可以继续编辑。</p>${Flow.presets.slice(0,3).map((t,i)=>menu('fill:'+i,['brief','wecom','feishu'][i],['完整接入','只查企微日程','用飞书收晨报'][i],t)).join('')}${B('close','我再想想','ghost')}`);return
+ }
+ clearInput()
+ if(x.action==='skip'){
+ if(x.exclude.length){
+ const ids=x.exclude.filter(k=>s.goal?.apps.includes(k)&&!Flow.ready(s,k))
+ if(!ids.length)return toast('没有匹配的待接入项目，已授权的应用保持不变。')
+ for(const k of ids)dispatch('skip',k)
+ latest='';freeView='';render();return toast('已暂缓'+ids.map(k=>names[k]).join('、'))
+ }
+ const id=freeView||Flow.next(s);if([...appIds,'voice','brief','run'].includes(id))return act('skip',id);toast('当前没有可暂缓的授权');return}
+ if(x.action==='undo')return handle('undo')
+ if(x.action==='continue'||x.action==='confirm'){close();latest='';freeView='';render();toast('已回到原交办，请核对当前操作并使用页面上的确认按钮。');return}
+ if(x.action==='pause'&&s.plan)return handle('pause')
+ if(x.action==='pause'&&s.goal?.brief)return act('skip','brief')
+ if(x.action==='resume'&&s.plan)return go('brief')
+ if(x.action==='preview'&&s.goal?.brief&&!x.time&&!x.notify&&!x.days)return handle('preview')
+ if(s.phase==='restart')return toast('已保留原交办，先完成模拟重启。')
+ if(isCreate&&!x.apps.length&&!x.brief){
+  if(s.phase==='goal')act('local')
+  return createPreview(x)
+ }
+ if(x.action==='list'&&!x.brief&&s.phase==='work'&&(!x.calendar||s.p.calendar===x.calendar)&&(!x.todo||s.p.todo===x.todo)&&x.want.filter(k=>['calendar','todo'].includes(k)).every(can))return work()
+ if(!x.apps.length&&!x.brief&&x.voice!==undefined&&!x.want.includes('calendar')){settings('voice');return}
+ if(!x.apps.length&&!x.brief&&!x.want.length){toast('试试“只查企微日程”或“接入飞书”。');return}
+ if(s.phase==='work'&&s.goal?.brief&&x.brief&&!x.apps.length&&(x.days||x.time||x.voice!==undefined)){
+  act('draftPlan',null,{days:x.days||s.goal.days,time:x.time||s.goal.time,voice:x.voice??s.goal.voice,channel:x.notify||s.goal.channel});return
+ }
+ close();compose=text;latest='';freeView=''
+ dispatch('goal',null,{text,x});s.draft=isCreate?x:null;save();render()
+}
+function handle(action){
+ const ix=action.indexOf(':'),cmd=ix<0?action:action.slice(0,ix),id=ix<0?'':action.slice(ix+1)
+ if(/^sk[A-Z]/.test(cmd))return studioAction(cmd,id)
+ switch(cmd){
+ case 'close':return close()
+ case 'environment':return environment()
+ case 'prefs':return settings(id)
+ case 'location':return modal('选择示例工作区',menu('folder:new','folder','创建专用空间','新建独立空间，默认使用 SQLite。',s.folder==='new')+menu('folder:known','history','使用已有示例空间','恢复原身份与已保存的偏好，不创建空目录。',s.folder==='known')+note('只演示选取，不会打开或修改本机目录。'))
+ case 'folder':return act('location',null,id)
+ case 'route':return route()
+ case 'routeChoose':return s.phase==='install'?reset(id):confirmReset(id)
+ case 'reset':return confirmReset(s.route)
+ case 'again':return reset(id)
+ case 'install':{
+   const b=$('[data-do=install]');b.disabled=true
+   b.innerHTML=icon('check')+' 安装24私助组件…'
+   const base=s
+   setTimeout(()=>{if(s===base)b.innerHTML=icon('folder')+' 准备工作区…'},340)
+   setTimeout(()=>{if(s===base&&!modalEl.open)act('install');else if(s===base){b.disabled=false;b.textContent='安装并开始'}},760)
+   return}
+ case 'preset':compose=Flow.presets[+id];render();$('#goal').focus();return
+ case 'goal':return submit($('#goal').value)
+ case 'chat':return submit($('#chat').value)
+ case 'local':return act('local')
+ case 'backgoal':{
+   let text=s.q;act('cancelReview')
+   if(s.phase==='goal'){compose=text;render();$('#goal').focus()}
+   else if($('#chat')){$('#chat').value=draft=text;$('#chat').focus()}
+   return}
+ case 'prepare':{
+   const d=s.draft;s.draft=null;act('prepare')
+   if(d)createPreview(d);return}
+ case 'restart':act('restart');toast('已重新加载，接着原来的交办继续。');return
+ case 'login':return login(id)
+ case 'auth':return auth(id)
+ case 'timeout':dispatch('expire',id);render();return login(id,true)
+ case 'expire':act('expire',id);return
+ case 'grant':{
+   const v={...s.access[id],...loginDraft,grants:[...new Set([...(s.access[id]?.grants||[]),...loginDraft.grants])]}
+   for(const k of ['calendar','todo','note'])if($('#'+k))v[k]=$('#'+k).value
+   close();dispatch('grant',id,v);if(s.hub.page){render();return toast('授权已核对。请确认定时任务的设置。')}freeView='';latest=id;render()
+   return}
+ case 'details':return detail(id)
+ case 'skip':if(s.hub.page){close();return toast('已保留草稿，未启用新任务。')}act('skip',id);toast('已保留进度，稍后可以继续');return
+ case 'continue':close();latest='';freeView='';return render()
+ case 'apps':return showApps()
+ case 'goto':return go(id)
+ case 'planEdit':return planEdit()
+ case 'savePlan':{
+   const time=$('#time').value,channel=$('#channel').value
+   if(!time)return toast('请选择投递时间')
+   const voice=$('#voiced').checked&&channel!=='wecom'
+   act('draftPlan',null,{time,channel,days:$('#days').value,voice})
+   if(channel==='wecom')toast('企微只支持文字推送，本次使用文字。')
+   return}
+ case 'preview':return modal('工作晨报 · 当前内容预览',letter()+(s.goal?.brief?B('planEdit','调整时间和渠道','btn'):'')+B('close','返回','ghost'))
+ case 'voice':act('voice');play();return
+ case 'enable':{
+   if(s.phase!=='work'||Flow.block(s).length||unavailable())return toast('还有未完成的接入或预算确认。')
+   if(s.hub.plans.some(p=>p.skill===S.builtin&&skWhen(p)===skWhen(s.goal)&&p.channel===s.goal.channel&&p.status==='on'))return modal('已有相同的晨报任务',note('相同时间和渠道的晨报已经启用。可在任务列表核对，或调整本次安排。')+B('skFor:'+S.builtin,'查看已有任务','primary')+B('planEdit','调整时间或渠道','btn'))
+   if(s.plan&&S.busy(s,s.plan)?.status==='live')return modal('正在运行工作晨报',note('本次已开始，稍后再调整这条定时任务。')+B('skPage:tasks','查看本次运行','primary'))
+   if(s.receipt==='pending')return modal('先核对原回执',note('已有一次试送在等待回执。先核对它，避免重复试送。',true)+B('receipt','核对原回执','primary'))
+   if(s.goal.voice&&(!s.p.voice||!s.tested.voice))return act('resume','voice',null,'voice')
+   act('plan');return}
+ case 'pause':return modal('暂停这份晨报？',`<p>保留原来的时间和接收人。暂停后不再模拟定时执行。</p><div class="acts">${B('paused','确认暂停','primary')+B('close','继续保留','btn')}</div>`)
+ case 'paused':return act('pause')
+ case 'send':case 'pending':
+   if(s.plan&&(S.check(s,s.plan).error||S.busy(s,s.plan)))return modal('请先核对这条任务',note(S.check(s,s.plan).error||'晨报正在运行或等待回执，避免重复试送。',true)+B('skPage:tasks','查看任务','primary'))
+   act('send',null,cmd==='pending'||s.route==='recovery'?'pending':'sent');return
+ case 'receipt':act('receipt');toast('已找到原回执，未重复发送');return
+ case 'logs':return showLogs()
+ case 'health':return health()
+ case 'check':act('check');health();toast('检查完成 · 只更新当前示例证据');return
+ case 'work':return work()
+ case 'new':return makeNew()
+ case 'parseNew':return createPreview(parseIntent($('#create').value))
+ case 'saveNew':if(pendingCreate){dispatch('saveLocal',null,pendingCreate);pendingCreate=null;render();work()}return
+ case 'undo':if(!s.undo.length)return toast('当前没有可撤销的本地新增，授权与投递需要单独处理。')
+   dispatch('undo');render();return work()
+ case 'toggle':
+   return modal('更新示例待办',note('只在原型里标记这一项。不会改动平台数据。')+B('applyTask:'+id,s.proof[id]?'恢复未完成':'确认标记完成','primary')+B('work','返回','ghost'))
+ case 'applyTask':dispatch('toggle',id);render();return work()
+ case 'fill':case 'sample':{
+   close();const txt=cmd==='fill'?Flow.presets[Number(id)]:({list:'查一下今天的日程和待办',create:'明天中午十二点前记一条待办，准备讨论提纲',morning:'工作日早上九点把晨报发到飞书'})[id]
+   if($('#goal')){compose=txt;render();$('#goal').focus()}else if($('#chat')){$('#chat').value=draft=txt;$('#chat').focus();save()}return}
+ }
+}
+document.addEventListener('click',e=>{const b=e.target.closest('button[data-do]');if(b&&!b.disabled)handle(b.dataset.do)})
+document.addEventListener('input',e=>{
+ if(e.target.id==='goal')compose=e.target.value
+ if(e.target.id==='chat'){draft=e.target.value;e.target.style.height='auto';e.target.style.height=Math.min(e.target.scrollHeight+2,120)+'px';save()}
+})
+document.addEventListener('keydown',e=>{if(!e.isComposing&&!e.shiftKey&&e.key==='Enter'&&['goal','chat'].includes(e.target.id)){e.preventDefault();handle(e.target.id)}})
+modalEl.addEventListener('cancel',e=>{e.preventDefault();close()})
+render()
+studioTimer()
+})()
+
+</script></body></html>

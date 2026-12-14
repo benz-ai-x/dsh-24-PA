@@ -136,6 +136,10 @@ export class SkillRuns {
   }
   async list(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding);
+    if (input.overview === true && context.repos.workPlanning.storage === 'sqlite') {
+      const [active, counts] = await Promise.all([context.repos.skillRuns.activeCards(), context.repos.taskPlans.skillCounts()]);
+      return { active, counts, workspaceBinding: context.binding };
+    }
     const skillId = typeof input.id === 'string' ? input.id.startsWith('managed:') ? input.id.slice(8) : input.id : undefined;
     const offset = Math.max(0, Math.floor(Number(input.offset) || 0));
     return { ...await context.repos.skillRuns.list(skillId, offset, 20), workspaceBinding: context.binding };

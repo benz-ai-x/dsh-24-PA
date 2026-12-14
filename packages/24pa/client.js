@@ -49,6 +49,8 @@ window.__ModuleLoader__.load({
     };
     const paths = {
       memory: ['M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4Z', 'M8 7v10m8-10v10M8 9h4a3 3 0 0 1 0 6H8m8-6h-1'],
+      spark: ['M10 3q0 8-8 9 8 1 8 9 1-8 9-9-8-1-9-9ZM19 2v6m-3-3h6'],
+      gear: ['M10 2h4l1 3 2 1 3-1 2 4-2 2v2l2 2-2 4-3-1-2 1-1 3h-4l-1-3-2-1-3 1-2-4 2-2v-2L2 9l2-4 3 1 2-1Z', 'M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0'],
       bot: ['M9 4h6M12 4V2', 'M6 7h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-8a3 3 0 0 1 3-3Z', 'M8 12v2m8-2v2m-7 3h6M1 12v4m22-4v4'],
       chat: ['M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-2 2V11.5A8.5 8.5 0 0 1 10.5 3H13a8 8 0 0 1 8 8.5Z', 'M7 10h10M7 14h6'],
       grid: ['M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z'],
@@ -6751,10 +6753,26 @@ window.__ModuleLoader__.load({
         }
 
         const deskStyle = `
-          .pa24-app-nav{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding-bottom:10px;border-bottom:1px solid var(--pa-line)}
-          .pa24-app-nav button{background:transparent;border-color:transparent}
-          .pa24-app-nav button[aria-pressed=true],.pa24-app-library button[aria-pressed=true]{color:var(--pa-brand);border-color:var(--pa-brand)}
-          .pa24-app-nav button:nth-last-child(2){margin-left:auto}
+          .pa24.pa24-shell{padding:0;--pa-ink:#1a2c2a;--pa-muted:#586d68;--pa-line:#dfe7e4;--pa-surface:#fff;--pa-soft:#f5f8f7;--pa-brand:#126d59;--pa-brand-hover:#095743;--pa-blue:var(--pa-brand);--pa-blue-bg:#e7f5ee;--pa-amber:#97560c;--pa-amber-bg:#fff3d8;--pa-canvas:#f9fbfa;scroll-padding-top:86px}
+          body[data-ds-dark-theme] .pa24.pa24-shell{--pa-ink:#e4efed;--pa-muted:#abbcb9;--pa-line:#374644;--pa-surface:#202b29;--pa-soft:#263330;--pa-brand:#76d8b3;--pa-brand-hover:#8fe3c0;--pa-blue-bg:#203f35;--pa-canvas:#17201e;--pa-danger:#ff9984;--pa-amber:#ffce82;--pa-amber-bg:#463722}
+          .pa24-shell>.pa24-wrap{max-width:none}
+          .pa24-shell #pa24-content{outline-offset:-3px}
+          .pa24-shell #pa24-content:not(:has(>.pa24-desk)){max-width:1250px;padding:clamp(16px,3cqw,36px);margin:auto}
+          .pa24-shell .pa24-top,.pa24-app-nav,.pa24-wordmark{display:flex;gap:9px;align-items:center}
+          .pa24-shell .pa24-top{min-height:60px;flex-wrap:wrap;background:var(--pa-surface);border-bottom:1px solid var(--pa-line);padding:9px clamp(14px,2.4cqw,40px);position:sticky;top:0;z-index:8}
+          .pa24 .pa24-wordmark{font-size:16px;letter-spacing:-.03em;font-weight:650;margin-right:10px}
+          .pa24-app-nav{gap:3px;flex-wrap:wrap}
+          .pa24 .pa24-top button{min-height:36px;padding:7px 9px;background:transparent;border-color:transparent;color:var(--pa-muted);font-size:13px;font-weight:500}
+          .pa24 .pa24-app-nav button{font-size:14px;font-weight:550;padding:8px 11px}
+          .pa24 .pa24-app-nav button[aria-pressed=true],.pa24 .pa24-app-library button[aria-pressed=true]{background:var(--pa-blue-bg);color:var(--pa-brand)}
+          .pa24-app-nav b{background:var(--pa-brand);color:var(--pa-surface);font-size:12px;padding:0 6px;border-radius:12px}
+          .pa24-shell .pa24-desk-actions{margin:12px clamp(16px,3cqw,40px)}
+          .pa24-shell .pa24-desk-rail{padding:24px clamp(15px,2cqw,26px);border-left:1px solid var(--pa-line);background:var(--pa-surface);min-height:calc(100vh - 66px)}
+          .pa24-shell .pa24-desk-body{width:calc(100% - clamp(32px,6cqw,88px));max-width:815px;margin:auto;padding:clamp(20px,3.5vh,40px) 0;gap:16px}
+          .pa24-shell .pa24-desk{grid-template-columns:minmax(0,1fr) clamp(244px,25%,332px);max-width:1510px;margin:auto;gap:0}
+          .pa24-shell .pa24-desk-body h2{font-size:clamp(21px,2.4cqw,28px);letter-spacing:-.025em}
+          @container(max-width:940px){.pa24-shell .pa24-top{gap:4px}.pa24 .pa24-top button{padding:6px;font-size:13px}.pa24 .pa24-top button svg{display:none}}
+          @container(max-width:730px){.pa24-shell .pa24-desk{grid-template-columns:1fr}.pa24-shell .pa24-desk-rail{min-height:0;border:0}}
           .pa24-app-library,.pa24-studio,.pa24-app-fields,.pa24-app-entry{display:grid;gap:14px;min-width:0;overflow-wrap:anywhere}
           .pa24-app-library{margin-top:12px}
           .pa24-app-columns{display:grid;grid-template-columns:minmax(250px,1fr) minmax(0,2.5fr);gap:16px;align-items:start}
@@ -7690,7 +7708,7 @@ window.__ModuleLoader__.load({
           ];
           const pending = session.review.records.some(row => !row.result && row.approval === 'pending');
           return h('div', { className: 'pa24-desk' },
-            h('div', { className: 'pa24-desk-column' },
+            h('div', { className: 'pa24-desk-column pa24-desk-body' },
               h('section', { className: 'pa24-desk-box pa24-desk-main' },
                 h('div', null, h('span', { className: 'pa24-desk-sub' }, dayText(new Date(), config.timeZone || 'Asia/Shanghai'), ' · ', config.timeZone,
                   config.mode === 'demo' && L(' · 体验模式，本机保存', ' · Demo, saved locally')),
@@ -7721,7 +7739,9 @@ window.__ModuleLoader__.load({
                 (problem || session.error) && h('div', { role: 'alert', className: 'pa24-desk-tip' }, problem || session.error,
                   deskButton(L('核对原会话', 'Check session'), session.openSession, { disabled: offline }))),
               h(DesktopDrafts, { helpers, kinds: ['event', 'todo', 'brief', 'note'], compact: true })),
-            h('aside', { className: 'pa24-desk-column' },
+            h('aside', { className: 'pa24-desk-column pa24-desk-rail' },
+              deskButton(L('查看与调整','View & adjust'), helpers.showManual, { 'data-testid':'desktop-manual' }),
+              h(DesktopReview, { review:session.review, openSession:session.openSession }),
               steps.length > 0 && h(GoalProgress, { helpers, steps, select: choose }),
               h('section', { className: 'pa24-desk-box' },
                 h('div', { className: 'pa24-row pa24-between' }, h('h2', null, L('我的安排', 'My agenda')),
@@ -7747,6 +7767,47 @@ window.__ModuleLoader__.load({
                 !desktop && h('p', { className: 'pa24-meta' }, L('正在核对本地记录，可刷新重试。', 'Checking local records. Refresh to retry.'))),
               h(DesktopConnections, { helpers, links, compact: true, activeGoal:steps.length > 0 }),
               h(DesktopPurposes, { helpers })));
+        }
+
+        function useRunOverview(binding, offline, tick) {
+          const [data, setData] = React.useState(null);
+          React.useEffect(() => {
+            if (!binding || offline) return;
+            let live = true, pending = false;
+            const refresh = async () => {
+              if (pending) return;
+              pending = true;
+              try {
+                const next = await rpc('skills.runs', { workspaceBinding:binding, overview:true });
+                if (live && next.workspaceBinding === binding) setData(next);
+              } catch { if (live) setData({ workspaceBinding:binding, error:true }); }
+              finally { pending = false; }
+            };
+            void refresh();
+            const timer = setInterval(refresh, 5000);
+            return () => { live = false; clearInterval(timer); };
+          }, [binding, offline, tick]);
+          return !offline && data?.workspaceBinding === binding ? data : null;
+        }
+        function WorkspaceHeader({ helpers, guiding, page, switchPage, showManual }) {
+          const { overview, openTaskCenter, openPreferences, refresh, refreshing } = helpers;
+          const count = overview?.active?.length;
+          const mark = h('svg', { viewBox:'0 0 36 36', width:32, height:32, 'aria-hidden':true },
+            h('rect', { width:36, height:36, rx:11, fill:'#126d59' }),
+            h('circle',{ cx:18, cy:18, r:11.8, stroke:'#e3fbdf', fill:'none', strokeWidth:1.7, strokeDasharray:'51 25', strokeLinecap:'round', transform:'rotate(-64 18 18)' }),
+            h('path',{ d:'M18 10v9l6 3', stroke:'#fff', strokeWidth:2, fill:'none', strokeLinecap:'round' }),
+            h('circle',{ cx:9, cy:10, r:3.5, fill:'#f4ca6f' }));
+          return h('header', { className:'pa24-top' },
+            h('h1', { className:'pa24-wordmark' }, mark, t('title')),
+            !guiding && h('nav', { className:'pa24-app-nav','aria-label':L('工作区','Workspace') },
+              [['desk',L('交办','Delegate'),'spark'],['apps',L('应用列表','Apps'),'grid'],['tasks',L('任务与运行','Tasks and runs'),'clock']].map(([key,title,name]) =>
+                h('button',{ key,type:'button','aria-pressed':key === page,'data-testid':'nav-' + key,onClick:() => switchPage(key) },
+                  icon(name,{width:16,height:16}),title,key === 'tasks' && count > 0 && h('b', { 'data-testid':'nav-count' }, count)))),
+            h('span',{ style:{flex:1} }),
+            !guiding && helpers.button('history',L('记录','History'),() => openTaskCenter('', 'runs'),{'data-testid':'nav-records'}),
+            helpers.button('gear',L('参数设置','Settings'),() => openPreferences(),{'data-testid':'nav-preferences'}),
+            !guiding && page !== 'desk' && deskButton(L('查看与调整','View & adjust'),showManual,{'data-testid':'desktop-manual'}),
+            !guiding && helpers.button('refresh',L('刷新','Refresh'),refresh,{disabled:refreshing,'data-testid':'desktop-refresh'}));
         }
 
         function Panel() {
@@ -7776,7 +7837,8 @@ window.__ModuleLoader__.load({
             }
             settingOrigin.current = null;
             if (origin.home && tab === 'home') {
-              document.querySelector('[data-testid="home-' + origin.id + '"]')?.focus();
+              (document.querySelector('[data-testid="home-' + origin.id + '"]') ||
+                document.querySelector('[data-testid="goal-current"]') || document.getElementById('pa24-content'))?.focus();
               return;
             }
             if (tab !== 'setup') return;
@@ -7858,7 +7920,9 @@ window.__ModuleLoader__.load({
             if (!card) return;
             setRepairContext(repair);
             formDirty.current = false;
-            if (tab === 'home' && !detail && ['applications', 'scenarios'].includes(id)) {
+            if (tab === 'home' && !detail && binding && manual !== binding) {
+              settingOrigin.current = { id, binding, home:true };
+            } else if (tab === 'home' && !detail && ['applications', 'scenarios'].includes(id)) {
               settingOrigin.current = { id: id === 'applications' ? 'apps' : 'scenarios', binding: state.workspaceBinding, home: true };
             }
             const fromHub = detailPreset?.binding === state.workspaceBinding && ['applications', 'scenarios'].includes(detail);
@@ -7898,6 +7962,7 @@ window.__ModuleLoader__.load({
           const binding = desktopBinding(state);
           const studio = planRowState(planStates.current, 'studio:' + binding, {});
           const studioView = React.useSyncExternalStore(studio.subscribe, studio.getSnapshot);
+          const overview = useRunOverview(binding, !!connError, extraTick);
           const desk = useDesktop(binding, !!connError, extraTick);
           const session = useDeskSession({ workspaceBinding: binding, sessionId: state?.workspace?.localSessionId, offline: !!connError,
             onChange: () => setExtraTick(n => n + 1) });
@@ -7998,7 +8063,7 @@ window.__ModuleLoader__.load({
             if (app.workspaceBinding === binding) switchPage('apps',{ app:{...app,desktopId:id},dirty:false,scheduleDirty:false,
               preview:null,checked:null,note:'',error:'',request:'',runId:null,planId:null,changeId:crypto.randomUUID() });
           };
-          const helpers = { ...desk, openMorningDraft,
+          const helpers = { ...desk, openMorningDraft, overview, showManual, switchPage,
             openPreferences: (page = 'basic') => workspace?.config?.storage === 'sqlite'
               ? setPreferenceView({ binding: state.workspaceBinding, page: Object.hasOwn(preferencePages, page) ? page : 'basic' })
               : openCard('config', null, { section:'preferences' }), session, compose, openManual, openTaskCenter, draftApp, state, extra, workspace, config, tz, offline: !!connError,
@@ -8046,27 +8111,22 @@ window.__ModuleLoader__.load({
               : tab === 'home' ? h(React.Fragment, null, binding && h(ManualDirectory, { helpers, openSetting }), h(HomeOverview, { ...helpers, beginGuide: () => choose(null) }))
                 : h(CardGrid, { cat: tab, helpers, manage, hidden, toggleHidden, openDetail, openSetting });
           }
-          return h('main', { className: 'pa24' + (manage ? ' pa24-manage' : '') + (guiding ? ' pa24-starting' : ''), ref: main }, h('style', null, style + deskStyle + manualStyle), h('div', { className: 'pa24-wrap' },
+          return h('main', { className: 'pa24' + (primary || guiding ? ' pa24-shell' : '') + (manage ? ' pa24-manage' : '') + (guiding ? ' pa24-starting' : ''), ref: main }, h('style', null, style + deskStyle + manualStyle), h('div', { className: 'pa24-wrap' },
+            primary || guiding ? h(WorkspaceHeader, { helpers, guiding, page, switchPage, showManual }) :
             h('header', { className: 'pa24-header' },
               h('div', { className: 'pa24-identity' }, h('span', { className: 'pa24-brand' }, icon('bot')), h('div', null, h('div', { className: 'pa24-title-row' }, h('h1', null, t('title')), h('p', { className: 'pa24-tagline' }, L('日常交给我，重要的事由你决定。', 'Leave the routine to me; the important calls stay yours.'))))),
               h('div', { className: 'pa24-row' },
                 !binding && !guiding && workspace && state.setupState === 'ready' &&
                   deskButton(L('打开本地会话', 'Open local session'), chatWithRobot, { disabled: busy || !!connError }),
                 binding && !guiding && h(DesktopReview, { review: session.review, openSession: session.openSession }),
-                binding && !guiding && (primary
-                  ? deskButton(L('查看与调整', 'View & adjust'), showManual, { 'data-testid': 'desktop-manual' })
-                  : deskButton(L('返回一句话交办', 'Back to delegation'), () => compose(), { 'data-testid': 'desktop-back' })),
+                binding && deskButton(L('参数设置','Settings'), () => helpers.openPreferences(), { 'data-testid':'nav-preferences' }),
+                binding && deskButton(L('返回一句话交办', 'Back to delegation'), () => compose(), { 'data-testid': 'desktop-back' }),
                 button('refresh', refreshing ? L('刷新中…', 'Refreshing…') : L('刷新', 'Refresh'), () => refresh(), { className: 'pa24-quiet', disabled: refreshing || starting.current, 'data-testid': 'desktop-refresh' }),
                 tab !== 'home' && button('grid', manage ? L('完成（Esc）', 'Done (Esc)') : L('管理卡片', 'Manage cards'), toggleManage, { className: manage ? 'pa24-manage-done' : 'pa24-quiet', 'aria-pressed': manage ? 'true' : 'false' }),
                 lastRefreshAt && h('span', { className: 'pa24-meta', role: 'status' }, L('已更新 ', 'Updated ') + date(lastRefreshAt, tz)))),
             manage && h('div', { className: 'pa24-notice pa24-tone-blue' }, icon('info', { width: 18, height: 18 }), h('div', null, h('strong', null, L('管理态', 'Manage')), L(' · 点卡片顶部「隐藏」收起（再点「显示」恢复）；偏好保存在本浏览器，按分类分别记忆；Esc 退出。', ' · Use Hide at the top of a card to tuck it away (Show brings it back); preferences persist in this browser, remembered per category; Esc exits.'), hideNote && h('p', { className: 'pa24-meta', style: { marginTop: 4 } }, hideNote))),
             !primary && !guiding && config?.mode === 'demo' && !noticeClosed && h('div', { className: 'pa24-notice pa24-tone-amber' }, icon('info', { width: 18, height: 18 }), h('div', null, h('strong', null, L('体验模式', 'Demo mode')), L(' · 日常记录保存在本机。接入应用时可按提示核验，创建资源前会单独确认。', ' · Daily records stay local. Connecting an app can check access. Creating resources requires your confirmation.')), h('button', { type: 'button', className: 'pa24-quiet', 'aria-label': L('关闭体验模式提示', 'Dismiss demo-mode notice'), onClick: () => setNoticeClosed(true) }, icon('close', { width: 15, height: 15 }))),
             (error || connError) && h('div', { role: 'alert', className: 'pa24-error' }, h('strong', null, connError ? L('连接暂时中断，以下为上次读取的状态', 'Connection lost — showing the last read state') : L('操作未完成', 'Action did not complete')), h('p', null, error || connError)),
-            primary && h('nav', { className:'pa24-app-nav', 'aria-label':L('工作区','Workspace') },
-              [['desk',L('交办','Delegate')],['apps',L('应用列表','Apps')],['tasks',L('任务与运行','Tasks and runs')]].map(([key,title]) =>
-                deskButton(title, () => switchPage(key), { key,'aria-pressed':key === page,'data-testid':'nav-' + key })),
-              deskButton(L('账号与授权','Accounts and permissions'), () => helpers.openApps(), { 'data-testid':'nav-accounts' }),
-              deskButton(L('参数设置','Settings'), () => helpers.openPreferences ? helpers.openPreferences() : openSetting('preferences'), { 'data-testid':'nav-preferences' })),
             binding && !guiding && (!primary || page === 'desk') && h(DesktopActions, { helpers }),
             !primary && h('nav', { className: 'pa24-tabs', role: 'tablist', 'aria-label': L('24私助工作区导航', '24PA workspace navigation') }, CATEGORY_TABS.map(([id, name, tone], index) => {
               const chip = chipOf(id);
@@ -8078,7 +8138,7 @@ window.__ModuleLoader__.load({
             preferenceView && preferenceView.binding === state.workspaceBinding && workspace?.config &&
               h(PreferenceDialog, { key: state.workspaceBinding, helpers, initial: preferenceView.page, close: () => setPreferenceView(null) }),
             h('div', { id: 'pa24-content', role: primary || guiding ? 'region' : 'tabpanel', 'aria-labelledby': primary ? 'desk-title' : guiding ? 'quick-title' : 'pa24-tab-' + tab, tabIndex: 0 }, content),
-            !primary && h('footer', { className: 'pa24-footer' }, icon('shield', { width: 13, height: 13 }),
+            !primary && !guiding && h('footer', { className: 'pa24-footer' }, icon('shield', { width: 13, height: 13 }),
               tab === 'home' && extra.homeObservedAt ? L('首页读取于 ', 'Home read at ') + date(extra.homeObservedAt, tz) + L(' · 请在日程或待办中核验最新状态。', ' · Check for updates in Calendar or Todos.')
                 : L('可在工作区与配置中查看保存位置和生效状态。', 'View storage location and active settings in Workspace & config.'))));
         }
