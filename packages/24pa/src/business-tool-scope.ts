@@ -1,5 +1,10 @@
 import type { DshAgent, DshContext, ToolDefinition, ToolRegistry } from './host.js';
 
+// DSH calls this guard before dispatch and emits tools/result with the same
+// execution object. A denial string alone is not evidence of non-dispatch.
+const deniedMessages = new WeakSet<object>();
+export const messageDeniedBeforeDispatch = (call: object) => deniedMessages.has(call);
+
 export interface BusinessToolPolicy {
   allow: readonly string[];
   active: boolean;
@@ -29,7 +34,9 @@ export async function mountBusinessToolScope(host: DshContext, agent: DshAgent,
     };
     const listed = (tool: ToolDefinition) => allowed(agent, tool.name);
     scope.tools.guard(exec => {
-      return allowed(exec.agent, exec.name) ? undefined : '该工具不在当前业务会话授权范围内。';
+      if (allowed(exec.agent, exec.name)) return;
+      if (exec.name === 'send_message') deniedMessages.add(exec);
+      return '该工具不在当前业务会话授权范围内。';
     });
     scope.tools.setRoot({
       register: tool => native.register(tool),

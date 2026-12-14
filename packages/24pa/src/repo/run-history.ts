@@ -1,9 +1,11 @@
 import { planRead } from './work-mandate.js';
+import { calendarResultFor } from './outbox.js';
 import { SKILL_RESULT_MATCH, SKILL_RESULT_STATUS } from './plan-result.js';
 import type { PaDb } from '../db.js';
 import { legacyDeliveryStatus, legacyExecutionStatus } from './legacy-plan-history.js';
 
 export const PLAN_READ_TITLE = '核对采纳计划';
+export const CALENDAR_READ_TITLE = '日程查询';
 
 export type HistoryKind = 'runs' | 'work' | 'events' | 'legacy';
 export interface HistoryFilter {
@@ -112,14 +114,15 @@ export class RunHistoryRepo {
     if (filter.attention === 'waiting') clauses.push(WORK_WAITING);
     if (filter.attention === 'unresolved') clauses.push(unresolved);
     if (filter.status) clauses.push(`r.status = ${bind(filter.status)}`);
+    const workId = filter.kind === 'work' ? 'r.id' : 'r.work_item_id';
     const protectedWork = this.db.kind === 'sqlite' && filter.kind !== 'legacy'
-      ? planRead(filter.kind === 'work' ? 'r.id' : 'r.work_item_id') : null;
+      ? `case when ${planRead(workId)} then '${PLAN_READ_TITLE}' when ${calendarResultFor(workId)} then '${CALENDAR_READ_TITLE}' end` : null;
     if (filter.query?.trim()) {
       const query = bind(`%${filter.query.trim().toLowerCase().replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')}%`);
       const matches = (column: string) => `lower(coalesce(${column}, '')) like ${query} escape '\\'`;
       const full = search.map(matches).join(' or ');
       clauses.push(protectedWork
-        ? `(case when ${protectedWork} then ${matches('r.id')} or ${matches(bind(PLAN_READ_TITLE))} else ${full} end)`
+        ? `(case when (${protectedWork}) is not null then ${matches('r.id')} or ${matches(protectedWork)} else ${full} end)`
         : `(${full})`);
     }
     const dates = [filter.from ? `r.created_at >= ${bind(filter.from)}` : '', filter.to ? `r.created_at <= ${bind(filter.to)}` : ''].filter(Boolean);
@@ -130,12 +133,12 @@ export class RunHistoryRepo {
     // records, so zero matches alone cannot establish an empty ledger.
     const empty = total ? false : !(await this.db.query(`select r.id from ${table}
       ${filter.kind === 'runs' ? `where ${EXECUTION_RECORD}` : filter.kind === 'events' ? "where r.status in ('skipped', 'rejected', 'expired', 'abandoned')" : ''} limit 1`)).rowCount;
-    if (protectedWork) fields += `, ${protectedWork} as plan_read`;
+    if (protectedWork) fields += `, ${protectedWork} as protected_title`;
     const rows = (await this.db.query<Record<string, unknown>>(`select ${fields} from ${table} ${where}
       order by r.created_at desc, r.id limit ${bind(filter.limit)} offset ${bind(filter.offset)}`, values)).rows
-      .map(({ plan_read, ...row }) => {
-        if (plan_read) {
-          row.title = PLAN_READ_TITLE;
+      .map(({ protected_title, ...row }) => {
+        if (protected_title) {
+          row.title = protected_title;
           for (const field of ['progress', 'progress_detail', 'summary', 'skill_name']) if (field in row) row[field] = null;
         }
         // Delivery subqueries make this a mixed-table projection. Decode the

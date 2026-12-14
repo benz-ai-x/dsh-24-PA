@@ -13,6 +13,7 @@ import { canFinishDispatchedStep } from './run-control.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
 import { consumedTurn, leadRequests, readHostSession, turnAnswers } from './host-turn.js';
+import { calendarProof, calendarReadCompletion, mayDeliverCalendar, reconcileCalendarReceipts } from './calendar-read-result.js';
 import { sessionUntouched } from './launch-recovery.js';
 import { ROLE_TOOLS, agentToolNames } from './local-tool-access.js';
 import { directChild } from './subagent-access.js';
@@ -116,7 +117,7 @@ import { fixedPlanningWindow } from './work-planning-validation.js';
 import { ExternalOperations, isCandidateOperation } from './external-operations.js';
 import { noteDerivedContent } from './note-derivation.js';
 import { OutboxDelivery, DeliveryHeld, checkDeliveryHold } from './outbox-delivery.js';
-import { planReadMetadata, RunHistory } from './run-history.js';
+import { calendarReadMetadata, hasCalendarReturn, planReadMetadata, RunHistory } from './run-history.js';
 import { WaitingFollowups } from './waiting-followups.js';
 import { TaskTemplates } from './task-templates.js';
 import { TaskLifecycle } from './task-lifecycle.js';
@@ -427,6 +428,12 @@ export class PaRuntime {
         send: row => this.gate(row.target, async () => {
           const resolved = await this.ctx.sessionController.resolveAgent(row.target).catch(error => { throw Object.assign(new Error(`原发起会话暂不可用：${(error as Error).message}`), { outcome: 'failed' }); });
           if ('error' in resolved) throw Object.assign(new Error('原发起会话暂不可用，稍后补交事项结果。'), { outcome: 'failed' });
+          if (row.association?.calendarCallId && (this.roleFor(resolved.agent) !== 'local-robot'
+            || !this.config?.enabledWorkers.includes('calendar') || !await mayDeliverCalendar(this.repos!, row, {
+              ...this.calendarReadScope(), identity: platform => this.sourceAccess.identity(platform),
+            }).catch(() => false))) {
+            throw new DeliveryHeld({ status: 'failed', error: '日程已读，原身份、会话或读取权限未通过复核，未回传。' });
+          }
           let result;
           try {
             result = await this.executions.detached(() => this.ctx.sessionController.prompt({ requestId: row.dedup_key, sessionId: row.target, mode: 'queue', content: [{ type: 'text', text: String(row.content?.text ?? '') }], clientTimeZone: this.config!.timeZone }, this.lifetime.signal));
@@ -1783,6 +1790,7 @@ export class PaRuntime {
   private async reconcileAfterRestart(): Promise<void> {
     if (!this.repos) return;
     await this.outboxDelivery.recover();
+    if (this.dbRef.kind === 'sqlite') await reconcileCalendarReceipts(this.ctx, this.repos, this.workspace!.statePath);
     await this.repos!.workerRuns.recoverMaterials();
     // Before the work is recovered: a start whose answer is found again puts its item back among the running.
     const admission = this.admissionFor();
@@ -2593,7 +2601,11 @@ export class PaRuntime {
     activate: id => this.skillRuns.activateBudget(id), resumeInput: (id, sessionId) => this.skillRuns.resumeBudgetInput(id, sessionId), detached: work => this.executions.detached(work),
   });
   async releaseBudget(input: Record<string, unknown>) { return this.executions.run(() => this.modelBudgets.grant(input)); }
+  private calendarReadScope() {
+    return { registry: this.sourceRegistry, owner: this.config!.ownerOpenId, workspace: this.workspace!.statePath, timeZone: this.config!.timeZone };
+  }
   readonly workerRuns = new WorkerRuns({
+    calendarRead: async value => this.dbRef.kind === 'sqlite' ? calendarProof(value, this.calendarReadScope()) : undefined,
     budget: this.modelBudgets,
     lease: work => this.executions.run(work),
     context: () => this.repos && this.workspace && this.workspaceBinding ? { repos: this.repos, path: this.workspace.statePath, binding: this.workspaceBinding } : null,
@@ -2620,7 +2632,7 @@ export class PaRuntime {
             original: previous?.snapshot.execution ?? null, selectedSkill: selected, instruction: input });
           // A plan check must read the pinned selection again. A previous turn
           // may contain a now-restricted item, even when another is still visible.
-          if (previous && !await isPlanReadWork(this.repos!, item)) input += '\n\n原执行和核对依据（仅续办未完成项）：\n' + JSON.stringify(await this.repos!.workerRuns.continuation(item.id));
+          if (previous && !await isPlanReadWork(this.repos!, item) && !await hasCalendarReturn(this.repos!, item)) input += '\n\n原执行和核对依据（仅续办未完成项）：\n' + JSON.stringify(await this.repos!.workerRuns.continuation(item.id));
         }
       }
       input += '\n\n沿原交办完成剩余工作；核对原会话和已保存动作，已成功步骤不重做，未知结果先核对。使用 pa24_run progress 报告真实阶段、已完成内容和下一步；缺信息或外部结果时使用 wait。';
@@ -2648,7 +2660,8 @@ export class PaRuntime {
     },
     track: item => this.trackWorkItem(item),
     completion: { workspacePath: () => this.workspace!.statePath,
-      resolve: async (item, failed) => await todoCompletion(this.repos!, item, failed)
+      resolve: async (item, failed) => await calendarReadCompletion(this.repos!, item, failed)
+        ?? await todoCompletion(this.repos!, item, failed)
         ?? await planReadCompletion(this.repos!, item, failed, current => this.readAcceptedEvidence(current)),
       read: item => new WorkCompletionHistory(this.ctx, async work => (await this.repos!.modelBudget.releases(work.active_worker_run_id ?? ''))
         .filter(row => row.run_id === work.active_worker_run_id && row.work_item_id === work.id && row.session_id === (work.child_session_id ?? work.id) && row.status === 'used' && row.record.consumedAt && row.record.executionId === work.execution_id)
@@ -3173,7 +3186,7 @@ export class PaRuntime {
   }
 
   private async remoteBusinessWork(item: WorkItemRow, sessionId: string): Promise<boolean> {
-    if (await isPlanReadWork(this.repos!, item)) return false;
+    if (await isPlanReadWork(this.repos!, item) || await hasCalendarReturn(this.repos!, item)) return false;
     if (item.origin === 'weixin' || item.delivery === 'weixin') {
       const binding = this.weixin.remote(sessionId);
       if (!binding?.enabled || binding.state !== 'active' || binding.workspace_id !== this.backupWorkspaceId
@@ -4441,13 +4454,13 @@ export class PaRuntime {
         if (!item) throw new Error('原交办不存在。');
         if (requester && this.weixin.remote(requester.id) && (!await this.remoteBusinessWork(item, requester.id) || input.op === 'review')) throw new Error('此交办或核对操作仅可在电脑端办理。');
         if (item.id.startsWith('pa24-material-') && !['review', 'new-goal'].includes(String(input.op))) throw new Error('资料直接操作请在原资料详情核对回执并明确重试；不能启动或接续模型 Worker。');
-        const planRead = await isPlanReadWork(this.repos!, item);
+        const planRead = await isPlanReadWork(this.repos!, item), calendarRead = await hasCalendarReturn(this.repos!, item);
         if (planRead && requester && !await this.originalPlanEntry(item, requester)) throw new Error('原交办不存在。');
         // Replayed controls also contain the entire pre-revocation work/run.
         const response = (result: unknown, repeated = false) => {
           const saved = result as { work?: WorkItemRow; workId?: string };
-          const value = !planRead ? result as object : input.op === 'new-goal'
-            ? { workId: saved.workId } : { work: planReadMetadata(saved.work ?? item) };
+          const value = !planRead && !calendarRead ? result as object : input.op === 'new-goal'
+            ? { workId: saved.workId } : { work: calendarRead ? calendarReadMetadata(saved.work ?? item) : planReadMetadata(saved.work ?? item) };
           return { ...value, ...(repeated ? { repeated: true } : {}), workspaceBinding: this.workspaceBinding };
         };
         const { workspaceBinding: _binding, ...stable } = input;
@@ -4520,6 +4533,8 @@ export class PaRuntime {
         for (const item of items) {
           if (remote) {
             if (await this.remoteBusinessWork(item, agent.id)) visible.push(this.remoteWorkView(item));
+          } else if (await hasCalendarReturn(repos, item)) {
+            if (role === 'local-robot') visible.push(calendarReadMetadata(item));
           } else if (await isPlanReadWork(repos, item)) {
             if (role === 'local-robot' || await this.originalPlanEntry(item, agent)) visible.push(planReadMetadata(item));
           } else if (await this.visibleMaterialWork(item, role === 'local-robot')) {

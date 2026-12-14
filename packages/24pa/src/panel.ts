@@ -1,5 +1,5 @@
 import { isPlanReadWork, planDeliveryWorkId } from './accepted-plan-result.js';
-import { planReadMetadata } from './run-history.js';
+import { calendarReadMetadata, hasCalendarReturn, planReadMetadata } from './run-history.js';
 import { randomUUID } from 'node:crypto';
 import type { DshContext } from './host.js';
 import type { PaRuntime } from './runtime.js';
@@ -224,7 +224,8 @@ function str(value: unknown): string | undefined {
 
 // Neither desktop list confers the original permission to read a plan answer.
 function panelWork(repos: Repos, work: WorkItemRow[]) {
-  return Promise.all(work.map(async item => await isPlanReadWork(repos, item) ? planReadMetadata(item) : item));
+  return Promise.all(work.map(async item => await hasCalendarReturn(repos, item) ? calendarReadMetadata(item)
+    : await isPlanReadWork(repos, item) ? planReadMetadata(item) : item));
 }
 
 async function snapshot(runtime: PaRuntime): Promise<Record<string, unknown>> {
@@ -237,9 +238,9 @@ async function snapshot(runtime: PaRuntime): Promise<Record<string, unknown>> {
     const visibleOutbox = repos ? await Promise.all(outbox.map(async row => {
       const id = planDeliveryWorkId(row);
       const item = id && (work.find(w => w.id === id) ?? await repos.workItems.get(id));
-      if (!row.association?.acceptedPlanCheck && !(item && await isPlanReadWork(repos, item))) return row;
+      if (!row.association?.calendarCallId && !row.association?.acceptedPlanCheck && !(item && await isPlanReadWork(repos, item))) return row;
       return { id: row.id, channel: row.channel, kind: row.kind, status: row.status, created_at: row.created_at,
-        content: { text: '请在原交办中重新核对采纳项及依据。' } };
+        content: { text: row.association?.calendarCallId ? '日程已读，内容只回传到原会话。' : '请在原交办中重新核对采纳项及依据。' } };
     })) : [];
     return {
       ...base,

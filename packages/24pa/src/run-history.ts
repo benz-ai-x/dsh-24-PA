@@ -3,7 +3,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import type { Repos, WorkItemRow } from './repo.js';
 import { isPlanReadWork } from './accepted-plan-result.js';
 import type { SkillRuns } from './skill-runs.js';
-import { PLAN_READ_TITLE, type HistoryFilter, type HistoryKind } from './repo/run-history.js';
+import { PLAN_READ_TITLE, CALENDAR_READ_TITLE, type HistoryFilter, type HistoryKind } from './repo/run-history.js';
 import { isUnsettled, operationTarget, type OperationReceipts } from './operation-receipts.js';
 
 // Answers may cite several sources. Neither the saved text nor free-form fields
@@ -17,6 +17,14 @@ export function planReadMetadata(item: WorkItemRow) {
 }
 
 interface HistoryContext { binding: string; timeZone: string; repos: Repos; diagnosticRetentionDays?: number }
+
+export async function hasCalendarReturn(repos: Repos, item: WorkItemRow) {
+  return item.origin === 'local' && item.role === 'calendar' && repos.outbox.hasCalendarResult(item.id);
+}
+
+export function calendarReadMetadata(item: WorkItemRow) {
+  return { ...planReadMetadata(item), title: CALENDAR_READ_TITLE, progress: '日程已读，内容只回传到原会话。' };
+}
 const kinds: HistoryKind[] = ['runs', 'work', 'events', 'legacy'];
 const statuses: Record<HistoryKind, string[]> = {
   runs: ['pending', 'running', 'waiting', 'stopping', 'completed', 'failed', 'stopped', 'timed_out', 'needs_reconciliation'],
@@ -97,7 +105,8 @@ export class RunHistory {
     if (!work) throw new Error('助理交办不存在。');
     const runs = await context.repos.runHistory.list(historyFilter({ kind: 'runs', range: 'all', workId: work.id, offset: input.offset }, context.timeZone));
     // Decisions, changes and refusals can contain quotes, targets or entire earlier work snapshots.
-    if (await isPlanReadWork(context.repos, work)) return { work: planReadMetadata(work), runs,
+    const calendarRead = await hasCalendarReturn(context.repos, work);
+    if (calendarRead || await isPlanReadWork(context.repos, work)) return { work: calendarRead ? calendarReadMetadata(work) : planReadMetadata(work), runs,
       decisions: [], mandate: null, unsettled: [], changes: [], refusals: [], workspaceBinding: context.binding };
     // With the business actions the item was refused and why (#350): nothing ran, so there is no operation row of
     // them. And every decision made about the item (#352): whether the owner withdrew its authorization is read
