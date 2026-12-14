@@ -158,11 +158,14 @@ window.__ModuleLoader__.load({
       .pa24-goal>svg{position:absolute;right:18px;top:30px;color:var(--pa-muted)}
       .pa24 button.pa24-goal:hover:not(:disabled){border-color:var(--tone);background:color-mix(in srgb,var(--tone-bg) 42%,var(--pa-surface))}
       .pa24-goal:hover>svg{color:var(--tone)}
-      .pa24 .pa24-preferences{width:min(820px,92vw);height:min(710px,88vh);padding:0;margin:auto;overflow:hidden;color:var(--pa-ink);background:var(--pa-surface);border:1px solid var(--pa-line);border-radius:20px;box-shadow:0 20px 68px rgb(0 0 0 / 20%)}
-      .pa24-preferences[open]{display:flex;flex-direction:column}.pa24-preferences::backdrop{background:rgb(15 23 42 / 38%)}
-      .pa24-pref-nav{display:flex;gap:6px;flex-wrap:wrap;padding:12px 20px;border-bottom:1px solid var(--pa-line)}
-      .pa24-pref-nav button{background:transparent;border-color:transparent}.pa24-pref-nav button[aria-pressed=true]{color:var(--pa-brand);border-color:currentColor}
-      .pa24-preferences .pa24-drawer-body{padding:14px 24px 20px;overflow-wrap:anywhere}.pa24-pref-pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+      .pa24 .pa24-preferences{width:min(790px,92vw);height:min(680px,88vh);padding:0;margin:auto;overflow:hidden;color:var(--pa-ink);background:var(--pa-surface);border:1px solid var(--pa-line);border-radius:20px;box-shadow:0 20px 68px rgb(0 0 0 / 20%)}
+      .pa24-preferences[open]{display:flex;flex-direction:column}.pa24-preferences::backdrop{background:rgb(15 35 33 / 34%);backdrop-filter:blur(4px)}
+      .pa24 .pa24-preferences.pa24-pref-unbound{width:min(510px,92vw);height:auto;padding:24px;gap:14px;overflow:auto}.pa24-pref-unbound button{align-self:flex-end}
+      .pa24-pref-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:4px;margin:16px 22px 0;border-radius:12px;background:var(--pa-soft)}
+      .pa24 .pa24-pref-nav button{background:transparent;border-color:transparent;white-space:normal;padding:6px;font-size:13px;color:var(--pa-muted)}.pa24 .pa24-pref-nav button[aria-pressed=true]{color:var(--pa-blue);background:var(--pa-surface);box-shadow:0 2px 5px rgb(0 0 0 / 8%)}
+      .pa24-preferences .pa24-drawer-body{padding:14px 24px 20px;overflow-wrap:anywhere}.pa24-pref-pair,.pa24-pref-basic{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+      .pa24 .pa24-pref-basic{column-gap:24px}.pa24 .pa24-pref-basic .pa24-form-row{grid-template-columns:minmax(0,1fr);gap:6px;align-content:start;margin:0;padding:6px 0;border:none}
+      .pa24 .pa24-preferences input[type=checkbox]{width:18px;min-height:18px;accent-color:var(--pa-blue)}
       .pa24-pref-footer{border-top:1px solid var(--pa-line);padding:14px 22px;overflow:auto;max-height:32vh}.pa24-pref-footer>p,.pa24-pref-footer>button{margin:0 0 8px}
       .pa24-quick-box{border-radius:18px;padding:22px 26px;background:var(--pa-surface);border:1px solid var(--pa-line);margin:18px 0;overflow-wrap:anywhere}
       .pa24-quick-box p{margin-top:8px}.pa24-quick-box details{margin-top:12px;color:var(--pa-muted);font-size:13px}
@@ -1410,10 +1413,10 @@ window.__ModuleLoader__.load({
             h('details', null, h('summary', null, L('模型单价与依据', 'Model prices and sources')),
               h('p', { className: 'pa24-meta' }, L('每百万 token 单价，使用上方币种。缺少实际模型价格或缓存价格时费用未知；不会把估价当供应商账单。', 'Rates per million tokens in the selected currency. Missing model or cache prices leave cost unknown. Estimates are not provider bills.')),
               value.prices.map((price, i) => h('fieldset', { key: i, style: { minWidth: 0, border: '1px solid var(--pa-line)', margin: '12px 0' } }, h('legend', null, L('价格 ', 'Price ') + (i + 1)),
-                h('div', { className: 'pa24-memory-filters' }, [['provider','提供方','Provider'],['model','模型','Model'],['basis','价格依据','Price source']].map(([key, zh, en]) => field(L(zh,en), h('input', { value: price[key] ?? '', onChange: event => priceChange(i, key, event.target.value) }))),
-                  [['inputPerMillion','输入单价','Input rate'],['outputPerMillion','输出单价','Output rate'],['cacheReadPerMillion','缓存读取单价（可选）','Cache read rate (optional)'],['cacheWritePerMillion','缓存写入单价（可选）','Cache write rate (optional)']].map(([key, zh, en]) => field(L(zh,en), h('input', { type: 'number', min: 0, step: 'any', value: price[key] ?? '', onChange: event => priceChange(i,key,event.target.value) })))),
+                h('div', { className: 'pa24-memory-filters' }, [['provider','提供方','Provider'],['model','模型','Model'],['basis','价格依据','Price source']].map(([key, zh, en]) => field(L(zh,en), h('input', { 'data-pref': 'price-' + i + '-' + key, value: price[key] ?? '', onChange: event => priceChange(i, key, event.target.value) }))),
+                  [['inputPerMillion','输入单价','Input rate'],['outputPerMillion','输出单价','Output rate'],['cacheReadPerMillion','缓存读取单价（可选）','Cache read rate (optional)'],['cacheWritePerMillion','缓存写入单价（可选）','Cache write rate (optional)']].map(([key, zh, en]) => field(L(zh,en), h('input', { 'data-pref': 'price-' + i + '-' + key, type: 'number', min: 0, step: 'any', value: price[key] ?? '', onChange: event => priceChange(i,key,event.target.value) })))),
                 h('button', { type: 'button', onClick: () => change('prices', value.prices.filter((_, index) => i !== index)) }, L('移除此价格', 'Remove price')))),
-              h('button', { type: 'button', disabled: value.prices.length >= 100, onClick: () => change('prices', [...value.prices, { provider: '', model: '', inputPerMillion: '', outputPerMillion: '', basis: '' }]) }, L('添加模型价格', 'Add model price'))));
+              h('button', { type: 'button', 'data-testid': 'pref-add-price', disabled: value.prices.length >= 100, onClick: () => change('prices', [...value.prices, { provider: '', model: '', inputPerMillion: '', outputPerMillion: '', basis: '' }]) }, L('添加模型价格', 'Add model price'))));
         }
         const canRetryPermit = row => row.status === 'ready' && !!row.record.error && !row.record.wake && !row.native_message_id
           && ['not-sent', 'rejected'].includes(row.record.wakeFailure);
@@ -4625,6 +4628,47 @@ window.__ModuleLoader__.load({
           basic: ['日常偏好', 'Everyday'], source: ['来源与通知', 'Sources & notices'], voice: ['语音', 'Voice'],
           model: ['模型与预算', 'Models & budget'], advanced: ['能力与维护', 'Work & retention'],
         };
+        function usePreferenceDialog(ref) {
+          React.useEffect(() => {
+            const node = ref.current, previous = document.activeElement;
+            if (node.showModal) node.showModal(); else node.setAttribute('open', '');
+            (node.querySelector('[aria-pressed="true"]') || node.querySelector('button'))?.focus();
+            return () => { node.close?.(); if (previous?.isConnected) previous.focus(); };
+          }, []);
+        }
+        function UnboundPreferences({ close }) {
+          const ref = React.useRef(null);
+          usePreferenceDialog(ref);
+          return h('dialog', { ref, className: 'pa24-preferences pa24-pref-unbound', 'aria-labelledby': 'pa24-pref-title',
+            'data-testid': 'preferences-dialog', onCancel: e => { e.preventDefault(); close(); } },
+            h('h2', { id: 'pa24-pref-title' }, L('参数设置', 'Settings')),
+            h('p', null, L('请先创建或选择工作区，才能查看和保存以下设置。', 'Create or select a workspace to view and save these settings.')),
+            h('p', { className: 'pa24-meta' }, Object.values(preferencePages).map(label => L(...label)).join(' · ')),
+            h('button', { type: 'button', className: 'pa24-primary', 'data-testid': 'pref-cancel', onClick: close }, L('返回', 'Back')));
+        }
+        function PreferenceAvailability({ helpers, pref, sources, channelName }) {
+          const { data, wait } = useApplicationLinks(helpers);
+          if (!data) return wait;
+          const channels = new Set([pref.notify || helpers.config.notifyChannel]);
+          const permissions = ['calendar', 'todo'].map(domain => {
+            const target = sources?.entries.find(row => row.domain === domain && row.id === sources.defaults[domain]);
+            const platform = pref[domain] || target?.platform;
+            if (!platform) return null;
+            channels.add(platform);
+            const current = data.sources.find(row => row.domain === domain && row.platform === platform && row.id === target?.id);
+            return h('p', { key: domain }, channelName(platform), ' · ',
+              current ? sourceRights(current) : domain === 'calendar' ? L('新日程', 'New events') : L('新待办', 'New tasks'),
+              (!current || current.state !== 'verified' || current.create !== 'allowed') &&
+                L(' · 请在账号接入中核对本人和可写来源。', ' · Check identity and writable sources in Connections.'));
+          });
+          return h('div', { className: 'pa24-example', role: 'status', 'data-testid': 'pref-availability' },
+            h('strong', null, L('当前接入记录', 'Current connection records')),
+            [...channels].filter(Boolean).map(app => {
+              if (app === 'weixin') return h('p', { key: app }, L('微信 · 请单独核对本人绑定和发送状态。', 'WeChat · Check your linked account and delivery separately.'));
+              const { label, next } = appProgress(helpers, data, app);
+              return h('p', { key: app }, channelName(app), ' · ', label, ' · ', next);
+            }), permissions);
+        }
         function PreferenceDialog({ helpers, initial, close }) {
           const { state, workspace, offline } = helpers;
           const { workspaceBinding } = state;
@@ -4657,7 +4701,7 @@ window.__ModuleLoader__.load({
           const patch = diff(normalized, before);
           for (const key of ['preferences', 'tts', 'workerModels']) if (patch[key]) patch[key] = diff(normalized[key], before[key]);
           const changed = Object.keys(patch).length > 0;
-          const stale = workspace.sourceHash !== base.sourceHash;
+          const stale = workspace.sourceHash !== base.sourceHash || workspace.preferenceSourcesHash !== base.preferenceSourcesHash;
           const invalid = () => {
             const whole = (n, min, max) => n !== '' && Number.isInteger(+n) && +n >= min && +n <= max;
             if ([...pref.name].length > 32) return ['basic', 'name', L('称呼最多 32 个字。', 'Use up to 32 characters.')];
@@ -4679,53 +4723,79 @@ window.__ModuleLoader__.load({
                 return ['model', k, L('请求数和用量须为非负整数，费用须为非负数。', 'Use nonnegative counts and costs. Counts must be whole numbers.')];
               }
             }
+            const models = new Set();
+            for (const [index, price] of b.prices.entries()) {
+              const field = 'price-' + index + '-';
+              for (const key of ['provider', 'model', 'basis']) {
+                if (!price[key] || price[key].length > 1000) return ['model', field + key,
+                  L('请填写服务商、模型和价格依据，每项最多 1000 字。', 'Enter a provider, model and price source, up to 1,000 characters each.')];
+              }
+              for (const key of ['inputPerMillion', 'outputPerMillion', 'cacheReadPerMillion', 'cacheWritePerMillion']) {
+                if (price[key] !== undefined && (!Number.isFinite(price[key]) || price[key] < 0)) return ['model', field + key,
+                  L('请填写非负单价，缓存价格可以留空。', 'Use nonnegative rates. Cache rates are optional.')];
+              }
+              const route = JSON.stringify([price.provider, price.model]);
+              if (models.has(route)) return ['model', field + 'model', L('同一模型只能设置一份价格。', 'Set only one rate per model.')];
+              models.add(route);
+            }
             if (!draft.enabledWorkers.length) return ['advanced', 'roles', L('请保留至少一项工作能力。', 'Keep at least one capability enabled.')];
             if (!whole(draft.maxWorkers, 1, 8)) return ['advanced', 'workers', L('同时办理上限请填 1–8 的整数。', 'Use a whole number from 1 to 8.')];
             if (!whole(draft.diagnosticRetentionDays, 1, 3650)) return ['advanced', 'retention', L('诊断保留天数请填 1–3650 的整数。', 'Use 1–3650 whole days.')];
           };
           const error = invalid();
-          const impact = useConfigurationImpact(workspaceBinding, patch, [], changed && !error && !stale);
+          const impact = useConfigurationImpact(workspaceBinding, patch, [], changed && !error && !stale && !offline);
           const [pendingFocus, setPendingFocus] = React.useState(null);
           React.useLayoutEffect(() => {
             if (!pendingFocus) return;
-            ref.current?.querySelector('[data-pref="' + pendingFocus + '"]')?.focus();
+            const field = ref.current?.querySelector('[data-pref="' + pendingFocus + '"]');
+            const details = field?.closest('details');
+            if (details) details.open = true;
+            field?.focus();
             setPendingFocus(null);
           }, [pendingFocus]);
           const focus = (page, field) => {
             setTab(page); confirm(null); setPendingFocus(field || null);
             if (body.current) body.current.scrollTop = 0;
           };
+          const canSave = changed && impact.ready && !!impact.data?.version && !!base.sourceHash &&
+            (!patch.sources || !!base.preferenceSourcesHash) && !stale && !error && !offline && !busy;
           const dismiss = () => {
             if (!busy && (!changed || window.confirm(L('放弃尚未保存的修改？', 'Discard unsaved changes?')))) close();
           };
-          React.useEffect(() => {
-            const node = ref.current, previous = document.activeElement;
-            if (node.showModal) node.showModal(); else node.setAttribute('open', '');
-            node.querySelector('[aria-pressed="true"]')?.focus();
-            return () => { node.close?.(); if (previous?.isConnected) previous.focus(); };
-          }, []);
+          usePreferenceDialog(ref);
+          React.useEffect(() => { if (offline || stale) confirm(null); }, [offline, stale]);
           const save = async () => {
-            if (!changed || !impact.ready || !base.sourceHash || stale || error || offline || busy || !impact.data?.version) return;
+            if (!canSave) return;
             if (!review || review !== impact.data?.version) {
               confirm(impact.data.version);
               body.current.scrollTop = 0;
               return;
             }
             wait(true);
+            let saved;
             try {
-              const saved = await rpc('action', { type: 'workspace.config-update', workspaceBinding, config: patch,
+              saved = await rpc('action', { type: 'workspace.config-update', workspaceBinding, config: patch,
                 expectedConfigHash: base.sourceHash, expectedImpactVersion: review,
                 ...(patch.sources ? { expectedSourcesHash: base.preferenceSourcesHash } : {}) });
               if (!ref.current) return;
-              if (saved.workspaceBinding !== workspaceBinding || !saved.workspace?.sourceHash) throw new Error(L('未核实保存回执，请重新读取配置。', 'Save was not verified. Reload settings.'));
-              setBase(saved.workspace); update(values(saved.workspace)); confirm(null);
-              report({ ok: true, message: L('已保存并重载。新交办使用新偏好，原任务和计划保留。', 'Saved and reloaded. New work uses these preferences. Existing tasks and plans are preserved.') });
-              await helpers.refresh();
+              const current = await helpers.refresh();
+              if (!ref.current) return;
+              if (saved?.workspaceBinding !== workspaceBinding || current.workspaceBinding !== workspaceBinding ||
+                  !saved.workspace?.sourceHash || saved.workspace.sourceHash !== current.workspace?.sourceHash ||
+                  saved.workspace.preferenceSourcesHash !== current.workspace.preferenceSourcesHash) {
+                report({ message: L('保存回执与回读结果不一致，请核对当前配置。', 'The save receipt and current settings differ. Check the current values.') });
+                return;
+              }
+              setBase(current.workspace); update(values(current.workspace));
+              report({ ok: true, message: L('已保存并回读。新交办使用新偏好，原任务和计划保留。', 'Saved and read back. New work uses these preferences. Existing tasks and plans are preserved.') });
             } catch (e) {
-              confirm(null);
-              report({ message: configMessage(e.originalMessage || e.message) });
+              if (!ref.current) return;
+              if (!saved) await helpers.refresh().catch(() => {});
+              if (!ref.current) return;
+              report({ message: saved ? L('保存后回读失败，已保留输入。请恢复连接后核对。', 'Readback failed. Your edits are kept. Verify settings after reconnecting.')
+                : e.evidence?.state === 'saved_not_applied' ? L('已保存未生效，请核对配置状态。', 'Saved but not active. Check the configuration status.') : configMessage(e.originalMessage || e.message) });
               impact.refresh();
-            } finally { wait(false); }
+            } finally { confirm(null); wait(false); }
           };
           const fieldProps = id => ({ id: 'pa24-pref-' + id, 'data-testid': 'pref-' + id, 'data-pref': id, 'aria-invalid': error?.[1] === id || undefined });
           const row = (id, title, control, hint) => h('div', { key: id, className: 'pa24-form-row' },
@@ -4762,6 +4832,9 @@ window.__ModuleLoader__.load({
               text('model-' + id, route.model, model => set({ model }), { placeholder: L('DSH 默认模型', 'DSH default model'), 'aria-label': roleLabel(id) + L('模型', ' model') })));
           });
           const note = message => h('p', { className: 'pa24-meta' }, message);
+          const budgetBlock = ['maxRequests', 'maxTokens', 'maxEstimatedCost'].some(k => normalized.budget[k] === 0) &&
+            h('p', { className: 'pa24-example', role: 'status', 'data-testid': 'pref-budget-block' },
+              L('模型预算上限为 0，生效后会阻止新的受管模型请求。云端语音可能另行计费。', 'A zero model cap blocks new managed model requests once active. Separate charges may apply for cloud voice.'));
           const page = () => {
             if (tab === 'basic') return h(React.Fragment, null,
               row('name', L('怎么称呼你', 'Display name'), text('name', pref.name, v => setPref('name', v), { maxLength: 32 }), L('仅用于电脑端问候。', 'Used in the desktop greeting.')),
@@ -4778,7 +4851,8 @@ window.__ModuleLoader__.load({
                 text('quietEnd', pref.quietEnd, v => setPref('quietEnd', v), { type: 'time', 'aria-label': L('免打扰结束', 'Mute until') })),
                 pref.quietEnd < pref.quietStart && L('次日结束', 'Ends the following day')));
             if (tab === 'source') return h(React.Fragment, null,
-              note(L('写入偏好只用于新的同步请求。读取范围仍由已登记来源和本人授权决定。', 'Write defaults apply to new sync requests. Registered sources and your permissions determine read access.')),
+              note(L('偏好只为新请求提供建议。保存不会授权，也不会改变已绑定账号。', 'Defaults suggest targets for new requests. Saving grants no permissions and leaves linked accounts unchanged.')),
+              !offline && h(PreferenceAvailability, { helpers, pref, sources, channelName }),
               sources && source('calendar'), sources && source('todo'),
               row('notify', L('新计划通知位置', 'New plan notifications'), select('notify', pref.notify, v => setPref('notify', v || null),
                 [['', L('沿用原设置', 'Inherit') + ' · ' + channelName(base.config.notifyChannel)], ...channels, ['weixin', L('微信', 'WeChat')]]),
@@ -4799,10 +4873,11 @@ window.__ModuleLoader__.load({
                 : L('未配置云端凭据。可先保存偏好，在高级设置中补充密钥。', 'No cloud key. Save your preference and add a key in advanced settings.')),
               tts.engine !== 'none' && row('speed', L('语速', 'Speech rate'), select('speed', tts.speed, v => setVoice('speed', Number(v)),
                 [0.7,0.8,0.9,1,1.1,1.2,1.3,1.4,1.5].map(v => [v, v + '×']))),
-              note(L('保存不会调用云端或发消息。每项计划单独选择是否播报。', 'Saving makes no cloud call and sends no message. Enable audio per plan.')));
+              note(L('保存不会调用云端或发消息。可在晨报页单独确认试听，试听不投递。云端合成可能计费，缺少依赖可选「仅文字」。', 'Saving makes no cloud call or delivery. Confirm a sample separately on the brief page. It sends no message. Cloud voice may incur fees. Choose Text only if dependencies are missing.')),
+              budgetBlock);
             if (tab === 'model') return h(React.Fragment, null,
               note(L('按工作能力选择服务商与模型，留空沿用 DSH 默认值。预算拦截时可在本页调整相应上限。', 'Select a provider and model per capability. Blank inherits DSH defaults. If blocked, adjust the corresponding cap here.')),
-              routes, h(BudgetConfigFields, { value: draft.budget, onChange: budget => edit({ budget }) }));
+              budgetBlock, routes, h(BudgetConfigFields, { value: draft.budget, onChange: budget => edit({ budget }) }));
             return h(React.Fragment, null,
               row('roles', L('工作能力', 'Capabilities'), h('div', { ...fieldProps('roles'), tabIndex: -1 }, capabilities.map(id =>
                 h('label', { key: id, className: 'pa24-check' }, h('input', { type: 'checkbox', checked: draft.enabledWorkers.includes(id), 'data-testid': 'pref-role-' + id,
@@ -4812,6 +4887,7 @@ window.__ModuleLoader__.load({
               row('retention', L('诊断保留天数', 'Diagnostic retention (days)'), number('retention', draft.diagnosticRetentionDays,
                 diagnosticRetentionDays => edit({ diagnosticRetentionDays }), 1, 3650), L('只清理过期的技术诊断，业务事项、结果和回执保留。', 'Only expired technical traces are cleaned up. Business records, results and receipts stay.')));
           };
+          const reference = stale ? values(workspace) : before;
           const changes = [];
           const compare = (label, old, next) => { if (old !== next) changes.push(label + ' · ' + old + ' → ' + next); };
           const blank = L('留空', 'Blank');
@@ -4822,31 +4898,35 @@ window.__ModuleLoader__.load({
           };
           const displayPref = (key, v) => v == null ? L('沿用默认', 'Inherit') : key === 'notify' ? channelName(v)
             : key === 'todoFilter' ? sourceRoleLabel(v) : key === 'quiet' ? v ? L('开', 'On') : L('关', 'Off') : display(v);
-          for (const [key, label] of Object.entries(labels)) compare(label, displayPref(key, before.preferences[key]), displayPref(key, normalized.preferences[key]));
-          compare(L('时区', 'Time zone'), before.timeZone, normalized.timeZone);
-          if (sources) {
-            compare(L('会议时长', 'Duration'), display(before.sources.meetingDurationMinutes), display(normalized.sources.meetingDurationMinutes));
+          for (const [key, label] of Object.entries(labels)) compare(label, displayPref(key, reference.preferences[key]), displayPref(key, normalized.preferences[key]));
+          compare(L('时区', 'Time zone'), reference.timeZone, normalized.timeZone);
+          if (reference.sources && sources) {
+            compare(L('会议时长', 'Duration'), display(reference.sources.meetingDurationMinutes), display(normalized.sources.meetingDurationMinutes));
             for (const domain of ['calendar','todo']) {
               const name = entry => entry.preferences[domain] ? channelName(entry.preferences[domain])
-                : sources.entries.find(s => s.id === entry.sources.defaults[domain])?.name || L('每次询问', 'Ask each time');
-              compare(domain === 'calendar' ? L('新日程', 'New events') : L('新待办', 'New tasks'), name(before), name(normalized));
+                : entry.sources.entries.find(s => s.id === entry.sources.defaults[domain])?.name || L('每次询问', 'Ask each time');
+              compare(domain === 'calendar' ? L('新日程', 'New events') : L('新待办', 'New tasks'), name(reference), name(normalized));
             }
           }
-          compare(L('工作能力', 'Capabilities'), before.enabledWorkers.map(roleLabel).join(' / '), draft.enabledWorkers.map(roleLabel).join(' / '));
-          compare(L('同时办理', 'Parallel work'), before.maxWorkers, normalized.maxWorkers);
-          compare(L('诊断保留天数', 'Diagnostic days'), before.diagnosticRetentionDays, normalized.diagnosticRetentionDays);
-          if (patch.tts) changes.push(L('语音合成', 'Voice synthesis') + ' · ' + [tts.engine, voices.find(v => v.value === tts.voice && tts.engine === 'volcengine')?.label,
-            tts.engine !== 'none' && tts.speed + '×'].filter(Boolean).join(' · '));
-          if (patch.workerModels) for (const id of Object.keys(patch.workerModels)) {
+          compare(L('工作能力', 'Capabilities'), reference.enabledWorkers.map(roleLabel).join(' / '), draft.enabledWorkers.map(roleLabel).join(' / '));
+          compare(L('同时办理', 'Parallel work'), reference.maxWorkers, normalized.maxWorkers);
+          compare(L('诊断保留天数', 'Diagnostic days'), reference.diagnosticRetentionDays, normalized.diagnosticRetentionDays);
+          const engineLabel = engine => ({ none: L('仅文字', 'Text only'), melo: L('Melo 本地', 'Melo local'), volcengine: L('豆包云', 'Volcengine cloud') })[engine];
+          const voiceLabel = id => voices.find(v => v.value === id)?.label || display(id);
+          compare(L('语音合成', 'Voice synthesis'), engineLabel(reference.tts.engine), engineLabel(tts.engine));
+          compare(L('音色', 'Voice'), voiceLabel(reference.tts.voice), voiceLabel(tts.voice));
+          compare(L('语速', 'Speech rate'), reference.tts.speed + '×', tts.speed + '×');
+          if (reference.tts.meloDir !== tts.meloDir) changes.push(L('更改 Melo 本地部署目录', 'Change local Melo installation directory'));
+          for (const id of new Set([...Object.keys(reference.workerModels), ...Object.keys(draft.workerModels)])) {
             const label = route => [route?.provider, route?.model].filter(Boolean).join(' / ') || L('DSH 默认模型', 'DSH default');
-            compare(roleLabel(id), label(before.workerModels[id]), label(draft.workerModels[id]));
+            compare(roleLabel(id), label(reference.workerModels[id]), label(draft.workerModels[id]));
           }
-          if (patch.budget) {
+          if (stale || patch.budget) {
             for (const [key, label] of Object.entries({ period: L('预算周期', 'Budget period'), currency: L('币种', 'Currency'),
               maxRequests: L('请求次数', 'Requests'), maxTokens: L('Token 上限', 'Token cap'), maxEstimatedCost: L('估算费用', 'Estimated cost'), warningRatio: L('预警比例', 'Warning ratio') })) {
-              compare(label, display(before.budget[key]), display(normalized.budget[key]));
+              compare(label, display(reference.budget[key]), display(normalized.budget[key]));
             }
-            if (JSON.stringify(before.budget.prices) !== JSON.stringify(normalized.budget.prices)) changes.push(L('更新模型价格与依据', 'Update model rates and sources'));
+            if (JSON.stringify(reference.budget.prices) !== JSON.stringify(normalized.budget.prices)) changes.push(L('更新模型价格与依据', 'Update model rates and sources'));
           }
           return h('dialog', { ref, className: 'pa24-preferences', 'aria-labelledby': 'pa24-pref-title', 'data-testid': 'preferences-dialog',
             onCancel: e => { e.preventDefault(); dismiss(); } },
@@ -4855,17 +4935,25 @@ window.__ModuleLoader__.load({
             h('div', { className: 'pa24-pref-nav', role: 'group', 'aria-label': L('参数分组', 'Settings groups') },
               Object.entries(preferencePages).map(([id, label]) => h('button', { key: id, type: 'button', disabled: busy, 'aria-pressed': !review && tab === id,
                 'data-testid': 'pref-tab-' + id, onClick: () => focus(id) }, L(...label)))),
-            h('div', { ref: body, className: 'pa24-drawer-body' }, h('fieldset', { disabled: busy, style: { border: 0, padding: 0, margin: 0, minWidth: 0 } },
+            h('div', { ref: body, className: 'pa24-drawer-body' }, h('fieldset', { disabled: busy, className: !review && tab === 'basic' ? 'pa24-pref-basic' : undefined, style: { border: 0, padding: 0, margin: 0, minWidth: 0 } },
               review ? h('section', { 'data-testid': 'pref-summary' }, h('h3', null, L('核对本次变更', 'Review changes')),
                 h('ul', null, changes.map((line,i) => h('li', { key:i }, line))),
                 h('p', null, L('保存后本工作区立即重载。新草稿使用新默认值，原计划、已确认的时间与接收账号保持不变。', 'Saving reloads this workspace. New drafts use the new defaults. Plans, confirmed times and recipient accounts stay unchanged.')),
                 patch.enabledWorkers && note(L('已关闭能力的相关办理将被阻止，其他能力继续可用。', 'Work requiring disabled capabilities will be blocked. Other capabilities remain available.')),
+                patch.tts && tts.engine === 'volcengine' && note(L('云端合成可能另行计费。本次保存不会合成语音或投递。', 'Cloud voice may incur separate charges. Saving does not generate audio or send messages.')),
                 patch.budget && note(L('预算变更适用于后续模型请求。上限为 0 会阻止新的受管请求。', 'Budget changes apply to subsequent model calls. A zero cap blocks new managed requests.')),
                 patch.diagnosticRetentionDays && note(L('新的清理期限仅适用于详细诊断。', 'The new retention period applies only to technical traces.')),
                 h(ConfigurationImpact, { impact })) : page())),
             h('div', { className: 'pa24-pref-footer' },
-              notice && h('p', { role: notice.ok ? 'status' : 'alert', className: notice.ok ? 'pa24-meta' : 'pa24-config-invalid', 'data-testid': 'pref-notice' }, notice.message),
-              stale && h('p', { role: 'alert' }, L('配置已更新。已保留当前输入，请先核对新值。', 'Settings changed. Your edits are preserved. Review the latest values first.')),
+              offline ? h('p', { role: 'alert' }, L('已断线，输入保留在此窗口。恢复连接后请重新核对。', 'Offline. Edits are kept in this window. Review again after reconnecting.'))
+                : h(ConfigurationEvidence, { state, compact: true, revision: notice }),
+              notice && !(notice.ok && stale) && h('p', { role: notice.ok ? 'status' : 'alert', className: notice.ok ? 'pa24-meta' : 'pa24-config-invalid', 'data-testid': 'pref-notice' }, notice.message),
+              stale && !busy && h('div', { role: 'alert', 'data-testid': 'pref-conflict' },
+                h('strong', null, L('配置已更新，已保留本次输入。当前配置 → 本次输入', 'Settings changed. Edits kept. Current values → your edits')),
+                h('ul', null, changes.map((line, i) => h('li', { key: i }, line))),
+                h('button', { type: 'button', disabled: offline, 'data-testid': 'pref-use-current',
+                  onClick: () => { setBase(workspace); update(values(workspace)); confirm(null); report(null); } },
+                  L('放弃本次输入，使用当前配置', 'Discard edits and use current settings'))),
               error && h('button', { type: 'button', className: 'pa24-config-invalid', onClick: () => focus(error[0], error[1]), 'data-testid': 'pref-error' }, error[2], ' · ', L('定位字段', 'Go to field')),
               !error && !review && (impact.error || impact.pending) && h(ConfigurationImpact, { impact }),
               h('div', { className: 'pa24-row pa24-between' },
@@ -4874,7 +4962,7 @@ window.__ModuleLoader__.load({
                   review && h('button', { type: 'button', disabled: busy, onClick: () => confirm(null) }, L('返回修改', 'Edit')),
                   h('button', { type: 'button', disabled: busy, onClick: close, 'data-testid': 'pref-cancel' }, changed ? L('取消', 'Cancel') : L('关闭', 'Close')),
                   h('button', { type: 'button', className: 'pa24-primary', 'data-testid': review ? 'pref-confirm' : 'pref-review',
-                    disabled: !changed || !impact.ready || !base.sourceHash || stale || !!error || busy || offline, onClick: save },
+                    disabled: !canSave, onClick: save },
                     busy ? L('保存中…', 'Saving…') : review ? L('确认保存', 'Save changes') : L('核对并保存', 'Review and save'))))));
         }
 
@@ -8034,6 +8122,9 @@ window.__ModuleLoader__.load({
             return () => window.removeEventListener('keydown', onKey);
           }, [manage]);
           const [preferenceView, setPreferenceView] = React.useState(null);
+          React.useEffect(() => {
+            if (preferenceView && preferenceView.binding !== state?.workspaceBinding) setPreferenceView(null);
+          }, [preferenceView, state?.workspaceBinding]);
           const main = React.useRef(null);
           const snapshotSequence = React.useRef(0);
           const starting = React.useRef(false);
@@ -8253,7 +8344,7 @@ window.__ModuleLoader__.load({
               preview:null,checked:null,note:'',error:'',request:'',runId:null,planId:null,changeId:crypto.randomUUID() });
           };
           const helpers = { ...desk, openMorningDraft, overview, showManual, switchPage,
-            openPreferences: (page = 'basic') => workspace?.config?.storage === 'sqlite'
+            openPreferences: (page = 'basic') => workspace?.config?.storage !== 'postgres'
               ? setPreferenceView({ binding: state.workspaceBinding, page: Object.hasOwn(preferencePages, page) ? page : 'basic' })
               : openCard('config', null, { section:'preferences' }), session, compose, openManual, openTaskCenter, draftApp, state, extra, workspace, config, tz, offline: !!connError,
             rememberSelection: value => { hubSelection.current = value; },
@@ -8324,8 +8415,9 @@ window.__ModuleLoader__.load({
                 if (next === null) return; e.preventDefault(); if (selectTab(CATEGORY_TABS[next][0])) e.currentTarget.parentElement.querySelectorAll('[role=tab]')[next].focus();
               } }, icon(name, { width: 17, height: 17 }), t(id), chip && h('span', { className: 'pa24-chip show' + (chip.tone === 'error' ? ' error' : ''), 'aria-label': L('该分类有 ' + chip.n + ' 张卡片需要关注（角标按卡片计，健康卡内的数字按检查项计）', chip.n + ' card(s) in this category need attention (the chip counts cards; health-card numbers count checks)') }, String(chip.n)));
             })),
-            preferenceView && preferenceView.binding === state.workspaceBinding && workspace?.config &&
-              h(PreferenceDialog, { key: state.workspaceBinding, helpers, initial: preferenceView.page, close: () => setPreferenceView(null) }),
+            preferenceView && preferenceView.binding === state.workspaceBinding &&
+              h(binding && workspace?.config?.storage === 'sqlite' ? PreferenceDialog : UnboundPreferences,
+                { key: state.workspaceBinding, helpers, initial: preferenceView.page, close: () => setPreferenceView(null) }),
             h('div', { id: 'pa24-content', role: primary || guiding ? 'region' : 'tabpanel', 'aria-labelledby': primary ? 'desk-title' : guiding ? 'quick-title' : 'pa24-tab-' + tab, tabIndex: 0 }, content),
             !primary && !guiding && h('footer', { className: 'pa24-footer' }, icon('shield', { width: 13, height: 13 }),
               tab === 'home' && extra.homeObservedAt ? L('首页读取于 ', 'Home read at ') + date(extra.homeObservedAt, tz) + L(' · 请在日程或待办中核验最新状态。', ' · Check for updates in Calendar or Todos.')
