@@ -4,6 +4,19 @@ import { desktopGoal, desktopRoute, asksForWecomRead } from '../../lib/desktop-g
 const parse = text => desktopGoal(text, 'same-request');
 const titles = text => parse(text).map(s => s.title);
 
+it.each([
+  '先查企微日程和待办，以后工作日早八点把晨报发到飞书并停止发送到其他渠道。',
+  '先查企微日程和待办，跳过飞书任务，以后工作日早八点把晨报发到飞书。',
+  '帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。跳过飞书的资料授权。',
+  '用飞书查日程和待办，每天早上八点把晨报发到飞书。停止发送语音，只发文字。',
+  '用飞书查日程和待办，每天早上八点把语音晨报发到飞书。停止发送语音，只发文字。',
+])('保留指定的飞书文字晨报 %s', text => {
+  const items = parse(text);
+  expect(items.map(item => item.title)).not.toContain('voice');
+  expect(items.at(-1)).toMatchObject({ kind:'brief', target:'feishu', time:'08:00' });
+  expect(items.at(-1).excludedChannels ?? []).not.toContain('feishu');
+});
+
 it('飞书晨报跳过企微时只排除企微', () => {
   const goal = parse('用飞书查日程和待办，每天早上八点把晨报发到飞书并跳过企微。');
   expect(goal.at(-1)).toMatchObject({ kind:'brief', target:'feishu', excludedChannels:['wecom'] });

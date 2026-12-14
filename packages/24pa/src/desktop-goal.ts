@@ -1,4 +1,4 @@
-import { accounts, connect, deliveryScope, inConnectionList, isAppList, lookup, negative, oneOff, remainingRequest, sending, separateRestrictions, skippedRecipient } from './request-scope.js';
+import { accounts, connect, deliveryScope, inConnectionList, isAppList, lookup, negative, oneOff, polite, remainingRequest, sending, separateRestrictions, skippedRecipient, textOnly } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
@@ -185,7 +185,8 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
     // would let a notification preference reintroduce an excluded channel.
     const { excluded: excludedChannels } = deliveryScope(clauses);
     const target = delivery && sourceOf(delivery);
-    if (positive.some(c => /语音|朗读|播报|\b(?:audio|voice|spoken)\b/i.test(c))) items.push(step('voice'));
+    if (!positive.some(c => textOnly.test(c.replace(polite, '')))
+      && positive.some(c => /语音|朗读|播报|\b(?:audio|voice|spoken)\b/i.test(c))) items.push(step('voice'));
     items.push({ ...step('brief'), kind: 'brief', title: '工作晨报', ...(time && { time }), ...(repeat && { repeat }),
       ...(excludedChannels.length && { excludedChannels }), ...(target && !excludedChannels.includes(target) && { target }) });
   }

@@ -1,4 +1,4 @@
-import { actionBoundary, channels, continuedDestination, dateOrTime, deliveryOption, deliveryScope, deliveryTarget, listBoundary, local, negative, oneOff, pausedRoutes, polite, remainingRequest, reportFrequency, reportGeneration, reportTitle, sending, separateRestrictions, sourceNames } from './request-scope.js';
+import { actionBoundary, channels, continuedDestination, dateOrTime, deliveryOption, deliveryScope, deliveryTarget, listBoundary, local, negative, oneOff, pausedRoutes, polite, remainingRequest, reportFrequency, reportGeneration, reportTitle, sending, separateRestrictions, skippedDestination, sourceNames } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
@@ -85,7 +85,7 @@ function reportActions(text: string) {
     .map(part => part.trim().replace(polite,'')).filter(Boolean);
 }
 const reportOption = (part: string) => !part || /(?:一份|一个|帮我做|帮我制作)$/.test(part) || reportTemplate(part) || stopGeneration.test(part)
-  || dateOrTime.test(part.replace(/^[在于]\s*/, '')) || sending.test(part) || local.test(part);
+  || dateOrTime.test(part.replace(/^[在于]\s*/, '')) || sending.test(part) || skippedDestination.test(part) || local.test(part);
 
 function reportSources(text: string): AppSource[] {
   const requested = new Set<AppSource>(), excluded = new Set<AppSource>();

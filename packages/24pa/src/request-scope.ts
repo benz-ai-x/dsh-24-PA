@@ -61,13 +61,23 @@ const afterCancellation = /(?<=取消)(?=(?:之|以)?后|再)/;
 // “避免重复发送” asks for one delivery. It does not withdraw the destination.
 const deliveryHold = /停发|终止|撤销|切勿|勿|严禁|暂缓|无须|避免(?!重复|多次|反复)|跳过|搁置/;
 const skippedChannel = new RegExp('跳过\\s*' + channel);
+export const skippedDestination = new RegExp('^' + skippedChannel.source + '[了吧啦！!\\s]*$');
 export const skippedRecipient = new RegExp('并(?:且)?' + skippedChannel.source, 'g');
+// Stopping a format or the *other* channels keeps the named recipient.
+export const textOnly = /^(?:先|暂时)?(?:(?:停止|暂停)(?:发送?|推送|投递)语音(?:消息|通知)?|只发文字)[了吧啦！!\s]*$/;
+const stopOtherRoutes = new RegExp('^(?:停止|暂停)' + routeVerb + '其[他它]渠道' + actionEnd);
+const stopRoute = new RegExp('^(?:先|暂时)?(?:停止|暂停)' + route + actionEnd);
 // A standalone reminder about duplicates is neither a new destination nor
 // a prohibition on sending the first copy.
-const duplicateReminder = new RegExp('^(?:避免|不要|别|勿|请勿)(?:重复|多次|反复)(?:发送?|推送|投递|通知)(?:(?:到|至|给|往)' + channel + ')?[了吧啦！!\\s]*$');
+const duplicateReminder = new RegExp('^(?:避免|不要|别|勿|请勿)(?:重复|多次|反复)(?:发送?|推送|投递|通知)(?:' + reportTitle.source + ')?(?:(?:到|至|给|往)' + channel + ')?[了吧啦！!\\s]*$');
 function heldDelivery(clause: string) {
   const text = clause.trim().replace(polite, '').replace(/^(?:先|暂时)/, '');
-  if (skippedChannel.test(text)) return true;
+  if (textOnly.test(text) || stopOtherRoutes.test(text)) return false;
+  const skipped = skippedChannel.exec(text);
+  if (skipped) {
+    const object = text.slice(skipped.index);
+    return sending.test(object) || !dataRequest(object);
+  }
   return (deliveryHold.exec(text)?.index === 0 || /^(?:停止|暂停)(?:发|推送|投递|通知)/.test(text)) && sending.test(text);
 }
 export const deliveryTarget = /(?:发送?|投递|推送|送达|sends?|deliver|post)[^，。,\n]{0,64}?(飞书|feishu|lark|企微|企业微信|wecom|个人微信|微信|wechat)/i;
@@ -239,6 +249,8 @@ export const sourceNames = {
   calendar: /日程|安排|日历|会议|\b(?:calendars?|meetings?|schedules?)\b/i,
   todo: /待办|任务|\b(?:tasks?|to[ -]?dos?)\b/i,
 };
+const dataRequest = (text: string) => lookup.test(text) || /资料|授权/.test(text)
+  || Object.values(sourceNames).some(pattern => pattern.test(text));
 const scopeObjects = Object.values({ ...accounts, ...sourceNames })
   .map(pattern => new RegExp('(?:' + pattern.source + ')\\s*$', 'i'));
 type Channel = keyof typeof channels;
@@ -302,6 +314,9 @@ export function deliveryScope(clauses: string[]) {
   };
   const parts = clauses.flatMap(c => {
     const actions = c.split(actionBoundary).flatMap(part => {
+      const change = /(?:之?后再?|再)(?=改用|改发)/.exec(part);
+      if (change && stopRoute.test(part.slice(0, change.index).trim().replace(polite, '')))
+        return [part.slice(0, change.index), part.slice(change.index + change[0].length)];
       const at = part.indexOf('再');
       return at > 0 && pausedNotice(part.slice(0, at)) ? [part.slice(0, at), part.slice(at + 1)] : [part];
     });
@@ -315,7 +330,7 @@ export function deliveryScope(clauses: string[]) {
   for (const clause of parts) {
     if (!refused(clause) && !paused(clause)) continue;
     const delivery = sending.test(clause);
-    if (!delivery && /读|查|看|日历|日程|待办|\b(?:read|check|calendar|tasks?)\b/i.test(clause)) continue;
+    if (!delivery && dataRequest(clause)) continue;
     const mentioned = names.filter(name => channels[name].test(clause));
     for (const name of !mentioned.length && delivery ? names : mentioned) excluded.add(name);
   }
