@@ -53,6 +53,7 @@ it('S61 同一本地本人会话先问环境、选择接入、修改晨报、两
     expect(await say('不要接入')).toContain('"cancelled":true');
     expect((await read()).goalPreview).toBeUndefined();
     for (const text of [
+      '飞书连接正常吗？', '我暂时不准备接入飞书和企微', '每天早上八点，帮我做一份只看日程的晨报，留在工作区。',
       '帮我看看飞书接入了没？', '我不希望接入飞书和企微', '每周五只用飞书查日程和文档做周报',
       'Do not connect meeting notes or Tencent Docs.', 'Did you connect Feishu yet?',
     ]) {
@@ -78,6 +79,9 @@ it('S61 同一本地本人会话先问环境、选择接入、修改晨报、两
       ['Connect Feishu, WeCom, WeChat, meeting notes and Tencent Docs. Check my WeCom calendar and tasks. Send a voice morning brief to Feishu at 8 am daily.', materials],
       ['企业微信、飞书都帮我连上', ['wecom','feishu']],
       ['Link WeCom and Lark', ['wecom','feishu']],
+      ['帮我查企微日程和待办，不查待办', ['calendar']],
+      ['每天早上八点发晨报，不使用飞书', ['工作晨报'], ['feishu']],
+      ['每天早上八点发晨报，不向飞书发送', ['工作晨报'], ['feishu']],
       ['每天早上八点发晨报，不要发到飞书', ['工作晨报'], ['feishu']],
       ['Send my morning brief at 8 am daily, but not to Feishu.', ['工作晨报'], ['feishu']],
       [original, ['calendar','todo','工作晨报']],

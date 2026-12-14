@@ -1,3 +1,4 @@
+import { channels, deliveryExclusions, negative } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
@@ -51,24 +52,44 @@ const otherSources = /听记|录音|会议纪要|会议记录|文档|文件|笔�
 const sourceLimit = '个人应用目前只能读取日程和待办。请选择其中一项或两项，去掉其他资料要求后再试。';
 const deliveryVia = /(?:只|仅)(?:使用|用)(飞书|企微|企业微信|个人微信|微信)(?:发|投递|推送)|\b(?:only use|use only) (feishu|lark|wecom|wechat) to (?:send|deliver|post)\b/i;
 
+const domains: AppSource[] = ['calendar', 'todo'];
+const namedSources = (part: string) => domains.filter(domain => sourceNames[domain].test(part));
+const sourceRequest = /(?<!应)用|根据|基于|参考|取自|来源|从|读取|只看|只读|汇总|统计|整理|\b(?:use|using|read|based on|summarize|include|from(?!\s+\d))\b/i;
+// An unqualified report may suggest both sources. A subject like “销售周报”
+// or “a sales report” is a different request, even without a verb like “use”.
+const genericReport = /(?:^|[，。；,;个份点分每天日发做\d]|帮我|给我|生成|创建|整理|汇总|定制|开发|制作)(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)/;
+const genericReportEn = /(?:^|[,.]|\b(?:make|prepare|create|generate|send|give me|my|a))\s*(?:(?:weekly|daily|morning|work) )*(?:report|brief|review|summary)\b/i;
+const delivery = /发到|发送|推送|投递|保存|\b(?:send|deliver|post|save)\b/i;
+
 function reportSources(text: string): AppSource[] {
-  const domains: AppSource[] = ['calendar', 'todo'];
   const requested = new Set<AppSource>(), excluded = new Set<AppSource>();
-  // Apply negation to the whole list. In particular, excluded meeting notes
-  // must not count as a request to read (or exclude) calendar meetings.
   for (const clause of text.split(/[，。；,;.\n]|\bbut\b|(?=只用|只读|只看|仅用|仅读)/i)) {
-    const split = /(?:都|均|一律)不(?:读|看|用|要|使用)/.test(clause) ? 0
-      : clause.search(/不(?:要|希望|想|使用|读|查|看|含|包括|用)|别|排除|无需|而非|\b(?:without|except|exclude|excluding|never|no|not|don['’]t)\b/i);
-    const include = split < 0 ? clause : clause.slice(0, split);
-    const exclude = split < 0 ? '' : clause.slice(split).replace(otherSources, '');
-    if (include.match(otherSources) || /任何(?:资料|来源|数据)|\b(?:any|all) (?:data|sources?)\b/i.test(exclude)) throw new Error(sourceLimit);
-    const named = domains.filter(domain => sourceNames[domain].test(include));
-    const specifiesSource = /(?:只|仅)(?:使用|用|读取|读|看|根据)|\b(?:(?:use|using|read) only|only (?:use|read)|from(?!\s+\d))\b/i.test(include);
-    if (!named.length && specifiesSource && !deliveryVia.test(include)) throw new Error(sourceLimit);
+    // “日程不要读” excludes the names on the left. In “日程，不读待办”
+    // or “calendar without tasks” the restriction applies to the right.
+    const split = clause.search(negative);
+    const right = split < 0 ? '' : clause.slice(split);
+    const postfix = split > 0 && !namedSources(right).length && !right.match(otherSources)
+      && /读|查|看|用|不要$|除外|排除/.test(right) && !delivery.test(right);
+    const exclude = (postfix ? clause : right).replace(otherSources, '');
+    if (/任何(?:资料|来源|数据)|\b(?:any|all) (?:data|sources?)\b/i.test(exclude)) throw new Error(sourceLimit);
+    for (const domain of namedSources(exclude)) excluded.add(domain);
+
+    const include = postfix ? '' : split < 0 ? clause : clause.slice(0, split);
+    if (include.match(otherSources)) throw new Error(sourceLimit);
+    const named = namedSources(include);
+    // Validate each explicitly requested input, even in a list with supported
+    // sources. A delivery instruction or a generic report title is not input.
+    for (const part of include.split(/和|与|以及|、|\b(?:and|or)\b/i)) {
+      if (!part.trim() || namedSources(part).length) continue;
+      const input = part.replace(deliveryVia, '').replace(/(?:整理|汇总)(?:本周|今天|今日)?的?(?:工作)?(?:周报|晨报|早报|日报|复盘)/, '');
+      if (sourceRequest.test(input) || named.length && !delivery.test(part)) throw new Error(sourceLimit);
+    }
     for (const domain of named) requested.add(domain);
-    for (const domain of domains) if (sourceNames[domain].test(exclude)) excluded.add(domain);
   }
-  const sources = domains.filter(domain => (!requested.size || requested.has(domain)) && !excluded.has(domain));
+  // An omitted choice is allowed only for a report template or an explicit
+  // exclusion. Never substitute both sources for an unrecognized request.
+  if (!requested.size && !excluded.size && !genericReport.test(text) && !genericReportEn.test(text)) throw new Error(sourceLimit);
+  const sources = (requested.size ? [...requested] : domains).filter(domain => !excluded.has(domain));
   if (!sources.length) throw new Error(sourceLimit);
   return sources;
 }
@@ -95,11 +116,13 @@ export function composeRequest(value: unknown, zone: string, preferred: AppSched
     output: english ? 'List priorities, evidence and next steps. State which sources were checked, what is missing and what needs my decision.'
       : '列出重点、证据与下一步。说明实际读取范围、缺少的资料和待本人决定的事项。' });
   const time = suggestedTime(text);
-  const local = /不(?:要|用)?(?:外发|发|投递|推送)|(?:仅|只)(?:保留|保存|存|留)|(?:保存|留|存)(?:在|到|于)?(?:当前|我的|本)?工作区|工作区(?:内)?(?:保存|留存)|本地保存|save locally|don.t send|do not send|(?:workspace|local|save)[ -]only|save (?:it )?(?:to|in) (?:my |the )?workspace/i;
-  const via = deliveryVia.exec(text);
-  const destination = via?.[1] ?? via?.[2] ?? /(?:发送?|投递|推送|送达|send|deliver|post)[^，。,\n]{0,16}?(飞书|feishu|lark|企微|企业微信|wecom|个人微信|微信|wechat)/i.exec(text)?.[1] ?? '';
-  const channel = local.test(text) ? 'none'
-    : /飞书|feishu|lark/i.test(destination) ? 'feishu' : /企微|企业微信|wecom/i.test(destination) ? 'wecom' : destination ? 'weixin' : preferred;
+  const clauses = text.split(/[，。；,;.\n]|(?:但是|但|改为)|\b(?:but|instead)\b|\s+(?=without\b|never\b|not\b)/i);
+  const excluded = deliveryExclusions(clauses);
+  const allowed = clauses.filter(clause => !negative.test(clause)).join('，');
+  const via = deliveryVia.exec(allowed);
+  const destination = via?.[1] ?? via?.[2] ?? /(?:发送?|投递|推送|送达|send|deliver|post)[^，。,\n]{0,16}?(飞书|feishu|lark|企微|企业微信|wecom|个人微信|微信|wechat)/i.exec(allowed)?.[1] ?? '';
+  const candidate = channels.feishu.test(destination) ? 'feishu' : channels.wecom.test(destination) ? 'wecom' : destination ? 'weixin' : null;
+  const channel = candidate && !excluded.includes(candidate) ? candidate : excluded.length ? 'none' : preferred;
   const schedule = repeat && time ? applicationSchedule({ repeat, weekdays: [weeklyDay], time, channel }, zone) : null;
   return { oneOff: false as const, draft, schedule };
 }

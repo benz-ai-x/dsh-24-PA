@@ -84,3 +84,34 @@ it('新个人应用只在未指定投递时使用偏好，明确工作区保存�
   expect(channel('每天上午八点整理日程和待办，不要发送')).toBe('none');
   expect(channel('Every Friday at 5 pm, organize my tasks in a report, workspace only')).toBe('none');
 });
+
+it.each(['每周五下午五点，用销售明细整理成工作周报，发到飞书','周报，只汇总销售明细',
+  '基于日程和销售明细生成周报', '每周五用销售明细整理周报发到飞书', '每周五生成销售周报', 'Prepare a sales report',
+  'Use my tasks and sales figures for the weekly report',
+  'Make a weekly report using sales figures', '每周五从销售明细生成周报'])('不能用默认资料替换本人指定的未支持来源 · %s', text => {
+  expect(() => composeRequest(text, 'UTC')).toThrow(/个人应用目前只能读取日程和待办/);
+});
+
+it.each(['工作周报，日程不要读，只看待办','工作周报，日程不看，读待办','工作周报，仅读待办，日程除外'])(
+  '在资料名之后表达的否定也生效 · %s', text => {
+    expect(composeRequest(text, 'UTC').draft.sources).toEqual(['todo']);
+  });
+
+it.each(['每天上午八点整理工作晨报','每天上午八点整理工作晨报，只保存在工作区','Prepare a weekly report'])(
+  '未指定来源的通用报告仍提供可编辑的两项建议 · %s', text => {
+    expect(composeRequest(text, 'UTC').draft.sources).toEqual(['calendar','todo']);
+  });
+
+it.each(['每周五下午五点用日程整理周报，不希望发到飞书','每周五下午五点，只用日程和待办整理周报，别发到飞书',
+  '每周五下午五点，只用日程整理周报，不向飞书发送','Every Friday at 5 pm, summarize tasks, never send to Feishu.'])(
+  '明确拒绝通知渠道，个人应用不生成该外发建议 · %s', text => {
+    expect(composeRequest(text, 'UTC', 'feishu').schedule.channel).toBe('none');
+  });
+
+it('改投企微保留肯定分句，日程版定制晨报只在工作区保存', () => {
+  const changed = composeRequest('每周五下午五点，只用日程和待办整理周报，别发到飞书，改发到企微','UTC');
+  expect(changed.schedule.channel).toBe('wecom');
+  const morning = composeRequest('每天早上八点，帮我做一份只看日程的晨报，留在工作区。','UTC','feishu');
+  expect(morning.draft.sources).toEqual(['calendar']);
+  expect(morning.schedule.channel).toBe('none');
+});

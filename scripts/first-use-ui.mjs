@@ -417,6 +417,41 @@ try {
   assert.equal(model.log.length,1);
   await assert.rejects(readFile(join(root,'unexpected-lark')), {code:'ENOENT'});
   report.additionalCases=['verified-empty','partial'];
+  // Start at Delegate, not the app example buttons. Unsupported inputs must
+  // stay editable and must never become a calendar-and-tasks suggestion.
+  const runCount = async () => (await api('runs',{kind:'runs',range:'all'})).total;
+  const serviceCalls = async () => (await readFile(state+'.calls.jsonl','utf8')).trim().split('\n')
+    .map(line => JSON.parse(line).args).filter(args => !args.includes('--version'));
+  const previousRuns = await runCount(), previousCalls = await serviceCalls();
+  const unsupported = ['每周五下午五点，用销售明细整理成工作周报，发到飞书',
+    '每周五下午五点，用听记和腾讯文档整理成工作周报，发到飞书'];
+  for (const request of unsupported) {
+    await reopen('zh');
+    await enter(request);
+    await waitFor("Array.from(document.querySelectorAll('.pa24-desk [role=alert]')).some(node => " +
+      "node.innerText.includes('个人应用目前只能读取日程和待办'))",'unsupported report source');
+    assert.equal(await value('desktop-compose'),request);
+    assert.equal(await evaluate(visible('studio-editor') + ' || ' + visible('goal-preview')),false);
+  }
+  const custom = '每天早上八点，帮我做一份只看日程的晨报，留在工作区。';
+  await enter(custom);
+  await wait('studio-title');
+  const editor = {
+    title:await value('studio-title'),
+    sources:await evaluate(`[...document.querySelectorAll('[data-testid^="studio-source-"]:checked')]
+      .map(node => node.dataset.testid.slice('studio-source-'.length))`),
+    repeat:await evaluate(selector('studio-time') + ".closest('fieldset').querySelector('select').value"),
+    time:await value('studio-time'), channel:await value('studio-channel'),
+  };
+  assert.deepEqual(editor,{title:'工作晨报',sources:['calendar'],repeat:'daily',time:'08:00',channel:'none'});
+  assert.equal(await evaluate(selector('studio-source-todo') + '.checked'),false);
+  assert.equal(await evaluate(selector('studio-schedule') + '.disabled'),true);
+  assert.equal((await api('plans')).total,0);
+  assert.equal(await runCount(),previousRuns);
+  assert.equal(model.log.length,1,'no model call for a request opened in the editor');
+  assert.deepEqual(await serviceCalls(),previousCalls);
+  await assert.rejects(readFile(join(root,'unexpected-lark')), {code:'ENOENT'});
+  report.personalDraft = { custom, editor, unsupported, inputsPreserved:true, plans:0, newRuns:0 };
   await send('Page.navigate',{url:'about:blank'});
   await selectedMaterials(ui, controls, report);
   await populatedTasks(ui, controls, report, launchBrowser);

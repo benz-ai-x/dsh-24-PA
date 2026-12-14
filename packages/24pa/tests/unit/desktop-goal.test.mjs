@@ -89,3 +89,22 @@ it('另选晨报渠道不增加接入或读取步骤', () => {
     { kind: 'brief', target: 'wecom', excludedChannels: ['feishu'] },
   ]);
 });
+
+it.each(['飞书连接正常吗？','我暂时不准备接入飞书和企微','企微接入正常不正常？','Is Feishu connected?'])(
+  '询问运行情况和明确拒绝不生成接入步骤 · %s', text => expect(parse(text)).toEqual([]));
+
+it.each(['每天早上八点发晨报，不向飞书发送','每天早上八点发晨报，不使用飞书','每天早上八点发晨报，别发到飞书'])(
+  '排除的投递关系不能回落到默认通知 · %s', text => {
+    expect(parse(text)).toMatchObject([{kind:'brief', excludedChannels:['feishu']}]);
+  });
+
+it.each(['帮我查企微日程和待办，不查待办','帮我查企微日程和待办，待办不要读',
+  'Check my WeCom calendar and tasks, but skip the tasks.'])('后文排除同时约束预览和本人会话的一次读取 · %s', text => {
+  expect(titles(text)).toEqual(['calendar']);
+  expect(asksForWecomRead(text,'todo')).toBe(false);
+  expect(asksForWecomRead(text,'calendar')).toBe(true);
+});
+
+it('把原型的个人定制晨报交给应用编辑器，避免普通晨报覆盖选定资料和工作区内保存', () => {
+  expect(parse('每天早上八点，帮我做一份只看日程的晨报，留在工作区。')).toEqual([]);
+});

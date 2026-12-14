@@ -1,11 +1,10 @@
+import { channels, deliveryExclusions, negative } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
 
 const accounts = {
-  wecom: /企微|企业微信|\bwecom\b|\bwechat work\b/i,
-  feishu: /飞书|\bfeishu\b|\blark\b/i,
-  weixin: /个人微信|(?<!企业)微信私聊|\bwechat\b(?! work)|\bweixin\b/i,
+  ...channels,
   minutes: /听记|录音卡|\b(?:qwen\s*note|meeting notes)\b/i,
   docs: /腾讯文档|\btencent docs?\b/i,
 };
@@ -22,10 +21,9 @@ const tasks = /待办|任务|\b(?:to-?dos?|tasks?)\b/i;
 const brief = /晨报|早报|\b(?:morning|daily|feishu|lark|wecom) brief(?:ing)?\b/i;
 const recurring = /工作日|每天|每日|每早|周一至周五|定时|\b(?:weekdays?|workdays?|daily|every day|every morning|recurring)\b/i;
 const deferred = /稍后|以后再接|暂缓|先跳过|\blater\b/i;
-const negative = /不(?:想|希望|愿意|需要|打算)|不(?:要|用|必|再)?(?:你|让你|帮我|你帮我)?(?:接|连|配|开|绑|设|读|查|发|看|含|包括|用|给|推|收|要|外发|投递)|(?<!分)别|无需|拒绝|取消|排除|\b(?:no|not|never|without|don['’]t|exclude|except|skip)\b/i;
-const status = /状态|现状|进度|情况|是否|是不是|有没有|好了没|了[吗么没]|(?:接入|接上|接通|连接|连上|绑定|配置)好?没(?:有)?|已经|怎么样|如何|怎么|指南|教程|能否接|\b(?:status|already|whether|check if|how (?:can|do|to)|is .*ready|are .*connected|(?:did|have|has) (?:you|we|i) (?:connect|link|set up))\b/i;
+const status = /正常|是否可用|能用吗|可用了?吗|状态|现状|进度|情况|是否|是不是|有没有|好了没|了[吗么没]|(?:接入|接上|接通|连接|连上|绑定|配置)好?没(?:有)?|已经|怎么样|如何|怎么|指南|教程|能否接|\b(?:status|already|whether|check if|how (?:can|do|to)|(?:is|are) .*(?:ready|connected|working|available)|(?:did|have|has) (?:you|we|i) (?:connect|link|set up))\b/i;
 const otherDate = /明天|昨天|后天|明日|昨日|周[一二三四五六日]|下周|本周|下月|\d+月\d+日|\b(?:tomorrow|yesterday|week|next month)\b/i;
-const otherWork = /周报|提醒我|一次性|临时|创建|新建|新增|添加|改期|取消日程|安排.{0,8}(?:会议|讨论|见面)|记一|写入|删除|同步到|定制|开发|试送|试发|暂停|停用|恢复|预览|\b(?:weekly (?:work )?reports?|remind me|one.off|create|update|delete|reschedule|preview|pause|resume)\b/i;
+const otherWork = /做(?:个|一[个份]).{0,12}(?:应用|晨报|skill)|周报|提醒我|一次性|临时|创建|新建|新增|添加|改期|取消日程|安排.{0,8}(?:会议|讨论|见面)|记一|写入|删除|同步到|定制|开发|试送|试发|暂停|停用|恢复|预览|\b(?:weekly (?:work )?reports?|remind me|one.off|create|update|delete|reschedule|preview|pause|resume)\b/i;
 
 export function environmentQuestion(text: string) {
   return /环境|配置|安装|接入|连接|\b(?:setup|environment|installation|connection)\b/i.test(text)
@@ -35,7 +33,7 @@ export function environmentQuestion(text: string) {
 // Split coordinated requests at changes of action, not between names in a list.
 // Keep exclusions local so “只查企微日程，不接飞书” still has one positive request.
 function clausesOf(text: string) {
-  return text.split(/[。！!，,；;\n]|\.\s+|然后|接着|之后|(?=以后(?!再接))|(?<=日程|日历|待办|任务|晨报|早报)(?=不|别)|\s+(?=without\b|not to\b)|(?:并且|但是|但|以及|和|\b(?:but|and)\s+)(?=不|别|无需|只|再|发|查|用|每天|工作日|no\b|without\b|don['’]t\b|send\b|then\b|use\b|check\b)/i)
+  return text.split(/[。！!，,；;\n]|\.\s+|然后|接着|之后|(?=以后(?!再接))|(?<=日程|日历|待办|任务|晨报|早报)(?=(?:不|别).{0,8}(?:飞书|企微|微信|日程|日历|待办|任务))|\s+(?=without\b|not to\b)|(?:并且|但是|但|以及|和|\b(?:but|and)\s+)(?=不|别|无需|只|再|发|查|用|每天|工作日|no\b|without\b|don['’]t\b|send\b|then\b|use\b|check\b)/i)
     .map(s => s.trim()).filter(Boolean);
 }
 
@@ -44,17 +42,36 @@ function sourceOf(clause: string) {
   return options.length === 1 ? options[0] : undefined;
 }
 
-function servicesOf(clause: string) {
-  if (otherDate.test(clause) || status.test(clause) || !(lookup.test(clause) || use.test(clause))) return [];
-  return [calendar.test(clause) && 'calendar', tasks.test(clause) && 'todo'].filter(Boolean);
+const readDomains = { calendar, todo: tasks };
+type Domain = keyof typeof readDomains;
+const domains = Object.keys(readDomains) as Domain[];
+
+function requestedReads(clauses: string[], requireLookup = false) {
+  const result = new Set<string>();
+  const exclusions = clauses.filter(c => negative.test(c));
+  for (const clause of clauses) {
+    const source = sourceOf(clause);
+    if (!source || negative.test(clause) || otherDate.test(clause) || status.test(clause)) continue;
+    if (!lookup.test(clause) && (requireLookup || !use.test(clause) || brief.test(clause))) continue;
+    for (const domain of domains) {
+      if (!readDomains[domain].test(clause)) continue;
+      if (exclusions.some(c => {
+        const platform = sourceOf(c);
+        if (platform && platform !== source) return false;
+        if (domains.some(key => readDomains[key].test(c))) return readDomains[domain].test(c);
+        return (platform === source || !appsIn(c).length) && (lookup.test(c) || connect.test(c) || use.test(c));
+      })) continue;
+      result.add(source === 'feishu' ? 'feishu-' + domain : domain);
+    }
+  }
+  return result;
 }
 
 // The broader setup grammar is never sufficient to run a connector probe.
 export function asksForWecomRead(text: string, service: string) {
-  if (otherWork.test(text)) return false;
+  if (otherWork.test(text) || environmentQuestion(text) || !domains.some(key => key === service)) return false;
   requireInstruction({ text, id: '' });
-  return clausesOf(text).some(clause => !negative.test(clause) && sourceOf(clause) === 'wecom'
-    && lookup.test(clause) && servicesOf(clause).includes(service));
+  return requestedReads(clausesOf(text), true).has(service);
 }
 
 export function goalTimeChange(text: string) {
@@ -71,8 +88,8 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
   if (otherWork.test(text) || environmentQuestion(text) || /^(?:不要接入|不要连接|不接入|别接入|do not connect|don['’]t connect)\s*[。！!.]?$/i.test(text)) return [];
   const selected = new Set<Account>();
   const later = new Set<Account>();
-  const services = new Set<string>();
   const clauses = clausesOf(text);
+  const services = requestedReads(clauses);
   const positive = clauses.filter(c => !negative.test(c) && !status.test(c));
   const wantsBrief = positive.some(c => brief.test(c)) && positive.some(c => recurring.test(c) || /设(?:置)?晨报|安排晨报|schedule .*brief/i.test(c));
   const sourceId = 'goal-' + digest(request).slice(0, 32);
@@ -96,9 +113,10 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
         if (deferred.test(clause)) later.add(app);
       }
     }
-    const source = sourceOf(clause);
-    if (!source || brief.test(clause) && !lookup.test(clause)) continue;
-    for (const service of servicesOf(clause)) services.add(source === 'feishu' ? 'feishu-' + service : String(service));
+  }
+  for (const clause of clauses) {
+    if (negative.test(clause) && (connect.test(clause) || use.test(clause)))
+      for (const app of appsIn(clause)) selected.delete(app);
   }
   // A platform-specific read already includes its identity check. A separate
   // account step is needed only when that check has a purpose of its own.
@@ -114,13 +132,7 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
     const delivery = positive.find(c => brief.test(c) && /发|送|推|接收|\b(?:send|deliver|to|on)\b/i.test(c));
     // Keep exclusions with the draft. Missing recipient information alone
     // would let a notification preference reintroduce an excluded channel.
-    const channels = ['feishu', 'wecom', 'weixin'] as const;
-    const excludedChannels = channels.filter(channel => clauses.some(clause => {
-      if (!negative.test(clause)) return false;
-      const sending = /发|推|送|收|投递|\b(?:send|deliver|push|notify)\b/i.test(clause);
-      if (lookup.test(clause) && !sending) return false;
-      return accounts[channel].test(clause) || (sending && !appsIn(clause).length);
-    }));
+    const excludedChannels = deliveryExclusions(clauses);
     const target = delivery && sourceOf(delivery);
     if (positive.some(c => /语音|朗读|播报|\b(?:audio|voice|spoken)\b/i.test(c))) items.push(step('voice'));
     items.push({ ...step('brief'), kind: 'brief', title: '工作晨报', ...(time && { time }), ...(repeat && { repeat }),
