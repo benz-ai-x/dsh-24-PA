@@ -1,5 +1,6 @@
 import { desktopCommit, desktopRead, desktopReverse, type DesktopItem, type DesktopScope, type DesktopState } from './desktop-journal.js';
 import { chooseByWords } from './desktop-selection.js';
+import { desktopGoal } from './desktop-goal.js';
 import { desktopGaps, digest, editDraft, extractNote, localDay, prepareDrafts, propose,
   requireInstruction, type DesktopChoice, type OwnerMessage } from './desktop-intent.js';
 
@@ -115,6 +116,12 @@ export class DesktopConversation {
       }
       const change = choice.options.find(o => o.before.id === selected[0]!.id)!;
       return commit('调整 · ' + change.before.title, replace([change.after]));
+    }
+    if (!message && (op === 'goal_preview' || op === 'goal_save')) {
+      const steps = desktopGoal(input.text, requestId);
+      if (op === 'goal_preview') return { steps };
+      if (!steps.length || input.confirm !== true || input.timeZone !== scope.timeZone) throw stale();
+      return commit('首次交办', [...state.items, ...steps]);
     }
     if (message && op === 'prepare') {
       const items = prepareDrafts(state.items, message, input.drafts, today, scope.meetingDurationMinutes);

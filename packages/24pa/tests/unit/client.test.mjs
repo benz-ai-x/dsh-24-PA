@@ -115,7 +115,7 @@ describe('client.js 挂载面', () => {
     expect(client).not.toContain('.pa24-settings{');
     // 一屏一主按钮：页头对话＋工作/记忆/提醒/晨报空态 CTA＋新建 Skill＋工作区卡绑定＋全量健康检查；
     // 未开放的知识库不再提供误导性的主 CTA。
-    expect((client.match(/className: 'pa24-primary'/g) || []).length).toBe(20); // 安装检查的继续按钮、桌面交办确认、首页绑定入口，以及参数、来源、日程/待办、明确测试、预算放行、定时暂停保存与创建日程分别提交
+    expect((client.match(/className: 'pa24-primary'/g) || []).length).toBe(21); // 安装检查的继续按钮、桌面交办确认、首页绑定入口，以及参数、来源、日程/待办、明确测试、预算放行、定时暂停保存与创建日程分别提交
     expect(client).toContain("{ disabled: busy || !path, className: 'pa24-primary', 'data-testid': 'install-bind' }");
     // 统一状态语法：四档 STATUS 映射共享，诊断徽章仅覆盖原因词；
     // 「长连接已启动」为 SPEC §13 第 381 行锚定术语保留

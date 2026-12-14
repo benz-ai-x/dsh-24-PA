@@ -264,3 +264,25 @@ it('明确预设才补会议时长，独立待办没有截止日期。修改时�
   const changed = await panel(state, 'edit', { id: state.items[0].id, patch: { end: '14:30' } });
   expect(changed.state.items[0]).not.toHaveProperty('defaultMinutes');
 });
+
+it('首次交办预览和暂缓只改变当前目标，重开 SQLite 恢复原话和晨报草稿', async () => {
+  const text = '先查企微日程和待办，以后工作日早八点把晨报发到飞书，个人微信稍后再接';
+  const initial = await read();
+  const { steps } = await panel(initial, 'goal_preview', { text });
+  expect(steps.map(step => step.title)).toEqual(['calendar', 'todo', 'weixin', '工作晨报']);
+  expect(steps.at(-1)).toMatchObject({ kind: 'brief', repeat: 'weekdays', time: '08:00', target: 'feishu' });
+  expect(await read()).toEqual(initial);
+  await expect(panel(initial, 'goal_save', { text })).rejects.toThrow();
+  const args = { text, requestId: randomUUID(), timeZone: scope.timeZone, confirm: true };
+  const { state } = await panel(initial, 'goal_save', args);
+  await expect(panel(initial, 'goal_save', args)).rejects.toThrow();
+  expect(state.items.every(item => item.quote === text && !item.workId && !item.planId)).toBe(true);
+  await panel(state, 'edit', { id: state.items[1].id, patch: { paused: true } });
+  await scope.db.close();
+  scope.db = new SqliteDb(join(root, 'local.sqlite'));
+  const restored = await new DesktopConversation().read(scope);
+  expect(restored.items).toEqual(state.items.map((item, i) => i === 1 ? { ...item, paused: true } : item));
+  for (const other of ['明天提醒我提交周报', '给企微日历添加会议', '不要查企微日程', '查明天企微日程']) {
+    expect((await panel(restored, 'goal_preview', { text: other })).steps).toEqual([]);
+  }
+});

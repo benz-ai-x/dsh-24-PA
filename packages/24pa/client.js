@@ -6673,8 +6673,88 @@ window.__ModuleLoader__.load({
           });
         }
 
+        const goalName = step => step.kind === 'brief' ? L('工作晨报', 'Morning brief') :
+          ({ calendar: L('今天的企微日程', 'Today’s WeCom calendar'), todo: L('企微待办', 'WeCom tasks'),
+            weixin: L('个人微信', 'WeChat') })[step.title];
+        function GoalPreview({ preview, helpers, cancel, commit }) {
+          const { data } = useApplicationLinks(helpers);
+          return h('section', { className: 'pa24-desk-box', 'data-testid': 'goal-preview' },
+            h('h3', null, L('这次先办什么', 'What to do first')),
+            preview.steps.map(step => {
+              const status = data?.access?.find(row => row.platform === 'wecom' && row.domain === step.title);
+              return h('p', { key: step.id }, h('strong', null, goalName(step)), ' · ',
+                step.kind === 'brief' ? [L('以后', 'Later'), deskWhen(step), step.target && deskApp(step.target),
+                  L('只留草稿，启用时另行确认', 'Draft only. Confirm scheduling separately.')].filter(Boolean).join(' · ')
+                : step.title === 'weixin' ? L('可稍后连接，不影响读取。', 'Optional. Read without connecting.')
+                : [L('现在 · 本人确认本次读取', 'Now · Confirm a one-time read'), status && accessReason(status)].filter(Boolean).join(' · '));
+            }),
+            h('div', { className: 'pa24-row' },
+              deskButton(L('保留交办，逐项核对', 'Save request and review'), commit,
+                { className: 'pa24-primary', 'data-testid': 'goal-commit', disabled: helpers.sending || helpers.offline }),
+              deskButton(L('返回修改', 'Edit request'), cancel, { disabled: helpers.sending }),
+              deskButton(L('取消', 'Cancel'), () => { cancel(); helpers.setText(''); }, { disabled: helpers.sending })));
+        }
+        function requestedSteps(helpers, id) {
+          const { desktop, state } = helpers;
+          const goals = desktop?.items.filter(row => row.kind === 'goal') || [];
+          const current = goals.find(row => row.sourceId === id) || goals.at(-1);
+          if (!current) return [];
+          return desktop.items.filter(row => row.sourceId === current.sourceId && ['goal', 'brief'].includes(row.kind)).map(item => {
+            const proof = desktop.wecomRead?.[item.title];
+            const read = proof?.goalId === current.sourceId && proof?.state === 'verified' && proof.result;
+            const wx = state.weixin;
+            const done = item.kind === 'brief' ? !!item.planId : item.title === 'weixin'
+              ? !!wx?.binding?.enabled && wx.phase === 'polling' && wx.binding.session_ready : !!read?.complete;
+            return { item, read, done };
+          });
+        }
+        function GoalProgress({ helpers, steps, select }) {
+          const ids = [...new Map(helpers.desktop.items.filter(row => row.kind === 'goal').map(row => [row.sourceId, row.quote]))];
+          return h('section', { className: 'pa24-desk-box', 'data-testid': 'goal-progress' },
+            h('h3', null, L('本次进度', 'Request progress'), ' · ', steps.filter(step => step.done).length, ' / ', steps.length),
+            ids.length > 1 && h('select', { 'aria-label': L('返回原交办', 'Return to request'),
+              value: steps[0].item.sourceId, onChange: e => select(e.target.value), style: { maxWidth: '100%' } },
+              ids.map(([id, quote]) => h('option', { value: id, key: id }, quote))),
+            steps.map(({ item, read, done }) => h('details', { key: item.id },
+              h('summary', null, goalName(item), ' · ', item.paused ? L('已暂缓', 'Deferred')
+                : done ? item.planId ? L('已关联计划', 'Scheduled') : L('已核对', 'Verified')
+                : read ? L('部分结果', 'Partial') : L('待核对', 'Pending')),
+              read && h('p', null, read.source.name, ' · ', date(read.checkedAt, helpers.tz)),
+              item.planId && deskButton(L('查看原计划', 'Open schedule'), () => helpers.openPlan(item.planId)),
+              item.kind === 'goal' && !done && h('div', null,
+                h('p', null, L('暂缓只跳过这一步，不改变账号和其他事项。', 'Deferring skips only this step. Other items are unchanged.')),
+                deskButton(item.paused ? L('继续', 'Resume') : L('暂缓', 'Defer'),
+                  () => helpers.adjust(item, { paused: !item.paused }), { disabled: helpers.offline || helpers.sending, 'data-testid': 'goal-toggle-' + item.title })))),
+            deskButton(L('返回原交办', 'Return to request'), () => document.getElementById('pa24-active-goal')?.focus()));
+        }
+        function CurrentGoal({ helpers, steps }) {
+          const next = steps.find(row => !row.item.paused && !row.done)?.item;
+          return h('section', { className: 'pa24-desk-box', id: 'pa24-active-goal', tabIndex: -1, 'data-testid': 'goal-current' },
+            h('strong', null, steps[0].item.quote),
+            steps.filter(step => step.read && step.item !== next).map(({ item }) =>
+              h(WecomRead, { helpers, key: item.id, service: item.title, goalId: item.sourceId, receiptsOnly: true })),
+            next ? h(React.Fragment, null, h('h3', null, L('下一步', 'Next'), ' · ', goalName(next)),
+              next.kind === 'brief' ? deskButton(L('核对晨报草稿', 'Review morning draft'),
+                () => helpers.openManual('brief', { desktopId: next.id }, 'brief'), { 'data-testid': 'goal-brief' })
+              : next.title === 'weixin' ? deskButton(L('核对个人微信', 'Review WeChat'), () => helpers.openApps('weixin'))
+              : h(WecomRead, { helpers, key: next.id, service: next.title, goalId: next.sourceId }))
+            : h('p', { role: 'status' }, steps.every(row => row.done) ? L('本次要求都已核对。', 'All steps checked.')
+              : L('还有暂缓项，随时可以继续。', 'Resume deferred steps at any time.')));
+        }
+
         function DesktopWorkspace({ helpers }) {
           const { text, input, setText, compose, session, offline, desktop, state, extra, config } = helpers;
+          const [draft, setDraft] = React.useState(null), [chosen, choose] = React.useState(null);
+          const steps = requestedSteps(helpers, chosen);
+          const preview = draft && draft.text === text && draft.binding === state.workspaceBinding &&
+            draft.revision === desktop?.revision && draft.timeZone === config.timeZone ? draft : null;
+          const saveGoal = async () => {
+            if (preview && await helpers.change('goal_save', { requestId: preview.requestId, confirm: true, text, timeZone: preview.timeZone,
+              expectedRevision: preview.revision })) {
+              choose(preview.steps[0].sourceId); setDraft(null); setText('');
+              setTimeout(() => document.getElementById('pa24-active-goal')?.focus());
+            }
+          };
           const [problem, setProblem] = React.useState('');
           const sending = React.useRef(false), log = React.useRef(null);
           const { calendar, todos, runs, review } = homeData(extra);
@@ -6686,8 +6766,18 @@ window.__ModuleLoader__.load({
           }, [last?.id, last?.text]);
           const submit = async () => {
             if (!text.trim() || sending.current || session.busy || offline) return;
+            if (preview) return;
             sending.current = true; setProblem('');
             try {
+              if (desktop && /企微|企业微信|wecom/i.test(text) && /查|看|读|列出|show|check|read|list/i.test(text)) {
+                const requestId = crypto.randomUUID();
+                const result = await rpc('desktop.change', { workspaceBinding: state.workspaceBinding, op: 'goal_preview',
+                  text, requestId, expectedRevision: desktop.revision });
+                if (result.steps.length) {
+                  setDraft({ text, requestId, binding: state.workspaceBinding, revision: desktop.revision, timeZone: config.timeZone, steps: result.steps });
+                  return;
+                }
+              }
               const response = await session.send(text.trim());
               if (response.ok) {
                 if (deskInputs.get(state.workspaceBinding) === text) setText('');
@@ -6697,6 +6787,8 @@ window.__ModuleLoader__.load({
             finally { sending.current = false; input.current?.focus(); }
           };
           const examples = [
+            [L('从今天开始', 'Start today'), L('先查企微日程和待办，以后工作日早八点把晨报发到飞书',
+              'Check my WeCom calendar and tasks, then send a morning brief to Feishu at 8 am on weekdays')],
             [L('接入应用', 'Connect apps'), L('帮我接入飞书和企微', 'Connect Feishu and WeCom')],
             [L('设晨报', 'Daily brief'), L('工作日早上八点把晨报发到飞书', 'Send me a Feishu brief at 8 am on weekdays')],
             [L('排日程', 'Schedule'), L('明天 14:00 到 14:30 安排产品讨论', 'Schedule a product discussion tomorrow 14:00–14:30')],
@@ -6714,6 +6806,8 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'pa24-meta' }, row.role === 'user' ? L('我', 'Me') : t('title')), row.text))),
                 pending && h('div', { className: 'pa24-desk-tip' }, deskButton(L('有工具等待你审批', 'Review a pending tool'), session.openSession)),
                 h(DesktopChoice, { helpers }),
+                preview && h(GoalPreview, { helpers, preview, commit: saveGoal, cancel: () => { setDraft(null); input.current?.focus(); } }),
+                !preview && steps.length > 0 && h(CurrentGoal, { helpers, steps }),
                 h('div', { className: 'pa24-desk-compose' },
                   h('textarea', { ref: input, value: text, 'data-testid': 'desktop-compose', maxLength: 8000,
                     'aria-label': L('一句话交办', 'Delegate'), placeholder: L('可以一次说几件事，比如接入飞书、设晨报、安排两场会议…', 'Tell me about one or more tasks…'),
@@ -6725,13 +6819,16 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'pa24-row pa24-between' },
                     h('span', { className: 'pa24-meta' }, L('Enter 交办 · Shift + Enter 换行', 'Enter to send · Shift + Enter for a new line')),
                     deskButton(session.busy ? L('正在交办…', 'Sending…') : L('一句话交办', 'Delegate'), submit,
-                      { className: 'pa24-primary', 'data-testid': 'desktop-send', disabled: offline || !text.trim() || session.busy }))),
+                      { className: 'pa24-primary', 'data-testid': 'desktop-send', disabled: !!preview || offline || !text.trim() || session.busy }))),
                 h('div', { className: 'pa24-row pa24-desk-examples' }, h('span', { className: 'pa24-meta' }, L('填入例句', 'Try a draft')),
-                  examples.map(([name, example]) => deskButton(name, () => compose(example), { key: name, title: example }))),
+                  examples.map(([name, example]) => deskButton(name, () => compose(example), { key: name, title: example })),
+                  deskButton(L('先使用本地功能', 'Start locally'), () => helpers.openManual('agenda', null, 'agenda')),
+                  deskButton(L('自己接入账号', 'Connect accounts'), () => helpers.openApps())),
                 (problem || session.error) && h('div', { role: 'alert', className: 'pa24-desk-tip' }, problem || session.error,
                   deskButton(L('核对原会话', 'Check session'), session.openSession, { disabled: offline }))),
               h(DesktopDrafts, { helpers, kinds: ['event', 'todo', 'brief', 'note'], compact: true })),
             h('aside', { className: 'pa24-desk-column' },
+              steps.length > 0 && h(GoalProgress, { helpers, steps, select: choose }),
               h('section', { className: 'pa24-desk-box' },
                 h('div', { className: 'pa24-row pa24-between' }, h('h2', null, L('我的安排', 'My agenda')),
                   deskButton(L('查看全部', 'See all'), () => helpers.openManual('agenda', null, 'agenda'))),
