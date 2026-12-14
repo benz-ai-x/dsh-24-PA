@@ -45,6 +45,11 @@ it('新个人应用只在未指定投递时使用偏好，明确工作区保存�
   const channel = text => composeRequest(text, 'Asia/Shanghai', 'wecom').schedule.channel;
   expect(channel('每天上午八点整理日程和待办')).toBe('wecom');
   expect(channel('每天上午八点整理日程和待办，发到飞书')).toBe('feishu');
+  expect(channel('每天上午八点整理飞书日程，发到企微')).toBe('wecom');
+  expect(channel('每天上午八点整理飞书日程')).toBe('wecom');
+  expect(composeRequest('工作周报，不读日程', 'UTC').draft.sources).toEqual(['todo']);
+  expect(composeRequest('Weekly report without tasks', 'UTC').draft.sources).toEqual(['calendar']);
+  expect(() => composeRequest('周报，不读日程，不读待办', 'UTC')).toThrow(/请选择/);
   expect(channel('每天上午八点整理飞书日程，只保存在工作区')).toBe('none');
   expect(channel('每天上午八点整理飞书日程，在工作区保存')).toBe('none');
   expect(channel('每天上午八点整理日程和待办，不要发送')).toBe('none');

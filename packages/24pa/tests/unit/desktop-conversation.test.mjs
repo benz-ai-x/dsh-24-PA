@@ -271,6 +271,7 @@ it('首次交办预览和暂缓只改变当前目标，重开 SQLite 恢复原�
   const { steps } = await panel(initial, 'goal_preview', { text });
   expect(steps.map(step => step.title)).toEqual(['calendar', 'todo', 'weixin', '工作晨报']);
   expect(steps.at(-1)).toMatchObject({ kind: 'brief', repeat: 'weekdays', time: '08:00', target: 'feishu' });
+  expect((await panel(initial, 'goal_preview', { text: '查企微日程，以后每天上午十一点半发晨报' })).steps.at(-1).time).toBe('11:30');
   expect(await read()).toEqual(initial);
   await expect(panel(initial, 'goal_save', { text })).rejects.toThrow();
   const args = { text, requestId: randomUUID(), timeZone: scope.timeZone, confirm: true };
