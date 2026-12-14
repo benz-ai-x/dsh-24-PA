@@ -1,7 +1,7 @@
 // #396. Real DSH Loader, Lead/Worker sessions and SQLite. Model, transport and both vendor CLIs are local stand-ins.
 import { afterEach, expect, it } from 'vitest';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
-import { DAY, SOURCES, routingBoot, textOf, toolAnswers } from '../helpers/routing-e2e.mjs';
+import { DAY, SOURCES, checkTodoIntent, routingBoot, textOf, toolAnswers } from '../helpers/routing-e2e.mjs';
 import { until } from '../helpers/until.mjs';
 
 const cleanup = [];
@@ -28,14 +28,6 @@ const other = { todo_id: original.guid, title: original.summary, status: 'procee
   ], deadline: { type: 'date', value: afterTomorrow(1) } };
 const due = { is_all_day: true, timestamp: String(Date.parse(DAY)) };
 const journal = async path => (await readFile(path, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
-
-function checkTodoIntent(llm, quote, granted = true) {
-  const checks = llm.requests.filter(row => row.todoAssignments);
-  expect(checks).toMatchObject(granted ? [{ tools: [] }] : []);
-  const calls = llm.requests.filter(row => row.todoIntent);
-  expect(calls).toMatchObject([{ tools: [] }]);
-  expect(JSON.parse(calls[0].lastUserText)).toEqual({ message: quote, item: quote });
-}
 
 async function scenario({ unauthorized = false, wecom = false, create = '在研发清单记个待办：提交复盘，明天截止' } = {}) {
   const sourceId = wecom ? 'todo-company' : 'todo-main';

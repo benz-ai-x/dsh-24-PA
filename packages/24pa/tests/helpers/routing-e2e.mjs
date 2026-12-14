@@ -2,6 +2,7 @@
 // workspace in Feishu mode, with a scripted model, the fake transport and stub CLIs. Only the model and
 // the platforms are controlled. Shared by the e2e files of the phase, so that a later ticket makes the
 // same samples the acceptance file does.
+import assert from 'node:assert/strict';
 import { chmod, mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -11,6 +12,20 @@ import { rewindLedger } from './ledger-rewind.mjs';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { bootHost } from './host.mjs';
 import { startMockLlm } from './mock-llm.mjs';
+
+// A replay or Worker must not re-run either tool-free read. The second
+// request must be independent of the first answer.
+export function checkTodoIntent(llm, quote, verifyAssignments = true) {
+  const calls = llm.requests.filter(row => row.todoIntent || row.todoAssignments);
+  const stages = verifyAssignments ? ['todoIntent', 'todoAssignments'] : ['todoIntent'];
+  assert.equal(calls.length, stages.length);
+  for (const [index, stage] of stages.entries()) {
+    const call = calls[index];
+    assert.equal(call[stage], true);
+    assert.deepEqual(call.tools, []);
+    assert.deepEqual(JSON.parse(call.lastUserText), { message: quote, item: quote });
+  }
+}
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
 

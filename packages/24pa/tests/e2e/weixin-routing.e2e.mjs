@@ -3,7 +3,7 @@ import { afterEach, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { DAY, SOURCES, launchObserver, routingBoot, textOf, toolAnswers } from '../helpers/routing-e2e.mjs';
+import { DAY, SOURCES, checkTodoIntent, launchObserver, routingBoot, textOf, toolAnswers } from '../helpers/routing-e2e.mjs';
 import { until } from '../helpers/until.mjs';
 import { startWeixinServer } from '../helpers/weixin-server.mjs';
 
@@ -300,10 +300,7 @@ it('飞书替身已创建但回执丢失，微信提示核对；重启沿原操�
   expect(JSON.parse(recovered.receipt)).toMatchObject({ guid: before[1].guid, settledBy: 'found',
     _reconciled: { by: 'unique_object', guid: before[1].guid }, todoReadback: { guid: before[1].guid, dueDate: DAY } });
   expect(['trigger_event', 'work_item', 'worker_run', 'action_operation'].map(table => count(table))).toEqual([1, 1, 1, 1]);
-  expect(opened.llm.requests.filter(row => row.todoAssignments)).toMatchObject([{ tools: [] }]);
-  const calls = opened.llm.requests.filter(row => row.todoIntent);
-  expect(calls).toMatchObject([{ tools: [] }]);
-  expect(JSON.parse(calls[0].lastUserText)).toEqual({ message: create, item: create });
+  checkTodoIntent(opened.llm, create);
   expect(count('outbox', "where channel <> 'weixin'")).toBe(0);
   expect(await platform()).toEqual(before);
   expect((await writes()).map(call => call.args[2])).toEqual(['create']);
