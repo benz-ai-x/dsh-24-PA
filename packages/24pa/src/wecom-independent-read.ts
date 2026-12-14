@@ -28,7 +28,7 @@ type Status = {
   goalId?: string; complete?: boolean; date?: string; count?: number;
   result?: Record<string, unknown>;
 };
-type Snapshot = Record<Service, Status>;
+type Snapshot = Record<Service, Status & { earlier?: Status[] }>;
 type RecordOfCheck = {
   identity: string;
   organization: string;
@@ -45,7 +45,7 @@ const displaySource = (scope: Scope, source: SourceRegistration) => ({
   id:source.id, name:source.name, filter:source.filter, oneTimeScope:!scope.sources.some(row=>row.id===source.id),
 });
 const recordKey = 'wecom.ownerRead';
-const none = (): Status => ({ state:'unconfirmed', checkedAt:null, reason:null });
+const none = (): Snapshot[Service] => ({ state:'unconfirmed', checkedAt:null, reason:null });
 const empty = (): Snapshot => ({ calendar: none(), todo: none() });
 const changed = () => new Error('本次只读确认已失效，或账号、组织、日期、工作区发生变化。请重新核对。');
 const statusOf = (state: Status['state'], reason: string | null = null): Status => ({ state, checkedAt: new Date().toISOString(), reason });
@@ -67,19 +67,23 @@ export async function wecomReadStatus(context?: Pick<Scope,'health'|'version'|'s
   const row = await repo.identity('wecom'), diagnostics = await repo.latest();
   const result = { ...empty(), ...record.services };
   for (const key of ['calendar', 'todo'] as const) {
-    const last = result[key];
-    if (!last.checkedAt) continue;
-    const time = Date.parse(last.checkedAt);
-    const withdrawn = diagnostics.find(d => (d.scope === 'wecom.identity' || d.scope === 'wecom.'+key)
-      && d.state === 'fault' && Date.parse(d.checkedAt) >= time);
-    if (record.version !== version || record.identity !== stamp(row) || withdrawn || !Number.isFinite(time)
-        || Date.now() - time > 6 * 3600000 || sessionId !== record.sessionId
-        || last.sourceVersion && last.sourceVersion !== sourceVersion(sources,key)
-        || last.date && localDay(new Date(),timeZone).date !== last.date) {
+    const { earlier, ...last } = result[key];
+    const valid = (entry: Status) => {
+      const time = Date.parse(entry.checkedAt ?? '');
+      const withdrawn = diagnostics.some(d => (d.scope === 'wecom.identity' || d.scope === 'wecom.'+key)
+        && d.state === 'fault' && Date.parse(d.checkedAt) >= time);
+      return record.version === version && record.identity === stamp(row) && !withdrawn && Number.isFinite(time)
+        && Date.now() - time <= 6 * 3600000 && sessionId === record.sessionId
+        && (!entry.sourceVersion || entry.sourceVersion === sourceVersion(sources,key))
+        && (!entry.date || localDay(new Date(),timeZone).date === entry.date);
+    };
+    if (last.checkedAt && !valid(last)) {
       result[key] = { state:'stale', checkedAt:last.checkedAt, reason: record.identity !== stamp(row) ? 'changed' : 'stale' };
     } else if (!includeDetails) {
       const { result: _private, ...summary } = last;
       result[key] = summary;
+    } else if (earlier?.length) {
+      result[key] = { ...last, earlier:earlier.filter(valid) };
     }
   }
   return result;
@@ -220,7 +224,13 @@ export class WecomIndependentRead {
     const status: RecordOfCheck = { version:scope.version, identity:offer.identity, organization, organizationEvidence:'owner',
       sessionId:scope.sessionId, services: previous?.identity === offer.identity && previous.version === scope.version
         && previous.sessionId === scope.sessionId ? previous.services : {} };
-    status.services[service] = { ...statusOf('confirmed'), sourceVersion:sourceVersion(scope.sources,service) };
+    // Keep earlier scoped answers in their own requests, never as authority
+    // for the next read. A failed identity or service check discards them.
+    const { earlier:history = [], ...last } = status.services[service] ?? none();
+    const earlier = [last, ...history].filter(entry => entry.goalId && entry.goalId !== offer.goalId
+      && entry.state === 'verified' && entry.sourceVersion === sourceVersion(scope.sources,service)
+      && Date.now() - Date.parse(entry.checkedAt!) <= 6*3600000).slice(0,24);
+    status.services[service] = { ...statusOf('confirmed'), sourceVersion:sourceVersion(scope.sources,service), earlier };
     await scope.health.saveMonitor(recordKey, status);
     const target: SourceTarget = { sourceId:source.id, domain:service, platform:'wecom', identity, identityKey:sourceIdentityKey(identity),
       resource:{kind:'authorized_scope',id:'authorized'}, registrationRevision:0, scopeHash:sourceScopeFingerprint(source),
@@ -264,7 +274,7 @@ export class WecomIndependentRead {
       ...(service==='calendar'? range : {}), source:{...displaySource(scope,source), platform:'wecom'},
       reason: incomplete ? '部分事项的角色关系无法核实' : observation.reason ?? null, items };
     status.services[service] = { ...statusOf('verified'), ...(offer.goalId ? { goalId:offer.goalId } : {}),
-      date, complete, count:items.length, result, sourceVersion:sourceVersion(scope.sources,service) };
+      date, complete, count:items.length, result, sourceVersion:sourceVersion(scope.sources,service), earlier };
     await scope.health.saveMonitor(recordKey, status);
     scope.active();
     return result;

@@ -6068,7 +6068,10 @@ window.__ModuleLoader__.load({
                 'data-testid': 'access-toggle-' + app, onClick: () => helpers.adjust(access, { paused: !access.paused }) },
                 access.paused ? L('继续接入', 'Resume setup') : L('稍后接入', 'Set up later'))));
         }
-        function WecomRead({ helpers, service, goalId, onResult, receiptsOnly }) {
+        function goalEvidence(latest, goalId) {
+          return !goalId || latest?.goalId === goalId ? latest : latest?.earlier?.find(entry => entry.goalId === goalId);
+        }
+        function WecomRead({ helpers, service, goalId, onResult, receiptsOnly, resetOnly }) {
           const { state, offline, desktop } = helpers;
           const binding = state.workspaceBinding;
           const [busy, setBusy] = React.useState(false), [offer, setOffer] = React.useState(null);
@@ -6114,7 +6117,7 @@ window.__ModuleLoader__.load({
             'data-testid': 'wecom-read-' + id, ...props }, label);
           const confirm = () => action('wecom_confirm', { previewId: offer.previewId, organization: organization.trim(), confirm: true });
           function receipt(key) {
-            const entry = evidence[key], result = entry?.result;
+            const entry = goalEvidence(evidence[key], goalId), result = entry?.result;
             if (!result || goalId && goalId !== entry.goalId || entry.state !== 'verified') return null;
             return h('details', { key, open: true, 'data-testid':'wecom-read-result' },
               h('summary', null, title(key), ' · ', result.complete ? L('已核对', 'Checked') : L('部分结果', 'Partial'), ' · ', result.items.length),
@@ -6127,8 +6130,8 @@ window.__ModuleLoader__.load({
           }
           if (receiptsOnly) return domains.map(receipt);
           return h('div', { className:'pa24-progress-row', 'aria-busy': busy, 'data-testid': 'wecom-independent-read' },
-            !service && h('strong', null, L('仅查企业微信', 'Read from WeCom only')),
-            offer ? h('div', { 'data-testid':'wecom-read-preview' },
+            !service && !resetOnly && h('strong', null, L('仅查企业微信', 'Read from WeCom only')),
+            resetOnly ? null : offer ? h('div', { 'data-testid':'wecom-read-preview' },
               h('p', null, title(offer.service), ' · ', sourceLabel(offer.source), ' · ', sourceRoleLabel(offer.source.filter), ' · ', offer.date, ' · ', offer.timeZone),
               h('p', null, offer.name, ' · ', offer.ownerId, ' · ', offer.authority),
               h('label', null, L('请在企业微信核对所属组织并填写全名', 'Check the organization in WeCom and enter its name'),
@@ -6142,18 +6145,18 @@ window.__ModuleLoader__.load({
                 () => action('wecom_preview', { service:key }), { key }))),
             h('div', { role:'status' }, busy ? L('正在核对…', 'Checking…') : problem),
             problem && h('button', { type:'button', className:'pa24-quiet', onClick:() => helpers.openApps('wecom') }, L('检查企微接入', 'Check WeCom setup')),
-            domains.map(receipt),
+            !resetOnly && domains.map(receipt),
             !service && Object.values(evidence).some(e => e.checkedAt) && (revoking ?
               h('div', null, h('p', null, L('清除本地独立读取确认和结果。官方账号与原计划保持不变。', 'Clear the local read confirmation and results. The account and existing schedules stay unchanged.')),
                 button(L('确认清除', 'Confirm reset'), 'revoke-confirm', () => action('wecom_revoke', { confirm:true })),
                 button(L('保留', 'Keep'), 'revoke-cancel', () => setRevoking(false))) :
               button(L('撤回本地只读确认', 'Clear local read confirmation'), 'revoke', () => setRevoking(true), { className:'pa24-quiet' })));
         }
-        function DesktopConnections({ helpers, compact }) {
+        function DesktopConnections({ helpers, compact, activeGoal }) {
           const { wait, data } = useApplicationLinks(helpers);
           return h('section', { className: 'pa24-card pa24-progress', 'data-testid': 'desktop-connections' },
             h('h2', null, L('环境与接入', 'Environment & connections')),
-            h(WecomRead, { helpers, key: helpers.state.workspaceBinding }),
+            h(WecomRead, { helpers, resetOnly:activeGoal, key: helpers.state.workspaceBinding + ':' + !!activeGoal }),
             wait || ['feishu', 'wecom'].map(app => h(ConnectionProgress, { helpers, data, app, compact, key: app })));
         }
         function EnvironmentStatus({ helpers, data }) {
@@ -7116,7 +7119,7 @@ window.__ModuleLoader__.load({
           const current = goals.find(row => row.sourceId === id) || goals.at(-1);
           if (!current) return [];
           return desktop.items.filter(row => row.sourceId === current.sourceId && ['goal', 'brief'].includes(row.kind)).map(item => {
-            const proof = desktop.wecomRead?.[item.title];
+            const proof = goalEvidence(desktop.wecomRead?.[item.title],current.sourceId);
             const read = proof?.goalId === current.sourceId && proof?.state === 'verified' && proof.result;
             const wx = state.weixin;
             const done = item.kind === 'brief' ? !!item.planId : item.title === 'weixin'
@@ -7680,7 +7683,7 @@ window.__ModuleLoader__.load({
                   deskButton(L('待审核 ', 'Review ') + (review?.count ?? '—'), () => helpers.openCard('review')),
                   deskButton(L('待补充 ', 'Needs input ') + (runs?.waiting_work ?? '—'), () => helpers.openRuns({}))),
                 !desktop && h('p', { className: 'pa24-meta' }, L('正在核对本地记录，可刷新重试。', 'Checking local records. Refresh to retry.'))),
-              h(DesktopConnections, { helpers, compact: true }),
+              h(DesktopConnections, { helpers, compact: true, activeGoal:steps.length > 0 }),
               h(DesktopPurposes, { helpers })));
         }
 

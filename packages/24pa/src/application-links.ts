@@ -63,7 +63,9 @@ export function appEvidence(snapshot: Awaited<ReturnType<ConnectionHealth['snaps
     // grant. Discard prior verdicts when the evidence no longer applies.
     const capability = (action: 'create' | 'update') => source.access === 'read' ? 'denied'
       : state === 'verified' && source.access === 'readwrite' ? evidence?.capabilities[action] ?? 'unknown' : 'unknown';
-    return { id, domain, name, platform, legacy: catalog.legacy, state, checkedAt, primary: catalog.config.defaults[domain] === id,
+    const migratedLabel = id === 'legacy-' + domain + '-' + platform &&
+      name === (platform === 'feishu' ? '飞书' : '企微') + (domain === 'calendar' ? '原日历来源' : '原待办来源');
+    return { id, domain, name, platform, legacy: catalog.legacy || migratedLabel, state, checkedAt, primary: catalog.config.defaults[domain] === id,
       create: capability('create'), update: capability('update') };
   });
   return { proofs, sources, changed: !!snapshot.identity?.changed, feishuChanged: !!snapshot.feishuChanged };

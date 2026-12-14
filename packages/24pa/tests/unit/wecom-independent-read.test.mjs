@@ -128,3 +128,22 @@ it('已有双平台按原登记查询，不改默认值或项目绑定，已停�
   expect(await preview()).toMatchObject({ state: 'blocked' });
   expect(calendar()).toHaveLength(1);
 });
+
+it('同一会话的两次交办各自保留当时的范围与结果，其他入口只见摘要，撤权同时清除', async () => {
+  const request = async (requestId, expectedRevision) => {
+    const { state:goal } = await act('goal_save',{ requestId, expectedRevision, confirm:true,
+      timeZone:'Asia/Shanghai', text:'查今天的企微日程' });
+    const goalId = goal.items.at(-1).sourceId;
+    await approve(await act('wecom_preview',{ service:'calendar', goalId }),{ goalId });
+    return goalId;
+  };
+  const first = await request('first-check',0);
+  state.data = { schedule_list_count:0 };
+  const second = await request('second-check',1);
+  expect((await act('read')).wecomRead.calendar).toMatchObject({ goalId:second, count:0, complete:true,
+    earlier:[{ goalId:first, result:{items:[{title:'唯一日程'}]} }] });
+  expect((await act('wecom_status')).calendar).not.toHaveProperty('earlier');
+  expect(JSON.stringify(await f.rt.wecomReadStatus())).not.toContain('唯一日程');
+  await act('wecom_revoke',{confirm:true});
+  expect(JSON.stringify(await act('read'))).not.toContain('唯一日程');
+});
