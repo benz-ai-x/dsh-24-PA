@@ -60,7 +60,7 @@ const standalonePause = new RegExp('^(?:先|暂时)?[把将]?' + alsoPaused + pa
 const pausedNotice = (clause: string) => standalonePause.test(clause.trim().replace(polite, ''));
 const continueVerb = '(?:请)?(?:仍然?)?(?:照常|照旧|继续|正常)(?:发送?|投递|推送|通知)';
 const keepSending = new RegExp('^' + continueVerb);
-const trailingPause = new RegExp(pause + actionEnd);
+const trailingPause = new RegExp(pause + pauseEnd);
 const trailingJoin = new RegExp(conjunction + '$');
 export const continuedDestination = new RegExp('(?:^|[！!，]|' + conjunction + ')\\s*(' + channel + ')' + deliveryNoun + '\\s*' + continueVerb + actionEnd);
 // Separate the instruction following a cancellation before checking its
@@ -91,10 +91,10 @@ function heldDelivery(clause: string) {
   const skipped = skippedChannel.exec(text);
   if (skipped) {
     const object = text.slice(skipped.index);
-    // A document title can itself contain “收件”. Only the channel's
-    // immediate qualifier names the inbox, before the next listed item.
-    const first = object.replace(/《[^》]*》(?=文档)/g, '').split(/还有|但(?:保留)?/, 1)[0]!.split(listBoundary, 1)[0]!;
-    const inbox = !first.includes('文档') && /收件|收取|渠道/.test(first);
+    // A title can itself contain “收件” and list punctuation. Inspect the
+    // separate inbox request in either order, outside the document title.
+    const inbox = object.replace(/《[^》]*》(?=文档)/g, '').split(/还有|但(?:保留)?/)
+      .flatMap(part => part.split(listBoundary)).some(part => !part.includes('文档') && /收件|收取|渠道/.test(part));
     return sending.test(object) || inbox
       || !(dataRequest(object) || object.includes('文档'));
   }
@@ -106,7 +106,7 @@ export const deliveryTarget = /(?:发送?|投递|推送|送达|sends?|deliver|po
 const channelBeforeVerb = '(' + channel + ')(?:发送?|推送|投递)';
 const sendVia = new RegExp('(?:通过|使用|用)' + channelBeforeVerb);
 const heldVia = new RegExp('^' + sendVia.source + deliveryNoun + '(?:也)?' + actionPrefix + '(?:' + pause + '|搁置)' + pauseEnd);
-const documentAuthorization = new RegExp(channel + '的?文档的?授权', 'g');
+const documentAuthorization = new RegExp(channel + '的?(?:《[^》]*》)?文档的?授权', 'g');
 // Only a complete affirmative “通过…发送” clause can supply a new route.
 export const standaloneVia = new RegExp('(?:^|，)\\s*(?:请)?(?:只|仅)?通过' + channelBeforeVerb + actionEnd);
 export const deliveryVia = new RegExp('(?:只|仅)?(?:使用|用)' + channelBeforeVerb
@@ -391,7 +391,9 @@ export function deliveryScope(clauses: string[]) {
     const delivery = sending.test(clause);
     if (!delivery && dataRequest(clause)) continue;
     const recipients = skippedChannel.test(clause) ? clause.replace(documentAuthorization, '') : clause;
-    const mentioned = names.filter(name => channels[name].test(recipients));
+    // “该账号的通知” still refers to the account named before the document.
+    const named = /(?:该|这个)(?:账号|平台)/.test(recipients) && !names.some(name => channels[name].test(recipients)) ? clause : recipients;
+    const mentioned = names.filter(name => channels[name].test(named));
     for (const name of !mentioned.length && delivery ? names : mentioned) excluded.add(name);
   }
   return { allowed, excluded: Array.from(excluded) };

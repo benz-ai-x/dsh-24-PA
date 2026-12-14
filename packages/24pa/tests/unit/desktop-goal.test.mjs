@@ -22,6 +22,8 @@ it.each([
   '帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。跳过飞书的渠道分析文档授权。',
   '帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。跳过飞书《渠道和客户》文档授权。',
   '先查企微日程和待办，以后工作日早八点把晨报发到飞书，跳过企微的晨报收件和飞书文档授权。',
+  '先查企微日程和待办，以后工作日早八点把晨报发到飞书，跳过企微的晨报收件和飞书《渠道和客户》文档授权。',
+  '帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。跳过企微收件还有飞书的《项目清单》文档授权。',
 ])('保留指定的飞书文字晨报 %s', text => {
   const items = parse(text);
   expect(items.map(item => item.title)).not.toContain('voice');
@@ -37,7 +39,7 @@ it.each(['跳过','请先跳过'])('飞书晨报%s企微时只排除企微', ski
 it.each(['不授权飞书收取晨报。','跳过飞书收件和腾讯文档授权。','跳过飞书渠道和腾讯文档授权。',
   '跳过飞书收取晨报和腾讯文档授权。','跳过飞书的晨报收件和腾讯文档授权。',
   '跳过飞书作为收件渠道的授权和腾讯文档授权。','跳过飞书收件但保留腾讯文档授权。',
-  '跳过飞书收件还有腾讯文档授权。'])('明确拒绝飞书收件时不从偏好恢复 · %s', tail => {
+  '跳过飞书收件还有腾讯文档授权。','跳过飞书《收件和归档》文档授权和飞书晨报收件。'])('明确拒绝飞书收件时不从偏好恢复 · %s', tail => {
   expect(parse('先查企微日程和待办，以后工作日早八点发晨报，'+tail).at(-1))
     .toMatchObject({ kind:'brief', excludedChannels:['feishu'] });
 });
@@ -66,8 +68,13 @@ it.each(['把语音晨报发到飞书','把语音版晨报发到飞书','通过�
   expect(steps[0].listenOnly).toBeUndefined();
 });
 
-it('先试听再发两个版本时保留语音建议', () => {
-  const steps = parse('每天早上八点先试听再通过飞书发送文字版晨报和语音版晨报。');
+it('文档授权后同一账号的通知限制不影响企微收件', () => {
+  const steps = parse('先查企微日程和待办，以后工作日早八点把晨报发到企微，跳过飞书文档授权及该账号的晨报通知。');
+  expect(steps.at(-1)).toMatchObject({target:'wecom',excludedChannels:['feishu']});
+});
+
+it.each(['发送文字版晨报和语音版晨报','发送语音版晨报、发送文字版晨报','发语音晨报也发文字晨报'])('先试听再发两个版本时保留语音建议 · %s', send => {
+  const steps = parse('每天早上八点先试听再通过飞书'+send+'。');
   expect(steps[0].title).toBe('voice');
   expect(steps[0].listenOnly).toBeUndefined();
 });
@@ -78,8 +85,8 @@ it.each(['语音晨报','语音版晨报'])('通过飞书发文字，%s只试听
   expect(steps.at(-1)).toMatchObject({kind:'brief',target:'feishu'});
 });
 
-it('先试听语音再发送文字时不建议语音投递', () => {
-  const steps = parse('每天早上八点先试听语音版晨报再通过飞书发送文字版晨报。');
+it.each(['通过飞书发送文字版晨报','把文字版晨报发到飞书'])('先试听语音再发送文字时不建议语音投递 · %s', send => {
+  const steps = parse('每天早上八点先试听语音版晨报再'+send+'。');
   expect(steps[0]).toMatchObject({title:'voice',listenOnly:true});
   expect(steps.at(-1)).toMatchObject({kind:'brief',target:'feishu'});
 });
