@@ -141,3 +141,31 @@ it('只在工作区查看或未指定时间也保留本人对收件人的决定'
 
 it.each(['Customize a morning brief using only my calendar.', '制作一份只看日程的晨报','每天早上八点，帮我制作一份只看日程的晨报，留在工作区。'])(
   '个人晨报只读用户选定的资料 · %s', text => expect(composeRequest(text,'UTC').draft.sources).toEqual(['calendar']));
+
+it.each(['帮我制作一份销售明细的周报','做一份库存数据的工作周报','根据发票金额做的周报'])(
+  '不能把有明确数据主题的周报当通用模板 · %s', text => {
+    expect(() => composeRequest(text,'UTC')).toThrow(/个人应用目前只能读取日程和待办/);
+  });
+it.each(['别推给我','不用推给我','别推到飞书','不要向我推送'])('明确拒绝推送时不沿用通知偏好 · %s', ending => {
+  expect(composeRequest('每周五下午五点做一份工作周报，'+ending,'UTC','feishu').schedule.channel).toBe('none');
+});
+
+it('拒绝一类输入和全部外发时，两项约束互不覆盖', () => {
+  const result = composeRequest('每周五下午五点，生成周报，待办不看也不发','UTC','feishu');
+  expect(result.draft.sources).toEqual(['calendar']);
+  expect(result.schedule.channel).toBe('none');
+  expect(composeRequest('工作周报不读日程','UTC').draft.sources).toEqual(['todo']);
+  expect(composeRequest('每天早上八点，帮我做一份不读待办的晨报，留在工作区。','UTC').draft.sources).toEqual(['calendar']);
+});
+it.each(['请','请帮我','麻烦你'])('礼貌用语不影响原型周报 · %s', prefix => {
+  const result = composeRequest(prefix+'每周五下午五点，把这周的日程和待办整理成工作周报，发到飞书','UTC');
+  expect(result.draft.sources).toEqual(['calendar','todo']);
+  expect(result.schedule).toMatchObject({channel:'feishu',repeat:'weekly',weekdays:[5],time:'17:00'});
+});
+
+it('周报例句带致谢仍可编辑，排除资料不被当成拒绝生成', () => {
+  const request = '请每周五下午五点，把这周的日程和待办整理成工作周报，发到飞书，谢谢。';
+  expect(composeRequest(request,'UTC').schedule).toMatchObject({ channel:'feishu', time:'17:00', weekdays:[5] });
+  expect(composeRequest('帮我做一份不含待办的周报','UTC').draft.sources).toEqual(['calendar']);
+  expect(composeRequest('每周五下午五点用日程做周报，不要推给我','UTC','feishu').schedule.channel).toBe('none');
+});

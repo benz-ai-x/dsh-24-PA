@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { desktopGoal, asksForWecomRead } from '../../lib/desktop-goal.js';
+import { desktopGoal, desktopRoute, asksForWecomRead } from '../../lib/desktop-goal.js';
 
 const parse = text => desktopGoal(text, 'same-request');
 const titles = text => parse(text).map(s => s.title);
@@ -130,4 +130,26 @@ it('排除账号同时撤回对应的读取提议', () => {
   const text = '帮我查企微日程和待办，不要企微';
   expect(titles(text)).toEqual([]);
   expect(asksForWecomRead(text,'calendar')).toBe(false);
+});
+
+it.each(['不查待办也不推送', '不查待办也不发消息', '不查待办、不发消息', '不用推送也不要查待办',
+  '别读待办，别推给我', '不推送且不查待办', '不读取待办并且不要向我发送'])(
+  '一条输入可以同时限制读取与投递 · %s', tail => {
+    const request = '帮我查企微日程和待办，' + tail;
+    expect(titles(request)).toEqual(['calendar']);
+    expect(asksForWecomRead(request,'calendar')).toBe(true);
+    expect(asksForWecomRead(request,'todo')).toBe(false);
+  });
+
+it('拒绝一项连接及推送，保留其他账号', () => {
+  expect(titles('帮我接入企微和飞书，不接入飞书也不推送')).toEqual(['wecom']);
+  expect(parse('每天早上八点发晨报，不要推给我')[0].excludedChannels).toContain('feishu');
+});
+it.each(['工作周报不读日程','每天早上八点，帮我做一份不读待办的晨报，留在工作区。'])(
+  '仅排除资料不取消定制请求 · %s', text => {
+    expect(desktopRoute(text)).toBe('personalSkill');
+    expect(parse(text)).toEqual([]);
+  });
+it.each(['不要做周报','不需要定制晨报','不要帮我做一个周报 Skill'])('拒绝创建时不打开编辑器 · %s', text => {
+  expect(desktopRoute(text)).not.toBe('personalSkill');
 });

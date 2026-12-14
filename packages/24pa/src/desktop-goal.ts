@@ -1,4 +1,4 @@
-import { channels, deliveryExclusions, negative, sending } from './request-scope.js';
+import { channels, deliveryExclusions, negative, oneOff, sending, separateRestrictions } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
@@ -25,7 +25,6 @@ const status = /正常|是否可用|能用吗|可用了?吗|状态|现状|进度
 const otherDate = /明天|昨天|后天|明日|昨日|周[一二三四五六日]|下周|本周|下月|\d+月\d+日|\b(?:tomorrow|yesterday|week|next month)\b/i;
 const weeklyReport = /周报|\bweekly (?:work )?reports?\b/i;
 const customize = /开发|制作|新建|创建|定制|做(?:个|一[个份])|\b(?:make|build|create|customi[sz]e|personali[sz]e|custom)\b/i;
-const oneOff = /提醒我|一次性|临时|明天|\b(?:remind me|tomorrow|one[ -](?:off|time))\b/i;
 const otherWork = /创建|新建|新增|添加|改期|取消日程|安排.{0,8}(?:会议|讨论|见面)|记一|写入|删除|同步到|定制|开发|试送|试发|暂停|停用|恢复|预览|\b(?:create|update|delete|reschedule|preview|pause|resume)\b/i;
 
 export function environmentQuestion(text: string) {
@@ -36,7 +35,7 @@ export function environmentQuestion(text: string) {
 // Split coordinated requests at changes of action, not between names in a list.
 // Keep exclusions local so “只查企微日程，不接飞书” still has one positive request.
 function clausesOf(text: string) {
-  return text.split(/[。！!，,；;\n]|\.\s+|然后|接着|之后|(?=以后(?!再接))|(?<=日程|日历|待办|任务|晨报|早报)(?=(?:不|别).{0,8}(?:飞书|企微|微信|日程|日历|待办|任务))|\s+(?=without\b|not to\b)|(?:并且|但是|但|以及|和|\b(?:but|and)\s+)(?=不|别|无需|只|再|发|查|用|每天|工作日|no\b|without\b|don['’]t\b|send\b|then\b|use\b|check\b)/i)
+  return separateRestrictions(text).split(/[。！!，,；;\n]|\.\s+|然后|接着|之后|(?=以后(?!再接))|(?<=日程|日历|待办|任务|晨报|早报)(?=(?:不|别).{0,8}(?:飞书|企微|微信|日程|日历|待办|任务))|\s+(?=without\b|not to\b)|(?:并且|但是|但|以及|和|\b(?:but|and)\s+)(?=不|别|无需|只|再|发|查|用|每天|工作日|no\b|without\b|don['’]t\b|send\b|then\b|use\b|check\b)/i)
     .map(s => s.trim()).filter(Boolean);
 }
 
@@ -52,8 +51,15 @@ export function desktopRoute(raw: unknown) {
   const text = raw.trim();
   try { requireInstruction({ id: '', text }); } catch { return 'other'; }
   if (oneOff.test(text) || environmentQuestion(text)) return 'other';
-  if (clausesOf(text).some(c => !negative.test(c) && !status.test(c) &&
-      (weeklyReport.test(c) || customize.test(c) && (brief.test(c) || /应用|skill|\bapps?\b/i.test(c))))) return 'personalSkill';
+  const personal = clausesOf(text).some(clause => {
+    if (status.test(clause)) return false;
+    const split = clause.search(negative);
+    const instruction = split < 0 ? clause : clause.slice(0, split);
+    // “做一份不含待办的周报” limits the inputs, not the request to create.
+    return weeklyReport.test(instruction) || customize.test(instruction)
+      && (weeklyReport.test(clause) || brief.test(clause) || /应用|skill|\bapps?\b/i.test(clause));
+  });
+  if (personal) return 'personalSkill';
   return otherWork.test(text) || weeklyReport.test(text) ? 'other' : 'goal';
 }
 

@@ -1,4 +1,4 @@
-import { channels, deliveryExclusions, local, negative, sending } from './request-scope.js';
+import { channels, deliveryExclusions, local, negative, oneOff, sending, separateRestrictions } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
@@ -67,17 +67,18 @@ const namedSources = (part: string) => domains.filter(domain => sourceNames[doma
 const sourceRequest = /(?<!应)用|来自|包含|根据|基于|参考|取自|来源|从|读取|只看|只读|汇总|统计|整理|\b(?:use|using|read|based on|summarize|include|from(?!\s+\d))\b/i;
 // An unqualified report may suggest both sources. A subject like “销售周报”
 // or “a sales report” is a different request, even without a verb like “use”.
-const genericReport = /(?:^|[，。；,;个份点分每天日发做\d]|帮我|给我|生成|创建|的|整理|汇总|定制|开发|制作)(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)/;
+const genericReport = /(?:^|[，。；,;个份点分每天日发做\d]|帮我|给我|生成|创建|(?:飞书|企微|企业微信|个人微信|微信)的|整理|汇总|定制|开发|制作)(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)/;
 const genericReportEn = /(?:^|[,.]|\b(?:make|prepare|create|generate|send|give me|my|a))\s*(?:(?:weekly|daily|morning|work) )*(?:report|brief|review|summary)\b/i;
 // Only a title, timing or delivery instruction may accompany a generic
 // template without naming a supported input. An unknown subject is not consent.
 const dateOrTime = /^(?:每个?|本|这|工作日|周|星期|礼拜|日|天|早上|晚上|上午|下午|中午|傍晚|[\d:：零一二三四五六七八九十点时分半]|every|weekdays?|daily|day|morning|evening|at|on|(?:mon|tues|wednes|thurs|fri|satur|sun)day|[ap]m|\s)+$/i;
-const reportOption = (part: string) => /(?:一份|一个|帮我做|帮我制作)$/.test(part) || genericReport.test(part) || genericReportEn.test(part)
+const polite = /^(?:(?:麻烦(?:你|您)?|请(?:你|您)?|帮我|劳驾|谢谢(?:你|您)?|多谢|辛苦了|please\b|thank you\b|thanks\b)\s*)+/i;
+const reportOption = (part: string) => !part || /(?:一份|一个|帮我做|帮我制作)$/.test(part) || genericReport.test(part) || genericReportEn.test(part)
   || dateOrTime.test(part) || sending.test(part) || local.test(part);
 
 function reportSources(text: string): AppSource[] {
   const requested = new Set<AppSource>(), excluded = new Set<AppSource>();
-  for (const clause of text.split(/[，。；,;.\n]|\bbut\b|(?=只用|只读|只看|仅用|仅读)/i)) {
+  for (const clause of separateRestrictions(text).split(/[，。；,;.\n]|\bbut\b|(?=只用|只读|只看|仅用|仅读)/i)) {
     // “日程不要读” excludes the names on the left. In “日程，不读待办”
     // or “calendar without tasks” the restriction applies to the right.
     const split = clause.search(negative);
@@ -97,7 +98,8 @@ function reportSources(text: string): AppSource[] {
       if (!part.trim() || namedSources(part).length) continue;
       const input = part.replace(deliveryVia, '').replace(/(?:整理|汇总)(?:本周|今天|今日)?的?(?:工作)?(?:周报|晨报|早报|日报|复盘)/, '');
       const extraSource = named.length > 0 && !sending.test(part) && !local.test(part);
-      const unknown = !reportOption(part.trim()) && !namedSources(exclude).length;
+      const option = part.trim().replace(polite, '');
+      const unknown = !reportOption(option) && !namedSources(exclude).length;
       if (sourceRequest.test(input) || extraSource || unknown) throw new Error(sourceLimit);
     }
     for (const domain of named) requested.add(domain);
@@ -116,7 +118,7 @@ export function composeRequest(value: unknown, zone: string, preferred: AppSched
   const weeklyDay = weekly?.[1] ? Number(weekly[1]) || '一二三四五六日'.indexOf(weekly[1]) + 1 || 7
     : ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].indexOf(weekly?.[2]?.toLowerCase() ?? '') + 1;
   const repeat = /工作日|周一至周五|weekday/i.test(text) ? 'weekdays' : weekly ? 'weekly' : /每天|每日|每天早|每天晚|每早|每晚|daily|every day/i.test(text) ? 'daily' : null;
-  if (!repeat && (/提醒我|一次性|明天|remind me|tomorrow|one.off/i.test(text)
+  if (!repeat && (oneOff.test(text)
     || !/应用|skill|长期|定期|每周|每月|周报|晨报|日报|复盘|morning brief|daily brief|report|recurring/i.test(text))) return { oneOff: true as const, message: '这是一项单次请求，请回到交办处理。' };
   const week = !!weekly || /本周|这周|每周|周报|周回顾|week\b|weekly/i.test(text);
   const sources = reportSources(text);
@@ -132,7 +134,7 @@ export function composeRequest(value: unknown, zone: string, preferred: AppSched
     output: english ? 'List priorities, evidence and next steps. State which sources were checked, what is missing and what needs my decision.'
       : '列出重点、证据与下一步。说明实际读取范围、缺少的资料和待本人决定的事项。' });
   const time = suggestedTime(text);
-  const clauses = text.split(/[，。；,;.\n]|(?:但是|但|改为)|\b(?:but|instead)\b|\s+(?=without\b|never\b|not\b)/i);
+  const clauses = separateRestrictions(text).split(/[，。；,;.\n]|(?:但是|但|改为)|\b(?:but|instead)\b|\s+(?=without\b|never\b|not\b)/i);
   const excluded = deliveryExclusions(clauses);
   const allowed = clauses.filter(clause => !negative.test(clause)).join('，');
   const via = deliveryVia.exec(allowed);
