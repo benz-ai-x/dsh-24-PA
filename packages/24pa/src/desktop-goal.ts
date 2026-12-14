@@ -183,18 +183,23 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
     const instructions = clauses.map(deliveryInstruction).filter(c => !negative.test(c) && !status.test(c))
       .flatMap(c => c.split(voiceStopBoundary));
     const delivery = instructions.flatMap(deliveryCandidates).findLast(c => sourceOf(c) && (brief.test(c) && /发|送|推|接收|\b(?:send|deliver|to|on)\b/i.test(c)
+      || /^(?:把|将)?文字版/.test(c) && explicitDelivery(c)
       || retainedBrief.test(c) || /改(?:为|成)?(?:发|推送|投递)|\binstead\b/i.test(c) && sending.test(c)));
     // Keep exclusions with the draft. Missing recipient information alone
     // would let a notification preference reintroduce an excluded channel.
     const destination = sourceOf(delivery ?? '');
-    const { excluded: excludedChannels, retainedInbox } = deliveryScope(clauses, destination);
+    const { excludedFor, retainedInbox } = deliveryScope(clauses);
     const target = retainedInbox ? sourceOf(retainedInbox) : destination;
+    const excludedChannels = excludedFor(target);
     // An audition is independent of the last requested delivery format.
     let listen = false, spoken = false;
     for (const action of instructions.flatMap(c => c.split(actionBoundary))) {
       const choice = action.trim().replace(polite, '');
       if (skipVoice.test(choice)) listen = spoken = false;
-      else if (textOnly.test(choice) || stopVoiceBrief.test(choice)) spoken = false;
+      else if (textOnly.test(choice)) spoken = false;
+      else if (stopVoiceBrief.test(choice)) {
+        if (!target || accounts[target].test(choice)) spoken = false;
+      }
       else if (/语音|朗读|播报|\b(?:audio|voice|spoken)\b/i.test(choice)) {
         if (choice.includes('试听')) {
           listen = true;

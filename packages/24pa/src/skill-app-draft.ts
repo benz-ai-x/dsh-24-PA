@@ -186,11 +186,12 @@ export function composeRequest(value: unknown, zone: string, preferred: AppSched
   // Check the retained report even when there was no other report to cancel.
   const actions = clauses.flatMap(reportActions);
   const time = actions.some(c => stopGeneration.test(c)) ? undefined : suggestedTime(text);
-  const { allowed, excluded } = deliveryScope(clauses);
+  const { allowed, excludedFor } = deliveryScope(clauses);
   const via = deliveryVia.exec(allowed);
   const destination = via?.[1] ?? via?.[2] ?? deliveryTarget.exec(allowed)?.[1]
     ?? continuedDestination.exec(allowed)?.[1] ?? standaloneVia.exec(allowed)?.[1] ?? '';
   const candidate = channels.feishu.test(destination) ? 'feishu' : channels.wecom.test(destination) ? 'wecom' : destination ? 'weixin' : null;
+  const excluded = excludedFor(candidate);
   const channel = candidate && !excluded.includes(candidate) ? candidate : excluded.length ? 'none' : preferred;
   const schedule = repeat && time ? applicationSchedule({ repeat, weekdays: [weeklyDay], time, channel }, zone) : null;
   if (!schedule && (candidate || excluded.length || repeat)) {
