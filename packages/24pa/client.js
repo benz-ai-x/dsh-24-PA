@@ -2124,7 +2124,10 @@ window.__ModuleLoader__.load({
                   ? config.wikiNodeToken ? L('更改备用目录。笔记仍优先保存到原知识库，不搬移历史文件。', 'Change the fallback folder. The existing wiki keeps priority. No files move.')
                     : L('以后在此目录保存文档，不搬移历史文件。', 'New documents will use this folder. Existing files stay in place.')
                   : L('将飞书设为本项默认渠道，使用以下来源。保留原有计划、来源和历史。', 'Use Feishu and the source below by default for this category. Existing plans, sources and history stay in place.')),
-                preview.resources?.map(item => h('div', { key: item.kind }, labels[item.kind], summary(item))),
+                preview.resources?.map(item => h('div', { key: item.kind }, labels[item.kind],
+                  preview.action === 'messages' && item.kind === 'calendar' && item.primary
+                    ? h('p',null,L('保留原主日历登记，本次未核验读取或写入权限。','Your original primary calendar stays registered. Read and write access were not checked.'))
+                    : summary(item))),
                 preview.impact && h(ConfigurationImpact, { impact: { data: preview.impact } }),
                 h('div', { className: 'pa24-row' },
                   action('check', confirm[preview.action], 'confirm', { ticket: preview.ticket, impactVersion: preview.impact?.version, confirm: true }, true),
@@ -2798,14 +2801,17 @@ window.__ModuleLoader__.load({
           link.href = url; link.download = file.filename; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 0);
         };
         const planSourceLabel = source => [
-          source.name && /^legacy-(calendar|todo)-(feishu|wecom)$/.test(source.sourceId) && /^(飞书|企微)原(日历|待办)来源$/.test(source.name)
-            ? L(source.name, sourceLabel({...source,legacy:true})) : source.name || source.sourceId,
+          source.name || source.sourceId,
           source.domain === 'todo' ? L('待办', 'Tasks') : L('日历', 'Calendar'),
           source.platform === 'wecom' ? L('企业微信', 'WeCom') : L('飞书', 'Feishu'),
         ].join(' · ');
         const weixinScheduleNotice = () => h('p', { className: 'pa24-note' }, L('仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；微信明确没有送达时改由飞书送达并注明，结果未知的先由本人核对。', 'Text only. The fixed WeChat identity and sending conditions are previewed and confirmed before enabling. A send more than a day after the owner last wrote has not been verified on real WeChat; a result WeChat definitely did not take goes to Feishu with a note, and an unknown one is left for the owner to verify.'));
         function PlanAuthorization({ value, config }) {
           const auth = value.authorization, timeZone = value.timeZone || value.configuration?.timeZone;
+          const sourceName = id => {
+            const label = value.sourceLabels?.find(source => source.id === id);
+            return label ? L(label.name,label.nameEn) : config?.sources?.entries?.find(source => source.id === id)?.name;
+          };
           return h('div', { className: 'pa24-note' },
             value.message && h('p', null, L(value.message, value.messageEn || technicalText(value.message))), (value.notices || []).map((note, i) => h('p', { key: i }, note)),
             value.scheduleSpec && h('p', null, L('调整后的时间：', 'Timing after change: ') + planTimingLabel({ schedule_spec: value.scheduleSpec, kind: value.kind })),
@@ -2817,7 +2823,7 @@ window.__ModuleLoader__.load({
               h('p', null, L('包内资源：', 'Package resources: ') + (auth.skill.resources.join('、') || L('无', 'None'))),
               [...(auth.readTargets || []).map(target => ({ target, capability: 'read' })), ...auth.targets].map(({ target, capability }) =>
                 h('p', { key: target.sourceId + capability }, (capability === 'read' ? L('读取', 'Read') : capability) + ' · '
-                  + planSourceLabel({ ...target, name: config?.sources?.entries?.find(source => source.id === target.sourceId)?.name }) + ' · ' + target.resource.id)),
+                  + planSourceLabel({ ...target, name: sourceName(target.sourceId) }) + ' · ' + target.resource.id)),
               h('p', null, auth.delivery ? L('固定投递给主人：', 'Fixed owner delivery: ') + auth.delivery.channel + ' · ' + auth.delivery.target : L('结果仅保存', 'Save results only')),
               auth.delivery?.channel === 'weixin' && h('div', null,
                 h('p', null, L('微信账号：', 'WeChat account: ') + auth.delivery.accountId),
@@ -3583,6 +3589,8 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', disabled: busy || !confirmed || detail.unresolvedOperations.length > 0, onClick: save }, L('保存核对并结束本次运行', 'Save findings and close run')));
         }
 
+        const skillProgress = run => run.trial ? L(run.progress || runStatusLabel(run.status),runStatusLabel(run.status)) : run.progress;
+        const skillResult = run => L(run.result,run.resultEn || run.result);
         function SkillRunControls({ data, binding, detailOnly = false, initialRunId = null, openWork, section = 'all', tz }) {
           const overview = section === 'all' || section === 'overview', deliveryView = section === 'all' || section === 'delivery', diagnosticsView = section === 'all' || section === 'diagnostics';
           const [values, setValues] = React.useState({}), [preview, setPreview] = React.useState(null);
@@ -3704,7 +3712,7 @@ window.__ModuleLoader__.load({
             selected && !detail && h('p', { role: 'status' }, L('正在读取运行详情…', 'Reading run…')),
             detail && h('div', { className: 'pa24-note' },
               overview && h(React.Fragment, null,
-                h('h4', null, status(detail.run.status)), h('p', null, detail.run.progress),
+                h('h4', null, status(detail.run.status)), skillProgress(detail.run) !== status(detail.run.status) && h('p', null, skillProgress(detail.run)),
                 detail.execution ? h('div', { className: 'pa24-note' },
                   h('p', null, L('累计执行 ', 'Active execution ') + (detail.execution.executionMs / 1000).toFixed(1) + L(' 秒 · 剩余 ', ' s · Remaining ') + (detail.execution.remainingMs / 1000).toFixed(1) + L(' 秒', ' s')),
                   h('p', { className: 'pa24-meta' }, L('排队 ', 'Queued ') + (detail.execution.queuedMs / 1000).toFixed(1) + L(' 秒 · 等待 ', ' s · Waiting ') + (detail.execution.waitingMs / 1000).toFixed(1) + L(' 秒', ' s')),
@@ -3723,7 +3731,7 @@ window.__ModuleLoader__.load({
                 h('p', { className: 'pa24-meta' }, L('助理交办：', 'Work item: ') + detail.run.work_item_id),
                 h('p', { className: 'pa24-meta' }, L('版本：', 'Version: ') + (detail.run.version_id || L('历史未记录', 'Not recorded'))),
                 h('p', { className: 'pa24-meta' }, L('触发时间：', 'Triggered: ') + (detail.run.triggered_at ? date(detail.run.triggered_at, tz) : L('历史未记录', 'Not recorded')) + ' · ' + L('接纳时间：', 'Admitted: ') + date(detail.run.created_at, tz)),
-                detail.run.result && h('pre', { className: 'pa24-json' }, detail.run.result),
+                detail.run.result && h('pre', { className: 'pa24-json' }, skillResult(detail.run)),
                 ['completed', 'failed', 'stopped', 'timed_out'].includes(detail.run.status) && h('label', { className: 'pa24-field' }, L('接续补充说明（可选）', 'Continuation instructions (optional)'),
                   h('textarea', { value: instruction, maxLength: 4000, rows: 2, onChange: event => { setInstruction(event.target.value); setPreview(null); setApproved(false); } })),
                 h('div', { className: 'pa24-row' },
@@ -7392,7 +7400,7 @@ window.__ModuleLoader__.load({
             connection:'Check your account, sources and delivery permissions before scheduling.',
           })[gap.code]);
           return h('div',{ 'data-testid':'application-access' },
-            preview.authorization && h(PlanAuthorization,{value:{authorization:preview.authorization}, config:helpers.config}),
+            preview.authorization && h(PlanAuthorization,{value:{authorization:preview.authorization,sourceLabels:preview.sourceLabels}, config:helpers.config}),
             !preview.authorization && (preview.permissions || []).map(({domain,name,nameEn},i) => h('p',{key:i},
               trial ? L('只读','Read only') : L('所需资料','Requested data'),' · ',label(domain),name && ' · ' + L(name,nameEn || name))),
             (preview.missing || []).map((gap,i) => h('p',{key:i,className:'pa24-error'},reason(gap))),
@@ -7438,9 +7446,9 @@ window.__ModuleLoader__.load({
           }, [binding, id, helpers.offline]);
           return h('section', { className:'pa24-card', 'data-testid':'studio-result' },
             h('h3', null, L('试运行结果', 'Trial result')),
-            h('p', { role:'status' }, problem || (record ? L(record.progress || runStatusLabel(record.status),runStatusLabel(record.status))
+            h('p', { role:'status' }, problem || (record ? skillProgress(record)
               : L('正在核对执行记录…','Reading execution record…'))),
-            record?.result && h('pre', { className:'pa24-json' }, L(record.result,record.resultEn || record.result)),
+            record?.result && h('pre', { className:'pa24-json' }, skillResult(record)),
             deskButton(L('查看运行与停止操作','Run details and stop controls'), () => helpers.openRuns({ range:'all' }, { id, skillId:record?.skill_id, createdAt:record?.created_at, source:'trial', title:L('试运行','Trial') })));
         }
 

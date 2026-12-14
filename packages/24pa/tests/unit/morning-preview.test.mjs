@@ -5,6 +5,16 @@ import { routingFixture } from '../helpers/routing-runtime.mjs';
 import { localDay } from '../../lib/calendar-time.js';
 import { sourceObjectId } from '../../lib/repo/source-projection.js';
 import { morningCopy, morningVoice, listenMorning, trialStatus } from '../../lib/morning-preview.js';
+import { englishSourceName } from '../../lib/skill-app-trial.js';
+
+it('英文只翻译预设编号、平台、领域和名称全部相符的旧来源', () => {
+  const todo = { sourceId:'legacy-todo-wecom', domain:'todo',platform:'wecom' }, name = '企微原待办来源';
+  expect(englishSourceName(todo,name)).toBe('WeCom task list');
+  for (const change of [{sourceId:'my-list'},{domain:'calendar'},{platform:'feishu'}]) {
+    expect(englishSourceName({...todo,...change},name)).toBe(name);
+  }
+  expect(englishSourceName(todo,'我的待办')).toBe('我的待办');
+});
 
 const date = '2026-12-14', zone = 'Asia/Shanghai';
 const report = { first:date, timeZone:zone, coverage:['日历 · 未查全'], facts:[

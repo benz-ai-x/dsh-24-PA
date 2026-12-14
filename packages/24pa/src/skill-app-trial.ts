@@ -12,9 +12,14 @@ type TrialSource = {
   tasks?: Array<{ summary: string; status: string; dueAt: unknown; dueDate: unknown; stale: boolean }>;
 };
 
-export function englishSourceName(name: string) {
-  const preset = /^(飞书|企微)原(日历|待办)来源$/.exec(name);
-  return preset ? (preset[1] === '飞书' ? 'Feishu' : 'WeCom') + (preset[2] === '日历' ? ' calendar' : ' task list') : name;
+/** A source chosen by the owner can have the same name as a migrated default. */
+export function englishSourceName(source: Pick<SourceTarget,'platform'|'domain'> & ({ id:string } | { sourceId:string }), name: string) {
+  const { domain, platform } = source;
+  const id = 'sourceId' in source ? source.sourceId : source.id;
+  if (id !== `legacy-${domain}-${platform}`) return name;
+  const preset = (platform === 'feishu' ? '飞书' : '企微') + (domain === 'calendar' ? '原日历来源' : '原待办来源');
+  if (name !== preset) return name;
+  return (platform === 'feishu' ? 'Feishu' : 'WeCom') + (domain === 'calendar' ? ' calendar' : ' task list');
 }
 
 /** Project only the current observations into the isolated trial. Do not give
@@ -25,11 +30,14 @@ export async function trialReport(draft: AppDraft, zone: string, targets: Source
   const first = localDay(today, zone, draft.period === 'week' ? 1 - Temporal.PlainDate.from(today).dayOfWeek : 0);
   const last = localDay(first.date, zone, draft.period === 'week' ? 6 : 0);
   const facts: TrialSource[] = [], coverage = [...missing], coverageEn = [...missingEn];
-  function record(fact: TrialSource, partial: boolean, reason?: string | null) {
+  const sourceNamesEn = new Map<string,string>();
+  function record(target: SourceTarget, fact: TrialSource, partial: boolean, reason?: string | null) {
     facts.push(fact);
+    const name = englishSourceName(target, fact.name);
+    sourceNamesEn.set(fact.sourceId, name);
     const count = fact.events?.length ?? fact.tasks!.length;
     coverage.push(`${fact.name} · ${count} 项${fact.events ? '日程' : '待办'}${partial ? '，未查全' : ''}${reason ? '，' + reason : ''}`);
-    coverageEn.push(`${englishSourceName(fact.name)} · ${count} ${fact.events ? 'event' : 'task'}${count === 1 ? '' : 's'}${partial || reason ? ' (partial results)' : ''}`);
+    coverageEn.push(`${name} · ${count} ${fact.events ? 'event' : 'task'}${count === 1 ? '' : 's'}${partial || reason ? ' (partial results)' : ''}`);
   }
   await captureBusinessReads(async () => {
     for (const target of targets) {
@@ -40,13 +48,13 @@ export async function trialReport(draft: AppDraft, zone: string, targets: Source
           const source = page.sources[0];
           if (!source || !['complete', 'partial'].includes(source.state)) throw new Error();
           const events = page.events.map(({ summary, start, end, stale }) => ({ summary: summary.slice(0, 240), start, end, stale }));
-          record({ sourceId, name: source.name, checkedAt: source.checkedAt, events }, page.hasMore || !page.fresh, source.reason);
+          record(target, { sourceId, name: source.name, checkedAt: source.checkedAt, events }, page.hasMore || !page.fresh, source.reason);
         } else {
           const page = await readers.todo.query({ sourceId, status: 'all', deadline: 'all', limit: 100 });
           const source = page.sources[0];
           if (!source || !['complete', 'partial'].includes(source.state)) throw new Error();
           const tasks = page.tasks.map(({ summary, status, dueAt, dueDate, stale }) => ({ summary: summary.slice(0, 240), status, dueAt, dueDate, stale }));
-          record({ sourceId, name: source.name, checkedAt: source.checkedAt, tasks }, page.hasMore || !page.fresh, source.reason);
+          record(target, { sourceId, name: source.name, checkedAt: source.checkedAt, tasks }, page.hasMore || !page.fresh, source.reason);
         }
       } catch {
         coverage.push(`${target.domain === 'todo' ? '待办' : '日程'}来源未能核验，未引用旧资料。`);
@@ -54,5 +62,5 @@ export async function trialReport(draft: AppDraft, zone: string, targets: Source
       }
     }
   }, async () => {}, targets);
-  return { first: first.date, last: last.date, timeZone: zone, facts, coverage, coverageEn };
+  return { first: first.date, last: last.date, timeZone: zone, facts, coverage, coverageEn, sourceNamesEn };
 }

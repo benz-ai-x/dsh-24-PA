@@ -372,6 +372,16 @@ describe('M02 管理界面', () => {
     expect(container.textContent.match(/经飞书回退送达/g)).toHaveLength(1);
     expect(container.querySelector('.pa24-history-status .pa24-meta')?.textContent).toBe('经飞书回退送达');
   });
+  it('英文试运行详情使用本次的英文状态、标题和来源说明，保留模型正文',async () => {
+    Object.assign(run.run,{trial:true, status:'completed', progress:'本次执行已完成',
+      result:'只读试运行 · 未外发\n飞书原日历来源\n原始正文', resultEn:'Read-only trial\nFeishu calendar\n原始正文'});
+    await open('运行记录');
+    await click(button('查看执行与投递'));
+    expect(container.textContent).toContain('只读试运行 · 未外发');
+    language = 'en'; await click(managerButton('刷新'));
+    expect(container.textContent).toContain('Read-only trial\nFeishu calendar\n原始正文');
+    expect(container.textContent).not.toMatch(/本次执行已完成|只读试运行 · 未外发|飞书原日历来源/);
+  });
   it('运行列表、详情和发生记录用中英文区分晨报试送、试运行、普通手工与到点触发', async () => {
     run.planEvidence = { source: 'manual', test_delivery: true, triggerId: 'sample-trigger', runId: 'run-a', status: 'started' };
     await open('运行记录');

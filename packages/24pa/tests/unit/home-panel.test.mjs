@@ -667,7 +667,7 @@ it('个人应用试运行结果与范围切换英文，微信投递缺授权打�
           missing:[{code:'disabled',text:'日程未连接',textEn:'Calendar unavailable'}]}
         : {purpose:'enable',schedule:app.schedule,missing:[{code:'connection',text:'请检查微信'}]}
       : endpoint === 'action' && payload.type === 'app.change' ? {run:{id:'trial'}}
-      : endpoint === 'skills.run' ? {run:{id:'trial',status:'completed',progress:'已执行',result:'只读试运行',resultEn:'Read-only trial'}}
+      : endpoint === 'skills.run' ? {run:{id:'trial',trial:true,status:'completed',progress:'已执行',result:'只读试运行',resultEn:'Read-only trial'}}
       : null;
     if (!result) return read(...args);
     return {ok:true,json:async()=>({ok:true,value:{workspaceBinding:binding,...result}})};
@@ -709,7 +709,8 @@ it('微信晨报确认列明来源、绑定版本、超时限制和飞书回退�
     readTargets:[{domain:'calendar',platform:'wecom',resource:{id:'calendar-a'},sourceId:'one'}],
     delivery:{channel:'weixin',target:'me',ownerId:'wx-me',accountId:'wx-acc',generation:'wx-gen'}};
   await showDesktop(desktop,async payload=>({ok:true,value:payload.op === 'morning_preview'
-    ? {...base,text:'昨日复盘',textEn:'Yesterday’s progress',enable:{versionId:'one',fingerprint:'enable',target:'me',authorization,firstAt:'2026-11-02T00:00:00Z'}}
+    ? {...base,text:'昨日复盘',textEn:'Yesterday’s progress',enable:{versionId:'one',fingerprint:'enable',target:'me',authorization,
+      sourceLabels:[{id:'one',name:'企微原日历来源',nameEn:'WeCom calendar'}], firstAt:'2026-11-02T00:00:00Z'}}
     : payload.op === 'morning_enable' ? {...base,plan:{id:'old',active:false,schedule}} : base}));
   await click(metric('goal-brief'));
   expect(metric('morning-preview').textContent).toContain('相隔一天以上');
@@ -718,7 +719,7 @@ it('微信晨报确认列明来源、绑定版本、超时限制和飞书回退�
   await switchLanguage('en');
   expect(metric('morning-copy').textContent).toContain('Yesterday’s progress');
   expect(metric('morning-preview').textContent).toContain('This version has not been tested');
-  for (const text of ['calendar-a','wx-me','wx-acc','wx-gen','more than a day','Feishu']) {
+  for (const text of ['WeCom calendar','calendar-a','wx-me','wx-acc','wx-gen','more than a day','Feishu']) {
     expect(metric('application-access').textContent).toContain(text);
   }
   await click(metric('morning-enable'));

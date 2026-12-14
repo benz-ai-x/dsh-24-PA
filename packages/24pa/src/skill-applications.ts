@@ -17,7 +17,7 @@ import { englishSourceName, trialReport } from './skill-app-trial.js';
 type Input = Record<string, unknown>;
 type Gap = { code: 'unpublished'|'otherApps'|'grant'|'connection'|'scope'; text: string };
 type TrialGap = { domain: AppDraft['sources'][number]; text: string } &
-  ({ code: 'disabled' } | { code: 'unchecked'; name: string });
+  ({ code: 'disabled' } | { code: 'unchecked'; name: string; nameEn: string });
 type Context = { repos: Repos; binding: string; config: PaConfig; permission: string };
 interface Dependencies {
   context(): Context | null;
@@ -30,11 +30,14 @@ interface Dependencies {
 
 const labels = { calendar: '日程', todo: '待办' };
 const worker = { calendar: 'calendar', todo: 'tasks' };
+function sourceLabel(entries: Array<{ id:string; name:string }>, target: SourceTarget) {
+  const name = entries.find(entry => entry.id === target.sourceId)?.name ?? target.sourceId;
+  return { name, nameEn:englishSourceName(target, name) };
+}
 function trialGap(item: TrialGap) {
   if (item.code === 'disabled') return { ...item,
     textEn: `${item.domain === 'todo' ? 'Tasks' : 'Calendars'} are not connected or enabled. This preview skips them.` };
-  const nameEn = englishSourceName(item.name);
-  return { ...item, nameEn, textEn: `Read access to ${nameEn} has not been verified. This source was skipped.` };
+  return { ...item, textEn: `Read access to ${item.nameEn} has not been verified. This source was skipped.` };
 }
 const changed = () => new Error('应用内容、身份或安排已改变，请重新预览。');
 const builtinDraft = (): AppDraft => ({
@@ -128,13 +131,11 @@ export class SkillApplications {
       for (const source of selected) {
         const target = await this.deps.registry.storedReadTarget(source.id);
         if (target) targets.push(target);
-        else missing.push({ code:'unchecked', domain, name:source.name, text:source.name + '尚未核对读取权限，本次不读取。' });
+        else missing.push({ code:'unchecked', domain, name:source.name, nameEn:englishSourceName(source, source.name),
+          text:source.name + '尚未核对读取权限，本次不读取。' });
       }
     }
-    const permissions = targets.map(target => {
-      const name = entries.find(s => s.id === target.sourceId)?.name ?? target.sourceId;
-      return { domain: target.domain, name, nameEn: englishSourceName(name) };
-    });
+    const permissions = targets.map(target => ({ domain:target.domain, ...sourceLabel(entries, target) }));
     const fingerprint = hash(['trial', view.fingerprint, ctx.permission, ctx.config.timeZone, missing, targets.map(({ checkedAt, ...target }) => target)]);
     return { id: view.id, purpose: 'trial' as const, versionId: view.versionId, trialCount: view.trialCount, permissions, missing: missing.map(trialGap),
       targets, timeZone: ctx.config.timeZone, workspaceBinding: ctx.binding, fingerprint, usesModel: true,
@@ -169,11 +170,12 @@ export class SkillApplications {
       try { proposal = await this.deps.plans.creationPreview(form); }
       catch (error) { missing.push({code:'connection', text:(error as Error).message}); }
     }
-    if (!proposal) return { view: { ...common, fingerprint: '', existingPlanId: undefined, authorization: undefined } };
+    if (!proposal) return { view: { ...common, fingerprint: '', existingPlanId: undefined, authorization: undefined, sourceLabels: undefined } };
     if (proposal.authorization.skill.versionId !== selection.versionId) throw changed();
     const match = await applicationPlanMatch(ctx.repos, proposal, input);
     const fingerprint = hash(['enable', ctx.permission, view.fingerprint, proposal.fingerprint, common.firstAt, input.planId, input.expectedRevision]);
-    return { proposal, match, view: { ...proposal, ...common, existingPlanId: match.plan?.id, fingerprint } };
+    const sourceLabels = (proposal.authorization.readTargets ?? []).map(target => ({id:target.sourceId, ...sourceLabel(entries, target)}));
+    return { proposal, match, view: { ...proposal, ...common, sourceLabels, existingPlanId: match.plan?.id, fingerprint } };
   }
 
   preview(input: Input) {

@@ -243,7 +243,7 @@ export class SkillRuns {
   async applicationTrial(input: { workspaceBinding: string; requestId: string; hash: string;
     selection: Awaited<ReturnType<typeof captureRunSkill>>;
     report: Awaited<ReturnType<typeof import('./skill-app-trial.js').trialReport>> }) {
-    const context = this.context(input.workspaceBinding), { selection, report: { coverageEn, ...report } } = input;
+    const context = this.context(input.workspaceBinding), { selection, report: { coverageEn, sourceNamesEn: _names, ...report } } = input;
     const definition = { ...selection.definition, name: selection.name };
     const snapshot: SkillRunSnapshot = { name: selection.displayName, definition, package: selection.pkg,
       contract: skillContract(definition), tools: [], parameters: { report }, applicationTrial: { coverage: report.coverage, coverageEn },

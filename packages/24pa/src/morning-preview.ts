@@ -9,7 +9,7 @@ import { localDay } from './calendar-time.js';
 import { acceptedMessageState } from './message-proof.js';
 import { desktopBind, desktopCommit, desktopRead, type DesktopItem, type DesktopScope } from './desktop-journal.js';
 import { checkDesktopDependencies } from './desktop-work.js';
-import { englishSourceName, trialReport } from './skill-app-trial.js';
+import { trialReport } from './skill-app-trial.js';
 import { MORNING_APPLICATION, applicationSchedule, firstSend, type AppSchedule } from './skill-app-draft.js';
 import { taskPlanFingerprint as hash } from './task-plan-access.js';
 import type { TaskPlanAccess } from './task-plan-access.js';
@@ -43,7 +43,7 @@ export function morningCopy(report: Report, previous: Yesterday, english = false
   const gaps = new Set(previous.missing.map(reason => reasons[reason]));
   for (const line of english ? report.coverageEn ?? [] : report.coverage) gaps.add(line);
   for (const source of report.facts) {
-    const name = english ? englishSourceName(source.name) : source.name;
+    const name = english ? report.sourceNamesEn?.get(source.sourceId) ?? source.name : source.name;
     for (const event of source.events ?? []) {
       if (event.stale || !Number.isFinite(Date.parse(event.start))) {
         gaps.add(english ? `Unverified events from ${name} were excluded.` : name + '有未核实的日程，未列入。');
@@ -238,6 +238,7 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   const text = morningCopy(report, previous), textEn = morningCopy(report, previous, true);
   scope.active();
   const enable = check && check.purpose === 'enable' ? { target:check.authorization?.delivery?.target, authorization:check.authorization,
+    sourceLabels:check.sourceLabels,
     firstAt:check.firstAt, grant:check.grant, missing:check.missing, permissions:check.permissions, versionId:check.versionId, trialCount:check.trialCount,
     fingerprint:check.authorization && check.fingerprint ? hash([check.fingerprint,voice.fingerprint,config.budget,state.revision,item?.id]) : null,
     needsSave:!!item && hash(stored) !== hash(schedule) } : null;
