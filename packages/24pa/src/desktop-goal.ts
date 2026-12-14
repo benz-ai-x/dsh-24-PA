@@ -1,4 +1,4 @@
-import { accounts, actionBoundary, connect, deliveryCandidates, deliveryInstruction, deliveryScope, documentAccess, explicitDelivery, inConnectionList, isAppList, lookup, negative, oneOff, polite, readRestrictions, remainingRequest, retainedBrief, sending, sendsVoiceVersion, separateRestrictions, skipVoice, textOnly } from './request-scope.js';
+import { accounts, actionBoundary, connect, deliveryCandidates, deliveryInstruction, deliveryScope, documentAccess, explicitDelivery, inConnectionList, isAppList, lookup, negative, oneOff, polite, readRestrictions, remainingRequest, retainedBrief, sending, sendsVoiceVersion, separateRestrictions, skipVoice, stopVoiceBrief, textOnly, voiceStopBoundary } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
@@ -180,19 +180,21 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
     const time = suggestedTime(timing);
     const repeat = /工作日|周一至周五|\b(?:weekdays?|workdays?)\b/i.test(timing) ? 'weekdays'
       : /每天|每日|每早|\b(?:daily|every day|every morning)\b/i.test(timing) ? 'daily' : undefined;
-    const instructions = positive.map(deliveryInstruction);
+    const instructions = clauses.map(deliveryInstruction).filter(c => !negative.test(c) && !status.test(c))
+      .flatMap(c => c.split(voiceStopBoundary));
     const delivery = instructions.flatMap(deliveryCandidates).findLast(c => sourceOf(c) && (brief.test(c) && /发|送|推|接收|\b(?:send|deliver|to|on)\b/i.test(c)
       || retainedBrief.test(c) || /改(?:为|成)?(?:发|推送|投递)|\binstead\b/i.test(c) && sending.test(c)));
     // Keep exclusions with the draft. Missing recipient information alone
     // would let a notification preference reintroduce an excluded channel.
-    const { excluded: excludedChannels, retainedInbox } = deliveryScope(clauses);
-    const target = sourceOf(retainedInbox ?? delivery ?? '');
+    const destination = sourceOf(delivery ?? '');
+    const { excluded: excludedChannels, retainedInbox } = deliveryScope(clauses, destination);
+    const target = retainedInbox ? sourceOf(retainedInbox) : destination;
     // An audition is independent of the last requested delivery format.
     let listen = false, spoken = false;
     for (const action of instructions.flatMap(c => c.split(actionBoundary))) {
       const choice = action.trim().replace(polite, '');
       if (skipVoice.test(choice)) listen = spoken = false;
-      else if (textOnly.test(choice)) spoken = false;
+      else if (textOnly.test(choice) || stopVoiceBrief.test(choice)) spoken = false;
       else if (/语音|朗读|播报|\b(?:audio|voice|spoken)\b/i.test(choice)) {
         if (choice.includes('试听')) {
           listen = true;
