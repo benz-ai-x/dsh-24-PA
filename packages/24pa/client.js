@@ -6811,7 +6811,7 @@ window.__ModuleLoader__.load({
           .pa24-app-nav b{background:var(--pa-brand);color:var(--pa-surface);font-size:12px;padding:0 6px;border-radius:12px}
           .pa24-shell .pa24-desk-actions{margin:12px clamp(16px,3cqw,40px)}
           .pa24-shell .pa24-desk-rail{padding:24px clamp(15px,2cqw,26px);border-left:1px solid var(--pa-line);background:var(--pa-surface);min-height:calc(100vh - 66px)}
-          .pa24-shell .pa24-desk-body{width:calc(100% - clamp(32px,6cqw,88px));max-width:815px;margin:auto;padding:clamp(20px,3.5vh,40px) 0;gap:16px}
+          .pa24-shell .pa24-desk-body{width:calc(100% - clamp(32px,6cqw,88px));max-width:815px;margin:0 auto;align-self:start;padding:clamp(20px,3.5vh,40px) 0;gap:16px}
           .pa24-shell .pa24-desk{grid-template-columns:minmax(0,1fr) clamp(244px,25%,332px);max-width:1510px;margin:auto;gap:0}
           .pa24-shell .pa24-desk-body h2{font-size:clamp(21px,2.4cqw,28px);letter-spacing:-.025em}
           @container(max-width:940px){.pa24-shell .pa24-top{gap:4px}.pa24 .pa24-top button{padding:6px;font-size:13px}.pa24 .pa24-top button svg{display:none}}
@@ -6854,7 +6854,19 @@ window.__ModuleLoader__.load({
           .pa24-app-entry{border-bottom:1px solid var(--pa-line);gap:6px;padding:12px 0}
           .pa24-app-entry button{justify-content:flex-start;text-align:left;white-space:normal}
           .pa24-app-entry small{color:var(--pa-muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-          .pa24-app-columns>.pa24-desk-box:first-child{max-height:65vh;overflow:auto}
+          .pa24-app-grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,294px),1fr))}
+          .pa24 .pa24-app-entry{display:flex;flex-direction:column;gap:12px;min-width:0;border:1px solid var(--pa-line);border-radius:15px;background:var(--pa-surface);padding:16px}
+          .pa24 .pa24-app-entry>.pa24-row:last-child{margin-top:auto;gap:6px}
+          .pa24 .pa24-app-entry button{padding:6px 9px;font-size:13px;min-height:32px}
+          .pa24 .pa24-app-entry button:first-child{font-size:15px;font-weight:600;border-color:transparent}
+          .pa24 .pa24-app-entry .pa24-row button:first-child{font-size:13px;color:var(--pa-brand);background:var(--pa-blue-bg)}
+          .pa24-app-columns>.pa24-catalog{max-height:75vh;overflow:auto;padding:4px;position:sticky;top:78px}
+          .pa24-catalog{min-width:0;display:grid;gap:14px}
+          .pa24-app-library .pa24-studio{padding:20px;background:var(--pa-surface);border:1px solid var(--pa-line);border-radius:16px}
+          .pa24-app-library .pa24-studio h3{font-size:18px}
+          .pa24-app-library .pa24-desk-box:has([data-testid=studio-request]){background:linear-gradient(120deg,var(--pa-blue-bg),var(--pa-surface))}
+          @container(max-width:780px){.pa24-app-columns{grid-template-columns:1fr}.pa24-app-columns>.pa24-catalog{position:static;max-height:340px}}
+
           .pa24-desk{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(320px,1fr);align-items:start;gap:18px}
           .pa24-desk-column{min-width:0;display:grid;gap:14px}
           .pa24-desk-box{min-width:0;padding:18px;border:1px solid var(--pa-line);border-radius:15px;background:var(--pa-surface);display:grid;gap:12px;overflow-wrap:anywhere}
@@ -7456,7 +7468,7 @@ window.__ModuleLoader__.load({
         const morningSkillId = 'builtin:daily-planning';
         const scheduleAccount = schedule => ['weixin','wecom'].includes(schedule?.channel) ? schedule.channel : 'feishu';
         const trialCountLabel = count => count ? L('已试运行 ', 'Trial runs ') + count : L('此版本尚未试运行', 'This version has not been tested');
-        const reportExample = () => L('每周五下午五点，帮我把这周的日程和待办整理成工作周报，发到飞书',
+        const reportExample = () => L('每周五下午五点，把这周的日程和待办整理成工作周报，发到飞书',
           'Every Friday at 5 pm, prepare a weekly report from my calendar and tasks and send it to me on Feishu.');
         function SkillSchedule({ schedule, change, tz, disabled, fixed = false, defaultChannel = 'none' }) {
           const update = patch => change({ ...schedule, ...patch });
@@ -7659,10 +7671,41 @@ window.__ModuleLoader__.load({
             builtin && h(MorningPreview, { helpers, key:app.desktopId || 'builtin', item:app.desktopId && { id:app.desktopId } }));
         }
 
+        const belongsToSkill = (run,id) => !id || run.skill_id === id || 'managed:' + run.skill_id === id;
+        function ApplicationCard({ helpers, entry, open, disabled, selected }) {
+          const morning = entry.id === morningSkillId, editable = morning || entry.applicationEditor;
+          const { overview } = helpers;
+          const counts = overview?.counts?.find(r => r.skill_id === entry.id);
+          const active = overview?.active?.filter(run => belongsToSkill(run,entry.id));
+          const name = morning ? L('工作晨报','Morning brief') : entry.name;
+          const scope = morning ? L('只读日程、到期待办和昨日进展，整理今天的安排。','Summarize events, due tasks and yesterday’s progress.')
+            : entry.applicationSources?.length ? L('只读','Read only') + ' · ' + entry.applicationSources.map(source =>
+              source === 'calendar' ? L('日程','Calendar') : L('待办','Tasks')).join(' · ') : entry.description || entry.name;
+          const kind = entry.source === 'managed' || entry.applicationEditor ? L('个人','Personal')
+            : morning || entry.id.startsWith('builtin:') ? L('内置','Built in') : L('已安装','Installed');
+          const detail = () => editable ? open({id:entry.id}) : helpers.openCard('skills',null,{skillId:entry.id});
+          return h('article',{className:'pa24-app-entry','data-testid':'app-card-' + entry.id},
+            h('button',{type:'button',disabled,'aria-pressed':selected,'data-testid':morning?'studio-morning':undefined,onClick:detail},
+              tile(morning?'sunrise':'blocks',morning?'amber':'blue'),name),
+            h('div',{className:'pa24-row'},badge(kind,morning?'amber':'blue'),
+              (entry.unpublished || entry.managedStatus === 'draft') && badge(L('草稿','Draft'),'neutral'),
+              entry.managedStatus === 'disabled' && badge(L('已停用','Disabled'),'amber'),
+              entry.status === 'error' && badge(L('需要修复','Needs repair'),'danger')),
+            h('p',{className:'pa24-muted'},scope),
+            h('small',null,active && overview.counts
+              ? L('定时已启用 ','Enabled ') + (counts?.enabled ?? 0) + L(' 项 · 正在运行 ',' · Running ') + active.length
+                + (counts?.blocked ? L(' · 受阻 ',' · Blocked ') + counts.blocked : '')
+              : L('定时和运行状态待核对','Schedule and run status unknown')),
+            h('div',{className:'pa24-row'},
+              editable && deskButton(L('试运行','Try'),() => open({id:entry.id},'trial'),{disabled,'data-testid':'app-try-' + entry.id}),
+              editable && deskButton(L('设置定时','Schedule'),() => open({id:entry.id},'schedule'),{disabled,'data-testid':'app-schedule-' + entry.id}),
+              !editable && deskButton(L('查看详情','View details'),detail,{disabled}),
+              deskButton(L('任务与运行','Tasks and runs'),() => helpers.openTaskCenter(entry.id),{className:'pa24-quiet','data-testid':'app-tasks-' + entry.id})));
+        }
         function SkillLibrary({ helpers, model, view }) {
           const binding = helpers.state.workspaceBinding;
           const [catalog,reload] = useRpc('skills.catalog',{workspaceBinding:binding},[binding,view.tick]);
-          const [query,search] = React.useState('');
+          const query = view.query || '', search = value => model.update({query:value});
           const entries = catalog.data?.workspaceBinding === binding ? catalog.data.entries : [];
           const run = async fn => {
             if (model.getSnapshot().busy || helpers.offline) return;
@@ -7673,12 +7716,27 @@ window.__ModuleLoader__.load({
           };
           const edit = (app, dirty) => model.update({ app, dirty:view.dirty || dirty, scheduleDirty:true, preview:null,
             checked:null, error:'', note:'', runId:null, planId:null, changeId:crypto.randomUUID() });
-          const open = args => run(async () => {
+          const open = (args, purpose) => run(async () => {
             if ((view.dirty || view.scheduleDirty) && !window.confirm(L('切换会放弃尚未保存的修改，继续吗？','Discard unsaved edits and switch?'))) return;
             const app = await rpc('apps.compose', { workspaceBinding:binding,...args });
             if (app.oneOff) { model.update({ note:L('这是一次性交办，已放回输入框，请核对后交办。','Review this one-time request in the composer.') });
               helpers.compose(args.text); return; }
-            model.update({ app, preview:null, checked:null, request:'', dirty:!app.id, scheduleDirty:false, runId:null, planId:null, changeId:crypto.randomUUID() });
+            let preview = null;
+            if (purpose === 'trial') {
+              const trial = { id:app.id, versionId:app.versionId, purpose };
+              const value = await rpc('apps.preview',{workspaceBinding:binding,...trial});
+              preview = {...value,args:trial,requestId:crypto.randomUUID()};
+            }
+            model.update({ app, preview, checked:null, request:'', dirty:!app.id, scheduleDirty:false, runId:null, planId:null, changeId:crypto.randomUUID() });
+            setTimeout(() => {
+              const target = document.querySelector(purpose === 'trial' ? '[data-testid="studio-preview"]' :
+                purpose === 'schedule' ? '[data-testid="studio-editor"] [data-testid="studio-time"],[data-testid="studio-editor"] [data-testid="morning-preview"]' :
+                '[data-testid="studio-editor"]');
+              if (target) {
+                if (target.tagName === 'SECTION') target.tabIndex = -1;
+                target.focus({preventScroll:true}); target.scrollIntoView({block:'nearest'});
+              }
+            },0);
           });
           const request = view.request || '';
           const rank = entry => entry.id === morningSkillId ? 0 : entry.applicationEditor ? 1 : 2;
@@ -7687,39 +7745,30 @@ window.__ModuleLoader__.load({
           const disabled = helpers.offline || view.busy;
           return h('section', { className:'pa24-app-library', 'data-testid':'skill-library' },
             h('div', { className:'pa24-row pa24-between' }, h('h2', { id:'desk-title' }, L('应用列表','Apps')),
-              deskButton(L('管理 Skill 文件与版本','Manage files and versions'), () => helpers.openCard('skills'))),
+              h('div',{className:'pa24-row'},
+                deskButton(L('新建 Skill','New Skill'),() => document.querySelector('[data-testid="studio-request"]')?.focus(),{'data-testid':'studio-new'}),
+                deskButton(L('账号与授权','Accounts and permissions'),() => helpers.openApps(),{'data-testid':'nav-accounts'}),
+                deskButton(L('管理 Skill 文件与版本','Manage files and versions'), () => helpers.openCard('skills')))),
             h('div', { className:'pa24-desk-box' },
+              h('h3',null,icon('spark'),' ',L('让24私助开发一个 Skill','Ask 24PA to create a Skill')),
               h('label', null, L('想让24私助长期帮你做什么？','What would you like 24PA to do regularly?'),
                 h('textarea', { 'data-testid':'studio-request', rows:2, maxLength:4000, value:request, placeholder:reportExample(),
                   onChange:e => model.update({request:e.target.value}), disabled:view.busy })),
               h('div', { className:'pa24-row' },
                 deskButton(L('填入周报例句','Try a weekly report'), () => model.update({request:reportExample()}), { 'data-testid':'studio-example', disabled:view.busy }),
                 deskButton(L('生成 Skill 草稿','Draft a skill'), () => open({text:request.trim()}),
-                  { 'data-testid':'studio-compose',disabled:disabled || !request.trim() }))),
+                  { 'data-testid':'studio-compose',className:'pa24-primary',disabled:disabled || !request.trim() }))),
             view.error && h('p', { role:'alert',className:'pa24-error' },view.error),
             (view.note || view.busy) && h('p',{role:'status',className:'pa24-note'},view.busy ? L('正在核对…','Checking…') : view.note),
-            h('div',{className:'pa24-app-columns'},
-              h('section',{ className:'pa24-desk-box' },
+            h('div',{className:view.app ? 'pa24-app-columns' : ''},
+              h('section',{ className:'pa24-catalog' },
+                h('h3',null,L('我的应用','My apps'),' · ',visible.length),
                 h('label', null, L('查找应用','Search apps'), h('input',{type:'search','data-testid':'studio-search',value:query,onChange:e=>search(e.target.value)})),
                 catalog.status === 'loading' ? h('p',{role:'status'},L('读取应用中…','Loading apps…'))
                   : catalog.error ? h('div',{role:'alert'},catalog.error,deskButton(L('重试','Retry'),reload,{'data-testid':'studio-retry'}))
                   : !visible.length ? h('p',null,L('没有匹配的应用。','No matching apps.'))
-                  : visible.map(entry => h('div',{key:entry.id,className:'pa24-app-entry'},
-                    h('button',{ type:'button',disabled, 'aria-pressed':view.app?.id === entry.id,
-                      'data-testid':entry.id === morningSkillId ? 'studio-morning' : undefined,
-                      onClick:() => entry.id === morningSkillId || entry.applicationEditor ? open({id:entry.id})
-                        : helpers.openCard('skills',null,{skillId:entry.id}) },
-                      icon(entry.id === morningSkillId ? 'sunrise' : 'blocks'),
-                      entry.id === morningSkillId ? L('工作晨报','Morning brief') : entry.name),
-                    h('small',null, entry.id === morningSkillId ? L('内置 · 试用不会启用定时','Built in · Trial keeps scheduling off')
-                      : entry.managedStatus && ({draft:L('草稿','Draft'),enabled:L('可用','Available'),disabled:L('已停用','Disabled')})[entry.managedStatus] || entry.description || entry.id),
-                    deskButton(L('任务与运行','Tasks and runs'), () => helpers.openTaskCenter(entry.id), {className:'pa24-quiet'})))),
-              view.app ? h(SkillEditor,{helpers,model,view,run,edit}) :
-                h('section',{className:'pa24-desk-box'},
-                  h('h3',null,L('先试工作晨报','Try a morning brief')),
-                  h('p',null,L('核对今天的日程、到期待办和昨天的进展。试运行的结果只留在工作区。',
-                    'Review today’s calendar, due tasks and yesterday’s progress. Trial results stay here.')),
-                  deskButton(L('查看工作晨报','Open morning brief'),()=>open({id:morningSkillId}),{disabled}))));
+                  : h('div',{className:'pa24-app-grid'},visible.map(entry => h(ApplicationCard,{ key:entry.id,entry,helpers,open,disabled,selected:view.app?.id === entry.id })))),
+              view.app && h(SkillEditor,{helpers,model,view,run,edit,key:view.app.id || 'new'})));
         }
 
         function TaskCenter({ helpers, view, model }) {

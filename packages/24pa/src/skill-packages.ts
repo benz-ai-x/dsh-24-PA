@@ -92,9 +92,12 @@ export class SkillPackages {
       const base = { id: `managed:${entry.id}`, name: entry.display_name, internalName: entry.name, source: 'managed' as const, managedStatus: entry.status };
       try {
         const version = await this.version(ctx, entry, entry.draft_version);
+        const application = version.definition?.metadata?.application as { version?: number; draft?: { sources?: unknown } } | undefined;
+        const sources = application?.draft?.sources;
         return { ...base,
-        ...((version.definition?.metadata?.application as { version?: number } | undefined)?.version === 1
-          && !['disabled', 'deleted'].includes(entry.status) ? { applicationEditor: true } : {}),
+        ...(application?.version === 1 && !['disabled', 'deleted'].includes(entry.status)
+          ? { applicationEditor: true, unpublished: entry.active_version !== version.id,
+            applicationSources: Array.isArray(sources) ? sources.filter(s => s === 'calendar' || s === 'todo') : [] } : {}),
         status: version.validation_error ? 'error' as const : 'loaded' as const, error: version.validation_error,
         description: version.definition?.description ?? '未完成草稿', verification: await ctx.repo.verification(entry.id, version.id),
         type: this.type(version.definition), track: String(version.definition?.metadata?.track ?? 'agent') };
