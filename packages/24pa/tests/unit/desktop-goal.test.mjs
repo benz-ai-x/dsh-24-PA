@@ -90,7 +90,15 @@ it('另选晨报渠道不增加接入或读取步骤', () => {
   ]);
 });
 
-it.each(['飞书连接正常吗？','我暂时不准备接入飞书和企微','企微接入正常不正常？','Is Feishu connected?'])(
+it.each(['每天早上八点发晨报，别发到飞书，改发到企微',
+  '每天早上八点发晨报到飞书，别发到飞书，改发到企微',
+  'Send a morning brief at 8 am daily, not to Feishu, send it to WeCom instead.'])(
+  '明确改发至企微时保留飞书排除项 · %s', text => {
+    expect(parse(text)).toMatchObject([{kind:'brief', time:'08:00', repeat:'daily', target:'wecom', excludedChannels:['feishu']}]);
+  });
+
+it.each(['飞书连接正常吗？','我暂时不准备接入飞书和企微','企微接入正常不正常？','Is Feishu connected?',
+  '飞书已接入吗？','企微已连接吗？','飞书和企微已绑定吗？','Is Feishu set up?', 'Has WeCom been set up?'])(
   '询问运行情况和明确拒绝不生成接入步骤 · %s', text => expect(parse(text)).toEqual([]));
 
 it.each(['每天早上八点发晨报，不向飞书发送','每天早上八点发晨报，不使用飞书','每天早上八点发晨报，别发到飞书'])(
@@ -99,6 +107,7 @@ it.each(['每天早上八点发晨报，不向飞书发送','每天早上八点�
   });
 
 it.each(['帮我查企微日程和待办，不查待办','帮我查企微日程和待办，待办不要读',
+  '只查企微日程，不用发消息', '只查今天的企微日程，不用推送',
   'Check my WeCom calendar and tasks, but skip the tasks.'])('后文排除同时约束预览和本人会话的一次读取 · %s', text => {
   expect(titles(text)).toEqual(['calendar']);
   expect(asksForWecomRead(text,'todo')).toBe(false);
@@ -107,4 +116,18 @@ it.each(['帮我查企微日程和待办，不查待办','帮我查企微日程�
 
 it('把原型的个人定制晨报交给应用编辑器，避免普通晨报覆盖选定资料和工作区内保存', () => {
   expect(parse('每天早上八点，帮我做一份只看日程的晨报，留在工作区。')).toEqual([]);
+});
+
+it.each(['帮我接入飞书和企微，不要飞书', '帮我接入飞书和企微，不接飞书', '接入企微和飞书，飞书除外', 'Connect Feishu and WeCom, except Feishu.'])(
+  '后置账号限制可只写平台名 · %s', text => expect(titles(text)).toEqual(['wecom']));
+
+it.each(['帮我查企微日程和待办，不用发给我','帮我查企微日程和待办，不用企微发给我','Check my WeCom calendar and tasks, do not send results.'])(
+  '拒绝外发保留已经指定的一次只读范围 · %s', text => {
+    expect(titles(text)).toEqual(['calendar','todo']);
+    for (const service of ['calendar','todo']) expect(asksForWecomRead(text,service)).toBe(true);
+  });
+it('排除账号同时撤回对应的读取提议', () => {
+  const text = '帮我查企微日程和待办，不要企微';
+  expect(titles(text)).toEqual([]);
+  expect(asksForWecomRead(text,'calendar')).toBe(false);
 });

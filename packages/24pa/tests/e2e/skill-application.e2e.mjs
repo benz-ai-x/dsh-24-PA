@@ -90,6 +90,13 @@ it('S58–S60 真实晨报与周报，草稿只读试用、发布、启用、页
   expect((await api('apps.compose', { id: morning })).fingerprint).toBe(original.fingerprint);
   const text = '每周五下午五点，帮我把这周的日程和待办整理成工作周报，发到飞书';
   expect((await api('apps.compose', { text: '明天提醒我提交周报' })).oneOff).toBe(true);
+  const partial = await api('apps.compose', { text: '每周五把日程和待办整理成周报，别发到飞书' });
+  expect(partial.schedule).toBeNull();
+  const localOnly = await action({ op: 'save', draft: partial.draft, schedule: null });
+  const reopened = await api('apps.compose', { id: localOnly.id });
+  expect(reopened.draft.scheduleDefaults).toEqual({ repeat: 'weekly', weekdays: [5], channel: 'none' });
+  expect(reopened.schedule).toBeNull();
+  expect((await api('plans')).total).toBe(0);
   const proposed = await api('apps.compose', { text });
   expect(proposed.schedule).toMatchObject({ time: '17:00', channel: 'feishu', weekdays: [5] });
   const draft = { ...proposed.draft, sources: ['todo'], steps: '只汇总待办，标注还需跟进的事项。' };

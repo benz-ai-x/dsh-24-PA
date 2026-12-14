@@ -289,6 +289,29 @@ it('首次交办预览和暂缓只改变当前目标，重开 SQLite 恢复原�
   }
 });
 
+it('个人 Skill 交给编辑器，工作区与本人会话均不生成普通晨报或接入步骤', async () => {
+  const initial = await read();
+  for (const text of [
+    '制作一份只看日程的晨报', '每天早上八点，帮我制作一份只看日程的晨报，留在工作区。',
+    '每天早上八点，帮我做一份只看日程的晨报，留在工作区。',
+    '定制一个每天早上八点的晨报', '创建一个只看日程的工作日晨报应用',
+    '帮我做一个每周五发到飞书的周报 Skill', '每周五只用飞书查日程和文档做周报',
+    'Customize a morning brief using only my calendar.', 'Make a daily morning brief using only my calendar.',
+    'Make a Skill that sends my weekly report to Feishu every Friday.',
+  ]) {
+    const result = await panel(initial, 'goal_preview', { text });
+    expect(result, text).toMatchObject({ steps: [], personalSkill: true, external: false });
+    expect(await say(text, { action:'desktop_goal' })).toEqual(result);
+  }
+  for (const text of ['你好', '飞书已接入吗？', '明天提醒我写周报', '一次性制作一份晨报',
+    '不要制作晨报', '示例：创建一个周报 Skill', 'Remind me to submit the weekly report tomorrow.']) {
+    const result = await panel(initial, 'goal_preview', { text });
+    expect(result.steps, text).toEqual([]);
+    expect(result.personalSkill, text).not.toBe(true);
+  }
+  expect(await read()).toEqual(initial);
+});
+
 it('同一份本人预览可以回到工作区取消和确认，确认前只读，取消后旧卡失效', async () => {
   const initial = await read();
   const goal = { action: 'desktop_goal' };

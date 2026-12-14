@@ -7684,14 +7684,14 @@ window.__ModuleLoader__.load({
         const trialCountLabel = count => count ? L('已试运行 ', 'Trial runs ') + count : L('此版本尚未试运行', 'This version has not been tested');
         const reportExample = () => L('每周五下午五点，把这周的日程和待办整理成工作周报，发到飞书',
           'Every Friday at 5 pm, prepare a weekly report from my calendar and tasks and send it to me on Feishu.');
-        function SkillSchedule({ schedule, change, tz, disabled, fixed = false, defaultChannel = 'none' }) {
+        function SkillSchedule({ schedule, change, tz, disabled, fixed = false, defaults, defaultChannel = 'none' }) {
           const update = patch => change({ ...schedule, ...patch });
           const labels = [['none', L('只保存在工作区', 'Workspace only')], ['feishu', L('飞书本人', 'Me on Feishu')],
             ['wecom', L('企微本人', 'Me on WeCom')], ['weixin', L('微信本人', 'Me on WeChat')]];
           return h('fieldset', { disabled, className: 'pa24-app-fields' },
             h('legend', null, L('定时任务草稿', 'Proposed schedule')),
             !schedule ? deskButton(L('添加定时安排', 'Add schedule'), () => change({ repeat: 'weekdays', time: '08:00',
-              weekdays: [1,2,3,4,5], channel: defaultChannel, voice: false, timeZone: tz })) :
+              weekdays: [1,2,3,4,5], channel: defaultChannel, voice: false, timeZone: tz, ...defaults }), {'data-testid':'studio-add-schedule'}) :
               h(React.Fragment, null,
                 h('div', { className: 'pa24-row' },
                   h('label', null, L('重复', 'Repeat'), h('select', { value: schedule.repeat, onChange: e =>
@@ -7872,7 +7872,7 @@ window.__ModuleLoader__.load({
                 const value = await rpc('apps.compose',{ workspaceBinding:binding,draft,schedule });
                 model.update({ checked:value.markdown });
               }) : h('pre', { className:'pa24-json' }, view.checked || app.markdown)),
-            !builtin && h(SkillSchedule, { schedule, change:setSchedule, disabled:busy, tz:helpers.tz, defaultChannel:helpers.config.preferences?.notify ?? 'none' }),
+            !builtin && h(SkillSchedule, { schedule, defaults:draft.scheduleDefaults, change:setSchedule, disabled:busy, tz:helpers.tz, defaultChannel:helpers.config.preferences?.notify ?? 'none' }),
             h('div', { className:'pa24-row' },
               !builtin && button('save',L('只存草稿','Save draft'),save, persisted && !view.scheduleDirty),
               button('try', persisted ? L('预览试运行','Review trial') : L('存草稿并预览试运行','Save draft and review trial'), () => review('trial')),
@@ -8148,8 +8148,7 @@ window.__ModuleLoader__.load({
                 setTimeout(() => document.querySelector('[data-testid="goal-preview"]')?.focus(),0);
                 return;
               }
-              if (/周报|weekly report|(?:开发|制作|新建|创建|定制|做个|做一[个份]).{0,12}(?:应用|skill|晨报)/i.test(text)
-                  && !/提醒我|一次性|明天|remind me|tomorrow|one.off/i.test(text)) {
+              if (result.personalSkill) {
                 if (await helpers.draftApp(text.trim())) { setText(''); return; }
               }
               const response = await session.send(text.trim());

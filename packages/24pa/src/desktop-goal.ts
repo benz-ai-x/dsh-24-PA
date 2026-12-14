@@ -1,4 +1,4 @@
-import { channels, deliveryExclusions, negative } from './request-scope.js';
+import { channels, deliveryExclusions, negative, sending } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
@@ -21,9 +21,12 @@ const tasks = /待办|任务|\b(?:to-?dos?|tasks?)\b/i;
 const brief = /晨报|早报|\b(?:morning|daily|feishu|lark|wecom) brief(?:ing)?\b/i;
 const recurring = /工作日|每天|每日|每早|周一至周五|定时|\b(?:weekdays?|workdays?|daily|every day|every morning|recurring)\b/i;
 const deferred = /稍后|以后再接|暂缓|先跳过|\blater\b/i;
-const status = /正常|是否可用|能用吗|可用了?吗|状态|现状|进度|情况|是否|是不是|有没有|好了没|了[吗么没]|(?:接入|接上|接通|连接|连上|绑定|配置)好?没(?:有)?|已经|怎么样|如何|怎么|指南|教程|能否接|\b(?:status|already|whether|check if|how (?:can|do|to)|(?:is|are) .*(?:ready|connected|working|available)|(?:did|have|has) (?:you|we|i) (?:connect|link|set up))\b/i;
+const status = /正常|是否可用|能用吗|可用了?吗|状态|现状|进度|情况|是否|是不是|有没有|好了没|了[吗么没]|(?:接入|接上|接通|连接|连上|绑定|配置)好?没(?:有)?|已(?:经|接入|接上|接通|连接|连上|绑定|配置)|怎么样|如何|怎么|指南|教程|能否接|\b(?:status|already|whether|check if|how (?:can|do|to)|(?:is|are|has|have) .*(?:ready|connected|working|available|set up|linked)|(?:did|have|has) (?:you|we|i) (?:connect|link|set up))\b/i;
 const otherDate = /明天|昨天|后天|明日|昨日|周[一二三四五六日]|下周|本周|下月|\d+月\d+日|\b(?:tomorrow|yesterday|week|next month)\b/i;
-const otherWork = /做(?:个|一[个份]).{0,12}(?:应用|晨报|skill)|周报|提醒我|一次性|临时|创建|新建|新增|添加|改期|取消日程|安排.{0,8}(?:会议|讨论|见面)|记一|写入|删除|同步到|定制|开发|试送|试发|暂停|停用|恢复|预览|\b(?:weekly (?:work )?reports?|remind me|one.off|create|update|delete|reschedule|preview|pause|resume)\b/i;
+const weeklyReport = /周报|\bweekly (?:work )?reports?\b/i;
+const customize = /开发|制作|新建|创建|定制|做(?:个|一[个份])|\b(?:make|build|create|customi[sz]e|personali[sz]e|custom)\b/i;
+const oneOff = /提醒我|一次性|临时|明天|\b(?:remind me|tomorrow|one[ -](?:off|time))\b/i;
+const otherWork = /创建|新建|新增|添加|改期|取消日程|安排.{0,8}(?:会议|讨论|见面)|记一|写入|删除|同步到|定制|开发|试送|试发|暂停|停用|恢复|预览|\b(?:create|update|delete|reschedule|preview|pause|resume)\b/i;
 
 export function environmentQuestion(text: string) {
   return /环境|配置|安装|接入|连接|\b(?:setup|environment|installation|connection)\b/i.test(text)
@@ -42,13 +45,32 @@ function sourceOf(clause: string) {
   return options.length === 1 ? options[0] : undefined;
 }
 
+// Both entries defer a personal Skill to the editor, before inferring a
+// standard morning brief or a one-time account read from the same words.
+export function desktopRoute(raw: unknown) {
+  if (typeof raw !== 'string') return 'other';
+  const text = raw.trim();
+  try { requireInstruction({ id: '', text }); } catch { return 'other'; }
+  if (oneOff.test(text) || environmentQuestion(text)) return 'other';
+  if (clausesOf(text).some(c => !negative.test(c) && !status.test(c) &&
+      (weeklyReport.test(c) || customize.test(c) && (brief.test(c) || /应用|skill|\bapps?\b/i.test(c))))) return 'personalSkill';
+  return otherWork.test(text) || weeklyReport.test(text) ? 'other' : 'goal';
+}
+
 const readDomains = { calendar, todo: tasks };
 type Domain = keyof typeof readDomains;
 const domains = Object.keys(readDomains) as Domain[];
 
+// Interpret a named account exclusion in both setup and read previews. A
+// restriction on delivery alone never withdraws a separate read request.
+function accountExclusion(clause: string) {
+  return negative.test(clause) && !sending.test(clause)
+    && !domains.some(key => readDomains[key].test(clause));
+}
+
 function requestedReads(clauses: string[], requireLookup = false) {
   const result = new Set<string>();
-  const exclusions = clauses.filter(c => negative.test(c));
+  const exclusions = clauses.filter(c => negative.test(c) && !sending.test(c));
   for (const clause of clauses) {
     const source = sourceOf(clause);
     if (!source || negative.test(clause) || otherDate.test(clause) || status.test(clause)) continue;
@@ -56,10 +78,10 @@ function requestedReads(clauses: string[], requireLookup = false) {
     for (const domain of domains) {
       if (!readDomains[domain].test(clause)) continue;
       if (exclusions.some(c => {
-        const platform = sourceOf(c);
-        if (platform && platform !== source) return false;
-        if (domains.some(key => readDomains[key].test(c))) return readDomains[domain].test(c);
-        return (platform === source || !appsIn(c).length) && (lookup.test(c) || connect.test(c) || use.test(c));
+        const accounts = appsIn(c);
+        if (accounts.length && !accounts.includes(source)) return false;
+        if (!accountExclusion(c)) return readDomains[domain].test(c);
+        return accounts.length > 0 || lookup.test(c) || connect.test(c);
       })) continue;
       result.add(source === 'feishu' ? 'feishu-' + domain : domain);
     }
@@ -69,8 +91,7 @@ function requestedReads(clauses: string[], requireLookup = false) {
 
 // The broader setup grammar is never sufficient to run a connector probe.
 export function asksForWecomRead(text: string, service: string) {
-  if (otherWork.test(text) || environmentQuestion(text) || !domains.some(key => key === service)) return false;
-  requireInstruction({ text, id: '' });
+  if (desktopRoute(text) !== 'goal' || !domains.some(key => key === service)) return false;
   return requestedReads(clausesOf(text), true).has(service);
 }
 
@@ -82,10 +103,8 @@ export function goalTimeChange(text: string) {
 /** Build only local, separately deferrable items. No item grants access.
  * Calendar and todo retain their historical WeCom-only meaning in SQLite. */
 export function desktopGoal(raw: unknown, request: string, choosingAccounts = false): DesktopItem[] {
-  if (typeof raw !== 'string') return [];
+  if (typeof raw !== 'string' || desktopRoute(raw) !== 'goal') return [];
   const text = raw.trim();
-  try { requireInstruction({ id: request, text }); } catch { return []; }
-  if (otherWork.test(text) || environmentQuestion(text) || /^(?:不要接入|不要连接|不接入|别接入|do not connect|don['’]t connect)\s*[。！!.]?$/i.test(text)) return [];
   const selected = new Set<Account>();
   const later = new Set<Account>();
   const clauses = clausesOf(text);
@@ -115,7 +134,7 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
     }
   }
   for (const clause of clauses) {
-    if (negative.test(clause) && (connect.test(clause) || use.test(clause)))
+    if (accountExclusion(clause))
       for (const app of appsIn(clause)) selected.delete(app);
   }
   // A platform-specific read already includes its identity check. A separate
@@ -129,7 +148,8 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
     const time = suggestedTime(timing);
     const repeat = /工作日|周一至周五|\b(?:weekdays?|workdays?)\b/i.test(timing) ? 'weekdays'
       : /每天|每日|每早|\b(?:daily|every day|every morning)\b/i.test(timing) ? 'daily' : undefined;
-    const delivery = positive.find(c => brief.test(c) && /发|送|推|接收|\b(?:send|deliver|to|on)\b/i.test(c));
+    const delivery = positive.findLast(c => sourceOf(c) && (brief.test(c) && /发|送|推|接收|\b(?:send|deliver|to|on)\b/i.test(c)
+      || /改(?:为|成)?(?:发|推送|投递)|\binstead\b/i.test(c) && sending.test(c)));
     // Keep exclusions with the draft. Missing recipient information alone
     // would let a notification preference reintroduce an excluded channel.
     const excludedChannels = deliveryExclusions(clauses);

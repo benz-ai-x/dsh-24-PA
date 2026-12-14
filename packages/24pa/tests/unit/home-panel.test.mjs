@@ -2,6 +2,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { Window } from 'happy-dom';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
+import { composeRequest } from '../../lib/skill-app-draft.js';
 
 let React, act, createRoot, win, root, container, requests, binding, scenario, poll, homePoll, meetingPoll, delayCalendar, releaseCalendar, language, localeListener, localeSnapshot;
 const zone = 'Asia/Shanghai';
@@ -690,6 +691,36 @@ it('接入请求与原生预览共用编号，修改和取消均不提交，改�
   expect(deskRequests().at(-1)).toMatchObject({confirm:true,text:'个人微信，九点发晨报',requestId:'owner-1'});
   expect(metric('goal-progress')).toBeTruthy();
 });
+it.each(['Customize a morning brief using only my calendar.', '帮我做一个每周五发到飞书的周报 Skill'])(
+  '按服务端的个人 Skill 标记打开编辑器，保留资料和定时建议 · %s', async text => {
+    await showDesktop(valueFor('desktop'), () => ({ok:true, value:{steps:[], personalSkill:true}}), emptyResponse('applications'));
+    const read = fetch.getMockImplementation();
+    fetch.mockImplementation(async (...args) => {
+      const request = JSON.parse(args[1].body);
+      if (request.endpoint !== 'apps.compose') return read(...args);
+      requests.push(request);
+      const value = composeRequest(request.payload.text, zone);
+      return {ok:true,json:async () => ({ok:true,value})};
+    });
+    const input = metric('desktop-compose');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype,'value').set.call(input,text);
+      input.dispatchEvent(new win.Event('input',{bubbles:true}));
+    });
+    await click(metric('desktop-send'));
+    expect(deskRequests().map(row => row.op)).toEqual(['goal_preview']);
+    expect(lastRequest('apps.compose').payload.text).toBe(text);
+    expect(metric('studio-editor')).toBeTruthy();
+    expect(metric('studio-source-calendar').checked).toBe(true);
+    if (text.includes('周报')) {
+      await click(metric('studio-add-schedule'));
+      expect(metric('studio-channel').value).toBe('feishu');
+      const days = [...metric('studio-channel').closest('fieldset').querySelectorAll('input[type=checkbox]')];
+      expect(days.slice(0,7).map(day => day.checked)).toEqual([false,false,false,false,true,false,false]);
+    } else expect(metric('studio-source-todo').checked).toBe(false);
+    expect(lastRequest('action')).toBeUndefined();
+  });
+
 it('个人应用试运行结果与范围切换英文，微信投递缺授权打开微信', async () => {
   await showDesktop(valueFor('desktop'),vi.fn(),emptyResponse('applications'));
   const read = fetch.getMockImplementation();
@@ -1833,4 +1864,28 @@ it('参数设置保留交办原话和五页输入，错误能定位，预览后�
   await change('pref-minutes', '55');
   await click(metric('pref-cancel'));
   expect(writes).toHaveLength(1);
+});
+
+it('重新打开只保存的周报再添加时间，保留每周五和工作区内保存，不能套用飞书偏好', async () => {
+  const current = readySnapshot();
+  current.workspace.config.preferences = { ...current.workspace.config.preferences, notify:'feishu' };
+  const app = { id:'managed:friday', name:'Friday', applicationEditor:true, versionId:'v1', schedule:null,
+    draft:{title:'Friday',goal:'Review',period:'week',sources:['todo'],steps:'Read',output:'List',
+      scheduleDefaults:{repeat:'weekly',weekdays:[5],channel:'none'} } };
+  await showDesktop(valueFor('desktop'),vi.fn(),emptyResponse('applications'));
+  const read = fetch.getMockImplementation();
+  fetch.mockImplementation(async (...args) => {
+    const {endpoint} = JSON.parse(args[1].body);
+    if (endpoint === 'snapshot') return {ok:true,json:async()=>({ok:true,value:current})};
+    const result = endpoint === 'skills.catalog' ? {entries:[app]} : endpoint === 'apps.compose' ? app : null;
+    if (!result) return read(...args);
+    return {ok:true,json:async()=>({ok:true,value:{workspaceBinding:binding,...result}})};
+  });
+  await click(metric('desktop-refresh'));
+  await click(metric('nav-apps'));
+  await click(container.querySelector('.pa24-app-entry button'));
+  await click(metric('studio-add-schedule'));
+  expect(metric('studio-channel').value).toBe('none');
+  expect(metric('studio-time').closest('fieldset').querySelector('select').value).toBe('weekly');
+  expect(requests.filter(r => r.endpoint === 'action')).toEqual([]);
 });

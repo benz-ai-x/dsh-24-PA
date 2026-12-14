@@ -8,8 +8,8 @@ export const channels = {
 };
 type Channel = keyof typeof channels;
 const names = Object.keys(channels) as Channel[];
-const sending = /发|推|送|收|投递|通知|\b(?:send|deliver|push|post|notify)\b/i;
-const local = /(?:仅|只)(?:保留|保存|存|留)|(?:保存|留|存)(?:在|到|于)?(?:当前|我的|本)?工作区|工作区(?:内)?(?:保存|留存)|本地保存|save locally|(?:workspace|local|save)[ -]only|save (?:it )?(?:to|in) (?:my |the )?workspace/i;
+export const sending = /(?<!开)发|推送|送达|接收|投递|通知|\b(?:send|deliver|push|post|notify)\b/i;
+export const local = /(?:仅|只)(?:在|限于|留在)?(?:本地|工作区)|(?:仅|只)(?:在|限于)(?:当前|我的|本)?工作区|(?:仅|只)(?:保留|保存|存|留)|(?:保存|留|存)(?:在|到|于)?(?:当前|我的|本)?工作区|工作区(?:内)?(?:保存|留存)|本地保存|save locally|(?:workspace|local|save)[ -]only|save (?:it )?(?:to|in) (?:my |the )?workspace/i;
 
 export function deliveryExclusions(clauses: string[]) {
   if (clauses.some(c => local.test(c) && !negative.test(c))) return [...names];

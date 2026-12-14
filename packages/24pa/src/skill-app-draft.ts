@@ -1,4 +1,4 @@
-import { channels, deliveryExclusions, negative } from './request-scope.js';
+import { channels, deliveryExclusions, local, negative, sending } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
@@ -10,7 +10,7 @@ export const MORNING_APPLICATION = 'builtin:daily-planning';
 export const firstSend = (planId: string) => 'morning-' + taskPlanFingerprint(['first-send', planId]);
 
 export type AppSource = 'calendar' | 'todo';
-export type AppDraft = { title: string; goal: string; steps: string; output: string; sources: AppSource[]; period: 'day' | 'week' };
+export type AppDraft = { title: string; goal: string; steps: string; output: string; sources: AppSource[]; period: 'day' | 'week'; scheduleDefaults?: Pick<AppSchedule, 'channel' | 'repeat' | 'weekdays'> };
 export type AppSchedule = {
   repeat: 'weekly' | 'weekdays' | 'daily'; weekdays: number[]; time: string;
   channel: TaskPlanConfiguration['delivery']['channel']; timeZone: string; voice: boolean;
@@ -27,8 +27,18 @@ export function applicationDraft(raw: unknown): AppDraft {
     || !draft.sources.length || draft.sources.some(s => !['calendar', 'todo'].includes(s))) throw new Error('请选择工作周期和要读取的日程或待办。');
   const title = field(draft.title, 120, '应用名称');
   if (/[\r\n]/.test(title)) throw new Error('应用名称只写一行。');
+  // A missing time means there is no schedule. Keep the owner's constraint
+  // in the editable Skill, including across a draft save and later reopen.
+  const defaults = draft.scheduleDefaults;
+  let scheduleDefaults: AppDraft['scheduleDefaults'];
+  if (defaults) {
+    const { channel, repeat, weekdays } = applicationSchedule({
+      repeat:defaults.repeat, weekdays:defaults.weekdays, channel:defaults.channel, time:'08:00',
+    }, 'UTC');
+    scheduleDefaults = { channel, repeat, weekdays };
+  }
   return { title, period: draft.period, sources: [...new Set(draft.sources)].sort(), goal: field(draft.goal, 1800, '应用目标'),
-    steps: field(draft.steps, 6000, '执行步骤'), output: field(draft.output, 2000, '输出要求') };
+    steps: field(draft.steps, 6000, '执行步骤'), output: field(draft.output, 2000, '输出要求'), ...(scheduleDefaults && { scheduleDefaults }) };
 }
 
 export function applicationSchedule(raw: unknown, zone: string): AppSchedule {
@@ -50,16 +60,20 @@ const sourceNames = {
 };
 const otherSources = /听记|录音|会议纪要|会议记录|文档|文件|笔记|邮件|聊天记录|表格|\b(?:qwen\s*note|recordings?|meeting (?:notes?|minutes|transcripts?)|docs?|documents?|files?|notes?|e-?mails?|spreadsheets?|chat history)\b/gi;
 const sourceLimit = '个人应用目前只能读取日程和待办。请选择其中一项或两项，去掉其他资料要求后再试。';
-const deliveryVia = /(?:只|仅)(?:使用|用)(飞书|企微|企业微信|个人微信|微信)(?:发|投递|推送)|\b(?:only use|use only) (feishu|lark|wecom|wechat) to (?:send|deliver|post)\b/i;
+const deliveryVia = /(?:只|仅)?(?:使用|用)(飞书|企微|企业微信|个人微信|微信)(?:发|投递|推送)|\b(?:only use|use only|use) (feishu|lark|wecom|wechat) to (?:send|deliver|post)\b/i;
 
 const domains: AppSource[] = ['calendar', 'todo'];
 const namedSources = (part: string) => domains.filter(domain => sourceNames[domain].test(part));
-const sourceRequest = /(?<!应)用|根据|基于|参考|取自|来源|从|读取|只看|只读|汇总|统计|整理|\b(?:use|using|read|based on|summarize|include|from(?!\s+\d))\b/i;
+const sourceRequest = /(?<!应)用|来自|包含|根据|基于|参考|取自|来源|从|读取|只看|只读|汇总|统计|整理|\b(?:use|using|read|based on|summarize|include|from(?!\s+\d))\b/i;
 // An unqualified report may suggest both sources. A subject like “销售周报”
 // or “a sales report” is a different request, even without a verb like “use”.
-const genericReport = /(?:^|[，。；,;个份点分每天日发做\d]|帮我|给我|生成|创建|整理|汇总|定制|开发|制作)(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)/;
+const genericReport = /(?:^|[，。；,;个份点分每天日发做\d]|帮我|给我|生成|创建|的|整理|汇总|定制|开发|制作)(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)/;
 const genericReportEn = /(?:^|[,.]|\b(?:make|prepare|create|generate|send|give me|my|a))\s*(?:(?:weekly|daily|morning|work) )*(?:report|brief|review|summary)\b/i;
-const delivery = /发到|发送|推送|投递|保存|\b(?:send|deliver|post|save)\b/i;
+// Only a title, timing or delivery instruction may accompany a generic
+// template without naming a supported input. An unknown subject is not consent.
+const dateOrTime = /^(?:每个?|本|这|工作日|周|星期|礼拜|日|天|早上|晚上|上午|下午|中午|傍晚|[\d:：零一二三四五六七八九十点时分半]|every|weekdays?|daily|day|morning|evening|at|on|(?:mon|tues|wednes|thurs|fri|satur|sun)day|[ap]m|\s)+$/i;
+const reportOption = (part: string) => /(?:一份|一个|帮我做|帮我制作)$/.test(part) || genericReport.test(part) || genericReportEn.test(part)
+  || dateOrTime.test(part) || sending.test(part) || local.test(part);
 
 function reportSources(text: string): AppSource[] {
   const requested = new Set<AppSource>(), excluded = new Set<AppSource>();
@@ -68,8 +82,8 @@ function reportSources(text: string): AppSource[] {
     // or “calendar without tasks” the restriction applies to the right.
     const split = clause.search(negative);
     const right = split < 0 ? '' : clause.slice(split);
-    const postfix = split > 0 && !namedSources(right).length && !right.match(otherSources)
-      && /读|查|看|用|不要$|除外|排除/.test(right) && !delivery.test(right);
+    const postfix = split > 0 && namedSources(clause.slice(0,split)).length > 0
+      && !namedSources(right).length && !right.match(otherSources) && !sending.test(right) && !local.test(right);
     const exclude = (postfix ? clause : right).replace(otherSources, '');
     if (/任何(?:资料|来源|数据)|\b(?:any|all) (?:data|sources?)\b/i.test(exclude)) throw new Error(sourceLimit);
     for (const domain of namedSources(exclude)) excluded.add(domain);
@@ -82,7 +96,9 @@ function reportSources(text: string): AppSource[] {
     for (const part of include.split(/和|与|以及|、|\b(?:and|or)\b/i)) {
       if (!part.trim() || namedSources(part).length) continue;
       const input = part.replace(deliveryVia, '').replace(/(?:整理|汇总)(?:本周|今天|今日)?的?(?:工作)?(?:周报|晨报|早报|日报|复盘)/, '');
-      if (sourceRequest.test(input) || named.length && !delivery.test(part)) throw new Error(sourceLimit);
+      const extraSource = named.length > 0 && !sending.test(part) && !local.test(part);
+      const unknown = !reportOption(part.trim()) && !namedSources(exclude).length;
+      if (sourceRequest.test(input) || extraSource || unknown) throw new Error(sourceLimit);
     }
     for (const domain of named) requested.add(domain);
   }
@@ -101,7 +117,7 @@ export function composeRequest(value: unknown, zone: string, preferred: AppSched
     : ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].indexOf(weekly?.[2]?.toLowerCase() ?? '') + 1;
   const repeat = /工作日|周一至周五|weekday/i.test(text) ? 'weekdays' : weekly ? 'weekly' : /每天|每日|每天早|每天晚|每早|每晚|daily|every day/i.test(text) ? 'daily' : null;
   if (!repeat && (/提醒我|一次性|明天|remind me|tomorrow|one.off/i.test(text)
-    || !/应用|skill|长期|定期|每周|每月|周报|晨报|日报|复盘|report|recurring/i.test(text))) return { oneOff: true as const, message: '这是一项单次请求，请回到交办处理。' };
+    || !/应用|skill|长期|定期|每周|每月|周报|晨报|日报|复盘|morning brief|daily brief|report|recurring/i.test(text))) return { oneOff: true as const, message: '这是一项单次请求，请回到交办处理。' };
   const week = !!weekly || /本周|这周|每周|周报|周回顾|week\b|weekly/i.test(text);
   const sources = reportSources(text);
   const english = !/\p{Script=Han}/u.test(text) && /[a-z]/i.test(text);
@@ -120,10 +136,13 @@ export function composeRequest(value: unknown, zone: string, preferred: AppSched
   const excluded = deliveryExclusions(clauses);
   const allowed = clauses.filter(clause => !negative.test(clause)).join('，');
   const via = deliveryVia.exec(allowed);
-  const destination = via?.[1] ?? via?.[2] ?? /(?:发送?|投递|推送|送达|send|deliver|post)[^，。,\n]{0,16}?(飞书|feishu|lark|企微|企业微信|wecom|个人微信|微信|wechat)/i.exec(allowed)?.[1] ?? '';
+  const destination = via?.[1] ?? via?.[2] ?? /(?:发送?|投递|推送|送达|sends?|deliver|post)[^，。,\n]{0,64}?(飞书|feishu|lark|企微|企业微信|wecom|个人微信|微信|wechat)/i.exec(allowed)?.[1] ?? '';
   const candidate = channels.feishu.test(destination) ? 'feishu' : channels.wecom.test(destination) ? 'wecom' : destination ? 'weixin' : null;
   const channel = candidate && !excluded.includes(candidate) ? candidate : excluded.length ? 'none' : preferred;
   const schedule = repeat && time ? applicationSchedule({ repeat, weekdays: [weeklyDay], time, channel }, zone) : null;
+  if (!schedule && (candidate || excluded.length || repeat)) {
+    draft.scheduleDefaults = { repeat: repeat ?? 'weekdays', weekdays: weekly ? [weeklyDay] : repeat === 'daily' ? [] : [1,2,3,4,5], channel };
+  }
   return { oneOff: false as const, draft, schedule };
 }
 

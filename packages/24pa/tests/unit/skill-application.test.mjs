@@ -115,3 +115,29 @@ it('改投企微保留肯定分句，日程版定制晨报只在工作区保存'
   expect(morning.draft.sources).toEqual(['calendar']);
   expect(morning.schedule.channel).toBe('none');
 });
+
+it.each(['周报，数据来自销售明细','周报，指定资料为销售明细','周报，销售明细','weekly report, data sourced from sales'])(
+  '通用标题不能覆盖额外指定的未知来源 · %s', text => {
+    expect(() => composeRequest(text, 'UTC')).toThrow(/个人应用目前只能读取日程和待办/);
+  });
+it.each(['每周五下午五点，生成周报，日程不要包含在内','周报，日程不纳入','工作周报，日程请勿统计'])(
+  '资料名后面的限制覆盖默认选项 · %s', text => expect(composeRequest(text,'UTC').draft.sources).toEqual(['todo']));
+
+it.each(['帮我做一个每周五发到飞书的周报 Skill', 'Make a Skill that sends my weekly report to Feishu every Friday.'])(
+  '保留交办首页的原例和未指定时间的每周建议 · %s', text => {
+    const {draft,schedule} = composeRequest(text,'UTC');
+    expect(schedule).toBeNull();
+    expect(draft.scheduleDefaults).toEqual({repeat:'weekly',weekdays:[5],channel:'feishu'});
+  });
+
+it('只在工作区查看或未指定时间也保留本人对收件人的决定', () => {
+  expect(composeRequest('每周五下午五点用日程做周报，只在工作区查看','UTC','feishu').schedule.channel).toBe('none');
+  const local = composeRequest('每周五把日程和待办整理成周报，别发到飞书','UTC','feishu');
+  expect(local.schedule).toBeNull();
+  expect(applicationDraft(local.draft).scheduleDefaults).toEqual({repeat:'weekly',weekdays:[5],channel:'none'});
+  expect(composeRequest('每周五下午五点，把日程和待办整理成工作周报，用飞书发送','UTC').schedule.channel).toBe('feishu');
+  expect(() => composeRequest('工作周报，只包含销售明细','UTC')).toThrow(/个人应用目前只能读取日程和待办/);
+});
+
+it.each(['Customize a morning brief using only my calendar.', '制作一份只看日程的晨报','每天早上八点，帮我制作一份只看日程的晨报，留在工作区。'])(
+  '个人晨报只读用户选定的资料 · %s', text => expect(composeRequest(text,'UTC').draft.sources).toEqual(['calendar']));

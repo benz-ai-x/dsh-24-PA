@@ -1,6 +1,7 @@
 import { desktopCommit, desktopRead, desktopReverse, type DesktopItem, type DesktopScope, type DesktopState } from './desktop-journal.js';
 import { chooseByWords } from './desktop-selection.js';
 import { DesktopGoalPreview } from './desktop-goal-preview.js';
+import { desktopRoute } from './desktop-goal.js';
 import { desktopGaps, digest, editDraft, extractNote, localDay, prepareDrafts, propose,
   requireInstruction, type DesktopChoice, type OwnerMessage } from './desktop-intent.js';
 
@@ -113,7 +114,8 @@ export class DesktopConversation {
       return commit('首次交办', [...state.items, ...preview.steps]);
     }
     if (!message && op === 'goal_preview' || message && (op === 'goal' || op === 'prepare')) {
-      const preview = this.goals.propose(goalScope, message?.text ?? input.text, message ? 'owner-' + digest(message.id) : requestId,
+      const text = message?.text ?? input.text;
+      const preview = this.goals.propose(goalScope, text, message ? 'owner-' + digest(message.id) : requestId,
         expectedRevision, scope.timeZone, message?.id);
       if (preview) {
         const proposal = structuredClone(preview);
@@ -121,6 +123,7 @@ export class DesktopConversation {
         return { ...proposal, goalPreview: proposal, previewId: proposal.requestId, external: false,
           question: '这样安排，可以吗？', nextStep: '仅在本人确认后保存到本地。接入、读取资料、定时与试送分别核对。可修改需求、暂缓或回到24私助交办。' };
       }
+      if (desktopRoute(text) === 'personalSkill') return { steps: [], personalSkill: true, external: false };
       // A legacy model can still choose desktop_prepare for an access or
       // briefing question. Its drafts must not turn a negation into a save.
       if (op !== 'prepare' || Array.isArray(input.drafts) && input.drafts.length &&
