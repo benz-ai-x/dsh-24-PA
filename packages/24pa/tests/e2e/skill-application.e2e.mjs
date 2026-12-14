@@ -123,6 +123,15 @@ it('S58–S60 真实晨报与周报，草稿只读试用、发布、启用、页
   expect(published.activeVersion).toBe(saved.versionId);
   expect((await api('plans')).total).toBe(0);
   const schedule = { ...proposed.schedule, channel: 'none', timeZone: 'UTC' };
+  const overview = async () => {
+    const { counts, active } = await api('skills.runs', { overview: true });
+    expect(active.every(row => !('snapshot' in row) && !('result' in row))).toBe(true);
+    return counts.find(row => row.skill_id === id);
+  };
+  expect(await overview()).toBeUndefined();
+  expect((await api('skills.catalog')).entries.find(entry => entry.id === id)).toMatchObject({
+    applicationEditor: true, unpublished: false, applicationSources: ['todo'],
+  });
   const prepare = () => api('apps.preview', { id, purpose: 'enable', schedule });
   const setup = await prepare();
   expect(setup.missing.length).toBeGreaterThan(0);
@@ -144,6 +153,7 @@ it('S58–S60 真实晨报与周报，草稿只读试用、发布、启用、页
   expect(existing.sourceLabels).toEqual(preview.sourceLabels);
   expect(one.plan.schedule_id).toBeTruthy();
   expect((await api('plans', { skillId: id })).total).toBe(1);
+  expect(await overview()).toMatchObject({ total: 1, enabled: 1, blocked: 0 });
   await restart();
   expect((await api('skills.run', { runId: sample.id })).run).toMatchObject({ result: sample.result, resultEn: sample.resultEn });
   expect((await action(enable)).plan.id).toBe(one.plan.id);
@@ -157,6 +167,7 @@ it('S58–S60 真实晨报与周报，草稿只读试用、发布、启用、页
   const scheduled = await action({ op: 'enable', id, schedule: soon, confirm: true, fingerprint: soonPreview.fingerprint });
   expect(scheduled.plan.id).not.toBe(one.plan.id);
   expect((await api('plans', { skillId: id })).total).toBe(2);
+  expect(await overview()).toMatchObject({ total: 2, enabled: 2 });
   // Leave the panel completely idle across the native wake-up.
   await new Promise(resolve => setTimeout(resolve, nextMinute.getTime() - Date.now() + 1500));
   let run;
@@ -185,6 +196,7 @@ it('S58–S60 真实晨报与周报，草稿只读试用、发布、启用、页
   const paused = (await action({ type: 'plan.change', op: 'pause', id: current.id, expectedRevision: current.revision })).plan;
   expect((await action(enable)).plan).toMatchObject({ id: current.id, status: 'paused', owner_enabled: false });
   expect((await action({ ...enable, requestId: randomUUID() })).plan).toMatchObject({ id: current.id, status: 'paused', owner_enabled: false });
+  expect(await overview()).toMatchObject({ total: 2, enabled: 1 });
   const adjust = { id, purpose: 'enable', schedule: { ...schedule, time: '16:30' }, planId: current.id, expectedRevision: paused.revision };
   const adjustment = await api('apps.preview', adjust);
   expect((await action({ ...adjust, op: 'enable', confirm: true, fingerprint: adjustment.fingerprint })).plan)
