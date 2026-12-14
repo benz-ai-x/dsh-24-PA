@@ -47,8 +47,9 @@ const deliveryBoundary = new RegExp('(?:' + conjunction + '|也)(?=(?:请|先|�
 // “暂停再改发” starts a new action. Keep “不要再改发” together.
 // “稍后发到企微的定时推送” still names a delivery, not a new action.
 const routePrefix = '(?:请)?(?:只|仅)?';
-const nextDelivery = new RegExp('(?:(?<=' + pause + ')(?:后再?|再)'
-  + '|(?:后再?|(?<=' + channel + ')再)(?!' + routePrefix + route + deliveryNoun + '))'
+const namedRoute = routePrefix + route + deliveryNoun;
+const nextDelivery = new RegExp('(?:(?<=' + pause + ')(?:后再?|再)(?!' + namedRoute + '(?:也|先|暂时)*' + pause + ')'
+  + '|(?:后再?|(?<=' + channel + ')再)(?!' + namedRoute + '))'
   + '(?=把|将|改发|改成|继续发|' + routePrefix + routeVerb + ')');
 
 export function reportFrequency(text: string) {
@@ -233,7 +234,8 @@ export function deliveryScope(clauses: string[]) {
     for (let i = 2; i < pieces.length; i += 2) {
       const tail = pieces[i]!;
       const object = tail.match(nextObject);
-      if (!object) continue;
+      // A negative prefix (“请不要把…”) must stay with its instruction.
+      if (!object || negative.test(tail)) continue;
       // Check only this object's predicate. “通知统一改发到飞书” changes the
       // destination, while “通知和发到个人微信的提醒” continues the list.
       const rest = tail.slice(object[0].length);
@@ -244,6 +246,8 @@ export function deliveryScope(clauses: string[]) {
         pieces[i] = rest;
         continue;
       }
+      // “发到飞书的通知照常发” retains the named destination.
+      if (/^(?:请)?(?:照常|照旧|继续|正常)(?:发送?|投递|推送|通知)/.test(predicate.trim())) continue;
       // “把/将” starts its own instruction unless it also asks to pause.
       if (object[1] && !pauseVerb.test(predicate)) continue;
       pieces[i-1] += pieces[i]!;
