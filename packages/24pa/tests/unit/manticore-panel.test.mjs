@@ -57,6 +57,11 @@ beforeEach(async () => {
       else if (endpoint === 'runs') {
         const matched = !emptyHistory && (!p.query || '项目晨报'.includes(p.query));
         const runRows = matched ? Array.from({ length: p.offset ? 11 : 20 }, (_, index) => ({ id: !index && !p.offset ? 'run-a' : 'run-' + (index + p.offset), title: '项目晨报', record_kind: run.run.record_kind || 'skill', skill_id: 'builtin:digest-morning', skill_name: '项目晨报', version_id: index === 1 ? null : 'v1', status: 'completed', delivery_status: index === 1 ? 'failed' : index === 2 ? 'sent' : 'partial', delivery_stand_in_sent: index === 2, summary: '结果摘要', source: 'schedule', created_at: new Date().toISOString() })) : [];
+        if (run.planEvidence?.test_delivery && runRows.length) {
+          Object.assign(runRows[0], { source: 'manual', test_delivery: true, skill_id: 'builtin:daily-planning' });
+          runRows[1].source = 'trial';
+          runRows[2].source = 'manual';
+        }
         const workRows = matched ? [{ id: work.id, title: work.title, status: work.status, source: work.origin, progress_detail: work.progress_detail, acceptance_required: work.acceptance_required, acceptance_status: work.acceptance_status, summary: work.result, run_count: 2, created_at: new Date().toISOString() }] : [];
         const eventRows = matched ? [{ id: 'event-a', title: '项目晨报', run_id: 'run-a', plan_id: 'plan-a', work_item_id: 'work-a', record_kind: 'skill', skill_id: 'builtin:digest-morning', status: 'skipped', summary: '同一计划已有运行在执行', source: 'schedule', created_at: new Date().toISOString() }] : [];
         value = { kind: p.kind, rows: p.kind === 'runs' ? runRows : p.kind === 'work' ? workRows : p.kind === 'events' ? eventRows : [], total: matched && p.kind !== 'legacy' ? p.kind === 'runs' ? 31 : 1 : 0, empty: emptyHistory, timeZone: 'Asia/Shanghai' };
@@ -366,6 +371,20 @@ describe('M02 管理界面', () => {
     await open('运行记录');
     expect(container.textContent.match(/经飞书回退送达/g)).toHaveLength(1);
     expect(container.querySelector('.pa24-history-status .pa24-meta')?.textContent).toBe('经飞书回退送达');
+  });
+  it('运行列表、详情和发生记录用中英文区分晨报试送、试运行、普通手工与到点触发', async () => {
+    run.planEvidence = { source: 'manual', test_delivery: true, triggerId: 'sample-trigger', runId: 'run-a', status: 'started' };
+    await open('运行记录');
+    const labels = () => [...container.querySelectorAll('.pa24-history-run-row .pa24-history-record-main p')].slice(0, 4)
+      .map(node => node.textContent.split(' · ')[0]);
+    expect(labels()).toEqual(['晨报试送', '试运行', '手工', '到点触发']);
+    await click(button('查看执行与投递'));
+    expect(container.querySelector('.pa24-drawer-header').textContent).toContain('晨报试送');
+    expect(container.querySelector('.pa24-occurrence').textContent).toContain('晨报试送');
+    language = 'en'; await click(managerButton('刷新'));
+    expect(labels()).toEqual(['Test delivery', 'Trial', 'Manual', 'Scheduled']);
+    expect(container.querySelector('.pa24-drawer-header').textContent).toContain('Test delivery');
+    expect(container.querySelector('.pa24-occurrence').textContent).toContain('Test delivery');
   });
   it('微信未能送达而飞书顶上时，通知与两行分别说明，已回退的原行不能再补投', async () => {
     Object.assign(run.run, { delivery_status: 'sent' });

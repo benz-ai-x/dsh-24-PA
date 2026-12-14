@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fixture, join, readFile, writeFile } from '../helpers/runtime.mjs';
 import { confirmation, installSetupCli } from '../helpers/feishu-setup.mjs';
+import { installedSubprocess } from '../helpers/subprocess.mjs';
 import { feishuBindingConflict } from '../../lib/feishu-setup.js';
 import { resourcePatch } from '../../lib/feishu-resources.js';
 import { hash } from '../../lib/util.js';
@@ -137,6 +138,73 @@ it('个人主日历复用原默认来源，删除、未授权、空页与不完�
   expect(await api('list',{token:after.token,kind:'folder'})).toMatchObject({page:{items:[],more:false}});
   await cli.change({broken:true});
   expect(await api('list',{token:after.token,kind:'folder'})).toMatchObject({problem:'incomplete'});
+});
+
+async function enableMessages() {
+  Object.assign(f.options.env, { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: cli.initial.appId, PA24_FEISHU_APP_SECRET: 'test-only' });
+  await restart();
+  const start = installedSubprocess.specs.length;
+  const { token } = await api('check');
+  const preview = await api('messagesPreview', { token });
+  expect(preview).toMatchObject({ preview: { action: 'messages', resources: [] } });
+  expect(await api('confirm', confirmation(preview, token))).toMatchObject({ saved: 'messages', mode: 'feishu' });
+  const calls = installedSubprocess.specs.slice(start).map(spec => spec.argv);
+  expect(calls.filter(args => args.some(arg => ['calendar', 'task', 'drive', 'wiki'].includes(arg)))).toEqual([]);
+}
+
+it.each(['旧版保存回执', '登录曾失效'])('%s，重启后仅接入飞书消息保留已确认的个人主日历', async history => {
+  const token = await bind();
+  const { entries, defaults } = runtime.config.sources;
+  const calendar = entries.find(row => row.id === defaults.calendar);
+  await api('list', { token, kind: 'calendar' });
+  const preview = await api('preview', { token, id: 'cal1' });
+  expect(await api('confirm', confirmation(preview, token))).toMatchObject({ saved: 'save' });
+  if (history === '旧版保存回执') {
+    const { appId, tenantKey: tenant, user } = cli.initial;
+    await runtime.repos.health.saveMonitor('feishu-setup:owner:' + hash(user.openId), { appId, tenant });
+  } else {
+    await cli.change({ user: { ...cli.initial.user, verified: false } });
+    expect(await api('check')).toMatchObject({ problem: 'expired' });
+    await cli.change(cli.initial);
+  }
+  await enableMessages();
+  expect(runtime.config.calendarId).toBe('primary');
+  expect(runtime.config.sources.defaults).toEqual({ calendar: calendar.id, todo: null });
+  expect(runtime.config.sources.entries).toEqual([calendar]);
+});
+
+it('仅选择清单后接入飞书消息保留原清单，不连带启用示例主日历', async () => {
+  const token = await bind();
+  await api('list', { token, kind: 'tasklist' });
+  const preview = await api('preview', { token, id: 'guid1' });
+  expect(await api('confirm', confirmation(preview, token))).toMatchObject({ saved: 'save' });
+  const { entries, defaults } = runtime.config.sources;
+  const todo = entries.find(row => row.id === defaults.todo);
+  await enableMessages();
+  expect(runtime.config).toMatchObject({ calendarId: '', tasklistId: 'guid1',
+    sources: { entries: [todo], defaults: { calendar: null, todo: todo.id } } });
+});
+
+it('消息预览之后另页保存主日历，原预览不能清空新选择', async () => {
+  Object.assign(f.options.env, { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: cli.initial.appId, PA24_FEISHU_APP_SECRET: 'test-only' });
+  const first = await bind();
+  const messages = await api('messagesPreview', { token: first });
+  const { token } = await api('check');
+  await api('list', { token, kind: 'calendar' });
+  const preview = await api('preview', { token, id: 'cal1' });
+  expect(await api('confirm', confirmation(preview, token))).toMatchObject({ saved: 'save' });
+  expect(await api('confirm', confirmation(messages, first))).toMatchObject({ problem: 'changed' });
+  expect(runtime.config).toMatchObject({ mode: 'demo', calendarId: 'primary' });
+});
+
+it.each(['绑定前', '绑定后'])('%s只改会议时长，接入飞书消息不登记示例日历和空清单', async when => {
+  if (when === '绑定后') await bind();
+  const { preferenceSources, preferenceSourcesHash } = runtime.snapshot().workspace;
+  await runtime.updateWorkspaceConfig({ sources: { ...preferenceSources, meetingDurationMinutes: 45 } }, binding, preferenceSourcesHash);
+  if (when === '绑定前') await bind();
+  await enableMessages();
+  expect(runtime.config).toMatchObject({ calendarId: '', tasklistId: '',
+    sources: { entries: [], defaults: { calendar: null, todo: null }, meetingDurationMinutes: 45 } });
 });
 
 it('专用清单创建与设为默认分开确认，重复提交只写一次，文件变更后拒绝覆盖', async () => {

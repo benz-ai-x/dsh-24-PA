@@ -36,8 +36,8 @@ export function readAccess({ config, evidence, components, independent }: Contex
         if (proof.reason === 'connectorUnavailable') return 'component';
         return proof === identity ? 'identity' : 'service';
       }
-      if (single?.state === 'blocked' || single?.state === 'stale') return 'recheck';
       if (platform === 'wecom' && (!source || config.mode === 'demo')) {
+        if (single?.state === 'blocked' || single?.state === 'stale') return 'recheck';
         if (single?.state === 'verified') return single.complete === false ? 'partialRead' : 'oneRead';
         if (single?.state === 'confirmed') return 'confirmed';
       }

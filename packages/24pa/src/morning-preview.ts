@@ -1,14 +1,15 @@
 import type { PaRuntime } from './runtime.js';
 import type { TtsConfig } from './config.js';
 import type { TtsSynth } from './tts.js';
-import type { WorkPlanning } from './work-planning.js';
+import type { visibleMorningProgress } from './planning-projection.js';
+import type { SourceTarget } from './source-registry.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
 import type { OutboxRow } from './repo/outbox.js';
 import { localDay } from './calendar-time.js';
 import { desktopBind, desktopCommit, desktopRead, type DesktopItem, type DesktopScope } from './desktop-journal.js';
 import { checkDesktopDependencies } from './desktop-work.js';
-import { trialReport } from './skill-app-trial.js';
-import { MORNING_APPLICATION, applicationSchedule, type AppSchedule } from './skill-app-draft.js';
+import { englishSourceName, trialReport } from './skill-app-trial.js';
+import { MORNING_APPLICATION, applicationSchedule, firstSend, type AppSchedule } from './skill-app-draft.js';
 import { taskPlanFingerprint as hash } from './task-plan-access.js';
 import type { TaskPlanAccess } from './task-plan-access.js';
 import { sameBusinessSource } from './business-read-scope.js';
@@ -20,37 +21,54 @@ import { taskPlanForm } from './task-plan-service.js';
 
 type Input = Record<string, unknown>;
 type Report = Awaited<ReturnType<typeof trialReport>>;
-type Yesterday = Awaited<ReturnType<WorkPlanning['previousDay']>>;
+type Yesterday = Awaited<ReturnType<typeof visibleMorningProgress>>;
 const changed = () => new Error('工作区、晨报或本人授权已变化，请重新核对原记录。');
 
-export function morningCopy(report: Report, previous: Yesterday) {
-  const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle:'h23', timeZone: report.timeZone });
-  const events: string[] = [], tasks: string[] = [], progress: string[] = [];
-  const gaps = new Set([...report.coverage, ...previous.missing]);
+export function morningCopy(report: Report, previous: Yesterday, english = false) {
+  const time = new Intl.DateTimeFormat(english ? 'en-GB' : 'zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle:'h23', timeZone: report.timeZone });
+  const events: string[] = [], tasks: string[] = [];
+  const progress = previous.progress.map(row => row.title + ' · ' + row.detail);
+  const reasons = english ? {
+    review: 'No review was recorded yesterday. Current status cannot establish when work was completed.',
+    plan: 'Some progress was omitted because the original accepted plan could not be verified.',
+    access: 'Some progress was omitted because access to a source or assignment has changed.',
+    evidence: 'Some progress was omitted because supporting evidence was missing.',
+  } : {
+    review: '昨日未记录复盘，当前完成状态不能说明进展发生于昨日。',
+    plan: '昨日复盘对应的原采纳项无法核实，相关进展未列入。',
+    access: '昨日部分进展涉及的来源或交办授权已变化，未列入。',
+    evidence: '昨日有缺少依据的进展，未列入。',
+  };
+  const gaps = new Set(previous.missing.map(reason => reasons[reason]));
+  for (const line of english ? report.coverageEn ?? [] : report.coverage) gaps.add(line);
   for (const source of report.facts) {
+    const name = english ? englishSourceName(source.name) : source.name;
     for (const event of source.events ?? []) {
-      if (event.stale || !Number.isFinite(Date.parse(event.start))) { gaps.add(source.name + '有未核实的日程，未列入。'); continue; }
-      events.push(time.format(new Date(event.start)) + ' ' + event.summary + ' · ' + source.name);
+      if (event.stale || !Number.isFinite(Date.parse(event.start))) {
+        gaps.add(english ? `Unverified events from ${name} were excluded.` : name + '有未核实的日程，未列入。');
+        continue;
+      }
+      events.push(time.format(new Date(event.start)) + ' ' + event.summary + ' · ' + name);
     }
     for (const task of source.tasks ?? []) {
-      if (task.stale) { gaps.add(source.name + '有未核实的待办，未列入。'); continue; }
+      if (task.stale) {
+        gaps.add(english ? `Unverified tasks from ${name} were excluded.` : name + '有未核实的待办，未列入。');
+        continue;
+      }
       if (['completed','cancelled','canceled','done'].includes(task.status)) continue;
       const due = typeof task.dueAt === 'string' && Number.isFinite(Date.parse(task.dueAt)) ? new Date(task.dueAt) : null;
       const day = due ? localDay(due, report.timeZone).date : task.dueDate;
       if (day !== report.first) continue;
-      tasks.push((due ? time.format(due) : '当天') + ' ' + task.summary + ' · ' + source.name);
+      tasks.push((due ? time.format(due) : english ? 'Today' : '当天') + ' ' + task.summary + ' · ' + name);
     }
   }
-  const accepted = previous.reviewedPlan?.content.accepted?.items;
-  for (const result of previous.review?.content.results ?? []) {
-    const entry = accepted?.find(item => item.id === result.itemId);
-    if (!entry || result.status === 'unknown' || result.evidence === 'unknown') { gaps.add('昨日有缺少依据的进展，未列入。'); continue; }
-    progress.push(entry.title + ' · ' + result.detail);
-  }
   function section(title: string, lines: string[]) {
-    return [title, ...(lines.length ? lines.slice(0, 10) : ['当前可核实的资料中没有记录。']),
-      ...(lines.length > 10 ? ['另有 ' + (lines.length - 10) + ' 项未展开。'] : [])].join('\n');
+    const more = lines.length - 10;
+    return [title, ...(lines.length ? lines.slice(0, 10) : [english ? 'No verified entries.' : '当前可核实的资料中没有记录。']),
+      ...(more > 0 ? [english ? `${more} more not shown.` : `另有 ${more} 项未展开。`] : [])].join('\n');
   }
+  if (english) return ['Morning brief · ' + report.first, section("Yesterday’s progress", progress), section("Today’s schedule", events.sort()),
+    section('Due today', tasks.sort()), section('Sources and limitations', [...gaps])].join('\n\n');
   return ['工作晨报 · ' + report.first, section('昨日进展', progress), section('今日日程', events.sort()),
     section('今日到期', tasks.sort()), section('资料范围', [...gaps])].join('\n\n');
 }
@@ -81,9 +99,6 @@ export function trialStatus(rows: OutboxRow[]) {
   return rows.some(r => r.acceptance?.basis === 'owner_visible') ? 'owner' : 'accepted';
 }
 
-// A first sample is one manual occurrence per plan. The immutable ID and its
-// receipt survive browser reloads, double clicks and host reactivation.
-const firstSend = (id: string) => 'morning-' + hash(['first-send', id]);
 async function receipt(runtime: PaRuntime, plan: TaskPlanRow) {
   const repos = runtime.repos!, key = firstSend(plan.id);
   const original = await repos.planTriggers.get(planTriggerId(plan.id, 'manual:' + key, key));
@@ -124,17 +139,19 @@ async function planStatus(runtime: PaRuntime, row: TaskPlanRow) {
 }
 
 export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, input: Input,
-  services: { previous: WorkPlanning['previousDay']; verifyDelivery: TaskPlanAccess['verifyDelivery']; synth: () => TtsSynth | null }) {
+  services: { previous: (date: string, zone: string, targets: SourceTarget[]) => Promise<Yesterday>;
+    verifyDelivery: TaskPlanAccess['verifyDelivery']; synth: () => TtsSynth | null }) {
   const config = runtime.config!, workspaceBinding = input.workspaceBinding;
   const voice = morningVoice(config.tts, !!runtime.secretValue('volcTtsKey'));
   const state = await desktopRead(scope);
   const briefs = state.items.filter(i => i.kind === 'brief' && !i.done);
-  const item = input.itemId ? briefs.find(i => i.id === input.itemId) : briefs.find(i => !i.planId);
+  const item = input.itemId ? briefs.find(i => i.id === input.itemId)
+    : input.planId ? briefs.find(i => i.planId === input.planId) : briefs.find(i => !i.planId);
   if (input.itemId && !item) throw changed();
   const plans = (await runtime.repos!.digests.listPlans() as TaskPlanRow[]).filter(row => !row.recycled_at && serviceKind(row) === 'morning');
   const requestedId = input.planId ?? item?.planId;
-  const original = requestedId ? plans.find(p => p.id === requestedId) : plans[0];
-  if (requestedId && (!original || item?.planId && requestedId !== item.planId)) throw changed();
+  const original = requestedId ? plans.find(p => p.id === requestedId) : item ? undefined : plans[0];
+  if (requestedId && (!original || item && requestedId !== item.planId)) throw changed();
   const stored = applicationSchedule({ ...item?.briefSchedule, repeat:item?.repeat ?? item?.briefSchedule?.repeat ?? 'weekdays',
     time:item?.time ?? item?.briefSchedule?.time ?? '08:00', channel:item?.target ?? item?.briefSchedule?.channel ?? (original ? 'none' : config.preferences?.notify ?? 'none') }, config.timeZone);
   const view = async (plan: TaskPlanRow | undefined = original) => ({
@@ -200,24 +217,35 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
     if (item) await desktopBind(scope,{ id:item.id, planId:result.plan.id,expectedRevision:state.revision,requestId:input.requestId });
     return view(result.plan);
   }
+  // Resolve the proposed read permissions first. The preview can then use
+  // the verified targets, including sources verified for the first time here.
+  const check = !original && await runtime.applications.preview(proposal);
   const trial = await runtime.applications.preview({ id:MORNING_APPLICATION, workspaceBinding, purpose:'trial' });
   if (trial.purpose !== 'trial') throw changed();
   // A later grant for another calendar or task list must not widen a preview
   // of an existing plan. Missing or changed sources remain explicit.
   const fixed = original?.task_authorization?.readTargets ?? [];
   const targets = original ? trial.targets.filter(t => fixed.some(row => sameBusinessSource(row,t))) : trial.targets;
-  const missing = [...trial.missing];
-  if (original && (!fixed.length || fixed.length !== targets.length || targets.length !== trial.targets.length))
+  const missing = trial.missing.map(item => item.text);
+  const missingEn = trial.missing.map(item => item.code === 'unchecked' && item.name
+    ? `Read access to ${englishSourceName(item.name)} has not been verified. This source was skipped.`
+    : `${item.domain === 'todo' ? 'Tasks' : 'Calendars'} are not connected or enabled. This preview skips them.`);
+  if (original && (!fixed.length || fixed.length !== targets.length || targets.length !== trial.targets.length)) {
     missing.push('仅列原计划已授权且当前可核验的来源。请在原计划核对未覆盖的日程或待办。');
+    missingEn.push('Only verified sources authorized for the original schedule are included. Check that schedule for missing calendars or task lists.');
+  }
   const report = await trialReport({title:'工作晨报',goal:'',steps:'',output:'',period:'day',sources:['calendar','todo']},
-    schedule.timeZone, targets, missing, {calendar:runtime.sourceCalendar,todo:runtime.sourceTodo});
-  const previous = await services.previous(report.first,schedule.timeZone);
-  const text = morningCopy(report,previous);
-  const check = !original && await runtime.applications.preview(proposal);
+    schedule.timeZone, targets, missing, {calendar:runtime.sourceCalendar,todo:runtime.sourceTodo}, missingEn);
+  const previous = await services.previous(report.first, schedule.timeZone, targets.filter(target => report.facts.some(row => row.sourceId === target.sourceId)));
+  const text = morningCopy(report, previous), textEn = morningCopy(report, previous, true);
   scope.active();
-  const enable = check && check.purpose === 'enable' ? { target:check.authorization?.delivery?.target,
+  const enable = check && check.purpose === 'enable' ? { target:check.authorization?.delivery?.target, authorization:check.authorization,
     firstAt:check.firstAt, grant:check.grant, missing:check.missing, permissions:check.permissions, versionId:check.versionId,
     fingerprint:check.authorization && check.fingerprint ? hash([check.fingerprint,voice.fingerprint,config.budget,state.revision,item?.id]) : null,
     needsSave:!!item && hash(stored) !== hash(schedule) } : null;
-  return { ...await view(), schedule, text, enable };
+  if (enable?.authorization?.readTargets?.some(source => !targets.some(target => sameBusinessSource(source,target)))) {
+    enable.missing.push({code:'scope', text:'计划可用的来源与本次读取不一致，请重新核对资料并预览。'});
+    enable.fingerprint = null;
+  }
+  return { ...await view(), schedule, text, textEn, enable };
 }

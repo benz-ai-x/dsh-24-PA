@@ -80,12 +80,52 @@ it('首份晨报原交办启用后换日历或换号，预览不扩展范围、�
   expect(nativeRows).toHaveLength(1);
 });
 
+it('启用后关联前中断，重试只补关联。另一份九点晨报独立预览和启用', async () => {
+  const api = (op, args = {}) => act({ workspaceBinding:f.rt.workspaceBinding,itemId:brief.id,op:'morning_'+op,...args });
+  const schedule = (await api('read')).schedule;
+  const shown = await api('preview',{schedule});
+  const confirm = { schedule, requestId:randomUUID(),confirm:true,expectedRevision:shown.revision,fingerprint:shown.enable.fingerprint };
+  const change = f.rt.applications.change.bind(f.rt.applications);
+  vi.spyOn(f.rt.applications,'change').mockImplementationOnce(async input => { await change(input); throw Error('关联前中断'); });
+  await expect(api('enable',confirm)).rejects.toThrow(/关联前中断/);
+  expect(nativeRows).toHaveLength(1);
+  const first = await api('enable',confirm);
+  const state = await desktopRead(scope);
+  expect(state.items.find(i=>i.id===brief.id).planId).toBe(first.plan.id);
+  expect(nativeRows).toHaveLength(1);
+  const itemId = 'second';
+  await desktopCommit(scope,{expectedRevision:state.revision,requestId:randomUUID(),origin:'panel',label:'另一份晨报',
+    items:[...state.items,{...brief,id:itemId,time:'09:00'}]});
+  const next = await api('read',{itemId});
+  expect(next.plan).toBeNull();
+  expect(next.schedule.time).toBe('09:00');
+  await expect(api('read',{itemId,planId:first.plan.id})).rejects.toThrow();
+  const preview = await api('preview',{itemId,schedule:next.schedule});
+  const second = await api('enable',{itemId,schedule:next.schedule,requestId:randomUUID(),confirm:true,
+    expectedRevision:preview.revision,fingerprint:preview.enable.fingerprint});
+  expect(second.plan.id).not.toBe(first.plan.id);
+  expect(second.plan.schedule.time).toBe('09:00');
+  expect(nativeRows).toHaveLength(2);
+});
+
+it('存在已登记的日程和待办来源时，缺少相应业务权限须逐项授权后再预览', async () => {
+  f.rt.config.enabledWorkers = ['skill','digest'];
+  const api = (op, args = {}) => act({workspaceBinding:f.rt.workspaceBinding,itemId:brief.id,op:'morning_'+op,...args});
+  const {schedule} = await api('read');
+  const shown = await api('preview',{schedule});
+  expect(shown.enable.grant.enabledWorkers).toEqual(expect.arrayContaining(['calendar','tasks']));
+  expect(shown.enable.fingerprint).toBeNull();
+  expect(shown.enable.authorization).toBeUndefined();
+  expect(nativeRows).toEqual([]);
+});
+
 it('旧模板保留，已有安排不得从首份晨报入口静默改绑或触发', async () => {
   const legacy = await f.rt.repos.digests.insertPlan({id:'old-morning',title:'原模板',kind:'morning',skill:'digest-morning',
     voice:false,session_id:scope.planSessionId,schedule_spec:{daily:{time:'08:00:00',time_zone:'Asia/Shanghai'}},
     last_window:null,status:'paused',schedule_id:null,lifecycle:null});
   const api = (op, args = {}) => act({ workspaceBinding:f.rt.workspaceBinding,itemId:brief.id,op:'morning_'+op,...args });
-  const current = await api('read');
+  expect((await api('read')).plan).toBeNull();
+  const current = await api('read',{itemId:undefined,planId:legacy.id});
   expect(current.plan).toMatchObject({legacy:true,id:legacy.id});
   await expect(api('enable',{schedule:current.schedule,requestId:randomUUID(),confirm:true,expectedRevision:1,fingerprint:'old'})).rejects.toThrow();
   await expect(api('send_preview',{planId:legacy.id})).rejects.toThrow();

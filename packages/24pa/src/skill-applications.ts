@@ -15,6 +15,8 @@ import { applicationPlanForm, applicationPlanMatch, enableApplicationPlan } from
 import { trialReport } from './skill-app-trial.js';
 
 type Input = Record<string, unknown>;
+type Gap = { code: 'disabled'|'unchecked'|'unpublished'|'otherApps'|'grant'|'connection'|'scope'; text: string;
+  domain?: AppDraft['sources'][number]; name?: string };
 type Context = { repos: Repos; binding: string; config: PaConfig; permission: string };
 interface Dependencies {
   context(): Context | null;
@@ -108,21 +110,21 @@ export class SkillApplications {
 
   private async trial(ctx: Context, opened: Awaited<ReturnType<SkillApplications['open']>>) {
     const { view } = opened;
-    const targets: SourceTarget[] = [], missing: string[] = [];
+    const targets: SourceTarget[] = [], missing: Gap[] = [];
     const { entries } = await this.deps.registry.list();
     for (const domain of view.draft.sources) {
       const selected = entries.filter(s => s.domain === domain && s.enabled && !!s.resourceId);
       if (ctx.config.mode === 'demo' || !ctx.config.enabledWorkers.includes(worker[domain]) || !selected.length) {
-        missing.push(labels[domain] + '尚未接入或未启用，本次不读取。');
+        missing.push({ code:'disabled', domain, text:labels[domain] + '尚未接入或未启用，本次不读取。' });
         continue;
       }
       for (const source of selected) {
         const target = await this.deps.registry.storedReadTarget(source.id);
         if (target) targets.push(target);
-        else missing.push(source.name + '尚未核对读取权限，本次不读取。');
+        else missing.push({ code:'unchecked', domain, name:source.name, text:source.name + '尚未核对读取权限，本次不读取。' });
       }
     }
-    const permissions = targets.map(target => '只读' + labels[target.domain] + ' · ' + (entries.find(s => s.id === target.sourceId)?.name ?? target.sourceId));
+    const permissions = targets.map(target => ({ domain:target.domain, name:entries.find(s => s.id === target.sourceId)?.name ?? target.sourceId }));
     const fingerprint = hash(['trial', view.fingerprint, ctx.permission, ctx.config.timeZone, missing, targets.map(({ checkedAt, ...target }) => target)]);
     return { id: view.id, purpose: 'trial' as const, versionId: view.versionId, trialCount: view.trialCount, permissions, missing,
       targets, timeZone: ctx.config.timeZone, workspaceBinding: ctx.binding, fingerprint, usesModel: true,
@@ -135,28 +137,29 @@ export class SkillApplications {
     const title = input.title ? String(input.title) : view.draft.title;
     const form = applicationPlanForm(view.id, title, schedule, ctx.binding);
     const draft = await this.deps.plans.draft(form);
-    const roles = view.builtin ? [ctx.config.enabledWorkers.includes('calendar') ? 'calendar' : 'digest'] : view.draft.sources.map(s => worker[s]);
+    const { entries } = await this.deps.registry.list();
+    const roles = view.draft.sources.filter(domain => !view.builtin || entries.some(s => s.enabled && s.resourceId && s.domain === domain))
+      .map(domain => worker[domain]);
+    if (view.builtin && !roles.includes('calendar') && !ctx.config.enabledWorkers.includes('calendar')) roles.push('digest');
     const required = [...new Set(['skill', ...roles])];
-    const missing: string[] = [];
-    if (!view.builtin && view.activeVersion !== selection.versionId) missing.push('请先确认保存为应用，再安排定时任务。');
+    const missing: Gap[] = [];
+    if (!view.builtin && view.activeVersion !== selection.versionId) missing.push({code:'unpublished', text:'请先确认保存为应用，再安排定时任务。'});
     const enable = required.filter(role => !ctx.config.enabledWorkers.includes(role));
     const add = !ctx.config.extraBusinessSkills.includes(selection.name);
     const unrelated = enable.includes('skill') && ctx.config.extraBusinessSkills.some(name => name !== selection.name);
-    if (unrelated) missing.push('开启业务 Skill 还会恢复其他已登记应用。请先到能力与维护核对原放行名单。');
+    if (unrelated) missing.push({code:'otherApps', text:'开启业务 Skill 还会恢复其他已登记应用。请先到能力与维护核对原放行名单。'});
     const grant = !unrelated && (enable.length || add) ? { enabledWorkers: [...ctx.config.enabledWorkers, ...enable],
       extraBusinessSkills: [...ctx.config.extraBusinessSkills, ...(add ? [selection.name] : [])] } : undefined;
-    if (grant) missing.push('请先核对并允许本应用所需的业务能力。');
-    const permissions = [...view.draft.sources.map(s => '读取' + labels[s]),
-      ...(view.builtin ? ['正式运行会保存今日建议，不会自动采纳。'] : []),
-      ...(schedule.channel === 'none' ? ['仅保留在工作区'] : ['向本人投递 · ' + schedule.channel])];
+    if (grant) missing.push({code:'grant', text:'请先核对并允许本应用所需的业务能力。'});
+    const permissions = view.draft.sources.map(domain => ({domain}));
     const common = { ...draft, id: view.id, versionId: selection.versionId, purpose: 'enable' as const, workspaceBinding: ctx.binding,
       usesModel: true, timeZone: schedule.timeZone, schedule, firstAt: draft.nextTimes[0], permissions, missing, grant, trialCount: view.trialCount };
     let proposal: Awaited<ReturnType<TaskPlanService['creationPreview']>> | undefined;
     if (!missing.length) {
       try { proposal = await this.deps.plans.creationPreview(form); }
-      catch (error) { missing.push((error as Error).message); }
+      catch (error) { missing.push({code:'connection', text:(error as Error).message}); }
     }
-    if (!proposal) return { view: { ...common, message: missing.join(' '), fingerprint: '', existingPlanId: undefined, authorization: undefined } };
+    if (!proposal) return { view: { ...common, fingerprint: '', existingPlanId: undefined, authorization: undefined } };
     if (proposal.authorization.skill.versionId !== selection.versionId) throw changed();
     const match = await applicationPlanMatch(ctx.repos, proposal, input);
     const fingerprint = hash(['enable', ctx.permission, view.fingerprint, proposal.fingerprint, common.firstAt, input.planId, input.expectedRevision]);
@@ -187,7 +190,7 @@ export class SkillApplications {
           const check = await this.trial(ctx, opened);
           if (check.fingerprint !== input.fingerprint) throw changed();
           await ctx.repos.skillRuns.checkNewWork(opened.selection.runSkillId);
-          const report = await trialReport(opened.view.draft, check.timeZone, check.targets, check.missing, this.deps);
+          const report = await trialReport(opened.view.draft, check.timeZone, check.targets, check.missing.map(item => item.text), this.deps);
           return this.deps.runs.applicationTrial({ workspaceBinding: ctx.binding, selection: opened.selection, report, requestId, hash: receipt });
         }
         const operation = { requestId: 'application:' + requestId, requestHash: receipt };

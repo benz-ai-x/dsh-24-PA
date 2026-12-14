@@ -4,7 +4,7 @@ import { meetingDetail, assertMeetingSource } from './meeting-material.js';
 import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
 import { noteOperationKey, noteRequest, registerNoteAction, candidateDestination, candidateFingerprint, type CandidateSources } from './candidate-target.js';
 import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js';
-import { hiddenPlanningItems, visiblePlanning } from './planning-projection.js';
+import { hiddenPlanningItems, visibleMorningProgress, visiblePlanning } from './planning-projection.js';
 import { readLedgerObject } from './ontology-records.js';
 import { readMemoryObject } from './ontology-memory.js';
 import type { ObjectRef, ObjectView } from './ontology-types.js';
@@ -883,7 +883,8 @@ export class PaRuntime {
       }
       if (String(input.op).startsWith('wecom_')) return readWecom();
       if (String(input.op).startsWith('morning_')) return morningPreview(this, scope, input, {
-        previous: (day, zone) => this.workPlanning.previousDay(day, zone),
+        previous: async (day, zone, targets) => visibleMorningProgress(
+          await this.workPlanning.previousDay(day, zone), this.repos!, this.sourceRegistry, targets),
         verifyDelivery: delivery => this.taskPlanAccess.verifyDelivery(delivery),
         synth: () => resolveTtsEngine(this.config!.tts, this.secretEnv()),
       });

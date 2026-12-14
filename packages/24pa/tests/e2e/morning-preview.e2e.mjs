@@ -96,6 +96,13 @@ it('S65 晨报预览、保存草稿、单独启用与原计划试送，重复确
     expect(repeated.receipt.triggerId).toBe(one.receipt.triggerId);
     expect((await plans()).total).toBe(1);
     expect((await host.api('plans.inspect',{workspaceBinding,id:enabled.plan.id})).triggers.total).toBe(1);
+    const filter={workspaceBinding,planId:enabled.plan.id,range:'all'};
+    const history=await host.api('runs',{...filter,source:'manual'});
+    expect(history.rows).toMatchObject([{id:one.receipt.runId,source:'manual',test_delivery:true,trigger_id:one.receipt.triggerId}]);
+    expect((await host.api('runs',{...filter,source:'trial'})).total).toBe(0);
+    expect((await host.api('runs',{...filter,source:'schedule'})).total).toBe(0);
+    const detail=await host.api('skills.run',{workspaceBinding,runId:one.receipt.runId});
+    expect(detail.planEvidence).toMatchObject({source:'manual',test_delivery:true,triggerId:one.receipt.triggerId,runId:one.receipt.runId});
     expect(JSON.stringify(repeated)).not.toContain('test_only_secret');
   } finally {
     await host?.stop({keepRoot:true}); await llm.close(); await rm(root,{recursive:true,force:true});

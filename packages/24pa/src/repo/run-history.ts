@@ -2,6 +2,7 @@ import { planRead } from './work-mandate.js';
 import { calendarResultFor } from './outbox.js';
 import { SKILL_RESULT_MATCH, SKILL_RESULT_STATUS } from './plan-result.js';
 import type { PaDb } from '../db.js';
+import { isMorningTestDelivery } from '../plan-occurrence-evidence.js';
 import { legacyDeliveryStatus, legacyExecutionStatus } from './legacy-plan-history.js';
 
 export const PLAN_READ_TITLE = '核对采纳计划';
@@ -14,22 +15,22 @@ export interface HistoryFilter {
   query?: string; status?: string; deliveryStatus?: string; source?: string;
   workId?: string; planId?: string; skillId?: string; versionId?: string; offset: number; limit: number;
 }
-const EXECUTIONS = `(select r.id, r.work_item_id, r.skill_id, r.version_id, r.plan_id, r.status,
+const EXECUTIONS = `(select r.id, r.request_id, r.work_item_id, r.skill_id, r.version_id, r.plan_id, r.status,
   ${SKILL_RESULT_STATUS} as delivery_status,
   r.progress, r.result, r.snapshot, r.trial, r.trigger_kind, r.triggered_at, r.stop_reason, r.created_at, r.updated_at,
   'skill' as record_kind, cast(null as text) as source from pa24.skill_run r left join pa24.outbox o on ${SKILL_RESULT_MATCH}
   union all
-  select r.id, r.work_item_id, cast(null as text), cast(null as text), cast(null as text), r.status,
+  select r.id, cast(null as text), r.work_item_id, cast(null as text), cast(null as text), cast(null as text), r.status,
     case when o.status = 'sent' then 'sent' when o.status in ('pending','sending') then 'pending'
       when o.status = 'unknown' then 'unknown' when o.status in ('failed','dead') then 'failed' else 'not_requested' end,
     r.progress, r.result, r.snapshot, false, cast(null as text), r.created_at, cast(null as text), r.created_at, r.updated_at,
     'worker', r.source from pa24.worker_run r left join pa24.outbox o on o.dedup_key = r.outbox_key)`;
 /** A Worker's run that never began is kept in the ledger as rejected. One given up because the session of its start
  *  could not be gone on with (#346) says so by its stop reason, and the run history shows it as that: abandoned. */
-const EVENTS = `(select t.id, p.title, t.plan_id, t.run_id, t.source, t.status, t.reason, t.created_at, t.updated_at, t.occurrence, t.snapshot,
+const EVENTS = `(select t.id, p.title, t.plan_id, t.run_id, t.source, t.status, t.reason, t.created_at, t.updated_at, t.occurrence, t.generation, t.snapshot,
   'skill' as record_kind, s.work_item_id, s.skill_id from pa24.plan_trigger t left join pa24.digest_plan p on p.id = t.plan_id left join pa24.skill_run s on s.id = t.run_id
   union all select r.id, w.title, cast(null as text), r.id, r.source,
-    case when r.stop_reason = 'abandoned' then 'abandoned' else r.status end, r.progress, r.created_at, r.updated_at, cast(r.created_at as text), r.snapshot,
+    case when r.stop_reason = 'abandoned' then 'abandoned' else r.status end, r.progress, r.created_at, r.updated_at, cast(r.created_at as text), cast(null as text), r.snapshot,
   'worker', r.work_item_id, cast(null as text) as skill_id from pa24.worker_run r join pa24.work_item w on w.id = r.work_item_id where r.status = 'rejected')`;
 const RUN_SOURCE = `case when r.record_kind = 'worker' then r.source when r.trial then 'trial'
   when r.snapshot->'continuation'->>'fromRunId' is not null then
@@ -134,9 +135,24 @@ export class RunHistoryRepo {
     const empty = total ? false : !(await this.db.query(`select r.id from ${table}
       ${filter.kind === 'runs' ? `where ${EXECUTION_RECORD}` : filter.kind === 'events' ? "where r.status in ('skipped', 'rejected', 'expired', 'abandoned')" : ''} limit 1`)).rowCount;
     if (protectedWork) fields += `, ${protectedWork} as protected_title`;
+    // Join by the immutable request, plan and run. The current plan can change
+    // or disappear without changing the original purpose of a manual trigger.
+    if (this.db.kind === 'sqlite' && filter.kind === 'runs') {
+      table += ` left join pa24.plan_trigger t on t.id = r.request_id and t.run_id = r.id and t.plan_id = r.plan_id
+        and t.source = 'manual' and r.trigger_kind = 'manual'`;
+      fields += ', t.id as trigger_id, t.generation as trigger_generation, t.occurrence as trigger_occurrence';
+    } else if (this.db.kind === 'sqlite' && filter.kind === 'events') {
+      fields += ", r.id as trigger_id, r.generation as trigger_generation, r.occurrence as trigger_occurrence, r.snapshot->'configuration'->>'skillId' as trigger_skill";
+    }
     const rows = (await this.db.query<Record<string, unknown>>(`select ${fields} from ${table} ${where}
       order by r.created_at desc, r.id limit ${bind(filter.limit)} offset ${bind(filter.offset)}`, values)).rows
-      .map(({ protected_title, ...row }) => {
+      .map(({ protected_title, trigger_id, trigger_generation, trigger_occurrence, trigger_skill, ...row }) => {
+        if (row.source === 'manual' && isMorningTestDelivery({
+          id: trigger_id, plan_id: row.plan_id, generation: trigger_generation, occurrence: trigger_occurrence,
+        }, trigger_skill ?? row.skill_id)) {
+          row.test_delivery = true;
+          row.trigger_id = trigger_id;
+        }
         if (protected_title) {
           row.title = protected_title;
           for (const field of ['progress', 'progress_detail', 'summary', 'skill_name']) if (field in row) row[field] = null;

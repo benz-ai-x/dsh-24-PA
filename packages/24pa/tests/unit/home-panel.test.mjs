@@ -627,8 +627,9 @@ it('交办和接入详情区分组件、身份、来源读写与投递，企微�
   expect(requests.filter(request => request.endpoint === 'action')).toEqual([]);
 });
 
-async function showDesktop(desktop, change, applications) {
+async function showDesktop(desktop, change, applications, weixin) {
   const current = readySnapshot();
+  if (weixin) current.weixin = weixin;
   current.workspace.configVersion = 'v1';
   current.workspace.config.mode = 'feishu';
   setupReads(() => current, vi.fn());
@@ -651,6 +652,42 @@ async function switchLanguage(next) {
 }
 const deskResponse = () => container.querySelector('.pa24-desk-response');
 const deskRequests = () => requests.filter(r => r.endpoint === 'desktop.change').map(r => r.payload);
+it.each([['no_activity',false],['pending',false],['stale',false],['accepted',true]])(
+  '微信轮询就绪，本人私聊有可核验收发回执才标记完成 %s', async (state,done) => {
+    const desktop = { ...valueFor('desktop'), items:[{ id:'wechat',kind:'goal',sourceId:'g',title:'weixin',quote:'看看个人微信' }] };
+    const messages = {weixin:{reply:{state,receivedAt:new Date().toISOString()}}};
+    await showDesktop(desktop,vi.fn(),{...emptyResponse('applications'),messages},
+      {phase:'polling',binding:{enabled:true,session_ready:true},verified:true});
+    expect(metric('goal-progress').textContent).toContain(done ? '1 / 1' : '0 / 1');
+    expect(metric('goal-current').textContent).toContain(done ? '本次要求都已核对' : '连上了吗');
+    expect(deskRequests()).toEqual([]);
+  });
+it('微信晨报确认列明来源、绑定版本、超时限制和飞书回退。切语言复用文稿，重放暂停计划不会显示已启用',async () => {
+  const desktop = { ...valueFor('desktop'), revision:7,items:[
+    { id:'read',kind:'goal',sourceId:'g',title:'calendar',quote:'我想看晨报',paused:true },
+    { id:'brief-2',kind:'brief',sourceId:'g',title:'工作晨报',time:'08:00' },
+  ] };
+  const schedule = {repeat:'daily',channel:'weixin',time:'08:00',weekdays:[],voice:false,timeZone:zone};
+  const base = {workspaceBinding:binding,itemId:'brief-2',schedule,revision:7,voice:{available:false,cloud:false,sample:'早上好',speed:1}};
+  const authorization = {skill:{name:'daily-planning',versionId:'one',resources:[],tools:[]},targets:[],
+    readTargets:[{domain:'calendar',platform:'wecom',resource:{id:'calendar-a'},sourceId:'one'}],
+    delivery:{channel:'weixin',target:'me',ownerId:'wx-me',accountId:'wx-acc',generation:'wx-gen'}};
+  await showDesktop(desktop,async payload=>({ok:true,value:payload.op === 'morning_preview'
+    ? {...base,text:'昨日复盘',textEn:'Yesterday’s progress',enable:{versionId:'one',fingerprint:'enable',target:'me',authorization,firstAt:'2026-11-02T00:00:00Z'}}
+    : payload.op === 'morning_enable' ? {...base,plan:{id:'old',active:false,schedule}} : base}));
+  await click(metric('goal-brief'));
+  expect(metric('morning-preview').textContent).toContain('相隔一天以上');
+  await click(metric('morning-load'));
+  expect(metric('application-access').textContent).toContain('绑定版本');
+  await switchLanguage('en');
+  expect(metric('morning-copy').textContent).toContain('Yesterday’s progress');
+  for (const text of ['calendar-a','wx-me','wx-acc','wx-gen','more than a day','Feishu']) {
+    expect(metric('application-access').textContent).toContain(text);
+  }
+  await click(metric('morning-enable'));
+  expect(metric('morning-preview').textContent).toContain('schedule is inactive');
+  expect(metric('morning-preview').textContent).not.toContain('Schedule enabled');
+});
 it('原交办内核对首份晨报，预览、仅文字、启用、试送和原回执分别操作，切语言不重送', async () => {
   const desktop = { ...valueFor('desktop'), revision:7,items:[
     { id:'read-calendar',kind:'goal',sourceId:'copy',title:'calendar',quote:'先看日程，再试晨报',paused:true },

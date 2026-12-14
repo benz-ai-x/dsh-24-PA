@@ -66,6 +66,10 @@ try {
       await viewport(w,h,theme);
       await sleep(200);
       const key = [name, lang, w, theme].join('-');
+      if (name === 'morning') {
+        const copy = selector('morning-copy');
+        assert.ok(await evaluate(copy + ".querySelector('p').clientWidth > " + copy + ".clientWidth * .8"), 'full-width briefing ' + key);
+      }
       const overflow = await evaluate("(() => {const el=document.querySelector('#pa24-content'); return el.scrollWidth-el.clientWidth;})()");
       report.screens.push({ key, overflow });
       await shot(key);
@@ -224,6 +228,8 @@ try {
   await click('goal-brief');
   await click('morning-load');
   await wait('morning-copy');
+  assert.ok(await evaluate(selector('morning-copy') + "?.textContent.includes('Morning brief · ')"));
+  assert.ok(await evaluate(selector('application-access') + "?.textContent.includes('Calendar')"));
   await evaluate(selector('morning-copy')+".scrollIntoView({block:'center'})");
   await matrix('morning','en');
   await click('nav-apps');

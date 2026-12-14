@@ -2785,7 +2785,8 @@ window.__ModuleLoader__.load({
           return L('历史未记录时间规则', 'Timing rule not recorded');
         };
         const runStatusLabel = value => ({ pending: L('排队待执行', 'Queued'), running: L('执行中', 'Executing'), waiting: L('等待处理', 'Waiting'), timed_out: L('累计执行超时', 'Execution timed out'), stopping: L('正在停止', 'Stopping'), stopped: L('已停止', 'Stopped'), completed: L('执行已结束', 'Execution finished'), failed: L('执行失败', 'Execution failed'), needs_reconciliation: L('结果待核对', 'Needs reconciliation') }[value] || t(value));
-        const runSourceLabel = value => ({ manual: L('手工', 'Manual'), schedule: L('计划', 'Scheduled'), trial: L('试运行', 'Trial'), rerun: L('重跑', 'Rerun'), continuation: L('接续', 'Continuation'), local: L('本地', 'Local'), feishu: L('飞书', 'Feishu') }[value] || L('历史未记录', 'Not recorded'));
+        const runSourceLabel = row => row.test_delivery ? L('晨报试送', 'Test delivery')
+          : ({ manual: L('手工', 'Manual'), schedule: L('到点触发', 'Scheduled'), trial: L('试运行', 'Trial'), rerun: L('重跑', 'Rerun'), continuation: L('接续', 'Continuation'), local: L('本地', 'Local'), feishu: L('飞书', 'Feishu') }[row.source] || L('历史未记录', 'Not recorded'));
         const deliveryLabel = (value, channel) => ({ not_requested: L('仅保存', 'Saved only'), suppressed: L('按规则不推送', 'Suppressed by rule'), pending: L('待投递', 'Pending delivery'), sending: L('正在投递', 'Sending'), sent: channel === 'local' ? L('已送入原会话', 'Delivered to original session') : channel ? L('平台已接收', 'Platform received') : L('结果已投递', 'Result delivered'), partial: L('部分投递', 'Partially delivered'), limited: L('投递受限', 'Delivery limited'), failed: L('投递失败', 'Delivery failed'), unknown: L('投递待核对', 'Delivery unknown'), expired: L('过期未投递', 'Expired'), redirected: L('已回退', 'Redirected') }[value] || L('历史未记录', 'Not recorded'));
         // #315: a notice delivered via a Feishu stand-in says so wherever its status is summed up.
         const deliveryBadge = status => { const style = { sent: ['blue', 'check'], failed: ['danger', 'alert'], unknown: ['amber', 'info'], partial: ['amber', 'info'], pending: ['amber', 'clock'], sending: ['blue', 'pulse'] }[status] || ['neutral', 'info']; return badge(deliveryLabel(status), ...style); };
@@ -2798,6 +2799,7 @@ window.__ModuleLoader__.load({
           source.name || source.sourceId, source.domain === 'todo' ? L('待办', 'Tasks') : L('日历', 'Calendar'),
           source.platform === 'wecom' ? L('企业微信', 'WeCom') : L('飞书', 'Feishu'),
         ].join(' · ');
+        const weixinScheduleNotice = () => h('p', { className: 'pa24-note' }, L('仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；微信明确没有送达时改由飞书送达并注明，结果未知的先由本人核对。', 'Text only. The fixed WeChat identity and sending conditions are previewed and confirmed before enabling. A send more than a day after the owner last wrote has not been verified on real WeChat; a result WeChat definitely did not take goes to Feishu with a note, and an unknown one is left for the owner to verify.'));
         function PlanAuthorization({ value, config }) {
           const auth = value.authorization, timeZone = value.timeZone || value.configuration?.timeZone;
           return h('div', { className: 'pa24-note' },
@@ -2873,7 +2875,7 @@ window.__ModuleLoader__.load({
               voiceChoice && h('div', { role: 'alert', className: 'pa24-note' }, h('p', null, L('微信仅支持文本。此计划已选择语音，请明确选择投递方式。', 'WeChat supports text only. This plan includes voice; choose how to deliver it.')),
                 h('button', { type: 'button', onClick: () => { setVoiceChoice(false); set('delivery', { ...form.delivery, channel: 'weixin', voice: false }); } }, L('改用微信文本', 'Use WeChat text')),
                 h('button', { type: 'button', onClick: () => setVoiceChoice(false) }, L('保留原渠道和语音', 'Keep the original channel and voice'))),
-              form.delivery.channel === 'weixin' && h('p', { className: 'pa24-note' }, L('仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；微信明确没有送达时改由飞书送达并注明，结果未知的先由本人核对。', 'Text only. The fixed WeChat identity and sending conditions are previewed and confirmed before enabling. A send more than a day after the owner last wrote has not been verified on real WeChat; a result WeChat definitely did not take goes to Feishu with a note, and an unknown one is left for the owner to verify.')),
+              form.delivery.channel === 'weixin' && weixinScheduleNotice(),
               field(L('通知条件', 'Notify when'), options(form.delivery.mode, value => delivery('mode', value), [['always', L('每次完成', 'Every completion')], ['changed', L('结果正文变化', 'Result text changes')], ['errors', L('仅异常或需处理', 'Errors or attention only')]])),
               form.delivery.channel === 'feishu' && field(L('语音并附完整文本', 'Voice plus full text'), h('input', { type: 'checkbox', checked: form.delivery.voice, onChange: event => delivery('voice', event.target.checked) })),
               field(L('我明确预约此时投递，可覆盖免打扰', 'Deliver at my reserved time, overriding quiet hours'), h('input', { type: 'checkbox', checked: form.delivery.overrideQuiet, onChange: event => delivery('overrideQuiet', event.target.checked) })),
@@ -2925,7 +2927,7 @@ window.__ModuleLoader__.load({
             future: L('尚未到执行时间', 'Not due yet'),
             blocked: L('未通过执行检查，请核对任务设置和授权', 'Check the task settings and authorization before running'),
           };
-          const source = e.source === 'manual' ? L('手动运行', 'Manual request') : e.source === 'rerun' ? L('本人重跑', 'Owner rerun')
+          const source = e.test_delivery ? runSourceLabel(e) : e.source === 'manual' ? L('手动运行', 'Manual request') : e.source === 'rerun' ? L('本人重跑', 'Owner rerun')
             : e.source === 'schedule' ? L('定时触发', 'Scheduled') : L('来源待核对', 'Source unverified');
           const at = instant => {
             if (!instant) return L('时间未记录', 'Time unavailable');
@@ -2970,7 +2972,7 @@ window.__ModuleLoader__.load({
         }
         function PlanOccurrences({ plan, page, offset, move, openRuns }) {
           const openRun = e => openRuns({ kind: 'runs', range: 'all', planId: plan.id }, {
-            id: e.runId, skillId: e.skillId, source: e.source, createdAt: e.decidedAt, title: L('定时任务运行', 'Scheduled task run'),
+            id: e.runId, skillId: e.skillId, source: e.source, test_delivery: e.test_delivery, createdAt: e.decidedAt, title: L('定时任务运行', 'Scheduled task run'),
           });
           return h('details', { className: 'pa24-occurrences' },
             h('summary', null, L('到点与手动请求', 'Scheduled and manual requests') + ' · ' + page.total),
@@ -3379,7 +3381,7 @@ window.__ModuleLoader__.load({
           const closeDetails = () => model.update({ selectedRun: null, workId: null, workOffset: 0 });
           const set = (key, value) => model.update({ filters: { ...filters, [key]: value }, offset: 0, selectedRun: null, workId: null, workOffset: 0 });
           const openWork = id => model.update({ workId: id, workOffset: 0, selectedRun: null });
-          const selectRun = row => model.update({ selectedRun: { id: row.id || row.run_id, skillId: row.skill_id, kind: row.record_kind || 'skill', title: row.title, source: row.source, createdAt: row.created_at }, workId: null, workOffset: 0 });
+          const selectRun = row => model.update({ selectedRun: { id: row.id || row.run_id, skillId: row.skill_id, kind: row.record_kind || 'skill', title: row.title, source: row.source, test_delivery: row.test_delivery, createdAt: row.created_at }, workId: null, workOffset: 0 });
           const exportRows = async () => { setBusy(true); setError(''); try { const file = await rpc('runs.export', { ...filters, workspaceBinding: binding }); if (alive.current && file.workspaceBinding === binding) saveDownload(file); } catch (failure) { if (alive.current) setError(failure.message); } finally { if (alive.current) setBusy(false); } };
           const field = (label, node) => h('label', { key: label, className: 'pa24-field' }, label, node);
           const select = (key, entries) => h('select', { value: filters[key] || '', onChange: event => set(key, event.target.value) }, entries.map(([value, label]) => h('option', { key: value, value }, label)));
@@ -3462,7 +3464,7 @@ window.__ModuleLoader__.load({
             !!rows.length && filters.kind === 'events' && h('div', { className: 'pa24-history-row pa24-history-event-row pa24-history-header' }, h('span', null, L('事件 / 来源', 'Event / source')), h('span', null, L('记录时间', 'Recorded')), h('span', null, L('原因', 'Reason')), h('span', null, L('当前状态', 'Status'))),
             rows.map(row => {
               if (filters.kind === 'runs') return h('article', { key: row.id, className: 'pa24-history-row pa24-history-run-row' },
-                recordMain(row, () => selectRun(row), L('查看执行与投递', 'View execution and delivery'), runSourceLabel(row.source) + ' · ' + row.id),
+                recordMain(row, () => selectRun(row), L('查看执行与投递', 'View execution and delivery'), runSourceLabel(row) + ' · ' + row.id),
                 cell(L('开始时间', 'Started'), date(row.created_at, tz)),
                 cell('Skill / ' + L('版本', 'version'), row.record_kind === 'worker' ? L('Worker 执行 · 无 Skill 版本', 'Worker execution · no Skill version') : (row.skill_name || row.skill_id || L('历史未记录', 'Not recorded')) + ' · ' + (row.version_id || L('历史未记录', 'Not recorded'))),
                 cell(L('执行状态', 'Execution'), h('span', { className: 'pa24-history-status' }, executionBadge(row.status))),
@@ -3471,13 +3473,13 @@ window.__ModuleLoader__.load({
               if (filters.kind === 'work') {
                 const next = workNext(row);
                 return h('article', { key: row.id, className: 'pa24-history-row pa24-history-work-row' },
-                  recordMain(row, () => openWork(row.id), L('查看交办详情', 'View work item'), runSourceLabel(row.source) + ' · ' + L('关联 ', 'Linked: ') + (Number.isFinite(Number(row.run_count)) ? Number(row.run_count) : 0) + L(' 次运行', ' run(s)') + ' · ' + row.id),
+                  recordMain(row, () => openWork(row.id), L('查看交办详情', 'View work item'), runSourceLabel(row) + ' · ' + L('关联 ', 'Linked: ') + (Number.isFinite(Number(row.run_count)) ? Number(row.run_count) : 0) + L(' 次运行', ' run(s)') + ' · ' + row.id),
                   cell(L('当前阶段', 'Current stage'), workStage(row)),
                   cell(L('最近进展', 'Recent progress'), h(React.Fragment, null, row.progress_detail?.completed || row.summary || L('尚无进展记录', 'No progress recorded'), next && h('p', { className: 'pa24-meta' }, L('下一步：', 'Next: ') + next))),
                   cell(L('当前状态', 'Status'), h('span', { className: 'pa24-history-status' }, badgeOf(row.status), acceptanceBadge(row))));
               }
               if (filters.kind === 'events') return h('article', { key: row.id, className: 'pa24-history-row pa24-history-event-row' },
-                h('div', null, recordMain(row, row.run_id ? () => selectRun({ ...row, id: row.run_id }) : null, L('核对未执行原记录', 'Inspect original record'), runSourceLabel(row.source) + ' · ' + row.id), row.plan_id && h('button', { type: 'button', className: 'pa24-quiet', onClick: () => helpers.openPlan(row.plan_id) }, L('处理原计划', 'Open original plan'))),
+                h('div', null, recordMain(row, row.run_id ? () => selectRun({ ...row, id: row.run_id }) : null, L('核对未执行原记录', 'Inspect original record'), runSourceLabel(row) + ' · ' + row.id), row.plan_id && h('button', { type: 'button', className: 'pa24-quiet', onClick: () => helpers.openPlan(row.plan_id) }, L('处理原计划', 'Open original plan'))),
                 cell(L('记录时间', 'Recorded'), date(row.created_at, tz)),
                 cell(L('原因', 'Reason'), row.summary || L('历史未记录原因', 'Reason not recorded')),
                 cell(L('当前状态', 'Status'), badge(t(row.status), row.status === 'rejected' ? 'amber' : 'neutral', 'info')));
@@ -3502,7 +3504,7 @@ window.__ModuleLoader__.load({
             h(WorkReceiptChecks, { key: 'checks:' + binding + work.work.id, detail: work, binding, changed: workChanged, stale: !!workError, tz }),
             h(WorkControls, { key: binding + work.work.id, work: work.work, changes: work.changes, binding, changed: workChanged }),
             h('section', { className: 'pa24-form-section' }, h('h3', null, L('关联执行记录 ', 'Linked runs ') + work.runs.total), h('div', { className: 'pa24-drawer-work-runs' }, work.runs.rows.map(row => h('button', { key: row.id, type: 'button', onClick: () => selectRun(row) },
-              h('span', null, date(row.created_at, tz) + ' · ' + row.id), h('span', { className: 'pa24-meta' }, runStatusLabel(row.status) + ' · ' + deliveryLabel(row.delivery_status))))),
+              h('span', null, runSourceLabel(row) + ' · ' + date(row.created_at, tz) + ' · ' + row.id), h('span', { className: 'pa24-meta' }, runStatusLabel(row.status) + ' · ' + deliveryLabel(row.delivery_status))))),
               !work.runs.rows.length && h('p', { className: 'pa24-meta' }, L('尚无真实执行主记录；未执行事件不计运行数。', 'No execution records yet; unexecuted events do not count as runs.')),
               work.runs.total > 20 && h('div', { className: 'pa24-row' }, h('button', { type: 'button', disabled: !(view.workOffset || 0), onClick: () => model.update({ workOffset: Math.max(0, (view.workOffset || 0) - 20) }) }, L('更近的运行', 'Newer runs')), h('button', { type: 'button', disabled: (view.workOffset || 0) + 20 >= work.runs.total, onClick: () => model.update({ workOffset: (view.workOffset || 0) + 20 }) }, L('更早的运行', 'Older runs'))))) : h(React.Fragment, null, workErrorNotice, !workError && h('p', { role: 'status' }, L('正在读取交办…', 'Reading work item…')));
           return h('section', { className: 'pa24-manager pa24-run-history' }, sectionHead('history', L('运行记录', 'Run history'), L('执行、投递与助理交办分别查阅；等待恢复和自动重试沿用原运行。', 'Review execution, delivery and work separately. Waits and automatic retries keep the same run.'),
@@ -3524,7 +3526,7 @@ window.__ModuleLoader__.load({
                 : h('div', { className: 'pa24-history-compatibility-content' }, h('p', { className: 'pa24-meta' }, L('旧简报档案与既有诊断保留规则可在这里查阅。', 'Read legacy digest archives and existing diagnostic retention rules here.')), h('button', { type: 'button', onClick: () => changeKind('legacy') }, L('查看旧简报档案', 'View legacy digests')))),
             (active || view.workId) && h(HistoryDrawer, { key: active ? 'run:' + active.id : 'work:' + view.workId,
               title: active ? (active.title || active.id) : (work?.work.title || L('助理交办', 'Work item')),
-              subtitle: active ? runSourceLabel(active.source) + ' · ' + date(active.createdAt, tz) + ' · ' + active.id : L('交办标识：', 'Work ID: ') + view.workId,
+              subtitle: active ? runSourceLabel(active) + ' · ' + date(active.createdAt, tz) + ' · ' + active.id : L('交办标识：', 'Work ID: ') + view.workId,
               onClose: closeDetails, tabs: active ? [['overview', L('概览', 'Overview')], ['delivery', L('投递', 'Delivery')], ['diagnostics', L('诊断', 'Diagnostics')]] : null,
             }, section => active ? (active.kind === 'worker' ? h(WorkerRunDetail, { id: active.id, binding, openWork, section, tz }) : h(SkillRunControls, { data: { id: active.skillId }, binding, detailOnly: true, initialRunId: active.id, openWork, section, tz })) : workDrawer),
             h('p', { className: 'pa24-meta' }, L('详细诊断默认保留 90 天，可在参数配置调整；结果及业务回执长期保留。', 'Detailed diagnostics default to 90 days in configuration. Results and business receipts persist.')),
@@ -5655,7 +5657,8 @@ window.__ModuleLoader__.load({
           return h('div', { 'data-testid': 'read-access-' + (app || 'all') }, rows.map(row => {
             const name = row.domain === 'calendar' ? L('日程', 'Calendar') : L('待办', 'Tasks');
             const key = row.sourceId || row.platform + row.domain;
-            const at = row.independent?.checkedAt || row.checkedAt || row.service?.checkedAt;
+            const at = ['oneRead','partialRead','confirmed','recheck'].includes(row.reason)
+              ? row.independent?.checkedAt : row.checkedAt || row.service?.checkedAt;
             return h('div', { key, className: 'pa24-meta' },
               h('strong', null, sourceLabel(row) || name), ' · ', accessReason(row),
               !compact && at && h('small', null, ' · ', date(at, tz)),
@@ -6152,8 +6155,8 @@ window.__ModuleLoader__.load({
                 button(L('保留', 'Keep'), 'revoke-cancel', () => setRevoking(false))) :
               button(L('撤回本地只读确认', 'Clear local read confirmation'), 'revoke', () => setRevoking(true), { className:'pa24-quiet' })));
         }
-        function DesktopConnections({ helpers, compact, activeGoal }) {
-          const { wait, data } = useApplicationLinks(helpers);
+        function DesktopConnections({ helpers, compact, activeGoal, links }) {
+          const { wait, data } = links;
           return h('section', { className: 'pa24-card pa24-progress', 'data-testid': 'desktop-connections' },
             h('h2', null, L('环境与接入', 'Environment & connections')),
             h(WecomRead, { helpers, resetOnly:activeGoal, key: helpers.state.workspaceBinding + ':' + !!activeGoal }),
@@ -6735,7 +6738,10 @@ window.__ModuleLoader__.load({
           .pa24-app-library label:has(input[type=checkbox]){display:flex;align-items:center}
           .pa24-app-library textarea,.pa24-app-library input:not([type=checkbox]),.pa24-app-library select{width:100%;min-width:0}
           .pa24-app-library select{max-width:30ch}
-          .pa24-app-library textarea{resize:vertical}
+          .pa24-app-library textarea{resize:vertical;min-height:72px;padding:10px 12px;font:inherit;line-height:1.6;border:1px solid var(--pa-line);border-radius:9px;color:var(--pa-ink);background:var(--pa-surface)}
+          .pa24-morning-copy{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:14px;padding:16px;border-radius:12px;background:var(--pa-soft);color:var(--pa-ink)}
+          .pa24-morning-copy p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}
+          .pa24-morning-copy small{padding-top:10px;border-top:1px solid var(--pa-line)}
           .pa24-app-entry{border-bottom:1px solid var(--pa-line);gap:6px;padding:12px 0}
           .pa24-app-entry button{justify-content:flex-start;text-align:left;white-space:normal}
           .pa24-app-entry small{color:var(--pa-muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -7113,7 +7119,7 @@ window.__ModuleLoader__.load({
               deskButton(L('返回修改', 'Edit request'), cancel, { disabled: helpers.sending }),
               deskButton(L('取消', 'Cancel'), () => { cancel(); helpers.setText(''); }, { disabled: helpers.sending })));
         }
-        function requestedSteps(helpers, id) {
+        function requestedSteps(helpers, id, weixinReply) {
           const { desktop, state } = helpers;
           const goals = desktop?.items.filter(row => row.kind === 'goal') || [];
           const current = goals.find(row => row.sourceId === id) || goals.at(-1);
@@ -7123,7 +7129,8 @@ window.__ModuleLoader__.load({
             const read = proof?.goalId === current.sourceId && proof?.state === 'verified' && proof.result;
             const wx = state.weixin;
             const done = item.kind === 'brief' ? !!item.planId : item.title === 'weixin'
-              ? !!wx?.binding?.enabled && wx.phase === 'polling' && wx.binding.session_ready : !!read?.complete;
+              ? !!wx?.binding?.enabled && wx.phase === 'polling' && wx.binding.session_ready &&
+                weixinReply?.state === 'accepted' && !!weixinReply.receivedAt : !!read?.complete;
             return { item, read, done };
           });
         }
@@ -7156,7 +7163,9 @@ window.__ModuleLoader__.load({
               next.kind === 'brief' ? h('details', { key:next.id },
                 h('summary', { 'data-testid':'goal-brief' }, L('核对晨报草稿', 'Review morning draft')),
                 h(MorningPreview,{ helpers, item:next }))
-              : next.title === 'weixin' ? deskButton(L('核对个人微信', 'Review WeChat'), () => helpers.openApps('weixin'))
+              : next.title === 'weixin' ? h('div', null,
+                h('p', null, L('用本人微信私聊发送「连上了吗」，等收到回复后核对收发记录。','Send “连上了吗” from your private WeChat chat, then check the original reply receipt.')),
+                deskButton(L('核对个人微信', 'Review WeChat'), () => helpers.openApps('weixin')))
               : h(WecomRead, { helpers, key: next.id, service: next.title, goalId: next.sourceId }))
             : h('p', { role: 'status' }, steps.every(row => row.done) ? L('本次要求都已核对。', 'All steps checked.')
               : L('还有暂缓项，随时可以继续。', 'Resume deferred steps at any time.')));
@@ -7184,11 +7193,12 @@ window.__ModuleLoader__.load({
                 setView(old => ({ ...old, receipt:value.receipt })); setSend(null);
               } else {
                 draftId.current = value.itemId || draftId.current;
-                setView(old => ({ ...value, text:value.text ?? old?.text })); setSend(null);
+                setView(old => ({ ...value, text:value.text ?? old?.text, textEn:value.textEn ?? old?.textEn })); setSend(null);
                 if (op !== 'read' || !form || value.plan || view?.workspaceBinding !== binding) setForm(value.plan?.schedule || value.schedule);
                 if (op === 'save' || op === 'enable') {
                   setNotice(op === 'save' ? L('已保存草稿，尚未启用。重新预览后可启用。', 'Saved as a draft. Review it again to enable it.')
-                    : L('已启用定时，未立即发送。', 'Schedule enabled. Nothing sent yet.'));
+                    : value.plan?.active ? L('已启用定时，未立即发送。', 'Schedule enabled. Nothing sent yet.')
+                    : L('原计划未启用，请核对暂停或阻断原因。','The schedule is inactive. Review its pause or blocking reason.'));
                   await observe?.();
                   if (!controller.signal.aborted) onSaved?.();
                 }
@@ -7266,18 +7276,16 @@ window.__ModuleLoader__.load({
               h('div', { className:'pa24-row' },
                 button('load', L('读取资料并预览','Read and preview'), preview, false, true),
                 !plan && button('save', L('确认只保存草稿','Save draft only'), () => confirm('save'))),
-              view.text && h('div', { className:'pa24-example', 'data-testid':'morning-copy' },
+              view.text && h('div', { className:'pa24-morning-copy', 'data-testid':'morning-copy' },
                 h('strong', null, L('今天的文稿预览', 'Today’s preview')),
-                h('p', { style:{whiteSpace:'pre-wrap',overflowWrap:'anywhere'} }, view.text),
+                h('p', null, L(view.text,view.textEn || view.text)),
                 h('small', null, L('正式运行会根据当时的资料生成并保存工作建议，等你采纳。', 'A scheduled run saves recommendations based on current data for your approval.'))),
               enable && h('section', { className:'pa24-helper' },
                 h('strong', null, destination(form.channel), ' ', enable.target, ' · ', form.timeZone),
                 h('p', null, L('首次运行 ', 'First run '), date(enable.firstAt,form.timeZone), ' · ', enable.versionId),
                 h('p', null, L('定时运行使用模型，按实际用量计费并受工作区预算限制。启用后不会立即外发。', 'Scheduled runs use the model and may incur charges within your budget. Enabling does not send immediately.'), cloud),
-                (enable.permissions || []).map((line,index) => h('small',{key:index},technicalText(line),' ')),
-                (enable.missing || []).map((line,index) => h('p',{key:index,className:'pa24-error'},technicalText(line))),
+                h(ApplicationAccess,{ helpers, preview:enable, onSaved:()=>setView(old=>({...old,enable:null})) }),
                 enable.needsSave && h('p', null, L('请先保存调整后的草稿，再预览启用。','Save your changes, then review the schedule.')),
-                enable.grant && h(StudioGrant,{helpers,patch:enable.grant,onSaved:()=>setView(old=>({...old,enable:null}))}),
                 !enable.grant && enable.missing?.length > 0 && button('access', L('保存草稿并核对账号与授权','Save draft and review access'),
                   () => confirm('save', () => helpers.openApps(form.channel === 'none' ? 'feishu' : form.channel))),
                 button('enable', L('确认启用定时','Enable schedule'), () => confirm('enable'),
@@ -7299,7 +7307,8 @@ window.__ModuleLoader__.load({
               receipt.deliveries.map(d=>h('p',{key:d.id},destination(d.channel),' ',d.target,' · ',d.kind === 'audio' ? L('语音','Voice') : L('文字','Text'),
                 ' #',d.id,' · ',({sent:L('有接收记录','Receipt recorded'),failed:L('失败','Failed'),unknown:L('待核对','Check receipt'),
                   redirected:L('已回退','Redirected'),expired:L('已过期','Expired'),limited:L('受限','Limited')})[d.state] || L('处理中','Processing'),d.platformId && ' · '+d.platformId)),
-              receipt.runId && button('run',L('查看本次试送记录','Open this delivery'),() => helpers.openRuns({range:'all'}, receipt.runId))),
+              receipt.runId && button('run',L('查看本次试送记录','Open this delivery'),() => helpers.openRuns({range:'all',planId:receipt.planId},
+                {id:receipt.runId,skillId:morningSkillId,createdAt:receipt.at,source:'manual',test_delivery:true,title:L('晨报试送','Test briefing')}))),
             plan && refresh);
         }
         const morningSkillId = 'builtin:daily-planning';
@@ -7333,6 +7342,7 @@ window.__ModuleLoader__.load({
                   schedule.channel === 'feishu' && h('label', null, h('input', { type:'checkbox', checked:!!schedule.voice,
                     onChange:e => update({voice:e.target.checked}) }), L('附语音', 'Include voice')),
                   !fixed && deskButton(L('移除安排', 'Remove schedule'), () => change(null), { className:'pa24-quiet' }))),
+            schedule?.channel === 'weixin' && weixinScheduleNotice(),
             h('small', null, L('保存应用不会创建任务，也不调整已有计划。', 'Saving the app leaves schedules unchanged.')));
         }
         function StudioGrant({ helpers, patch, onSaved }) {
@@ -7358,6 +7368,25 @@ window.__ModuleLoader__.load({
             deskButton(L('确认授权', 'Confirm access'), confirm, { disabled:helpers.offline || busy || !impact.ready || impact.data?.pendingSavedChanges,
               'data-testid':'studio-grant' }));
         }
+        function ApplicationAccess({ helpers, preview, onSaved }) {
+          const trial = preview.purpose === 'trial';
+          const label = domain => domain === 'calendar' ? L('日程','Calendar') : L('待办','Tasks');
+          const reason = gap => L(gap.text, ({
+            disabled: label(gap.domain) + ' is unavailable or disabled. It will be skipped.',
+            unchecked: (gap.name || label(gap.domain)) + ' has no verified read access. It will be skipped.',
+            unpublished:'Save this app before scheduling.',
+            otherApps:'Enabling business skills would also restore other registered apps. Check the enabled apps in Settings.',
+            grant:'Review and allow the required capabilities first.',
+            scope:'The schedule would read different sources. Check the sources and preview again.',
+            connection:'Check your account, sources and delivery permissions before scheduling.',
+          })[gap.code]);
+          return h('div',{ 'data-testid':'application-access' },
+            preview.authorization && h(PlanAuthorization,{value:{authorization:preview.authorization}, config:helpers.config}),
+            !preview.authorization && (preview.permissions || []).map(({domain,name},i) => h('p',{key:i},
+              trial ? L('只读','Read only') : L('所需资料','Requested data'),' · ',label(domain),name && ' · ' + name)),
+            (preview.missing || []).map((gap,i) => h('p',{key:i,className:'pa24-error'},reason(gap))),
+            preview.grant && h(StudioGrant, { helpers, patch:preview.grant, onSaved }));
+        }
         function StudioPreview({ helpers, preview, accept, cancel, disabled }) {
           const trial = preview.purpose === 'trial';
           return h('section', { className:'pa24-card', 'data-testid':'studio-preview' },
@@ -7368,10 +7397,7 @@ window.__ModuleLoader__.load({
               preview.firstAt && ' · ' + L('首次 ', 'First ') + date(preview.firstAt, preview.timeZone)),
             h('p', null, preview.trialCount ? L('已试运行 ', 'Trial runs ') + preview.trialCount : L('此版本尚未试运行', 'This version has not been tested'),
               preview.usesModel && L(' · 会使用模型，按实际用量计费，受预算限制。', ' · Model usage may incur charges and is subject to budget limits.')),
-            h(PlanAuthorization, { value:preview, config:helpers.config }),
-            (preview.permissions || []).map((line,i) => h('p', { key:i }, technicalText(line))),
-            (preview.missing || []).map((line,i) => h('p', { key:i, className:'pa24-error' }, technicalText(line))),
-            preview.grant && h(StudioGrant, { helpers, patch:preview.grant, onSaved:cancel }),
+            h(ApplicationAccess, { helpers, preview, onSaved:cancel }),
             h('div', { className:'pa24-row' },
               !trial && preview.missing?.length > 0 && deskButton(L('检查账号与授权', 'Review account access'),
                 () => helpers.openApps(preview.schedule?.channel === 'wecom' ? 'wecom' : 'feishu')),
@@ -7573,7 +7599,8 @@ window.__ModuleLoader__.load({
         function DesktopWorkspace({ helpers }) {
           const { text, input, setText, compose, session, offline, desktop, state, extra, config } = helpers;
           const [draft, setDraft] = React.useState(null), [chosen, choose] = React.useState(null);
-          const steps = requestedSteps(helpers, chosen);
+          const links = useApplicationLinks(helpers);
+          const steps = requestedSteps(helpers, chosen, links.data?.messages?.weixin?.reply);
           const preview = draft && draft.text === text && draft.binding === state.workspaceBinding &&
             draft.revision === desktop?.revision && draft.timeZone === config.timeZone ? draft : null;
           const saveGoal = async () => {
@@ -7683,7 +7710,7 @@ window.__ModuleLoader__.load({
                   deskButton(L('待审核 ', 'Review ') + (review?.count ?? '—'), () => helpers.openCard('review')),
                   deskButton(L('待补充 ', 'Needs input ') + (runs?.waiting_work ?? '—'), () => helpers.openRuns({}))),
                 !desktop && h('p', { className: 'pa24-meta' }, L('正在核对本地记录，可刷新重试。', 'Checking local records. Refresh to retry.'))),
-              h(DesktopConnections, { helpers, compact: true, activeGoal:steps.length > 0 }),
+              h(DesktopConnections, { helpers, links, compact: true, activeGoal:steps.length > 0 }),
               h(DesktopPurposes, { helpers })));
         }
 

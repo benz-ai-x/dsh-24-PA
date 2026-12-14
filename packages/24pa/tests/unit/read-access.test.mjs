@@ -51,6 +51,9 @@ it('来源核验、角色、组件、到期、拒绝、账号变化和单次读�
   const options = { config: { mode: 'feishu', enabledWorkers: [] }, evidence: appEvidence({ evidence: [] }, { entries: [source], config: { defaults: {} } }, now) };
   const reason = extra => readAccess({ ...options, ...extra })[0].reason;
   expect(reason()).toBe('role');
+  const independent = { calendar: { state:'stale',checkedAt:new Date(now-86400000).toISOString() } };
+  expect(reason({ independent })).toBe('role');
+  expect(reason({ independent, config:{ mode:'feishu',enabledWorkers:['calendar'] } })).toBe('ready');
   expect(reason({ config: { mode: 'feishu', enabledWorkers: ['calendar'] } })).toBe('ready');
   expect(reason({ components: { wecom: { state: 'pending', cli: 'missing' } } })).toBe('component');
   expect(reason({ config: { mode: 'demo', enabledWorkers: [] }, independent: { calendar: { state: 'verified' } } })).toBe('oneRead');

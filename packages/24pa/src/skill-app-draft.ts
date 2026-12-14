@@ -1,8 +1,13 @@
 import { suggestedTime } from './calendar-time.js';
 import { parseSkillMarkdown, skillContract } from './skill-package.js';
+import { taskPlanFingerprint } from './task-plan-access.js';
 import type { TaskPlanConfiguration } from './task-plan.js';
 
 export const MORNING_APPLICATION = 'builtin:daily-planning';
+// A first sample is one manual occurrence per plan. The immutable ID and its
+// receipt survive browser reloads, double clicks and host reactivation.
+export const firstSend = (planId: string) => 'morning-' + taskPlanFingerprint(['first-send', planId]);
+
 export type AppSource = 'calendar' | 'todo';
 export type AppDraft = { title: string; goal: string; steps: string; output: string; sources: AppSource[]; period: 'day' | 'week' };
 export type AppSchedule = {

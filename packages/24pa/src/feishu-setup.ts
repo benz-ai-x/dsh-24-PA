@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { PaConfig } from './config.js';
+import { DEFAULT_CONFIG, type PaConfig } from './config.js';
 import type { Repos } from './repo/index.js';
 import type { PaRuntime } from './runtime.js';
 import { CliUnavailableError } from './cli-source.js';
@@ -38,6 +38,46 @@ const scope = (kind: ResourceKind) => 'feishu.resource:' + kind;
 const sameAccount = (a: Identity, b: Identity) => a.appId === b.appId && a.owner === b.owner && a.tenant === b.tenant;
 const asUser = (ctx: Context) => (args: string[]) => ctx.run([...args, '--as', 'user']);
 const pin = (owner: string) => 'feishu-setup:owner:' + hash(owner);
+
+// Binding an untouched demo materializes legacy rows. Preferences may already
+// have materialized them without an owner. Only mark the actual placeholders.
+function demoPlaceholders(config: PaConfig) {
+  const sources = effectiveSources(config);
+  return effectiveSources(DEFAULT_CONFIG).entries.filter(row => {
+    const entry = sources.entries.find(item => item.id === row.id);
+    return entry && (!entry.ownerId || entry.ownerId === config.ownerOpenId) &&
+      !sources.mappings.some(mapping => mapping.sourceId === row.id) &&
+      isDeepStrictEqual(entry, { ...row, ownerId: entry.ownerId });
+  });
+}
+
+async function messagesPatch(ctx: Context) {
+  const { config } = ctx;
+  const sources = structuredClone(effectiveSources(config));
+  const binding = await ctx.repos.health.monitor(pin(config.ownerOpenId));
+  const patch: Input = { mode: 'feishu', sources };
+  // No setup record means an existing workspace, not a fresh demo. Never
+  // infer new permissions or delete its registrations based on their names.
+  if (!binding) return patch;
+  const generated = binding.demoDefaults as string[] | undefined;
+  let selected = !!binding.primaryCalendar;
+  if (!generated && !selected) {
+    // Older setup versions recorded the actual object only on save/readback.
+    const receipt = (await ctx.repos.health.latest()).find(row => row.scope === scope('calendar'));
+    const detail = receipt?.detail as Input | undefined;
+    selected = detail?.value === 'primary' && !!detail.resourceId;
+  }
+  for (const row of demoPlaceholders(config)) {
+    if (generated && !generated.includes(row.id)) continue;
+    if (row.domain === 'calendar' && selected) continue;
+    sources.entries = sources.entries.filter(entry => entry.id !== row.id);
+    if (sources.defaults[row.domain] === row.id) {
+      sources.defaults[row.domain] = null;
+      if (row.domain === 'calendar' && config.calendarId === row.resourceId) patch.calendarId = '';
+    }
+  }
+  return patch;
+}
 
 // A confirmed login can predate the first incoming event. Keep it separate from
 // actual traffic, and keep accepting legacy CLI replies with no tenant when
@@ -235,15 +275,7 @@ export class FeishuSetup {
     await login(ctx, session.identity);
     if (input.op === 'messagesPreview') {
       if (ctx.config.mode !== 'demo' || !ctx.credentials) throw new SetupError('credentials');
-      // A fresh demo's generated legacy defaults express no choice of resources.
-      // Keep every explicit selection. Do not probe or create any resource.
-      const sources = effectiveSources(ctx.config);
-      const fresh = !ctx.config.tasklistId && ctx.config.calendarId === 'primary' &&
-        ctx.config.calendarChannel === 'feishu' && ctx.config.todoChannel === 'feishu' &&
-        isDeepStrictEqual(sources, effectiveSources({ ...ctx.config, sources: null }));
-      const patch = { mode: 'feishu', sources: fresh ? { ...sources, entries: [], defaults: { calendar: null, todo: null } } : sources,
-        ...(fresh ? { calendarId: '' } : {}) };
-      return { preview: await this.preview(ctx, session, 'messages', patch, []) };
+      return { preview: await this.preview(ctx, session, 'messages', await messagesPatch(ctx), []) };
     }
     if (input.op === 'enablePreview') {
       if (ctx.config.mode !== 'demo' || !ctx.credentials) throw new SetupError('credentials');
@@ -303,7 +335,7 @@ export class FeishuSetup {
     const ctx = this.context(binding);
     this.session(ctx, session.token);
     const { appId, tenant, owner } = session.identity;
-    const key = pin(owner), record = { appId, tenant, attempt: randomUUID() };
+    const key = pin(owner), record = { appId, tenant, attempt: randomUUID(), demoDefaults: demoPlaceholders(ctx.config).map(row => row.id) };
     const repo = ctx.repos.health;
     if (await repo.reserveMonitor(key, record)) return () => repo.releaseMonitor(key, record);
     const saved = await repo.monitor(key);
@@ -326,7 +358,10 @@ export class FeishuSetup {
         const ctx = this.context(binding);
         this.session(ctx, session.token);
         await login(ctx, session.identity);
-        if (preview.action === 'messages' && !ctx.credentials) throw new SetupError('credentials');
+        if (preview.action === 'messages') {
+          if (!ctx.credentials) throw new SetupError('credentials');
+          if (!isDeepStrictEqual(preview.patch, await messagesPatch(ctx))) throw new SetupError('changed');
+        }
         if (preview.resources.length) await recheck(ctx, session, preview.resources);
         if (preview.action === 'enable' && ctx.config.wikiNodeToken) await asUser(ctx)(['wiki', '+node-get', '--node-token', ctx.config.wikiNodeToken]);
         this.session(ctx, session.token);
@@ -338,6 +373,13 @@ export class FeishuSetup {
       return await this.deps.read(async () => {
         const ctx = this.context(binding);
         if (ctx.config.ownerOpenId !== session.identity.owner || (['enable','messages'].includes(preview.action) && ctx.config.mode !== 'feishu')) throw new SetupError('changed');
+        // Selecting the primary calendar can leave every configuration field
+        // unchanged. Keep the confirmed choice independent of live health.
+        const primary = preview.resources.find(item => item.kind === 'calendar' && item.primary);
+        if (primary) {
+          const key = pin(session.identity.owner), record = await ctx.repos.health.monitor(key);
+          if (record) await ctx.repos.health.saveMonitor(key, { ...record, primaryCalendar: primary.id });
+        }
         await recheck(ctx, session, preview.resources, true);
         return { ...await this.start(ctx, session.identity), saved: preview.action, resources: preview.resources };
       });
