@@ -69,6 +69,9 @@ async function verifySelection(ui, controls, route) {
     const current = byId('goal-progress') + '?.querySelector("summary[aria-current=step]")';
     for (const name of ['企微日程','企微待办','飞书','个人微信']) {
       await waitFor(current + '?.innerText.includes(' + JSON.stringify(name) + ')',name);
+      // The next step renders before focus returns to it. Start the next
+      // keyboard path only once both the saved state and focus have arrived.
+      await waitFor('document.activeElement === ' + byId('goal-current'),name + ' focus');
       await activate('goal-later');
     }
     let restored = false;
@@ -118,6 +121,10 @@ async function verifySelection(ui, controls, route) {
     await send('Page.navigate',{url:'about:blank'});
     return { steps:items.length, restored, read:['minutes','docs'], voice:'text only', plans:0,
       modelRequests:model.requests.length, requirementRequests:model.requirements.length };
+  } catch (error) {
+    // Keep the live step in the failure evidence, before the host disconnects.
+    await ui.shot(route + '-selection-failure').catch(() => {});
+    throw error;
   } finally {
     await host?.stop({keepRoot:true});
     await model?.close();

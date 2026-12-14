@@ -1,4 +1,5 @@
 import { understand } from '../helpers/controlled-requirement.mjs';
+import { journey } from '../helpers/desktop-journey.mjs';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -367,6 +368,51 @@ function verifiedChannels() {
   snapshot.weixin = { phase: 'polling', binding: { enabled: true, session_ready: true } };
   links.messages.weixin = { reply: { state: 'accepted', receivedAt: checkedAt, checkedAt } };
 }
+
+it('混合交办确认后聚焦新组，接入可按账号核对、暂缓和继续，普通草稿单独调整', async () => {
+  await submit(1);
+  const [text, request] = journey.prepare;
+  await desk.run(scope, request, {id:'mixed', text});
+  await refresh();
+  expect(node('goal-preview').querySelectorAll('.pa24-desk-item')).toHaveLength(6);
+  await click('goal-commit');
+  await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  expect(document.activeElement).toBe(current());
+  expect(current().querySelector('strong').textContent).toBe(text);
+  count(0, 3);
+  expect(rows().map(row => row.textContent)).toEqual([
+    expect.stringContaining('接入 · 飞书'), expect.stringContaining('接入 · 企业微信'), expect.stringContaining('工作晨报'),
+  ]);
+  expect(current().textContent).toContain('只需消息连接');
+  expect(node('desktop-item-event').textContent).toContain('产品讨论');
+  expect(node('desktop-item-todo').textContent).toContain('准备讨论提纲');
+  const [, feishu, wecom, brief] = (await desk.read(scope)).items;
+  expect(feishu.kind).toBe('access');
+  expect(feishu.sourceId).toBe(brief.sourceId);
+  expect(wecom.sourceId).toBe(brief.sourceId);
+  links.proofs = { 'feishu.identity':verified, 'feishu.application':verified };
+  await refresh();
+  count(0, 3);
+  verifiedChannels();
+  await refresh();
+  count(1, 3);
+  expect(current().textContent).toContain('核验真人和机器人');
+  await click('goal-later');
+  expect(actions('edit').at(-1)).toMatchObject({ id:wecom.id, patch:{paused:true} });
+  expect(rows()[1].textContent).toContain('已暂缓');
+  expect(node('goal-brief')).toBeTruthy();
+  links.proofs['wecom.identity'] = verified;
+  await refresh();
+  count(1, 3);
+  await click(rows()[1]);
+  await click('goal-toggle-wecom');
+  expect(actions('edit').at(-1)).toMatchObject({ id:wecom.id, patch:{paused:false} });
+  count(2, 3);
+  expect(node('goal-brief')).toBeTruthy();
+  expect(actions('wecom_preview')).toHaveLength(0);
+  expect(calls('action')).toHaveLength(0);
+});
+
 it('飞书收晨报需实际消息证据，旧应用匹配、模拟消息、断线和未知回执均不计完成', async () => {
   await submit(0);
   await click('goal-later');
@@ -436,6 +482,8 @@ async function selectFile(reference) {
 it('八步含选定资料、语音和晨报。选定、空白、部分正文均不算已读。试听只更新本次原草稿，进度不替代试送', async () => {
   const items = await submit(3);
   const brief = items.find(item => item.kind === 'brief'), goalId = brief.sourceId;
+  expect(button(node('desktop-item-brief'), '核对晨报草稿')).toBeTruthy();
+  expect(button(node('desktop-item-brief'), '预览晨报')).toBeUndefined();
   count(0, 8);
   await read('calendar', { items: [event] });
   await read('todo', { items: [] });

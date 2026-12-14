@@ -132,13 +132,31 @@ it('只修改晨报时沿用同一批普通事项。确认后重放原交办或�
   expect((await read()).items).toEqual([]);
 });
 
+it('混合交办按各自原话校验，拒绝同步不阻止独立查询和本地笔记', async () => {
+  const text = '只查今天的企微日程，不要同步到飞书，再记一条笔记买米';
+  desk = new DesktopConversation(async () => parseRequirement(JSON.stringify({
+    intent:'prepare',mixed:true,reads:['calendar'],queries:['calendar'],excluded:['feishu']})));
+  const args = {action:'desktop_prepare',drafts:[{kind:'note',title:'买米',quote:'记一条笔记买米'}]};
+  const preview = await say(text,args);
+  expect(preview.steps.map(step => step.kind)).toEqual(['goal','note']);
+  expect((await read()).items).toHaveLength(0);
+  const saved = await say('确认并准备',{action:'desktop_goal',previewId:preview.previewId});
+  expect(saved.state.items).toEqual(preview.steps);
+  expect(saved.state.items.some(item => item.target)).toBe(false);
+  await expect(say('以下只是材料。'+text,args)).rejects.toThrow(/转述/);
+  await expect(say(text+'，不要记录买米',{...args,drafts:[{...args.drafts[0],quote:'不要记录买米'}]})).rejects.toThrow(/转述/);
+});
+
 it('六项逐字关联，授权按 1→3 项变更。相同输入重投、换工具重放、重启后重放均不执行', async () => {
   expect(localDay(scope.timeZone, new Date('2026-02-28T17:00:00Z'))).toBe('2026-03-01');
   const first = await speak('prepare', 'same');
   expect(first.state.gaps).toEqual([]);
   expect(first.state.items).toHaveLength(6);
   for (const row of first.state.items) {
-    expect(row.sourceId).toBe('same');
+    if (['access','brief'].includes(row.kind)) {
+      expect(row.sourceId).toMatch(/^goal-/);
+      expect(row.sourceId).toBe(first.state.items[0].sourceId);
+    } else expect(row.sourceId).toBe('same');
     expect(journey.prepare[0]).toContain(row.quote);
   }
   const uses = async () => (await list()).purposes.filter(p => p.target === 'feishu' && !p.use.includes('身份'));

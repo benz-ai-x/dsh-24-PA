@@ -188,7 +188,11 @@ function morningOutline(runtime: PaRuntime, state: DesktopState, item: DesktopIt
 }
 
 async function morning(runtime: PaRuntime, scope: DesktopScope, state: DesktopState, item: DesktopItem, input: DesktopHandoffInput) {
-  if (item.briefSchedule) throw new DesktopActionError('请回到首份晨报核对周期、语音和本人接收位置。', 'Review frequency, voice and destination in Morning briefing.');
+  // The older handoff only supports text. A linked voice step (including
+  // listen-only) must stay with the original editable briefing.
+  if (item.briefSchedule || item.sourceId && state.items.some(row =>
+    row.kind === 'goal' && row.title === 'voice' && row.sourceId === item.sourceId))
+    throw new DesktopActionError('请回到首份晨报核对周期、语音和本人接收位置。', 'Review frequency, voice and destination in Morning briefing.');
   const config = runtime.config!, workspaceBinding = input.workspaceBinding;
   if (!item.time || !item.repeat || !item.target || item.paused) throw new DesktopActionError('请先核对晨报的时间、重复方式和本人接收渠道。',
     'Check the brief schedule, frequency, and your delivery channel before enabling it.');

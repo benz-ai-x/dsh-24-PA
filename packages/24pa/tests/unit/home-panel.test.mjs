@@ -689,6 +689,32 @@ it('混合交办逐项显示时间、原题、同步目标和笔记正文，切�
   expect(deskRequests()).toEqual([]);
 });
 
+it('旧接入暂缓时即使有有效凭据也不能把新组标为完成，需本人到原卡片恢复', async () => {
+  const original = {id:'old',sourceId:'local',kind:'access',target:'wecom',title:'企业微信',paused:true};
+  const desktop = {...valueFor('desktop'),items:[original,
+    {id:'new',sourceId:'goal-new',kind:'goal',title:'wecom',quote:'接入企微，再加一条待办'},
+    {id:'todo',sourceId:'goal-new',kind:'todo',title:'feishu',time:'12:00'},
+  ]};
+  const applications = {...emptyResponse('applications'),proofs:{'wecom.identity':{state:'verified'}}};
+  await showDesktop(desktop,({patch}) => {
+    original.paused = patch.paused;
+    return {ok:true,value:{state:desktop}};
+  },applications);
+  expect(metric('goal-progress').textContent).toContain('0 / 1');
+  expect(metric('goal-progress').textContent).toContain('原接入已暂缓');
+  expect(metric('goal-current').textContent).toContain('不会自动恢复账号');
+  expect(metric('goal-progress').querySelector('select')).toBeNull();
+  await click(metric('goal-current').querySelector('.pa24-primary'));
+  expect(metric('app-detail-wecom')).toBeTruthy();
+  expect(metric('access-toggle-wecom').textContent).toContain('继续接入');
+  expect(deskRequests()).toEqual([]);
+  await click(metric('access-toggle-wecom'));
+  expect(deskRequests()).toMatchObject([{op:'edit',id:'old',patch:{paused:false}}]);
+  await click(metric('desktop-back'));
+  await click(metric('desktop-refresh'));
+  expect(metric('goal-progress').textContent).toContain('1 / 1');
+});
+
 it('接入请求与原生预览共用编号，修改和取消均不提交，改九点后才保存', async () => {
   const desktop = { ...valueFor('desktop'), revision:7,items:[] };
   const steps = text => [{id:'a',sourceId:'goal-a',kind:'goal',title:'weixin',quote:text},

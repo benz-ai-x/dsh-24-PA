@@ -107,6 +107,25 @@ it('禁读资料随晨报保留，预览、启用及旧入口都在账号核验�
   } finally { await f.cleanup(); }
 });
 
+it('未指定时区的每日语音晨报也必须从原草稿预览，旧入口不能改为文字计划', async () => {
+  const f = await fixture(), {rt} = f;
+  try {
+    await rt.bind(await f.workspace('spoken',{storage:'sqlite',timeZone:zone}));
+    const call = (op, args={}) => rt.desktopWorkspace({op,workspaceBinding:rt.workspaceBinding,expectedRevision:0,requestId:crypto.randomUUID(),...args});
+    const draft = await call('goal_preview',{text:'帮我接入飞书和听记，每天早上八点把语音晨报发到飞书。'});
+    const {state} = await call('goal_save',{...draft,confirm:true});
+    const brief = state.items.find(row => row.kind === 'brief');
+    const request = {id:brief.id,expectedRevision:state.revision};
+    const {preview} = await call('preview', request);
+    expect(preview.blocked).toBe(true);
+    expect(preview.details.join('')).toContain('回到首份晨报');
+    await expect(call('confirm',{...request,confirm:true,fingerprint:preview.fingerprint})).rejects.toThrow(/回到首份晨报/);
+    expect((await call('morning_read',{itemId:brief.id})).schedule)
+      .toMatchObject({repeat:'daily',voice:true,channel:'feishu',time:'08:00'});
+    expect(await rt.repos.digests.listPlans()).toEqual([]);
+  } finally { await f.cleanup(); }
+});
+
 it.each(['weekly','daily'])('明确的时区不跟随偏好变动，语音可改文字并由本人重新选择 · %s', async repeat => {
   const f = await fixture(), {rt} = f;
   try {

@@ -4,7 +4,7 @@ import { DesktopGoalPreview } from './desktop-goal-preview.js';
 import type { Understand } from './requirement.js';
 import { composeRequest, type AppSchedule } from './skill-app-draft.js';
 import { desktopGaps, digest, editDraft, extractNote, localDay, prepareDrafts, propose,
-  requireInstruction, type DesktopChoice, type OwnerMessage } from './desktop-intent.js';
+  requireDirectMessage, requireInstruction, type DesktopChoice, type OwnerMessage } from './desktop-intent.js';
 
 type Direction = 'undo' | 'redo';
 interface Pending {
@@ -139,8 +139,11 @@ export class DesktopConversation {
       const drafts = message && op === 'prepare' && Array.isArray(input.drafts)
         ? input.drafts.filter(row => row?.kind !== 'access' && row?.kind !== 'brief') : [];
       const business = () => {
-        requireInstruction(source);
-        return prepareDrafts([], source, drafts, today, scope.meetingDurationMinutes, scope.defaults);
+        if (request.mixed) requireDirectMessage(source);
+        else requireInstruction(source);
+        const items = prepareDrafts([], source, drafts, today, scope.meetingDurationMinutes, scope.defaults);
+        if (request.mixed) for (const item of items) requireInstruction({ id:source.id, text:item.quote! });
+        return items;
       };
       if (request.intent === 'prepare') {
         const proposal = structuredClone(this.goals.propose(goalScope, request, source, expectedRevision, scope.timeZone,

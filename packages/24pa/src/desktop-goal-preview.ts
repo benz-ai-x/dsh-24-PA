@@ -25,15 +25,13 @@ function mixedSteps(request: Requirement, steps: DesktopItem[], business: Deskto
     if (target !== 'wecom' && target !== 'feishu') continue;
     const index = steps.findIndex(step => step.kind === 'goal' && step.title === target);
     if (index < 0) continue; // An explicit read has its own scope and proof.
-    const [account] = steps.splice(index, 1);
+    // An existing editable access card stays unique. Keep its corresponding
+    // goal in this request so the owner can still check progress here.
     if (existing.some(item => item.kind === 'access' && item.target === target)) continue;
+    const [account] = steps.splice(index, 1);
     access.push({ ...account!, kind:'access', target, title:target === 'wecom' ? '企业微信' : '飞书' });
   }
-  const result = [...access, ...steps];
-  if (!steps.some(step => step.kind === 'goal')) {
-    for (const item of result) item.sourceId = business[0]!.sourceId;
-  }
-  return [...result, ...business];
+  return [...access, ...steps, ...business];
 }
 
 /** Only unconfirmed proposals live here. The runtime serializes desktop

@@ -23,10 +23,17 @@ const format = (n: number) => String(Math.floor(n / 60)).padStart(2, '0') + ':' 
 export const boundItem = (item: DesktopItem) => !!(item.planId || item.workId);
 const noMatch = () => new Error('未找到唯一对应的本地草稿，请补充名称、来源或时间。已受理事项请先核对平台回执。');
 
-export function requireInstruction({ text }: OwnerMessage) {
-  if (!text.trim() || text.length > 8000 || /^(?:以下|这段|原文|材料|转述|引用|示例|例如|摘录|请?翻译|请?总结|「|“|>|\x60{3}|quote\b|example\b)|(?:说|原话|原文|材料|示例|转述|记录如下)[：:「“]|不要(?:执行|安排|记录|操作|同步)|仅供|别执行|do not (?:act|execute)/i.test(text)) {
-    throw new Error('请单独说出你要办理的事。转述、示例和材料不会作为交办执行。');
-  }
+const quoted = () => new Error('请单独说出你要办理的事。转述、示例和材料不会作为交办执行。');
+
+export function requireDirectMessage({ text }: OwnerMessage) {
+  if (!text.trim() || text.length > 8000 || /^(?:以下|这段|原文|材料|转述|引用|示例|例如|摘录|请?翻译|请?总结|「|“|>|\x60{3}|quote\b|example\b)|(?:说|原话|原文|材料|示例|转述|记录如下)[：:「“]|仅供/i.test(text)) throw quoted();
+}
+
+// Legacy operations with no proposal must still guard the full instruction.
+// In a mixed proposal a restriction can refer to a different, independent step.
+export function requireInstruction(message: OwnerMessage) {
+  requireDirectMessage(message);
+  if (/不要(?:执行|安排|记录|操作|同步)|别执行|do not (?:act|execute)/i.test(message.text)) throw quoted();
 }
 
 function targetOf(raw: unknown, evidence: string) {

@@ -7287,6 +7287,8 @@ window.__ModuleLoader__.load({
           const names = { title: L('标题', 'Title'), date: L('日期', 'Date'), time: L('时间', 'Time'), end: L('结束', 'End'), body: L('正文', 'Text') };
           const status = deskStatus(item);
           const source = item.sourceId && desktop.items.find(i => i.id === item.sourceId);
+          const reviewBrief = item.kind === 'brief' && (item.briefSchedule || item.sourceId && desktop.items.some(row =>
+            row.kind === 'goal' && row.title === 'voice' && row.sourceId === item.sourceId));
           const destinations = deskDestinations(desktop, item);
           const needsTarget = !locked && !item.done && item.target && ['todo', 'event'].includes(item.kind)
             && (destinations.length > 1 || item.destinationId && !destinations.some(d => d.id === item.destinationId));
@@ -7314,7 +7316,7 @@ window.__ModuleLoader__.load({
                 change('destination', { id: item.id, destinationId: e.target.value }) },
                 h('option', { value: '', disabled: true }, L('选择后仍需核对预览', 'Select, then review the preview')),
                 destinations.map(row => h('option', { key: row.id, value: row.id }, row.name + ' · ' + row.id)))),
-            !locked && item.briefSchedule ? h('div', { className:'pa24-row' },
+            !locked && reviewBrief ? h('div', { className:'pa24-row' },
               deskButton(L('核对晨报草稿','Review morning draft'), () => helpers.openMorningDraft(item.id).catch(e => setOpenError(technicalText(e.message))), { disabled }),
               openError && h('p',{ role:'alert' },openError))
             : edit ? h('form', { onSubmit: async e => {
@@ -7379,10 +7381,14 @@ window.__ModuleLoader__.load({
           minutes:L('听记','Meeting notes'), docs:L('腾讯文档','Tencent Docs'), voice:L('语音试听','Voice sample')
         })[step.title] || step.title;
         // Scope, evidence and the action for each step must refer to the same service.
-        const goalService = item => item.kind === 'brief' ? 'brief' : item.sourceOnly ? 'wecom' : ({
+        const goalKey = item => item.kind === 'access' ? item.target : item.kind === 'brief' ? 'brief' : item.title;
+        const goalConnection = item => item.kind === 'goal' || item.kind === 'access';
+        const accessDeferral = () => L('暂缓接入后，依赖该账号的草稿需等恢复接入再确认同步或启用。恢复后不会自动补发。',
+          'Drafts that use this account must wait for you to resume setup and confirm sync or scheduling. Nothing sends automatically.');
+        const goalService = item => item.sourceOnly ? 'wecom' : ({
           calendar:'wecomRead', todo:'wecomRead', 'feishu-calendar':'feishuRead', 'feishu-todo':'feishuRead',
           minutes:'sample', docs:'sample',
-        })[item.title] || item.title;
+        })[goalKey(item)] || goalKey(item);
         function goalScope(step, feishuDelivery, desktop) {
           if (step.kind === 'access') return L('只保存本地接入需求。登录和授权由你另行确认。','Save the connection request locally. Confirm sign-in and access separately.');
           if (step.kind === 'note') return L('只保存本地草稿，不上传。','Local draft only. No upload.');
@@ -7411,11 +7417,11 @@ window.__ModuleLoader__.load({
           return h('section', { className:'pa24-desk-box','data-testid':'goal-preview',tabIndex:-1 },
             h('h2', {id:'desk-title'}, L('这样安排，可以吗？','Does this look right?')),
             h('p',{className:'pa24-muted'},preview.text),
-            assessGoal(helpers, preview.steps, data).map(({item:step, done, pending, feishuDelivery}) => {
+            assessGoal(helpers, preview.steps, data).map(({item:step, done, pending, feishuDelivery, priorPause}) => {
               const access = step.kind === 'goal' && data?.access?.find(row => row.platform === 'wecom' && row.domain === step.title);
               return h('div',{key:step.id,className:'pa24-desk-item'},
-                h('div',null,h('strong',null,goalName(step)),step.kind === 'goal' && h('small',{className:'pa24-muted'},' · ',
-                  done ? L('沿用已核验项','Already verified') : step.paused ? L('已暂缓','Deferred')
+                h('div',null,h('strong',null,goalName(step)),goalConnection(step) && h('small',{className:'pa24-muted'},' · ',
+                  priorPause ? L('原接入已暂缓','Previous setup deferred') : done ? L('沿用已核验项','Already verified') : step.paused ? L('已暂缓','Deferred')
                     : pending ? L('待核对回执','Check receipt') : L('需核对，可暂缓','Review or defer'))),
                 h('p',null,goalScope(step, feishuDelivery, helpers.desktop)),
                 step.kind === 'note' && h('p',{style:{whiteSpace:'pre-wrap'}},step.body),
@@ -7428,13 +7434,13 @@ window.__ModuleLoader__.load({
               deskButton(L('返回修改','Edit request'),() => cancel(true),{'data-testid':'goal-edit',disabled}),
               deskButton(L('取消','Cancel'),() => cancel(false),{'data-testid':'goal-cancel',disabled})));
         }
-        const goalMember = row => row.kind === 'goal' || row.kind === 'brief' && row.sourceId?.startsWith('goal-');
+        const goalMember = row => row.kind === 'goal' || (row.kind === 'brief' || row.kind === 'access') && row.sourceId?.startsWith('goal-');
         function requestedSteps(helpers, id, data, delivery) {
           const { desktop } = helpers;
           const members = desktop?.items.filter(goalMember) || [];
           const current = members.find(row => row.sourceId === id) || members.at(-1);
           if (!current) return [];
-          const group = desktop.items.filter(row => row.sourceId === current.sourceId && ['goal','brief'].includes(row.kind));
+          const group = desktop.items.filter(row => row.sourceId === current.sourceId && (row.kind === 'brief' || goalMember(row)));
           return assessGoal(helpers, group, data, delivery);
         }
         function assessGoal({desktop, state, config}, group, data, delivery) {
@@ -7442,8 +7448,10 @@ window.__ModuleLoader__.load({
           const feishuDelivery = group.some(row => row.kind === 'brief' && row.target === 'feishu');
           const steps = group.map(item => {
             // A local draft's title is owner text, never a connector key.
-            if (item.kind !== 'goal' && item.kind !== 'brief') return { item };
-            const key = item.title, service = goalService(item);
+            if (!goalConnection(item) && item.kind !== 'brief') return { item };
+            const key = goalKey(item), service = goalService(item);
+            const priorPause = item.kind === 'goal' && desktop.items.some(row =>
+              row.kind === 'access' && row.paused && row.target === key);
             const platform = service === 'feishuRead' ? 'feishu' : service;
             const proof = goalEvidence(desktop.wecomRead?.[key],item.sourceId);
             const read = !(item.sourceOnly && data?.changed) && proof?.state === 'verified' && proof.result;
@@ -7475,8 +7483,9 @@ window.__ModuleLoader__.load({
             } else done = sample?.state === (key === 'voice' ? 'generated' : 'read');
             const pending = plan?.pending || ['pending','unknown'].includes(reply?.state);
             const blocked = plan && (!plan.active || plan.failed) || proof?.state === 'blocked' || reason === 'changed' || data?.[platform === 'feishu' ? 'feishuChanged' : 'changed'] && ['wecom','feishu'].includes(platform);
-            return { item, platform, read, reply, access, sample, pending, feishuDelivery, done: !item.paused && done,
-              status:item.paused ? L('已暂缓','Deferred') : done && item.sourceOnly && read?.complete ? L('已核对一次','One-time check complete')
+            return { item, platform, read, reply, access, sample, pending, feishuDelivery, priorPause, done: !item.paused && !priorPause && done,
+              status:item.paused ? L('已暂缓','Deferred') : priorPause ? L('原接入已暂缓','Previous setup deferred')
+                : done && item.sourceOnly && read?.complete ? L('已核对一次','One-time check complete')
                 : done ? item.planId ? L('已关联计划','Scheduled') : L('已核对','Verified')
                 : pending ? L('待核对回执','Check receipt') : reason === 'expired' || proof?.state === 'stale' ? L('待续期','Renew access')
                 : blocked ? L('受阻','Blocked') : read ? L('部分结果','Partial') : null };
@@ -7503,17 +7512,21 @@ window.__ModuleLoader__.load({
               sample && h('p',null,date(sample.checkedAt,helpers.tz)),
               item.planId && deskButton(L('查看原计划','Open schedule'),() => helpers.openPlan(item.planId)),
               !next && !item.paused && deskButton(L('查看这一步','View step'),() => inspect(item.id)),
-              item.kind === 'goal' && !done && h('div',null,
-                h('p',null,L('暂缓只跳过这一步，不改变账号和其他事项。','Deferring skips only this step. Other items are unchanged.')),
+              goalConnection(item) && !done && h('div',null,
+                h('p',null,item.kind === 'access' ? accessDeferral() : L('暂缓只跳过这一步，不改变账号和其他事项。','Deferring skips only this step. Other items are unchanged.')),
                 deskButton(item.paused ? L('继续','Resume') : L('暂缓','Defer'),
                   async () => { if (await helpers.adjust(item,{paused:!item.paused})) inspect(null); },
-                  {disabled:helpers.offline || helpers.sending,'data-testid':'goal-toggle-'+item.title})))),
+                  {disabled:helpers.offline || helpers.sending,'data-testid':'goal-toggle-'+goalKey(item)})))),
             deskButton(selected ? L('返回当前步骤','Back to current step') : L('返回原交办','Return to request'),() => inspect(null)));
         }
         function ConnectionStep({ helpers, step, links, brief, inspect }) {
-          const {item,reply,access,platform} = step, key = item.title, service = goalService(item);
+          const {item,reply,access,platform} = step, key = goalKey(item), service = goalService(item);
           const {data,check,busy,wait} = links;
           const disabled = helpers.offline || helpers.sending || !!busy;
+          if (step.priorPause) return h('div',null,
+            h('p',null,L('请先在原接入卡片上选择「继续接入」。本次交办不会自动恢复账号。',
+              'Choose Resume setup on the original connection card. This request does not resume the account.')),
+            deskButton(L('查看原接入','Review original setup'),() => helpers.openApps(platform),{className:'pa24-primary'}));
           if (service === 'wecomRead') return h(WecomRead,{helpers,service:key,goalId:item.sourceId,receiptsOnly:step.done});
           if (key === 'weixin') return h('div',null,
             h('p',null,!reply || reply.state === 'no_activity' || reply.state === 'stale'
@@ -7555,7 +7568,8 @@ window.__ModuleLoader__.load({
             next ? h(React.Fragment,null,h('h3',null,step.status,' · ',deskLabel(next)),
               h('p',{className:'pa24-muted'},goalScope(next,step.feishuDelivery,helpers.desktop)),
               next.kind !== 'brief' && h(ConnectionStep,{key:next.id,helpers,step,links,brief,inspect}),
-              next.kind === 'goal' && !step.done && deskButton(L('稍后连接','Connect later'),async () => {
+              next.kind === 'access' && !step.done && h('p',{className:'pa24-muted'},accessDeferral()),
+              goalConnection(next) && !step.done && deskButton(L('稍后连接','Connect later'),async () => {
                 if (await helpers.adjust(next,{paused:true})) inspect(null);
               },{disabled:helpers.sending || helpers.offline,'data-testid':'goal-later'}))
             : h('p',{role:'status'},steps.every(row => row.done) ? L('本次要求都已核对。','All steps checked.')
@@ -7681,7 +7695,7 @@ window.__ModuleLoader__.load({
               h('small', null, L('原计划 ', 'Plan ') + plan.id, plan.versionId && ' · ' + plan.versionId),
               button('plan', L('查看原计划', 'Open plan'), () => helpers.openPlan(plan.id))),
             !plan && h(SkillSchedule, { schedule:form, change, tz:view.timeZone, disabled, fixed:true }),
-            !plan && helpers.desktop?.items.some(row => row.kind === 'goal' && row.sourceId === item?.sourceId && row.paused && row.title === form.channel) &&
+            !plan && helpers.desktop?.items.some(row => goalConnection(row) && row.sourceId === item?.sourceId && row.paused && goalKey(row) === form.channel) &&
               h('p',{className:'pa24-desk-tip'},L('这个账号已暂缓。可将结果位置改为「只保存在工作区」继续，或在本次进度中恢复账号。','This account is deferred. Choose Workspace only to continue, or resume the account in request progress.')),
             !plan?.legacy && h(React.Fragment, null,
               form.channel !== 'feishu' && h('small', null, L('仅飞书支持附语音。企微和微信只接收文字。', 'Voice delivery is available on Feishu only. WeCom and WeChat receive text.')),

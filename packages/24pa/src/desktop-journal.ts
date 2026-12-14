@@ -1,4 +1,4 @@
-import { reads } from './requirement.js';
+import { channels, reads } from './requirement.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { clockMinutes } from './calendar-time.js';
@@ -147,6 +147,11 @@ function effects(step: DesktopStep): Effect[] {
     after: after.has(id) ? hashOf(after.get(id)) : null }));
 }
 
+function validExclusions(item: DesktopItem, values: unknown, allowed: readonly string[]) {
+  return values === undefined || item.kind === 'brief' && Array.isArray(values) && values.length > 0 &&
+    values.length === new Set(values).size && values.every(value => allowed.includes(value));
+}
+
 function validate(item: DesktopItem) {
   const day = item?.date;
   if (!item || Object.keys(item).some(name => !fields.has(name)) || !present(item.id) || !present(item.title)
@@ -164,12 +169,8 @@ function validate(item: DesktopItem) {
     || (item.repeat !== undefined && !['daily', 'weekdays'].includes(item.repeat))
     || (item.sourceOnly !== undefined && (item.kind !== 'goal' || !['calendar', 'todo'].includes(item.title) || item.sourceOnly !== true))
     || (item.listenOnly !== undefined && (item.kind !== 'goal' || item.title !== 'voice' || item.listenOnly !== true))
-    || (item.excludedChannels !== undefined && (item.kind !== 'brief' || !Array.isArray(item.excludedChannels)
-      || !item.excludedChannels.length || item.excludedChannels.length !== new Set(item.excludedChannels).size
-      || item.excludedChannels.some(channel => !['feishu', 'wecom', 'weixin'].includes(channel))))
-    || (item.excludedReads !== undefined && (item.kind !== 'brief' || !Array.isArray(item.excludedReads)
-      || !item.excludedReads.length || item.excludedReads.length !== new Set(item.excludedReads).size
-      || item.excludedReads.some(service => !reads.includes(service))))
+    || !validExclusions(item, item.excludedChannels, channels)
+    || !validExclusions(item, item.excludedReads, reads)
     || (item.briefSchedule !== undefined && (item.kind !== 'brief'
       || !isDeepStrictEqual(applicationSchedule(item.briefSchedule, ''), item.briefSchedule)))
     || (item.target !== undefined && !['feishu', 'wecom'].includes(item.target))
