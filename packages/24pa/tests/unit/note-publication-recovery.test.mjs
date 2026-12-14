@@ -45,6 +45,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${ba
     await writeFile(bin, `#!${process.execPath}\nprocess.env.PA24_LARK_STUB_STATE = ${JSON.stringify(statePath)};\nawait import(${JSON.stringify(stub)});\n`);
     await chmod(bin, 0o755);
     const faultDb = {
+      kind: db.kind,
       query: (sql, values) => {
         if (failProjection && sql.startsWith('update pa24.note set')) throw new Error('injected post-version storage failure');
         return db.query(sql, values);
@@ -66,6 +67,55 @@ for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${ba
     pipeline = makePipeline();
   });
 
+  async function interruptBefore(action) {
+    await db.query('create trigger interrupt_publication before insert on pa24_action_operation ' +
+      `when new.action = '${action}' begin select raise(abort, 'INTERRUPTED'); end`);
+    try { await expect(pipeline.noteSubmit(item, args)).rejects.toThrow('INTERRUPTED'); }
+    finally { await db.query('drop trigger interrupt_publication'); }
+    return (await attempts())[0];
+  }
+
+  if (backend === 'sqlite') it.each(['note.document.create', 'note.document.media'])('在 %s 前中断，重启续用原预留及已取得的回执', async action => {
+    const original = await interruptBefore(action);
+    expect(!!original.receipt?.docId).toBe(action === 'note.document.media');
+    expect(await repos.notes.versionsOf('N-1')).toHaveLength(0);
+    pipeline = makePipeline();
+    expect(await pipeline.noteSubmit(item, args)).toMatchObject({ versionId: 'N-1:v1' });
+    expect((await attempts()).map(row => row.id)).toEqual([original.id]);
+    expect(await createCount()).toBe(1);
+    expect((await calls()).filter(row => row.args.includes('+media-insert'))).toHaveLength(1);
+    expect(await repos.notes.versionsOf('N-1')).toHaveLength(1);
+    expect(await repos.outbox.recent(10)).toHaveLength(1);
+  });
+
+  if (backend === 'sqlite') it('版本入账前发布回执与建文结果冲突，不能向错误文档插入媒体', async () => {
+    const original = await interruptBefore('note.document.media');
+    await repos.operations.update(original.id, { status: 'failed', receipt: { ...original.receipt, docId: 'other' } });
+    const before = await calls();
+    pipeline = makePipeline();
+    await expect(pipeline.noteSubmit(item, args)).rejects.toThrow('文档回执');
+    expect(await calls()).toEqual(before);
+    expect(await repos.notes.versionsOf('N-1')).toHaveLength(0);
+    expect(await repos.outbox.recent(10)).toHaveLength(0);
+  });
+
+  if (backend === 'sqlite') it('重发请求在审核凭证过期和重启后仍去重，新请求才续发，普通刷新沿用可用卡', async () => {
+    const { versionId } = await pipeline.noteSubmit(item, args);
+    const resend = requestId => pipeline.resendReview('N-1', versionId, requestId);
+    const cards = async () => (await repos.outbox.recent(10)).filter(row => row.dedup_key.startsWith('notereview:N-1:v1:'));
+    await resend('request-a');
+    await db.query('update pa24.review_token set expires_at = $1', [new Date(Date.now() - 1000)]);
+    pipeline = makePipeline();
+    await resend('request-a');
+    expect(await cards()).toHaveLength(2);
+    expect(await repos.notes.tokensOf(versionId)).toHaveLength(2);
+    await resend('request-b');
+    await pipeline.republishNote(item, 'N-1');
+    expect(await cards()).toHaveLength(3);
+    expect(await repos.notes.tokensOf(versionId)).toHaveLength(4);
+    expect(await createCount()).toBe(1);
+  });
+
   it('版本已入账后失败，重建 pipeline 重试沿用一个文档、一个版本和一个审核卡', async () => {
     failProjection = true;
     await expect(pipeline.noteSubmit(item, args)).rejects.toThrow('post-version');
@@ -83,16 +133,45 @@ for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${ba
     expect((await repos.outbox.recent(10)).filter(row => row.dedup_key.startsWith('notereview:N-1:v1:'))).toHaveLength(1);
   });
 
-  it('升级前含版本号的旧 operation key 仍恢复原版本，不建立新的内容 key', async () => {
+  it.each(backend === 'sqlite' ? ['worker', 'panel'] : ['worker'])('升级前含版本号的旧 operation key 在 %s 仍恢复原版本，不建立新的内容 key', async via => {
     failProjection = true;
     await expect(pipeline.noteSubmit(item, args)).rejects.toThrow('post-version');
     const first = (await attempts())[0];
     const legacyId = `note.publish:work:${hash(`N-1:v1\n${sha256Hex(JSON.stringify(recognized))}`)}`;
     await db.query('update pa24.action_operation set id = $2, params = $3 where id = $1', [first.id, legacyId, JSON.stringify({ noteId: 'N-1', version: 1, republish: false })]);
     failProjection = false; pipeline = makePipeline();
-    expect(await pipeline.noteSubmit(item, args)).toMatchObject({ version: 1 });
+    const retryItem = via === 'worker' ? item : await repos.workItems.insert({ ...item, id: 'other-work' });
+    const retry = via === 'worker' ? pipeline.noteSubmit(item, args) : pipeline.publishDraft(retryItem, 'N-1', 1);
+    expect(await retry).toMatchObject({ version: 1 });
+    expect((await repos.workItems.get(retryItem.id)).result_ref).toMatchObject({ operationId: legacyId, versionId: 'N-1:v1' });
     expect(await createCount()).toBe(1); expect(await repos.notes.versionsOf('N-1')).toHaveLength(1);
     expect((await attempts()).map(row => row.id)).toEqual([legacyId]);
+  });
+
+  if (backend === 'sqlite') it.each(['content', 'revision', 'superseded'])('已冻结的发布记录冲突时停止恢复，保留原记录与草稿 %s', async conflict => {
+    failProjection = true;
+    await expect(pipeline.noteSubmit(item, args)).rejects.toThrow('post-version');
+    const [attempt] = await attempts();
+    if (conflict === 'content') attempt.params.contentKey = 'wrong';
+    if (conflict === 'revision') attempt.params.materialRevision = 2;
+    if (conflict === 'superseded') {
+      delete attempt.params.materialRevision;
+      delete attempt.params.recognitionDigest;
+    }
+    await db.query('update pa24.action_operation set params = $1 where id = $2', [JSON.stringify(attempt.params), attempt.id]);
+    failProjection = false;
+    pipeline = makePipeline();
+    if (conflict === 'superseded') {
+      await writeFile(statePath, JSON.stringify({ docEdits: { 'docstub-1': '<p>远端修订</p>' } }));
+      await pipeline.republishNote(item, 'N-1');
+    }
+    const before = await repos.notes.material('N-1');
+    const versions = await repos.notes.versionsOf('N-1');
+    await expect(pipeline.publishDraft(item, 'N-1', 1)).rejects.toThrow('核对');
+    expect(await repos.notes.material('N-1')).toEqual(before);
+    expect(await repos.notes.versionsOf('N-1')).toEqual(versions);
+    expect((await repos.operations.get(attempt.id)).status).toBe('failed');
+    expect(await createCount()).toBe(1);
   });
 
   it.each(backend === 'sqlite' ? ['readback', 'version', 'bodyCard'] : ['readback', 'version'])('V01 %s 失败后正文被改，重建发布不能把旧候选与新正文拼接', async fault => {

@@ -564,6 +564,8 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
   });
 
   if (sqlite) it.each([
+    ...['panel', 'worker', 'refresh'].map(retryVia => ({ label: '先补发审核卡再恢复 ' + retryVia, retryVia, resendFirst: true, matches: true })),
+    { label: '旧版本指纹不符', legacyParams: true, retryVia: 'panel', conflict: { fingerprint: 'other' } },
     { label: '首次发布中断后手动刷新', legacyParams: false, retryVia: 'refresh', matches: true },
     { label: '手动刷新文档错配', legacyParams: false, retryVia: 'refresh', conflict: { docId: 'different' } },
     { label: '单独重发审核卡文档错配', legacyParams: false, retryVia: 'resend', conflict: { docId: 'different' } },
@@ -574,7 +576,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     { label: '识别重试文档错配', legacyParams: false, retryVia: 'worker', conflict: { docId: 'different' } },
     { label: '识别重试版本错配', legacyParams: false, retryVia: 'worker', conflict: { versionId: 'N-1:v9' } },
     { label: '面板重试文档错配', legacyParams: false, retryVia: 'panel', conflict: { docId: 'different' } },
-  ])('已保存版本但未发送审核卡，恢复时核对$label', async ({ legacyParams, retryVia, conflict, edited, offline, matches }) => {
+  ])('已保存版本但未发送审核卡，恢复时核对$label', async ({ legacyParams, retryVia, conflict, edited, offline, matches, resendFirst }) => {
     await f.rt.db.query("create trigger stop_after_version before update of published_revision on pa24_note_material begin select raise(abort, 'AFTER_VERSION'); end");
     try { await expect(submit()).rejects.toThrow('AFTER_VERSION'); }
     finally { await f.rt.db.query('drop trigger stop_after_version'); }
@@ -582,6 +584,10 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
       : (await f.rt.repos.operations.forWork(child.id)).find(row => row.action === 'note.publish').id;
     const cards = async () => (await f.rt.repos.outbox.recent(10)).filter(row => row.dedup_key.startsWith('notereview:N-1:v1:'));
     expect(await cards()).toHaveLength(0);
+    if (resendFirst) {
+      await mutation('resend', { versionId: 'N-1:v1' });
+      expect(await cards()).toHaveLength(1);
+    }
     if (edited) await reviseDocument(await f.rt.repos.notes.getVersion('N-1:v1'));
     if (offline) await writeFile(join(f.root, 'lark.json.docs.jsonl'), '');
     const receipt = { ...(await f.rt.repos.operations.get(operationId)).receipt, ...conflict };
@@ -598,6 +604,8 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     } else await expect(publish()).rejects.toThrow(/核对|核验|不存在/);
     if (conflict) expect(await f.rt.repos.operations.get(operationId)).toMatchObject({ status: 'failed', receipt });
     expect(await cards()).toHaveLength(matches ? 1 : 0);
+    expect(await f.rt.repos.notes.versionsOf('N-1')).toHaveLength(1);
+    expect((await calls()).filter(row => row.args.includes('+media-insert'))).toHaveLength(1);
     expect((await calls()).filter(row => row.args.includes('+create'))).toHaveLength(1);
   });
 
