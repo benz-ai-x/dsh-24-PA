@@ -90,7 +90,8 @@ const reportOption = (part: string) => !part || /(?:一份|一个|帮我做|帮�
 function reportSources(text: string): AppSource[] {
   const requested = new Set<AppSource>(), excluded = new Set<AppSource>();
   // Recipient lists in delivery instructions do not specify data sources.
-  const { input: inputScope, platformSkips } = readRestrictions(text.replace(pausedRoutes, '暂停定时推送'));
+  const inputScope = readRestrictions(text.replace(pausedRoutes, '暂停定时推送'));
+  const platformExclusions = new Set<AppSource>();
   for (const clause of separateRestrictions(inputScope).split(/[，。；,;.\n]|\bbut\b|(?=只用|只读|只看|仅用|仅读)/i)) {
     // “请先不要定时生成” is a scheduling instruction. Splitting at
     // “不” first would turn its opening adverb into an unknown source.
@@ -104,7 +105,8 @@ function reportSources(text: string): AppSource[] {
       && !namedSources(right).length && !right.match(otherSources) && !sending.test(right) && !local.test(right);
     const exclude = (postfix ? clause : right).replace(otherSources, '');
     if (/任何(?:资料|来源|数据)|\b(?:any|all) (?:data|sources?)\b/i.test(exclude)) throw new Error(sourceLimit);
-    for (const domain of namedSources(exclude)) excluded.add(domain);
+    const byPlatform = !sending.test(exclude) && Object.values(channels).some(pattern => pattern.test(exclude));
+    for (const domain of namedSources(exclude)) (byPlatform ? platformExclusions : excluded).add(domain);
 
     const include = postfix ? '' : split < 0 ? clause : clause.slice(0, split);
     if (include.match(otherSources)) throw new Error(sourceLimit);
@@ -123,11 +125,14 @@ function reportSources(text: string): AppSource[] {
   }
   // An omitted choice is allowed only for a report template or an explicit
   // exclusion. Never substitute both sources for an unrecognized request.
-  if (!requested.size && !excluded.size && !text.split(/[，。；,;.\n]/).some(reportTemplate)) throw new Error(sourceLimit);
+  if (!requested.size && !excluded.size && !platformExclusions.size && !text.split(/[，。；,;.\n]/).some(reportTemplate)) throw new Error(sourceLimit);
   // A Skill grants access by domain. It cannot express "use WeCom tasks,
   // skip Feishu tasks" without dropping or granting the whole domain.
-  if (platformSkips.some(source => namedSources(source).some(domain => requested.has(domain))))
-    throw new Error('个人应用暂不支持按平台筛选同一类资料。请按日程或待办选择资料后再试。');
+  for (const domain of platformExclusions) {
+    if (requested.has(domain) && !excluded.has(domain))
+      throw new Error('个人应用暂不支持按平台筛选同一类资料。请按日程或待办选择资料后再试。');
+    excluded.add(domain);
+  }
   const sources = (requested.size ? [...requested] : domains).filter(domain => !excluded.has(domain));
   if (!sources.length) throw new Error(sourceLimit);
   return sources;

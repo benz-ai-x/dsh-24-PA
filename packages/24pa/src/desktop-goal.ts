@@ -1,4 +1,4 @@
-import { accounts, actionBoundary, connect, deliveryScope, inConnectionList, isAppList, lookup, negative, oneOff, polite, readRestrictions, remainingRequest, sending, separateRestrictions, skippedRecipient, skipVoice, textOnly } from './request-scope.js';
+import { accounts, actionBoundary, connect, deliveryScope, documentAccess, explicitDelivery, inConnectionList, isAppList, lookup, negative, oneOff, polite, readRestrictions, remainingRequest, sending, separateRestrictions, skippedRecipient, skipVoice, textOnly } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
@@ -74,12 +74,12 @@ const domains = Object.keys(readDomains) as Domain[];
 // Interpret a named account exclusion in both setup and read previews. A
 // restriction on delivery alone never withdraws a separate read request.
 function accountExclusion(clause: string) {
-  return negative.test(clause) && !sending.test(clause)
+  return negative.test(clause) && !sending.test(clause) && !documentAccess.test(clause)
     && !domains.some(key => readDomains[key].test(clause));
 }
 
 function requestedReads(input: string[], requireLookup = false) {
-  const clauses = input.flatMap(part => readRestrictions(part).input.split('，'));
+  const clauses = input.flatMap(part => readRestrictions(part).split('，'));
   const result = new Set<string>();
   // In “发布记录和待办” and “发布相关的待办”, 发布 describes data.
   // A compound noun cannot override an explicit exclusion of that domain.
@@ -195,7 +195,8 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
       else if (/语音|朗读|播报|\b(?:audio|voice|spoken)\b/i.test(choice)) {
         if (choice.includes('试听')) {
           listen = true;
-          if (!/语音(?:工作)?(?:晨报|早报)/.test(choice) || !sending.test(choice)) continue;
+          if (choice.includes('只发文字')) { spoken = false; continue; }
+          if (!/语音(?:版)?(?:工作)?(?:晨报|早报)/.test(choice) || !explicitDelivery(choice)) continue;
         }
         spoken = true;
       }

@@ -42,8 +42,10 @@ const nextObject = new RegExp('^\\s*' + conjunction + '\\s*((?:请|先|暂时)?[
 const pauseVerb = new RegExp(pause);
 // “并” joins actions even when the verb is qualified (“并继续发到…”).
 // “和” can instead join two recipients of the same action.
-const deliveryBoundary = new RegExp('(?:' + conjunction + '|也)(?=(?:请|先|暂时)?(?:' + pause + '|把|将|发|推送|投递|改发))');
-const independentPause = new RegExp(conjunction + '(?=(?:请|先|暂时)?' + pause + ')');
+const actionPrefix = '(?:请)?(?:先|暂时)?';
+const pauseAction = actionPrefix + pause;
+const deliveryBoundary = new RegExp('(?:' + conjunction + '|也)(?=' + pauseAction + '|' + actionPrefix + '(?:把|将|发|推送|投递|改发))');
+const independentPause = new RegExp(conjunction + '(?=(?:' + channel + '的?通知也?)?' + pauseAction + ')');
 // “暂停再改发” starts a new action. Keep “不要再改发” together.
 // “稍后发到企微的定时推送” still names a delivery, not a new action.
 const routePrefix = '(?:请)?(?:只|仅)?';
@@ -61,11 +63,11 @@ export const continuedDestination = new RegExp('(?:^|[！!，]|' + conjunction +
 const afterCancellation = /(?<=取消)(?=(?:之|以)?后|再)/;
 // “避免重复发送” asks for one delivery. It does not withdraw the destination.
 const deliveryHold = /停发|终止|撤销|切勿|勿|严禁|暂缓|无须|避免(?!重复|多次|反复)|跳过|搁置/;
-const skip = '(?:请)?(?:先|暂时)?跳过\\s*';
+const skip = actionPrefix + '跳过\\s*';
 const skippedChannel = new RegExp(skip + channel);
 export const skippedDestination = new RegExp('^' + skippedChannel.source + '[了吧啦！!\\s]*$');
 export const skippedRecipient = new RegExp('并(?:且)?' + skippedChannel.source, 'g');
-export const skipVoice = new RegExp('^' + skip + '语音(?:消息|播报)?[了吧啦！!\\s]*$');
+export const skipVoice = new RegExp('^' + skip + '语音(?:消息|播报|版)?[了吧啦！!\\s]*$');
 // Stopping a format or the *other* channels keeps the named recipient.
 export const textOnly = /^(?:先|暂时)?(?:(?:停止|暂停)(?:发送?|推送|投递)语音(?:消息|通知)?|只发文字)[了吧啦！!\s]*$/;
 const stopOtherRoutes = new RegExp('^(?:停止|暂停)' + routeVerb + '其[他它]渠道' + actionEnd);
@@ -79,7 +81,8 @@ function heldDelivery(clause: string) {
   const skipped = skippedChannel.exec(text);
   if (skipped) {
     const object = text.slice(skipped.index);
-    return sending.test(object) || !(dataRequest(object) || object.includes('文档'));
+    const first = object.split(listBoundary, 1)[0]!;
+    return sending.test(object) || !(dataRequest(object) || first.includes('文档'));
   }
   return (deliveryHold.exec(text)?.index === 0 || /^(?:停止|暂停)(?:发|推送|投递|通知)/.test(text)) && sending.test(text);
 }
@@ -87,7 +90,7 @@ export const deliveryTarget = /(?:发送?|投递|推送|送达|sends?|deliver|po
 // Require a delivery verb paired with its own destination. A trailing
 // “给我” or “即可” does not change it. “发到飞书的…” names an object.
 const sendVia = new RegExp('用' + channel + '(?:发送?|推送|投递)');
-function explicitDelivery(text: string) {
+export function explicitDelivery(text: string) {
   if (sendVia.test(text)) return true;
   const target = deliveryTarget.exec(text);
   if (!target) return false;
@@ -252,20 +255,16 @@ export const sourceNames = {
   calendar: /日程|安排|日历|会议|\b(?:calendars?|meetings?|schedules?)\b/i,
   todo: /待办|任务|\b(?:tasks?|to[ -]?dos?)\b/i,
 };
-const dataRequest = (text: string) => lookup.test(text) || /资料/.test(text)
+// Only a standalone refusal of document access is independent of the
+// account and inbox. A list can also contain an explicit channel refusal.
+export const documentAccess = /^(?:请)?(?:不要?|拒绝|无需)授权(?:飞书|企微|企业微信)的?文档(?:权限)?[了吧啦！!\s]*$/;
+const dataRequest = (text: string) => lookup.test(text) || /资料/.test(text) || documentAccess.test(text)
   || Object.values(sourceNames).some(pattern => pattern.test(text));
 // Only a named data source belongs to the read scope. A bare channel
 // ("跳过企微") and a delivery ("跳过企微通知") remain delivery options.
 const skippedSource = new RegExp('(?:^|并且?|[，。；,;.！!\\n])\\s*' + skip + '(?:(' + channel
-  + ')的?)?(' + Object.values(sourceNames).map(pattern => pattern.source).join('|') + ')(?:查询|读取)?(?=\\s*(?:$|[，。；,;.！!\\n]))', 'gi');
-export function readRestrictions(text: string) {
-  const platformSkips: string[] = [];
-  const input = text.replace(skippedSource, (_, account: string | undefined, source: string) => {
-    if (account) platformSkips.push(source);
-    return '，不读' + (account ?? '') + source;
-  });
-  return { input, platformSkips };
-}
+  + ')的?)?(' + Object.values(sourceNames).map(pattern => pattern.source).join('|') + ')(?:事项)?(?:查询|读取)?(?=\\s*(?:$|[，。；,;.！!\\n]))', 'gi');
+export const readRestrictions = (text: string) => text.replace(skippedSource, '，不读$1$2');
 const scopeObjects = Object.values({ ...accounts, ...sourceNames })
   .map(pattern => new RegExp('(?:' + pattern.source + ')\\s*$', 'i'));
 type Channel = keyof typeof channels;
@@ -327,13 +326,17 @@ export function deliveryScope(clauses: string[]) {
     }
     return pieces.flatMap((part, index) => index % 2 ? [part] : part.split(deliveryBoundary));
   };
+  const followingPauses = new Set<string>();
   const parts = clauses.flatMap(c => {
     const actions = c.split(actionBoundary).flatMap(part => {
       const change = /(?:(?:之|以)?后再?|再)(?=改用|改发)/.exec(part);
       // Only a pause on the changed route itself cancels that route.
       if (change && stopRoute.test(part.slice(0, change.index).trim().replace(polite, ''))) {
         const changed = part.slice(change.index + change[0].length).split(independentPause);
-        if (!pauseVerb.test(changed[0]!)) return [part.slice(0, change.index), ...changed];
+        if (!pauseVerb.test(changed[0]!)) {
+          for (const other of changed.slice(1)) followingPauses.add(other);
+          return [part.slice(0, change.index), ...changed];
+        }
       }
       const at = part.indexOf('再');
       return at > 0 && pausedNotice(part.slice(0, at)) ? [part.slice(0, at), part.slice(at + 1)] : [part];
@@ -341,7 +344,7 @@ export function deliveryScope(clauses: string[]) {
     if (paused(c) || actions.some(pausedNotice)) return actions.flatMap(splitActions).flatMap(splitObjects);
     return actions.some(heldDelivery) ? actions : [c];
   }).filter(part => !duplicateReminder.test(part.trim().replace(polite, '')));
-  const refused = (c: string) => negative.test(c) || heldDelivery(c);
+  const refused = (c: string) => followingPauses.has(c) || negative.test(c) || heldDelivery(c);
   const allowed = parts.filter(c => !refused(c) && !paused(c)).join('，');
   if (clauses.some(c => local.test(c) && !negative.test(c))) return { allowed, excluded: [...names] };
   const excluded = new Set<Channel>();
