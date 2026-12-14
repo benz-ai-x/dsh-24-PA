@@ -67,16 +67,19 @@ export function remainingRequest(text: string) {
       // Only a schedule prefix can start the following report. A title
       // with its own frequency is already a complete scheduling request.
       const timing = reportFrequency(value.trim());
-      if (!kind && (dateOrTime.test(value) || timing.prefix)) {
+      const refersBack = /这份|这一份|本份|该报告/.test(value);
+      const currentReport = refersBack || (owner && !cancelled.has(owner) && negative.test(value));
+      if (!kind && !currentReport && (dateOrTime.test(value) || timing.prefix)) {
         const next = sentence.slice(i+1).find(p => p.kind);
         const dailyBrief = owner === '晨报' && timing.repeat === 'daily' && next?.kind === '周报';
         if (next?.kind && !dailyBrief && !reportFrequency(next.value).repeat) {
-          if (next.refused && next === sentence[i + 1] && dateOrTime.test(value)) continue;
+          if (next.refused && (!shared || next === sentence[i + 1]) && dateOrTime.test(value)) continue;
           if (!next.refused) owner = next.kind;
         }
       }
       const independent = hasAccountRequest && (standalone(value) || listing || negative.test(value));
-      const common = shared && negative.test(value) && (i < firstReport || /另外|此外|两份|所有|任何报告|全部|都不/.test(value));
+      const scoped = refersBack || (i < firstReport && /第[一1]份/.test(value));
+      const common = shared && negative.test(value) && !scoped && (i < firstReport || /另外|此外|两份|所有|任何报告|全部|都不/.test(value));
       if (owner && cancelled.has(owner) && !independent && !common) continue;
       if (!owner && previous && cancelled.has(previous) && sending.test(value) && !negative.test(value) && !independent) continue;
       retained.push(value);

@@ -167,6 +167,7 @@ it.each([
   ['每天做晨报，每个礼拜五下午五点，只用日程，做周报。取消晨报。','none'],
   ['每天做晨报，请每周五下午五点，仅用日程，给我做一份周报。晨报取消。','none'],
   ['每周五做周报，下午五点，只用日程，发到企微，晨报取消。','wecom'],
+  ['每周五下午五点，只用日程做周报。工作日早上八点，只用日程，晨报不用做了。','none'],
   ['每天早上八点做晨报，只看待办，发到企微。每周五下午五点做周报，只看日程，发到飞书。晨报取消。','feishu'],
   ['每天早上八点做晨报，不看日程，不发飞书。每周五下午五点做周报，只看日程，发到飞书。晨报取消。','feishu'],
   ['每周五下午五点，只用日程做周报。工作日早上八点，晨报不用做了。','none'],
@@ -179,6 +180,24 @@ it.each([
 
 it('晨报的前置时间不能给未指定时间的周报安排定时', () => {
   expect(composeRequest('用日程做周报，每天早上八点，晨报不用做了','UTC').schedule).toBeNull();
+  expect(composeRequest('用日程做周报。每天早上八点，只看日程，发到飞书的晨报不用做了。','UTC').schedule).toBeNull();
+});
+
+it.each(['第一份不读待办也不推送，每天做晨报，第二份每周五下午五点用日程和待办做周报，发到企微。晨报取消。',
+  '仅第一份不读待办也不推送，每天早上八点做晨报，每周五下午五点用日程和待办做周报，发到企微。晨报取消。'])(
+  '第一份专属的前置排除项不能带给第二份 · %s', text => {
+    const result = composeRequest(text,'UTC','feishu');
+    expect(result.draft.sources).toEqual(['calendar','todo']);
+    expect(result.schedule).toMatchObject({time:'17:00',channel:'wecom'});
+  });
+
+it('请字开头的周报补充要求仍归属本份报告', () => {
+  const original = '每周五下午五点做周报，请每周五只用日程生成这份报告，结果只留在工作区，另做晨报。晨报取消。';
+  const result = composeRequest(original,'UTC','feishu');
+  expect(result.draft.sources).toEqual(['calendar']);
+  expect(result.schedule.channel).toBe('none');
+  expect(() => composeRequest(original.replace('日程','腾讯文档'),'UTC')).toThrow(/只能读取日程和待办/);
+  expect(composeRequest('每周五下午五点做周报，请每周五不要把这份报告发到飞书，另做晨报。晨报取消。','UTC','feishu').schedule.channel).toBe('none');
 });
 
 it('撤回报告后仍检查保留报告的资料，保留额外排除项', () => {
