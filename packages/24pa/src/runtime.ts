@@ -819,9 +819,17 @@ export class PaRuntime {
   private readonly desktopConversation = new DesktopConversation();
   private readonly independentRead = new WecomIndependentRead();
 
+  // Only saved, read-only progress uses this narrower version. Every pending
+  // confirmation still checks the full binding, config and live actor.
+  private wecomReadContext() {
+    const { timeZone } = this.config!;
+    const version = hash(JSON.stringify([this.backupWorkspaceId, this.localSessionId, timeZone, this.cliPath('wecom')]));
+    return { health:this.repos!.health, sessionId:this.localSessionId!, sources:effectiveSources(this.config!).entries, timeZone, version };
+  }
+
   async wecomReadStatus() {
     if (!this.config || !this.localSessionId || !this.repos || this.dbRef.kind !== 'sqlite') return wecomReadStatus();
-    return wecomReadStatus(this.repos.health, this.connectionVersion());
+    return wecomReadStatus(this.wecomReadContext());
   }
 
   async desktopWorkspace(input: Record<string, unknown>, agent?: DshAgent) {
@@ -848,7 +856,7 @@ export class PaRuntime {
       const scope = { workspaceId, sessionId, owner, db: this.dbRef, authority, timeZone, destinations, meetingDurationMinutes: sources.meetingDurationMinutes,
         planSessionId: this.accessSessionId ?? undefined, active };
       const readWecom = (message?: { id: string; text: string }) => this.independentRead.run({
-        ...scope, health: this.repos!.health, sources: sources.entries, version: this.connectionVersion(),
+        ...scope, ...this.wecomReadContext(),
         ownerIdentity: () => this.wecomChannels.wecomOwnerUserid(true),
         observe: identity => this.observeWecomIdentity(identity),
         run: args => this.wecomChannels.wecomRun(args),
@@ -871,7 +879,7 @@ export class PaRuntime {
       if (String(input.op).startsWith('wecom_')) return readWecom();
       if (input.op === 'read') {
         const state = await this.desktopConversation.read(scope);
-        const wecomRead = await wecomReadStatus(this.repos!.health, this.connectionVersion(), scope);
+        const wecomRead = await wecomReadStatus(this.wecomReadContext(), true);
         active();
         return { ...state, wecomRead };
       }

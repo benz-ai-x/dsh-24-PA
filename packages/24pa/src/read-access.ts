@@ -4,7 +4,7 @@ import type { SourceDomain, SourcePlatform } from './source-config.js';
 
 type Evidence = ReturnType<typeof appEvidence>;
 type Component = { state: string; cli: string };
-type Independent = { state: string; checkedAt: string | null; reason: string | null };
+type Independent = { state: string; checkedAt: string | null; reason: string | null; complete?: boolean };
 type Context = {
   config: Pick<PaConfig, 'enabledWorkers' | 'mode'>;
   evidence: Evidence;
@@ -15,8 +15,8 @@ type Context = {
 // Display only. Execution always checks the actual target and current authority.
 // A one-off WeCom read never counts as enabling a worker or granting write access.
 export function readAccess({ config, evidence, components, independent }: Context) {
-  const sources = evidence.sources.map(({ id, platform, domain, name, state, checkedAt }) =>
-    ({ id, platform, domain, name, state, checkedAt }));
+  const sources = evidence.sources.map(({ id, platform, domain, name, state, checkedAt, legacy }) =>
+    ({ id, platform, domain, name, state, checkedAt, legacy }));
   const decide = (platform: SourcePlatform, domain: SourceDomain, source?: typeof sources[number]) => {
     const role = domain === 'calendar' ? 'calendar' : 'tasks';
     const roleEnabled = config.enabledWorkers.includes(role);
@@ -38,7 +38,7 @@ export function readAccess({ config, evidence, components, independent }: Contex
       }
       if (single?.state === 'blocked' || single?.state === 'stale') return 'recheck';
       if (platform === 'wecom' && (!source || config.mode === 'demo')) {
-        if (single?.state === 'verified') return 'oneRead';
+        if (single?.state === 'verified') return single.complete === false ? 'partialRead' : 'oneRead';
         if (single?.state === 'confirmed') return 'confirmed';
       }
       if (!source) return 'unselected';
@@ -49,7 +49,7 @@ export function readAccess({ config, evidence, components, independent }: Contex
       return roleEnabled ? 'ready' : 'role';
     };
     return { platform, domain, role, roleEnabled, mode: config.mode, reason: check(),
-      sourceId: source?.id ?? null, name: source?.name ?? null, sourceState: source?.state ?? 'unselected',
+      sourceId: source?.id ?? null, name: source?.name ?? null, legacy: !!source?.legacy, sourceState: source?.state ?? 'unselected',
       checkedAt: source?.checkedAt || null, account: identity, service, independent: single ?? null };
   };
   const rows = sources.map(source => decide(source.platform, source.domain, source));

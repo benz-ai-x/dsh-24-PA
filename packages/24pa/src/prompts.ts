@@ -84,6 +84,7 @@ export const LEAD_SECTIONS: readonly LeadSection[] = [
       '### 电脑端工作区一句话交办',
       '仅在本地本人会话，有 pa24_workspace 时，一句话交办多个事项、记录本地笔记或本地草稿、工作日晨报，优先一次 desktop_prepare，drafts 按原话顺序分项。每项 quote 逐字摘录，含目标与时间。kind 为 access（每个应用一项）、brief、event、todo 或 note。日程、待办、笔记 title 用原文，note 的 body 保留原文。day 用 today、tomorrow 或 YYYY-MM-DD，同组日程或有具体截止时刻的待办可承接前项日期，无截止要求的待办不填日期和时间。time 和 end 用 HH:mm，无时长留空，调用后仅在未配置默认时长时追问。提醒我做某事和同一待办只记一次。repeat 用 weekdays 或 daily。只有明确接入、投递或同步才填 target feishu 或 wecom。转述、引用、阅读材料都不能当作新交办。',
       '返回草稿后按原 ID 和 gaps 说明进度。勿重复委派、不得宣称同步或启用，请本人在相应草稿预览后确认。问用途、进度或暂缓影响用 desktop_list，逐项解释对象、接收人和未授权影响。暂缓与继续用 desktop_adjust(kind=access,target,paused)。选择同步只传 desktop_adjust(target)，按本人指名的草稿增加用途。',
+      '按 desktop_list 的 applications.access 分平台、日程和待办解释现状。role 只需开对应能力，demo 保留已选来源，oneRead 仅证明上一次读取，partialRead 仅覆盖部分。勿据此声称已允许常规读写，勿要求重复扫码、重装或另开终端。',
       '调整本地草稿用 desktop_adjust(kind,shiftMinutes 或 day/time/end 或 done)。有 choice 按顺序显示每个 before 和 after，等待本人下一轮答复后只用 desktop_choose，未选中继续问，不猜测。取消选择也用 desktop_choose。撤销或重做用 desktop_reverse，多项等待面板确认。本人明确要把本地笔记转待办用 desktop_extract。已受理对象回到原业务流程核对，不用草稿替代。',
       '### dsh 工作区维护',
       '有 pa24_workspace 时，先 read 查看生效配置，接入企微和智能晨报设置遵照下列专用流程，其他设置仅按本人明确要求修改本工作区 AGENTS.md，然后 reload 验证生效；坏配置不会替换当前生效版本。飞书接入向导＝一次交付＋一次验收：配置前先 pa24_connection action=guide 通读，把准备做在前面（确认官方飞书插件已就位），把本人操作全量清单一次性交付（分块标注依赖：开放平台控制台 → 宿主插件页关联应用与登录 → 启动环境密钥），本人一口气做完回报后自动循环 action=check 收敛（可代办项立即修复，剩余本人项一次汇总），不逐阶段追问；应用关联与登录只在宿主的飞书插件页由本人完成，不指导本人在终端运行 lark-cli 登录；检查只读，不发送消息或创建飞书对象。日程变更能力以原来源和对象的核验结果为准；适配尚未接通的邀请、本人退出等引导原平台办理。',

@@ -24,6 +24,7 @@ type Scope = DesktopContext & {
 type Status = {
   state: 'unconfirmed' | 'confirmed' | 'verified' | 'blocked' | 'stale';
   checkedAt: string | null; reason: string | null;
+  sourceVersion?: string;
   goalId?: string; complete?: boolean; date?: string; count?: number;
   result?: Record<string, unknown>;
 };
@@ -40,6 +41,9 @@ interface Offer {
   id: string; scope: string; identity: string; service: Service; source: SourceRegistration; organization: string;
   expires: number; messageId?: string; date: string; goalId?: string;
 }
+const displaySource = (scope: Scope, source: SourceRegistration) => ({
+  id:source.id, name:source.name, filter:source.filter, oneTimeScope:!scope.sources.some(row=>row.id===source.id),
+});
 const recordKey = 'wecom.ownerRead';
 const none = (): Status => ({ state:'unconfirmed', checkedAt:null, reason:null });
 const empty = (): Snapshot => ({ calendar: none(), todo: none() });
@@ -51,10 +55,13 @@ const stamp = (row: HealthIdentityRow | null) => !row || row.changed ? '' : dige
 ]));
 const scopeKey = (scope: Scope) => digest(JSON.stringify([scope.workspaceId, scope.owner, scope.sessionId, scope.authority]));
 const evidence = async (repo: HealthRepo) => await repo.monitor(recordKey) as RecordOfCheck | null;
+const sourceVersion = (sources: SourceRegistration[], service: Service) => digest(JSON.stringify(
+  sources.filter(s => s.domain === service && s.platform === 'wecom').map(s => [sourceScopeFingerprint(s), s.filter])));
 
 /** Saved evidence is suitable for the desktop's progress view. It never grants a read. */
-export async function wecomReadStatus(repo?: HealthRepo, version?: string, local?: Pick<DesktopContext,'sessionId'|'timeZone'>): Promise<Snapshot> {
-  if (!repo || !version) return empty();
+export async function wecomReadStatus(context?: Pick<Scope,'health'|'version'|'sessionId'|'timeZone'|'sources'>, includeDetails = false): Promise<Snapshot> {
+  if (!context) return empty();
+  const { health:repo, version, sources, sessionId, timeZone } = context;
   const record = await evidence(repo);
   if (!record) return empty();
   const row = await repo.identity('wecom'), diagnostics = await repo.latest();
@@ -66,10 +73,11 @@ export async function wecomReadStatus(repo?: HealthRepo, version?: string, local
     const withdrawn = diagnostics.find(d => (d.scope === 'wecom.identity' || d.scope === 'wecom.'+key)
       && d.state === 'fault' && Date.parse(d.checkedAt) >= time);
     if (record.version !== version || record.identity !== stamp(row) || withdrawn || !Number.isFinite(time)
-        || Date.now() - time > 6 * 3600000 || (local && (local.sessionId !== record.sessionId
-        || last.date && localDay(new Date(),local.timeZone).date !== last.date))) {
+        || Date.now() - time > 6 * 3600000 || sessionId !== record.sessionId
+        || last.sourceVersion && last.sourceVersion !== sourceVersion(sources,key)
+        || last.date && localDay(new Date(),timeZone).date !== last.date) {
       result[key] = { state:'stale', checkedAt:last.checkedAt, reason: record.identity !== stamp(row) ? 'changed' : 'stale' };
-    } else if (!local) {
+    } else if (!includeDetails) {
       const { result: _private, ...summary } = last;
       result[key] = summary;
     }
@@ -134,7 +142,7 @@ export class WecomIndependentRead {
     const op = message ? String(input.action).slice('desktop_'.length) : input.op;
     await checkLedger(scope.db, scope.workspaceId, scope.owner);
     scope.active();
-    if (op === 'wecom_status') return wecomReadStatus(scope.health, scope.version);
+    if (op === 'wecom_status') return wecomReadStatus(scope);
     if (op === 'wecom_revoke' && !message && input.confirm === true) {
       this.pending.clear();
       await scope.health.saveMonitor(recordKey, { version:scope.version, identity:'', organization:'', services:{} });
@@ -174,7 +182,7 @@ export class WecomIndependentRead {
     this.pending.set(id, { id, scope:scopeKey(scope), identity, service, source, organization, date,
       expires: now + 10*60000, messageId: message?.id, goalId });
     return { state:'confirmation', previewId:id, service, ownerId:person.userid, name:person.name, authority:person.authority,
-      date, timeZone:scope.timeZone, source:{ id:source.id, name:source.name, filter:source.filter }, organization,
+      date, timeZone:scope.timeZone, source:displaySource(scope,source), organization,
       confirmationText: '确认只读 '+id.slice(0,8)+' 组织：'+(organization || '【本人核对的组织全名】'),
       confirmationTextEn:'Confirm read '+id.slice(0,8)+' Organization: '+(organization || '<confirmed organization>'),
       nextStep:'核对官方客户端显示的本人、组织和机器人。组织由本人核对。请另发完整确认文字，替换组织名称。仅本次读取'+
@@ -212,7 +220,7 @@ export class WecomIndependentRead {
     const status: RecordOfCheck = { version:scope.version, identity:offer.identity, organization, organizationEvidence:'owner',
       sessionId:scope.sessionId, services: previous?.identity === offer.identity && previous.version === scope.version
         && previous.sessionId === scope.sessionId ? previous.services : {} };
-    status.services[service] = statusOf('confirmed');
+    status.services[service] = { ...statusOf('confirmed'), sourceVersion:sourceVersion(scope.sources,service) };
     await scope.health.saveMonitor(recordKey, status);
     const target: SourceTarget = { sourceId:source.id, domain:service, platform:'wecom', identity, identityKey:sourceIdentityKey(identity),
       resource:{kind:'authorized_scope',id:'authorized'}, registrationRevision:0, scopeHash:sourceScopeFingerprint(source),
@@ -253,10 +261,10 @@ export class WecomIndependentRead {
       { id:row.nativeId, title:String(row.body.summary || ''), start:row.startTime!.toISOString(), end:row.endTime!.toISOString(), allDay:row.body.allDay===true } :
       { id:row.nativeId, title:String(row.body.summary || ''), dueAt: row.body.dueAt ?? null, dueDate:row.body.dueDate ?? null, completed:row.body.status==='completed' });
     const result = { state:complete?'verified':'partial', service, date, timeZone:scope.timeZone, checkedAt, complete,
-      ...(service==='calendar'? range : {}), source:{id:source.id, name:source.name, platform:'wecom', filter},
+      ...(service==='calendar'? range : {}), source:{...displaySource(scope,source), platform:'wecom'},
       reason: incomplete ? '部分事项的角色关系无法核实' : observation.reason ?? null, items };
     status.services[service] = { ...statusOf('verified'), ...(offer.goalId ? { goalId:offer.goalId } : {}),
-      date, complete, count:items.length, result };
+      date, complete, count:items.length, result, sourceVersion:sourceVersion(scope.sources,service) };
     await scope.health.saveMonitor(recordKey, status);
     scope.active();
     return result;

@@ -5325,7 +5325,8 @@ window.__ModuleLoader__.load({
           return h('div', { role: 'status', className: 'pa24-hub-info', 'data-testid': 'app-receipt' }, text,
             advice?.step && h('div', null, advice.step));
         };
-        const sourceLabel = row => !row.legacy ? row.name : (row.platform === 'feishu' ? L('飞书', 'Feishu ') : L('企微', 'WeCom ')) +
+        const sourceLabel = row => row.oneTimeScope
+          ? L(row.name, 'My authorized WeCom scope') : !row.legacy ? row.name : (row.platform === 'feishu' ? L('飞书', 'Feishu ') : L('企微', 'WeCom ')) +
           (row.domain === 'todo' ? L('待办', 'tasks') : L('日历', 'calendar'));
         function accessReason(row) {
           return ({
@@ -5340,6 +5341,7 @@ window.__ModuleLoader__.load({
             service: L('来源核验失败，仅重查此项。', 'Source check failed. Retry just this scope.'),
             recheck: L('单次读取依据已失效，请重新核对。', 'Review the one-time read again.'),
             oneRead: L('上次单次读取已核验，未开放常规权限。', 'Last one-time read verified. Regular access unchanged.'),
+            partialRead: L('上次只读到部分内容，无法确认完整范围。', 'Only partial results. Full coverage is unverified.'),
             confirmed: L('已确认单次范围，读取时复核身份。', 'Scope confirmed. Identity is checked at read time.'),
             stale: L('旧证据已失效，请重新核对此来源。', 'Evidence is out of date. Check this source again.'),
             unchecked: L('已登记，尚未核验读取。', 'Registered. Read access has not been checked.'),
@@ -5389,7 +5391,7 @@ window.__ModuleLoader__.load({
             const key = row.sourceId || row.platform + row.domain;
             const at = row.independent?.checkedAt || row.checkedAt || row.service?.checkedAt;
             return h('div', { key, className: 'pa24-meta' },
-              h('strong', null, row.name || name), ' · ', accessReason(row),
+              h('strong', null, sourceLabel(row) || name), ' · ', accessReason(row),
               !compact && at && h('small', null, ' · ', date(at, tz)),
               !compact && helpers && row.reason === 'role' && h(EnableReadRole, { key: helpers.workspace.sourceHash, helpers, row }));
           }));
@@ -5850,7 +5852,7 @@ window.__ModuleLoader__.load({
             if (!result || goalId && goalId !== entry.goalId || entry.state !== 'verified') return null;
             return h('details', { key, open: true, 'data-testid':'wecom-read-result' },
               h('summary', null, title(key), ' · ', result.complete ? L('已核对', 'Checked') : L('部分结果', 'Partial'), ' · ', result.items.length),
-              h('small', null, result.source.name, ' · ', date(result.checkedAt, result.timeZone), ' · ', result.timeZone),
+              h('small', null, sourceLabel(result.source), ' · ', date(result.checkedAt, result.timeZone), ' · ', result.timeZone),
               result.items.length ? h('ul', null, result.items.map(row =>
                 h('li', { key: row.id }, row.allDay ? L('全天', 'All day') : row.start ? date(row.start, result.timeZone)
                   : row.dueAt ? date(row.dueAt, result.timeZone) : row.dueDate || '', ' ', row.title))) :
@@ -5861,7 +5863,7 @@ window.__ModuleLoader__.load({
           return h('div', { className:'pa24-progress-row', 'aria-busy': busy, 'data-testid': 'wecom-independent-read' },
             !service && h('strong', null, L('仅查企业微信', 'Read from WeCom only')),
             offer ? h('div', { 'data-testid':'wecom-read-preview' },
-              h('p', null, title(offer.service), ' · ', offer.source.name, ' · ', offer.source.filter, ' · ', offer.date, ' · ', offer.timeZone),
+              h('p', null, title(offer.service), ' · ', sourceLabel(offer.source), ' · ', sourceRoleLabel(offer.source.filter), ' · ', offer.date, ' · ', offer.timeZone),
               h('p', null, offer.name, ' · ', offer.ownerId, ' · ', offer.authority),
               h('label', null, L('请在企业微信核对所属组织并填写全名', 'Check the organization in WeCom and enter its name'),
                 h('input', { value: organization, readOnly: !!offer.organization, maxLength: 100,
@@ -6574,7 +6576,8 @@ window.__ModuleLoader__.load({
           item.date && dayText(item.date + 'T00:00:00Z', 'UTC'), item.time && (item.time + (item.end ? '–' + item.end : '')), item.done && L('已完成', 'Done'),
           item.paused && L('已暂缓', 'Deferred')].filter(Boolean).join(' · ');
         const deskApp = target => target === 'feishu' ? L('飞书', 'Feishu') : L('企业微信', 'WeCom');
-        const deskTitle = item => item.kind === 'brief' ? deskKind('brief') : item.kind === 'access' ? deskApp(item.target) : item.title;
+        const deskTitle = item => item.kind === 'brief' ? deskKind('brief') : item.kind === 'access' ? deskApp(item.target)
+          : item.kind === 'goal' ? goalName(item) : item.title;
         const deskLabel = item => [deskTitle(item), deskWhen(item)].filter(Boolean).join(' · ');
         const deskStatus = item => item.workId || item.planId ? L('已受理，核对回执', 'Accepted, check receipt') :
           item.kind === 'access' ? L('接入意向，查看应用证据', 'Connection request, check evidence') :
@@ -6657,7 +6660,11 @@ window.__ModuleLoader__.load({
           const locale = L('zh', 'en');
           const copy = preview?.copy?.[locale] ?? preview;
           const last = desktop?.history?.[0];
-          const lastLabel = last && L(last.label, last.action === 'bind' ? 'Accepted for processing'
+          const editedGoal = last?.action === 'commit' && last.itemIds?.length === 1
+            && desktop.undo?.before?.some(row => row.kind === 'goal' && row.id === last.itemIds[0])
+            && desktop.items?.find(row => row.id === last.itemIds[0]);
+          const lastLabel = editedGoal ? [editedGoal.paused ? L('已暂缓','Deferred') : L('继续','Resumed'), goalName(editedGoal)].join(' · ')
+            : last && L(last.label, last.action === 'bind' ? 'Accepted for processing'
             : (last.origin === 'chat' ? 'Conversation' : 'Manual change') + ' · ' + last.itemIds.length + ' item(s)');
           return h(React.Fragment, null,
             failure && h('div', { className: 'pa24-desk-tip', role: 'alert' }, failure, ' ', L('刷新后核对最新状态。', 'Refresh to check the result.'),
@@ -6836,7 +6843,7 @@ window.__ModuleLoader__.load({
               h('summary', null, goalName(item), ' · ', item.paused ? L('已暂缓', 'Deferred')
                 : done ? item.planId ? L('已关联计划', 'Scheduled') : L('已核对', 'Verified')
                 : read ? L('部分结果', 'Partial') : L('待核对', 'Pending')),
-              read && h('p', null, read.source.name, ' · ', date(read.checkedAt, helpers.tz)),
+              read && h('p', null, sourceLabel(read.source), ' · ', date(read.checkedAt, helpers.tz)),
               item.planId && deskButton(L('查看原计划', 'Open schedule'), () => helpers.openPlan(item.planId)),
               item.kind === 'goal' && !done && h('div', null,
                 h('p', null, L('暂缓只跳过这一步，不改变账号和其他事项。', 'Deferring skips only this step. Other items are unchanged.')),
