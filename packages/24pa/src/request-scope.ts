@@ -58,7 +58,13 @@ export const continuedDestination = new RegExp('(?:^|[！!，]|' + conjunction +
 // Separate the instruction following a cancellation before checking its
 // own verb and restrictions. “取消后勿再发” cannot resume a route.
 const afterCancellation = /(?<=取消)(?=(?:之|以)?后|再)/;
-const deliveryHold = /停|终止|撤销|勿|禁|暂缓|无须|避免|跳过/;
+// “避免重复发送” asks for one delivery. It does not withdraw the destination.
+const deliveryHold = /停发|终止|撤销|切勿|勿|严禁|暂缓|无须|避免(?!重复|多次|反复)|跳过|搁置/;
+const skippedChannel = new RegExp('跳过\\s*' + channel);
+function heldDelivery(clause: string) {
+  const text = clause.trim().replace(polite, '');
+  return (deliveryHold.exec(text)?.index === 0 || skippedChannel.test(text)) && sending.test(text);
+}
 export const deliveryTarget = /(?:发送?|投递|推送|送达|sends?|deliver|post)[^，。,\n]{0,64}?(飞书|feishu|lark|企微|企业微信|wecom|个人微信|微信|wechat)/i;
 // Require a delivery verb paired with its own destination. A trailing
 // “给我” or “即可” does not change it. “发到飞书的…” names an object.
@@ -71,7 +77,8 @@ function explicitDelivery(text: string) {
   // mention must still be the object of a positive delivery instruction.
   const before = target[0].slice(0, -target[1]!.length).trim();
   const after = text.slice(target.index + target[0].length);
-  return /到|至|给|往|^(?:发送?|投递|推送|送达)$|^(?:sends?|deliver|post)\b/i.test(before) && !/^的(?!私聊)/.test(after);
+  const addressed = /到|至|给|往|用$|^(?:发送?|投递|推送|送达)(?:一条|一份)?$|^(?:sends?|deliver|post)\b/i.test(before);
+  return addressed && !/^的(?!私聊)/.test(after);
 }
 const pauseList = new RegExp('^(?:先|暂时)?[把将][^把将]*?' + pauseAfterDelivery + '(?:(?:后再?|再)' + alsoPaused + ')?');
 const nextDelivery = new RegExp('(?:(?<=' + pause + ')(?:后再?|再)(?!' + alsoPaused + ')'
@@ -281,7 +288,7 @@ export function deliveryScope(clauses: string[]) {
       const following = rest.slice(predicate.length);
       const next = following.match(nextObject)?.[0];
       const resume = negative.test(predicate) && !negative.test(following) && !pauseVerb.test(following)
-        && !deliveryHold.test(following)
+        && !deliveryHold.test(following) && !/停|禁/.test(following)
         && (next ? keepSending.test(following.slice(next.length).trim()) : explicitDelivery(following));
       pieces[i-1] += resume ? object[0] + predicate : tail;
       pieces[i] = resume ? following : '';
@@ -289,11 +296,14 @@ export function deliveryScope(clauses: string[]) {
     return pieces.flatMap((part, index) => index % 2 ? [part] : part.split(deliveryBoundary));
   };
   const parts = clauses.flatMap(c => {
-    const actions = c.split(actionBoundary);
-    return paused(c) || actions.some(pausedNotice) ? actions.flatMap(splitActions).flatMap(splitObjects) : [c];
+    const actions = c.split(actionBoundary).flatMap(part => {
+      const at = part.indexOf('再');
+      return at > 0 && pausedNotice(part.slice(0, at)) ? [part.slice(0, at), part.slice(at + 1)] : [part];
+    });
+    if (paused(c) || actions.some(pausedNotice)) return actions.flatMap(splitActions).flatMap(splitObjects);
+    return actions.some(heldDelivery) ? actions : [c];
   });
-  const refused = (c: string) => negative.test(c)
-    || /^(?:切勿|勿|严禁|无须|暂缓|避免)/.test(c.trim().replace(polite,'')) && sending.test(c);
+  const refused = (c: string) => negative.test(c) || heldDelivery(c);
   const allowed = parts.filter(c => !refused(c) && !paused(c)).join('，');
   if (clauses.some(c => local.test(c) && !negative.test(c))) return { allowed, excluded: [...names] };
   const excluded = new Set<Channel>();
