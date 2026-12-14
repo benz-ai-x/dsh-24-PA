@@ -7586,8 +7586,8 @@ window.__ModuleLoader__.load({
 
         function MorningPreview({ helpers, item, voiceStep = false, voiceItem, inspect, setDelivery }) {
           const { state, offline, observe } = helpers, binding = state.workspaceBinding;
-          // Keep only the owner's edits across navigation. Confirmation and
-          // authorization must always come from a fresh preview.
+          // Keep the selected object and the owner's edits across navigation.
+          // Confirmation and authorization must come from a fresh preview.
           const editor = voiceStep ? null : planRowState(helpers.planStates, JSON.stringify(['brief',binding,item?.id]), {});
           const [view, setView] = React.useState(null), [form, setForm] = React.useState(null);
           const [notice, setNotice] = React.useState(''), [problem, setProblem] = React.useState('');
@@ -7610,12 +7610,11 @@ window.__ModuleLoader__.load({
             const controller = pending.current = new AbortController();
             setBusy(op); setProblem(''); setNotice('');
             try {
-              // Resume the draft being edited even if the default app now
-              // points to another plan. A standalone sample has no owner.
-              const itemId = item?.id ?? (op === 'read' ? editor?.getSnapshot().edit?.itemId
-                : op === 'listen' ? undefined : view?.itemId);
+              // A standalone sample has no owner. All other operations stay
+              // on the displayed object, including after saving or enabling.
+              const target = item ? {itemId:item.id} : op === 'listen' ? {} : editor.getSnapshot().target;
               const value = await rpc('desktop.change', { op:'morning_' + op, workspaceBinding: binding,
-                itemId, ...(op === 'listen' && voiceStep && {goalId:item.sourceId}), ...params }, controller.signal);
+                ...target, ...(op === 'listen' && voiceStep && {goalId:item.sourceId}), ...params }, controller.signal);
               if (controller.signal.aborted || value.workspaceBinding && value.workspaceBinding !== binding) return;
               if (op === 'listen') {
                 setAudio(value.audio);
@@ -7627,6 +7626,7 @@ window.__ModuleLoader__.load({
                 setView(old => ({ ...old, receipt:value.receipt })); setSend(null);
               } else {
                 setView(value); setSend(null);
+                if (!item) editor.update({target:{itemId:value.itemId,planId:value.plan?.id}});
                 if (op === 'save' || op === 'enable' || value.plan && value.itemId && value.itemId === edit?.itemId)
                   editor?.update({edit:null});
                 else if (op === 'preview' && value.draftVersion !== view.draftVersion) remember(form);
@@ -7663,12 +7663,13 @@ window.__ModuleLoader__.load({
           const title = h('h3', null, L('首份工作晨报', 'First morning briefing'));
           const error = problem && h('p', { role:'alert', className:'pa24-error' }, problem);
           const refresh = button('refresh', L('核对原回执','Check original receipt'), () => run('read'));
-          const discard = button('reload',L('放弃本次修改并重新读取','Discard edits and reload'), () => {
-            editor.update({edit:null}); setView(null); setForm(null); void run('read');
+          const discard = button('reload',edit ? L('放弃本次修改并重新读取','Discard edits and reload')
+            : L('重新选择工作晨报','Select the morning briefing again'), () => {
+            editor.update({edit:null,target:null}); setView(null); setForm(null); void run('read');
           });
           if (!view || !form || view.workspaceBinding !== binding) return h('section', { 'data-testid':'morning-preview' }, title,
             error || h('p', { role:'status' }, L('正在读取晨报设置…', 'Loading briefing settings…')), problem && refresh,
-            problem && edit && !item && discard);
+            problem && !item && editor.getSnapshot().target && discard);
           const destination = channel => ({ none:L('本工作区','This workspace'), feishu:L('飞书本人','You on Feishu'),
             wecom:L('企微本人','You on WeCom'), weixin:L('微信本人','You on WeChat') }[channel]);
           const change = next => {

@@ -842,8 +842,8 @@ async function reviewMorningDraft(load = async app => app) {
     {id:'sample',kind:'goal',sourceId:brief.sourceId,title:'voice'},brief,
   ]};
   const app = {workspaceBinding:binding,id:'builtin:daily-planning',builtin:true,name:'Morning'};
-  await showDesktop(desktop,({op,itemId,schedule:form}) => {
-    if (op === 'morning_read' && !itemId && stored.otherPlan)
+  await showDesktop(desktop,({op,itemId,planId,schedule:form}) => {
+    if (op === 'morning_read' && !itemId && !planId && stored.otherPlan)
       return {ok:true,value:{workspaceBinding:binding,plan:stored.otherPlan,voice:{},revision:stored.revision,timeZone:zone}};
     if (op === 'morning_listen') desktop.goalProofs = {[brief.sourceId]:{voice:{state:'generated',checkedAt:'2026-11-01T00:30:00Z'}}};
     if (op === 'morning_save') { stored.schedule = form; stored.revision++; }
@@ -961,6 +961,25 @@ it('在应用列表修改过时间后再切页，新增其他草稿或计划不�
   expect(metric('morning-save').disabled).toBe(false);
   await click(metric('morning-listen'));
   expect(deskRequests().at(-1)).not.toHaveProperty('itemId');
+});
+
+it.each(['specific',undefined])('从应用列表核对未知试送只读原计划，新默认对象不替换原回执，草稿编号 %s', async itemId => {
+  const stored = await reviewMorningDraft();
+  stored.itemId = itemId;
+  stored.plan = {id:'sent-plan',title:'原计划',active:true,schedule:stored.schedule};
+  stored.receipt = {planId:stored.plan.id,triggerId:'sent-once',state:'unknown',channel:'feishu',deliveries:[]};
+  await click(metric('studio-morning'));
+  expect(metric('morning-receipt').textContent).toContain('sent-once');
+  stored.otherPlan = {id:'other-plan',title:'另一份计划',active:true,schedule:stored.schedule};
+  const before = deskRequests().length;
+  await click(metric('morning-refresh'));
+  expect(deskRequests().slice(before)).toMatchObject([{op:'morning_read',planId:'sent-plan'}]);
+  expect(deskRequests().at(-1).itemId).toBe(itemId);
+  expect(metric('morning-receipt').textContent).toContain('sent-once');
+  expect(metric('morning-send')).toBeNull();
+  await returnFromTasks();
+  expect(deskRequests().slice(before+1)).toMatchObject([{op:'morning_read',planId:'sent-plan'}]);
+  expect(metric('morning-receipt').textContent).toContain('sent-once');
 });
 
 it('预览核对已存草稿，其他交办更新后仍可保存，与原草稿冲突则不覆盖', async () => {
