@@ -75,7 +75,10 @@ export const skippedRecipient = new RegExp('并(?:且)?' + skippedChannel.source
 export const skipVoice = new RegExp('^' + skip + '语音(?:消息|播报|版)?[了吧啦！!\\s]*$');
 // Stopping a format or the *other* channels keeps the named recipient.
 export const textOnly = /^(?:先|暂时)?(?:(?:停止|暂停)(?:发送?|推送|投递)语音(?:消息|通知)?|只发文字)[了吧啦！!\s]*$/;
-const stopOtherRoutes = new RegExp('^(?:停止|暂停)' + routeVerb + '其[他它]渠道' + actionEnd);
+const otherRoutes = '其[他它]渠道';
+const remainingRoutes = '(?:所有|全部)?' + otherRoutes;
+const otherChannelsOnly = new RegExp('^' + remainingRoutes);
+const stopOtherRoutes = new RegExp('^(?:停止|暂停)' + routeVerb + otherRoutes + actionEnd);
 const stopRoute = new RegExp('^(?:先|暂时)?(?:停止|暂停)' + route + actionEnd);
 const stopAll = new RegExp('^' + pauseAction + '(?:所有|全部)(?:投递|发送|推送|通知)' + actionEnd);
 // A standalone reminder about duplicates is neither a new destination nor
@@ -84,6 +87,7 @@ const duplicateReminder = new RegExp('^(?:避免|不要|别|勿|请勿)(?:重复
 const instruction = (clause: string) => clause.trim().replace(polite, '').replace(/^(?:先|暂时)/, '');
 const keepsDestination = (text: string) => stopOtherRoutes.test(text)
   || text.split(actionBoundary).every(action => !action.trim() || textOnly.test(action.trim().replace(polite, '')));
+const inboxTerm = /收件|收取|渠道/;
 function heldDelivery(clause: string) {
   const text = instruction(clause);
   if (keepsDestination(text)) return false;
@@ -92,7 +96,7 @@ function heldDelivery(clause: string) {
   if (skipped) {
     const object = text.slice(skipped.index).split('但保留', 1)[0]!;
     const inbox = object.split(/还有|但/)
-      .flatMap(part => part.split(listBoundary)).some(part => !part.includes('文档') && /收件|收取|渠道/.test(part));
+      .flatMap(part => part.split(listBoundary)).some(part => !part.includes('文档') && inboxTerm.test(part));
     return sending.test(object) || inbox
       || !(dataRequest(object) || object.includes('文档'));
   }
@@ -104,13 +108,27 @@ export const deliveryTarget = /(?:发送?|投递|推送|送达|sends?|deliver|po
 const channelBeforeVerb = '(' + channel + ')(?:发送?|推送|投递)';
 const sendVia = new RegExp('(?:通过|使用|用)' + channelBeforeVerb);
 const heldVia = new RegExp('^' + sendVia.source + deliveryNoun + '(?:也)?' + actionPrefix + '(?:' + pause + '|搁置)' + pauseEnd);
+// A following account reference belongs to the document's channel. Do
+// not restore unrelated document authorizations elsewhere in the list.
 const documentAuthorization = new RegExp(channel + '的?文档的?授权', 'g');
-const accountReference = new RegExp('(?<!' + channel + ')(?:该|这个)(?:账号|平台)(?!的?文档)');
+const namedChannel = new RegExp(channel);
+const retainedItem = new RegExp('但保留[^、]+(?=、(?:停发|跳过)(?!' + remainingRoutes + '))', 'g');
+function recipientNames(clause: string) {
+  if (!skippedChannel.test(clause)) return clause;
+  return clause.replace(documentAuthorization, (auth, offset) => {
+    const scope = clause.slice(offset + auth.length).split(namedChannel, 1)[0]!;
+    const reference = /(?:该|这个)(?:账号|平台)/.exec(scope);
+    if (!reference) return '';
+    const object = scope.slice(reference.index + reference[0].length);
+    if (/^的?文档/.test(object) && !sending.test(object) && !inboxTerm.test(object)) return '';
+    return auth;
+  });
+}
 // A document title may name a different recipient or contain a delivery
 // verb. Infer both the destination and exclusions from the instruction.
 export function deliveryInstruction(clause: string) {
   if (!skippedChannel.test(clause)) return clause;
-  return clause.replace(/《[^》]*》(?=文档)/g, '').replace(/但保留[^、]+(?=、(?:停发|跳过))/g, '');
+  return clause.replace(/《[^》]*》(?=文档)/g, '');
 }
 // Only a complete affirmative “通过…发送” clause can supply a new route.
 export const standaloneVia = new RegExp('(?:^|，)\\s*(?:请)?(?:只|仅)?通过' + channelBeforeVerb + actionEnd);
@@ -356,6 +374,9 @@ export function deliveryScope(input: string[]) {
   const followingPauses: string[] = [];
   const parts = clauses.flatMap(c => {
     const actions = c.split(actionBoundary).flatMap(part => {
+      // Keep the affirmative request intact for destination selection. A
+      // later stop in this action still applies to its own named recipient.
+      if (skippedChannel.test(part)) part = part.replace(retainedItem, '');
       const change = /(?:(?:之|以)?后再?|再)(?=改用|改发)/.exec(part);
       // Only a pause on the changed route itself cancels that route.
       if (change && stopRoute.test(part.slice(0, change.index).trim().replace(polite, ''))) {
@@ -369,7 +390,7 @@ export function deliveryScope(input: string[]) {
             if (keepsDestination(instruction(other))) continue;
             const last = other.split(listBoundary).at(-1)!;
             const endsInPause = trailingPause.test(last);
-            const otherChannels = /^(?:所有|全部)?其[他它]渠道/.test(last);
+            const otherChannels = otherChannelsOnly.test(last);
             if (endsInPause && !otherChannels && /^(?:所有|全部)/.test(last) && !names.some(name => channels[name].test(last))) {
               followingPauses.push(last);
               continue;
@@ -402,9 +423,7 @@ export function deliveryScope(input: string[]) {
   for (const clause of [...parts.filter(c => refused(c) || paused(c)), ...followingPauses]) {
     const delivery = sending.test(clause);
     if (!delivery && dataRequest(clause)) continue;
-    const recipients = skippedChannel.test(clause) ? clause.replace(documentAuthorization, '') : clause;
-    // “该账号的通知” still refers to the account named before the document.
-    const named = accountReference.test(recipients) ? clause : recipients;
+    const named = recipientNames(clause);
     const mentioned = names.filter(name => channels[name].test(named));
     for (const name of !mentioned.length && delivery ? names : mentioned) excluded.add(name);
   }
