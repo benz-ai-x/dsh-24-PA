@@ -216,7 +216,21 @@ it('从晨报编辑器只保存文字时同步暂缓本组语音，可撤销，�
     await call('undo',{expectedRevision:textOnly.revision,stepId:textOnly.undo.id,confirm:true});
     expect(voiceSteps(await call('read')).map(row => !!row.paused)).toEqual([false,false]);
     expect((await call('morning_read',{itemId})).schedule.voice).toBe(true);
-    await save(itemId,false);
+    const anotherText = await save(itemId,false);
+    const text = await call('morning_read',{itemId});
+    const [voiceStep] = voiceSteps(anotherText);
+    await call('edit',{id:voiceStep.id,expectedRevision:text.revision,patch:{paused:false}});
+    const resumed = await call('morning_read',{itemId});
+    expect(resumed.schedule).toEqual(text.schedule);
+    expect(resumed.draftVersion).not.toBe(text.draftVersion);
+    const stale = await call('morning_preview',{itemId,draftVersion:text.draftVersion,schedule:{...text.schedule,time:'09:30'}});
+    expect(stale.draftVersion).toBe(resumed.draftVersion);
+    expect(stale.enable).toBeUndefined();
+    expect(probe).not.toHaveBeenCalled();
+    const timeOnly = await call('morning_save',{itemId,expectedRevision:resumed.revision,confirm:true,
+      schedule:{...resumed.schedule,time:'09:30'}});
+    expect(timeOnly.draftVersion).toBe((await call('morning_read',{itemId})).draftVersion);
+    expect(voiceSteps(await call('read'))[0].paused).toBe(false);
     expect(voiceSteps(await save(itemId,true)).map(row => !!row.paused)).toEqual([false,false]);
     expect(await rt.repos.digests.listPlans()).toEqual([]);
   } finally { await f.cleanup(); }

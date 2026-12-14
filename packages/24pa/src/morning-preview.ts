@@ -162,16 +162,19 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
     time:item?.time ?? item?.briefSchedule?.time ?? '08:00', channel:item?.target ?? item?.briefSchedule?.channel ?? preferredChannel }, config.timeZone);
   // The journal revision covers every request. Bind the preview to the saved
   // briefing, independently of the proposed changes and of unrelated edits.
-  const draftVersion = (id = item?.id, schedule = stored) => hash([id, schedule]);
-  const view = async (plan: TaskPlanRow | undefined = original, itemId = item?.id, schedule = stored) => ({
-    workspaceBinding, voice, revision:state.revision, itemId, timeZone:config.timeZone,
-    schedule, draftVersion:draftVersion(itemId, schedule),
+  const linkedVoice = voiceStep?.listenOnly ? undefined : voiceStep;
+  const snapshot = (itemId = item?.id, schedule = stored, paused = !!linkedVoice?.paused) => ({
+    itemId, schedule, draftVersion:hash([itemId, schedule, linkedVoice && [linkedVoice.id, paused]]),
+  });
+  const current = snapshot();
+  const view = async (plan: TaskPlanRow | undefined = original, draft = current) => ({
+    workspaceBinding, voice, revision:state.revision, timeZone:config.timeZone, ...draft,
     plan:plan ? await planStatus(runtime, plan) : null, receipt:plan ? await receipt(runtime,plan) : null,
   });
   scope.active();
   if (input.op === 'morning_read') return view();
   if (input.op === 'morning_preview' && (item || input.draftVersion !== undefined) &&
-      input.draftVersion !== draftVersion()) return view();
+      input.draftVersion !== current.draftVersion) return view();
   if (input.op === 'morning_listen') {
     // A sample from the editor of this specific brief also belongs to its
     // voice step. A standalone sample must never complete an unrelated goal.
@@ -217,15 +220,15 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
     if (!draft.target) delete draft.target;
     // Save the selected format and its pending step as one reversible edit.
     // A separate request to hear a sample is independent of delivery format.
-    const pauseVoice = !schedule.voice;
+    const pauseVoice = schedule.voice === stored.voice ? !!linkedVoice?.paused : !schedule.voice;
     const items = item ? state.items.map(row => {
       if (row === item) return draft;
-      if (row === voiceStep && !row.listenOnly && !!row.paused !== pauseVoice)
+      if (row === linkedVoice && !!row.paused !== pauseVoice)
         return { ...row, paused:pauseVoice };
       return row;
     }) : [...state.items, draft];
     const saved = await desktopCommit(scope,{ expectedRevision:state.revision, requestId:input.requestId, origin:'panel', label:'保存晨报草稿', items });
-    return { ...await view(undefined,draft.id,schedule), revision:saved.revision };
+    return { ...await view(undefined,snapshot(draft.id,schedule,pauseVoice)), revision:saved.revision };
   }
   if (!['morning_preview','morning_enable'].includes(String(input.op))) throw changed();
   if (schedule.channel !== 'none')

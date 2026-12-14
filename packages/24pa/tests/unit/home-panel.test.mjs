@@ -843,6 +843,8 @@ async function reviewMorningDraft(load = async app => app) {
   ]};
   const app = {workspaceBinding:binding,id:'builtin:daily-planning',builtin:true,name:'Morning'};
   await showDesktop(desktop,({op,itemId,schedule:form}) => {
+    if (op === 'morning_read' && !itemId && stored.otherPlan)
+      return {ok:true,value:{workspaceBinding:binding,plan:stored.otherPlan,voice:{},revision:stored.revision,timeZone:zone}};
     if (op === 'morning_listen') desktop.goalProofs = {[brief.sourceId]:{voice:{state:'generated',checkedAt:'2026-11-01T00:30:00Z'}}};
     if (op === 'morning_save') { stored.schedule = form; stored.revision++; }
     const draftVersion = JSON.stringify([stored.itemId || itemId || brief.id,stored.schedule]);
@@ -941,9 +943,24 @@ it('从应用列表编辑晨报，切页保留输入，默认草稿换成相同�
   expect(metric('studio-time').value).toBe('09:25');
   expect(metric('morning-save').disabled).toBe(true);
   expect(metric('morning-load').disabled).toBe(true);
+  expect(metric('studio-time').closest('fieldset').disabled).toBe(true);
   await click(metric('morning-reload'));
   expect(metric('studio-time').value).toBe('07:30');
   expect(deskRequests().every(row => row.op === 'morning_read')).toBe(true);
+});
+
+it('在应用列表修改过时间后再切页，新增其他草稿或计划不会替换正在编辑的晨报', async () => {
+  const stored = await reviewMorningDraft();
+  await click(metric('studio-morning'));
+  await change('studio-time','09:45');
+  stored.otherPlan = {id:'other-plan',title:'另一份计划',active:true,schedule:stored.schedule};
+  stored.revision++;
+  await returnFromTasks();
+  expect(deskRequests().at(-1)).toMatchObject({op:'morning_read',itemId:'specific'});
+  expect(metric('studio-time').value).toBe('09:45');
+  expect(metric('morning-save').disabled).toBe(false);
+  await click(metric('morning-listen'));
+  expect(deskRequests().at(-1)).not.toHaveProperty('itemId');
 });
 
 it('预览核对已存草稿，其他交办更新后仍可保存，与原草稿冲突则不覆盖', async () => {
@@ -961,6 +978,7 @@ it('预览核对已存草稿，其他交办更新后仍可保存，与原草稿�
   await click(metric('morning-load'));
   expect(deskRequests().at(-1)).toMatchObject({op:'morning_preview',draftVersion});
   expect(metric('morning-save').disabled).toBe(true);
+  expect(metric('morning-text')).toBeNull();
   await click(metric('morning-reload'));
   expect(metric('studio-time').value).toBe('10:40');
 });
