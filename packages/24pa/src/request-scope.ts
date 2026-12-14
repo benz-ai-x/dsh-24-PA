@@ -3,37 +3,58 @@
 export const negative = /不(?!仅|论|同|少)|(?<!分|特|区)别|无需|拒绝|取消|禁止|排除|除外|而非|请勿|\b(?:no|not|never|without|don['’]t|exclude|excluding|except|skip|avoid)\b/i;
 export const oneOff = /提醒我|一次性|临时|明天|\b(?:remind me|tomorrow|one[ -](?:off|time))\b/i;
 
+export const connect = /接入|接上|连上|连入|连接|接通|绑定|开通|配置|对接|接进来|加进来|[接连]起来|再接|\b(?:connect|link|bind|set up|integrate|hook up)\b/i;
+export const lookup = /查|看|读|列出|列一下|获取|\b(?:show|check|read|list|fetch|look up|view)\b/i;
 export const reportTitle = /(?:工作)?(?:周报|晨报|早报|日报|周回顾|复盘)(?:\s*(?:应用|skill))?/i;
 export const dateOrTime = /^(?:每个?|本|这|工作日|周|星期|礼拜|日|天|早上|晚上|上午|下午|中午|傍晚|[\d:：零一二三四五六七八九十点时分半]|every|weekdays?|daily|day|morning|evening|at|on|(?:mon|tues|wednes|thurs|fri|satur|sun)day|[ap]m|\s)+$/i;
 
 // “周报，不要做了” cancels the preceding report. Keep independent clauses
 // (a lookup, connection or another report) and the original quote intact.
 export function remainingRequest(text: string) {
+  if (!reportTitle.test(text) || !negative.test(text)) return text;
   const refusal = /^(?:请|也|先|还是|暂时|\s)*(?:(?:不(?:要|用|必|想|需要)?|别|请勿|无需)(?:再|继续|帮我|给我|\s)*(?:做|制作|生成|创建|定制|开发|写)|不要了|不用了|取消)(?:了|吧|啦|了吧)?\s*$/;
-  const parts = text.split(/[，。；,;.!！\n]/);
-  const kinds = parts.map(part => part.match(reportTitle)?.[0].replace(/^工作|(?:应用|skill)$/gi, '').trim().replace('早报','晨报'));
+  const sentences = text.split(/[。；;.!！\n]/).map(sentence =>
+    sentence.split(/[，,]/).map(value => {
+      const kind = value.match(reportTitle)?.[0].replace(/^工作|(?:应用|skill)$/gi, '').trim().replace('早报','晨报');
+      return { value, kind, refused: false };
+    }));
   let last: string | undefined;
   const cancelled = new Set<string>();
-  const removed = new Set<number>();
-  for (const [i, part] of parts.entries()) {
-    const kind = kinds[i];
-    if (last && refusal.test(part)) {
+  for (const part of sentences.flat()) {
+    const { kind, value } = part;
+    if (last && refusal.test(value)) {
       cancelled.add(last);
-      removed.add(i);
+      part.refused = true;
       last = undefined;
     } else if (kind) {
-      if (refusal.test(part.replace(reportTitle, '')) || refusal.test(part.split(reportTitle).at(-1)!)) cancelled.add(kind);
+      part.refused = refusal.test(value.replace(reportTitle, '')) || refusal.test(value.split(reportTitle).at(-1)!);
+      if (part.refused) cancelled.add(kind);
       else last = kind;
     }
   }
   if (!cancelled.size) return text;
-  for (const [i, kind] of kinds.entries()) {
-    if (!kind || !cancelled.has(kind)) continue;
-    removed.add(i);
-    // Drop a detached time prefix when it belongs to this report.
-    if (i > 0 && !kinds[i-2] && dateOrTime.test(parts[i-1]!)) removed.add(i-1);
+  const retained: string[] = [];
+  const standalone = (value: string) => connect.test(value)
+    || lookup.test(value) && Object.values(accounts).some(pattern => pattern.test(value));
+  const hasAccountRequest = sentences.flat().some(p => !p.kind && !negative.test(p.value) && standalone(p.value));
+  for (const sentence of sentences) {
+    // A report owns its sources and delivery instructions, even when they
+    // are in separate clauses. A connection or an account lookup stands alone.
+    const reports = sentence.filter(p => p.kind && !p.refused);
+    let owner = reports[0]?.kind;
+    for (const [i, { value, kind, refused }] of sentence.entries()) {
+      if (kind && !refused) owner = kind;
+      if (refused || !value.trim() || kind && cancelled.has(kind)) continue;
+      const next = sentence[i + 1]?.kind;
+      if (dateOrTime.test(value) && next) {
+        if (!cancelled.has(next)) retained.push(value);
+        continue;
+      }
+      if (owner && cancelled.has(owner) && !(hasAccountRequest && (negative.test(value) || standalone(value)))) continue;
+      retained.push(value);
+    }
   }
-  return parts.filter((part,i) => part.trim() && !removed.has(i)).join('，');
+  return retained.join('，');
 }
 
 // Separate coordinated restrictions before identifying the object of each
@@ -70,7 +91,9 @@ type Channel = keyof typeof channels;
 const names = Object.keys(channels) as Channel[];
 // A refusal applies to the delivery verb whatever the payload is. Words
 // inside a data description (“产品发布”, “推广数据”) are not instructions.
-const declinedSend = /(?:不|别|请勿|无需|禁止)[^读查含看，。；,;.!！\n]*?(?:发布(?!数据|相关|记录|资料|明细)|推(?!广|进|动|销|迟|后|理|荐))/;
+// Modifiers before “发布” are open-ended. A data exclusion has its own
+// object (“不包括产品发布会相关的待办”), unlike “别把待办发布出去”.
+const declinedSend = /(?:不|别|请勿|无需|禁止)(?:(?!包括|涉及|待办|任务|日程|日历|产品发布)[^读查含看把将，。；,;.!！\n])*?(?:[把将][^，。；,;.!！\n]*?)?(?:发布|推(?!广|进|动|销|迟|后|理|荐))/;
 const deliveryVerb = /(?<!开)发(?!布|票|货|展|现|生|行)|推(?=送|给|到|至|向|我|飞书|企微|企业微信|微信|消息|通知|晨报|周报|这|那|任何|过来|出去|了|吧|[！!。？?]|\s*$)|送达|接收|投递|通知|\b(?:send|deliver|push|post|notify)\b/i;
 export const sending = new RegExp(declinedSend.source + '|' + deliveryVerb.source, 'i');
 export const local = /(?:仅|只)(?:在|限于|留在)?(?:本地|工作区)|(?:仅|只)(?:在|限于)(?:当前|我的|本)?工作区|(?:仅|只)(?:保留|保存|存|留)|(?:保存|留|存)(?:在|到|于)?(?:当前|我的|本)?工作区|工作区(?:内)?(?:保存|留存)|本地保存|save locally|(?:workspace|local|save)[ -]only|save (?:it )?(?:to|in) (?:my |the )?workspace/i;

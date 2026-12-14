@@ -1,4 +1,4 @@
-import { accounts, deliveryExclusions, negative, oneOff, remainingRequest, sending, separateRestrictions } from './request-scope.js';
+import { accounts, connect, deliveryExclusions, lookup, negative, oneOff, remainingRequest, sending, separateRestrictions } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
@@ -8,8 +8,6 @@ const accountNames = Object.keys(accounts) as Account[];
 const appsIn = (clause: string) => accountNames.filter(app => accounts[app].test(clause));
 const isAppList = (text: string) => /^(?:[、和与及都选要先把好啦的，,。!！.\s]|选择|两个|这两[个项]|\b(?:and|both|please|of them)\b)*$/i
   .test(accountNames.reduce((s, app) => s.replace(accounts[app], ''), text));
-const connect = /接入|接上|连上|连入|连接|接通|绑定|开通|配置|对接|接进来|加进来|[接连]起来|再接|\b(?:connect|link|bind|set up|integrate|hook up)\b/i;
-const lookup = /查|看|读|列出|列一下|获取|\b(?:show|check|read|list|fetch|look up|view)\b/i;
 const use = /用|取自|来自|走|来源|\b(?:use|using|from|via)\b/i;
 const calendar = /日历|日程|安排|\b(?:calendars?|schedules?|agenda)\b/i;
 const tasks = /待办|任务|\b(?:to-?dos?|tasks?)\b/i;
