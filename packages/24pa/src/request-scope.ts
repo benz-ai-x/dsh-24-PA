@@ -68,14 +68,20 @@ export function remainingRequest(text: string) {
       // Only a schedule prefix can start the following report. A title
       // with its own frequency is already a complete scheduling request.
       const timing = reportFrequency(value.trim());
-      const refersBack = reportReference.test(value);
+      const refersBack = reportReference.test(value) || /^(?:仅|只)?这(?:一)?份(?:的|不|别|禁止|请勿)/.test(value.trim());
       if (!kind && !refersBack && (dateOrTime.test(value) || timing.prefix)) {
-        const next = sentence.slice(i+1).find(p => p.kind);
+        const following = sentence.slice(i+1);
+        const next = following.find(p => p.kind);
         const dailyBrief = owner === '晨报' && timing.repeat === 'daily' && next?.kind === '周报';
+        // “每周五…，另外做晨报” repeats the current report's weekday.
+        // “另外” is the transition to the next report in that construction.
+        const sameDay = timing.weekly && owner && !cancelled.has(owner) && next?.value.trim().startsWith('另')
+          && sentence.slice(0,i).some(p => p.kind === owner
+          && !p.refused && reportFrequency(p.value).weekly?.[0] === timing.weekly?.[0]);
         if (next?.kind && !dailyBrief && !reportFrequency(next.value).repeat) {
           if (next.refused && (!shared || next === sentence[i + 1]) && dateOrTime.test(value)
-            && !sentence.some(p => reportReference.test(p.value))) continue;
-          if (!next.refused) owner = next.kind;
+            && !following.some(p => reportReference.test(p.value))) continue;
+          if (!next.refused && !sameDay) owner = next.kind;
         }
       }
       const independent = hasAccountRequest && (standalone(value) || listing || negative.test(value));
