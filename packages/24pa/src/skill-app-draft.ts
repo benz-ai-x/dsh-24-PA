@@ -142,8 +142,9 @@ export function composeRequest(value: unknown, zone: string, preferred: AppSched
       : '列出重点、证据与下一步。说明实际读取范围、缺少的资料和待本人决定的事项。' });
   const clauses = separateRestrictions(text).split(/[，。；,;.\n]|(?:但是|但|改为)|\b(?:but|instead)\b|\s+(?=without\b|never\b|not\b)/i);
   // Check the retained report even when there was no other report to cancel.
-  const stopGeneration = /(?:^|并|且|也|还要|同时|请)(?:停止|暂停|不要|不用|别|无需)(?:再)?(?:自动|定时)生成(?:(?:这(?:一)?份|该|本份)?(?:报告|周报|晨报))?[了吧啦]*$/;
-  const time = clauses.some(c => stopGeneration.test(c.trim())) ? undefined : suggestedTime(text);
+  const stopGeneration = /(?:^|请)(?:停止|暂停|不要|不用|别|无需)(?:再)?(?:自动|定时)生成(?:(?:这(?:一)?份|该|本份)?(?:报告|周报|晨报))?[了吧啦]*$/;
+  const actions = clauses.flatMap(c => c.split(/并且|并|且|也|还要|同时|[！!]/));
+  const time = actions.some(c => stopGeneration.test(c.trim())) ? undefined : suggestedTime(text);
   const { allowed, excluded } = deliveryScope(clauses);
   const via = deliveryVia.exec(allowed);
   const destination = via?.[1] ?? via?.[2] ?? /(?:发送?|投递|推送|送达|sends?|deliver|post)[^，。,\n]{0,64}?(飞书|feishu|lark|企微|企业微信|wecom|个人微信|微信|wechat)/i.exec(allowed)?.[1] ?? '';

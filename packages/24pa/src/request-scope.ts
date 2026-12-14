@@ -13,7 +13,11 @@ export const dateOrTime = /^(?:每个?|本|这|工作日|周|星期|礼拜|日|�
 const reportReference = /(?:这(?:一)?份|本份|该)(?:工作)?报告/;
 
 // Pausing delivery leaves scheduled generation available for local use.
-const pausedDelivery = /(?:暂停|停止|停用|关闭|关掉)的?(?:所有|全部)?定时(?:推送|发送|投递|通知)|定时(?:推送|发送|投递|通知)(?:暂停|停止|停用|关闭|关掉)/;
+const pause = '(?:暂停|停止|停用|关闭|关掉)';
+const scheduledDelivery = '定时(?:推送|发送|投递|通知)';
+const pausedDelivery = new RegExp(pause + '的?(?:所有|全部)?' + scheduledDelivery
+  + '|' + scheduledDelivery + '(?:先|暂时)?' + pause);
+const deliveryBoundary = new RegExp('(?:并且|并|同时|且|以及|和|也)(?=(?:请|先|暂时)?(?:' + pause + '|把|将|发|推送|投递|改发))');
 
 export function reportFrequency(text: string) {
   const weekly = /每(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.exec(text);
@@ -181,8 +185,7 @@ export function deliveryScope(clauses: string[]) {
   // “发到飞书并停止定时推送到企微” has two independent predicates.
   // Use the same split for the destination and the exclusions, in either order.
   const paused = (c: string) => pausedDelivery.test(c.replace(reportReference,''));
-  const parts = clauses.flatMap(c => paused(c)
-    ? c.split(/(?:并且|并|同时|且|以及|和|也)(?=暂停|停止|停用|关闭|关掉|把|发|推送|投递|改发)/) : [c]);
+  const parts = clauses.flatMap(c => paused(c) ? c.split(deliveryBoundary) : [c]);
   const allowed = parts.filter(c => !negative.test(c) && !paused(c)).join('，');
   if (clauses.some(c => local.test(c) && !negative.test(c))) return { allowed, excluded: [...names] };
   const excluded = new Set<Channel>();
