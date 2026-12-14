@@ -115,7 +115,7 @@ function reportSources(text: string): AppSource[] {
           // “待办或文档中来自…” shares the platform qualifier, whereas
           // “任何待办或来自…的文档” excludes the whole first domain.
           const alternatives = before.split('或');
-          const shared = before.endsWith('中') && !/任何|全部|所有/.test(alternatives[0]!);
+          const shared = /[中里]$/.test(before) && !/任何|全部|所有/.test(alternatives[0]!);
           const subject = shared ? before : alternatives.at(-1)!;
           if (sourceNames[domain].test(subject)) return [item];
         }

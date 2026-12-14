@@ -32,6 +32,9 @@ it.each([
   '每天早上八点发晨报，跳过飞书文档授权但保留飞书晨报推送、跳过听记。',
   '每天早上八点发晨报，跳过飞书文档授权但保留该账号的晨报推送。',
   '每天早上八点把晨报发到飞书，跳过飞书文档授权及该账号的文档通知。',
+  '每天早上八点把晨报发到飞书并跳过飞书文档授权但保留飞书收件。',
+  '先查企微日程和待办，以后工作日早八点把晨报发到飞书并跳过飞书文档授权但保留飞书收件。',
+  '先查企微日程和待办，以后工作日早八点把晨报发到飞书，跳过企微文档授权和该账号的文档通知还有晨报收件。',
   '先查企微日程和待办，以后工作日早八点把晨报发到飞书，跳过企微文档授权但保留晨报、停发个人微信通知。',
   '先查企微日程和待办，以后工作日早八点把晨报发到飞书，跳过企微文档授权但保留上述晨报推送、跳过听记。',
   '先查企微日程和待办，以后工作日早八点把晨报发到飞书，跳过飞书文档授权及该账号的文档通知和企微晨报通知。',
@@ -93,10 +96,16 @@ it('同一账号的文档同步和晨报收件都跳过', () => {
     .toMatchObject({kind:'brief',excludedChannels:['feishu']});
 });
 
-it('停发其他渠道时不能恢复企微或微信收件偏好', () => {
-  const plan = parse('每天早上八点发晨报，跳过飞书文档授权但保留飞书收件、停发其他渠道的通知。').at(-1);
+it.each(['收件','收取晨报'])('停发其他渠道时保留飞书%s且不能恢复企微或微信偏好', inbox => {
+  const plan = parse('每天早上八点发晨报，跳过飞书文档授权但保留飞书'+inbox+'、停发其他渠道的通知。').at(-1);
+  expect(plan.target).toBe('feishu');
   expect(plan.excludedChannels).toEqual(expect.arrayContaining(['wecom','weixin']));
   expect(plan.excludedChannels).not.toContain('feishu');
+});
+
+it('文档通知后面的晨报通知仍指向该账号', () => {
+  expect(parse('每天早上八点把晨报发到企微，跳过飞书文档授权及该账号的文档通知还有晨报通知。').at(-1))
+    .toMatchObject({target:'wecom',excludedChannels:['feishu']});
 });
 
 it.each(['读取日程','查日程'])('保留日历权限并%s仍能单独停发', read => {
@@ -115,6 +124,7 @@ it.each(['把语音版晨报留在本地、把文字版晨报发到飞书','把�
 });
 
 it.each(['跳过飞书《项目》文档授权和该账号、企微的通知','跳过飞书《项目清单》文档授权及该账号的晨报通知和企微通知',
+  '跳过飞书文档授权及该账号的文档通知还有晨报通知、企微通知',
   '跳过飞书文档授权但保留日历授权并停发飞书通知、停发企微通知'])('保留同一账号和另一账号的两项禁发 · %s', tail => {
   const plan = parse('先查企微日程和待办，以后工作日早八点把晨报发到飞书，'+tail+'。').at(-1);
   expect(plan.excludedChannels).toEqual(expect.arrayContaining(['wecom','feishu']));
@@ -141,7 +151,7 @@ it.each(['语音晨报','语音版晨报'])('通过飞书发文字，%s只试听
   expect(steps.at(-1)).toMatchObject({kind:'brief',target:'feishu'});
 });
 
-it.each(['通过飞书发送文字版晨报','把文字版晨报发到飞书'])('先试听语音再发送文字时不建议语音投递 · %s', send => {
+it.each(['通过飞书发送文字版晨报','把文字版晨报发到飞书','只把文字版推到飞书','把文字版推到飞书'])('先试听语音再发送文字时不建议语音投递 · %s', send => {
   const steps = parse('每天早上八点先试听语音版晨报再'+send+'。');
   expect(steps[0]).toMatchObject({title:'voice',listenOnly:true});
   expect(steps.at(-1)).toMatchObject({kind:'brief',target:'feishu'});

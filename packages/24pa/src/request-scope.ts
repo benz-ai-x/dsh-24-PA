@@ -90,6 +90,7 @@ const instruction = (clause: string) => clause.trim().replace(polite, '').replac
 const keepsDestination = (text: string) => stopOtherRoutes.test(text)
   || text.split(actionBoundary).every(action => !action.trim() || textOnly.test(action.trim().replace(polite, '')));
 const inboxTerm = /收件|收取|渠道/;
+const inboxItems = (text: string) => text.split(/还有|但/).flatMap(part => part.split(listBoundary));
 function heldDelivery(clause: string) {
   const text = instruction(clause);
   if (keepsDestination(text)) return false;
@@ -97,8 +98,7 @@ function heldDelivery(clause: string) {
   const skipped = skippedChannel.exec(text);
   if (skipped) {
     const object = text.slice(skipped.index).split('但保留', 1)[0]!.replace(/文档(?:更新)?通知/g, '文档');
-    const inbox = object.split(/还有|但/)
-      .flatMap(part => part.split(listBoundary)).some(part => !part.includes('文档') && inboxTerm.test(part));
+    const inbox = inboxItems(object).some(part => !part.includes('文档') && inboxTerm.test(part));
     return sending.test(object) || inbox
       || !(dataRequest(object) || object.includes('文档'));
   }
@@ -115,8 +115,11 @@ const heldVia = new RegExp('^' + sendVia.source + deliveryNoun + '(?:也)?' + ac
 const documentAuthorization = new RegExp(channel + '的?文档的?授权', 'g');
 const namedChannel = new RegExp(channel);
 const accountReference = /(?:该|这个)(?:账号|平台)/;
-const retainedItem = new RegExp('但保留[^、]+(?=、(?:停发|跳过)(?!' + remainingRoutes + '))', 'g');
-const onlyInbox = new RegExp('但保留(' + channel + ')的?(?:工作)?(?:晨报|早报)?(?:收件|推送|通知)、停发' + remainingRoutes);
+const nextRestriction = /、(?:停发|跳过)/;
+const retainedItem = new RegExp('但保留[^、]+(?=' + nextRestriction.source + '(?!' + remainingRoutes + '))', 'g');
+const inboxBrief = '(?:工作)?(?:晨报|早报)';
+const onlyInbox = new RegExp('但保留(' + channel + ')的?(?:(?:收取|接收)' + inboxBrief
+  + '|' + inboxBrief + '?(?:收件|推送|通知))、停发' + remainingRoutes);
 const nextStop = new RegExp('、(?=停发' + channel + ')');
 function recipientNames(clause: string) {
   if (!skippedChannel.test(clause)) return clause;
@@ -128,7 +131,7 @@ function recipientNames(clause: string) {
     if (/^的?文档/.test(object)) {
       // “文档更新通知” belongs to the document. A coordinated “晨报通知”
       // can refer to this account only before the next account is named.
-      const rest = object.split(listBoundary).slice(1).join(' ');
+      const rest = inboxItems(object).slice(1).join(' ');
       if (!sending.test(rest) && !inboxTerm.test(rest)) return '';
     }
     return auth;
@@ -141,16 +144,17 @@ export function deliveryInstruction(clause: string) {
   return clause.replace(/《[^》]*》(?=文档)/g, '');
 }
 // “跳过企微文档授权但保留上述晨报推送” names no new inbox.
-export function deliveryCandidate(clause: string) {
+export function deliveryCandidates(clause: string) {
   const skipped = skippedChannel.exec(clause);
   const keep = clause.indexOf('但保留');
   if (skipped && keep > skipped.index) {
-    const retained = clause.slice(keep).split(/、(?:停发|跳过)/, 1)[0]!;
-    if (namedChannel.test(retained)) return retained;
-    if (accountReference.test(retained)) return clause.slice(skipped.index, keep) + retained;
-    return clause.slice(0, skipped.index);
+    const original = clause.slice(0, skipped.index);
+    const retained = clause.slice(keep).split(nextRestriction, 1)[0]!;
+    if (namedChannel.test(retained)) return [original, retained];
+    if (accountReference.test(retained)) return [original, clause.slice(skipped.index, keep) + retained];
+    return [original];
   }
-  return clause.replace(skippedRecipient, '');
+  return [clause.replace(skippedRecipient, '')];
 }
 // Only a complete affirmative “通过…发送” clause can supply a new route.
 export const standaloneVia = new RegExp('(?:^|，)\\s*(?:请)?(?:只|仅)?通过' + channelBeforeVerb + actionEnd);
@@ -445,9 +449,12 @@ export function deliveryScope(input: string[]) {
   const allowed = parts.filter(c => !refused(c) && !paused(c)).join('，');
   if (clauses.some(c => local.test(c) && !negative.test(c))) return { allowed, excluded: [...names] };
   const excluded = new Set<Channel>();
+  let retainedInbox: string | undefined;
   for (const clause of clauses) {
     const inbox = skippedChannel.test(clause) && onlyInbox.exec(clause)?.[1];
-    if (inbox) for (const name of names) if (!channels[name].test(inbox)) excluded.add(name);
+    if (!inbox) continue;
+    retainedInbox = inbox;
+    for (const name of names) if (!channels[name].test(inbox)) excluded.add(name);
   }
   for (const clause of [...parts.filter(c => refused(c) || paused(c)), ...followingPauses]) {
     const delivery = sending.test(clause);
@@ -456,5 +463,5 @@ export function deliveryScope(input: string[]) {
     const mentioned = names.filter(name => channels[name].test(named));
     for (const name of !mentioned.length && delivery ? names : mentioned) excluded.add(name);
   }
-  return { allowed, excluded: Array.from(excluded) };
+  return { allowed, excluded: Array.from(excluded), retainedInbox };
 }
