@@ -108,7 +108,7 @@ function reportSources(text: string): AppSource[] {
     // source (“待办中来自飞书的部分”). “任何待办” starts a global exclusion.
     for (const domain of namedSources(exclude)) {
       let byPlatform = false;
-      for (const part of exclude.split(listBoundary).flatMap(item => /来自[^或]+或/.test(item) ? [item] : item.split('或'))) {
+      for (const part of exclude.split(listBoundary).flatMap(item => /来自[^或]+或(?!任何|全部|所有)/.test(item) ? [item] : item.split('或'))) {
         if (Object.values(channels).some(pattern => pattern.test(part))) byPlatform = true;
         else if (/任何|全部|所有/.test(part) && !/(?:该|这个)(?:账号|平台)/.test(part)) byPlatform = false;
         if (sourceNames[domain].test(part)) break;

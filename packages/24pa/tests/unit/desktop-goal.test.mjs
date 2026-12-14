@@ -24,6 +24,8 @@ it.each([
   '先查企微日程和待办，以后工作日早八点把晨报发到飞书，跳过企微的晨报收件和飞书文档授权。',
   '先查企微日程和待办，以后工作日早八点把晨报发到飞书，跳过企微的晨报收件和飞书《渠道和客户》文档授权。',
   '帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。跳过企微收件还有飞书的《项目清单》文档授权。',
+  '帮我接入飞书、企业微信和个人微信。日程和待办用企业微信，工作日早上八点把晨报发到飞书。跳过飞书文档授权但保留飞书收件。',
+  '先查企微日程和待办，以后工作日早八点把晨报发到飞书，跳过飞书文档授权但保留飞书晨报收件。',
 ])('保留指定的飞书文字晨报 %s', text => {
   const items = parse(text);
   expect(items.map(item => item.title)).not.toContain('voice');
@@ -71,6 +73,23 @@ it.each(['把语音晨报发到飞书','把语音版晨报发到飞书','通过�
 it('文档授权后同一账号的通知限制不影响企微收件', () => {
   const steps = parse('先查企微日程和待办，以后工作日早八点把晨报发到企微，跳过飞书文档授权及该账号的晨报通知。');
   expect(steps.at(-1)).toMatchObject({target:'wecom',excludedChannels:['feishu']});
+});
+
+it.each(['晨报通知','通知记录'])('文档标题中的%s不代表停发', name => {
+  const steps = parse('先查企微日程和待办，以后工作日早八点把晨报发到企微，跳过飞书《'+name+'》文档授权。');
+  expect(steps.at(-1)).toMatchObject({target:'wecom'});
+});
+
+it.each(['跳过飞书《项目》文档授权和该账号、企微的通知','跳过飞书《项目清单》文档授权及该账号的晨报通知和企微通知'])('保留同一账号和另一账号的两项禁发 · %s', tail => {
+  const plan = parse('先查企微日程和待办，以后工作日早八点把晨报发到飞书，'+tail+'。').at(-1);
+  expect(plan.excludedChannels).toEqual(expect.arrayContaining(['wecom','feishu']));
+  expect(plan.target).toBeUndefined();
+});
+
+it.each(['把语音晨报发到飞书再把文字晨报发到飞书','把语音版晨报发到飞书、把文字版晨报发到飞书'])('先试听再发两种格式 · %s', send => {
+  const steps = parse('每天早上八点先试听再'+send+'。');
+  expect(steps[0].title).toBe('voice');
+  expect(steps[0].listenOnly).toBeUndefined();
 });
 
 it.each(['发送文字版晨报和语音版晨报','发送语音版晨报、发送文字版晨报','发语音晨报也发文字晨报'])('先试听再发两个版本时保留语音建议 · %s', send => {
