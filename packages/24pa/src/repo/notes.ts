@@ -409,14 +409,22 @@ export class NoteRepo {
       const attempts = (await client.query<ActionOperationRow>(
         "select * from pa24.action_operation where action = 'note.publish' and params->>'noteId' = $1", [input.noteId],
       )).rows.sort((a, b) => Number(a.params?.version) - Number(b.params?.version));
-      const latest = (await client.query<{ version: number }>('select version from pa24.note_version where note_id = $1 order by version desc limit 1', [input.noteId])).rows[0];
+      const versions = (await client.query<{ version: number; revision?: number }>(this.db.kind === 'postgres'
+        ? 'select version from pa24.note_version where note_id = $1 order by version desc limit 1'
+        : "select version, content->>'materialRevision' as revision from pa24.note_version where note_id = $1 order by version desc",
+      [input.noteId])).rows;
       const { id, matched } = this.db.kind === 'postgres'
         ? matchPostgresPublication(input, attempts)
-        : await matchSqlitePublication(input, attempts, latest?.version ?? 0, async version =>
-          (await client.query<NoteVersionRow>('select * from pa24.note_version where note_id = $1 and version = $2',
-            [input.noteId, version])).rows[0] ?? null);
+        : await matchSqlitePublication(input, attempts, {
+          versions,
+          creations: (await client.query<{ version: number }>(
+            "select params->>'version' as version from pa24.action_operation where action = 'note.document.create' and params->>'noteId' = $1",
+            [input.noteId])).rows,
+          readVersion: async version => (await client.query<NoteVersionRow>(
+            'select * from pa24.note_version where note_id = $1 and version = $2', [input.noteId, version])).rows[0] ?? null,
+        });
       if (matched) return matched;
-      const version = Math.max(latest?.version ?? 0, ...attempts.map(row => Number(row.params?.version) || 0)) + 1;
+      const version = Math.max(versions[0]?.version ?? 0, ...attempts.map(row => Number(row.params?.version) || 0)) + 1;
       const params = { noteId: input.noteId, version, republish: input.republish, contentKey: input.contentKey,
         ...(input.recognitionDigest ? { recognitionDigest: input.recognitionDigest } : {}), ...(input.materialRevision ? { materialRevision: input.materialRevision } : {}) };
       return (await client.query<ActionOperationRow>(

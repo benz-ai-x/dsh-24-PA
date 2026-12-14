@@ -70,14 +70,20 @@ export async function verifiedPublication(repos: Repos, operation: ActionOperati
   return { ...frozen, doc_url: url };
 }
 
-async function creationLink(repos: Repos, noteId: string, version: number, docId: string, publicationId?: string) {
+async function creationLink(repos: Repos, noteId: string, version: number, docId: string | undefined, publicationId?: string) {
   const creations = await repos.notes.documentCreationsForVersion(noteId, version, publicationId);
   let url: string | null = null;
   for (const created of creations) {
     const document = created.receipt?.result?.data?.document;
-    if (created.action !== 'note.document.create' || created.status !== 'succeeded'
-      || created.params?.noteId !== noteId || created.params?.version !== version
-      || document?.document_id !== docId)
+    if (created.action !== 'note.document.create' || created.params?.noteId !== noteId || created.params?.version !== version)
+      throw new Error('文档回执与原建文结果不符，请先核对。');
+    // Before the parent records a document ID, ExternalOperations can
+    // resume only the exact child key that the next write would use.
+    if (!docId) {
+      if (created.id !== publicationId + ':create') throw new Error('原建文操作无法安全续办，请先核对文档回执。');
+      if (created.status !== 'succeeded') continue;
+    }
+    if (created.status !== 'succeeded' || !document?.document_id || (docId && document.document_id !== docId))
       throw new Error('文档回执与原建文结果不符，请先核对。');
     url = documentLink(url, document.url);
   }
@@ -87,8 +93,8 @@ async function creationLink(repos: Repos, noteId: string, version: number, docId
 // A staged document can predate its frozen version.
 export async function verifyCreatedDocument(repos: Repos, operation: ActionOperationRow) {
   const { receipt, params, id } = operation;
-  if (!receipt?.docId || params.republish) return documentLink(receipt?.docUrl);
-  return documentLink(receipt.docUrl, await creationLink(repos, params.noteId, params.version, receipt.docId, id));
+  if (params.republish) return documentLink(receipt?.docUrl);
+  return documentLink(receipt?.docUrl, await creationLink(repos, params.noteId, params.version, receipt?.docId, id));
 }
 
 function publicationKeys(input: PublicationRequest) {
@@ -110,10 +116,27 @@ export function matchPostgresPublication(input: PublicationRequest, attempts: Ac
 /** Older operations encoded the raw recognition and candidate number in the
  * key. The intermediate format knew the content but had no draft revision.
  * Resolve both under the same lock as reservation of a new candidate. */
-export async function matchSqlitePublication(input: PublicationRequest, attempts: ActionOperationRow[], latest: number,
-  readVersion: (version: number) => Promise<NoteVersionRow | null>) {
+export async function matchSqlitePublication(input: PublicationRequest, attempts: ActionOperationRow[], ledger: {
+  versions: { version: number; revision?: number }[];
+  creations: { version: number }[];
+  readVersion: (version: number) => Promise<NoteVersionRow | null>;
+}) {
   const { base, legacyKey } = publicationKeys(input);
   const revision = input.materialRevision;
+  const { versions, creations, readVersion } = ledger;
+  const latest = versions[0]?.version ?? 0;
+  // A missing parent is not proof that the document was never created.
+  // Only a known earlier revision is independent of this draft.
+  const reserved = new Set(attempts.map(row => row.params.version));
+  for (const frozen of versions) {
+    const prior = frozen.revision;
+    if (!reserved.has(frozen.version) && revision != null
+      && (prior == null || !Number.isSafeInteger(prior) || prior < 1 || prior >= revision))
+      throw new Error('已有冻结版本缺少原发布记录，请先核对稿件修订及文档回执。');
+    reserved.add(frozen.version);
+  }
+  if (creations.some(row => !Number.isSafeInteger(row.version) || row.version < 1 || !reserved.has(row.version)))
+    throw new Error('已有建文操作缺少可核对的发布记录和版本，不能再次建文。');
   // The same Worker can submit a new revision with identical content.
   const id = revision == null ? base : `${base}:revision:${revision}`;
   let matched: ActionOperationRow | undefined;
@@ -151,6 +174,8 @@ export async function matchSqlitePublication(input: PublicationRequest, attempts
       throw new Error('发布记录无法唯一核对，请先核对已有的待审文档。');
     matched = operation;
   }
+  if (!matched && revision != null && versions.some(frozen => frozen.revision === revision))
+    throw new Error('该修订已有冻结版本，请先核对原发布及文档回执。');
   return { id, matched };
 }
 

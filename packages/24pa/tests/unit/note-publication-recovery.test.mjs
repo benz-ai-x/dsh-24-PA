@@ -99,6 +99,69 @@ for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${ba
     expect(await repos.outbox.recent(10)).toHaveLength(0);
   });
 
+  if (backend === 'sqlite') it.each(['原交办', '新交办', '无草稿修订号'])('冻结版本缺失父发布操作，%s 不得另起同修订发布', async via => {
+    await pipeline.noteSubmit(item, args);
+    const [first] = await attempts();
+    await db.query('delete from pa24.action_operation where id = $1', [first.id]);
+    if (via === '无草稿修订号') {
+      const { materialRevision, ...content } = (await repos.notes.getVersion('N-1:v1')).content;
+      await repos.notes.updateVersion('N-1:v1', { content });
+    }
+    const panel = await repos.workItems.insert({ ...item, id: 'panel' });
+    const before = await repos.outbox.recent(10);
+    pipeline = makePipeline();
+    const retry = via === '原交办' ? pipeline.noteSubmit(item, args) : pipeline.publishDraft(panel, 'N-1', 1);
+    await expect(retry).rejects.toThrow('核对');
+    expect(await attempts()).toHaveLength(0);
+    expect(await repos.notes.versionsOf('N-1')).toHaveLength(1);
+    expect(await repos.outbox.recent(10)).toEqual(before);
+    expect(await createCount()).toBe(1);
+    expect((await calls()).filter(row => row.args.includes('+media-insert'))).toHaveLength(1);
+    if (via === '新交办') {
+      const { draft } = await repos.notes.material('N-1');
+      await pipeline.saveDraft('N-1', 1, draft, 'local-panel');
+      expect(await pipeline.publishDraft(panel, 'N-1', 2)).toMatchObject({ version: 2 });
+      expect(await pipeline.publishDraft(panel, 'N-1', 2)).toMatchObject({ version: 2, reused: true });
+      expect(await createCount()).toBe(2);
+    }
+  });
+
+  if (backend === 'sqlite') it.each(['标准键', '旧键', '旧键无版本'])('建文成功尚未冻结且缺失父发布操作，%s 不得另起发布', async mode => {
+    const first = await interruptBefore('note.document.media');
+    await db.query('delete from pa24.action_operation where id = $1', [first.id]);
+    if (mode !== '标准键') await db.query('update pa24.action_operation set id = $1, params = $2 where id = $3',
+      ['old-create', JSON.stringify({ noteId: 'N-1', version: mode === '旧键' ? 1 : undefined }), first.id + ':create']);
+    const panel = await repos.workItems.insert({ ...item, id: 'panel' });
+    const before = await calls();
+    pipeline = makePipeline();
+    await expect(pipeline.publishDraft(panel, 'N-1', 1)).rejects.toThrow('核对');
+    await expect(pipeline.noteSubmit(item, args)).rejects.toThrow('核对');
+    expect(await attempts()).toHaveLength(0);
+    expect(await repos.notes.versionsOf('N-1')).toHaveLength(0);
+    expect(await repos.outbox.recent(10)).toHaveLength(0);
+    expect(await calls()).toEqual(before);
+  });
+
+  if (backend === 'sqlite') it.each(['标准键', '旧键'])('建文成功但父操作还未保存文档标识，%s 重试不重复建文', async mode => {
+    await db.query(`create trigger no_doc_id before update on pa24_action_operation
+      when new.action = 'note.publish' and new.status = 'running' begin select raise(abort, 'NO_DOC_ID'); end`);
+    try { await expect(pipeline.noteSubmit(item, args)).rejects.toThrow('NO_DOC_ID'); }
+    finally { await db.query('drop trigger no_doc_id'); }
+    const [first] = await attempts();
+    expect(first.receipt?.docId).toBeUndefined();
+    expect((await repos.operations.get(first.id + ':create')).status).toBe('succeeded');
+    if (mode === '旧键') await db.query('update pa24.action_operation set id = $1 where id = $2', ['old-create', first.id + ':create']);
+    pipeline = makePipeline();
+    const retry = pipeline.noteSubmit(item, args);
+    if (mode === '标准键') expect(await retry).toMatchObject({ version: 1 });
+    else {
+      await expect(retry).rejects.toThrow('核对');
+      expect(await repos.notes.versionsOf('N-1')).toHaveLength(0);
+      expect(await repos.outbox.recent(10)).toHaveLength(0);
+    }
+    expect(await createCount()).toBe(1);
+  });
+
   if (backend === 'sqlite') it.each(['panel', 'worker', 'resend', 'refresh', 'completed'])('版本入账后建文回执冲突，%s 不复用、不补发审核卡', async via => {
     failProjection = via !== 'completed';
     if (failProjection) await expect(pipeline.noteSubmit(item, args)).rejects.toThrow('post-version');
