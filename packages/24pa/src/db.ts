@@ -1292,7 +1292,12 @@ export const MIGRATIONS: readonly { version: number; sqliteOnly?: boolean; state
     // only for an unanswered first input still bound to the original run.
     statements: [
       `alter table pa24.work_item add column if not exists waiting_launch_id text`,
-      `update pa24.work_item as w set waiting_launch_id = (
+      `update pa24.work_item as w set waiting_launch_id = case
+        when w.decision_id is null and w.mandate_id is null and w.execution_mode = 'worker'
+          and w.execution_scope->>'input' = 'start' and instr(w.progress, 'Worker 接纳待核对：') = 1
+          and exists (select 1 from pa24.worker_run_input i where i.execution_id = w.execution_id
+            and i.run_id = w.active_worker_run_id and i.scope = w.execution_scope and i.status <> 'rejected')
+        then w.execution_id else (
         select l.id from pa24.run_launch l where l.work_item_id = w.id and l.executor = w.execution_mode
           and l.status in ('claimed','unknown') and l.native_message_id is null
           and ((l.executor = 'worker' and l.run_id = w.active_worker_run_id and l.id = w.execution_id
@@ -1300,7 +1305,7 @@ export const MIGRATIONS: readonly { version: number; sqliteOnly?: boolean; state
           or (l.executor = 'skill' and l.id = w.active_skill_run_id and l.run_id = l.id
             and instr(w.progress, 'Skill 运行接纳待核对：') = 1
             and exists (select 1 from pa24.skill_run s where s.id = l.id and s.status = 'running')))
-      ) where w.status = 'needs_reconciliation'`,
+      ) end where w.status = 'needs_reconciliation'`,
     ],
   },
 ];

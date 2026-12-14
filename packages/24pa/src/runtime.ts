@@ -3435,6 +3435,13 @@ export class PaRuntime {
         db, repos, maxWorkers: () => this.config?.maxWorkers ?? 2, workspacePath: () => this.workspace!.statePath,
         launch: intent => this.launchAccepted(intent),
         read: intent => this.readLaunch(intent),
+        canResumeDirect: async item => {
+          if (!this.config?.enabledWorkers.includes(item.role) || !this.roles.get(item.role)?.available
+            || item.execution_scope?.workspacePath !== this.workspace?.statePath || !await repos.workItems.ownsExecution(item)) return false;
+          await this.checkWorkOrigin(item, item.execution_scope!.workspaceId);
+          await this.selectedWorkSkill(item);
+          return directChild(this.ctx, item.parent_session_id, item.child_session_id!);
+        },
         backfilled: (intent, _nativeMessageId, message) => this.launchBackfilled(intent, message),
         checked: intent => this.launchChecked(intent),
         unverified: (intent, gaps, reason) => this.launchUnverified(intent, gaps, reason),

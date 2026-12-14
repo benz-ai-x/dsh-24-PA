@@ -1,8 +1,5 @@
 import type { PaDb, PaQueryer } from '../db.js';
 
-/** A different run decision supersedes a launch hold even when it keeps the same status and text. */
-export const clearLaunchWaitSql = (db: PaDb) => db.kind === 'sqlite' ? 'waiting_launch_id = null,' : '';
-
 /** How the one submit of a run's first input stands: claimed and waiting on the host, accepted by it,
  declined by it, or not known — or given up: the session it made could not be gone on with, and the work
  was started again as another run (#346). */

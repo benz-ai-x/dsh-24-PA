@@ -29,10 +29,10 @@ export interface LaunchRecovery {
 }
 
 /** Decides what a recovered launch intent may do, from records the plugin itself can read. */
-export function classifyLaunchRecovery(intent: LaunchIntent, session: HostSessionRead): LaunchRecovery {
-  const read = ['ledger.submitClaim'];
+export function classifyLaunchRecovery(intent: LaunchIntent | { directSubmitted: true }, session: HostSessionRead): LaunchRecovery {
+  const read = ['directSubmitted' in intent ? 'ledger.waitingLaunchId' : 'ledger.submitClaim'];
   const verify = (gaps: string[]): LaunchRecovery => ({ disposition: 'verify', gaps, read });
-  if (!intent.submitClaimed) {
+  if ('submitClaimed' in intent && !intent.submitClaimed) {
     read.push('host.executionInput');
     return session.executionInputs.length === 0 ? { disposition: 'first-submit', read } : verify(['ledger.submitClaim']);
   }

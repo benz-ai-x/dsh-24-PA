@@ -6,7 +6,7 @@ import type { PaDb, PaQueryer } from '../db.js';
 import { enqueueOutbox, type NewOutbox } from './outbox.js';
 import { planRead, type WorkMandateRow } from './work-mandate.js';
 import { WorkerRunRepo } from './worker-run.js';
-import { clearLaunchWaitSql } from './run-launch.js';
+import { clearLaunchWaitSql } from './work-item-state.js';
 import { randomUUID } from 'node:crypto';
 import { readLedgerOwner } from './ledger.js';
 import { executionCapacity, hasExecutionCapacity } from './execution-capacity.js';
@@ -107,6 +107,33 @@ export class WorkItemRepo {
    * its own capacity claim; claimNext leaves them alone. */
   async dispatchWaiting(): Promise<WorkItemRow[]> {
     return (await this.db.query<WorkItemRow>("select * from pa24.work_item where decision_id is not null and status = 'queued' order by created_at, id")).rows;
+  }
+
+  /** A direct start can fail after its run has already stopped or encountered a different block. */
+  async directStartFailed(item: WorkItemRow, unknown: boolean, reason: string): Promise<WorkItemRow | null> {
+    return this.db.withTransaction(async tx => {
+      const current = await this.get(item.id, tx);
+      if (!current || current.status !== 'running' || current.execution_id !== item.execution_id
+        || current.active_worker_run_id !== item.active_worker_run_id) return null;
+      const failed = await this.update(item.id, { status: unknown ? 'needs_reconciliation' : 'failed', waiting_launch_id: item.execution_id,
+        progress: `${unknown ? 'Worker 接纳待核对' : 'Worker 未启动'}：${reason}` }, undefined, tx);
+      if (!unknown) await this.rejectedExecution(item.id, reason);
+      return failed;
+    });
+  }
+
+  /** Direct delegation has no submit claim. Only its original first input can prove an uncertain start. */
+  async directLaunchWaits(tx: PaQueryer = this.db, id?: string): Promise<Array<WorkItemRow & { native_message_id: string | null }>> {
+    if (this.db.kind !== 'sqlite') return [];
+    return (await tx.query<WorkItemRow & { native_message_id: string | null }>(`select w.*, i.native_message_id from pa24.work_item w
+      join pa24.worker_run r on r.id = w.active_worker_run_id and r.work_item_id = w.id and r.session_id = w.child_session_id
+      join pa24.worker_run_input i on i.run_id = r.id and i.execution_id = w.execution_id and i.scope = w.execution_scope
+      where w.decision_id is null and w.mandate_id is null and w.execution_mode = 'worker'
+        and w.status = 'needs_reconciliation' and w.waiting_launch_id = w.execution_id and r.status = 'needs_reconciliation'
+        and i.status <> 'rejected' and i.scope->>'input' = 'start'
+        and i.scope->>'childSessionId' = w.child_session_id and i.scope->>'parentSessionId' = w.parent_session_id
+        and i.scope->>'generation' = w.recovery_gen
+        ${id ? 'and w.id = $1' : ''}`, id ? [id] : [])).rows;
   }
 
   /** Work accepted through a dispatch decision that is running and has no submit claim on record, neither for

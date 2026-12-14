@@ -5,7 +5,7 @@ import type { SkillDefinitionLike } from '../skills.js';
 import type { SkillContract, SkillPackage } from '../skill-package.js';
 import type { SkillEntryRow } from './skill.js';
 import type { WorkItemRow } from './work.js';
-import { clearLaunchWaitSql } from './run-launch.js';
+import { applyRunState } from './work-item-state.js';
 import { initializeRunControl, type RunControlRow } from './run-control.js';
 import { modelStepKey, finishRunControl, canFinishDispatchedStep } from '../run-control.js';
 import type { TaskPlanAuthorization, TaskPlanConfiguration } from '../task-plan.js';
@@ -335,13 +335,8 @@ export class SkillRunRepo {
       }
       const next = (await tx.query<SkillRunRow>('update pa24.skill_run set status = $2, progress = $3, result = $4, updated_at = now() where id = $1 returning *',
         [id, status, progress, result ?? row.result])).rows[0]!;
-      // An item already waiting to be checked keeps what it says (#351): the launch check may have said on it what
-      // the host's store is missing, and a run that comes to wait afterwards keeps its own reason on itself.
-      const waitingAlready = status === 'needs_reconciliation'
-        && (await tx.query("select 1 as row from pa24.work_item where id = $1 and status = 'needs_reconciliation'", [row.work_item_id])).rows.length > 0;
-      await tx.query(`update pa24.work_item set status = $2, progress = ${waitingAlready ? 'progress' : '$3'}, result = $4,
-        ${clearLaunchWaitSql(this.db)} updated_at = now() where id = $1 and active_skill_run_id = $5`,
-        [row.work_item_id, status === 'pending' ? 'queued' : status === 'stopping' ? 'running' : status === 'waiting' ? 'waiting_input' : status === 'timed_out' ? 'failed' : status, progress, next.result, id]);
+      await applyRunState(this.db, tx, { source: 'skill', workId: row.work_item_id, runId: id, progress, result: next.result,
+        status: status === 'pending' ? 'queued' : status === 'stopping' ? 'running' : status === 'waiting' ? 'waiting_input' : status === 'timed_out' ? 'failed' : status });
       if (['completed', 'failed', 'stopped', 'timed_out', 'needs_reconciliation'].includes(status)) {
         const control = (await tx.query<RunControlRow>('select * from pa24.skill_run_control where run_id = $1 for update', [id])).rows[0];
         if (control) {

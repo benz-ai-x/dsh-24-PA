@@ -6,7 +6,7 @@ import { blockRun, clearRunBlock, finishRunControl, canFinishDispatchedStep, bud
 import { hasPendingTools, type RunControlRow } from './run-control.js';
 import type { SkillRunRow } from './skill-run.js';
 import type { WorkerRunRow } from './worker-run.js';
-import { clearLaunchWaitSql } from './run-launch.js';
+import { applyRunState } from './work-item-state.js';
 import { hasExecutionCapacity } from './execution-capacity.js';
 import { budgetPeriod, budgetSummary, estimateUsage, type BudgetConfig, type BudgetMeasurement, type BudgetUsage } from '../model-budget.js';
 
@@ -129,9 +129,8 @@ export class ModelBudgetRepo {
       ? await tx.query("update pa24.skill_run set status = $2, progress = $3, updated_at = now() where id = $1 and status in ('running','waiting') returning id", [owner.runId, status, reason])
       : await tx.query("update pa24.worker_run set status = $2, progress = $3, updated_at = now() where id = $1 and status in ('running','waiting') returning id", [owner.runId, status, reason]);
     if (!changed.rowCount) return; // A late failed wake cannot undo a stop.
-    const active = owner.kind === 'skill' ? 'active_skill_run_id' : 'active_worker_run_id';
-    await tx.query(`update pa24.work_item set status = $2, progress = $3, ${clearLaunchWaitSql(this.db)} revision = revision + 1, updated_at = now()
-      where id = $1 and ${active} = $4 and status in ('running','waiting_input')`, [owner.workId, status === 'waiting' ? 'waiting_input' : status, reason, owner.runId]);
+    await applyRunState(this.db, tx, { source: 'budget', kind: owner.kind, workId: owner.workId, runId: owner.runId,
+      status: status === 'waiting' ? 'waiting_input' : status, progress: reason });
   }
   async event(owner: BudgetOwner, input: ModelObservation & { id: string; turn: number; step: number }, config: BudgetConfig): Promise<void> {
     await this.db.withTransaction(async tx => {

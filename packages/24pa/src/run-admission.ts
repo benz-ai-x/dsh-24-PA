@@ -6,6 +6,7 @@ import type { WorkItemRow } from './repo/work.js';
 import { classifyLaunchRecovery, type HostSessionRead } from './launch-recovery.js';
 import { hasExecutionCapacity } from './repo/execution-capacity.js';
 import type { Pa24Start } from './host-events.js';
+import { canFinishDispatchedStep } from './run-control.js';
 
 /** What the host is asked to do once: start one run with its first input. */
 export interface LaunchIntent {
@@ -17,6 +18,8 @@ export interface LaunchIntent {
   parentSessionId: string;
   childSessionId: string;
   workspacePath: string;
+  /** A direct delegation was submitted by the dispatcher and has no run_launch row. */
+  direct?: true;
 }
 
 /** The host's answer. `rejected` means the host definitely did not take the input; anything the launcher
@@ -38,11 +41,15 @@ export interface LaunchRead {
 
 export const launchWaitingWords = { worker: 'Worker 接纳待核对', skill: 'Skill 运行接纳待核对' } as const;
 
+function currentLaunchId(item: WorkItemRow) {
+  return item.execution_mode === 'skill' ? item.active_skill_run_id : item.execution_id;
+}
+
 /** A late receipt belongs to its original input, never to a continuation or replacement run. */
 export function isCurrentLaunch(item: WorkItemRow, intent: LaunchIntent): boolean {
-  return !!item.decision_id && item.id === intent.workItemId && item.execution_mode === intent.executor && (intent.executor === 'worker'
-    ? item.active_worker_run_id === intent.runId && item.execution_id === intent.id && item.execution_scope?.input === 'start'
-    : item.active_skill_run_id === intent.runId && intent.id === intent.runId);
+  if (intent.direct ? item.decision_id || item.mandate_id : !item.decision_id) return false;
+  return item.id === intent.workItemId && item.execution_mode === intent.executor && currentLaunchId(item) === intent.id
+    && (intent.executor === 'worker' ? item.active_worker_run_id === intent.runId && item.execution_scope?.input === 'start' : intent.id === intent.runId);
 }
 
 export function isWaitingForLaunch(item: WorkItemRow): boolean {
@@ -50,7 +57,7 @@ export function isWaitingForLaunch(item: WorkItemRow): boolean {
   const skill = item.execution_mode === 'skill';
   // The frozen PostgreSQL schema predates v45. SQLite always has the field, including when null.
   if (!('waiting_launch_id' in item)) return !!item.progress?.startsWith(launchWaitingWords[skill ? 'skill' : 'worker']);
-  return !!item.waiting_launch_id && item.waiting_launch_id === (skill ? item.active_skill_run_id : item.execution_id);
+  return !!item.waiting_launch_id && item.waiting_launch_id === currentLaunchId(item);
 }
 /** How long a start must have been claimed before work whose session is gone is started again (#346). A start
  *  claimed a moment ago may be one the host is still making — a plugin loaded again while the host it asked is
@@ -91,6 +98,7 @@ export class RunAdmission {
     db: PaDb; repos: Repos; maxWorkers: () => number; workspacePath: () => string;
     launch: (intent: LaunchIntent) => Promise<LaunchOutcome>;
     read: (intent: LaunchIntent) => Promise<LaunchRead>;
+    canResumeDirect: (item: WorkItemRow) => Promise<boolean>;
     /** The receipt and what follows from it in the ledger are written together, or not at all. */
     backfilled: (intent: LaunchIntent, nativeMessageId: string, message: unknown) => Promise<void>;
     /** The receipt is committed: the run is looked at again, outside that write. */
@@ -197,7 +205,7 @@ export class RunAdmission {
   async startClaimed(items: readonly WorkItemRow[]): Promise<void> {
     for (const item of items) {
       this.starting.add(item.id);
-      const launchId = item.execution_mode === 'skill' ? item.active_skill_run_id! : item.execution_id!;
+      const launchId = currentLaunchId(item)!;
       try {
         const result = await this.launch(launchId);
         // Claimed since it was found: that start is another's, or its answer is on record already.
@@ -252,12 +260,44 @@ export class RunAdmission {
         });
         if (backfilled) await this.deps.checked?.(intent);
         this.said.delete(row.id);
-      } catch (error) {
-        const message = (error as Error).message;
-        if (this.said.get(row.id) !== message) console.warn(`[pa24] 启动回执未核对：${message}`);
-        this.said.set(row.id, message);
-      }
+      } catch (error) { this.reportCheckError(row.id, error); }
     }
+    for (const item of await this.deps.repos.workItems.directLaunchWaits()) {
+      try {
+        await this.recoverDirect(item);
+        this.said.delete(item.execution_id!);
+      } catch (error) { this.reportCheckError(item.execution_id!, error); }
+    }
+  }
+
+  private reportCheckError(id: string, error: unknown): void {
+    const message = (error as Error).message;
+    if (this.said.get(id) !== message) console.warn(`[pa24] 启动回执未核对：${message}`);
+    this.said.set(id, message);
+  }
+
+  /** A direct start waiting for a lost answer has already been submitted. No evidence here permits another submit. */
+  private async recoverDirect(item: WorkItemRow): Promise<void> {
+    const { workItems, workerRuns, runControls } = this.deps.repos;
+    const scope = item.execution_scope!;
+    const intent: LaunchIntent = { direct: true, executor: 'worker', id: item.execution_id!, runId: item.active_worker_run_id!,
+      workItemId: item.id, parentSessionId: scope.parentSessionId, childSessionId: scope.childSessionId, workspacePath: scope.workspacePath };
+    const read = await this.deps.read(intent);
+    const { nativeMessageId } = classifyLaunchRecovery({ directSubmitted: true }, read.session);
+    if (!nativeMessageId || !await this.deps.canResumeDirect(item)) return;
+    const resumed = await this.deps.db.withTransaction(async tx => {
+      const [current] = await workItems.directLaunchWaits(tx, item.id);
+      if (!current || current.revision !== item.revision || current.delivery !== item.delivery || current.role !== item.role || !isCurrentLaunch(current, intent)
+        || (current.native_message_id && current.native_message_id !== nativeMessageId)) return false;
+      const control = await runControls.get(intent.runId);
+      if (!control || !canFinishDispatchedStep(control.state) || control.state.blocks.length) return false;
+      if (!await hasExecutionCapacity(tx, this.deps.maxWorkers(), { workId: item.id, parentSessionId: item.parent_session_id })) return false;
+      await workItems.assertKnownEffects(item.id, true);
+      await workerRuns.inputReceipt(intent.id, 'received', nativeMessageId, undefined, undefined, tx);
+      await this.deps.backfilled(intent, nativeMessageId, read.messages[nativeMessageId]);
+      return true;
+    });
+    if (resumed) await this.deps.checked?.(intent);
   }
 
   /** A start's answer this process could not write when it came, written now. One the host did not confirm
@@ -332,7 +372,7 @@ export class RunAdmission {
       if (!current || !['running', 'queued'].includes(current.status)) return;
       if (launchId) {
         const claim = await runLaunches.get(launchId, tx);
-        if (launchId !== (current.execution_mode === 'skill' ? current.active_skill_run_id : current.execution_id)
+        if (launchId !== currentLaunchId(current)
           || claim?.status === 'accepted' || claim?.status === 'abandoned') return;
       }
       await workItems.update(item.id, { status: uncertain ? 'needs_reconciliation' : 'failed', waiting_launch_id: launchId,

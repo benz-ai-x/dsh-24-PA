@@ -89,9 +89,7 @@ export class WorkItemLifecycle {
       }
       catch (error) {
         const unknown = (error as { outcome?: string }).outcome === 'unknown';
-        const failed = await repo.update(item.id, { status: unknown ? 'needs_reconciliation' : 'failed', waiting_launch_id: executing.execution_id,
-          progress: `${unknown ? 'Worker 接纳待核对' : 'Worker 未启动'}：${(error as Error).message}` });
-        if (!unknown) await repo.rejectedExecution(item.id, (error as Error).message);
+        const failed = await repo.directStartFailed(executing, unknown, (error as Error).message);
         if (failed) this.deps.track(failed);
       }
     }
