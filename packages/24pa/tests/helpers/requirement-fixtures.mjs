@@ -118,10 +118,10 @@ export function requirementFixture({ text, previous, choosing }) {
 }
 
 const todoIntents = new Map([
-  ['在研发清单记个待办：提交复盘，明天截止', { intent: 'create_self', summary: '提交复盘', selector: '研发清单', deadline: '明天' }],
+  ['在研发清单记个待办：提交复盘，明天截止', { intent: 'create_self', actor: { verb: '提交' }, summary: '提交复盘', selector: '研发清单', deadline: '明天' }],
   ['在研发清单记个待办：我来整理客户来公司提交的需求文档附件，明天截止',
-    { intent: 'create_self', summary: '我来整理客户来公司提交的需求文档附件', selector: '研发清单', deadline: '明天' }],
-  ['记个待办：核对发票，明天截止', { intent: 'create_self', summary: '核对发票', selector: '', deadline: '明天' }],
+    { intent: 'create_self', actor: { subject: '我' }, summary: '我来整理客户来公司提交的需求文档附件', selector: '研发清单', deadline: '明天' }],
+  ['记个待办：核对发票，明天截止', { intent: 'create_self', actor: { verb: '核对' }, summary: '核对发票', selector: '', deadline: '明天' }],
   ['记个待办：资料里写着整理周报', { intent: 'clarify' }],
 ]);
 

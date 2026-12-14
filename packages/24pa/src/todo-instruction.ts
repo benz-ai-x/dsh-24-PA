@@ -6,12 +6,15 @@ import type { TodoReference } from './todo-reference.js';
 import { assertWriteConsent } from './write-consent.js';
 import { todoPlatform } from './todo-selector.js';
 
+export type TodoActor = { subject: string } | { verb: string };
+
 export interface TodoInstruction {
   action: 'task_create' | 'task_update' | 'task_complete';
   timeZone: string;
   selector: string;
   /** Earlier grants have no intent and must keep their original verification. */
   intent?: 'create_self';
+  actor?: TodoActor;
   summary?: string;
   due?: string;
   effect?: 'whole' | 'self';
@@ -337,14 +340,10 @@ function hasUnresolvedTime(text: string, hasDeadline: boolean, qualified: TopicL
   return /截止|到期|提醒|重复|定时/u.test(text) || /当天|当日|当晚/u.test(text) || relative.test(text) || dateOrTime.test(text);
 }
 
-function checkTitle(summary: string, hasDeadline: boolean, qualified: TopicLabel) {
-  if (!summary || summary.length > 500 || !/^[\p{L}\p{N} &+._-]+$/u.test(summary)) return clarify();
-  checkPersonalScope(summary, hasDeadline, qualified);
-}
+function checkTitle(summary: string, hasDeadline: boolean, qualified: TopicLabel, actor?: TodoActor) {
+  const words = actor ? summary.replace(/[\p{Pi}\p{Pf}]/gu, '') : summary;
+  if (!words.trim() || summary.length > 500 || !/^[\p{L}\p{N} &+._-]+$/u.test(words)) return clarify();
 
-// Existing vetoes on direct authorization also apply if the model mistakenly
-// calls a quotation, conditional request or assignment a personal task.
-function checkPersonalScope(summary: string, hasDeadline: boolean, qualified: TopicLabel) {
   const title = summary.normalize('NFKC');
   const text = title.replace(/\s+/gu, '');
   if (hasAssignment(title, qualified)) throw new Error('请确认待办负责人。本次只能为本人记录，指定他人需先核实身份与分派授权。');
@@ -355,7 +354,7 @@ function checkPersonalScope(summary: string, hasDeadline: boolean, qualified: To
   const extra = /待办|发送|通知|邀请|抄送|发给|标记|勾选|另[记加建外]|再|(?<!合)并|然后|接着|顺便|同时|以及|和|或/u;
   const conditional = /若|如果|假如|一旦|除非|的话|^等|之后|后才|后就|(?:完成|确认|同意|通过|批准|回复|结束)后/u;
   const indirect = /写着|提到|引述|转述|转发|原文|示例|说|(?:文档|资料)(?:中|里)?(?:写|要求|建议)|不|别|勿|取消|撤回|能否|是否|[吗呢]$/u;
-  if (extra.test(text) || conditional.test(text) || indirect.test(text)) return clarify();
+  if (extra.test(text) || conditional.test(text) || ((!actor || 'verb' in actor) && indirect.test(text))) return clarify();
 }
 
 function directWords(body: string) {
@@ -400,15 +399,35 @@ export function assertTodoInput(quote: string, at: Date, timeZone: string) {
   if (!quote.trim() || quote.length > 800 || !Number.isFinite(at.getTime()) || !timeZone) return clarify();
 }
 
-export function personalTodoEvidence(quote: string, at: Date, timeZone: string) {
+// For explicit ownership the evidence must be a first-person subject of
+// the task, not a name mentioned elsewhere. An omitted subject leaves only
+// the imperative, possibly following a registered project or company label.
+function checkActor(summary: string, actor: TodoActor | undefined, label: TopicLabel) {
+  if (!actor || typeof actor !== 'object' || Object.keys(actor).length !== 1) return clarify();
+  const afterLabel = label && summary.slice(label.end).trimStart();
+  if ('subject' in actor) {
+    const { subject } = actor;
+    if (typeof subject !== 'string' || ownerSubject(subject) !== subject) return clarify();
+    const before = visitTime.exec(summary)?.[0];
+    if (summary.startsWith(subject) || (before && summary.slice(before.length).trimStart().startsWith(subject))
+      || afterLabel?.startsWith(subject)) return;
+  } else if (typeof actor.verb === 'string' && actor.verb && actor.verb.trim() === actor.verb) {
+    if (summary.startsWith(actor.verb) || afterLabel?.startsWith(actor.verb)) return;
+  }
+  throw new Error('请明确这件事是否由本人办理。');
+}
+
+export function personalTodoEvidence(quote: string, at: Date, timeZone: string, actor: TodoActor | undefined) {
   assertTodoInput(quote, at, timeZone);
   assertWriteConsent(quote);
   const consent = creation(directWords(quote), at, timeZone);
   if (!consent) return;
   const { dueText, ...fields } = consent;
-  checkPersonalScope(fields.summary, !!fields.due, topicLabel(fields.summary, true));
-  const instruction: TodoInstruction = { action: 'task_create', intent: 'create_self', timeZone, ...fields };
-  return { instruction, evidence: { intent: instruction.intent, summary: fields.summary, selector: fields.selector, deadline: dueText } };
+  const label = topicLabel(fields.summary, true);
+  checkActor(fields.summary, actor, label);
+  checkTitle(fields.summary, !!fields.due, label, actor);
+  const instruction: TodoInstruction = { action: 'task_create', intent: 'create_self', actor, timeZone, ...fields };
+  return { instruction, evidence: { intent: instruction.intent, actor, summary: fields.summary, selector: fields.selector, deadline: dueText } };
 }
 
 function selectWords(words: string) {
@@ -451,7 +470,7 @@ export function todoInstruction(action: string, quote: string, at: Date, timeZon
   return clarify();
 }
 
-function todoDestination(config: SourceConfiguration, { selector, summary = '', due, intent }: TodoInstruction) {
+function todoDestination(config: SourceConfiguration, { selector, summary = '', due, intent, actor }: TodoInstruction) {
   const sources = config.entries.filter(s => s.domain === 'todo');
   const mappings = config.mappings.filter(m => m.domain === 'todo');
   const topic = summary.replace(/ +/gu, '');
@@ -488,7 +507,10 @@ function todoDestination(config: SourceConfiguration, { selector, summary = '', 
       if (label && !matching(label).length) {
         const codeWithSelf = /^[A-Za-z0-9_-]+$/u.test(label.prefix)
           && ownerSubject(summary.slice(label.end).trim());
-        if (!codeWithSelf) checkPersonalScope(summary, due !== undefined, undefined);
+        // An unregistered label is not evidence of the actor. For an
+        // implicit subject only an existing direct imperative can precede it.
+        if (actor && 'verb' in actor && taskVerb(summary) !== actor.verb) return clarify();
+        if (!codeWithSelf) checkTitle(summary, due !== undefined, undefined, actor);
       }
       return [...ids][0]!;
     }

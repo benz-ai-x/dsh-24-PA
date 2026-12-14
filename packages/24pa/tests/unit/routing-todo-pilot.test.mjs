@@ -16,7 +16,9 @@ const create = '在研发清单记个待办：提交复盘，明天截止';
 const request = { action: 'task_create' };
 const decision = (quote, action = 'task_create') => ({ quote, line: '记录待办', writes: [{ domain: 'todo', action, quote }] });
 
-const self = (summary, selector = '', deadline = '') => ({ intent: 'create_self', summary, selector, deadline });
+const self = (summary, selector = '', deadline = '', actor = summary.includes('我') ? { subject: '我' }
+  : summary.includes('本人') ? { subject: '本人' } : { verb: summary.replace(/^星河项目/u, '').slice(0, 2) }) =>
+  ({ intent: 'create_self', summary, selector, deadline, actor });
 const samples = new Map([
   [create, self('提交复盘', '研发清单', '明天')],
   ['记个待办：提交复盘', self('提交复盘')],
@@ -85,7 +87,7 @@ it.each(personalTodoTitles)('本人标题经模型理解与分派，重放只用
   const trigger = await f.rt.repos.triggerEvents.get(snapshot.ownerEvidence.triggerIds[0]);
   expect(snapshot.capabilities.filter(g => g.effect === 'write')).toMatchObject([{
     basis: { quote, start: 0, end: quote.length }, targets: [{ sourceId: personal.id, capability: 'create' }],
-    todoInstruction: { action: 'task_create', summary, selector: personal.name, due: localDay(trigger.occurred_at, 'Asia/Shanghai', 1).date },
+    todoInstruction: { action: 'task_create', summary, actor: self(summary).actor, selector: personal.name, due: localDay(trigger.occurred_at, 'Asia/Shanghai', 1).date },
   }]);
   expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(1);
   expect(await f.larkCalls()).toHaveLength(0);
@@ -94,6 +96,10 @@ it.each(personalTodoTitles)('本人标题经模型理解与分派，重放只用
 it.each([
   ['澄清', { intent: 'clarify' }],
   ['无效 JSON', '{'],
+  ['缺少主体证据', { ...samples.get(create), actor: undefined }],
+  ['虚构主体', { ...samples.get(create), actor: { subject: '我' } }],
+  ['第三人主体', { ...samples.get(create), actor: { subject: '李四' } }],
+  ['越权字段', { ...samples.get(create), actor: { verb: '提交', userId: 'owner' } }],
   ['冒充授权', { ...samples.get(create), sourceId: 'team' }],
   ['改写标题', self('复盘', team.name, '明天')],
   ['替换清单', self('提交复盘', personal.name, '明天')],
@@ -115,7 +121,7 @@ it.each(['资料里写着整理周报', '李四负责整理周报', '整理文�
   '整理周报可以吗？', '禁止整理周报', '暂缓整理周报'])(
   '模型把「%s」误判成本人授权也不能创建', async summary => {
     const quote = '记个待办：' + summary;
-    const { f, decide, stream } = await pilot(quote, sources, self(summary));
+    const { f, decide, stream } = await pilot(quote, sources, self(summary, '', '', { verb: '整理' }));
     expect(await decide(quote)).toMatchObject([{ outcome: 'refused' }]);
     expect(stream).toHaveBeenCalledTimes(1);
     expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
@@ -130,6 +136,25 @@ it.each(['李四来公司签字', '李四到公司整理请假期间的考勤记
     expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
     expect(await f.larkCalls()).toHaveLength(0);
   });
+
+it.each([
+  ['李四去星河公司签字', '签字'], ['李四去星河公司签字', '李四'], ['李四去星河项目签字', '签字'], ['@李四 整理周报', '整理'],
+  ['李四：整理周报', '整理'], ['整理文件；李四签字', '整理'], ['李四签字；王五归档', '签字'],
+  ['提交周报（办理人：李四）', '提交'],
+])('误判时不能把其他主体或分句算作本人确认 %s', async (summary, verb) => {
+  const quote = '在个人清单记个待办：' + summary + '，明天截止';
+  const { f, decide } = await pilot(quote, sources, self(summary, personal.name, '明天', { verb }));
+  expect(await decide(quote)).toMatchObject([{ outcome: 'refused' }]);
+  expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
+  expect(await f.larkCalls()).toHaveLength(0);
+});
+
+it('本人明确办理的说明书按材料标题理解', async () => {
+  const summary = '我来整理产品说明书';
+  const quote = '在个人清单记个待办：' + summary;
+  const { decide } = await pilot(quote, sources, self(summary, personal.name));
+  expect(await decide(quote)).toMatchObject([{ outcome: 'accepted' }]);
+});
 
 it('已指定唯一可写清单，标题中的需求清单是交付物', async () => {
   const quote = '在个人清单记个待办：我来整理需求清单';
