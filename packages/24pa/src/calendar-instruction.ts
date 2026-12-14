@@ -1,3 +1,4 @@
+import { assertWriteConsent } from './write-consent.js';
 import { isDeepStrictEqual } from 'node:util';
 import { absoluteInstant, localDay, localInstant } from './calendar-time.js';
 import type { SourceMapping } from './source-config.js';
@@ -95,10 +96,9 @@ const adjust = new RegExp('^(?:(?:把|将)?' + event + '的?)?(?:把|将)?(?:我
 
 /** Apply the same test to the entire owner message and to any single frozen clause. */
 export function assertDirectCalendarWords(words: string) {
-  const compact = words.normalize('NFKC').replace(/\s+/gu, '');
+  const compact = assertWriteConsent(words);
   const quoted = /["'\x60“”‘’「」『』《》<>#]|(?<!\d):|:(?!\d)|示例|举例|例句|转发|转述|原文|资料|文档|引述|引用|提到|写着|说|语法|这段话|这句话|翻译|改写|润色/u;
-  const unclear = /[?不没别勿或吗么呢哪谁几怎啥]|有无|何时|何人|多少|请问|禁止|无需|未确认|暂缓|取消授权|撤回|撤销|作废|取消了|失效|搁置|算了|暂停|放弃|如果|假如|假设|的话|视情况|能否|是否|可否|还是|也许|可能|考虑|如何/u;
-  if (quoted.test(compact) || unclear.test(compact)) throw new Error('本次写入的意图不明确，请主人直接确认要办理的动作。');
+  if (quoted.test(compact)) throw new Error('本次写入的意图不明确，请主人直接确认要办理的动作。');
 }
 
 // A title alone never authorizes a write. After the date, time and verb,

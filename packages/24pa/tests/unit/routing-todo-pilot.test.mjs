@@ -111,12 +111,22 @@ it.each([
   expect(await f.larkCalls()).toHaveLength(0);
 });
 
-it.each(['资料里写着整理周报', '李四负责整理周报', '整理文档 由李四执行', '不要整理周报'])(
+it.each(['资料里写着整理周报', '李四负责整理周报', '整理文档 由李四执行', '不要整理周报',
+  '整理周报可以吗？', '禁止整理周报', '暂缓整理周报'])(
   '模型把「%s」误判成本人授权也不能创建', async summary => {
     const quote = '记个待办：' + summary;
     const { f, decide, stream } = await pilot(quote, sources, self(summary));
     expect(await decide(quote)).toMatchObject([{ outcome: 'refused' }]);
     expect(stream).toHaveBeenCalledTimes(1);
+    expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
+    expect(await f.larkCalls()).toHaveLength(0);
+  });
+
+it.each(['李四来公司签字', '李四到公司整理请假期间的考勤记录表', '李四去星河公司核对请假期间的工资'])(
+  '显式清单不能让模型把他人职责当成公司名称 %s', async summary => {
+    const quote = '在个人清单记个待办：' + summary + '，明天截止';
+    const { f, decide } = await pilot(quote, sources, self(summary, personal.name, '明天'));
+    expect(await decide(quote)).toMatchObject([{ outcome: 'refused' }]);
     expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
     expect(await f.larkCalls()).toHaveLength(0);
   });

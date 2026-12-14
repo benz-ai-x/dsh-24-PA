@@ -3,6 +3,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { localDay } from './calendar-time.js';
 import { selectSource, type SourceConfiguration } from './source-config.js';
 import type { TodoReference } from './todo-reference.js';
+import { assertWriteConsent } from './write-consent.js';
 import { todoPlatform } from './todo-selector.js';
 
 export interface TodoInstruction {
@@ -401,6 +402,7 @@ export function assertTodoInput(quote: string, at: Date, timeZone: string) {
 
 export function personalTodoEvidence(quote: string, at: Date, timeZone: string) {
   assertTodoInput(quote, at, timeZone);
+  assertWriteConsent(quote);
   const consent = creation(directWords(quote), at, timeZone);
   if (!consent) return;
   const { dueText, ...fields } = consent;
@@ -480,14 +482,13 @@ function todoDestination(config: SourceConfiguration, { selector, summary = '', 
     }
     if (ids.size !== 1) return clarify();
     if (explicit) {
-      if (intent === 'create_self') return [...ids][0]!;
       // Explicit destination wins, but an unregistered phrase before 公司
       // or 项目 cannot hide an actor or a time qualifier.
       const label = topicLabel(summary, true);
       if (label && !matching(label).length) {
         const codeWithSelf = /^[A-Za-z0-9_-]+$/u.test(label.prefix)
           && ownerSubject(summary.slice(label.end).trim());
-        if (!codeWithSelf) checkTitle(summary, due !== undefined, undefined);
+        if (!codeWithSelf) checkPersonalScope(summary, due !== undefined, undefined);
       }
       return [...ids][0]!;
     }
