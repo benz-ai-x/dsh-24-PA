@@ -680,7 +680,7 @@ export class HandwritingPipeline {
 
   private async checkedPublication(version: NoteVersionRow) {
     const publication = await this.deps.repos().notes.publicationForVersion(version.note_id, version.version);
-    const checked = publication && this.deps.dbRef().kind === 'sqlite'
+    const checked = this.deps.dbRef().kind === 'sqlite'
       ? await verifiedPublication(this.deps.repos(), publication, version, version.doc_id ?? undefined) : version;
     return { publication, version: checked };
   }

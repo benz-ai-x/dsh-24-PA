@@ -43,23 +43,31 @@ function checkFrozenReceipt(operation: ActionOperationRow, frozen: NoteVersionRo
   return { ...frozen, doc_url: documentLink(frozen.doc_url, receipt?.docUrl) };
 }
 
-// A stored version does not supersede the original document creation receipt.
-// Verify both before resuming, returning a previous result or issuing a card.
-export async function verifiedPublication(repos: Repos, operation: ActionOperationRow,
+// Refreshes share a document, but each frozen version has its own revision
+// and fingerprint. Check each against its own receipts, back to creation.
+export async function verifiedPublication(repos: Repos, operation: ActionOperationRow | null,
   frozen: NoteVersionRow | null, readDocumentId?: string) {
-  const version = checkFrozenReceipt(operation, frozen, readDocumentId);
-  const createdUrl = await verifyCreatedDocument(repos, operation);
-  // A refresh keeps the previous document, even if the final receipt
-  // hasn't been saved yet. Only its content revision can change.
-  const prior = version.content?.previousVersion;
-  if (operation.params.republish && prior != null) {
-    const previous = await repos.notes.getVersion(`${version.note_id}:v${prior}`);
-    if (!previous || previous.version >= version.version || previous.doc_id !== version.doc_id)
+  if (!frozen?.doc_id) throw new Error('缺少冻结版本或文档标识，请核对文档回执。');
+  let version = frozen;
+  let publication = operation;
+  let url: string | null = null;
+  while (true) {
+    // Legacy versions may lack a publication. Their frozen data still
+    // participates in the check and does not cut off earlier receipts.
+    const checked = publication ? checkFrozenReceipt(publication, version, readDocumentId) : version;
+    const createdUrl = publication ? await verifyCreatedDocument(repos, publication) : null;
+    url = documentLink(url, checked.doc_url, createdUrl);
+    const prior = version.content?.previousVersion;
+    if (prior == null) break;
+    if (!Number.isSafeInteger(prior) || prior < 1 || prior >= version.version)
+      throw new Error('刷新版本顺序异常，请先核对文档回执。');
+    const previous = await repos.notes.getVersion(`${frozen.note_id}:v${prior}`);
+    if (!previous || previous.version !== prior || previous.note_id !== frozen.note_id || previous.doc_id !== frozen.doc_id)
       throw new Error('原版本与刷新后的文档回执不符，请先核对。');
-    version.doc_url = documentLink(version.doc_url, previous.doc_url);
+    version = previous;
+    publication = await repos.notes.publicationForVersion(version.note_id, version.version);
   }
-  version.doc_url = documentLink(version.doc_url, createdUrl);
-  return version;
+  return { ...frozen, doc_url: url };
 }
 
 // A staged document can predate its frozen version. Old releases had no child operation.

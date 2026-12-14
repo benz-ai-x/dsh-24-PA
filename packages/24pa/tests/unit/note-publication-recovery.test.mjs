@@ -169,17 +169,59 @@ for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${ba
     expect(await createCount()).toBe(1);
   });
 
-  if (backend === 'sqlite') it('刷新入账后未落最终回执，继续前核对原文档链接', async () => {
+  async function interruptRefresh(version) {
     await pipeline.noteSubmit(item, args);
-    await writeFile(statePath, JSON.stringify({ docEdits: { 'docstub-1': '<p>远端修订</p>' } }));
-    failProjection = true;
-    await expect(pipeline.republishNote(item, 'N-1')).rejects.toThrow('post-version');
+    for (let next = 2; next <= version; next++) {
+      await writeFile(statePath, JSON.stringify({ docEdits: { 'docstub-1': `<p>远端修订 ${next}</p>` } }));
+      failProjection = next === version;
+      if (failProjection) await expect(pipeline.republishNote(item, 'N-1')).rejects.toThrow('post-version');
+      else await pipeline.republishNote(item, 'N-1');
+    }
     failProjection = false;
-    await db.query('update pa24.note_version set doc_url = $1 where id = $2', [otherUrl, 'N-1:v2']);
     pipeline = makePipeline();
-    await expect(pipeline.republishNote(item, 'N-1')).rejects.toThrow('文档回执');
+  }
+
+  if (backend === 'sqlite') it.each(['refresh', 'resend'])('刷新入账后未落最终回执，%s 继续前核对原文档链接', async via => {
+    await interruptRefresh(2);
+    if (via === 'resend') await db.query('update pa24.note_version set doc_url = null where id = $1', ['N-1:v1']);
+    await db.query('update pa24.note_version set doc_url = $1 where id = $2', [otherUrl, 'N-1:v2']);
+    const before = await attempts();
+    const retry = via === 'refresh' ? pipeline.republishNote(item, 'N-1') : pipeline.resendReview('N-1', 'N-1:v2', 'retry');
+    await expect(retry).rejects.toThrow('文档回执');
     expect(await repos.outbox.recent(10)).toHaveLength(1);
-    expect((await attempts()).find(row => row.params.version === 2).status).toBe('failed');
+    expect(await attempts()).toEqual(before);
+    expect(await repos.notes.tokensOf('N-1:v2')).toHaveLength(0);
+  });
+
+  if (backend === 'sqlite') it.each(['冲突', '缺失'])('刷新链中间版本没有发布操作，链接%s时仍核对初次建文回执', async mode => {
+    await interruptRefresh(3);
+    const rows = await attempts();
+    const first = rows.find(row => row.params.version === 1);
+    const middle = rows.find(row => row.params.version === 2);
+    await db.query('delete from pa24.action_operation where id = $1', [middle.id]);
+    await repos.operations.update(first.id, { status: first.status, receipt: { ...first.receipt, docUrl: null } });
+    await db.query('update pa24.note_version set doc_url = null');
+    if (mode === '冲突') await db.query('update pa24.note_version set doc_url = $1 where id = $2', [otherUrl, 'N-1:v3']);
+    const retry = pipeline.resendReview('N-1', 'N-1:v3', 'retry');
+    if (mode === '冲突') {
+      await expect(retry).rejects.toThrow('文档回执');
+      expect(await repos.outbox.recent(10)).toHaveLength(2);
+    } else {
+      await retry;
+      const cards = (await repos.outbox.recent(10)).filter(row => row.dedup_key.startsWith('notereview:N-1:v3:'));
+      expect(cards).toHaveLength(1);
+      expect(JSON.stringify(cards[0].content)).toContain(first.receipt.docUrl);
+    }
+    expect(await createCount()).toBe(1);
+  });
+
+  if (backend === 'sqlite') it('刷新链存在指回当前版本的循环时停止重发', async () => {
+    await interruptRefresh(3);
+    const middle = await repos.notes.getVersion('N-1:v2');
+    await db.query('update pa24.note_version set content = $1 where id = $2',
+      [JSON.stringify({ ...middle.content, previousVersion: 3 }), middle.id]);
+    await expect(pipeline.resendReview('N-1', 'N-1:v3', 'retry')).rejects.toThrow('文档回执');
+    expect(await repos.outbox.recent(10)).toHaveLength(2);
   });
 
   if (backend === 'sqlite') it('重发请求在审核凭证过期和重启后仍去重，新请求才续发，普通刷新沿用可用卡', async () => {
