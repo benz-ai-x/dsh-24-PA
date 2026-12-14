@@ -181,3 +181,36 @@ it('微信即使已绑定，原交办暂缓期间也不能启用投递。仍可�
     expect(await rt.repos.digests.listPlans()).toEqual([]);
   } finally { await f.cleanup(); }
 });
+
+it('从晨报编辑器只保存文字时同步暂缓本组语音，可撤销，不影响独立试听和其他草稿', async () => {
+  const f = await fixture(), {rt} = f;
+  try {
+    await rt.bind(await f.workspace('voice-edits',{storage:'sqlite',timeZone:zone}));
+    const call = (op, args={}) => rt.desktopWorkspace({op,workspaceBinding:rt.workspaceBinding,requestId:crypto.randomUUID(),...args});
+    const prepare = async text => {
+      const expectedRevision = (await call('read')).revision;
+      const draft = await call('goal_preview',{text,expectedRevision});
+      await call('goal_save',{...draft,expectedRevision,confirm:true});
+      return draft.steps.find(row => row.kind === 'brief').id;
+    };
+    const itemId = await prepare('帮我接入飞书和听记，每天早上八点把语音晨报发到飞书。');
+    const listen = await prepare('用飞书查日程和待办，每天早上八点把晨报发到飞书，只发文字。单独试听语音。');
+    expect((await call('morning_read')).itemId).toBeUndefined();
+    const save = async (itemId,voice) => {
+      const {schedule,revision} = await call('morning_read',{itemId});
+      await call('morning_save',{itemId,schedule:{...schedule,voice},expectedRevision:revision,confirm:true});
+      return call('read');
+    };
+    const voiceSteps = state => state.items.filter(row => row.kind === 'goal' && row.title === 'voice');
+    expect(voiceSteps(await save(listen,false))[1]).toMatchObject({listenOnly:true});
+    const textOnly = await save(itemId,false);
+    expect(voiceSteps(textOnly).map(row => !!row.paused)).toEqual([true,false]);
+    expect((await call('morning_read',{itemId})).schedule.voice).toBe(false);
+    await call('undo',{expectedRevision:textOnly.revision,stepId:textOnly.undo.id,confirm:true});
+    expect(voiceSteps(await call('read')).map(row => !!row.paused)).toEqual([false,false]);
+    expect((await call('morning_read',{itemId})).schedule.voice).toBe(true);
+    await save(itemId,false);
+    expect(voiceSteps(await save(itemId,true)).map(row => !!row.paused)).toEqual([false,false]);
+    expect(await rt.repos.digests.listPlans()).toEqual([]);
+  } finally { await f.cleanup(); }
+});

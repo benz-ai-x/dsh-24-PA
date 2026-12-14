@@ -7586,11 +7586,16 @@ window.__ModuleLoader__.load({
 
         function MorningPreview({ helpers, item, voiceStep = false, voiceItem, inspect, setDelivery }) {
           const { state, offline, observe } = helpers, binding = state.workspaceBinding;
+          // Keep only the owner's edits across navigation. Confirmation and
+          // authorization must always come from a fresh preview.
+          const editor = item && !voiceStep ? planRowState(helpers.planStates, JSON.stringify(['brief',binding,item.id]), {}) : null;
           const [view, setView] = React.useState(null), [form, setForm] = React.useState(null);
           const [notice, setNotice] = React.useState(''), [problem, setProblem] = React.useState('');
           const [busy, setBusy] = React.useState(''), [audio, setAudio] = React.useState(''), [send, setSend] = React.useState(null);
           const pending = React.useRef(null), player = React.useRef(null), draftId = React.useRef(item?.id);
-          const plan = view?.plan, voice = view?.voice, enable = view?.enable, receipt = view?.receipt;
+          const edit = editor?.getSnapshot().edit;
+          const conflict = edit && edit.revision !== view?.revision;
+          const plan = view?.plan, voice = view?.voice, enable = !conflict && view?.enable, receipt = view?.receipt;
           React.useEffect(() => {
             if (!setDelivery || !item?.planId) return;
             setDelivery(plan && !problem && !offline ? { id:plan.id, active:plan.active,
@@ -7605,12 +7610,12 @@ window.__ModuleLoader__.load({
             setBusy(op); setProblem(''); setNotice('');
             try {
               const value = await rpc('desktop.change', { op:'morning_' + op, workspaceBinding: binding,
-                itemId:draftId.current, ...(op === 'listen' && voiceStep && {goalId:item.sourceId}), ...params }, controller.signal);
+                itemId:op === 'listen' ? item?.id : draftId.current, ...(op === 'listen' && voiceStep && {goalId:item.sourceId}), ...params }, controller.signal);
               if (controller.signal.aborted || value.workspaceBinding && value.workspaceBinding !== binding) return;
               if (op === 'listen') {
                 setAudio(value.audio);
                 if (voiceStep) inspect(voiceItem.id);
-                if (draftId.current) void observe?.();
+                if (item) void observe?.();
               }
               else if (op === 'send_preview' && !value.receipt) setSend(value);
               else if (op === 'send' || op === 'send_preview') {
@@ -7618,7 +7623,17 @@ window.__ModuleLoader__.load({
               } else {
                 draftId.current = value.itemId || draftId.current;
                 setView(old => ({ ...value, text:value.text ?? old?.text, textEn:value.textEn ?? old?.textEn })); setSend(null);
-                if (op !== 'read' || !form || value.plan || view?.workspaceBinding !== binding) setForm(value.plan?.schedule || value.schedule);
+                if (editor && (value.plan || op === 'save' || op === 'enable')) editor.update({edit:null});
+                const pendingEdit = editor?.getSnapshot().edit;
+                if (op === 'read' && pendingEdit) {
+                  // The journal revision covers all drafts. Only advance it
+                  // if this draft still has its original saved schedule.
+                  if (JSON.stringify(value.schedule) === JSON.stringify(pendingEdit.base))
+                    editor.update({edit:{...pendingEdit,revision:value.revision}});
+                  setForm(pendingEdit.form);
+                } else if (editor || op !== 'read' || !form || value.plan || view?.workspaceBinding !== binding) {
+                  setForm(value.plan?.schedule || value.schedule);
+                }
                 if (op === 'save' || op === 'enable') {
                   setNotice(op === 'save' ? L('已保存草稿，尚未启用。重新预览后可启用。', 'Saved as a draft. Review it again to enable it.')
                     : value.plan?.active ? L('已启用定时，未立即发送。', 'Schedule enabled. Nothing sent yet.')
@@ -7656,7 +7671,10 @@ window.__ModuleLoader__.load({
             error || h('p', { role:'status' }, L('正在读取晨报设置…', 'Loading briefing settings…')), problem && refresh);
           const destination = channel => ({ none:L('本工作区','This workspace'), feishu:L('飞书本人','You on Feishu'),
             wecom:L('企微本人','You on WeCom'), weixin:L('微信本人','You on WeChat') }[channel]);
-          const change = next => { setForm(next); setView({ ...view, enable:null, text:null }); setNotice(''); setProblem(''); };
+          const change = next => {
+            editor?.update({edit:{form:next,base:edit?.base ?? view.schedule,revision:edit?.revision ?? view.revision}});
+            setForm(next); setView({ ...view, enable:null, text:null }); setNotice(''); setProblem('');
+          };
           const location = voice.cloud ? L('豆包云端合成，可能按字数计费。', 'Volcengine cloud synthesis may incur per-character fees.')
             : voice.engine === 'melo' ? L('Melo 在本机合成，不产生云端语音费用。', 'Melo runs locally without cloud speech charges.')
               : L('还未选择语音引擎。', 'No speech engine selected.');
@@ -7667,7 +7685,7 @@ window.__ModuleLoader__.load({
             accepted:L('平台已接收，无法确认本人已读','Accepted by platform. Reading unconfirmed.'),
             owner:L('已由本人确认收到','Receipt confirmed by you') };
           const preview = () => run('preview', { schedule:form });
-          const confirm = (op, onSaved) => run(op, { schedule:form, expectedRevision:view.revision, requestId:crypto.randomUUID(),
+          const confirm = (op, onSaved) => run(op, { schedule:form, expectedRevision:edit?.revision ?? view.revision, requestId:crypto.randomUUID(),
             confirm:true, fingerprint:enable?.fingerprint }, onSaved);
           const sample = h('details', { open:voiceStep || form.voice || undefined },
                 h('summary', null, L('语音与试听', 'Voice and sample')),
@@ -7698,6 +7716,11 @@ window.__ModuleLoader__.load({
               h('small', null, L('原计划 ', 'Plan ') + plan.id, plan.versionId && ' · ' + plan.versionId),
               button('plan', L('查看原计划', 'Open plan'), () => helpers.openPlan(plan.id))),
             !plan && h(SkillSchedule, { schedule:form, change, tz:view.timeZone, disabled, fixed:true }),
+            conflict && h('div',{role:'alert'},
+              h('p',null,L('原晨报草稿已变化。这里保留了你未保存的修改，请先核对。','The saved briefing changed. Review your unsaved edits here first.')),
+              button('reload',L('放弃本次修改并重新读取','Discard edits and reload'), () => {
+                editor.update({edit:null}); setView(null); setForm(null); void run('read');
+              })),
             !plan && helpers.desktop?.items.some(row => goalConnection(row) && row.sourceId === item?.sourceId && row.paused && goalKey(row) === form.channel) &&
               h('p',{className:'pa24-desk-tip'},L('这个账号已暂缓。可将结果位置改为「只保存在工作区」继续，或在本次进度中恢复账号。','This account is deferred. Choose Workspace only to continue, or resume the account in request progress.')),
             !plan?.legacy && h(React.Fragment, null,
@@ -7706,8 +7729,8 @@ window.__ModuleLoader__.load({
               h('p', null, L('预览仅用已获准读取的日程、到期事项和昨日复盘。预览不调用模型，不保存今日建议，不外发。',
                 'Preview reads authorized events, deadlines and yesterday’s review. No model call, saved recommendations or delivery.')),
               h('div', { className:'pa24-row' },
-                button('load', L('读取资料并预览','Read and preview'), preview, false, true),
-                !plan && button('save', L('确认只保存草稿','Save draft only'), () => confirm('save'))),
+                button('load', L('读取资料并预览','Read and preview'), preview, conflict, true),
+                !plan && button('save', L('确认只保存草稿','Save draft only'), () => confirm('save'), conflict)),
               view.text && h('div', { className:'pa24-morning-copy', 'data-testid':'morning-copy' },
                 h('strong', null, L('今天的文稿预览', 'Today’s preview')),
                 h('p', null, L(view.text,view.textEn || view.text)),

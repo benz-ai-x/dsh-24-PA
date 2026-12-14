@@ -146,16 +146,17 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   const voice = morningVoice(config.tts, !!runtime.secretValue('volcTtsKey'));
   const state = await desktopRead(scope);
   const briefs = state.items.filter(i => i.kind === 'brief' && !i.done);
+  const drafts = briefs.filter(i => !i.planId);
   const item = input.itemId ? briefs.find(i => i.id === input.itemId)
-    : input.planId ? briefs.find(i => i.planId === input.planId) : briefs.find(i => !i.planId);
+    : input.planId ? briefs.find(i => i.planId === input.planId) : drafts.length === 1 ? drafts[0] : undefined;
   if (input.itemId && !item) throw changed();
   const plans = (await runtime.repos!.digests.listPlans() as TaskPlanRow[]).filter(row => !row.recycled_at && serviceKind(row) === 'morning');
   const requestedId = input.planId ?? item?.planId;
   const original = requestedId ? plans.find(p => p.id === requestedId) : item ? undefined : plans[0];
   if (requestedId && (!original || item && requestedId !== item.planId)) throw changed();
-  const voiceStep = item?.sourceId && state.items.find(i =>
-    i.kind === 'goal' && i.sourceId === item.sourceId && i.title === 'voice' && !i.paused);
-  const wantsVoice = item?.target === 'feishu' && !!voiceStep && !voiceStep.listenOnly;
+  const voiceStep = item?.sourceId ? state.items.find(i =>
+    i.kind === 'goal' && i.sourceId === item.sourceId && i.title === 'voice') : undefined;
+  const wantsVoice = item?.target === 'feishu' && !!voiceStep && !voiceStep.paused && !voiceStep.listenOnly;
   const preferredChannel = original || item?.excludedChannels?.length ? 'none' : config.preferences?.notify ?? 'none';
   const stored = applicationSchedule({ voice: wantsVoice, ...item?.briefSchedule, repeat:item?.repeat ?? item?.briefSchedule?.repeat ?? 'weekdays',
     time:item?.time ?? item?.briefSchedule?.time ?? '08:00', channel:item?.target ?? item?.briefSchedule?.channel ?? preferredChannel }, config.timeZone);
@@ -170,7 +171,7 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
     // A sample from the editor of this specific brief also belongs to its
     // voice step. A standalone sample must never complete an unrelated goal.
     const goalId = input.goalId !== undefined ? goalStep(state.items, input.goalId, 'voice')
-      : voiceStep && item?.id === input.itemId ? voiceStep.sourceId : undefined;
+      : voiceStep && !voiceStep.paused && item?.id === input.itemId ? voiceStep.sourceId : undefined;
     if (goalId && (item?.sourceId !== goalId || item.id !== input.itemId)) throw changed();
     const audio = await listenMorning(voice, input, services.synth());
     scope.active();
@@ -209,8 +210,16 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
     // Undo hashes use the canonical form of exactly what survives JSON storage.
     if (!draft.repeat) delete draft.repeat;
     if (!draft.target) delete draft.target;
-    const saved = await desktopCommit(scope,{ expectedRevision:state.revision, requestId:input.requestId, origin:'panel', label:'保存晨报草稿',
-      items:item ? state.items.map(i => i.id === item.id ? draft : i) : [...state.items, draft] });
+    // Save the selected format and its pending step as one reversible edit.
+    // A separate request to hear a sample is independent of delivery format.
+    const pauseVoice = !schedule.voice;
+    const items = item ? state.items.map(row => {
+      if (row === item) return draft;
+      if (row === voiceStep && !row.listenOnly && !!row.paused !== pauseVoice)
+        return { ...row, paused:pauseVoice };
+      return row;
+    }) : [...state.items, draft];
+    const saved = await desktopCommit(scope,{ expectedRevision:state.revision, requestId:input.requestId, origin:'panel', label:'保存晨报草稿', items });
     return { ...await view(), itemId:draft.id, schedule, revision:saved.revision };
   }
   if (!['morning_preview','morning_enable'].includes(String(input.op))) throw changed();
