@@ -35,20 +35,17 @@ const pausedDelivery = new RegExp(pause + sharedPause + '(?:' + route + ')?的?(
 const routedDelivery = route + '的(?:所有|全部)?' + scheduledDelivery;
 export const deliveryOption = new RegExp('^' + pause + '?' + scheduledDelivery + '[了吧啦！!]*$');
 const postposedPause = '(?:把|将)?' + recipients + '的' + pauseAfterDelivery;
-const pauseList = new RegExp('^[把将][^把将]*' + pauseAfterDelivery + '[了吧啦]*$');
+const pauseList = new RegExp('^(?:先|暂时)?[把将][^把将]*?' + pauseAfterDelivery + '[了吧啦]*(?=$|(?:之|以)?后|再)');
 const leadingPause = new RegExp('(' + pause + sharedPause + routedDelivery + '(?:' + conjunction + routedDelivery + ')*)');
 export const pausedRoutes = new RegExp(leadingPause.source + '|' + postposedPause, 'g');
-// A recipient before “的通知” belongs to the object (“用企微发送的通知”).
-// In “把周报的通知改发到飞书” the recipient belongs to a new action.
-const nextObject = new RegExp('^\\s*' + conjunction + '.*?' + channel + '(?:发送|推送|投递)?的(?:定时)?(?:推送|通知|投递|发送)(?!.*' + routeVerb + ')');
+// “把企微的通知改用飞书发送” starts a new action. Decide from the
+// immediate object, not from a route elsewhere in the list.
+const nextObject = new RegExp('^\\s*' + conjunction + '(?!\\s*(?:请|先|暂时)?[把将]).*?' + channel + '(?:发送|推送|投递)?的(?:定时)?(?:推送|通知|投递|发送)(?!\\s*改)');
 // “并” joins actions even when the verb is qualified (“并继续发到…”).
 // “和” can instead join two recipients of the same action.
 const deliveryBoundary = new RegExp('(?:' + conjunction + '|也)(?=(?:请|先|暂时)?(?:' + pause + '|把|将|发|推送|投递|改发))');
 // “暂停再改发” starts a new action. Keep “不要再改发” together.
-const nextDelivery = new RegExp('(?:后|(?<=' + pause + '|' + channel + ')后?再)(?=把|将|改发|改成|继续发)');
-// A second route can be part of the same object (“先发到飞书再发到企微的定时推送”).
-// Only separate the route after its preceding pause is complete.
-const resumedRoute = new RegExp('(?<=' + pause + ')(?:后再?|再)(?=' + routeVerb + ')');
+const nextDelivery = new RegExp('(?:后再?|(?<=' + pause + '|' + channel + ')再)(?=把|将|改发|改成|继续发|' + routeVerb + ')');
 
 export function reportFrequency(text: string) {
   const weekly = /每(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.exec(text);
@@ -216,14 +213,16 @@ export function deliveryScope(clauses: string[]) {
   // “发到飞书并停止定时推送到企微” has two independent predicates.
   // Use the same split for the destination and the exclusions, in either order.
   const paused = (c: string) => pausedDelivery.test(c.replace(reportReference,''));
-  const grouped = (part: string) => pauseList.test(part.trim().replace(polite,''));
   const splitActions = (part: string) => {
     if (negative.test(part) || !paused(part)) return [part];
     // Keep the entire object of a trailing pause, including its internal “再”.
-    return part.split(resumedRoute).flatMap(c => grouped(c) ? [c] : c.split(nextDelivery));
+    const action = part.trim().replace(polite,'');
+    const list = action.match(pauseList)?.[0];
+    if (!list) return part.split(nextDelivery);
+    return [list, ...action.slice(list.length).split(nextDelivery)];
   };
   const parts = clauses.flatMap(c => !paused(c) ? [c] : c.split(actionBoundary).flatMap(splitActions).flatMap(action => {
-    if (grouped(action)) return [action];
+    if (pauseList.test(action.trim().replace(polite,''))) return [action];
     const pieces = action.split(leadingPause);
     // A second named object can contain modifiers. Keep it with the pause
     // until the next action instead of inferring a new positive instruction.
