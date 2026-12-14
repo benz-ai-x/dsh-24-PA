@@ -51,32 +51,29 @@ function demoPlaceholders(config: PaConfig) {
   });
 }
 
-async function messagesPatch(ctx: Context) {
+async function messagesPlan(ctx: Context) {
   const { config } = ctx;
   const sources = structuredClone(effectiveSources(config));
   const binding = await ctx.repos.health.monitor(pin(config.ownerOpenId));
   const patch: Input = { mode: 'feishu', sources };
-  // No setup record means an existing workspace, not a fresh demo. Never
-  // infer new permissions or delete its registrations based on their names.
-  if (!binding) return patch;
-  const generated = binding.demoDefaults as string[] | undefined;
-  let selected = !!binding.primaryCalendar;
-  if (!generated && !selected) {
-    // Older setup versions recorded the actual object only on save/readback.
-    const receipt = (await ctx.repos.health.latest()).find(row => row.scope === scope('calendar'));
-    const detail = receipt?.detail as Input | undefined;
-    selected = detail?.value === 'primary' && !!detail.resourceId;
-  }
+  const retained: Resource[] = [];
+  const generated = binding?.demoDefaults as string[] | undefined;
   for (const row of demoPlaceholders(config)) {
-    if (generated && !generated.includes(row.id)) continue;
-    if (row.domain === 'calendar' && selected) continue;
+    // Older bindings cannot distinguish a selected primary calendar from
+    // the demo row. Login failures and retention can erase health receipts.
+    if (row.domain === 'calendar' && !generated) {
+      retained.push({ kind: 'calendar', id: row.resourceId, name: row.name, primary: true, access: 'unknown' });
+      continue;
+    }
+    if (!binding || (generated && !generated.includes(row.id))) continue;
+    if (row.domain === 'calendar' && binding.primaryCalendar) continue;
     sources.entries = sources.entries.filter(entry => entry.id !== row.id);
     if (sources.defaults[row.domain] === row.id) {
       sources.defaults[row.domain] = null;
       if (row.domain === 'calendar' && config.calendarId === row.resourceId) patch.calendarId = '';
     }
   }
-  return patch;
+  return { patch, retained };
 }
 
 // A confirmed login can predate the first incoming event. Keep it separate from
@@ -275,7 +272,11 @@ export class FeishuSetup {
     await login(ctx, session.identity);
     if (input.op === 'messagesPreview') {
       if (ctx.config.mode !== 'demo' || !ctx.credentials) throw new SetupError('credentials');
-      return { preview: await this.preview(ctx, session, 'messages', await messagesPatch(ctx), []) };
+      const { patch, retained } = await messagesPlan(ctx);
+      // Display the retained registration for review. The saved ticket has
+      // no resource targets to probe or treat as a new selection on confirm.
+      const preview = await this.preview(ctx, session, 'messages', patch, []);
+      return { preview: { ...preview, resources: retained } };
     }
     if (input.op === 'enablePreview') {
       if (ctx.config.mode !== 'demo' || !ctx.credentials) throw new SetupError('credentials');
@@ -360,7 +361,7 @@ export class FeishuSetup {
         await login(ctx, session.identity);
         if (preview.action === 'messages') {
           if (!ctx.credentials) throw new SetupError('credentials');
-          if (!isDeepStrictEqual(preview.patch, await messagesPatch(ctx))) throw new SetupError('changed');
+          if (!isDeepStrictEqual(preview.patch, (await messagesPlan(ctx)).patch)) throw new SetupError('changed');
         }
         if (preview.resources.length) await recheck(ctx, session, preview.resources);
         if (preview.action === 'enable' && ctx.config.wikiNodeToken) await asUser(ctx)(['wiki', '+node-get', '--node-token', ctx.config.wikiNodeToken]);

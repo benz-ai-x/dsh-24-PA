@@ -19,6 +19,7 @@ import { ROLE_TOOLS, agentToolNames } from './local-tool-access.js';
 import { directChild } from './subagent-access.js';
 import type { BusinessToolPolicy } from './business-tool-scope.js';
 import { TaskPlanAccess, taskPlanFingerprint, planAuthorizationScope, itemReadAllowed } from './task-plan-access.js';
+import { MORNING_APPLICATION } from './skill-app-draft.js';
 import { assertPlanRun } from './plan-run-access.js';
 import { bridgeScheduleService } from './schedule-bridge.js';
 import { TaskPlanService } from './task-plan-service.js';
@@ -617,6 +618,8 @@ export class PaRuntime {
   }
   private readonly taskPlanAccess = new TaskPlanAccess({ sources: this.sourceRegistry,
     readSources: () => this.dbRef.kind !== 'sqlite' ? undefined : this.config?.mode === 'feishu' ? effectiveSources(this.config).entries : [],
+    canReadDomain: (skillId, domain) => this.dbRef.kind !== 'sqlite' || skillId !== MORNING_APPLICATION
+      || !!this.config?.enabledWorkers.includes(domain === 'calendar' ? 'calendar' : 'tasks'),
     owner: async channel => {
       if (this.config?.mode !== 'feishu') throw new Error('体验模式不能把飞书、企微或微信的主人设为投递身份。');
       if (channel === 'weixin') return this.weixin.notificationTarget();

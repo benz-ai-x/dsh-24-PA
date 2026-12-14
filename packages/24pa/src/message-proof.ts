@@ -2,6 +2,11 @@ import type { InboxRow } from './repo/inbox.js';
 import type { OutboxRow } from './repo/outbox.js';
 import { sameWeixinIdentity, type WeixinEnvelope, type WeixinIdentity } from './weixin-protocol.js';
 
+/** Only classify a whole message as seen when every part has owner evidence. */
+export function acceptedMessageState(rows: OutboxRow[], reviewed?: ReadonlySet<OutboxRow['id']>) {
+  return rows.length && rows.every(row => row.acceptance?.basis === 'owner_visible' || reviewed?.has(row.id)) ? 'owner' : 'accepted';
+}
+
 export function isWeixinConnectionQuestion(input: Pick<WeixinEnvelope, 'text'> & Partial<Pick<WeixinEnvelope, 'replyTo'>>) {
   return !input.replyTo && /^(?:微信)?(?:连(?:接)?(?:上|好|通)(?:了)?[吗没]|连接正常吗|(?:你)?能收到(?:我(?:的)?)?消息吗)[?？!！。]*$/u.test(input.text.trim());
 }
@@ -35,7 +40,7 @@ export function messageProof(inbox: InboxRow | null, rows: OutboxRow[], target: 
     return !receipt || !(receipt.basis === 'owner_visible' || (receipt.basis === 'explicit_zero' && receipt.ret === 0 ||
       receipt.basis === 'native_message_id' && row.message_id) && receipt.http && receipt.http >= 200 && receipt.http < 300);
   })) return { state:'unknown', receivedAt };
-  return { state:replies.some(row => row.acceptance?.basis === 'owner_visible') ? 'owner' : 'accepted', receivedAt, checkedAt };
+  return { state:acceptedMessageState(replies), receivedAt, checkedAt };
 }
 
 export function weixinConnectionAnswer(previous: MessageProof) {

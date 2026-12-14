@@ -6,6 +6,7 @@ import type { SourceTarget } from './source-registry.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
 import type { OutboxRow } from './repo/outbox.js';
 import { localDay } from './calendar-time.js';
+import { acceptedMessageState } from './message-proof.js';
 import { desktopBind, desktopCommit, desktopRead, type DesktopItem, type DesktopScope } from './desktop-journal.js';
 import { checkDesktopDependencies } from './desktop-work.js';
 import { englishSourceName, trialReport } from './skill-app-trial.js';
@@ -91,12 +92,12 @@ export async function listenMorning(voice: ReturnType<typeof morningVoice>, inpu
   }
 }
 
-export function trialStatus(rows: OutboxRow[]) {
+export function trialStatus(rows: OutboxRow[], reviewed?: ReadonlySet<OutboxRow['id']>) {
   if (!rows.length) return 'generated';
   if (rows.some(r => r.status === 'unknown' || r.status === 'sent' && !r.message_id && !r.acceptance)) return 'unknown';
   if (rows.some(r => ['pending','sending'].includes(r.status))) return 'pending';
   if (rows.some(r => r.status !== 'sent')) return rows.some(r => r.status === 'sent') ? 'partial' : 'failed';
-  return rows.some(r => r.acceptance?.basis === 'owner_visible') ? 'owner' : 'accepted';
+  return acceptedMessageState(rows, reviewed);
 }
 
 async function receipt(runtime: PaRuntime, plan: TaskPlanRow) {
@@ -108,11 +109,10 @@ async function receipt(runtime: PaRuntime, plan: TaskPlanRow) {
   const result = notices.find(n => n.kind === 'result');
   const rows = result?.deliveries.map(row => row.outbox) ?? [];
   const active = rows.filter(row => row.status !== 'redirected');
-  const ownerConfirmed = result?.deliveries.some(row => row.changes.some(({record}) =>
-    record.actor === 'owner' && record.op === 'review' && record.outcome === 'sent'));
+  const reviewed = new Set(result?.deliveries.filter(row => row.changes.some(({record}) =>
+    record.actor === 'owner' && record.op === 'review' && record.outcome === 'sent')).map(row => row.outbox.id));
   const destination = result?.destination ?? original.snapshot.authorization?.delivery;
-  const status = trialStatus(active);
-  const state = proof.runStatus === 'completed' ? !proof.resultHash ? 'unknown' : ownerConfirmed && status === 'accepted' ? 'owner' : status
+  const state = proof.runStatus === 'completed' ? !proof.resultHash ? 'unknown' : trialStatus(active, reviewed)
     : proof.runStatus && ['running','pending','waiting'].includes(proof.runStatus) ? 'running'
     : proof.runStatus === 'needs_reconciliation' ? 'unknown' : 'failed';
   return { state, triggerId: original.id, runId: proof.runId, versionId: proof.versionId, planId: plan.id, channel: destination?.channel,
@@ -227,9 +227,7 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   const fixed = original?.task_authorization?.readTargets ?? [];
   const targets = original ? trial.targets.filter(t => fixed.some(row => sameBusinessSource(row,t))) : trial.targets;
   const missing = trial.missing.map(item => item.text);
-  const missingEn = trial.missing.map(item => item.code === 'unchecked' && item.name
-    ? `Read access to ${englishSourceName(item.name)} has not been verified. This source was skipped.`
-    : `${item.domain === 'todo' ? 'Tasks' : 'Calendars'} are not connected or enabled. This preview skips them.`);
+  const missingEn = trial.missing.map(item => item.textEn);
   if (original && (!fixed.length || fixed.length !== targets.length || targets.length !== trial.targets.length)) {
     missing.push('仅列原计划已授权且当前可核验的来源。请在原计划核对未覆盖的日程或待办。');
     missingEn.push('Only verified sources authorized for the original schedule are included. Check that schedule for missing calendars or task lists.');
@@ -240,7 +238,7 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   const text = morningCopy(report, previous), textEn = morningCopy(report, previous, true);
   scope.active();
   const enable = check && check.purpose === 'enable' ? { target:check.authorization?.delivery?.target, authorization:check.authorization,
-    firstAt:check.firstAt, grant:check.grant, missing:check.missing, permissions:check.permissions, versionId:check.versionId,
+    firstAt:check.firstAt, grant:check.grant, missing:check.missing, permissions:check.permissions, versionId:check.versionId, trialCount:check.trialCount,
     fingerprint:check.authorization && check.fingerprint ? hash([check.fingerprint,voice.fingerprint,config.budget,state.revision,item?.id]) : null,
     needsSave:!!item && hash(stored) !== hash(schedule) } : null;
   if (enable?.authorization?.readTargets?.some(source => !targets.some(target => sameBusinessSource(source,target)))) {

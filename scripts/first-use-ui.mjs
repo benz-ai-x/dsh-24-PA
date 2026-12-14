@@ -143,6 +143,7 @@ try {
   await click('goal-brief');
   await click('morning-load');
   await wait('morning-copy');
+  assert.ok(await evaluate(selector('morning-preview') + "?.textContent.includes('此版本尚未试运行')"));
   await evaluate(selector('morning-copy')+".scrollIntoView({block:'center'})");
   await matrix('morning','zh');
   await click('morning-save');
@@ -229,6 +230,7 @@ try {
   await click('morning-load');
   await wait('morning-copy');
   assert.ok(await evaluate(selector('morning-copy') + "?.textContent.includes('Morning brief · ')"));
+  assert.ok(await evaluate(selector('morning-preview') + "?.textContent.includes('Trial runs 1')"));
   assert.ok(await evaluate(selector('application-access') + "?.textContent.includes('Calendar')"));
   await evaluate(selector('morning-copy')+".scrollIntoView({block:'center'})");
   await matrix('morning','en');

@@ -56,6 +56,11 @@ const requestId = (id: unknown): string => {
 };
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
+function trialHeader(coverage: string[], english = false) {
+  const title = english ? 'Read-only trial · No business data was changed and nothing was sent.' : '只读试运行 · 未写入业务资料，未外发';
+  return [title, ...coverage, '', ''].join('\n');
+}
+
 /** The managed Skill a routing decision names, by the name the workspace's allowlist knows it by. */
 export async function businessSkillByName(repos: Repos, name: string): Promise<SkillEntryRow> {
   const entry = await repos.skills.byName(name);
@@ -119,8 +124,14 @@ export class SkillRuns {
   }
   private view(run: SkillRunRow) {
     const { snapshot, ...row } = run;
+    // Replace only the exact header generated for this trial. Keep the model's
+    // response intact, including any line breaks or similar wording it contains.
+    const trial = snapshot.applicationTrial;
+    const header = row.trial && trial && trialHeader(trial.coverage);
+    const resultEn = trial?.coverageEn && header && row.result?.startsWith(header)
+      ? trialHeader(trial.coverageEn, true) + row.result.slice(header.length) : undefined;
     return { ...row, name: snapshot.name, parameters: snapshot.parameters, tools: snapshot.tools, contract: snapshot.contract,
-      plan: snapshot.plan,
+      plan: snapshot.plan, ...(resultEn && { resultEn }),
       packageHash: snapshot.package.hash, files: snapshot.package.files.map(({ content: _content, ...file }) => file) };
   }
   async list(input: Record<string, unknown>) {
@@ -232,10 +243,10 @@ export class SkillRuns {
   async applicationTrial(input: { workspaceBinding: string; requestId: string; hash: string;
     selection: Awaited<ReturnType<typeof captureRunSkill>>;
     report: Awaited<ReturnType<typeof import('./skill-app-trial.js').trialReport>> }) {
-    const context = this.context(input.workspaceBinding), { selection, report } = input;
+    const context = this.context(input.workspaceBinding), { selection, report: { coverageEn, ...report } } = input;
     const definition = { ...selection.definition, name: selection.name };
     const snapshot: SkillRunSnapshot = { name: selection.displayName, definition, package: selection.pkg,
-      contract: skillContract(definition), tools: [], parameters: { report }, applicationTrial: { coverage: report.coverage },
+      contract: skillContract(definition), tools: [], parameters: { report }, applicationTrial: { coverage: report.coverage, coverageEn },
       permissionHash: this.deps.permissionHash(), executionLimitMs: 900000, provider: selection.provider };
     const admission = await context.repos.skillRuns.admitResult({
       request_id: requestId(input.requestId), request_hash: input.hash, skill_id: selection.runSkillId, version_id: selection.versionId,
@@ -842,8 +853,7 @@ export class SkillRuns {
     if (children.length) return;
     const answer = (events.filter(event => event.type === 'assistant/message' && event.data.turn === terminal.data.turn && !event.data.interrupted).at(-1)?.data.message?.content ?? [])
       .filter((part: ContentBlock) => part.type === 'text').map((part: ContentBlock) => String(part.text ?? '')).join('\n').trim();
-    const output = answer && run.snapshot.applicationTrial
-      ? ['只读试运行 · 未写入业务资料，未外发', ...run.snapshot.applicationTrial.coverage, '', answer].join('\n') : answer;
+    const output = answer && run.snapshot.applicationTrial ? trialHeader(run.snapshot.applicationTrial.coverage) + answer : answer;
     const status = fresh.status === 'stopping' || kind === 'aborted' ? 'stopped' : kind === 'completed' && output ? 'completed' : 'failed';
     const reason = status === 'completed' ? '执行回合已完成，结果已保存；业务完成以结果和动作回执为准，未请求投递'
       : status === 'stopped' ? '已停止；已发生的动作及未知结果保留' : `执行未完成：${terminal.data.reason?.error?.message ?? kind}`;

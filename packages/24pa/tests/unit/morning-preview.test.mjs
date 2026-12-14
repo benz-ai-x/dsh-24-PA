@@ -135,6 +135,10 @@ it('生成与投递分开。本人核对、未知、部分失败和平台接收�
   expect(trialStatus([sent,{status:'failed'}])).toBe('partial');
   expect(trialStatus([sent])).toBe('accepted');
   expect(trialStatus([{...sent,acceptance:{basis:'owner_visible'}}])).toBe('owner');
+  const seen = {...sent,id:1,acceptance:{basis:'owner_visible'}};
+  expect(trialStatus([seen,{...sent,id:2}])).toBe('accepted');
+  expect(trialStatus([seen,{...sent,id:2}],new Set([2]))).toBe('owner');
+  expect(trialStatus([{...sent,id:1},{...sent,id:2}],new Set([1]))).toBe('accepted');
 });
 
 it('未接入日程、待办或消息时保留空白依据，旧确认不得越过授权要求启用', async () => {

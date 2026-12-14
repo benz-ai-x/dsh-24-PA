@@ -545,6 +545,8 @@ window.__ModuleLoader__.load({
             [/原操作核对未完成/, 'Verification failed. Check the original records before trying again.'],
             [/原交办已变化|缺少交办编号/, 'Refresh the work item before checking receipts.'],
             [/原交办缺少可信/, 'The original acceptance or authorization record could not be verified.'],
+            [/工作晨报依赖的待办能力已关闭/, 'Re-enable tasks in Settings under Capabilities and maintenance, then recheck the original schedule.'],
+            [/工作晨报依赖的日程能力已关闭/, 'Re-enable calendars in Settings under Capabilities and maintenance, then recheck the original schedule.'],
             [/待办范围未完整核验/, 'Todo source coverage is incomplete; check the sources before drawing conclusions.'],
             [/日历范围未完整核验/, 'Calendar coverage is incomplete; free time cannot be confirmed.'],
             [/助理交办超过单次读取上限/, 'Work history exceeds the read limit; some older records are not included.'],
@@ -2796,7 +2798,9 @@ window.__ModuleLoader__.load({
           link.href = url; link.download = file.filename; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 0);
         };
         const planSourceLabel = source => [
-          source.name || source.sourceId, source.domain === 'todo' ? L('待办', 'Tasks') : L('日历', 'Calendar'),
+          source.name && /^legacy-(calendar|todo)-(feishu|wecom)$/.test(source.sourceId) && /^(飞书|企微)原(日历|待办)来源$/.test(source.name)
+            ? L(source.name, sourceLabel({...source,legacy:true})) : source.name || source.sourceId,
+          source.domain === 'todo' ? L('待办', 'Tasks') : L('日历', 'Calendar'),
           source.platform === 'wecom' ? L('企业微信', 'WeCom') : L('飞书', 'Feishu'),
         ].join(' · ');
         const weixinScheduleNotice = () => h('p', { className: 'pa24-note' }, L('仅文本。启用前将预览并确认固定微信身份和发送条件。主人相隔一天以上没有来信时的主动发送，还没有在真实微信上验证过；微信明确没有送达时改由飞书送达并注明，结果未知的先由本人核对。', 'Text only. The fixed WeChat identity and sending conditions are previewed and confirmed before enabling. A send more than a day after the owner last wrote has not been verified on real WeChat; a result WeChat definitely did not take goes to Feishu with a note, and an unknown one is left for the owner to verify.'));
@@ -7128,10 +7132,11 @@ window.__ModuleLoader__.load({
             const proof = goalEvidence(desktop.wecomRead?.[item.title],current.sourceId);
             const read = proof?.goalId === current.sourceId && proof?.state === 'verified' && proof.result;
             const wx = state.weixin;
-            const done = item.kind === 'brief' ? !!item.planId : item.title === 'weixin'
+            const verified = item.kind === 'brief' ? !!item.planId : item.title === 'weixin'
               ? !!wx?.binding?.enabled && wx.phase === 'polling' && wx.binding.session_ready &&
-                weixinReply?.state === 'accepted' && !!weixinReply.receivedAt : !!read?.complete;
-            return { item, read, done };
+                ['accepted','owner'].includes(weixinReply?.state) && !!weixinReply.receivedAt : !!read?.complete;
+            return { item, read, done: !item.paused && verified,
+              reply: item.title === 'weixin' ? weixinReply : undefined };
           });
         }
         function GoalProgress({ helpers, steps, select }) {
@@ -7154,21 +7159,26 @@ window.__ModuleLoader__.load({
             deskButton(L('返回原交办', 'Return to request'), () => document.getElementById('pa24-active-goal')?.focus()));
         }
         function CurrentGoal({ helpers, steps }) {
-          const next = steps.find(row => !row.item.paused && !row.done)?.item;
+          const step = steps.find(row => !row.item.paused && !row.done), next = step?.item;
           return h('section', { className: 'pa24-desk-box', id: 'pa24-active-goal', tabIndex: -1, 'data-testid': 'goal-current' },
             h('strong', null, steps[0].item.quote),
             steps.filter(step => step.read && step.item !== next).map(({ item }) =>
               h(WecomRead, { helpers, key: item.id, service: item.title, goalId: item.sourceId, receiptsOnly: true })),
             next ? h(React.Fragment, null, h('h3', null, L('下一步', 'Next'), ' · ', deskLabel(next)),
-              next.kind === 'brief' ? h('details', { key:next.id },
-                h('summary', { 'data-testid':'goal-brief' }, L('核对晨报草稿', 'Review morning draft')),
-                h(MorningPreview,{ helpers, item:next }))
+              next.kind === 'brief' ? null
               : next.title === 'weixin' ? h('div', null,
-                h('p', null, L('用本人微信私聊发送「连上了吗」，等收到回复后核对收发记录。','Send “连上了吗” from your private WeChat chat, then check the original reply receipt.')),
+                h('p', null, step.reply?.state === 'no_activity' || step.reply?.state === 'stale'
+                  ? L('用本人微信私聊发送「连上了吗」，等收到回复后核对收发记录。','Send “连上了吗” from your private WeChat chat, then check the original reply receipt.')
+                  : L('请核对当前微信绑定、原消息与回复回执，无需重复发送。','Check the current WeChat binding, original message and reply receipt. No need to resend.')),
                 deskButton(L('核对个人微信', 'Review WeChat'), () => helpers.openApps('weixin')))
               : h(WecomRead, { helpers, key: next.id, service: next.title, goalId: next.sourceId }))
             : h('p', { role: 'status' }, steps.every(row => row.done) ? L('本次要求都已核对。', 'All steps checked.')
-              : L('还有暂缓项，随时可以继续。', 'Resume deferred steps at any time.')));
+              : L('还有暂缓项，随时可以继续。', 'Resume deferred steps at any time.')),
+            steps.filter(({item}) => item.kind === 'brief' && (item === next || item.planId)).map(({item}) =>
+              h('details', { key:item.id },
+                h('summary', { 'data-testid':'goal-brief' }, item.planId
+                  ? L('核对原晨报、试送与回执', 'Review briefing, test delivery and receipt') : L('核对晨报草稿', 'Review morning draft')),
+                h(MorningPreview,{ helpers, item }))));
         }
 
         function MorningPreview({ helpers, item }) {
@@ -7283,11 +7293,12 @@ window.__ModuleLoader__.load({
               enable && h('section', { className:'pa24-helper' },
                 h('strong', null, destination(form.channel), ' ', enable.target, ' · ', form.timeZone),
                 h('p', null, L('首次运行 ', 'First run '), date(enable.firstAt,form.timeZone), ' · ', enable.versionId),
+                h('p', null, trialCountLabel(enable.trialCount)),
                 h('p', null, L('定时运行使用模型，按实际用量计费并受工作区预算限制。启用后不会立即外发。', 'Scheduled runs use the model and may incur charges within your budget. Enabling does not send immediately.'), cloud),
                 h(ApplicationAccess,{ helpers, preview:enable, onSaved:()=>setView(old=>({...old,enable:null})) }),
                 enable.needsSave && h('p', null, L('请先保存调整后的草稿，再预览启用。','Save your changes, then review the schedule.')),
                 !enable.grant && enable.missing?.length > 0 && button('access', L('保存草稿并核对账号与授权','Save draft and review access'),
-                  () => confirm('save', () => helpers.openApps(form.channel === 'none' ? 'feishu' : form.channel))),
+                  () => confirm('save', () => helpers.openApps(scheduleAccount(form)))),
                 button('enable', L('确认启用定时','Enable schedule'), () => confirm('enable'),
                   enable.needsSave || !enable.fingerprint || form.voice && !voice.available, true))),
             plan?.active && !plan.legacy && plan.schedule && plan.target && !receipt && !send &&
@@ -7312,6 +7323,8 @@ window.__ModuleLoader__.load({
             plan && refresh);
         }
         const morningSkillId = 'builtin:daily-planning';
+        const scheduleAccount = schedule => ['weixin','wecom'].includes(schedule?.channel) ? schedule.channel : 'feishu';
+        const trialCountLabel = count => count ? L('已试运行 ', 'Trial runs ') + count : L('此版本尚未试运行', 'This version has not been tested');
         const reportExample = () => L('每周五下午五点，帮我把这周的日程和待办整理成工作周报，发到飞书',
           'Every Friday at 5 pm, prepare a weekly report from my calendar and tasks and send it to me on Feishu.');
         function SkillSchedule({ schedule, change, tz, disabled, fixed = false, defaultChannel = 'none' }) {
@@ -7371,9 +7384,7 @@ window.__ModuleLoader__.load({
         function ApplicationAccess({ helpers, preview, onSaved }) {
           const trial = preview.purpose === 'trial';
           const label = domain => domain === 'calendar' ? L('日程','Calendar') : L('待办','Tasks');
-          const reason = gap => L(gap.text, ({
-            disabled: label(gap.domain) + ' is unavailable or disabled. It will be skipped.',
-            unchecked: (gap.name || label(gap.domain)) + ' has no verified read access. It will be skipped.',
+          const reason = gap => L(gap.text, gap.textEn || ({
             unpublished:'Save this app before scheduling.',
             otherApps:'Enabling business skills would also restore other registered apps. Check the enabled apps in Settings.',
             grant:'Review and allow the required capabilities first.',
@@ -7382,8 +7393,8 @@ window.__ModuleLoader__.load({
           })[gap.code]);
           return h('div',{ 'data-testid':'application-access' },
             preview.authorization && h(PlanAuthorization,{value:{authorization:preview.authorization}, config:helpers.config}),
-            !preview.authorization && (preview.permissions || []).map(({domain,name},i) => h('p',{key:i},
-              trial ? L('只读','Read only') : L('所需资料','Requested data'),' · ',label(domain),name && ' · ' + name)),
+            !preview.authorization && (preview.permissions || []).map(({domain,name,nameEn},i) => h('p',{key:i},
+              trial ? L('只读','Read only') : L('所需资料','Requested data'),' · ',label(domain),name && ' · ' + L(name,nameEn || name))),
             (preview.missing || []).map((gap,i) => h('p',{key:i,className:'pa24-error'},reason(gap))),
             preview.grant && h(StudioGrant, { helpers, patch:preview.grant, onSaved }));
         }
@@ -7395,12 +7406,12 @@ window.__ModuleLoader__.load({
               : L('确认后按下面的时间执行，不立即发送。', 'Runs at the scheduled time after confirmation. No immediate delivery.')),
             h('p', null, preview.versionId, ' · ', preview.timeZone,
               preview.firstAt && ' · ' + L('首次 ', 'First ') + date(preview.firstAt, preview.timeZone)),
-            h('p', null, preview.trialCount ? L('已试运行 ', 'Trial runs ') + preview.trialCount : L('此版本尚未试运行', 'This version has not been tested'),
+            h('p', null, trialCountLabel(preview.trialCount),
               preview.usesModel && L(' · 会使用模型，按实际用量计费，受预算限制。', ' · Model usage may incur charges and is subject to budget limits.')),
             h(ApplicationAccess, { helpers, preview, onSaved:cancel }),
             h('div', { className:'pa24-row' },
               !trial && preview.missing?.length > 0 && deskButton(L('检查账号与授权', 'Review account access'),
-                () => helpers.openApps(preview.schedule?.channel === 'wecom' ? 'wecom' : 'feishu')),
+                () => helpers.openApps(scheduleAccount(preview.schedule)), { 'data-testid':'studio-access' }),
               preview.existingPlanId ? deskButton(L('打开原计划', 'Open existing schedule'), () => helpers.openPlan(preview.existingPlanId))
               : deskButton(trial ? L('确认试运行','Start trial') : L('确认启用定时','Enable schedule'), accept,
                 { disabled: disabled || !trial && (!!preview.grant || !!preview.missing?.length), 'data-testid':'studio-confirm' }),
@@ -7427,8 +7438,9 @@ window.__ModuleLoader__.load({
           }, [binding, id, helpers.offline]);
           return h('section', { className:'pa24-card', 'data-testid':'studio-result' },
             h('h3', null, L('试运行结果', 'Trial result')),
-            h('p', { role:'status' }, problem || record?.progress || L('正在核对执行记录…','Reading execution record…')),
-            record?.result && h('pre', { className:'pa24-json' }, record.result),
+            h('p', { role:'status' }, problem || (record ? L(record.progress || runStatusLabel(record.status),runStatusLabel(record.status))
+              : L('正在核对执行记录…','Reading execution record…'))),
+            record?.result && h('pre', { className:'pa24-json' }, L(record.result,record.resultEn || record.result)),
             deskButton(L('查看运行与停止操作','Run details and stop controls'), () => helpers.openRuns({ range:'all' }, { id, skillId:record?.skill_id, createdAt:record?.created_at, source:'trial', title:L('试运行','Trial') })));
         }
 

@@ -652,14 +652,50 @@ async function switchLanguage(next) {
 }
 const deskResponse = () => container.querySelector('.pa24-desk-response');
 const deskRequests = () => requests.filter(r => r.endpoint === 'desktop.change').map(r => r.payload);
-it.each([['no_activity',false],['pending',false],['stale',false],['accepted',true]])(
-  '微信轮询就绪，本人私聊有可核验收发回执才标记完成 %s', async (state,done) => {
-    const desktop = { ...valueFor('desktop'), items:[{ id:'wechat',kind:'goal',sourceId:'g',title:'weixin',quote:'看看个人微信' }] };
+it('个人应用试运行结果与范围切换英文，微信投递缺授权打开微信', async () => {
+  await showDesktop(valueFor('desktop'),vi.fn(),emptyResponse('applications'));
+  const read = fetch.getMockImplementation();
+  const app = { id:'managed:report', name:'Weekly', applicationEditor:true, versionId:'v1', activeVersion:'v1',
+    schedule:{channel:'weixin',repeat:'daily',time:'08:00',timeZone:zone},
+    draft:{title:'Weekly',goal:'Review',period:'day',sources:['todo'],steps:'Read',output:'List'} };
+  fetch.mockImplementation(async (...args) => {
+    const {endpoint,payload} = JSON.parse(args[1].body);
+    const result = endpoint === 'skills.catalog' ? {entries:[app]}
+      : endpoint === 'apps.compose' ? app
+      : endpoint === 'apps.preview' ? payload.purpose === 'trial' ? {purpose:'trial',fingerprint:'f',
+          permissions:[{domain:'todo',name:'企微原待办来源',nameEn:'WeCom task list'}],
+          missing:[{code:'disabled',text:'日程未连接',textEn:'Calendar unavailable'}]}
+        : {purpose:'enable',schedule:app.schedule,missing:[{code:'connection',text:'请检查微信'}]}
+      : endpoint === 'action' && payload.type === 'app.change' ? {run:{id:'trial'}}
+      : endpoint === 'skills.run' ? {run:{id:'trial',status:'completed',progress:'已执行',result:'只读试运行',resultEn:'Read-only trial'}}
+      : null;
+    if (!result) return read(...args);
+    return {ok:true,json:async()=>({ok:true,value:{workspaceBinding:binding,...result}})};
+  });
+  await click(metric('nav-apps'));
+  await click(container.querySelector('.pa24-app-entry button'));
+  await click(metric('studio-try'));
+  await switchLanguage('en');
+  expect(metric('application-access').textContent).toContain('WeCom task list');
+  expect(metric('application-access').textContent).toContain('Calendar unavailable');
+  await click(metric('studio-confirm'));
+  expect(metric('studio-result').textContent).toContain('Read-only trial');
+  expect(metric('studio-result').textContent).not.toMatch(/\p{Script=Han}/u);
+  await click(metric('studio-schedule'));
+  await click(metric('studio-access'));
+  expect(metric('app-detail-weixin')).toBeTruthy();
+});
+it.each([['no_activity',false],['pending',false],['unknown',false],['stale',false],['accepted',true],['owner',true],['accepted',false,true]])(
+  '微信轮询就绪，本人私聊有可核验收发回执才标记完成 %s %s', async (state,done,paused=false) => {
+    const desktop = { ...valueFor('desktop'), items:[{ id:'wechat',kind:'goal',sourceId:'g',title:'weixin',quote:'看看个人微信',paused }] };
     const messages = {weixin:{reply:{state,receivedAt:new Date().toISOString()}}};
     await showDesktop(desktop,vi.fn(),{...emptyResponse('applications'),messages},
       {phase:'polling',binding:{enabled:true,session_ready:true},verified:true});
     expect(metric('goal-progress').textContent).toContain(done ? '1 / 1' : '0 / 1');
-    expect(metric('goal-current').textContent).toContain(done ? '本次要求都已核对' : '连上了吗');
+    const prompt = metric('goal-current').textContent;
+    expect(prompt).toContain(done ? '本次要求都已核对' : paused ? '还有暂缓项' :
+      ['pending','unknown'].includes(state) ? '无需重复发送' : '连上了吗');
+    if (paused) expect(metric('goal-toggle-weixin').textContent).toBe('继续');
     expect(deskRequests()).toEqual([]);
   });
 it('微信晨报确认列明来源、绑定版本、超时限制和飞书回退。切语言复用文稿，重放暂停计划不会显示已启用',async () => {
@@ -681,6 +717,7 @@ it('微信晨报确认列明来源、绑定版本、超时限制和飞书回退�
   expect(metric('application-access').textContent).toContain('绑定版本');
   await switchLanguage('en');
   expect(metric('morning-copy').textContent).toContain('Yesterday’s progress');
+  expect(metric('morning-preview').textContent).toContain('This version has not been tested');
   for (const text of ['calendar-a','wx-me','wx-acc','wx-gen','more than a day','Feishu']) {
     expect(metric('application-access').textContent).toContain(text);
   }
@@ -699,23 +736,30 @@ it('原交办内核对首份晨报，预览、仅文字、启用、试送和原�
   const receipt = {planId:'plan-1',triggerId:'first',runId:'run-1',state:'unknown',target:'me',channel:'feishu',deliveries:[]};
   let sent = false;
   await showDesktop(desktop, async payload => {
+    if (payload.op === 'morning_enable') {
+      desktop.items[1] = {...desktop.items[1],planId:plan.id};
+      desktop.revision++;
+    }
     const value = payload.op === 'morning_preview' ? { ...base,schedule:payload.schedule,text:'昨日未记录复盘',
-      enable:{versionId:'one',fingerprint:'activation',target:'me',firstAt:'2026-11-02T00:00:00Z'} }
+      enable:{versionId:'one',trialCount:2,fingerprint:'activation',target:'me',firstAt:'2026-11-02T00:00:00Z'} }
       : payload.op === 'morning_enable' ? {...base,plan}
       : payload.op === 'morning_send_preview' ? {plan,fingerprint:'send'}
       : payload.op === 'morning_send' ? (sent=true,{receipt})
-      : sent ? {...base,plan,receipt} : base;
+      : sent ? {...base,plan,receipt} : desktop.items[1].planId ? {...base,plan} : base;
     return {ok:true,value};
   });
   await click(metric('goal-brief'));
   expect(metric('morning-listen').disabled).toBe(true);
   await click(metric('morning-load'));
   expect(metric('morning-copy').textContent).toContain('昨日未记录复盘');
+  expect(metric('morning-preview').textContent).toContain('已试运行 2');
   expect(metric('morning-enable').disabled).toBe(true);
   await click(metric('morning-text'));
   await click(metric('morning-load'));
   await click(metric('morning-enable'));
-  expect(deskRequests().at(-1)).toMatchObject({op:'morning_enable',itemId:'brief-1',confirm:true,fingerprint:'activation',schedule:{voice:false}});
+  expect(deskRequests().find(r => r.op==='morning_enable')).toMatchObject({itemId:'brief-1',confirm:true,fingerprint:'activation',schedule:{voice:false}});
+  expect(metric('goal-brief').textContent).toContain('核对原晨报');
+  expect(deskRequests().at(-1)).toMatchObject({op:'morning_read',itemId:'brief-1'});
   expect(sent).toBe(false);
   await click(metric('morning-send'));
   expect(sent).toBe(false);

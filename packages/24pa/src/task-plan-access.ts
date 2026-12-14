@@ -95,6 +95,7 @@ export class TaskPlanAccess {
   constructor(private readonly deps: {
     sources: SourceRegistry;
     readSources?(): SourceRegistration[] | undefined;
+    canReadDomain?(skillId: string, domain: SourceDomain): boolean;
     owner(channel: 'feishu' | 'wecom' | 'weixin'): Promise<NonNullable<TaskPlanAuthorization['delivery']>>;
     checkAction?(action: string): void;
   }) {}
@@ -122,7 +123,8 @@ export class TaskPlanAccess {
     const registrations = this.deps.readSources?.(), domains = readDomains(skill);
     const readTargets: SourceTarget[] = [];
     for (const source of registrations ?? []) {
-      if (!source.enabled || !source.resourceId || !domains.has(source.domain)) continue;
+      if (!source.enabled || !source.resourceId || !domains.has(source.domain)
+        || this.deps.canReadDomain?.(skill.id, source.domain) === false) continue;
       const target = await this.deps.sources.bind(source.domain, { sourceId: source.id }, 'read');
       readTargets.push(target);
     }
@@ -140,6 +142,7 @@ export class TaskPlanAccess {
    * identity too, as before WeChat became a target. WeChat being offline keeps the authorized target and lets the
    * business run (WX-19). */
   async verifyForRun(authorization: TaskPlanAuthorization, prior?: BusinessReadScope | null): Promise<void> {
+    if (prior) this.checkReadDomains(authorization, prior.targets);
     await this.verifyBusiness(authorization);
     // An explicit continuation can bring in evidence from a different
     // configuration. Those earlier reads must still be permitted today.
@@ -158,6 +161,7 @@ export class TaskPlanAccess {
   }
   readLimit(authorization: TaskPlanAuthorization): SourceTarget[] | undefined {
     if (!this.deps.readSources?.()) return undefined;
+    this.checkReadDomains(authorization);
     // A mutation can read back its own fixed target. Missing read evidence
     // must never turn into an unrestricted scan, even after preflight.
     return [...(authorization.readTargets ?? []), ...authorization.targets.map(row => row.target)];
@@ -165,7 +169,18 @@ export class TaskPlanAccess {
   private checkConnection(target: SourceTarget) {
     if (this.deps.readSources?.() && !this.deps.sources.isOriginalConnection(target)) throw new Error('原来源的接入配置已改变，请核对原身份后重配计划。');
   }
+  // The digest and calendar workers share the planning actions. Neither
+  // can stand in for a revoked role on an already confirmed source.
+  private checkReadDomains(authorization: TaskPlanAuthorization, targets = authorization.readTargets) {
+    for (const domain of new Set(targets?.map(target => target.domain))) {
+      if (this.deps.canReadDomain?.(authorization.skill.id, domain) === false) {
+        const name = domain === 'calendar' ? '日程' : '待办';
+        throw new Error(`工作晨报依赖的${name}能力已关闭，请在「参数设置」的「能力与维护」中恢复后核对原计划。`);
+      }
+    }
+  }
   async verifyBusiness(authorization: TaskPlanAuthorization): Promise<void> {
+    this.checkReadDomains(authorization);
     for (const action of authorization.skill.contract?.actions ?? []) this.checkAction(action);
     for (const row of authorization.targets) {
       this.checkConnection(row.target);
@@ -190,6 +205,7 @@ export class TaskPlanAccess {
     }
   }
   async action(authorization: TaskPlanAuthorization, action: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+    this.checkReadDomains(authorization);
     this.checkAction(action);
     if (!authorization.skill.contract?.actions?.includes(action)) throw new Error('此操作不在本计划授权范围内。');
     const write = writes[action];

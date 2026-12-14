@@ -307,3 +307,45 @@ it('撤权、旧修订和未确认的请求不提交，旧预览不能覆盖其�
   await expect(preview(request(todo, 3))).rejects.toThrow(/明确要同步/);
   expect((await calls()).filter(args => args[2] === 'create')).toHaveLength(0);
 });
+
+it('工作晨报关闭待办后，固定清单在试送、到点和运行中均不可读，恢复能力沿用原计划', async () => {
+  const workspaceBinding = f.rt.workspaceBinding;
+  const api = (op, args = {}) => act({ workspaceBinding, itemId: brief.id, op: 'morning_' + op, ...args });
+  const { schedule } = await api('read');
+  const shown = await api('preview', { schedule });
+  const { plan: { id } } = await api('enable', { schedule, requestId: randomUUID(), confirm: true,
+    expectedRevision: shown.revision, fingerprint: shown.enable.fingerprint });
+  const plan = await f.rt.repos.taskPlans.get(id);
+  const authorization = plan.task_authorization;
+  expect(authorization.readTargets.some(t => t.domain === 'todo')).toBe(true);
+  const original = f.rt.config.enabledWorkers;
+  const binds = vi.spyOn(f.rt.sourceRegistry, 'verify');
+  f.rt.config.enabledWorkers = original.filter(role => role !== 'tasks');
+  const reason = /待办.*能力与维护/;
+  await expect(api('send_preview', { planId: id })).rejects.toThrow(reason);
+  await expect(f.rt.taskPlanAccess.action(authorization, 'planning_context', {})).rejects.toThrow(reason);
+  const calendarOnly = { ...authorization, readTargets: authorization.readTargets.filter(t => t.domain === 'calendar') };
+  await expect(f.rt.taskPlanAccess.action(calendarOnly, 'planning_context', {})).resolves.toEqual({});
+  await expect(f.rt.taskPlanAccess.verifyForRun(calendarOnly, { targets: authorization.readTargets })).rejects.toThrow(reason);
+  const reminder = { schedule_id: plan.schedule_id, occurrence_at: new Date().toISOString(), reminder_prompt: nativeRows[0].prompt };
+  const text = '[SCHEDULE REMINDER BATCH]\nreminders_json: ' + JSON.stringify([reminder]);
+  await f.rt.planEngine.consume([{id: randomUUID(), source: { kind: 'schedule' }, content: [{ type: 'text', text }] }], scope.planSessionId);
+  expect(await f.rt.repos.taskPlans.blocks(id)).toMatchObject([{ kind: 'authorization', reason: expect.stringMatching(reason) }]);
+  expect((await f.rt.repos.planTriggers.list(id)).rows).toMatchObject([{ status: 'rejected', run_id: null }]);
+  expect(binds).not.toHaveBeenCalled();
+  f.ctx.get('schedule').delete = async ({id}) => {
+    nativeRows = nativeRows.filter(row => row.id !== id);
+    return { deleted: true };
+  };
+  await f.rt.taskPlans.reconcile();
+  expect(nativeRows).toEqual([]);
+  f.rt.config.enabledWorkers = original;
+  const restored = await f.rt.taskPlans.preview({ workspaceBinding, id });
+  expect(restored.authorization.readTargets).toEqual(authorization.readTargets);
+  await f.rt.taskPlans.change({ workspaceBinding, id, op: 'enable', confirm: true, requestId: randomUUID(),
+    expectedRevision: restored.revision, fingerprint: restored.fingerprint });
+  expect(await f.rt.repos.taskPlans.blocks(id)).toEqual([]);
+  expect((await api('send_preview', { planId: id })).plan.id).toBe(id);
+  expect(nativeRows).toHaveLength(1);
+  await expect(f.rt.taskPlanAccess.action(authorization, 'planning_context', {})).resolves.toEqual({});
+});

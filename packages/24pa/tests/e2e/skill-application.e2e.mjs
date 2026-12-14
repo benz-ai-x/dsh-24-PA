@@ -74,9 +74,16 @@ it('S58–S60 真实晨报与周报，草稿只读试用、发布、启用、页
   const original = await api('apps.compose', { id: morning });
   expect(original).toMatchObject({ id: morning, builtin: true, trialCount: 0 });
   expect(original.markdown).toContain('daily_plan_save');
+  const initial = await api('apps.preview', { id: morning, purpose: 'trial' });
+  expect(initial.missing).toContainEqual(expect.objectContaining({ code: 'unchecked', name: '企微原日历来源', nameEn: 'WeCom calendar' }));
   const first = await trial(morning);
   expect(first.result).toContain('尚未核对');
   expect(first.result).toContain('未外发');
+  expect(first.resultEn).toContain('Read-only trial');
+  expect(first.resultEn).toContain('nothing was sent');
+  expect(first.resultEn).toContain('Read access to WeCom calendar has not been verified');
+  expect(first.resultEn).toContain('资料暂不完整');
+  expect(first.resultEn).not.toMatch(/试运行|尚未核对|未外发|原日历来源/);
   const copy = await api('apps.compose', { copyFrom: morning });
   const personal = await action({ op: 'save', draft: copy.draft, schedule: copy.schedule, copyFrom: copy.copyFrom });
   expect(personal.id).toMatch(/^managed:/);
@@ -99,9 +106,15 @@ it('S58–S60 真实晨报与周报，草稿只读试用、发布、启用、页
   expect((await api('apps.compose', { id })).draft).toEqual(draft);
   await action({ type: 'source.check', sourceId: 'legacy-todo-wecom' });
   const before = await readFile(state + '.calls.jsonl', 'utf8');
-  await api('apps.preview', { id, purpose: 'trial' });
+  const checked = await api('apps.preview', { id, purpose: 'trial' });
+  expect(checked.permissions).toEqual([{ domain: 'todo', name: '企微原待办来源', nameEn: 'WeCom task list' }]);
   expect(await readFile(state + '.calls.jsonl', 'utf8')).toBe(before);
-  expect((await trial(id)).result).toContain('首份合成核对表');
+  const sample = await trial(id);
+  expect(sample.result).toContain('首份合成核对表');
+  expect(sample.resultEn).toContain('WeCom task list · 1 task');
+  expect(sample.resultEn).toContain('首份合成核对表');
+  expect(sample.resultEn).not.toMatch(/试运行|未外发|原待办来源|项待办/);
+  expect(sample.parameters.report).not.toHaveProperty('coverageEn');
   await todos('更新后的核对表');
   expect((await trial(id)).result).toContain('更新后的核对表');
   expect((await readFile(state + '.calls.jsonl', 'utf8')).includes('"calendar"')).toBe(false);
@@ -129,6 +142,7 @@ it('S58–S60 真实晨报与周报，草稿只读试用、发布、启用、页
   expect(one.plan.schedule_id).toBeTruthy();
   expect((await api('plans', { skillId: id })).total).toBe(1);
   await restart();
+  expect((await api('skills.run', { runId: sample.id })).run).toMatchObject({ result: sample.result, resultEn: sample.resultEn });
   expect((await action(enable)).plan.id).toBe(one.plan.id);
   const nextMinute = new Date(Math.ceil((Date.now() + 15000) / 60000) * 60000);
   const soon = { timeZone: 'UTC', repeat: 'daily', time: nextMinute.toISOString().slice(11,16), channel: 'none' };
@@ -152,6 +166,7 @@ it('S58–S60 真实晨报与周报，草稿只读试用、发布、启用、页
   expect(run.run).toMatchObject({ trigger_kind: 'schedule', plan_id: scheduled.plan.id, version_id: saved.versionId,
     delivery_status: 'not_requested', trial: false });
   expect(run.run.result).toContain('更新后的核对表');
+  expect(run.run).not.toHaveProperty('resultEn');
   expect(run.calls).toHaveLength(1);
   const inputs = llm.requests.filter(r => JSON.stringify(r.inputs).includes(run.run.id));
   expect(JSON.stringify(inputs[0].inputs)).toContain('只可使用勾选的资料「待办」');

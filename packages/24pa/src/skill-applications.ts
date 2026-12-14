@@ -12,11 +12,12 @@ import { captureRunSkill } from './skill-selection.js';
 import { readSkillFile, parseSkillMarkdown } from './skill-package.js';
 import { applicationDraft, applicationMarkdown, applicationSchedule, composeRequest, MORNING_APPLICATION, type AppDraft, type AppSchedule } from './skill-app-draft.js';
 import { applicationPlanForm, applicationPlanMatch, enableApplicationPlan } from './skill-app-plan.js';
-import { trialReport } from './skill-app-trial.js';
+import { englishSourceName, trialReport } from './skill-app-trial.js';
 
 type Input = Record<string, unknown>;
-type Gap = { code: 'disabled'|'unchecked'|'unpublished'|'otherApps'|'grant'|'connection'|'scope'; text: string;
-  domain?: AppDraft['sources'][number]; name?: string };
+type Gap = { code: 'unpublished'|'otherApps'|'grant'|'connection'|'scope'; text: string };
+type TrialGap = { domain: AppDraft['sources'][number]; text: string } &
+  ({ code: 'disabled' } | { code: 'unchecked'; name: string });
 type Context = { repos: Repos; binding: string; config: PaConfig; permission: string };
 interface Dependencies {
   context(): Context | null;
@@ -29,6 +30,12 @@ interface Dependencies {
 
 const labels = { calendar: '日程', todo: '待办' };
 const worker = { calendar: 'calendar', todo: 'tasks' };
+function trialGap(item: TrialGap) {
+  if (item.code === 'disabled') return { ...item,
+    textEn: `${item.domain === 'todo' ? 'Tasks' : 'Calendars'} are not connected or enabled. This preview skips them.` };
+  const nameEn = englishSourceName(item.name);
+  return { ...item, nameEn, textEn: `Read access to ${nameEn} has not been verified. This source was skipped.` };
+}
 const changed = () => new Error('应用内容、身份或安排已改变，请重新预览。');
 const builtinDraft = (): AppDraft => ({
   title: '工作晨报', goal: '根据当天日程、待办和前一天的进展准备工作晨报。', period: 'day', sources: ['calendar', 'todo'],
@@ -110,7 +117,7 @@ export class SkillApplications {
 
   private async trial(ctx: Context, opened: Awaited<ReturnType<SkillApplications['open']>>) {
     const { view } = opened;
-    const targets: SourceTarget[] = [], missing: Gap[] = [];
+    const targets: SourceTarget[] = [], missing: TrialGap[] = [];
     const { entries } = await this.deps.registry.list();
     for (const domain of view.draft.sources) {
       const selected = entries.filter(s => s.domain === domain && s.enabled && !!s.resourceId);
@@ -124,9 +131,12 @@ export class SkillApplications {
         else missing.push({ code:'unchecked', domain, name:source.name, text:source.name + '尚未核对读取权限，本次不读取。' });
       }
     }
-    const permissions = targets.map(target => ({ domain:target.domain, name:entries.find(s => s.id === target.sourceId)?.name ?? target.sourceId }));
+    const permissions = targets.map(target => {
+      const name = entries.find(s => s.id === target.sourceId)?.name ?? target.sourceId;
+      return { domain: target.domain, name, nameEn: englishSourceName(name) };
+    });
     const fingerprint = hash(['trial', view.fingerprint, ctx.permission, ctx.config.timeZone, missing, targets.map(({ checkedAt, ...target }) => target)]);
-    return { id: view.id, purpose: 'trial' as const, versionId: view.versionId, trialCount: view.trialCount, permissions, missing,
+    return { id: view.id, purpose: 'trial' as const, versionId: view.versionId, trialCount: view.trialCount, permissions, missing: missing.map(trialGap),
       targets, timeZone: ctx.config.timeZone, workspaceBinding: ctx.binding, fingerprint, usesModel: true,
       message: '仅用本次可读资料生成试运行结果，可能产生模型费用。不会写入日程、待办或工作建议，不启用定时或外发。' };
   }
@@ -190,7 +200,8 @@ export class SkillApplications {
           const check = await this.trial(ctx, opened);
           if (check.fingerprint !== input.fingerprint) throw changed();
           await ctx.repos.skillRuns.checkNewWork(opened.selection.runSkillId);
-          const report = await trialReport(opened.view.draft, check.timeZone, check.targets, check.missing.map(item => item.text), this.deps);
+          const report = await trialReport(opened.view.draft, check.timeZone, check.targets, check.missing.map(item => item.text),
+            this.deps, check.missing.map(item => item.textEn));
           return this.deps.runs.applicationTrial({ workspaceBinding: ctx.binding, selection: opened.selection, report, requestId, hash: receipt });
         }
         const operation = { requestId: 'application:' + requestId, requestHash: receipt };

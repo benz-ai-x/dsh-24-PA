@@ -146,31 +146,40 @@ async function enableMessages() {
   const start = installedSubprocess.specs.length;
   const { token } = await api('check');
   const preview = await api('messagesPreview', { token });
-  expect(preview).toMatchObject({ preview: { action: 'messages', resources: [] } });
-  expect(await api('confirm', confirmation(preview, token))).toMatchObject({ saved: 'messages', mode: 'feishu' });
+  expect(preview).toMatchObject({ preview: { action: 'messages' } });
+  expect(await api('confirm', confirmation(preview, token))).toMatchObject({ saved: 'messages', mode: 'feishu', resources: [] });
   const calls = installedSubprocess.specs.slice(start).map(spec => spec.argv);
   expect(calls.filter(args => args.some(arg => ['calendar', 'task', 'drive', 'wiki'].includes(arg)))).toEqual([]);
+  return preview.preview.resources;
 }
 
-it.each(['旧版保存回执', '登录曾失效'])('%s，重启后仅接入飞书消息保留已确认的个人主日历', async history => {
+it.each([
+  { history: '旧版保存回执', legacy: true },
+  { history: '旧版登录失效后重新登录', legacy: true, expired: true },
+  { history: '旧版健康记录已清理', legacy: true, cleared: true },
+  { history: '登录曾失效', expired: true },
+])('$history，重启后仅接入飞书消息保留已确认的个人主日历', async ({ legacy, expired, cleared }) => {
   const token = await bind();
   const { entries, defaults } = runtime.config.sources;
   const calendar = entries.find(row => row.id === defaults.calendar);
   await api('list', { token, kind: 'calendar' });
   const preview = await api('preview', { token, id: 'cal1' });
   expect(await api('confirm', confirmation(preview, token))).toMatchObject({ saved: 'save' });
-  if (history === '旧版保存回执') {
+  if (legacy) {
     const { appId, tenantKey: tenant, user } = cli.initial;
     await runtime.repos.health.saveMonitor('feishu-setup:owner:' + hash(user.openId), { appId, tenant });
-  } else {
+  }
+  if (cleared) await runtime.db.query("delete from pa24.health_evidence where scope='feishu.resource:calendar'");
+  if (expired) {
     await cli.change({ user: { ...cli.initial.user, verified: false } });
     expect(await api('check')).toMatchObject({ problem: 'expired' });
     await cli.change(cli.initial);
   }
-  await enableMessages();
+  const retained = await enableMessages();
   expect(runtime.config.calendarId).toBe('primary');
   expect(runtime.config.sources.defaults).toEqual({ calendar: calendar.id, todo: null });
   expect(runtime.config.sources.entries).toEqual([calendar]);
+  expect(retained).toEqual(legacy ? [{ kind: 'calendar', name: calendar.name, id: 'primary', primary: true, access: 'unknown' }] : []);
 });
 
 it('仅选择清单后接入飞书消息保留原清单，不连带启用示例主日历', async () => {
@@ -180,7 +189,7 @@ it('仅选择清单后接入飞书消息保留原清单，不连带启用示例�
   expect(await api('confirm', confirmation(preview, token))).toMatchObject({ saved: 'save' });
   const { entries, defaults } = runtime.config.sources;
   const todo = entries.find(row => row.id === defaults.todo);
-  await enableMessages();
+  expect(await enableMessages()).toEqual([]);
   expect(runtime.config).toMatchObject({ calendarId: '', tasklistId: 'guid1',
     sources: { entries: [todo], defaults: { calendar: null, todo: todo.id } } });
 });
@@ -202,7 +211,7 @@ it.each(['绑定前', '绑定后'])('%s只改会议时长，接入飞书消息�
   const { preferenceSources, preferenceSourcesHash } = runtime.snapshot().workspace;
   await runtime.updateWorkspaceConfig({ sources: { ...preferenceSources, meetingDurationMinutes: 45 } }, binding, preferenceSourcesHash);
   if (when === '绑定前') await bind();
-  await enableMessages();
+  expect(await enableMessages()).toEqual([]);
   expect(runtime.config).toMatchObject({ calendarId: '', tasklistId: '',
     sources: { entries: [], defaults: { calendar: null, todo: null }, meetingDurationMinutes: 45 } });
 });

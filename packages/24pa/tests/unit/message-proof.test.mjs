@@ -79,6 +79,9 @@ it('只有同一微信原消息、代次、本人和平台依据齐全时才展�
     { association:{ inboxEventId:'x' } }, { acceptance:null }, { target:'other' }]) expect(proof(change).state).not.toBe('accepted');
   expect(proof({status:'unknown',acceptance:null}).state).toBe('unknown');
   expect(proof({acceptance:{basis:'owner_visible'}}).state).toBe('owner');
+  const seen = {...row,acceptance:{basis:'owner_visible'}};
+  expect(messageProof(inbox,[seen,row],identity).state).toBe('accepted');
+  expect(messageProof(inbox,[seen,seen],identity).state).toBe('owner');
   expect(proof({}, {...inbox, created_at:new Date(0)}).state).toBe('stale');
   expect(proof({}, {...inbox, binding_generation:'new'}).state).toBe('no_activity');
   expect(JSON.stringify(proof())).not.toContain('local');
