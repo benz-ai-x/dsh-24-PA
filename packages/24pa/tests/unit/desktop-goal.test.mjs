@@ -218,6 +218,28 @@ it('不读飞书文档可保留独立日程及待办', () => {
   expect(titles(base+'不读飞书文档《日程提醒改发到企微》。')).toEqual(titles(base));
 });
 
+it.each([
+  '只查今天的企微日程，不接飞书，暂时不要读取企微任何资料或文档。',
+  '先查企微日程和待办，以后工作日早八点把晨报发到飞书，不要再读企微的任何资料和文档。',
+])('整个平台禁读时没有读取步骤，也不查身份 · %s', text => {
+  for (const key of ['calendar','todo']) {
+    expect(asksForWecomRead(text,key)).toBe(false);
+    expect(titles(text)).not.toContain(key);
+  }
+});
+
+it('读取文档与另一项接入同时被拒绝时保留两项排除', () => {
+  expect(titles('帮我接入飞书和企微，不要接飞书或查看文档。')).toEqual(['wecom']);
+  const steps = titles('帮我接入飞书、企业微信、个人微信、听记和腾讯文档。日程和待办用企微，每天早上八点把语音晨报发到飞书。不读听记和腾讯文档。');
+  expect(steps).not.toContain('minutes');
+  expect(steps).not.toContain('docs');
+  expect(steps).toHaveLength(6);
+});
+
+it.each(['取消周报','周报不要做了'])('取消周报后按晨报的通知要求改发 · %s', cancel => {
+  expect(parse(cancel+'。先查企微日程和待办，以后工作日早八点把晨报发到飞书，晨报的定时任务通知改发到企微。').at(-1).target).toBe('wecom');
+});
+
 it('其他晨报的通知不改变本报告的收件方', () => {
   const steps = parse('先查企微日程和待办，以后工作日早八点把晨报发到飞书，其他晨报的定时任务通知改发到企微。');
   expect(steps.at(-1).target).toBe('feishu');

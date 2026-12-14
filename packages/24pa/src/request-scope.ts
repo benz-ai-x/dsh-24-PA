@@ -227,7 +227,7 @@ export function reportInstructions(text: string) {
   // A document name can itself contain a request. Keep it in the
   // original quote, out of both the source and destination checks.
   const request = text.replace(documentTitle, '');
-  const current = reportKind(request.replace(changeNotice, '').match(reportTitle)?.[0]);
+  const current = reportKind(remainingRequest(request.replace(changeNotice, '')).match(reportTitle)?.[0]);
   return request.replace(changeNotice, (item, other, report) => {
     if (item.startsWith('《')) return item;
     if (!report || other || current && reportKind(report) !== current) return '，';
@@ -235,12 +235,16 @@ export function reportInstructions(text: string) {
   });
 }
 export function revisedDestination(allowed: string) {
+  const current = reportKind(allowed.match(reportTitle)?.[0]);
   for (let part of allowed.split('，').flatMap(c => c.split(actionBoundary)).reverse()) {
     const change = changeAfterStop(part);
     if (change) part = part.slice(change.index + change[0].length);
     if (negative.test(part) || pauseVerb.test(part) || deliveryHold.test(part)) continue;
     const action = instruction(part);
-    if (writtenRoute.test(action)) return namedChannel.exec(action)?.[0];
+    if (writtenRoute.test(action)) {
+      const written = reportKind(action.match(reportTitle)?.[0]);
+      if (!written || written === current) return namedChannel.exec(action)?.[0];
+    }
     const match = redirect.exec(action);
     if (match) return match[1] ?? match[2];
   }
@@ -418,7 +422,10 @@ export const sourceNames = {
 };
 // Only a standalone refusal of document access is independent of the
 // account and inbox. A list can also contain an explicit channel refusal.
-export const documentAccess = /^(?:请)?(?:不要?|拒绝|无需)授权(?:飞书|企微|企业微信)的?文档(?:权限)?[了吧啦！!\s]*$/;
+// Exempt only a document-specific refusal. “不要读取企微任何资料或文档”
+// must keep the entire account out of both the preview and identity probe.
+export const documentAccess = new RegExp('^' + actionPrefix + '(?:不(?:要|用|必)?|别|拒绝|无需|勿)(?:再)?'
+  + '(?:授权|查(?:看)?|读(?:取)?|阅读|看)(?:(?:' + channel + '|腾讯)的?)?文档(?:权限)?[了吧啦！!\\s]*$');
 const dataRequest = (text: string) => lookup.test(text) || /资料/.test(text) || documentAccess.test(text)
   || Object.values(sourceNames).some(pattern => pattern.test(text));
 // Only a named data source belongs to the read scope. A bare channel

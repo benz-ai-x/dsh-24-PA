@@ -38,14 +38,20 @@ function sourceOf(clause: string) {
 // Both entries defer a personal Skill to the editor, before inferring a
 // standard morning brief or a one-time account read from the same words.
 export function desktopRoute(raw: unknown) {
-  if (typeof raw !== 'string') return 'other';
+  return desktopRequest(raw).route;
+}
+
+function desktopRequest(raw: unknown) {
+  const other = {route: 'other'} as const;
+  if (typeof raw !== 'string') return other;
   const quote = raw.trim();
-  try { requireInstruction({ id: '', text:quote }); } catch { return 'other'; }
+  try { requireInstruction({ id: '', text:quote }); } catch { return other; }
   const request = reportInstructions(quote);
-  if (oneOff.test(request) || environmentQuestion(request)) return 'other';
+  if (oneOff.test(request) || environmentQuestion(request)) return other;
   const text = remainingRequest(request);
-  if (text !== request && !reportTitleOrAction(text)) return 'other';
-  const personal = clausesOf(text).some(clause => {
+  if (text !== request && !reportTitleOrAction(text)) return other;
+  const clauses = clausesOf(text);
+  const personal = clauses.some(clause => {
     if (status.test(clause)) return false;
     const split = clause.search(negative);
     const instruction = split < 0 ? clause : clause.slice(0, split);
@@ -60,8 +66,9 @@ export function desktopRoute(raw: unknown) {
     return weeklyReport.test(instruction) || customize.test(instruction)
       && (weeklyReport.test(clause) || brief.test(clause) || /应用|skill|\bapps?\b/i.test(clause));
   });
-  if (personal) return 'personalSkill';
-  return otherWork.test(text) || weeklyReport.test(text) ? 'other' : 'goal';
+  if (personal) return {route: 'personalSkill'} as const;
+  if (otherWork.test(text) || weeklyReport.test(text)) return other;
+  return {route: 'goal', quote, clauses} as const;
 }
 
 function reportTitleOrAction(text: string) {
@@ -75,7 +82,6 @@ const domains = Object.keys(readDomains) as Domain[];
 // Interpret a named account exclusion in both setup and read previews. A
 // restriction on delivery alone never withdraws a separate read request.
 function accountExclusion(clause: string) {
-  if (lookup.test(clause) && clause.includes('文档') && !connect.test(clause)) return false;
   return negative.test(clause) && !sending.test(clause) && !documentAccess.test(clause)
     && !domains.some(key => readDomains[key].test(clause));
 }
@@ -125,8 +131,9 @@ function requestedReads(input: string[], requireLookup = false) {
 
 // The broader setup grammar is never sufficient to run a connector probe.
 export function asksForWecomRead(text: string, service: string) {
-  if (desktopRoute(text) !== 'goal' || !domains.some(key => key === service)) return false;
-  return requestedReads(clausesOf(remainingRequest(reportInstructions(text))), true).has(service);
+  const request = desktopRequest(text);
+  if (request.route !== 'goal' || !domains.some(key => key === service)) return false;
+  return requestedReads(request.clauses, true).has(service);
 }
 
 export function goalTimeChange(text: string) {
@@ -137,11 +144,11 @@ export function goalTimeChange(text: string) {
 /** Build only local, separately deferrable items. No item grants access.
  * Calendar and todo retain their historical WeCom-only meaning in SQLite. */
 export function desktopGoal(raw: unknown, request: string, choosingAccounts = false): DesktopItem[] {
-  if (typeof raw !== 'string' || desktopRoute(raw) !== 'goal') return [];
-  const text = raw.trim();
+  const parsed = desktopRequest(raw);
+  if (parsed.route !== 'goal') return [];
+  const {quote:text, clauses} = parsed;
   const selected = new Set<Account>();
   const later = new Set<Account>();
-  const clauses = clausesOf(remainingRequest(reportInstructions(text)));
   const services = requestedReads(clauses);
   const positive = clauses.filter(c => !negative.test(c) && !status.test(c));
   const wantsBrief = positive.some(c => brief.test(c)) && positive.some(c => recurring.test(c) || /设(?:置)?晨报|安排晨报|schedule .*brief/i.test(c));

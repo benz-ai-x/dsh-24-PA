@@ -103,6 +103,11 @@ it.each(['每天上午八点整理工作晨报','每天上午八点整理工作�
     expect(composeRequest(text, 'UTC').draft.sources).toEqual(['calendar','todo']);
   });
 
+it.each(['晨报不要做了','取消晨报'])('取消晨报后按周报的通知要求改发 · %s', cancel => {
+  const {schedule} = composeRequest(cancel+'。每周五下午五点，把这周的日程和待办整理成工作周报，发到飞书，周报的定时任务通知改发到企微。','UTC');
+  expect(schedule).toMatchObject({weekdays:[5],time:'17:00',channel:'wecom'});
+});
+
 it.each(['日程提醒改发到企微','日程提醒以后改发到企微','日程提醒改发到企微即可','日程提醒改为通过企微发送',
   '日历提醒改发到企微','日程提醒都改发到企微','请把飞书的日程提醒改发到企微'])('单独改发日程提醒不会给待办周报添加资料 · %s', notice => {
   const {draft,schedule} = composeRequest('每周五下午五点，只用这周的待办整理成工作周报，发到飞书，'+notice+'。','UTC');
@@ -458,6 +463,8 @@ it.each([
   ['发到飞书，不读腾讯文档《日程提醒改发到飞书》。','feishu'],
   ['发到飞书，不读飞书《日程提醒改发到企微》文档。','feishu'],
   ['发到飞书，周报的定时任务通知改发到企微。','wecom'],
+  ['发到飞书，请把文字版晨报发到企微。','feishu'],
+  ['发到飞书，把文字版晨报发到企微。','feishu'],
   ['发到飞书，不读飞书文档《工作日安排》。','feishu'],
   ['发到飞书，不读飞书文档《工作日待办》。','feishu'],
   ['发到飞书，晨报的定时任务通知改发到企微。','feishu'],
