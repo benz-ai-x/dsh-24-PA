@@ -18,7 +18,7 @@ export interface DesktopScope {
 
 export interface DesktopItem {
   id: string;
-  kind: 'event' | 'todo' | 'brief' | 'note' | 'access';
+  kind: 'event' | 'todo' | 'brief' | 'note' | 'access' | 'goal';
   title: string;
   date?: string;
   time?: string;
@@ -140,7 +140,9 @@ function effects(step: DesktopStep): Effect[] {
 function validate(item: DesktopItem) {
   const day = item?.date;
   if (!item || Object.keys(item).some(name => !fields.has(name)) || !present(item.id) || !present(item.title)
-    || !['event', 'todo', 'brief', 'note', 'access'].includes(item.kind)
+    || !['event', 'todo', 'brief', 'note', 'access', 'goal'].includes(item.kind)
+    || (item.kind === 'goal' && (!['calendar', 'todo', 'weixin'].includes(item.title)
+      || !present(item.sourceId) || !present(item.quote) || !!item.target || bound(item)))
     || (day !== undefined && (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)
       || !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day))
     || [item.time, item.end].some(t => t !== undefined && (typeof t !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))

@@ -241,7 +241,7 @@ describe('官方连接器宿主线上的 CLI 供给', () => {
     expect(readinessItem(rt, 'vendor-cli').state).toBe('info');
     // Said from where the message says what is wrong, then the whole way; not "需处理：需要官方飞书插件提供的 lark-cli：…".
     const said = readinessItem(rt, 'vendor-cli').message;
-    expect(said).toContain('lark-cli：体验模式未启用飞书接入；登记飞书来源或切换到飞书模式前，需处理：当前实例未安装官方飞书插件（@deepseek-ai/dsh-feishu）。请安装官方飞书插件后重启宿主');
+    expect(said).toContain('lark-cli：体验模式未启用飞书接入；登记飞书来源或切换到飞书模式前，需处理：当前实例未安装官方飞书插件（@deepseek-ai/dsh-feishu）。请在宿主「插件」页安装后返回重新检查');
     expect(said).not.toContain('需处理：需要官方飞书插件提供的 lark-cli');
     // A bare name left in the row is told to delete it, not to install anything.
     const refused = await connectorLine({ config: { mode: 'demo' } });

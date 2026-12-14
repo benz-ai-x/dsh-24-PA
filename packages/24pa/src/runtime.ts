@@ -51,6 +51,7 @@ import { createRequire } from 'node:module';
 import { link, lstat, mkdir, mkdtemp, readdir, realpath, rmdir, stat, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, NativeScheduleService, SessionTitleService, AgentRegistry, ProfileContextService } from './host.js';
+import { installationHost, inspectComponents } from './installation.js';
 import { VendorClis, CliUnavailableError, CLI_SOURCE_LABELS, hasOfficialConnectors, unusableCli, type CliLocation, type PackageResolver, type VendorCli } from './cli-source.js';
 import type { ChannelCli } from './channel-deps.js';
 import { feishuAccessReport, wecomAccessReport, type AccessAccount } from './connector-account.js';
@@ -98,6 +99,7 @@ import { captureBusinessReads, IncompleteReadScope, unverifiedBusinessRead } fro
 import { acquireHostLock, type HostLock } from './lock.js';
 import { template, ConfigError, validateConfig, QWENNOTE_TOOL_PREFIX, QWENNOTE_TOOL_WILDCARD, VOLC_TTS_VOICES, noteParentToken, type PaConfig } from './config.js';
 import { appEvidence, appTools, checkWecomService } from './application-links.js';
+import { readAccess } from './read-access.js';
 import { qwennoteChannelState } from './local-tool-access.js';
 import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
 import { DEFAULT_LARK_PROFILE, runLarkCli, sendLarkAudioMessage } from './lark.js';
@@ -110,6 +112,7 @@ import { HandwritingPipeline } from './handwriting-pipeline.js';
 import { matchesMaterialRevision } from './note-trust.js';
 import { candidateParameters, materialFingerprint, qwenAccess, qwenReadObservation, type MaterialSource } from './material-draft.js';
 import { WecomChannels, WECOM_CALENDAR_ID, wecomRepeatRule, type WecomDiagnostics } from './wecom-channels.js';
+import { WecomIndependentRead, wecomReadStatus } from './wecom-independent-read.js';
 import { DigestService } from './digest-service.js';
 import { WorkPlanning } from './work-planning.js';
 import { captureWorkOwnerInput, workOwnerInputPrompt, type WorkOwnerInput } from './work-owner-input.js';
@@ -812,6 +815,12 @@ export class PaRuntime {
   }
 
   private readonly desktopConversation = new DesktopConversation();
+  private readonly independentRead = new WecomIndependentRead();
+
+  async wecomReadStatus() {
+    if (!this.config || !this.localSessionId || !this.repos || this.dbRef.kind !== 'sqlite') return wecomReadStatus();
+    return wecomReadStatus(this.repos.health, this.connectionVersion());
+  }
 
   async desktopWorkspace(input: Record<string, unknown>, agent?: DshAgent) {
     const sessionId = this.localSessionId;
@@ -836,21 +845,34 @@ export class PaRuntime {
         .map(({ id, name, domain, platform }) => ({ id, name, domain, platform })) : [];
       const scope = { workspaceId, sessionId, owner, db: this.dbRef, authority, timeZone, destinations, meetingDurationMinutes: sources.meetingDurationMinutes,
         planSessionId: this.accessSessionId ?? undefined, active };
+      const readWecom = (message?: { id: string; text: string }) => this.independentRead.run({
+        ...scope, health: this.repos!.health, sources: sources.entries, version: this.connectionVersion(),
+        ownerIdentity: () => this.wecomChannels.wecomOwnerUserid(true),
+        observe: identity => this.observeWecomIdentity(identity),
+        run: args => this.wecomChannels.wecomRun(args),
+      }, input, message);
       if (agent) {
         const proof = await this.captureOwnerInput(agent);
         if (proof?.kind !== 'session' || proof.messages.length !== 1 || proof.sourceId !== sessionId)
           throw new Error('请在当前电脑端会话单独说出要处理的事。');
+        if (String(input.action).startsWith('desktop_wecom_')) return readWecom(proof.messages[0]!);
         const result = await this.desktopConversation.run(scope, input, proof.messages[0]!);
         if (input.action !== 'desktop_list') return result;
         // Match the panel's passive evidence. Never ask a connector to sign
         // in or run a probe just to answer a question about current status.
-        const { readAt, proofs, connectors, connectorPackages, sources, changed, feishuChanged, minutes, schedules } =
+        const { readAt, proofs, connectors, connectorPackages, components, sources, changed, feishuChanged, minutes, schedules, access } =
           await this.applicationLinks(binding);
         active();
-        return { ...result, applications: { readAt, proofs, connectors, connectorPackages, sources,
+        return { ...result, applications: { readAt, proofs, connectors, connectorPackages, components, sources, access,
           changed, feishuChanged, minutes, schedules } };
       }
-      if (input.op === 'read') return this.desktopConversation.read(scope);
+      if (String(input.op).startsWith('wecom_')) return readWecom();
+      if (input.op === 'read') {
+        const state = await this.desktopConversation.read(scope);
+        const wecomRead = await wecomReadStatus(this.repos!.health, this.connectionVersion(), scope);
+        active();
+        return { ...state, wecomRead };
+      }
       if (input.op === 'preview' || input.op === 'confirm' || input.op === 'inspect') {
         const { op, id, requestId, expectedRevision, fingerprint, confirm } = input;
         if (typeof id !== 'string' || typeof requestId !== 'string' || requestId.startsWith('chat-') ||
@@ -1629,7 +1651,10 @@ export class PaRuntime {
     const requested = explicit && saved ? await realpath(explicit).catch(() => null) : explicit;
     if (explicit && saved && !requested) {
       this.configError = '找不到指定的工作区，请先恢复原文件夹或选择正确的文件夹。';
-    } else if (explicit && saved !== undefined && saved?.path !== requested) {
+    } else if (explicit && saved && saved.path !== requested) {
+      // A moved startup path must not silently supersede a prior ledger.
+      this.configError = '启动目录与原工作区不同，请先核对原目录，再选择要恢复的工作区。';
+    } else if (explicit && saved === null) {
       await this.bind(explicit, true);
     } else if (saved !== undefined) {
       try {
@@ -6758,6 +6783,29 @@ export class PaRuntime {
       nextSteps: [], detail }).catch(error => console.warn(`[pa24] 接入证据未保存：${(error as Error).message}`));
   }
 
+  private installationComponents() {
+    const supply = (id: VendorCli) => {
+      const item = this.findCli(id);
+      return item instanceof CliUnavailableError ? 'missing' : item.source;
+    };
+    return inspectComponents(this.ctx, { feishu: supply('lark'), wecom: supply('wecom') });
+  }
+
+  /** The installation panel also runs before a workspace is bound. It may only inspect the current instance. */
+  installation(binding: unknown) {
+    return this.executions.read(async () => {
+      if (binding !== this.workspaceBinding) throw new Error('工作区已切换，请刷新后重新选择。');
+      const setupState = this.setupState;
+      const originalPath = setupState === 'recovery' ? (await this.readSavedWorkspace().catch(() => null))?.path ?? null : null;
+      const active = this.db?.kind === 'sqlite' && this.repos ? await Promise.all([
+        this.repos.health.impacts(), this.repos.health.unsettledWrites(), this.repos.skillRuns.hasUnsettled(),
+      ]).then(([impact, writes, skills]) => ({ work: impact.work, outbox: impact.outbox, writes, skills })) : null;
+      const components = await this.installationComponents();
+      return { workspaceBinding: this.workspaceBinding, setupState, originalPath, active, components,
+        ...installationHost(this.ctx), checkedAt: nowIso() };
+    });
+  }
+
   applicationLinks(binding: unknown) {
     return this.executions.run(async () => {
       this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
@@ -6771,14 +6819,14 @@ export class PaRuntime {
         return kind === 'morning' || kind === 'evening'
           ? [{ id: row.id, title: row.title, goal: kind === 'morning' ? 'brief' : 'review', active: row.status === 'active' }] : [];
       });
-      const supply = (id: VendorCli) => {
-        const item = this.findCli(id);
-        return item instanceof CliUnavailableError ? 'missing' : item.source;
-      };
-      return { workspaceBinding: this.workspaceBinding, configVersion: health.configVersion, readAt: health.readAt,
+      const components = await this.installationComponents();
+      const evidence = appEvidence(health, catalog);
+      const access = readAccess({ config, evidence, components, independent: await this.wecomReadStatus() });
+      this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
+      return { workspaceBinding: this.workspaceBinding, configVersion: health.configVersion, readAt: health.readAt, access,
         schedules, preferenceKey: this.backupWorkspaceId ? hash(JSON.stringify([this.backupWorkspaceId, config.ownerOpenId])) : null,
-        connectorPackages: this.vendorClis.connectors(), connectors: { feishu: supply('lark'), wecom: supply('wecom') },
-        ...appEvidence(health, catalog), ...appTools(this.ctx, config, this.extraToolResolution?.active, lastRead?.state === 'unverified' ? null : lastRead) };
+        components, connectorPackages: this.vendorClis.connectors(), connectors: { feishu: components.feishu.cli, wecom: components.wecom.cli },
+        ...evidence, ...appTools(this.ctx, config, this.extraToolResolution?.active, lastRead?.state === 'unverified' ? null : lastRead) };
     });
   }
 
@@ -6806,7 +6854,13 @@ export class PaRuntime {
   async healthSnapshot(binding?: unknown): Promise<unknown> {
     if (binding !== undefined) this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
     if (!this.repos || !this.config) throw new Error('尚未绑定工作区。');
-    return this.connectionHealth.snapshot();
+    const current = this.workspaceBinding;
+    const snapshot = await this.connectionHealth.snapshot();
+    if (this.dbRef.kind !== 'sqlite') return snapshot;
+    const { access } = await this.applicationLinks(current);
+    this.assertWorkspaceBinding(current);
+    if (snapshot.configVersion !== this.connectionVersion()) throw new Error('配置已变化，请重新读取接入判断。');
+    return { ...snapshot, access };
   }
 
   async checkHealth(input: Record<string, unknown>): Promise<unknown> {

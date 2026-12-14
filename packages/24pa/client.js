@@ -129,6 +129,10 @@ window.__ModuleLoader__.load({
       .pa24 details{border-top:1px solid var(--pa-line);margin-top:16px;padding-top:10px}.pa24 summary{cursor:pointer;color:var(--pa-muted);font-size:12px;min-height:32px;padding:5px 0}.pa24 pre{padding:14px;border:1px solid var(--pa-line);border-radius:10px;background:var(--pa-soft);white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto;font:11px/1.75 ui-monospace,SFMono-Regular,Consolas,monospace;margin:10px 0 0}
       .pa24-starting .pa24-wrap{max-width:940px}
       .pa24-starting :is(.pa24-footer,.pa24-tabs,.pa24-tagline){display:none}
+      .pa24-install{border-radius:16px;border:1px solid var(--pa-line);background:var(--pa-surface);padding:12px 18px;margin:14px 0;overflow-wrap:anywhere}
+      .pa24-install small,.pa24-install-row>span{color:var(--pa-muted);font-size:13px}
+      .pa24-install-row{display:grid;grid-template-columns:minmax(90px,18%) minmax(0,1fr) auto;gap:12px;align-items:center;padding:11px 0;border-top:1px solid var(--pa-line)}
+      .pa24-install-row small{display:block;margin-top:4px}.pa24-install p{margin:12px 0}.pa24-install [aria-expanded=true] svg:last-child{transform:rotate(90deg)}
       .pa24-quick{max-width:860px;margin:clamp(28px,6vh,84px) auto 16px}
       .pa24-hub{display:grid;grid-template-columns:minmax(218px,27%) minmax(0,1fr);align-items:start;gap:20px;margin:18px 0}
       .pa24-hub-menu{display:grid;gap:8px}.pa24 .pa24-hub-menu button{justify-content:flex-start;padding:14px 16px;gap:14px;text-align:left;border-radius:16px}
@@ -1351,10 +1355,10 @@ window.__ModuleLoader__.load({
                 : L('在 dsh 添加服务器目录，再选择绑定。空目录首次绑定时生成 AGENTS.md。', 'Add the server directory in dsh, then bind. An empty directory gets an AGENTS.md on first bind.')),
               h('label', { style: { display: 'block', margin: '18px 0 12px' } },
                 h('span', { className: 'pa24-meta' }, L('选择 dsh 工作区', 'Choose a dsh workspace')),
-                h('select', { value: path, onChange: e => onPathChange(e.target.value), style: { marginTop: 6 } },
+                h('select', { 'data-testid': 'install-folder', value: path, onChange: e => onPathChange(e.target.value), style: { marginTop: 6 } },
                   h('option', { value: '' }, L('选择一个工作区…', 'Pick a workspace…')),
                   (snapshot.availableWorkspaces || []).map(w => h('option', { value: w.path, key: w.id }, w.title + ' · ' + w.path)))),
-              button('folder', L('绑定所选工作区', 'Bind selected workspace'), () => rpc('action', { type: 'workspace.bind', path, workspaceBinding: snapshot.workspaceBinding }), { disabled: busy || !path, className: 'pa24-primary' }),
+              button('folder', L('绑定所选工作区', 'Bind selected workspace'), () => rpc('action', { type: 'workspace.bind', path, workspaceBinding: snapshot.workspaceBinding }), { disabled: busy || !path, className: 'pa24-primary', 'data-testid': 'install-bind' }),
               h('div', { className: 'pa24-helper' }, L('当前目录', 'Current directory'), h('p', { className: 'pa24-meta' }, workspace ? workspace.path : L('未绑定', 'Not bound')))),
             h('section', { className: 'pa24-card' },
               sectionHead('code', L('当前生效配置', 'Effective configuration'), L('配置保存在工作区；密钥另存于工作区密钥库、服务器环境，或宿主「插件」页登录的账号。', 'Configuration lives in the workspace; credentials use its secret store, the server environment, or the account signed in on the host\'s Plugins page.'),
@@ -1522,6 +1526,7 @@ window.__ModuleLoader__.load({
             } }, L('返回工作区', 'Back to workspace')),
             h(ConfigFormDetail, { key: helpers.state.workspaceBinding, helpers, maintenance: true, onDirtyChange: setDirty }));
           return h('div', null,
+            h(InstallationCheck, { state: helpers.state, offline: helpers.offline, initiallyOpen: helpers.state.setupState === 'recovery' }),
             h(ConfigurationEvidence, { state: helpers.state }),
             h('button', { type: 'button', className: 'pa24-quiet', onClick: () => setMaintenance(true) }, L('维护配置', 'Maintain configuration')),
             h(WorkspaceCards, { snapshot: helpers.state, busy: helpers.busy, button: wButton, openRobot: helpers.openRobot, openConfig: () => helpers.openCard('config'), path, onPathChange: setPath }),
@@ -1940,6 +1945,7 @@ window.__ModuleLoader__.load({
               h('option', { value: 'all' }, L('全部模块', 'All modules')), Object.entries(scopeNames).map(([value, label]) => h('option', { key: value, value }, label)))),
               h('button', { type: 'button', disabled: busy, onClick: () => void run(async () => { const result = await rpc('action', { type: 'health.check', workspaceBinding: binding, ...(scope === 'all' ? {} : { scopes: [scope] }) }); return L('只读检查已完成，实际覆盖 ', 'Read-only check completed; covered ') + result.evidence.length + L(' 项证据。', ' evidence items.'); }) }, busy ? L('处理中…', 'Working…') : L('执行只读检查', 'Run read-only check'))),
             data && h('p', { className: 'pa24-meta' }, L('当前配置版本：', 'Current config version: ') + data.configVersion?.slice(0, 16) + ' · ' + L('读取时间：', 'Read at: ') + date(data.readAt, tzOf(state))),
+            data && h(ReadAccess, { data, app: platform, tz: tzOf(state) }),
             rows.map(saved => {
               const owner = data.identity;
               const row = { ...saved, identityChanged: owner?.changed || [owner?.accepted_at, owner?.observed_at].some(at => Date.parse(at) > Date.parse(saved.checkedAt)) };
@@ -5153,6 +5159,99 @@ window.__ModuleLoader__.load({
 
         // Only use the host's registered navigation service. Opening a plugin never grants access.
         const pluginNavigation = () => ctx.get?.('pluginNavigation');
+        const componentLabel = state => ({
+          missing: L('未安装', 'Not installed'), disabled: L('已安装，尚未启用', 'Installed, disabled'),
+          pending: L('已安装，待加载', 'Installed, waiting to load'), failed: L('已安装，加载失败', 'Installed, load failed'),
+          incompatible: L('版本或系统不兼容', 'Incompatible version or system'), broken: L('需修复', 'Repair needed'),
+          loaded: L('组件已加载', 'Loaded'),
+        }[state] || L('加载状态待核对', 'Load state unknown'));
+        const componentHint = row => {
+          if (row?.cli === 'config' || row?.cli === 'path') return L('已使用单独配置的程序。官方插件状态单列。', 'A separate command is configured. Plugin status is shown independently.');
+          switch (row?.state) {
+            case 'loaded': return L('登录和授权另行核对。', 'Check sign-in and access separately.');
+            case 'missing': return L('用到这个应用时，再去 DSH 插件页安装。', 'Install from DSH Plugins when needed.');
+            case 'disabled': return L('在 DSH 插件页确认启用，再返回检查。', 'Enable in DSH Plugins and check again.');
+            case 'pending': return row.hmr
+              ? L('稍后重新检查。仍未加载时，请维护人核对该实例的插件状态。', 'Check again shortly. If still pending, ask the operator to review this profile.')
+              : L('该实例只在启动时加载。请维护人核对在办事项，取得中断许可后按原方式重启 DSH。', 'This profile loads at startup. Ask the operator to check ongoing work, obtain approval, then restart DSH as before.');
+            case 'failed': return row.reload
+              ? L('请在 DSH 插件页查看原因，修复后重试加载。', 'Check DSH Plugins, fix the issue and retry loading.')
+              : L('请维护人核对当前实例的加载错误。需要重启时另行确认。', 'Ask the operator to check loading errors. Restart requires separate approval.');
+            case 'incompatible': return L('请维护人核对当前 DSH、插件版本和操作系统。', 'Ask the operator to verify the DSH version, plugin and operating system.');
+            case 'broken': return L('请核对已安装的组件、依赖和可执行文件。', 'Check installed files, dependencies and executable.');
+            default: return L('请在 DSH 插件页核对后再检查。', 'Check in DSH Plugins, then refresh here.');
+          }
+        };
+
+        function InstallationCheck({ state, offline, proceed, initiallyOpen = false }) {
+          const [open, setOpen] = React.useState(initiallyOpen);
+          const [check, setCheck] = React.useState(null);
+          const [revision, refresh] = React.useReducer(n => n + 1, 0);
+          const binding = state.workspaceBinding ?? null;
+          React.useEffect(() => {
+            if (!open || offline) return;
+            const request = new AbortController();
+            setCheck(null);
+            rpc('installation', { workspaceBinding: binding }, request.signal).then(data => {
+              if (!request.signal.aborted) setCheck(data?.workspaceBinding === binding && data?.setupState === state.setupState ? data : false);
+            }, () => { if (!request.signal.aborted) setCheck(false); });
+            return () => request.abort();
+          }, [open, revision, offline, binding, state.setupState, state.setupToken]);
+          React.useEffect(() => {
+            if (!open) return;
+            const refreshOnReturn = () => { if (!document.hidden) refresh(); };
+            window.addEventListener('focus', refreshOnReturn);
+            document.addEventListener('visibilitychange', refreshOnReturn);
+            return () => {
+              window.removeEventListener('focus', refreshOnReturn);
+              document.removeEventListener('visibilitychange', refreshOnReturn);
+            };
+          }, [open]);
+          const current = check && !offline && check.workspaceBinding === binding && check.setupState === state.setupState ? check : null;
+          const row = (id, label, text, hint, action) => h('div', { className: 'pa24-install-row', 'data-testid': 'install-' + id, key: id },
+            h('span', null, label), h('div', null, h('b', null, text), hint && h('small', null, hint)), action);
+          const pluginRow = (app, label) => {
+            const item = current.components[app];
+            const nav = pluginNavigation();
+            const useList = item.state === 'missing' || !nav?.openBundle;
+            const go = useList ? nav?.openList && (() => nav.openList()) : () => nav.openBundle('@deepseek-ai/dsh-' + app);
+            const install = item.state === 'missing' && item.cli === 'missing';
+            const caption = install ? L('前往插件安装', 'Find plugin') : item.reload ? L('查看并重试', 'Review and retry') : L('查看插件', 'View plugin');
+            return row(app, label, componentLabel(item.state) + (item.version ? ' · ' + item.version : ''), componentHint(item),
+              go && h('button', { type: 'button', onClick: go, 'data-testid': 'install-plugin-' + app }, caption));
+          };
+          const active = current?.active;
+          const pending = active && (active.work || active.writes || active.outbox || active.skills);
+          const checked = current && h(React.Fragment, null,
+            row('host', L('当前实例', 'DSH profile'), [current.profile || L('实例名待核对', 'Unknown profile'), current.version].filter(Boolean).join(' · '),
+              current.compatibility === 'compatible' ? L('DSH 和24私助版本匹配', 'DSH and 24PA versions match')
+                : current.compatibility === 'incompatible' ? L('版本不兼容。请维护人核对后再继续。', 'Incompatible versions. Ask the operator to check before continuing.') : L('版本兼容性待核对', 'Version compatibility unknown')),
+            row('model', L('对话模型', 'Chat model'), current.model === 'registered' ? L('已登记，尚未试用', 'Provider registered, untested')
+              : current.model === 'missing' ? L('未发现模型服务', 'No model provider') : L('待核对', 'Unknown'),
+              current.model === 'missing' ? L('需要对话时在 DSH 设置中配置模型。', 'Set up a model in DSH Settings for chat.') : L('本次检查不会发送模型请求。', 'This check sends no model requests.')),
+            row('workspace', L('工作区', 'Workspace'), state.workspace ? L('继续使用原工作区', 'Use existing workspace')
+              : state.setupState === 'new' ? L('待你确认创建 · SQLite', 'Awaiting confirmation · SQLite') : L('先恢复原工作区', 'Recover original workspace'),
+              state.workspace?.path || current.originalPath || state.setupDirectory),
+            h('p', { className: 'pa24-meta' }, L('按需连接。安装、登录和授权分别由你确认。', 'Optional connections. Confirm installation, sign-in and permissions separately.')),
+            pluginRow('wecom', L('企业微信', 'WeCom')), pluginRow('feishu', L('飞书', 'Feishu')),
+            pending ? h('p', { className: 'pa24-note', 'data-testid': 'install-impact' }, L('存在未结工作。交办 ' + active.work + ' 项，写入 ' + active.writes + ' 项，投递 ' + active.outbox + ' 项。', 'Unsettled work. Requests ' + active.work + ', writes ' + active.writes + ', deliveries ' + active.outbox + '. '),
+              active.skills && L('还有技能正在运行。', 'Skill runs are open. '),
+              L('中断可能导致结果未知，请先核对回执，暂缓重载。', 'Interruption may leave results unknown. Check receipts and defer reloading.'))
+              : h('p', { className: 'pa24-meta' }, L('若 DSH 提示重启，请维护人核对在办工作，取得你的许可后按原方式重启。回来后重新检查。', 'If DSH requires a restart, ask the operator to check ongoing work and get your approval first. Return here and check again.')),
+            proceed && current.compatibility !== 'incompatible' && h('button', { type: 'button', className: 'pa24-primary', onClick: proceed, 'data-testid': 'install-continue' },
+              state.workspace ? L('继续使用原工作区', 'Continue in this workspace') : L('先使用本地功能', 'Start locally')));
+          return h('section', { className: 'pa24-install' },
+            h('div', { className: 'pa24-row pa24-between' },
+              h('button', { className: 'pa24-quiet', type: 'button', 'aria-expanded': open, 'data-testid': 'install-open', onClick: () => setOpen(!open) },
+                icon('pulse'), L('安装并开始', 'Install and start'), icon('arrow', { width: 14, height: 14 })),
+              open ? h('button', { type: 'button', 'data-testid': 'install-refresh', disabled: offline || check === null, onClick: refresh },
+                icon('refresh'), L('重新检查', 'Check again'))
+                : h('small', null, L('核对 DSH、模型、工作区和组件', 'Check DSH, model, workspace and plugins'))),
+            open && h('div', { 'data-testid': 'install-check' }, checked || h('p', { role: check === false ? 'alert' : 'status' }, offline
+              ? L('连接已断开，重新连接后再检查。', 'Offline. Reconnect to check again.')
+              : check === false ? L('暂时无法核对，请重试。', 'Cannot check now. Please retry.') : L('正在核对当前实例…', 'Checking this instance…'))));
+        }
+
         function useApplicationLinks(helpers) {
           const { state, workspace, offline } = helpers;
           const workspaceBinding = state.workspaceBinding, configVersion = workspace.configVersion;
@@ -5213,6 +5312,74 @@ window.__ModuleLoader__.load({
         };
         const sourceLabel = row => !row.legacy ? row.name : (row.platform === 'feishu' ? L('飞书', 'Feishu ') : L('企微', 'WeCom ')) +
           (row.domain === 'todo' ? L('待办', 'tasks') : L('日历', 'calendar'));
+        function accessReason(row) {
+          return ({
+            role: L('来源已核验，只需开放工作角色。', 'Source verified. Enable only this role.'),
+            ready: L('可读取，办理时会复核权限。', 'Ready to read. Access is checked at execution.'),
+            demo: L('已选来源。体验模式限制常规读取。', 'Source selected. Demo mode limits regular reads.'),
+            changed: L('本人或应用已变更，请核对原绑定。', 'Account or app changed. Review the original binding.'),
+            expired: L('授权已到期，请只续期本项。', 'Access expired. Renew this scope only.'),
+            denied: L('本项未获授权，请在官方应用中核对。', 'Permission denied. Review this scope in the official app.'),
+            component: L('组件尚不可用，先核对安装和加载。', 'Check the connector installation and loading status.'),
+            identity: L('本人身份核验失败，请核对当前账号。', 'Check the current account identity.'),
+            service: L('来源核验失败，仅重查此项。', 'Source check failed. Retry just this scope.'),
+            recheck: L('单次读取依据已失效，请重新核对。', 'Review the one-time read again.'),
+            oneRead: L('上次单次读取已核验，未开放常规权限。', 'Last one-time read verified. Regular access unchanged.'),
+            confirmed: L('已确认单次范围，读取时复核身份。', 'Scope confirmed. Identity is checked at read time.'),
+            stale: L('旧证据已失效，请重新核对此来源。', 'Evidence is out of date. Check this source again.'),
+            unchecked: L('已登记，尚未核验读取。', 'Registered. Read access has not been checked.'),
+            unselected: L('常规来源未选择。', 'No regular source selected.'),
+          })[row.reason];
+        }
+        function EnableReadRole({ helpers, row }) {
+          const [preview, setPreview] = React.useState(false);
+          const [busy, setBusy] = React.useState(false), [error, setError] = React.useState('');
+          const { workspace, state, offline } = helpers;
+          const patch = { enabledWorkers: [...workspace.config.enabledWorkers, row.role] };
+          const impact = useConfigurationImpact(state.workspaceBinding, patch, [], preview);
+          const role = row.domain === 'calendar' ? L('日程', 'Calendar') : L('待办', 'Tasks');
+          const submit = async () => {
+            if (busy || !impact.data?.version || impact.data.pendingSavedChanges) return;
+            setBusy(true);
+            try {
+              const saved = await rpc('action', { type: 'workspace.config-update', workspaceBinding: state.workspaceBinding,
+                expectedConfigHash: workspace.sourceHash, expectedImpactVersion: impact.data.version, config: patch });
+              if (!saved.workspace.config.enabledWorkers.includes(row.role)) throw Error();
+              await helpers.refresh();
+              setPreview(false);
+            } catch {
+              setError(L('设置已变化或未能回读。请刷新后重新核对。', 'Settings changed or could not be read back. Refresh before trying again.'));
+              setPreview(false);
+            } finally { setBusy(false); }
+          };
+          return h('div', { className: 'pa24-row' },
+            error && h('span', { role: 'alert' }, error),
+            !preview ? h('button', { type: 'button', disabled: offline, 'data-testid': 'access-preview-' + row.sourceId,
+              onClick: () => { setError(''); setPreview(true); } }, L('预览开放', 'Review role') + ' · ' + role)
+              : h(React.Fragment, null,
+                h('p', null, L('仅开放工作区的', 'Enable only the workspace role for ') + role +
+                  L('角色。所有原来源和权限保持不变。写入仍需另行确认，不开提醒、推送或计划。',
+                    '. Sources and permissions stay unchanged. Writes require separate confirmation. No reminders, notifications or schedules.')),
+                h(ConfigurationImpact, { impact }),
+                h('button', { type: 'button', disabled: offline || busy || !impact.ready || impact.data?.pendingSavedChanges,
+                  onClick: submit, 'data-testid': 'access-enable-' + row.sourceId }, L('确认开放', 'Enable role')),
+                h('button', { type: 'button', disabled: busy, onClick: () => setPreview(false) }, L('取消', 'Cancel'))));
+        }
+        function ReadAccess({ data, app, helpers, compact, tz }) {
+          const rows = (data.access || []).filter(row => (!app || row.platform === app)
+            && (row.sourceId || row.independent?.checkedAt));
+          if (!rows.length) return null;
+          return h('div', { 'data-testid': 'read-access-' + (app || 'all') }, rows.map(row => {
+            const name = row.domain === 'calendar' ? L('日程', 'Calendar') : L('待办', 'Tasks');
+            const key = row.sourceId || row.platform + row.domain;
+            const at = row.independent?.checkedAt || row.checkedAt || row.service?.checkedAt;
+            return h('div', { key, className: 'pa24-meta' },
+              h('strong', null, row.name || name), ' · ', accessReason(row),
+              !compact && at && h('small', null, ' · ', date(at, tz)),
+              !compact && helpers && row.reason === 'role' && h(EnableReadRole, { key: helpers.workspace.sourceHash, helpers, row }));
+          }));
+        }
+
         function Applications({ helpers }) {
           const links = useApplicationLinks(helpers);
           const { state, openCard, workspace, offline, detailPreset } = helpers;
@@ -5299,10 +5466,10 @@ window.__ModuleLoader__.load({
                   minutes.configured && !minutes.mounted ? L('请核对宿主中的听记连接，由本人完成浏览器授权后重新打开本地会话。', 'Check the QwenNote connection in the host. After authorization, reopen local chat.') : ''),
                   line(L('最近一次读取', 'Last read'), minutes, '', button('minutes', L('查看听记', 'View minutes'), () => openCard('qwennote')))),
                 app === 'docs' && line(L('腾讯文档服务', 'Tencent Docs service'), docsState, '', plugin('tencent-docs', !!docs.server)),
-                active && h('details', { open: mode && registered.length > 0 },
-                  h('summary', null, L('已启用的来源', 'Enabled sources') + ' · ' + (mode ? registered.length : 0)),
-                  mode && registered.map(item => line(sourceLabel(item), item, sourceRights(item),
-                    action('source:' + item.id), item.id)),
+                active && h('details', { open: registered.length > 0 },
+                  h('summary', null, L('已选择的来源', 'Selected sources') + ' · ' + registered.length),
+                  registered.map(item => line(sourceLabel(item), item, sourceRights(item),
+                    mode && action('source:' + item.id), item.id)),
                   button('sources', L('管理来源', 'Manage sources'), () => openCard('config', null, { section: 'sources' }))),
                 receipt && (receipt.scope.startsWith(app + '.') || registered.some(item => receipt.scope === 'source:' + item.id)) && accessFeedback(receipt),
                 h('div', { className: 'pa24-hub-info' },
@@ -5468,6 +5635,9 @@ window.__ModuleLoader__.load({
           const progress = (label, next) => ({ label, next, access, identity });
           if (access?.paused) return progress(L('已暂缓', 'Deferred'), L('草稿保留，准备好后继续。', 'Drafts kept. Resume when ready.'));
           if (!channel) return progress(L('尚未核验', 'Not checked'), L('重新读取接入记录。', 'Reload connection records.'));
+          const component = data.components?.[app];
+          if (component && (channel === 'missing' || channel === 'official' && component.state !== 'loaded'))
+            return progress(componentLabel(component.state), componentHint(component));
           if (channel === 'missing') return installed
             ? progress(L('已安装，组件不可用', 'Installed, CLI unavailable'), L('检查官方插件及命令行配置，修复后重启宿主。', 'Check plugin and CLI settings. Restart the host after repair.'))
             : progress(L('未找到组件', 'Connector missing'), L('先在 DSH 安装官方插件并重启宿主。', 'Install the official plugin in DSH and restart the host.'));
@@ -5476,6 +5646,8 @@ window.__ModuleLoader__.load({
             L('请先修复官方插件，再重新核验身份。', 'Repair the official plugin before checking identity again.'));
           if (identity.state === 'expired') return progress(appStateText(identity.state),
             L('本人在官方插件续期后，回到这里重新核验身份。', 'Renew in the official plugin, then verify your identity here.'));
+          const known = data.access?.find(row => row.platform === app && ['ready', 'role', 'oneRead', 'demo'].includes(row.reason));
+          if (identity.state !== 'verified' && known) return progress(L('已保存分项记录', 'Scope records available'), accessReason(known));
           if (identity.state !== 'verified') return progress(
             identity.state && identity.state !== 'unchecked' ? appStateText(identity.state)
               : channel === 'official' ? L('已安装，待核验身份', 'Installed, verify identity') : L('已配置，待核验身份', 'Configured, verify identity'),
@@ -5504,16 +5676,99 @@ window.__ModuleLoader__.load({
               compact && h('button', { type: 'button', className: 'pa24-quiet', onClick: () => helpers.openApps(app),
                 'aria-label': L('查看' + name + '接入详情', 'View ' + name + ' details') }, L('详情', 'Details'), icon('arrow', { width: 13, height: 13 }))),
             h('p', null, next),
+            h(ReadAccess, { data, app, helpers, compact, tz: helpers.tz }),
             h('div', { className: 'pa24-row pa24-between' },
               identity.checkedAt && h('small', null, L('身份核验于 ', 'Identity checked ') + date(identity.checkedAt, helpers.tz)),
               access && helpers.adjust && h('button', { type: 'button', className: 'pa24-quiet', disabled: helpers.sending || !!helpers.busy || helpers.offline,
                 'data-testid': 'access-toggle-' + app, onClick: () => helpers.adjust(access, { paused: !access.paused }) },
                 access.paused ? L('继续接入', 'Resume setup') : L('稍后接入', 'Set up later'))));
         }
+        function WecomRead({ helpers, service, goalId, onResult, receiptsOnly }) {
+          const { state, offline, desktop } = helpers;
+          const binding = state.workspaceBinding;
+          const [busy, setBusy] = React.useState(false), [offer, setOffer] = React.useState(null);
+          const [organization, setOrg] = React.useState(''), [problem, setProblem] = React.useState('');
+          const [revoking, setRevoking] = React.useState(false);
+          const request = React.useRef(null);
+          React.useEffect(() => {
+            setOffer(null); setOrg(''); setProblem(''); setRevoking(false); setBusy(false);
+            return () => { request.current?.abort(); request.current = null; };
+          }, [binding, service, goalId, helpers.workspace.configVersion]);
+          const evidence = desktop?.wecomRead || {};
+          const domains = service ? [service] : ['calendar', 'todo'];
+          const title = key => key === 'calendar' ? L('今天的企微日程', 'Today’s WeCom calendar') : L('企微待办', 'WeCom tasks');
+          const action = async (op, args) => {
+            if (request.current || !binding || offline) return;
+            const controller = request.current = new AbortController();
+            setBusy(true); setProblem('');
+            try {
+              const result = await rpc('desktop.change', { workspaceBinding: binding, op, goalId, ...args }, controller.signal);
+              if (controller.signal.aborted) return;
+              if (result.state === 'confirmation') {
+                setOffer(result); setOrg(result.organization || '');
+                return;
+              }
+              setOffer(null); setOrg(''); setRevoking(false);
+              if (result.state === 'blocked') setProblem(L(result.nextStep,
+                ({ changed:'The person or bot changed. Review the original connection.', identity:'Check your account and bot in the WeCom plugin.',
+                  source:'Check the registered scope and access in Sources.', connectorUnavailable:'Check the official WeCom connector.' })[result.reason]
+                  || appStateText(result.reason)));
+              if (result.service) onResult?.(result.service, result);
+              await helpers.observe?.();
+            } catch {
+              if (!controller.signal.aborted) {
+                setOffer(null);
+                setProblem(L('本次结果未核实。请查看原记录，再核对本人、组织与来源。', 'Result unconfirmed. Check the original record, account, organization and source.'));
+                await helpers.observe?.();
+              }
+            } finally {
+              if (controller === request.current) { request.current = null; setBusy(false); }
+            }
+          };
+          const button = (label, id, click, props = {}) => h('button', { type: 'button', onClick: click, disabled: offline || busy,
+            'data-testid': 'wecom-read-' + id, ...props }, label);
+          const confirm = () => action('wecom_confirm', { previewId: offer.previewId, organization: organization.trim(), confirm: true });
+          function receipt(key) {
+            const entry = evidence[key], result = entry?.result;
+            if (!result || goalId && goalId !== entry.goalId || entry.state !== 'verified') return null;
+            return h('details', { key, open: true, 'data-testid':'wecom-read-result' },
+              h('summary', null, title(key), ' · ', result.complete ? L('已核对', 'Checked') : L('部分结果', 'Partial'), ' · ', result.items.length),
+              h('small', null, result.source.name, ' · ', date(result.checkedAt, result.timeZone), ' · ', result.timeZone),
+              result.items.length ? h('ul', null, result.items.map(row =>
+                h('li', { key: row.id }, row.allDay ? L('全天', 'All day') : row.start ? date(row.start, result.timeZone)
+                  : row.dueAt ? date(row.dueAt, result.timeZone) : row.dueDate || '', ' ', row.title))) :
+                result.complete && h('p', null, L('已查完所选范围，没有匹配事项。', 'No matches in the checked scope.')),
+              !result.complete && h('p', null, L(result.reason || '查询范围不完整。', 'Coverage is incomplete. Check the original source.')));
+          }
+          if (receiptsOnly) return domains.map(receipt);
+          return h('div', { className:'pa24-progress-row', 'aria-busy': busy, 'data-testid': 'wecom-independent-read' },
+            !service && h('strong', null, L('仅查企业微信', 'Read from WeCom only')),
+            offer ? h('div', { 'data-testid':'wecom-read-preview' },
+              h('p', null, title(offer.service), ' · ', offer.source.name, ' · ', offer.source.filter, ' · ', offer.date, ' · ', offer.timeZone),
+              h('p', null, offer.name, ' · ', offer.ownerId, ' · ', offer.authority),
+              h('label', null, L('请在企业微信核对所属组织并填写全名', 'Check the organization in WeCom and enter its name'),
+                h('input', { value: organization, readOnly: !!offer.organization, maxLength: 100,
+                  'data-testid':'wecom-read-organization', onChange: event => setOrg(event.target.value) })),
+              h('p', null, L('组织由你核对。仅开放本次只读查询，不改原设置，不写入或推送。', 'You confirm the organization. This single read leaves all settings and records unchanged. It sends nothing.')),
+              h('div', { className:'pa24-row' }, button(L('确认本人、组织并读取', 'Confirm account and read'), 'confirm', confirm,
+                { disabled: busy || offline || !organization.trim(), className:'pa24-primary' }),
+                button(L('取消', 'Cancel'), 'cancel', () => { setOffer(null); setOrg(''); }))) :
+              h('div', { className:'pa24-row' }, domains.map(key => button(L('查', 'Check ') + title(key), key,
+                () => action('wecom_preview', { service:key }), { key }))),
+            h('div', { role:'status' }, busy ? L('正在核对…', 'Checking…') : problem),
+            problem && h('button', { type:'button', className:'pa24-quiet', onClick:() => helpers.openApps('wecom') }, L('检查企微接入', 'Check WeCom setup')),
+            domains.map(receipt),
+            !service && Object.values(evidence).some(e => e.checkedAt) && (revoking ?
+              h('div', null, h('p', null, L('清除本地独立读取确认和结果。官方账号与原计划保持不变。', 'Clear the local read confirmation and results. The account and existing schedules stay unchanged.')),
+                button(L('确认清除', 'Confirm reset'), 'revoke-confirm', () => action('wecom_revoke', { confirm:true })),
+                button(L('保留', 'Keep'), 'revoke-cancel', () => setRevoking(false))) :
+              button(L('撤回本地只读确认', 'Clear local read confirmation'), 'revoke', () => setRevoking(true), { className:'pa24-quiet' })));
+        }
         function DesktopConnections({ helpers, compact }) {
           const { wait, data } = useApplicationLinks(helpers);
           return h('section', { className: 'pa24-card pa24-progress', 'data-testid': 'desktop-connections' },
             h('h2', null, L('环境与接入', 'Environment & connections')),
+            h(WecomRead, { helpers, key: helpers.state.workspaceBinding }),
             wait || ['feishu', 'wecom'].map(app => h(ConnectionProgress, { helpers, data, app, compact, key: app })));
         }
         function EnvironmentStatus({ helpers, data }) {
@@ -5732,6 +5987,7 @@ window.__ModuleLoader__.load({
             intro(workspace ? L('快速开始', 'Quick start') : L('欢迎使用24私助', 'Welcome to 24PA'),
               L('先从哪件事开始？', 'What would you like to do first?'),
               L('选一件试试。以后随时可以换，其他应用也可以稍后再连。', 'Pick one to try. You can change your mind and connect apps later.')),
+            h(InstallationCheck, { state, offline, key: state.workspaceBinding || state.setupToken, proceed: workspace ? close : () => choose('chat') }),
             h('div', { className: 'pa24-goals' }, goals.map(row =>
               h('button', { type: 'button', key: row.id, className: 'pa24-goal pa24-tone-' + row.tone, 'data-testid': 'quick-goal-' + row.id, onClick: () => choose(row.id) },
                 tile(row.icon, row.tone), h('b', null, row.label), h('small', null, row.hint), icon('arrow', { width: 17, height: 17 })))),
@@ -5972,7 +6228,7 @@ window.__ModuleLoader__.load({
               empty('folder', 'amber', unavailable ? L('助理暂不可用', 'Assistant unavailable') : L('恢复你的工作区', 'Recover your workspace'),
                 unavailable ? L('正在准备服务。如果仍未就绪，请刷新或检查服务状态。', 'Preparing the service. Refresh or check its status if this continues.')
                   : L('请选择原来的文件夹，找回之前的设置和记录。', 'Choose your previous folder to recover your settings and records.'),
-                h('button', { type: 'button', className: 'pa24-primary', onClick: () => helpers.openCard(unavailable ? 'healthcheck' : 'workspace') },
+                h('button', { type: 'button', className: 'pa24-primary', 'data-testid': 'install-recovery', onClick: () => helpers.openCard(unavailable ? 'healthcheck' : 'workspace') },
                   unavailable ? L('查看服务状态', 'Check service status') : L('选择原文件夹', 'Choose original folder'))));
           }
           const { calendar, todos, runs, review, problem } = homeData(extra);

@@ -82,7 +82,7 @@ beforeEach(async () => {
   }));
   let module, Panel; win.__ModuleLoader__ = { load: value => { module = value; } };
   new Function('window', 'document', 'navigator', await readFile(new URL('../../client.js', import.meta.url), 'utf8'))(win, win.document, win.navigator);
-  module.factory(name => { if (name !== 'react') throw Error(name); return React; }).apply({ effect: fn => fn(),
+  module.factory(name => { if (name !== 'react') throw Error(name); return React; }).apply({ effect: fn => fn(), get: service => service === 'pluginNavigation' ? win.installNavigation : undefined,
     locale: { register: () => () => {}, bind: () => key => key, resolveText: ({ zh, en }) => language === 'en' ? en : zh, subscribe: listener => { localeListener = listener; return () => {}; }, getSnapshot: () => localeSnapshot },
     slots: { inject: (_name, fn) => fn(), register: (spec, view) => { if (spec.name === 'main') Panel = view; } }, uiWorkspace: { openSession: () => {} } });
   container = win.document.createElement('div'); win.document.body.append(container); root = createRoot(container);
@@ -1498,4 +1498,53 @@ it('知识库显式选定的节点因失权不可读时保留原目标，恢复�
   expect(fields()).toContain('原节点已可读');
   expect(fields()).toContain('selected-node');
   expect(requests.filter(request => ['action', 'desktop.change'].includes(request.endpoint))).toEqual([]);
+});
+
+it('安装前展示检查，补装后不重复安装，待加载、重试和已加载分别反馈', async () => {
+  const nav = { openList: vi.fn(), openBundle: vi.fn() };
+  win.installNavigation = nav;
+  const current = { workspaceBinding: null, setupState: 'new', profile: 'test-instance', version: '0.3.0-rc.1',
+    compatibility: 'compatible', model: 'registered', components: { wecom: { state: 'missing', cli: 'missing' }, feishu: { state: 'missing', cli: 'missing' } } };
+  setupReads(() => firstStart, vi.fn());
+  const next = fetch.getMockImplementation();
+  let unavailable = false;
+  fetch.mockImplementation(async (...args) => {
+    const request = JSON.parse(args[1].body);
+    if (request.endpoint !== 'installation') return next(...args);
+    expect(request.payload.workspaceBinding).toBeNull();
+    if (unavailable) throw new Error('offline');
+    return { ok: true, json: async () => ({ ok: true, value: structuredClone(current) }) };
+  });
+  try {
+    await act(async () => poll());
+    await click(metric('install-open'));
+    expect(metric('install-host').textContent).toContain('test-instance');
+    expect(metric('install-model').textContent).toContain('尚未试用');
+    expect(metric('install-workspace').textContent).toContain('SQLite');
+    await click(metric('install-plugin-wecom'));
+    expect(nav.openList).toHaveBeenCalledTimes(1);
+    current.components.wecom = { state: 'pending', cli: 'official', hmr: false };
+    await click(metric('install-refresh'));
+    expect(metric('install-wecom').textContent).toContain('已安装，待加载');
+    expect(metric('install-wecom').textContent).toContain('取得中断许可');
+    expect(metric('install-wecom').textContent).not.toContain('前往插件安装');
+    await click(metric('install-plugin-wecom'));
+    expect(nav.openBundle).toHaveBeenCalledWith('@deepseek-ai/dsh-wecom');
+    current.components.wecom = { state: 'failed', cli: 'official', reload: true };
+    await click(metric('install-refresh'));
+    expect(metric('install-plugin-wecom').textContent).toContain('重试');
+    unavailable = true;
+    await click(metric('install-refresh'));
+    expect(metric('install-check').textContent).toContain('暂时无法核对');
+    expect(metric('install-continue')).toBeNull();
+    unavailable = false;
+    current.components.wecom = { state: 'loaded', cli: 'official' };
+    await click(metric('install-refresh'));
+    expect(metric('install-wecom').textContent).toContain('组件已加载');
+    await click(metric('install-continue'));
+    expect(quick('create')).toBeTruthy();
+    expect(requests.filter(request => request.endpoint === 'action')).toHaveLength(0);
+  } finally {
+    delete win.installNavigation;
+  }
 });
