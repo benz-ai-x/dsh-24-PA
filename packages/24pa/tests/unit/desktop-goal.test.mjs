@@ -4,6 +4,11 @@ import { desktopGoal, desktopRoute, asksForWecomRead } from '../../lib/desktop-g
 const parse = text => desktopGoal(text, 'same-request');
 const titles = text => parse(text).map(s => s.title);
 
+it('飞书晨报跳过企微时只排除企微', () => {
+  const goal = parse('用飞书查日程和待办，每天早上八点把晨报发到飞书并跳过企微。');
+  expect(goal.at(-1)).toMatchObject({ kind:'brief', target:'feishu', excludedChannels:['wecom'] });
+});
+
 it.each([
   ['帮我接入飞书和企微', ['wecom', 'feishu']],
   ['企业微信、飞书都帮我连上', ['wecom', 'feishu']],

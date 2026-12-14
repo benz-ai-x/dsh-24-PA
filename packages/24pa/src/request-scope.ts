@@ -61,9 +61,14 @@ const afterCancellation = /(?<=取消)(?=(?:之|以)?后|再)/;
 // “避免重复发送” asks for one delivery. It does not withdraw the destination.
 const deliveryHold = /停发|终止|撤销|切勿|勿|严禁|暂缓|无须|避免(?!重复|多次|反复)|跳过|搁置/;
 const skippedChannel = new RegExp('跳过\\s*' + channel);
+export const skippedRecipient = new RegExp('并(?:且)?' + skippedChannel.source, 'g');
+// A standalone reminder about duplicates is neither a new destination nor
+// a prohibition on sending the first copy.
+const duplicateReminder = new RegExp('^(?:避免|不要|别|勿|请勿)(?:重复|多次|反复)(?:发送?|推送|投递|通知)(?:(?:到|至|给|往)' + channel + ')?[了吧啦！!\\s]*$');
 function heldDelivery(clause: string) {
-  const text = clause.trim().replace(polite, '');
-  return (deliveryHold.exec(text)?.index === 0 || skippedChannel.test(text)) && sending.test(text);
+  const text = clause.trim().replace(polite, '').replace(/^(?:先|暂时)/, '');
+  if (skippedChannel.test(text)) return true;
+  return (deliveryHold.exec(text)?.index === 0 || /^(?:停止|暂停)(?:发|推送|投递|通知)/.test(text)) && sending.test(text);
 }
 export const deliveryTarget = /(?:发送?|投递|推送|送达|sends?|deliver|post)[^，。,\n]{0,64}?(飞书|feishu|lark|企微|企业微信|wecom|个人微信|微信|wechat)/i;
 // Require a delivery verb paired with its own destination. A trailing
@@ -302,7 +307,7 @@ export function deliveryScope(clauses: string[]) {
     });
     if (paused(c) || actions.some(pausedNotice)) return actions.flatMap(splitActions).flatMap(splitObjects);
     return actions.some(heldDelivery) ? actions : [c];
-  });
+  }).filter(part => !duplicateReminder.test(part.trim().replace(polite, '')));
   const refused = (c: string) => negative.test(c) || heldDelivery(c);
   const allowed = parts.filter(c => !refused(c) && !paused(c)).join('，');
   if (clauses.some(c => local.test(c) && !negative.test(c))) return { allowed, excluded: [...names] };

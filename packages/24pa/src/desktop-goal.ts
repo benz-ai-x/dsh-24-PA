@@ -1,4 +1,4 @@
-import { accounts, connect, deliveryScope, inConnectionList, isAppList, lookup, negative, oneOff, remainingRequest, sending, separateRestrictions } from './request-scope.js';
+import { accounts, connect, deliveryScope, inConnectionList, isAppList, lookup, negative, oneOff, remainingRequest, sending, separateRestrictions, skippedRecipient } from './request-scope.js';
 import { suggestedTime } from './calendar-time.js';
 import { digest, requireInstruction } from './desktop-intent.js';
 import type { DesktopItem } from './desktop-journal.js';
@@ -179,7 +179,7 @@ export function desktopGoal(raw: unknown, request: string, choosingAccounts = fa
     const time = suggestedTime(timing);
     const repeat = /工作日|周一至周五|\b(?:weekdays?|workdays?)\b/i.test(timing) ? 'weekdays'
       : /每天|每日|每早|\b(?:daily|every day|every morning)\b/i.test(timing) ? 'daily' : undefined;
-    const delivery = positive.findLast(c => sourceOf(c) && (brief.test(c) && /发|送|推|接收|\b(?:send|deliver|to|on)\b/i.test(c)
+    const delivery = positive.map(c => c.replace(skippedRecipient, '')).findLast(c => sourceOf(c) && (brief.test(c) && /发|送|推|接收|\b(?:send|deliver|to|on)\b/i.test(c)
       || /改(?:为|成)?(?:发|推送|投递)|\binstead\b/i.test(c) && sending.test(c)));
     // Keep exclusions with the draft. Missing recipient information alone
     // would let a notification preference reintroduce an excluded channel.
