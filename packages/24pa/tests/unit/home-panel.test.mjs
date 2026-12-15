@@ -2276,6 +2276,7 @@ it('暂停在途时清除应用筛选，同一计划不能重复暂停，原请�
     if (endpoint !== 'action') return;
     actions.push(payload);
     if (actions.length === 1) return pause.promise;
+    return { workspaceBinding: binding, plan: { id: payload.id } };
   });
   await change('task-skill', 'alpha');
   await click(metric('task-plan-alpha'));
@@ -2287,8 +2288,12 @@ it('暂停在途时清除应用筛选，同一计划不能重复暂停，原请�
   expect(actions).toMatchObject([{ op: 'pause', id: 'alpha', requestId: expect.any(String) }]);
   await act(async () => pause.reject(new Error('暂停回执未收到')));
   expect(metric('task-pause-alpha').disabled).toBe(false);
+  expect(metric('task-plans').textContent).toContain('暂停回执未收到');
   await click(metric('task-pause-alpha'));
   expect(actions).toEqual([actions[0], actions[0]]);
+  await change('task-skill', 'alpha');
+  expect(metric('task-plans').textContent).not.toContain('暂停回执未收到');
+  expect(metric('task-plans').textContent).toContain('操作已保存');
 });
 
 it('按应用刷新一次计划后，切换应用和清除筛选复用已刷新的目录', async () => {
@@ -2403,6 +2408,23 @@ it('切换应用隔离计划草稿和迟到的保存结果，回原应用可继�
   expect(lastRequest('plans.inspect').payload.id).not.toBe('alpha-copy');
   await change('task-skill', 'alpha');
   expect(panel.textContent).toContain('原应用的副本');
+});
+
+it('保存失败只提示原草稿，重新编辑后消除旧错误', async () => {
+  await openTasks(endpoint => { if (endpoint === 'action') throw new Error('副本保存失败'); });
+  const panel = metric('task-plans');
+  await change('task-skill', 'alpha');
+  await click(metric('task-plan-alpha'));
+  await click(deskButton(panel, '复制为新计划'));
+  await click(deskButton(panel, '校验并预览时间'));
+  await click(deskButton(panel, '保存为暂停'));
+  expect(panel.querySelector('.pa24-form-actions [role="alert"]').textContent).toContain('副本保存失败');
+  await change('task-skill', '');
+  expect(panel.textContent).not.toContain('副本保存失败');
+  await change('task-skill', 'alpha');
+  expect(panel.textContent).toContain('副本保存失败');
+  await click(deskButton(panel, '新建计划'));
+  expect(panel.textContent).not.toContain('副本保存失败');
 });
 
 it('暂停失败只在原应用报告，切换应用后仍能用原请求号重试', async () => {
