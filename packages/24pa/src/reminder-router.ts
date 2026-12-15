@@ -1,3 +1,4 @@
+import { KeyedQueue } from './keyed-queue.js';
 // F45: clock reminders belong to native calendars; the ledger is a backup.
 import { ReminderError } from './reminders.js';
 import {
@@ -55,7 +56,7 @@ function reminderReadback(receipt: CalendarReceipt) {
 
 export interface ReminderRouterDeps {
   config(): PaConfig;
-  repos(): Repos;
+  repos(): Repos<'calendar' | 'operations' | 'reminders'>;
   /** Channel-dispatching calendar write (routes wecom/feishu in the runtime). */
   calendarWrite(item: WorkItemRow, kind: 'create' | 'update' | 'cancel', args: Record<string, unknown>, operationId?: string): Promise<unknown>;
   bindCalendar?(args: Record<string, unknown>): Promise<SourceTarget>;
@@ -63,15 +64,9 @@ export interface ReminderRouterDeps {
 }
 
 export class ReminderRouter {
-  private readonly pending = new Map<string, Promise<unknown>>();
-  constructor(private readonly deps: ReminderRouterDeps) {}
-
-  private gate<T>(key: string, work: () => Promise<T>): Promise<T> {
-    if (this.deps.gate) return this.deps.gate(key, work);
-    const next = (this.pending.get(key) ?? Promise.resolve()).then(work, work);
-    this.pending.set(key, next);
-    void next.finally(() => { if (this.pending.get(key) === next) this.pending.delete(key); }).catch(() => {});
-    return next;
+  private readonly gate: KeyedQueue['run'];
+  constructor(private readonly deps: ReminderRouterDeps) {
+    this.gate = deps.gate ?? new KeyedQueue().run;
   }
 
   /** No public route may start the retired F05 timer. */

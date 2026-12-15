@@ -1,3 +1,4 @@
+import { KeyedQueue } from './keyed-queue.js';
 import { requirementModel } from './requirement-model.js';
 import { understandWith } from './requirement.js';
 import { DesktopConversation } from './desktop-conversation.js';
@@ -302,14 +303,14 @@ export class PaRuntime {
   private readonly vendorClis: VendorClis;
   /** Whether the host line ships the official connectors (#306); read once when the runtime is built. */
   private readonly officialConnectors: boolean;
-  private serial: Promise<unknown> = Promise.resolve();
+  private readonly changes = new KeyedQueue();
   private readonly executions = new WorkspaceExecution();
   private builtInRoles: WorkerRoleDefinition[] = [];
   private readonly workerParents = new Set<string>();
   /** The Worker runs this process already asked the host to go on with after a restart: asked once, whatever
    *  brings the lifecycle to look at the run again. */
   private readonly woken = new Set<string>();
-  private readonly sessionGates = new Map<string, Promise<unknown>>();
+  private readonly gate = new KeyedQueue().run;
   /** The isolated message entry (#349), built for the ledger in use; see routingFor(). */
   private routingInstance: { repos: Repos; entry: RoutingEntry } | null = null;
   /** The run admission for the ledger in use: how work the entry accepted is started (#350). */
@@ -328,7 +329,7 @@ export class PaRuntime {
       const question = todoScopeQuestion(instruction, ref);
       if (question) {
         await this.notifyEntry(`todo-scope:${trigger.id}`, question, trigger);
-        await this.kickOutbox();
+        void this.kickOutbox();
         throw new Error(question);
       }
       return ref;
@@ -398,13 +399,7 @@ export class PaRuntime {
   private wecomIdentity: HealthIdentityRow | null = null;
   private checking: Promise<AccessDiagnostics> | null = null;
 
-  private dispatchTimer: NodeJS.Timeout | null = null;
   private pollingRuns = false;
-  private outboxTimer: NodeJS.Timeout | null = null;
-  private wecomAuthTimer: NodeJS.Timeout | null = null;
-  private noteVerifyTimer: NodeJS.Timeout | null = null;
-  private reviewReminderTimer: NodeJS.Timeout | null = null;
-  private reviewReminding = false;
 
   private readonly externalOperations = new ExternalOperations(() => this.repos!.operations,
     async input => {
@@ -525,7 +520,7 @@ export class PaRuntime {
     ...this.baseChannelDeps(),
     cli: this.channelCli('wecom'),
     notifySourceChanged: (sourceType, sourceId, fp) => this.notifySourceChanged(sourceType, sourceId, fp),
-    gate: (key, work) => this.gate(key, work),
+    gate: this.gate,
     stagedOperationWithId: (operationId, item, action, params) => this.stagedOperationWithId(operationId, item, action, params),
     sanitize: value => this.sanitizeDiagnostic(value),
     checkIdentity: identity => this.observeWecomIdentity(identity),
@@ -535,7 +530,7 @@ export class PaRuntime {
   private readonly feishu = new FeishuChannels({
     ...this.baseChannelDeps(),
     cli: this.channelCli('lark'),
-    gate: (key, work) => this.gate(key, work),
+    gate: this.gate,
     stagedOperationWithId: (operationId, item, action, params) => this.stagedOperationWithId(operationId, item, action, params),
     notifySourceChanged: (sourceType, sourceId, fp) => this.notifySourceChanged(sourceType, sourceId, fp),
     memory: () => this.memory,
@@ -581,7 +576,7 @@ export class PaRuntime {
       // A platform whose CLI cannot run as given is refused before any platform call; the evidence keeps the sentence.
       this.located(source.platform === 'feishu' ? 'lark' : 'wecom');
       return this.sourceAccess.check(source);
-    }, gate: (key, work) => this.gate(key, work),
+    }, gate: this.gate,
   });
   private async observeWecomIdentity(identity: HealthIdentity): Promise<void> {
     const row = await this.repos!.health.observeIdentity('wecom', { ownerId: identity.ownerId, authority: identity.authority });
@@ -613,19 +608,19 @@ export class PaRuntime {
   });
   readonly sourceCalendar = new SourceCalendar({
     config: () => this.config!, registry: this.sourceRegistry, projection: () => this.repos!.sourceProjection,
-    read: (target, query) => this.sourceCalendarReader.read(target, query), gate: (key, work) => this.gate(key, work),
+    read: (target, query) => this.sourceCalendarReader.read(target, query), gate: this.gate,
     object: (target, eventId) => this.sourceCalendarReader.object(target, eventId),
   });
 
   readonly connectionHealth = new ConnectionHealth({
     repo: () => this.repos!.health, outbox: () => this.repos!.outbox, config: () => this.config!, version: () => this.connectionVersion(), registry: this.sourceRegistry,
     feishu: () => this.inspectFeishuAccess(), wecom: () => this.wecomChannels.wecomCheck(), local: scope => this.checkLocalHealth(scope),
-    notify: (key, body) => this.ownerNotification(key, body), silentUntil: () => this.silencePolicy.silentUntil(), gate: (key, work) => this.gate(key, work),
+    notify: (key, body) => this.ownerNotification(key, body), silentUntil: () => this.silencePolicy.silentUntil(), gate: this.gate,
     sanitize: value => this.sanitizeDiagnostic(value),
   });
   readonly connectionTests = new ConnectionTests({
     repo: () => this.repos!.health, config: () => this.config!, version: () => this.connectionVersion(), registry: this.sourceRegistry,
-    assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null), gate: (key, work) => this.gate(key, work),
+    assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null), gate: this.gate,
     wecomIdentity: () => this.sourceAccess.identity('wecom'), feishuIdentity: async () => {
       const result = await this.checkAccess();
       if (result.auth.state !== 'ok' || result.auth.applicationMatched !== true) throw new Error('飞书主人与实际应用身份尚未核验一致。');
@@ -646,7 +641,7 @@ export class PaRuntime {
   readonly sourceCalendarWrites = new SourceCalendarWrites({
     config: () => this.config!, registry: this.sourceRegistry, reader: this.sourceCalendarReader, repos: () => this.repos!, external: this.externalOperations,
     lark: args => runLarkCli(this.larkOptions, args),
-    wecom: args => this.wecomChannels.wecomRun(args), gate: (key, work) => this.gate(key, work),
+    wecom: args => this.wecomChannels.wecomRun(args), gate: this.gate,
     mirror: async (target, observed, mode) => {
       const eventId = String(observed.locator.eventId), old = await this.repos!.calendar.findEvent(eventId);
       const calendarId = target.platform === 'wecom' ? 'wecom' : target.resource.id;
@@ -675,13 +670,13 @@ export class PaRuntime {
     config: () => this.config!, registry: this.sourceRegistry, projection: () => this.repos!.sourceProjection,
     read: target => this.sourceTodoReader.read(target), object: (target, guid) => this.sourceTodoReader.object(target, guid),
     localTasks: () => this.repos!.tasks.all(), operation: id => this.repos!.operations.get(id), relations: () => this.repos!.operations.todoRelations(),
-    projectTasks: id => this.repos!.projects.tasksOf(id), gate: (key, work) => this.gate(key, work),
+    projectTasks: id => this.repos!.projects.tasksOf(id), gate: this.gate,
   });
   readonly sourceTodoWrites = new SourceTodoWrites({
     config: () => this.config!, registry: this.sourceRegistry, todos: this.sourceTodo, reader: this.sourceTodoReader,
     repos: () => this.repos!, external: this.externalOperations,
     lark: args => runLarkCli(this.larkOptions, args),
-    wecom: args => this.wecomChannels.wecomRun(args), gate: (key, work) => this.gate(key, work),
+    wecom: args => this.wecomChannels.wecomRun(args), gate: this.gate,
     notify: (guid, fingerprint, mode) => this.notifySourceChanged('task', guid, fingerprint, mode),
   });
 
@@ -689,7 +684,7 @@ export class PaRuntime {
     operations: () => this.repos!.operations,
     external: this.externalOperations,
     sources: this.sourceTodoWrites,
-    gate: (key, work) => this.gate(key, work),
+    gate: this.gate,
     adapters: {
       feishu: {
         resume: (item, args) => this.feishu.taskCreate(item, args),
@@ -788,7 +783,7 @@ export class PaRuntime {
     repos: () => this.repos!,
     calendarWrite: (item, kind, args, operationId) => this.calendarWrite(item, kind, args, operationId),
     bindCalendar: args => this.sourceCalendarWrites.target(args),
-    gate: (key, work) => this.gate(key, work),
+    gate: this.gate,
   });
 
   /** F40（spec 2.11）：任务 skill 目录——构造器里接宿主 registry 并注册内置件。 */
@@ -1111,10 +1106,8 @@ export class PaRuntime {
       return this.digest.digestRunNow(planId);
     });
   }
-  private outboxSending = false;
   /** 最近一次 tts.probe 结果（健康面只读缓存，不做子进程探测）。 */
   private ttsProbeCache: { at: string; result: TtsReadiness } | null = null;
-  private noteVerifying = false;
   closed = false;
   startedAt: string | null = null;
   startupError: HostStartupError | null = null;
@@ -1259,7 +1252,7 @@ export class PaRuntime {
         newPlanChannel: this.config.preferences?.notify,
         deliveryChannel: this.config.notifyChannel === 'wecom' ? 'wecom' as const : this.config.ownerOpenId ? 'feishu' as const : 'none' as const } : null;
     this.taskPlans = new TaskPlanService({ context: planContext, skills: this.skillRuns, management: this.skillManagement,
-      lifecycle: this.digest.plans, access: this.taskPlanAccess, gate: (key, work) => this.gate(key, work) });
+      lifecycle: this.digest.plans, access: this.taskPlanAccess, gate: this.gate });
     const model = requirementModel(ctx, () => this.repos && this.workspaceBinding && this.config
       ? { repos:this.repos, binding:this.workspaceBinding, config:this.config } : null);
     this.interpretRequirement = (system, input) => model(system, input, this.lifetime.signal);
@@ -1269,7 +1262,7 @@ export class PaRuntime {
       understand,
       context: () => this.repos && this.workspaceBinding && this.config
         ? { repos: this.repos, binding: this.workspaceBinding, config: this.config, permission: this.skillPermissionHash() } : null,
-      lease: work => this.executions.run(work), gate: (key, work) => this.gate(key, work),
+      lease: work => this.executions.run(work), gate: this.gate,
       packages: this.skillPackages, management: this.skillManagement, plans: this.taskPlans, runs: this.skillRuns,
       registry: this.sourceRegistry, calendar: this.sourceCalendar, todo: this.sourceTodo, refresh: () => this.readBusinessSkills(),
     });
@@ -1291,7 +1284,7 @@ export class PaRuntime {
       },
       customPreview: input => this.digest.customPlanPreview(input, planContext()?.legacyDelivery),
       customCreate: (input, fingerprint) => this.digest.customPlanCreate(input, planContext()?.legacyDelivery, fingerprint),
-      ownerInput: item => this.adoptedOwnerInput(item), legacyControl: input => this.digest.digestControl(input), gate: (key, work) => this.gate(key, work) });
+      ownerInput: item => this.adoptedOwnerInput(item), legacyControl: input => this.digest.digestControl(input), gate: this.gate });
     this.planEngine = new TaskPlanEngine({ context: planContext, skills: this.skillRuns, access: this.taskPlanAccess,
       permissionHash: authorization => this.skillPermissionHash(authorization) });
     this.planResults = new PlanResults({ repos: () => this.repos!, access: this.taskPlanAccess,
@@ -1644,12 +1637,10 @@ export class PaRuntime {
   }
 
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
-    const result = this.serial.then(() => {
+    return this.changes.run('workspace', () => {
       if (this.closed) throw new Error('24私助已停止。');
       return work();
     });
-    this.serial = result.catch(() => { });
-    return result;
   }
 
   private transition<T>(change: () => Promise<T>): Promise<T> {
@@ -1658,13 +1649,6 @@ export class PaRuntime {
       try { return await change(); }
       finally { this.workspaceChanging = false; }
     }));
-  }
-
-  private gate<T>(key: string, work: () => Promise<T>): Promise<T> {
-    const previous = this.sessionGates.get(key) ?? Promise.resolve();
-    const result = previous.then(work, work);
-    this.sessionGates.set(key, result.catch(() => { }));
-    return result;
   }
 
   // ---- lifecycle -----------------------------------------------------------
@@ -1708,28 +1692,38 @@ export class PaRuntime {
       await this.cleanup();
       return;
     }
-    this.dispatchTimer = setInterval(() => void this.kickDispatcher(), this.options.dispatchTickMs);
-    this.outboxTimer = setInterval(() => void this.kickOutbox(), this.options.outboxTickMs);
-    // Bounded polling for pending-review versions (P32): no Feishu file events
-    // are subscribed, so pending candidates are re-verified at a capped cadence
-    // and every check persists its result and time on the version row.
-    this.noteVerifyTimer = setInterval(() => void this.noteVerifyTick(), this.options.noteVerifyTickMs);
-    this.reviewReminderTimer = setInterval(() => {
-      void this.reviewReminderTick();
-      this.followupTick();
-    }, this.options.reviewReminderTickMs);
-    this.dispatchTimer.unref?.();
-    this.outboxTimer.unref?.();
-    this.noteVerifyTimer.unref?.();
-    this.reviewReminderTimer.unref?.();
-    // F23: proactive wecom service-auth monitoring — a silent expiry must not
-    // wait for the owner to hit a business error. Read-only probes only; the
-    // first check runs shortly after start, then at a slow cadence.
-    this.wecomAuthTimer = setInterval(() => void this.authTick().catch(() => { }), WECOM_AUTH_CHECK_INTERVAL_MS);
-    this.wecomAuthTimer.unref?.();
-    const firstCheck = setTimeout(() => void this.authTick().catch(() => { }), WECOM_AUTH_FIRST_CHECK_DELAY_MS);
-    firstCheck.unref?.();
+    this.startPolls();
     this.startedAt = nowIso();
+  }
+
+  /** Each poller skips its own overlapping ticks and retries on its next tick. */
+  private skipOverlap(work: () => Promise<unknown>) {
+    let busy = false;
+    return async () => {
+      if (busy || this.closed) return;
+      busy = true;
+      try { await work(); }
+      catch { /* A later tick retries this background check. */ }
+      finally { busy = false; }
+    };
+  }
+
+  private startPolls() {
+    const repeat = (job: () => void, period: number) => setInterval(job, period).unref();
+    const check = () => void this.authTick().catch(() => {});
+    const remind = this.skipOverlap(() => this.dispatchReviewReminders());
+    const timers = [
+      repeat(() => this.kickDispatcher(), this.options.dispatchTickMs),
+      repeat(this.kickOutbox, this.options.outboxTickMs),
+      repeat(this.skipOverlap(() => this.pollPendingNotes()), this.options.noteVerifyTickMs),
+      repeat(() => { remind(); this.followupTick(); }, this.options.reviewReminderTickMs),
+      repeat(check, WECOM_AUTH_CHECK_INTERVAL_MS),
+    ];
+    const firstCheck = setTimeout(check, WECOM_AUTH_FIRST_CHECK_DELAY_MS).unref();
+    this.lifetime.signal.addEventListener('abort', () => {
+      timers.forEach(timer => clearInterval(timer));
+      clearTimeout(firstCheck);
+    }, { once: true });
   }
 
   private get setupState(): 'new' | 'ready' | 'recovery' | 'unavailable' {
@@ -1790,9 +1784,6 @@ export class PaRuntime {
     this.skillRuns.dispose(); this.workerRuns.dispose();
     this.executions.stopAccepting();
     this.lifetime.abort();
-    if (this.dispatchTimer) clearInterval(this.dispatchTimer);
-    if (this.outboxTimer) clearInterval(this.outboxTimer);
-    if (this.wecomAuthTimer) clearInterval(this.wecomAuthTimer);
     try {
       await this.workLifecycle.idle();
       await this.retireWorkers();
@@ -1822,10 +1813,6 @@ export class PaRuntime {
     await this.inboxLifecycle.stop();
     await this.workLifecycle.idle();
     await this.digest.pause();
-    if (this.noteVerifyTimer) clearInterval(this.noteVerifyTimer);
-    this.noteVerifyTimer = null;
-    if (this.reviewReminderTimer) clearInterval(this.reviewReminderTimer);
-    this.reviewReminderTimer = null;
     this.reminders = null;
     await this.outboxDelivery.pause();
     await this.weixin.close();
@@ -6569,16 +6556,6 @@ export class PaRuntime {
     if (this.config?.mode !== 'feishu' || !this.transport) throw new Error(`${context}：需要 feishu 模式与已启动的飞书连接。`);
   }
 
-  private noteVerifyTick(): void {
-    if (this.noteVerifying || this.closed) return;
-    this.noteVerifying = true;
-    void this.pollPendingNotes()
-      .catch(() => { })
-      .finally(() => {
-        this.noteVerifying = false;
-      });
-  }
-
   /** Verify up to 5 pending-review versions now; returns how many were checked. */
   async pollPendingNotes(): Promise<number> {
     return this.executions.run(async () => {
@@ -6587,16 +6564,6 @@ export class PaRuntime {
       await Promise.all(versions.map(version => this.handwriting.verifyNote(version.note_id).catch(() => { })));
       return versions.length;
     });
-  }
-
-  private reviewReminderTick(): void {
-    if (this.reviewReminding || this.closed) return;
-    this.reviewReminding = true;
-    void this.dispatchReviewReminders()
-      .catch(() => { })
-      .finally(() => {
-        this.reviewReminding = false;
-      });
   }
 
   /**
@@ -6749,13 +6716,7 @@ export class PaRuntime {
 
   // ---- outbox worker --------------------------------------------------------
 
-  private kickOutbox(): void {
-    if (this.outboxSending || this.closed) return;
-    this.outboxSending = true;
-    void this.executions.detached(() => this.sendOutbox()).catch(() => { }).finally(() => {
-      this.outboxSending = false;
-    });
-  }
+  private readonly kickOutbox = this.skipOverlap(() => this.executions.detached(() => this.sendOutbox()));
 
   /** The delivery module owns durable receipts, retries and reply routing. */
   async sendOutbox(): Promise<void> {

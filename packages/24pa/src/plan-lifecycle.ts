@@ -1,3 +1,4 @@
+import { KeyedQueue } from './keyed-queue.js';
 import { randomUUID } from 'node:crypto';
 import { freezePlanTiming, planTimingRequest, planTimingChange, samePlanTiming, nativePlanTimes } from './plan-time.js';
 import type { ScheduleRecord } from '@deepseek-ai/dsh-schedule';
@@ -25,7 +26,7 @@ type Context = { repo: DigestRepo; native: NativeScheduleService | null };
  * All entry points share this module; no caller clears an unconfirmed ID. */
 export class PlanLifecycle {
   private paused = false;
-  private readonly pending = new Map<string, Promise<unknown>>();
+  private readonly queued = new KeyedQueue();
   constructor(private readonly deps: { repo(): DigestRepo; native(): NativeScheduleService | null; available?(): boolean }) {}
 
   async nextTimes(plans: DigestPlanRow[]): Promise<Map<string, { nextTimes: string[]; timingError: string | null }>> {
@@ -52,16 +53,13 @@ export class PlanLifecycle {
     return result;
   }
 
-  async pause(): Promise<void> { this.paused = true; await Promise.allSettled([...this.pending.values()]); }
+  async pause(): Promise<void> { this.paused = true; await this.queued.idle(); }
   resumeAdmission(): void { this.paused = false; }
   private run<T>(id: string, work: (ctx: Context) => Promise<T>): Promise<T> {
     if (this.paused || this.deps.available?.() === false) return Promise.reject(new Error('工作区正在切换或停止，暂不接受计划变更。'));
     // Capture ownership before any await, including queued operations.
     const ctx = { repo: this.deps.repo(), native: this.deps.native() };
-    const next = (this.pending.get(id) ?? Promise.resolve()).catch(() => {}).then(() => work(ctx));
-    this.pending.set(id, next);
-    void next.finally(() => { if (this.pending.get(id) === next) this.pending.delete(id); }).catch(() => {});
-    return next;
+    return this.queued.run(id, () => work(ctx));
   }
 
   async enable(input: NewPlan, options: { createOnce?: boolean } = {}): Promise<DigestPlanRow> {
@@ -163,12 +161,10 @@ export class PlanLifecycle {
     return this.run('__recovery__', async ctx => {
       const results = [];
       for (const plan of await ctx.repo.listPlans()) if (plan.lifecycle) {
-        const previous = this.pending.get(plan.id) ?? Promise.resolve();
-        const repair = previous.catch(() => {}).then(() => this.required(ctx, plan.id)).then(current => this.settle(ctx, current));
-        this.pending.set(plan.id, repair);
-        try { await repair; results.push({ planId: plan.id }); }
-        catch (error) { results.push({ planId: plan.id, error: (error as Error).message }); }
-        finally { if (this.pending.get(plan.id) === repair) this.pending.delete(plan.id); }
+        try {
+          await this.queued.run(plan.id, async () => this.settle(ctx, await this.required(ctx, plan.id)));
+          results.push({ planId: plan.id });
+        } catch (error) { results.push({ planId: plan.id, error: (error as Error).message }); }
       }
       return results;
     });

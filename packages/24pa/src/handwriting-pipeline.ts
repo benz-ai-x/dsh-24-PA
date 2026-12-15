@@ -1,3 +1,4 @@
+import { KeyedQueue } from './keyed-queue.js';
 // Handwriting note pipeline (F29): the whole submit→crops→transcribe→publish
 // →review-card→process→verify→republish flow behind one deep module. The
 // runtime keeps only worker-role bindings and the scheduling ticks; every
@@ -100,13 +101,7 @@ export class HandwritingPipeline {
       source => verifyMinutesDocument(this.deps.repos(), this.deps.config().ownerOpenId, source, this.reader));
   }
 
-  private readonly pending = new Map<string, Promise<unknown>>();
-  private serial<T>(key: string, work: () => Promise<T>): Promise<T> {
-    const next = (this.pending.get(key) ?? Promise.resolve()).catch(() => {}).then(work);
-    this.pending.set(key, next);
-    void next.finally(() => { if (this.pending.get(key) === next) this.pending.delete(key); }).catch(() => {});
-    return next;
-  }
+  private readonly serial = new KeyedQueue().run;
 
   withCurrentMaterial<T>(noteId: string, work: () => Promise<T>): Promise<T> {
     return this.serial(`note:${noteId}`, work);
