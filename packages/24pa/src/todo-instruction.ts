@@ -447,10 +447,15 @@ function checkReviewedCommand(quote: string, action: string, actor: TodoActor, o
   }
   assertWriteConsent(quote, attribute);
   if ('verb' in actor) {
-    const assignment = responsibility.exec(action.replace(/\s+/gu, ''));
-    if (assignment && assignment.index <= actor.verb.length
-      && !(attribute && attribute !== assignment[0] && action.slice(assignment.index).startsWith(attribute))) return clarify();
     const words = segmenter.segment(action);
+    const assignment = responsibility.exec(action.replace(/\s+/gu, ''));
+    if (assignment && assignment.index <= actor.verb.length) {
+      // An assignment predicate must never merge with the following action.
+      // ICU may split the agent noun into its root and the nominal suffix 人.
+      const noun = assignment[0].endsWith('人') ? assignment[0] : assignment[0] + '人';
+      if (assignment.index !== actor.verb.length || attribute !== noun
+        || !action.slice(assignment.index).startsWith(noun)) return clarify();
+    }
     for (const marker of action.matchAll(assignmentMarkers)) {
       if (words.containing(marker.index)?.segment === marker[0]) return clarify();
     }
