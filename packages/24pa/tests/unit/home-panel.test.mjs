@@ -2270,6 +2270,55 @@ it('任务中心共用一份目录，切换应用同步过滤三个视图，刷�
   expect(reads()).toHaveLength(3);
 });
 
+it('暂停在途时清除应用筛选，同一计划不能重复暂停，原请求失败后可在全部应用重试', async () => {
+  const pause = Promise.withResolvers(), actions = [];
+  await openTasks((endpoint, payload) => {
+    if (endpoint !== 'action') return;
+    actions.push(payload);
+    if (actions.length === 1) return pause.promise;
+  });
+  await change('task-skill', 'alpha');
+  await click(metric('task-plan-alpha'));
+  await click(metric('task-pause-alpha'));
+  await click(deskButton(metric('task-center'), '清除筛选'));
+  await click(metric('task-plan-alpha'));
+  expect(metric('task-pause-alpha').disabled).toBe(true);
+  await click(metric('task-pause-alpha'));
+  expect(actions).toMatchObject([{ op: 'pause', id: 'alpha', requestId: expect.any(String) }]);
+  await act(async () => pause.reject(new Error('暂停回执未收到')));
+  expect(metric('task-pause-alpha').disabled).toBe(false);
+  await click(metric('task-pause-alpha'));
+  expect(actions).toEqual([actions[0], actions[0]]);
+});
+
+it('按应用刷新一次计划后，切换应用和清除筛选复用已刷新的目录', async () => {
+  await openTasks();
+  const reads = () => requests.filter(r => r.endpoint === 'skills.catalog');
+  await change('task-skill', 'alpha');
+  await click(deskButton(metric('task-plans'), '刷新'));
+  expect(reads()).toHaveLength(2);
+  await change('task-skill', 'beta');
+  await change('task-skill', 'alpha');
+  await click(deskButton(metric('task-center'), '清除筛选'));
+  expect(reads()).toHaveLength(2);
+});
+
+it('确认停止后切换应用再返回，停止失败立即解锁并只在原应用提示', async () => {
+  const stop = Promise.withResolvers(), runId = 'run-alpha';
+  await openTasks(endpoint => endpoint === 'action' ? stop.promise : undefined);
+  await change('task-skill', 'alpha');
+  await click(metric(`task-stop-${runId}`));
+  await click(metric(`task-stop-confirm-${runId}`));
+  await change('task-skill', 'beta');
+  await change('task-skill', 'alpha');
+  expect(metric(`task-stop-${runId}`).disabled).toBe(true);
+  await act(async () => stop.reject(new Error('停止失败，请重试')));
+  expect(metric(`task-stop-${runId}`).disabled).toBe(false);
+  expect(metric('task-active').textContent).toContain('停止失败，请重试');
+  await change('task-skill', 'beta');
+  expect(metric('task-active').textContent).not.toContain('停止失败，请重试');
+});
+
 it('暂停计划失败重试复用原请求，连续点击只执行一次，停止本次不修改计划', async () => {
   const actions = [];
   await openTasks((endpoint, payload) => {
