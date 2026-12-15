@@ -112,7 +112,7 @@ export class TaskPlanService {
       if (row.delete_when_idle) await context.repos.taskPlans.finishDelete(row.id);
     }
   }
-  private async preflight(context: PlanContext, row: TaskPlanRow, rebind: boolean) {
+  private async preflight(row: TaskPlanRow, rebind: boolean) {
     if (!row.task_config || row.recycled_at || row.delete_when_idle) throw new Error('计划未完成配置或已进入删除流程。');
     const prepared = await this.deps.skills.preparePlan(row.task_config, row.session_id);
     const authorization = await this.deps.access.authorize(row.task_config, prepared.skill, rebind ? null : row.task_authorization);
@@ -132,7 +132,7 @@ export class TaskPlanService {
         messageEn: 'Keep the original plan, skill and notification configuration without migration or pinned authorization. The current setting does not prove platform access or delivery. Voice still includes full text.',
         message: '继续原计划，不迁移、不补固定授权、不改变 Skill。旧计划沿用当前通知配置；历史没有固定投递授权，当前配置不代表平台已核验或送达。语音仍附完整文本。' };
     }
-    const prepared = await this.preflight(context, row, input.rebind === true);
+    const prepared = await this.preflight(row, input.rebind === true);
     return { executionMode: prepared.prepared.mode, usesModel: prepared.prepared.mode !== 'template', planId: row.id, revision: row.revision, timeZone: row.task_config!.timeZone, voice: row.voice, skill: row.skill, authorization: prepared.authorization, nextTimes: prepared.nextTimes,
       fingerprint: prepared.fingerprint, workspaceBinding: context.binding,
       messageEn: input.rebind === true ? 'Confirm the new fixed targets while retaining the on/off choice. In-flight runs keep their original snapshot.' : 'Verification reads current capabilities and targets. Activation or repair follows the selected action; in-flight runs keep their snapshot.',
@@ -244,13 +244,13 @@ export class TaskPlanService {
         if (input.confirm !== true || input.fingerprint !== check.fingerprint) throw new Error('原配置、来源或授权已改变，请重新预览迁移。');
         result = await repo.migrate({ ...selected(row, 'done'), configuration: check.configuration, authorization: check.authorization });
       } else if (op === 'rebind' && row) {
-        const check = await this.preflight(context, row, true);
+        const check = await this.preflight(row, true);
         if (input.confirm !== true || input.fingerprint !== check.fingerprint) throw new Error('配置、权限或目标已改变，请重新预览并确认重配。');
         result = await repo.authorize({ ...selected(row, 'done'), authorization: check.authorization });
       } else if (op === 'enable' && row) {
         let authorized = await repo.repeated(identity('authorization'));
         if (!authorized) {
-          const check = await this.preflight(context, row, input.rebind === true);
+          const check = await this.preflight(row, input.rebind === true);
           if (input.confirm !== true || input.fingerprint !== check.fingerprint) throw new Error('配置、权限或目标已改变，请重新预览并确认启用。');
           authorized = await repo.authorize({ ...selected(row, 'authorization'), authorization: check.authorization });
         }
@@ -284,7 +284,7 @@ export class TaskPlanService {
         }
         result = await repo.remember(identity(), await this.required(context, row.id));
       } else if (op === 'repair' && row) {
-        const check = await this.preflight(context, row, false);
+        const check = await this.preflight(row, false);
         if (input.confirm !== true || input.fingerprint !== check.fingerprint) throw new Error('请重新核验配置与权限，再确认解除此项阻断。');
         result = await repo.repairBlock({ ...selected(row, 'done'), key: String(input.key) });
       } else if (op === 'restore' && row) result = await repo.restore(selected(row, 'done'));

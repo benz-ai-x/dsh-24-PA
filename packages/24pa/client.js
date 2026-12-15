@@ -121,7 +121,7 @@ window.__ModuleLoader__.load({
       .pa24-helper{border-radius:10px;padding:12px 14px;background:var(--pa-soft);color:var(--pa-muted);font-size:12px;margin-top:16px}.pa24-helper .pa24-source-line{display:block;margin-bottom:6px}
       .pa24-searchbar{display:flex;gap:8px;align-items:center;padding:14px;background:var(--pa-surface);border:1px solid var(--pa-line);border-radius:12px;margin-bottom:14px}.pa24-search{position:relative;flex:1;min-width:120px}.pa24-search>svg{position:absolute;left:12px;top:12px;color:var(--pa-muted);width:18px;height:18px}.pa24-search input{padding-left:38px;background:var(--pa-soft);font-size:13px}
       .pa24-memory-manager .pa24-searchbar{flex-wrap:wrap}.pa24-memory-manager .pa24-search{flex-basis:200px}.pa24-memory-manager .pa24-searchbar button{flex-shrink:0;white-space:nowrap}.pa24-memory-manager .pa24-search input{padding-left:38px}
-      .pa24-result-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 2px 15px;font-size:12px;color:var(--pa-muted)}.pa24-memory-manager{min-width:0}.pa24-memory-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:12px 0}.pa24-memory-filter{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:12px}.pa24-memory-manager select,.pa24-memory-manager input,.pa24-memory-manager textarea{color:var(--pa-ink);background:var(--pa-surface);border:1px solid var(--pa-line);border-radius:6px;padding:8px;min-width:0;max-width:100%;box-sizing:border-box}.pa24-memory-manager textarea{width:100%;resize:vertical}.pa24-memory-revisions{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;min-width:0}.pa24-memory-manager pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}.pa24-memory-manager .pa24-memory-heading{flex-wrap:wrap}.pa24-memory-list{display:grid;gap:14px}.pa24-memory-card{background:var(--pa-surface);border:1px solid var(--pa-line);border-radius:14px;overflow:hidden}.pa24-memory-body{padding:20px 22px}.pa24-memory-heading{display:flex;align-items:flex-start;gap:10px;justify-content:space-between}.pa24-memory-heading h3{overflow-wrap:anywhere}.pa24-memory-card .pa24-note{margin:15px 0;font-size:14px}.pa24-memory-source{display:flex;gap:6px;align-items:flex-start;font-size:11px;color:var(--pa-muted);overflow-wrap:anywhere}.pa24-memory-footer{padding:10px 22px;background:var(--pa-soft);border-top:1px solid var(--pa-line)}.pa24-memory-footer details{border:0;margin:0;padding:0}.pa24-memory-footer summary{min-height:26px;padding:0;font-size:11px}.pa24-page-nav{display:flex;align-items:center;justify-content:center;gap:18px;margin-top:22px;font-size:12px;color:var(--pa-muted)}.pa24-page-nav button:first-child svg{transform:rotate(180deg)}
+      .pa24-result-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 2px 15px;font-size:12px;color:var(--pa-muted)}.pa24-memory-manager{min-width:0}.pa24-memory-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:12px 0}.pa24-memory-filter{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:12px}.pa24-memory-manager select,.pa24-memory-manager input,.pa24-memory-manager textarea{color:var(--pa-ink);background:var(--pa-surface);border:1px solid var(--pa-line);border-radius:6px;padding:8px;min-width:0;max-width:100%;box-sizing:border-box}.pa24-memory-manager textarea{width:100%;resize:vertical}.pa24-memory-revisions{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;min-width:0}.pa24-memory-manager pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}.pa24-memory-manager .pa24-memory-heading{flex-wrap:wrap}.pa24-memory-list{display:grid;gap:14px}.pa24-memory-card{background:var(--pa-surface);border:1px solid var(--pa-line);border-radius:14px;overflow:hidden}.pa24-memory-body{padding:20px 22px}.pa24-memory-heading{display:flex;align-items:flex-start;gap:10px;justify-content:space-between}.pa24-memory-heading h3{overflow-wrap:anywhere}.pa24-memory-card .pa24-note{margin:15px 0;font-size:14px}.pa24-memory-footer{padding:10px 22px;background:var(--pa-soft);border-top:1px solid var(--pa-line)}.pa24-memory-footer details{border:0;margin:0;padding:0}.pa24-memory-footer summary{min-height:26px;padding:0;font-size:11px}.pa24-page-nav{display:flex;align-items:center;justify-content:center;gap:18px;margin-top:22px;font-size:12px;color:var(--pa-muted)}.pa24-page-nav button:first-child svg{transform:rotate(180deg)}
       .pa24-occurrences{margin:14px 0;padding:12px 14px;border:1px solid var(--pa-line);border-radius:12px}
       .pa24-occurrences[open]>summary{margin-bottom:12px}.pa24-occurrence{overflow-wrap:anywhere;min-width:0}
       .pa24-occurrence details,.pa24-read-sources{margin:10px 0}
@@ -631,7 +631,6 @@ window.__ModuleLoader__.load({
           reminders: ['事项提醒', 'Reminders'], handwriting: ['手写整理', 'Handwriting'], digest: ['晨报复盘', 'Digest'],
         };
         const roleName = id => WORKER_NAMES[id] ? L(...WORKER_NAMES[id]) : id;
-        const ACTIVE_WORK = ['accepted', 'queued', 'running', 'waiting_input'];
 
         // arch-5: the loading/ready/error triplet behind one hook. Views declare
         // the rpc key, payload and deps; abort-on-unmount and retry come along.
@@ -1627,7 +1626,6 @@ window.__ModuleLoader__.load({
               capture('memory', rpc('memory', { query: '', offset: 0 }, abort.signal)),
               capture('health', rpc('health', {}, abort.signal)),
               capture('budget', rpc('budget', { workspaceBinding }, abort.signal)),
-              capture('roles', rpc('roles', {}, abort.signal)),
               capture('reminders', rpc('reminders', {}, abort.signal)),
               capture('digests', rpc('digests', {}, abort.signal)),
             ]).then(() => { if (!abort.signal.aborted) setView({ binding: workspaceBinding, status: 'ready', data: out, errors, originalErrors }); });
@@ -1666,7 +1664,6 @@ window.__ModuleLoader__.load({
         };
         const wecomChannelsOn = config => !!(config && (config.sources?.entries?.some(row => row.enabled && row.platform === 'wecom') || ['calendarChannel', 'todoChannel', 'notifyChannel'].some(k => config[k] === 'wecom')));
         const qwennoteConfigured = config => !!(config && (config.extraLocalTools || []).some(x => String(x).startsWith('mcp__qwennote__')));
-        const extraToolCap = extra => (extra.health?.capabilities || []).find(c => c.id === 'extra-local-tools');
         // F34: 「需注意」档位统一口径——卡片描边、接入进度行与 tab 角标共用。
         const ATTENTION_TIERS = ['warn', 'error', 'missing'];
 
@@ -1795,69 +1792,6 @@ window.__ModuleLoader__.load({
                 h('button', { type: 'button', onClick: () => ctx.uiWorkspace.openSession(row.target_session) }, L('查看原会话', 'Open original session')),
                 ['received', 'admitted'].includes(row.status) && h('button', { type: 'button', disabled: busy || current?.enabled, onClick: () => choose({ action: 'input-close', eventId: row.event_id, generation: row.binding_generation }) }, L('停止入口后核对关闭', 'Stop entry, then verify closure')))),
               h('div', { className: 'pa24-actions' }, h('button', { type: 'button', disabled: busy || offset === 0, onClick: () => setOffset(Math.max(0, offset - 50)) }, L('上一页', 'Previous page')), h('button', { type: 'button', disabled: busy || data.inbox.length < 50 && data.deliveries.length < 50, onClick: () => setOffset(offset + 50) }, L('下一页', 'Next page')))));
-        }
-
-        function WorkDetail({ state, extra, button, busy, workspace, openRobot }) {
-          const items = state.work || [];
-          const activeItems = items.filter(j => ACTIVE_WORK.includes(j.status));
-          const historyItems = items.filter(j => !ACTIVE_WORK.includes(j.status));
-          const roles = extra.roles?.roles ?? [];
-          const enabled = workspace?.config?.enabledWorkers ?? [];
-          const stats = [
-            ['pulse', 'blue', L('正在处理', 'In progress'), activeItems.length, L('含排队与等待', 'incl. queued and waiting')],
-            ['check', 'blue', L('已完成', 'Completed'), items.filter(j => j.status === 'completed').length, L('历史事项', 'past items')],
-            ['note', 'neutral', L('备忘已保存', 'Memos saved'), (state.memos ?? items.filter(j => j.role === 'memo' && j.status === 'completed')).length, L('随手记与资料', 'quick notes & material')],
-          ];
-          const jobCard = j => h('article', { className: 'pa24-job', key: j.id },
-            h('div', { className: 'pa24-row pa24-between' }, h('h3', null, j.title), badgeOf(j.status)),
-            h('p', { className: 'pa24-meta' }, (j.origin === 'local' ? L('dsh 会话', 'dsh session') : j.origin === 'weixin' ? L('微信', 'WeChat') : L('飞书', 'Feishu')) + ' · ' + roleName(j.role)),
-            j.progress && h('p', { className: 'pa24-note' }, j.progress),
-            j.result && h('details', null, h('summary', null, L('查看处理结果', 'View result')), h('div', { className: 'pa24-note' }, j.result)),
-            j.child_session_id && button('external', L('查看 Worker 会话', 'Open worker session'), () => ctx.uiWorkspace.openSession({ childSessionId: j.child_session_id, parentSessionId: j.parent_session_id, mode: 'continuable' }), { className: 'pa24-quiet' }),
-            h('p', { className: 'pa24-meta' }, L('事项编号：' + j.id, 'Item ' + j.id)));
-          return h('div', null,
-            h('div', { className: 'pa24-stats' }, stats.map(([name, tone, label, value, hint]) =>
-              h('div', { key: label, className: 'pa24-stat' }, tile(name, tone), h('div', null, h('div', { className: 'pa24-stat-label' }, label), h('strong', null, value), h('small', null, hint))))),
-            h('section', { className: 'pa24-card' }, sectionHead('tasks', L('正在办理的事项', 'Items in flight'), L('进行中、排队和等待本人的事项。', 'Active, queued, and waiting items.')),
-              activeItems.length ? activeItems.map(jobCard) : empty('chat', 'blue', L('下一件事，交给24私助', 'Hand the next thing to 24PA'), L('在飞书或这里发一段话，机器人会安排合适的 Worker，并把进度与结果带回来。', 'Send a message here or on Feishu; the bot picks the right worker and brings back progress and results.'),
-                [button('chat', L('与24私助对话', 'Chat with 24PA'), openRobot, { key: 'chat', className: 'pa24-primary', disabled: busy || !workspace })]),
-              !activeItems.length && h('div', { className: 'pa24-example' }, icon('info', { width: 16, height: 16 }), L('可以说：“记一下：下周讨论新的合作方向。”', 'Try: “Note: discuss the new partnership direction next week.”'))),
-            historyItems.length > 0 && h('section', { className: 'pa24-card' }, sectionHead('check', L('历史事项', 'Item history'), L('已完成、未完成和已停止的事项。', 'Completed, failed, and stopped items.')), historyItems.map(jobCard)),
-            h('section', { className: 'pa24-card' }, sectionHead('bot', L('Worker 可用状态', 'Worker availability'), L('启用来自当前配置；可用来自实际角色注册。', 'Enabled comes from config; availability comes from role registration.')),
-              h('div', { className: 'pa24-ready' }, WORKER_IDS.map(id => {
-                const role = roles.find(r => r.id === id);
-                return h('div', { key: id, className: 'pa24-ready-item pa24-tone-' + (role?.available && enabled.includes(id) ? 'blue' : 'neutral') },
-                  icon(role?.available && enabled.includes(id) ? 'check' : 'info', { width: 17, height: 17 }),
-                  h('div', null, h('div', { className: 'pa24-row pa24-between' }, h('strong', null, roleName(id)),
-                    h('span', { className: 'pa24-row' },
-                      badge(enabled.includes(id) ? L('已启用', 'Enabled') : L('未启用', 'Disabled'), enabled.includes(id) ? 'blue' : 'neutral', enabled.includes(id) ? 'check' : 'close'),
-                      role ? badge(role.available ? L('可用', 'Available') : L('不可用', 'Unavailable'), role.available ? 'blue' : 'amber', role.available ? 'check' : 'alert') : badge(L('尚未读取', 'Not read'), 'neutral', 'clock')))));
-              }))));
-        }
-
-        function ActivityDetail({ state, button, openCard, tz }) {
-          const workEvents = (state.work || []).map(j => ({
-            id: 'work-' + j.id, at: j.updated_at || j.created_at, title: j.title, status: j.status,
-            meta: (j.origin === 'local' ? L('本地会话', 'Local session') : j.origin === 'weixin' ? L('微信', 'WeChat') : L('飞书', 'Feishu')) + ' · ' + roleName(j.role), item: j, kind: 'work',
-          }));
-          const outboxKind = kind => ({ text: L('文本', 'Text'), card: L('卡片', 'Card'), audio: L('语音', 'Audio') }[kind] || kind);
-          const outboxEvents = (state.outbox || []).map(o => ({
-            id: 'outbox-' + o.id, at: o.sent_at || o.created_at, title: (o.channel === 'wecom' ? L('企微投递', 'WeCom delivery') : o.channel === 'local' ? L('本地投递', 'Local delivery') : L('飞书投递', 'Feishu delivery')) + ' · ' + outboxKind(o.kind),
-            status: o.status, meta: o.dedup_key, item: o, kind: 'outbox',
-          }));
-          const events = [...workEvents, ...outboxEvents].sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0)).slice(0, 40);
-          return h('section', null,
-            sectionHead('pulse', null, L('实际事项与投递的只读时间线；异常提供原因与下一步。', 'Read-only timeline of real work and deliveries, with causes and next steps.'),
-              button('shield', L('查看健康报告', 'Open health report'), () => openCard('healthcheck'), { className: 'pa24-quiet' }), 'blue'),
-            events.length === 0
-              ? h('div', { className: 'pa24-card' }, empty('clock', 'neutral', L('暂无运行记录', 'No activity yet'), L('事项处理或消息投递后，实际记录会出现在这里。', 'Real work and delivery events will appear here.')))
-              : h('div', { className: 'pa24-card' }, events.map(event => h('article', { key: event.id, className: 'pa24-job' },
-                  h('div', { className: 'pa24-row pa24-between' }, h('h3', null, event.title), badgeOf(event.status)),
-                  h('p', { className: 'pa24-meta' }, date(event.at, tz) + ' · ' + event.meta),
-                  event.kind === 'work' && event.item.progress && h('p', { className: 'pa24-note' }, event.item.progress),
-                  event.kind === 'work' && event.item.result && h('details', null, h('summary', null, L('处理结果与诊断', 'Result and diagnostics')), h('div', { className: 'pa24-note' }, event.item.result)),
-                  event.kind === 'work' && event.item.child_session_id && button('external', L('查看内部会话', 'Open internal session'), () => ctx.uiWorkspace.openSession({ childSessionId: event.item.child_session_id, parentSessionId: event.item.parent_session_id, mode: 'continuable' }), { className: 'pa24-quiet' }),
-                  event.kind === 'outbox' && event.item.last_error && h('div', { className: 'pa24-error' }, h('strong', null, L('投递异常', 'Delivery error')), h('p', null, event.item.last_error), h('p', null, L('下一步：核对对应渠道与身份后重试；结果未知时先核对远端，不要重复创建。', 'Next: verify the channel and identity before retrying. If the result is unknown, reconcile remotely first.')))))));
         }
 
         // 二级详情：运行就绪（原 work tab 区块移入运行与维护分类）。
@@ -2656,7 +2590,7 @@ window.__ModuleLoader__.load({
             h('details', { className: 'pa24-card' }, h('summary', null, L('提醒备份与历史', 'Reminder backups and history')), h(ReminderDetail, helpers)));
         }
 
-        function ReminderDetail({ extra, config, tz, button, openRobot, refresh }) {
+        function ReminderDetail({ extra, tz, button, openRobot, refresh }) {
           const data = extra.reminders;
           const rules = data?.rules ?? [];
           const occurrences = data?.occurrences ?? [];
@@ -3029,7 +2963,7 @@ window.__ModuleLoader__.load({
         }
 
         function TaskPlansDetail(helpers) {
-          const { state, extra, config, tz, planStates, openCard, refresh } = helpers, binding = state.workspaceBinding;
+          const { state, extra, config, tz, planStates, refresh } = helpers, binding = state.workspaceBinding;
           const model = planRowState(planStates, 'task-manager:' + binding, {}), view = React.useSyncExternalStore(model.subscribe, model.getSnapshot);
           const [catalog, setCatalog] = React.useState(null), [catalogError, setCatalogError] = React.useState(''), [list, setList] = React.useState({ loading: true }), [detail, setDetail] = React.useState(null);
           const triggerOffset = view.triggerPage && view.triggerPage.id === view.selected ? view.triggerPage.offset : 0;
@@ -4296,7 +4230,7 @@ window.__ModuleLoader__.load({
             // 未启用」档（可选能力不催办，与占位期进度口径一致）。
             id: 'wiki', cat: 'setup', tone: 'blue', icon: 'folder', title: ['飞书知识库', 'Feishu wiki'], sub: ['备忘/待审文档落库节点', 'Where memos and pending docs land'], action: ['查看详情', 'Access details'],
             tier: ({ state, config }) => (!config || !config.wikiNodeToken ? 'unchecked' : resourceTierOf(wikiResource(state))),
-            label: ({ state, config }) => (!config || !config.wikiNodeToken ? L('未配置（可选）', 'Not configured (optional)') : null),
+            label: ({ config }) => (!config || !config.wikiNodeToken ? L('未配置（可选）', 'Not configured (optional)') : null),
             body: ({ state, config }) => {
               const row = wikiResource(state);
               return h('div', null,
@@ -6248,7 +6182,7 @@ window.__ModuleLoader__.load({
         function goalEvidence(latest, goalId) {
           return !goalId || latest?.goalId === goalId ? latest : latest?.earlier?.find(entry => entry.goalId === goalId);
         }
-        function WecomRead({ helpers, service, goalId, onResult, receiptsOnly, resetOnly, sourceSetup }) {
+        function WecomRead({ helpers, service, goalId, receiptsOnly, resetOnly, sourceSetup }) {
           const { state, offline, desktop } = helpers;
           const binding = state.workspaceBinding;
           const [busy, setBusy] = React.useState(false), [offer, setOffer] = React.useState(null);
@@ -6278,7 +6212,6 @@ window.__ModuleLoader__.load({
                 ({ changed:'The person or bot changed. Review the original connection.', identity:'Check your account and bot in the WeCom plugin.',
                   source:'Check the registered scope and access in Sources.', connectorUnavailable:'Check the official WeCom connector.' })[result.reason]
                   || appStateText(result.reason)));
-              if (result.service) onResult?.(result.service, result);
               await helpers.observe?.();
             } catch {
               if (!controller.signal.aborted) {
@@ -7007,8 +6940,6 @@ window.__ModuleLoader__.load({
           .pa24-desk-box{min-width:0;padding:18px;border:1px solid var(--pa-line);border-radius:15px;background:var(--pa-surface);display:grid;gap:12px;overflow-wrap:anywhere}
           .pa24-desk-box+.pa24-desk-box,.pa24-desk-box+.pa24-card{margin-top:14px}
           .pa24-desk-column>.pa24-desk-box{margin:0}
-          .pa24-desk-main{padding:24px;gap:16px;background:linear-gradient(166deg,var(--pa-blue-bg),var(--pa-surface) 45%)}
-          .pa24-desk-main h2{font-size:22px;letter-spacing:-.02em;margin-top:5px}
           .pa24-steps{gap:7px}
           .pa24-steps progress{accent-color:var(--pa-brand);width:100%;height:6px}
           .pa24 .pa24-steps details{padding:10px 0;margin:0;border:0;border-bottom:1px solid var(--pa-line);font-size:13px;overflow-wrap:anywhere}
@@ -7032,7 +6963,6 @@ window.__ModuleLoader__.load({
           .pa24-desk-review summary{cursor:pointer;display:flex;align-items:center;gap:5px;min-height:36px}
           .pa24-desk-review>.pa24-note{position:absolute;z-index:9;right:0;top:100%;background:var(--pa-surface);border:1px solid var(--pa-line);color:var(--pa-ink);padding:18px;width:min(400px,65vw);max-height:60vh;overflow:auto;border-radius:14px;box-shadow:0 10px 38px #0002}
           .pa24-desk-log{display:flex;flex-direction:column;gap:12px;overflow:auto;max-height:clamp(112px,28vh,255px)}
-          .pa24-desk-main:has([data-testid=desktop-choice]) .pa24-desk-log{max-height:clamp(88px,15vh,164px)}
           .pa24-desk-log article{background:var(--pa-soft);border-radius:12px;padding:10px 14px;max-width:94%;align-self:flex-start;white-space:pre-wrap;overflow-wrap:anywhere}
           .pa24-desk-log article[data-role=user]{align-self:flex-end;background:var(--pa-blue-bg)}
           .pa24 .pa24-desk-agenda{display:flex;gap:5px;flex-direction:column;align-items:stretch}

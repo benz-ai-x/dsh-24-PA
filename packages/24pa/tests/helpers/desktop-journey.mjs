@@ -2,9 +2,6 @@
 // permission checks, choices, actual mutations and undo history are never mocked.
 const prepare = {
   action: 'desktop_prepare', drafts: [
-    { kind: 'access', target: 'feishu', quote: '飞书' },
-    { kind: 'access', target: 'wecom', quote: '企微' },
-    { kind: 'brief', time: '08:00', repeat: 'weekdays', target: 'feishu', quote: '工作日早上八点把晨报发到飞书' },
     { kind: 'event', title: '产品讨论', day: 'tomorrow', time: '14:00', end: '14:30', quote: '明天 14:00 到 14:30 安排产品讨论' },
     { kind: 'event', title: '选题会', time: '16:00', end: '16:30', quote: '16:00 到 16:30 安排选题会' },
     { kind: 'todo', title: '准备讨论提纲', time: '12:00', quote: '中午十二点前记一条待办，准备讨论提纲' },

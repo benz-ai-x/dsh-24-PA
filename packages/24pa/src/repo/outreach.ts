@@ -231,19 +231,6 @@ export class WaitingRepo {
     return result.rows[0] ?? null;
   }
 
-  async update(id: string, patch: Partial<Pick<WaitingItemRow, 'status' | 'result' | 'checkpoint_at' | 'ask_count' | 'last_asked_at'>>): Promise<WaitingItemRow | null> {
-    const sets = ['updated_at = now()'];
-    const values: unknown[] = [id];
-    let n = 2;
-    for (const [key, value] of Object.entries(patch)) {
-      sets.push(`${key} = $${n}`);
-      values.push(value ?? null);
-      n += 1;
-    }
-    const result = await this.db.query<WaitingItemRow>(`update pa24.waiting_item set ${sets.join(', ')} where id = $1 returning *`, values);
-    return result.rows[0] ?? null;
-  }
-
   async control(id: string, patch: Pick<WaitingItemRow, 'status' | 'checkpoint_at' | 'result'>): Promise<WaitingItemRow | null> {
     return this.db.withTransaction(async client => {
       await client.query('select id from pa24.waiting_item where id = $1 for update', [id]);

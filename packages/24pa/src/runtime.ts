@@ -1545,7 +1545,7 @@ export class PaRuntime {
         calendar_cancel: async (args, item, _, guard) => this.calendarWrite(item, 'cancel', args, guard?.operationId, guard),
         calendar_reminders: async (args, item, _, guard) => this.sourceCalendarWrites.write(item, 'reminders', args, guard?.operationId, guard),
         meeting_schedule: async (args, item) => this.meetingSchedule(item, args),
-        plan_today: async args => this.digest.planToday(args),
+        plan_today: () => this.digest.planToday(),
         meeting_prep_enable: async args => this.meetingPrepEnable(args),
         meeting_prep_build: async (args, item) => this.meetingPrepBuild(item, args),
         plan_preview: async args => this.digest.planPreview(args),

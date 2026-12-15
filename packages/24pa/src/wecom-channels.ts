@@ -7,7 +7,7 @@ import { observeCalendar } from './calendar-observation.js';
 // operations first (spec 1.6).
 
 import { type WecomService, wecomActor, runWecomCli, WecomCliError, wecomFailure, wecomRenewalGuide, wecomRenewal, WECOM_SERVICE_NAMES, wecomWallTime, wecomParseWallTime, wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
-import { text, nowIso, isoDate, parseZonedRange, parseDue } from './util.js';
+import { text, nowIso, isoDate, parseDue } from './util.js';
 import { taskPlanKey, saveTaskObservation } from './task-lifecycle.js';
 import { isCandidateOperation } from './external-operations.js';
 import type { SharedChannelDeps } from './channel-deps.js';
@@ -207,45 +207,6 @@ export class WecomChannels {
         });
       },
     ));
-  }
-
-  async wecomCalendarQuery(args: Record<string, unknown>): Promise<unknown> {
-    const { from, to } = parseZonedRange(args);
-    const sync = await this.syncWecomCalendarWindow(from, to);
-    const events = await this.deps.repos().calendar.eventsIn(WECOM_CALENDAR_ID, from, to);
-    const state = await this.deps.repos().calendar.getSync(WECOM_CALENDAR_ID);
-    return {
-      calendarId: WECOM_CALENDAR_ID,
-      channel: 'wecom',
-      from: isoDate(from),
-      to: isoDate(to),
-      fresh: sync.ok,
-      syncedAt: isoDate(state?.last_synced_at ?? null),
-      message: sync.ok
-        ? `共 ${events.length} 个企微日程（不含已取消）。`
-        : `本次企微同步失败（${sync.error}）；以下为投影数据，可能过期，不视为完整日历。`,
-      events: events.map(e => ({
-        eventId: e.event_id,
-        summary: e.summary,
-        start: isoDate(e.start_time),
-        end: isoDate(e.end_time),
-        allDay: e.is_all_day,
-        timezone: e.timezone,
-        attendees: e.attendees,
-      })),
-    };
-  }
-
-  async wecomCalendarBusy(args: Record<string, unknown>): Promise<unknown> {
-    const { from, to } = parseZonedRange(args);
-    const sync = await this.syncWecomCalendarWindow(from, to);
-    const events = await this.deps.repos().calendar.eventsIn(WECOM_CALENDAR_ID, from, to);
-    return {
-      fresh: sync.ok,
-      channel: 'wecom',
-      message: sync.ok ? `该时段忙闲如下（${events.length} 项，企微）。` : `本次企微同步失败（${sync.error}）；展示投影，可能过期。`,
-      busy: events.map(e => ({ summary: e.summary, start: isoDate(e.start_time), end: isoDate(e.end_time), allDay: e.is_all_day })),
-    };
   }
 
   async wecomCalendarWrite(item: WorkItemRow, kind: 'create' | 'update' | 'cancel', args: Record<string, unknown>, operationIdOverride?: string): Promise<unknown> {

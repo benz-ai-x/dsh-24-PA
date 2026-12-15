@@ -26,9 +26,6 @@ const autoReview = join(hostRoot, 'packages/experimental/auto-review');
 const englishJourney = {
   prepare: ['Connect Feishu and WeCom. Send me a morning brief in Feishu at 08:00 on weekdays. Schedule Product discussion tomorrow from 14:00 to 14:30 and Editorial meeting from 16:00 to 16:30. Add a todo to Prepare outline by noon.', {
     action: 'desktop_prepare', drafts: [
-      { kind: 'access', target: 'feishu', quote: 'Feishu' },
-      { kind: 'access', target: 'wecom', quote: 'WeCom' },
-      { kind: 'brief', time: '08:00', repeat: 'weekdays', target: 'feishu', quote: 'Send me a morning brief in Feishu at 08:00 on weekdays' },
       { kind: 'event', title: 'Product discussion', day: 'tomorrow', time: '14:00', end: '14:30', quote: 'Product discussion tomorrow from 14:00 to 14:30' },
       { kind: 'event', title: 'Editorial meeting', time: '16:00', end: '16:30', quote: 'Editorial meeting from 16:00 to 16:30' },
       { kind: 'todo', title: 'Prepare outline', time: '12:00', quote: 'Prepare outline by noon' },

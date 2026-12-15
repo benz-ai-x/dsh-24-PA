@@ -10,7 +10,7 @@ import { localDay } from './calendar-time.js';
 
 import { runLarkCli } from './lark.js';
 import { cliOptions } from './feishu.js';
-import { text, nowIso, isoDate, parseZonedRange, parseDue, eventFingerprint, hash } from './util.js';
+import { text, nowIso, isoDate, parseDue, eventFingerprint, hash } from './util.js';
 import { requiredNoteParent } from './config.js';
 import { taskPlanKey, taskFingerprint, saveTaskObservation } from './task-lifecycle.js';
 import { isCandidateOperation } from './external-operations.js';
@@ -69,59 +69,6 @@ export class FeishuChannels {
   constructor(private readonly deps: FeishuDeps) {}
 
   // ---- calendar projection & writes ---------------------------------------
-
-  /** Feishu calendar projection query (conflicts + freshness); channel selection stays in the runtime. */
-  async calendarQuery(args: Record<string, unknown>): Promise<unknown> {
-    const calendarId = String(args.calendarId ?? this.deps.config().calendarId);
-    const { from, to } = parseZonedRange(args);
-    const sync = await this.syncCalendarWindow(calendarId, from, to);
-    const events = await this.deps.repos().calendar.eventsIn(calendarId, from, to);
-    const conflicts: { a: string; b: string }[] = [];
-    for (let i = 0; i < events.length; i++) {
-      for (let j = i + 1; j < events.length; j++) {
-        if (events[i]!.end_time > events[j]!.start_time && events[j]!.end_time > events[i]!.start_time) {
-          conflicts.push({ a: events[i]!.event_id, b: events[j]!.event_id });
-        }
-      }
-    }
-    const state = await this.deps.repos().calendar.getSync(calendarId);
-    return {
-      calendarId,
-      from: isoDate(from),
-      to: isoDate(to),
-      fresh: sync.ok,
-      syncedAt: isoDate(state?.last_synced_at ?? null),
-      message: sync.ok
-        ? `共 ${events.length} 个日程（不含已取消）；冲突 ${conflicts.length} 处。`
-        : `本次同步失败（${sync.error}）；以下为投影数据，可能过期，不视为完整日历。`,
-      conflicts: conflicts.map(c => ({
-        a: events.find(e => e.event_id === c.a)!.summary,
-        b: events.find(e => e.event_id === c.b)!.summary,
-      })),
-      events: events.map(e => ({
-        eventId: e.event_id,
-        summary: e.summary,
-        start: isoDate(e.start_time),
-        end: isoDate(e.end_time),
-        allDay: e.is_all_day,
-        timezone: e.timezone,
-        recurring: e.recurring,
-        url: e.url,
-      })),
-    };
-  }
-
-  async calendarBusy(args: Record<string, unknown>): Promise<unknown> {
-    const calendarId = String(args.calendarId ?? this.deps.config().calendarId);
-    const { from, to } = parseZonedRange(args);
-    const sync = await this.syncCalendarWindow(calendarId, from, to);
-    const events = await this.deps.repos().calendar.eventsIn(calendarId, from, to);
-    return {
-      fresh: sync.ok,
-      message: sync.ok ? `该时段忙闲如下（${events.length} 项）。` : `本次同步失败（${sync.error}）；展示投影，可能过期。`,
-      busy: events.map(e => ({ summary: e.summary, start: isoDate(e.start_time), end: isoDate(e.end_time), allDay: e.is_all_day })),
-    };
-  }
 
   async calendarWrite(item: WorkItemRow, kind: 'create' | 'update' | 'cancel', args: Record<string, unknown>, operationIdOverride?: string): Promise<unknown> {
     const candidate = operationIdOverride && isCandidateOperation(operationIdOverride);

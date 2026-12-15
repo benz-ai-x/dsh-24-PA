@@ -57,7 +57,6 @@ const valueFor = (endpoint, payload) => {
   if (endpoint === 'materials') return { workspaceBinding: binding, items: [], total: 0, matched: 0, counts: {}, offset: 0, limit: 20 };
   if (endpoint === 'health') return { capabilities: [] };
   if (endpoint === 'memory') return { items: [], total: 0, matched: 0 };
-  if (endpoint === 'roles') return { roles: [] };
   if (endpoint === 'reminders' || endpoint === 'digests') return { rules: [], occurrences: [], plans: [], skills: [] };
   return {};
 };
@@ -213,11 +212,12 @@ it('部分失败、读取失败、无来源、完整空结果和不完整响应�
   expect(container.querySelector('[data-testid=home-calendar-board]').textContent).toContain('首页响应不完整');
 });
 
-it('首页定时只读重读组合快照，不触发业务动作', async () => {
+it('首页每轮只重读一次组合快照，首次加载和定时刷新都不请求角色列表或触发业务动作', async () => {
   expect(homePoll).toBeTruthy();
   const before = requests.filter(request => request.endpoint === 'home').length;
   await act(async () => homePoll());
-  expect(requests.filter(request => request.endpoint === 'home').length).toBeGreaterThan(before);
+  expect(requests.filter(request => request.endpoint === 'home')).toHaveLength(before + 1);
+  expect(lastRequest('roles')).toBeUndefined();
   expect(requests.filter(request => request.endpoint === 'action')).toHaveLength(0);
 });
 
@@ -492,6 +492,15 @@ it('从交办直达手动版 9＋6＋7 页，返回时恢复目录焦点，浏�
       expect(metric('home-calendar-board').textContent).toContain('产品评审');
       expect(metric('home-todo-board').textContent).toContain('提交预算');
     }
+    if (id === 'work') {
+      expect(metric('todo-detail').textContent).toContain('提交预算');
+      expect(metric('todo-row').textContent).toContain('本人关系：我负责的');
+      expect([...container.querySelectorAll('button.pa24-primary')].map(node => node.textContent)).toEqual(['记录待办']);
+    }
+    if (id === 'activity') {
+      expect(container.querySelector('[aria-label="运行档案主视图"]').textContent).toContain('助理交办');
+      expect(lastRequest('runs').payload.kind).toBe('runs');
+    }
     if (id === 'alerts') expect(container.textContent).toContain('提醒管理');
     if (id === 'discussions') expect(lastRequest('project.meetings').payload.workspaceBinding).toBe(binding);
     await click(header.querySelector('button'));
@@ -501,6 +510,19 @@ it('从交办直达手动版 9＋6＋7 页，返回时恢复目录焦点，浏�
   await click(metric('desktop-back'));
   expect(metric('desktop-manual')).toBeTruthy();
   expect(requests.filter(request => request.endpoint === 'action')).toEqual([]);
+});
+
+it('工作区详情直接展示当前配置中已启用的角色，配置变化后随快照刷新', async () => {
+  await openDirectory();
+  await click(manualLink('workspace'));
+  const enabled = () => [...container.querySelectorAll('dt')].find(node => node.textContent === '已启用 Worker').nextElementSibling.textContent;
+  expect(enabled()).toBe('备忘整理');
+  const current = readySnapshot();
+  current.workspace.config.enabledWorkers = ['calendar', 'tasks'];
+  setupReads(() => current, vi.fn());
+  await act(async () => poll());
+  expect(enabled()).toBe('日程编排、待办管理');
+  expect(lastRequest('roles')).toBeUndefined();
 });
 
 it('搜索按中英文页名和应用别名筛选，保留筛选，输入法选字不误进详情', async () => {
