@@ -856,3 +856,59 @@ it('忙时两笔面板提交各自保留。消费前若另一笔已经改动草�
   expect(model).toHaveBeenCalledTimes(3);
   expect(model.mock.calls[2][1].candidates.rows).toMatchObject([{title:'买米'}]);
 });
+
+it('另一笔请求预算不足时，排队的原交办仍只理解一次', async () => {
+  const text = '记一条待办买米', requestId = randomUUID(), initial = await read();
+  const model = vi.fn(understandWith(async (_, input) => {
+    if (JSON.parse(input).text !== text) throw Error('预算不足');
+    return JSON.stringify({intent:'draft',drafts:[ownerTodo(text,'买米')]});
+  }));
+  desk = new DesktopConversation(model);
+  await panel(initial,'goal_preview',{text,requestId});
+  const first = consumed(text,requestId);
+  await expect(panel(initial,'goal_preview',{text:'嗨'})).rejects.toThrow(/预算/);
+  const result = await desk.run(scope,{action:'desktop_prepare'},first);
+  expect(result.state.items.map(item => item.title)).toEqual(['买米']);
+  expect(model).toHaveBeenCalledTimes(2);
+});
+
+it.each([true,false])('多项混合改稿须核对原项，保留其余内容和来源，有原项依据 %s', async named => {
+  const original = '接入飞书并记一条待办买米，再记一条待办报销';
+  const edit = '把买米改为记一条待办买油，其余不变', prepare = {action:'desktop_prepare'};
+  const common = {intent:'prepare',accounts:['feishu'],mixed:true};
+  desk = new DesktopConversation(understandWith(async (_, input) => JSON.stringify(JSON.parse(input).text === original
+    ? {...common,drafts:[ownerTodo('记一条待办买米','买米'),ownerTodo('记一条待办报销','报销')]}
+    : {...common,revision:true,replaces:named ? '买米' : undefined,drafts:[ownerTodo('记一条待办买油','买油')]})));
+  const before = await say(original,prepare);
+  const revise = say(edit,prepare);
+  if (named) {
+    const revised = await revise;
+    const saved = await say('确认并准备',{action:'desktop_goal',previewId:revised.previewId});
+    expect(saved.state.items.map(item => item.title)).toEqual(['飞书','买油','报销']);
+    expect(saved.state.items[2]).toEqual(before.steps[2]);
+  } else {
+    await expect(revise).rejects.toThrow(/原事项/);
+    await expect(say('确认并准备',{action:'desktop_goal',previewId:before.previewId})).rejects.toThrow(/变化/);
+    expect((await read()).items).toEqual([]);
+  }
+});
+
+it('调整不能从时刻中截掉数字、时段或从任务标题中借用平台名', async () => {
+  const text = '明天 04:00 评审会，明天 14:00 评审会，记一条待办核对飞书文档';
+  respond({intent:'draft',drafts:['04:00','14:00'].map(time => ({
+    kind:'event',day:'tomorrow',time,quote:'明天 '+time+' 评审会',title:'评审会',
+  })).concat(ownerTodo('记一条待办核对飞书文档','核对飞书文档'))});
+  const original = (await say(text,{action:'desktop_prepare'})).state;
+  const adjust = text => say(text,{action:'desktop_adjust'});
+  for (const [full,part] of [['14:00','4:00'],['下午四点','四点']]) {
+    respond({intent:'adjust',references:[{kind:'event',title:'评审会',quote:part+'的评审会',timeQuote:part,time:'04:00'}],
+      change:{quote:'推迟半小时',shiftMinutes:30}});
+    await expect(adjust('把'+full+'的评审会推迟半小时')).rejects.toThrow(/对应/);
+  }
+  const title = '核对飞书文档';
+  for (const quote of [title, '飞书文档']) {
+    respond({intent:'adjust',references:[{kind:'todo',title,quote:title}],change:{target:'feishu',quote}});
+    await expect(adjust('完成'+title)).rejects.toThrow(/对应/);
+  }
+  expect((await read()).items).toEqual(original.items);
+});

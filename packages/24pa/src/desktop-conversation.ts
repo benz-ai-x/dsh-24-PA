@@ -200,7 +200,7 @@ export class DesktopConversation {
         return { state, needsChoice: true, reason: '未选中，请按原编号、名称或时间选择。' };
       }
       const change = choice.options.find(o => o.before.id === selected[0]!.id)!;
-      if (change.after.target && adjustment?.excluded.includes(change.after.target)) throw stale();
+      if ([change.before, change.after].some(row => row.target && adjustment?.excluded.includes(row.target))) throw stale();
       return commit('调整 · ' + change.before.title, replace([change.after]));
     }
     if (adjustment && op === 'adjust') {

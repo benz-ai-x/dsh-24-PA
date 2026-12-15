@@ -53,19 +53,23 @@ function toTime(match: RegExpMatchArray) {
 // A choice number belongs to the original displayed list. A new request can
 // number a subset, e.g. the second meeting on a particular day.
 export function matches(items: DesktopItem[], ref: Requirement['references'][number], today: string, choosing = false) {
-  const evidence = ref.title ? ref.quote.replaceAll(ref.title, '\0') : ref.quote;
+  // Inspect complete numeric tokens in the owner's message. A model can
+  // quote "6:00" from "16:00", or omit the afternoon part of an hour.
+  const start = ref.source.indexOf(ref.quote), end = start + ref.quote.length;
+  const inside = (m: RegExpMatchArray) => m.index! >= start && m.index! + m[0].length <= end;
   let day: string | undefined;
   if (ref.day !== undefined) {
     try { day = onDay(ref.day, today); } catch { return []; }
-    const dates = dateMentions(evidence, today);
+    const dates = dateMentions(ref.context, today);
     if (!dates.length || dates.some(d => d.day !== day)) return [];
   }
-  if (ref.time !== undefined && ![...evidence.matchAll(clock)].some(m => m[0] === ref.timeQuote && toTime(m) === ref.time)) return [];
+  if (ref.time !== undefined && ![...ref.source.matchAll(clock)].some(m => inside(m) && m[0] === ref.timeQuote && toTime(m) === ref.time)) return [];
   if (ref.position !== undefined) {
     // Only a complete number outside the title, date and clock can identify a row.
-    const numbers = evidence.replace(date, '\0').replace(clock, '\0').match(/[a-z\d零一二三四五六七八九十两百千万亿]+/gi);
+    const covered = (value: string) => '\0'.repeat(value.length);
+    const numbers = ref.source.replace(date, covered).replace(clock, covered).matchAll(/[a-z\d零一二三四五六七八九十两百千万亿]+/gi);
     const token = ref.positionQuote;
-    if (!token || !numbers?.includes(token)) return [];
+    if (!token || ![...numbers].some(m => inside(m) && m[0] === token)) return [];
     const ordinal = ['first', 'second', 'third', 'fourth'].indexOf(token.toLowerCase()) + 1;
     if ((ordinal || numberValue(token)) !== ref.position) return [];
   }

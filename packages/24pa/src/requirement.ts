@@ -14,7 +14,7 @@ const desktopIntents = [...intents, 'draft', 'adjust', 'choose', 'extract', 'und
 const exclusions = [...accounts, ...reads, 'feishu-docs', 'wecom-docs'] as const;
 type Channel = typeof channels[number];
 
-const desktopInstructions = `普通事项同一轮填入 drafts。混合预览仅修订准备范围时保留 mixed，不重抄旧草稿。
+const desktopInstructions = `普通事项同一轮填入 drafts。混合预览仅修订准备范围时保留 mixed，不重抄旧草稿。若要替换其中一项，drafts 只给该项新内容，并用 replaces 逐字引用本轮指明的原事项标题；多项中不能确定被替换项时用 clarify。
 - 转述、示例、否定和交给他人办理的要求不生成本人草稿或变更。negated 数组逐字引用禁止、排除或撤回的操作（舍弃的日期另填 supersededDays），任何正向 quote 不能借用这些片段。
 - draft 是新建本地草稿，drafts 数组每项必填 kind（event/todo/note）、本项原话 quote、其中的原文标题 title。待办仅限本人负责，必填 owner:"self" 和 ownerQuote（标题以外证明本人办理或要求记本人待办的原话），quote 保留完整责任上下文。无依据用 clarify。笔记 body 保留原文。提醒和同一待办只记一次。明确要求同步才填标题以外的同步动作原话 syncQuote，明确指定平台时再填 target（feishu/wecom）。本地修改不执行平台操作。
 - 日期 day 用 today/tomorrow/day_after_tomorrow 或 YYYY-MM-DD，改口时 dayQuote 引用最终日期，supersededDays 列出舍弃的日期原话。time 和 end 用 HH:mm，明确结束时刻或时长才填 end 并提供 endQuote 原文。无截止要求的待办不填日期时间。
@@ -89,6 +89,7 @@ function draftTime(value: unknown) {
   if (value !== undefined && !validScheduleTime(value)) throw invalid();
   return value;
 }
+export const withoutTitle = (quote: string, title?: string) => title ? quote.replaceAll(title, '\0') : quote;
 export const platformNames = { feishu: /飞书|feishu|lark/i, wecom: /企微|企业微信|wecom/i };
 function platform(value: unknown, quote: string) {
   if (value === undefined) return;
@@ -101,7 +102,7 @@ function parseDraft(value: unknown) {
   const kind = choice(row.kind, ['event','todo','note']);
   const quote = quoted(row.quote), title = quoted(row.title, quote);
   // A title can name a person or platform without asking for an assignment or sync.
-  const context = quote.replaceAll(title, '\0');
+  const context = withoutTitle(quote, title);
   if (kind === 'todo') {
     if (row.owner !== 'self') throw invalid();
     quoted(row.ownerQuote, context);
@@ -126,9 +127,9 @@ function parseReference(value: unknown) {
   const title = row.title === undefined ? undefined : quoted(row.title, quote);
   if (position !== undefined && (typeof position !== 'number' || !Number.isSafeInteger(position) || position < 1)
     || (position === undefined) !== (row.positionQuote === undefined) || (row.time === undefined) !== (row.timeQuote === undefined)) throw invalid();
-  const context = title ? quote.replaceAll(title, '\0') : quote;
+  const context = withoutTitle(quote, title);
   const target = platform(row.target, context);
-  return { kind, quote, title, day:row.day, time:draftTime(row.time), position, target,
+  return { kind, quote, title, context, source:quote, day:row.day, time:draftTime(row.time), position, target,
     positionQuote:position === undefined ? undefined : quoted(row.positionQuote, context),
     timeQuote:row.time === undefined ? undefined : quoted(row.timeQuote, context) };
 }
@@ -156,7 +157,7 @@ export function parseRequirement(raw: string, desktop = true) {
   let value: unknown;
   if (typeof raw !== 'string' || raw.length > 16000) throw invalid();
   try { value = JSON.parse(raw); } catch { throw invalid(); }
-  const fields = desktop ? ['drafts','references','change','negated'] : [];
+  const fields = desktop ? ['drafts','references','change','negated','replaces'] : [];
   const r = object(value, ['intent','language','accounts','reads','queries','deferred','excluded','reports','primary','revision','clarification','mixed',...fields]);
   const intent = choice(r.intent, desktop ? desktopIntents : intents);
   const language = choice(r.language === undefined ? 'zh' : r.language, ['zh','en']);
@@ -194,12 +195,14 @@ export function parseRequirement(raw: string, desktop = true) {
   const drafts = rows(r.drafts, parseDraft), references = rows(r.references, parseReference);
   const change = r.change === undefined ? undefined : parseChange(r.change);
   const negated = rows(r.negated, value => quoted(value));
+  const replaces = r.replaces === undefined ? undefined : quoted(r.replaces);
+  if (replaces && (!revision || !mixed || drafts.length !== 1)) throw invalid();
   if (drafts.length ? intent !== 'draft' && !mixed : intent === 'draft') throw invalid();
   if ((intent === 'adjust') !== !!change || (['adjust','choose','extract'].includes(intent) !== !!references.length)
     || references.length > 1 && !change?.target || intent === 'extract' && references[0]?.kind !== 'note'
     || change?.target && excluded.some(platform => platform === change.target)
     || negated.length && (intent === 'undo' || intent === 'redo')) throw invalid();
-  return { intent, drafts, references, change, negated, mixed, language, accounts:selected, reads:reads.filter(s => services.includes(s)), queries, deferred, excluded, revision, clarification, primary, reports };
+  return { intent, drafts, references, change, negated, replaces, mixed, language, accounts:selected, reads:reads.filter(s => services.includes(s)), queries, deferred, excluded, revision, clarification, primary, reports };
 }
 export type Requirement = ReturnType<typeof parseRequirement>;
 export const primaryReport = (request: Requirement) => request.reports.find(r => r.kind === request.primary);
@@ -237,14 +240,8 @@ export function understandWith(model: (system: string, input: string) => Promise
     for (const { quote } of [...request.drafts, ...request.references, ...(request.change ? [request.change] : [])]) {
       if (!evidence.includes(quote)) throw invalid();
     }
-    // A reference may itself have been cut short, e.g. quoting 第1 in 第13场.
-    for (const { quote, positionQuote } of request.references) {
-      if (!positionQuote) continue;
-      const start = evidence.indexOf(quote);
-      const digit = /[\d零一二三四五六七八九十两百千万亿]/;
-      if (quote.startsWith(positionQuote) && digit.test(evidence[start - 1] ?? '')
-        || quote.endsWith(positionQuote) && digit.test(evidence[start + quote.length] ?? '')) throw invalid();
-    }
+    if (request.replaces && !evidence.includes(request.replaces)) throw invalid();
+    for (const ref of request.references) ref.source = evidence;
     return request;
   };
 }

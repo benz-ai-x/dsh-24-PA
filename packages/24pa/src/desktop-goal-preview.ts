@@ -101,14 +101,15 @@ export class DesktopGoalPreview {
       active();
     } catch (error) {
       // A failed edit must not leave an older scope available for approval.
-      this.clear();
+      if (previous || this.choosing) this.clear();
+      else this.submissions.delete(submissionKey(input));
       throw error;
     }
     if (request.revision && (!previous || this.current(scope) !== previous)) throw changed();
     // Retire the displayed card as soon as an edit is understood. A revised
     // business draft must wait for desktop_prepare on this actual message.
     const base = request.revision && this.pending ? { text:this.pending.draft.text,
-      sourceRequestIds:this.pending.sourceRequestIds, business:request.drafts.length ? [] : this.pending.business } : undefined;
+      sourceRequestIds:this.pending.sourceRequestIds, business:this.pending.business } : undefined;
     if (request.revision || request.intent === 'clarify' || request.intent === 'application' ||
       request.intent === 'other' && request.excluded.length)
       this.pending = undefined;
@@ -125,14 +126,20 @@ export class DesktopGoalPreview {
     const saved = this.matchingSubmission(input);
     if (!saved || saved.request !== request) throw changed();
     if (this.pending?.request === request) return this.pending.draft;
-    const waiting = request.mixed && !prepareBusiness && !saved.base?.business.length;
+    const prior = saved.base?.business ?? [];
+    const waiting = request.mixed && !prepareBusiness && (request.drafts.length || !prior.length);
     if (this.pending || !waiting) {
       this.pending = undefined;
       this.submissions.clear();
       this.submissions.set(submissionKey(input), saved);
     }
     if (waiting) return;
-    const business = request.mixed ? prepareBusiness?.() ?? saved.base!.business : [];
+    let business = request.mixed ? prepareBusiness?.() ?? prior : [];
+    if (request.replaces || prior.length && request.drafts.length) {
+      const matches = prior.filter(item => !request.replaces || item.title === request.replaces);
+      if (matches.length !== 1 || business.length !== 1) throw new Error('请指明确切的原事项和新内容，或重新说明完整安排。');
+      business = prior.map(item => item === matches[0] ? business[0]! : item);
+    }
     if (business.some(item => item.target && request.excluded.includes(item.target))) throw changed();
     const text = saved.base ? saved.base.text + '\n' + input.text : input.text;
     if (text.length > 8000) throw changed();

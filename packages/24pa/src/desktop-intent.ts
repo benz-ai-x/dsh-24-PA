@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { clockMinutes, localDay as calendarDay } from './calendar-time.js';
 import type { draftDefaults } from './preferences.js';
-import { platformNames, validScheduleTime, type Requirement } from './requirement.js';
+import { platformNames, validScheduleTime, withoutTitle, type Requirement } from './requirement.js';
 import { boundItem, dateMentions, matches, onDay } from './desktop-selection.js';
 import type { DesktopItem, DesktopState } from './desktop-journal.js';
 
@@ -142,6 +142,12 @@ export function propose(items: DesktopItem[], request: Requirement, today: strin
   if (groups.some(group => !group.length)) throw noMatch();
   const selected = [...new Set(groups.flat())];
   if (selected.some(row => row.target && request.excluded.includes(row.target))) throw noMatch();
+  if (target) {
+    const outsideTitles = (text: string) => selected.reduce((rest, row) => withoutTitle(rest, row.title), text);
+    const action = outsideTitles(args.quote);
+    if (!outsideTitles(request.references[0]!.source).includes(action) || !platformNames[target].test(action)
+      || !action.replace(platformNames[target], '').replaceAll('\0','').trim()) throw noMatch();
+  }
   const applyAllNamedMatches = groups.length > 1 && groups.every((group, i) => group.length === 1 && request.references[i]?.title);
   const options = selected.map(before => {
     let after: DesktopItem;
