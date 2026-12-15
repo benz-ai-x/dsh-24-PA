@@ -1070,9 +1070,7 @@ export class PaRuntime {
 
   /** Panel surface (digest.supervise action): stable runtime face (F32). */
   async superviseDigests(graceMs?: number): Promise<unknown> {
-    return this.executions.run(async () => {
-      return this.digest.superviseDigests(graceMs);
-    });
+    return this.executions.run(() => this.digest.superviseDigests(graceMs));
   }
 
   async digestPlans(): Promise<unknown> {
@@ -1084,27 +1082,19 @@ export class PaRuntime {
 
   /** F40（spec 2.11）：面板三动作——改时间/换 skill/立即运行一次。 */
   async digestReschedule(args: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(async () => {
-      return this.digest.digestControl({ ...args, op: 'adjust' });
-    });
+    return this.executions.run(() => this.digest.digestControl({ ...args, op: 'adjust' }));
   }
 
   async digestSetSkill(args: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(async () => {
-      return this.digest.digestControl({ ...args, op: 'skill' });
-    });
+    return this.executions.run(() => this.digest.digestControl({ ...args, op: 'skill' }));
   }
 
   async digestSetVoice(args: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(async () => {
-      return this.digest.digestControl({ ...args, op: 'voice', voice: args.voice !== false });
-    });
+    return this.executions.run(() => this.digest.digestControl({ ...args, op: 'voice', voice: args.voice !== false }));
   }
 
   async digestRunNow(planId: string): Promise<unknown> {
-    return this.executions.run(async () => {
-      return this.digest.digestRunNow(planId);
-    });
+    return this.executions.run(() => this.digest.digestRunNow(planId));
   }
   /** 最近一次 tts.probe 结果（健康面只读缓存，不做子进程探测）。 */
   private ttsProbeCache: { at: string; result: TtsReadiness } | null = null;
@@ -1365,15 +1355,10 @@ export class PaRuntime {
   }
 
   async runSkill(input: Record<string, unknown>): Promise<unknown> {
-    if (input.op === 'stop') return this.executions.control(() => this.skillRuns.stop(input));
-    return this.executions.run<unknown>(() => ['resume', 'recheck'].includes(String(input.op)) ? this.skillRuns.resume(input) : input.op === 'review' ? this.skillRuns.review(input) : this.skillRuns.start(input));
+    return this.skillRuns.command(input);
   }
   async changeTaskPlan(input: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run<unknown>(async () => {
-      const result = input.op === 'run' ? await this.planEngine.runNow(input) : await this.taskPlans.change(input);
-      if (input.op === 'migrate') this.planEngine.invalidateRecovery();
-      return result;
-    });
+    return this.executions.run(() => this.taskPlans.submit(input, this.planEngine));
   }
   async changePlanDelivery(input: Record<string, unknown>): Promise<unknown> {
     return this.executions.run(() => this.planResults.change(input));

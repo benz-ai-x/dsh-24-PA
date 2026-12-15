@@ -85,6 +85,14 @@ export class SkillRuns {
     this.clock = new SkillRunClock(id => this.deps.control(() => this.expire(id)));
     this.templates = new SkillRunTemplates(deps.template, work => deps.control(work), (id, phase, error) => this.diagnostic(id, phase, error));
   }
+  /** A stop can settle existing work while the workspace drains. New work needs a normal lease. */
+  command(input: Record<string, unknown>): Promise<unknown> {
+    if (input.op === 'stop') return this.deps.control(() => this.stop(input));
+    return this.deps.lease<unknown>(() => {
+      if (input.op === 'resume' || input.op === 'recheck') return this.resume(input);
+      return input.op === 'review' ? this.review(input) : this.start(input);
+    });
+  }
   async resumeBudgetInput(id: string, sessionId: string): Promise<boolean> {
     const context = this.context(), run = await context.repos.skillRuns.get(id);
     if (!run || sessionId !== run.session_id) return false;
