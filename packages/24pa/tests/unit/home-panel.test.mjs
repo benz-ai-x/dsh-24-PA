@@ -2219,7 +2219,7 @@ async function openTasks(intercept = () => {}) {
   const plans = ['alpha', 'beta'].map(id => ({ id, title: '计划-' + id, revision: 3, status: 'active', owner_enabled: true,
     skill: id, task_config: { skillId: id, executionLimitMs: 60000, timeZone: zone } }));
   const form = skillId => ({ title: '计划-' + skillId, skillId, executionLimitMs: 60000, timing: { type: 'daily', time: '07:00:00' },
-    parameters: {}, delivery: { channel: 'none', mode: 'always' }, selectors: {}, timeZone: zone });
+    parameters: {}, delivery: { channel: 'none', mode: 'always', voice: false, overrideQuiet: false }, selectors: {}, timeZone: zone });
   const active = plans.map(plan => ({ id: 'run-' + plan.id, name: plan.title, status: 'running', skill_id: plan.id, plan_id: plan.id }));
   fetch.mockImplementation(async (_url, { body, signal }) => {
     const { endpoint, payload } = JSON.parse(body);
