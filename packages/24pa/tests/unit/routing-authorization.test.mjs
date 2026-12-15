@@ -590,12 +590,13 @@ describe('受管业务 Skill 的项：同样只凭本项拿到的那份授权', 
   });
 
   it('受管 Skill 独立查询日历只可使用已声明的日程查询和原话指定的来源', async () => {
-    const { f, workId, runner } = await skillItem(ACTIONS, {}, '只查团队日历');
+    const { f, workId, runner } = await skillItem([...ACTIONS, 'task_list'], {}, '只查团队日历');
     const { snapshot } = await f.rt.repos.workMandates.forWork(workId);
     expect(snapshot.capabilities).toMatchObject([{ name: 'calendar_query', effect: 'read', targets: [{ sourceId: TEAM.id }] }]);
     for (const args of [{ action: 'calendar_query', ...WINDOW, sourceId: PERSONAL.id },
-      { action: 'calendar_create', ...CREATE }, { action: 'planning_context' }])
+      { action: 'calendar_create', ...CREATE }, { action: 'task_list' }])
       expect(await f.rt.work(args, runner)).toMatchObject({ status: 'rejected', businessExecuted: false });
+    await expect(f.rt.work({ action: 'planning_context' }, runner)).rejects.toThrow('明确操作范围');
     expect(summaries(await f.rt.work({ action: 'calendar_query', ...WINDOW }, runner))).toEqual(['团队周会']);
     expect(await reads(f)).toEqual(['cal_team']);
     expect(await writes(f)).toEqual([]);
