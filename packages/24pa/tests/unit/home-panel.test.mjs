@@ -2214,3 +2214,114 @@ it('重新打开只保存的周报再添加时间，保留每周五和工作区�
   expect(metric('studio-time').closest('fieldset').querySelector('select').value).toBe('weekly');
   expect(requests.filter(r => r.endpoint === 'action')).toEqual([]);
 });
+
+async function openTasks(intercept = () => {}) {
+  const plans = ['alpha', 'beta'].map(id => ({ id, title: '计划-' + id, revision: 3, status: 'active', owner_enabled: true,
+    skill: id, task_config: { skillId: id, executionLimitMs: 60000, timeZone: zone } }));
+  const active = plans.map(plan => ({ id: 'run-' + plan.id, name: plan.title, status: 'running', skill_id: plan.id, plan_id: plan.id }));
+  fetch.mockImplementation(async (_url, { body, signal }) => {
+    const { endpoint, payload } = JSON.parse(body);
+    requests.push({ endpoint, payload });
+    const workspaceBinding = binding;
+    const rows = (endpoint === 'plans' ? plans : active).filter(row => !payload.skillId || (row.skill_id || row.id) === payload.skillId);
+    const result = endpoint === 'snapshot' ? readySnapshot()
+      : endpoint === 'skills.catalog' ? { workspaceBinding, discovery: 'complete', entries: plans.map(({ id }) => ({ id, name: workspaceBinding + '/' + id })) }
+      : endpoint === 'skills.runs' ? { workspaceBinding, active }
+      : endpoint === 'plans.inspect' ? { workspaceBinding, plan: plans.find(plan => plan.id === payload.id) }
+      : ['plans', 'runs'].includes(endpoint) ? { workspaceBinding, rows, total: rows.length }
+      : valueFor(endpoint, payload);
+    const value = await intercept(endpoint, payload, signal) ?? result;
+    return { ok: true, json: async () => ({ ok: true, value }) };
+  });
+  await act(async () => poll());
+  await click(metric('nav-tasks'));
+}
+
+it('任务中心共用一份目录，切换应用同步过滤三个视图，刷新取消旧读取，换工作区不串数据', async () => {
+  const delayed = Promise.withResolvers();
+  let delay = false, signal;
+  await openTasks((endpoint, payload, current) => {
+    if (delay && endpoint === 'skills.catalog') { signal = current; return delayed.promise; }
+  });
+  const reads = () => requests.filter(r => r.endpoint === 'skills.catalog');
+  expect(reads()).toHaveLength(1);
+  expect(metric('task-skill').textContent).toContain('binding-a/alpha');
+  await change('task-skill', 'beta');
+  expect(metric('task-plan-alpha')).toBeNull();
+  expect(metric('task-run-run-alpha')).toBeNull();
+  expect(metric('task-history-run-alpha')).toBeNull();
+  for (const id of ['task-plan-beta', 'task-run-run-beta', 'task-history-run-beta']) expect(metric(id)).toBeTruthy();
+  await click(deskButton(metric('task-center'), '清除筛选'));
+  expect(metric('task-plan-alpha')).toBeTruthy();
+  expect(reads()).toHaveLength(1);
+  delay = true;
+  await click(deskButton(metric('task-plans'), '刷新'));
+  expect(reads()).toHaveLength(2);
+  binding = 'binding-b'; delay = false;
+  await act(async () => poll());
+  expect(signal.aborted).toBe(true);
+  await click(metric('nav-tasks'));
+  await act(async () => delayed.resolve());
+  expect(metric('task-skill').textContent).toContain('binding-b/alpha');
+  expect(metric('task-skill').textContent).not.toContain('binding-a');
+  expect(reads()).toHaveLength(3);
+});
+
+it('暂停计划失败重试复用原请求，连续点击只执行一次，停止本次不修改计划', async () => {
+  const actions = [];
+  await openTasks((endpoint, payload) => {
+    if (endpoint !== 'action') return;
+    actions.push(payload);
+    if (actions.length === 1) throw new Error('未收到操作回执');
+    return { workspaceBinding: binding };
+  });
+  const twice = id => act(async () => { const button = metric(id); button.click(); button.click(); });
+  await click(metric('task-plan-alpha'));
+  await twice('task-pause-alpha');
+  expect(metric('task-plans').textContent).toContain('未收到操作回执');
+  await twice('task-pause-alpha');
+  const runId = 'run-alpha';
+  await click(metric(`task-stop-${runId}`));
+  await twice(`task-stop-confirm-${runId}`);
+  expect(actions).toMatchObject([
+    { type: 'plan.change', op: 'pause', id: 'alpha', expectedRevision: 3, requestId: expect.any(String) },
+    { type: 'plan.change', op: 'pause', id: 'alpha', expectedRevision: 3, requestId: actions[0].requestId },
+    { type: 'skill.run', op: 'stop', runId, workspaceBinding: binding },
+  ]);
+});
+
+it('目录首次读取失败，计划刷新和页头刷新各只重读一次，被动刷新不重复读取', async () => {
+  let attempts = 0;
+  await openTasks(endpoint => {
+    if (endpoint === 'skills.catalog' && ++attempts === 1) throw new Error('应用目录暂时不可用');
+  });
+  expect(metric('task-center').textContent).toContain('应用目录暂时不可用');
+  await click(deskButton(metric('task-plans'), '刷新'));
+  expect(metric('task-center').textContent).not.toContain('应用目录暂时不可用');
+  expect(metric('task-skill').textContent).toContain('binding-a/alpha');
+  expect(attempts).toBe(2);
+  await click(metric('desktop-refresh'));
+  await act(async () => homePoll());
+  expect(attempts).toBe(3);
+});
+
+it('应用切换会取消尚未完成的计划和历史读取，即使旧请求返回也只显示新选择', async () => {
+  const old = Promise.withResolvers(), signals = [];
+  await openTasks((endpoint, payload, signal) => {
+    if (payload.skillId === 'alpha' && ['plans', 'runs'].includes(endpoint)) {
+      signals.push(signal);
+      return old.promise;
+    }
+  });
+  await change('task-skill', 'alpha');
+  expect(signals).toHaveLength(2);
+  expect(metric('task-plan-beta')).toBeNull();
+  expect(metric('task-history-run-beta')).toBeNull();
+  await change('task-skill', 'beta');
+  expect(signals.every(signal => signal.aborted)).toBe(true);
+  await act(async () => old.resolve());
+  expect(metric('task-plan-beta')).toBeTruthy();
+  expect(metric('task-history-run-beta')).toBeTruthy();
+  expect(metric('task-plan-alpha')).toBeNull();
+  expect(metric('task-history-run-alpha')).toBeNull();
+});
