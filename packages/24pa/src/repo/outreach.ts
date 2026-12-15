@@ -154,15 +154,6 @@ export class TaskTemplateRepo {
     return (result.rowCount ?? 0) > 0;
   }
 
-  /** Skip every not-yet-generated instance (stop/change-future path, P22). */
-  async skipPendingInstances(templateId: string): Promise<number> {
-    const result = await this.db.query(
-      `update pa24.task_template_instance set status = 'skipped', updated_at = now() where template_id = $1 and status = 'pending'`,
-      [templateId],
-    );
-    return result.rowCount ?? 0;
-  }
-
   async updateInstance(id: string, patch: Partial<Pick<TaskTemplateInstanceRow, 'status' | 'task_id' | 'error'>>): Promise<void> {
     const sets = ['updated_at = now()'];
     const values: unknown[] = [id];

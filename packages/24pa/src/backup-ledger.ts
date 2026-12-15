@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pg from 'pg';
 import { SqliteDb } from './sqlite.js';
-import type { PaDb, PaQueryer } from './db.js';
+import type { PaQueryer } from './db.js';
 import { runCliProcess } from './cli-gateway.js';
 
 export interface IsolatedLedger extends PaQueryer {

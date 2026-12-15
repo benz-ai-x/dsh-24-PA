@@ -23,7 +23,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { planTriggerId } from './repo/plan-trigger.js';
 import { actionGrants, type SkillDispatch } from './work-router.js';
 import type { LaunchOutcome } from './run-admission.js';
-import { dispatchBasis, type DispatchBasis } from './dispatch-basis.js';
+import { dispatchBasis } from './dispatch-basis.js';
 
 interface RunContext { binding: string; cwd: string; repos: Repos; registry?: import('./source-registry.js').SourceRegistry }
 interface SkillRunsDeps {

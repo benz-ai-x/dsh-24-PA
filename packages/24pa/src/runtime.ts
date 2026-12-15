@@ -121,7 +121,7 @@ import { SdkFeishuTransport, FakeFeishuTransport, inspectAccess, cliOptions, typ
 import { HandwritingPipeline } from './handwriting-pipeline.js';
 import { matchesMaterialRevision } from './note-trust.js';
 import { candidateParameters, materialFingerprint, qwenAccess, qwenReadObservation, type MaterialSource } from './material-draft.js';
-import { WecomChannels, WECOM_CALENDAR_ID, wecomRepeatRule, type WecomDiagnostics } from './wecom-channels.js';
+import { WecomChannels, wecomRepeatRule, type WecomDiagnostics } from './wecom-channels.js';
 import { WecomIndependentRead, wecomReadStatus } from './wecom-independent-read.js';
 import { DigestService } from './digest-service.js';
 import { WorkPlanning } from './work-planning.js';
@@ -149,11 +149,11 @@ import { readDigestTasks, readProjectTasks } from './project-tasks.js';
 import { SourceCalendar } from './source-calendar.js';
 import { SourceCalendarWrites } from './source-calendar-writes.js';
 import { OperationReceipts } from './operation-receipts.js';
-import { effectiveSources, sourceConfigurationFingerprint, sourceScopeFingerprint, SourceError, SourcePreparationError, type SourcePlatform } from './source-config.js';
+import { effectiveSources, sourceConfigurationFingerprint, sourceScopeFingerprint, SourceError, SourcePreparationError } from './source-config.js';
 import { legacyContinuationEvidence, type LegacyEvidence } from './legacy-work-evidence.js';
 import { skillContract, skillHash, readSkillFile } from './skill-package.js';
 import { skillRequirements } from './skill-requirements.js';
-import { FeishuChannels, mapRemoteEvent, taskExternal, taskFingerprint } from './feishu-channels.js';
+import { FeishuChannels, taskFingerprint } from './feishu-channels.js';
 import { text, nowIso, isoDate, eventFingerprint, hash, platformMessageKey } from './util.js';
 import { localDay, localInstant } from './calendar-time.js';
 
@@ -162,7 +162,6 @@ import {
   WORKER_PROMPTS,
   workerPersonaFor,
   workerStartPrompt,
-  digestWakePrompt,
   workspaceRulesSection,
   dispatchedWorkerStartPrompt,
   WORKER_RUN_GUIDANCE,
@@ -174,10 +173,9 @@ import {
   candidateUnknowns, RECOGNITION_PAGE_LIMIT,
   advanceReminder,
   looksLikeVisionModel,
-  sha256Hex,
   type NoteCandidate,
 } from './handwriting.js';
-import type { NoteRow, NotePageRow, ReviewReminderRow } from './repo.js';
+import type { NoteRow } from './repo.js';
 
 /** dsh-skill 未挂载时 ctx.skills 是 cordis 惰性服务 getter（读即抛「without
  * inject」），防御性探测必须 try/catch 而非可选链。 */
@@ -5223,8 +5221,6 @@ export class PaRuntime {
     }
     return this.sourceTodoWrites.write(item, 'create', args, guard);
   }
-
-  private async resolveTask(args: Record<string, unknown>) { return this.taskLifecycle.resolve(args); }
 
   private async taskUpdate(item: WorkItemRow, args: Record<string, unknown>, guard?: Parameters<WorkerActionHandler>[3]): Promise<unknown> { return this.sourceTodoWrites.write(item, 'update', args, guard); }
 

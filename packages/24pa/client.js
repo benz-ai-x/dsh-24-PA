@@ -414,6 +414,8 @@ window.__ModuleLoader__.load({
           ['正文已批准，本版没有候选行动。', 'The body was approved. This version has no candidate actions.'],
           ['正文和候选已批准。请分别核对各项行动的授权。', 'The body and candidate actions were approved. Check authorization for each action separately.'],
         ]);
+        const [pausedZh, pausedEn] = ['已暂缓。请先恢复接入并重新确认，不会自动补发。',
+          ' is paused. Resume the connection and confirm again. Nothing will be sent automatically.'];
         const deskMessages = new Map([
           ['请补充日期和开始时间。', 'Supply the date and start time.'],
           ['这场会议开多久？', 'How long should this meeting last?'],
@@ -421,9 +423,7 @@ window.__ModuleLoader__.load({
           ['请补充晨报时间、频率和本人接收渠道中缺少的部分。', 'Check the time, frequency and delivery channel for your brief.'],
           ['内置晨报会使用你已排除的来源。请先在来源设置中停用该来源，再预览晨报。', 'The built-in brief would use a source you excluded. Disable it in source settings before previewing the brief.'],
           ['对应应用已暂缓，草稿保留。', 'Connection deferred. Your draft is saved.'],
-          ...[['飞书','Feishu'],['企业微信','WeCom'],['个人微信','WeChat']].map(([zh,en]) => [
-            zh + '已暂缓。请先恢复接入并重新确认，不会自动补发。',
-            en + ' is paused. Resume the connection and confirm again. Nothing will be sent automatically.']),
+          ...[['飞书', 'Feishu'], ['企业微信', 'WeCom'], ['个人微信', 'WeChat']].map(([zh, en]) => [zh + pausedZh, en + pausedEn]),
           ['当前没有可撤销的本地修改。只保留最近 25 步。', 'No local changes to undo. Up to 25 steps are retained.'],
           ['当前没有可重做的本地修改。', 'No local changes to redo.'],
           ['交办已在别处修改，请刷新并核对最新内容。', 'Updated elsewhere. Refresh to review the latest version.'],

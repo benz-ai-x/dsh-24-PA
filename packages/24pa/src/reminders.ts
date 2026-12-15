@@ -69,7 +69,6 @@ export class ReminderError extends Error {
 }
 
 export class ReminderEngine {
-  private readonly db: PaDb;
   private readonly repo: ReminderRepo;
   private readonly hooks: ReminderEngineHooks;
   private readonly policy: SilencePolicy;
@@ -78,7 +77,6 @@ export class ReminderEngine {
   private closed = false;
 
   constructor(db: PaDb, hooks: ReminderEngineHooks, policy: SilencePolicy) {
-    this.db = db;
     this.repo = new ReminderRepo(db);
     this.hooks = hooks;
     this.policy = policy;

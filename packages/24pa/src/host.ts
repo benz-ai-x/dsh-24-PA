@@ -4,7 +4,6 @@
 // over here.
 
 import type { Readable, Writable } from 'node:stream';
-import type { Pa24Events } from './host-events.js';
 
 export interface ContentBlock {
   type: string;

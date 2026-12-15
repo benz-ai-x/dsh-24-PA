@@ -9,7 +9,6 @@ import { validateSources, type SourceConfiguration } from './source-config.js';
 // fenced json block, and secrets are environment variable *names* only.
 
 export const WORKER_ROLES = ['memo'] as const;
-export type WorkerRole = (typeof WORKER_ROLES)[number];
 
 export interface WorkerModelRoute {
   provider: string;

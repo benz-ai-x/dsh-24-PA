@@ -7,7 +7,6 @@ import { canonicalDocument, meetingAttribution } from './note-document.js';
 // the status block itself never invalidates a review (P32).
 
 export const SYSTEM_BLOCK_PREFIX = '【24PA·系统】';
-export const NOTE_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 export const MAX_PAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_PAGES_PER_NOTE = 50;
 /** Recognition batch budget: pages per delegated recognition (P30 到限暂停/分批). */

@@ -15,7 +15,6 @@ import { requiredNoteParent } from './config.js';
 import { taskPlanKey, taskFingerprint, saveTaskObservation } from './task-lifecycle.js';
 import { isCandidateOperation } from './external-operations.js';
 export { taskFingerprint } from './task-lifecycle.js';
-import type { PaConfig } from './config.js';
 import type { SharedChannelDeps } from './channel-deps.js';
 import type { TaskRow, WorkItemRow, ActionOperationRow } from './repo.js';
 import type { MemoryStore } from './memory.js';

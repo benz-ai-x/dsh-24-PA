@@ -141,8 +141,4 @@ export class SkillRepo {
       return entry;
     });
   }
-
-  async clearPlanBlock(planId: string): Promise<void> {
-    await this.db.query('delete from pa24.skill_plan_block where plan_id = $1', [planId]);
-  }
 }
