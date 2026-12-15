@@ -850,10 +850,7 @@ export class PaRuntime {
         run: args => this.wecomChannels.wecomRun(args),
       }, input, message);
       if (agent) {
-        const proof = await this.captureOwnerInput(agent);
-        if (proof?.kind !== 'session' || proof.messages.length !== 1 || proof.sourceId !== sessionId)
-          throw new Error('请在当前电脑端会话单独说出要处理的事。');
-        const message = captureDesktopMessage(agent.session, proof);
+        const message = captureDesktopMessage(agent.session, await this.captureOwnerInput(agent), sessionId);
         if (String(input.action).startsWith('desktop_wecom_')) return readWecom(message);
         const result = await this.desktopConversation.run(scope, input, message);
         if (input.action !== 'desktop_list' && input.action !== 'desktop_goal' && !('goalPreview' in result)) return result;

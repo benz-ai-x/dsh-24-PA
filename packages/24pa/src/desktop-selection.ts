@@ -13,9 +13,9 @@ export function desktopCandidates(state: DesktopState & { choice?: DesktopChoice
 }
 export type DesktopCandidates = ReturnType<typeof desktopCandidates>;
 
-const date = /今天|今日|明天|明日|后天|today|tomorrow|\d{4}-\d{2}-\d{2}|(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]/i;
+const date = /今天|今日|明天|明日|后天|today|tomorrow|\d{4}-\d{2}-\d{2}|(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]/gi;
 export function dateMentions(text: string, today: string) {
-  return [...text.matchAll(new RegExp(date, 'gi'))].map(([word, year, month, day]) => ({
+  return [...text.matchAll(date)].map(([word, year, month, day]) => ({
     word,
     day: month && day ? [year ?? today.slice(0, 4), month.padStart(2, '0'), day.padStart(2, '0')].join('-')
       : /^\d/.test(word) ? word : localDay(today, 'UTC',
@@ -32,11 +32,43 @@ export function onDay(day: unknown, today: string) {
   throw new Error('请补充具体日期。');
 }
 
+function numberValue(token: string) {
+  if (/^\d+$/.test(token)) return Number(token);
+  const digits = '零一二三四五六七八九', value = token.replace('两', '二');
+  if (value.length === 1 && digits.includes(value)) return digits.indexOf(value);
+  const tens = /^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/.exec(value);
+  if (tens) return digits.indexOf(tens[1] || '一') * 10 + digits.indexOf(tens[2] || '零');
+  return NaN;
+}
+
+const clock = /(?:(上午|下午|晚上|早上|中午)\s*)?([零一二三四五六七八九十两\d]+)(?:[:：](?=\d{2})|[点时])(\d{2}|半)?(?!\d)(?:\s*(am|pm)\b)?/gi;
+function toTime(match: RegExpMatchArray) {
+  let hour = numberValue(match[2]!);
+  if (hour < 12 && (['下午', '晚上', '中午'].includes(match[1] || '') || match[4]?.toLowerCase() === 'pm')) hour += 12;
+  if (hour === 12 && match[4]?.toLowerCase() === 'am') hour = 0;
+  return String(hour).padStart(2, '0') + ':' + (match[3] === '半' ? '30' : match[3] || '00');
+}
+
 // Resolve every supplied restriction against the same authoritative rows.
 // A choice number belongs to the original displayed list. A new request can
 // number a subset, e.g. the second meeting on a particular day.
 export function matches(items: DesktopItem[], ref: Requirement['references'][number], today: string, choosing = false) {
-  const day = onDay(ref.day, today);
+  const evidence = ref.title ? ref.quote.replaceAll(ref.title, '\0') : ref.quote;
+  let day: string | undefined;
+  if (ref.day !== undefined) {
+    try { day = onDay(ref.day, today); } catch { return []; }
+    const dates = dateMentions(evidence, today);
+    if (!dates.length || dates.some(d => d.day !== day)) return [];
+  }
+  if (ref.time !== undefined && ![...evidence.matchAll(clock)].some(m => m[0] === ref.timeQuote && toTime(m) === ref.time)) return [];
+  if (ref.position !== undefined) {
+    // Only a complete number outside the title, date and clock can identify a row.
+    const numbers = evidence.replace(date, '\0').replace(clock, '\0').match(/[a-z\d零一二三四五六七八九十两百千万亿]+/gi);
+    const token = ref.positionQuote;
+    if (!token || !numbers?.includes(token)) return [];
+    const ordinal = ['first', 'second', 'third', 'fourth'].indexOf(token.toLowerCase()) + 1;
+    if ((ordinal || numberValue(token)) !== ref.position) return [];
+  }
   const rows = items.filter(row => !boundItem(row) && row.kind === ref.kind &&
     (ref.title === undefined || row.title === ref.title) && (!day || row.date === day) &&
     (ref.time === undefined || row.time === ref.time) && (!ref.target || row.target === ref.target));

@@ -107,7 +107,7 @@ it.each([false, true])('排除的平台不能从旧工具或默认同步目标�
   scope.defaults = { todo:{ id:'old', platform:'feishu' }, reminderMinutes:5 };
   const text = (mixed ? '只接入企微。' : '') + '记一条待办买米并同步，别用飞书';
   for (const draft of [{ target:'feishu', quote:text }, { quote:'记一条待办买米并同步' }]) {
-    respond({ ...proposal, excluded:['feishu'], drafts:[{ kind:'todo', title:'买米', owner:'self', syncQuote:'同步', ...draft }] });
+    respond({ ...proposal, excluded:['feishu'], drafts:[{ kind:'todo', title:'买米', owner:'self', ownerQuote:'记一条待办', syncQuote:'同步', ...draft }] });
     await expect(say(text, { action:'desktop_prepare' })).rejects.toThrow(/变化/);
     expect((await read()).goalPreview).toBeUndefined();
     expect((await read()).items).toEqual([]);
@@ -235,7 +235,7 @@ it('只接受本人对应片段，禁止转述和伪造授权，提醒待办只�
     expect(await say(text, journey.another[1])).toMatchObject({steps:[], external:false});
     expect((await read()).items).toEqual([]);
   }
-  const [text, args] = journey.another, item = {...args.drafts[0], owner:'self'};
+  const [text, args] = journey.another, item = {...args.drafts[0], owner:'self', ownerQuote:'提醒我'};
   respond({intent:'draft', drafts:[item, item]});
   await expect(say('帮我记录一件事', args)).rejects.toThrow(/核对/);
   const { state } = await say(text, { ...args, drafts: [{ ...item, target:'feishu' }] });
@@ -349,7 +349,7 @@ it('单一待办不能代替会议，重复引用原话同一待办只记一次'
 
 it('先归一原话里的日期再去重，明天与等价的工具参数不产生两条提醒', async () => {
   const [text, args] = journey.another;
-  const todo = { ...args.drafts[0], owner:'self' };
+  const todo = { ...args.drafts[0], owner:'self', ownerQuote:'提醒我' };
   respond({intent:'draft', drafts:[{...todo, day:undefined, quote:text}, todo]});
   const { state } = await say(text, { action:'desktop_prepare' });
   expect(state.items).toHaveLength(1);
@@ -425,12 +425,49 @@ it('原文缺失、否定、越权字段、负责人不明与错误的改时参�
     respond(invalid);
     await expect(say(text, {action:'desktop_adjust'})).rejects.toThrow();
   }
-  for (const patch of [{}, {owner:'other'}, {owner:'self',target:'feishu'}, {owner:'self',time:'30:00'}, {owner:'self',permission:true}]) {
+  for (const patch of [{}, {owner:'other'}, {owner:'self'}, {owner:'self',ownerQuote:'整理反馈'}, {owner:'self',target:'feishu'}, {owner:'self',time:'30:00'}, {owner:'self',permission:true}]) {
     respond({intent:'draft',drafts:[{kind:'todo',title:'整理反馈',quote:'整理反馈',...patch}]});
     await expect(say(journey.delegate[0],{action:'desktop_prepare'})).rejects.toThrow(/核对/);
   }
   expect((await read()).items).toEqual(original.items);
   expect((await read()).revision).toBe(original.revision);
+});
+
+it('同名会议不能用无依据的序号消歧，选项的原话和数值须一致', async () => {
+  await speak('review');
+  const original = (await speak('review')).state;
+  const ref = {kind:'event',title:'评审会',quote:'把评审会'};
+  const change = {quote:'推迟半小时',shiftMinutes:30};
+  for (const patch of [{position:1},{position:1,positionQuote:'一'},{target:'wecom'},{time:'14:00'},{day:'tomorrow'}]) {
+    respond({intent:'adjust', change, references:[{...ref,...patch}]});
+    await expect(speak('delay')).rejects.toThrow();
+  }
+  respond({intent:'adjust',change,references:[{kind:'event',quote:'第1',position:1,positionQuote:'1'}]});
+  await expect(say('第13场推迟半小时',{action:'desktop_adjust'})).rejects.toThrow(/核对/);
+  const replies = [
+    {intent:'adjust', change, references:[ref]},
+    ...[{quote:'第三场',position:1,positionQuote:'三'}, {quote:'第13场',position:1,positionQuote:'1'},
+      {quote:'15:00那场',time:'14:00',timeQuote:'15:00'}].map(row => ({intent:'choose', references:[{kind:'event',...row}]})),
+  ];
+  desk = new DesktopConversation(understandWith(async () => JSON.stringify(replies.shift())));
+  expect((await speak('delay')).needsChoice).toBe(true);
+  for (const text of ['第三场','第13场','15:00那场']) {
+    expect((await say(text,{action:'desktop_choose'})).needsChoice).toBe(true);
+    expect((await read()).items).toEqual(original.items);
+  }
+});
+
+it('平台名只在标题中不能充当同步要求，已排除的目标不参与调整', async () => {
+  const text = '记个待办，请核对飞书文档';
+  respond({intent:'draft',drafts:[{kind:'todo',quote:text,title:'核对飞书文档',owner:'self',ownerQuote:'记个待办',target:'feishu',syncQuote:'飞书文档'}]});
+  await expect(say(text,{action:'desktop_prepare'})).rejects.toThrow(/核对/);
+  const quote = '明天 14:00 到 15:00 安排评审会并同步到飞书';
+  respond({intent:'draft',drafts:[{kind:'event',quote,title:'评审会',day:'tomorrow',time:'14:00',end:'15:00',endQuote:'15:00',target:'feishu',syncQuote:'同步到飞书'}]});
+  const {state} = await say(quote,{action:'desktop_prepare'});
+  respond({intent:'adjust', excluded:['feishu'], negated:['不要调整飞书那场'],
+    references:[{kind:'event',title:'评审会',quote:'评审会'}],change:{quote:'后移三十分钟',shiftMinutes:30}});
+  await expect(say('不要调整飞书那场，评审会后移三十分钟',{action:'desktop_adjust'})).rejects.toThrow(/对应/);
+  expect((await read()).items).toEqual(state.items);
 });
 
 it('同一名称在排除项和肯定项重复时仅采信没有被否定的那一处', async () => {
@@ -747,4 +784,75 @@ it('拒绝宿主标明的访客、错工作区或非本人账本', async () => {
   for (const change of [{ owner:'other' }, { workspaceId:'other' }])
     await expect(desk.run({ ...scope, ...change }, prepare, consumed(text, requestId))).rejects.toThrow(/账本/);
   expect((await read()).items).toEqual([]);
+});
+
+const ownerTodo = (quote, title) => ({ kind:'todo', title, owner:'self', ownerQuote:'记一条待办', quote });
+
+it.each([false,true])('混合改稿带新待办时，等同条消息完成准备才可确认，面板转交 %s', async throughPanel => {
+  const original = '接入飞书并记一条待办买米', edit = '改为记一条待办买油，接入飞书不变';
+  const prepare = { action:'desktop_prepare' }, goal = { action:'desktop_goal' };
+  const model = vi.fn(understandWith(async (_, input) => {
+    const {text, previous} = JSON.parse(input);
+    const revision = text === edit;
+    if (revision) expect(previous).toBe(original);
+    return JSON.stringify({ intent:'prepare', accounts:['feishu'], mixed:true, revision,
+      drafts:[ownerTodo(text, revision ? '买油' : '买米')] });
+  }));
+  desk = new DesktopConversation(model);
+  const before = await say(original, prepare, 'original');
+  const requestId = randomUUID(), state = await read();
+  if (throughPanel) expect(await panel(state,'goal_preview',{text:edit, requestId})).toMatchObject({mixed:true,steps:[]});
+  const message = consumed(edit, requestId);
+  for (let retry = 0; retry < 2; retry++)
+    expect(await desk.run(scope, goal, message)).toMatchObject({mixed:true,steps:[]});
+  expect((await read()).goalPreview).toBeUndefined();
+  const save = preview => panel(state,'goal_save',{ ...preview.goalPreview, confirm:true });
+  await expect(save(before)).rejects.toThrow(/变化/);
+  const revised = await desk.run(scope, prepare, message);
+  expect(revised.text).toBe(original+'\n'+edit);
+  expect(revised.steps.map(row => row.title)).toEqual(['飞书','买油']);
+  expect(revised.steps[1].sourceId).toBe(message.id);
+  expect(await desk.run(scope, goal, message)).toEqual(revised);
+  expect(await desk.run(scope, prepare, message)).toEqual(revised);
+  expect(model).toHaveBeenCalledTimes(2);
+  await expect(save(before)).rejects.toThrow(/变化/);
+  expect((await save(revised)).state.items).toEqual(revised.steps);
+  expect((await say(original, prepare, 'original')).repeated).toBe(true);
+  expect((await desk.run(scope, prepare, message)).repeated).toBe(true);
+});
+
+it('面板转入同一消息先查企微再准备，沿用完整需求和原话。另条消息独立核对', async () => {
+  const text = '只查今天的企微日程，再记一条待办买米', requestId = randomUUID();
+  const model = vi.fn(understandWith(async (_, input) => JSON.stringify({
+    intent:'prepare', mixed:true, reads:['calendar'], queries:['calendar'],
+    ...(JSON.parse(input).entry === 'desktop' && { drafts:[ownerTodo(text,'买米')] }),
+  })));
+  desk = new DesktopConversation(model);
+  await panel(await read(),'goal_preview',{text, requestId});
+  const message = consumed(text, requestId);
+  expect((await desk.readRequirement(scope, message)).queries).toEqual(['calendar']);
+  const proposal = await desk.run(scope, {action:'desktop_prepare'}, message);
+  expect(proposal.steps.map(item => item.title)).toEqual(['calendar','买米']);
+  expect((await read()).items).toEqual([]);
+  expect(model).toHaveBeenCalledOnce();
+  expect((await desk.readRequirement(scope, consumed(text, randomUUID()))).drafts).toEqual([]);
+  expect(model.mock.calls[1][1].entry).toBe('wecom');
+});
+
+it('忙时两笔面板提交各自保留。消费前若另一笔已经改动草稿，后续消息重新核对候选', async () => {
+  const text = '记一条待办买米', other = '嗨', requestId = randomUUID(), otherId = randomUUID();
+  const model = vi.fn(understandWith(async (_, input) => JSON.stringify(JSON.parse(input).text === text
+    ? {intent:'draft', drafts:[ownerTodo(text,'买米')]} : {intent:'other'})));
+  desk = new DesktopConversation(model);
+  const initial = await read();
+  await panel(initial, 'goal_preview', {text, requestId});
+  const first = consumed(text,requestId);
+  await panel(initial, 'goal_preview', {text:other, requestId:otherId});
+  const second = consumed(other,otherId);
+  const result = await desk.run(scope, {action:'desktop_prepare'}, first);
+  expect(result.state.items).toMatchObject([{title:'买米',sourceId:first.id}]);
+  expect(model).toHaveBeenCalledTimes(2);
+  await desk.run(scope, {action:'desktop_goal'}, second);
+  expect(model).toHaveBeenCalledTimes(3);
+  expect(model.mock.calls[2][1].candidates.rows).toMatchObject([{title:'买米'}]);
 });

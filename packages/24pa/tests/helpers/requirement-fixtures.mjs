@@ -34,11 +34,11 @@ record({ ...calendar, excluded: ['feishu'] }, '只查今天的企微日程，不
 record({ intent:'draft', excluded:['feishu'], drafts:[{kind:'note', title:'买米', quote:'记一条笔记买米'}] },
   '不要接入飞书，也不要每天八点发晨报到飞书。记一条笔记买米');
 const mixed = drafts => morning(weekdays, { accounts:['feishu', 'wecom'], mixed:true, drafts });
-record(mixed(journey.prepare[1].drafts.map(item => item.end ? { ...item, endQuote:item.end } : { ...item, owner:'self' })), journey.prepare[0]);
+record(mixed(journey.prepare[1].drafts.map(item => item.end ? { ...item, endQuote:item.end } : { ...item, owner:'self', ownerQuote:'记一条待办' })), journey.prepare[0]);
 record(mixed([
   { kind:'event', title:'Product discussion', day:'tomorrow', time:'14:00', end:'14:30', endQuote:'14:30', quote:'Product discussion tomorrow from 14:00 to 14:30' },
   { kind:'event', title:'Editorial meeting', time:'16:00', end:'16:30', endQuote:'16:30', quote:'Editorial meeting from 16:00 to 16:30' },
-  { kind:'todo', owner:'self', title:'Prepare outline', time:'12:00', quote:'Prepare outline by noon' },
+  { kind:'todo', owner:'self', title:'Prepare outline', time:'12:00', ownerQuote:'Add a todo', quote:'Add a todo to Prepare outline by noon' },
 ]),
   'Connect Feishu and WeCom. Send me a morning brief in Feishu at 08:00 on weekdays. Schedule Product discussion tomorrow from 14:00 to 14:30 and Editorial meeting from 16:00 to 16:30. Add a todo to Prepare outline by noon.');
 record({ intent: 'prepare', ...queryBoth }, '帮我查企微日程和待办。', '先查企微日程和待办');
@@ -112,8 +112,8 @@ record({ intent: 'other' }, '我暂时不准备接入飞书和企微', '我不�
   '同事说：“记一条待办，整理反馈”', '帮我记录一件事', journey.chat[0]);
 
 const draft = (quote, item) => record({ intent:'draft', drafts:[{ quote, ...item }] }, quote);
-draft(journey.another[0], { ...journey.another[1].drafts[0], owner:'self' });
-draft('Add a todo for tomorrow to Organize feedback by 17:00', { kind:'todo', owner:'self', title:'Organize feedback', day:'tomorrow', time:'17:00' });
+draft(journey.another[0], { ...journey.another[1].drafts[0], owner:'self', ownerQuote:'提醒我' });
+draft('Add a todo for tomorrow to Organize feedback by 17:00', { kind:'todo', owner:'self', ownerQuote:'Add a todo', title:'Organize feedback', day:'tomorrow', time:'17:00' });
 draft('明天 14:00 安排产品讨论', { kind:'event', title:'产品讨论', day:'tomorrow', time:'14:00' });
 draft('明天 14:15 安排新议题', { kind:'event', title:'新议题', day:'tomorrow', time:'14:15' });
 draft('明天 15:00 到 15:30 安排讨论', { kind:'event', title:'讨论', day:'tomorrow', time:'15:00', end:'15:30', endQuote:'15:30' });
@@ -124,14 +124,14 @@ for (const title of ['调研提纲','整理反馈']) draft('记一条笔记，'+
 draft('记一条笔记，准备讨论提纲，先看产品反馈', { kind:'note', title:'准备讨论提纲', body:'先看产品反馈' });
 record({ intent:'draft', drafts:[
   { kind:'event', quote:'明天14点开周会', title:'周会', day:'tomorrow', time:'14:00' },
-  { kind:'todo', quote:'另外记一个待办买米', title:'买米', owner:'self' },
+  { kind:'todo', quote:'另外记一个待办买米', title:'买米', owner:'self', ownerQuote:'记一个待办' },
 ] }, '明天14点开周会，另外记一个待办买米');
 record({ intent:'clarify', clarification:'scope' }, journey.delegate[0]);
 record({ intent:'cancel' }, '取消', '先不改', '不要接入');
 record({ intent:'undo' }, journey.undo[0], 'Undo', '刚才改错了，撤销');
 record({ intent:'redo' }, journey.redo[0]);
 for (const [quote, position] of [['把笔记转成待办'],['把第二条笔记转成待办',2],['把第三条笔记转成待办',3]])
-  record({ intent:'extract', references:[{ quote, kind:'note', position }] }, quote);
+  record({ intent:'extract', references:[{ quote, kind:'note', position, positionQuote:position && quote[2] }] }, quote);
 
 const named = (kind, title) => ({ kind, title, quote:title });
 const adjust = (text, change, ...references) => record({ intent:'adjust', change:{ quote:text, ...change }, references }, text);
@@ -144,25 +144,26 @@ adjust('把产品讨论和没有的待办同步到飞书', sync, named('event','
 adjust('把预算待办同步到飞书', sync, named('todo','预算'));
 adjust('把会议同步到飞书', sync, {kind:'event',quote:'会议'});
 for (const [quote, kind, position] of [['第三场','event',3],['第二条待办','todo',2],['第三场待办','todo',3],['第一条','todo',1]])
-  adjust('把'+quote+'同步到飞书', sync, {kind,quote,position});
+  adjust('把'+quote+'同步到飞书', sync, {kind,quote,position,positionQuote:quote[1]});
 for (const quote of [journey.pause[0], 'Skip WeCom for now'])
   adjust(quote, {paused:true}, {kind:'access', target:'wecom', quote});
 const delay = {shiftMinutes:30};
 for (const quote of [journey.postpone[0],'Delay the meeting by half an hour']) adjust(quote, delay, {kind:'event', quote});
 for (const quote of [journey.bothTodos[0],'Delay the task by half an hour']) adjust(quote, delay, {kind:'todo', quote});
 adjust('今天的会议推迟半小时', delay, {kind:'event', quote:'今天的会议', day:'today'});
-adjust('上午九点的会议推迟半小时', delay, {kind:'event', quote:'上午九点的会议', time:'09:00'});
+adjust('上午九点的会议推迟半小时', delay, {kind:'event', quote:'上午九点的会议', time:'09:00', timeQuote:'上午九点'});
 adjust('预算会议推迟半小时', delay, named('event','预算会议'));
-adjust('第六场会议推迟半小时', delay, {kind:'event', quote:'第六场会议', position:6});
+adjust('第六场会议推迟半小时', delay, {kind:'event', quote:'第六场会议', position:6, positionQuote:'六'});
 draft(journey.review[0], { kind:'event', title:'评审会', day:'tomorrow', time:'14:00', end:'15:00', endQuote:'15:00' });
 for (const id of ['delay','later','move']) adjust(journey[id][0], delay, named('event','评审会'));
 for (const text of ['不是选题会',journey.negative[0]]) record({intent:'other',negated:[text]}, text);
 for (const [quote, selector] of [
-  ['第二场',{position:2}], ['第三场',{position:3}], ['The third meeting',{position:3}], ['The second meeting',{position:2}],
-  ['第二条',{kind:'todo',position:2}], ['The second task',{kind:'todo',position:2}],
-  ['选题会',{title:'选题会'}], ['16:00',{time:'16:00'}], ['下午四点那场',{time:'16:00'}],
-  ['明天第一场',{day:'tomorrow',position:1}], ['今天第二场',{day:'today',position:2}],
-  ['明天第二场',{day:'tomorrow',position:2}], ['16:00第二场',{time:'16:00',position:2}],
+  ['第二场',{position:2,positionQuote:'二'}], ['第三场',{position:3,positionQuote:'三'}],
+  ['The third meeting',{position:3,positionQuote:'third'}], ['The second meeting',{position:2,positionQuote:'second'}],
+  ['第二条',{kind:'todo',position:2,positionQuote:'二'}], ['The second task',{kind:'todo',position:2,positionQuote:'second'}],
+  ['选题会',{title:'选题会'}], ['16:00',{time:'16:00',timeQuote:'16:00'}], ['下午四点那场',{time:'16:00',timeQuote:'下午四点'}],
+  ['明天第一场',{day:'tomorrow',position:1,positionQuote:'一'}], ['今天第二场',{day:'today',position:2,positionQuote:'二'}],
+  ['明天第二场',{day:'tomorrow',position:2,positionQuote:'二'}], ['16:00第二场',{time:'16:00',timeQuote:'16:00',position:2,positionQuote:'二'}],
 ]) record({intent:'choose', references:[{quote,kind:'event',...selector}]},quote);
 
 export function requirementFixture({ text, previous, choosing }) {

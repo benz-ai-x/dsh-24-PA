@@ -39,12 +39,12 @@ export function captureWorkOwnerInput(session: DshSession): WorkOwnerInput | nul
 /** DSH records a principal only for non-owner callers. Use the consumed
  * message for desktop attribution and keep transport details out of durable
  * WorkOwnerInput, worker prompts and tool arguments. */
-export function captureDesktopMessage(session: DshSession, proof: WorkOwnerInput) {
-  const [message] = proof.messages;
+export function captureDesktopMessage(session: DshSession, proof: WorkOwnerInput | null, sessionId = session.id) {
+  const message = proof?.messages[0];
   const events = session.ownEvents();
   const event = events.findLast(e => e.type === 'user/message' && e.data.id === message?.id);
   const source = event?.data.source;
-  if (!message || proof.messages.length !== 1 || proof.kind !== 'session' || proof.sourceId !== session.id
+  if (!proof || !message || proof.messages.length !== 1 || proof.kind !== 'session' || proof.sourceId !== session.id || session.id !== sessionId
     || proof.turn === undefined || !event || source?.kind !== 'user' || source.principal !== undefined)
     throw new Error('请在当前电脑端会话单独说出要处理的事。');
   const { rpcId, clientTimeZone } = source;

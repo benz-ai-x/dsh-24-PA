@@ -1,11 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { clockMinutes, localDay as calendarDay } from './calendar-time.js';
 import type { draftDefaults } from './preferences.js';
-import { validScheduleTime, type Requirement } from './requirement.js';
+import { platformNames, validScheduleTime, type Requirement } from './requirement.js';
 import { boundItem, dateMentions, matches, onDay } from './desktop-selection.js';
 import type { DesktopItem, DesktopState } from './desktop-journal.js';
 
-type Input = Record<string, unknown>;
 type Kind = DesktopItem['kind'];
 export type OwnerMessage = { id: string; text: string };
 export interface DesktopChoice {
@@ -15,15 +14,8 @@ export interface DesktopChoice {
 
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const present = (value: unknown): value is string => typeof value === 'string' && !!value.trim();
-const patterns = { feishu: /飞书|feishu|lark/i, wecom: /企微|企业微信|wecom/i };
 const format = (n: number) => String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0');
 const noMatch = () => new Error('未找到唯一对应的本地草稿，请补充名称、来源或时间。已受理事项请先核对平台回执。');
-
-function targetOf(raw: unknown, evidence: string) {
-  if (raw === undefined) return;
-  if ((raw !== 'feishu' && raw !== 'wecom') || !patterns[raw].test(evidence)) throw new Error('请指明使用飞书还是企微。');
-  return raw;
-}
 
 export function localDay(timeZone: string, now = new Date()) {
   return calendarDay(now, timeZone).date;
@@ -81,7 +73,7 @@ export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, draft
   let inherited: string | undefined;
   for (const raw of drafts) {
     const { kind, quote, title, syncQuote } = raw;
-    const target = targetOf(raw.target, quote);
+    const target = raw.target;
     const item: Omit<DesktopItem, 'id'> = { kind, title, quote, sourceId: message.id };
     if (target) item.target = target;
     if (kind === 'event' && defaults && defaults.reminderMinutes !== 5) item.reminderMinutes = defaults.reminderMinutes;
@@ -89,7 +81,7 @@ export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, draft
       const preferred = kind === 'event' ? defaults.calendar : defaults.todo;
       // A local draft remains local. Only apply the preference to an explicit
       // sync request, and never replace a platform named by the owner.
-      if (preferred && !target && !patterns.feishu.test(quote) && !patterns.wecom.test(quote)) item.target = preferred.platform;
+      if (preferred && !target && !platformNames.feishu.test(quote) && !platformNames.wecom.test(quote)) item.target = preferred.platform;
       if (preferred?.id && item.target === preferred.platform) item.destinationId = preferred.id;
     }
     if (kind === 'event' || kind === 'todo') {
@@ -145,10 +137,11 @@ function shift(item: DesktopItem, delta: number) {
 export function propose(items: DesktopItem[], request: Requirement, today: string): DesktopChoice & { applyAllNamedMatches: boolean } {
   const args = request.change;
   if (request.intent !== 'adjust' || !args) throw noMatch();
-  const target = targetOf(args.target, args.quote);
+  const { target } = args;
   const groups = request.references.map(ref => matches(items, ref, today));
   if (groups.some(group => !group.length)) throw noMatch();
   const selected = [...new Set(groups.flat())];
+  if (selected.some(row => row.target && request.excluded.includes(row.target))) throw noMatch();
   const applyAllNamedMatches = groups.length > 1 && groups.every((group, i) => group.length === 1 && request.references[i]?.title);
   const options = selected.map(before => {
     let after: DesktopItem;
@@ -157,12 +150,11 @@ export function propose(items: DesktopItem[], request: Requirement, today: strin
       after = { ...before, target };
       if (target !== before.target) delete after.destinationId;
     } else if (args.shiftMinutes !== undefined) {
-      if (typeof args.shiftMinutes !== 'number' || !['event', 'todo'].includes(before.kind)) throw noMatch();
+      if (!['event', 'todo'].includes(before.kind)) throw noMatch();
       after = shift(before, args.shiftMinutes);
     } else {
-      const patch: Input = {};
-      for (const key of ['time', 'end', 'paused', 'repeat', 'done']) if (args[key] !== undefined) patch[key] = args[key];
-      if (args.day !== undefined) patch.date = onDay(args.day, today);
+      const { day, ...patch } = args.patch;
+      if (day !== undefined) patch.date = onDay(day, today);
       if (before.kind === 'event' && before.time && before.end && present(patch.time) && patch.time !== before.time && patch.end === undefined) {
         patch.end = shift(before, clockMinutes(patch.time) - clockMinutes(before.time)).end;
       }

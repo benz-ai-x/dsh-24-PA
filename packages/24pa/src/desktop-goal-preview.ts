@@ -7,6 +7,12 @@ import type { DesktopCandidates } from './desktop-selection.js';
 import type { Requirement, Understand } from './requirement.js';
 
 type DesktopMessage = OwnerMessage & { panel?: boolean; rpcId?: string; clientTimeZone?: string; receivedAt?: number };
+const submissionKey = (input: DesktopMessage) => input.rpcId ? 'rpc:' + input.rpcId : 'message:' + input.id;
+
+interface Interpretation {
+  scope: string; expires: number; readyAt: number; input: DesktopMessage; request: Requirement;
+  base?: { text: string; sourceRequestIds: string[]; business: DesktopItem[] };
+}
 
 interface GoalPreview {
   requestId: string; text: string; steps: DesktopItem[]; timeZone: string; revision: number;
@@ -43,47 +49,48 @@ export class DesktopGoalPreview {
   private pending?: { scope: string; expires: number; draft: GoalPreview; input: OwnerMessage; request: Requirement;
     business: DesktopItem[]; sourceRequestIds: string[] };
   private choosing?: { scope: string; expires: number };
-  private last?: { scope: string; expires: number; input: DesktopMessage; request: Requirement; readyAt: number;
-    entry: 'desktop'|'wecom'; candidates: DesktopCandidates; previous?: string };
+  // Several panel messages may already be queued in DSH before the first
+  // reaches a tool. Share one candidate snapshot across those submissions.
+  private readonly submissions = new Map<string, Interpretation>();
+  private candidates?: DesktopCandidates;
 
   constructor(private readonly understand: Understand) {}
 
   current(scope: string) {
     const expired = (item: { scope:string; expires:number }) => item.scope !== scope || item.expires <= Date.now();
-    if (this.pending && expired(this.pending)) this.pending = undefined;
-    if (this.choosing && expired(this.choosing)) this.choosing = undefined;
-    if (this.last && expired(this.last)) this.last = undefined;
+    if (this.pending && expired(this.pending)) { this.pending = undefined; this.submissions.clear(); }
+    if (this.choosing && expired(this.choosing)) { this.choosing = undefined; this.submissions.clear(); }
+    for (const [key, value] of this.submissions) if (expired(value)) this.submissions.delete(key);
+    if (!this.submissions.size) this.candidates = undefined;
     return this.pending?.draft;
   }
 
-  private sameSubmission(input: DesktopMessage) {
-    const last = this.last;
-    if (!last) return false;
-    if (isDeepStrictEqual(input, last.input)) return true;
+  private matchingSubmission(input: DesktopMessage) {
+    const saved = this.submissions.get(submissionKey(input));
+    if (!saved || isDeepStrictEqual(input, saved.input)) return saved;
     // The host must have admitted this exact input after the preview.
-    return last.input.panel && !input.panel && input.receivedAt !== undefined && input.receivedAt >= last.readyAt
-      && input.rpcId === last.input.rpcId && input.clientTimeZone === last.input.clientTimeZone
-      && input.text === last.input.text && this.pending?.draft.requestId === last.previous;
+    if (saved.input.panel && !input.panel && input.receivedAt !== undefined && input.receivedAt >= saved.readyAt
+      && input.clientTimeZone === saved.input.clientTimeZone && input.text === saved.input.text) return saved;
   }
 
   observeStatus(scope: string, input: DesktopMessage) {
     // A tool checking the environment as part of the current request
     // is not a new owner question.
-    if (this.sameSubmission(input)) return;
-    this.last = undefined;
+    if (this.matchingSubmission(input)) return;
+    this.submissions.clear();
     this.choosing = { scope, expires: Date.now() + lifetime };
   }
 
   async interpret(scope: string, input: DesktopMessage, timeZone: string, entry: 'desktop'|'wecom', active: () => void,
     candidates: DesktopCandidates) {
     const previous = this.current(scope);
-    const last = this.last;
-    if (last && (!last.input.panel || last.entry === entry) && this.sameSubmission(input)
-      && isDeepStrictEqual(candidates, last.candidates)) {
+    if (!isDeepStrictEqual(candidates, this.candidates)) this.submissions.clear();
+    const saved = this.matchingSubmission(input);
+    if (saved) {
       // After transfer, all tools (including the independent read) must
       // carry that same host message ID. Each still checks its own grant.
-      last.input = input;
-      return last.request;
+      saved.input = input;
+      return saved.request;
     }
     // Consuming a status question here is part of this submission. Another
     // status check, a changed proposal or expiry invalidates the handoff.
@@ -97,30 +104,37 @@ export class DesktopGoalPreview {
       this.clear();
       throw error;
     }
-    if (request.intent === 'clarify' || request.intent === 'application' ||
+    if (request.revision && (!previous || this.current(scope) !== previous)) throw changed();
+    // Retire the displayed card as soon as an edit is understood. A revised
+    // business draft must wait for desktop_prepare on this actual message.
+    const base = request.revision && this.pending ? { text:this.pending.draft.text,
+      sourceRequestIds:this.pending.sourceRequestIds, business:request.drafts.length ? [] : this.pending.business } : undefined;
+    if (request.revision || request.intent === 'clarify' || request.intent === 'application' ||
       request.intent === 'other' && request.excluded.length)
       this.pending = undefined;
-    if (request.revision && (!previous || this.current(scope) !== previous)) throw changed();
+    if (this.pending?.draft !== previous || this.choosing || request.intent === 'status') this.submissions.clear();
     this.choosing = request.intent === 'status' ? { scope, expires:Date.now() + lifetime } : undefined;
-    this.last = { scope, input, request, entry, candidates, previous:previous?.requestId, readyAt:Date.now(), expires };
+    this.candidates = candidates;
+    this.submissions.set(submissionKey(input), { scope, input, request, base, readyAt:Date.now(), expires });
     return request;
   }
 
   propose(scope: string, request: Requirement, input: OwnerMessage, revision: number, timeZone: string,
     { existing, sourceRequestId, prepareBusiness }: Handoff) {
-    const previous = this.current(scope);
-    const pending = this.pending;
-    if (request.revision && !previous) throw changed();
-    this.pending = undefined;
-    const business = request.mixed ? prepareBusiness?.() ?? (request.revision && pending ? pending.business : []) : [];
-    if (request.mixed && !business.length) return;
-    if (business.some(item => item.target && request.excluded.includes(item.target))) throw changed();
-    if (pending && isDeepStrictEqual(pending.input, input) && isDeepStrictEqual(pending.request, request)
-      && isDeepStrictEqual(pending.business, business)) {
-      this.pending = pending;
-      return pending.draft;
+    this.current(scope);
+    const saved = this.matchingSubmission(input);
+    if (!saved || saved.request !== request) throw changed();
+    if (this.pending?.request === request) return this.pending.draft;
+    const waiting = request.mixed && !prepareBusiness && !saved.base?.business.length;
+    if (this.pending || !waiting) {
+      this.pending = undefined;
+      this.submissions.clear();
+      this.submissions.set(submissionKey(input), saved);
     }
-    const text = request.revision && previous ? previous.text + '\n' + input.text : input.text;
+    if (waiting) return;
+    const business = request.mixed ? prepareBusiness?.() ?? saved.base!.business : [];
+    if (business.some(item => item.target && request.excluded.includes(item.target))) throw changed();
+    const text = saved.base ? saved.base.text + '\n' + input.text : input.text;
     if (text.length > 8000) throw changed();
     // A caller can reuse an RPC id, even after cancellation. Confirmation
     // always names the unique server proposal that was actually displayed.
@@ -128,7 +142,7 @@ export class DesktopGoalPreview {
     const goal = desktopGoal(request, text, requestId, timeZone);
     const steps = request.mixed ? mixedSteps(request, goal, business, existing) : goal;
     const draft = { requestId, text, steps, revision, timeZone };
-    const sourceRequestIds = request.revision && pending ? [...pending.sourceRequestIds] : [];
+    const sourceRequestIds = [...(saved.base?.sourceRequestIds ?? [])];
     if (sourceRequestId && !sourceRequestIds.includes(sourceRequestId)) sourceRequestIds.push(sourceRequestId);
     this.pending = { scope, expires: Date.now() + lifetime, draft, input, request, business, sourceRequestIds };
     return draft;
@@ -141,6 +155,7 @@ export class DesktopGoalPreview {
   }
 
   clear() {
-    this.last = this.pending = this.choosing = undefined;
+    this.submissions.clear();
+    this.candidates = this.pending = this.choosing = undefined;
   }
 }

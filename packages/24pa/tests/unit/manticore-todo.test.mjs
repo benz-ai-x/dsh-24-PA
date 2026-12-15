@@ -314,6 +314,13 @@ describeStorage(`M04 待办全流程 (%s)`, backend => {
     const left = await writes.write(work, 'cancel', { guid: other.guid, effect: 'self', reason: '本人退出' });
     expect(left).toMatchObject({ effect: 'self', status: 'open', ownerStatus: 'removed', verification: { state: 'verified' } });
   });
+  it('冻结目标拒绝矛盾渠道、清单与项目', async () => {
+    const frozen = await writes.target({});
+    for (const args of [{ channel: 'wecom' }, { tasklistId: 'b' }, { project: '项目' }]) {
+      await expect(writes.write(work, 'create', { summary: '不得写', _sourceTarget: frozen, ...args })).rejects.toThrow(/不符/);
+    }
+    expect(calls.filter(args => args[2] === 'create')).toHaveLength(0);
+  });
   it('增加指令不能绕过未知写入', async () => {
     failure = 'unknown'; await expect(writes.write(work, 'create', { summary: '未知保护' })).rejects.toThrow(); failure = null;
     await expect(writes.write(work, 'create', { summary: '未知保护', instruction: '记录给本人' })).rejects.toThrow(/未知/);
