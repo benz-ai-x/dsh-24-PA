@@ -5,7 +5,7 @@ import { platformMessageKey } from './util.js';
 // shared cli-gateway skeleton (F33); only the lark envelope semantics are
 // judged here.
 
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCliProcess } from './cli-gateway.js';

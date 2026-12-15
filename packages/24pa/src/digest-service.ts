@@ -20,7 +20,6 @@ import { taskPlanTimeZone } from './task-plan.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
 import { previewPlanTimes } from './plan-time.js';
 import { fixedPlanningWindow } from './work-planning-validation.js';
-import { localDay } from './calendar-time.js';
 import { checkExecution } from './execution-cancellation.js';
 import { digestPeriod, digestWindowKey, type DigestPeriod } from './digest-period.js';
 
@@ -465,7 +464,7 @@ export class DigestService {
         message: 'agent 轨：请严格按上述任务指令与完成标准生成简报全文（纯文本），在本事项内调用 digest_deliver（planId、report）交付当前窗口；未达完成标准时在 report 开头如实说明并交付。',
       };
     }
-    const { facts, report, outboxKey } = await this.buildAndDeliver(plan, windowKey, row.id, boundSkill);
+    const { outboxKey } = await this.buildAndDeliver(plan, windowKey, row.id, boundSkill);
     await this.deps.repos().workItems.update(item.id, { result_ref: { planId: plan.id, windowKey, outboxKey } });
     return { planId, windowKey, outboxKey, message: '简报已生成并入发送队列（Outbox 持久，平台接受状态以发送记录为准）。' };
   }

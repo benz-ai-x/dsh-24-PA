@@ -7,11 +7,11 @@ import { observeCalendar } from './calendar-observation.js';
 // operations first (spec 1.6).
 
 import { type WecomService, wecomActor, runWecomCli, WecomCliError, wecomFailure, wecomRenewalGuide, wecomRenewal, WECOM_SERVICE_NAMES, wecomWallTime, wecomParseWallTime, wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
-import { text, nowIso, isoDate, parseZonedRange, parseDue, eventFingerprint } from './util.js';
+import { text, nowIso, isoDate, parseZonedRange, parseDue } from './util.js';
 import { taskPlanKey, saveTaskObservation } from './task-lifecycle.js';
 import { isCandidateOperation } from './external-operations.js';
 import type { SharedChannelDeps } from './channel-deps.js';
-import type { Repos, TaskRow, WorkItemRow, ActionOperationRow } from './repo.js';
+import type { TaskRow, WorkItemRow, ActionOperationRow } from './repo.js';
 import { effectiveSources } from './source-config.js';
 import { redactDiagnostic } from './diagnostic-redaction.js';
 import { CliUnavailableError, type CliSource } from './cli-source.js';

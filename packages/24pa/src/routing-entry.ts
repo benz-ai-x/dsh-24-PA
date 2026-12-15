@@ -3,7 +3,7 @@ import { requestHistory } from './host-turn.js';
 import type { PaDb, PaQueryer } from './db.js';
 import type { Repos } from './repo/index.js';
 import type { InboxRow } from './repo/inbox.js';
-import { composeReceipt, type AcceptanceReceiptRow, type ReceiptMemberRow } from './repo/routing-receipt.js';
+import { composeReceipt, type AcceptanceReceiptRow } from './repo/routing-receipt.js';
 import type { TriggerEventRow, TriggerSource } from './repo/trigger-event.js';
 import { WEIXIN_INCOMPLETE_TURN } from './weixin-session.js';
 import type { WorkRouter } from './work-router.js';

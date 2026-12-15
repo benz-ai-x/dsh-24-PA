@@ -90,7 +90,7 @@ export function startChildrenThrough(service: SubprocessService | undefined): vo
  *  deadline, the output limit or the execution's abort ended it (what the
  *  process did by then is not known to the caller); or it exited. */
 export function runCliProcess(options: CliProcessOptions): Promise<CliProcessResult> {
-  const { bin, argv, timeoutMs, env, cwd, stdinContent, fail } = options;
+  const { argv, timeoutMs, stdinContent, fail } = options;
   const abort = executionSignal();
   return new Promise((resolve, reject) => {
     if (abort?.aborted) { reject(abort.reason); return; }

@@ -25,17 +25,3 @@ export function localInstant(date: string, time: string, timeZone: string): Date
 export function absoluteInstant(input: unknown): Date {
   return new Date(Temporal.Instant.from(String(input ?? '')).epochMilliseconds);
 }
-
-/** Proposed wall time for the desktop draft. The owner confirms the final schedule. */
-export function suggestedTime(text: string) {
-  const match = /(?<!\d)(上午|早上|早晨|晚上|下午|中午|早|晚)?\s*([01]?\d|2[0-3]|十[一二]?|[一二三四五六七八九])(?:[:：]([0-5]\d)(?:\s*(am|pm)\b)?|[点时](半|[0-5]?\d分?)?|\s*(am|pm)\b)/i.exec(text);
-  if (!match) return;
-  const cn = '零一二三四五六七八九十', digit = match[2]!;
-  let hour = /^\d+$/.test(digit) ? Number(digit) : digit.length === 2 ? 10 + cn.indexOf(digit[1]!) : cn.indexOf(digit);
-  const meridiem = (match[4] ?? match[6])?.toLowerCase();
-  if (meridiem && (hour < 1 || hour > 12)) return;
-  if ((/晚|下午|中午/.test(match[1] ?? '') || meridiem === 'pm') && hour < 12) hour += 12;
-  if ((match[1] === '上午' || meridiem === 'am') && hour === 12) hour = 0;
-  const minute = match[3] ?? (match[5] === '半' ? '30' : match[5]?.replace('分', '') ?? '00');
-  return String(hour).padStart(2, '0') + ':' + minute.padStart(2, '0');
-}
