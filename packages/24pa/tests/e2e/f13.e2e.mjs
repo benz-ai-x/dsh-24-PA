@@ -1,6 +1,6 @@
 // F13 end-to-end: the 24私助 preset now carries the full standard-mode tool
 // base (user-confirmed 2026-10-07) beside its assistant tools. Real dsh Loader
-// and Host, real native sessions, real isolated PostgreSQL, scripted model.
+// and Host, real native sessions, real isolated ledger, scripted model.
 // Boundaries replaced per the repo convention: model, external network only.
 //
 // The tool catalogs below are read from what the LLM adapter actually received
@@ -18,7 +18,7 @@ import { mkdir, mkdtemp, rm, writeFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startPgCluster } from '../helpers/pg.mjs';
+import { startHostLedger } from '../helpers/pg.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
 import { bootHost } from '../helpers/host.mjs';
 
@@ -46,7 +46,7 @@ const waitToolResult = async (substr, label, timeoutMs = 60_000) => {
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pa24-f13-'));
-  cluster = await startPgCluster();
+  cluster = await startHostLedger();
   scriptPath = join(root, 'llm-script.json');
   llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
   workspace = join(root, 'workspace');
@@ -105,7 +105,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true }).catch(() => {});
 });
 
-describe('F13 预设并入标准模式能力（真实 Loader + 隔离 PG）', () => {
+describe('F13 预设并入标准模式能力（真实 Loader + 隔离账本）', () => {
   it('预设携带标准插件全集启动，双入口会话正常建立', async () => {
     // A broken preset row would fail session creation at startup, so a healthy
     // workspace snapshot is itself the composition smoke test.

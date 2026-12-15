@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, rm, writeFile, readFile, chmod } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startPgCluster } from '../helpers/pg.mjs';
+import { startHostLedger } from '../helpers/pg.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
 import { bootHost } from '../helpers/host.mjs';
 import { waitWorkerInput, changeWorker } from '../helpers/worker-run.mjs';
@@ -53,7 +53,7 @@ const promptLocal = (requestId, text) =>
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pa24-f04-'));
-  cluster = await startPgCluster();
+  cluster = await startHostLedger();
   scriptPath = join(root, 'llm-script.json');
   llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
   workspace = join(root, 'workspace');
@@ -99,7 +99,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true }).catch(() => {});
 });
 
-describe('F04 日程与会议安排（真实 Loader + 隔离 PG + 桩日历）', () => {
+describe('F04 日程与会议安排（真实 Loader + 隔离账本 + 桩日历）', () => {
   it('P11：创建、改期、取消本人日程，均有 staged 回执且投影一致', async () => {
     await requestCalendar('evt-cal-1', '明天上午十点到十一点安排我写方案', {
       delegate: { worker: 'calendar', title: '安排写方案', instruction: '明天 10:00–11:00 写方案' },

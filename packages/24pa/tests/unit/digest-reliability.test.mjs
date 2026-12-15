@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,7 +20,7 @@ const catalog = new SkillCatalog({
 
 // Replace the former mocked-status delivery tests with the business interface
 // running against both real local ledger adapters. No private method calls.
-for (const backend of ['sqlite', 'postgres']) describe(`周期工作耐久交付 (${backend})`, () => {
+describeStorage(`周期工作耐久交付 (%s)`, backend => {
   let db, cluster, root, repos, digest, deps, config, failInsert, failTarget;
   beforeAll(async () => {
     if (backend === 'postgres') { cluster = await startPgCluster(); db = new PaDatabase(cluster.dsn); }

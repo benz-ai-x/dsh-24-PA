@@ -1,15 +1,15 @@
 // Build packages/24pa first. Run from the repository root with the isolated e2e host variables.
 // PA24_UI_HEAD="$(git rev-parse HEAD)" node scripts/daily-ui.mjs <private-output-directory>
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { bootHost } from '../packages/24pa/tests/helpers/host.mjs';
 import { startMockLlm } from '../packages/24pa/tests/helpers/mock-llm.mjs';
 import { SqliteDb } from '../packages/24pa/lib/sqlite.js';
 import { WorkPlanningRepo } from '../packages/24pa/lib/repo/work-planning.js';
-import { openPanelChrome } from './ui-chrome.mjs';
+import { desktopReportDirectory, desktopSteps, finishDesktop, openPanelChrome } from './ui-chrome.mjs';
 
 function observe() {
   // Record action names only. No account, request body, workspace path or configuration is logged.
@@ -57,8 +57,7 @@ async function saveHistoricalPlan(host, ready) {
 
 const destination = process.env.PA24_UI_OUTPUT || process.argv[2];
 if (!destination) throw new Error('Supply a private output directory.');
-const output = resolve(destination);
-await mkdir(output, { recursive: true, mode: 0o700 });
+const output = await desktopReportDirectory(destination, 'daily');
 const root = await realpath(await mkdtemp(join(tmpdir(), 'pa24-daily-ui-')));
 const report = { head: process.env.PA24_UI_HEAD || null, node: process.version, screens: {}, actions: [], passed: false };
 process.env.PA24_E2E_STORAGE = 'sqlite';
@@ -73,55 +72,27 @@ try {
   const launch = join(root, 'launch.json');
   await writeFile(launch, JSON.stringify({ url: host.url }), { mode: 0o600 });
   ui = await openPanelChrome([launch, output], 'daily-ui.mjs <output-directory>');
-  const { viewport, shot, evaluate, waitFor, openPanel, sleep, send } = ui;
+  const { viewport, shot, evaluate, waitFor, openPanel, send } = ui;
   report.browser = await ui.version();
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${observe})()` });
-  const key = async (key, windowsVirtualKeyCode) => {
-    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', {
-      type, key, code: key, windowsVirtualKeyCode, ...(key === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}),
-    });
-  };
-  const select = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
-  const readyFor = selector => waitFor('!!' + select(selector) + '?.getClientRects().length', selector);
-  const focused = selector => 'document.activeElement === ' + select(selector);
-  const tabTo = async selector => {
-    await readyFor(selector);
-    await evaluate(select('#pa24-content') + '.focus()');
-    for (let i = 0; i < 50; i++) {
-      if (await evaluate(focused(selector))) return;
-      await key('Tab', 9);
-    }
-    throw new Error('Tab failed to reach ' + selector);
-  };
-  const enter = async selector => { await tabTo(selector); await key('Enter', 13); };
-  const matrix = async (lang, view, selector) => {
-    for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080]]) {
-      for (const theme of ['light', 'dark']) {
-        await viewport(width, height, theme);
-        await send('Emulation.setEmulatedMedia', { features: [
-          { name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' },
-        ] });
-        await sleep(240);
-        const name = `${lang}-${view}-${width}x${height}-${theme}`;
-        const screen = report.screens[name] = await evaluate(`(() => {
-          const main = document.querySelector('.pa24'), content = document.querySelector('#pa24-content'), node = ${select(selector)};
-          main.scrollTo({ top: 0, behavior: 'instant' });
-          node.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-          const box = node.getBoundingClientRect();
-          return { background: getComputedStyle(main).backgroundColor, svg: content.querySelectorAll('svg').length,
-            overflow: Math.max(document.documentElement.scrollWidth - innerWidth, main.scrollWidth - main.clientWidth, content.scrollWidth - content.clientWidth),
-            reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
-            focused: document.activeElement === node && node.matches(':focus-visible'),
-            visible: box.top >= main.getBoundingClientRect().top - 1 && box.bottom <= innerHeight + 1,
-            heading: content.querySelector('h2').textContent };
-        })()`);
-        await shot(name);
-        assert.ok(screen.focused && screen.visible && screen.reduced && screen.overflow <= 1 && screen.svg, name + ' ' + JSON.stringify(screen));
-        assert.equal(/[\u3400-\u9fff]/.test(screen.heading), lang === 'zh');
-        if (theme === 'dark') assert.notEqual(screen.background, report.screens[name.replace(/dark$/, 'light')].background, name);
-      }
-    }
-  };
+  const { select, focused, readyFor, key, tabTo, enter, eachView } = desktopSteps(ui, report);
+  const matrix = (lang, view, selector) => eachView(lang, view, async name => {
+    const screen = report.screens[name] = await evaluate(`(() => {
+      const main = document.querySelector('.pa24'), content = document.querySelector('#pa24-content'), node = ${select(selector)};
+      main.scrollTo({ top: 0, behavior: 'instant' });
+      node.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      const box = node.getBoundingClientRect();
+      return { background: getComputedStyle(main).backgroundColor, svg: content.querySelectorAll('svg').length,
+        overflow: Math.max(document.documentElement.scrollWidth - innerWidth, main.scrollWidth - main.clientWidth, content.scrollWidth - content.clientWidth),
+        reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+        focused: document.activeElement === node && node.matches(':focus-visible'),
+        visible: box.top >= main.getBoundingClientRect().top - 1 && box.bottom <= innerHeight + 1,
+        heading: content.querySelector('h2').textContent };
+    })()`);
+    await shot(name);
+    assert.ok(screen.focused && screen.visible && screen.overflow <= 1, name + ' ' + JSON.stringify(screen));
+    assert.equal(/[\u3400-\u9fff]/.test(screen.heading), lang === 'zh');
+  });
   const openHome = async lang => {
     await viewport(1440, 900, 'light');
     await send('Emulation.setUserAgentOverride', { userAgent: await evaluate('navigator.userAgent'),
@@ -272,14 +243,5 @@ try {
   console.error(String(error.message).replaceAll(host?.url || '<no-host>', '<host>').replaceAll(root, '<root>'));
   if (ui) await ui.shot('failure').catch(() => {});
 } finally {
-  try {
-    await host?.stop({ keepRoot: true });
-    await model?.close();
-    await rm(root, { recursive: true, force: true });
-    await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2), { mode: 0o600 });
-    console.log(JSON.stringify({ passed: report.passed, screens: Object.keys(report.screens).length, actions: report.actions, activity: report.activity }));
-  } finally {
-    if (ui) await ui.finish(report.passed);
-    else process.exitCode = 1;
-  }
+  await finishDesktop({ ui, host, model, root, output, report });
 }

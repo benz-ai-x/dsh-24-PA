@@ -1,3 +1,4 @@
+import { sqliteOnly } from '../helpers/storage-suites.mjs';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { startPgCluster } from '../helpers/pg.mjs';
 import { PaDatabase } from '../../lib/pg.js';
@@ -10,7 +11,7 @@ import { defineRepoEquivalenceSuite } from '../helpers/repo-scenarios.mjs';
 // (repo-scenarios.mjs); what stays here is PostgreSQL-only: raw-SQL time
 // fixtures and migration-shape assertions written in PG dialect.
 defineRepoEquivalenceSuite(
-  { describe, it, expect, beforeAll, afterAll },
+  { describe: describe.skipIf(sqliteOnly), it, expect, beforeAll, afterAll },
   async () => {
     const cluster = await startPgCluster();
     const db = new PaDatabase(cluster.dsn);
@@ -18,7 +19,7 @@ defineRepoEquivalenceSuite(
   },
 );
 
-describe('PostgreSQL 专属（裸 SQL 时间夹具与迁移形态）', () => {
+describe.skipIf(sqliteOnly)('PostgreSQL 专属（裸 SQL 时间夹具与迁移形态）', () => {
   let cluster, db, repos;
 
   beforeAll(async () => {

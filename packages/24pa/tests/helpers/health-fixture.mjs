@@ -2,13 +2,13 @@ import { mkdtemp, mkdir, writeFile, readFile, chmod, rm } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startPgCluster } from './pg.mjs';
+import { startHostLedger } from './pg.mjs';
 import { bootHost } from './host.mjs';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 const here = fileURLToPath(new URL('.', import.meta.url));
 export async function createHealthFixture() {
   const root = await mkdtemp(join(tmpdir(), 'pa24-m07-')), workspace = join(root, 'workspace'), bin = join(root, 'bin');
-  await mkdir(workspace); await mkdir(bin); const cluster = await startPgCluster();
+  await mkdir(workspace); await mkdir(bin); const cluster = await startHostLedger();
   const larkState = join(root, 'lark.json'), wecomState = join(root, 'wecom.json');
   await writeFile(larkState, JSON.stringify({ appId: 'cli-test-app', ownerOpenId: 'ou_test_owner' }));
   await writeFile(wecomState, JSON.stringify({ ownerUserid: 'wou_test_owner' }));

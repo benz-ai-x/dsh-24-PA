@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile, readFile, chmod } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startPgCluster } from '../helpers/pg.mjs';
+import { startHostLedger } from '../helpers/pg.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
 import { bootHost } from '../helpers/host.mjs';
 import { waitWorkerToolError } from '../helpers/worker-run.mjs';
@@ -59,7 +59,7 @@ const waitMemoryRevision = async (expected, label) => {
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pa24-f05-'));
-  cluster = await startPgCluster();
+  cluster = await startHostLedger();
   scriptPath = join(root, 'llm-script.json');
   llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
   workspace = join(root, 'workspace');
@@ -106,7 +106,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true }).catch(() => {});
 });
 
-describe('F05 个人提醒与免打扰（真实 Loader + 隔离 PG）', () => {
+describe('F05 个人提醒与免打扰（真实 Loader + 隔离账本）', () => {
   it('F45：一次性时钟提醒写入日历渠道（App 原生提醒），账本只留 delegated 备份', async () => {
     await writeScript({
       mode: 'dispatch',

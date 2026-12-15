@@ -1,4 +1,5 @@
-import { beforeAll, beforeEach, afterAll, afterEach, describe, it, expect, vi } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { beforeAll, beforeEach, afterAll, afterEach, it, expect, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
@@ -17,7 +18,7 @@ import { SourceRegistry, unknownCapabilities } from '../../lib/source-registry.j
 import { createDailyScheduleRecord, createWeeklyScheduleRecord, createEveryScheduleRecord, createAtScheduleRecord, ScheduleId } from '@deepseek-ai/dsh-schedule';
 import { startPgCluster } from '../helpers/pg.mjs';
 
-for (const backend of ['sqlite', 'postgres']) describe(`定时任务配置服务 (${backend})`, () => {
+describeStorage(`定时任务配置服务 (%s)`, backend => {
   let db, cluster, repos, service, runs, plans, native, nativeRows, creates, config, entry, owner, access, gates, engine, engineDeps;
   const identity = () => ({ requestId: randomUUID(), requestHash: randomUUID() });
   const gate = (key, work) => { const next = (gates.get(key) ?? Promise.resolve()).catch(() => {}).then(work); gates.set(key, next); return next; };

@@ -3,10 +3,18 @@
 // errors. A driver opens it with the host's output file and an output directory, walks its screens, and ends with
 // finish(passed), which closes the browser and exits with 0 or 1.
 //   PA24_UI_CHROME path of Chrome (default: the macOS application)
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+
+/** A shared output root may serve concurrent walks with identical screenshot names. */
+export async function desktopReportDirectory(parent, name) {
+  const root = resolve(parent);
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  return mkdtemp(join(root, name + '-'));
+}
 
 /** Reads the page and writes report.json and screenshots into outDir. No real account is contacted. */
 export async function openPanelChrome([hostOutput, outDir], usage) {
@@ -145,4 +153,66 @@ export async function drive(ui, walk) {
   catch (error) { console.error(error?.stack ?? String(error)); await ui.finish(false); return; }
   console.log(JSON.stringify(result));
   await ui.finish(result.passed === true);
+}
+
+/** Keyboard navigation and the T20 desktop matrix. Each driver measures its own focus target and overflow. */
+export function desktopSteps({ evaluate, send, waitFor, viewport, sleep }, report, timeoutMs) {
+  const select = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
+  const focused = selector => 'document.activeElement === ' + select(selector);
+  const readyFor = selector => waitFor('!!' + select(selector) + '?.getClientRects().length', selector, timeoutMs);
+  const keys = report.keyboard = {};
+  const key = async (key, windowsVirtualKeyCode) => {
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', {
+      type, key, code: key, windowsVirtualKeyCode, ...(key === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}),
+    });
+    keys[key] = (keys[key] ?? 0) + 1;
+  };
+  const tabTo = async selector => {
+    await readyFor(selector);
+    await evaluate(select('#pa24-content') + '.focus()');
+    for (let i = 0; i < 50; i++) {
+      if (await evaluate(focused(selector))) return;
+      await key('Tab', 9);
+    }
+    throw new Error('Tab failed to reach ' + selector);
+  };
+  const enter = async selector => { await tabTo(selector); await key('Enter', 13); };
+  const eachView = async (lang, view, check) => {
+    for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080]]) {
+      for (const theme of ['light', 'dark']) {
+        await viewport(width, height, theme);
+        await send('Emulation.setEmulatedMedia', { features: [
+          { name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' },
+        ] });
+        await sleep(240);
+        const name = `${lang}-${view}-${width}x${height}-${theme}`;
+        await check(name);
+        const screen = report.screens[name];
+        assert.ok(screen.reduced && screen.svg, name);
+        if (theme === 'dark') assert.notEqual(screen.background, report.screens[name.replace(/dark$/, 'light')].background, name);
+      }
+    }
+  };
+  return { select, focused, readyFor, key, tabTo, enter, eachView };
+}
+
+export async function finishDesktop({ ui, db, host, model, root, output, report }) {
+  const path = join(output, 'report.json');
+  const cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => rm(root, { recursive: true, force: true }));
+  cleanup.defer(() => model?.close());
+  cleanup.defer(() => host?.stop({ keepRoot: host.root === root }));
+  cleanup.defer(() => db?.close());
+  cleanup.defer(() => ui?.close());
+  try {
+    await cleanup.disposeAsync();
+  } catch (error) {
+    report.passed = false;
+    throw error;
+  } finally {
+    await writeFile(path, JSON.stringify(report, null, 2), { mode: 0o600 });
+    console.log(JSON.stringify({ passed: report.passed, report: path, screens: Object.keys(report.screens).length,
+      actions: report.actions, activity: report.activity ?? report.afterRestart }));
+    if (!report.passed) process.exitCode = 1;
+  }
 }

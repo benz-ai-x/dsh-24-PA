@@ -1,4 +1,5 @@
-import { beforeAll, beforeEach, afterAll, describe, it, expect } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { beforeAll, beforeEach, afterAll, it, expect } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
@@ -11,7 +12,7 @@ import { FALLBACK_MINIMUM_MS } from '../../lib/plan-fallback.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 
 // #315: a WeChat plan result the platform did not take gets a Feishu row standing in for it.
-for (const backend of ['sqlite', 'postgres']) describe(`微信结果回退到飞书 (${backend})`, () => {
+describeStorage(`微信结果回退到飞书 (%s)`, backend => {
   let db, cluster, repos, entry, version, plan, config, authorization, results, silentUntil, state, sent;
   const identity = () => ({ requestId: randomUUID(), requestHash: randomUUID() });
   const weixin = { channel: 'weixin', target: 'owner-wx', accountId: 'bot-wx', ownerId: 'owner-wx', generation: 'gen-wx', sessionId: 'pa24-weixin-test', identityKey: 'wx-key', connectionHash: 'wx-connection' };

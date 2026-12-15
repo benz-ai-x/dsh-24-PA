@@ -1,12 +1,12 @@
 // F08 end-to-end: explicit-instruction outreach, source-following reminders,
 // recurring task templates, and waiting items. Real Loader + isolated
-// PostgreSQL + real lark-cli subprocess (Feishu side stubbed) + scripted LLM.
+// ledger + real lark-cli subprocess (Feishu side stubbed) + scripted LLM.
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { mkdir, mkdtemp, rm, writeFile, chmod, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startPgCluster } from '../helpers/pg.mjs';
+import { startHostLedger } from '../helpers/pg.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
 import { bootHost } from '../helpers/host.mjs';
 import { waitWorkerToolError, waitWorkerInput, changeWorker } from '../helpers/worker-run.mjs';
@@ -86,7 +86,7 @@ const clickCard = (eventId, token) => inject(ownerEvent(eventId, { kind: 'card',
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pa24-f08-'));
-  cluster = await startPgCluster();
+  cluster = await startHostLedger();
   scriptPath = join(root, 'llm-script.json');
   llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
   workspace = join(root, 'workspace');
@@ -125,7 +125,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true }).catch(() => {});
 });
 
-describe('F08 事项交办与持续跟进（真实 Loader + 隔离 PG）', () => {
+describe('F08 事项交办与持续跟进（真实 Loader + 隔离账本）', () => {
   it('P13：联系人入库后按明确指令发信；草稿不发送、目标不清先澄清', async () => {
     await writeScript({
       mode: 'dispatch',

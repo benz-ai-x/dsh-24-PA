@@ -139,13 +139,13 @@ To remove the bundle, run `dsh plugin --profile <name> remove @benz-ai-x/dsh-24p
 | `0.2.2-rc.3` | `0.2.2-rc.3.1` (line frozen here) |
 | `0.2.2-rc.1` | `0.2.2-rc.1.8` (line frozen here) |
 | `0.2.1-rc.5` | `0.2.1-rc.5.8` (line frozen here) |
-| `0.2.1-rc.4` | `0.2.1-rc.4.2` |
-| `0.2.1-rc.3` | `0.2.1-rc.3.2` |
-| `0.2.1-rc.2` | `0.2.1-rc.2.9` |
-| `0.2.1-rc.1` | `0.2.1-rc.1.2` |
-| `0.2.1-alpha.2` – `0.2.1-alpha.5` | `0.2.1-alpha.5.1` |
+| `0.2.1-rc.4` | `0.2.1-rc.4.2` (line frozen here) |
+| `0.2.1-rc.3` | `0.2.1-rc.3.2` (line frozen here) |
+| `0.2.1-rc.2` | `0.2.1-rc.2.9` (line frozen here) |
+| `0.2.1-rc.1` | `0.2.1-rc.1.2` (line frozen here) |
+| `0.2.1-alpha.2` – `0.2.1-alpha.5` | `0.2.1-alpha.5.1` (line frozen here) |
 | `0.2.1-alpha.1` | `0.2.1-alpha.1.6` |
-| `0.2.0-rc.2` | `0.2.0-rc.2.3`, plus the two schedule companions described in the [initialization guide](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md) |
+| `0.2.0-rc.2` | `0.2.0-rc.2.3` (line frozen here), plus the two schedule companions described in the [initialization guide](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md) |
 
 DSH `0.2.2-rc.4`, `0.2.2-rc.5` and `0.2.3-alpha.4` have no matching 24PA release.
 
@@ -328,7 +328,7 @@ The copy stays blocked from normal activation, even if copying fails. A passed
 drill is **not production recovery**: credentials, remote objects, prior actions,
 pending deliveries, plans, budget permits and native runs must be reconciled
 before a separately authorized manual cutover. Follow the
-[Manticore recovery guide](../../docs/Manticore-备份恢复.md). Do not remove the
+[Manticore recovery guide](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/Manticore-备份恢复.md). Do not remove the
 isolation marker or downgrade the plugin to bypass reconciliation.
 
 ### Source map
@@ -336,11 +336,11 @@ isolation marker or downgrade the plugin to bypass reconciliation.
 | File | Role |
 |---|---|
 | [`cordis.patch.yml`](cordis.patch.yml) | The Profile patch layer: preset row plus host plugin row |
-| [`src/index.ts`](src/index.ts) | Plugin entry: config schema, runtime construction, panel |
-| [`src/tools.ts`](src/tools.ts) | Tool registration, `STANDARD_CODING_TOOLS`, `ROLE_TOOLS` |
-| [`src/prompts.ts`](src/prompts.ts) | Every built-in prompt with `PROMPTS_VERSION`, AGENTS.md template |
-| [`src/runtime.ts`](src/runtime.ts) | Roles, delegation, ledger flows, reminders, digests, backup |
-| [`src/feishu.ts`](src/feishu.ts) | SDK long-connection transport, access diagnostics, `setupNextSteps` |
+| [`src/index.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/index.ts) | Plugin entry: config schema, runtime construction, panel |
+| [`src/tools.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/tools.ts) | Tool registration, `STANDARD_CODING_TOOLS`, `ROLE_TOOLS` |
+| [`src/prompts.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/prompts.ts) | Every built-in prompt with `PROMPTS_VERSION`, AGENTS.md template |
+| [`src/runtime.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/runtime.ts) | Roles, delegation, ledger flows, reminders, digests, backup |
+| [`src/feishu.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/feishu.ts) | SDK long-connection transport, access diagnostics, `setupNextSteps` |
 | [`feishu-setup.md`](feishu-setup.md) | The bundled access-setup guide served by `pa24_connection guide` |
 
 ### Ledger ownership and upgrades
@@ -371,7 +371,7 @@ a missing/damaged identity from the same backup. Existing sessions, attachments
 and external objects still need reconciliation. Older binaries do not enforce
 schema-17 ownership: rollback requires stopping all Hosts and restoring the complete
 pre-upgrade backup, not deleting the ownership row. Detailed inspection and export
-steps are in the [initialization guide](../../docs/24PA-初始化指南.md), “工作区与账本归属”.
+steps are in the [initialization guide](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md), “工作区与账本归属”.
 
 ### Run flow
 
@@ -386,10 +386,10 @@ On start the host plugin takes a single-writer lock on `$DSH_HOME/24pa`, loads a
 
 Read these pages when the package-level contract is not enough. They move from this bundle to the product it implements and the platform it plugs into.
 
-- [Product spec](../../docs/24PA-v1-SPEC.md) — stories, scenarios, and test groups behind every delivered feature.
-- [Overall design](../../docs/24PA-整体设计方案.md) — flows, session topology, and confirmed trade-offs.
-- [ADR-0001](../../docs/adr/0001-workspace-session-boundaries.md) — the workspace/session permission boundary this preset enforces.
-- [Research records](../../docs/research/) — per-feature verified contracts, including the dual-baseline and access-wizard studies.
+- [Product spec](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-v1-SPEC.md) — stories, scenarios, and test groups behind every delivered feature.
+- [Overall design](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-整体设计方案.md) — flows, session topology, and confirmed trade-offs.
+- [ADR-0001](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/adr/0001-workspace-session-boundaries.md) — the workspace/session permission boundary this preset enforces.
+- [Research records](https://github.com/benz-ai-x/dsh-24-PA/tree/main/docs/research/) — per-feature verified contracts, including the dual-baseline and access-wizard studies.
 - [Agent preset registry](https://github.com/benz-ai-x/dsh-24-PA) — repository, releases, and the delivery plan.
 
 -----
@@ -449,7 +449,7 @@ Before upgrading, create the joint workspace/ledger/Host backup described by the
 
 These limits define when this assistant needs special operational care. They are current package constraints, not a general Feishu comparison or a task backlog.
 
-- **Environment-specific verification remains** — real Manticore account roles, broader tenant/Lark-region compatibility, actual device reminder delivery, QwenNote hardware, and vendor-bill reconciliation require verification in the deployment environment. See the [Manticore acceptance record](../../docs/planning/24PA-Manticore-交付验收.md).
+- **Environment-specific verification remains** — real Manticore account roles, broader tenant/Lark-region compatibility, actual device reminder delivery, QwenNote hardware, and vendor-bill reconciliation require verification in the deployment environment. See the [Manticore acceptance record](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/planning/24PA-Manticore-交付验收.md).
 - **Handwriting recognition quality is unquantified** — multi-page transcription fidelity needs a 30–50 page real-sample evaluation before any accuracy claim; the visual route must be configured in `workerModels`.
 - **dsh 0.2.0-rc.2 hosts ship no schedule service** — digests and meeting prep stay honestly unavailable until the schedule companions are installed, and the host-plane `schedule_*` tools those companions add cannot be hidden by preset restriction.
 - **External CLI delegation is dormant by default** — `subagent_codex`/`subagent_claude_code` mount only after their provider bundles are installed and `extraLocalTools` opts in; unconfigured tools stay absent rather than erroring.
@@ -511,7 +511,7 @@ Open **Operations & maintenance → Models & budgets** to inspect actual models,
 
 When a limit is reached, the original input, progress, and independent blocker are preserved. Review the original session and run, then prepare and explicitly confirm a scoped one-run permit. It authorizes only the next model request in that session; a retry consumes another permit. Native child sessions show their own waits, while input, authorization, dependency, stop, timeout, and the owner's pause on future plans remain in force. Already dispatched requests may continue to accrue charges; native calendar reminders, result saving, and delivery continue.
 
-Migration 30 appends the budget ledger and complete-input fields with unlimited defaults. Keep the migrated ledger when rolling back application code; do not delete budget rows manually to bypass a limit or resume a run. See the [budget and input-recovery contract](../../docs/research/2026-10-23-Manticore-M08预算与输入恢复契约.md) for evidence, recovery, and acceptance boundaries.
+Migration 30 appends the budget ledger and complete-input fields with unlimited defaults. Keep the migrated ledger when rolling back application code; do not delete budget rows manually to bypass a limit or resume a run. See the [budget and input-recovery contract](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/research/2026-10-23-Manticore-M08预算与输入恢复契约.md) for evidence, recovery, and acceptance boundaries.
 
 ## Everyday work methods
 

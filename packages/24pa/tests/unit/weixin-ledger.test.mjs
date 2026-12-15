@@ -1,3 +1,4 @@
+import { describeStorage } from '../helpers/storage-suites.mjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mkdtemp, rm, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -44,7 +45,7 @@ describe('WX 协议边界', () => {
   });
 });
 
-for (const backend of ['sqlite', 'postgres']) describe(`WX 持久收发 / ${backend}`, () => {
+describeStorage(`WX 持久收发 / %s`, backend => {
   let db, repos, root, cluster;
   beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), 'pa24-wx-ledger-'));

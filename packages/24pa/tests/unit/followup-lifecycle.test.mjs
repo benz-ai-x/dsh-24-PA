@@ -1,4 +1,5 @@
-import { beforeEach, afterEach, describe, expect, it } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { beforeEach, afterEach, expect, it } from 'vitest';
 import { hash } from '../../lib/util.js';
 import { effectiveSources } from '../../lib/source-config.js';
 import { chmod } from 'node:fs/promises';
@@ -8,7 +9,7 @@ import { FakeFeishuTransport } from '../../lib/feishu.js';
 import { createAtScheduleRecord, ScheduleId } from '@deepseek-ai/dsh-schedule';
 import { startPgCluster } from '../helpers/pg.mjs';
 
-for (const backend of ['sqlite', 'postgres']) describe(`R3 周期与等待公开入口 (${backend})`, () => {
+describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
   let f, local, cluster, nativeCreates, entries, nativeUnknown, workspacePath;
   beforeEach(async () => {
     f = await fixture({ cliTimeoutMs: 10000 }); nativeCreates = 0; entries = []; nativeUnknown = false;

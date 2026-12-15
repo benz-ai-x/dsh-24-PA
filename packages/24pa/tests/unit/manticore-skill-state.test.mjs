@@ -1,4 +1,5 @@
-import { beforeAll, afterAll, beforeEach, describe, it, expect } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { beforeAll, afterAll, beforeEach, it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,7 +18,7 @@ const markdown = body => '---\n' + JSON.stringify({ name: 'example', description
 } } }) + '\n---\n\n' + body;
 const version = body => ({ package_data: makeSkillPackage([{ path: 'SKILL.md', bytes: Buffer.from(markdown(body)) }, { path: 'references/data.txt', bytes: Buffer.from(body) }]), definition: parseSkillMarkdown(markdown(body)), validation_error: null });
 
-for (const backend of ['sqlite', 'postgres']) describe(`Manticore Skill、计划与运行事务 (${backend})`, () => {
+describeStorage(`Manticore Skill、计划与运行事务 (%s)`, backend => {
   let db, cluster, root, repos;
   beforeAll(async () => {
     if (backend === 'postgres') { cluster = await startPgCluster(); db = new PaDatabase(cluster.dsn); }

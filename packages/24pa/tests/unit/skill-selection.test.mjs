@@ -1,4 +1,5 @@
-import { beforeAll, afterAll, beforeEach, describe, it, expect } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { beforeAll, afterAll, beforeEach, it, expect } from 'vitest';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +14,7 @@ import { parseSkillMarkdown } from '../../lib/skill-package.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 
 const markdown = (body, metadata = { track: 'template', kind: 'morning' }) => `---\n${JSON.stringify({ name: 'original-template', description: '原始模板', metadata })}\n---\n${body}`;
-for (const backend of ['sqlite', 'postgres']) describe(`固定 Skill 来源运行 (${backend})`, () => {
+describeStorage(`固定 Skill 来源运行 (%s)`, backend => {
   let db, cluster, root, repos, packages, manager, runs, definition, registryDefinition, path, executions;
   beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), 'pa24-skill-selection-'));

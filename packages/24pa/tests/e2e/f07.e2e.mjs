@@ -1,5 +1,5 @@
 // F07 end-to-end: multi-page recognition with doubt crops, the review queue,
-// and version-bound review reminders. Real Loader + isolated PostgreSQL +
+// and version-bound review reminders. Real Loader + isolated ledger +
 // real lark-cli subprocess (Feishu side stubbed) + scripted LLM (single vision
 // route shared by single- and multi-page paths — no second model runtime).
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { startPgCluster } from '../helpers/pg.mjs';
+import { startHostLedger } from '../helpers/pg.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
 import { bootHost } from '../helpers/host.mjs';
 
@@ -130,7 +130,7 @@ const singleSubmit = noteId => ({
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pa24-f07-'));
-  cluster = await startPgCluster();
+  cluster = await startHostLedger();
   scriptPath = join(root, 'llm-script.json');
   llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
   workspace = join(root, 'workspace');
@@ -169,7 +169,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true }).catch(() => {});
 });
 
-describe('F07 多页笔记与集中复核（真实 Loader + 隔离 PG）', () => {
+describe('F07 多页笔记与集中复核（真实 Loader + 隔离账本）', () => {
   it('P30：三页笔记逐页识别，区域疑点生成裁片并进入同一审核管线', async () => {
     // 收集三页（回复回执追加页）
     await inject(ownerEvent('evt-mp-1', { messageType: 'image', imageKey: 'mp-1', imageData: b64(png(21)) }));

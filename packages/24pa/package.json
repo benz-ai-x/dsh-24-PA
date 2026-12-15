@@ -26,6 +26,8 @@
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
+    "test:sqlite": "PA24_E2E_STORAGE=sqlite vitest run",
+    "test:postgres": "PA24_E2E_STORAGE=postgres vitest run",
     "preset:sync": "node scripts/sync-preset.mjs",
     "preset:check": "node scripts/sync-preset.mjs --check",
     "prepare": "node scripts/link-peer.mjs"

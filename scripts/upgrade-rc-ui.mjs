@@ -1,5 +1,6 @@
 // Run with a private local copy of each CLI and tarball. No existing profile or workspace is used.
-// node scripts/upgrade-rc-ui.mjs <alpha-bin.js> <alpha.tgz> <rc-bin.js> <rc.tgz> <private-output-dir>
+// node scripts/upgrade-rc-ui.mjs <alpha-bin.js> <alpha.tgz> <rc-bin.js> <rc.tgz> <private-output-dir> [--source]
+// Use --source for a freshly packed checkout. The five-argument form tests the published RC.
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -8,15 +9,20 @@ import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { bootHost } from '../packages/24pa/tests/helpers/host.mjs';
 import { startMockLlm } from '../packages/24pa/tests/helpers/mock-llm.mjs';
+import { migrationsFor } from '../packages/24pa/lib/db.js';
+import { checkUpgradeSchema } from './ui-observations.mjs';
 import { openPanelChrome } from './ui-chrome.mjs';
 
 const args = process.argv.slice(2);
-if (args.length !== 5) throw new Error('Supply alpha-bin.js alpha.tgz rc-bin.js rc.tgz private-output-dir');
+const sourceBuild = args.at(-1) === '--source';
+if (sourceBuild) args.pop();
+if (args.length !== 5) throw new Error('Supply alpha-bin.js alpha.tgz rc-bin.js rc.tgz private-output-dir [--source]');
 const [alphaBin, alphaPackage, rcBin, rcPackage, output] = args.map(path => resolve(path));
 const sha = async file => createHash('sha256').update(await readFile(file)).digest('hex');
 const mode = async file => (await stat(file)).mode & 0o777;
 const json = async file => JSON.parse(await readFile(file, 'utf8'));
 const report = { head: process.env.PA24_UI_HEAD || null, node: process.version, packages: [],
+  target: sourceBuild ? 'source' : '0.3.0-rc.1.2', targetSchema: sourceBuild ? migrationsFor('sqlite').at(-1).version : 42,
   alphaSha256: await sha(alphaPackage), rcSha256: await sha(rcPackage), checks: [], passed: false };
 assert.equal(report.alphaSha256, 'fb0e8f572395113647c3555db0b57e824b88432680f57e1cd480da4fef50cc55');
 await mkdir(output, { recursive: true, mode: 0o700 });
@@ -130,6 +136,7 @@ try {
   await park();
   report.checks.push('alpha-browser-preference');
   report.oldSchema = checkLedger(plan.id);
+  checkUpgradeSchema(report.oldSchema, 39);
   const source = await sha(agents), keyStore = await sha(secrets), ledgerIdentity = await sha(identity);
   for (const path of [home, workspace]) {
     await rename(path, path + '-backup');
@@ -164,7 +171,7 @@ try {
     assert.equal(state.work.length, 0);
     assert.equal(state.outbox.length, 0);
     report.newSchema = checkLedger(plan.id);
-    assert.ok(report.newSchema >= report.oldSchema);
+    checkUpgradeSchema(report.newSchema, report.targetSchema);
   }
   await retained(next, 27);
   assert.equal(await sha(agents), source);

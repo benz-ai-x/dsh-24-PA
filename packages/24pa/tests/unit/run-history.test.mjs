@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -17,7 +18,7 @@ import { startPgCluster } from '../helpers/pg.mjs';
 import { fixture } from '../helpers/runtime.mjs';
 import { writeSecretStore } from '../../lib/secrets.js';
 
-for (const backend of ['sqlite', 'postgres']) describe(`全局运行档案 (${backend})`, () => {
+describeStorage(`全局运行档案 (%s)`, backend => {
   let db, cluster, repos, history, now;
   beforeAll(async () => {
     if (backend === 'postgres') { cluster = await startPgCluster(); db = new PaDatabase(cluster.dsn); } else db = new SqliteDb(':memory:');

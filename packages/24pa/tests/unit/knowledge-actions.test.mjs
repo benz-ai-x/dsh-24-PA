@@ -1,5 +1,6 @@
+import { describeStorage } from '../helpers/storage-suites.mjs';
 import { historicalAction } from '../helpers/historical-actions.mjs';
-import { beforeEach, afterEach, describe, expect, it } from 'vitest';
+import { beforeEach, afterEach, expect, it } from 'vitest';
 import { chmod } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -9,7 +10,7 @@ import { sha256Hex } from '../../lib/handwriting.js';
 import { createAtScheduleRecord, ScheduleId } from '@deepseek-ai/dsh-schedule';
 import { startPgCluster } from '../helpers/pg.mjs';
 
-for (const backend of ['sqlite', 'postgres']) describe(`R3 知识与行动公开入口 (${backend})`, () => {
+describeStorage(`R3 知识与行动公开入口 (%s)`, backend => {
   let f, local, cluster, nativeCreates, entries, nativeUnknown, workspacePath;
   const original = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   beforeEach(async () => {

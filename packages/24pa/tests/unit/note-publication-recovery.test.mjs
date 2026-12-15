@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +14,7 @@ import { startPgCluster } from '../helpers/pg.mjs';
 
 // Public submit/republish, real ledger and real CLI process. Only Feishu is
 // replaced; failures occur after the durable version commit, before completion.
-for (const backend of ['sqlite', 'postgres']) describe(`手写发布恢复 (${backend})`, () => {
+describeStorage(`手写发布恢复 (%s)`, backend => {
   let root, db, cluster, repos, pipeline, item, bin, statePath, failProjection;
   const args = { transcript: '本周交付', summary: '会议摘要' };
   const original = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);

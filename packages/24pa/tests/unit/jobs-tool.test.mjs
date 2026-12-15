@@ -1,11 +1,12 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { Context } from '@deepseek-ai/cordis';
 import { installToolRuntime, executeTool } from '../helpers/tool-runtime.mjs';
 import { apply } from '../../lib/tools.js';
 import { fixture } from '../helpers/runtime.mjs';
 import { startPgCluster } from '../helpers/pg.mjs';
 
-for (const storage of ['sqlite', 'postgres']) describe(`交办公共工具 / ${storage}`, () => {
+describeStorage(`交办公共工具 / %s`, storage => {
   let cluster, f, ctx;
   beforeAll(async () => { if (storage === 'postgres') cluster = await startPgCluster(); });
   afterEach(async () => { await ctx?.fiber.dispose(); await f?.cleanup(); });

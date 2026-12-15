@@ -1,3 +1,4 @@
+import { postgresTest, sqliteOnly } from '../helpers/storage-suites.mjs';
 import { workspaceFiles } from '../helpers/workspace-files.mjs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, rm, writeFile, readFile, realpath, stat } from 'node:fs/promises';
@@ -11,8 +12,8 @@ import { startPgCluster } from '../helpers/pg.mjs';
 
 let pg, root;
 const runtimes = [];
-beforeAll(async () => { root = await realpath(await mkdtemp(join(tmpdir(), 'pa24-workspace-activation-'))); pg = await startPgCluster(); });
-beforeEach(async () => { await pg.query('drop schema if exists pa24 cascade'); });
+beforeAll(async () => { root = await realpath(await mkdtemp(join(tmpdir(), 'pa24-workspace-activation-'))); if (!sqliteOnly) pg = await startPgCluster(); });
+beforeEach(async () => { await pg?.query('drop schema if exists pa24 cascade'); });
 afterEach(async () => { vi.restoreAllMocks(); for (const runtime of runtimes.splice(0)) await runtime.stop(); });
 afterAll(async () => { await pg?.stop(); await rm(root, { recursive: true, force: true }); });
 
@@ -35,14 +36,14 @@ function runtime(env = {}) {
 }
 
 describe('工作区激活：公开 bind/update/reload，真实文件与账本', () => {
-  it('冷启动先加载目标密钥库：PostgreSQL DSN 只存库即可打开真实 PG', async () => {
+  postgresTest('冷启动先加载目标密钥库：PostgreSQL DSN 只存库即可打开真实 PG', async () => {
     const path = await workspace('pg-cold', { storage: 'postgres', pgDsnEnv: 'TARGET_PG' }, { pgDsn: pg.dsn });
     const { rt } = runtime(); await rt.bind(path);
     expect(rt.config.pgDsnEnv).toBe('TARGET_PG');
     expect(rt.secretValue('pgDsn')).toBe(pg.dsn);
     expect((await rt.repos.workspaceState.get(path)).path).toBe(path);
   });
-  it('从 A 切到 B 使用 B 的引用与密钥，环境覆盖仍优先', async () => {
+  postgresTest('从 A 切到 B 使用 B 的引用与密钥，环境覆盖仍优先', async () => {
     const a = await workspace('a', {}, { pgDsn: 'invalid-old-dsn', feishuAppSecret: 'old' });
     const b = await workspace('b', { storage: 'postgres', pgDsnEnv: 'B_PG' }, { pgDsn: pg.dsn, feishuAppSecret: 'new' });
     const { rt } = runtime(); await rt.bind(a); await rt.bind(b);
@@ -54,7 +55,7 @@ describe('工作区激活：公开 bind/update/reload，真实文件与账本', 
     const c = await workspace('c', { storage: 'postgres', pgDsnEnv: 'B_PG' }, { pgDsn: 'invalid-store-overridden' });
     await override.bind(c); expect(override.secretStatusSnapshot().pgDsn.source).toBe('env');
   });
-  it('PG 有效连接变化拒绝热应用，保留旧账本与磁盘；同值引用可变，显式绑定可换连接', async () => {
+  postgresTest('PG 有效连接变化拒绝热应用，保留旧账本与磁盘；同值引用可变，显式绑定可换连接', async () => {
     const changedDsn = `${pg.dsn}?application_name=pa24-rebind`;
     const path = await workspace('pg-reload', { storage: 'postgres' }, { pgDsn: pg.dsn });
     const { rt } = runtime({ SAME_PG: pg.dsn, NEXT_PG: changedDsn }); await rt.bind(path);

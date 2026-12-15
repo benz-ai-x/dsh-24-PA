@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { startPgCluster } from '../helpers/pg.mjs';
+import { startHostLedger } from '../helpers/pg.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
 import { bootHost } from '../helpers/host.mjs';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
@@ -38,7 +38,7 @@ async function tool(input, sessionId = localId) {
 async function current() { return parseMemoryFile(await readFile(join(workspace, '.24pa/memory.json'), 'utf8')); }
 const put = (id, revision, patch = {}) => ({ action: 'put', id, category: 'preference', topic: `项目 ${id}`, content: `完整记忆正文 ${id}`, source: '本地主人指令', status: 'confirmed', confirmation: `请记住完整记忆正文 ${id}`, expectedRevision: revision, reason: '主人明确维护', ...patch });
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'manticore-m06-')); cluster = await startPgCluster();
+  root = await mkdtemp(join(tmpdir(), 'manticore-m06-')); cluster = await startHostLedger();
   workspace = join(root, 'workspace'); await mkdir(workspace); scriptPath = join(root, 'llm-script.json');
   llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
   await writeFile(join(workspace, 'AGENTS.md'), '# M06 隔离工作区\n\n```json\n' + JSON.stringify({ ...DEFAULT_CONFIG, version: 1, mode: 'demo', storage: process.env.PA24_E2E_STORAGE === 'sqlite' ? 'sqlite' : 'postgres', pgDsnEnv: 'PA24_PG_DSN', timeZone: 'Asia/Shanghai', enabledWorkers: ['memo'] }) + '\n```\n');

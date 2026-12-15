@@ -1,5 +1,5 @@
 // F06 end-to-end: handwriting collection, recognition, and human review.
-// Real Loader + isolated PostgreSQL + real lark-cli subprocess (Feishu stubbed)
+// Real Loader + isolated ledger + real lark-cli subprocess (Feishu stubbed)
 // + scripted LLM (the mock still receives the real image wire blocks, proving
 // the vision route). Covers P28 collection (pages, duplicates, corrupt,
 // restart durability), P29 single-page recognition to a pending doc, P31
@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { deflateSync } from 'node:zlib';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startPgCluster } from '../helpers/pg.mjs';
+import { startHostLedger } from '../helpers/pg.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
 import { bootHost } from '../helpers/host.mjs';
 
@@ -156,7 +156,7 @@ const decideAndWaitForSync = async (eventId, token, label) => {
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pa24-f06-'));
-  cluster = await startPgCluster();
+  cluster = await startHostLedger();
   scriptPath = join(root, 'llm-script.json');
   llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
   workspace = join(root, 'workspace');
@@ -197,7 +197,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true }).catch(() => {});
 });
 
-describe('F06 手写笔记整理与人工审核（真实 Loader + 隔离 PG）', () => {
+describe('F06 手写笔记整理与人工审核（真实 Loader + 隔离账本）', () => {
   it('P28：批次收集三页、重复页识别、损坏资源反馈，重启后原稿与页序仍在', async () => {
     // 第 1 页：新笔记
     await inject(ownerEvent('evt-img-1', { messageType: 'image', imageKey: 'img-1', imageData: b64(png(1)) }));

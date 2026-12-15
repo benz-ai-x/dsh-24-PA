@@ -1,3 +1,4 @@
+import { describeStorage } from '../helpers/storage-suites.mjs';
 import { admitClockSkill } from '../helpers/clock-skill.mjs';
 import { beforeAll, afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
@@ -65,7 +66,7 @@ describe('运行累计执行与等待时间', () => {
   });
 });
 
-for (const backend of ['sqlite', 'postgres']) describe(`运行控制持久账本 (${backend})`, () => {
+describeStorage(`运行控制持久账本 (%s)`, backend => {
   let db, cluster, root, repos, run;
   beforeAll(async () => {
     if (backend === 'postgres') { cluster = await startPgCluster(); db = new PaDatabase(cluster.dsn); }

@@ -1,46 +1,18 @@
 // F10 end-to-end: meeting prep packages bound to a calendar event, and
 // post-meeting minutes with selectively adopted candidate actions.
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, rm, readFile, writeFile, chmod } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { startPgCluster } from '../helpers/pg.mjs';
-import { startMockLlm } from '../helpers/mock-llm.mjs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { SqliteDb } from '../../lib/sqlite.js';
-import { bootHost } from '../helpers/host.mjs';
+import { startFeishuSuite } from '../helpers/feishu-suite.mjs';
 
-const here = dirname(fileURLToPath(import.meta.url));
-
+let suite, llm, host, writeScript, inject, waitWorkItem, waitToolResult, waitOutbox;
 const sqlite = process.env.PA24_E2E_STORAGE === 'sqlite';
-let db, workspaceBinding, cluster, llm, host, root, workspace, stubStatePath, scriptPath, bootEnv, hostRoot, localSessionId;
+let db, workspaceBinding;
 
-const writeScript = async script => writeFile(scriptPath, JSON.stringify(script, null, 2));
-const inject = (event) => host.api('action', { type: 'test.inject', event });
 const ownerEvent = (eventId, extra = {}) => ({ eventId, senderOpenId: 'ou_test_owner', appId: 'cli_test_app', chatType: 'p2p', ...extra });
-const waitWorkItem = async (title, label, timeoutMs = 180_000) =>
-  host.waitUntil(s => (s.work ?? []).some(w => w.title === title && w.status === 'completed'), { timeoutMs, label });
-const unescapeJsonish = text => text.replace(/\\"/g, '"').replace(/\\\\/g, '\\');
-const waitToolResult = async (toolName, substr, label, timeoutMs = 60_000, since = 0) => {
-  for (let i = 0; i < timeoutMs / 500; i++) {
-    const last = llm.log.slice(since).filter(r => r.tools.includes(toolName) && r.toolResults.length > 0).at(-1);
-    if (last && unescapeJsonish(last.toolResults.join('')).includes(substr)) return unescapeJsonish(last.toolResults.join(''));
-    await new Promise(r => setTimeout(r, 500));
-  }
-  const last = llm.log.slice(since).filter(r => r.tools.includes(toolName) && r.toolResults.length > 0).at(-1);
-  throw new Error(`等待工具结果（${label}，含 "${substr}"）超时；最后工具结果：${last ? unescapeJsonish(last.toolResults.join('')).slice(0, 500) : '无'}`);
-};
-const waitOutbox = async (prefix, label, timeoutMs = 60_000) => {
-  for (let i = 0; i < timeoutMs / 500; i++) {
-    const snap = await host.api('snapshot');
-    const row = (snap.outbox ?? []).find(o => o.dedup_key.startsWith(prefix) && o.status === 'sent');
-    if (row) return row;
-    await new Promise(r => setTimeout(r, 500));
-  }
-  throw new Error(`等待发送（${label}）超时`);
-};
 const rows = async sql => sqlite ? (await db.query(sql.replace('jsonb_array_length(', 'json_array_length('))).rows
-  : JSON.parse(await cluster.query(`select coalesce(json_agg(t), '[]'::json) as v from (${sql}) t`));
+  : suite.rows(sql);
 const rpc = (type, input) => host.api('action', { type, workspaceBinding, ...input });
 const detail = noteId => host.api('materials', { workspaceBinding, noteId, kind: 'detail' });
 const execute = ({ ref, facts }) => rpc('ontology.act', { action: 'executeCandidate', ref, params: {
@@ -76,12 +48,6 @@ async function reviewMinutes(built, minutesId) {
   return current.candidates;
 }
 
-const baseConfig = {
-  version: 1, mode: 'feishu', larkProfile: 'default', ownerOpenId: 'ou_test_owner',
-  folderToken: 'fld_test', tasklistId: 'tl_test', calendarId: 'primary', timeZone: 'Asia/Shanghai',
-  appIdEnv: 'PA24_FEISHU_APP_ID', appSecretEnv: 'PA24_FEISHU_APP_SECRET', pgDsnEnv: 'PA24_PG_DSN',
-  maxWorkers: 3, enabledWorkers: ['memo', 'tasks', 'reminders', 'calendar', 'digest'], workerModels: {},
-};
 const calScript = (title, workerAction) => ({
   mode: 'dispatch',
   delegate: { worker: 'calendar', title, instruction: title },
@@ -98,47 +64,15 @@ const memoScript = (title, workerAction) => ({
 });
 
 beforeAll(async () => {
-  root = await mkdtemp(join(tmpdir(), 'pa24-f10-'));
-  if (!sqlite) cluster = await startPgCluster();
-  scriptPath = join(root, 'llm-script.json');
-  llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
-  workspace = join(root, 'workspace');
-  await mkdir(workspace, { recursive: true });
-  const binDir = join(root, 'bin');
-  await mkdir(binDir);
-  stubStatePath = join(root, 'lark-stub-state.json');
-  await writeFile(stubStatePath, JSON.stringify({ ownerOpenId: 'ou_test_owner' }));
-  const stubSource = resolve(here, '../helpers/stub-lark-cli.mjs');
-  await writeFile(join(binDir, 'lark-cli'), `#!/bin/sh\nexec ${process.execPath} ${stubSource} "$@"\n`);
-  await chmod(join(binDir, 'lark-cli'), 0o755);
-  await writeFile(join(workspace, 'AGENTS.md'), `# 24私助工作区\n\n\`\`\`json\n${JSON.stringify(baseConfig, null, 2)}\n\`\`\`\n`);
-  bootEnv = {
-    PA24_WORKSPACE: workspace,
-    ...(!sqlite && { PA24_PG_DSN: cluster.dsn }),
-    PA24_FEISHU_APP_ID: 'cli_test_app',
-    PA24_FEISHU_APP_SECRET: 'test_secret',
-    PA24_TRANSPORT: 'fake',
-    DEEPSEEK_BASE_URL: llm.url,
-    DEEPSEEK_API_KEY: 'test-key',
-    PA24_LARK_STUB_STATE: stubStatePath,
-    PATH: `${binDir}:${process.env.PATH}`,
-  };
-  host = await bootHost({ env: bootEnv });
-  hostRoot = host.root;
-  const snap = await host.waitUntil(
-    s => (s.readiness?.items ?? []).find(i => i.id === 'postgres')?.state === 'ok' && !!s.workspace && s.transport?.connected === true,
-    { label: '插件就绪' },
-  );
-  if (sqlite) db = new SqliteDb(join(workspace, 'data', 'pa24.db'));
+  suite = await startFeishuSuite('f10');
+  ({ llm, host, writeScript, inject, waitWorkItem, waitToolResult, waitOutbox } = suite);
+  const snap = await suite.ready();
+  if (sqlite) db = new SqliteDb(join(suite.workspace, 'data', 'pa24.db'));
   workspaceBinding = snap.workspaceBinding;
-  localSessionId = snap.workspace.localSessionId;
 }, 600_000);
 
 afterAll(async () => {
-  await db?.close();
-  await host?.stop();
-  await cluster?.stop();
-  await rm(root, { recursive: true, force: true }).catch(() => {});
+  try { await db?.close(); } finally { await suite?.close(); }
 });
 
 describe('F10 会议资料与纪要行动（真实 Loader + 隔离账本）', () => {
@@ -322,9 +256,9 @@ describe('F10 会议资料与纪要行动（真实 Loader + 隔离账本）', ()
       expect(await rows("select event_id from pa24.calendar_event where summary like '%复盘会时间块%'")).toEqual([]);
       const created = await execute(calendar);
       expect(created).toMatchObject({ status: 'succeeded', nativeId: expect.stringContaining('evtstub') });
-      const beforeRepeat = await readFile(stubStatePath + '.events.jsonl', 'utf8');
+      const beforeRepeat = await readFile(suite.stubStatePath + '.events.jsonl', 'utf8');
       expect(await execute(calendar)).toMatchObject({ reused: true, operationId: created.operationId, nativeId: created.nativeId });
-      expect(await readFile(stubStatePath + '.events.jsonl', 'utf8')).toBe(beforeRepeat);
+      expect(await readFile(suite.stubStatePath + '.events.jsonl', 'utf8')).toBe(beforeRepeat);
       expect(await rows("select event_id from pa24.calendar_event where summary like '%复盘会时间块%'")).toEqual([{ event_id: created.nativeId }]);
       return;
     }
@@ -360,14 +294,14 @@ describe('F10 会议资料与纪要行动（真实 Loader + 隔离账本）', ()
     expect(calAdopted).toContain('kind');
     const firstCount = (await rows(`select count(*)::int as n from pa24.calendar_event where summary like '%复盘会时间块%'`))[0].n;
     expect(firstCount).toBe(1);
-    const beforeRepeatCalendar = await readFile(`${stubStatePath}.events.jsonl`, 'utf8');
+    const beforeRepeatCalendar = await readFile(`${suite.stubStatePath}.events.jsonl`, 'utf8');
     await writeScript(memoScript('重复日历候选', { action: 'minutes_adopt_actions', minutesId: calMinutesId, indexes: [0], instruction: '本人再次确认' }));
     before = llm.log.length;
     await inject(ownerEvent('evt-mn7', { text: '复盘会再执行一遍试试' }));
     await waitWorkItem('重复日历候选', '重复日历执行完成');
     const reusedCalendar = await waitToolResult('pa24_work', '"reused":true', '日历幂等回执', 60_000, before);
     expect(reusedCalendar).toContain('"channel":"feishu"');
-    expect(await readFile(`${stubStatePath}.events.jsonl`, 'utf8')).toBe(beforeRepeatCalendar);
+    expect(await readFile(`${suite.stubStatePath}.events.jsonl`, 'utf8')).toBe(beforeRepeatCalendar);
     expect((await rows(`select count(*)::int as n from pa24.calendar_event where summary like '%复盘会时间块%'`))[0].n).toBe(1);
 
     // 信息不足候选 → 明确拒绝执行

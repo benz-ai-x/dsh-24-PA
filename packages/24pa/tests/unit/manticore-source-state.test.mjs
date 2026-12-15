@@ -1,3 +1,4 @@
+import { describeStorage } from '../helpers/storage-suites.mjs';
 import { beforeAll, afterAll, beforeEach, describe, it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -69,7 +70,7 @@ describe('Manticore 来源配置与路由', () => {
   });
 });
 
-for (const backend of ['sqlite', 'postgres']) describe(`Manticore 来源、身份与目标快照 (${backend})`, () => {
+describeStorage(`Manticore 来源、身份与目标快照 (%s)`, backend => {
   let db, cluster, root, repos, current, connection, calls, probe, service;
   beforeAll(async () => {
     if (backend === 'postgres') { cluster = await startPgCluster(); db = new PaDatabase(cluster.dsn); }

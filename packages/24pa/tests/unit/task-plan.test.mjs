@@ -1,3 +1,4 @@
+import { describeStorage } from '../helpers/storage-suites.mjs';
 import { beforeAll, beforeEach, afterAll, describe, it, expect } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { SqliteDb } from '../../lib/sqlite.js';
@@ -36,7 +37,7 @@ describe('通用定时任务的无副作用配置', () => {
   });
 });
 
-for (const backend of ['sqlite', 'postgres']) describe(`通用计划草稿与独立状态 (${backend})`, () => {
+describeStorage(`通用计划草稿与独立状态 (%s)`, backend => {
   let db, cluster, repos, entry;
   beforeAll(async () => {
     if (backend === 'postgres') { cluster = await startPgCluster(); db = new PaDatabase(cluster.dsn); }
