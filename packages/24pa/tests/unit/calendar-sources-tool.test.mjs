@@ -101,7 +101,7 @@ it('只有本次读取完整且确实为空时才报告零条，缺字段、分�
 it('日历忙闲只返回占用时间的事项，原事件列表仍包括空闲日程', async () => {
   const f = await setup();
   const events = [{ summary: '会议', freeBusy: 'busy' }, { summary: '纪念日', freeBusy: 'free' }];
-  f.rt.sourceCalendar.all = async () => ({ events });
+  f.rt.sourceCalendar.all = async () => ({ events: structuredClone(events) });
   const result = await f.call({ action: 'calendar_busy', from: '2026-12-15T00:00:00Z', to: '2026-12-16T00:00:00Z' });
   expect(result).toMatchObject({ events, busy: [events[0]] });
 });
