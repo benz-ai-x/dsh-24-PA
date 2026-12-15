@@ -150,13 +150,13 @@ Restart the same Profile, open the 24PA workspace, and choose the「24私助」p
 | `0.2.2-rc.3` | `0.2.2-rc.3.1` (line frozen here) |
 | `0.2.2-rc.1` | `0.2.2-rc.1.8` (line frozen here) |
 | `0.2.1-rc.5` | `0.2.1-rc.5.8` (line frozen here) |
-| `0.2.1-rc.4` | `0.2.1-rc.4.2` |
-| `0.2.1-rc.3` | `0.2.1-rc.3.2` |
-| `0.2.1-rc.2` | `0.2.1-rc.2.9` |
-| `0.2.1-rc.1` | `0.2.1-rc.1.2` |
-| `0.2.1-alpha.2` – `0.2.1-alpha.5` | `0.2.1-alpha.5.1` |
+| `0.2.1-rc.4` | `0.2.1-rc.4.2` (line frozen here) |
+| `0.2.1-rc.3` | `0.2.1-rc.3.2` (line frozen here) |
+| `0.2.1-rc.2` | `0.2.1-rc.2.9` (line frozen here) |
+| `0.2.1-rc.1` | `0.2.1-rc.1.2` (line frozen here) |
+| `0.2.1-alpha.2` – `0.2.1-alpha.5` | `0.2.1-alpha.5.1` (line frozen here) |
 | `0.2.1-alpha.1` | `0.2.1-alpha.1.6` |
-| `0.2.0-rc.2` | `0.2.0-rc.2.3`, plus the two schedule companions described in the [initialization guide](docs/24PA-初始化指南.md) |
+| `0.2.0-rc.2` | `0.2.0-rc.2.3` (line frozen here), plus the two schedule companions described in the [initialization guide](docs/24PA-初始化指南.md) |
 
 DSH `0.2.2-rc.4`, `0.2.2-rc.5` and `0.2.3-alpha.4` have no matching 24PA release.
 

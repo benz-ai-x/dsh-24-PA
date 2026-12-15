@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { expect, it } from 'vitest';
 import { fixture } from '../helpers/runtime.mjs';
 import { startPgCluster } from '../helpers/pg.mjs';
 
-describe.each(['sqlite', 'postgres'])('维护健康工具的公开回执 / %s', storage => {
+describeStorage('维护健康工具的公开回执 / %s', storage => {
   it('有实际投递、身份和测试记录时仍返回可持久化 JSON，保留时间和只读边界', async () => {
     const cluster = storage === 'postgres' ? await startPgCluster() : null;
     const f = await fixture({ env: cluster ? { PA24_PG_DSN: cluster.dsn } : {} });

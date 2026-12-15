@@ -1,4 +1,5 @@
-import { beforeAll, afterAll, describe, it, expect } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { beforeAll, afterAll, it, expect } from 'vitest';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
 import { createRepos } from '../../lib/repo.js';
@@ -7,7 +8,7 @@ import { SourceAccess } from '../../lib/source-access.js';
 import { TaskPlanAccess } from '../../lib/task-plan-access.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 
-for (const backend of ['sqlite', 'postgres']) describe(`计划待办真实来源契约 (${backend})`, () => {
+describeStorage(`计划待办真实来源契约 (%s)`, backend => {
   let db, cluster, repos;
   beforeAll(async () => {
     if (backend === 'postgres') { cluster = await startPgCluster(); db = new PaDatabase(cluster.dsn); } else db = new SqliteDb(':memory:');

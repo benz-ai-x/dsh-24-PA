@@ -1,4 +1,5 @@
-import { beforeAll, beforeEach, afterAll, describe, it, expect } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { beforeAll, beforeEach, afterAll, it, expect } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
@@ -9,7 +10,7 @@ import { PlanResults } from '../../lib/plan-results.js';
 import { OutboxDelivery } from '../../lib/outbox-delivery.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 
-for (const backend of ['sqlite', 'postgres']) describe(`计划结果与投递 (${backend})`, () => {
+describeStorage(`计划结果与投递 (%s)`, backend => {
   let db, cluster, repos, entry, version, plan, config, authorization, results, silentUntil, owner;
   const identity = () => ({ requestId: randomUUID(), requestHash: randomUUID() });
   beforeAll(async () => {

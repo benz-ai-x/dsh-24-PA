@@ -1,4 +1,5 @@
-import { beforeAll, beforeEach, afterAll, afterEach, describe, it, expect, vi } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { beforeAll, beforeEach, afterAll, afterEach, it, expect, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
@@ -10,7 +11,7 @@ import { OutboxDelivery, DeliveryHeld, checkDeliveryHold } from '../../lib/outbo
 import { sendLarkAudioMessage } from '../../lib/lark.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 
-for (const backend of ['sqlite', 'postgres']) describe(`投递评审边界 (${backend})`, () => {
+describeStorage(`投递评审边界 (%s)`, backend => {
   let db, cluster, repos, run, plan, results, access;
   beforeAll(async () => {
     if (backend === 'postgres') { cluster = await startPgCluster(); db = new PaDatabase(cluster.dsn); } else db = new SqliteDb(':memory:');

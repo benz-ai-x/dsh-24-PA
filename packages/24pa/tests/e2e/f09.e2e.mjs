@@ -1,46 +1,18 @@
 // F09 end-to-end: daily planning (focus/capacity/conflicts/selective adoption)
 // and recurring digests over the native Schedule service. Real Loader +
-// isolated PostgreSQL + real lark-cli stub + scripted LLM. DSH_BIN may point at
+// isolated ledger + real lark-cli stub + scripted LLM. DSH_BIN may point at
 // the pinned baseline copy when the user's harness checkout moves.
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, rm, writeFile, chmod } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { startPgCluster } from '../helpers/pg.mjs';
-import { startMockLlm } from '../helpers/mock-llm.mjs';
-import { bootHost } from '../helpers/host.mjs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { seedLegacyPlan } from '../helpers/legacy-plan-fixture.mjs';
+import { startFeishuSuite, unescapeJsonish } from '../helpers/feishu-suite.mjs';
 
-const here = dirname(fileURLToPath(import.meta.url));
+let suite, llm, host, writeScript, inject, waitWorkItem, waitToolResult, waitOutbox;
+let localSessionId;
 
-let cluster, llm, host, root, workspace, stubStatePath, scriptPath, bootEnv, hostRoot, localSessionId;
-
-const writeScript = async script => writeFile(scriptPath, JSON.stringify(script, null, 2));
-const inject = (event) => host.api('action', { type: 'test.inject', event });
 const ownerEvent = (eventId, extra = {}) => ({ eventId, senderOpenId: 'ou_test_owner', appId: 'cli_test_app', chatType: 'p2p', ...extra });
-const waitWorkItem = async (title, label, timeoutMs = 180_000) =>
-  host.waitUntil(s => (s.work ?? []).some(w => w.title === title && w.status === 'completed'), { timeoutMs, label });
-const unescapeJsonish = text => text.replace(/\\"/g, '"').replace(/\\\\/g, '\\');
-const waitToolResult = async (toolName, substr, label, timeoutMs = 60_000, since = 0) => {
-  for (let i = 0; i < timeoutMs / 500; i++) {
-    const last = llm.log.slice(since).filter(r => r.tools.includes(toolName) && r.toolResults.length > 0).at(-1);
-    if (last && unescapeJsonish(last.toolResults.join('')).includes(substr)) return unescapeJsonish(last.toolResults.join(''));
-    await new Promise(r => setTimeout(r, 500));
-  }
-  const last = llm.log.slice(since).filter(r => r.tools.includes(toolName) && r.toolResults.length > 0).at(-1);
-  throw new Error(`等待工具结果（${label}，含 "${substr}"）超时；最后工具结果：${last ? unescapeJsonish(last.toolResults.join('')).slice(0, 500) : '无'}`);
-};
-const waitOutbox = async (prefix, label, timeoutMs = 60_000) => {
-  for (let i = 0; i < timeoutMs / 500; i++) {
-    const snap = await host.api('snapshot');
-    const row = (snap.outbox ?? []).find(o => o.dedup_key.startsWith(prefix) && o.status === 'sent');
-    if (row) return row;
-    await new Promise(r => setTimeout(r, 500));
-  }
-  throw new Error(`等待发送（${label}）超时`);
-};
-const rows = async (sql) => JSON.parse(await cluster.query(`select coalesce(json_agg(t), '[]'::json) as v from (${sql}) t`));
+const rows = async (sql) => JSON.parse(await suite.cluster.query(`select coalesce(json_agg(t), '[]'::json) as v from (${sql}) t`));
 const promptLocal = (requestId, text) =>
   host.remote('session/prompt', {
     request: { requestId, sessionId: localSessionId, mode: 'queue', content: [{ type: 'text', text }], clientTimeZone: 'Asia/Shanghai' },
@@ -52,12 +24,6 @@ const waitMemoryRevision = async (expected, label) => {
     await new Promise(r => setTimeout(r, 500));
   }
   throw new Error(`等待记忆 revision=${expected} 超时（${label}）`);
-};
-const baseConfig = {
-  version: 1, mode: 'feishu', larkProfile: 'default', ownerOpenId: 'ou_test_owner',
-  folderToken: 'fld_test', tasklistId: 'tl_test', calendarId: 'primary', timeZone: 'Asia/Shanghai',
-  appIdEnv: 'PA24_FEISHU_APP_ID', appSecretEnv: 'PA24_FEISHU_APP_SECRET', pgDsnEnv: 'PA24_PG_DSN',
-  maxWorkers: 3, enabledWorkers: ['memo', 'tasks', 'reminders', 'calendar', 'digest'], workerModels: {},
 };
 const calScript = (title, workerAction) => ({
   mode: 'dispatch',
@@ -85,47 +51,15 @@ const confirmPlanPreview = async (preview, title) => {
 };
 
 beforeAll(async () => {
-  root = await mkdtemp(join(tmpdir(), 'pa24-f09-'));
-  cluster = await startPgCluster();
-  scriptPath = join(root, 'llm-script.json');
-  llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
-  workspace = join(root, 'workspace');
-  await mkdir(workspace, { recursive: true });
-  const binDir = join(root, 'bin');
-  await mkdir(binDir);
-  stubStatePath = join(root, 'lark-stub-state.json');
-  await writeFile(stubStatePath, JSON.stringify({ ownerOpenId: 'ou_test_owner' }));
-  const stubSource = resolve(here, '../helpers/stub-lark-cli.mjs');
-  await writeFile(join(binDir, 'lark-cli'), `#!/bin/sh\nexec ${process.execPath} ${stubSource} "$@"\n`);
-  await chmod(join(binDir, 'lark-cli'), 0o755);
-  await writeFile(join(workspace, 'AGENTS.md'), `# 24私助工作区\n\n\`\`\`json\n${JSON.stringify(baseConfig, null, 2)}\n\`\`\`\n`);
-  bootEnv = {
-    PA24_WORKSPACE: workspace,
-    PA24_PG_DSN: cluster.dsn,
-    PA24_FEISHU_APP_ID: 'cli_test_app',
-    PA24_FEISHU_APP_SECRET: 'test_secret',
-    PA24_TRANSPORT: 'fake',
-    DEEPSEEK_BASE_URL: llm.url,
-    DEEPSEEK_API_KEY: 'test-key',
-    PA24_LARK_STUB_STATE: stubStatePath,
-    PATH: `${binDir}:${process.env.PATH}`,
-  };
-  host = await bootHost({ env: bootEnv });
-  hostRoot = host.root;
-  const snap = await host.waitUntil(
-    s => (s.readiness?.items ?? []).find(i => i.id === 'postgres')?.state === 'ok' && !!s.workspace && s.transport?.connected === true,
-    { label: '插件就绪' },
-  );
+  suite = await startFeishuSuite('f09');
+  ({ llm, host, writeScript, inject, waitWorkItem, waitToolResult, waitOutbox } = suite);
+  const snap = await suite.ready();
   localSessionId = snap.workspace.localSessionId;
 }, 600_000);
 
-afterAll(async () => {
-  await host?.stop();
-  await cluster?.stop();
-  await rm(root, { recursive: true, force: true }).catch(() => {});
-});
+afterAll(() => suite?.close());
 
-describe('F09 每日规划与定期回顾（真实 Loader + 隔离 PG）', () => {
+describe('F09 每日规划与定期回顾（真实 Loader + 隔离账本）', () => {
   it('P16：plan_today 给出重点/容量/冲突与偏好缓冲；过载如实提示不自动延期', async () => {
     // 工作偏好：会议之间留 15 分钟（confirmed）
     await writeScript({
@@ -214,7 +148,7 @@ describe('F09 每日规划与定期回顾（真实 Loader + 隔离 PG）', () =>
     await inject(ownerEvent('evt-e0b', { text: '收尾任务完成了' }));
     await waitWorkItem('完成收尾任务', '收尾任务完成');
 
-    const { id: planId } = await seedLegacyPlan(host, cluster.dsn, { kind: 'evening', time: '20:30:00' });
+    const { id: planId } = await seedLegacyPlan(host, suite.cluster.dsn, { kind: 'evening', time: '20:30:00' });
     let before;
     // 直接委派一次 digest_build（不等 20:30，验证内容渲染与幂等键）
     await writeScript({
@@ -282,7 +216,7 @@ describe('F09 每日规划与定期回顾（真实 Loader + 隔离 PG）', () =>
 
   it('P24/P25：once 晨报经原生 Schedule 唤醒 Lead→digest Worker→Outbox，事实与建议分离', async () => {
     // 一次性晨报（3 秒后），复用真实原生 Schedule
-    const { id: planId } = await seedLegacyPlan(host, cluster.dsn, { kind: 'once', afterSeconds: 3 });
+    const { id: planId } = await seedLegacyPlan(host, suite.cluster.dsn, { kind: 'once', afterSeconds: 3 });
     let before = llm.log.length;
     expect((await rows(`select schedule_id is not null and status='active' as ok from pa24.digest_plan where id='${planId}'`))[0].ok).toBe(true);
 
@@ -331,7 +265,7 @@ describe('F09 每日规划与定期回顾（真实 Loader + 隔离 PG）', () =>
     expect((await rows(`select count(*)::int as n from pa24.outbox where dedup_key like 'digest:${planId}%'`))[0].n).toBe(1);
 
     // 无法归属的投递：once 计划 2 秒后再触发，但 Lead 不委派（直接回复）
-    const { id: planId2 } = await seedLegacyPlan(host, cluster.dsn, { kind: 'once', afterSeconds: 2 });
+    const { id: planId2 } = await seedLegacyPlan(host, suite.cluster.dsn, { kind: 'once', afterSeconds: 2 });
     // Lead 收到唤醒但不委派（脚本只回文本）→ 等投递发生
     await writeScript({ mode: 'dispatch', leadReply: '这期先不做了。' });
     await new Promise(r => setTimeout(r, 6000));
@@ -343,9 +277,8 @@ describe('F09 每日规划与定期回顾（真实 Loader + 隔离 PG）', () =>
 
   it('P24：重启后原生 Schedule 续跑，业务状态按账本恢复，不补发过期窗口', async () => {
     // 新 once 计划 8 秒后触发；在触发前重启
-    const { id: planId } = await seedLegacyPlan(host, cluster.dsn, { kind: 'once', afterSeconds: 8 });
-    await host.stop({ keepRoot: true });
-    host = await bootHost({ root: hostRoot, env: bootEnv });
+    const { id: planId } = await seedLegacyPlan(host, suite.cluster.dsn, { kind: 'once', afterSeconds: 8 });
+    host = await suite.restart();
     await host.waitUntil(
       s => (s.readiness?.items ?? []).find(i => i.id === 'postgres')?.state === 'ok' && !!s.workspace && s.transport?.connected === true,
       { label: '重启就绪' },
@@ -369,7 +302,7 @@ describe('F41：agent 轨任务 skill', () => {
   it('自定义 skill 交接→Worker 生成→digest_deliver 交付', async () => {
     // 工作区自定义 skill（宿主 fs provider 热发现）
     const { mkdir, writeFile: wf } = await import('node:fs/promises');
-    const skillsDir = join(workspace, '.dsh', 'skills');
+    const skillsDir = join(suite.workspace, '.dsh', 'skills');
     await mkdir(skillsDir, { recursive: true });
     await wf(join(skillsDir, 'e2e-custom-brief.md'), [
       '---',
@@ -420,7 +353,7 @@ describe('F41：agent 轨任务 skill', () => {
   });
 
   it('显式选择与内置同名的项目 Skill，仍按原兼容能力创建语音计划', async () => {
-    const skillsDir = join(workspace, '.dsh', 'skills');
+    const skillsDir = join(suite.workspace, '.dsh', 'skills');
     await mkdir(skillsDir, { recursive: true });
     await writeFile(join(skillsDir, 'digest-evening.md'), '---\nname: digest-evening\ndescription: 主人自定义晚报\n---\n按主人原有要求生成晚报，不冒充固定模板。\n');
     const workspaceBinding = (await host.api('snapshot')).workspaceBinding;
@@ -451,12 +384,12 @@ describe('F44：任务 skill 受控接入（双门）', () => {
   it('未放行拒绝且不留事项；放行后 skill 执行 Worker 载入正文执行', async () => {
     const { readFile: rf, writeFile: wf } = await import('node:fs/promises');
     const currentConfig = async () => {
-      const m = (await rf(join(workspace, 'AGENTS.md'), 'utf8')).match(/```json\n([\s\S]*?)\n```/);
+      const m = (await rf(join(suite.workspace, 'AGENTS.md'), 'utf8')).match(/```json\n([\s\S]*?)\n```/);
       return JSON.parse(m[1]);
     };
     const writeWorkspaceConfig = async patch => {
       const cfg = { ...(await currentConfig()), ...patch };
-      await wf(join(workspace, 'AGENTS.md'), '# 24私助工作区\n\n```json\n' + JSON.stringify(cfg, null, 2) + '\n```\n');
+      await wf(join(suite.workspace, 'AGENTS.md'), '# 24私助工作区\n\n```json\n' + JSON.stringify(cfg, null, 2) + '\n```\n');
       await host.api('action', { type: 'workspace.reload' });
     };
     // 门一（角色未启用）：enabledWorkers 无 skill → 角色门拒绝

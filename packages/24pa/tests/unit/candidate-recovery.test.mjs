@@ -1,12 +1,13 @@
+import { describeStorage } from '../helpers/storage-suites.mjs';
 import { historicalAction } from '../helpers/historical-actions.mjs';
-import { beforeAll, afterAll, afterEach, describe, it, expect } from 'vitest';
+import { beforeAll, afterAll, afterEach, it, expect } from 'vitest';
 import { chmod } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fixture, join, readFile, writeFile } from '../helpers/runtime.mjs';
 import { FakeFeishuTransport } from '../../lib/feishu.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 
-for (const storage of ['sqlite', 'postgres']) describe(`candidate recovery / ${storage}`, () => {
+describeStorage(`candidate recovery / %s`, storage => {
   let cluster, f, config;
   beforeAll(async () => { if (storage === 'postgres') cluster = await startPgCluster(); });
   afterEach(async () => { await f?.cleanup(); f = null; });

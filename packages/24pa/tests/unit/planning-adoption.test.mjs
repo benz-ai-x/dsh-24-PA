@@ -1,11 +1,12 @@
-import { beforeEach, afterEach, describe, expect, it } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { beforeEach, afterEach, expect, it } from 'vitest';
 import { chmod } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fixture, join, readFile, writeFile } from '../helpers/runtime.mjs';
 import { FakeFeishuTransport } from '../../lib/feishu.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 
-for (const backend of ['sqlite', 'postgres']) for (const channel of ['feishu', 'wecom']) describe(`规划采纳公开 Runtime (${backend}/${channel})`, () => {
+for (const channel of ['feishu', 'wecom']) describeStorage(`规划采纳公开 Runtime (%s/${channel})`, backend => {
   let f, cluster, workspacePath, local;
   const start = new Date(Date.now() + 86400000); start.setUTCHours(1, 0, 0, 0);
   const at = minutes => new Date(start.getTime() + minutes * 60000).toISOString();

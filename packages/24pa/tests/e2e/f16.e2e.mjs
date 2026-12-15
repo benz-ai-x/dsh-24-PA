@@ -8,7 +8,7 @@ import { appendFile, mkdir, mkdtemp, rm, writeFile, readFile, chmod } from 'node
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startPgCluster } from '../helpers/pg.mjs';
+import { startHostLedger } from '../helpers/pg.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
 import { bootHost } from '../helpers/host.mjs';
 import { seedLegacyPlan } from '../helpers/legacy-plan-fixture.mjs';
@@ -69,7 +69,7 @@ const readJournal = async (name, key) => {
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pa24-f16-'));
-  cluster = await startPgCluster();
+  cluster = await startHostLedger();
   scriptPath = join(root, 'llm-script.json');
   llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
   workspace = join(root, 'workspace');

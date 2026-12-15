@@ -1,3 +1,4 @@
+import { describeStorage } from '../helpers/storage-suites.mjs';
 import { workspaceFiles } from '../helpers/workspace-files.mjs';
 import { beforeAll, afterAll, beforeEach, describe, it, expect } from 'vitest';
 import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
@@ -17,7 +18,7 @@ import { writeWorkspaceConfiguration } from '../../lib/workspace-config.js';
 import { hash } from '../../lib/util.js';
 import { redactDiagnostic } from '../../lib/diagnostic-redaction.js';
 import { startPgCluster } from '../helpers/pg.mjs';
-for (const backend of ['sqlite', 'postgres']) describe(`M07 ${backend}`, () => {
+describeStorage(`M07 %s`, backend => {
   let db, cluster, root, repos, current, version, now, silent, calls, faults, registry, health, tests, deps, testDeps, attempts;
   beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), 'pa24-health-'));

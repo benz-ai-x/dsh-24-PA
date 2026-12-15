@@ -1,47 +1,19 @@
 // F11 end-to-end: executing selected actions from an approved note version,
 // revision impact suggestions, and trusted note status in retrieval/overview.
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, rm, writeFile, chmod } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { SqliteDb } from '../../lib/sqlite.js';
-import { startPgCluster } from '../helpers/pg.mjs';
-import { startMockLlm } from '../helpers/mock-llm.mjs';
-import { bootHost } from '../helpers/host.mjs';
 import { waitWorkerInput, changeWorker } from '../helpers/worker-run.mjs';
+import { startFeishuSuite } from '../helpers/feishu-suite.mjs';
 
-const here = dirname(fileURLToPath(import.meta.url));
-
+let suite, llm, host, writeScript, inject, waitWorkItem, waitToolResult, waitOutbox;
 const sqlite = process.env.PA24_E2E_STORAGE === 'sqlite';
-let ledger, cluster, llm, host, root, workspace, stubStatePath, scriptPath, bootEnv, hostRoot, localSessionId;
+let ledger;
 
-const writeScript = async script => writeFile(scriptPath, JSON.stringify(script, null, 2));
-const inject = (event) => host.api('action', { type: 'test.inject', event });
 const ownerEvent = (eventId, extra = {}) => ({ eventId, messageId: eventId, senderOpenId: 'ou_test_owner', appId: 'cli_test_app', chatType: 'p2p', ...extra });
-const waitWorkItem = async (title, label, timeoutMs = 180_000) =>
-  host.waitUntil(s => (s.work ?? []).some(w => w.title === title && w.status === 'completed'), { timeoutMs, label });
-const unescapeJsonish = text => text.replace(/\\"/g, '"').replace(/\\\\/g, '\\');
-const waitToolResult = async (toolName, substr, label, timeoutMs = 60_000, since = 0) => {
-  for (let i = 0; i < timeoutMs / 500; i++) {
-    const last = llm.log.slice(since).filter(r => r.tools.includes(toolName) && r.toolResults.length > 0).at(-1);
-    if (last && unescapeJsonish(last.toolResults.join('')).includes(substr)) return unescapeJsonish(last.toolResults.join(''));
-    await new Promise(r => setTimeout(r, 500));
-  }
-  const last = llm.log.slice(since).filter(r => r.tools.includes(toolName) && r.toolResults.length > 0).at(-1);
-  throw new Error(`等待工具结果（${label}，含 "${substr}"）超时；最后工具结果：${last ? unescapeJsonish(last.toolResults.join('')).slice(0, 500) : '无'}`);
-};
-const waitOutbox = async (prefix, label, timeoutMs = 60_000) => {
-  for (let i = 0; i < timeoutMs / 500; i++) {
-    const snap = await host.api('snapshot');
-    const row = (snap.outbox ?? []).find(o => o.dedup_key.startsWith(prefix) && o.status === 'sent');
-    if (row) return row;
-    await new Promise(r => setTimeout(r, 500));
-  }
-  throw new Error(`等待发送（${label}）超时`);
-};
-const rows = async (sql) => sqlite ? (await ledger.query(sql.replaceAll('::int', ''))).rows : JSON.parse(await cluster.query(`select coalesce(json_agg(t), '[]'::json) as v from (${sql}) t`));
+const rows = async (sql) => sqlite ? (await ledger.query(sql.replaceAll('::int', ''))).rows : JSON.parse(await suite.cluster.query(`select coalesce(json_agg(t), '[]'::json) as v from (${sql}) t`));
 const waitAck = async (eventId, timeoutMs = 30_000) => {
   for (let i = 0; i < timeoutMs / 500; i++) {
     const snap = await host.api('snapshot');
@@ -76,13 +48,6 @@ const png = (seed = 0) => {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.from(raw))), chunk('IEND', Buffer.alloc(0))]);
 };
 const b64 = buf => buf.toString('base64');
-const baseConfig = {
-  version: 1, mode: 'feishu', larkProfile: 'default', ownerOpenId: 'ou_test_owner',
-  folderToken: 'fld_test', tasklistId: 'tl_test', calendarId: 'primary', timeZone: 'Asia/Shanghai',
-  appIdEnv: 'PA24_FEISHU_APP_ID', appSecretEnv: 'PA24_FEISHU_APP_SECRET', pgDsnEnv: 'PA24_PG_DSN',
-  maxWorkers: 3, enabledWorkers: ['memo', 'tasks', 'calendar', 'reminders', 'handwriting'],
-  workerModels: { handwriting: { provider: 'deepseek-official', model: 'deepseek-flash' } },
-};
 const hwScript = (title, workerAction, noteId) => ({
   mode: 'dispatch',
   delegate: { worker: 'handwriting', title, instruction: title, ...(noteId ? { noteId } : {}) },
@@ -93,41 +58,17 @@ const hwScript = (title, workerAction, noteId) => ({
 const clickCard = (eventId, token) => inject(ownerEvent(eventId, { kind: 'card', cardAction: { value: { pa24: 'review', token } } }));
 
 beforeAll(async () => {
-  root = await mkdtemp(join(tmpdir(), 'pa24-f11-'));
-  if (!sqlite) cluster = await startPgCluster();
-  scriptPath = join(root, 'llm-script.json');
-  llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
-  workspace = join(root, 'workspace');
-  await mkdir(workspace, { recursive: true });
-  const binDir = join(root, 'bin');
-  await mkdir(binDir);
-  stubStatePath = join(root, 'lark-stub-state.json');
-  await writeFile(stubStatePath, JSON.stringify({ ownerOpenId: 'ou_test_owner' }));
-  const stubSource = resolve(here, '../helpers/stub-lark-cli.mjs');
-  await writeFile(join(binDir, 'lark-cli'), `#!/bin/sh\nexec ${process.execPath} ${stubSource} "$@"\n`);
-  await chmod(join(binDir, 'lark-cli'), 0o755);
-  await writeFile(join(workspace, 'AGENTS.md'), `# 24私助工作区\n\n\`\`\`json\n${JSON.stringify(baseConfig, null, 2)}\n\`\`\`\n`);
-  bootEnv = {
-    PA24_WORKSPACE: workspace, ...(!sqlite && { PA24_PG_DSN: cluster.dsn }),
-    PA24_FEISHU_APP_ID: 'cli_test_app', PA24_FEISHU_APP_SECRET: 'test_secret', PA24_TRANSPORT: 'fake',
-    DEEPSEEK_BASE_URL: llm.url, DEEPSEEK_API_KEY: 'test-key',
-    PA24_LARK_STUB_STATE: stubStatePath, PATH: `${binDir}:${process.env.PATH}`,
-  };
-  host = await bootHost({ env: bootEnv });
-  hostRoot = host.root;
-  const snap = await host.waitUntil(
-    s => (s.readiness?.items ?? []).find(i => i.id === 'postgres')?.state === 'ok' && !!s.workspace && s.transport?.connected === true,
-    { label: '插件就绪' },
-  );
-  if (sqlite) ledger = new SqliteDb(join(workspace, 'data', 'pa24.db'));
-  localSessionId = snap.workspace.localSessionId;
+  suite = await startFeishuSuite('f11', { config: {
+    enabledWorkers: ['memo', 'tasks', 'calendar', 'reminders', 'handwriting'],
+    workerModels: { handwriting: { provider: 'deepseek-official', model: 'deepseek-flash' } },
+  } });
+  ({ llm, host, writeScript, inject, waitWorkItem, waitToolResult, waitOutbox } = suite);
+  await suite.ready();
+  if (sqlite) ledger = new SqliteDb(join(suite.workspace, 'data', 'pa24.db'));
 }, 600_000);
 
 afterAll(async () => {
-  await host?.stop();
-  await ledger?.close();
-  await cluster?.stop();
-  await rm(root, { recursive: true, force: true }).catch(() => {});
+  try { await ledger?.close(); } finally { await suite?.close(); }
 });
 
 describe(`F11 审核笔记的行动与综合查询（真实 Loader + 隔离 ${sqlite ? 'SQLite' : 'PG'}）`, () => {
@@ -222,7 +163,7 @@ describe(`F11 审核笔记的行动与综合查询（真实 Loader + 隔离 ${sq
 
     // 过期审核：编辑文档 → 版本 stale → 拒绝执行
     const docId = (await rows(`select doc_id from pa24.note_version where id='${noteId}:v1'`))[0].doc_id;
-    await writeFile(stubStatePath, JSON.stringify({ ownerOpenId: 'ou_test_owner', docEdits: { [docId]: '<p>主人补充：方案改为 C 稿</p>' } }));
+    await writeFile(suite.stubStatePath, JSON.stringify({ ownerOpenId: 'ou_test_owner', docEdits: { [docId]: '<p>主人补充：方案改为 C 稿</p>' } }));
     if (sqlite) {
       await expect(execute(1)).rejects.toThrow(/远端内容版本|原稿|审核凭证/);
     } else {
@@ -262,7 +203,7 @@ describe(`F11 审核笔记的行动与综合查询（真实 Loader + 隔离 ${sq
     expect(search).toContain('不因曾通过而继承');
 
     // 再次修订（v3）：新的变更建议（逐版本），带差异概述
-    await writeFile(stubStatePath, JSON.stringify({ ownerOpenId: 'ou_test_owner', docEdits: { [docId]: '<p>补充：改为 C 稿并抄送李总</p>' } }));
+    await writeFile(suite.stubStatePath, JSON.stringify({ ownerOpenId: 'ou_test_owner', docEdits: { [docId]: '<p>补充：改为 C 稿并抄送李总</p>' } }));
     await writeScript({ mode: 'dispatch', leadTool: { name: 'pa24_notes', input: { action: 'republish', noteId } }, leadReply: '已重发。' });
     before = llm.log.length;
     await inject(ownerEvent('evt-b1b', { text: `再修订一次 ${noteId}` }));
@@ -295,7 +236,7 @@ describe(`F11 审核笔记的行动与综合查询（真实 Loader + 隔离 ${sq
   });
 
   it('V01：首次回读已修改正文，真实审核卡只批准正文且不能执行旧候选', async () => {
-    await writeFile(stubStatePath, JSON.stringify({ ownerOpenId: 'ou_test_owner', docCreateEdits: [{ from: '王工', to: '李工' }] }));
+    await writeFile(suite.stubStatePath, JSON.stringify({ ownerOpenId: 'ou_test_owner', docCreateEdits: [{ from: '王工', to: '李工' }] }));
     await inject(ownerEvent('evt-v01-image', { messageType: 'image', imageKey: 'img-v01', imageData: b64(png(94)) }));
     const ack = await waitAck('evt-v01-image'), noteId = ack.dedup_key.slice('noteack:'.length).split(':')[0];
     await writeScript(hwScript('V01整理', { action: 'note_submit', noteId, transcript: '联系王工', summary: '联系王工', candidates: [{ summary: '联系王工' }] }, noteId));
@@ -308,7 +249,7 @@ describe(`F11 审核笔记的行动与综合查询（真实 Loader + 隔离 ${sq
     expect(version.content).toMatchObject({ candidates: [], summary: '', derivedStatus: 'needs_rebuild' });
     let token = (await rows(`select token from pa24.review_token where version_id='${noteId}:v1' and action='approve'`))[0].token;
     const legacy = token.replace(/:(body|derived)$/, '');
-    await (ledger ?? cluster).query(`update pa24.review_token set token='${legacy}' where token='${token}'`);
+    await (ledger ?? suite.cluster).query(`update pa24.review_token set token='${legacy}' where token='${token}'`);
     await clickCard('evt-v01-legacy-review', legacy);
     await waitOutbox(`review:${legacy.slice(0, 12)}:`, '旧按钮范围拒绝');
     expect((await rows(`select status from pa24.note_version where id='${noteId}:v1'`))[0].status).toBe('pending_review');

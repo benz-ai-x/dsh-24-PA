@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describeStorage, postgresTest } from '../helpers/storage-suites.mjs';
+import { afterEach, expect, it } from 'vitest';
 import { mkdtemp, mkdir, readFile, writeFile, rm, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -40,7 +41,7 @@ async function fixture(kind = 'sqlite') {
 const record = id => ({ id, category: 'fact', topic: id, content: `deleted-secret-body-${id}`, source: 'owner', status: 'unverified', updatedAt: '2026-10-23T00:00:00Z', updatedBy: 'owner', reason: 'owner' });
 const opts = revision => ({ expectedRevision: revision, actor: 'owner', reason: 'owner requested' });
 
-for (const kind of ['sqlite', 'postgres']) describe(`M09 ${kind} durable records and isolated restore`, () => {
+describeStorage(`M09 %s durable records and isolated restore`, kind => {
   it('微信结果回退到飞书的记录完整才通过恢复校验；回退指向不对、起点段号不对或原行已回退却没有回退行时拒绝', async () => {
     const f = await fixture(kind), request = () => ({ requestId: randomUUID(), requestHash: randomUUID() });
     const wx = await f.repo.weixin.register(f.context.workspaceId, 'wx-stand-in-bot', 'wx-stand-in-owner');
@@ -273,7 +274,7 @@ it.each(['changeset', 'audit', 'changed', 'missing-proof'])('memory integrity re
   expect(await readFile(join(created.backupDir, 'workspace/.24pa/memory.json'))).toEqual(before);
 });
 
-it('PG dump meta-command and server-program escape attempts fail in isolated restricted import', async () => {
+postgresTest('PG dump meta-command and server-program escape attempts fail in isolated restricted import', async () => {
   const f = await fixture('postgres'), created = await f.create();
   const file = join(created.backupDir, 'pa24.sql');
   const marker = join(f.root, 'must-not-exist');

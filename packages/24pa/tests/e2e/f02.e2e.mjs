@@ -1,13 +1,13 @@
 // F02 end-to-end: parallel work items, reply routing, restart recovery, JSON
 // memory maintenance with changesets, and role registration. Same boundaries
-// as F01: real Loader/Host/sessions, isolated PostgreSQL, stubbed Feishu side,
+// as F01: real Loader/Host/sessions, isolated ledger, stubbed Feishu side,
 // scripted model.
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { mkdir, mkdtemp, rm, writeFile, readFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startPgCluster } from '../helpers/pg.mjs';
+import { startHostLedger } from '../helpers/pg.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
 import { bootHost } from '../helpers/host.mjs';
 import { waitWorkerToolError } from '../helpers/worker-run.mjs';
@@ -68,7 +68,7 @@ let localSessionId;
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pa24-f02-'));
-  cluster = await startPgCluster();
+  cluster = await startHostLedger();
   scriptPath = join(root, 'llm-script.json');
   llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
   workspace = join(root, 'workspace');
@@ -99,7 +99,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true }).catch(() => {});
 });
 
-describe('F02 并行事项与记忆维护（真实 Loader + 隔离 PG）', () => {
+describe('F02 并行事项与记忆维护（真实 Loader + 隔离账本）', () => {
   it('P04：一段话拆五项备忘，五路 Worker 并行完成并分别回传', async () => {
     await writeConfig();
     await writeScript({

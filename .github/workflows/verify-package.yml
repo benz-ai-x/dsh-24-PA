@@ -1,0 +1,37 @@
+name: verify-package
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/24pa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+          cache: npm
+          cache-dependency-path: packages/24pa/package-lock.json
+      # Keep the locked peer versions even on a runner with adjacent checkouts.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build -- --noUnusedLocals --noUnusedParameters
+      - run: npm run preset:check
+      - run: node --check client.js
+      - name: Verify published files and documentation
+        run: node ../../scripts/check-readmes.mjs
+      - name: Check plugin entry points, configuration, tools and desktop translations
+        run: >-
+          npm run test:sqlite --
+          tests/unit/index.test.mjs tests/unit/config.test.mjs
+          tests/unit/preset-sync.test.mjs tests/unit/work-tool-schema.test.mjs
+          tests/unit/client.test.mjs tests/unit/client-i18n.test.mjs

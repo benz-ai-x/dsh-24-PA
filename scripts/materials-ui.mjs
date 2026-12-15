@@ -1,14 +1,14 @@
 // T20 for materials. Run from the repository root with a built package and the
 // isolated e2e host variables. Supply a fresh private destination for evidence.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { bootHost } from '../packages/24pa/tests/helpers/host.mjs';
 import { startMockLlm } from '../packages/24pa/tests/helpers/mock-llm.mjs';
 import { DEFAULT_CONFIG } from '../packages/24pa/lib/config.js';
 import { SqliteDb } from '../packages/24pa/lib/sqlite.js';
-import { openPanelChrome } from './ui-chrome.mjs';
+import { desktopSteps, finishDesktop, openPanelChrome } from './ui-chrome.mjs';
 
 function observe() {
   const read = window.fetch, probe = window.materialProbe = { actions: [], fault: '' };
@@ -74,52 +74,26 @@ try {
   const launch = join(root, 'launch.json');
   await writeFile(launch, JSON.stringify({ url: host.url }), { mode: 0o600 });
   ui = await openPanelChrome([launch, output], 'materials-ui.mjs <output-directory>');
-  const { viewport, shot, evaluate, waitFor, openPanel, sleep, send } = ui;
+  const { viewport, shot, evaluate, waitFor, openPanel, send } = ui;
   report.browser = await ui.version();
   await send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + observe + ')()' });
-  const key = async (key, windowsVirtualKeyCode) => {
-    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', {
-      type, key, code: key, windowsVirtualKeyCode, ...(key === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}),
-    });
-  };
-  const sel = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
-  const readyFor = selector => waitFor('!!' + sel(selector) + '?.getClientRects().length', selector, 12000);
-  const tabTo = async selector => {
-    await readyFor(selector);
-    await evaluate(sel('#pa24-content') + '.focus()');
-    for (let i = 0; i < 50; i++) {
-      if (await evaluate('document.activeElement === ' + sel(selector))) return;
-      await key('Tab', 9);
-    }
-    throw new Error('Unreachable keyboard target ' + selector);
-  };
-  const enter = async selector => { await tabTo(selector); await key('Enter', 13); };
-  const matrix = async (lang, view, selector) => {
-    for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080]]) {
-      for (const theme of ['light', 'dark']) {
-        await viewport(width, height, theme);
-        await send('Emulation.setEmulatedMedia', { features: [
-          { name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' },
-        ] });
-        await sleep(210);
-        const name = lang + '-' + view + '-' + width + 'x' + height + '-' + theme;
-        const screen = report.screens[name] = await evaluate(`(() => {
-          const main = document.querySelector('.pa24'), content = document.querySelector('#pa24-content'), node = ${sel(selector)};
-          node.scrollIntoView({ block: 'center', behavior: 'instant' });
-          const box = node.getBoundingClientRect();
-          return { background: getComputedStyle(main).backgroundColor, svg: content.querySelectorAll('svg').length,
-            overflow: Math.max(document.documentElement.scrollWidth - innerWidth, main.scrollWidth - main.clientWidth, content.scrollWidth - content.clientWidth,
-              ...[...content.querySelectorAll('.pa24-candidate, .pa24-material-source, .pa24-drawer-body, .pa24-material-text')].map(n => n.scrollWidth - n.clientWidth)),
-            reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
-            focused: document.activeElement === node && node.matches(':focus-visible') && getComputedStyle(node).outlineStyle !== 'none',
-            visible: box.top >= main.getBoundingClientRect().top - 1 && box.bottom <= innerHeight + 1 };
-        })()`);
-        await shot(name);
-        assert.ok(screen.focused && screen.visible && screen.reduced && screen.overflow <= 1 && screen.svg, name);
-        if (theme === 'dark') assert.notEqual(screen.background, report.screens[name.replace(/dark$/, 'light')].background, name);
-      }
-    }
-  };
+  const { select: sel, readyFor, key, tabTo, enter, eachView } = desktopSteps(ui, report, 12_000);
+  const matrix = (lang, view, selector) => eachView(lang, view, async (name, theme) => {
+    const screen = report.screens[name] = await evaluate(`(() => {
+      const main = document.querySelector('.pa24'), content = document.querySelector('#pa24-content'), node = ${sel(selector)};
+      node.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const box = node.getBoundingClientRect();
+      return { background: getComputedStyle(main).backgroundColor, svg: content.querySelectorAll('svg').length,
+        overflow: Math.max(document.documentElement.scrollWidth - innerWidth, main.scrollWidth - main.clientWidth, content.scrollWidth - content.clientWidth,
+          ...[...content.querySelectorAll('.pa24-candidate, .pa24-material-source, .pa24-drawer-body, .pa24-material-text')].map(n => n.scrollWidth - n.clientWidth)),
+        reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+        focused: document.activeElement === node && node.matches(':focus-visible') && getComputedStyle(node).outlineStyle !== 'none',
+        visible: box.top >= main.getBoundingClientRect().top - 1 && box.bottom <= innerHeight + 1 };
+    })()`);
+    await shot(name);
+    assert.ok(screen.focused && screen.visible && screen.reduced && screen.overflow <= 1 && screen.svg, name);
+    if (theme === 'dark') assert.notEqual(screen.background, report.screens[name.replace(/dark$/, 'light')].background, name);
+  });
   const navigate = async (tab, suffix) => {
     await evaluate(sel('#pa24-tab-' + tab) + '.click()');
     await enter('#pa24-content button[aria-label$="：' + suffix + '"]');
@@ -343,13 +317,5 @@ try {
   console.error(stage, String(error.message).replaceAll(host?.url || '<no-host>', '<host>').replaceAll(root, '<root>').slice(0, 260));
   if (ui) await ui.shot('failure').catch(() => {});
 } finally {
-  try {
-    await db?.close(); await host?.stop(); await model?.close();
-    await rm(root, { recursive: true, force: true });
-    await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2), { mode: 0o600 });
-    console.log(JSON.stringify({ passed: report.passed, screens: Object.keys(report.screens).length, actions: report.actions, activity: report.afterRestart }));
-  } finally {
-    if (ui) await ui.finish(report.passed);
-    else process.exitCode = 1;
-  }
+  await finishDesktop({ ui, db, host, model, root, output, report });
 }

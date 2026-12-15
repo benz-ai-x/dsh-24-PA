@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest';
+import { postgresTest } from '../helpers/storage-suites.mjs';
+import { expect } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { writeFile, readFile, mkdir } from 'node:fs/promises';
@@ -8,7 +9,7 @@ import { startPgCluster } from '../helpers/pg.mjs';
 import { WorkspaceBackup } from '../../lib/backup.js';
 import { workspaceLedgerIdentity } from '../../lib/ledger-identity.js';
 
-it('真实 LATIN1 库备份可恢复原始文字，不能经 UTF-8 有损解码', async () => {
+postgresTest('真实 LATIN1 库备份可恢复原始文字，不能经 UTF-8 有损解码', async () => {
   const cluster = await startPgCluster();
   const admin = new PaDatabase(cluster.superDsn);
   const sourceDsn = cluster.superDsn.replace('/pa24_test', '/source_latin1');

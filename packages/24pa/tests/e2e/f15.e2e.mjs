@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, rm, writeFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startPgCluster } from '../helpers/pg.mjs';
+import { startHostLedger } from '../helpers/pg.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
 import { bootHost } from '../helpers/host.mjs';
 
@@ -25,7 +25,7 @@ const waitToolResult = async (substr, label, timeoutMs = 60_000) => {
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pa24-f15-'));
-  cluster = await startPgCluster();
+  cluster = await startHostLedger();
   scriptPath = join(root, 'llm-script.json');
   llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
   workspace = join(root, 'workspace');
@@ -75,7 +75,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true }).catch(() => {});
 });
 
-describe('F15 飞书接入配置向导（真实 Loader + 隔离 PG）', () => {
+describe('F15 飞书接入配置向导（真实 Loader + 隔离账本）', () => {
   it('guide 返回随包分发的指南全文与版本', async () => {
     await host.remote('session/prompt', {
       request: {

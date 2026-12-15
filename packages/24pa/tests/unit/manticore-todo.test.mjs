@@ -1,3 +1,4 @@
+import { describeStorage } from '../helpers/storage-suites.mjs';
 import { beforeAll, afterAll, beforeEach, describe, it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -92,7 +93,7 @@ describe('M04 原生待办读取', () => {
   });
 });
 
-for (const backend of ['sqlite', 'postgres']) describe(`M04 待办全流程 (${backend})`, () => {
+describeStorage(`M04 待办全流程 (%s)`, backend => {
   let db, cluster, root, repos, config, registry, reader, service, writes, work, remote, calls, failure, mismatch, gates;
   const gate = async (key, action) => { const old = gates.get(key) ?? Promise.resolve(); let release; const hold = new Promise(resolve => { release = resolve; }); gates.set(key, old.then(() => hold)); await old; try { return await action(); } finally { release(); } };
   const lark = async args => {

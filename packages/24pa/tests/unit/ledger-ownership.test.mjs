@@ -1,3 +1,4 @@
+import { describeStorage, testStorage, postgresTest, sqliteOnly } from '../helpers/storage-suites.mjs';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { fixture, join, readFile, writeFile } from '../helpers/runtime.mjs';
 import { startPgCluster } from '../helpers/pg.mjs';
@@ -13,8 +14,8 @@ import { migrationsFor } from '../../lib/db.js';
 
 let pg;
 const cleanups = [];
-beforeAll(async () => { pg = await startPgCluster(); });
-afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); await pg.query('drop schema if exists pa24 cascade'); });
+beforeAll(async () => { if (!sqliteOnly) pg = await startPgCluster(); });
+afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); await pg?.query('drop schema if exists pa24 cascade'); });
 afterAll(async () => { await pg?.stop(); });
 
 async function savePrivateMemo(rt, agents) {
@@ -61,9 +62,9 @@ async function legacyLedger(storage, path, { paths = [path], owners = ['owner-a'
   return db;
 }
 
-describe.each(['sqlite', 'postgres'])('%s 历史账本与身份恢复', storage => {
+describeStorage('%s 历史账本与身份恢复', storage => {
   it('联合备份保持隔离；空外部队列人工切换后可通过公开绑定检索原资料', async () => {
-    const f = await fixture({ env: { PA24_PG_DSN: pg.dsn } }); cleanups.push(f.cleanup);
+    const f = await fixture({ env: { PA24_PG_DSN: pg?.dsn } }); cleanups.push(f.cleanup);
     const path = await f.workspace('backup-source', { storage, ownerOpenId: 'owner-a' });
     await f.rt.bind(path); await savePrivateMemo(f.rt, f.agents);
     const sources = { workspace: path, stateDirectory: f.options.stateDirectory };
@@ -77,7 +78,7 @@ describe.each(['sqlite', 'postgres'])('%s 历史账本与身份恢复', storage 
     expect(backup.complete).toBe(true);
     await f.rt.stop();
     const restoredPath = path + '-restored'; await cp(join(backup.backupDir, 'workspace'), restoredPath, { recursive: true });
-    let restoreDsn = pg.dsn;
+    let restoreDsn = pg?.dsn;
     if (storage === 'sqlite') {
       await mkdir(join(restoredPath, 'data'));
       await cp(join(backup.backupDir, 'pa24.db'), join(restoredPath, 'data', 'pa24.db'));
@@ -96,7 +97,7 @@ describe.each(['sqlite', 'postgres'])('%s 历史账本与身份恢复', storage 
   });
 
   it('明确单工作区、单主人历史库升级和搬移后仍可检索', async () => {
-    const f = await fixture({ env: { PA24_PG_DSN: pg.dsn } }); cleanups.push(f.cleanup);
+    const f = await fixture({ env: { PA24_PG_DSN: pg?.dsn } }); cleanups.push(f.cleanup);
     const a = await f.workspace('legacy', { storage, ownerOpenId: 'owner-a' });
     const db = await legacyLedger(storage, a); await db.close();
     await f.rt.bind(a);
@@ -110,7 +111,7 @@ describe.each(['sqlite', 'postgres'])('%s 历史账本与身份恢复', storage 
   });
 
   it.each(['empty', 'unproven', 'mixed-paths', 'mixed-owners', 'wrong-owner'])('schema 16 接纳判定：%s；拒绝不写迁移和业务状态', async scenario => {
-    const f = await fixture({ env: { PA24_PG_DSN: pg.dsn } }); cleanups.push(f.cleanup);
+    const f = await fixture({ env: { PA24_PG_DSN: pg?.dsn } }); cleanups.push(f.cleanup);
     const a = await f.workspace('legacy-check', { storage, ownerOpenId: 'owner-a' });
     const options = scenario === 'empty' ? { paths: [], owners: [], memo: false }
       : scenario === 'unproven' ? { paths: [a], owners: [] }
@@ -132,7 +133,7 @@ describe.each(['sqlite', 'postgres'])('%s 历史账本与身份恢复', storage 
   });
 
   it('身份丢失不能按旧路径认领，恢复备份身份才可重新接纳', async () => {
-    const f = await fixture({ env: { PA24_PG_DSN: pg.dsn } }); cleanups.push(f.cleanup);
+    const f = await fixture({ env: { PA24_PG_DSN: pg?.dsn } }); cleanups.push(f.cleanup);
     const a = await f.workspace('lost-identity', { storage, ownerOpenId: 'owner-a' });
     await f.rt.bind(a); await savePrivateMemo(f.rt, f.agents); await f.rt.stop();
     const identity = join(a, '.24pa', 'ledger-identity.json'), saved = await readFile(identity, 'utf8');
@@ -145,7 +146,7 @@ describe.each(['sqlite', 'postgres'])('%s 历史账本与身份恢复', storage 
   });
 
   it('归属迁移失败回滚 schema 与原资料，排障后原库可重开并重试', async () => {
-    const f = await fixture({ env: { PA24_PG_DSN: pg.dsn } }); cleanups.push(f.cleanup);
+    const f = await fixture({ env: { PA24_PG_DSN: pg?.dsn } }); cleanups.push(f.cleanup);
     const path = await f.workspace('migration-failure', { storage, ownerOpenId: 'owner-a' });
     const db = await legacyLedger(storage, path);
     try {
@@ -167,7 +168,7 @@ describe.each(['sqlite', 'postgres'])('%s 历史账本与身份恢复', storage 
   });
 
   it('复制同一身份按恢复处理，改主人或损坏身份拒绝；缺失配置不替代归属', async () => {
-    const f = await fixture({ env: { PA24_PG_DSN: pg.dsn } }); cleanups.push(f.cleanup);
+    const f = await fixture({ env: { PA24_PG_DSN: pg?.dsn } }); cleanups.push(f.cleanup);
     const a = await f.workspace('identity-source', { storage, ownerOpenId: 'owner-a' });
     await f.rt.bind(a); await savePrivateMemo(f.rt, f.agents); await f.rt.stop();
     const copy = a + '-restored'; await cp(a, copy, { recursive: true });
@@ -183,7 +184,7 @@ describe.each(['sqlite', 'postgres'])('%s 历史账本与身份恢复', storage 
   });
 });
 
-it('两个独立进程同时首次声明同一 PG 账本，只有赢家接纳并写业务', async () => {
+postgresTest('两个独立进程同时首次声明同一 PG 账本，只有赢家接纳并写业务', async () => {
   const f = await fixture(); cleanups.push(f.cleanup);
   const paths = await Promise.all(['a', 'b'].map(name => f.workspace('race-' + name, { storage: 'postgres', ownerOpenId: 'owner-' + name })));
   const children = paths.map(path => fork(new URL('../helpers/ledger-admission-process.mjs', import.meta.url), [path], {
@@ -210,8 +211,8 @@ it('两个独立进程同时首次声明同一 PG 账本，只有赢家接纳并
   }
 });
 
-it('同主人不同工作区不能共用 PG；独立 PG 库与默认 SQLite 各自隔离', async () => {
-  const f = await fixture({ env: { PA24_PG_DSN: pg.dsn } }); cleanups.push(f.cleanup);
+postgresTest('同主人不同工作区不能共用 PG；独立 PG 库与默认 SQLite 各自隔离', async () => {
+  const f = await fixture({ env: { PA24_PG_DSN: pg?.dsn } }); cleanups.push(f.cleanup);
   const a = await f.workspace('independent-a', { storage: 'postgres', ownerOpenId: 'same-owner' });
   const b = await f.workspace('independent-b', { storage: 'postgres', ownerOpenId: 'same-owner' });
   await f.rt.bind(a); await savePrivateMemo(f.rt, f.agents);
@@ -224,8 +225,8 @@ it('同主人不同工作区不能共用 PG；独立 PG 库与默认 SQLite 各�
 });
 
 describe('账本接纳：公开工作区绑定及备忘路径', () => {
-  it.each(['sqlite', 'postgres'])('%s 首次登记主人后，配置保存、重载与重绑都不能转让账本', async storage => {
-    const f = await fixture({ env: { PA24_PG_DSN: pg.dsn } }); cleanups.push(f.cleanup);
+  testStorage('%s 首次登记主人后，配置保存、重载与重绑都不能转让账本', async storage => {
+    const f = await fixture({ env: { PA24_PG_DSN: pg?.dsn } }); cleanups.push(f.cleanup);
     const path = await f.workspace('owner-enrollment', { storage });
     await f.rt.bind(path);
     await f.rt.updateWorkspaceConfig({ ownerOpenId: 'owner-first' });
@@ -244,8 +245,8 @@ describe('账本接纳：公开工作区绑定及备忘路径', () => {
     expect(reopened.config.ownerOpenId).toBe('owner-first');
   });
 
-  it('拒绝不同主人工作区接纳 A 的 PG 账本，保留 A 并允许同一 A 重开', async () => {
-    const f = await fixture({ env: { PA24_PG_DSN: pg.dsn } }); cleanups.push(f.cleanup);
+  postgresTest('拒绝不同主人工作区接纳 A 的 PG 账本，保留 A 并允许同一 A 重开', async () => {
+    const f = await fixture({ env: { PA24_PG_DSN: pg?.dsn } }); cleanups.push(f.cleanup);
     const a = await f.workspace('a', { storage: 'postgres', ownerOpenId: 'owner-a' });
     const b = await f.workspace('b', { storage: 'postgres', ownerOpenId: 'owner-b' });
     await f.rt.bind(a); await savePrivateMemo(f.rt, f.agents);

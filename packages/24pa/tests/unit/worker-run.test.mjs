@@ -1,4 +1,5 @@
-import { beforeAll, afterAll, beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { beforeAll, afterAll, beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { Context } from '@deepseek-ai/cordis';
 import { installToolRuntime, executeTool } from '../helpers/tool-runtime.mjs';
 import { randomUUID } from 'node:crypto';
@@ -11,7 +12,7 @@ import { WorkerRuns } from '../../lib/worker-runs.js';
 import { executionMarker } from '../../lib/work-completion.js';
 import { relayMessage } from '../helpers/relay.mjs';
 import { startPgCluster } from '../helpers/pg.mjs';
-for (const backend of ['sqlite', 'postgres']) describe(`ordinary worker run journal / ${backend}`, () => {
+describeStorage(`ordinary worker run journal / %s`, backend => {
   let db, repos, cluster, life, quiesce, services;
   beforeAll(async () => { if (backend === 'postgres') cluster = await startPgCluster(); });
   beforeEach(async () => {

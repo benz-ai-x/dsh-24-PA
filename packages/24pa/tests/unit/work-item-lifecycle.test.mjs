@@ -1,4 +1,5 @@
-import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { beforeAll, afterAll, beforeEach, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +9,7 @@ import { createRepos } from '../../lib/repo.js';
 import { WorkItemLifecycle } from '../../lib/work-item-lifecycle.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 
-for (const backend of ['sqlite', 'postgres']) describe(`WorkItem lifecycle / ${backend}`, () => {
+describeStorage(`WorkItem lifecycle / %s`, backend => {
   let db, repos, cluster, root, lifecycle, starts, resumes, interrupts, failStart, failResume;
   beforeAll(async () => {
     if (backend === 'postgres') { cluster = await startPgCluster(); db = new PaDatabase(cluster.dsn); }

@@ -1,4 +1,5 @@
-import { beforeAll, afterAll, beforeEach, describe, it, expect } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { beforeAll, afterAll, beforeEach, it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,7 +12,7 @@ import { createAtScheduleRecord, createDailyScheduleRecord, createWeeklySchedule
 import { hash } from '../../lib/util.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 
-for (const backend of ['sqlite', 'postgres']) describe(`周期计划配置恢复 (${backend})`, () => {
+describeStorage(`周期计划配置恢复 (%s)`, backend => {
   let db, root, cluster, repos, native, entries, creates, deletes, service, deps;
   const rebuild = () => { repos = createRepos(db); service = new DigestService(deps); };
   beforeAll(async () => {

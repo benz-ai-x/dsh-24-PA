@@ -1,100 +1,37 @@
 // F01 end-to-end: real dsh Loader and Host, real native sessions and child
-// agents, real isolated PostgreSQL, real lark-cli subprocess (stubbed Feishu
+// agents, real isolated ledger, real lark-cli subprocess (stubbed Feishu
 // side), scripted model. Boundaries replaced per the tickets: model, external
 // network, and nothing else.
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, rm, writeFile, readFile, chmod } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { startPgCluster } from '../helpers/pg.mjs';
-import { startMockLlm } from '../helpers/mock-llm.mjs';
-import { bootHost } from '../helpers/host.mjs';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { startFeishuSuite } from '../helpers/feishu-suite.mjs';
 
-const here = dirname(fileURLToPath(import.meta.url));
+let suite, llm, host, writeScript, inject;
 
-let cluster, llm, host, root, workspace, stubStatePath, scriptPath, bootEnv;
-
-const writeConfig = async (patch = {}) => {
-  const config = {
-    version: 1,
-    storage: process.env.PA24_E2E_STORAGE === 'sqlite' ? 'sqlite' : 'postgres',
-    mode: 'feishu',
-    larkProfile: 'default',
-    ownerOpenId: 'ou_test_owner',
-    folderToken: 'fld_test',
-    tasklistId: 'tl_test',
-    calendarId: 'primary',
-    timeZone: 'Asia/Shanghai',
-    appIdEnv: 'PA24_FEISHU_APP_ID',
-    appSecretEnv: 'PA24_FEISHU_APP_SECRET',
-    pgDsnEnv: 'PA24_PG_DSN',
-    maxWorkers: 2,
-    enabledWorkers: ['memo'],
-    workerModels: {},
-    ...patch,
-  };
-  await writeFile(
-    join(workspace, 'AGENTS.md'),
-    `# 24私助工作区\n\n固定接入会话接收委托，memo Worker 保存备忘。\n\n\`\`\`json\n${JSON.stringify(config, null, 2)}\n\`\`\`\n`,
-  );
-};
-
-const inject = event => host.api('action', { type: 'test.inject', event });
 const ownerEvent = (eventId, text) => ({ eventId, senderOpenId: 'ou_test_owner', appId: 'cli_test_app', text });
 const waitDb = async (sql, expected, label) => {
   for (let i = 0; i < 120; i++) {
-    if ((await cluster.query(sql)).trim() === expected) return;
+    if ((await suite.cluster.query(sql)).trim() === expected) return;
     await new Promise(r => setTimeout(r, 500));
   }
   throw new Error(`等待数据库状态超时（${label}）：${sql}`);
 };
 
-const writeScript = async script => writeFile(scriptPath, JSON.stringify(script, null, 2));
-
 beforeAll(async () => {
-  root = await mkdtemp(join(tmpdir(), 'pa24-e2e-'));
-  cluster = await startPgCluster();
-  scriptPath = join(root, 'llm-script.json');
-  llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
-  workspace = join(root, 'workspace');
-  await mkdir(workspace, { recursive: true });
-  await writeConfig();
-  const binDir = join(root, 'bin');
-  await mkdir(binDir);
-  stubStatePath = join(root, 'lark-stub-state.json');
-  await writeFile(stubStatePath, JSON.stringify({ docs: [], calls: [], ownerOpenId: 'ou_test_owner', appId: 'cli_test_app' }));
-  const stubSource = resolve(here, '../helpers/stub-lark-cli.mjs');
-  await writeFile(join(binDir, 'lark-cli'), `#!/bin/sh\nexec ${process.execPath} ${stubSource} "$@"\n`);
-  await chmod(join(binDir, 'lark-cli'), 0o755);
-  await writeScript({
+  suite = await startFeishuSuite('f01', { memoScript: {
     mode: 'dispatch',
     delegate: { worker: 'memo', title: '记录合作方向', instruction: '记录：下周讨论新的合作方向' },
     leadReply: '已安排备忘整理，完成后回报。',
     workerAction: { action: 'memo_save', topic: '合作方向', content: '下周讨论新的合作方向', source: '主人飞书委托' },
     workerReply: '备忘已保存为飞书文档并回读确认。',
-  });
-  bootEnv = {
-    PA24_WORKSPACE: workspace,
-    PA24_PG_DSN: cluster.dsn,
-    PA24_FEISHU_APP_ID: 'cli_test_app',
-    PA24_FEISHU_APP_SECRET: 'test_secret',
-    PA24_TRANSPORT: 'fake',
-    DEEPSEEK_BASE_URL: llm.url,
-    DEEPSEEK_API_KEY: 'test-key',
-    PA24_LARK_STUB_STATE: stubStatePath,
-    PATH: `${binDir}:${process.env.PATH}`,
-  };
-  host = await bootHost({ env: bootEnv });
+  } });
+  ({ llm, host, writeScript, inject } = suite);
 }, 600_000);
 
-afterAll(async () => {
-  await host?.stop();
-  await cluster?.stop();
-  await rm(root, { recursive: true, force: true }).catch(() => {});
-});
+afterAll(() => suite?.close());
 
-describe('F01 工作区助理与随手记（真实 Loader + 隔离 PG）', () => {
+describe('F01 工作区助理与随手记（真实 Loader + 隔离账本）', () => {
   it('P01：宿主启动，面板就绪状态区分配置/账本/接入', async () => {
     const snap = await host.waitUntil(
       s => (s.readiness?.items ?? []).find(i => i.id === 'postgres')?.state === 'ok' && !!s.workspace && s.transport?.connected === true,
@@ -152,14 +89,14 @@ describe('F01 工作区助理与随手记（真实 Loader + 隔离 PG）', () =>
     expect(item.parent_session_id).toBe(snap.workspace.accessSessionId);
     expect(item.result).toContain('备忘已保存');
 
-    const docLines = (await readFile(`${stubStatePath}.docs.jsonl`, 'utf8')).split('\n').filter(Boolean);
+    const docLines = (await readFile(`${suite.stubStatePath}.docs.jsonl`, 'utf8')).split('\n').filter(Boolean);
     expect(docLines).toHaveLength(1);
     expect(JSON.parse(docLines[0]).content).toContain('下周讨论新的合作方向');
     // F22 回归锚：未配置 wikiNodeToken 时 parent-token 沿用 folderToken。
     expect(JSON.parse(docLines[0]).parentToken).toBe('fld_test');
 
-    expect((await cluster.query(`select count(*) from pa24.memo where topic='合作方向'`)).trim()).toBe('1');
-    expect((await cluster.query(`select count(*) from pa24.action_operation where status='succeeded'`)).trim()).toBe('1');
+    expect((await suite.cluster.query(`select count(*) from pa24.memo where topic='合作方向'`)).trim()).toBe('1');
+    expect((await suite.cluster.query(`select count(*) from pa24.action_operation where status='succeeded'`)).trim()).toBe('1');
     expect(snap.outbox.some(o => o.dedup_key.startsWith('reply:evt-memo-1'))).toBe(true);
     const resultRow = snap.outbox.find(o => o.dedup_key.startsWith(`workitem:${item.id}:result`));
     expect(JSON.stringify(resultRow.content)).toContain('docstub-1');
@@ -226,13 +163,13 @@ describe('F01 工作区助理与随手记（真实 Loader + 隔离 PG）', () =>
     expect(check.auth.matched).toBe(true);
     expect(check.resources.every(r => ['ok', 'missing'].includes(r.state))).toBe(true);
 
-    await writeFile(join(workspace, 'AGENTS.md'), '# broken\n\n```json\n{"version":1,"unknown":2}\n```\n');
+    await writeFile(join(suite.workspace, 'AGENTS.md'), '# broken\n\n```json\n{"version":1,"unknown":2}\n```\n');
     await expect(host.api('action', { type: 'workspace.reload' })).rejects.toThrow();
     const kept = await host.api('snapshot');
     expect(kept.workspace.config.ownerOpenId).toBe('ou_test_owner');
     expect(kept.workspace.configError).toBeTruthy();
 
-    await writeConfig({ timeZone: 'Asia/Tokyo' });
+    await suite.writeConfig({ timeZone: 'Asia/Tokyo' });
     await host.api('action', { type: 'workspace.reload' });
     const reloaded = await host.api('snapshot');
     expect(reloaded.workspace.config.timeZone).toBe('Asia/Tokyo');
@@ -241,9 +178,7 @@ describe('F01 工作区助理与随手记（真实 Loader + 隔离 PG）', () =>
 
   it('P02：提交后重启，工作区/会话/账本从持久状态恢复，重复事件不重投', async () => {
     const before = await host.api('snapshot');
-    const hostRoot = host.root;
-    await host.stop({ keepRoot: true });
-    host = await bootHost({ root: hostRoot, env: bootEnv });
+    host = await suite.restart();
     await host.waitUntil(
       s => (s.readiness?.items ?? []).find(i => i.id === 'postgres')?.state === 'ok' && !!s.workspace && s.transport?.connected === true,
       { label: '重启后插件就绪' },
@@ -261,20 +196,20 @@ describe('F01 工作区助理与随手记（真实 Loader + 隔离 PG）', () =>
     // 历史事项与备忘仍从账本可见。
     expect((snap.work ?? []).length).toBeGreaterThan(0);
     // 备忘账本经 SQL 直读断言（memo 检索端点已随 RPC 常量化删除：面板面只保留 client 在用接口）
-    expect(Number(await cluster.query(`select count(*) from pa24.memo where topic like '%合作%'`))).toBeGreaterThan(0);
+    expect(Number(await suite.cluster.query(`select count(*) from pa24.memo where topic like '%合作%'`))).toBeGreaterThan(0);
   });
 
   it('V11：真实 Loader 拒绝其他工作区接纳原 PG 账本，SQLite 独立库不串数据', async () => {
     const before = await host.api('snapshot');
-    const other = join(root, 'other-workspace'); await mkdir(other);
-    const source = await readFile(join(workspace, 'AGENTS.md'), 'utf8');
+    const other = join(suite.root, 'other-workspace'); await mkdir(other);
+    const source = await readFile(join(suite.workspace, 'AGENTS.md'), 'utf8');
     await writeFile(join(other, 'AGENTS.md'), source.replace('ou_test_owner', 'ou_other_owner'));
     if (process.env.PA24_E2E_STORAGE === 'sqlite') {
       await host.api('action', { type: 'workspace.bind', workspaceBinding: before.workspaceBinding, path: other });
       const separate = await host.api('snapshot');
       expect(separate.workspace.config.ownerOpenId).toBe('ou_other_owner');
       expect(separate.work).toEqual([]);
-      await host.api('action', { type: 'workspace.bind', workspaceBinding: separate.workspaceBinding, path: workspace });
+      await host.api('action', { type: 'workspace.bind', workspaceBinding: separate.workspaceBinding, path: suite.workspace });
     } else {
       await expect(host.api('action', { type: 'workspace.bind', workspaceBinding: before.workspaceBinding, path: other })).rejects.toThrow(/账本.*归属/);
     }
@@ -284,6 +219,6 @@ describe('F01 工作区助理与随手记（真实 Loader + 隔离 PG）', () =>
     expect(after.workspace.accessSessionId).toBe(before.workspace.accessSessionId);
     expect(after.workspace.localSessionId).toBe(before.workspace.localSessionId);
     expect(after.work.map(item => item.id)).toEqual(before.work.map(item => item.id));
-    expect(Number(await cluster.query(`select count(*) from pa24.memo where topic like '%合作%'`))).toBeGreaterThan(0);
+    expect(Number(await suite.cluster.query(`select count(*) from pa24.memo where topic like '%合作%'`))).toBeGreaterThan(0);
   });
 });

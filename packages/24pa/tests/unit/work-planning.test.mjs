@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -24,7 +25,7 @@ const at = hour => `${date}T${String(hour).padStart(2, '0')}:00:00+08:00`;
 const owner = { id: 'owner-work', role: 'calendar', instruction: '本周重点是客户方案，工作时段9点至12点；确认采纳方案；方案完成。' };
 const background = { id: 'background-work', role: 'skill', execution_mode: 'skill', instruction: '按既定计划生成建议。' };
 const focusArgs = { expectedRevision: 0, focuses: [{ id: 'client', title: '客户方案', outcome: '交付可评审初稿' }], instruction: '本周重点是客户方案' };
-for (const storage of ['sqlite', 'postgres']) describe(`工作方法的持久闭环 ${storage}`, () => {
+describeStorage(`工作方法的持久闭环 %s`, storage => {
   const item = (patch = {}) => ({ id: 'proposal', title: '客户方案初稿', outcome: '一份可评审的初稿', reason: '直接推进已确认的客户成果', nextAction: '先整理客户的三个关键需求', focusId: 'client',
     references: [{ kind: 'todo', id: 'todo-without-deadline', ...(storage === 'sqlite' ? { purpose: 'fulfills' } : {}) }], estimateMinutes: 60, start: null, end: null, ...patch });
   let db, cluster, root, repo, service, todoFacts, calendarFacts, calls, scheduled;

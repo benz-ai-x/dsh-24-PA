@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { chmod, mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fixture, join, readFile, writeFile } from '../helpers/runtime.mjs';
@@ -79,7 +80,7 @@ it('SQLite 升级保留旧回执，不能推测来源账号、编号或正文', 
   } finally { await db.close(); }
 });
 
-for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来源、审核及行动 (${backend})`, () => {
+describeStorage(`M05 资料草稿、来源、审核及行动 (%s)`, backend => {
   let f, cluster, local, binding, workspace, child, events;
   const bytes = Buffer.from([137,80,78,71,13,10,26,10]);
   beforeEach(async () => {

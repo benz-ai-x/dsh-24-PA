@@ -137,13 +137,13 @@ dsh plugin --profile <name> add --save-exact @deepseek-ai/dsh-feishu@0.3.0-rc.1 
 | `0.2.2-rc.3` | `0.2.2-rc.3.1`（该线停更于此） |
 | `0.2.2-rc.1` | `0.2.2-rc.1.8`（该线停更于此） |
 | `0.2.1-rc.5` | `0.2.1-rc.5.8`（该线停更于此） |
-| `0.2.1-rc.4` | `0.2.1-rc.4.2` |
-| `0.2.1-rc.3` | `0.2.1-rc.3.2` |
-| `0.2.1-rc.2` | `0.2.1-rc.2.9` |
-| `0.2.1-rc.1` | `0.2.1-rc.1.2` |
-| `0.2.1-alpha.2` – `0.2.1-alpha.5` | `0.2.1-alpha.5.1` |
+| `0.2.1-rc.4` | `0.2.1-rc.4.2`（该线停更于此） |
+| `0.2.1-rc.3` | `0.2.1-rc.3.2`（该线停更于此） |
+| `0.2.1-rc.2` | `0.2.1-rc.2.9`（该线停更于此） |
+| `0.2.1-rc.1` | `0.2.1-rc.1.2`（该线停更于此） |
+| `0.2.1-alpha.2` – `0.2.1-alpha.5` | `0.2.1-alpha.5.1`（该线停更于此） |
 | `0.2.1-alpha.1` | `0.2.1-alpha.1.6` |
-| `0.2.0-rc.2` | `0.2.0-rc.2.3`，另需[初始化指南](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md)中的两个 schedule 伴随件 |
+| `0.2.0-rc.2` | `0.2.0-rc.2.3`（该线停更于此），另需[初始化指南](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md)中的两个 schedule 伴随件 |
 
 DSH `0.2.2-rc.4`、`0.2.2-rc.5` 和 `0.2.3-alpha.4` 没有对应的24私助发布包。
 
@@ -276,11 +276,11 @@ if (first) console.log(await read(first.target))
 | 文件 | 角色 |
 |---|---|
 | [`cordis.patch.yml`](cordis.patch.yml) | Profile 补丁层：预设行＋宿主插件行 |
-| [`src/index.ts`](src/index.ts) | 插件入口：配置模式、runtime 装配、面板 |
-| [`src/tools.ts`](src/tools.ts) | 工具注册、`STANDARD_CODING_TOOLS`、`ROLE_TOOLS` |
-| [`src/prompts.ts`](src/prompts.ts) | 全部内置提示词与 `PROMPTS_VERSION`、AGENTS.md 模板 |
-| [`src/runtime.ts`](src/runtime.ts) | 角色、委派、账本流程、提醒、简报、备份 |
-| [`src/feishu.ts`](src/feishu.ts) | SDK 长连接传输、接入诊断、`setupNextSteps` |
+| [`src/index.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/index.ts) | 插件入口：配置模式、runtime 装配、面板 |
+| [`src/tools.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/tools.ts) | 工具注册、`STANDARD_CODING_TOOLS`、`ROLE_TOOLS` |
+| [`src/prompts.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/prompts.ts) | 全部内置提示词与 `PROMPTS_VERSION`、AGENTS.md 模板 |
+| [`src/runtime.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/runtime.ts) | 角色、委派、账本流程、提醒、简报、备份 |
+| [`src/feishu.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/feishu.ts) | SDK 长连接传输、接入诊断、`setupNextSteps` |
 | [`feishu-setup.md`](feishu-setup.md) | `pa24_connection guide` 服务的内置接入指南 |
 
 ### 运行流程
@@ -296,10 +296,10 @@ if (first) console.log(await read(first.target))
 
 当包级契约不够时读这些页面。它们从本 bundle 延伸到它实现的产品与它接入的平台。
 
-- [产品规格](../../docs/24PA-v1-SPEC.md)——每个已交付功能背后的故事、场景与测试组。
-- [整体设计](../../docs/24PA-整体设计方案.md)——流程、会话拓扑与已确认取舍。
-- [ADR-0001](../../docs/adr/0001-workspace-session-boundaries.md)——本预设执行的工作区/会话权限边界。
-- [研究记录](../../docs/research/)——分功能的已验证契约，含双基线与接入向导研究。
+- [产品规格](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-v1-SPEC.md)——每个已交付功能背后的故事、场景与测试组。
+- [整体设计](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-整体设计方案.md)——流程、会话拓扑与已确认取舍。
+- [ADR-0001](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/adr/0001-workspace-session-boundaries.md)——本预设执行的工作区/会话权限边界。
+- [研究记录](https://github.com/benz-ai-x/dsh-24-PA/tree/main/docs/research/)——分功能的已验证契约，含双基线与接入向导研究。
 - [仓库与发布](https://github.com/benz-ai-x/dsh-24-PA)——源码、Release 与交付计划。
 
 -----
@@ -349,7 +349,7 @@ if (first) console.log(await read(first.target))
 
 这些限制说明本助理何时需要特别的运维注意。它们是当前的包约束，不是与飞书的一般性对比，也不是任务清单。
 
-- **仍需按环境完成真实核验**——Manticore 真实账号角色、更广的租户／Lark 地区兼容性、实际设备提醒、QwenNote 真机和供应商账单核对，都需在部署环境验证；见 [Manticore 交付验收](../../docs/planning/24PA-Manticore-交付验收.md)。
+- **仍需按环境完成真实核验**——Manticore 真实账号角色、更广的租户／Lark 地区兼容性、实际设备提醒、QwenNote 真机和供应商账单核对，都需在部署环境验证；见 [Manticore 交付验收](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/planning/24PA-Manticore-交付验收.md)。
 - **手写识别质量未量化**——多页转写保真度需 30–50 页真实样本评测后才能作任何准确率表述；视觉路由须在 `workerModels` 配置。
 - **dsh 0.2.0-rc.2 宿主不带 schedule 服务**——安装 schedule 伴随件之前，简报与会前准备如实不可用；伴随件在宿主面新增的 `schedule_*` 工具无法被预设裁剪隐藏。
 - **外部 CLI 委派默认休眠**——`subagent_codex`/`subagent_claude_code` 须安装对应 provider 包并经 `extraLocalTools` 显式开启后才挂载；未配置时工具缺席而非报错。

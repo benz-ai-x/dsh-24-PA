@@ -1,10 +1,11 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { fixture, deferred } from '../helpers/runtime.mjs';
 import { startPgCluster } from '../helpers/pg.mjs';
 import { WorkCompletionHistory } from '../../lib/work-completion.js';
 import { relayMessage } from '../helpers/relay.mjs';
 
-for (const storage of ['sqlite', 'postgres']) describe(`original work completion / ${storage}`, () => {
+describeStorage(`original work completion / %s`, storage => {
   let cluster, f;
   beforeAll(async () => { if (storage === 'postgres') cluster = await startPgCluster(); });
   afterEach(async () => { vi.restoreAllMocks(); await f?.cleanup(); f = null; });

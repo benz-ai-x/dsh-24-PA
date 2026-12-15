@@ -1,4 +1,5 @@
-import { beforeAll, beforeEach, afterAll, afterEach, describe, it, expect } from 'vitest';
+import { describeStorage } from '../helpers/storage-suites.mjs';
+import { beforeAll, beforeEach, afterAll, afterEach, it, expect } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
@@ -26,7 +27,7 @@ it('未知用量、未知缓存价格和混合币种不冒充零；周期使用�
   expect(period.from.toISOString()).toBe('2026-10-31T16:00:00.000Z'); expect(period.to.toISOString()).toBe('2026-11-30T16:00:00.000Z');
   expect(() => config({ prices: [{ ...price, basis: '' }] })).toThrow('依据');
 });
-for (const backend of ['sqlite','postgres']) describe('durable model budget / ' + backend, () => {
+describeStorage('durable model budget / %s', backend => {
   let db, repos, cluster, life, owner, session, events, budget;
   beforeAll(async () => { if (backend === 'postgres') cluster = await startPgCluster(); });
   beforeEach(async () => {

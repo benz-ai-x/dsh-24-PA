@@ -1,6 +1,6 @@
 // F12 end-to-end: archive inventory/execution, joint backup create+verify+
-// restore-to-fresh-cluster, and health/budget reporting. Real Loader +
-// isolated PostgreSQL + real pg_dump/psql child processes + lark-cli stub.
+// restore-to-fresh-ledger, and health/budget reporting. Real Loader +
+// isolated SQLite or PostgreSQL (real pg_dump/psql) + lark-cli stub.
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { mkdir, mkdtemp, rm, writeFile, chmod, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,7 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { startPgCluster } from '../helpers/pg.mjs';
+import { startHostLedger, startPgCluster } from '../helpers/pg.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
 import { bootHost } from '../helpers/host.mjs';
 import { seedLegacyPlan } from '../helpers/legacy-plan-fixture.mjs';
@@ -52,7 +52,7 @@ const localMaint = (requestId, action, extra = {}) => writeScript({
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pa24-f12-'));
-  cluster = await startPgCluster();
+  cluster = await startHostLedger();
   scriptPath = join(root, 'llm-script.json');
   llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
   workspace = join(root, 'workspace');
@@ -66,7 +66,7 @@ beforeAll(async () => {
   await chmod(join(binDir, 'lark-cli'), 0o755);
   await writeFile(join(workspace, 'AGENTS.md'), `# 24私助工作区\n\n\`\`\`json\n${JSON.stringify(baseConfig, null, 2)}\n\`\`\`\n`);
   bootEnv = {
-    PA24_WORKSPACE: workspace, PA24_PG_DSN: cluster.dsn,
+    PA24_WORKSPACE: workspace, PA24_PG_DSN: cluster.dsn ?? 'unused-pg-dsn-probe',
     PA24_FEISHU_APP_ID: 'cli_test_app', PA24_FEISHU_APP_SECRET: 'test_secret', PA24_TRANSPORT: 'fake',
     DEEPSEEK_BASE_URL: llm.url, DEEPSEEK_API_KEY: 'test-key',
     PA24_LARK_STUB_STATE: stubStatePath, PATH: `${binDir}:${process.env.PATH}`,
@@ -86,9 +86,9 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true }).catch(() => {});
 });
 
-describe('F12 运行维护与数据恢复（真实 Loader + 隔离 PG）', () => {
+describe('F12 运行维护与数据恢复（真实 Loader + 隔离账本）', () => {
   it('P37：归档检查列出原生计划与外部提醒；执行需确认、外部提醒默认保留；取消零副作用', async () => {
-    // 空闲但有计划：开一个 digest 计划（不触发）＋一条 PG 提醒
+    // 验证归档前的两类记录，保留一个未触发的旧计划和一条外部提醒。
     const legacyPlan = await seedLegacyPlan(host, cluster.dsn, { kind: 'evening', time: '23:30:00' });
     let before;
 
@@ -140,7 +140,7 @@ describe('F12 运行维护与数据恢复（真实 Loader + 隔离 PG）', () =>
     expect((await rows(`select count(*)::int as n from pa24.reminder_rule where status='delegated'`))[0].n).toBe(1); // F45：时钟型＝delegated 备份行
   });
 
-  it('P38：联合备份创建→校验→恢复到全新 cluster→迁移→代表性数据可读、旧 Outbox 不重放', async () => {
+  it('P38：联合备份创建→校验→恢复到全新账本→迁移→代表性数据可读、旧 Outbox 不重放', async () => {
     const recoveryAssets = {
       '.24pa/originals/backup-probe/page.png': 'original-bytes',
       '.24pa/revisions/backup-probe/v1.json': '{"version":1}',
@@ -162,7 +162,7 @@ describe('F12 运行维护与数据恢复（真实 Loader + 隔离 PG）', () =>
     // 凭据只存引用名
     const manifest = JSON.parse(await readFile(join(backupDir, 'backup-manifest.json'), 'utf8'));
     expect(manifest.credentialReferences).toContain('PA24_PG_DSN');
-    expect(JSON.stringify(manifest)).not.toContain(cluster.dsn);
+    expect(JSON.stringify(manifest)).not.toContain(bootEnv.PA24_PG_DSN);
 
     // verify（逐文件内容摘要校验）
     await localMaint('f12-bv-1', 'backup_verify', { backupDir });
@@ -224,7 +224,7 @@ describe('F12 运行维护与数据恢复（真实 Loader + 隔离 PG）', () =>
     } // sqlite 分支的 else 收口
   });
 
-  it('P39：健康报告含能力状态/投入统计/数据流披露；PG 异常时如实报错不假成功', async () => {
+  it('P39：健康报告含能力状态/投入统计/数据流披露；未同步时说明数据范围', async () => {
     await localMaint('f12-h1', 'health');
     let before = llm.log.length;
     await promptLocal('f12-h1', '看看健康和预算状态');
