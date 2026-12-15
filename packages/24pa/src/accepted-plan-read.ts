@@ -7,62 +7,18 @@ import type { EvidenceContext } from './ontology-worker.js';
 import type { Repos } from './repo/index.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { CapabilityGrant, GrantTarget } from './repo/work-mandate.js';
+import type { PlanRead } from './plan-calendar-read.js';
 
-type PlanRead = 'today_first_accepted' | 'today_all_accepted';
-
+// Only historical multi-item grants relied on the original wording check.
+// Never use it to select a new read or to reinterpret a frozen first item.
 const question = (value: string) => value.normalize('NFKC').trim().replace(/[?。.!]+$/u, '').trim().toLowerCase();
-
-// A different object and a complete recording instruction are both required.
-// A noun such as “反馈整理任务” is not an instruction to record feedback.
-export function recordsFeedback(value: string): boolean {
-  const words = question(value).replace(/\s+/gu, '');
-  const prefix = /^(?:请)?(?:帮我)?(?:把|将)(?:今天|今日)(?:我)?(?:已)?采纳的(?:全部|所有|各项|[三3]项)/u.exec(words);
-  if (!prefix) return false;
-  const detail = words.slice(prefix[0].length);
-  const object = /^(?:修改|修订|评审|审阅)?(?:意见|批注|反馈),?(?:请)?(?:都|全部|分别|一起)?/u.exec(detail);
-  if (!object) return false;
-  const command = detail.slice(object[0].length);
-  return /^(?:整理|汇总|记录|写|做|保存|记|归档)(?:成|为|到|入)?(?:一条|一份|一个)?(?:备忘录?|笔记)$/u.test(command);
-}
-
-// A partial match can only require clarification. Granting access requires
-// one complete question, and an exact quote of that question.
-function planIntent(value: string | null | undefined): { scope: PlanRead; complete: boolean } | undefined {
-  if (!value || recordsFeedback(value)) return;
+function legacyAllQuestion(value: string): boolean {
   const words = question(value).replace(/\s+/gu, ' ');
   const zh = words.replace(/\s/gu, '').replace(/^(?:请)?(?:帮我)?(?:查一下|核对一下|核对|看看|查查)?/u, '');
-  const first = /(?:今天|今日)(?:我)?(?:已)?采纳的(?:第[一1]项(?:工作|重点)?|首项)/u.exec(zh);
-  const all = /(?:今天|今日)(?:我)?(?:最重要的[三3]件事|(?:已)?采纳的(?:全部|所有|各项|[三3]项)(?:工作|事项|重点|计划项)?)/u.exec(zh);
+  const all = /^(?:今天|今日)(?:我)?(?:最重要的[三3]件事|(?:已)?采纳的(?:全部|所有|各项|[三3]项)(?:工作|事项|重点|计划项)?)/u.exec(zh);
   const progress = /^(?:都|分别)?(?:完成了吗|完成了没|交付了吗|做完了吗|进展如何|进度怎么样|完成情况|的进展|的交付依据|是否完成|是否交付)$/u;
-  if (first) {
-    const detail = zh.slice(first[0].length);
-    return { scope: 'today_first_accepted', complete: first.index === 0 && (!detail || progress.test(detail)
-      || detail === '的排期' || detail === ',告诉我它只排了时间,还是已经交付') };
-  }
-  if (all) return { scope: 'today_all_accepted', complete: all.index === 0 && progress.test(zh.slice(all[0].length)) };
-  const firstEn = 'first item i accepted today', prefix = 'was the ' + firstEn + ' ';
-  if (words.includes(firstEn)) return { scope: 'today_first_accepted', complete: words.startsWith(prefix)
-    && /^(?:just scheduled, or has it been delivered|scheduled or delivered)$/.test(words.slice(prefix.length)) };
-  const allEn = /my top (?:three|3) priorities today|all the items i accepted today/u.exec(words);
-  if (allEn) return { scope: 'today_all_accepted', complete: words === 'have i completed ' + allEn[0] };
-}
-
-export function planQuestionScope(text: string | null | undefined, quote?: string): PlanRead | undefined {
-  if (!text || (quote !== undefined && question(text) !== question(quote))) return;
-  const intent = planIntent(text);
-  return intent?.complete ? intent.scope : undefined;
-}
-
-// With a possible plan question, never give a calendar lookup access to
-// planning. Use only its quoted item to decide whether it can proceed
-// with read-only calendar actions, without inspecting titles or dates.
-export function planRoutingLimit(text: string | null | undefined, quote: string, role: string, actions: readonly string[]) {
-  const intent = planIntent(text);
-  if (!intent) return;
-  if (intent.complete || planIntent(quote)) return 'clarify';
-  if (role === 'calendar') return 'calendar-read';
-  if (actions.some(name => name === 'planning_context' || name === 'accepted_item_evidence'
-    || name === 'daily_plan_save' || name === 'daily_review_save')) return 'clarify';
+  return !!all && progress.test(zh.slice(all[0].length))
+    || /^have i completed (?:my top (?:three|3) priorities today|all the items i accepted today)$/u.test(words);
 }
 
 async function selectionAtReceipt(repos: Repos, trigger: TriggerEventRow, fallbackZone: string) {
@@ -107,7 +63,7 @@ async function pinTargets(repos: Repos, ref: ObjectRef) {
 /** Inside the acceptance transaction. The original request time fixes the workday. */
 export async function pinAcceptedItems(repos: Repos, trigger: TriggerEventRow, config: PaConfig, scope: PlanRead): Promise<CapabilityGrant> {
   const { date, timeZone, version } = await selectionAtReceipt(repos, trigger, config.timeZone);
-  const grant = { kind: 'pa24', name: 'accepted_item_evidence', effect: 'read' } as const;
+  const grant = { kind: 'pa24', name: 'accepted_item_evidence', effect: 'read', planScope: scope } as const;
   if (scope === 'today_first_accepted') {
     const planItem = await firstAccepted(repos, trigger.workspace_id, date, timeZone, version);
     return { ...grant, planItem, targets: await pinTargets(repos, planItem) };
@@ -169,16 +125,23 @@ export async function readAcceptedPlan(context: EvidenceContext, grant: Capabili
   const { repos, workspaceId, config } = context;
   if (grant?.kind !== 'pa24' || grant.name !== 'accepted_item_evidence' || grant.effect !== 'read') throw changed();
   const { date, timeZone, version } = await selectionAtReceipt(repos, trigger, config.timeZone);
-  const scope = planQuestionScope(trigger.text, quote);
+  if (!trigger.text) throw changed();
+  const first = grant.planItems === undefined;
+  if (grant.planScope !== undefined) {
+    if (trigger.text !== quote || grant.planScope !== (first ? 'today_first_accepted' : 'today_all_accepted')) throw changed();
+  } else {
+    // A legacy first-item authorization predates the explicit question forms.
+    const all = legacyAllQuestion(trigger.text);
+    if (first ? all : !all || question(trigger.text) !== question(quote)) throw changed();
+  }
   if (grant.planItems === undefined) {
-    // Historical first-item mandates predate the explicit question forms. They can never read a second item.
     const ref = grant.planItem;
-    if (!ref || ref.version !== version || planQuestionScope(trigger.text) === 'today_all_accepted'
+    if (!ref || ref.version !== version
       || !isDeepStrictEqual(ref, await firstAccepted(repos, workspaceId, date, timeZone, ref.version))) throw changed();
     return itemEvidence(context, ref, grant.targets);
   }
   const selected = grant.planItems;
-  if (scope !== 'today_all_accepted' || grant.planItem !== undefined || grant.targets !== undefined
+  if (grant.planItem !== undefined || grant.targets !== undefined
     || !Array.isArray(selected) || selected[0]?.ref?.version !== version) throw changed();
   const expected = await acceptedItems(repos, workspaceId, date, timeZone, version);
   if (!isDeepStrictEqual(expected, selected.map(row => row.ref))) throw changed();

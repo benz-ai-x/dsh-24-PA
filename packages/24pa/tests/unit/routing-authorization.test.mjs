@@ -128,6 +128,20 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
     expect(await reads(f)).toEqual(['cal_team']);
   });
 
+  it.each(['遗漏原话中的日历', '理解期间换了配置'])('单独查询也不能扩大点名日历的授权范围 %s', async scenario => {
+    const f = await opened(), quote = '只查团队日历';
+    await ownerMessage(f, EVENT_E, quote);
+    vi.spyOn(f.rt, 'interpretRequirement').mockImplementation(async () => {
+      if (scenario === '理解期间换了配置') f.rt.config.sources.entries.find(row => row.id === TEAM.id).resourceId = 'new-team';
+      return JSON.stringify({ items: [{ kind: 'calendar', quote, selector: scenario === '遗漏原话中的日历' ? '' : TEAM.name }] });
+    });
+    const result = await mixedLookup(f, quote, 'pa24_route', LINE_A);
+    expect(result.outcome).toBe('refused');
+    expect(result.reason).toMatch(scenario === '理解期间换了配置' ? /变化/ : /日历/);
+    expect(f.launches()).toBe(0);
+    expect(await reads(f)).toEqual([]);
+  });
+
   it('不能替换点名的日历，也不能截去原话末尾的来源限定', async () => {
     for (const [quote, suffix] of [['查明天的日程', '，只查团队日历'], ['查明天的日程，只查团队日历', ''],
       ['查明天的日程', '。只查团队日历']]) {
@@ -573,6 +587,18 @@ describe('受管业务 Skill 的项：同样只凭本项拿到的那份授权', 
     expect(await writes(f)).toEqual([]);
     expect((await f.rt.work({ action: 'calendar_create', ...CREATE }, runner)).status).not.toBe('rejected');
     expect(await sends(f)).toEqual([]);
+  });
+
+  it('受管 Skill 独立查询日历只可使用已声明的日程查询和原话指定的来源', async () => {
+    const { f, workId, runner } = await skillItem(ACTIONS, {}, '只查团队日历');
+    const { snapshot } = await f.rt.repos.workMandates.forWork(workId);
+    expect(snapshot.capabilities).toMatchObject([{ name: 'calendar_query', effect: 'read', targets: [{ sourceId: TEAM.id }] }]);
+    for (const args of [{ action: 'calendar_query', ...WINDOW, sourceId: PERSONAL.id },
+      { action: 'calendar_create', ...CREATE }, { action: 'planning_context' }])
+      expect(await f.rt.work(args, runner)).toMatchObject({ status: 'rejected', businessExecuted: false });
+    expect(summaries(await f.rt.work({ action: 'calendar_query', ...WINDOW }, runner))).toEqual(['团队周会']);
+    expect(await reads(f)).toEqual(['cal_team']);
+    expect(await writes(f)).toEqual([]);
   });
 
   it('读：本项只获准读一个来源——未指定来源的查询只读获准的来源，另一来源读 0 次', async () => {

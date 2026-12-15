@@ -2,6 +2,7 @@
 // Match whole inputs only. These fixtures exercise the code's treatment of a
 // model response, not the model's ability to understand a new utterance.
 import { journey } from './desktop-journey.mjs';
+import { readFixture } from './read-intent.mjs';
 
 const responses = new Map();
 function record(response, ...inputs) {
@@ -105,7 +106,7 @@ record({ intent: 'other' }, '我暂时不准备接入飞书和企微', '我不�
   'Remind me to submit the weekly report tomorrow.', '明天上午开会\n再列待办', '列出我的本地待办', '改绑', '其他预设',
   '离线', '保留草稿', '热移除后保留草稿', '只做一次', '交办', '换工作区',
   '同事说：“记一条待办，整理反馈”', 'Add a todo for tomorrow to Organize feedback by 17:00',
-  '帮我记录一件事', '明天 14:15 安排新议题', '记一条笔记，调研提纲',
+  '帮我记录一件事', '后天改为明天开会', '明天 14:15 安排新议题', '记一条笔记，调研提纲',
   '记一条笔记，整理反馈', '记一条笔记，准备讨论提纲，先看产品反馈', '明天 15:00 到 15:30 安排讨论', '今天 11:00 到 11:30 安排例会',
   '明天14点开周会，另外记一个待办买米', '明天 14:00 安排产品讨论', '明天 18:00 到 18:30 安排复盘并同步到飞书', '明天 18:00 到 18:30 安排总结并同步到飞书');
 
@@ -130,6 +131,15 @@ export function requirementResponse({ messages, tools }, kind = 'requirement') {
   if (tools?.length || messages.length !== 1 || first.role !== 'user' || first.content.length !== 1 || first.content[0].type !== 'text')
     throw Error('Expected only the requirement input and no tools or session history');
   const input = JSON.parse(first.content[0].text);
+  if (kind === 'readIntent') {
+    if (Object.keys(input).length !== 1 || typeof input.message !== 'string') throw Error('Expected only the original message');
+    return JSON.stringify(readFixture(input.message));
+  }
+  if (kind === 'calendarIntent') {
+    if (Object.keys(input).length !== 2 || input.item !== input.message || input.item !== '明天下午三点安排项目讨论，提前半小时提醒')
+      throw Error('Expected the complete calendar creation request');
+    return JSON.stringify({ intent: 'create_event', summary: '项目讨论', selector: '', mapping: '' });
+  }
   if (kind === 'todoIntent' || kind === 'todoAssignments') {
     if (Object.keys(input).length !== 2 || input.item !== input.message || !todoIntents.has(input.message))
       throw Error('Expected one complete scripted owner message and its matching item');

@@ -81,6 +81,52 @@ describe('按原话逐项核对当日采纳版本', () => {
     expect(await counts(f)).toEqual(NOTHING);
   });
 
+  it.each([
+    [first, 'today_first_accepted'], [all, 'today_all_accepted'],
+  ])('重放旧授权只按当时的问句与原采纳版本核对，不再询问模型 %s', async (text, read) => {
+    const { f, result } = await route(text, read);
+    const model = vi.spyOn(f.rt, 'interpretRequirement').mockRejectedValue(new Error('不得重新理解旧原话'));
+    const snapshot = await mandateOf(f, result.workId);
+    const [grant] = snapshot.capabilities;
+    expect(grant.planScope).toBe(read);
+    const ask = async () => {
+      await f.rows('update pa24.work_mandate set snapshot=$1 where id=$2', [JSON.stringify(snapshot), snapshot.id]);
+      return f.rt.work({ action: 'accepted_item_evidence' }, f.agents.get(result.workId));
+    };
+    grant.planScope = text === first ? 'today_all_accepted' : 'today_first_accepted';
+    expect(await ask()).toMatchObject({ status: 'rejected', businessExecuted: false });
+    delete grant.planScope;
+    const old = await ask();
+    if (text === first) {
+      expect(old.ref).toMatchObject({ version: 1, itemId: 'b' });
+      expect(old.items).toBeUndefined();
+    } else {
+      expect(old.items.map(row => row.ref.itemId)).toEqual(['b', 'a']);
+      expect(old.items.every(row => row.ref.version === 1)).toBe(true);
+    }
+    expect(model).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['格式错误', 'invalid'], ['未给出分项', { items: [] }],
+    ['改写原文', { items: [{ kind: 'calendar', quote: '查日历', selector: '' }] }],
+    ['遗漏否定', { items: [{ kind: 'calendar', quote: A, selector: '' }] }],
+    ['试图增加权限', { items: [{ kind: 'calendar', quote: '不要' + A, selector: '', writes: [] }] }],
+    ['范围不明', { items: [{ kind: 'unclear', quote: '不要' + A }] }],
+    ['伪造来源', { items: [{ kind: 'calendar', quote: '不要' + A, selector: '研发日历' }] }],
+  ])('只读模型结果无法核对时拒绝授权，不能回退到角色权限 %s', async (_case, output) => {
+    const { f, call } = await setup({}, '不要' + A);
+    const model = vi.spyOn(f.rt, 'interpretRequirement').mockResolvedValue(typeof output === 'string' ? output : JSON.stringify(output));
+    const args = { quote: A, line: LINE_A };
+    const { results } = ok(await call('pa24_route', { items: [ITEMS[0]], decisions: [args, args] }));
+    expect(results.map(row => row.outcome)).toEqual(['refused', 'refused']);
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(model).toHaveBeenCalledWith(expect.stringContaining('PA24_READ_INTENT_V1'), JSON.stringify({ message: '不要' + A }));
+    const delegated = await call('pa24_delegate', { worker: 'calendar', title: '日程查询', instruction: A });
+    expect(delegated.isError).toBe(true);
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
   it.each([first, '今天采纳的第一项工作完成了吗？只看第一项'])('不能截去上下文后借兼容委派索取整份计划 %s', async message => {
     const f = await opened();
     await ownerMessage(f, E, message);
@@ -280,7 +326,8 @@ describe('按原话逐项核对当日采纳版本', () => {
     ['今天采纳的三项都完成了吗？', 'today_all_accepted'], ['今天采纳的各项进展如何？', 'today_all_accepted'],
     ['Have I completed my top three priorities today?', 'today_all_accepted'], [first, 'today_first_accepted'],
     ['Was the first item I accepted today scheduled or delivered?', 'today_first_accepted'],
-    ['今天采纳的 第1项工作完成了吗？', 'today_first_accepted']])(
+    ['今天采纳的首项完成了吗', 'today_first_accepted'], ['今天采纳的首项完成了么', 'today_first_accepted'],
+    ['今天采纳的全部进行得咋样了', 'today_all_accepted'], ['今天采纳的 第1项工作完成了吗？', 'today_first_accepted']])(
     '只读本次明确询问的采纳项并按实际顺序冻结 %s', async (text, read) => {
       const { f, result } = await route(text, read);
       expect(result.outcome, result.reason).toBe('accepted');
@@ -344,9 +391,10 @@ describe('pa24_route：按主人原话显式选择', () => {
       skill: null, completionCriteria: WORKER_PROMPTS.calendar.doneCriteria });
     expect(calendar.access).toBe('item');
     expect(calendar.capabilities.map(row => row.name)).not.toContain('accepted_item_evidence');
-    expect(calendar.capabilities).toEqual(expect.arrayContaining([
-      { kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger' }, { kind: 'pa24', name: 'plan_today', effect: 'read', recovery: 'ledger' },
-    ]));
+    expect(calendar.capabilities).toEqual([
+      { kind: 'pa24', name: 'calendar_busy', effect: 'read', recovery: 'ledger' },
+      { kind: 'pa24', name: 'calendar_query', effect: 'read', recovery: 'ledger' },
+    ]);
     expect(calendar.capabilities.filter(capability => capability.effect === 'write')).toEqual([]);
     const tasks = await mandateOf(f, decided.results[1].workId);
     expect(tasks.capabilities).toEqual(expect.arrayContaining([{ kind: 'pa24', name: 'task_list', effect: 'read', recovery: 'ledger' }]));

@@ -3,6 +3,7 @@ import type { TodoReference } from '../todo-reference.js';
 import type { CalendarInstruction } from '../calendar-instruction.js';
 import type { CalendarReference } from '../calendar-reference.js';
 import type { ObjectRef } from '../ontology-types.js';
+import type { PlanRead } from '../plan-calendar-read.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import type { OwnerIntentRef } from './routing-eval.js';
 import type { TriggerEventRow } from './trigger-event.js';
@@ -47,6 +48,8 @@ export interface CapabilityGrant {
   effect: 'read' | 'write';
   /** Where the grant may act. Absent: wherever the action's own checks allow. */
   targets?: GrantTarget[];
+  /** New question scopes are fixed at acceptance. Never call the model to replay a grant. */
+  planScope?: PlanRead;
   /** The precise accepted revision and item, for a scoped read of its evidence only. */
   planItem?: ObjectRef;
   /** One acceptance in its original order. A null target list permanently withholds that item. */

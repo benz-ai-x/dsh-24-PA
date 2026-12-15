@@ -1,15 +1,7 @@
 import { assertWriteConsent } from './write-consent.js';
 import { isDeepStrictEqual } from 'node:util';
 import { absoluteInstant, localDay, localInstant } from './calendar-time.js';
-import type { SourceMapping } from './source-config.js';
-
-export interface CalendarInstructionSource {
-  id: string;
-  name: string;
-  mappings: Pick<SourceMapping, 'kind' | 'name'>[];
-  /** Other registered labels in an explicitly targeted title. These never select a calendar. */
-  topicNames?: string[];
-}
+import { assertCalendarCreation, namedCalendarSource, type CalendarCreation, type CalendarInstructionSource } from './calendar-intent.js';
 
 /** A single, fully understood clause, evaluated once against the owner's message clock. */
 export interface CalendarInstruction {
@@ -18,6 +10,8 @@ export interface CalendarInstruction {
   source: CalendarInstructionSource;
   start?: string;
   summary?: string;
+  /** Present on model-extracted creations. Older grants use their original topic check. */
+  creation?: CalendarCreation;
   durationMinutes?: number;
   defaultDuration?: true;
   reminderMinutes?: number[];
@@ -101,48 +95,45 @@ export function assertDirectCalendarWords(words: string) {
   if (quoted.test(compact)) throw new Error('本次写入的意图不明确，请主人直接确认要办理的动作。');
 }
 
-// A title alone never authorizes a write. After the date, time and verb,
-// accept one meeting noun preceded by a recognizable topic or registered label.
+// Frozen pre-extraction grants must pass the exact vocabulary check used at admission.
+// Never use this vocabulary to classify a new request or select its calendar.
 const meetingNoun = /(?=(?:日程|会议|开会|周例会|月例会|例会|周会|月会|年会|校友会|启动会|总结会|沟通会|会面|讨论会?|复盘会?|约谈|面谈|面试|评审会?|约会|培训会?|拜访|见面|聚餐|预约)$)/gu;
-export const knownCalendarTopic = /^(?:项目|团队|个人|产品|技术|方案|需求|设计|业务|客户|开发|研发|销售|工作|小组|部门|进度|财务|项目进度|产品需求|产品设计|项目方案|team|[A-Z][A-Z0-9]{0,15})$/u;
+const knownCalendarTopic = /^(?:项目|团队|个人|产品|技术|方案|需求|设计|业务|客户|开发|研发|销售|工作|小组|部门|进度|财务|项目进度|产品需求|产品设计|项目方案|team|[A-Z][A-Z0-9]{0,15})$/u;
 
 function instructionText(words: string) {
   return words.trim().replace(/[。.!！]+$/u, '').replace(/，/gu, ',').replace(/：/gu, ':');
 }
 
-function meetingTopic(summary: string, sources: CalendarInstructionSource[]) {
-  // A registered project can end in 周 or 月. Both 设计 + 周例会 and
-  // 设计周 + 例会 must be considered before selecting a single destination.
-  const matches = new Set<CalendarInstructionSource>();
-  const names = new Set(sources.flatMap(s => [...s.mappings.map(m => m.name), ...s.topicNames ?? []]));
-  let recognized = false, qualified = false;
+function assertLegacyTopic(summary: string, source: CalendarInstructionSource) {
+  const names = new Set([...source.mappings.map(m => m.name), ...source.topicNames ?? []]);
   for (const noun of summary.matchAll(meetingNoun)) {
     const prefix = summary.slice(0, noun.index).trim();
-    if (!prefix) { recognized = true; continue; }
+    if (!prefix) return;
     const subject = prefix.replace(/的$/u, '').trim();
     if (!subject) continue;
     const qualifier = /^(.+?)(公司|项目)$/u.exec(subject);
     const label = qualifier ? qualifier[1]!.trim() : subject;
     const tokens = label.split(/\s+/u);
-    if (!names.has(label) && !names.has(subject) && !tokens.every(word => knownCalendarTopic.test(word) || names.has(word))) continue;
-    recognized = true;
-    qualified ||= !!qualifier;
-    const kind = qualifier?.[2] === '公司' ? 'company' : 'project';
-    for (const source of sources) {
-      if (source.mappings.some(m => qualifier
-        ? m.kind === kind && (m.name === label || m.name === subject)
-        : m.name === label || tokens.includes(m.name))) matches.add(source);
-    }
+    if (names.has(label) || names.has(subject) || tokens.every(word => knownCalendarTopic.test(word) || names.has(word))) return;
   }
-  if (!recognized) throw new Error('请明确一场单次会议的主题和日历，例如“明天下午三点安排项目讨论”。');
-  return { matches, qualified };
+  throw new Error('请明确一场单次会议的主题和日历，例如“明天下午三点安排项目讨论”。');
 }
 
-function creationParts(words: string) {
-  const match = /^(.*?)(?:新建|创建|安排|添加|新增|建|约)(.+)$/u.exec(words);
+const createVerb = /(?:新建|创建|安排|添加|新增|建|约)/u.source;
+const legacyCreation = new RegExp('^(.*?)' + createVerb + '(.+)$', 'u');
+const beforeTitle = new RegExp('^(.*?)' + createVerb + '\\s*(?:一个|一场|一次)?$', 'u');
+
+function creationParts(words: string, evidence?: CalendarCreation) {
+  // Validate the command immediately before the extracted title. A verb
+  // inside an earlier calendar name must not split the owner’s request.
+  if (evidence !== undefined) {
+    assertCalendarCreation(evidence, words);
+    if (!words.endsWith(evidence.summary)) return clarify();
+  }
+  const match = evidence ? beforeTitle.exec(words.slice(0, -evidence.summary.length).trimEnd()) : legacyCreation.exec(words);
   if (!match) return clarify();
   const time = match[1]!.trim().replace(/(?:请)?(?:帮我|给我|替我|为我)$/u, '').trim();
-  const summary = match[2]!.trim().replace(/^(?:一个|一场|一次(?!性))/u, '').trim();
+  const summary = evidence?.summary ?? match[2]!.trim().replace(/^(?:一个|一场|一次(?!性))/u, '').trim();
   return { time, summary };
 }
 
@@ -153,34 +144,29 @@ function calendarSelector(time: string, names: string[]) {
   }).sort((a, b) => b.length - a.length).find(key => time.startsWith(key) || time.endsWith(key));
 }
 
-export function namedCalendarSource(words: string, sources: CalendarInstructionSource[]) {
-  const { time, summary } = creationParts(instructionText(words).replace(/^(?:请|麻烦)?(?:帮我|替我|为我|给我)?\s*/u, ''));
-  const named = sources.filter(row => calendarSelector(time, [row.name, row.id]));
-  const unique = (rows: CalendarInstructionSource[]) => {
-    if (rows.length !== 1) throw new Error('请先明确一个已登记的日历，或核对公司、项目对应的日历。');
-    return rows[0]!.id;
-  };
-  if (named.length) return unique(named);
-  const selectors = sources.filter(row => calendarSelector(time, row.mappings.map(m => m.name)));
-  const title = summary.split(/,|提前|时长|持续/u)[0]!.trim();
-  const { matches, qualified } = meetingTopic(title, sources);
-  if (qualified && !matches.size) return clarify();
-  const candidates = Array.from(new Set([...selectors, ...matches]));
-  return candidates.length ? unique(candidates) : undefined;
-}
-
-/** Only consume a registered selector before the verb, never from the title. */
-function creation(words: string, source: CalendarInstructionSource) {
-  const { time, summary } = creationParts(words);
-  const names = [source.id, source.name, ...source.mappings.map(m => m.name)];
-  const selector = calendarSelector(time, names);
-  const slot = selector ? (time.startsWith(selector) ? time.slice(selector.length) : time.slice(0, -selector.length)).trim() : time;
+// Consume a selector only from the time clause. It cannot be borrowed
+// from the title or another item. A missing selector leaves an invalid time.
+function creation(words: string, source: CalendarInstructionSource, evidence?: CalendarCreation) {
+  const { time, summary } = creationParts(words, evidence);
   if (!summary || summary.length > 500 || !/^[\p{L}\p{N} &+._-]+$/u.test(summary)) return clarify();
-  meetingTopic(summary, [source]);
+  let selector: string | undefined;
+  if (evidence !== undefined) {
+    if (source.topicNames !== undefined) return clarify();
+    namedCalendarSource(evidence, [source]);
+    if (evidence.selector) {
+      selector = calendarSelector(time, [evidence.selector]);
+      if (!selector || ![evidence.selector, '在' + evidence.selector].some(name => selector === name || selector === name + '上')) return clarify();
+    }
+  } else {
+    assertLegacyTopic(summary, source);
+    selector = calendarSelector(time, [source.id, source.name, ...source.mappings.map(m => m.name)]);
+  }
+  const slot = selector ? (time.startsWith(selector) ? time.slice(selector.length) : time.slice(0, -selector.length)).trim() : time;
   return { time: slot.replace(/^[在于]/u, ''), summary };
 }
 
-export function calendarInstruction(action: string, words: string, receivedAt: Date, timeZone: string, durationMinutes: number | null, source: CalendarInstructionSource): CalendarInstruction {
+export function calendarInstruction(action: string, words: string, receivedAt: Date, timeZone: string, durationMinutes: number | null,
+  source: CalendarInstructionSource, evidence?: CalendarCreation): CalendarInstruction {
   if (!source?.id?.trim() || !source.name?.trim() || !Array.isArray(source.mappings)
     || source.mappings.some(m => !m || (m.kind !== 'company' && m.kind !== 'project') || typeof m.name !== 'string' || !m.name.trim())
     || (source.topicNames !== undefined && (!Array.isArray(source.topicNames)
@@ -213,7 +199,8 @@ export function calendarInstruction(action: string, words: string, receivedAt: D
   if (length) request = request.slice(0, length.index).trim();
   let time: string;
   if (action === 'calendar_create') {
-    const parsed = creation(request, source);
+    const parsed = creation(request, source, evidence);
+    if (evidence) result.creation = evidence;
     result.summary = parsed.summary;
     result.reminderMinutes ??= [5];
     time = parsed.time;

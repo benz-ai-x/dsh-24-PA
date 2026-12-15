@@ -10,3 +10,9 @@
 npm run build
 PA24_REQUIREMENT_RESPONSES=/path/to/responses.jsonl node_modules/.bin/vitest run --config vitest.eval.config.mjs
 ```
+
+## 待办原话盲测
+
+按 [待办样本](todo-intent.eval.mjs) 的每条完整消息 `message` 和本项原话 `item` 采集。未另列 `item` 时取完整消息。用 [待办理解](../../src/todo-intent.ts) 中的两份提示分别发起无工具、无历史的独立请求，输入均为 `JSON.stringify({ message, item })`。两个请求都不能看到预期结果或对方的输出。
+
+每条消息保存两行，`entry` 分别为 `todoIntent` 和 `todoAssignments`，`text` 为完整消息，`output` 为原始回答字符串。将上方命令末尾加上 `tests/eval/todo-intent.eval.mjs` 可单独统计误授权与误拒绝。没有待办样本时跳过此组，任何一组待办输出不全时评测失败。

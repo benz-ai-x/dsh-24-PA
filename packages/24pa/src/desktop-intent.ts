@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { clockMinutes, localDay as calendarDay } from './calendar-time.js';
 import type { draftDefaults } from './preferences.js';
-import { matchAdjustment } from './desktop-selection.js';
+import { dateMentions, matchAdjustment } from './desktop-selection.js';
 import type { DesktopItem, DesktopState } from './desktop-journal.js';
 
 type Input = Record<string, unknown>;
@@ -45,12 +45,32 @@ function targetOf(raw: unknown, evidence: string) {
 export function localDay(timeZone: string, now = new Date()) {
   return calendarDay(now, timeZone).date;
 }
-function onDay(day: unknown, today: string, fallback?: string) {
-  if (!day) return fallback;
+function onDay(day: unknown, today: string) {
+  if (day === undefined) return;
   if (day === 'today') return today;
   if (day === 'tomorrow') return calendarDay(today, 'UTC', 1).date;
-  if (typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)) return day;
+  if (day === 'day_after_tomorrow') return calendarDay(today, 'UTC', 2).date;
+  if (typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)) return calendarDay(day, 'UTC').date;
   throw new Error('请补充具体日期。');
+}
+
+// The model chooses the operative span. Date tokens only check its civil
+// date and preserve old single-date drafts that omitted the normalized day.
+function draftDate(raw: Input, quote: string, today: string, inherited?: string) {
+  const dates = dateMentions(quote, today);
+  const chosen = raw.dayQuote, discarded = raw.supersededDays ?? [];
+  const day = onDay(raw.day, today);
+  const unclear = () => new Error('请确认本项最终采用的日期。');
+  if (!Array.isArray(discarded) || discarded.some(word => !present(word) || !quote.includes(word))) throw unclear();
+  if (chosen !== undefined || discarded.length) {
+    if (!present(chosen) || !quote.includes(chosen) || !day || discarded.includes(chosen)) throw unclear();
+    if (dates.some(d => d.word === chosen ? d.day !== day : !discarded.includes(d.word))) throw unclear();
+    if (dates.length && !dates.some(d => d.word === chosen)) throw unclear();
+    return day;
+  }
+  const expected = day ?? onDay(dates[0]?.day, today);
+  if (dates.some(d => d.day !== expected)) throw unclear();
+  return expected ?? inherited;
 }
 
 function validateRange(item: DesktopItem) {
@@ -103,11 +123,9 @@ export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, draft
       if (preferred?.id && item.target === preferred.platform) item.destinationId = preferred.id;
     }
     if (kind === 'event' || kind === 'todo') {
-      const explicit = /后天/.test(quote) ? onDay('tomorrow', onDay('tomorrow', today)!) :
-        /明天|明日|tomorrow/i.test(quote) ? 'tomorrow' : /今天|今日|today/i.test(quote) ? 'today' : raw.day;
       // An untimed todo does not inherit a deadline from the last event.
       const canInherit = kind === 'event' || !!raw.time;
-      const day = onDay(explicit, today, canInherit ? inherited : undefined);
+      const day = draftDate(raw, quote, today, canInherit ? inherited : undefined);
       if (day) item.date = inherited = day;
     }
     if ((kind === 'event' || kind === 'todo') && optional(raw.time)) item.time = optional(raw.time);

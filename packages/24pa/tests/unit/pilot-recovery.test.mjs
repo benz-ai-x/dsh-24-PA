@@ -1,3 +1,4 @@
+import { scriptedCalendarModel } from '../helpers/calendar-intent.mjs';
 import { expect, it } from 'vitest';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -48,6 +49,7 @@ it('试点停机后从 SQLite 39 备份隔离恢复并升级，原交办、未�
     await f.restart();
     const transport = f.rt.getTransport(), sessionId = f.access();
     const quote = '明天下午三点安排项目讨论';
+    scriptedCalendarModel(f);
     await ownerMessage(f, EVENT_E, quote);
     const { call } = await leadTurn(f);
     const route = await call('pa24_route', { items: [{ role: 'calendar', title: '项目讨论', quote }],

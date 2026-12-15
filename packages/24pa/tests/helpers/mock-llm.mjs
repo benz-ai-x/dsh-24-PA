@@ -101,6 +101,8 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
     // trial scripts, including when invoked inside a workspace tool call.
     const extraction = system.includes('PA24_TODO_ASSIGNMENTS_V1') ? 'todoAssignments'
       : system.includes('PA24_TODO_INTENT_V1') ? 'todoIntent'
+      : system.includes('PA24_CALENDAR_INTENT_V1') ? 'calendarIntent'
+      : system.includes('PA24_READ_INTENT_V1') ? 'readIntent'
       : system.includes('PA24_REQUIREMENT_V1') ? 'requirement' : null;
     // What the scripted model answered is added to this entry once it is chosen.
     const entry = { at: new Date().toISOString(), model: body.model, tools, toolResults, images, lastUserText,

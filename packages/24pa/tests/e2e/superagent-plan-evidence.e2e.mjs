@@ -114,7 +114,7 @@ it('真实交办按原采纳版本查询排期和交付，重启重投不重复�
   expect((await observer()).at(-1)).toMatchObject({ type: 'lost', point: 'A1', work: workId });
   const [mandate] = rows('select snapshot from pa24_work_mandate where id=?', first.mandateId).map(row => JSON.parse(row.snapshot));
   const ref = { kind: 'planItem', id: accepted.id, itemId: draft.id, version: accepted.revision, workspaceId: rows('select workspace_id from pa24_ledger_owner')[0].workspace_id };
-  expect(mandate.capabilities).toEqual([{ kind: 'pa24', name: action.action, effect: 'read', planItem: ref, targets: expect.any(Array) }]);
+  expect(mandate.capabilities).toEqual([{ kind: 'pa24', name: action.action, effect: 'read', planScope: 'today_first_accepted', planItem: ref, targets: expect.any(Array) }]);
   expect(mandate.capabilities[0].targets.map(row => row.sourceId)).toEqual(['cal-personal', 'todo-main']);
   const host = await opened.relaunch({ PA24_ROUTER_ENTRY: '1', PA24_TEST_BREAKPOINT: '' });
   await opened.inject('om_scheduled');
@@ -354,7 +354,7 @@ it('三项重点分别核对排期、待办和纪要，日终验收后跨日重�
   const first = await until(() => decision(opened, 'om_all'), '核对采纳的三项', opened.host);
   const receipt = await sent(opened, first.workId);
   const mandate = JSON.parse(rows('select snapshot from pa24_work_mandate where id=?', first.mandateId)[0].snapshot);
-  expect(mandate.capabilities).toMatchObject([{ kind: 'pa24', name: action.action, effect: 'read',
+  expect(mandate.capabilities).toMatchObject([{ kind: 'pa24', name: action.action, effect: 'read', planScope: 'today_all_accepted',
     planItems: refs.map(ref => ({ ref, targets: expect.any(Array) })) }]);
   expect(mandate.capabilities[0].planItems.map(item => item.targets.map(row => row.sourceId))).toEqual([['cal-personal'], ['todo-main'], []]);
   const replyItems = () => {

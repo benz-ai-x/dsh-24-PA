@@ -1,4 +1,5 @@
 import { workspaceFiles } from './workspace-files.mjs';
+import { requirementResponse } from './requirement-fixtures.mjs';
 import { appendFile, chmod, mkdtemp, mkdir, readFile, writeFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -54,11 +55,20 @@ export async function routingFixture({ router = false, tenantKey = '', evaluatio
   // The host's event bus as the host has it, as far as the plugin uses it: who listens to what. `emit` calls every
   // listener of an event in a row and lets one that fails stop the row; `events.dispatch` hands them over one by one.
   const listeners = new Map();
+  const readModel = {
+    async *stream(input) {
+      if (!input.system.includes('PA24_READ_INTENT_V1')) throw Error('Unexpected model request');
+      yield { type: 'block-end', block: { type: 'text', text: requirementResponse(input, 'readIntent') } };
+      yield { type: 'usage', usage: { inputTokens: 60, outputTokens: 20 } };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    },
+  };
   const ctx = {
     on: (name, listen) => { if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name).add(listen); return () => listeners.get(name)?.delete(listen); },
     emit: (name, ...params) => { for (const listen of listeners.get(name) ?? []) listen(...params); },
     events: { dispatch: (type, args) => [...(listeners.get(args[0]) ?? [])].map(listen => (...params) => listen(...params)) },
-    skills: null, get: name => name === 'sessionQuery' ? { observeSession: async id => ({ projections: { values: { subagentCatalog: catalogs.get(id) ?? [] } }, [Symbol.dispose]: () => {} }) } : name === 'agents' ? agents
+    skills: null, get: name => name === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'fixture', model: 'read' }) }
+      : name === 'llm' ? readModel : name === 'sessionQuery' ? { observeSession: async id => ({ projections: { values: { subagentCatalog: catalogs.get(id) ?? [] } }, [Symbol.dispose]: () => {} }) } : name === 'agents' ? agents
       // `path` is the workspace, defined below: the session's recorded working directory.
       : name === 'sessionPersistence' ? { open: async (id, mode) => {
         if (!persisted.has(id) && !histories.has(id)) throw Object.assign(new Error(`session "${id}" not found`), { name: 'SessionPersistenceNotFoundError' });
