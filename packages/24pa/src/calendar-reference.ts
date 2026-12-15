@@ -38,7 +38,7 @@ export function calendarGrant(mandate: WorkMandate, action: string, trigger: Tri
     || (action === 'calendar_create' ? !!reference : reference?.sourceId !== sourceId)
     || !isDeepStrictEqual(instruction, calendarInstruction(action, mandate.ownerEvidence.ownerIntentRef.quote,
       trigger.occurred_at, instruction.timeZone, instruction.defaultDuration ? instruction.durationMinutes! : null,
-      instruction.source))) throw uncertain();
+      instruction.source, instruction.creation))) throw uncertain();
   return { grant, instruction, reference, sourceId, operationId };
 }
 

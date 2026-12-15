@@ -138,6 +138,9 @@ it('创建后重启，引用原接单回执改期，只改同一个日程并保�
   await quote(); await submit();
   expect((await channel(updated.dedup_key)).map(row => row.type)).toEqual([...refused.map(row => row.type), 'channel-call', 'channel-accepted']);
   expect(operations()).toEqual(completed);
+  expect(opened.llm.requests.filter(row => row.calendarIntent)).toMatchObject([
+    { tools: [], lastUserText: JSON.stringify({ message: initial, item: initial }) },
+  ]);
   expect(await calendarCalls(opened)).toEqual(callsBeforeRetry);
   expect(count('work_item')).toBe(2);
   expect(count('work_mandate')).toBe(2);

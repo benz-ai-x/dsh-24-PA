@@ -7,6 +7,7 @@ import { assertWriteConsent } from './write-consent.js';
 import { todoPlatform } from './todo-selector.js';
 
 export type TodoActor = { subject: string } | { verb: string };
+export interface TodoObjectEvidence { text: string; head: string; attribute?: string }
 
 export interface TodoInstruction {
   action: 'task_create' | 'task_update' | 'task_complete';
@@ -15,6 +16,9 @@ export interface TodoInstruction {
   /** Earlier grants have no intent and must keep their original verification. */
   intent?: 'create_self';
   actor?: TodoActor;
+  /** Only new grants retain the independent reading of the performer. */
+  reviewedPerformer?: 'owner' | 'implicit';
+  reviewedObject?: TodoObjectEvidence;
   summary?: string;
   due?: string;
   effect?: 'whole' | 'self';
@@ -198,6 +202,10 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
   return !/(?:是|改为|改成|变为|只剩)[a-zA-Z\p{Script=Han}]*\d+[a-zA-Z0-9_-]*$/u.test(end);
 }
 
+const responsibility = /代我|替我|帮我|负责|经办|处理人|执行人|责任人|承担/u;
+const assignmentMarkers = /[由让请]/gu;
+const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
+
 function hasAssignment(title: string, qualified: TopicLabel) {
   const { compact, label, clause } = actionScope(title, qualified);
   // A duty can be addressed to a person without a visit or a separator.
@@ -303,9 +311,9 @@ function hasAssignment(title: string, qualified: TopicLabel) {
     if (qualified && (match.index < qualified.start || prefix === qualified.text)) continue;
     if (prefix && !personalAction(prefix, qualified)) return true;
   }
-  if (/代我|替我|帮我|负责|分配|分派|指派|指定|经办|处理人|执行人|责任人|承担|转交|安排|委托|派给|交给/u.test(compact)
+  if (responsibility.test(compact) || /分配|分派|指派|指定|转交|安排|委托|派给|交给/u.test(compact)
     || /^(?:给|替|代|帮|叫)|(?:给|替|帮|叫).+(?:做|写|执行|整理|跟进|提交|完成|处理|办理|审核|签字)/u.test(compact)) return true;
-  for (const marker of title.matchAll(/[由让请]/gu)) {
+  for (const marker of title.matchAll(assignmentMarkers)) {
     const left = title.slice(0, marker.index + 1);
     const right = title.slice(marker.index + 1);
     if (!contentMarker(left, right, qualified)) return true;
@@ -340,10 +348,14 @@ function hasUnresolvedTime(text: string, hasDeadline: boolean, qualified: TopicL
   return /截止|到期|提醒|重复|定时/u.test(text) || /当天|当日|当晚/u.test(text) || relative.test(text) || dateOrTime.test(text);
 }
 
-function checkTitle(summary: string, hasDeadline: boolean, qualified: TopicLabel, actor?: TodoActor) {
+function checkTitleShape(summary: string, actor?: TodoActor) {
   const words = actor ? summary.replace(/[\p{Pi}\p{Pf}]/gu, '') : summary;
   if (!words.trim() || summary.length > 500 || !/^[\p{L}\p{N} &+._-]+$/u.test(words)) return clarify();
+}
 
+// Historical grants were checked with this grammar. Keep it stable for replay.
+function checkTitle(summary: string, hasDeadline: boolean, qualified: TopicLabel, actor?: TodoActor) {
+  checkTitleShape(summary, actor);
   const title = summary.normalize('NFKC');
   const text = title.replace(/\s+/gu, '');
   if (hasAssignment(title, qualified)) throw new Error('请确认待办负责人。本次只能为本人记录，指定他人需先核实身份与分派授权。');
@@ -391,7 +403,7 @@ function creation(words: string, at: Date, timeZone: string) {
     dueText = (date[1] ?? date[2])!.trim();
     due = deadline(dueText, at, timeZone);
   }
-  if (!summary || summary.length > 500) return clarify();
+  if (!summary) return clarify(); // checkTitleShape applies the limit to the unquoted title.
   return { summary, selector: create[1]?.trim() ?? '', dueText, ...(due && { due }) };
 }
 
@@ -409,25 +421,99 @@ function checkActor(summary: string, actor: TodoActor | undefined, label: TopicL
     const { subject } = actor;
     if (typeof subject !== 'string' || ownerSubject(subject) !== subject) return clarify();
     const before = visitTime.exec(summary)?.[0];
-    if (summary.startsWith(subject) || (before && summary.slice(before.length).trimStart().startsWith(subject))
-      || afterLabel?.startsWith(subject)) return;
+    const clause = [summary, before && summary.slice(before.length).trimStart(), afterLabel].find(text => text?.startsWith(subject));
+    if (clause) return clause.slice(ownerSubject(clause)!.length);
   } else if (typeof actor.verb === 'string' && actor.verb && actor.verb.trim() === actor.verb) {
-    if (summary.startsWith(actor.verb) || afterLabel?.startsWith(actor.verb)) return;
+    if (summary.startsWith(actor.verb)) return summary;
+    if (afterLabel?.startsWith(actor.verb)) return afterLabel;
   }
   throw new Error('请明确这件事是否由本人办理。');
 }
 
-export function personalTodoEvidence(quote: string, at: Date, timeZone: string, actor: TodoActor | undefined) {
+function checkReviewedCommand(action: string, actor: TodoActor, object?: TodoObjectEvidence) {
+  // Only a complete attributive word, independently quoted by both readers,
+  // can account for a marker inside it. The rest of the command stays intact.
+  let attribute: string | undefined;
+  if (object !== undefined) {
+    if (!object || Object.keys(object).length !== ('attribute' in object ? 3 : 2)
+      || !Object.values(object).every(value => typeof value === 'string' && value && value.trim() === value)) return clarify();
+    const { text, head } = object;
+    if (!text || !head || !action.endsWith(text) || !text.endsWith(head)) return clarify();
+    const predicate = action.slice(0, -text.length).trimEnd();
+    if (!predicate || ('verb' in actor && predicate !== actor.verb)) return clarify();
+    attribute = object.attribute;
+    if (attribute && (attribute.length < 2 || !text.endsWith(attribute + head))) return clarify();
+  }
+  if ('verb' in actor) {
+    const words = segmenter.segment(action);
+    const assignment = responsibility.exec(action.replace(/\s+/gu, ''));
+    if (assignment && assignment.index <= actor.verb.length) {
+      // An assignment predicate must never merge with the following action.
+      // ICU may split the agent noun into its root and the nominal suffix 人.
+      const noun = assignment[0].endsWith('人') ? assignment[0] : assignment[0] + '人';
+      if (assignment.index !== actor.verb.length || attribute !== noun
+        || !action.slice(assignment.index).startsWith(noun)) return clarify();
+    }
+    for (const marker of action.matchAll(assignmentMarkers)) {
+      if (words.containing(marker.index)?.segment === marker[0]) return clarify();
+    }
+  }
+}
+
+// A literal title is data only when the owner sends this complete form.
+// A model response cannot mark a command confirmed.
+const confirmPrefix = '本人确认：';
+export function todoCommand(list: string, title: string, due: string, confirm = false) {
+  const body = confirm ? '「' + title + '」' : title;
+  const request = '在' + list + '记个待办：' + (due === '周五前' ? due + body : body + (due ? '，' + due + '截止' : ''));
+  return confirm ? confirmPrefix + request : request;
+}
+
+/** A direct owner command must account for every character, including the
+ * destination and deadline. The caller independently checks who acts. */
+export function personalTodoEvidence(quote: string, at: Date, timeZone: string, actor: TodoActor | undefined,
+  mode: 'legacy' | 'independent' = 'legacy', object?: TodoObjectEvidence) {
   assertTodoInput(quote, at, timeZone);
-  assertWriteConsent(quote);
-  const consent = creation(directWords(quote), at, timeZone);
+  if (mode === 'legacy') assertWriteConsent(quote);
+  const confirmed = mode === 'independent' && quote.startsWith(confirmPrefix);
+  const consent = creation(confirmed ? quote.slice(confirmPrefix.length) : directWords(quote), at, timeZone);
   if (!consent) return;
   const { dueText, ...fields } = consent;
+  if (confirmed) {
+    fields.summary = fields.summary.slice(1, -1);
+    if (!fields.selector || quote !== todoCommand(fields.selector, fields.summary, dueText, true)) return clarify();
+    assertWriteConsent(fields.selector);
+  }
+  let needsConfirmation = false;
   const label = topicLabel(fields.summary, true);
-  checkActor(fields.summary, actor, label);
-  checkTitle(fields.summary, !!fields.due, label, actor);
+  const action = checkActor(fields.summary, actor, label);
+  if (mode === 'legacy') {
+    checkTitle(fields.summary, !!fields.due, label, actor);
+  } else {
+    checkTitleShape(fields.summary, actor);
+    if (!actor) return clarify();
+    checkReviewedCommand(action, actor, object);
+    if (!confirmed) {
+      try { assertWriteConsent(quote); }
+      catch (error) {
+        if (!object || !quote.includes(fields.summary)) throw error;
+        // The title can be previewed, but never overrule a missing consent.
+        assertWriteConsent(quote.replace(fields.summary, ''));
+        needsConfirmation = true;
+      }
+    }
+  }
   const instruction: TodoInstruction = { action: 'task_create', intent: 'create_self', actor, timeZone, ...fields };
-  return { instruction, evidence: { intent: instruction.intent, actor, summary: fields.summary, selector: fields.selector, deadline: dueText } };
+  return { instruction, confirmed, needsConfirmation, evidence: { intent: instruction.intent, actor, summary: fields.summary, selector: fields.selector,
+    deadline: dueText, ...(object && { object }) } };
+}
+
+/** Replay an existing personal grant using the checks in force at admission. */
+export function replayPersonalTodo(quote: string, at: Date, { timeZone, actor, reviewedPerformer, reviewedObject }: TodoInstruction) {
+  if (reviewedPerformer === undefined) return personalTodoEvidence(quote, at, timeZone, actor)?.instruction;
+  const command = personalTodoEvidence(quote, at, timeZone, actor, 'independent', reviewedObject);
+  if (!command || command.needsConfirmation || !actor) return;
+  return { ...command.instruction, reviewedPerformer: 'subject' in actor ? 'owner' : 'implicit', ...(reviewedObject && { reviewedObject }) };
 }
 
 function selectWords(words: string) {
@@ -470,7 +556,7 @@ export function todoInstruction(action: string, quote: string, at: Date, timeZon
   return clarify();
 }
 
-function todoDestination(config: SourceConfiguration, { selector, summary = '', due, intent, actor }: TodoInstruction) {
+function todoDestination(config: SourceConfiguration, { selector, summary = '', due, intent, actor, reviewedPerformer }: TodoInstruction) {
   const sources = config.entries.filter(s => s.domain === 'todo');
   const mappings = config.mappings.filter(m => m.domain === 'todo');
   const topic = summary.replace(/ +/gu, '');
@@ -510,7 +596,7 @@ function todoDestination(config: SourceConfiguration, { selector, summary = '', 
         // An unregistered label is not evidence of the actor. For an
         // implicit subject only an existing direct imperative can precede it.
         if (actor && 'verb' in actor && taskVerb(summary) !== actor.verb) return clarify();
-        if (!codeWithSelf) checkTitle(summary, due !== undefined, undefined, actor);
+        if (!reviewedPerformer && !codeWithSelf) checkTitle(summary, due !== undefined, undefined, actor);
       }
       return [...ids][0]!;
     }

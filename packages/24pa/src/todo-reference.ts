@@ -9,11 +9,11 @@ import type { SourceTarget } from './source-registry.js';
 import { frozenTarget } from './source-write-proof.js';
 import { todoObservation, type TodoObservation } from './source-todo-version.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
-import { bindTodoInstruction, personalTodoEvidence, todoInstruction, type TodoInstruction } from './todo-instruction.js';
+import { bindTodoInstruction, replayPersonalTodo, todoInstruction, type TodoInstruction } from './todo-instruction.js';
 import { selectTodo, todoLine, todoLocator, todoPeople, type TodoPage } from './todo-page.js';
 import { todoPlatform } from './todo-selector.js';
 import { wecomWallTime } from './wecom.js';
-import { authorizeWorkAction } from './work-authorization.js';
+import { authorizeWorkAction, writeBasisInItem } from './work-authorization.js';
 import { quotedWork, singleWrite, verifiedRegistration, type ReferenceContext } from './work-reference.js';
 import { WeixinReference } from './weixin-reference.js';
 
@@ -37,9 +37,11 @@ export function todoGrant(mandate: WorkMandate, action: string, trigger: Trigger
   const instruction = grant.todoInstruction, reference = grant.todoReference;
   if (instruction?.action !== action || (action === 'task_create' ? !!reference : reference?.sourceTarget.sourceId !== sourceId))
     throw uncertain();
+  if (instruction.reviewedPerformer !== undefined && (trigger.id !== mandate.ownerEvidence.triggerIds[0]
+    || !writeBasisInItem(trigger.text ?? '', mandate.ownerEvidence.ownerIntentRef, grant.basis))) throw uncertain();
   const quote = mandate.ownerEvidence.ownerIntentRef.quote;
   const expected = instruction.intent === 'create_self'
-    ? personalTodoEvidence(quote, trigger.occurred_at, instruction.timeZone, instruction.actor)?.instruction
+    ? replayPersonalTodo(quote, trigger.occurred_at, instruction)
     : todoInstruction(action, quote, trigger.occurred_at, instruction.timeZone, trigger.source);
   if (!isDeepStrictEqual(instruction, expected)) throw uncertain();
   return { grant, instruction, reference, sourceId, operationId };

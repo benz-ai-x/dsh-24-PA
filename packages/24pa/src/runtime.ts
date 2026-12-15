@@ -97,7 +97,6 @@ import { projectMeetingWorkId, isProjectMeetingWork, projectMeetingGrant, type P
 import { desktopBind, desktopRead, type DesktopScope } from './desktop-journal.js';
 import { desktopAction, desktopGrant, desktopOwnerInput, desktopRole, desktopWorkId, isDesktopWork, type DesktopApproval } from './desktop-work.js';
 import { ChangedWork, currentWork, panelSourceActions, workActions } from './ontology-business.js';
-import { planQuestionScope } from './accepted-plan-read.js';
 import { isPlanReadWork, planReadCompletion, planReadHold } from './accepted-plan-result.js';
 import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, isPilotPolicy, knownTenant, pilotPolicy } from './ontology-worker.js';
 import { WorkAttach, pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
@@ -2974,7 +2973,9 @@ export class PaRuntime {
             dedupScope: db.kind === 'sqlite' && expectedApp && event.kind === 'message'
               ? { app: expectedApp, tenant: knownTenant(event.tenantKey) ? event.tenantKey : null } : undefined,
             identityRejected: undefined, rejected: undefined, reservedNoteId: undefined },
-          planTimeZone: event.kind === 'message' && planQuestionScope(event.text) ? config.timeZone : undefined,
+          // The question is classified later, outside the receipt transaction.
+          // A queued message must never pick up a subsequent acceptance.
+          planTimeZone: event.kind === 'message' ? config.timeZone : undefined,
         });
         if (!inserted || config.mode !== 'feishu') return inserted;
         const tenantKey = event.tenantKey || 'unknown';

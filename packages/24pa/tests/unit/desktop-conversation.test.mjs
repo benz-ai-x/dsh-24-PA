@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { journey } from '../helpers/desktop-journey.mjs';
 import { DesktopConversation } from '../../lib/desktop-conversation.js';
 import { parseRequirement } from '../../lib/requirement.js';
-import { localDay } from '../../lib/desktop-intent.js';
+import { localDay, prepareDrafts } from '../../lib/desktop-intent.js';
 import { workspaceLedgerIdentity } from '../../lib/ledger-identity.js';
 import { SqliteDb } from '../../lib/sqlite.js';
 
@@ -533,4 +533,62 @@ it('修改时模型失败，旧范围失效。重试与独立读取共用同一�
   expect(proposal.steps.map(row => row.title)).toEqual(['calendar']);
   expect((await desk.readRequirement(scope,message)).queries).toEqual(['calendar']);
   expect(calls).toBe(3);
+});
+
+it.each([
+  ['后天改为明天开会', 'tomorrow', '明天', '后天', '2026-12-16'],
+  ['明天改为后天开会', 'day_after_tomorrow', '后天', '明天', '2026-12-17'],
+  ['明天开会，后天那次取消', 'tomorrow', '明天', '后天', '2026-12-16'],
+])('日期改口依照结构化的最终选择，后续会议承接日期而独立待办无截止 %s', (quote, day, dayQuote, old, expected) => {
+  const message = { id: randomUUID(), text: quote + '，然后讨论，再记个待办买米' };
+  const items = prepareDrafts([], message, [
+    { kind: 'event', title: '开会', quote, day, dayQuote, supersededDays: [old] },
+    { kind: 'event', title: '讨论', quote: '然后讨论' },
+    { kind: 'todo', title: '买米', quote: '再记个待办买米' },
+  ], '2026-12-15');
+  expect(items.map(item => item.date)).toEqual([expected, expected, undefined]);
+});
+
+it.each([
+  ['Asia/Shanghai', '2026-12-15T15:59:59Z', '2026-12-16'],
+  ['Asia/Shanghai', '2026-12-15T16:00:00Z', '2026-12-17'],
+  ['America/New_York', '2026-03-09T03:15:00Z', '2026-03-09'],
+  ['America/New_York', '2026-11-01T04:15:00Z', '2026-11-02'],
+])('跨午夜或夏令时变更以工作区当地日期核对改口 %s %s', (zone, instant, expected) => {
+  const quote = '后天改为明天 23:45 开会';
+  const [event] = prepareDrafts([], { id: randomUUID(), text: quote }, [
+    { kind: 'event', title: '开会', quote, day: 'tomorrow', dayQuote: '明天', supersededDays: ['后天'], time: '23:45' },
+  ], localDay(zone, new Date(instant)), 45);
+  expect(event.date).toBe(expected);
+  expect(event.end).toBeUndefined();
+});
+
+it('核对本地日期与最终选中的日期原话，待办标题中的日期不生成截止日', () => {
+  const quote = '12月17日改到12月16日开会';
+  const event = day => prepareDrafts([], { id: randomUUID(), text: quote }, [
+    { kind: 'event', title: '开会', quote, day, dayQuote: '12月16日', supersededDays: ['12月17日'] },
+  ], '2026-12-15');
+  for (const patch of [{ day: '2026-12-17' },
+    { day: '2026-02-16', dayQuote: '2月16日', supersededDays: ['12月17日'] }]) {
+    expect(() => prepareDrafts([], { id: randomUUID(), text: quote }, [
+      { kind: 'event', title: '开会', quote, ...patch },
+    ], '2026-12-15')).toThrow(/最终采用/);
+  }
+  expect(() => event('2026-12-17')).toThrow(/最终采用/);
+  expect(event('2026-12-16')[0].date).toBe('2026-12-16');
+  const title = '整理2026-12-12会议记录', text = '记个待办：' + title;
+  expect(prepareDrafts([], { id: randomUUID(), text }, [
+    { kind: 'todo', title, quote: text },
+  ], '2026-12-15')[0].date).toBeUndefined();
+});
+
+it('缺少日期取舍证据或与原话冲突时先澄清，不保存草稿', async () => {
+  const quote = '后天改为明天开会';
+  for (const patch of [{}, { dayQuote: '明天' }, { dayQuote: '今日', supersededDays: ['后天'] },
+    { dayQuote: '后天', supersededDays: ['明天'] }, { dayQuote: '明天', supersededDays: ['明天'] }]) {
+    await expect(say(quote, { action: 'desktop_prepare', drafts: [
+      { kind: 'event', title: '开会', quote, day: 'tomorrow', ...patch },
+    ] })).rejects.toThrow(/最终采用的日期/);
+    expect((await read()).items).toEqual([]);
+  }
 });

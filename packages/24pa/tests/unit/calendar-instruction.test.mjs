@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { calendarGrant } from '../../lib/calendar-reference.js';
 import { bindCalendarInstruction, calendarInstruction } from '../../lib/calendar-instruction.js';
 
 const received = new Date('2026-12-13T15:59:55Z');
@@ -112,4 +113,25 @@ it('缺时间、时长无预设、时间冲突、含糊或复合指令均先澄�
 
 it.each(['的计划作废', '这句话怎么写', '这段话的语法', '的事先搁置', '是假设', '只是举例', '已经取消', '视情况而定', '的决定已撤销', '这件事算了'])('含有转述、条件或失效声明「%s」时不把前半句授为创建', suffix => {
   expect(() => parse('calendar_create', '明天下午三点安排项目讨论' + suffix)).toThrow();
+});
+
+it('按原时区和预设时长重验日程主题。没有提取证据的旧授权沿用原规则', () => {
+  const quote = '明天下午三点安排碰头会';
+  const evidence = { intent: 'create_event', summary: '碰头会', selector: '', mapping: '' };
+  const shanghai = calendarInstruction('calendar_create', quote, received, zone, 45, source, evidence);
+  const newYork = calendarInstruction('calendar_create', quote, received, 'America/New_York', 45, source, evidence);
+  expect(shanghai).toMatchObject({ summary: '碰头会', start: '2026-12-14T07:00:00.000Z', durationMinutes: 45, defaultDuration: true });
+  expect(newYork).toMatchObject({ summary: '碰头会', start: '2026-12-14T20:00:00.000Z', durationMinutes: 45, defaultDuration: true });
+  const verify = (words, instruction) => {
+    const basis = { quote: words, start: 0, end: words.length };
+    return calendarGrant({ id: 'mandate', access: 'item', ownerEvidence: { ownerIntentRef: basis }, capabilities: [{
+      effect: 'write', kind: 'pa24', exactAction: true, name: 'calendar_create', targets: [{ sourceId: source.id, domain: 'calendar' }],
+      basis, instruction: structuredClone(instruction),
+    }] }, 'calendar_create', { occurred_at: received }).instruction;
+  };
+  expect(verify(create, original)).toEqual(original);
+  expect(verify(quote, shanghai)).toEqual(shanghai);
+  expect(verify(quote, newYork)).toEqual(newYork);
+  for (const creation of [undefined, null, { ...evidence, summary: '周会' }, { ...evidence, selector: source.name }, { ...evidence, mapping: 'IT' }])
+    expect(() => verify(quote, { ...shanghai, creation })).toThrow();
 });

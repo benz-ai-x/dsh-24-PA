@@ -9,7 +9,7 @@ import { fixture, join, writeFile } from '../helpers/runtime.mjs';
 import { installToolRuntime, executeTool } from '../helpers/tool-runtime.mjs';
 import { desktopCommit, desktopRead } from '../../lib/desktop-journal.js';
 import { desktopHandoff } from '../../lib/desktop-handoff.js';
-import { extractNote } from '../../lib/desktop-intent.js';
+import { extractNote, prepareDrafts } from '../../lib/desktop-intent.js';
 import { localDay } from '../../lib/calendar-time.js';
 import { readLedgerOwner } from '../../lib/repo/ledger.js';
 
@@ -213,9 +213,14 @@ it('无法核验晨报时，预览及确认保留脱敏诊断原文和双语提�
 });
 
 it('日程展示本人设置的默认时长。中英文共用确认凭据，切换语言会翻译错误和回执', async () => {
-  await desktopCommit(scope, { items: [{ ...event, title: 'Planning', defaultMinutes: 30 }],
-    origin: 'panel', requestId: randomUUID(), label: 'Update', expectedRevision: 1 });
-  const input = request(event, 2), en = { ...input, locale: 'en' };
+  const quote = '后天改为明天 16:00 安排 Planning 并同步到飞书';
+  const items = prepareDrafts([], { id: randomUUID(), text: quote }, [{
+    kind: 'event', quote, title: 'Planning', target: 'feishu', time: '16:00',
+    day: 'tomorrow', dayQuote: '明天', supersededDays: ['后天'],
+  }], '2099-12-13', 30);
+  expect(items[0].date).toBe('2099-12-14');
+  await desktopCommit(scope, { items, origin: 'chat', requestId: randomUUID(), label: 'Update', expectedRevision: 1 });
+  const input = request(items[0], 2), en = { ...input, locale: 'en' };
   const binding = vi.spyOn(f.rt.sourceRegistry, 'bind');
   const shown = await preview(input);
   expect(binding).toHaveBeenCalledTimes(1);

@@ -1,3 +1,4 @@
+import { scriptedCalendarModel } from '../helpers/calendar-intent.mjs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -56,6 +57,7 @@ async function received({ finished = false, wecom = false } = {}) {
   const { workspaceId } = await f.catalog();
   f.options.env.PA24_ROUTER_WORKSPACES = workspaceId;
   await f.restart();
+  scriptedCalendarModel(f);
   await ownerMessage(f, EVENT_E, create);
   const original = await accept(f, 1, EVENT_E, create, 'calendar_create');
   const parent = finished ? await f.finishWork(original.workId) : original.receipt;
@@ -236,6 +238,7 @@ it('合并回执的取消请求必须重读最后一次澄清的原文，不能�
   f.options.env.PA24_ROUTER_WORKSPACES = workspaceId;
   await f.restart();
   const other = '列出今天到期的待办';
+  scriptedCalendarModel(f);
   await ownerMessage(f, EVENT_E, create + '，再' + other);
   const { call } = await leadTurn(f);
   const result = await call('pa24_route', { items: [

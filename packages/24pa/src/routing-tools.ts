@@ -22,11 +22,12 @@ import { captureWorkOwnerInput } from './work-owner-input.js';
 import { skillHash } from './skill-package.js';
 import { wordCount } from './word-count.js';
 import { PLAN_ITEM_CRITERIA, WORKER_PROMPTS } from './prompts.js';
-import { mixedCalendarTarget, type MixedRequest } from './plan-calendar-read.js';
-import { planRoutingLimit, planQuestionScope, pinAcceptedItems } from './accepted-plan-read.js';
+import { ownerReadTarget, checkWritePartition, readForItem, readIntents, type OwnerRead, type ReadScope } from './plan-calendar-read.js';
+import { pinAcceptedItems } from './accepted-plan-read.js';
 import { evidenceTools, weixinCapability } from './ontology-worker.js';
 import { ROLE_TOOLS } from './local-tool-access.js';
-import { assertDirectCalendarWords, calendarInstruction, namedCalendarSource } from './calendar-instruction.js';
+import { assertDirectCalendarWords, calendarInstruction } from './calendar-instruction.js';
+import { extractCalendarCreation, namedCalendarSource, type CalendarCreation } from './calendar-intent.js';
 import { resolvePersonalTodo, TodoConfirmation } from './todo-intent.js';
 import { todoInstruction, todoSource, type TodoInstruction } from './todo-instruction.js';
 import type { TodoReference } from './todo-reference.js';
@@ -133,6 +134,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 /** What one routed item may touch, as its decision says (#350): the platform writes the owner's words asked
  * for, each on the words themselves; the registered source per domain that the item concerns. */
 export interface ItemAccess {
+  readOnly?: SourceDomain;
   writes: Array<{ domain: SourceDomain; basis: OwnerIntentRef; action?: string } & Pick<CapabilityGrant, 'instruction' | 'reference' | 'todoInstruction' | 'todoReference'>>;
   targets: Partial<Record<SourceDomain, string>>;
 }
@@ -152,9 +154,10 @@ export function itemCapabilities(declared: CapabilityGrant[], access: ItemAccess
       ...(row.identity_key ? { identityKey: row.identity_key } : {}) };
   };
   const limited = !!(access.targets.calendar || access.targets.todo);
-  return declared.flatMap((capability): CapabilityGrant[] => {
+  const capabilities = declared.flatMap((capability): CapabilityGrant[] => {
     if (capability.kind !== 'pa24') return [];
     const scope = workActionTarget(capability.name);
+    if (access.readOnly && (scope?.domain !== access.readOnly || scope.effect !== 'read' || capability.effect !== 'read')) return [];
     if (!scope) return itemReadAllowed(capability.name, limited) ? [{ ...capability, effect: 'read' }] : [];
     if (scope.effect === 'read') return access.targets[scope.domain] ? [{ ...capability, targets: [target(scope.domain, 'read')] }] : [capability];
     const write = access.writes.find(entry => entry.domain === scope.domain && (entry.action === undefined || entry.action === capability.name));
@@ -163,6 +166,9 @@ export function itemCapabilities(declared: CapabilityGrant[], access: ItemAccess
       ...(write.todoInstruction && { todoInstruction: write.todoInstruction }), ...(write.todoReference && { todoReference: write.todoReference }),
       ...(write.instruction && { instruction: write.instruction }), ...(write.reference && { reference: write.reference }) }];
   });
+  if (access.readOnly === 'todo' && !capabilities.length) throw new Error('当前没有待办查询权限。');
+  if (access.readOnly === 'calendar' && !capabilities.some(c => c.name === 'calendar_query')) throw new Error('当前没有日历查询权限。');
+  return capabilities;
 }
 
 /** What a professional role is granted to one item routed by `pa24_route` (#350): what the role definition
@@ -176,21 +182,15 @@ export function itemGrant(roleDef: WorkerRoleDefinition, access: ItemAccess, sou
 /** The owner's words an item rests on, whichever row shape it is read from. */
 const quoteOf = (item: { ownerIntentRef?: OwnerIntentRef; owner_intent_ref?: OwnerIntentRef }) => (item.ownerIntentRef ?? item.owner_intent_ref)!.quote;
 
-/** A decision cannot crop a negative or quoted instruction out of a larger message,
- * or grant a second item authority over the same words. Unclear requests need clarification. */
-function checkWriteWords(message: string, intent: OwnerIntentRef, basis: OwnerIntentRef, items: RoutingItemRow[],
-  checkOtherCreation: (quote: string) => void) {
+/** Validate the pinned spans before reading any one request. Each creation
+ * is reviewed in its own domain with the complete message as context. */
+function checkWriteWords(message: string, intent: OwnerIntentRef, basis: OwnerIntentRef, items: RoutingItemRow[]) {
   if (basis.start !== intent.start || basis.end !== intent.end) throw new Error('请逐字引用本项完整原话。');
   let end = 0;
   for (const span of items.map(row => row.owner_intent_ref).sort((a, b) => a.start - b.start)) {
     const gap = message.slice(end, span.start);
-    // Each other clause must stand alone. A request to inspect text, a condition
-    // or a stray time/reminder cannot become a separate read to authorize the rest.
-    if (span.start !== intent.start) {
-      const read = /^(?:请|帮我|再|同时|然后|另外)*(?:查(?:询|看|一下)?|看(?:看|一下)?|列出|显示|找出|核对|获取)(?:我|团队|个人|飞书|企微|今天|明天|后天|本周|这周|上午|下午|晚上|到期|未完成|全部|所有|的)*(?:待办|日程|日历|会议|安排)$/u;
-      if (!read.test(span.quote.replace(/\s+/gu, ''))) checkOtherCreation(span.quote);
-    }
-    if (span.start < end || (end > 0 && !gap) || !/^[\s，,。；;]*(?:再|然后|和|并且?|另外|同时)?\s*$/u.test(gap))
+    if (span.start < end || !writeBasisInItem(message, span, span)
+      || (end > 0 && !gap) || !/^[\s，,。；;]*(?:再|然后|和|并且?|另外|同时)?\s*$/u.test(gap))
       throw new Error('请分清各项原话，不能重叠或截去上下文。');
     end = span.end;
   }
@@ -198,19 +198,14 @@ function checkWriteWords(message: string, intent: OwnerIntentRef, basis: OwnerIn
 }
 
 /** Explicit calendar first, then a unique project/company mapping, then the configured default. */
-function calendarSource(quote: string, sources: SourceConfiguration, requested?: string, referenced?: string) {
+function calendarSource(sources: SourceConfiguration, target: CalendarCreation | string, requested?: string) {
   const calendars = sources.entries.filter(row => row.domain === 'calendar').map(({ id, name }) => ({
     id, name, mappings: sources.mappings.filter(m => m.domain === 'calendar' && m.sourceId === id).map(({ kind, name }) => ({ kind, name })),
   }));
-  const sourceId = referenced ?? namedCalendarSource(quote, calendars);
+  const sourceId = typeof target === 'string' ? target : namedCalendarSource(target, calendars);
   const { source } = selectSource(sources, 'calendar', { sourceId });
   if (requested && requested !== source.id) throw new Error('所选日历与主人指定的来源、映射或默认日历不符。');
-  const chosen = calendars.find(row => row.id === source.id)!;
-  // A named calendar takes precedence. Keep the topic vocabulary separate from
-  // its selectors, so a project name can describe the meeting without granting its calendar.
-  const topicNames = referenced ? [] : calendars.filter(row => row !== chosen).flatMap(row =>
-    row.mappings.map(m => m.name).filter(name => quote.includes(name)));
-  return topicNames.length ? { ...chosen, topicNames } : chosen;
+  return calendars.find(row => row.id === source.id)!;
 }
 
 /** The two tools the Lead has for new work (#349), over one acceptance interface. `pa24_route` names the items
@@ -223,27 +218,40 @@ export class RoutingTools {
   /** The isolated entry is off: neither tool routes. */
   private entry(): RoutingEntry | null { return this.deps.entry(); }
 
-  /** Both entry points persist the same item grant on an independent
-   * calendar read. The compatibility path normally uses a role grant. */
-  private async mixedCalendarGrant(request: MixedRequest, role: WorkerRoleDefinition | null,
-    actions: readonly string[], decision?: RouteDecisionInput) {
-    const entry = this.entry()!;
-    if (entry.db.kind !== 'sqlite') return null;
-    const limit = planRoutingLimit(request.message, quoteOf(request.item), request.item.role, actions);
-    if (!limit) return null;
-    if (limit === 'clarify' || !role || decision?.writes !== undefined)
-      throw new Error('核对采纳项需要完整引用本人的问题，请用 pa24_route 指定只读范围。');
+  /** One independent interpretation for this batch. Do not call the model
+   * on replay, at receipt, or for a single separately checked pilot write. */
+  private readRequest(event: RoutedEvent) {
+    const message = event.trigger.text ?? '';
+    const interpret = async () => {
+      const config = this.deps.config()!;
+      const assertCurrent = await this.guardInterpretation(event, config.timeZone, effectiveSources(config), '查询');
+      const parts = await readIntents(this.deps.interpretRequirement, message);
+      return { parts, assertCurrent };
+    };
+    let pending: ReturnType<typeof interpret> | undefined;
+    return async (partition = false) => {
+      if (this.entry()!.db.kind !== 'sqlite') return;
+      if (event.trigger.source !== 'feishu' && !(partition && event.trigger.source === 'weixin')) return;
+      const { parts, assertCurrent } = await (pending ??= interpret());
+      await assertCurrent();
+      return parts;
+    };
+  }
+
+  /** The same action and source limits apply to a professional role and a
+   * managed Skill. Mixed plan questions stay with the professional role. */
+  private readAccess(scope: ReadScope, role: string, sources: SourceConfiguration, decision?: RouteDecisionInput): ItemAccess | null {
+    const request: OwnerRead | undefined = scope.calendar ?? scope.todoRead;
+    if (!request) return null;
+    const domain = scope.calendar ? 'calendar' : 'todo';
+    const worker = scope.calendar ? 'calendar' : 'tasks';
+    if ((role !== worker && !(role === 'skill' && request.allowSkill)) || decision?.writes !== undefined)
+      throw new Error('本项仅限查询，请用 pa24_route 分派给 ' + worker + '，不得附带写操作。');
     const requested = decision?.targets;
-    if (requested !== undefined && (!isRecord(requested) || Object.keys(requested).some(key => key !== 'calendar')))
-      throw new Error('本项只可用 pa24_route 指定日历来源。');
-    const sources = effectiveSources(this.deps.config()!);
-    const calendar = mixedCalendarTarget(request, sources, requested?.calendar);
-    const grant = itemGrant(role, { writes: [], targets: calendar ? { calendar } : {} }, sources,
-      calendar ? await entry.repos.sources.list() : []);
-    grant.capabilities = grant.capabilities.filter(c => c.kind === 'pa24' && c.effect === 'read'
-      && ['calendar_busy', 'calendar_query'].includes(c.name));
-    if (!grant.capabilities.some(c => c.name === 'calendar_query')) throw new Error('当前没有日历查询权限。');
-    return grant;
+    if (requested !== undefined && (!isRecord(requested) || Object.keys(requested).some(key => key !== domain)))
+      throw new Error('本项只可用 pa24_route 指定同一业务的来源。');
+    const target = ownerReadTarget(domain, request, sources, requested?.[domain]);
+    return { readOnly: domain, writes: [], targets: target ? { [domain]: target } : {} };
   }
 
   /** What the calling turn consumed through the isolated entry, or null where it consumed nothing of the kind. */
@@ -288,7 +296,8 @@ export class RoutingTools {
     }
     if (args.decisions?.length) {
       answer.results = [];
-      for (const decision of args.decisions) answer.results.push(await this.decide(event, turn, decision));
+      const read = this.readRequest(event);
+      for (const decision of args.decisions) answer.results.push(await this.decide(event, turn, decision, read));
       answer.receipt = (await entry.receipts.ofTurn(event.inbox.event_id, turn.turn))?.text ?? null;
     }
     if (args.revokes?.length) {
@@ -324,11 +333,16 @@ export class RoutingTools {
     if (item.role !== String(args.worker)) throw new Error(`这一项分派给「${item.role}」，与委派的 Worker「${args.worker}」不一致；请用 pa24_route 改选，或委派对应的 Worker。`);
     if (item.role === 'skill') throw new Error('内联任务 skill 暂不经隔离消息入口委派：请在本地24私助会话办理。');
     const checked = await this.deps.checkDelegation(args, agent, role);
-    const restricted = await this.mixedCalendarGrant({ message: event.trigger.text ?? '', item, items },
-        checked.roleDef, Object.keys(checked.roleDef.actions));
+    const parts = await this.readRequest(event)();
+    const scope = parts ? readForItem(parts, item.owner_intent_ref, Object.keys(checked.roleDef.actions)) : {};
+    const sources = effectiveSources(this.deps.config()!);
+    if (scope.writeDomain && item.role !== (scope.writeDomain === 'todo' ? 'tasks' : 'calendar'))
+      throw new Error('交办类型与原话不一致，请用 pa24_route 重新分派。');
+    const restricted = this.readAccess(scope, item.role, sources);
     const evaluation = await this.currentEvaluation(event);
     const workId = `pa24-work-${item.role}-${randomUUID()}`;
-    const grant = restricted ?? roleGrant(checked.roleDef);
+    const grant = restricted ? itemGrant(checked.roleDef, restricted, sources, Object.keys(restricted.targets).length ? await repos.sources.list() : [])
+      : roleGrant(checked.roleDef);
     // The acceptance, what follows it and its line of the merged receipt are one write, as decide's are: an item
     // is never on record as accepted without them, nor left queued with its line missing and its follow-up steps
     // not made — a step that fails, or a process lost in between, leaves nothing for a later start to start or a
@@ -420,17 +434,23 @@ export class RoutingTools {
     return states;
   }
 
-  private async personalTodo(event: RoutedEvent, basis: OwnerIntentRef, timeZone: string, sources: SourceConfiguration) {
+  /** A tool-free model read may outlive the original evaluation or its configuration. */
+  private async guardInterpretation(event: RoutedEvent, timeZone: string, sources: SourceConfiguration, kind: '日程' | '待办' | '查询') {
     const evaluation = await this.currentEvaluation(event);
     const before = structuredClone(sources);
-    return resolvePersonalTodo(this.deps.interpretRequirement, { message: event.trigger.text ?? '', item: basis.quote,
-      at: event.trigger.occurred_at, timeZone, sources }, async () => {
+    return async () => {
       const active = await this.currentEvaluation(event);
       const config = this.deps.config();
-      if (!config || !this.deps.pilot?.() || active.id !== evaluation.id || config.timeZone !== timeZone
+      if (!config || (kind !== '查询' && !this.deps.pilot?.()) || active.id !== evaluation.id || config.timeZone !== timeZone
         || !isDeepStrictEqual(before, effectiveSources(config)))
-        throw new Error('分派或清单配置已变化，请重新确认本次待办。');
-    });
+        throw new Error(`分派或${kind === '日程' ? '日历' : kind === '待办' ? '清单' : '来源'}配置已变化，请重新确认本次${kind}。`);
+    };
+  }
+
+  private async personalTodo(event: RoutedEvent, basis: OwnerIntentRef, timeZone: string, sources: SourceConfiguration) {
+    const assertCurrent = await this.guardInterpretation(event, timeZone, sources, '待办');
+    return resolvePersonalTodo(this.deps.interpretRequirement, { message: event.trigger.text ?? '', item: basis.quote,
+      at: event.trigger.occurred_at, timeZone, sources }, assertCurrent);
   }
 
   /** What the decision says the item may touch (#350), checked before anything is accepted, for an item of
@@ -438,7 +458,7 @@ export class RoutingTools {
    * are; a target is a registered source of its domain, by id or name. An executor with no platform write in a
    * domain is not granted one. */
   private async itemAccess(event: RoutedEvent, intent: OwnerIntentRef, sources: SourceConfiguration, executor: { name: string; actions: readonly string[] }, decision: RouteDecisionInput,
-    items: RoutingItemRow[]): Promise<ItemAccess> {
+    items: RoutingItemRow[], read: ReturnType<RoutingTools['readRequest']>): Promise<ItemAccess> {
     if (decision.writes === undefined && decision.targets === undefined) return { writes: [], targets: {} };
     if (decision.targets !== undefined && !isRecord(decision.targets)) throw new Error('targets 须为字段映射：按业务域写来源 ID 或名称，如 {"calendar":"team-calendar"}。');
     if (decision.writes !== undefined && !Array.isArray(decision.writes)) throw new Error('writes 须为数组：每项写 domain（calendar 或 todo）和主人要求改动的那句原话 quote。');
@@ -461,11 +481,15 @@ export class RoutingTools {
         const basis = locateOwnerWords(message, raw.quote, raw.occurrence);
         if (!writeBasisInItem(message, intent, basis)) throw new Error('引用须完整落在本项原话内，不能借用另一项的文字。');
         if (pilot) {
+          checkWriteWords(message, intent, basis, items);
+          if (items.length > 1) {
+            const parts = await read(true);
+            if (!parts) throw new Error('请逐项确认每个写动作。');
+            checkWritePartition(parts, items, intent, raw.domain);
+          }
           const timeZone = this.deps.config()!.timeZone;
           const createTodo = raw.domain === 'todo' && raw.action === 'task_create';
-          if (!createTodo) assertDirectCalendarWords(message.replace(/待办(事项)?[：:]/gu, '待办 '));
-          checkWriteWords(message, intent, basis, items, quote => calendarInstruction('calendar_create', quote,
-            event.trigger.occurred_at, timeZone, sources.meetingDurationMinutes, calendarSource(quote, sources)));
+          if (!createTodo && raw.action !== 'calendar_create') assertDirectCalendarWords(message.replace(/待办(事项)?[：:]/gu, '待办 '));
           if (typeof raw.action !== 'string' || !executor.actions.includes(raw.action)) throw new Error('本项须明确指定可执行的写动作 action。');
           if (raw.domain === 'todo') {
             const instruction = createTodo
@@ -481,11 +505,18 @@ export class RoutingTools {
           if (raw.domain !== 'calendar'
             || !['calendar_create', 'calendar_update', 'calendar_cancel', 'calendar_reminders'].includes(raw.action))
             throw new Error('本项须明确指定可执行的写动作 action。');
-          const reference = raw.action === 'calendar_create' ? undefined : await this.deps.reference?.(event.trigger);
-          if (raw.action !== 'calendar_create' && !reference) throw new Error('请引用要变更的那一场日程的回执。');
-          if (reference && targets.calendar && targets.calendar !== reference.sourceId) throw new Error('目标日历与原日程不符。');
-          const source = calendarSource(basis.quote, sources, targets.calendar, reference?.sourceId);
-          const instruction = calendarInstruction(raw.action, basis.quote, event.trigger.occurred_at, timeZone, sources.meetingDurationMinutes, source);
+          let evidence: CalendarCreation | undefined, reference: CalendarReference | undefined;
+          if (raw.action === 'calendar_create') {
+            const assertCurrent = await this.guardInterpretation(event, timeZone, sources, '日程');
+            evidence = await extractCalendarCreation(this.deps.interpretRequirement, message, basis.quote);
+            await assertCurrent();
+          } else {
+            reference = await this.deps.reference?.(event.trigger);
+            if (!reference) throw new Error('请引用要变更的那一场日程的回执。');
+            if (targets.calendar && targets.calendar !== reference.sourceId) throw new Error('目标日历与原日程不符。');
+          }
+          const source = calendarSource(sources, evidence ?? reference!.sourceId, targets.calendar);
+          const instruction = calendarInstruction(raw.action, basis.quote, event.trigger.occurred_at, timeZone, sources.meetingDurationMinutes, source, evidence);
           targets.calendar = source.id;
           writes.push({ domain: raw.domain, basis, action: raw.action, instruction, reference });
         } else {
@@ -510,7 +541,8 @@ export class RoutingTools {
     return roleDef;
   }
 
-  private async decide(event: RoutedEvent, turn: RoutedTurn, decision: RouteDecisionInput): Promise<RouteResult> {
+  private async decide(event: RoutedEvent, turn: RoutedTurn, decision: RouteDecisionInput,
+    read: ReturnType<RoutingTools['readRequest']>): Promise<RouteResult> {
     const quote = typeof decision.quote === 'string' ? decision.quote : '';
     try {
       const entry = this.entry()!, { router, repos } = entry;
@@ -533,10 +565,7 @@ export class RoutingTools {
       if (!skill && (decision.skill !== undefined || decision.parameters !== undefined)) throw new Error(`这一项分派给专业 Worker「${item.role}」：skill 和 parameters 只用于 role 为 skill 的分派项。`);
       if (skill && decision.parameters !== undefined && !isRecord(decision.parameters)) throw new Error('parameters 须为字段映射。');
       const roleDef = skill ? null : this.role(item);
-      const planRead = planQuestionScope(event.trigger.text);
-      if (decision.read !== planRead || (planRead && planQuestionScope(event.trigger.text, quote) !== planRead))
-        throw new Error('请逐字引用本人核对今天采纳首项或全部重点的完整问题，并选择对应范围。');
-      if (decision.read !== undefined && (!planRead || entry.db.kind !== 'sqlite' || item.role !== 'calendar'
+      if (decision.read !== undefined && (entry.db.kind !== 'sqlite' || item.role !== 'calendar'
         || !Object.hasOwn(roleDef!.actions, 'accepted_item_evidence') || decision.writes !== undefined || decision.targets !== undefined)) {
         throw new Error('核对采纳项仅限 SQLite 逐项分派入口的 calendar，不能同时指定写入或其他来源。');
       }
@@ -545,11 +574,15 @@ export class RoutingTools {
       const dispatch = skill ? await this.deps.skillDispatch(String(decision.skill).trim(), decision.parameters, event.trigger.session_id) : null;
       const executor = roleDef ? { name: roleDef.name, actions: Object.keys(roleDef.actions) }
         : { name: String(decision.skill).trim(), actions: dispatch!.capabilities.map(capability => capability.name) };
+      const pilotWrite = this.deps.pilot?.() && Array.isArray(decision.writes) && decision.writes.length;
+      const parts = pilotWrite ? undefined : await read();
+      const scope = parts ? readForItem(parts, item.owner_intent_ref, executor.actions, decision.read) : {};
+      const { planRead } = scope;
       const sources = effectiveSources(this.deps.config()!);
-      const restricted = planRead ? null : await this.mixedCalendarGrant({ message: event.trigger.text ?? '', item, items },
-        roleDef, executor.actions, decision);
-      const access: ItemAccess = restricted ? { writes: [], targets: {} }
-        : await this.itemAccess(event, item.owner_intent_ref, sources, executor, decision, items);
+      const access = this.readAccess(scope, item.role, sources, decision)
+        ?? await this.itemAccess(event, item.owner_intent_ref, sources, executor, decision, items, read);
+      if (parts && access.writes.some(write => write.domain !== scope.writeDomain))
+        throw new Error('写入的业务类型与本人原话不一致。');
       if (typeof decision.line !== 'string' || !decision.line.trim()) throw new Error('接纳需要一行回执（line）：用一句话说明将为这件事做什么。');
       const line = decision.line.trim();
       const evaluation = await this.currentEvaluation(event);
@@ -558,7 +591,7 @@ export class RoutingTools {
       if (!preview.withinLimit) throw new Error(`合并接纳回执最多 ${preview.limit} 词（加上这一行是 ${preview.words} 词），请把各行删短。`);
       // What the acceptance fixes: the role's grant narrowed to this item, or the Skill's declared actions narrowed to it.
       const registrations = access.writes.length || Object.keys(access.targets).length ? await repos.sources.list() : [];
-      const grant = restricted ?? (roleDef ? itemGrant(roleDef, access, sources, registrations) : null);
+      const grant = roleDef ? itemGrant(roleDef, access, sources, registrations) : null;
       if (weixin && grant) {
         grant.tools = grant.tools.filter(tool => ROLE_TOOLS.worker!.includes(tool));
         grant.capabilities = grant.capabilities.filter(capability => weixinCapability(item.role, capability));

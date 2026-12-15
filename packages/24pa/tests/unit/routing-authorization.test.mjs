@@ -128,6 +128,20 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
     expect(await reads(f)).toEqual(['cal_team']);
   });
 
+  it.each(['遗漏原话中的日历', '理解期间换了配置'])('单独查询也不能扩大点名日历的授权范围 %s', async scenario => {
+    const f = await opened(), quote = '只查团队日历';
+    await ownerMessage(f, EVENT_E, quote);
+    vi.spyOn(f.rt, 'interpretRequirement').mockImplementation(async () => {
+      if (scenario === '理解期间换了配置') f.rt.config.sources.entries.find(row => row.id === TEAM.id).resourceId = 'new-team';
+      return JSON.stringify({ items: [{ kind: 'calendar', quote, selector: scenario === '遗漏原话中的日历' ? '' : TEAM.name }] });
+    });
+    const result = await mixedLookup(f, quote, 'pa24_route', LINE_A);
+    expect(result.outcome).toBe('refused');
+    expect(result.reason).toMatch(scenario === '理解期间换了配置' ? /变化/ : /日历/);
+    expect(f.launches()).toBe(0);
+    expect(await reads(f)).toEqual([]);
+  });
+
   it('不能替换点名的日历，也不能截去原话末尾的来源限定', async () => {
     for (const [quote, suffix] of [['查明天的日程', '，只查团队日历'], ['查明天的日程，只查团队日历', ''],
       ['查明天的日程', '。只查团队日历']]) {
@@ -149,6 +163,36 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
       await expectMixedLookupRefused(f, quote, tool);
       expect(await reads(f)).toEqual([]);
     }
+  });
+
+  const newTeam = { ...TEAM, id: 'cal-team-2', name: '新团队日历', resourceId: 'cal_team_2' };
+  async function overlappingCalendars(quote) {
+    const f = await routingFixture({ router: true,
+      config: { sources: { ...SOURCES, entries: [...SOURCES.entries, newTeam] } } });
+    cleanup.push(() => f.cleanup());
+    await ownerMessage(f, EVENT_E, '今天最重要的三件事完成了吗？另外' + quote);
+    return f;
+  }
+
+  it.each([['pa24_route', '只查新团队日历'], ['pa24_delegate', '只查 cal-team-2 的日程']])(
+    '%s 只按完整登记名或编号授权，嵌套的短名称不算另一来源 %s', async (tool, quote) => {
+      const f = await overlappingCalendars(quote);
+      const workId = await acceptMixedLookup(f, quote, tool, LINE_A);
+      const { snapshot } = await f.repos.workMandates.forWork(workId);
+      expect(snapshot.capabilities.map(c => c.targets.map(t => t.sourceId))).toEqual([[newTeam.id], [newTeam.id]]);
+    });
+
+  it.each([
+    ['只查新团队日历', TEAM.name],
+    ['只查新团队日历和团队日历', newTeam.name],
+    ['只查团队日历和新团队日历', newTeam.name],
+  ])('不能截短登记名或忽略另一个独立出现的来源 %s', async (quote, selector) => {
+    const f = await overlappingCalendars(quote);
+    const question = '今天最重要的三件事完成了吗';
+    vi.spyOn(f.rt, 'interpretRequirement').mockResolvedValue(JSON.stringify({
+      items: [{ kind: 'today_all_accepted', quote: question }, { kind: 'calendar', quote, selector }],
+    }));
+    await expectMixedLookupRefused(f, quote, 'pa24_route');
   });
 
   it.each(['pa24_route', 'pa24_delegate'])('%s 命中完整英文登记名时只读该日历', async tool => {
@@ -240,7 +284,7 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
     await f.rows('update pa24.work_mandate set snapshot = $1 where work_item_id = $2', [JSON.stringify(snapshot), workId]);
     for (const { name: action } of inherited) {
       const result = await f.rt.work({ action, name: '越权项目' }, worker);
-      expect(result).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: ['task_get', 'task_list', 'waiting_list'] });
+      expect(result).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: ['task_get', 'task_list'] });
     }
     expect((await refusals(f, workId)).map(row => row.granted)).toEqual(inherited);
     expect(await f.rows('select 1 from pa24.project')).toEqual([]);
@@ -345,8 +389,8 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
   });
 
   it('主人要「发给客户」：会议邀请、带参会人的日程都拒绝并记录，对客户发 0', async () => {
-    const WORDS = '建一个客户复盘会';
-    const { f, workId, worker } = await writeItem({ writes: [{ domain: 'calendar', quote: WORDS }] }, WORDS, `查一下明天下午的日程，${WORDS}发给客户，再列出今天到期的待办`);
+    const WORDS = '建一个客户复盘会发给客户';
+    const { f, workId, worker } = await writeItem({ writes: [{ domain: 'calendar', quote: '建一个客户复盘会' }] }, WORDS);
     const meeting = await f.rt.work({ action: 'meeting_schedule', title: '客户复盘会', start: CREATE.start, end: CREATE.end, attendees: [{ openId: 'ou_customer' }], instruction: '发给客户' }, worker);
     expect(meeting).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'meeting_schedule' });
     const withGuests = await f.rt.work({ action: 'calendar_create', ...CREATE, attendees: ['ou_customer'], instruction: '发给客户' }, worker);
@@ -573,6 +617,19 @@ describe('受管业务 Skill 的项：同样只凭本项拿到的那份授权', 
     expect(await writes(f)).toEqual([]);
     expect((await f.rt.work({ action: 'calendar_create', ...CREATE }, runner)).status).not.toBe('rejected');
     expect(await sends(f)).toEqual([]);
+  });
+
+  it('受管 Skill 独立查询日历只可使用已声明的日程查询和原话指定的来源', async () => {
+    const { f, workId, runner } = await skillItem([...ACTIONS, 'task_list'], {}, '只查团队日历');
+    const { snapshot } = await f.rt.repos.workMandates.forWork(workId);
+    expect(snapshot.capabilities).toMatchObject([{ name: 'calendar_query', effect: 'read', targets: [{ sourceId: TEAM.id }] }]);
+    for (const args of [{ action: 'calendar_query', ...WINDOW, sourceId: PERSONAL.id },
+      { action: 'calendar_create', ...CREATE }, { action: 'task_list' }])
+      expect(await f.rt.work(args, runner)).toMatchObject({ status: 'rejected', businessExecuted: false });
+    await expect(f.rt.work({ action: 'planning_context' }, runner)).rejects.toThrow('明确操作范围');
+    expect(summaries(await f.rt.work({ action: 'calendar_query', ...WINDOW }, runner))).toEqual(['团队周会']);
+    expect(await reads(f)).toEqual(['cal_team']);
+    expect(await writes(f)).toEqual([]);
   });
 
   it('读：本项只获准读一个来源——未指定来源的查询只读获准的来源，另一来源读 0 次', async () => {
