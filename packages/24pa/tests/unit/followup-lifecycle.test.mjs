@@ -270,6 +270,18 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 周期与等待公开
     }
   });
 
+  it('混有旧规则的账本重开后保留原生日历备份，不重建事件或本地实例', async () => {
+    const created = await f.rt.work({ action: 'reminder_create', text: '日历提醒', afterSeconds: 300 }, await worker('reminders'));
+    const oldId = await legacyRule();
+    await reopen();
+    const listed = await f.rt.work({ action: 'reminder_list' }, await worker('reminders'));
+    expect(listed.rules).toContainEqual(expect.objectContaining({ ruleId: created.ruleId, eventId: created.eventId, status: 'delegated', nextDueAt: null }));
+    expect(listed.rules).toContainEqual(expect.objectContaining({ ruleId: oldId, status: 'stopped', nextDueAt: null }));
+    expect(listed.occurrences).toHaveLength(0);
+    expect(await journal('lark.json.events.jsonl')).toHaveLength(1);
+    expect(await f.rt.repos.outbox.recent()).toHaveLength(0);
+  });
+
   it('旧库重开保留已发送和结果未知的回执，按原实例查到最近 200 条以外的投递', async () => {
     const ruleId = await legacyRule({ status: 'completed' });
     for (const status of ['sent', 'unknown']) {
@@ -399,10 +411,9 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 周期与等待公开
 
   it('升级清理规则级旧通知，退役来源不阻断公开任务更新', async () => {
     const child = await worker('tasks'); const task = await f.rt.work({ action: 'task_create', summary: '旧来源' }, child);
-    const ruleId = await legacyRule({ taskGuid: task.guid });
+    const ruleId = await legacyRule({ taskGuid: task.guid, status: 'stopped' });
     await legacyOccurrence(ruleId, 'old-instance');
     for (const prefix of ['remindsrc', 'srccorr']) await f.rt.repos.outbox.enqueue({ dedupKey: `${prefix}:${ruleId}:fingerprint`, channel: 'feishu', target: 'owner', kind: 'text', content: { text: '旧来源通知' } });
-    await f.rt.repos.reminders.updateRule(ruleId, { status: 'stopped' });
     expect((await f.rt.maintenanceArchiveCheck()).externalPgReminders.reminderRules).toHaveLength(1);
     await reopen();
     expect((await f.rt.repos.outbox.recent()).every(row => row.status === 'expired')).toBe(true);
@@ -411,16 +422,22 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 周期与等待公开
     expect((await f.rt.repos.outbox.recent()).every(row => row.status === 'expired')).toBe(true);
   });
 
-  it('历史活动来源更正原子停止并入队，随后公开取消一并清理', async () => {
+  it('来源变更时停止旧规则，待发和已发实例各通知一次，公开取消一并清理', async () => {
     const child = await worker('tasks'), task = await f.rt.work({ action: 'task_create', summary: '原来源' }, child);
     const ruleId = await legacyRule({ taskGuid: task.guid });
+    await legacyOccurrence(ruleId, 'sent');
+    await f.rt.repos.reminders.updateOccurrence('sent', { status: 'sent' });
     await f.rt.work({ action: 'task_update', guid: task.guid, summary: '新来源' }, child);
     expect((await f.rt.repos.reminders.getRule(ruleId)).status).toBe('stopped');
-    expect((await f.rt.repos.outbox.recent())[0]).toMatchObject({ status: 'pending', dedup_key: expect.stringContaining(`remindsrc:${ruleId}:`) });
+    const notices = await f.rt.repos.outbox.recent();
+    expect(notices).toHaveLength(2);
+    for (const prefix of ['remindsrc', 'srccorr']) {
+      expect(notices).toContainEqual(expect.objectContaining({ status: 'pending', dedup_key: expect.stringContaining(`${prefix}:${ruleId}:`) }));
+    }
     const result = await f.rt.work({ action: 'reminder_cancel', ruleId }, await worker('reminders'));
-    expect(result.pendingCanceled).toBe(1); expect((await f.rt.repos.outbox.recent())[0].status).toBe('expired');
+    expect(result.pendingCanceled).toBe(2);
+    expect((await f.rt.repos.outbox.recent()).map(row => row.status)).toEqual(['expired', 'expired']);
   });
-
 
   it('来源更正目标解析晚于公开取消，业务更新收口但不新增通知', async () => {
     const child = await worker('tasks'), cancelChild = await worker('reminders');
