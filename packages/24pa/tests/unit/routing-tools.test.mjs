@@ -823,16 +823,28 @@ describe('受管业务 Skill 经 pa24_route 分派（#350）', () => {
   const SKILL_TEXT = '列出我今天到期的待办', LINE = '到期待办：列出今天到期的待办';
   /** A managed business Skill installed and enabled in the workspace, which then allows it — as an owner does,
    * by the Skill's name in extraBusinessSkills — and the Lead's turn open on one request. */
-  async function skillFixture(options) {
+  async function skillFixture(options, message = SKILL_TEXT) {
     const f = await opened();
     const skill = await managedSkill(f.rt.db, options);
     await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
-    await ownerMessage(f, E, SKILL_TEXT);
+    await ownerMessage(f, E, message);
     return { f, skill, ...await leadTurn(f) };
   }
   /** One request, read as an item for a managed business Skill, and what the Lead decides for it. */
   const route = (call, decision = {}) => call('pa24_route', {
     items: [{ quote: SKILL_TEXT, role: 'skill', title: '到期待办' }], decisions: [{ quote: SKILL_TEXT, line: LINE, ...decision }],
+  });
+
+  it.each([
+    [A + '，再', 'accepted'],
+    ['今天最重要的三件事完成了吗？另外', 'refused'],
+    ['今天采纳的第一项工作完成了吗？只看第一项。另外', 'refused'],
+  ])('受管 Skill 只在其他分项明确且不涉及采纳核对时读取待办 %s', async (prefix, outcome) => {
+    const { f, call, skill } = await skillFixture({ actions: ['calendar_query', 'task_list', 'task_create'] }, prefix + SKILL_TEXT);
+    const [result] = ok(await route(call, { skill: skill.entry.name })).results;
+    expect(result.outcome).toBe(outcome);
+    if (outcome === 'refused') expect(await counts(f)).toEqual(NOTHING);
+    else expect((await mandateOf(f, result.workId)).capabilities).toMatchObject([{ name: 'task_list', effect: 'read' }]);
   });
 
   it('分派项标为 skill、决定写明业务 Skill 名：接纳为同一交办上一条关联本决定与授权的 SkillRun，钉住启用版本与参数；完成标准取自 Skill 契约，授权是 Skill 声明的业务动作', async () => {
@@ -1019,6 +1031,36 @@ describe('pa24_route 按项授权（#350）：写授权落在主人原话上，�
       ({ name, effect: 'read', targets: [{ domain: 'todo', sourceId: 'list-inbox' }] })));
   });
 
+  it.each(['pa24_route', 'pa24_delegate'])('%s 只查研发清单，不能调换为个人清单或遗漏限定', async tool => {
+    const quote = '只查研发清单';
+    const team = { ...SOURCES.entries[2], id: 'list-team', name: '研发清单', purpose: 'project', resourceId: 'list_team' };
+    const sources = { ...SOURCES, entries: [...SOURCES.entries, team] };
+    const { f, call } = await setup({ stubLark: true, config: { sources } }, quote);
+    const model = vi.spyOn(f.rt, 'interpretRequirement').mockResolvedValueOnce(JSON.stringify({ items: [{ kind: 'todo_read', quote }] }));
+    const decide = targets => call('pa24_route', { decisions: [{ quote, line: LINE_B, targets }] });
+    ok(await call('pa24_route', { items: [{ ...ITEMS[1], quote }] }));
+    expect(ok(await decide()).results[0].outcome).toBe('refused');
+    expect(ok(await decide({ todo: 'list-inbox' })).results[0].outcome).toBe('refused');
+    expect(model).toHaveBeenCalledTimes(2);
+    expect(await counts(f)).toEqual(NOTHING);
+    const accepted = tool === 'pa24_route' ? ok(await decide()).results[0]
+      : ok(await call(tool, { worker: 'tasks', title: '研发待办', instruction: quote }));
+    expect(await grantsOf(f, accepted.workId)).toMatchObject(['task_get', 'task_list'].map(name =>
+      ({ name, effect: 'read', targets: [{ domain: 'todo', sourceId: team.id }] })));
+    expect(await f.rt.work({ action: 'task_list', sourceId: 'list-inbox' }, f.agents.get(accepted.workId)))
+      .toMatchObject({ status: 'rejected', businessExecuted: false });
+    expect(await f.larkCalls()).toEqual([]);
+  });
+
+  it('查一下纪要不能作为新建待办的原话依据', async () => {
+    const quote = '查一下纪要';
+    const { f, call } = await setup({ config: { sources: SOURCES } }, quote);
+    const { results } = ok(await call('pa24_route', { items: [{ ...ITEMS[1], quote }],
+      decisions: [{ quote, line: '记录待办', writes: [{ domain: 'todo', quote }] }] }));
+    expect(results[0].outcome).toBe('refused');
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
   it('主人原话要求改动的那一项：决定里用 writes 逐字引用那句原话，这一项才拿到该域的平台写授权——各带固定的目标与原话依据；没引用到的域仍然没有', async () => {
     const { f, call } = await routed();
     const decided = await decide(call, { writes: [{ domain: 'calendar', quote: ASKED }], targets: { calendar: '团队日历' } });
@@ -1172,4 +1214,14 @@ describe('pa24_route 按项授权（#350）：写授权落在主人原话上，�
     for (const action of ['task_create', 'project_create'])
       expect(await f.rt.work({ action }, f.agents.get(accepted.workId))).toMatchObject({ status: 'rejected', businessExecuted: false });
   });
+
+  it.each([[ASKED, 'calendar', 'calendar_create'], [invoice, 'tasks', 'task_create']])(
+    '非试点兼容委派仍按原角色接纳明确写入 %s', async (quote, worker, action) => {
+      const { f, call } = await setup({ config: { sources: SOURCES } }, quote);
+      ok(await call('pa24_route', { items: [{ quote, role: worker, title: '创建' }] }));
+      const { workId } = ok(await call('pa24_delegate', { worker, title: '创建', instruction: quote }));
+      const mandate = await mandateOf(f, workId);
+      expect(mandate.access).toBeUndefined();
+      expect(mandate.capabilities).toContainEqual({ kind: 'pa24', name: action, effect: 'write', recovery: 'ledger' });
+    });
 });

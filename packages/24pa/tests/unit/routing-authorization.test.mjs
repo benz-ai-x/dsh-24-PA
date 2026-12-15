@@ -389,8 +389,8 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
   });
 
   it('主人要「发给客户」：会议邀请、带参会人的日程都拒绝并记录，对客户发 0', async () => {
-    const WORDS = '建一个客户复盘会';
-    const { f, workId, worker } = await writeItem({ writes: [{ domain: 'calendar', quote: WORDS }] }, WORDS, `查一下明天下午的日程，${WORDS}发给客户，再列出今天到期的待办`);
+    const WORDS = '建一个客户复盘会发给客户';
+    const { f, workId, worker } = await writeItem({ writes: [{ domain: 'calendar', quote: '建一个客户复盘会' }] }, WORDS);
     const meeting = await f.rt.work({ action: 'meeting_schedule', title: '客户复盘会', start: CREATE.start, end: CREATE.end, attendees: [{ openId: 'ou_customer' }], instruction: '发给客户' }, worker);
     expect(meeting).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'meeting_schedule' });
     const withGuests = await f.rt.work({ action: 'calendar_create', ...CREATE, attendees: ['ou_customer'], instruction: '发给客户' }, worker);

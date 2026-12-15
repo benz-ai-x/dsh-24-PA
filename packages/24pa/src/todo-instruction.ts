@@ -7,7 +7,7 @@ import { assertWriteConsent } from './write-consent.js';
 import { todoPlatform } from './todo-selector.js';
 
 export type TodoActor = { subject: string } | { verb: string };
-export interface TodoObjectEvidence { text: string; head: string }
+export interface TodoObjectEvidence { text: string; head: string; attribute?: string }
 
 export interface TodoInstruction {
   action: 'task_create' | 'task_update' | 'task_complete';
@@ -431,26 +431,25 @@ function checkActor(summary: string, actor: TodoActor | undefined, label: TopicL
 }
 
 function checkReviewedCommand(quote: string, action: string, actor: TodoActor, object?: TodoObjectEvidence) {
-  // The two readings must agree on the entire object and its head noun.
-  // Nothing after that noun can be hidden inside a proposed title.
-  let modifierStart: number | undefined;
+  // Only a complete attributive word, independently quoted by both readers,
+  // can account for a marker inside it. The rest of the command stays intact.
+  let attribute: string | undefined;
   if (object !== undefined) {
-    if (!object || Object.keys(object).length !== 2 || ![object.text, object.head].every(
-      value => typeof value === 'string' && !!value && value.trim() === value)) return clarify();
-    const predicate = action.slice(0, -object.text.length).trimEnd();
-    if (!predicate || !action.endsWith(object.text) || !object.text.endsWith(object.head)
-      || ('verb' in actor && predicate !== actor.verb)) return clarify();
-    if (action === predicate + object.text && object.text.length - object.head.length > 1) {
-      modifierStart = quote.lastIndexOf(action) + predicate.length;
-    }
+    if (!object || Object.keys(object).length !== ('attribute' in object ? 3 : 2)
+      || !Object.values(object).every(value => typeof value === 'string' && value && value.trim() === value)) return clarify();
+    const { text, head } = object;
+    if (!text || !head || !action.endsWith(text) || !text.endsWith(head)) return clarify();
+    const predicate = action.slice(0, -text.length).trimEnd();
+    if (!predicate || ('verb' in actor && predicate !== actor.verb)) return clarify();
+    attribute = object.attribute;
+    if (attribute && (attribute.length < 2 || !text.endsWith(attribute + head)
+      || quote.indexOf(attribute) !== quote.lastIndexOf(attribute))) return clarify();
   }
-  assertWriteConsent(quote, modifierStart);
+  assertWriteConsent(quote, attribute);
   if ('verb' in actor) {
     const assignment = responsibility.exec(action.replace(/\s+/gu, ''));
-    // An explicit role in the predicate conflicts with the implicit actor.
-    // A role at the start of the independently matched object can describe it.
-    if (assignment && (assignment.index < actor.verb.length
-      || (assignment.index === actor.verb.length && !object?.text.startsWith(assignment[0])))) return clarify();
+    if (assignment && assignment.index <= actor.verb.length
+      && !(attribute && attribute !== assignment[0] && action.slice(assignment.index).startsWith(attribute))) return clarify();
     const words = segmenter.segment(action);
     for (const marker of action.matchAll(assignmentMarkers)) {
       if (words.containing(marker.index)?.segment === marker[0]) return clarify();

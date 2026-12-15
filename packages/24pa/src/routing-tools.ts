@@ -22,7 +22,7 @@ import { captureWorkOwnerInput } from './work-owner-input.js';
 import { skillHash } from './skill-package.js';
 import { wordCount } from './word-count.js';
 import { PLAN_ITEM_CRITERIA, WORKER_PROMPTS } from './prompts.js';
-import { calendarReadTarget, checkWritePartition, readForItem, readIntents, type CalendarRead } from './plan-calendar-read.js';
+import { ownerReadTarget, checkWritePartition, readForItem, readIntents, type OwnerRead, type ReadScope } from './plan-calendar-read.js';
 import { pinAcceptedItems } from './accepted-plan-read.js';
 import { evidenceTools, weixinCapability } from './ontology-worker.js';
 import { ROLE_TOOLS } from './local-tool-access.js';
@@ -238,16 +238,20 @@ export class RoutingTools {
     };
   }
 
-  /** Mixed plan questions stay with the calendar role. A standalone lookup
-   * can also use a business Skill under the very same action and source limits. */
-  private calendarReadAccess(request: CalendarRead, role: string, sources: SourceConfiguration, decision?: RouteDecisionInput): ItemAccess {
-    if ((role !== 'calendar' && !(role === 'skill' && request.standalone)) || decision?.writes !== undefined)
-      throw new Error('本项仅限日程查询，请用 pa24_route 分派给 calendar，不得附带写操作。');
+  /** The same action and source limits apply to a professional role and a
+   * managed Skill. Mixed plan questions stay with the professional role. */
+  private readAccess(scope: ReadScope, role: string, sources: SourceConfiguration, decision?: RouteDecisionInput): ItemAccess | null {
+    const request: OwnerRead | undefined = scope.calendar ?? scope.todoRead;
+    if (!request) return null;
+    const domain = scope.calendar ? 'calendar' : 'todo';
+    const worker = scope.calendar ? 'calendar' : 'tasks';
+    if ((role !== worker && !(role === 'skill' && request.allowSkill)) || decision?.writes !== undefined)
+      throw new Error('本项仅限查询，请用 pa24_route 分派给 ' + worker + '，不得附带写操作。');
     const requested = decision?.targets;
-    if (requested !== undefined && (!isRecord(requested) || Object.keys(requested).some(key => key !== 'calendar')))
-      throw new Error('本项只可用 pa24_route 指定日历来源。');
-    const calendar = calendarReadTarget(request, sources, requested?.calendar);
-    return { readOnly: 'calendar', writes: [], targets: calendar ? { calendar } : {} };
+    if (requested !== undefined && (!isRecord(requested) || Object.keys(requested).some(key => key !== domain)))
+      throw new Error('本项只可用 pa24_route 指定同一业务的来源。');
+    const target = ownerReadTarget(domain, request, sources, requested?.[domain]);
+    return { readOnly: domain, writes: [], targets: target ? { [domain]: target } : {} };
   }
 
   /** What the calling turn consumed through the isolated entry, or null where it consumed nothing of the kind. */
@@ -330,14 +334,14 @@ export class RoutingTools {
     if (item.role === 'skill') throw new Error('内联任务 skill 暂不经隔离消息入口委派：请在本地24私助会话办理。');
     const checked = await this.deps.checkDelegation(args, agent, role);
     const parts = await this.readRequest(event)();
-    const { calendar, todoRead, writeDomain } = parts ? readForItem(parts, item.owner_intent_ref, Object.keys(checked.roleDef.actions)) : {};
+    const scope = parts ? readForItem(parts, item.owner_intent_ref, Object.keys(checked.roleDef.actions)) : {};
     const sources = effectiveSources(this.deps.config()!);
-    const domain = todoRead ? 'todo' : writeDomain;
-    const restricted: ItemAccess | null = calendar ? this.calendarReadAccess(calendar, item.role, sources)
-      : domain ? { readOnly: domain, writes: [], targets: {} } : null;
+    if (scope.writeDomain && item.role !== (scope.writeDomain === 'todo' ? 'tasks' : 'calendar'))
+      throw new Error('交办类型与原话不一致，请用 pa24_route 重新分派。');
+    const restricted = this.readAccess(scope, item.role, sources);
     const evaluation = await this.currentEvaluation(event);
     const workId = `pa24-work-${item.role}-${randomUUID()}`;
-    const grant = restricted ? itemGrant(checked.roleDef, restricted, sources, restricted.targets.calendar ? await repos.sources.list() : [])
+    const grant = restricted ? itemGrant(checked.roleDef, restricted, sources, Object.keys(restricted.targets).length ? await repos.sources.list() : [])
       : roleGrant(checked.roleDef);
     // The acceptance, what follows it and its line of the merged receipt are one write, as decide's are: an item
     // is never on record as accepted without them, nor left queued with its line missing and its follow-up steps
@@ -572,16 +576,12 @@ export class RoutingTools {
         : { name: String(decision.skill).trim(), actions: dispatch!.capabilities.map(capability => capability.name) };
       const pilotWrite = this.deps.pilot?.() && Array.isArray(decision.writes) && decision.writes.length;
       const parts = pilotWrite ? undefined : await read();
-      const { calendar, planRead, todoRead, writeDomain } = parts ? readForItem(parts, item.owner_intent_ref, executor.actions, decision.read) : {};
+      const scope = parts ? readForItem(parts, item.owner_intent_ref, executor.actions, decision.read) : {};
+      const { planRead } = scope;
       const sources = effectiveSources(this.deps.config()!);
-      const access: ItemAccess = calendar ? this.calendarReadAccess(calendar, item.role, sources, decision)
-        : await this.itemAccess(event, item.owner_intent_ref, sources, executor, decision, items, read);
-      if (todoRead) {
-        if (access.writes.length || access.targets.calendar || !['tasks', 'skill'].includes(item.role))
-          throw new Error('待办查询只可读取指定清单，不能申请其他操作。');
-        access.readOnly = 'todo';
-      }
-      if (writeDomain && access.writes.some(write => write.domain !== writeDomain))
+      const access = this.readAccess(scope, item.role, sources, decision)
+        ?? await this.itemAccess(event, item.owner_intent_ref, sources, executor, decision, items, read);
+      if (parts && access.writes.some(write => write.domain !== scope.writeDomain))
         throw new Error('写入的业务类型与本人原话不一致。');
       if (typeof decision.line !== 'string' || !decision.line.trim()) throw new Error('接纳需要一行回执（line）：用一句话说明将为这件事做什么。');
       const line = decision.line.trim();

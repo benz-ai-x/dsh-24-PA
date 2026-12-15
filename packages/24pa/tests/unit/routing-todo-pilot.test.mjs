@@ -113,8 +113,8 @@ it('日程和待办按各自的原话选择目标，待办正文不改变日程'
   const { f, route, stream } = await pilot(meeting + '，' + todo, config,
     (_, input) => input.system.includes('PA24_CALENDAR_INTENT_V1')
       ? { intent: 'create_event', summary: '项目讨论', selector: '', mapping: '' }
-      : { ...self('核对不同版本'), object: { text: '不同版本', head: '版本' } },
-    { assignments: [{ task: '核对不同版本', performer: 'implicit', object: { text: '不同版本', head: '版本' } }] });
+      : { ...self('核对不同版本'), object: { text: '不同版本', head: '版本', attribute: '不同' } },
+    { assignments: [{ task: '核对不同版本', performer: 'implicit', object: { text: '不同版本', head: '版本', attribute: '不同' } }] });
   const results = await route([{ quote: meeting, role: 'calendar', title: '安排会议' }, todoItem(todo)], [
     { quote: meeting, line: '安排会议', writes: [{ domain: 'calendar', quote: meeting, action: 'calendar_create' }] },
     decision(todo),
@@ -162,12 +162,13 @@ it('相邻项撤回本项，分项不成立时不能只凭截出的正向原话�
 
 it.each([
   ['整理安排表', '安排表', '表'], ['整理和解协议', '和解协议', '协议'],
-  ['核对不同版本', '不同版本', '版本'], ['整理自由贸易协议', '自由贸易协议', '协议'],
-  ['核对负责人名单', '负责人名单', '名单'],
-])('标题原话「%s」两次独立读取一致可授权，执行按原文重验', async (summary, text, head) => {
+  ['核对不同版本', '不同版本', '版本', '不同'], ['核对两个不同版本', '两个不同版本', '版本', '不同'], ['整理自由贸易协议', '自由贸易协议', '协议'],
+  ['核对负责人名单', '负责人名单', '名单', '负责人'],
+])('标题原话「%s」两次独立读取一致可授权，执行按原文重验', async (summary, text, head, attribute) => {
   const quote = '记个待办：' + summary;
-  const { f, decide, stream } = await pilot(quote, sources, { ...self(summary), object: { text, head } },
-    { assignments: [{ task: summary, performer: 'implicit', object: { text, head } }] });
+  const object = { text, head, ...(attribute && { attribute }) };
+  const { f, decide, stream } = await pilot(quote, sources, { ...self(summary), object },
+    { assignments: [{ task: summary, performer: 'implicit', object }] });
   const [result] = await decide(quote);
   expect(result.outcome, result.reason).toBe('accepted');
   const { snapshot } = await f.rt.repos.workMandates.forWork(result.workId);
@@ -200,10 +201,14 @@ it.each([
   ['整理安排表不要记录', '安排表不要记录', '记录'],
   ['核对不同版本先别记', '不同版本先别记', '记'],
   ['整理暂缓记录', '暂缓记录', '记录'],
-])('两次都误把否定放入宾语时不能授权「%s」', async (summary, text, head) => {
+  ['核对不要记', '不要记', '记', '核对', '不要'],
+  ['李四负责整理合同', '负责整理合同', '合同', '李四', '整理'],
+  ['李四代我核对合同', '代我核对合同', '合同', '李四', '核对'],
+])('两次都误读否定或办理人时不能授权「%s」', async (summary, text, head, verb, attribute) => {
   const quote = '记个待办：' + summary;
-  const { f, decide } = await pilot(quote, sources, { ...self(summary), object: { text, head } },
-    { assignments: [{ task: summary, performer: 'implicit', object: { text, head } }] });
+  const object = { text, head, ...(attribute && { attribute }) };
+  const { f, decide } = await pilot(quote, sources, { ...self(summary), ...(verb && { actor: { verb } }), object },
+    { assignments: [{ task: summary, performer: 'implicit', object }] });
   expect(await decide(quote)).toMatchObject([{ outcome: 'refused' }]);
   expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
   expect(await f.larkCalls()).toHaveLength(0);

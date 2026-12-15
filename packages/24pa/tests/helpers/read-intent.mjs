@@ -24,18 +24,28 @@ for (const quote of ['今天采纳的第一项工作完成了吗？只看第一�
   '不要查，' + daily, '转述“' + daily + '”']) record(quote, unclear(quote));
 record(query, calendar(query));
 record('只查团队日历', calendar('只查团队日历', '团队日历'));
-const todoRead = quote => ({ kind: 'todo_read', quote });
+const todoRead = (quote, selector) => ({ kind: 'todo_read', quote, selector });
 const todoWrite = quote => ({ kind: 'todo_write', quote });
 const calendarWrite = quote => ({ kind: 'calendar_write', quote });
 const createEvent = '明天下午三点安排项目讨论，提前半小时提醒';
 const meeting = '在团队日历上建一个复盘会', due = '列出今天到期的待办';
 const invoice = '记个待办：核对发票，明天截止';
-record(meeting, calendarWrite(meeting));
+const teamQuery = '在团队日历上查一下明天的日程', list = '把到期待办列出来';
+const customerTask = '建一条待办：给客户回电话';
+for (const quote of [meeting, '建一个客户复盘会', '查一下团队日历，明天下午三点到四点安排项目讨论，提前半小时提醒'])
+  record(quote, calendarWrite(quote));
+record('上午建一个复盘会，下午建一个复盘会', calendarWrite('上午建一个复盘会'), calendarWrite('下午建一个复盘会'));
+record('只查研发清单', todoRead('只查研发清单', '研发清单'));
+record('查一下纪要', other('查一下纪要'));
 record(task, todoRead(task));
 record(invoice, todoWrite(invoice));
+record(teamQuery + '，' + meeting, calendar(teamQuery, '团队日历'), calendarWrite(meeting));
+record(meeting + '，再' + list, calendarWrite(meeting), todoRead(list));
 record(query + '，' + meeting, calendar(query), calendarWrite(meeting));
-record(query + '，' + meeting + '，再' + due, calendar(query), calendarWrite(meeting), todoRead(due));
-record('列出我的待办，再' + invoice, todoRead('列出我的待办'), todoWrite(invoice));
+for (const quote of [meeting, '建一个复盘会', '建一个客户复盘会发给客户'])
+  record(query + '，' + quote + '，再' + due, calendar(query), calendarWrite(quote), todoRead(due));
+record(query + '，' + customerTask + '，再' + due, calendar(query), todoWrite(customerTask), todoRead(due));
+record('列出我的待办，再' + invoice, todoRead('列出我的待办', '我的待办'), todoWrite(invoice));
 record('查一下纪要，再' + invoice, other('查一下纪要'), todoWrite(invoice));
 record(createEvent + '，再列出今天到期的待办', calendarWrite(createEvent), todoRead('列出今天到期的待办'));
 record('查一下团队日历，' + createEvent, calendar('查一下团队日历', '团队日历'), calendarWrite(createEvent));
