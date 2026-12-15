@@ -75,18 +75,6 @@ export class SourceTodoWrites {
     return target;
   }
 
-  /** Used by plans before executing each business call. Actual object reads
-   * and the write still enforce the same frozen resource below. */
-  async checkAction(target: SourceTarget, action: string, args: Record<string, unknown>): Promise<void> {
-    if (!['task_create', 'task_update', 'task_complete', 'task_cancel', 'task_assign', 'task_get', 'task_list'].includes(action)) throw new Error('此待办操作不在固定来源授权范围。');
-    await this.target({ ...args, _sourceTarget: target }, action === 'task_create' ? 'create' : 'read');
-    if (!['task_get', 'task_list'].includes(action) && effectiveSources(this.deps.config()).entries.find(source => source.id === target.sourceId)?.access !== 'readwrite') throw new Error('获准来源仅登记为读取，不能变更待办。');
-    if (!['task_create', 'task_get', 'task_list'].includes(action)) {
-      const resolved = await this.deps.todos.resolve({ ...args, sourceId: target.sourceId });
-      if (resolved.target.identityKey !== target.identityKey || resolved.target.resource.id !== target.resource.id) throw new Error('原待办不属于获准的固定来源。');
-    }
-  }
-
   /** Only server-bound arguments can enter the single-action path. The public
    * task editor also accepts planning fields and assignments, which a grant to
    * change the deadline or mark a task complete must never inherit. */
