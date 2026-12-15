@@ -30,6 +30,12 @@ export const QUOTE_A = '查一下明天下午的日程', QUOTE_B = '列出我今
 export const submitted = prompts => prompts.map(prompt => prompt.requestId);
 export const settle = () => new Promise(resolve => setImmediate(resolve));
 
+export function* modelResponse(response) {
+  yield { type: 'block-end', block: { type: 'text', text: typeof response === 'string' ? response : JSON.stringify(response) } };
+  yield { type: 'usage', usage: { inputTokens: 60, outputTokens: 20 } };
+  yield { type: 'finish', reason: { kind: 'stop' } };
+}
+
 export async function routingFixture({ router = false, tenantKey = '', evaluationTimeoutMs, dispatchTickMs, config = {}, stubLark = false, cliTimeoutMs = 1000, startAgainDelayMs } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'pa24-routing-runtime-')));
   const cleanups = [() => rm(root, { recursive: true, force: true })];
@@ -58,9 +64,7 @@ export async function routingFixture({ router = false, tenantKey = '', evaluatio
   const readModel = {
     async *stream(input) {
       if (!input.system.includes('PA24_READ_INTENT_V1')) throw Error('Unexpected model request');
-      yield { type: 'block-end', block: { type: 'text', text: requirementResponse(input, 'readIntent') } };
-      yield { type: 'usage', usage: { inputTokens: 60, outputTokens: 20 } };
-      yield { type: 'finish', reason: { kind: 'stop' } };
+      yield* modelResponse(requirementResponse(input, 'readIntent'));
     },
   };
   const ctx = {

@@ -195,14 +195,32 @@ describe('按原话逐项核对当日采纳版本', () => {
     expect(grant.capabilities.map(c => c.name)).not.toContain('planning_context');
   });
 
-  it.each(['今天最重要的三件事', '完成了吗'])('完整核对问题不能截取片段换成有写权限的角色 %s', async quote => {
+  it.each([all, '今天最重要的三件事', '完成了吗'])('核对问题整句或片段均不能改投有写权限的角色 %s', async quote => {
     const f = await opened();
-    await ownerMessage(f, E, all + '？');
+    await ownerMessage(f, E, quote === all ? all : all + '？');
     const { call } = await leadTurn(f);
-    ok(await call('pa24_route', { items: [{ quote, role: 'memo', title: '备忘' }] }));
+    const { results } = ok(await call('pa24_route', { items: [{ quote, role: 'memo', title: '备忘' }],
+      decisions: [{ quote, line: '备忘' }] }));
+    expect(results[0].outcome).toBe('refused');
     const attempted = await call('pa24_delegate', { worker: 'memo', title: '备忘', instruction: quote });
     expect(attempted.isError).toBe(true);
     expect(JSON.stringify(attempted)).toContain('pa24_route');
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
+  it('试点不能截出采纳核对的问句末尾，改投待办查询', async () => {
+    const f = await opened({ router: false, tenantKey: 'tenant' });
+    f.options.env.PA24_ROUTER_WORKSPACES = (await f.catalog()).workspaceId;
+    await f.restart();
+    await ownerMessage(f, E, all);
+    const model = vi.spyOn(f.rt, 'interpretRequirement');
+    const { call } = await leadTurn(f), quote = '完成了吗';
+    const { results } = ok(await call('pa24_route', { items: [{ quote, role: 'tasks', title: '待办' }],
+      decisions: [{ quote, line: '列出待办' }] }));
+    expect(results[0].outcome).toBe('refused');
+    expect(model).toHaveBeenCalledWith(expect.stringContaining('PA24_READ_INTENT_V1'), JSON.stringify({ message: all }));
+    expect(ok(await call('pa24_delegate', { worker: 'tasks', title: '待办', instruction: quote })))
+      .toMatchObject({ status: 'needs-routing', businessExecuted: false });
     expect(await counts(f)).toEqual(NOTHING);
   });
 

@@ -2,7 +2,8 @@ import type { OwnerIntentRef } from './repo/routing-eval.js';
 import { selectSource, type SourceConfiguration } from './source-config.js';
 
 export type PlanRead = 'today_first_accepted' | 'today_all_accepted';
-type Intent = { kind: PlanRead | 'calendar' | 'other' | 'unclear'; quote: string; selector?: string };
+const kinds = ['today_first_accepted', 'today_all_accepted', 'calendar', 'todo_read', 'todo_write', 'calendar_write', 'other', 'unclear'] as const;
+type Intent = { kind: typeof kinds[number]; quote: string; selector?: string };
 type Part = Intent & OwnerIntentRef;
 export interface CalendarRead { quote: string; selector: string; standalone: boolean }
 interface ReadScope { planRead?: PlanRead; calendar?: CalendarRead }
@@ -12,11 +13,12 @@ const system = `PA24_READ_INTENT_V1
 按原文顺序逐项区分独立请求。quote 须逐字保留该项全部限定、否定、引用及改口，不能拆出单独的限定语。各项不得重叠或漏掉上下文，项间可省略标点和连接词。只有一项时 quote 必须等于整条原文。kind 取值如下。
 today_first_accepted 是本人明确询问今天采纳的每日工作计划首项的排期、进展或成果依据。today_all_accepted 是本人明确核对今天采纳的全部工作或今天最重要的三件事。只问首项不能扩展到全部，范围或日期不明不能推断。
 calendar 是本人明确且独立的普通日历、会议时间、冲突或忙闲查询。只有此类填写 selector，逐字保留指定的日历全名、编号或公司、项目名，未限定填空字符串。日历范围不明确、有多个来源限制或与计划核对不可分时用 unclear。
-other 是无关的独立业务，如记备忘、列待办、创建日程或生成新计划。单独要求整理采纳的修改意见不等于查询采纳项。整条消息均为其他业务时，合并成一个覆盖原文的 other。
+todo_read 是明确的待办查询。todo_write 和 calendar_write 分别表示本人明确要求立即办理的一项待办或日程写操作。必须区分每一项，不能把本项的限制放进另一项。若条件、改口、撤回或来源可能影响相邻项，将相关部分整体标为 unclear。
+other 是无关的独立业务，如记备忘或生成新计划。单独要求整理采纳的修改意见不等于查询采纳项。整条消息均为其他业务时，合并成一个覆盖原文的 other。
 unclear 是不确定、否定、转述、条件、陈述或不构成独立请求的文字。所有信息均来自原文，不得补充权限、来源或结果。`;
 
 function clarify(): never {
-  throw new Error('请用 pa24_route 完整引用本人的问题，明确采纳项的核对范围或独立查询的日历。');
+  throw new Error('请用 pa24_route 完整引用本人每项独立要求，明确要办理的动作、日历来源或采纳项的核对范围。');
 }
 
 // Only punctuation and a connector may be left between independent spans.
@@ -34,7 +36,7 @@ export async function readIntents(model: (system: string, input: string) => Prom
   let end = 0;
   const parts = result.items.map(item => {
     if (!item || typeof item.quote !== 'string' || !item.quote.trim()
-      || !['today_first_accepted', 'today_all_accepted', 'calendar', 'other', 'unclear'].includes(item.kind)) return clarify();
+      || !kinds.includes(item.kind)) return clarify();
     const { quote, kind, selector } = item;
     if (kind === 'calendar' ? Object.keys(item).length !== 3 || typeof selector !== 'string'
       || selector.trim() !== selector || !quote.includes(selector) : Object.keys(item).length !== 2) return clarify();
@@ -47,6 +49,22 @@ export async function readIntents(model: (system: string, input: string) => Prom
   });
   if (!punctuation.test(normalize(message.slice(end))) || (parts.length === 1 && end !== message.length)) return clarify();
   return parts;
+}
+
+/** A cropped clause cannot be a standalone write. Require the independent
+ * partition of the complete message to agree with every pinned business item. */
+export function checkWritePartition(parts: readonly Part[], rows: readonly { role: string; owner_intent_ref: OwnerIntentRef }[],
+  current: OwnerIntentRef, domain: unknown) {
+  if (parts.length !== rows.length) return clarify();
+  for (const { owner_intent_ref: ref, role } of rows) {
+    const part = parts.find(p => p.start === ref.start && p.end === ref.end && p.quote === ref.quote);
+    if (!part) return clarify();
+    const calendar = part.kind === 'calendar_write' || part.kind === 'calendar';
+    const todo = part.kind === 'todo_write' || part.kind === 'todo_read';
+    if (!(calendar && role === 'calendar' || todo && role === 'tasks')) return clarify();
+    if (ref.start === current.start && (part.kind !== (calendar ? 'calendar_write' : 'todo_write')
+      || domain !== (calendar ? 'calendar' : 'todo'))) return clarify();
+  }
 }
 
 /** Grant only the item independently identified at this exact occurrence.
@@ -76,10 +94,20 @@ export function calendarReadTarget({ quote, selector }: CalendarRead, sources: S
     ...sources.entries.filter(row => row.domain === 'calendar').flatMap(row => [row.id, row.name].map(name => ({ name, sourceId: row.id }))),
     ...sources.mappings.filter(row => row.domain === 'calendar'),
   ];
-  const mentioned = new Set(labels.filter(row => normalize(quote).includes(normalize(row.name))).map(row => row.sourceId));
-  const selected = new Set(labels.filter(row => normalize(row.name) === normalize(selector)).map(row => row.sourceId));
-  if (mentioned.size > 1 || (selector ? selected.size !== 1 : mentioned.size !== 0)) return clarify();
+  const text = normalize(quote), target = normalize(selector);
+  const selected = new Set(labels.filter(row => normalize(row.name) === target).map(row => row.sourceId));
+  if (selector && selected.size !== 1) return clarify();
   const [named] = selected;
+  // “团队日历” inside “新团队日历” names no second source. A separate
+  // occurrence, or a longer registered label cut short by the model, does.
+  for (const { name, sourceId } of labels) {
+    if (sourceId === named) continue;
+    const label = normalize(name);
+    for (let at = text.indexOf(label); at >= 0; at = text.indexOf(label, at + 1)) {
+      const start = text.lastIndexOf(target, at);
+      if (start < 0 || start + target.length < at + label.length) return clarify();
+    }
+  }
   if (requested === undefined) return named;
   if (typeof requested !== 'string') return clarify();
   const id = selectSource(sources, 'calendar', { sourceId: requested }, false).source.id;

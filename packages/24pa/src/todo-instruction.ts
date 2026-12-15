@@ -7,6 +7,7 @@ import { assertWriteConsent } from './write-consent.js';
 import { todoPlatform } from './todo-selector.js';
 
 export type TodoActor = { subject: string } | { verb: string };
+export interface TodoObjectEvidence { text: string; head: string }
 
 export interface TodoInstruction {
   action: 'task_create' | 'task_update' | 'task_complete';
@@ -17,6 +18,7 @@ export interface TodoInstruction {
   actor?: TodoActor;
   /** Only new grants retain the independent reading of the performer. */
   reviewedPerformer?: 'owner' | 'implicit';
+  reviewedObject?: TodoObjectEvidence;
   summary?: string;
   due?: string;
   effect?: 'whole' | 'self';
@@ -201,6 +203,8 @@ function singleMaterial(phrase: string, raw: string, qualifier: string) {
 }
 
 const responsibility = /代我|替我|帮我|负责|经办|处理人|执行人|责任人|承担/u;
+const assignmentMarkers = /[由让请]/gu;
+const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
 
 function hasAssignment(title: string, qualified: TopicLabel) {
   const { compact, label, clause } = actionScope(title, qualified);
@@ -309,11 +313,7 @@ function hasAssignment(title: string, qualified: TopicLabel) {
   }
   if (responsibility.test(compact) || /分配|分派|指派|指定|转交|安排|委托|派给|交给/u.test(compact)
     || /^(?:给|替|代|帮|叫)|(?:给|替|帮|叫).+(?:做|写|执行|整理|跟进|提交|完成|处理|办理|审核|签字)/u.test(compact)) return true;
-  return hasActorMarker(title, qualified);
-}
-
-function hasActorMarker(title: string, qualified: TopicLabel) {
-  for (const marker of title.matchAll(/[由让请]/gu)) {
+  for (const marker of title.matchAll(assignmentMarkers)) {
     const left = title.slice(0, marker.index + 1);
     const right = title.slice(marker.index + 1);
     if (!contentMarker(left, right, qualified)) return true;
@@ -430,10 +430,34 @@ function checkActor(summary: string, actor: TodoActor | undefined, label: TopicL
   throw new Error('请明确这件事是否由本人办理。');
 }
 
+function checkReviewedCommand(quote: string, action: string, actor: TodoActor, object?: TodoObjectEvidence) {
+  // The two readings must agree on the entire object and its head noun.
+  // Nothing after that noun can be hidden inside a proposed title.
+  let modifier: { start: number; end: number } | undefined;
+  if (object !== undefined) {
+    if (!object || Object.keys(object).length !== 2 || ![object.text, object.head].every(
+      value => typeof value === 'string' && !!value && value.trim() === value)) return clarify();
+    const predicate = action.slice(0, -object.text.length).trimEnd();
+    if (!predicate || !action.endsWith(object.text) || !object.text.endsWith(object.head)
+      || ('verb' in actor && predicate !== actor.verb)) return clarify();
+    const end = quote.lastIndexOf(action) + action.length;
+    modifier = { start: end - object.text.length, end: end - object.head.length };
+  }
+  assertWriteConsent(quote, modifier);
+  if ('verb' in actor) {
+    const assignment = responsibility.exec(action.replace(/\s+/gu, ''));
+    if (assignment && assignment.index <= actor.verb.length) return clarify();
+    const words = segmenter.segment(action);
+    for (const marker of action.matchAll(assignmentMarkers)) {
+      if (words.containing(marker.index)?.segment === marker[0]) return clarify();
+    }
+  }
+}
+
 /** A direct owner command must account for every character, including the
  * destination and deadline. The caller independently checks who acts. */
 export function personalTodoEvidence(quote: string, at: Date, timeZone: string, actor: TodoActor | undefined,
-  mode: 'legacy' | 'independent' = 'legacy') {
+  mode: 'legacy' | 'independent' = 'legacy', object?: TodoObjectEvidence) {
   assertTodoInput(quote, at, timeZone);
   if (mode === 'legacy') assertWriteConsent(quote);
   const consent = creation(directWords(quote), at, timeZone);
@@ -445,24 +469,20 @@ export function personalTodoEvidence(quote: string, at: Date, timeZone: string, 
     checkTitle(fields.summary, !!fields.due, label, actor);
   } else {
     checkTitleShape(fields.summary, actor);
-    // Check the cited action, not individual words inside its object. A
-    // person's name before an explicit responsibility cannot serve as a verb.
-    assertWriteConsent(action, 'start');
-    if (actor && 'verb' in actor) {
-      const assignment = responsibility.exec(action.replace(/\s+/gu, ''));
-      if ((assignment && assignment.index <= actor.verb.length) || hasActorMarker(fields.summary, label)) return clarify();
-    }
+    if (!actor) return clarify();
+    checkReviewedCommand(quote, action, actor, object);
   }
   const instruction: TodoInstruction = { action: 'task_create', intent: 'create_self', actor, timeZone, ...fields };
-  return { instruction, evidence: { intent: instruction.intent, actor, summary: fields.summary, selector: fields.selector, deadline: dueText } };
+  return { instruction, evidence: { intent: instruction.intent, actor, summary: fields.summary, selector: fields.selector,
+    deadline: dueText, ...(object && { object }) } };
 }
 
 /** Replay an existing personal grant using the checks in force at admission. */
-export function replayPersonalTodo(quote: string, at: Date, { timeZone, actor, reviewedPerformer }: TodoInstruction) {
+export function replayPersonalTodo(quote: string, at: Date, { timeZone, actor, reviewedPerformer, reviewedObject }: TodoInstruction) {
   if (reviewedPerformer === undefined) return personalTodoEvidence(quote, at, timeZone, actor)?.instruction;
-  const command = personalTodoEvidence(quote, at, timeZone, actor, 'independent');
+  const command = personalTodoEvidence(quote, at, timeZone, actor, 'independent', reviewedObject);
   if (!command || !actor) return;
-  return { ...command.instruction, reviewedPerformer: 'subject' in actor ? 'owner' : 'implicit' };
+  return { ...command.instruction, reviewedPerformer: 'subject' in actor ? 'owner' : 'implicit', ...(reviewedObject && { reviewedObject }) };
 }
 
 function selectWords(words: string) {

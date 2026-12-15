@@ -128,9 +128,9 @@ it('主题中的英文单词和来源编号相同，不自动切换写入日历'
   expect(snapshot.capabilities.find(g => g.effect === 'write').targets[0].sourceId).toBe('personal');
 });
 
-it.each(['提前半小时提醒', '时长30分钟', '在团队日历上'])('不能把创建的限定语「%s」另列成只读事项而跳过', async constraint => {
+it.each(['提前半小时提醒', '时长30分钟', '在团队日历上', '先别安排'])('不能把创建的限定语「%s」另列成只读事项而跳过', async constraint => {
   const start = '明天下午三点安排项目讨论';
-  const { f, decide } = await pilot(start + '，' + constraint);
+  const { f, decide } = await pilot(start + '，' + constraint, sources, creation('项目讨论'));
   const [result] = await decide([item(start), item(constraint)], [decision(start)]);
   expect(result.outcome).toBe('refused');
   expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
@@ -145,11 +145,20 @@ it.each([
   ['看看有空的话', '明天下午三点安排项目讨论'],
   ['查询资料', '明天下午三点安排项目讨论'],
 ])('不能把上下文「%s」标成独立查询来提取一条写指令', async (read, quote) => {
-  const { f, decide } = await pilot(read + '，' + quote);
+  const { f, decide } = await pilot(read + '，' + quote, sources, creation('项目讨论'));
   const [result] = await decide([item(read), item(quote)], [decision(quote)]);
   expect(result.outcome).toBe('refused');
   expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
   expect(await f.larkCalls()).toHaveLength(0);
+});
+
+it('不得截掉前项的条件单独授权取消', async () => {
+  const condition = '等我另行通知再办', cancel = '我确认取消这场会议';
+  const { f, decide } = await pilot(condition + '，' + cancel);
+  const [result] = await decide([item(condition), item(cancel)], [decision(cancel, [change(cancel, 'calendar_cancel')])]);
+  expect(result).toMatchObject({ outcome: 'refused' });
+  expect(await f.rows('select id from pa24.requirement_request')).toHaveLength(1);
+  expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
 });
 
 it('查询在前仍能接单，查询的日历名称不改变创建目标', async () => {

@@ -22,7 +22,7 @@ import { captureWorkOwnerInput } from './work-owner-input.js';
 import { skillHash } from './skill-package.js';
 import { wordCount } from './word-count.js';
 import { PLAN_ITEM_CRITERIA, WORKER_PROMPTS } from './prompts.js';
-import { calendarReadTarget, readForItem, readIntents, type CalendarRead } from './plan-calendar-read.js';
+import { calendarReadTarget, checkWritePartition, readForItem, readIntents, type CalendarRead } from './plan-calendar-read.js';
 import { pinAcceptedItems } from './accepted-plan-read.js';
 import { evidenceTools, weixinCapability } from './ontology-worker.js';
 import { ROLE_TOOLS } from './local-tool-access.js';
@@ -218,27 +218,21 @@ export class RoutingTools {
   private entry(): RoutingEntry | null { return this.deps.entry(); }
 
   /** One independent interpretation for this batch. Do not call the model
-   * on replay, at receipt, or on the pilot's separately checked writes. */
+   * on replay, at receipt, or for a single separately checked pilot write. */
   private readRequest(event: RoutedEvent) {
     const message = event.trigger.text ?? '';
     const interpret = async () => {
       const config = this.deps.config()!;
       const assertCurrent = await this.guardInterpretation(event, config.timeZone, effectiveSources(config), '查询');
       const parts = await readIntents(this.deps.interpretRequirement, message);
-      await assertCurrent();
-      return parts;
+      return { parts, assertCurrent };
     };
     let pending: ReturnType<typeof interpret> | undefined;
-    return async (item: RoutingItemRow, actions: readonly string[], decision?: RouteDecisionInput) => {
-      if (event.trigger.source !== 'feishu' || this.entry()!.db.kind !== 'sqlite') return {};
-      if (decision?.read === undefined) {
-        const pilot = this.deps.pilot?.();
-        if (pilot && Array.isArray(decision?.writes) && decision.writes.length) return {};
-        const hasReads = actions.some(name => ['accepted_item_evidence', 'planning_context', 'calendar_query', 'calendar_busy'].includes(name));
-        if (!hasReads && (quoteOf(item) === message || (pilot && item.role === 'tasks'))) return {};
-      }
-      pending ??= interpret();
-      return readForItem(await pending, item.owner_intent_ref, actions, decision?.read);
+    return async () => {
+      if (event.trigger.source !== 'feishu' || this.entry()!.db.kind !== 'sqlite') return;
+      const { parts, assertCurrent } = await (pending ??= interpret());
+      await assertCurrent();
+      return parts;
     };
   }
 
@@ -333,7 +327,8 @@ export class RoutingTools {
     if (item.role !== String(args.worker)) throw new Error(`这一项分派给「${item.role}」，与委派的 Worker「${args.worker}」不一致；请用 pa24_route 改选，或委派对应的 Worker。`);
     if (item.role === 'skill') throw new Error('内联任务 skill 暂不经隔离消息入口委派：请在本地24私助会话办理。');
     const checked = await this.deps.checkDelegation(args, agent, role);
-    const { calendar } = await this.readRequest(event)(item, Object.keys(checked.roleDef.actions));
+    const parts = await this.readRequest(event)();
+    const { calendar } = parts ? readForItem(parts, item.owner_intent_ref, Object.keys(checked.roleDef.actions)) : {};
     const sources = effectiveSources(this.deps.config()!);
     const restricted = calendar ? this.calendarReadAccess(calendar, item.role, sources) : null;
     const evaluation = await this.currentEvaluation(event);
@@ -455,7 +450,7 @@ export class RoutingTools {
    * are; a target is a registered source of its domain, by id or name. An executor with no platform write in a
    * domain is not granted one. */
   private async itemAccess(event: RoutedEvent, intent: OwnerIntentRef, sources: SourceConfiguration, executor: { name: string; actions: readonly string[] }, decision: RouteDecisionInput,
-    items: RoutingItemRow[]): Promise<ItemAccess> {
+    items: RoutingItemRow[], read: ReturnType<RoutingTools['readRequest']>): Promise<ItemAccess> {
     if (decision.writes === undefined && decision.targets === undefined) return { writes: [], targets: {} };
     if (decision.targets !== undefined && !isRecord(decision.targets)) throw new Error('targets 须为字段映射：按业务域写来源 ID 或名称，如 {"calendar":"team-calendar"}。');
     if (decision.writes !== undefined && !Array.isArray(decision.writes)) throw new Error('writes 须为数组：每项写 domain（calendar 或 todo）和主人要求改动的那句原话 quote。');
@@ -478,9 +473,14 @@ export class RoutingTools {
         const basis = locateOwnerWords(message, raw.quote, raw.occurrence);
         if (!writeBasisInItem(message, intent, basis)) throw new Error('引用须完整落在本项原话内，不能借用另一项的文字。');
         if (pilot) {
+          checkWriteWords(message, intent, basis, items);
+          if (items.length > 1) {
+            const parts = await read();
+            if (!parts) throw new Error('请逐项确认每个写动作。');
+            checkWritePartition(parts, items, intent, raw.domain);
+          }
           const timeZone = this.deps.config()!.timeZone;
           const createTodo = raw.domain === 'todo' && raw.action === 'task_create';
-          checkWriteWords(message, intent, basis, items);
           if (!createTodo && raw.action !== 'calendar_create') assertDirectCalendarWords(message.replace(/待办(事项)?[：:]/gu, '待办 '));
           if (typeof raw.action !== 'string' || !executor.actions.includes(raw.action)) throw new Error('本项须明确指定可执行的写动作 action。');
           if (raw.domain === 'todo') {
@@ -566,10 +566,12 @@ export class RoutingTools {
       const dispatch = skill ? await this.deps.skillDispatch(String(decision.skill).trim(), decision.parameters, event.trigger.session_id) : null;
       const executor = roleDef ? { name: roleDef.name, actions: Object.keys(roleDef.actions) }
         : { name: String(decision.skill).trim(), actions: dispatch!.capabilities.map(capability => capability.name) };
-      const { calendar, planRead } = await read(item, executor.actions, decision);
+      const pilotWrite = this.deps.pilot?.() && Array.isArray(decision.writes) && decision.writes.length;
+      const parts = pilotWrite ? undefined : await read();
+      const { calendar, planRead } = parts ? readForItem(parts, item.owner_intent_ref, executor.actions, decision.read) : {};
       const sources = effectiveSources(this.deps.config()!);
       const access: ItemAccess = calendar ? this.calendarReadAccess(calendar, item.role, sources, decision)
-        : await this.itemAccess(event, item.owner_intent_ref, sources, executor, decision, items);
+        : await this.itemAccess(event, item.owner_intent_ref, sources, executor, decision, items, read);
       if (typeof decision.line !== 'string' || !decision.line.trim()) throw new Error('接纳需要一行回执（line）：用一句话说明将为这件事做什么。');
       const line = decision.line.trim();
       const evaluation = await this.currentEvaluation(event);

@@ -28,12 +28,13 @@ function answers(message) {
   // Missing or malformed samples must fail even when the expected outcome is refusal.
   const first = JSON.parse(intent), second = JSON.parse(audit);
   const text = expect.any(String);
+  const object = row => 'object' in row ? { object: { text, head: text } } : {};
   if (first.intent === 'clarify') expect(first).toEqual({ intent: 'clarify' });
   else expect(first).toEqual({ intent: 'create_self', summary: text, selector: text, deadline: text,
-    actor: first.actor?.verb ? { verb: text } : { subject: text } });
+    actor: first.actor?.verb ? { verb: text } : { subject: text }, ...object(first) });
   expect(second).toEqual({ assignments: expect.any(Array) });
   for (const row of second.assignments) {
-    expect(row).toEqual({ task: text, performer: text });
+    expect(row).toEqual({ task: text, performer: text, ...object(row) });
     expect(['owner', 'implicit', 'other', 'uncertain']).toContain(row.performer);
   }
   return async prompt => prompt.startsWith('PA24_TODO_ASSIGNMENTS_V1') ? audit : intent;

@@ -165,6 +165,36 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
     }
   });
 
+  const newTeam = { ...TEAM, id: 'cal-team-2', name: '新团队日历', resourceId: 'cal_team_2' };
+  async function overlappingCalendars(quote) {
+    const f = await routingFixture({ router: true,
+      config: { sources: { ...SOURCES, entries: [...SOURCES.entries, newTeam] } } });
+    cleanup.push(() => f.cleanup());
+    await ownerMessage(f, EVENT_E, '今天最重要的三件事完成了吗？另外' + quote);
+    return f;
+  }
+
+  it.each([['pa24_route', '只查新团队日历'], ['pa24_delegate', '只查 cal-team-2 的日程']])(
+    '%s 只按完整登记名或编号授权，嵌套的短名称不算另一来源 %s', async (tool, quote) => {
+      const f = await overlappingCalendars(quote);
+      const workId = await acceptMixedLookup(f, quote, tool, LINE_A);
+      const { snapshot } = await f.repos.workMandates.forWork(workId);
+      expect(snapshot.capabilities.map(c => c.targets.map(t => t.sourceId))).toEqual([[newTeam.id], [newTeam.id]]);
+    });
+
+  it.each([
+    ['只查新团队日历', TEAM.name],
+    ['只查新团队日历和团队日历', newTeam.name],
+    ['只查团队日历和新团队日历', newTeam.name],
+  ])('不能截短登记名或忽略另一个独立出现的来源 %s', async (quote, selector) => {
+    const f = await overlappingCalendars(quote);
+    const question = '今天最重要的三件事完成了吗';
+    vi.spyOn(f.rt, 'interpretRequirement').mockResolvedValue(JSON.stringify({
+      items: [{ kind: 'today_all_accepted', quote: question }, { kind: 'calendar', quote, selector }],
+    }));
+    await expectMixedLookupRefused(f, quote, 'pa24_route');
+  });
+
   it.each(['pa24_route', 'pa24_delegate'])('%s 命中完整英文登记名时只读该日历', async tool => {
     const f = await routingFixture({ router: true, stubLark: true,
       config: { sources: { ...SOURCES, entries: [{ ...PERSONAL, name: 'My Calendar' }, TEAM, TODO] } } });

@@ -563,6 +563,19 @@ it.each([
   expect(event.end).toBeUndefined();
 });
 
+it('核对本地日期与最终选中的日期原话，待办标题中的日期不生成截止日', () => {
+  const quote = '12月17日改到12月16日开会';
+  const event = day => prepareDrafts([], { id: randomUUID(), text: quote }, [
+    { kind: 'event', title: '开会', quote, day, dayQuote: '12月16日', supersededDays: ['12月17日'] },
+  ], '2026-12-15');
+  expect(() => event('2026-12-17')).toThrow(/最终采用/);
+  expect(event('2026-12-16')[0].date).toBe('2026-12-16');
+  const title = '整理2026-12-12会议记录', text = '记个待办：' + title;
+  expect(prepareDrafts([], { id: randomUUID(), text }, [
+    { kind: 'todo', title, quote: text },
+  ], '2026-12-15')[0].date).toBeUndefined();
+});
+
 it('缺少日期取舍证据或与原话冲突时先澄清，不保存草稿', async () => {
   const quote = '后天改为明天开会';
   for (const patch of [{}, { dayQuote: '明天' }, { dayQuote: '今日', supersededDays: ['后天'] },

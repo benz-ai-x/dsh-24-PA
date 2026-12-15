@@ -57,15 +57,21 @@ function onDay(day: unknown, today: string) {
 // The model chooses the operative span. Date tokens only check its civil
 // date and preserve old single-date drafts that omitted the normalized day.
 function draftDate(raw: Input, quote: string, today: string, inherited?: string) {
-  const dates = dateMentions(quote, today);
   const chosen = raw.dayQuote, discarded = raw.supersededDays ?? [];
   const day = onDay(raw.day, today);
   const unclear = () => new Error('请确认本项最终采用的日期。');
   if (!Array.isArray(discarded) || discarded.some(word => !present(word) || !quote.includes(word))) throw unclear();
+  // A date in the subject is not itself a deadline.
+  if (raw.kind === 'todo' && !raw.time && !day && chosen === undefined && !discarded.length) return;
+  const dates = dateMentions(quote, today);
   if (chosen !== undefined || discarded.length) {
     if (!present(chosen) || !quote.includes(chosen) || !day || discarded.includes(chosen)) throw unclear();
     if (dates.some(d => d.word === chosen ? d.day !== day : !discarded.includes(d.word))) throw unclear();
-    if (dates.length && !dates.some(d => d.word === chosen)) throw unclear();
+    if (!dates.some(d => d.word === chosen)) {
+      const [year, month, date] = day.split('-');
+      const local = Number(month) + '月' + Number(date) + '日';
+      if (chosen !== local && chosen !== year + '年' + local) throw unclear();
+    }
     return day;
   }
   const expected = day ?? onDay(dates[0]?.day, today);
