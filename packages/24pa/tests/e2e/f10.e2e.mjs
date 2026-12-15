@@ -12,7 +12,7 @@ let db, workspaceBinding;
 
 const ownerEvent = (eventId, extra = {}) => ({ eventId, senderOpenId: 'ou_test_owner', appId: 'cli_test_app', chatType: 'p2p', ...extra });
 const rows = async sql => sqlite ? (await db.query(sql.replace('jsonb_array_length(', 'json_array_length('))).rows
-  : JSON.parse(await suite.cluster.query(`select coalesce(json_agg(t), '[]'::json) as v from (${sql}) t`));
+  : suite.rows(sql);
 const rpc = (type, input) => host.api('action', { type, workspaceBinding, ...input });
 const detail = noteId => host.api('materials', { workspaceBinding, noteId, kind: 'detail' });
 const execute = ({ ref, facts }) => rpc('ontology.act', { action: 'executeCandidate', ref, params: {

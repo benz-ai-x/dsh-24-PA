@@ -8,7 +8,7 @@ import { bootHost } from '../packages/24pa/tests/helpers/host.mjs';
 import { startMockLlm } from '../packages/24pa/tests/helpers/mock-llm.mjs';
 import { DEFAULT_CONFIG } from '../packages/24pa/lib/config.js';
 import { SqliteDb } from '../packages/24pa/lib/sqlite.js';
-import { desktopSteps, finishDesktop, openPanelChrome } from './ui-chrome.mjs';
+import { desktopReportDirectory, desktopSteps, finishDesktop, openPanelChrome } from './ui-chrome.mjs';
 
 function observe() {
   const read = window.fetch, probe = window.materialProbe = { actions: [], fault: '' };
@@ -31,8 +31,7 @@ function observe() {
 
 if (!process.argv[2]) throw new Error('node scripts/materials-ui.mjs <private-output-directory>');
 process.env.PA24_E2E_STORAGE = 'sqlite';
-const output = resolve(process.argv[2]);
-await mkdir(output, { recursive: true, mode: 0o700 });
+const output = await desktopReportDirectory(process.argv[2], 'materials');
 const root = await realpath(await mkdtemp(join(tmpdir(), 'pa24-material-ui-')));
 const report = { head: process.env.PA24_UI_HEAD || null, node: process.version, screens: {}, actions: [], passed: false,
   scope: 'Real DSH Loader, Session and SQLite. Synthetic photo, text and owner callback. Mock CLI and model. No real QwenNote access or recognition quality test.' };
@@ -78,7 +77,7 @@ try {
   report.browser = await ui.version();
   await send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + observe + ')()' });
   const { select: sel, readyFor, key, tabTo, enter, eachView } = desktopSteps(ui, report, 12_000);
-  const matrix = (lang, view, selector) => eachView(lang, view, async (name, theme) => {
+  const matrix = (lang, view, selector) => eachView(lang, view, async name => {
     const screen = report.screens[name] = await evaluate(`(() => {
       const main = document.querySelector('.pa24'), content = document.querySelector('#pa24-content'), node = ${sel(selector)};
       node.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -91,8 +90,7 @@ try {
         visible: box.top >= main.getBoundingClientRect().top - 1 && box.bottom <= innerHeight + 1 };
     })()`);
     await shot(name);
-    assert.ok(screen.focused && screen.visible && screen.reduced && screen.overflow <= 1 && screen.svg, name);
-    if (theme === 'dark') assert.notEqual(screen.background, report.screens[name.replace(/dark$/, 'light')].background, name);
+    assert.ok(screen.focused && screen.visible && screen.overflow <= 1, name);
   });
   const navigate = async (tab, suffix) => {
     await evaluate(sel('#pa24-tab-' + tab) + '.click()');

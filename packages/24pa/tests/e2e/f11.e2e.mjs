@@ -13,7 +13,7 @@ const sqlite = process.env.PA24_E2E_STORAGE === 'sqlite';
 let ledger;
 
 const ownerEvent = (eventId, extra = {}) => ({ eventId, messageId: eventId, senderOpenId: 'ou_test_owner', appId: 'cli_test_app', chatType: 'p2p', ...extra });
-const rows = async (sql) => sqlite ? (await ledger.query(sql.replaceAll('::int', ''))).rows : JSON.parse(await suite.cluster.query(`select coalesce(json_agg(t), '[]'::json) as v from (${sql}) t`));
+const rows = async (sql) => sqlite ? (await ledger.query(sql.replaceAll('::int', ''))).rows : suite.rows(sql);
 const waitAck = async (eventId, timeoutMs = 30_000) => {
   for (let i = 0; i < timeoutMs / 500; i++) {
     const snap = await host.api('snapshot');

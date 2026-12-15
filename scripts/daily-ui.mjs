@@ -1,15 +1,15 @@
 // Build packages/24pa first. Run from the repository root with the isolated e2e host variables.
 // PA24_UI_HEAD="$(git rev-parse HEAD)" node scripts/daily-ui.mjs <private-output-directory>
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { bootHost } from '../packages/24pa/tests/helpers/host.mjs';
 import { startMockLlm } from '../packages/24pa/tests/helpers/mock-llm.mjs';
 import { SqliteDb } from '../packages/24pa/lib/sqlite.js';
 import { WorkPlanningRepo } from '../packages/24pa/lib/repo/work-planning.js';
-import { desktopSteps, finishDesktop, openPanelChrome } from './ui-chrome.mjs';
+import { desktopReportDirectory, desktopSteps, finishDesktop, openPanelChrome } from './ui-chrome.mjs';
 
 function observe() {
   // Record action names only. No account, request body, workspace path or configuration is logged.
@@ -57,8 +57,7 @@ async function saveHistoricalPlan(host, ready) {
 
 const destination = process.env.PA24_UI_OUTPUT || process.argv[2];
 if (!destination) throw new Error('Supply a private output directory.');
-const output = resolve(destination);
-await mkdir(output, { recursive: true, mode: 0o700 });
+const output = await desktopReportDirectory(destination, 'daily');
 const root = await realpath(await mkdtemp(join(tmpdir(), 'pa24-daily-ui-')));
 const report = { head: process.env.PA24_UI_HEAD || null, node: process.version, screens: {}, actions: [], passed: false };
 process.env.PA24_E2E_STORAGE = 'sqlite';
@@ -77,7 +76,7 @@ try {
   report.browser = await ui.version();
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${observe})()` });
   const { select, focused, readyFor, key, tabTo, enter, eachView } = desktopSteps(ui, report);
-  const matrix = (lang, view, selector) => eachView(lang, view, async (name, theme) => {
+  const matrix = (lang, view, selector) => eachView(lang, view, async name => {
     const screen = report.screens[name] = await evaluate(`(() => {
       const main = document.querySelector('.pa24'), content = document.querySelector('#pa24-content'), node = ${select(selector)};
       main.scrollTo({ top: 0, behavior: 'instant' });
@@ -91,9 +90,8 @@ try {
         heading: content.querySelector('h2').textContent };
     })()`);
     await shot(name);
-    assert.ok(screen.focused && screen.visible && screen.reduced && screen.overflow <= 1 && screen.svg, name + ' ' + JSON.stringify(screen));
+    assert.ok(screen.focused && screen.visible && screen.overflow <= 1, name + ' ' + JSON.stringify(screen));
     assert.equal(/[\u3400-\u9fff]/.test(screen.heading), lang === 'zh');
-    if (theme === 'dark') assert.notEqual(screen.background, report.screens[name.replace(/dark$/, 'light')].background, name);
   });
   const openHome = async lang => {
     await viewport(1440, 900, 'light');

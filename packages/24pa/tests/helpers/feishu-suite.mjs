@@ -18,6 +18,7 @@ export async function startFeishuSuite(name, { config = {}, memoScript, wikiNode
     resources.defer(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
     const cluster = await startHostLedger();
     resources.defer(() => cluster.stop());
+    const rows = async sql => JSON.parse(await cluster.query(`select coalesce(json_agg(t), '[]'::json) as v from (${sql}) t`));
     const scriptPath = join(root, 'llm-script.json');
     const writeScript = script => writeFile(scriptPath, JSON.stringify(script, null, 2));
     const llm = await startMockLlm({ scriptPath, logPath: join(root, 'llm-log.json') });
@@ -90,7 +91,7 @@ export async function startFeishuSuite(name, { config = {}, memoScript, wikiNode
       const last = latest();
       throw new Error(`${name} 等待工具结果（${label}，含 "${substr}"）超时；最后工具结果：${last ? unescapeJsonish(last.toolResults.join('')).slice(0, 500) : '无'}`);
     };
-    return { root, workspace, stubStatePath, cluster, llm, get host() { return host; }, writeConfig, writeScript,
+    return { root, workspace, stubStatePath, cluster, rows, llm, get host() { return host; }, writeConfig, writeScript,
       inject, waitWorkItem, waitOutbox, waitToolResult, ready, restart, close };
   } catch (error) {
     await close();

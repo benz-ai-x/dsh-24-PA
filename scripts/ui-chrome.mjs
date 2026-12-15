@@ -3,10 +3,18 @@
 // errors. A driver opens it with the host's output file and an output directory, walks its screens, and ends with
 // finish(passed), which closes the browser and exits with 0 or 1.
 //   PA24_UI_CHROME path of Chrome (default: the macOS application)
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+
+/** A shared output root may serve concurrent walks with identical screenshot names. */
+export async function desktopReportDirectory(parent, name) {
+  const root = resolve(parent);
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  return mkdtemp(join(root, name + '-'));
+}
 
 /** Reads the page and writes report.json and screenshots into outDir. No real account is contacted. */
 export async function openPanelChrome([hostOutput, outDir], usage) {
@@ -177,7 +185,11 @@ export function desktopSteps({ evaluate, send, waitFor, viewport, sleep }, repor
           { name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' },
         ] });
         await sleep(240);
-        await check(`${lang}-${view}-${width}x${height}-${theme}`, theme);
+        const name = `${lang}-${view}-${width}x${height}-${theme}`;
+        await check(name);
+        const screen = report.screens[name];
+        assert.ok(screen.reduced && screen.svg, name);
+        if (theme === 'dark') assert.notEqual(screen.background, report.screens[name.replace(/dark$/, 'light')].background, name);
       }
     }
   };

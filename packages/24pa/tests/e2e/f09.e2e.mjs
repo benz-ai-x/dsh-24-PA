@@ -8,11 +8,10 @@ import { join } from 'node:path';
 import { seedLegacyPlan } from '../helpers/legacy-plan-fixture.mjs';
 import { startFeishuSuite, unescapeJsonish } from '../helpers/feishu-suite.mjs';
 
-let suite, llm, host, writeScript, inject, waitWorkItem, waitToolResult, waitOutbox;
+let suite, llm, host, writeScript, inject, rows, waitWorkItem, waitToolResult, waitOutbox;
 let localSessionId;
 
 const ownerEvent = (eventId, extra = {}) => ({ eventId, senderOpenId: 'ou_test_owner', appId: 'cli_test_app', chatType: 'p2p', ...extra });
-const rows = async (sql) => JSON.parse(await suite.cluster.query(`select coalesce(json_agg(t), '[]'::json) as v from (${sql}) t`));
 const promptLocal = (requestId, text) =>
   host.remote('session/prompt', {
     request: { requestId, sessionId: localSessionId, mode: 'queue', content: [{ type: 'text', text }], clientTimeZone: 'Asia/Shanghai' },
@@ -52,7 +51,7 @@ const confirmPlanPreview = async (preview, title) => {
 
 beforeAll(async () => {
   suite = await startFeishuSuite('f09');
-  ({ llm, host, writeScript, inject, waitWorkItem, waitToolResult, waitOutbox } = suite);
+  ({ llm, host, writeScript, inject, rows, waitWorkItem, waitToolResult, waitOutbox } = suite);
   const snap = await suite.ready();
   localSessionId = snap.workspace.localSessionId;
 }, 600_000);
