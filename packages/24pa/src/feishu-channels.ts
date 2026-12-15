@@ -8,13 +8,10 @@ import { requiredNoteParent } from './config.js';
 import { taskPlanKey, saveTaskObservation } from './task-lifecycle.js';
 import { isCandidateOperation } from './external-operations.js';
 import type { SharedChannelDeps } from './channel-deps.js';
-import type { TaskRow, WorkItemRow, ActionOperationRow } from './repo.js';
+import type { TaskRow, WorkItemRow } from './repo.js';
 import type { MemoryStore } from './memory.js';
 
 export interface FeishuDeps extends SharedChannelDeps {
-  gate<T>(key: string, work: () => Promise<T>): Promise<T>;
-  stagedOperationWithId(operationId: string, item: WorkItemRow, action: string, params: Record<string, unknown>): Promise<{ created: boolean; row: ActionOperationRow }>;
-  notifySourceChanged(sourceType: 'task' | 'calendar', sourceId: string, currentFingerprint: string | null): Promise<void>;
   memory(): MemoryStore | null;
   createCalendar?(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown>;
 }
@@ -80,9 +77,9 @@ export class FeishuChannels {
     const paramsKey = `${calendarId}\n${kind}\n${eventId}\n${summary ?? ''}\n${start?.toISOString() ?? ''}\n${end?.toISOString() ?? ''}\n${(attendees ?? []).join(',')}\n${typeof args.rrule === 'string' ? args.rrule : ''}\n${String(args.timeZone ?? '')}`;
     return this.deps.gate(`calendar-event:${eventId || 'new'}`, async () => {
     const staged = operationIdOverride
-      ? await this.deps.stagedOperationWithId(operationIdOverride, item, `calendar.${kind}`, { calendarId, kind, eventId, summary, start, end,
+      ? await this.deps.external.stageWithId(operationIdOverride, item, `calendar.${kind}`, { calendarId, kind, eventId, summary, start, end,
           ...(candidate ? { channel: 'feishu', receiptFormat: 'feishu-calendar-v1', timeZone: args.timeZone } : {}), ...(args._authorization as Record<string, unknown> ?? {}) })
-      : await this.deps.stagedOperation(
+      : await this.deps.external.stage(
           item,
           `calendar.${kind}`,
           paramsKey,
@@ -120,7 +117,7 @@ export class FeishuChannels {
             reminders: [{ minutes: 5 }], ...(args.rrule ? { recurrence: args.rrule } : {}),
           }));
       }
-      const { data } = await this.deps.performExternal(staged.row.id, () => runLarkCli(cliOptions(this.deps.config(), this.deps.cli().bin, this.deps.cli().timeoutMs), cliArgs));
+      const { data } = await this.deps.external.perform(staged.row.id, () => runLarkCli(cliOptions(this.deps.config(), this.deps.cli().bin, this.deps.cli().timeoutMs), cliArgs));
       const event = data?.event ?? data;
       const newEventId = event?.event_id ?? event?.eventId ?? eventId;
       if (typeof newEventId !== 'string' || !newEventId.trim()) throw Object.assign(new Error('日程回执缺少真实 eventId；请先核对远端。'), { outcome: 'unknown' });
@@ -171,7 +168,7 @@ export class FeishuChannels {
         message: kind === 'create' ? '飞书日程已创建（以平台回执为准）。' : kind === 'update' ? '飞书日程已修改（以平台回执为准）。' : '飞书日程已取消（以平台回执为准）。',
       };
     } catch (error) {
-      await this.deps.failStaged(staged.row.id, error);
+      await this.deps.external.fail(staged.row.id, error);
       throw error;
     }
     });
@@ -299,8 +296,8 @@ export class FeishuChannels {
     const overrideId = args._operationId ? String(args._operationId) : null;
     const authorization = { ...(args._authorization as Record<string, unknown> ?? {}), ...(args._instruction ? { instruction: text(args._instruction, 500) } : {}) };
     const staged = overrideId
-      ? await this.deps.stagedOperationWithId(overrideId, item, 'task.create', { channel: 'feishu', receiptFormat: 'feishu-task-v1', tasklistId, summary, due: dueArg, ...authorization })
-      : await this.deps.stagedOperation(item, 'task.create', `${tasklistId}\n${summary}\n${dueArg ?? ''}${batchSuffix}`, {
+      ? await this.deps.external.stageWithId(overrideId, item, 'task.create', { channel: 'feishu', receiptFormat: 'feishu-task-v1', tasklistId, summary, due: dueArg, ...authorization })
+      : await this.deps.external.stage(item, 'task.create', `${tasklistId}\n${summary}\n${dueArg ?? ''}${batchSuffix}`, {
           tasklistId,
           summary,
           due: dueArg,
@@ -313,7 +310,7 @@ export class FeishuChannels {
     try {
       const cliArgs = ['task', '+create', '--as', 'user', '--summary', `[24PA] ${summary}`, '--tasklist-id', tasklistId, '--idempotency-key', staged.row.id];
       if (dueArg) cliArgs.push('--due', dueArg);
-      const { data } = await this.deps.performExternal(staged.row.id, () => runLarkCli(cliOptions(this.deps.config(), this.deps.cli().bin, this.deps.cli().timeoutMs), cliArgs));
+      const { data } = await this.deps.external.perform(staged.row.id, () => runLarkCli(cliOptions(this.deps.config(), this.deps.cli().bin, this.deps.cli().timeoutMs), cliArgs));
       const external = taskExternal(data);
       const task = await this.deps.repos().tasks.save({
         id: staged.row.id,
@@ -333,7 +330,7 @@ export class FeishuChannels {
       await this.deps.repos().operations.update(staged.row.id, { status: 'succeeded', receipt: { guid: external.guid, url: external.url, summary } });
       return { operationId: staged.row.id, guid: external.guid, url: external.url, dueAt: isoDate(task.due_at), plannedAt: isoDate(task.planned_at), estimateMinutes: task.estimate_minutes, message: '任务已创建（飞书为权威对象）。' };
     } catch (error) {
-      await this.deps.failStaged(staged.row.id, error);
+      await this.deps.external.fail(staged.row.id, error);
       throw error;
     }
   }

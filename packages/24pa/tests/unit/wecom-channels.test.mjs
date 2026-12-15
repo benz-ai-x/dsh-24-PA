@@ -14,7 +14,6 @@ const makeDeps = (over = {}) => ({
   }),
   notifySourceChanged: async () => {},
   gate: (_key, work) => work(),
-  stagedOperationWithId: async () => { throw new Error('not needed'); },
   linkedEventIdsInWindow: async () => [],
   isClosed: () => false,
   ...over,

@@ -50,9 +50,7 @@ describe('渠道可靠性：真实账本与模块 interface', () => {
       repos: () => repos, config: () => config, cli: () => ({ bin, timeoutMs: 5000, source: 'config' }),
       notifyOwner: async () => {}, notifySourceChanged: async () => {}, linkedEventIdsInWindow: async () => [],
       gate: (_key, work) => work(), memory: () => null, isClosed: () => false,
-      stagedOperation: (...args) => operations.stage(...args),
-      stagedOperationWithId: (...args) => operations.stageWithId(...args),
-      performExternal: (...args) => operations.perform(...args), failStaged: (...args) => operations.fail(...args),
+      external: operations,
     });
     lark = new FeishuChannels(deps(larkBin));
     wecom = new WecomChannels(deps(wecomBin));
@@ -365,14 +363,16 @@ describe('渠道可靠性：真实账本与模块 interface', () => {
 
   it('原生日历结构化回执时间优先于请求精度，后续同步不误判改期', async () => {
     const args = { summary: '会议', start: '2026-10-21T01:00:00.987Z', end: '2026-10-21T02:00:00.987Z', timeZone: 'Asia/Shanghai' };
-    const channel = new FeishuChannels({ ...deps(larkBin), performExternal: async () => ({ data: { event: { event_id: 'native-time', summary: '[24PA] 会议', start_time: { timestamp: String(Math.floor(Date.parse(args.start) / 1000)), timezone: 'Asia/Shanghai' }, end_time: { timestamp: String(Math.floor(Date.parse(args.end) / 1000)), timezone: 'Asia/Shanghai' } } } }) });
+    const channel = new FeishuChannels(deps(larkBin));
+    operations.perform = async () => ({ data: { event: { event_id: 'native-time', summary: '[24PA] 会议', start_time: { timestamp: String(Math.floor(Date.parse(args.start) / 1000)), timezone: 'Asia/Shanghai' }, end_time: { timestamp: String(Math.floor(Date.parse(args.end) / 1000)), timezone: 'Asia/Shanghai' } } } });
     await channel.calendarWrite(item, 'create', args);
     expect((await repos.calendar.findEvent('native-time')).start_time.toISOString()).toBe('2026-10-21T01:00:00.000Z');
   });
 
   it('原生回执全天结束日保持半开边界，改标题不把一天扩大成两天', async () => {
     await repos.calendar.upsertEvent({ event_id: 'native-all-day', calendar_id: 'cal-1', channel: 'feishu', summary: '全天会', start_time: new Date('2026-10-20T16:00:00Z'), end_time: new Date('2026-10-21T16:00:00Z'), is_all_day: true, timezone: 'Asia/Shanghai', status: 'active', recurring: false, attendees: null, url: null, raw: {} });
-    const channel = new FeishuChannels({ ...deps(larkBin), performExternal: async () => ({ data: { event: { event_id: 'native-all-day', summary: '[24PA] 新主题', start_time: { date: '2026-10-21' }, end_time: { date: '2026-10-22' } } } }) });
+    const channel = new FeishuChannels(deps(larkBin));
+    operations.perform = async () => ({ data: { event: { event_id: 'native-all-day', summary: '[24PA] 新主题', start_time: { date: '2026-10-21' }, end_time: { date: '2026-10-22' } } } });
     await channel.calendarWrite(item, 'update', { eventId: 'native-all-day', summary: '新主题' });
     const event = await repos.calendar.findEvent('native-all-day');
     expect(event.end_time - event.start_time).toBe(86400000); expect(event.is_all_day).toBe(true);

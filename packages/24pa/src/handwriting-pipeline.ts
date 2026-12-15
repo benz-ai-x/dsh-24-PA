@@ -13,7 +13,7 @@ import { join, relative, resolve } from 'node:path';
 import type { DshAgent, DshSession } from './host.js';
 import { captureWorkOwnerInput } from './work-owner-input.js';
 import { requiredNoteParent } from './config.js';
-import type { ChannelContextDeps } from './channel-deps.js';
+import type { ChannelContextDeps, ChannelCli, StagedWrites } from './channel-deps.js';
 import { runLarkCli } from './lark.js';
 import { cliOptions, type FeishuTransport, type InboundEvent } from './feishu.js';
 import {
@@ -78,6 +78,8 @@ function legacyRead(session: DshSession, callId: string) {
 }
 
 export interface HandwritingDeps extends ChannelContextDeps {
+  cli(): ChannelCli;
+  external: StagedWrites;
   ownerNotification(key: string, body: string): Promise<NewOutbox | null>;
   /** F44：工作流口径参数（handwriting-review-flow 的 frontmatter params）。 */
   skillParams(name: string): Promise<Record<string, unknown>>;
@@ -309,14 +311,14 @@ export class HandwritingPipeline {
   }
 
   private async externalWrite<T>(item: WorkItemRow, id: string, kind: string, params: Record<string, unknown>, invoke: () => Promise<T>): Promise<T> {
-    const staged = await this.deps.stagedOperationWithId(id, item, kind, params);
+    const staged = await this.deps.external.stageWithId(id, item, kind, params);
     if (!staged.created && staged.row.status === 'succeeded') return staged.row.receipt?.result as T;
     try {
-      const result = await this.deps.performExternal(id, invoke);
+      const result = await this.deps.external.perform(id, invoke);
       await this.deps.repos().operations.update(id, { status: 'succeeded', receipt: { result } });
       return result;
     } catch (error) {
-      await this.deps.failStaged(id, error);
+      await this.deps.external.fail(id, error);
       throw error;
     }
   }
@@ -691,7 +693,7 @@ export class HandwritingPipeline {
     if (!frozen) throw new Error('原发布缺少冻结版本，请核对文档回执。');
     try { return await this.finishPublication(item, operation, frozen); }
     catch (error) {
-      await this.deps.failStaged(operation.id, error);
+      await this.deps.external.fail(operation.id, error);
       throw error;
     }
   }
@@ -817,7 +819,7 @@ export class HandwritingPipeline {
       });
       return await this.finishPublication(item, operation, published);
     } catch (error) {
-      await this.deps.failStaged(operation.id, error);
+      await this.deps.external.fail(operation.id, error);
       throw error;
     }
   }

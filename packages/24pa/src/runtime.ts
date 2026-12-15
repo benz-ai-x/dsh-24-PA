@@ -79,7 +79,7 @@ import { WorkerRuns } from './worker-runs.js';
 import { WorkItemLifecycle, type WorkEnd } from './work-item-lifecycle.js';
 import { WorkCompletionHistory, workExecutionContent, dispatchedResult, isWorkExecutionInput, recoverInputMarker, neverRan, type WorkCompletion } from './work-completion.js';
 import { enqueueOutbox } from './repo/outbox.js';
-import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, type CalendarEventRow, type NewOutbox, type SkillRunRow, type TriggerEventRow } from './repo.js';
+import { createRepos, type Repos, type WorkItemRow, type CalendarEventRow, type NewOutbox, type SkillRunRow, type TriggerEventRow } from './repo.js';
 import { recoverWeixinReply } from './weixin-recovery.js';
 import { RoutingEntry, leadRequestId } from './routing-entry.js';
 import { RoutingTools, roleGrant, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
@@ -482,30 +482,24 @@ export class PaRuntime {
     },
   });
 
-  /** Common deep-module dependency subset (F31): wired once, spread into
-   *  each channel module's initializer. */
-  private baseChannelDeps() {
-    return {
-      repos: () => this.repos!,
-      config: () => this.config!,
-      notifyOwner: (dedupKey: string, body: string) => this.notifyOwner(dedupKey, body),
-      stagedOperation: (item: WorkItemRow, kind: string, paramsKey: string, params: Record<string, unknown>, hint?: string) => this.stagedOperation(item, kind, paramsKey, params, hint),
-      stagedOperationWithId: (id: string, item: WorkItemRow, action: string, params: Record<string, unknown>) => this.stagedOperationWithId(id, item, action, params),
-      failStaged: (operationId: string, error: unknown) => this.failStaged(operationId, error),
-      performExternal: <T>(operationId: string, invoke: () => Promise<T>) => this.externalOperations.perform(operationId, invoke),
-    };
-  }
+  private readonly workspaceData = { repos: () => this.repos!, config: () => this.config! };
+  private readonly channelContext = {
+    ...this.workspaceData, workspace: () => this.workspace, accessSessionId: () => this.accessSessionId,
+    notifyOwner: (key: string, body: string) => this.notifyOwner(key, body),
+  };
+  private readonly platformDeps = {
+    ...this.workspaceData, external: this.externalOperations, gate: this.gate,
+    notifySourceChanged: (type: 'calendar' | 'task', id: string, fp: string | null) => this.notifySourceChanged(type, id, fp),
+  };
 
   /** Handwriting note pipeline (F29): submit→publish→review→verify→republish
    *  behind a deep module; the runtime keeps role bindings and tick loops. */
   private readonly handwriting: HandwritingPipeline = new HandwritingPipeline({
     ownerNotification: (key, body) => this.ownerNotification(key, body),
     skillParams: name => this.skillCatalog.params(name),
-    ...this.baseChannelDeps(),
+    ...this.channelContext, external: this.externalOperations,
     cli: this.channelCli('lark'),
-    workspace: () => this.workspace,
     transport: () => this.transport,
-    accessSessionId: () => this.accessSessionId,
     assertLive: context => this.assertFeishuLive(context),
     trackWorkItem: item => this.trackWorkItem(item),
     roleFor: agent => this.roleFor(agent),
@@ -517,22 +511,16 @@ export class PaRuntime {
 
   /** WeCom calendar, legacy todo recovery, notifications and authorization checks. */
   private readonly wecomChannels = new WecomChannels({
-    ...this.baseChannelDeps(),
+    ...this.platformDeps,
     cli: this.channelCli('wecom'),
-    notifySourceChanged: (sourceType, sourceId, fp) => this.notifySourceChanged(sourceType, sourceId, fp),
-    gate: this.gate,
-    stagedOperationWithId: (operationId, item, action, params) => this.stagedOperationWithId(operationId, item, action, params),
     sanitize: value => this.sanitizeDiagnostic(value),
     checkIdentity: identity => this.observeWecomIdentity(identity),
   });
 
   /** Feishu CLI writes, projection sync and receipts. */
   private readonly feishu = new FeishuChannels({
-    ...this.baseChannelDeps(),
+    ...this.platformDeps,
     cli: this.channelCli('lark'),
-    gate: this.gate,
-    stagedOperationWithId: (operationId, item, action, params) => this.stagedOperationWithId(operationId, item, action, params),
-    notifySourceChanged: (sourceType, sourceId, fp) => this.notifySourceChanged(sourceType, sourceId, fp),
     memory: () => this.memory,
     createCalendar: (item, args) => this.calendarWrite(item, 'create', args),
   });
@@ -1046,10 +1034,7 @@ export class PaRuntime {
     daily_review_save: (args: Record<string, unknown>, item: WorkItemRow) => this.planningResult(this.workPlanning.saveReview(args, item)),
   };
   private readonly digest: DigestService = new DigestService({
-    ...this.baseChannelDeps(),
-    cli: this.channelCli('lark'),
-    accessSessionId: () => this.accessSessionId,
-    workspace: () => this.workspace,
+    ...this.channelContext,
     startedAt: () => this.startedAt,
     reviewQueueCount: async () => Number(((await this.reviewQueue()) as { count?: number }).count ?? 0),
     memory: () => this.memory,
@@ -5130,14 +5115,6 @@ export class PaRuntime {
 
   // ---- tasks & projects (F03) ----------------------------------------------
 
-  /** Record a staged operation's failure with the unknown/failed distinction. */
-  private async failStaged(operationId: string, error: unknown): Promise<void> { return this.externalOperations.fail(operationId, error); }
-
-  private async stagedOperation(item: WorkItemRow, kind: string, paramsKey: string, params: Record<string, unknown>, reconcileHint?: string): Promise<{ created: boolean; row: ActionOperationRow }> { return this.externalOperations.stage(item, kind, paramsKey, params, reconcileHint); }
-
-  /** Staged operation under a caller-chosen stable id (minutes candidates). */
-  private async stagedOperationWithId(operationId: string, item: WorkItemRow, action: string, params: Record<string, unknown>): Promise<{ created: boolean; row: ActionOperationRow }> { return this.externalOperations.stageWithId(operationId, item, action, params); }
-
   private async taskList(args: Record<string, unknown>, guard?: Parameters<WorkerActionHandler>[3]): Promise<unknown> {
     try { return await this.sourceTodo.query(args, true, true, guard?.captureTodos); }
     catch (error) {
@@ -5235,10 +5212,10 @@ export class PaRuntime {
     const source = text(args.source ?? `事项 ${item.id}`, 500);
     const operationId = `memo:${item.id}:${hash(`${topic}\n${content}`)}`;
     return this.gate(operationId, async () => {
-      let { created, row: operation } = await this.stagedOperationWithId(operationId, item, 'memo.save_doc', { topic, contentHash: hash(content) });
+      let { created, row: operation } = await this.externalOperations.stageWithId(operationId, item, 'memo.save_doc', { topic, contentHash: hash(content) });
       if (!created && this.config!.mode === 'feishu' && operation.receipt?.demo === true && !operation.receipt.docId) {
         await this.repos!.operations.update(operationId, { status: 'failed', receipt: null });
-        ({ created, row: operation } = await this.stagedOperationWithId(operationId, item, 'memo.save_doc', { topic, contentHash: hash(content) }));
+        ({ created, row: operation } = await this.externalOperations.stageWithId(operationId, item, 'memo.save_doc', { topic, contentHash: hash(content) }));
       }
       if (!created) {
         if (operation.status === 'succeeded') {
@@ -5295,7 +5272,7 @@ export class PaRuntime {
           message: live && external.docId ? '备忘已保存为飞书文档并回读确认。' : '演示模式：备忘已入业务账本，未创建飞书文档。',
         };
       } catch (error) {
-        await this.failStaged(operationId, error);
+        await this.externalOperations.fail(operationId, error);
         throw error;
       }
     });
@@ -5353,7 +5330,7 @@ export class PaRuntime {
       throw new Error('旧发送记录没有阶段回执；请先核对远端，不自动重发。');
     }
     try {
-      await this.stagedOperationWithId(id, item, 'outreach.send', { target: resolved.openId, content, instruction });
+      await this.externalOperations.stageWithId(id, item, 'outreach.send', { target: resolved.openId, content, instruction });
       const { data } = await this.externalOperations.perform(id, () => runLarkCli(this.larkOptions, [
         'im', '+messages-send', '--as', 'user', '--user-id', resolved.openId, '--text', content, '--idempotency-key', id,
       ]));
@@ -5363,7 +5340,7 @@ export class PaRuntime {
       await this.repos!.operations.update(id, { status: 'succeeded', receipt: { messageId } });
       return { operationId: id, messageId, target: resolved, message: `已按本人明确指令发送给 ${resolved.name}（以平台回执为准）。` };
     } catch (error) {
-      await this.failStaged(id, error);
+      await this.externalOperations.fail(id, error);
       const unknown = (error as any)?.outcome === 'unknown';
       await this.repos!.outreach.mark(id, { status: unknown ? 'unknown' : 'failed', error: (error as Error).message });
       throw error;
