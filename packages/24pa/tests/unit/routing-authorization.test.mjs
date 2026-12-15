@@ -73,6 +73,24 @@ const mandateOf = async (f, workId) => (await f.rows('select mandate_id from pa2
 const summaries = answer => answer.events.map(event => event.summary);
 
 describe('读：本项只获准读一个来源（验收 3）', () => {
+  it('扩展回调第三个参数仍为原运行时，第四个参数核对当前动作的授权', async () => {
+    const { f, worker, workId } = await queryItem({ targets: { calendar: 'cal-team' } });
+    const role = f.rt.roles.get('calendar');
+    const extension = vi.fn(async (args, item, runtime, guard) => {
+      expect(runtime).toBe(f.rt);
+      expect(item.id).toBe(workId);
+      await guard.check();
+      return role.actions.calendar_query(args, item, runtime, guard);
+    });
+    f.rt.roles.register({ ...role, actions: { ...role.actions, calendar_query: extension } });
+    await f.rt.work({ action: 'calendar_query', ...WINDOW, sourceId: PERSONAL.id }, worker);
+    expect(extension).not.toHaveBeenCalled();
+    const result = await f.rt.work({ action: 'calendar_query', ...WINDOW }, worker);
+    expect(extension).toHaveBeenCalledTimes(1);
+    expect(summaries(result)).toEqual(['团队周会']);
+    expect(await reads(f)).toEqual(['cal_team']);
+  });
+
   it('执行者发起未指定来源的查询：只读获准的来源，答复含其日程；另一来源读 0 次', async () => {
     const { f, worker } = await queryItem({ targets: { calendar: 'cal-team' } });
     const answer = await f.rt.work({ action: 'calendar_query', ...WINDOW }, worker);

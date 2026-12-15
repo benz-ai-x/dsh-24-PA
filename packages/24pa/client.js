@@ -1237,19 +1237,21 @@ window.__ModuleLoader__.load({
                 }
               } catch { error = mismatch; publish(); }
             };
-            const send = async text => {
+            const send = async (text, preview) => {
               if (sending || !current() || !text?.trim()) return { ok: false };
               sending = true;
               error = '';
               publish();
-              let handle;
+              let handle, submitted = false;
               try {
-                const id = await verify();
-                await ensure(id);
-                if (!current() || !owns()) throw Error(mismatch);
+                // An explicit submission can open the first local session.
+                // Never mint a different prompt ID after the preview.
+                if (!sessionId && ctx.sessions?.retain) await ensure(await verify());
+                else await opening?.catch(() => {});
+                if (!current()) throw Error(mismatch);
                 const pending = deskUnconfirmed.get(workspaceBinding);
-                if (pending?.sessionId === id && pending.text === text) {
-                  if (deskAccepted(binding, pending.requestId)) {
+                if (pending && pending.sessionId === (binding?.sessionId ?? sessionId) && pending.text === text) {
+                  if (owns() && deskAccepted(binding, pending.requestId)) {
                     deskUnconfirmed.delete(workspaceBinding);
                     return { ok: true, requestId: pending.requestId };
                   }
@@ -1258,6 +1260,17 @@ window.__ModuleLoader__.load({
                     return { ok: false, error, uncertain: true };
                   }
                 }
+                // DSH mints the prompt ID before admission. The echo stays
+                // invisible until accepted and can be abandoned for panel-only results.
+                if (owns()) handle = binding.session.beginSubmission({ mode: 'queue', text, attachments: [] });
+                const proposal = await preview(handle ? { requestId:handle.requestId,
+                  clientTimeZone:new Intl.DateTimeFormat().resolvedOptions().timeZone } : {});
+                if (!proposal || proposal.steps.length || proposal.cancelled || proposal.clarification || proposal.personalSkill)
+                  return { proposal };
+                if (!current() || !handle) throw Error(mismatch);
+                const id = await verify();
+                await ensure(id);
+                if (!current() || !owns()) throw Error(mismatch);
                 // Live removal of DSH's Auto plugin can switch a session to
                 // Full access. Never silently continue under that fallback.
                 const permission = mode();
@@ -1271,8 +1284,8 @@ window.__ModuleLoader__.load({
                   return { ok: false, error };
                 }
                 const { session } = binding;
-                handle = session.beginSubmission({ mode: 'queue', text, attachments: [] });
                 deskUnconfirmed.set(workspaceBinding, { sessionId: id, requestId: handle.requestId, text });
+                submitted = true;
                 const result = await session.prompt([{ type: 'text', text }], 'queue', controller.signal, handle.requestId);
                 if (!current() || !result.ok || !result.value?.accepted) {
                   error = uncertain;
@@ -1281,10 +1294,11 @@ window.__ModuleLoader__.load({
                 if (deskUnconfirmed.get(workspaceBinding)?.requestId === handle.requestId) deskUnconfirmed.delete(workspaceBinding);
                 return { ok: true, requestId: handle.requestId };
               } catch {
-                handle?.abandon();
-                error = handle ? uncertain : mismatch;
-                return { ok: false, error, uncertain: !!handle };
+                if (submitted) handle.abandon();
+                error = submitted ? uncertain : mismatch;
+                return { ok: false, error, uncertain: submitted };
               } finally {
+                if (!submitted) handle?.abandon();
                 sending = false;
                 publish();
               }
@@ -1307,7 +1321,7 @@ window.__ModuleLoader__.load({
           const current = view?.key === key ? view : null;
           return { messages: current?.messages || [], busy: !!current?.busy, error: current?.error || '',
             review: current?.review || { records: [], offline, unbound: !workspaceBinding },
-            send: text => active.current?.key === key ? active.current.send(text) : Promise.resolve({ ok: false, error: unavailable }),
+            send: (text, preview) => active.current?.key === key ? active.current.send(text, preview) : Promise.resolve({ ok: false, error: unavailable }),
             openSession: () => active.current?.key === key && active.current.openSession() };
         }
 
@@ -8216,7 +8230,15 @@ window.__ModuleLoader__.load({
             sending.current = true; setProblem('');
             try {
               if (!desktop || helpers.sending) return;
-              const result = await helpers.change('goal_preview',{ text:text.trim() });
+              const response = await session.send(text.trim(), submission =>
+                helpers.change('goal_preview', { text:text.trim(), ...submission }));
+              if (response.ok) {
+                if (deskInputs.get(state.workspaceBinding) === text) setText('');
+                void helpers.observe();
+                return;
+              }
+              if (response.error) setProblem(response.error);
+              const result = response.proposal;
               if (!result) return;
               if (result.steps.length) {
                 setTimeout(() => document.querySelector('[data-testid="goal-preview"]')?.focus(),0);
@@ -8235,11 +8257,6 @@ window.__ModuleLoader__.load({
                 if (await helpers.draftApp(text.trim(),result.application)) setText('');
                 return;
               }
-              const response = await session.send(text.trim());
-              if (response.ok) {
-                if (deskInputs.get(state.workspaceBinding) === text) setText('');
-                void helpers.observe();
-              } else setProblem(response.error);
             } catch (err) { setProblem(err.message); }
             finally { sending.current = false; input.current?.focus(); }
           };

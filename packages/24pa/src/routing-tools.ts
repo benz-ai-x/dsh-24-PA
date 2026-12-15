@@ -1,9 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import type { DshAgent, DshSession } from './host.js';
-import type { PaRuntime } from './runtime.js';
 import type { PaConfig } from './config.js';
-import type { WorkerRoleDefinition } from './roles.js';
+import type { RuntimeRole, WorkerRoleDefinition } from './roles.js';
 import type { PaQueryer } from './db.js';
 import type { InboxRow } from './repo/inbox.js';
 import type { SourceRegistrationRow } from './repo/source.js';
@@ -92,7 +91,7 @@ export interface RoutingToolHost {
   /** Whether the entry still admits work from one event, and the policy now in force. */
   verdict(trigger: TriggerEventRow): Promise<AdmissionVerdict>;
   /** The compatibility tool's own checks before any work item exists, in the order it always ran them. */
-  checkDelegation(args: DelegationArgs, agent: DshAgent, role: ReturnType<PaRuntime['roleFor']>): Promise<{ roleDef: WorkerRoleDefinition; title: string; instruction: string; note: NoteRow | null }>;
+  checkDelegation(args: DelegationArgs, agent: DshAgent, role: RuntimeRole): Promise<{ roleDef: WorkerRoleDefinition; title: string; instruction: string; note: NoteRow | null }>;
   /** What follows a work item's creation for a delegation of the compatibility tool — written, where a
    *  transaction is given, in the one the acceptance is. */
   delegationAdmitted(item: WorkItemRow, worker: string, noteId: string | null, session: DshSession, tx?: PaQueryer): Promise<void>;
@@ -310,7 +309,7 @@ export class RoutingTools {
   /** `pa24_delegate` inside a turn that consumed a routed owner message. It names no item itself: it accepts
    * the one item still undecided when there is exactly one, returns the originals when all are decided, and
    * otherwise hands back what has to be chosen. */
-  async delegateCompat(args: DelegationArgs, agent: DshAgent, role: ReturnType<PaRuntime['roleFor']>, turn: RoutedTurn): Promise<unknown> {
+  async delegateCompat(args: DelegationArgs, agent: DshAgent, role: RuntimeRole, turn: RoutedTurn): Promise<unknown> {
     const event = this.oneEvent(turn), entry = this.entry()!, { router, repos } = entry;
     if (event.trigger.source === 'weixin') throw new Error('微信交办请用 pa24_route 按本次原话逐项分派。');
     const items = await repos.routingItems.forTrigger(event.trigger.id);

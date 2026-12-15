@@ -1,5 +1,5 @@
 import type { DshSession } from './host.js';
-import { canceledInputIds } from './host-turn.js';
+import { canceledInputIds, requestHistory } from './host-turn.js';
 
 /** Captured by trusted admission code, never accepted from model arguments. */
 export interface WorkOwnerInput {
@@ -34,6 +34,31 @@ export function captureWorkOwnerInput(session: DshSession): WorkOwnerInput | nul
     if (text) messages.push({ id: message.id, text });
   }
   return turn !== undefined && messages.length && !background ? { kind: 'session', sourceId: session.id, turn, messages } : null;
+}
+
+/** DSH records a principal only for non-owner callers. Use the consumed
+ * message for desktop attribution and keep transport details out of durable
+ * WorkOwnerInput, worker prompts and tool arguments. */
+export function captureDesktopMessage(session: DshSession, proof: WorkOwnerInput | null, sessionId = session.id) {
+  const message = proof?.messages[0];
+  const events = session.ownEvents();
+  const event = events.findLast(e => e.type === 'user/message' && e.data.id === message?.id);
+  const source = event?.data.source;
+  if (!proof || !message || proof.messages.length !== 1 || proof.kind !== 'session' || proof.sourceId !== session.id || session.id !== sessionId
+    || proof.turn === undefined || !event || source?.kind !== 'user' || source.principal !== undefined)
+    throw new Error('请在当前电脑端会话单独说出要处理的事。');
+  const { rpcId, clientTimeZone } = source;
+  const content = event.data.content;
+  // Only the panel's exact single text block can claim a preview. Native
+  // messages without that evidence still have their own independent entry.
+  if (typeof rpcId !== 'string' || !rpcId || typeof clientTimeZone !== 'string'
+    || content?.length !== 1 || content[0].type !== 'text' || content[0].text !== message.text) return message;
+  const history = requestHistory(session, rpcId);
+  if (history.queued || history.missingId || history.ids.size !== 1 || !history.ids.has(message.id)
+    || history.turns.size !== 1 || !history.turns.has(proof.turn)) return message;
+  const queued = events.find(e => e.type === 'agent/inbox/spliced'
+    && e.data.inserted?.some((m: { id:string }) => m.id === message.id));
+  return { ...message, rpcId, clientTimeZone, receivedAt:(queued ?? event).time };
 }
 
 export function workOwnerInputPrompt(input?: WorkOwnerInput | null): string {

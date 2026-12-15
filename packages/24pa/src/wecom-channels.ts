@@ -5,7 +5,7 @@ import { text, nowIso, isoDate, parseDue } from './util.js';
 import { taskPlanKey, saveTaskObservation } from './task-lifecycle.js';
 import { isCandidateOperation } from './external-operations.js';
 import type { SharedChannelDeps } from './channel-deps.js';
-import type { TaskRow, WorkItemRow, ActionOperationRow } from './repo.js';
+import type { TaskRow, WorkItemRow } from './repo.js';
 import { effectiveSources } from './source-config.js';
 import { redactDiagnostic } from './diagnostic-redaction.js';
 import { CliUnavailableError, type CliSource } from './cli-source.js';
@@ -57,9 +57,6 @@ export interface WecomDiagnostics {
 }
 
 export interface WecomDeps extends SharedChannelDeps {
-  notifySourceChanged(sourceType: 'task' | 'calendar', sourceId: string, currentFingerprint: string | null): Promise<void>;
-  gate<T>(key: string, work: () => Promise<T>): Promise<T>;
-  stagedOperationWithId(operationId: string, item: WorkItemRow, action: string, params: Record<string, unknown>): Promise<{ created: boolean; row: ActionOperationRow }>;
   sanitize?<T>(value: T): T;
   checkIdentity?(identity: { ownerId: string; authority: string }): Promise<void>;
 }
@@ -210,9 +207,9 @@ export class WecomChannels {
     const paramsKey = `wecom\n${kind}\n${eventId}\n${summary ?? ''}\n${start?.toISOString() ?? ''}\n${end?.toISOString() ?? ''}\n${tz}\n${JSON.stringify(repeatRule)}${repeatMod ? `\n${JSON.stringify(repeatMod)}` : ''}`;
     return this.deps.gate(`calendar-event:${eventId || 'wecom-new'}`, async () => {
       const staged = operationIdOverride
-        ? await this.deps.stagedOperationWithId(operationIdOverride, item, `wecom_calendar.${kind}`, { channel: 'wecom', kind, eventId, summary, start, end, timeZone: tz, repeatRule,
+        ? await this.deps.external.stageWithId(operationIdOverride, item, `wecom_calendar.${kind}`, { channel: 'wecom', kind, eventId, summary, start, end, timeZone: tz, repeatRule,
             ...(isCandidateOperation(operationIdOverride) ? { receiptFormat: 'wecom-calendar-v1' } : {}), ...(args._authorization as Record<string, unknown> ?? {}) })
-        : await this.deps.stagedOperation(
+        : await this.deps.external.stage(
         item,
         `wecom_calendar.${kind}`,
         paramsKey,
@@ -225,7 +222,7 @@ export class WecomChannels {
       try {
         let newEventId = eventId;
         if (kind === 'create') {
-          const { data } = await this.deps.performExternal(staged.row.id, () => this.wecomRun([
+          const { data } = await this.deps.external.perform(staged.row.id, () => this.wecomRun([
             'calendar', 'schedules', 'create',
             '--subject', `[24PA] ${summary}`,
             '--begin-time', wecomWallTime(start!, tz),
@@ -252,7 +249,7 @@ export class WecomChannels {
             channel: 'wecom',
           });
         } else {
-          await this.deps.performExternal(staged.row.id, () => this.wecomRun(['calendar', 'schedules', 'cancel', '--schedule-id', eventId, ...(repeatMod ? ['--repeat-mod', JSON.stringify(repeatMod)] : [])]));
+          await this.deps.external.perform(staged.row.id, () => this.wecomRun(['calendar', 'schedules', 'cancel', '--schedule-id', eventId, ...(repeatMod ? ['--repeat-mod', JSON.stringify(repeatMod)] : [])]));
           await this.deps.repos().calendar.markCanceled(eventId);
           await this.deps.notifySourceChanged('calendar', eventId, null);
         }
@@ -264,7 +261,7 @@ export class WecomChannels {
           message: kind === 'create' ? '企微日程已创建（以平台回执为准）。' : '企微日程已取消（以平台回执为准）。',
         };
       } catch (error) {
-        await this.deps.failStaged(staged.row.id, error);
+        await this.deps.external.fail(staged.row.id, error);
         throw error;
       }
     });
@@ -282,8 +279,8 @@ export class WecomChannels {
     const overrideId = args._operationId ? String(args._operationId) : null;
     const authorization = { ...(args._authorization as Record<string, unknown> ?? {}), ...(args._instruction ? { instruction: text(args._instruction, 500) } : {}) };
     const staged = overrideId
-      ? await this.deps.stagedOperationWithId(overrideId, item, 'wecom_todo.create', { channel: 'wecom', receiptFormat: 'wecom-task-v1', timeZone: tz, summary, due: args.due ? String(args.due) : null, ...authorization })
-      : await this.deps.stagedOperation(item, 'wecom_todo.create', `wecom\n${summary}\n${args.due ?? ''}${batchSuffix}`, {
+      ? await this.deps.external.stageWithId(overrideId, item, 'wecom_todo.create', { channel: 'wecom', receiptFormat: 'wecom-task-v1', timeZone: tz, summary, due: args.due ? String(args.due) : null, ...authorization })
+      : await this.deps.external.stage(item, 'wecom_todo.create', `wecom\n${summary}\n${args.due ?? ''}${batchSuffix}`, {
           channel: 'wecom',
           summary,
           due: args.due ? String(args.due) : null,
@@ -299,7 +296,7 @@ export class WecomChannels {
         todoItem.deadline = { type: dueHasTime ? 'datetime' : 'date', value: dueHasTime ? wecomWallTime(dueAt, tz) : dueAt.toISOString().slice(0, 10) };
         todoItem.remind_at_deadline = true;
       }
-      const guid = await this.deps.performExternal(staged.row.id, async () => {
+      const guid = await this.deps.external.perform(staged.row.id, async () => {
         const { data } = await this.wecomRun(['todo', 'create', '--items', JSON.stringify([todoItem])]);
         const created = (data?.items ?? [])[0] as any;
         const id = created?.todo_id;
@@ -326,7 +323,7 @@ export class WecomChannels {
       await this.deps.repos().operations.update(staged.row.id, { status: 'succeeded', receipt: { guid, summary } });
       return { operationId: staged.row.id, guid, url: null, dueAt: isoDate(task.due_at), plannedAt: isoDate(task.planned_at), estimateMinutes: task.estimate_minutes, channel: 'wecom', message: '企微待办已创建（企微为权威对象）。' };
     } catch (error) {
-      await this.deps.failStaged(staged.row.id, error);
+      await this.deps.external.fail(staged.row.id, error);
       throw error;
     }
   }

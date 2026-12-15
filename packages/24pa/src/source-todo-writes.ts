@@ -1,7 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
-import type { WorkerActionHandler } from './roles.js';
 import { todoObservation, todoReadbackIssue } from './source-todo-version.js';
-import type { TodoProof } from './source-write-proof.js';
+import type { TodoProof, WriteGuard } from './source-write-proof.js';
 import type { PaConfig } from './config.js';
 import { effectiveSources, selectSource, sourceScopeFingerprint, SourcePreparationError } from './source-config.js';
 import { sourceIdentityKey, type SourceRegistry, type SourceTarget } from './source-registry.js';
@@ -17,7 +16,6 @@ import { taskFingerprint } from './task-lifecycle.js';
 import { desktopTodoAllowed, isDesktopWork } from './desktop-work.js';
 
 export type TodoMutation = 'create' | 'update' | 'complete' | 'cancel' | 'assign';
-type WriteGuard = Parameters<WorkerActionHandler>[3];
 interface TodoWritesDeps {
   config(): PaConfig;
   registry: SourceRegistry;
@@ -75,22 +73,10 @@ export class SourceTodoWrites {
     return target;
   }
 
-  /** Used by plans before executing each business call. Actual object reads
-   * and the write still enforce the same frozen resource below. */
-  async checkAction(target: SourceTarget, action: string, args: Record<string, unknown>): Promise<void> {
-    if (!['task_create', 'task_update', 'task_complete', 'task_cancel', 'task_assign', 'task_get', 'task_list'].includes(action)) throw new Error('此待办操作不在固定来源授权范围。');
-    await this.target({ ...args, _sourceTarget: target }, action === 'task_create' ? 'create' : 'read');
-    if (!['task_get', 'task_list'].includes(action) && effectiveSources(this.deps.config()).entries.find(source => source.id === target.sourceId)?.access !== 'readwrite') throw new Error('获准来源仅登记为读取，不能变更待办。');
-    if (!['task_create', 'task_get', 'task_list'].includes(action)) {
-      const resolved = await this.deps.todos.resolve({ ...args, sourceId: target.sourceId });
-      if (resolved.target.identityKey !== target.identityKey || resolved.target.resource.id !== target.resource.id) throw new Error('原待办不属于获准的固定来源。');
-    }
-  }
-
   /** Only server-bound arguments can enter the single-action path. The public
    * task editor also accepts planning fields and assignments, which a grant to
    * change the deadline or mark a task complete must never inherit. */
-  private checkGrant(item: WorkItemRow, kind: TodoMutation, args: Record<string, unknown>, guard: NonNullable<WriteGuard>) {
+  private checkGrant(item: WorkItemRow, kind: TodoMutation, args: Record<string, unknown>, guard: WriteGuard) {
     const auth = args._authorization as Record<string, unknown> | undefined;
     const action = `task_${kind}`;
     const allowed = ['action', 'sourceId', '_authorization', '_sourceTarget',

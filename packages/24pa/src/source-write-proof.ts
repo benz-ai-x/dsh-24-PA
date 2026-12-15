@@ -5,6 +5,13 @@ import type { SourceCalendarReader } from './source-calendar-reader.js';
 import type { SourceTodoReader, TodoPerson } from './source-todo-reader.js';
 import { hash } from './util.js';
 
+export interface WriteGuard {
+  check(): Promise<void>;
+  operationId?: string;
+  expectedVersion?: string;
+  previousOperationId?: string;
+}
+
 export type CalendarProof = { by: 'returned' | 'found'; eventId: string; url?: string | null };
 export type TodoProof = { by: 'returned' | 'found'; guid: string; url?: string | null };
 type NotProven = { reason: string };

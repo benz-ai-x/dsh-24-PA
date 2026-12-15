@@ -273,14 +273,12 @@ describeStorage(`M04 待办全流程 (%s)`, backend => {
     const result = await writes.write(work, 'complete', { guid: 'shared', effect: 'whole' }); expect(result.status).toBe('completed'); expect(calls.some(args => args[2] === 'delete')).toBe(false);
     const deleted = await writes.write(work, 'cancel', { guid: 'shared', reason: '本人取消', effect: 'whole' }); expect(deleted.status).toBe('canceled'); expect(remote.size).toBe(0);
   });
-  it('冻结计划目标不受默认或显示角色变化影响，已移除/只读来源阻断未发送操作', async () => {
+  it('冻结计划目标不受默认或显示角色变化影响，只读来源阻断未发送操作', async () => {
     const frozen = await writes.target({});
     config.sources.defaults.todo = 'b'; config.sources.entries[0].filter = 'following'; await registry.synchronize();
     expect((await registry.list()).entries.find(row => row.id === 'a').status).toBe('verified');
-    await writes.checkAction(frozen, 'task_create', {});
     const result = await writes.write(work, 'create', { summary: '固定来源', _sourceTarget: frozen }); expect(result.sourceId).toBe('a');
     config.sources.entries[0].access = 'read'; await registry.synchronize();
-    await expect(writes.checkAction(frozen, 'task_create', {})).rejects.toThrow(/变更/);
     await expect(writes.write(work, 'create', { summary: '不得写', _sourceTarget: frozen })).rejects.toThrow(/变更/);
   });
   it('缓存和范围空结果分开，无源不能报告全部完成', async () => {
@@ -316,9 +314,14 @@ describeStorage(`M04 待办全流程 (%s)`, backend => {
     const left = await writes.write(work, 'cancel', { guid: other.guid, effect: 'self', reason: '本人退出' });
     expect(left).toMatchObject({ effect: 'self', status: 'open', ownerStatus: 'removed', verification: { state: 'verified' } });
   });
-  it('冻结目标拒绝矛盾渠道、清单与项目；增加指令不能绕过未知写入', async () => {
+  it('冻结目标拒绝矛盾渠道、清单与项目', async () => {
     const frozen = await writes.target({});
-    for (const args of [{ channel: 'wecom' }, { tasklistId: 'b' }, { project: '项目' }]) await expect(writes.checkAction(frozen, 'task_create', args)).rejects.toThrow(/不符/);
+    for (const args of [{ channel: 'wecom' }, { tasklistId: 'b' }, { project: '项目' }]) {
+      await expect(writes.write(work, 'create', { summary: '不得写', _sourceTarget: frozen, ...args })).rejects.toThrow(/不符/);
+    }
+    expect(calls.filter(args => args[2] === 'create')).toHaveLength(0);
+  });
+  it('增加指令不能绕过未知写入', async () => {
     failure = 'unknown'; await expect(writes.write(work, 'create', { summary: '未知保护' })).rejects.toThrow(); failure = null;
     await expect(writes.write(work, 'create', { summary: '未知保护', instruction: '记录给本人' })).rejects.toThrow(/未知/);
     expect(calls.filter(args => args[2] === 'create')).toHaveLength(1);

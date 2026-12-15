@@ -28,8 +28,7 @@ describeStorage(`手写发布恢复 (%s)`, backend => {
       cli: () => ({ bin, timeoutMs: 5_000, source: 'config' }),
       dbRef: () => db, assertLive: () => {}, skillParams: async () => ({}),
       roleFor: () => 'local-robot', accessSessionId: () => 'access', trackWorkItem: () => {},
-      stagedOperationWithId: (...input) => operations.stageWithId(...input),
-      performExternal: (...input) => operations.perform(...input), failStaged: (...input) => operations.fail(...input),
+      external: operations,
       notifyOwner: (dedupKey, text) => repos.outbox.enqueue({ dedupKey, channel: 'feishu', target: 'owner', kind: 'text', content: { text } }),
     });
   };

@@ -20,12 +20,19 @@ export const journey = {
   another: ['再记一条待办，明天下午五点前提醒我整理反馈', { action: 'desktop_prepare', drafts: [
     { kind: 'todo', title: '整理反馈', day: 'tomorrow', time: '17:00', quote: '明天下午五点前提醒我整理反馈' },
   ] }],
+  review: ['明天 14:00 到 15:00 安排评审会', { action:'desktop_prepare' }],
+  delay: ['把评审会推迟半小时', { action:'desktop_adjust' }],
+  later: ['评审会晚半小时开始', { action:'desktop_adjust' }],
+  move: ['评审会后移三十分钟', { action:'desktop_adjust' }],
+  negative: ['评审会不要后移三十分钟', { action:'desktop_adjust' }],
+  chat: ['我喜欢评审会的节奏', { action:'desktop_adjust' }],
+  delegate: ['让小王整理反馈', { action:'desktop_prepare' }],
   bothTodos: ['待办推迟半小时', { action: 'desktop_adjust', kind: 'todo', shiftMinutes: 30 }],
   secondTodo: ['第二条', { action: 'desktop_choose' }],
 };
 
 export const modelSteps = id => [
-  { tool: { name: 'pa24_workspace', input: journey[id][1] } },
+  { tool: { name: 'pa24_workspace', input: { action: journey[id][1].action } } },
   { text: JSON.stringify({ risk: 'low', decision: 'allow' }) },
   { text: '请核对工作区中的本次结果。' },
 ];

@@ -215,7 +215,7 @@ it('无法核验晨报时，预览及确认保留脱敏诊断原文和双语提�
 it('日程展示本人设置的默认时长。中英文共用确认凭据，切换语言会翻译错误和回执', async () => {
   const quote = '后天改为明天 16:00 安排 Planning 并同步到飞书';
   const items = prepareDrafts([], { id: randomUUID(), text: quote }, [{
-    kind: 'event', quote, title: 'Planning', target: 'feishu', time: '16:00',
+    kind: 'event', quote, title: 'Planning', target: 'feishu', syncQuote:'同步到飞书', time: '16:00',
     day: 'tomorrow', dayQuote: '明天', supersededDays: ['后天'],
   }], '2099-12-13', 30);
   expect(items[0].date).toBe('2099-12-14');

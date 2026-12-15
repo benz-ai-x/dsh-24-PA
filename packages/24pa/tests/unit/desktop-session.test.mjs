@@ -139,6 +139,7 @@ it('只问环境继续普通对话。本人再选账号时只出预览，取消�
   expect(host.querySelector('[data-testid=goal-preview]')).toBeNull();
   await send('飞书和企业微信',true);
   const preview = () => host.querySelector('[data-testid=goal-preview]');
+  expect(session.beginSubmission.mock.results[1].value.abandon).toHaveBeenCalledOnce();
   expect(preview().textContent).toContain('这样安排，可以吗？');
   expect(preview().textContent).toContain('飞书和企业微信');
   expect((await readDesktop()).items).toEqual([]);
@@ -191,17 +192,29 @@ it('只在明确提交时核验绑定，同步双击不重复送达，原文与�
   expect(session.beginSubmission).toHaveBeenCalledWith({ mode: 'queue', text, attachments: [] });
   expect(session.prompt).toHaveBeenCalledOnce();
   expect(session.prompt).toHaveBeenCalledWith([{ type: 'text', text }], 'queue', expect.anything(), 'request-1');
+  expect(goalRpc).toHaveBeenCalledOnce();
+  expect(goalRpc).toHaveBeenCalledWith(expect.objectContaining({
+    op:'goal_preview', requestId:session.prompt.mock.calls[0][3], text, clientTimeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,
+  }));
+  expect(session.beginSubmission.mock.results[0].value.abandon).not.toHaveBeenCalled();
   expect(messages()).toEqual([]);
 });
 
 it('尚无本地会话时保留草稿，明确交办后才创建并投递到新绑定的会话', async () => {
   await refresh({ sessionId: null, workspaceBinding: 'new-workspace' });
   expect(rpc).not.toHaveBeenCalled();
-  rpc.mockResolvedValueOnce({ sessionId: 'second' });
-  expect(await send('列出我的本地待办')).toBe('');
+  rpc.mockResolvedValue({ sessionId: 'second' });
+  const opening = Promise.withResolvers();
+  ctx.sessions.retain.mockReturnValueOnce({ sessionId:'second', ready:opening.promise, release });
+  expect(await send('列出我的本地待办')).toBe('列出我的本地待办');
+  expect(goalRpc).not.toHaveBeenCalled();
+  await act(async () => opening.resolve(sessions.second));
+  expect(field().value).toBe('');
   expect(rpc).toHaveBeenCalledWith('action', { type: 'robot.open', workspaceBinding: 'new-workspace' }, expect.anything());
   expect(sessions.first.session.prompt).not.toHaveBeenCalled();
   expect(sessions.second.session.prompt).toHaveBeenCalledOnce();
+  expect(goalRpc).toHaveBeenCalledOnce();
+  expect(goalRpc.mock.calls[0][0].requestId).toBe(sessions.second.session.prompt.mock.calls[0][3]);
 });
 
 it('从会话窗口回读本人和助理纯文本，重连替换不重复发送，不混入其他来源的回复', async () => {
@@ -287,6 +300,7 @@ it('重连后同一草稿先按请求 ID 查证，找回已受理消息后不会
   await act(async () => eventSource.set({ entries: [accepted] }));
   expect(await send('只做一次')).toBe('');
   expect(session.prompt).toHaveBeenCalledOnce();
+  expect(goalRpc).toHaveBeenCalledOnce();
 });
 
 it('回执丢失和异步换工作区均不重投', async () => {

@@ -53,8 +53,9 @@ async function scenario({ unauthorized = false, wecom = false, create = '在研�
     ], workerScripts: [worker('finish'), handback(finish), handback(finishUnscoped),
       worker('move'), handback(move), worker('list'), worker('create')] } });
   const { workspaceId } = await opened.host.api('action', { type: 'ontology.catalog', workspaceBinding: opened.binding });
-  const restart = async () => {
+  const restart = async (whileStopped) => {
     await opened.host.stop({ keepRoot: true });
+    whileStopped?.(opened.ledger);
     await opened.relaunch({ PA24_ROUTER_WORKSPACES: workspaceId });
   };
   const tasks = opened.larkState + '.tasks.jsonl', todos = opened.wecomState + '.todos.jsonl';
@@ -68,7 +69,7 @@ async function scenario({ unauthorized = false, wecom = false, create = '在研�
     messageId: 'owner-' + key, ...(parent ? { parentMessageId: parent.message_id } : {}),
   });
   const notice = key => until(() => rows("select * from pa24_outbox where dedup_key like ? and status='sent'", key)[0], key, opened.host);
-  const accept = async (key, parent) => {
+  const accept = async (key, parent, guid = original.guid) => {
     await send(key, parent);
     const ack = await notice(`reply:${key}:%`);
     const [work] = rows(`select w.id, w.decision_id, w.mandate_id, m.snapshot, t.id as trigger_id from pa24_work_item w
@@ -80,7 +81,7 @@ async function scenario({ unauthorized = false, wecom = false, create = '在研�
     expect(snapshot.ownerEvidence).toMatchObject({ triggerIds: [work.trigger_id], ownerIntentRef: { quote: requests[key] } });
     const grants = snapshot.capabilities.filter(g => g.effect === 'write');
     expect(grants).toMatchObject(requests[key] === list ? [] : [{ name: actions[key], exactAction: true, basis: { quote: requests[key] }, targets: [{ sourceId }] }]);
-    if (parent) expect(grants[0].todoReference).toMatchObject({ messageId: parent.message_id, guid: original.guid, sourceTarget: { sourceId } });
+    if (parent) expect(grants[0].todoReference).toMatchObject({ messageId: parent.message_id, guid, sourceTarget: { sourceId } });
     return { ...work, ack };
   };
   const result = async work => {
@@ -279,17 +280,43 @@ it.each(['提交复盘', '我来整理客户来公司提交的需求文档附件
   console.log('指定清单创建', JSON.stringify({ work: work.id, operation: id, guid: records[1].guid, result: created.message_id }));
 });
 
-it('资料中的转述需要澄清，Lead 提议创建也不产生授权或平台写入', async () => {
-  const create = '记个待办：资料里写着整理周报';
+it.each([
+  ['记个待办：资料里写着整理周报', false],
+  ['记个待办：我同事李四签字', true],
+])('转述或他人任务不产生授权或平台写入 %s', async (create, reviewed) => {
   const { opened, count, send, tasks, writes } = await scenario({ create });
   await send('create');
   const decision = await until(() => opened.llm.requests.flatMap(row => row.toolResults).flatMap(toolAnswers)
     .flatMap(answer => answer?.results ?? []).find(row => row.quote === create), '原话待核实', opened.host);
   expect(decision.outcome).toBe('refused');
-  checkTodoIntent(opened.llm, create, false);
+  checkTodoIntent(opened.llm, create, reviewed);
   expect(['work_item', 'work_mandate', 'action_operation'].map(table => count(table))).toEqual([0, 0, 0]);
   expect(await writes()).toEqual([]);
   expect(await journal(tasks)).toEqual([original]);
+});
+
+it.each(['#396', '#415'])('重启后引用 %s 的旧创建回执，仅新授权能完成原待办', async version => {
+  const { opened, requests, rows, restart, accept, result, operation, tasks, writes } = await scenario();
+  const work = await accept('create'), created = await result(work);
+  const [, task] = await journal(tasks);
+  const first = operation(work, 'task.create', task.guid);
+  const prior = JSON.parse(work.snapshot);
+  // Keep the actual accepted item, owner input, account, operation and delivered message.
+  // Only the two earlier instruction formats lacked the independent review.
+  prior.capabilities.find(g => g.effect === 'write').todoInstruction = {
+    action: 'task_create', timeZone: 'Asia/Shanghai', selector: '研发清单', summary: '提交复盘', due: DAY,
+    ...(version === '#415' && { intent: 'create_self', actor: { verb: '提交' } }),
+  };
+  await restart(db => db.prepare('update pa24_work_mandate set snapshot=? where id=?').run(JSON.stringify(prior), work.mandate_id));
+  const complete = await accept('finish', created, task.guid);
+  await result(complete);
+  const second = operation(complete, 'task.complete', task.guid);
+  expect(complete.mandate_id).not.toBe(work.mandate_id);
+  expect(second.params).toMatchObject({ previousOperationId: first.id, versionCheck: { expected: first.receipt.todoReadback.version } });
+  expect(JSON.parse(rows('select snapshot from pa24_work_mandate where id=?', work.mandate_id)[0].snapshot)).toEqual(prior);
+  expect((await writes()).map(row => row.args[2])).toEqual(['create', 'patch']);
+  expect(await journal(tasks)).toEqual([original, task, { ...task, status: 'completed' }]);
+  checkTodoIntent(opened.llm, requests.create);
 });
 
 it('企微未授权仍报告飞书和范围缺口，撤回原查询授权后引用拒绝且不写入', async () => {
