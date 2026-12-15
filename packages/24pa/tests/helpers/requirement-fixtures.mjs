@@ -142,7 +142,7 @@ export function requirementResponse({ messages, tools }, kind = 'requirement') {
   }
   if (kind === 'todoIntent' || kind === 'todoAssignments') {
     const mixed = input.item === '记个待办：核对发票，明天截止'
-      && ['列出我的待办，再', '查一下纪要，再'].some(prefix => input.message === prefix + input.item);
+      && ['列出我的待办，再', '查一下纪要，再', '列出今天到期的待办，再', '查一下明天下午的日程，再'].some(prefix => input.message === prefix + input.item);
     if (Object.keys(input).length !== 2 || (!mixed && input.item !== input.message) || !todoIntents.has(input.item))
       throw Error('Expected one complete scripted owner message and its matching item');
     const task = todoIntents.get(input.item);

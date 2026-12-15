@@ -52,12 +52,12 @@ export async function readIntents(model: (system: string, input: string) => Prom
   return parts;
 }
 
-const business: Partial<Record<Intent['kind'], { roles: string[]; writeDomain?: SourceDomain }>> = {
-  calendar: { roles: ['calendar'] },
-  calendar_write: { roles: ['calendar'], writeDomain: 'calendar' },
-  todo_read: { roles: ['tasks'] },
-  todo_write: { roles: ['tasks'], writeDomain: 'todo' },
-  other: { roles: ['memo', 'skill'] },
+const business: Partial<Record<Intent['kind'], { role: string; writeDomain?: SourceDomain }>> = {
+  calendar: { role: 'calendar' },
+  calendar_write: { role: 'calendar', writeDomain: 'calendar' },
+  todo_read: { role: 'tasks' },
+  todo_write: { role: 'tasks', writeDomain: 'todo' },
+  other: { role: 'memo' },
 };
 
 function partFor(parts: readonly Part[], ref: OwnerIntentRef) {
@@ -71,7 +71,9 @@ export function checkWritePartition(parts: readonly Part[], rows: readonly { rol
   const requested = business[partFor(parts, current).kind]?.writeDomain;
   if (!requested || requested !== domain || parts.length !== rows.length) return clarify();
   for (const { owner_intent_ref: ref, role } of rows) {
-    if (!business[partFor(parts, ref).kind]?.roles.includes(role)) return clarify();
+    const item = business[partFor(parts, ref).kind];
+    // A managed Skill is checked against its own declared actions at admission.
+    if (!item || (role !== 'skill' && role !== item.role)) return clarify();
   }
 }
 

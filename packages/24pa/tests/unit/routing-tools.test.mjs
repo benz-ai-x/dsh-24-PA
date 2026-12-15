@@ -960,14 +960,17 @@ describe('pa24_route 按项授权（#350）：写授权落在主人原话上，�
   const grantsOf = async (f, workId) => (await mandateOf(f, workId)).capabilities;
 
   const invoice = '记个待办：核对发票，明天截止';
-  it.each(['memo', 'skill'])('试点把查纪要交给 %s，独立的待办仍可按原话创建', async role => {
-    const f = await pilot({ sources: SOURCES }), memo = '查一下纪要';
+  it.each([
+    ['memo', '查一下纪要', 'memo_find'], ['skill', '查一下纪要', 'memo_find'],
+    ['skill', '列出今天到期的待办', 'task_list'], ['skill', '查一下明天下午的日程', 'calendar_query'],
+  ])('试点交给 %s 办理「%s」，独立的待办仍可按原话创建', async (role, query, action) => {
+    const f = await pilot({ sources: SOURCES });
     let skill;
     if (role === 'skill') {
-      skill = (await managedSkill(f.rt.db, { actions: ['memo_find'] })).entry.name;
-      await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'tasks', 'skill'], extraBusinessSkills: [skill] });
+      skill = (await managedSkill(f.rt.db, { actions: [action] })).entry.name;
+      await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'tasks', 'calendar', 'skill'], extraBusinessSkills: [skill] });
     }
-    await ownerMessage(f, E, memo + '，再' + invoice);
+    await ownerMessage(f, E, query + '，再' + invoice);
     const llm = f.ctx.get('llm'), read = llm.stream;
     vi.spyOn(llm, 'stream').mockImplementation(async function* (input) {
       if (input.system.includes('PA24_TODO_INTENT_V1')) return yield* modelResponse(requirementResponse(input, 'todoIntent'));
@@ -976,12 +979,12 @@ describe('pa24_route 按项授权（#350）：写授权落在主人原话上，�
     });
     const { call } = await leadTurn(f);
     const { results } = ok(await call('pa24_route', {
-      items: [{ quote: memo, title: memo, role }, { quote: invoice, title: '核对发票', role: 'tasks' }],
-      decisions: [{ quote: memo, line: memo, skill },
+      items: [{ quote: query, title: query, role }, { quote: invoice, title: '核对发票', role: 'tasks' }],
+      decisions: [{ quote: query, line: query, skill },
         { quote: invoice, line: '核对发票', writes: [{ quote: invoice, domain: 'todo', action: 'task_create' }] }],
     }));
     expect(results.map(row => row.outcome), JSON.stringify(results)).toEqual(['accepted', 'accepted']);
-    expect((await grantsOf(f, results[0].workId)).map(g => g.name)).toEqual(['memo_find']);
+    expect((await grantsOf(f, results[0].workId)).map(g => g.name)).toEqual([action]);
     expect((await grantsOf(f, results[1].workId)).filter(g => g.effect === 'write')).toMatchObject([
       { name: 'task_create', basis: { quote: invoice }, todoInstruction: { summary: '核对发票' } },
     ]);

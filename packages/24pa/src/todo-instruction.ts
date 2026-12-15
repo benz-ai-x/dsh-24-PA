@@ -430,7 +430,7 @@ function checkActor(summary: string, actor: TodoActor | undefined, label: TopicL
   throw new Error('请明确这件事是否由本人办理。');
 }
 
-function checkReviewedCommand(quote: string, action: string, actor: TodoActor, object?: TodoObjectEvidence) {
+function checkReviewedCommand(action: string, actor: TodoActor, object?: TodoObjectEvidence) {
   // Only a complete attributive word, independently quoted by both readers,
   // can account for a marker inside it. The rest of the command stays intact.
   let attribute: string | undefined;
@@ -442,10 +442,8 @@ function checkReviewedCommand(quote: string, action: string, actor: TodoActor, o
     const predicate = action.slice(0, -text.length).trimEnd();
     if (!predicate || ('verb' in actor && predicate !== actor.verb)) return clarify();
     attribute = object.attribute;
-    if (attribute && (attribute.length < 2 || !text.endsWith(attribute + head)
-      || quote.indexOf(attribute) !== quote.lastIndexOf(attribute))) return clarify();
+    if (attribute && (attribute.length < 2 || !text.endsWith(attribute + head))) return clarify();
   }
-  assertWriteConsent(quote, attribute);
   if ('verb' in actor) {
     const words = segmenter.segment(action);
     const assignment = responsibility.exec(action.replace(/\s+/gu, ''));
@@ -462,15 +460,30 @@ function checkReviewedCommand(quote: string, action: string, actor: TodoActor, o
   }
 }
 
+// A literal title is data only when the owner sends this complete form.
+// A model response cannot mark a command confirmed.
+const confirmPrefix = '本人确认：';
+export function confirmedTodo(list: string, title: string, due: string) {
+  const body = '「' + title + '」';
+  return confirmPrefix + '在' + list + '记个待办：' + (due === '周五前' ? due + body : body + (due ? '，' + due + '截止' : ''));
+}
+
 /** A direct owner command must account for every character, including the
  * destination and deadline. The caller independently checks who acts. */
 export function personalTodoEvidence(quote: string, at: Date, timeZone: string, actor: TodoActor | undefined,
   mode: 'legacy' | 'independent' = 'legacy', object?: TodoObjectEvidence) {
   assertTodoInput(quote, at, timeZone);
   if (mode === 'legacy') assertWriteConsent(quote);
-  const consent = creation(directWords(quote), at, timeZone);
+  const confirmed = mode === 'independent' && quote.startsWith(confirmPrefix);
+  const consent = creation(confirmed ? quote.slice(confirmPrefix.length) : directWords(quote), at, timeZone);
   if (!consent) return;
   const { dueText, ...fields } = consent;
+  if (confirmed) {
+    fields.summary = fields.summary.slice(1, -1);
+    if (!fields.selector || quote !== confirmedTodo(fields.selector, fields.summary, dueText)) return clarify();
+    assertWriteConsent(fields.selector);
+  }
+  let needsConfirmation = false;
   const label = topicLabel(fields.summary, true);
   const action = checkActor(fields.summary, actor, label);
   if (mode === 'legacy') {
@@ -478,10 +491,19 @@ export function personalTodoEvidence(quote: string, at: Date, timeZone: string, 
   } else {
     checkTitleShape(fields.summary, actor);
     if (!actor) return clarify();
-    checkReviewedCommand(quote, action, actor, object);
+    checkReviewedCommand(action, actor, object);
+    if (!confirmed) {
+      try { assertWriteConsent(quote); }
+      catch (error) {
+        if (!object || !quote.includes(fields.summary)) throw error;
+        // The title can be previewed, but never overrule a missing consent.
+        assertWriteConsent(quote.replace(fields.summary, ''));
+        needsConfirmation = true;
+      }
+    }
   }
   const instruction: TodoInstruction = { action: 'task_create', intent: 'create_self', actor, timeZone, ...fields };
-  return { instruction, evidence: { intent: instruction.intent, actor, summary: fields.summary, selector: fields.selector,
+  return { instruction, confirmed, needsConfirmation, evidence: { intent: instruction.intent, actor, summary: fields.summary, selector: fields.selector,
     deadline: dueText, ...(object && { object }) } };
 }
 
@@ -489,7 +511,7 @@ export function personalTodoEvidence(quote: string, at: Date, timeZone: string, 
 export function replayPersonalTodo(quote: string, at: Date, { timeZone, actor, reviewedPerformer, reviewedObject }: TodoInstruction) {
   if (reviewedPerformer === undefined) return personalTodoEvidence(quote, at, timeZone, actor)?.instruction;
   const command = personalTodoEvidence(quote, at, timeZone, actor, 'independent', reviewedObject);
-  if (!command || !actor) return;
+  if (!command || command.needsConfirmation || !actor) return;
   return { ...command.instruction, reviewedPerformer: 'subject' in actor ? 'owner' : 'implicit', ...(reviewedObject && { reviewedObject }) };
 }
 

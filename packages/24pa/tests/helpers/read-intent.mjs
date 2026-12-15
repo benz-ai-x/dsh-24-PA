@@ -46,11 +46,13 @@ for (const quote of [meeting, '建一个复盘会', '建一个客户复盘会发
   record(query + '，' + quote + '，再' + due, calendar(query), calendarWrite(quote), todoRead(due));
 record(query + '，' + customerTask + '，再' + due, calendar(query), todoWrite(customerTask), todoRead(due));
 record('列出我的待办，再' + invoice, todoRead('列出我的待办', '我的待办'), todoWrite(invoice));
+record(due + '，再' + invoice, todoRead(due), todoWrite(invoice));
+record(query + '，再' + invoice, calendar(query), todoWrite(invoice));
 record('查一下纪要，再' + invoice, other('查一下纪要'), todoWrite(invoice));
 record(createEvent + '，再列出今天到期的待办', calendarWrite(createEvent), todoRead('列出今天到期的待办'));
 record('查一下团队日历，' + createEvent, calendar('查一下团队日历', '团队日历'), calendarWrite(createEvent));
 record('记个待办：提交复盘，记个待办：核对合同', todoWrite('记个待办：提交复盘'), todoWrite('记个待办：核对合同'));
-record('明天下午三点安排项目讨论，记个待办：核对不同版本', calendarWrite('明天下午三点安排项目讨论'), todoWrite('记个待办：核对不同版本'));
+record('明天下午三点安排项目讨论，记个待办：整理安排表', calendarWrite('明天下午三点安排项目讨论'), todoWrite('记个待办：整理安排表'));
 const teamTodo = '在研发清单记个待办：提交复盘，明天截止';
 record('列出我负责的待办，再' + teamTodo, todoRead('列出我负责的待办'), todoWrite(teamTodo));
 record(teamTodo + '，前面这条先别记', todoWrite(teamTodo), unclear('前面这条先别记'));

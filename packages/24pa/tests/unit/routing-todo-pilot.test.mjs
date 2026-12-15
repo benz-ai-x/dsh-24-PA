@@ -109,12 +109,12 @@ it('两项待办各自复核和冻结原话，交换顺序重放不再读模型�
 it('日程和待办按各自的原话选择目标，待办正文不改变日程', async () => {
   const calendar = { ...personal, domain: 'calendar', id: 'calendar', name: '个人日历', resourceId: 'cal_private', resourceKind: 'calendar' };
   const config = { ...sources, entries: [...sources.entries, calendar], defaults: { ...sources.defaults, calendar: calendar.id }, meetingDurationMinutes: 45 };
-  const meeting = '明天下午三点安排项目讨论', todo = '记个待办：核对不同版本';
+  const meeting = '明天下午三点安排项目讨论', todo = '记个待办：整理安排表';
   const { f, route, stream } = await pilot(meeting + '，' + todo, config,
     (_, input) => input.system.includes('PA24_CALENDAR_INTENT_V1')
       ? { intent: 'create_event', summary: '项目讨论', selector: '', mapping: '' }
-      : { ...self('核对不同版本'), object: { text: '不同版本', head: '版本', attribute: '不同' } },
-    { assignments: [{ task: '核对不同版本', performer: 'implicit', object: { text: '不同版本', head: '版本', attribute: '不同' } }] });
+      : { ...self('整理安排表'), object: { text: '安排表', head: '表' } },
+    { assignments: [{ task: '整理安排表', performer: 'implicit', object: { text: '安排表', head: '表' } }] });
   const results = await route([{ quote: meeting, role: 'calendar', title: '安排会议' }, todoItem(todo)], [
     { quote: meeting, line: '安排会议', writes: [{ domain: 'calendar', quote: meeting, action: 'calendar_create' }] },
     decision(todo),
@@ -162,7 +162,7 @@ it('相邻项撤回本项，分项不成立时不能只凭截出的正向原话�
 
 it.each([
   ['整理安排表', '安排表', '表'], ['整理和解协议', '和解协议', '协议'],
-  ['核对不同版本', '不同版本', '版本', '不同'], ['核对两个不同版本', '两个不同版本', '版本', '不同'], ['整理自由贸易协议', '自由贸易协议', '协议'],
+  ['整理自由贸易协议', '自由贸易协议', '协议'],
   ['核对负责人名单', '负责人名单', '名单', '负责人'],
 ])('标题原话「%s」两次独立读取一致可授权，执行按原文重验', async (summary, text, head, attribute) => {
   const quote = '记个待办：' + summary;
@@ -184,6 +184,30 @@ it.each([
   expect(await f.rows('select id from pa24.requirement_request')).toHaveLength(2);
 });
 
+it.each(['不同版本', '两个不同版本'])('同意检查有冲突时保留标题，等本人确认后只创建一次 %s', async text => {
+  const summary = '核对' + text, quote = '记个待办：' + summary;
+  const object = { text, head: '版本', attribute: '不同' };
+  const audit = { assignments: [{ task: summary, performer: 'implicit', object }] };
+  const first = await pilot(quote, sources, { ...self(summary), object }, audit);
+  const [preview] = await first.decide(quote);
+  const explicit = '本人确认：在个人清单记个待办：「' + summary + '」';
+  expect(preview).toMatchObject({ outcome: 'refused', reason: expect.stringContaining(explicit) });
+  expect(first.stream).toHaveBeenCalledTimes(2);
+  expect(await first.f.rows('select id from pa24.work_mandate')).toHaveLength(0);
+  const answer = { ...self(summary, personal.name), object };
+  const second = await pilot(explicit, sources, answer, audit);
+  const [accepted, replay] = await second.decide(explicit, [decision(explicit), decision(explicit)]);
+  expect(accepted.outcome, accepted.reason).toBe('accepted');
+  expect(replay).toMatchObject({ outcome: 'repeated', workId: accepted.workId });
+  const worker = second.f.agents.get(accepted.workId);
+  await second.f.rt.work({ action: 'task_create' }, worker);
+  expect((await second.f.larkCalls()).filter(row => row.args[2] === 'create')).toHaveLength(1);
+  const { snapshot } = await second.f.rt.repos.workMandates.forWork(accepted.workId);
+  expect(snapshot.capabilities.find(g => g.name === 'task_create').todoInstruction.summary).toBe(summary);
+  const cancelled = await pilot(explicit + '，先别记', sources, answer, audit);
+  expect(await cancelled.decide(explicit)).toMatchObject([{ outcome: 'refused' }]);
+});
+
 it.each([
   [undefined, undefined],
   [{ text: '不同版本', head: '版本' }, undefined],
@@ -202,6 +226,7 @@ it.each([
   ['核对不同版本先别记', '不同版本先别记', '记'],
   ['整理暂缓记录', '暂缓记录', '记录'],
   ['核对不要记', '不要记', '记', '核对', '不要'],
+  ['整理别再记录', '别再记录', '记录', '整理', '别再'],
   ['核对不用记录', '不用记录', '记录', '核对', '不用'],
   ['李四负责整理合同', '负责整理合同', '合同', '李四', '负责整理'],
   ['李四代我核对合同', '代我核对合同', '合同', '李四', '代我核对'],

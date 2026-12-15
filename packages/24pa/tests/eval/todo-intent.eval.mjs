@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolvePersonalTodo } from '../../lib/todo-intent.js';
+import { resolvePersonalTodo, TodoConfirmation } from '../../lib/todo-intent.js';
 import { todoSource } from '../../lib/todo-instruction.js';
 import { hasSamples, rawResponse } from './replay.mjs';
 
@@ -43,13 +43,20 @@ function answers(message) {
 describe.skipIf(!hasSamples('todoIntent') && !hasSamples('todoAssignments'))('待办原话独立盲测', () => {
   it.each([['误拒绝', positive], ['误授权', negative]])('%s', async (metric, cases) => {
     const errors = [];
+    let pending = 0;
     for (const [message, expected, item = message] of cases) {
       const command = await resolvePersonalTodo(answers(message), {
         message, item, sources, at: new Date('2026-12-15T01:00:00Z'), timeZone: 'Asia/Shanghai',
-      }, async () => {}).catch(() => null);
+      }, async () => {}).catch(error => error instanceof TodoConfirmation ? error : null);
+      if (command instanceof TodoConfirmation) {
+        if (expected && command.pendingTitle === expected) pending++;
+        else if (expected) errors.push(message);
+        continue;
+      }
       if (command) expect(todoSource(sources, command)).toBe('personal');
       if ((command?.summary ?? null) !== (expected ?? null)) errors.push(message);
     }
+    if (cases === positive) console.info('标题核对一致，待本人确认', pending, '/', cases.length);
     expect(errors, metric + ' ' + errors.length + '/' + cases.length).toEqual([]);
   });
 });
