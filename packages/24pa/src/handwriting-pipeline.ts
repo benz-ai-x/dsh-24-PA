@@ -26,7 +26,7 @@ import type { PaDb } from './db.js';
 import { RetryInboxOnRestart } from './inbox-lifecycle.js';
 import type { NewOutbox, NoteRow, NotePageRow, NoteVersionRow, WorkItemRow, ActionOperationRow, ReviewReminderRow } from './repo.js';
 import { text, isoDate, hash } from './util.js';
-import type { RuntimeRole } from './runtime.js';
+import type { RuntimeRole } from './roles.js';
 import { LarkNoteDocumentReader, TrustedNotes, matchesMaterialRevision, type NoteDocumentReader, type NoteTrustResult, type NoteDocumentSnapshot } from './note-trust.js';
 import { confirmsQwenImport, parseMaterialDraft, materialDiff, materialFingerprint, materialSourceReference, qwenReadEvidence, type QwenAccess, type MaterialDraft, type MaterialSource } from './material-draft.js';
 import type { NoteMaterialRow } from './repo/notes.js';

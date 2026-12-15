@@ -7,12 +7,27 @@ import type { WorkItemRow } from './repo.js';
 // groups (calendar/tasks/reminders/handwriting) plug in without a new
 // coordination runtime; unavailable roles are listed but refuse delegation.
 
+export type RuntimeRole = 'feishu-access' | 'weixin-access' | 'local-robot' | 'worker' | null;
+export interface WorkerActionGuard extends CalendarWriteGuard {
+  captureTodos?(page: TodoPage): Promise<void>;
+}
+
+/** Public callback order is also used by existing workspace role extensions. */
 export type WorkerActionHandler = (
   args: Record<string, unknown>,
   item: WorkItemRow,
   runtime: PaRuntime,
-  guard?: CalendarWriteGuard & { operationId?: string; captureTodos?(page: TodoPage): Promise<void> },
+  guard?: WorkerActionGuard,
 ) => Promise<unknown>;
+
+export type BuiltinAction = (
+  args: Record<string, unknown>, item: WorkItemRow, guard?: WorkerActionGuard,
+) => Promise<unknown>;
+
+/** Only extension callbacks receive the runtime. */
+export function bindBuiltinAction(run: BuiltinAction): WorkerActionHandler {
+  return (args, item, _runtime, guard) => run(args, item, guard);
+}
 
 export interface WorkerRoleDefinition {
   id: string;

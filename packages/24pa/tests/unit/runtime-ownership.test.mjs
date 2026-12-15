@@ -4,6 +4,7 @@ import { fixture, deferred, join, readFile, writeFile, mkdir, unstartableCli } f
 import { FakeFeishuTransport } from '../../lib/feishu.js';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { createRepos } from '../../lib/repo.js';
+import { bindBuiltinAction } from '../../lib/roles.js';
 
 const cleanups = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const cleanup of cleanups.splice(0)) await cleanup(); });
@@ -80,6 +81,20 @@ describe('公开 runtime 执行归属与恢复', () => {
     };
     const stopping = f.rt.stop(); await entered.promise; expect(f.rt.repos).not.toBeNull();
     release.resolve(); await stopping; expect(f.rt.repos).toBeNull();
+  });
+  it('内置动作只接收参数、交办和校验能力，共用的规划动作保留同一执行入口', async () => {
+    const { rt } = await setup();
+    const run = vi.fn(async () => ({})), guard = { check: async () => {} };
+    const args = { action: 'task_list' }, item = row('one');
+    await bindBuiltinAction(run)(args, item, rt, guard);
+    expect(run.mock.calls).toEqual([[args, item, guard]]);
+    const digest = rt.roles.get('digest').actions, calendar = rt.roles.get('calendar').actions;
+    for (const name of ['planning_context', 'daily_plan_save', 'daily_review_save']) {
+      expect(typeof digest[name]).toBe('function');
+      expect(digest[name]).toBe(calendar[name]);
+    }
+    expect(digest).not.toHaveProperty('calendar_create');
+    expect(calendar).not.toHaveProperty('digest_deliver');
   });
   it('动态角色持久化失败不注册；重试成功；切 B 后 A 的角色消失', async () => {
     const f = await setup(); const definition = { id: 'researcher', name: '研究', persona: '只执行本人已授权的研究整理事项。', brief: '整理', actions: {}, available: true };

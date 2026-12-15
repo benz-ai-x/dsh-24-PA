@@ -1,7 +1,7 @@
 import { isCandidateOperation, type ExternalOperations } from './external-operations.js';
 import { hasExternalResult } from './operation-state.js';
 import type { ActionOperationRepo, ActionOperationRow, DataChannel, TaskRepo, TaskRow, WorkItemRow } from './repo.js';
-import type { WorkerActionHandler } from './roles.js';
+import type { WriteGuard } from './source-write-proof.js';
 import type { SourceTodoWrites } from './source-todo-writes.js';
 import { hash, isoDate, text } from './util.js';
 
@@ -54,7 +54,7 @@ export class TaskLifecycle {
     adapters: Record<DataChannel, TaskAdapter>;
   }) {}
 
-  async create(item: WorkItemRow, args: Record<string, unknown>, guard?: Parameters<WorkerActionHandler>[3]): Promise<unknown> {
+  async create(item: WorkItemRow, args: Record<string, unknown>, guard?: WriteGuard): Promise<unknown> {
     const id = String(args._operationId ?? '');
     if (isCandidateOperation(id)) {
       const previous = await this.deps.operations().get(id);

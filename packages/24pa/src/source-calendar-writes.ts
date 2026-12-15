@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { competingCreate, type CalendarProof } from './source-write-proof.js';
+import { competingCreate, type CalendarProof, type WriteGuard } from './source-write-proof.js';
 import type { PaConfig } from './config.js';
 import { effectiveSources, selectSource, sourceScopeFingerprint, SourcePreparationError } from './source-config.js';
 import type { SourceRegistry, SourceTarget } from './source-registry.js';
@@ -18,10 +18,7 @@ import { calendarObservation, calendarReminderMinutes } from './source-calendar-
 export type CalendarMutation = 'create' | 'update' | 'cancel' | 'reminders';
 
 /** Supplied by the trusted adapter only, never decoded from tool arguments. */
-export interface CalendarWriteGuard {
-  check(): Promise<void>;
-  expectedVersion?: string;
-  previousOperationId?: string;
+export interface CalendarWriteGuard extends WriteGuard {
   defaultDuration?: boolean;
 }
 

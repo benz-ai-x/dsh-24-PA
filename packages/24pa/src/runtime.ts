@@ -157,9 +157,10 @@ import { FeishuChannels } from './feishu-channels.js';
 import { text, nowIso, isoDate, eventFingerprint, hash, platformMessageKey } from './util.js';
 import { localDay, localInstant } from './calendar-time.js';
 
-import { RoleRegistry, type WorkerRoleDefinition, type WorkerActionHandler } from './roles.js';
+import { RoleRegistry, bindBuiltinAction, type BuiltinAction, type WorkerRoleDefinition,
+  type WorkerActionHandler, type WorkerActionGuard, type RuntimeRole } from './roles.js';
 import {
-  WORKER_PROMPTS,
+  WORKER_PROMPTS, type BuiltinWorkerId,
   workerPersonaFor,
   workerStartPrompt,
   workspaceRulesSection,
@@ -199,7 +200,7 @@ const WEIXIN_BINDING_OPS = ['activate', 'enable', 'disable', 'retire', 'rebuild'
 /** Bounded grace before an unattributable delivery pauses its digest plan (P24). */
 export { DIGEST_UNCONFIRMED_GRACE_MS } from './digest-service.js';
 
-export type RuntimeRole = 'feishu-access' | 'weixin-access' | 'local-robot' | 'worker' | null;
+export type { RuntimeRole } from './roles.js';
 export type ReadinessItem = { id: string; state: 'ok' | 'warn' | 'error' | 'info'; message: string; detail?: unknown };
 
 export class HostStartupError extends Error {
@@ -1369,7 +1370,7 @@ export class PaRuntime {
 
   /** Built-in, auditable action implementations a registered role may bind (P44). */
   private readonly builtInActions: Record<string, WorkerActionHandler> = {
-    digest_summarize: async (args, item) => {
+    digest_summarize: bindBuiltinAction(async (args, item) => {
       const topic = text(args.topic, 200);
       const content = text(args.content, 60000);
       const source = text(args.source ?? `资料摘要事项 ${item.id}`, 500);
@@ -1387,165 +1388,127 @@ export class PaRuntime {
       });
       await this.repos!.workItems.update(item.id, { result_ref: { memoId: memo.id, operationId: `digest:${item.id}` } });
       return { memoId: memo.id, topic, message: '资料摘要已保存入业务账本，可按主题检索。' };
-    },
+    }),
   };
 
   private registerBuiltInRoles(): void {
-    this.roles.register({
-      id: 'tasks',
-      name: '待办管理',
-      persona: SKILL_SOURCED_PERSONA_PLACEHOLDER,
-      brief: WORKER_PROMPTS.tasks.brief,
-      available: true,
-      actions: {
-        task_create: async (args, item, _runtime, guard) => this.taskLifecycle.create(item, args, guard),
-        task_update: async (args, item, _runtime, guard) => this.sourceTodoWrites.write(item, 'update', args, guard),
-        task_complete: async (args, item, _runtime, guard) => this.sourceTodoWrites.write(item, 'complete', args, guard),
-        task_get: async args => this.sourceTodo.get(args),
-        task_cancel: async (args, item) => this.sourceTodoWrites.write(item, 'cancel', args),
-        task_list: async (args, _item, _runtime, guard) => this.taskList(args, guard),
-        project_create: async (args, item) => this.projectCreate(item, args),
-        project_adopt: async (args, item) => this.projectAdopt(item, args),
-        project_progress: async args => this.projectProgress(args),
-        outreach_send: async (args, item) => this.outreachSend(item, args),
-        task_assign: async (args, item) => this.taskAssign(item, args),
-        task_repeat_create: async args => this.taskRepeatCreate(args),
-        task_repeat_list: async () => this.taskRepeatList(),
-        task_repeat_skip: async args => this.taskRepeatSkip(args),
-        task_repeat_stop: async args => this.taskRepeatStop(args),
-        task_repeat_update: async args => this.taskRepeatUpdate(args),
-        waiting_create: async args => this.waitingCreate(args),
-        waiting_list: async args => this.waitingList(args),
-        waiting_control: async args => this.waitingControl(args),
+    // A Skill can resolve an action through multiple roles only if they share the same handler.
+    const handlers = new Map<BuiltinAction, WorkerActionHandler>();
+    const register = (id: BuiltinWorkerId, name: string, actions: Record<string, BuiltinAction>) => {
+      const bound = Object.fromEntries(Object.entries(actions).map(([key, run]) => {
+        const handler = handlers.get(run) ?? bindBuiltinAction(run);
+        handlers.set(run, handler);
+        return [key, handler];
+      }));
+      this.roles.register({ id, name, persona: SKILL_SOURCED_PERSONA_PLACEHOLDER,
+        brief: WORKER_PROMPTS[id].brief, available: true, actions: bound });
+    };
+    register('tasks', '待办管理', {
+      task_create: async (args, item, guard) => this.taskLifecycle.create(item, args, guard),
+      task_update: async (args, item, guard) => this.sourceTodoWrites.write(item, 'update', args, guard),
+      task_complete: async (args, item, guard) => this.sourceTodoWrites.write(item, 'complete', args, guard),
+      task_get: async args => this.sourceTodo.get(args),
+      task_cancel: async (args, item) => this.sourceTodoWrites.write(item, 'cancel', args),
+      task_list: async (args, _item, guard) => this.taskList(args, guard),
+      project_create: async (args, item) => this.projectCreate(item, args),
+      project_adopt: async (args, item) => this.projectAdopt(item, args),
+      project_progress: async args => this.projectProgress(args),
+      outreach_send: async (args, item) => this.outreachSend(item, args),
+      task_assign: async (args, item) => this.taskAssign(item, args),
+      task_repeat_create: async args => this.taskTemplates.create(args),
+      task_repeat_list: async () => this.taskTemplates.list(),
+      task_repeat_skip: async args => this.taskTemplates.skip(args),
+      task_repeat_stop: async args => this.taskTemplates.stop(args),
+      task_repeat_update: async args => this.taskTemplates.update(args),
+      waiting_create: async args => this.waitingFollowups.create(args),
+      waiting_list: async args => this.waitingFollowups.list(args.status ? String(args.status) : undefined),
+      waiting_control: async args => this.waitingFollowups.control(args),
+    });
+    register('memo', '备忘整理', {
+      memo_save: async (args, item) => this.saveMemo(item, args),
+      minutes_build: async (args, item) => this.minutesBuild(item, args),
+      minutes_adopt_actions: async (args, item) => this.minutesAdoptActions(item, args),
+      memo_find: async args => {
+        const memos = await this.repos!.memos.search({
+          topic: args.topic ? text(args.topic, 200) : undefined,
+          query: args.query ? text(args.query, 200) : undefined,
+          from: args.from ? String(args.from) : undefined,
+          to: args.to ? String(args.to) : undefined,
+          limit: 20,
+        });
+        if (memos.length) unverifiedBusinessRead();
+        return {
+          count: memos.length,
+          memos: memos.map(m => ({
+            id: m.id,
+            topic: m.topic,
+            content: m.content,
+            url: m.doc_url,
+            source: m.source,
+            // pg returns DATE columns as Date objects; tool output must stay
+            // lossless JSON.
+            date: m.occurred_on == null ? null : String(m.occurred_on).slice(0, 10),
+          })),
+        };
       },
     });
-    this.roles.register({
-      id: 'memo',
-      name: '备忘整理',
-      persona: SKILL_SOURCED_PERSONA_PLACEHOLDER,
-      brief: WORKER_PROMPTS.memo.brief,
-      available: true,
-      actions: {
-        memo_save: async (args, item) => this.saveMemo(item, args),
-        minutes_build: async (args, item) => this.minutesBuild(item, args),
-        minutes_adopt_actions: async (args, item) => this.minutesAdoptActions(item, args),
-        memo_find: async args => {
-          const memos = await this.repos!.memos.search({
-            topic: args.topic ? text(args.topic, 200) : undefined,
-            query: args.query ? text(args.query, 200) : undefined,
-            from: args.from ? String(args.from) : undefined,
-            to: args.to ? String(args.to) : undefined,
-            limit: 20,
-          });
-          if (memos.length) unverifiedBusinessRead();
-          return {
-            count: memos.length,
-            memos: memos.map(m => ({
-              id: m.id,
-              topic: m.topic,
-              content: m.content,
-              url: m.doc_url,
-              source: m.source,
-              // pg returns DATE columns as Date objects; tool output must stay
-              // lossless JSON.
-              date: m.occurred_on == null ? null : String(m.occurred_on).slice(0, 10),
-            })),
-          };
-        },
+    register('skill', '任务 skill 执行', {
+      // F44（spec 2.11）：载入放行面内的任务 skill 正文；越权名直接拒绝。
+      // 轨判定收在 SkillCatalog.resolveForAgentRun（arch-6）：模板轨 skill
+      // 在该 seam 被拒绝，调用方无法遗忘分支而烧掉模型回合。
+      skill_run: async (args, item) => {
+        const name = String(args.skill ?? item.skill ?? '');
+        if (!item.skill || name !== item.skill) throw new Error('任务 skill 必须与该事项持久记录的委派选择一致；旧事项缺少选择时请重新委派。');
+        if (!this.config?.extraBusinessSkills.includes(name)) {
+          throw new Error(`任务 skill ${name || '（未指定）'} 未在 extraBusinessSkills 放行面内；请在 AGENTS.md 配置后重试。`);
+        }
+        const resolved = (await this.selectedWorkSkill(item))!;
+        return { skill: resolved.name, track: 'agent' as const, content: resolved.content, message: '按上述任务指令执行，完成后汇报（含完成标准核对）；工具面以白名单为准，越权项如实报拒因。' };
       },
     });
-    this.roles.register({
-      id: 'skill',
-      name: '任务 skill 执行',
-      persona: SKILL_SOURCED_PERSONA_PLACEHOLDER,
-      brief: WORKER_PROMPTS.skill.brief,
-      available: true,
-      actions: {
-        // F44（spec 2.11）：载入放行面内的任务 skill 正文；越权名直接拒绝。
-        // 轨判定收在 SkillCatalog.resolveForAgentRun（arch-6）：模板轨 skill
-        // 在该 seam 被拒绝，调用方无法遗忘分支而烧掉模型回合。
-        skill_run: async (args, item) => {
-          const name = String(args.skill ?? item.skill ?? '');
-          if (!item.skill || name !== item.skill) throw new Error('任务 skill 必须与该事项持久记录的委派选择一致；旧事项缺少选择时请重新委派。');
-          if (!this.config?.extraBusinessSkills.includes(name)) {
-            throw new Error(`任务 skill ${name || '（未指定）'} 未在 extraBusinessSkills 放行面内；请在 AGENTS.md 配置后重试。`);
-          }
-          const resolved = (await this.selectedWorkSkill(item))!;
-          return { skill: resolved.name, track: 'agent' as const, content: resolved.content, message: '按上述任务指令执行，完成后汇报（含完成标准核对）；工具面以白名单为准，越权项如实报拒因。' };
-        },
-      },
+    register('digest', '简报整理', {
+      digest_build: async (args, item) => this.digest.digestBuild(item, args),
+      digest_deliver: async (args, item) => this.digest.digestDeliver(item, args),
+      ...this.planningActions,
     });
-    this.roles.register({
-      id: 'digest',
-      name: '简报整理',
-      persona: SKILL_SOURCED_PERSONA_PLACEHOLDER,
-      brief: WORKER_PROMPTS.digest.brief,
-      available: true,
-      actions: {
-        digest_build: async (args, item) => this.digest.digestBuild(item, args),
-        digest_deliver: async (args, item) => this.digest.digestDeliver(item, args),
-        ...this.planningActions,
-      },
+    register('calendar', '日程编排', {
+      calendar_sources: async () => this.sourceRegistry.list(),
+      accepted_item_evidence: (_args, item) => this.workerPlanEvidence(item),
+      ...this.planningActions,
+      focus_update: (args, item) => this.planningResult(this.workPlanning.updateFocus(args, item)),
+      daily_plan_confirm: (args, item) => this.planningResult(this.confirmPlanningObject(args, item)),
+      calendar_query: async args => this.sourceCalendar.query(args),
+      calendar_busy: async args => this.calendarBusy(args),
+      calendar_create: async (args, item, guard) => this.calendarWrite(item, 'create', args, guard?.operationId, guard),
+      calendar_update: async (args, item, guard) => this.calendarWrite(item, 'update', args, guard?.operationId, guard),
+      calendar_cancel: async (args, item, guard) => this.calendarWrite(item, 'cancel', args, guard?.operationId, guard),
+      calendar_reminders: async (args, item, guard) => this.sourceCalendarWrites.write(item, 'reminders', args, guard?.operationId, guard),
+      meeting_schedule: async (args, item) => this.meetingSchedule(item, args),
+      plan_today: () => this.digest.planToday(),
+      meeting_prep_enable: async args => this.meetingPrepEnable(args),
+      meeting_prep_build: async (args, item) => this.meetingPrepBuild(item, args),
+      plan_preview: async args => this.digest.planPreview(args),
+      plan_adopt: async (args, item) => this.digest.planAdopt(item, args),
+      overview_today: async () => this.digest.overviewToday(),
     });
-    this.roles.register({
-      id: 'calendar',
-      name: '日程编排',
-      persona: SKILL_SOURCED_PERSONA_PLACEHOLDER,
-      brief: WORKER_PROMPTS.calendar.brief,
-      available: true,
-      actions: {
-        calendar_sources: async () => this.sourceRegistry.list(),
-        accepted_item_evidence: (_args, item) => this.workerPlanEvidence(item),
-        ...this.planningActions,
-        focus_update: (args, item) => this.planningResult(this.workPlanning.updateFocus(args, item)),
-        daily_plan_confirm: (args, item) => this.planningResult(this.confirmPlanningObject(args, item)),
-        calendar_query: async args => this.calendarQuery(args),
-        calendar_busy: async args => this.calendarBusy(args),
-        calendar_create: async (args, item, _, guard) => this.calendarWrite(item, 'create', args, guard?.operationId, guard),
-        calendar_update: async (args, item, _, guard) => this.calendarWrite(item, 'update', args, guard?.operationId, guard),
-        calendar_cancel: async (args, item, _, guard) => this.calendarWrite(item, 'cancel', args, guard?.operationId, guard),
-        calendar_reminders: async (args, item, _, guard) => this.sourceCalendarWrites.write(item, 'reminders', args, guard?.operationId, guard),
-        meeting_schedule: async (args, item) => this.meetingSchedule(item, args),
-        plan_today: () => this.digest.planToday(),
-        meeting_prep_enable: async args => this.meetingPrepEnable(args),
-        meeting_prep_build: async (args, item) => this.meetingPrepBuild(item, args),
-        plan_preview: async args => this.digest.planPreview(args),
-        plan_adopt: async (args, item) => this.digest.planAdopt(item, args),
-        overview_today: async () => this.digest.overviewToday(),
-      },
+    register('reminders', '事项提醒', {
+      // arch-8：F45 路由与 delegated 生命周期收进 ReminderRouter（提示语义不变）。
+      reminder_create: (args, item) => this.reminderRouter.route(item, args),
+      reminder_list: async () => this.reminders!.list(),
+      reminder_cancel: async (args, item) => this.reminderRouter.cancel(item, String(args.ruleId ?? ''), String(args.reason ?? '')),
+      reminder_pause: args => this.reminderRouter.rejectLedgerControl(String(args.ruleId ?? ''), '暂停'),
+      reminder_resume: args => this.reminderRouter.rejectLedgerControl(String(args.ruleId ?? ''), '恢复'),
+      reminder_skip: args => this.reminderRouter.rejectLedgerControl(String(args.ruleId ?? ''), '跳过'),
+      reminder_snooze: args => this.reminderRouter.rejectLedgerControl(String(args.ruleId ?? ''), '稍后'),
+      reminder_status: async args => this.reminders!.occurrenceStatus(String(args.occurrenceId ?? '')),
+      digest_enable: (args, item) => this.planningResult(this.planConversation.enable(args, item)),
+      digest_control: (args, item) => this.planningResult(this.planConversation.control(args, item)),
+      digest_list: (args, item) => this.planningResult(this.planConversation.list(args, item)),
     });
-    this.roles.register({
-      id: 'reminders',
-      name: '事项提醒',
-      persona: SKILL_SOURCED_PERSONA_PLACEHOLDER,
-      brief: WORKER_PROMPTS.reminders.brief,
-      available: true,
-      actions: {
-        // arch-8：F45 路由与 delegated 生命周期收进 ReminderRouter（提示语义不变）。
-        reminder_create: (args, item) => this.reminderRouter.route(item, args),
-        reminder_list: async () => this.reminders!.list(),
-        reminder_cancel: async (args, item) => this.reminderRouter.cancel(item, String(args.ruleId ?? ''), String(args.reason ?? '')),
-        reminder_pause: args => this.reminderRouter.rejectLedgerControl(String(args.ruleId ?? ''), '暂停'),
-        reminder_resume: args => this.reminderRouter.rejectLedgerControl(String(args.ruleId ?? ''), '恢复'),
-        reminder_skip: args => this.reminderRouter.rejectLedgerControl(String(args.ruleId ?? ''), '跳过'),
-        reminder_snooze: args => this.reminderRouter.rejectLedgerControl(String(args.ruleId ?? ''), '稍后'),
-        reminder_status: async args => this.reminders!.occurrenceStatus(String(args.occurrenceId ?? '')),
-        digest_enable: (args, item) => this.planningResult(this.planConversation.enable(args, item)),
-        digest_control: (args, item) => this.planningResult(this.planConversation.control(args, item)),
-        digest_list: (args, item) => this.planningResult(this.planConversation.list(args, item)),
-      },
-    });
-    this.roles.register({
-      id: 'handwriting',
-      name: '手写笔记',
-      persona: SKILL_SOURCED_PERSONA_PLACEHOLDER,
-      brief: WORKER_PROMPTS.handwriting.brief,
-      available: true,
-      actions: {
-        note_submit: async (args, item) => this.handwriting.noteSubmit(item, args),
-        note_adopt_actions: async (args, item) => this.noteAdoptActions(item, args),
-        notes_search: async args => this.notesSearch(args),
-      },
+    register('handwriting', '手写笔记', {
+      note_submit: async (args, item) => this.handwriting.noteSubmit(item, args),
+      note_adopt_actions: async (args, item) => this.noteAdoptActions(item, args),
+      notes_search: async args => this.notesSearch(args),
     });
   }
 
@@ -5047,16 +5010,12 @@ export class PaRuntime {
 
   // ---- calendar (F04) -------------------------------------------------------
 
-  private async calendarQuery(args: Record<string, unknown>): Promise<unknown> {
-    return this.sourceCalendar.query(args);
-  }
-
   private async calendarBusy(args: Record<string, unknown>): Promise<unknown> {
     const result = await this.sourceCalendar.all(args);
     return { ...result, busy: result.events.filter(row => row.freeBusy !== 'free') };
   }
 
-  private async calendarWrite(item: WorkItemRow, kind: 'create' | 'update' | 'cancel', args: Record<string, unknown>, operationIdOverride?: string, guard?: Parameters<WorkerActionHandler>[3]): Promise<unknown> {
+  private async calendarWrite(item: WorkItemRow, kind: 'create' | 'update' | 'cancel', args: Record<string, unknown>, operationIdOverride?: string, guard?: WorkerActionGuard): Promise<unknown> {
     let existing = operationIdOverride ? await this.repos!.operations.get(operationIdOverride) : null;
     if (!operationIdOverride && kind === 'create' && args.summary && args.start && args.end) {
       const prior = (await this.repos!.operations.calendarCreatesForWork(item.id)).filter(row => !row.params.sourceContract
@@ -5115,7 +5074,7 @@ export class PaRuntime {
 
   // ---- tasks & projects (F03) ----------------------------------------------
 
-  private async taskList(args: Record<string, unknown>, guard?: Parameters<WorkerActionHandler>[3]): Promise<unknown> {
+  private async taskList(args: Record<string, unknown>, guard?: WorkerActionGuard): Promise<unknown> {
     try { return await this.sourceTodo.query(args, true, true, guard?.captureTodos); }
     catch (error) {
       if (!(error instanceof TodoQueryValidationError)) throw error;
@@ -5445,20 +5404,12 @@ export class PaRuntime {
     gate: work => this.gate('task-templates', work), operations: this.externalOperations,
     createRemote: (title, tasklist, id) => runLarkCli(this.larkOptions, ['task', '+create', '--as', 'user', '--summary', `[24PA] ${title}`, '--tasklist-id', tasklist, '--idempotency-key', id]),
   });
-  private taskRepeatCreate(args: Record<string, unknown>) { return this.taskTemplates.create(args); }
-  private taskRepeatList() { return this.taskTemplates.list(); }
-  private taskRepeatSkip(args: Record<string, unknown>) { return this.taskTemplates.skip(args); }
-  private taskRepeatStop(args: Record<string, unknown>) { return this.taskTemplates.stop(args); }
-  private taskRepeatUpdate(args: Record<string, unknown>) { return this.taskTemplates.update(args); }
   private materializeTemplateInstances() { return this.executions.run(() => this.taskTemplates.tick()); }
 
   private readonly waitingFollowups: WaitingFollowups = new WaitingFollowups({
     repos: () => this.repos!, plans: () => this.digest.plans, sessionId: () => this.accessSessionId,
     gate: work => this.gate('waiting-items', work), silentUntil: () => this.silencePolicy.silentUntil(),
   });
-  private waitingCreate(args: Record<string, unknown>) { return this.waitingFollowups.create(args); }
-  private waitingList(args: Record<string, unknown>) { return this.waitingFollowups.list(args.status ? String(args.status) : undefined); }
-  private waitingControl(args: Record<string, unknown>) { return this.waitingFollowups.control(args); }
   /** Timers only repair durable plans; the native wake runs the agent skill. */
   private followupTick(): void {
     if (this.closed || !this.repos || !this.config) return;

@@ -1,7 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
-import type { WorkerActionHandler } from './roles.js';
 import { todoObservation, todoReadbackIssue } from './source-todo-version.js';
-import type { TodoProof } from './source-write-proof.js';
+import type { TodoProof, WriteGuard } from './source-write-proof.js';
 import type { PaConfig } from './config.js';
 import { effectiveSources, selectSource, sourceScopeFingerprint, SourcePreparationError } from './source-config.js';
 import { sourceIdentityKey, type SourceRegistry, type SourceTarget } from './source-registry.js';
@@ -17,7 +16,6 @@ import { taskFingerprint } from './task-lifecycle.js';
 import { desktopTodoAllowed, isDesktopWork } from './desktop-work.js';
 
 export type TodoMutation = 'create' | 'update' | 'complete' | 'cancel' | 'assign';
-type WriteGuard = Parameters<WorkerActionHandler>[3];
 interface TodoWritesDeps {
   config(): PaConfig;
   registry: SourceRegistry;
@@ -78,7 +76,7 @@ export class SourceTodoWrites {
   /** Only server-bound arguments can enter the single-action path. The public
    * task editor also accepts planning fields and assignments, which a grant to
    * change the deadline or mark a task complete must never inherit. */
-  private checkGrant(item: WorkItemRow, kind: TodoMutation, args: Record<string, unknown>, guard: NonNullable<WriteGuard>) {
+  private checkGrant(item: WorkItemRow, kind: TodoMutation, args: Record<string, unknown>, guard: WriteGuard) {
     const auth = args._authorization as Record<string, unknown> | undefined;
     const action = `task_${kind}`;
     const allowed = ['action', 'sourceId', '_authorization', '_sourceTarget',
