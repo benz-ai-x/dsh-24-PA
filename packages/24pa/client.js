@@ -2247,6 +2247,57 @@ window.__ModuleLoader__.load({
         // F19：tts 引擎是否启用（多卡判断收敛一处；none/未配置都按关闭）。
         const voiceOn = config => !!config?.tts?.engine && config.tts.engine !== 'none';
 
+        function useSourceQuery(domain, binding, args, validate, refresh) {
+          const todo = domain === 'todo';
+          const read = (request, signal) => todo ? rpc('todos', request, signal) : rpc('calendar', request, signal);
+          const sequence = React.useRef(0), catalogSequence = React.useRef(0);
+          const [view, setView] = React.useState({ key: '', data: null, busy: false, error: '', mode: 'read' });
+          const [catalog, setCatalog] = React.useState({ key: '', entries: [], config: null, error: '', busy: false });
+          const [sourceEpoch, reloadSources] = React.useReducer(n => n + 1, 0), [readEpoch, retryRead] = React.useReducer(n => n + 1, 0);
+          const adoptCatalog = result => ({ key: binding, entries: result.entries.filter(row => row.domain === domain), config: todo ? result.config : null, busy: false, error: '' });
+          React.useEffect(() => {
+            const abort = new AbortController(), epoch = ++catalogSequence.current;
+            setCatalog(old => ({ key: binding, entries: old.key === binding ? old.entries : [], config: old.key === binding ? old.config : null, busy: true, error: '' }));
+            void rpc('sources', { workspaceBinding: binding }, abort.signal).then(result => {
+              if (abort.signal.aborted || epoch !== catalogSequence.current) return;
+              const validEntries = Array.isArray(result.entries) && result.entries.every(row => row && typeof row.id === 'string' && typeof row.domain === 'string' && typeof row.name === 'string');
+              if (todo) {
+                if (result.workspaceBinding !== binding || !result.config || !validEntries) throw new Error(L('待办来源响应或工作区不匹配。', 'Todo source response or workspace mismatch.'));
+              } else {
+                if (result.workspaceBinding !== binding) throw new Error(L('日历来源响应或工作区不匹配。', 'Calendar source response or workspace mismatch.'));
+                if (!validEntries) throw new Error(L('日历来源响应不完整。', 'Incomplete calendar source response.'));
+              }
+              setCatalog(adoptCatalog(result));
+            }).catch(error => { if (!abort.signal.aborted && epoch === catalogSequence.current) setCatalog(old => ({ ...old, busy: false, error: error.message })); });
+            return () => { abort.abort(); catalogSequence.current++; };
+          }, [domain, binding, sourceEpoch]);
+          React.useEffect(() => {
+            const abort = new AbortController(), epoch = ++sequence.current;
+            setView(old => ({ key: args, data: old.key === args ? old.data : null, busy: true, error: '', mode: 'read' }));
+            void read(JSON.parse(args), abort.signal).then(result => {
+              if (!abort.signal.aborted && epoch === sequence.current) setView({ key: args, data: validate(result), busy: false, error: '', mode: 'read' });
+            }).catch(error => { if (!abort.signal.aborted && epoch === sequence.current) setView(old => ({ ...old, busy: false, error: error.originalMessage || error.message, mode: 'read' })); });
+            return () => { abort.abort(); sequence.current++; };
+          }, [domain, args, readEpoch]);
+          const verify = async sourceId => {
+            const epoch = ++sequence.current, request = JSON.parse(args);
+            setView(old => ({ key: args, data: old.key === args ? old.data : null, busy: true, error: '', mode: 'verify' }));
+            try {
+              const verified = validate(await rpc('action', { type: todo ? 'todos.verify' : 'calendar.verify', ...request, ...(sourceId ? { sourceId } : {}) }));
+              if (epoch !== sequence.current) return;
+              const result = sourceId ? validate(await read(request)) : verified;
+              if (epoch === sequence.current) { setView({ key: args, data: result, busy: false, error: '', mode: 'read' }); reloadSources(); await refresh(); }
+            } catch (error) { if (epoch === sequence.current) setView(old => ({ ...old, busy: false, error: error.originalMessage || error.message, mode: 'verify' })); }
+          };
+          const applyCatalog = result => {
+            if (result.workspaceBinding !== binding) return;
+            catalogSequence.current++;
+            setCatalog(adoptCatalog(result));
+            retryRead();
+          };
+          return { view, catalog, retryRead, reloadSources, verify, applyCatalog };
+        }
+
         const todoModels = new Map();
         function TodoDetail(helpers) {
           const { state, tz, button, openRobot, openCard } = helpers, binding = state.workspaceBinding;
@@ -2258,45 +2309,15 @@ window.__ModuleLoader__.load({
             Object.assign(model, { source: '', role: '', status: 'open', deadline: 'all', query: '', offset: 0, ...preset, draft: '', draftFocus: 0 });
             appliedPreset.current = presetKey;
           }
-          const [view, setView] = React.useState({ key: '', data: null, busy: false, error: '', mode: 'read' });
-          const [catalog, setCatalog] = React.useState({ key: '', entries: [], config: null, error: '', busy: false });
-          const [sourceEpoch, reloadSources] = React.useReducer(n => n + 1, 0), [readEpoch, retryRead] = React.useReducer(n => n + 1, 0);
           const [drawerOpen, setDrawerOpen] = React.useState(false), [notice, setNotice] = React.useState('');
-          const sequence = React.useRef(0), catalogSequence = React.useRef(0), draftRef = React.useRef(null), limit = 20;
+          const draftRef = React.useRef(null), limit = 20;
           const args = JSON.stringify({ ...(model.source ? { sourceId: model.source } : {}), ...(model.role ? { role: model.role } : {}), status: model.status, deadline: model.deadline, query: model.query, offset: model.offset, limit, workspaceBinding: binding });
           const validate = result => {
             if (result.workspaceBinding !== binding || !Array.isArray(result.tasks) || !Array.isArray(result.sources) || !result.counts) throw new Error(L('待办响应或工作区不匹配，请刷新重试。', 'Todo response or workspace changed. Refresh and retry.'));
             return result;
           };
-          const adoptCatalog = result => ({ key: binding, entries: result.entries.filter(row => row.domain === 'todo'), config: result.config, busy: false, error: '' });
-          React.useEffect(() => {
-            const abort = new AbortController(), epoch = ++catalogSequence.current;
-            setCatalog(old => ({ key: binding, entries: old.key === binding ? old.entries : [], config: old.key === binding ? old.config : null, busy: true, error: '' }));
-            void rpc('sources', { workspaceBinding: binding }, abort.signal).then(result => {
-              if (result.workspaceBinding !== binding || !result.config || !Array.isArray(result.entries) || !result.entries.every(row => row && typeof row.id === 'string' && typeof row.domain === 'string' && typeof row.name === 'string')) throw new Error(L('待办来源响应或工作区不匹配。', 'Todo source response or workspace mismatch.'));
-              if (!abort.signal.aborted && epoch === catalogSequence.current) setCatalog(adoptCatalog(result));
-            }).catch(error => { if (!abort.signal.aborted && epoch === catalogSequence.current) setCatalog(old => ({ ...old, busy: false, error: error.message })); });
-            return () => { abort.abort(); catalogSequence.current++; };
-          }, [binding, sourceEpoch]);
-          React.useEffect(() => {
-            const abort = new AbortController(), epoch = ++sequence.current;
-            setView(old => ({ key: args, data: old.key === args ? old.data : null, busy: true, error: '', mode: 'read' }));
-            void rpc('todos', JSON.parse(args), abort.signal).then(result => {
-              if (!abort.signal.aborted && epoch === sequence.current) setView({ key: args, data: validate(result), busy: false, error: '', mode: 'read' });
-            }).catch(error => { if (!abort.signal.aborted && epoch === sequence.current) setView(old => ({ ...old, busy: false, error: error.originalMessage || error.message, mode: 'read' })); });
-            return () => { abort.abort(); sequence.current++; };
-          }, [args, readEpoch]);
+          const { view, catalog, retryRead, reloadSources, verify, applyCatalog } = useSourceQuery('todo', binding, args, validate, helpers.refresh);
           React.useEffect(() => { if (model.draftFocus && model.draft) { draftRef.current?.focus(); draftRef.current?.scrollIntoView?.({ block: 'nearest' }); } }, [model.draftFocus, binding]);
-          const verify = async sourceId => {
-            const epoch = ++sequence.current, request = JSON.parse(args);
-            setView(old => ({ key: args, data: old.key === args ? old.data : null, busy: true, error: '', mode: 'verify' }));
-            try {
-              const verified = validate(await rpc('action', { type: 'todos.verify', ...request, ...(sourceId ? { sourceId } : {}) }));
-              if (epoch !== sequence.current) return;
-              const result = sourceId ? validate(await rpc('todos', request)) : verified;
-              if (epoch === sequence.current) { setView({ key: args, data: result, busy: false, error: '', mode: 'read' }); reloadSources(); await helpers.refresh(); }
-            } catch (error) { if (epoch === sequence.current) setView(old => ({ ...old, busy: false, error: error.originalMessage || error.message, mode: 'verify' })); }
-          };
           const change = (key, value) => { model[key] = value; if (key !== 'offset' && key !== 'draft') model.offset = 0; redraw(); };
           const select = (label, key, options) => h('label', { className: 'pa24-field' }, label, h('select', { value: model[key], onChange: event => change(key, event.target.value) }, options.map(([value, title]) => h('option', { key: value, value }, title))));
           const data = view.key === args ? view.data : null, registrations = catalog.key === binding ? catalog.entries : [], activeConfig = catalog.key === binding ? catalog.config : null;
@@ -2366,7 +2387,7 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'pa24-row' }, button('copy', L('复制草稿', 'Copy draft'), async () => { try { await navigator.clipboard.writeText(model.draft); setNotice(L('草稿已复制。', 'Draft copied.')); } catch { setNotice(L('复制失败，请选中文字手动复制。', 'Copy failed; select the draft and copy it.')); } }), draftHandoff(helpers, model.draft) || button('chat', L('打开24私助对话', 'Open 24PA chat'), openRobot)), notice && h('p', { role: 'status' }, notice))),
             h(SourceScopePanel, { sources: data?.sources || [], registrations, defaultSourceId: activeConfig ? activeConfig.defaults.todo : undefined, tz, onRetry: verify, busy: view.busy, catalogError: catalog.key === binding ? catalog.error : '', catalogBusy: catalog.busy, onReload: reloadSources, onConfigure: () => setDrawerOpen(true), loading: !data && view.busy, unavailable: !data && !view.busy, domain: 'todo' })),
             drawerOpen && h(SourceSettingsDrawer, { key: binding + ':todo-sources', helpers, domain: 'todo', onClose: () => setDrawerOpen(false),
-              onApplied: applied => { if (applied.workspaceBinding !== binding) return; catalogSequence.current++; setCatalog(adoptCatalog(applied)); retryRead(); },
+              onApplied: applyCatalog,
               onVerified: () => { reloadSources(); retryRead(); } }));
         }
 
@@ -2496,11 +2517,9 @@ window.__ModuleLoader__.load({
           const preset = helpers.detailPreset?.card === 'reminders' ? helpers.detailPreset.value : null;
           const today = () => calendarDay(new Date(), tz || 'Asia/Shanghai');
           const [day, setDay] = React.useState(preset?.date || today), [period, setPeriod] = React.useState(preset?.period || 'day'), [source, setSource] = React.useState(preset?.source || ''), [role, setRole] = React.useState(preset?.role || '');
-          const [query, setQuery] = React.useState(preset?.query || ''), [offset, setOffset] = React.useState(preset?.offset || 0), [readEpoch, retryRead] = React.useReducer(n => n + 1, 0);
-          const [view, setView] = React.useState({ key: '', data: null, error: '', busy: false, mode: 'read' });
-          const [catalog, setCatalog] = React.useState({ key: '', entries: [], error: '', busy: false }), [sourceEpoch, reloadSources] = React.useReducer(n => n + 1, 0);
+          const [query, setQuery] = React.useState(preset?.query || ''), [offset, setOffset] = React.useState(preset?.offset || 0);
           const [draft, setDraft] = React.useState(''), [draftFocus, setDraftFocus] = React.useState(0), [note, setNote] = React.useState('');
-          const sequence = React.useRef(0), catalogSequence = React.useRef(0), draftRef = React.useRef(null), limit = 20;
+          const draftRef = React.useRef(null), limit = 20;
           const args = JSON.stringify({ date: day, period, ...(source ? { sourceId: source } : {}), ...(role ? { role } : {}), query, offset, limit, workspaceBinding: binding });
           const validateView = result => {
             if (result.workspaceBinding !== binding) throw new Error(L('工作区已变化，请刷新后重试。', 'Workspace changed. Refresh and retry.'));
@@ -2508,35 +2527,8 @@ window.__ModuleLoader__.load({
             if (!Array.isArray(result.events) || !result.events.every(validEvent) || (result.next != null && !validEvent(result.next)) || !Array.isArray(result.sources) || !Array.isArray(result.conflicts)) throw new Error(L('日程响应不完整，请重新读取。', 'Incomplete calendar response. Retry reading.'));
             return result;
           };
-          React.useEffect(() => {
-            const abort = new AbortController(), epoch = ++catalogSequence.current;
-            setCatalog(old => ({ key: binding, entries: old.key === binding ? old.entries : [], busy: true, error: '' }));
-            void rpc('sources', { workspaceBinding: binding }, abort.signal).then(result => {
-              if (result.workspaceBinding !== binding) throw new Error(L('日历来源响应或工作区不匹配。', 'Calendar source response or workspace mismatch.'));
-              if (!Array.isArray(result.entries) || !result.entries.every(row => row && typeof row.id === 'string' && typeof row.domain === 'string' && typeof row.name === 'string')) throw new Error(L('日历来源响应不完整。', 'Incomplete calendar source response.'));
-              if (!abort.signal.aborted && epoch === catalogSequence.current) setCatalog({ key: binding, entries: result.entries.filter(row => row.domain === 'calendar'), busy: false, error: '' });
-            }).catch(error => { if (!abort.signal.aborted && epoch === catalogSequence.current) setCatalog(old => ({ ...old, busy: false, error: error.message })); });
-            return () => { abort.abort(); catalogSequence.current++; };
-          }, [binding, sourceEpoch]);
-          React.useEffect(() => {
-            const abort = new AbortController(), epoch = ++sequence.current;
-            setView(old => ({ key: args, data: old.key === args ? old.data : null, busy: true, error: '', mode: 'read' }));
-            void rpc('calendar', JSON.parse(args), abort.signal).then(result => {
-              if (!abort.signal.aborted && epoch === sequence.current) setView({ key: args, data: validateView(result), busy: false, error: '', mode: 'read' });
-            }).catch(error => { if (!abort.signal.aborted && epoch === sequence.current) setView(old => ({ ...old, busy: false, error: error.originalMessage || error.message, mode: 'read' })); });
-            return () => { abort.abort(); sequence.current++; };
-          }, [args, readEpoch]);
+          const { view, catalog, retryRead, reloadSources, verify } = useSourceQuery('calendar', binding, args, validateView, helpers.refresh);
           React.useEffect(() => { if (draftFocus && draft) { draftRef.current?.focus(); draftRef.current?.scrollIntoView?.({ block: 'nearest' }); } }, [draftFocus]);
-          const verify = async sourceId => {
-            const epoch = ++sequence.current, request = JSON.parse(args);
-            setView(old => ({ key: args, data: old.key === args ? old.data : null, busy: true, error: '', mode: 'verify' }));
-            try {
-              const verified = validateView(await rpc('action', { type: 'calendar.verify', ...request, ...(sourceId ? { sourceId } : {}) }));
-              if (epoch !== sequence.current) return;
-              const result = sourceId ? validateView(await rpc('calendar', request)) : verified;
-              if (epoch === sequence.current) { setView({ key: args, data: result, busy: false, error: '', mode: 'read' }); reloadSources(); await helpers.refresh(); }
-            } catch (error) { if (epoch === sequence.current) setView(old => ({ ...old, busy: false, error: error.originalMessage || error.message, mode: 'verify' })); }
-          };
           const change = setter => value => { setter(value); setOffset(0); };
           const changeDay = value => { if (/^\d{4}-\d{2}-\d{2}$/.test(value)) change(setDay)(value); };
           const select = (label, value, setter, choices) => h('label', { className: 'pa24-field' }, label, h('select', { value, onChange: event => change(setter)(event.target.value) }, choices.map(([value, title]) => h('option', { key: value, value }, title))));
@@ -2764,9 +2756,10 @@ window.__ModuleLoader__.load({
         // #315: a notice delivered via a Feishu stand-in says so wherever its status is summed up.
         const deliveryBadge = status => { const style = { sent: ['blue', 'check'], failed: ['danger', 'alert'], unknown: ['amber', 'info'], partial: ['amber', 'info'], pending: ['amber', 'clock'], sending: ['blue', 'pulse'] }[status] || ['neutral', 'info']; return badge(deliveryLabel(status), ...style); };
         const viaStandIn = (status, fallback) => fallback && status === 'sent' ? L('已送达（微信未能送达，改由飞书送达）', 'Delivered via Feishu (WeChat did not receive it)') : deliveryLabel(status);
-        const saveDownload = file => {
-          const url = URL.createObjectURL(new Blob([file.content], { type: 'application/json;charset=utf-8' })), link = document.createElement('a');
-          link.href = url; link.download = file.filename; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 0);
+        const saveDownload = (file, type = 'application/json;charset=utf-8') => {
+          const link = document.createElement('a'), url = URL.createObjectURL(new Blob([file.content], { type }));
+          try { link.href = url; link.download = file.filename; document.body.append(link); link.click(); }
+          finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 0); }
         };
         const planSourceLabel = source => [
           source.name || source.sourceId,
@@ -3583,13 +3576,13 @@ window.__ModuleLoader__.load({
           const [values, setValues] = React.useState({}), [preview, setPreview] = React.useState(null);
           const [target, setTarget] = React.useState(null), [busy, setBusy] = React.useState(false), [error, setError] = React.useState('');
           const [history, setHistory] = React.useState(null), [selected, setSelected] = React.useState(initialRunId), [detail, setDetail] = React.useState(null);
-          const [diagnostics, setDiagnostics] = React.useState(null);
+          const [diagnostics, setDiagnostics] = React.useState(null), [downloadError, setDownloadError] = React.useState('');
           const [offset, setOffset] = React.useState(0), [refresh, setRefresh] = React.useState(0), [approved, setApproved] = React.useState(false);
           const [instruction, setInstruction] = React.useState('');
           const [resumeInput, setResumeInput] = React.useState(''), [limitMinutes, setLimitMinutes] = React.useState('15');
           const request = React.useRef(null), alive = React.useRef(true);
           const selectedRun = React.useRef(selected); selectedRun.current = selected;
-          React.useEffect(() => { setDiagnostics(null); setPreview(null); setApproved(false); setInstruction(''); setResumeInput(''); }, [selected]);
+          React.useEffect(() => { setDiagnostics(null); setDownloadError(''); setPreview(null); setApproved(false); setInstruction(''); setResumeInput(''); }, [selected]);
           React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
           React.useEffect(() => {
             const abort = new AbortController();
@@ -3651,9 +3644,9 @@ window.__ModuleLoader__.load({
             finally { if (alive.current) setBusy(false); }
           };
           const downloadResult = () => {
-            const url = URL.createObjectURL(new Blob([detail.run.result || ''], { type: 'text/plain;charset=utf-8' }));
-            const link = document.createElement('a'); link.href = url; link.download = 'skill-result-' + detail.run.id + '.txt';
-            document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 0);
+            setDownloadError('');
+            try { saveDownload({ filename: 'skill-result-' + detail.run.id + '.txt', content: detail.run.result || '' }, 'text/plain;charset=utf-8'); }
+            catch (failure) { setDownloadError(failure.message); }
           };
           const changeValue = (name, field, value) => {
             const next = { ...values };
@@ -3719,6 +3712,7 @@ window.__ModuleLoader__.load({
                 h('p', { className: 'pa24-meta' }, L('版本：', 'Version: ') + (detail.run.version_id || L('历史未记录', 'Not recorded'))),
                 h('p', { className: 'pa24-meta' }, L('触发时间：', 'Triggered: ') + (detail.run.triggered_at ? date(detail.run.triggered_at, tz) : L('历史未记录', 'Not recorded')) + ' · ' + L('接纳时间：', 'Admitted: ') + date(detail.run.created_at, tz)),
                 detail.run.result && h('pre', { className: 'pa24-json' }, skillResult(detail.run)),
+                downloadError && h('p', { role: 'alert', className: 'pa24-error' }, downloadError),
                 ['completed', 'failed', 'stopped', 'timed_out'].includes(detail.run.status) && h('label', { className: 'pa24-field' }, L('接续补充说明（可选）', 'Continuation instructions (optional)'),
                   h('textarea', { value: instruction, maxLength: 4000, rows: 2, onChange: event => { setInstruction(event.target.value); setPreview(null); setApproved(false); } })),
                 h('div', { className: 'pa24-row' },
@@ -3933,10 +3927,7 @@ window.__ModuleLoader__.load({
               const file = await rpc(full ? 'skills.package' : 'skills.export', { id: data.id, versionId: data.versionId, fingerprint: data.fingerprint, workspaceBinding: binding });
               if (!alive.current || epoch !== detailEpoch.current || file.workspaceBinding !== binding) return;
               const bytes = full ? Uint8Array.from(atob(file.base64), c => c.charCodeAt(0)) : file.content;
-              const url = URL.createObjectURL(new Blob([bytes], { type: full ? 'application/zip' : 'text/markdown;charset=utf-8' }));
-              const link = document.createElement('a'); link.href = url; link.download = file.filename;
-              document.body.append(link); link.click(); link.remove();
-              setTimeout(() => URL.revokeObjectURL(url), 0);
+              saveDownload({ filename: file.filename, content: bytes }, full ? 'application/zip' : 'text/markdown;charset=utf-8');
             } catch (error) { if (alive.current && epoch === detailEpoch.current) setDownloadError(error.message); }
             finally { if (alive.current) setDownloading(false); }
           };

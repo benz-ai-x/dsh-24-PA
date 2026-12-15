@@ -386,7 +386,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`Manticore 来源、身�
     const { writer, item, writes } = await writerFixture({ invoke: async () => {
       if (fail) throw Object.assign(Error('超时'), { outcome: 'unknown' }); return { data: { event: { event_id: 'created_0' } } };
     } });
-    const router = () => new ReminderRouter({ config: () => current, repos: () => repos, bindCalendar: args => writer.target(args), calendarWrite: (...args) => writer.write(...args), ledger: () => ({}) });
+    const router = () => new ReminderRouter({ config: () => current, repos: () => repos, bindCalendar: args => writer.target(args), calendarWrite: (...args) => writer.write(...args) });
     await expect(router().route(item, { text: '喝水', at: '2026-10-23T09:00:00+08:00' })).rejects.toThrow('超时');
     current.sources.defaults.calendar = 'b'; fail = false;
     await expect(router().route(item, { text: '喝水', at: start, sourceId: '个人日历' })).rejects.toThrow(/待核对/);
@@ -454,7 +454,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`Manticore 来源、身�
         body: { summary: '提醒：喝水', start, end: '2026-10-23T01:15:00.000Z' }, active, capabilities: { cancel: 'allowed' } });
     } });
     const router = new ReminderRouter({ config: () => current, repos: () => repos, bindCalendar: args => writer.target(args),
-      calendarWrite: (...args) => writer.write(...args), ledger: () => ({ setStatus: (id, status) => repos.reminders.updateRule(id, { status }) }) });
+      calendarWrite: (...args) => writer.write(...args) });
     const args = { kind: 'once', at: start, text: '喝水' };
     const created = await router.route(item, args);
     expect(created.verification.state).toBe('conflict'); expect(created.reminderAt).toBeNull(); expect(created.message).toContain('尚未确认有效提醒时间');

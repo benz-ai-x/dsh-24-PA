@@ -1,14 +1,15 @@
 // F45: clock reminders belong to native calendars; the ledger is a backup.
-import { ReminderError, firstOccurrence } from './reminders.js';
+import { ReminderError } from './reminders.js';
 import {
   createDailyScheduleRecord,
   createWeeklyScheduleRecord,
   ScheduleId,
+  resolveRecurringOccurrence,
+  type RecurringScheduleRecord,
 } from '@deepseek-ai/dsh-schedule';
 import { text, hash } from './util.js';
 import type { PaConfig } from './config.js';
 import type { Repos, WorkItemRow } from './repo.js';
-import type { ReminderEngine } from './reminders.js';
 import type { SourceTarget } from './source-registry.js';
 import { sameCalendarTarget } from './source-calendar-intent.js';
 import { effectiveSources } from './source-config.js';
@@ -26,6 +27,18 @@ interface CalendarReceipt {
     differences?: string[];
     message?: string;
   };
+}
+
+/**
+ * First occurrence for a fresh record. resolveRecurringOccurrence refuses
+ * dispatches before scheduledAt; in that window the first fire IS scheduledAt.
+ */
+function firstOccurrence(record: RecurringScheduleRecord, now: number): Date {
+  try {
+    return new Date(resolveRecurringOccurrence(record, now).occurrenceAt);
+  } catch {
+    return new Date((record as { scheduledAt?: string }).scheduledAt ?? now);
+  }
 }
 
 function reminderReadback(receipt: CalendarReceipt) {
@@ -47,8 +60,6 @@ export interface ReminderRouterDeps {
   calendarWrite(item: WorkItemRow, kind: 'create' | 'update' | 'cancel', args: Record<string, unknown>, operationId?: string): Promise<unknown>;
   bindCalendar?(args: Record<string, unknown>): Promise<SourceTarget>;
   gate?<T>(key: string, work: () => Promise<T>): Promise<T>;
-  /** Lazy: repos/engine bind at workspace load, after the router is built. */
-  ledger(): ReminderEngine;
 }
 
 export class ReminderRouter {
@@ -188,7 +199,7 @@ export class ReminderRouter {
     return result;
   }
 
-  async rejectDelegated(ruleId: string, op: string): Promise<unknown> {
+  async rejectLedgerControl(ruleId: string, op: string): Promise<never> {
     const rule = await this.deps.repos().reminders.getRule(ruleId);
     if (rule?.status === 'delegated') {
       throw new Error(`该提醒已日程化（App 原生提醒），账本侧「${op}」不适用；请在对应日历 App 内操作，或让我更新/删除该日程事件。`);
@@ -202,29 +213,33 @@ export class ReminderRouter {
 
   private async cancelRule(item: WorkItemRow, ruleId: string, reason: string): Promise<unknown> {
     const rule = await this.deps.repos().reminders.getRule(ruleId);
-    if (rule?.status === 'delegated') {
+    if (!rule) throw new ReminderError('提醒不存在。');
+    if (rule.status === 'delegated') {
       const record = rule.record as { event_id?: string | null; channel?: string; calendar_id?: string; rrule?: string | null; source_target?: SourceTarget };
       if (!record?.event_id) throw new ReminderError('原提醒缺少事件标识，请先核对原事件，不能确认停止。');
-      if (record.event_id) {
-        const event = await this.deps.repos().calendar.findEvent(record.event_id);
-        const channel = record.channel ?? event?.channel;
-        const calendarId = record.calendar_id ?? event?.calendar_id;
-        if (!channel || !calendarId) throw new ReminderError('原提醒的日历归属缺失，请先核对原事件。');
-        const canceled = await this.deps.calendarWrite(item, 'cancel', { eventId: record.event_id, channel, calendarId,
-          ...(record.source_target ? { sourceId: record.source_target.sourceId, _sourceTarget: record.source_target } : {}), ...(record.rrule || event?.recurring ? { repeatScope: 'all' } : {}) }, `reminder.cancel:${rule.id}`);
-        const actual = reminderReadback(canceled as CalendarReceipt);
-        await this.deps.repos().reminders.updateRule(ruleId, { record: { ...rule.record, cancel_requested: true,
-          cancel_reason: reason || '本人取消', verification: actual.verification, start: actual.start, reminder_minutes: actual.minutes, reminder_at: actual.reminderAt } });
-        if (actual.verification.state !== 'verified' || actual.verification.active !== false) {
-          return { ruleId, status: 'delegated', pendingCancellation: true, platformAccepted: (canceled as CalendarReceipt).platformAccepted ?? true,
-            verification: actual.verification, reminderAt: actual.reminderAt,
-            message: `平台已接收取消请求，尚未确认原提醒已停止：${actual.verification.message ?? actual.verification.differences?.join('；') ?? '待回读核验'}。请核对原日程；再次查询沿用原取消操作，不会重复删除。` };
-        }
-        const stopped = await this.deps.ledger().setStatus(ruleId, 'stopped', reason || '取消（日历事件同步删除）');
-        return { ...(stopped as Record<string, unknown>), verification: actual.verification, platformAccepted: (canceled as CalendarReceipt).platformAccepted ?? true, reminderAt: null };
+      const event = await this.deps.repos().calendar.findEvent(record.event_id);
+      const channel = record.channel ?? event?.channel;
+      const calendarId = record.calendar_id ?? event?.calendar_id;
+      if (!channel || !calendarId) throw new ReminderError('原提醒的日历归属缺失，请先核对原事件。');
+      const canceled = await this.deps.calendarWrite(item, 'cancel', { eventId: record.event_id, channel, calendarId,
+        ...(record.source_target ? { sourceId: record.source_target.sourceId, _sourceTarget: record.source_target } : {}), ...(record.rrule || event?.recurring ? { repeatScope: 'all' } : {}) }, `reminder.cancel:${rule.id}`);
+      const actual = reminderReadback(canceled as CalendarReceipt);
+      await this.deps.repos().reminders.updateRule(ruleId, { record: { ...rule.record, cancel_requested: true,
+        cancel_reason: reason || '本人取消', verification: actual.verification, start: actual.start, reminder_minutes: actual.minutes, reminder_at: actual.reminderAt } });
+      if (actual.verification.state !== 'verified' || actual.verification.active !== false) {
+        return { ruleId, status: 'delegated', pendingCancellation: true, platformAccepted: (canceled as CalendarReceipt).platformAccepted ?? true,
+          verification: actual.verification, reminderAt: actual.reminderAt,
+          message: `平台已接收取消请求，尚未确认原提醒已停止：${actual.verification.message ?? actual.verification.differences?.join('；') ?? '待回读核验'}。请核对原日程；再次查询沿用原取消操作，不会重复删除。` };
       }
-      return this.deps.ledger().setStatus(ruleId, 'stopped', reason || '取消（日历事件同步删除）');
+      const stopped = await this.stopRule(ruleId, reason || '取消（日历事件同步删除）');
+      return { ...stopped, verification: actual.verification, platformAccepted: (canceled as CalendarReceipt).platformAccepted ?? true, reminderAt: null };
     }
-    return this.deps.ledger().setStatus(ruleId, 'stopped', reason || '本人取消历史提醒');
+    return this.stopRule(ruleId, reason || '本人取消历史提醒');
+  }
+
+  private async stopRule(ruleId: string, reason: string) {
+    if (!reason.trim()) throw new ReminderError('变更提醒状态需要本人指令依据。');
+    const disposition = await this.deps.repos().reminders.stopRule(ruleId, reason);
+    return { ruleId, status: 'stopped', ...disposition, message: `提醒已停止；未发送意图已取消${disposition.unresolvedSends ? '，仍有发送中或结果未知的历史消息需核对' : ''}。` };
   }
 }

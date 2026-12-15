@@ -105,6 +105,40 @@ it('核验期间禁止重复提交；工作区切换丢弃旧结果与草稿', a
   expect(container.textContent).not.toContain('迟到的旧工作区结果'); expect(requests.filter(req => req.payload.type === 'todos.verify')).toHaveLength(1);
 });
 
+it('单来源核验期间切换角色，旧核验不回读也不覆盖新筛选', async () => {
+  let finish;
+  pending = new Promise(resolve => { finish = resolve; });
+  await click('重试项目待办');
+  expect(requests.at(-1)).toMatchObject({ endpoint: 'action', payload: { type: 'todos.verify', sourceId: 'project', workspaceBinding: binding } });
+  await change(control(container, '本人角色'), 'following');
+  expect(requests.at(-1)).toMatchObject({ endpoint: 'todos', payload: { role: 'following' } });
+  const before = requests.length;
+  await act(async () => finish({ ok: true, json: async () => ({ ok: true, value: response({}, true) }) }));
+  expect(requests).toHaveLength(before);
+  expect(scopePanel().textContent).toContain('我关注的');
+});
+
+it('单来源核验后按原角色回读全部来源，普通刷新只读取待办', async () => {
+  await click('重试加载来源');
+  await change(control(container, '本人角色'), 'creator');
+  const original = requests.at(-1);
+  expect(original).toMatchObject({ endpoint: 'todos', payload: { role: 'creator', workspaceBinding: binding } });
+  const before = requests.length;
+  await click('重试项目待办');
+  expect(requests.slice(before, before + 2)).toEqual([
+    { endpoint: 'action', payload: { ...original.payload, type: 'todos.verify', sourceId: 'project' } }, original,
+  ]);
+  expect(scopePanel().textContent).toContain('我创建的');
+  expect(scopePanel().textContent).toContain('个人待办');
+  const refresh = [...container.querySelectorAll('[data-testid=todo-detail] button')].find(node => node.textContent === '刷新');
+  const start = requests.length;
+  todoResponse = payload => ({ ...response(payload), counts: null });
+  await act(async () => refresh.click());
+  expect(requests.slice(start)).toEqual([original]);
+  expect(container.querySelector('[role=alert]').textContent).toContain('待办响应或工作区不匹配');
+  expect(container.querySelector('[data-testid=todo-row]').textContent).toContain('提交方案');
+});
+
 it('来源加载失败可见并可重试，核验刷新会重新加载且保留筛选与草稿', async () => {
   expect(container.textContent).toContain('待办来源加载失败：来源服务离线');
   expect(scopePanel().textContent).not.toContain('默认写入：');

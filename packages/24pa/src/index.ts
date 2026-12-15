@@ -22,6 +22,7 @@ export const Config = z.object({
   cliTimeoutMs: z.natural().min(1000).default(90000),
   dispatchTickMs: z.natural().min(50).default(400),
   outboxTickMs: z.natural().min(250).default(1000),
+  // F45: accept legacy plugin rows without scheduling a local reminder timer.
   reminderTickMs: z.natural().min(250).default(1000),
   noteVerifyTickMs: z.natural().min(1000).default(60_000),
   reviewReminderTickMs: z.natural().min(250).default(5000),
@@ -48,7 +49,6 @@ export function apply(ctx: DshContext, config: any) {
     cliTimeoutMs: config.cliTimeoutMs,
     dispatchTickMs: config.dispatchTickMs,
     outboxTickMs: config.outboxTickMs,
-    reminderTickMs: config.reminderTickMs,
     noteVerifyTickMs: config.noteVerifyTickMs,
     reviewReminderTickMs: config.reviewReminderTickMs,
   });
