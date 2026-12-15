@@ -4668,7 +4668,7 @@ export class PaRuntime {
     const trigger = exact ? await repos.triggerEvents.get(mandate.ownerEvidence.triggerIds[0]!) : null;
     if (exact && !trigger) throw new ChangedWork();
     const calendar = exact && trigger && role === 'calendar' ? calendarGrant(mandate, action, trigger) : undefined;
-    const todo = exact && trigger && role === 'tasks' ? todoGrant(mandate, action, trigger) : undefined;
+    const todo = exact && trigger && role === 'tasks' ? todoGrant(mandate, action, trigger, effectiveSources(this.config!)) : undefined;
     const fixed = calendar ?? todo;
     const reference = fixed?.reference;
     const bound = calendar ? bindCalendarInstruction(calendar.instruction, params, calendar.reference?.eventId)

@@ -123,6 +123,7 @@ const todoIntents = new Map([
   ['在研发清单记个待办：我来整理客户来公司提交的需求文档附件，明天截止',
     { intent: 'create_self', actor: { subject: '我' }, summary: '我来整理客户来公司提交的需求文档附件', selector: '研发清单', deadline: '明天' }],
   ['记个待办：核对发票，明天截止', { intent: 'create_self', actor: { verb: '核对' }, summary: '核对发票', selector: '', deadline: '明天' }],
+  ['记个待办：我同事李四签字', { intent: 'create_self', actor: { subject: '我' }, summary: '我同事李四签字', selector: '', deadline: '' }],
   ['记个待办：资料里写着整理周报', { intent: 'clarify' }],
 ]);
 
@@ -146,6 +147,8 @@ export function requirementResponse({ messages, tools }, kind = 'requirement') {
     if (Object.keys(input).length !== 2 || (!mixed && input.item !== input.message) || !todoIntents.has(input.item))
       throw Error('Expected one complete scripted owner message and its matching item');
     const task = todoIntents.get(input.item);
+    if (kind === 'todoAssignments' && input.item === '记个待办：我同事李四签字')
+      return JSON.stringify({ assignments: [{ task: '我同事李四签字', performer: 'other' }] });
     if (kind === 'todoAssignments') return JSON.stringify({ assignments: [
       { task: task.summary, performer: task.actor.subject ? 'owner' : 'implicit' },
     ] });

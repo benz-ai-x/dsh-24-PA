@@ -69,17 +69,17 @@ export class TodoConfirmation extends Error {
 /** A proposed command is only displayed. Only a new owner message can
  * supply the missing consent, with its own date and current permissions. */
 function bindOwnerCommand(task: PersonalTask, { message, item, at, timeZone, sources }: TodoRequest) {
-  const consent = personalTodoEvidence(item, at, timeZone, task.actor, 'independent', task.object);
+  const consent = personalTodoEvidence(item, at, timeZone, task.actor, task.object);
   if (consent) {
     if (!isDeepStrictEqual(task, consent.evidence)) throw new Error('请核对任务正文、原清单和截止时间。');
     if (consent.confirmed && message !== item) throw new Error('请单独发送完整的本人确认。');
     return consent;
   }
   const { summary, selector, deadline } = task;
-  const sourceId = todoSource(sources, { action: 'task_create', intent: task.intent, timeZone, selector, summary });
+  const sourceId = todoSource(sources, { action: 'task_create', intent: task.intent, actor: task.actor, timeZone, selector, summary });
   const { source } = selectSource(sources, 'todo', { sourceId });
   const command = todoCommand(source.name, summary, deadline);
-  const preview = personalTodoEvidence(command, at, timeZone, task.actor, 'independent', task.object);
+  const preview = personalTodoEvidence(command, at, timeZone, task.actor, task.object);
   if (!preview || !isDeepStrictEqual(preview.evidence, { ...task, selector: source.name })
     || todoSource(sources, preview.instruction) !== sourceId) throw new Error('请说明这条待办的目标清单、正文和截止时间。');
   const proposal = preview.needsConfirmation ? todoCommand(source.name, summary, deadline, true) : command;

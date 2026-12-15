@@ -354,12 +354,16 @@ function checkTitleShape(summary: string, actor?: TodoActor) {
 }
 
 // Historical grants were checked with this grammar. Keep it stable for replay.
-function checkTitle(summary: string, hasDeadline: boolean, qualified: TopicLabel, actor?: TodoActor) {
+function checkLegacyTitle(summary: string, hasDeadline: boolean, label: TopicLabel, actor: TodoActor | undefined, sources: SourceConfiguration) {
   checkTitleShape(summary, actor);
   const title = summary.normalize('NFKC');
   const text = title.replace(/\s+/gu, '');
-  if (hasAssignment(title, qualified)) throw new Error('请确认待办负责人。本次只能为本人记录，指定他人需先核实身份与分派授权。');
-  if (hasUnresolvedTime(text, hasDeadline, qualified))
+  // A label absent from the registry cannot hide a visit by a named person.
+  const unregistered = label && !matchingMappings(sources, label).length
+    && !(/^[A-Za-z0-9_-]+$/u.test(label.prefix) && ownerSubject(summary.slice(label.end).trim()));
+  const readings = unregistered ? [label, undefined] : [label];
+  if (readings.some(qualified => hasAssignment(title, qualified))) throw new Error('请确认待办负责人。本次只能为本人记录，指定他人需先核实身份与分派授权。');
+  if (readings.some(qualified => hasUnresolvedTime(text, hasDeadline, qualified)))
     throw new Error('请单独说明截止日期或时间，例如“提交复盘，明天截止”。提醒和重复安排请另行确认。');
   const placement = /(?:放|写|存|记|加|转|移动|保存|添加|归档|记录|录入)(?:在|到|入|进)/u;
   if (placement.test(text.replace(/写入权限|^加入(?=.+会$)/gu, '·'))) return clarify();
@@ -433,19 +437,18 @@ function checkActor(summary: string, actor: TodoActor | undefined, label: TopicL
 function checkReviewedCommand(action: string, actor: TodoActor, object?: TodoObjectEvidence) {
   // Only a complete attributive word, independently quoted by both readers,
   // can account for a marker inside it. The rest of the command stays intact.
-  let attribute: string | undefined;
+  let attribute: string | undefined, predicate = action;
   if (object !== undefined) {
     if (!object || Object.keys(object).length !== ('attribute' in object ? 3 : 2)
       || !Object.values(object).every(value => typeof value === 'string' && value && value.trim() === value)) return clarify();
     const { text, head } = object;
     if (!text || !head || !action.endsWith(text) || !text.endsWith(head)) return clarify();
-    const predicate = action.slice(0, -text.length).trimEnd();
+    predicate = action.slice(0, -text.length).trimEnd();
     if (!predicate || ('verb' in actor && predicate !== actor.verb)) return clarify();
     attribute = object.attribute;
     if (attribute && (attribute.length < 2 || !text.endsWith(attribute + head))) return clarify();
   }
   if ('verb' in actor) {
-    const words = segmenter.segment(action);
     const assignment = responsibility.exec(action.replace(/\s+/gu, ''));
     if (assignment && assignment.index <= actor.verb.length) {
       // An assignment predicate must never merge with the following action.
@@ -454,9 +457,13 @@ function checkReviewedCommand(action: string, actor: TodoActor, object?: TodoObj
       if (assignment.index !== actor.verb.length || attribute !== noun
         || !action.slice(assignment.index).startsWith(noun)) return clarify();
     }
-    for (const marker of action.matchAll(assignmentMarkers)) {
-      if (words.containing(marker.index)?.segment === marker[0]) return clarify();
-    }
+  }
+  // The owner can be delegating. Keep the separately reviewed object
+  // out of the explicit subject's predicate (e.g. the author of a report).
+  const scope = 'subject' in actor ? predicate : action;
+  const words = segmenter.segment(scope);
+  for (const marker of scope.matchAll(assignmentMarkers)) {
+    if (words.containing(marker.index)?.segment === marker[0]) return clarify();
   }
 }
 
@@ -471,11 +478,9 @@ export function todoCommand(list: string, title: string, due: string, confirm = 
 
 /** A direct owner command must account for every character, including the
  * destination and deadline. The caller independently checks who acts. */
-export function personalTodoEvidence(quote: string, at: Date, timeZone: string, actor: TodoActor | undefined,
-  mode: 'legacy' | 'independent' = 'legacy', object?: TodoObjectEvidence) {
+export function personalTodoEvidence(quote: string, at: Date, timeZone: string, actor: TodoActor, object?: TodoObjectEvidence) {
   assertTodoInput(quote, at, timeZone);
-  if (mode === 'legacy') assertWriteConsent(quote);
-  const confirmed = mode === 'independent' && quote.startsWith(confirmPrefix);
+  const confirmed = quote.startsWith(confirmPrefix);
   const consent = creation(confirmed ? quote.slice(confirmPrefix.length) : directWords(quote), at, timeZone);
   if (!consent) return;
   const { dueText, ...fields } = consent;
@@ -485,22 +490,15 @@ export function personalTodoEvidence(quote: string, at: Date, timeZone: string, 
     assertWriteConsent(fields.selector);
   }
   let needsConfirmation = false;
-  const label = topicLabel(fields.summary, true);
-  const action = checkActor(fields.summary, actor, label);
-  if (mode === 'legacy') {
-    checkTitle(fields.summary, !!fields.due, label, actor);
-  } else {
-    checkTitleShape(fields.summary, actor);
-    if (!actor) return clarify();
-    checkReviewedCommand(action, actor, object);
-    if (!confirmed) {
-      try { assertWriteConsent(quote); }
-      catch (error) {
-        if (!object || !quote.includes(fields.summary)) throw error;
-        // The title can be previewed, but never overrule a missing consent.
-        assertWriteConsent(quote.replace(fields.summary, ''));
-        needsConfirmation = true;
-      }
+  checkTitleShape(fields.summary, actor);
+  checkReviewedCommand(checkActor(fields.summary, actor, topicLabel(fields.summary, true)), actor, object);
+  if (!confirmed) {
+    try { assertWriteConsent(quote); }
+    catch (error) {
+      if (!object || !quote.includes(fields.summary)) throw error;
+      // The title can be previewed, but never overrule a missing consent.
+      assertWriteConsent(quote.replace(fields.summary, ''));
+      needsConfirmation = true;
     }
   }
   const instruction: TodoInstruction = { action: 'task_create', intent: 'create_self', actor, timeZone, ...fields };
@@ -508,12 +506,35 @@ export function personalTodoEvidence(quote: string, at: Date, timeZone: string, 
     deadline: dueText, ...(object && { object }) } };
 }
 
-/** Replay an existing personal grant using the checks in force at admission. */
-export function replayPersonalTodo(quote: string, at: Date, { timeZone, actor, reviewedPerformer, reviewedObject }: TodoInstruction) {
-  if (reviewedPerformer === undefined) return personalTodoEvidence(quote, at, timeZone, actor)?.instruction;
-  const command = personalTodoEvidence(quote, at, timeZone, actor, 'independent', reviewedObject);
-  if (!command || command.needsConfirmation || !actor) return;
-  return { ...command.instruction, reviewedPerformer: 'subject' in actor ? 'owner' : 'implicit', ...(reviewedObject && { reviewedObject }) };
+function matchingMappings(config: SourceConfiguration, label: TopicLabel) {
+  return label ? config.mappings.filter(m => m.domain === 'todo' && m.kind === label.kind
+    && (m.name === label.prefix || m.name === label.name)) : [];
+}
+
+/** Verify an existing creation after singleWrite and the original event are
+ * checked. Never issue a new instruction or substitute today's default list. */
+export function matchesTodoCreation(instruction: TodoInstruction, quote: string, at: Date, sources: SourceConfiguration, sourceId: string) {
+  const { timeZone, actor, reviewedPerformer, reviewedObject, intent } = instruction;
+  if (reviewedPerformer !== undefined) {
+    if (!actor) return false;
+    const command = personalTodoEvidence(quote, at, timeZone, actor, reviewedObject);
+    return !!command && !command.needsConfirmation && isDeepStrictEqual(instruction, { ...command.instruction,
+      reviewedPerformer: 'subject' in actor ? 'owner' : 'implicit', ...(reviewedObject && { reviewedObject }) });
+  }
+
+  // Neither #396 (literal command) nor #415 (one reading) recorded an
+  // independent performer. Both require the original title vetoes.
+  assertTodoInput(quote, at, timeZone);
+  const { summary, selector, due } = creation(directWords(quote), at, timeZone) ?? clarify();
+  const label = topicLabel(summary, true);
+  if (intent) {
+    assertWriteConsent(quote);
+    checkActor(summary, actor, label);
+  }
+  checkLegacyTitle(summary, !!due, label, actor, sources);
+  const target = todoDestination(sources, instruction);
+  return (!target || target === sourceId) && isDeepStrictEqual(instruction, { action: 'task_create', timeZone, selector, summary,
+    ...(due && { due }), ...(intent && { intent: 'create_self', actor }) });
 }
 
 function selectWords(words: string) {
@@ -532,16 +553,9 @@ export function todoInstruction(action: string, quote: string, at: Date, timeZon
   assertTodoInput(quote, at, timeZone);
   // The reference resolver separately verifies the ID against the full,
   // unmodified owner message, binding and delivered result before granting.
-  const body = source === 'weixin' && (action === 'task_update' || action === 'task_complete')
+  const body = source === 'weixin'
     ? quote.trim().replace(/^(?:交办(?:编号)?\s*[:：]?\s*)?pa24-work-[a-zA-Z0-9_-]+(?:\s+|\s*[,，:：]\s*)/u, '') : quote;
   const words = directWords(body);
-  if (action === 'task_create') {
-    // Compatibility for previously stored instructions, never a fallback
-    // for a failed or ambiguous model response.
-    const { summary, selector, due } = creation(words, at, timeZone) ?? clarify();
-    checkTitle(summary, due !== undefined, topicLabel(summary, true));
-    return { action, timeZone, selector, summary, ...(due && { due }) };
-  }
   if (action === 'task_update') {
     const change = /^(.*?)的?(?:截止(?:日期|时间)?|到期日)(?:改到|改为|改成|调整到|设为|延到|延期到)(.+)$/u.exec(words);
     if (!change) return clarify();
@@ -556,7 +570,7 @@ export function todoInstruction(action: string, quote: string, at: Date, timeZon
   return clarify();
 }
 
-function todoDestination(config: SourceConfiguration, { selector, summary = '', due, intent, actor, reviewedPerformer }: TodoInstruction) {
+function todoDestination(config: SourceConfiguration, { selector, summary = '', intent, actor }: TodoInstruction) {
   const sources = config.entries.filter(s => s.domain === 'todo');
   const mappings = config.mappings.filter(m => m.domain === 'todo');
   const topic = summary.replace(/ +/gu, '');
@@ -564,9 +578,6 @@ function todoDestination(config: SourceConfiguration, { selector, summary = '', 
   // never reinterpret an embedded destination as the title of a personal task.
   if (!(intent === 'create_self' && selector) && /清单/u.test(topic) && !/^(?:整理|编制|核对|提交|合并|归档)(?:客户|交付|验收|物料|采购|费用|发货)?清单$/u.test(topic)) return clarify();
   if (/企业微信|飞书|企微/u.test(topic) || /项 +目|公 +司/u.test(summary)) return clarify();
-  const matching = (label: TopicLabel) => label
-    ? mappings.filter(m => m.kind === label.kind && (m.name === label.prefix || m.name === label.name))
-    : [];
   const ids = new Set<string>();
   if (selector) {
     // 里 and 中 may be part of a registered name or a postposition. Consider
@@ -587,22 +598,14 @@ function todoDestination(config: SourceConfiguration, { selector, summary = '', 
     }
     if (ids.size !== 1) return clarify();
     if (explicit) {
-      // Explicit destination wins, but an unregistered phrase before 公司
-      // or 项目 cannot hide an actor or a time qualifier.
+      // A label absent from the registry cannot stand in for the quoted actor.
       const label = topicLabel(summary, true);
-      if (label && !matching(label).length) {
-        const codeWithSelf = /^[A-Za-z0-9_-]+$/u.test(label.prefix)
-          && ownerSubject(summary.slice(label.end).trim());
-        // An unregistered label is not evidence of the actor. For an
-        // implicit subject only an existing direct imperative can precede it.
-        if (actor && 'verb' in actor && taskVerb(summary) !== actor.verb) return clarify();
-        if (!reviewedPerformer && !codeWithSelf) checkTitle(summary, due !== undefined, undefined, actor);
-      }
+      if (actor && 'verb' in actor && label && !matchingMappings(config, label).length && taskVerb(summary) !== actor.verb) return clarify();
       return [...ids][0]!;
     }
   }
   if (!/项目|公司/u.test(summary)) return [...ids][0];
-  const matches = matching(topicLabel(summary));
+  const matches = matchingMappings(config, topicLabel(summary));
   if (!matches.length) return clarify();
   for (const m of matches) ids.add(m.sourceId);
   if (ids.size !== 1) return clarify();

@@ -4,12 +4,13 @@ import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { ActionOperationRow, WorkItemRow } from './repo/work.js';
 import type { WorkMandate } from './repo/work-mandate.js';
 import { sourceObjectId } from './repo/source-projection.js';
-import { effectiveSources } from './source-config.js';
+import { effectiveSources, type SourceConfiguration } from './source-config.js';
 import type { SourceTarget } from './source-registry.js';
 import { frozenTarget } from './source-write-proof.js';
 import { todoObservation, type TodoObservation } from './source-todo-version.js';
+import { skillHash } from './skill-package.js';
 import { jsonFingerprint } from './util.js';
-import { bindTodoInstruction, replayPersonalTodo, todoInstruction, type TodoInstruction } from './todo-instruction.js';
+import { bindTodoInstruction, matchesTodoCreation, todoInstruction, type TodoInstruction } from './todo-instruction.js';
 import { selectTodo, todoLine, todoLocator, todoPeople, type TodoPage } from './todo-page.js';
 import { todoPlatform } from './todo-selector.js';
 import { wecomWallTime } from './wecom.js';
@@ -32,18 +33,19 @@ export interface TodoReference {
 
 const uncertain = () => new Error('原待办、回执、版本或授权无法核对，请重新查询后引用最新结果。');
 
-export function todoGrant(mandate: WorkMandate, action: string, trigger: TriggerEventRow) {
+export function todoGrant(mandate: WorkMandate, action: string, trigger: TriggerEventRow, sources: SourceConfiguration) {
   const { grant, sourceId, operationId } = singleWrite(mandate, action, 'todo');
   const instruction = grant.todoInstruction, reference = grant.todoReference;
   if (instruction?.action !== action || (action === 'task_create' ? !!reference : reference?.sourceTarget.sourceId !== sourceId))
     throw uncertain();
-  if (instruction.reviewedPerformer !== undefined && (trigger.id !== mandate.ownerEvidence.triggerIds[0]
-    || !writeBasisInItem(trigger.text ?? '', mandate.ownerEvidence.ownerIntentRef, grant.basis))) throw uncertain();
-  const quote = mandate.ownerEvidence.ownerIntentRef.quote;
-  const expected = instruction.intent === 'create_self'
-    ? replayPersonalTodo(quote, trigger.occurred_at, instruction)
-    : todoInstruction(action, quote, trigger.occurred_at, instruction.timeZone, trigger.source);
-  if (!isDeepStrictEqual(instruction, expected)) throw uncertain();
+  const { triggerIds, instructionDigest, ownerIntentRef } = mandate.ownerEvidence;
+  if (!trigger.text || triggerIds.length !== 1 || triggerIds[0] !== trigger.id || instructionDigest !== skillHash(trigger.text)
+    || !writeBasisInItem(trigger.text, ownerIntentRef, grant.basis)) throw uncertain();
+  const { quote } = ownerIntentRef;
+  const matches = action === 'task_create'
+    ? matchesTodoCreation(instruction, quote, trigger.occurred_at, sources, sourceId)
+    : isDeepStrictEqual(instruction, todoInstruction(action, quote, trigger.occurred_at, instruction.timeZone, trigger.source));
+  if (!matches) throw uncertain();
   return { grant, instruction, reference, sourceId, operationId };
 }
 
@@ -127,7 +129,7 @@ export function todoScopeQuestion(instruction: TodoInstruction, reference: TodoR
   return `这条待办有多个负责人，尚未操作。${self}完成全部请加“确认完成整项”。请重新引用原列表或改期结果，保留原来的选项和完成指令。`;
 }
 
-function fromOperation(op: ActionOperationRow, item: WorkItemRow, mandate: WorkMandate, original: TriggerEventRow, selector: string) {
+function fromOperation(op: ActionOperationRow, item: WorkItemRow, mandate: WorkMandate, original: TriggerEventRow, selector: string, sources: SourceConfiguration) {
   const { receipt, params } = op;
   const target = frozenTarget(op), read = receipt?.todoReadback;
   if (!target || target.domain !== 'todo' || op.status !== 'succeeded' || op.work_item_id !== item.id
@@ -138,7 +140,7 @@ function fromOperation(op: ActionOperationRow, item: WorkItemRow, mandate: WorkM
     || receipt.channel !== target.platform || receipt.sourceId !== target.sourceId
     || op.action !== (target.platform === 'feishu' ? 'task.' : 'wecom_todo.') + params.kind
     || !params.request || jsonFingerprint(params.request) !== params.requestHash) throw uncertain();
-  const { instruction, sourceId, operationId, reference } = todoGrant(mandate, 'task_' + params.kind, original);
+  const { instruction, sourceId, operationId, reference } = todoGrant(mandate, 'task_' + params.kind, original, sources);
   const auth = params.request?._authorization;
   if (sourceId !== target.sourceId || op.id !== operationId || auth?.mandateId !== mandate.id || auth.decisionId !== mandate.decisionId
     || !isDeepStrictEqual(auth.ownerInput, item.owner_input) || !isDeepStrictEqual(auth.basis, mandate.ownerEvidence.ownerIntentRef)
@@ -192,13 +194,14 @@ export async function todoReference(context: ReferenceContext, trigger: TriggerE
   if (page ? ops.length || page.text !== result.text || mandate.capabilities.some(g => g.effect === 'write')
     : !op || ops.length !== 1 || !('version' in result) || !result.version
       || !isDeepStrictEqual(todoResult({ ...item, active_worker_run_id: run.id }, { operation: op, verification: { state: 'verified' } }), result)) throw uncertain();
-  const chosen = page ? selectTodo(page, selector) : fromOperation(op!, item, mandate, original, selector);
+  const sources = effectiveSources(config);
+  const chosen = page ? selectTodo(page, selector) : fromOperation(op!, item, mandate, original, selector, sources);
   const target = chosen.sourceTarget;
   if (!/^[a-f0-9]{64}$/.test(chosen.version)) throw uncertain();
   const registration = await verifiedRegistration(context, target);
   const verdict = authorizeWorkAction({ action: page ? 'task_list' : 'task_' + op!.params.kind, args: { sourceId: target.sourceId },
     mandate, owner: item.owner_input ?? null, decisionId: item.decision_id, mandateState: item.mandate_state,
-    registrations: [registration], sources: effectiveSources(config) });
+    registrations: [registration], sources });
   if (!verdict.allowed) throw uncertain();
   return { workId: item.id, runId: run.id, messageId, ...chosen };
 }

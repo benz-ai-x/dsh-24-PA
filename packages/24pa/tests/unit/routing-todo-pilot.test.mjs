@@ -173,13 +173,13 @@ it.each([
   expect(result.outcome, result.reason).toBe('accepted');
   const { snapshot } = await f.rt.repos.workMandates.forWork(result.workId);
   const trigger = await f.rt.repos.triggerEvents.get(snapshot.ownerEvidence.triggerIds[0]);
-  const grant = todoGrant(snapshot, 'task_create', trigger);
+  const grant = todoGrant(snapshot, 'task_create', trigger, sources);
   expect(grant.instruction).toMatchObject({ summary, reviewedPerformer: 'implicit', reviewedObject: { text, head } });
-  expect(() => todoGrant(snapshot, 'task_create', { ...trigger, text: '不要' + quote })).toThrow();
+  expect(() => todoGrant(snapshot, 'task_create', { ...trigger, text: '不要' + quote }, sources)).toThrow();
   grant.instruction.reviewedPerformer = 'owner';
-  expect(() => todoGrant(snapshot, 'task_create', trigger)).toThrow();
+  expect(() => todoGrant(snapshot, 'task_create', trigger, sources)).toThrow();
   delete grant.instruction.reviewedPerformer;
-  expect(() => todoGrant(snapshot, 'task_create', trigger)).toThrow();
+  expect(() => todoGrant(snapshot, 'task_create', trigger, sources)).toThrow();
   expect(stream).toHaveBeenCalledTimes(2);
   expect(await f.rows('select id from pa24.requirement_request')).toHaveLength(2);
 });
@@ -242,19 +242,6 @@ it.each([
   expect(await f.larkCalls()).toHaveLength(0);
 });
 
-it('旧版两种待办授权保留原核验方式，原文和截止不可替换', async () => {
-  const { f, snapshot } = await granted();
-  const trigger = await f.rt.repos.triggerEvents.get(snapshot.ownerEvidence.triggerIds[0]);
-  const instruction = snapshot.capabilities.find(g => g.effect === 'write').todoInstruction;
-  delete instruction.reviewedPerformer;
-  expect(todoGrant(snapshot, 'task_create', trigger).instruction.summary).toBe('提交复盘');
-  delete instruction.intent;
-  delete instruction.actor;
-  expect(todoGrant(snapshot, 'task_create', trigger).instruction.summary).toBe('提交复盘');
-  instruction.due = '2000-01-01';
-  expect(() => todoGrant(snapshot, 'task_create', trigger)).toThrow();
-});
-
 it('预算只允许提取时不能省略独立复核，也不登记写入', async () => {
   const { f, decide, stream } = await pilot(create);
   f.rt.config.budget.maxRequests = 1;
@@ -267,6 +254,7 @@ it('预算只允许提取时不能省略独立复核，也不登记写入', asyn
 
 it.each([
   ['李四负责核对不同版本', { verb: '李四' }],
+  ['我让李四核对合同', { subject: '我' }],
   ['不要整理安排表', { verb: '不要' }],
   ['我不想整理和解协议', { subject: '我' }],
   ['提交复盘这件事先别记', { verb: '提交' }],
@@ -397,6 +385,14 @@ it('本人明确办理的说明书按材料标题理解', async () => {
   const summary = '我来整理产品说明书';
   const quote = '在个人清单记个待办：' + summary;
   const { decide } = await pilot(quote, sources, self(summary, personal.name));
+  expect(await decide(quote)).toMatchObject([{ outcome: 'accepted' }]);
+});
+
+it('两次核对一致的材料来源不改变本人办理人身份', async () => {
+  const summary = '我来核对由李四整理的合同', quote = '记个待办：' + summary;
+  const object = { text: '由李四整理的合同', head: '合同' };
+  const { decide } = await pilot(quote, sources, { ...self(summary), object },
+    { assignments: [{ task: summary, performer: 'owner', object }] });
   expect(await decide(quote)).toMatchObject([{ outcome: 'accepted' }]);
 });
 
