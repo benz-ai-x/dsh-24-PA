@@ -179,7 +179,7 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
               return respond({ ok: true, value: runtime.reminders ? await runtime.reminders.list() : { rules: [], occurrences: [] } });
             }
             if (endpoint === E.digests) {
-              return respond({ ok: true, value: await runtime.digestPlans() });
+              return respond({ ok: true, value: await runtime.digestPlans(payload.workspaceBinding) });
             }
             throw new Error('未知管理接口。');
           });
@@ -302,10 +302,10 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   },
   [PANEL_RPC.actions.planChange]: (runtime, payload) => runtime.changeTaskPlan(payload),
   [PANEL_RPC.actions.planDelivery]: (runtime, payload) => runtime.changePlanDelivery(payload),
-  [PANEL_RPC.actions.digestReschedule]: (runtime, payload) => runtime.digestReschedule(payload as Record<string, unknown>),
-  [PANEL_RPC.actions.digestSetSkill]: (runtime, payload) => runtime.digestSetSkill(payload as Record<string, unknown>),
-  [PANEL_RPC.actions.digestSetVoice]: (runtime, payload) => runtime.digestSetVoice(payload as Record<string, unknown>),
-  [PANEL_RPC.actions.digestRunNow]: (runtime, payload) => runtime.digestRunNow(String(payload.planId ?? '')),
+  [PANEL_RPC.actions.digestReschedule]: (runtime, payload) => runtime.digestReschedule(payload, requiredBinding(payload)),
+  [PANEL_RPC.actions.digestSetSkill]: (runtime, payload) => runtime.digestSetSkill(payload, requiredBinding(payload)),
+  [PANEL_RPC.actions.digestSetVoice]: (runtime, payload) => runtime.digestSetVoice(payload, requiredBinding(payload)),
+  [PANEL_RPC.actions.digestRunNow]: (runtime, payload) => runtime.digestRunNow(String(payload.planId ?? ''), requiredBinding(payload)),
   [PANEL_RPC.actions.ttsProbe]: runtime => runtime.ttsProbe(),
   [PANEL_RPC.actions.ttsTest]: runtime => runtime.ttsTestSend(),
   [PANEL_RPC.actions.robotOpen]: async (runtime, payload) => ({ sessionId: await runtime.openLocalSession(typeof payload.workspaceBinding === 'string' ? payload.workspaceBinding : null) }),

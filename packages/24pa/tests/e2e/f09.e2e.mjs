@@ -194,14 +194,14 @@ describe('F09 每日规划与定期回顾（真实 Loader + 隔离账本）', ()
     const current = view.plans.find(p => p.planId === planId);
     expect(current.skill).toBe('digest-evening');
     expect(view.skills.map(s => s.name)).toContain('digest-morning');
-    const swapped = await host.api('action', { type: 'digest.set-skill', planId, skill: 'digest-weekly' });
+    const swapped = await host.api('action', { type: 'digest.set-skill', workspaceBinding: view.workspaceBinding, planId, skill: 'digest-weekly' });
     expect(swapped.skill).toBe('digest-weekly');
-    await expect(host.api('action', { type: 'digest.set-skill', planId, skill: 'ghost' })).rejects.toThrow(/不存在/);
-    const rescheduled = await host.api('action', { type: 'digest.reschedule', planId, kind: 'evening', time: '21:30:00' });
+    await expect(host.api('action', { type: 'digest.set-skill', workspaceBinding: view.workspaceBinding, planId, skill: 'ghost' })).rejects.toThrow(/不存在/);
+    const rescheduled = await host.api('action', { type: 'digest.reschedule', workspaceBinding: view.workspaceBinding, planId, kind: 'evening', time: '21:30:00' });
     expect(rescheduled.planId).toBe(planId);
     expect(rescheduled.scheduleId).toBeTruthy();
     expect(JSON.stringify((await host.api('digests')).plans.find(p => p.planId === planId).schedule)).toContain('21:30:00');
-    const runNow = await host.api('action', { type: 'digest.run-now', planId });
+    const runNow = await host.api('action', { type: 'digest.run-now', workspaceBinding: view.workspaceBinding, planId });
     expect(runNow.windowKey).toMatch(/^manual-\d+$/);
     const manualOutbox = await waitOutbox(`${runNow.outboxKey}`, '手动运行投递', 90_000);
     const [manualRun] = await rows(`select time_context from pa24.digest_occurrence where plan_id='${planId}' and window_key='${runNow.windowKey}'`);

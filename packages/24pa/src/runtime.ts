@@ -1073,29 +1073,38 @@ export class PaRuntime {
     return this.executions.run(() => this.digest.superviseDigests(graceMs));
   }
 
-  async digestPlans(): Promise<unknown> {
+  async digestPlans(expected?: unknown) {
     return this.executions.run(async () => {
-      if (!this.repos) return { plans: [], skills: await this.skillCatalog.list() };
-      return { ...((await this.digest.digestList()) as Record<string, unknown>), skills: await this.skillCatalog.list() };
+      if (expected !== undefined) this.assertWorkspaceBinding(typeof expected === 'string' ? expected : null);
+      const digest = this.repos ? await this.digest.digestList() : { plans: [] };
+      return { ...digest, skills: await this.skillCatalog.list(), workspaceBinding: this.workspaceBinding };
     });
   }
 
-  /** F40（spec 2.11）：面板三动作——改时间/换 skill/立即运行一次。 */
-  async digestReschedule(args: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(() => this.digest.digestControl({ ...args, op: 'adjust' }));
+  /** Existing plugin calls have no binding argument. The panel must supply one. */
+  private changeDigest(expected: string | undefined, work: () => Promise<unknown>): Promise<unknown> {
+    return this.executions.run(() => {
+      if (expected !== undefined) this.assertWorkspaceBinding(expected);
+      return work();
+    });
   }
 
-  async digestSetSkill(args: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(() => this.digest.digestControl({ ...args, op: 'skill' }));
+  digestReschedule(args: Record<string, unknown>, expected?: string) {
+    return this.changeDigest(expected, () => this.digest.digestControl({ ...args, op: 'adjust' }));
   }
 
-  async digestSetVoice(args: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(() => this.digest.digestControl({ ...args, op: 'voice', voice: args.voice !== false }));
+  digestSetSkill(args: Record<string, unknown>, expected?: string) {
+    return this.changeDigest(expected, () => this.digest.digestControl({ ...args, op: 'skill' }));
   }
 
-  async digestRunNow(planId: string): Promise<unknown> {
-    return this.executions.run(() => this.digest.digestRunNow(planId));
+  digestSetVoice(args: Record<string, unknown>, expected?: string) {
+    return this.changeDigest(expected, () => this.digest.digestControl({ ...args, op: 'voice', voice: args.voice !== false }));
   }
+
+  digestRunNow(planId: string, expected?: string) {
+    return this.changeDigest(expected, () => this.digest.digestRunNow(planId));
+  }
+
   /** 最近一次 tts.probe 结果（健康面只读缓存，不做子进程探测）。 */
   private ttsProbeCache: { at: string; result: TtsReadiness } | null = null;
   closed = false;

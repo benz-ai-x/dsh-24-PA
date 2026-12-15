@@ -261,7 +261,7 @@ export class DigestService {
     throw new Error('未知计划操作（pause/resume/stop/adjust/voice/skill）。');
   }
 
-  async digestList(): Promise<unknown> {
+  async digestList() {
     const plans = await this.deps.repos().digests.listPlans();
     const view = [];
     for (const plan of plans) {
