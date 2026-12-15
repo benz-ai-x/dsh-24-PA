@@ -244,34 +244,3 @@ export function wecomRenewalGuide(label: string, link?: string) {
     : `请本人打开企业微信「工作台 → 智能机器人 → 对应机器人 → 授权管理」，授权「${label}」。`;
   return action + `若机器人由他人创建，请联系创建者处理「${label}」，勿转发本人授权链接。完成后重新检查这一项。`;
 }
-
-export interface WecomAuthAlertPlan {
-  /** Day-scoped outbox dedup key: repeats within the same day collapse. */
-  dedupKey: string;
-  /** Owner-facing notification text (validated renewal guidance). */
-  text: string;
-}
-
-/**
- * Pure decision for the wecom auth monitor: returns a renewal alert when any
- * enabled service reports unauthorized/expired (850002/850003 semantics),
- * null when everything is fine. Structural input keeps this free of the
- * runtime's diagnostics types (no import cycle).
- */
-export function wecomAuthAlertPlan(
-  services: ReadonlyArray<{ id: string; state: string; helpMessage?: string }>,
-  dayKey: string,
-): WecomAuthAlertPlan | null {
-  const renewals = services.filter(s => s.state === 'unauthorized' || s.state === 'expired');
-  if (renewals.length === 0) return null;
-  const ids = renewals.map(s => s.id).sort().join(',');
-  const lines = renewals.map(s => {
-    const label = WECOM_SERVICE_NAMES[s.id]?.zh ?? s.id;
-    const stateLabel = s.state === 'expired' ? '已过期' : '未授权';
-    return `- ${label}：${stateLabel}。${s.helpMessage || wecomRenewalGuide(label)}`;
-  });
-  return {
-    dedupKey: `wecom-auth:${ids}:${dayKey}`,
-    text: `请在企业微信内按以下指引逐项授权，完成后再检查一次。\n${lines.join('\n')}`,
-  };
-}

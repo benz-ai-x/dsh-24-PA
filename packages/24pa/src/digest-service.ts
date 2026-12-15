@@ -464,13 +464,13 @@ export class DigestService {
         message: 'agent 轨：请严格按上述任务指令与完成标准生成简报全文（纯文本），在本事项内调用 digest_deliver（planId、report）交付当前窗口；未达完成标准时在 report 开头如实说明并交付。',
       };
     }
-    const { outboxKey } = await this.buildAndDeliver(plan, windowKey, row.id, boundSkill);
+    const outboxKey = await this.buildAndDeliver(plan, windowKey, row.id);
     await this.deps.repos().workItems.update(item.id, { result_ref: { planId: plan.id, windowKey, outboxKey } });
     return { planId, windowKey, outboxKey, message: '简报已生成并入发送队列（Outbox 持久，平台接受状态以发送记录为准）。' };
   }
 
   private async restoreSavedReport(item: WorkItemRow, plan: DigestPlanRow, row: DigestOccurrenceRow, report: string) {
-    const outboxKey = await this.deliverReport(plan, row.window_key, row.id, report);
+    const outboxKey = await this.deliverReport(plan, row.id, report);
     await this.deps.repos().workItems.update(item.id, { result_ref: { planId: plan.id, windowKey: row.window_key, outboxKey } });
     return { planId: plan.id, windowKey: row.window_key, outboxKey, message: '已恢复保存的简报并入发送队列，未重新生成内容。' };
   }
@@ -513,19 +513,13 @@ export class DigestService {
     if (!['morning', 'evening', 'weekly'].includes(kind) || !original || original.content !== def.content) throw new Error('此模板需要专用业务上下文，或正文已改变；请转换为有完成标准的智能副本后运行。');
   }
 
-  /**
-   * F40（spec 2.11）：按 plan.skill 解析渲染口径并投递。内置模板轨 skill 的
-   * metadata.kind 决定 renderDigest 口径（如 morning 计划绑 digest-weekly 则按
-   * 周报渲染）；agent 轨执行随 F41——在此 fail-loud，不静默换轨。
-   */
-  private async buildAndDeliver(plan: import('./repo.js').DigestPlanRow, windowKey: string, occurrenceId: string, boundSkill: import('./skills.js').TaskSkill | null): Promise<{ facts: DigestFacts; report: string; outboxKey: string }> {
+  private async buildAndDeliver(plan: DigestPlanRow, windowKey: string, occurrenceId: string): Promise<string> {
     const context = (await this.deps.repos().digests.occurrence(occurrenceId))?.time_context;
     if (!context) throw new Error('运行缺少可核验的事实区间，请核对原发生记录，不能按当前时间补写旧报告。');
     const renderKind = context.kind;
     const facts = await this.planningFacts(new Date(), context);
     const report = this.renderDigest({ ...plan, kind: renderKind }, windowKey, facts);
-    const outboxKey = await this.deliverReport(plan, windowKey, occurrenceId, report);
-    return { facts, report, outboxKey };
+    return this.deliverReport(plan, occurrenceId, report);
   }
 
   private wasDelivered(row: DigestOccurrenceRow): boolean {
@@ -539,7 +533,7 @@ export class DigestService {
   }
 
   /** Template/agent/meeting preparation share one atomic completion protocol. */
-  private async deliverReport(plan: DigestPlanRow, windowKey: string, occurrenceId: string, report: string): Promise<string> {
+  private async deliverReport(plan: DigestPlanRow, occurrenceId: string, report: string): Promise<string> {
     if (plan.kind === 'waiting_followup') await this.deps.waitingFollowups!().beforeDelivery(plan);
     const config = this.deps.config();
     const outboxKey = `digest:${occurrenceId}`;
@@ -573,7 +567,7 @@ export class DigestService {
 
   /** Used by the meeting preparation path after its source recheck. */
   async deliverPrepared(plan: DigestPlanRow, occurrence: DigestOccurrenceRow, report: string): Promise<string> {
-    return this.deliverReport(plan, occurrence.window_key, occurrence.id, this.savedReport(occurrence) ?? report);
+    return this.deliverReport(plan, occurrence.id, this.savedReport(occurrence) ?? report);
   }
 
   /**
@@ -601,7 +595,7 @@ export class DigestService {
     }
     if (!pending) throw new Error(`本事项没有可确认归属的运行窗口；请在本事项调用 digest_build 后再交付，不能使用其他事项的最新窗口。`);
     let outboxKey: string;
-    try { outboxKey = await this.deliverReport(plan, pending.window_key, pending.id, this.savedReport(pending) ?? report); }
+    try { outboxKey = await this.deliverReport(plan, pending.id, this.savedReport(pending) ?? report); }
     catch (error) {
       // A concurrent successful delivery may have consumed a one-shot waiting
       // checkpoint while this call awaited preferences or recipient identity.
@@ -636,7 +630,7 @@ export class DigestService {
     if (!created && this.wasDelivered(row)) {
       return { planId, windowKey, reused: true, message: '本次手动运行已生成过，不重复发布。' };
     }
-    const { outboxKey } = await this.buildAndDeliver(plan, windowKey, row.id, bound);
+    const outboxKey = await this.buildAndDeliver(plan, windowKey, row.id);
     return { planId, windowKey, outboxKey, message: '已生成并入发送队列（手动运行不占用计划窗口）。' };
   }
 
@@ -767,7 +761,7 @@ export class DigestService {
    * Today plan (P16): focus, estimates, capacity and conflicts — a proposal,
    * never a write. Buffers come from confirmed preferences (e.g. 会议之间留 15 分钟).
    */
-  async planToday(args: Record<string, unknown>): Promise<unknown> {
+  async planToday(): Promise<unknown> {
     const now = new Date();
     const facts = await this.planningFacts(now);
     const bufferMinutes = await this.preferenceBufferMinutes();

@@ -72,7 +72,7 @@ it('混合交办由结构化范围和本人业务片段共同预览。草稿变�
   expect(await panel(initial, 'goal_preview', { text })).toMatchObject({steps:[], mixed:true});
   expect(await say(text, { action:'desktop_goal' }, 'original')).toMatchObject({steps:[], mixed:true});
   const preview = drafts => say(text, { ...args, drafts }, 'original');
-  const local = args.drafts.slice(3);
+  const local = args.drafts;
   const first = await preview(local);
   expect(first.steps.map(i => i.kind)).toEqual(['access','access','brief','event','event','todo']);
   expect(await preview(local)).toEqual(first);

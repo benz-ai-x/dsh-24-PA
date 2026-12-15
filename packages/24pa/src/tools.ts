@@ -273,12 +273,11 @@ export function apply(ctx: DshContext) {
       day: string, repeat: { type: 'string', enum: ['weekdays', 'daily'] }, shiftMinutes: { type: 'integer' },
       done: { type: 'boolean' }, paused: { type: 'boolean' },
       drafts: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['kind', 'quote'], properties: {
-        kind: { type: 'string', enum: ['access', 'brief', 'event', 'todo', 'note'] },
+        kind: { type: 'string', enum: ['event', 'todo', 'note'] },
         quote: { type: 'string', description: '逐字引用对应的本人原话，包含该项时间和目标。' },
         title: { type: 'string', description: '日程、待办、笔记的原文标题。' },
         day: { type: 'string', description: 'today、tomorrow 或 YYYY-MM-DD，省略承接前项。' },
         time: string, end: string, body: string, target: { type: 'string', enum: ['feishu', 'wecom'] },
-        repeat: { type: 'string', enum: ['weekdays', 'daily'] },
       } } },
       previewId: string, goalId: string, meetingId: string, confirmationId: string, sourceId: string, start: string, end: string,
       name: string, projectId: string, noteId: string, versionId: string, projectIntentId: string,

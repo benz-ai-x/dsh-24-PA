@@ -40,6 +40,15 @@ const minimal = {
 };
 
 describe('真实注册的 Worker 模型接口', () => {
+  it('普通交办只接收日程、待办和笔记草稿，接入与晨报仍可单独调整', () => {
+    const schema = registeredWork(undefined, 'pa24_workspace').parameters;
+    const prepare = draft => validateJsonSchemaValue(schema, { action: 'desktop_prepare', drafts: [{ quote: '核对材料', ...draft }] });
+    for (const kind of ['event', 'todo', 'note']) expect(prepare({ kind })).toEqual([]);
+    for (const kind of ['access', 'brief']) expect(prepare({ kind })).not.toEqual([]);
+    expect(prepare({ kind: 'event', repeat: 'daily' })).not.toEqual([]);
+    expect(validateJsonSchemaValue(schema, { action: 'desktop_adjust', kind: 'access', target: 'wecom', paused: true })).toEqual([]);
+    expect(validateJsonSchemaValue(schema, { action: 'desktop_adjust', kind: 'brief', repeat: 'weekdays' })).toEqual([]);
+  });
   it('pa24_run progress 只要求进展字段，等待原因由运行时按 action 校验', async () => {
     const ctx = new Context(); let received;
     const args = { action: 'progress', stage: '整理资料', completed: '核对输入', next: '保存结果' };

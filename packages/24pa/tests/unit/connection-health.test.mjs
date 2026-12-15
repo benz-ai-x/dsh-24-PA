@@ -9,6 +9,8 @@ import { createRepos } from '../../lib/repo.js';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { CliUnavailableError } from '../../lib/cli-source.js';
 import { ConnectionHealth } from '../../lib/connection-health.js';
+import { WecomChannels } from '../../lib/wecom-channels.js';
+import { WecomCliError } from '../../lib/wecom.js';
 import { ConnectionTests } from '../../lib/connection-tests.js';
 import { SourceRegistry, unknownCapabilities } from '../../lib/source-registry.js';
 import { writeWorkspaceConfiguration } from '../../lib/workspace-config.js';
@@ -59,6 +61,52 @@ for (const backend of ['sqlite', 'postgres']) describe(`M07 ${backend}`, () => {
     const row = (await repos.outbox.recent())[0]; await repos.outbox.mark(row.id, { status: 'unknown', error: '网络回执丢失' });
     expect((await health.snapshot()).monitor.delivery).toMatchObject({ channel: 'wecom', status: 'unknown', last_error: '网络回执丢失' });
     faults = false; now = new Date(now.getTime() + 24 * 3600_000); await health.monitorWecom(); expect((await health.snapshot()).monitor.problem).toBeNull(); expect(await repos.outbox.recent()).toHaveLength(1);
+  });
+  if (backend === 'sqlite') describe('企微服务巡检通知', () => {
+    const link = 'https://work.weixin.qq.com/ai/aiHelper/authorizationList?type=2';
+    function serviceResults(errors) {
+      current = { ...current, sources: null, calendarChannel: 'wecom', todoChannel: 'wecom' };
+      const channels = new WecomChannels({ config: deps.config, cli: () => ({ bin: process.execPath, timeoutMs: 2000 }) });
+      channels.wecomRun = async ([domain]) => {
+        if (errors[domain]) throw errors[domain];
+        return { raw: { extra_identity_context: '授权真人用户身份：名字：本人 ID：owner 机器人身份：名字：助手 ID：bot-1' } };
+      };
+      deps.wecom = () => channels.wecomCheck();
+    }
+    it('日程和待办均可读取时不发告警', async () => {
+      serviceResults({});
+      await health.monitorWecom();
+      expect((await health.snapshot()).monitor.problem).toBeNull();
+      expect(await repos.outbox.recent()).toHaveLength(0);
+    });
+    it('日程过期展示已核验链接，待办未授权且无链接只展示手动路径，通知失败仍可重试', async () => {
+      serviceResults({ calendar: new WecomCliError('expired', 'failed', 850003, link), todo: new WecomCliError('unauthorized', 'failed', 850002) });
+      const notify = deps.notify;
+      deps.notify = async () => { throw Error('通知目标暂不可用'); };
+      await health.monitorWecom();
+      expect((await health.snapshot()).monitor.notificationError).toContain('通知目标暂不可用');
+      expect(await repos.outbox.recent()).toHaveLength(0);
+      deps.notify = notify;
+      await new ConnectionHealth(deps).monitorWecom();
+      await health.monitorWecom();
+      const rows = await repos.outbox.recent();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ dedup_key: 'health-wecom:2026-10-23', channel: 'wecom', target: 'owner' });
+      const text = rows[0].content.text;
+      expect(text).toContain('「日程」使用权限已过期');
+      expect(text).toContain(link);
+      expect(text).toContain('「待办」尚未授权');
+      expect(text).toContain('授权管理」，授权「待办」');
+      expect(text.match(/https:/g)).toHaveLength(1);
+    });
+    it('企业未开放服务和探测错误只报告故障，不提示续期', async () => {
+      serviceResults({ calendar: new WecomCliError('unavailable', 'failed', 853006, link), todo: new Error('探测失败') });
+      await health.monitorWecom();
+      const [{ content }] = await repos.outbox.recent();
+      expect(content.text).toContain('企业未开放「日程」');
+      expect(content.text).toContain('「待办」检查未通过');
+      expect(content.text).not.toMatch(/授权管理|点击这里|https:/);
+    });
   });
   it('显式确认发送，重复请求仅返回原回执，企微本地ID不冒充原生ID', async () => {
     const preview = await tests.preview({ workspaceBinding: 'binding-1', action: 'wecom.push' }); expect(attempts).toHaveLength(0);
