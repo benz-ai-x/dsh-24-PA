@@ -13,7 +13,7 @@ import type { WorkOwnerInput } from './work-owner-input.js';
 
 type Input = Record<string, unknown>;
 type Context = {
-  db: PaDb; repos: Repos; registry: SourceRegistry; sessionId: string; workspaceId: string;
+  db: PaDb; repos: Repos<'operations' | 'outbox' | 'projectMeetings' | 'projects' | 'workItems'>; registry: SourceRegistry; sessionId: string; workspaceId: string;
   owner: string; timeZone: string; authority: string; enabled: boolean;
   review(projectId: string): Promise<{ name: string; goal: string | null; latest: unknown[]; tasks: unknown; discussionsIncomplete: boolean; nextStep: string }>;
   ownerInput?(): Promise<WorkOwnerInput | null>;

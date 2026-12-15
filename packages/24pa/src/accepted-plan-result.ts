@@ -38,7 +38,7 @@ function render(answer: Answer, overview: boolean) {
 
 /** Role-wide compatibility delegations also include this action. Only a dedicated
  * item grant is a plan check. A lost grant must not expose a historical reply. */
-export async function isPlanReadWork(repos: Repos, item: WorkItemRow): Promise<boolean> {
+export async function isPlanReadWork(repos: Repos<'workMandates'>, item: WorkItemRow): Promise<boolean> {
   if (item.role !== 'calendar' || item.origin !== 'feishu') return false;
   if (item.completion_criteria?.startsWith(PLAN_CHECK_PREFIX)) return true;
   const mandate = (await repos.workMandates.forWork(item.id))?.snapshot;
@@ -46,7 +46,7 @@ export async function isPlanReadWork(repos: Repos, item: WorkItemRow): Promise<b
     && mandate.capabilities.some(c => c?.name === 'accepted_item_evidence');
 }
 
-export async function planReadCompletion(repos: Repos, item: WorkItemRow, turnFailed: boolean, read: Read) {
+export async function planReadCompletion(repos: Repos<'workMandates' | 'workerRuns'>, item: WorkItemRow, turnFailed: boolean, read: Read) {
   if (!await isPlanReadWork(repos, item)) return;
   const runId = item.active_worker_run_id;
   const overview = item.execution_scope?.input === 'start';
@@ -70,7 +70,7 @@ export function planDeliveryWorkId(row: OutboxRow) {
 
 /** A saved answer may sit in the outbox until after a configuration change.
  * Never replace an existing message under the same idempotency key. */
-export async function planReadHold(repos: Repos, row: OutboxRow, read: Read, identify: (item: WorkItemRow) => Promise<unknown>): Promise<DeliveryHold | null> {
+export async function planReadHold(repos: Repos<'workItems' | 'workMandates' | 'workerRuns'>, row: OutboxRow, read: Read, identify: (item: WorkItemRow) => Promise<unknown>): Promise<DeliveryHold | null> {
   const hold = { status: 'failed' as const, error: '原计划核对的授权、来源或依据已变化。请重新询问。' };
   // Before scoped replies, result deliveries had only the original work key.
   // A free-form historical answer cannot be verified against today's authorization.

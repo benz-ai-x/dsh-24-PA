@@ -3,7 +3,7 @@ import { leadRequests, readHostSession, requestHistory } from './host-turn.js';
 import type { OutboxRow, Repos, WorkItemRow } from './repo.js';
 import type { SourceCalendar } from './source-calendar.js';
 import type { SourceIdentity, SourceRegistry } from './source-registry.js';
-import { taskPlanFingerprint as fingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 import { workResultDelivery } from './work-completion.js';
 
 type CalendarPage = Awaited<ReturnType<SourceCalendar['query']>>;
@@ -18,7 +18,7 @@ type CalendarContext = {
 export async function calendarProof(value: unknown, ctx: CalendarContext): Promise<CalendarProof | undefined> {
   const page = value as CalendarPage;
   if (!Array.isArray(page?.events) || !Array.isArray(page.sources) || !page.from || !page.to) return;
-  const evidenceOfRead = { page: fingerprint(page), timeZone: ctx.timeZone };
+  const evidenceOfRead = { page: jsonFingerprint(page), timeZone: ctx.timeZone };
   const { entries } = await ctx.registry.list();
   const checked = new Map<string, SourceIdentity>();
   const sources = [];
@@ -31,11 +31,11 @@ export async function calendarProof(value: unknown, ctx: CalendarContext): Promi
     if (ctx.identity) {
       const actual = checked.get(current.platform) ?? await ctx.identity(current.platform);
       checked.set(current.platform, actual);
-      if (fingerprint(actual) !== fingerprint(evidence.identity)) return;
+      if (jsonFingerprint(actual) !== jsonFingerprint(evidence.identity)) return;
     }
     sources.push([current.id, current.revision, evidence.identity, evidence.resource]);
   }
-  return { ...evidenceOfRead, scope: fingerprint([ctx.workspace, ctx.owner, sources]) };
+  return { ...evidenceOfRead, scope: jsonFingerprint([ctx.workspace, ctx.owner, sources]) };
 }
 
 export function readSummary(page: CalendarPage, zone: string) {
@@ -58,7 +58,7 @@ export function readSummary(page: CalendarPage, zone: string) {
 
 // A single adopted, read-only local turn may hand back a qualified result.
 // Do not infer the outcome of writes, follow-ups, a cancellation or other calls.
-export async function calendarReadCompletion(repos: Repos, item: WorkItemRow, turnFailed: boolean) {
+export async function calendarReadCompletion(repos: Repos<'workItems' | 'workerRuns'>, item: WorkItemRow, turnFailed: boolean) {
   const runId = item.active_worker_run_id, scope = item.execution_scope;
   if (turnFailed || !runId || item.origin !== 'local' || item.role !== 'calendar' || !scope || item.mandate_state === 'revoked'
     || item.delivery !== 'local:' + item.parent_session_id || item.parent_session_id !== scope.parentSessionId) return;
@@ -70,12 +70,12 @@ export async function calendarReadCompletion(repos: Repos, item: WorkItemRow, tu
     !(c.tool === 'pa24_work' && c.status === 'succeeded' && (c.args as { action?: string }).action === 'calendar_sources') &&
     !(c.tool === 'send_message' && c.status === 'failed' && (c.result as { dispatch?: string } | null)?.dispatch === 'denied'))) return;
   const { value, calendarRead } = reads[0]!.result as { value: CalendarPage; calendarRead?: CalendarProof };
-  if (!calendarRead || calendarRead.page !== fingerprint(value)) return;
+  if (!calendarRead || calendarRead.page !== jsonFingerprint(value)) return;
   await repos.workItems.assertKnownEffects(item.id, true);
   return { output: readSummary(value, calendarRead.timeZone), failed: false, calendarRead: { workerRunId: runId, workItemId: item.id, calendarCallId: reads[0]!.id } };
 }
 
-export async function mayDeliverCalendar(repos: Repos, row: OutboxRow, ctx: CalendarContext) {
+export async function mayDeliverCalendar(repos: Repos<'workItems' | 'workerRuns'>, row: OutboxRow, ctx: CalendarContext) {
   const { workerRunId, workItemId, calendarCallId } = row.association ?? {};
   if (!workerRunId || !workItemId || !calendarCallId || row.channel !== 'local') return false;
   const run = await repos.workerRuns.get(workerRunId), item = await repos.workItems.get(workItemId);
@@ -88,7 +88,7 @@ export async function mayDeliverCalendar(repos: Repos, row: OutboxRow, ctx: Cale
   const read = calls.find(c => c.id === calendarCallId && c.status === 'succeeded' && c.tool === 'pa24_work'
     && (c.args as { action?: string }).action === 'calendar_query');
   const saved = read?.result as { value: CalendarPage; calendarRead?: CalendarProof } | undefined;
-  if (!saved?.calendarRead?.scope || saved.calendarRead.page !== fingerprint(saved.value)) return false;
+  if (!saved?.calendarRead?.scope || saved.calendarRead.page !== jsonFingerprint(saved.value)) return false;
   const expected = workResultDelivery(item, { failed: false, output: run.result, dedupKey: row.dedup_key });
   if (Array.isArray(expected) || (expected.content as { text: string }).text !== row.content?.text) return false;
   const proof = await calendarProof(saved.value, ctx);
@@ -108,7 +108,7 @@ export function calendarAccepted(session: DshSession, row: OutboxRow, workspace:
       && m.content?.length === 1 && m.content[0].type === 'text' && m.content[0].text === row.content?.text);
   });
 }
-export async function reconcileCalendarReceipts(ctx: DshContext, repos: Repos, workspace: string) {
+export async function reconcileCalendarReceipts(ctx: DshContext, repos: Repos<'outbox'>, workspace: string) {
   for (const row of await repos.outbox.interruptedCalendarReads()) {
     const session = await readHostSession(ctx, row.target).catch(() => null);
     if (session && calendarAccepted(session, row, workspace)) await repos.outbox.confirmCalendarReceipt(row);

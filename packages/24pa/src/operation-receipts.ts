@@ -31,7 +31,7 @@ export type ReceiptCheck = { operationId: string; action: string; target: string
  * else: no new operation, no new run, no message to anyone. What it does not prove stays as it is and is said. */
 export class OperationReceipts {
   constructor(private readonly deps: {
-    repos(): Repos;
+    repos(): Repos<'operations' | 'workItems'>;
     checkedWorkspace(): Promise<Repos | null>;
     calendar(): SourceCalendarWrites;
     reader(): SourceCalendarReader;

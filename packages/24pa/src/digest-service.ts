@@ -14,10 +14,9 @@ import { unverifiedBusinessRead } from './business-read-scope.js';
 import type { NoteTrustResult } from './note-trust.js';
 import { PlanLifecycle } from './plan-lifecycle.js';
 import type { ResolvedTaskSkill, SkillDefinitionLike } from './skills.js';
-import { isoDate, hash } from './util.js';
+import { isoDate, hash, jsonFingerprint } from './util.js';
 import { DailyPlanning } from './daily-planning.js';
 import { taskPlanTimeZone } from './task-plan.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
 import { previewPlanTimes } from './plan-time.js';
 import { fixedPlanningWindow } from './work-planning-validation.js';
 import { checkExecution } from './execution-cancellation.js';
@@ -180,7 +179,7 @@ export class DigestService {
     plan.schedule_spec = timing.spec;
     return { plan, planId: plan.id, legacy: true, skill, voice: plan.voice, timeZone: taskPlanTimeZone(plan, this.deps.config().timeZone),
       executionMode: definition.track, usesModel: definition.track !== 'template', legacyDelivery: delivery, nextTimes: timing.times,
-      fingerprint: taskPlanFingerprint([plan, definition, delivery]),
+      fingerprint: jsonFingerprint([plan, definition, delivery]),
       messageEn: `Create with the existing custom digest capability without adding a task contract or pinned authorization. ${definition.track === 'template' ? 'Run the fixed template without a model' : 'Use a model'} and the current notification configuration. Voice includes full text. Confirmation enables the plan; no execution or delivery has occurred.`,
       message: `沿原自定义简报能力新建，不补任务契约或固定授权；${definition.track === 'template' ? '固定模板不使用模型' : '使用模型'}，沿当前通知配置投递。语音仍附完整文本。确认后启用，尚未执行或投递。` };
   }

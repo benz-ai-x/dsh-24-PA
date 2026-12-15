@@ -5,6 +5,18 @@ import { createHash } from 'node:crypto';
 
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 
+// Persisted request keys sort object fields recursively and preserve array order.
+// Keep Date as an object ({}), unlike the ISO representation in Skill run evidence.
+function sortedKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortedKeys);
+  if (!value || typeof value !== 'object') return value;
+  const record = value as Record<string, unknown>;
+  return Object.fromEntries(Object.keys(record).sort().map(key => [key, sortedKeys(record[key])]));
+}
+
+export const sortedJson = (value: unknown) => JSON.stringify(sortedKeys(value));
+export const jsonFingerprint = (value: unknown) => hash(sortedJson(value));
+
 export const platformMessageKey = (channel: string, kind: string, businessKey: string, target: string): string => '24pa-' + hash(JSON.stringify([channel, kind, businessKey, target])).slice(0, 40);
 
 export const nowIso = (): string => new Date().toISOString();

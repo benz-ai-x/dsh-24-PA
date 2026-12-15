@@ -25,7 +25,7 @@ export interface ProjectMeetingGrant {
 }
 
 interface Context {
-  repos: Repos; workspaceId: string; owner: string; sessionId: string; timeZone: string; registry: SourceRegistry;
+  repos: Repos<'operations' | 'projectMeetings'>; workspaceId: string; owner: string; sessionId: string; timeZone: string; registry: SourceRegistry;
 }
 
 export function authorization({ meetingId, revision, confirmationId, confirmedBy, proofId }: MeetingRecord) {
@@ -44,7 +44,7 @@ export function confirmedMeeting(item: WorkItemRow, row: MeetingRecord) {
 
 // Only the first verified observation of the preceding write can anchor a change.
 // SourceCalendarWrites compares that version with the live event under the calendar lock.
-export async function originalEvent(repos: Repos, row: MeetingRecord) {
+export async function originalEvent(repos: Context['repos'], row: MeetingRecord) {
   const ref = row.reference;
   if (row.instruction.action === 'calendar_create') return ref === null;
   if (!ref?.eventId || !/^[a-f0-9]{64}$/.test(ref.version) || ref.operationId !== projectMeetingOperationId(ref.workId)

@@ -1,5 +1,5 @@
 import type { PaDb, PaQueryer } from '../db.js';
-import { taskPlanFingerprint } from '../task-plan-access.js';
+import { jsonFingerprint } from '../util.js';
 
 /** The owner's words one item rests on: an exact span of the trigger text. */
 export interface OwnerIntentRef { quote: string; start: number; end: number }
@@ -15,7 +15,7 @@ export interface RoutingEvaluation {
 }
 
 export const decisionItemId = (triggerId: string, ref: OwnerIntentRef): string =>
-  `item-${taskPlanFingerprint([triggerId, ref]).slice(0, 24)}`;
+  `item-${jsonFingerprint([triggerId, ref]).slice(0, 24)}`;
 
 /** One evaluation of one trigger, from the moment it is handed to the Lead until it is closed. */
 export interface RoutingEvalRow {

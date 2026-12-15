@@ -5,7 +5,7 @@ import type { DesktopItem, DesktopScope } from './desktop-journal.js';
 import { assertSourceRead } from './ontology-sources.js';
 import type { Repos, WorkItemRow } from './repo.js';
 import type { SourceRegistry, SourceTarget } from './source-registry.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
 import type { ActionVerdict } from './work-authorization.js';
 
@@ -42,7 +42,7 @@ export function checkDesktopDependencies(item: DesktopItem, items: DesktopItem[]
   }
   const note = items.find(row => row.kind === 'note' && row.id === item.sourceId);
   if (item.kind === 'todo' && (note || item.sourceId?.startsWith('d-'))) {
-    if (!note?.body || note.body !== item.quote || item.id !== 'd-' + taskPlanFingerprint([note.id, note.title, note.body]).slice(0, 32)) {
+    if (!note?.body || note.body !== item.quote || item.id !== 'd-' + jsonFingerprint([note.id, note.title, note.body]).slice(0, 32)) {
       throw new DesktopActionError('原笔记已修改或不可用。请在当前版本重新提取待办，旧候选未提交。',
         'The original note changed or is unavailable. Extract the task again from the current version. The previous draft was not submitted.');
     }
@@ -67,8 +67,8 @@ export function desktopTiming(item: DesktopItem, zone: string) {
 export const desktopRole = (approval: DesktopApproval) => approval.target.domain === 'calendar' ? 'calendar' : 'tasks';
 export const desktopAction = (approval: DesktopApproval) => approval.target.domain === 'calendar' ? 'calendar_create' : 'task_create';
 export const isDesktopWork = (id: string) => /^pa24-work-(?:calendar|tasks)-desktop-/.test(id);
-export const desktopWorkId = (approval: DesktopApproval) => 'pa24-work-' + desktopRole(approval) + '-desktop-' + taskPlanFingerprint(approval);
-export const desktopOperationId = (workId: string) => 'desktop:' + taskPlanFingerprint(workId);
+export const desktopWorkId = (approval: DesktopApproval) => 'pa24-work-' + desktopRole(approval) + '-desktop-' + jsonFingerprint(approval);
+export const desktopOperationId = (workId: string) => 'desktop:' + jsonFingerprint(workId);
 
 export function desktopOwnerInput(approval: DesktopApproval, authority: string): WorkOwnerInput & { desktop: DesktopApproval } {
   const text = '本人已确认单独新建' + (approval.start ? '日程' : '待办') + '「' + approval.summary + '」，仅使用所选来源和时间。';
@@ -101,7 +101,7 @@ export function desktopTodoAllowed(item: WorkItemRow, args: Record<string, unkno
 }
 
 export async function desktopGrant(ctx: Pick<DesktopScope, 'db' | 'workspaceId' | 'owner' | 'sessionId'> &
-    { timeZone: string; registry: SourceRegistry; repos: Repos }, item: WorkItemRow, request: Record<string, unknown>):
+    { timeZone: string; registry: SourceRegistry; repos: Repos<'operations'> }, item: WorkItemRow, request: Record<string, unknown>):
     Promise<ActionVerdict & { meeting?: { operationId: string } }> {
   const denied: ActionVerdict = { allowed: false, code: 'not_granted', reason: '只能按电脑端本人确认的原事项和来源办理，请核对交办。',
     target: null, grant: null, allowedActions: [] };
@@ -112,7 +112,7 @@ export async function desktopGrant(ctx: Pick<DesktopScope, 'db' | 'workspaceId' 
   const current = (await ctx.db.query(`select draft, revision from pa24.desktop_item
     where owner_open_id=$1 and session_id=$2 and item_id=$3 and work_id=$4`,
     [ctx.owner, ctx.sessionId, proof.itemId, item.id])).rows[0];
-  if (!current || current.revision !== proof.revision + 1 || taskPlanFingerprint(current.draft) !== proof.draftHash) return denied;
+  if (!current || current.revision !== proof.revision + 1 || jsonFingerprint(current.draft) !== proof.draftHash) return denied;
   const dependencies = await ctx.db.query<{ draft: DesktopItem }>(`select draft from pa24.desktop_item
     where owner_open_id=$1 and session_id=$2 and (item_id=$3 or json_extract(draft,'$.kind')='access')`,
   [ctx.owner, ctx.sessionId, current.draft.sourceId]);

@@ -4,7 +4,7 @@ import type { SkillRunRow } from './skill-run.js';
 import type { TaskPlanRow } from './task-plan.js';
 import { enqueueOutbox, type OutboxRow } from './outbox.js';
 import { todoQueryFilters } from '../source-todo.js';
-import { taskPlanFingerprint } from '../task-plan-access.js';
+import { jsonFingerprint } from '../util.js';
 import { buildSpokenVariant } from '../spoken-result.js';
 import { splitWeixinText } from '../weixin-protocol.js';
 import { FALLBACK_HORIZON_MS, FALLBACK_MINIMUM_MS, fallbackGroup, fallbackKey, fallbackText, standingRows, undelivered, type FallbackCause, type PlanDeliveryRow } from '../plan-fallback.js';
@@ -36,8 +36,8 @@ const REDIRECTABLE = `o.channel = 'weixin' and o.status in ('limited', 'failed')
   and (d.expires_at is not null and d.expires_at > $1
     or d.expires_at is null and exists (select 1 from pa24.skill_run r where r.id = d.run_id and coalesce(r.triggered_at, r.created_at) > $2))`;
 const attention = (run: SkillRunRow) => ['waiting', 'needs_reconciliation'].includes(run.status);
-const noticeId = (run: SkillRunRow, kind: PlanNotice['kind']) => `plan-result-${taskPlanFingerprint([run.id, kind, kind === 'attention' ? [run.status, run.progress] : null])}`;
-export const deliveryFingerprint = (row: OutboxRow) => taskPlanFingerprint([row.id, row.status, row.message_id, row.acceptance, row.revision, row.attempts, row.last_error]);
+const noticeId = (run: SkillRunRow, kind: PlanNotice['kind']) => `plan-result-${jsonFingerprint([run.id, kind, kind === 'attention' ? [run.status, run.progress] : null])}`;
+export const deliveryFingerprint = (row: OutboxRow) => jsonFingerprint([row.id, row.status, row.message_id, row.acceptance, row.revision, row.attempts, row.last_error]);
 
 /** A dispatched business Skill has one result keyed by work item and run, without a plan notice.
  * The run list, details and repair must all read the same original recipient and acceptance. */
@@ -86,7 +86,7 @@ function correctedTaskQuery(request: Record<string, unknown>, later: Record<stri
   return later.some(candidate => {
     const corrected = { ...request };
     for (const field of invalid) corrected[field] = candidate[field];
-    return taskPlanFingerprint(corrected) === taskPlanFingerprint(candidate);
+    return jsonFingerprint(corrected) === jsonFingerprint(candidate);
   });
 }
 
@@ -146,7 +146,7 @@ export class PlanResultRepo {
         continue;
       }
       if (!['completed', 'failed', 'timed_out', 'stopped'].includes(run.status)) continue;
-      const resultHash = run.status === 'completed' ? taskPlanFingerprint(run.result ?? '') : null;
+      const resultHash = run.status === 'completed' ? jsonFingerprint(run.result ?? '') : null;
       const recorded = await tx.query(`insert into pa24.task_plan_run_outcome (run_id, plan_id, status, result_hash)
         values ($1,$2,$3,$4) on conflict (run_id) do nothing returning run_id`, [run.id, id, run.status, resultHash]);
       if (!recorded.rowCount) continue;
@@ -346,7 +346,7 @@ export class PlanResultRepo {
     const success = new Set<string>(), taskQueries: Record<string, unknown>[] = [];
     for (const call of calls) {
       const args = typeof call.request === 'string' ? JSON.parse(call.request) : call.request;
-      const key = taskPlanFingerprint(args);
+      const key = jsonFingerprint(args);
       if (success.has(key)) continue;
       if (!call.confirmed) {
         if (call.invalid_filter && correctedTaskQuery(args, taskQueries)) continue;

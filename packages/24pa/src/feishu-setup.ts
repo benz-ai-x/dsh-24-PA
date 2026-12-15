@@ -14,7 +14,7 @@ type Input = Record<string, unknown>;
 type Impact = Awaited<ReturnType<PaRuntime['configurationImpact']>>;
 type Identity = { appId: string; owner: string; tenant: string; name: string };
 interface Context {
-  binding: string; version: string; sourceHash: string; config: PaConfig; repos: Repos;
+  binding: string; version: string; sourceHash: string; config: PaConfig; repos: Repos<'bindings' | 'health'>;
   appId: string; credentials: boolean; connected: boolean; run(args: string[]): Promise<any>;
   sources: PaRuntime['sourceRegistry'];
 }
@@ -79,7 +79,7 @@ async function messagesPlan(ctx: Context) {
 // A confirmed login can predate the first incoming event. Keep it separate from
 // actual traffic, and keep accepting legacy CLI replies with no tenant when
 // the owner never confirmed one.
-export async function feishuBindingConflict(repos: Repos, owner: string, appId: string, tenant: string,
+export async function feishuBindingConflict(repos: Context['repos'], owner: string, appId: string, tenant: string,
   { requireEstablishedTenant = false, requireUniqueTenant = false } = {}) {
   const saved = await repos.health.monitor(pin(owner));
   if (saved && saved.appId !== appId) return 'app';

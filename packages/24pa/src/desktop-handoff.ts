@@ -9,6 +9,8 @@ import { effectiveSources, selectSource } from './source-config.js';
 import { planAuthorizationFingerprint, taskPlanFingerprint } from './task-plan-access.js';
 import { checkDesktopDependencies, checkMorningSources, DesktopActionError, desktopOperationId, desktopProof, desktopTiming, type DesktopApproval } from './desktop-work.js';
 
+type HandoffHost = Pick<PaRuntime, 'admitDesktopWork' | 'config' | 'repos' | 'sanitizeDiagnostic' | 'sourceRegistry' | 'taskPlans'>;
+
 export interface DesktopHandoffInput {
   op: 'preview' | 'confirm' | 'inspect';
   id: string;
@@ -41,7 +43,7 @@ const changed = () => new DesktopActionError('原事项、工作区或权限已�
 const dateLabel = (day: string, t: Text) => new Intl.DateTimeFormat(t('zh-CN', 'en-US'), {
   year: 'numeric', month: 'short', day: 'numeric', weekday: 'short', timeZone: 'UTC',
 }).format(new Date(day + 'T00:00:00Z'));
-function explanation(runtime: PaRuntime, error: unknown) {
+function explanation(runtime: HandoffHost, error: unknown) {
   // Keep diagnostic text separate from the localized prompt. Never send
   // the cause object, which can include a request, arguments or a stack.
   const known = error instanceof DesktopActionError;
@@ -61,7 +63,7 @@ function previewCopy(input: DesktopHandoffInput, render: (t: Text) => PreviewCop
   return { ...copy[input.locale ?? 'zh'], copy };
 }
 
-async function receipt(runtime: PaRuntime, scope: DesktopScope, item: DesktopItem, t: Text): Promise<Receipt> {
+async function receipt(runtime: HandoffHost, scope: DesktopScope, item: DesktopItem, t: Text): Promise<Receipt> {
   const message = (zh: string, en: string) => ({ message: t(zh, en), messages: { zh, en } });
   const repos = runtime.repos!;
   if (item.planId) {
@@ -138,7 +140,7 @@ async function receipt(runtime: PaRuntime, scope: DesktopScope, item: DesktopIte
     ...message(summary(chinese), summary(english)) };
 }
 
-async function ensureNoMorning(runtime: PaRuntime) {
+async function ensureNoMorning(runtime: HandoffHost) {
   const rows = await runtime.repos!.digests.listPlans() as TaskPlanRow[];
   if (rows.some(row => !row.recycled_at && serviceKind(row) === 'morning')) {
     throw new DesktopActionError('已有晨报，请在定时任务核对并调整原计划。未另建，也未更换旧模板。',
@@ -148,7 +150,7 @@ async function ensureNoMorning(runtime: PaRuntime) {
 
 // Local, deterministic preview. It never runs the plan, reads private platform
 // content, or claims that a draft is already in the real morning report.
-function morningOutline(runtime: PaRuntime, state: DesktopState, item: DesktopItem, t: Text, firstAt: string | Date) {
+function morningOutline(runtime: HandoffHost, state: DesktopState, item: DesktopItem, t: Text, firstAt: string | Date) {
   const { timeZone, budget } = runtime.config!;
   const days = item.repeat === 'weekdays' ? t('周一至周五（不按法定调休）', 'Monday to Friday (no holiday adjustments)')
     : item.repeat === 'daily' ? t('每天', 'Every day') : t('待补充频率', 'Choose how often');
@@ -187,7 +189,7 @@ function morningOutline(runtime: PaRuntime, state: DesktopState, item: DesktopIt
   return details;
 }
 
-async function morning(runtime: PaRuntime, scope: DesktopScope, state: DesktopState, item: DesktopItem, input: DesktopHandoffInput) {
+async function morning(runtime: HandoffHost, scope: DesktopScope, state: DesktopState, item: DesktopItem, input: DesktopHandoffInput) {
   if (state.morningEditorIds.includes(item.id))
     throw new DesktopActionError('请回到首份晨报核对周期、语音和本人接收位置。', 'Review frequency, voice and destination in Morning briefing.');
   const config = runtime.config!, workspaceBinding = input.workspaceBinding;
@@ -248,7 +250,7 @@ async function morning(runtime: PaRuntime, scope: DesktopScope, state: DesktopSt
     } };
 }
 
-async function business(runtime: PaRuntime, scope: DesktopScope, state: DesktopState, item: DesktopItem, input: DesktopHandoffInput) {
+async function business(runtime: HandoffHost, scope: DesktopScope, state: DesktopState, item: DesktopItem, input: DesktopHandoffInput) {
   const config = runtime.config!, calendar = item.kind === 'event', domain = calendar ? 'calendar' : 'todo';
   const timing = desktopTiming(item, config.timeZone);
   if (!item.target && !item.destinationId) throw new DesktopActionError('这项只保存在本地。请先明确要同步的事项和平台。',
@@ -300,7 +302,7 @@ async function business(runtime: PaRuntime, scope: DesktopScope, state: DesktopS
 
 /** Called only for the trusted local panel. No destination, worker arguments
  * or plan settings are taken from the confirmation payload. */
-export async function desktopHandoff(runtime: PaRuntime, scope: DesktopScope, input: DesktopHandoffInput): Promise<DesktopHandoffResult> {
+export async function desktopHandoff(runtime: HandoffHost, scope: DesktopScope, input: DesktopHandoffInput): Promise<DesktopHandoffResult> {
   const t = input.locale === 'en' ? english : chinese;
   try { return await handoff(runtime, scope, input, t); }
   catch (error) {
@@ -310,7 +312,7 @@ export async function desktopHandoff(runtime: PaRuntime, scope: DesktopScope, in
   }
 }
 
-async function handoff(runtime: PaRuntime, scope: DesktopScope, input: DesktopHandoffInput, t: Text): Promise<DesktopHandoffResult> {
+async function handoff(runtime: HandoffHost, scope: DesktopScope, input: DesktopHandoffInput, t: Text): Promise<DesktopHandoffResult> {
   if (!['preview', 'confirm', 'inspect'].includes(input.op) || !input.workspaceBinding || !input.id) throw changed();
   const state = await desktopRead(scope);
   const item = state.items.find(row => row.id === input.id);

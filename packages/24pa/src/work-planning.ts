@@ -1,5 +1,5 @@
 import { acceptedReference, confirmsDelivery, deliveryConfirmation, outcomeEvidence } from './work-planning-evidence.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 import { localDay } from './calendar-time.js';
 import type { SourceTodo } from './source-todo.js';
 import type { SourceCalendar } from './source-calendar.js';
@@ -74,7 +74,7 @@ export class WorkPlanning {
   }
 
   private requestKey(action: string, item: WorkItemRow, args: Record<string, unknown>) {
-    return taskPlanFingerprint([item.id, action, args]);
+    return jsonFingerprint([item.id, action, args]);
   }
   private async confirmation(args: Record<string, unknown>, item: WorkItemRow) {
     if (item.role !== 'calendar' || item.execution_mode === 'skill' || await this.deps.isBackground(item.id)) throw new Error('只有交互式日程 Worker 可以确认近期重点或采纳安排。');
@@ -129,7 +129,7 @@ export class WorkPlanning {
     this.validateReferences(items, facts);
     const oldWindows = facts.plan?.content.workWindows ?? [];
     const windows = planningWindows(args.workWindows ?? oldWindows, facts.date, facts.timeZone);
-    if (taskPlanFingerprint(windows) !== taskPlanFingerprint(oldWindows)) await this.confirmation(args, item);
+    if (jsonFingerprint(windows) !== jsonFingerprint(oldWindows)) await this.confirmation(args, item);
     const { free, capacityMinutes, capacityBasis } = planningAvailability(windows, facts.calendar?.events ?? [], facts.calendar?.fresh ?? false, facts.bufferMinutes);
     const placed = items.filter((row): row is WorkPlanItem & { start: string; end: string } => !!row.start && !!row.end);
     if (placed.some(row => !free.some(window => Date.parse(window.start) <= Date.parse(row.start) && Date.parse(row.end) <= Date.parse(window.end)))) throw new Error('候选时间块没有位于已确认且核验空闲的工作时段内。');

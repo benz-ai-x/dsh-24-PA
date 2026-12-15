@@ -7,7 +7,7 @@ import { WeixinReference, weixinWorkIds } from './weixin-reference.js';
 import type { RoutingDecisionRow } from './repo/routing-decision.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { WorkItemRow } from './repo/work.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 import { whichItemQuestion } from './prompts.js';
 
 const short = (value: string) => value.slice(0, 24);
@@ -186,7 +186,7 @@ export class WorkAttach {
       for (const candidate of candidates) {
         if ((await triggerDispositions.kindsFor(trigger.id, candidate.item.id, tx)).includes('offered')) continue;
         await triggerDispositions.record({
-          id: `disposition-${short(taskPlanFingerprint([trigger.id, 'offered', candidate.item.id]))}`, trigger_id: trigger.id,
+          id: `disposition-${short(jsonFingerprint([trigger.id, 'offered', candidate.item.id]))}`, trigger_id: trigger.id,
           decision_item_id: candidate.decisionItemId, kind: 'offered', decision_id: null, work_item_id: candidate.item.id,
         }, tx);
       }
@@ -207,7 +207,7 @@ export class WorkAttach {
   async attach(input: { trigger: TriggerEventRow; candidate: AttachCandidate; reason: AttachReason; note: string; policyVersion: string;
     answeredBy?: readonly TriggerEventRow[] }): Promise<RoutingDecisionRow> {
     const { trigger, candidate } = input;
-    const decisionId = `decision-${short(taskPlanFingerprint([trigger.id, candidate.decisionItemId, 'attach']))}`;
+    const decisionId = `decision-${short(jsonFingerprint([trigger.id, candidate.decisionItemId, 'attach']))}`;
     return this.deps.db.withTransaction(async tx => {
       const { routingDecisions, triggerDispositions } = this.deps.repos;
       const prior = await routingDecisions.get(decisionId, tx);
@@ -218,7 +218,7 @@ export class WorkAttach {
       }, tx);
       for (const message of [trigger, ...(input.answeredBy ?? [])]) {
         await triggerDispositions.record({
-          id: `disposition-${short(taskPlanFingerprint([decisionId, 'decision', message.id]))}`, trigger_id: message.id,
+          id: `disposition-${short(jsonFingerprint([decisionId, 'decision', message.id]))}`, trigger_id: message.id,
           decision_item_id: candidate.decisionItemId, kind: 'decision', decision_id: decisionId, work_item_id: candidate.item.id,
         }, tx);
       }
@@ -233,7 +233,7 @@ export class WorkAttach {
       for (const message of input.messages) {
         if ((await triggerDispositions.kindsFor(message.id, workItemId, tx)).includes('reached')) continue;
         await triggerDispositions.record({
-          id: `disposition-${short(taskPlanFingerprint([input.decisionId, 'reached', message.id]))}`, trigger_id: message.id,
+          id: `disposition-${short(jsonFingerprint([input.decisionId, 'reached', message.id]))}`, trigger_id: message.id,
           decision_item_id: input.candidate.decisionItemId, kind: 'reached', decision_id: input.decisionId, work_item_id: workItemId,
         }, tx);
       }

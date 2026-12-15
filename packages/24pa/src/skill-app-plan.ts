@@ -19,7 +19,7 @@ function arrangement(config: Configuration, spec: unknown) {
   return hash([config.skillId, config.parameters, config.timeZone, config.selectors, config.delivery, spec]);
 }
 
-export async function applicationPlanMatch(repos: Repos, preview: Proposal, input: Record<string, unknown>) {
+export async function applicationPlanMatch(repos: Repos<'taskPlans'>, preview: Proposal, input: Record<string, unknown>) {
   const repo = repos.taskPlans, key = arrangement(preview.configuration, preview.scheduleSpec);
   let existing: TaskPlanRow | undefined;
   for (let offset = 0;; offset += 100) {

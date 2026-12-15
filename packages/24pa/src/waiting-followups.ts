@@ -6,7 +6,7 @@ import { hash, isoDate, text } from './util.js';
 /** A waiting checkpoint owns one native wake and one agent-track question. */
 export class WaitingFollowups {
   constructor(private readonly deps: {
-    repos(): Repos; plans(): PlanLifecycle; sessionId(): string | null;
+    repos(): Repos<'digests' | 'waiting'>; plans(): PlanLifecycle; sessionId(): string | null;
     gate<T>(work: () => Promise<T>): Promise<T>; silentUntil(): Promise<Date | null>;
   }) {}
   private planId(item: WaitingItemRow): string { return `waiting-${hash(`${item.id}:${isoDate(item.checkpoint_at)}`)}`; }

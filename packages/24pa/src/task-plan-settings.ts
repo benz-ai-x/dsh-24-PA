@@ -1,6 +1,6 @@
 import type { TaskPlanRow } from './repo/task-plan.js';
 import { taskPlanTimeZone } from './task-plan.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 import { previewPlanTimes } from './plan-time.js';
 
 export function planSettingsForm(row: TaskPlanRow, fallback: string) {
@@ -33,7 +33,7 @@ export function planSettings(row: TaskPlanRow, input: unknown, fallback: string)
     spec.at = values.at;
   }
   if (values.timeZone !== undefined) (spec.daily ?? spec.weekly ?? spec.cron ?? spec).time_zone = timeZone;
-  const timingChanged = taskPlanFingerprint(spec) !== taskPlanFingerprint(row.schedule_spec);
+  const timingChanged = jsonFingerprint(spec) !== jsonFingerprint(row.schedule_spec);
   // Completed one-offs can still change voice without inventing a future run.
   const nextTimes = timingChanged ? previewPlanTimes(spec).times : [];
   const voice = values.voice === undefined ? row.voice : values.voice;
@@ -42,6 +42,6 @@ export function planSettings(row: TaskPlanRow, input: unknown, fallback: string)
     configuration.timeZone = timeZone; configuration.delivery.voice = voice;
     if (voice && configuration.delivery.channel !== 'feishu') throw new Error('语音版仅适用于飞书，并同时保留完整文本。');
   }
-  const kind = row.kind === 'weekdays' && taskPlanFingerprint(spec.weekly?.weekdays) !== taskPlanFingerprint([1, 2, 3, 4, 5]) ? 'weekly' : row.kind;
+  const kind = row.kind === 'weekdays' && jsonFingerprint(spec.weekly?.weekdays) !== jsonFingerprint([1, 2, 3, 4, 5]) ? 'weekly' : row.kind;
   return { scheduleSpec: spec, kind, configuration, voice, timeZone, timingChanged, nextTimes };
 }

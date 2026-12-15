@@ -8,7 +8,7 @@ import type { SourceCalendar } from './source-calendar.js';
 import type { SourceTodo } from './source-todo.js';
 import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import type { TaskPlanService } from './task-plan-service.js';
-import { taskPlanFingerprint as hash } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 import { captureRunSkill } from './skill-selection.js';
 import { readSkillFile, parseSkillMarkdown } from './skill-package.js';
 import { applicationDraft, applicationMarkdown, applicationSchedule, applicationText, composeRequest, MORNING_APPLICATION, type AppDraft, type AppSchedule } from './skill-app-draft.js';
@@ -20,7 +20,7 @@ type Input = Record<string, unknown>;
 type Gap = { code: 'unpublished'|'otherApps'|'grant'|'connection'|'scope'; text: string };
 type TrialGap = { domain: AppDraft['sources'][number]; text: string } &
   ({ code: 'disabled' } | { code: 'unchecked'; name: string; nameEn: string });
-type Context = { repos: Repos; binding: string; config: PaConfig; permission: string };
+type Context = { repos: Repos<'skillRuns' | 'skills' | 'taskPlans' | 'workPlanning'>; binding: string; config: PaConfig; permission: string };
 interface Dependencies {
   understand: Understand;
   context(): Context | null;
@@ -72,10 +72,10 @@ export class SkillApplications {
     // Earlier versions may have different wording. The action and tool contract
     // must still match the selected sources exactly before this editor can use it.
     if (!builtin && (selection.pkg.files.length !== 1 ||
-      hash(selection.definition.metadata) !== hash(parseSkillMarkdown(applicationMarkdown(draft, schedule, app?.copyFrom)).metadata)))
+      jsonFingerprint(selection.definition.metadata) !== jsonFingerprint(parseSkillMarkdown(applicationMarkdown(draft, schedule, app?.copyFrom)).metadata)))
       throw new Error('该 Skill 已在其他编辑器中修改，请从原技能管理核对，不会替换其权限或内容。');
     const trialCount = (await ctx.repos.skills.verification(selection.runSkillId, selection.versionId)).trials;
-    const fingerprint = hash([selection.id, selection.versionId, selection.revision, selection.pkg.hash]);
+    const fingerprint = jsonFingerprint([selection.id, selection.versionId, selection.revision, selection.pkg.hash]);
     return { selection, view: { workspaceBinding: ctx.binding, oneOff: false, builtin, draft, schedule, markdown,
       id: selection.id, versionId: selection.versionId, revision: selection.revision, activeVersion: entry?.active_version ?? (builtin ? selection.versionId : null),
       copyFrom: app?.copyFrom, fingerprint, trialCount } };
@@ -97,7 +97,7 @@ export class SkillApplications {
       if ('oneOff' in proposal && proposal.oneOff) return { ...proposal, workspaceBinding: ctx.binding };
       const { draft, schedule } = proposal, copyFrom = origin?.view.id;
       const markdown = applicationMarkdown(draft, schedule, copyFrom);
-      return { workspaceBinding: ctx.binding, builtin: false, oneOff: false, draft, schedule, markdown, copyFrom, fingerprint: hash(markdown), trialCount: 0 };
+      return { workspaceBinding: ctx.binding, builtin: false, oneOff: false, draft, schedule, markdown, copyFrom, fingerprint: jsonFingerprint(markdown), trialCount: 0 };
     });
   }
 
@@ -141,7 +141,7 @@ export class SkillApplications {
     }
     const permissions = targets.map(target => ({ domain:target.domain, ...targetDisplayLabel(entries, target) }));
     const timeZone = view.schedule?.timeZone ?? view.draft.scheduleDefaults?.timeZone ?? ctx.config.timeZone;
-    const fingerprint = hash(['trial', view.fingerprint, ctx.permission, timeZone, missing, targets.map(({ checkedAt, ...target }) => target)]);
+    const fingerprint = jsonFingerprint(['trial', view.fingerprint, ctx.permission, timeZone, missing, targets.map(({ checkedAt, ...target }) => target)]);
     return { id: view.id, purpose: 'trial' as const, versionId: view.versionId, trialCount: view.trialCount, permissions, missing: missing.map(trialGap),
       targets, timeZone, workspaceBinding: ctx.binding, fingerprint, usesModel: true,
       message: '仅用本次可读资料生成试运行结果，可能产生模型费用。不会写入日程、待办或工作建议，不启用定时或外发。' };
@@ -178,7 +178,7 @@ export class SkillApplications {
     if (!proposal) return { view: { ...common, fingerprint: '', existingPlanId: undefined, authorization: undefined, sourceLabels: undefined } };
     if (proposal.authorization.skill.versionId !== selection.versionId) throw changed();
     const match = await applicationPlanMatch(ctx.repos, proposal, input);
-    const fingerprint = hash(['enable', ctx.permission, view.fingerprint, proposal.fingerprint, common.firstAt, input.planId, input.expectedRevision]);
+    const fingerprint = jsonFingerprint(['enable', ctx.permission, view.fingerprint, proposal.fingerprint, common.firstAt, input.planId, input.expectedRevision]);
     const sourceLabels = (proposal.authorization.readTargets ?? []).map(target => targetDisplayLabel(entries, target));
     return { proposal, match, view: { ...proposal, ...common, sourceLabels, existingPlanId: match.plan?.id, fingerprint } };
   }
@@ -196,7 +196,7 @@ export class SkillApplications {
     return this.deps.lease(async () => {
       const ctx = this.context(input), { op, requestId, workspaceBinding, ...payload } = input;
       if (typeof requestId !== 'string' || !/^[a-zA-Z0-9-]{16,100}$/.test(requestId)) throw new Error('缺少有效的应用操作标识。');
-      const receipt = hash(['application', op, payload]);
+      const receipt = jsonFingerprint(['application', op, payload]);
       if (op === 'save' || op === 'publish') return this.save(ctx, input, requestId, receipt);
       if (!['trial','enable'].includes(String(op)) || input.confirm !== true || !input.fingerprint) throw new Error('请先预览并确认本次操作。');
       return this.deps.gate('application:' + (op === 'trial' ? requestId : input.id), async () => {

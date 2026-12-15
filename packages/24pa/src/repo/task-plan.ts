@@ -5,7 +5,7 @@ import type { DigestPlanRow } from './digest.js';
 import { lockPlanSkill, type SkillEntryRow } from './skill.js';
 import { SkillRunRepo, type SkillRunRow } from './skill-run.js';
 import { digestWindowKey } from '../digest-period.js';
-import { taskPlanFingerprint } from '../task-plan-access.js';
+import { jsonFingerprint } from '../util.js';
 import { legacyDeliveryStatus, legacyExecutionStatus } from './legacy-plan-history.js';
 
 export interface TaskPlanRow extends DigestPlanRow {
@@ -126,7 +126,7 @@ export class TaskPlanRepo {
         [row.id, JSON.stringify(row), input.configuration.timeZone, input.requestId]);
       return (await tx.query<TaskPlanRow>(`update pa24.digest_plan set task_config = $2, task_authorization = $3,
         owner_enabled = $4, last_success_hash = $5, revision = revision + 1, updated_at = now() where id = $1 returning *`,
-      [row.id, JSON.stringify(input.configuration), JSON.stringify(auth), row.status === 'active', typeof report === 'string' ? taskPlanFingerprint(report) : null])).rows[0]!;
+      [row.id, JSON.stringify(input.configuration), JSON.stringify(auth), row.status === 'active', typeof report === 'string' ? jsonFingerprint(report) : null])).rows[0]!;
     });
   }
   /** Old date/week windows are evidence of prior execution, never new Runs. */

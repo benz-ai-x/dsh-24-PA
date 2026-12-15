@@ -10,7 +10,7 @@ import { WeixinSessionMismatchError, WeixinSessions } from './weixin-session.js'
 import { DeliveryHeld, checkDeliveryHold, finishDeliveryCheck, type DeliveryHold, type PreparedDeliveryCheck } from './outbox-delivery.js';
 import QRCode from 'qrcode';
 import type { TaskPlanDestination } from './task-plan.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 
 interface AccessContext { workspaceId: string; hostWorkspaceId: string; workspacePath: string; binding: string; repo: WeixinRepo; outbox: OutboxRepo }
 interface Candidate { id: string; accountId: string; ownerId: string; base: string; token: string; workspaceBinding: string }
@@ -101,8 +101,8 @@ export class WeixinAccess {
     if (!row || !row.enabled || !row.session_ready || this.quiescing || !this.current(ctx) || this.phase !== 'polling') throw new Error('微信未连接到可用的本人绑定，请先在电脑端核对接入。');
     const identity = weixinIdentity(row), credentials = await new WeixinCredentialVault(ctx.workspacePath).get(identity);
     if (!credentials?.context) throw new Error('微信缺少本人会话的回复上下文，请先发来文字再预览通知目标。');
-    return { channel: 'weixin', target: row.owner_id, ...identity, identityKey: taskPlanFingerprint(identity),
-      connectionHash: taskPlanFingerprint([ctx.workspaceId, identity.generation]) };
+    return { channel: 'weixin', target: row.owner_id, ...identity, identityKey: jsonFingerprint(identity),
+      connectionHash: jsonFingerprint([ctx.workspaceId, identity.generation]) };
   }
   async snapshot() {
     const ctx = this.context(), active = await ctx.repo.active(ctx.workspaceId);

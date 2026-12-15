@@ -50,7 +50,7 @@ export class ChangedWork extends Error {
 }
 
 /** A tool dispatched by a prior session must not inherit a later run's authority. */
-export async function currentWork(repos: Repos, workspaceId: string, original: WorkItemRow, sessionId: string, action: string, finishing: boolean) {
+export async function currentWork(repos: Repos<'skillRuns' | 'workItems' | 'workerRuns'>, workspaceId: string, original: WorkItemRow, sessionId: string, action: string, finishing: boolean) {
   const item = await repos.workItems.get(original.id);
   const working = (status: string) => status === 'running' || (finishing && (status === 'waiting_input' || status === 'waiting'));
   if (!item || !working(item.status) || item.revision !== original.revision || item.role !== original.role

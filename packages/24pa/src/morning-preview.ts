@@ -12,7 +12,7 @@ import { goalStep, saveGoalProof } from './desktop-goal-proof.js';
 import { checkDesktopDependencies, checkMorningSources } from './desktop-work.js';
 import { trialReport } from './skill-app-trial.js';
 import { MORNING_APPLICATION, applicationSchedule, firstSend, type AppSchedule } from './skill-app-draft.js';
-import { taskPlanFingerprint as hash } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 import type { TaskPlanAccess } from './task-plan-access.js';
 import { sameBusinessSource } from './business-read-scope.js';
 import { planTriggerId } from './repo/plan-trigger.js';
@@ -20,6 +20,8 @@ import { planEvidence } from './plan-occurrence-evidence.js';
 import { previewPlanTimes } from './plan-time.js';
 import { serviceKind } from './plan-conversation.js';
 import { taskPlanForm } from './task-plan-service.js';
+
+type MorningHost = Pick<PaRuntime, 'applications' | 'config' | 'planEngine' | 'repos' | 'secretValue' | 'sourceCalendar' | 'sourceTodo'>;
 
 type Input = Record<string, unknown>;
 type Report = Awaited<ReturnType<typeof trialReport>>;
@@ -79,7 +81,7 @@ export function morningVoice(tts: TtsConfig, credential: boolean) {
   const { engine, voice, speed = 1 } = tts, cloud = engine === 'volcengine';
   const available = cloud ? !!credential && !!voice : engine === 'melo';
   const sample = '早上好。这里是你的工作晨报，请先核对今天的安排。';
-  return { engine, cloud, voice, speed, available, sample, fingerprint: hash([engine, voice, speed, available, sample]) };
+  return { engine, cloud, voice, speed, available, sample, fingerprint: jsonFingerprint([engine, voice, speed, available, sample]) };
 }
 
 export async function listenMorning(voice: ReturnType<typeof morningVoice>, input: Input, synth: TtsSynth | null) {
@@ -101,7 +103,7 @@ export function trialStatus(rows: OutboxRow[], reviewed?: ReadonlySet<OutboxRow[
   return acceptedMessageState(rows, reviewed);
 }
 
-async function receipt(runtime: PaRuntime, plan: TaskPlanRow) {
+async function receipt(runtime: MorningHost, plan: TaskPlanRow) {
   const repos = runtime.repos!, key = firstSend(plan.id);
   const original = await repos.planTriggers.get(planTriggerId(plan.id, 'manual:' + key, key));
   if (!original) return null;
@@ -130,7 +132,7 @@ function savedSchedule(row: TaskPlanRow): AppSchedule | undefined {
     channel:row.task_config.delivery.channel, voice:row.task_config.delivery.voice }, row.task_config.timeZone);
 }
 
-async function planStatus(runtime: PaRuntime, row: TaskPlanRow) {
+async function planStatus(runtime: MorningHost, row: TaskPlanRow) {
   const active = row.status === 'active' && row.owner_enabled && !row.delete_when_idle && !row.recycled_at &&
     !(await runtime.repos!.taskPlans.blocks(row.id)).length;
   const legacy = row.task_config?.skillId !== MORNING_APPLICATION;
@@ -139,7 +141,7 @@ async function planStatus(runtime: PaRuntime, row: TaskPlanRow) {
     firstAt:active && schedule ? previewPlanTimes(row.schedule_spec).times[0] : undefined, versionId:row.task_authorization?.skill.versionId };
 }
 
-export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, input: Input,
+export async function morningPreview(runtime: MorningHost, scope: DesktopScope, input: Input,
   services: { previous: (date: string, zone: string, targets: SourceTarget[]) => Promise<Yesterday>;
     verifyDelivery: TaskPlanAccess['verifyDelivery']; synth: () => TtsSynth | null }) {
   const config = runtime.config!, workspaceBinding = input.workspaceBinding;
@@ -167,7 +169,7 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   // briefing, independently of the proposed changes and of unrelated edits.
   const linkedVoice = voiceStep?.listenOnly ? undefined : voiceStep;
   const snapshot = (itemId = item?.id, schedule = stored, paused = !!linkedVoice?.paused) => ({
-    itemId, schedule, draftVersion:hash([itemId, schedule, linkedVoice && [linkedVoice.id, paused]]),
+    itemId, schedule, draftVersion:jsonFingerprint([itemId, schedule, linkedVoice && [linkedVoice.id, paused]]),
   });
   const current = snapshot();
   const view = async (plan: TaskPlanRow | undefined = original, draft = current) => ({
@@ -205,7 +207,7 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
     // explicitly requests this recipient now, so recheck the chosen generation.
     if (check.authorization.delivery?.channel === 'weixin') await services.verifyDelivery(check.authorization.delivery);
     if (check.authorization.skill.versionId !== plan.versionId) throw new Error('原计划版本已变化，请先核对原计划。');
-    const fingerprint = hash([check.fingerprint, config.budget, voice.fingerprint]);
+    const fingerprint = jsonFingerprint([check.fingerprint, config.budget, voice.fingerprint]);
     if (input.op === 'morning_send_preview') return { plan, fingerprint, voice };
     if (input.confirm !== true || fingerprint !== input.fingerprint) throw changed();
     scope.active();
@@ -215,7 +217,7 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   const schedule = applicationSchedule(input.schedule, config.timeZone);
   if (input.op === 'morning_save') {
     if (input.confirm !== true || input.expectedRevision !== state.revision || item?.planId || typeof input.requestId !== 'string') throw changed();
-    const draft: DesktopItem = { ...(item ?? { id:'brief-' + hash([scope.sessionId,input.requestId]).slice(0,32), kind:'brief', title:'工作晨报' }),
+    const draft: DesktopItem = { ...(item ?? { id:'brief-' + jsonFingerprint([scope.sessionId,input.requestId]).slice(0,32), kind:'brief', title:'工作晨报' }),
       time:schedule.time, repeat:schedule.repeat === 'weekly' ? undefined : schedule.repeat,
       target:schedule.channel === 'wecom' || schedule.channel === 'feishu' ? schedule.channel : undefined, briefSchedule:schedule };
     // Undo hashes use the canonical form of exactly what survives JSON storage.
@@ -240,13 +242,13 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   if (input.op === 'morning_enable') {
     if (input.confirm !== true || typeof input.requestId !== 'string' || !input.fingerprint || schedule.voice && !voice.available) throw changed();
     if (original) {
-      if (original.task_config?.skillId !== MORNING_APPLICATION || hash(savedSchedule(original)) !== hash(schedule)) throw changed();
+      if (original.task_config?.skillId !== MORNING_APPLICATION || jsonFingerprint(savedSchedule(original)) !== jsonFingerprint(schedule)) throw changed();
       return view();
     }
-    if (input.expectedRevision !== state.revision || item && hash(stored) !== hash(schedule)) throw changed();
+    if (input.expectedRevision !== state.revision || item && jsonFingerprint(stored) !== jsonFingerprint(schedule)) throw changed();
     const check = await runtime.applications.preview(proposal);
     if (check.purpose !== 'enable' || !check.authorization || !check.fingerprint ||
-        input.fingerprint !== hash([check.fingerprint, voice.fingerprint, config.budget, state.revision, item?.id])) throw changed();
+        input.fingerprint !== jsonFingerprint([check.fingerprint, voice.fingerprint, config.budget, state.revision, item?.id])) throw changed();
     scope.active();
     const result = await runtime.applications.change({ ...proposal, op:'enable', confirm:true, fingerprint:check.fingerprint,requestId:input.requestId });
     if (!('plan' in result) || !result.plan) throw changed();
@@ -276,8 +278,8 @@ export async function morningPreview(runtime: PaRuntime, scope: DesktopScope, in
   const enable = check && check.purpose === 'enable' ? { target:check.authorization?.delivery?.target, authorization:check.authorization,
     sourceLabels:check.sourceLabels,
     firstAt:check.firstAt, grant:check.grant, missing:check.missing, permissions:check.permissions, versionId:check.versionId, trialCount:check.trialCount,
-    fingerprint:check.authorization && check.fingerprint ? hash([check.fingerprint,voice.fingerprint,config.budget,state.revision,item?.id]) : null,
-    needsSave:!!item && hash(stored) !== hash(schedule) } : null;
+    fingerprint:check.authorization && check.fingerprint ? jsonFingerprint([check.fingerprint,voice.fingerprint,config.budget,state.revision,item?.id]) : null,
+    needsSave:!!item && jsonFingerprint(stored) !== jsonFingerprint(schedule) } : null;
   if (enable?.authorization?.readTargets?.some(source => !targets.some(target => sameBusinessSource(source,target)))) {
     enable.missing.push({code:'scope', text:'计划可用的来源与本次读取不一致，请重新核对资料并预览。'});
     enable.fingerprint = null;

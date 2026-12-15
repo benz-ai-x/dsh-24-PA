@@ -7,7 +7,7 @@ import type { Repos, SkillRunRow, SkillRunSnapshot, SkillRunReview, SkillEntryRo
 import type { SkillPackages } from './skill-packages.js';
 import type { SkillManagement } from './skill-management.js';
 import type { SkillDefinitionLike } from './skills.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 import { skillContract, skillHash, skillParameters } from './skill-package.js';
 import { captureRunSkill, templateRunParameters } from './skill-selection.js';
 import type { TaskPlanConfiguration, TaskPlanAuthorization } from './task-plan.js';
@@ -264,7 +264,7 @@ export class SkillRuns {
     const context = this.context(input.workspaceBinding), id = requestId(input.requestId), legacyHash = skillHash(JSON.stringify(input));
     const priorRun = input.rerunId ? await context.repos.skillRuns.get(String(input.rerunId)) : null;
     const sqlitePlan = priorRun?.snapshot.plan && context.repos.workPlanning.storage === 'sqlite';
-    const hash = sqlitePlan ? taskPlanFingerprint({ ...input, workspaceBinding: undefined }) : legacyHash;
+    const hash = sqlitePlan ? jsonFingerprint({ ...input, workspaceBinding: undefined }) : legacyHash;
     const priorRequest = async () => {
       if (!priorRun?.snapshot.plan) return null;
       const trigger = await context.repos.planTriggers.get(planTriggerId(priorRun.snapshot.plan.id, `manual:${id}`, id));

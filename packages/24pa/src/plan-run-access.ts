@@ -1,11 +1,11 @@
 import { validateSkillPackage, parseSkillMarkdown, readSkillFile, skillContract } from './skill-package.js';
 import type { Repos, SkillRunRow } from './repo.js';
 import { matchesPlanDecision, matchesRun } from './plan-occurrence-evidence.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 
 /** Recheck the admitted version, even when a new version or plan has since
  * been published. The current on/off choice does not revoke an in-flight run. */
-export async function assertPlanRun(repos: Repos, run: SkillRunRow, cwd: string, session: string | null) {
+export async function assertPlanRun(repos: Repos<'planTriggers' | 'skills' | 'taskPlans' | 'workItems'>, run: SkillRunRow, cwd: string, session: string | null) {
   const { snapshot } = run, plan = snapshot.plan!, skill = plan.authorization.skill;
   const [event, item, current] = await Promise.all([repos.planTriggers.get(run.request_id),
     repos.workItems.get(run.work_item_id), repos.taskPlans.get(plan.id)]);
@@ -25,10 +25,10 @@ export async function assertPlanRun(repos: Repos, run: SkillRunRow, cwd: string,
   const tools = mode === 'template' ? [] : def.metadata?.tools;
   if (mode === 'local' || mode !== run.mode || !Array.isArray(tools)
     || skill.name !== snapshot.definition.name
-    || taskPlanFingerprint({ ...def, name: skill.name }) !== taskPlanFingerprint(snapshot.definition)
-    || taskPlanFingerprint([skillContract(def), [...new Set(tools)], pkg.files.map(file => file.path)])
-      !== taskPlanFingerprint([skill.contract, skill.tools, skill.resources])
-    || taskPlanFingerprint([snapshot.tools, snapshot.contract]) !== taskPlanFingerprint([skill.tools, skill.contract]))
+    || jsonFingerprint({ ...def, name: skill.name }) !== jsonFingerprint(snapshot.definition)
+    || jsonFingerprint([skillContract(def), [...new Set(tools)], pkg.files.map(file => file.path)])
+      !== jsonFingerprint([skill.contract, skill.tools, skill.resources])
+    || jsonFingerprint([snapshot.tools, snapshot.contract]) !== jsonFingerprint([skill.tools, skill.contract]))
     throw new Error('执行版本、工具或静态资源与本次计划授权不一致。');
   if (snapshot.provider) {
     if (skill.id !== snapshot.provider.id || skill.name !== def.name || run.version_id !== pkg.hash)

@@ -1,7 +1,7 @@
 import type { Repos, OutboxRow } from './repo.js';
 import type { TaskPlanAccess } from './task-plan-access.js';
 import { finishDeliveryCheck, type DeliveryHold, type PreparedDeliveryCheck } from './outbox-delivery.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 import type { TaskPlanDestination } from './task-plan.js';
 import { sameWeixinIdentity, type WeixinIdentity } from './weixin-protocol.js';
 import { matchesStandIn } from './plan-fallback.js';
@@ -13,7 +13,7 @@ type SelectedDelivery = NonNullable<Awaited<ReturnType<Repos['planResults']['del
 /** Delivery uses the saved recipient and current identity. Business target
  * revocation may cause an error notice, so it cannot forbid that notice. */
 export class PlanResults {
-  constructor(private readonly deps: { repos(): Repos; access: TaskPlanAccess;
+  constructor(private readonly deps: { repos(): Repos<'outbox' | 'planResults'>; access: TaskPlanAccess;
     silence: { prepare(): Promise<() => Date | null>; silentUntil(): Promise<Date | null> }; binding?(): string | null;
     /** #315: where a Feishu row standing in for an undelivered WeChat result goes: the Feishu owner saved in the
      * workspace configuration, the value owner notifications use. It is a saved recipient, not an identity check:
@@ -31,7 +31,7 @@ export class PlanResults {
     if (typeof input.requestId !== 'string' || !/^[a-zA-Z0-9-]{16,100}$/.test(input.requestId) || input.confirm !== true) throw new Error('请确认本次投递处理。');
     if (input.op !== 'retry' && input.op !== 'review' && input.op !== 'fallback') throw new Error('投递操作无效。');
     const repo = this.deps.repos().planResults;
-    await repo.repair({ requestId: input.requestId, requestHash: taskPlanFingerprint(input), runId: String(input.runId), outboxId: Number(input.outboxId),
+    await repo.repair({ requestId: input.requestId, requestHash: jsonFingerprint(input), runId: String(input.runId), outboxId: Number(input.outboxId),
       fingerprint: String(input.fingerprint), op: input.op, outcome: input.outcome as 'sent' | 'not_sent' | undefined,
       evidence: typeof input.evidence === 'string' ? input.evidence.trim().slice(0, 4000) : undefined,
       messageId: typeof input.messageId === 'string' ? input.messageId.trim().slice(0, 500) : undefined,
@@ -48,7 +48,7 @@ export class PlanResults {
     const { delivery, notice, run } = selected, plan = run.snapshot.plan;
     if (delivery.fallback_for_outbox_id != null) return this.prepareStandIn(row, selected);
     if (!plan || run.plan_id !== plan.id || notice.plan_id !== plan.id || notice.run_id !== run.id || delivery.run_id !== run.id
-      || !notice.destination || taskPlanFingerprint(notice.destination) !== taskPlanFingerprint(plan.authorization.delivery)
+      || !notice.destination || jsonFingerprint(notice.destination) !== jsonFingerprint(plan.authorization.delivery)
       || plan.configuration.delivery.channel !== notice.destination.channel
       || notice.destination.channel !== row.channel || notice.destination.target !== row.target || delivery.component !== row.kind
       || row.kind === 'audio' && (notice.kind !== 'result' || row.channel !== 'feishu' || !plan.configuration.delivery.voice)) {
@@ -88,8 +88,8 @@ export class PlanResults {
   private async changedSince(selected: SelectedDelivery): Promise<DeliveryHold | null> {
     const { delivery, notice, run } = selected;
     const latest = await this.deps.repos().planResults.delivery(Number(delivery.outbox_id));
-    if (!latest || taskPlanFingerprint([latest.delivery, latest.notice, latest.run.plan_id, latest.run.snapshot.plan])
-      !== taskPlanFingerprint([delivery, notice, run.plan_id, run.snapshot.plan])) {
+    if (!latest || jsonFingerprint([latest.delivery, latest.notice, latest.run.plan_id, latest.run.snapshot.plan])
+      !== jsonFingerprint([delivery, notice, run.plan_id, run.snapshot.plan])) {
       return { status: 'failed', error: '投递准备期间原计划结果关联已变化，未发送。' };
     }
     return latest.obsolete ? { status: 'expired', error: '原处理要求已经结束或更新，旧通知保留而不再推送。' } : null;
@@ -114,7 +114,7 @@ export class PlanResults {
       originalRow = originalId == null ? null : await this.deps.repos().outbox.get(originalId);
     if (!plan || run.plan_id !== plan.id || notice.plan_id !== plan.id || notice.run_id !== run.id || delivery.run_id !== run.id || !original || !originalRow
       || original.delivery.fallback_for_outbox_id != null || original.delivery.notice_id !== notice.id || original.delivery.run_id !== run.id
-      || !original.notice.destination || taskPlanFingerprint(original.notice.destination) !== taskPlanFingerprint(notice.destination)
+      || !original.notice.destination || jsonFingerprint(original.notice.destination) !== jsonFingerprint(notice.destination)
       || originalRow.channel !== 'weixin'
       || row.association?.planId !== plan.id || row.association?.skillRunId !== run.id || row.association?.noticeId !== notice.id
       || row.association.inboxEventId || row.association.workItemId || row.association.workerRunId

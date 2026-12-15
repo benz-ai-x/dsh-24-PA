@@ -1,7 +1,7 @@
 import type { SourceRegistry, SourceCapability, SourceTarget } from './source-registry.js';
 import type { SourceDomain, SourceRegistration } from './source-config.js';
 import type { TaskPlanAuthorization, TaskPlanConfiguration } from './task-plan.js';
-import { skillHash } from './skill-package.js';
+import { jsonFingerprint } from './util.js';
 import { IncompleteReadScope, sameBusinessSource, type BusinessReadScope } from './business-read-scope.js';
 
 const writes: Record<string, { domain: SourceDomain; capability: SourceCapability }> = {
@@ -40,16 +40,14 @@ export function workActionTarget(action: string): { domain: SourceDomain; effect
 // Planning drafts are workspace-local business records. They cannot adopt a
 // proposal, confirm goals, write memory, or modify an external object.
 const planningDrafts = new Set(['planning_context', 'daily_plan_save', 'daily_review_save']);
-const canonical = (value: any): any => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
-  ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-export const taskPlanFingerprint = (value: unknown): string => skillHash(JSON.stringify(canonical(value)));
+export { jsonFingerprint as taskPlanFingerprint };
 export function planAuthorizationScope(authorization: TaskPlanAuthorization) {
   return { ...authorization, checkedAt: undefined,
     readTargets: authorization.readTargets?.map(target => ({ ...target, checkedAt: undefined })),
     targets: authorization.targets.map(row => ({ ...row, target: { ...row.target, checkedAt: undefined } })) };
 }
 export const planAuthorizationFingerprint = (authorization: TaskPlanAuthorization): string =>
-  taskPlanFingerprint(planAuthorizationScope(authorization));
+  jsonFingerprint(planAuthorizationScope(authorization));
 
 function readDomains(skill: TaskPlanAuthorization['skill']): Set<SourceDomain> {
   const actions = skill.contract?.actions ?? [];
@@ -108,7 +106,7 @@ export class TaskPlanAccess {
         || (skill.contract?.actions ?? []).some(action => !old.contract?.actions?.includes(action))
         || skill.resources.some(resource => !old.resources.includes(resource))) throw new Error('Skill 新版本增加了工具、业务动作或资源范围，请显式重新配置并确认。');
       if (config.delivery.channel !== (previous.delivery?.channel ?? 'none')) throw new Error('投递方式已改变，请显式重新配置授权。');
-      if (taskPlanFingerprint(config.selectors) !== taskPlanFingerprint(previous.selectors ?? {})) throw new Error('业务目标选择已改变，请显式重新配置授权。');
+      if (jsonFingerprint(config.selectors) !== jsonFingerprint(previous.selectors ?? {})) throw new Error('业务目标选择已改变，请显式重新配置授权。');
       await this.verifyForRun(previous);
       return { ...previous, skill, checkedAt: new Date().toISOString() };
     }
@@ -201,7 +199,7 @@ export class TaskPlanAccess {
   async verifyDelivery(delivery: TaskPlanAuthorization['delivery']): Promise<void> {
     if (delivery) {
       const current = await this.deps.owner(delivery.channel);
-      if (taskPlanFingerprint(current) !== taskPlanFingerprint(delivery)) throw new Error('原投递身份、主人或接入已改变；请核对原目标，不能改投新默认。');
+      if (jsonFingerprint(current) !== jsonFingerprint(delivery)) throw new Error('原投递身份、主人或接入已改变；请核对原目标，不能改投新默认。');
     }
   }
   async action(authorization: TaskPlanAuthorization, action: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {

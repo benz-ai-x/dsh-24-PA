@@ -1,7 +1,7 @@
 import { sourceObjectId, type ObservedSourceItem } from './repo/source-projection.js';
 import type { SourceTarget } from './source-registry.js';
 import { activeTodoPerson, type TodoPerson } from './source-todo-reader.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 
 export interface TodoObservation {
   version: string;
@@ -20,14 +20,14 @@ export interface TodoObservation {
 // Completing one's own share can change the aggregate but not a colleague's share.
 function facts({ active, body, locator }: ObservedSourceItem, completing?: 'whole' | 'self', owner?: string) {
   const retain = (id: string) => !completing || (completing === 'self' && id !== owner);
-  const people = (rows: TodoPerson[]) => rows.map(row => taskPlanFingerprint([row.id, retain(row.id) ? row.state : null])).sort();
+  const people = (rows: TodoPerson[]) => rows.map(row => jsonFingerprint([row.id, retain(row.id) ? row.state : null])).sort();
   const native = body.native as { completedAt?: string; assigneeRelated?: { id: string; completed_at: string }[] };
   const completions = native.assigneeRelated?.filter(row => retain(row.id))
-    .map(row => taskPlanFingerprint([row.id, row.completed_at])).sort() ?? [];
+    .map(row => jsonFingerprint([row.id, row.completed_at])).sort() ?? [];
   return [
     active, body.summary, body.description, locator.contentHash, locator.listsHash, body.mode,
     (body.creator as TodoPerson | null)?.id, people(body.assignees as TodoPerson[]), people(body.followers as TodoPerson[]),
-    Array.isArray(body.reminder) ? body.reminder.map(taskPlanFingerprint).sort() : body.reminder,
+    Array.isArray(body.reminder) ? body.reminder.map(jsonFingerprint).sort() : body.reminder,
     completions, completing ? null : [body.status, body.ownerStatus, native.completedAt],
   ];
 }
@@ -47,7 +47,7 @@ export function todoObservation(target: SourceTarget, item: ObservedSourceItem, 
     throw new Error('原待办、清单或负责人信息不完整，请重新核验原对象。');
   }
   const objectId = sourceObjectId(target, guid);
-  const version = taskPlanFingerprint([objectId, target.sourceId, target.registrationRevision, target.scopeHash,
+  const version = jsonFingerprint([objectId, target.sourceId, target.registrationRevision, target.scopeHash,
     target.connectionHash, target.resource, locator.nativeRevision, facts(item), deadline(body)]);
   return { guid, objectId, version, observedAt: observedAt.toISOString(), ...deadline(body),
     assignees: (body.assignees as TodoPerson[]).filter(activeTodoPerson),
@@ -68,7 +68,7 @@ export function todoReadbackIssue(target: SourceTarget, params: Record<string, a
     && (before.body.assignees as TodoPerson[]).some(p => p.id !== target.identity.ownerId && p.state === 'accept')) {
     return '请求仅完成本人份额，原平台却显示整项完成，请核对其他负责人的状态';
   }
-  const preserved = (item: ObservedSourceItem) => taskPlanFingerprint([
+  const preserved = (item: ObservedSourceItem) => jsonFingerprint([
     facts(item, completing, target.identity.ownerId), completing ? deadline(item.body) : null,
   ]);
   return before.nativeId === after.nativeId && preserved(before) === preserved(after) ? null

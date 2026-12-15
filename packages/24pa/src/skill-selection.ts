@@ -15,7 +15,7 @@ export function templateRunParameters(value: unknown): Record<string, unknown> {
  * providers stay file providers; an execution never invents a managed copy. */
 export async function captureRunSkill(input: {
   id: unknown; versionId?: unknown; previous?: SkillRunRow | null; original: boolean;
-  binding: string; repos: Repos; packages: SkillPackages; management?: SkillManagement;
+  binding: string; repos: Repos<'skills'>; packages: SkillPackages; management?: SkillManagement;
 }) {
   const { previous, original, repos, binding, packages } = input;
   const id = previous ? previous.snapshot.provider?.id ?? `managed:${previous.skill_id}` : input.id;

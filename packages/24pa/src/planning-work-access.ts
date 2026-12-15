@@ -49,7 +49,7 @@ export function canReadPlanningWork(work: PlanningWork,
 
 type ObservationPin = SourcePin & { platform?: unknown; nativeId?: unknown; calendarId?: unknown };
 
-export async function canReadPlanningObservation(repos: Repos, domain: SourceDomain, id: string, value: ObservationPin,
+export async function canReadPlanningObservation(repos: Repos<'sources'>, domain: SourceDomain, id: string, value: ObservationPin,
   sources: SourceRegistrationRow[], current?: VisibleSources): Promise<boolean> {
   const access = planningSource(domain, value, sources, current);
   if (!access || typeof value.identityKey !== 'string' || access.row.registration.platform !== value.platform) return false;

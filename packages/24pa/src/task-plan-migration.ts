@@ -7,7 +7,7 @@ import type { PlanLifecycle } from './plan-lifecycle.js';
 import { TaskPlanAccess, planAuthorizationScope, taskPlanFingerprint } from './task-plan-access.js';
 
 export interface PlanMigrationContext {
-  binding: string; timeZone: string; sessionId: string; repos: Repos;
+  binding: string; timeZone: string; sessionId: string; repos: Repos<'taskPlans'>;
   deliveryChannel?: TaskPlanConfiguration['delivery']['channel'];
 }
 

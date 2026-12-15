@@ -11,7 +11,7 @@ const dayId = (day: DailyWorkPlan | DailyWorkReview) => `day:${day.timeZone}:${d
 const reviewId = (day: DailyWorkPlan | DailyWorkReview) => `review:${day.timeZone}:${day.date}`;
 const absent = '找不到指定的工作规划对象或版本。';
 
-async function readRow<T extends PlanningContent>(repos: Repos, id: string, version?: ObjectRef['version']) {
+async function readRow<T extends PlanningContent>(repos: Repos<'workPlanning'>, id: string, version?: ObjectRef['version']) {
   if (version !== undefined && (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1)) throw new Error('工作规划版本无效。');
   const row = version === undefined ? await repos.workPlanning.get<T>(id) : await repos.workPlanning.revision<T>(id, version);
   if (!row || row.id !== id || (version !== undefined && row.revision !== version)) throw new Error(absent);
@@ -20,7 +20,7 @@ async function readRow<T extends PlanningContent>(repos: Repos, id: string, vers
 
 /** A later proposal carries a copy of the accepted snapshot. Always resolve the
  * revision that actually established the decision, including when looking up "today". */
-async function acceptance(repos: Repos, id: string, version?: ObjectRef['version']) {
+async function acceptance(repos: Repos<'workPlanning'>, id: string, version?: ObjectRef['version']) {
   if (!id.startsWith('day:')) throw new Error(absent);
   const revision = version ?? (await readRow<DailyWorkPlan>(repos, id)).content.accepted?.revision;
   if (!revision) throw new Error('尚无主人采纳的每日工作计划。');
@@ -32,12 +32,12 @@ async function acceptance(repos: Repos, id: string, version?: ObjectRef['version
   return { row, accepted };
 }
 
-export async function acceptedItems(repos: Repos, workspaceId: string, date: string, timeZone: string, version?: ObjectRef['version']): Promise<ObjectRef[]> {
+export async function acceptedItems(repos: Repos<'workPlanning'>, workspaceId: string, date: string, timeZone: string, version?: ObjectRef['version']): Promise<ObjectRef[]> {
   const id = `day:${timeZone}:${date}`, { accepted } = await acceptance(repos, id, version);
   return accepted.items.map(item => ({ workspaceId, kind: 'planItem', id, version: accepted.revision, itemId: item.id }));
 }
 
-export async function firstAccepted(repos: Repos, workspaceId: string, date: string, timeZone: string, version?: ObjectRef['version']): Promise<ObjectRef> {
+export async function firstAccepted(repos: Repos<'workPlanning'>, workspaceId: string, date: string, timeZone: string, version?: ObjectRef['version']): Promise<ObjectRef> {
   return (await acceptedItems(repos, workspaceId, date, timeZone, version))[0]!;
 }
 
@@ -151,7 +151,7 @@ function itemOutcome(view: ObjectView, item: WorkPlanItem, selected: WorkPlanIte
   return { delivery, gaps: unique };
 }
 
-async function itemView(repos: Repos, view: ObjectView, day: DailyWorkPlan, accepted: AcceptedWorkPlan) {
+async function itemView(repos: Repos<'workPlanning'>, view: ObjectView, day: DailyWorkPlan, accepted: AcceptedWorkPlan) {
   const { id, workspaceId, itemId } = view.ref;
   const item = accepted.items.find(row => row.id === itemId);
   if (!item) throw new Error('指定的计划项不在该采纳版本的选中项内。');
@@ -182,7 +182,7 @@ async function itemView(repos: Repos, view: ObjectView, day: DailyWorkPlan, acce
 
 /** Read recorded observations only. Authorization of the caller and its sources
  * belongs to the shared boundary, before returning this view to that caller. */
-export async function readPlanningObject(repos: Repos, ref: ObjectRef): Promise<ObjectView> {
+export async function readPlanningObject(repos: Repos<'workPlanning'>, ref: ObjectRef): Promise<ObjectView> {
   const { id, kind, workspaceId, itemId, version } = ref;
   const view: ObjectView = { ref: { ...ref }, facts: {}, evidence: [], relations: [], missing: [] };
   if (kind === 'focus' && id === 'focus') {
@@ -237,7 +237,7 @@ export async function readPlanningObject(repos: Repos, ref: ObjectRef): Promise<
 
 /** Frozen observations survive changes to business state. Access to those
  * observations does not survive removal of their source or original grant. */
-export async function assertPlanningAccess(repos: Repos, view: ObjectView, registry?: SourceRegistry): Promise<void> {
+export async function assertPlanningAccess(repos: Repos<'sources' | 'workItems' | 'workMandates'>, view: ObjectView, registry?: SourceRegistry): Promise<void> {
   const denied = () => new Error('工作规划原来源、身份或交办授权已变化，无法读取历史依据。');
   const sources = await repos.sources.list();
   const current = registry && await visibleSources(registry);
