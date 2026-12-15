@@ -330,6 +330,26 @@ it('微信试点的兼容委派不能绕过待办授权，常用计划查询仍�
   expect(await writes()).toEqual([]);
 });
 
+it('微信混合查询和新建只授权后一项写入，重投不重复创建', async () => {
+  const text = list + '，再' + create;
+  const both = [route(list).input, route(create, 'task_create').input];
+  const { wx, rows, received, delivery, writes, replay } = await scenario({
+    ...script, leadRequestText: text, leadTools: [], leadTool: { name: 'pa24_route', input: {
+      items: both.flatMap(input => input.items), decisions: both.flatMap(input => input.decisions),
+    } },
+  });
+  const request = wx.input(text), inbox = await received(request);
+  await delivery(inbox.event_id, null);
+  const jobs = rows('select work_item_id from pa24_routing_receipt_member order by seq');
+  expect(jobs).toHaveLength(2);
+  for (const { work_item_id } of jobs) await delivery(inbox.event_id, work_item_id);
+  await replay(request);
+  const grants = rows('select snapshot from pa24_work_mandate').flatMap(row =>
+    JSON.parse(row.snapshot).capabilities.filter(g => g.effect === 'write'));
+  expect(grants).toMatchObject([{ name: 'task_create', basis: { quote: create } }]);
+  expect((await writes()).map(call => call.args[2])).toEqual(['create']);
+});
+
 it('同名两项按微信接单回执顺序澄清，选定后只追问该项；交办编号和原生引用冲突时拒绝', async () => {
   const calendar = '查明天下午的日程', text = `${list}，再${calendar}`, title = '查询安排';
   const { wx, rows, count, received, quote, delivery, checkTarget, writes, replay } = await scenario({

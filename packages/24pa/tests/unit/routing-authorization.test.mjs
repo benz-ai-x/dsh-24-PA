@@ -284,7 +284,7 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
     await f.rows('update pa24.work_mandate set snapshot = $1 where work_item_id = $2', [JSON.stringify(snapshot), workId]);
     for (const { name: action } of inherited) {
       const result = await f.rt.work({ action, name: '越权项目' }, worker);
-      expect(result).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: ['task_get', 'task_list', 'waiting_list'] });
+      expect(result).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: ['task_get', 'task_list'] });
     }
     expect((await refusals(f, workId)).map(row => row.granted)).toEqual(inherited);
     expect(await f.rows('select 1 from pa24.project')).toEqual([]);

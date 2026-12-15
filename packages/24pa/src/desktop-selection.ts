@@ -3,15 +3,16 @@ import { localDay } from './calendar-time.js';
 
 const ordinal = /^(?:第)?([一二三四五六七八九十两\d]+)(?:个|项|条|场|号|次)?$|^(?:the )?(first|second|third|fourth)(?: one| meeting| task)?$/i;
 const clock = /(上午|下午|晚上|早上|中午)?\s*([零一二三四五六七八九十两\d]+)(?:[:：点时])(\d{2}|半)?\s*(am|pm)?/i;
-const date = /今天|今日|明天|明日|后天|today|tomorrow|\d{4}-\d{2}-\d{2}/i;
+const date = /今天|今日|明天|明日|后天|today|tomorrow|\d{4}-\d{2}-\d{2}|(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]/i;
 const negative = /取消|不[要是改用选行同]|先别|别动|除外|除了|不要|别选|不是|neither|don't|not\b|except/i;
 const filler = /^(?:请|给我|我想|帮我|麻烦|一下|把|将|选择|选(?=第|[一二三四五六七八九十\d])|就|是|那个|这个|我的|所有|全部|的|那场|那条|那项|the\b|choose\b|select\b|\s)+|(?:那场|那条|那项|那个|的|吧|[。！!,，\s])+$/gi;
 const clean = (s: string) => s.trim().replace(filler, '').trim();
 
 export function dateMentions(text: string, today: string) {
-  return [...text.matchAll(new RegExp(date, 'gi'))].map(([word]) => ({
+  return [...text.matchAll(new RegExp(date, 'gi'))].map(([word, year, month, day]) => ({
     word,
-    day: /^\d/.test(word) ? word : localDay(today, 'UTC',
+    day: month && day ? [year ?? today.slice(0, 4), month.padStart(2, '0'), day.padStart(2, '0')].join('-')
+      : /^\d/.test(word) ? word : localDay(today, 'UTC',
       /明天|明日|tomorrow/i.test(word) ? 1 : word === '后天' ? 2 : 0).date,
   }));
 }

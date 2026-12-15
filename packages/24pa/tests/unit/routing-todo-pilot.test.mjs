@@ -163,6 +163,7 @@ it('相邻项撤回本项，分项不成立时不能只凭截出的正向原话�
 it.each([
   ['整理安排表', '安排表', '表'], ['整理和解协议', '和解协议', '协议'],
   ['核对不同版本', '不同版本', '版本'], ['整理自由贸易协议', '自由贸易协议', '协议'],
+  ['核对负责人名单', '负责人名单', '名单'],
 ])('标题原话「%s」两次独立读取一致可授权，执行按原文重验', async (summary, text, head) => {
   const quote = '记个待办：' + summary;
   const { f, decide, stream } = await pilot(quote, sources, { ...self(summary), object: { text, head } },
@@ -193,6 +194,19 @@ it.each([
     { assignments: [{ task: summary, performer: 'implicit', object: second }] });
   expect(await decide(quote)).toMatchObject([{ outcome: 'refused' }]);
   expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
+});
+
+it.each([
+  ['整理安排表不要记录', '安排表不要记录', '记录'],
+  ['核对不同版本先别记', '不同版本先别记', '记'],
+  ['整理暂缓记录', '暂缓记录', '记录'],
+])('两次都误把否定放入宾语时不能授权「%s」', async (summary, text, head) => {
+  const quote = '记个待办：' + summary;
+  const { f, decide } = await pilot(quote, sources, { ...self(summary), object: { text, head } },
+    { assignments: [{ task: summary, performer: 'implicit', object: { text, head } }] });
+  expect(await decide(quote)).toMatchObject([{ outcome: 'refused' }]);
+  expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(0);
+  expect(await f.larkCalls()).toHaveLength(0);
 });
 
 it('旧版两种待办授权保留原核验方式，原文和截止不可替换', async () => {

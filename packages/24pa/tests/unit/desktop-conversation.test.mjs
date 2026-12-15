@@ -568,6 +568,12 @@ it('核对本地日期与最终选中的日期原话，待办标题中的日期�
   const event = day => prepareDrafts([], { id: randomUUID(), text: quote }, [
     { kind: 'event', title: '开会', quote, day, dayQuote: '12月16日', supersededDays: ['12月17日'] },
   ], '2026-12-15');
+  for (const patch of [{ day: '2026-12-17' },
+    { day: '2026-02-16', dayQuote: '2月16日', supersededDays: ['12月17日'] }]) {
+    expect(() => prepareDrafts([], { id: randomUUID(), text: quote }, [
+      { kind: 'event', title: '开会', quote, ...patch },
+    ], '2026-12-15')).toThrow(/最终采用/);
+  }
   expect(() => event('2026-12-17')).toThrow(/最终采用/);
   expect(event('2026-12-16')[0].date).toBe('2026-12-16');
   const title = '整理2026-12-12会议记录', text = '记个待办：' + title;

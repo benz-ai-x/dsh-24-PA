@@ -433,20 +433,24 @@ function checkActor(summary: string, actor: TodoActor | undefined, label: TopicL
 function checkReviewedCommand(quote: string, action: string, actor: TodoActor, object?: TodoObjectEvidence) {
   // The two readings must agree on the entire object and its head noun.
   // Nothing after that noun can be hidden inside a proposed title.
-  let modifier: { start: number; end: number } | undefined;
+  let modifierStart: number | undefined;
   if (object !== undefined) {
     if (!object || Object.keys(object).length !== 2 || ![object.text, object.head].every(
       value => typeof value === 'string' && !!value && value.trim() === value)) return clarify();
     const predicate = action.slice(0, -object.text.length).trimEnd();
     if (!predicate || !action.endsWith(object.text) || !object.text.endsWith(object.head)
       || ('verb' in actor && predicate !== actor.verb)) return clarify();
-    const end = quote.lastIndexOf(action) + action.length;
-    modifier = { start: end - object.text.length, end: end - object.head.length };
+    if (action === predicate + object.text && object.text.length - object.head.length > 1) {
+      modifierStart = quote.lastIndexOf(action) + predicate.length;
+    }
   }
-  assertWriteConsent(quote, modifier);
+  assertWriteConsent(quote, modifierStart);
   if ('verb' in actor) {
     const assignment = responsibility.exec(action.replace(/\s+/gu, ''));
-    if (assignment && assignment.index <= actor.verb.length) return clarify();
+    // An explicit role in the predicate conflicts with the implicit actor.
+    // A role at the start of the independently matched object can describe it.
+    if (assignment && (assignment.index < actor.verb.length
+      || (assignment.index === actor.verb.length && !object?.text.startsWith(assignment[0])))) return clarify();
     const words = segmenter.segment(action);
     for (const marker of action.matchAll(assignmentMarkers)) {
       if (words.containing(marker.index)?.segment === marker[0]) return clarify();

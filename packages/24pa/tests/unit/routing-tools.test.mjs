@@ -4,7 +4,8 @@ import { sourceScopeFingerprint } from '../../lib/source-config.js';
 import { randomUUID } from 'node:crypto';
 import { wordCount } from '../../lib/word-count.js';
 import { WORKER_PROMPTS } from '../../lib/prompts.js';
-import { EVENT_E as E, QUOTE_A as A, QUOTE_B as B, routingFixture, ownerMessage, until, submitted, leadTurn } from '../helpers/routing-runtime.mjs';
+import { EVENT_E as E, QUOTE_A as A, QUOTE_B as B, routingFixture, ownerMessage, until, submitted, leadTurn, modelResponse } from '../helpers/routing-runtime.mjs';
+import { requirementResponse } from '../helpers/requirement-fixtures.mjs';
 import { managedSkill } from '../helpers/superagent-dispatch.mjs';
 
 // #349: the two tools share one acceptance interface. `pa24_route` names the items of an owner message by their
@@ -22,6 +23,12 @@ async function setup(options = {}, message) {
   const f = await opened(options);
   await ownerMessage(f, E, message);
   return { f, ...await leadTurn(f) };
+}
+async function pilot(config) {
+  const f = await opened({ router: false, tenantKey: 'tenant', config });
+  f.options.env.PA24_ROUTER_WORKSPACES = (await f.catalog()).workspaceId;
+  await f.restart();
+  return f;
 }
 const ITEMS = [{ quote: A, role: 'calendar', title: '日程查询' }, { quote: B, role: 'tasks', title: '待办清单' }];
 const LINE_A = '日程查询：查明天下午的日程', LINE_B = '待办清单：列出今天到期的待办';
@@ -209,9 +216,7 @@ describe('按原话逐项核对当日采纳版本', () => {
   });
 
   it('试点不能截出采纳核对的问句末尾，改投待办查询', async () => {
-    const f = await opened({ router: false, tenantKey: 'tenant' });
-    f.options.env.PA24_ROUTER_WORKSPACES = (await f.catalog()).workspaceId;
-    await f.restart();
+    const f = await pilot();
     await ownerMessage(f, E, all);
     const model = vi.spyOn(f.rt, 'interpretRequirement');
     const { call } = await leadTurn(f), quote = '完成了吗';
@@ -942,6 +947,78 @@ describe('pa24_route 按项授权（#350）：写授权落在主人原话上，�
   }
   const grantsOf = async (f, workId) => (await mandateOf(f, workId)).capabilities;
 
+  const invoice = '记个待办：核对发票，明天截止';
+  it.each(['memo', 'skill'])('试点把查纪要交给 %s，独立的待办仍可按原话创建', async role => {
+    const f = await pilot({ sources: SOURCES }), memo = '查一下纪要';
+    let skill;
+    if (role === 'skill') {
+      skill = (await managedSkill(f.rt.db, { actions: ['memo_find'] })).entry.name;
+      await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'tasks', 'skill'], extraBusinessSkills: [skill] });
+    }
+    await ownerMessage(f, E, memo + '，再' + invoice);
+    const llm = f.ctx.get('llm'), read = llm.stream;
+    vi.spyOn(llm, 'stream').mockImplementation(async function* (input) {
+      if (input.system.includes('PA24_TODO_INTENT_V1')) return yield* modelResponse(requirementResponse(input, 'todoIntent'));
+      if (input.system.includes('PA24_TODO_ASSIGNMENTS_V1')) return yield* modelResponse(requirementResponse(input, 'todoAssignments'));
+      yield* read(input);
+    });
+    const { call } = await leadTurn(f);
+    const { results } = ok(await call('pa24_route', {
+      items: [{ quote: memo, title: memo, role }, { quote: invoice, title: '核对发票', role: 'tasks' }],
+      decisions: [{ quote: memo, line: memo, skill },
+        { quote: invoice, line: '核对发票', writes: [{ quote: invoice, domain: 'todo', action: 'task_create' }] }],
+    }));
+    expect(results.map(row => row.outcome), JSON.stringify(results)).toEqual(['accepted', 'accepted']);
+    expect((await grantsOf(f, results[0].workId)).map(g => g.name)).toEqual(['memo_find']);
+    expect((await grantsOf(f, results[1].workId)).filter(g => g.effect === 'write')).toMatchObject([
+      { name: 'task_create', basis: { quote: invoice }, todoInstruction: { summary: '核对发票' } },
+    ]);
+  });
+
+  it('试点不能把被识别为 other 的限定语当作日历项，借相邻原话写入', async () => {
+    const f = await pilot({ sources: SOURCES }), quote = '只在研发清单';
+    await ownerMessage(f, E, quote + '，' + invoice);
+    const model = vi.spyOn(f.rt, 'interpretRequirement').mockResolvedValue(JSON.stringify({
+      items: [{ kind: 'other', quote }, { kind: 'todo_write', quote: invoice }],
+    }));
+    const { call } = await leadTurn(f);
+    const { results } = ok(await call('pa24_route', {
+      items: [{ quote, title: quote, role: 'calendar' }, { quote: invoice, title: '核对发票', role: 'tasks' }],
+      decisions: [{ quote: invoice, line: '核对发票', writes: [{ quote: invoice, domain: 'todo', action: 'task_create' }] }],
+    }));
+    expect(results[0].outcome).toBe('refused');
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(await counts(f)).toEqual(NOTHING);
+  });
+
+  it.each([[ASKED, 'todo', 'calendar'], [invoice, 'calendar', 'todo']])('受管 Skill 同时声明两个域也只能按原话写入 %s', async (quote, wrong, domain) => {
+    const f = await opened({ config: { sources: SOURCES } });
+    const skill = (await managedSkill(f.rt.db, { actions: ['calendar_create', 'task_create'] })).entry.name;
+    await f.rt.updateWorkspaceConfig({ enabledWorkers: ['calendar', 'tasks', 'skill'], extraBusinessSkills: [skill] });
+    await ownerMessage(f, E, quote);
+    const { call } = await leadTurn(f);
+    const { results } = ok(await call('pa24_route', {
+      items: [{ quote, role: 'skill', title: '创建' }],
+      decisions: [wrong, domain].map(domain => ({ quote, line: '创建', skill, writes: [{ quote, domain }] })),
+    }));
+    expect(results.map(row => row.outcome), JSON.stringify(results)).toEqual(['refused', 'accepted']);
+    expect((await grantsOf(f, results[1].workId)).filter(g => g.effect === 'write')).toMatchObject([
+      { name: domain === 'todo' ? 'task_create' : 'calendar_create', basis: { quote } },
+    ]);
+  });
+
+  it('待办查询不能请求写入或改查日历，补正后只读指定待办清单', async () => {
+    const { f, call } = await setup({ config: { sources: SOURCES } }, B);
+    const { results } = ok(await call('pa24_route', { items: [ITEMS[1]], decisions: [
+      { quote: B, line: LINE_B, writes: [{ quote: B, domain: 'todo' }] },
+      { quote: B, line: LINE_B, targets: { calendar: 'cal-team' } },
+      { quote: B, line: LINE_B, targets: { todo: 'list-inbox' } },
+    ] }));
+    expect(results.map(row => row.outcome)).toEqual(['refused', 'refused', 'accepted']);
+    expect(await grantsOf(f, results[2].workId)).toMatchObject(['task_get', 'task_list'].map(name =>
+      ({ name, effect: 'read', targets: [{ domain: 'todo', sourceId: 'list-inbox' }] })));
+  });
+
   it('主人原话要求改动的那一项：决定里用 writes 逐字引用那句原话，这一项才拿到该域的平台写授权——各带固定的目标与原话依据；没引用到的域仍然没有', async () => {
     const { f, call } = await routed();
     const decided = await decide(call, { writes: [{ domain: 'calendar', quote: ASKED }], targets: { calendar: '团队日历' } });
@@ -1085,15 +1162,14 @@ describe('pa24_route 按项授权（#350）：写授权落在主人原话上，�
     ]);
   });
 
-  it('兼容工具 pa24_delegate 接下的项：授权照旧按角色，没有按项收窄，也没有 access 标记', async () => {
+  it('兼容工具 pa24_delegate 接下待办查询也只取得逐项读取权限', async () => {
     const { f, call } = await setup();
     await call('pa24_route', { items: ITEMS, decisions: [{ quote: A, line: LINE_A }] });
     const accepted = ok(await call('pa24_delegate', { worker: 'tasks', title: '待办清单', instruction: '列出今天到期的待办' }));
     const mandate = await mandateOf(f, accepted.workId);
-    expect(mandate.access).toBeUndefined();
-    expect(mandate.capabilities).toEqual(expect.arrayContaining([
-      { kind: 'pa24', name: 'task_list', effect: 'read', recovery: 'ledger' }, { kind: 'pa24', name: 'task_create', effect: 'write', recovery: 'ledger' },
-      { kind: 'pa24', name: 'project_create', effect: 'write', recovery: 'ledger' },
-    ]));
+    expect(mandate.access).toBe('item');
+    expect(mandate.capabilities).toEqual(['task_get', 'task_list'].map(name => ({ kind: 'pa24', name, effect: 'read', recovery: 'ledger' })));
+    for (const action of ['task_create', 'project_create'])
+      expect(await f.rt.work({ action }, f.agents.get(accepted.workId))).toMatchObject({ status: 'rejected', businessExecuted: false });
   });
 });

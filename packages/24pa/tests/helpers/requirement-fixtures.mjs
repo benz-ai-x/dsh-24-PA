@@ -141,9 +141,11 @@ export function requirementResponse({ messages, tools }, kind = 'requirement') {
     return JSON.stringify({ intent: 'create_event', summary: '项目讨论', selector: '', mapping: '' });
   }
   if (kind === 'todoIntent' || kind === 'todoAssignments') {
-    if (Object.keys(input).length !== 2 || input.item !== input.message || !todoIntents.has(input.message))
+    const mixed = input.item === '记个待办：核对发票，明天截止'
+      && ['列出我的待办，再', '查一下纪要，再'].some(prefix => input.message === prefix + input.item);
+    if (Object.keys(input).length !== 2 || (!mixed && input.item !== input.message) || !todoIntents.has(input.item))
       throw Error('Expected one complete scripted owner message and its matching item');
-    const task = todoIntents.get(input.message);
+    const task = todoIntents.get(input.item);
     if (kind === 'todoAssignments') return JSON.stringify({ assignments: [
       { task: task.summary, performer: task.actor.subject ? 'owner' : 'implicit' },
     ] });

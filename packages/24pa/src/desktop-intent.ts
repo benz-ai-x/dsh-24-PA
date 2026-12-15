@@ -67,11 +67,7 @@ function draftDate(raw: Input, quote: string, today: string, inherited?: string)
   if (chosen !== undefined || discarded.length) {
     if (!present(chosen) || !quote.includes(chosen) || !day || discarded.includes(chosen)) throw unclear();
     if (dates.some(d => d.word === chosen ? d.day !== day : !discarded.includes(d.word))) throw unclear();
-    if (!dates.some(d => d.word === chosen)) {
-      const [year, month, date] = day.split('-');
-      const local = Number(month) + '月' + Number(date) + '日';
-      if (chosen !== local && chosen !== year + '年' + local) throw unclear();
-    }
+    if (!dates.some(d => d.word === chosen)) throw unclear();
     return day;
   }
   const expected = day ?? onDay(dates[0]?.day, today);

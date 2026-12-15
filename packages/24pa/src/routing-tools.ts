@@ -134,7 +134,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 /** What one routed item may touch, as its decision says (#350): the platform writes the owner's words asked
  * for, each on the words themselves; the registered source per domain that the item concerns. */
 export interface ItemAccess {
-  calendarReadOnly?: boolean;
+  readOnly?: SourceDomain;
   writes: Array<{ domain: SourceDomain; basis: OwnerIntentRef; action?: string } & Pick<CapabilityGrant, 'instruction' | 'reference' | 'todoInstruction' | 'todoReference'>>;
   targets: Partial<Record<SourceDomain, string>>;
 }
@@ -156,8 +156,8 @@ export function itemCapabilities(declared: CapabilityGrant[], access: ItemAccess
   const limited = !!(access.targets.calendar || access.targets.todo);
   const capabilities = declared.flatMap((capability): CapabilityGrant[] => {
     if (capability.kind !== 'pa24') return [];
-    if (access.calendarReadOnly && (capability.effect !== 'read' || !['calendar_query', 'calendar_busy'].includes(capability.name))) return [];
     const scope = workActionTarget(capability.name);
+    if (access.readOnly && (scope?.domain !== access.readOnly || scope.effect !== 'read' || capability.effect !== 'read')) return [];
     if (!scope) return itemReadAllowed(capability.name, limited) ? [{ ...capability, effect: 'read' }] : [];
     if (scope.effect === 'read') return access.targets[scope.domain] ? [{ ...capability, targets: [target(scope.domain, 'read')] }] : [capability];
     const write = access.writes.find(entry => entry.domain === scope.domain && (entry.action === undefined || entry.action === capability.name));
@@ -166,7 +166,8 @@ export function itemCapabilities(declared: CapabilityGrant[], access: ItemAccess
       ...(write.todoInstruction && { todoInstruction: write.todoInstruction }), ...(write.todoReference && { todoReference: write.todoReference }),
       ...(write.instruction && { instruction: write.instruction }), ...(write.reference && { reference: write.reference }) }];
   });
-  if (access.calendarReadOnly && !capabilities.some(c => c.name === 'calendar_query')) throw new Error('当前没有日历查询权限。');
+  if (access.readOnly === 'todo' && !capabilities.length) throw new Error('当前没有待办查询权限。');
+  if (access.readOnly === 'calendar' && !capabilities.some(c => c.name === 'calendar_query')) throw new Error('当前没有日历查询权限。');
   return capabilities;
 }
 
@@ -228,8 +229,9 @@ export class RoutingTools {
       return { parts, assertCurrent };
     };
     let pending: ReturnType<typeof interpret> | undefined;
-    return async () => {
-      if (event.trigger.source !== 'feishu' || this.entry()!.db.kind !== 'sqlite') return;
+    return async (partition = false) => {
+      if (this.entry()!.db.kind !== 'sqlite') return;
+      if (event.trigger.source !== 'feishu' && !(partition && event.trigger.source === 'weixin')) return;
       const { parts, assertCurrent } = await (pending ??= interpret());
       await assertCurrent();
       return parts;
@@ -245,7 +247,7 @@ export class RoutingTools {
     if (requested !== undefined && (!isRecord(requested) || Object.keys(requested).some(key => key !== 'calendar')))
       throw new Error('本项只可用 pa24_route 指定日历来源。');
     const calendar = calendarReadTarget(request, sources, requested?.calendar);
-    return { calendarReadOnly: true, writes: [], targets: calendar ? { calendar } : {} };
+    return { readOnly: 'calendar', writes: [], targets: calendar ? { calendar } : {} };
   }
 
   /** What the calling turn consumed through the isolated entry, or null where it consumed nothing of the kind. */
@@ -328,9 +330,11 @@ export class RoutingTools {
     if (item.role === 'skill') throw new Error('内联任务 skill 暂不经隔离消息入口委派：请在本地24私助会话办理。');
     const checked = await this.deps.checkDelegation(args, agent, role);
     const parts = await this.readRequest(event)();
-    const { calendar } = parts ? readForItem(parts, item.owner_intent_ref, Object.keys(checked.roleDef.actions)) : {};
+    const { calendar, todoRead, writeDomain } = parts ? readForItem(parts, item.owner_intent_ref, Object.keys(checked.roleDef.actions)) : {};
     const sources = effectiveSources(this.deps.config()!);
-    const restricted = calendar ? this.calendarReadAccess(calendar, item.role, sources) : null;
+    const domain = todoRead ? 'todo' : writeDomain;
+    const restricted: ItemAccess | null = calendar ? this.calendarReadAccess(calendar, item.role, sources)
+      : domain ? { readOnly: domain, writes: [], targets: {} } : null;
     const evaluation = await this.currentEvaluation(event);
     const workId = `pa24-work-${item.role}-${randomUUID()}`;
     const grant = restricted ? itemGrant(checked.roleDef, restricted, sources, restricted.targets.calendar ? await repos.sources.list() : [])
@@ -475,7 +479,7 @@ export class RoutingTools {
         if (pilot) {
           checkWriteWords(message, intent, basis, items);
           if (items.length > 1) {
-            const parts = await read();
+            const parts = await read(true);
             if (!parts) throw new Error('请逐项确认每个写动作。');
             checkWritePartition(parts, items, intent, raw.domain);
           }
@@ -568,10 +572,17 @@ export class RoutingTools {
         : { name: String(decision.skill).trim(), actions: dispatch!.capabilities.map(capability => capability.name) };
       const pilotWrite = this.deps.pilot?.() && Array.isArray(decision.writes) && decision.writes.length;
       const parts = pilotWrite ? undefined : await read();
-      const { calendar, planRead } = parts ? readForItem(parts, item.owner_intent_ref, executor.actions, decision.read) : {};
+      const { calendar, planRead, todoRead, writeDomain } = parts ? readForItem(parts, item.owner_intent_ref, executor.actions, decision.read) : {};
       const sources = effectiveSources(this.deps.config()!);
       const access: ItemAccess = calendar ? this.calendarReadAccess(calendar, item.role, sources, decision)
         : await this.itemAccess(event, item.owner_intent_ref, sources, executor, decision, items, read);
+      if (todoRead) {
+        if (access.writes.length || access.targets.calendar || !['tasks', 'skill'].includes(item.role))
+          throw new Error('待办查询只可读取指定清单，不能申请其他操作。');
+        access.readOnly = 'todo';
+      }
+      if (writeDomain && access.writes.some(write => write.domain !== writeDomain))
+        throw new Error('写入的业务类型与本人原话不一致。');
       if (typeof decision.line !== 'string' || !decision.line.trim()) throw new Error('接纳需要一行回执（line）：用一句话说明将为这件事做什么。');
       const line = decision.line.trim();
       const evaluation = await this.currentEvaluation(event);

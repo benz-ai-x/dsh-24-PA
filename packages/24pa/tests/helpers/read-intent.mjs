@@ -28,6 +28,15 @@ const todoRead = quote => ({ kind: 'todo_read', quote });
 const todoWrite = quote => ({ kind: 'todo_write', quote });
 const calendarWrite = quote => ({ kind: 'calendar_write', quote });
 const createEvent = '明天下午三点安排项目讨论，提前半小时提醒';
+const meeting = '在团队日历上建一个复盘会', due = '列出今天到期的待办';
+const invoice = '记个待办：核对发票，明天截止';
+record(meeting, calendarWrite(meeting));
+record(task, todoRead(task));
+record(invoice, todoWrite(invoice));
+record(query + '，' + meeting, calendar(query), calendarWrite(meeting));
+record(query + '，' + meeting + '，再' + due, calendar(query), calendarWrite(meeting), todoRead(due));
+record('列出我的待办，再' + invoice, todoRead('列出我的待办'), todoWrite(invoice));
+record('查一下纪要，再' + invoice, other('查一下纪要'), todoWrite(invoice));
 record(createEvent + '，再列出今天到期的待办', calendarWrite(createEvent), todoRead('列出今天到期的待办'));
 record('查一下团队日历，' + createEvent, calendar('查一下团队日历', '团队日历'), calendarWrite(createEvent));
 record('记个待办：提交复盘，记个待办：核对合同', todoWrite('记个待办：提交复盘'), todoWrite('记个待办：核对合同'));
@@ -35,14 +44,14 @@ record('明天下午三点安排项目讨论，记个待办：核对不同版本
 const teamTodo = '在研发清单记个待办：提交复盘，明天截止';
 record('列出我负责的待办，再' + teamTodo, todoRead('列出我负责的待办'), todoWrite(teamTodo));
 record(teamTodo + '，前面这条先别记', todoWrite(teamTodo), unclear('前面这条先别记'));
-record(query + '，再' + task, calendar(query), other(task));
-record(daily + '？另外' + task, all(daily), other(task));
-record(daily + '。另外' + task, all(daily), other(task));
-record('今天采纳的第一项工作完成了吗？只看第一项。另外' + task, unclear('今天采纳的第一项工作完成了吗？只看第一项'), other(task));
+record(query + '，再' + task, calendar(query), todoRead(task));
+record(daily + '？另外' + task, all(daily), todoRead(task));
+record(daily + '。另外' + task, all(daily), todoRead(task));
+record('今天采纳的第一项工作完成了吗？只看第一项。另外' + task, unclear('今天采纳的第一项工作完成了吗？只看第一项'), todoRead(task));
 record(memo + '，并' + query, other(memo), calendar(query));
-record(memo + '。另外' + query + '，再' + task, other(memo), calendar(query), other(task));
+record(memo + '。另外' + query + '，再' + task, other(memo), calendar(query), todoRead(task));
 for (const quote of ['查一下我的待办', '列出逾期的待办', '列出今天待办', '列出下周的待办', '列出我负责的待办', '列出我关注的待办', '列出我创建的待办'])
-  record(daily + '？另外' + query + '。再' + quote, all(daily), calendar(query), other(quote));
+  record(daily + '？另外' + query + '。再' + quote, all(daily), calendar(query), todoRead(quote));
 
 for (const first of [memo, three]) {
   for (const quote of [query, '明天的项目进度会几点开', '明天的产品评审会几点开始', '明天的会议几点开', '明天有空吗', '查明天的重点项目会议',
