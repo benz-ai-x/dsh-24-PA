@@ -171,7 +171,7 @@ it('默认首页使用真实摘要与双看板，保留五类导航且普通刷�
   expect(lastRequest('home').payload).toMatchObject({ workspaceBinding: 'binding-a' });
   expect(requests.some(request => ['calendar', 'todos', 'notes.queue', 'plans.summary', 'runs.summary'].includes(request.endpoint))).toBe(false);
   const before = requests.filter(request => request.endpoint === 'home').length;
-  await refresh(); expect(requests.filter(request => request.endpoint === 'home').length).toBeGreaterThan(before);
+  await refresh(); expect(requests.filter(request => request.endpoint === 'home')).toHaveLength(before + 1);
   expect(requests.filter(request => request.endpoint === 'action')).toHaveLength(0);
 });
 
@@ -214,9 +214,9 @@ it('部分失败、读取失败、无来源、完整空结果和不完整响应�
 
 it('首页每轮只重读一次组合快照，首次加载和定时刷新都不请求角色列表或触发业务动作', async () => {
   expect(homePoll).toBeTruthy();
-  const before = requests.filter(request => request.endpoint === 'home').length;
+  expect(requests.filter(request => request.endpoint === 'home')).toHaveLength(1);
   await act(async () => homePoll());
-  expect(requests.filter(request => request.endpoint === 'home')).toHaveLength(before + 1);
+  expect(requests.filter(request => request.endpoint === 'home')).toHaveLength(2);
   expect(lastRequest('roles')).toBeUndefined();
   expect(requests.filter(request => request.endpoint === 'action')).toHaveLength(0);
 });
