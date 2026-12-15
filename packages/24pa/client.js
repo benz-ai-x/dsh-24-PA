@@ -1603,6 +1603,10 @@ window.__ModuleLoader__.load({
         };
         const writeHiddenPrefs = prefs => { try { localStorage.setItem(CARD_HIDDEN_KEY, JSON.stringify(prefs)); } catch (e) { /* 无痕模式等场景静默降级为会话内记忆 */ } };
         // 面板级补充数据只在挂载、首页定时刷新、手动刷新和重绑工作区时读取；普通轮询只读保存观察。
+        function digestSnapshot(result, binding) {
+          if (!binding || result?.workspaceBinding !== binding) throw new Error(L('工作区已变化，请刷新重试。', 'Workspace changed. Refresh to retry.'));
+          return result;
+        }
         const useExtra = (workspacePath, tick, workspaceBinding) => {
           const [view, setView] = React.useState({ status: 'loading', data: null, errors: {} });
           React.useEffect(() => {
@@ -1627,7 +1631,7 @@ window.__ModuleLoader__.load({
               capture('health', rpc('health', {}, abort.signal)),
               capture('budget', rpc('budget', { workspaceBinding }, abort.signal)),
               capture('reminders', rpc('reminders', {}, abort.signal)),
-              capture('digests', rpc('digests', {}, abort.signal)),
+              capture('digests', rpc('digests', { workspaceBinding }, abort.signal).then(result => digestSnapshot(result, workspaceBinding))),
             ]).then(() => { if (!abort.signal.aborted) setView({ binding: workspaceBinding, status: 'ready', data: out, errors, originalErrors }); });
             return () => abort.abort();
           }, [workspacePath, tick, workspaceBinding]);
@@ -2634,8 +2638,8 @@ window.__ModuleLoader__.load({
           return states.get(key);
         }
 
-        function PlanCard({ plan: incomingPlan, skills, config, tz, refresh, planStates, workspaceKey }) {
-          const row = planRowState(planStates, JSON.stringify([workspaceKey, incomingPlan.planId]), incomingPlan);
+        function PlanCard({ plan: incomingPlan, skills, config, tz, refresh, planStates, workspaceBinding }) {
+          const row = planRowState(planStates, JSON.stringify(['digest', workspaceBinding, incomingPlan.planId]), incomingPlan);
           const { plan, time, busy, note, error } = React.useSyncExternalStore(row.subscribe, row.getSnapshot);
           const scheduleText = plan => {
             const schedule = plan.schedule || {};
@@ -2655,12 +2659,13 @@ window.__ModuleLoader__.load({
             }, [incomingPlan, row]);
             const button = (name, label, fn, props = {}) => h('button', { type: 'button', onClick: () => void fn(), ...props }, name && icon(name), label);
             const editable = plan.status === 'active' && (plan.schedule?.daily || plan.schedule?.weekly);
-            const act = async (fn, okText, confirmTime = false) => {
+            const act = async (action, okText, confirmTime = false) => {
               if (row.getSnapshot().busy) return;
               row.update({ busy: true, error: '', note: '' });
               try {
-                const r = await fn();
-                const confirmed = (await rpc('digests')).plans?.find(row => row.planId === plan.planId);
+                const r = await rpc('action', { ...action, workspaceBinding, planId: plan.planId });
+                const result = digestSnapshot(await rpc('digests', { workspaceBinding }), workspaceBinding);
+                const confirmed = result.plans?.find(row => row.planId === plan.planId);
                 if (!confirmed) throw new Error(L('操作返回后未读到该计划，请刷新核对。', 'The updated plan could not be read; refresh to check.'));
                 row.update({ plan: confirmed, note: okText + (r?.message ? '：' + r.message : ''),
                   ...(confirmTime || !row.getSnapshot().dirty ? { dirty: false, time: (confirmed.schedule?.daily ?? confirmed.schedule?.weekly)?.time ?? '' } : {}) });
@@ -2670,13 +2675,13 @@ window.__ModuleLoader__.load({
               } finally { row.update({ busy: false }); }
             };
             const saveTime = () => act(
-              () => rpc('action', { type: 'digest.reschedule', planId: plan.planId, kind: plan.kind, time: time.length === 5 ? time + ':00' : time, timeZone: (plan.schedule?.daily ?? plan.schedule?.weekly)?.time_zone, weekdays: plan.schedule?.weekly?.weekdays }),
+              { type: 'digest.reschedule', kind: plan.kind, time: time.length === 5 ? time + ':00' : time, timeZone: (plan.schedule?.daily ?? plan.schedule?.weekly)?.time_zone, weekdays: plan.schedule?.weekly?.weekdays },
               L('已改时间', 'Rescheduled'), true);
             const toggleVoice = () => act(
-              () => rpc('action', { type: 'digest.set-voice', planId: plan.planId, voice: !plan.voice }),
+              { type: 'digest.set-voice', voice: !plan.voice },
               plan.voice ? L('已切为纯文本', 'Switched to text') : L('已开启语音版', 'Voice enabled'));
-            const setSkill = skill => act(() => rpc('action', { type: 'digest.set-skill', planId: plan.planId, skill }), L('已换 skill', 'Skill updated'));
-            const runNow = () => act(() => rpc('action', { type: 'digest.run-now', planId: plan.planId }), L('已生成', 'Generated'));
+            const setSkill = skill => act({ type: 'digest.set-skill', skill }, L('已换 skill', 'Skill updated'));
+            const runNow = () => act({ type: 'digest.run-now' }, L('已生成', 'Generated'));
             return h('article', { key: plan.planId, className: 'pa24-job' },
               h('div', { className: 'pa24-row pa24-between' }, h('h3', null, plan.title || planKind(plan.kind)), planStatus(plan.status)),
               h('div', { className: 'pa24-row', style: { flexWrap: 'wrap' } },
@@ -2708,7 +2713,7 @@ window.__ModuleLoader__.load({
                 h('p', { className: 'pa24-meta' }, plan.planId + (plan.scheduleId ? ' · ' + plan.scheduleId : ''))));
         }
 
-        function DigestDetail({ digests, error, tts, workspaceKey, config, tz, button, openRobot, openCard, refresh, planStates }) {
+        function DigestDetail({ digests, error, tts, workspaceBinding, config, tz, button, openRobot, openCard, refresh, planStates }) {
           const plans = (digests?.plans ?? []).filter(plan => !plan.managed);
           const skills = digests?.skills ?? [];
           const on = voiceOn(config);
@@ -2722,7 +2727,7 @@ window.__ModuleLoader__.load({
             error && h('div', { role: 'alert', className: 'pa24-error' }, h('strong', null, L('计划读取失败', 'Failed to read plans')), h('p', null, error)),
             !digests && !error && h('div', { className: 'pa24-card pa24-row', role: 'status' }, icon('refresh', { className: 'pa24-spin' }), L('正在读取周期计划…', 'Reading digest plans…')),
             digests && plans.length === 0 && !error && h('p', { className: 'pa24-meta' }, L('当前没有旧周期服务记录。上方定时任务使用同一计划账本，不在此新建另一套计划。', 'No legacy digest plans. The scheduled tasks above use the same plan ledger; no second plan type is created here.')),
-            plans.length > 0 && h('section', { className: 'pa24-card' }, plans.map(p => h(PlanCard, { key: p.planId, plan: p, skills, tz, config, refresh, planStates, workspaceKey }))),
+            plans.length > 0 && h('section', { className: 'pa24-card' }, plans.map(p => h(PlanCard, { key: p.planId, plan: p, skills, tz, config, refresh, planStates, workspaceBinding }))),
             h('section', { className: 'pa24-card' },
               sectionHead('bot', L('语音 TTS', 'Voice TTS'), L('语音版到点先送达语音，随后紧跟全文文本。', 'Voice plans deliver audio first, then the full text.'),
                 button('code', L('打开语音配置', 'Open voice config'), () => openCard('config', 'pa24-tts-config'), { className: 'pa24-quiet' }), 'green'),
@@ -2813,11 +2818,15 @@ window.__ModuleLoader__.load({
           const options = (value, onChange, entries) => h('select', { value, onChange: event => onChange(event.target.value) }, entries.map(([key, label]) => h('option', { key, value: key }, label)));
           let parameters = null;
           try { const parsed = JSON.parse(form.parametersText); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) parameters = parsed; } catch {}
+          const skills = (catalog?.entries || []).filter(entry => ['task', 'template'].includes(entry.type)).map(entry =>
+            [entry.id, entry.name + ' · ' + (entry.source === 'builtin' ? L('内置原件', 'Built-in') : entry.source === 'managed' ? L('受管', 'Managed') : L('工作区', 'Workspace'))]);
+          if (!form.skillId || skills.length) skills.unshift(['', L('选择任务或模板', 'Choose a task or template')]);
+          if (form.skillId && !skills.some(([id]) => id === form.skillId)) skills.push([form.skillId, form.skillId + L('（待核验）', ' (unverified)')]);
           const parameterFields = skill?.metadata?.pa24?.parameters || (skill?.type === 'template' ? { title: { type: 'string', description: L('结果标题', 'Result title') } } : {});
           return h('fieldset', { className: 'pa24-card', disabled: busy }, h('legend', null, form.id ? L('编辑暂停的计划', 'Edit paused plan') : L('新建定时任务', 'New scheduled task')),
             h('section', { className: 'pa24-form-section' }, h('h3', { className: 'pa24-form-section-title' }, icon('note'), L('任务内容', 'Task content')),
               field(L('名称', 'Name'), text(form.title, value => set('title', value), { maxLength: 120 })),
-              field('Skill', options(form.skillId, value => setForm({ ...form, skillId: value, parametersText: '{}' }), [['', L('选择任务或模板', 'Choose a task or template')], ...(catalog?.entries || []).filter(entry => ['task', 'template'].includes(entry.type)).map(entry => [entry.id, entry.name + ' · ' + (entry.source === 'builtin' ? L('内置原件', 'Built-in') : entry.source === 'managed' ? L('受管', 'Managed') : L('工作区', 'Workspace'))])])),
+              field('Skill', options(form.skillId, value => setForm({ ...form, skillId: value, parametersText: '{}' }), skills)),
               form.skillId === 'builtin:daily-planning' && h('p', { className: 'pa24-note' }, L('智能工作晨报会使用模型：结合昨日进展、日程和截止，保存今日工作建议。采纳由你决定，已有采纳安排会保留。定时运行请将工作日期留空。', 'The intelligent morning brief uses the model to combine prior progress, calendar commitments and deadlines into a saved daily proposal. You decide what to adopt; accepted plans remain intact. Leave the work date blank for scheduled runs.')),
               error && h('p', { role: 'alert', className: 'pa24-error' }, error),
               Object.entries(parameterFields).map(([name, definition]) => field(form.skillId === 'builtin:daily-planning' && name === 'date'
@@ -2954,6 +2963,10 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', disabled: offset + 20 >= page.total, onClick: () => move(offset + 20) }, L('更早记录', 'Older requests'))));
         }
 
+        const validateTaskRows = ([zh, en]) => result => {
+          if (!Array.isArray(result.rows) || !Number.isSafeInteger(result.total)) throw new Error(L(zh, en));
+        };
+
         // A changed workspace, filter or selection must hide the old result on the very first render.
         function useTaskRead(payload, tick, read, validate, interval = 5000) {
           const key = payload && JSON.stringify(payload);
@@ -2962,7 +2975,7 @@ window.__ModuleLoader__.load({
             if (!key) { setView({}); return; }
             const controller = new AbortController(), { signal } = controller;
             let pending = false;
-            setView(old => ({ key, loading: true, data: old.key === key ? old.data : null }));
+            setView(old => old.key === key ? { ...old, loading: true } : { key, loading: true });
             const load = async () => {
               if (pending || signal.aborted) return;
               pending = true;
@@ -2984,16 +2997,16 @@ window.__ModuleLoader__.load({
           return { ...current, replace: data => setView({ key, data }) };
         }
 
-        const taskPlansModel = (states, binding) => planRowState(states, 'task-manager:' + binding, {});
+        const taskPlansModel = (states, binding, appFilter) => planRowState(states, JSON.stringify(['task-manager', binding, appFilter]), {});
         const runHistoryModel = (states, binding) => planRowState(states, 'run-history:' + binding, {});
         const reloadTasks = model => model.update({ tick: (model.getSnapshot().tick || 0) + 1 });
 
         function taskPlanProps({ state, planStates, extra, config, tz, button, openRobot, openCard, refresh, openRuns, detailPreset }, appFilter) {
           const binding = state.workspaceBinding;
-          return { binding, model: taskPlansModel(planStates, binding), config, tz, refresh, openRuns, detailPreset, appFilter,
+          return { binding, model: taskPlansModel(planStates, binding, appFilter), config, tz, refresh, openRuns, detailPreset, appFilter,
             summary: appFilter === undefined ? extra.plans : null, summaryError: extra._errors?.plans,
-            legacy: h(DigestDetail, { digests: extra.digests, error: extra._errors?.digests, tts: state.tts,
-              workspaceKey: binding ?? state.workspace?.path ?? '', config, tz, button, openRobot, openCard, refresh, planStates }) };
+            legacy: !appFilter && h(DigestDetail, { digests: extra.digests, error: extra._errors?.digests, tts: state.tts,
+              workspaceBinding: binding, config, tz, button, openRobot, openCard, refresh, planStates }) };
         }
 
         function TaskPlansDetail({ binding, model, config, tz, refresh, openRuns, detailPreset, appFilter, summary, summaryError, legacy, catalog, catalogError }) {
@@ -3001,9 +3014,7 @@ window.__ModuleLoader__.load({
           const triggerOffset = view.triggerPage && view.triggerPage.id === view.selected ? view.triggerPage.offset : 0;
           const query = view.query || '', filter = view.filter || '', skillFilter = appFilter ?? view.skillFilter ?? '', offset = view.offset || 0;
           const list = useTaskRead({ workspaceBinding: binding, query, state: filter, skillId: skillFilter, offset }, view.tick,
-            (payload, signal) => rpc('plans', payload, signal), result => {
-              if (!Array.isArray(result.rows) || !Number.isSafeInteger(result.total)) throw new Error(L('计划列表响应不完整，请刷新重试。', 'Incomplete plan list; refresh to retry.'));
-            });
+            (payload, signal) => rpc('plans', payload, signal), validateTaskRows(['计划列表响应不完整，请刷新重试。', 'Incomplete plan list; refresh to retry.']));
           const { data: detail, error: detailError } = useTaskRead(view.selected && { workspaceBinding: binding, id: view.selected, offset: triggerOffset },
             view.tick, (payload, signal) => rpc('plans.inspect', payload, signal), result => {
               if (result.plan?.id !== view.selected) throw new Error(L('计划已变化，请刷新重试。', 'The plan changed. Refresh to retry.'));
@@ -3080,7 +3091,7 @@ window.__ModuleLoader__.load({
               appFilter === undefined && h('label', { className: 'pa24-field' }, L('按 Skill 筛选', 'Filter by skill'), h('select', { value: skillFilter, onChange: event => update({ skillFilter: event.target.value, offset: 0 }) }, h('option', { value: '' }, L('全部 Skill', 'All skills')), (catalog?.entries || []).map(entry => h('option', { key: entry.id, value: entry.id }, entry.name + ' · ' + entry.source))))),
             readError && h('p', { role: 'alert', className: 'pa24-error' }, L('未能刷新计划，请重试。', 'Could not refresh plans. Please retry. ') + readError,
               button(L('重试读取计划', 'Retry reading plans'), () => reloadTasks(model))),
-            list.loading && h('p', { role: 'status' }, L('正在读取计划…', 'Reading plans…')),
+            list.loading && !list.error && h('p', { role: 'status' }, L('正在读取计划…', 'Reading plans…')),
             list.data && h('div', { className: 'pa24-card pa24-plan-list' }, h('p', { className: 'pa24-meta' }, L('匹配计划 ', 'Matching plans: ') + list.data.total),
               list.data.rows.length > 0 && h('div', { className: 'pa24-plan-row pa24-plan-header' }, h('span', null, L('计划 / Skill', 'Plan / skill')), h('span', null, L('时间规则', 'Timing')), h('span', null, L('下次运行', 'Next run')), h('span', null, L('状态', 'Status')), h('span', null, L('最近执行', 'Last execution'))),
               !list.data.rows.length && h('p', null, query || skillFilter || (filter && filter !== 'recycled') ? L('没有匹配的计划', 'No matching plans') : filter === 'recycled' ? L('回收站为空', 'The recycle bin is empty') : L('尚无计划，可新建或选择预设。', 'No plans. Create one or choose a preset.')),
@@ -3133,7 +3144,7 @@ window.__ModuleLoader__.load({
               view.preview?.planId === p.id && h('section', { className: 'pa24-note' }, h(PlanAuthorization, { value: view.preview, config }),
                 h('label', { className: 'pa24-field' }, h('input', { type: 'checkbox', checked: !!view.approved, onChange: event => model.update({ approved: event.target.checked }) }), L('确认本计划的工具、资源、目标和此项操作', 'Confirm tools, resources, targets and this action')),
                 button(L('确认执行此操作', 'Confirm action'), () => change({ op: view.preview.op, id: p.id, expectedRevision: view.preview.revision, fingerprint: view.preview.fingerprint, confirm: true, ...view.preview.extra }), { disabled: disabled || !view.approved }))),
-            h('details', null, h('summary', null, icon('history'), L('兼容与历史', 'Compatibility and history')), legacy));
+            !skillFilter && legacy && h('details', null, h('summary', null, icon('history'), L('兼容与历史', 'Compatibility and history')), legacy));
         }
 
         function useRunAction() {
@@ -3317,7 +3328,7 @@ window.__ModuleLoader__.load({
           const materialResult = materialReceipt(run?.result), overview = section === 'all' || section === 'overview', delivery = section === 'all' || section === 'delivery', diagnostics = section === 'all' || section === 'diagnostics';
           return h('section', { className: 'pa24-card' }, h('h3', null, L('交办执行与投递', 'Work execution and delivery')),
             h('button', { type: 'button', onClick: () => setRefresh(value => value + 1) }, L('刷新运行状态', 'Refresh run status')),
-            error && h('p', { role: 'alert', className: 'pa24-error' }, error), !detail && h('p', { role: 'status' }, L('正在读取运行…', 'Reading run…')),
+            error && h('p', { role: 'alert', className: 'pa24-error' }, error), !detail && !readError && h('p', { role: 'status' }, L('正在读取运行…', 'Reading run…')),
             run && h('div', null,
               overview && h(React.Fragment, null, run.snapshot?.executor === 'material-action' && h('p', { className: 'pa24-note' }, L('资料直接操作，未启动模型；结果返回原发起入口。重试请回原资料核对回执后明确操作。', 'Direct material action; no model started. Results return to the original entry. Check receipts in the material before retrying.')), h('p', null, runStatusLabel(run.status)), h('p', null, directMaterial ? run.snapshot.title : run.instruction), run.progress && h('p', null, run.progress), run.result && (directMaterial ? h(MaterialFeedback, { value: materialResult }) : h('pre', { className: 'pa24-json' }, run.result)), directMaterial && materialInput(run.instruction),
                 run.progress_detail && h('div', null, h('p', null, L('已完成：', 'Completed: ') + run.progress_detail.completed), h('p', null, L('下一步：', 'Next: ') + run.progress_detail.next)),
@@ -3383,9 +3394,7 @@ window.__ModuleLoader__.load({
             ? { kind:'runs',range:'all',skillId:appFilter,includeUnresolved:true } : { ...stored, skillId:appFilter };
           const { busy, error, perform } = useRunAction();
           const list = useTaskRead({ ...filters, offset, workspaceBinding: binding }, view.tick,
-            (payload, signal) => rpc('runs', payload, signal), result => {
-              if (!Array.isArray(result.rows) || !Number.isSafeInteger(result.total)) throw new Error(L('运行档案响应不完整，请刷新重试。', 'Incomplete run history; refresh to retry.'));
-            });
+            (payload, signal) => rpc('runs', payload, signal), validateTaskRows(['运行档案响应不完整，请刷新重试。', 'Incomplete run history; refresh to retry.']));
           const { data: work, error: workError } = useTaskRead(view.workId && { workId: view.workId, offset: view.workOffset || 0, workspaceBinding: binding },
             view.tick, (payload, signal) => rpc('work.inspect', payload, signal), result => {
               if (result.work?.id !== view.workId) throw new Error(L('交办已变化，请刷新重试。', 'The work item changed. Refresh to retry.'));
@@ -3535,9 +3544,9 @@ window.__ModuleLoader__.load({
               summary?.observedAt && h('p', { className: 'pa24-history-scope' },
                 filters.kind === 'runs' && h(React.Fragment, null, h('span', { className: 'pa24-badge pa24-tone-' + (summary.delivery_unknown24 ? 'amber' : 'neutral') }, L('24 小时投递待核对 ', '24h delivery unknown: ') + (summary.delivery_unknown24 ?? 0)), ' ', L('未知不计入投递失败，仍保留在全量待处理。', 'Unknown is not a delivery failure and remains unresolved.'), ' · '),
                 (filters.kind === 'runs' ? L('24 小时统计与全量未解决分开；列表默认近 7 天。', '24h statistics and all-time unresolved are separate; the list defaults to 7 days.') : filters.kind === 'work' ? L('交办统计来自全部数据，不从当前页推算。', 'Work statistics cover the complete ledger, not the current page.') : L('24 小时未执行与全量待处理事件分开。', '24h unexecuted events and all-time unresolved events are separate.')) + ' · ' + date(summary.observedAt, tz)),
-              toolbar, error && h('p', { role: 'alert', className: 'pa24-error' }, error), list.error && h('p', { role: 'alert', className: 'pa24-error' }, L('读取失败；下方可能为上次结果：', 'Read failed; results below may be stale: ') + list.error), list.loading && h('p', { role: 'status' }, L('正在读取档案…', 'Reading history…')), listContent)),
+              toolbar, error && h('p', { role: 'alert', className: 'pa24-error' }, error), list.error && h('p', { role: 'alert', className: 'pa24-error' }, L('读取失败；下方可能为上次结果：', 'Read failed; results below may be stale: ') + list.error), list.loading && !list.error && h('p', { role: 'status' }, L('正在读取档案…', 'Reading history…')), listContent)),
             !appFilter && h('details', { className: 'pa24-history-compatibility', open: legacy ? true : undefined }, h('summary', null, icon('history', { width: 15, height: 15 }), L('兼容与历史', 'Compatibility and history')),
-              legacy ? h('div', { className: 'pa24-history-compatibility-content' }, h('p', { className: 'pa24-history-scope' }, L('旧简报仅作为历史档案保留，不与三个主视图混合统计。', 'Legacy digests remain historical records and are not mixed into the three primary views.')), toolbar, error && h('p', { role: 'alert', className: 'pa24-error' }, error), list.error && h('p', { role: 'alert', className: 'pa24-error' }, list.error), list.loading && h('p', { role: 'status' }, L('正在读取档案…', 'Reading history…')), listContent)
+              legacy ? h('div', { className: 'pa24-history-compatibility-content' }, h('p', { className: 'pa24-history-scope' }, L('旧简报仅作为历史档案保留，不与三个主视图混合统计。', 'Legacy digests remain historical records and are not mixed into the three primary views.')), toolbar, error && h('p', { role: 'alert', className: 'pa24-error' }, error), list.error && h('p', { role: 'alert', className: 'pa24-error' }, list.error), list.loading && !list.error && h('p', { role: 'status' }, L('正在读取档案…', 'Reading history…')), listContent)
                 : h('div', { className: 'pa24-history-compatibility-content' }, h('p', { className: 'pa24-meta' }, L('旧简报档案与既有诊断保留规则可在这里查阅。', 'Read legacy digest archives and existing diagnostic retention rules here.')), h('button', { type: 'button', onClick: () => changeKind('legacy') }, L('查看旧简报档案', 'View legacy digests')))),
             (active || view.workId) && h(HistoryDrawer, { key: active ? 'run:' + active.id : 'work:' + view.workId,
               title: active ? (active.title || active.id) : (work?.work.title || L('助理交办', 'Work item')),
@@ -3615,10 +3624,12 @@ window.__ModuleLoader__.load({
           const selectedRun = React.useRef(selected); selectedRun.current = selected;
           React.useEffect(() => { setDiagnostics(null); setDownloadError(''); setPreview(null); setApproved(false); setInstruction(''); setResumeInput(''); }, [selected]);
           const { data: history, error: historyError } = useTaskRead(!detailOnly && { id: data.id, offset, workspaceBinding: binding },
-            refresh, (payload, signal) => rpc('skills.runs', payload, signal), null, 2500);
+            refresh, (payload, signal) => rpc('skills.runs', payload, signal),
+            validateTaskRows(['运行历史响应不完整，请刷新重试。', 'Incomplete run history. Refresh to retry.']), 2500);
           const { data: detail, error: detailError, replace } = useTaskRead(selected && { runId: selected, workspaceBinding: binding },
             refresh, (payload, signal) => rpc('skills.run', payload, signal), null, 2500);
-          const error = actionError || detailError || historyError;
+          const retryRead = message => message && h('div', { role: 'alert', className: 'pa24-error' }, message, ' ',
+            h('button', { type: 'button', onClick: () => setRefresh(n => n + 1) }, L('重试', 'Retry')));
           const applyRun = result => {
             if (result.workspaceBinding === binding && result.run?.id === selected) replace(result);
             setRefresh(n => n + 1);
@@ -3641,7 +3652,7 @@ window.__ModuleLoader__.load({
               setPreview(null); setApproved(false); resetRequest();
             });
           };
-          const stop = runId => perform(() => rpc('action', { type: 'skill.run', op: 'stop', runId, workspaceBinding: binding }),
+          const stop = runId => perform(() => stopTaskRun(binding, runId),
             () => setRefresh(n => n + 1));
           const resume = async recheck => {
             const payload = { type: 'skill.run', op: recheck ? 'recheck' : 'resume', runId: detail.run.id, workspaceBinding: binding, instruction: resumeInput, confirm: true };
@@ -3669,7 +3680,7 @@ window.__ModuleLoader__.load({
             !detailOnly && h('label', { className: 'pa24-field' }, L('累计执行时限（分钟，等待不计入）', 'Active execution limit (minutes; waits excluded)'),
               h('input', { type: 'number', min: 1 / 60, max: 1440, step: 'any', value: limitMinutes, onChange: event => { setLimitMinutes(event.target.value); setPreview(null); setApproved(false); } })),
             !detailOnly && h('button', { type: 'button', disabled: busy || ['disabled', 'deleted'].includes(data.entry?.status) || ['persona', 'setup'].includes(data.type), onClick: () => prepare(null) }, L('预览本次运行', 'Preview run')),
-            error && h('p', { role: 'alert', className: 'pa24-error' }, error),
+            actionError && h('p', { role: 'alert', className: 'pa24-error' }, actionError),
             preview && overview && h('div', { className: 'pa24-note' },
               h('p', null, preview.message), h('p', null, L('版本：', 'Version: ') + preview.versionId),
               h('p', null, L('累计执行时限：', 'Active execution limit: ') + (preview.executionLimitMs ?? 900000) / 60000 + L(' 分钟', ' minutes')),
@@ -3686,16 +3697,19 @@ window.__ModuleLoader__.load({
                 h('button', { type: 'button', disabled: busy || !approved, onClick: () => run(true) }, L('试运行', 'Trial run')),
                 h('button', { type: 'button', disabled: busy || !approved || (!target && data.entry?.active_version !== preview.versionId), onClick: () => run(false) }, L('正式运行', 'Run')))),
             !detailOnly && h('h4', null, L('运行历史', 'Run history')),
-            !detailOnly && (!history ? h('p', { role: 'status' }, L('正在读取运行记录…', 'Reading runs…')) : h('div', null,
+            retryRead(historyError),
+            !detailOnly && !history && !historyError && h('p', { role: 'status' }, L('正在读取运行记录…', 'Reading runs…')),
+            !detailOnly && history && h('div', null,
               h('p', { className: 'pa24-meta' }, L('共 ' + history.total + ' 次', history.total + ' runs')),
               !history.rows.length && h('p', null, L('尚无运行记录；未试运行。', 'No runs yet; untested.')),
               history.rows.map(row => h('div', { key: row.id, className: 'pa24-row' },
                 h('button', { type: 'button', onClick: () => setSelected(row.id) }, row.id.slice(0, 8) + ' · ' + status(row.status)),
-                h('span', { className: 'pa24-meta' }, (row.trial ? L('试运行', 'Trial') : L('正式运行', 'Run')) + ' · ' + date(row.created_at, tz)))))),
-            history?.total > 20 && h('div', { className: 'pa24-row' },
+                h('span', { className: 'pa24-meta' }, (row.trial ? L('试运行', 'Trial') : L('正式运行', 'Run')) + ' · ' + date(row.created_at, tz))))),
+            !detailOnly && (offset > 0 || history?.total > 20) && h('div', { className: 'pa24-row' },
               h('button', { disabled: offset === 0, onClick: () => setOffset(Math.max(0, offset - 20)) }, L('上一页', 'Previous')),
-              h('button', { disabled: offset + 20 >= history.total, onClick: () => setOffset(offset + 20) }, L('下一页', 'Next'))),
-            selected && !detail && h('p', { role: 'status' }, L('正在读取运行详情…', 'Reading run…')),
+              h('button', { disabled: !history || offset + 20 >= history.total, onClick: () => setOffset(offset + 20) }, L('下一页', 'Next'))),
+            retryRead(detailError),
+            selected && !detail && !detailError && h('p', { role: 'status' }, L('正在读取运行详情…', 'Reading run…')),
             detail && h('div', { className: 'pa24-note' },
               overview && h(React.Fragment, null,
                 h('h4', null, status(detail.run.status)), skillProgress(detail.run, true),
@@ -8014,13 +8028,22 @@ window.__ModuleLoader__.load({
               view.app && h(SkillEditor,{helpers,model,view,run,edit,key:view.app.id || 'new'})));
         }
 
+        // Filters and drawers can remount while the same stop is still awaiting its receipt.
+        const pendingStops = new Map();
+        const stopKey = (binding, runId) => JSON.stringify([binding, runId]);
+        function stopTaskRun(binding, runId) {
+          const key = stopKey(binding, runId);
+          if (!pendingStops.has(key)) pendingStops.set(key,
+            rpc('action', { type: 'skill.run', op: 'stop', runId, workspaceBinding: binding }).finally(() => pendingStops.delete(key)));
+          return pendingStops.get(key);
+        }
         function ActiveRuns({ binding, tz, active, unavailable, offline, refresh, openPlan, openRuns }) {
           const [confirmation, confirm] = React.useState(null);
           const { busy, error: failure, perform } = useRunAction();
           const stop = id => {
             if (offline || id !== confirmation) return;
             confirm(null);
-            return perform(() => rpc('action', { type: 'skill.run', op: 'stop', runId: id, workspaceBinding: binding }), refresh);
+            return perform(() => stopTaskRun(binding, id), refresh);
           };
           return h('section',{className:'pa24-desk-box','data-testid':'task-active'},
             h('h3',null,icon('pulse'),' ',L('正在运行','Running'),active && ' · ' + active.length),
@@ -8036,7 +8059,7 @@ window.__ModuleLoader__.load({
                 deskButton(L('查看运行','View run'),() => openRuns({kind:'runs',range:'all'},
                   {id:row.id,skillId:row.skill_id,title:row.name,createdAt:row.created_at})),
                 !['timed_out','stopping'].includes(row.status) && deskButton(L('停止本次','Stop run'),() => confirm(row.id),
-                  {disabled:busy || offline,'data-testid':'task-stop-'+row.id})),
+                  {disabled:busy || offline || pendingStops.has(stopKey(binding, row.id)),'data-testid':'task-stop-'+row.id})),
               confirmation === row.id && h('div',{className:'pa24-row'},
                 L('仅停止本次，不暂停以后的计划。已发出的请求可能仍有回执。','Stops this run only. Future schedules stay active. Pending receipts can still arrive.'),
                 deskButton(L('确认停止','Confirm stop'),() => stop(row.id),{'data-testid':'task-stop-confirm-'+row.id,disabled:busy || offline}),
@@ -8048,7 +8071,7 @@ window.__ModuleLoader__.load({
           const [read] = useRpc('skills.catalog', { workspaceBinding: binding }, [binding, tick], true);
           const catalog = read.data?.workspaceBinding === binding ? read.data : null;
           const catalogError = read.error || (read.status === 'ready' && !catalog && L('工作区已变化，请刷新重试。', 'Workspace changed. Refresh to retry.'));
-          const manager = h(TaskPlansDetail, { ...plans, catalog, catalogError: !history && catalogError });
+          const manager = h(TaskPlansDetail, { key: skillId, ...plans, catalog, catalogError: !history && catalogError });
           if (!history) return manager;
           const entries = catalog?.entries || [];
           const active = overview?.active?.filter(run => belongsToSkill(run, skillId));
@@ -8519,7 +8542,7 @@ window.__ModuleLoader__.load({
           const page = studioView.page || 'desk', appFilter = studioView.skillId || '';
           const refreshPage = () => {
             if (page === 'tasks') {
-              reloadTasks(taskPlansModel(planStates.current, binding));
+              reloadTasks(taskPlansModel(planStates.current, binding, appFilter));
               reloadTasks(runHistoryModel(planStates.current, binding));
             }
             return refresh();
@@ -8530,8 +8553,7 @@ window.__ModuleLoader__.load({
             setTimeout(() => document.getElementById('pa24-content')?.focus(), 0);
           };
           const openTaskCenter = (skillId = '', section = 'plans') => {
-            taskPlansModel(planStates.current, binding).update({ skillFilter:skillId, query:'', filter:'',
-              offset:0, selected:null, preview:null });
+            taskPlansModel(planStates.current, binding, skillId).update({ query: '', filter: '', offset: 0 });
             runHistoryModel(planStates.current, binding).update({ filters:{ kind:'runs', range:'all', skillId,
               includeUnresolved:true }, offset:0, selectedRun:null, workId:null, workOffset:0 });
             switchPage('tasks', { skillId });

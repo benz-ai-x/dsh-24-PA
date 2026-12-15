@@ -19,7 +19,7 @@ it('计划待核对原因在真实 DOM 中可读，暂停状态不显示可执�
       : req.endpoint === 'home' ? { calendar: {}, todos: {}, review: {}, plans: { total: 0, enabled: 0, paused: 0, blocked: 0, next: null }, runs: { runs24: 0, failed24: 0, delivery_failed24: 0, delivery_unknown24: 0 }, observedAt: new Date().toISOString() }
       : req.endpoint === 'digests' ? { plans: [{ planId: 'morning', kind: 'morning', title: '晨报', status: pending ? 'paused' : 'active', skill: 'digest-morning', voice: false, schedule: { daily: { time: '08:00:00', time_zone: 'Asia/Shanghai' } }, pendingChange: pending ? { phase: 'unknown', error: '原生任务待清理：连接失败' } : null }], skills: [{ name: 'digest-morning', track: 'template' }] }
       : req.endpoint === 'skills.catalog' ? { entries: [], discovery: 'complete' } : req.endpoint === 'plans' ? { rows: [], total: 0, offset: 0, limit: 20 } : req.endpoint === 'health' ? { capabilities: [] } : req.endpoint === 'memory' ? { items: [], total: 0, matched: 0 } : {};
-    return { ok: true, json: async () => ({ ok: true, value }) };
+    return { ok: true, json: async () => ({ ok: true, value: { ...value, workspaceBinding: 'panel-workspace' } }) };
   }));
   let mod, Panel;
   win.localStorage.clear(); win.__ModuleLoader__ = { load: value => { mod = value; } };
@@ -62,7 +62,7 @@ for (const theme of ['light', 'dark']) it.each(['digest.run-now', 'digest.resche
     const value = req.endpoint === 'snapshot' ? { workspace: { path: '/workspace', config: DEFAULT_CONFIG }, work: [], outbox: [], secrets: {}, readiness: { items: [] } }
       : req.endpoint === 'digests' ? { plans: structuredClone(plans), skills: [{ name: 'digest-morning', track: 'template' }, { name: 'digest-weekly', track: 'template' }] }
       : req.endpoint === 'skills.catalog' ? { entries: [], discovery: 'complete' } : req.endpoint === 'plans' ? { rows: [], total: 0, offset: 0, limit: 20 } : req.endpoint === 'health' ? { capabilities: [] } : req.endpoint === 'memory' ? { items: [], total: 0, matched: 0 } : {};
-    return { ok: true, json: async () => ({ ok: true, value }) };
+    return { ok: true, json: async () => ({ ok: true, value: { ...value, workspaceBinding: 'panel-workspace' } }) };
   }));
   let mod, Panel; win.localStorage.clear(); win.__ModuleLoader__ = { load: value => { mod = value; } };
   new Function('window', 'document', 'navigator', await readFile(new URL('../../client.js', import.meta.url), 'utf8'))(win, win.document, win.navigator);
@@ -91,6 +91,7 @@ for (const theme of ['light', 'dark']) it.each(['digest.run-now', 'digest.resche
   expect(field.value).toBe('09:30'); expect(field.disabled).toBe(true);
   await fire();
   expect(requests.filter(req => req.planId === 'first')).toHaveLength(1);
+  expect(requests[0]).toMatchObject({ type: action, workspaceBinding: 'panel-workspace' });
   expect(field.disabled).toBe(true);
   const second = [...container.querySelectorAll('article')].find(node => node.querySelector('h3')?.textContent === 'second');
   await act(async () => [...second.querySelectorAll('button')].find(node => node.textContent === '立即运行一次').click());

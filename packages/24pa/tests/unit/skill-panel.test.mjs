@@ -180,6 +180,28 @@ describe('Skill 管理面板的用户操作', () => {
     await click(skillRow('内置原件'));
   };
 
+  it('运行历史跨页读取失败保留上一页和原页重试，不把错误显示为加载中', async () => {
+    let fails = true;
+    runReply = ({ payload }) => {
+      if (payload.overview) return { workspaceBinding: binding, active: [] };
+      if (payload.offset === 20 && fails) throw new Error('历史读取失败');
+      return { workspaceBinding: binding, total: 21, rows: [{ id: 'record-' + (payload.offset === 20 ? 2 : 1), status: 'completed' }] };
+    };
+    await showManagedSkill();
+    await click(button('下一页'));
+    expect(container.textContent).toContain('历史读取失败');
+    expect(container.textContent).not.toContain('正在读取运行记录');
+    expect(button('上一页').disabled).toBe(false);
+    expect(button('下一页').disabled).toBe(true);
+    await click(button('上一页'));
+    expect(container.textContent).toContain('record-1');
+    await click(button('下一页'));
+    fails = false;
+    await click(button('重试'));
+    expect(container.textContent).toContain('record-2');
+    expect(container.textContent).not.toContain('历史读取失败');
+  });
+
   it('按运行编号下载原始文本，保留换行与 UTF-8 字节，保存失败可见', async () => {
     const run = { id: 'run-a-0001', status: 'completed', mode: 'local', result: '第一行\r\n第二行 ✅\n', version_id: 'v1' };
     runReply = req => req.endpoint === 'skills.runs' ? { workspaceBinding: binding, total: 1, rows: [run] } : { workspaceBinding: binding, run, calls: [] };
