@@ -125,7 +125,7 @@ import { WecomChannels, wecomRepeatRule, type WecomDiagnostics } from './wecom-c
 import { WecomIndependentRead, wecomReadStatus } from './wecom-independent-read.js';
 import { DigestService } from './digest-service.js';
 import { WorkPlanning } from './work-planning.js';
-import { captureWorkOwnerInput, workOwnerInputPrompt, type WorkOwnerInput } from './work-owner-input.js';
+import { captureDesktopMessage, captureWorkOwnerInput, workOwnerInputPrompt, type WorkOwnerInput } from './work-owner-input.js';
 import { fixedPlanningWindow } from './work-planning-validation.js';
 import { ExternalOperations, isCandidateOperation } from './external-operations.js';
 import { noteDerivedContent } from './note-derivation.js';
@@ -853,8 +853,9 @@ export class PaRuntime {
         const proof = await this.captureOwnerInput(agent);
         if (proof?.kind !== 'session' || proof.messages.length !== 1 || proof.sourceId !== sessionId)
           throw new Error('请在当前电脑端会话单独说出要处理的事。');
-        if (String(input.action).startsWith('desktop_wecom_')) return readWecom(proof.messages[0]!);
-        const result = await this.desktopConversation.run(scope, input, proof.messages[0]!);
+        const message = captureDesktopMessage(agent.session, proof);
+        if (String(input.action).startsWith('desktop_wecom_')) return readWecom(message);
+        const result = await this.desktopConversation.run(scope, input, message);
         if (input.action !== 'desktop_list' && input.action !== 'desktop_goal' && !('goalPreview' in result)) return result;
         // Match the panel's passive evidence. Never ask a connector to sign
         // in or run a probe just to answer a question about current status.

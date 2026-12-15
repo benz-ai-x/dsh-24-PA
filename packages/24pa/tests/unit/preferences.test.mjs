@@ -31,8 +31,8 @@ it('只为明示同步的新草稿建议默认来源，保留原文、明确平�
   const prepare = (quote, args = {}) => prepareDrafts([], { id: 'a', text: quote },
     [{ quote, kind: 'event', title: '面试', time: '14:00', ...args }], '2026-11-02', 45, defaults)[0];
   expect(prepare('面试').target).toBeUndefined();
-  expect(prepare('同步面试')).toMatchObject({ reminderMinutes: 20, target: 'wecom', end: '14:45', defaultMinutes: 45 });
-  expect(prepare('同步面试到飞书，14:00 至 15:00', { end: '15:00', target: 'feishu' })).toMatchObject({ end: '15:00', target: 'feishu' });
+  expect(prepare('同步面试', { syncQuote:'同步' })).toMatchObject({ reminderMinutes: 20, target: 'wecom', end: '14:45', defaultMinutes: 45 });
+  expect(prepare('同步面试到飞书，14:00 至 15:00', { end: '15:00', endQuote:'15:00', target: 'feishu', syncQuote:'同步面试到飞书' })).toMatchObject({ end: '15:00', target: 'feishu' });
   const proof = { target: { domain: 'calendar' } };
   expect(desktopArgs(proof).reminderMinutes).toEqual([5]);
   expect(desktopArgs({ ...proof, reminderMinutes: 0 }).reminderMinutes).toEqual([0]);

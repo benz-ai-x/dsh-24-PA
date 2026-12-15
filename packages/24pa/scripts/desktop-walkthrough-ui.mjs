@@ -24,22 +24,14 @@ const autoReview = join(hostRoot, 'packages/experimental/auto-review');
 // Both runs start in fresh DSH profiles, each with its own SQLite database.
 // The same intent must work with English spans, references and UI labels.
 const englishJourney = {
-  prepare: ['Connect Feishu and WeCom. Send me a morning brief in Feishu at 08:00 on weekdays. Schedule Product discussion tomorrow from 14:00 to 14:30 and Editorial meeting from 16:00 to 16:30. Add a todo to Prepare outline by noon.', {
-    action: 'desktop_prepare', drafts: [
-      { kind: 'event', title: 'Product discussion', day: 'tomorrow', time: '14:00', end: '14:30', quote: 'Product discussion tomorrow from 14:00 to 14:30' },
-      { kind: 'event', title: 'Editorial meeting', time: '16:00', end: '16:30', quote: 'Editorial meeting from 16:00 to 16:30' },
-      { kind: 'todo', title: 'Prepare outline', time: '12:00', quote: 'Prepare outline by noon' },
-    ],
-  }],
+  prepare: ['Connect Feishu and WeCom. Send me a morning brief in Feishu at 08:00 on weekdays. Schedule Product discussion tomorrow from 14:00 to 14:30 and Editorial meeting from 16:00 to 16:30. Add a todo to Prepare outline by noon.', chineseJourney.prepare[1]],
   sync: ['Sync Product discussion and Prepare outline to Feishu', chineseJourney.sync[1]],
   pause: ['Skip WeCom for now', chineseJourney.pause[1]],
   postpone: ['Delay the meeting by half an hour', chineseJourney.postpone[1]],
   invalid: ['The third meeting', chineseJourney.invalid[1]],
   second: ['The second meeting', chineseJourney.second[1]],
   undo: ['Undo', chineseJourney.undo[1]],
-  another: ['Add a todo for tomorrow to Organize feedback by 17:00', { action: 'desktop_prepare', drafts: [
-    { kind: 'todo', title: 'Organize feedback', day: 'tomorrow', time: '17:00', quote: 'tomorrow to Organize feedback by 17:00' },
-  ] }],
+  another: ['Add a todo for tomorrow to Organize feedback by 17:00', chineseJourney.another[1]],
   bothTodos: ['Delay the task by half an hour', chineseJourney.bothTodos[1]],
   secondTodo: ['The second task', chineseJourney.secondTodo[1]],
 };
@@ -55,7 +47,7 @@ function interactiveFixture(body, step, journey, L) {
   delete step.tool;
   delete step.text;
   if (id && body.tools?.some(t => t.name === 'pa24_workspace')) {
-    step.tool = { name: 'pa24_workspace', input: journey[id][1] };
+    step.tool = { name: 'pa24_workspace', input: { action:journey[id][1].action } };
   } else if (blocks.some(b => b.type === 'tool_result')) {
     step.text = L('请核对工作区中的本次结果。', 'Check this result in the workspace.');
   } else {
@@ -65,7 +57,7 @@ function interactiveFixture(body, step, journey, L) {
       let args;
       try { args = JSON.parse(action.arguments); } catch { /* Unknown tool request. */ }
       const known = action.name === 'pa24_workspace' && Object.values(journey)
-        .some(([, input]) => isDeepStrictEqual(args, input));
+        .some(([, { action }]) => isDeepStrictEqual(args, { action }));
       step.text = (known ? allow : deny).text;
     } else step.text = L('这是隔离模型替身，请使用验收脚本中的交办原话。', 'Please use a test fixture.');
   }
@@ -275,10 +267,11 @@ async function checkJourney(lang, L, journey, workspaceBinding) {
       const status = await host.remote('session/wait', { request: { sessionId, timeoutMs:15_000, maxMessages:1 } });
       assert.equal(status.reason, 'idle');
     } else await ui.waitFor(`document.querySelectorAll('.pa24-desk-log article[data-role=assistant]').length > ${number}`, id + ' reply', 10_000);
-    rounds.push({ step: screenshot, replyMs: Math.round(performance.now() - started) });
     const requests = model.requests.slice(count);
+    const requirements = requests.filter(row => row.requirement).length;
+    rounds.push({ step: screenshot, replyMs: Math.round(performance.now() - started), requests:requests.length, requirements });
     assert.equal(requests.filter(row => !row.requirement).length, 3, id);
-    assert.equal(requests.filter(row => row.requirement).length, journey[id][1].action === 'desktop_prepare' ? 2 : 1, id);
+    assert.equal(requirements, 1, id);
     const events = await history();
     const receipt = events.findLast(e => e.type === 'tool/result');
     assert.equal(receipt.data.message.isError, false, id + ' ' + receipt.data.error?.code);

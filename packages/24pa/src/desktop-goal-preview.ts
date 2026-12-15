@@ -3,7 +3,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { desktopGoal } from './desktop-goal.js';
 import type { DesktopItem } from './desktop-journal.js';
 import type { OwnerMessage } from './desktop-intent.js';
+import type { DesktopCandidates } from './desktop-selection.js';
 import type { Requirement, Understand } from './requirement.js';
+
+type DesktopMessage = OwnerMessage & { panel?: boolean; rpcId?: string; clientTimeZone?: string; receivedAt?: number };
 
 interface GoalPreview {
   requestId: string; text: string; steps: DesktopItem[]; timeZone: string; revision: number;
@@ -40,7 +43,8 @@ export class DesktopGoalPreview {
   private pending?: { scope: string; expires: number; draft: GoalPreview; input: OwnerMessage; request: Requirement;
     business: DesktopItem[]; sourceRequestIds: string[] };
   private choosing?: { scope: string; expires: number };
-  private last?: { scope: string; expires: number; input: OwnerMessage; request: Requirement };
+  private last?: { scope: string; expires: number; input: DesktopMessage; request: Requirement; readyAt: number;
+    entry: 'desktop'|'wecom'; candidates: DesktopCandidates; previous?: string };
 
   constructor(private readonly understand: Understand) {}
 
@@ -52,29 +56,53 @@ export class DesktopGoalPreview {
     return this.pending?.draft;
   }
 
-  observeStatus(scope: string) {
+  private sameSubmission(input: DesktopMessage) {
+    const last = this.last;
+    if (!last) return false;
+    if (isDeepStrictEqual(input, last.input)) return true;
+    // The host must have admitted this exact input after the preview.
+    return last.input.panel && !input.panel && input.receivedAt !== undefined && input.receivedAt >= last.readyAt
+      && input.rpcId === last.input.rpcId && input.clientTimeZone === last.input.clientTimeZone
+      && input.text === last.input.text && this.pending?.draft.requestId === last.previous;
+  }
+
+  observeStatus(scope: string, input: DesktopMessage) {
+    // A tool checking the environment as part of the current request
+    // is not a new owner question.
+    if (this.sameSubmission(input)) return;
+    this.last = undefined;
     this.choosing = { scope, expires: Date.now() + lifetime };
   }
 
-  async interpret(scope: string, input: OwnerMessage, timeZone: string, entry: 'desktop'|'wecom', active: () => void) {
+  async interpret(scope: string, input: DesktopMessage, timeZone: string, entry: 'desktop'|'wecom', active: () => void,
+    candidates: DesktopCandidates) {
     const previous = this.current(scope);
-    if (this.last?.input.id === input.id && this.last.input.text === input.text) return this.last.request;
+    const last = this.last;
+    if (last && (!last.input.panel || last.entry === entry) && this.sameSubmission(input)
+      && isDeepStrictEqual(candidates, last.candidates)) {
+      // After transfer, all tools (including the independent read) must
+      // carry that same host message ID. Each still checks its own grant.
+      last.input = input;
+      return last.request;
+    }
+    // Consuming a status question here is part of this submission. Another
+    // status check, a changed proposal or expiry invalidates the handoff.
+    const expires = Math.min(this.choosing?.expires ?? Infinity, this.pending?.expires ?? Infinity, Date.now() + lifetime);
     let request: Requirement;
     try {
-      request = await this.understand(input.text, { entry, timeZone, previous:previous?.text, choosing:!!this.choosing });
+      request = await this.understand(input.text, { entry, timeZone, previous:previous?.text, choosing:!!this.choosing, candidates });
       active();
     } catch (error) {
       // A failed edit must not leave an older scope available for approval.
       this.clear();
       throw error;
     }
-    if (request.intent === 'clarify' || request.intent === 'application' || request.intent === 'cancel' ||
+    if (request.intent === 'clarify' || request.intent === 'application' ||
       request.intent === 'other' && request.excluded.length)
       this.pending = undefined;
     if (request.revision && (!previous || this.current(scope) !== previous)) throw changed();
-    this.last = { scope, input, request, expires:Date.now() + lifetime };
-    this.choosing = undefined;
-    if (request.intent === 'status') this.observeStatus(scope);
+    this.choosing = request.intent === 'status' ? { scope, expires:Date.now() + lifetime } : undefined;
+    this.last = { scope, input, request, entry, candidates, previous:previous?.requestId, readyAt:Date.now(), expires };
     return request;
   }
 
