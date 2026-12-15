@@ -61,7 +61,9 @@ export class ReminderLedger {
       status: occurrence.status,
       // Platform acceptance only — never infer read or done.
       delivery,
-      message: delivery ? `发送状态：${delivery.status}${delivery.messageId ? `（平台消息 ${delivery.messageId}）` : ''}；仅代表平台接受，不代表已读。` : '尚未进入发送。',
+      message: !delivery ? '未查到投递回执。'
+        : delivery.status === 'sent' ? `发送状态：sent${delivery.messageId ? `（平台消息 ${delivery.messageId}）` : ''}；仅代表平台接受，不代表已读。`
+        : `发送状态：${delivery.status}。未确认投递成功，请核对原消息。`,
     };
   }
 }

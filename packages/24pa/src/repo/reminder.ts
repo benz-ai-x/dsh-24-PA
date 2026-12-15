@@ -1,7 +1,7 @@
 // Split from repo.ts (round-3 review): one aggregate per file; the
 // Repos facade in index.ts is the unchanged seam every caller already uses.
 import type { PaDb, PaQueryer } from '../db.js';
-import { enqueueOutbox, type NewOutbox } from './outbox.js';
+import { enqueueOutbox, type NewOutbox, type OutboxStatus } from './outbox.js';
 
 export interface ReminderRuleRow {
   id: string;
@@ -226,10 +226,12 @@ export class ReminderRepo {
   }
 
   async occurrence(id: string) {
-    // A historical receipt can predate the most recent outbox page.
-    const result = await this.db.query<ReminderOccurrenceRow & { delivery_status: string | null; message_id: string | null }>(
+    // The old dispatcher could stop after enqueueing reminder:<id> but
+    // before copying that key back to the occurrence.
+    const result = await this.db.query<ReminderOccurrenceRow & { delivery_status: OutboxStatus | null; message_id: string | null }>(
       `select o.*, b.status as delivery_status, b.message_id from pa24.reminder_occurrence o
-       left join pa24.outbox b on b.dedup_key = o.outbox_dedup_key where o.id = $1`, [id]);
+       left join pa24.outbox b on b.dedup_key = coalesce(o.outbox_dedup_key, 'reminder:' || o.id)
+       where o.id = $1`, [id]);
     return result.rows[0] ?? null;
   }
 

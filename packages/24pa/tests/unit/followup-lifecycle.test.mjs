@@ -282,9 +282,27 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 周期与等待公开
     expect(await f.rt.repos.outbox.recent()).toHaveLength(0);
   });
 
-  it('旧库重开保留已发送和结果未知的回执，按原实例查到最近 200 条以外的投递', async () => {
+  it('旧派发入队后未回写投递键就中断，重开仍能核对历史发送，缺少回执时不推测', async () => {
+    const ruleId = await legacyRule();
+    await legacyOccurrence(ruleId, 'interrupted');
+    await legacyOccurrence(ruleId, 'missing');
+    const { row } = await f.rt.repos.outbox.enqueue({ dedupKey: 'reminder:interrupted', channel: 'feishu', target: 'owner', kind: 'text', content: { text: '旧提醒' } });
+    await f.rt.repos.outbox.mark(row.id, { status: 'sent', messageId: 'sent-before-crash' });
+    await reopen();
+    const child = await worker('reminders');
+    expect(await f.rt.work({ action: 'reminder_status', occurrenceId: 'interrupted' }, child)).toMatchObject({
+      ruleId, delivery: { status: 'sent', messageId: 'sent-before-crash' },
+    });
+    expect(await f.rt.work({ action: 'reminder_status', occurrenceId: 'missing' }, child)).toMatchObject({
+      ruleId, delivery: null, message: '未查到投递回执。',
+    });
+    expect(f.rt.transport.sent).toHaveLength(0);
+  });
+
+  it('旧库重开保留发送、未知和过期状态，按原实例查到最近 200 条以外的投递', async () => {
     const ruleId = await legacyRule({ status: 'completed' });
-    for (const status of ['sent', 'unknown']) {
+    const states = ['sent', 'unknown', 'expired'];
+    for (const status of states) {
       await legacyOccurrence(ruleId, status);
       const dedupKey = `reminder:${status}`;
       await f.rt.repos.reminders.updateOccurrence(status, { status: 'sent', outbox_dedup_key: dedupKey });
@@ -298,9 +316,10 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 周期与等待公开
       dedupKey: `later:${i}`, channel: 'feishu', target: 'owner', kind: 'text', content: { text: '后续消息' },
     })));
     const child = await worker('reminders');
-    for (const status of ['sent', 'unknown']) {
+    for (const status of states) {
       expect(await f.rt.work({ action: 'reminder_status', occurrenceId: status }, child)).toMatchObject({
         ruleId, status: 'sent', delivery: { status, messageId: status === 'sent' ? 'old-receipt' : null },
+        message: expect.stringContaining(status === 'sent' ? '仅代表平台接受，不代表已读' : '未确认投递成功'),
       });
     }
   });
