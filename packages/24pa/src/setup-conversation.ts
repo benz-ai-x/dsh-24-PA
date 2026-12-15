@@ -5,7 +5,7 @@ import type { PaRuntime } from './runtime.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
 import type { SourceIdentity } from './source-registry.js';
 import { effectiveSources, sourceConfigurationFingerprint } from './source-config.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 import { serviceKind } from './plan-conversation.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
 
@@ -103,13 +103,13 @@ export class SetupConversation {
       if (impact.pendingSavedChanges) throw new Error('工作区有尚未生效的配置，请先核对后再预览。');
       intent.confirmation = { patch: prepared.patch, version: impact.version, sourceHash,
         sourcesHash: sourceConfigurationFingerprint(effectiveSources(this.host.config!)),
-        fingerprint: taskPlanFingerprint([configVersion, prepared.patch, prepared.view]) };
+        fingerprint: jsonFingerprint([configVersion, prepared.patch, prepared.view]) };
       this.pending.set(id, intent);
       return { ...details, state: 'confirmation', ...confirmation(id), changes: impact.kinds,
         nextStep: '先展示身份、具体改动和影响，等本人另发完整确认文字，再用 setup_confirm 和此 setupIntentId。设置确认不会创建计划或发送消息。' };
     }
     if (prepared.view.state === 'blocked' && this.host.config!.mode === 'demo') intent.fromDemo = true;
-    if (prepared.morning) intent.ready = taskPlanFingerprint([configVersion, prepared.morning]);
+    if (prepared.morning) intent.ready = jsonFingerprint([configVersion, prepared.morning]);
     this.pending.set(id, intent);
     return details;
   }
@@ -133,7 +133,7 @@ export class SetupConversation {
           const owner = await this.owner(agent);
           if (intent.expires <= Date.now() || owner.turn !== turn || intent.authority !== owner.authority ||
             !owner.messages.some(message => Object.values(confirmation(intent.id)).includes(message.text)) || !patch ||
-            submission.fingerprint !== taskPlanFingerprint([this.deps.context().configVersion, patch, view])) throw new SetupChanged();
+            submission.fingerprint !== jsonFingerprint([this.deps.context().configVersion, patch, view])) throw new SetupChanged();
       } });
     } catch (error) {
       if (error instanceof SetupChanged) throw error;
@@ -152,7 +152,7 @@ export class SetupConversation {
     const intent = this.find(id, sessionId);
     if (!intent.ready || intent.request.goal !== 'morning') throw new SetupChanged();
     const { morning } = await this.morning(intent.request);
-    if (!morning || taskPlanFingerprint([this.deps.context().configVersion, morning]) !== intent.ready) throw new SetupChanged();
+    if (!morning || jsonFingerprint([this.deps.context().configVersion, morning]) !== intent.ready) throw new SetupChanged();
     return morning;
   }
   private prepare(request: Request): Promise<Preparation> {
@@ -197,7 +197,7 @@ export class SetupConversation {
       || old.ownerId && old.ownerId !== identity.ownerId || request.access === 'readwrite' && old.access !== 'readwrite')) {
       return blocked('已有企微来源，请本人先在来源设置中核对身份、启用状态、权限与默认目标，保留原记录。', view);
     }
-    const source = old ?? { id: `wecom-${service}-${taskPlanFingerprint(identity).slice(0, 12)}`, domain: service, platform: 'wecom',
+    const source = old ?? { id: `wecom-${service}-${jsonFingerprint(identity).slice(0, 12)}`, domain: service, platform: 'wecom',
       name: `企微${domain}`, purpose: 'personal', ownerId: identity.ownerId, resourceKind: 'authorized_scope',
       resourceId: 'authorized', filter: 'all', access: request.access, enabled: true } as const;
     if (old) {

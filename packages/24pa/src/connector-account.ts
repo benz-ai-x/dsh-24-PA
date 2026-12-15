@@ -16,6 +16,8 @@ import type { WecomDiagnostics } from './wecom-channels.js';
 import type { PaRuntime } from './runtime.js';
 import { WECOM_SERVICE_NAMES } from './wecom.js';
 
+type AccountHost = Pick<PaRuntime, 'accessAccountState' | 'checkSwitchedOnAccess' | 'onAccessAccount'>;
+
 /** The account's key on the page, and the package whose bundle page carries the block. */
 export const PA24_PACKAGE_NAME = '@benz-ai-x/dsh-24pa';
 
@@ -254,7 +256,7 @@ export class AccessAccountSource implements ConnectorAccountSource<AccessAccount
   private readonly listeners = new Set<() => void>();
   private readonly stopListening: () => void;
 
-  constructor(private readonly runtime: PaRuntime) {
+  constructor(private readonly runtime: AccountHost) {
     this.stopListening = runtime.onAccessAccount(() => this.changed());
   }
 
@@ -316,7 +318,7 @@ export class AccessAccountSource implements ConnectorAccountSource<AccessAccount
 }
 
 /** Put the block on the host's Plugins page; the returned function withdraws it. */
-export function registerAccessAccount(registry: ConnectorAccountsService, runtime: PaRuntime): () => void {
+export function registerAccessAccount(registry: ConnectorAccountsService, runtime: AccountHost): () => void {
   const source = new AccessAccountSource(runtime);
   try {
     const operations: readonly ConnectorAccountOperation<AccessOperation>[] = [{ kind: 'inspect', notice: text('notice.inspected') }];

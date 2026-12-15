@@ -8,7 +8,7 @@ import type { Repos, WorkItemRow, ActionOperationRow } from './repo.js';
 import { sourceObjectId, type ObservedSourceItem } from './repo/source-projection.js';
 import { ExternalOperations, isCandidateOperation } from './external-operations.js';
 import { absoluteInstant } from './calendar-time.js';
-import { hash, text } from './util.js';
+import { hash, jsonFingerprint, sortedJson, text } from './util.js';
 import { wecomWallTime } from './wecom.js';
 import { wecomRepeatRule } from './wecom-channels.js';
 import { mapRemoteEvent } from './feishu-channels.js';
@@ -29,7 +29,7 @@ interface SourceCalendarWritesDeps {
   config(): PaConfig;
   registry: SourceRegistry;
   reader: SourceCalendarReader;
-  repos(): Repos;
+  repos(): Repos<'calendar' | 'operations' | 'sourceProjection'>;
   external: ExternalOperations;
   lark(args: string[]): Promise<{ data: any }>;
   wecom(args: string[]): Promise<{ data: any }>;
@@ -39,11 +39,6 @@ interface SourceCalendarWritesDeps {
 const requestFields = ['sourceId', 'company', 'project', 'calendarId', 'channel', 'objectId', 'eventId', 'summary', 'title', 'start', 'end', 'durationMinutes',
   'timeZone', 'attendees', 'rrule', 'repeatScope', 'instanceStart', 'effect', 'reminderMinutes', 'instruction', '_authorization'];
 const unknown = (message: string) => Object.assign(new Error(message), { outcome: 'unknown' });
-function canonical(value: any): any {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
-  return value;
-}
 
 // The platform has definitely not been called if the last authorization check fails.
 // Mark that failure explicitly so ExternalOperations does not infer a lost reply.
@@ -114,7 +109,7 @@ export class SourceCalendarWrites {
 
   async write(item: WorkItemRow, kind: CalendarMutation, args: Record<string, unknown>, override?: string, guard?: CalendarWriteGuard): Promise<unknown> {
     const request = SourceCalendarWrites.request(args);
-    const requestHash = hash(JSON.stringify(canonical(request)));
+    const requestHash = jsonFingerprint(request);
     let id = override ?? `source-calendar:${kind}:${item.id}:${requestHash}`;
     return this.deps.gate(`source-calendar-intent:${override ?? item.id}`, async () => {
       let previous = await this.deps.repos().operations.get(id);
@@ -195,7 +190,7 @@ export class SourceCalendarWrites {
         attendees: [...saved.attendees].sort(), reminderMinutes: [...saved.reminderMinutes ?? []].sort((a, b) => a - b),
         rrule: saved.rrule ?? null, repeatScope: saved.repeatScope ?? null, instanceStart: instant(saved.instanceStart), effect: saved.effect,
         authorization: old._authorization ?? null };
-      return JSON.stringify(canonical(incoming)) === JSON.stringify(canonical(original));
+      return sortedJson(incoming) === sortedJson(original);
     } catch { return false; }
   }
 

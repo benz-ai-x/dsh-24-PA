@@ -16,9 +16,13 @@ export function planReadMetadata(item: WorkItemRow) {
     progress: '请在原交办中重新核对采纳项及依据。', result: null };
 }
 
-interface HistoryContext { binding: string; timeZone: string; repos: Repos; diagnosticRetentionDays?: number }
+interface HistoryContext {
+  binding: string; timeZone: string; diagnosticRetentionDays?: number;
+  repos: Repos<'runHistory' | 'runDiagnostics' | 'workItems' | 'outbox' | 'workMandates' | 'operations' |
+    'routingDecisions' | 'workControls' | 'actionRefusals' | 'workerRuns'>;
+}
 
-export async function hasCalendarReturn(repos: Repos, item: WorkItemRow) {
+export async function hasCalendarReturn(repos: Repos<'outbox'>, item: WorkItemRow) {
   return item.origin === 'local' && item.role === 'calendar' && repos.outbox.hasCalendarResult(item.id);
 }
 
@@ -86,7 +90,7 @@ export function historyFilter(input: Record<string, unknown>, timeZone: string, 
  * Package bytes, credentials, raw model requests and full host paths stay out. */
 export class RunHistory {
   private cleaned: { binding: string; days: number; at: number } | null = null;
-  constructor(private readonly deps: { context(): HistoryContext | null; skills: SkillRuns; receipts?: OperationReceipts; secretValues?(): string[] }) {}
+  constructor(private readonly deps: { context(): HistoryContext | null; skills: Pick<SkillRuns, 'inspect'>; receipts?: Pick<OperationReceipts, 'scope'>; secretValues?(): string[] }) {}
   private context(binding: unknown): HistoryContext {
     const context = this.deps.context();
     if (!context || binding !== context.binding) throw new Error('工作区已切换或未就绪，请刷新运行记录。');

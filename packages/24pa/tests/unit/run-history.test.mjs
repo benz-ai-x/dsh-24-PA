@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { SqliteDb, translateQuery } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
 import { createRepos } from '../../lib/repo.js';
+import { TASK_ENDPOINTS, taskQuery } from '../../lib/task-center.js';
 import { RunHistory, historyFilter } from '../../lib/run-history.js';
 import { STAND_IN_ROWS_SQL } from '../../lib/repo/run-history.js';
 import { planTriggerId } from '../../lib/repo/plan-trigger.js';
@@ -46,6 +47,16 @@ describeStorage(`全局运行档案 (%s)`, backend => {
     history = new RunHistory({ context, skills: {}, secretValues: () => ['secret-credentials-123'] });
   });
   const list = extra => history.list({ workspaceBinding: 'binding', ...extra });
+  it('任务中心能只用历史查询服务筛选应用，不依赖运行时或写入能力', async () => {
+    const query = taskQuery(TASK_ENDPOINTS.runHistory), services = { runHistory: history };
+    const input = { workspaceBinding: 'binding', skillId: 'builtin:history', source: 'schedule' };
+    const result = await query(services, input);
+    expect(result.rows.map(row => row.id)).toEqual(['r2']);
+    expect((await query(services, { ...input, skillId: 'builtin:other' })).total).toBe(0);
+    await expect(query(services, { ...input, workspaceBinding: 'stale' })).rejects.toThrow(/工作区/);
+    expect(taskQuery('plan.change')).toBeUndefined();
+    expect(taskQuery('constructor')).toBeUndefined();
+  });
   it('默认七天按全部数据准确计数分页，旧未解决失败跨日期保留，搜索转义通配符', async () => {
     const first = await list({}), second = await list({ offset: 20 });
     expect(first.total).toBe(31); expect(first.rows).toHaveLength(20); expect(second.rows).toHaveLength(11);

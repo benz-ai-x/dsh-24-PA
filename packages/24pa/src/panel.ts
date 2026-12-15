@@ -3,8 +3,7 @@ import { calendarReadMetadata, hasCalendarReturn, planReadMetadata } from './run
 import { randomUUID } from 'node:crypto';
 import type { DshContext } from './host.js';
 import type { PaRuntime } from './runtime.js';
-import type { TaskPlanAuthorization } from './task-plan.js';
-import { effectiveSources, targetDisplayLabel } from './source-config.js';
+import { TASK_ENDPOINTS, taskQuery } from './task-center.js';
 import type { Repos, WorkItemRow } from './repo.js';
 import { DIGEST_UNCONFIRMED_GRACE_MS } from './digest-service.js';
 import { ConfigError, CONFIG_FIELDS } from './config.js';
@@ -25,6 +24,7 @@ const PATH = '/api/24pa';
 // adding another layer of scattered string literals in comparisons.
 export const PANEL_RPC = {
   endpoints: {
+    ...TASK_ENDPOINTS,
     snapshot: 'snapshot',
     home: 'home',
     applications: 'applications',
@@ -46,7 +46,6 @@ export const PANEL_RPC = {
     roles: 'roles',
     reminders: 'reminders',
     digests: 'digests',
-    skillsCatalog: 'skills.catalog',
     appCompose: 'apps.compose',
     appPreview: 'apps.preview',
     skillsInspect: 'skills.inspect',
@@ -55,24 +54,8 @@ export const PANEL_RPC = {
     skillsPackageContent: 'skills.package-content',
     skillsVersion: 'skills.version',
     skillsPreview: 'skills.preview',
-    skillsRuns: 'skills.runs',
-    skillsRun: 'skills.run',
-    plans: 'plans',
-    planSummary: 'plans.summary',
-    plan: 'plans.inspect',
-    planDraft: 'plans.draft',
-    planPreview: 'plans.preview',
-    planSettingsPreview: 'plans.settings-preview',
-    planRunPreview: 'plans.run-preview',
-    planMigrationPreview: 'plans.migration-preview',
-    runHistory: 'runs',
-    runSummary: 'runs.summary',
-    runExport: 'runs.export',
-    runDiagnostics: 'runs.diagnostics',
     desktop: 'desktop', desktopChange: 'desktop.change',
     projectMeetings: 'project.meetings',
-    workInspect: 'work.inspect',
-    workerRun: 'worker.run',
     sources: 'sources',
     calendar: 'calendar',
     backups: 'backups',
@@ -150,6 +133,8 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
           if (endpoint === E.action) return respond({ ok: true, value: await action(runtime, payload) });
           if (endpoint === E.snapshot && runtime.closed) return respond({ ok: true, value: { ...runtime.snapshot(), work: [], outbox: [], configMeta: { fields: CONFIG_FIELDS } } });
           return await runtime.inspectWorkspace(async () => {
+            const query = taskQuery(endpoint);
+            if (query) return respond({ ok: true, value: await query(runtime, payload) });
             if (endpoint === E.weixin) return respond({ ok: true, value: await runtime.weixinDesktop(payload) });
             if (endpoint === E.applicationSample) return respond({ ok: true, value: await runtime.applicationSample(payload, request.signal) });
             if (endpoint === E.installation) return respond({ ok: true, value: await runtime.installation(payload.workspaceBinding) });
@@ -158,7 +143,6 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
             if (endpoint === E.healthTestPreview) return respond({ ok: true, value: await runtime.connectionTest(payload, 'preview') });
             if (endpoint === E.configEvidence) return respond({ ok: true, value: await runtime.configurationEvidence(payload.workspaceBinding) });
             if (endpoint === E.configImpact) return respond({ ok: true, value: await runtime.configurationImpact((payload.config ?? {}) as Record<string, unknown>, (payload.secretKeys ?? []) as string[], requiredBinding(payload)) });
-            if (endpoint === E.skillsCatalog) return respond({ ok: true, value: await runtime.skillManagement.list(payload.workspaceBinding) });
             if (endpoint === E.appCompose) return respond({ ok: true, value: await runtime.applications.compose(payload) });
             if (endpoint === E.appPreview) return respond({ ok: true, value: await runtime.applications.preview(payload) });
             if (endpoint === E.skillsInspect) return respond({ ok: true, value: await runtime.skillManagement.inspect(payload.id, payload.workspaceBinding) });
@@ -169,25 +153,9 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
             if (endpoint === E.skillsPackageContent) return respond({ ok: true, value: await runtime.skillManagement.packageContent(payload) });
             if (endpoint === E.skillsVersion) return respond({ ok: true, value: await runtime.skillPackages.inspect(payload.id, payload.workspaceBinding, String(payload.versionId ?? '')) });
             if (endpoint === E.skillsPreview) return respond({ ok: true, value: await runtime.skillRuns.preview(payload) });
-            if (endpoint === E.skillsRuns) return respond({ ok: true, value: await runtime.skillRuns.list(payload) });
-            if (endpoint === E.skillsRun) return respond({ ok: true, value: await runtime.skillRuns.inspect(payload) });
             if (endpoint === E.backups) return respond({ ok: true, value: await runtime.backups.list(payload) });
             if (endpoint === E.backupDetail) return respond({ ok: true, value: await runtime.backups.detail(payload) });
-            if (endpoint === E.plans) return respond({ ok: true, value: await runtime.taskPlans.list(payload) });
-            if (endpoint === E.planSummary) return respond({ ok: true, value: await runtime.taskPlans.summary(payload) });
-            if (endpoint === E.plan) return respond({ ok: true, value: await runtime.taskPlans.inspect(payload) });
-            if (endpoint === E.planDraft) return respond({ ok: true, value: await runtime.taskPlans.draft(payload) });
-            if (endpoint === E.planPreview) return respond({ ok: true, value: planLabels(runtime, await runtime.taskPlans.preview(payload)) });
-            if (endpoint === E.planSettingsPreview) return respond({ ok: true, value: planLabels(runtime, await runtime.taskPlans.settingsPreview(payload)) });
-            if (endpoint === E.planMigrationPreview) return respond({ ok: true, value: planLabels(runtime, await runtime.taskPlans.migrationPreview(payload)) });
-            if (endpoint === E.runHistory) return respond({ ok: true, value: await runtime.runHistory.list(payload) });
-            if (endpoint === E.runSummary) return respond({ ok: true, value: await runtime.runHistory.summary(payload) });
-            if (endpoint === E.runExport) return respond({ ok: true, value: await runtime.runHistory.export(payload) });
-            if (endpoint === E.runDiagnostics) return respond({ ok: true, value: await runtime.runHistory.diagnostics(payload) });
-            if (endpoint === E.workerRun) return respond({ ok: true, value: await runtime.workerRuns.inspect(payload) });
             if (endpoint === E.projectMeetings) return respond({ ok: true, value: await runtime.meetingWorkspace({ action: 'list', workspaceBinding: payload.workspaceBinding }) });
-            if (endpoint === E.workInspect) return respond({ ok: true, value: await runtime.runHistory.work(payload) });
-            if (endpoint === E.planRunPreview) return respond({ ok: true, value: planLabels(runtime, await runtime.planEngine.previewRun(payload)) });
             if (endpoint === E.sources) return respond({ ok: true, value: await runtime.sourcesSnapshot(payload) });
             if (endpoint === E.home) return respond({ ok: true, value: await runtime.homeSnapshot(payload) });
             if (endpoint === E.calendar) return respond({ ok: true, value: await runtime.calendarSnapshot(payload) });
@@ -211,7 +179,7 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
               return respond({ ok: true, value: runtime.reminders ? await runtime.reminders.list() : { rules: [], occurrences: [] } });
             }
             if (endpoint === E.digests) {
-              return respond({ ok: true, value: await runtime.digestPlans() });
+              return respond({ ok: true, value: await runtime.digestPlans(payload.workspaceBinding) });
             }
             throw new Error('未知管理接口。');
           });
@@ -240,13 +208,6 @@ function panelWork(repos: Repos, work: WorkItemRow[]) {
 }
 
 // Keep presentation labels out of authorization snapshots and confirmation hashes.
-function planLabels(runtime: PaRuntime, value: { authorization?: TaskPlanAuthorization | null; workspaceBinding: string }) {
-  if (!value.authorization || runtime.config?.storage !== 'sqlite') return value;
-  const { entries } = effectiveSources(runtime.config);
-  const targets = [...(value.authorization.readTargets ?? []), ...value.authorization.targets.map(row => row.target)];
-  return { ...value, sourceLabels: targets.map(target => targetDisplayLabel(entries, target)) };
-}
-
 async function snapshot(runtime: PaRuntime): Promise<Record<string, unknown>> {
   return runtime.inspectWorkspace(async () => {
     const base = runtime.snapshot();
@@ -341,10 +302,10 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   },
   [PANEL_RPC.actions.planChange]: (runtime, payload) => runtime.changeTaskPlan(payload),
   [PANEL_RPC.actions.planDelivery]: (runtime, payload) => runtime.changePlanDelivery(payload),
-  [PANEL_RPC.actions.digestReschedule]: (runtime, payload) => runtime.digestReschedule(payload as Record<string, unknown>),
-  [PANEL_RPC.actions.digestSetSkill]: (runtime, payload) => runtime.digestSetSkill(payload as Record<string, unknown>),
-  [PANEL_RPC.actions.digestSetVoice]: (runtime, payload) => runtime.digestSetVoice(payload as Record<string, unknown>),
-  [PANEL_RPC.actions.digestRunNow]: (runtime, payload) => runtime.digestRunNow(String(payload.planId ?? '')),
+  [PANEL_RPC.actions.digestReschedule]: (runtime, payload) => runtime.digestReschedule(payload, requiredBinding(payload)),
+  [PANEL_RPC.actions.digestSetSkill]: (runtime, payload) => runtime.digestSetSkill(payload, requiredBinding(payload)),
+  [PANEL_RPC.actions.digestSetVoice]: (runtime, payload) => runtime.digestSetVoice(payload, requiredBinding(payload)),
+  [PANEL_RPC.actions.digestRunNow]: (runtime, payload) => runtime.digestRunNow(String(payload.planId ?? ''), requiredBinding(payload)),
   [PANEL_RPC.actions.ttsProbe]: runtime => runtime.ttsProbe(),
   [PANEL_RPC.actions.ttsTest]: runtime => runtime.ttsTestSend(),
   [PANEL_RPC.actions.robotOpen]: async (runtime, payload) => ({ sessionId: await runtime.openLocalSession(typeof payload.workspaceBinding === 'string' ? payload.workspaceBinding : null) }),

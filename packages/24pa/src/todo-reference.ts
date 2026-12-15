@@ -8,7 +8,7 @@ import { effectiveSources } from './source-config.js';
 import type { SourceTarget } from './source-registry.js';
 import { frozenTarget } from './source-write-proof.js';
 import { todoObservation, type TodoObservation } from './source-todo-version.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 import { bindTodoInstruction, replayPersonalTodo, todoInstruction, type TodoInstruction } from './todo-instruction.js';
 import { selectTodo, todoLine, todoLocator, todoPeople, type TodoPage } from './todo-page.js';
 import { todoPlatform } from './todo-selector.js';
@@ -60,7 +60,7 @@ export function todoResult(item: WorkItemRow, evidence: { page: TodoPage } | { o
   const binding = { workId: item.id, runId: item.active_worker_run_id, mandateId: item.mandate_id };
   if ('page' in evidence) {
     const record = { ...binding, text: evidence.page.text, page: evidence.page };
-    return { ...record, digest: taskPlanFingerprint(record) };
+    return { ...record, digest: jsonFingerprint(record) };
   }
   const { id, params, receipt, status } = evidence.operation;
   const read = receipt?.todoReadback as TodoObservation | undefined;
@@ -84,7 +84,7 @@ export function todoResult(item: WorkItemRow, evidence: { page: TodoPage } | { o
     lines.push(`${receipt?.platformAccepted ? '平台已接收，' : ''}${reason}。请到原平台核对，不要重复提交。`);
   }
   const record = { ...binding, text: lines.join('\n'), operationId: id, version: verified ? read!.version : null };
-  return { ...record, digest: taskPlanFingerprint(record) };
+  return { ...record, digest: jsonFingerprint(record) };
 }
 
 export function todoPending(op: ActionOperationRow) {
@@ -101,7 +101,7 @@ export async function todoCompletion(repos: ReferenceContext['repos'], item: Wor
   const todo = item.result_ref?.todoResult as ReturnType<typeof todoResult> | undefined;
   if (todo && todo.workId === item.id && todo.runId === item.active_worker_run_id && todo.mandateId === item.mandate_id) {
     const { digest, ...record } = todo;
-    if (item.mandate_state !== 'active' || digest !== taskPlanFingerprint(record)) {
+    if (item.mandate_state !== 'active' || digest !== jsonFingerprint(record)) {
       return { output: '授权或原记录已变化，请核对后重新查询。', failed: true };
     }
     if (!('operationId' in todo)) return turnFailed ? undefined : { output: todo.text, failed: false };
@@ -137,7 +137,7 @@ function fromOperation(op: ActionOperationRow, item: WorkItemRow, mandate: WorkM
     || !['create', 'update'].includes(params.kind) || receipt.kind !== params.kind
     || receipt.channel !== target.platform || receipt.sourceId !== target.sourceId
     || op.action !== (target.platform === 'feishu' ? 'task.' : 'wecom_todo.') + params.kind
-    || !params.request || taskPlanFingerprint(params.request) !== params.requestHash) throw uncertain();
+    || !params.request || jsonFingerprint(params.request) !== params.requestHash) throw uncertain();
   const { instruction, sourceId, operationId, reference } = todoGrant(mandate, 'task_' + params.kind, original);
   const auth = params.request?._authorization;
   if (sourceId !== target.sourceId || op.id !== operationId || auth?.mandateId !== mandate.id || auth.decisionId !== mandate.decisionId
@@ -184,7 +184,7 @@ export async function todoReference(context: ReferenceContext, trigger: TriggerE
     || (run.result !== result.text && !('version' in result && result.version && run.result === result.text + missingTurn))
     || text !== `「${item.title}」已完成：\n${run.result}`) throw uncertain();
   const { digest, ...record } = result;
-  if (digest !== taskPlanFingerprint(record)) throw uncertain();
+  if (digest !== jsonFingerprint(record)) throw uncertain();
 
   const ops = await repos.operations.todoWritesForWork(item.id);
   const op = ops[0];

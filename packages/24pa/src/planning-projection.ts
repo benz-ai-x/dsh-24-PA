@@ -21,7 +21,7 @@ function withGaps<T>(row: T, item: WorkPlanItem) {
   return legacyGaps.length ? { ...row, legacyGaps } : row;
 }
 
-async function planningReader(repos: Repos, registry: SourceRegistry, targets?: SourceTarget[]) {
+async function planningReader(repos: Repos<'sources' | 'workItems'>, registry: SourceRegistry, targets?: SourceTarget[]) {
   const [sources, visible] = await Promise.all([repos.sources.list(), visibleSources(registry)]);
   const current = targets ? targets.flatMap(target => {
     const source = visibleTarget(visible, target);
@@ -80,7 +80,7 @@ function supportedProgress(item: WorkPlanItem, result: ReviewResult, selected: W
 
 // A preview has the additional limit of the sources available to this trial.
 // Never pass the original messages, evidence or unreviewed plan to the renderer.
-export async function visibleMorningProgress(previous: Context['previousDay'], repos: Repos, registry: SourceRegistry, targets: SourceTarget[]) {
+export async function visibleMorningProgress(previous: Context['previousDay'], repos: Repos<'sources' | 'workItems'>, registry: SourceRegistry, targets: SourceTarget[]) {
   const progress: { title: string; detail: string }[] = [];
   const missing = new Set<'review' | 'plan' | 'access' | 'evidence'>();
   const review = previous.review?.content, accepted = previous.reviewedPlan?.content.accepted;
@@ -99,7 +99,7 @@ export async function visibleMorningProgress(previous: Context['previousDay'], r
   return { progress, missing: [...missing] };
 }
 
-export async function hiddenPlanningItems(repos: Repos, registry: SourceRegistry, items: WorkPlanItem[]): Promise<Set<string>> {
+export async function hiddenPlanningItems(repos: Repos<'sources' | 'workItems' | 'workPlanning'>, registry: SourceRegistry, items: WorkPlanItem[]): Promise<Set<string>> {
   if (repos.workPlanning.storage !== 'sqlite') return new Set();
   const reader = await planningReader(repos, registry);
   const visible = await reader.items(items);
@@ -108,7 +108,7 @@ export async function hiddenPlanningItems(repos: Repos, registry: SourceRegistry
 
 // Only project outgoing records. Validation and review still need the complete
 // ledger, and a later proposal may carry an earlier acceptance.
-export async function visiblePlanning(value: unknown, repos: Repos, registry: SourceRegistry) {
+export async function visiblePlanning(value: unknown, repos: Repos<'sources' | 'workItems' | 'workPlanning'>, registry: SourceRegistry) {
   if (repos.workPlanning.storage !== 'sqlite' || !value || typeof value !== 'object') return value;
   const snapshot = 'planId' in value && 'reviewId' in value;
   const id = 'id' in value && typeof value.id === 'string' && 'content' in value ? value.id : '';

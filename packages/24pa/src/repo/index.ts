@@ -44,60 +44,11 @@ import { ActionRefusalRepo } from './action-refusal.js';
 import { WorkInputRepo } from './work-input.js';
 import { RunLaunchRepo } from './run-launch.js';
 
-export interface Repos {
-  weixin: WeixinRepo;
-  workPlanning: WorkPlanningRepo;
-  backups: BackupRepo;
-  modelBudget: ModelBudgetRepo;
-  inbox: InboxRepo;
-  workItems: WorkItemRepo;
-  operations: ActionOperationRepo;
-  outbox: OutboxRepo;
-  bindings: BindingRepo;
-  workspaceState: WorkspaceStateRepo;
-  memos: MemoRepo;
-  messageRoutes: MessageRouteRepo;
-  tasks: TaskRepo;
-  projects: ProjectRepo;
-  projectDiscussions: ProjectDiscussionRepo;
-  projectMeetings: ProjectMeetingRepo;
-  calendar: CalendarRepo;
-  reminders: ReminderRepo;
-  notes: NoteRepo;
-  reviewReminders: ReviewReminderRepo;
-  outreach: OutreachRepo;
-  taskTemplates: TaskTemplateRepo;
-  waiting: WaitingRepo;
-  digests: DigestRepo;
-  minutes: MinutesRepo;
-  maintenance: MaintenanceRepo;
-  health: HealthRepo;
-  skills: SkillRepo;
-  skillRuns: SkillRunRepo;
-  runControls: RunControlRepo;
-  taskPlans: TaskPlanRepo;
-  planTriggers: PlanTriggerRepo;
-  planResults: PlanResultRepo;
-  runHistory: RunHistoryRepo;
-  workerRuns: WorkerRunRepo;
-  workControls: WorkControlRepo;
-  runDiagnostics: RunDiagnosticRepo;
-  sources: SourceRepo;
-  sourceProjection: SourceProjectionRepo;
-  triggerEvents: TriggerEventRepo;
-  routingEvals: RoutingEvalRepo;
-  routingItems: RoutingItemRepo;
-  routingDecisions: RoutingDecisionRepo;
-  routingReceipts: RoutingReceiptRepo;
-  workMandates: WorkMandateRepo;
-  triggerDispositions: TriggerDispositionRepo;
-  /** The business actions work items were refused, each with its reason (#350). */
-  actionRefusals: ActionRefusalRepo;
-  workInputs: WorkInputRepo;
-  runLaunches: RunLaunchRepo;
-}
+/** The set of stores follows the workspace factory. Consumers can request just the stores they use. */
+type WorkspaceStores = ReturnType<typeof createRepos>;
+export type Repos<K extends keyof WorkspaceStores = keyof WorkspaceStores> = Pick<WorkspaceStores, K>;
 
-export function createRepos(db: PaDb, registry?: SourceRegistry): Repos {
+export function createRepos(db: PaDb, registry?: SourceRegistry) {
   return {
     weixin: new WeixinRepo(db),
     workPlanning: new WorkPlanningRepo(db, registry),
@@ -145,6 +96,7 @@ export function createRepos(db: PaDb, registry?: SourceRegistry): Repos {
     routingReceipts: new RoutingReceiptRepo(db),
     workMandates: new WorkMandateRepo(db),
     triggerDispositions: new TriggerDispositionRepo(db),
+    /** The business actions work items were refused, each with its reason (#350). */
     actionRefusals: new ActionRefusalRepo(db),
     workInputs: new WorkInputRepo(db),
     runLaunches: new RunLaunchRepo(db),

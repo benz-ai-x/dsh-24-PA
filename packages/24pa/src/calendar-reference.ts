@@ -9,7 +9,7 @@ import { calendarObservation } from './source-calendar-version.js';
 import { effectiveSources } from './source-config.js';
 import type { SourceTarget } from './source-registry.js';
 import { frozenTarget } from './source-write-proof.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 import { authorizeWorkAction } from './work-authorization.js';
 
 /** A new grant can refer to one previously verified calendar object. Its original operation,
@@ -65,7 +65,7 @@ async function verifiedTarget(context: Context, item: WorkItemRow, mandate: Work
   const verdict = authorizeWorkAction({ action, args: { sourceId: target.sourceId }, mandate, owner: item.owner_input ?? null,
     decisionId: item.decision_id, mandateState: item.mandate_state, registrations: [registration], sources: effectiveSources(config) });
   if (!verdict.allowed || !params.request._authorization || !isDeepStrictEqual(verdict.args._authorization, params.request._authorization)
-    || params.requestHash !== taskPlanFingerprint(params.request) || params.mandateId !== mandate.id || params.decisionId !== mandate.decisionId
+    || params.requestHash !== jsonFingerprint(params.request) || params.mandateId !== mandate.id || params.decisionId !== mandate.decisionId
     || !isDeepStrictEqual(params.ownerInput, item.owner_input) || !isDeepStrictEqual(params.basis, grant.basis)) throw uncertain();
   const request = { action, ...params.request };
   if (!isDeepStrictEqual(request, bindCalendarInstruction(instruction, request, reference?.eventId))

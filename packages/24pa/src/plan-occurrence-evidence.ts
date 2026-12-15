@@ -3,7 +3,7 @@ import { planDecisionId, planTriggerId, type PlanDecision, type PlanTriggerRow }
 import { scheduleGeneration } from './digest-trigger.js';
 import { scheduleReminders } from './schedule-message.js';
 import { firstSend, MORNING_APPLICATION } from './skill-app-draft.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 
 export interface PlanOccurrenceEvidence {
   triggerId: string | null; planId: string | null; source: 'schedule' | 'manual' | 'rerun' | null;
@@ -41,13 +41,13 @@ function nativeMessage(trigger: PlanTriggerRow) {
 }
 
 function matchesSnapshot(trigger: PlanTriggerRow, run: SkillRunRow) {
-  if (taskPlanFingerprint([trigger.id, run.snapshot]) === run.request_hash) return true;
+  if (jsonFingerprint([trigger.id, run.snapshot]) === run.request_hash) return true;
   const prior = run.snapshot.continuation;
   if (trigger.snapshot.decision || !prior) return false;
   // Historical reruns hashed the in-memory Date columns of each tool call
   // as empty objects. Only these two columns had that representation.
   const runs = prior.runs.map(row => ({ ...row, calls: row.calls.map(call => ({ ...call, created_at: {}, updated_at: {} })) }));
-  return taskPlanFingerprint([trigger.id, { ...run.snapshot, continuation: { ...prior, runs } }]) === run.request_hash;
+  return jsonFingerprint([trigger.id, { ...run.snapshot, continuation: { ...prior, runs } }]) === run.request_hash;
 }
 
 export function matchesRun(row: PlanTriggerRow, run: SkillRunRow) {
@@ -57,7 +57,7 @@ export function matchesRun(row: PlanTriggerRow, run: SkillRunRow) {
     && plan.generation === row.generation && run.triggered_at?.toISOString() === snapshot.triggeredAt
     && (run.snapshot.continuation ? row.source === 'manual' : plan.triggeredAt === snapshot.triggeredAt)
     && matchesSnapshot(row, run)
-    && taskPlanFingerprint([plan.configuration, plan.authorization]) === taskPlanFingerprint([snapshot.configuration, snapshot.authorization])
+    && jsonFingerprint([plan.configuration, plan.authorization]) === jsonFingerprint([snapshot.configuration, snapshot.authorization])
     && skill?.id === plan.configuration?.skillId && skill?.id === (run.snapshot.provider ? run.skill_id : `managed:${run.skill_id}`)
     && skill.versionId === run.version_id && skill.packageHash === run.snapshot.package?.hash
     && (!snapshot.decision || (snapshot.decision.workItemId === run.work_item_id
@@ -73,13 +73,13 @@ export function matchesPlanDecision(trigger: PlanTriggerRow, workspaceId: string
     && (run_id ? ['queued', 'started', 'skipped'].includes(trigger.status) : decision.kind === trigger.status)
     && (decision.kind !== 'accepted' || !!decision.verifiedAt && (decision.authorization !== null || !!decision.fromRunId))
     && decision.origin === (source === 'schedule' ? 'schedule.occurred' : 'manual.requested')
-    && !!snapshot.configuration && decision.configurationHash === taskPlanFingerprint(snapshot.configuration)
+    && !!snapshot.configuration && decision.configurationHash === jsonFingerprint(snapshot.configuration)
     && (source === 'schedule' ? occurrence === snapshot.triggeredAt : generation === `manual:${occurrence}`);
 }
 
 /** Project the original choice and the independently recorded disposition.
  * Neither a missing snapshot nor a mismatched link can be filled from the current plan. */
-export async function planEvidence(repos: Repos, row: PlanTriggerRow | SkillRunRow): Promise<PlanOccurrenceEvidence> {
+export async function planEvidence(repos: Repos<'planTriggers' | 'skillRuns' | 'workItems'>, row: PlanTriggerRow | SkillRunRow): Promise<PlanOccurrenceEvidence> {
   const trigger = 'request_id' in row ? await repos.planTriggers.get(row.request_id) : row;
   const summary: PlanOccurrenceEvidence = {
     triggerId: null, planId: null, source: null, generation: null, status: null, messageId: null,
@@ -152,7 +152,7 @@ export async function planEvidence(repos: Repos, row: PlanTriggerRow | SkillRunR
   summary.runStatus = run.status; summary.deliveryStatus = run.delivery_status;
   if (run.status === 'completed') {
     const outcome = await repos.planTriggers.outcome(run.id);
-    const hash = taskPlanFingerprint(run.result ?? '');
+    const hash = jsonFingerprint(run.result ?? '');
     if (!outcome) missing.push('尚无可核对的结果回执。');
     else if (outcome.status !== 'completed' || outcome.plan_id !== plan_id || outcome.result_hash !== hash)
       missing.push('结果与原运行不符。');

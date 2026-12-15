@@ -24,7 +24,7 @@ export interface MeetingReference {
 export interface MeetingContext {
   workspaceId: string;
   owner: string;
-  repos: Repos;
+  repos: Repos<'memos' | 'minutes' | 'notes' | 'sourceProjection'>;
   registry: SourceRegistry;
   canRead?: (source: MaterialSource) => boolean | Promise<boolean>;
 }
@@ -37,7 +37,7 @@ export function meetingNoteId(minutesId: string) {
   return 'N-M' + sha256Hex(minutesId).slice(0, 20);
 }
 
-async function original(repos: Repos, minutesId: string) {
+async function original(repos: Repos<'memos' | 'minutes'>, minutesId: string) {
   const minutes = await repos.minutes.get(minutesId);
   const memo = minutes?.memo_id && await repos.memos.get(minutes.memo_id);
   if (!minutes || !memo || !minutes.work_item_id || minutes.work_item_id !== memo.work_item_id
@@ -54,7 +54,7 @@ function minutesFingerprint(minutes: MinutesRow, candidateIds: string[]) {
   return materialFingerprint({ id, work_item_id, memo_id, event_id, topic, candidates, candidateIds });
 }
 
-async function checkOriginal(repos: Repos, owner: string, source: MaterialSource) {
+async function checkOriginal(repos: Repos<'memos' | 'minutes'>, owner: string, source: MaterialSource) {
   if (source.kind !== 'meeting-minutes' || !source.minutesId || !owner || source.ownerOpenId !== owner) throw new Error(missingMinutes);
   const { minutes, memo } = await original(repos, source.minutesId);
   const ids = source.candidateIds;
@@ -86,7 +86,7 @@ export function checkMeetingCandidates(candidates: NoteCandidate[], originalText
 
 /** Called under the note lock only after the existing minutes operation has
  * succeeded. An interrupted initialization can resume without replacing edits. */
-export async function collectMeetingMinutes(repos: Repos, owner: string, minutesId: string) {
+export async function collectMeetingMinutes(repos: Repos<'memos' | 'minutes' | 'notes'>, owner: string, minutesId: string) {
   const noteId = meetingNoteId(minutesId), { notes } = repos;
   const existing = await notes.getNote(noteId);
   if (existing && existing.origin !== 'meeting-minutes') throw new Error('笔记编号已有其他来源。');
@@ -122,7 +122,7 @@ export async function collectMeetingMinutes(repos: Repos, owner: string, minutes
 
 // A review document and the saved memo it quotes are two different documents.
 // Read the latter only during explicit publication or bounded trust checks.
-export async function verifyMinutesDocument(repos: Repos, owner: string, source: MaterialSource, reader: NoteDocumentReader) {
+export async function verifyMinutesDocument(repos: Repos<'memos' | 'minutes'>, owner: string, source: MaterialSource, reader: NoteDocumentReader) {
   const { memo } = await checkOriginal(repos, owner, source);
   if (!memo.doc_id) return; // Local demo: there was never a platform document.
   if (!memo.doc_revision) throw new Error(missingMinutes);

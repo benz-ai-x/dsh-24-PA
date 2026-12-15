@@ -5,7 +5,7 @@ import type { RoutingDecisionRow } from './repo/routing-decision.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { WorkerInputRow } from './repo/worker-run.js';
 import type { WorkItemRow } from './repo/work.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 
 const short = (value: string) => value.slice(0, 24);
 
@@ -47,7 +47,7 @@ export class WorkHandback {
     /** Who hands it back: the run that holds it, or the fact that the run ended without ever reading it (#352). */
     code?: 'executor' | 'ended_unread' }):
     Promise<{ decision: RoutingDecisionRow; repeated: boolean }> {
-    const { trigger, workItem } = input, decisionId = `decision-${short(taskPlanFingerprint([trigger.id, workItem.id, 'handback']))}`;
+    const { trigger, workItem } = input, decisionId = `decision-${short(jsonFingerprint([trigger.id, workItem.id, 'handback']))}`;
     return this.deps.db.withTransaction(async tx => {
       const { routingDecisions, triggerDispositions } = this.deps.repos;
       const prior = await routingDecisions.get(decisionId, tx);
@@ -61,7 +61,7 @@ export class WorkHandback {
         kind: 'handback', reason_code: input.code ?? 'executor', work_item_id: workItem.id, mandate_id: workItem.mandate_id ?? null, route_note: input.reason,
       }, tx);
       await triggerDispositions.record({
-        id: `disposition-${short(taskPlanFingerprint([decisionId, 'handback', trigger.id]))}`, trigger_id: trigger.id,
+        id: `disposition-${short(jsonFingerprint([decisionId, 'handback', trigger.id]))}`, trigger_id: trigger.id,
         decision_item_id: attach.decision_item_id, kind: 'handback', decision_id: decisionId, work_item_id: workItem.id,
       }, tx);
       return { decision, repeated: false };

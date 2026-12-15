@@ -1,3 +1,4 @@
+import type { TaskPlanEngine } from './task-plan-engine.js';
 import { planEvidence } from './plan-occurrence-evidence.js';
 import type { Repos } from './repo.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
@@ -202,6 +203,13 @@ export class TaskPlanService {
     const context = this.context(input.workspaceBinding), row = await this.required(context, input.id);
     return this.migration.preview(context, row, input);
   }
+  async submit(input: Record<string, unknown>, engine: Pick<TaskPlanEngine, 'runNow' | 'invalidateRecovery'>) {
+    if (input.op === 'run') return engine.runNow(input);
+    const result = await this.change(input);
+    if (input.op === 'migrate') engine.invalidateRecovery();
+    return result;
+  }
+
   async change(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding);
     if (typeof input.requestId !== 'string' || !/^[a-zA-Z0-9-]{16,100}$/.test(input.requestId)) throw new Error('缺少有效的计划操作标识。');

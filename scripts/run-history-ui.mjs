@@ -35,7 +35,7 @@ try {
   await repos.workerRuns.giveUp(givenUp.active_worker_run_id, '宿主里没有留下这次运行的原会话。这次启动已放弃，未执行任何动作；已另行启动。');
   await repos.workItems.update(givenUp.id, { status: 'completed', progress: '执行已结束，结果已保存' });
   const refused = await begun('pa24-work-memo-ui-refused', '汇总本周待办');
-  await repos.workerRuns.rejected(refused.id, '宿主明确未接纳输入');
+  await db.withTransaction(tx => repos.workerRuns.rejected(refused.id, '宿主明确未接纳输入', tx));
   await repos.workItems.update(refused.id, { status: 'failed', progress: '宿主未接纳输入' });
   const events = (await db.query('select w.title, r.status, r.stop_reason from pa24.worker_run r join pa24.work_item w on w.id = r.work_item_id order by r.created_at')).rows;
   console.log(JSON.stringify({ url: host.url, root, workspace, boundary: true, platform: 'local stubs only; no external account writes',

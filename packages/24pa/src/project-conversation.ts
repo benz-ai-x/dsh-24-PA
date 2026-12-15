@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { absoluteInstant } from './calendar-time.js';
 import type { MeetingContext } from './meeting-material.js';
+import type { Repos } from './repo.js';
 import type { DiscussionDecision, DiscussionQuote, DiscussionSelection } from './repo/project-discussion.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
 import { discussionMaterial, readQuote, selectQuote } from './project-material.js';
@@ -9,6 +10,7 @@ import { hash } from './util.js';
 type Args = Record<string, unknown>;
 type Material = Awaited<ReturnType<typeof discussionMaterial>>;
 interface Context extends MeetingContext {
+  repos: MeetingContext['repos'] & Repos<'projects' | 'projectDiscussions'>;
   binding: string;
   sessionId: string;
   authority: string;
@@ -73,7 +75,7 @@ function references(material: Material, selected: DiscussionSelection) {
     participants: selected.participants.map(mention), commitments: selected.commitments.map(mention) };
 }
 
-async function project(ctx: MeetingContext, id: string) {
+async function project(ctx: { repos: Repos<'projects'> }, id: string) {
   const row = await ctx.repos.projects.get(id);
   if (!row) throw new Error('未找到此项目，请按名称重新查找。');
   return { projectId: row.id, name: row.name, goal: row.goal };

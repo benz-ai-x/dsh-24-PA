@@ -9,7 +9,7 @@ import { taskFingerprint } from './task-lifecycle.js';
 import { isoDate } from './util.js';
 
 interface ProjectTaskContext {
-  repos: Repos;
+  repos: Repos<'operations' | 'projects' | 'sourceProjection'>;
   registry: SourceRegistry;
   todos: SourceTodo;
 }

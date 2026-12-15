@@ -11,7 +11,7 @@ export class SkillRunTemplates {
     private readonly control: <T>(work: () => Promise<T>) => Promise<T>,
     private readonly diagnostic?: (runId: string, phase: string, error: unknown) => Promise<void>) {}
 
-  start(run: SkillRunRow, repos: Repos): Promise<void> {
+  start(run: SkillRunRow, repos: Repos<'runControls' | 'skillRuns'>): Promise<void> {
     const abort = new AbortController();
     const done = this.execute(run, repos, abort).finally(() => this.active.delete(run.id));
     this.active.set(run.id, { abort, done });
@@ -26,7 +26,7 @@ export class SkillRunTemplates {
   }
   dispose(): void { for (const current of this.active.values()) current.abort.abort(new Error('工作区运行已结束。')); }
 
-  private async execute(run: SkillRunRow, repos: Repos, abort: AbortController): Promise<void> {
+  private async execute(run: SkillRunRow, repos: Repos<'runControls' | 'skillRuns'>, abort: AbortController): Promise<void> {
     const key = 'template', started = Date.now();
     const initial = await repos.runControls.change(run.id, state => {
       recordRunStep(state, key, 'start', started); beginRunAttempt(state, started);

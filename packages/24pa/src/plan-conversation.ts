@@ -11,7 +11,7 @@ import { taskPlanTimeZone } from './task-plan.js';
 
 export class WeixinPlanRefusal extends Error {}
 
-interface ConversationContext { binding: string; authority: string; repos: Repos }
+interface ConversationContext { binding: string; authority: string; repos: Repos<'digests' | 'taskPlans'> }
 interface Preview {
   id: string; binding: string; authority: string; parent: string; source: WorkOwnerInput; expires: number;
   input: Record<string, unknown>; value: { fingerprint: string; firstAt?: string; revision?: number; authorization?: TaskPlanAuthorization | null }; create: boolean;

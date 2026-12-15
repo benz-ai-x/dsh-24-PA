@@ -17,7 +17,7 @@ function identity(title: string, tasklist: string, zone: string, schedule: any):
 /** One module owns the template and its occurrence chain, including recovery. */
 export class TaskTemplates {
   constructor(private readonly deps: {
-    repos(): Repos; zone(): string; tasklist(): string; available(): boolean;
+    repos(): Repos<'operations' | 'taskTemplates' | 'tasks'>; zone(): string; tasklist(): string; available(): boolean;
     gate<T>(work: () => Promise<T>): Promise<T>;
     operations: ExternalOperations;
     createRemote(title: string, tasklist: string, operationId: string): Promise<{ data: any }>;

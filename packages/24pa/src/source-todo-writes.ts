@@ -11,7 +11,7 @@ import type { Repos, WorkItemRow, ActionOperationRow } from './repo.js';
 import { sourceObjectId, type ObservedSourceItem } from './repo/source-projection.js';
 import { ExternalOperations, isCandidateOperation } from './external-operations.js';
 import { isDeepStrictEqual } from 'node:util';
-import { hash, text } from './util.js';
+import { hash, jsonFingerprint, sortedJson, text } from './util.js';
 import { wecomWallTime } from './wecom.js';
 import { taskFingerprint } from './task-lifecycle.js';
 import { desktopTodoAllowed, isDesktopWork } from './desktop-work.js';
@@ -23,7 +23,7 @@ interface TodoWritesDeps {
   registry: SourceRegistry;
   todos: SourceTodo;
   reader: SourceTodoReader;
-  repos(): Repos;
+  repos(): Repos<'operations' | 'projects' | 'sourceProjection' | 'sources' | 'tasks'>;
   external: ExternalOperations;
   lark(args: string[]): Promise<{ data: any }>;
   wecom(args: string[]): Promise<{ data: any }>;
@@ -34,10 +34,6 @@ const unknown = (message: string): Error => Object.assign(new Error(message), { 
 const query = { from: null, to: null };
 const fields = ['sourceId', 'company', 'project', 'channel', 'taskId', 'guid', 'objectId', 'tasklistId', '_tasklistId', 'summary', 'description', 'due',
   'assigneeIds', 'effect', 'instruction', '_instruction', 'reason', 'plannedAt', 'estimateMinutes', 'projectId', 'opSuffix', '_authorization', '_sourceTarget'];
-function canonical(value: any): any {
-  return Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
-    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-}
 export function todoDue(value: unknown, zone: string) {
   if (value === null || value === '' || value === undefined) return { dueAt: null, dueDate: null, dueHasTime: false };
   const input = String(value);
@@ -128,7 +124,7 @@ export class SourceTodoWrites {
       args = structuredClone(args);
     }
     const request = SourceTodoWrites.request(args);
-    const requestHash = hash(JSON.stringify(canonical(request)));
+    const requestHash = jsonFingerprint(request);
     const override = guard?.operationId ?? (args._operationId ? String(args._operationId) : null);
     let id = override ?? `source-todo:${kind}:${item.id}:${requestHash}`;
     return this.deps.gate(`source-todo-intent:${override ?? item.id}`, async () => {
@@ -150,7 +146,7 @@ export class SourceTodoWrites {
           || !isDeepStrictEqual(p.request._sourceTarget, p.sourceTarget)
           || !isDeepStrictEqual(p.values, SourceTodoWrites.values(kind, args, p.sourceTarget, p.timeZone))
           || p.projectId != null || (kind === 'complete' && p.effect !== (args.effect ?? (p.channel === 'wecom' ? 'self' : 'whole')))
-          || p.requestHash !== hash(JSON.stringify(canonical(pinned))) || p.requestHash !== hash(JSON.stringify(canonical(p.request)))
+          || p.requestHash !== jsonFingerprint(pinned) || p.requestHash !== jsonFingerprint(p.request)
           || (kind !== 'create' && (p.guid !== args.guid || p.before?.nativeId !== p.guid
             || todoObservation(p.sourceTarget, p.before).version !== guard.expectedVersion))) {
           throw unknown('原待办操作与本次交办、授权、对象版本或请求不符，请核对原回执。');
@@ -198,11 +194,11 @@ export class SourceTodoWrites {
     if (saved.sourceContract !== 1 || !saved.sourceTarget || !saved.request) return false;
     const target = saved.sourceTarget as SourceTarget;
     if (args.channel && args.channel !== target.platform) return false;
-    if (args._sourceTarget && JSON.stringify(canonical(args._sourceTarget)) !== JSON.stringify(canonical(target))) return false;
+    if (args._sourceTarget && sortedJson(args._sourceTarget) !== sortedJson(target)) return false;
     if (args.sourceId !== undefined && args.sourceId !== target.sourceId && args.sourceId !== saved.sourceName) return false;
     if (['company', 'project', 'opSuffix', 'projectId'].some(key => args[key] !== saved.request[key])) return false;
     if (args._authorization !== undefined || saved.request._authorization !== undefined) {
-      if (JSON.stringify(canonical(args._authorization)) !== JSON.stringify(canonical(saved.request._authorization))) return false;
+      if (sortedJson(args._authorization) !== sortedJson(saved.request._authorization)) return false;
     }
     if ((args.tasklistId ?? args._tasklistId) !== undefined && (args.tasklistId ?? args._tasklistId) !== target.resource.id) return false;
     if (saved.kind !== 'create' && String(args.guid ?? args.taskId ?? args.objectId ?? '') !== String(saved.request.guid ?? saved.request.taskId ?? saved.request.objectId ?? '')) return false;
@@ -212,7 +208,7 @@ export class SourceTodoWrites {
       // Added wording is not a new business operation or permission to replay
       // an uncertain write. Explicit candidate authorization is checked above.
       delete normalized.instruction; delete original.instruction;
-      return JSON.stringify(canonical(normalized)) === JSON.stringify(canonical(original));
+      return sortedJson(normalized) === sortedJson(original);
     } catch { return false; }
   }
 
@@ -460,7 +456,7 @@ export class SourceTodoWrites {
     const differences: string[] = [];
     if (params.summary !== undefined && params.summary !== observed.body.summary) differences.push('标题与请求不符');
     if (params.description !== undefined && params.description !== observed.body.description) differences.push('描述与请求不符');
-    if (params.due && JSON.stringify(canonical(params.due)) !== JSON.stringify(canonical({ dueAt: observed.body.dueAt, dueDate: observed.body.dueDate, dueHasTime: observed.body.dueHasTime }))) differences.push('截止时间或精度与请求不符');
+    if (params.due && sortedJson(params.due) !== sortedJson({ dueAt: observed.body.dueAt, dueDate: observed.body.dueDate, dueHasTime: observed.body.dueHasTime })) differences.push('截止时间或精度与请求不符');
     if (params.assigneeIds?.some((expected: string) => !(observed.body.assignees as TodoPerson[] ?? []).some(person => person.id === expected && activeTodoPerson(person)))) differences.push('请求的负责人未在原对象中落实，请沿该对象补齐分派');
     if (kind === 'complete' && (params.effect === 'whole' ? observed.body.status !== 'completed' : !['finished', 'completed'].includes(String(observed.body.ownerStatus)))) differences.push('所选完成范围尚未在原平台读回确认');
     if (kind === 'cancel' && (params.effect === 'whole' ? observed.body.status !== 'canceled' : observed.body.ownerStatus !== 'removed')) differences.push('删除或退出影响尚未在原平台读回确认');

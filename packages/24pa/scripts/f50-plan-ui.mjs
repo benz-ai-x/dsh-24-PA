@@ -14,7 +14,7 @@ await serveUiSession('pa24-f50-ui', async ({ root, workspace, start }) => {
   const host = await start({ PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: 'cli_test_app', PA24_FEISHU_APP_SECRET: 'fixture', PATH: root + ':' + process.env.PATH, DEEPSEEK_API_KEY: 'test-key', DEEPSEEK_BASE_URL: 'http://127.0.0.1:9' });
   const ready = await host.waitUntil(s => s.workspace?.config && s.transport?.connected), binding = ready.workspaceBinding;
   const legacy = await seedLegacyPlan(host, null, { kind: 'weekly', title: '原有语音周报', voice: true, time: '09:00:00', timeZone: 'Asia/Tokyo', weekdays: [2, 6] });
-  await host.api('action', { type: 'digest.run-now', planId: legacy.id });
+  await host.api('action', { type: 'digest.run-now', workspaceBinding: binding, planId: legacy.id });
   const draft = await host.api('plans.draft', { preset: 'morning', workspaceBinding: binding });
   await host.api('action', { type: 'plan.change', op: 'save', ...draft.form, workspaceBinding: binding, requestId: randomUUID(), delivery: { ...draft.form.delivery, voice: true } });
   return { url: host.url, binding, legacyId: legacy.id };

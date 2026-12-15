@@ -2,6 +2,7 @@
 // tests hit the same interface the browser does (replace the old tautology
 // guard that only checked the table contains its own strings).
 import { describe, expect, it } from 'vitest';
+import { fixture } from '../helpers/runtime.mjs';
 import { PANEL_RPC, action, registerPanel } from '../../lib/panel.js';
 
 const fakeRuntime = overrides => ({
@@ -43,8 +44,23 @@ describe('面板动作注册表（arch-2 seam 直测）', () => {
   it('payload 经 handler 传达到 runtime（空 planId 如实转发）', async () => {
     const calls = [];
     const rt = fakeRuntime({ digestRunNow: async planId => { calls.push(planId); return {}; } });
-    await action(rt, { type: PANEL_RPC.actions.digestRunNow });
+    await action(rt, { type: PANEL_RPC.actions.digestRunNow, workspaceBinding: 'current' });
     expect(calls).toEqual(['']);
+  });
+
+  it('旧计划读回与修改核对工作区，同名计划不能跨工作区操作', async () => {
+    const f = await fixture();
+    try {
+      await f.rt.bind(await f.workspace('one', { storage: 'sqlite' }));
+      const { workspaceBinding } = await f.rt.digestPlans();
+      await f.rt.bind(await f.workspace('two', { storage: 'sqlite' }));
+      await expect(f.rt.digestPlans(workspaceBinding)).rejects.toThrow(/工作区已切换/);
+      const { digestRunNow, digestReschedule, digestSetSkill, digestSetVoice } = PANEL_RPC.actions;
+      for (const type of [digestRunNow, digestReschedule, digestSetSkill, digestSetVoice]) {
+        await expect(action(f.rt, { type, planId: 'morning' })).rejects.toThrow(/缺少工作区绑定/);
+        await expect(action(f.rt, { type, planId: 'morning', workspaceBinding })).rejects.toThrow(/工作区已切换/);
+      }
+    } finally { await f.cleanup(); }
   });
 
   it('sources RPC 传递 workspaceBinding 并返回同一绑定', async () => {

@@ -10,7 +10,7 @@ import { scheduleGeneration } from './digest-trigger.js';
 import { scheduleReminders, remainingScheduleMessage, type NativeReminder } from './schedule-message.js';
 import { canceledInputIds } from './host-turn.js';
 
-interface PlanEngineContext { binding: string; cwd: string; sessionId: string; repos: Repos }
+interface PlanEngineContext { binding: string; cwd: string; sessionId: string; repos: Repos<'planTriggers' | 'skillRuns' | 'taskPlans' | 'workPlanning'> }
 interface PlanEngineDeps {
   context(): PlanEngineContext | null;
   skills: SkillRuns;

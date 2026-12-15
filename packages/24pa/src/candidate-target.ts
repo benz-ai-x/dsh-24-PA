@@ -42,7 +42,7 @@ export function noteRequest(input: NoteOperation) {
 /** Called inside a single SQLite transaction after preparation, before the
  * external handler can claim or dispatch the write. Conflicts roll back both
  * records. Never let a rejected parameter reserve the candidate. */
-export async function registerNoteAction(repos: Repos, input: NoteOperation, request: ReturnType<typeof noteRequest>) {
+export async function registerNoteAction(repos: Repos<'notes' | 'operations'>, input: NoteOperation, request: ReturnType<typeof noteRequest>) {
   const authorization = request._authorization;
   const { noteId, candidateId, versionId, parametersFingerprint, destination } = authorization;
   const parameters = candidateParameters(request);
@@ -76,7 +76,7 @@ export function candidateFingerprint(parameters: Record<string, unknown>, destin
 
 /** A read of the candidate never initiates a platform probe. The cached
  * evidence is only a preview. The bound handler rechecks before execution. */
-export async function candidatePreview(repos: Repos, sources: CandidateSources, parameters: Record<string, unknown>) {
+export async function candidatePreview(repos: Repos<'sources'>, sources: CandidateSources, parameters: Record<string, unknown>) {
   const { config, entries } = await sources.registry.list();
   let source;
   try {

@@ -11,7 +11,7 @@ export interface DispatchBasis {
 
 /** Null for an item the direct path admitted. A dispatched item without these is damaged data: it is not
  * started on the Lead's word alone. */
-export async function dispatchBasis(repos: Repos, item: WorkItemRow): Promise<DispatchBasis | null> {
+export async function dispatchBasis(repos: Repos<'routingDecisions' | 'workMandates'>, item: WorkItemRow): Promise<DispatchBasis | null> {
   if (!item.decision_id) return null;
   const mandate = await repos.workMandates.forWork(item.id);
   const decision = await repos.routingDecisions.get(item.decision_id);

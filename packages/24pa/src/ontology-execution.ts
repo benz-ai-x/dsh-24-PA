@@ -2,7 +2,7 @@ import type { OutboxRow, SkillRunRow } from './repo.js';
 import type { PlanNotice, PlanDelivery } from './repo/plan-result.js';
 import { fallbackGroup, fallbackKey, matchesStandIn } from './plan-fallback.js';
 import { planEvidence } from './plan-occurrence-evidence.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 import { sameWeixinIdentity } from './weixin-protocol.js';
 import { assertSourceRead, matchesOperationSource } from './ontology-sources.js';
 import { type LedgerContext, type projection, required } from './ontology-projection.js';
@@ -90,7 +90,7 @@ async function matchesDelivery(ctx: LedgerContext, run: SkillRunRow, notice: Pla
   const { repos, db } = ctx, plan = run.snapshot.plan, target = notice.destination, association = row.association;
   if (!plan || !target || run.plan_id !== plan.id || notice.plan_id !== plan.id || notice.run_id !== run.id
     || notice.status !== 'queued' || d.notice_id !== notice.id || d.run_id !== run.id || d.outbox_id !== row.id
-    || d.component !== row.kind || taskPlanFingerprint(target) !== taskPlanFingerprint(plan.authorization.delivery)
+    || d.component !== row.kind || jsonFingerprint(target) !== jsonFingerprint(plan.authorization.delivery)
     || target.channel !== plan.configuration.delivery.channel) return false;
   const key = `${notice.id}:${d.component}`;
   if (target.channel !== 'weixin') return !d.fallback_for_outbox_id && row.channel === target.channel && row.target === target.target
@@ -135,7 +135,7 @@ async function planRun(ctx: LedgerContext, { ref, view, link }: View, run: Skill
     join pa24.skill_run_session s on o.work_item_id = s.session_id where s.run_id = $1`, [run.id]);
   for (const op of operations.rows) link('operation', 'operation', op.id, op.created_at);
   for (const notice of await repos.planResults.inspect(run.id)) {
-    if (notice.plan_id !== run.plan_id || taskPlanFingerprint(notice.destination) !== taskPlanFingerprint(run.snapshot.plan!.authorization.delivery)) {
+    if (notice.plan_id !== run.plan_id || jsonFingerprint(notice.destination) !== jsonFingerprint(run.snapshot.plan!.authorization.delivery)) {
       view.missing.push('通知与原运行不符。'); continue;
     }
     view.evidence.push({ source: ref, fact: 'planNotice', observedAt: notice.created_at.toISOString(),

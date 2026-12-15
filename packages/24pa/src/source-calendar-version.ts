@@ -1,7 +1,6 @@
 import type { ObservedSourceItem } from './repo/source-projection.js';
 import type { SourceTarget } from './source-registry.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
-import { hash } from './util.js';
+import { hash, jsonFingerprint } from './util.js';
 
 /** The first verified read of one operation. A later query must not move this baseline. */
 export interface CalendarObservation {
@@ -32,7 +31,7 @@ export function calendarReminderMinutes(platform: SourceTarget['platform'], raw:
  * receipts. API page order and object key order are irrelevant. Unknown membership is not empty. */
 export function calendarDetailsHash(raw: Record<string, any>, participants: string[] | null): string | null {
   if (!participants) return null;
-  return taskPlanFingerprint([
+  return jsonFingerprint([
     participants.sort(), raw.event_organizer?.user_id, raw.organizer_id, raw.creator, raw.creator_userid,
     raw.location, raw.description, raw.meeting_room_id, raw.vchat, raw.video_meeting, raw.meeting_id,
     raw.attendee_ability, raw.visibility, raw.recurrence, raw.repeat_rule,

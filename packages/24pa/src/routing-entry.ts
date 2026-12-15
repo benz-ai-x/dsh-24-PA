@@ -10,7 +10,7 @@ import type { WorkRouter } from './work-router.js';
 import { WorkAttach } from './work-attach.js';
 import { WorkHandback } from './work-handback.js';
 import { handbackNote, unavailableText } from './prompts.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 import { wordCount } from './word-count.js';
 
 /** The most a merged acceptance receipt may run to. */
@@ -59,7 +59,7 @@ export class ReceiptBook {
     if (!receipt) {
       const trigger = (await triggerEvents.get(turn.triggerId, tx))!;
       receipt = await routingReceipts.open({
-        id: `receipt-${short(taskPlanFingerprint([turn.inboxEventId, turn.turn]))}`, inbox_event_id: turn.inboxEventId, trigger_id: trigger.id, eval_id: turn.evalId,
+        id: `receipt-${short(jsonFingerprint([turn.inboxEventId, turn.turn]))}`, inbox_event_id: turn.inboxEventId, trigger_id: trigger.id, eval_id: turn.evalId,
         turn: turn.turn, lead_session_id: trigger.session_id, channel: trigger.source, delivery_identity: trigger.source_identity,
         binding_generation: trigger.binding_generation, outbox_key: outboxKey,
       }, tx);
@@ -369,7 +369,7 @@ export class RoutingEntry {
     const latest = (await this.handback.ofTrigger(trigger.id)).at(-1);
     if (!latest?.decision_item_id || !latest.work_item_id) return;
     // On record once per handback it follows.
-    const id = `disposition-${short(taskPlanFingerprint([latest.id, 'reevaluated']))}`;
+    const id = `disposition-${short(jsonFingerprint([latest.id, 'reevaluated']))}`;
     if (!(await triggerDispositions.ofTrigger(trigger.id)).some(disposition => disposition.id === id)) {
       await triggerDispositions.record({ id, trigger_id: trigger.id, decision_item_id: latest.decision_item_id, kind: 'reevaluated',
         decision_id: latest.id, work_item_id: latest.work_item_id }, this.deps.db);

@@ -2,7 +2,7 @@ import type { PaConfig } from './config.js';
 import type { SourceRegistry, SourceTarget, SourceIdentity } from './source-registry.js';
 import { effectiveSources } from './source-config.js';
 import type { HealthRepo } from './repo/health.js';
-import { hash } from './util.js';
+import { hash, jsonFingerprint } from './util.js';
 import { wecomWallTime } from './wecom.js';
 import { redactDiagnostic } from './diagnostic-redaction.js';
 
@@ -15,9 +15,6 @@ interface TestDeps {
   sanitize?<T>(value: T): T;
 }
 const unknown = (message: string) => Object.assign(new Error(message), { outcome: 'unknown' });
-const canonical = (value: any): any => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
-  ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-const fingerprint = (value: unknown) => hash(JSON.stringify(canonical(value)));
 
 /** Deliberate diagnostic writes have their own durable intent and fixed targets.
  * They never run during inspection, never retry an unknown result, and never
@@ -48,13 +45,13 @@ export class ConnectionTests {
       description: action === 'source.create' ? domain === 'calendar' ? '创建一条带唯一测试标识的五分钟个人日程，不邀请他人、不设置提醒；不改变已有日程。' : '创建一项带唯一测试标识的本人测试待办，无截止提醒；不修改已有待办。' : '只向已核验主人发送一条明确标为测试的文字消息。',
       cost: '不调用模型；平台或网络可能按账号套餐收费，本地不掌握账单。',
       residue: action === 'source.create' ? '平台会留下测试对象；创建成功后可单独确认清理，未知结果先到原平台核对。' : '聊天中保留测试消息；本版本不提供撤回，请在原平台手工处理。' };
-    return { plan, fingerprint: fingerprint(plan) };
+    return { plan, fingerprint: jsonFingerprint(plan) };
   }
   async execute(input: Record<string, unknown>) {
     this.deps.assertBinding(input.workspaceBinding);
     if (input.confirm !== true || !/^[A-Za-z0-9_-]{16,100}$/.test(String(input.requestId ?? ''))) throw new Error('需明确确认测试并携带稳定请求标识。');
     const id = String(input.requestId), plan = input.plan as Record<string, any>;
-    if (!plan || input.fingerprint !== fingerprint(plan)) throw new Error('测试内容已变化，请重新预览。');
+    if (!plan || input.fingerprint !== jsonFingerprint(plan)) throw new Error('测试内容已变化，请重新预览。');
     return this.deps.gate(`connection-test:${id}`, async () => {
       this.deps.assertBinding(input.workspaceBinding);
       const existing = await this.deps.repo().test(id);
@@ -122,7 +119,7 @@ export class ConnectionTests {
     } else if (plan.action === 'wecom.push') {
       if (plan.platform !== 'wecom' || plan.domain !== 'push' || this.deps.config().notifyChannel !== 'wecom') throw new Error('企微推送测试范围无效。');
       const identity = await this.deps.wecomIdentity();
-      if (identity.ownerId !== plan.target || !plan.identity || fingerprint(identity) !== fingerprint(plan.identity)) throw new Error('企微当前真人或机器人与原测试目标不符，请重新预览。');
+      if (identity.ownerId !== plan.target || !plan.identity || jsonFingerprint(identity) !== jsonFingerprint(plan.identity)) throw new Error('企微当前真人或机器人与原测试目标不符，请重新预览。');
     } else if (plan.action === 'feishu.send') {
       if (plan.platform !== 'feishu' || plan.domain !== 'send') throw new Error('飞书发送测试范围无效。');
       await this.deps.feishuIdentity();

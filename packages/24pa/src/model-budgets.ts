@@ -12,7 +12,7 @@ const wakeMarker = (id: string) => `[24PA budget wake: ${id}]`;
 const adopted = (session: DshSession) => new Set(session.ownEvents().filter(event => event.type === 'turn/end' || event.type === 'step/start')
   .filter(event => turnHasModelInput(session, event.data.turn)).flatMap(event => [...consumedTurn(session, event.data.turn).messageIds])
   .filter(id => session.ownEvents().some(event => event.type === 'user/message' && event.data.id === id)));
-interface BudgetContext { repos: Repos; path: string; binding: string; config: BudgetConfig; timeZone: string; maxWorkers: number }
+interface BudgetContext { repos: Repos<'modelBudget' | 'runControls' | 'skillRuns' | 'workItems' | 'workerRuns'>; path: string; binding: string; config: BudgetConfig; timeZone: string; maxWorkers: number }
 /** Model accounting and releases are independent of result persistence and
  * outbox delivery. No platform action or template runs through this gate. */
 export class ModelBudgets {

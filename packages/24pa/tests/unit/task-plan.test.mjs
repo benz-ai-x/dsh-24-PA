@@ -5,12 +5,21 @@ import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
 import { createRepos } from '../../lib/repo.js';
 import { taskPlanDraft } from '../../lib/task-plan.js';
+import { taskPlanFingerprint } from '../../lib/task-plan-access.js';
+import { jsonFingerprint } from '../../lib/util.js';
 import { makeSkillPackage, parseSkillMarkdown } from '../../lib/skill-package.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 
 const now = Date.parse('2026-10-23T01:00:00Z');
 const draft = patch => taskPlanDraft({ title: '每日汇总', skillId: 'builtin:digest-morning', timing: { type: 'daily', time: '08:00:00' }, ...patch }, 'Asia/Shanghai', now);
 describe('通用定时任务的无副作用配置', () => {
+  it('旧请求的指纹保持不变，字段换序可复用，数组换序须重新核对', () => {
+    const previous = '5a79c549dea57e45f650ad26128f42c6a8768e100f165e03b34a525fba973f66'; // 0cef2bfa
+    const request = { target: { z: '评审', a: 'demo' }, order: [2, 1], time: new Date('2026-12-16T00:00:00Z'), unused: undefined };
+    expect(taskPlanFingerprint(request)).toBe(previous);
+    expect(jsonFingerprint({ time: {}, order: [2, 1], target: { a: 'demo', z: '评审' } })).toBe(previous);
+    expect(jsonFingerprint({ ...request, order: [1, 2] })).not.toBe(previous);
+  });
   it.each([
     [{ type: 'once', at: '2026-10-24T09:00:00+08:00' }, '2026-10-24T01:00:00.000Z'],
     [{ type: 'once', at: '2026-10-24T09:00' }, '2026-10-24T01:00:00.000Z'],

@@ -7,7 +7,7 @@ import type { Repos, SkillRunRow, SkillRunSnapshot, SkillRunReview, SkillEntryRo
 import type { SkillPackages } from './skill-packages.js';
 import type { SkillManagement } from './skill-management.js';
 import type { SkillDefinitionLike } from './skills.js';
-import { taskPlanFingerprint } from './task-plan-access.js';
+import { jsonFingerprint } from './util.js';
 import { skillContract, skillHash, skillParameters } from './skill-package.js';
 import { captureRunSkill, templateRunParameters } from './skill-selection.js';
 import type { TaskPlanConfiguration, TaskPlanAuthorization } from './task-plan.js';
@@ -84,6 +84,14 @@ export class SkillRuns {
     this.host = new SkillRunHost(deps.host); this.native = new SkillRunNative(this.host);
     this.clock = new SkillRunClock(id => this.deps.control(() => this.expire(id)));
     this.templates = new SkillRunTemplates(deps.template, work => deps.control(work), (id, phase, error) => this.diagnostic(id, phase, error));
+  }
+  /** A stop can settle existing work while the workspace drains. New work needs a normal lease. */
+  command(input: Record<string, unknown>): Promise<unknown> {
+    if (input.op === 'stop') return this.deps.control(() => this.stop(input));
+    return this.deps.lease<unknown>(() => {
+      if (input.op === 'resume' || input.op === 'recheck') return this.resume(input);
+      return input.op === 'review' ? this.review(input) : this.start(input);
+    });
   }
   async resumeBudgetInput(id: string, sessionId: string): Promise<boolean> {
     const context = this.context(), run = await context.repos.skillRuns.get(id);
@@ -264,7 +272,7 @@ export class SkillRuns {
     const context = this.context(input.workspaceBinding), id = requestId(input.requestId), legacyHash = skillHash(JSON.stringify(input));
     const priorRun = input.rerunId ? await context.repos.skillRuns.get(String(input.rerunId)) : null;
     const sqlitePlan = priorRun?.snapshot.plan && context.repos.workPlanning.storage === 'sqlite';
-    const hash = sqlitePlan ? taskPlanFingerprint({ ...input, workspaceBinding: undefined }) : legacyHash;
+    const hash = sqlitePlan ? jsonFingerprint({ ...input, workspaceBinding: undefined }) : legacyHash;
     const priorRequest = async () => {
       if (!priorRun?.snapshot.plan) return null;
       const trigger = await context.repos.planTriggers.get(planTriggerId(priorRun.snapshot.plan.id, `manual:${id}`, id));

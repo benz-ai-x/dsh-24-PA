@@ -9,7 +9,7 @@ import { initializeRunControl, RunControlRepo } from './run-control.js';
 import { finishRunControl } from '../run-control.js';
 import { deliveryFingerprint } from './plan-result.js';
 import type { OutboxRow } from './outbox.js';
-import { taskPlanFingerprint } from '../task-plan-access.js';
+import { jsonFingerprint } from '../util.js';
 import type { WorkChange } from './work-control.js';
 
 export interface WorkerRunRow {
@@ -278,7 +278,7 @@ export class WorkerRunRepo {
     const calls = (await tx.query<{ id: string; tool: string; status: string; args: unknown; result: unknown }>(`select * from pa24.worker_run_call where run_id = $1 order by created_at, ${sqliteTiebreak ?? 'id'}`, [id])).rows;
     const inputs = (await tx.query<WorkerInputRow>(`select * from pa24.worker_run_input where run_id = $1 order by created_at, ${sqliteTiebreak ?? 'execution_id'}`, [id])).rows;
     const reviews = (await tx.query<WorkChange>("select * from pa24.work_change where record->>'op' = 'review' and record->>'phase' = 'completed' and record->'input'->>'runId' = $1 order by created_at desc", [id])).rows;
-    const fingerprint = taskPlanFingerprint({ calls: calls.map(({ id, tool, status, args, result }) => ({ id, tool, status, args, result })),
+    const fingerprint = jsonFingerprint({ calls: calls.map(({ id, tool, status, args, result }) => ({ id, tool, status, args, result })),
       inputs: inputs.map(({ execution_id, native_message_id, status, adopted_turn, instruction }) => ({ execution_id, native_message_id, status, adopted_turn, instruction })) });
     return { calls, inputs, reviews, fingerprint, reviewed: reviews.some(row => (row.record.result as { fingerprint?: string })?.fingerprint === fingerprint) };
   }
