@@ -1,11 +1,5 @@
 import { cliVersion } from './cli-gateway.js';
 import { observeCalendar } from './calendar-observation.js';
-// WeCom channel module (F30): the calendar/todo/notify operations plus the
-// diagnostic probes behind one deep module. Channel selection (calendarChannel /
-// todoChannel / notifyChannel config semantics) and role bindings stay in the
-// runtime; wecom-cli is not idempotent so every write goes through staged
-// operations first (spec 1.6).
-
 import { type WecomService, wecomActor, runWecomCli, WecomCliError, wecomFailure, wecomRenewalGuide, wecomRenewal, WECOM_SERVICE_NAMES, wecomWallTime, wecomParseWallTime, wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
 import { text, nowIso, isoDate, parseDue } from './util.js';
 import { taskPlanKey, saveTaskObservation } from './task-lifecycle.js';
@@ -15,17 +9,6 @@ import type { TaskRow, WorkItemRow, ActionOperationRow } from './repo.js';
 import { effectiveSources } from './source-config.js';
 import { redactDiagnostic } from './diagnostic-redaction.js';
 import { CliUnavailableError, type CliSource } from './cli-source.js';
-
-/** A process-level success cannot prove this target's individual mutation. */
-function todoMutationReceipt(data: any, guid: string, action: string): Record<string, unknown> {
-  const items = Array.isArray(data?.items) ? data.items.filter((row: any) => row?.todo_id === guid) : [];
-  const receipt = items[0];
-  if (items.length !== 1 || typeof receipt.success !== 'boolean') {
-    throw Object.assign(new Error(`企微待办${action}回执无法对应目标；结果待核对，不要盲目重试。`), { outcome: 'unknown' });
-  }
-  if (!receipt.success) throw Object.assign(new Error(`企微待办${action}被明确拒绝：${receipt.errmsg ?? '请核对待办状态'}`), { outcome: 'failed' });
-  return receipt;
-}
 
 export const WECOM_CALENDAR_ID = 'wecom';
 
@@ -381,63 +364,6 @@ export class WecomChannels {
     } catch {
       return null;
     }
-  }
-
-  async wecomTaskFinish(item: WorkItemRow, task: TaskRow): Promise<unknown> {
-    return this.deps.gate(`task:${task.task_guid}`, async () => {
-      const local = await this.deps.repos().tasks.get(task.id);
-      if (!local) throw new Error('待办不存在；请先用 task_list 查看。');
-      const remote = await this.observeTask(local);
-      const refreshed = remote ?? local;
-      if (refreshed.status === 'completed') {
-        return { guid: refreshed.task_guid, status: 'completed', reused: true, stale: !remote, message: remote ? '企微待办此前已是完成状态（含远端核对）。' : '企微待办此前已是完成状态（本地投影，本次远端核对未完成）。' };
-      }
-      if (refreshed.status === 'canceled') throw new Error('企微待办已删除，不能再完成。');
-      const staged = await this.deps.stagedOperation(item, 'wecom_todo.finish', refreshed.task_guid, { channel: 'wecom', guid: refreshed.task_guid });
-      if (!staged.created && staged.row.status === 'succeeded') {
-        return { operationId: staged.row.id, guid: refreshed.task_guid, status: refreshed.status,
-          partial: refreshed.status === 'open', reused: true, stale: !remote,
-          message: '此前已提交本人的完成操作，未重复提交；整项状态以本次远端核对为准。' };
-      }
-      try {
-        await this.deps.performExternal(staged.row.id, async () => {
-          const { data } = await this.wecomRun(['todo', 'finish', '--items', JSON.stringify([{ todo_id: refreshed.task_guid }])]);
-          return todoMutationReceipt(data, refreshed.task_guid, '完成');
-        });
-        const updated = await this.observeTask(refreshed);
-        if (!updated) throw Object.assign(new Error('本人的完成操作已返回成功，但整项状态核对未完成；不要重复提交，稍后可重新核对。'), { outcome: 'unknown' });
-        const partial = updated.status === 'open';
-        await this.deps.repos().operations.update(staged.row.id, { status: 'succeeded', receipt: { guid: refreshed.task_guid, status: updated.status, partial } });
-        return { operationId: staged.row.id, guid: updated.task_guid, url: null, status: updated.status, partial, channel: 'wecom',
-          message: partial ? '已完成本人份额，整项待办仍未完成；完成所有参与人的份额需要另行明确授权，本次未执行。'
-            : updated.status === 'completed' ? '企微待办整项已完成（已读回确认）。' : '本人的完成操作已提交，但远端待办已删除。' };
-      } catch (error) {
-        await this.deps.failStaged(staged.row.id, error);
-        throw error;
-      }
-    });
-  }
-
-  /** wecom todos do have a delete API — unlike the Feishu task platform. */
-  async wecomTaskDelete(item: WorkItemRow, task: TaskRow, reason: string): Promise<unknown> {
-    return this.deps.gate(`task:${task.task_guid}`, async () => {
-      const staged = await this.deps.stagedOperation(item, 'wecom_todo.delete', task.task_guid, { channel: 'wecom', guid: task.task_guid, reason });
-      if (!staged.created && staged.row.status === 'succeeded') {
-        return { operationId: staged.row.id, guid: task.task_guid, status: 'canceled', reused: true, message: '此企微待办此前已删除。' };
-      }
-      try {
-        await this.deps.performExternal(staged.row.id, async () => {
-          const { data } = await this.wecomRun(['todo', 'delete', '--items', JSON.stringify([{ todo_id: task.task_guid }])]);
-          return todoMutationReceipt(data, task.task_guid, '删除');
-        });
-        await this.deps.repos().tasks.save({ ...task, status: 'canceled', last_synced_at: new Date(), external_updated_at: new Date() });
-        await this.deps.repos().operations.update(staged.row.id, { status: 'succeeded', receipt: { guid: task.task_guid, status: 'canceled', reason } });
-        return { operationId: staged.row.id, guid: task.task_guid, status: 'canceled', channel: 'wecom', message: `企微待办已删除（理由已记录：${reason}）。` };
-      } catch (error) {
-        await this.deps.failStaged(staged.row.id, error);
-        throw error;
-      }
-    });
   }
 
   /** Single-direction wecom push via the smart-bot markdown channel. */

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { apply } from '../../lib/index.js';
+import { apply, Config } from '../../lib/index.js';
 import { PaRuntime } from '../../lib/runtime.js';
 
 vi.mock('../../lib/runtime.js', () => ({ PaRuntime: vi.fn(), HostStartupError: class HostStartupError extends Error {} }));
@@ -40,6 +40,13 @@ const setup = (start = Promise.resolve(), stop = Promise.resolve(), { host = {},
 };
 
 beforeEach(() => { vi.clearAllMocks(); });
+
+it('旧插件行可保留 reminderTickMs，运行时不再接收提醒调度参数', () => {
+  const row = Config({ ...config, reminderTickMs: 750 });
+  expect(row.reminderTickMs).toBe(750);
+  setup(Promise.resolve(), Promise.resolve(), { row });
+  expect(PaRuntime.mock.calls[0][1]).not.toHaveProperty('reminderTickMs');
+});
 
 describe('厂商 CLI 的缺省（#306）', () => {
   const row = { ...config, larkCliBin: undefined, wecomCliBin: undefined };

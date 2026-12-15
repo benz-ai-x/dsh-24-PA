@@ -141,13 +141,29 @@ it('单来源核验后重读全来源普通保存观察，不用单来源响应�
     const rows = sourceRows(), complete = rows.every(row => row.state === 'complete');
     return { workspaceBinding: binding, sources: rows, events: [projectEvent, personalEvent], next: null, conflicts: [], fresh: false, complete, count: 2, total: complete ? 2 : null, hasMore: false };
   };
+  const before = requests.length;
   await click('刷新'); expect(container.textContent).toContain('部分来源核验失败'); expect(container.textContent).toContain('项目日历无权');
+  expect(requests.slice(before).map(req => req.endpoint)).toEqual(['calendar']);
   await click('重试项目日历');
   const verifyRequests = requests.filter(req => req.endpoint === 'action' && req.payload.type === 'calendar.verify'); expect(verifyRequests).toHaveLength(1); expect(verifyRequests[0].payload.sourceId).toBe('project');
   const ordinaryRead = requests.slice(requests.indexOf(verifyRequests[0]) + 1).find(req => req.endpoint === 'calendar'); expect(ordinaryRead).toBeTruthy(); expect(ordinaryRead.payload.sourceId).toBeUndefined();
   expect(container.textContent).toContain('项目保存观察'); expect(container.textContent).toContain('个人保存观察'); expect(container.textContent).not.toContain('单来源临时响应');
   expect(container.querySelector('[data-testid=source-query-state]').textContent).toContain('保存的完整观察');
   expect(container.querySelector('[data-testid=source-scope-panel]').textContent).toContain('项目日历'); expect(container.querySelector('[data-testid=source-scope-panel]').textContent).toContain('个人日历');
+});
+
+it('日程核验返回无效的下一场时保留旧观察，重试只读当前日期', async () => {
+  calendarResponse = (payload, verifying) => {
+    const result = response(payload, verifying);
+    if (verifying) result.next.start = 'invalid';
+    return result;
+  };
+  await click('核验日历');
+  expect(container.querySelector('[role=alert]').textContent).toContain('日程响应不完整');
+  expect(container.querySelector('[data-testid=calendar-next]').textContent).toContain('进行中的设计评审');
+  const before = requests.length;
+  await click('重试读取');
+  expect(requests.slice(before)).toMatchObject([{ endpoint: 'calendar', payload: { date: control('日期').value, workspaceBinding: binding } }]);
 });
 
 it('普通读取失败保留同筛选旧观察，新筛选无旧数据时不冒充空结果', async () => {

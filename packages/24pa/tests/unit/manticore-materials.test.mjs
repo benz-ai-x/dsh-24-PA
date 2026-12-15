@@ -402,7 +402,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     const published = await mutation('publish_draft', { expectedRevision: saved.revision }); await approve(published.versionId);
     expect((await calls()).filter(row => row.args.includes('docs') && row.args.includes('+create'))).toHaveLength(creates);
     let enter, release; const entered = new Promise(resolve => { enter = resolve; }), held = new Promise(resolve => { release = resolve; });
-    const taskCreate = f.rt.taskCreate.bind(f.rt); f.rt.taskCreate = async (...args) => { enter(); await held; return taskCreate(...args); };
+    const taskCreate = f.rt.taskLifecycle.create.bind(f.rt.taskLifecycle); f.rt.taskLifecycle.create = async (...args) => { enter(); await held; return taskCreate(...args); };
     const executing = sqlite ? execute(await ready((await detail()).candidates[0]))
       : mutation('adopt_actions', { versionId: published.versionId, candidateIds: [view.material.draft.candidates[0].id] });
     await Promise.race([entered, executing.then(() => { throw Error('未调用原待办处理器'); })]);
@@ -685,7 +685,7 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
     const operationId = 'note.action:N-1:v1:0', grant = { noteId: 'N-1', versionId: first.versionId, index: 0, sourceQuote: candidate.sourceQuote };
     const item = await f.rt.repos.workItems.get(child.id);
     if (kind === 'calendar') await f.rt.calendarWrite(item, 'create', { ...candidate, _authorization: { ...grant, instruction: '旧版明确授权' } }, operationId);
-    else await f.rt.taskCreate(item, { ...candidate, _operationId: operationId, _instruction: '旧版明确授权', _authorization: grant });
+    else await f.rt.taskLifecycle.create(item, { ...candidate, _operationId: operationId, _instruction: '旧版明确授权', _authorization: grant });
     const oldOperation = await f.rt.repos.operations.get(operationId), before = await detail();
     if (sqlite) {
       expect(before.candidates[0].facts).toMatchObject({ current: true, approved: true, authorized: false, executable: false, receipt: { operationId, status: 'succeeded' } });
@@ -795,8 +795,8 @@ for (const backend of ['sqlite', 'postgres']) describe(`M05 资料草稿、来�
         when json_extract(new.parameters, '$.summary') = '准备资料'
         begin select raise(abort, 'LINK_STORAGE_DOWN'); end`);
     } else {
-      const original = f.rt.taskCreate.bind(f.rt);
-      f.rt.taskCreate = async (item, args) => { if (args.summary === '准备资料') throw new Error('该候选暂时失败'); return original(item, args); };
+      const original = f.rt.taskLifecycle.create.bind(f.rt.taskLifecycle);
+      f.rt.taskLifecycle.create = async (item, args) => { if (args.summary === '准备资料') throw new Error('该候选暂时失败'); return original(item, args); };
     }
     const input = { versionId: first.versionId, candidateIds: view.material.draft.candidates.map(c => c.id), requestId: 'partial-once' };
     let replay;

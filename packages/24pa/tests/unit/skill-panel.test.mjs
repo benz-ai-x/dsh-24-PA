@@ -18,6 +18,15 @@ const skillRow = source => [...container.querySelectorAll('.pa24-skill-row')].fi
 const fileButton = path => container.querySelector(`[data-file-path="${path}"]`);
 const folderButton = path => container.querySelector(`[data-folder-path="${path}"]`);
 const click = async node => { expect(node).toBeTruthy(); await act(async () => node.click()); };
+const expectDownload = async (filename, type, bytes) => {
+  const link = win.HTMLAnchorElement.prototype.click.mock.contexts.at(-1);
+  expect(link.download).toBe(filename);
+  expect(link.href).toBe('blob:skill-export');
+  expect(link.isConnected).toBe(false);
+  expect(savedBlob.type).toBe(type);
+  expect(Buffer.from(await savedBlob.arrayBuffer())).toEqual(bytes);
+  await vi.waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith(link.href));
+};
 const press = async (node, key) => { expect(node).toBeTruthy(); await act(async () => node.dispatchEvent(new win.KeyboardEvent('keydown', { key, bubbles: true }))); };
 const packageValue = (req, pkg) => {
   const manifest = skillPackageManifest(pkg), p = req.payload;
@@ -43,7 +52,8 @@ beforeEach(async () => {
       if (req.endpoint === 'snapshot') value = { workspace: { path: '/workspace', config: DEFAULT_CONFIG }, workspaceBinding: binding, work: [], outbox: [], readiness: { items: [] } };
       else if (req.endpoint === 'skills.catalog') value = await manager.list(p.workspaceBinding);
       else if (req.endpoint === 'skills.inspect') value = delayedInspect ? await delayedInspect : await manager.inspect(p.id, p.workspaceBinding);
-      else if (req.endpoint === 'skills.export') value = await manager.exportMarkdown(p.id, p.fingerprint, p.workspaceBinding);
+      else if (req.endpoint === 'skills.export') value = await manager.exportMarkdown(p.id, p.fingerprint, p.workspaceBinding, p.versionId);
+      else if (req.endpoint === 'skills.package') value = await manager.downloadPackage(p.id, p.fingerprint, p.workspaceBinding);
       else if (req.endpoint === 'skills.package-content') value = packageReply ? await packageReply(req) : await manager.packageContent(p);
       else if (runReply && ['skills.run', 'skills.runs', 'action'].includes(req.endpoint)) value = await runReply(req);
       else if (req.endpoint === 'health') value = { capabilities: [] };
@@ -104,11 +114,41 @@ describe('Skill 管理面板的用户操作', () => {
     expect(container.textContent).toContain('真实指令');
     expect(container.querySelector('script')).toBeNull();
     expect(win.ran).toBeUndefined();
+    const view = await manager.inspect(requests.findLast(req => req.endpoint === 'skills.inspect').payload.id, binding);
+    const markdown = await manager.exportMarkdown(view.id, view.fingerprint, binding);
     await click(button('下载指令 Markdown'));
+    await expectDownload('my-skill.md', 'text/markdown;charset=utf-8', Buffer.from(markdown.content));
     expect(await savedBlob.text()).toContain('真实指令');
     expect(requests.some(req => req.endpoint === 'action')).toBe(false);
     expect(container.textContent).toContain('不附带工作区配置、计划参数或运行历史');
     expect(button('下载完整 ZIP 包')).toBeTruthy();
+  });
+
+  it('下载完整 ZIP 包保留二进制内容和名称，浏览器拒绝下载时释放地址并反馈', async () => {
+    const view = await manager.inspect('builtin:my-skill', binding);
+    const file = await manager.downloadPackage(view.id, view.fingerprint, binding);
+    const download = vi.spyOn(manager, 'downloadPackage').mockResolvedValue(file);
+    await click(skillRow('内置原件'));
+    await click(button('下载完整 ZIP 包'));
+    expect(download).toHaveBeenCalledWith(view.id, view.fingerprint, binding);
+    await expectDownload('my-skill.zip', 'application/zip', Buffer.from(file.base64, 'base64'));
+    win.HTMLAnchorElement.prototype.click.mockImplementationOnce(() => { throw new Error('下载已阻止'); });
+    await click(button('下载完整 ZIP 包'));
+    expect(container.querySelector('[role=alert]').textContent).toContain('下载已阻止');
+    expect(win.HTMLAnchorElement.prototype.click.mock.contexts.at(-1).isConnected).toBe(false);
+    await vi.waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2));
+    expect(requests.some(req => req.endpoint === 'action')).toBe(false);
+  });
+
+  it('切换工作区后不保存迟到的 ZIP 包', async () => {
+    let release;
+    vi.spyOn(manager, 'downloadPackage').mockImplementation(() => new Promise(resolve => { release = resolve; }));
+    await click(skillRow('内置原件'));
+    await click(button('下载完整 ZIP 包'));
+    binding = 'b';
+    await act(async () => { await poll(); });
+    await act(async () => release({ filename: 'old.zip', base64: 'AP8=', workspaceBinding: 'a' }));
+    expect(savedBlob).toBeNull();
   });
 
   it('查看后修改会报冲突，不触发下载', async () => {
@@ -133,17 +173,37 @@ describe('Skill 管理面板的用户操作', () => {
     expect(container.textContent).not.toContain('旧工作区迟到正文');
     expect(requests.some(req => req.endpoint === 'skills.catalog' && req.payload.workspaceBinding === 'b')).toBe(true);
   });
-  it('补充 A 的回包迟到时，不覆盖已经切换到 B 的运行详情', async () => {
+  const showManagedSkill = async () => {
     const base = await manager.inspect('builtin:my-skill', binding);
     vi.spyOn(manager, 'inspect').mockResolvedValue({ ...base, entry: { status: 'enabled', revision: 1, active_version: 'v1', draft_version: 'v1' },
       versionId: 'v1', versions: [{ id: 'v1' }], files: [] });
+    await click(skillRow('内置原件'));
+  };
+
+  it('按运行编号下载原始文本，保留换行与 UTF-8 字节，保存失败可见', async () => {
+    const run = { id: 'run-a-0001', status: 'completed', mode: 'local', result: '第一行\r\n第二行 ✅\n', version_id: 'v1' };
+    runReply = req => req.endpoint === 'skills.runs' ? { workspaceBinding: binding, total: 1, rows: [run] } : { workspaceBinding: binding, run, calls: [] };
+    await showManagedSkill();
+    await click([...container.querySelectorAll('button')].find(node => node.textContent.startsWith('run-a-00')));
+    const before = requests.length;
+    await click(button('下载结果'));
+    await expectDownload('skill-result-run-a-0001.txt', 'text/plain;charset=utf-8', Buffer.from(run.result));
+    URL.createObjectURL.mockImplementationOnce(() => { throw new Error('保存失败'); });
+    await click(button('下载结果'));
+    expect(container.querySelector('[role=alert]').textContent).toContain('保存失败');
+    await click(button('下载结果'));
+    expect(container.textContent).not.toContain('保存失败');
+    expect(requests).toHaveLength(before);
+  });
+
+  it('补充 A 的回包迟到时，不覆盖已经切换到 B 的运行详情', async () => {
     const records = ['run-a-0001', 'run-b-0002'].map((id, index) => ({ run: { id, status: index ? 'completed' : 'waiting', progress: index ? 'B 的执行结果' : 'A 等待补充', mode: 'local', work_item_id: id, version_id: 'v1' },
       workspaceBinding: binding, calls: [], native: [], reviews: [], execution: { executionMs: 0, remainingMs: 900000, queuedMs: 0, waitingMs: 0, blocks: [] } }));
     let release;
     const held = new Promise(resolve => { release = resolve; });
     runReply = req => req.endpoint === 'skills.runs' ? { workspaceBinding: binding, total: 2, rows: records.map(row => row.run) }
       : req.endpoint === 'action' ? held : records.find(row => row.run.id === req.payload.runId);
-    await click(skillRow('内置原件'));
+    await showManagedSkill();
     await click([...container.querySelectorAll('button')].find(node => node.textContent.startsWith('run-a-00')));
     await click(button('重新检查并继续原运行'));
     await click([...container.querySelectorAll('button')].find(node => node.textContent.startsWith('run-b-00')));

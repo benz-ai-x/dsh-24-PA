@@ -5,7 +5,6 @@ import { chmod } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fixture, join, readFile, writeFile, deferred } from '../helpers/runtime.mjs';
 import { FakeFeishuTransport } from '../../lib/feishu.js';
-import { ReminderEngine } from '../../lib/reminders.js';
 import { createAtScheduleRecord, ScheduleId } from '@deepseek-ai/dsh-schedule';
 import { startPgCluster } from '../helpers/pg.mjs';
 
@@ -46,6 +45,29 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 周期与等待公开
   };
   const journal = async name => (await readFile(join(f.root, name), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(JSON.parse);
   const newWaiting = async child => f.rt.work({ action: 'waiting_create', title: '等预算回复', dedupKey: 'mail-1', checkpointAt: new Date(Date.now() - 1000).toISOString() }, child);
+
+  // Rows persisted before F45. No timer or dispatcher is needed to exercise
+  // restart, cancellation, source changes and historical receipt lookup.
+  const legacyRule = async ({ status = 'active', taskGuid } = {}) => {
+    const id = 'rmd-legacy', due = new Date(Date.now() - 1000);
+    await f.rt.repos.reminders.insertRule({
+      id, kind: 'once', text: '旧提醒', record: { type: 'at', scheduledAt: due.toISOString() }, status,
+      next_due_at: status === 'completed' ? null : due, time_zone: 'UTC', origin_expression: due.toISOString(),
+      source: null, work_item_id: null, link_source_type: taskGuid ? 'task' : null,
+      link_source_id: taskGuid ?? null, link_fingerprint: taskGuid ? 'old' : null,
+    });
+    return id;
+  };
+  const legacyOccurrence = async (ruleId, id) => {
+    await f.rt.repos.reminders.insertOccurrence({ id, ruleId, dueAt: new Date(Date.now() - 1000) });
+  };
+  const reopen = async () => {
+    await f.rt.stop();
+    f.rt = f.make();
+    await f.rt.bind(workspacePath);
+    f.rt.transport = new FakeFeishuTransport('test');
+    local = f.agents.get(await f.rt.openLocalSession());
+  };
 
   it('完整规则去重、仅星期/时区变化可替换；skip 保留后继，stop 保留历史', async () => {
     const child = await worker('tasks');
@@ -171,6 +193,8 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 周期与等待公开
       const created = await f.rt.work(request, child);
       const listed = await f.rt.work({ action: 'reminder_list' }, child), row = listed.rules.find(row => row.ruleId === created.ruleId);
       expect(row).toMatchObject({ calendarChannel: channel, eventId: created.eventId, status: 'delegated', nextDueAt: null }); expect(row.firstStart).toBeTruthy();
+      expect(listed.occurrences).toHaveLength(0);
+      await expect(f.rt.work({ action: 'reminder_snooze', ruleId: created.ruleId, seconds: 60, reason: '稍后' }, child)).rejects.toThrow('App 原生提醒');
       f.rt.config.calendarChannel = channel === 'feishu' ? 'wecom' : 'feishu';
       f.rt.config.sources.defaults.calendar = other.id;
       const canceled = await f.rt.work({ action: 'reminder_cancel', ruleId: created.ruleId, reason: '本人取消整条规则' }, child);
@@ -218,20 +242,86 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 周期与等待公开
     expect((await f.rt.repos.reminders.getRule(two.ruleId)).status).toBe('delegated');
   });
 
-  it.each(['active', 'stopped'])('旧计时入口和并发稍后明确拒绝，升级清偿历史 %s 规则未发送意图', async priorStatus => {
+  it('旧计时入口及旧规则上的计时操作均明确拒绝，保留历史不新增实例', async () => {
+    const child = await worker('reminders'), ruleId = await legacyRule();
+    for (const args of [{ kind: 'every', everySeconds: 60 }, { kind: 'once', afterSeconds: 1, linkTaskGuid: 't' }, { kind: 'once', afterSeconds: 1, linkEventId: 'e' }]) {
+      await expect(f.rt.work({ action: 'reminder_create', text: '旧规则', ...args }, child)).rejects.toThrow('已退役');
+    }
+    for (const action of ['reminder_pause', 'reminder_resume', 'reminder_skip', 'reminder_snooze']) {
+      await expect(f.rt.work({ action, ruleId, seconds: 5, reason: '本人指令' }, child)).rejects.toThrow('已退役');
+    }
+    expect((await f.rt.work({ action: 'reminder_list' }, child)).rules).toEqual([expect.objectContaining({ ruleId, status: 'active' })]);
+    expect(await f.rt.repos.reminders.recentOccurrences()).toHaveLength(0);
+  });
+
+  it.each(['active', 'paused', 'completed', 'stopped'])('重复打开旧库停止 %s 规则并清理待发送意图，不重新投递', async status => {
+    const ruleId = await legacyRule({ status });
+    await legacyOccurrence(ruleId, 'due');
+    const { row } = await f.rt.repos.outbox.enqueue({ dedupKey: 'reminder:due', channel: 'feishu', target: 'owner', kind: 'text', content: { text: '旧提醒' } });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await reopen();
+      await f.rt.sendOutbox();
+      expect(f.rt.transport.sent).toHaveLength(0);
+      expect(await f.rt.repos.reminders.getRule(ruleId)).toMatchObject({
+        status: 'stopped', next_due_at: null, record: { previousStatus: status, stopReason: expect.stringContaining('F45') },
+      });
+      expect(await f.rt.repos.reminders.recentOccurrences()).toEqual([expect.objectContaining({ id: 'due', status: 'canceled' })]);
+      expect(await f.rt.repos.outbox.recent()).toEqual([expect.objectContaining({ id: row.id, status: 'expired', attempts: 0 })]);
+    }
+  });
+
+  it('混有旧规则的账本重开后保留原生日历备份，不重建事件或本地实例', async () => {
+    const created = await f.rt.work({ action: 'reminder_create', text: '日历提醒', afterSeconds: 300 }, await worker('reminders'));
+    const oldId = await legacyRule();
+    await reopen();
+    const listed = await f.rt.work({ action: 'reminder_list' }, await worker('reminders'));
+    expect(listed.rules).toContainEqual(expect.objectContaining({ ruleId: created.ruleId, eventId: created.eventId, status: 'delegated', nextDueAt: null }));
+    expect(listed.rules).toContainEqual(expect.objectContaining({ ruleId: oldId, status: 'stopped', nextDueAt: null }));
+    expect(listed.occurrences).toHaveLength(0);
+    expect(await journal('lark.json.events.jsonl')).toHaveLength(1);
+    expect(await f.rt.repos.outbox.recent()).toHaveLength(0);
+  });
+
+  it('旧派发入队后未回写投递键就中断，重开仍能核对历史发送，缺少回执时不推测', async () => {
+    const ruleId = await legacyRule();
+    await legacyOccurrence(ruleId, 'interrupted');
+    await legacyOccurrence(ruleId, 'missing');
+    const { row } = await f.rt.repos.outbox.enqueue({ dedupKey: 'reminder:interrupted', channel: 'feishu', target: 'owner', kind: 'text', content: { text: '旧提醒' } });
+    await f.rt.repos.outbox.mark(row.id, { status: 'sent', messageId: 'sent-before-crash' });
+    await reopen();
     const child = await worker('reminders');
-    for (const args of [{ kind: 'every', everySeconds: 60 }, { kind: 'once', afterSeconds: 1, linkTaskGuid: 't' }, { kind: 'once', afterSeconds: 1, linkEventId: 'e' }]) await expect(f.rt.work({ action: 'reminder_create', text: '旧规则', ...args }, child)).rejects.toThrow('已退役');
-    const old = await f.rt.reminders.create({ kind: 'once', text: '历史', afterSeconds: 1, timeZone: 'UTC' });
-    const occurrence = `${old.ruleId}:legacy`;
-    await f.rt.repos.reminders.insertOccurrence({ id: occurrence, ruleId: old.ruleId, dueAt: new Date() });
-    await f.rt.repos.outbox.enqueue({ dedupKey: `reminder:${occurrence}`, channel: 'feishu', target: 'owner', kind: 'text', content: { text: '旧提醒' } });
-    await f.rt.repos.reminders.updateRule(old.ruleId, { status: priorStatus });
-    const attempts = await Promise.allSettled(Array.from({ length: 2 }, () => f.rt.work({ action: 'reminder_snooze', ruleId: old.ruleId, seconds: 5, reason: '稍后' }, child)));
-    expect(attempts.every(row => row.status === 'rejected')).toBe(true);
-    await f.rt.stop(); f.rt = f.make(); await f.rt.bind(workspacePath);
-    expect(f.rt.reminders.timer).toBeNull(); expect(f.rt.reminders.closed).toBe(true);
-    expect((await f.rt.repos.reminders.getRule(old.ruleId))).toMatchObject({ status: 'stopped', record: { stopReason: expect.stringContaining('F45') } });
-    expect((await f.rt.repos.outbox.recent()).find(row => row.dedup_key === `reminder:${occurrence}`).status).toBe('expired');
+    expect(await f.rt.work({ action: 'reminder_status', occurrenceId: 'interrupted' }, child)).toMatchObject({
+      ruleId, delivery: { status: 'sent', messageId: 'sent-before-crash' },
+    });
+    expect(await f.rt.work({ action: 'reminder_status', occurrenceId: 'missing' }, child)).toMatchObject({
+      ruleId, delivery: null, message: '未查到投递回执。',
+    });
+    expect(f.rt.transport.sent).toHaveLength(0);
+  });
+
+  it('旧库重开保留发送、未知和过期状态，按原实例查到最近 200 条以外的投递', async () => {
+    const ruleId = await legacyRule({ status: 'completed' });
+    const states = ['sent', 'unknown', 'expired'];
+    for (const status of states) {
+      await legacyOccurrence(ruleId, status);
+      const dedupKey = `reminder:${status}`;
+      await f.rt.repos.reminders.updateOccurrence(status, { status: 'sent', outbox_dedup_key: dedupKey });
+      const { row } = await f.rt.repos.outbox.enqueue({ dedupKey, channel: 'feishu', target: 'owner', kind: 'text', content: { text: '旧提醒' } });
+      await f.rt.repos.outbox.mark(row.id, { status, messageId: status === 'sent' ? 'old-receipt' : undefined });
+    }
+    await reopen();
+    await f.rt.sendOutbox();
+    expect(f.rt.transport.sent).toHaveLength(0);
+    await f.rt.repos.outbox.enqueueGroup(Array.from({ length: 200 }, (_, i) => ({
+      dedupKey: `later:${i}`, channel: 'feishu', target: 'owner', kind: 'text', content: { text: '后续消息' },
+    })));
+    const child = await worker('reminders');
+    for (const status of states) {
+      expect(await f.rt.work({ action: 'reminder_status', occurrenceId: status }, child)).toMatchObject({
+        ruleId, status: 'sent', delivery: { status, messageId: status === 'sent' ? 'old-receipt' : null },
+        message: expect.stringContaining(status === 'sent' ? '仅代表平台接受，不代表已读' : '未确认投递成功'),
+      });
+    }
   });
 
   it('升级过期旧等待询问；控制取消新旧待投递意图而保留已发生历史', async () => {
@@ -290,117 +380,94 @@ for (const backend of ['sqlite', 'postgres']) describe(`R3 周期与等待公开
     expect((await f.rt.repos.waiting.get(waiting.waitingId)).ask_count).toBe(1); expect(await f.rt.repos.outbox.recent()).toHaveLength(1);
   });
 
-  it('最终目标身份查询晚返回，取消与通知事务互斥且不复活实例', async () => {
-    const child = await worker('reminders'), entered = deferred(), release = deferred(); f.rt.config.notifyChannel = 'wecom';
+  it('旧提醒通知目标晚于公开取消才返回，不新增投递或复活实例', async () => {
+    const child = await worker('reminders'), ruleId = await legacyRule({ status: 'completed' });
+    await legacyOccurrence(ruleId, 'late');
+    const entered = deferred(), release = deferred(); f.rt.config.notifyChannel = 'wecom';
     f.rt.wecomChannels.wecomOwnerUserid = async () => { entered.resolve(); await release.promise; return { userid: 'owner' }; };
-    const engine = new ReminderEngine(f.rt.db, { notify: (key, text) => f.rt.notifyOwner(key, text), outboxState: async () => null }, { silentUntil: async () => null });
-    const old = await engine.create({ kind: 'once', text: '最后入队竞态', afterSeconds: 1, timeZone: 'UTC' });
-    await f.rt.repos.reminders.updateRule(old.ruleId, { next_due_at: new Date(Date.now() - 1000) });
-    const tick = engine.tick(); await entered.promise;
-    await f.rt.work({ action: 'reminder_cancel', ruleId: old.ruleId }, child); release.resolve(); await tick; engine.stop();
+    const notification = f.rt.notifyOwner('reminder:late', '旧提醒');
+    await entered.promise;
+    await f.rt.work({ action: 'reminder_cancel', ruleId }, child);
+    release.resolve();
+    await expect(notification).rejects.toThrow('已停止');
     expect(await f.rt.repos.outbox.recent()).toHaveLength(0);
-    expect((await f.rt.repos.reminders.recentOccurrences()).filter(row => row.rule_id === old.ruleId).every(row => row.status === 'canceled')).toBe(true);
-  });
-
-  it.each(['silence', 'source'])('历史在途 %s 查询晚返回时，公开取消后不产生通知', async phase => {
-    const child = await worker('reminders'), entered = deferred(), release = deferred(), notifications = [];
-    const engine = new ReminderEngine(f.rt.db, { notify: async (...args) => notifications.push(args), outboxState: async () => null,
-      sourceValid: async () => { if (phase === 'source') { entered.resolve(); await release.promise; } return { valid: true }; },
-    }, { silentUntil: async () => { if (phase === 'silence') { entered.resolve(); await release.promise; } return null; } });
-    const old = await engine.create({ kind: 'once', text: '历史来源提醒', at: new Date(Date.now() + 1000).toISOString(), timeZone: 'UTC', link: { sourceType: 'task', sourceId: 'legacy', fingerprint: 'old' } });
-    await f.rt.repos.reminders.updateRule(old.ruleId, { next_due_at: new Date(Date.now() - 1000) });
-    const tick = engine.tick(); await entered.promise;
-    await f.rt.work({ action: 'reminder_cancel', ruleId: old.ruleId, reason: '本人取消' }, child); release.resolve(); await tick; engine.stop();
-    expect(notifications).toHaveLength(0); expect((await f.rt.repos.reminders.getRule(old.ruleId)).status).toBe('stopped');
-  });
-
-  it('旧 active 快照晚返回，取消后物化不能复活规则或新增实例', async () => {
-    const child = await worker('reminders'), entered = deferred(), release = deferred();
-    const engine = new ReminderEngine(f.rt.db, { notify: (key, text) => f.rt.notifyOwner(key, text), outboxState: async () => null }, { silentUntil: async () => null });
-    const old = await engine.create({ kind: 'once', text: '旧快照', afterSeconds: 1, timeZone: 'UTC' });
-    await f.rt.repos.reminders.updateRule(old.ruleId, { next_due_at: new Date(Date.now() - 1000) });
-    const due = engine.repo.dueRuleIds.bind(engine.repo);
-    engine.repo.dueRuleIds = async (...args) => { const rows = await due(...args); entered.resolve(); await release.promise; return rows; };
-    const tick = engine.tick(); await entered.promise;
-    await f.rt.work({ action: 'reminder_cancel', ruleId: old.ruleId }, child); release.resolve(); await tick; engine.stop();
-    expect((await f.rt.repos.reminders.getRule(old.ruleId)).status).toBe('stopped');
-    expect(await f.rt.repos.reminders.recentOccurrences()).toHaveLength(0); expect(await f.rt.repos.outbox.recent()).toHaveLength(0);
+    expect(await f.rt.repos.reminders.occurrence('late')).toMatchObject({ status: 'canceled' });
   });
 
   it('归档盘点并停止已完成但仍在途的一次性提醒', async () => {
-    const entered = deferred(), release = deferred();
-    const engine = new ReminderEngine(f.rt.db, { notify: (key, text) => f.rt.notifyOwner(key, text), outboxState: async () => null }, { silentUntil: async () => { entered.resolve(); await release.promise; return null; } });
-    const old = await engine.create({ kind: 'once', text: '在途归档', afterSeconds: 1, timeZone: 'UTC' });
-    await f.rt.repos.reminders.updateRule(old.ruleId, { next_due_at: new Date(Date.now() - 1000) });
-    const tick = engine.tick(); await entered.promise;
-    expect((await f.rt.maintenanceArchiveCheck()).externalPgReminders.reminderRules).toEqual([expect.objectContaining({ id: old.ruleId, status: 'completed' })]);
-    const result = await f.rt.maintenanceArchiveExecute({ confirmStop: true, stopRules: true }); release.resolve(); await tick; engine.stop();
+    const ruleId = await legacyRule({ status: 'completed' });
+    await legacyOccurrence(ruleId, 'pending');
+    expect((await f.rt.maintenanceArchiveCheck()).externalPgReminders.reminderRules).toEqual([expect.objectContaining({ id: ruleId, status: 'completed' })]);
+    const result = await f.rt.maintenanceArchiveExecute({ confirmStop: true, stopRules: true });
     expect(result).toMatchObject({ rulesStopped: 1, failures: [], remaining: { reminderRules: [], outboxPending: 0 } });
-    expect((await f.rt.repos.reminders.getRule(old.ruleId)).status).toBe('stopped'); expect(await f.rt.repos.outbox.recent()).toHaveLength(0);
+    expect(await f.rt.repos.reminders.getRule(ruleId)).toMatchObject({ status: 'stopped' });
+    expect(await f.rt.repos.reminders.occurrence('pending')).toMatchObject({ status: 'canceled' });
+    expect(await f.rt.repos.outbox.recent()).toHaveLength(0);
   });
 
   it.each(['pending', 'unknown'])('来源失效通知 %s 随公开取消清理或如实披露', async status => {
-    const child = await worker('reminders');
-    const engine = new ReminderEngine(f.rt.db, { notify: (key, text) => f.rt.notifyOwner(key, text), outboxState: async () => null, sourceValid: async () => ({ valid: false, reason: '来源已变更' }) }, { silentUntil: async () => null });
-    const old = await engine.create({ kind: 'once', text: '来源更正', afterSeconds: 1, timeZone: 'UTC', link: { sourceType: 'task', sourceId: 'legacy', fingerprint: 'old' } });
-    await f.rt.repos.reminders.updateRule(old.ruleId, { next_due_at: new Date(Date.now() - 1000) }); await engine.tick(); engine.stop();
-    const [notice] = await f.rt.repos.outbox.recent(); expect(notice.dedup_key).toMatch(/^remindsrc:/);
-    await f.rt.db.query('update pa24.outbox set status = $2 where id = $1', [notice.id, status]);
-    const result = await f.rt.work({ action: 'reminder_cancel', ruleId: old.ruleId }, child);
+    const child = await worker('reminders'), ruleId = await legacyRule({ status: 'completed', taskGuid: 'legacy' });
+    await legacyOccurrence(ruleId, 'changed');
+    await f.rt.repos.reminders.updateOccurrence('changed', { status: 'canceled' });
+    const { row } = await f.rt.repos.outbox.enqueue({ dedupKey: 'remindsrc:changed', channel: 'feishu', target: 'owner', kind: 'text', content: { text: '旧来源通知' } });
+    await f.rt.repos.outbox.mark(row.id, { status });
+    const result = await f.rt.work({ action: 'reminder_cancel', ruleId }, child);
     expect(result).toMatchObject({ pendingCanceled: status === 'pending' ? 1 : 0, unresolvedSends: status === 'unknown' ? 1 : 0 });
-    expect((await f.rt.repos.outbox.recent())[0].status).toBe(status === 'pending' ? 'expired' : 'unknown');
+    expect((await f.rt.repos.outbox.get(row.id)).status).toBe(status === 'pending' ? 'expired' : 'unknown');
     expect((await f.rt.maintenanceArchiveCheck()).externalPgReminders.reminderRules).toHaveLength(status === 'unknown' ? 1 : 0);
   });
 
-
-  it.each(['paused', 'quiet'])('历史 %s 已决定延迟但 DB 晚写，公开取消保持实例终态', async phase => {
-    const child = await worker('reminders'), entered = deferred(), release = deferred();
-    const engine = new ReminderEngine(f.rt.db, { notify: (key, text) => f.rt.notifyOwner(key, text), outboxState: async () => null }, { silentUntil: async () => new Date(Date.now() + 60000) });
-    const old = await engine.create({ kind: 'once', text: '延迟写回', afterSeconds: 1, timeZone: 'UTC' });
-    await f.rt.repos.reminders.insertOccurrence({ id: 'delayed', ruleId: old.ruleId, dueAt: new Date(Date.now() - 1000) });
-    await f.rt.repos.reminders.updateRule(old.ruleId, { status: phase === 'paused' ? 'paused' : 'completed', next_due_at: null });
-    const update = engine.repo.updateOccurrence.bind(engine.repo);
-    engine.repo.updateOccurrence = async (...args) => { if (args[1].status === 'pending') { entered.resolve(); await release.promise; } return update(...args); };
-    const tick = engine.tick(); await entered.promise; await f.rt.work({ action: 'reminder_cancel', ruleId: old.ruleId }, child); release.resolve(); await tick; engine.stop();
+  it.each(['paused', 'completed'])('历史 %s 延期实例被公开取消后不能被晚到的写入复活', async status => {
+    const child = await worker('reminders'), ruleId = await legacyRule({ status });
+    await legacyOccurrence(ruleId, 'delayed');
+    const patch = { status: 'pending', deferred_until: new Date(Date.now() + 60000) };
+    await f.rt.repos.reminders.updateOccurrence('delayed', patch);
+    await f.rt.work({ action: 'reminder_cancel', ruleId }, child);
+    await f.rt.repos.reminders.updateOccurrence('delayed', patch, 'pending');
     expect((await f.rt.repos.reminders.occurrence('delayed')).status).toBe('canceled');
     expect((await f.rt.maintenanceArchiveCheck()).externalPgReminders.reminderRules).toHaveLength(0);
   });
 
   it('升级清理规则级旧通知，退役来源不阻断公开任务更新', async () => {
     const child = await worker('tasks'); const task = await f.rt.work({ action: 'task_create', summary: '旧来源' }, child);
-    const old = await f.rt.reminders.create({ kind: 'once', text: '旧规则身份', afterSeconds: 300, timeZone: 'UTC', link: { sourceType: 'task', sourceId: task.guid, fingerprint: 'old' } });
-    await f.rt.repos.reminders.insertOccurrence({ id: 'old-instance', ruleId: old.ruleId, dueAt: new Date() });
-    for (const prefix of ['remindsrc', 'srccorr']) await f.rt.repos.outbox.enqueue({ dedupKey: `${prefix}:${old.ruleId}:fingerprint`, channel: 'feishu', target: 'owner', kind: 'text', content: { text: '旧来源通知' } });
-    await f.rt.repos.reminders.updateRule(old.ruleId, { status: 'stopped' });
+    const ruleId = await legacyRule({ taskGuid: task.guid, status: 'stopped' });
+    await legacyOccurrence(ruleId, 'old-instance');
+    for (const prefix of ['remindsrc', 'srccorr']) await f.rt.repos.outbox.enqueue({ dedupKey: `${prefix}:${ruleId}:fingerprint`, channel: 'feishu', target: 'owner', kind: 'text', content: { text: '旧来源通知' } });
     expect((await f.rt.maintenanceArchiveCheck()).externalPgReminders.reminderRules).toHaveLength(1);
-    await f.rt.stop(); f.rt = f.make(); await f.rt.bind(workspacePath); f.rt.transport = new FakeFeishuTransport('test'); local = f.agents.get(await f.rt.openLocalSession());
+    await reopen();
     expect((await f.rt.repos.outbox.recent()).every(row => row.status === 'expired')).toBe(true);
     const updated = await f.rt.work({ action: 'task_update', guid: task.guid, summary: '最新来源' }, await worker('tasks'));
     expect(updated.guid).toBe(task.guid); expect((await f.rt.repos.tasks.byGuid(task.guid)).summary).toBe('最新来源');
     expect((await f.rt.repos.outbox.recent()).every(row => row.status === 'expired')).toBe(true);
   });
 
-  it('历史活动来源更正原子停止并入队，随后公开取消一并清理', async () => {
+  it('来源变更时停止旧规则，待发和已发实例各通知一次，公开取消一并清理', async () => {
     const child = await worker('tasks'), task = await f.rt.work({ action: 'task_create', summary: '原来源' }, child);
-    const old = await f.rt.reminders.create({ kind: 'once', text: '活动来源', afterSeconds: 300, timeZone: 'UTC', link: { sourceType: 'task', sourceId: task.guid, fingerprint: 'old' } });
+    const ruleId = await legacyRule({ taskGuid: task.guid });
+    await legacyOccurrence(ruleId, 'sent');
+    await f.rt.repos.reminders.updateOccurrence('sent', { status: 'sent' });
     await f.rt.work({ action: 'task_update', guid: task.guid, summary: '新来源' }, child);
-    expect((await f.rt.repos.reminders.getRule(old.ruleId)).status).toBe('stopped');
-    expect((await f.rt.repos.outbox.recent())[0]).toMatchObject({ status: 'pending', dedup_key: expect.stringContaining(`remindsrc:${old.ruleId}:`) });
-    const result = await f.rt.work({ action: 'reminder_cancel', ruleId: old.ruleId }, await worker('reminders'));
-    expect(result.pendingCanceled).toBe(1); expect((await f.rt.repos.outbox.recent())[0].status).toBe('expired');
+    expect((await f.rt.repos.reminders.getRule(ruleId)).status).toBe('stopped');
+    const notices = await f.rt.repos.outbox.recent();
+    expect(notices).toHaveLength(2);
+    for (const prefix of ['remindsrc', 'srccorr']) {
+      expect(notices).toContainEqual(expect.objectContaining({ status: 'pending', dedup_key: expect.stringContaining(`${prefix}:${ruleId}:`) }));
+    }
+    const result = await f.rt.work({ action: 'reminder_cancel', ruleId }, await worker('reminders'));
+    expect(result.pendingCanceled).toBe(2);
+    expect((await f.rt.repos.outbox.recent()).map(row => row.status)).toEqual(['expired', 'expired']);
   });
-
 
   it('来源更正目标解析晚于公开取消，业务更新收口但不新增通知', async () => {
     const child = await worker('tasks'), cancelChild = await worker('reminders');
     const task = await f.rt.work({ action: 'task_create', summary: '来源竞态' }, child);
-    const old = await f.rt.reminders.create({ kind: 'once', text: '来源竞态提醒', afterSeconds: 300, timeZone: 'UTC', link: { sourceType: 'task', sourceId: task.guid, fingerprint: 'old' } });
+    const ruleId = await legacyRule({ taskGuid: task.guid });
     const entered = deferred(), release = deferred(); f.rt.config.notifyChannel = 'wecom';
     f.rt.wecomChannels.wecomOwnerUserid = async () => { entered.resolve(); await release.promise; return { userid: 'owner' }; };
     const updating = f.rt.work({ action: 'task_update', guid: task.guid, summary: '新标题' }, child); await entered.promise;
-    await f.rt.work({ action: 'reminder_cancel', ruleId: old.ruleId }, cancelChild); release.resolve(); await updating;
+    await f.rt.work({ action: 'reminder_cancel', ruleId }, cancelChild); release.resolve(); await updating;
     expect((await f.rt.repos.tasks.byGuid(task.guid)).summary).toBe('新标题'); expect(await f.rt.repos.outbox.recent()).toHaveLength(0);
-    expect((await f.rt.repos.reminders.getRule(old.ruleId)).status).toBe('stopped');
+    expect((await f.rt.repos.reminders.getRule(ruleId)).status).toBe('stopped');
   });
 
 });

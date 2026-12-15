@@ -78,7 +78,7 @@ import { WorkerRuns } from './worker-runs.js';
 import { WorkItemLifecycle, type WorkEnd } from './work-item-lifecycle.js';
 import { WorkCompletionHistory, workExecutionContent, dispatchedResult, isWorkExecutionInput, recoverInputMarker, neverRan, type WorkCompletion } from './work-completion.js';
 import { enqueueOutbox } from './repo/outbox.js';
-import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, type TaskRow, type CalendarEventRow, type NewOutbox, type SkillRunRow, type TriggerEventRow } from './repo.js';
+import { createRepos, type Repos, type WorkItemRow, type ActionOperationRow, type CalendarEventRow, type NewOutbox, type SkillRunRow, type TriggerEventRow } from './repo.js';
 import { recoverWeixinReply } from './weixin-recovery.js';
 import { RoutingEntry, leadRequestId } from './routing-entry.js';
 import { RoutingTools, roleGrant, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
@@ -132,7 +132,7 @@ import { OutboxDelivery, DeliveryHeld, checkDeliveryHold } from './outbox-delive
 import { calendarReadMetadata, hasCalendarReturn, planReadMetadata, RunHistory } from './run-history.js';
 import { WaitingFollowups } from './waiting-followups.js';
 import { TaskTemplates } from './task-templates.js';
-import { TaskLifecycle } from './task-lifecycle.js';
+import { TaskLifecycle, taskFingerprint } from './task-lifecycle.js';
 import { assertToolDeclaration, type ResolvedTaskSkill, SkillCatalog, DEFAULT_PENDING_REMIND_TEMPLATE } from './skills.js';
 import { SkillManagement } from './skill-management.js';
 import { SkillPackages } from './skill-packages.js';
@@ -152,7 +152,7 @@ import { effectiveSources, sourceConfigurationFingerprint, sourceScopeFingerprin
 import { legacyContinuationEvidence, type LegacyEvidence } from './legacy-work-evidence.js';
 import { skillContract, skillHash, readSkillFile } from './skill-package.js';
 import { skillRequirements } from './skill-requirements.js';
-import { FeishuChannels, taskFingerprint } from './feishu-channels.js';
+import { FeishuChannels } from './feishu-channels.js';
 import { text, nowIso, isoDate, eventFingerprint, hash, platformMessageKey } from './util.js';
 import { localDay, localInstant } from './calendar-time.js';
 
@@ -166,7 +166,7 @@ import {
   WORKER_RUN_GUIDANCE,
 } from './prompts.js';
 import { MemoryStore, type MemoryChange } from './memory.js';
-import { ReminderEngine, type SilencePolicy } from './reminders.js';
+import { ReminderLedger } from './reminders.js';
 import { ReminderRouter } from './reminder-router.js';
 import {
   candidateUnknowns, RECOGNITION_PAGE_LIMIT,
@@ -231,7 +231,6 @@ export interface RuntimeOptions {
   cliTimeoutMs: number;
   dispatchTickMs: number;
   outboxTickMs: number;
-  reminderTickMs: number;
   noteVerifyTickMs: number;
   reviewReminderTickMs: number;
   /** How long the Lead has, once its turn has taken an event, to decide what its items are (#349). */
@@ -381,7 +380,7 @@ export class PaRuntime {
 
   readonly roles = new RoleRegistry();
   memory: MemoryStore | null = null;
-  reminders: ReminderEngine | null = null;
+  reminders: ReminderLedger | null = null;
   workspace: (WorkspaceInfo & { statePath: string }) | null = null;
   /** F36: 工作区密钥库（.24pa/secrets.json，0600）；env 引用优先、库兜底。 */
   private secretStore: SecretStore = {};
@@ -488,26 +487,6 @@ export class PaRuntime {
     },
   });
 
-  private readonly taskLifecycle = new TaskLifecycle({
-    repo: () => this.repos!.tasks,
-    createChannel: () => this.config!.todoChannel,
-    adapters: {
-      feishu: {
-        create: (item, args) => this.feishu.taskCreate(item, args),
-        update: (item, task, args) => this.feishu.taskUpdate(item, { ...args, taskId: task.id }),
-        complete: (item, task) => this.feishu.taskComplete(item, task),
-        refresh: task => this.feishu.refreshTask(task),
-      },
-      wecom: {
-        create: (item, args) => this.wecomChannels.wecomTaskCreate(item, args),
-        update: async () => { throw new Error('旧投影请先经登记来源核验，再修改原企微待办。'); },
-        complete: (item, task) => this.wecomChannels.wecomTaskFinish(item, task),
-        refresh: task => this.wecomChannels.refreshWecomTaskFromRemote(task),
-        cancel: (item, task, reason) => this.wecomChannels.wecomTaskDelete(item, task, reason),
-      },
-    },
-  });
-
   /** Common deep-module dependency subset (F31): wired once, spread into
    *  each channel module's initializer. */
   private baseChannelDeps() {
@@ -541,8 +520,7 @@ export class PaRuntime {
     dbRef: () => this.dbRef,
   });
 
-  /** WeCom channel module (F30): calendar/todo/notify + auth monitoring. The
-   *  runtime keeps channel selection (config semantics) and role bindings. */
+  /** WeCom calendar, legacy todo recovery, notifications and authorization checks. */
   private readonly wecomChannels = new WecomChannels({
     ...this.baseChannelDeps(),
     cli: this.channelCli('wecom'),
@@ -553,8 +531,7 @@ export class PaRuntime {
     checkIdentity: identity => this.observeWecomIdentity(identity),
   });
 
-  /** Feishu channel module (round-3 arch-1): lark-cli writes, projection sync
-   *  and receipts behind one deep module; channel selection stays here. */
+  /** Feishu CLI writes, projection sync and receipts. */
   private readonly feishu = new FeishuChannels({
     ...this.baseChannelDeps(),
     cli: this.channelCli('lark'),
@@ -708,6 +685,23 @@ export class PaRuntime {
     notify: (guid, fingerprint, mode) => this.notifySourceChanged('task', guid, fingerprint, mode),
   });
 
+  private readonly taskLifecycle = new TaskLifecycle({
+    operations: () => this.repos!.operations,
+    external: this.externalOperations,
+    sources: this.sourceTodoWrites,
+    gate: (key, work) => this.gate(key, work),
+    adapters: {
+      feishu: {
+        resume: (item, args) => this.feishu.taskCreate(item, args),
+        refresh: task => this.feishu.refreshTask(task),
+      },
+      wecom: {
+        resume: (item, args) => this.wecomChannels.wecomTaskCreate(item, args),
+        refresh: task => this.wecomChannels.refreshWecomTaskFromRemote(task),
+      },
+    },
+  });
+
   async homeSnapshot(input: Record<string, unknown> = {}): Promise<unknown> {
     if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
     if (input.workspaceBinding !== undefined) this.assertWorkspaceBinding(String(input.workspaceBinding));
@@ -789,16 +783,12 @@ export class PaRuntime {
     });
   }
 
-  /** Reminder routing (round-3 arch-8): the F45 delegated-vs-ledger decision
-   *  lives beside the ledger engine; the role table stays declarative. The
-   *  ledger reference resolves lazily because repos bind at workspace load. */
   private readonly reminderRouter = new ReminderRouter({
     config: () => this.config!,
     repos: () => this.repos!,
     calendarWrite: (item, kind, args, operationId) => this.calendarWrite(item, kind, args, operationId),
     bindCalendar: args => this.sourceCalendarWrites.target(args),
     gate: (key, work) => this.gate(key, work),
-    ledger: () => this.reminders!,
   });
 
   /** F40（spec 2.11）：任务 skill 目录——构造器里接宿主 registry 并注册内置件。 */
@@ -1436,10 +1426,10 @@ export class PaRuntime {
       brief: WORKER_PROMPTS.tasks.brief,
       available: true,
       actions: {
-        task_create: async (args, item, _runtime, guard) => this.taskCreate(item, args, guard),
-        task_update: async (args, item, _runtime, guard) => this.taskUpdate(item, args, guard),
-        task_complete: async (args, item, _runtime, guard) => this.taskComplete(item, args, guard),
-        task_get: async args => this.taskGet(args),
+        task_create: async (args, item, _runtime, guard) => this.taskLifecycle.create(item, args, guard),
+        task_update: async (args, item, _runtime, guard) => this.sourceTodoWrites.write(item, 'update', args, guard),
+        task_complete: async (args, item, _runtime, guard) => this.sourceTodoWrites.write(item, 'complete', args, guard),
+        task_get: async args => this.sourceTodo.get(args),
         task_cancel: async (args, item) => this.sourceTodoWrites.write(item, 'cancel', args),
         task_list: async (args, _item, _runtime, guard) => this.taskList(args, guard),
         project_create: async (args, item) => this.projectCreate(item, args),
@@ -1563,12 +1553,10 @@ export class PaRuntime {
         reminder_create: (args, item) => this.reminderRouter.route(item, args),
         reminder_list: async () => this.reminders!.list(),
         reminder_cancel: async (args, item) => this.reminderRouter.cancel(item, String(args.ruleId ?? ''), String(args.reason ?? '')),
-        // F45：delegated 行的账本侧生命周期操作如实拒绝（日历事件照常，
-        // 暂停/改期在 App 内或经日历更新进行）。
-        reminder_pause: async args => { await this.reminderRouter.rejectDelegated(String(args.ruleId ?? ''), '暂停'); return this.reminders!.setStatus(String(args.ruleId ?? ''), 'paused', String(args.reason ?? '')); },
-        reminder_resume: async args => { await this.reminderRouter.rejectDelegated(String(args.ruleId ?? ''), '恢复'); return this.reminders!.setStatus(String(args.ruleId ?? ''), 'active', String(args.reason ?? '')); },
-        reminder_skip: async args => { await this.reminderRouter.rejectDelegated(String(args.ruleId ?? ''), '跳过'); return this.reminders!.skipThis(String(args.ruleId ?? ''), String(args.reason ?? '')); },
-        reminder_snooze: async args => { await this.reminderRouter.rejectDelegated(String(args.ruleId ?? ''), '稍后'); return this.reminders!.snooze(String(args.ruleId ?? ''), Number(args.seconds ?? 0), String(args.reason ?? '')); },
+        reminder_pause: args => this.reminderRouter.rejectLedgerControl(String(args.ruleId ?? ''), '暂停'),
+        reminder_resume: args => this.reminderRouter.rejectLedgerControl(String(args.ruleId ?? ''), '恢复'),
+        reminder_skip: args => this.reminderRouter.rejectLedgerControl(String(args.ruleId ?? ''), '跳过'),
+        reminder_snooze: args => this.reminderRouter.rejectLedgerControl(String(args.ruleId ?? ''), '稍后'),
         reminder_status: async args => this.reminders!.occurrenceStatus(String(args.occurrenceId ?? '')),
         digest_enable: (args, item) => this.planningResult(this.planConversation.enable(args, item)),
         digest_control: (args, item) => this.planningResult(this.planConversation.control(args, item)),
@@ -1838,7 +1826,6 @@ export class PaRuntime {
     this.noteVerifyTimer = null;
     if (this.reviewReminderTimer) clearInterval(this.reviewReminderTimer);
     this.reviewReminderTimer = null;
-    this.reminders?.stop();
     this.reminders = null;
     await this.outboxDelivery.pause();
     await this.weixin.close();
@@ -2055,12 +2042,12 @@ export class PaRuntime {
       this.preparingWorkspace = null;
     }
     const previousDb = this.db;
-    const previousReminders = this.reminders;
     const previousTransport = this.transport;
     // Activate synchronously, so callbacks cannot observe half a workspace.
     this.db = db;
     this.activePostgresDsn = postgresDsn;
     this.repos = repos;
+    this.reminders = new ReminderLedger(repos.reminders);
     this.wecomIdentity = await repos.health.identity('wecom');
     this.workspace = next.workspace;
     this.firstSetup = null;
@@ -2082,29 +2069,8 @@ export class PaRuntime {
     this.workLifecycle.reset();
     this.workItemByChild.clear();
     for (const item of active) this.trackWorkItem(item);
-    this.reminders = new ReminderEngine(
-      db,
-      {
-        execute: work => this.executions.detached(() => this.executions.run(work)),
-        notify: async (dedupKey, text) => {
-          await this.notifyOwner(dedupKey, text);
-        },
-        outboxState: async dedupKey => {
-          if (!this.repos) return null;
-          const rows = await this.repos.outbox.recent(200);
-          const row = rows.find(r => r.dedup_key === dedupKey);
-          return row ? { status: row.status, messageId: row.message_id } : null;
-        },
-        // P19 pre-send check: the followed task/meeting must still match the
-        // fingerprint captured when the reminder was bound.
-        sourceValid: async rule => this.sourceVerdict(rule.link_source_type!, rule.link_source_id!, rule.link_fingerprint),
-      },
-      this.silencePolicy,
-    );
-    previousReminders?.stop();
     await previousTransport?.close().catch(() => { });
     await previousDb?.close().catch(() => { });
-    this.reminders.stop(); // F45: keep history/control only, never start the retired engine.
     // Restore evaluations before the ordinary interruption notices, while dispatch is still paused.
     const routing = this.routingFor();
     const histories = new Map<string, ReturnType<typeof leadRequests>>();
@@ -2760,7 +2726,7 @@ export class PaRuntime {
   }
 
   /** Quiet hours / vacation read from the memory authority at dispatch time. */
-  private readonly silencePolicy: SilencePolicy = {
+  private readonly silencePolicy = {
     silentUntil: async () => {
       try { return (await this.prepareSilence())(); } catch (error) {
         // Fail open, but visibly: a broken preference must not silently
@@ -5183,9 +5149,6 @@ export class PaRuntime {
 
   // ---- tasks & projects (F03) ----------------------------------------------
 
-  /** Best-effort remote refresh folded into the projection; returns the fresh row or null. */
-  private async refreshTaskFromRemote(task: TaskRow): Promise<TaskRow | null> { return this.taskLifecycle.refresh(task); }
-
   /** Record a staged operation's failure with the unknown/failed distinction. */
   private async failStaged(operationId: string, error: unknown): Promise<void> { return this.externalOperations.fail(operationId, error); }
 
@@ -5193,41 +5156,6 @@ export class PaRuntime {
 
   /** Staged operation under a caller-chosen stable id (minutes candidates). */
   private async stagedOperationWithId(operationId: string, item: WorkItemRow, action: string, params: Record<string, unknown>): Promise<{ created: boolean; row: ActionOperationRow }> { return this.externalOperations.stageWithId(operationId, item, action, params); }
-
-  private async taskCreate(item: WorkItemRow, args: Record<string, unknown>, guard?: Parameters<WorkerActionHandler>[3]): Promise<unknown> {
-    const id = String(args._operationId ?? '');
-    const previous = id ? await this.repos!.operations.get(id) : null;
-    if (previous && previous.params.sourceContract !== 1 && isCandidateOperation(id)) {
-      return this.gate(`candidate:${id}`, async () => {
-        const original = await this.externalOperations.candidateCreation(id, 'task', args);
-        return this.taskLifecycle.create(item, original!.args, original!.channel);
-      });
-    }
-    // Pre-Manticore writes lack a verified source contract. Find them before
-    // considering the current default, so an upgrade cannot recreate a task.
-    if (!id) {
-      const old = (await this.repos!.operations.todoWritesForWork(item.id)).filter(row => row.params.sourceContract !== 1
-        && ['task.create', 'wecom_todo.create'].includes(row.action) && row.params.summary === text(args.summary, 500));
-      if (old.length) {
-        const row = old[0]!, error = () => Object.assign(new Error('已有旧待办操作，请先核对原回执和来源；不能按当前默认重建。'), { outcome: 'unknown' });
-        if (old.length !== 1 || String(row.params.due ?? '') !== String(args.due ?? '')) throw error();
-        if (row.status === 'succeeded' && typeof row.receipt?.guid === 'string') return { operationId: row.id, reused: true, ...row.receipt,
-          channel: row.action === 'task.create' ? 'feishu' : 'wecom', verification: { state: 'pending', message: '旧回执缺少来源与负责人核验，请在登记来源中核对原对象。' } };
-        if (row.receipt && Object.hasOwn(row.receipt, '_externalResult') && (row.action === 'wecom_todo.create' || typeof row.params.tasklistId === 'string')) {
-          return this.taskLifecycle.create(item, { ...args, _operationId: row.id, summary: row.params.summary, due: row.params.due,
-            _tasklistId: row.params.tasklistId, timeZone: row.params.timeZone, _instruction: row.params.instruction }, row.action === 'task.create' ? 'feishu' : 'wecom');
-        }
-        throw error();
-      }
-    }
-    return this.sourceTodoWrites.write(item, 'create', args, guard);
-  }
-
-  private async taskUpdate(item: WorkItemRow, args: Record<string, unknown>, guard?: Parameters<WorkerActionHandler>[3]): Promise<unknown> { return this.sourceTodoWrites.write(item, 'update', args, guard); }
-
-  private async taskComplete(item: WorkItemRow, args: Record<string, unknown>, guard?: Parameters<WorkerActionHandler>[3]): Promise<unknown> { return this.sourceTodoWrites.write(item, 'complete', args, guard); }
-
-  private async taskGet(args: Record<string, unknown>): Promise<unknown> { return this.sourceTodo.get(args); }
 
   private async taskList(args: Record<string, unknown>, guard?: Parameters<WorkerActionHandler>[3]): Promise<unknown> {
     try { return await this.sourceTodo.query(args, true, true, guard?.captureTodos); }
@@ -5258,7 +5186,7 @@ export class PaRuntime {
     const results = [];
     for (const [index, task] of tasks.entries()) {
       try {
-        const created = await this.taskCreate(item, {
+        const created = await this.taskLifecycle.create(item, {
           summary: task.summary,
           due: task.due,
           plannedAt: task.plannedAt,
@@ -5477,7 +5405,7 @@ export class PaRuntime {
       if (sourceType === 'task') {
         const task = (await this.repos!.tasks.byGuid(sourceId)) ?? (await this.repos!.tasks.get(sourceId));
         if (!task) return { valid: false, reason: '任务已不存在' };
-        const refreshed = await this.refreshTaskFromRemote(task);
+        const refreshed = await this.taskLifecycle.refresh(task);
         if (!refreshed) return { valid: false, unknown: true, reason: '任务权威来源读取失败，请重新核对' };
         if (refreshed.status !== 'open') return { valid: false, reason: '任务已完成或取消' };
         const fingerprint = taskFingerprint(refreshed);
@@ -5863,7 +5791,7 @@ export class PaRuntime {
           // Minutes-scoped idempotency: the stable key is (minutes, index), not
           // the delegating work item, so a repeated selection from any session
           // returns the same task instead of creating a second one (P27).
-          const created = await this.taskCreate(item, {
+          const created = await this.taskLifecycle.create(item, {
             summary: candidate.summary,
             due: candidate.due ?? undefined,
             _operationId: `minutes.action:${minutes.id}:${index}`,
@@ -6009,7 +5937,7 @@ export class PaRuntime {
           const created = (await this.calendarWrite(item, 'create', { ...parameters, ...fixed, timeZone: previous?.params.timeZone, _authorization: authorization }, operationId)) as { eventId?: string; url?: string | null };
           results.push({ index, candidateId, ok: true, kind: 'calendar', sourceQuote: candidate.sourceQuote ?? null, ...(created as object) });
         } else {
-          const created = await this.taskCreate(item, {
+          const created = await this.taskLifecycle.create(item, {
             ...parameters, ...fixed,
             _operationId: operationId,
             _instruction: previous?.params.instruction ?? instruction,

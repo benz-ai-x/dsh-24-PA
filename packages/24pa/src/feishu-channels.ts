@@ -1,20 +1,12 @@
 import { SourcePreparationError } from './source-config.js';
 import { observeCalendar } from './calendar-observation.js';
 import { localDay } from './calendar-time.js';
-// Feishu channel module (round-3 arch-1): the calendar/task/memo operations
-// that talk to lark-cli behind one deep module — CLI envelopes, staged
-// operations, projection sync and receipts. Channel selection semantics
-// (calendarChannel / todoChannel config branches) stay in the runtime, which
-// keeps thin dispatchers in front of this module and wecom-channels; the
-// wecom mirror (wecom-channels.ts) proves the seam shape.
-
 import { runLarkCli } from './lark.js';
 import { cliOptions } from './feishu.js';
 import { text, nowIso, isoDate, parseDue, eventFingerprint, hash } from './util.js';
 import { requiredNoteParent } from './config.js';
-import { taskPlanKey, taskFingerprint, saveTaskObservation } from './task-lifecycle.js';
+import { taskPlanKey, saveTaskObservation } from './task-lifecycle.js';
 import { isCandidateOperation } from './external-operations.js';
-export { taskFingerprint } from './task-lifecycle.js';
 import type { SharedChannelDeps } from './channel-deps.js';
 import type { TaskRow, WorkItemRow, ActionOperationRow } from './repo.js';
 import type { MemoryStore } from './memory.js';
@@ -295,30 +287,6 @@ export class FeishuChannels {
     } catch { return null; }
   }
 
-  async taskComplete(item: WorkItemRow, taskRef: TaskRow): Promise<unknown> {
-    return this.deps.gate(`task:${taskRef.task_guid}`, async () => {
-      const local = await this.deps.repos().tasks.get(taskRef.id);
-      if (!local) throw new Error('任务不存在；请先用 task_list 查看。');
-      const refreshed = await this.observeTask(local);
-      const task = refreshed ?? local;
-      if (task.status === 'completed') return { guid: task.task_guid, status: 'completed', reused: true, stale: !refreshed, message: refreshed ? '任务此前已是完成状态（含远端核对）。' : '任务此前已是完成状态（本地投影，本次远端核对未完成）。' };
-      const staged = await this.deps.stagedOperation(item, 'task.complete', task.task_guid, { guid: task.task_guid });
-      if (!staged.created && staged.row.status === 'succeeded') {
-        await this.deps.repos().tasks.save({ ...task, status: 'completed' });
-        return { operationId: staged.row.id, guid: task.task_guid, status: 'completed', reused: true, message: '此前已完成，未重复提交。' };
-      }
-      try {
-        await this.deps.performExternal(staged.row.id, () => runLarkCli(cliOptions(this.deps.config(), this.deps.cli().bin, this.deps.cli().timeoutMs), ['task', '+complete', '--as', 'user', '--task-id', task.task_guid]));
-        const updated = await this.deps.repos().tasks.save({ ...task, status: 'completed', last_synced_at: new Date(), external_updated_at: new Date() });
-        await this.deps.repos().operations.update(staged.row.id, { status: 'succeeded', receipt: { guid: task.task_guid, status: 'completed' } });
-        return { operationId: staged.row.id, guid: updated.task_guid, url: updated.url, status: 'completed', message: '任务已完成（以飞书实际状态为准）。' };
-      } catch (error) {
-        await this.deps.failStaged(staged.row.id, error);
-        throw error;
-      }
-    });
-  }
-
   async taskCreate(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> {
     const tasklistId = String(args._tasklistId ?? this.deps.config().tasklistId);
     const summary = text(args.summary, 500);
@@ -368,67 +336,6 @@ export class FeishuChannels {
       await this.deps.failStaged(staged.row.id, error);
       throw error;
     }
-  }
-
-  async resolveTask(args: Record<string, unknown>): Promise<TaskRow> {
-    const key = String(args.taskId ?? args.guid ?? '');
-    const task = (await this.deps.repos().tasks.get(key)) ?? (await this.deps.repos().tasks.byGuid(key));
-    if (!task) throw new Error('任务不存在；请先用 task_list 查看当前任务。');
-    return task;
-  }
-
-  async taskUpdate(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> {
-    const taskRef = await this.resolveTask(args);
-    if (taskRef.channel === 'wecom') {
-      throw new Error('企微待办首版不支持修改（F16 范围：创建/完成/删除）；如需调整，可删除后重建。');
-    }
-    const summary = args.summary == null ? null : text(args.summary, 500);
-    const { dueAt, dueHasTime, dueArg } = parseDue(args.due === undefined ? null : args.due);
-    const plannedAt = args.plannedAt === undefined ? undefined : args.plannedAt === null ? null : new Date(String(args.plannedAt));
-    if (plannedAt && Number.isNaN(plannedAt.getTime())) throw new Error('计划投入时间无法解析。');
-    const estimateMinutes = args.estimateMinutes === undefined ? undefined : args.estimateMinutes === null ? null : Number(args.estimateMinutes);
-    if (estimateMinutes != null && (!Number.isFinite(estimateMinutes) || estimateMinutes < 0)) throw new Error('估时需为非负分钟数。');
-    if (!summary && args.due === undefined && plannedAt === undefined && estimateMinutes === undefined) {
-      throw new Error('需要说明要修改的内容（summary、due、plannedAt 或 estimateMinutes）。');
-    }
-    return this.deps.gate(`task:${taskRef.task_guid}`, async () => {
-      // Re-read inside the gate and refresh from the remote so a stale
-      // projection never overwrites another worker's or the owner's changes.
-      const stale = await this.deps.repos().tasks.get(taskRef.id);
-      if (!stale) throw new Error('任务不存在；请先用 task_list 查看。');
-      await this.observeTask(stale);
-      const task = (await this.deps.repos().tasks.get(taskRef.id)) ?? stale;
-      const staged = await this.deps.stagedOperation(item, 'task.update', `${task.task_guid}\n${summary ?? ''}\n${dueArg ?? ''}${taskPlanKey(args)}`, { guid: task.task_guid, summary, due: dueArg, plannedAt, estimateMinutes });
-      if (!staged.created && staged.row.status === 'succeeded') {
-        return { operationId: staged.row.id, reused: true, guid: task.task_guid, url: task.url, message: '此修改此前已提交，未重复写入。' };
-      }
-      try {
-        const cliArgs = ['task', '+update', '--as', 'user', '--task-id', task.task_guid];
-        if (summary) cliArgs.push('--summary', `[24PA] ${summary}`);
-        if (dueArg) cliArgs.push('--due', dueArg);
-        const { data } = summary || dueArg
-          ? await this.deps.performExternal(staged.row.id, () => runLarkCli(cliOptions(this.deps.config(), this.deps.cli().bin, this.deps.cli().timeoutMs), cliArgs))
-          : { data: {} }; // Local planning fields do not issue an empty platform update.
-        const external = taskExternal({ task: { guid: task.task_guid, url: task.url, ...(data?.task ?? {}) } });
-        const updated = await this.deps.repos().tasks.save({
-          ...task,
-          summary: summary ?? task.summary,
-          due_at: dueArg !== null ? dueAt : task.due_at,
-          due_has_time: dueArg !== null ? dueHasTime : task.due_has_time,
-          planned_at: plannedAt === undefined ? task.planned_at : plannedAt,
-          estimate_minutes: estimateMinutes === undefined ? task.estimate_minutes : estimateMinutes == null ? null : Math.round(estimateMinutes),
-          external_updated_at: new Date(),
-          last_synced_at: new Date(),
-          url: external.url ?? task.url,
-        });
-        await this.deps.notifySourceChanged('task', task.task_guid, taskFingerprint(updated));
-        await this.deps.repos().operations.update(staged.row.id, { status: 'succeeded', receipt: { guid: task.task_guid, summary: updated.summary } });
-        return { operationId: staged.row.id, guid: task.task_guid, url: updated.url, summary: updated.summary, dueAt: isoDate(updated.due_at), message: '任务已按本人指令修改；截止与计划/估时分别记录。' };
-      } catch (error) {
-        await this.deps.failStaged(staged.row.id, error);
-        throw error;
-      }
-    });
   }
 
   // ---- memo docs ------------------------------------------------------------

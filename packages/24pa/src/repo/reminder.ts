@@ -1,7 +1,7 @@
 // Split from repo.ts (round-3 review): one aggregate per file; the
 // Repos facade in index.ts is the unchanged seam every caller already uses.
 import type { PaDb, PaQueryer } from '../db.js';
-import { enqueueOutbox, type NewOutbox } from './outbox.js';
+import { enqueueOutbox, type NewOutbox, type OutboxStatus } from './outbox.js';
 
 export interface ReminderRuleRow {
   id: string;
@@ -118,18 +118,6 @@ export class ReminderRepo {
       )) order by r.created_at`)).rows;
   }
 
-  /** A due-rule snapshot is only a hint. Lock the current rule with the same
-   * order as stop/enqueue, and commit its occurrence and advancement together. */
-  async materializeOccurrence(ruleId: string, expectedDue: Date, dueAt: Date, nextDue: Date | null): Promise<void> {
-    await this.db.withTransaction(async client => {
-      const rule = (await client.query<ReminderRuleRow>('select * from pa24.reminder_rule where id = $1 for update', [ruleId])).rows[0];
-      if (!rule || rule.status !== 'active' || !rule.next_due_at || new Date(rule.next_due_at).getTime() !== expectedDue.getTime()) return;
-      await client.query(`insert into pa24.reminder_occurrence (id, rule_id, due_at)
-        values ($1,$2,$3) on conflict (id) do nothing`, [`${ruleId}:${dueAt.toISOString()}`, ruleId, dueAt]);
-      await client.query('update pa24.reminder_rule set status = $2, next_due_at = $3, updated_at = now() where id = $1', [ruleId, rule.kind === 'once' ? 'completed' : 'active', nextDue]);
-    });
-  }
-
   /** Retire local timing and unclaimed sends atomically; already dispatched
    * effects remain visible because neither a sent nor unknown message is undone. */
   async stopRule(id: string, reason: string): Promise<{ pendingCanceled: number; unresolvedSends: number }> {
@@ -189,14 +177,6 @@ export class ReminderRepo {
     return retired;
   }
 
-  async dueRuleIds(now: Date, lookaheadMs: number): Promise<ReminderRuleRow[]> {
-    const result = await this.db.query<ReminderRuleRow>(
-      `select * from pa24.reminder_rule where status = 'active' and next_due_at is not null and next_due_at <= $1::timestamptz + make_interval(secs => $2)`,
-      [now, lookaheadMs / 1000],
-    );
-    return result.rows;
-  }
-
   /** Idempotent occurrence materialization (unique PK per rule+instant). */
   async insertOccurrence(row: { id: string; ruleId: string; dueAt: Date; originOccurrenceId?: string }): Promise<boolean> {
     const result = await this.db.query(
@@ -205,20 +185,6 @@ export class ReminderRepo {
       [row.id, row.ruleId, row.dueAt, row.originOccurrenceId ?? null],
     );
     return (result.rowCount ?? 0) > 0;
-  }
-
-  async claimDueOccurrences(now: Date, limit: number): Promise<ReminderOccurrenceRow[]> {
-    const result = await this.db.query<ReminderOccurrenceRow>(
-      `update pa24.reminder_occurrence set attempts = attempts + 1
-       where id in (
-         select id from pa24.reminder_occurrence
-         where status = 'pending' and due_at <= $1
-           and (deferred_until is null or deferred_until <= $1)
-         order by due_at limit $2 for update skip locked
-       ) returning *`,
-      [now, limit],
-    );
-    return result.rows;
   }
 
   /**
@@ -259,8 +225,13 @@ export class ReminderRepo {
     return result.rows[0] ?? null;
   }
 
-  async occurrence(id: string): Promise<ReminderOccurrenceRow | null> {
-    const result = await this.db.query<ReminderOccurrenceRow>('select * from pa24.reminder_occurrence where id = $1', [id]);
+  async occurrence(id: string) {
+    // The old dispatcher could stop after enqueueing reminder:<id> but
+    // before copying that key back to the occurrence.
+    const result = await this.db.query<ReminderOccurrenceRow & { delivery_status: OutboxStatus | null; message_id: string | null }>(
+      `select o.*, b.status as delivery_status, b.message_id from pa24.reminder_occurrence o
+       left join pa24.outbox b on b.dedup_key = coalesce(o.outbox_dedup_key, 'reminder:' || o.id)
+       where o.id = $1`, [id]);
     return result.rows[0] ?? null;
   }
 

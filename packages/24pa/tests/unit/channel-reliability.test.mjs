@@ -8,6 +8,12 @@ import { ExternalOperations } from '../../lib/external-operations.js';
 import { ReminderRouter } from '../../lib/reminder-router.js';
 import { OutboxDelivery } from '../../lib/outbox-delivery.js';
 import { TaskLifecycle } from '../../lib/task-lifecycle.js';
+import { runLarkCli } from '../../lib/lark.js';
+import { effectiveSources } from '../../lib/source-config.js';
+import { SourceRegistry, unknownCapabilities } from '../../lib/source-registry.js';
+import { SourceTodoReader } from '../../lib/source-todo-reader.js';
+import { SourceTodo } from '../../lib/source-todo.js';
+import { SourceTodoWrites } from '../../lib/source-todo-writes.js';
 import { FeishuChannels, mapRemoteEvent } from '../../lib/feishu-channels.js';
 import { WecomChannels } from '../../lib/wecom-channels.js';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
@@ -119,43 +125,81 @@ describe('渠道可靠性：真实账本与模块 interface', () => {
     expect(await wecom.refreshWecomTaskFromRemote(task)).toBeNull();
   });
 
+  // Rebuild the source services against the reopened SQLite ledger. Only
+  // the registration proof and the two CLI processes stand in for platforms.
+  const todos = async (notify = async () => {}) => {
+    const gate = (_key, work) => work();
+    const registry = new SourceRegistry({ config: () => config, repo: () => repos.sources, gate, connectionHash: () => 'test',
+      probe: async source => ({ state: 'verified', checkedAt: new Date().toISOString(),
+        identity: { platform: source.platform, ownerId: source.ownerId || 'wou_test_owner', authority: 'test' },
+        resource: { kind: source.resourceKind, id: source.resourceId }, capabilities: { ...unknownCapabilities(), read: 'allowed', create: 'allowed' } }),
+    });
+    await registry.synchronize();
+    const cli = { lark: args => runLarkCli({ bin: larkBin, timeoutMs: 5000, profile: 'test' }, args), wecom: args => wecom.wecomRun(args) };
+    const reader = new SourceTodoReader({ ...cli, timeZone: () => config.timeZone });
+    const service = new SourceTodo({ config: () => config, registry, gate, projection: () => repos.sourceProjection,
+      read: target => reader.read(target), object: (target, guid) => reader.object(target, guid),
+      localTasks: () => repos.tasks.all(), operation: id => repos.operations.get(id), relations: () => repos.operations.todoRelations() });
+    const writes = new SourceTodoWrites({ ...cli, config: () => config, registry, todos: service, reader, repos: () => repos,
+      external: operations, gate, notify });
+    const lifecycle = new TaskLifecycle({ operations: () => repos.operations, external: operations, sources: writes, gate, adapters: {
+      feishu: { resume: (work, args) => lark.taskCreate(work, args), refresh: task => lark.refreshTask(task) },
+      wecom: { resume: (work, args) => wecom.wecomTaskCreate(work, args), refresh: task => wecom.refreshWecomTaskFromRemote(task) },
+    } });
+    return { lifecycle, service, writes, registry };
+  };
+
+  const wecomTodo = async (summary, extra = {}) => {
+    config.todoChannel = 'wecom';
+    const { lifecycle, writes } = await todos();
+    const { guid } = await lifecycle.create(item, { summary, ...extra });
+    return { guid, writes };
+  };
+
   it('个人完成保持整项 open，重启重试不扩大授权；整项完成必须读回', async () => {
-    const created = await wecom.wecomTaskCreate(item, { summary: '多人待办' }); const task = await repos.tasks.byGuid(created.guid);
-    await setState('wecom-cli', { todoFinishPartial: true });
-    expect(await wecom.wecomTaskFinish(item, task)).toMatchObject({ status: 'open', partial: true });
-    await reopen(); expect(await wecom.wecomTaskFinish(item, await repos.tasks.byGuid(created.guid))).toMatchObject({ status: 'open', partial: true, reused: true });
+    const { guid, writes } = await wecomTodo('多人待办', { assigneeIds: ['wou_test_owner', 'other'], instruction: '分给我和 other' });
+    const first = await writes.write(item, 'complete', { guid });
+    expect(first).toMatchObject({ status: 'open', effect: 'self', ownerStatus: 'finished', verification: { state: 'verified' } });
+    await reopen();
+    const current = await todos();
+    expect(await current.writes.write(item, 'complete', { guid })).toMatchObject({ operationId: first.operationId, status: 'open', reused: true });
     const calls = await callsFor('wecom-cli', ['todo', 'finish']); expect(calls).toHaveLength(1);
-    expect(JSON.parse(calls[0].args[calls[0].args.indexOf('--items') + 1])).toEqual([{ todo_id: task.task_guid }]);
+    expect(JSON.parse(calls[0].args[calls[0].args.indexOf('--items') + 1])).toEqual([{ todo_id: guid, finished_all: false }]);
     const remote = (await journal('wecom-cli.json.todos.jsonl')).at(-1);
     await appendFile(join(root, 'wecom-cli.json.todos.jsonl'), JSON.stringify({ ...remote, status: 'finished' }) + '\n');
-    expect(await wecom.wecomTaskFinish(item, task)).toMatchObject({ status: 'completed', reused: true });
+    expect(await current.writes.write(item, 'complete', { guid })).toMatchObject({ status: 'completed', reused: true });
+    expect(await callsFor('wecom-cli', ['todo', 'finish'])).toHaveLength(1);
   });
 
   it.each([{ receipt: [] }, { receipt: [{ todo_id: 'other', success: true }] }, { receipt: [{ todo_id: 'tdstub-1' }] }])('无有效目标回执 %j 为 unknown，重复不能重发', async ({ receipt }) => {
-    const created = await wecom.wecomTaskCreate(item, { summary: '待办' }); const task = await repos.tasks.byGuid(created.guid);
+    const { guid, writes } = await wecomTodo('待办');
     await setState('wecom-cli', { todoFinishOverride: receipt });
-    await expect(wecom.wecomTaskFinish(item, task)).rejects.toMatchObject({ outcome: 'unknown' });
-    await expect(wecom.wecomTaskFinish(item, task)).rejects.toMatchObject({ outcome: 'unknown' });
-    expect(await callsFor('wecom-cli', ['todo', 'finish'])).toHaveLength(1); expect((await repos.tasks.get(task.id)).status).toBe('open');
+    await expect(writes.write(item, 'complete', { guid })).rejects.toMatchObject({ outcome: 'unknown' });
+    await reopen();
+    const current = await todos();
+    await expect(current.writes.write(item, 'complete', { guid })).rejects.toMatchObject({ outcome: 'unknown' });
+    expect(await callsFor('wecom-cli', ['todo', 'finish'])).toHaveLength(1); expect((await repos.tasks.byGuid(guid)).status).toBe('open');
   });
 
   it('明确拒绝可安全重试；单参与人整项完成后再次调用不写入', async () => {
-    const created = await wecom.wecomTaskCreate(item, { summary: '单人待办' }); const task = await repos.tasks.byGuid(created.guid);
-    await setState('wecom-cli', { todoFinishOverride: [{ todo_id: task.task_guid, success: false, errmsg: '拒绝' }] });
-    await expect(wecom.wecomTaskFinish(item, task)).rejects.toMatchObject({ outcome: 'failed' });
+    const { guid, writes } = await wecomTodo('单人待办');
+    await setState('wecom-cli', { todoFinishOverride: [{ todo_id: guid, success: false, errmsg: '拒绝' }] });
+    await expect(writes.write(item, 'complete', { guid })).rejects.toMatchObject({ outcome: 'failed' });
     await setState('wecom-cli', {});
-    expect(await wecom.wecomTaskFinish(item, task)).toMatchObject({ status: 'completed', partial: false });
-    expect(await wecom.wecomTaskFinish(item, task)).toMatchObject({ status: 'completed', reused: true });
+    expect(await writes.write(item, 'complete', { guid })).toMatchObject({ status: 'completed', verification: { state: 'verified' } });
+    expect(await writes.write(item, 'complete', { guid })).toMatchObject({ status: 'completed', reused: true });
     expect(await callsFor('wecom-cli', ['todo', 'finish'])).toHaveLength(2);
   });
 
   it('完成写入成功后读回失败，重启只补读回，不再发 finish', async () => {
-    const created = await wecom.wecomTaskCreate(item, { summary: '核对失败' }); const task = await repos.tasks.byGuid(created.guid);
+    const { guid, writes } = await wecomTodo('核对失败');
     const run = wecom.wecomRun.bind(wecom); let finished = false;
     wecom.wecomRun = async args => { const result = await run(args); if (args[1] === 'finish') finished = true; else if (finished && args[1] === 'get') throw new Error('read failed'); return result; };
-    await expect(wecom.wecomTaskFinish(item, task)).rejects.toMatchObject({ outcome: 'unknown' });
+    const accepted = await writes.write(item, 'complete', { guid });
+    expect(accepted).toMatchObject({ platformAccepted: true, verification: { state: 'pending' } });
     await reopen(); wecom = new WecomChannels(deps(wecomBin));
-    expect(await wecom.wecomTaskFinish(item, await repos.tasks.byGuid(created.guid))).toMatchObject({ status: 'completed' });
+    const current = await todos();
+    expect(await current.writes.write(item, 'complete', { guid })).toMatchObject({ operationId: accepted.operationId, status: 'completed', verification: { state: 'verified' } });
     expect(await callsFor('wecom-cli', ['todo', 'finish'])).toHaveLength(1);
   });
 
@@ -238,16 +282,64 @@ describe('渠道可靠性：真实账本与模块 interface', () => {
     }
   });
 
-  it('企微无幂等键：创建成功后任务投影失败，重试仍只有一个远端对象', async () => {
-    const save = repos.tasks.save.bind(repos.tasks);
-    let fail = true;
-    repos.tasks.save = async row => { if (fail) { fail = false; throw new Error('disk failure'); } return save(row); };
-    await expect(wecom.wecomTaskCreate(item, { summary: '真实待办' })).rejects.toThrow('disk failure');
+  it.each(['feishu', 'wecom'])('旧 %s 待办创建后投影失败，重开换源只补原对象，保留原操作号与回执', async channel => {
+    config.todoChannel = channel;
+    repos.tasks.save = async () => { throw new Error('disk failure'); };
+    const args = { summary: '原待办', due: '2026-12-20' };
+    await expect(channel === 'feishu' ? lark.taskCreate(item, args) : wecom.wecomTaskCreate(item, args)).rejects.toThrow('disk failure');
+    const [original] = await repos.operations.todoWritesForWork(item.id);
+    expect(original.status).toBe('failed');
+    expect(original.receipt._externalResult).toBeTruthy();
     await reopen();
-    const result = await wecom.wecomTaskCreate(item, { summary: '真实待办' });
-    expect(result.guid).toBeTruthy();
-    expect(await journal('wecom-cli.json.todos.jsonl')).toHaveLength(1);
-    expect((await repos.tasks.list())[0].channel).toBe('wecom');
+    config.todoChannel = channel === 'feishu' ? 'wecom' : 'feishu'; config.tasklistId = 'other-list';
+    const { lifecycle, service } = await todos();
+    await expect(lifecycle.create(item, { ...args, due: '2026-12-21' })).rejects.toMatchObject({ outcome: 'unknown' });
+    const result = await lifecycle.create(item, args);
+    expect(result.operationId).toBe(original.id);
+    const task = await repos.tasks.get(original.id);
+    expect(task).toMatchObject({ task_guid: result.guid, channel, work_item_id: item.id });
+    expect(await lifecycle.refresh(task)).toMatchObject({ task_guid: result.guid, channel });
+    await expect(service.get({ taskId: task.id })).rejects.toThrow(/缺少原身份和来源/);
+    expect(await lifecycle.create(item, args)).toMatchObject({ operationId: original.id, guid: result.guid, channel, reused: true, verification: { state: 'pending' } });
+    expect(await repos.operations.todoWritesForWork(item.id)).toMatchObject([{ id: original.id, params: original.params, status: 'succeeded', receipt: { guid: result.guid } }]);
+    expect(await callsFor('wecom-cli', ['todo', 'create'])).toHaveLength(channel === 'wecom' ? 1 : 0);
+    expect((await journal('lark-cli.json.calls.jsonl')).filter(c => c.args.includes('+create') || c.args.includes('create'))).toHaveLength(channel === 'feishu' ? 1 : 0);
+  });
+
+  it('换源重开后，旧待办结果未知、原清单缺失或同名旧操作冲突时不写入', async () => {
+    const insert = async (id, params, status, receipt) => {
+      await repos.operations.begin({ id, workItemId: item.id, action: 'task.create', params: { ...params, due: null } });
+      await repos.operations.update(id, { status, receipt });
+    };
+    await insert('old-unknown', { summary: '未确认', tasklistId: 'list-1' }, 'unknown');
+    await insert('old-missing', { summary: '清单缺失' }, 'failed', { _externalResult: { data: { task: { guid: 'original' } } } });
+    for (const id of ['old-a', 'old-b']) await insert(id, { summary: '同名', tasklistId: 'list-1' }, 'succeeded', { guid: id });
+    const before = await repos.operations.todoWritesForWork(item.id);
+    await reopen(); config.todoChannel = 'wecom'; config.tasklistId = 'list-2';
+    const { lifecycle } = await todos();
+    for (const summary of ['未确认', '清单缺失', '同名']) {
+      await expect(lifecycle.create(item, { summary })).rejects.toMatchObject({ outcome: 'unknown' });
+    }
+    expect(await repos.operations.todoWritesForWork(item.id)).toEqual(before);
+    expect(await repos.tasks.list()).toHaveLength(0);
+    expect(await callsFor('wecom-cli', ['todo', 'create'])).toHaveLength(0);
+    expect(await journal('lark-cli.json.calls.jsonl')).toHaveLength(0);
+  });
+
+  it('旧候选按原清单与原授权续建，换源、重开与重复采纳都保留原操作号', async () => {
+    const id = 'minutes.action:meeting-1:0', grant = { minutesId: 'meeting-1', index: 0 };
+    const params = { ...grant, channel: 'feishu', tasklistId: 'list-1', summary: '原待办', due: null, instruction: '原授权', receiptFormat: 'feishu-task-v1' };
+    await repos.operations.begin({ id, workItemId: item.id, action: 'task.create', params });
+    await repos.operations.update(id, { status: 'failed' });
+    await reopen(); config.todoChannel = 'wecom'; config.tasklistId = 'list-2';
+    const { lifecycle } = await todos();
+    const args = { _operationId: id, _authorization: grant, summary: '新标题', _instruction: '再次核对' };
+    await expect(lifecycle.create(item, { ...args, _authorization: { ...grant, index: 1 } })).rejects.toMatchObject({ outcome: 'unknown' });
+    const created = await lifecycle.create(item, args);
+    expect(await lifecycle.create(item, args)).toMatchObject({ operationId: id, reused: true, guid: created.guid });
+    expect((await repos.operations.get(id)).params).toEqual(params);
+    expect(await journal('lark-cli.json.tasks.jsonl')).toMatchObject([{ tasklistId: 'list-1', summary: '[24PA] 原待办', idempotencyKey: id }]);
+    expect(await callsFor('wecom-cli', ['todo', 'create'])).toHaveLength(0);
   });
 
   it('飞书日程创建成功后投影失败，凭回执补账而不重复创建', async () => {
@@ -287,58 +379,52 @@ describe('渠道可靠性：真实账本与模块 interface', () => {
     expect(event.end_time.toISOString()).toBe('2026-10-21T16:00:00.000Z');
   });
 
-  it('计划投入与估时修改有独立操作身份，并且不调用空的远端 update', async () => {
-    const created = await lark.taskCreate(item, { summary: '写报告' });
-    await lark.taskUpdate(item, { guid: created.guid, estimateMinutes: 20 });
-    await lark.taskUpdate(item, { guid: created.guid, estimateMinutes: 35 });
-    const plannedAt = '2026-10-22T03:00:00Z';
-    await lark.taskUpdate(item, { guid: created.guid, plannedAt });
-    await lark.taskUpdate(item, { guid: created.guid, plannedAt: null });
-    const row = await repos.tasks.byGuid(created.guid);
-    expect(row.estimate_minutes).toBe(35);
-    expect(row.planned_at).toBeNull();
-    const calls = await journal('lark-cli.json.calls.jsonl');
-    expect(calls.filter(call => JSON.stringify(call).includes('+update'))).toHaveLength(0);
+  it('计划投入与估时修改有独立操作身份，不发送空的远端修改', async () => {
+    const { lifecycle, writes } = await todos();
+    const { guid } = await lifecycle.create(item, { summary: '写报告' });
+    const ids = [];
+    for (const change of [{ estimateMinutes: 20 }, { estimateMinutes: 35 }, { plannedAt: '2026-10-22T03:00:00Z' }, { plannedAt: null }]) {
+      ids.push((await writes.write(item, 'update', { guid, ...change })).operationId);
+    }
+    expect(new Set(ids).size).toBe(4);
+    expect(await repos.tasks.byGuid(guid)).toMatchObject({ estimate_minutes: 35, planned_at: null });
+    expect((await journal('lark-cli.json.calls.jsonl')).filter(c => c.args.includes('patch') || c.args.includes('+update'))).toHaveLength(0);
   });
 
-  it('任务远端修改成功后来源通知失败，只补本地通知、不重复远端修改', async () => {
-    const created = await lark.taskCreate(item, { summary: '修改前' });
+  it('待办远端修改成功后来源通知失败，只补本地通知、不重复远端修改', async () => {
     let notifications = 0;
-    const channel = new FeishuChannels({ ...deps(larkBin), notifySourceChanged: async () => { if (++notifications === 1) throw new Error('notification failed'); } });
-    const args = { guid: created.guid, summary: '修改后' };
-    await expect(channel.taskUpdate(item, args)).rejects.toThrow('notification failed');
-    await channel.taskUpdate(item, args);
-    const calls = await journal('lark-cli.json.calls.jsonl');
-    expect(calls.filter(call => JSON.stringify(call).includes('+update'))).toHaveLength(1);
+    const { lifecycle, writes } = await todos(async () => { if (++notifications === 1) throw new Error('notification failed'); });
+    const { guid } = await lifecycle.create(item, { summary: '修改前' });
+    const args = { guid, summary: '修改后' };
+    expect(await writes.write(item, 'update', args)).toMatchObject({ platformAccepted: true, verification: { state: 'pending' } });
+    expect(await writes.write(item, 'update', args)).toMatchObject({ reused: true, verification: { state: 'verified' } });
+    expect((await journal('lark-cli.json.calls.jsonl')).filter(call => call.args.includes('patch'))).toHaveLength(1);
     expect(notifications).toBe(2);
-    expect((await repos.tasks.byGuid(created.guid)).summary).toBe('修改后');
+    expect((await repos.tasks.byGuid(guid)).summary).toBe('修改后');
   });
 
-  it('当前渠道切换只改变新建，已有对象的查看/修改/完成/删除仍走自身 channel', async () => {
-    const calls = [];
-    const adapter = channel => ({
-      create: async () => { calls.push(`${channel}:create`); },
-      update: async () => { calls.push(`${channel}:update`); },
-      complete: async () => { calls.push(`${channel}:complete`); },
-      refresh: async task => { calls.push(`${channel}:refresh`); return task; },
-      cancel: async () => { calls.push(`${channel}:cancel`); },
-    });
-    const created = await lark.taskCreate(item, { summary: '原飞书任务' });
-    config.todoChannel = 'wecom';
-    const lifecycle = new TaskLifecycle({ repo: () => repos.tasks, createChannel: () => config.todoChannel, adapters: { feishu: adapter('feishu'), wecom: adapter('wecom') } });
-    await lifecycle.create(item, { summary: '新任务' });
-    expect((await lifecycle.get({ guid: created.guid })).stale).toBe(false);
-    await lifecycle.update(item, { guid: created.guid, summary: '修改' });
-    await lifecycle.complete(item, { guid: created.guid });
-    await lifecycle.cancel(item, { guid: created.guid, reason: '本人取消' });
-    expect(calls).toEqual(['wecom:create', 'feishu:refresh', 'feishu:update', 'feishu:complete', 'feishu:cancel']);
+  it('默认来源切换只改变新建，已有待办的查看、修改、完成和取消仍核验原来源', async () => {
+    config.sources = effectiveSources(config);
+    const other = effectiveSources({ ...config, sources: null, todoChannel: 'wecom' }).entries.find(entry => entry.domain === 'todo');
+    config.sources.entries.push(other);
+    const { lifecycle, service, writes, registry } = await todos();
+    const first = await lifecycle.create(item, { summary: '原飞书待办' });
+    expect(first.operationId).toMatch(/^source-todo:create:work-1:/);
+    config.sources.defaults.todo = other.id; await registry.synchronize();
+    expect(await lifecycle.create(item, { summary: '新待办' })).toMatchObject({ channel: 'wecom' });
+    const args = { taskId: first.operationId };
+    expect(await service.get(args)).toMatchObject({ channel: 'feishu', guid: first.guid, stale: false });
+    expect(await writes.write(item, 'update', { ...args, summary: '修改' })).toMatchObject({ guid: first.guid, summary: '修改' });
+    expect(await writes.write(item, 'complete', args)).toMatchObject({ guid: first.guid, status: 'completed' });
+    expect(await writes.write(item, 'cancel', { ...args, reason: '本人取消' })).toMatchObject({ guid: first.guid, status: 'canceled' });
+    expect((await journal('lark-cli.json.calls.jsonl')).filter(c => c.args.includes('patch') || c.args.includes('delete'))).toHaveLength(3);
+    expect((await journal('wecom-cli.json.calls.jsonl')).filter(c => ['update', 'finish', 'delete'].includes(c.args[1]))).toHaveLength(0);
   });
 
   it('相对提醒备份失败跨重启仍沿用原时间、渠道与操作身份', async () => {
     const dispatches = [];
     const router = () => new ReminderRouter({ config: () => config, repos: () => repos, channelsLive: () => true,
       calendarWrite: async (work, kind, args, id) => { dispatches.push({ kind, args, id }); return lark.calendarWrite(work, kind, args, id); },
-      ledger: () => ({ setStatus: (id, status) => repos.reminders.updateRule(id, { status }) }),
     });
     repos.reminders.insertRule = async () => { throw new Error('backup unavailable'); };
     const args = { kind: 'once', afterSeconds: 60, text: '喝水' };
