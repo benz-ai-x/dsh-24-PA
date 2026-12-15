@@ -184,7 +184,7 @@ it.each([
   expect(await f.rows('select id from pa24.requirement_request')).toHaveLength(2);
 });
 
-it.each(['不同版本', '两个不同版本'])('同意检查有冲突时保留标题，等本人确认后只创建一次 %s', async text => {
+it.each(['不同版本', '两个不同版本', '甲'.repeat(494) + '不同版本'])('同意检查有冲突时保留标题，等本人确认后只创建一次 %s', async text => {
   const summary = '核对' + text, quote = '记个待办：' + summary;
   const object = { text, head: '版本', attribute: '不同' };
   const audit = { assignments: [{ task: summary, performer: 'implicit', object }] };

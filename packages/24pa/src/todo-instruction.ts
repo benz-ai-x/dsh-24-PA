@@ -403,7 +403,7 @@ function creation(words: string, at: Date, timeZone: string) {
     dueText = (date[1] ?? date[2])!.trim();
     due = deadline(dueText, at, timeZone);
   }
-  if (!summary || summary.length > 500) return clarify();
+  if (!summary) return clarify(); // checkTitleShape applies the limit to the unquoted title.
   return { summary, selector: create[1]?.trim() ?? '', dueText, ...(due && { due }) };
 }
 
@@ -463,9 +463,10 @@ function checkReviewedCommand(action: string, actor: TodoActor, object?: TodoObj
 // A literal title is data only when the owner sends this complete form.
 // A model response cannot mark a command confirmed.
 const confirmPrefix = '本人确认：';
-export function confirmedTodo(list: string, title: string, due: string) {
-  const body = '「' + title + '」';
-  return confirmPrefix + '在' + list + '记个待办：' + (due === '周五前' ? due + body : body + (due ? '，' + due + '截止' : ''));
+export function todoCommand(list: string, title: string, due: string, confirm = false) {
+  const body = confirm ? '「' + title + '」' : title;
+  const request = '在' + list + '记个待办：' + (due === '周五前' ? due + body : body + (due ? '，' + due + '截止' : ''));
+  return confirm ? confirmPrefix + request : request;
 }
 
 /** A direct owner command must account for every character, including the
@@ -480,7 +481,7 @@ export function personalTodoEvidence(quote: string, at: Date, timeZone: string, 
   const { dueText, ...fields } = consent;
   if (confirmed) {
     fields.summary = fields.summary.slice(1, -1);
-    if (!fields.selector || quote !== confirmedTodo(fields.selector, fields.summary, dueText)) return clarify();
+    if (!fields.selector || quote !== todoCommand(fields.selector, fields.summary, dueText, true)) return clarify();
     assertWriteConsent(fields.selector);
   }
   let needsConfirmation = false;
