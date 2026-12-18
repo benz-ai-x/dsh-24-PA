@@ -30,7 +30,7 @@ export interface TodoReference {
 
 const uncertain = () => new Error('原待办、回执、版本或授权无法核对，请重新查询后引用最新结果。');
 
-function todoGrant(mandate: WorkMandate, action: string, trigger: TriggerEventRow, sources: SourceConfiguration) {
+export function todoGrant(mandate: WorkMandate, action: string, trigger: TriggerEventRow, sources: SourceConfiguration) {
   const { grant, sourceId, operationId } = singleWrite(mandate, action, 'todo');
   const instruction = grant.todoInstruction, reference = grant.todoReference;
   if (instruction?.action !== action || (action === 'task_create' ? !!reference : reference?.sourceTarget.sourceId !== sourceId))

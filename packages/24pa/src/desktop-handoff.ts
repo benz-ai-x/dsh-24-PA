@@ -44,7 +44,7 @@ export async function admitDesktopWork(scope: DesktopScope, services: {
         prepared.active();
         if (!services.registry.isOriginalConnection(approval.target) || proof.authority !== services.authority() ||
             !services.allowed(role)) throw new Error('来源或工作区授权已变化，请重新确认。');
-        await repos.workItems.insert(prepared.row, tx);
+        await repos.workItems.insert({ ...prepared.row, owner_input: proof }, tx);
       });
     return (await repos.workItems.get(id))!;
   });

@@ -1,11 +1,12 @@
 import { isDeepStrictEqual } from 'node:util';
 import { bindCalendarInstruction } from './calendar-instruction.js';
 import { assertSourceRead } from './ontology-sources.js';
-import type { Repos, WorkItemRow } from './repo.js';
+import type { ActionOperationRow, Repos, WorkItemRow } from './repo.js';
 import type { MeetingRecord } from './repo/project-meeting.js';
 import type { SourceRegistry } from './source-registry.js';
+import { SourceCalendarWrites } from './source-calendar-writes.js';
 import { frozenTarget, matchesOperationSource } from './source-write-proof.js';
-import { hash } from './util.js';
+import { hash, jsonFingerprint } from './util.js';
 import type { ActionVerdict } from './work-authorization.js';
 
 const prefix = 'pa24-work-calendar-project-';
@@ -61,6 +62,25 @@ export async function originalEvent(repos: Context['repos'], row: MeetingRecord)
   const observed = op.receipt.observation;
   return observed?.version === ref.version && observed.eventId === ref.eventId
     && observed.start === ref.start && observed.end === ref.end && isDeepStrictEqual(observed.reminderMinutes, ref.reminderMinutes);
+}
+
+/** Validate the historical confirmation, including the original event for
+ * changes. A later preview or elapsed time cannot grant a new write. */
+export async function projectMeetingReceiptCheck(repos: Context['repos'], item: WorkItemRow): Promise<((row: ActionOperationRow) => boolean) | null> {
+  const row = await repos.projectMeetings.byWork(item.id);
+  if (!row || item.execution_mode !== 'worker' || item.role !== 'calendar' || row.sessionId !== item.parent_session_id
+    || !confirmedMeeting(item, row) || !await originalEvent(repos, row)) return null;
+  const { reference, instruction, target } = row;
+  const { action, ...request } = bindCalendarInstruction(instruction, { action: instruction.action }, reference?.eventId);
+  const expected = { ...request, _authorization: authorization(row) };
+  return op => {
+    const p = op.params;
+    return op.id === projectMeetingOperationId(item.id) && op.work_item_id === item.id && 'calendar_' + p.kind === action
+      && isDeepStrictEqual(frozenTarget(op), target) && isDeepStrictEqual(expected, p.request)
+      && jsonFingerprint(expected) === p.requestHash && (p.eventId || null) === (reference?.eventId ?? null)
+      && p.versionCheck?.expected === (reference?.version ?? null) && (p.previousOperationId ?? null) === (reference?.operationId ?? null)
+      && SourceCalendarWrites.matchesFrozenRequest(p, expected);
+  };
 }
 
 /** A local calendar Worker normally has several tools. A meeting confirmation

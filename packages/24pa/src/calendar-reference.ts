@@ -31,7 +31,7 @@ const uncertain = () => new Error('无法核对原交办、日程或首次回读
 
 // Both live dispatch and a later citation must reconstruct the same
 // single effect from the immutable words and the original message clock.
-function calendarGrant(mandate: WorkMandate, action: string, trigger: TriggerEventRow) {
+export function calendarGrant(mandate: WorkMandate, action: string, trigger: TriggerEventRow) {
   const { grant, sourceId, operationId } = singleWrite(mandate, action, 'calendar');
   const { instruction, reference } = grant;
   if (instruction?.action !== action || instruction.source?.id !== sourceId
