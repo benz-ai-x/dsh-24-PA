@@ -7,6 +7,49 @@ import { legacyDeliveryStatus, legacyExecutionStatus } from './legacy-plan-histo
 
 export const PLAN_READ_TITLE = '核对采纳计划';
 export const CALENDAR_READ_TITLE = '日程查询';
+export const RESERVED_WORK_TITLE = '受限助理交办';
+
+export type WorkRestriction = typeof PLAN_READ_TITLE | typeof CALENDAR_READ_TITLE | typeof RESERVED_WORK_TITLE;
+export interface ReadableSourcePin { id: string; revision: number; scopeHash: string; identityKey: string }
+
+function excludedTarget(value: string, visible?: string) {
+  return `not exists (select 1 from pa24.source_registration source
+    where source.id = ${value}->>'sourceId' and source.removed = false and source.registration->>'enabled' = true
+      and source.revision = ${value}->>'registrationRevision' and source.scope_hash = ${value}->>'scopeHash'
+      and (${value}->>'identityKey' is null or source.identity_key = ${value}->>'identityKey')
+      and (${value}->>'connectionHash' is null or exists (select 1 from pa24.source_evidence proof
+        where proof.source_id = source.id and proof.registration_revision = source.revision and proof.scope_hash = source.scope_hash
+          and proof.connection_hash = ${value}->>'connectionHash'))
+      ${visible ? `and exists (select 1 from json_each(${visible}) v
+        where v.value->>'id' = source.id and v.value->>'revision' = source.revision
+          and v.value->>'scopeHash' = source.scope_hash and v.value->>'identityKey' = source.identity_key)` : ''})`;
+}
+
+// A work may contain a denied host-send receipt even if no outbox row was
+// ever queued. Preserve that boundary for search, export and older runs.
+function restrictedWork(workId: 'r.id' | 'r.work_item_id', visible?: string) {
+  const deniedCalendar = `exists (select 1 from pa24.worker_run wr
+    where wr.work_item_id = ${workId}
+      and exists (select 1 from pa24.worker_run_call c where c.run_id = wr.id and json_type(c.result, '$.calendarRead') = 'object')
+      and exists (select 1 from pa24.worker_run_call d where d.run_id = wr.id and d.tool = 'send_message' and d.result->>'dispatch' = 'denied'))`;
+  const protectedGrant = `exists (select 1 from pa24.work_item w left join pa24.work_mandate m on m.work_item_id = w.id
+    where w.id = ${workId} and (w.mandate_state = 'revoked'
+      or ((w.mandate_id is not null or w.decision_id is not null) and (
+        w.mandate_state is not 'active' or m.id is null or m.id is not w.mandate_id or m.decision_id is not w.decision_id
+        or coalesce(m.snapshot->>'workItemId', '') <> w.id or coalesce(m.snapshot->>'id', '') <> m.id
+        or json_type(m.snapshot, '$.capabilities') is not 'array'
+        or exists (select 1 from json_each(m.snapshot, '$.capabilities') cap, json_each(cap.value, '$.targets') target
+          where ${excludedTarget('target.value', visible)})))))`;
+  return `case when ${planRead(workId)} then '${PLAN_READ_TITLE}'
+    when ${calendarResultFor(workId)} or ${deniedCalendar} then '${CALENDAR_READ_TITLE}'
+    when ${protectedGrant} then '${RESERVED_WORK_TITLE}' end`;
+}
+
+function restrictedPlan(runId: 'r.id' | 'r.run_id', visible?: string) {
+  return `case when exists (select 1 from pa24.skill_run sr, json_each(sr.read_scope, '$.targets') target
+    where sr.id = ${runId} and sr.plan_id is not null and ${excludedTarget('target.value', visible)})
+    then '${RESERVED_WORK_TITLE}' end`;
+}
 
 export type HistoryKind = 'runs' | 'work' | 'events' | 'legacy';
 export interface HistoryFilter {
@@ -70,7 +113,16 @@ export const STAND_IN_ROWS_SQL = `select fd.run_id, fo.status from pa24.task_pla
  * separate. Counts use the entire matching ledger, never a recent-row cache. */
 export class RunHistoryRepo {
   constructor(private readonly db: PaDb) {}
-  async list(filter: HistoryFilter) {
+  async restrictions(ids: readonly string[], visible?: readonly ReadableSourcePin[]): Promise<Map<string, WorkRestriction>> {
+    if (this.db.kind !== 'sqlite' || !ids.length) return new Map();
+    const sql = restrictedWork('r.id', visible ? '$2' : undefined);
+    const rows = (await this.db.query<{ id: string; title: WorkRestriction | null }>(
+      `select r.id, ${sql} as title from pa24.work_item r where r.id in (select value from json_each($1))`,
+      visible ? [JSON.stringify(ids), JSON.stringify(visible)] : [JSON.stringify(ids)],
+    )).rows;
+    return new Map(rows.flatMap(row => row.title ? [[row.id, row.title]] : []));
+  }
+  async list(filter: HistoryFilter, visible?: readonly ReadableSourcePin[]) {
     const values: unknown[] = [], clauses: string[] = [];
     const bind = (value: unknown) => { values.push(value); return `$${values.length}`; };
     let table: string, fields: string, search: string[], unresolved: string;
@@ -116,14 +168,22 @@ export class RunHistoryRepo {
     if (filter.attention === 'unresolved') clauses.push(unresolved);
     if (filter.status) clauses.push(`r.status = ${bind(filter.status)}`);
     const workId = filter.kind === 'work' ? 'r.id' : 'r.work_item_id';
-    const protectedWork = this.db.kind === 'sqlite' && filter.kind !== 'legacy'
-      ? `case when ${planRead(workId)} then '${PLAN_READ_TITLE}' when ${calendarResultFor(workId)} then '${CALENDAR_READ_TITLE}' end` : null;
+    const currentPins = visible ? JSON.stringify(visible) : null;
+    const protection = (pins?: string) => {
+      if (this.db.kind !== 'sqlite' || filter.kind === 'legacy') return null;
+      const item = restrictedWork(workId, pins);
+      return filter.kind === 'work' ? item
+        : `coalesce((${item}), (${restrictedPlan(filter.kind === 'runs' ? 'r.id' : 'r.run_id', pins)}))`;
+    };
+    const queryPins = currentPins !== null && this.db.kind === 'sqlite' && filter.kind !== 'legacy' && filter.query?.trim()
+      ? bind(currentPins) : undefined;
+    const protectedSearch = filter.query?.trim() ? protection(queryPins) : null;
     if (filter.query?.trim()) {
       const query = bind(`%${filter.query.trim().toLowerCase().replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')}%`);
       const matches = (column: string) => `lower(coalesce(${column}, '')) like ${query} escape '\\'`;
       const full = search.map(matches).join(' or ');
-      clauses.push(protectedWork
-        ? `(case when (${protectedWork}) is not null then ${matches('r.id')} or ${matches(protectedWork)} else ${full} end)`
+      clauses.push(protectedSearch
+        ? `(case when (${protectedSearch}) is not null then ${matches('r.id')} or ${matches(protectedSearch)} else ${full} end)`
         : `(${full})`);
     }
     const dates = [filter.from ? `r.created_at >= ${bind(filter.from)}` : '', filter.to ? `r.created_at <= ${bind(filter.to)}` : ''].filter(Boolean);
@@ -134,6 +194,8 @@ export class RunHistoryRepo {
     // records, so zero matches alone cannot establish an empty ledger.
     const empty = total ? false : !(await this.db.query(`select r.id from ${table}
       ${filter.kind === 'runs' ? `where ${EXECUTION_RECORD}` : filter.kind === 'events' ? "where r.status in ('skipped', 'rejected', 'expired', 'abandoned')" : ''} limit 1`)).rowCount;
+    const selectPins = queryPins ?? (currentPins !== null && this.db.kind === 'sqlite' && filter.kind !== 'legacy' ? bind(currentPins) : undefined);
+    const protectedWork = protectedSearch ?? protection(selectPins);
     if (protectedWork) fields += `, ${protectedWork} as protected_title`;
     // Join by the immutable request, plan and run. The current plan can change
     // or disappear without changing the original purpose of a manual trigger.

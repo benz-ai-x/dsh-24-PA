@@ -1,3 +1,5 @@
+import { action } from '../../lib/panel.js';
+import { projectControlResult, workVisibility } from '../../lib/work-visibility.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { localDay } from '../../lib/calendar-time.js';
 import { weixinIdentity } from '../../lib/repo/weixin.js';
@@ -156,6 +158,13 @@ describe('采纳计划核对交办的历史可见范围', () => {
     await f.rt.updateWorkspaceConfig({ sources: { ...sources, entries: [], defaults: { todo: null, calendar: null } } },
       f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
     expect((await f.repos.workItems.get(task.id)).mandate_state).toBe('active');
+    const binding = { workspaceBinding: f.rt.workspaceBinding };
+    const work = await f.rt.runHistory.work({ ...binding, workId: task.id });
+    const run = await f.rt.workerRuns.inspect({ ...binding, runId: task.active_worker_run_id });
+    const archive = await f.rt.runHistory.export({ ...binding, kind: 'work', range: 'all', workId: task.id });
+    expect(work.work).toMatchObject({ id: task.id, mandate_state: 'active', title: '受限助理交办' });
+    expect(JSON.stringify([work, run, archive])).not.toMatch(restricted);
+    expect((await f.rt.runHistory.list({ ...binding, kind: 'work', query: '保密报价' })).total).toBe(0);
     const after = await context();
     expect(after.work.map(row => row.id)).toContain(reader.workId);
     expect(after.work.map(row => row.id)).not.toContain(task.id);
@@ -208,4 +217,39 @@ describe('采纳计划核对交办的历史可见范围', () => {
     expect(await f.repos.workControls.history(workId)).toHaveLength(0);
     expect(f.sent).toEqual([]);
   });
+});
+
+
+it('failed private calendar delivery protects parameters and result across panels, pagination, export and replay without an outbox row', async () => {
+  f = await routingFixture({ stubLark: true });
+  const parent = f.agents.get(await f.rt.openLocalSession());
+  const secret = '保密日程和收件人-94f';
+  const { workId } = await f.rt.delegate({ worker: 'calendar', title: secret, instruction: secret }, parent);
+  const work = await f.repos.workItems.get(workId);
+  const runId = work.active_worker_run_id;
+  const visibility = { workspaceBinding: f.rt.workspaceBinding };
+  await f.repos.workItems.update(workId, { progress: secret, result: secret });
+  const query = await f.repos.workerRuns.call(runId, 'pa24_work', { action: 'calendar_query', query: secret });
+  await f.repos.workerRuns.callResult(query, 'succeeded', { value: secret, calendarRead: { private: secret } });
+  const denied = await f.repos.workerRuns.call(runId, 'send_message', { to: secret, text: secret });
+  await f.repos.workerRuns.callResult(denied, 'failed', { dispatch: 'denied', error: secret });
+  expect(await f.repos.outbox.hasCalendarResult(workId)).toBe(false);
+  const detail = await f.rt.workerRuns.inspect({ ...visibility, runId });
+  expect(detail.calls).toEqual(expect.arrayContaining([
+    { id: denied, tool: 'send_message', status: 'failed', result: { dispatch: 'denied' } },
+  ]));
+  const listed = await action(f.rt, { ...visibility, type: 'work.list' });
+  const history = await f.rt.runHistory.work({ ...visibility, workId });
+  const diagnostic = await f.rt.runHistory.diagnostics({ ...visibility, runId });
+  const protection = await workVisibility(f.repos, work);
+  const replay = projectControlResult(protection, work, 'continue', { work, run: { result: secret } });
+  expect(JSON.stringify([detail, listed, history, diagnostic, replay])).not.toContain(secret);
+  for (const kind of ['work', 'runs']) {
+    const filter = { ...visibility, kind, range: 'all', workId };
+    expect((await f.rt.runHistory.list({ ...filter, query: secret })).total).toBe(0);
+    expect((await f.rt.runHistory.list({ ...filter, query: '日程查询' })).total).toBe(1);
+    expect((await f.rt.runHistory.list({ ...filter, offset: 20 })).rows).toHaveLength(0);
+    expect((await f.rt.runHistory.export(filter)).content).not.toContain(secret);
+  }
+  expect((await f.repos.workerRuns.detail(runId)).calls.find(row => row.id === denied).args.to).toBe(secret);
 });

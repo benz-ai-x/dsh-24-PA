@@ -119,7 +119,8 @@ describe('主人撤回一项交办的授权，运行还在', () => {
     // The authorization itself, as it was fixed at acceptance: untouched by the withdrawal, which only changed its state.
     expect(detail.mandate).toMatchObject({ work_item_id: workId, decision_id: expect.any(String),
       snapshot: { access: 'item', source: expect.objectContaining({ kind: 'feishu' }), capabilities: expect.arrayContaining([expect.objectContaining({ name: 'calendar_create' })]) } });
-    expect(detail.decisions.map(row => [row.kind, row.id, row.route_note])).toEqual([['accept', expect.any(String), null], ['revoke', revoked.decisionId, WITHDRAW]]);
+    expect(detail.decisions.map(row => [row.kind, row.id, row.route_note])).toEqual([['accept', expect.any(String), null], ['revoke', revoked.decisionId, null]]);
+    expect((await f.repos.routingDecisions.aboutWork(workId)).find(row => row.id === revoked.decisionId).route_note).toBe(WITHDRAW);
     expect(detail.refusals.map(row => row.code)).toEqual(['revoked']);
   });
 

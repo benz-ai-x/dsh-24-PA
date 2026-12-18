@@ -1,5 +1,4 @@
-import { planEvidence } from './plan-occurrence-evidence.js';
-import { planReadSummary } from './ontology-sources.js';
+import type { planRunView } from './plan-occurrence-evidence.js';
 import type { ModelBudgets } from './model-budgets.js';
 import type { DshAgent, DshContext, DshSession, ContentBlock } from './host.js';
 import type { PaQueryer } from './db.js';
@@ -28,6 +27,7 @@ import { dispatchBasis } from './dispatch-basis.js';
 
 interface RunContext { binding: string; cwd: string; repos: Repos; registry?: import('./source-registry.js').SourceRegistry }
 interface SkillRunsDeps {
+  planView?: typeof planRunView;
   budget?: ModelBudgets;
   host: DshContext;
   context(): RunContext | null;
@@ -165,13 +165,26 @@ export class SkillRuns {
     const deliveries = run.plan_id ? await context.repos.planResults.inspect(run.id)
       : run.mode === 'business' ? await context.repos.planResults.skillResult(run.id) : [];
     const deliveryStatus = run.plan_id ? run.delivery_status : deliveries[0]?.deliveryStatus ?? run.delivery_status;
-    const occurrence = run.plan_id && context.repos.workPlanning.storage === 'sqlite' ? await planEvidence(context.repos, run) : undefined;
-    const planReads = occurrence?.runId === run.id ? await planReadSummary(context.registry, run) : undefined;
-    return { run: { ...this.view(run), delivery_status: deliveryStatus }, ...evidence, planEvidence: occurrence, planReads, inputs: evidence.inputs.map(input => ({ ...input,
-      adopted: input.session_id && adoption.get(input.session_id) ? adoption.get(input.session_id)!.has(input.message_id) : null })),
-      execution: control ? runControlSummary(control.state) : null, attempts: control?.state.attempts ?? [],
-      deliveries,
-      unresolvedOperations: await context.repos.skillRuns.unresolvedOperations(run.work_item_id), workspaceBinding: context.binding };
+    const plan = await this.deps.planView?.(context, run);
+    const view = { ...this.view(run), delivery_status: deliveryStatus };
+    const inputs = evidence.inputs.map(input => ({ ...input,
+      adopted: input.session_id && adoption.get(input.session_id) ? adoption.get(input.session_id)!.has(input.message_id) : null }));
+    const unresolvedOperations = await context.repos.skillRuns.unresolvedOperations(run.work_item_id);
+    const common = { planEvidence: plan?.planEvidence, planReads: plan?.planReads, workspaceBinding: context.binding };
+    if (plan?.restricted) {
+      const { id, status, mode, skill_id, version_id, work_item_id, plan_id, delivery_status, triggered_at, created_at, updated_at, packageHash } = view;
+      return { ...common, restricted: true as const, run: { id, status, mode, skill_id, version_id, work_item_id, plan_id, delivery_status, triggered_at, created_at, updated_at, packageHash,
+        progress: '当前来源权限已变化。原结果已隐藏。', result: null },
+        fingerprint: evidence.fingerprint, reviewed: evidence.reviewed, reviews: [],
+        calls: evidence.calls.map(({ tool, status, call_id, session_id }) => ({ tool, status, call_id, session_id })),
+        inputs: inputs.map(({ accepted, adopted }) => ({ accepted, adopted })),
+        native: evidence.native.map(({ kind, native_id, owner_id, end_data, recovery_data }) => ({ kind, native_id, owner_id,
+          end_data: end_data && { status: end_data.status, producerReported: end_data.producerReported },
+          recovery_data: recovery_data && { kind: recovery_data.kind } })),
+        execution: null, attempts: [], deliveries: [], unresolvedOperations: [] };
+    }
+    return { ...common, run: view, ...evidence, inputs, execution: control ? runControlSummary(control.state) : null,
+      attempts: control?.state.attempts ?? [], deliveries, unresolvedOperations };
   }
   private async prepare(input: Record<string, unknown>, options: { sourceSessionId?: string; background?: boolean } = {}) {
     const context = this.context(input.workspaceBinding);

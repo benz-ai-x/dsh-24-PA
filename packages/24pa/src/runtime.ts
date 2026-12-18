@@ -1,3 +1,5 @@
+import { planRunView } from './plan-occurrence-evidence.js';
+import { visibleSources } from './ontology-sources.js';
 import { MaterialActions, memoAcknowledged } from './material-actions.js';
 import { MinutesActions } from './minutes-actions.js';
 import { KeyedQueue } from './keyed-queue.js';
@@ -125,7 +127,8 @@ import { fixedPlanningWindow } from './work-planning-validation.js';
 import { ExternalOperations } from './external-operations.js';
 import { noteDerivedContent } from './note-derivation.js';
 import { OutboxDelivery, DeliveryHeld, checkDeliveryHold } from './outbox-delivery.js';
-import { calendarReadMetadata, hasCalendarReturn, planReadMetadata, RunHistory } from './run-history.js';
+import { RunHistory } from './run-history.js';
+import { calendarReadMetadata, hasCalendarReturn, planReadMetadata } from './work-visibility.js';
 import { WaitingFollowups } from './waiting-followups.js';
 import { TaskTemplates } from './task-templates.js';
 import { TaskLifecycle, taskFingerprint } from './task-lifecycle.js';
@@ -864,6 +867,7 @@ export class PaRuntime {
       digest: this.digest, localSession: () => this.openLocalSession(), lease: work => this.executions.run(work),
     });
     this.skillRuns = new SkillRuns({
+      planView: planRunView,
       budget: this.modelBudgets, host: ctx, packages: this.workspaceSkills.packages, management: this.workspaceSkills.management,
       maxWorkers: () => this.config?.maxWorkers ?? 2,
       context: () => this.workspace && this.workspaceBinding && this.repos
@@ -976,7 +980,7 @@ export class PaRuntime {
       // #315: a stand-in row goes to the configured Feishu owner, the recipient `ownerNotification` uses;
       // the row's own pre-send check resolves the live identity.
       fallbackTarget: async () => this.config?.ownerOpenId ?? null });
-    this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns, receipts: this.operationReceipts,
+    this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns, receipts: this.operationReceipts, visibleSources: () => visibleSources(this.sourceRegistry),
       secretValues: () => [
         ...SECRET_KEYS.map(key => resolveSecret(secretRefs(this.config)[key], this.env, this.secretStore, key)),
         ...Object.entries(this.secretEnv()).filter(([key, value]) => /SECRET|TOKEN|PASSWORD|API_KEY|DSN/i.test(key) && typeof value === 'string').map(([, value]) => value!),
@@ -2112,6 +2116,7 @@ export class PaRuntime {
     return { registry: this.sourceRegistry, owner: this.config!.ownerOpenId, workspace: this.workspace!.statePath, timeZone: this.config!.timeZone };
   }
   readonly workerRuns = new WorkerRuns({
+    visibleSources: () => visibleSources(this.sourceRegistry),
     calendarRead: async value => this.dbRef.kind === 'sqlite' ? calendarProof(value, this.calendarReadScope()) : undefined,
     budget: this.modelBudgets,
     lease: work => this.executions.run(work),

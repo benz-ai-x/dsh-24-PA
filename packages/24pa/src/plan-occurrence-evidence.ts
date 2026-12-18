@@ -1,3 +1,5 @@
+import { planReadSummary } from './ontology-sources.js';
+import type { SourceRegistry } from './source-registry.js';
 import type { Repos, SkillRunRow } from './repo.js';
 import { planDecisionId, planTriggerId, type PlanDecision, type PlanTriggerRow } from './repo/plan-trigger.js';
 import { scheduleGeneration } from './digest-trigger.js';
@@ -159,4 +161,18 @@ export async function planEvidence(repos: Repos<'planTriggers' | 'skillRuns' | '
     else summary.resultHash = hash;
   }
   return summary;
+}
+
+export async function planRunView(
+  context: { repos: Repos<'workPlanning' | 'planTriggers' | 'workItems' | 'skillRuns'>; registry?: SourceRegistry },
+  run: SkillRunRow,
+) {
+  const evidence = run.plan_id && context.repos.workPlanning.storage === 'sqlite' ? await planEvidence(context.repos, run) : undefined;
+  const checked = run.plan_id && run.read_scope?.version === 1 && Array.isArray(run.read_scope.targets) && run.read_scope.targets.length
+    ? await planReadSummary(context.registry, run) : undefined;
+  // A known source changed, or is no longer visible. A free-form result
+  // cannot reliably be split by source after the fact.
+  const restricted = !!checked && checked.sources.length !== run.read_scope!.targets.length;
+  return { planEvidence: evidence, planReads: evidence?.runId === run.id
+    ? checked ?? await planReadSummary(context.registry, run) : undefined, restricted };
 }

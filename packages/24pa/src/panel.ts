@@ -1,10 +1,9 @@
-import { isPlanReadWork, planDeliveryWorkId } from './accepted-plan-result.js';
-import { calendarReadMetadata, hasCalendarReturn, planReadMetadata } from './run-history.js';
+import { projectOutboxList, projectWorkList } from './work-visibility.js';
+import { visibleSources } from './ontology-sources.js';
 import { randomUUID } from 'node:crypto';
 import type { DshContext } from './host.js';
 import type { PaRuntime } from './runtime.js';
 import { TASK_ENDPOINTS, taskPreflightHandlers, taskReadHandlers, type TaskPreflights, type TaskReads } from './task-center.js';
-import type { Repos, WorkItemRow } from './repo.js';
 import { ConfigError, CONFIG_FIELDS } from './config.js';
 import { FakeFeishuTransport } from './feishu.js';
 import type { InboundEvent } from './feishu.js';
@@ -253,12 +252,6 @@ function str(value: unknown): string | undefined {
   return text || undefined;
 }
 
-// Neither desktop list confers the original permission to read a plan answer.
-function panelWork(repos: Repos, work: WorkItemRow[]) {
-  return Promise.all(work.map(async item => await hasCalendarReturn(repos, item) ? calendarReadMetadata(item)
-    : await isPlanReadWork(repos, item) ? planReadMetadata(item) : item));
-}
-
 // Keep presentation labels out of authorization snapshots and confirmation hashes.
 async function snapshot(runtime: PaRuntime): Promise<Record<string, unknown>> {
   return runtime.inspectWorkspace(async () => {
@@ -266,14 +259,9 @@ async function snapshot(runtime: PaRuntime): Promise<Record<string, unknown>> {
     const repos = runtime.repos;
     const work = repos ? await repos.workItems.list(undefined, 50) : [];
     const outbox = repos ? await repos.outbox.recent(20) : [];
-    const visibleWork = repos ? await panelWork(repos, work) : [];
-    const visibleOutbox = repos ? await Promise.all(outbox.map(async row => {
-      const id = planDeliveryWorkId(row);
-      const item = id && (work.find(w => w.id === id) ?? await repos.workItems.get(id));
-      if (!row.association?.calendarCallId && !row.association?.acceptedPlanCheck && !(item && await isPlanReadWork(repos, item))) return row;
-      return { id: row.id, channel: row.channel, kind: row.kind, status: row.status, created_at: row.created_at,
-        content: { text: row.association?.calendarCallId ? '日程已读，内容只回传到原会话。' : '请在原交办中重新核对采纳项及依据。' } };
-    })) : [];
+    const visible = repos ? await visibleSources(runtime.sourceRegistry) : [];
+    const visibleWork = repos ? await projectWorkList(repos, work, visible) : [];
+    const visibleOutbox = repos ? await projectOutboxList(repos, outbox, visible) : [];
     return {
       ...base,
       workspace: base.workspace && typeof base.workspace === 'object'
@@ -379,7 +367,7 @@ const ACTION_HANDLERS: Readonly<Record<ActionName, PanelActionHandler>> = {
   [PANEL_RPC.actions.workChange]: (runtime, payload) => runtime.changeWork(payload),
   [PANEL_RPC.actions.workList]: runtime => runtime.inspectWorkspace(async () => {
     const repos = runtime.repos;
-    return { items: repos ? await panelWork(repos, await repos.workItems.list(undefined, 100)) : [] };
+    return { items: repos ? await projectWorkList(repos, await repos.workItems.list(undefined, 100), await visibleSources(runtime.sourceRegistry)) : [] };
   }),
   [PANEL_RPC.actions.testInject]: async (runtime, payload) => {
     const transport = runtime.getTransport();
