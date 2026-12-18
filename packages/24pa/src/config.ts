@@ -2,7 +2,7 @@ import { DEFAULT_PREFERENCES, validatePreferences, type Preferences } from './pr
 import { DEFAULT_BUDGET, validateBudget, type BudgetConfig } from './model-budget.js';
 import { createHash } from 'node:crypto';
 import { agentsMdTemplate } from './prompts.js';
-import { validateSources, type SourceConfiguration } from './source-config.js';
+import { effectiveSources, migrateLegacySourceChange, sourceConfigurationFingerprint, validateSources, type SourceConfiguration } from './source-config.js';
 
 // AGENTS.md is the single editable authority for non-secret workspace config:
 // stable rules stay as prose, machine-checked settings live in exactly one
@@ -479,6 +479,45 @@ export const CONFIG_FIELDS: readonly ConfigFieldDescriptor[] = [
 export const CONFIG_UPDATE_ALLOWED: ReadonlySet<string> = new Set(
   CONFIG_FIELDS.filter(f => f.formAllowed && !f.name.includes('.')).map(f => f.name),
 );
+
+/** Source forms edit a resolved registration snapshot, including legacy defaults. */
+export function assertSourceSettingsBaseline(current: Record<string, unknown>, expectedHash?: string): void {
+  if (!expectedHash || expectedHash !== sourceConfigurationFingerprint(effectiveSources(validateConfig(current)))) {
+    throw new ConfigError('来源配置已变更或缺少编辑基线，请刷新核对后重新保存；草稿未覆盖其他修改。');
+  }
+}
+
+/** Use the same merge for read-only impact previews and the eventual publication. */
+export function mergeWorkspaceConfiguration(current: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new ConfigError('配置补丁必须是对象。');
+  const rejected = Object.keys(patch).filter(key => !CONFIG_UPDATE_ALLOWED.has(key));
+  if (rejected.length) throw new ConfigError(`不接受从表单更新的字段：${rejected.join('、')}（storage 切换走迁移流程；version 固定；密钥值走「密钥」组，进工作区密钥库）。`);
+  const merged = { ...current, ...patch };
+  const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+  // TTS fields are individually editable; retain concurrently changed siblings.
+  if (record(patch.preferences)) merged.preferences = { ...(record(current.preferences) ? current.preferences : {}), ...patch.preferences };
+  if (record(patch.tts)) merged.tts = { ...(record(current.tts) ? current.tts : {}), ...patch.tts };
+  if (record(patch.workerModels)) {
+    const routes: Record<string, unknown> = { ...(record(current.workerModels) ? current.workerModels : {}) };
+    for (const [role, routePatch] of Object.entries(patch.workerModels)) {
+      // Omitted roles/fields are unchanged. null explicitly removes a role;
+      // empty strings clear one field and false disables its simple persona.
+      if (routePatch === null) { delete routes[role]; continue; }
+      if (!record(routePatch)) { routes[role] = routePatch; continue; }
+      const route: Record<string, unknown> = { provider: '', model: '', ...(record(routes[role]) ? routes[role] : {}), ...routePatch };
+      const empty = route.provider === '' && route.model === '' && (route.simplePersona === undefined || route.simplePersona === false)
+        && Object.keys(route).every(key => ['provider', 'model', 'simplePersona'].includes(key));
+      if (empty) delete routes[role];
+      else routes[role] = route;
+    }
+    merged.workerModels = routes;
+  }
+  if (!Object.hasOwn(patch, 'sources')) {
+    const migrated = migrateLegacySourceChange(validateConfig(current), validateConfig(merged));
+    if (migrated) merged.sources = migrated;
+  }
+  return merged;
+}
 
 /** Parse the raw JSON object of the unique config block; ConfigError on malformed input. */
 export function rawAgentsMdConfig(source: string): Record<string, unknown> {

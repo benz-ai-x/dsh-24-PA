@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Window } from 'happy-dom';
-import { DEFAULT_CONFIG, CONFIG_FIELDS } from '../../lib/config.js';
+import { DEFAULT_CONFIG, CONFIG_FIELDS, mergeWorkspaceConfiguration, validateConfig } from '../../lib/config.js';
 import { readWorkspaceConfiguration, writeWorkspaceConfiguration } from '../../lib/workspace-config.js';
 import { effectiveSources, sourceConfigurationFingerprint } from '../../lib/source-config.js';
 import { configurationImpactKinds } from '../../lib/config-impact.js';
@@ -67,8 +67,12 @@ beforeEach(async () => {
       }
     }
     const sources = effectiveSources(saved);
+    const impact = () => {
+      const next = req.payload.secretKeys.length ? saved : validateConfig(mergeWorkspaceConfiguration(saved, req.payload.config));
+      return configurationImpactKinds(saved, next, req.payload.secretKeys);
+    };
     const value = req.endpoint === 'sources' ? { workspaceBinding: binding, config: sources, configHash: sourceConfigurationFingerprint(sources), legacy: saved.sources === null, entries: sources.entries, removed: [] }
-      : req.endpoint === 'workspace.config-impact' ? { workspaceBinding: binding, version: 'impact-version', storage: saved.storage, kinds: configurationImpactKinds(saved, req.payload.config, req.payload.secretKeys), impacts: { work: 0, outbox: 0, reviews: 0 } }
+      : req.endpoint === 'workspace.config-impact' ? { workspaceBinding: binding, version: 'impact-version', storage: saved.storage, kinds: impact(), impacts: { work: 0, outbox: 0, reviews: 0 } }
       : req.endpoint === 'workspace.evidence' ? { state: evidenceState, savedHash: evidenceState === 'applied' ? 'same-version' : 'saved-version', activeHash: evidenceState === 'applied' ? 'same-version' : 'active-version', loadedAt: '2026-10-25T00:00:00Z', impacts: {} }
       : req.endpoint === 'snapshot' || req.endpoint === 'action' ? snapshot() : req.endpoint === 'health' ? { capabilities: [] } : req.endpoint === 'memory' ? { items: [], total: 0, matched: 0 } : req.endpoint === 'digests' ? { plans: [], skills: [] } : {};
     return { ok: true, json: async () => ({ ok: true, value }) };
