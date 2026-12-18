@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { canonical } from './util.js';
+export { canonical } from './util.js';
 
 type MemoryConfirmation = { kind: 'owner_instruction'; text: string; at: string; by: string; reference?: string; statementHash?: string };
 export interface MemoryRecord {
@@ -50,11 +52,6 @@ export class MemoryError extends Error {
 }
 export const emptyMemory = (): MemoryFile => ({ schemaVersion: 2, revision: 0, records: [], tombstones: [] });
 export const memoryHash = (file: MemoryFile) => createHash('sha256').update(JSON.stringify(file)).digest('hex');
-export function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`).join(',')}}`;
-  return JSON.stringify(value) ?? 'undefined';
-}
 function member(value: unknown, allowed: readonly string[], label: string) {
   if (typeof value !== 'string' || !allowed.includes(value)) throw new MemoryError(`${label}无效。`);
 }

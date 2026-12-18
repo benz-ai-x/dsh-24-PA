@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { WorkspaceBackup, assertLiveWorkspace } from '../../lib/backup.js';
-import { inspectRecovery, previewRestore } from '../../lib/backup-restore.js';
+import { inspectRecovery, previewRestore } from '../helpers/backup-recovery.mjs';
 import { workspaceLedgerIdentity } from '../../lib/ledger-identity.js';
 import { createRepos } from '../../lib/repo.js';
 import { SqliteDb } from '../../lib/sqlite.js';

@@ -1,61 +1,45 @@
-import { mkdir, readFile, writeFile, readdir, realpath } from 'node:fs/promises';
+import { mkdir, writeFile, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { migrationsFor } from './db.js';
 import type { DshContext } from './host.js';
 import { WorkspaceBackup, safePath, safeRead, within, RESTORE_ISOLATION_FILE } from './backup.js';
-import { hash } from './util.js';
+import { canonical, hash } from './util.js';
 import { parseWorkspaceIdentity } from './ledger-identity.js';
-import { MemoryStore, parseMemoryFile, emptyMemory, planMemoryRestore, memoryHash, canonical } from './memory.js';
-import type { MemoryFile } from './memory.js';
-import { validateSkillPackage } from './skill-package.js';
 import { openBackupLedger } from './backup-ledger.js';
 import { BackupInspectionRepo } from './repo/backup-inspection.js';
-import { checkMeetingHistory, type MeetingRow } from './repo/project-meeting.js';
-import { checkDesktopJournal } from './desktop-journal.js';
-import { confirmedMeeting } from './project-meeting-worker.js';
 import { inspectBackupSessions } from './backup-host.js';
 import type { BackupSessionReference, BackupSessionsCheck } from './backup-host.js';
-import { UNSETTLED_WORK_STATUSES, type WorkItemRow } from './repo/work.js';
+import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 
 /** `warning` marks a step that passed with something the owner should know (#336). */
 export interface RecoveryStep { id: string; status: 'passed' | 'failed' | 'not_checked' | 'required'; message: string; evidence?: unknown; warning?: boolean }
 export interface RestoreContext { workspace: string; workspaceId: string; ownerOpenId: string; binding: string; host: DshContext; sourceRoots: string[] }
 const digest = (value: unknown) => hash(canonical(value));
 
-async function memoryAt(workspace: string): Promise<{ file: MemoryFile; present: boolean; bytesHash: string }> {
-  try { const raw = await readFile(join(workspace, '.24pa/memory.json')); return { file: parseMemoryFile(raw.toString()), present: true, bytesHash: hash(raw) }; }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { file: emptyMemory(), present: false, bytesHash: 'absent' }; throw error; }
+type LedgerRows = Awaited<ReturnType<BackupInspectionRepo['read']>>['records'];
+export interface RestoreChecks {
+  previewMemory(currentWorkspace: string, backupWorkspace: string): Promise<{
+    currentHash: string; backupMemoryHash: string; currentRevision: number; backupRevision: number;
+    added: string[]; protectedIds: string[]; conflicts: string[]; currentMemoryPresent: boolean;
+  }>;
+  inspectMemory(input: { workspace: string; host: DshContext;
+    merge?: { currentWorkspace: string; deletionEvidence: string; recheckPreview(): Promise<void> } }): Promise<Record<string, unknown>>;
+  ledgerErrors(records: LedgerRows): string[];
+  skillErrors(records: LedgerRows): string[];
 }
 
-async function currentMemoryEvidence(workspace: string) {
-  const memory = await memoryAt(workspace);
-  const pending = await readFile(join(workspace, '.24pa/memory-audit-pending.json')).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
-  if (pending) throw new Error('当前记忆有待核对提交记录；请先完成记忆审计核对，再准备恢复。');
-  if (memory.file.lastMutationId) {
-    for (const name of await readdir(join(workspace, '.24pa/changesets')).catch(error => { if (error.code === 'ENOENT') return []; throw error; })) {
-      if (!name.endsWith('.json')) continue;
-      const cs = JSON.parse(await readFile(join(workspace, '.24pa/changesets', name), 'utf8'));
-      if (cs.mutationId === memory.file.lastMutationId && cs.resultingHash !== memoryHash(memory.file)) throw new Error('当前记忆 JSON 与已记录修订不一致；先核对手工变化，不能用恢复覆盖。');
-    }
-  }
-  return memory;
-}
-
-export async function previewRestore(context: RestoreContext, backupDir: string) {
+export async function previewRestore(context: RestoreContext, backupDir: string, checks: RestoreChecks) {
   const manifestBytes = await safeRead(backupDir, 'backup-manifest.json');
   const manifest = JSON.parse(manifestBytes.toString());
   const backupIdentity = parseWorkspaceIdentity((await safeRead(join(backupDir, 'workspace'), '.24pa/ledger-identity.json')).toString());
   if (backupIdentity !== context.workspaceId || manifest.ledgerWorkspaceId !== context.workspaceId) throw new Error('备份属于其他工作区，不能在当前工作区准备恢复。');
-  const current = await currentMemoryEvidence(context.workspace);
-  const backup = await memoryAt(join(backupDir, 'workspace'));
-  const plan = planMemoryRestore(current.file, backup.file);
+  const { currentHash, backupMemoryHash, ...memory } = await checks.previewMemory(context.workspace, join(backupDir, 'workspace'));
   const manifestHash = hash(manifestBytes);
-  const evidence = { manifestHash, currentHash: current.bytesHash, backupMemoryHash: backup.bytesHash, workspaceId: context.workspaceId, binding: context.binding };
-  return { backupDir, manifestHash, currentRevision: plan.currentRevision, backupRevision: plan.backupRevision,
-    added: plan.added, protectedIds: plan.protectedIds, conflicts: plan.conflicts, currentMemoryPresent: current.present,
+  const evidence = { manifestHash, currentHash, backupMemoryHash, workspaceId: context.workspaceId, binding: context.binding };
+  return { backupDir, manifestHash, ...memory,
     previewToken: digest(evidence),
     message: '只在空的隔离目录生成候选副本；保留当前记忆和删除标记，不覆盖现场。旧运行、外部对象及投递仍须逐项核对，凭据另行恢复。',
-    deletionEvidence: current.present ? '删除保护基于当前 JSON 与该备份已有的删除标记。' : '当前记忆文件缺失；只能保护该备份已有删除标记，无法推知备份后丢失的删除证据。' };
+    deletionEvidence: memory.currentMemoryPresent ? '删除保护基于当前 JSON 与该备份已有的删除标记。' : '当前记忆文件缺失；只能保护该备份已有删除标记，无法推知备份后丢失的删除证据。' };
 }
 
 async function newTarget(context: RestoreContext, backupDir: string, target: string) {
@@ -103,7 +87,7 @@ async function copyVerified(backupDir: string, target: string, manifest: any) {
   await writeFile(join(target, 'backup-manifest.json'), JSON.stringify(manifest, null, 2), { mode: 0o600 });
 }
 
-function closure(records: Record<string, Record<string, any>[]>) {
+function closure(records: LedgerRows, checks: RestoreChecks) {
   const errors: string[] = [];
   const rows = (table: string) => records[table] ?? [];
   const relation = (from: string, column: string, to: string, key = 'id') => {
@@ -132,19 +116,7 @@ function closure(records: Record<string, Record<string, any>[]>) {
     revisions.set(key, row.revision);
   }
   relation('project_meeting', 'project_id', 'project');
-  const meetings = rows('project_meeting') as MeetingRow[];
-  if (meetings.length) try {
-    const work = new Map((rows('work_item') as WorkItemRow[]).map(row => [row.id, row]));
-    for (const row of checkMeetingHistory(meetings)) {
-      if (!owner?.owner_open_id || row.workspaceId !== owner.workspace_id || row.owner !== owner.owner_open_id) throw new Error();
-      if (row.state !== 'confirmed') continue;
-      const item = row.workId && work.get(row.workId);
-      if (!item || item.origin !== 'local' || item.role !== 'calendar' || item.parent_session_id !== row.sessionId
-        || !confirmedMeeting(item, row)) throw new Error();
-    }
-  } catch { errors.push('项目安排的归属、修订、日历依据或交办不符。'); }
-  try { checkDesktopJournal(records); }
-  catch { errors.push('桌面交办的归属、修订、撤销历史或受理记录不符。'); }
+  errors.push(...checks.ledgerErrors(records));
   relation('skill_version', 'skill_id', 'skill_entry');
   relation('skill_entry', 'draft_version', 'skill_version'); relation('skill_entry', 'active_version', 'skill_version');
   relation('skill_run', 'work_item_id', 'work_item'); relation('worker_run', 'work_item_id', 'work_item');
@@ -351,7 +323,7 @@ function reconciliation(records: Record<string, Record<string, any>[]>, storage:
   };
 }
 
-export async function inspectRecovery(context: RestoreContext, backupDir: string, targetDir: string, mergeMemory: boolean, previewToken?: string) {
+export async function inspectRecovery(context: RestoreContext, backupDir: string, targetDir: string, mergeMemory: boolean, checks: RestoreChecks, previewToken?: string) {
   const steps: RecoveryStep[] = [];
   const manifestBytes = await safeRead(backupDir, 'backup-manifest.json');
   const manifestHash = hash(manifestBytes), manifest = JSON.parse(manifestBytes.toString());
@@ -360,7 +332,7 @@ export async function inspectRecovery(context: RestoreContext, backupDir: string
   if (!fileCheck.complete) return { backupDir, manifestHash, complete: false, steps, message: '备份校验未通过，尚未导入账本或准备恢复副本。' };
   let preview: Awaited<ReturnType<typeof previewRestore>> | undefined;
   if (mergeMemory) {
-    preview = await previewRestore(context, backupDir);
+    preview = await previewRestore(context, backupDir, checks);
     if (preview.previewToken !== previewToken) throw new Error('恢复预览已经变化或未明确确认；请重新执行 backup_preview。');
   }
   const target = await newTarget(context, backupDir, targetDir);
@@ -391,7 +363,7 @@ export async function inspectRecovery(context: RestoreContext, backupDir: string
     if (owners.length !== 1 || Number(owners[0]?.id) !== 1 || owners[0]?.workspace_id !== context.workspaceId || owners[0]?.workspace_id !== manifest.ledgerWorkspaceId || owners[0]?.owner_open_id !== context.ownerOpenId) errors.push('账本实际归属与当前工作区/主人不符');
     const identity = parseWorkspaceIdentity((await safeRead(join(target, 'workspace'), '.24pa/ledger-identity.json')).toString());
     if (identity !== context.workspaceId) errors.push('副本工作区身份不符');
-    errors.push(...closure(snapshot.records));
+    errors.push(...closure(snapshot.records, checks));
     steps.push({ id: 'ledger', status: errors.length ? 'failed' : 'passed', message: errors.length ? errors.join('；') : '实际账本已导入并读取，schema、主人、工作区与记录关联通过。', evidence: { schema, versions: ledger.versions, counts: snapshot.counts } });
     if (errors.length) snapshot = undefined; // Wrong-owner content must not leak into lists.
   } catch (error) { steps.push({ id: 'ledger', status: 'failed', message: (error as Error).message }); }
@@ -405,9 +377,7 @@ export async function inspectRecovery(context: RestoreContext, backupDir: string
       for (const crop of version.content?.crops ?? []) try { await fileAt(crop.path, crop.sha256); crops++; } catch { failures.push(`裁片缺失或损坏：${version.id}/${crop.id}`); }
     }
     steps.push({ id: 'materials', status: failures.length ? 'failed' : 'passed', message: failures.length ? failures.join('；') : '实际原稿、裁片和账本审核快照关联通过；未推断远端文档仍有效。', evidence: { originals, crops, versions: snapshot.records.note_version?.length ?? 0 } });
-    const skillErrors: string[] = [];
-    for (const row of snapshot.records.skill_version ?? []) try { validateSkillPackage(row.package_data); } catch { skillErrors.push(`Skill 版本包损坏：${row.id}`); }
-    for (const row of snapshot.records.skill_run ?? []) try { validateSkillPackage(row.snapshot.package); } catch { skillErrors.push(`运行冻结 Skill 包损坏：${row.id}`); }
+    const skillErrors = checks.skillErrors(snapshot.records);
     steps.push({ id: 'skills', status: skillErrors.length ? 'failed' : 'passed', message: skillErrors.length ? skillErrors.join('；') : '个人 Skill 不可变版本、资源内容和运行包快照逐项核验通过。', evidence: { versions: snapshot.records.skill_version?.length ?? 0, runs: snapshot.records.skill_run?.length ?? 0 } });
     try {
       const sessionsListing = JSON.parse((await safeRead(backupDir, 'sessions-manifest.json')).toString());
@@ -416,27 +386,12 @@ export async function inspectRecovery(context: RestoreContext, backupDir: string
     } catch (error) { steps.push({ id: 'sessions', status: 'not_checked', message: (error as Error).message }); }
   }
   try {
-    const workspace = join(target, 'workspace');
-    const store = new MemoryStore(workspace, context.host);
-    const before = await memoryAt(workspace);
-    const checked = await store.search({});
-    if (checked.auditWarning) throw new Error(checked.auditWarning);
-    const integrity = await store.verifyIntegrity();
-    let evidence: Record<string, unknown> = { backupRevision: before.file.revision, records: before.file.records.length, tombstones: before.file.tombstones?.length ?? 0, integrity };
-    if (mergeMemory) {
-      const current = await currentMemoryEvidence(context.workspace);
-      const currentPreview = await previewRestore(context, backupDir);
-      if (currentPreview.previewToken !== preview!.previewToken) throw new Error('复制期间当前记忆或备份已变化；副本保持隔离，请重新预览。');
-      const plan = planMemoryRestore(current.file, before.file);
-      await writeFile(join(workspace, '.24pa/memory.json'), JSON.stringify(plan.file, null, 2) + '\n', { mode: 0o600 });
-      const cleaned = await store.search({});
-      if (cleaned.auditWarning) throw new Error(cleaned.auditWarning);
-      await store.verifyIntegrity();
-      // Existing cleanup owns derived history. Reading every protected record
-      // proves malformed history didn't silently bypass deletion protection.
-      for (const row of plan.file.tombstones ?? []) await store.history(row.id);
-      evidence = { ...evidence, currentRevision: plan.currentRevision, candidateRevision: plan.file.revision, added: plan.added, protectedIds: plan.protectedIds, conflicts: plan.conflicts, deletionEvidence: preview!.deletionEvidence };
-    }
+    const recognized = preview;
+    const merge = recognized && { currentWorkspace: context.workspace, deletionEvidence: recognized.deletionEvidence, async recheckPreview() {
+      const currentPreview = await previewRestore(context, backupDir, checks);
+      if (currentPreview.previewToken !== recognized.previewToken) throw new Error('复制期间当前记忆或备份已变化；副本保持隔离，请重新预览。');
+    } };
+    const evidence = await checks.inspectMemory({ workspace: join(target, 'workspace'), host: context.host, merge });
     steps.push({ id: 'memory', status: 'passed', message: mergeMemory ? '候选副本保留当前记忆与删除标记，历史正文清理完成；现场 JSON 未改动。' : '记忆权威 JSON 与派生审计可读取；尚未合并当前记忆。', evidence });
   } catch (error) { steps.push({ id: 'memory', status: 'failed', message: (error as Error).message }); }
   const reconciliationItems = snapshot ? reconciliation(snapshot.records, manifest.storage) : undefined;

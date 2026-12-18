@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkspaceBackup } from '../../lib/backup.js';
-import { inspectRecovery, sessionReferences } from '../../lib/backup-restore.js';
+import { inspectRecovery, sessionReferences } from '../helpers/backup-recovery.mjs';
 import { workspaceLedgerIdentity } from '../../lib/ledger-identity.js';
 import { desktopRead, desktopBind, desktopCommit, desktopReverse, needsConfirmation } from '../../lib/desktop-journal.js';
 import { createRepos } from '../../lib/repo.js';

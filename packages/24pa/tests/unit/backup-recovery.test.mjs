@@ -10,7 +10,7 @@ import { createRepos } from '../../lib/repo.js';
 import { workspaceLedgerIdentity } from '../../lib/ledger-identity.js';
 import { WorkspaceBackup, assertLiveWorkspace } from '../../lib/backup.js';
 import { BackupService } from '../../lib/backup-service.js';
-import { previewRestore, inspectRecovery } from '../../lib/backup-restore.js';
+import { backupRecoveryChecks, previewRestore, inspectRecovery } from '../helpers/backup-recovery.mjs';
 import { openBackupLedger } from '../../lib/backup-ledger.js';
 import { MemoryStore, parseMemoryFile } from '../../lib/memory.js';
 import { makeSkillPackage, parseSkillMarkdown } from '../../lib/skill-package.js';
@@ -34,7 +34,7 @@ async function fixture(kind = 'sqlite') {
   await db.migrate(identity); cleanup.push(() => db.close());
   const repo = createRepos(db);
   const context = { workspace: sources.workspace, workspaceId: identity.workspaceId, ownerOpenId: 'owner', binding: 'binding-a', host: { fs, get: () => null }, sourceRoots: Object.values(sources), sources, db, repo: repo.backups, credentialReferences: ['PA24_SECRET'], watermarks: () => repo.maintenance.watermarks() };
-  const service = new BackupService(() => context);
+  const service = new BackupService(() => context, backupRecoveryChecks);
   const create = () => new WorkspaceBackup(sources, db).create(join(root, 'backups'), { credentialReferences: [], watermarks: [] });
   return { root, sources, db, repo, context, service, create };
 }
@@ -133,6 +133,8 @@ describeStorage(`M09 %s durable records and isolated restore`, kind => {
     const f = await fixture(kind);
     const input = { workspaceBinding: 'binding-a', requestId: 'same-create-request', targetDir: join(f.root, 'backups') };
     const first = await f.service.run('create', input, 'local');
+    // Existing records fingerprint the absent backupDir as literal undefined.
+    expect(first.record.request_hash).toBe(sha(`{"actor":"local","backupDir":undefined,"confirm":false,"operation":"create","previewToken":null,"targetDir":${JSON.stringify(input.targetDir)}}`));
     const repeated = await f.service.run('create', input, 'local');
     expect(first.record.status).toBe('succeeded'); expect(repeated.record.id).toBe(first.record.id); expect(repeated.repeated).toBe(true);
     expect(await readdir(join(f.root, 'backups'))).toHaveLength(1);

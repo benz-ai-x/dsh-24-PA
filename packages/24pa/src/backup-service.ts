@@ -5,9 +5,8 @@ import type { PaDb } from './db.js';
 import type { BackupRepo, BackupOperation } from './repo/backup.js';
 import { WorkspaceBackup } from './backup.js';
 import { inspectRecovery, previewRestore } from './backup-restore.js';
-import type { RestoreContext } from './backup-restore.js';
-import { canonical } from './memory-model.js';
-import { hash } from './util.js';
+import type { RestoreChecks, RestoreContext } from './backup-restore.js';
+import { canonical, hash } from './util.js';
 
 export interface BackupContext extends RestoreContext {
   db: PaDb; repo: BackupRepo;
@@ -20,7 +19,7 @@ const jsonResult = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
 export class BackupService {
   private serial: Promise<unknown> = Promise.resolve();
-  constructor(private readonly context: () => BackupContext) {}
+  constructor(private readonly context: () => BackupContext, private readonly checks: RestoreChecks) {}
   private current(binding: unknown) {
     const ctx = this.context();
     if (binding !== ctx.binding) throw new Error('工作区已切换，请刷新后重新操作。');
@@ -40,7 +39,7 @@ export class BackupService {
     if (!record) throw new Error('备份记录不存在或不属于当前工作区。');
     return jsonResult({ record, workspaceBinding: ctx.binding });
   }
-  async preview(input: Record<string, unknown>) { return previewRestore(this.current(input.workspaceBinding), String(input.backupDir ?? '')); }
+  async preview(input: Record<string, unknown>) { return previewRestore(this.current(input.workspaceBinding), String(input.backupDir ?? ''), this.checks); }
   run(operation: BackupOperation, input: Record<string, unknown>, actor: string) {
     const work = async () => {
       const ctx = this.current(input.workspaceBinding);
@@ -64,7 +63,7 @@ export class BackupService {
           result.message += ' 这条记录只证明备份产物形成；实际账本、会话与恢复兼容性需另行校验。';
         } else {
           if (operation === 'verify') temp = await mkdtemp(join(tmpdir(), 'pa24-verify-'));
-          result = await inspectRecovery(ctx, backupDir ?? '', operation === 'verify' ? join(temp!, 'copy') : targetDir ?? '', operation === 'restore_check', typeof input.previewToken === 'string' ? input.previewToken : undefined);
+          result = await inspectRecovery(ctx, backupDir ?? '', operation === 'verify' ? join(temp!, 'copy') : targetDir ?? '', operation === 'restore_check', this.checks, typeof input.previewToken === 'string' ? input.previewToken : undefined);
           if (operation === 'verify') { await rm(temp!, { recursive: true, force: true }); temp = undefined; delete result.targetDir; result.temporaryCopyRemoved = true; }
         }
         const status = result.complete ? 'succeeded' : 'partial';
