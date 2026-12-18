@@ -1,7 +1,7 @@
 import { isPlanReadWork } from './accepted-plan-result.js';
 import type { Repos, WorkItemRow } from './repo.js';
 import type { OutboxRow } from './repo/outbox.js';
-import { PLAN_READ_TITLE, CALENDAR_READ_TITLE, RESERVED_WORK_TITLE, restrictionKind, type ReadableSourcePin, type WorkRestriction } from './repo/run-history.js';
+import { PLAN_READ_TITLE, CALENDAR_READ_TITLE, RESERVED_WORK_TITLE, restrictionKind, type WorkReadBoundary, type WorkRestriction } from './repo/run-history.js';
 import { runControlSummary } from './run-control.js';
 
 type WorkReadRepos = Repos<'workMandates' | 'runHistory'>;
@@ -31,38 +31,37 @@ export interface WorkProtection {
   project(item: WorkItemRow): ReturnType<typeof restrictedMetadata>;
 }
 
-export async function workVisibility(repos: WorkReadRepos, work: WorkItemRow, visible?: readonly ReadableSourcePin[], hiddenMaterials?: readonly string[]): Promise<WorkProtection | null> {
-  const title = (await repos.runHistory.restrictions([work.id], { visible, hiddenMaterials })).get(work.id)
-    ?? (await isPlanReadWork(repos, work) ? PLAN_READ_TITLE : undefined);
+async function restrictionFor(repos: WorkReadRepos, restricted: ReadonlyMap<string, WorkRestriction>, item: WorkItemRow) {
+  return restricted.get(item.id) ?? (await isPlanReadWork(repos, item) ? PLAN_READ_TITLE : undefined);
+}
+
+export async function workVisibility(repos: WorkReadRepos, work: WorkItemRow, boundary?: WorkReadBoundary): Promise<WorkProtection | null> {
+  const title = await restrictionFor(repos, await repos.runHistory.restrictions([work.id], boundary), work);
   return title ? { kind: restrictionKind[title], project: item => restrictedMetadata(title, item, work) } : null;
 }
 
-export async function projectWorkList(repos: WorkReadRepos, work: WorkItemRow[], visible?: readonly ReadableSourcePin[], hiddenMaterials?: readonly string[]) {
-  const restricted = await repos.runHistory.restrictions(work.map(item => item.id), { visible, hiddenMaterials });
-  return Promise.all(work.map(async item => {
-    const title = restricted.get(item.id) ?? (await isPlanReadWork(repos, item) ? PLAN_READ_TITLE : undefined);
-    return title ? restrictedMetadata(title, item) : item;
-  }));
-}
-
-export async function projectOutboxList(repos: WorkReadRepos & Repos<'workItems'>, rows: OutboxRow[], visible?: readonly ReadableSourcePin[], hiddenMaterials?: readonly string[]) {
+export async function projectWorkspaceWork(repos: WorkReadRepos & Repos<'workItems'>, work: WorkItemRow[], outbox: OutboxRow[], boundary?: WorkReadBoundary) {
   const byKey = (row: OutboxRow) => row.association?.workItemId ?? /^workitem:([^:]+):result:/.exec(row.dedup_key)?.[1];
-  const ids = rows.flatMap(row => {
-    const id = byKey(row);
-    return id ? [id] : [];
+  const pending = outbox.map(row => ({ row, workId: byKey(row) }));
+  const restricted = await repos.runHistory.restrictions([...new Set([...work.map(item => item.id),
+    ...pending.flatMap(({ workId }) => workId ? [workId] : [])])], boundary);
+  const items = work.map(async item => {
+    const title = await restrictionFor(repos, restricted, item);
+    return title ? restrictedMetadata(title, item) : item;
   });
-  const restricted = await repos.runHistory.restrictions(ids, { visible, hiddenMaterials });
-  return Promise.all(rows.map(async row => {
-    const id = byKey(row);
-    let title = row.association?.calendarCallId ? CALENDAR_READ_TITLE : row.association?.acceptedPlanCheck ? PLAN_READ_TITLE : id ? restricted.get(id) : undefined;
-    if (!title && id) {
-      const item = await repos.workItems.get(id);
-      if (item && await isPlanReadWork(repos, item)) title = PLAN_READ_TITLE;
+  const deliveries = pending.map(async ({ row, workId }) => {
+    let title = row.association?.calendarCallId ? CALENDAR_READ_TITLE : row.association?.acceptedPlanCheck ? PLAN_READ_TITLE
+      : workId ? restricted.get(workId) : undefined;
+    if (!title && workId) {
+      const item = await repos.workItems.get(workId);
+      if (item) title = await restrictionFor(repos, restricted, item);
     }
     if (!title) return row;
-    const { channel, kind, status, created_at } = row;
-    return { id: row.id, channel, kind, status, created_at, content: { text: restrictedCopy[title].progress } };
-  }));
+    const { id, channel, kind, status, created_at } = row;
+    return { id, channel, kind, status, created_at, content: { text: restrictedCopy[title].progress } };
+  });
+  const [visibleItems, visibleDeliveries] = await Promise.all([Promise.all(items), Promise.all(deliveries)]);
+  return { items: visibleItems, deliveries: visibleDeliveries };
 }
 
 export function projectControlResult(protection: WorkProtection | null, current: WorkItemRow, operation: string, result: unknown) {

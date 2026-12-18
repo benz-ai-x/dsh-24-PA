@@ -30,7 +30,7 @@ beforeEach(async () => {
     openLocalAgent: async () => agent, delegate, capture: async () => null,
     panelInput: (id, text) => ({ kind: 'panel', sourceId: id, messages: [{ id, text }] }),
     admitContinuation: async () => {}, readAcceptedEvidence: async () => {}, originalPlanEntry: async () => true,
-    remoteWork: async () => false, remoteView: value => value, checkMaterial: async () => {}, projector: async repos => item => workVisibility(repos, item, []),
+    remoteWork: async () => false, remoteView: value => value, checkMaterial: async () => {}, projector: async repos => item => workVisibility(repos, item, { visible: [] }),
     inspect: async id => repos.workItems.get(id), recheckReceipts: async () => [], stopSkill: async () => {},
   });
 });

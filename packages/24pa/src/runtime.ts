@@ -874,9 +874,11 @@ export class PaRuntime {
       // #315: a stand-in row goes to the configured Feishu owner, the recipient `ownerNotification` uses;
       // the row's own pre-send check resolves the live identity.
       fallbackTarget: async () => this.config?.ownerOpenId ?? null });
-    this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns, receipts: this.operationReceipts, visibleSources: () => visibleSources(this.workspaceSources.registry),
-    hiddenMaterials: () => this.dbRef.kind === 'sqlite' && this.repos
-      ? this.repos.notes.hiddenMaterials(source => this.mayReadMaterial(source)) : Promise.resolve([]),
+    this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns, receipts: this.operationReceipts, readBoundary: async () => {
+        const [visible, hiddenMaterials] = await Promise.all([visibleSources(this.workspaceSources.registry),
+          this.dbRef.kind === 'sqlite' ? this.repos?.notes.hiddenMaterials(source => this.mayReadMaterial(source)) : undefined]);
+        return { visible, hiddenMaterials };
+      },
       secretValues: () => [
         ...SECRET_KEYS.map(key => resolveSecret(secretRefs(this.config)[key], this.env, this.secretStore, key)),
         ...Object.entries(this.secretEnv()).filter(([key, value]) => /SECRET|TOKEN|PASSWORD|API_KEY|DSN/i.test(key) && typeof value === 'string').map(([, value]) => value!),
@@ -1796,9 +1798,7 @@ export class PaRuntime {
     return { registry: this.workspaceSources.registry, owner: this.config!.ownerOpenId, workspace: this.workspace!.statePath, timeZone: this.config!.timeZone };
   }
   readonly workerRuns = new WorkerRuns({
-    visibleSources: () => visibleSources(this.workspaceSources.registry),
-    hiddenMaterials: () => this.dbRef.kind === 'sqlite' && this.repos
-      ? this.repos.notes.hiddenMaterials(source => this.mayReadMaterial(source)) : Promise.resolve([]),
+    protection: (repos, work) => this.runHistory.protection(repos, work),
     calendarRead: async value => this.dbRef.kind === 'sqlite' ? calendarProof(value, this.calendarReadScope()) : undefined,
     budget: this.modelBudgets,
     lease: work => this.executions.run(work),

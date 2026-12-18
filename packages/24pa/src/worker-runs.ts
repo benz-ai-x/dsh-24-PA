@@ -2,7 +2,6 @@ import type { ModelBudgets } from './model-budgets.js';
 import type { DshAgent, DshSession } from './host.js';
 import type { Repos } from './repo.js';
 import { workerRunView, workVisibility } from './work-visibility.js';
-import type { ReadableSourcePin } from './repo/run-history.js';
 import type { RunInput, RunToolCall, RunToolResult } from './skill-run-host.js';
 import { SkillRunClock } from './skill-run-clock.js';
 import { beginRunAttempt, canFinishDispatchedStep, blockRun, clearRunBlock } from './run-control.js';
@@ -40,8 +39,7 @@ export class WorkerRuns {
   private readonly revived = new Set<string>();
   constructor(private readonly deps: {
     budget?: ModelBudgets;
-    visibleSources?(): Promise<ReadableSourcePin[]>;
-    hiddenMaterials?(): Promise<string[]>;
+    protection?(repos: Repos, work: import('./repo.js').WorkItemRow): ReturnType<typeof workVisibility>;
     calendarRead?(value: unknown): Promise<CalendarProof | undefined>;
     lease?<T>(work: () => Promise<T>): Promise<T>;
     context(): { repos: Repos; path: string; binding: string } | null;
@@ -276,7 +274,7 @@ export class WorkerRuns {
     const detail = await context.repos.workerRuns.detail(String(input.runId));
     const work = await context.repos.workItems.get(detail.run.work_item_id);
     if (!work) throw new Error('运行所属交办不存在。');
-    const restriction = await workVisibility(context.repos, work, await this.deps.visibleSources?.(), await this.deps.hiddenMaterials?.());
+    const restriction = await (this.deps.protection ?? workVisibility)(context.repos, work);
     return workerRunView(work, detail, context.binding, restriction);
   }
 }

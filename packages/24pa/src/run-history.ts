@@ -3,8 +3,8 @@ import { Temporal } from '@js-temporal/polyfill';
 import type { Repos, WorkItemRow } from './repo.js';
 import type { OutboxRow } from './repo/outbox.js';
 import type { SkillRuns } from './skill-runs.js';
-import type { HistoryFilter, HistoryKind, ReadableSourcePin } from './repo/run-history.js';
-import { projectOutboxList, projectWorkList, workVisibility } from './work-visibility.js';
+import type { HistoryFilter, HistoryKind, WorkReadBoundary } from './repo/run-history.js';
+import { projectWorkspaceWork, workVisibility } from './work-visibility.js';
 import { isUnsettled, operationTarget, type OperationReceipts } from './operation-receipts.js';
 
 interface HistoryContext {
@@ -74,34 +74,25 @@ export function historyFilter(input: Record<string, unknown>, timeZone: string, 
  * Package bytes, credentials, raw model requests and full host paths stay out. */
 export class RunHistory {
   private cleaned: { binding: string; days: number; at: number } | null = null;
-  constructor(private readonly deps: { context(): HistoryContext | null; skills: Pick<SkillRuns, 'inspect'>; receipts?: Pick<OperationReceipts, 'scope'>; secretValues?(): string[]; visibleSources?(): Promise<ReadableSourcePin[]>; hiddenMaterials?(): Promise<string[]> }) {}
+  constructor(private readonly deps: { context(): HistoryContext | null; skills: Pick<SkillRuns, 'inspect'>; receipts?: Pick<OperationReceipts, 'scope'>; secretValues?(): string[]; readBoundary?(): Promise<WorkReadBoundary> }) {}
   private context(binding: unknown): HistoryContext {
     const context = this.deps.context();
     if (!context || binding !== context.binding) throw new Error('工作区已切换或未就绪，请刷新运行记录。');
     return context;
   }
-  private async readBoundary() {
-    const [visible, hiddenMaterials] = await Promise.all([this.deps.visibleSources?.(), this.deps.hiddenMaterials?.()]);
-    return { visible, hiddenMaterials };
-  }
   async workProjector(repos: Parameters<typeof workVisibility>[0]) {
-    const { visible, hiddenMaterials } = await this.readBoundary();
-    return (work: WorkItemRow) => workVisibility(repos, work, visible, hiddenMaterials);
+    const boundary = await this.deps.readBoundary?.();
+    return (work: WorkItemRow) => workVisibility(repos, work, boundary);
   }
   async protection(repos: HistoryContext['repos'], work: WorkItemRow) {
-    return (await this.workProjector(repos))(work);
+    return workVisibility(repos, work, await this.deps.readBoundary?.());
   }
   async projectPanel(repos: HistoryContext['repos'], work: WorkItemRow[], outbox: OutboxRow[] = []) {
-    const { visible, hiddenMaterials } = await this.readBoundary();
-    const [items, deliveries] = await Promise.all([
-      projectWorkList(repos, work, visible, hiddenMaterials),
-      projectOutboxList(repos, outbox, visible, hiddenMaterials),
-    ]);
-    return { items, deliveries };
+    return projectWorkspaceWork(repos, work, outbox, await this.deps.readBoundary?.());
   }
   async list(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding), filter = historyFilter(input, context.timeZone);
-    return { ...await context.repos.runHistory.list(filter, await this.readBoundary()), filter, timeZone: context.timeZone, workspaceBinding: context.binding };
+    return { ...await context.repos.runHistory.list(filter, await this.deps.readBoundary?.()), filter, timeZone: context.timeZone, workspaceBinding: context.binding };
   }
   async summary(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding);
@@ -110,9 +101,9 @@ export class RunHistory {
   async work(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding), work = await context.repos.workItems.get(String(input.workId));
     if (!work) throw new Error('助理交办不存在。');
-    const boundary = await this.readBoundary();
+    const boundary = await this.deps.readBoundary?.();
     const runs = await context.repos.runHistory.list(historyFilter({ kind: 'runs', range: 'all', workId: work.id, offset: input.offset }, context.timeZone), boundary);
-    const restriction = await workVisibility(context.repos, work, boundary.visible, boundary.hiddenMaterials);
+    const restriction = await workVisibility(context.repos, work, boundary);
     if (restriction && restriction.kind !== 'revoked') return { work: restriction.project(work), runs,
       decisions: [], mandate: null, unsettled: [], changes: [], refusals: [], workspaceBinding: context.binding };
     // With the business actions the item was refused and why (#350): nothing ran, so there is no operation row of
@@ -150,7 +141,7 @@ export class RunHistory {
   }
   async export(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding), filter = historyFilter(input, context.timeZone);
-    const all = await context.repos.runHistory.list({ ...filter, offset: 0, limit: 2147483647 }, await this.readBoundary());
+    const all = await context.repos.runHistory.list({ ...filter, offset: 0, limit: 2147483647 }, await this.deps.readBoundary?.());
     return { filename: `24pa-${filter.kind}-${new Date().toISOString().slice(0, 10)}.json`,
       content: this.redact({ kind: filter.kind, filter, timeZone: context.timeZone, observedAt: new Date().toISOString(), total: all.rows.length, rows: all.rows }),
       total: all.rows.length, workspaceBinding: context.binding };
