@@ -10,8 +10,9 @@ import type { KeyedQueue } from './keyed-queue.js';
 import { morningPreview, morningVoice, type MorningServices } from './morning-preview.js';
 import { checkLedger } from './ontology.js';
 import { draftDefaults } from './preferences.js';
-import type { reviewProject } from './project-conversation.js';
+import { ProjectConversation, reviewProject } from './project-conversation.js';
 import { projectMeeting } from './project-meeting.js';
+import { readProjectTasks } from './project-tasks.js';
 import { projectMeetingWorkId } from './project-meeting-worker.js';
 import type { Repos } from './repo.js';
 import type { HealthIdentity } from './repo/health.js';
@@ -65,7 +66,8 @@ interface Dependencies {
     Promise<{ title: string; instruction: string; ownerInput: WorkOwnerInput | null }>;
   admit: WorkItemLifecycle['admit'];
   registry: SourceRegistry;
-  projectReview(owner: ConnectedOwner, id: string): ReturnType<typeof reviewProject>;
+  projectMaterial: Pick<Parameters<ProjectConversation['run']>[0], 'canRead' | 'withMaterial'>;
+  projectTodos: Parameters<typeof readProjectTasks>[0]['todos'];
   applicationLinks(binding: string): Promise<ApplicationEvidence>;
   sanitize(value: string): string;
   plans: DesktopHandoffServices['taskPlans'];
@@ -86,6 +88,7 @@ const meetingChanged = () => new Error('请回到原工作区本人会话重新�
 
 export class OwnerWorkspace {
   private readonly independentRead = new WecomIndependentRead();
+  private readonly projects = new ProjectConversation();
 
   constructor(private readonly deps: Dependencies, private readonly conversation: DesktopConversation) {}
 
@@ -204,6 +207,26 @@ export class OwnerWorkspace {
     });
   }
 
+  private projectContext(state: ConnectedOwner) {
+    const { repos, workspaceId, config } = state;
+    const registry = this.deps.registry;
+    return { repos, owner: config.ownerOpenId, workspaceId, registry, ...this.deps.projectMaterial,
+      tasks: (id: string) => readProjectTasks({ repos, registry, todos: this.deps.projectTodos }, id) };
+  }
+
+  project(input: Input, agent: DshAgent) {
+    const passive = ['project_find', 'project_read', 'project_material', 'project_history'].includes(String(input.action));
+    return this.withSession(input, agent, 'project', passive, async state => {
+      if (!connected(state)) throw new Error('请在当前工作区的电脑端24私助本人会话中核对项目。');
+      const scope = this.ownerScope(state, agent, this.deps.authority, meetingChanged);
+      await checkLedger(state.db, state.workspaceId, scope.owner);
+      scope.active();
+      return this.projects.run({ ...this.projectContext(state), binding: state.binding, sessionId: state.sessionId,
+        authority: scope.authority, ownerInput: () => this.deps.ownerInput(agent),
+      }, input);
+    });
+  }
+
   meeting(input: Input, agent?: DshAgent) {
     return this.withSession(input, agent, 'project', input.action === 'list' || input.action === 'read', async (state, binding) => {
       if (!connected(state) || !state.config.ownerOpenId) {
@@ -218,7 +241,7 @@ export class OwnerWorkspace {
         ...scope, workspaceId, repos, db, registry: this.deps.registry, sessionId,
         enabled: config.enabledWorkers.includes('calendar'),
         ownerInput: agent ? () => this.deps.ownerInput(agent) : undefined,
-        review: id => this.deps.projectReview(state, id),
+        review: id => reviewProject(this.projectContext(state), id),
         admit: async (row, proof, commit) => {
           const resolved = await scope.verify();
           const id = projectMeetingWorkId(row.confirmationId);

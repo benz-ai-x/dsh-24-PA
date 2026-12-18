@@ -11,7 +11,7 @@ import { isoDate } from './util.js';
 interface ProjectTaskContext {
   repos: Repos<'operations' | 'projects' | 'sourceProjection'>;
   registry: SourceRegistry;
-  todos: SourceTodo;
+  todos: Pick<SourceTodo, 'localReference' | 'roles' | 'recordLocalReadScope'>;
 }
 
 export function readableProjectTarget(registry: SourceRegistry, target: SourceTarget, sources: Awaited<ReturnType<typeof visibleSources>>) {

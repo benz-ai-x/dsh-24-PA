@@ -27,7 +27,7 @@ export interface GuidedMorning {
 interface Preparation {
   view: Record<string, unknown>; patch?: Record<string, unknown>; morning?: GuidedMorning;
 }
-type Host = Pick<PaRuntime, 'repos' | 'config' | 'taskPlans' | 'sourceRegistry' | 'inspectWorkspace' | 'roleFor'
+type Host = Pick<PaRuntime, 'repos' | 'config' | 'taskPlans' | 'sourceRegistry' | 'inspectWorkspace'
   | 'checkAppAccess' | 'legacyNotificationPlans' | 'configurationImpact' | 'updateWorkspaceConfig'>;
 
 function parseRequest(input: Record<string, unknown>): Request {
@@ -58,6 +58,7 @@ export class SetupConversation {
   private readonly pending = new Map<string, Intent>();
   constructor(private readonly host: Host, private readonly deps: {
     context(): Context;
+    isLocalOwner(agent: DshAgent): boolean;
     owner(agent: DshAgent): Promise<WorkOwnerInput | null>;
     identity(channel: Platform): Promise<SourceIdentity>;
   }) {}
@@ -69,7 +70,7 @@ export class SetupConversation {
     return intent;
   }
   private async owner(agent: DshAgent) {
-    if (this.host.roleFor(agent) !== 'local-robot') throw new Error('设置仅向本地24私助会话开放。');
+    if (!this.deps.isLocalOwner(agent)) throw new Error('设置仅向本地24私助会话开放。');
     const owner = await this.deps.owner(agent);
     if (owner?.kind !== 'session' || owner.sourceId !== agent.id || owner.turn === undefined || owner.authority !== this.deps.context().authority) {
       throw new Error('需要当前本地会话已采用的主人输入，后台不能设置。');

@@ -25,7 +25,7 @@ async function pilot(message, config = sources, answer = { intent: 'clarify' }) 
   const { workspaceId } = await f.catalog();
   f.options.env.PA24_ROUTER_WORKSPACES = workspaceId;
   await f.restart();
-  expect(f.rt.routerEntrySection()).toContain(PILOT_ROUTER_ENTRY_TEXT);
+  expect(f.rt.toolAuthority.routerEntrySection()).toContain(PILOT_ROUTER_ENTRY_TEXT);
   const stream = scriptedCalendarModel(f, answer);
   await ownerMessage(f, EVENT_E, message);
   const { call } = await leadTurn(f);

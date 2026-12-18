@@ -223,7 +223,7 @@ describe('谁能撤回、凭什么（路由器的撤回本身）', () => {
 describe('模型看到的接口', () => {
   it('pa24_route 的参数里有 revokes：quote 与 workId 必填，缺一不合规格；说明里讲了撤回', () => {
     const definitions = new Map();
-    apply({ get: () => ({ workspaceRulesSection: () => '', assertCall: async () => {}, route: async args => args }), on: () => {}, effect: fn => fn(),
+    apply({ get: () => ({ toolAuthority: { workspaceRulesSection: () => '', assertCall: async () => {} }, route: async args => args }), on: () => {}, effect: fn => fn(),
       tools: { register: definition => { definitions.set(definition.name, definition); return () => {}; } }, systemPrompt: { section: () => () => {} } });
     const route = definitions.get('pa24_route');
 

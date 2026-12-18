@@ -20,7 +20,7 @@ const endpoints = {
   'skills.inspect': 'workspaceSkills.management.inspect', 'skills.export': 'workspaceSkills.management.exportMarkdown',
   'skills.package': 'workspaceSkills.management.downloadPackage', 'skills.package-content': 'workspaceSkills.management.packageContent',
   'skills.version': 'workspaceSkills.packages.inspect', 'skills.preview': 'skillRuns.preview',
-  desktop: 'desktopWorkspace', 'desktop.change': 'desktopWorkspace', 'project.meetings': 'meetingWorkspace',
+  desktop: 'ownerWorkspace.desktop', 'desktop.change': 'ownerWorkspace.desktop', 'project.meetings': 'ownerWorkspace.meeting',
   sources: 'sourcePanel.sources', calendar: 'sourcePanel.calendar', backups: 'maintenance.backups.list',
   'backups.detail': 'maintenance.backups.detail', todos: 'sourcePanel.todos', weixin: 'weixinDesktop',
 };
@@ -35,7 +35,7 @@ const actions = {
   'material.change': 'changeMaterial', 'notes.remind-poll': 'dispatchReviewReminders', 'digest.supervise': 'digestCommands.supervise',
   'digest.reschedule': 'digestCommands.change', 'digest.set-skill': 'digestCommands.change', 'digest.set-voice': 'digestCommands.change',
   'digest.run-now': 'digestCommands.change', 'tts.probe': 'ttsProbe', 'tts.test': 'ttsTestSend', 'robot.open': 'openLocalSession',
-  'role.register': 'registerRole', 'work.list': 'repos.workItems.list', 'project.meeting': 'meetingWorkspace',
+  'role.register': 'registerRole', 'work.list': 'repos.workItems.list', 'project.meeting': 'ownerWorkspace.meeting',
   'work.change': 'changeWork', 'work.recheck': 'recheckWork', 'skill.change': 'workspaceSkills.change',
   'app.change': 'applications.change', 'skill.run': 'skillRuns.command', 'budget.release': 'releaseBudget',
   'plan.change': 'taskPlans.submit', 'plan.delivery': 'planResults.change', 'source.check': 'sourceVerification.source',

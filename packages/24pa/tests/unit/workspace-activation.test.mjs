@@ -110,8 +110,8 @@ describe('工作区激活：公开 bind/update/reload，真实文件与账本', 
     const binding = rt.bind(b).then(() => null, error => error);
     await entered;
     try {
-      expect(rt.configFor(candidate).extraLocalTools).toEqual(['subagent_codex']);
-      expect(rt.roleForToolMount(candidate)).toBe('local-robot'); expect(rt.roleFor(candidate)).toBeNull();
+      expect(rt.toolAuthority.configFor(candidate).extraLocalTools).toEqual(['subagent_codex']);
+      expect(rt.toolAuthority.roleForToolMount(candidate)).toBe('local-robot'); expect(rt.toolAuthority.roleFor(candidate)).toBeNull();
       await expect(rt.memoryTool({ action: 'search' }, candidate)).rejects.toThrow(/绑定的|切换/);
       await expect(rt.memoryTool({ action: 'put', content: 'cross-workspace write', expectedRevision: 1, reason: 'test' }, candidate)).rejects.toThrow(/绑定的|切换/);
       expect(rt.memory).toBe(oldMemory); expect(rt.repos).toBe(oldRepos);
@@ -121,10 +121,10 @@ describe('工作区激活：公开 bind/update/reload，真实文件与账本', 
     const error = await binding;
     if (outcome === 'rollback') {
       expect(error?.message).toBe('candidate session failed'); expect(rt.memory).toBe(oldMemory); expect(rt.repos).toBe(oldRepos);
-      expect(rt.roleFor(candidate)).toBeNull(); expect(rt.roleForToolMount(candidate)).toBeNull();
+      expect(rt.toolAuthority.roleFor(candidate)).toBeNull(); expect(rt.toolAuthority.roleForToolMount(candidate)).toBeNull();
       expect((await rt.memoryTool({ action: 'search' }, activeAgent)).records[0].content).toBe('A private memory');
     } else {
-      expect(error).toBeNull(); expect(rt.roleFor(candidate)).toBe('local-robot');
+      expect(error).toBeNull(); expect(rt.toolAuthority.roleFor(candidate)).toBe('local-robot');
       expect((await rt.memoryTool({ action: 'search' }, candidate)).records).toEqual([]);
       await expect(rt.memoryTool({ action: 'search' }, activeAgent)).rejects.toThrow(/绑定的/);
     }

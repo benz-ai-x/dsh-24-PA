@@ -6,7 +6,7 @@ afterEach(() => vi.useRealTimers());
 function plugin({ role = 'local-robot', businessRole = role, extras = ['mcp__qwennote__*'], codingTools = null, states = {}, manager = true } = {}) {
   let mounted = [], created;
   const disposals = [], allowed = [], records = [], guards = [];
-  const runtime = { skillRuns: { codingTools: async () => codingTools }, businessToolPolicy: () => null, roleFor: () => businessRole, roleForToolMount: () => role, configFor: () => ({ extraLocalTools: extras }), providerAvailable: () => false, noteExtraToolResolution: r => records.push(r), workspaceRulesSection: () => '', routerEntryTools: () => [] };
+  const runtime = { skillRuns: { codingTools: async () => codingTools }, toolAuthority: { businessToolPolicy: () => null, roleFor: () => businessRole, roleForToolMount: () => role, configFor: () => ({ extraLocalTools: extras }), providerAvailable: () => false, noteExtraToolResolution: r => records.push(r), workspaceRulesSection: () => '', routerEntryTools: () => [] } };
   const services = new Map([['pa24', runtime]]);
   // Like the host, expose optional services only through get(name) unless injected.
   if (manager) services.set('mcpManager', { list: () => Object.entries(states).map(([name, state]) => ({ name, status: { state } })) });

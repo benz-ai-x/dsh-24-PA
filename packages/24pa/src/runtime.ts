@@ -20,9 +20,9 @@ import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
 import { consumedTurn, leadRequests, readHostSession, turnAnswers } from './host-turn.js';
 import { calendarProof, calendarReadCompletion, mayDeliverCalendar, reconcileCalendarReceipts } from './calendar-read-result.js';
-import { ROLE_TOOLS, agentToolNames } from './local-tool-access.js';
+import { agentToolNames } from './local-tool-access.js';
 import { directChild } from './subagent-access.js';
-import type { BusinessToolPolicy } from './business-tool-scope.js';
+import { ToolAuthority, type ExtraTools } from './tool-authority.js';
 import { TaskPlanAccess, taskPlanFingerprint, itemReadAllowed } from './task-plan-access.js';
 import { MORNING_APPLICATION } from './skill-app-draft.js';
 import { capturePlanReads, verifyPlanExecution } from './plan-run-access.js';
@@ -30,7 +30,6 @@ import { detachedSchedule } from './schedule-bridge.js';
 import { DigestPlanCatalog, DigestPlanCommands } from './digest-plans.js';
 import { TaskPlanService } from './task-plan-service.js';
 import { SkillApplications } from './skill-applications.js';
-import { ProjectConversation, reviewProject } from './project-conversation.js';
 import { SetupConversation } from './setup-conversation.js';
 import { PlanConversation, WeixinPlanRefusal, weixinPlanAllowed } from './plan-conversation.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
@@ -87,7 +86,6 @@ import { RoutingEntry, leadRequestId } from './routing-entry.js';
 import { RoutingTools, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
 import { RunAdmission, type LaunchIntent, type LaunchOutcome, DEFAULT_START_AGAIN_DELAY_MS } from './run-admission.js';
 import type { Pa24Events } from './host-events.js';
-import { PILOT_ROUTER_ENTRY_TEXT, ROUTER_ENTRY_SECTION, dispatchableExecutors } from './prompts.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
 import { dispatchBasis } from './dispatch-basis.js';
 import { todoCompletion, todoGrant, todoPending, todoReference, todoResult, todoScopeQuestion } from './todo-reference.js';
@@ -159,7 +157,6 @@ import {
   WORKER_PROMPTS,
   workerPersonaFor,
   workerStartPrompt,
-  workspaceRulesSection,
   dispatchedWorkerStartPrompt,
   WORKER_RUN_GUIDANCE,
 } from './prompts.js';
@@ -350,6 +347,12 @@ export class PaRuntime {
   private configError: string | null = null;
 
   readonly roles = new RoleRegistry();
+  readonly toolAuthority = new ToolAuthority({
+    host: () => this.ctx, roles: this.roles, remote: () => this.weixin, item: id => this.workItemByChild.get(id),
+    mandates: () => this.repos?.workMandates, skills: () => this.workspaceSkills.dispatchable,
+    state: () => ({ cwd: this.workspace?.statePath, workspaceId: this.backupWorkspaceId, accessSessionId: this.accessSessionId,
+      config: this.config, instructions: this.instructions, routing: this.routerEntry, pilot: this.routerPilot, pending: this.preparingWorkspace }),
+  });
   memory: MemoryStore | null = null;
   reminders: ReminderLedger | null = null;
   workspace: (WorkspaceInfo & { statePath: string }) | null = null;
@@ -358,7 +361,7 @@ export class PaRuntime {
   private accessSessionId: string | null = null;
   private localSessionId: string | null = null;
   readonly weixin: WeixinAccess;
-  private preparingWorkspace: { routing: boolean; workspace: WorkspaceInfo & { statePath: string }; config: PaConfig; accessSessionId: string; localSessionId: string; sessionNotices: { dedupKey: string; text: string }[]; extraToolResolution?: { requested: string[]; active: string[]; filtered: string[] } } | null = null;
+  private preparingWorkspace: { routing: boolean; workspace: WorkspaceInfo & { statePath: string }; config: PaConfig; accessSessionId: string; localSessionId: string; sessionNotices: { dedupKey: string; text: string }[]; extraToolResolution?: ExtraTools } | null = null;
   workspaceChanging = false;
 
   private transport: FeishuTransport | null = null;
@@ -405,7 +408,7 @@ export class PaRuntime {
         send: row => this.gate(row.target, async () => {
           const resolved = await this.ctx.sessionController.resolveAgent(row.target).catch(error => { throw Object.assign(new Error(`原发起会话暂不可用：${(error as Error).message}`), { outcome: 'failed' }); });
           if ('error' in resolved) throw Object.assign(new Error('原发起会话暂不可用，稍后补交事项结果。'), { outcome: 'failed' });
-          if (row.association?.calendarCallId && (this.roleFor(resolved.agent) !== 'local-robot'
+          if (row.association?.calendarCallId && (this.toolAuthority.roleFor(resolved.agent) !== 'local-robot'
             || !this.config?.enabledWorkers.includes('calendar') || !await mayDeliverCalendar(this.repos!, row, {
               ...this.calendarReadScope(), identity: platform => this.sourceAccess.identity(platform),
             }).catch(() => false))) {
@@ -473,7 +476,7 @@ export class PaRuntime {
     transport: () => this.transport,
     assertLive: context => this.assertFeishuLive(context),
     trackWorkItem: item => this.trackWorkItem(item),
-    roleFor: agent => this.roleFor(agent),
+    roleFor: agent => this.toolAuthority.roleFor(agent),
     reviewQueue: () => this.reviewQueue(),
     assertMaterialAccess: async noteId => { await this.checkMaterialAccess(noteId, true); },
     usage: this.usage,
@@ -606,7 +609,7 @@ export class PaRuntime {
     independentReads: () => this.ownerWorkspace.wecomStatus(), memory: () => this.memory!, skills: () => this.workspaceSkills.management,
     context: () => ({ config: this.config, repos: this.repos, binding: this.workspaceBinding, storage: this.db?.kind,
       startedAt: this.startedAt, usage: this.usage, diagnostics: this.diagnostics, wecomDiagnostics: this.wecomChannels.diagnostics,
-      voice: this.ttsProbeCache, extraTools: this.extraToolResolution }),
+      voice: this.ttsProbeCache, extraTools: this.toolAuthority.extra }),
     readinessInput: () => ({
       config: this.config, configError: this.configError, loadedAt: this.loadedAt, sourceHash: this.sourceHash, db: this.db,
       workspace: this.workspace, startedAt: this.startedAt, startupError: this.startupError, closed: this.closed,
@@ -731,23 +734,6 @@ export class PaRuntime {
   readonly taskPlans: TaskPlanService;
   readonly applications: SkillApplications;
   private readonly planConversation: PlanConversation;
-  private readonly projectConversation = new ProjectConversation();
-
-  projectWorkspace(input: Record<string, unknown>, agent: DshAgent) {
-    return this.executions.run(() => this.gate('project:' + agent.id, async () => {
-      if (this.dbRef.kind !== 'sqlite' || !this.workspaceBinding || this.roleFor(agent) !== 'local-robot'
-        || this.localSessionId !== agent.id) throw new Error('请在当前工作区的电脑端24私助本人会话中核对项目。');
-      const context = await this.ontologyWorkspace();
-      return this.projectConversation.run({
-        ...context, registry: this.sourceRegistry, canRead: source => this.mayReadMaterial(source),
-        binding: this.workspaceBinding, sessionId: agent.id, authority: this.planConversationAuthority(),
-        ownerInput: () => this.captureOwnerInput(agent),
-        withMaterial: (id, work) => this.handwriting.withCurrentMaterial(id, work),
-        tasks: id => readProjectTasks({ repos: context.repos, registry: this.sourceRegistry, todos: this.sourceTodo }, id),
-      }, input);
-    }));
-  }
-
   readonly ownerWorkspace: OwnerWorkspace;
 
   private readonly setupConversation = new SetupConversation(this, {
@@ -756,6 +742,7 @@ export class PaRuntime {
       return { binding: this.workspaceBinding, sourceHash: this.sourceHash, configVersion: this.connectionVersion(), authority: this.planConversationAuthority() };
     },
     owner: agent => this.captureOwnerInput(agent),
+    isLocalOwner: agent => this.toolAuthority.roleFor(agent) === 'local-robot',
     identity: channel => this.sourceAccess.identity(channel),
   });
 
@@ -945,16 +932,14 @@ export class PaRuntime {
       assertBinding: value => this.assertWorkspaceBinding(value),
       authority: () => this.planConversationAuthority(), sourceVersion: () => this.sourceHash,
       connectionVersion: () => this.connectionVersion(), executions: this.executions, gate: this.gate,
-      role: agent => this.roleFor(agent), resolve: id => this.ctx.sessionController.resolveAgent(id),
+      role: agent => this.toolAuthority.roleFor(agent), resolve: id => this.ctx.sessionController.resolveAgent(id),
       ownerInput: agent => this.captureOwnerInput(agent),
       prepare: (args, agent, proof) => this.prepareDelegation(args, agent, 'local-robot', proof),
       admit: create => this.workLifecycle.admit(create), registry: this.sourceRegistry,
-      projectReview: (state, id) => reviewProject({
-        repos: state.repos, workspaceId: state.workspaceId, owner: state.config.ownerOpenId, registry: this.sourceRegistry,
-        canRead: source => this.mayReadMaterial(source),
-        withMaterial: (noteId, work) => this.handwriting.withCurrentMaterial(noteId, work),
-        tasks: projectId => readProjectTasks({ repos: state.repos, registry: this.sourceRegistry, todos: this.sourceTodo }, projectId),
-      }, id),
+      projectMaterial: { canRead: source => this.mayReadMaterial(source),
+        withMaterial: (id, work) => this.handwriting.withCurrentMaterial(id, work),
+      },
+      projectTodos: this.sourceTodo,
       applicationLinks: binding => this.applicationLinks(binding), sanitize: value => this.sanitizeDiagnostic(value),
       plans: this.taskPlans,
       morning: { applications: this.applications, planEngine: this.planEngine, sourceCalendar: this.sourceCalendar, sourceTodo: this.sourceTodo,
@@ -1010,7 +995,7 @@ export class PaRuntime {
   async planStep(agent: DshAgent, messages: RunInput[], next: () => Promise<{ kind: 'reject' } | { kind: 'enter'; messages: RunInput[] }>) {
     if (this.weixin.remote(agent.id)) {
       try {
-        await this.assertCall(agent);
+        await this.toolAuthority.assertCall(agent);
         for (const message of messages) {
           if (message.source?.kind === 'agent-instructions') continue;
           if (message.source?.kind === 'user' && typeof message.source.rpcId === 'string') {
@@ -1657,7 +1642,7 @@ export class PaRuntime {
     this.memory = new MemoryStore(real, this.ctx);
     this.diagnostics = null;
     this.accessAccountChanged();
-    this.extraToolResolution = next.extraToolResolution ?? null;
+    this.toolAuthority.extra = next.extraToolResolution ?? null;
     this.roles.replace(candidateRoles);
     await this.workspaceSkills.refreshDispatchable();
     this.workLifecycle.reset();
@@ -1783,16 +1768,6 @@ export class PaRuntime {
   private transportIdentity(config: PaConfig | null, store: SecretStore): string {
     const refs = secretRefs(config);
     return JSON.stringify([config?.mode, resolveSecret(refs.feishuAppId, this.env, store, 'feishuAppId'), resolveSecret(refs.feishuAppSecret, this.env, store, 'feishuAppSecret')]);
-  }
-
-  /**
-   * Workspace prose rules from the bound AGENTS.md, injected as the
-   * `24pa-workspace-rules` system section (order 910). Empty until a
-   * workspace is bound and refreshed by every reload; user rules may only
-   * tighten, never loosen, the built-in safety boundary (A3, ADR-0001).
-   */
-  workspaceRulesSection(): string {
-    return workspaceRulesSection(this.instructions);
   }
 
   async reloadWorkspace(): Promise<void> {
@@ -2086,12 +2061,6 @@ export class PaRuntime {
     return target[key];
   }
 
-  /** Agent creation during preparation must use that agent's workspace config. */
-  configFor(agent: DshAgent): PaConfig | null {
-    const pending = this.preparingWorkspace;
-    return pending && agent.session.header.cwd === pending.workspace.statePath && [pending.accessSessionId, pending.localSessionId].includes(agent.id) ? pending.config : this.config;
-  }
-
   /** Re-settles one own session of the active workspace; a replaced session is recorded and the owner is told. */
   private async createOwnedSession(kind: 'feishu' | 'local'): Promise<string> {
     const key = kind === 'feishu' ? 'accessSessionId' : 'localSessionId', previous = this[key]!;
@@ -2130,84 +2099,6 @@ export class PaRuntime {
       }
       return this.localSessionId!;
     }));
-  }
-
-  /** Tool construction may precede activation; this never authorizes business calls. */
-  roleForToolMount(agent: DshAgent | undefined): RuntimeRole {
-    if (agent && this.weixin.remote(agent.id)) return 'weixin-access';
-    const pending = this.preparingWorkspace;
-    if (agent && pending && agent.session.header.cwd === pending.workspace.statePath) {
-      if (agent.id === pending.accessSessionId) return 'feishu-access';
-      if (agent.id === pending.localSessionId && !agent.session.header.parentSession && agent.session.header.origin !== 'subagent') return 'local-robot';
-    }
-    return this.roleFor(agent);
-  }
-
-  /** Freeze the same tool set that the host can show the Worker. A missing mandate must never expose memory. */
-  private async workerTools(item: WorkItemRow) {
-    const current = workerRoleTools(this.roles.get(item.role));
-    if (!item.decision_id) return current;
-    const execution = (await this.repos?.workMandates.forWork(item.id))?.snapshot.execution;
-    const pinned = execution?.kind === 'role' ? execution.tools : evidenceTools;
-    return current.filter(tool => pinned.includes(tool));
-  }
-
-  /** A business Worker may later be continued from WeChat without changing
-   * its native Agent, parent or reply target. Enforce its role from creation. */
-  businessToolPolicy(agent: DshAgent | undefined): BusinessToolPolicy | null {
-    if (!agent) return null;
-    if (this.weixin.remote(agent.id)) return { allow: [...ROLE_TOOLS['weixin-access']!, ...this.routerEntryTools('weixin-access', agent)], active: this.roleFor(agent) === 'weixin-access' };
-    const item = this.workItemByChild.get(agent.id);
-    if (item && item.execution_mode !== 'skill') {
-      const role = this.roles.get(item.role);
-      return { allow: workerRoleTools(role),
-        active: this.roleFor(agent) === 'worker' && role?.available === true && this.config?.enabledWorkers.includes(role.id) === true,
-        ...(item.decision_id ? { pinnedTools: () => this.workerTools(item) } : {}) };
-    }
-    const parent = agent.session.header.parentSession;
-    const parentId = typeof parent === 'string' ? parent : parent?.id;
-    // An unregistered child has no business authority, even if a Host plugin
-    // tries to treat it as another Team Lead.
-    return parentId && this.weixin.remote(parentId) ? { allow: [], active: false } : null;
-  }
-
-  /** Business access belongs exclusively to the currently activated workspace. */
-  roleFor(agent: DshAgent | undefined): RuntimeRole {
-    if (!agent || !this.workspace || agent.session.header.cwd !== this.workspace.statePath) return null;
-    const remote = this.weixin.remote(agent.id);
-    if (remote) return remote.workspace_id === this.backupWorkspaceId && remote.state === 'active' && remote.enabled ? 'weixin-access' : null;
-    if (agent.id === this.accessSessionId) return 'feishu-access';
-    if (this.workItemByChild.has(agent.id)) return 'worker';
-    const header = agent.session.header;
-    const isTopLevel = !header.parentSession && header.origin !== 'subagent';
-    if (!isTopLevel) return null;
-    const preset = this.ctx.agentPresets?.composedPreset(agent.ctx as DshContext) ?? header.agentPreset;
-    if (preset === 'pa24') return 'local-robot';
-    return null;
-  }
-  /** A mounted tool is not a lasting grant. Remote binding is checked on every call. */
-  async assertCall(agent: DshAgent | undefined): Promise<void> {
-    if (!agent || !this.weixin.remote(agent.id)) return;
-    await this.weixin.assertActive(agent.id);
-    if (agent.session.header.cwd !== this.workspace?.statePath || agent.session.header.parentSession ||
-      (this.ctx.agentPresets?.composedPreset(agent.ctx as DshContext) ?? agent.session.header.agentPreset) !== 'pa24') throw new Error('微信会话身份或预设已改变。');
-  }
-
-  /** Whether a subagent provider currently resolves (F18): an absent provider bundle leaves its extras unmounted. */
-  providerAvailable(name: string): boolean {
-    try {
-      return this.ctx.subagents?.getProvider?.(name) != null;
-    } catch {
-      return false;
-    }
-  }
-
-  private extraToolResolution: { requested: string[]; active: string[]; filtered: string[] } | null = null;
-
-  /** Latest extraLocalTools resolution for the local role; surfaced by the health report (F18). */
-  noteExtraToolResolution(resolution: { requested: string[]; active: string[]; filtered: string[] }): void {
-    if (this.preparingWorkspace) { this.preparingWorkspace.extraToolResolution = resolution; return; }
-    this.extraToolResolution = resolution;
   }
 
   readonly modelBudgets = new ModelBudgets({
@@ -3072,27 +2963,6 @@ export class PaRuntime {
     return this.skillRuns.prepareDispatch({ name, parameters }, sessionId);
   }
 
-  /** The tools the isolated message entry adds to a role's list: none while the entry is off. */
-  routerEntryTools(role: string | null, agent?: DshAgent): string[] {
-    if (role === 'weixin-access') return this.routerPilot ? ['pa24_route'] : [];
-    if (role !== 'feishu-access') return [];
-    const pending = this.preparingWorkspace;
-    const enabled = pending && agent?.id === pending.accessSessionId && agent.session.header.cwd === pending.workspace.statePath
-      ? pending.routing : this.routerEntry;
-    return enabled ? ['pa24_route'] : [];
-  }
-
-  /** The Lead's instructions for the isolated entry, closed by what may be dispatched to as the configuration
-   * stands at this request; empty where the entry is off, and an empty section is dropped at render. */
-  routerEntrySection(): string {
-    if (!this.routerEntry || !this.config) return '';
-    const listed = dispatchableExecutors({ enabledWorkers: this.config.enabledWorkers, allowedSkills: this.config.extraBusinessSkills,
-      roles: this.roles.list(), skills: this.workspaceSkills.dispatchable });
-    return (this.routerPilot ? PILOT_ROUTER_ENTRY_TEXT : ROUTER_ENTRY_SECTION.text) + listed;
-  }
-
-
-
   private async processInbox(row: InboxRow): Promise<void> {
     return this.executions.run(async () => {
       if (!this.config || !this.repos) return;
@@ -3514,7 +3384,7 @@ export class PaRuntime {
           await this.repos.notes.recordReadEvidence({ sessionId: session.id, callId: String(callId), toolName: String(call.data.name), configuration: this.qwenAccess().configuration, readAt: new Date().toISOString(), state: readable ? 'succeeded' : 'failed' });
           return;
         }
-        if (!this.extraToolResolution?.active.some(name => name.startsWith('mcp__qwennote__'))) return;
+        if (!this.toolAuthority.extra?.active.some(name => name.startsWith('mcp__qwennote__'))) return;
         const receipt = qwenReadObservation(session, event.data.callId ?? event.data.message?.toolCallId, this.qwenAccess());
         if (receipt) await this.repos.notes.recordReadEvidence(receipt);
       }).catch(error => { if (!this.closed) console.warn(`[pa24] 听记读取证据保存失败：${(error as Error).message}`); });
@@ -3705,8 +3575,8 @@ export class PaRuntime {
 
   async delegate(args: DelegationArgs, agent: DshAgent, panelInput?: WorkOwnerInput): Promise<unknown> {
     return this.executions.run(async () => {
-      await this.assertCall(agent);
-      const role = this.roleFor(agent);
+      await this.toolAuthority.assertCall(agent);
+      const role = this.toolAuthority.roleFor(agent);
       if (!['feishu-access', 'weixin-access', 'local-robot'].includes(role ?? '')) throw new Error('只有24私助会话可以委派 Worker。');
       if (role === 'weixin-access' && ['handwriting', 'digest', 'minutes'].includes(args.worker)) throw new Error('微信首版仅支持文字业务交办，媒体和资料审核请到原入口办理。');
       // The isolated message entry (#349): in a turn that consumed a routed owner message the delegation is
@@ -3775,9 +3645,9 @@ export class PaRuntime {
    * puts the owner's withdrawal of an authorization on record (#352). */
   async route(args: { items?: RouteItemInput[]; decisions?: RouteDecisionInput[]; revokes?: RouteRevokeInput[] }, agent: DshAgent): Promise<unknown> {
     return this.executions.run(async () => {
-      await this.assertCall(agent);
+      await this.toolAuthority.assertCall(agent);
       if (!this.routingFor()) throw new Error('本宿主未启用隔离消息入口，pa24_route 不可用；交办请用 pa24_delegate。');
-      const role = this.roleFor(agent);
+      const role = this.toolAuthority.roleFor(agent);
       if (role !== 'feishu-access' && !(role === 'weixin-access' && this.routerPilot)) throw new Error('pa24_route 只在隔离消息入口的会话里可用。');
       if (role === 'weixin-access' && !await this.ctx.sessions.flush(agent.session)) throw new Error('微信主人输入尚未确认持久化。');
       const turn = await this.routingTools.routedTurn(agent);
@@ -3873,7 +3743,7 @@ export class PaRuntime {
     if (!basis && ['calendar', 'reminders'].includes(item.role)) prompt.push({ type: 'text', text: workOwnerInputPrompt(item.execution_scope?.ownerInput) });
     prompt.push(workExecutionContent(item));
     if (item.active_worker_run_id) await this.repos.workerRuns.freeze(item.active_worker_run_id, { persona, prompt, modelRoute: modelRoute ?? null,
-      tools: await this.workerTools(item), completionCriteria: item.completion_criteria ?? null });
+      tools: await this.toolAuthority.workerTools(item), completionCriteria: item.completion_criteria ?? null });
     const startSpec: ContinuableStartSpec = {
       provider: 'spawn',
       label: `${roleDef.name} · ${item.title}`,
@@ -3931,7 +3801,7 @@ export class PaRuntime {
 
   async changeWork(input: Record<string, unknown>, requester?: DshAgent): Promise<unknown> {
     return this.executions.run(async () => {
-      if (requester) await this.assertCall(requester);
+      if (requester) await this.toolAuthority.assertCall(requester);
       this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
       const requestId = String(input.requestId ?? ''), id = String(input.workId ?? '');
       if (!/^[a-zA-Z0-9-]{16,100}$/.test(requestId) || !Number.isSafeInteger(input.expectedRevision)) throw new Error('缺少有效操作标识或交办修订。');
@@ -4010,8 +3880,8 @@ export class PaRuntime {
 
   async control(args: { action: string; workId?: string; instruction?: string; requestId?: string; expectedRevision?: number; [key: string]: unknown }, agent: DshAgent): Promise<unknown> {
     return this.executions.run(async () => {
-      await this.assertCall(agent);
-      const role = this.roleFor(agent);
+      await this.toolAuthority.assertCall(agent);
+      const role = this.toolAuthority.roleFor(agent);
       if (!['feishu-access', 'weixin-access', 'local-robot'].includes(role ?? '')) throw new Error('事项调度由24私助会话负责。');
       const remote = role === 'weixin-access';
       const repos = this.repos!;
@@ -4365,7 +4235,7 @@ export class PaRuntime {
     if (isProjectMeetingWork(item.id) || isDesktopWork(item.id)) {
       if (this.dbRef.kind !== 'sqlite' || !this.localSessionId || item.parent_session_id !== this.localSessionId) throw new ChangedWork();
       const parent = await this.ctx.sessionController.resolveAgent(this.localSessionId);
-      if ('error' in parent || parent.agent.id !== this.localSessionId || this.roleFor(parent.agent) !== 'local-robot') throw new ChangedWork();
+      if ('error' in parent || parent.agent.id !== this.localSessionId || this.toolAuthority.roleFor(parent.agent) !== 'local-robot') throw new ChangedWork();
       const context = { ...await this.ontologyWorkspace(), sessionId: parent.agent.id,
         timeZone: this.config!.timeZone, registry: this.sourceRegistry };
       if (isDesktopWork(item.id)) {
@@ -4416,8 +4286,8 @@ export class PaRuntime {
    */
   async memoryTool(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
     return this.executions.run(async () => {
-      await this.assertCall(agent);
-      const role = this.roleFor(agent);
+      await this.toolAuthority.assertCall(agent);
+      const role = this.toolAuthority.roleFor(agent);
       if (!role || !this.memory || !this.workspace) throw new Error('记忆仅对绑定的 24私助 工作区会话开放。');
       const action = String(args.action ?? 'search');
       const actions = ['search', 'put', 'delete', 'activate', 'deactivate', 'restore', 'purge', 'inspect', 'preview', 'apply', 'undo', 'changesets', 'history'];
@@ -5021,7 +4891,7 @@ export class PaRuntime {
 
 
   readonly maintenance = new WorkspaceMaintenance({
-    lease: work => this.executions.run(work), local: agent => this.roleFor(agent) === 'local-robot',
+    lease: work => this.executions.run(work), local: agent => this.toolAuthority.roleFor(agent) === 'local-robot',
     health: () => this.maintenanceHealth.report(),
     current: () => ({ repos: this.repos, binding: this.workspaceBinding, workspaceId: this.backupWorkspaceId,
       workspace: this.workspace?.statePath, config: this.config, db: this.db, host: this.ctx, options: this.options }),
@@ -5062,7 +4932,7 @@ export class PaRuntime {
   async notesTool(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
     return this.executions.run(async () => {
       const action = String(args.action ?? '');
-      const role = this.roleFor(agent);
+      const role = this.toolAuthority.roleFor(agent);
       if (role !== 'local-robot' && role !== 'feishu-access') throw new Error('资料操作只向绑定工作区的24私助会话开放。');
       let noteId = String(args.noteId ?? '');
       if (action === 'remind_control' && args.reminderId && this.dbRef.kind === 'sqlite') {
@@ -5101,7 +4971,7 @@ export class PaRuntime {
 
   private qwenAccess() {
     const profile = this.ctx.get('profileContext') as ProfileContextService | null;
-    const allowed = this.config?.extraLocalTools ?? [], active = this.extraToolResolution?.active;
+    const allowed = this.config?.extraLocalTools ?? [], active = this.toolAuthority.extra?.active;
     if (this.config?.storage === 'postgres') {
       const tools = (active ?? []).filter(name => name.startsWith('mcp__qwennote__') && (allowed.includes('mcp__qwennote__*') || allowed.includes(name)));
       return { tools: tools.map(name => ({ name, parameters: {} })),
@@ -5119,7 +4989,7 @@ export class PaRuntime {
     const requested = this.config.extraLocalTools.filter(name => name.startsWith('mcp__qwennote__'));
     const access = this.qwenAccess(), tools = access.tools.map(({ name }) => ({ name }));
     const lastRead = await this.repos.notes.latestReadEvidence(access);
-    return { workspaceBinding: this.workspaceBinding, configured: requested.length > 0, mounted: requested.length && !this.extraToolResolution ? null : tools.length > 0,
+    return { workspaceBinding: this.workspaceBinding, configured: requested.length > 0, mounted: requested.length && !this.toolAuthority.extra ? null : tools.length > 0,
       tools, authorization: tools.length ? 'mounted' : 'unknown', lastRead,
       message: '挂载和指定资料的实际读取分别记录。普通刷新不访问听记，读取结果仅代表当次请求。' };
   }
@@ -5288,13 +5158,13 @@ export class PaRuntime {
     const id = await this.openLocalSession();
     const resolved = await this.ctx.sessionController.resolveAgent(id);
     if ('error' in resolved) throw resolved.error;
-    if (this.roleFor(resolved.agent) !== 'local-robot') throw new Error('请在绑定工作区的本地管理入口办理。');
+    if (this.toolAuthority.roleFor(resolved.agent) !== 'local-robot') throw new Error('请在绑定工作区的本地管理入口办理。');
     return this.materialMutation(input, resolved.agent, target);
   }
 
   private async materialMutation(input: Record<string, unknown>, agent: DshAgent, target?: SourceTarget): Promise<unknown> {
     if (String(input.action) === 'adopt_actions' && !target && this.dbRef.kind === 'sqlite') throw new Error('请在电脑端资料中单独确认当前版本的一项行动和办理位置。');
-    if (!['local-robot', 'feishu-access'].includes(this.roleFor(agent) ?? '')) throw new Error('资料操作需要当前工作区的24私助会话。');
+    if (!['local-robot', 'feishu-access'].includes(this.toolAuthority.roleFor(agent) ?? '')) throw new Error('资料操作需要当前工作区的24私助会话。');
     const action = String(input.action ?? ''), noteId = String(input.noteId ?? '');
     if (action === 'save_draft') return this.handwriting.saveDraft(noteId, Number(input.expectedRevision), input.draft, agent.id);
     if (action === 'resend') return this.handwriting.resendReview(noteId, String(input.versionId ?? ''), text(input.requestId, 200));
@@ -5511,10 +5381,10 @@ export class PaRuntime {
       const owner = this.config.ownerOpenId, workspace = this.workspace;
       const sameSession = () => !this.closed && this.workspaceBinding === binding && this.localSessionId === sessionId
         && this.backupWorkspaceId === workspaceId && this.config?.ownerOpenId === owner && this.connectionVersion() === input.configVersion;
-      const current = (agent: DshAgent) => sameSession() && agent.id === sessionId && this.roleFor(agent) === 'local-robot';
+      const current = (agent: DshAgent) => sameSession() && agent.id === sessionId && this.toolAuthority.roleFor(agent) === 'local-robot';
       const control = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(45000)]);
       const check = () => this.applicationSamples.check(input, { binding, sessionId, current, ctx: this.ctx, version: this.connectionVersion(),
-        allowed: this.config!.extraLocalTools, active: this.extraToolResolution?.active ?? [], health: this.repos!.health,
+        allowed: this.config!.extraLocalTools, active: this.toolAuthority.extra?.active ?? [], health: this.repos!.health,
         owner: this.config!.ownerOpenId }, resolved.agent, control);
       if (input.cancel === true) return check();
       if (input.restore === true || !current(resolved.agent)) {
@@ -5579,7 +5449,7 @@ export class PaRuntime {
       return { workspaceBinding: this.workspaceBinding, configVersion: health.configVersion, readAt: health.readAt, access,
         schedules, messages, preferenceKey: this.backupWorkspaceId ? hash(JSON.stringify([this.backupWorkspaceId, config.ownerOpenId])) : null,
         components, samples, connectorPackages: this.vendorClis.connectors(), connectors: { feishu: components.feishu.cli, wecom: components.wecom.cli },
-        ...evidence, ...appTools(this.ctx, config, this.extraToolResolution?.active, lastRead?.state === 'unverified' ? null : lastRead) };
+        ...evidence, ...appTools(this.ctx, config, this.toolAuthority.extra?.active, lastRead?.state === 'unverified' ? null : lastRead) };
     });
   }
 
@@ -5707,7 +5577,7 @@ export class PaRuntime {
       if (this.ctx.sessions.get && !this.ctx.sessions.get(id)) return null;
       const result = await this.ctx.sessionController.resolveAgent(id);
       if ('error' in result || result.agent.id !== id || this.localSessionId !== id) return null;
-      return this.roleFor(result.agent) === 'local-robot' ? id : null;
+      return this.toolAuthority.roleFor(result.agent) === 'local-robot' ? id : null;
     } catch {
       // Unavailable host metadata must not expose history or break the rest of the panel.
       return null;

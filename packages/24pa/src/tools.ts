@@ -27,15 +27,16 @@ function restrictWithGate(child: DshContext, agentId: string, listed: readonly s
 
 export function apply(ctx: DshContext) {
   const runtime = ctx.get('pa24') as PaRuntime;
+  const authority = runtime.toolAuthority;
   const access = new LocalToolAccess({
     globalToolNames: () => hostGlobalToolNames(ctx),
-    providerAvailable: name => runtime.providerAvailable(name),
+    providerAvailable: name => authority.providerAvailable(name),
     serverState: server => mcpServerState(ctx, server),
-    record: resolution => runtime.noteExtraToolResolution(resolution),
+    record: resolution => authority.noteExtraToolResolution(resolution),
   });
   ctx.effect(() => () => access.dispose());
   ctx.on('agent/created', async ({ agent }) => {
-    const policy = runtime.businessToolPolicy(agent);
+    const policy = authority.businessToolPolicy(agent);
     const delegated = policy ? null : await runtime.skillRuns.codingTools(agent);
     if (delegated) {
       await agent.ctx!.plugin({ name: 'pa24-skill-delegate-tools', inject: ['tools'], apply(child: DshContext) {
@@ -43,20 +44,20 @@ export function apply(ctx: DshContext) {
       } }).await();
       return;
     }
-    const role = runtime.roleForToolMount(agent);
-    await access.attach(role, runtime.configFor(agent)?.extraLocalTools ?? [], async (allow, signal) => {
+    const role = authority.roleForToolMount(agent);
+    await access.attach(role, authority.configFor(agent)?.extraLocalTools ?? [], async (allow, signal) => {
       await agent.ctx!.plugin({
         name: 'pa24-role-tools', inject: ['tools'],
         apply(child: DshContext) {
           // Entry sessions and workers list no loader, so a tool such a session loads on demand is refused when it runs.
-          const listed = runtime.roleForToolMount(agent) === role ? allow : [];
+          const listed = authority.roleForToolMount(agent) === role ? allow : [];
           if (!signal.aborted) restrictWithGate(child, agent.id, listed, '该 MCP 工具不在当前会话的放行范围内。');
         },
       } as any).await();
     },
       // The isolated message entry's tool joins the entry session's list only where that entry is on.
-      runtime.routerEntryTools(role, agent));
-    if (policy) await mountBusinessToolScope(ctx, agent, current => runtime.businessToolPolicy(current));
+      authority.routerEntryTools(role, agent));
+    if (policy) await mountBusinessToolScope(ctx, agent, current => authority.businessToolPolicy(current));
   });
 
   // How the Lead dispatches at the isolated message entry (#349): rendered only where that entry is on.
@@ -65,7 +66,7 @@ export function apply(ctx: DshContext) {
       name: ROUTER_ENTRY_SECTION.name,
       order: ROUTER_ENTRY_SECTION.order,
       interpolate: false,
-      text: () => runtime.routerEntrySection(),
+      text: () => authority.routerEntrySection(),
     }),
   );
 
@@ -84,7 +85,7 @@ export function apply(ctx: DshContext) {
       // AGENTS.md reload; empty sections are dropped at render. The owner's
       // prose is literal: a `{{name}}` in it is not a prompt variable.
       interpolate: false,
-      text: () => runtime.workspaceRulesSection(),
+      text: () => authority.workspaceRulesSection(),
     }),
   );
 
@@ -104,7 +105,7 @@ export function apply(ctx: DshContext) {
           schema: { type: 'object', additionalProperties: true },
           render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
         },
-        execute: async (args, exec) => { await runtime.assertCall(exec.agent); return execute(args, exec); },
+        execute: async (args, exec) => { await authority.assertCall(exec.agent); return execute(args, exec); },
       }),
     );
 
@@ -294,11 +295,11 @@ export function apply(ctx: DshContext) {
     },
     ['action'],
     async (args, exec) => {
-      const role = runtime.roleFor(exec.agent!);
+      const role = authority.roleFor(exec.agent!);
       if (role !== 'local-robot') throw new Error('请在 dsh 的24私助会话中操作。');
       if (args.action.startsWith('desktop_')) return runtime.ownerWorkspace.desktop(args, exec.agent!);
       if (args.action.startsWith('meeting_')) return runtime.ownerWorkspace.meeting({ ...args, action: args.action.slice(8) }, exec.agent!);
-      if (args.action.startsWith('project_')) return runtime.projectWorkspace(args, exec.agent!);
+      if (args.action.startsWith('project_')) return runtime.ownerWorkspace.project(args, exec.agent!);
       if (args.action.startsWith('setup_')) return runtime.setupWorkspace(args, exec.agent!);
       if (!['read', 'reload'].includes(args.action)) throw new Error('工作区操作无效。');
       if (args.action === 'reload') await runtime.reloadWorkspace();
@@ -322,7 +323,7 @@ export function apply(ctx: DshContext) {
       // Every action here is read-only (bundled guides, probes, snapshot), so
       // the feishu entry may run all of them; config writes are a different,
       // local-only tool (pa24_workspace, ADR-0001).
-      const role = runtime.roleFor(exec.agent!);
+      const role = authority.roleFor(exec.agent!);
       if (role !== 'local-robot' && role !== 'feishu-access') throw new Error('请在 dsh 的24私助会话中操作接入配置。');
       if (args.action === 'guide') return readSetupGuide();
       if (args.action === 'wecom_guide') return readWecomSetupGuide();

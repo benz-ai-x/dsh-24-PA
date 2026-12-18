@@ -118,7 +118,7 @@ draft('明天 14:00 安排产品讨论', { kind:'event', title:'产品讨论', d
 draft('明天 14:15 安排新议题', { kind:'event', title:'新议题', day:'tomorrow', time:'14:15' });
 draft('明天 15:00 到 15:30 安排讨论', { kind:'event', title:'讨论', day:'tomorrow', time:'15:00', end:'15:30', endQuote:'15:30' });
 draft('今天 11:00 到 11:30 安排例会', { kind:'event', title:'例会', day:'today', time:'11:00', end:'11:30', endQuote:'11:30' });
-for (const title of ['复盘','总结']) draft('明天 18:00 到 18:30 安排'+title+'并同步到飞书',
+for (const title of ['复盘','总结','待核对专场']) draft('明天 18:00 到 18:30 安排'+title+'并同步到飞书',
   { kind:'event', title, day:'tomorrow', time:'18:00', end:'18:30', endQuote:'18:30', target:'feishu', syncQuote:'同步到飞书' });
 for (const title of ['调研提纲','整理反馈']) draft('记一条笔记，'+title, { kind:'note', title, body:title });
 draft('记一条笔记，准备讨论提纲，先看产品反馈', { kind:'note', title:'准备讨论提纲', body:'先看产品反馈' });

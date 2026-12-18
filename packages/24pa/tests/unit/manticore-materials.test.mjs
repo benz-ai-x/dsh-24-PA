@@ -97,7 +97,7 @@ describeStorage(`M05 资料草稿、来源、审核及行动 (%s)`, backend => {
     f.ctx.tools = { getAll: () => tools };
     await f.rt.bind(workspace); f.rt.transport = new FakeFeishuTransport('test');
     local = f.agents.get(await f.rt.openLocalSession()); binding = f.rt.snapshot().workspaceBinding;
-    f.rt.noteExtraToolResolution({ requested: configured, active: sqlite ? active : ['mcp__qwennote__read'], filtered: [] });
+    f.rt.toolAuthority.noteExtraToolResolution({ requested: configured, active: sqlite ? active : ['mcp__qwennote__read'], filtered: [] });
     events = []; local.session.ownEvents = () => events;
     const path = join(workspace, '.24pa', 'originals', 'N-1', 'page.png'); await mkdir(resolve(path, '..'), { recursive: true }); await writeFile(path, bytes);
     await f.rt.repos.notes.insertNote({ id: 'N-1', title: '项目纪要', origin: 'feishu' });
@@ -204,8 +204,8 @@ describeStorage(`M05 资料草稿、来源、审核及行动 (%s)`, backend => {
     events.push(call, result); f.rt.onSessionEvent(local.session, result);
     await new Promise(resolve => setTimeout(resolve, 30));
     expect(await f.rt.minutesSnapshot()).toMatchObject({ configured: true, mounted: true, lastRead: { state: 'succeeded' } });
-    f.rt.extraToolResolution = null; expect(await f.rt.minutesSnapshot()).toMatchObject({ configured: true, mounted: null, lastRead: null });
-    f.rt.noteExtraToolResolution({ requested: ['mcp__qwennote__*'], active: ['mcp__qwennote__read'], filtered: [] });
+    f.rt.toolAuthority.extra = null; expect(await f.rt.minutesSnapshot()).toMatchObject({ configured: true, mounted: null, lastRead: null });
+    f.rt.toolAuthority.noteExtraToolResolution({ requested: ['mcp__qwennote__*'], active: ['mcp__qwennote__read'], filtered: [] });
     const input = { action: 'import_minutes', callId: 'qwen-read-1', title: '项目会议', materialType: 'transcript', sourceText: '会议原话：周一准备材料。', reference: 'minutes-1', instruction: '保存这份会议文字为待整理草稿' };
     const imported = await f.rt.notesTool(input, local);
     expect(imported).toMatchObject({ published: false, source: { kind: 'qwennote', type: 'transcript' } });
@@ -259,9 +259,9 @@ describeStorage(`M05 资料草稿、来源、审核及行动 (%s)`, backend => {
     expect(mounted).toMatchObject({ configured: true, mounted: true, lastRead: { state: 'succeeded', tool_name: transcription } });
     if (backend === 'sqlite') expect(mounted.lastRead.recording_id).toBe(input.reference);
     expect(JSON.stringify(mounted)).not.toMatch(/synthetic-account|qwen-read-1|周一准备材料|session_id|body_digest/);
-    f.rt.extraToolResolution = null; expect(await f.rt.minutesSnapshot()).toMatchObject({ configured: true, mounted: null, lastRead: null });
+    f.rt.toolAuthority.extra = null; expect(await f.rt.minutesSnapshot()).toMatchObject({ configured: true, mounted: null, lastRead: null });
     await expect(f.rt.notesTool(input, local)).rejects.toThrow('成功');
-    f.rt.noteExtraToolResolution({ requested: configured, active, filtered: [] });
+    f.rt.toolAuthority.noteExtraToolResolution({ requested: configured, active, filtered: [] });
     for (const invalid of [{ reference: 'minutes' }, { reference: 'minutes-11' }, { reference: undefined }, { instruction: sourceText },
       { materialType: 'minutes' }, { materialType: 'quick-note' }, { sourceText: '伪造来源' }, { sourceText: input.title }]) {
       await expect(f.rt.notesTool({ ...input, ...invalid }, local)).rejects.toThrow(/原始编号|原话|类型|不在实际/);

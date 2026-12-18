@@ -15,12 +15,12 @@ async function fixture(policyFor) {
   const ctx = new Context(); contexts.push(ctx); await installToolRuntime(ctx);
   let active = true, writes = 0, created;
   const runtime = {
-    skillRuns: { codingTools: async () => null }, configFor: () => ({}), providerAvailable: () => false,
+    skillRuns: { codingTools: async () => null }, toolAuthority: { configFor: () => ({}), providerAvailable: () => false,
     noteExtraToolResolution: () => {}, workspaceRulesSection: () => '', assertCall: async () => {}, routerEntryTools: () => [], routerEntrySection: () => '',
     roleForToolMount: agent => agent.id === 'wx' ? 'weixin-access' : 'worker',
     roleFor: agent => agent.id === 'wx' ? active ? 'weixin-access' : null : 'worker',
     businessToolPolicy: policyFor ?? (agent => agent?.id === 'wx' ? { allow: leadTools, active }
-      : agent?.id === 'worker' ? { allow: workerTools, active: true } : agent?.parentAgent?.id === 'wx' ? { allow: [], active: false } : null),
+      : agent?.id === 'worker' ? { allow: workerTools, active: true } : agent?.parentAgent?.id === 'wx' ? { allow: [], active: false } : null) },
     control: async () => ({ items: [] }), work: async () => ({ ok: true }),
   };
   // Use the production plugin with the real Host registry, scope chain and executor.
@@ -82,10 +82,10 @@ describe('微信会话的实际宿主 scoped tools 边界', () => {
   });
   it('本地创建的业务 Worker 在微信续办前后保持自身工具范围，原父会话不变', async () => {
     const rt = new PaRuntime({ skills: null, get: () => null }, { env: {}, workspacePath: '' });
-    rt.workspace = { statePath: '/fixture' };
+    rt.workspace = { statePath: '/fixture' }; rt.config = { enabledWorkers: ['tasks'] };
     const work = { role: 'tasks', parent_session_id: 'local', delivery_target: { channel: 'local' } };
     rt.workItemByChild.set('worker', work);
-    const f = await fixture(agent => rt.businessToolPolicy(agent));
+    const f = await fixture(agent => rt.toolAuthority.businessToolPolicy(agent));
     const local = await f.agent('local'), worker = await f.agent('worker', local);
     worker.ctx.tools.register(f.tool('team_task_create'));
     expect(await f.modelTools(worker)).toEqual([...workerTools].sort());
@@ -105,18 +105,18 @@ describe('微信会话的实际宿主 scoped tools 边界', () => {
   });
   it('真实角色判定保留退休身份、受管 Worker 与普通本地会话的边界', () => {
     const rt = new PaRuntime({ skills: null, get: () => null }, { env: {}, workspacePath: '' });
-    rt.workspace = { statePath: '/fixture' }; rt.backupWorkspaceId = 'workspace';
+    rt.workspace = { statePath: '/fixture' }; rt.config = { enabledWorkers: ['tasks'] }; rt.backupWorkspaceId = 'workspace';
     const binding = { session_id: 'wx', workspace_id: 'workspace', state: 'active', enabled: true, generation: 'generation' };
     rt.weixin.register([binding]);
     const root = { id: 'wx', session: { header: { cwd: '/fixture', agentPreset: 'pa24' } } };
-    expect(rt.businessToolPolicy(root)).toEqual({ allow: leadTools, active: true });
+    expect(rt.toolAuthority.businessToolPolicy(root)).toEqual({ allow: leadTools, active: true });
     const child = { id: 'work', parentAgent: root, session: { header: { cwd: '/fixture', parentSession: 'wx', origin: 'subagent' } } };
-    expect(rt.businessToolPolicy(child)).toEqual({ allow: [], active: false });
+    expect(rt.toolAuthority.businessToolPolicy(child)).toEqual({ allow: [], active: false });
     rt.workItemByChild.set(child.id, { role: 'tasks', parent_session_id: 'wx' });
-    expect(rt.businessToolPolicy(child)).toEqual({ allow: workerTools, active: true });
+    expect(rt.toolAuthority.businessToolPolicy(child)).toEqual({ allow: workerTools, active: true });
     rt.weixin.register([{ ...binding, enabled: false, state: 'retired' }]);
-    expect(rt.businessToolPolicy(root)).toEqual({ allow: leadTools, active: false });
-    expect(rt.businessToolPolicy(child)).toEqual({ allow: workerTools, active: true });
-    expect(rt.businessToolPolicy({ id: 'local', session: { header: { cwd: '/fixture', agentPreset: 'pa24' } } })).toBeNull();
+    expect(rt.toolAuthority.businessToolPolicy(root)).toEqual({ allow: leadTools, active: false });
+    expect(rt.toolAuthority.businessToolPolicy(child)).toEqual({ allow: workerTools, active: true });
+    expect(rt.toolAuthority.businessToolPolicy({ id: 'local', session: { header: { cwd: '/fixture', agentPreset: 'pa24' } } })).toBeNull();
   });
 });
