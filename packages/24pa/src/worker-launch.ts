@@ -3,7 +3,7 @@ import type { PaConfig } from './config.js';
 import type { AgentRegistry, ContentBlock, ContinuableStartSpec, DshAgent, DshContext, SessionTitleService } from './host.js';
 import type { Repos, WorkItemRow } from './repo.js';
 import { WORKER_CONTRACTS, type RoleRegistry } from './roles.js';
-import { directChild } from './subagent-access.js';
+import { assertDirectChild, directChild } from './subagent-access.js';
 import { dispatchBasis } from './dispatch-basis.js';
 import { workOwnerInputPrompt } from './work-owner-input.js';
 import { workExecutionContent, recoverInputMarker } from './work-completion.js';
@@ -78,8 +78,8 @@ export class WorkerLaunch {
         : workerStartPrompt({ title: item.title, instruction, nowIso: nowIso(), timeZone: config.timeZone, brief: displayBrief, doneCriteria }),
     }];
     // DSH's startActivation needs the original image blocks admitted before launch.
-    const note = await repos.notes.noteByWorkItem(item.id);
-    if (item.role === 'handwriting' && note) {
+    const note = item.role === 'handwriting' ? await repos.notes.noteByWorkItem(item.id) : null;
+    if (note) {
       const savedPages = (await repos.notes.pagesOf(note.id)).filter(page => page.status === 'saved');
       const imageBlocks: ContentBlock[] = [];
       for (const page of savedPages) {
@@ -134,6 +134,9 @@ export class WorkerLaunch {
     const repos = this.deps.repos(), config = this.deps.config();
     if (!repos) throw new Error('工作区尚未就绪。');
     if (!config?.enabledWorkers.includes(item.role)) throw new Error('原职责已撤销启用，不能继续执行。');
+    if (this.deps.sqlite() && item.active_worker_run_id) {
+      await assertDirectChild(this.deps.host(), item.parent_session_id, item.child_session_id!);
+    }
     const selected = await this.selectedSkill(item);
     if (item.active_worker_run_id) {
       const run = await repos.workerRuns.current(item.id);

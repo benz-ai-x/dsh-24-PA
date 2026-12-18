@@ -108,6 +108,7 @@ export class WorkspaceRoles extends RoleRegistry {
     if (!Array.isArray(declarations)) throw new Error('工作区角色目录必须为数组。');
     const candidate = new RoleRegistry(this.builtIns);
     for (const role of declarations) {
+      if (!role || typeof role !== 'object' || Array.isArray(role)) throw new Error('工作区角色声明无效。');
       if (candidate.hasRegistered(role.id)) throw new Error(`工作区角色重复或覆盖内置角色：${role.id}。`);
       candidate.register({ ...role, actions: this.actions(Array.isArray(role.actionNames) ? role.actionNames : []) });
     }

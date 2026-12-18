@@ -258,7 +258,7 @@ export class PaRuntime {
   private loadedAt: string | null = null;
   private configError: string | null = null;
 
-  readonly roles = new WorkspaceRoles(name => this.builtInActions[name]);
+  readonly roles = new WorkspaceRoles(name => Object.hasOwn(this.builtInActions, name) ? this.builtInActions[name] : undefined);
   readonly toolAuthority = new ToolAuthority({
     host: () => this.ctx, roles: this.roles, remote: () => this.weixin, item: id => this.workItemByChild.get(id),
     mandates: () => this.repos?.workMandates, skills: () => this.workspaceSkills.dispatchable,
