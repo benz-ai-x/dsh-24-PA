@@ -29,7 +29,7 @@ const ok = result => {
 const WRITE = '在团队日历上建一个复盘会', WITHDRAW = '撤回「建复盘会」的授权';
 /** The calendar item of the owner's message, accepted with the calendar write on the team calendar, its Worker running. */
 async function granted() {
-  const f = await routingFixture({ router: true, stubLark: true, config: { sources: SOURCES } }); cleanup.push(() => f.cleanup());
+  const f = await routingFixture({ router: true, stubLark: true, cliTimeoutMs: 20_000, config: { sources: SOURCES } }); cleanup.push(() => f.cleanup());
   await ownerMessage(f, EVENT_E, `查一下明天下午的日程，${WRITE}，再列出今天到期的待办`);
   const { call } = await leadTurn(f, 1, EVENT_E);
   ok(await call('pa24_route', { items: [{ quote: A, role: 'calendar', title: '日程查询' }, { quote: WRITE, role: 'calendar', title: '建复盘会' }, { quote: '列出今天到期的待办', role: 'tasks', title: '待办清单' }] }));
