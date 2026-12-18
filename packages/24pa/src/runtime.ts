@@ -2478,11 +2478,9 @@ export class PaRuntime {
         await this.notifyEntry(`choice-stale:${row.event_id}`, '原问题中的交办授权已变化。请引用当前交办的结果或最新回执，再写明完整编号。', trigger);
         return reject();
       }
-      const offered = (await routing.repos.triggerDispositions.ofTrigger(trigger.id)).some(row => row.kind === 'offered');
-      if (!offered && located.snapshotCurrent) {
-        try {
-          suggestion = await suggestWorkChoice(this.interpretRequirement, input, candidates.map(({ item, quote }) => ({ title: item.title, quote })));
-        } catch { /* Ask the owner to choose when the model cannot resolve the reply. */ }
+      if (located.snapshotCurrent) {
+        suggestion = await routing.attach.suggest(trigger, candidates, () =>
+          suggestWorkChoice(this.interpretRequirement, input, candidates.map(({ item, quote }) => ({ title: item.title, quote }))));
         const current = await Promise.all(candidates.map(async candidate => ({ ...candidate, item: await routing.repos.workItems.get(candidate.item.id) })));
         if (current.some(row => !row.item) || !isDeepStrictEqual(choiceSnapshot(candidates), choiceSnapshot(current as AttachCandidate[]))
           || !(await this.routingVerdict(trigger)).admitted) return reject();

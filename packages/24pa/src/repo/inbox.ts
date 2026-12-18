@@ -31,6 +31,7 @@ export interface NewInbox {
 }
 
 export type WeixinNumberedIntent = { workId: string; revision: number; state: 'checking' | 'supplement' | 'ordinary' | 'unconfirmed' };
+export type ChoiceIntent = { stamp: string; state: 'checking' | 'resolved'; suggestion?: number };
 
 export class InboxRepo {
   constructor(private readonly db: PaDb) {}
@@ -177,6 +178,25 @@ export class InboxRepo {
       where event_id = $1 and source = 'weixin' and binding_generation = $2 and status = 'processing'
         and json_extract(payload, '$.numberedIntent.workId') = $3 and json_extract(payload, '$.numberedIntent.state') = 'checking'`,
     [eventId, generation, intent.workId, JSON.stringify(intent)]);
+    return result.rowCount === 1;
+  }
+
+  async startChoiceIntent(eventId: string, stamp: string): Promise<boolean> {
+    if (this.db.kind !== 'sqlite') return false;
+    const intent: ChoiceIntent = { stamp, state: 'checking' };
+    const result = await this.db.query(`update pa24.inbox set payload = json_set(payload, '$.choiceIntent', json($2))
+      where event_id = $1 and source in ('feishu', 'weixin') and status = 'processing'
+        and json_type(payload, '$.choiceIntent') is null`, [eventId, JSON.stringify(intent)]);
+    return result.rowCount === 1;
+  }
+
+  async finishChoiceIntent(eventId: string, stamp: string, suggestion?: number): Promise<boolean> {
+    if (this.db.kind !== 'sqlite') return false;
+    const intent: ChoiceIntent = { stamp, state: 'resolved', suggestion };
+    const result = await this.db.query(`update pa24.inbox set payload = json_set(payload, '$.choiceIntent', json($3))
+      where event_id = $1 and source in ('feishu', 'weixin') and status = 'processing'
+        and json_extract(payload, '$.choiceIntent.stamp') = $2 and json_extract(payload, '$.choiceIntent.state') = 'checking'`,
+    [eventId, stamp, JSON.stringify(intent)]);
     return result.rowCount === 1;
   }
 

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { E, A, B, F, ITEMS, LINE_A, LINE_B, ok, receiptDelivered, reply, handled, went, decisions, inputs, handed, ownerOutbox, ledgerCounts, runsOf, mandateOf, inboxRow, took,
-  opened as openedWith, twoDispatched as twoDispatchedWith } from '../helpers/routing-followup.mjs';
+  opened as openedWith, twoDispatched as twoDispatchedWith, processedAgain } from '../helpers/routing-followup.mjs';
 import { routingFixture, ownerMessage, leadTurn, ticks, until, submitted } from '../helpers/routing-runtime.mjs';
 import { managedSkill } from '../helpers/superagent-dispatch.mjs';
 
@@ -202,6 +202,34 @@ describe('主人回答澄清消息时怎么写才算选定', () => {
     expect(handed(f, workA)[0]).toContain(`[主人在选择时写道] 第二个\n${workA}`);
     expect(handed(f, workB)).toEqual([]);
     expect(interpret).toHaveBeenCalledTimes(1);
+  });
+
+  it('模型已理解但建议未落账，恢复同一收件只呈现选项', async () => {
+    const { f, receipt, workA, workB } = await twoDispatched();
+    const original = f.rt.interpretRequirement;
+    const interpret = vi.fn((system, input) => system.includes('PA24_WORK_CHOICE_V1')
+      ? Promise.resolve(JSON.stringify({ position: 2, quote: '第二个' })) : original(system, input));
+    f.rt.interpretRequirement = interpret;
+    await reply(f, 'om_f_quote_r', F, receipt);
+    await handled(f, 'om_f_quote_r');
+    await f.rt.sendOutbox();
+
+    vi.spyOn(f.rt.repos.inbox, 'finishChoiceIntent').mockRejectedValueOnce(new Error('候选建议尚未落账'));
+    const eventId = 'om_f_suggestion_recovery';
+    await reply(f, eventId, '第二个', await f.platformMessage('clarify:om_f_quote_r'));
+    await until(async () => (await f.rt.repos.inbox.get(eventId))?.error === '候选建议尚未落账', '建议回执中断');
+    expect((await f.rt.repos.inbox.get(eventId)).payload.choiceIntent).toMatchObject({ state: 'checking' });
+    expect(interpret).toHaveBeenCalledTimes(1);
+
+    await processedAgain(f, eventId);
+    await handled(f, eventId);
+    expect(await inboxRow(f, eventId)).toEqual([{ status: 'delivered', request_id: `clarify:${eventId}`, error: null }]);
+    const choice = (await ownerOutbox(f)).find(row => row.key === `clarify:${eventId}`);
+    expect(choice.text).toContain('完整交办编号确认');
+    expect(choice.text).not.toContain('可先核对');
+    expect(interpret).toHaveBeenCalledTimes(1);
+    expect(handed(f, workA)).toEqual([]);
+    expect(handed(f, workB)).toEqual([]);
   });
 
   it.each(['revoke', 'expired', 'timeout'])('旧候选权限变更、过期或模型超时时不直接接续 %s', async fault => {

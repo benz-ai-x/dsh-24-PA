@@ -1,5 +1,6 @@
 import type { PaDb } from './db.js';
 import type { Repos } from './repo/index.js';
+import type { ChoiceIntent } from './repo/inbox.js';
 import { readLedgerOwner } from './repo/ledger.js';
 import type { AcceptanceReceiptRow } from './repo/routing-receipt.js';
 import type { WeixinIdentity } from './weixin-protocol.js';
@@ -197,6 +198,23 @@ export class WorkAttach {
       candidates.push(candidate);
     }
     return { kind: 'work', candidates, reason: 'quoted_receipt' };
+  }
+
+  /** Reuse the original answer's suggestion. A crash after claiming the
+   * model leaves only the verified list for the owner to choose from. */
+  async suggest(trigger: TriggerEventRow, candidates: readonly AttachCandidate[], interpret: () => Promise<number | undefined>) {
+    const { inbox, triggerDispositions } = this.deps.repos, eventId = trigger.origin_event_id;
+    const stamp = offerStamp(trigger, candidates);
+    const prior = (await inbox.get(eventId))?.payload?.choiceIntent as ChoiceIntent | undefined;
+    if (prior) {
+      const { suggestion } = prior;
+      return prior.stamp === stamp && prior.state === 'resolved' && typeof suggestion === 'number'
+        && Number.isSafeInteger(suggestion) && suggestion > 0 && suggestion <= candidates.length ? suggestion : undefined;
+    }
+    if ((await triggerDispositions.ofTrigger(trigger.id)).some(row => row.kind === 'offered')) return;
+    if (!await inbox.startChoiceIntent(eventId, stamp)) return;
+    const suggestion = await interpret().catch(() => undefined);
+    return await inbox.finishChoiceIntent(eventId, stamp, suggestion) ? suggestion : undefined;
   }
 
   /** The owner is asked which of several pieces of work the reply belongs to. On record: the reply was offered

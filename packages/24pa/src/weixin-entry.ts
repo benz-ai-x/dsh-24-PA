@@ -144,7 +144,8 @@ export class WeixinEntry {
           if (ids.length === 1) {
             const workId = ids[0]!;
             const item = await repos.workItems.get(workId);
-            if (!item || item.origin !== 'weixin' || item.delivery !== 'weixin' ||
+            if (!item || item.origin !== 'weixin' || item.delivery !== 'weixin' || item.status === 'stopped'
+              || (item.mandate_id && item.mandate_state !== 'active') ||
               !await this.allowsWork(item, identity.sessionId)) return this.rejectReference(row, identity);
             const revision = item.revision ?? 0;
             const located = await routing.attach.locateWeixin(null, message.text, identity);
@@ -152,10 +153,11 @@ export class WeixinEntry {
             const prior = row.payload.numberedIntent as WeixinNumberedIntent | undefined;
             let state = prior?.workId === workId && prior.revision === revision ? prior.state : 'unconfirmed';
             if (!prior && await repos.inbox.startNumberedIntent(row.event_id, identity.generation, workId, revision)) {
-              const verdict = await numberedReplyIntent(this.deps.interpret, message.text, item);
+              const verdict = located.kind === 'work' ? await numberedReplyIntent(this.deps.interpret, message.text, item) : 'ordinary';
               const current = await repos.workItems.get(workId);
               const binding = await access.assertActive(identity.sessionId).catch(() => null);
               state = binding && sameWeixinIdentity(weixinIdentity(binding), identity) && current
+                && current.status !== 'stopped' && current.mandate_state === item.mandate_state
                 && (current.revision ?? 0) === revision && await this.allowsWork(current, identity.sessionId) ? verdict : 'unconfirmed';
               if (!await repos.inbox.finishNumberedIntent(row.event_id, identity.generation, { workId, revision, state })) return;
             }
