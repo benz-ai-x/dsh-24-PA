@@ -1,9 +1,8 @@
 import type { OutboxRow, SkillRunRow } from './repo.js';
 import type { PlanNotice, PlanDelivery } from './repo/plan-result.js';
-import { fallbackGroup, fallbackKey, matchesStandIn } from './plan-fallback.js';
+import { fallbackGroup, fallbackKey, matchesPlanWeixinAssociation, matchesPlanWeixinOriginal, matchesStandIn } from './plan-fallback.js';
 import { planEvidence } from './plan-occurrence-evidence.js';
 import { jsonFingerprint } from './util.js';
-import { sameWeixinIdentity } from './weixin-protocol.js';
 import { assertSourceRead } from './ontology-sources.js';
 import { matchesOperationSource } from './source-write-proof.js';
 import { type LedgerContext, type projection, required } from './ontology-projection.js';
@@ -97,11 +96,10 @@ async function matchesDelivery(ctx: LedgerContext, run: SkillRunRow, notice: Pla
   if (target.channel !== 'weixin') return !d.fallback_for_outbox_id && row.channel === target.channel && row.target === target.target
     && row.dedup_key === key && (!association || association.skillRunId === run.id)
     && (d.component !== 'audio' || (notice.kind === 'result' && row.channel === 'feishu' && plan.configuration.delivery.voice));
-  if (association?.skillRunId !== run.id || association.planId !== plan.id || association.noticeId !== notice.id
-    || association.workItemId || association.workerRunId || association.inboxEventId || d.component !== 'text') return false;
-  if (d.fallback_for_outbox_id == null) return row.channel === 'weixin' && row.target === target.target && row.target === target.ownerId
-    && row.binding_generation === target.generation && !!row.delivery_target && sameWeixinIdentity(target, row.delivery_target)
-    && row.segment_group === notice.id && row.dedup_key === `${key}:segment:${row.segment_index}`;
+  if (d.component !== 'text') return false;
+  if (d.fallback_for_outbox_id == null) return row.target === target.target && row.dedup_key === `${key}:segment:${row.segment_index}`
+    && matchesPlanWeixinOriginal(row, target, plan.id, run.id, notice.id);
+  if (!matchesPlanWeixinAssociation(row, plan.id, run.id, notice.id)) return false;
   const original = await repos.planResults.delivery(d.fallback_for_outbox_id), source = await repos.outbox.get(d.fallback_for_outbox_id);
   if (!source || !original || original.delivery.fallback_for_outbox_id != null || row.segment_group !== fallbackGroup(notice.id)
     || row.dedup_key !== fallbackKey(notice.id, row.segment_index!) || !await matchesDelivery(ctx, run, notice, original.delivery, source)) return false;

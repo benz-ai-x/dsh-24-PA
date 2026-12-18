@@ -1,5 +1,16 @@
 import type { OutboxRow } from './repo/outbox.js';
 import type { PlanDelivery } from './repo/plan-result.js';
+import { matchesWeixinDelivery, type WeixinIdentity } from './weixin-binding.js';
+
+export function matchesPlanWeixinAssociation(row: OutboxRow, planId: string, runId: string, noticeId: string): boolean {
+  const association = row.association;
+  return association?.planId === planId && association.skillRunId === runId && association.noticeId === noticeId
+    && !association.workItemId && !association.workerRunId && !association.inboxEventId;
+}
+
+export function matchesPlanWeixinOriginal(row: OutboxRow, identity: WeixinIdentity, planId: string, runId: string, noticeId: string): boolean {
+  return row.segment_group === noticeId && matchesWeixinDelivery(row, identity) && matchesPlanWeixinAssociation(row, planId, runId, noticeId);
+}
 
 /** #315: the Feishu row that stands in for a WeChat plan result the platform did not take. */
 export const FALLBACK_NOTE = '微信未能送达，改由飞书送达';

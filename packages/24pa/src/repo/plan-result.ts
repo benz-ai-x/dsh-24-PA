@@ -6,7 +6,7 @@ import { enqueueOutbox, type OutboxRow } from './outbox.js';
 import { todoQueryFilters } from '../source-todo.js';
 import { jsonFingerprint } from '../util.js';
 import { buildSpokenVariant } from '../spoken-result.js';
-import { splitWeixinText } from '../weixin-protocol.js';
+import { splitWeixinText } from '../weixin-binding.js';
 import { FALLBACK_HORIZON_MS, FALLBACK_MINIMUM_MS, fallbackGroup, fallbackKey, fallbackText, standingRows, undelivered, type FallbackCause, type PlanDeliveryRow } from '../plan-fallback.js';
 
 export type PlanDeliveryStatus = 'not_requested' | 'suppressed' | 'pending' | 'sent' | 'partial' | 'limited' | 'failed' | 'unknown' | 'expired';

@@ -46,6 +46,19 @@ beforeEach(async () => {
 });
 afterEach(async () => { vi.restoreAllMocks(); await access?.close(); await db?.close(); if (root) await rm(root, { recursive: true, force: true }); });
 
+it('原会话的活绑定须四项一致并属于原工作区，停用后重核拒绝', async () => {
+  const identity = row.delivery_target;
+  await expect(access.matchActiveRecipient(identity.sessionId, identity, 'workspace')).resolves.toMatchObject({ generation: identity.generation });
+  for (const other of [{ ownerId: 'Owner' }, { accountId: 'bot ' }, { sessionId: '' }, { generation: randomUUID() }]) {
+    await expect(access.matchActiveRecipient(identity.sessionId, { ...identity, ...other }, 'workspace')).resolves.toBeNull();
+  }
+  await expect(access.matchActiveRecipient(identity.sessionId, identity, 'other')).resolves.toBeNull();
+  const binding = await repos.weixin.get(identity.generation), impact = await repos.weixin.impact(identity.generation);
+  await repos.weixin.change(binding.generation, binding.version, 'disable', impact.fingerprint);
+  await expect(access.matchActiveRecipient(identity.sessionId, identity, 'workspace')).rejects.toThrow('微信绑定已停止或退休');
+  expect(sent).toEqual([]);
+});
+
 it('准备完成后的最终核验发现结果已过期，不向平台发送', async () => {
   await expect(access.send(row, async () => ({ status: 'expired', error: '准备期间已超过原结果的有效期。' })))
     .rejects.toMatchObject({ hold: { status: 'expired' } });

@@ -1,14 +1,15 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
-import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
+import { matchesWeixinInput } from './repo/weixin.js';
+import { sameWeixinIdentity, weixinIdentity, type WeixinIdentity } from './weixin-binding.js';
 import { numberedReplyIntent, weixinWorkIds } from './weixin-reference.js';
-import { sameWeixinIdentity, type WeixinEnvelope, type WeixinIdentity } from './weixin-protocol.js';
+import type { WeixinEnvelope } from './weixin-protocol.js';
 import { recoverWeixinReply } from './weixin-recovery.js';
 import { inspectWeixinInput, readWeixinSession } from './weixin-session.js';
 import { requiresOriginalSession } from './work-visibility.js';
 import type { PaConfig } from './config.js';
 import type { PaDb } from './db.js';
-import type { ContentBlock, DshContext, DshSession } from './host.js';
+import type { ContentBlock, DshAgent, DshContext, DshSession } from './host.js';
 import type { InboxLifecycle } from './inbox-lifecycle.js';
 import type { KeyedQueue } from './keyed-queue.js';
 import type { Repos, TriggerEventRow, WorkItemRow } from './repo.js';
@@ -16,6 +17,7 @@ import type { InboxRow, WeixinNumberedIntent } from './repo/inbox.js';
 import type { RoutingEntry } from './routing-entry.js';
 import type { WeixinAccess } from './weixin-access.js';
 import type { Located } from './work-attach.js';
+import type { WorkOwnerInput } from './work-owner-input.js';
 import type { WorkspaceExecution } from './workspace-execution.js';
 
 type OwnerMessage = Parameters<RoutingEntry['registerMessage']>[0];
@@ -87,6 +89,23 @@ function hasQueuedWorkerInput(history: DshSession): boolean {
 /** Owns verified message input, continuation and original-session receipts. */
 export class WeixinEntry {
   constructor(private readonly deps: WeixinEntryDeps) {}
+
+  async captureOwnerInput(agent: DshAgent, input: WorkOwnerInput): Promise<WorkOwnerInput | null> {
+    const remoteIdentity = weixinIdentity(await this.deps.access().assertActive(agent.id));
+    const inbox = this.deps.context().repos!.inbox, inboxInputs: Record<string, string> = {};
+    const events = agent.session.ownEvents();
+    let sourceId = '';
+    for (const message of input.messages) {
+      const event = events.find(row => row.type === 'user/message' && row.data.id === message.id);
+      const requestId = event?.data.source?.rpcId;
+      const row = typeof requestId === 'string' ? await inbox.forRequest(requestId, agent.id) : null;
+      if (!row || row.source !== 'weixin' || row.status !== 'admitted' || row.binding_generation !== remoteIdentity.generation
+        || !sameWeixinIdentity(row.payload, remoteIdentity) || !row.payload.nativeId || !row.payload.text) return null;
+      message.text = row.payload.text; sourceId = row.event_id; inboxInputs[row.event_id] = message.id;
+    }
+    if (!await this.deps.host().sessions.flush(agent.session)) throw new Error('微信主人输入尚未确认持久化。');
+    return { ...input, kind: 'weixin', sourceId, inboxInputs, remoteIdentity };
+  }
 
   async rejectReference(row: InboxRow, target: WeixinIdentity) {
     const error = '无法核对引用、原交办或当前权限。请引用同一微信已收到的结果，或单独写明一个交办编号。';

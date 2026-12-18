@@ -4,7 +4,7 @@ import type { WorkExecutionScope, WorkItemRow } from './repo/work.js';
 import type { LaunchIntent, LaunchRead } from './run-admission.js';
 import { sessionUntouched } from './launch-recovery.js';
 import type { NewOutbox } from './repo/outbox.js';
-import { sameWeixinIdentity, splitWeixinText } from './weixin-protocol.js';
+import { sameWeixinIdentity, weixinTextDelivery } from './weixin-binding.js';
 
 /** How the owner, or the session that asked, hears how one work item ended: the result goes back the way the
  * item came, in the same words whichever executor did the work. `source` is what the result cites. */
@@ -14,12 +14,8 @@ export function workResultDelivery(row: WorkItemRow, result: { failed: boolean; 
     if (!row.delivery_target) throw new Error('微信事项缺少原结果目标，保留结果待核对。');
     const input = row.execution_scope?.ownerInput ?? row.owner_input;
     const inboxEventId = input?.kind === 'weixin' && input.remoteIdentity && sameWeixinIdentity(input.remoteIdentity, row.delivery_target) ? input.sourceId : undefined;
-    return splitWeixinText(`「${row.title}」${failed ? '未完成' : '已完成'}：\n${output}${source}`).map((part, index) => ({
-      dedupKey: `${dedupKey}:segment:${index}`, channel: 'weixin' as const, target: row.delivery_target!.ownerId,
-      kind: 'text' as const, content: { text: part }, deliveryTarget: row.delivery_target!,
-      association: { workItemId: row.id, workerRunId: row.active_worker_run_id ?? undefined,
-        inboxEventId }, segmentGroup: dedupKey, segmentIndex: index,
-    }));
+    return weixinTextDelivery(dedupKey, row.delivery_target, { workItemId: row.id,
+      workerRunId: row.active_worker_run_id ?? undefined, inboxEventId }, `「${row.title}」${failed ? '未完成' : '已完成'}：\n${output}${source}`);
   }
   return row.origin === 'local'
     ? { dedupKey, channel: 'local', target: row.parent_session_id, kind: 'text', content: { text: `[事项回传]「${row.title}」${failed ? '未完成' : '已完成'}；请向本人汇报要点与出处。\n\n${output}${source}` } }

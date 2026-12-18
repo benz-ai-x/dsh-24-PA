@@ -59,7 +59,8 @@ import { InboxLifecycle, INTERRUPTED } from './inbox-lifecycle.js';
 import { WeixinAccess } from './weixin-access.js';
 import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
 import { WeixinEntry } from './weixin-entry.js';
-import { sameWeixinIdentity, type WeixinIdentity, type WeixinRequestFn } from './weixin-protocol.js';
+import type { WeixinIdentity } from './weixin-binding.js';
+import type { WeixinRequestFn } from './weixin-protocol.js';
 import { readWeixinSession, weixinFinalAnswer } from './weixin-session.js';
 import type { InboxRow } from './repo/inbox.js';
 import { ModelBudgets } from './model-budgets.js';
@@ -830,8 +831,8 @@ export class PaRuntime {
       sourceAuthority: async source => {
         if (source.kind !== 'weixin') return this.planConversationAuthority();
         if (!source.remoteIdentity) throw new Error('微信计划操作缺少可信入口身份。');
-        const binding = await this.weixin.assertActive(source.remoteIdentity.sessionId);
-        if (!sameWeixinIdentity(weixinIdentity(binding), source.remoteIdentity)) throw new Error('微信计划操作的原身份已改变。');
+        const binding = await this.weixin.matchActiveRecipient(source.remoteIdentity.sessionId, source.remoteIdentity);
+        if (!binding) throw new Error('微信计划操作的原身份已改变。');
         return this.planConversationAuthority(binding.session_id);
       },
       businessResult: row => this.remotePlanResult(row),
@@ -2154,8 +2155,8 @@ export class PaRuntime {
     }
     let sessionId = this.accessSessionId!;
     if (remote) {
-      const binding = await this.weixin.assertActive(row.payload.sessionId);
-      if (!this.routerPilot || !sameWeixinIdentity(row.payload, weixinIdentity(binding))) throw new Error('原微信主人或绑定已变化。');
+      const binding = await this.weixin.matchActiveRecipient(row.payload.sessionId, row.payload);
+      if (!this.routerPilot || !binding) throw new Error('原微信主人或绑定已变化。');
       await this.weixin.sessions.ensure(binding, { id: this.workspace!.id, path: this.workspace!.statePath }, false);
       sessionId = binding.session_id;
     }
@@ -2603,10 +2604,7 @@ export class PaRuntime {
       },
       deliveryBound: async work => {
         if (work.delivery === 'weixin') {
-          const binding = this.weixin.remote(work.parent_session_id), target = work.delivery_target as WeixinIdentity | null;
-          const active = this.backupWorkspaceId && await this.repos!.weixin.active(this.backupWorkspaceId);
-          return !!binding && !!active && !!active.enabled && !!target && sameWeixinIdentity(target, weixinIdentity(active))
-            && sameWeixinIdentity(target, weixinIdentity(binding));
+          return this.weixin.keepsRecipient(this.backupWorkspaceId, work.parent_session_id, work.delivery_target);
         }
         return !!this.config?.ownerOpenId && /^(feishu|owner)/.test(work.delivery);
       },
@@ -2798,16 +2796,8 @@ export class PaRuntime {
     const input = captureWorkOwnerInput(agent.session);
     if (!input) return null;
     if (this.weixin.remote(agent.id)) {
-      const binding = await this.weixin.assertActive(agent.id), inboxInputs: Record<string, string> = {}; let sourceId = '';
-      for (const message of input.messages) {
-        const event = agent.session.ownEvents().find(row => row.type === 'user/message' && row.data.id === message.id);
-        const row = typeof event?.data.source?.rpcId === 'string' ? await this.repos!.inbox.forRequest(event.data.source.rpcId, agent.id) : null;
-        if (!row || row.source !== 'weixin' || row.status !== 'admitted' || row.binding_generation !== binding.generation ||
-            !sameWeixinIdentity(row.payload, weixinIdentity(binding)) || !row.payload.nativeId || !row.payload.text) return null;
-        message.text = row.payload.text; sourceId = row.event_id; inboxInputs[row.event_id] = message.id;
-      }
-      if (!await this.ctx.sessions.flush(agent.session)) throw new Error('微信主人输入尚未确认持久化。');
-      return { ...input, kind: 'weixin', sourceId, inboxInputs, remoteIdentity: weixinIdentity(binding), authority: this.planConversationAuthority(agent.id) };
+      const proof = await this.weixinEntry.captureOwnerInput(agent, input);
+      return proof && { ...proof, authority: this.planConversationAuthority(agent.id) };
     }
     if (agent.id === this.accessSessionId) {
       for (const message of input.messages) {

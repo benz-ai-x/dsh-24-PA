@@ -12,7 +12,6 @@ import { assertRoutedEntry, isPilotPolicy, type EvidenceContext } from './ontolo
 import { capturePlanReads } from './plan-run-access.js';
 import { isProjectMeetingWork, projectMeetingGrant, type ProjectMeetingGrant } from './project-meeting-worker.js';
 import type { Repos, TriggerEventRow, WorkItemRow } from './repo.js';
-import { weixinIdentity } from './repo/weixin.js';
 import type { RoleRegistry, RuntimeRole, WorkerActionGuard, WorkerActionHandler } from './roles.js';
 import { readSkillFile } from './skill-package.js';
 import type { SkillRuns } from './skill-runs.js';
@@ -23,7 +22,6 @@ import { bindTodoInstruction } from './todo-instruction.js';
 import type { TodoPage } from './todo-page.js';
 import { todoGrant, todoPending, todoReference, todoResult } from './todo-reference.js';
 import type { WeixinAccess } from './weixin-access.js';
-import { sameWeixinIdentity } from './weixin-protocol.js';
 import { WorkAttach } from './work-attach.js';
 import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
 import { WorkHandback } from './work-handback.js';
@@ -41,7 +39,7 @@ interface Dependencies {
   planAccess: TaskPlanAccess;
   skills(): Pick<SkillRuns, 'waitForInput'>;
   workerRuns(): Pick<WorkerRuns, 'wait' | 'observe'>;
-  remote(): Pick<WeixinAccess, 'assertActive'>;
+  remote(): Pick<WeixinAccess, 'matchActiveRecipient'>;
   resolve(id: string): Promise<AgentResolution>;
   role(agent: DshAgent): RuntimeRole;
   canFinish(id?: string | null): Promise<boolean>;
@@ -175,8 +173,7 @@ export class WorkerActions {
       try { return (await assertRoutedEntry(this.deps.entry(workspaceId), item)).mandate; }
       catch { throw new ChangedWork(); }
     } else if (item.origin === 'weixin') {
-      const binding = await this.deps.remote().assertActive(item.parent_session_id);
-      if (!item.delivery_target || binding.workspace_id !== workspaceId || !sameWeixinIdentity(weixinIdentity(binding), item.delivery_target)) throw new ChangedWork();
+      if (!await this.deps.remote().matchActiveRecipient(item.parent_session_id, item.delivery_target, workspaceId)) throw new ChangedWork();
     } else if (item.origin === 'feishu') {
       if (item.parent_session_id !== this.deps.workspace().accessSessionId || item.delivery !== `feishu:${this.config?.ownerOpenId}`) throw new ChangedWork();
     } else if (item.delivery !== `local:${item.parent_session_id}`) throw new ChangedWork();

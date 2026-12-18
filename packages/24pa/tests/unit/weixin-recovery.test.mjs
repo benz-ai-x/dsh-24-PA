@@ -43,6 +43,7 @@ it('WX-05 同回合采用多条微信原文，逐条保留 Inbox 与宿主消息
   const runtime = { weixin: { remote: () => true, assertActive: async () => binding },
     repos: { inbox: { forRequest: async id => rows.find(row => id === `rpc-${row.event_id}`) } },
     ctx: { sessions: { flush: async () => true } }, planConversationAuthority: () => 'current-owner' };
+  runtime.weixinEntry = new WeixinEntry({ access: () => runtime.weixin, context: () => ({ repos: runtime.repos }), host: () => runtime.ctx });
   const agent = { id: identity.sessionId, session: { id: identity.sessionId, ownEvents: () => [
     { type: 'turn/start', data: { turn: 1 } }, ...rows.map(row => ({ type: 'user/message', data: { id: `native-${row.event_id}`,
       source: { kind: 'user', rpcId: `rpc-${row.event_id}` }, content: [{ type: 'text', text: '宿主展示文字' }] } })),

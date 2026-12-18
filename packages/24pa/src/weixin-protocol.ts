@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { WeixinIdentity } from './weixin-binding.js';
 
 /** iLink contract pinned to Tencent/openclaw-weixin 874637a (2.4.10).
  * Wire values never escape this module into logs or business persistence. */
@@ -108,8 +109,7 @@ export function createWeixinRequest(fetcher: typeof fetch = fetch): WeixinReques
   };
 }
 
-export interface WeixinIdentity { accountId: string; ownerId: string; generation: string; sessionId: string }
-export const sameWeixinIdentity = (a: WeixinIdentity, b: WeixinIdentity): boolean => a.accountId === b.accountId && a.ownerId === b.ownerId && a.generation === b.generation && a.sessionId === b.sessionId;
+export type { WeixinIdentity } from './weixin-binding.js';
 export interface WeixinEnvelope extends WeixinIdentity {
   nativeId: string | null; text: string; replyTo: string | null; rejection: string | null;
 }
@@ -151,14 +151,4 @@ export function weixinEnvelope(value: unknown, identity: WeixinIdentity): { enve
   return { envelope, ...(typeof raw.context_token === 'string' && raw.context_token ? { context: raw.context_token } : {}) };
 }
 
-/** 4000 is the pinned upstream client limit, not a claimed server quota. */
-export function splitWeixinText(text: string, limit = 4000): string[] {
-  if (!Number.isInteger(limit) || limit < 2) throw new Error('微信分段上限无效。');
-  const chunks: string[] = []; let chunk = '';
-  for (const char of text) {
-    if (chunk.length + char.length > limit) { chunks.push(chunk); chunk = ''; }
-    chunk += char;
-  }
-  if (chunk) chunks.push(chunk);
-  return chunks;
-}
+export { splitWeixinText } from './weixin-binding.js';
