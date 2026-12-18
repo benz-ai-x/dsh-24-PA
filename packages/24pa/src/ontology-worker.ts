@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { readAcceptedPlan } from './accepted-plan-read.js';
 import type { PaConfig } from './config.js';
 import { feishuBindingConflict } from './feishu-setup.js';
-import { ROLE_TOOLS } from './local-tool-access.js';
+import { WORKER_BASE_TOOLS } from './roles.js';
 import { workActions } from './ontology-business.js';
 import type { ObjectRef, ObjectView } from './ontology-types.js';
 import type { Repos } from './repo/index.js';
@@ -51,7 +51,7 @@ export function weixinCapability(role: string, grant: CapabilityGrant): boolean 
 /** Check the same upper bound both when the item is accepted and when its frozen grant is read. */
 export function weixinGrantAllowed(role: string, access: WorkMandate['access'], execution: WorkMandate['execution'], capabilities: CapabilityGrant[]) {
   return access === 'item' && ['tasks', 'calendar', 'memo'].includes(role) && execution.kind === 'role' && execution.role === role
-    && execution.skill === null && Array.isArray(execution.tools) && execution.tools.every(name => ROLE_TOOLS.worker!.includes(name))
+    && execution.skill === null && Array.isArray(execution.tools) && execution.tools.every(name => WORKER_BASE_TOOLS.includes(name))
     && capabilities.length > 0 && capabilities.every(grant => weixinCapability(role, grant))
     && capabilities.filter(grant => grant.effect === 'write').length <= 1;
 }

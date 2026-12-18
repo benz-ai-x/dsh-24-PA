@@ -1,5 +1,4 @@
-import { ROLE_TOOLS } from './local-tool-access.js';
-import { skillHash } from './skill-package.js';
+import { hash } from './util.js';
 import { readOnlyWorkActions } from './task-plan-access.js';
 import { PLAN_CHECK_PREFIX, type CapabilityGrant } from './repo/work-mandate.js';
 import type { TodoPage } from './todo-page.js';
@@ -144,8 +143,10 @@ export function actionGrants(actions: readonly string[]): CapabilityGrant[] {
   return [...new Set(actions)].sort().map(name => ({ kind: 'pa24', name, effect: readOnlyWorkActions.has(name) ? 'read' : 'write', recovery: 'ledger' }));
 }
 
+export const WORKER_BASE_TOOLS: readonly string[] = Object.freeze(['pa24_work', 'pa24_memory', 'pa24_run']);
+
 export function workerRoleTools(role?: WorkerRoleDefinition): string[] {
-  return [...ROLE_TOOLS.worker!, ...(role?.tools ?? [])];
+  return [...WORKER_BASE_TOOLS, ...(role?.tools ?? [])];
 }
 
 /** What a professional role is granted, all of it from the role definition: the version of its
@@ -153,7 +154,7 @@ export function workerRoleTools(role?: WorkerRoleDefinition): string[] {
 export function roleGrant(roleDef: WorkerRoleDefinition): { personaHash: string; tools: string[]; capabilities: CapabilityGrant[] } {
   const actions = Object.keys(roleDef.actions);
   return {
-    personaHash: skillHash(JSON.stringify([roleDef.id, roleDef.persona, roleDef.brief, [...actions].sort()])),
+    personaHash: hash(JSON.stringify([roleDef.id, roleDef.persona, roleDef.brief, [...actions].sort()])),
     tools: workerRoleTools(roleDef),
     capabilities: actionGrants(actions),
   };
