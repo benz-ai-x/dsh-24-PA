@@ -404,6 +404,44 @@ it('同名两项按微信接单回执顺序给建议，完整编号才续办；�
   expect(await writes()).toEqual([]);
 });
 
+it('本人停止微信待补充交办后可查看及再次停止，不解释为补充或借用原交办', async () => {
+  const waiting = { ...script, workerScripts:[{
+    includes: `本项原文依据：「${list}」`,
+    steps: [{ tool: 'pa24_run', input: { action: 'wait', kind: 'input', reason: '请确认清单。' } }],
+    reply: '等待本人确认清单。',
+  }] };
+  const { opened, wx, rows, count, accept, received, delivery, checkTarget, writes, wait } = await scenario(waiting);
+  const { work } = await accept(wx.input(list));
+  await wait(() => rows("select id from pa24_work_item where id=? and status='waiting_input'", work.id)[0], '原 Worker 等待本人补充');
+  const stop = '停止 ' + work.id, inspect = '查看 ' + work.id + ' 的进度';
+  const control = (includes, action) => ({ includes, tool: { name: 'pa24_jobs', input: { action, workId: work.id } } });
+  await writeFile(opened.scriptPath, JSON.stringify({ ...script,
+    leadTools: [control(stop, 'stop'), control(inspect, 'inspect')],
+  }));
+  const settled = async request => {
+    const inbox = await received(request);
+    expect(inbox.status).toBe('delivered');
+    expect(JSON.parse(inbox.payload).numberedIntent).toMatchObject({ workId: work.id, state: 'ordinary' });
+    checkTarget(await delivery(inbox.event_id, null));
+  };
+  await settled(wx.input(stop));
+  await wait(() => rows("select id from pa24_work_item where id=? and status='stopped'", work.id)[0], '本人停止原交办');
+  const [stopped] = rows("select revision, active_worker_run_id from pa24_work_item where id=?", work.id);
+  await settled(wx.input(inspect));
+  await settled(wx.input(stop));
+  const answers = opened.llm.log.flatMap(row => row.toolResults).flatMap(toolAnswers);
+  expect(answers).toContainEqual(expect.objectContaining({ id: work.id, status: 'stopped' }));
+  const changes = rows("select record from pa24_work_change where work_item_id=?", work.id).map(row => JSON.parse(row.record));
+  expect(changes.map(({ op, phase, result }) => [op, phase, result?.work?.status]))
+    .toEqual([['stop', 'completed', 'stopped'], ['stop', 'completed', 'stopped']]);
+  expect(rows("select revision, active_worker_run_id from pa24_work_item where id=?", work.id)).toEqual([stopped]);
+  expect(rows('select id from pa24_worker_run where work_item_id=?', work.id)).toHaveLength(1);
+  expect(count('routing_decision', "where kind='attach'")).toBe(0);
+  expect(opened.llm.log.filter(row => row.numberedReply)).toHaveLength(0);
+  expect(count('action_operation')).toBe(0);
+  expect(await writes()).toEqual([]);
+});
+
 it('微信已接纳列表但未返回原生号时，按本人明确写出的交办编号核对唯一原列表改期', async () => {
   const { opened, wx, rows, count, target, accept, delivery, received, replay, checkTarget, platform, writes, wait } = await scenario();
   wx.state.modeFor = msg => msg.item_list[0].text_item.text.includes(original.summary) ? 'no-id' : 'native';

@@ -178,7 +178,7 @@ export class WeixinEntry {
               const current = await repos.workItems.get(workId);
               const binding = await access.assertActive(identity.sessionId).catch(() => null);
               state = binding && sameWeixinIdentity(weixinIdentity(binding), identity) && current
-                && current.status !== 'stopped' && current.mandate_state === item.mandate_state
+                && (verdict !== 'supplement' || current.status !== 'stopped') && current.mandate_state === item.mandate_state
                 && (current.revision ?? 0) === revision && await this.allowsWork(current, identity.sessionId) ? verdict : 'unconfirmed';
               if (!await repos.inbox.finishNumberedIntent(row.event_id, identity.generation, { workId, revision, state })) return;
             }
