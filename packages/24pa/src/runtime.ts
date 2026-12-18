@@ -207,8 +207,8 @@ export class PaRuntime {
     entry: () => this.routingFor(), pilot: () => this.routerPilot, config: () => this.config, roleDefinition: id => this.roles.get(id),
     verdict: trigger => this.routingVerdict(trigger),
     reference: trigger => this.workerActions.quotedCalendar(trigger),
-    todoReference: async (trigger, instruction) => {
-      const ref = await todoReference(this.workerActions.quotedContext(trigger), trigger, instruction.selector);
+    todoReference: async (trigger, instruction, otherSelectors) => {
+      const ref = await todoReference(this.workerActions.quotedContext(trigger), trigger, instruction.selector, otherSelectors);
       const question = todoScopeQuestion(instruction, ref);
       if (question) {
         await this.notifyEntry(`todo-scope:${trigger.id}`, question, trigger);

@@ -1,10 +1,13 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { reply, handled } from '../helpers/routing-followup.mjs';
 import { calendarWriteFixture, readFixture } from '../helpers/read-intent.mjs';
 import { personalTodoTitles } from '../helpers/personal-todo-titles.mjs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { workResultDelivery } from '../../lib/work-completion.js';
 import { todoGrant } from '../../lib/todo-reference.js';
 import { localDay } from '../../lib/calendar-time.js';
-import { EVENT_E, EVENT_F, leadTurn, modelResponse, ownerMessage, routingFixture } from '../helpers/routing-runtime.mjs';
+import { EVENT_E, EVENT_F, leadTurn, modelResponse, ownerMessage, routingFixture, until } from '../helpers/routing-runtime.mjs';
 
 const cleanup = [];
 afterEach(async () => { for (const f of cleanup.splice(0)) await f.cleanup(); });
@@ -121,6 +124,64 @@ it('两项待办各自复核和冻结原话，交换顺序重放不再读模型�
   expect(await f.rows('select id from pa24.requirement_request')).toHaveLength(3);
   expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(2);
   expect(await f.larkCalls()).toHaveLength(0);
+});
+
+it.each([
+  ['同一编号', '把第1条截止改为后天', '1', false],
+  ['同对象的清单称呼', '把其中个人清单那条截止改为后天', '个人清单', false],
+  ['不同编号', '把第2条截止改为后天', '2', true],
+])('在接纳前核对同一送达原列表里的两笔改期 %s', async (_, second, selector, distinct) => {
+  const list = '列出我的待办', first = '把第1条截止改到明天', message = first + '，再' + second;
+  const { f, route } = await pilot(list);
+  const native = ['todo-first', ...(distinct ? ['todo-second'] : [])];
+  const original = native.map((guid, index) => ({ guid, summary:`原待办${index + 1}`, tasklistId:'list_personal', status:'open',
+    members:[{ id:'owner', type:'user', role:'assignee' }], creator:{ id:'owner', type:'user' } }));
+  await writeFile(join(f.root, 'lark-stub.json.tasks.jsonl'), original.map(row => JSON.stringify(row)).join('\n') + '\n');
+  const [listed] = await route([todoItem(list)], [{ quote:list, line:'原待办列表' }]);
+  expect(listed.outcome).toBe('accepted');
+  f.endTurn(1, [EVENT_E], '已接单。');
+  await until(async () => (await f.outbox()).some(row => row.key === `reply:${EVENT_E}:1`), '原查询接纳回执');
+  await until(() => f.agents.has(listed.workId), '原查询 Worker 启动');
+  const worker = f.agents.get(listed.workId);
+  await f.rt.workerActions.run({ action:'task_list' }, worker);
+  const delivered = await f.finishWork(listed.workId);
+  expect(delivered).toBeTruthy();
+
+  const quotes = [first, second];
+  await reply(f, EVENT_F, message, delivered);
+  await handled(f, EVENT_F);
+  const returned = await f.rt.runControl({ action:'handback', text:message, reason:'每项改期需要单独授权。' }, worker);
+  expect(returned.status).toBe('handed_back');
+  await f.finishWork(listed.workId);
+  await until(async () => {
+    const row = await f.rt.repos.inbox.get(EVENT_F);
+    return row?.status === 'admitted' && f.prompts.some(prompt => prompt.requestId === row.request_id);
+  }, '原待办补充回到本人入口');
+  f.rt.interpretRequirement = async () => JSON.stringify({ items:quotes.map((quote, index) => ({
+    quote, kind:'todo_write', write:{ action:'task_update', selector:index ? selector : '1', deadline:index ? '后天' : '明天' },
+  })) });
+  const { call } = await leadTurn(f, 2, EVENT_F);
+  const result = await call('pa24_route', { items:quotes.map(todoItem), decisions:quotes.map(quote => decision(quote, 'task_update')) });
+  expect(result.isError, JSON.stringify(result)).not.toBe(true);
+  const operations = () => f.rows("select id from pa24.action_operation where action='task.update'");
+  const writes = async () => (await f.larkCalls()).filter(({ args }) => args[0] === 'task' && args[2] === 'patch');
+  if (!distinct) {
+    expect(result.value.results).toMatchObject(quotes.map(quote => ({ quote, outcome:'refused', reason:expect.stringContaining('同一条原待办') })));
+    expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(1);
+    expect(await operations()).toEqual([]);
+    expect(await writes()).toEqual([]);
+    return;
+  }
+  expect(result.value.results.map(row => row.outcome)).toEqual(['accepted', 'accepted']);
+  const updated = [];
+  for (const { workId } of result.value.results) {
+    await until(() => f.agents.has(workId), '分别启动原待办的改期 Worker');
+    updated.push(await f.rt.workerActions.run({ action:'task_update' }, f.agents.get(workId)));
+  }
+  expect(updated.map(row => row.guid).sort()).toEqual(native);
+  expect(updated.map(row => row.verification.state)).toEqual(['verified', 'verified']);
+  expect(await operations()).toHaveLength(2);
+  expect(await writes()).toHaveLength(2);
 });
 
 it('日程和待办按各自的原话选择目标，待办正文不改变日程', async () => {

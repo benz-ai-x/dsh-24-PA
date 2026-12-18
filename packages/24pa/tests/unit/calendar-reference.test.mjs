@@ -92,6 +92,44 @@ it('运行结束时未读的补充由系统自动交回，原交办已完成仍�
   await expect(calendarReference(context, trigger)).resolves.toMatchObject({ workId: original.workId, eventId: original.write.eventId });
 });
 
+it.each([
+  [move, 'calendar_update', 'patch'],
+  ['提醒改为提前十分钟', 'calendar_reminders', 'patch'],
+  ['确认取消这场会议', 'calendar_cancel', 'delete'],
+])('升级前已接纳的原日程 %s 没有标题字段，仍通过重验办理一次', async (followup, action, verb) => {
+  const { f, original, repos } = await received({ followup });
+  await handback(f, original.worker, followup);
+  await f.finishWork(original.workId);
+  const routed = await route(f, 2, 'om_move', followup, action);
+  const [{ workId, outcome }] = routed.value.results;
+  expect(outcome).toBe('accepted');
+  await until(() => f.agents.has(workId), '原授权 Worker 已启动');
+  const { snapshot } = await repos.workMandates.forWork(workId);
+  const current = snapshot.capabilities.find(grant => grant.name === action);
+  expect(current.reference.summary).toBe('项目讨论');
+  const replace = () => f.rows('update pa24.work_mandate set snapshot=$2 where id=$1', [snapshot.id, JSON.stringify(snapshot)]);
+  const write = () => f.rt.workerActions.run({ action }, f.agents.get(workId));
+  const changes = async () => (await f.larkCalls()).filter(({ args }) => args[1] === 'events' && args[2] === verb);
+
+  delete current.reference.summary;
+  await replace();
+  await expect(write()).resolves.toMatchObject({ status:'rejected' });
+  expect(await changes()).toHaveLength(0);
+  delete current.instruction.evidence;
+  const version = current.reference.version;
+  current.reference.version = 'bad-version';
+  await replace();
+  await expect(write()).resolves.toMatchObject({ status:'rejected' });
+  expect(await changes()).toHaveLength(0);
+  current.reference.version = version;
+  await replace();
+
+  const applied = await write();
+  expect(applied).toMatchObject({ eventId:original.write.eventId, verification:{ state:'verified' } });
+  expect((await write()).operationId).toBe(applied.operationId);
+  expect(await changes()).toHaveLength(1);
+});
+
 it('逐次引用改期、改提醒、请求取消，确认后仅删除原对象一次', async () => {
   const { f, context, repos, original } = await received({ finished: true });
   await handback(f, original.worker);

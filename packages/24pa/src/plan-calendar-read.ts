@@ -123,6 +123,8 @@ export function checkWritePartition(parts: readonly Part[], rows: readonly { rol
   const action = part.write?.action;
   if ((action === 'calendar_update' || action === 'calendar_reminders') && parts.some(other =>
     other !== part && other.kind === 'calendar_write' && (!other.write || other.write.action === action))) return clarify();
+  if ((action === 'task_update' || action === 'task_complete') && parts.some(other =>
+    other !== part && other.kind === 'todo_write' && !other.write)) return clarify();
   for (const { owner_intent_ref: ref, role } of rows) {
     const item = business[partFor(parts, ref).kind];
     // A managed Skill is checked against its own declared actions at admission.
@@ -198,10 +200,10 @@ function calendarSource(sources: SourceConfiguration, target: CalendarCreation |
 /** Bind the batch's literal evidence to the existing source and reference
  * lookups. The routing caller still decides which executor has this scope. */
 export async function prepareBatchWrite(write: Write, input: {
-  trigger: TriggerEventRow; sources: SourceConfiguration; basis: OwnerIntentRef; timeZone: string; target?: string;
+  trigger: TriggerEventRow; sources: SourceConfiguration; basis: OwnerIntentRef; parts: readonly Part[]; timeZone: string; target?: string;
   model(system: string, input: string): Promise<string>; check(): Promise<void>;
   calendar?: (trigger: TriggerEventRow) => Promise<CalendarReference>;
-  todo?: (trigger: TriggerEventRow, instruction: TodoInstruction) => Promise<TodoReference>;
+  todo?: (trigger: TriggerEventRow, instruction: TodoInstruction, otherSelectors: readonly string[]) => Promise<TodoReference>;
 }) {
   const { trigger, sources, basis, timeZone, target, model, check } = input;
   const message = trigger.text ?? '';
@@ -210,7 +212,14 @@ export async function prepareBatchWrite(write: Write, input: {
     const todoInstruction = write.action === 'task_create'
       ? await resolvePersonalTodo(model, { message, item: basis.quote, at: trigger.occurred_at, timeZone, sources }, write.task, check)
       : todoChangeInstruction(write.action, basis.quote, trigger.occurred_at, timeZone, trigger.source, write);
-    const todoReference = write.action === 'task_create' ? undefined : await input.todo?.(trigger, todoInstruction);
+    // All changes to the same field must name different objects in the one
+    // delivered result, even if the model splits a correction into two items.
+    const otherSelectors = input.parts.flatMap(part => {
+      const other = part.write;
+      return part.start !== basis.start && (other?.action === 'task_update' || other?.action === 'task_complete') && other.action === write.action
+        ? [todoChangeInstruction(other.action, part.quote, trigger.occurred_at, timeZone, trigger.source, other).selector] : [];
+    });
+    const todoReference = write.action === 'task_create' ? undefined : await input.todo?.(trigger, todoInstruction, otherSelectors);
     if (write.action !== 'task_create' && !todoReference) throw new Error('请引用要变更的那一条待办的回执。');
     const sourceId = todoSource(sources, todoInstruction, todoReference);
     if (target && target !== sourceId) throw new Error('所选清单与本人指定的原待办或创建目标不符。');

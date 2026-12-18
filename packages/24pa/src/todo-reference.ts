@@ -176,7 +176,8 @@ async function deliveredTodo(context: ReferenceContext, { item, identity }: Awai
   return { run, messageId, text: delivery.content.text };
 }
 
-export async function todoReference(context: ReferenceContext, trigger: TriggerEventRow, selector: string): Promise<TodoReference> {
+export async function todoReference(context: ReferenceContext, trigger: TriggerEventRow, selector: string,
+  otherSelectors: readonly string[] = []): Promise<TodoReference> {
   const { repos, config } = context;
   const payload = (await repos.inbox.get(trigger.origin_event_id))?.payload;
   if (trigger.source === 'weixin' && payload?.replyTo === null
@@ -201,7 +202,11 @@ export async function todoReference(context: ReferenceContext, trigger: TriggerE
     : !op || ops.length !== 1 || !('version' in result) || !result.version
       || !isDeepStrictEqual(todoResult({ ...item, active_worker_run_id: run.id }, { operation: op, verification: { state: 'verified' } }), result)) throw uncertain();
   const sources = effectiveSources(config);
-  const chosen = page ? selectTodo(page, selector) : fromOperation(op!, item, mandate, original, selector, sources);
+  const select = (name: string) => page ? selectTodo(page, name) : fromOperation(op!, item, mandate, original, name, sources);
+  const chosen = select(selector);
+  if (otherSelectors.some(other => other === selector || select(other).objectId === chosen.objectId)) {
+    throw new Error('同一条原待办有多项相同范围的变更，请确认最终要办理哪一项。');
+  }
   const target = chosen.sourceTarget;
   if (!/^[a-f0-9]{64}$/.test(chosen.version)) throw uncertain();
   const registration = await verifiedRegistration(context, target);

@@ -34,6 +34,14 @@ it('改期使用新消息的当地日期；不替原日程补造结束时间和�
   expect(() => bindCalendarInstruction(move, { action: move.action, eventId: 'event' })).toThrow();
 });
 
+it('只给星期仍要求明确日期，本人补齐日期后按原工作区时区办理', () => {
+  const structured = time => calendarInstruction('calendar_update', '把这场会议改到' + time, received, zone, 45, source, {
+    write:{ action:'calendar_update', target:'这场会议', time },
+  });
+  expect(() => structured('周五上午十点')).toThrow(/明确.*日期/);
+  expect(structured('2026-12-18上午十点')).toMatchObject({ action:'calendar_update', start:'2026-12-18T02:00:00.000Z', timeZone:zone });
+});
+
 it('当地日期使用日历加法。夏令时空缺先澄清，重叠时沿用宿主取较早时刻', () => {
   const local = (words, time) => calendarInstruction('calendar_update', words, new Date(time), 'America/New_York', null, source);
   expect(() => local('改到明天02:30', '2026-03-08T04:59:55Z')).toThrow(/不存在/);

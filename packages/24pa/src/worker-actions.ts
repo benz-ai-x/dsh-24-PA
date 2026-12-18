@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { localDay } from './calendar-time.js';
 import { bindCalendarInstruction } from './calendar-instruction.js';
-import { calendarGrant, calendarReference } from './calendar-reference.js';
+import { calendarGrant, calendarReference, matchesCalendarReference } from './calendar-reference.js';
 import type { PaConfig } from './config.js';
 import type { PaDb } from './db.js';
 import { desktopGrant, isDesktopWork } from './desktop-work.js';
@@ -120,7 +120,7 @@ export class WorkerActions {
       if (mandate && !isDeepStrictEqual(now, mandate)) throw new ChangedWork();
       if (fixed && trigger) {
         if (fixed.instruction.timeZone !== config.timeZone || !isDeepStrictEqual(trigger, await repos.triggerEvents.get(trigger.id))
-          || (calendar?.reference && !isDeepStrictEqual(calendar.reference, await this.quotedCalendar(trigger)))
+          || (calendar?.reference && !matchesCalendarReference(calendar.reference, await this.quotedCalendar(trigger), !!calendar.instruction.evidence))
           || (todo?.reference && !isDeepStrictEqual(todo.reference,
             await todoReference(this.quotedContext(trigger), trigger, todo.instruction.selector)))) throw new ChangedWork();
       }

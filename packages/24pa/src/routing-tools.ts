@@ -74,7 +74,7 @@ export type RevokeResult =
 export interface RoutingToolHost {
   pilot?(): boolean;
   interpretRequirement(system: string, input: string): Promise<string>;
-  todoReference?(trigger: TriggerEventRow, instruction: TodoInstruction): Promise<TodoReference>;
+  todoReference?(trigger: TriggerEventRow, instruction: TodoInstruction, otherSelectors: readonly string[]): Promise<TodoReference>;
   reference?(trigger: TriggerEventRow): Promise<CalendarReference>;
   entry(): RoutingEntry | null;
   config(): PaConfig | null;
@@ -398,7 +398,7 @@ export class RoutingTools {
           if (!interpreted) throw new Error('请逐项确认每个写动作。');
           const write = checkWritePartition(interpreted.parts, items, intent, raw.domain);
           if (!write || write.action !== raw.action || !executor.actions.includes(write.action)) throw new Error('请明确本项动作、对象、时间和办理范围。');
-          const { domain, sourceId, ...instruction } = await prepareBatchWrite(write, { trigger: event.trigger, sources, basis,
+          const { domain, sourceId, ...instruction } = await prepareBatchWrite(write, { trigger: event.trigger, sources, basis, parts: interpreted.parts,
             timeZone: this.deps.config()!.timeZone, target: targets[raw.domain], model: this.deps.interpretRequirement, check: interpreted.check,
             calendar: this.deps.reference, todo: this.deps.todoReference });
           targets[domain] = sourceId;

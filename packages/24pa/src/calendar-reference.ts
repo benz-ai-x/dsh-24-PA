@@ -86,6 +86,14 @@ async function verifiedTarget(context: Context, item: WorkItemRow, mandate: Work
   return target;
 }
 
+/** Historical grants pinned every object and version field before summaries,
+ * which are also required when present on a structured grant. */
+export function matchesCalendarReference(saved: CalendarReference, current: CalendarReference, structured: boolean): boolean {
+  if (structured || Object.hasOwn(saved, 'summary')) return isDeepStrictEqual(saved, current);
+  const { summary: _display, ...historical } = current;
+  return isDeepStrictEqual(saved, historical);
+}
+
 /** Replayed only from the immutable, successful write and its first verified observation.
  * The writer still has to compare this version to the native object under the calendar lock. */
 export async function calendarReference(context: Context, trigger: TriggerEventRow): Promise<CalendarReference> {
