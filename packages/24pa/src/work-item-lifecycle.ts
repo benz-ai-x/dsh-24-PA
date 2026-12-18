@@ -1,7 +1,8 @@
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import type { WorkItemRepo, WorkItemRow } from './repo/work.js';
 import type { NewOutbox } from './repo/outbox.js';
-import { cutShort, neverRan, workResultDelivery, type WorkCompletion } from './work-completion.js';
+import { cutShort, workResultDelivery, type WorkCompletion } from './work-completion.js';
+import { neverRan } from './launch-recovery.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
 
 /** How a run ended without the owner stopping it: it finished, or it ran out of time. */

@@ -7,11 +7,10 @@ import type { SkillRunRow } from './repo/skill-run.js';
 import { hash } from './util.js';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { submitResumePrompt, admittedInputs, agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource, readHostSession } from './host-turn.js';
+import { submitResumePrompt, admittedInputs, agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource, readHostSession, recoverInputId, recoverInputMarker } from './host-turn.js';
 import { assertActiveSubagentTree, assertDirectChild, assertSubagentAccess, directChild } from './subagent-access.js';
 import type { DispatchBasis } from './dispatch-basis.js';
 import { applicationScope, dispatchedSkillRunHead, routeNoteLine } from './prompts.js';
-import { recoverInputId, recoverInputMarker } from './work-completion.js';
 
 export type { RunInput } from './host.js';
 interface RunAgent extends DshAgent {

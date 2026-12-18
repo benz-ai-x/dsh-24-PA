@@ -36,6 +36,35 @@ export function isDelegatedInputSource(source: { kind?: string; senderSessionId?
   return input === 'start' && source?.kind === 'user';
 }
 
+interface DelegatedInput {
+  content?: ContentBlock[];
+  source?: { kind?: string; senderSessionId?: string };
+}
+
+/** Match the persisted native marker together with the session entitled to relay it. */
+export const executionMarker = (executionId: string): string => `[24PA execution: ${executionId}]`;
+
+/** The caller records the execution intent before sending this block as part of the native input. */
+export function workExecutionContent(executionId: string | null | undefined): ContentBlock {
+  if (!executionId) throw new Error('事项缺少持久执行关联。');
+  return { type: 'text', text: executionMarker(executionId) };
+}
+
+export function isWorkExecutionInput(message: DelegatedInput, executionId: string,
+  scope: { input: 'start' | 'followup'; parentSessionId: string }): boolean {
+  return !!message.content?.some(block => block.type === 'text' && block.text === executionMarker(executionId))
+    && isDelegatedInputSource(message.source, scope.input, scope.parentSessionId);
+}
+
+/** A recovery wake sent by the parent carries only the native identifier of an input the host already holds. */
+export const recoverInputMarker = (id: string) => `[24PA recover input: ${id}]`;
+
+export function recoverInputId(message: DelegatedInput, parentSessionId: string): string | null {
+  const body = agentRelayBody(message, parentSessionId);
+  const text = body?.length === 1 && body[0]?.type === 'text' ? body[0].text : undefined;
+  return typeof text === 'string' ? /^\[24PA recover input: ([^\]\r\n]+)\]$/.exec(text)?.[1] ?? null : null;
+}
+
 /** A message the host's context renderers emit into the queue (workspace instructions, runtime context). */
 export function hostContext(message: { source?: { kind?: string } }): boolean {
   return ['agent-instructions', 'runtime-context'].includes(message.source?.kind ?? '');

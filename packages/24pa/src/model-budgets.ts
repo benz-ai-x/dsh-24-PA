@@ -1,10 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
-import { recoverInputMarker } from './work-completion.js';
 import type { DshAgent, DshContext, DshSession, RunInput, SessionEvent } from './host.js';
 import type { Repos } from './repo.js';
 import type { BudgetOwner, BudgetReleaseRow, WakeFailure } from './repo/model-budget.js';
 import { budgetHash, budgetUsage, type BudgetConfig } from './model-budget.js';
-import { submitResumePrompt, ResumePromptRejected, admittedInputs, agentRelayBody, inputEvidence, readColdHostSession } from './host-turn.js';
+import { submitResumePrompt, ResumePromptRejected, admittedInputs, agentRelayBody, inputEvidence, readColdHostSession, recoverInputMarker } from './host-turn.js';
 import { toolStateForResume, canFinishDispatchedStep, budgetBlockKey } from './run-control.js';
 import type { WorkspaceExecution } from './workspace-execution.js';
 import { directChild } from './subagent-access.js';

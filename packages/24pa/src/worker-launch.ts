@@ -6,7 +6,7 @@ import { WORKER_CONTRACTS, type RoleRegistry } from './roles.js';
 import { assertDirectChild, directChild } from './subagent-access.js';
 import type { DispatchBasis } from './dispatch-basis.js';
 import { workOwnerInputPrompt } from './work-owner-input.js';
-import { workExecutionContent, recoverInputMarker } from './work-completion.js';
+import { workExecutionContent, recoverInputMarker } from './host-turn.js';
 import { WORKER_PROMPTS, workerPersonaFor, workerStartPrompt, dispatchedWorkerStartPrompt, WORKER_RUN_GUIDANCE } from './prompts.js';
 import { assertToolDeclaration } from './skills.js';
 import { nowIso } from './util.js';
@@ -37,7 +37,7 @@ export class WorkerLaunch {
 
   private executionPrompt(item: WorkItemRow, content: ContentBlock[], hasOwnerWords = false): ContentBlock[] {
     const includeOwner = !hasOwnerWords && ['calendar', 'reminders'].includes(item.role);
-    return [...content, ...(includeOwner ? [{ type: 'text', text: workOwnerInputPrompt(item.execution_scope?.ownerInput) }] : []), workExecutionContent(item)];
+    return [...content, ...(includeOwner ? [{ type: 'text', text: workOwnerInputPrompt(item.execution_scope?.ownerInput) }] : []), workExecutionContent(item.execution_id)];
   }
 
   async selectedSkill(item: WorkItemRow): Promise<{ name: string; content: string } | null> {

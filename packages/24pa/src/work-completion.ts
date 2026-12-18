@@ -1,6 +1,6 @@
 import type { ContentBlock, DshContext, DshSession, RunInput, SessionEvent } from './host.js';
-import { admittedInputs, agentRelayBody, canReadDrainedSession, consumedTurn, isDelegatedInputSource, readHostSession, readPersistedSession } from './host-turn.js';
-import type { WorkExecutionScope, WorkItemRow } from './repo/work.js';
+import { admittedInputs, canReadDrainedSession, consumedTurn, isWorkExecutionInput, recoverInputId, readHostSession, readPersistedSession } from './host-turn.js';
+import type { WorkItemRow } from './repo/work.js';
 import type { LaunchIntent, LaunchRead } from './run-admission.js';
 import { sessionUntouched } from './launch-recovery.js';
 import type { NewOutbox } from './repo/outbox.js';
@@ -30,43 +30,6 @@ export function dispatchedResult(item: WorkItemRow, result: { failed: boolean; o
   if (!item.decision_id) return null;
   if (!result.failed && !result.output.trim()) return null;
   return workResultDelivery(item, { failed: result.failed, output: result.output, dedupKey: result.key });
-}
-
-/** The text of an execution input's marker block; ownership is decided by
- *  comparing against exactly this. */
-export function executionMarker(executionId: string): string {
-  return `[24PA execution: ${executionId}]`;
-}
-
-/** The marker is part of the exact native input, not assistant output. The
- * durable intent is committed before sending it; a returned messageId alone
- * would leave a crash window between native acceptance and the DB receipt. */
-export function workExecutionContent(item: WorkItemRow): ContentBlock {
-  if (!item.execution_id) throw new Error('事项缺少持久执行关联。');
-  return { type: 'text', text: executionMarker(item.execution_id) };
-}
-
-/** The text of the plugin's own recovery wake after a restart: it names, by native id, an input the host already
- *  holds, and carries no instruction of its own. */
-export const recoverInputMarker = (id: string) => `[24PA recover input: ${id}]`;
-
-/** The input a host message names as a recovery wake, or null when it is none: it came from the session that asked
- *  for the run, and its whole content is the one marker. */
-export function recoverInputId(message: { content?: ContentBlock[]; source?: { kind?: string; senderSessionId?: string } }, parentSessionId: string): string | null {
-  const body = agentRelayBody(message, parentSessionId);
-  const text = body?.length === 1 && body[0]?.type === 'text' ? body[0].text : undefined;
-  return typeof text === 'string' ? /^\[24PA recover input: ([^\]\r\n]+)\]$/.exec(text)?.[1] ?? null : null;
-}
-
-/** Whether a host message is one of a work item's execution inputs: it carries
- *  the execution marker from an origin the scope accepts. */
-export function isWorkExecutionInput(
-  message: { content?: ContentBlock[]; source?: { kind?: string; senderSessionId?: string } },
-  executionId: string,
-  scope: Pick<WorkExecutionScope, 'input' | 'parentSessionId'>,
-): boolean {
-  return !!message.content?.some(block => block.type === 'text' && block.text === executionMarker(executionId))
-    && isDelegatedInputSource(message.source, scope.input, scope.parentSessionId);
 }
 
 /** The persisted session and the host's exact inputs carrying this launch's marker. */
@@ -107,10 +70,6 @@ export type WorkCompletion =
  *  anything, a turn a lost process left open, or a turn a stop aborted. None says how the work stood. */
 export const cutShort = (evidence: WorkCompletion): boolean =>
   evidence.kind === 'pending' || (evidence.kind === 'unproven' && evidence.interrupted === true) || (evidence.kind === 'complete' && evidence.cutOff === true);
-
-/** What a restart finds of a run whose session the host kept none of: nothing of it can have run, so where nothing
- *  else of it is on record its work is started again, not gone on with (#346). */
-export const neverRan = (evidence: WorkCompletion): boolean => evidence.kind === 'unproven' && evidence.absent === true;
 
 /** The end of a turn cut short before it could finish: the host's closing, as it restores a session, of a turn a
  *  lost process left open, or the abort of the plugin's own going away. */
