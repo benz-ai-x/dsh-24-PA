@@ -33,6 +33,7 @@
     "prepare": "node scripts/link-peer.mjs"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-skill": "0.3.0-rc.1",
     "@js-temporal/polyfill": "0.5.1",
     "@larksuiteoapi/node-sdk": "1.74.0",
     "pg": "8.23.1",
@@ -64,7 +65,11 @@
     }
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-client-ui-connector-account": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-mcp-manager": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-package-manifest": "0.3.0-rc.1",
     "@deepseek-ai/dsh-session-data-persisted": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-subprocess": "0.3.0-rc.1",
     "@deepseek-ai/dsh-web-app": "0.3.0-rc.1",
     "@types/node": "^22.10.0",
     "@types/pg": "8.11.10",

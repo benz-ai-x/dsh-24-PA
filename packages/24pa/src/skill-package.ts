@@ -3,6 +3,7 @@ import { crc32 } from 'node:zlib';
 import { constants } from 'node:fs';
 import { open, readdir, lstat, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { isSkillName } from '@deepseek-ai/dsh-skill';
 import { parseDocument } from 'yaml';
 import { fromBuffer, type ZipFile, type Entry } from 'yauzl';
 import { ZipFile as ZipWriter } from 'yazl';
@@ -23,7 +24,6 @@ export interface SkillContract {
   dependencies?: { resources?: string[]; commands?: string[]; environment?: string[] };
 }
 export const skillHash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
-const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const PATH_SECRET = /(^|\/)(?:\.env(?:\.|$)|\.(?:git|24pa|dsh)(?:\/|$)|(?:credentials?|secrets?|tokens?)(?:[./]|$)|id_(?:rsa|ed25519)(?:[./]|$)|.*\.(?:pem|p12|pfx|key)$)/i;
 const SECRET_VALUE = /-----BEGIN (?:[A-Z ]*PRIVATE KEY)-----|(?:sk-[A-Za-z0-9_-]{24,}|AKIA[A-Z0-9]{16})/;
 const SECRET_KEY = /^(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|private[_-]?key)$/i;
@@ -59,7 +59,7 @@ export function parseSkillMarkdown(markdown: string): SkillDefinitionLike {
   const data: unknown = document.toJS({ maxAliasCount: 0 });
   if (!object(data)) throw new Error('Skill 元数据须为字段映射。');
   inspectMetadata(data);
-  if (typeof data.name !== 'string' || data.name.length > 80 || !NAME.test(data.name)) throw new Error('Skill name 须为不超过 80 字符的小写英文、数字与连字符。');
+  if (typeof data.name !== 'string' || data.name.length > 80 || !isSkillName(data.name)) throw new Error('Skill name 须为不超过 80 字符的小写英文、数字与连字符。');
   if (typeof data.description !== 'string' || !data.description.trim() || data.description.length > 2000) throw new Error('Skill description 须为 1–2000 字符。');
   for (const field of ['disable-model-invocation', 'user-invocable']) if (data[field] !== undefined && typeof data[field] !== 'boolean') throw new Error(`${field} 须为布尔值。`);
   if (data.metadata !== undefined && !object(data.metadata)) throw new Error('metadata 须为字段映射。');

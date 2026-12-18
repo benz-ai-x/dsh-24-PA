@@ -65,6 +65,18 @@ describe('Skill 包边界', () => {
     expect(await importSkillPackage('skill.md', Buffer.from(md))).toEqual(makeSkillPackage([file('SKILL.md', md)]));
   });
 
+  it('导入保留官方名称语法及原有的类型和 80 字符上限', async () => {
+    const markdown = name => '---\n' + JSON.stringify({ name, description: '兼容旧包' }) + '\n---\n原始正文';
+    for (const name of ['legacy-23', 'x'.repeat(80)]) {
+      const source = markdown(name);
+      const restored = await importSkillPackage('legacy.md', Buffer.from(source));
+      expect(parseSkillMarkdown(readSkillFile(restored, 'SKILL.md').toString()).name).toBe(name);
+    }
+    for (const name of ['', 'x--y', 'Legacy', 'x'.repeat(81), 23, null]) {
+      expect(() => parseSkillMarkdown(markdown(name))).toThrow(/Skill name/);
+    }
+  });
+
   it('包清单只暴露真实路径、大小和 SHA-256，文本与空文件预览不携带 Base64', () => {
     const pkg = makeSkillPackage([file('SKILL.md', md), file('references/中文.txt', '甲乙丙'), file('empty.txt', Buffer.alloc(0))]);
     const manifest = skillPackageManifest(pkg);

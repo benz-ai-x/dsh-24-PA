@@ -8,9 +8,11 @@
 
 import { randomUUID } from 'node:crypto';
 import type {
-  ConnectorAccountButton, ConnectorAccountCopy, ConnectorAccountDisplay, ConnectorAccountOperation, ConnectorOperation,
-  ConnectorOperationResult, ConnectorAccountsService, ConnectorAccountSource, ConnectorAccountView, LocalizedText,
-} from './host.js';
+  ConnectorAccountButton, ConnectorAccountCopy, ConnectorAccountDisplay, ConnectorAccountOperation,
+  ConnectorAccountSource, ConnectorAccountView, ConnectorOperation, ConnectorOperationId, ConnectorOperationResult,
+} from '@deepseek-ai/dsh-client-ui-connector-account/types';
+import type { LocalizedText } from '@deepseek-ai/dsh-package-manifest';
+import type { ConnectorAccountsService } from './host.js';
 import type { AccessDiagnostics } from './feishu.js';
 import type { WecomDiagnostics } from './wecom-channels.js';
 import type { PaRuntime } from './runtime.js';
@@ -45,7 +47,7 @@ export type AccessAccount =
 
 /** The one operation a page button starts: the read-only check. */
 type AccessOperation = 'inspect';
-type View = ConnectorAccountView<AccessAccount, AccessOperation>;
+type View = ConnectorAccountView<AccessAccount, AccessOperation, 'checking'>;
 type TextKey =
   | 'title' | 'hint' | 'action.inspect' | 'status.checking' | 'status.failed' | 'status.unbound' | 'status.demo' | 'status.unchecked'
   | 'status.attention' | 'status.attention.one' | 'status.ready' | 'badge.attention' | 'badge.ready' | 'detail.unchecked' | 'detail.unbound' | 'detail.incomplete'
@@ -249,8 +251,8 @@ export function presentAccess(view: View): ConnectorAccountDisplay {
  * with the host's page registry directly; the CLI account service would also put this plugin's lark-cli path into every
  * session's context, which is the official Feishu plugin's to state.
  */
-export class AccessAccountSource implements ConnectorAccountSource<AccessAccount, AccessOperation> {
-  private operation: ConnectorOperation<AccessOperation> | undefined;
+export class AccessAccountSource implements ConnectorAccountSource<View> {
+  private operation: ConnectorOperation<AccessOperation, 'checking'> | undefined;
   private result: ConnectorOperationResult<AccessOperation> | undefined;
   private inflight: Promise<void> | null = null;
   private readonly listeners = new Set<() => void>();
@@ -273,10 +275,10 @@ export class AccessAccountSource implements ConnectorAccountSource<AccessAccount
   refresh(): void {}
 
   /** The owner's read-only check, one at a time; the page follows it by the returned id. */
-  start(kind: AccessOperation): string {
+  start(kind: AccessOperation): ConnectorOperationId {
     if (kind !== 'inspect') throw new Error(`pa24: the access block has no operation "${kind}"`);
     if (this.operation) throw new Error('pa24: an access check is already running');
-    const id = randomUUID();
+    const id = randomUUID() as ConnectorOperationId;
     this.operation = { id, kind, phase: 'checking', cancellable: false };
     this.result = undefined;
     this.inflight = this.execute(id);
@@ -298,7 +300,7 @@ export class AccessAccountSource implements ConnectorAccountSource<AccessAccount
     this.listeners.clear();
   }
 
-  private async execute(id: string): Promise<void> {
+  private async execute(id: ConnectorOperationId): Promise<void> {
     let outcome: ConnectorOperationResult<AccessOperation>['outcome'] = 'succeeded';
     try {
       await this.runtime.checkSwitchedOnAccess();

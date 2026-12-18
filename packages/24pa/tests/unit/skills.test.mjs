@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { Context } from '@deepseek-ai/cordis';
+import { SkillRegistry } from '@deepseek-ai/dsh-skill';
 import { SkillCatalog, BUILTIN_TASK_SKILLS } from '../../lib/skills.js';
 
 describe('F40：任务 skill 目录', () => {
@@ -21,6 +23,37 @@ describe('F40：任务 skill 目录', () => {
     expect((await catalog.find('digest-morning'))?.kind).toBe('morning');
     expect(await catalog.find('nope')).toBeNull();
     expect(await catalog.content('digest-morning')).toContain('事实');
+  });
+
+  it('按原顺序向真实宿主登记内置件，保留副本、同名处理和卸载', async () => {
+    const host = new Context();
+    await host.plugin(SkillRegistry);
+    const registrations = [], dispose = [];
+    const registry = { register(skill) { registrations.push(skill); dispose.push(host.skills.register(skill)); } };
+    const catalog = new SkillCatalog(registry, () => null, file => '# 本地接入指南 ' + file);
+    try {
+      catalog.registerBuiltins();
+      const names = registrations.map(skill => skill.name);
+      expect(names).toEqual([
+        'daily-planning', 'daily-review', ...BUILTIN_TASK_SKILLS.map(skill => skill.name),
+        ...catalog.builtinAll().filter(skill => skill.name.startsWith('worker-persona-')).map(skill => skill.name),
+        'feishu-setup-flow', 'wecom-setup-flow',
+      ]);
+      expect(registrations.map(skill => Object.keys(skill))).toEqual(
+        names.map(() => ['name', 'description', 'whenToUse', 'content', 'source', 'metadata']),
+      );
+      const registered = await host.skills.get('daily-planning');
+      expect(registered).toMatchObject({ name: 'daily-planning', source: 'runtime', provider: 'runtime', metadata: { track: 'agent' } });
+      const withdrawDuplicate = host.skills.register({ ...registrations[0], content: 'duplicate' });
+      expect((await host.skills.get('daily-planning')).content).toBe(registered.content);
+      withdrawDuplicate();
+      expect(await host.skills.get('daily-planning')).toEqual(registered);
+      registrations[0].metadata.track = 'template';
+      expect(catalog.builtinAll()[0].metadata.track).toBe('agent');
+    } finally {
+      for (const withdraw of dispose.reverse()) withdraw();
+    }
+    expect(await host.skills.list()).toEqual([]);
   });
 
   it('宿主完整定义决定来源与执行轨；读取失败的条目不进入可绑定目录', async () => {
