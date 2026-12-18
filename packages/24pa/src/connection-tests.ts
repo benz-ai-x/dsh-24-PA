@@ -1,9 +1,9 @@
+import { formatLocalWallTime } from './calendar-time.js';
 import type { PaConfig } from './config.js';
 import type { SourceRegistry, SourceTarget, SourceIdentity } from './source-registry.js';
 import { effectiveSources } from './source-config.js';
 import type { HealthRepo } from './repo/health.js';
 import { hash, jsonFingerprint } from './util.js';
-import { wecomWallTime } from './wecom.js';
 import { redactDiagnostic } from './diagnostic-redaction.js';
 import type { WorkspaceExecution } from './workspace-execution.js';
 
@@ -153,7 +153,7 @@ export class ConnectionTests {
           '--data', JSON.stringify({ summary: title, start_time: time(start), end_time: time(end), reminders: [] })])).data;
         nativeId = raw?.event?.event_id ?? raw?.event_id;
       } else {
-        raw = (await this.deps.wecom(['calendar', 'schedules', 'create', '--subject', title, '--begin-time', wecomWallTime(start, timeZone), '--end-time', wecomWallTime(end, timeZone),
+        raw = (await this.deps.wecom(['calendar', 'schedules', 'create', '--subject', title, '--begin-time', formatLocalWallTime(start, timeZone), '--end-time', formatLocalWallTime(end, timeZone),
           '--timezone', JSON.stringify({ timezone_id: timeZone }), '--reminders', JSON.stringify({ is_remind: false, reminder_time: [] })])).data;
         nativeId = raw?.schedule_id;
       }

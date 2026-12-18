@@ -1,9 +1,9 @@
+import { formatLocalWallTime } from '../../lib/calendar-time.js';
 import { afterEach, expect, it } from 'vitest';
 import { chmod } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
 import { apply } from '../../lib/tools.js';
-import { wecomWallTime } from '../../lib/wecom.js';
 import { fixture, join, readFile, writeFile } from '../helpers/runtime.mjs';
 import { installToolRuntime, executeTool } from '../helpers/tool-runtime.mjs';
 
@@ -48,7 +48,7 @@ it('核验前后均能从同一日程交办列举来源并继续读取，失效�
   expect(entry(await f.call())).toMatchObject({ previousCheckAt: proof.checkedAt, status: 'verified', evidence: proof });
   expect(await f.calls()).toBe(before);
 
-  const now = Date.now(), wall = minutes => wecomWallTime(new Date(now + minutes * 60000), 'Asia/Shanghai');
+  const now = Date.now(), wall = minutes => formatLocalWallTime(new Date(now + minutes * 60000), 'Asia/Shanghai');
   await writeFile(f.state + '.schedules.jsonl', JSON.stringify({ schedule_id: 's1', subject: '设计评审',
     begin_time: wall(3), end_time: wall(33), attendees: [], timezone: { timezone_id: 'Asia/Shanghai' } }) + '\n');
   const window = { action: 'calendar_query', sourceId: id, from: new Date(now).toISOString(), to: new Date(now + 3600000).toISOString() };

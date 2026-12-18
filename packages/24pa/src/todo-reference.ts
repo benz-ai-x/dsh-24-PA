@@ -1,3 +1,4 @@
+import { formatLocalWallTime } from './calendar-time.js';
 import { isDeepStrictEqual } from 'node:util';
 import { matchesOperationSource } from './ontology-sources.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
@@ -11,7 +12,6 @@ import { jsonFingerprint } from './util.js';
 import { bindTodoInstruction, matchesTodoCreation, todoInstruction, type TodoInstruction } from './todo-instruction.js';
 import { selectTodo, todoLine, todoLocator, todoPeople, type TodoPage } from './todo-page.js';
 import { todoPlatform } from './todo-selector.js';
-import { wecomWallTime } from './wecom.js';
 import { authorizeWorkAction, matchesOwnerEvidence } from './work-authorization.js';
 import { quotedWork, singleWrite, verifiedRegistration, type ReferenceContext } from './work-reference.js';
 import { WeixinReference } from './weixin-reference.js';
@@ -66,7 +66,7 @@ export function todoResult(item: WorkItemRow, evidence: { page: TodoPage } | { o
   const checked = verification && typeof verification === 'object' && 'state' in verification ? verification.state : null;
   const verified = status === 'succeeded' && !!read && checked === 'verified';
   const deadline = read?.dueHasTime && read.dueAt
-    ? `${wecomWallTime(new Date(read.dueAt), params.timeZone)} ${params.timeZone}` : read?.dueDate ?? '未设置';
+    ? `${formatLocalWallTime(new Date(read.dueAt), params.timeZone)} ${params.timeZone}` : read?.dueDate ?? '未设置';
   const state = read?.status === 'completed' ? '已完成' :
     ['completed', 'finished'].includes(read?.ownerStatus ?? '') ? '本人份额已完成，整项仍未完成' : '未完成';
   const lines = [todoHeading(evidence.operation)];

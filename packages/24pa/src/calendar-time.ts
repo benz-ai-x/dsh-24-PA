@@ -26,3 +26,14 @@ export function localInstant(date: string, time: string, timeZone: string): Date
 export function absoluteInstant(input: unknown): Date {
   return new Date(Temporal.Instant.from(String(input ?? '')).epochMilliseconds);
 }
+
+/** Format an instant in a workspace's local clock, with midnight as 00:00:00. */
+export function formatLocalWallTime(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day} ${values.hour}:${values.minute}:${values.second ?? '00'}`;
+}

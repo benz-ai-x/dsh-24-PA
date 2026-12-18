@@ -1,3 +1,4 @@
+import { formatLocalWallTime } from './calendar-time.js';
 import { Temporal } from '@js-temporal/polyfill';
 import { todoObservation, todoReadbackIssue } from './source-todo-version.js';
 import type { TodoProof, WriteGuard } from './source-write-proof.js';
@@ -12,7 +13,6 @@ import type { ExternalOperations } from './external-operations.js';
 import { isCandidateOperation } from './candidate-target.js';
 import { isDeepStrictEqual } from 'node:util';
 import { hash, jsonFingerprint, sortedJson, text } from './util.js';
-import { wecomWallTime } from './wecom.js';
 import { taskFingerprint } from './task-lifecycle.js';
 import { desktopTodoAllowed, isDesktopWork } from './desktop-work.js';
 
@@ -521,7 +521,7 @@ export class SourceTodoWrites {
     const value = params.values, body: Record<string, any> = kind === 'create' ? {} : { todo_id: params.guid };
     if (value.summary !== undefined) body.title = value.summary;
     if (value.description !== undefined) body.description = value.description;
-    if (value.due?.dueAt || value.due?.dueDate) body.deadline = { type: value.due.dueHasTime ? 'datetime' : 'date', value: value.due.dueHasTime ? wecomWallTime(new Date(value.due.dueAt), params.timeZone) : value.due.dueDate };
+    if (value.due?.dueAt || value.due?.dueDate) body.deadline = { type: value.due.dueHasTime ? 'datetime' : 'date', value: value.due.dueHasTime ? formatLocalWallTime(new Date(value.due.dueAt), params.timeZone) : value.due.dueDate };
     if (kind === 'create') body.follower_ids = value.assigneeIds;
     if (kind === 'assign') body.followers = [...new Set([...(params.before.body.native?.followers ?? []).map((person: any) => person.userid), ...value.assigneeIds])].map(userid => ({ userid }));
     if (kind === 'complete') body.finished_all = params.effect === 'whole';

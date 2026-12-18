@@ -8,9 +8,8 @@ import type { Repos, WorkItemRow, ActionOperationRow } from './repo.js';
 import type { ObservedSourceItem } from './repo/source-projection.js';
 import type { ExternalOperations } from './external-operations.js';
 import { isCandidateOperation, candidateCreation } from './candidate-target.js';
-import { absoluteInstant } from './calendar-time.js';
+import { formatLocalWallTime, absoluteInstant } from './calendar-time.js';
 import { hash, jsonFingerprint, sortedJson, text } from './util.js';
-import { wecomWallTime } from './wecom.js';
 import { wecomRepeatRule } from './wecom-channels.js';
 import { mapRemoteEvent } from './feishu-channels.js';
 import { sameCalendarTarget } from './source-calendar-intent.js';
@@ -457,15 +456,15 @@ export class SourceCalendarWrites {
     if (target.platform === 'wecom') {
       if (kind !== 'create') {
         const repeat_mod = params.repeatScope ? { repeat_edit_type: { this: 'this_only', future: 'this_and_future', all: 'all' }[params.repeatScope as 'this' | 'future' | 'all'],
-          ...(params.instanceStart ? { repeat_event_time: wecomWallTime(new Date(params.instanceStart), params.timeZone) } : {}) } : undefined;
+          ...(params.instanceStart ? { repeat_event_time: formatLocalWallTime(new Date(params.instanceStart), params.timeZone) } : {}) } : undefined;
         const body = { schedule_id: params.eventId, ...(repeat_mod ? { repeat_mod } : {}),
           ...(kind === 'update' ? { ...(params.summary !== undefined ? { subject: params.summary } : {}),
-            ...(params.start ? { begin_time: wecomWallTime(new Date(params.start), params.timeZone) } : {}), ...(params.end ? { end_time: wecomWallTime(new Date(params.end), params.timeZone) } : {}) } : {}) };
+            ...(params.start ? { begin_time: formatLocalWallTime(new Date(params.start), params.timeZone) } : {}), ...(params.end ? { end_time: formatLocalWallTime(new Date(params.end), params.timeZone) } : {}) } : {}) };
         return this.deps.wecom(['calendar', 'schedules', kind === 'cancel' ? 'cancel' : 'update', '--json', JSON.stringify(body)]);
       }
       const repeat = wecomRepeatRule(params.rrule);
       return this.deps.wecom(['calendar', 'schedules', 'create', '--subject', params.summary,
-        '--begin-time', wecomWallTime(new Date(params.start), params.timeZone), '--end-time', wecomWallTime(new Date(params.end), params.timeZone),
+        '--begin-time', formatLocalWallTime(new Date(params.start), params.timeZone), '--end-time', formatLocalWallTime(new Date(params.end), params.timeZone),
         '--timezone', JSON.stringify({ timezone_id: params.timeZone }), '--reminders', JSON.stringify({ is_remind: params.reminderMinutes.length > 0, reminder_time: params.reminderMinutes.map((n: number) => -n * 60) }),
         ...(repeat ? ['--repeat-rule', JSON.stringify(repeat)] : [])]);
     }

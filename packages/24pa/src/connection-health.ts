@@ -1,3 +1,4 @@
+import { formatLocalWallTime } from './calendar-time.js';
 import type { PaConfig } from './config.js';
 import { effectiveSources } from './source-config.js';
 import type { AccessDiagnostics } from './feishu.js';
@@ -6,7 +7,6 @@ import type { SourceRegistry } from './source-registry.js';
 import type { HealthRepo, HealthEvidence, HealthState } from './repo/health.js';
 import type { NewOutbox, OutboxRepo } from './repo/outbox.js';
 import { hash } from './util.js';
-import { wecomWallTime } from './wecom.js';
 import { redactDiagnostic } from './diagnostic-redaction.js';
 
 export const HEALTH_SCOPES = ['workspace', 'feishu', 'wecom', 'sources', 'materials', 'memory', 'skills', 'plans', 'models', 'voice', 'backup'] as const;
@@ -145,7 +145,7 @@ export class ConnectionHealth {
         await repo.saveMonitor('wecom', state);
       }
       if (!state.problem) return;
-      const day = wecomWallTime(now, config.timeZone).slice(0, 10);
+      const day = formatLocalWallTime(now, config.timeZone).slice(0, 10);
       if (state.notifiedDay === day) return;
       const silentUntil = await this.deps.silentUntil();
       if (silentUntil && silentUntil > now) { await repo.saveMonitor('wecom', { ...state, silentUntil: silentUntil.toISOString() }); return; }

@@ -1,6 +1,7 @@
+import { formatLocalWallTime } from './calendar-time.js';
 import { calendarDetailsHash } from './source-calendar-version.js';
 import { mapRemoteEvent } from './feishu-channels.js';
-import { wecomParseWallTime, wecomWallTime } from './wecom.js';
+import { wecomParseWallTime } from './wecom.js';
 import type { SourceTarget } from './source-registry.js';
 import type { ObservedSourceItem, SourceObservation, SourceObservationQuery, SourceRoles } from './repo/source-projection.js';
 
@@ -158,7 +159,7 @@ export class SourceCalendarReader {
     if (!(from < to)) throw new Error('企微查询只覆盖当前时间前后 30 天，本时段尚不可核验。');
     if (from !== requestedFrom || to !== requestedTo) reasons.push('企微仅核验当前时间前后 30 天，未覆盖完整请求时段');
     const zone = this.deps.timeZone();
-    const { data } = await this.deps.wecom(['calendar', 'schedules', 'list', '--begin-time', wecomWallTime(new Date(from), zone), '--end-time', wecomWallTime(new Date(to), zone)]);
+    const { data } = await this.deps.wecom(['calendar', 'schedules', 'list', '--begin-time', formatLocalWallTime(new Date(from), zone), '--end-time', formatLocalWallTime(new Date(to), zone)]);
     // CLI 1.3.4 omits schedule_list when the window holds no schedule and
     // reports the zero count alone. Only that shape is an empty window; any
     // other missing array is a list that could not be read.

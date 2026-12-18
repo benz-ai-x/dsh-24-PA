@@ -1,3 +1,4 @@
+import { formatLocalWallTime } from './calendar-time.js';
 import { sourceObjectId, sourceIdentityKey } from './source-config.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { ObservedSourceItem, SourceMembershipRow, SourceRoles } from './repo/source-projection.js';
@@ -7,7 +8,6 @@ import type { SourceTodo, TodoRole } from './source-todo.js';
 import { activeTodoPerson, type TodoPerson } from './source-todo-reader.js';
 import { todoObservation } from './source-todo-version.js';
 import { todoPlatform } from './todo-selector.js';
-import { wecomWallTime } from './wecom.js';
 
 // Only this call's reads can lend a version to its page. Partial observations
 // retain older memberships, even when their timestamps happen to coincide.
@@ -80,7 +80,7 @@ export function buildTodoPage(result: Awaited<ReturnType<SourceTodo['query']>>, 
   objects: Map<string, { row: SourceMembershipRow }>, zone: string, args: Record<string, unknown>, paginate: boolean): TodoPage {
   const { complete, fresh, total, hasMore } = result;
   const offset = paginate ? result.offset : 0, limit = paginate ? result.limit : result.tasks.length;
-  const wall = (iso: string) => wecomWallTime(new Date(iso), zone);
+  const wall = (iso: string) => formatLocalWallTime(new Date(iso), zone);
   const filters = [status[String(args.status ?? 'all')], deadline[String(args.deadline ?? 'all')], zone];
   if (args.channel) filters.push(platform[args.channel as SourcePlatform]);
   if (args.query) filters.push(`含「${todoLine(args.query)}」`);

@@ -1,6 +1,7 @@
+import { formatLocalWallTime } from './calendar-time.js';
 import { cliVersion } from './cli-gateway.js';
 import { observeCalendar } from './calendar-observation.js';
-import { type WecomService, wecomActor, runWecomCli, WecomCliError, wecomFailure, wecomRenewalGuide, wecomRenewal, WECOM_SERVICE_NAMES, wecomWallTime, wecomParseWallTime, wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
+import { type WecomService, wecomActor, runWecomCli, WecomCliError, wecomFailure, wecomRenewalGuide, wecomRenewal, WECOM_SERVICE_NAMES, wecomParseWallTime, wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
 import { text, nowIso, isoDate, parseDue } from './util.js';
 import { taskPlanKey, saveTaskObservation } from './task-lifecycle.js';
 import { isCandidateOperation } from './candidate-target.js';
@@ -174,7 +175,7 @@ export class WecomChannels {
         const now = Date.now(), horizon = 30 * 86400000;
         if (from.getTime() < now - horizon || to.getTime() > now + horizon) throw new Error('企微查询仅覆盖当前时间前后 30 天，所请求窗口无法完整观察');
         const tz = this.deps.config().timeZone;
-        const { data } = await this.wecomRun(['calendar', 'schedules', 'list', '--begin-time', wecomWallTime(from, tz), '--end-time', wecomWallTime(to, tz)]);
+        const { data } = await this.wecomRun(['calendar', 'schedules', 'list', '--begin-time', formatLocalWallTime(from, tz), '--end-time', formatLocalWallTime(to, tz)]);
         const raw = data?.schedule_list;
         if (!Array.isArray(raw) || !Number.isInteger(data?.schedule_list_count) || data.schedule_list_count !== raw.length || data.has_more === true) throw new Error('企微同步返回形状或数量不完整');
         return raw.map((rawEvent: any) => {
@@ -225,8 +226,8 @@ export class WecomChannels {
           const { data } = await this.deps.external.perform(staged.row.id, () => this.wecomRun([
             'calendar', 'schedules', 'create',
             '--subject', `[24PA] ${summary}`,
-            '--begin-time', wecomWallTime(start!, tz),
-            '--end-time', wecomWallTime(end!, tz),
+            '--begin-time', formatLocalWallTime(start!, tz),
+            '--end-time', formatLocalWallTime(end!, tz),
             '--timezone', JSON.stringify({ timezone_id: tz }),
             '--reminders', JSON.stringify({ is_remind: true, reminder_time: [-300] }),
             ...(repeatRule ? ['--repeat-rule', JSON.stringify(repeatRule)] : []),
@@ -293,7 +294,7 @@ export class WecomChannels {
     try {
       const todoItem: Record<string, unknown> = { title: `[24PA] ${summary}` };
       if (dueAt) {
-        todoItem.deadline = { type: dueHasTime ? 'datetime' : 'date', value: dueHasTime ? wecomWallTime(dueAt, tz) : dueAt.toISOString().slice(0, 10) };
+        todoItem.deadline = { type: dueHasTime ? 'datetime' : 'date', value: dueHasTime ? formatLocalWallTime(dueAt, tz) : dueAt.toISOString().slice(0, 10) };
         todoItem.remind_at_deadline = true;
       }
       const guid = await this.deps.external.perform(staged.row.id, async () => {
@@ -351,7 +352,7 @@ export class WecomChannels {
           if (Number.isNaN(dueAt.getTime()) || dueAt.toISOString().slice(0, 10) !== value) return null;
         } else if (type === 'datetime' && typeof value === 'string') {
           dueAt = wecomObservedWallTime(value, this.deps.config().timeZone, task.due_has_time ? task.due_at : null); dueHasTime = true;
-          if (!dueAt || Number.isNaN(dueAt.getTime()) || wecomWallTime(dueAt, this.deps.config().timeZone) !== value) return null;
+          if (!dueAt || Number.isNaN(dueAt.getTime()) || formatLocalWallTime(dueAt, this.deps.config().timeZone) !== value) return null;
         } else return null;
       }
       return await saveTaskObservation(task, {

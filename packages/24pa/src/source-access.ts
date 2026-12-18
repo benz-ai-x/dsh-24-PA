@@ -1,9 +1,10 @@
+import { formatLocalWallTime } from './calendar-time.js';
 import { feishuCalendarAccess, feishuListAccess } from './feishu-resources.js';
 import { verifiedLarkUser } from './lark.js';
 import type { PaConfig } from './config.js';
 import { SourceError, type SourceRegistration } from './source-config.js';
 import { unknownCapabilities, type SourceEvidence, type SourceIdentity } from './source-registry.js';
-import { wecomActor, wecomTodoListArgs, wecomWallTime } from './wecom.js';
+import { wecomActor, wecomTodoListArgs } from './wecom.js';
 
 interface SourceAccessDeps {
   config(): PaConfig;
@@ -115,7 +116,7 @@ export class SourceAccess {
     if (source.ownerId && source.ownerId !== identity.ownerId) throw new SourceError('企微机器人和授权真人身份未核验一致，请重新检查接入。');
     const now = new Date(), end = new Date(now.getTime() + 60_000), zone = this.deps.config().timeZone;
     const receipt = await this.deps.wecom(source.domain === 'calendar'
-      ? ['calendar', 'schedules', 'list', '--begin-time', wecomWallTime(now, zone), '--end-time', wecomWallTime(end, zone)]
+      ? ['calendar', 'schedules', 'list', '--begin-time', formatLocalWallTime(now, zone), '--end-time', formatLocalWallTime(end, zone)]
       : wecomTodoListArgs(1));
     const actor = wecomActor(receipt.raw);
     if (actor && (actor.ownerId !== identity.ownerId || actor.authority !== identity.authority)) {
