@@ -446,8 +446,8 @@ describeStorage(`original work completion / %s`, storage => {
   it('stop defeats a queued settlement; continuation only accepts the new execution identity', async () => {
     await setup(); const id = await delegate(), remove = await fault('outbox'); end(id);
     await vi.waitFor(async () => expect((await work(id)).progress).toContain('自动重试'));
-    await f.rt.control({ action: 'stop', workId: id }, f.parent); await remove();
-    await f.rt.control({ action: 'continue', workId: id }, f.parent);
+    await f.rt.workControls.tool({ action: 'stop', workId: id }, f.parent); await remove();
+    await f.rt.workControls.tool({ action: 'continue', workId: id }, f.parent);
     const child = f.agents.get(id).session;
     f.rt.onSessionEvent(child, child.ownEvents().at(-1));
     await new Promise(resolve => setTimeout(resolve, 600));
@@ -474,7 +474,7 @@ describeStorage(`original work completion / %s`, storage => {
     await setup(); const id = await delegate(), entered = deferred(), release = deferred();
     const original = f.ctx.sessions.flush;
     vi.spyOn(f.ctx.sessions, 'flush').mockImplementationOnce(async session => { entered.resolve(); await release.promise; return original(session); });
-    end(id); await entered.promise; await f.rt.control({ action: 'stop', workId: id }, f.parent);
+    end(id); await entered.promise; await f.rt.workControls.tool({ action: 'stop', workId: id }, f.parent);
     const b = await f.workspace('b'); let switched = false;
     const switching = f.rt.bind(b).then(() => { switched = true; });
     await new Promise(resolve => setTimeout(resolve, 30)); expect(switched).toBe(false);

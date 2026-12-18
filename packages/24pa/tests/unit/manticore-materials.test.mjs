@@ -124,7 +124,7 @@ describeStorage(`M05 资料草稿、来源、审核及行动 (%s)`, backend => {
     await mutation('check_target', { noteId, versionId, candidateId: id });
     return (await detail(noteId)).candidates.find(row => row.ref.id === id);
   };
-  const submit = extra => f.rt.work({ action: 'note_submit', transcript: '李工完成报告；另行准备资料', summary: '项目纪要', candidates: [{ summary: '准备报告', sourceQuote: '李工完成报告' }, { summary: '准备资料' }], ...extra }, child);
+  const submit = extra => f.rt.workerActions.run({ action: 'note_submit', transcript: '李工完成报告；另行准备资料', summary: '项目纪要', candidates: [{ summary: '准备报告', sourceQuote: '李工完成报告' }, { summary: '准备资料' }], ...extra }, child);
   const decide = async (versionId, action) => {
     const token = (await f.rt.repos.notes.tokensOf(versionId)).find(row => row.action === action).token;
     await f.rt.handwriting.processReviewCard(action + '-' + crypto.randomUUID(), { senderOpenId: 'owner', cardAction: { value: { pa24: 'review', token } } });
@@ -294,15 +294,15 @@ describeStorage(`M05 资料草稿、来源、审核及行动 (%s)`, backend => {
     const version = await f.rt.repos.notes.getVersion(published.versionId); expect(version.doc_snapshot).toContain('听记来源'); expect(version.doc_snapshot).not.toContain('原稿索引');
     expect(noteDerivedContent(version).derivedStatus).toBe('ready');
     if (sqlite) {
-      expect(JSON.stringify(await f.rt.control({ action: 'list' }, remote))).not.toContain(published.workId);
-      await expect(f.rt.control({ action: 'inspect', workId: published.workId }, remote)).rejects.toThrow('事项不存在');
+      expect(JSON.stringify(await f.rt.workControls.tool({ action: 'list' }, remote))).not.toContain(published.workId);
+      await expect(f.rt.workControls.tool({ action: 'inspect', workId: published.workId }, remote)).rejects.toThrow('事项不存在');
       const { reminderId } = await f.rt.notesTool({ action: 'remind', noteId: imported.noteId, inSeconds: 30 }, local);
       const control = { action: 'remind_control', op: 'cancel', reminderId };
       await expect(f.rt.notesTool(control, remote)).rejects.toThrow('本地');
       await expect(f.rt.notesTool({ ...control, noteId: 'N-1' }, remote)).rejects.toThrow('提醒不存在');
       f.rt.config.extraLocalTools = [];
       await expect(f.rt.notesTool(control, local)).rejects.toThrow('来源');
-      await expect(f.rt.control({ action: 'inspect', workId: published.workId }, local)).rejects.toThrow('事项不存在');
+      await expect(f.rt.workControls.tool({ action: 'inspect', workId: published.workId }, local)).rejects.toThrow('事项不存在');
       expect((await f.rt.repos.reviewReminders.get(reminderId)).status).toBe('pending');
       await approve(published.versionId);
       expect((await f.rt.repos.notes.getVersion(published.versionId)).status).toBe('pending_review');
@@ -767,8 +767,8 @@ describeStorage(`M05 资料草稿、来源、审核及行动 (%s)`, backend => {
     expect(run.inputs).toEqual([]); expect(run.calls).toHaveLength(1); expect(run.calls[0].status).toBe('succeeded');
     expect((await f.rt.runHistory.list({ workspaceBinding: binding, workId: result.workId, range: 'all' })).rows).toHaveLength(1);
     expect(f.agents.size).toBe(agents);
-    for (const action of ['continue', 'stop']) await expect(f.rt.control({ action, workId: result.workId }, local)).rejects.toThrow('原资料');
-    await expect(f.rt.changeWork({ workspaceBinding: binding, workId: result.workId, expectedRevision: run.work.revision, requestId: crypto.randomUUID(), op: 'continue', confirm: true, instruction: '继续' })).rejects.toThrow('原资料');
+    for (const action of ['continue', 'stop']) await expect(f.rt.workControls.tool({ action, workId: result.workId }, local)).rejects.toThrow('原资料');
+    await expect(f.rt.workControls.change({ workspaceBinding: binding, workId: result.workId, expectedRevision: run.work.revision, requestId: crypto.randomUUID(), op: 'continue', confirm: true, instruction: '继续' })).rejects.toThrow('原资料');
     const adopt = { versionId: result.versionId, candidateIds: [view.material.draft.candidates[0].id], requestId: 'failed-before-approval' };
     const pending = sqlite && (await detail()).candidates[0];
     if (sqlite) await expect(execute(pending, adopt.requestId)).rejects.toThrow('审核凭证');

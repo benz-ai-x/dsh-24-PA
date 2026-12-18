@@ -142,7 +142,7 @@ it.each(['weekly','daily'])('明确的时区不跟随偏好变动，语音可改
     const read = async () => (await call('morning_read',{itemId})).schedule;
     expect(await read()).toMatchObject({voice:true, timeZone:zone, repeat});
     const edited = await call('edit',{expectedRevision:state.revision,id,patch:{paused:true}});
-    await rt.updateWorkspaceConfig({timeZone:'Asia/Tokyo'});
+    await rt.workspacePreferences.update({timeZone:'Asia/Tokyo'});
     const schedule = await read();
     expect(schedule).toMatchObject({voice:false,timeZone:zone,time:'08:00',repeat});
     await call('morning_save',{itemId,expectedRevision:edited.state.revision,confirm:true,schedule:{...schedule,voice:true}});

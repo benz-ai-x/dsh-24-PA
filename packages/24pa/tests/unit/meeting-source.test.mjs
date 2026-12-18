@@ -29,7 +29,7 @@ beforeEach(async () => {
   await rt.repos.workItems.insert({ id: 'work', role: 'calendar', title: '准备', instruction: '准备', origin: 'feishu', parent_session_id: 'access', child_session_id: 'work', delivery: 'feishu:owner', status: 'running' });
 });
 afterEach(async () => { await rt?.stop(); await rm(root, { recursive: true, force: true }); });
-const build = () => rt.work({ action: 'meeting_prep_build', planId: 'prep' }, { id: 'work' });
+const build = () => rt.workerActions.run({ action: 'meeting_prep_build', planId: 'prep' }, { id: 'work' });
 it('来源观察不完整时准备包不发布；完整同步后可重试同一计划', async () => {
   await rt.repos.calendar.saveSync({ calendar_id: 'original-cal', channel: 'feishu', window_start: event.start_time, window_end: event.end_time, complete: false, lastError: 'partial remote response' });
   expect(await build()).toMatchObject({ skipped: 'source_unknown' }); expect(await rt.repos.outbox.recent()).toHaveLength(0);

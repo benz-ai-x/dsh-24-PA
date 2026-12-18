@@ -330,7 +330,7 @@ describe('主人引用某一项的结果发来补充', () => {
     const { f, workA } = await twoDispatched();
     const result = await f.finishWork(workA);
     const runsBefore = await runsOf(f, workA);
-    await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'tasks'] });
+    await f.rt.workspacePreferences.update({ enabledWorkers: ['memo', 'tasks'] });
     await reply(f, 'om_i_result', F, result);
     await handled(f, 'om_i_result');
     expect(await inboxRow(f, 'om_i_result')).toEqual([{ status: 'rejected', request_id: null, error: expect.stringMatching(/已停用|未启用/) }]);
@@ -434,7 +434,7 @@ describe('主人引用某一项的结果发来补充', () => {
     const SKILL_QUOTE = '把到期待办列出来';
     const f = await routingFixture({ router: true }); cleanup.push(() => f.cleanup());
     const skill = await managedSkill(f.rt.db);
-    await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
+    await f.rt.workspacePreferences.update({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
     await ownerMessage(f, 'om_skill', `查一下明天下午的日程，${SKILL_QUOTE}`);
     const { call } = await leadTurn(f, 1, 'om_skill');
     ok(await call('pa24_route', { items: [{ quote: SKILL_QUOTE, role: 'skill', title: '到期待办' }] }));

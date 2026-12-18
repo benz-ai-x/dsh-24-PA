@@ -40,7 +40,7 @@ describe('执行者交回它办不了的补充（验收 5）', () => {
     const before = await ledgerCounts(f), deliveredBefore = handed(f, workA).length;
     // The action the supplement would take is not this item's to make. Handing the supplement back is not a
     // business action: what refuses the one does not refuse the other.
-    const refused = await f.rt.work({ action: 'calendar_create', summary: '客户日程', start: '2026-12-10T15:00:00+08:00', end: '2026-12-10T16:00:00+08:00' }, workerA);
+    const refused = await f.rt.workerActions.run({ action: 'calendar_create', summary: '客户日程', start: '2026-12-10T15:00:00+08:00', end: '2026-12-10T16:00:00+08:00' }, workerA);
     expect(refused).toMatchObject({ status: 'rejected', businessExecuted: false });
 
     const answer = await f.rt.runControl({ action: 'handback', reason: REASON }, workerA);

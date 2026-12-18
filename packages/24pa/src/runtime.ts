@@ -298,7 +298,7 @@ export class PaRuntime {
   private backupWorkspaceId: string | null = null;
   private lock: HostLock | null = null;
   /** Best-effort usage counters since host start (P39 预算观测). */
-  readonly usage = { modelRequests: 0, notePagesInput: 0, noteCrops: 0 };
+  private readonly usage = { modelRequests: 0, notePagesInput: 0, noteCrops: 0 };
   private db: PaDb | null = null;
   /** Resolved connection used by the active ledger, independent of later env/store edits. */
   private activePostgresDsn: string | null = null;
@@ -329,7 +329,7 @@ export class PaRuntime {
   private localSessionId: string | null = null;
   readonly weixin: WeixinAccess;
   private preparingWorkspace: { routing: boolean; workspace: WorkspaceInfo & { statePath: string }; config: PaConfig; accessSessionId: string; localSessionId: string; sessionNotices: { dedupKey: string; text: string }[]; extraToolResolution?: ExtraTools } | null = null;
-  workspaceChanging = false;
+  private workspaceChanging = false;
 
   private transport: FeishuTransport | null = null;
   private transportError: string | null = null;
@@ -1656,9 +1656,6 @@ export class PaRuntime {
     return secretStatus(this.secretRefs(), this.env, this.secretStore);
   }
 
-  reloadWorkspace() { return this.workspacePreferences.reload(); }
-  updateWorkspaceConfig(...args: Parameters<WorkspacePreferences['update']>) { return this.workspacePreferences.update(...args); }
-  updateWorkspaceSecrets(...args: Parameters<WorkspacePreferences['updateSecrets']>) { return this.workspacePreferences.updateSecrets(...args); }
 
   private async activateSecrets(next: SecretStore): Promise<void> {
     const reconnect = this.transportIdentity(this.config, this.secretStore) !== this.transportIdentity(this.config, next);
@@ -2015,8 +2012,6 @@ export class PaRuntime {
     });
   }
 
-  checkAccess() { return this.connectionDiagnostics.verifyFeishu(); }
-  wecomCheck() { return this.connectionDiagnostics.verifyWecom(); }
 
   // ---- access account on the host's Plugins page (#309) ---------------------
 
@@ -3545,9 +3540,6 @@ export class PaRuntime {
     recheckReceipts: workId => this.operationReceipts.recheck(workId, true),
     stopSkill: (runId, workspaceBinding) => this.skillRuns.stop({ runId, workspaceBinding }),
   });
-  recheckWork(input: Record<string, unknown>) { return this.workControls.recheck(input); }
-  changeWork(input: Record<string, unknown>, requester?: DshAgent) { return this.workControls.change(input, requester); }
-  control(input: Parameters<WorkControls['tool']>[0], agent: DshAgent) { return this.workControls.tool(input, agent); }
 
   private async finishingBudgetStep(runId?: string | null): Promise<boolean> {
     const control = runId ? await this.repos?.runControls.get(runId) : null;
@@ -3581,7 +3573,6 @@ export class PaRuntime {
     dispatch: (handler, args, item, guard) => handler(args, item, this, guard),
   });
 
-  work(input: Record<string, unknown>, agent: DshAgent): Promise<unknown> { return this.workerActions.run(input, agent); }
 
   private entryContext(workspaceId: string) {
     const config = this.config!;

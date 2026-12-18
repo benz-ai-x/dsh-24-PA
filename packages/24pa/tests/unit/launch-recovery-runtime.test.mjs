@@ -304,7 +304,7 @@ describe('启动断点：宿主已收下首条输入，回执没有进账本（�
     // The Worker's tools find the work from the session it was started on again, as from the first one — and so do
     // the budget that belongs to its run and the run journal's gate on the model's requests.
     const session = f.agents.get((await executionOf(f, workA)).child_session_id).session;
-    expect(await f.rt.work({ action: 'no-such-action' }, f.agents.get(session.id))).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'no-such-action' });
+    expect(await f.rt.workerActions.run({ action: 'no-such-action' }, f.agents.get(session.id))).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'no-such-action' });
     expect(await f.rt.modelBudgets.owner(session)).toMatchObject({ runId: (await executionOf(f, workA)).active_worker_run_id, workId: workA, sessionId: session.id, kind: 'worker' });
     expect(await (await gateOf(f, session)).request(async () => 'went on')).toBe('went on');
 
@@ -781,7 +781,7 @@ describe('受管业务 Skill 的启动断点', () => {
   async function skillOpened(options = {}) {
     const f = await routingFixture({ router: true, ...options }); cleanup.push(() => f.cleanup());
     const skill = await managedSkill(f.rt.db);
-    await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
+    await f.rt.workspacePreferences.update({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
     await ownerMessage(f, 'om_skill', MESSAGE);
     const { call } = await leadTurn(f, 1, 'om_skill');
     ok(await call('pa24_route', { items: [{ quote: A, role: 'calendar', title: '日程查询' }, { quote: SKILL_QUOTE, role: 'skill', title: '到期待办' }] }));
@@ -1280,7 +1280,7 @@ describe('缺省路径：隔离入口关着，交办直接启动', () => {
     expect(await results(f)).toEqual([]);
     // The Worker's tools find the work from the session it was started on again, as from the first one.
     const session = f.agents.get(item.child_session_id).session;
-    expect(await f.rt.work({ action: 'no-such-action' }, f.agents.get(session.id))).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'no-such-action' });
+    expect(await f.rt.workerActions.run({ action: 'no-such-action' }, f.agents.get(session.id))).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'no-such-action' });
 
     // The second start's turn ends with the work done: the item settles on it, and its result goes out once.
     await f.finishWork(work, '日程已经查好。');

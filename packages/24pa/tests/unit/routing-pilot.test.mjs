@@ -48,15 +48,15 @@ it('试点只授予一次创建日程。原话、目标与动作固定，不能�
   ]);
   const worker = f.agents.get(result.workId);
   for (const action of ['calendar_update', 'calendar_cancel', 'calendar_reminders', 'meeting_schedule'])
-    expect(await f.rt.work({ action, eventId: 'foreign' }, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
+    expect(await f.rt.workerActions.run({ action, eventId: 'foreign' }, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
   expect(await f.larkCalls()).toHaveLength(0);
   const request = { action: 'calendar_create', summary: '项目讨论', start: mandate.capabilities.find(grant => grant.name === 'calendar_create').instruction.start, reminderMinutes: [30] };
   for (const change of [{ summary: '另一个主题' }, { start: '2000-01-01T00:00:00Z' }, { reminderMinutes: [0] }, { rrule: 'FREQ=DAILY' }])
-    await expect(f.rt.work({ ...request, ...change }, worker)).rejects.toThrow();
+    await expect(f.rt.workerActions.run({ ...request, ...change }, worker)).rejects.toThrow();
   expect(await f.larkCalls()).toHaveLength(0);
-  const first = await f.rt.work(request, worker);
+  const first = await f.rt.workerActions.run(request, worker);
   expect(first).toMatchObject({ operationId: 'granted:' + result.mandateId + ':calendar_create', observation: { reminderMinutes: [30] } });
-  await expect(f.rt.work({ ...request, summary: '另一个主题' }, worker)).rejects.toThrow(/原日程操作/);
+  await expect(f.rt.workerActions.run({ ...request, summary: '另一个主题' }, worker)).rejects.toThrow(/原日程操作/);
   expect(await f.platformEvents()).toHaveLength(1);
   expect((await f.larkCalls()).filter(({ args }) => args[1] === 'events' && args[2] === 'create')).toHaveLength(1);
 });
@@ -244,7 +244,7 @@ it.each(['周会', '碰头会', '星河路演彩排'])('按本人原话新建「
   expect(snapshot.capabilities.filter(grant => grant.effect === 'write')).toMatchObject([{
     instruction: { summary, creation: creation(summary), durationMinutes: 45, defaultDuration: true }, targets: [{ sourceId: 'personal' }],
   }]);
-  const write = await f.rt.work({ action: 'calendar_create' }, f.agents.get(first.workId));
+  const write = await f.rt.workerActions.run({ action: 'calendar_create' }, f.agents.get(first.workId));
   expect(write.verification?.state).toBe('verified');
   expect(await f.platformEvents()).toMatchObject([{ summary, calendar_id: 'cal_private' }]);
   expect(stream).toHaveBeenCalledTimes(1);

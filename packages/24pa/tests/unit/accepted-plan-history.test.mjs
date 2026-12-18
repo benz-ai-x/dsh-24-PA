@@ -39,7 +39,7 @@ async function completed() {
   const sample = await opened();
   const { item, workId, runId } = sample, action = { action: 'accepted_item_evidence' };
   const callId = await f.repos.workerRuns.call(runId, 'pa24_work', action);
-  const value = await f.rt.work(action, f.agents.get(item.child_session_id));
+  const value = await f.rt.workerActions.run(action, f.agents.get(item.child_session_id));
   expect(value.items[1]).toMatchObject({ title: '保密报价', ref: { itemId: 'price-doc-08' } });
   await f.repos.workerRuns.callResult(callId, 'succeeded', { value });
   await f.finishWork(workId);
@@ -146,16 +146,16 @@ describe('采纳计划核对交办的历史可见范围', () => {
       decisions: [{ quote: QUOTE_B, line: QUOTE_B, targets: { todo: list.id } }] });
     const task = await f.repos.workItems.get(routed.value.results[0].workId);
     f.endTurn(1, [EVENT_E], '已接单。');
-    expect((await f.rt.work({ action: 'task_list' }, f.agents.get(task.child_session_id))).fresh).toBe(true);
+    expect((await f.rt.workerActions.run({ action: 'task_list' }, f.agents.get(task.child_session_id))).fresh).toBe(true);
     await f.finishWork(task.id, '已核对清单。');
     await f.repos.workItems.update(task.id, { progress: '保密报价' });
     const parent = f.agents.get(await f.rt.openLocalSession());
     const reader = await f.rt.delegate({ worker: 'calendar', title: '周末安排', instruction: '读取周末计划' }, parent);
-    const context = () => f.rt.work({ action: 'planning_context', date: localDay(new Date(), f.rt.config.timeZone, 7).date }, f.agents.get(reader.workId));
+    const context = () => f.rt.workerActions.run({ action: 'planning_context', date: localDay(new Date(), f.rt.config.timeZone, 7).date }, f.agents.get(reader.workId));
     const before = await context();
     expect(before.plan).toBeNull();
     expect(before.work.find(row => row.id === task.id).progress).toBe('保密报价');
-    await f.rt.updateWorkspaceConfig({ sources: { ...sources, entries: [], defaults: { todo: null, calendar: null } } },
+    await f.rt.workspacePreferences.update({ sources: { ...sources, entries: [], defaults: { todo: null, calendar: null } } },
       f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
     expect((await f.repos.workItems.get(task.id)).mandate_state).toBe('active');
     const binding = { workspaceBinding: f.rt.workspaceBinding };
@@ -176,7 +176,7 @@ describe('采纳计划核对交办的历史可见范围', () => {
     const { workId, workspaceBinding, call } = await completed();
     const control = { op: 'continue', confirm: true, workId, workspaceBinding, requestId: 'test-plan-control-123',
       instruction: '核对保密报价', expectedRevision: (await f.repos.workItems.get(workId)).revision };
-    const first = await f.rt.changeWork(control);
+    const first = await f.rt.workControls.change(control);
     expect(first.work).toMatchObject({ id: workId, status: 'running' });
     await f.finishWork(workId);
     const revoke = '撤回核对成果的授权';
@@ -184,7 +184,7 @@ describe('采纳计划核对交办的历史可见范围', () => {
     const next = await leadTurn(f, 2, EVENT_F);
     const answer = await next.call('pa24_route', { revokes: [{ quote: revoke, workId }] });
     expect(answer.value.revokes[0].outcome).toBe('revoked');
-    const repeated = await f.rt.changeWork(control);
+    const repeated = await f.rt.workControls.change(control);
     expect(repeated.repeated).toBe(true);
     const detail = await call('pa24_jobs', { action: 'inspect', workId });
     expect(detail.value.work.mandate_state).toBe('revoked');

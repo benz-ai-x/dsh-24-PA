@@ -21,9 +21,9 @@ const authorize = rt => rt.taskPlanAccess.authorize({ selectors: {}, delivery: {
 it('健康检查前冻结的企微投递在首次检查、重复检查及重启后均保持有效', async () => {
   const f = await setup(), authorization = await authorize(f.rt);
   await f.rt.taskPlanAccess.verify(authorization);
-  expect((await f.rt.wecomCheck()).identity.state).toBe('ok');
+  expect((await f.rt.connectionDiagnostics.verifyWecom()).identity.state).toBe('ok');
   await f.rt.taskPlanAccess.verify(authorization);
-  expect((await f.rt.wecomCheck()).identity.state).toBe('ok');
+  expect((await f.rt.connectionDiagnostics.verifyWecom()).identity.state).toBe('ok');
   await f.rt.taskPlanAccess.verify(authorization);
   const rt = f.make(); await rt.bind(f.workspace);
   await rt.taskPlanAccess.verify(authorization);
@@ -35,7 +35,7 @@ it('来源先核验即建立稳定身份；换机器人后旧缓存和新投递�
   expect((await f.rt.workspaceSources.registry.list()).entries.find(row => row.id === id).status).toBe('verified');
   const original = await authorize(f.rt);
   await writeFile(f.state, JSON.stringify({ ownerUserid: 'wou_owner', botId: 'other-bot' }));
-  expect((await f.rt.wecomCheck()).identity.state).toBe('error');
+  expect((await f.rt.connectionDiagnostics.verifyWecom()).identity.state).toBe('error');
   expect((await f.rt.workspaceSources.registry.list()).entries.find(row => row.id === id).status).toBe('pending');
   await expect(f.rt.taskPlanAccess.verify(original)).rejects.toThrow(/绑定已改变/);
   await expect(authorize(f.rt)).rejects.toThrow(/绑定已改变/);
@@ -52,7 +52,7 @@ it.each(['calendar', 'todo'])('全量检查中 %s 的回执换绑，撤回本轮
     if (args[0] !== domain) return original(args);
     return { raw: { extra_identity_context: '授权真人用户身份： 名字：本人 ID：wou_owner 机器人身份： 名字：新 ID：bot-other' } };
   };
-  const result = await rt.wecomCheck();
+  const result = await rt.connectionDiagnostics.verifyWecom();
   expect(calls.at(-1)).toBe(domain);
   expect(result.identity.state).toBe('error');
   expect(result.services.every(service => service.state === 'error')).toBe(true);
@@ -68,7 +68,7 @@ it.each(['identity', 'calendar'])('全量检查 %s 的平台原文和 OAuth 回�
     if (args[0] !== domain) return original(args);
     throw new WecomCliError('PRIVATE', 'failed', 850003, '使用链接 https://work.weixin.qq.com/auth?%2563ode=SECRET');
   };
-  const result = await rt.wecomCheck();
+  const result = await rt.connectionDiagnostics.verifyWecom();
   if (domain === 'calendar') {
     expect(result.services[0].state).toBe('expired');
     expect(result.services[1].state).toBe('ok');
@@ -88,7 +88,7 @@ it('全量巡检遇到换绑不能把新机器人的续期链接写入健康记�
     if (switched) return { raw: { extra_identity_context: '授权真人用户身份： 名字：本人 ID：wou_owner 机器人身份： 名字：新 ID：bot-other' } };
     return original(args);
   };
-  const result = await rt.wecomCheck();
+  const result = await rt.connectionDiagnostics.verifyWecom();
   expect(result.identity.state).toBe('error');
   expect(result.services.every(service => service.state === 'error')).toBe(true);
   expect(JSON.stringify([result, await rt.repos.health.latest()])).not.toContain('authorizationList');
@@ -102,7 +102,7 @@ it.each(['type=2&aibotid=other', 'type=2&type=5', 'type=5'])('巡检发现日程
       'https://work.weixin.qq.com/ai/aiHelper/authorizationList?' + query);
     return original(args);
   };
-  const result = await rt.wecomCheck();
+  const result = await rt.connectionDiagnostics.verifyWecom();
   expect(result.services.find(service => service.id === 'calendar')).toMatchObject({ state: 'expired' });
   expect(result.nextSteps.join(' ')).toMatch(/本人.*企业微信.*日程/);
   expect(JSON.stringify([result, await rt.repos.health.latest()])).not.toContain('authorizationList');
@@ -135,7 +135,7 @@ it.each(['calendar', 'identity'])('企微全量检查保留 %s 超时原因，�
     if (args[0] === domain) throw new WecomCliError('PRIVATE', 'unknown');
     return original(args);
   };
-  const report = await rt.wecomCheck();
+  const report = await rt.connectionDiagnostics.verifyWecom();
   expect(domain === 'calendar' ? report.services[0] : report.identity).toMatchObject({ state: 'error', reason: 'timeout' });
   const evidence = (await rt.connectionHealth.snapshot()).evidence;
   expect(evidence.find(row => row.scope === 'wecom.calendar')).toMatchObject({

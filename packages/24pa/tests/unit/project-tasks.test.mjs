@@ -27,7 +27,7 @@ async function setup() {
   const local = f.agents.get(await rt.openLocalSession());
   const delegate = async title => {
     const { workId } = await rt.delegate({ worker: 'tasks', title, instruction: title }, local);
-    return args => rt.work(args, { id: workId });
+    return args => rt.workerActions.run(args, { id: workId });
   };
   const work = await delegate('建立展陈项目');
   const context = { repos: rt.repos, todos: rt.workspaceSources.todos, registry: rt.workspaceSources.registry };

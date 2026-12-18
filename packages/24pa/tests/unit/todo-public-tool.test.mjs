@@ -36,7 +36,7 @@ async function setup(entry = source('first')) {
   const calls = async () => (await readFile(state + '.calls.jsonl', 'utf8')).trim().split('\n').map(JSON.parse);
   const supplement = async instruction => {
     const item = await f.rt.repos.workItems.get(child.id);
-    await f.rt.changeWork({ op: 'supplement', workId: child.id, expectedRevision: item.revision, workspaceBinding: f.rt.workspaceBinding,
+    await f.rt.workControls.change({ op: 'supplement', workId: child.id, expectedRevision: item.revision, workspaceBinding: f.rt.workspaceBinding,
       requestId: randomUUID(), confirm: true, instruction }, local);
     // This fixture has no agent event loop. Model the accepted continuation's
     // pre-step wait removal; actual Loader coverage verifies this transition.

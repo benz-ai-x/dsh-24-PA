@@ -8,7 +8,7 @@ import { workspaceFiles } from '../helpers/workspace-files.mjs';
 let f, path, file;
 const read = () => readFile(file, 'utf8');
 const mode = async () => (await stat(file)).mode & 0o777;
-const save = (config = { folderToken: 'next' }) => f.rt.updateWorkspaceConfig(config);
+const save = (config = { folderToken: 'next' }) => f.rt.workspacePreferences.update(config);
 beforeEach(async () => {
   f = await fixture();
   path = await f.workspace('owner', { ownerOpenId: 'ou_owner', folderToken: 'old' });

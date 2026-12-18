@@ -32,7 +32,7 @@ async function start(actions = ['task_create'], selectors = {}) {
   await vi.waitFor(() => expect(f.agents.has(run.session_id)).toBe(true), { timeout: 5000 });
   const work = async args => {
     const before = (await f.larkCalls()).length;
-    const result = await rt.work({ action: 'task_create', summary: '校验写入目标', ...args }, f.agents.get(run.session_id))
+    const result = await rt.workerActions.run({ action: 'task_create', summary: '校验写入目标', ...args }, f.agents.get(run.session_id))
       .catch(error => ({ denied: error.message }));
     return { result, ...await platformCalls(before) };
   };

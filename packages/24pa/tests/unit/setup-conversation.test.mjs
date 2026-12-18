@@ -78,7 +78,7 @@ it('UX10 已变更设置和企微身份使旧确认失效，不覆盖新内容�
   user('接入企微日程并设为默认');
   const preview = await connect({ service: 'calendar', makeDefault: true, access: 'readwrite' });
   expect(preview).toMatchObject({ state: 'confirmation', selectedDefault: preview.source.id, source: { access: 'readwrite' } });
-  await f.rt.updateWorkspaceConfig({ timeZone: 'Asia/Tokyo' });
+  await f.rt.workspacePreferences.update({ timeZone: 'Asia/Tokyo' });
   user(preview.confirmationText);
   await expect(confirm(preview)).rejects.toThrow('已变化');
   expect(f.rt.config.timeZone).toBe('Asia/Tokyo');
@@ -133,13 +133,13 @@ it('UX10 来源读取失败、未启用的其他业务 Skill 和过期预览都�
   user('每天八点发晨报');
   const sources = structuredClone(effectiveSources(f.rt.config));
   sources.entries.find(row => row.domain === 'todo').resourceId = '';
-  const save = patch => f.rt.updateWorkspaceConfig(patch, f.rt.workspaceBinding, sourceConfigurationFingerprint(effectiveSources(f.rt.config)));
+  const save = patch => f.rt.workspacePreferences.update(patch, f.rt.workspaceBinding, sourceConfigurationFingerprint(effectiveSources(f.rt.config)));
   await save({ sources });
   expect(await morning()).toMatchObject({ state: 'blocked', missing: [{ domain: 'todo' }] });
   sources.entries.find(row => row.domain === 'todo').resourceId = 'list';
   await save({ sources, extraBusinessSkills: ['another'] });
   expect((await morning()).nextStep).toContain('其他已登记');
-  await f.rt.updateWorkspaceConfig({ extraBusinessSkills: [] });
+  await f.rt.workspacePreferences.update({ extraBusinessSkills: [] });
   const preview = await morning();
   user(preview.confirmationText);
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16 * 60000);
@@ -171,13 +171,13 @@ it('UX10 未连接企微先指导插件扫码，原会话核对默认通知，�
 });
 
 it('UX10 体验模式不替本人切换正式接入，完成后原会话恢复八点请求并重新核对权限', async () => {
-  await f.rt.updateWorkspaceConfig({ mode: 'demo' });
+  await f.rt.workspacePreferences.update({ mode: 'demo' });
   user('每天八点发晨报');
   const blocked = await morning();
   expect(blocked.state).toBe('blocked');
   expect(blocked.nextStep).toContain('体验模式');
   expect(f.rt.config.mode).toBe('demo');
-  await f.rt.updateWorkspaceConfig({ mode: 'feishu' });
+  await f.rt.workspacePreferences.update({ mode: 'feishu' });
   user('已完成正式接入');
   const pending = await resume(blocked);
   expect(pending).toMatchObject({ state: 'confirmation', time: '08:00:00', recipient: { ownerId: 'owner' } });
@@ -238,12 +238,12 @@ it.each([
 });
 
 it('未指定渠道的晨报沿用新计划偏好，不覆盖明示渠道，个人微信留给电脑端核对', async () => {
-  await f.rt.updateWorkspaceConfig({ preferences: { notify: 'wecom' } }, f.rt.workspaceBinding);
+  await f.rt.workspacePreferences.update({ preferences: { notify: 'wecom' } }, f.rt.workspaceBinding);
   user('每天八点发晨报');
   expect(await morning()).toMatchObject({ channel: 'wecom' });
   user('每天八点请在飞书发晨报');
   expect(await setup({ action: 'setup_preview', goal: 'morning', time: '08:00', channel: 'feishu' })).toMatchObject({ channel: 'feishu' });
-  await f.rt.updateWorkspaceConfig({ preferences: { notify: 'weixin' } }, f.rt.workspaceBinding);
+  await f.rt.workspacePreferences.update({ preferences: { notify: 'weixin' } }, f.rt.workspaceBinding);
   user('每天八点发晨报');
   expect(await morning()).toMatchObject({ state: 'blocked', channel: 'weixin', nextStep: expect.stringContaining('电脑端') });
   expect(f.rt.config.notifyChannel).toBe('feishu');

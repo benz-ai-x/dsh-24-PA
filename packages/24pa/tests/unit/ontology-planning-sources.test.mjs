@@ -21,14 +21,14 @@ async function route(turn, event, quote, role, decision) {
 it('计划项只引用交办时，撤销原授权固定的清单后不再返回该项成果与提交凭证', async () => {
   f = await routingFixture({ router: true, tenantKey: 'tenant', stubLark: true, cliTimeoutMs: 20_000, config: { sources } });
   const original = await route(1, EVENT_E, QUOTE_B, 'tasks', { targets: { todo: list.id } });
-  const tasks = await f.rt.work({ action: 'task_list' }, f.agents.get(original.child_session_id));
+  const tasks = await f.rt.workerActions.run({ action: 'task_list' }, f.agents.get(original.child_session_id));
   expect(tasks.fresh, tasks.sources?.map(row => row.state + ' ' + (row.reason ?? '')).join(', ')).toBe(true);
   // The isolated routing tool fixes the source but does not expose the acceptance
   // switch. Seed a required acceptance, then use the real finish and owner decision.
   await f.rows('update pa24.work_item set acceptance_required = true where id = $1', [original.id]);
   await f.finishWork(original.id, '已列出今日待办。');
   const pending = await f.repos.workItems.get(original.id);
-  const { work } = await f.rt.changeWork({ op: 'accept', workId: original.id, instruction: '已核对汇总', confirm: true,
+  const { work } = await f.rt.workControls.change({ op: 'accept', workId: original.id, instruction: '已核对汇总', confirm: true,
     requestId: 'confirm-task-list', expectedRevision: pending.revision, workspaceBinding: f.rt.workspaceBinding });
   const { timeZone } = f.rt.config;
   const now = new Date(), date = localDay(now, timeZone).date, id = `day:${timeZone}:${date}`;
@@ -50,13 +50,13 @@ it('计划项只引用交办时，撤销原授权固定的清单后不再返回�
     ref: { workspaceId, kind: 'planItem', id, version: 1, itemId: 'private' } });
   expect((await read()).facts.delivery).toBe('delivered');
   const question = await route(2, EVENT_F, '今天最重要的三件事完成了吗', 'calendar', { read: 'today_all_accepted' });
-  const ask = () => f.rt.work({ action: 'accepted_item_evidence' }, f.agents.get(question.child_session_id));
+  const ask = () => f.rt.workerActions.run({ action: 'accepted_item_evidence' }, f.agents.get(question.child_session_id));
   const before = await ask();
   expect(before.items[0]).toMatchObject({ delivery: 'delivered', title: items[0].title });
   expect(before.items[0].evidence).toContainEqual(expect.objectContaining({ fact: 'submitted', id: work.active_worker_run_id }));
   expect(before.items[0].evidence).toContainEqual(expect.objectContaining({ fact: 'acceptedResult', requestId: 'confirm-task-list' }));
 
-  const setSources = async sources => f.rt.updateWorkspaceConfig({ sources }, f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
+  const setSources = async sources => f.rt.workspacePreferences.update({ sources }, f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
   const verify = () => f.rt.sourceVerification.source({ sourceId: list.id, workspaceBinding: f.rt.workspaceBinding });
   const unavailable = async () => {
     const calls = await f.larkCalls();
@@ -74,7 +74,7 @@ it('计划项只引用交办时，撤销原授权固定的清单后不再返回�
 
   const parent = f.agents.get(await f.rt.openLocalSession());
   const reviewer = await f.rt.delegate({ worker: 'calendar', title: '日终复盘', instruction: '核对重点的交付情况' }, parent);
-  const review = (expectedRevision, status) => f.rt.work({ action: 'daily_review_save', date, acceptedRevision: 1, expectedRevision, results: [
+  const review = (expectedRevision, status) => f.rt.workerActions.run({ action: 'daily_review_save', date, acceptedRevision: 1, expectedRevision, results: [
     { itemId: 'public', status: 'unknown', detail: '提纲待核对' },
     { itemId: 'private', status, detail: '核对汇总' },
   ] }, f.agents.get(reviewer.workId));
@@ -107,7 +107,7 @@ it('计划项只引用交办时，撤销原授权固定的清单后不再返回�
 
   // The removed source no longer supplies an ID to planning_context. A
   // review can still cover every visible item, without guessing the missing one.
-  const partial = results => f.rt.work({ action: 'daily_review_save', date, acceptedRevision: 1, expectedRevision: 2, results },
+  const partial = results => f.rt.workerActions.run({ action: 'daily_review_save', date, acceptedRevision: 1, expectedRevision: 2, results },
     f.agents.get(reviewer.workId));
   await expect(partial([])).rejects.toThrow(/覆盖/);
   const visible = { itemId: 'public', status: 'unknown', detail: '提纲待核对' };

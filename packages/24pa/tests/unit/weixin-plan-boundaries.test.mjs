@@ -90,14 +90,14 @@ it.each([false, true])('微信提醒按受理时的权限办理，切换后当�
     };
     const old = await issue(crypto.randomUUID(), 'old');
     const plan = await issue(taskPlanFingerprint([target.sessionId, 'plan']), 'plan');
-    const list = agent => f.rt.work({ action: 'reminder_list' }, agent);
+    const list = agent => f.rt.workerActions.run({ action: 'reminder_list' }, agent);
     expect(await list(old)).toMatchObject({ rules: [], occurrences: [] });
     expect(await list(plan)).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: ['digest_list', 'digest_control', 'digest_enable'] });
     expect(await f.rows('select work_item_id, action, code from pa24.action_refusal')).toEqual([
       { work_item_id: plan.id, action: 'reminder_list', code: 'not_granted' },
     ]);
     const changed = await issue(taskPlanFingerprint([target.sessionId, 'original']), 'other');
-    expect(await f.rt.work({ action: 'digest_list' }, changed)).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: [] });
+    expect(await f.rt.workerActions.run({ action: 'digest_list' }, changed)).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: [] });
   } finally { await f.cleanup(); }
 });
 

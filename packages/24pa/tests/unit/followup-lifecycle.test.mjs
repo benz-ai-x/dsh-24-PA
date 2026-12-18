@@ -45,7 +45,7 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     await f.rt.repos.taskTemplates.update(id, { next_due_at: due }); return `${id}:${due.toISOString()}`;
   };
   const journal = async name => (await readFile(join(f.root, name), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(JSON.parse);
-  const newWaiting = async child => f.rt.work({ action: 'waiting_create', title: '等预算回复', dedupKey: 'mail-1', checkpointAt: new Date(Date.now() - 1000).toISOString() }, child);
+  const newWaiting = async child => f.rt.workerActions.run({ action: 'waiting_create', title: '等预算回复', dedupKey: 'mail-1', checkpointAt: new Date(Date.now() - 1000).toISOString() }, child);
 
   // Rows persisted before F45. No timer or dispatcher is needed to exercise
   // restart, cancellation, source changes and historical receipt lookup.
@@ -73,21 +73,21 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
   it('完整规则去重、仅星期/时区变化可替换；skip 保留后继，stop 保留历史', async () => {
     const child = await worker('tasks');
     const args = { action: 'task_repeat_create', title: '检查预算', kind: 'weekly', time: '09:00:00', weekdays: [1], timeZone: 'Asia/Shanghai' };
-    const created = await Promise.all(Array.from({ length: 5 }, () => f.rt.work(args, child)));
+    const created = await Promise.all(Array.from({ length: 5 }, () => f.rt.workerActions.run(args, child)));
     expect(new Set(created.map(row => row.templateId)).size).toBe(1);
     const first = created[0].templateId;
-    const unchanged = await f.rt.work({ action: 'task_repeat_update', templateId: first, weekdays: [1] }, child);
+    const unchanged = await f.rt.workerActions.run({ action: 'task_repeat_update', templateId: first, weekdays: [1] }, child);
     expect(unchanged).toMatchObject({ templateId: first, reused: true }); expect(unchanged.oldTemplateStopped).toBeUndefined();
-    const changed = await f.rt.work({ action: 'task_repeat_update', templateId: first, weekdays: [2] }, child);
+    const changed = await f.rt.workerActions.run({ action: 'task_repeat_update', templateId: first, weekdays: [2] }, child);
     expect(changed.templateId).not.toBe(first); expect((await f.rt.repos.taskTemplates.get(first)).status).toBe('stopped');
-    const zoned = await f.rt.work({ action: 'task_repeat_update', templateId: changed.templateId, timeZone: 'UTC' }, child);
+    const zoned = await f.rt.workerActions.run({ action: 'task_repeat_update', templateId: changed.templateId, timeZone: 'UTC' }, child);
     expect(zoned.templateId).not.toBe(changed.templateId);
     const before = (await f.rt.repos.taskTemplates.get(zoned.templateId)).next_due_at;
-    await f.rt.work({ action: 'task_repeat_skip', templateId: zoned.templateId }, child);
+    await f.rt.workerActions.run({ action: 'task_repeat_skip', templateId: zoned.templateId }, child);
     const rows = await f.rt.repos.taskTemplates.instancesOf(zoned.templateId);
     expect(rows.map(row => row.status).sort()).toEqual(['pending', 'skipped']);
     expect((await f.rt.repos.taskTemplates.get(zoned.templateId)).next_due_at.getTime()).toBeGreaterThan(before.getTime());
-    await f.rt.work({ action: 'task_repeat_stop', templateId: zoned.templateId }, child);
+    await f.rt.workerActions.run({ action: 'task_repeat_stop', templateId: zoned.templateId }, child);
     expect((await f.rt.repos.taskTemplates.instancesOf(zoned.templateId)).every(row => row.status === 'skipped')).toBe(true);
   });
 
@@ -95,9 +95,9 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     const child = await worker('tasks'), args = { action: 'task_repeat_create', title: '检查账单', kind: 'every', everySeconds: 60 };
     const repo = f.rt.repos.taskTemplates, insert = repo.insertInstance.bind(repo);
     repo.insertInstance = async () => { throw new Error('first instance unavailable'); };
-    await expect(f.rt.work(args, child)).rejects.toThrow('first instance unavailable'); expect(await repo.list('active')).toHaveLength(0);
+    await expect(f.rt.workerActions.run(args, child)).rejects.toThrow('first instance unavailable'); expect(await repo.list('active')).toHaveLength(0);
     repo.insertInstance = insert;
-    const { templateId } = await f.rt.work(args, child), instanceId = await dueTemplate(templateId);
+    const { templateId } = await f.rt.workerActions.run(args, child), instanceId = await dueTemplate(templateId);
     const save = f.rt.repos.tasks.save.bind(f.rt.repos.tasks); let failed = false;
     f.rt.repos.tasks.save = async row => { if (!failed) { failed = true; throw new Error('projection failed'); } return save(row); };
     await f.rt.materializeTemplateInstances(); expect((await repo.instance(instanceId)).status).toBe('failed');
@@ -107,7 +107,7 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
   });
 
   it('claim 后重启恢复；无回执 running 作为未知不重放，仍推进下一发生', async () => {
-    const child = await worker('tasks'), { templateId } = await f.rt.work({ action: 'task_repeat_create', title: '巡检', kind: 'every', everySeconds: 60 }, child);
+    const child = await worker('tasks'), { templateId } = await f.rt.workerActions.run({ action: 'task_repeat_create', title: '巡检', kind: 'every', everySeconds: 60 }, child);
     const first = await dueTemplate(templateId); await f.rt.repos.taskTemplates.claimDueInstances(new Date(), 5);
     await f.rt.stop(); f.rt = f.make(); await f.rt.bind(workspacePath); f.rt.transport = new FakeFeishuTransport('test');
     await f.rt.materializeTemplateInstances(); expect((await f.rt.repos.taskTemplates.instance(first)).status).toBe('generated');
@@ -120,7 +120,7 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
   });
 
   it('后继提交失败不丢当前发生，成功操作恢复不重复远端写入', async () => {
-    const child = await worker('tasks'), { templateId } = await f.rt.work({ action: 'task_repeat_create', title: '同步报告', kind: 'every', everySeconds: 60 }, child);
+    const child = await worker('tasks'), { templateId } = await f.rt.workerActions.run({ action: 'task_repeat_create', title: '同步报告', kind: 'every', everySeconds: 60 }, child);
     const id = await dueTemplate(templateId), repo = f.rt.repos.taskTemplates, insert = repo.insertInstance.bind(repo);
     repo.insertInstance = async () => { throw new Error('successor unavailable'); };
     await expect(f.rt.materializeTemplateInstances()).rejects.toThrow('successor unavailable');
@@ -136,42 +136,42 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     await Promise.all([f.rt.dispatchWaitingCheckpoints(), f.rt.dispatchWaitingCheckpoints()]);
     expect((await f.rt.repos.waiting.get(results[0].waitingId)).ask_count).toBe(0); expect(await f.rt.repos.outbox.recent()).toHaveLength(0);
     const digest = await worker('digest'), planId = results[0].planId;
-    expect(await f.rt.work({ action: 'digest_build', planId }, digest)).toMatchObject({ agentTrack: true, skill: { name: 'waiting-followup' }, facts: { waiting: { title: '等预算回复' } } });
-    await Promise.all(Array.from({ length: 3 }, () => f.rt.work({ action: 'digest_deliver', planId, report: '预算回复收到了吗？来源：等待事项。可选择收到、继续等、改时间或取消。' }, digest)));
+    expect(await f.rt.workerActions.run({ action: 'digest_build', planId }, digest)).toMatchObject({ agentTrack: true, skill: { name: 'waiting-followup' }, facts: { waiting: { title: '等预算回复' } } });
+    await Promise.all(Array.from({ length: 3 }, () => f.rt.workerActions.run({ action: 'digest_deliver', planId, report: '预算回复收到了吗？来源：等待事项。可选择收到、继续等、改时间或取消。' }, digest)));
     const waiting = await f.rt.repos.waiting.get(results[0].waitingId); expect(waiting.ask_count).toBe(1); expect(waiting.checkpoint_at).toBeNull();
     expect((await f.rt.repos.outbox.recent()).filter(row => row.dedup_key.startsWith('digest:'))).toHaveLength(1);
-    await f.rt.work({ action: 'waiting_control', waitingId: waiting.id, op: 'received' }, child);
+    await f.rt.workerActions.run({ action: 'waiting_control', waitingId: waiting.id, op: 'received' }, child);
     expect((await f.rt.repos.outbox.recent()).find(row => row.dedup_key.startsWith('digest:')).status).toBe('expired');
     const replacement = await newWaiting(child); expect(replacement.waitingId).not.toBe(waiting.id);
-    for (const op of ['keep', 'reschedule']) await expect(f.rt.work({ action: 'waiting_control', waitingId: waiting.id, op, inSeconds: 300 }, child)).rejects.toThrow('当前为');
+    for (const op of ['keep', 'reschedule']) await expect(f.rt.workerActions.run({ action: 'waiting_control', waitingId: waiting.id, op, inSeconds: 300 }, child)).rejects.toThrow('当前为');
     expect((await newWaiting(child)).waitingId).toBe(replacement.waitingId);
   });
 
   it.each(['received', 'cancel'])('%s 与慢免打扰读取交叠时不新增过期询问', async op => {
     const child = await worker('tasks'), waiting = await newWaiting(child), digest = await worker('digest');
-    await f.rt.work({ action: 'digest_build', planId: waiting.planId }, digest);
+    await f.rt.workerActions.run({ action: 'digest_build', planId: waiting.planId }, digest);
     const entered = deferred(), release = deferred(); f.rt.silencePolicy.silentUntil = async () => { entered.resolve(); return release.promise; };
-    const delivery = f.rt.work({ action: 'digest_deliver', planId: waiting.planId, report: '收到了吗？' }, digest); const settled = delivery.catch(error => error);
-    await entered.promise; await f.rt.work({ action: 'waiting_control', waitingId: waiting.waitingId, op }, child); release.resolve(null);
+    const delivery = f.rt.workerActions.run({ action: 'digest_deliver', planId: waiting.planId, report: '收到了吗？' }, digest); const settled = delivery.catch(error => error);
+    await entered.promise; await f.rt.workerActions.run({ action: 'waiting_control', waitingId: waiting.waitingId, op }, child); release.resolve(null);
     expect((await settled).message).toContain('已改变'); expect((await f.rt.repos.waiting.get(waiting.waitingId)).ask_count).toBe(0);
     expect((await f.rt.repos.outbox.recent()).filter(row => row.dedup_key.startsWith('digest:'))).toHaveLength(0);
   });
 
   it('免打扰延期为新原生检查点，通知事务失败不增加询问次数', async () => {
     const child = await worker('tasks'), waiting = await newWaiting(child), digest = await worker('digest');
-    await f.rt.work({ action: 'digest_build', planId: waiting.planId }, digest);
+    await f.rt.workerActions.run({ action: 'digest_build', planId: waiting.planId }, digest);
     const until = new Date(Date.now() + 3600000); f.rt.silencePolicy.silentUntil = async () => until;
-    await expect(f.rt.work({ action: 'digest_deliver', planId: waiting.planId, report: '收到了吗？' }, digest)).rejects.toThrow('免打扰');
+    await expect(f.rt.workerActions.run({ action: 'digest_deliver', planId: waiting.planId, report: '收到了吗？' }, digest)).rejects.toThrow('免打扰');
     expect((await f.rt.repos.waiting.get(waiting.waitingId)).checkpoint_at.toISOString()).toBe(until.toISOString()); expect(nativeCreates).toBe(2);
     expect((await f.rt.repos.waiting.get(waiting.waitingId)).ask_count).toBe(0);
     f.rt.silencePolicy.silentUntil = async () => null;
-    const second = await f.rt.work({ action: 'waiting_create', title: '等新材料', dedupKey: 'mail-2', checkpointAt: new Date(Date.now() - 1000).toISOString() }, child), another = await worker('digest');
-    await f.rt.work({ action: 'digest_build', planId: second.planId }, another);
+    const second = await f.rt.workerActions.run({ action: 'waiting_create', title: '等新材料', dedupKey: 'mail-2', checkpointAt: new Date(Date.now() - 1000).toISOString() }, child), another = await worker('digest');
+    await f.rt.workerActions.run({ action: 'digest_build', planId: second.planId }, another);
     const transaction = f.rt.db.withTransaction.bind(f.rt.db); let fail = true;
     f.rt.db.withTransaction = work => transaction(client => work({ query: async (sql, values) => { if (fail && sql.includes('insert into pa24.outbox')) { fail = false; throw new Error('outbox unavailable'); } return client.query(sql, values); } }));
-    await expect(f.rt.work({ action: 'digest_deliver', planId: second.planId, report: '材料收到了吗？' }, another)).rejects.toThrow('outbox unavailable');
+    await expect(f.rt.workerActions.run({ action: 'digest_deliver', planId: second.planId, report: '材料收到了吗？' }, another)).rejects.toThrow('outbox unavailable');
     expect((await f.rt.repos.waiting.get(second.waitingId)).ask_count).toBe(0);
-    await f.rt.work({ action: 'digest_deliver', planId: second.planId, report: '材料收到了吗？' }, another);
+    await f.rt.workerActions.run({ action: 'digest_deliver', planId: second.planId, report: '材料收到了吗？' }, another);
     expect((await f.rt.repos.waiting.get(second.waitingId)).ask_count).toBe(1);
   });
 
@@ -191,23 +191,23 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     const child = await worker('reminders');
     for (const kind of ['once', 'daily', 'weekly']) {
       const request = { action: 'reminder_create', kind, text: `测试 ${kind}`, ...(kind === 'once' ? { afterSeconds: 300 } : { time: '09:00:00', ...(kind === 'weekly' ? { weekdays: [1, 3] } : {}) }) };
-      const created = await f.rt.work(request, child);
-      const listed = await f.rt.work({ action: 'reminder_list' }, child), row = listed.rules.find(row => row.ruleId === created.ruleId);
+      const created = await f.rt.workerActions.run(request, child);
+      const listed = await f.rt.workerActions.run({ action: 'reminder_list' }, child), row = listed.rules.find(row => row.ruleId === created.ruleId);
       expect(row).toMatchObject({ calendarChannel: channel, eventId: created.eventId, status: 'delegated', nextDueAt: null }); expect(row.firstStart).toBeTruthy();
       expect(listed.occurrences).toHaveLength(0);
-      await expect(f.rt.work({ action: 'reminder_snooze', ruleId: created.ruleId, seconds: 60, reason: '稍后' }, child)).rejects.toThrow('App 原生提醒');
+      await expect(f.rt.workerActions.run({ action: 'reminder_snooze', ruleId: created.ruleId, seconds: 60, reason: '稍后' }, child)).rejects.toThrow('App 原生提醒');
       f.rt.config.calendarChannel = channel === 'feishu' ? 'wecom' : 'feishu';
       f.rt.config.sources.defaults.calendar = other.id;
-      const canceled = await f.rt.work({ action: 'reminder_cancel', ruleId: created.ruleId, reason: '本人取消整条规则' }, child);
+      const canceled = await f.rt.workerActions.run({ action: 'reminder_cancel', ruleId: created.ruleId, reason: '本人取消整条规则' }, child);
       if (channel === 'wecom') {
         // The fixed get endpoint omits canceled schedules. Absence alone is
         // not a verified cancellation; retain the acceptance without replay.
         expect(canceled).toMatchObject({ pendingCancellation: true, verification: { state: 'unverified' } });
         expect((await f.rt.repos.reminders.getRule(created.ruleId)).status).toBe('delegated');
-        expect(await f.rt.work(request, child)).toMatchObject({ ruleId: created.ruleId, pendingCancellation: true });
+        expect(await f.rt.workerActions.run(request, child)).toMatchObject({ ruleId: created.ruleId, pendingCancellation: true });
       } else {
         expect((await f.rt.repos.reminders.getRule(created.ruleId)).status).toBe('stopped');
-        expect(await f.rt.work(request, child)).toMatchObject({ ruleId: created.ruleId, status: 'stopped', reused: true });
+        expect(await f.rt.workerActions.run(request, child)).toMatchObject({ ruleId: created.ruleId, status: 'stopped', reused: true });
       }
       f.rt.config.calendarChannel = channel;
       f.rt.config.sources.defaults.calendar = originalSources.entries[0].id;
@@ -226,15 +226,15 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     const oldKey = `wecom\ncreate\n\n${args.summary}\n${args.start}\n${args.end}\nAsia/Shanghai\nnull`;
     const oldId = `wecom_calendar.create:${child.id}:${hash(oldKey)}`;
     const original = await f.rt.wecomChannels.wecomCalendarWrite(await f.rt.repos.workItems.get(child.id), 'create', args, oldId);
-    const repeated = await f.rt.work({ action: 'calendar_create', ...args }, child);
+    const repeated = await f.rt.workerActions.run({ action: 'calendar_create', ...args }, child);
     expect(repeated).toMatchObject({ operationId: oldId, eventId: original.eventId, reused: true });
     expect(await journal('wecom.json.schedules.jsonl')).toHaveLength(1);
   });
 
   it('归档默认保留原生提醒；显式停止报告部分失败与剩余规则', async () => {
     const child = await worker('reminders');
-    const one = await f.rt.work({ action: 'reminder_create', text: '一', afterSeconds: 300 }, child);
-    const two = await f.rt.work({ action: 'reminder_create', text: '二', afterSeconds: 600 }, child);
+    const one = await f.rt.workerActions.run({ action: 'reminder_create', text: '一', afterSeconds: 300 }, child);
+    const two = await f.rt.workerActions.run({ action: 'reminder_create', text: '二', afterSeconds: 600 }, child);
     await f.rt.maintenance.tool({ action: 'archive_execute', confirmStop: true, stopRules: false }, local);
     expect((await f.rt.repos.reminders.getRule(one.ruleId)).status).toBe('delegated');
     const write = f.rt.calendarWrite.bind(f.rt); f.rt.calendarWrite = async (item, kind, args, id) => { if (args.eventId === two.eventId) throw new Error('platform unavailable'); return write(item, kind, args, id); };
@@ -246,12 +246,12 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
   it('旧计时入口及旧规则上的计时操作均明确拒绝，保留历史不新增实例', async () => {
     const child = await worker('reminders'), ruleId = await legacyRule();
     for (const args of [{ kind: 'every', everySeconds: 60 }, { kind: 'once', afterSeconds: 1, linkTaskGuid: 't' }, { kind: 'once', afterSeconds: 1, linkEventId: 'e' }]) {
-      await expect(f.rt.work({ action: 'reminder_create', text: '旧规则', ...args }, child)).rejects.toThrow('已退役');
+      await expect(f.rt.workerActions.run({ action: 'reminder_create', text: '旧规则', ...args }, child)).rejects.toThrow('已退役');
     }
     for (const action of ['reminder_pause', 'reminder_resume', 'reminder_skip', 'reminder_snooze']) {
-      await expect(f.rt.work({ action, ruleId, seconds: 5, reason: '本人指令' }, child)).rejects.toThrow('已退役');
+      await expect(f.rt.workerActions.run({ action, ruleId, seconds: 5, reason: '本人指令' }, child)).rejects.toThrow('已退役');
     }
-    expect((await f.rt.work({ action: 'reminder_list' }, child)).rules).toEqual([expect.objectContaining({ ruleId, status: 'active' })]);
+    expect((await f.rt.workerActions.run({ action: 'reminder_list' }, child)).rules).toEqual([expect.objectContaining({ ruleId, status: 'active' })]);
     expect(await f.rt.repos.reminders.recentOccurrences()).toHaveLength(0);
   });
 
@@ -272,10 +272,10 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
   });
 
   it('混有旧规则的账本重开后保留原生日历备份，不重建事件或本地实例', async () => {
-    const created = await f.rt.work({ action: 'reminder_create', text: '日历提醒', afterSeconds: 300 }, await worker('reminders'));
+    const created = await f.rt.workerActions.run({ action: 'reminder_create', text: '日历提醒', afterSeconds: 300 }, await worker('reminders'));
     const oldId = await legacyRule();
     await reopen();
-    const listed = await f.rt.work({ action: 'reminder_list' }, await worker('reminders'));
+    const listed = await f.rt.workerActions.run({ action: 'reminder_list' }, await worker('reminders'));
     expect(listed.rules).toContainEqual(expect.objectContaining({ ruleId: created.ruleId, eventId: created.eventId, status: 'delegated', nextDueAt: null }));
     expect(listed.rules).toContainEqual(expect.objectContaining({ ruleId: oldId, status: 'stopped', nextDueAt: null }));
     expect(listed.occurrences).toHaveLength(0);
@@ -291,10 +291,10 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     await f.rt.repos.outbox.mark(row.id, { status: 'sent', messageId: 'sent-before-crash' });
     await reopen();
     const child = await worker('reminders');
-    expect(await f.rt.work({ action: 'reminder_status', occurrenceId: 'interrupted' }, child)).toMatchObject({
+    expect(await f.rt.workerActions.run({ action: 'reminder_status', occurrenceId: 'interrupted' }, child)).toMatchObject({
       ruleId, delivery: { status: 'sent', messageId: 'sent-before-crash' },
     });
-    expect(await f.rt.work({ action: 'reminder_status', occurrenceId: 'missing' }, child)).toMatchObject({
+    expect(await f.rt.workerActions.run({ action: 'reminder_status', occurrenceId: 'missing' }, child)).toMatchObject({
       ruleId, delivery: null, message: '未查到投递回执。',
     });
     expect(f.rt.transport.sent).toHaveLength(0);
@@ -318,7 +318,7 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     })));
     const child = await worker('reminders');
     for (const status of states) {
-      expect(await f.rt.work({ action: 'reminder_status', occurrenceId: status }, child)).toMatchObject({
+      expect(await f.rt.workerActions.run({ action: 'reminder_status', occurrenceId: status }, child)).toMatchObject({
         ruleId, status: 'sent', delivery: { status, messageId: status === 'sent' ? 'old-receipt' : null },
         message: expect.stringContaining(status === 'sent' ? '仅代表平台接受，不代表已读' : '未确认投递成功'),
       });
@@ -335,12 +335,12 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     const states = Object.fromEntries((await f.rt.repos.outbox.recent()).filter(row => row.dedup_key.startsWith('waiting:')).map(row => [row.dedup_key.split(':').at(-1), row.status]));
     expect(states).toEqual({ pending: 'expired', sent: 'sent', unknown: 'unknown' });
     await f.rt.repos.outbox.enqueue({ dedupKey: `waiting:${waiting.waitingId}:late`, channel: 'feishu', target: 'owner', kind: 'text', content: { text: '旧询问残留' } });
-    await f.rt.work({ action: 'waiting_control', waitingId: waiting.waitingId, op: 'cancel' }, await worker('tasks'));
+    await f.rt.workerActions.run({ action: 'waiting_control', waitingId: waiting.waitingId, op: 'cancel' }, await worker('tasks'));
     expect((await f.rt.repos.outbox.recent()).find(row => row.dedup_key.endsWith(':late')).status).toBe('expired');
   });
 
   it('后继仅失败一次也保留成功任务，重复 tick 修复实例而不重复创建', async () => {
-    const child = await worker('tasks'), { templateId } = await f.rt.work({ action: 'task_repeat_create', title: '一次事务故障', kind: 'every', everySeconds: 60 }, child);
+    const child = await worker('tasks'), { templateId } = await f.rt.workerActions.run({ action: 'task_repeat_create', title: '一次事务故障', kind: 'every', everySeconds: 60 }, child);
     const id = await dueTemplate(templateId), repo = f.rt.repos.taskTemplates, insert = repo.insertInstance.bind(repo); let failed = false;
     repo.insertInstance = (...args) => { if (!failed) { failed = true; throw new Error('one successor failure'); } return insert(...args); };
     await f.rt.materializeTemplateInstances(); await f.rt.materializeTemplateInstances();
@@ -350,9 +350,9 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
   });
 
   it('停止后重启仍修复已确认远端任务的投影，不产生未来实例', async () => {
-    const child = await worker('tasks'), { templateId } = await f.rt.work({ action: 'task_repeat_create', title: '停止仍需回执', kind: 'every', everySeconds: 60 }, child);
+    const child = await worker('tasks'), { templateId } = await f.rt.workerActions.run({ action: 'task_repeat_create', title: '停止仍需回执', kind: 'every', everySeconds: 60 }, child);
     const id = await dueTemplate(templateId); f.rt.repos.tasks.save = async () => { throw new Error('projection unavailable'); };
-    await f.rt.materializeTemplateInstances(); await f.rt.work({ action: 'task_repeat_stop', templateId }, child);
+    await f.rt.materializeTemplateInstances(); await f.rt.workerActions.run({ action: 'task_repeat_stop', templateId }, child);
     await f.rt.stop(); f.rt = f.make(); await f.rt.bind(workspacePath);
     await f.rt.materializeTemplateInstances();
     expect(await f.rt.repos.taskTemplates.instance(id)).toMatchObject({ status: 'generated', task_id: `ttask:${id}` });
@@ -362,21 +362,21 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
   });
 
   it('未来检查点不能由跳过 facts 的直接交付提前消费', async () => {
-    const child = await worker('tasks'), waiting = await f.rt.work({ action: 'waiting_create', title: '等明天', checkpointInSeconds: 86400 }, child), digest = await worker('digest');
-    await expect(f.rt.work({ action: 'digest_build', planId: waiting.planId }, digest)).rejects.toThrow('尚未到达');
-    await expect(f.rt.work({ action: 'digest_deliver', planId: waiting.planId, report: '提前询问' }, digest)).rejects.toThrow('尚未到达');
+    const child = await worker('tasks'), waiting = await f.rt.workerActions.run({ action: 'waiting_create', title: '等明天', checkpointInSeconds: 86400 }, child), digest = await worker('digest');
+    await expect(f.rt.workerActions.run({ action: 'digest_build', planId: waiting.planId }, digest)).rejects.toThrow('尚未到达');
+    await expect(f.rt.workerActions.run({ action: 'digest_deliver', planId: waiting.planId, report: '提前询问' }, digest)).rejects.toThrow('尚未到达');
     expect((await f.rt.repos.waiting.get(waiting.waitingId)).ask_count).toBe(0); expect(await f.rt.repos.outbox.recent()).toHaveLength(0);
   });
 
   it('询问已入队但事项回执保存失败，自动停止后重试补齐实际结果', async () => {
     const waiting = await newWaiting(await worker('tasks')), digest = await worker('digest');
-    await f.rt.work({ action: 'digest_build', planId: waiting.planId }, digest);
+    await f.rt.workerActions.run({ action: 'digest_build', planId: waiting.planId }, digest);
     const update = f.rt.repos.workItems.update.bind(f.rt.repos.workItems); let failed = false;
     f.rt.repos.workItems.update = (id, patch) => { if (patch.result_ref && !failed) { failed = true; throw new Error('result ref unavailable'); } return update(id, patch); };
-    await expect(f.rt.work({ action: 'digest_deliver', planId: waiting.planId, report: '收到了吗？' }, digest)).rejects.toThrow('result ref unavailable');
+    await expect(f.rt.workerActions.run({ action: 'digest_deliver', planId: waiting.planId, report: '收到了吗？' }, digest)).rejects.toThrow('result ref unavailable');
     await f.rt.dispatchWaitingCheckpoints(); expect((await f.rt.repos.digests.getPlan(waiting.planId)).status).toBe('stopped');
-    expect(await f.rt.work({ action: 'digest_deliver', planId: waiting.planId, report: '重试' }, digest)).toMatchObject({ reused: true });
-    expect(await f.rt.work({ action: 'digest_build', planId: waiting.planId }, digest)).toMatchObject({ reused: true });
+    expect(await f.rt.workerActions.run({ action: 'digest_deliver', planId: waiting.planId, report: '重试' }, digest)).toMatchObject({ reused: true });
+    expect(await f.rt.workerActions.run({ action: 'digest_build', planId: waiting.planId }, digest)).toMatchObject({ reused: true });
     expect((await f.rt.repos.workItems.get(digest.id)).result_ref.planId).toBe(waiting.planId);
     expect((await f.rt.repos.waiting.get(waiting.waitingId)).ask_count).toBe(1); expect(await f.rt.repos.outbox.recent()).toHaveLength(1);
   });
@@ -388,7 +388,7 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     f.rt.wecomChannels.wecomOwnerUserid = async () => { entered.resolve(); await release.promise; return { userid: 'owner' }; };
     const notification = f.rt.notifyOwner('reminder:late', '旧提醒');
     await entered.promise;
-    await f.rt.work({ action: 'reminder_cancel', ruleId }, child);
+    await f.rt.workerActions.run({ action: 'reminder_cancel', ruleId }, child);
     release.resolve();
     await expect(notification).rejects.toThrow('已停止');
     expect(await f.rt.repos.outbox.recent()).toHaveLength(0);
@@ -412,7 +412,7 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     await f.rt.repos.reminders.updateOccurrence('changed', { status: 'canceled' });
     const { row } = await f.rt.repos.outbox.enqueue({ dedupKey: 'remindsrc:changed', channel: 'feishu', target: 'owner', kind: 'text', content: { text: '旧来源通知' } });
     await f.rt.repos.outbox.mark(row.id, { status });
-    const result = await f.rt.work({ action: 'reminder_cancel', ruleId }, child);
+    const result = await f.rt.workerActions.run({ action: 'reminder_cancel', ruleId }, child);
     expect(result).toMatchObject({ pendingCanceled: status === 'pending' ? 1 : 0, unresolvedSends: status === 'unknown' ? 1 : 0 });
     expect((await f.rt.repos.outbox.get(row.id)).status).toBe(status === 'pending' ? 'expired' : 'unknown');
     expect((await f.rt.maintenance.tool({ action: 'archive_check' }, local)).externalPgReminders.reminderRules).toHaveLength(status === 'unknown' ? 1 : 0);
@@ -423,50 +423,50 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     await legacyOccurrence(ruleId, 'delayed');
     const patch = { status: 'pending', deferred_until: new Date(Date.now() + 60000) };
     await f.rt.repos.reminders.updateOccurrence('delayed', patch);
-    await f.rt.work({ action: 'reminder_cancel', ruleId }, child);
+    await f.rt.workerActions.run({ action: 'reminder_cancel', ruleId }, child);
     await f.rt.repos.reminders.updateOccurrence('delayed', patch, 'pending');
     expect((await f.rt.repos.reminders.occurrence('delayed')).status).toBe('canceled');
     expect((await f.rt.maintenance.tool({ action: 'archive_check' }, local)).externalPgReminders.reminderRules).toHaveLength(0);
   });
 
   it('升级清理规则级旧通知，退役来源不阻断公开任务更新', async () => {
-    const child = await worker('tasks'); const task = await f.rt.work({ action: 'task_create', summary: '旧来源' }, child);
+    const child = await worker('tasks'); const task = await f.rt.workerActions.run({ action: 'task_create', summary: '旧来源' }, child);
     const ruleId = await legacyRule({ taskGuid: task.guid, status: 'stopped' });
     await legacyOccurrence(ruleId, 'old-instance');
     for (const prefix of ['remindsrc', 'srccorr']) await f.rt.repos.outbox.enqueue({ dedupKey: `${prefix}:${ruleId}:fingerprint`, channel: 'feishu', target: 'owner', kind: 'text', content: { text: '旧来源通知' } });
     expect((await f.rt.maintenance.tool({ action: 'archive_check' }, local)).externalPgReminders.reminderRules).toHaveLength(1);
     await reopen();
     expect((await f.rt.repos.outbox.recent()).every(row => row.status === 'expired')).toBe(true);
-    const updated = await f.rt.work({ action: 'task_update', guid: task.guid, summary: '最新来源' }, await worker('tasks'));
+    const updated = await f.rt.workerActions.run({ action: 'task_update', guid: task.guid, summary: '最新来源' }, await worker('tasks'));
     expect(updated.guid).toBe(task.guid); expect((await f.rt.repos.tasks.byGuid(task.guid)).summary).toBe('最新来源');
     expect((await f.rt.repos.outbox.recent()).every(row => row.status === 'expired')).toBe(true);
   });
 
   it('来源变更时停止旧规则，待发和已发实例各通知一次，公开取消一并清理', async () => {
-    const child = await worker('tasks'), task = await f.rt.work({ action: 'task_create', summary: '原来源' }, child);
+    const child = await worker('tasks'), task = await f.rt.workerActions.run({ action: 'task_create', summary: '原来源' }, child);
     const ruleId = await legacyRule({ taskGuid: task.guid });
     await legacyOccurrence(ruleId, 'sent');
     await f.rt.repos.reminders.updateOccurrence('sent', { status: 'sent' });
-    await f.rt.work({ action: 'task_update', guid: task.guid, summary: '新来源' }, child);
+    await f.rt.workerActions.run({ action: 'task_update', guid: task.guid, summary: '新来源' }, child);
     expect((await f.rt.repos.reminders.getRule(ruleId)).status).toBe('stopped');
     const notices = await f.rt.repos.outbox.recent();
     expect(notices).toHaveLength(2);
     for (const prefix of ['remindsrc', 'srccorr']) {
       expect(notices).toContainEqual(expect.objectContaining({ status: 'pending', dedup_key: expect.stringContaining(`${prefix}:${ruleId}:`) }));
     }
-    const result = await f.rt.work({ action: 'reminder_cancel', ruleId }, await worker('reminders'));
+    const result = await f.rt.workerActions.run({ action: 'reminder_cancel', ruleId }, await worker('reminders'));
     expect(result.pendingCanceled).toBe(2);
     expect((await f.rt.repos.outbox.recent()).map(row => row.status)).toEqual(['expired', 'expired']);
   });
 
   it('来源更正目标解析晚于公开取消，业务更新收口但不新增通知', async () => {
     const child = await worker('tasks'), cancelChild = await worker('reminders');
-    const task = await f.rt.work({ action: 'task_create', summary: '来源竞态' }, child);
+    const task = await f.rt.workerActions.run({ action: 'task_create', summary: '来源竞态' }, child);
     const ruleId = await legacyRule({ taskGuid: task.guid });
     const entered = deferred(), release = deferred(); f.rt.config.notifyChannel = 'wecom';
     f.rt.wecomChannels.wecomOwnerUserid = async () => { entered.resolve(); await release.promise; return { userid: 'owner' }; };
-    const updating = f.rt.work({ action: 'task_update', guid: task.guid, summary: '新标题' }, child); await entered.promise;
-    await f.rt.work({ action: 'reminder_cancel', ruleId }, cancelChild); release.resolve(); await updating;
+    const updating = f.rt.workerActions.run({ action: 'task_update', guid: task.guid, summary: '新标题' }, child); await entered.promise;
+    await f.rt.workerActions.run({ action: 'reminder_cancel', ruleId }, cancelChild); release.resolve(); await updating;
     expect((await f.rt.repos.tasks.byGuid(task.guid)).summary).toBe('新标题'); expect(await f.rt.repos.outbox.recent()).toHaveLength(0);
     expect((await f.rt.repos.reminders.getRule(ruleId)).status).toBe('stopped');
   });

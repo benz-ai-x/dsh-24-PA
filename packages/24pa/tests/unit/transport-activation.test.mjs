@@ -56,7 +56,7 @@ it('超时但尚未确认停止时，工作区和机器人身份仍被原账本�
   expect((await repos.workItems.get(run.work_item_id)).status).toBe('failed');
   const next = await workspace('after-unsettled-stop');
   await expect(rt.bind(next)).rejects.toThrow(/进行中的事项/);
-  await expect(rt.updateWorkspaceConfig({ mode: 'feishu' })).rejects.toThrow(/进行中的事项/);
+  await expect(rt.workspacePreferences.update({ mode: 'feishu' })).rejects.toThrow(/进行中的事项/);
   expect(rt.repos).toBe(repos);
   await repos.runControls.change(run.id, state => { state.stop.settledAt = Date.now(); });
   await rt.bind(next);
@@ -128,7 +128,7 @@ describe('已持久接收的飞书委托归属', () => {
     } finally { release(); }
     await vi.waitFor(async () => expect((await reposA.inbox.get('owned-input')).status).toBe('admitted'));
     expect(ctx.sessionController.prompt.mock.calls[0][0].sessionId).toBe(sessionA);
-    await expect(rt.updateWorkspaceConfig({ appIdEnv: 'OTHER_APP_ID', appSecretEnv: 'OTHER_APP_SECRET' })).rejects.toThrow(/接收|回传/);
+    await expect(rt.workspacePreferences.update({ appIdEnv: 'OTHER_APP_ID', appSecretEnv: 'OTHER_APP_SECRET' })).rejects.toThrow(/接收|回传/);
     await expect(rt.bind(b)).rejects.toThrow(/接收|消息|回传/);
     rt.onSessionEvent({ id: sessionA, ownEvents: () => [{type:'turn/start', data:{turn:1}}, {type:'user/message',data:{id:'msg-owned',source:{rpcId:'feishu:owned-input'}}}, { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: 'A result' }] } } }] }, { type: 'turn/end', data: { turn: 1 } });
     await vi.waitFor(async () => expect((await reposA.inbox.get('owned-input')).status).toBe('delivered'));
@@ -244,7 +244,7 @@ it.each(['finish', 'stop'])('引用 Worker 的补充输入在 %s 后释放原工
   await rt.getTransport().inject({ ...event('supplement'), senderOpenId: 'owner', parentMessageId: 'original-message' });
   if (outcome === 'stop') {
     await vi.waitFor(async () => expect((await rt.repos.inbox.get('supplement')).status).toBe('admitted'));
-    await rt.control({ action: 'stop', workId: 'work' }, { id: localId, session: { header: { cwd: a, agentPreset: 'pa24' } } });
+    await rt.workControls.tool({ action: 'stop', workId: 'work' }, { id: localId, session: { header: { cwd: a, agentPreset: 'pa24' } } });
   }
   await vi.waitFor(async () => expect((await rt.repos.inbox.get('supplement')).status, JSON.stringify(await rt.repos.workItems.get('work'))).toBe(outcome === 'stop' ? 'rejected' : 'delivered'));
   await rt.bind(await workspace(`after-${outcome}`));
@@ -255,10 +255,10 @@ it('Lead 已回传而 Worker 仍在途时，参数与磁盘重载都不能换机
   const { rt, workspace } = await fixture(); const path = await workspace('worker-identity', 'feishu'); await rt.bind(path);
   await rt.repos.workItems.insert({ id: 'running-work', title: '进行中', role: 'memo', instruction: 'work', origin: 'feishu', parent_session_id: 'parent', child_session_id: 'child', delivery: 'feishu:owner', status: 'running' });
   const file = join(path, 'AGENTS.md'), before = await readFile(file, 'utf8');
-  await expect(rt.updateWorkspaceConfig({ appIdEnv: 'OTHER_APP_ID', appSecretEnv: 'OTHER_APP_SECRET' })).rejects.toThrow(/进行中的事项/);
+  await expect(rt.workspacePreferences.update({ appIdEnv: 'OTHER_APP_ID', appSecretEnv: 'OTHER_APP_SECRET' })).rejects.toThrow(/进行中的事项/);
   expect(await readFile(file, 'utf8')).toBe(before);
   await writeFile(file, before.replace('PA24_FEISHU_APP_ID', 'OTHER_APP_ID').replace('PA24_FEISHU_APP_SECRET', 'OTHER_APP_SECRET'));
-  await expect(rt.reloadWorkspace()).rejects.toThrow(/进行中的事项/);
+  await expect(rt.workspacePreferences.reload()).rejects.toThrow(/进行中的事项/);
   expect(rt.secretValue('feishuAppId')).toBe('app');
   await rt.repos.workItems.update('running-work', { status: 'stopped' });
 });

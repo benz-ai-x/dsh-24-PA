@@ -45,7 +45,7 @@ async function revoke(item) {
 async function read(item) {
   // The fixture has no host tool loop. Record the real handler's response on the active run.
   const id = await f.repos.workerRuns.call(item.active_worker_run_id, 'pa24_work', action);
-  const value = await f.rt.work(action, f.agents.get(item.child_session_id));
+  const value = await f.rt.workerActions.run(action, f.agents.get(item.child_session_id));
   expect(value.items.map(row => row.title)).toEqual(['客户报价', '合同条款']);
   await f.repos.workerRuns.callResult(id, 'succeeded', { value });
   return value;

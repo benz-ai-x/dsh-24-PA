@@ -59,18 +59,18 @@ async function soon(check, what) {
   throw new Error(`timed out waiting for ${what}`);
 }
 const workerOf = (f, workId) => f.agents.get(workId);
-const stop = async (f, workId) => f.rt.control({ action: 'stop', workId }, lead(f));
+const stop = async (f, workId) => f.rt.workControls.tool({ action: 'stop', workId }, lead(f));
 
 describe('同一运行内：首笔写入平台已收下，回执迟到', () => {
   it('撤权前写入 1 次、回执未到；主人撤权；同一运行再向原获准目标写——拒绝。回执到了：只补记原操作，平台累计仍是 1 次', async () => {
     const { f, workId, worker } = await granted();
     await f.larkNext({ holdNext: { command: 'calendar.events.create' } });
-    const first = f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+    const first = f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker);
     await soon(async () => { try { return (await createCalls(f)).length === 1 && (await f.platformEvents()).length === 1; } catch { return false; } }, 'the platform to hold the event and the answer');
     const { call } = await ownerSays(f, `${WITHDRAW}，先别动我的日历`);
     ok(await call('pa24_route', { revokes: [{ quote: WITHDRAW, workId }] }));
 
-    const second = await f.rt.work({ action: 'calendar_create', ...CREATE, summary: '第二次复盘会', sourceId: 'cal-team' }, worker);
+    const second = await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE, summary: '第二次复盘会', sourceId: 'cal-team' }, worker);
 
     expect(second).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'calendar_create' });
     expect(await createCalls(f)).toHaveLength(1);
@@ -89,7 +89,7 @@ describe('同一运行内：首笔写入平台已收下，回执迟到', () => {
   it('主人主动停止之后回执才到：只补记原操作和原运行；交办保持停止，不新开运行、不发通知', async () => {
     const { f, workId, worker } = await granted();
     await f.larkNext({ holdNext: { command: 'calendar.events.create' } });
-    const first = f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+    const first = f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker);
     await soon(async () => { try { return (await createCalls(f)).length === 1 && (await f.platformEvents()).length === 1; } catch { return false; } }, 'the platform to hold the event and the answer');
 
     await stop(f, workId);
@@ -107,7 +107,7 @@ describe('同一运行内：首笔写入平台已收下，回执迟到', () => {
   it('平台的答复还在路上：这一轮不核对、不下结论，也不在原操作上留痕；等它自己的答复', async () => {
     const { f, workId, worker } = await granted();
     await f.larkNext({ holdNext: { command: 'calendar.events.create' } });
-    const first = f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+    const first = f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker);
     await soon(async () => { try { return (await createCalls(f)).length === 1; } catch { return false; } }, 'the platform to be asked');
     await until(async () => (await operations(f, workId))[0]?.status === 'running', 'the operation to be claimed');
     const reads = (await listCalls(f)).length;
@@ -137,7 +137,7 @@ describe('平台写了 1 次，本地回执丢了', () => {
   async function lost() {
     const context = await granted();
     await context.f.larkNext({ loseNext: { command: 'calendar.events.create' } });
-    await expect(context.f.rt.work({ action: 'calendar_create', ...CREATE }, context.worker)).rejects.toThrow();
+    await expect(context.f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, context.worker)).rejects.toThrow();
     const [row] = await operations(context.f, context.workId);
     expect(row.status).toBe('unknown');
     return { ...context, operationId: row.id };
@@ -222,7 +222,7 @@ describe('平台写了 1 次，本地回执丢了', () => {
     const { f, workId } = await granted();
     // The platform did not write: it answered with nothing usable.
     await f.larkNext({ failNext: { command: 'calendar.create_unknown' } });
-    await expect(f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).rejects.toThrow();
+    await expect(f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).rejects.toThrow();
     const [asked] = await operations(f, workId);
     expect(asked.status).toBe('unknown');
 
@@ -238,7 +238,7 @@ describe('平台写了 1 次，本地回执丢了', () => {
   it('平台上有两个一样的日程，无法唯一对应：保留未知并说明', async () => {
     const { f, workId } = await granted();
     await f.larkNext({ failNext: { command: 'calendar.create_unknown' } });
-    await expect(f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).rejects.toThrow();
+    await expect(f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).rejects.toThrow();
     await f.seedEvents([{ event_id: 'same-1', calendar_id: 'cal_team', summary: '复盘会', start: at('15:00'), end: at('16:00'), timezone: 'Asia/Shanghai', status: 'active' },
       { event_id: 'same-2', calendar_id: 'cal_team', summary: '复盘会', start: at('15:00'), end: at('16:00'), timezone: 'Asia/Shanghai', status: 'active' }]);
 
@@ -252,7 +252,7 @@ describe('平台写了 1 次，本地回执丢了', () => {
   it('平台上的日程不是主人组织的：不算主人的原操作，保留未知', async () => {
     const { f, workId } = await granted();
     await f.larkNext({ failNext: { command: 'calendar.create_unknown' } });
-    await expect(f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).rejects.toThrow();
+    await expect(f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).rejects.toThrow();
     await f.seedEvents([{ event_id: 'theirs', calendar_id: 'cal_team', summary: '复盘会', start: at('15:00'), end: at('16:00'), timezone: 'Asia/Shanghai', status: 'active', organizer: 'ou_someone_else' }]);
 
     const checks = await f.rt.operationReceipts.recheck(workId);
@@ -270,7 +270,7 @@ describe('平台写了 1 次，本地回执丢了', () => {
   ])('平台上有相像的日程，但%s：不是这次创建的证据，保留未知', async (difference, change) => {
     const { f, workId } = await granted();
     await f.larkNext({ failNext: { command: 'calendar.create_unknown' } });
-    await expect(f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).rejects.toThrow();
+    await expect(f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).rejects.toThrow();
     await f.seedEvents([{ event_id: 'alike', calendar_id: 'cal_team', summary: '复盘会', start: at('15:00'), end: at('16:00'), timezone: 'Asia/Shanghai', status: 'active', ...change }]);
 
     const checks = await f.rt.operationReceipts.recheck(workId);
@@ -283,7 +283,7 @@ describe('平台写了 1 次，本地回执丢了', () => {
   it('平台上的日程没有读全：无法证实，保留未知并说明——哪怕那里正有它要找的那一个', async () => {
     const { f, workId } = await granted();
     await f.larkNext({ failNext: { command: 'calendar.create_unknown' } });
-    await expect(f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).rejects.toThrow();
+    await expect(f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).rejects.toThrow();
     await f.seedEvents([{ event_id: 'exactly-it', calendar_id: 'cal_team', summary: '复盘会', start: at('15:00'), end: at('16:00'), timezone: 'Asia/Shanghai', status: 'active' }]);
     // The calendar's read fails this once, as a platform that answers only part of a request does.
     await f.larkNext({ failNext: { command: 'calendar.agenda' } });
@@ -316,7 +316,7 @@ describe('平台写了 1 次，本地回执丢了', () => {
 
   it('原操作已经办结：补记什么都不做，回执原样', async () => {
     const { f, workId } = await granted();
-    expect((await f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).status).not.toBe('rejected');
+    expect((await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).status).not.toBe('rejected');
     const [done] = await operations(f, workId);
 
     // Its own answer got there first; the look that was going to repair it finds it done.
@@ -329,7 +329,7 @@ describe('平台写了 1 次，本地回执丢了', () => {
 
   it('平台已答复、账本没存下最终回执：按存下的答复补记，不再写、也不靠列表去找', async () => {
     const { f, workId } = await granted();
-    expect((await f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).status).not.toBe('rejected');
+    expect((await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, workerOf(f, workId))).status).not.toBe('rejected');
     const [done] = await operations(f, workId);
     // What the ledger keeps when the answer arrives but the repair after it does not: the platform's answer
     // alone, exactly as it was heard (a completed operation's receipt does not carry it any more).
@@ -366,7 +366,7 @@ describe('平台写了 1 次，本地回执丢了', () => {
 
     const open = await granted();
     await open.f.larkNext({ failNext: { command: 'calendar.create_unknown' } });
-    await expect(open.f.rt.work({ action: 'calendar_create', ...CREATE }, workerOf(open.f, open.workId))).rejects.toThrow();
+    await expect(open.f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, workerOf(open.f, open.workId))).rejects.toThrow();
     await open.f.restart();
     expect((await open.f.rt.runHistory.work({ workId: open.workId, workspaceBinding: open.f.rt.workspaceBinding })).unsettled)
       .toEqual([{ operationId: expect.any(String), action: 'calendar.create', status: 'unknown', target: '团队日历（cal-team）', checked: expect.objectContaining({ reason: expect.stringContaining('没有找到') }) }]);

@@ -60,14 +60,14 @@ describe('工作区激活：公开 bind/update/reload，真实文件与账本', 
     const path = await workspace('pg-reload', { storage: 'postgres' }, { pgDsn: pg.dsn });
     const { rt } = runtime({ SAME_PG: pg.dsn, NEXT_PG: changedDsn }); await rt.bind(path);
     const ledger = rt.repos, file = join(path, 'AGENTS.md'), before = await readFile(file, 'utf8');
-    await expect(rt.updateWorkspaceConfig({ pgDsnEnv: 'NEXT_PG' })).rejects.toThrow(/重新绑定工作区/);
+    await expect(rt.workspacePreferences.update({ pgDsnEnv: 'NEXT_PG' })).rejects.toThrow(/重新绑定工作区/);
     expect(await readFile(file, 'utf8')).toBe(before);
-    await expect(rt.updateWorkspaceSecrets({ pgDsn: changedDsn })).rejects.toThrow(/重新绑定工作区/);
+    await expect(rt.workspacePreferences.updateSecrets({ pgDsn: changedDsn })).rejects.toThrow(/重新绑定工作区/);
     expect((await readSecretStore(path)).pgDsn).toBe(pg.dsn);
     expect(rt.secretValue('pgDsn')).toBe(pg.dsn); expect(rt.repos).toBe(ledger);
-    await rt.updateWorkspaceConfig({ pgDsnEnv: 'SAME_PG' }); expect(rt.config.pgDsnEnv).toBe('SAME_PG'); expect(rt.repos).toBe(ledger);
+    await rt.workspacePreferences.update({ pgDsnEnv: 'SAME_PG' }); expect(rt.config.pgDsnEnv).toBe('SAME_PG'); expect(rt.repos).toBe(ledger);
     const updated = (await readFile(file, 'utf8')).replace('SAME_PG', 'NEXT_PG'); await writeFile(file, updated);
-    await expect(rt.reloadWorkspace()).rejects.toThrow(/重新绑定工作区/);
+    await expect(rt.workspacePreferences.reload()).rejects.toThrow(/重新绑定工作区/);
     expect(rt.config.pgDsnEnv).toBe('SAME_PG'); expect(rt.secretValue('pgDsn')).toBe(pg.dsn);
     expect((await ledger.workspaceState.get(path)).path).toBe(path);
     await rt.bind(path); expect(rt.secretValue('pgDsn')).toBe(changedDsn); expect(rt.repos).not.toBe(ledger);
@@ -82,7 +82,7 @@ describe('工作区激活：公开 bind/update/reload，真实文件与账本', 
     await expect(rt.bind(staged)).rejects.toThrow('session unavailable');
     for (const [key, value] of Object.entries(old)) expect(rt[key]).toBe(value);
     expect((await old.repos.workspaceState.get(a)).path).toBe(a);
-    await rt.updateWorkspaceConfig({ maxWorkers: 3 }); expect(rt.config.maxWorkers).toBe(3);
+    await rt.workspacePreferences.update({ maxWorkers: 3 }); expect(rt.config.maxWorkers).toBe(3);
   });
   it.each(['activate', 'rollback'])('候选工作区准备中不能读取或修改旧记忆（%s）', async outcome => {
     const a = await workspace(`memory-a-${outcome}`), b = await workspace(`memory-b-${outcome}`, { extraLocalTools: ['subagent_codex'] });
@@ -144,18 +144,18 @@ describe('工作区激活：公开 bind/update/reload，真实文件与账本', 
     const path = await workspace('connection', { mode: 'feishu', ownerOpenId: 'ou_owner', folderToken: 'folder', tasklistId: 'list' });
     const { rt } = runtime({ PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: 'app-old', PA24_FEISHU_APP_SECRET: 'key-old', NEXT_APP: 'app-new', NEXT_KEY: 'key-new' });
     await rt.bind(path); const original = rt.getTransport();
-    await rt.updateWorkspaceConfig({ appIdEnv: 'NEXT_APP', appSecretEnv: 'NEXT_KEY' });
+    await rt.workspacePreferences.update({ appIdEnv: 'NEXT_APP', appSecretEnv: 'NEXT_KEY' });
     expect(rt.getTransport()).not.toBe(original); expect(rt.secretValue('feishuAppId')).toBe('app-new');
-    const active = rt.getTransport(); await rt.updateWorkspaceSecrets({ volcTtsKey: 'tts-only' });
+    const active = rt.getTransport(); await rt.workspacePreferences.updateSecrets({ volcTtsKey: 'tts-only' });
     expect(rt.getTransport()).toBe(active);
   });
   it('非法重载保留原生效配置，参数补丁保留磁盘其它修改与规则', async () => {
     const path = await workspace('patch'); const { rt } = runtime(); await rt.bind(path);
     const file = join(path, 'AGENTS.md'); const before = await readFile(file, 'utf8');
     await writeFile(file, before.replace('"maxWorkers": 2', '"maxWorkers": 99'));
-    await expect(rt.reloadWorkspace()).rejects.toThrow(/maxWorkers/); expect(rt.config.maxWorkers).toBe(2);
+    await expect(rt.workspacePreferences.reload()).rejects.toThrow(/maxWorkers/); expect(rt.config.maxWorkers).toBe(2);
     await writeFile(file, before.replace('"maxWorkers": 2', '"maxWorkers": 5'));
-    await rt.updateWorkspaceConfig({ larkProfile: 'personal' });
+    await rt.workspacePreferences.update({ larkProfile: 'personal' });
     expect(rt.config.maxWorkers).toBe(5); expect(rt.config.larkProfile).toBe('personal');
     expect((await readFile(file, 'utf8')).startsWith('# 主人的稳定规则\n\n')).toBe(true);
   });
@@ -163,7 +163,7 @@ describe('工作区激活：公开 bind/update/reload，真实文件与账本', 
     const path = await workspace('nested-patch'); const { rt } = runtime(); await rt.bind(path);
     const file = join(path, 'AGENTS.md'), source = await readFile(file, 'utf8');
     await writeFile(file, source.replace('"volcKeyEnv": ""', '"volcKeyEnv": "EXTERNAL_TTS_KEY"'));
-    await rt.updateWorkspaceConfig({ tts: { engine: 'melo', meloDir: '/opt/melo' } });
+    await rt.workspacePreferences.update({ tts: { engine: 'melo', meloDir: '/opt/melo' } });
     expect(rt.config.tts).toEqual({ engine: 'melo', meloDir: '/opt/melo', volcKeyEnv: 'EXTERNAL_TTS_KEY', voice: '' });
   });
   it('Worker 路由子字段补丁合并磁盘最新角色与同角色其他字段', async () => {
@@ -171,21 +171,21 @@ describe('工作区激活：公开 bind/update/reload，真实文件与账本', 
     const { rt } = runtime(); await rt.bind(path);
     const file = join(path, 'AGENTS.md'), source = await readFile(file, 'utf8');
     await writeFile(file, source.replace('old-provider', 'chat-provider').replace('old-vision', 'chat-vision'));
-    await rt.updateWorkspaceConfig({ workerModels: { tasks: { model: 'ui-model' } } });
+    await rt.workspacePreferences.update({ workerModels: { tasks: { model: 'ui-model' } } });
     expect(rt.config.workerModels).toEqual({ tasks: { provider: 'chat-provider', model: 'ui-model', simplePersona: true }, handwriting: { provider: 'vision', model: 'chat-vision' } });
-    await rt.updateWorkspaceConfig({ workerModels: { tasks: { model: '', simplePersona: false }, memo: { model: 'memo-model' } } });
+    await rt.workspacePreferences.update({ workerModels: { tasks: { model: '', simplePersona: false }, memo: { model: 'memo-model' } } });
     expect(rt.config.workerModels.tasks).toEqual({ provider: 'chat-provider', model: '', simplePersona: false });
     expect(rt.config.workerModels.memo).toEqual({ provider: '', model: 'memo-model' });
-    await rt.updateWorkspaceConfig({ workerModels: { tasks: { provider: '' }, memo: null } });
+    await rt.workspacePreferences.update({ workerModels: { tasks: { provider: '' }, memo: null } });
     expect(rt.config.workerModels).toEqual({ handwriting: { provider: 'vision', model: 'chat-vision' } });
-    await rt.reloadWorkspace(); expect(rt.config.workerModels).toEqual({ handwriting: { provider: 'vision', model: 'chat-vision' } });
+    await rt.workspacePreferences.reload(); expect(rt.config.workerModels).toEqual({ handwriting: { provider: 'vision', model: 'chat-vision' } });
     expect((await readFile(file, 'utf8')).startsWith('# 主人的稳定规则\n\n')).toBe(true);
   });
   it('路由补丁保留校验：非法 provider/model 类型失败且文件不变', async () => {
     const path = await workspace('worker-route-invalid'); const { rt } = runtime(); await rt.bind(path);
     const file = join(path, 'AGENTS.md'), before = await readFile(file, 'utf8');
     for (const patch of [{ model: 42 }, { provider: null }, { simplePersona: 'false' }, { extra: '' }]) {
-      await expect(rt.updateWorkspaceConfig({ workerModels: { tasks: patch } })).rejects.toThrow(/Worker 模型配置|simplePersona/);
+      await expect(rt.workspacePreferences.update({ workerModels: { tasks: patch } })).rejects.toThrow(/Worker 模型配置|simplePersona/);
       expect(await readFile(file, 'utf8')).toBe(before);
     }
   });
@@ -194,7 +194,7 @@ describe('工作区激活：公开 bind/update/reload，真实文件与账本', 
     const { rt } = runtime({ PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: 'old', PA24_FEISHU_APP_SECRET: 'old-key', NEXT_APP: 'new' });
     await rt.bind(path); const old = rt.getTransport(); const config = rt.config;
     vi.spyOn(FakeFeishuTransport.prototype, 'start').mockRejectedValueOnce(new Error('test connection failure'));
-    const failure = await rt.updateWorkspaceConfig({ appIdEnv: 'NEXT_APP' }).catch(error => error);
+    const failure = await rt.workspacePreferences.update({ appIdEnv: 'NEXT_APP' }).catch(error => error);
     expect(failure).toBeInstanceOf(Error); expect(failure.message).toMatch(/test connection failure/);
     const evidence = await rt.workspacePreferences.evidence();
     expect(failure.evidence).toMatchObject({ state: 'saved_not_applied', savedHash: evidence.savedHash, activeHash: evidence.activeHash });
@@ -202,7 +202,7 @@ describe('工作区激活：公开 bind/update/reload，真实文件与账本', 
     expect(rt.config).toBe(config); expect(rt.getTransport()).toBe(old);
     // Saved text remains available for an explicit retry, as SPEC §13 requires.
     expect(await readFile(join(path, 'AGENTS.md'), 'utf8')).toContain('NEXT_APP');
-    await rt.reloadWorkspace(); expect(rt.getTransport()).not.toBe(old); expect(rt.config.appIdEnv).toBe('NEXT_APP');
+    await rt.workspacePreferences.reload(); expect(rt.getTransport()).not.toBe(old); expect(rt.config.appIdEnv).toBe('NEXT_APP');
   });
 });
 
@@ -212,14 +212,14 @@ it('配置与密钥请求在队列执行时核对归属，拒绝 A → B → A �
   const { rt } = runtime(); await rt.bind(a);
   const bindingA = rt.snapshot().workspaceBinding;
   const switching = rt.bind(b);
-  const queued = rt.updateWorkspaceConfig({ maxWorkers: 3 }).catch(e => e);
+  const queued = rt.workspacePreferences.update({ maxWorkers: 3 }).catch(e => e);
   await switching;
   expect((await queued).message).toMatch(/工作区已切换/);
-  await expect(rt.updateWorkspaceSecrets({ feishuAppSecret: 'from-a' }, bindingA)).rejects.toThrow(/工作区已切换/);
+  await expect(rt.workspacePreferences.updateSecrets({ feishuAppSecret: 'from-a' }, bindingA)).rejects.toThrow(/工作区已切换/);
   expect(rt.config.maxWorkers).toBe(5);
   expect((await readSecretStore(b)).feishuAppSecret).toBeUndefined();
   await rt.bind(a);
-  await expect(rt.updateWorkspaceConfig({ maxWorkers: 4 }, bindingA)).rejects.toThrow(/工作区已切换/);
-  await rt.updateWorkspaceConfig({ maxWorkers: 4 }, rt.snapshot().workspaceBinding);
+  await expect(rt.workspacePreferences.update({ maxWorkers: 4 }, bindingA)).rejects.toThrow(/工作区已切换/);
+  await rt.workspacePreferences.update({ maxWorkers: 4 }, rt.snapshot().workspaceBinding);
   expect(rt.config.maxWorkers).toBe(4);
 });

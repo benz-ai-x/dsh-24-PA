@@ -112,7 +112,7 @@ it('分页重名按对象选择，目录删除阻止保存，失效目录可替�
   await cli.change({ folders:[cli.initial.folders[0]] });
   expect(await api('confirm',confirmation(select, token))).toMatchObject({problem:'deleted'});
   expect(runtime.config.folderToken).toBe('');
-  await runtime.updateWorkspaceConfig({ folderToken:'removed',wikiNodeToken:'wiki' });
+  await runtime.workspacePreferences.update({ folderToken:'removed',wikiNodeToken:'wiki' });
   const current = (await api('check')).token;
   await api('list',{token:current,kind:'folder'});
   const preview = await api('preview',{token:current,id:'folder1'});
@@ -209,7 +209,7 @@ it('消息预览之后另页保存主日历，原预览不能清空新选择', a
 it.each(['绑定前', '绑定后'])('%s只改会议时长，接入飞书消息不登记示例日历和空清单', async when => {
   if (when === '绑定后') await bind();
   const { preferenceSources, preferenceSourcesHash } = runtime.snapshot().workspace;
-  await runtime.updateWorkspaceConfig({ sources: { ...preferenceSources, meetingDurationMinutes: 45 } }, binding, preferenceSourcesHash);
+  await runtime.workspacePreferences.update({ sources: { ...preferenceSources, meetingDurationMinutes: 45 } }, binding, preferenceSourcesHash);
   if (when === '绑定前') await bind();
   expect(await enableMessages()).toEqual([]);
   expect(runtime.config).toMatchObject({ calendarId: '', tasklistId: '',
@@ -255,7 +255,7 @@ it('目录创建回执丢失，重开后先复查且不重发，出现对象后�
 it('先确认的企业约束首条入站及后续来源核验，冲突或缺失不能抢占原归属', async () => {
   Object.assign(f.options.env, { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: cli.initial.appId, PA24_FEISHU_APP_SECRET: 'test-only' });
   await bind();
-  await runtime.updateWorkspaceConfig({ mode: 'feishu', folderToken: 'folder1', tasklistId: 'guid1' });
+  await runtime.workspacePreferences.update({ mode: 'feishu', folderToken: 'folder1', tasklistId: 'guid1' });
   await restart();
   const event = { appId: cli.initial.appId, kind: 'message', senderOpenId: cli.initial.user.openId, chatType: 'p2p', text: '/24pa' };
   const proof = tenant => feishuBindingConflict(runtime.repos, event.senderOpenId, event.appId, tenant, { requireEstablishedTenant: true });
@@ -274,7 +274,7 @@ it('先确认的企业约束首条入站及后续来源核验，冲突或缺失�
     await cli.change({ ...cli.initial, ...change });
     const result = await runtime.sourceVerification.source({ workspaceBinding: binding, sourceId: id });
     expect(result.entries.find(row => row.id === id).status).toBe('failed');
-    expect((await runtime.checkAccess()).auth.state).toBe('mismatch');
+    expect((await runtime.connectionDiagnostics.verifyFeishu()).auth.state).toBe('mismatch');
   }
   await cli.change(cli.initial);
   const recovered = await runtime.sourceVerification.source({ workspaceBinding: binding, sourceId: id });
@@ -368,7 +368,7 @@ it('共享清单默认只看本人负责，保存前共享范围变化要求复�
   const { entries, defaults } = runtime.config.sources;
   const id = defaults.todo;
   expect(entries.find(item => item.id === id)).toMatchObject({ purpose: 'project', filter: 'responsible', access: 'read' });
-  await runtime.updateWorkspaceConfig({ mode: 'feishu', folderToken: 'folder1' });
+  await runtime.workspacePreferences.update({ mode: 'feishu', folderToken: 'folder1' });
   await cli.change({ error: true });
   const failed = await runtime.sourceVerification.source({ workspaceBinding: binding, sourceId: id });
   expect(failed.entries.find(item => item.id === id).status).toBe('failed');
@@ -404,7 +404,7 @@ async function startInbound({ pilot = true, confirmedTenant = false } = {}) {
   if (!confirmedTenant) await cli.change({ tenantKey: '' });
   Object.assign(f.options.env, { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: appId, PA24_FEISHU_APP_SECRET: 'test-only' });
   await bind();
-  await runtime.updateWorkspaceConfig({ mode: 'feishu', folderToken: 'folder1', tasklistId: 'guid1' });
+  await runtime.workspacePreferences.update({ mode: 'feishu', folderToken: 'folder1', tasklistId: 'guid1' });
   await setPilot(pilot);
   return { appId, senderOpenId: user.openId, kind: 'message', chatType: 'p2p', text: '/24pa' };
 }
@@ -516,7 +516,7 @@ it('默认入口切换 profile 后，仅同一主人、应用和企业的新私�
     await receive(id, { receivedProfile: 'second', pilotProfile: 'second' });
     await runtime.repos.inbox.mark(id, { status: 'delivered' });
   }
-  await runtime.updateWorkspaceConfig({ larkProfile: 'second' });
+  await runtime.workspacePreferences.update({ larkProfile: 'second' });
   f.options.dispatchTickMs = 25;
   await runtime.repos.inbox.mark('queued', { status: 'processing' });
   await restart();

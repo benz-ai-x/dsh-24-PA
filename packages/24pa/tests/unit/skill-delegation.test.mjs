@@ -49,14 +49,14 @@ it('模板在委派前拒绝；撤销授权后的排队事项不启动模型', a
   await expect(rt.delegate(args, agent)).rejects.toThrow(/模板轨/); expect(await rt.repos.workItems.list()).toHaveLength(0);
   definition.metadata.track = 'agent'; await block(rt, agent);
   const admitted = await rt.delegate(args, agent);
-  await rt.updateWorkspaceConfig({ extraBusinessSkills: [] });
+  await rt.workspacePreferences.update({ extraBusinessSkills: [] });
   await rt.repos.workItems.update('occupied', { status: 'stopped' }); await rt.pump();
   expect(starts).toHaveLength(0); expect((await rt.repos.workItems.get(admitted.workId)).status).toBe('failed');
 });
 it('继续事项也重新校验当前启用角色和授权，不靠旧快照扩大权限', async () => {
   const { rt, agent, ctx } = await runtime(); const admitted = await rt.delegate(args, agent);
   await rt.repos.workItems.update(admitted.workId, { status: 'completed' });
-  await rt.updateWorkspaceConfig({ enabledWorkers: ['memo'] });
-  await expect(rt.control({ action: 'continue', workId: admitted.workId, instruction: '继续' }, agent)).rejects.toThrow(/撤销启用/);
+  await rt.workspacePreferences.update({ enabledWorkers: ['memo'] });
+  await expect(rt.workControls.tool({ action: 'continue', workId: admitted.workId, instruction: '继续' }, agent)).rejects.toThrow(/撤销启用/);
   expect(ctx.subagents.sendMessage).not.toHaveBeenCalled();
 });

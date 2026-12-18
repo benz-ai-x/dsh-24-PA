@@ -68,11 +68,11 @@ describe('主人撤回一项交办的授权，运行还在', () => {
 
   it('撤回之后：同一运行向原获准目标再发起原本允许的写入——拒绝并记录，平台新增写入 0', async () => {
     const { f, workId, worker } = await granted();
-    expect((await f.rt.work({ action: 'calendar_create', ...CREATE }, worker)).status).not.toBe('rejected');
+    expect((await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker)).status).not.toBe('rejected');
     const { call } = await ownerSays(f, 'om_withdraw', `${WITHDRAW}，先别动我的日历`);
     ok(await call('pa24_route', { revokes: [{ quote: WITHDRAW, workId }] }));
 
-    const again = await f.rt.work({ action: 'calendar_create', ...CREATE, summary: '第二次复盘会', sourceId: 'cal-team' }, worker);
+    const again = await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE, summary: '第二次复盘会', sourceId: 'cal-team' }, worker);
 
     expect(again).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'calendar_create', allowedActions: [] });
     expect(again.reason).toContain('撤回');
@@ -111,7 +111,7 @@ describe('主人撤回一项交办的授权，运行还在', () => {
     const { f, workId, worker } = await granted();
     const { call } = await ownerSays(f, 'om_withdraw', `${WITHDRAW}，先别动我的日历`);
     const revoked = ok(await call('pa24_route', { revokes: [{ quote: WITHDRAW, workId }] })).revokes[0];
-    await f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+    await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker);
 
     const detail = await f.rt.runHistory.work({ workId, workspaceBinding: f.rt.workspaceBinding });
 

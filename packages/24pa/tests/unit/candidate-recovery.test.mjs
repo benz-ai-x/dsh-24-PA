@@ -48,7 +48,7 @@ describeStorage(`candidate recovery / %s`, storage => {
   }
   it.each(['feishu:task', 'wecom:task', 'feishu:calendar', 'wecom:calendar', 'feishu:task:container', 'feishu:calendar:container', 'feishu:task:unchanged', 'feishu:task:localtime'])('%s preserves original receipt, target and owner after restart', async mode => {
     const [channel, kind, container] = mode.split(':'), other = container ? channel : channel === 'feishu' ? 'wecom' : 'feishu'; await setup(channel); const child = await worker();
-    const built = await f.rt.work({ action: 'minutes_build', topic: '采纳恢复', content: '本人记录', candidates: [{ summary: '联系王工' }, { summary: '新的行动' }].map(row => ({ ...row, ...(kind === 'calendar' ? { start: '2026-11-01T02:00:00Z', end: '2026-11-01T03:00:00Z' } : { due: container === 'localtime' ? '2026-11-02T09:00' : '2026-11-02' }) })) }, child);
+    const built = await f.rt.workerActions.run({ action: 'minutes_build', topic: '采纳恢复', content: '本人记录', candidates: [{ summary: '联系王工' }, { summary: '新的行动' }].map(row => ({ ...row, ...(kind === 'calendar' ? { start: '2026-11-01T02:00:00Z', end: '2026-11-01T03:00:00Z' } : { due: container === 'localtime' ? '2026-11-02T09:00' : '2026-11-02' }) })) }, child);
     const action = { action: 'minutes_adopt_actions', minutesId: built.minutesId, indexes: [0], instruction: '本人批准第一项' };
     const remove = await blockProjection(kind);
     const failed = await historicalAction(f.rt, action, child); expect(failed.failed, JSON.stringify(failed)).toBe(1); expect(failed.results[0].error).toContain('CANDIDATE_SQL_DOWN');
@@ -81,7 +81,7 @@ describeStorage(`candidate recovery / %s`, storage => {
   });
   it.each(['missing-target', 'unknown-format', 'foreign-source', 'wrong-action', 'unknown-result', 'bad-receipt', 'legacy'])('%s does not guess a candidate identity or replay an unknown write', async fault => {
     await setup('feishu'); const child = await worker();
-    const built = await f.rt.work({ action: 'minutes_build', topic: '核对', content: '本人记录', candidates: [{ summary: '联系王工' }] }, child);
+    const built = await f.rt.workerActions.run({ action: 'minutes_build', topic: '核对', content: '本人记录', candidates: [{ summary: '联系王工' }] }, child);
     const action = { action: 'minutes_adopt_actions', minutesId: built.minutesId, indexes: [0], instruction: '本人采纳' };
     const remove = await blockProjection('task'); expect((await historicalAction(f.rt, action, child)).failed).toBe(1); await remove();
     const id = `minutes.action:${built.minutesId}:0`, row = await f.rt.repos.operations.get(id);

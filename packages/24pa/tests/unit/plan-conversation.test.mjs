@@ -141,7 +141,7 @@ it('PC-06/07 未采用、过期、换身份及换工作区的确认不能写入'
   expect((await execute(confirmed.child, confirmed.input)).isError).toBe(true); clock.mockRestore();
   f.rt.config.ownerOpenId = 'changed-owner';
   expect((await execute(confirmed.child, confirmed.input)).isError).toBe(true); f.rt.config.ownerOpenId = 'owner';
-  for (const row of await f.rt.repos.workItems.list()) if (row.status === 'running') await f.rt.control({ action: 'stop', workId: row.id }, parent);
+  for (const row of await f.rt.repos.workItems.list()) if (row.status === 'running') await f.rt.workControls.tool({ action: 'stop', workId: row.id }, parent);
   await f.rt.bind(await f.workspace('different-workspace', { enabledWorkers: ['reminders'] }));
   expect((await execute(confirmed.child, confirmed.input)).isError).toBe(true);
   expect(await f.rt.repos.digests.listPlans()).toEqual([]); expect(creates).toBe(0);

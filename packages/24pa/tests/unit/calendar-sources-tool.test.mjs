@@ -55,7 +55,7 @@ it('核验前后均能从同一日程交办列举来源并继续读取，失效�
   expect(await f.call(window)).toMatchObject({ count: 1, events: [{ summary: '设计评审' }], sources: [{ sourceId: id }] });
   const previous = entry(await f.call()).previousCheckAt;
   await writeFile(f.state, JSON.stringify({ ownerUserid: 'wou_owner', botId: 'other-bot' }));
-  expect((await f.rt.wecomCheck()).identity.state).toBe('error');
+  expect((await f.rt.connectionDiagnostics.verifyWecom()).identity.state).toBe('error');
   expect(entry(await f.call())).toMatchObject({ previousCheckAt: previous, status: 'pending', evidence: null });
   const reopened = f.make();
   await reopened.bind(f.workspace);

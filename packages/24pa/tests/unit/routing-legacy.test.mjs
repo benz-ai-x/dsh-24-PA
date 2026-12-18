@@ -164,7 +164,7 @@ describe('运行结束了，补充还没被读到', () => {
     const { f, workA } = await supplemented();
     const runs = await runsOf(f, workA);
 
-    await f.rt.control({ action: 'stop', workId: workA }, f.agents.get(f.access()));
+    await f.rt.workControls.tool({ action: 'stop', workId: workA }, f.agents.get(f.access()));
     // The time a release would need, in real time as the release tests wait for one: that it did not happen is
     // observed, not assumed from asserting at once.
     await noReleaseGoesBy();

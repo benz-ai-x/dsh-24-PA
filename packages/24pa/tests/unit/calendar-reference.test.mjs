@@ -33,7 +33,7 @@ async function accept(f, turn, eventId, quote, action) {
   await f.rt.sendOutbox();
   const receipt = await f.platformMessage(`reply:${eventId}:${turn}`);
   const worker = f.agents.get(item.workId);
-  const write = await f.rt.work({ action }, worker);
+  const write = await f.rt.workerActions.run({ action }, worker);
   expect(write.verification?.state, JSON.stringify(write)).toBe('verified');
   return { workId: item.workId, receipt, worker, write };
 }
@@ -132,7 +132,7 @@ it('逐次引用改期、改提醒、请求取消，确认后仅删除原对象�
   await f.finishWork(reminder.workId);
   const cancellation = await accept(f, 5, 'om_confirm', confirmed, 'calendar_cancel');
   expect(cancellation.write).toMatchObject({ kind: 'cancel', eventId: original.write.eventId, platformAccepted: true, verification: { active: false } });
-  const again = await f.rt.work({ action: 'calendar_cancel' }, cancellation.worker);
+  const again = await f.rt.workerActions.run({ action: 'calendar_cancel' }, cancellation.worker);
   expect(again).toMatchObject({ reused: true, operationId: cancellation.write.operationId, eventId: original.write.eventId });
   expect(await deletes()).toHaveLength(1);
   expect(await f.platformEvents()).toMatchObject([{ event_id: original.write.eventId, status: 'canceled' }]);
@@ -257,7 +257,7 @@ it('合并回执的取消请求必须重读最后一次澄清的原文，不能�
     return f.platformMessage(key);
   };
   const receipt = await sent('reply:' + EVENT_E + ':1');
-  const created = await f.rt.work({ action: 'calendar_create' }, worker);
+  const created = await f.rt.workerActions.run({ action: 'calendar_create' }, worker);
   expect(created.verification?.state).toBe('verified');
   await reply(f, 'cancel', '确认取消这场会议', receipt);
   await handled(f, 'cancel');

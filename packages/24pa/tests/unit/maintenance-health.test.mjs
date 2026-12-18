@@ -52,7 +52,7 @@ it('重启后能力报告复用原企微故障证据，配置变化后标记旧�
     const workspace = await f.workspace('independent-wecom-restart', { storage: 'sqlite', mode: 'feishu',
       ownerOpenId: 'owner', sources: independentWecomSources });
     await f.rt.bind(workspace);
-    const original = await f.rt.wecomCheck();
+    const original = await f.rt.connectionDiagnostics.verifyWecom();
     expect(original.cli.state).toBe('error');
     const saved = (await f.rt.repos.health.latest()).find(row => row.scope === 'wecom');
     expect(saved).toMatchObject({ state: 'fault', checkedAt: expect.any(String) });
@@ -84,7 +84,7 @@ it('体验模式记录读取限制，仍显示实际收到的本地企微 CLI �
     const workspace = await f.workspace('demo-wecom-cli', { storage: 'sqlite', mode: 'demo', sources: independentWecomSources });
     await f.rt.bind(workspace);
     const local = f.agents.get(await f.rt.openLocalSession());
-    const checked = await f.rt.wecomCheck();
+    const checked = await f.rt.connectionDiagnostics.verifyWecom();
     expect(checked.cli.state).toBe('error');
     const report = await f.rt.maintenance.tool({ action: 'health' }, local);
     expect(report.capabilities).toContainEqual(expect.objectContaining({ id: 'wecom-cli', state: 'warn',
