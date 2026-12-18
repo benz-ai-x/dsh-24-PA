@@ -3,7 +3,7 @@ import { observeCalendar } from './calendar-observation.js';
 import { type WecomService, wecomActor, runWecomCli, WecomCliError, wecomFailure, wecomRenewalGuide, wecomRenewal, WECOM_SERVICE_NAMES, wecomWallTime, wecomParseWallTime, wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
 import { text, nowIso, isoDate, parseDue } from './util.js';
 import { taskPlanKey, saveTaskObservation } from './task-lifecycle.js';
-import { isCandidateOperation } from './external-operations.js';
+import { isCandidateOperation } from './candidate-target.js';
 import type { SharedChannelDeps } from './channel-deps.js';
 import type { TaskRow, WorkItemRow } from './repo.js';
 import { effectiveSources } from './source-config.js';

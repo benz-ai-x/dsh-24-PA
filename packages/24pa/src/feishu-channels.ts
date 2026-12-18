@@ -6,7 +6,7 @@ import { cliOptions } from './feishu.js';
 import { text, nowIso, isoDate, parseDue, eventFingerprint, hash } from './util.js';
 import { requiredNoteParent } from './config.js';
 import { taskPlanKey, saveTaskObservation } from './task-lifecycle.js';
-import { isCandidateOperation } from './external-operations.js';
+import { isCandidateOperation } from './candidate-target.js';
 import type { SharedChannelDeps } from './channel-deps.js';
 import type { TaskRow, WorkItemRow } from './repo.js';
 import type { MemoryStore } from './memory.js';

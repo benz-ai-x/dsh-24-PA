@@ -1,4 +1,4 @@
-import { isCandidateOperation, type ExternalOperations } from './external-operations.js';
+import { candidateCreation, isCandidateOperation } from './candidate-target.js';
 import { hasExternalResult } from './operation-state.js';
 import type { ActionOperationRepo, ActionOperationRow, DataChannel, TaskRepo, TaskRow, WorkItemRow } from './repo.js';
 import type { WriteGuard } from './source-write-proof.js';
@@ -48,7 +48,6 @@ function unverifiedOperation() {
 export class TaskLifecycle {
   constructor(private readonly deps: {
     operations(): Pick<ActionOperationRepo, 'get' | 'todoWritesForWork'>;
-    external: Pick<ExternalOperations, 'candidateCreation'>;
     sources: Pick<SourceTodoWrites, 'write'>;
     gate<T>(key: string, work: () => Promise<T>): Promise<T>;
     adapters: Record<DataChannel, TaskAdapter>;
@@ -60,7 +59,7 @@ export class TaskLifecycle {
       const previous = await this.deps.operations().get(id);
       if (previous && previous.params.sourceContract !== 1) {
         return this.deps.gate(`candidate:${id}`, async () => {
-          const original = await this.deps.external.candidateCreation(id, 'task', args);
+          const original = candidateCreation(await this.deps.operations().get(id), 'task', args);
           if (!original) throw unverifiedOperation();
           return this.deps.adapters[original.channel].resume(item, original.args);
         });

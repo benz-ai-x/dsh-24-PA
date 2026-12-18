@@ -6,7 +6,8 @@ import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import type { SourceCalendarReader } from './source-calendar-reader.js';
 import type { Repos, WorkItemRow, ActionOperationRow } from './repo.js';
 import { sourceObjectId, type ObservedSourceItem } from './repo/source-projection.js';
-import { ExternalOperations, isCandidateOperation } from './external-operations.js';
+import type { ExternalOperations } from './external-operations.js';
+import { isCandidateOperation, candidateCreation } from './candidate-target.js';
 import { absoluteInstant } from './calendar-time.js';
 import { hash, jsonFingerprint, sortedJson, text } from './util.js';
 import { wecomWallTime } from './wecom.js';
@@ -119,7 +120,7 @@ export class SourceCalendarWrites {
       }
       let params: Record<string, any>;
       if (previous) {
-        if (isCandidateOperation(id)) await this.deps.external.candidateCreation(id, 'calendar', args);
+        if (isCandidateOperation(id)) candidateCreation(previous, 'calendar', args);
         if ((guard || previous.params.versionCheck) && (previous.work_item_id !== item.id
           || (previous.params.versionCheck?.expected ?? null) !== (guard?.expectedVersion ?? null)
           || (previous.params.previousOperationId ?? null) !== (guard?.previousOperationId ?? null)

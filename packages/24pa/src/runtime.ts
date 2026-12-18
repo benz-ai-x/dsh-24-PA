@@ -1,3 +1,5 @@
+import { MaterialActions, memoAcknowledged } from './material-actions.js';
+import { MinutesActions } from './minutes-actions.js';
 import { KeyedQueue } from './keyed-queue.js';
 import { requirementModel } from './requirement-model.js';
 import { understandWith } from './requirement.js';
@@ -6,7 +8,7 @@ import { goalStep, saveGoalProof } from './desktop-goal-proof.js';
 import { OwnerWorkspace } from './owner-workspace.js';
 import { meetingDetail, assertMeetingSource } from './meeting-material.js';
 import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
-import { noteOperationKey, noteRequest, registerNoteAction, candidateDestination, candidateFingerprint, type CandidateSources } from './candidate-target.js';
+import { noteRequest, registerNoteAction, candidateRegistration, candidateCreation, isCandidateOperation, candidateDestination, type CandidateSources } from './candidate-target.js';
 import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js';
 import { hiddenPlanningItems, visibleMorningProgress, visiblePlanning } from './planning-projection.js';
 import { readLedgerObject } from './ontology-records.js';
@@ -106,7 +108,7 @@ import { WorkHandback } from './work-handback.js';
 import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
 import { IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
-import { template, ConfigError, validateConfig, VOLC_TTS_VOICES, requiredNoteParent, type PaConfig } from './config.js';
+import { template, ConfigError, validateConfig, VOLC_TTS_VOICES, type PaConfig } from './config.js';
 import { appEvidence, appTools, checkWecomService } from './application-links.js';
 import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
 import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
@@ -118,13 +120,13 @@ import { configurationImpactKinds } from './config-impact.js';
 import { SdkFeishuTransport, FakeFeishuTransport, inspectAccess, cliOptions, type FeishuTransport, type InboundEvent, type AccessDiagnostics } from './feishu.js';
 import { HandwritingPipeline } from './handwriting-pipeline.js';
 import { matchesMaterialRevision } from './note-trust.js';
-import { candidateParameters, materialFingerprint, qwenAccess, qwenReadObservation, type MaterialSource } from './material-draft.js';
+import { materialFingerprint, qwenAccess, qwenReadObservation, type MaterialSource } from './material-draft.js';
 import { WecomChannels, wecomRepeatRule, type WecomDiagnostics } from './wecom-channels.js';
 import { DigestService } from './digest-service.js';
 import { WorkPlanning } from './work-planning.js';
 import { captureWorkOwnerInput, workOwnerInputPrompt, type WorkOwnerInput } from './work-owner-input.js';
 import { fixedPlanningWindow } from './work-planning-validation.js';
-import { ExternalOperations, isCandidateOperation } from './external-operations.js';
+import { ExternalOperations } from './external-operations.js';
 import { noteDerivedContent } from './note-derivation.js';
 import { OutboxDelivery, DeliveryHeld, checkDeliveryHold } from './outbox-delivery.js';
 import { calendarReadMetadata, hasCalendarReturn, planReadMetadata, RunHistory } from './run-history.js';
@@ -167,9 +169,8 @@ import { MemoryStore, type MemoryChange } from './memory.js';
 import { ReminderLedger } from './reminders.js';
 import { ReminderRouter } from './reminder-router.js';
 import {
-  candidateUnknowns, RECOGNITION_PAGE_LIMIT,
+  RECOGNITION_PAGE_LIMIT,
   advanceReminder,
-  type NoteCandidate,
 } from './handwriting.js';
 import type { NoteRow } from './repo.js';
 
@@ -372,13 +373,14 @@ export class PaRuntime {
 
   private pollingRuns = false;
 
-  private readonly externalOperations = new ExternalOperations(() => this.repos!.operations,
-    async input => {
-      const repos = this.repos!;
-      const request = noteRequest(input);
+  private readonly externalOperations = new ExternalOperations(() => this.repos!.operations, {
+    register: candidateRegistration(() => this.repos!.operations, async input => {
+      const repos = this.repos!, request = noteRequest(input);
       await this.checkMaterialAccess(request._authorization.noteId, true);
       return this.dbRef.withTransaction(() => registerNoteAction(repos, input, request));
-    });
+    }),
+    acknowledged: memoAcknowledged,
+  });
   private readonly outboxDelivery = new OutboxDelivery({
     repo: () => this.repos!.outbox,
     routes: () => this.repos!.messageRoutes,
@@ -494,6 +496,19 @@ export class PaRuntime {
     cli: this.channelCli('lark'),
     memory: () => this.memory,
     createCalendar: (item, args) => this.calendarWrite(item, 'create', args),
+  });
+
+  private readonly materialActions = new MaterialActions({
+    repos: () => this.repos!, config: () => this.config!, gate: this.gate, operations: this.externalOperations,
+    feishu: this.feishu, handwriting: this.handwriting,
+    calendarCreate: (item, args, id) => this.calendarWrite(item, 'create', args, id),
+    taskCreate: (item, args, guard) => this.taskLifecycle.create(item, args, guard),
+  });
+  private readonly minutesActions = new MinutesActions({
+    repos: () => this.repos!, gate: this.gate, sqlite: () => this.dbRef.kind === 'sqlite', handwriting: this.handwriting,
+    saveMemo: (item, args) => this.materialActions.saveMemo(item, args),
+    calendarCreate: (item, args, id) => this.calendarWrite(item, 'create', args, id),
+    taskCreate: (item, args, guard) => this.taskLifecycle.create(item, args, guard),
   });
 
   readonly feishuSetup = new FeishuSetup({
@@ -666,7 +681,6 @@ export class PaRuntime {
 
   private readonly taskLifecycle = new TaskLifecycle({
     operations: () => this.repos!.operations,
-    external: this.externalOperations,
     sources: this.sourceTodoWrites,
     gate: this.gate,
     adapters: {
@@ -1089,9 +1103,9 @@ export class PaRuntime {
       waiting_control: async args => this.waitingFollowups.control(args),
     });
     register('memo', '备忘整理', {
-      memo_save: async (args, item) => this.saveMemo(item, args),
-      minutes_build: async (args, item) => this.minutesBuild(item, args),
-      minutes_adopt_actions: async (args, item) => this.minutesAdoptActions(item, args),
+      memo_save: async (args, item) => this.materialActions.saveMemo(item, args),
+      minutes_build: async (args, item) => this.minutesActions.build(item, args),
+      minutes_adopt_actions: async (args, item) => this.minutesActions.adopt(item, args),
       memo_find: async args => {
         const memos = await this.repos!.memos.search({
           topic: args.topic ? text(args.topic, 200) : undefined,
@@ -1171,8 +1185,8 @@ export class PaRuntime {
     });
     register('handwriting', '手写笔记', {
       note_submit: async (args, item) => this.handwriting.noteSubmit(item, args),
-      note_adopt_actions: async (args, item) => this.noteAdoptActions(item, args),
-      notes_search: async args => this.notesSearch(args),
+      note_adopt_actions: async (args, item) => this.materialActions.adopt(item, args),
+      notes_search: async args => this.materialActions.search(args),
     });
   }
 
@@ -4662,11 +4676,12 @@ export class PaRuntime {
     // format. They are never reconstructed from the new global defaults.
     if (kind === 'create' && operationIdOverride && isCandidateOperation(operationIdOverride)) {
       return this.gate(`candidate:${operationIdOverride}`, async () => {
-        const original = await this.externalOperations.candidateCreation(operationIdOverride, 'calendar', args);
-        const channel = original?.channel ?? this.config!.calendarChannel;
+        const original = candidateCreation(await this.repos!.operations.get(operationIdOverride), 'calendar', args);
+        if (!original) throw new Error('原候选操作不存在，请核对。');
+        const channel = original.channel;
         return channel === 'wecom'
-          ? this.wecomChannels.wecomCalendarWrite(item, kind, original?.args ?? args, operationIdOverride)
-          : this.feishu.calendarWrite(item, kind, original?.args ?? args, operationIdOverride);
+          ? this.wecomChannels.wecomCalendarWrite(item, kind, original.args, operationIdOverride)
+          : this.feishu.calendarWrite(item, kind, original.args, operationIdOverride);
       });
     }
     const prior = kind === 'create' ? null : await this.repos!.calendar.findEvent(String(args.eventId ?? ''));
@@ -4781,84 +4796,6 @@ export class PaRuntime {
       next: open[0] ? { guid: open[0]!.task_guid, summary: open[0]!.summary, dueAt: isoDate(open[0]!.due_at) } : null,
       message: open.length === 0 ? `项目暂无待办：已完成 ${completed.length} 项，已取消 ${tasks.filter(t => t.status === 'canceled').length} 项。` : `剩余 ${open.length} 项；下一步：${open[0]!.summary}`,
     };
-  }
-
-  /**
-   * memo_save as a staged operation: create (CLI) is recorded the moment the
-   * platform returns a document id, so a retry resumes from the read-back
-   * instead of creating a second document. Outcome-unknown attempts are never
-   * auto-retried; they require reconciliation first.
-   */
-  private async saveMemo(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> {
-    const topic = text(args.topic, 200);
-    const content = text(args.content);
-    const source = text(args.source ?? `事项 ${item.id}`, 500);
-    const operationId = `memo:${item.id}:${hash(`${topic}\n${content}`)}`;
-    return this.gate(operationId, async () => {
-      let { created, row: operation } = await this.externalOperations.stageWithId(operationId, item, 'memo.save_doc', { topic, contentHash: hash(content) });
-      if (!created && this.config!.mode === 'feishu' && operation.receipt?.demo === true && !operation.receipt.docId) {
-        await this.repos!.operations.update(operationId, { status: 'failed', receipt: null });
-        ({ created, row: operation } = await this.externalOperations.stageWithId(operationId, item, 'memo.save_doc', { topic, contentHash: hash(content) }));
-      }
-      if (!created) {
-        if (operation.status === 'succeeded') {
-          const memo = await this.repos!.memos.get(operationId);
-          return {
-            operationId,
-            reused: true,
-            message: '此备忘此前已保存，未重复创建文档。',
-            docUrl: memo?.doc_url ?? operation.receipt?.docUrl ?? null,
-          };
-        }
-        if (operation.status === 'unknown') {
-          throw new Error('上次保存的结果未知（超时或响应丢失）；请先核对配置的目录或知识库是否已生成文档，确认后再继续，不会自动重试。');
-        }
-      }
-      const live = this.config!.mode === 'feishu';
-      try {
-        let external: { docId: string | null; url: string | null; revision: string | null; warnings: string[] } = {
-          docId: (operation.receipt?.docId as string | undefined) ?? null,
-          url: (operation.receipt?.docUrl as string | undefined) ?? null,
-          revision: null,
-          warnings: [],
-        };
-        if (live && !external.docId) {
-          requiredNoteParent(this.config!);
-          external = await this.externalOperations.perform(operationId, () => this.feishu.createMemoDocument(item, topic, content));
-        }
-        if (external.docId && live) {
-          const readback = await this.feishu.readMemoDocument(external.docId);
-          external = { ...external, revision: readback.revision };
-        }
-        const memo = await this.repos!.memos.insert({
-          id: operationId,
-          work_item_id: item.id,
-          topic,
-          content,
-          doc_url: external.url,
-          doc_id: external.docId,
-          doc_revision: external.revision,
-          source,
-          occurred_on: new Date().toISOString().slice(0, 10),
-        });
-        await this.repos!.operations.update(operationId, {
-          status: 'succeeded',
-          receipt: { docId: external.docId, url: external.url, revision: external.revision, warnings: external.warnings, memoId: memo.id, demo: !live },
-        });
-        await this.repos!.workItems.update(item.id, {
-          result_ref: { operationId, docUrl: external.url, demo: !live },
-        });
-        return {
-          operationId,
-          docUrl: external.url,
-          demo: !live,
-          message: live && external.docId ? '备忘已保存为飞书文档并回读确认。' : '演示模式：备忘已入业务账本，未创建飞书文档。',
-        };
-      } catch (error) {
-        await this.externalOperations.fail(operationId, error);
-        throw error;
-      }
-    });
   }
 
   // ---- outreach, recurring tasks, waiting items (F08) ------------------------
@@ -5224,313 +5161,7 @@ export class PaRuntime {
     return { planId: plan.id, eventId, sources, message: '会前准备包已生成并入发送队列（发送前复查过会议状态）；资料缺口见 sources 与正文。' };
   }
 
-  /**
-   * Post-meeting minutes (P27): the owner's material becomes a Feishu document
-   * plus separately stored candidate actions; generating minutes never
-   * executes anything.
-   */
-  private async minutesBuild(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> {
-    const topic = text(args.topic, 200);
-    const content = text(args.content, 60000);
-    const eventId = args.eventId ? String(args.eventId) : null;
-    const candidates = (Array.isArray(args.candidates) ? args.candidates : []).slice(0, 30).map((entry: Record<string, unknown>, index: number) => ({
-      index,
-      summary: text(entry.summary, 300),
-      sourceQuote: entry.sourceQuote ? text(entry.sourceQuote, 300) : '（出处未标注）',
-      owner: entry.owner ? text(entry.owner, 100) : null,
-      due: entry.due ? String(entry.due) : null,
-      start: entry.start ? String(entry.start) : null,
-      end: entry.end ? String(entry.end) : null,
-      unknown: entry.unknown ? text(entry.unknown, 200) : null,
-    }));
-    const revisionKey = args.revisionKey ? text(args.revisionKey, 200) : '';
-    // Save the minutes document through the memo pipeline (create + readback).
-    const saved = (await this.saveMemo(item, { topic: `会议纪要：${topic}`, content, source: `会后纪要（事项 ${item.id}${eventId ? `，会议 ${eventId}` : ''}）` })) as { operationId: string; docUrl?: string | null };
-    const memoRow = (await this.repos!.memos.get(saved.operationId)) ?? null;
-    const generation = { workItemId: item.id, memoId: memoRow?.id ?? saved.operationId, eventId, topic, candidates, revisionKey };
-    const id = `min-${hash(JSON.stringify(generation))}`;
-    const minutes = await this.gate(`minutes:${id}`, async () => {
-      // Legacy versions used random IDs. Preserve their action identities.
-      const prior = await this.repos!.minutes.get(id) ?? (!revisionKey ? await this.repos!.minutes.findGeneration(generation) : null);
-      const operationId = `minutes.generate:${id}`;
-      await this.repos!.operations.begin({ id: operationId, workItemId: item.id, action: 'minutes.generate', params: generation });
-      const row = prior ?? await this.repos!.minutes.insert({ id, work_item_id: item.id, event_id: eventId, topic,
-        memo_id: memoRow?.id ?? null, doc_url: memoRow?.doc_url ?? saved.docUrl ?? null, candidates, status: 'draft' });
-      await this.repos!.operations.update(operationId, { status: 'succeeded', receipt: { minutesId: row.id } });
-      return row;
-    });
-    // The existing memo instruction already covered storing these minutes.
-    // Collect only that document as an unpublished local draft. This does
-    // not grant the originating Worker access to any local material.
-    const draft = this.dbRef.kind === 'sqlite' && memoRow?.doc_id && item.role === 'memo' && !item.skill
-      && item.execution_mode !== 'skill' && (item.origin === 'local' || item.origin === 'feishu')
-      ? await this.handwriting.collectMeetingMinutes(minutes.id) : null;
-    return {
-      minutesId: minutes.id,
-      ...(draft && { draft }),
-      docUrl: minutes.doc_url,
-      candidates: minutes.candidates,
-      message: `纪要已保存为飞书文档并回读确认；候选行动 ${candidates.length} 项仅列出（带出处），未执行任何行动。需要办理时请在电脑端资料中核对版本并单独确认一项。`,
-    };
-  }
 
-  /**
-   * Execute only the selected, sufficiently-specified candidates (P27; the
-   * selection/execution contract the handwriting chain reuses). Idempotent per
-   * candidate: repeats return the existing object, unknown outcomes refuse a
-   * blind retry.
-   */
-  private async minutesAdoptActions(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> {
-    const minutes = await this.repos!.minutes.get(String(args.minutesId ?? ''));
-    if (!minutes) throw new Error('纪要不存在；请先用 minutes_build 生成。');
-    const instruction = text(args.instruction ?? '', 500);
-    if (!instruction) throw new Error('执行候选行动需要本人明确的指令依据（instruction）。');
-    const wanted = Array.isArray(args.indexes) ? (args.indexes as number[]).map(Number) : [];
-    if (wanted.length === 0) throw new Error('需要提供选择的候选编号（indexes[]）。');
-    const results = [];
-    for (const index of wanted) {
-      const candidate = (minutes.candidates ?? []).find((c: { index: number }) => c.index === index);
-      if (!candidate) {
-        results.push({ index, ok: false, error: `候选 ${index} 不存在。` });
-        continue;
-      }
-      if (candidate.unknown) {
-        results.push({ index, ok: false, error: `候选 ${index} 含未知项（${candidate.unknown}），信息不足不执行；请先补齐。` });
-        continue;
-      }
-      try {
-        if (candidate.start && candidate.end) {
-          // Minutes-scoped idempotency for calendar candidates too: repeated
-          // selections from any session return the existing event (P27).
-          const operationId = `minutes.action:${minutes.id}:${index}`;
-          const created = (await this.calendarWrite(item, 'create', { summary: candidate.summary, start: candidate.start, end: candidate.end, _authorization: { minutesId: minutes.id, index, instruction, sourceQuote: candidate.sourceQuote } }, operationId)) as { eventId?: string; url?: string | null; operationId?: string };
-          results.push({ index, ok: true, kind: 'calendar', ...(created as object), minutesId: minutes.id });
-        } else {
-          // Minutes-scoped idempotency: the stable key is (minutes, index), not
-          // the delegating work item, so a repeated selection from any session
-          // returns the same task instead of creating a second one (P27).
-          const created = await this.taskLifecycle.create(item, {
-            summary: candidate.summary,
-            due: candidate.due ?? undefined,
-            _operationId: `minutes.action:${minutes.id}:${index}`,
-            _instruction: instruction,
-            _authorization: { minutesId: minutes.id, index, sourceQuote: candidate.sourceQuote },
-          });
-          results.push({ index, ok: true, kind: 'task', ...(created as object) });
-        }
-      } catch (error) {
-        results.push({ index, ok: false, error: (error as Error).message });
-      }
-    }
-    const failed = results.filter(r => !r.ok).length;
-    if (failed === 0) await this.repos!.minutes.update(minutes.id, { status: 'actions_taken' });
-    return {
-      minutesId: minutes.id,
-      executed: results.length - failed,
-      failed,
-      results,
-      message: failed === 0
-        ? `已按你的选择执行 ${results.length} 项（幂等：重复选择同一编号返回已有对象）。`
-        : `执行 ${results.length - failed} 项，${failed} 项未执行（见明细：信息不足/失败逐项列出）；纪要生成不等于行动已执行。`,
-    };
-  }
-
-  // ---- reviewed-note actions & trusted retrieval (F11) ------------------------
-
-  /**
-   * Execute selected candidate actions from an approved note version (P34).
-   * Content approval and action authorization stay separate records; the
-   * version must be approved AND still match the live document.
-   */
-  private noteAdoptActions(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> {
-    return this.handwriting.withCurrentMaterial(String(args.noteId ?? ''), () => this.gate(`note-actions:${String(args.noteId ?? '')}`, () => this.adoptNoteActions(item, args)));
-  }
-
-  private async adoptNoteActions(item: WorkItemRow, args: Record<string, unknown>, target?: SourceTarget): Promise<unknown> {
-    const noteId = String(args.noteId ?? '');
-    const note = await this.repos!.notes.getNote(noteId);
-    if (!note) throw new Error('笔记不存在。');
-    const trust = await this.handwriting.inspectTrust(noteId, String(args.versionId ?? ''));
-    const version = trust.version;
-    const versionId = version.id;
-    const instruction = String(args.instruction ?? '').trim();
-    if (!instruction) throw new SourcePreparationError('执行笔记行动需要本人明确的指令依据（instruction）；审核通过不等于行动授权。');
-    if (version.status !== 'approved') {
-      throw new SourcePreparationError(`只有本人已审核通过的版本才能执行行动（当前 ${version.status}）；请先在飞书审核卡批准具体版本。`);
-    }
-    const approval = (await this.repos!.notes.decisionsOf(noteId)).find(decision => decision.version_id === versionId && decision.decision === 'approve' && decision.fingerprint === version.fingerprint);
-    if (!approval || approval.reviewer_open_id !== this.config!.ownerOpenId) throw new SourcePreparationError('此版本没有当前主人对确切内容的审核凭证；请重新发布并由当前主人审核。');
-    // Re-verify the live document still matches the approved fingerprint:
-    // edited or unverifiable content never silently becomes execution params.
-    if (trust.currentValidity === 'unknown') throw new SourcePreparationError(`无法核验文档当前内容（${trust.reason}）；暂不执行，请稍后再试。`);
-    if (trust.currentValidity !== 'matches') {
-      throw new SourcePreparationError('文档内容与已审核版本不一致（已修改）；旧批准不覆盖新内容，请先重新发布候选并审核。');
-    }
-    const derived = noteDerivedContent(version);
-    if (derived.derivedStatus === 'needs_rebuild') throw new SourcePreparationError('当前版本的结构化候选尚未重建或缺少同源证明；请重新整理当前文档并审核新候选，不能执行旧版本行动。');
-    const candidates = (Array.isArray(derived.candidates) ? derived.candidates : []) as NoteCandidate[];
-    const requestedIds = Array.isArray(args.candidateIds) ? args.candidateIds.map(String) : [];
-    const wanted = [...new Set(requestedIds.length ? requestedIds.map(id => candidates.findIndex((candidate, index) => (candidate.id ?? `legacy-${version.version}-${index}`) === id)) : Array.isArray(args.indexes) ? (args.indexes as number[]).map(Number) : [])];
-    if (wanted.length === 0) throw new SourcePreparationError('需要提供所选 candidateIds 或 indexes。');
-    const links = await this.repos!.notes.actionLinks(noteId);
-    const results = [];
-    for (const index of wanted) {
-      let candidate = candidates[index];
-      if (!candidate?.summary) {
-        results.push({ index, ok: false, error: `候选 ${index} 不存在或无摘要。` });
-        continue;
-      }
-      const candidateId = candidate.id ?? `legacy-${version.version}-${index}`;
-      let linked = links.find(link => link.candidate_id === candidateId);
-      const operationId = linked?.operation_id ?? noteOperationKey(noteId, version.version, candidateId, index);
-      const previous = await this.repos!.operations.get(operationId);
-      const unknowns = candidateUnknowns(candidate, index, Array.isArray(derived.unknowns) ? derived.unknowns : []);
-      const requestedClarification = Array.isArray(args.clarifications) ? args.clarifications.find((entry: any) => entry?.index === index) as Record<string, any> | undefined : undefined;
-      // Once an operation is recorded, its intent is immutable even when the
-      // remote acknowledgement arrived before a local projection failed. The
-      // action gate also prevents two concurrent clarifications from racing.
-      if (previous && requestedClarification && !isDeepStrictEqual(requestedClarification, previous.params.clarification)) {
-        results.push({ index, ok: false, error: '该候选已按原澄清记录执行意图，不能在重试中改写；请先按原参数恢复并核对已有对象，再明确修改对象或整理新版本。' });
-        continue;
-      }
-      const clarification = previous ? previous.params.clarification as Record<string, any> | undefined : requestedClarification;
-      if (unknowns.length) {
-        const resolutions = Array.isArray(clarification?.resolutions) ? clarification.resolutions : [];
-        if (!clarification?.resolved?.summary || unknowns.some(unknown => !resolutions.some((r: any) => r?.unknown === unknown && typeof r.answer === 'string' && r.answer.trim()))) {
-          results.push({ index, ok: false, error: `候选 ${index} 含未澄清疑点：${unknowns.join('、')}；请提供逐项答案及 resolved 行动字段。` });
-          continue;
-        }
-        const resolved = clarification.resolved;
-        candidate = { ...candidate, summary: text(resolved.summary, 500),
-          due: resolved.due == null ? undefined : text(resolved.due, 100),
-          start: resolved.start == null ? undefined : text(resolved.start, 100),
-          end: resolved.end == null ? undefined : text(resolved.end, 100) };
-        if (!!candidate.start !== !!candidate.end) { results.push({ index, ok: false, error: '澄清后的时间块需要完整开始和结束时间。' }); continue; }
-      }
-      const parameters = candidateParameters(candidate);
-      const destination = target && candidateDestination(target, this.config!.timeZone);
-      const parametersFingerprint = candidateFingerprint(parameters, destination);
-      if (target && previous && (previous.params.parametersFingerprint !== parametersFingerprint
-          || !previous.params.sourceTarget || !isDeepStrictEqual(previous.params.destination, destination))) {
-        throw new Error('已有操作缺少与该授权一致的原目标，请核对原回执。');
-      }
-      const fixed = target ? { _sourceTarget: previous?.params.sourceTarget ?? target } : {};
-      // Upgraded notes may have an operation but no material relationship yet.
-      // Recover the link from its original version and grant, never this version.
-      if (!linked && previous) {
-        try {
-          const original = await this.repos!.notes.getVersion(String(previous.params.versionId ?? ''));
-          const originalIndex = previous.params.index;
-          const originalCandidate = original && noteDerivedContent(original).candidates?.[originalIndex];
-          if (!original || original.note_id !== noteId || previous.params.noteId !== noteId || !Number.isInteger(originalIndex)
-            || !originalCandidate || (originalCandidate.id ?? `legacy-${original.version}-${originalIndex}`) !== candidateId) {
-            throw new Error('原行动缺少一致的资料版本及候选依据；请先核对原回执，不建立新授权。');
-          }
-          const family = ['calendar.create', 'wecom_calendar.create'].includes(previous.action) ? 'calendar' : 'task';
-          const recovered = await this.externalOperations.candidateCreation(operationId, family, { _authorization: { noteId, versionId: original.id, index: originalIndex } });
-          if (!recovered) throw new Error('原行动记录已变化，请重新核对。');
-          linked = await this.repos!.notes.linkAction({ note_id: noteId, candidate_id: candidateId, operation_id: operationId, version_id: original.id,
-            parameters: candidateParameters(previous.params.request ?? { ...originalCandidate, ...previous.params.clarification?.resolved }),
-            authorization_record: (previous.params.request?._authorization ?? recovered.args._authorization) as Record<string, unknown> });
-        } catch (error) { results.push({ index, candidateId, ok: false, operationId, error: (error as Error).message }); continue; }
-      }
-      // Cross-version identity only links the object. It does not carry an
-      // old grant onto new text, a new sort order, or different parameters.
-      if (linked && linked.version_id !== versionId && previous) {
-        if (previous.status === 'succeeded') {
-          results.push({ index, candidateId, ok: true, reused: true, operationId, receipt: previous.receipt,
-            changeProposal: materialFingerprint(linked.parameters) === materialFingerprint(parameters) ? null : { previous: linked.parameters, proposed: parameters },
-            message: '此候选已有成功对象；已保留关联。参数变化仅作为建议，需要另行明确授权修改原对象。' });
-        } else results.push({ index, candidateId, ok: false, operationId, error: '旧版本行动尚未明确完成；请先按原授权核对或恢复，不以新版本重建对象。' });
-        continue;
-      }
-      // Recovering the same candidate keeps the original grant and entry.
-      // Current content, version and owner are still verified above; new wording
-      // is a request to recover its receipt, not a replacement authorization.
-      const authorization = previous?.params.request?._authorization ?? { noteId, versionId, candidateId, index, instruction: previous?.params.instruction ?? instruction, owner: this.config!.ownerOpenId,
-        sourceSessionId: previous?.params.sourceSessionId ?? item.parent_session_id, sourceQuote: candidate.sourceQuote, parametersFingerprint, ...(destination && { destination }), ...(clarification ? { clarification } : {}) };
-      try {
-        if (!target && !linked) await this.repos!.notes.linkAction({ note_id: noteId, candidate_id: candidateId, operation_id: operationId, version_id: versionId, parameters, authorization_record: authorization });
-        if (candidate.start && candidate.end) {
-          const created = (await this.calendarWrite(item, 'create', { ...parameters, ...fixed, timeZone: previous?.params.timeZone, _authorization: authorization }, operationId)) as { eventId?: string; url?: string | null };
-          results.push({ index, candidateId, ok: true, kind: 'calendar', sourceQuote: candidate.sourceQuote ?? null, ...(created as object) });
-        } else {
-          const created = await this.taskLifecycle.create(item, {
-            ...parameters, ...fixed,
-            _operationId: operationId,
-            _instruction: previous?.params.instruction ?? instruction,
-            _authorization: authorization,
-          });
-          results.push({ index, candidateId, ok: true, kind: 'task', sourceQuote: candidate.sourceQuote ?? null, dueRaw: candidate.due ?? null, ...(created as object) });
-        }
-      } catch (error) {
-        results.push({ index, ok: false, error: (error as Error).message });
-      }
-    }
-    const failed = results.filter(r => !r.ok).length;
-    const reused = results.filter(r => r.ok && 'reused' in r && r.reused).length;
-    const proposals = results.filter(r => 'changeProposal' in r && r.changeProposal).length;
-    return {
-      noteId,
-      versionId,
-      executed: results.length - failed,
-      failed, reused, proposals,
-      results,
-      message: `已处理 ${results.length - failed} 项：${reused} 项返回已有对象，${proposals} 项仅提出参数变更建议；${failed} 项未执行。变更建议需要另行明确授权修改原对象，详见逐项回执。`,
-    };
-  }
-
-  /**
-   * Trusted note retrieval (P35): every reference is re-verified against the
-   * live document before it may count as a confirmed fact; changed/unknown/
-   * unreviewed states are labeled, never inherited by repetition.
-   */
-  private async notesSearch(args: Record<string, unknown>): Promise<unknown> {
-    const query = args.query ? text(args.query, 200) : '';
-    const versions = await this.repos!.notes.versionsWithDecisions(30);
-    const items = [];
-    for (const row of versions) {
-      if (await this.repos!.notes.isLocalMaterial(row.note_id)) continue;
-      const content = noteDerivedContent(row);
-      const transcript = String(content.transcript ?? '');
-      const summary = String(content.summary ?? '');
-      if (query && !(`${transcript}${summary}${row.note_id}`.includes(query))) continue;
-      let validity: 'matches' | 'changed' | 'unknown' | 'unreviewed' = 'unreviewed';
-      let unknownReason: string | null = null;
-      try {
-        const trust = await this.handwriting.inspectTrust(row.note_id, row.id);
-        validity = trust.currentValidity;
-        if (validity === 'unknown') unknownReason = trust.reason;
-      } catch (error) {
-        validity = 'unknown';
-        unknownReason = (error as Error).message;
-      }
-      items.push({
-        noteId: row.note_id,
-        version: row.version,
-        versionId: row.id,
-        reviewStatus: row.status,
-        reviewedBy: row.reviewer_open_id ?? null,
-        reviewedAt: row.decision_at ?? null,
-        // matches = 可作为已确认事实引用；其他状态明确不得当作最新事实
-        currentValidity: validity,
-        ...(unknownReason ? { unknownReason } : {}),
-        summary,
-        derivedStatus: content.derivedStatus ?? 'ready',
-        ...(content.derivedStatus === 'needs_rebuild' ? { missing: '当前版本的摘要/转写/候选尚未重建或缺少同源证明；请查看当前版本文档并重新整理。' } : {}),
-        docUrl: row.doc_url,
-        candidates: Array.isArray(content.candidates) ? content.candidates : [],
-      });
-      if (items.length >= 10) break;
-    }
-    // Tool outputs must be lossless JSON: strip any Date/undefined leakage
-    // from raw SQL rows before handing the result to the model.
-    const clean = JSON.parse(JSON.stringify({ count: items.length, items }));
-    return {
-      ...clean,
-      message: '引用已按当前文档核验：仅 currentValidity=matches 的已审版本可作为已确认事实；已变更/无法核验/未审核一律明示，不因曾通过而继承。',
-    };
-  }
 
   readonly maintenance = new WorkspaceMaintenance({
     lease: work => this.executions.run(work), local: agent => this.roleFor(agent) === 'local-robot',
@@ -5827,7 +5458,7 @@ export class PaRuntime {
       let outcome: unknown;
       try {
         outcome = action === 'publish_draft' ? await this.handwriting.publishDraft(item, noteId, Number(input.expectedRevision))
-          : target ? await this.adoptNoteActions(item, input, target) : await this.noteAdoptActions(item, input);
+          : target ? await this.materialActions.adoptBound(item, input, target) : await this.materialActions.adopt(item, input);
       } catch (error) {
         await this.repos!.workerRuns.finishMaterial(id, (error as Error).message, { message: (error as Error).message }, true);
         throw error;
