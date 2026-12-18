@@ -10,8 +10,6 @@ import { requirementModel } from './requirement-model.js';
 import { suggestWorkChoice, understandWith } from './requirement.js';
 import { DesktopConversation } from './desktop-conversation.js';
 import { OwnerWorkspace } from './owner-workspace.js';
-import { meetingDetail, assertMeetingSource } from './meeting-material.js';
-import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
 import { noteRequest, registerNoteAction, candidateRegistration, candidateCreation, isCandidateOperation, candidateDestination, type CandidateSources } from './candidate-target.js';
 import { hiddenPlanningItems, visibleMorningProgress, visiblePlanning } from './planning-projection.js';
 import { actOnObject, checkLedger, ontologyCatalog, panelSourceOperation, readWorkspaceObject } from './ontology.js';
@@ -285,7 +283,7 @@ export class PaRuntime {
   private readonly externalOperations = new ExternalOperations(() => this.repos!.operations, {
     register: candidateRegistration(() => this.repos!.operations, async input => {
       const repos = this.repos!, request = noteRequest(input);
-      await this.checkMaterialAccess(request._authorization.noteId, true);
+      await this.materialActions.checkAccess(request._authorization.noteId, true);
       return this.dbRef.withTransaction(() => registerNoteAction(repos, input, request));
     }),
     acknowledged: memoAcknowledged,
@@ -386,7 +384,7 @@ export class PaRuntime {
     trackWorkItem: item => this.trackWorkItem(item),
     roleFor: agent => this.toolAuthority.roleFor(agent),
     reviewQueue: () => this.reviewQueue(),
-    assertMaterialAccess: async noteId => { await this.checkMaterialAccess(noteId, true); },
+    assertMaterialAccess: async noteId => { await this.materialActions.checkAccess(noteId, true); },
     usage: this.usage,
     dbRef: () => this.dbRef,
   });
@@ -410,6 +408,8 @@ export class PaRuntime {
   private readonly materialActions = new MaterialActions({
     repos: () => this.repos!, config: () => this.config!, gate: this.gate, operations: this.externalOperations,
     feishu: this.feishu, handwriting: this.handwriting,
+    sqlite: () => this.dbRef.kind === 'sqlite', ledger: () => this.ontologyWorkspace(),
+    canRead: source => this.mayReadMaterial(source), candidates: () => this.candidateSources(),
     calendarCreate: (item, args, id) => this.calendarWrite(item, 'create', args, id),
     taskCreate: (item, args, guard) => this.taskLifecycle.create(item, args, guard),
   });
@@ -3028,7 +3028,7 @@ export class PaRuntime {
     originalPlanEntry: (item, agent) => this.originalPlanEntry(item, agent),
     remoteWork: (item, sessionId) => this.weixinEntry.allowsWork(item, sessionId),
     remoteView: item => this.weixinEntry.workView(item),
-    checkMaterial: noteId => this.checkMaterialAccess(noteId),
+    checkMaterial: noteId => this.materialActions.checkAccess(noteId),
     projector: repos => this.runHistory.workProjector(repos),
     inspect: (workId, workspaceBinding) => this.runHistory.work({ workId, workspaceBinding }),
     recheckReceipts: workId => this.operationReceipts.recheck(workId, true),
@@ -3780,7 +3780,7 @@ export class PaRuntime {
         if (await this.repos!.notes.isLocalMaterial(noteId))
           throw new Error('听记资料只能由本地工作区本人会话核对。');
       }
-      if (noteId) await this.checkMaterialAccess(noteId, ['publish_draft', 'republish', 'remind'].includes(action));
+      if (noteId) await this.materialActions.checkAccess(noteId, ['publish_draft', 'republish', 'remind'].includes(action));
       if (['detail', 'save_draft', 'publish_draft', 'resend', 'adopt_actions'].includes(action)) {
         if (action === 'detail') return this.handwriting.materialDetail(String(args.noteId ?? ''), args.versionId ? String(args.versionId) : undefined);
         return this.materialMutation({ ...args, action }, agent);
@@ -3825,58 +3825,12 @@ export class PaRuntime {
     return source.kind === 'handwriting' || (source.kind === 'meeting-minutes' && !!source.ownerOpenId && source.ownerOpenId === this.config!.ownerOpenId);
   }
 
-  private async checkMaterialAccess(noteId: string, writing = false) {
-    const material = await this.repos!.notes.material(noteId);
-    if (this.dbRef.kind === 'sqlite' && noteId) {
-      const origin = (await this.repos!.notes.getNote(noteId))?.origin;
-      if ((origin === 'qwennote' || origin === 'meeting-minutes') && origin !== material?.source?.kind)
-        throw new Error('本地原资料缺少来源证明，请先核对。');
-    }
-    if (material && this.dbRef.kind === 'sqlite') {
-      if (!await this.mayReadMaterial(material.source)) throw new Error('原资料的来源、账号或读取凭证已失效，请在本地重新核对。');
-      if (writing) await assertMeetingSource({ ...await this.ontologyWorkspace(), registry: this.workspaceSources.registry }, material.source);
-    }
-    return material;
-  }
-
   async materialSnapshot(input: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(() => this.materialView(input));
-  }
-
-  private async materialView(input: Record<string, unknown>): Promise<unknown> {
-    this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-    if (!this.repos) throw new Error('业务账本未就绪。');
-    const kind = String(input.kind ?? 'list');
-    if (kind === 'detail') {
-      const noteId = String(input.noteId ?? ''), versionId = input.versionId ? String(input.versionId) : undefined;
-      return this.handwriting.withCurrentMaterial(noteId, async () => {
-        const material = await this.checkMaterialAccess(noteId);
-        const detail = await this.handwriting.materialDetail(noteId, versionId);
-        if (this.dbRef.kind !== 'sqlite') return { workspaceBinding: this.workspaceBinding, ...detail, legacyActions: true };
-        const context = await this.ontologyWorkspace();
-        const version = detail.selected && await context.repos.notes.getVersion(detail.selected.id);
-        const meetingContext = { ...context, registry: this.workspaceSources.registry, canRead: (source: MaterialSource) => this.mayReadMaterial(source) };
-        const pages = detail.pages.some(page => page.status === 'saved');
-        const frozenMeeting = version ? await meetingDetail(meetingContext, material, version.content.materialSource ?? null, pages) : null;
-        const meeting = await meetingDetail(meetingContext, material, undefined, pages);
-        const candidates = version ? await materialCandidates(context.repos, context.owner,
-          { workspaceId: context.workspaceId, kind: 'noteVersion', id: version.id, noteId }, this.candidateSources()) : [];
-        return { workspaceBinding: this.workspaceBinding, ...detail, meeting, frozenMeeting, candidates };
-      });
-    }
-    if (kind === 'original') {
-      const noteId = String(input.noteId ?? '');
-      await this.checkMaterialAccess(noteId);
-      return { workspaceBinding: this.workspaceBinding, ...await this.handwriting.original(noteId, Number(input.pageNo)) as object };
-    }
-    const limit = Number(input.limit ?? 20), offset = Number(input.offset ?? 0);
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isInteger(offset) || offset < 0) throw new Error('资料分页参数无效。');
-    const result = await this.repos.notes.materialList({ query: input.query ? text(input.query, 300) : undefined,
-      status: input.status ? String(input.status) : undefined, limit, offset },
-      this.dbRef.kind === 'sqlite' ? source => this.mayReadMaterial(source) : undefined);
-    return { workspaceBinding: this.workspaceBinding, ...result, items: result.items.map(row => ({ id: row.id, title: row.title, status: row.status, origin: row.origin, pages: row.pages,
-      updatedAt: row.updated_at, draftRevision: row.material?.revision ?? 0, sourceKind: row.material?.source.kind ?? 'handwriting', materialType: row.material?.source.type ?? 'images',
-      latest: row.latest ? { id: row.latest.id, version: row.latest.version, status: row.latest.status, docUrl: row.latest.doc_url, verifiedAt: row.latest.verified_at, verifyResult: row.latest.verify_result } : null })) };
+    return this.executions.run(() => {
+      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
+      if (!this.repos) throw new Error('业务账本未就绪。');
+      return this.materialActions.panelRead(input, this.workspaceBinding);
+    });
   }
 
   private async ontologyWorkspace() {
@@ -3907,7 +3861,7 @@ export class PaRuntime {
     const scope = await this.ontologyWorkspace();
     return readWorkspaceObject({ ...scope, db: this.dbRef, registry: this.workspaceSources.registry,
       legacy: item => this.legacyEvidence(item), memory: () => this.memory!,
-      checkMaterial: noteId => this.checkMaterialAccess(noteId), candidates: () => this.candidateSources() }, input);
+      checkMaterial: noteId => this.materialActions.checkAccess(noteId), candidates: () => this.candidateSources() }, input);
   }
 
   async ontologyDesktop(input: Record<string, unknown>) {
@@ -3921,15 +3875,7 @@ export class PaRuntime {
       if (source) return source;
       if (input.type === 'ontology.act' && owner) {
         return actOnObject({ workspaceId, role: 'local-panel',
-          run: (ref, params) => this.handwriting.withCurrentMaterial(ref.noteId!, async () => {
-            await this.checkMaterialAccess(ref.noteId!, true);
-            return executeCandidate(repos, owner, ref, params,
-              (change, target) => this.panelMaterial(change, target),
-              async (noteId, versionId) => {
-                if ((await this.handwriting.inspectTrust(noteId, versionId)).currentValidity !== 'matches')
-                  throw new Error('原文版本已变更或无法核验。');
-              }, this.candidateSources());
-          }),
+          run: (ref, params) => this.materialActions.execute({ repos, owner }, ref, params, (change, target) => this.panelMaterial(change, target)),
         }, input.action, input.ref, input.params);
       }
       throw new Error('未知对象操作。');
@@ -3940,7 +3886,7 @@ export class PaRuntime {
     return this.executions.run(async () => {
       this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
       const action = String(input.action ?? ''), noteId = String(input.noteId ?? '');
-      await this.checkMaterialAccess(noteId, ['publish_draft', 'check_target'].includes(action));
+      await this.materialActions.checkAccess(noteId, ['publish_draft', 'check_target'].includes(action));
       if (action === 'link_meeting') {
         return this.handwriting.linkMeeting(noteId, Number(input.expectedRevision),
           { ...await this.ontologyWorkspace(), registry: this.workspaceSources.registry }, input);
@@ -3950,11 +3896,7 @@ export class PaRuntime {
       if (action === 'resend') return this.handwriting.resendReview(noteId, String(input.versionId ?? ''), text(input.requestId, 200));
       if (action === 'check_target') {
         const { workspaceId, owner, repos } = await this.ontologyWorkspace();
-        const candidate = await readNoteObject(repos, owner, { workspaceId, kind: 'candidateAction',
-          id: String(input.candidateId ?? ''), noteId, versionId: String(input.versionId ?? '') }, this.candidateSources());
-        if (!candidate.facts.needsTargetCheck && !candidate.facts.executable) throw new Error('请先审核当前版本并补齐候选资料。');
-        await this.candidateSources().bind(candidate.facts.parameters as Record<string, unknown>);
-        return { checked: true };
+        return this.materialActions.checkTarget({ repos, owner, workspaceId }, noteId, input);
       }
       if (action === 'adopt_actions' && this.dbRef.kind === 'sqlite') throw new Error('请在电脑端资料中单独确认当前版本的一项行动和办理位置。');
       return this.panelMaterial(input);
@@ -4062,7 +4004,7 @@ export class PaRuntime {
               await repos.reviewReminders.update(row.id, { status: 'canceled' });
               return false;
             }
-            try { await this.checkMaterialAccess(row.note_id, true); }
+            try { await this.materialActions.checkAccess(row.note_id, true); }
             catch {
               await repos.reviewReminders.update(row.id, { status: 'paused' });
               return false;

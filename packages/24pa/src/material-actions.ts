@@ -1,6 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
-import { candidateCreation, candidateDestination, candidateFingerprint, noteOperationKey } from './candidate-target.js';
-import { candidateParameters, materialFingerprint } from './material-draft.js';
+import { candidateCreation, candidateDestination, candidateFingerprint, noteOperationKey, type CandidateSources } from './candidate-target.js';
+import { assertMeetingSource, meetingDetail } from './meeting-material.js';
+import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
+import type { ObjectRef } from './ontology-types.js';
+import { candidateParameters, materialFingerprint, type MaterialSource } from './material-draft.js';
 import { candidateUnknowns, type NoteCandidate } from './handwriting.js';
 import { noteDerivedContent } from './note-derivation.js';
 import { SourcePreparationError } from './source-config.js';
@@ -24,10 +27,84 @@ export class MaterialActions {
     gate: KeyedQueue['run'];
     operations: Pick<ExternalOperations, 'stageWithId' | 'perform' | 'fail'>;
     feishu: Pick<FeishuChannels, 'createMemoDocument' | 'readMemoDocument'>;
-    handwriting: Pick<HandwritingPipeline, 'inspectTrust' | 'withCurrentMaterial'>;
+    handwriting: Pick<HandwritingPipeline, 'inspectTrust' | 'withCurrentMaterial' | 'materialDetail' | 'original'>;
+    sqlite(): boolean;
+    ledger(): Promise<{ workspaceId: string; owner: string; repos: Repos }>;
+    canRead(source: MaterialSource): Promise<boolean>;
+    candidates(): CandidateSources;
     calendarCreate(item: WorkItemRow, args: Record<string, unknown>, id: string): Promise<unknown>;
     taskCreate: TaskLifecycle['create'];
   }) {}
+
+  async checkAccess(noteId: string, writing = false) {
+    const material = await this.deps.repos().notes.material(noteId);
+    if (this.deps.sqlite() && noteId) {
+      const origin = (await this.deps.repos().notes.getNote(noteId))?.origin;
+      if ((origin === 'qwennote' || origin === 'meeting-minutes') && origin !== material?.source?.kind)
+        throw new Error('本地原资料缺少来源证明，请先核对。');
+    }
+    if (material && this.deps.sqlite()) {
+      if (!await this.deps.canRead(material.source)) throw new Error('原资料的来源、账号或读取凭证已失效，请在本地重新核对。');
+      if (writing) await assertMeetingSource({ ...await this.deps.ledger(), registry: this.deps.candidates().registry }, material.source);
+    }
+    return material;
+  }
+
+  async panelRead(input: Record<string, unknown>, binding: string | null): Promise<unknown> {
+    const kind = String(input.kind ?? 'list');
+    if (kind === 'detail') {
+      const noteId = String(input.noteId ?? ''), versionId = input.versionId ? String(input.versionId) : undefined;
+      return this.deps.handwriting.withCurrentMaterial(noteId, async () => {
+        const material = await this.checkAccess(noteId);
+        const detail = await this.deps.handwriting.materialDetail(noteId, versionId);
+        if (!this.deps.sqlite()) return { workspaceBinding: binding, ...detail, legacyActions: true };
+        const context = await this.deps.ledger();
+        const version = detail.selected && await context.repos.notes.getVersion(detail.selected.id);
+        const meetingContext = { ...context, registry: this.deps.candidates().registry, canRead: (source: MaterialSource) => this.deps.canRead(source) };
+        const pages = detail.pages.some(page => page.status === 'saved');
+        const frozenMeeting = version ? await meetingDetail(meetingContext, material, version.content.materialSource ?? null, pages) : null;
+        const meeting = await meetingDetail(meetingContext, material, undefined, pages);
+        const candidates = version ? await materialCandidates(context.repos, context.owner,
+          { workspaceId: context.workspaceId, kind: 'noteVersion', id: version.id, noteId }, this.deps.candidates()) : [];
+        return { workspaceBinding: binding, ...detail, meeting, frozenMeeting, candidates };
+      });
+    }
+    if (kind === 'original') {
+      const noteId = String(input.noteId ?? '');
+      await this.checkAccess(noteId);
+      return { workspaceBinding: binding, ...await this.deps.handwriting.original(noteId, Number(input.pageNo)) as object };
+    }
+    const limit = Number(input.limit ?? 20), offset = Number(input.offset ?? 0);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isInteger(offset) || offset < 0) throw new Error('资料分页参数无效。');
+    const result = await this.deps.repos().notes.materialList({ query: input.query ? text(input.query, 300) : undefined,
+      status: input.status ? String(input.status) : undefined, limit, offset },
+      this.deps.sqlite() ? source => this.deps.canRead(source) : undefined);
+    return { workspaceBinding: binding, ...result, items: result.items.map(row => ({ id: row.id, title: row.title, status: row.status, origin: row.origin, pages: row.pages,
+      updatedAt: row.updated_at, draftRevision: row.material?.revision ?? 0, sourceKind: row.material?.source.kind ?? 'handwriting', materialType: row.material?.source.type ?? 'images',
+      latest: row.latest ? { id: row.latest.id, version: row.latest.version, status: row.latest.status, docUrl: row.latest.doc_url, verifiedAt: row.latest.verified_at, verifyResult: row.latest.verify_result } : null })) };
+  }
+
+  async execute({ repos, owner }: { repos: Repos; owner: string }, ref: ObjectRef, params: Record<string, unknown>,
+    dispatch: (change: Record<string, unknown>, target: SourceTarget) => Promise<unknown>) {
+    return this.deps.handwriting.withCurrentMaterial(ref.noteId!, async () => {
+      await this.checkAccess(ref.noteId!, true);
+      return executeCandidate(repos, owner, ref, params, dispatch, async (noteId, versionId) => {
+        if ((await this.deps.handwriting.inspectTrust(noteId, versionId)).currentValidity !== 'matches') {
+          throw new Error('原文版本已变更或无法核验。');
+        }
+      }, this.deps.candidates());
+    });
+  }
+
+  async checkTarget({ repos, owner, workspaceId }: { repos: Repos; owner: string; workspaceId: string },
+    noteId: string, input: Record<string, unknown>) {
+    const sources = this.deps.candidates();
+    const candidate = await readNoteObject(repos, owner, { workspaceId, kind: 'candidateAction',
+      id: String(input.candidateId ?? ''), noteId, versionId: String(input.versionId ?? '') }, sources);
+    if (!candidate.facts.needsTargetCheck && !candidate.facts.executable) throw new Error('请先审核当前版本并补齐候选资料。');
+    await sources.bind(candidate.facts.parameters as Record<string, unknown>);
+    return { checked: true };
+  }
 
   /**
    * memo_save as a staged operation: create (CLI) is recorded the moment the
