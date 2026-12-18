@@ -42,9 +42,12 @@ async function setup() {
   cleanup.push(async () => { await host.stop(); await rm(hostRoot, { recursive: true, force: true }); });
   const ready = await host.waitUntil(s => !!s.workspace?.localSessionId && s.transport?.connected, { label: 'settlement ready' });
   const sqlite = storage === 'sqlite' ? new DatabaseSync(join(workspace, 'data', 'pa24.db')) : null;
-  if (sqlite) cleanup.push(() => sqlite.close());
-  if (sqlite) sqlite.exec("create trigger fail_settlement before insert on pa24_outbox when NEW.dedup_key like 'workitem:%:result:%' begin select raise(abort, 'V16_RESULT_FAULT'); end");
-  else await cluster.query("create function fail_settlement() returns trigger language plpgsql as $$ begin if NEW.dedup_key like 'workitem:%:result:%' then raise exception 'V16_RESULT_FAULT'; end if; return NEW; end $$; create trigger fail_settlement before insert on pa24.outbox for each row execute function fail_settlement()");
+  if (sqlite) {
+    cleanup.push(() => sqlite.close());
+    // The live host can be writing when the fixture removes its fault trigger.
+    sqlite.exec('pragma busy_timeout = 5000');
+    sqlite.exec("create trigger fail_settlement before insert on pa24_outbox when NEW.dedup_key like 'workitem:%:result:%' begin select raise(abort, 'V16_RESULT_FAULT'); end");
+  } else await cluster.query("create function fail_settlement() returns trigger language plpgsql as $$ begin if NEW.dedup_key like 'workitem:%:result:%' then raise exception 'V16_RESULT_FAULT'; end if; return NEW; end $$; create trigger fail_settlement before insert on pa24.outbox for each row execute function fail_settlement()");
   await host.remote('session/prompt', { request: { requestId: 'three', sessionId: ready.workspace.localSessionId, mode: 'queue', content: [{ type: 'text', text: '请办理这三个独立事项。' }] } });
   await host.waitUntil(s => s.work.length === 3 && s.work.filter(w => w.status === 'running').length === 2 && s.work.filter(w => w.status === 'queued').length === 1, { label: 'default two slots occupied' });
   for (let i = 0; i < 100 && host.logs().stderr.split('V16_RESULT_FAULT').length - 1 < 2; i++) await delay(100);
