@@ -157,11 +157,6 @@ export class OutboxRepo {
     return ['pending', 'sending'].includes(result.status) ? 'pending' : 'failed';
   }
 
-  async byInbox(eventId: string): Promise<OutboxRow[]> {
-    const rows = (await this.db.query<OutboxRow>(`select * from pa24.outbox where channel = 'weixin'
-      and binding_generation = (select binding_generation from pa24.inbox where event_id = $1) order by id`, [eventId])).rows;
-    return rows.filter(row => row.association?.inboxEventId === eventId);
-  }
   async weixinRows(generation: string, offset = 0): Promise<OutboxRow[]> {
     return (await this.db.query<OutboxRow>('select * from pa24.outbox where binding_generation = $1 order by id desc limit 50 offset $2', [generation, offset])).rows;
   }

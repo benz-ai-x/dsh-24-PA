@@ -1,3 +1,4 @@
+import { seedReminderOccurrence } from '../helpers/historical-ledger.mjs';
 import { describeStorage } from '../helpers/storage-suites.mjs';
 import { beforeEach, afterEach, expect, it } from 'vitest';
 import { hash } from '../../lib/util.js';
@@ -59,9 +60,7 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     });
     return id;
   };
-  const legacyOccurrence = async (ruleId, id) => {
-    await f.rt.repos.reminders.insertOccurrence({ id, ruleId, dueAt: new Date(Date.now() - 1000) });
-  };
+  const legacyOccurrence = (ruleId, id, fixture = {}) => seedReminderOccurrence(f.rt.db, { id, ruleId, dueAt: new Date(Date.now() - 1000), ...fixture });
   const reopen = async () => {
     await f.rt.stop();
     f.rt = f.make();
@@ -304,9 +303,8 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     const ruleId = await legacyRule({ status: 'completed' });
     const states = ['sent', 'unknown', 'expired'];
     for (const status of states) {
-      await legacyOccurrence(ruleId, status);
       const dedupKey = `reminder:${status}`;
-      await f.rt.repos.reminders.updateOccurrence(status, { status: 'sent', outbox_dedup_key: dedupKey });
+      await legacyOccurrence(ruleId, status, { status: 'sent', outboxKey: dedupKey });
       const { row } = await f.rt.repos.outbox.enqueue({ dedupKey, channel: 'feishu', target: 'owner', kind: 'text', content: { text: '旧提醒' } });
       await f.rt.repos.outbox.mark(row.id, { status, messageId: status === 'sent' ? 'old-receipt' : undefined });
     }
@@ -408,8 +406,7 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
 
   it.each(['pending', 'unknown'])('来源失效通知 %s 随公开取消清理或如实披露', async status => {
     const child = await worker('reminders'), ruleId = await legacyRule({ status: 'completed', taskGuid: 'legacy' });
-    await legacyOccurrence(ruleId, 'changed');
-    await f.rt.repos.reminders.updateOccurrence('changed', { status: 'canceled' });
+    await legacyOccurrence(ruleId, 'changed', { status: 'canceled' });
     const { row } = await f.rt.repos.outbox.enqueue({ dedupKey: 'remindsrc:changed', channel: 'feishu', target: 'owner', kind: 'text', content: { text: '旧来源通知' } });
     await f.rt.repos.outbox.mark(row.id, { status });
     const result = await f.rt.workerActions.run({ action: 'reminder_cancel', ruleId }, child);
@@ -420,11 +417,11 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
 
   it.each(['paused', 'completed'])('历史 %s 延期实例被公开取消后不能被晚到的写入复活', async status => {
     const child = await worker('reminders'), ruleId = await legacyRule({ status });
-    await legacyOccurrence(ruleId, 'delayed');
-    const patch = { status: 'pending', deferred_until: new Date(Date.now() + 60000) };
-    await f.rt.repos.reminders.updateOccurrence('delayed', patch);
+    const deferredUntil = new Date(Date.now() + 60000);
+    await legacyOccurrence(ruleId, 'delayed', { deferredUntil });
     await f.rt.workerActions.run({ action: 'reminder_cancel', ruleId }, child);
-    await f.rt.repos.reminders.updateOccurrence('delayed', patch, 'pending');
+    await f.rt.db.query("update pa24.reminder_occurrence set deferred_until = $2 where id = $1 and status = 'pending'",
+      ['delayed', deferredUntil]);
     expect((await f.rt.repos.reminders.occurrence('delayed')).status).toBe('canceled');
     expect((await f.rt.maintenance.tool({ action: 'archive_check' }, local)).externalPgReminders.reminderRules).toHaveLength(0);
   });
@@ -445,8 +442,7 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
   it('来源变更时停止旧规则，待发和已发实例各通知一次，公开取消一并清理', async () => {
     const child = await worker('tasks'), task = await f.rt.workerActions.run({ action: 'task_create', summary: '原来源' }, child);
     const ruleId = await legacyRule({ taskGuid: task.guid });
-    await legacyOccurrence(ruleId, 'sent');
-    await f.rt.repos.reminders.updateOccurrence('sent', { status: 'sent' });
+    await legacyOccurrence(ruleId, 'sent', { status: 'sent' });
     await f.rt.workerActions.run({ action: 'task_update', guid: task.guid, summary: '新来源' }, child);
     expect((await f.rt.repos.reminders.getRule(ruleId)).status).toBe('stopped');
     const notices = await f.rt.repos.outbox.recent();

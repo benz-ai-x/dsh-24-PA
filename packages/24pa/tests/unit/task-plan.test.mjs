@@ -93,13 +93,13 @@ describeStorage(`通用计划草稿与独立状态 (%s)`, backend => {
     row = await repos.taskPlans.chooseEnabled({ ...select(row), enabled: true });
     await repos.digests.updatePlan(row.id, { status: 'active', schedule_id: 'native-fixed' });
     await Promise.all([
-      repos.taskPlans.block(row.id, { key: 'source:A', kind: 'authorization', reason: 'A 已撤权' }),
+      repos.taskPlans.block(row.id, { key: 'failures', kind: 'failures', reason: '连续失败' }),
       repos.taskPlans.block(row.id, { key: 'dependency:cli', kind: 'dependency', reason: '缺 CLI' }),
     ]);
     row = await repos.taskPlans.get(row.id);
     expect(row).toMatchObject({ owner_enabled: true, status: 'paused', schedule_id: 'native-fixed' });
     row = await repos.taskPlans.chooseEnabled({ ...select(row), enabled: false });
-    await repos.taskPlans.clearBlock(row.id, 'source:A');
+    await repos.taskPlans.repairBlock({ ...select(row), key: 'failures' });
     expect((await repos.taskPlans.blocks(row.id)).map(block => block.key)).toEqual(['dependency:cli']);
     expect((await repos.taskPlans.get(row.id)).owner_enabled).toBe(false);
     await expect(repos.taskPlans.chooseEnabled({ ...select(await repos.taskPlans.get(row.id)), enabled: true })).rejects.toThrow(/阻断/);

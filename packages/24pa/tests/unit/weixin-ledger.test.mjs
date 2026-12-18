@@ -1,3 +1,4 @@
+import { outboxForWeixinInput } from '../helpers/historical-ledger.mjs';
 import { describeStorage } from '../helpers/storage-suites.mjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mkdtemp, rm, readFile, stat } from 'node:fs/promises';
@@ -81,7 +82,7 @@ describeStorage(`WX 持久收发 / %s`, backend => {
     const row = await fresh(), first = envelope(row), rejected = { ...first, nativeId: '124', rejection: '首版仅支持文字', text: '' };
     const accepted = await repos.weixin.receive(row, 'cursor-1', [first, rejected, first]);
     expect(accepted.inserted).toHaveLength(1); expect(accepted.rejected).toHaveLength(1);
-    const refusal = (await repos.outbox.byInbox(accepted.rejected[0].eventId))[0];
+    const refusal = (await outboxForWeixinInput(repos, accepted.rejected[0].eventId))[0];
     expect(refusal).toMatchObject({ channel: 'weixin', status: 'pending', binding_generation: row.generation });
     await repos.outbox.review({ id: refusal.id, revision: refusal.revision, generation: row.generation, requestId: randomUUID(), actorSessionId: 'desktop', action: 'abandon', evidence: '隔离测试不发出' });
     const batch = (await db.query('select * from pa24.weixin_batch where generation = $1', [row.generation])).rows[0];

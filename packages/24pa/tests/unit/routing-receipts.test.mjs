@@ -1,3 +1,4 @@
+import { seedReminderOccurrence } from '../helpers/historical-ledger.mjs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { action } from '../../lib/panel.js';
 import { eventFingerprint } from '../../lib/util.js';
@@ -483,9 +484,8 @@ describe('沿用原操作读回其他写入（#352）', () => {
     const dueAt = new Date(Date.now() + 3600000);
     await reminders.insertRule({ id: 'old', kind: 'once', text: '旧提醒', record: {}, status: 'active', next_due_at: dueAt, time_zone: 'Asia/Shanghai',
       origin_expression: '明天', source: 'test', link_source_type: type, link_source_id: sourceId, link_fingerprint: fingerprint });
-    await reminders.insertOccurrence({ id: 'sent', ruleId: 'old', dueAt: new Date() });
-    await reminders.updateOccurrence('sent', { status: 'sent' });
-    await reminders.insertOccurrence({ id: 'pending', ruleId: 'old', dueAt });
+    await seedReminderOccurrence(f.rt.db, { id: 'sent', ruleId: 'old', dueAt: new Date(), status: 'sent' });
+    await seedReminderOccurrence(f.rt.db, { id: 'pending', ruleId: 'old', dueAt });
   }
 
   const notices = f => f.rows("select dedup_key from pa24.outbox where dedup_key like 'remindsrc:%' or dedup_key like 'srccorr:%'");

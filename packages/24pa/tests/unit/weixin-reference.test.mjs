@@ -1,3 +1,4 @@
+import { outboxForWeixinInput } from '../helpers/historical-ledger.mjs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -141,7 +142,7 @@ describe('微信引用沿原代次核对原消息、合并回执和具体运行'
     const input = { inboxEventId: origin.origin_event_id };
     await access.enqueue(receipt.outbox_key, identity, input, receipt.text);
     await send('201');
-    expect((await repos.routingReceipts.get(receipt.id)).message_id).toBe('201');
+    expect((await repos.routingReceipts.byOutboxKey(receipt.outbox_key)).message_id).toBe('201');
     const listed = await attach.locateWeixin('201', '查进度', identity);
     expect(listed.candidates.map(row => row.item.id)).toEqual(ids);
     expect((await attach.locateWeixin('101', '查进度', identity)).candidates.map(row => row.item.id)).toEqual(ids);
@@ -196,7 +197,7 @@ describe('微信引用沿原代次核对原消息、合并回执和具体运行'
       } } } });
     await worker.drain();
     expect(await attach.locateWeixin('207', '查进度', identity)).toEqual({ kind: 'invalid' });
-    expect((await repos.outbox.byInbox(origin.origin_event_id))[0]).toMatchObject({ status: 'pending', message_id: '207' });
+    expect((await outboxForWeixinInput(repos, origin.origin_event_id))[0]).toMatchObject({ status: 'pending', message_id: '207' });
     fail = false;
     await db.query('update pa24.outbox set next_attempt_at = null');
     await worker.drain();
@@ -204,7 +205,7 @@ describe('微信引用沿原代次核对原消息、合并回执和具体运行'
     expect(await attach.locateWeixin('207', '查进度', identity)).toMatchObject({ kind: 'work', reason: 'quoted_receipt' });
     await repos.routingReceipts.open({ ...receipt, id: 'conflict', outbox_key: 'another-group' }, db);
     await repos.routingReceipts.deliver('another-group', '207');
-    expect(await repos.routingReceipts.membersOf('weixin', '207', receipt.delivery_identity, identity.generation)).toEqual([]);
+    expect(await repos.routingReceipts.deliveredTo('weixin', '207', receipt.delivery_identity, identity.generation)).toBeNull();
     expect(await attach.locateWeixin('207', '查进度', identity)).toEqual({ kind: 'invalid' });
   });
 

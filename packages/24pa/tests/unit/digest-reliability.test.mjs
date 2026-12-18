@@ -232,7 +232,8 @@ describeStorage(`周期工作耐久交付 (%s)`, backend => {
   it('旧完成但未入队的数据补交保存的正文，事务提交前再次检查暂停', async () => {
     const p = await plan();
     const { row } = await repos.digests.claimRun({ planId: p.id, windowKey: 'legacy-window', workItemId: 'work' });
-    await repos.digests.updateOccurrence(row.id, { status: 'model_done', report: '旧版本已保存结果' });
+    await db.query("update pa24.digest_occurrence set status = 'model_done', report = $2 where id = $1",
+      [row.id, JSON.stringify('旧版本已保存结果')]);
     await digest.digestDeliver(await item('work'), { planId: p.id, report: '重试不能替换已保存结果' });
     expect((await outbox())[0].content.text).toBe('旧版本已保存结果');
     await repos.digests.updatePlan(p.id, { status: 'paused' });
@@ -365,7 +366,8 @@ describeStorage(`周期工作耐久交付 (%s)`, backend => {
     await plan(); const at = new Date(Date.now() - 120000).toISOString();
     const work = await admittedItem('legacy-unsent', new Date(), scheduledSession(at));
     const { row } = await repos.digests.claimRun({ planId: 'plan', windowKey: 'legacy', workItemId: work.id });
-    await repos.digests.updateOccurrence(row.id, { status: 'model_done', report: '已保存未发送' });
+    await db.query("update pa24.digest_occurrence set status = 'model_done', report = $2 where id = $1",
+      [row.id, JSON.stringify('已保存未发送')]);
     const records = [{ scheduledAt: at, deliveredAt: at, messageId: 'schedule-message' }];
     deps.notifyOwner = async () => {};
     deps.nativeSchedule = () => ({ history: async () => ({ records }), delete: async () => ({ deleted: true }) });

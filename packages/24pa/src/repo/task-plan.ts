@@ -177,13 +177,6 @@ export class TaskPlanRepo {
       await new SkillRunRepo(this.db).cancelQueuedPlan(id, `计划阻断：${block.reason}`, tx, undefined, 'blocked');
     });
   }
-  async clearBlock(id: string, key: string): Promise<void> {
-    await this.db.withTransaction(async tx => {
-      await tx.query('select id from pa24.digest_plan where id = $1 for update', [id]);
-      const result = await tx.query('delete from pa24.task_plan_block where plan_id = $1 and key = $2 returning key', [id, key]);
-      if (result.rowCount) await tx.query('update pa24.digest_plan set revision = revision + 1, updated_at = now() where id = $1', [id]);
-    });
-  }
   async repairBlock(input: PlanSelection & { key: string }): Promise<TaskPlanRow> {
     return this.change(input, async tx => {
       const row = await this.selected(input, tx);

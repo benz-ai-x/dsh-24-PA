@@ -494,11 +494,13 @@ describe('pa24_route：按主人原话显式选择', () => {
     expect(sent).toMatchObject({ openId: 'owner' });
     const [receipt] = await f.rows('select channel, delivery_identity, binding_generation, message_id from pa24.routing_receipt');
     expect(receipt).toEqual({ channel: 'feishu', delivery_identity: 'app//owner', binding_generation: null, message_id: sent.messageId });
-    const members = await f.rt.repos.routingReceipts.membersOf('feishu', sent.messageId, receipt.delivery_identity);
+    const delivered = await f.rt.repos.routingReceipts.deliveredTo('feishu', sent.messageId, receipt.delivery_identity);
+    expect(delivered).toMatchObject(receipt);
+    const members = await f.rt.repos.routingReceipts.members(delivered.id);
     expect(members.map(member => member.work_item_id).sort()).toEqual(accepted.results.map(result => result.workId).sort());
     expect(members.map(member => member.decision_item_id)).toEqual(accepted.results.map(result => result.decisionItemId));
-    expect(await f.rt.repos.routingReceipts.membersOf('feishu', sent.messageId, 'app//someone-else')).toEqual([]);
-    expect(await f.rt.repos.routingReceipts.membersOf('feishu', sent.messageId, receipt.delivery_identity, 'another-generation')).toEqual([]);
+    expect(await f.rt.repos.routingReceipts.deliveredTo('feishu', sent.messageId, 'app//someone-else')).toBeNull();
+    expect(await f.rt.repos.routingReceipts.deliveredTo('feishu', sent.messageId, receipt.delivery_identity, 'another-generation')).toBeNull();
   });
 
   it('回执一行写到超过 100 词：这一项整项不接纳，说明上限；没有可用的回执行也不接纳', async () => {

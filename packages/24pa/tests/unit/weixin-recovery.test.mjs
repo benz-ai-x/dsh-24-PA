@@ -1,3 +1,4 @@
+import { outboxForWeixinInput } from '../helpers/historical-ledger.mjs';
 import { expect, it, vi } from 'vitest';
 import { PaRuntime } from '../../lib/runtime.js';
 import { WeixinEntry } from '../../lib/weixin-entry.js';
@@ -150,7 +151,7 @@ it.each(['idle', 'missing', 'unrecorded', 'running', 'queued', 'cold-queue', 'ot
       expect((await repos.inbox.get(eventId)).status).toBe(allowed ? 'rejected' : 'admitted');
       expect((await db.query('select event_id, request_id from pa24.weixin_input_review')).rows)
         .toEqual(allowed ? [{ event_id: eventId, request_id: request.requestId }] : []);
-      expect(await repos.outbox.byInbox(eventId)).toEqual([]); expect(f.prompts).toEqual([]);
+      expect(await outboxForWeixinInput(repos, eventId)).toEqual([]); expect(f.prompts).toEqual([]);
       if (allowed) await rt.bind(await f.workspace('next-workspace'));
     } finally { await f.cleanup(); }
   });

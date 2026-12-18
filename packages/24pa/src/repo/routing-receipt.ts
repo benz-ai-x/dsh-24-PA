@@ -47,9 +47,6 @@ export class RoutingReceiptRepo {
   async byOutboxKey(outboxKey: string, tx: PaQueryer = this.db): Promise<AcceptanceReceiptRow | null> {
     return (await tx.query<AcceptanceReceiptRow>('select * from pa24.routing_receipt where outbox_key = $1', [outboxKey])).rows[0] ?? null;
   }
-  async get(id: string, tx: PaQueryer = this.db): Promise<AcceptanceReceiptRow | null> {
-    return (await tx.query<AcceptanceReceiptRow>('select * from pa24.routing_receipt where id = $1', [id])).rows[0] ?? null;
-  }
   async open(row: Pick<AcceptanceReceiptRow, 'id' | 'inbox_event_id' | 'trigger_id' | 'eval_id' | 'turn' | 'lead_session_id' | 'channel' | 'delivery_identity' | 'binding_generation' | 'outbox_key'>, tx: PaQueryer): Promise<AcceptanceReceiptRow> {
     return (await tx.query<AcceptanceReceiptRow>(`insert into pa24.routing_receipt
       (id, inbox_event_id, trigger_id, eval_id, turn, lead_session_id, channel, delivery_identity, binding_generation, outbox_key)
@@ -117,9 +114,5 @@ export class RoutingReceiptRepo {
     const rows = (await tx.query<AcceptanceReceiptRow>(`select * from pa24.routing_receipt where channel = $1 and message_id = $2
       and delivery_identity = $3 and coalesce(binding_generation, '') = coalesce($4, '') limit 2`, [channel, messageId, deliveryIdentity, generation ?? null])).rows;
     return rows.length === 1 ? rows[0]! : null;
-  }
-  async membersOf(channel: AcceptanceReceiptRow['channel'], messageId: string, deliveryIdentity: string, generation?: string | null, tx: PaQueryer = this.db): Promise<ReceiptMemberRow[]> {
-    const receipt = await this.deliveredTo(channel, messageId, deliveryIdentity, generation, tx);
-    return receipt ? this.members(receipt.id, tx) : [];
   }
 }
