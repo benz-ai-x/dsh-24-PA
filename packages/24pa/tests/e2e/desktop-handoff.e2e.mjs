@@ -138,7 +138,7 @@ it('桌面只受理本人确认的两项同步和工作日晨报，重启核对�
       "select id, revision from pa24.work_item where status in ('accepted','queued','running','waiting_input','needs_reconciliation')",
     )).rows;
     for (const item of previouslyUnsettled) {
-      await host.api('action', { type: 'work.change', op: 'stop', workId: item.id, expectedRevision: item.revision, workspaceBinding: binding });
+      await host.api('action', { type: 'work.change', op: 'stop', workId: item.id, requestId: randomUUID(), expectedRevision: item.revision, workspaceBinding: binding });
     }
     const pendingTitle = '待核对专场';
     const pendingText = '明天 18:00 到 18:30 安排' + pendingTitle + '并同步到飞书';

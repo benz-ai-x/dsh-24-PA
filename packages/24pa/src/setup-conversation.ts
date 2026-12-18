@@ -1,9 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { wecomRenewalGuide } from './wecom.js';
 import type { DshAgent } from './host.js';
-import type { PaRuntime } from './runtime.js';
+import type { ApplicationAccess } from './application-access.js';
+import type { PaConfig } from './config.js';
+import type { KeyedQueue } from './keyed-queue.js';
+import type { Repos } from './repo.js';
+import type { TaskPlanService } from './task-plan-service.js';
+import type { WorkspacePreferences } from './workspace-config.js';
+import type { WorkspaceExecution } from './workspace-execution.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
-import type { SourceIdentity } from './source-registry.js';
+import type { SourceIdentity, SourceRegistry } from './source-registry.js';
 import { effectiveSources, sourceConfigurationFingerprint } from './source-config.js';
 import { jsonFingerprint } from './util.js';
 import { listMorningPlans } from './task-plan.js';
@@ -14,6 +20,7 @@ type Request =
   | { goal: 'morning'; time: string; timeZone?: string; channel?: Platform };
 interface Context {
   binding: string; sourceHash: string; configVersion: string; authority: string;
+  config: PaConfig; repos: Repos<'health' | 'digests'>;
 }
 interface Intent {
   id: string; binding: string; sessionId: string; authority: string; expires: number; request: Request;
@@ -27,8 +34,18 @@ export interface GuidedMorning {
 interface Preparation {
   view: Record<string, unknown>; patch?: Record<string, unknown>; morning?: GuidedMorning;
 }
-type Host = Pick<PaRuntime, 'repos' | 'config' | 'taskPlans' | 'sourceRegistry' | 'inspectWorkspace'
-  | 'checkAppAccess' | 'legacyNotificationPlans' | 'configurationImpact' | 'updateWorkspaceConfig'>;
+interface Dependencies {
+  context(): Context;
+  owner(agent: DshAgent): Promise<WorkOwnerInput | null>;
+  isLocalOwner(agent: DshAgent): boolean;
+  identity(channel: Platform): Promise<SourceIdentity>;
+  gate: KeyedQueue['run'];
+  workspace: Pick<WorkspaceExecution, 'read'>;
+  preferences: Pick<WorkspacePreferences, 'update' | 'impact' | 'legacyNotificationPlans'>;
+  applications: Pick<ApplicationAccess, 'verify'>;
+  sources: Pick<SourceRegistry, 'check'>;
+  plans: Pick<TaskPlanService, 'draft'>;
+}
 
 function parseRequest(input: Record<string, unknown>): Request {
   if (input.goal === 'morning') {
@@ -56,12 +73,7 @@ function blocked(nextStep: string, details: Record<string, unknown> = {}): Prepa
  * plan receipts stay with their existing owners, including after a restart. */
 export class SetupConversation {
   private readonly pending = new Map<string, Intent>();
-  constructor(private readonly host: Host, private readonly deps: {
-    context(): Context;
-    isLocalOwner(agent: DshAgent): boolean;
-    owner(agent: DshAgent): Promise<WorkOwnerInput | null>;
-    identity(channel: Platform): Promise<SourceIdentity>;
-  }) {}
+  constructor(private readonly deps: Dependencies) {}
 
   private find(id: unknown, sessionId: string, resume = false) {
     const intent = this.pending.get(String(id)), current = this.deps.context();
@@ -77,9 +89,13 @@ export class SetupConversation {
     }
     return owner;
   }
-  async run(input: Record<string, unknown>, agent: DshAgent) {
+  run(input: Record<string, unknown>, agent: DshAgent) {
+    return this.deps.gate('setup:' + agent.id, () => this.apply(input, agent));
+  }
+
+  private async apply(input: Record<string, unknown>, agent: DshAgent) {
     if (input.action === 'setup_confirm') return this.confirm(input.setupIntentId, agent);
-    return this.host.inspectWorkspace(async () => {
+    return this.deps.workspace.read(async () => {
       const owner = await this.owner(agent);
       if (input.action === 'setup_preview') return this.preview(parseRequest(input), owner);
       if (input.action !== 'setup_resume') throw new Error('请选择预览、继续或确认设置。');
@@ -99,22 +115,22 @@ export class SetupConversation {
       turn: owner.turn!, messages: owner.messages.map(message => message.id) };
     const details = { goal: request.goal, setupIntentId: id, expiresAt: new Date(intent.expires).toISOString(), ...prepared.view };
     if (prepared.patch) {
-      const impact = await this.host.configurationImpact(prepared.patch, [], binding);
+      const impact = await this.deps.preferences.impact(prepared.patch, [], binding);
       if (impact.pendingSavedChanges) throw new Error('工作区有尚未生效的配置，请先核对后再预览。');
       intent.confirmation = { patch: prepared.patch, version: impact.version, sourceHash,
-        sourcesHash: sourceConfigurationFingerprint(effectiveSources(this.host.config!)),
+        sourcesHash: sourceConfigurationFingerprint(effectiveSources(this.deps.context().config)),
         fingerprint: jsonFingerprint([configVersion, prepared.patch, prepared.view]) };
       this.pending.set(id, intent);
       return { ...details, state: 'confirmation', ...confirmation(id), changes: impact.kinds,
         nextStep: '先展示身份、具体改动和影响，等本人另发完整确认文字，再用 setup_confirm 和此 setupIntentId。设置确认不会创建计划或发送消息。' };
     }
-    if (prepared.view.state === 'blocked' && this.host.config!.mode === 'demo') intent.fromDemo = true;
+    if (prepared.view.state === 'blocked' && this.deps.context().config.mode === 'demo') intent.fromDemo = true;
     if (prepared.morning) intent.ready = jsonFingerprint([configVersion, prepared.morning]);
     this.pending.set(id, intent);
     return details;
   }
   private async confirm(id: unknown, agent: DshAgent) {
-    const check = await this.host.inspectWorkspace(async () => {
+    const check = await this.deps.workspace.read(async () => {
       const owner = await this.owner(agent), intent = this.find(id, agent.id);
       if (intent.submitted) return null;
       if (!intent.confirmation || owner.turn! <= intent.turn || !owner.messages.some(message => !intent.messages.includes(message.id)
@@ -127,7 +143,7 @@ export class SetupConversation {
     // A transition cannot run inside a workspace execution. Verify the live
     // target and owner inside the same exclusive transition as the editor.
     try {
-      await this.host.updateWorkspaceConfig(submission.patch, { binding: intent.binding, sourcesHash: submission.sourcesHash,
+      await this.deps.preferences.update(submission.patch, { binding: intent.binding, sourcesHash: submission.sourcesHash,
         sourceHash: submission.sourceHash, impactVersion: submission.version, verifyTarget: async () => {
           const { patch, view } = await this.prepare(intent.request);
           const owner = await this.owner(agent);
@@ -141,7 +157,7 @@ export class SetupConversation {
       return { state: saved ? 'saved_not_applied' : 'unconfirmed',
         nextStep: saved ? '文件已保存，生效情况请在设置中核对。未创建计划，不要重复提交。' : '设置提交未确认，请在设置中核对生效版本后重新预览，勿重复提交。' };
     }
-    return this.host.inspectWorkspace(async () => {
+    return this.deps.workspace.read(async () => {
       const owner = await this.owner(agent);
       if (intent.binding !== this.deps.context().binding) throw new SetupChanged();
       return { configurationSaved: true, ...await this.preview(intent.request, owner) };
@@ -161,8 +177,8 @@ export class SetupConversation {
   private async wecom(request: Extract<Request, { goal: 'wecom' }>): Promise<Preparation> {
     const { binding, configVersion } = this.deps.context(), { service } = request;
     const scope = service === 'notify' ? 'wecom.identity' : `wecom.${service}`;
-    const result = await this.host.checkAppAccess({ scope, workspaceBinding: binding, configVersion });
-    const row = await this.host.repos!.health.identity('wecom');
+    const result = await this.deps.applications.verify({ scope, workspaceBinding: binding, configVersion });
+    const row = await this.deps.context().repos.health.identity('wecom');
     const domain = service === 'calendar' ? '日程' : '待办';
     if (result.state !== 'verified' || !row || row.changed) {
       const identityVerified = 'identityVerified' in result && result.identityVerified;
@@ -179,11 +195,11 @@ export class SetupConversation {
     }
     const identity = row.accepted, view = { service, identity };
     if (service === 'identity') return { view: { ...view, state: 'verified', message: '已核对企微真人和机器人，未改变来源和通知。日程、待办授权及推送送达需分别核验。' } };
-    const config = this.host.config!;
+    const config = this.deps.context().config;
     if (config.mode !== 'feishu') return blocked(demo, view);
     if (service === 'notify') {
       const changed = config.notifyChannel !== 'wecom';
-      const legacy = await this.host.legacyNotificationPlans();
+      const legacy = await this.deps.preferences.legacyNotificationPlans();
       if (changed && legacy.length) return blocked('以下旧计划仍随默认渠道投递。切换后可能改发企微且不支持语音。请先逐项核对并固定投递位置，再继续。未改动默认通知。', { ...view, legacy });
       return { view: { ...view, state: changed ? 'confirmation' : 'configured', from: config.notifyChannel, to: 'wecom',
         message: '默认通知发给上述企微真人，已固定投递位置的计划不变。企微只发文字，实际送达待回执。' },
@@ -201,7 +217,7 @@ export class SetupConversation {
       name: `企微${domain}`, purpose: 'personal', ownerId: identity.ownerId, resourceKind: 'authorized_scope',
       resourceId: 'authorized', filter: 'all', access: request.access, enabled: true } as const;
     if (old) {
-      const evidence = await this.host.sourceRegistry.check(old.id);
+      const evidence = await this.deps.sources.check(old.id);
       if (evidence.state !== 'verified' || evidence.capabilities.read !== 'allowed' || evidence.identity?.ownerId !== identity.ownerId
         || evidence.identity.authority !== identity.authority) return blocked('原来源身份或读取权限未确认，请先在来源设置核对。', view);
     } else sources.entries.push(source);
@@ -214,12 +230,12 @@ export class SetupConversation {
   }
 
   private async morning(request: Extract<Request, { goal: 'morning' }>): Promise<Preparation> {
-    const existing = await listMorningPlans(this.host.repos!.digests);
+    const existing = await listMorningPlans(this.deps.context().repos.digests);
     if (existing.length) return { view: { state: 'existing', plans: existing.map(row => ({ planId: row.id, title: row.title,
       status: row.status, skill: row.skill, timing: row.schedule_spec ?? null })), nextStep: '已有晨报，请到定时任务核对原计划，或请本人指定原编号调整或恢复，未新建。' } };
-    const config = this.host.config!, time = request.time, channel = request.channel ?? config.preferences?.notify ?? config.notifyChannel;
+    const config = this.deps.context().config, time = request.time, channel = request.channel ?? config.preferences?.notify ?? config.notifyChannel;
     if (channel === 'weixin') return blocked('本次偏好是个人微信，请在电脑端晨报页核对微信绑定和接收位置。未创建计划。', { channel, time });
-    const draft = await this.host.taskPlans.draft({ preset: 'morning', timing: { type: 'daily', time },
+    const draft = await this.deps.plans.draft({ preset: 'morning', timing: { type: 'daily', time },
       timeZone: request.timeZone ?? config.timeZone, workspaceBinding: this.deps.context().binding });
     const firstAt = draft.nextTimes[0], timeZone = draft.configuration.timeZone;
     if (!firstAt) throw new Error('首次时间无法确认，请核对时区和每日时间。');
@@ -232,7 +248,7 @@ export class SetupConversation {
     const missing = [];
     for (const source of effectiveSources(config).entries.filter(entry => entry.enabled)) {
       const { id, name, platform, domain } = source;
-      const { state, capabilities, identity, resource } = await this.host.sourceRegistry.check(id);
+      const { state, capabilities, identity, resource } = await this.deps.sources.check(id);
       if (state !== 'verified' || capabilities.read !== 'allowed' || !identity || !resource) missing.push({ id, name, platform, domain });
       else sources.push({ id, name, platform, domain, identity, resource });
     }

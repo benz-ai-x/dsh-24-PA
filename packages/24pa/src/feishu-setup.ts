@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { DEFAULT_CONFIG, type PaConfig } from './config.js';
 import type { Repos } from './repo/index.js';
-import type { PaRuntime } from './runtime.js';
+import type { SourceRegistry } from './source-registry.js';
+import type { WorkspacePreferences } from './workspace-config.js';
 import { CliUnavailableError } from './cli-source.js';
 import { LarkCliError, verifiedLarkUser } from './lark.js';
 import { withExecutionSignal } from './execution-cancellation.js';
@@ -11,18 +12,18 @@ import { checkNameAvailable, configuredId, identifier, inspectResource, listReso
 import { hash } from './util.js';
 
 type Input = Record<string, unknown>;
-type Impact = Awaited<ReturnType<PaRuntime['configurationImpact']>>;
+type Impact = Awaited<ReturnType<WorkspacePreferences['impact']>>;
 type Identity = { appId: string; owner: string; tenant: string; name: string };
 interface Context {
   binding: string; version: string; sourceHash: string; config: PaConfig; repos: Repos<'bindings' | 'health'>;
   appId: string; credentials: boolean; connected: boolean; run(args: string[]): Promise<any>;
-  sources: PaRuntime['sourceRegistry'];
+  sources: Pick<SourceRegistry, 'check' | 'list'>;
 }
 interface Dependencies {
   context(binding: string): Context;
   read<T>(work: () => Promise<T>): Promise<T>;
-  impact: PaRuntime['configurationImpact'];
-  save: PaRuntime['updateWorkspaceConfig'];
+  impact: WorkspacePreferences['impact'];
+  save: WorkspacePreferences['update'];
 }
 type Page = { kind: ResourceKind; items: Resource[]; parent?: Resource; cursor?: string };
 type Preview = { ticket: string } & (

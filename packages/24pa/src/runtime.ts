@@ -110,7 +110,7 @@ import { SdkFeishuTransport, FakeFeishuTransport, cliOptions, type FeishuTranspo
 import { HandwritingPipeline } from './handwriting-pipeline.js';
 import { matchesMaterialRevision } from './note-trust.js';
 import { materialFingerprint, qwenAccess, qwenReadObservation, type MaterialSource } from './material-draft.js';
-import { WecomChannels, wecomRepeatRule, type WecomDiagnostics } from './wecom-channels.js';
+import { WecomChannels, wecomRepeatRule } from './wecom-channels.js';
 import { DigestService } from './digest-service.js';
 import { WorkPlanning } from './work-planning.js';
 import { captureWorkOwnerInput, workOwnerInputPrompt, type WorkOwnerInput } from './work-owner-input.js';
@@ -731,19 +731,7 @@ export class PaRuntime {
   private readonly planConversation: PlanConversation;
   readonly ownerWorkspace: OwnerWorkspace;
 
-  private readonly setupConversation = new SetupConversation(this, {
-    context: () => {
-      if (!this.workspaceBinding || !this.config || !this.repos) throw new Error('尚未绑定工作区。');
-      return { binding: this.workspaceBinding, sourceHash: this.sourceHash, configVersion: this.connectionVersion(), authority: this.planConversationAuthority() };
-    },
-    owner: agent => this.captureOwnerInput(agent),
-    isLocalOwner: agent => this.toolAuthority.roleFor(agent) === 'local-robot',
-    identity: channel => this.sourceAccess.identity(channel),
-  });
-
-  setupWorkspace(input: Record<string, unknown>, agent: DshAgent) {
-    return this.gate('setup:' + agent.id, () => this.setupConversation.run(input, agent));
-  }
+  readonly setupConversation: SetupConversation;
   readonly runHistory: RunHistory;
   readonly planEngine: TaskPlanEngine;
   readonly planResults: PlanResults;
@@ -948,6 +936,16 @@ export class PaRuntime {
       wecomPath: () => this.cliPath('wecom'), wecom: this.wecomChannels,
       observeWecomIdentity: value => this.observeWecomIdentity(value),
     }, new DesktopConversation(understand));
+    this.setupConversation = new SetupConversation({
+      context: () => {
+        if (!this.workspaceBinding || !this.config || !this.repos) throw new Error('尚未绑定工作区。');
+        return { binding: this.workspaceBinding, sourceHash: this.sourceHash, configVersion: this.connectionVersion(),
+          authority: this.planConversationAuthority(), config: this.config, repos: this.repos };
+      },
+      owner: agent => this.captureOwnerInput(agent), isLocalOwner: agent => this.toolAuthority.roleFor(agent) === 'local-robot',
+      identity: channel => this.sourceAccess.identity(channel), gate: this.gate, workspace: this.executions, preferences: this.workspacePreferences,
+      applications: this.applicationAccess, sources: this.sourceRegistry, plans: this.taskPlans,
+    });
     this.planConversation = new PlanConversation({ plans: this.taskPlans,
       guidedMorning: (id, sessionId) => this.setupConversation.guidedMorning(id, sessionId),
       context: () => { const context = planContext(); return context ? { ...context, authority: this.planConversationAuthority() } : null; },
@@ -1832,8 +1830,6 @@ export class PaRuntime {
   reloadWorkspace() { return this.workspacePreferences.reload(); }
   updateWorkspaceConfig(...args: Parameters<WorkspacePreferences['update']>) { return this.workspacePreferences.update(...args); }
   updateWorkspaceSecrets(...args: Parameters<WorkspacePreferences['updateSecrets']>) { return this.workspacePreferences.updateSecrets(...args); }
-  legacyNotificationPlans() { return this.workspacePreferences.legacyNotificationPlans(); }
-  configurationImpact(...args: Parameters<WorkspacePreferences['impact']>) { return this.workspacePreferences.impact(...args); }
 
   private async activateSecrets(next: SecretStore): Promise<void> {
     const reconnect = this.transportIdentity(this.config, this.secretStore) !== this.transportIdentity(this.config, next);
@@ -2192,10 +2188,6 @@ export class PaRuntime {
 
   checkAccess() { return this.connectionDiagnostics.verifyFeishu(); }
   wecomCheck() { return this.connectionDiagnostics.verifyWecom(); }
-
-  wecomDiagnosticsSnapshot(): WecomDiagnostics | null {
-    return this.wecomChannels.wecomDiagnosticsSnapshot();
-  }
 
   // ---- access account on the host's Plugins page (#309) ---------------------
 
@@ -4844,8 +4836,6 @@ export class PaRuntime {
       coverage: '当前生效配置的一次实际平台事件；完整历史计数另列', message, impact: '只证明这次事件覆盖的链路，不证明所有能力。',
       nextSteps: [], detail }).catch(error => console.warn(`[pa24] 接入证据未保存：${(error as Error).message}`));
   }
-
-  checkAppAccess(input: Record<string, unknown>) { return this.applicationAccess.verify(input); }
 
   readonly workspacePreferences = new WorkspacePreferences({
     context: () => ({ binding: this.workspaceBinding, path: this.workspace?.statePath, sourceHash: this.sourceHash,

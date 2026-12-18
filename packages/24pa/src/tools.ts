@@ -300,9 +300,9 @@ export function apply(ctx: DshContext) {
       if (args.action.startsWith('desktop_')) return runtime.ownerWorkspace.desktop(args, exec.agent!);
       if (args.action.startsWith('meeting_')) return runtime.ownerWorkspace.meeting({ ...args, action: args.action.slice(8) }, exec.agent!);
       if (args.action.startsWith('project_')) return runtime.ownerWorkspace.project(args, exec.agent!);
-      if (args.action.startsWith('setup_')) return runtime.setupWorkspace(args, exec.agent!);
+      if (args.action.startsWith('setup_')) return runtime.setupConversation.run(args, exec.agent!);
       if (!['read', 'reload'].includes(args.action)) throw new Error('工作区操作无效。');
-      if (args.action === 'reload') await runtime.reloadWorkspace();
+      if (args.action === 'reload') await runtime.workspacePreferences.reload();
       const snapshot = runtime.snapshot() as any;
       return {
         path: snapshot.workspace?.path ?? null,
@@ -327,12 +327,12 @@ export function apply(ctx: DshContext) {
       if (role !== 'local-robot' && role !== 'feishu-access') throw new Error('请在 dsh 的24私助会话中操作接入配置。');
       if (args.action === 'guide') return readSetupGuide();
       if (args.action === 'wecom_guide') return readWecomSetupGuide();
-      if (args.action === 'check') return runtime.checkAccess();
-      if (args.action === 'wecom_check') return runtime.wecomCheck();
+      if (args.action === 'check') return runtime.connectionDiagnostics.verifyFeishu();
+      if (args.action === 'wecom_check') return runtime.connectionDiagnostics.verifyWecom();
       const snapshot = runtime.snapshot() as any;
       // F24: the vision-route verdict rides along on read so the chat the
       // owner already uses surfaces a text-only-model misroute immediately.
-      return { transport: snapshot.transport, diagnostics: snapshot.diagnostics, wecom: runtime.wecomDiagnosticsSnapshot(), visionRoute: runtime.maintenanceHealth.visionRoute() };
+      return { transport: snapshot.transport, diagnostics: snapshot.diagnostics, wecom: snapshot.wecom, visionRoute: runtime.maintenanceHealth.visionRoute() };
     },
   );
 }

@@ -238,7 +238,7 @@ it('failed private calendar delivery protects parameters and result across panel
   expect(detail.calls).toEqual(expect.arrayContaining([
     { id: denied, tool: 'send_message', status: 'failed', result: { dispatch: 'denied' } },
   ]));
-  const listed = await action(f.rt, { ...visibility, type: 'work.list' });
+  const listed = await action(f.rt, { ...visibility, type: 'work.list' }, { runHistory: f.rt.runHistory });
   const history = await f.rt.runHistory.work({ ...visibility, workId });
   const diagnostic = await f.rt.runHistory.diagnostics({ ...visibility, runId });
   const protection = await workVisibility(f.repos, work);
@@ -267,7 +267,7 @@ it('missing local material provenance also protects the archived work, its run a
   const panel = { workspaceBinding: f.rt.workspaceBinding };
   const filter = { ...panel, kind: 'work', range: 'all', workId: item.id };
   const details = [
-    await action(f.rt, { ...panel, type: 'work.list' }),
+    await action(f.rt, { ...panel, type: 'work.list' }, { runHistory: f.rt.runHistory }),
     await f.rt.runHistory.work({ ...panel, workId: item.id }),
     await f.rt.workerRuns.inspect({ ...panel, runId: run.id }),
     await f.rt.runHistory.export(filter),

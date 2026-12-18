@@ -28,7 +28,7 @@ function user(text, source = 'user') {
   local.session.ownEvents = () => [{ type: 'turn/start', data: { turn: number } },
     { type: 'user/message', data: { id, source: { kind: source }, content: [{ type: 'text', text }] } }];
 }
-const setup = input => f.rt.setupWorkspace(input, local);
+const setup = input => f.rt.setupConversation.run(input, local);
 const connect = options => setup({ action: 'setup_preview', goal: 'wecom', ...options });
 const resume = result => setup({ action: 'setup_resume', setupIntentId: result.setupIntentId });
 const confirm = result => setup({ action: 'setup_confirm', setupIntentId: result.setupIntentId });
@@ -40,7 +40,7 @@ it('UX10 只查身份不切换渠道，后台输入和远程会话没有设置�
   user('连接企业微信', 'schedule');
   await expect(connect()).rejects.toThrow('主人输入');
   user('连接企业微信');
-  await expect(f.rt.setupWorkspace({ action: 'setup_preview', goal: 'wecom' }, f.agents.get(f.rt.accessSessionId))).rejects.toThrow('本地');
+  await expect(f.rt.setupConversation.run({ action: 'setup_preview', goal: 'wecom' }, f.agents.get(f.rt.accessSessionId))).rejects.toThrow('本地');
   const identity = await connect();
   expect(identity).toMatchObject({ state: 'verified', identity: { ownerId: 'wou_test_owner', authority: 'bot:bot-stub-1' } });
   expect(JSON.stringify(identity)).not.toContain('extra_identity_context');
@@ -161,7 +161,7 @@ it('UX10 未连接企微先指导插件扫码，原会话核对默认通知，�
   const preview = await connect({ service: 'notify' });
   user(preview.confirmationTextEn);
   const other = { ...local, id: 'other', session: { ...local.session, id: 'other' } };
-  await expect(f.rt.setupWorkspace({ action: 'setup_confirm', setupIntentId: preview.setupIntentId }, other)).rejects.toThrow('失效');
+  await expect(f.rt.setupConversation.run({ action: 'setup_confirm', setupIntentId: preview.setupIntentId }, other)).rejects.toThrow('失效');
   expect(f.rt.config.notifyChannel).toBe('feishu');
   const result = await confirm(preview);
   expect(result).toMatchObject({ state: 'configured', to: 'wecom', configurationSaved: true });

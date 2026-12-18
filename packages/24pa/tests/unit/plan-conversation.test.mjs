@@ -148,7 +148,7 @@ it('PC-06/07 未采用、过期、换身份及换工作区的确认不能写入'
 });
 
 it('UX10 本地八点晨报在确认前复核已登记来源和首次时间，重放只留下一个同一编号的计划', async () => {
-  const setup = () => f.rt.setupWorkspace({ action: 'setup_preview', goal: 'morning', time: '08:00' }, parent);
+  const setup = () => f.rt.setupConversation.run({ action: 'setup_preview', goal: 'morning', time: '08:00' }, parent);
   ownerSays('每天八点发晨报。');
   const ready = await setup();
   expect(ready).toMatchObject({ state: 'ready', time: '08:00:00', timeZone: 'Asia/Shanghai', recipient: { ownerId: 'owner' } });
@@ -170,7 +170,7 @@ it('UX10 本地八点晨报在确认前复核已登记来源和首次时间，�
 
 it('UX10 原来源指向的真实日历发生变化，旧晨报预览不得启用', async () => {
   ownerSays('每天八点发晨报。');
-  const ready = await f.rt.setupWorkspace({ action: 'setup_preview', goal: 'morning', time: '08:00' }, parent);
+  const ready = await f.rt.setupConversation.run({ action: 'setup_preview', goal: 'morning', time: '08:00' }, parent);
   const child = await delegate('每天八点发晨报。');
   const preview = await run(child, { action: 'digest_enable', setupIntentId: ready.setupIntentId });
   await writeFile(join(f.root, 'lark.json'), JSON.stringify({ ownerOpenId: 'owner', appId: 'cli_test_app', primaryCalendarId: 'other' }));
@@ -182,7 +182,7 @@ it('UX10 原来源指向的真实日历发生变化，旧晨报预览不得启�
 
 it.each(['save', 'enable'])('UX10 晨报 %s 回执丢失只从面板和原操作记录核对，不重放写入', async op => {
   ownerSays('每天八点发晨报。');
-  const ready = await f.rt.setupWorkspace({ action: 'setup_preview', goal: 'morning', time: '08:00' }, parent);
+  const ready = await f.rt.setupConversation.run({ action: 'setup_preview', goal: 'morning', time: '08:00' }, parent);
   const child = await delegate('每天八点发晨报。');
   const preview = await run(child, { action: 'digest_enable', setupIntentId: ready.setupIntentId });
   const accepted = await confirm(preview);
