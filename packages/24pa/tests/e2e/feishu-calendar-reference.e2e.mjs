@@ -361,8 +361,11 @@ it('引用原会议并给出两个明确时刻，改期和准备材料的原生�
       observation:{ eventId:event.event_id, start:event.start, version:expect.stringMatching(/^[a-f0-9]{64}$/),
         reminderMinutes:event.reminders.map(row => row.minutes) } });
   }
+  const triggers = count('trigger_event');
   await restart();
   await submit('prep-redelivered');
+  expect(count('inbox', "where event_id='prep-redelivered'")).toBe(0);
+  expect(count('trigger_event')).toBe(triggers);
   expect(modelCalls()).toHaveLength(1);
   expect(opened.llm.requests.filter(row => row.todoAssignments)).toHaveLength(0);
   expect(await calendarCalls(opened)).toEqual(calls);
