@@ -20,7 +20,7 @@ it('体验模式下，已选来源和只读授权与工作角色分开，查看�
   run.mockClear();
   const report = await rt.maintenanceHealth.check({ workspaceBinding, scopes: ['wecom'] });
   expect(report.evidence[0]).toMatchObject({ state: 'partial', message: expect.stringContaining('已选择企微来源') });
-  const { access } = await rt.applicationLinks(workspaceBinding);
+  const { access } = await rt.applicationAccess.list(workspaceBinding);
   expect(access.find(row => row.domain === 'calendar' && row.platform === 'wecom')).toMatchObject({
     sourceId: 'legacy-calendar-wecom', roleEnabled: false, reason: 'demo', service: { state: 'verified' } });
   const previous = await rt.repos.health.latest();
@@ -40,7 +40,7 @@ it('在原配置上只增加所选角色，预览遇到并发变更时失效', a
     folderToken: 'folder', tasklistId: 'list', enabledWorkers: ['memo'] }));
   const { workspaceBinding, workspace } = rt.snapshot();
   const patch = { enabledWorkers: [...workspace.config.enabledWorkers, 'calendar'] };
-  const impact = await rt.configurationImpact(patch, [], workspaceBinding);
+  const impact = await rt.workspacePreferences.impact(patch, [], workspaceBinding);
   const before = workspace.config;
   const save = () => action(rt, { type: 'workspace.config-update', workspaceBinding, expectedConfigHash: workspace.sourceHash,
     expectedImpactVersion: impact.version, config: patch });

@@ -11,7 +11,7 @@ beforeEach(async () => {
   await f.rt.bind(workspace); binding = f.rt.workspaceBinding;
 });
 afterEach(async () => { vi.restoreAllMocks(); await f.cleanup(); });
-const preview = (config = {}, keys = []) => f.rt.inspectWorkspace(() => f.rt.configurationImpact(config, keys, binding));
+const preview = (config = {}, keys = []) => f.rt.inspectWorkspace(() => f.rt.workspacePreferences.impact(config, keys, binding));
 const source = () => readFile(join(workspace, 'AGENTS.md'), 'utf8');
 
 describe('保存前影响读取与实际写入边界', () => {
@@ -39,7 +39,7 @@ describe('保存前影响读取与实际写入边界', () => {
     await f.rt.updateWorkspaceConfig({ sources }, binding, sourceHash, undefined, shown.version);
     expect(f.rt.config.larkProfile).toBe('pending-profile');
     expect(f.rt.secretStatusSnapshot().feishuAppSecret.set).toBe(true);
-    expect((await f.rt.configurationEvidence(binding)).state).toBe('applied');
+    expect((await f.rt.workspacePreferences.evidence(binding)).state).toBe('applied');
   });
   it('说明后新增未决投递会在写入前拒绝，重新读取仍保留实际身份阻断', async () => {
     const patch = { larkProfile: 'other' }, before = await source(), shown = await preview(patch);
@@ -91,6 +91,6 @@ describe('保存前影响读取与实际写入边界', () => {
     expect(error.message).not.toContain('newly-entered-secret');
     expect((await readSecretStore(workspace)).feishuAppSecret).toBe('newly-entered-secret');
     expect(f.rt.secretStatusSnapshot().feishuAppSecret.set).toBe(false);
-    expect((await f.rt.configurationEvidence(binding)).state).toBe('saved_not_applied');
+    expect((await f.rt.workspacePreferences.evidence(binding)).state).toBe('saved_not_applied');
   });
 });

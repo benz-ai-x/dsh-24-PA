@@ -125,8 +125,10 @@ function endpoints<K extends string>(handlers: Record<K, EndpointHandler>, kind:
   return result;
 }
 
-type PanelReads = TaskReads & Pick<PaRuntime, 'installationStatus' | 'applicationLinks' | 'configurationEvidence'
+type PanelReads = TaskReads & Pick<PaRuntime, 'installationStatus'
   | 'memorySnapshot' | 'reviewQueue' | 'materialSnapshot' | 'minutesSnapshot' | 'listRoles' | 'sourcePanel'> & {
+  applicationAccess: Pick<PaRuntime['applicationAccess'], 'list'>;
+  workspacePreferences: Pick<PaRuntime['workspacePreferences'], 'evidence'>;
   maintenanceHealth: Pick<PaRuntime['maintenanceHealth'], 'snapshot' | 'report'>;
   maintenance: { backups: Pick<PaRuntime['maintenance']['backups'], 'list' | 'detail'> };
   workspaceSkills: TaskReads['workspaceSkills'] & {
@@ -148,9 +150,9 @@ function queries(read: PanelReads, readSnapshot: EndpointHandler, meetings: Endp
     [E.weixin]: weixin,
     [E.projectMeetings]: meetings,
     [E.installation]: (payload: PanelAction) => read.installationStatus.read(payload.workspaceBinding),
-    [E.applications]: (payload: PanelAction) => read.applicationLinks(payload.workspaceBinding),
+    [E.applications]: (payload: PanelAction) => read.applicationAccess.list(payload.workspaceBinding),
     [E.healthSnapshot]: (payload: PanelAction) => read.maintenanceHealth.snapshot(payload.workspaceBinding),
-    [E.configEvidence]: (payload: PanelAction) => read.configurationEvidence(payload.workspaceBinding),
+    [E.configEvidence]: (payload: PanelAction) => read.workspacePreferences.evidence(payload.workspaceBinding),
     [E.skillsInspect]: (payload: PanelAction) => read.workspaceSkills.management.inspect(payload.id, payload.workspaceBinding),
     [E.skillsExport]: (payload: PanelAction) => read.workspaceSkills.management.exportMarkdown(payload.id, payload.fingerprint, payload.workspaceBinding,
       typeof payload.versionId === 'string' ? payload.versionId : undefined),
@@ -178,7 +180,9 @@ function queries(read: PanelReads, readSnapshot: EndpointHandler, meetings: Endp
   };
 }
 
-type PanelPreflights = TaskPreflights & Pick<PaRuntime, 'applicationSample' | 'configurationImpact'> & {
+type PanelPreflights = TaskPreflights & {
+  workspacePreferences: Pick<PaRuntime['workspacePreferences'], 'impact'>;
+  applicationAccess: Pick<PaRuntime['applicationAccess'], 'sample'>;
   applications: Pick<PaRuntime['applications'], 'compose' | 'preview'>;
   skillRuns: Pick<PaRuntime['skillRuns'], 'preview'>;
 };
@@ -186,9 +190,9 @@ type PanelPreflights = TaskPreflights & Pick<PaRuntime, 'applicationSample' | 'c
 function preflights(check: PanelPreflights, connectionTestPreview: EndpointHandler) {
   return {
     ...taskPreflightHandlers({ get config() { return check.config; }, taskPlans: check.taskPlans, planEngine: check.planEngine }),
-    [E.applicationSample]: (payload: PanelAction, request: Request) => check.applicationSample(payload, request.signal),
+    [E.applicationSample]: (payload: PanelAction, request: Request) => check.applicationAccess.sample(payload, request.signal),
     [E.healthTestPreview]: connectionTestPreview,
-    [E.configImpact]: (payload: PanelAction) => check.configurationImpact((payload.config ?? {}) as Record<string, unknown>,
+    [E.configImpact]: (payload: PanelAction) => check.workspacePreferences.impact((payload.config ?? {}) as Record<string, unknown>,
       (payload.secretKeys ?? []) as string[], requiredBinding(payload)),
     [E.appCompose]: (payload: PanelAction) => check.applications.compose(payload),
     [E.appPreview]: (payload: PanelAction) => check.applications.preview(payload),
@@ -203,7 +207,7 @@ function routeTable(runtime: PaRuntime) {
     ...endpoints(queries(runtime, () => snapshot(runtime),
       payload => runtime.ownerWorkspace.meeting({ action: 'list', workspaceBinding: payload.workspaceBinding }),
       payload => runtime.weixinDesktop(payload)), 'query'),
-    ...endpoints(preflights(runtime, payload => runtime.connectionTest(payload, 'preview')), 'preflight'),
+    ...endpoints(preflights(runtime, payload => runtime.connectionTests.preview(payload)), 'preflight'),
     ...endpoints({
       [E.desktop]: payload => runtime.ownerWorkspace.desktop({ op: 'read', workspaceBinding: payload.workspaceBinding }),
     }, 'query'),
@@ -293,16 +297,16 @@ function requiredBinding(payload: PanelAction): string {
 
 const ACTION_HANDLERS: Readonly<Record<ActionName, PanelActionHandler>> = {
   [PANEL_RPC.actions.weixinChange]: (runtime, payload) => runtime.weixinDesktop(payload, String(payload.action ?? '')),
-  [PANEL_RPC.actions.budgetRelease]: (runtime, payload) => runtime.releaseBudget(payload),
+  [PANEL_RPC.actions.budgetRelease]: (runtime, payload) => runtime.modelBudgets.grant(payload),
   [PANEL_RPC.actions.ontologyAct]: (runtime, payload) => runtime.ontologyDesktop(payload),
   [PANEL_RPC.actions.ontologyRead]: (runtime, payload) => runtime.ontologyDesktop(payload),
   [PANEL_RPC.actions.ontologyCatalog]: (runtime, payload) => runtime.ontologyDesktop(payload),
   [PANEL_RPC.actions.materialChange]: (runtime, payload) => runtime.changeMaterial(payload),
-  [PANEL_RPC.actions.applicationCheck]: (runtime, payload) => runtime.checkAppAccess(payload),
+  [PANEL_RPC.actions.applicationCheck]: (runtime, payload) => runtime.applicationAccess.verify(payload),
   [PANEL_RPC.actions.healthCheck]: (runtime, payload) => runtime.maintenanceHealth.check(payload),
-  [PANEL_RPC.actions.healthTest]: (runtime, payload) => runtime.connectionTest(payload, 'execute'),
-  [PANEL_RPC.actions.healthTestCleanup]: (runtime, payload) => runtime.connectionTest(payload, 'cleanup'),
-  [PANEL_RPC.actions.healthIdentityAccept]: (runtime, payload) => runtime.acceptWecomIdentity(payload),
+  [PANEL_RPC.actions.healthTest]: (runtime, payload) => runtime.connectionTests.execute(payload),
+  [PANEL_RPC.actions.healthTestCleanup]: (runtime, payload) => runtime.connectionTests.cleanup(payload),
+  [PANEL_RPC.actions.healthIdentityAccept]: (runtime, payload) => runtime.connectionDiagnostics.acceptWecomIdentity(payload),
   [PANEL_RPC.actions.skillChange]: (runtime, payload) => runtime.workspaceSkills.change(payload),
   [PANEL_RPC.actions.appChange]: (runtime, payload) => runtime.applications.change(payload),
   [PANEL_RPC.actions.skillRun]: (runtime, payload) => runtime.skillRuns.command(payload),
@@ -320,20 +324,20 @@ const ACTION_HANDLERS: Readonly<Record<ActionName, PanelActionHandler>> = {
     await runtime.startWorkspace(payload.setupToken);
     return snapshot(runtime);
   },
-  [PANEL_RPC.actions.workspaceReload]: runtime => runtime.reloadWorkspace().then(() => snapshot(runtime)),
+  [PANEL_RPC.actions.workspaceReload]: runtime => runtime.workspacePreferences.reload().then(() => snapshot(runtime)),
   [PANEL_RPC.actions.workspaceConfigUpdate]: (runtime, payload) => {
     const config = payload.config as Record<string, unknown> | undefined;
     if (!config || typeof config !== 'object' || Array.isArray(config)) throw new ConfigError('缺少配置补丁。');
-    return runtime.updateWorkspaceConfig(config, requiredBinding(payload), str(payload.expectedSourcesHash), str(payload.expectedConfigHash), str(payload.expectedImpactVersion)).then(() => snapshot(runtime));
+    return runtime.workspacePreferences.update(config, requiredBinding(payload), str(payload.expectedSourcesHash), str(payload.expectedConfigHash), str(payload.expectedImpactVersion)).then(() => snapshot(runtime));
   },
   // F36: 密钥值进工作区密钥库（.24pa/secrets.json，0600），与 AGENTS.md 解耦。
   [PANEL_RPC.actions.workspaceSecretUpdate]: (runtime, payload) => {
     const values = payload.values as Record<string, unknown> | undefined;
     if (!values || typeof values !== 'object' || Array.isArray(values)) throw new ConfigError('缺少密钥补丁。');
-    return runtime.updateWorkspaceSecrets(values, requiredBinding(payload), str(payload.expectedImpactVersion)).then(() => snapshot(runtime));
+    return runtime.workspacePreferences.updateSecrets(values, requiredBinding(payload), str(payload.expectedImpactVersion)).then(() => snapshot(runtime));
   },
-  [PANEL_RPC.actions.connectionCheck]: runtime => runtime.checkAccess(),
-  [PANEL_RPC.actions.connectionWecomCheck]: runtime => runtime.wecomCheck(),
+  [PANEL_RPC.actions.connectionCheck]: runtime => runtime.connectionDiagnostics.verifyFeishu(),
+  [PANEL_RPC.actions.connectionWecomCheck]: runtime => runtime.connectionDiagnostics.verifyWecom(),
   [PANEL_RPC.actions.notesPoll]: async runtime => ({ verified: await runtime.pollPendingNotes() }),
   [PANEL_RPC.actions.notesRemindPoll]: async runtime => ({ sent: await runtime.dispatchReviewReminders() }),
   [PANEL_RPC.actions.digestSupervise]: (runtime, payload) => runtime.digestCommands.supervise(Number(payload.graceMs)),

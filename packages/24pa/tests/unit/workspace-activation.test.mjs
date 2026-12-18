@@ -196,7 +196,7 @@ describe('工作区激活：公开 bind/update/reload，真实文件与账本', 
     vi.spyOn(FakeFeishuTransport.prototype, 'start').mockRejectedValueOnce(new Error('test connection failure'));
     const failure = await rt.updateWorkspaceConfig({ appIdEnv: 'NEXT_APP' }).catch(error => error);
     expect(failure).toBeInstanceOf(Error); expect(failure.message).toMatch(/test connection failure/);
-    const evidence = await rt.configurationEvidence();
+    const evidence = await rt.workspacePreferences.evidence();
     expect(failure.evidence).toMatchObject({ state: 'saved_not_applied', savedHash: evidence.savedHash, activeHash: evidence.activeHash });
     expect(failure.evidence.savedHash).not.toBe(failure.evidence.activeHash);
     expect(rt.config).toBe(config); expect(rt.getTransport()).toBe(old);

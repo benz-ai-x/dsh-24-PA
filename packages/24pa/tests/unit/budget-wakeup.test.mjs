@@ -46,7 +46,7 @@ beforeEach(async () => {
       return { accepted: true };
     } } };
   const config = { ...DEFAULT_BUDGET, maxRequests: 0 };
-  budget = new ModelBudgets({ host: () => host, activate: id => runs.activateBudget(id), detached: fn => fn(),
+  budget = new ModelBudgets({ executions: { run: work => work() }, host: () => host, activate: id => runs.activateBudget(id), detached: fn => fn(),
     resumeInput: (id, session) => runs.resumeBudgetInput(id, session),
     context: () => ({ repos, path, binding: 'binding', config, timeZone: 'Asia/Shanghai', maxWorkers: 8 }) });
   runs = new SkillRuns({ host, budget, context: () => ({ binding: 'binding', cwd: path, repos }), packages: {},

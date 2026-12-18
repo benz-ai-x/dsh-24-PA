@@ -57,7 +57,7 @@ it.each(['calendar', 'todo'])('全量检查中 %s 的回执换绑，撤回本轮
   expect(result.identity.state).toBe('error');
   expect(result.services.every(service => service.state === 'error')).toBe(true);
   expect((await rt.repos.health.identity('wecom')).changed).toBe(true);
-  const links = await rt.applicationLinks(rt.snapshot().workspaceBinding);
+  const links = await rt.applicationAccess.list(rt.snapshot().workspaceBinding);
   for (const scope of ['wecom.identity', 'wecom.calendar', 'wecom.todo']) expect(links.proofs[scope].state).toBe('fault');
 });
 

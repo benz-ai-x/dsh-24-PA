@@ -6,7 +6,6 @@ import { KeyedQueue } from './keyed-queue.js';
 import { requirementModel } from './requirement-model.js';
 import { understandWith } from './requirement.js';
 import { DesktopConversation } from './desktop-conversation.js';
-import { goalStep, saveGoalProof } from './desktop-goal-proof.js';
 import { OwnerWorkspace } from './owner-workspace.js';
 import { meetingDetail, assertMeetingSource } from './meeting-material.js';
 import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
@@ -38,7 +37,7 @@ import { PlanConversation, WeixinPlanRefusal, weixinPlanAllowed } from './plan-c
 import type { TaskPlanRow } from './repo/task-plan.js';
 import { TaskPlanEngine } from './task-plan-engine.js';
 import { PlanResults } from './plan-results.js';
-import { serviceKind, type TaskPlanAuthorization } from './task-plan.js';
+import type { TaskPlanAuthorization } from './task-plan.js';
 import type { RunInput } from './skill-run-host.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { assertLiveWorkspace } from './backup.js';
@@ -61,9 +60,9 @@ import { lstat, mkdir, mkdtemp, readdir, realpath, rmdir, stat, readFile, rm } f
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, SessionTitleService, AgentRegistry, ProfileContextService } from './host.js';
 import { quietUntil } from './preferences.js';
-import { ApplicationSamples, sampleHistory } from './application-sample.js';
+import { ApplicationAccess } from './application-access.js';
 import { InstallationStatus } from './installation.js';
-import { MaintenanceHealth } from './maintenance-health.js';
+import { ConnectionDiagnostics, MaintenanceHealth } from './maintenance-health.js';
 import { VendorClis, CliUnavailableError, hasOfficialConnectors, unusableCli, type CliLocation, type PackageResolver, type VendorCli } from './cli-source.js';
 import type { ChannelCli } from './channel-deps.js';
 import { feishuAccessReport, wecomAccessReport, type AccessAccount } from './connector-account.js';
@@ -92,23 +91,20 @@ import type { Pa24Events } from './host-events.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
 import { dispatchBasis } from './dispatch-basis.js';
 import { todoCompletion, todoReference, todoScopeQuestion } from './todo-reference.js';
-import { desktopRead } from './desktop-journal.js';
 import { panelSourceActions } from './ontology-business.js';
 import { isPlanReadWork, planReadCompletion, planReadHold } from './accepted-plan-result.js';
 import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, knownTenant, pilotPolicy } from './ontology-worker.js';
 import { pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
 import { IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
-import { template, ConfigError, validateConfig, VOLC_TTS_VOICES, type PaConfig } from './config.js';
-import { appEvidence, appTools, checkWecomService } from './application-links.js';
+import { template, ConfigError, VOLC_TTS_VOICES, type PaConfig } from './config.js';
 import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
 import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
 import { runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
-import { writeSecretStore, secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
-import { readWorkspaceConfiguration, writeWorkspaceConfiguration, mergeWorkspaceConfiguration, type ReserveOwner, type WorkspaceConfiguration } from './workspace-config.js';
-import { configurationImpactKinds } from './config-impact.js';
-import { SdkFeishuTransport, FakeFeishuTransport, inspectAccess, cliOptions, type FeishuTransport, type InboundEvent, type AccessDiagnostics } from './feishu.js';
+import { secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
+import { readWorkspaceConfiguration, WorkspacePreferences, type WorkspaceConfiguration } from './workspace-config.js';
+import { SdkFeishuTransport, FakeFeishuTransport, cliOptions, type FeishuTransport, type InboundEvent } from './feishu.js';
 import { HandwritingPipeline } from './handwriting-pipeline.js';
 import { matchesMaterialRevision } from './note-trust.js';
 import { materialFingerprint, qwenAccess, qwenReadObservation, type MaterialSource } from './material-draft.js';
@@ -179,15 +175,6 @@ export class HostStartupError extends Error {
     super(message);
     this.name = 'HostStartupError';
   }
-}
-
-interface SetupWriteGuard {
-  binding: string;
-  sourcesHash: string;
-  sourceHash: string;
-  impactVersion: string;
-  verifyTarget(): Promise<void>;
-  reserveOwner?: ReserveOwner;
 }
 
 export interface RuntimeOptions {
@@ -329,7 +316,6 @@ export class PaRuntime {
   config: PaConfig | null = null;
   private instructions = '';
   private sourceHash = '';
-  private readonly configurationEditKey = randomUUID();
   private loadedAt: string | null = null;
   private configError: string | null = null;
 
@@ -355,9 +341,7 @@ export class PaRuntime {
   private transportError: string | null = null;
   private lastReceivedAt: string | null = null;
   private lastSentAt: string | null = null;
-  private diagnostics: AccessDiagnostics | null = null;
   private wecomIdentity: HealthIdentityRow | null = null;
-  private checking: Promise<AccessDiagnostics> | null = null;
 
   private pollingRuns = false;
 
@@ -509,8 +493,8 @@ export class PaRuntime {
         credentials: !!appId && !!this.secretValue('feishuAppSecret'), connected: !!this.transport,
         run: async args => (await runLarkCli({ ...this.larkOptions, timeoutMs: Math.min(this.options.cliTimeoutMs, 10_000) }, args)).data };
     },
-    impact: (...args) => this.configurationImpact(...args),
-    save: (...args) => this.updateWorkspaceConfig(...args),
+    impact: (...args) => this.workspacePreferences.impact(...args),
+    save: (...args) => this.workspacePreferences.update(...args),
   });
 
   private async feishuBindingMatches(appId: string, tenantKey: string): Promise<boolean> {
@@ -574,9 +558,19 @@ export class PaRuntime {
     object: (target, eventId) => this.sourceCalendarReader.object(target, eventId),
   });
 
-  readonly connectionHealth = new ConnectionHealth({
+  readonly connectionDiagnostics: ConnectionDiagnostics = new ConnectionDiagnostics({
+    executions: this.executions, transition: change => this.transition(change),
+    context: () => ({ workspace: this.workspace, config: this.config, sourceHash: this.sourceHash }),
+    repo: () => this.repos!.health, health: () => this.connectionHealth, version: () => this.connectionVersion(),
+    assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null),
+    findLark: () => this.findCli('lark'), secret: key => this.secretValue(key),
+    feishuBindingMatches: (appId, tenantKey) => this.feishuBindingMatches(appId, tenantKey),
+    wecom: () => this.wecomChannels.wecomCheck(), changed: () => this.accessAccountChanged(),
+    accepted: row => { this.wecomIdentity = row; this.forgetWecomAccess(); },
+  });
+  readonly connectionHealth: ConnectionHealth = new ConnectionHealth({
     repo: () => this.repos!.health, outbox: () => this.repos!.outbox, config: () => this.config!, version: () => this.connectionVersion(), registry: this.sourceRegistry,
-    feishu: () => this.inspectFeishuAccess(), wecom: () => this.wecomChannels.wecomCheck(), local: scope => this.maintenanceHealth.checkLocal(scope),
+    feishu: () => this.connectionDiagnostics.probeFeishu(), wecom: () => this.wecomChannels.wecomCheck(), local: scope => this.maintenanceHealth.checkLocal(scope),
     notify: (key, body) => this.ownerNotification(key, body), silentUntil: () => this.silencePolicy.silentUntil(), gate: this.gate,
     sanitize: value => this.sanitizeDiagnostic(value),
   });
@@ -591,11 +585,11 @@ export class PaRuntime {
     executions: this.executions, connection: this.connectionHealth, sources: this.sourceRegistry,
     calendar: this.sourceCalendar, installation: this.installationStatus,
     assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null),
-    configurationVersion: () => this.connectionVersion(), configurationEvidence: () => this.configurationEvidence(),
+    configurationVersion: () => this.connectionVersion(), configurationEvidence: () => this.workspacePreferences.evidence(),
     checkLedger: () => this.dbRef.check(), sanitize: value => this.sanitizeDiagnostic(value),
     independentReads: () => this.ownerWorkspace.wecomStatus(), memory: () => this.memory!, skills: () => this.workspaceSkills.management,
     context: () => ({ config: this.config, repos: this.repos, binding: this.workspaceBinding, storage: this.db?.kind,
-      startedAt: this.startedAt, usage: this.usage, diagnostics: this.diagnostics, wecomDiagnostics: this.wecomChannels.diagnostics,
+      startedAt: this.startedAt, usage: this.usage, diagnostics: this.connectionDiagnostics.diagnostics, wecomDiagnostics: this.wecomChannels.diagnostics,
       voice: this.ttsProbeCache, extraTools: this.toolAuthority.extra }),
     readinessInput: () => ({
       config: this.config, configError: this.configError, loadedAt: this.loadedAt, sourceHash: this.sourceHash, db: this.db,
@@ -605,11 +599,23 @@ export class PaRuntime {
       connectorVersions: () => this.officialConnectors ? this.vendorClis.connectors() : null, findCli: id => this.findCli(id),
     }),
   });
+  readonly applicationAccess = new ApplicationAccess({
+    host: () => this.ctx, executions: this.executions, shutdown: () => this.lifetime.signal, gate: this.gate,
+    context: () => ({ binding: this.workspaceBinding, workspace: this.workspace, workspaceId: this.backupWorkspaceId,
+      sessionId: this.localSessionId, accessSessionId: this.accessSessionId, repos: this.repos, config: this.config,
+      storage: this.db?.kind, activeTools: this.toolAuthority.extra?.active, fakeTransport: this.fakeTransport, closed: this.closed }),
+    ledger: () => this.dbRef, assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null),
+    version: () => this.connectionVersion(), secret: key => this.secretValue(key),
+    isLocalOwner: agent => this.toolAuthority.roleFor(agent) === 'local-robot', isRemote: sessionId => !!this.weixin.remote(sessionId),
+    isWorker: sessionId => this.workItemByChild.has(sessionId), sources: this.sourceRegistry, wecom: this.wecomChannels,
+    connection: this.connectionHealth, health: this.maintenanceHealth, installation: this.installationStatus,
+    qwenAccess: () => this.qwenAccess(), connectors: () => this.vendorClis.connectors(), changed: () => this.accessAccountChanged(),
+  });
   readonly connectionTests = new ConnectionTests({
-    repo: () => this.repos!.health, config: () => this.config!, version: () => this.connectionVersion(), registry: this.sourceRegistry,
+    executions: this.executions, repo: () => this.repos!.health, config: () => this.config!, version: () => this.connectionVersion(), registry: this.sourceRegistry,
     assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null), gate: this.gate,
     wecomIdentity: () => this.sourceAccess.identity('wecom'), feishuIdentity: async () => {
-      const result = await this.checkAccess();
+      const result = await this.connectionDiagnostics.verifyFeishu();
       if (result.auth.state !== 'ok' || result.auth.applicationMatched !== true) throw new Error('飞书主人与实际应用身份尚未核验一致。');
     },
     send: async (platform, target, body, key) => platform === 'wecom'
@@ -928,7 +934,7 @@ export class PaRuntime {
         withMaterial: (id, work) => this.handwriting.withCurrentMaterial(id, work),
       },
       projectTodos: this.sourceTodo,
-      applicationLinks: binding => this.applicationLinks(binding), sanitize: value => this.sanitizeDiagnostic(value),
+      applicationLinks: binding => this.applicationAccess.list(binding), sanitize: value => this.sanitizeDiagnostic(value),
       plans: this.taskPlans,
       morning: { applications: this.applications, planEngine: this.planEngine, sourceCalendar: this.sourceCalendar, sourceTodo: this.sourceTodo,
         voiceCredential: () => !!this.secretValue('volcTtsKey'),
@@ -1628,7 +1634,7 @@ export class PaRuntime {
     this.transportError = connection.error;
     connection.activate();
     this.memory = new MemoryStore(real, this.ctx);
-    this.diagnostics = null;
+    this.connectionDiagnostics.forgetFeishu();
     this.accessAccountChanged();
     this.toolAuthority.extra = next.extraToolResolution ?? null;
     this.roles.replace(candidateRoles);
@@ -1758,56 +1764,6 @@ export class PaRuntime {
     return JSON.stringify([config?.mode, resolveSecret(refs.feishuAppId, this.env, store, 'feishuAppId'), resolveSecret(refs.feishuAppSecret, this.env, store, 'feishuAppSecret')]);
   }
 
-  async reloadWorkspace(): Promise<void> {
-    return this.transition(async () => {
-      const previousHash = this.sourceHash;
-      try {
-        await this.loadWorkspaceConfig();
-      } catch (error) {
-        this.configError = `重载失败（保留当前生效配置）：${(error as Error).message}`;
-        this.sourceHash = previousHash;
-        throw error;
-      }
-    });
-  }
-
-  /**
-   * F33/P60: 参数配置表单保存——以磁盘当前 raw 配置为底合并补丁（防快照过期
-   * 覆盖），先跑完整校验器再原子写回唯一 ```json 块（工作规则区逐字节不变），
-   * 随后走与 reload 相同的装载路径。storage/version 不在表单白名单。
-   */
-  async updateWorkspaceConfig(patch: Record<string, unknown>, expected: string | null | SetupWriteGuard = this.workspaceBinding,
-    sourcesHash?: string, sourceHash?: string, impactVersion?: string): Promise<void> {
-    if (!this.workspace) throw new Error('尚未绑定工作区。');
-    // Existing parameter edits keep their public call signature. Both guided
-    // paths require all three checks plus a fresh read under the transition.
-    const guard = typeof expected === 'object' && expected ? expected : { binding: expected, sourcesHash, sourceHash, impactVersion, verifyTarget: undefined, reserveOwner: undefined };
-    const { sourcesHash: expectedSourcesHash, sourceHash: expectedConfigHash } = guard;
-    return this.transition(async () => {
-      this.assertWorkspaceBinding(guard.binding);
-      await guard.verifyTarget?.();
-      if (!guard.verifyTarget && this.config?.storage === 'sqlite' && this.config.mode === 'demo' && patch.mode === 'feishu'
-          && (!(patch.folderToken ?? this.config.folderToken) || !(patch.tasklistId ?? this.config.tasklistId))) {
-        throw new ConfigError('只接入飞书消息时，请在飞书接入中核对本人账号并确认启用。');
-      }
-      await this.assertConfigurationImpact(patch, [], guard.impactVersion);
-      await writeWorkspaceConfiguration(this.workspace!.statePath, patch, (config, secrets) => this.checkWorkspaceConfiguration(config, secrets), {
-        fs: this.ctx.fs, expectedSourcesHash, expectedConfigHash, reserveOwner: guard.reserveOwner,
-      });
-      try {
-        await this.loadWorkspaceConfig();
-      } catch (error) {
-        this.configError = `表单保存后重载失败（文件已写入，保留旧生效配置）：${(error as Error).message}`;
-        let savedHash: string | null = null;
-        try { savedHash = (await readWorkspaceConfiguration(this.workspace!.statePath)).sourceHash; } catch { }
-        const evidence = { state: savedHash === this.sourceHash ? 'applied' : 'saved_not_applied', savedHash, activeHash: this.sourceHash };
-        const failure = error instanceof Error ? error : new Error(String(error));
-        Object.assign(failure, { code: 'workspace_config_not_applied', evidence });
-        throw failure;
-      }
-    });
-  }
-
   // ---- F36: 工作区密钥库 ----------------------------------------------------
 
   /** 每个能力位对应的配置引用名（env 优先时读哪个变量）；空配置落规范名。 */
@@ -1869,77 +1825,18 @@ export class PaRuntime {
     return secretStatus(this.secretRefs(), this.env, this.secretStore);
   }
 
-  /**
-   * 表单密钥更新：非空字符串＝写入密钥库，空串＝清除该位，缺省＝不动。
-   * 与 AGENTS.md 完全解耦（密钥值永不进配置块）；feishu 凭据变化时重连通道。
-   */
-  async updateWorkspaceSecrets(values: Record<string, unknown>, expectedBinding = this.workspaceBinding, expectedImpactVersion?: string): Promise<void> {
-    if (!this.workspace) throw new Error('尚未绑定工作区。');
-    if (!values || typeof values !== 'object' || Array.isArray(values)) throw new ConfigError('密钥补丁必须是对象。');
-    const unknown = Object.keys(values).filter(k => !(SECRET_KEYS as readonly string[]).includes(k));
-    if (unknown.length) throw new ConfigError(`未知密钥字段：${unknown.join('、')}。`);
-    return this.transition(async () => {
-      this.assertWorkspaceBinding(expectedBinding);
-      await this.assertConfigurationImpact({}, Object.keys(values), expectedImpactVersion);
-      const next: SecretStore = { ...(await readWorkspaceConfiguration(this.workspace!.statePath)).secrets };
-      for (const key of SECRET_KEYS) {
-        if (!(key in values)) continue;
-        const value = values[key];
-        if (typeof value !== 'string') throw new ConfigError(`密钥 ${key} 必须是字符串。`);
-        const trimmed = value.trim();
-        if (trimmed) next[key] = trimmed;
-        else delete next[key];
-      }
-      await this.checkWorkspaceConfiguration(this.config!, next);
-      await writeSecretStore(this.workspace!.statePath, next);
-      try {
-        const reconnect = this.transportIdentity(this.config, this.secretStore) !== this.transportIdentity(this.config, next);
-        const connection = reconnect || (this.config?.mode === 'feishu' && !this.transport) ? await this.prepareTransport(this.config!, next) : null;
-        this.secretStore = next;
-        this.forgetAccessResults(); this.ttsProbeCache = null;
-        if (connection) await this.activateTransport(connection);
-      } catch (error) {
-        throw Object.assign(new Error(`密钥已保存但尚未生效，当前连接保持原状：${this.sanitizeDiagnostic(redactDiagnostic((error as Error).message, Object.values(next)))}`), {
-          code: 'workspace_config_not_applied', evidence: { state: 'saved_not_applied' },
-        });
-      }
-    });
-  }
+  reloadWorkspace() { return this.workspacePreferences.reload(); }
+  updateWorkspaceConfig(...args: Parameters<WorkspacePreferences['update']>) { return this.workspacePreferences.update(...args); }
+  updateWorkspaceSecrets(...args: Parameters<WorkspacePreferences['updateSecrets']>) { return this.workspacePreferences.updateSecrets(...args); }
+  legacyNotificationPlans() { return this.workspacePreferences.legacyNotificationPlans(); }
+  configurationImpact(...args: Parameters<WorkspacePreferences['impact']>) { return this.workspacePreferences.impact(...args); }
 
-  /** Read-only and local: no platform checks, model calls or secret values in the response. */
-  async legacyNotificationPlans() {
-    return (await this.repos!.digests.listPlans() as TaskPlanRow[])
-      .filter(plan => !plan.task_config && !plan.recycled_at && !plan.delete_when_idle && plan.status !== 'stopped')
-      .map(plan => ({ id: plan.id, title: plan.title, status: plan.status, voice: plan.voice }));
-  }
-
-  async configurationImpact(patch: Record<string, unknown>, secretKeys: string[], binding: string) {
-    this.assertWorkspaceBinding(binding);
-    if (!this.workspace || !this.config || !this.repos) throw new Error('尚未绑定工作区。');
-    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new ConfigError('配置补丁必须是对象。');
-    if (!Array.isArray(secretKeys) || secretKeys.some(key => !(SECRET_KEYS as readonly string[]).includes(key))) throw new ConfigError('未知密钥字段。');
-    const current = await readWorkspaceConfiguration(this.workspace.statePath);
-    // Parameter/source saves reload the merged disk config; secret saves only apply
-    // the secret store against the active config. Include previously saved differences.
-    const next = secretKeys.length ? this.config : validateConfig(mergeWorkspaceConfiguration({ ...current.config }, patch));
-    const pendingSecrets = SECRET_KEYS.filter(key => !isDeepStrictEqual(current.secrets[key], this.secretStore[key]));
-    const pendingSavedChanges = pendingSecrets.length > 0 || !secretKeys.length && !isDeepStrictEqual(current.config, this.config);
-    const kinds = configurationImpactKinds(this.config, { ...next, sources: effectiveSources(next) }, [...new Set([...secretKeys, ...pendingSecrets])]);
-    const impacts = kinds.identity ? await this.repos.health.impacts() : null;
-    const activeWork = kinds.identity ? await this.hasActiveWork() : null;
-    const legacyDelivery = next.notifyChannel !== this.config.notifyChannel
-      ? await this.legacyNotificationPlans() : [];
-    // A per-runtime salt keeps the receipt opaque even when a credential has low entropy.
-    // It covers the actual editing inputs and both disk and active versions.
-    const version = hash(JSON.stringify([this.configurationEditKey, binding, current.sourceHash, this.sourceHash,
-      current.secrets, this.secretStore, SECRET_KEYS.map(key => this.secretValue(key)), patch, [...secretKeys].sort(), kinds, impacts, activeWork, legacyDelivery]));
-    return { workspaceBinding: binding, version, kinds, impacts, activeWork, legacyDelivery, pendingSavedChanges, storage: this.config.storage };
-  }
-
-  private async assertConfigurationImpact(patch: Record<string, unknown>, keys: string[], expected?: string): Promise<void> {
-    if (!expected) return; // Existing non-panel callers retain their authorization and checks.
-    const current = await this.configurationImpact(patch, keys, this.workspaceBinding!);
-    if (current.version !== expected) throw new ConfigError('配置或变更影响已变化，请核对更新后的说明再保存；当前输入保留，尚未写入。');
+  private async activateSecrets(next: SecretStore): Promise<void> {
+    const reconnect = this.transportIdentity(this.config, this.secretStore) !== this.transportIdentity(this.config, next);
+    const connection = reconnect || (this.config?.mode === 'feishu' && !this.transport) ? await this.prepareTransport(this.config!, next) : null;
+    this.secretStore = next;
+    this.forgetAccessResults(); this.ttsProbeCache = null;
+    if (connection) await this.activateTransport(connection);
   }
 
   private async hasActiveWork(): Promise<boolean> {
@@ -2090,12 +1987,12 @@ export class PaRuntime {
   }
 
   readonly modelBudgets = new ModelBudgets({
+    executions: this.executions,
     host: () => this.ctx,
     context: () => this.repos && this.workspace && this.workspaceBinding && this.config ? { repos: this.repos, path: this.workspace.statePath, binding: this.workspaceBinding,
       config: this.config.budget, timeZone: this.config.timeZone, maxWorkers: this.config.maxWorkers } : null,
     activate: id => this.skillRuns.activateBudget(id), resumeInput: (id, sessionId) => this.skillRuns.resumeBudgetInput(id, sessionId), detached: work => this.executions.detached(work),
   });
-  async releaseBudget(input: Record<string, unknown>) { return this.executions.run(() => this.modelBudgets.grant(input)); }
   private calendarReadScope() {
     return { registry: this.sourceRegistry, owner: this.config!.ownerOpenId, workspace: this.workspace!.statePath, timeZone: this.config!.timeZone };
   }
@@ -2280,14 +2177,8 @@ export class PaRuntime {
     });
   }
 
-  wecomCheck(): Promise<WecomDiagnostics> {
-    return this.executions.run(async () => {
-      const result = await this.wecomChannels.wecomCheck();
-      await this.connectionHealth.check(['wecom'], { wecom: result });
-      this.accessAccountChanged();
-      return result;
-    });
-  }
+  checkAccess() { return this.connectionDiagnostics.verifyFeishu(); }
+  wecomCheck() { return this.connectionDiagnostics.verifyWecom(); }
 
   wecomDiagnosticsSnapshot(): WecomDiagnostics | null {
     return this.wecomChannels.wecomDiagnosticsSnapshot();
@@ -2302,8 +2193,8 @@ export class PaRuntime {
 
   /** The read-only check the Plugins page starts: each switched-on channel, one after the other, and nothing else. */
   async checkSwitchedOnAccess(): Promise<void> {
-    if (feishuSwitchedOn(this.config)) await this.checkAccess();
-    if (this.wecomSwitchedOn()) await this.wecomCheck();
+    if (feishuSwitchedOn(this.config)) await this.connectionDiagnostics.verifyFeishu();
+    if (this.wecomSwitchedOn()) await this.connectionDiagnostics.verifyWecom();
   }
 
   private readonly accessAccountListeners = new Set<() => void>();
@@ -2319,7 +2210,7 @@ export class PaRuntime {
 
   /** Neither channel's access result is current any more, the configuration or its secrets having changed. */
   private forgetAccessResults(): void {
-    this.diagnostics = null;
+    this.connectionDiagnostics.forgetFeishu();
     this.forgetWecomAccess();
   }
 
@@ -2335,7 +2226,7 @@ export class PaRuntime {
     if (!this.workspace || !config) return { state: 'unbound' };
     return {
       state: 'reported', mode: config.mode, timeZone: config.timeZone,
-      feishu: feishuSwitchedOn(config) ? feishuAccessReport(this.diagnostics) : null,
+      feishu: feishuSwitchedOn(config) ? feishuAccessReport(this.connectionDiagnostics.diagnostics) : null,
       wecom: this.wecomSwitchedOn() ? wecomAccessReport(this.wecomChannels.wecomDiagnosticsSnapshot()) : null,
     };
   }
@@ -5124,204 +5015,18 @@ export class PaRuntime {
       nextSteps: [], detail }).catch(error => console.warn(`[pa24] 接入证据未保存：${(error as Error).message}`));
   }
 
-  private readonly applicationSamples = new ApplicationSamples();
+  checkAppAccess(input: Record<string, unknown>) { return this.applicationAccess.verify(input); }
 
-  applicationSample(input: Record<string, unknown>, signal: AbortSignal) {
-    return this.executions.read(async () => {
-      const binding = this.workspaceBinding, sessionId = this.localSessionId, workspaceId = this.backupWorkspaceId;
-      if (!binding || input.workspaceBinding !== binding || !sessionId || !workspaceId || !this.repos || !this.config
-        || this.db?.kind !== 'sqlite' || input.configVersion !== this.connectionVersion()) return { state: 'stale' };
-      const resolved = await this.ctx.sessionController.resolveAgent(sessionId);
-      if ('error' in resolved) return { state: 'unavailable' };
-      const owner = this.config.ownerOpenId, workspace = this.workspace;
-      const sameSession = () => !this.closed && this.workspaceBinding === binding && this.localSessionId === sessionId
-        && this.backupWorkspaceId === workspaceId && this.config?.ownerOpenId === owner && this.connectionVersion() === input.configVersion;
-      const current = (agent: DshAgent) => sameSession() && agent.id === sessionId && this.toolAuthority.roleFor(agent) === 'local-robot';
-      const control = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(45000)]);
-      const check = () => this.applicationSamples.check(input, { binding, sessionId, current, ctx: this.ctx, version: this.connectionVersion(),
-        allowed: this.config!.extraLocalTools, active: this.toolAuthority.extra?.active ?? [], health: this.repos!.health,
-        owner: this.config!.ownerOpenId }, resolved.agent, control);
-      if (input.cancel === true) return check();
-      if (input.restore === true || !current(resolved.agent)) {
-        // A draft can predate DSH reclaiming the blank session. Its owner,
-        // directory, session and original step must still match before we
-        // even offer to restore its preset. This path never reads a file.
-        return this.gate('local-session-open', () => this.gate('desktop:' + sessionId, async () => {
-          if (!workspace || !sameSession() || current(resolved.agent)) return { state: 'stale' };
-          const active = () => sameSession() && resolved.agent.id === sessionId && sessionId !== this.accessSessionId
-            && !this.weixin.remote(sessionId) && !this.workItemByChild.has(sessionId);
-          if (!active()) return { state: 'sessionBlocked' };
-          const saved = await this.repos!.workspaceState.get(workspace.statePath);
-          if (saved?.local_session_id !== sessionId || saved.feishu_session_id === sessionId) return { state: 'sessionBlocked' };
-          const state = await desktopRead({ workspaceId, sessionId, owner, db: this.dbRef,
-            active: () => { if (!active()) throw new Error('请回到原工作区重新核对。'); } });
-          if (input.goalId !== undefined) goalStep(state.items, input.goalId, input.app === 'qwennote' ? 'minutes' : 'docs');
-          return this.applicationSamples.recover(input, { ctx: this.ctx, sessionId, owner, active,
-            directory: workspace.statePath, workspaceId: workspace.id, revision: state.revision,
-            restored: () => current(resolved.agent) }, resolved.agent, control);
-        }));
-      }
-      if (input.goalId === undefined) return check();
-      // Serialize a linked sample with edits to this request (including defer
-      // and undo). Unlinked sample checks retain their original behavior.
-      return this.gate('desktop:' + sessionId, async () => {
-        const scope = { workspaceId, sessionId, db: this.dbRef, owner: this.config!.ownerOpenId,
-          active: () => { if (!current(resolved.agent)) throw new Error('请回到原工作区重新核对。'); } };
-        const kind = input.app === 'qwennote' ? 'minutes' : 'docs';
-        const sourceId = goalStep((await desktopRead(scope)).items, input.goalId, kind);
-        const receipt = await check();
-        scope.active();
-        if (input.confirm === true && receipt.checkedAt) {
-          await saveGoalProof(this.repos!.health, scope, sourceId, kind, this.connectionVersion(),
-            { state: receipt.state, checkedAt: receipt.checkedAt });
-        }
-        return receipt;
-      });
-    });
-  }
-
-  applicationLinks(binding: unknown) {
-    return this.executions.run(async () => {
-      this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
-      const config = this.config!;
-      const health = await this.connectionHealth.snapshot();
-      const catalog = await this.sourceRegistry.list();
-      const lastRead = await this.repos!.notes.latestReadEvidence(this.qwenAccess());
-      const schedules = (await this.repos!.digests.listPlans() as TaskPlanRow[]).flatMap(row => {
-        if (row.recycled_at || row.delete_when_idle) return [];
-        const kind = serviceKind(row);
-        return kind === 'morning' || kind === 'evening'
-          ? [{ id: row.id, title: row.title, goal: kind === 'morning' ? 'brief' : 'review', active: row.status === 'active' }] : [];
-      });
-      const components = await this.installationStatus.components();
-      const samples = this.db?.kind === 'sqlite' && this.localSessionId ? await sampleHistory(this.repos!.health,
-        { owner: config.ownerOpenId, sessionId: this.localSessionId, version: health.configVersion }) : null;
-      const evidence = appEvidence(health, catalog);
-      const messages = await this.messageReceipts(evidence.proofs['feishu.receive']?.state === 'verified'
-        ? health.evidence.find(row => row.scope === 'feishu.receive')?.detail : undefined);
-      const access = await this.maintenanceHealth.access(config, evidence, components);
-      this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
-      return { workspaceBinding: this.workspaceBinding, configVersion: health.configVersion, readAt: health.readAt, access,
-        schedules, messages, preferenceKey: this.backupWorkspaceId ? hash(JSON.stringify([this.backupWorkspaceId, config.ownerOpenId])) : null,
-        components, samples, connectorPackages: this.vendorClis.connectors(), connectors: { feishu: components.feishu.cli, wecom: components.wecom.cli },
-        ...evidence, ...appTools(this.ctx, config, this.toolAuthority.extra?.active, lastRead?.state === 'unverified' ? null : lastRead) };
-    });
-  }
-
-  private async messageReceipts(received: unknown) {
-    const config = this.config!, repos = this.repos!;
-    const app = this.secretValue('feishuAppId');
-    const credentials = !!app && !!this.secretValue('feishuAppSecret');
-    const eventId = (received as { eventId?: unknown })?.eventId;
-    const sqlite = config.storage === 'sqlite';
-    const row = sqlite && typeof eventId === 'string' && app && config.mode === 'feishu' ? await repos.inbox.get(eventId) : null;
-    const original = row && row.payload?.appId === app && knownTenant(row.payload?.tenantKey)
-      && !await feishuBindingConflict(repos, config.ownerOpenId, app, row.payload.tenantKey, { requireUniqueTenant: true }) ? row : null;
-    const active = sqlite && this.backupWorkspaceId && await repos.weixin.active(this.backupWorkspaceId);
-    const wx = active ? await repos.inbox.latestWeixinMessage(active.generation) : null;
-    return {
-      feishu: { credentials, simulated: this.fakeTransport,
-        reply: messageProof(original, original ? await repos.outbox.messageReplies(original.event_id) : [], config.ownerOpenId) },
-      weixin: { reply: active ? messageProof(wx, wx ? await repos.outbox.messageReplies(wx.event_id) : [], weixinIdentity(active)) : { state: 'no_activity' } },
-    };
-  }
-
-  checkAppAccess(input: Record<string, unknown>) {
-    return this.executions.run(() => this.gate('health-check', async () => {
-      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-      const version = this.connectionVersion();
-      if (input.configVersion !== version) throw new Error('配置已变更，请刷新后重新检查。');
-      const scope = String(input.scope ?? '');
-      if (scope.startsWith('source:')) {
-        const id = scope.slice(7);
-        if (this.config?.mode !== 'feishu' || !effectiveSources(this.config).entries.some(row => row.enabled && row.id === id)) {
-          throw new Error('来源未启用，请先检查配置。');
-        }
-        const evidence = await this.sourceRegistry.check(id);
-        return { workspaceBinding: this.workspaceBinding, configVersion: version, scope, checkedAt: evidence.checkedAt,
-          state: evidence.state === 'verified' && evidence.capabilities.read === 'allowed' ? 'verified' : 'fault' };
-      }
-      const result = await checkWecomService(scope, this.wecomChannels, this.repos!.health, version);
-      this.accessAccountChanged();
-      return { ...result, workspaceBinding: this.workspaceBinding };
-    }));
-  }
-
-  async connectionTest(input: Record<string, unknown>, operation: 'preview' | 'execute' | 'cleanup'): Promise<unknown> {
-    return this.executions.run<unknown>(async () => this.connectionTests[operation](input));
-  }
-
-  async acceptWecomIdentity(input: Record<string, unknown>): Promise<unknown> {
-    return this.transition(async () => {
-      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-      if (input.confirm !== true || input.configVersion !== this.connectionVersion()) throw new Error('需核对当前配置与身份后明确确认。');
-      const impacts = await this.repos!.health.impacts();
-      if (impacts.work || impacts.outbox || impacts.reviews) throw new Error(`仍有交办 ${impacts.work} 项、待发/未知 ${impacts.outbox} 条、待审 ${impacts.reviews} 份，请先核对原归属；未切换机器人绑定。`);
-      const identity = input.identity as { ownerId?: unknown; authority?: unknown };
-      if (!identity || typeof identity.ownerId !== 'string' || typeof identity.authority !== 'string') throw new Error('缺少核验得到的真人与机器人标识。');
-      const row = await this.repos!.health.acceptIdentity('wecom', { ownerId: identity.ownerId, authority: identity.authority });
-      this.wecomIdentity = row;
-      this.forgetWecomAccess();
-      return { identity: row, message: '已确认新的企微绑定；旧来源和计划未迁移，请按原归属逐项重新登记与核验。' };
-    });
-  }
-
-  async configurationEvidence(binding?: unknown) {
-    if (binding !== undefined) this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
-    if (!this.workspace || !this.config || !this.repos) throw new Error('尚未绑定工作区。');
-    let savedHash: string | null = null, error: string | null = null, secretsApplied = false;
-    try {
-      const saved = await readWorkspaceConfiguration(this.workspace.statePath);
-      savedHash = saved.sourceHash; secretsApplied = isDeepStrictEqual(saved.secrets, this.secretStore);
-    }
-    catch (failure) { error = this.sanitizeDiagnostic((failure as Error).message); }
-    return { path: this.workspace.statePath, activeHash: this.sourceHash, savedHash, loadedAt: this.loadedAt,
-      state: error ? 'source_error' : savedHash === this.sourceHash && secretsApplied ? 'applied' : 'saved_not_applied', error,
-      impacts: await this.repos.health.impacts(), configVersion: this.connectionVersion(),
-      message: '源文件和生效配置分别标识；更换默认来源不迁移旧对象、计划或待发。身份变更前先核对进行中交办、待审版本与原渠道回执。' };
-  }
-
-  async checkAccess(): Promise<AccessDiagnostics> {
-    return this.executions.run(async () => {
-      const result = await this.inspectFeishuAccess();
-      await this.connectionHealth.check(['feishu'], { feishu: result });
-      return result;
-    });
-  }
-
-  private async inspectFeishuAccess(): Promise<AccessDiagnostics> {
-    return this.executions.run(async () => {
-      if (this.checking) return this.checking;
-      if (!this.workspace || !this.config) throw new Error('尚未绑定工作区。');
-      const workspace = this.workspace;
-      const config = this.config;
-      // The check starts from the lookup's own answer: the same sentence as readiness when the lark-cli cannot run.
-      const cli: CliLocation | CliUnavailableError = this.findCli('lark');
-      // F36: 报错脱敏覆盖密钥库来源的真实值（env 值 safeError 自行读）。
-      const extraSecrets = [this.secretValue('feishuAppId'), this.secretValue('feishuAppSecret')].filter(Boolean);
-      const run = (this.checking = inspectAccess(config, cli, { path: workspace.statePath, sourceHash: this.sourceHash }, extraSecrets, this.secretValue('feishuAppId'),
-        (appId, tenantKey) => this.feishuBindingMatches(appId, tenantKey))
-        .then(async result => {
-          if (this.workspace === workspace) {
-            this.diagnostics = result;
-            this.accessAccountChanged();
-            if (typeof result.auth.openId === 'string' && typeof result.auth.appId === 'string') {
-              const identity = { ownerId: result.auth.openId, authority: `app:${result.auth.appId}:tenant:${result.auth.tenantKey ?? 'unverified'}` };
-              const observed = await this.repos!.health.observeIdentity('feishu', identity);
-              // Feishu's expected binding is explicitly held in configuration.
-              // A matching configured identity may be accepted; a foreign
-              // profile never silently rewrites the configured owner or app.
-              if (observed.changed && result.auth.state === 'ok') await this.repos!.health.acceptIdentity('feishu', identity);
-            }
-          }
-          return result;
-        })
-        .finally(() => {
-          this.checking = null;
-        }));
-      return run;
-    });
-  }
+  readonly workspacePreferences = new WorkspacePreferences({
+    context: () => ({ binding: this.workspaceBinding, path: this.workspace?.statePath, sourceHash: this.sourceHash,
+      loadedAt: this.loadedAt, config: this.config, repos: this.repos, secrets: this.secretStore }),
+    fs: () => this.ctx.fs, transition: work => this.transition(work),
+    assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null),
+    validate: (config, secrets) => this.checkWorkspaceConfiguration(config, secrets), load: () => this.loadWorkspaceConfig(),
+    secret: key => this.secretValue(key), activateSecrets: next => this.activateSecrets(next), hasActiveWork: () => this.hasActiveWork(),
+    version: () => this.connectionVersion(), sanitize: message => this.sanitizeDiagnostic(message),
+    onReloadFailure: (message, previousHash) => { this.configError = message; if (previousHash !== undefined) this.sourceHash = previousHash; },
+  });
 
   /** A blank local session can be claimed by the host under a different preset
    * (#297). Browsing never reclaims it or materializes a cold conversation. */
@@ -5368,7 +5073,7 @@ export class PaRuntime {
         lastReceivedAt: this.lastReceivedAt,
         lastSentAt: this.lastSentAt,
       },
-      diagnostics: this.diagnostics,
+      diagnostics: this.connectionDiagnostics.diagnostics,
       wecom: this.wecomChannels.wecomDiagnosticsSnapshot(),
       // F36: 密钥状态只含 {set, source}，永不回显值。
       secrets: this.workspace ? this.secretStatusSnapshot() : null,

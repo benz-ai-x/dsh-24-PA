@@ -41,7 +41,7 @@ describeStorage(`M07 %s`, backend => {
       feishu: async () => { calls++; return { auth: { state: 'ok' }, cli: { state: 'ok' }, source: { state: 'ok' }, resources: [], nextSteps: [] }; },
       wecom: async () => { calls++; return { cli: { state: 'ok' }, identity: { state: 'ok', message: '真人与机器人一致' }, services: [{ id: 'calendar', state: faults ? 'expired' : 'ok', message: faults ? '授权过期' : '可读' }, { id: 'push', state: 'unverified', message: '未发送' }], nextSteps: ['原账号续期'] }; } };
     health = new ConnectionHealth(deps);
-    testDeps = { repo: () => repos.health, config: () => current, version: () => version, registry, gate: (_key, run) => run(),
+    testDeps = { executions: { run: work => work() }, repo: () => repos.health, config: () => current, version: () => version, registry, gate: (_key, run) => run(),
       assertBinding: value => { if (value !== 'binding-1') throw Error('工作区已切换'); }, feishuIdentity: async () => {}, wecomIdentity: async () => ({ platform: 'wecom', ownerId: 'owner', authority: 'bot:original' }),
       send: async (platform, target, body, key) => { attempts.push({ platform, target, body, key }); return { messageId: platform === 'wecom' ? 'wecom:local-key' : 'om-real' }; },
       lark: async args => { attempts.push(args); return { data: args.includes('create') ? { event: { event_id: 'event-1' } } : {} }; },

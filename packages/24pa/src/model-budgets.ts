@@ -7,6 +7,7 @@ import type { BudgetOwner, BudgetReleaseRow, WakeFailure } from './repo/model-bu
 import { budgetHash, budgetUsage, type BudgetConfig } from './model-budget.js';
 import { submitResumePrompt, ResumePromptRejected, agentRelayBody, inputEvidence } from './host-turn.js';
 import { toolStateForResume, canFinishDispatchedStep, budgetBlockKey } from './run-control.js';
+import type { WorkspaceExecution } from './workspace-execution.js';
 import { directChild } from './subagent-access.js';
 const wakeMarker = (id: string) => `[24PA budget wake: ${id}]`;
 interface BudgetContext { repos: Repos<'modelBudget' | 'runControls' | 'skillRuns' | 'workItems' | 'workerRuns'>; path: string; binding: string; config: BudgetConfig; timeZone: string; maxWorkers: number }
@@ -16,7 +17,7 @@ export class ModelBudgets {
   private readonly waking = new Set<string>();
   // Legacy storage keeps its per-process dispatch guard and single-step claim.
   private readonly legacySent = new Set<string>();
-  constructor(private readonly deps: { host: () => DshContext; context(): BudgetContext | null; activate(runId: string): void; resumeInput?(runId: string, sessionId: string): Promise<boolean>; detached<T>(work: () => T): T;
+  constructor(private readonly deps: { executions: Pick<WorkspaceExecution, 'run'>; host: () => DshContext; context(): BudgetContext | null; activate(runId: string): void; resumeInput?(runId: string, sessionId: string): Promise<boolean>; detached<T>(work: () => T): T;
     /** How long a wake waits for a closing session to leave the live store before it fails as it used to (#298). */
     closingSessionWaitMs?: number }) {}
   private context(binding?: unknown) { const ctx = this.deps.context(); if (!ctx || (binding !== undefined && ctx.binding !== binding)) throw new Error('预算所属工作区已切换，请刷新。'); return ctx; }
@@ -127,16 +128,18 @@ export class ModelBudgets {
       notice: '仅暂停新的受管模型请求；已发请求可能继续计费，原生日历提醒、已完成结果保存与投递继续。' };
   }
   async grant(input: Record<string, unknown>) {
-    if (typeof input.workspaceBinding !== 'string' || !input.workspaceBinding) throw new Error('缺少预算所属工作区标识。');
-    const ctx = this.context(input.workspaceBinding);
-    if (input.confirm !== true || typeof input.requestId !== 'string' || !/^[a-zA-Z0-9-]{16,100}$/.test(input.requestId) || input.scope !== 'next-model-request') throw new Error('请确认仅放行原交办／运行指定会话的下一次模型请求。');
-    const release = await ctx.repos.modelBudget.grant({ id: input.requestId, hash: budgetHash({ runId: input.runId, workId: input.workId, sessionId: input.sessionId, scope: input.scope }), runId: String(input.runId), workId: String(input.workId), sessionId: String(input.sessionId) });
-    await this.poll();
-    const saved = await ctx.repos.modelBudget.release(release.id);
-    const record = saved?.record;
-    if (record?.error && record.wakeFailure === 'accepted') return { release: saved, message: record.error };
-    const next = record?.wake || record?.wakeFailure === 'unknown' ? '接纳状态未知，请先核对原运行。' : '可重试原许可，不会新增放行。';
-    return { release: saved, message: record?.error ? `一次放行已保存，续办失败：${record.error}。${next}` : '一次放行已保存，只解除预算阻断；其他阻断、授权与时限继续生效。' };
+    return this.deps.executions.run(async () => {
+      if (typeof input.workspaceBinding !== 'string' || !input.workspaceBinding) throw new Error('缺少预算所属工作区标识。');
+      const ctx = this.context(input.workspaceBinding);
+      if (input.confirm !== true || typeof input.requestId !== 'string' || !/^[a-zA-Z0-9-]{16,100}$/.test(input.requestId) || input.scope !== 'next-model-request') throw new Error('请确认仅放行原交办／运行指定会话的下一次模型请求。');
+      const release = await ctx.repos.modelBudget.grant({ id: input.requestId, hash: budgetHash({ runId: input.runId, workId: input.workId, sessionId: input.sessionId, scope: input.scope }), runId: String(input.runId), workId: String(input.workId), sessionId: String(input.sessionId) });
+      await this.poll();
+      const saved = await ctx.repos.modelBudget.release(release.id);
+      const record = saved?.record;
+      if (record?.error && record.wakeFailure === 'accepted') return { release: saved, message: record.error };
+      const next = record?.wake || record?.wakeFailure === 'unknown' ? '接纳状态未知，请先核对原运行。' : '可重试原许可，不会新增放行。';
+      return { release: saved, message: record?.error ? `一次放行已保存，续办失败：${record.error}。${next}` : '一次放行已保存，只解除预算阻断；其他阻断、授权与时限继续生效。' };
+    });
   }
   private async history(id: string): Promise<DshSession | null> {
     const host = this.deps.host(), deadline = Date.now() + (this.deps.closingSessionWaitMs ?? 3000);

@@ -32,7 +32,7 @@ it('仅接收晨报时独立确认开通消息，没有资料和写入目的地�
   const done = await setup('confirm', confirmation(plan, token));
   expect(done).toMatchObject({ saved:'messages', mode:'feishu', connected:true });
   expect(rt.config).toMatchObject({ folderToken:'', tasklistId:'', sources:{ entries:[] } });
-  expect((await rt.applicationLinks(workspaceBinding)).messages.feishu).toMatchObject({ credentials:true, reply:{state:'no_activity'} });
+  expect((await rt.applicationAccess.list(workspaceBinding)).messages.feishu).toMatchObject({ credentials:true, reply:{state:'no_activity'} });
   expect((await cli.read()).writes).toEqual([]);
   expect(await rt.repos.outbox.recent()).toEqual([]);
   expect(() => requiredNoteParent(rt.config)).toThrow(/文档目录或知识库/);
@@ -44,7 +44,7 @@ it('仅接收晨报时独立确认开通消息，没有资料和写入目的地�
 it('无企业信息只确认登录者，不把换号或过期授权归到原主人，退出后不能用旧票据', async () => {
   await cli.change({ tenantKey:'' });
   const { token } = await begin();
-  const state = await rt.applicationLinks(workspaceBinding);
+  const state = await rt.applicationAccess.list(workspaceBinding);
   expect(state.proofs['feishu.login'].state).toBe('verified');
   expect(state.proofs['feishu.tenant'].state).toBe('unverified');
   const plan = await setup('messagesPreview', { token });
@@ -58,8 +58,8 @@ it('无企业信息只确认登录者，不把换号或过期授权归到原主�
   expect(rt.config.mode).toBe('demo');
   await cli.change({ user: { ...cli.initial.user, verified:false } });
   expect(await setup('check')).toHaveProperty('problem','expired');
-  expect((await rt.applicationLinks(workspaceBinding)).proofs['feishu.login'].state).toBe('unverified');
-  expect(JSON.stringify(await rt.applicationLinks(workspaceBinding))).not.toContain('fixture-only');
+  expect((await rt.applicationAccess.list(workspaceBinding)).proofs['feishu.login'].state).toBe('unverified');
+  expect(JSON.stringify(await rt.applicationAccess.list(workspaceBinding))).not.toContain('fixture-only');
 });
 
 it('微信仅匹配单独的连通性问题，引用、交办与其他渠道不被截走', () => {

@@ -12,7 +12,7 @@ beforeEach(async () => {
   const proposal = await desk('goal_preview', { text: '帮我接入听记和腾讯文档', expectedRevision: 0, requestId: 'setup' });
   [item] = (await desk('goal_save', { ...proposal, expectedRevision: 0, confirm: true })).state.items;
   request = { workspaceBinding, app: 'qwennote', reference: 'meeting', goalId: item.sourceId, configVersion };
-  sample = patch => rt.applicationSample({ ...request, ...patch }, new AbortController().signal);
+  sample = patch => rt.applicationAccess.sample({ ...request, ...patch }, new AbortController().signal);
   agent = agents.get(sessionId);
   events = [{ type: 'session/title', data: {} }, { type: 'session/end-seed', data: {} },
     { type: 'agent-preset/selected', data: { agentPreset: 'standard' } }];

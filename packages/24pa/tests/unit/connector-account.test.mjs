@@ -377,7 +377,7 @@ describe('运行时给页面的东西', () => {
     // The owner has looked at what the old binding left, and confirms the new one.
     before = heard.length;
     const observed = (await rt.repos.health.identity('wecom')).observed;
-    await rt.acceptWecomIdentity({ workspaceBinding: rt.workspaceBinding, confirm: true, configVersion: rt.connectionVersion(), identity: observed });
+    await rt.connectionDiagnostics.acceptWecomIdentity({ workspaceBinding: rt.workspaceBinding, confirm: true, configVersion: rt.connectionVersion(), identity: observed });
     expect(heard.length).toBeGreaterThan(before);
     expect(reports().at(-1)).toEqual(never);
     expect(rt.accessAccountState().wecom).toEqual(never);
