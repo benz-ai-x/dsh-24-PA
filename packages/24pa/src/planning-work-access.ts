@@ -1,11 +1,10 @@
 import type { PlanningReference } from './work-planning-model.js';
 import type { Repos } from './repo.js';
-import { sourceObjectId } from './repo/source-projection.js';
 import type { visibleSources } from './ontology-sources.js';
 import type { SourceRegistrationRow } from './repo/source.js';
 import type { GrantTarget } from './repo/work-mandate.js';
 import type { PlanningWork, PlanningMandate } from './repo/work.js';
-import { sourceScopeFingerprint, type SourceDomain } from './source-config.js';
+import { sourceObjectId, sourceScopeFingerprint, type SourceDomain } from './source-config.js';
 
 type VisibleSources = Awaited<ReturnType<typeof visibleSources>>;
 type SourcePin = { sourceId?: unknown; registrationRevision?: unknown; scopeHash?: unknown; identityKey?: unknown };

@@ -1,8 +1,9 @@
+import { sourceIdentityKey } from './source-config.js';
 import { mayReadBusinessSource, recordBusinessSource, unverifiedBusinessRead } from './business-read-scope.js';
 import { visibleSources } from './ontology-sources.js';
 import type { Repos, TaskRow } from './repo.js';
 import type { SourceMembershipRow } from './repo/source-projection.js';
-import { sourceIdentityKey, type SourceRegistry, type SourceTarget } from './source-registry.js';
+import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import type { SourceTodo } from './source-todo.js';
 import { todoObservation } from './source-todo-version.js';
 import { taskFingerprint } from './task-lifecycle.js';

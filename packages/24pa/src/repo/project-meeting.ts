@@ -1,8 +1,9 @@
+import { sourceIdentityKey } from '../source-config.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { PaDb, PaQueryer } from '../db.js';
 import type { CalendarInstruction } from '../calendar-instruction.js';
 import type { CalendarReference } from '../calendar-reference.js';
-import { sourceIdentityKey, type SourceTarget } from '../source-registry.js';
+import type { SourceTarget } from '../source-registry.js';
 import { absoluteInstant } from '../calendar-time.js';
 import { projectMeetingOperationId, projectMeetingWorkId } from '../project-meeting-worker.js';
 import { readLedgerOwner } from './ledger.js';

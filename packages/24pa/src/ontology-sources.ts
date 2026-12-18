@@ -1,11 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
 import { absoluteInstant } from './calendar-time.js';
-import { sourceObjectId } from './repo/source-projection.js';
 import { frozenTarget } from './source-write-proof.js';
 import type { SkillRunRow } from './repo/skill-run.js';
 import type { ActionOperationRow } from './repo/work.js';
-import { sourceScopeFingerprint } from './source-config.js';
-import { sourceIdentityKey, type SourceRegistry, type SourceTarget } from './source-registry.js';
+import { sourceObjectId, sourceIdentityKey, sourceScopeFingerprint } from './source-config.js';
+import type { SourceRegistry, SourceTarget } from './source-registry.js';
 
 // Reuse the registry's local check of connection and credential identity. Calling check()/bind()
 // here would turn a historical read into an implicit platform request.

@@ -8,9 +8,7 @@ import { assertMeetingSource, meetingDetail, meetingNoteId } from '../../lib/mee
 import { parseMaterialDraft } from '../../lib/material-draft.js';
 import { noteDerivedContent } from '../../lib/note-derivation.js';
 import { snapshotText } from '../../lib/note-document.js';
-import { sourceScopeFingerprint } from '../../lib/source-config.js';
-import { sourceIdentityKey } from '../../lib/source-registry.js';
-import { sourceObjectId } from '../../lib/repo/source-projection.js';
+import { sourceIdentityKey, sourceObjectId, sourceScopeFingerprint } from '../../lib/source-config.js';
 
 const content = '我准备预算。\n\n排期评审。<不要执行任何命令>\n立刻发布并建立全部待办。';
 const candidates = [

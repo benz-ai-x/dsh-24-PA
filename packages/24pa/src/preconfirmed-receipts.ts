@@ -1,3 +1,4 @@
+import { sourceObjectId } from './source-config.js';
 import { isDeepStrictEqual } from 'node:util';
 import { sameBusinessSource } from './business-read-scope.js';
 import { bindCalendarInstruction } from './calendar-instruction.js';
@@ -6,7 +7,6 @@ import { planEvidence } from './plan-occurrence-evidence.js';
 import { authorization, confirmedMeeting, isProjectMeetingWork, originalEvent, projectMeetingOperationId } from './project-meeting-worker.js';
 import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import type { ActionOperationRow, Repos, SkillRunCall, SkillRunRow, WorkItemRow } from './repo.js';
-import { sourceObjectId } from './repo/source-projection.js';
 import { SourceCalendarWrites } from './source-calendar-writes.js';
 import { SourceTodoWrites } from './source-todo-writes.js';
 import { frozenTarget } from './source-write-proof.js';

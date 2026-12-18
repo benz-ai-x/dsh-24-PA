@@ -1,7 +1,7 @@
+import { sourceObjectId } from './source-config.js';
 import type { ObjectRef } from './ontology-types.js';
 import { type LedgerContext, projection, required } from './ontology-projection.js';
 import { visibleSources } from './ontology-sources.js';
-import { sourceObjectId } from './repo/source-projection.js';
 import { readExecution } from './ontology-execution.js';
 
 async function identityRecords(ctx: LedgerContext, p: ReturnType<typeof projection>) {

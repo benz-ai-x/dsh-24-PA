@@ -1,3 +1,4 @@
+import { sourceObjectId } from './source-config.js';
 import type { EvidenceRef, ObjectRef, ObjectView } from './ontology-types.js';
 import type { ActionOperationRow, Repos, NoteVersionRow } from './repo.js';
 import { absoluteInstant } from './calendar-time.js';
@@ -6,7 +7,6 @@ import { noteOperationKey, candidateDestination, candidateFingerprint, candidate
 import { assertSourceRead, matchesOperationSource } from './ontology-sources.js';
 import type { SourceTarget } from './source-registry.js';
 import { frozenTarget } from './source-write-proof.js';
-import { sourceObjectId } from './repo/source-projection.js';
 import type { NoteActionLink } from './repo/notes.js';
 import { candidateUnknowns, type NoteCandidate } from './handwriting.js';
 import { candidateParameters, materialFingerprint } from './material-draft.js';

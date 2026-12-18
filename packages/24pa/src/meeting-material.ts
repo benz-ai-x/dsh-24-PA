@@ -1,3 +1,4 @@
+import { sourceObjectId } from './source-config.js';
 import { absoluteInstant } from './calendar-time.js';
 import { sha256Hex, type NoteCandidate } from './handwriting.js';
 import { materialFingerprint, parseMaterialDraft, type MaterialSource } from './material-draft.js';
@@ -5,7 +6,6 @@ import { documentText, parseNoteDocument, type DocumentNode } from './note-docum
 import type { NoteDocumentReader } from './note-trust.js';
 import { visibleSources } from './ontology-sources.js';
 import type { MinutesRow, NoteMaterialRow, Repos } from './repo.js';
-import { sourceObjectId } from './repo/source-projection.js';
 import type { SourceRegistry } from './source-registry.js';
 
 export interface MeetingReference {

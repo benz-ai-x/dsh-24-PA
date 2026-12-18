@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { planReadSummary } from '../../lib/ontology-sources.js';
-import { sourceIdentityKey, SourceRegistry } from '../../lib/source-registry.js';
-import { sourceScopeFingerprint } from '../../lib/source-config.js';
+import { SourceRegistry } from '../../lib/source-registry.js';
+import { sourceIdentityKey, sourceScopeFingerprint } from '../../lib/source-config.js';
 
 function fixture() {
   const registry = new SourceRegistry({ connectionHash: () => 'original', probe: vi.fn() });

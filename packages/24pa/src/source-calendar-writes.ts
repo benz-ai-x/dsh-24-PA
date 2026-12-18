@@ -1,11 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
 import { competingCreate, type CalendarProof, type WriteGuard } from './source-write-proof.js';
 import type { PaConfig } from './config.js';
-import { effectiveSources, selectSource, sourceScopeFingerprint, SourcePreparationError } from './source-config.js';
+import { sourceObjectId, effectiveSources, selectSource, sourceScopeFingerprint, SourcePreparationError } from './source-config.js';
 import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import type { SourceCalendarReader } from './source-calendar-reader.js';
 import type { Repos, WorkItemRow, ActionOperationRow } from './repo.js';
-import { sourceObjectId, type ObservedSourceItem } from './repo/source-projection.js';
+import type { ObservedSourceItem } from './repo/source-projection.js';
 import type { ExternalOperations } from './external-operations.js';
 import { isCandidateOperation, candidateCreation } from './candidate-target.js';
 import { absoluteInstant } from './calendar-time.js';

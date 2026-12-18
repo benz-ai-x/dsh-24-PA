@@ -1,3 +1,4 @@
+import { sourceObjectId } from '../../lib/source-config.js';
 // Synthetic records in an isolated SQLite ledger. No platform or account access.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fingerprintOf, noteDocumentXml } from '../../lib/handwriting.js';
@@ -8,7 +9,6 @@ import { canonicalDocument } from '../../lib/note-document.js';
 import { discussionMaterial, readQuote, selectQuote } from '../../lib/project-material.js';
 import { ProjectConversation } from '../../lib/project-conversation.js';
 import { createRepos } from '../../lib/repo.js';
-import { sourceObjectId } from '../../lib/repo/source-projection.js';
 import { SourceRegistry } from '../../lib/source-registry.js';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { hash } from '../../lib/util.js';

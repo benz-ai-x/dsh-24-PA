@@ -1,8 +1,7 @@
-import { effectiveSources, explicitReadSource, sourceScopeFingerprint, type LegacySourceConfiguration, type SourceRegistration } from './source-config.js';
+import { sourceObjectId, effectiveSources, explicitReadSource, sourceScopeFingerprint, type LegacySourceConfiguration, type SourceRegistration } from './source-config.js';
 import { readSourceObservation, type SourceReadDeps, type SourceTarget } from './source-registry.js';
 import type { SourceMembershipRow, ObservedSourceItem, SourceRoles } from './repo/source-projection.js';
 import type { TaskRow, ActionOperationRow } from './repo.js';
-import { sourceObjectId } from './repo/source-projection.js';
 import { activeTodoPerson } from './source-todo-reader.js';
 import { buildTodoPage, type TodoPage } from './todo-page.js';
 import { projectObservation, readableProjectTarget } from './project-tasks.js';

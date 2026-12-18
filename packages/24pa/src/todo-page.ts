@@ -1,7 +1,8 @@
+import { sourceObjectId, sourceIdentityKey } from './source-config.js';
 import { isDeepStrictEqual } from 'node:util';
-import { sourceObjectId, type ObservedSourceItem, type SourceMembershipRow, type SourceRoles } from './repo/source-projection.js';
+import type { ObservedSourceItem, SourceMembershipRow, SourceRoles } from './repo/source-projection.js';
 import type { SourcePlatform } from './source-config.js';
-import { sourceIdentityKey, type SourceTarget } from './source-registry.js';
+import type { SourceTarget } from './source-registry.js';
 import type { SourceTodo, TodoRole } from './source-todo.js';
 import { activeTodoPerson, type TodoPerson } from './source-todo-reader.js';
 import { todoObservation } from './source-todo-version.js';

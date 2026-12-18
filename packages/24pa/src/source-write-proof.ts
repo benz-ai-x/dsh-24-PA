@@ -1,6 +1,7 @@
+import { sourceIdentityKey } from './source-config.js';
 import type { ActionOperationRow } from './repo.js';
 import type { ObservedSourceItem } from './repo/source-projection.js';
-import { sourceIdentityKey, type SourceTarget } from './source-registry.js';
+import type { SourceTarget } from './source-registry.js';
 import type { SourceCalendarReader } from './source-calendar-reader.js';
 import type { SourceTodoReader, TodoPerson } from './source-todo-reader.js';
 import { hash } from './util.js';

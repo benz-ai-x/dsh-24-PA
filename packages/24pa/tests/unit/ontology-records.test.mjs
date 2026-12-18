@@ -1,3 +1,4 @@
+import { sourceObjectId } from '../../lib/source-config.js';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,6 @@ import { assertPlanningAccess } from '../../lib/ontology-planning.js';
 import { readLedgerObject } from '../../lib/ontology-records.js';
 import { readObject } from '../../lib/ontology.js';
 import { SourceRegistry, unknownCapabilities } from '../../lib/source-registry.js';
-import { sourceObjectId } from '../../lib/repo/source-projection.js';
 import { legacyContinuationEvidence } from '../../lib/legacy-work-evidence.js';
 import { WorkRouter } from '../../lib/work-router.js';
 import { loadLegacyWorkItems, loadSuperagentSamples } from '../helpers/superagent-samples.mjs';

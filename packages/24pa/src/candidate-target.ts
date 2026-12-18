@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { NoteCandidate } from './handwriting.js';
 import { materialFingerprint, candidateParameters } from './material-draft.js';
-import { selectSource, sourceScopeFingerprint } from './source-config.js';
-import { sourceIdentityKey, type SourceRegistry, type SourceTarget } from './source-registry.js';
+import { sourceIdentityKey, selectSource, sourceScopeFingerprint } from './source-config.js';
+import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import type { Repos, ActionOperationRepo, ActionOperationRow, DataChannel } from './repo.js';
 
 export function noteOperationKey(noteId: string, version: number, candidateId: string, index: number) {

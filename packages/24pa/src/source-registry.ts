@@ -1,8 +1,7 @@
 import { CliUnavailableError } from './cli-source.js';
 import { WecomCliError, wecomFailure } from './wecom.js';
 import { LarkCliError } from './lark.js';
-import { createHash } from 'node:crypto';
-import { effectiveSources, mappedSourceId, selectSource, sourceScopeFingerprint, SourceError, type LegacySourceConfiguration, type SourceDomain, type SourcePlatform, type SourceRegistration, type SourceSelector } from './source-config.js';
+import { effectiveSources, mappedSourceId, selectSource, sourceIdentityKey, sourceScopeFingerprint, SourceError, type LegacySourceConfiguration, type SourceDomain, type SourceIdentity, type SourcePlatform, type SourceRegistration, type SourceSelector } from './source-config.js';
 import type { SourceRepo, SourceEvidenceRow, SourceRegistrationRow } from './repo/source.js';
 import { assertBusinessSource, businessObservation, capturingBusinessReads, currentBusinessRows, recordBusinessSource, unverifiedBusinessRead } from './business-read-scope.js';
 import type { SourceObservation, SourceObservationQuery, SourceProjectionRepo } from './repo/source-projection.js';
@@ -22,14 +21,10 @@ function probeFailure(error: unknown): string {
   return '来源检查未通过，请核对应用登录、本人授权和目标后重试。';
 }
 
+export type { SourceIdentity } from './source-config.js';
+
 export type SourceCapability = 'read' | 'create' | 'update' | 'cancel' | 'leave' | 'reminders' | 'series';
 export type CapabilityVerdict = 'allowed' | 'attemptable' | 'denied' | 'unknown' | 'adapter_unavailable';
-export interface SourceIdentity {
-  platform: SourcePlatform;
-  ownerId: string;
-  /** Real application/tenant or bot identity returned by the same adapter. */
-  authority: string;
-}
 export interface SourceEvidence {
   checkedAt: string;
   state: 'verified' | 'pending' | 'failed';
@@ -67,9 +62,6 @@ export interface SourceRegistryDeps {
 }
 export function unknownCapabilities(): SourceEvidence['capabilities'] {
   return { read: 'unknown', create: 'unknown', update: 'unknown', cancel: 'unknown', leave: 'unknown', reminders: 'unknown', series: 'unknown' };
-}
-export function sourceIdentityKey(identity: SourceIdentity): string {
-  return createHash('sha256').update(JSON.stringify([identity.platform, identity.authority, identity.ownerId])).digest('hex');
 }
 
 export class SourceRegistry {

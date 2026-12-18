@@ -3,9 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { fixture } from '../helpers/runtime.mjs';
 import { routingFixture } from '../helpers/routing-runtime.mjs';
 import { localDay } from '../../lib/calendar-time.js';
-import { sourceObjectId } from '../../lib/repo/source-projection.js';
 import { morningCopy, morningVoice, listenMorning, trialStatus } from '../../lib/morning-preview.js';
-import { sourceDisplayLabel, migrateLegacySourceChange } from '../../lib/source-config.js';
+import { sourceObjectId, sourceDisplayLabel, migrateLegacySourceChange } from '../../lib/source-config.js';
 
 it('英文只翻译预设编号、平台、领域和名称全部相符的旧来源', () => {
   const todo = { id:'legacy-todo-wecom', domain:'todo',platform:'wecom',name:'企微原待办来源' };
