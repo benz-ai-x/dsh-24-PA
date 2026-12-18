@@ -104,7 +104,7 @@ it('UX10 明确切换日程默认目标不迁移历史来源，也不切换待�
 it('UX10 配置回执未知先核对，重放不再提交', async () => {
   user('提醒发到企微');
   const preview = await connect({ service: 'notify' });
-  const update = vi.spyOn(f.rt, 'updateWorkspaceConfig').mockRejectedValueOnce(new Error('unknown'));
+  const update = vi.spyOn(f.rt.workspacePreferences, 'update').mockRejectedValueOnce(new Error('unknown'));
   user(preview.confirmationText);
   expect(await confirm(preview)).toMatchObject({ state: 'unconfirmed' });
   expect(await confirm(preview)).toMatchObject({ state: 'submitted' });
@@ -187,8 +187,8 @@ it('UX10 体验模式不替本人切换正式接入，完成后原会话恢复�
 it('UX10 设置保存排队期间切换机器人，独占提交时重新核对并拒绝写入', async () => {
   user('启用企微通知');
   const preview = await connect({ service: 'notify' }), original = await file();
-  const save = f.rt.updateWorkspaceConfig.bind(f.rt);
-  vi.spyOn(f.rt, 'updateWorkspaceConfig').mockImplementation(async (...args) => {
+  const save = f.rt.workspacePreferences.update.bind(f.rt.workspacePreferences);
+  vi.spyOn(f.rt.workspacePreferences, 'update').mockImplementation(async (...args) => {
     await writeFile(state, JSON.stringify({ botId: 'other-while-saving' }));
     return save(...args);
   });
@@ -229,7 +229,7 @@ it.each([
   ['unavailable', false, '企业管理员'], ['timeout', false, '超时'], ['fault', false, '身份检查未通过'],
   ['fault', true, '日程检查未通过'], ['connectorUnavailable', true, '安装或修复'],
 ])('UX10 企微故障按具体原因指引，不误导扫码或服务授权 %s %s', async (reason, identityVerified, guidance) => {
-  vi.spyOn(f.rt, 'checkAppAccess').mockResolvedValueOnce({ state: reason, identityVerified });
+  vi.spyOn(f.rt.applicationAccess, 'verify').mockResolvedValueOnce({ state: reason, identityVerified });
   user('接入企微日程');
   const result = await connect({ service: 'calendar' });
   expect(result).toMatchObject({ state: 'blocked', reason });
