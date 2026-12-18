@@ -7,7 +7,8 @@ import { desktopBind, type DesktopScope, type DesktopState } from './desktop-jou
 import { desktopAction, desktopOwnerInput, desktopRole, desktopWorkId, type DesktopApproval } from './desktop-work.js';
 import type { AgentResolution, DshAgent } from './host.js';
 import type { KeyedQueue } from './keyed-queue.js';
-import { morningPreview, morningVoice, type MorningServices } from './morning-preview.js';
+import { morningVoice, type MorningServices } from './morning-brief.js';
+import { morningPreview } from './morning-preview.js';
 import { checkLedger } from './ontology.js';
 import { draftDefaults } from './preferences.js';
 import { ProjectConversation, reviewProject } from './project-conversation.js';
@@ -185,7 +186,7 @@ export class OwnerWorkspace {
             changed, feishuChanged, minutes, docs, samples, messages, schedules } };
       }
       if (String(input.op).startsWith('wecom_')) return readWecom();
-      if (String(input.op).startsWith('morning_')) return morningPreview({ ...this.deps.morning, config, repos }, scope, input);
+      if (String(input.op).startsWith('morning_')) return morningPreview({ ...this.deps.morning, config, repos }, scope, input, binding);
       if (input.op === 'read') {
         const draft = await this.conversation.read(scope);
         const wecomRead = await wecomReadStatus(this.wecomContext(state), true);
