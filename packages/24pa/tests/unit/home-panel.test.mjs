@@ -889,6 +889,54 @@ async function reviewMorningDraft(load = async app => app) {
   return stored;
 }
 
+it('应用列表和晨报深链都先确认放弃未保存的应用编辑，取消时保留输入', async () => {
+  const morning = { id:'builtin:daily-planning', name:'Morning', builtin:true };
+  const personal = { id:'managed:weekly', name:'Weekly', applicationEditor:true, versionId:'v1', activeVersion:'v1',
+    draft:{title:'Weekly',goal:'Review',period:'day',sources:['todo'],steps:'Read',output:'List'} };
+  const brief = {id:'specific',kind:'brief',title:'工作晨报',time:'07:30'};
+  await showDesktop({...valueFor('desktop'),items:[brief],morningEditorIds:[brief.id]}, vi.fn(), emptyResponse('applications'));
+  const fetchPrevious = fetch.getMockImplementation(), composed = [];
+  fetch.mockImplementation(async (...args) => {
+    const {endpoint,payload} = JSON.parse(args[1].body);
+    if (endpoint === 'skills.catalog') return {ok:true,json:async () => ({ok:true,value:{workspaceBinding:binding,entries:[morning,personal]}})};
+    if (endpoint !== 'apps.compose') return fetchPrevious(...args);
+    composed.push(payload.id);
+    const app = payload.id === personal.id ? personal : morning;
+    return {ok:true,json:async () => ({ok:true,value:{...app,workspaceBinding:binding}})};
+  });
+  const confirm = win.confirm = vi.fn(() => false);
+  try {
+    const appButton = () => container.querySelector('[data-testid="app-card-managed:weekly"] button');
+    await click(metric('nav-apps'));
+    await click(appButton());
+    await act(async () => {
+      const input = metric('studio-title');
+      Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype,'value').set.call(input,'Weekly draft');
+      input.dispatchEvent(new win.Event('input',{bubbles:true}));
+    });
+    await click(metric('studio-morning'));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(metric('studio-title').value).toBe('Weekly draft');
+    expect(composed).toEqual([personal.id]);
+    await click(metric('nav-desk'));
+    await click(metric('desktop-manual'));
+    await click(manualLink('brief'));
+    const openBrief = () => deskButton(container.querySelector('#desk-specific'),'核对晨报草稿');
+    await click(openBrief());
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm).toHaveBeenLastCalledWith('切换会放弃尚未保存的修改，继续吗？');
+    expect(composed).toEqual([personal.id]);
+    expect(openBrief()).toBeTruthy();
+    confirm.mockReturnValue(true);
+    await click(openBrief());
+    expect(composed).toEqual([personal.id,morning.id]);
+    expect(metric('studio-title')).toBeNull();
+    expect(metric('morning-preview')).toBeTruthy();
+  } finally {
+    delete win.confirm;
+  }
+});
+
 it('查看与调整中打开原晨报草稿，保留暂缓信息和试听证据，重新选择应用才显示通用操作', async () => {
   await reviewMorningDraft();
   expect(metric('studio-editor')).toBeTruthy();
