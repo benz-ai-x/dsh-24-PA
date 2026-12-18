@@ -176,7 +176,7 @@ export class SkillRuns {
     if (plan?.restricted) {
       const { id, status, mode, skill_id, version_id, work_item_id, plan_id, delivery_status, triggered_at, created_at, updated_at, packageHash } = view;
       return { ...common, restricted: true as const, run: { id, status, mode, skill_id, version_id, work_item_id, plan_id, delivery_status, triggered_at, created_at, updated_at, packageHash,
-        progress: '当前来源权限已变化。原结果已隐藏。', result: null },
+        restriction: 'revoked' as const, progress: '当前来源权限已变化。原结果已隐藏。', result: null },
         fingerprint: evidence.fingerprint, reviewed: evidence.reviewed, reviews: [],
         calls: evidence.calls.map(({ tool, status, call_id, session_id }) => ({ tool, status, call_id, session_id })),
         inputs: inputs.map(({ accepted, adopted }) => ({ accepted, adopted })),

@@ -3369,6 +3369,16 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', disabled: busy || !confirmed || !!unresolved.length || !summary.trim() || !completed.trim() || !remaining.trim() || unknown.some(row => !calls[row.id]?.evidence?.trim()), onClick: save }, L('保存交办运行核对', 'Save work run findings')),
             error && h('p', { role: 'alert', className: 'pa24-error' }, error));
         }
+        const restrictionCopy = {
+          plan: { title: ['核对采纳计划', 'Accepted plan review'], progress: ['请在原交办中重新核对采纳项及依据。', 'Review the accepted items and evidence in the original work item.'] },
+          calendar: { title: ['日程查询', 'Calendar lookup'], progress: ['日程已读，内容只回传到原会话。', 'The calendar was read. Results return to the original conversation.'] },
+          revoked: { title: ['受限助理交办', 'Restricted work item'], progress: ['当前权限或原依据无法核实。原内容已隐藏。', 'The current permissions or original evidence could not be verified. The original content is hidden.'] },
+        };
+        const runText = (row, key) => {
+          const text = restrictionCopy[row?.restriction]?.[key];
+          return text ? L(...text) : row?.[key];
+        };
+
         function WorkerRunDetail({ id, binding, openWork, section = 'all', tz }) {
           const [diagnostic, setDiagnostic] = React.useState(null), [refresh, setRefresh] = React.useState(0);
           const { data: detail, error: readError } = useTaskRead({ runId: id, workspaceBinding: binding }, refresh,
@@ -3383,7 +3393,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', onClick: () => setRefresh(value => value + 1) }, L('刷新运行状态', 'Refresh run status')),
             error && h('p', { role: 'alert', className: 'pa24-error' }, error), !detail && !readError && h('p', { role: 'status' }, L('正在读取运行…', 'Reading run…')),
             run && h('div', null,
-              overview && h(React.Fragment, null, run.snapshot?.executor === 'material-action' && h('p', { className: 'pa24-note' }, L('资料直接操作，未启动模型；结果返回原发起入口。重试请回原资料核对回执后明确操作。', 'Direct material action; no model started. Results return to the original entry. Check receipts in the material before retrying.')), h('p', null, runStatusLabel(run.status)), h('p', null, directMaterial ? run.snapshot.title : run.instruction), run.progress && h('p', null, run.progress), run.result && (directMaterial ? h(MaterialFeedback, { value: materialResult }) : h('pre', { className: 'pa24-json' }, run.result)), directMaterial && materialInput(run.instruction),
+              overview && h(React.Fragment, null, run.snapshot?.executor === 'material-action' && h('p', { className: 'pa24-note' }, L('资料直接操作，未启动模型；结果返回原发起入口。重试请回原资料核对回执后明确操作。', 'Direct material action; no model started. Results return to the original entry. Check receipts in the material before retrying.')), h('p', null, runStatusLabel(run.status)), h('p', null, directMaterial ? run.snapshot.title : run.instruction), run.progress && h('p', null, runText(run, 'progress')), run.result && (directMaterial ? h(MaterialFeedback, { value: materialResult }) : h('pre', { className: 'pa24-json' }, run.result)), directMaterial && materialInput(run.instruction),
                 run.progress_detail && h('div', null, h('p', null, L('已完成：', 'Completed: ') + run.progress_detail.completed), h('p', null, L('下一步：', 'Next: ') + run.progress_detail.next)),
                 detail.execution && h('p', null, L('累计执行 ', 'Execution ') + Math.round(detail.execution.executionMs / 1000) + L(' 秒；剩余 ', ' s; remaining ') + Math.round(detail.execution.remainingMs / 1000) + L(' 秒', ' s')),
                 detail.execution?.blocks.map(block => h('p', { key: block.key }, block.reason)),
@@ -3475,7 +3485,7 @@ window.__ModuleLoader__.load({
           const closeDetails = () => model.update({ selectedRun: null, workId: null, workOffset: 0 });
           const set = (key, value) => model.update({ filters: { ...filters, [key]: value }, offset: 0, selectedRun: null, workId: null, workOffset: 0 });
           const openWork = id => model.update({ workId: id, workOffset: 0, selectedRun: null });
-          const selectRun = row => model.update({ selectedRun: { id: row.id || row.run_id, skillId: row.skill_id, kind: row.record_kind || 'skill', title: row.title, source: row.source, test_delivery: row.test_delivery, createdAt: row.created_at }, workId: null, workOffset: 0 });
+          const selectRun = row => model.update({ selectedRun: { id: row.id || row.run_id, skillId: row.skill_id, kind: row.record_kind || 'skill', title: runText(row, 'title'), source: row.source, test_delivery: row.test_delivery, createdAt: row.created_at }, workId: null, workOffset: 0 });
           const exportRows = () => perform(() => rpc('runs.export', { ...filters, workspaceBinding: binding }), file => {
             if (file.workspaceBinding === binding) saveDownload(file);
           });
@@ -3532,6 +3542,7 @@ window.__ModuleLoader__.load({
             return badge(...view);
           };
           const workStage = row => {
+            if (row.restriction) return runText(row, 'progress');
             if (!row.progress_detail?.stage && row.progress?.startsWith(UNREVIEWED_OPERATIONS[0])) return technicalText(row.progress);
             if (row.status === 'completed' && row.acceptance_required) {
               if (row.acceptance_status === 'pending') return L('交付待主人验收', 'Deliverable awaiting owner acceptance');
@@ -3551,7 +3562,10 @@ window.__ModuleLoader__.load({
             return row.progress_detail?.next || null;
           };
           const rangeLabel = { '7': L('近 7 天', 'Last 7 days'), '30': L('近 30 天', 'Last 30 days'), custom: L('自定义时间', 'Custom range'), all: L('全部历史', 'All history') }[filters.range || '7'];
-          const recordMain = (row, action, actionLabel, meta) => h('div', { className: 'pa24-history-record-main' }, action ? h('button', { type: 'button', 'aria-label': actionLabel + '：' + (row.title || row.id), onClick: action }, row.title || row.id) : h('h3', null, row.title || row.id), h('p', { className: 'pa24-meta' }, meta));
+          const recordMain = (row, action, actionLabel, meta) => {
+            const title = runText(row, 'title') || row.id;
+            return h('div', { className: 'pa24-history-record-main' }, action ? h('button', { type: 'button', 'aria-label': actionLabel + '：' + title, onClick: action }, title) : h('h3', null, title), h('p', { className: 'pa24-meta' }, meta));
+          };
           const cell = (label, value) => h('div', { className: 'pa24-history-cell' }, h('span', { className: 'pa24-history-cell-label' }, label), value);
           const rows = list.data?.rows || [];
           const listContent = list.data && h('div', { className: 'pa24-card pa24-history-list' },
@@ -3622,7 +3636,7 @@ window.__ModuleLoader__.load({
               legacy ? h('div', { className: 'pa24-history-compatibility-content' }, h('p', { className: 'pa24-history-scope' }, L('旧简报仅作为历史档案保留，不与三个主视图混合统计。', 'Legacy digests remain historical records and are not mixed into the three primary views.')), toolbar, error && h('p', { role: 'alert', className: 'pa24-error' }, error), list.error && h('p', { role: 'alert', className: 'pa24-error' }, list.error), list.loading && !list.error && h('p', { role: 'status' }, L('正在读取档案…', 'Reading history…')), listContent)
                 : h('div', { className: 'pa24-history-compatibility-content' }, h('p', { className: 'pa24-meta' }, L('旧简报档案与既有诊断保留规则可在这里查阅。', 'Read legacy digest archives and existing diagnostic retention rules here.')), h('button', { type: 'button', onClick: () => changeKind('legacy') }, L('查看旧简报档案', 'View legacy digests')))),
             (active || view.workId) && h(HistoryDrawer, { key: active ? 'run:' + active.id : 'work:' + view.workId,
-              title: active ? (active.title || active.id) : (work?.work.title || L('助理交办', 'Work item')),
+              title: active ? (active.title || active.id) : (runText(work?.work, 'title') || L('助理交办', 'Work item')),
               subtitle: active ? runSourceLabel(active) + ' · ' + date(active.createdAt, tz) + ' · ' + active.id : L('交办标识：', 'Work ID: ') + view.workId,
               onClose: closeDetails, tabs: active ? [['overview', L('概览', 'Overview')], ['delivery', L('投递', 'Delivery')], ['diagnostics', L('诊断', 'Diagnostics')]] : null,
             }, section => active ? (active.kind === 'worker' ? h(WorkerRunDetail, { id: active.id, binding, openWork, section, tz }) : h(SkillRunControls, { data: { id: active.skillId }, binding, detailOnly: true, initialRunId: active.id, openWork, section, tz })) : workDrawer),
@@ -3669,7 +3683,7 @@ window.__ModuleLoader__.load({
 
         function skillProgress(run, statusShown = false) {
           const status = runStatusLabel(run.status);
-          const text = run.progress || status;
+          const text = runText(run, 'progress') || status;
           if (!run.trial || displayLocale() !== 'en-US') return statusShown && text === status ? null : h('p', null, text);
           if (!run.progress || !['failed','needs_reconciliation','timed_out'].includes(run.status)) {
             return statusShown ? null : h('p', null, status);

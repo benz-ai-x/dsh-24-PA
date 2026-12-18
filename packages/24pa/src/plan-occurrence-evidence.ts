@@ -188,6 +188,6 @@ export async function skillRunListView(
   return { ...summary, rows: summary.rows.map(row => protectedWork.has(row.work_item_id) ? {
     id: row.id, work_item_id: row.work_item_id, skill_id: row.skill_id, version_id: row.version_id, mode: row.mode, trial: row.trial,
     status: row.status, delivery_status: row.delivery_status, created_at: row.created_at, updated_at: row.updated_at,
-    progress: '当前来源权限已变化。原结果已隐藏。', result: null,
+    restriction: 'revoked' as const, progress: '当前来源权限已变化。原结果已隐藏。', result: null,
   } : row) };
 }

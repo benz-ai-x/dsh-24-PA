@@ -10,6 +10,7 @@ export const CALENDAR_READ_TITLE = '日程查询';
 export const RESERVED_WORK_TITLE = '受限助理交办';
 
 export type WorkRestriction = typeof PLAN_READ_TITLE | typeof CALENDAR_READ_TITLE | typeof RESERVED_WORK_TITLE;
+export const restrictionKind = { [PLAN_READ_TITLE]: 'plan', [CALENDAR_READ_TITLE]: 'calendar', [RESERVED_WORK_TITLE]: 'revoked' } as const;
 export interface ReadableSourcePin { id: string; revision: number; scopeHash: string; identityKey: string }
 export interface WorkReadBoundary {
   visible?: readonly ReadableSourcePin[];
@@ -216,6 +217,7 @@ export class RunHistoryRepo {
         }
         if (protected_title) {
           row.title = protected_title;
+          row.restriction = restrictionKind[protected_title as WorkRestriction];
           for (const field of ['progress', 'progress_detail', 'summary', 'skill_name']) if (field in row) row[field] = null;
         }
         // Delivery subqueries make this a mixed-table projection. Decode the
