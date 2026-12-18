@@ -58,7 +58,7 @@ import { replaceRuntimeJson } from './runtime-json.js';
 import { resolveVersions } from './readiness.js';
 import { mkdir, realpath, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, SessionTitleService, AgentRegistry, ProfileContextService, UserQuestions } from './host.js';
+import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ProfileContextService, UserQuestions } from './host.js';
 import { quietUntil } from './preferences.js';
 import { ApplicationAccess } from './application-access.js';
 import { InstallationStatus } from './installation.js';
@@ -79,7 +79,7 @@ import { WorkerRuns } from './worker-runs.js';
 import { jsonFingerprint } from './util.js';
 import { WorkControls } from './work-controls.js';
 import { WorkItemLifecycle } from './work-item-lifecycle.js';
-import { WorkCompletionHistory, workExecutionContent, dispatchedResult, readLaunchEvidence, recoverInputMarker, untouchedWorkerSession } from './work-completion.js';
+import { WorkCompletionHistory, dispatchedResult, readLaunchEvidence, untouchedWorkerSession } from './work-completion.js';
 import { enqueueOutbox } from './repo/outbox.js';
 import { createRepos, type Repos, type WorkItemRow, type CalendarEventRow, type NewOutbox, type TriggerEventRow } from './repo.js';
 import { RoutingEntry, leadRequestId } from './routing-entry.js';
@@ -87,10 +87,10 @@ import { RoutingTools, type DelegationArgs, type RouteDecisionInput, type RouteI
 import { RunAdmission, type LaunchIntent, type LaunchOutcome, DEFAULT_START_AGAIN_DELAY_MS } from './run-admission.js';
 import type { Pa24Events } from './host-events.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
-import { dispatchBasis } from './dispatch-basis.js';
+import { WorkerLaunch } from './worker-launch.js';
 import { todoCompletion, todoReference, todoScopeQuestion } from './todo-reference.js';
 import { panelSourceActions } from './ontology-business.js';
-import { isPlanReadWork, planReadCompletion, planReadHold } from './accepted-plan-result.js';
+import { planReadCompletion, planReadHold } from './accepted-plan-result.js';
 import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, knownTenant, pilotPolicy } from './ontology-worker.js';
 import { choiceSnapshot, pickItem, pickWorkNumber, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
 import { IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
@@ -108,16 +108,15 @@ import { materialFingerprint, qwenAccess, qwenReadObservation, type MaterialSour
 import { WecomChannels, wecomRepeatRule } from './wecom-channels.js';
 import { DigestService } from './digest-service.js';
 import { WorkPlanning } from './work-planning.js';
-import { captureWorkOwnerInput, workOwnerInputPrompt, type WorkOwnerInput } from './work-owner-input.js';
+import { captureWorkOwnerInput, type WorkOwnerInput } from './work-owner-input.js';
 import { ExternalOperations } from './external-operations.js';
 import { noteDerivedContent } from './note-derivation.js';
 import { OutboxDelivery, DeliveryHeld, checkDeliveryHold } from './outbox-delivery.js';
 import { RunHistory } from './run-history.js';
-import { hasCalendarReturn } from './work-visibility.js';
 import { WaitingFollowups } from './waiting-followups.js';
 import { TaskTemplates } from './task-templates.js';
 import { TaskLifecycle, taskFingerprint } from './task-lifecycle.js';
-import { assertToolDeclaration, type ResolvedTaskSkill, DEFAULT_PENDING_REMIND_TEMPLATE } from './skills.js';
+import { type ResolvedTaskSkill, DEFAULT_PENDING_REMIND_TEMPLATE } from './skills.js';
 import { WorkspaceSkills } from './workspace-skills.js';
 import { SkillRuns, businessSkillByName } from './skill-runs.js';
 import type { SourceTarget } from './source-registry.js';
@@ -134,13 +133,6 @@ import { text, nowIso, isoDate, eventFingerprint, hash, platformMessageKey } fro
 
 import { RoleRegistry, bindBuiltinAction, roleGrant, workerRoleTools, WORKER_CONTRACTS, type BuiltinAction, type BuiltinWorkerId, type WorkerRoleDefinition,
   type WorkerActionHandler, type WorkerActionGuard, type RuntimeRole } from './roles.js';
-import {
-  WORKER_PROMPTS,
-  workerPersonaFor,
-  workerStartPrompt,
-  dispatchedWorkerStartPrompt,
-  WORKER_RUN_GUIDANCE,
-} from './prompts.js';
 import { MemoryStore, type MemoryChange } from './memory.js';
 import { ReminderLedger } from './reminders.js';
 import { ReminderRouter } from './reminder-router.js';
@@ -215,10 +207,8 @@ export class PaRuntime {
   private readonly changes = new KeyedQueue();
   private readonly executions = new WorkspaceExecution();
   private builtInRoles: WorkerRoleDefinition[] = [];
-  private readonly workerParents = new Set<string>();
   /** The Worker runs this process already asked the host to go on with after a restart: asked once, whatever
    *  brings the lifecycle to look at the run again. */
-  private readonly woken = new Set<string>();
   private readonly gate = new KeyedQueue().run;
   /** The isolated message entry (#349), built for the ledger in use; see routingFor(). */
   private routingInstance: { repos: Repos; entry: RoutingEntry } | null = null;
@@ -777,7 +767,7 @@ export class PaRuntime {
         if (!item || item.child_session_id !== run.session_id) throw new Error('运行与助理交办的真实子会话关联不符。');
         const executing = await this.repos!.workItems.beginExecution(item, run.workspace_path, 'start');
         this.trackWorkItem(executing);
-        return this.startWorker(executing, content, run.snapshot.plan ? 'caller' : 'parent');
+        return this.workerLaunch.start(executing, content, run.snapshot.plan ? 'caller' : 'parent');
       },
       template: (def, parameters, run) => capturePlanReads(this.repos!, this.taskPlanAccess, run, () => this.digest.manualTemplate(def, parameters, run?.snapshot.plan)),
       checkTemplate: def => this.digest.checkTemplate(def),
@@ -1026,7 +1016,7 @@ export class PaRuntime {
         if (!this.config?.extraBusinessSkills.includes(name)) {
           throw new Error(`任务 skill ${name || '（未指定）'} 未在 extraBusinessSkills 放行面内；请在 AGENTS.md 配置后重试。`);
         }
-        const resolved = (await this.selectedWorkSkill(item))!;
+        const resolved = (await this.workerLaunch.selectedSkill(item))!;
         return { skill: resolved.name, track: 'agent' as const, content: resolved.content, message: '按上述任务指令执行，完成后汇报（含完成标准核对）；工具面以白名单为准，越权项如实报拒因。' };
       },
     });
@@ -1236,30 +1226,16 @@ export class PaRuntime {
     this.lifetime.abort();
     try {
       await this.workLifecycle.idle();
-      await this.retireWorkers();
+      await this.workerLaunch.retire(this.workItemByChild.values());
     } finally {
       await this.cleanup();
     }
   }
 
-  /** Native execution can outlive a stopped business row. Keep its parent
-   * until the host confirms retirement, including uncertain start outcomes. */
-  private async retireWorkers(): Promise<void> {
-    const parents = new Set(this.workerParents);
-    for (const item of this.workItemByChild.values()) parents.add(item.parent_session_id);
-    const agents: DshAgent[] = [];
-    for (const id of parents) {
-      const resolved = await this.ctx.sessionController.resolveAgent(id).catch(() => null);
-      if (resolved && !('error' in resolved)) agents.push(resolved.agent);
-    }
-    if (agents.length) await this.executions.detached(() => this.ctx.subagents.drainDescendants(agents));
-    this.workerParents.clear();
-  }
-
   /** Release every acquired resource; safe to call again after a late start(). */
   private async cleanup(): Promise<void> {
     await this.executions.close();
-    this.skillRuns.dispose(); this.workerRuns.dispose(); this.woken.clear();
+    this.skillRuns.dispose(); this.workerRuns.dispose(); this.workerLaunch.clearWakes();
     await this.inboxLifecycle.stop();
     await this.workLifecycle.idle();
     await this.digest.pause();
@@ -1434,7 +1410,7 @@ export class PaRuntime {
       await this.workLifecycle.idle();
       if (this.workspace && (await this.hasActiveWork())) throw new Error('有进行中的事项；请先完成或停止，再切换工作区。');
       if (this.closed) throw new Error('24私助已停止。');
-      await this.retireWorkers();
+      await this.workerLaunch.retire(this.workItemByChild.values());
       await this.weixin.stop();
       await this.workspaceStorage.remember(real);
     } catch (error) {
@@ -1819,58 +1795,24 @@ export class PaRuntime {
     expire: async id => { await this.workLifecycle.stop(id, 'timed_out'); },
     cancel: async id => { await this.workLifecycle.stop(id); },
   });
+  private readonly workerLaunch = new WorkerLaunch({
+    host: () => this.ctx, repos: () => this.repos, config: () => this.config, sqlite: () => this.dbRef.kind === 'sqlite',
+    signal: () => this.lifetime.signal, detached: task => this.executions.detached(task),
+    roles: this.roles, persona: (role, simple) => this.workspaceSkills.catalog.workerPersona(role, simple),
+    tools: item => this.toolAuthority.workerTools(item), wentOn: id => this.workerRuns.goneOnWith(id),
+    authorize: item => this.workerActions.checkWorkOrigin(item, item.execution_scope!.workspaceId),
+  });
   private readonly workItemByChild = new Map<string, WorkItemRow>();
   private readonly workLifecycle = new WorkItemLifecycle({
     repo: () => this.repos!.workItems,
     maxWorkers: () => this.config!.maxWorkers,
     available: () => !!this.repos && !!this.config && !this.closed && !this.workspaceChanging,
-    start: async item => { await this.startWorker(item); },
+    start: async item => { await this.workerLaunch.start(item); },
     release: async (item, end) => this.routingFor()?.releaseUnread(item, end),
     revive: async (item, evidence) => await this.admissionFor()?.reviveWorker(item, evidence) ?? false,
-    resume: async (item, input) => {
-      if (!this.config?.enabledWorkers.includes(item.role)) throw new Error('原职责已撤销启用，不能继续执行。');
-      const selected = await this.selectedWorkSkill(item);
-      if (item.active_worker_run_id) {
-        const run = await this.repos!.workerRuns.current(item.id);
-        if (run && !run.snapshot.execution) {
-          const previous = run.snapshot.fromRunId ? await this.repos!.workerRuns.get(run.snapshot.fromRunId) : null;
-          await this.repos!.workerRuns.freeze(run.id, { resumedInSession: item.child_session_id, fromRunId: previous?.id ?? null,
-            original: previous?.snapshot.execution ?? null, selectedSkill: selected, instruction: input });
-          // A plan check must read the pinned selection again. A previous turn
-          // may contain a now-restricted item, even when another is still visible.
-          if (previous && !await isPlanReadWork(this.repos!, item) && !await hasCalendarReturn(this.repos!, item)) input += '\n\n原执行和核对依据（仅续办未完成项）：\n' + JSON.stringify(await this.repos!.workerRuns.continuation(item.id));
-        }
-      }
-      input += '\n\n沿原交办完成剩余工作；核对原会话和已保存动作，已成功步骤不重做，未知结果先核对。使用 pa24_run progress 报告真实阶段、已完成内容和下一步；缺信息或外部结果时使用 wait。';
-      if (selected) input += `\n\n任务 skill ${selected.name}：\n${selected.content}`;
-      const parent = await this.ctx.sessionController.resolveAgent(item.parent_session_id);
-      if ('error' in parent) throw parent.error;
-      if (this.dbRef.kind === 'sqlite') {
-        const current = await this.repos!.workItems.get(item.id);
-        if (!current || current.execution_id !== item.execution_id || current.mandate_state === 'revoked') {
-          throw new Error('原交办已变化或授权已撤回，不能继续执行。');
-        }
-        if (current.decision_id || current.origin === 'weixin') await this.workerActions.checkWorkOrigin(current, item.execution_scope!.workspaceId);
-      }
-      this.workerParents.add(item.parent_session_id);
-      const messageId = await this.executions.detached(() => this.ctx.subagents.sendMessage(parent.agent, item.child_session_id!, [{ type: 'text', text: input },
-        ...(['calendar', 'reminders'].includes(item.role) ? [{ type: 'text', text: workOwnerInputPrompt(item.execution_scope?.ownerInput) }] : []), workExecutionContent(item)], { signal: this.lifetime.signal })).catch(error => { throw Object.assign(error, { outcome: error.outcome ?? 'unknown' }); });
-      return typeof messageId === 'string' ? messageId : undefined;
-    },
-    quiesce: async item => {
-      const child = (this.ctx.get('agents') as AgentRegistry | null)?.get?.(item.child_session_id ?? item.id);
-      if (child?.whenIdle) await child.whenIdle();
-      else if (child) throw new Error('宿主无法确认旧 Worker 已停止，请等待其结束后继续。');
-    },
-    interrupt: async item => {
-      const childId = item.child_session_id ?? item.id;
-      if (await directChild(this.ctx, item.parent_session_id, childId)) {
-        this.ctx.subagents.interrupt(childId, { kind: 'user' });
-        return;
-      }
-      const live = (this.ctx.get('agents') as AgentRegistry | null)?.get?.(childId);
-      if (live || item.active_worker_run_id) throw new Error('原生父子会话关系不符，未执行该子会话操作。');
-    },
+    resume: (item, input) => this.workerLaunch.resume(item, input),
+    quiesce: item => this.workerLaunch.quiesce(item),
+    interrupt: item => this.workerLaunch.interrupt(item),
     track: item => this.trackWorkItem(item),
     completion: { workspacePath: () => this.workspace!.statePath,
       resolve: async (item, failed) => await calendarReadCompletion(this.repos!, item, failed)
@@ -2330,13 +2272,13 @@ export class PaRuntime {
           if (!this.config?.enabledWorkers.includes(item.role) || !this.roles.get(item.role)?.available
             || item.execution_scope?.workspacePath !== this.workspace?.statePath || !await repos.workItems.ownsExecution(item)) return false;
           await this.workerActions.checkWorkOrigin(item, item.execution_scope!.workspaceId);
-          await this.selectedWorkSkill(item);
+          await this.workerLaunch.selectedSkill(item);
           return directChild(this.ctx, item.parent_session_id, item.child_session_id!);
         },
         skillProven: (id, message) => this.skillRuns.launchProven(id, message),
         reverify: (id, child) => this.workLifecycle.reverify(id, !!this.ctx.sessions.get?.(child)),
         enabledWorker: role => this.config?.enabledWorkers.includes(role) === true,
-        wake: (item, runId, receipt) => this.wakeWorker(item, runId, receipt),
+        wake: (item, runId, receipt) => this.workerLaunch.wake(item, runId, receipt),
         untouched: async item => {
           const session = await readHostSession(this.ctx, item.child_session_id!);
           return untouchedWorkerSession(item, session);
@@ -2367,28 +2309,12 @@ export class PaRuntime {
         if (!run || run.work_item_id !== item.id) return { outcome: 'rejected', reason: '交办没有待启动的 Skill 运行。' };
         return this.skillRuns.startAdmitted(run);
       }
-      const nativeMessageId = await this.startWorker(item);
+      const nativeMessageId = await this.workerLaunch.start(item);
       if (typeof nativeMessageId !== 'string') return { outcome: 'unknown', reason: '宿主没有返回首条输入的消息标识。' };
       return { outcome: 'accepted', nativeMessageId };
     } catch (error) {
       return { outcome: (error as { outcome?: string }).outcome === 'unknown' ? 'unknown' : 'rejected', reason: (error as Error).message };
     }
-  }
-
-  /** Transport only: a restart wake names a receipt already verified by admission. */
-  private async wakeWorker(item: WorkItemRow, runId: string, nativeMessageId: string) {
-    if (this.woken.has(runId)) return true;
-    const parent = await this.ctx.sessionController.resolveAgent(item.parent_session_id);
-    if ('error' in parent) return false;
-    const child = item.child_session_id!;
-    if (!await directChild(this.ctx, item.parent_session_id, child)) return 'missing-parent' as const;
-    this.woken.add(runId);
-    this.workerRuns.goneOnWith(runId);
-    try {
-      await this.executions.detached(() => this.ctx.subagents.sendMessage(parent.agent, child,
-        [{ type: 'text', text: recoverInputMarker(nativeMessageId) }], { signal: this.lifetime.signal }));
-      return true;
-    } catch (error) { this.woken.delete(runId); throw error; }
   }
 
   /** What follows an acceptance through the entry's tools: the work starts now if capacity allows. A start
@@ -3104,110 +3030,6 @@ export class PaRuntime {
     return this.executions.run(async () => {
       return this.workLifecycle.pump();
     });
-  }
-
-  private async selectedWorkSkill(item: WorkItemRow): Promise<{ name: string; content: string } | null> {
-    if (item.role !== 'skill') return null;
-    if (!item.skill || !this.config?.extraBusinessSkills.includes(item.skill)) throw new Error('事项选定的任务 skill 缺失或已撤销放行；请核对后重新委派。');
-    if (!this.config.enabledWorkers.includes('skill')) throw new Error('任务 skill Worker 已撤销启用。');
-    const definition = item.skill_definition;
-    if (!definition || definition.name !== item.skill || definition.track !== 'agent' || !definition.content?.trim()) throw new Error('事项缺少已校验的任务 skill 定义，请重新委派。');
-    assertToolDeclaration(definition.metadata, ['pa24_work', 'pa24_memory', ...(item.execution_mode === 'skill' ? ['pa24_run'] : [])], item.skill);
-    return definition;
-  }
-
-  /** Starts a Worker's native child session and answers with the message id of its first input, when the host gave one. */
-  private async startWorker(item: WorkItemRow, runPrompt?: ContentBlock[], delivery: 'parent' | 'caller' = 'parent'): Promise<string | void> {
-    if (!this.repos || !this.config) throw new Error('工作区尚未就绪。');
-    const selected = await this.selectedWorkSkill(item);
-    const parent = await this.ctx.sessionController.resolveAgent(item.parent_session_id);
-    if ('error' in parent) throw parent.error;
-    const roleDef = this.roles.get(item.role);
-    if (!roleDef) throw new Error(`Worker 类型未注册：${item.role}`);
-    const modelRoute = this.config.workerModels[item.role];
-    // B7: a route flagged simplePersona swaps in the reviewed simplified
-    // copy when one exists; registered (dynamic) roles always use their
-    // own persona as the fallback.
-    // F42：persona 单一来源迁任务 skill 目录（worker-persona-<role>，simple
-    // 变体随 simplePersona 路由）；registry 缺席时目录自带内置回落，
-    // 动态注册角色仍用自己的 persona 兜底。
-    const persona = (await this.workspaceSkills.catalog.workerPersona(item.role, modelRoute?.simplePersona === true))
-      ?? workerPersonaFor(item.role, modelRoute, roleDef.persona);
-    // Handwriting children receive the saved originals inline; the dsh
-    // attachment service persists them and the vision route carries them
-    // to the model (P29: the request really contains the image).
-    // startActivation itself does NOT admit image parts (only the
-    // subagent prompt remote does), so admission happens here: inline
-    // base64 blocks would otherwise persist unadmitted and break the
-    // model request.
-    // Legacy in-flight items (delegated before the structured template)
-    // carry the old composite instruction with its own time/brief lines;
-    // they render one redundant pair of those lines until drained.
-    const instruction = selected ? `${item.instruction}\n\n任务 skill ${selected.name}：\n${selected.content}` : item.instruction;
-    const displayBrief = WORKER_PROMPTS[item.role]?.brief ?? roleDef.brief;
-    const doneCriteria = item.completion_criteria ?? WORKER_CONTRACTS[item.role]?.doneCriteria;
-    // Work the isolated entry accepted starts from the owner's own words (#350); the direct path starts from
-    // the delegation text.
-    const basis = item.decision_id && !runPrompt ? await dispatchBasis(this.repos!, item) : null;
-    let prompt: ContentBlock[] = [{
-      type: 'text',
-      text: basis
-        ? dispatchedWorkerStartPrompt({ title: item.title, ownerMessages: basis.ownerMessages, quote: basis.quote, instruction, nowIso: nowIso(),
-          timeZone: this.config.timeZone, brief: displayBrief, doneCriteria, routeNote: basis.routeNote })
-        : workerStartPrompt({ title: item.title, instruction, nowIso: nowIso(), timeZone: this.config.timeZone, brief: displayBrief, doneCriteria }),
-    }];
-    const note = await this.repos.notes.noteByWorkItem(item.id);
-    if (item.role === 'handwriting' && note) {
-      const savedPages = (await this.repos.notes.pagesOf(note.id)).filter(p => p.status === 'saved');
-      const { readFile } = await import('node:fs/promises');
-      const imageBlocks: ContentBlock[] = [];
-      for (const page of savedPages) {
-        const bytes = await readFile(page.storage_path);
-        imageBlocks.push({ type: 'image', mediaType: page.media_type, data: bytes.toString('base64') });
-      }
-      if (imageBlocks.length > 0) {
-        const attachments = this.ctx.get('attachments');
-        if (!attachments || typeof attachments.admitPromptContent !== 'function') {
-          throw new Error('手写识别需要宿主附件服务（attachments）；当前 Host 未提供。');
-        }
-        const head = prompt[0] as { text: string };
-        prompt = [
-          ...imageBlocks,
-          { type: 'text', text: `${head.text}\n以上是笔记 ${note.id} 的原稿图片（按页序）。完成后调用 pa24_work action=note_submit 提交结构化结果。` },
-        ];
-        prompt = (await attachments.admitPromptContent(prompt)) as ContentBlock[];
-      }
-    }
-    if (runPrompt) prompt = runPrompt;
-    if (!runPrompt) prompt.push({ type: 'text', text: WORKER_RUN_GUIDANCE });
-    // A dispatched item's words are already at the head of its prompt.
-    if (!basis && ['calendar', 'reminders'].includes(item.role)) prompt.push({ type: 'text', text: workOwnerInputPrompt(item.execution_scope?.ownerInput) });
-    prompt.push(workExecutionContent(item));
-    if (item.active_worker_run_id) await this.repos.workerRuns.freeze(item.active_worker_run_id, { persona, prompt, modelRoute: modelRoute ?? null,
-      tools: await this.toolAuthority.workerTools(item), completionCriteria: item.completion_criteria ?? null });
-    const startSpec: ContinuableStartSpec = {
-      provider: 'spawn',
-      label: `${roleDef.name} · ${item.title}`,
-      childId: item.child_session_id ?? item.id,
-      signal: this.lifetime.signal,
-      delivery,
-      parent: parent.agent,
-      prompt,
-      maxDepth: 1,
-      ...(modelRoute ? { agentOptions: { provider: modelRoute.provider, model: modelRoute.model } } : {}),
-    };
-    this.workerParents.add(item.parent_session_id);
-    const activation: any = await this.executions.detached(() => this.ctx.subagents.startActivation(startSpec))
-      .catch(error => { throw Object.assign(error, { outcome: error.outcome ?? 'unknown' }); });
-    void activation?.result?.catch(() => { });
-    // dsh 0.2.3 derives no fallback title for a child whose first task is an
-    // agent message, so the worker session is named as its catalog label. The
-    // session controller refuses subagent-owned sessions; the title service
-    // takes the live session itself.
-    const child = (this.ctx.get('agents') as AgentRegistry | null)?.get?.(startSpec.childId);
-    const titles = this.ctx.get('sessionTitle') as SessionTitleService | undefined;
-    if (child && titles) { try { titles.rename(child.session, startSpec.label); } catch { } }
-    return activation?.messageId;
   }
 
   /** A job number is not an entry credential. A desktop history view can
