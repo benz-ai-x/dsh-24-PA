@@ -19,12 +19,12 @@ describeStorage(`计划待办真实来源契约 (%s)`, backend => {
     const [platform, resourceKind] = mode.split(':'), id = mode.replace(':', '-');
     const source = { id, domain: 'todo', platform, resourceKind, resourceId: resourceKind === 'tasklist' ? 'original-list' : 'authorized', name: id,
       purpose: 'personal', ownerId: 'owner', filter: 'all', access: 'readwrite', enabled: true };
-    const config = { ownerOpenId: 'owner', timeZone: 'Asia/Shanghai', sources: { version: 1, entries: [source], defaults: { todo: id, calendar: null }, mappings: [], meetingDurationMinutes: null } };
+    const config = { mode: 'feishu', ownerOpenId: 'owner', timeZone: 'Asia/Shanghai', sources: { version: 1, entries: [source], defaults: { todo: id, calendar: null }, mappings: [], meetingDurationMinutes: null } };
     const adapter = new SourceAccess({ config: () => config,
       lark: async args => args[0] === 'auth' ? { data: { verified: true, appId: 'app', identities: { user: { tokenStatus: 'valid', openId: 'owner' } } } }
         : args[1] === 'tasklists' ? { data: { tasklist: { guid: 'original-list', owner: { type: 'user', id: 'owner' } } } } : { data: { items: [] } },
       wecom: async () => ({ data: { items: [] }, raw: { extra_identity_context: '机器人身份： 名字：助手 ID：bot 授权真人用户身份： 名字：主人 ID：owner' } }) });
-    const registry = new SourceRegistry({ repo: () => repos.sources, config: () => config, connectionHash: () => 'original', gate: (_, work) => work(), probe: source => adapter.check(source) });
+    const registry = new SourceRegistry({ repo: () => repos.sources, config: () => config, connectionHash: () => 'original', gate: (_, work) => work(), probe: source => adapter.probe(source) });
     const access = new TaskPlanAccess({ sources: registry, owner: async () => { throw new Error('不应投递'); } });
     const evidence = await registry.check(id);
     expect(evidence).toMatchObject({ state: 'verified', capabilities: { read: 'allowed', update: 'unknown', cancel: 'unknown' } });

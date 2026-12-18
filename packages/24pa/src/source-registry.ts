@@ -17,6 +17,10 @@ export interface SourceEvidence {
   message: string;
   role?: string;
 }
+/** The adapter describes what a single read proved. The registry owns the complete durable evidence. */
+export type SourceProbeEvidence = Omit<SourceEvidence, 'capabilities'> & {
+  capabilities: Partial<SourceEvidence['capabilities']> | 'adapter_unavailable';
+};
 export interface SourceTarget {
   sourceId: string;
   domain: SourceDomain;
@@ -40,11 +44,14 @@ export interface SourceRegistryDeps {
   /** Observed identity changes invalidate cached successes without changing configuration. */
   evidenceCurrent?(evidence: SourceEvidence): boolean;
   /** Return locally classified evidence. Raw connector errors stay at the probe boundary. */
-  probe(source: SourceRegistration): Promise<SourceEvidence>;
+  probe(source: SourceRegistration): Promise<SourceProbeEvidence>;
   gate<T>(key: string, work: () => Promise<T>): Promise<T>;
 }
+function capabilitiesWithDefault(value: CapabilityVerdict): SourceEvidence['capabilities'] {
+  return { read: value, create: value, update: value, cancel: value, leave: value, reminders: value, series: value };
+}
 export function unknownCapabilities(): SourceEvidence['capabilities'] {
-  return { read: 'unknown', create: 'unknown', update: 'unknown', cancel: 'unknown', leave: 'unknown', reminders: 'unknown', series: 'unknown' };
+  return capabilitiesWithDefault('unknown');
 }
 
 export function failedSourceEvidence(error?: unknown): SourceEvidence {
@@ -114,7 +121,9 @@ export class SourceRegistry {
       const repo = this.deps.repo(), row = (await repo.get(id))!, connection = this.deps.connectionHash(source.platform);
       let evidence: SourceEvidence;
       try {
-        evidence = await this.deps.probe(source);
+        const { capabilities, ...checked } = await this.deps.probe(source);
+        evidence = { ...checked, capabilities: capabilities === 'adapter_unavailable'
+          ? capabilitiesWithDefault('adapter_unavailable') : { ...unknownCapabilities(), ...capabilities } };
         if (!Number.isFinite(Date.parse(evidence.checkedAt))) throw new SourceError('来源检查缺少有效核验时间。');
         if (evidence.state === 'verified' && (!evidence.identity?.ownerId || !evidence.identity.authority || evidence.identity.platform !== source.platform
           || (source.ownerId && evidence.identity.ownerId !== source.ownerId) || !evidence.resource?.id || evidence.resource.id === 'primary'

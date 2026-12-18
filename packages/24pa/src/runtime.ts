@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { WorkspaceStorage } from './workspace-storage.js';
-import { WorkspaceSources } from './workspace-sources.js';
+import { legacySourcePolicies, WorkspaceSources } from './workspace-sources.js';
 import { planRunView, skillRunListView } from './plan-occurrence-evidence.js';
 import { MaterialActions, memoAcknowledged } from './material-actions.js';
 import { MinutesActions } from './minutes-actions.js';
@@ -366,7 +366,7 @@ export class PaRuntime {
     notifyOwner: (key: string, body: string) => this.notifyOwner(key, body),
   };
   private readonly platformDeps = {
-    ...this.workspaceData, external: this.externalOperations, gate: this.gate,
+    ...this.workspaceData, ...legacySourcePolicies, external: this.externalOperations, gate: this.gate,
     notifySourceChanged: (type: 'calendar' | 'task', id: string, fp: string | null) => this.notifySourceChanged(type, id, fp),
   };
 

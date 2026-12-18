@@ -110,6 +110,11 @@ export function wecomActor(raw: unknown) {
 
 const PREFIX_FIELDS = ['security_notice', 'extra_identity_context', 'help_instruction'] as const;
 
+/** Calendar windows use wall time in the active account time zone. */
+export function wecomCalendarListArgs(from: Date, to: Date, timeZone: string): string[] {
+  return ['calendar', 'schedules', 'list', '--begin-time', formatLocalWallTime(from, timeZone), '--end-time', formatLocalWallTime(to, timeZone)];
+}
+
 /** Scalar list flags take separate argv tokens in CLI 1.3.4, unlike JSON --items. */
 export function wecomTodoListArgs(limit: number, cursor?: string): string[] {
   return ['todo', 'list', '--status-filter', 'proceed', 'finished', '--limit', String(limit), ...(cursor ? ['--cursor', cursor] : [])];

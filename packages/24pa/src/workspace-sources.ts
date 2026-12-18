@@ -12,6 +12,12 @@ import { SourceTodo } from './source-todo.js';
 import { SourceTodoReader } from './source-todo-reader.js';
 import { SourceTodoWrites } from './source-todo-writes.js';
 import { eventFingerprint } from './util.js';
+import { observeCalendar } from './calendar-observation.js';
+import { isCandidateOperation } from './candidate-target.js';
+import { saveTaskObservation, taskPlanKey } from './task-lifecycle.js';
+
+/** Registered sources and legacy channel rechecks share the business ledger rules. */
+export const legacySourcePolicies = { observeCalendar, saveTaskObservation, taskPlanKey, isCandidateOperation };
 
 type Platform = SourceTarget['platform'];
 type Mode = 'write' | 'recheck';

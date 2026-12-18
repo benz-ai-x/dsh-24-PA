@@ -1,12 +1,9 @@
 import { SourcePreparationError } from './source-config.js';
-import { observeCalendar } from './calendar-observation.js';
 import { localDay } from './calendar-time.js';
 import { runLarkCli } from './lark.js';
 import { cliOptions } from './feishu.js';
 import { text, nowIso, isoDate, parseDue, eventFingerprint, hash } from './util.js';
 import { requiredNoteParent } from './config.js';
-import { taskPlanKey, saveTaskObservation } from './task-lifecycle.js';
-import { isCandidateOperation } from './candidate-target.js';
 import type { SharedChannelDeps } from './channel-deps.js';
 import type { TaskRow, WorkItemRow } from './repo.js';
 import type { MemoryStore } from './memory.js';
@@ -60,7 +57,7 @@ export class FeishuChannels {
   // ---- calendar projection & writes ---------------------------------------
 
   async calendarWrite(item: WorkItemRow, kind: 'create' | 'update' | 'cancel', args: Record<string, unknown>, operationIdOverride?: string): Promise<unknown> {
-    const candidate = operationIdOverride && isCandidateOperation(operationIdOverride);
+    const candidate = operationIdOverride && this.deps.isCandidateOperation(operationIdOverride);
     args = { ...args, timeZone: args.timeZone === null ? undefined : args.timeZone ?? (candidate ? this.deps.config().timeZone : undefined) };
     const calendarId = String(args.calendarId ?? this.deps.config().calendarId);
     const summary = kind === 'cancel' ? null : args.summary === undefined ? null : text(args.summary, 500);
@@ -231,7 +228,7 @@ export class FeishuChannels {
   }
 
   async syncCalendarWindow(calendarId: string, from: Date, to: Date): Promise<{ ok: boolean; error?: string }> {
-    return this.deps.gate(`calendar-observation:feishu:${calendarId}`, () => observeCalendar(
+    return this.deps.gate(`calendar-observation:feishu:${calendarId}`, () => this.deps.observeCalendar(
       this.deps.repos().calendar, this.deps.notifySourceChanged,
       { calendarId, channel: 'feishu', from, to }, async () => {
         const { data } = await runLarkCli(cliOptions(this.deps.config(), this.deps.cli().bin, this.deps.cli().timeoutMs), [
@@ -277,7 +274,7 @@ export class FeishuChannels {
         dueAt = dueHasTime ? instant : new Date(instant.toISOString().slice(0, 10));
       }
       if (!/^\d+$/.test(String(remote.completed_at ?? ''))) return null;
-      return await saveTaskObservation(task, {
+      return await this.deps.saveTaskObservation(task, {
         summary: remote.summary, due_at: dueAt, due_has_time: dueHasTime,
         status: Number(remote.completed_at) > 0 ? 'completed' : 'open',
       }, this.deps.repos().tasks, this.deps.notifySourceChanged);
@@ -292,7 +289,7 @@ export class FeishuChannels {
     if (plannedAt && Number.isNaN(plannedAt.getTime())) throw new Error('计划投入时间无法解析。');
     const estimateMinutes = args.estimateMinutes == null ? null : Number(args.estimateMinutes);
     if (estimateMinutes != null && (!Number.isFinite(estimateMinutes) || estimateMinutes < 0)) throw new Error('估时需为非负分钟数。');
-    const batchSuffix = (args.opSuffix ? `\n${String(args.opSuffix)}` : '') + taskPlanKey(args);
+    const batchSuffix = (args.opSuffix ? `\n${String(args.opSuffix)}` : '') + this.deps.taskPlanKey(args);
     const overrideId = args._operationId ? String(args._operationId) : null;
     const authorization = { ...(args._authorization as Record<string, unknown> ?? {}), ...(args._instruction ? { instruction: text(args._instruction, 500) } : {}) };
     const staged = overrideId
