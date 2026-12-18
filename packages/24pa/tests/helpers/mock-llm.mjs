@@ -100,12 +100,14 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
     const system = typeof body.system === 'string' ? body.system : JSON.stringify(body.system ?? null);
     // Tool-free requirement extraction is independent of the lead/worker and
     // trial scripts, including when invoked inside a workspace tool call.
-    const extraction = system.includes('PA24_TODO_ASSIGNMENTS_V1') ? 'todoAssignments'
+    const ownerDecision = system.includes('PA24_MINUTES_SAVE_V1') ? 'minutesSave'
+      : system.includes('PA24_WEIXIN_NUMBERED_REPLY_V1') ? 'numberedReply' : null;
+    const extraction = ownerDecision ?? (system.includes('PA24_TODO_ASSIGNMENTS_V1') ? 'todoAssignments'
       : system.includes('PA24_TODO_INTENT_V1') ? 'todoIntent'
       : system.includes('PA24_CALENDAR_INTENT_V1') ? 'calendarIntent'
       : system.includes('PA24_READ_INTENT_V1') ? 'readIntent'
       : system.includes('PA24_REQUIREMENT_V1') ? 'requirement'
-      : system.includes('PA24_WORK_CHOICE_V1') ? 'workChoice' : null;
+      : system.includes('PA24_WORK_CHOICE_V1') ? 'workChoice' : null);
     // What the scripted model answered is added to this entry once it is chosen.
     const entry = { at: new Date().toISOString(), model: body.model, tools, toolResults, images, lastUserText,
       ...(extraction && { [extraction]: true }), ...(recordSystem ? { system } : {}),
@@ -115,6 +117,13 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
     await logQueue;
 
     const step = await updateScript(script => {
+      if (ownerDecision) {
+        const { message } = JSON.parse(lastUserText);
+        const matched = (script[ownerDecision] ?? []).find(entry => message.includes(entry.includes));
+        return { value: { text: JSON.stringify({ quote: message,
+          ...(ownerDecision === 'minutesSave' ? { save: matched?.save === true } : { kind: matched?.kind ?? 'ordinary' }),
+        }) } };
+      }
       if (extraction) {
         try {
           return { value: { text: requirementResponse(body, extraction) } };

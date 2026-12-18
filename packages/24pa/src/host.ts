@@ -127,6 +127,16 @@ export interface ToolRegistry {
   getAll(scope?: unknown): readonly ToolDefinition[];
 }
 
+/** The blocking approval contract of the optional DSH user-questions service. */
+export interface UserQuestions {
+  ask(request: {
+    agent: DshAgent;
+    signal: AbortSignal;
+    questions: { id: string; question: string; detail: string; options: { label: string }[];
+      intent: { kind: 'approval'; approve: string; reject: string } }[];
+  }): Promise<{ answers: { id: string; selected: string[]; custom?: string }[] }>;
+}
+
 export interface WorkspaceInfo {
   id: string;
   title: string;

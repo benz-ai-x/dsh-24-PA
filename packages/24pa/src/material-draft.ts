@@ -257,18 +257,6 @@ export function qwenReadObservation(session: DshSession, callId: unknown, access
   return inspectQwenRead(session, callId, access)?.observation ?? null;
 }
 
-// Match one direct request and its exact object. Never interpret quoted
-// speech, the imported body or a different recording mentioned later as consent.
-export function confirmsQwenImport(text: string, recordingId: string | undefined, type: QwenType) {
-  if (!recordingId) return false;
-  const request = text.trim().replace(/[。！!.]$/u, '');
-  const chinese = /^(?:请)?(?:帮我|替我)?(?:保存|导入|留存|存档)\s*(?:听记\s*)?([A-Za-z0-9_.:@-]{1,256})\s*的?\s*(会议文字|转写(?:原文)?|(?:AI\s*)?纪要)(?:(?:保存)?(?:为|到|成)(?:本地|待整理)?草稿)?(?:[，,](?:但)?(?:不要|不)执行行动)?$/iu.exec(request);
-  const english = /^(?:please\s+)?(?:save|import)\s+(?:the\s+)?(transcript|minutes)\s+(?:of|for)\s+([A-Za-z0-9_.:@-]{1,256})(?:\s+as\s+(?:a\s+)?(?:local\s+)?draft)?$/iu.exec(request);
-  const id = chinese?.[1] ?? english?.[2];
-  const kind = chinese?.[2] ?? english?.[1] ?? '';
-  return id === recordingId && type === (/(纪要|minutes)$/iu.test(kind) ? 'minutes' : 'transcript');
-}
-
 export function qwenReadEvidence(session: DshSession, callId: unknown, access: QwenAccess) {
   const read = inspectQwenRead(session, callId, access);
   if (!read || read.observation.state !== 'succeeded' || !read.content || !read.type) {

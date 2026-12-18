@@ -59,7 +59,7 @@ import { createRuntimeJson, replaceRuntimeJson } from './runtime-json.js';
 import { resolveVersions } from './readiness.js';
 import { lstat, mkdir, mkdtemp, readdir, realpath, rmdir, stat, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, SessionTitleService, AgentRegistry, ProfileContextService } from './host.js';
+import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, SessionTitleService, AgentRegistry, ProfileContextService, UserQuestions } from './host.js';
 import { quietUntil } from './preferences.js';
 import { ApplicationAccess } from './application-access.js';
 import { InstallationStatus } from './installation.js';
@@ -74,10 +74,10 @@ import { workspaceLedgerIdentity } from './ledger-identity.js';
 import { InboxLifecycle, INTERRUPTED } from './inbox-lifecycle.js';
 import { WeixinAccess } from './weixin-access.js';
 import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
-import { weixinWorkIds } from './weixin-reference.js';
+import { numberedReplyIntent, weixinWorkIds } from './weixin-reference.js';
 import { sameWeixinIdentity, type WeixinEnvelope, type WeixinIdentity, type WeixinRequestFn } from './weixin-protocol.js';
 import { inspectWeixinInput, readWeixinSession, weixinFinalAnswer } from './weixin-session.js';
-import type { InboxRow } from './repo/inbox.js';
+import type { InboxRow, WeixinNumberedIntent } from './repo/inbox.js';
 import { ModelBudgets } from './model-budgets.js';
 import { WorkerRuns } from './worker-runs.js';
 import { jsonFingerprint } from './util.js';
@@ -266,7 +266,7 @@ export class PaRuntime {
   /** The run admission for the ledger in use: how work the entry accepted is started (#350). */
   private admissionInstance: { repos: Repos; admission: RunAdmission } | null = null;
   /** Items found to have lost their authorization (#352): said in the log once for each. */
-  private readonly interpretRequirement: (system: string, input: string) => Promise<string>;
+  private readonly interpretRequirement: (system: string, input: string, signal?: AbortSignal) => Promise<string>;
   /** The two tools the Lead has for new work (#349), over the entry's acceptance interface. */
   private readonly routingTools = new RoutingTools({
     interpretRequirement: (system, input) => this.interpretRequirement(system, input),
@@ -834,7 +834,7 @@ export class PaRuntime {
       lifecycle: this.digest.plans, access: this.taskPlanAccess, gate: this.gate, engine: this.planEngine, lease: work => this.executions.run(work) });
     const model = requirementModel(ctx, () => this.repos && this.workspaceBinding && this.config
       ? { repos:this.repos, binding:this.workspaceBinding, config:this.config } : null);
-    this.interpretRequirement = (system, input) => model(system, input, this.lifetime.signal);
+    this.interpretRequirement = (system, input, signal) => model(system, input, signal ? AbortSignal.any([this.lifetime.signal, signal]) : this.lifetime.signal);
     const understand = understandWith(this.interpretRequirement);
     this.applications = new SkillApplications({
       understand,
@@ -2338,16 +2338,32 @@ export class PaRuntime {
           source: { kind: 'weixin', account: identity.accountId, owner: identity.ownerId, generation: identity.generation, originEventId: row.event_id },
           replyTarget: identity,
         };
-        const ids = weixinWorkIds(payload.text);
-        if (ids.length) {
-          const item = ids.length === 1 && await this.repos!.workItems.get(ids[0]!);
-          if (!item || !await this.remoteBusinessWork(item, identity.sessionId)) return this.rejectWeixinReference(row, identity);
-        }
-        // An unquoted control request is handled with pa24_jobs. It may
-        // concern an earlier, non-routed work item. No implicit "latest".
-        const control = /(?:查询|查看|进度|状态|停止|暂停|撤回|撤销授权|取消授权)/u.test(payload.text);
-        if (payload.replyTo || (ids.length && !control)) {
+        if (payload.replyTo) {
           if (await this.attachReply(message, payload.replyTo, identity)) return;
+        } else {
+          const ids = weixinWorkIds(message.text);
+          if (ids.length > 1) return this.rejectWeixinReference(row, identity);
+          if (ids.length === 1) {
+            const workId = ids[0]!;
+            const repos = this.repos!, item = await repos.workItems.get(workId);
+            if (!item || item.origin !== 'weixin' || item.delivery !== 'weixin' ||
+              !await this.remoteBusinessWork(item, identity.sessionId)) return this.rejectWeixinReference(row, identity);
+            const revision = item.revision ?? 0;
+            const located = await routing.attach.locateWeixin(null, message.text, identity);
+            if (located.kind === 'invalid') return this.rejectWeixinReference(row, identity);
+            const prior = row.payload.numberedIntent as WeixinNumberedIntent | undefined;
+            let state = prior?.workId === workId && prior.revision === revision ? prior.state : 'unconfirmed';
+            if (!prior && await repos.inbox.startNumberedIntent(row.event_id, identity.generation, workId, revision)) {
+              const verdict = await numberedReplyIntent(this.interpretRequirement, message.text, item);
+              const current = await repos.workItems.get(workId);
+              const binding = await this.weixin.assertActive(identity.sessionId).catch(() => null);
+              state = binding && sameWeixinIdentity(weixinIdentity(binding), identity) && current
+                && (current.revision ?? 0) === revision && await this.remoteBusinessWork(current, identity.sessionId) ? verdict : 'unconfirmed';
+              if (!await repos.inbox.finishNumberedIntent(row.event_id, identity.generation, { workId, revision, state })) return;
+            }
+            if (state === 'checking' || state === 'unconfirmed') return this.rejectWeixinReference(row, identity);
+            if (state === 'supplement' && await this.attachReply(message, null, identity)) return;
+          }
         }
         await routing.receive(message);
         return;
@@ -4348,9 +4364,24 @@ export class PaRuntime {
     });
   }
 
-  async notesTool(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
+  async notesTool(args: Record<string, unknown>, agent: DshAgent, signal = this.lifetime.signal): Promise<unknown> {
+    const action = String(args.action ?? '');
+    if (action === 'import_minutes') {
+      if (!this.config?.extraLocalTools.some(name => name.startsWith('mcp__qwennote__'))) throw new Error('当前工作区没有放行听记工具，请先在本地配置并实际读取资料。');
+      return this.handwriting.importMinutes(args, agent, {
+        run: work => this.executions.run(work), interpret: this.interpretRequirement,
+        questions: () => this.ctx.get('userQuestions') as UserQuestions | undefined,
+        signal: AbortSignal.any([signal, this.lifetime.signal]),
+        current: async caller => {
+          const binding = this.workspaceBinding;
+          if (!binding || this.dbRef.kind !== 'sqlite' || this.toolAuthority.roleFor(caller) !== 'local-robot') throw new Error('听记资料只能由本地工作区本人会话核对。');
+          const resolved = await this.ctx.sessionController.resolveAgent(caller.id);
+          if (!('agent' in resolved) || resolved.agent !== caller) throw new Error('原本地会话已变化，请重新读取听记。');
+          return { binding, access: this.qwenAccess() };
+        },
+      });
+    }
     return this.executions.run(async () => {
-      const action = String(args.action ?? '');
       const role = this.toolAuthority.roleFor(agent);
       if (role !== 'local-robot' && role !== 'feishu-access') throw new Error('资料操作只向绑定工作区的24私助会话开放。');
       let noteId = String(args.noteId ?? '');
@@ -4366,16 +4397,12 @@ export class PaRuntime {
           for (const item of queue.items) if (!await this.repos!.notes.isLocalMaterial(item.noteId)) items.push(item);
           return { items, count: items.length };
         }
-        if (action === 'import_minutes' || await this.repos!.notes.isLocalMaterial(noteId))
+        if (await this.repos!.notes.isLocalMaterial(noteId))
           throw new Error('听记资料只能由本地工作区本人会话核对。');
       }
-      if (noteId && action !== 'import_minutes') await this.checkMaterialAccess(noteId, ['publish_draft', 'republish', 'remind'].includes(action));
-      if (['detail', 'save_draft', 'publish_draft', 'resend', 'import_minutes', 'adopt_actions'].includes(action)) {
+      if (noteId) await this.checkMaterialAccess(noteId, ['publish_draft', 'republish', 'remind'].includes(action));
+      if (['detail', 'save_draft', 'publish_draft', 'resend', 'adopt_actions'].includes(action)) {
         if (action === 'detail') return this.handwriting.materialDetail(String(args.noteId ?? ''), args.versionId ? String(args.versionId) : undefined);
-        if (action === 'import_minutes') {
-          if (!this.config?.extraLocalTools.some(name => name.startsWith('mcp__qwennote__'))) throw new Error('当前工作区没有放行听记工具，请先在本地配置并实际读取资料。');
-          return this.handwriting.importMinutes(args, agent, this.qwenAccess());
-        }
         return this.materialMutation({ ...args, action }, agent);
       }
       const result = await this.handwriting.notesTool(args, agent);

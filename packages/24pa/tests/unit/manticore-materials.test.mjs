@@ -81,7 +81,7 @@ it('SQLite 升级保留旧回执，不能推测来源账号、编号或正文', 
 });
 
 describeStorage(`M05 资料草稿、来源、审核及行动 (%s)`, backend => {
-  let f, cluster, local, binding, workspace, child, events;
+  let f, cluster, local, binding, workspace, child, events, ask, proposeSave;
   const bytes = Buffer.from([137,80,78,71,13,10,26,10]);
   beforeEach(async () => {
     f = await fixture();
@@ -93,7 +93,12 @@ describeStorage(`M05 资料草稿、来源、审核及行动 (%s)`, backend => {
     workspace = await f.workspace('a', { mode: 'feishu', ownerOpenId: 'owner', folderToken: 'folder', calendarId: 'calendar', tasklistId: 'list', maxWorkers: 5,
       enabledWorkers: ['handwriting','tasks','calendar'], workerModels: { handwriting: { provider: 'test', model: 'vision-test' } }, extraLocalTools: ['mcp__qwennote__*'],
       ...(backend === 'postgres' ? { storage: 'postgres', pgDsnEnv: 'PA24_TEST_DSN' } : {}) });
-    const previousGet = f.ctx.get; f.ctx.get = name => name === 'attachments' ? { admitPromptContent: async blocks => blocks } : previousGet(name);
+    proposeSave = true;
+    f.rt.interpretRequirement = vi.fn(async (_system, args) => JSON.stringify({ save: proposeSave, quote: JSON.parse(args).message }));
+    ask = vi.fn(async ({ questions: [question] }) => ({ answers: [{ id: question.id, selected: [question.intent.approve] }] }));
+    const previousGet = f.ctx.get;
+    f.ctx.get = name => name === 'attachments' ? { admitPromptContent: async blocks => blocks }
+      : name === 'userQuestions' ? { ask } : previousGet(name);
     f.ctx.tools = { getAll: () => tools };
     await f.rt.bind(workspace); f.rt.transport = new FakeFeishuTransport('test');
     local = f.agents.get(await f.rt.openLocalSession()); binding = f.rt.snapshot().workspaceBinding;
@@ -319,6 +324,7 @@ describeStorage(`M05 资料草稿、来源、审核及行动 (%s)`, backend => {
 
   it.runIf(sqlite)('本人只要求查看或拒绝保存时不导入，重读同一选段不复制草稿，同名不同编号不合并', async () => {
     const ownerInput = text => ({ type: 'user/message', data: { id: crypto.randomUUID(), source: { kind: 'user' }, content: [{ type: 'text', text }] } });
+    proposeSave = false;
     events.push({ type: 'turn/start', data: { turn: 3 } }, ownerInput('仅查看，不要保存'));
     await observe();
     await expect(f.rt.notesTool({ ...input, instruction: '仅查看，不要保存' }, local)).rejects.toThrow('明确要求');
@@ -332,6 +338,8 @@ describeStorage(`M05 资料草稿、来源、审核及行动 (%s)`, backend => {
     }
     await expect(f.rt.notesTool({ action: 'queue' }, { id: 'old-workspace', session: { header: { cwd: 'elsewhere' } } })).rejects.toThrow('工作区');
     expect((await f.rt.materialSnapshot({ workspaceBinding: binding, query: input.title })).matched).toBe(0);
+    expect(ask).not.toHaveBeenCalled();
+    proposeSave = true;
     events.push(ownerInput(instruction));
     const first = await f.rt.notesTool(input, local);
     const material = (await detail(first.noteId)).material;
@@ -353,6 +361,33 @@ describeStorage(`M05 资料草稿、来源、审核及行动 (%s)`, backend => {
     const remaining = await f.rt.materialSnapshot({ workspaceBinding: binding, query: input.title });
     expect(remaining).toMatchObject({ matched: 1, total: 2 });
     expect(remaining.items.map(row => row.id)).toEqual([second.noteId]);
+  });
+
+  it.runIf(sqlite)('听记按官方本人选项核对，拒绝、取消、修改权限均不保存', async () => {
+    events.push({ type: 'turn/start', data: { turn: 3 } },
+      { type: 'user/message', data: { id: 'owner-input', source: { kind: 'user' }, content: [{ type: 'text', text: instruction }] } });
+    await observe();
+    ask.mockImplementationOnce(async ({ agent, questions: [question] }) => {
+      expect(agent).toBe(local);
+      expect(question).toMatchObject({ intent: { kind: 'approval', reject: '取消' } });
+      expect(question.detail).toContain(sourceText);
+      expect((await f.rt.materialSnapshot({ workspaceBinding: binding, query: input.title })).matched).toBe(0);
+      return { answers: [{ id: question.id, selected: [question.intent.reject] }] };
+    });
+    await expect(f.rt.notesTool(input, local)).rejects.toThrow('未确认');
+    const stop = new AbortController();
+    ask.mockImplementationOnce(async ({ questions: [question] }) => {
+      stop.abort();
+      return { answers: [{ id: question.id, selected: [question.intent.approve] }] };
+    });
+    await expect(f.rt.notesTool(input, local, stop.signal)).rejects.toThrow();
+    ask.mockImplementationOnce(async ({ questions: [question] }) => {
+      await f.rt.workspacePreferences.update({ extraLocalTools: [] }, binding);
+      return { answers: [{ id: question.id, selected: [question.intent.approve] }] };
+    });
+    await expect(f.rt.notesTool(input, local)).rejects.toThrow(/读取|听记/);
+    expect((await f.rt.materialSnapshot({ workspaceBinding: binding, query: input.title })).matched).toBe(0);
+    expect(f.rt.interpretRequirement.mock.calls.every(([, args]) => !args.includes(sourceText))).toBe(true);
   });
 
   it.runIf(backend === 'sqlite')('后续读取逐份核验，撤权、换号、正文变化或失败不得复用旧证据', async () => {

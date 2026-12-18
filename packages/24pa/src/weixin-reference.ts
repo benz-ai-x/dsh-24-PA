@@ -12,6 +12,19 @@ import { splitWeixinText, weixinNativeId, type WeixinIdentity } from './weixin-p
  * in a task list or a platform message number is not a work number. */
 export const weixinWorkIds = (text: string) => [...new Set(text.match(/(?<![A-Za-z0-9_-])pa24-work-[A-Za-z0-9_-]+/gu))];
 
+type InterpretNumberedReply = (system: string, input: string) => Promise<string>;
+
+const NUMBERED_REPLY_INTENT = 'PA24_WEIXIN_NUMBERED_REPLY_V1. Return JSON with kind (supplement or ordinary) and quote (the complete message). Choose supplement only when the owner adds to, corrects or explicitly continues the exact work item identified by workId. Choose ordinary for independent requests, progress or status questions, control requests, mentions, quoted speech or ambiguity. Do not invent a work ID or authorize any action.';
+
+export async function numberedReplyIntent(interpret: InterpretNumberedReply, message: string,
+  work: Pick<WorkItemRow, 'id' | 'title' | 'role'>): Promise<'supplement' | 'ordinary' | 'unconfirmed'> {
+  try {
+    const value = JSON.parse(await interpret(NUMBERED_REPLY_INTENT, JSON.stringify({ message, workId: work.id, title: work.title, role: work.role })));
+    if (value?.quote === message && (value.kind === 'supplement' || value.kind === 'ordinary')) return value.kind;
+  } catch { /* Missing, interrupted or invalid model output cannot select an item. */ }
+  return 'unconfirmed';
+}
+
 export class WeixinReference {
   constructor(private readonly repos: Repos, private readonly workspaceId: string, readonly identity: WeixinIdentity) {}
 

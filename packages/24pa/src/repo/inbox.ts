@@ -30,6 +30,8 @@ export interface NewInbox {
   planTimeZone?: string;
 }
 
+export type WeixinNumberedIntent = { workId: string; revision: number; state: 'checking' | 'supplement' | 'ordinary' | 'unconfirmed' };
+
 export class InboxRepo {
   constructor(private readonly db: PaDb) {}
 
@@ -156,6 +158,26 @@ export class InboxRepo {
     );
     // UPDATE RETURNING does not itself guarantee dispatch order.
     return sqlite ? result.rows.sort((a, b) => a.receipt_order - b.receipt_order) : result.rows;
+  }
+
+  async startNumberedIntent(eventId: string, generation: string, workId: string, revision: number): Promise<boolean> {
+    if (this.db.kind !== 'sqlite') return false;
+    const intent: WeixinNumberedIntent = { workId, revision, state: 'checking' };
+    const result = await this.db.query(`update pa24.inbox set payload = json_set(payload, '$.numberedIntent', json($3))
+      where event_id = $1 and source = 'weixin' and binding_generation = $2 and status = 'processing'
+        and json_type(payload, '$.replyTo') = 'null' and json_type(payload, '$.numberedIntent') is null`,
+    [eventId, generation, JSON.stringify(intent)]);
+    return result.rowCount === 1;
+  }
+
+  async finishNumberedIntent(eventId: string, generation: string, intent: Omit<WeixinNumberedIntent, 'state'> &
+    { state: Exclude<WeixinNumberedIntent['state'], 'checking'> }): Promise<boolean> {
+    if (this.db.kind !== 'sqlite') return false;
+    const result = await this.db.query(`update pa24.inbox set payload = json_set(payload, '$.numberedIntent', json($4))
+      where event_id = $1 and source = 'weixin' and binding_generation = $2 and status = 'processing'
+        and json_extract(payload, '$.numberedIntent.workId') = $3 and json_extract(payload, '$.numberedIntent.state') = 'checking'`,
+    [eventId, generation, intent.workId, JSON.stringify(intent)]);
+    return result.rowCount === 1;
   }
 
   /** Never regress a settled receipt if COMMIT succeeded but its reply was lost. */

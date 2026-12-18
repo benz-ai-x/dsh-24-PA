@@ -163,6 +163,10 @@ async function deliveredTodo(context: ReferenceContext, trigger: TriggerEventRow
   if (identity) {
     const wx = new WeixinReference(repos, context.workspaceId, identity);
     const messageId = payload?.replyTo;
+    const intent = payload?.numberedIntent;
+    if (messageId === null && intent !== undefined && (intent?.state !== 'supplement' || intent.workId !== item.id)) {
+      throw new Error('此消息未核验为该交办的补充，请引用已送达的待办结果。');
+    }
     const result = messageId === null ? await wx.numberedResult(item.id) : await wx.message(messageId);
     if (result?.kind !== 'result' || result.workItemId !== item.id)
       throw new Error('无法核对唯一送达的待办结果，请引用已送达的列表或重新查询后再办理。');
