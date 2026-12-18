@@ -17,7 +17,7 @@ async function start(actions = ['task_create'], selectors = {}) {
   const { rt } = f, { workspaceBinding } = rt;
   const { entry } = await installBusinessSkill(rt, { tools: ['pa24_work'], actions });
   rt.config.extraBusinessSkills = [entry.name];
-  const command = (op, args) => rt.changeTaskPlan({ op, requestId: randomUUID(), workspaceBinding, ...args });
+  const command = (op, args) => rt.taskPlans.submit({ op, requestId: randomUUID(), workspaceBinding, ...args });
   const { plan: draft } = await command('save', { title: '固定待办目标', skillId: 'managed:' + entry.id, selectors,
     timing: { type: 'daily', time: '09:00:00' }, delivery: { channel: 'none' } });
   const base = { id: draft.id, workspaceBinding };

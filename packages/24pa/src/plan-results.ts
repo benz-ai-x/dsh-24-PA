@@ -14,6 +14,7 @@ type SelectedDelivery = NonNullable<Awaited<ReturnType<Repos['planResults']['del
  * revocation may cause an error notice, so it cannot forbid that notice. */
 export class PlanResults {
   constructor(private readonly deps: { repos(): Repos<'outbox' | 'planResults'>; access: TaskPlanAccess;
+    lease?<T>(work: () => Promise<T>): Promise<T>;
     silence: { prepare(): Promise<() => Date | null>; silentUntil(): Promise<Date | null> }; binding?(): string | null;
     /** #315: where a Feishu row standing in for an undelivered WeChat result goes: the Feishu owner saved in the
      * workspace configuration, the value owner notifications use. It is a saved recipient, not an identity check:
@@ -26,7 +27,11 @@ export class PlanResults {
     if (!this.deps.fallbackTarget || !await repo.hasRedirectable()) return;
     await repo.redirect({ target: await this.deps.fallbackTarget().catch(() => null) });
   }
-  async change(input: Record<string, unknown>) {
+  change(input: Record<string, unknown>) {
+    const repair = () => this.repair(input);
+    return this.deps.lease ? this.deps.lease(repair) : repair();
+  }
+  private async repair(input: Record<string, unknown>) {
     if (typeof input.workspaceBinding !== 'string' || input.workspaceBinding !== this.deps.binding?.()) throw new Error('工作区已切换，请刷新运行记录。');
     if (typeof input.requestId !== 'string' || !/^[a-zA-Z0-9-]{16,100}$/.test(input.requestId) || input.confirm !== true) throw new Error('请确认本次投递处理。');
     if (input.op !== 'retry' && input.op !== 'review' && input.op !== 'fallback') throw new Error('投递操作无效。');

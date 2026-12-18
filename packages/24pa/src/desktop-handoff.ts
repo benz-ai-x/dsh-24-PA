@@ -2,9 +2,8 @@ import type { PaRuntime } from './runtime.js';
 import { desktopBind, desktopRead, type DesktopItem, type DesktopScope, type DesktopState } from './desktop-journal.js';
 import { assertSourceRead } from './ontology-sources.js';
 import { localDay, localInstant } from './calendar-time.js';
-import { serviceKind } from './plan-conversation.js';
+import { listMorningPlans } from './task-plan.js';
 import { preconfirmedScope } from './preconfirmed-receipts.js';
-import type { TaskPlanRow } from './repo/task-plan.js';
 import { effectiveSources, selectSource } from './source-config.js';
 import { planAuthorizationFingerprint, taskPlanFingerprint } from './task-plan-access.js';
 import { checkDesktopDependencies, checkMorningSources, DesktopActionError, desktopOperationId, desktopProof, desktopTiming, type DesktopApproval } from './desktop-work.js';
@@ -141,8 +140,7 @@ async function receipt(runtime: HandoffHost, scope: DesktopScope, item: DesktopI
 }
 
 async function ensureNoMorning(runtime: HandoffHost) {
-  const rows = await runtime.repos!.digests.listPlans() as TaskPlanRow[];
-  if (rows.some(row => !row.recycled_at && serviceKind(row) === 'morning')) {
+  if ((await listMorningPlans(runtime.repos!.digests)).length) {
     throw new DesktopActionError('已有晨报，请在定时任务核对并调整原计划。未另建，也未更换旧模板。',
       'A morning brief already exists. Adjust it in Scheduled tasks. No new plan was created and its template is unchanged.');
   }

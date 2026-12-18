@@ -2,6 +2,9 @@ import { validateSkillPackage, parseSkillMarkdown, readSkillFile, skillContract 
 import type { Repos, SkillRunRow } from './repo.js';
 import { matchesPlanDecision, matchesRun } from './plan-occurrence-evidence.js';
 import { jsonFingerprint } from './util.js';
+import { planAuthorizationScope, taskPlanFingerprint, type TaskPlanAccess } from './task-plan-access.js';
+import type { TaskPlanAuthorization } from './task-plan.js';
+import { captureBusinessReads } from './business-read-scope.js';
 
 /** Recheck the admitted version, even when a new version or plan has since
  * been published. The current on/off choice does not revoke an in-flight run. */
@@ -38,4 +41,31 @@ export async function assertPlanRun(repos: Repos<'planTriggers' | 'skills' | 'ta
     if (!version || version.skill_id !== run.skill_id || version.package_data.hash !== pkg.hash)
       throw new Error('计划的受管 Skill 版本无法核实。');
   }
+}
+
+/** Keep a failed authorization block tied to the original approved scope. */
+export async function verifyPlanExecution(repos: Repos<'planTriggers' | 'skills' | 'taskPlans' | 'workItems' | 'skillRuns'>,
+  access: TaskPlanAccess, run: SkillRunRow, sqlite: { cwd: string; session: string | null } | null): Promise<void> {
+  const { id, authorization } = run.snapshot.plan!;
+  if (sqlite) await assertPlanRun(repos, run, sqlite.cwd, sqlite.session);
+  try {
+    const prior = sqlite ? (await repos.skillRuns.get(run.id))?.read_scope : undefined;
+    await access.verifyForRun(authorization, prior);
+  } catch (error) {
+    const plan = await repos.taskPlans.get(id);
+    if (plan?.task_authorization && readWriteScope(plan.task_authorization) === readWriteScope(authorization)) {
+      await repos.taskPlans.block(id, { key: 'preflight', kind: 'authorization', reason: (error as Error).message }, plan.revision);
+    }
+    throw error;
+  }
+}
+function readWriteScope(authorization: TaskPlanAuthorization): string {
+  const { targets, readTargets, delivery } = planAuthorizationScope(authorization);
+  return taskPlanFingerprint([targets, readTargets, delivery]);
+}
+
+export function capturePlanReads<T>(repos: Repos<'skillRuns'>, access: TaskPlanAccess, run: SkillRunRow | undefined,
+  work: () => Promise<T>): Promise<T> {
+  if (!run?.snapshot.plan) return work();
+  return captureBusinessReads(work, scope => repos.skillRuns.recordReadScope(run.id, scope), access.readLimit(run.snapshot.plan.authorization));
 }

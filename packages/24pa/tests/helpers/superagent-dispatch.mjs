@@ -76,7 +76,7 @@ export async function managedSkill(db, { displayName = '到期待办', ...option
 /** The same, as an owner installs one from the Skill page: through the plugin's own command, so that what
  * the plugin keeps of the catalog follows. */
 export async function installBusinessSkill(rt, { displayName = '到期待办', ...options } = {}) {
-  const command = payload => rt.changeSkill({ requestId: randomUUID(), workspaceBinding: rt.workspaceBinding, ...payload });
+  const command = payload => rt.workspaceSkills.change({ requestId: randomUUID(), workspaceBinding: rt.workspaceBinding, ...payload });
   const markdown = managedSkillMarkdown(options);
   const created = (await command({ op: 'save', displayName, markdown })).entry;
   const entry = (await command({ op: 'publish', id: `managed:${created.id}`, expectedRevision: created.revision, confirm: true })).entry;

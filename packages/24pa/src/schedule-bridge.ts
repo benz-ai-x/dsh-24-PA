@@ -1,5 +1,5 @@
 import { nativeTiming } from './plan-time.js';
-import type { NativeScheduleService } from './host.js';
+import type { DshContext, NativeScheduleService } from './host.js';
 
 type AnySchedule = Record<string, any>;
 
@@ -35,5 +35,20 @@ export function bridgeScheduleService(service: AnySchedule): NativeScheduleServi
         code: missed ? result.code : undefined };
     },
     ...(service.catalog ? { catalog: async () => (await service.catalog()).map((row: AnySchedule) => entry(row)) } : {}),
+  };
+}
+
+/** Native entries outlive the execution lease under which they are edited. */
+export function detachedSchedule(host: DshContext, execution: { detached<T>(work: () => T): T }): NativeScheduleService | null {
+  const service = host.get('schedule') as NativeScheduleService | null;
+  if (!service || typeof service.create !== 'function') return null;
+  const bridged = bridgeScheduleService(service as unknown as Record<string, unknown>);
+  const { update, catalog } = bridged;
+  return {
+    create: (...args) => execution.detached(() => bridged.create(...args)),
+    delete: request => execution.detached(() => bridged.delete(request)),
+    history: request => execution.detached(() => bridged.history(request)),
+    ...(update ? { update: (request: Parameters<typeof update>[0]) => execution.detached(() => update.call(bridged, request)) } : {}),
+    ...(catalog ? { catalog: () => execution.detached(() => catalog.call(bridged)) } : {}),
   };
 }

@@ -31,7 +31,7 @@ const fingerprintOf = async (f, id) => deliveryFingerprint(await rowOf(f, id));
 /** Puts a result row in the state a case starts from: the business result stands, only its delivery's outcome changes. */
 const deliveredAs = (f, id, outcome) => f.rows('update pa24.outbox set status = $2, message_id = $3, acceptance = $4, attempts = $5, revision = revision + 1 where id = $1',
   [id, outcome.status, outcome.messageId ?? null, outcome.acceptance ? JSON.stringify(outcome.acceptance) : null, outcome.attempts ?? 0]);
-const change = (f, input) => f.rt.changePlanDelivery({ requestId: randomUUID(), confirm: true, workspaceBinding: f.rt.workspaceBinding, ...input });
+const change = (f, input) => f.rt.planResults.change({ requestId: randomUUID(), confirm: true, workspaceBinding: f.rt.workspaceBinding, ...input });
 const retry = async (f, runId, id) => change(f, { op: 'retry', runId, outboxId: id, fingerprint: await fingerprintOf(f, id) });
 /** A review carries the row as it stands when it is asked for. */
 const reviewOf = async (f, runId, id, outcome, evidence, messageId) =>

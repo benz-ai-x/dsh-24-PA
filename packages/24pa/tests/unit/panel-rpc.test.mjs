@@ -3,12 +3,12 @@
 // guard that only checked the table contains its own strings).
 import { describe, expect, it } from 'vitest';
 import { fixture } from '../helpers/runtime.mjs';
+import { DigestPlanCommands } from '../../lib/digest-plans.js';
 import { PANEL_RPC, action, registerPanel } from '../../lib/panel.js';
 
 const fakeRuntime = overrides => ({
   reloadWorkspace: async () => ({}),
   updateWorkspaceConfig: async () => ({}),
-  digestRunNow: async planId => ({ planId }),
   ttsProbe: async () => ({ ok: true }),
   ...overrides,
 });
@@ -41,9 +41,11 @@ describe('面板动作注册表（arch-2 seam 直测）', () => {
     await expect(action(fakeRuntime(), { type: PANEL_RPC.actions.roleRegister })).rejects.toThrow(/缺少角色定义/);
   });
 
-  it('payload 经 handler 传达到 runtime（空 planId 如实转发）', async () => {
+  it('旧简报动作校验绑定后将空 planId 如实传给执行服务', async () => {
     const calls = [];
-    const rt = fakeRuntime({ digestRunNow: async planId => { calls.push(planId); return {}; } });
+    const digestCommands = new DigestPlanCommands({ digestRunNow: async planId => { calls.push(planId); return {}; } },
+      { lease: work => work(), assertBinding: value => expect(value).toBe('current') });
+    const rt = fakeRuntime({ digestCommands });
     await action(rt, { type: PANEL_RPC.actions.digestRunNow, workspaceBinding: 'current' });
     expect(calls).toEqual(['']);
   });
@@ -52,14 +54,37 @@ describe('面板动作注册表（arch-2 seam 直测）', () => {
     const f = await fixture();
     try {
       await f.rt.bind(await f.workspace('one', { storage: 'sqlite' }));
-      const { workspaceBinding } = await f.rt.digestPlans();
+      const { workspaceBinding } = await f.rt.digestCatalog.list();
       await f.rt.bind(await f.workspace('two', { storage: 'sqlite' }));
-      await expect(f.rt.digestPlans(workspaceBinding)).rejects.toThrow(/工作区已切换/);
+      await expect(f.rt.digestCatalog.list(workspaceBinding)).rejects.toThrow(/工作区已切换/);
       const { digestRunNow, digestReschedule, digestSetSkill, digestSetVoice } = PANEL_RPC.actions;
       for (const type of [digestRunNow, digestReschedule, digestSetSkill, digestSetVoice]) {
         await expect(action(f.rt, { type, planId: 'morning' })).rejects.toThrow(/缺少工作区绑定/);
         await expect(action(f.rt, { type, planId: 'morning', workspaceBinding })).rejects.toThrow(/工作区已切换/);
       }
+    } finally { await f.cleanup(); }
+  });
+
+  it('未挂载原生调度也能从面板读到各自的旧简报和新晨报', async () => {
+    const f = await fixture();
+    try {
+      await f.rt.bind(await f.workspace('digest-catalog', { storage: 'sqlite' }));
+      const workspaceBinding = f.rt.workspaceBinding;
+      const original = await f.rt.repos.digests.insertPlan({ id: 'legacy-brief', kind: 'morning', title: '固定模板晨报',
+        schedule_id: null, session_id: f.rt.accessSessionId, schedule_spec: {}, status: 'paused', last_window: null,
+        voice: false, skill: 'digest-morning' });
+      const draft = await f.rt.taskPlans.draft({ workspaceBinding, preset: 'morning' });
+      const { plan } = await f.rt.taskPlans.submit({ ...draft.form, op: 'save', workspaceBinding, requestId: 'save-original-morning' });
+      let route;
+      registerPanel({ effect: setup => setup(), connection: { fetch: { register: value => { route = value; } } } }, f.rt);
+      const request = new Request('http://localhost/api/24pa', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ endpoint: PANEL_RPC.endpoints.digests, payload: { workspaceBinding } }) });
+      const response = await (await route.fetch(request)).json();
+      expect(response).toMatchObject({ ok: true, value: { workspaceBinding, plans: [
+        { planId: original.id, managed: false, status: 'paused', skill: 'digest-morning' },
+        { planId: plan.id, managed: true, status: 'paused', skill: 'daily-planning' },
+      ] } });
+      expect(await f.rt.repos.digests.getPlan(original.id)).toEqual(original);
     } finally { await f.cleanup(); }
   });
 

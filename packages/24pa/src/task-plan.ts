@@ -5,6 +5,8 @@ import type { SourceTarget, SourceCapability } from './source-registry.js';
 import type { SourceSelector } from './source-config.js';
 import { Temporal } from '@js-temporal/polyfill';
 import type { WeixinIdentity } from './weixin-protocol.js';
+import type { TaskPlanRow } from './repo/task-plan.js';
+import type { Repos } from './repo.js';
 
 export type TaskPlanDestination = { target: string; identityKey: string; connectionHash: string } &
   ({ channel: 'feishu' | 'wecom' } | ({ channel: 'weixin' } & WeixinIdentity));
@@ -126,4 +128,15 @@ export function taskPlanDraft(input: Record<string, unknown>, defaultTimeZone: s
       ...(mode === 'changed' ? ['仅变化比较完整结果正文；时间戳等正文变化也会计入。'] : []),
       '保存为暂停不触发运行；启用前须核验本计划的权限、业务目标和投递对象。',
     ] };
+}
+
+export function serviceKind(row: TaskPlanRow) {
+  if (row.schedule_spec?.at && ['morning', 'evening', 'weekly', 'once'].includes(row.kind)) return 'once';
+  if (!row.task_config) return row.kind;
+  return ({ 'daily-planning': 'morning', 'digest-morning': 'morning', 'daily-review': 'evening', 'digest-evening': 'evening', 'digest-weekly': 'weekly' })[row.skill];
+}
+
+/** Read existing morning briefs without preparing a run or changing legacy plans. */
+export async function listMorningPlans(digests: Repos<'digests'>['digests']): Promise<TaskPlanRow[]> {
+  return (await digests.listPlans() as TaskPlanRow[]).filter(row => !row.recycled_at && serviceKind(row) === 'morning');
 }

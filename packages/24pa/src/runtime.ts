@@ -22,20 +22,21 @@ import { sessionUntouched } from './launch-recovery.js';
 import { ROLE_TOOLS, agentToolNames } from './local-tool-access.js';
 import { directChild } from './subagent-access.js';
 import type { BusinessToolPolicy } from './business-tool-scope.js';
-import { TaskPlanAccess, taskPlanFingerprint, planAuthorizationScope, itemReadAllowed } from './task-plan-access.js';
+import { TaskPlanAccess, taskPlanFingerprint, itemReadAllowed } from './task-plan-access.js';
 import { MORNING_APPLICATION } from './skill-app-draft.js';
-import { assertPlanRun } from './plan-run-access.js';
-import { bridgeScheduleService } from './schedule-bridge.js';
+import { capturePlanReads, verifyPlanExecution } from './plan-run-access.js';
+import { detachedSchedule } from './schedule-bridge.js';
+import { DigestPlanCatalog, DigestPlanCommands } from './digest-plans.js';
 import { TaskPlanService } from './task-plan-service.js';
 import { SkillApplications } from './skill-applications.js';
 import { projectMeeting } from './project-meeting.js';
 import { ProjectConversation, reviewProject } from './project-conversation.js';
 import { SetupConversation } from './setup-conversation.js';
-import { PlanConversation, WeixinPlanRefusal, serviceKind, weixinPlanAllowed } from './plan-conversation.js';
+import { PlanConversation, WeixinPlanRefusal, weixinPlanAllowed } from './plan-conversation.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
 import { TaskPlanEngine } from './task-plan-engine.js';
 import { PlanResults } from './plan-results.js';
-import type { TaskPlanAuthorization } from './task-plan.js';
+import { serviceKind, type TaskPlanAuthorization } from './task-plan.js';
 import type { RunInput } from './skill-run-host.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { assertLiveWorkspace } from './backup.js';
@@ -45,7 +46,6 @@ import { ConnectionHealth, type HealthScope } from './connection-health.js';
 import { ConnectionTests } from './connection-tests.js';
 import { redactDiagnostic } from './diagnostic-redaction.js';
 import type { HealthState, HealthIdentity, HealthIdentityRow } from './repo/health.js';
-import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 
 /** Whether a configuration switches the Feishu channel on: sources are verified and used in Feishu mode only. */
@@ -56,7 +56,7 @@ const SKILL_SOURCED_PERSONA_PLACEHOLDER = '职责、完成标准与边界经任�
 import { createRequire } from 'node:module';
 import { link, lstat, mkdir, mkdtemp, readdir, realpath, rmdir, stat, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, NativeScheduleService, SessionTitleService, AgentRegistry, ProfileContextService } from './host.js';
+import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, SessionTitleService, AgentRegistry, ProfileContextService } from './host.js';
 import { draftDefaults, quietUntil } from './preferences.js';
 import { ApplicationSamples, sampleHistory } from './application-sample.js';
 import { installationHost, inspectComponents } from './installation.js';
@@ -79,14 +79,14 @@ import { WorkerRuns } from './worker-runs.js';
 import { WorkItemLifecycle, type WorkEnd } from './work-item-lifecycle.js';
 import { WorkCompletionHistory, workExecutionContent, dispatchedResult, isWorkExecutionInput, recoverInputMarker, neverRan, type WorkCompletion } from './work-completion.js';
 import { enqueueOutbox } from './repo/outbox.js';
-import { createRepos, type Repos, type WorkItemRow, type CalendarEventRow, type NewOutbox, type SkillRunRow, type TriggerEventRow } from './repo.js';
+import { createRepos, type Repos, type WorkItemRow, type CalendarEventRow, type NewOutbox, type TriggerEventRow } from './repo.js';
 import { recoverWeixinReply } from './weixin-recovery.js';
 import { RoutingEntry, leadRequestId } from './routing-entry.js';
 import { RoutingTools, roleGrant, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
 import { RunAdmission, type LaunchIntent, type LaunchOutcome, type LaunchRead, LAUNCH_GAPS, DEFAULT_START_AGAIN_DELAY_MS, isCurrentLaunch, isWaitingForLaunch } from './run-admission.js';
 import { launchWaitingWords } from './repo/work-item-state.js';
 import type { Pa24Events } from './host-events.js';
-import { PILOT_ROUTER_ENTRY_TEXT, ROUTER_ENTRY_SECTION, dispatchableExecutors, type DispatchableSkill } from './prompts.js';
+import { PILOT_ROUTER_ENTRY_TEXT, ROUTER_ENTRY_SECTION, dispatchableExecutors } from './prompts.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
 import { dispatchBasis } from './dispatch-basis.js';
 import { todoCompletion, todoGrant, todoPending, todoReference, todoResult, todoScopeQuestion } from './todo-reference.js';
@@ -103,7 +103,7 @@ import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, isPilot
 import { WorkAttach, pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
 import { WorkHandback } from './work-handback.js';
 import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
-import { captureBusinessReads, IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
+import { IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
 import { template, ConfigError, validateConfig, QWENNOTE_TOOL_PREFIX, QWENNOTE_TOOL_WILDCARD, VOLC_TTS_VOICES, requiredNoteParent, type PaConfig } from './config.js';
 import { appEvidence, appTools, checkWecomService } from './application-links.js';
@@ -134,9 +134,8 @@ import { calendarReadMetadata, hasCalendarReturn, planReadMetadata, RunHistory }
 import { WaitingFollowups } from './waiting-followups.js';
 import { TaskTemplates } from './task-templates.js';
 import { TaskLifecycle, taskFingerprint } from './task-lifecycle.js';
-import { assertToolDeclaration, type ResolvedTaskSkill, SkillCatalog, DEFAULT_PENDING_REMIND_TEMPLATE } from './skills.js';
-import { SkillManagement } from './skill-management.js';
-import { SkillPackages } from './skill-packages.js';
+import { assertToolDeclaration, type ResolvedTaskSkill, DEFAULT_PENDING_REMIND_TEMPLATE } from './skills.js';
+import { WorkspaceSkills } from './workspace-skills.js';
 import { SkillRuns, businessSkillByName } from './skill-runs.js';
 import { SourceRegistry, type SourceTarget } from './source-registry.js';
 import type { ObservedSourceItem } from './repo/source-projection.js';
@@ -151,8 +150,7 @@ import { SourceCalendarWrites } from './source-calendar-writes.js';
 import { OperationReceipts } from './operation-receipts.js';
 import { effectiveSources, sourceConfigurationFingerprint, sourceScopeFingerprint, SourceError, SourcePreparationError } from './source-config.js';
 import { legacyContinuationEvidence, type LegacyEvidence } from './legacy-work-evidence.js';
-import { skillContract, skillHash, readSkillFile } from './skill-package.js';
-import { skillRequirements } from './skill-requirements.js';
+import { skillHash, readSkillFile } from './skill-package.js';
 import { FeishuChannels } from './feishu-channels.js';
 import { text, nowIso, isoDate, eventFingerprint, hash, platformMessageKey } from './util.js';
 import { localDay, localInstant } from './calendar-time.js';
@@ -177,16 +175,6 @@ import {
   type NoteCandidate,
 } from './handwriting.js';
 import type { NoteRow } from './repo.js';
-
-/** dsh-skill 未挂载时 ctx.skills 是 cordis 惰性服务 getter（读即抛「without
- * inject」），防御性探测必须 try/catch 而非可选链。 */
-function hostSkillRegistry(ctx: DshContext): ConstructorParameters<typeof SkillCatalog>[0] {
-  try {
-    return (ctx as unknown as { skills?: ConstructorParameters<typeof SkillCatalog>[0] }).skills ?? null;
-  } catch {
-    return null;
-  }
-}
 
 const textOf = (content: readonly ContentBlock[] | undefined): string =>
   (content || []).filter(b => b.type === 'text').map(b => String(b.text ?? '')).join('\n').trim();
@@ -497,7 +485,7 @@ export class PaRuntime {
    *  behind a deep module; the runtime keeps role bindings and tick loops. */
   private readonly handwriting: HandwritingPipeline = new HandwritingPipeline({
     ownerNotification: (key, body) => this.ownerNotification(key, body),
-    skillParams: name => this.skillCatalog.params(name),
+    skillParams: name => this.workspaceSkills.catalog.params(name),
     ...this.channelContext, external: this.externalOperations,
     cli: this.channelCli('lark'),
     transport: () => this.transport,
@@ -775,10 +763,7 @@ export class PaRuntime {
     gate: this.gate,
   });
 
-  /** F40（spec 2.11）：任务 skill 目录——构造器里接宿主 registry 并注册内置件。 */
-  private readonly skillCatalog: SkillCatalog;
-  readonly skillManagement: SkillManagement;
-  readonly skillPackages: SkillPackages;
+  readonly workspaceSkills: WorkspaceSkills;
   readonly skillRuns: SkillRuns;
   readonly taskPlans: TaskPlanService;
   readonly applications: SkillApplications;
@@ -984,7 +969,7 @@ export class PaRuntime {
   }
   readonly runHistory: RunHistory;
   readonly planEngine: TaskPlanEngine;
-  private readonly planResults: PlanResults;
+  readonly planResults: PlanResults;
 
   /** Recurring-digest & daily-planning service (F32): plans/build/render/
    *  delivery; F19 voice + F40/F41 skill tracks extend here. The runtime
@@ -1037,7 +1022,7 @@ export class PaRuntime {
     startedAt: () => this.startedAt,
     reviewQueueCount: async () => Number(((await this.reviewQueue()) as { count?: number }).count ?? 0),
     memory: () => this.memory,
-    nativeSchedule: () => this.nativeSchedule(),
+    nativeSchedule: () => detachedSchedule(this.ctx, this.executions),
     planChangesAvailable: () => !this.closed && !this.workspaceChanging,
     syncCalendarWindow: (calendarId, from, to) => this.syncCalendarWindow(calendarId, from, to),
     queryCalendar: args => this.sourceCalendar.all(args),
@@ -1049,45 +1034,16 @@ export class PaRuntime {
     inspectNoteTrust: (noteId, versionId) => this.handwriting.inspectTrust(noteId, versionId),
     ownerNotification: (key, report) => this.ownerNotification(key, report),
     waitingFollowups: () => this.waitingFollowups,
-    skillCatalog: () => this.skillCatalog,
+    skillCatalog: () => this.workspaceSkills.catalog,
   });
 
-  /** Panel surface (digest.supervise action): stable runtime face (F32). */
-  async superviseDigests(graceMs?: number): Promise<unknown> {
-    return this.executions.run(() => this.digest.superviseDigests(graceMs));
-  }
-
-  async digestPlans(expected?: unknown) {
-    return this.executions.run(async () => {
-      if (expected !== undefined) this.assertWorkspaceBinding(typeof expected === 'string' ? expected : null);
-      const digest = this.repos ? await this.digest.digestList() : { plans: [] };
-      return { ...digest, skills: await this.skillCatalog.list(), workspaceBinding: this.workspaceBinding };
-    });
-  }
-
-  /** Existing plugin calls have no binding argument. The panel must supply one. */
-  private changeDigest(expected: string | undefined, work: () => Promise<unknown>): Promise<unknown> {
-    return this.executions.run(() => {
-      if (expected !== undefined) this.assertWorkspaceBinding(expected);
-      return work();
-    });
-  }
-
-  digestReschedule(args: Record<string, unknown>, expected?: string) {
-    return this.changeDigest(expected, () => this.digest.digestControl({ ...args, op: 'adjust' }));
-  }
-
-  digestSetSkill(args: Record<string, unknown>, expected?: string) {
-    return this.changeDigest(expected, () => this.digest.digestControl({ ...args, op: 'skill' }));
-  }
-
-  digestSetVoice(args: Record<string, unknown>, expected?: string) {
-    return this.changeDigest(expected, () => this.digest.digestControl({ ...args, op: 'voice', voice: args.voice !== false }));
-  }
-
-  digestRunNow(planId: string, expected?: string) {
-    return this.changeDigest(expected, () => this.digest.digestRunNow(planId));
-  }
+  readonly digestCatalog = new DigestPlanCatalog({
+    repos: () => this.repos, skills: () => this.workspaceSkills.catalog.list(),
+    binding: () => this.workspaceBinding, assertBinding: expected => this.assertWorkspaceBinding(expected),
+  });
+  readonly digestCommands = new DigestPlanCommands(this.digest, {
+    lease: work => this.executions.run(work), assertBinding: expected => this.assertWorkspaceBinding(expected),
+  });
 
   /** 最近一次 tts.probe 结果（健康面只读缓存，不做子进程探测）。 */
   private ttsProbeCache: { at: string; result: TtsReadiness } | null = null;
@@ -1120,62 +1076,13 @@ export class PaRuntime {
           binding: this.workspaceBinding, repo: this.repos.weixin, outbox: this.repos.outbox } : null,
       available: () => !this.closed && !this.workspaceChanging,
       execute: work => this.executions.detached(() => this.executions.run(work)), received: () => this.kickDispatcher() });
-    this.skillPackages = new SkillPackages({
-      context: () => this.workspace && this.workspaceBinding && this.repos?.skills
-        ? { cwd: this.workspace.statePath, binding: this.workspaceBinding, repo: this.repos.skills } : null,
-      registry: hostSkillRegistry(ctx),
-      plans: () => this.repos ? this.repos.digests.listPlans() : Promise.resolve([]),
-      pausePlan: async id => {
-        const plan = await this.repos!.digests.getPlan(id);
-        if (plan && (plan.status === 'active' || plan.lifecycle)) {
-          const result = await this.digest.plans.stop(id, 'paused');
-          if (result.warning) throw new Error(result.warning);
-        }
-      },
-      check: async (def, pkg) => {
-        const problems: string[] = [];
-        try {
-          const contract = skillContract(def);
-          problems.push(...await skillRequirements(def, pkg));
-          if (def.metadata?.track === 'template') this.digest.checkTemplate(def);
-          if (def.metadata?.track !== undefined && !['agent', 'template'].includes(String(def.metadata.track))) problems.push('执行轨须为 agent 或 template。');
-          if (def.metadata?.track !== 'template' && !['worker-persona', 'setup'].includes(String(def.metadata?.kind)) && !contract) problems.push('启用任务前请填写参数、预期结果和完成标准（metadata.pa24）。');
-          if (contract?.mode === 'business') assertToolDeclaration(def.metadata, ['pa24_work', 'pa24_memory', 'pa24_run'], def.name);
-          if (contract?.mode === 'local') {
-            if (Array.isArray(def.metadata?.tools) && def.metadata.tools.includes('ask_user_question')) problems.push('受管 Skill 的等待请声明并使用 pa24_run，不使用临时的 ask_user_question；这样补充、重启和计时始终归原运行。');
-            const sessionId = await this.openLocalSession();
-            const resolved = await this.ctx.sessionController.resolveAgent(sessionId);
-            if ('error' in resolved) throw resolved.error;
-            const tools = agentToolNames(resolved.agent);
-            assertToolDeclaration(def.metadata, tools, def.name);
-          }
-        } catch (error) { problems.push((error as Error).message); }
-        return problems;
-      },
-    });
-    this.skillCatalog = new SkillCatalog(hostSkillRegistry(ctx), () => this.workspace?.statePath ?? null, file => {
-      try {
-        // F43：随包指南单一来源；读失败＝不注册该向导 skill（安全降级）。
-        return readFileSync(new URL(`../${file}`, import.meta.url), 'utf8') ?? null;
-      } catch {
-        return null;
-      }
-    }, name => this.skillPackages.resolveName(name));
-    this.skillCatalog.registerBuiltins();
-    this.skillManagement = new SkillManagement({
-      registry: hostSkillRegistry(ctx),
-      builtins: () => this.skillCatalog.builtinAll(),
-      context: () => ({
-        cwd: this.workspace?.statePath ?? null,
-        binding: this.workspaceBinding,
-        enabled: this.config?.enabledWorkers.includes('skill') ?? false,
-        allowed: this.config?.extraBusinessSkills ?? [],
-      }),
-      plans: () => this.repos ? this.repos.digests.listPlans() : Promise.resolve([]),
-      packages: this.skillPackages,
+    this.workspaceSkills = new WorkspaceSkills({
+      host: ctx, repos: () => this.repos, workspace: () => this.workspace,
+      binding: () => this.workspaceBinding, config: () => this.config,
+      digest: this.digest, localSession: () => this.openLocalSession(), lease: work => this.executions.run(work),
     });
     this.skillRuns = new SkillRuns({
-      budget: this.modelBudgets, host: ctx, packages: this.skillPackages, management: this.skillManagement,
+      budget: this.modelBudgets, host: ctx, packages: this.workspaceSkills.packages, management: this.workspaceSkills.management,
       maxWorkers: () => this.config?.maxWorkers ?? 2,
       context: () => this.workspace && this.workspaceBinding && this.repos
         ? { cwd: this.workspace.statePath, binding: this.workspaceBinding, repos: this.repos, registry: this.sourceRegistry } : null,
@@ -1189,21 +1096,8 @@ export class PaRuntime {
       },
       permissionHash: authorization => this.skillPermissionHash(authorization),
       authorizePlan: (configuration, skill, previous) => this.taskPlanAccess.authorize(configuration, skill, previous),
-      verifyPlan: async run => {
-        const authorization = run.snapshot.plan!.authorization;
-        if (this.dbRef.kind === 'sqlite') await assertPlanRun(this.repos!, run, this.workspace!.statePath, this.accessSessionId);
-        try {
-          const prior = this.dbRef.kind === 'sqlite' ? (await this.repos!.skillRuns.get(run.id))?.read_scope : undefined;
-          await this.taskPlanAccess.verifyForRun(authorization, prior);
-        } catch (error) {
-          const plan = await this.repos!.taskPlans.get(run.snapshot.plan!.id);
-          const old = planAuthorizationScope(run.snapshot.plan!.authorization), current = plan?.task_authorization && planAuthorizationScope(plan.task_authorization);
-          if (plan && current && taskPlanFingerprint([current.targets, current.readTargets, current.delivery]) === taskPlanFingerprint([old.targets, old.readTargets, old.delivery])) {
-            await this.repos!.taskPlans.block(plan.id, { key: 'preflight', kind: 'authorization', reason: (error as Error).message }, plan.revision);
-          }
-          throw error;
-        }
-      },
+      verifyPlan: run => verifyPlanExecution(this.repos!, this.taskPlanAccess, run, this.dbRef.kind === 'sqlite'
+        ? { cwd: this.workspace!.statePath, session: this.accessSessionId } : null),
       checkBusiness: (name, actions) => {
         if (!this.config?.enabledWorkers.includes('skill') || !this.config.extraBusinessSkills.includes(name)) throw new Error('此 Skill 的业务 Worker 或工作区放行范围尚未启用。');
         for (const action of actions) this.skillBusinessAction(action);
@@ -1215,7 +1109,7 @@ export class PaRuntime {
         this.trackWorkItem(executing);
         return this.startWorker(executing, content, run.snapshot.plan ? 'caller' : 'parent');
       },
-      template: (def, parameters, run) => this.capturePlanReads(run, () => this.digest.manualTemplate(def, parameters, run?.snapshot.plan)),
+      template: (def, parameters, run) => capturePlanReads(this.repos!, this.taskPlanAccess, run, () => this.digest.manualTemplate(def, parameters, run?.snapshot.plan)),
       checkTemplate: def => this.digest.checkTemplate(def),
       lease: work => this.executions.run(work), control: work => this.executions.control(work), detached: work => this.executions.detached(work),
       diagnostic: (id, phase, error) => this.runHistory.capture(id, phase, error),
@@ -1234,8 +1128,10 @@ export class PaRuntime {
           configurationKey: taskPlanFingerprint([this.planConversationAuthority(), this.sourceConnectionHash(this.config.notifyChannel)]) },
         newPlanChannel: this.config.preferences?.notify,
         deliveryChannel: this.config.notifyChannel === 'wecom' ? 'wecom' as const : this.config.ownerOpenId ? 'feishu' as const : 'none' as const } : null;
-    this.taskPlans = new TaskPlanService({ context: planContext, skills: this.skillRuns, management: this.skillManagement,
-      lifecycle: this.digest.plans, access: this.taskPlanAccess, gate: this.gate });
+    this.planEngine = new TaskPlanEngine({ context: planContext, skills: this.skillRuns, access: this.taskPlanAccess,
+      permissionHash: authorization => this.skillPermissionHash(authorization) });
+    this.taskPlans = new TaskPlanService({ context: planContext, skills: this.skillRuns, management: this.workspaceSkills.management,
+      lifecycle: this.digest.plans, access: this.taskPlanAccess, gate: this.gate, engine: this.planEngine, lease: work => this.executions.run(work) });
     const model = requirementModel(ctx, () => this.repos && this.workspaceBinding && this.config
       ? { repos:this.repos, binding:this.workspaceBinding, config:this.config } : null);
     this.interpretRequirement = (system, input) => model(system, input, this.lifetime.signal);
@@ -1246,8 +1142,8 @@ export class PaRuntime {
       context: () => this.repos && this.workspaceBinding && this.config
         ? { repos: this.repos, binding: this.workspaceBinding, config: this.config, permission: this.skillPermissionHash() } : null,
       lease: work => this.executions.run(work), gate: this.gate,
-      packages: this.skillPackages, management: this.skillManagement, plans: this.taskPlans, runs: this.skillRuns,
-      registry: this.sourceRegistry, calendar: this.sourceCalendar, todo: this.sourceTodo, refresh: () => this.readBusinessSkills(),
+      packages: this.workspaceSkills.packages, management: this.workspaceSkills.management, plans: this.taskPlans, runs: this.skillRuns,
+      registry: this.sourceRegistry, calendar: this.sourceCalendar, todo: this.sourceTodo, refresh: () => this.workspaceSkills.refreshDispatchable(),
     });
     this.planConversation = new PlanConversation({ plans: this.taskPlans,
       guidedMorning: (id, sessionId) => this.setupConversation.guidedMorning(id, sessionId),
@@ -1262,15 +1158,13 @@ export class PaRuntime {
       businessResult: row => this.remotePlanResult(row),
       legacyBuiltin: async name => {
         if (!['digest-morning', 'digest-evening', 'digest-weekly'].includes(name)) return false;
-        try { return (await this.skillCatalog.resolve(name, ['pa24_work', 'pa24_memory'])).source === 'builtin'; }
+        try { return (await this.workspaceSkills.catalog.resolve(name, ['pa24_work', 'pa24_memory'])).source === 'builtin'; }
         catch { return false; }
       },
       customPreview: input => this.digest.customPlanPreview(input, planContext()?.legacyDelivery),
       customCreate: (input, fingerprint) => this.digest.customPlanCreate(input, planContext()?.legacyDelivery, fingerprint),
       ownerInput: item => this.adoptedOwnerInput(item), legacyControl: input => this.digest.digestControl(input), gate: this.gate });
-    this.planEngine = new TaskPlanEngine({ context: planContext, skills: this.skillRuns, access: this.taskPlanAccess,
-      permissionHash: authorization => this.skillPermissionHash(authorization) });
-    this.planResults = new PlanResults({ repos: () => this.repos!, access: this.taskPlanAccess,
+    this.planResults = new PlanResults({ repos: () => this.repos!, lease: work => this.executions.run(work), access: this.taskPlanAccess,
       silence: { prepare: () => this.prepareSilence(), silentUntil: () => this.silencePolicy.silentUntil() }, binding: () => this.workspaceBinding,
       // #315: a stand-in row goes to the configured Feishu owner, the recipient `ownerNotification` uses;
       // the row's own pre-send check resolves the live identity.
@@ -1289,13 +1183,6 @@ export class PaRuntime {
     return skillHash(JSON.stringify(this.config ? [this.config.ownerOpenId, this.config.mode, this.config.larkProfile,
       authorization ? [] : this.config.extraLocalTools, this.config.enabledWorkers, this.config.extraBusinessSkills,
       ...(authorization ? [] : [this.config.calendarChannel, this.config.todoChannel])] : null));
-  }
-
-  private capturePlanReads<T>(run: SkillRunRow | undefined, work: () => Promise<T>): Promise<T> {
-    const repos = this.repos!;
-    if (!run?.snapshot.plan) return work();
-    const allowed = this.taskPlanAccess.readLimit(run.snapshot.plan.authorization);
-    return captureBusinessReads(work, scope => repos.skillRuns.recordReadScope(run.id, scope), allowed);
   }
 
   async planStep(agent: DshAgent, messages: RunInput[], next: () => Promise<{ kind: 'reject' } | { kind: 'enter'; messages: RunInput[] }>) {
@@ -1319,42 +1206,11 @@ export class PaRuntime {
     }
     if (agent.id !== this.accessSessionId) return next();
     try {
-      return await this.executions.run(async () => {
-        const replacements = await this.planEngine.consume(messages, agent.id);
-        if (!replacements.size) return next();
-        const filter = (values: RunInput[]) => values.flatMap(message => {
-          const replacement = replacements.has(message.id) ? replacements.get(message.id) : message;
-          return replacement ? [replacement] : [];
-        });
-        if (!filter(messages).some(message => message.source?.kind !== 'agent-instructions')) return { kind: 'reject' as const };
-        const decision = await next();
-        return decision.kind === 'enter' ? { ...decision, messages: filter(decision.messages) } : decision;
-      });
+      return await this.executions.run(() => this.planEngine.preStep(messages, agent.id, next));
     } catch (error) {
       console.warn(`[pa24] 定时输入尚未完成准入，将从原生记录核对：${(error as Error).message}`);
       return { kind: 'reject' as const };
     }
-  }
-
-  async changeSkill(input: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(async () => {
-      const copied = typeof input.copyFrom === 'string' && input.copyFrom.startsWith('managed:')
-        ? () => this.skillPackages.capture(input.copyFrom, String(input.versionId ?? ''), input.workspaceBinding)
-        : input.copyFrom ? () => this.skillManagement.capture(input.copyFrom, input.fingerprint, input.workspaceBinding) : undefined;
-      const changed = await this.skillPackages.change(input, copied);
-      await this.readBusinessSkills();
-      return changed;
-    });
-  }
-
-  async runSkill(input: Record<string, unknown>): Promise<unknown> {
-    return this.skillRuns.command(input);
-  }
-  async changeTaskPlan(input: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(() => this.taskPlans.submit(input, this.planEngine));
-  }
-  async changePlanDelivery(input: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(() => this.planResults.change(input));
   }
 
   private skillBusinessAction(action: string): WorkerActionHandler {
@@ -1761,7 +1617,7 @@ export class PaRuntime {
     await this.db?.close().catch(() => { });
     this.db = null;
     this.repos = null;
-    this.businessSkills = null;
+    this.workspaceSkills.clearDispatchable();
     await this.lock?.release().catch(() => { });
     this.lock = null;
   }
@@ -1878,7 +1734,7 @@ export class PaRuntime {
         await this.restoreActiveWork();
         await this.reconcileAfterRestart();
         await this.digest.recoverPlans();
-        await this.skillPackages.reconcilePlans();
+        await this.workspaceSkills.packages.reconcilePlans();
         await this.executions.detached(() => this.weixin.start());
       }
     });
@@ -1980,7 +1836,7 @@ export class PaRuntime {
     this.firstSetup = null;
     this.backupWorkspaceId = backupWorkspaceId;
     this.workspaceBinding = randomUUID();
-    this.skillPackages.refresh();
+    this.workspaceSkills.packages.refresh();
     this.accessSessionId = next.accessSessionId;
     this.localSessionId = next.localSessionId;
     this.applyWorkspaceConfiguration(candidate);
@@ -1992,7 +1848,7 @@ export class PaRuntime {
     this.accessAccountChanged();
     this.extraToolResolution = next.extraToolResolution ?? null;
     this.roles.replace(candidateRoles);
-    await this.readBusinessSkills();
+    await this.workspaceSkills.refreshDispatchable();
     this.workLifecycle.reset();
     this.workItemByChild.clear();
     for (const item of active) this.trackWorkItem(item);
@@ -3569,33 +3425,11 @@ export class PaRuntime {
   routerEntrySection(): string {
     if (!this.routerEntry || !this.config) return '';
     const listed = dispatchableExecutors({ enabledWorkers: this.config.enabledWorkers, allowedSkills: this.config.extraBusinessSkills,
-      roles: this.roles.list(), skills: this.businessSkills ?? [] });
+      roles: this.roles.list(), skills: this.workspaceSkills.dispatchable });
     return (this.routerPilot ? PILOT_ROUTER_ENTRY_TEXT : ROUTER_ENTRY_SECTION.text) + listed;
   }
 
-  /** The managed business Skills the catalog holds, as the last read saw them: read when the workspace is bound
-   * and after every Skill change. Which of them the Lead may dispatch to is read from the configuration at
-   * each request, so a change of configuration needs no read. */
-  private businessSkills: DispatchableSkill[] | null = null;
 
-  private async readBusinessSkills(): Promise<void> {
-    const repos = this.repos;
-    if (!repos) { this.businessSkills = null; return; }
-    const skills: DispatchableSkill[] = [];
-    for (const entry of await repos.skills.list()) {
-      const active = entry.status === 'enabled' ? entry.active_version : null;
-      if (!active) continue;
-      // A version that does not read, or whose contract is not one, is no Skill to dispatch to; the run module
-      // says why when such a Skill is named.
-      const definition = (await repos.skills.version(active).catch(() => null))?.definition;
-      let contract: ReturnType<typeof skillContract> = null;
-      try { contract = definition ? skillContract(definition) : null; } catch { /* unreadable: not offered */ }
-      if (!definition || !contract || contract.mode !== 'business' || definition.metadata?.track === 'template') continue;
-      skills.push({ name: entry.name, displayName: entry.display_name, description: definition.description ?? '',
-        parameters: Object.entries(contract.parameters).map(([field, declared]) => `${field}（${declared.type}${declared.required ? '，必填' : ''}）`) });
-    }
-    if (this.repos === repos) this.businessSkills = skills;
-  }
 
   private async processInbox(row: InboxRow): Promise<void> {
     return this.executions.run(async () => {
@@ -4163,7 +3997,7 @@ export class PaRuntime {
       const skillName = String((args as { skill?: unknown }).skill ?? '');
       if (!skillName) throw new Error('委派任务 skill 需要携带 skill 名（worker=skill, skill=<name>）。');
       if (!config.extraBusinessSkills.includes(skillName)) throw new Error(`任务 skill ${skillName} 未在 extraBusinessSkills 放行面内；请先在工作区配置放行。`);
-      skillDefinition = await this.skillCatalog.resolveForAgentRun(skillName, ['pa24_work', 'pa24_memory']);
+      skillDefinition = await this.workspaceSkills.catalog.resolveForAgentRun(skillName, ['pa24_work', 'pa24_memory']);
     }
     if (args.parentWorkId) {
       const parent = await this.repos!.workItems.get(args.parentWorkId);
@@ -4324,7 +4158,7 @@ export class PaRuntime {
     // F42：persona 单一来源迁任务 skill 目录（worker-persona-<role>，simple
     // 变体随 simplePersona 路由）；registry 缺席时目录自带内置回落，
     // 动态注册角色仍用自己的 persona 兜底。
-    const persona = (await this.skillCatalog.workerPersona(item.role, modelRoute?.simplePersona === true))
+    const persona = (await this.workspaceSkills.catalog.workerPersona(item.role, modelRoute?.simplePersona === true))
       ?? workerPersonaFor(item.role, modelRoute, roleDef.persona);
     // Handwriting children receive the saved originals inline; the dsh
     // attachment service persists them and the vision route carries them
@@ -4786,7 +4620,7 @@ export class PaRuntime {
           // what may run goes on as the item is allowed to ask for it. The run's own plan authorization follows.
           const standing = await this.authorizedWorkAction(item, action, args);
           if (!standing.allowed) return await this.refusedWorkAction(item, action, standing);
-          return await this.capturePlanReads(run, async () => {
+          return await capturePlanReads(this.repos!, this.taskPlanAccess, run, async () => {
             let authorized = run.snapshot.plan ? await this.taskPlanAccess.action(run.snapshot.plan.authorization, action, standing.args) : standing.args;
             if (run.snapshot.plan && Object.hasOwn(this.planningActions, action)) {
               const timeZone = run.snapshot.plan.configuration.timeZone;
@@ -5413,28 +5247,13 @@ export class PaRuntime {
     if (this.closed || !this.repos || !this.config) return;
     void this.materializeTemplateInstances().catch(error => console.warn(`[pa24] 周期任务恢复失败：${error.message}`));
     void this.dispatchWaitingCheckpoints().catch(error => console.warn(`[pa24] 等待计划恢复失败：${error.message}`));
-    void this.superviseDigests().catch(() => { });
+    void this.digestCommands.supervise().catch(() => { });
   }
   private dispatchWaitingCheckpoints(): Promise<number> {
     return this.executions.run(() => this.waitingFollowups.repair());
   }
 
   // ---- daily planning & recurring digests (F09) -------------------------------
-
-  private nativeSchedule(): NativeScheduleService | null {
-    const service = this.ctx.get('schedule') as NativeScheduleService | null;
-    if (!service || typeof service.create !== 'function') return null;
-    // 方言差异（0.2.1 键控 vs 0.2.2 timing/edit）统一在桥里转换；这里只负责
-    // 让原生定时变更脱离发起回合的租约（定时器晚于回合存活）。
-    const bridged = bridgeScheduleService(service as unknown as Record<string, unknown>);
-    return {
-      create: (...args) => this.executions.detached(() => bridged.create(...args)),
-      delete: request => this.executions.detached(() => bridged.delete(request)),
-      history: request => this.executions.detached(() => bridged.history(request)),
-      ...(bridged.update ? { update: (request: Parameters<NonNullable<NativeScheduleService['update']>>[0]) => this.executions.detached(() => bridged.update!(request)) } : {}),
-      ...(bridged.catalog ? { catalog: () => this.executions.detached(() => bridged.catalog!()) } : {}),
-    };
-  }
 
   // ---- meeting prep & minutes (F10) -------------------------------------------
 
@@ -5451,7 +5270,7 @@ export class PaRuntime {
   }
 
   private async enableMeetingPrep(args: Record<string, unknown>): Promise<unknown> {
-    const schedule = this.nativeSchedule();
+    const schedule = detachedSchedule(this.ctx, this.executions);
     if (!schedule) throw new Error('当前 Host 未提供原生 Schedule 服务，无法安排会前准备。');
     if (args.eventId && !args.sourceId && !args.objectId && !(await this.repos!.sourceProjection.calendarLocations(String(args.eventId))).length) {
       const legacy = await this.repos!.calendar.findEvent(String(args.eventId));
@@ -6506,7 +6325,7 @@ export class PaRuntime {
         }
         const silentUntil = await this.silencePolicy.silentUntil();
         const silent = silentUntil && silentUntil.getTime() > Date.now();
-        const flowParams = silent ? {} : await this.skillCatalog.params('handwriting-review-flow');
+        const flowParams = silent ? {} : await this.workspaceSkills.catalog.params('handwriting-review-flow');
         const template = typeof flowParams.pendingRemindTemplate === 'string' && flowParams.pendingRemindTemplate.includes('{noteId}')
           ? flowParams.pendingRemindTemplate
           : DEFAULT_PENDING_REMIND_TEMPLATE.pendingRemindTemplate;
@@ -6878,7 +6697,7 @@ export class PaRuntime {
     }
     if (scope === 'materials') return result('unverified', '本地笔记账本和听记工具配置；不读取外部资料或核验手写质量', '材料来源、识别质量及当前听记资料可读性需在资料卡逐项核验。', { qwennoteConfigured: this.config!.extraLocalTools.some(name => name.startsWith(QWENNOTE_TOOL_PREFIX)) });
     if (scope === 'skills') {
-      await this.skillManagement.list(this.workspaceBinding);
+      await this.workspaceSkills.management.list(this.workspaceBinding);
       return result('verified', '本地 Skill 管理目录及版本登记可读取；不运行 Skill', 'Skill 管理目录可读取，具体依赖与运行结果以单项记录为准。');
     }
     if (scope === 'plans') {
