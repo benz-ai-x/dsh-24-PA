@@ -37,7 +37,7 @@ function answers(message) {
     expect(row).toEqual({ task: text, performer: text, ...object(row) });
     expect(['owner', 'implicit', 'other', 'uncertain']).toContain(row.performer);
   }
-  return async prompt => prompt.startsWith('PA24_TODO_ASSIGNMENTS_V1') ? audit : intent;
+  return { audit, task: first };
 }
 
 describe.skipIf(!hasSamples('todoIntent') && !hasSamples('todoAssignments'))('待办原话独立盲测', () => {
@@ -45,9 +45,10 @@ describe.skipIf(!hasSamples('todoIntent') && !hasSamples('todoAssignments'))('�
     const errors = [];
     let pending = 0;
     for (const [message, expected, item = message] of cases) {
-      const command = await resolvePersonalTodo(answers(message), {
+      const { audit, task } = answers(message);
+      const command = await resolvePersonalTodo(async () => audit, {
         message, item, sources, at: new Date('2026-12-15T01:00:00Z'), timeZone: 'Asia/Shanghai',
-      }, async () => {}).catch(error => error instanceof TodoConfirmation ? error : null);
+      }, task, async () => {}).catch(error => error instanceof TodoConfirmation ? error : null);
       if (command instanceof TodoConfirmation) {
         if (expected && command.pendingTitle === expected) pending++;
         else if (expected) errors.push(message);

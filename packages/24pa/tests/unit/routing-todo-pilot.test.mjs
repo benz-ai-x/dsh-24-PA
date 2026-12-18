@@ -1,3 +1,4 @@
+import { calendarWriteFixture, readFixture } from '../helpers/read-intent.mjs';
 import { personalTodoTitles } from '../helpers/personal-todo-titles.mjs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { workResultDelivery } from '../../lib/work-completion.js';
@@ -38,10 +39,26 @@ const samples = new Map([
 function scriptedModel(f, answer, assessment) {
   const get = f.ctx.get;
   const stream = vi.fn(async function* (input) {
-    if (input.system.includes('PA24_READ_INTENT_V1')) return yield* get('llm').stream(input);
-    const assess = input.system.includes('PA24_TODO_ASSIGNMENTS_V1');
-    const response = assess ? (typeof assessment === 'function' ? await assessment(f, input) : assessment)
-      : typeof answer === 'function' ? await answer(f, input) : answer;
+    if (input.system.includes('PA24_READ_INTENT_V1')) {
+      const { message } = sent(input);
+      const fixture = readFixture(message);
+      const requested = fixture.items.some(row => row.kind !== 'other') ? fixture : { items:[{ kind:'todo_write', quote:message }] };
+      const items = [];
+      for (const item of requested.items) {
+        if (!item.kind.endsWith('_write') || item.write?.action && !['task_create','calendar_create'].includes(item.write.action)) {
+          items.push(item); continue;
+        }
+        const legacy = { ...input, system:item.kind === 'calendar_write' ? 'PA24_CALENDAR_INTENT_V1' : 'PA24_TODO_INTENT_V1',
+          messages:[{ role:'user', content:[{ type:'text', text:JSON.stringify({ message, item:item.quote }) }] }] };
+        const proposal = typeof answer === 'function' ? await answer(f, legacy) : answer;
+        const write = item.kind === 'calendar_write' ? calendarWriteFixture(item.quote, proposal)
+          : proposal?.intent === 'create_self' ? { action:'task_create', task:proposal } : undefined;
+        const { write: _prior, ...rest } = item;
+        items.push(write ? { ...rest, write } : rest);
+      }
+      return yield* modelResponse({ items });
+    }
+    const response = typeof assessment === 'function' ? await assessment(f, input) : assessment;
     yield* modelResponse(response);
   });
   f.ctx.get = name => name === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'fixture', model: 'one-shot' }) }
@@ -100,8 +117,8 @@ it('两项待办各自复核和冻结原话，交换顺序重放不再读模型�
   }
   const replay = await route(undefined, [...quotes].reverse().map(quote => decision(quote)));
   expect(replay).toMatchObject([...results].reverse().map(({ mandateId }) => ({ mandateId, outcome: 'repeated' })));
-  expect(stream.mock.calls.map(([input]) => sent(input))).toEqual([{ message }, ...quotes.flatMap(item => Array(2).fill({ message, item }))]);
-  expect(await f.rows('select id from pa24.requirement_request')).toHaveLength(5);
+  expect(stream.mock.calls.map(([input]) => sent(input))).toEqual([{ message }, ...quotes.map(item => ({ message, item }))]);
+  expect(await f.rows('select id from pa24.requirement_request')).toHaveLength(3);
   expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(2);
   expect(await f.larkCalls()).toHaveLength(0);
 });
@@ -126,7 +143,22 @@ it('日程和待办按各自的原话选择目标，待办正文不改变日程'
     [{ name: 'calendar_create', basis: { quote: meeting }, targets: [{ sourceId: calendar.id }] }],
     [{ name: 'task_create', basis: { quote: todo }, targets: [{ sourceId: personal.id }] }],
   ]);
-  expect(stream).toHaveBeenCalledTimes(4);
+  expect(stream).toHaveBeenCalledTimes(2);
+});
+
+it('会议只写周五上午、待办没有明确提醒安排时，分别保留歧义，不给两个对象写入', async () => {
+  const calendar = { ...personal, domain:'calendar', id:'calendar', name:'个人日历', resourceId:'cal_private', resourceKind:'calendar' };
+  const config = { ...sources, entries:[...sources.entries, calendar], defaults:{ ...sources.defaults, calendar:calendar.id } };
+  const meeting = '把明天下午的产品会议改到周五上午', todo = '提醒我提前准备材料', input = meeting + '，另外' + todo;
+  const { f, route, stream } = await pilot(input, config, { intent:'clarify' });
+  const results = await route([{ quote:meeting, role:'calendar', title:'产品会议改期' }, todoItem(todo)], [
+    { quote:meeting, line:'改产品会议时间', writes:[{ domain:'calendar', quote:meeting, action:'calendar_update' }] },
+    decision(todo),
+  ]);
+  expect(results.map(row => row.outcome)).toEqual(['refused','refused']);
+  expect(stream.mock.calls.map(([request]) => sent(request))).toEqual([{ message:input }]);
+  expect(await f.rows('select id from pa24.work_mandate')).toEqual([]);
+  expect(await f.larkCalls()).toEqual([]);
 });
 
 it('同条消息的查询不取得写权限，也不能借用查询原话授权待办', async () => {
@@ -138,7 +170,7 @@ it('同条消息的查询不取得写权限，也不能借用查询原话授权�
   expect(results.map(row => row.outcome)).toEqual(['accepted', 'refused', 'accepted']);
   const { snapshot } = await f.rt.repos.workMandates.forWork(results[0].workId);
   expect(snapshot.capabilities.some(g => g.effect === 'write')).toBe(false);
-  expect(stream).toHaveBeenCalledTimes(3);
+  expect(stream).toHaveBeenCalledTimes(2);
 });
 
 it.each(['不要，', '如果经理确认，'])('分项清单漏掉「%s」时不向模型提交截短的待办', async gap => {
@@ -283,9 +315,9 @@ it.each(personalTodoTitles)('本人标题经模型理解与分派，重放只用
   const [audit] = stream.mock.calls[1];
   expect(audit.tools).toBeUndefined();
   expect(audit.system).not.toEqual(input.system);
-  expect(audit.messages).toEqual(input.messages);
+  expect(audit.messages).toEqual([{ role:'user', content:[{ type:'text', text:JSON.stringify({ message:quote, item:quote }) }] }]);
   expect(input.tools).toBeUndefined();
-  expect(input.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: JSON.stringify({ message: quote, item: quote }) }] }]);
+  expect(input.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: JSON.stringify({ message: quote }) }] }]);
   const { snapshot } = await f.rt.repos.workMandates.forWork(first.workId);
   const trigger = await f.rt.repos.triggerEvents.get(snapshot.ownerEvidence.triggerIds[0]);
   expect(snapshot.capabilities.filter(g => g.effect === 'write')).toMatchObject([{

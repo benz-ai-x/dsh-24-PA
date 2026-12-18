@@ -43,9 +43,9 @@ async function handback(f, worker, text) {
   expect(result.status, JSON.stringify(result)).toBe('handed_back');
 }
 
-async function received({ finished = false, wecom = false } = {}) {
+async function received({ finished = false, wecom = false, followup = move, extraSources = sources } = {}) {
   const config = wecom ? { sources: { ...sources, entries: [{ ...sources.entries[0], platform: 'wecom', ownerId: 'wou_test_owner',
-    resourceKind: 'authorized_scope', resourceId: 'authorized' }] } } : { sources };
+    resourceKind: 'authorized_scope', resourceId: 'authorized' }] } } : { sources: extraSources };
   const f = await routingFixture({ tenantKey: 'fixture-tenant', stubLark: true, cliTimeoutMs: 20000, config });
   cleanup.push(f);
   if (wecom) {
@@ -61,7 +61,7 @@ async function received({ finished = false, wecom = false } = {}) {
   await ownerMessage(f, EVENT_E, create);
   const original = await accept(f, 1, EVENT_E, create, 'calendar_create');
   const parent = finished ? await f.finishWork(original.workId) : original.receipt;
-  await reply(f, 'om_move', move, parent);
+  await reply(f, 'om_move', followup, parent);
   await handled(f, 'om_move');
   const repos = f.rt.repos;
   const trigger = await repos.triggerEvents.byOrigin('feishu', 'om_move');
@@ -77,7 +77,7 @@ it('接单回执或结果经交回后，始终从原授权、操作和首次回�
   const { write } = original;
   const ref = await calendarReference(context, trigger);
   expect(ref).toEqual({ workId: original.workId, operationId: write.operationId, eventId: write.eventId,
-    sourceId: 'personal', sourceTarget: write.sourceTarget, timeZone: 'Asia/Shanghai', reminderMinutes: [30],
+    sourceId: 'personal', sourceTarget: write.sourceTarget, summary: '项目讨论', timeZone: 'Asia/Shanghai', reminderMinutes: [30],
     version: write.observation.version, start: write.start, end: write.end });
   const changed = { ...context.config, sources: { ...sources, defaults: { calendar: 'team', todo: null } } };
   await expect(calendarReference({ ...context, config: changed }, trigger)).resolves.toEqual(ref);
@@ -136,6 +136,46 @@ it('逐次引用改期、改提醒、请求取消，确认后仅删除原对象�
   expect(again).toMatchObject({ reused: true, operationId: cancellation.write.operationId, eventId: original.write.eventId });
   expect(await deletes()).toHaveLength(1);
   expect(await f.platformEvents()).toMatchObject([{ event_id: original.write.eventId, status: 'canceled' }]);
+});
+
+it('一次理解混合改期和待办，沿原日历事件与明确待办清单分别写入、读回和重放', async () => {
+  const todo = '记个待办：核对发票，明天截止', text = move + '，再' + todo;
+  const originalSources = { ...sources, entries:[...sources.entries,
+    { ...calendar, domain:'todo', id:'inbox', name:'个人清单', resourceKind:'tasklist', resourceId:'list_personal' }],
+    defaults:{ ...sources.defaults, todo:'inbox' } };
+  const { f, original, repos } = await received({ followup:text, extraSources:originalSources });
+  await handback(f, original.worker, text);
+  await f.finishWork(original.workId);
+  const requests = [];
+  const interpret = f.rt.interpretRequirement;
+  f.rt.interpretRequirement = async (system, input) => {
+    requests.push({ system, input:JSON.parse(input) });
+    if (system.includes('PA24_TODO_ASSIGNMENTS_V1')) return JSON.stringify({ assignments:[{ task:'核对发票', performer:'implicit' }] });
+    return interpret(system, input);
+  };
+  const { call } = await leadTurn(f, 2, 'om_move');
+  const batch = { items:[{ quote:move, title:'原日程改期', role:'calendar' }, { quote:todo, title:'核对发票', role:'tasks' }],
+    decisions:[{ quote:move, line:'改期', writes:[{ domain:'calendar', quote:move, action:'calendar_update' }] },
+      { quote:todo, line:'记下原待办', writes:[{ domain:'todo', quote:todo, action:'task_create' }] }] };
+  const result = await call('pa24_route', batch);
+  expect(result.value.results.map(row => row.outcome)).toEqual(['accepted', 'accepted']);
+  expect(requests.map(row => row.input)).toEqual([{ message:text }, { message:text, item:todo }]);
+  const [calendarJob, todoJob] = result.value.results;
+  await until(() => f.agents.has(calendarJob.workId) && f.agents.has(todoJob.workId), '两项原生运行都已启动');
+  const changed = await f.rt.work({ action:'calendar_update' }, f.agents.get(calendarJob.workId));
+  expect(changed).toMatchObject({ eventId:original.write.eventId, verification:{ state:'verified' } });
+  expect(changed.start).not.toBe(original.write.start);
+  const saved = await f.rt.work({ action:'task_create' }, f.agents.get(todoJob.workId));
+  expect(saved).toMatchObject({ verification:{ state:'verified' } });
+  const written = await repos.operations.todoWritesForWork(todoJob.workId);
+  expect(written).toHaveLength(1);
+  expect(written[0].params).toMatchObject({ sourceTarget:{ sourceId:'inbox' }, summary:'核对发票' });
+  const replay = await call('pa24_route', { decisions:[...batch.decisions].reverse() });
+  expect(replay.value.results.map(row => row.outcome)).toEqual(['repeated', 'repeated']);
+  expect((await f.rt.work({ action:'calendar_update' }, f.agents.get(calendarJob.workId))).operationId).toBe(changed.operationId);
+  expect((await f.rt.work({ action:'task_create' }, f.agents.get(todoJob.workId))).operationId).toBe(saved.operationId);
+  expect(await repos.operations.todoWritesForWork(todoJob.workId)).toHaveLength(1);
+  expect(requests).toHaveLength(2);
 });
 
 it('入口、引用、身份、来源或原授权变化后不能返回原生日程', async () => {

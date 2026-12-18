@@ -10,7 +10,7 @@ import { frozenTarget } from './source-write-proof.js';
 import { todoObservation, type TodoObservation } from './source-todo-version.js';
 import { skillHash } from './skill-package.js';
 import { jsonFingerprint } from './util.js';
-import { bindTodoInstruction, matchesTodoCreation, todoInstruction, type TodoInstruction } from './todo-instruction.js';
+import { bindTodoInstruction, matchesTodoCreation, structuredTodoChange, todoInstruction, type TodoInstruction } from './todo-instruction.js';
 import { selectTodo, todoLine, todoLocator, todoPeople, type TodoPage } from './todo-page.js';
 import { todoPlatform } from './todo-selector.js';
 import { wecomWallTime } from './wecom.js';
@@ -44,7 +44,9 @@ export function todoGrant(mandate: WorkMandate, action: string, trigger: Trigger
   const { quote } = ownerIntentRef;
   const matches = action === 'task_create'
     ? matchesTodoCreation(instruction, quote, trigger.occurred_at, sources, sourceId)
-    : isDeepStrictEqual(instruction, todoInstruction(action, quote, trigger.occurred_at, instruction.timeZone, trigger.source));
+    : isDeepStrictEqual(instruction, instruction.evidence
+      ? structuredTodoChange(quote, trigger.occurred_at, instruction.timeZone, instruction.evidence, trigger.source)
+      : todoInstruction(action, quote, trigger.occurred_at, instruction.timeZone, trigger.source));
   if (!matches) throw uncertain();
   return { grant, instruction, reference, sourceId, operationId };
 }

@@ -15,7 +15,14 @@ export interface CalendarInstruction {
   durationMinutes?: number;
   defaultDuration?: true;
   reminderMinutes?: number[];
+  evidence?: CalendarWriteEvidence;
 }
+
+export type CalendarWriteEvidence =
+  | { action: 'calendar_create'; summary: string; selector: string; mapping: string; time: string; duration?: string; reminder?: string }
+  | { action: 'calendar_update'; time: string; duration?: string; target?: string }
+  | { action: 'calendar_reminders'; reminder: string | null; target?: string }
+  | { action: 'calendar_cancel'; target?: string };
 
 function clarify(): never {
   throw new Error('请明确一场会议的日期、时间和要办理的动作。取消会议须明确确认，调整提醒请注明提前多久。');
@@ -86,6 +93,7 @@ const event = '(?:这场|这次|这个|该|本次)(?:会议|日程)';
 const cancel = new RegExp('^我?(?:明确)?确认取消' + event + '$', 'u');
 const move = new RegExp('^(?:(?:把|将)?' + event + ')?(?:改到|改为|改期到|调整到|调整至|移到)(.+)$', 'u');
 const clear = new RegExp('^(?:确认)?只?(?:取消|清除)(?:' + event + '的)?(?:我的|本人的?)?提醒$', 'u');
+const exactEvent = new RegExp('^' + event + '$', 'u');
 const adjust = new RegExp('^(?:(?:把|将)?' + event + '的?)?(?:把|将)?(?:我的|本人)?提醒(?:时间)?(?:改为|改成|调整为|设为|设置为)提前(.+)$', 'u');
 
 /** Apply the same test to the entire owner message and to any single frozen clause. */
@@ -219,6 +227,42 @@ export function calendarInstruction(action: string, words: string, receivedAt: D
   result.durationMinutes = value;
   if (explicit === null) result.defaultDuration = true;
   return result;
+}
+
+/** Apply the selected literal times to the original message clock. The
+ * source and any original object are supplied by the verified entry. */
+export function structuredCalendarInstruction(words: string, at: Date, timeZone: string, minutesDefault: number | null,
+  source: CalendarInstructionSource, evidence: CalendarWriteEvidence, verifiedTitle?: string): CalendarInstruction {
+  const { action } = evidence;
+  for (const [key, value] of Object.entries(evidence)) {
+    if (key !== 'action' && value !== null && (typeof value !== 'string' || value.trim() !== value || !words.includes(value))) return clarify();
+  }
+  if (action === 'calendar_create') {
+    const { summary, selector, mapping, time, duration, reminder } = evidence;
+    const instruction = calendarInstruction(action, words, at, timeZone, minutesDefault, source, { intent: 'create_event', summary, selector, mapping });
+    const exact = when(time, at, timeZone);
+    if (instruction.start !== exact.start || (duration === undefined ? exact.duration : minutes(duration)) !== (instruction.defaultDuration ? null : instruction.durationMinutes)
+      || !isDeepStrictEqual(instruction.reminderMinutes, reminder === undefined ? [5] : [minutes(reminder)])) return clarify();
+    return { ...instruction, evidence };
+  }
+  const request = instructionText(words);
+  assertDirectCalendarWords(request);
+  if (evidence.target && !exactEvent.test(evidence.target) && evidence.target !== verifiedTitle) return clarify();
+  const base = { action, timeZone, source, evidence };
+  if (action === 'calendar_cancel') {
+    if (!cancel.test(request)) throw new Error('取消会议需主人明确确认取消这场会议。');
+    return base;
+  }
+  if (evidence.action === 'calendar_reminders') {
+    if ((evidence.reminder === null) !== clear.test(request)) return clarify();
+    return { ...base, reminderMinutes: evidence.reminder === null ? [] : reminder(evidence.reminder) };
+  }
+  if (evidence.action !== 'calendar_update') return clarify();
+  const atTime = when(evidence.time, at, timeZone);
+  if (evidence.duration !== undefined && atTime.duration !== null) return clarify();
+  const duration = evidence.duration === undefined ? atTime.duration : minutes(evidence.duration);
+  if (duration !== null && (!Number.isInteger(duration) || duration < 1 || duration > 1440)) return clarify();
+  return { ...base, start: atTime.start, ...(duration !== null && { durationMinutes: duration }) };
 }
 
 /** After work authorization. Worker arguments can repeat the frozen facts but

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { quotedWork, singleWrite, verifiedRegistration, type ReferenceContext as Context } from './work-reference.js';
-import { bindCalendarInstruction, calendarInstruction } from './calendar-instruction.js';
+import { bindCalendarInstruction, calendarInstruction, structuredCalendarInstruction } from './calendar-instruction.js';
 import { matchesOperationSource } from './ontology-sources.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { ActionOperationRow, WorkItemRow } from './repo/work.js';
@@ -20,6 +20,7 @@ export interface CalendarReference {
   sourceId: string;
   sourceTarget: SourceTarget;
   eventId: string;
+  summary?: string;
   version: string;
   start: string;
   end: string;
@@ -35,10 +36,13 @@ export function calendarGrant(mandate: WorkMandate, action: string, trigger: Tri
   const { grant, sourceId, operationId } = singleWrite(mandate, action, 'calendar');
   const { instruction, reference } = grant;
   if (instruction?.action !== action || instruction.source?.id !== sourceId
-    || (action === 'calendar_create' ? !!reference : reference?.sourceId !== sourceId)
-    || !isDeepStrictEqual(instruction, calendarInstruction(action, mandate.ownerEvidence.ownerIntentRef.quote,
-      trigger.occurred_at, instruction.timeZone, instruction.defaultDuration ? instruction.durationMinutes! : null,
-      instruction.source, instruction.creation))) throw uncertain();
+    || (action === 'calendar_create' ? !!reference : reference?.sourceId !== sourceId)) throw uncertain();
+  const { quote } = mandate.ownerEvidence.ownerIntentRef;
+  const duration = instruction.defaultDuration ? instruction.durationMinutes! : null;
+  const verified = instruction.evidence
+    ? structuredCalendarInstruction(quote, trigger.occurred_at, instruction.timeZone, duration, instruction.source, instruction.evidence, reference?.summary)
+    : calendarInstruction(action, quote, trigger.occurred_at, instruction.timeZone, duration, instruction.source, instruction.creation);
+  if (!isDeepStrictEqual(instruction, verified)) throw uncertain();
   return { grant, instruction, reference, sourceId, operationId };
 }
 
@@ -112,6 +116,8 @@ export async function calendarReference(context: Context, trigger: TriggerEventR
     || !Array.isArray(params.reminderMinutes) || !params.reminderMinutes.every(Number.isSafeInteger)
     || !isDeepStrictEqual([...params.reminderMinutes].sort((a, b) => a - b), observed.reminderMinutes)) throw uncertain();
 
+  const summary = params.kind === 'create' ? params.summary : params.before?.body?.summary;
   return { workId: item.id, operationId: op.id, sourceId: sourceTarget.sourceId, sourceTarget, eventId: receipt.eventId,
+    ...(typeof summary === 'string' && summary && { summary }),
     version: observed.version, start: observed.start, end: observed.end, timeZone: params.timeZone, reminderMinutes: observed.reminderMinutes };
 }

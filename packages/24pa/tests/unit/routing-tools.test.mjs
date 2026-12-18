@@ -1039,12 +1039,11 @@ describe('pa24_route 按项授权（#350）：写授权落在主人原话上，�
     const team = { ...SOURCES.entries[2], id: 'list-team', name: '研发清单', purpose: 'project', resourceId: 'list_team' };
     const sources = { ...SOURCES, entries: [...SOURCES.entries, team] };
     const { f, call } = await setup({ stubLark: true, config: { sources } }, quote);
-    const model = vi.spyOn(f.rt, 'interpretRequirement').mockResolvedValueOnce(JSON.stringify({ items: [{ kind: 'todo_read', quote }] }));
+    const model = vi.spyOn(f.rt, 'interpretRequirement').mockResolvedValueOnce(JSON.stringify({ items: [{ kind: 'todo_read', quote, selector:'研发清单' }] }));
     const decide = targets => call('pa24_route', { decisions: [{ quote, line: LINE_B, targets }] });
     ok(await call('pa24_route', { items: [{ ...ITEMS[1], quote }] }));
-    expect(ok(await decide()).results[0].outcome).toBe('refused');
     expect(ok(await decide({ todo: 'list-inbox' })).results[0].outcome).toBe('refused');
-    expect(model).toHaveBeenCalledTimes(2);
+    expect(model).toHaveBeenCalledTimes(1);
     expect(await counts(f)).toEqual(NOTHING);
     const accepted = tool === 'pa24_route' ? ok(await decide()).results[0]
       : ok(await call(tool, { worker: 'tasks', title: '研发待办', instruction: quote }));
