@@ -454,6 +454,18 @@ it('微信已接纳列表但未返回原生号时，按本人明确写出的交�
   expect(await platform()).toEqual([original, { ...original, due: { is_all_day: true, timestamp: String(Date.parse(DAY)) } }]);
   expect((await writes()).map(call => call.args[2])).toEqual(['patch']);
   expect(opened.llm.log.filter(row => row.numberedReply).map(row => row.tools)).toEqual([[], [], []]);
+
+  const withdraw = '撤回上一项查询的交办授权';
+  await writeFile(opened.scriptPath, JSON.stringify({ ...script,
+    leadTools: [{ includes: withdraw, tool: { name: 'pa24_route', input: { revokes: [{ quote: withdraw, workId: query.work.id }] } } }],
+  }));
+  await received(wx.input(withdraw));
+  await wait(() => rows("select id from pa24_work_item where id=? and mandate_state='revoked'", query.work.id)[0], '原查询授权撤回');
+  const revokedReply = await received(wx.input(instruction));
+  expect(revokedReply.status).toBe('rejected');
+  expect(JSON.parse(revokedReply.payload).numberedIntent).toBeUndefined();
+  expect(opened.llm.log.filter(row => row.numberedReply)).toHaveLength(3);
+  expect((await writes()).map(call => call.args[2])).toEqual(['patch']);
 });
 
 it('微信退出试点后，已接的引用改期按原交办和原代次收尾，新消息只走普通会话', async () => {

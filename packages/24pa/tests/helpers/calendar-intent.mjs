@@ -9,6 +9,7 @@ export function scriptedCalendarModel(f, answer = creation('项目讨论')) {
   const get = f.ctx.get;
   const stream = vi.fn(async function* (input) {
     if (!input.system.includes('PA24_READ_INTENT_V1')) return yield* get('llm').stream(input);
+    if (typeof answer === 'string' || Array.isArray(answer?.items)) return yield* modelResponse(answer);
     const { message } = JSON.parse(input.messages[0].content[0].text);
     const fixture = readFixture(message);
     const requested = fixture.items.some(row => row.kind !== 'other') ? fixture : { items:[{ kind:'calendar_write', quote:message }] };

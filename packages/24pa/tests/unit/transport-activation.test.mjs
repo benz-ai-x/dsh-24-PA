@@ -228,6 +228,7 @@ it.each(['finish', 'stop'])('引用 Worker 的补充输入在 %s 后释放原工
   const localId = await rt.openLocalSession(), accessId = localId.replace(/-local$/, '-feishu');
   await rt.repos.workItems.insert({ id: 'work', child_session_id: 'child', title: '原事项', role: 'memo', instruction: 'work', origin: 'feishu', parent_session_id: accessId, delivery: 'feishu:owner', status: 'waiting_input' });
   await rt.repos.messageRoutes.record('original-message', { kind: 'workitem', workItemId: 'work' });
+  catalogs.set(accessId, [{ id: 'child' }]);
   let child;
   ctx.sessions = { get: id => id === 'child' ? child : undefined, flush: async () => true };
   ctx.sessionController.resolveAgent = async id => ({ agent: { id, session: { id, header: { agentPreset: 'pa24' }, ownEvents: () => [] } } });
@@ -237,7 +238,6 @@ it.each(['finish', 'stop'])('引用 Worker 的补充输入在 %s 后释放原工
       { type: 'assistant/message', data: { turn: 2, message: { content: [{ type: 'text', text: 'supplement result' }] } } },
       { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } }];
     child = { id: 'child', header: { cwd: a, parentSession: parent.id }, ownEvents: () => events };
-    catalogs.set(parent.id, [...(catalogs.get(parent.id) ?? []), { id: 'child' }]);
     if (outcome === 'finish') rt.onSessionEvent(child, events.at(-1));
     return 'accepted-supplement';
   } };

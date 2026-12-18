@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { routingBoot } from '../helpers/routing-e2e.mjs';
+import { minutesApprovalProvider } from '../helpers/minutes-approval.mjs';
 
 const cleanup = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
@@ -16,37 +17,6 @@ const title = '本地听记确认测试';
 const instruction = '把刚读到的项目会议转写留一份本地草稿';
 const turnFinished = '本轮确认结束。';
 
-async function provider(control, record) {
-  const fixture = await mkdtemp(join(tmpdir(), 'pa24-test-qwen-confirm-'));
-  cleanup.push(() => rm(fixture, { recursive: true, force: true }));
-  await writeFile(join(fixture, 'package.json'), JSON.stringify({ name: 'pa24-test-qwen-confirm', type: 'module',
-    version: '0.0.0', exports: { '.': './index.mjs' }, dsh: { bundle: { patch: './cordis.patch.yml' } } }));
-  await writeFile(join(fixture, 'cordis.patch.yml'), '- insert:\n    - id: pa24-test-qwen-confirm\n      name: pa24-test-qwen-confirm\n');
-  await writeFile(join(fixture, 'index.mjs'), `
-    import { appendFile, readFile } from 'node:fs/promises';
-    import { setTimeout as delay } from 'node:timers/promises';
-    export function apply(ctx) {
-      ctx.on('agent/created', ({ agent }) => {
-        agent.ctx.on('user-questions/request', async (request, next) => {
-          const mode = await readFile(${JSON.stringify(control)}, 'utf8');
-          if (request.agent !== agent) return next();
-          const [question] = request.questions;
-          await appendFile(${JSON.stringify(record)}, JSON.stringify({ agent: agent.id, question, wait: request.wait }) + '\\n');
-          if (mode === 'unavailable') throw Object.assign(new Error('本机没有可回答的会话'), { code: 'NO_PROVIDER' });
-          for (;;) {
-            const answer = await readFile(${JSON.stringify(control)}, 'utf8');
-            if (answer === 'approve' || answer === 'reject') {
-              return { answers: [{ id: question.id, selected: [question.intent[answer]] }] };
-            }
-            await delay(25, undefined, { signal: request.signal });
-          }
-        }, { prepend: true });
-      });
-    }
-  `);
-  return fixture;
-}
-
 async function minutesFixture(questionProvider = false) {
   const root = await mkdtemp(join(tmpdir(), 'pa24-minutes-confirm-'));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
@@ -55,7 +25,7 @@ async function minutesFixture(questionProvider = false) {
   if (questionProvider) {
     await writeFile(record, '');
     await writeFile(control, 'held');
-    extraPlugins.push(await provider(control, record));
+    extraPlugins.push(await minutesApprovalProvider(join(root, 'approval-plugin'), control, record));
   }
   const args = { action: 'import_minutes', title, materialType: 'transcript', reference: recordingId, instruction };
   const steps = [

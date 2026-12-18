@@ -250,15 +250,19 @@ it.each(['周会', '碰头会', '星河路演彩排'])('按本人原话新建「
   expect(stream).toHaveBeenCalledTimes(1);
   const [input] = stream.mock.calls[0];
   expect(input.tools).toBeUndefined();
-  expect(input.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: JSON.stringify({ message: quote, item: quote }) }] }]);
+  expect(input.system).toContain('PA24_READ_INTENT_V1');
+  expect(input.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: JSON.stringify({ message: quote }) }] }]);
 });
 
+const gathering = '明天下午三点安排碰头会';
+const batchWith = extra => ({ items:[{ kind:'calendar_write', quote:gathering,
+  write:{ action:'calendar_create', summary:'碰头会', selector:'', mapping:'', time:'明天下午三点', ...extra } }] });
 it.each([
-  ['明天下午三点安排碰头会', 'invalid JSON'],
+  [gathering, 'invalid JSON'],
   ['明天下午三点安排碰头会', creation('周会')],
   ['明天下午三点安排碰头会', creation('头会')],
-  ['明天下午三点安排碰头会', { ...creation('碰头会'), sourceId: 'team' }],
-  ['明天下午三点安排碰头会', { ...creation('碰头会'), durationMinutes: 120 }],
+  [gathering, batchWith({ sourceId:'team' })],
+  [gathering, batchWith({ durationMinutes:120 })],
   ['明天下午三点安排碰头会', creation('碰头会', '团队日历')],
   ['明天下午三点安排团队日历碰头会', creation('团队日历碰头会', '团队日历')],
   ['在团队日历明天下午三点安排碰头会', creation('碰头会')],

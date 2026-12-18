@@ -163,16 +163,15 @@ it('同名两项按接纳回执顺序澄清，待办先返回，日程按补充�
   expect(textOf(question).split('\n').slice(1)).toEqual([`1. ${title}——「${tasks}」（编号 ${b.id}）`, `2. ${title}——「${schedule}」（编号 ${a.id}）`]);
   await opened.say('same', title, { parentMessageId: question.message_id });
   const again = await sent(opened, 'clarify:same');
-  expect(textOf(again).split('\n').slice(1)).toEqual(textOf(question).split('\n').slice(1));
+  expect(textOf(again).split('\n').slice(1, 3)).toEqual(textOf(question).split('\n').slice(1));
+  expect(textOf(again)).toContain('完整交办编号确认');
   expect(count('worker_run_input')).toBe(2);
-  // Withdraw only the sibling after the question. The original calendar
-  // number must still work, without disclosing or reviving the withdrawn item.
+  const choose = () => opened.say('choose', a.id, { messageId: 'msg-choose', parentMessageId: again.message_id });
+  await choose();
+  await until(() => rows("select id from pa24_trigger_disposition where kind='reached' and work_item_id=?", a.id)[0], '日程收到补充', opened.host);
   await opened.say('withdraw-one', withdraw);
   await until(() => rows("select id from pa24_work_item where id=? and mandate_state='revoked'", b.id)[0], '仅撤回待办', opened.host);
   await sent(opened, 'reply:withdraw-one:%');
-  const choose = () => opened.say('choose', '第2项', { messageId: 'msg-choose', parentMessageId: again.message_id });
-  await choose();
-  await until(() => rows("select id from pa24_trigger_disposition where kind='reached' and work_item_id=?", a.id)[0], '日程收到补充', opened.host);
   gate.resolve();
   const result = await sent(opened, `workitem:${a.id}:result:%`);
   expect(textOf(result)).toBe(`「${title}」已完成：\n产品评审、个人复诊`);
