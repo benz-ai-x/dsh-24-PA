@@ -1,6 +1,6 @@
 import { inspectAccess, type AccessDiagnostics } from './feishu.js';
 import type { WecomDiagnostics } from './wecom-channels.js';
-import { WECOM_MODE_COVERAGE, type ConnectionHealth, type HealthScope } from './connection-health.js';
+import { hashConnectionVersion, WECOM_MODE_COVERAGE, type ConnectionHealth, type ConnectionVersionInput, type HealthScope } from './connection-health.js';
 import type { HealthEvidence, HealthIdentityRow, HealthRepo, HealthState } from './repo/health.js';
 import type { Repos } from './repo/index.js';
 import type { PaDb } from './db.js';
@@ -13,7 +13,7 @@ import { usesWecomCli } from './source-config.js';
 import { appEvidence } from './application-links.js';
 import { readAccess } from './read-access.js';
 import { qwennoteChannelState } from './local-tool-access.js';
-import { readiness, type ReadinessInput, type ReadinessItem } from './readiness.js';
+import { readiness, resolveVersions, type ReadinessInput, type ReadinessItem } from './readiness.js';
 import type { InstallationStatus } from './installation.js';
 import type { MemoryStore } from './memory.js';
 import type { SkillManagement } from './skill-management.js';
@@ -302,7 +302,7 @@ interface ConnectionDiagnosticsDeps {
   repo(): HealthRepo;
   health(): Pick<ConnectionHealth, 'check'>;
   assertBinding(binding: unknown): void;
-  version(): string;
+  versionInput(): ConnectionVersionInput;
   findLark(): CliLocation | CliUnavailableError;
   secret(key: SecretKey): string;
   feishuBindingMatches(appId: string, tenantKey: string): Promise<boolean>;
@@ -322,6 +322,8 @@ export class ConnectionDiagnostics {
 
   constructor(private readonly deps: ConnectionDiagnosticsDeps) {}
 
+  version(): string { return hashConnectionVersion(this.deps.versionInput(), resolveVersions()); }
+
   read() {
     return { ...this.deps.status(), diagnostics: this.result, visionRoute: this.deps.visionRoute() };
   }
@@ -329,7 +331,7 @@ export class ConnectionDiagnostics {
   async acceptWecomIdentity(input: Record<string, unknown>): Promise<unknown> {
     return this.deps.transition(async () => {
       this.deps.assertBinding(input.workspaceBinding);
-      if (input.confirm !== true || input.configVersion !== this.deps.version()) throw new Error('需核对当前配置与身份后明确确认。');
+      if (input.confirm !== true || input.configVersion !== this.version()) throw new Error('需核对当前配置与身份后明确确认。');
       const impacts = await this.deps.repo().impacts();
       if (impacts.work || impacts.outbox || impacts.reviews) throw new Error(`仍有交办 ${impacts.work} 项、待发/未知 ${impacts.outbox} 条、待审 ${impacts.reviews} 份，请先核对原归属；未切换机器人绑定。`);
       const identity = input.identity as { ownerId?: unknown; authority?: unknown };

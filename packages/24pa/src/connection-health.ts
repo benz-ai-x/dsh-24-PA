@@ -20,6 +20,19 @@ interface HealthDeps {
   sanitize?<T>(value: T): T;
 }
 
+export interface ConnectionVersionInput {
+  sourceHash: string;
+  config: Pick<PaConfig, 'larkProfile' | 'ownerOpenId'> | null;
+  transport: string;
+  cli: [lark: string, wecom: string];
+}
+
+/** Retain the original ordering used by persisted evidence and test previews. */
+export function hashConnectionVersion({ sourceHash, config, transport, cli }: ConnectionVersionInput,
+  versions: { dsh: string; sdk: string; plugin: string }): string {
+  return hash(JSON.stringify([sourceHash, config?.larkProfile, config?.ownerOpenId, transport, ...cli, versions]));
+}
+
 export const WECOM_MODE_COVERAGE = '常规企微业务模式';
 
 /** Checks have bounded, declared coverage. Reading this module never probes a platform. */

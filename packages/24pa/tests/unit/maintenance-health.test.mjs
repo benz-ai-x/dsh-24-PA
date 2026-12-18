@@ -67,7 +67,7 @@ it('重启后能力报告复用原企微故障证据，配置变化后标记旧�
     expect(report.capabilities).toContainEqual(expect.objectContaining({ id: 'wecom-cli', state: 'error',
       detail: expect.objectContaining({ state: 'fault', checkedAt: saved.checkedAt, nextSteps: saved.nextSteps }) }));
 
-    await restarted.updateWorkspaceConfig({ timeZone: 'Etc/UTC' }, restarted.snapshot().workspaceBinding);
+    await restarted.workspacePreferences.update({ timeZone: 'Etc/UTC' }, restarted.snapshot().workspaceBinding);
     const stale = await restarted.maintenance.tool({ action: 'health' }, local);
     expect(stale.connectionEvidence.evidence.find(row => row.scope === 'wecom')).toMatchObject({ state: 'stale', previousState: 'fault' });
     expect(stale.capabilities).toContainEqual(expect.objectContaining({ id: 'wecom-cli', state: 'warn',

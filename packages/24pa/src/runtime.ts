@@ -14,7 +14,7 @@ import { meetingDetail, assertMeetingSource } from './meeting-material.js';
 import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
 import { noteRequest, registerNoteAction, candidateRegistration, candidateCreation, isCandidateOperation, candidateDestination, type CandidateSources } from './candidate-target.js';
 import { hiddenPlanningItems, visibleMorningProgress, visiblePlanning } from './planning-projection.js';
-import { actOnObject, checkLedger, fields, ontologyCatalog, readWorkspaceObject } from './ontology.js';
+import { actOnObject, checkLedger, ontologyCatalog, panelSourceOperation, readWorkspaceObject } from './ontology.js';
 import { canFinishDispatchedStep } from './run-control.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
@@ -49,7 +49,6 @@ const feishuSwitchedOn = (config: PaConfig | null | undefined): boolean => confi
 
 /** F42：角色注册占位（≥10 字过校验）；真实 persona 在 Worker 启动时自 skill 目录装载。 */
 const SKILL_SOURCED_PERSONA_PLACEHOLDER = '职责、完成标准与边界经任务 skill（worker-persona-*）在会话启动时装载；此处仅注册占位。';
-import { resolveVersions } from './readiness.js';
 import { mkdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ProfileContextService, UserQuestions } from './host.js';
@@ -83,7 +82,6 @@ import type { Pa24Events } from './host-events.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
 import { WorkerLaunch } from './worker-launch.js';
 import { todoCompletion, todoReference, todoScopeQuestion } from './todo-reference.js';
-import { panelSourceActions } from './ontology-business.js';
 import { planReadCompletion, planReadHold } from './accepted-plan-result.js';
 import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, knownTenant, pilotPolicy } from './ontology-worker.js';
 import { choiceSnapshot, pickItem, pickWorkNumber, sameNames, type AttachCandidate, type AttachReason, type Located } from './work-attach.js';
@@ -479,7 +477,9 @@ export class PaRuntime {
   readonly connectionDiagnostics: ConnectionDiagnostics = new ConnectionDiagnostics({
     executions: this.executions, transition: change => this.transition(change),
     context: () => ({ workspace: this.workspace, config: this.config, sourceHash: this.sourceHash }),
-    repo: () => this.repos!.health, health: () => this.connectionHealth, version: () => this.connectionVersion(),
+    repo: () => this.repos!.health, health: () => this.connectionHealth,
+    versionInput: () => ({ sourceHash: this.sourceHash, config: this.config,
+      transport: this.transportIdentity(this.config, this.secretStore), cli: [this.cliPath('lark'), this.cliPath('wecom')] }),
     assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null),
     findLark: () => this.findCli('lark'), secret: key => this.secretValue(key),
     feishuBindingMatches: (appId, tenantKey) => this.feishuBindingMatches(appId, tenantKey),
@@ -3917,16 +3917,8 @@ export class PaRuntime {
       if (input.type === 'ontology.read') return this.ontologyRead(input.ref);
       const { workspaceId, owner, repos } = await this.ontologyWorkspace();
       if (input.type === 'ontology.catalog') return ontologyCatalog(workspaceId);
-      if (input.type === 'ontology.act' && typeof input.action === 'string' && Object.hasOwn(panelSourceActions, input.action)) {
-        if (!fields(input.params)) throw new Error('请指定核对范围。');
-        const payload = { ...input.params, workspaceBinding: binding }, request = { ref: input.ref };
-        switch (input.action) {
-          case 'calendar_history': return this.sourcePanel.calendar(payload, request);
-          case 'todo_history': return this.sourcePanel.todos(payload, request);
-          case 'calendar_verify': return this.sourceVerification.calendar(payload, request);
-          case 'todo_verify': return this.sourceVerification.todos(payload, request);
-        }
-      }
+      const source = panelSourceOperation(input, binding, this.sourcePanel, this.sourceVerification);
+      if (source) return source;
       if (input.type === 'ontology.act' && owner) {
         return actOnObject({ workspaceId, role: 'local-panel',
           run: (ref, params) => this.handwriting.withCurrentMaterial(ref.noteId!, async () => {
@@ -4167,10 +4159,7 @@ export class PaRuntime {
 
   // ---- diagnostics & readiness ---------------------------------------------
 
-  private connectionVersion(): string {
-    return hash(JSON.stringify([this.sourceHash, this.config?.larkProfile, this.config?.ownerOpenId,
-      this.transportIdentity(this.config, this.secretStore), this.cliPath('lark'), this.cliPath('wecom'), resolveVersions()]));
-  }
+  private connectionVersion(): string { return this.connectionDiagnostics.version(); }
 
   sanitizeDiagnostic<T>(value: T): T {
     return redactDiagnostic(value, ['feishuAppSecret', 'pgDsn', 'volcTtsKey'].map(key => this.secretValue(key as SecretKey)));

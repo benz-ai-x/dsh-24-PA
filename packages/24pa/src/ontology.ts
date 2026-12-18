@@ -9,6 +9,7 @@ import { readLedgerObject } from './ontology-records.js';
 import type { CandidateSources } from './candidate-target.js';
 import type { MemoryStore } from './memory.js';
 import type { LedgerContext } from './ontology-projection.js';
+import type { SourcePanelReads, SourcePanelVerification } from './source-panel.js';
 
 interface Contract { id: string; authority: string; version?: string; keys?: readonly string[] }
 const planning = 'work_planning_revision';
@@ -141,4 +142,19 @@ export function readWorkspaceObject(context: WorkspaceObjectContext, input: unkn
     }
     return ref.kind === 'memory' ? readMemoryObject(context.memory(), ref) : readLedgerObject(context, ref);
   });
+}
+
+
+/** The historical ontology action names share each owning source entry. */
+export function panelSourceOperation(input: Record<string, unknown>, binding: string | null,
+  read: Pick<SourcePanelReads, 'calendar' | 'todos'>, verify: Pick<SourcePanelVerification, 'calendar' | 'todos'>): Promise<unknown> | undefined {
+  if (input.type !== 'ontology.act' || typeof input.action !== 'string' || !Object.hasOwn(panelSourceActions, input.action)) return;
+  if (!fields(input.params)) throw new Error('请指定核对范围。');
+  const payload = { ...input.params, workspaceBinding: binding }, request = { ref: input.ref };
+  switch (input.action) {
+    case 'calendar_history': return read.calendar(payload, request);
+    case 'todo_history': return read.todos(payload, request);
+    case 'calendar_verify': return verify.calendar(payload, request);
+    case 'todo_verify': return verify.todos(payload, request);
+  }
 }
