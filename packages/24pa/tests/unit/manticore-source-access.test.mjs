@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { effectiveSources } from '../../lib/source-config.js';
 import { SourceAccess } from '../../lib/source-access.js';
+import { LarkCliError } from '../../lib/lark.js';
+import { WecomCliError } from '../../lib/wecom.js';
 
 const config = { ...DEFAULT_CONFIG, ownerOpenId: 'owner', calendarId: 'primary' };
 const source = () => effectiveSources(config).entries[0];
@@ -82,6 +84,27 @@ describe('来源只读检查的实际 CLI 契约', () => {
     const result = await access.check({ ...source(), domain: 'todo', resourceKind: 'authorized_scope', resourceId: 'authorized' });
     expect(result.capabilities).toMatchObject({ read: 'allowed', create: 'attemptable', update: 'unknown' });
     expect(result.message).toMatch(/创建权限尚未核验/);
+  });
+  it('探测超时、权限失效和拒绝只返回本地分类，平台续权链接及私有回执不落来源证据', async () => {
+    const details = 'https://work.weixin.qq.com/auth?private=kept-at-connector';
+    const cases = [
+      ['feishu', new LarkCliError(details, 'unknown'), '检查超时，请核实后重试。'],
+      ['feishu', new LarkCliError(`授权已过期 ${details}`, 'failed'), '权限已过期'],
+      ['wecom', new WecomCliError(details, 'failed', 850002, details), '请在企微授权该服务后重新检查。'],
+      ['wecom', new WecomCliError(details, 'failed', 850003, details), '权限已过期'],
+      ['wecom', new WecomCliError(details, 'failed', 853006, details), '企业未开放该服务，请联系企业管理员。'],
+    ];
+    for (const [platform, error, message] of cases) {
+      const deny = async args => {
+        if (platform === 'wecom' && args[0] === 'identity') return { raw: { extra_identity_context: context }, data: {} };
+        throw error;
+      };
+      const adapter = new SourceAccess({ config: () => ({ ...config, mode: 'feishu' }), lark: deny, wecom: deny });
+      const entry = platform === 'wecom' ? { ...source(), platform, resourceKind: 'authorized_scope', resourceId: 'authorized' } : source();
+      const proof = await adapter.probe(entry);
+      expect(proof).toMatchObject({ state: 'failed', identity: null, resource: null, capabilities: { read: 'unknown', create: 'unknown' }, message });
+      expect(JSON.stringify(proof)).not.toContain(details);
+    }
   });
   it('企微授权范围核对 bot 与真人；具体容器不伪装，待办 probe 使用独立状态参数', async () => {
     const calls = [];

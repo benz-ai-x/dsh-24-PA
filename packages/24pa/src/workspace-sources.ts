@@ -24,7 +24,6 @@ interface Dependencies extends Adapters {
   operations: ExternalOperations;
   connectionHash(platform: Platform): string;
   identity(): HealthIdentityRow | null;
-  locate(platform: Platform): unknown;
   invalidateMeeting(eventId: string, fingerprint: string | null, target: SourceTarget): Promise<void>;
   notify(domain: 'calendar' | 'task', id: string, fingerprint: string | null, mode: Mode): Promise<void>;
 }
@@ -53,11 +52,7 @@ export class WorkspaceSources {
           && evidence.identity.ownerId === accepted.observed.ownerId && evidence.identity.authority === accepted.observed.authority
           && Date.parse(evidence.checkedAt) >= Math.max(new Date(accepted.accepted_at).getTime(), new Date(accepted.observed_at).getTime());
       },
-      probe: source => {
-        if (config().mode !== 'feishu') throw new Error('体验模式不核验真实平台来源；切换真实接入后由本人发起检查。');
-        deps.locate(source.platform);
-        return this.access.check(source);
-      },
+      probe: source => this.access.probe(source),
     });
     const registry = this.registry, projection = () => repos().sourceProjection;
     this.calendarReader = new SourceCalendarReader(readers);

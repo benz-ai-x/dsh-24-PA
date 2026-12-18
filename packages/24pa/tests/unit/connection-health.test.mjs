@@ -13,6 +13,7 @@ import { ConnectionHealth } from '../../lib/connection-health.js';
 import { WecomChannels } from '../../lib/wecom-channels.js';
 import { WecomCliError } from '../../lib/wecom.js';
 import { ConnectionTests } from '../../lib/connection-tests.js';
+import { SourceAccess } from '../../lib/source-access.js';
 import { SourceRegistry, unknownCapabilities } from '../../lib/source-registry.js';
 import { writeWorkspaceConfiguration } from '../../lib/workspace-config.js';
 import { hash } from '../../lib/util.js';
@@ -149,7 +150,9 @@ describeStorage(`M07 %s`, backend => {
   it('来源核验因 CLI 被拒而失败时，接入测试在写下测试记录之前就被拒绝并说出原因，修好后同一请求标识可用', async () => {
     const said = '插件行配置的 lark-cli 不可执行（/opt/vendor/lark-cli）；请核对24私助插件行的 larkCliBin';
     const preview = await tests.preview({ workspaceBinding: 'binding-1', action: 'source.create', sourceId: 'calendar-a' });
-    testDeps.registry = new SourceRegistry({ repo: () => repos.sources, config: () => current, connectionHash: () => version, gate: (_key, run) => run(), probe: async () => { throw new CliUnavailableError(said, 'lark', { headline: said }); } });
+    const access = new SourceAccess({ config: () => current, lark: testDeps.lark, wecom: testDeps.wecom,
+      locate: () => { throw new CliUnavailableError(said, 'lark', { headline: said }); } });
+    testDeps.registry = new SourceRegistry({ repo: () => repos.sources, config: () => current, connectionHash: () => version, gate: (_key, run) => run(), probe: source => access.probe(source) });
     await expect(tests.execute({ workspaceBinding: 'binding-1', requestId: 'request-refused-cli', ...preview, confirm: true })).rejects.toThrow(said);
     expect(await repos.health.test('request-refused-cli')).toBeFalsy(); expect(attempts).toHaveLength(0);
     testDeps.registry = registry;

@@ -1,25 +1,7 @@
-import { CliUnavailableError } from './cli-source.js';
-import { WecomCliError, wecomFailure } from './wecom.js';
-import { LarkCliError } from './lark.js';
 import { effectiveSources, mappedSourceId, selectSource, sourceIdentityKey, sourceScopeFingerprint, SourceError, type LegacySourceConfiguration, type SourceDomain, type SourceIdentity, type SourcePlatform, type SourceRegistration, type SourceSelector } from './source-config.js';
 import type { SourceRepo, SourceEvidenceRow, SourceRegistrationRow } from './repo/source.js';
 import { assertBusinessSource, businessObservation, capturingBusinessReads, currentBusinessRows, recordBusinessSource, unverifiedBusinessRead } from './business-read-scope.js';
 import type { SourceObservation, SourceObservationQuery, SourceProjectionRepo } from './repo/source-projection.js';
-
-// Persist only local diagnostics. Platform strings may contain OAuth URLs or
-// private command output and this evidence is also visible to the assistant.
-function probeFailure(error: unknown): string {
-  if (error instanceof SourceError || error instanceof CliUnavailableError) return error.message;
-  if (error instanceof WecomCliError) {
-    const state = wecomFailure(error);
-    if (state === 'expired') return '权限已过期';
-    if (state === 'unauthorized') return '请在企微授权该服务后重新检查。';
-    if (state === 'unavailable') return '企业未开放该服务，请联系企业管理员。';
-  }
-  if ((error instanceof LarkCliError || error instanceof WecomCliError) && error.outcome === 'unknown') return '检查超时，请核实后重试。';
-  if (error instanceof Error && /权限已过期|授权已过期/.test(error.message)) return '权限已过期';
-  return '来源检查未通过，请核对应用登录、本人授权和目标后重试。';
-}
 
 export type { SourceIdentity } from './source-config.js';
 
@@ -57,11 +39,19 @@ export interface SourceRegistryDeps {
   connectionHash(platform: SourcePlatform): string;
   /** Observed identity changes invalidate cached successes without changing configuration. */
   evidenceCurrent?(evidence: SourceEvidence): boolean;
+  /** Return locally classified evidence. Raw connector errors stay at the probe boundary. */
   probe(source: SourceRegistration): Promise<SourceEvidence>;
   gate<T>(key: string, work: () => Promise<T>): Promise<T>;
 }
 export function unknownCapabilities(): SourceEvidence['capabilities'] {
   return { read: 'unknown', create: 'unknown', update: 'unknown', cancel: 'unknown', leave: 'unknown', reminders: 'unknown', series: 'unknown' };
+}
+
+export function failedSourceEvidence(error?: unknown): SourceEvidence {
+  const message = error instanceof SourceError ? error.message
+    : error instanceof Error && /权限已过期|授权已过期/.test(error.message) ? '权限已过期'
+    : '来源检查未通过，请核对应用登录、本人授权和目标后重试。';
+  return { state: 'failed', checkedAt: new Date().toISOString(), identity: null, resource: null, capabilities: unknownCapabilities(), message };
 }
 
 export class SourceRegistry {
@@ -131,7 +121,7 @@ export class SourceRegistry {
           || evidence.resource.kind !== source.resourceKind || (source.resourceId !== 'primary' && evidence.resource.id !== source.resourceId))) throw new SourceError('实际身份或资源与登记来源不一致，不能沿用该检查结果。');
         if (evidence.state === 'verified' && row.identity_key && evidence.identity && row.identity_key !== sourceIdentityKey(evidence.identity)) throw new SourceError('来源的实际应用、机器人或真人身份已改变，请重新登记并核验，不会沿用旧来源执行。');
       } catch (error) {
-        evidence = { state: 'failed', checkedAt: new Date().toISOString(), identity: null, resource: null, capabilities: unknownCapabilities(), message: probeFailure(error) };
+        evidence = failedSourceEvidence(error);
       }
       const current = effectiveSources(this.deps.config()).entries.find(item => item.id === id);
       if (connection !== this.deps.connectionHash(source.platform) || !current || sourceScopeFingerprint(current) !== row.scope_hash) throw new SourceError('检查期间来源或接入身份已变更，请重试。');

@@ -1,13 +1,15 @@
 import { formatLocalWallTime } from './calendar-time.js';
 import { feishuCalendarAccess, feishuListAccess } from './feishu-resources.js';
-import { verifiedLarkUser } from './lark.js';
+import { CliUnavailableError } from './cli-source.js';
+import { LarkCliError, verifiedLarkUser } from './lark.js';
 import type { PaConfig } from './config.js';
 import { SourceError, type SourceRegistration } from './source-config.js';
-import { unknownCapabilities, type SourceEvidence, type SourceIdentity } from './source-registry.js';
-import { wecomActor, wecomTodoListArgs } from './wecom.js';
+import { failedSourceEvidence, unknownCapabilities, type SourceEvidence, type SourceIdentity } from './source-registry.js';
+import { WecomCliError, wecomActor, wecomFailure, wecomTodoListArgs } from './wecom.js';
 
 interface SourceAccessDeps {
   config(): PaConfig;
+  locate?(platform: SourceRegistration['platform']): unknown;
   lark(args: string[]): Promise<{ data: any }>;
   wecom(args: string[]): Promise<{ data: any; raw: unknown }>;
   feishuBindingMatches?(appId: string, tenantKey: string): Promise<boolean>;
@@ -23,6 +25,20 @@ interface SourceAccessDeps {
  * docs/research/2026-11-05-晨报定时触发-飞书令牌惰性刷新竞态.md */
 const FEISHU_IDENTITY_MISMATCH = '固定飞书 profile 的应用、有效用户令牌与主人身份尚未核验一致。';
 const FEISHU_IDENTITY_REREAD_DELAY_MS = 1500;
+
+// Persist only local diagnostics. Platform strings may contain OAuth URLs or
+// private command output and this evidence is also visible to the assistant.
+function probeFailure(error: unknown): unknown {
+  if (error instanceof CliUnavailableError) return new SourceError(error.message);
+  if (error instanceof WecomCliError) {
+    const state = wecomFailure(error);
+    if (state === 'expired') return new SourceError('权限已过期');
+    if (state === 'unauthorized') return new SourceError('请在企微授权该服务后重新检查。');
+    if (state === 'unavailable') return new SourceError('企业未开放该服务，请联系企业管理员。');
+  }
+  if ((error instanceof LarkCliError || error instanceof WecomCliError) && error.outcome === 'unknown') return new SourceError('检查超时，请核实后重试。');
+  return error;
+}
 
 /** Read-only, versioned adapter evidence. Resource roles never replace object-level checks. */
 export class SourceAccess {
@@ -63,6 +79,16 @@ export class SourceAccess {
     await this.deps.observeWecomIdentity?.(identity);
     return identity;
   }
+  async probe(source: SourceRegistration): Promise<SourceEvidence> {
+    try {
+      if (this.deps.config().mode !== 'feishu') return failedSourceEvidence();
+      this.deps.locate?.(source.platform);
+      return await this.check(source);
+    } catch (error) {
+      return failedSourceEvidence(probeFailure(error));
+    }
+  }
+
   async check(source: SourceRegistration): Promise<SourceEvidence> {
     const result: SourceEvidence = { checkedAt: new Date().toISOString(), state: 'pending', identity: null, resource: null, capabilities: unknownCapabilities(), message: '尚未核验' };
     if (!source.resourceId) return { ...result, message: '请先补齐资源标识。' };
