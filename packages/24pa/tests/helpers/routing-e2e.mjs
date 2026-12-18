@@ -13,17 +13,18 @@ import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { bootHost } from './host.mjs';
 import { startMockLlm } from './mock-llm.mjs';
 
-// A replay or Worker must not re-run either tool-free read. The second
-// request must be independent of the first answer.
-export function checkTodoIntent(llm, quote, verifyAssignments = true) {
-  const calls = llm.requests.filter(row => row.todoIntent || row.todoAssignments);
-  const stages = verifyAssignments ? ['todoIntent', 'todoAssignments'] : ['todoIntent'];
+// Count the shared interpretation and the separate performer review for
+// this original message across routing, the Worker and restart replay.
+export function checkTodoIntent(llm, quote, verifyAssignments = true, message = quote) {
+  assert.equal(llm.requests.filter(row => row.todoIntent).length, 0);
+  const calls = llm.requests.filter(row => (row.readIntent || row.todoAssignments) && JSON.parse(row.lastUserText).message === message);
+  const stages = verifyAssignments ? ['readIntent', 'todoAssignments'] : ['readIntent'];
   assert.equal(calls.length, stages.length);
   for (const [index, stage] of stages.entries()) {
     const call = calls[index];
     assert.equal(call[stage], true);
     assert.deepEqual(call.tools, []);
-    assert.deepEqual(JSON.parse(call.lastUserText), { message: quote, item: quote });
+    assert.deepEqual(JSON.parse(call.lastUserText), stage === 'readIntent' ? { message } : { message, item: quote });
   }
 }
 
