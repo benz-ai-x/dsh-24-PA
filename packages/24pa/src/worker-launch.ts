@@ -4,7 +4,7 @@ import type { AgentRegistry, ContentBlock, ContinuableStartSpec, DshAgent, DshCo
 import type { Repos, WorkItemRow } from './repo.js';
 import { WORKER_CONTRACTS, type RoleRegistry } from './roles.js';
 import { assertDirectChild, directChild } from './subagent-access.js';
-import { dispatchBasis } from './dispatch-basis.js';
+import type { DispatchBasis } from './dispatch-basis.js';
 import { workOwnerInputPrompt } from './work-owner-input.js';
 import { workExecutionContent, recoverInputMarker } from './work-completion.js';
 import { WORKER_PROMPTS, workerPersonaFor, workerStartPrompt, dispatchedWorkerStartPrompt, WORKER_RUN_GUIDANCE } from './prompts.js';
@@ -26,6 +26,7 @@ export class WorkerLaunch {
     signal(): AbortSignal;
     detached<T>(task: () => T): T;
     roles: RoleRegistry;
+    dispatchBasis(repos: Repos, item: WorkItemRow): Promise<DispatchBasis | null>;
     persona(role: string, simple: boolean): Promise<string | null>;
     tools(item: WorkItemRow): Promise<string[]>;
     wentOn(id: string): void;
@@ -69,7 +70,7 @@ export class WorkerLaunch {
     const doneCriteria = item.completion_criteria ?? WORKER_CONTRACTS[item.role]?.doneCriteria;
     // Work the isolated entry accepted starts from the owner's own words (#350); the direct path starts from
     // the delegation text.
-    const basis = item.decision_id && !runPrompt ? await dispatchBasis(repos, item) : null;
+    const basis = item.decision_id && !runPrompt ? await this.deps.dispatchBasis(repos, item) : null;
     let prompt: ContentBlock[] = [{
       type: 'text',
       text: basis

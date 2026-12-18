@@ -2,6 +2,7 @@ import type { DshSession } from './host.js';
 import type { Repos } from './repo.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
 import type { PlanTriggerInput } from './repo/plan-trigger.js';
+import type { SkillRunAdmission, SkillRunRow } from './repo/skill-run.js';
 import type { SkillRuns } from './skill-runs.js';
 import type { RunInput } from './skill-run-host.js';
 import type { TaskPlanAuthorization } from './task-plan.js';
@@ -19,6 +20,38 @@ interface PlanEngineDeps {
 }
 const planId = (prompt: string) => prompt.match(/^\[24PA计划 ([^\]\r\n]+)\]/)?.[1];
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+/** Continues an original plan occurrence under a new, once-only owner request. */
+export function openPlanContinuation(repos: Repos<'planTriggers' | 'skillRuns' | 'workPlanning'>, priorRun: SkillRunRow,
+  requestId: string, input: Record<string, unknown>, legacyHash: string) {
+  const origin = priorRun.snapshot.plan;
+  if (!origin) throw new Error('原运行缺少计划发生记录。');
+  const strictReplay = repos.workPlanning.storage === 'sqlite';
+  const requestHash = strictReplay ? taskPlanFingerprint({ ...input, workspaceBinding: undefined }) : legacyHash;
+  const generation = `manual:${requestId}`, triggerId = manualPlanTriggerId(origin.id, requestId);
+  return {
+    requestHash, strictReplay,
+    async repeated() {
+      const trigger = await repos.planTriggers.get(triggerId);
+      if (!trigger) return null;
+      if (trigger.snapshot.requestHash !== requestHash && trigger.snapshot.requestHash !== legacyHash) throw new Error('运行操作标识已用于不同输入。');
+      if (!trigger.run_id) throw new Error(trigger.reason ?? '本次计划接续未获准。');
+      const run = await repos.skillRuns.get(trigger.run_id);
+      if (!run || (strictReplay && (run.request_id !== trigger.id || run.work_item_id !== priorRun.work_item_id))) throw new Error('接续记录与原交办不符。');
+      return run;
+    },
+    async admit(plan: TaskPlanRow, admission: SkillRunAdmission, verifiedAt?: string) {
+      const snapshot = admission.snapshot.plan;
+      if (!snapshot || plan.id !== origin.id || snapshot.id !== origin.id || (strictReplay && !verifiedAt)) throw new Error('接续记录与原计划授权不符。');
+      snapshot.generation = generation;
+      if (strictReplay) snapshot.authorization.checkedAt = verifiedAt!;
+      const result = await repos.planTriggers.admit({ plan, source: 'manual', generation, occurrence: requestId,
+        sessionId: admission.source_session_id, triggeredAt: new Date(), requestHash, admission });
+      if (!result.run) throw new Error(result.trigger.reason ?? '计划接续未获准。');
+      return { run: result.run, repeated: result.repeated };
+    },
+  };
+}
 
 /** Converts immutable native occurrences into the same Run admission used by
  * manual Skills. No model interprets the scheduler's control envelope. */

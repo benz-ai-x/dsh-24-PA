@@ -15,6 +15,7 @@ import type { WeixinIdentity } from './weixin-protocol.js';
 import { weixinRevocationTarget } from './weixin-reference.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
 import { skillHash } from './skill-package.js';
+import { actionGrants } from './roles.js';
 
 /** The entry's answer when an acceptance re-checks admission: whether it still admits, and the policy it runs under. */
 export interface AdmissionVerdict { admitted: boolean; reason?: string; policyVersion: string }
@@ -31,6 +32,26 @@ export interface SkillDispatch {
   execution: Extract<AcceptedExecution, { kind: 'skill' }>;
   capabilities: CapabilityGrant[];
   completionCriteria: string;
+}
+
+/** Only the message entry can select a named business Skill and grant the declared capabilities. */
+export async function prepareSkillDispatch(repos: Repos<'skills'>, name: string, parameters: unknown, sessionId: string,
+  checkAllowed: () => void, prepare: (entryId: string, parameters: unknown, sourceSessionId: string) => Promise<SkillDispatch['execution']['admission']>,
+): Promise<SkillDispatch> {
+  const entry = await repos.skills.byName(name);
+  if (!entry) throw new Error(`业务 Skill「${name}」不在24私助的 Skill 目录里：消息入口只分派已登记的业务 Skill。`);
+  checkAllowed();
+  const active = entry.active_version ? await repos.skills.version(entry.active_version) : null;
+  const declared = active?.definition?.metadata as { track?: unknown; pa24?: { mode?: unknown } } | undefined;
+  if (declared?.track === 'template') throw new Error(`「${entry.display_name}」是确定性模板，不经消息入口分派。`);
+  if (declared?.pa24?.mode === 'local') throw new Error(`「${entry.display_name}」是本地编程 Skill，不经消息入口分派。`);
+  const admission = await prepare(entry.id, parameters, sessionId), { snapshot } = admission, contract = snapshot.contract;
+  if (admission.mode !== 'business' || contract?.mode !== 'business') throw new Error('业务 Skill 的执行范围已变化，请重新检查。');
+  return {
+    execution: { kind: 'skill', skill: { id: admission.skill_id, versionId: admission.version_id,
+      packageHash: snapshot.package.hash, parameters: snapshot.parameters }, admission },
+    capabilities: actionGrants(contract.actions ?? []), completionCriteria: contract.completionCriteria,
+  };
 }
 
 /** What the routing code has fixed for one item when it accepts it as new work. */

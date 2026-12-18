@@ -29,7 +29,7 @@ import { SkillApplications } from './skill-applications.js';
 import { SetupConversation } from './setup-conversation.js';
 import { PlanConversation, WeixinPlanRefusal, weixinPlanAllowed } from './plan-conversation.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
-import { TaskPlanEngine } from './task-plan-engine.js';
+import { TaskPlanEngine, openPlanContinuation } from './task-plan-engine.js';
 import { PlanResults } from './plan-results.js';
 import type { TaskPlanAuthorization } from './task-plan.js';
 import type { RunInput } from './skill-run-host.js';
@@ -74,8 +74,9 @@ import { RoutingEntry, leadRequestId } from './routing-entry.js';
 import { RoutingTools, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
 import { RunAdmission, type LaunchIntent, type LaunchOutcome, DEFAULT_START_AGAIN_DELAY_MS } from './run-admission.js';
 import type { Pa24Events } from './host-events.js';
-import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
+import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, prepareSkillDispatch, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
 import { WorkerLaunch } from './worker-launch.js';
+import { dispatchBasis } from './dispatch-basis.js';
 import { todoCompletion, todoReference, todoScopeQuestion } from './todo-reference.js';
 import { planReadCompletion, planReadHold } from './accepted-plan-result.js';
 import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, knownTenant, pilotPolicy } from './ontology-worker.js';
@@ -104,7 +105,7 @@ import { TaskTemplates } from './task-templates.js';
 import { TaskLifecycle, taskFingerprint } from './task-lifecycle.js';
 import { type ResolvedTaskSkill, DEFAULT_PENDING_REMIND_TEMPLATE } from './skills.js';
 import { WorkspaceSkills } from './workspace-skills.js';
-import { SkillRuns, businessSkillByName } from './skill-runs.js';
+import { SkillRuns } from './skill-runs.js';
 import type { SourceTarget } from './source-registry.js';
 import type { ObservedSourceItem } from './repo/source-projection.js';
 import { TodoQueryValidationError } from './source-todo.js';
@@ -734,6 +735,7 @@ export class PaRuntime {
     });
     this.skillRuns = new SkillRuns({
       planView: planRunView, listView: skillRunListView,
+      dispatchBasis, openPlanContinuation,
       budget: this.modelBudgets, host: ctx, packages: this.workspaceSkills.packages, management: this.workspaceSkills.management,
       maxWorkers: () => this.config?.maxWorkers ?? 2,
       context: () => this.workspace && this.workspaceBinding && this.repos
@@ -1747,6 +1749,7 @@ export class PaRuntime {
   });
   private readonly workerLaunch = new WorkerLaunch({
     host: () => this.ctx, repos: () => this.repos, config: () => this.config, sqlite: () => this.dbRef.kind === 'sqlite',
+    dispatchBasis,
     signal: () => this.lifetime.signal, detached: task => this.executions.detached(task),
     roles: this.roles, persona: (role, simple) => this.workspaceSkills.catalog.workerPersona(role, simple),
     tools: item => this.toolAuthority.workerTools(item), wentOn: id => this.workerRuns.goneOnWith(id),
@@ -2276,12 +2279,11 @@ export class PaRuntime {
 
   /** The managed business Skill a routing decision names (#350): only what the workspace's policy allows the
    * Lead to hand work to, then checked and pinned as the Skill run module does for any run. */
-  private async prepareSkillDispatch(name: string, parameters: unknown, sessionId: string): Promise<SkillDispatch> {
-    // Said in the order the Lead can act on: whether there is such a Skill, then whether the owner allows it.
-    await businessSkillByName(this.repos!, name);
-    if (!this.config?.enabledWorkers.includes('skill')) throw new Error('业务 Skill（skill）未在配置中启用（enabledWorkers）。');
-    if (!this.config.extraBusinessSkills.includes(name)) throw new Error(`业务 Skill「${name}」未在 extraBusinessSkills 放行：请主人在工作区配置放行后再分派。`);
-    return this.skillRuns.prepareDispatch({ name, parameters }, sessionId);
+  private prepareSkillDispatch(name: string, parameters: unknown, sessionId: string): Promise<SkillDispatch> {
+    return prepareSkillDispatch(this.repos!, name, parameters, sessionId, () => {
+      if (!this.config?.enabledWorkers.includes('skill')) throw new Error('业务 Skill（skill）未在配置中启用（enabledWorkers）。');
+      if (!this.config.extraBusinessSkills.includes(name)) throw new Error(`业务 Skill「${name}」未在 extraBusinessSkills 放行：请主人在工作区配置放行后再分派。`);
+    }, (entryId, input, source) => this.skillRuns.prepareBusiness(entryId, input, source));
   }
 
   private async processInbox(row: InboxRow): Promise<void> {

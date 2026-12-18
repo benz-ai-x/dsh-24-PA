@@ -3,7 +3,9 @@ import type { ModelBudgets } from './model-budgets.js';
 import type { DshAgent, DshContext, DshSession, ContentBlock, RunInput } from './host.js';
 import type { PaQueryer } from './db.js';
 import type { NewOutbox } from './repo/outbox.js';
-import type { Repos, SkillRunRow, SkillRunSnapshot, SkillRunReview, SkillEntryRow } from './repo.js';
+import type { Repos, SkillRunRow, SkillRunSnapshot, SkillRunReview, WorkItemRow } from './repo.js';
+import type { SkillRunAdmission } from './repo/skill-run.js';
+import type { TaskPlanRow } from './repo/task-plan.js';
 import type { SkillPackages } from './skill-packages.js';
 import type { SkillManagement } from './skill-management.js';
 import type { SkillDefinitionLike } from './skills.js';
@@ -19,13 +21,16 @@ import { SkillRunClock } from './skill-run-clock.js';
 import { SkillRunTemplates } from './skill-run-template.js';
 import { toolStateForResume, initialRunControl, beginRunAttempt, blockRun, clearRunBlock, runControlSummary, type RunBlockKind } from './run-control.js';
 import { isDeepStrictEqual } from 'node:util';
-import { manualPlanTriggerId, taskPlanFingerprint } from './task-plan-access.js';
-import { actionGrants } from './roles.js';
-import type { SkillDispatch } from './work-router.js';
 import type { LaunchOutcome } from './run-admission.js';
-import { dispatchBasis } from './dispatch-basis.js';
+import type { DispatchBasis } from './dispatch-basis.js';
 
 interface RunContext { binding: string; cwd: string; repos: Repos; registry?: import('./source-registry.js').SourceRegistry }
+interface PlanContinuation {
+  requestHash: string;
+  strictReplay: boolean;
+  repeated(): Promise<SkillRunRow | null>;
+  admit(plan: TaskPlanRow, admission: SkillRunAdmission, verifiedAt?: string): Promise<{ run: SkillRunRow; repeated: boolean }>;
+}
 interface SkillRunsDeps {
   planView?: typeof planRunView;
   listView?: typeof skillRunListView;
@@ -40,8 +45,11 @@ interface SkillRunsDeps {
   permissionHash(authorization?: TaskPlanAuthorization): string;
   verifyPlan?(run: SkillRunRow): Promise<void>;
   authorizePlan?(configuration: TaskPlanConfiguration, skill: TaskPlanAuthorization['skill'], previous: TaskPlanAuthorization): Promise<TaskPlanAuthorization>;
+  openPlanContinuation?(repos: Repos<'planTriggers' | 'skillRuns' | 'workPlanning'>, priorRun: SkillRunRow,
+    requestId: string, input: Record<string, unknown>, legacyHash: string): PlanContinuation;
   maxWorkers?(): number;
   checkBusiness(name: string, actions: string[]): void;
+  dispatchBasis?(repos: Repos, work: WorkItemRow): Promise<DispatchBasis | null>;
   startBusiness(run: SkillRunRow, content: ContentBlock[]): Promise<string | void>;
   /** Queues, in the transaction that ends the run, what the owner is told of it (#350). */
   resultDelivery?(run: SkillRunRow, status: 'completed' | 'failed' | 'stopped', text: string, tx: PaQueryer): Promise<NewOutbox | NewOutbox[] | null | void>;
@@ -61,13 +69,6 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 function trialHeader(coverage: string[], english = false) {
   const title = english ? 'Read-only trial · No business data was changed and nothing was sent.' : '只读试运行 · 未写入业务资料，未外发';
   return [title, ...coverage, '', ''].join('\n');
-}
-
-/** The managed Skill a routing decision names, by the name the workspace's allowlist knows it by. */
-export async function businessSkillByName(repos: Repos, name: string): Promise<SkillEntryRow> {
-  const entry = await repos.skills.byName(name);
-  if (!entry) throw new Error(`业务 Skill「${name}」不在24私助的 Skill 目录里：消息入口只分派已登记的业务 Skill。`);
-  return entry;
 }
 
 /** Manual run admission, native evidence, and WorkItem settlement share one
@@ -287,19 +288,10 @@ export class SkillRuns {
   async start(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding), id = requestId(input.requestId), legacyHash = skillHash(JSON.stringify(input));
     const priorRun = input.rerunId ? await context.repos.skillRuns.get(String(input.rerunId)) : null;
-    const sqlitePlan = priorRun?.snapshot.plan && context.repos.workPlanning.storage === 'sqlite';
-    const hash = sqlitePlan ? taskPlanFingerprint({ ...input, workspaceBinding: undefined }) : legacyHash;
-    const priorRequest = async () => {
-      if (!priorRun?.snapshot.plan) return null;
-      const trigger = await context.repos.planTriggers.get(manualPlanTriggerId(priorRun.snapshot.plan.id, id));
-      if (!trigger) return null;
-      if (trigger.snapshot.requestHash !== hash && trigger.snapshot.requestHash !== legacyHash) throw new Error('运行操作标识已用于不同输入。');
-      if (!trigger.run_id) throw new Error(trigger.reason ?? '本次计划接续未获准。');
-      const run = await context.repos.skillRuns.get(trigger.run_id);
-      if (!run || (sqlitePlan && (run.request_id !== trigger.id || run.work_item_id !== priorRun.work_item_id))) throw new Error('接续记录与原交办不符。');
-      return run;
-    };
-    const repeated = await priorRequest() ?? await context.repos.skillRuns.repeated(id, hash);
+    const continuation = priorRun?.snapshot.plan ? this.deps.openPlanContinuation?.(context.repos, priorRun, id, input, legacyHash) : undefined;
+    if (priorRun?.snapshot.plan && !continuation) throw new Error('计划接续入口尚未就绪。');
+    const hash = continuation?.requestHash ?? legacyHash;
+    const repeated = await continuation?.repeated() ?? await context.repos.skillRuns.repeated(id, hash);
     if (repeated) return { run: this.view(repeated), repeated: true, workspaceBinding: context.binding };
     let prepared: Awaited<ReturnType<SkillRuns['prepare']>>;
     try {
@@ -309,8 +301,8 @@ export class SkillRuns {
     } catch (error) {
       // A concurrent submission may have extended the continuation chain
       // while this request was checking the original evidence.
-      if (!sqlitePlan) throw error;
-      const run = await priorRequest();
+      if (!continuation?.strictReplay) throw error;
+      const run = await continuation.repeated();
       if (!run) throw error;
       return { run: this.view(run), repeated: true, workspaceBinding: context.binding };
     }
@@ -319,16 +311,12 @@ export class SkillRuns {
       snapshot: prepared.snapshot, expectedRevision: prepared.selection.revision, workItemId: prepared.previous?.work_item_id, originalRerun: prepared.original };
     let admission;
     if (prepared.plan) {
-      inputRun.snapshot.plan!.generation = `manual:${id}`;
-      if (sqlitePlan) inputRun.snapshot.plan!.authorization.checkedAt = prepared.verifiedAt!;
-      const result = await context.repos.planTriggers.admit({ plan: prepared.plan, source: 'manual', generation: `manual:${id}`, occurrence: id,
-        sessionId: prepared.sourceSessionId, triggeredAt: new Date(), requestHash: hash, admission: inputRun });
-      if (!result.run) throw new Error(result.trigger.reason ?? '计划接续未获准。');
-      admission = { run: result.run, repeated: result.repeated };
+      if (!continuation) throw new Error('原计划接续信息已变化，请重新预览。');
+      admission = await continuation.admit(prepared.plan, inputRun, prepared.verifiedAt);
     } else admission = await context.repos.skillRuns.admitResult(inputRun);
     // The host owns the model lifetime. A lease covers admission and each
     // tool intent/receipt, rather than holding configuration changes forever.
-    if (!admission.repeated || !sqlitePlan) await this.launch(admission.run);
+    if (!admission.repeated || !continuation?.strictReplay) await this.launch(admission.run);
     return { run: this.view((await context.repos.skillRuns.get(admission.run.id))!), repeated: admission.repeated, workspaceBinding: context.binding };
   }
   private async launch(run: SkillRunRow, background = false): Promise<boolean> {
@@ -409,29 +397,12 @@ export class SkillRuns {
     return 'unknown';
   }
 
-  /** The managed business Skill the Lead routed an owner's request to (#350): checked as any run is — the
-   * package, the contract, the declared tools and the workspace's business allowlist — and pinned to its
-   * enabled version with the given parameters. The acceptance transaction admits it. */
-  async prepareDispatch(input: { name: string; parameters: unknown }, sourceSessionId: string): Promise<SkillDispatch> {
-    const repos = this.context().repos, entry = await businessSkillByName(repos, input.name);
-    // Said before the run module's own checks, in the routing terms the Lead acts on: the entry dispatches
-    // business work only.
-    const active = entry.active_version ? await repos.skills.version(entry.active_version) : null;
-    const declared = active?.definition?.metadata as { track?: unknown; pa24?: { mode?: unknown } } | undefined;
-    if (declared?.track === 'template') throw new Error(`「${entry.display_name}」是确定性模板，不经消息入口分派。`);
-    if (declared?.pa24?.mode === 'local') throw new Error(`「${entry.display_name}」是本地编程 Skill，不经消息入口分派。`);
-    const prepared = await this.prepare({ id: `managed:${entry.id}`, parameters: input.parameters as Record<string, unknown> }, { sourceSessionId });
-    const { selection, snapshot, context } = prepared, contract = snapshot.contract!;
-    return {
-      execution: {
-        kind: 'skill',
-        skill: { id: selection.runSkillId, versionId: selection.versionId, packageHash: snapshot.package.hash, parameters: snapshot.parameters },
-        admission: { skill_id: selection.runSkillId, version_id: selection.versionId, expectedRevision: selection.revision, source_session_id: sourceSessionId,
-          workspace_path: context.cwd, mode: 'business', trial: false, snapshot },
-      },
-      capabilities: actionGrants(contract.actions ?? []),
-      completionCriteria: contract.completionCriteria,
-    };
+  /** Prepares the exact executable definition. The admitting caller owns its authorization. */
+  async prepareBusiness(entryId: string, parameters: unknown, sourceSessionId: string): Promise<Omit<SkillRunAdmission, 'request_id' | 'request_hash' | 'workItemId'>> {
+    const { selection, snapshot, context, mode } = await this.prepare({ id: `managed:${entryId}`, parameters }, { sourceSessionId });
+    if (mode !== 'business' || !snapshot.contract) throw new Error('业务 Skill 的执行范围已变化，请重新检查。');
+    return { skill_id: selection.runSkillId, version_id: selection.versionId, expectedRevision: selection.revision, source_session_id: sourceSessionId,
+      workspace_path: context.cwd, mode, trial: false, snapshot };
   }
 
   /** Whether the isolated entry accepted the work item this run belongs to. */
@@ -443,7 +414,9 @@ export class SkillRuns {
    * the records the acceptance wrote. */
   private async contentOf(run: SkillRunRow): Promise<ContentBlock[]> {
     const repos = this.context().repos, item = await repos.workItems.get(run.work_item_id);
-    return this.host.content(run, item ? await dispatchBasis(repos, item) : null);
+    const basis = item?.decision_id ? await this.deps.dispatchBasis?.(repos, item) : null;
+    if (item?.decision_id && !basis) throw new Error('交办缺少授权、分派决定或主人原话，不能启动。');
+    return this.host.content(run, basis ?? null);
   }
   async attach(agent: DshAgent): Promise<void> {
     const context = this.deps.context();
