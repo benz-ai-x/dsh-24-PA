@@ -1,4 +1,4 @@
-import { unconfirmedWriteSql } from '../operation-state.js';
+import { unconfirmedWriteSql } from './operation-result.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { RunInput } from '../skill-run-host.js';
 import { randomUUID } from 'node:crypto';

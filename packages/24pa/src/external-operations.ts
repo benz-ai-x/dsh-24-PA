@@ -1,6 +1,6 @@
 import type { ActionOperationRepo, ActionOperationRow, WorkItemRow } from './repo.js';
 import { hash } from './util.js';
-import { hasExternalResult, RESULT_KEY } from './operation-state.js';
+import { externalAcceptance, hasExternalResult, recordedExternalResult } from './operation-state.js';
 
 const unknownError = (message: string): Error => Object.assign(new Error(message), { outcome: 'unknown' });
 
@@ -28,7 +28,7 @@ export class ExternalOperations {
     if (row.action !== action) throw unknownError('原操作类型与当前执行器不符，请先核对原渠道，不会重发。');
     if (row.status === 'succeeded') return { created: false, row };
     if (hasExternalResult(row) || this.policies.acknowledged?.(row)) return { created: true, row };
-    if (row.status === 'unknown' || (row.status === 'running' && !hasExternalResult(row))) {
+    if (row.status === 'unknown' || row.status === 'running') {
       throw unknownError(`上次操作结果未知或仍在执行；${hint}`);
     }
     // Record this attempt's verified name before sending, even if the
@@ -42,7 +42,7 @@ export class ExternalOperations {
   async perform<T>(id: string, invoke: () => Promise<T>, authorize?: () => Promise<void>): Promise<T> {
     const row = await this.repo().get(id);
     if (!row) throw new Error('外部操作尚未登记。');
-    if (hasExternalResult(row)) return row.receipt![RESULT_KEY] as T;
+    if (hasExternalResult(row)) return recordedExternalResult<T>(row);
     if (row.status !== 'running') throw unknownError('操作未持有执行资格；请先核对远端实际对象。');
     let result: T;
     this.sent.add(id);
@@ -63,7 +63,7 @@ export class ExternalOperations {
         throw unknownError((error as Error).message);
       }
       try {
-        await this.repo().update(id, { status: 'running', receipt: { ...row.receipt, [RESULT_KEY]: result ?? null, _externalAcceptedAt: new Date().toISOString() } });
+        await this.repo().update(id, { status: 'running', receipt: externalAcceptance(row, result) });
       } catch (error) {
         throw unknownError(`远端已返回，但回执保存失败；请先核对远端，不要重试：${(error as Error).message}`);
       }

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { unsettledOperationSql } from '../operation-state.js';
+import { unsettledOperationSql } from './operation-result.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import type { SkillDefinitionLike } from '../skills.js';
 import type { SkillContract, SkillPackage } from '../skill-package.js';

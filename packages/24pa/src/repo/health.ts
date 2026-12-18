@@ -1,5 +1,5 @@
 import type { PaDb } from '../db.js';
-import { unconfirmedWriteSql } from '../operation-state.js';
+import { unconfirmedWriteSql } from './operation-result.js';
 import { hash } from '../util.js';
 
 export type HealthState = 'verified' | 'partial' | 'unverified' | 'unchecked' | 'disabled' | 'no_activity' | 'fault' | 'stale';

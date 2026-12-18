@@ -1,7 +1,7 @@
 // Split from repo.ts (round-3 review): one aggregate per file; the
 // Repos facade in index.ts is the unchanged seam every caller already uses.
 import type { ResolvedTaskSkill } from '../skills.js';
-import { unsettledOperationSql } from '../operation-state.js';
+import { unsettledOperationSql } from './operation-result.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import { enqueueOutboxGroup, type NewOutbox } from './outbox.js';
 import { planRead, type WorkMandateRow } from './work-mandate.js';
