@@ -6,20 +6,21 @@ import { routingFixture } from '../helpers/routing-runtime.mjs';
 
 // This is the externally observable matrix, independent of how production
 // projects a role, its action catalog, and a routed channel's allowed subset.
+// 对象目录与微信分别决定各自入口的动作范围。
 const actions = [
-  ['calendar_sources', 'calendar', 'read', true],
-  ['calendar_query', 'calendar', 'read', true],
-  ['calendar_busy', 'calendar', 'read', true],
-  ['calendar_create', 'calendar', 'write', true],
-  ['calendar_update', 'calendar', 'write', true],
-  ['calendar_cancel', 'calendar', 'write', true],
-  ['calendar_reminders', 'calendar', 'write', true],
-  ['task_list', 'tasks', 'read', true],
-  ['task_get', 'tasks', 'read', true],
-  ['task_create', 'tasks', 'write', true],
-  ['task_update', 'tasks', 'write', true],
-  ['task_complete', 'tasks', 'write', true],
-  ['task_cancel', 'tasks', 'write', false],
+  ['calendar_sources', 'calendar', 'read', true, true],
+  ['calendar_query', 'calendar', 'read', true, true],
+  ['calendar_busy', 'calendar', 'read', true, true],
+  ['calendar_create', 'calendar', 'write', true, true],
+  ['calendar_update', 'calendar', 'write', true, true],
+  ['calendar_cancel', 'calendar', 'write', true, true],
+  ['calendar_reminders', 'calendar', 'write', true, true],
+  ['task_list', 'tasks', 'read', true, true],
+  ['task_get', 'tasks', 'read', true, true],
+  ['task_create', 'tasks', 'write', true, true],
+  ['task_update', 'tasks', 'write', true, true],
+  ['task_complete', 'tasks', 'write', true, true],
+  ['task_cancel', 'tasks', 'write', false, false],
 ];
 
 let fixture, catalog;
@@ -30,7 +31,7 @@ beforeAll(async () => {
 });
 afterAll(async () => fixture?.cleanup());
 
-it.each(actions)('%s 保留职业角色、工作对象动作和微信授权范围', async (name, role, effect, exposed) => {
+it.each(actions)('%s 保留专业工作角色、工作对象动作和微信授权范围', async (name, role, effect, inCatalog, inWeixin) => {
   const declared = roleGrant(fixture.rt.roles.get(role)).capabilities.find(row => row.name === name);
   expect(declared).toEqual({ kind: 'pa24', name, effect, recovery: 'ledger' });
   const otherRole = role === 'calendar' ? 'tasks' : 'calendar';
@@ -39,7 +40,7 @@ it.each(actions)('%s 保留职业角色、工作对象动作和微信授权范�
   const ref = { workspaceId: catalog.workspaceId, kind: 'work', id: 'action-scope', version: 1 };
   const check = vi.fn(async () => {}), run = vi.fn(async () => 'dispatched');
   const scope = { workspaceId: catalog.workspaceId, role, check, run };
-  if (exposed) {
+  if (inCatalog) {
     expect(action).toMatchObject({ role, kind: 'work' });
     await expect(actOnObject({ ...scope, role: otherRole }, name, ref, { action: name, role })).rejects.toThrow(/身份/);
     await expect(actOnObject({ ...scope, check: undefined }, name, ref, { action: name })).rejects.toThrow(/授权/);
@@ -53,8 +54,8 @@ it.each(actions)('%s 保留职业角色、工作对象动作和微信授权范�
     expect(run).not.toHaveBeenCalled();
   }
   const call = { ...declared, exactAction: true };
-  expect(weixinCapability(role, declared)).toBe(exposed && effect === 'read');
-  expect(weixinCapability(role, call)).toBe(exposed);
+  expect(weixinCapability(role, declared)).toBe(inWeixin && effect === 'read');
+  expect(weixinCapability(role, call)).toBe(inWeixin);
   expect(weixinCapability(otherRole, call)).toBe(false);
   expect(weixinCapability(role, { ...call, effect: effect === 'read' ? 'write' : 'read' })).toBe(false);
 });
