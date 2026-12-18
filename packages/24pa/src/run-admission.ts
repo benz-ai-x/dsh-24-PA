@@ -6,6 +6,8 @@ import type { WorkItemRow } from './repo/work.js';
 import { launchWaitingWords } from './repo/work-item-state.js';
 import { classifyLaunchRecovery, type HostSessionRead } from './launch-recovery.js';
 import { hasExecutionCapacity } from './repo/execution-capacity.js';
+import { neverRan, type WorkCompletion } from './work-completion.js';
+import type { RunInput } from './skill-run-host.js';
 import type { Pa24Start } from './host-events.js';
 import { canFinishDispatchedStep } from './run-control.js';
 
@@ -94,16 +96,17 @@ export class ReceiptUnwrittenError extends Error {
  * submit claim and the host's receipt. Why the work is allowed is WorkRouter's. */
 export class RunAdmission {
   constructor(private readonly deps: {
-    db: PaDb; repos: Repos; maxWorkers: () => number; workspacePath: () => string;
+    db: PaDb; repos: Repos<'workItems' | 'workInputs' | 'workerRuns' | 'runLaunches' | 'skillRuns' | 'runControls' | 'modelBudget'>; maxWorkers: () => number; workspacePath: () => string;
     launch: (intent: LaunchIntent) => Promise<LaunchOutcome>;
     read: (intent: LaunchIntent) => Promise<LaunchRead>;
     canResumeDirect: (item: WorkItemRow) => Promise<boolean>;
-    /** The receipt and what follows from it in the ledger are written together, or not at all. */
-    backfilled: (intent: LaunchIntent, nativeMessageId: string, message: unknown) => Promise<void>;
-    /** The receipt is committed: the run is looked at again, outside that write. */
-    checked?: (intent: LaunchIntent) => Promise<void>;
-    /** `reason` is what the host said when it did not confirm the start, where it said anything. */
-    unverified: (intent: LaunchIntent, gaps: string[], reason: string | null) => Promise<void>;
+    skillProven: (runId: string, message: RunInput) => Promise<void>;
+    reverify: (workItemId: string, childSessionId: string) => Promise<void>;
+    enabledWorker: (role: string) => boolean;
+    wake: (item: WorkItemRow, runId: string, nativeMessageId: string) => Promise<boolean | 'missing-parent'>;
+    untouched: (item: WorkItemRow) => Promise<boolean>;
+    restarted: (previous: WorkItemRow, next: WorkItemRow) => Promise<void>;
+    track: (item: WorkItemRow) => void;
     /** How long a start must have been claimed before it can be taken for lost (#346): the host may still be
      *  making one it was asked for a moment ago. */
     startAgainDelayMs?: () => number;
@@ -249,15 +252,15 @@ export class RunAdmission {
           if (!claim || claim.native_message_id || !['claimed', 'unknown'].includes(claim.status)
             || claim.run_id !== intent.runId || claim.work_item_id !== intent.workItemId || claim.executor !== intent.executor) return false;
           if (decision.disposition !== 'backfill') {
-            await this.deps.unverified(intent, decision.gaps ?? [], claim.reason);
+            await this.unverified(intent, decision.gaps ?? [], claim.reason, tx);
             return false;
           }
           const nativeMessageId = decision.nativeMessageId!;
           await this.record(intent, { outcome: 'accepted', nativeMessageId }, tx);
-          await this.deps.backfilled(intent, nativeMessageId, read.messages[nativeMessageId]);
+          await this.backfill(intent, read.messages[nativeMessageId], tx);
           return true;
         });
-        if (backfilled) await this.deps.checked?.(intent);
+        if (backfilled) await this.checked(intent);
         this.said.delete(row.id);
       } catch (error) { this.reportCheckError(row.id, error); }
     }
@@ -266,6 +269,117 @@ export class RunAdmission {
         await this.recoverDirect(item);
         this.said.delete(item.execution_id!);
       } catch (error) { this.reportCheckError(item.execution_id!, error); }
+    }
+  }
+
+  /** A launch receipt and its original waiting state move together in the ledger. */
+  private async backfill(intent: LaunchIntent, message: unknown, tx: PaQueryer): Promise<void> {
+    const { workItems, skillRuns } = this.deps.repos;
+    if (intent.executor === 'skill') await this.deps.skillProven(intent.runId, message as RunInput);
+    const item = await workItems.get(intent.workItemId, tx);
+    if (!item || !isCurrentLaunch(item, intent) || !isWaitingForLaunch(item)) return;
+    if (intent.executor === 'skill' && (await skillRuns.get(intent.runId))?.status !== 'running') return;
+    const updated = await workItems.update(item.id, { status: 'running', progress: '启动回执已补记；沿原运行核对采用与结果。' }, undefined, tx);
+    if (updated) this.deps.track(updated);
+  }
+
+  private async checked(intent: LaunchIntent): Promise<void> {
+    const item = await this.deps.repos.workItems.get(intent.workItemId);
+    if (item?.status === 'running' && intent.executor === 'worker' && isCurrentLaunch(item, intent)) {
+      await this.deps.reverify(item.id, intent.childSessionId);
+    }
+  }
+
+  private async restartIfSafe(item: WorkItemRow, launchId: string, reason: string): Promise<'again' | 'waiting' | false> {
+    const again = await this.startAgain(item.id, launchId, reason);
+    if (!again || again === 'waiting') return again ?? false;
+    await this.deps.restarted(item, again);
+    return 'again';
+  }
+
+  /** Whether the host took a first input cannot be told from what is on record (#351). The item says what is
+   * missing; it is not resent, and nothing is sent on its behalf. It is started again in one case: the host kept
+   * no session for the start, so nothing of it can have run (#346). An item that waits for some other reason
+   * keeps what it says, and has what is missing said after it. */
+  private async unverified(intent: LaunchIntent, gaps: string[], reason: string | null, tx: PaQueryer): Promise<void> {
+    const item = await this.deps.repos.workItems.get(intent.workItemId, tx);
+    if (!item || !['running', 'needs_reconciliation'].includes(item.status) || !isCurrentLaunch(item, intent)) return;
+    const waiting = launchWaitingWords[item.execution_mode === 'skill' ? 'skill' : 'worker'];
+    const missing = gaps.map(gap => LAUNCH_GAPS[gap] ?? gap).join('；'), lack = reason ? `${reason}（${missing}）` : missing;
+    if (item.status === 'needs_reconciliation' && !isWaitingForLaunch(item)) {
+      // Told once, whatever had the item wait first, or though it has said nothing yet: the evidence is shown for
+      // this reason too.
+      const note = `启动核对所缺：${lack}。`;
+      if (item.progress?.includes(note)) return;
+      const noted = await this.deps.repos.workItems.update(item.id, { progress: `${item.progress ?? ''}${note}` }, undefined, tx);
+      if (noted) this.deps.track(noted);
+      return;
+    }
+    // The host kept no session for this start: nothing of it can have run. The work is started again, as another
+    // run in another session — unless the start was claimed a moment ago, when the host may still be making it
+    // and the item only says so until the next look.
+    if (intent.executor === 'worker' && gaps.length === 1 && gaps[0] === 'host.session') {
+      const again = await this.restartIfSafe(item, intent.id, '宿主里没有留下这次运行的原会话。');
+      if (again === 'again') return;
+      if (again === 'waiting') {
+        const confirming = `${waiting}：${lack}。正在确认原会话确已不在；稍后仍找不到，就重新启动一次，不重发。`;
+        if (item.status === 'needs_reconciliation' && item.progress === confirming) return;
+        const updated = await this.deps.repos.workItems.update(item.id, { status: 'needs_reconciliation', waiting_launch_id: intent.id, progress: confirming }, undefined, tx);
+        if (updated) this.deps.track(updated);
+        return;
+      }
+    }
+    const progress = `${waiting}：${lack}。没有重新启动，也没有重发；请核对原会话后决定。`;
+    if (item.status === 'needs_reconciliation' && item.progress === progress) return;
+    const updated = await this.deps.repos.workItems.update(item.id, { status: 'needs_reconciliation', waiting_launch_id: intent.id, progress }, undefined, tx);
+    if (updated) this.deps.track(updated);
+  }
+
+  /** Resume an interrupted run on its original accepted input, or decide when one replacement is possible. */
+  async reviveWorker(item: WorkItemRow, evidence: WorkCompletion): Promise<boolean | 'again' | 'later'> {
+    if (item.execution_mode !== 'worker' || !item.child_session_id || !item.parent_session_id || !item.execution_id) return false;
+    const { db, repos } = this.deps, executionId = item.execution_id;
+    try {
+      const run = await repos.workerRuns.current(item.id);
+      if (!run || run.status !== 'running' || !this.deps.enabledWorker(item.role)) return false;
+      if (db.kind === 'sqlite' && (await repos.modelBudget.releases(run.id)).some(row => row.status === 'ready')) return 'later';
+      const control = await repos.runControls.get(run.id);
+      if (control && (!canFinishDispatchedStep(control.state) || control.state.blocks.some(block => block.kind === 'budget'))) return false;
+      await repos.workItems.assertKnownEffects(item.id, true);
+      if (neverRan(evidence)) {
+        const restarted = await this.restartIfSafe(item, executionId, '宿主里没有留下这次运行的原会话。');
+        return restarted === 'waiting' ? 'later' : restarted;
+      }
+
+      const nativeId = await db.withTransaction(async tx => {
+        const current = await repos.workItems.get(item.id, tx);
+        if (!current || current.status !== 'running' || current.execution_id !== executionId || current.active_worker_run_id !== run.id
+          || current.revision !== item.revision || !await repos.workItems.ownsExecution(current)) return null;
+        const input = (await repos.workerRuns.inputs(run.id, tx)).find(row => row.execution_id === executionId);
+        if (!input || input.status === 'rejected') return null;
+        // Routed first starts are settled by recoverClaims. The completion read
+        // cannot bypass the durable submit claim or its exact native receipt.
+        if (current.decision_id && current.execution_scope?.input === 'start') {
+          const claim = await repos.runLaunches.get(executionId, tx);
+          if (claim?.status === 'claimed' || claim?.status === 'unknown') return false;
+          return claim?.status === 'accepted' && claim.native_message_id === input.native_message_id ? input.native_message_id : null;
+        }
+        if (input.native_message_id) return input.native_message_id;
+        // A direct start or a supplement has no separate launch claim.
+        if (evidence.kind !== 'pending' || !evidence.input) return null;
+        await repos.workerRuns.inputReceipt(executionId, 'received', evidence.input, undefined, undefined, tx);
+        return evidence.input;
+      });
+      if (nativeId === false) return 'later';
+      if (!nativeId) return false;
+      const wake = await this.deps.wake(item, run.id, nativeId);
+      if (wake !== 'missing-parent') return wake;
+      if (!await this.deps.untouched(item)) return false;
+      const restarted = await this.restartIfSafe(item, executionId, '宿主没有留下发起会话对运行会话的记录，原会话无法接续。');
+      return restarted === 'waiting' ? 'later' : restarted;
+    } catch (error) {
+      console.warn(`[pa24] 原运行未能接续，按未接续处理（${item.id}）：${(error as Error).message}`);
+      return false;
     }
   }
 
@@ -293,10 +407,10 @@ export class RunAdmission {
       if (!await hasExecutionCapacity(tx, this.deps.maxWorkers(), { workId: item.id, parentSessionId: item.parent_session_id })) return false;
       await workItems.assertKnownEffects(item.id, true);
       await workerRuns.inputReceipt(intent.id, 'received', nativeMessageId, undefined, undefined, tx);
-      await this.deps.backfilled(intent, nativeMessageId, read.messages[nativeMessageId]);
+      await this.backfill(intent, read.messages[nativeMessageId], tx);
       return true;
     });
-    if (resumed) await this.deps.checked?.(intent);
+    if (resumed) await this.checked(intent);
   }
 
   /** A start's answer this process could not write when it came, written now. One the host did not confirm

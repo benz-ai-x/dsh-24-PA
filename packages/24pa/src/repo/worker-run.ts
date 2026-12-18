@@ -132,8 +132,8 @@ export class WorkerRunRepo {
       await tx.query("update pa24.worker_run_input set message = $2, native_message_id = $3, status = case when status = 'adopted' then status else 'received' end where execution_id = $1", [executionId, JSON.stringify(message), message.id]);
     });
   }
-  async inputs(id: string): Promise<WorkerInputRow[]> {
-    return (await this.db.query<WorkerInputRow>('select * from pa24.worker_run_input where run_id = $1 order by created_at, execution_id', [id])).rows;
+  async inputs(id: string, tx: PaQueryer = this.db): Promise<WorkerInputRow[]> {
+    return (await tx.query<WorkerInputRow>('select * from pa24.worker_run_input where run_id = $1 order by created_at, execution_id', [id])).rows;
   }
   /** The supplements handed to a work item's runs that no turn of theirs ever took (#352): with the run over,
    * they reached nobody. */

@@ -125,6 +125,33 @@ describe('启动断点：宿主已收下首条输入，回执没有进账本（�
     expect(await results(f)).toHaveLength(1);
   });
 
+  it('宿主已接纳但提交回执仍写不进账本：回合核对不能先补输入或唤醒，恢复后沿原运行补同一消息', async () => {
+    const { f, workA, workB } = await acceptedUnrecorded();
+    const launches = f.launches(), sent = f.sent.length;
+    await f.rows(FAULT);
+
+    await f.restart();
+    for (const id of [workA, workB]) {
+      expect(await startOf(f, id)).toMatchObject({
+        launch: { status: 'claimed', native_message_id: null },
+        input: { status: 'prepared', native_message_id: null },
+      });
+    }
+    await nothingElse(f, launches, sent);
+
+    await f.rows('drop trigger launch_receipt_fault');
+    await f.restart();
+    for (const id of [workA, workB]) {
+      expect(await startOf(f, id)).toMatchObject({
+        launch: { status: 'accepted', native_message_id: `start-${id}` },
+        input: { status: 'received', native_message_id: `start-${id}` },
+      });
+    }
+    expect(f.launches()).toBe(launches);
+    expect(f.sent.slice(sent).map(row => row.childId).sort()).toEqual([workA, workB].sort());
+    expect(await results(f)).toEqual([]);
+  });
+
   it('进程没有丢，只是回执写不进去：运行不被打断；账本能写了，派发循环的下一次轮询在原运行上补记', async () => {
     const { f, workA, workB } = await acceptedUnrecorded({ dispatchTickMs: 20 });
     const launchesBefore = f.launches(), sentBefore = f.sent.length;

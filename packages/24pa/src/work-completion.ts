@@ -1,6 +1,9 @@
 import type { ContentBlock, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
-import { agentRelayBody, consumedTurn, isDelegatedInputSource } from './host-turn.js';
+import { agentRelayBody, consumedTurn, isDelegatedInputSource, readHostSession } from './host-turn.js';
 import type { WorkExecutionScope, WorkItemRow } from './repo/work.js';
+import type { LaunchIntent, LaunchRead } from './run-admission.js';
+import { sessionUntouched } from './launch-recovery.js';
+import type { RunInput } from './skill-run-host.js';
 import type { NewOutbox } from './repo/outbox.js';
 import { sameWeixinIdentity, splitWeixinText } from './weixin-protocol.js';
 
@@ -69,6 +72,32 @@ export function isWorkExecutionInput(
 ): boolean {
   return !!message.content?.some(block => block.type === 'text' && block.text === executionMarker(executionId))
     && isDelegatedInputSource(message.source, scope.input, scope.parentSessionId);
+}
+
+/** The persisted session and the host's exact inputs carrying this launch's marker. */
+export async function readLaunchEvidence(host: DshContext, intent: LaunchIntent,
+  ownsSkillInput: (runId: string) => Promise<((message: RunInput) => boolean) | undefined>): Promise<LaunchRead> {
+  const session = await readHostSession(host, intent.childSessionId);
+  if (!session) return { session: { found: false, matchesRun: false, executionInputs: [] }, messages: {} };
+  const skillInput = intent.executor === 'skill' ? await ownsSkillInput(intent.runId) : undefined;
+  const workerScope = { input: 'start' as const, parentSessionId: intent.parentSessionId };
+  const owns = (message: RunInput): boolean => intent.executor === 'worker'
+    ? isWorkExecutionInput(message, intent.id, workerScope)
+    : skillInput?.(message) === true;
+  const messages: Record<string, unknown> = {};
+  for (const event of session.ownEvents()) {
+    const inputs: RunInput[] = event.type === 'user/message' ? [event.data] : event.type === 'agent/inbox/spliced' ? event.data.inserted ?? [] : [];
+    for (const message of inputs) if (typeof message?.id === 'string' && owns(message)) messages[message.id] = message;
+  }
+  const parent = session.header.parentSession, parentId = typeof parent === 'string' ? parent : parent?.id;
+  return { session: { found: true, executionInputs: Object.keys(messages),
+    matchesRun: session.id === intent.childSessionId && parentId === intent.parentSessionId && session.header.cwd === intent.workspacePath }, messages };
+}
+
+export function untouchedWorkerSession(item: WorkItemRow, session: DshSession | null): boolean {
+  const { execution_id: execution, parent_session_id: parent } = item;
+  return !!session && !!execution && !!parent && sessionUntouched(session.ownEvents(), message =>
+    isWorkExecutionInput(message, execution, { input: 'start', parentSessionId: parent }));
 }
 
 export type WorkCompletion =
