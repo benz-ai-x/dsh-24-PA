@@ -1,12 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
-import { isPlanReadWork } from './accepted-plan-result.js';
 import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
 import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
 import { numberedReplyIntent, weixinWorkIds } from './weixin-reference.js';
 import { sameWeixinIdentity, type WeixinEnvelope, type WeixinIdentity } from './weixin-protocol.js';
 import { recoverWeixinReply } from './weixin-recovery.js';
 import { inspectWeixinInput, readWeixinSession } from './weixin-session.js';
-import { hasCalendarReturn } from './work-visibility.js';
+import { requiresOriginalSession } from './work-visibility.js';
 import type { PaConfig } from './config.js';
 import type { PaDb } from './db.js';
 import type { ContentBlock, DshContext, DshSession } from './host.js';
@@ -16,6 +15,7 @@ import type { Repos, TriggerEventRow, WorkItemRow } from './repo.js';
 import type { InboxRow, WeixinNumberedIntent } from './repo/inbox.js';
 import type { RoutingEntry } from './routing-entry.js';
 import type { WeixinAccess } from './weixin-access.js';
+import type { Located } from './work-attach.js';
 import type { WorkspaceExecution } from './workspace-execution.js';
 
 type OwnerMessage = Parameters<RoutingEntry['registerMessage']>[0];
@@ -45,7 +45,7 @@ interface WeixinEntryDeps {
   routing(): RoutingEntry | null;
   pilot(): boolean;
   kick(): void;
-  attach(message: OwnerMessage, parent: string | null, identity: WeixinIdentity): Promise<boolean>;
+  attach(message: OwnerMessage, parent: string | null, identity: WeixinIdentity, verified?: Located): Promise<boolean>;
   submit(sessionId: string, requestId: string, content: ContentBlock[], timeZone: string, inboxId: string): Promise<void>;
   interpret(system: string, input: string): Promise<string>;
 }
@@ -95,33 +95,35 @@ export class WeixinEntry {
   }
 
   async receive(row: InboxRow): Promise<void> {
-    const payload = row.payload as WeixinEnvelope;
+    const { repos, storage, workspace, config } = this.deps.context();
+    if (!repos || !workspace || !config) throw new Error('微信入口的原工作区未就绪。');
+    const access = this.deps.access(), payload = row.payload as WeixinEnvelope;
     let binding;
-    try { binding = await this.deps.access().assertActive(payload.sessionId); }
+    try { binding = await access.assertActive(payload.sessionId); }
     catch {
-      await this.deps.context().repos!.inbox.mark(row.event_id, { status: 'received', error: '微信绑定已停止，保留消息待原身份恢复。' }); return;
+      await repos.inbox.mark(row.event_id, { status: 'received', error: '微信绑定已停止，保留消息待原身份恢复。' }); return;
     }
     if (!row.binding_generation || row.binding_generation !== binding.generation || !sameWeixinIdentity(payload, weixinIdentity(binding)) ||
         !payload.nativeId || payload.rejection || !payload.text.trim()) {
-      await this.deps.context().repos!.inbox.mark(row.event_id, { status: 'rejected', error: '微信清洁收件与当前绑定不符。' }); return;
+      await repos.inbox.mark(row.event_id, { status: 'rejected', error: '微信清洁收件与当前绑定不符。' }); return;
     }
-    if (this.deps.context().storage === 'sqlite' && isWeixinConnectionQuestion(payload)) {
+    if (storage === 'sqlite' && isWeixinConnectionQuestion(payload)) {
       const target = weixinIdentity(binding);
-      const prior = await this.deps.context().repos!.inbox.latestWeixinMessage(binding.generation, row.event_id);
-      const evidence = messageProof(prior, prior ? await this.deps.context().repos!.outbox.messageReplies(prior.event_id) : [], target);
-      await this.deps.access().enqueue(`weixin-connection:${row.event_id}`, target, { inboxEventId: row.event_id }, weixinConnectionAnswer(evidence));
-      await this.deps.context().repos!.inbox.mark(row.event_id, { status: 'delivered' });
+      const prior = await repos.inbox.latestWeixinMessage(binding.generation, row.event_id);
+      const evidence = messageProof(prior, prior ? await repos.outbox.messageReplies(prior.event_id) : [], target);
+      await access.enqueue(`weixin-connection:${row.event_id}`, target, { inboxEventId: row.event_id }, weixinConnectionAnswer(evidence));
+      await repos.inbox.mark(row.event_id, { status: 'delivered' });
       return;
     }
     if (['/24pa', '/帮助'].includes(payload.text.trim())) {
-      await this.deps.access().enqueue(`weixin-help:${row.event_id}`, weixinIdentity(binding), { inboxEventId: row.event_id },
+      await access.enqueue(`weixin-help:${row.event_id}`, weixinIdentity(binding), { inboxEventId: row.event_id },
         '24私助已收到你的消息。你可以用文字交办日程、待办、备忘，查看进度，按事项编号补充、停止或继续，也可以管理晨报、复盘等常用计划。配置、资料审核和投递核对请到电脑端。计划结果可以发到微信：在电脑端为选定计划选择「微信本人（文本）」，只发文本。'
         + (this.deps.pilot() ? '你还可以引用原消息追问，或引用待办列表说“把第1条截止改到明天”。找不到原消息时，请写明交办编号。' : ''));
-      await this.deps.context().repos!.inbox.mark(row.event_id, { status: 'delivered' }); return;
+      await repos.inbox.mark(row.event_id, { status: 'delivered' }); return;
     }
-    await this.deps.access().sessions.ensure(binding, { id: this.deps.context().workspace!.id, path: this.deps.context().workspace!.statePath }, false);
+    await access.sessions.ensure(binding, { id: workspace.id, path: workspace.statePath }, false);
     await this.deps.gate(binding.session_id, async () => {
-      const identity = weixinIdentity(await this.deps.access().assertActive(binding.session_id));
+      const identity = weixinIdentity(await access.assertActive(binding.session_id));
       const routing = this.deps.pilot() && this.deps.routing();
       if (routing) {
         const message: OwnerMessage = {
@@ -129,14 +131,19 @@ export class WeixinEntry {
           source: { kind: 'weixin', account: identity.accountId, owner: identity.ownerId, generation: identity.generation, originEventId: row.event_id },
           replyTarget: identity,
         };
+        const ids = weixinWorkIds(message.text);
         if (payload.replyTo) {
-          if (await this.deps.attach(message, payload.replyTo, identity)) return;
+          const located = await routing.attach.locateWeixin(payload.replyTo, message.text, identity);
+          if (ids.length) {
+            const named = 'candidates' in located && located.candidates.find(candidate => candidate.item.id === ids[0]);
+            if (!named || !await this.allowsWork(named.item, identity.sessionId)) return this.rejectReference(row, identity);
+          }
+          if (await this.deps.attach(message, payload.replyTo, identity, located)) return;
         } else {
-          const ids = weixinWorkIds(message.text);
           if (ids.length > 1) return this.rejectReference(row, identity);
           if (ids.length === 1) {
             const workId = ids[0]!;
-            const repos = this.deps.context().repos!, item = await repos.workItems.get(workId);
+            const item = await repos.workItems.get(workId);
             if (!item || item.origin !== 'weixin' || item.delivery !== 'weixin' ||
               !await this.allowsWork(item, identity.sessionId)) return this.rejectReference(row, identity);
             const revision = item.revision ?? 0;
@@ -147,7 +154,7 @@ export class WeixinEntry {
             if (!prior && await repos.inbox.startNumberedIntent(row.event_id, identity.generation, workId, revision)) {
               const verdict = await numberedReplyIntent(this.deps.interpret, message.text, item);
               const current = await repos.workItems.get(workId);
-              const binding = await this.deps.access().assertActive(identity.sessionId).catch(() => null);
+              const binding = await access.assertActive(identity.sessionId).catch(() => null);
               state = binding && sameWeixinIdentity(weixinIdentity(binding), identity) && current
                 && (current.revision ?? 0) === revision && await this.allowsWork(current, identity.sessionId) ? verdict : 'unconfirmed';
               if (!await repos.inbox.finishNumberedIntent(row.event_id, identity.generation, { workId, revision, state })) return;
@@ -159,7 +166,7 @@ export class WeixinEntry {
         await routing.receive(message);
         return;
       }
-      await this.deps.submit(binding.session_id, `weixin:${row.event_id}`, [{ type: 'text', text: payload.text }], this.deps.context().config!.timeZone, row.event_id);
+      await this.deps.submit(binding.session_id, `weixin:${row.event_id}`, [{ type: 'text', text: payload.text }], config.timeZone, row.event_id);
     });
   }
 
@@ -203,14 +210,14 @@ export class WeixinEntry {
           if (binding.workspace_id !== workspaceId || input.confirm !== true || !evidence || evidence.length > 2000 || !/^[a-zA-Z0-9-]{16,100}$/.test(requestId)) throw new Error('请核对原微信身份，并填写本人核对依据。');
           if (action === 'delivery') {
             if (typeof input.op !== 'string' || !['received', 'retry', 'abandon'].includes(input.op) || !Number.isSafeInteger(input.id) || !Number.isSafeInteger(input.revision)) throw new Error('投递操作或版本无效。');
-            await repos.outbox.review({ id: Number(input.id), revision: Number(input.revision), requestId, actorSessionId: actorSessionId,
+            await repos.outbox.review({ id: Number(input.id), revision: Number(input.revision), requestId, actorSessionId,
               generation, action: input.op as 'received' | 'retry' | 'abandon', evidence });
           } else {
             await this.deps.gate(binding.session_id, async () => {
               if (binding.enabled) throw new Error('先停止微信入口，再核对未结输入。');
               const row = await repos.inbox.get(String(input.eventId ?? ''));
               if (!row || row.source !== 'weixin' || row.binding_generation !== generation) throw new Error('原输入身份不符。');
-              const review = () => repos.weixin.reviewInput({ eventId: row.event_id, generation, requestId, actorSessionId: actorSessionId, evidence });
+              const review = () => repos.weixin.reviewInput({ eventId: row.event_id, generation, requestId, actorSessionId, evidence });
               if (row.status !== 'admitted') return review();
               const target = row.target_session, request = row.request_id;
               if (!target || !request) throw new Error('原输入缺少会话或请求编号。');
@@ -329,7 +336,7 @@ export class WeixinEntry {
 
   async allowsWork(item: WorkItemRow, sessionId: string): Promise<boolean> {
     const { repos, workspaceId, config } = this.deps.context();
-    if (!repos || !config || await isPlanReadWork(repos, item) || await hasCalendarReturn(repos, item)) return false;
+    if (!repos || !config || await requiresOriginalSession(repos, item)) return false;
     if (item.origin === 'weixin' || item.delivery === 'weixin') {
       const binding = this.deps.access().remote(sessionId);
       if (!binding?.enabled || binding.state !== 'active' || binding.workspace_id !== workspaceId

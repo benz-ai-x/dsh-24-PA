@@ -9,6 +9,11 @@ type WorkerDetail = Awaited<ReturnType<Repos['workerRuns']['detail']>>;
 export function hasCalendarReturn(repos: Repos<'outbox'>, item: WorkItemRow) {
   return item.origin === 'local' && item.role === 'calendar' && repos.outbox.hasCalendarResult(item.id);
 }
+/** The existing read-only results that leave only through the original session. */
+export async function requiresOriginalSession(repos: Repos<'outbox' | 'workMandates'>, item: WorkItemRow): Promise<boolean> {
+  return await isPlanReadWork(repos, item) || hasCalendarReturn(repos, item);
+}
+
 const restrictedCopy = {
   [PLAN_READ_TITLE]: { progress: '请在原交办中重新核对采纳项及依据。' },
   [CALENDAR_READ_TITLE]: { progress: '日程已读，内容只回传到原会话。' },

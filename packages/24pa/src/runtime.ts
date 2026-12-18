@@ -92,7 +92,7 @@ import { todoCompletion, todoReference, todoScopeQuestion } from './todo-referen
 import { panelSourceActions } from './ontology-business.js';
 import { planReadCompletion, planReadHold } from './accepted-plan-result.js';
 import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, knownTenant, pilotPolicy } from './ontology-worker.js';
-import { choiceSnapshot, pickItem, pickWorkNumber, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
+import { choiceSnapshot, pickItem, pickWorkNumber, sameNames, type AttachCandidate, type AttachReason, type Located } from './work-attach.js';
 import { IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
 import { ConfigError, VOLC_TTS_VOICES, type PaConfig } from './config.js';
@@ -704,7 +704,7 @@ export class PaRuntime {
       workspaceId: this.backupWorkspaceId, binding: this.workspaceBinding, actorSessionId: this.localSessionId }),
     shutdown: () => this.lifetime.signal, assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null),
     entryId: () => this.weixinEntryId, routing: () => this.routingFor(), pilot: () => this.routerPilot,
-    kick: () => this.kickDispatcher(), attach: (message, parent, identity) => this.attachReply(message, parent, identity),
+    kick: () => this.kickDispatcher(), attach: (message, parent, identity, verified) => this.attachReply(message, parent, identity, verified),
     submit: (sessionId, requestId, content, timeZone, inboxId) => this.submitToSession(sessionId, requestId, content, timeZone, inboxId),
     interpret: (system, input) => this.interpretRequirement(system, input),
   });
@@ -2462,11 +2462,11 @@ export class PaRuntime {
   }
 
   /** A native quote with insufficient evidence can never become a fresh delegation. */
-  private async attachReply(message: OwnerMessage, parent: string | null, remote?: WeixinIdentity): Promise<boolean> {
+  private async attachReply(message: OwnerMessage, parent: string | null, remote?: WeixinIdentity, verified?: Located): Promise<boolean> {
     const routing = this.routingFor();
     if (!routing) return false;
     const { row, text: input } = message;
-    const located = remote ? await routing.attach.locateWeixin(parent, input, remote) : await routing.attach.locate(parent!);
+    const located = verified ?? (remote ? await routing.attach.locateWeixin(parent, input, remote) : await routing.attach.locate(parent!));
     const reject = async () => {
       if (remote) await this.weixinEntry.rejectReference(row, remote);
       else await this.repos!.inbox.mark(row.event_id, { status: 'rejected', error: '原引用、身份或授权无法核验，没有接续。' });
